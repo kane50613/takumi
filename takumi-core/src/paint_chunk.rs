@@ -15,6 +15,8 @@ use crate::{
 /// Which draws of a box a chunk holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChunkPart {
+  /// The canvas, painted with the root element's background.
+  Canvas,
   /// Its shadows, background and border.
   Decorations,
   /// Its text and replaced content.
@@ -43,10 +45,15 @@ impl<'s> PaintChunk<'s> {
   pub fn in_paint_order(contexts: &'s [StackingContextNode]) -> Vec<Self> {
     let mut chunks = Vec::new();
 
-    push_context_chunks(contexts, 0, &mut chunks);
+    Self::visit(contexts, &mut |chunk| chunks.push(chunk));
     log::debug!(target: "takumi::paint", "painting {} chunks", chunks.len());
 
     chunks
+  }
+
+  /// Visits the chunks in paint order without keeping a second list for the page.
+  pub(crate) fn visit(contexts: &'s [StackingContextNode], visit: &mut dyn FnMut(Self)) {
+    visit_context_chunks(contexts, 0, visit);
   }
 
   /// The box that owns each effect of `trees`, by effect index.
@@ -55,7 +62,7 @@ impl<'s> PaintChunk<'s> {
 
     for chunk in chunks {
       for id in trees.effect_chain(chunk.node.properties.border_box.effect) {
-        if trees.effect(id).owner != chunk.node.path {
+        if trees.effect(id).owner != chunk.node.subtree {
           break;
         }
 
@@ -72,37 +79,59 @@ impl<'s> PaintChunk<'s> {
       ChunkPart::Content | ChunkPart::InlineOutlines(_) | ChunkPart::CollapsedBorders => {
         self.node.properties.contents
       }
-      ChunkPart::Decorations | ChunkPart::Outline => self.node.properties.border_box,
+      ChunkPart::Canvas | ChunkPart::Decorations | ChunkPart::Outline => {
+        self.node.properties.border_box
+      }
     }
   }
 }
 
-fn push_context_chunks<'s>(
+fn visit_context_chunks<'s>(
   contexts: &'s [StackingContextNode],
   context_id: usize,
-  chunks: &mut Vec<PaintChunk<'s>>,
+  visit: &mut dyn FnMut(PaintChunk<'s>),
 ) {
   let Some(context) = contexts.get(context_id) else {
     return;
   };
-  let roots = context.roots();
-  let mut outlines = OutlinePhase::new(roots);
   let chunk = |node, part| PaintChunk { node, part };
+  let canvases = context.canvases();
+
+  for canvas in canvases {
+    visit(chunk(canvas, ChunkPart::Canvas));
+  }
+
+  // An initial containing block draws nothing. Its empty chunks would split the root
+  // element's effect between the canvas and the element's own draws.
+  let roots: &[NodePaint] = if canvases
+    .first()
+    .is_some_and(|canvas| canvas.subtree.start != 0)
+  {
+    &[]
+  } else {
+    context.roots()
+  };
+  let mut outlines = OutlinePhase::new(roots);
 
   // An inline layer's backgrounds and borders are part of the inline content it paints.
-  chunks.extend(
-    roots
-      .iter()
-      .filter(|root| root.inline_layer.is_none())
-      .map(|root| chunk(root, ChunkPart::Decorations)),
-  );
+  for root in roots {
+    if root.inline_layer.is_none() {
+      visit(chunk(root, ChunkPart::Decorations));
+    }
+  }
 
   for phase in context.paint_phases() {
     match phase {
       PaintPhase::RootContent => {
-        chunks.extend(roots.iter().map(|root| chunk(root, ChunkPart::Content)));
+        for root in roots {
+          visit(chunk(root, ChunkPart::Content));
+        }
       }
-      PaintPhase::Outlines => chunks.extend(mem::take(&mut outlines).finish()),
+      PaintPhase::Outlines => {
+        for outline in mem::take(&mut outlines).finish() {
+          visit(outline);
+        }
+      }
       PaintPhase::Items(items, phase_part) => {
         for item in items {
           let Some(part) = item.part_in(phase_part) else {
@@ -112,16 +141,16 @@ fn push_context_chunks<'s>(
           match &item.kind {
             PaintItemKind::Node(node) => {
               if part != BoxPart::Content {
-                chunks.push(chunk(node, ChunkPart::Decorations));
+                visit(chunk(node, ChunkPart::Decorations));
               }
               if part != BoxPart::Decorations {
-                chunks.push(chunk(node, ChunkPart::Content));
+                visit(chunk(node, ChunkPart::Content));
                 outlines.push(node);
               }
             }
-            PaintItemKind::Context(child) => push_context_chunks(contexts, *child, chunks),
+            PaintItemKind::Context(child) => visit_context_chunks(contexts, *child, visit),
             PaintItemKind::CollapsedBorders(node) => {
-              chunks.push(chunk(node, ChunkPart::CollapsedBorders));
+              visit(chunk(node, ChunkPart::CollapsedBorders));
             }
           }
         }
@@ -171,7 +200,7 @@ impl<'s> OpenBox<'s> {
     let Some(order) = self.node.inline_outlines.as_ref().and_then(|outlines| {
       outlines
         .iter()
-        .find(|(path, _)| *path == child.path)
+        .find(|(order, _)| *order == child.subtree.start)
         .map(|&(_, order)| order)
     }) else {
       return;
@@ -227,7 +256,8 @@ impl<'s> OutlinePhase<'s> {
   /// Adds the next in-flow box in tree order, closing the open boxes it does not lie inside.
   fn push(&mut self, node: &'s NodePaint) {
     while let Some(open) = self.open.last()
-      && !(node.path.len() > open.node.path.len() && node.path.starts_with(&open.node.path))
+      && !(node.subtree.start > open.node.subtree.start
+        && open.node.subtree.contains(&node.subtree.start))
     {
       if let Some(open) = self.open.pop() {
         open.close(&mut self.chunks);
@@ -558,7 +588,7 @@ mod tests {
         width: 1.0,
         height: 1.0,
       })),
-      owner: Vec::new(),
+      owner: 0..1,
     })
   }
 
@@ -571,7 +601,7 @@ mod tests {
       kind: EffectKind::Group,
       parent,
       output_clip,
-      owner: Vec::new(),
+      owner: 0..1,
       bounds: None,
       content_bounds: None,
     })

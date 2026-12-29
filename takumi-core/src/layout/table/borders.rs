@@ -4,7 +4,7 @@
 //! under the notice in LICENSE-CHROMIUM.
 
 use crate::{
-  context::RenderContext,
+  context::{BoxStyle, ResolvedStyle},
   layout::{
     table::{
       columns::{ColumnConstraints, ColumnVisitor, visit_columns},
@@ -60,7 +60,7 @@ pub(crate) struct BorderSource {
 
 impl BorderSource {
   /// The borders of the box `context` styles, clockwise from the top.
-  pub(crate) fn of(context: &RenderContext) -> Self {
+  pub(crate) fn of(context: &ResolvedStyle) -> Self {
     let style = &context.style;
     let box_data = &style.box_data;
     let surround = &style.surround_data;
@@ -530,7 +530,7 @@ impl TableBorders {
     start_column: usize,
     rowspan: usize,
     colspan: usize,
-    context: &RenderContext,
+    context: &BoxStyle,
     source: EdgeSource,
     box_order: u32,
     section: Option<usize>,

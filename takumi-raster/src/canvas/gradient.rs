@@ -10,7 +10,7 @@ use super::{
   blit::{HighpBlend, OverlayBounds, RowBlend, blit_rows},
 };
 use crate::{
-  BackgroundTile, RenderContext,
+  BackgroundTile, BoxStyle,
   gradient::{ConstantAxis, Gradient},
   pixmap::PixmapMut,
   shader::{ShadedPixel, Shader},
@@ -53,7 +53,7 @@ impl GradientTile {
     image: &BackgroundImage,
     size: Size<f32>,
     origin: Point<i32>,
-    context: &RenderContext,
+    context: &BoxStyle,
   ) -> Option<Self> {
     let pixels = Size::new(size.width.ceil() as u32, size.height.ceil() as u32);
     let scale = |pixels: u32, length: f32| {
@@ -276,8 +276,8 @@ mod tests {
   };
   use takumi_core::paint::SpreadMethod;
 
-  fn context(size: Size<u32>, dither: bool) -> RenderContext {
-    RenderContext::builder()
+  fn context(size: Size<u32>, dither: bool) -> BoxStyle {
+    BoxStyle::builder()
       .fonts(Fonts::default().snapshot())
       .sizing(
         SizingContext::builder()

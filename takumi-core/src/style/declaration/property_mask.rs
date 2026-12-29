@@ -23,7 +23,16 @@ impl PropertyMask {
     )
   }
 
-  pub fn insert(&mut self, property: LonghandId) -> bool {
+  pub(super) const fn from_longhands(mut longhands: &[LonghandId]) -> Self {
+    let mut mask = Self::new();
+    while let [first, rest @ ..] = longhands {
+      mask.insert(*first);
+      longhands = rest;
+    }
+    mask
+  }
+
+  pub const fn insert(&mut self, property: LonghandId) -> bool {
     let (word_index, bit) = Self::position(property);
     let word = &mut self.words[word_index];
     let was_present = (*word & bit) != 0;
@@ -62,14 +71,6 @@ impl PropertyMask {
       .iter()
       .zip(other.words)
       .any(|(word, other_word)| word & other_word != 0)
-  }
-
-  pub(crate) fn contains_all(&self, other: &Self) -> bool {
-    self
-      .words
-      .iter()
-      .zip(other.words)
-      .all(|(word, other_word)| word & other_word == other_word)
   }
 
   pub(crate) fn is_empty(&self) -> bool {

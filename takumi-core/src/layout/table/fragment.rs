@@ -12,7 +12,7 @@ use crate::{
       columns::{ColumnLocation, ColumnVisitor, visit_columns},
       layout::{PlacedSection, TableStructure},
     },
-    tree::{LayoutTree, RenderNode},
+    tree::RenderNode,
   },
   layout_unit::LayoutUnit,
   sort_key::sort_by_key,
@@ -35,14 +35,6 @@ pub struct ColumnGeometry {
 /// One section's rows in the collapsed-border grid: its index among the table's sections, the
 /// table row it starts at, and each row's block-start edge then the last row's block-end edge.
 type SectionRowOffsets = (usize, usize, Vec<LayoutUnit>);
-
-/// The cells and rows a table's layout hid: collapsed, in collapsed columns, or empty with
-/// `empty-cells: hide`.
-pub(crate) struct HiddenParts {
-  /// Which columns were collapsed, the only input that can differ between the table's layouts.
-  pub(crate) collapsed_columns: Vec<bool>,
-  pub(crate) nodes: Vec<NodeId>,
-}
 
 /// A laid-out table's paint data.
 #[derive(Clone, Default, Debug)]
@@ -72,7 +64,6 @@ impl TableFragment {
   /// `column_locations` and holding `sections`.
   pub(super) fn finish(
     &mut self,
-    tree: &LayoutTree<'_>,
     table: &RenderNode,
     structure: &TableStructure,
     sections: &[PlacedSection],
@@ -85,9 +76,8 @@ impl TableFragment {
     let mut union: Option<(Point<f32>, Size<f32>)> = None;
 
     for section in sections {
-      let layout = tree.computed_layout(section.node, section.fragment_index);
-      let origin = layout.location;
-      let size = layout.size;
+      let origin = section.origin;
+      let size = section.size;
 
       union = Some(match union {
         None => (origin, size),

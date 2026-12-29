@@ -10,7 +10,7 @@ use crate::resources::image::SvgRaster;
 #[cfg(feature = "svg")]
 use crate::svg::SvgPixmapRasterizer;
 use crate::{
-  BorderProperties, Canvas, CanvasDevice, PaintSource, RasterContext, RenderContext, Result,
+  BorderProperties, BoxStyle, Canvas, CanvasDevice, PaintSource, RasterContext, Result,
   SamplingOptions,
   painter::BoxPainter,
   resources::image::{ImageSource, RenderedImage},
@@ -27,7 +27,7 @@ struct PreparedImage {
 /// the `crop` rectangle at `crop_origin` from the content box. An SVG lays out at `container`.
 fn process_image_for_object_fit(
   image: &ImageSource,
-  context: &RenderContext,
+  context: &BoxStyle,
   placement: ReplacedPlacement,
   #[cfg_attr(not(feature = "svg"), allow(unused_variables))] container: Size<f32>,
   crop_origin: Point<f32>,
@@ -329,7 +329,12 @@ mod tests {
       .node(node)
       .build();
 
-    render(options).unwrap().into_raw().as_chunks().0.to_vec()
+    render(options, &takumi_core::diagnostics::Warnings::empty())
+      .unwrap()
+      .into_raw()
+      .as_chunks()
+      .0
+      .to_vec()
   }
 
   /// `pixmap` sampled bilinearly at each pixel centre of a `width` by `height` draw under

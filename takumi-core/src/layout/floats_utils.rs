@@ -82,16 +82,16 @@ pub(crate) struct UnpositionedFloat<'c> {
   pub(crate) margins: LineBoxStrut,
   /// The pages the float may break across, none outside a fragmentation context.
   #[cfg(feature = "fragmentation")]
-  pub(crate) fragmentation: Option<FloatFragmentation>,
+  pub(crate) fragmentation: Option<FloatFragmentation<'c>>,
 }
 
 /// What a float in a fragmentation context breaks against: Blink's `UnpositionedFloat`
 /// fragmentation fields.
 #[cfg(feature = "fragmentation")]
 #[derive(Clone)]
-pub(crate) struct FloatFragmentation {
+pub(crate) struct FloatFragmentation<'c> {
   pub(crate) node: NodeId,
-  pub(crate) style: Rc<LayoutStyle>,
+  pub(crate) style: &'c LayoutStyle,
   /// Where the float resumes after a break inside it on an earlier page.
   pub(crate) break_token: Option<Rc<BlockBreakToken>>,
   /// The page's block size for its container's children.
@@ -406,7 +406,7 @@ fn position_fragmented_float<'c>(
   unpositioned_float: &mut UnpositionedFloat<'c>,
   exclusion_space: &mut ExclusionSpace,
   layout: &mut LayoutFloat<'_, 'c>,
-  fragmentation: &FloatFragmentation,
+  fragmentation: &FloatFragmentation<'_>,
 ) -> PositionedFloat {
   let mut fragment_margins = LogicalBoxStrut::from_physical(
     unpositioned_float.margin_px().map(LayoutUnit::from_float),
@@ -500,7 +500,7 @@ fn position_fragmented_float<'c>(
         fragmentation.fragmentainer_block_size,
         fragmentation.min_break_appeal,
       ),
-      (fragmentation.node, &fragmentation.style),
+      (fragmentation.node, fragmentation.style),
       &layout_result,
       fragmentainer_block_offset,
       BreakAppeal::Perfect,

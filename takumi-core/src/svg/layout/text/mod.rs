@@ -1,410 +1,236 @@
-//! SVG text after Blink's `LayoutSVGText`: inline layout collects and shapes the characters of a
-//! `text` as it does HTML text, on one line that never wraps, and a port of
-//! `SvgTextLayoutAlgorithm` positions them. Approximate: SVG-in-font glyphs do not draw, and the
-//! consecutive fragments of one element paint as one group, its decorations around its glyphs.
-
-mod attributes;
-mod layout_algorithm;
-mod line;
-mod paint;
+//! CSS inline layout supplies the boxes, bidi levels and shaped runs. SVG positions the
+//! resulting clusters on a single line, then paints adjacent runs with their owner's paint.
+mod draw;
+mod position;
 mod text_path;
 
 use std::rc::Rc;
 
-pub(super) use self::{attributes::PositionLists, text_path::TextPathShape};
+use cssparser::Parser;
+
 use super::{Container, Fill, Scope, Stroke, Styled, SvgLayout};
 use crate::{
-  context::RenderContext,
+  context::BoxStyle,
   layout::{
     inline::inline_node::InlineNode,
     node::{Node, NodeKind},
     tree::{NodeOrigin, RenderNode},
   },
-  style::{Display, Float, Length, Position, TextDecorationLines, Visibility},
-  svg::{HostReads, element::SvgElementKind, length::LengthAxis},
+  style::{Display, Float, FromCss, Length, ParseMode, Position, TextDecorationLines, Visibility},
+  svg::{HostReads, element::SvgElementKind as Tag, length::LengthAxis},
 };
+pub(super) use text_path::TextPathShape;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum ElementKind {
-  Text,
-  Tspan,
-  /// An `a`, which positions nothing.
-  Anchor,
-  TextPath,
+pub(in crate::svg::layout) struct PositionLists {
+  axes: [Box<[Length]>; 4],
+  angles: Vec<f32>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum LengthAdjust {
-  Spacing,
-  SpacingAndGlyphs,
-}
-
-/// The path a `textPath` sets text along and where on it the text starts.
-struct TextPath {
-  start_offset: f32,
-  path: Rc<TextPathShape>,
-}
-
-/// The fill and stroke a decoration line is painted with.
-struct DecorationStyle {
-  fill: Option<Fill>,
-  stroke: Option<Stroke>,
-}
-
-/// The decoration lines an element is drawn with, shared with the elements they come from.
-#[derive(Clone, Default)]
-struct Decorations {
-  underline: Option<Rc<DecorationStyle>>,
-  overline: Option<Rc<DecorationStyle>>,
-  line_through: Option<Rc<DecorationStyle>>,
-}
-
-/// An element of a `text`, Blink's `LayoutSVGText`, `LayoutSVGTSpan`, `LayoutSVGInline`, or
-/// `LayoutSVGTextPath`, with what it positions and paints its characters with.
-struct TextElement {
-  styled: Styled,
-  kind: ElementKind,
-  /// The `x`, `y`, `dx`, `dy` and `rotate` lists of a `text` or a `tspan`.
-  positions: Option<Rc<PositionLists>>,
-  /// A positive `textLength`, in user units.
-  text_length: Option<f32>,
-  length_adjust: LengthAdjust,
-  /// The path of a `textPath`, none when it names no shape.
-  text_path: Option<TextPath>,
-  fill: Option<Fill>,
-  stroke: Option<Stroke>,
-  stroke_first: bool,
-  visible: bool,
-  decorations: Decorations,
-  /// The `opacity` of it and the elements between it and the `text`, which groups its glyphs.
-  opacity: f32,
-}
-
-/// A `text` as the boxes inline layout collects. A box's origin is the index of its element, and a
-/// text's that of the element it sits in.
-struct TextContent {
-  root: RenderNode,
-  elements: Vec<TextElement>,
-}
-
-impl TextContent {
-  /// The index of the element the box `node` of this content belongs to.
-  fn element_index(node: &RenderNode) -> usize {
-    match node.origin {
-      NodeOrigin::Authored { source_order } => source_order,
-      _ => 0,
-    }
+fn lengths(value: &str) -> Option<Box<[Length]>> {
+  let mut input = Parser::new(value);
+  let mut list = Vec::new();
+  while !input.is_exhausted() {
+    list.push(Length::from_css_in(&mut input, ParseMode::SvgAttribute).ok()?);
+    let _ = input.try_parse(Parser::expect_comma);
   }
+  Some(list.into())
+}
 
-  /// The element the box `node` of this content belongs to.
-  fn element(&self, node: &RenderNode) -> &TextElement {
-    &self.elements[Self::element_index(node)]
+const LINES: [TextDecorationLines; 3] = [
+  TextDecorationLines::OVERLINE,
+  TextDecorationLines::UNDERLINE,
+  TextDecorationLines::LINE_THROUGH,
+];
+
+/// Only SVG data lives outside the CSS box tree. The owner of each decoration supplies its paint.
+struct Span {
+  lists: Option<Rc<PositionLists>>,
+  path: Option<(Rc<TextPathShape>, f32)>,
+  on_path: bool,
+  length: Option<f32>,
+  stretch: bool,
+  opacity: f32,
+  visible: bool,
+  stroke_first: bool,
+  fill: Option<Fill>,
+  stroke: Option<Stroke>,
+  lines: [Option<usize>; 3],
+}
+
+fn owner(node: &RenderNode) -> usize {
+  match node.origin {
+    NodeOrigin::Authored { source_order } => source_order,
+    _ => 0,
   }
 }
 
 impl SvgLayout<'_> {
-  /// Lays out the `text` element into `parent`.
   pub(super) fn convert_text(&mut self, text: &Styled, scope: &Scope, parent: &mut Container) {
     self.read(HostReads {
-      color: false,
       fonts: true,
+      color: false,
     });
-
-    let Some(content) = self.text_content(text, scope) else {
+    let mut spans = Vec::new();
+    let Some(root) = self.inline(text, scope, None, &mut spans) else {
       return;
     };
-    let data = InlineNode::svg_text(&content.root).prepare_layout();
-    let svg_data = attributes::SvgInlineNodeData::new(&content, &data, scope.view_box);
-    let fragments = line::TextFragment::lay_out(&content, &data, &svg_data);
-
-    if let Some(laid_out) =
-      layout_algorithm::lay_out(&content, &svg_data, &fragments, &mut self.budget)
-    {
-      self.paint_text(&laid_out, parent);
+    let data = InlineNode::svg_text(&root).prepare_layout();
+    let mut line = position::Line::default();
+    if let Some(bounds) = line.layout(&root, &data, &spans, scope.view_box, &mut self.budget) {
+      self.draw_text(&line.runs, &spans, bounds, parent);
     }
   }
 
-  /// The boxes of `text`, none once the budget is spent.
-  fn text_content(&mut self, text: &Styled, scope: &Scope) -> Option<TextContent> {
-    let decorations = self.outer_decorations(text.index);
-    let root = self.text_element(text.clone(), ElementKind::Text, None, decorations, scope);
-    let mut elements = vec![root];
-    let children = self.text_children(scope, 0, &mut elements)?;
-    let mut root = RenderNode::new(
-      text.context.clone(),
-      NodeOrigin::Authored { source_order: 0 },
-      None,
-      Some(children.into()),
-    );
-
-    root.force_inline_layout = true;
-
-    Some(TextContent { root, elements })
-  }
-
-  /// The boxes of the children of the element `parent`, each element costing an instance of the
-  /// budget. An element that is not rendered leaves its characters out, as Blink makes no layout
-  /// object for it.
-  fn text_children(
+  fn inline(
     &mut self,
+    node: &Styled,
     scope: &Scope,
-    parent: usize,
-    elements: &mut Vec<TextElement>,
-  ) -> Option<Vec<RenderNode>> {
-    let (parent_index, parent_kind) = (elements[parent].styled.index, elements[parent].kind);
-    let parent_context = elements[parent].styled.context.clone();
-    let document = self.document;
+    parent: Option<usize>,
+    spans: &mut Vec<Span>,
+  ) -> Option<RenderNode> {
+    let index = node.index;
+    let style = node.style();
+    let id = spans.len();
+    let mut declared = style.visual_data.text_decoration_line.unwrap_or_default();
+    let (mut lines, opacity) = if let Some(p) = parent {
+      (
+        spans[p].lines,
+        spans[p].opacity * style.svg_data.opacity.0.clamp(0., 1.),
+      )
+    } else {
+      let mut ancestor = self.document.elements[index].parent;
+      while let Some(i) = ancestor {
+        declared |= self
+          .styled_in_place(i)
+          .style()
+          .visual_data
+          .text_decoration_line
+          .unwrap_or_default();
+        ancestor = self.document.elements[i].parent;
+      }
+      ([None; 3], 1.)
+    };
+    for (line, owner) in LINES.into_iter().zip(&mut lines) {
+      if declared.contains(line) {
+        *owner = Some(id);
+      }
+    }
+    let lists = matches!(node.kind, Tag::Text | Tag::Tspan).then(|| {
+      if let Some(lists) = self.position_lists.get(&index) {
+        return Rc::clone(lists);
+      }
+      let lists = Rc::new(PositionLists {
+        axes: ["x", "y", "dx", "dy"].map(|key| {
+          self
+            .attribute(index, key)
+            .and_then(lengths)
+            .unwrap_or_default()
+        }),
+        angles: self.number_list(index, "rotate").unwrap_or_default(),
+      });
+      self.position_lists.insert(index, Rc::clone(&lists));
+      lists
+    });
+    let on_path = node.kind == Tag::TextPath;
+    let length = self
+      .length_attribute(index, "textLength")
+      .filter(|_| on_path || lists.is_some())
+      .map(|v| self.px(node, scope, &v, LengthAxis::X))
+      .filter(|v| *v > 0.);
+    spans.push(Span {
+      lines,
+      opacity,
+      lists,
+      length,
+      on_path,
+      path: if on_path {
+        self.baseline_path(node, scope)
+      } else {
+        None
+      },
+      stretch: self.attribute(index, "lengthAdjust") == Some("spacingAndGlyphs"),
+      visible: style.inherited_data.visibility == Visibility::Visible,
+      stroke_first: style.svg_inherited_data.paint_order.strokes_first(),
+      fill: self.resolve_fill(node, true, scope),
+      stroke: self.resolve_stroke(node, true, scope),
+    });
+    let origin = NodeOrigin::Authored { source_order: id };
     let mut children = Vec::new();
-
-    for &child in &document.elements[parent_index].children {
-      let kind = match document.elements[child].kind {
-        SvgElementKind::CharacterData => {
-          let NodeKind::Text(data) = &self.styles.node(child).kind else {
-            continue;
-          };
-
-          if self.budget.spend_text_bytes(data.text.len()) {
-            children.push(text_box(&parent_context, parent, &data.text));
+    for &i in &self.document.elements[index].children {
+      match self.document.elements[i].kind {
+        Tag::CharacterData => {
+          if let NodeKind::Text(data) = &self.styles.node(i).kind
+            && self.budget.spend_text_bytes(data.text.len())
+          {
+            let text = Node::text(data.text.replace(['\t', '\r', '\n'], " "));
+            let mut run = RenderNode::new(
+              BoxStyle::for_anonymous(&node.context),
+              origin,
+              Some(text),
+              None,
+            );
+            run.is_text_run = true;
+            children.push(run);
           }
-
           continue;
         }
-        SvgElementKind::Tspan => ElementKind::Tspan,
-        SvgElementKind::G if self.styles.node(child).tag_name() == Some("a") => ElementKind::Anchor,
-        // A `textPath` is only a direct child of a `text`.
-        SvgElementKind::TextPath if parent_kind == ElementKind::Text => ElementKind::TextPath,
+        Tag::Tspan => {}
+        Tag::G if self.styles.node(i).tag_name() == Some("a") => {}
+        Tag::TextPath if id == 0 => {}
         _ => continue,
-      };
-
+      }
       if !self.budget.spend_instance() {
         return None;
       }
-
-      let styled = self.styled(child, &parent_context);
-
-      if !self.is_visible_element(&styled, scope) {
-        continue;
+      let child = self.styled(i, &node.context);
+      if self.is_visible_element(&child, scope) {
+        children.push(self.deeper(|layout| layout.inline(&child, scope, Some(id), spans))??);
       }
+    }
+    let mut context = node.context.clone();
+    if parent.is_some() {
+      let base = &context.style.base_data;
+      if (base.display, base.position, base.float)
+        != (Display::Inline, Position::Static, Float::None)
+      {
+        let base = context.style_mut().base_data_mut();
+        base.display = Display::Inline;
+        base.position = Position::Static;
+        base.float = Float::None;
+      }
+    }
+    let mut result = RenderNode::new(context, origin, None, Some(children.into()));
+    result.force_inline_layout = parent.is_none();
+    Some(result)
+  }
 
-      let decorations = elements[parent].decorations.clone();
-      let mut element = self.text_element(
-        styled,
-        kind,
-        Some(decorations),
-        TextDecorationLines::empty(),
-        scope,
-      );
-
-      element.opacity *= elements[parent].opacity;
-
-      let id = elements.len();
-      let context = inline_context(element.styled.context.clone());
-
-      elements.push(element);
-
-      if !self.budget.enter() {
+  fn baseline_path(&mut self, node: &Styled, scope: &Scope) -> Option<(Rc<TextPathShape>, f32)> {
+    let id = self.href_target(node.index)?;
+    if !self.text_paths.contains_key(&id) {
+      let target = self.styled_in_place(id);
+      if !target.kind.is_shape() {
         return None;
       }
-
-      let grandchildren = self.text_children(scope, id, elements);
-
-      self.budget.leave();
-
-      children.push(RenderNode::new(
-        context,
-        NodeOrigin::Authored { source_order: id },
-        None,
-        Some(grandchildren?.into()),
-      ));
+      let transform = self.resolve_transform(&target, scope);
+      let path = self
+        .shape_commands(&target, scope)?
+        .into_iter()
+        .map(|c| c.transformed(transform))
+        .collect();
+      self
+        .text_paths
+        .insert(id, Rc::new(TextPathShape::new(path)));
     }
-
-    Some(children)
-  }
-
-  /// The element `styled` of a `text`, decorated by its `parent`'s lines and those it declares, and
-  /// the `text` itself also by the `outer` lines the elements above it declare.
-  fn text_element(
-    &mut self,
-    styled: Styled,
-    kind: ElementKind,
-    parent: Option<Decorations>,
-    outer: TextDecorationLines,
-    scope: &Scope,
-  ) -> TextElement {
-    let index = styled.index;
-    let text_length = (kind != ElementKind::Anchor)
-      .then(|| self.length_attribute(index, "textLength"))
-      .flatten()
-      .map(|length| self.px(&styled, scope, &length, LengthAxis::X))
-      .filter(|length| *length > 0.0);
-    let length_adjust = if self.attribute(index, "lengthAdjust") == Some("spacingAndGlyphs") {
-      LengthAdjust::SpacingAndGlyphs
-    } else {
-      LengthAdjust::Spacing
+    let path = self.text_paths.get(&id)?;
+    self
+      .budget
+      .spend_painted(path.commands.len())
+      .then_some(())?;
+    let start = match self.length_attribute(node.index, "startOffset") {
+      Some(Length::Percentage(p)) => path.length() * p / 100.,
+      Some(v) => self.px(node, scope, &v, LengthAxis::X),
+      None => 0.,
     };
-    let positions =
-      matches!(kind, ElementKind::Text | ElementKind::Tspan).then(|| self.position_lists(index));
-    let text_path = (kind == ElementKind::TextPath)
-      .then(|| self.text_path(&styled, scope))
-      .flatten();
-    let style = styled.style();
-    let stroke_first = style.svg_inherited_data.paint_order.strokes_first();
-    let visible = style.inherited_data.visibility == Visibility::Visible;
-    let opacity = if kind == ElementKind::Text {
-      1.0
-    } else {
-      style.svg_data.opacity.0.clamp(0.0, 1.0)
-    };
-
-    TextElement {
-      fill: self.resolve_fill(&styled, true, scope),
-      stroke: self.resolve_stroke(&styled, true, scope),
-      decorations: self.decorations(&styled, scope, parent, outer),
-      stroke_first,
-      visible,
-      opacity,
-      positions,
-      text_length,
-      length_adjust,
-      text_path,
-      kind,
-      styled,
-    }
+    Some((Rc::clone(path), start))
   }
-
-  /// The decorations of an element: each line is drawn in the fill and stroke of the nearest
-  /// element that declares it, up to the `text`, which stands for the elements above it.
-  fn decorations(
-    &mut self,
-    styled: &Styled,
-    scope: &Scope,
-    parent: Option<Decorations>,
-    outer: TextDecorationLines,
-  ) -> Decorations {
-    let declared = styled
-      .style()
-      .visual_data
-      .text_decoration_line
-      .unwrap_or_default()
-      | outer;
-    let parent = parent.unwrap_or_default();
-
-    if declared.is_empty() {
-      return parent;
-    }
-
-    let own = Rc::new(DecorationStyle {
-      fill: self.resolve_fill(styled, true, scope),
-      stroke: self.resolve_stroke(styled, true, scope),
-    });
-    let line = |line, inherited: Option<Rc<DecorationStyle>>| {
-      if declared.contains(line) {
-        Some(Rc::clone(&own))
-      } else {
-        inherited
-      }
-    };
-
-    Decorations {
-      underline: line(TextDecorationLines::UNDERLINE, parent.underline),
-      overline: line(TextDecorationLines::OVERLINE, parent.overline),
-      line_through: line(TextDecorationLines::LINE_THROUGH, parent.line_through),
-    }
-  }
-
-  /// The decoration lines the elements above the one at `index` declare.
-  fn outer_decorations(&self, index: usize) -> TextDecorationLines {
-    let mut lines = TextDecorationLines::empty();
-    let mut outer = self.document.elements[index].parent;
-
-    while let Some(ancestor) = outer {
-      if let Some(declared) = self
-        .styled_in_place(ancestor)
-        .style()
-        .visual_data
-        .text_decoration_line
-      {
-        lines |= declared;
-      }
-
-      outer = self.document.elements[ancestor].parent;
-    }
-
-    lines
-  }
-
-  /// The path a `textPath` runs along, none when invalid or past the budget.
-  fn text_path(&mut self, text_path: &Styled, scope: &Scope) -> Option<TextPath> {
-    let linked = self.href_target(text_path.index)?;
-    let path = match self.text_paths.get(&linked) {
-      Some(path) => Rc::clone(path),
-      None => {
-        let linked_styled = self.styled_in_place(linked);
-
-        if !linked_styled.kind.is_shape() {
-          return None;
-        }
-
-        let commands = self.shape_commands(&linked_styled, scope)?;
-        let transform = self.resolve_transform(&linked_styled, scope);
-        let path = Rc::new(TextPathShape::new(
-          commands
-            .into_iter()
-            .map(|command| command.transformed(transform))
-            .collect(),
-        ));
-
-        self.text_paths.insert(linked, Rc::clone(&path));
-        path
-      }
-    };
-
-    if !self.budget.spend_painted(path.commands.len()) {
-      return None;
-    }
-
-    let start_offset = match self.length_attribute(text_path.index, "startOffset") {
-      // A percentage is a distance along the whole path.
-      Some(Length::Percentage(percent)) => path.length() * percent / 100.0,
-      Some(length) => self.px(text_path, scope, &length, LengthAxis::X),
-      None => 0.0,
-    };
-
-    Some(TextPath { start_offset, path })
-  }
-}
-
-/// The box of a text node in the element `element`, with its line breaks and tabs as spaces, as
-/// Blink's `LayoutSVGInlineText` normalizes them.
-fn text_box(parent: &RenderContext, element: usize, text: &str) -> RenderNode {
-  let mut node = RenderNode::new(
-    RenderContext::for_anonymous(parent),
-    NodeOrigin::Authored {
-      source_order: element,
-    },
-    Some(Node::text(text.replace(['\t', '\n', '\r'], " "))),
-    None,
-  );
-
-  node.is_text_run = true;
-  node
-}
-
-/// `context` as an inline box, which an element of a `text` is whatever its `display`, `position`,
-/// or `float`.
-fn inline_context(mut context: RenderContext) -> RenderContext {
-  let base = &context.style.base_data;
-
-  if base.display != Display::Inline
-    || base.position != Position::Static
-    || base.float != Float::None
-  {
-    let base = context.style_mut().base_data_mut();
-
-    base.display = Display::Inline;
-    base.position = Position::Static;
-    base.float = Float::None;
-  }
-
-  context
 }

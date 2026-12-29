@@ -7,27 +7,21 @@ use crate::style::{
   parse_comma_list,
 };
 
-/// Per-axis repeat style.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub enum BackgroundRepeatStyle {
-  /// Tile as many times as needed with no extra spacing
-  #[default]
-  Repeat,
-  /// Do not tile on this axis
-  NoRepeat,
-  /// Distribute leftover space evenly between tiles; edges flush with sides
-  Space,
-  /// Scale tile so an integer number fits exactly
-  Round,
+impl_css_enum! {
+  /// Per-axis repeat style.
+  #[derive(Debug, Clone, Copy, PartialEq, Default)]
+  pub enum BackgroundRepeatStyle {
+    /// Tile as many times as needed with no extra spacing
+    #[default]
+    Repeat => "repeat",
+    /// Do not tile on this axis
+    NoRepeat => "no-repeat",
+    /// Distribute leftover space evenly between tiles; edges flush with sides
+    Space => "space",
+    /// Scale tile so an integer number fits exactly
+    Round => "round",
+  }
 }
-
-impl_css_enum!(
-  BackgroundRepeatStyle,
-  "repeat" => BackgroundRepeatStyle::Repeat,
-  "no-repeat" => BackgroundRepeatStyle::NoRepeat,
-  "space" => BackgroundRepeatStyle::Space,
-  "round" => BackgroundRepeatStyle::Round,
-);
 
 /// Combined repeat for X and Y axes.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -43,14 +37,6 @@ impl BackgroundRepeat {
   /// Returns a repeat value that tiles on both the X and Y axes.
   pub const fn repeat() -> Self {
     Self(BackgroundRepeatStyle::Repeat, BackgroundRepeatStyle::Repeat)
-  }
-
-  /// Returns a repeat value that does not tile on either axis.
-  pub(crate) const fn no_repeat() -> Self {
-    Self(
-      BackgroundRepeatStyle::NoRepeat,
-      BackgroundRepeatStyle::NoRepeat,
-    )
   }
 
   /// Returns a repeat value that distributes leftover space evenly between tiles; edges flush with sides.

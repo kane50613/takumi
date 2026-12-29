@@ -1,11 +1,10 @@
 use std::fmt;
 
-use cssparser::{Parser, match_ignore_ascii_case};
+use cssparser::Parser;
 
 use crate::style::{
   ComputedValue, FromCss, Length, NonNegative, ParseMode, ParseResult, SizingContext, ToCss,
   parse_calc_number_expression,
-  tw::{Namespace, TailwindPropertyParser},
 };
 
 /// Represents a line height value.
@@ -24,27 +23,6 @@ pub enum LineHeight {
 impl From<Length> for LineHeight {
   fn from(value: Length) -> Self {
     Self::Length(value)
-  }
-}
-
-impl TailwindPropertyParser for LineHeight {
-  // Spacing second: `leading-7` multiplies `--spacing`, `leading-tight` reads
-  // `--leading-tight`.
-  const NAMESPACES: &'static [Namespace] = &[Namespace::Leading, Namespace::Spacing];
-
-  fn parse_tw(token: &str) -> Option<Self> {
-    match_ignore_ascii_case! {&token,
-      "none" => Some(LineHeight::Unitless(1.0)),
-      "tight" => Some(LineHeight::Unitless(1.25)),
-      "snug" => Some(LineHeight::Unitless(1.375)),
-      "normal" => Some(LineHeight::Unitless(1.5)),
-      "relaxed" => Some(LineHeight::Unitless(1.625)),
-      "loose" => Some(LineHeight::Unitless(2.0)),
-      _ => token
-        .parse()
-        .ok()
-        .map(|value| LineHeight::Length(Length::from_spacing(value))),
-    }
   }
 }
 
@@ -90,11 +68,11 @@ impl LineHeight {
 
 impl NonNegative for LineHeight {
   /// Blink's `ConsumeLineHeight`, which takes a non-negative number or length.
-  fn non_negative(self) -> Option<Self> {
+  fn restrict(&mut self) -> bool {
     match self {
-      Self::Unitless(value) if value < 0.0 => None,
-      Self::Length(length) => length.non_negative().map(Self::Length),
-      value => Some(value),
+      Self::Unitless(value) if *value < 0.0 => false,
+      Self::Length(length) => length.restrict(),
+      _ => true,
     }
   }
 
@@ -130,9 +108,7 @@ impl ToCss for LineHeight {
 #[cfg(test)]
 mod tests {
   use crate::{
-    style::{
-      ComputedValue, FromCssStr, Length, LineHeight, SizingContext, tw::TailwindPropertyParser,
-    },
+    style::{ComputedValue, FromCssStr, Length, LineHeight, SizingContext},
     viewport::Viewport,
   };
 
@@ -165,21 +141,5 @@ mod tests {
 
     line_height.make_computed(&sizing);
     assert_eq!(line_height, LineHeight::Length(Length::Px(24.0)));
-  }
-
-  #[test]
-  fn tailwind_spacing_scale_uses_absolute_length() {
-    assert_eq!(
-      LineHeight::parse_tw("7"),
-      Some(LineHeight::Length(Length::Rem(1.75)))
-    );
-  }
-
-  #[test]
-  fn tailwind_arbitrary_percentage_is_supported() {
-    assert_eq!(
-      LineHeight::parse_tw_with_arbitrary("[90%]"),
-      Some(LineHeight::Length(Length::Percentage(90.0)))
-    );
   }
 }

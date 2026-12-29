@@ -10,7 +10,7 @@ use smallvec::SmallVec;
 
 use crate::resources::image::ImageSource;
 use crate::{
-  context::RenderContext,
+  context::ResolvedStyle,
   geometry::{ComputedLayout, Point, Rect, Size},
   layout::{border::BorderProperties, node::resolve_image, tree::StitchedFragment},
   layout_unit::{
@@ -139,7 +139,7 @@ impl<'s> FillLayers<'s> {
     &self,
     images: &'i [BackgroundImage],
     paint_context: &BoxBackgroundPaintContext,
-    context: &RenderContext,
+    context: &ResolvedStyle,
   ) -> Vec<BackgroundLayer<'i>> {
     images
       .iter()
@@ -178,7 +178,7 @@ impl<'s> FillLayers<'s> {
     &self,
     index: usize,
     image: &BackgroundImage,
-    context: &RenderContext,
+    context: &ResolvedStyle,
   ) -> bool {
     let tiles = |style| {
       matches!(
@@ -194,7 +194,7 @@ impl<'s> FillLayers<'s> {
       && image_is_opaque(image, context)
   }
 
-  fn layer(&self, index: usize, image: &BackgroundImage, context: &RenderContext) -> FillLayer {
+  fn layer(&self, index: usize, image: &BackgroundImage, context: &ResolvedStyle) -> FillLayer {
     let (clip, origin) = match self.kind {
       FillLayerType::Background => (self.clip, self.origin),
       FillLayerType::Mask => (
@@ -217,12 +217,12 @@ impl<'s> FillLayers<'s> {
 
 /// Blink's `FillLayer::ImageIsOpaque`. A gradient asks for its size with an empty default object
 /// size, so it never counts as opaque.
-fn image_is_opaque(image: &BackgroundImage, context: &RenderContext) -> bool {
+fn image_is_opaque(image: &BackgroundImage, context: &ResolvedStyle) -> bool {
   let BackgroundImage::Url(url) = image else {
     return false;
   };
 
-  match resolve_image(url, context) {
+  match resolve_image(url, &context.resources) {
     Ok(ImageSource::Bitmap(bitmap)) => {
       bitmap.width() > 0 && bitmap.height() > 0 && bitmap.is_opaque()
     }
@@ -281,11 +281,11 @@ struct LayerImage {
 
 impl LayerImage {
   /// A gradient has no natural sizing; a `url()` has its source's.
-  fn of(image: &BackgroundImage, context: &RenderContext) -> Self {
+  fn of(image: &BackgroundImage, context: &ResolvedStyle) -> Self {
     let BackgroundImage::Url(url) = image else {
       return Self::generated();
     };
-    let Ok(source) = resolve_image(url, context) else {
+    let Ok(source) = resolve_image(url, &context.resources) else {
       return Self::generated();
     };
     let natural = source.intrinsic_sizing();
@@ -341,13 +341,12 @@ pub struct BoxBackgroundPaintContext {
   obscuring: Rect<bool>,
   /// Blink's `DisallowBorderDerivedAdjustment`.
   disallow_border_derived_adjustment: bool,
-  /// Blink's `positioning_size_override_`: the size of the box's fragments stitched together.
-  positioning_size_override: UnitSize,
+  /// Blink's `positioning_size_override_`: the size of the box's fragments stitched together, or of
+  /// the root element's when the canvas paints its background.
+  positioning_size_override: Option<UnitSize>,
   /// Blink's `element_positioning_area_offset_`: where the fragment starts in its stitched box
   /// when its decorations slice.
   element_positioning_area_offset: UnitOffset,
-  /// Blink's `box_has_multiple_fragments_`.
-  box_has_multiple_fragments: bool,
 }
 
 impl BoxBackgroundPaintContext {
@@ -420,9 +419,37 @@ impl BoxBackgroundPaintContext {
       },
       disallow_border_derived_adjustment: box_has_multiple_fragments
         || style.inherited_data.border_collapse == BorderCollapse::Collapse,
-      positioning_size_override,
+      positioning_size_override: box_has_multiple_fragments.then_some(positioning_size_override),
       element_positioning_area_offset,
-      box_has_multiple_fragments,
+    }
+  }
+
+  /// The context of the `canvas`, which paints a background positioned in `root`, the root
+  /// element's box, as Blink's `BoxBackgroundPaintContext(const LayoutView&, …)` sets it up.
+  /// <https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/core/paint/box_background_paint_context.cc>
+  pub(crate) fn canvas(canvas: ComputedLayout, root: StitchedFragment) -> Self {
+    let positioning = root.stitched;
+
+    Self {
+      disallow_border_derived_adjustment: true,
+      positioning_size_override: Some(UnitSize {
+        width: LayoutUnit::from_float_round(positioning.size.width),
+        height: LayoutUnit::from_float_round(positioning.size.height),
+      }),
+      element_positioning_area_offset: UnitOffset {
+        left: LayoutUnit::from_float_round(canvas.location.x - root.layout.location.x),
+        top: LayoutUnit::from_float_round(
+          canvas.location.y - root.layout.location.y + root.block_offset,
+        ),
+      },
+      ..Self::mask(
+        ComputedLayout {
+          border: positioning.border,
+          padding: positioning.padding,
+          ..canvas
+        },
+        canvas.location,
+      )
     }
   }
 
@@ -447,21 +474,20 @@ impl BoxBackgroundPaintContext {
         left: false,
       },
       disallow_border_derived_adjustment: false,
-      positioning_size_override: UnitSize::default(),
+      positioning_size_override: None,
       element_positioning_area_offset: UnitOffset::default(),
-      box_has_multiple_fragments: false,
     }
   }
 
-  /// Blink's `NormalPositioningArea`: a fragment of a broken box positions in the stitched box.
+  /// Blink's `NormalPositioningArea`: a fragment of a broken box positions in the stitched box, and
+  /// the canvas in the root element's.
   fn normal_positioning_area(&self, paint_rect: UnitRect) -> UnitRect {
-    if self.box_has_multiple_fragments {
-      return UnitRect {
+    self
+      .positioning_size_override
+      .map_or(paint_rect, |size| UnitRect {
         offset: UnitOffset::default(),
-        size: self.positioning_size_override,
-      };
-    }
-    paint_rect
+        size,
+      })
   }
 
   /// Blink's `ContouredBorderGeometry::PixelSnappedContouredInnerBorder(...).Rect()`.

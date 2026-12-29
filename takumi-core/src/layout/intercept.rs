@@ -127,7 +127,7 @@ impl InterceptCache {
       0
     };
 
-    self.insert(key, Weighed::new(spans.clone(), size_of::<Spans>() + heap));
+    self.insert(key, Weighed::new(spans.clone(), heap));
     spans
   }
 }

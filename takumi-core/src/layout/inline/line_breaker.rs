@@ -7,7 +7,7 @@ use std::rc::Rc;
 use icu_properties::{CodePointMapData, props::BidiClass};
 
 use super::{
-  inline_break_token::InlineBreakToken,
+  inline_break_token::{BreakTokenStyle, InlineBreakToken},
   inline_item::{CollapseType, InlineItem, InlineItemType, TextItemType},
   inline_item_result::{
     HyphenResult, InlineItemResult, InlineItemResults, LayoutResult, LineBoxStrut,
@@ -21,7 +21,7 @@ use super::{
   line_info::LineInfo,
 };
 use crate::{
-  context::RenderContext,
+  context::{BoxStyle, ResolvedStyle},
   fonts::shaping::{
     harfbuzz_shaper::HarfBuzzShaper,
     shape_result::ShapeResult,
@@ -191,7 +191,7 @@ struct TrailingCollapsibleSpace {
 
 /// Blink's `ShouldApplyTextIndent`.
 fn should_apply_text_indent(
-  context: &RenderContext,
+  context: &ResolvedStyle,
   is_first_formatted_line: bool,
   is_after_forced_break: bool,
 ) -> bool {
@@ -318,14 +318,10 @@ struct FastMinTextContext {
 }
 
 impl FastMinTextContext {
-  fn hyphen_inline_size(
-    &mut self,
-    item_result: &mut InlineItemResult<'_, '_>,
-    items_data: &InlineNodeData<'_>,
-  ) -> LayoutUnit {
+  fn hyphen_inline_size(&mut self, item_result: &mut InlineItemResult<'_, '_>) -> LayoutUnit {
     *self.hyphen_inline_size.get_or_insert_with(|| {
       if item_result.hyphen.is_none() {
-        item_result.shape_hyphen(&items_data.fonts);
+        item_result.shape_hyphen();
       }
 
       item_result
@@ -343,7 +339,6 @@ impl FastMinTextContext {
     end_offset: usize,
     has_hyphen: bool,
     item_result: &mut InlineItemResult<'_, '_>,
-    items_data: &InlineNodeData<'_>,
   ) {
     let mut width = if shape_result.is_ltr()
       && shape_result.is_start_safe_to_break()
@@ -357,7 +352,7 @@ impl FastMinTextContext {
     };
 
     if has_hyphen {
-      width += self.hyphen_inline_size(item_result, items_data);
+      width += self.hyphen_inline_size(item_result);
     }
 
     self.min_inline_size = self.min_inline_size.max(width);
@@ -401,9 +396,8 @@ pub(crate) struct LineBreaker<'a, 'b, 'c> {
   /// the next line resumes it.
   #[cfg(feature = "fragmentation")]
   resume_block_in_inline_in_same_flow: bool,
-  current_style: Option<&'c RenderContext>,
-  break_iterator: Rc<LineBreakIterator<'a>>,
-  shaper: Rc<HarfBuzzShaper<'a>>,
+  current_style: Option<BreakTokenStyle>,
+  break_iterator: LineBreakIterator<'a>,
   hyphen_index: Option<usize>,
   has_any_hyphens: bool,
   trailing_collapsible_space: Option<TrailingCollapsibleSpace>,
@@ -430,7 +424,7 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
     atomic_inline: &'b mut dyn AtomicInlineLayout<'c>,
     exclusion_space: &'b mut ExclusionSpace,
   ) -> Self {
-    let break_iterator = Rc::new(items_data.break_iterator(BreakOptions::default()));
+    let break_iterator = items_data.break_iterator(BreakOptions::default());
     let mut line_breaker = Self {
       node,
       items_data,
@@ -468,7 +462,6 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
       resume_block_in_inline_in_same_flow: false,
       current_style: None,
       break_iterator,
-      shaper: Rc::new(HarfBuzzShaper::new(&items_data.text_content)),
       hyphen_index: None,
       has_any_hyphens: false,
       trailing_collapsible_space: None,
@@ -489,7 +482,7 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
     {
       line_breaker.current = break_token.start;
       line_breaker.is_forced_break = break_token.is_forced_break;
-      line_breaker.set_current_style(items_data.break_token_context(style, &node.block.context));
+      line_breaker.set_current_style(style);
     }
 
     line_breaker
@@ -503,7 +496,7 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
     &self.items_data.items
   }
 
-  fn block_context(&self) -> &'c RenderContext {
+  fn block_context(&self) -> &'c BoxStyle {
     &self.node.block.context
   }
 
@@ -711,7 +704,7 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
     let item_result = &mut item_results[index];
 
     if item_result.hyphen.is_none() {
-      item_result.shape_hyphen(&self.items_data.fonts);
+      item_result.shape_hyphen();
       self.has_any_hyphens = true;
     }
 
@@ -832,7 +825,7 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
     // The line starts in the style the last one ended with, or the block's.
     self.override_break_anywhere = false;
     self.disable_score_line_break = self.auto_wrap
-      && self.current_style.is_some_and(|context| {
+      && self.current_context().is_some_and(|context| {
         context
           .style
           .inherited_data
@@ -842,7 +835,7 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
     self.disable_bisect_line_break = false;
 
     if self.current_style.is_none() {
-      self.set_current_style(line_style);
+      self.set_current_style(BreakTokenStyle::Block);
     }
 
     self.hyphen_index = None;
@@ -1324,8 +1317,6 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
   /// Blink's `ShapeText`: shapes `start..end` of the item again, with its spacing.
   fn shape_text(
     items_data: &InlineNodeData<'_>,
-    shaper: &HarfBuzzShaper,
-    text: &str,
     item: &InlineItem<'_>,
     start: usize,
     end: usize,
@@ -1337,10 +1328,12 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
         item.direction(),
       ));
     };
-    let font = items_data.fonts.get(object.context());
+    let text = &items_data.text_content;
+    let shaper = HarfBuzzShaper::new(text);
+    let font = object.context().inline_font();
     let mut shape_result = match &items_data.segments {
       Some(segments) => {
-        segments.shape_text(shaper, &font, item.direction(), start, end, item.index)
+        segments.shape_text(&shaper, &font, item.direction(), start, end, item.index)
       }
       None => {
         let mut range = item.create_run_segmenter_range();
@@ -1386,40 +1379,42 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
     debug_assert_eq!(item_shape_result.end_index() as usize, item.end_offset());
 
     let items_data = self.items_data;
-    let text = self.text();
-    let break_iterator = Rc::clone(&self.break_iterator);
-    let shaper = Rc::clone(&self.shaper);
-    let mut breaker = ShapingLineBreaker::new(item_shape_result, &break_iterator, |start, end| {
-      Self::shape_text(items_data, &shaper, text, item, start, end)
-    });
-
-    breaker.set_line_start(line_info.start_offset());
-    breaker.set_is_after_forced_break(self.previous_line_had_forced_break);
-
-    // Kerning between the last character and trailing spaces shows only where the end does.
-    if !line_info.needs_accurate_end_position() && !item_needs_accurate_end_position(item) {
-      breaker.set_dont_reshape_end_if_at_space();
-    }
-
-    if self.break_at.is_set() {
-      let should_break = self.break_text_at(result_index, item_index, &mut breaker, line_info);
-
-      return if should_break {
-        BreakResult::BreakAt
-      } else {
-        BreakResult::Success
-      };
-    }
-
-    // Under `break-word`, an overflowing item rewinds the line, so its result is not needed.
-    if self.break_anywhere_if_overflow && !self.override_break_anywhere {
-      breaker.set_no_result_if_overflow();
-    }
-
     let mut result = ShapingLineBreakerResult::default();
     let mut inline_size;
 
     loop {
+      let mut breaker =
+        ShapingLineBreaker::new(item_shape_result, &self.break_iterator, |start, end| {
+          Self::shape_text(items_data, item, start, end)
+        });
+
+      breaker.set_line_start(line_info.start_offset());
+      breaker.set_is_after_forced_break(self.previous_line_had_forced_break);
+
+      // Kerning between the last character and trailing spaces shows only where the end does.
+      if !line_info.needs_accurate_end_position() && !item_needs_accurate_end_position(item) {
+        breaker.set_dont_reshape_end_if_at_space();
+      }
+
+      if self.break_at.is_set() {
+        let should_break = self.break_text_at(result_index, &mut breaker, line_info);
+
+        if line_info.results[result_index].length() > 0 && self.break_at.is_hyphenated {
+          self.add_hyphen(&mut line_info.results, result_index);
+        }
+        self.trailing_whitespace = WhitespaceState::None;
+        return if should_break {
+          BreakResult::BreakAt
+        } else {
+          BreakResult::Success
+        };
+      }
+
+      // Under `break-word`, an overflowing item rewinds the line, so its result is not needed.
+      if self.break_anywhere_if_overflow && !self.override_break_anywhere {
+        breaker.set_no_result_if_overflow();
+      }
+
       let start_offset = line_info.results[result_index].start_offset();
       let Some(shape_result) = breaker.shape_line(
         start_offset,
@@ -1502,9 +1497,8 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
 
   /// Blink's `BreakTextAt`.
   fn break_text_at<S: FnMut(usize, usize) -> Rc<ShapeResult>>(
-    &mut self,
+    &self,
     result_index: usize,
-    item_index: usize,
     breaker: &mut ShapingLineBreaker<'_, S>,
     line_info: &mut LineInfo<'a, 'c>,
   ) -> bool {
@@ -1521,25 +1515,18 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
       item_result.text_offset.end = self.break_at.end.text_offset;
     }
 
-    let _ = item_index;
-
     if item_result.length() > 0 {
       let shape_result =
         breaker.shape_line_at(item_result.start_offset(), item_result.end_offset());
 
       item_result.inline_size = shape_result.snapped_width().clamp_negative_to_zero();
       item_result.shape_result = Some(Rc::new(shape_result));
-
-      if self.break_at.is_hyphenated {
-        self.add_hyphen(&mut line_info.results, result_index);
-      }
     } else {
       debug_assert_eq!(item_result.inline_size, LayoutUnit::ZERO);
       debug_assert!(!self.break_at.is_hyphenated);
     }
 
     line_info.results[result_index].can_break_after = true;
-    self.trailing_whitespace = WhitespaceState::None;
     should_break
   }
 
@@ -1689,7 +1676,6 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
           non_hangable_run_end,
           has_hyphen,
           &mut line_info.results[result_index],
-          self.items_data,
         );
       }
 
@@ -1789,8 +1775,6 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
 
     let end_result = Self::shape_text(
       self.items_data,
-      &self.shaper,
-      self.text(),
       item,
       last_safe.max(start_offset),
       end_offset,
@@ -2337,19 +2321,13 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
         };
         // The item's font must have a primary font; tab stops come from the block's, as Blink's
         // `InlineNode::FontForTab`.
-        if self
-          .items_data
-          .fonts
-          .get(object.context())
-          .primary_font()
-          .is_none()
-        {
+        if object.context().inline_font().primary_font().is_none() {
           self.handle_empty_text(item_index, line_info);
 
           return;
         }
 
-        let font = self.items_data.fonts.get(self.block_context());
+        let font = self.block_context().inline_font();
         // Tab stops count from the container's edge, not from the floats beside the line.
         let shape_result = Rc::new(ShapeResult::create_for_tabulation_characters(
           &font,
@@ -2937,7 +2915,7 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
 
     let was_auto_wrap = self.auto_wrap;
 
-    self.set_current_style(object.context());
+    self.set_current_style(BreakTokenStyle::Item(item_index));
     self.move_to_next_of_item(item_index);
 
     debug_assert!(!line_info.results[result_index].can_break_after);
@@ -2981,9 +2959,7 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
     }
 
     let was_auto_wrap = self.auto_wrap;
-    let parent = self
-      .items_data
-      .parent_context(item_index, self.block_context());
+    let parent = self.items_data.parent_style(item_index);
 
     self.set_current_style(parent);
     self.move_to_next_of_item(item_index);
@@ -3011,7 +2987,7 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
       let end_offset = item_result.end_offset();
       let preceded_by_breakable_space =
         end_offset > 0 && is_breakable_space(char_before(text, end_offset));
-      let current_style = self.current_style.map(|context| &context.style);
+      let current_style = self.current_context().map(|context| &context.style);
 
       item_result.can_break_after = is_breakable_space(char_at(text, end_offset))
         && (current_style.is_none_or(|style| !should_break_only_after_white_space(style))
@@ -3101,8 +3077,8 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
 
         let was_current_style = self.current_style;
 
-        if let Some(object) = item.layout_object {
-          self.set_current_style(object.context());
+        if item.layout_object.is_some() {
+          self.set_current_style(BreakTokenStyle::Item(item.index));
         }
 
         let item_result_before = line_info.results[i].clone();
@@ -3434,16 +3410,16 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
     &self,
     item_result_index: usize,
     line_info: &LineInfo<'a, 'c>,
-  ) -> &'c RenderContext {
+  ) -> BreakTokenStyle {
     let results = &line_info.results;
     let item = results[item_result_index].item;
 
     if matches!(
       item.item_type,
       InlineItemType::Text | InlineItemType::CloseTag
-    ) && let Some(object) = item.layout_object
+    ) && item.layout_object.is_some()
     {
-      return object.context();
+      return BreakTokenStyle::Item(item.index);
     }
 
     // An item before it that knows the style.
@@ -3452,14 +3428,12 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
 
       match item.item_type {
         InlineItemType::Text | InlineItemType::OpenTag => {
-          if let Some(object) = item.layout_object {
-            return object.context();
+          if item.layout_object.is_some() {
+            return BreakTokenStyle::Item(item.index);
           }
         }
         InlineItemType::CloseTag => {
-          return self
-            .items_data
-            .parent_context(result.item_index, self.block_context());
+          return self.items_data.parent_style(result.item_index);
         }
         _ => {}
       }
@@ -3470,29 +3444,30 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
       .break_token
       .as_ref()
       .and_then(|break_token| break_token.style)
-      .map_or(line_info.line_style, |style| {
-        self
-          .items_data
-          .break_token_context(style, self.block_context())
-      })
+      .unwrap_or(BreakTokenStyle::Block)
+  }
+
+  fn current_context(&self) -> Option<&'c BoxStyle> {
+    self.current_style.map(|style| {
+      self
+        .items_data
+        .break_token_context(style, self.block_context())
+    })
   }
 
   /// Blink's `SetCurrentStyle`.
-  fn set_current_style(&mut self, style: &'c RenderContext) {
-    if self
-      .current_style
-      .is_some_and(|current_style| current_style.box_id() == style.box_id())
-    {
-      return;
+  fn set_current_style(&mut self, style: BreakTokenStyle) {
+    if self.current_style != Some(style) {
+      self.set_current_style_force(style);
     }
-
-    self.set_current_style_force(style);
   }
 
   /// Blink's `SetCurrentStyleForce`: wrapping and breaking rules from `style`.
-  fn set_current_style_force(&mut self, context: &'c RenderContext) {
-    self.current_style = Some(context);
-
+  fn set_current_style_force(&mut self, style: BreakTokenStyle) {
+    self.current_style = Some(style);
+    let context = self
+      .items_data
+      .break_token_context(style, self.block_context());
     let style = &context.style;
 
     self.auto_wrap = Self::should_auto_wrap(style);
@@ -3585,7 +3560,7 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
   /// `SetStrictness` switch one lazily.
   fn set_break_iterator(&mut self, options: BreakOptions) {
     if self.break_iterator.options != options {
-      self.break_iterator = Rc::new(self.items_data.break_iterator(options));
+      self.break_iterator = self.items_data.break_iterator(options);
     }
   }
 
@@ -3704,8 +3679,8 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
 
     context.set_last(item, end);
 
-    if let Some(object) = item.layout_object {
-      self.set_current_style(object.context());
+    if item.layout_object.is_some() {
+      self.set_current_style(BreakTokenStyle::Item(item.index));
     }
 
     let mut hyphen_advance_cache = None;
@@ -3780,15 +3755,7 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
           }
         } else {
           positions.position_for_offset(end_safe_offset)
-            + Self::shape_text(
-              self.items_data,
-              &self.shaper,
-              text,
-              item,
-              end_safe_offset,
-              end_offset,
-            )
-            .width()
+            + Self::shape_text(self.items_data, item, end_safe_offset, end_offset).width()
         };
 
         is_hyphenated = if end_offset == item_result.end_offset() {
@@ -3838,9 +3805,9 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
       return advance;
     }
 
-    let size = match (hyphen, self.current_style) {
+    let size = match (hyphen, self.current_context()) {
       (Some(hyphen), _) => hyphen.inline_size(),
-      (None, Some(style)) => HyphenResult::new(style, &self.items_data.fonts).inline_size(),
+      (None, Some(style)) => HyphenResult::new(style).inline_size(),
       (None, None) => LayoutUnit::ZERO,
     };
     let advance = if is_ltr { size } else { -size };
@@ -3874,8 +3841,8 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
   fn can_break_inside_result(&mut self, item_result: &InlineItemResult<'a, 'c>) -> bool {
     debug_assert!(item_result.may_break_inside);
 
-    if let Some(object) = item_result.item.layout_object {
-      self.set_current_style(object.context());
+    if item_result.item.layout_object.is_some() {
+      self.set_current_style(BreakTokenStyle::Item(item_result.item.index));
     }
 
     if !self.auto_wrap {
@@ -3896,11 +3863,7 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
     }
 
     Some(InlineBreakToken {
-      style: self.current_style.map(|context| {
-        self
-          .items_data
-          .break_token_style(context, self.block_context())
-      }),
+      style: self.current_style,
       start: self.current,
       is_forced_break: self.is_forced_break,
       has_cloned_box_decorations: self.cloned_box_decorations_count != 0,

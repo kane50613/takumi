@@ -4,12 +4,15 @@ use std::{error::Error, sync::Arc};
 
 use clap::ValueEnum;
 use takumi::{
-  needs,
   prelude::{
     ColorScheme, Error as RenderError, Fonts, OutputFormat, Quality, RenderNeeds, RenderOptions,
     SvgOptions, Viewport,
   },
-  render, render_svg, uncovered_characters, write_image,
+  unstable::{
+    raster::{needs, render, uncovered_characters},
+    svg::render as render_svg,
+  },
+  write_image,
 };
 
 use takumi_core::{
@@ -207,12 +210,16 @@ impl Product for Image {
     fonts: &Fonts,
     images: &Images,
   ) -> Result<RenderNeeds, Box<dyn Error>> {
-    Ok(needs(self.options(document, fonts, images.clone())))
+    Ok(crate::logger::report(|warnings| {
+      needs(self.options(document, fonts, images.clone()), warnings)
+    }))
   }
 
   fn warnings(&self, document: &Document, fonts: &Fonts, images: &Images) -> Vec<String> {
-    let uncovered =
-      uncovered_characters(self.options(document, fonts, images.clone())).unwrap_or_default();
+    let uncovered = crate::logger::report(|warnings| {
+      uncovered_characters(self.options(document, fonts, images.clone()), warnings)
+    })
+    .unwrap_or_default();
 
     if uncovered.is_empty() {
       return Vec::new();
@@ -238,15 +245,18 @@ impl Product for Image {
   ) -> Result<Vec<u8>, Box<dyn Error>> {
     let format = match (self.format, self.quality) {
       (ImageFormat::Svg, _) => {
-        let svg = render_svg(
-          SvgOptions::builder()
-            .viewport(self.viewport)
-            .fonts(fonts)
-            .node(document.node)
-            .images(images)
-            .stylesheet(document.stylesheet)
-            .build(),
-        )?;
+        let svg = crate::logger::report(|warnings| {
+          render_svg(
+            SvgOptions::builder()
+              .viewport(self.viewport)
+              .fonts(fonts)
+              .node(document.node)
+              .images(images)
+              .stylesheet(document.stylesheet)
+              .build(),
+            warnings,
+          )
+        })?;
 
         return Ok(svg.into_bytes());
       }
@@ -261,20 +271,23 @@ impl Product for Image {
       .selector
       .as_ref()
       .map(|selector| -> Result<_, Box<dyn Error>> {
-        let tree = paint_tree(
-          PaintTreeOptions::builder()
-            .viewport(self.viewport)
-            .node(document.node.clone())
-            .fonts(fonts)
-            .images(images.clone())
-            .stylesheet(Arc::clone(&document.stylesheet))
-            .build(),
-        )?;
+        let tree = crate::logger::report(|warnings| {
+          paint_tree(
+            PaintTreeOptions::builder()
+              .viewport(self.viewport)
+              .node(document.node.clone())
+              .fonts(fonts)
+              .images(images.clone())
+              .stylesheet(Arc::clone(&document.stylesheet))
+              .build(),
+            warnings,
+          )
+        })?;
 
         Ok((selector, tree.document))
       })
       .transpose()?;
-    let bitmap = render(self.options(&document, fonts, images)).map_err(|error| -> Box<dyn Error> {
+    let bitmap = crate::logger::report(|warnings|render(self.options(&document, fonts, images),warnings)).map_err(|error| -> Box<dyn Error> {
       match error {
         RenderError::InvalidViewport if self.viewport.size.height.is_none() => {
           let device_width = self.viewport.size.width.unwrap_or(1).max(1);

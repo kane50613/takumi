@@ -77,6 +77,7 @@ mod paged_layout_oracles;
 pub(crate) mod paint_reach;
 #[cfg(feature = "fragmentation")]
 mod pending_boxes;
+pub(crate) mod preset;
 pub(crate) mod relative_utils;
 #[cfg(feature = "fragmentation")]
 pub(crate) mod releases;

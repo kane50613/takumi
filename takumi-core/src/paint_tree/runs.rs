@@ -5,7 +5,7 @@ use std::{ops::Range, sync::Arc};
 use super::outlines::{OutlineGlyph, RunOutline};
 use crate::{
   geometry::{ComputedLayout, PathCommand, Point},
-  layout::inline::{PositionedInlineRun, ProcessedInlineSpan},
+  layout::inline::TextFragment,
   resources::glyph::{ResolvedBitmapGlyph, ResolvedGlyph},
   style::{Affine, Color},
 };
@@ -42,15 +42,15 @@ pub(super) struct PlacedGlyph<'g> {
   pub(super) paint: GlyphPaint<'g>,
 }
 
-impl PositionedInlineRun {
+impl TextFragment<'_> {
   /// The start of the run's baseline in the border box of the block at `layout`, before the
   /// line's `text-fit` scale.
   pub(super) fn origin(&self, layout: ComputedLayout) -> Point<f32> {
-    let glyph_offset = self.glyph_offset(layout);
+    let glyph_offset = layout.content_box_offset();
 
     Point {
-      x: glyph_offset.x + self.glyph_run.offset,
-      y: glyph_offset.y + self.glyph_run.baseline,
+      x: glyph_offset.x + self.offset,
+      y: glyph_offset.y + self.baseline,
     }
   }
 
@@ -66,14 +66,13 @@ impl PositionedInlineRun {
   /// resolve.
   fn each_glyph(&self, layout: ComputedLayout) -> impl Iterator<Item = Option<PlacedGlyph<'_>>> {
     let run_transform = self.transform(Affine::IDENTITY);
-    let glyph_offset = self.glyph_offset(layout);
-    let shaped = &self.glyph_run;
+    let glyph_offset = layout.content_box_offset();
 
-    shaped.glyphs.iter().map(move |glyph| {
-      let resolved = self.resolved_glyphs.get(&glyph.id)?;
+    self.glyphs().map(move |glyph| {
+      let resolved = self.resolved_glyph(glyph.id)?;
       let paint = match resolved.as_ref() {
         ResolvedGlyph::Outline(outline) => {
-          let layers = self.resolve_color_layers(outline, shaped.brush.color);
+          let layers = self.resolve_color_layers(outline, self.style.color);
 
           if layers.is_empty() {
             GlyphPaint::Outline {
@@ -92,8 +91,8 @@ impl PositionedInlineRun {
         transform: run_transform
           * Affine::translation(glyph_offset.x + glyph.x, glyph_offset.y + glyph.y),
         offset: Point {
-          x: glyph.x - shaped.offset,
-          y: glyph.y - shaped.baseline,
+          x: glyph.x - self.offset,
+          y: glyph.y - self.baseline,
         },
         paint,
       })
@@ -125,83 +124,87 @@ impl PositionedInlineRun {
       })
   }
 
-  /// Source order of the element the run's text belongs to.
-  pub(super) fn element(&self, spans: &[ProcessedInlineSpan<'_>]) -> Option<usize> {
-    let span_id = self.glyph_run.brush.source_span_id?;
-
-    match spans.get(span_id as usize)? {
-      ProcessedInlineSpan::Text { element, .. } => *element,
-      _ => None,
-    }
+  /// The element owning this text, excluding the formatting context itself.
+  pub(super) fn element(&self) -> Option<usize> {
+    self
+      .text_node()?
+      .source_order()
+      .filter(|_| !self.node.is_untagged_text())
+      .or_else(|| {
+        self
+          .block
+          .inline_ancestors(self.owner)
+          .last()?
+          .source_order()
+      })
   }
 
   /// The run's text without the bidi marks layout inserts.
-  pub(super) fn text(&self, text: &str, spans: &[ProcessedInlineSpan<'_>]) -> String {
-    let (_, slice) = self.text_slice(text, spans);
+  pub(super) fn text(&self) -> String {
+    let (_, slice) = self.text_slice();
 
     slice.chars().filter(|c| !is_bidi_mark(*c)).collect()
   }
 
-  /// Where each glyph's cluster starts in [`Self::text`], in UTF-16 code units; every glyph is
-  /// `None` when the shaper's clusters could not be matched to the glyphs.
-  pub(super) fn glyph_clusters(
-    &self,
-    text: &str,
-    spans: &[ProcessedInlineSpan<'_>],
-  ) -> Vec<Option<u32>> {
-    let clusters = &self.glyph_run.cluster_ranges;
+  /// Where each glyph's cluster starts in [`Self::text`], in UTF-16 code units; every glyph outside the source slice is `None`.
+  pub(super) fn glyph_clusters(&self) -> Vec<Option<u32>> {
+    let clusters = self.clusters();
 
-    if clusters.len() != self.glyph_run.glyphs.len() {
-      return vec![None; self.glyph_run.glyphs.len()];
-    }
-
-    let (start, slice) = self.text_slice(text, spans);
-    let mut units = vec![0; slice.len() + 1];
+    let (start, slice) = self.text_slice();
+    let mut units = vec![None; slice.len()];
     let mut count = 0;
 
     for (offset, c) in slice.char_indices() {
-      units[offset] = count;
+      units[offset] = Some(count);
       if !is_bidi_mark(c) {
         count += c.len_utf16() as u32;
       }
     }
-    units[slice.len()] = count;
 
     clusters
-      .iter()
       .map(|cluster| {
         let offset = cluster.start.checked_sub(start)?;
 
-        slice.is_char_boundary(offset).then(|| units[offset])
+        units.get(offset).copied().flatten()
       })
       .collect()
   }
 
   /// The run's slice of `text` and the byte offset it starts at.
-  fn text_slice<'t>(&self, text: &'t str, spans: &[ProcessedInlineSpan<'_>]) -> (usize, &'t str) {
-    let Range { start, end } = self.text_range(spans);
+  fn text_slice(&self) -> (usize, &str) {
+    let text = self.items.text();
+    let Range { start, end } = self.text_range.clone();
+    if start >= self.items.generated_text_start && self.has_text_owner {
+      return (start, "");
+    }
     let end = end.min(text.len());
     let start = text.ceil_char_boundary(start.min(end));
     let end = text.floor_char_boundary(end);
 
     (start, &text[start..end])
   }
+}
 
-  /// The run's byte range narrowed to the span it was shaped for, since several spans can share
-  /// one run.
-  fn text_range(&self, spans: &[ProcessedInlineSpan<'_>]) -> Range<usize> {
-    let range = self.glyph_run.text_range.clone();
+#[cfg(test)]
+mod tests {
+  use crate::{
+    geometry::{AvailableSpace, NodeId, Point, Size},
+    layout::{inline::testing::render_tree, node::Node, tree::LayoutResults},
+  };
 
-    match self
-      .glyph_run
-      .brush
-      .source_span_id
-      .and_then(|id| spans.get(id as usize))
-    {
-      Some(ProcessedInlineSpan::Text { byte_range, .. }) => {
-        range.start.max(byte_range.start)..range.end.min(byte_range.end)
-      }
-      _ => range,
-    }
+  #[test]
+  fn a_generated_hyphen_has_no_source_cluster() {
+    let block = render_tree(
+      [Node::text("ab\u{ad}cdef")],
+      ".container { width: 18px; hyphenate-character: '-' }",
+    );
+    let results = LayoutResults::compute_document(&block, Size::all(AvailableSpace::MaxContent));
+    let items = results.view().fragment_items(NodeId::ROOT, 0).unwrap();
+    let hyphen = items
+      .runs(&block, Point::ZERO)
+      .find(|run| &items.text()[run.text_range.clone()] == "-")
+      .expect("line ends with a generated hyphen");
+    assert_eq!(hyphen.text(), "");
+    assert_eq!(hyphen.glyph_clusters(), [None]);
   }
 }

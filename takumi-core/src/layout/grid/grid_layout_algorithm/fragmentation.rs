@@ -176,11 +176,11 @@ impl GridLayoutAlgorithm<'_, '_> {
     }
 
     let break_before = join_fragmentainer_break_values(
-      item.style.breaks.break_before,
+      self.tree.layout_style(item.node).breaks.break_before,
       result.break_info.initial_break_before.unwrap_or_default(),
     );
     let break_after = join_fragmentainer_break_values(
-      item.style.breaks.break_after,
+      self.tree.layout_style(item.node).breaks.break_after,
       result.break_info.final_break_after.unwrap_or_default(),
     );
     let (begin, end) = item.set_indices(ForRows);
@@ -304,12 +304,13 @@ impl GridLayoutAlgorithm<'_, '_> {
     let mut children = Vec::with_capacity(page.placed.len());
 
     for (node, result, offset, relative_offset) in take(&mut page.placed) {
-      let style = Rc::clone(self.tree.layout_style_rc(node));
+      let style = self.tree.layout_style(node);
 
       self
         .builder
-        .add_result(self.space, &style, &result, offset.block_offset);
+        .add_result(self.space, style, &result, offset.block_offset);
       children.push(PlacedChild {
+        fragment_index: result.fragment_index(),
         node,
         location: self.physical_offset(offset, result.size.inline_size) + relative_offset,
         result,
@@ -453,7 +454,7 @@ impl GridLayoutAlgorithm<'_, '_> {
 
         let appeal_before = calculate_break_appeal_before(
           self.space,
-          Some(&item.style),
+          Some(self.tree.layout_style(item.node)),
           &result,
           &self.builder,
           row_has_container_separation,
@@ -461,7 +462,7 @@ impl GridLayoutAlgorithm<'_, '_> {
 
         if !move_past_breakpoint_without_builder(
           (capacity, self.space.min_break_appeal()),
-          (item.node, &item.style),
+          (item.node, self.tree.layout_style(item.node)),
           &result,
           fragmentainer_block_offset,
           appeal_before,
@@ -577,10 +578,15 @@ impl GridLayoutAlgorithm<'_, '_> {
       return false;
     }
 
-    let height = &item.style.size.height;
+    let height = &self.tree.layout_style(item.node).size.height;
 
     if !(height.is_auto() || height.is_content_or_intrinsic())
-      && item.style.breaks.box_decoration_break != BoxDecorationBreak::Clone
+      && self
+        .tree
+        .layout_style(item.node)
+        .breaks
+        .box_decoration_break
+        != BoxDecorationBreak::Clone
     {
       return false;
     }

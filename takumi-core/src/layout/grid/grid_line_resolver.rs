@@ -5,15 +5,15 @@
 //!
 //! Follows Blink under the notice in LICENSE-CHROMIUM.
 
-use std::{mem::swap, rc::Rc};
+use std::{borrow::Cow, mem::swap, rc::Rc};
 
 use crate::{
   layout::{
     grid::{
       grid_area::{GridArea, GridSpan},
       grid_style::{
-        ComputedGridTrackList, GRID_MAX_TRACKS, GridPosition, GridStyle, GridTemplateAreas,
-        GridTrackSizingDirection, LinePositions, NamedGridAreaMap, NamedGridLinesMap,
+        ComputedGridTrackList, GRID_MAX_TRACKS, GridPosition, GridStyle, GridTrackSizingDirection,
+        LinePositions,
       },
     },
     layout_style::LayoutStyle,
@@ -46,9 +46,9 @@ impl GridPositionSide {
 /// Blink's `GridNamedLineCollection`: where a line name falls in the explicit grid, its auto
 /// repeater counted `auto_repeat_total_tracks` tracks long.
 struct GridNamedLineCollection<'a> {
-  named_lines_indexes: Option<&'a LinePositions>,
+  named_lines_indexes: Option<Cow<'a, LinePositions>>,
   auto_repeat_named_lines_indexes: Option<&'a LinePositions>,
-  implicit_named_lines_indexes: Option<&'a LinePositions>,
+  implicit_named_lines_indexes: Option<Cow<'a, LinePositions>>,
   insertion_point: usize,
   last_line: usize,
   auto_repeat_total_tracks: usize,
@@ -59,24 +59,26 @@ struct GridNamedLineCollection<'a> {
 impl<'a> GridNamedLineCollection<'a> {
   fn new(
     named_line: &str,
-    implicit_grid_line_names: Option<&'a NamedGridLinesMap>,
-    explicit_grid_line_names: &'a NamedGridLinesMap,
+    implicit_named_lines_indexes: Option<Cow<'a, LinePositions>>,
+    explicit_named_lines_indexes: Option<Cow<'a, LinePositions>>,
     computed_grid_track_list: &'a ComputedGridTrackList,
     last_line: usize,
     auto_repeat_tracks_count: usize,
     is_subgridded_to_parent: bool,
   ) -> Self {
-    let find =
-      |map: &'a NamedGridLinesMap| map.get(named_line).filter(|indexes| !indexes.is_empty());
     let is_standalone_grid = !computed_grid_track_list.is_subgridded_axis();
     // A subgridded axis has its line names only when a parent grid subgrids it.
     // <https://www.w3.org/TR/css-grid-2/#subgrid-listing>
     let are_named_lines_valid = is_subgridded_to_parent || is_standalone_grid;
     let mut collection = Self {
-      named_lines_indexes: find(explicit_grid_line_names).filter(|_| are_named_lines_valid),
-      auto_repeat_named_lines_indexes: find(&computed_grid_track_list.auto_repeat_named_grid_lines)
-        .filter(|_| are_named_lines_valid),
-      implicit_named_lines_indexes: implicit_grid_line_names.and_then(find),
+      named_lines_indexes: explicit_named_lines_indexes
+        .filter(|indexes| are_named_lines_valid && !indexes.is_empty()),
+      auto_repeat_named_lines_indexes: computed_grid_track_list
+        .auto_repeat_named_grid_lines
+        .get(named_line)
+        .filter(|indexes| are_named_lines_valid && !indexes.is_empty()),
+      implicit_named_lines_indexes: implicit_named_lines_indexes
+        .filter(|indexes| !indexes.is_empty()),
       insertion_point: computed_grid_track_list.auto_repeat_insertion_point,
       last_line,
       auto_repeat_total_tracks: auto_repeat_tracks_count,
@@ -124,20 +126,20 @@ impl<'a> GridNamedLineCollection<'a> {
       indexes.is_some_and(|indexes| indexes.contains(line))
     };
 
-    if find(self.implicit_named_lines_indexes, line) {
+    if find(self.implicit_named_lines_indexes.as_deref(), line) {
       return true;
     }
     if self.auto_repeat_track_list_length == 0
       || has_collapsed_auto_repeat
       || line < self.insertion_point
     {
-      return find(self.named_lines_indexes, line);
+      return find(self.named_lines_indexes.as_deref(), line);
     }
     if line > self.insertion_point + self.auto_repeat_total_tracks {
       // Blink subtracts `auto_repeat_total_tracks - 1` in unsigned arithmetic, which wraps to
       // `line + 1` when no repetition fits.
       return find(
-        self.named_lines_indexes,
+        self.named_lines_indexes.as_deref(),
         line + 1 - self.auto_repeat_total_tracks,
       );
     }
@@ -145,13 +147,17 @@ impl<'a> GridNamedLineCollection<'a> {
       return false;
     }
     if line == self.insertion_point {
-      return find(self.named_lines_indexes, line) || find(self.auto_repeat_named_lines_indexes, 0);
+      return find(self.named_lines_indexes.as_deref(), line)
+        || find(self.auto_repeat_named_lines_indexes, 0);
     }
     if line == self.insertion_point + self.auto_repeat_total_tracks {
       return find(
         self.auto_repeat_named_lines_indexes,
         self.auto_repeat_track_list_length,
-      ) || find(self.named_lines_indexes, self.insertion_point + 1);
+      ) || find(
+        self.named_lines_indexes.as_deref(),
+        self.insertion_point + 1,
+      );
     }
 
     let auto_repeat_index_in_first_repetition =
@@ -173,7 +179,7 @@ impl<'a> GridNamedLineCollection<'a> {
   }
 
   fn first_explicit_position(&self) -> usize {
-    if let Some(indexes) = self.named_lines_indexes
+    if let Some(indexes) = &self.named_lines_indexes
       && ((self.is_standalone_grid && self.auto_repeat_track_list_length == 0)
         || indexes.first() <= self.insertion_point)
     {
@@ -185,11 +191,15 @@ impl<'a> GridNamedLineCollection<'a> {
 
     let auto_repeat_counted_tracks = self.auto_repeat_total_tracks.saturating_sub(1);
 
-    self.named_lines_indexes.map_or(0, LinePositions::first) + auto_repeat_counted_tracks
+    self
+      .named_lines_indexes
+      .as_deref()
+      .map_or(0, LinePositions::first)
+      + auto_repeat_counted_tracks
   }
 
   fn first_position(&self) -> usize {
-    let Some(implicit) = self.implicit_named_lines_indexes else {
+    let Some(implicit) = &self.implicit_named_lines_indexes else {
       return self.first_explicit_position();
     };
 
@@ -201,41 +211,44 @@ impl<'a> GridNamedLineCollection<'a> {
   }
 }
 
-/// Blink's `MergeNamedGridLinesWithParent`: `parent_map`'s lines in `subgrid_span` merged into
-/// `subgrid_map`, numbered from the subgrid's first line.
+/// Blink's `MergeNamedGridLinesWithParent` for one name: its `parent` lines in `subgrid_span`,
+/// numbered from the subgrid's first line, merged into the subgrid's `own`.
 fn merge_named_grid_lines_with_parent(
-  subgrid_map: &mut NamedGridLinesMap,
-  parent_map: &NamedGridLinesMap,
+  own: &mut Option<LinePositions>,
+  parent: &LinePositions,
   subgrid_span: GridSpan,
   is_opposite_direction_to_parent: bool,
 ) {
-  for (name, positions) in parent_map {
-    let mut merged_list = positions.clip(
-      subgrid_span.start_line()..=subgrid_span.end_line(),
-      |position| {
-        if is_opposite_direction_to_parent {
-          subgrid_span.end_line() - position
-        } else {
-          position - subgrid_span.start_line()
-        }
-      },
-    );
+  let merged = parent.clip(
+    subgrid_span.start_line()..=subgrid_span.end_line(),
+    |position| {
+      if is_opposite_direction_to_parent {
+        subgrid_span.end_line() - position
+      } else {
+        position - subgrid_span.start_line()
+      }
+    },
+  );
 
-    if let Some(existing) = subgrid_map.get(name) {
-      merged_list.merge_sorted(existing);
-    }
-    if !merged_list.is_empty() {
-      subgrid_map.insert(name.clone(), merged_list);
-    }
+  merge_lines(own, merged);
+}
+
+/// Puts `lines` in `own`, sorted together with any it has.
+fn merge_lines(own: &mut Option<LinePositions>, mut lines: LinePositions) {
+  if let Some(own) = own {
+    lines.merge_sorted(own);
+  }
+  if !lines.is_empty() {
+    *own = Some(lines);
   }
 }
 
-/// Blink's `ExpandAutoRepeatTracksFromParent`: the parent's auto repeater's line names in
-/// `subgrid_span` merged into `subgrid_map`, after the subgrid's lines past the repeater move by its
-/// tracks.
+/// Blink's `ExpandAutoRepeatTracksFromParent` for one name: its `parent` lines in one repetition of
+/// the parent's auto repeater, in `subgrid_span`, merged into the subgrid's `own`, after those past
+/// the repeater move by its tracks.
 fn expand_auto_repeat_tracks_from_parent(
-  subgrid_map: &mut NamedGridLinesMap,
-  parent_auto_repeat_map: &NamedGridLinesMap,
+  own: &mut Option<LinePositions>,
+  parent: Option<&LinePositions>,
   track_list: &ComputedGridTrackList,
   subgrid_span: GridSpan,
   auto_repetitions: usize,
@@ -253,152 +266,142 @@ fn expand_auto_repeat_tracks_from_parent(
 
   // A nested subgrid's lines past the insertion point stay, as Blink leaves them: moving them here
   // too would move them twice.
-  if !is_nested_subgrid {
-    for positions in subgrid_map.values_mut() {
-      let mut kept = match insertion_point.checked_sub(1) {
-        Some(last_before) => positions.clip(0..=last_before, |position| position),
-        None => LinePositions::default(),
+  if !is_nested_subgrid && let Some(own) = own {
+    let mut kept = match insertion_point.checked_sub(1) {
+      Some(last_before) => own.clip(0..=last_before, |position| position),
+      None => LinePositions::default(),
+    };
+
+    if let Some(last_expanded) = subgrid_span
+      .end_line()
+      .checked_sub(auto_repeat_total_tracks)
+    {
+      let first_expanded = insertion_point.max(
+        subgrid_span
+          .start_line()
+          .saturating_sub(auto_repeat_total_tracks),
+      );
+
+      kept.append(&own.clip(first_expanded..=last_expanded, |position| {
+        position + auto_repeat_total_tracks
+      }));
+    }
+    *own = kept;
+  }
+
+  let Some(parent) = parent else {
+    return;
+  };
+  let mut expanded = LinePositions::default();
+
+  // Blink adds the repetition index and the track index. Their sums cover one continuous
+  // range, including both ends, even when several pairs give the same line.
+  let last_offset = (auto_repetitions - 1) + (auto_repeat_track_count - 1);
+  for position in parent.iter() {
+    let first = insertion_point + position;
+    let last = (first + last_offset).min(subgrid_span.end_line());
+    let first = first.max(subgrid_span.start_line());
+    if first <= last {
+      let low = if is_opposite_direction_to_parent {
+        subgrid_span.end_line() - last
+      } else {
+        first - subgrid_span.start_line()
       };
-
-      if let Some(last_expanded) = subgrid_span
-        .end_line()
-        .checked_sub(auto_repeat_total_tracks)
-      {
-        let first_expanded = insertion_point.max(
-          subgrid_span
-            .start_line()
-            .saturating_sub(auto_repeat_total_tracks),
-        );
-
-        kept.append(&positions.clip(first_expanded..=last_expanded, |position| {
-          position + auto_repeat_total_tracks
-        }));
-      }
-      *positions = kept;
+      expanded.push_run(low, 1, last - first + 1);
     }
   }
-
-  for (name, positions) in parent_auto_repeat_map {
-    let mut merged_list = LinePositions::default();
-
-    for position in positions.iter() {
-      for repetition in 0..auto_repetitions {
-        for track in 0..auto_repeat_track_count {
-          // Blink adds the repetition and the track, not the repetition's first track.
-          let expanded_position = insertion_point + position + repetition + track;
-
-          if subgrid_span.contains(expanded_position) {
-            merged_list.push(if is_opposite_direction_to_parent {
-              subgrid_span.end_line() - expanded_position
-            } else {
-              expanded_position - subgrid_span.start_line()
-            });
-          }
-        }
-      }
-    }
-    merged_list.set_descending(is_opposite_direction_to_parent);
-    if let Some(existing) = subgrid_map.get(name) {
-      merged_list.merge_sorted(existing);
-    }
-    if !merged_list.is_empty() {
-      subgrid_map.insert(name.clone(), merged_list);
-    }
-  }
+  expanded.set_descending(is_opposite_direction_to_parent);
+  merge_lines(own, expanded);
 }
 
-/// Blink's `ClampSubgridAreas`: `style_map`'s areas clamped to the subgrid's span.
-fn clamp_subgrid_areas(
-  subgrid_map: &mut NamedGridAreaMap,
-  style_map: &NamedGridAreaMap,
-  subgrid_span: &GridArea,
-) {
-  for (name, area) in style_map {
-    let mut clamped_area = *area;
-
-    if subgrid_span.columns.is_translated_definite() {
-      clamped_area
-        .columns
-        .intersect(0, subgrid_span.columns.integer_span() as i32);
-    }
-    if subgrid_span.rows.is_translated_definite() {
-      clamped_area
-        .rows
-        .intersect(0, subgrid_span.rows.integer_span() as i32);
-    }
-    subgrid_map.insert(name.clone(), clamped_area);
+/// Blink's `ClampSubgridAreas` for one area of the subgrid's style: `area` clamped to the subgrid's
+/// span.
+fn clamp_subgrid_area(mut area: GridArea, subgrid_span: &GridArea) -> GridArea {
+  if subgrid_span.columns.is_translated_definite() {
+    area
+      .columns
+      .intersect(0, subgrid_span.columns.integer_span() as i32);
   }
+  if subgrid_span.rows.is_translated_definite() {
+    area
+      .rows
+      .intersect(0, subgrid_span.rows.integer_span() as i32);
+  }
+  area
 }
 
-/// Blink's `MergeAndClampGridAreasWithParent`: the parent's areas that overlap the subgrid,
-/// clamped to it and numbered from its first lines, merged into `subgrid_map`.
+/// Blink's `MergeAndClampGridAreasWithParent` for one name: the `parent` area clamped to the subgrid
+/// and numbered from its first lines, merged with the subgrid's `own`, which stays alone when the
+/// parent's does not overlap the subgrid.
 /// <https://www.w3.org/TR/css-grid-2/#subgrid-area-inheritance>
-fn merge_and_clamp_grid_areas_with_parent(
-  subgrid_map: &mut NamedGridAreaMap,
-  parent_map: &NamedGridAreaMap,
+fn merge_and_clamp_grid_area_with_parent(
+  own: Option<GridArea>,
+  parent: GridArea,
   subgrid_span: &GridArea,
-) {
+) -> Option<GridArea> {
   let has_subgridded_columns = subgrid_span.columns.is_translated_definite();
   let has_subgridded_rows = subgrid_span.rows.is_translated_definite();
+  let mut position = parent;
+  let rows_intersect = has_subgridded_rows && subgrid_span.rows.intersects(position.rows);
+  let columns_intersect =
+    has_subgridded_columns && subgrid_span.columns.intersects(position.columns);
 
-  for (name, area) in parent_map {
-    let mut position = *area;
-    let rows_intersect = has_subgridded_rows && subgrid_span.rows.intersects(position.rows);
-    let columns_intersect =
-      has_subgridded_columns && subgrid_span.columns.intersects(position.columns);
+  if !rows_intersect && !columns_intersect {
+    return own;
+  }
 
-    if !rows_intersect && !columns_intersect {
+  for (has_subgridded_axis, direction) in [
+    (has_subgridded_rows, GridTrackSizingDirection::ForRows),
+    (has_subgridded_columns, GridTrackSizingDirection::ForColumns),
+  ] {
+    if !has_subgridded_axis {
       continue;
     }
 
-    for (has_subgridded_axis, direction) in [
-      (has_subgridded_rows, GridTrackSizingDirection::ForRows),
-      (has_subgridded_columns, GridTrackSizingDirection::ForColumns),
-    ] {
-      if !has_subgridded_axis {
-        continue;
-      }
+    let span = subgrid_span.span(direction);
+    let position_span = position.span_mut(direction);
 
-      let span = subgrid_span.span(direction);
-      let position_span = position.span_mut(direction);
+    position_span.intersect(span.start_line() as i32, span.end_line() as i32);
+    position_span.translate_by(-(span.start_line() as i32));
 
-      position_span.intersect(span.start_line() as i32, span.end_line() as i32);
-      position_span.translate_by(-(span.start_line() as i32));
+    if let Some(own) = &own {
+      let own_span = own.span(direction);
 
-      if let Some(existing) = subgrid_map.get(name) {
-        let existing_span = existing.span(direction);
-
-        position_span.set_start(
-          position_span
-            .untranslated_start_line()
-            .min(existing_span.untranslated_start_line()),
-        );
-        position_span.set_end(
-          position_span
-            .untranslated_end_line()
-            .min(existing_span.untranslated_end_line()),
-        );
-      }
+      position_span.set_start(
+        position_span
+          .untranslated_start_line()
+          .min(own_span.untranslated_start_line()),
+      );
+      position_span.set_end(
+        position_span
+          .untranslated_end_line()
+          .min(own_span.untranslated_end_line()),
+      );
     }
-    subgrid_map.insert(name.clone(), position);
   }
+  Some(position)
 }
 
 /// Blink's `GridLineResolver`: a grid's lines as its auto repeaters repeat, a subgrid's merged
 /// with the line names and areas of its parent grid.
+///
+/// Blink merges every name into maps of each subgrid's own. This merges a name when an item asks for
+/// it, so a subgrid costs the names its items use rather than all of its parent's.
 #[derive(Debug, Clone)]
 pub(crate) struct GridLineResolver {
   style: Rc<GridStyle>,
   direction: Direction,
   column_auto_repetitions: usize,
   row_auto_repetitions: usize,
-  subgridded_columns_span_size: Option<usize>,
-  subgridded_rows_span_size: Option<usize>,
-  subgridded_columns_merged_explicit_grid_line_names: Option<NamedGridLinesMap>,
-  subgridded_rows_merged_explicit_grid_line_names: Option<NamedGridLinesMap>,
-  subgridded_columns_merged_implicit_grid_line_names: Option<NamedGridLinesMap>,
-  subgridded_rows_merged_implicit_grid_line_names: Option<NamedGridLinesMap>,
-  subgrid_merged_named_areas: Option<NamedGridAreaMap>,
+  parent: Option<ParentGrid>,
+}
+
+/// The grid a subgrid takes lines from.
+#[derive(Debug, Clone)]
+struct ParentGrid {
+  line_resolver: Rc<GridLineResolver>,
+  /// The area the subgrid takes in it, definite in the subgridded axes.
+  subgrid_area: GridArea,
 }
 
 impl PartialEq for GridLineResolver {
@@ -406,8 +409,12 @@ impl PartialEq for GridLineResolver {
   fn eq(&self, other: &Self) -> bool {
     self.column_auto_repetitions == other.column_auto_repetitions
       && self.row_auto_repetitions == other.row_auto_repetitions
-      && self.subgridded_columns_span_size == other.subgridded_columns_span_size
-      && self.subgridded_rows_span_size == other.subgridded_rows_span_size
+      && [
+        GridTrackSizingDirection::ForColumns,
+        GridTrackSizingDirection::ForRows,
+      ]
+      .into_iter()
+      .all(|direction| self.subgrid_span_size(direction) == other.subgrid_span_size(direction))
   }
 }
 
@@ -424,13 +431,7 @@ impl GridLineResolver {
       direction,
       column_auto_repetitions,
       row_auto_repetitions,
-      subgridded_columns_span_size: None,
-      subgridded_rows_span_size: None,
-      subgridded_columns_merged_explicit_grid_line_names: None,
-      subgridded_rows_merged_explicit_grid_line_names: None,
-      subgridded_columns_merged_implicit_grid_line_names: None,
-      subgridded_rows_merged_implicit_grid_line_names: None,
-      subgrid_merged_named_areas: None,
+      parent: None,
     }
   }
 
@@ -441,109 +442,23 @@ impl GridLineResolver {
   pub(crate) fn for_subgrid(
     style: Rc<GridStyle>,
     direction: Direction,
-    parent_line_resolver: &GridLineResolver,
+    parent_line_resolver: Rc<GridLineResolver>,
     subgrid_area: GridArea,
     column_auto_repetitions: usize,
     row_auto_repetitions: usize,
   ) -> Self {
-    let has_subgridded_columns = subgrid_area.columns.is_translated_definite();
-    let has_subgridded_rows = subgrid_area.rows.is_translated_definite();
-    let is_opposite_direction_to_parent = direction != parent_line_resolver.direction;
-    let mut resolver = Self {
-      subgridded_columns_span_size: has_subgridded_columns
-        .then(|| subgrid_area.span_size(GridTrackSizingDirection::ForColumns)),
-      subgridded_rows_span_size: has_subgridded_rows
-        .then(|| subgrid_area.span_size(GridTrackSizingDirection::ForRows)),
-      subgridded_columns_merged_explicit_grid_line_names: Some(
-        style.template_columns.named_grid_lines.clone(),
-      ),
-      subgridded_rows_merged_explicit_grid_line_names: Some(
-        style.template_rows.named_grid_lines.clone(),
-      ),
+    Self {
+      parent: Some(ParentGrid {
+        line_resolver: parent_line_resolver,
+        subgrid_area,
+      }),
       ..Self::new(
-        Rc::clone(&style),
+        style,
         direction,
         column_auto_repetitions,
         row_auto_repetitions,
       )
-    };
-
-    for (is_subgridded, direction, subgrid_span) in [
-      (
-        has_subgridded_columns,
-        GridTrackSizingDirection::ForColumns,
-        subgrid_area.columns,
-      ),
-      (
-        has_subgridded_rows,
-        GridTrackSizingDirection::ForRows,
-        subgrid_area.rows,
-      ),
-    ] {
-      if !is_subgridded {
-        continue;
-      }
-
-      let merged = match direction {
-        GridTrackSizingDirection::ForColumns => {
-          &mut resolver.subgridded_columns_merged_explicit_grid_line_names
-        }
-        GridTrackSizingDirection::ForRows => {
-          &mut resolver.subgridded_rows_merged_explicit_grid_line_names
-        }
-      };
-      let merged = merged.get_or_insert_default();
-
-      merge_named_grid_lines_with_parent(
-        merged,
-        parent_line_resolver.explicit_named_lines_map(direction),
-        subgrid_span,
-        is_opposite_direction_to_parent,
-      );
-      expand_auto_repeat_tracks_from_parent(
-        merged,
-        parent_line_resolver.auto_repeat_line_names_map(direction),
-        parent_line_resolver.computed_grid_track_list(direction),
-        subgrid_span,
-        parent_line_resolver.auto_repetitions(direction),
-        is_opposite_direction_to_parent,
-        parent_line_resolver.is_subgridded(direction),
-      );
     }
-
-    if let Some(areas) = &style.template_areas {
-      clamp_subgrid_areas(
-        resolver.subgrid_merged_named_areas.get_or_insert_default(),
-        &areas.named_areas,
-        &subgrid_area,
-      );
-    }
-    if let Some(parent_areas) = parent_line_resolver.named_areas_map() {
-      merge_and_clamp_grid_areas_with_parent(
-        resolver.subgrid_merged_named_areas.get_or_insert_default(),
-        parent_areas,
-        &subgrid_area,
-      );
-    }
-    if let Some(areas) = &resolver.subgrid_merged_named_areas {
-      if has_subgridded_columns {
-        resolver.subgridded_columns_merged_implicit_grid_line_names = Some(
-          GridTemplateAreas::create_implicit_named_grid_lines_from_grid_area(
-            areas,
-            GridTrackSizingDirection::ForColumns,
-          ),
-        );
-      }
-      if has_subgridded_rows {
-        resolver.subgridded_rows_merged_implicit_grid_line_names = Some(
-          GridTemplateAreas::create_implicit_named_grid_lines_from_grid_area(
-            areas,
-            GridTrackSizingDirection::ForRows,
-          ),
-        );
-      }
-    }
-    resolver
   }
 
   pub(crate) fn explicit_grid_track_count(&self, direction: GridTrackSizingDirection) -> usize {
@@ -585,10 +500,12 @@ impl GridLineResolver {
 
   /// Blink's `SubgridSpanSize`, none for a standalone axis.
   pub(crate) fn subgrid_span_size(&self, direction: GridTrackSizingDirection) -> Option<usize> {
-    match direction {
-      GridTrackSizingDirection::ForColumns => self.subgridded_columns_span_size,
-      GridTrackSizingDirection::ForRows => self.subgridded_rows_span_size,
-    }
+    self
+      .parent
+      .as_ref()
+      .map(|parent| parent.subgrid_area.span(direction))
+      .filter(|span| span.is_translated_definite())
+      .map(GridSpan::integer_span)
   }
 
   /// Blink's `HasStandaloneAxis`.
@@ -596,72 +513,110 @@ impl GridLineResolver {
     self.subgrid_span_size(direction).is_none()
   }
 
-  /// Blink's `IsSubgridded`: whether the merged explicit line names exist, as they do for a
-  /// subgrid in both axes.
-  fn is_subgridded(&self, direction: GridTrackSizingDirection) -> bool {
-    match direction {
-      GridTrackSizingDirection::ForColumns => {
-        &self.subgridded_columns_merged_explicit_grid_line_names
-      }
-      GridTrackSizingDirection::ForRows => &self.subgridded_rows_merged_explicit_grid_line_names,
-    }
-    .is_some()
+  /// Blink's `IsSubgridded`: whether the grid merges explicit line names with a parent's, as a
+  /// subgrid does in both axes.
+  fn is_subgridded(&self) -> bool {
+    self.parent.is_some()
   }
 
-  /// Blink's `ImplicitNamedLinesMap`.
-  fn implicit_named_lines_map(
+  /// The parent grid and the span the subgrid takes in it, when `direction` is subgridded.
+  fn parent_in(
     &self,
     direction: GridTrackSizingDirection,
-  ) -> Option<&NamedGridLinesMap> {
-    let merged = match direction {
-      GridTrackSizingDirection::ForColumns => {
-        &self.subgridded_columns_merged_implicit_grid_line_names
+  ) -> Option<(&GridLineResolver, GridSpan)> {
+    let parent = self.parent.as_ref()?;
+    let span = *parent.subgrid_area.span(direction);
+
+    span
+      .is_translated_definite()
+      .then_some((&*parent.line_resolver, span))
+  }
+
+  /// The lines Blink's `ImplicitNamedLinesMap` holds for `name`: the start or end of the area it
+  /// names.
+  fn implicit_named_lines(
+    &self,
+    name: &str,
+    direction: GridTrackSizingDirection,
+  ) -> Option<Cow<'_, LinePositions>> {
+    if self.parent_in(direction).is_none() {
+      let areas = self.style.template_areas.as_ref()?;
+
+      return match direction {
+        GridTrackSizingDirection::ForColumns => &areas.implicit_named_grid_column_lines,
+        GridTrackSizingDirection::ForRows => &areas.implicit_named_grid_row_lines,
       }
-      GridTrackSizingDirection::ForRows => &self.subgridded_rows_merged_implicit_grid_line_names,
+      .get(name)
+      .map(Cow::Borrowed);
+    }
+
+    let line = match name.strip_suffix("-start") {
+      Some(area) => self.named_area(area)?.span(direction).start_line(),
+      None => self
+        .named_area(name.strip_suffix("-end")?)?
+        .span(direction)
+        .end_line(),
     };
 
-    merged.as_ref().or_else(|| {
-      self
-        .style
-        .template_areas
-        .as_ref()
-        .map(|areas| match direction {
-          GridTrackSizingDirection::ForColumns => &areas.implicit_named_grid_column_lines,
-          GridTrackSizingDirection::ForRows => &areas.implicit_named_grid_row_lines,
-        })
-    })
+    Some(Cow::Owned([line].into_iter().collect()))
   }
 
-  /// Blink's `ExplicitNamedLinesMap`.
-  fn explicit_named_lines_map(&self, direction: GridTrackSizingDirection) -> &NamedGridLinesMap {
-    let merged = match direction {
-      GridTrackSizingDirection::ForColumns => {
-        &self.subgridded_columns_merged_explicit_grid_line_names
-      }
-      GridTrackSizingDirection::ForRows => &self.subgridded_rows_merged_explicit_grid_line_names,
-    };
-
-    merged
-      .as_ref()
-      .unwrap_or(&self.computed_grid_track_list(direction).named_grid_lines)
-  }
-
-  /// Blink's `NamedAreasMap`.
-  fn named_areas_map(&self) -> Option<&NamedGridAreaMap> {
-    self.subgrid_merged_named_areas.as_ref().or_else(|| {
-      self
-        .style
-        .template_areas
-        .as_ref()
-        .map(|areas| &areas.named_areas)
-    })
-  }
-
-  /// Blink's `AutoRepeatLineNamesMap`.
-  fn auto_repeat_line_names_map(&self, direction: GridTrackSizingDirection) -> &NamedGridLinesMap {
-    &self
+  /// The lines Blink's `ExplicitNamedLinesMap` holds for `name`.
+  fn explicit_named_lines(
+    &self,
+    name: &str,
+    direction: GridTrackSizingDirection,
+  ) -> Option<Cow<'_, LinePositions>> {
+    let own = self
       .computed_grid_track_list(direction)
-      .auto_repeat_named_grid_lines
+      .named_grid_lines
+      .get(name);
+    let Some((parent, subgrid_span)) = self.parent_in(direction) else {
+      return own.map(Cow::Borrowed);
+    };
+    let is_opposite_direction_to_parent = self.direction != parent.direction;
+    let mut merged = own.cloned();
+
+    if let Some(lines) = parent.explicit_named_lines(name, direction) {
+      merge_named_grid_lines_with_parent(
+        &mut merged,
+        &lines,
+        subgrid_span,
+        is_opposite_direction_to_parent,
+      );
+    }
+
+    let parent_track_list = parent.computed_grid_track_list(direction);
+
+    expand_auto_repeat_tracks_from_parent(
+      &mut merged,
+      parent_track_list.auto_repeat_named_grid_lines.get(name),
+      parent_track_list,
+      subgrid_span,
+      parent.auto_repetitions(direction),
+      is_opposite_direction_to_parent,
+      parent.is_subgridded(),
+    );
+    merged.map(Cow::Owned)
+  }
+
+  /// The area Blink's `NamedAreasMap` holds for `name`.
+  fn named_area(&self, name: &str) -> Option<GridArea> {
+    let areas = self.style.template_areas.as_ref();
+    let own = areas.and_then(|areas| areas.named_areas.get(name)).copied();
+    let Some(ParentGrid {
+      line_resolver,
+      subgrid_area,
+    }) = &self.parent
+    else {
+      return own;
+    };
+    let own = own.map(|area| clamp_subgrid_area(area, subgrid_area));
+
+    match line_resolver.named_area(name) {
+      Some(parent) => merge_and_clamp_grid_area_with_parent(own, parent, subgrid_area),
+      None => own,
+    }
   }
 
   /// Blink's `ComputedGridTrackList`.
@@ -677,12 +632,12 @@ impl GridLineResolver {
 
     GridNamedLineCollection::new(
       name,
-      self.implicit_named_lines_map(direction),
-      self.explicit_named_lines_map(direction),
+      self.implicit_named_lines(name, direction),
+      self.explicit_named_lines(name, direction),
       self.computed_grid_track_list(direction),
       self.explicit_grid_track_count(direction),
       self.auto_repeat_track_count(direction),
-      self.is_subgridded(direction),
+      self.is_subgridded(),
     )
   }
 
@@ -949,13 +904,15 @@ impl GridLineResolver {
 
 #[cfg(test)]
 mod tests {
+  use std::borrow::Cow;
+
   use super::{GridNamedLineCollection, LinePositions};
 
   #[test]
   fn line_after_an_auto_repeater_with_no_repetitions() {
     let named_lines: LinePositions = [3].into_iter().collect();
     let collection = GridNamedLineCollection {
-      named_lines_indexes: Some(&named_lines),
+      named_lines_indexes: Some(Cow::Borrowed(&named_lines)),
       auto_repeat_named_lines_indexes: None,
       implicit_named_lines_indexes: None,
       insertion_point: 1,

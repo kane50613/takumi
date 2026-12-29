@@ -9,7 +9,7 @@ mod paint_source;
 use std::{
   io,
   mem::{replace, take},
-  sync::Arc,
+  rc::Rc,
 };
 
 use crate::pixmap::{Pixmap, PixmapMut, PixmapRef};
@@ -171,6 +171,12 @@ impl<'a> DrawTarget<'a, '_> {
   }
 }
 
+#[cfg(test)]
+thread_local! {
+  /// The pixels of the layers this thread has taken.
+  pub(crate) static LAYER_PIXELS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
 /// A canvas that can be used to draw images onto.
 pub(crate) struct Canvas {
   image: Pixmap,
@@ -244,6 +250,8 @@ impl Canvas {
       return Err(Error::InvalidViewport);
     }
 
+    #[cfg(test)]
+    LAYER_PIXELS.set(LAYER_PIXELS.get() + u64::from(size.width) * u64::from(size.height));
     Pixmap::new(size).ok_or_else(dimension_mismatch)
   }
 
@@ -394,7 +402,7 @@ impl Canvas {
     let PlacedMask { mask, origin } = self.intersect_with_constraint_mask(mask);
 
     self.constraint_mask_stack.push(MaskStackEntry {
-      mask: Arc::new(mask),
+      mask: Rc::new(mask),
       origin,
     });
   }

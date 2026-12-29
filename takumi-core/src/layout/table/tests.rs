@@ -1,7 +1,7 @@
 use std::{collections::BTreeMap, sync::Arc};
 
 use crate::{
-  context::RenderContext,
+  context::BoxStyle,
   fonts::shaping::testing::{GEIST, register},
   geometry::{AvailableSpace, ComputedLayout, NodeId, Point, Size},
   layout::{
@@ -33,7 +33,7 @@ fn render(root: Node, css: &str) -> RenderNode {
   let mut fonts = Fonts::default();
 
   register(&mut fonts, GEIST, "Geist");
-  let context = RenderContext::builder()
+  let context = BoxStyle::builder()
     .fonts(fonts.snapshot())
     .sizing(
       SizingContext::builder()
@@ -84,7 +84,7 @@ fn boxes(root: &RenderNode, width: f32) -> BTreeMap<String, Placed> {
         .as_deref()
         .unwrap_or_default()
         .get(child.render_index)
-        && child.inline_path.is_none()
+        && render.order - node.order == usize::from(child.node_id) - usize::from(node_id)
       {
         collect(render, child.node_id, at, results, boxes);
       }
@@ -597,10 +597,27 @@ fn a_collapsed_row_takes_no_height() {
   let boxes = boxes(&tree, 400.0);
 
   assert!(boxes["collapsed"].hidden);
+  assert!(boxes["b"].hidden);
   assert_close(
     boxes["c"].origin.y,
     boxes["a"].origin.y + boxes["a"].layout.size.height,
   );
+}
+
+#[test]
+fn a_cell_is_hidden_only_if_all_its_columns_collapse() {
+  let tree = render(
+    table([
+      part("colgroup", [part("col collapsed", []), part("col", [])]),
+      row([cell("a", ""), cell("b", "")]),
+      row([td("span", "", &[("colspan", "2")])]),
+    ]),
+    ".collapsed { visibility: collapse }",
+  );
+  let boxes = boxes(&tree, 400.0);
+  assert!(boxes["a"].hidden);
+  assert!(!boxes["b"].hidden);
+  assert!(!boxes["span"].hidden);
 }
 
 #[test]

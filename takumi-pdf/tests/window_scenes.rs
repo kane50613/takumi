@@ -5,7 +5,7 @@ use std::{fs, path::Path};
 
 use takumi_core::{
   Fonts,
-  context::RenderContext,
+  context::BoxStyle,
   geometry::Size,
   html::{FromHtmlOptions, from_html},
   layout::{node::Node, paged_layout::PagedLayout, tree::RenderNode},
@@ -44,7 +44,7 @@ fn document(name: &str, page_size: Size<f32>) -> RenderNode {
       .with(StyleDeclaration::width(Length::Percentage(100.0))),
   );
   let viewport = Viewport::new((page_size.width as u32, page_size.height as u32));
-  let context = RenderContext::builder()
+  let context = BoxStyle::builder()
     .fonts(fonts().snapshot())
     .sizing(SizingContext::builder().viewport(viewport).build())
     .build();
@@ -68,7 +68,7 @@ fn page_chunks(contexts: &[StackingContextNode], page: usize, page_height: f32) 
 
       format!(
         "{:?} {} {:?} {:?} {:?}",
-        paint.path, paint.fragment_index, chunk.part, paint.transform, paint.paint_bounds
+        paint.subtree, paint.fragment_index, chunk.part, paint.transform, paint.paint_bounds
       )
     })
     .collect()

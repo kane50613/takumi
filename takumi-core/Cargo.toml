@@ -25,7 +25,6 @@ smallvec.workspace = true
 bitflags.workspace = true
 cssparser.workspace = true
 pastey.workspace = true
-phf.workspace = true
 precomputed-hash.workspace = true
 selectors.workspace = true
 thin-vec.workspace = true
@@ -123,6 +122,10 @@ font-face = []
 # Blink's block fragmentation, which lays content out across pages. Off by default; `takumi-pdf`
 # turns it on.
 fragmentation = []
+
+[build-dependencies.serde_json]
+workspace = true
+features = ["preserve_order"]
 
 [dev-dependencies]
 image-webp.workspace = true

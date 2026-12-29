@@ -1,9 +1,6 @@
 //! Blink's [`ShapeResult`](https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/platform/fonts/shaping/shape_result.cc).
 
-use std::{
-  cell::{Cell, RefCell},
-  rc::Rc,
-};
+use std::{cell::OnceCell, rc::Rc};
 
 use harfrust::{Buffer, Direction as HbDirection, GlyphInfo, Script as HbScript};
 
@@ -50,10 +47,12 @@ pub(crate) struct ShapeRange<'a> {
 /// Blink's `ShapeResult`.
 #[derive(Debug, Clone)]
 pub(crate) struct ShapeResult {
-  character_position: RefCell<Vec<ShapeResultCharacterData>>,
+  /// Positions and the width summed from the same fixed-point advances. Before a
+  /// line needs positions, its width is the sum of the runs' floating-point widths.
+  position_data: OnceCell<(Box<[ShapeResultCharacterData]>, f32)>,
   /// Runs in visual order.
   pub(crate) runs: Vec<ShapeResultRun>,
-  width: Cell<f32>,
+  run_width: f32,
   pub(crate) start_index: u32,
   pub(crate) num_characters: u32,
   pub(crate) direction: TextDirection,
@@ -64,9 +63,9 @@ pub(crate) struct ShapeResult {
 impl ShapeResult {
   pub(crate) fn new(start_index: u32, num_characters: u32, direction: TextDirection) -> Self {
     Self {
-      character_position: RefCell::new(Vec::new()),
+      position_data: OnceCell::new(),
       runs: Vec::new(),
-      width: Cell::new(0.0),
+      run_width: 0.0,
       start_index,
       num_characters,
       direction,
@@ -86,7 +85,7 @@ impl ShapeResult {
   ) -> Self {
     Self {
       runs,
-      width: Cell::new(width),
+      run_width: width,
       has_vertical_offsets,
       ..Self::new(start_index, num_characters, direction)
     }
@@ -156,7 +155,7 @@ impl ShapeResult {
       }
 
       run.width = run_width.to_float();
-      result.width.set(result.width.get() + run.width);
+      result.run_width += run.width;
       result.runs.push(run);
       remaining -= run_length;
       run_start += run_length;
@@ -236,7 +235,7 @@ impl ShapeResult {
     }
 
     run.width = width;
-    result.width.set(width);
+    result.run_width = width;
     result.runs.push(run);
     result
   }
@@ -247,23 +246,26 @@ impl ShapeResult {
   }
 
   pub(crate) fn width(&self) -> f32 {
-    self.width.get()
+    self
+      .position_data
+      .get()
+      .map_or(self.run_width, |data| data.1)
   }
 
   /// Blink's `SnappedWidth`.
   pub(crate) fn snapped_width(&self) -> LayoutUnit {
-    LayoutUnit::from_float_ceil(self.width.get())
-  }
-
-  /// Blink's `HasLigatures`.
-  pub(crate) fn has_ligatures(&self) -> bool {
-    self.runs.iter().any(ShapeResultRun::has_ligatures)
+    LayoutUnit::from_float_ceil(self.width())
   }
 
   #[cfg(test)]
   /// Blink's `NumGlyphs`.
   pub(crate) fn num_glyphs(&self) -> u32 {
     self.runs.iter().map(ShapeResultRun::num_glyphs).sum()
+  }
+
+  /// The fonts used by the runs of this result, in visual order.
+  pub(crate) fn run_fonts(&self) -> impl Iterator<Item = &SimpleFontData> {
+    self.runs.iter().filter_map(|run| run.font_data.as_deref())
   }
 
   /// Blink's `HasFallbackFonts`.
@@ -544,26 +546,29 @@ impl ShapeResult {
       total_advance += run.width;
     }
 
-    self.width.set(total_advance);
+    self.run_width = total_advance;
+    self.position_data.take();
 
     spacing_after
   }
 
   /// Blink's `EnsurePositionData`.
   pub(crate) fn ensure_position_data(&self) {
-    if !self.character_position.borrow().is_empty() {
-      return;
-    }
+    self.character_positions();
+  }
 
-    *self.character_position.borrow_mut() =
-      vec![ShapeResultCharacterData::default(); self.num_characters as usize];
-    self.compute_position_data();
+  fn character_positions(&self) -> &[ShapeResultCharacterData] {
+    &self
+      .position_data
+      .get_or_init(|| self.compute_position_data())
+      .0
   }
 
   /// Blink's `ComputePositionData`.
-  fn compute_position_data(&self) {
+  fn compute_position_data(&self) -> (Box<[ShapeResultCharacterData]>, f32) {
     let is_rtl = self.is_rtl();
-    let mut character_position = self.character_position.borrow_mut();
+    let mut character_position =
+      vec![ShapeResultCharacterData::default(); self.num_characters as usize].into_boxed_slice();
     let num_characters = self.num_characters;
     let mut next_character_index = 0;
     let mut total_advance = InlineLayoutUnit::ZERO;
@@ -628,12 +633,12 @@ impl ShapeResult {
       }
     }
 
-    self.width.set(total_advance.to_float());
+    (character_position, total_advance.to_float())
   }
 
   /// Blink's `CachedOffsetForPosition`.
   pub(crate) fn cached_offset_for_position(&self, x: LayoutUnit) -> u32 {
-    let character_position = self.character_position.borrow();
+    let character_position = self.character_positions();
 
     debug_assert!(!character_position.is_empty());
 
@@ -682,7 +687,7 @@ impl ShapeResult {
 
   /// Blink's `CachedPositionForOffset`.
   pub(crate) fn cached_position_for_offset(&self, offset: u32) -> LayoutUnit {
-    let character_position = self.character_position.borrow();
+    let character_position = self.character_positions();
 
     debug_assert!(offset <= self.num_characters);
     debug_assert!(!character_position.is_empty());
@@ -730,7 +735,7 @@ impl ShapeResult {
       return self.next_safe_to_break_offset(offset);
     }
 
-    let character_position = self.character_position.borrow();
+    let character_position = self.character_positions();
 
     debug_assert!(!character_position.is_empty());
     debug_assert!(self.start_index <= offset);
@@ -751,7 +756,7 @@ impl ShapeResult {
       return self.previous_safe_to_break_offset(offset);
     }
 
-    let character_position = self.character_position.borrow();
+    let character_position = self.character_positions();
 
     debug_assert!(!character_position.is_empty());
     debug_assert!(self.start_index <= offset);
@@ -825,6 +830,7 @@ impl ShapeResult {
       i64::from(target.end_index()) - i64::from(start_offset.max(self.start_index))
     };
 
+    target.position_data.take();
     target.num_characters += end_offset.min(self.end_index()) - start_offset.max(self.start_index);
 
     let target_run_size_before = target.runs.len();
@@ -844,7 +850,7 @@ impl ShapeResult {
 
         if let Some(mut sub_run) = run.create_sub_run(start, end) {
           sub_run.start_index = (i64::from(sub_run.start_index) + index_diff) as u32;
-          target.width.set(target.width() + sub_run.width);
+          target.run_width += sub_run.width;
           has_glyphs |= sub_run.glyph_data.size() > 0;
 
           let last = target.runs.last_mut().filter(|_| should_merge);
@@ -896,7 +902,8 @@ impl ShapeResult {
     let next_start_glyph = start_glyph + run.num_glyphs() as usize + num_glyphs_removed;
 
     self.compute_glyph_positions(&mut run, start_glyph, num_glyphs, buffer);
-    self.width.set(self.width() + run.width);
+    self.run_width += run.width;
+    self.position_data.take();
 
     let num_characters = run.num_characters;
 
@@ -1062,7 +1069,7 @@ mod tests {
       debug_assert!(offset >= self.start_index);
       debug_assert!(offset < self.end_index());
 
-      let character_position = self.character_position.borrow();
+      let character_position = self.character_positions();
 
       debug_assert!(!character_position.is_empty());
 
@@ -1141,7 +1148,7 @@ mod tests {
     result.insert_run_for_testing(0, 8, TextDirection::Ltr, &all_safe(8));
     result.ensure_position_data();
 
-    assert_eq!(result.character_position.borrow().len(), 8);
+    assert_eq!(result.character_positions().len(), 8);
 
     for offset in 0..8 {
       let data = result.character_data(offset);
@@ -1159,7 +1166,7 @@ mod tests {
     insert_constant_advance_run(&mut result, 0, 16, TextRunLayoutUnit::from_int(10));
     result.ensure_position_data();
 
-    assert_eq!(result.character_position.borrow().len(), 16);
+    assert_eq!(result.character_positions().len(), 16);
 
     for offset in 0..16 {
       let data = result.character_data(offset);
@@ -1170,13 +1177,23 @@ mod tests {
     }
   }
 
+  #[test]
+  fn the_width_follows_the_cached_positions() {
+    let mut result = two_runs(TextDirection::Ltr);
+    result.run_width = 80.25;
+    assert_eq!(result.width(), 80.25);
+    result.ensure_position_data();
+    assert_eq!(result.width(), 80.0);
+    assert_eq!(result.snapped_width(), LayoutUnit::from_int(80));
+  }
+
   /// Two runs of four characters, ten pixels each.
   fn two_runs(direction: TextDirection) -> ShapeResult {
     let mut result = ShapeResult::new(0, 8, direction);
 
     insert_constant_advance_run(&mut result, 0, 4, TextRunLayoutUnit::from_int(10));
     insert_constant_advance_run(&mut result, 4, 4, TextRunLayoutUnit::from_int(10));
-    result.width.set(80.0);
+    result.run_width = 80.0;
 
     result
   }

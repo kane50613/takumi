@@ -9,14 +9,16 @@ use cssparser::{
 };
 
 use crate::{
-  context::RenderContext,
+  context::BoxStyle,
+  diagnostics::Warnings,
   error::StyleSheetParseError,
   geometry::{Rect, Size},
   layout::counters::PAGES_COUNTER,
+  resources::cache::Allocation,
   sort_key::sort_by,
   style::{
     ContentItem, ContentValue, CustomProperties, Direction, FromCss, Length, MediaQueryList,
-    PageName, RawDeclaration, RawDeclarationParser, SizingContext, StyleDeclaration,
+    PageName, RawDeclaration, RawDeclarationParser, Sides, SizingContext, StyleDeclaration,
     StyleDeclarationBlock, contains_var_references, resolve_var_references,
     rules::layer::LayerPath,
   },
@@ -68,7 +70,7 @@ pub struct PageContext {
   sizing: SizingContext,
   custom_properties: CustomProperties,
   /// The root element's context, when the document has one that gets a box.
-  root: Option<RenderContext>,
+  root: Option<BoxStyle>,
   /// Whether the root element is `display: none`, where Blink's `StyleForPage` still makes a
   /// page box but applies no property to it.
   root_is_hidden: bool,
@@ -90,7 +92,7 @@ impl Default for PageContext {
 
 impl PageContext {
   /// [`Self::new`] for the root element whose context is `root`.
-  pub(crate) fn of_root_context(root: RenderContext) -> Self {
+  pub(crate) fn of_root_context(root: BoxStyle) -> Self {
     Self {
       root: Some(root.clone()),
       ..Self::new(
@@ -110,7 +112,7 @@ impl PageContext {
   }
 
   /// The context page boxes inherit from: the root element's, or `initial` without one.
-  pub fn root_context(&self, initial: &RenderContext) -> RenderContext {
+  pub fn root_context(&self, initial: &BoxStyle) -> BoxStyle {
     self.root.clone().unwrap_or_else(|| initial.clone())
   }
 
@@ -324,7 +326,9 @@ impl PageSize {
     }
 
     if let Ok(width) = input.try_parse(sheet_length) {
-      let height = input.try_parse(sheet_length).unwrap_or(width.clone());
+      let height = input
+        .try_parse(sheet_length)
+        .unwrap_or_else(|_| width.clone());
 
       return Some(Self {
         sheet: Some(PageSheet::Lengths { width, height }),
@@ -387,42 +391,6 @@ fn sheet_length(input: &mut Parser) -> Result<Length, ()> {
   }
 }
 
-/// `margin: <length>{1,4}`, expanded as the `margin` shorthand is.
-fn margin_shorthand(input: &mut Parser) -> Option<Rect<Option<Length>>> {
-  let mut values = Vec::with_capacity(4);
-
-  while values.len() < 4
-    && let Ok(length) = input.try_parse(Length::from_css)
-  {
-    values.push(length);
-  }
-
-  let (top, right, bottom, left) = match values.as_slice() {
-    [all] => (all.clone(), all.clone(), all.clone(), all.clone()),
-    [vertical, horizontal] => (
-      vertical.clone(),
-      horizontal.clone(),
-      vertical.clone(),
-      horizontal.clone(),
-    ),
-    [top, horizontal, bottom] => (
-      top.clone(),
-      horizontal.clone(),
-      bottom.clone(),
-      horizontal.clone(),
-    ),
-    [top, right, bottom, left] => (top.clone(), right.clone(), bottom.clone(), left.clone()),
-    _ => return None,
-  };
-
-  Some(Rect {
-    top: Some(top),
-    right: Some(right),
-    bottom: Some(bottom),
-    left: Some(left),
-  })
-}
-
 /// The descriptors an `@page` rule sets, or those that win the cascade.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct PageDescriptors {
@@ -434,16 +402,16 @@ pub struct PageDescriptors {
 
 impl PageDescriptors {
   /// Overrides each descriptor `other` sets.
-  fn apply(&mut self, other: &Self) {
+  fn apply(&mut self, other: Self) {
     if other.size.is_some() {
-      self.size = other.size.clone();
+      self.size = other.size;
     }
 
     for (side, value) in [
-      (&mut self.margin.top, other.margin.top.clone()),
-      (&mut self.margin.right, other.margin.right.clone()),
-      (&mut self.margin.bottom, other.margin.bottom.clone()),
-      (&mut self.margin.left, other.margin.left.clone()),
+      (&mut self.margin.top, other.margin.top),
+      (&mut self.margin.right, other.margin.right),
+      (&mut self.margin.bottom, other.margin.bottom),
+      (&mut self.margin.left, other.margin.left),
     ] {
       if value.is_some() {
         *side = value;
@@ -458,7 +426,7 @@ impl PageDescriptors {
     let margin = |margin| Self { size: None, margin };
     let parsed = match_ignore_ascii_case! { name,
       "size" => PageSize::parse(input).map(|size| Self { size: Some(size), ..Self::default() }),
-      "margin" => margin_shorthand(input).map(margin),
+      "margin" => Sides::<Length>::from_css(input).ok().map(|sides| margin(Rect::from(sides).map(Some))),
       "margin-top" => side(input).map(|top| margin(Rect { top, ..Rect::default() })),
       "margin-right" => side(input).map(|right| margin(Rect { right, ..Rect::default() })),
       "margin-bottom" => side(input).map(|bottom| margin(Rect { bottom, ..Rect::default() })),
@@ -612,17 +580,17 @@ pub(crate) struct PageDeclarations {
 
 impl PageDeclarations {
   /// Reads the declarations of a rule's body.
-  fn parse(input: &mut Parser) -> Self {
+  fn parse(input: &mut Parser, warnings: &Warnings) -> Self {
     let mut declarations = Self::default();
 
     for declaration in RuleBodyParser::new(input, &mut RawDeclarationParser).flatten() {
-      declarations.push(&declaration);
+      declarations.push(&declaration, warnings);
     }
 
     declarations
   }
 
-  fn push(&mut self, declaration: &RawDeclaration<'_>) {
+  fn push(&mut self, declaration: &RawDeclaration<'_>, warnings: &Warnings) {
     // `size` is a page descriptor that `PageDescriptors` reads, not a property of the page box.
     if declaration.name.eq_ignore_ascii_case("size") {
       return;
@@ -635,7 +603,7 @@ impl PageDeclarations {
     };
     let css = format!("{}:{}", declaration.name, declaration.value);
 
-    for parsed in StyleDeclarationBlock::parse_loosy(&css).declarations {
+    for parsed in StyleDeclarationBlock::parse_attribute(&css, warnings).declarations {
       block.push(parsed, false);
     }
   }
@@ -675,9 +643,9 @@ enum PageBodyItem<'i> {
 }
 
 /// Reads an `@page` rule's body: declarations and page-margin rules.
-struct PageBodyParser;
+struct PageBodyParser<'w>(&'w Warnings);
 
-impl<'i> DeclarationParser<'i> for PageBodyParser {
+impl<'i> DeclarationParser<'i> for PageBodyParser<'_> {
   type Declaration = PageBodyItem<'i>;
   type Error = StyleSheetParseError;
 
@@ -693,7 +661,7 @@ impl<'i> DeclarationParser<'i> for PageBodyParser {
   }
 }
 
-impl<'i> AtRuleParser<'i> for PageBodyParser {
+impl<'i> AtRuleParser<'i> for PageBodyParser<'_> {
   type Prelude = PageMarginKind;
   type AtRule = PageBodyItem<'i>;
   type Error = StyleSheetParseError;
@@ -712,7 +680,7 @@ impl<'i> AtRuleParser<'i> for PageBodyParser {
     _start: &ParserState,
     input: &mut Parser<'i>,
   ) -> Result<Self::AtRule, ParseError<Self::Error>> {
-    let declarations = PageDeclarations::parse(input);
+    let declarations = PageDeclarations::parse(input, self.0);
 
     Ok(PageBodyItem::Margin(Box::new(PageMarginRule {
       kind,
@@ -721,13 +689,13 @@ impl<'i> AtRuleParser<'i> for PageBodyParser {
   }
 }
 
-impl<'i> QualifiedRuleParser<'i> for PageBodyParser {
+impl<'i> QualifiedRuleParser<'i> for PageBodyParser<'_> {
   type Prelude = ();
   type QualifiedRule = PageBodyItem<'i>;
   type Error = StyleSheetParseError;
 }
 
-impl<'i> RuleBodyItemParser<'i, PageBodyItem<'i>, StyleSheetParseError> for PageBodyParser {
+impl<'i> RuleBodyItemParser<'i, PageBodyItem<'i>, StyleSheetParseError> for PageBodyParser<'_> {
   fn parse_declarations(&self) -> bool {
     true
   }
@@ -760,13 +728,13 @@ pub(crate) struct PageRule {
 
 impl PageRule {
   /// The rule `@page <selector> { ... }` makes.
-  pub(crate) fn parse(selector: PageSelector, input: &mut Parser) -> Self {
+  pub(crate) fn parse(selector: PageSelector, input: &mut Parser, warnings: &Warnings) -> Self {
     let mut rule = Self {
       selector,
       ..Self::default()
     };
 
-    for item in RuleBodyParser::new(input, &mut PageBodyParser).flatten() {
+    for item in RuleBodyParser::new(input, &mut PageBodyParser(warnings)).flatten() {
       let declaration = match item {
         PageBodyItem::Declaration(declaration) => declaration,
         PageBodyItem::Margin(margin) => {
@@ -782,7 +750,7 @@ impl PageRule {
       };
 
       declarations.extend(PageDeclaration::parse(&declaration.name, declaration.value));
-      rule.style.push(&declaration);
+      rule.style.push(&declaration, warnings);
     }
 
     rule
@@ -796,6 +764,17 @@ impl PageRule {
         .iter()
         .flat_map(|margin| margin.declarations.blocks()),
     )
+  }
+
+  /// The storage of its lists of declarations, without the text in them.
+  pub(crate) fn list_bytes(&self) -> usize {
+    self.normal.allocated_bytes()
+      + self.important.allocated_bytes()
+      + self.margins.allocated_bytes()
+      + self
+        .blocks()
+        .map(StyleDeclarationBlock::list_bytes)
+        .sum::<usize>()
   }
 
   /// The resources its declarations reference.
@@ -932,7 +911,7 @@ impl PageRule {
         &rule.normal
       }
     }) {
-      winners.apply(&declaration.descriptors(&context.custom_properties));
+      winners.apply(declaration.descriptors(&context.custom_properties));
     }
 
     winners

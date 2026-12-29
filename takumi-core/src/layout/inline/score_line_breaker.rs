@@ -15,7 +15,7 @@ use super::{
   line_widths::LineWidths,
 };
 use crate::{
-  context::RenderContext,
+  context::ResolvedStyle,
   layout::{
     constraint_space::ConstraintSpace,
     exclusions::{exclusion_space::ExclusionSpace, layout_opportunity::LineLayoutOpportunity},
@@ -349,7 +349,7 @@ impl ScoreParameters {
 
   /// Blink's `SetupParameters`: Minikin's `computePenalties` heuristics. Justified text
   /// hyphenates more and has no line penalty.
-  fn setup(&mut self, block_context: &RenderContext) {
+  fn setup(&mut self, block_context: &ResolvedStyle) {
     let available_width = self.line_widths.default_width.clamp_negative_to_zero();
     let font_size = block_context.sizing.font_size;
     let width_times_font_size = available_width.to_float() * font_size / self.zoom;

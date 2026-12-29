@@ -1,11 +1,9 @@
 //! The text a box's `background-clip: text` background shows through: the inline content of the
 //! box and of every box inside it, as Blink's `kTextClip` paint phase walks them.
 
-use super::{
-  BoxFrame, BoxPainter, FillShape, GlyphDevice, OwnContent, PaintedInline, StripBackground,
-};
+use super::{BoxFrame, BoxPainter, FillShape, GlyphDevice, OwnContent, StripBackground};
 use crate::{
-  context::RenderContext,
+  context::BoxStyle,
   error::{Error, Result},
   font_style::SizedFontStyle,
   geometry::{NodeId, Point},
@@ -20,7 +18,7 @@ use crate::{
 /// A box whose background shows only through the text inside it, and that text.
 pub struct TextClip<'s> {
   node: &'s RenderNode,
-  context: &'s RenderContext,
+  context: &'s BoxStyle,
   node_id: NodeId,
   fragment_index: usize,
   fragment: StitchedFragment,
@@ -34,9 +32,9 @@ impl<'s> TextClip<'s> {
     root: &'s RenderNode,
     results: LayoutView<'s>,
     owner: &NodePaint,
-    context: &'s RenderContext,
+    context: &'s BoxStyle,
   ) -> Result<Option<Self>> {
-    let Some(node) = root.node_at_path(&owner.path) else {
+    let Some(node) = owner.resolve(root) else {
       return Ok(None);
     };
 
@@ -113,12 +111,12 @@ impl<'r> TextMask<'r> {
   fn paint(
     &mut self,
     node: &RenderNode,
-    context: &RenderContext,
+    context: &BoxStyle,
     (node_id, index): (NodeId, usize),
     frame: BoxFrame,
     device: &mut dyn GlyphDevice,
   ) -> Result<()> {
-    self.paint_inline_content(node, context, index, frame, device)?;
+    self.paint_inline_content(node, context, (node_id, index), frame, device)?;
 
     if node.children.is_none() {
       return Ok(());
@@ -140,15 +138,12 @@ impl<'r> TextMask<'r> {
     for child in self.results.box_children(node_id)? {
       let Some((base, container_index)) = self
         .containing_blocks
-        .recorded_placement_for(self.results.hoisted_cb(node_id, child), (frame, index))
+        .recorded_placement_for(child.hoisted_cb, (frame, index))
       else {
         continue;
       };
-      let mut path = Vec::new();
-
-      child.extend_path(&mut path);
-
-      let Some(child_node) = node.node_at_path(&path) else {
+      let child_order = node.order + (usize::from(child.node_id) - usize::from(node_id));
+      let Some(child_node) = node.box_at(child_order) else {
         return Err(Error::InvalidLayoutNode(child.node_id.into()));
       };
 
@@ -190,22 +185,21 @@ impl<'r> TextMask<'r> {
   fn paint_inline_content(
     &self,
     node: &RenderNode,
-    context: &RenderContext,
-    index: usize,
+    context: &BoxStyle,
+    (node_id, index): (NodeId, usize),
     frame: BoxFrame,
     device: &mut dyn GlyphDevice,
   ) -> Result<()> {
     let layout = frame.layout;
     let font_style = SizedFontStyle::from_style(&context.style, context);
-    let Some(painted) = OwnContent::of_fragment(node, index).lay_out_inline(&font_style, layout)
+    let Some(painted) = OwnContent::of_fragment(node, self.results.fragment_items(node_id, index))
+      .lay_out_inline(&font_style, layout)
     else {
       return Ok(());
     };
-    let PaintedInline { spans, runs, .. } = painted?;
+    let painted = painted?;
 
-    runs
-      .lines(layout, |_| true)
-      .paint_mask(&spans, &font_style, frame, device);
+    painted.all_lines(|_| true).paint_mask(frame, device);
 
     Ok(())
   }

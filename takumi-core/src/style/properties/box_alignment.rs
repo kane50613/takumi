@@ -1,8 +1,7 @@
 use cssparser::Parser;
 
 use crate::style::{
-  FromCss, FromCssStr, ParseMode, ParseResult, declare_box_alignment_enum_impl,
-  tw::TailwindPropertyParser, unexpected_token,
+  FromCss, ParseMode, ParseResult, declare_box_alignment_enum_impl, unexpected_token,
 };
 
 /// Represents the `place-items` shorthand.
@@ -73,8 +72,6 @@ where
 
   Ok((first, second))
 }
-
-impl TailwindPropertyParser for AlignItems {}
 
 /// The `justify-content` property.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -155,17 +152,6 @@ declare_box_alignment_enum_impl!(
     "space-evenly" => SpaceEvenly,
   }
 );
-
-impl TailwindPropertyParser for JustifyContent {
-  fn parse_tw(token: &str) -> Option<Self> {
-    match token {
-      "between" => Some(JustifyContent::SpaceBetween),
-      "around" => Some(JustifyContent::SpaceAround),
-      "evenly" => Some(JustifyContent::SpaceEvenly),
-      _ => Self::from_css_str(token).ok(),
-    }
-  }
-}
 
 /// The `align-items` property.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]

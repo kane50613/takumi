@@ -14,8 +14,8 @@ pub enum InlineBoxKind {
 #[derive(Clone, Copy, Debug)]
 /// An inline box resolved to its painted position and size.
 pub struct VisualInlineBox {
-  /// Index into the span list.
-  pub id: u64,
+  /// Preorder position of the box in the render tree.
+  pub id: usize,
   /// Left edge.
   pub x: f32,
   /// Top edge.

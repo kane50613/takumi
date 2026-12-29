@@ -45,7 +45,7 @@ async function useRoughly(backend: Backend) {
   const count = { renders: 0, aborted: 0, refused: 0, workers: 0, renderers: 1 };
   const wrong = new Set<number>();
   const failures: unknown[] = [];
-  const end = performance.now() + seconds * 1000;
+  let end = 0;
   const running = () => failures.length === 0 && performance.now() < end;
   let next = known.length;
 
@@ -126,23 +126,28 @@ async function useRoughly(backend: Backend) {
     }
   };
 
-  let settled = 0;
-  const settle = async () => {
-    await sleep(seconds * 500);
-    settled = memory();
+  // Every round ends in the same state: no render or worker is left, and a new renderer has drawn
+  // the same documents. What a round leaves behind beyond that is a leak. The first one fills the
+  // allocator and the engine's own caches.
+  const round = async () => {
+    end = performance.now() + (seconds * 1000) / 3;
+    const tasks = [user(), user(), user(), user(), terminateWorkers()];
+    await Promise.all(tasks.map((task) => task.catch((error) => failures.push(error))));
+
+    renderer = create();
+    for (const seed of known.keys()) {
+      await compare(seed);
+    }
+    await sleep(100);
+    return memory();
   };
 
-  // Every task ends before the test does, so a failure cannot disturb the next one.
-  const tasks = [user(), user(), user(), user(), terminateWorkers(), settle()];
-  await Promise.all(tasks.map((task) => task.catch((error) => failures.push(error))));
-  const growth = memory() - settled;
-
-  for (const seed of known.keys()) {
-    await compare(seed);
-  }
+  await round();
+  const settled = await round();
+  const growth = (await round()) - settled;
 
   console.log(
-    `${backend}: ${JSON.stringify(count)}, ${megabytes(settled)} MB halfway, ${megabytes(growth)} MB more at the end`,
+    `${backend}: ${JSON.stringify(count)}, ${megabytes(settled)} MB after the second round, ${megabytes(growth)} MB more after the third`,
   );
   return { wrong: [...wrong], failures, growth };
 }

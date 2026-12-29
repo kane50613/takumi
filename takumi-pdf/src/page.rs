@@ -1,9 +1,9 @@
 //! The pages of a document: their geometry, and the walk that draws each.
 
-use std::{cell::RefCell, collections::HashMap, rc::Rc};
+use std::{collections::HashMap, rc::Rc};
 
 use takumi_core::{
-  context::RenderContext,
+  context::BoxStyle,
   geometry::{Point, Rect, Size},
   layout::{
     node::Node,
@@ -23,7 +23,8 @@ use takumi_core::{
 use crate::{
   bands::{Bands, RepeatablePage, RepeatedBoxes},
   chunks::SceneChunks,
-  emitter::{DocumentState, Emitter},
+  document::DocumentState,
+  emitter::Emitter,
   interactive::{AnchorTarget, PageSummary, add_link_annotations, collect_links, xyz_destination},
   options::{PT_PER_PX, PageBand, PageOptions, PageRange, PageSelection, PdfError},
   page_kinds::PerPage,
@@ -31,7 +32,9 @@ use crate::{
   paint::paint_page_background,
   tree::{PreparedTree, TreeInputs},
   window::{ContentWindow, Window},
-  writer::{Document, destination::XyzDestination, page::PageSettings, surface::Surface},
+  writer::{
+    Document, destination::XyzDestination, page::PageSettings, surface::Surface, tagging::TagId,
+  },
 };
 
 /// One page's geometry: everything derived from [`PageOptions`] and the measured band heights.
@@ -97,7 +100,7 @@ impl PageFrame {
   /// The frame with the box model `styles` give the page under `root`, as Blink's
   /// `ResolvePageBoxGeometry` resolves it: the content keeps clear of the page's borders and
   /// padding, and a `width` or `height` sizes the page or centers its area.
-  fn with_page_style(self, root: &RenderContext, styles: &PageStyles) -> Result<Self, PdfError> {
+  fn with_page_style(self, root: &BoxStyle, styles: &PageStyles) -> Result<Self, PdfError> {
     let page_box = PageContainers::page_box(root, styles, self.base_box);
 
     if page_box == self.base_box {
@@ -225,8 +228,8 @@ impl PagePlan {
   }
 
   /// The destination a link or outline entry jumps to, as [`Destinations::destination`] says.
-  pub(crate) fn destination(&self, top: f32, path: &[usize]) -> Option<XyzDestination> {
-    self.destinations().destination(top, path)
+  pub(crate) fn destination(&self, top: f32, id: &TagId) -> Option<XyzDestination> {
+    self.destinations().destination(top, id)
   }
 
   /// Where `href="#id"` lands, or `None` when nothing carries that id or its
@@ -248,7 +251,7 @@ struct Destinations<'p> {
 impl Destinations<'_> {
   /// The page `top` falls on, at its position inside that page. `None` when the page is dropped
   /// by [`crate::PdfOptions::page_ranges`].
-  fn destination(&self, top: f32, path: &[usize]) -> Option<XyzDestination> {
+  fn destination(&self, top: f32, id: &TagId) -> Option<XyzDestination> {
     let index = self.sizes.page_at(top);
     let emitted = self.selection.emitted(index)?;
     let margin = self.frames.get(index, self.sizes.name(index)).margin;
@@ -257,7 +260,7 @@ impl Destinations<'_> {
     Some(xyz_destination(
       emitted,
       Point::new(margin.left * PT_PER_PX, y * PT_PER_PX),
-      path,
+      id,
       self.structural,
     ))
   }
@@ -265,7 +268,7 @@ impl Destinations<'_> {
   fn anchor(&self, anchors: &HashMap<Box<str>, AnchorTarget>, id: &str) -> Option<XyzDestination> {
     let anchor = anchors.get(id)?;
 
-    self.destination(anchor.top, &anchor.path)
+    self.destination(anchor.top, &anchor.id)
   }
 }
 
@@ -279,7 +282,7 @@ struct Solved {
 /// What each page's boxes around its area are styled from.
 struct PageBoxSource {
   /// The root element's context, which page boxes inherit from.
-  root: RenderContext,
+  root: BoxStyle,
   /// The declarations the `@page` rules give each kind of page.
   styles: PerPage<PageStyles>,
 }
@@ -292,14 +295,14 @@ enum Content {
   Counted(Counted),
 }
 
-pub(crate) struct PageDrawing<'d, 'g> {
-  pub(crate) pdf: &'d mut Document,
+pub(crate) struct PageDrawing<'d, 'g, 'w> {
+  pub(crate) pdf: &'d mut Document<'w>,
   pub(crate) inputs: &'d TreeInputs<'g>,
-  pub(crate) state: &'d DocumentState<'d>,
+  pub(crate) state: &'d mut DocumentState,
   pub(crate) background: Option<Color>,
 }
 
-impl PageDrawing<'_, '_> {
+impl PageDrawing<'_, '_, '_> {
   /// Lays the content out on pages and draws each kept page once no later page paints on it.
   pub(crate) fn render(
     &mut self,
@@ -436,7 +439,7 @@ impl PageDrawing<'_, '_> {
       repeated,
       reads_summary,
     } = *content;
-    let composer = PageComposer::new(self, &frames, &bands, &repeated, page_boxes);
+    let mut composer = PageComposer::new(self, &frames, &bands, &repeated, page_boxes);
     let mut summary = PageSummary::new(false);
     let counted_pages = counts.as_ref().map(|counts| counts.sizes.len());
 
@@ -444,58 +447,60 @@ impl PageDrawing<'_, '_> {
       selection = selection.with_pages(pages)?;
     }
 
-    let sizes = walk_pages(&root, frames.page_sizer(), settle, |stream, index| {
-      let kept = match counted_pages {
-        Some(_) => selection.keeps(index),
-        None => selection.push_page().is_some(),
-      };
-
-      let mut scene = None;
-
-      if reads_summary {
-        let pages = stream.pages_of(index);
-
-        // The summary ignores paint bounds, so a drawing scene of the same pages serves it too.
-        if kept && stream.pages_reaching(index) == pages {
-          let window = scene.insert(stream.window(index)?);
-
-          summary.absorb(PageSummary::collect(window.view(), false));
-        } else {
-          summary.absorb(PageSummary::of_page(
-            &root,
-            stream.view(),
-            stream.sizes(),
-            &pages,
-            false,
-          )?);
-        }
-      }
-      if kept {
-        let scene = match scene {
-          Some(scene) => scene,
-          None => stream.window(index)?,
+    let markers = self.state.rects.is_some();
+    let sizes = walk_pages(
+      &root,
+      frames.page_sizer(),
+      settle,
+      markers,
+      |stream, index| {
+        let kept = match counted_pages {
+          Some(_) => selection.keeps(index),
+          None => selection.push_page().is_some(),
         };
 
-        composer.compose(
-          self.pdf,
-          &PageSlice::of(index, stream.sizes(), stream.is_finished()),
-          counted_pages.unwrap_or_default(),
-          scene.view(),
-          |id| {
-            let counts = counts.as_ref()?;
+        let mut collect_from_window = false;
+        if reads_summary {
+          let pages = stream.pages_of(index);
+          collect_from_window = kept && stream.pages_reaching(index) == pages;
+          if !collect_from_window {
+            summary.absorb(PageSummary::of_page(
+              &root,
+              stream.view(),
+              stream.sizes(),
+              &pages,
+              false,
+            )?);
+          }
+        }
+        if kept {
+          let slice = PageSlice::of(index, stream.sizes(), stream.is_finished());
+          let scene = stream.window(index)?;
+          if collect_from_window {
+            summary.absorb(PageSummary::collect(scene.view(), false));
+          }
+          composer.compose(
+            self.pdf,
+            self.state,
+            &slice,
+            counted_pages.unwrap_or_default(),
+            scene.view(),
+            |id| {
+              let counts = counts.as_ref()?;
 
-            Destinations {
-              frames: &frames,
-              selection: &selection,
-              sizes: &counts.sizes,
-              structural,
-            }
-            .anchor(&counts.anchors, id)
-          },
-        )?;
-      }
-      Ok(())
-    })?;
+              Destinations {
+                frames: &frames,
+                selection: &selection,
+                sizes: &counts.sizes,
+                structural,
+              }
+              .anchor(&counts.anchors, id)
+            },
+          )?;
+        }
+        Ok(())
+      },
+    )?;
 
     selection.finish()?;
     Ok(PagePlan {
@@ -536,7 +541,7 @@ impl PageDrawing<'_, '_> {
       summary,
       sizes,
     };
-    let composer = PageComposer::new(self, &plan.frames, &bands, &repeated, page_boxes);
+    let mut composer = PageComposer::new(self, &plan.frames, &bands, &repeated, page_boxes);
 
     for slice in PageSlice::all(&plan.sizes) {
       if !plan.selection.keeps(slice.index) {
@@ -550,9 +555,14 @@ impl PageDrawing<'_, '_> {
         true,
       )?;
 
-      composer.compose(self.pdf, &slice, plan.sizes.len(), scene.view(), |id| {
-        plan.anchor_destination(id)
-      })?;
+      composer.compose(
+        self.pdf,
+        self.state,
+        &slice,
+        plan.sizes.len(),
+        scene.view(),
+        |id| plan.anchor_destination(id),
+      )?;
     }
     Ok(plan)
   }
@@ -565,17 +575,16 @@ struct PageComposer<'c, 'g> {
   repeated: &'c RepeatedBoxes,
   inputs: &'c TreeInputs<'g>,
   /// Each page's context, which a repeated box lays out in against the page area.
-  page_contexts: PerPage<Rc<RenderContext>>,
-  state: &'c DocumentState<'c>,
+  page_contexts: PerPage<Rc<BoxStyle>>,
   background: Option<Color>,
   page_boxes: PageBoxSource,
   /// The page containers, laid out in page order, and the page the next one is for.
-  containers: RefCell<(usize, PageContainers)>,
+  containers: (usize, PageContainers),
 }
 
 impl<'c, 'g> PageComposer<'c, 'g> {
   fn new(
-    drawing: &PageDrawing<'c, 'g>,
+    drawing: &PageDrawing<'c, 'g, '_>,
     frames: &'c PageFrames,
     bands: &'c PerPage<Rc<Bands>>,
     repeated: &'c RepeatedBoxes,
@@ -592,17 +601,21 @@ impl<'c, 'g> PageComposer<'c, 'g> {
       repeated,
       inputs: drawing.inputs,
       page_contexts,
-      state: drawing.state,
       background: drawing.background,
-      containers: RefCell::new((0, PageContainers::new(page_boxes.root.clone()))),
+      containers: (0, PageContainers::new(page_boxes.root.clone())),
       page_boxes,
     }
   }
 
   /// Blink's `PageContainerLayoutAlgorithm` for the page: its background, border box, and
   /// page-margin boxes. A page the page ranges skipped counts as an unnamed page.
-  fn page_container(&self, frame: &PageFrame, slice: &PageSlice, pages: usize) -> PageContainer {
-    let (next, containers) = &mut *self.containers.borrow_mut();
+  fn page_container(
+    &mut self,
+    frame: &PageFrame,
+    slice: &PageSlice,
+    pages: usize,
+  ) -> PageContainer {
+    let (next, containers) = &mut self.containers;
     let unnamed = PageName::default();
 
     for skipped in *next..slice.index {
@@ -623,9 +636,9 @@ impl<'c, 'g> PageComposer<'c, 'g> {
   /// Emits a box of the page container at its place on the page, as an artifact when the
   /// document is tagged.
   fn emit_page_fragment(
-    &self,
     fragment: PageFragment,
     frame: &PageFrame,
+    state: &mut DocumentState,
     surface: &mut Surface,
   ) -> Result<(), PdfError> {
     let size = fragment.size.map(|length| length.ceil() as u32);
@@ -640,16 +653,17 @@ impl<'c, 'g> PageComposer<'c, 'g> {
         y: fragment.offset.y,
       },
       window: Window::default(),
-      artifact: self.state.tags.is_some(),
+      artifact: state.tags.is_some(),
     }
-    .emit(Emitter::new(tree.view(), self.state, None, false), surface)
+    .emit(Emitter::new(tree.view(), state, None, false), surface)
   }
 
   /// Draws one page of `pages`, the content it shows being `scene`. `anchor` says where
   /// `href="#id"` lands.
   fn compose(
-    &self,
+    &mut self,
     pdf: &mut Document,
+    state: &mut DocumentState,
     slice: &PageSlice,
     pages: usize,
     scene: SceneView<'_>,
@@ -670,6 +684,7 @@ impl<'c, 'g> PageComposer<'c, 'g> {
       .collect::<Result<Vec<_>, _>>()?;
     let links = collect_links(scene);
     let chunks = SceneChunks::new(scene);
+    let page_number = pdf.page_count() + 1;
     let mut pdf_page = pdf.start_page_with(PageSettings::new(frame.page_size));
     let mut surface = pdf_page.surface();
 
@@ -684,22 +699,22 @@ impl<'c, 'g> PageComposer<'c, 'g> {
       .chain(container.below)
       .chain(container.border_box)
     {
-      self.emit_page_fragment(fragment, frame, &mut surface)?;
+      Self::emit_page_fragment(fragment, frame, state, &mut surface)?;
     }
     for repeatable in resolved.iter().filter(|page| page.draws_before_content()) {
-      repeatable.emit(frame, self.state, &mut surface)?;
+      repeatable.emit(frame, state, &mut surface)?;
     }
-    self.emit_content(
-      Emitter::new(scene, self.state, Some(&chunks), true),
-      frame,
-      slice,
+    let content = frame.content_window(slice);
+    state.record_rects(scene, page_number, &content);
+    content.emit(
+      Emitter::new(scene, state, Some(&chunks), true),
       &mut surface,
     )?;
     for repeatable in resolved.iter().filter(|page| !page.draws_before_content()) {
-      repeatable.emit(frame, self.state, &mut surface)?;
+      repeatable.emit(frame, state, &mut surface)?;
     }
     for fragment in container.above {
-      self.emit_page_fragment(fragment, frame, &mut surface)?;
+      Self::emit_page_fragment(fragment, frame, state, &mut surface)?;
     }
     surface.pop();
     surface.finish();
@@ -711,7 +726,7 @@ impl<'c, 'g> PageComposer<'c, 'g> {
         x: frame.margin.left,
         y: frame.margin.top,
       },
-      self.state.tags.as_ref(),
+      state.tags.as_mut(),
       &anchor,
     );
     // A repeated box's links go on every page against the page area, outside the structure.
@@ -726,29 +741,22 @@ impl<'c, 'g> PageComposer<'c, 'g> {
       None,
       &anchor,
     );
-    pdf_page.finish();
-    Ok(())
+    pdf_page.finish()
   }
+}
 
-  /// Emits the content through this page's window: clipped to the page area and translated so
-  /// the page lands at the content origin.
-  fn emit_content(
-    &self,
-    emitter: Emitter<'_>,
-    frame: &PageFrame,
-    slice: &PageSlice,
-    surface: &mut Surface,
-  ) -> Result<(), PdfError> {
+impl PageFrame {
+  fn content_window(&self, slice: &PageSlice) -> ContentWindow {
     ContentWindow {
       clip: (
-        frame.margin.left,
-        frame.margin.top,
-        frame.content_width,
-        frame.window_height,
+        self.margin.left,
+        self.margin.top,
+        self.content_width,
+        self.window_height,
       ),
       translate: Point {
-        x: frame.margin.left,
-        y: frame.margin.top - slice.start,
+        x: self.margin.left,
+        y: self.margin.top - slice.start,
       },
       window: Window {
         y: Some((slice.start, slice.end)),
@@ -757,6 +765,5 @@ impl<'c, 'g> PageComposer<'c, 'g> {
       },
       artifact: false,
     }
-    .emit(emitter, surface)
   }
 }

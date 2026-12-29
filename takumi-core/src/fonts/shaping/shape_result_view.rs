@@ -1,6 +1,6 @@
 //! Blink's [`ShapeResultView`](https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/platform/fonts/shaping/shape_result_view.cc).
 
-use std::{borrow::Cow, rc::Rc};
+use std::{borrow::Cow, ops::Range, rc::Rc};
 
 use smallvec::SmallVec;
 
@@ -170,52 +170,47 @@ impl RunInfoPart {
   }
 }
 
-/// A result or a view as `PopulateRunInfoParts` reads it, borrowing a view's parts.
-struct PartSource<'a> {
-  parts: Cow<'a, [RunInfoPart]>,
-  start_index_offset_for_run: u32,
-  start_index: u32,
-  end_index: u32,
-  direction: TextDirection,
-  has_vertical_offsets: bool,
-}
-
-impl<'a> PartSource<'a> {
-  fn of(source: SegmentSource<'a>) -> Self {
-    match source {
-      SegmentSource::Result(result) => Self {
-        parts: Cow::Owned(
-          (0..result.runs.len())
-            .map(|run_index| RunInfoPart::whole_run(result, run_index))
-            .collect(),
-        ),
-        start_index_offset_for_run: 0,
-        start_index: result.start_index,
-        end_index: result.end_index(),
-        direction: result.direction,
-        has_vertical_offsets: result.has_vertical_offsets,
-      },
-      SegmentSource::View(view) => Self {
-        parts: Cow::Borrowed(&view.parts),
-        start_index_offset_for_run: view.char_index_offset,
-        start_index: view.start_index(),
-        end_index: view.end_index(),
-        direction: view.direction,
-        has_vertical_offsets: view.has_vertical_offsets,
-      },
+impl<'a> SegmentSource<'a> {
+  fn direction(self) -> TextDirection {
+    match self {
+      Self::Result(result) => result.direction,
+      Self::View(view) => view.direction,
     }
   }
 
-  /// The characters `segment` takes from this source.
-  fn num_characters_in(&self, segment: &Segment<'_>) -> u32 {
-    segment.end_index.min(self.end_index) - segment.start_index.max(self.start_index)
+  fn has_vertical_offsets(self) -> bool {
+    match self {
+      Self::Result(result) => result.has_vertical_offsets,
+      Self::View(view) => view.has_vertical_offsets,
+    }
+  }
+
+  fn parts(self) -> impl Iterator<Item = Cow<'a, RunInfoPart>> {
+    let count = match self {
+      Self::Result(result) => result.runs.len(),
+      Self::View(view) => view.parts.len(),
+    };
+    (0..count).map(move |index| match self {
+      Self::Result(result) => Cow::Owned(RunInfoPart::whole_run(result, index)),
+      Self::View(view) => Cow::Borrowed(&view.parts[index]),
+    })
+  }
+}
+
+impl Segment<'_> {
+  fn range(&self) -> Range<u32> {
+    let source = match self.source {
+      SegmentSource::Result(result) => result.start_index..result.end_index(),
+      SegmentSource::View(view) => view.start_index()..view.end_index(),
+    };
+    self.start_index.max(source.start)..self.end_index.min(source.end)
   }
 }
 
 /// Blink's `ShapeResultView`.
 #[derive(Debug, Clone)]
 pub(crate) struct ShapeResultView {
-  parts: Vec<RunInfoPart>,
+  parts: SmallVec<[RunInfoPart; 1]>,
   start_index: u32,
   pub(crate) width: f32,
   pub(crate) num_characters: u32,
@@ -230,24 +225,22 @@ impl ShapeResultView {
   pub(crate) fn create(segments: &[Segment<'_>]) -> Self {
     debug_assert!(!segments.is_empty());
 
-    let sources: SmallVec<[PartSource<'_>; 2]> = segments
-      .iter()
-      .map(|segment| PartSource::of(segment.source))
-      .collect();
-    let first = &sources[0];
-    let direction = first.direction;
+    let first = &segments[0];
+    let direction = first.source.direction();
     let mut start_index = 0;
     let mut char_index_offset = 0;
 
     if direction == TextDirection::Ltr {
-      char_index_offset = first.start_index.max(segments[0].start_index);
+      char_index_offset = first.range().start;
     } else {
-      start_index = first.start_index.max(segments[0].start_index);
+      start_index = first.range().start;
     }
 
-    let has_vertical_offsets = sources.iter().any(|source| source.has_vertical_offsets);
+    let has_vertical_offsets = segments
+      .iter()
+      .any(|segment| segment.source.has_vertical_offsets());
     let mut view = Self {
-      parts: Vec::new(),
+      parts: SmallVec::new(),
       start_index,
       width: 0.0,
       num_characters: 0,
@@ -256,24 +249,19 @@ impl ShapeResultView {
       char_index_offset,
     };
 
-    let mut logical_end = 0;
-    let mut placed: SmallVec<[(&Segment<'_>, &PartSource<'_>, u32); 2]> = segments
-      .iter()
-      .zip(&sources)
-      .map(|(segment, source)| {
-        let logical_start = logical_end;
-
-        logical_end += source.num_characters_in(segment);
-        (segment, source, logical_start)
-      })
-      .collect();
-
     if view.is_rtl() {
-      placed.reverse();
-    }
-
-    for (segment, source, logical_start) in placed {
-      view.populate_run_info_parts(source, segment, logical_start);
+      let mut end = segments
+        .iter()
+        .map(|segment| segment.range().len() as u32)
+        .sum::<u32>();
+      for segment in segments.iter().rev() {
+        end -= segment.range().len() as u32;
+        view.populate_run_info_parts(segment, end);
+      }
+    } else {
+      for segment in segments {
+        view.populate_run_info_parts(segment, view.num_characters);
+      }
     }
 
     view
@@ -312,23 +300,20 @@ impl ShapeResultView {
 
   /// Blink's `PopulateRunInfoParts`, offset by the segment's logical start rather than the
   /// characters populated so far, which in RTL belong to the logically later segments.
-  fn populate_run_info_parts(
-    &mut self,
-    source: &PartSource<'_>,
-    segment: &Segment<'_>,
-    logical_start: u32,
-  ) {
-    let source_start = segment.start_index.max(source.start_index);
-    let index_diff = i64::from(self.start_index + logical_start) - i64::from(source_start);
+  fn populate_run_info_parts(&mut self, segment: &Segment<'_>, logical_start: u32) {
+    let range = segment.range();
+    let index_diff = i64::from(self.start_index + logical_start) - i64::from(range.start);
 
-    self.num_characters += source.num_characters_in(segment);
+    self.num_characters += range.end - range.start;
 
-    let is_ltr = source.direction == TextDirection::Ltr;
+    let is_ltr = segment.source.direction() == TextDirection::Ltr;
+    let offset = match segment.source {
+      SegmentSource::Result(_) => 0,
+      SegmentSource::View(view) => view.char_index_offset,
+    };
 
-    for run in source.parts.iter() {
-      let Some((part_start, part_end)) =
-        run.compute_start_end(source.start_index_offset_for_run, is_ltr, segment)
-      else {
+    for run in segment.source.parts() {
+      let Some((part_start, part_end)) = run.compute_start_end(offset, is_ltr, segment) else {
         continue;
       };
 
@@ -347,7 +332,7 @@ impl ShapeResultView {
       let part_characters = range_end - range_start;
 
       let mut part = if part_start >= segment.start_index && part_end <= segment.end_index {
-        run.clone()
+        run.into_owned()
       } else {
         let mut part = run.find_glyph_data_range(range_start, range_end);
         let width = part
@@ -431,21 +416,12 @@ impl ShapeResultView {
     self.parts.iter().map(RunInfoPart::num_glyphs).sum()
   }
 
-  /// Blink's `UsedFonts`.
-  pub(crate) fn used_fonts(&self) -> Vec<Rc<SimpleFontData>> {
-    let mut used_fonts: Vec<Rc<SimpleFontData>> = Vec::new();
-
-    for font_data in self
+  /// Each run's font. Taking the maximum ascent and descent needs no set of distinct fonts.
+  pub(crate) fn run_fonts(&self) -> impl Iterator<Item = &SimpleFontData> {
+    self
       .parts
       .iter()
-      .filter_map(|part| part.run_info()?.font_data.clone())
-    {
-      if !used_fonts.iter().any(|used| Rc::ptr_eq(used, &font_data)) {
-        used_fonts.push(font_data);
-      }
-    }
-
-    used_fonts
+      .filter_map(|part| part.run_info()?.font_data.as_deref())
   }
 
   /// Blink's `PreviousSafeToBreakOffset`.

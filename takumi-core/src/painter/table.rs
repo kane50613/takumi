@@ -108,10 +108,9 @@ impl<'a> TableDecorations<'a> {
     let NodePaint {
       node_id,
       fragment_index,
-      ref path,
       ..
     } = *paint;
-    let Some(node) = root.node_at_path(path) else {
+    let Some(node) = paint.resolve(root) else {
       return Ok(Self::None);
     };
 
@@ -194,9 +193,10 @@ impl<'a> TableDecorations<'a> {
       }
       Display::TableRow => {
         let mut cells = Vec::new();
-        let section_has_layer = path
-          .split_last()
-          .and_then(|(_, section)| root.node_at_path(section))
+        let section_has_layer = root
+          .box_path(node.order)
+          .take_while(|ancestor| ancestor.order != node.order)
+          .last()
           .is_some_and(RenderNode::has_layer);
 
         collect_cells(
@@ -217,13 +217,13 @@ impl<'a> TableDecorations<'a> {
         }
       }
       Display::TableCell => {
-        let ancestor_has_layer = [1, 2].into_iter().any(|depth| {
-          path
-            .len()
-            .checked_sub(depth)
-            .and_then(|end| root.node_at_path(&path[..end]))
-            .is_some_and(RenderNode::has_layer)
-        });
+        let ancestor_has_layer = root
+          .box_path(node.order)
+          .take_while(|ancestor| ancestor.order != node.order)
+          .fold([false, false], |[_, last], ancestor| {
+            [last, ancestor.has_layer()]
+          })
+          .contains(&true);
         let layout = paint.layout(results)?;
 
         Self::Cell {

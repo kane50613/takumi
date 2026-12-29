@@ -13,7 +13,7 @@ use std::{
 };
 
 use log::{Level, LevelFilter, Log, Metadata, Record, SetLoggerError};
-use takumi_core::resources::{font::MISSING_FAMILY_LOG_TARGET, image::MISSING_IMAGE_LOG_TARGET};
+use takumi_core::diagnostics::{WarningKind, Warnings};
 
 /// The prefix of every target takumi logs under, which the stage name follows.
 const TARGET_PREFIX: &str = "takumi::";
@@ -101,10 +101,23 @@ impl Logger {
   }
 }
 
+/// Report the warnings of one backend call. The loader handles missing files,
+/// and listing resources probes fonts that have yet to load.
+pub(crate) fn report<T>(call: impl FnOnce(&Warnings) -> T) -> T {
+  let (result, warnings) = Warnings::collect(call);
+  for warning in warnings {
+    match warning.kind() {
+      WarningKind::MissingImage { .. } => continue,
+      WarningKind::UnresolvedFontFamily { .. } if LISTING.load(Ordering::Relaxed) => continue,
+      _ => log::warn!(target: "takumi::render", "{warning}"),
+    }
+  }
+  result
+}
+
 impl Log for Logger {
   fn enabled(&self, metadata: &Metadata<'_>) -> bool {
-    // The command loads every file a document names, and warns of each it cannot.
-    metadata.target().starts_with(TARGET_PREFIX) && metadata.target() != MISSING_IMAGE_LOG_TARGET
+    metadata.target().starts_with(TARGET_PREFIX)
   }
 
   fn log(&self, record: &Record<'_>) {
@@ -115,10 +128,6 @@ impl Log for Logger {
     let Some(stage) = record.target().strip_prefix(TARGET_PREFIX) else {
       return;
     };
-
-    if record.target() == MISSING_FAMILY_LOG_TARGET && LISTING.load(Ordering::Relaxed) {
-      return;
-    }
 
     if record.level() <= Level::Warn {
       let warning = record.args().to_string();

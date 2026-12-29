@@ -2,19 +2,19 @@
 
 use std::{collections::HashMap, io, rc::Rc, slice, sync::Arc};
 
+use takumi_core::diagnostics::Warnings;
 use takumi_core::{
   Fonts,
-  context::RenderContext,
+  context::BoxStyle,
   error::Result,
-  font_style::SizedFontStyle,
   geometry::{ComputedLayout, Point, Rect, Size},
   layout::{
     background_image_geometry::BackgroundLayer,
     border::BorderProperties,
-    inline::{GraphemeImages, ImageGlyph, InlineBoxItem, PositionedInlineRun, VisualInlineBox},
-    inline_box::{ReplacedInlineBox, resolve_inline_box},
+    inline::{GraphemeImages, ImageGlyph, TextFragment},
+    inline_box::ReplacedInlineBox,
     node::Node,
-    omissions::Omissions,
+    omissions,
     tree::RenderNode,
   },
   paint_chunk::OutlineRange,
@@ -79,10 +79,11 @@ pub struct SvgOptions<'g> {
 }
 
 /// Renders a node tree to a vector SVG string.
-pub fn render(options: SvgOptions<'_>) -> Result<String> {
+pub fn render(options: SvgOptions<'_>, warnings: &Warnings) -> Result<String> {
   let viewport = options.viewport;
 
-  let context = RenderContext::builder()
+  let context = BoxStyle::builder()
+    .warnings(warnings.clone())
     .fonts(
       options
         .fonts
@@ -102,7 +103,7 @@ pub fn render(options: SvgOptions<'_>) -> Result<String> {
 
   let root = RenderNode::from_node(&context, options.node);
 
-  Omissions::default().report(&root);
+  omissions::report(&root);
 
   let scene = Scene::lay_out(root, viewport, true)?;
   let mut doc = SvgDocument::new(scene.size.width, scene.size.height)?;
@@ -406,7 +407,7 @@ impl<'n> PlacedBox<'n> {
   ) -> io::Result<()> {
     let font_style = content.font_style(&self.node.context);
 
-    match content.inline_outlines(&font_style, self.frame.layout, range) {
+    match content.inline_outlines(&font_style, range) {
       Some(outlines) => DocumentDevice::paint(doc, |device| {
         outlines.paint(self.frame.origin, |_| true, device);
       }),
@@ -807,38 +808,38 @@ impl GlyphDevice for DocumentDevice<'_> {
     });
   }
 
-  fn draw_glyph_run(
-    &mut self,
-    run: &PositionedInlineRun,
-    style: &SizedFontStyle,
-    fill: GlyphFill,
-    frame: BoxFrame,
-  ) {
-    let stroke = run_stroke(&run.glyph_run, style);
+  fn draw_glyph_run(&mut self, run: &TextFragment<'_>, fill: GlyphFill, frame: BoxFrame) {
+    let stroke = run_stroke(run);
 
     if let Some((color, offset)) = self.shadow {
       let color = Rgba(color.0);
       let stroke = stroke.map(|stroke| GlyphStroke { color, ..stroke });
 
       return self
-        .write(|doc| emit_run_glyphs(run, style, frame.shifted(offset), Some(color), stroke, doc));
+        .write(|doc| emit_run_glyphs(run, frame.shifted(offset), Some(color), stroke, doc));
     }
     if fill == GlyphFill::Mask {
       let black = Rgba(Color::black().0);
-      let brush = &run.glyph_run.brush;
-      let stroke = (brush.stroke_width > 0.0).then_some(GlyphStroke {
+      let text_style = &run.style;
+      let stroke = (text_style.stroke_width > 0.0).then_some(GlyphStroke {
         color: black,
-        width: brush.stroke_width,
-        join: style.parent.misc_inherited_data.stroke_linejoin,
+        width: text_style.stroke_width,
+        join: run.style.parent.misc_inherited_data.stroke_linejoin,
       });
 
-      return self.write(|doc| emit_run_glyphs(run, style, frame, Some(black), stroke, doc));
+      return self.write(|doc| emit_run_glyphs(run, frame, Some(black), stroke, doc));
     }
 
     self.write(|doc| {
-      for phase in run.glyph_run.brush.paint_order.text_phases() {
+      for phase in run
+        .style
+        .parent
+        .svg_inherited_data
+        .paint_order
+        .text_phases()
+      {
         match (phase, stroke) {
-          (PaintPhase::Fill, _) => emit_run_glyphs(run, style, frame, None, None, doc)?,
+          (PaintPhase::Fill, _) => emit_run_glyphs(run, frame, None, None, doc)?,
           (PaintPhase::Stroke, Some(stroke)) => emit_run_strokes(run, frame, stroke, doc)?,
           (PaintPhase::Stroke, None) | (PaintPhase::Markers, _) => {}
         }
@@ -886,19 +887,14 @@ impl DocumentDevice<'_> {
 
 /// Emits an in-flow replaced inline box where the inline layout positioned it.
 pub(crate) fn emit_inline_box(
-  inline_box: &VisualInlineBox,
-  item: &InlineBoxItem<'_>,
-  container: BoxFrame,
-  doc: &mut SvgDocument,
-) -> io::Result<()> {
-  let Some(ReplacedInlineBox {
+  ReplacedInlineBox {
     node,
     layout,
     offset,
-  }) = resolve_inline_box(inline_box, item, container.layout)
-  else {
-    return Ok(());
-  };
+  }: ReplacedInlineBox<'_>,
+  container: BoxFrame,
+  doc: &mut SvgDocument,
+) -> io::Result<()> {
   let placed = PlacedBox::new(node, BoxFrame::new(layout, container.origin + offset));
   let group_transform = placed.element_transform().unwrap_or(Affine::IDENTITY);
   let groups = EffectGroups::open(&placed, group_transform, doc)?;
@@ -936,7 +932,7 @@ fn background_clip_path_data(
 /// Emits the background of `context`, a table part, over `background.area` inside its cell, both
 /// relative to `frame`, the box painting it.
 fn emit_cell_background(
-  context: &RenderContext,
+  context: &BoxStyle,
   frame: BoxFrame,
   background: CellBackground,
   doc: &mut SvgDocument,
@@ -962,7 +958,7 @@ fn emit_cell_background(
 
 /// Emits the background `painter` paints at `frame` (color then image layers) clipped to the
 /// region selected by `background-clip`, or through `text_clip` when it has one.
-fn emit_background(
+pub(crate) fn emit_background(
   painter: &BoxPainter<'_>,
   frame: BoxFrame,
   text_clip: Option<&TextClip>,
@@ -1118,6 +1114,7 @@ mod tests {
         .viewport(Viewport::new((300, 200)))
         .fonts(&fonts)
         .build(),
+      &takumi_core::diagnostics::Warnings::empty(),
     )
     .expect("renders");
     assert_tags_close(&svg);
@@ -1138,6 +1135,7 @@ mod tests {
         .viewport(Viewport::new((120, 80)))
         .fonts(&fonts)
         .build(),
+      &takumi_core::diagnostics::Warnings::empty(),
     )
     .unwrap();
     assert!(svg.starts_with("<svg xmlns=\"http://www.w3.org/2000/svg\""));
@@ -1168,6 +1166,7 @@ mod tests {
         .viewport(Viewport::new((32, 32)))
         .fonts(&fonts)
         .build(),
+      &takumi_core::diagnostics::Warnings::empty(),
     )
     .unwrap();
     let embedded = markup.replacen("<svg", r#"<svg color="rgb(0, 0, 255)""#, 1);
@@ -1193,6 +1192,7 @@ mod tests {
         .viewport(Viewport::new((8, 8)))
         .fonts(&fonts)
         .build(),
+      &takumi_core::diagnostics::Warnings::empty(),
     )
     .unwrap();
     let definition = svg
@@ -1222,6 +1222,7 @@ mod tests {
           .viewport(Viewport::new((16, 8)))
           .fonts(&fonts)
           .build(),
+        &takumi_core::diagnostics::Warnings::empty(),
       )
       .unwrap()
     };

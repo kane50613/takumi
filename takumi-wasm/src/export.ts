@@ -1,4 +1,9 @@
-import {
+export type { TakumiWarning } from "@takumi-rs/bindings-js";
+import initWasm, {
+  type InitInput,
+  type InitOutput,
+  type SyncInitInput,
+  initSync as initWasmSync,
   Renderer as RendererInternal,
   type CacheStats,
   type MeasuredNode,
@@ -11,16 +16,18 @@ import {
 } from "../pkg/takumi_wasm";
 
 export * from "../pkg/takumi_wasm";
-export { default, default as init } from "../pkg/takumi_wasm";
 
 import {
   FontRegistry,
+  WasmModule,
   Prepared,
   prepareSource,
   needsArgs,
   readSource,
   splitExtras,
   renderPrepared,
+  type WarningOptions,
+  withWarnings,
   toNativeSource,
 } from "@takumi-rs/bindings-js";
 import type {
@@ -72,6 +79,25 @@ export type PreparedAnimation = Prepared<
   Omit<RenderAnimationOptionsInternal, "images" | "fontFamilies" | "scenes">
 >;
 
+const wasm = new WasmModule<InitInput, SyncInitInput, InitOutput>(initWasm, initWasmSync);
+
+/**
+ * Loads the wasm module from its bytes, a compiled `WebAssembly.Module`, a `Response` or a URL.
+ * Overlapping calls share the first load, and one that fails lets the next call try again.
+ */
+export function init(
+  source?: { module_or_path: InitInput | Promise<InitInput> } | InitInput | Promise<InitInput>,
+): Promise<InitOutput> {
+  return wasm.init(source);
+}
+
+/** Loads the module synchronously, even if a 2.x caller has already started init(). */
+export function initSync(source: { module: SyncInitInput } | SyncInitInput): InitOutput {
+  return wasm.initSync(source, "allow");
+}
+
+export default init;
+
 export class Renderer {
   private inner: RendererInternal;
   private fonts: FontRegistry<RegisteredFamily>;
@@ -97,10 +123,13 @@ export class Renderer {
     source: PreparedSource | Node | string,
     options: RenderOptions = {},
   ): Promise<Uint8Array<ArrayBuffer>> {
+    options = withWarnings(options, source instanceof Prepared ? undefined : "render");
     return renderPrepared(
       this.fonts,
       source instanceof Prepared ? source : await this.read(source, options),
-      source instanceof Prepared ? options : { signal: options.signal },
+      source instanceof Prepared
+        ? options
+        : { signal: options.signal, onWarning: options.onWarning },
       (native, opts) => this.inner.render(native, opts),
     );
   }
@@ -111,38 +140,53 @@ export class Renderer {
     source: PreparedSource | Node | string,
     options: RenderOptions = {},
   ): Promise<string> {
+    options = withWarnings(options, source instanceof Prepared ? undefined : "renderAsDataUrl");
     return renderPrepared(
       this.fonts,
       source instanceof Prepared ? source : await this.read(source, options),
-      source instanceof Prepared ? options : { signal: options.signal },
+      source instanceof Prepared
+        ? options
+        : { signal: options.signal, onWarning: options.onWarning },
       (native, opts) => this.inner.renderAsDataUrl(native, opts),
     );
   }
 
-  renderSvg(source: PreparedSource, options?: { signal?: AbortSignal }): Promise<string>;
+  renderSvg(
+    source: PreparedSource,
+    options?: WarningOptions & { signal?: AbortSignal },
+  ): Promise<string>;
   renderSvg(source: Node | string, options?: SvgRenderOptions): Promise<string>;
   async renderSvg(
     source: PreparedSource | Node | string,
     options: SvgRenderOptions = {},
   ): Promise<string> {
+    options = withWarnings(options, source instanceof Prepared ? undefined : "renderSvg");
     return renderPrepared(
       this.fonts,
       source instanceof Prepared ? source : await this.read(source, options),
-      source instanceof Prepared ? options : { signal: options.signal },
+      source instanceof Prepared
+        ? options
+        : { signal: options.signal, onWarning: options.onWarning },
       (native, opts) => this.inner.renderSvg(native, opts),
     );
   }
 
-  measure(source: PreparedSource, options?: { signal?: AbortSignal }): Promise<MeasuredNode>;
+  measure(
+    source: PreparedSource,
+    options?: WarningOptions & { signal?: AbortSignal },
+  ): Promise<MeasuredNode>;
   measure(source: Node | string, options?: RenderOptions): Promise<MeasuredNode>;
   async measure(
     source: PreparedSource | Node | string,
     options: RenderOptions = {},
   ): Promise<MeasuredNode> {
+    options = withWarnings(options, source instanceof Prepared ? undefined : "measure");
     return renderPrepared(
       this.fonts,
       source instanceof Prepared ? source : await this.read(source, options),
-      source instanceof Prepared ? options : { signal: options.signal },
+      source instanceof Prepared
+        ? options
+        : { signal: options.signal, onWarning: options.onWarning },
       (native, opts) => this.inner.measure(native, opts),
     );
   }
@@ -167,20 +211,22 @@ export class Renderer {
 
   renderAnimation(
     source: PreparedAnimation,
-    options?: { signal?: AbortSignal },
+    options?: WarningOptions & { signal?: AbortSignal },
   ): Promise<Uint8Array<ArrayBuffer>>;
   renderAnimation(options: RenderAnimationOptions): Promise<Uint8Array<ArrayBuffer>>;
   async renderAnimation(
     source: PreparedAnimation | RenderAnimationOptions,
-    options: { signal?: AbortSignal } = {},
+    options: WarningOptions & { signal?: AbortSignal } = {},
   ): Promise<Uint8Array<ArrayBuffer>> {
+    const input = source instanceof Prepared ? source : withWarnings(source, "renderAnimation");
+    const call = input instanceof Prepared ? options : input;
     const prepared =
-      source instanceof Prepared ? source : await this.readAnimation(source, readSource);
+      input instanceof Prepared ? input : await this.readAnimation(input, readSource);
 
     return renderPrepared(
       this.fonts,
       prepared,
-      { signal: source instanceof Prepared ? options.signal : source.signal },
+      { signal: call.signal, onWarning: call.onWarning },
       (scenes, opts) => this.inner.renderAnimation({ ...opts, scenes }),
     );
   }

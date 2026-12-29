@@ -4,7 +4,7 @@ use cssparser::{Parser, Token, match_ignore_ascii_case, serialize_string};
 
 use crate::style::{
   BackgroundImage, ComputedValue, Direction, FromCss, ParseMode, ParseResult, ToCss, impl_css_enum,
-  merge_token_lists, merged_token_len, tw::TailwindPropertyParser, unexpected_token,
+  merge_token_lists, merged_token_len, unexpected_token,
 };
 
 /// The `list-style-type` property.
@@ -71,22 +71,18 @@ impl ToCss for ListStyleImage {
   }
 }
 
-/// The `list-style-position` property.
-#[derive(Debug, Default, Copy, Clone, PartialEq)]
-#[non_exhaustive]
-pub enum ListStylePosition {
-  /// The marker hangs outside the item's content box.
-  #[default]
-  Outside,
-  /// The marker is the first inline content of the item.
-  Inside,
+impl_css_enum! {
+  /// The `list-style-position` property.
+  #[derive(Debug, Default, Copy, Clone, PartialEq)]
+  #[non_exhaustive]
+  pub enum ListStylePosition {
+    /// The marker hangs outside the item's content box.
+    #[default]
+    Outside => "outside",
+    /// The marker is the first inline content of the item.
+    Inside => "inside",
+  }
 }
-
-impl_css_enum!(
-  ListStylePosition,
-  "outside" => ListStylePosition::Outside,
-  "inside" => ListStylePosition::Inside,
-);
 
 /// The `list-style` shorthand.
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -329,12 +325,6 @@ impl<'i> FromCss<'i> for ListStyleShorthand {
 
   const VALID_TOKENS: &'static [&'static str] = LIST_STYLE_TYPE_TOKENS;
 }
-
-impl TailwindPropertyParser for ListStyleType {}
-
-impl TailwindPropertyParser for ListStylePosition {}
-
-impl TailwindPropertyParser for ListStyleImage {}
 
 #[cfg(test)]
 #[allow(clippy::expect_used)]

@@ -4,13 +4,14 @@ use std::{collections::HashMap, rc::Rc, sync::Arc};
 
 use takumi_core::{
   Fonts,
-  context::RenderContext,
+  context::BoxStyle,
+  diagnostics::Warnings,
   geometry::{NodeId, Size},
   layout::{
     inline::GraphemeImages,
     layout_view::LayoutView,
     node::{Node, NodeKind},
-    omissions::Omissions,
+    omissions,
     page_sizes::{PageSizer, PageSizes},
     paged_layout::PagedLayout,
     tree::{LayoutResults, RenderNode},
@@ -43,12 +44,13 @@ pub(crate) struct TreeInputs<'g> {
   pub(crate) cache: Cache,
   pub(crate) font_families: Option<FontFamily>,
   pub(crate) lang: Option<Lang>,
-  pub(crate) omissions: Omissions,
+  pub(crate) warnings: Warnings,
 }
 
 impl TreeInputs<'_> {
-  pub(crate) fn context(&self, viewport: Viewport) -> RenderContext {
-    RenderContext::builder()
+  pub(crate) fn context(&self, viewport: Viewport) -> BoxStyle {
+    BoxStyle::builder()
+      .warnings(self.warnings.clone())
       .fonts(
         self
           .fonts
@@ -70,7 +72,7 @@ impl TreeInputs<'_> {
     let node = fill_root(node, viewport);
     let root = RenderNode::from_initial_containing_block(&self.context(viewport), node);
 
-    self.omissions.report(&root);
+    omissions::report(&root);
     PreparedTree::lay_out(root, viewport)
   }
 
@@ -116,7 +118,7 @@ impl TreeInputs<'_> {
     let source = has_page_counters(&node).then(|| node.clone());
     let mut root = RenderNode::from_initial_containing_block(&self.context(viewport), node);
 
-    self.omissions.report(&root);
+    omissions::report(&root);
 
     let fixed = take_repeating_fixed(&mut root);
     let repeated = frames.try_map_shared(
@@ -273,7 +275,7 @@ fn node_in_source_order(node: &Node, index: usize) -> Option<&Node> {
 /// Removes the `fixed` boxes the initial containing block holds. A box that
 /// establishes a containing block of its own keeps its `fixed` descendants,
 /// which stay in the flow and paginate with it.
-fn take_repeating_fixed(node: &mut RenderNode) -> Vec<(RenderNode, RenderContext)> {
+fn take_repeating_fixed(node: &mut RenderNode) -> Vec<(RenderNode, BoxStyle)> {
   let Some(children) = node.children.take() else {
     return Vec::new();
   };
@@ -296,15 +298,12 @@ fn take_repeating_fixed(node: &mut RenderNode) -> Vec<(RenderNode, RenderContext
 }
 
 /// The page area a repeated box positions against, as a layout root ignores its own insets.
-pub(crate) fn page_root(context: &RenderContext, child: RenderNode) -> RenderNode {
+pub(crate) fn page_root(context: &BoxStyle, child: RenderNode) -> RenderNode {
   let area = Node::container([]).with_style(
     Style::default()
       .display(Display::Block)
       .width(100.0.percent())
       .height(100.0.percent()),
   );
-  let mut root = RenderNode::from_node(context, area);
-
-  root.children = Some(Box::new([child]));
-  root
+  RenderNode::from_node(context, area).with_children(Box::new([child]))
 }

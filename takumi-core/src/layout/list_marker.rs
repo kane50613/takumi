@@ -3,7 +3,7 @@ use std::rc::Rc;
 use rustc_hash::FxHashMap;
 
 use crate::{
-  context::RenderContext,
+  context::{BoxStyle, ResolvedStyle},
   form_control::has_attribute,
   geometry::{Point, Size},
   layout::{
@@ -35,7 +35,7 @@ const DISCLOSURE_SYMBOL_SIZE_EM: f32 = 0.66;
 
 /// The marker box of a `display: list-item` box, per css-lists-3 §3: Blink's
 /// `LayoutOutsideListMarker`, an atomic inline, or `LayoutInsideListMarker`, an inline box.
-pub(super) fn list_marker(item_context: &RenderContext, ordinal: i32) -> Option<RenderNode> {
+pub(super) fn list_marker(item_context: &BoxStyle, ordinal: i32) -> Option<RenderNode> {
   let direction = item_context.style.inherited_data.direction;
   let position = item_context.style.inherited_data.list_style_position;
   let style_type = &item_context.style.misc_inherited1_data.list_style_type;
@@ -66,7 +66,7 @@ pub(super) fn list_marker(item_context: &RenderContext, ordinal: i32) -> Option<
     }
   }
 
-  let mut context = RenderContext::from_parent(item_context, style, sizing, current_color);
+  let mut context = BoxStyle::from_parent(item_context, style, sizing, current_color);
 
   if position == ListStylePosition::Inside {
     context
@@ -117,7 +117,7 @@ fn inline_margins_for_inside(has_image: bool, style_type: &ListStyleType) -> (Le
 /// Blink's `ListMarker::InlineMarginsForOutside`: the inline-start and inline-end margins that
 /// hang an outside marker `marker_inline_size` wide outside its list item.
 pub(crate) fn inline_margins_for_outside(
-  context: &RenderContext,
+  context: &BoxStyle,
   marker_inline_size: LayoutUnit,
 ) -> (LayoutUnit, LayoutUnit) {
   let style_type = &context.style.misc_inherited1_data.list_style_type;
@@ -146,19 +146,19 @@ pub(crate) fn inline_margins_for_outside(
 }
 
 /// Blink's `FontMetrics::Ascent` of the primary font, in whole px.
-fn primary_font_ascent(context: &RenderContext) -> Option<i32> {
+fn primary_font_ascent(context: &BoxStyle) -> Option<i32> {
   context
     .primary_font_metrics(&context.style, context.sizing.font_size)
     .map(|metrics| metrics.ascent as i32)
 }
 
 /// Blink's `DisclosureSymbolSize`.
-fn disclosure_symbol_size(context: &RenderContext) -> LayoutUnit {
+fn disclosure_symbol_size(context: &ResolvedStyle) -> LayoutUnit {
   LayoutUnit::from_float(context.sizing.font_size * DISCLOSURE_SYMBOL_SIZE_EM)
 }
 
 /// Blink's `ListMarker::WidthOfSymbol`: the width a symbol marker, painted as a shape, takes.
-pub(crate) fn width_of_symbol(context: &RenderContext) -> LayoutUnit {
+pub(crate) fn width_of_symbol(context: &BoxStyle) -> LayoutUnit {
   let Some(ascent) = primary_font_ascent(context) else {
     return LayoutUnit::ZERO;
   };
@@ -207,7 +207,7 @@ pub(crate) struct SymbolMarker {
 
 impl SymbolMarker {
   /// Blink's `ListMarker::RelativeSymbolMarkerRect` for marker text in `context`.
-  pub(crate) fn of(context: &RenderContext) -> Option<Self> {
+  pub(crate) fn of(context: &BoxStyle) -> Option<Self> {
     let style = &context.style;
     let shape = match style.misc_inherited1_data.list_style_type {
       ListStyleType::Disc => SymbolShape::Disc,
@@ -252,7 +252,7 @@ impl SymbolMarker {
 
 /// css-lists-3 §3.1: an image that is not available leaves the counter style
 /// to draw the marker. Only URL images qualify.
-fn available_marker_image(item_context: &RenderContext) -> Option<BackgroundImage> {
+fn available_marker_image(item_context: &BoxStyle) -> Option<BackgroundImage> {
   let image = item_context
     .style
     .misc_inherited1_data
@@ -262,12 +262,12 @@ fn available_marker_image(item_context: &RenderContext) -> Option<BackgroundImag
     return None;
   };
 
-  resolve_image(url, item_context).ok()?;
+  resolve_image(url, &item_context.resources).ok()?;
   Some(image.clone())
 }
 
 /// A marker image at its natural size.
-fn marker_image(context: &RenderContext, mut image: BackgroundImage) -> RenderNode {
+fn marker_image(context: &BoxStyle, mut image: BackgroundImage) -> RenderNode {
   // Inheriting the image shares it, so its lengths resolve here rather than
   // once per node that inherited it.
   image.make_computed(&context.sizing);
@@ -412,7 +412,7 @@ mod tests {
   use std::{collections::BTreeMap, sync::Arc};
 
   use crate::{
-    context::RenderContext,
+    context::BoxStyle,
     layout::{
       node::{Node, NodeKind},
       tree::{NodeOrigin, RenderNode},
@@ -432,7 +432,7 @@ mod tests {
   fn render_tree(root: Node, css: &str) -> RenderNode {
     let stylesheet = StyleSheet::parse(css).expect("stylesheet parses");
     let fonts = Fonts::default();
-    let context = RenderContext::builder()
+    let context = BoxStyle::builder()
       .fonts(fonts.snapshot())
       .sizing(
         SizingContext::builder()

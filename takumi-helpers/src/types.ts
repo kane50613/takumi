@@ -124,10 +124,9 @@ export type CacheMode = "auto" | "none";
 /** The memory a renderer keeps across renders, one pool of bytes every kind of data shares. */
 export interface CacheOptions {
   /**
-   * The bytes the renderer keeps for later renders, shared by every kind of data. When it is full,
-   * the entries used least recently go first, whatever their kind. `0` keeps nothing but the fonts
-   * from `registerFont`. Sizes are estimates, and the process uses memory this does not count.
-   * @default 128 MiB
+   * The estimated bytes available for entries the renderer can evict. Set to `0` to disable caching.
+   * Registered fonts and fonts in use stay outside this limit.
+   * @default 32 MiB in WebAssembly, 128 MiB on native targets
    */
   maxBytes?: number;
   /**
@@ -145,7 +144,7 @@ export interface CacheOptions {
    * the files renders used least recently are evicted one at a time when `maxBytes` is full, and
    * load again when a render lists them. `"none"` releases each file as the last render using it
    * finishes. A render keeps every file it uses until it finishes. Fonts from `registerFont` always
-   * stay and count toward `maxBytes`.
+   * stay outside `maxBytes`.
    * @default "auto"
    */
   fonts?: CacheMode;
@@ -153,8 +152,8 @@ export interface CacheOptions {
 
 /**
  * What a renderer's caches hold and how their lookups went since the renderer was created, under
- * the keys `CacheOptions` uses. Sizes are the same estimates `maxBytes` counts, not process
- * memory.
+ * the keys `CacheOptions` uses. Sizes include registered fonts and fonts in use, so the total can exceed
+ * `maxBytes`.
  */
 export interface CacheStats {
   /** The pool that every kind of data shares. */
@@ -189,6 +188,17 @@ export interface CacheKindStats {
 
 /** Options for constructing a renderer. */
 export interface RendererOptions {
+  /** Per-image limits checked before scaling to the requested size. */
+  imageLimits?: {
+    /** Maximum width or height in pixels. Defaults to 8192, or 16384 for animated or uncached WebP. */
+    maxDimension?: number;
+    /** Maximum canvas pixels. The raster limit is 67,108,864. */
+    maxPixels?: number;
+    /** Total pixels across frames, counting at least a canvas per frame. Defaults to 268,435,456. */
+    maxAnimationPixels?: number;
+    /** Frames to keep, starting with the first. Defaults to 1024. */
+    maxAnimationFrames?: number;
+  };
   /** The memory the renderer keeps across renders. */
   cache?: CacheOptions;
   /** @deprecated Use `cache.maxBytes`. */

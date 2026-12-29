@@ -1,14 +1,16 @@
-use std::borrow::Cow;
-
+use rustc_hash::FxHashMap;
 use serde::Deserialize;
+use smallvec::{SmallVec, smallvec};
 use typed_builder::TypedBuilder;
 
 use crate::{
   Xxh3HashSet,
+  keyframes::deserialize_stage,
   sort_key::sort_by,
   style::{
     StyleDeclarationBlock,
     rules::{media_query::MediaQueryList, stylesheet::StyleSheet},
+    tw::THEME_KEYFRAMES,
     *,
   },
   viewport::Viewport,
@@ -22,6 +24,7 @@ pub struct KeyframeRule {
   #[builder(setter(into))]
   pub offsets: Vec<f32>,
   /// Declarations applied at this step.
+  #[serde(deserialize_with = "deserialize_stage")]
   pub declarations: StyleDeclarationBlock,
 }
 
@@ -94,19 +97,22 @@ impl<'s> ElementAnimations<'s> {
     let base_snapshot = style.clone();
 
     for animation in animations {
-      let keyframes = ResolvedKeyframes::new(&animation.keyframes, &base_snapshot);
+      let mut styles = KeyframeStyles::new(animation, &base_snapshot);
       let mut animated = animation.longhands;
 
       animated.intersect(longhands);
-      for interval in keyframes.intervals(&animated, animation.sample.progress) {
-        let eased_progress = keyframes
-          .timing_function(interval.from)
+      for interval in animation.intervals(&animated) {
+        let eased_progress = interval
+          .from
+          .and_then(|index| animation.points[index].timing_function)
           .unwrap_or(animation.timing_function)
           .apply(interval.progress, animation.sample.before);
 
+        styles.resolve(interval.from);
+        styles.resolve(interval.to);
         style.apply_interpolated_properties(
-          keyframes.style(interval.from, &base_snapshot),
-          keyframes.style(interval.to, &base_snapshot),
+          styles.get(interval.from),
+          styles.get(interval.to),
           &interval.longhands,
           eased_progress,
           sizing,
@@ -168,7 +174,8 @@ impl<'s> ElementAnimations<'s> {
 
 /// An animation `animation-name` runs that is sampled at the render's time.
 struct ActiveAnimation<'s> {
-  keyframes: Cow<'s, KeyframesRule>,
+  keyframes: &'s KeyframesRule,
+  points: Vec<KeyframePoint>,
   /// The longhands its keyframes declare.
   longhands: PropertyMask,
   sample: AnimationSample,
@@ -209,6 +216,7 @@ fn active_animations<'s>(
 
       Some(ActiveAnimation {
         longhands: keyframes.longhands(),
+        points: keyframes.points(),
         keyframes,
         sample,
         timing_function: repeated_list_value(&animation.animation_timing_function, index),
@@ -220,11 +228,10 @@ pub(crate) fn find_keyframes<'a>(
   stylesheet: &'a StyleSheet,
   name: &str,
   viewport: Viewport,
-) -> Option<Cow<'a, KeyframesRule>> {
-  stylesheet
-    .keyframes
-    .iter()
-    .rev()
+) -> Option<&'a KeyframesRule> {
+  [stylesheet, &THEME_KEYFRAMES]
+    .into_iter()
+    .flat_map(|stylesheet| stylesheet.keyframes.iter().rev())
     .find(|rule| {
       rule.name == name
         && rule
@@ -232,8 +239,6 @@ pub(crate) fn find_keyframes<'a>(
           .iter()
           .all(|media_query| media_query.matches(viewport))
     })
-    .map(Cow::Borrowed)
-    .or_else(|| tailwind_animation_keyframes(name).map(Cow::Owned))
 }
 
 impl KeyframeRule {
@@ -346,89 +351,6 @@ impl KeyframesRule {
         StyleDeclaration::CustomProperty(name, _) => Some(name.as_str()),
         _ => None,
       })
-  }
-}
-
-fn tailwind_animation_keyframes(name: &str) -> Option<KeyframesRule> {
-  match name {
-    "spin" => Some(KeyframesRule {
-      name: "spin".to_string(),
-      keyframes: vec![keyframe(
-        1.0,
-        [StyleDeclaration::transform(Some(
-          [Transform::Rotate(Angle::new(360.0))].into(),
-        ))],
-      )],
-      media_queries: Vec::new(),
-    }),
-    "ping" => Some(KeyframesRule {
-      name: "ping".to_string(),
-      keyframes: vec![
-        keyframe(
-          0.75,
-          [
-            StyleDeclaration::scale(Some(SpacePair::from_single(PercentageNumber(2.0)))),
-            StyleDeclaration::opacity(PercentageNumber(0.0)),
-          ],
-        ),
-        keyframe(
-          1.0,
-          [
-            StyleDeclaration::scale(Some(SpacePair::from_single(PercentageNumber(2.0)))),
-            StyleDeclaration::opacity(PercentageNumber(0.0)),
-          ],
-        ),
-      ],
-      media_queries: Vec::new(),
-    }),
-    "pulse" => Some(KeyframesRule {
-      name: "pulse".to_string(),
-      keyframes: vec![keyframe(
-        0.5,
-        [StyleDeclaration::opacity(PercentageNumber(0.5))],
-      )],
-      media_queries: Vec::new(),
-    }),
-    "bounce" => Some(KeyframesRule {
-      name: "bounce".to_string(),
-      keyframes: vec![
-        keyframe(
-          0.0,
-          [StyleDeclaration::translate(Some(SpacePair::from_pair(
-            Length::Px(0.0),
-            Length::Percentage(-25.0),
-          )))],
-        ),
-        keyframe(
-          0.5,
-          [StyleDeclaration::translate(Some(SpacePair::from_pair(
-            Length::Px(0.0),
-            Length::Percentage(0.0),
-          )))],
-        ),
-        keyframe(
-          1.0,
-          [StyleDeclaration::translate(Some(SpacePair::from_pair(
-            Length::Px(0.0),
-            Length::Percentage(-25.0),
-          )))],
-        ),
-      ],
-      media_queries: Vec::new(),
-    }),
-    _ => None,
-  }
-}
-
-fn keyframe<const N: usize>(offset: f32, declarations: [StyleDeclaration; N]) -> KeyframeRule {
-  let mut block = StyleDeclarationBlock::default();
-  for declaration in declarations {
-    block.push(declaration, false);
-  }
-
-  KeyframeRule {
-    offsets: vec![offset],
-    declarations: block,
   }
 }
 
@@ -580,104 +502,81 @@ fn property_interval<T: Copy>(
   (from, to, local)
 }
 
-/// A keyframe's style and the longhands its declarations animate.
+/// The keyframes at one offset with one timing function, and the longhands they animate there.
 #[derive(Debug)]
-struct ResolvedKeyframe {
+struct KeyframePoint {
   offset: f32,
-  style: ComputedStyle,
+  /// Their places in the rule, in the order they apply.
+  keyframes: SmallVec<[usize; 1]>,
   mask: PropertyMask,
   timing_function: Option<AnimationTimingFunction>,
 }
 
-impl ResolvedKeyframe {
-  /// Approximate: a CSS-wide keyword in a keyframe keeps the base style's value, where Blink rolls
-  /// `revert` back to the user-agent origin and resolves `inherit` and `unset` against the parent.
-  fn apply(&mut self, keyframe: &KeyframeRule) {
-    for declaration in keyframe.declarations.iter() {
-      for declaration in declaration
-        .clone()
-        .substituted(&self.style.custom_properties)
-      {
-        declaration.apply(&mut self.style, None);
-      }
-      self.mask.extend(declaration.affected_longhands().iter());
-    }
-  }
-}
-
-/// An animation's keyframes in offset order, each over the base style, as Blink's
-/// `CreateKeyframeEffectModel` builds them: those at one offset with one timing function merged,
-/// and a longhand at an offset taken from the last keyframe that declares it there.
-#[derive(Debug)]
-struct ResolvedKeyframes {
-  frames: Vec<ResolvedKeyframe>,
-}
-
-impl ResolvedKeyframes {
-  fn new(keyframes: &KeyframesRule, base_style: &ComputedStyle) -> Self {
-    let mut points = keyframes
+impl KeyframesRule {
+  /// The keyframes in offset order, as Blink's `CreateKeyframeEffectModel` builds them: those at one
+  /// offset with one timing function merged, and a longhand at an offset taken from the last
+  /// keyframe that declares it there.
+  fn points(&self) -> Vec<KeyframePoint> {
+    let mut offsets = self
       .keyframes
       .iter()
-      .flat_map(|keyframe| {
-        keyframe
-          .offsets
-          .iter()
-          .map(move |&offset| (offset, keyframe))
-      })
+      .enumerate()
+      .flat_map(|(index, keyframe)| keyframe.offsets.iter().map(move |&offset| (offset, index)))
       .collect::<Vec<_>>();
 
-    sort_by(&mut points, |a, b| a.0.total_cmp(&b.0));
+    sort_by(&mut offsets, |a, b| a.0.total_cmp(&b.0));
 
-    let mut frames: Vec<ResolvedKeyframe> = Vec::with_capacity(points.len());
+    let mut points: Vec<KeyframePoint> = Vec::with_capacity(offsets.len());
 
-    for (offset, keyframe) in points {
+    for (offset, index) in offsets {
+      let keyframe = &self.keyframes[index];
       let timing_function = keyframe.timing_function();
       let longhands = keyframe.longhands();
       let mut matching = None;
 
-      for frame in frames
+      for point in points
         .iter_mut()
         .rev()
-        .take_while(|frame| (frame.offset - offset).abs() <= f32::EPSILON)
+        .take_while(|point| (point.offset - offset).abs() <= f32::EPSILON)
       {
-        frame.mask.difference(&longhands);
-        if matching.is_none() && frame.timing_function == timing_function {
-          matching = Some(frame);
+        point.mask.difference(&longhands);
+        if matching.is_none() && point.timing_function == timing_function {
+          matching = Some(point);
         }
       }
 
       match matching {
-        Some(frame) => frame.apply(keyframe),
-        None => {
-          let mut frame = ResolvedKeyframe {
-            offset,
-            style: base_style.clone(),
-            mask: PropertyMask::new(),
-            timing_function,
-          };
-
-          frame.apply(keyframe);
-          frames.push(frame);
+        Some(point) => {
+          point.keyframes.push(index);
+          point.mask.union(&longhands);
         }
+        None => points.push(KeyframePoint {
+          offset,
+          keyframes: smallvec![index],
+          mask: longhands,
+          timing_function,
+        }),
       }
     }
-
-    Self { frames }
+    points
   }
+}
 
-  /// The keyframe intervals `progress` falls in for `longhands`, each with the longhands it holds.
-  fn intervals(&self, longhands: &PropertyMask, progress: f32) -> Vec<KeyframeInterval> {
+impl ActiveAnimation<'_> {
+  /// The keyframe intervals its progress falls in for `longhands`, each with the longhands it
+  /// holds.
+  fn intervals(&self, longhands: &PropertyMask) -> Vec<KeyframeInterval> {
     let mut intervals: Vec<KeyframeInterval> = Vec::new();
 
     for longhand in longhands.iter() {
       let points = self
-        .frames
+        .points
         .iter()
         .enumerate()
-        .filter(|(_, frame)| frame.mask.contains(&longhand))
-        .map(|(index, frame)| (frame.offset, Some(index)))
+        .filter(|(_, point)| point.mask.contains(&longhand))
+        .map(|(index, point)| (point.offset, Some(index)))
         .collect();
-      let (from, to, progress) = property_interval(points, progress);
+      let (from, to, progress) = property_interval(points, self.sample.progress);
 
       match intervals
         .iter_mut()
@@ -697,15 +596,60 @@ impl ResolvedKeyframes {
 
     intervals
   }
+}
 
-  /// The timing function the keyframe at `index` declares, which an implicit keyframe has none of.
-  fn timing_function(&self, index: Option<usize>) -> Option<AnimationTimingFunction> {
-    index.and_then(|index| self.frames[index].timing_function)
+/// The styles of the keyframes an animation interpolates between, each over the base style and
+/// computed when an interval first reads it.
+struct KeyframeStyles<'a> {
+  animation: &'a ActiveAnimation<'a>,
+  base_style: &'a ComputedStyle,
+  /// By index of its point.
+  styles: FxHashMap<usize, ComputedStyle>,
+}
+
+impl<'a> KeyframeStyles<'a> {
+  fn new(animation: &'a ActiveAnimation<'a>, base_style: &'a ComputedStyle) -> Self {
+    Self {
+      animation,
+      base_style,
+      styles: FxHashMap::default(),
+    }
   }
 
-  /// The style of the keyframe at `index`, or `base_style` for an implicit keyframe.
-  fn style<'a>(&'a self, index: Option<usize>, base_style: &'a ComputedStyle) -> &'a ComputedStyle {
-    index.map_or(base_style, |index| &self.frames[index].style)
+  /// Computes the style of the point at `index`, unless it is an implicit keyframe.
+  ///
+  /// Approximate: a CSS-wide keyword in a keyframe keeps the base style's value, where Blink rolls
+  /// `revert` back to the user-agent origin and resolves `inherit` and `unset` against the parent.
+  fn resolve(&mut self, index: Option<usize>) {
+    let Some(index) = index else {
+      return;
+    };
+
+    self.styles.entry(index).or_insert_with(|| {
+      let mut style = self.base_style.clone();
+      let declarations = self.animation.points[index]
+        .keyframes
+        .iter()
+        .flat_map(|&keyframe| {
+          self.animation.keyframes.keyframes[keyframe]
+            .declarations
+            .iter()
+        });
+
+      for declaration in declarations {
+        for declaration in declaration.clone().substituted(&style.custom_properties) {
+          declaration.apply(&mut style, None);
+        }
+      }
+      style
+    });
+  }
+
+  /// The style [`Self::resolve`] computed for `index`, or the base style for an implicit keyframe.
+  fn get(&self, index: Option<usize>) -> &ComputedStyle {
+    index
+      .and_then(|index| self.styles.get(&index))
+      .unwrap_or(self.base_style)
   }
 }
 
@@ -728,7 +672,7 @@ mod tests {
     style::{
       SizingContext,
       cascade::animation::{
-        find_keyframes, sample_animation_progress, tailwind_animation_keyframes,
+        ElementAnimations, KeyframeStyles, find_keyframes, sample_animation_progress,
       },
       *,
     },
@@ -773,6 +717,29 @@ mod tests {
       midpoint.0 > 0.0 && midpoint.0 < 2.0,
       "expected value between bevel and squircle, got {}",
       midpoint.0
+    );
+  }
+
+  #[test]
+  fn an_animation_computes_only_the_keyframes_it_is_between() {
+    let keyframes: String = (0..=100)
+      .map(|percent| format!("{percent}% {{ width: {percent}px; opacity: 0.{percent} }}"))
+      .collect();
+    let (style, stylesheet) = linear_animation(&keyframes);
+    let animations = ElementAnimations::new(&style, &stylesheet, 505, &sizing()).unwrap();
+    let animation = &animations.animations[0];
+    let mut styles = KeyframeStyles::new(animation, &style);
+
+    for interval in animation.intervals(&animation.longhands) {
+      styles.resolve(interval.from);
+      styles.resolve(interval.to);
+    }
+
+    assert_eq!(animation.points.len(), 101);
+    assert_eq!(styles.styles.len(), 2);
+    assert_eq!(
+      animate(style, &stylesheet, 505).box_data.width,
+      Length::Px(50.5).into()
     );
   }
 
@@ -1570,11 +1537,15 @@ mod tests {
   }
 
   #[test]
-  fn tailwind_animation_presets_include_built_in_keyframes() {
-    assert!(tailwind_animation_keyframes("spin").is_some());
-    assert!(tailwind_animation_keyframes("ping").is_some());
-    assert!(tailwind_animation_keyframes("pulse").is_some());
-    assert!(tailwind_animation_keyframes("bounce").is_some());
+  fn the_animations_of_tailwinds_theme_have_keyframes() {
+    let stylesheet = StyleSheet::default();
+
+    for name in ["spin", "ping", "pulse", "bounce"] {
+      assert!(
+        find_keyframes(&stylesheet, name, sizing().viewport).is_some(),
+        "{name}"
+      );
+    }
   }
 
   #[test]

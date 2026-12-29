@@ -5,7 +5,7 @@ use rustc_hash::FxHashMap;
 use skrifa::{FontRef, MetadataProvider, attribute::Style};
 
 use super::document::{PaintFont, PaintVariation};
-use crate::{layout::inline::ShapedRun, resources::font::FontsSnapshot};
+use crate::{layout::inline::TextFace, resources::font::FontsSnapshot};
 
 #[derive(PartialEq, Eq, Hash)]
 struct FontKey {
@@ -17,7 +17,7 @@ struct FontKey {
 }
 
 impl FontKey {
-  fn of(run: &ShapedRun) -> Self {
+  fn of(run: &TextFace) -> Self {
     Self {
       font_id: run.font_id(),
       index: run.font_index,
@@ -42,7 +42,7 @@ pub(super) struct FontTable {
 
 impl FontTable {
   /// The table index of the instance `run` was shaped with.
-  pub(super) fn intern(&mut self, fonts: &FontsSnapshot, run: &ShapedRun) -> usize {
+  pub(super) fn intern(&mut self, fonts: &FontsSnapshot, run: &TextFace) -> usize {
     let key = FontKey::of(run);
     if let Some(&index) = self.indices.get(&key) {
       return index;
@@ -60,7 +60,7 @@ impl FontTable {
   }
 }
 
-fn describe(fonts: &FontsSnapshot, run: &ShapedRun) -> PaintFont {
+fn describe(fonts: &FontsSnapshot, run: &TextFace) -> PaintFont {
   let attributes = FontRef::from_index(run.font_data(), run.font_index)
     .ok()
     .map(|font| font.attributes());

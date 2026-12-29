@@ -564,14 +564,13 @@ impl<'t> HarfBuzzShaper<'t> {
         fallback_stage = fallback_stage.change_stage_to_last();
       }
 
-      let Some(font_data) = current_font_data_for_range_set.font_data().cloned() else {
+      let Some(font_data) = current_font_data_for_range_set.font_data() else {
         continue;
       };
-      let font_ref = font_data.font_ref();
       let mut caps_support = OpenTypeCapsSupport::default();
       let mut small_caps_behavior = SmallCapsBehavior::SameCase;
 
-      if needs_caps_handling && let Some(font_ref) = font_ref {
+      if needs_caps_handling && let Some(font_ref) = font_data.font_ref() {
         caps_support = OpenTypeCapsSupport::new(
           font_ref,
           font.description.variant_caps,
@@ -599,14 +598,16 @@ impl<'t> HarfBuzzShaper<'t> {
 
       debug_assert!(shape_end > shape_start);
 
-      let mut adjusted_font = Rc::clone(&font_data);
+      let synthetic;
+      let mut adjusted_font = font_data;
       let mut case_map_intend = CaseMapIntend::KeepSameCase;
 
       if needs_caps_handling {
         case_map_intend = caps_support.needs_case_change(small_caps_behavior);
 
         if caps_support.needs_synthetic_font(small_caps_behavior) {
-          adjusted_font = font_data.small_caps_font_data(&font.description);
+          synthetic = font_data.small_caps_font_data(&font.description);
+          adjusted_font = &synthetic;
         }
       }
 
@@ -650,7 +651,7 @@ impl<'t> HarfBuzzShaper<'t> {
       let Some(()) = shape_range(
         &mut range_data.buffer,
         &font_features,
-        &adjusted_font,
+        adjusted_font,
         segment.script,
         direction,
         shaping_language.as_ref(),
@@ -662,7 +663,7 @@ impl<'t> HarfBuzzShaper<'t> {
         range_data,
         &mut font_cycle_queued,
         &current_queue_item,
-        &adjusted_font,
+        adjusted_font,
         segment.script,
         &mut fallback_stage,
         ignore_variation_selectors,

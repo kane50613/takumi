@@ -1,9 +1,12 @@
 use cssparser::ToCss;
 
 use super::{layer::*, preflight::*, stylesheet::*};
+#[cfg(feature = "fragmentation")]
+use crate::diagnostics::Warnings;
 use crate::{
   style::{
     Color, ColorInput, ComputedStyle, Length, Style, StyleDeclaration, StyleDeclarationBlock,
+    ToCss as _,
   },
   viewport::{ColorScheme, MediaTarget, Viewport},
 };
@@ -1788,8 +1791,9 @@ fn test_apply_expands_utilities_in_place() {
   assert_eq!(
     computed_style_from_declarations(&sheet.rules[1].normal_declarations)
       .box_data
-      .margin_top,
-    Length::Rem(1.0)
+      .margin_top
+      .to_css_string(),
+    "calc(1rem)"
   );
 }
 
@@ -1799,8 +1803,11 @@ fn test_apply_treats_comments_as_separators() {
 
   assert_eq!(sheet.rules.len(), 1);
   let computed = computed_style_from_declarations(&sheet.rules[0].normal_declarations);
-  assert_eq!(computed.box_data.margin_top, Length::Rem(1.0));
-  assert_eq!(computed.box_data.padding_top, Length::Rem(0.5));
+  assert_eq!(computed.box_data.margin_top.to_css_string(), "calc(1rem)");
+  assert_eq!(
+    computed.box_data.padding_top.to_css_string(),
+    "calc(0.5rem)"
+  );
 }
 
 #[test]
@@ -1930,4 +1937,21 @@ fn test_theme_inside_media_is_gated() {
   let sheet = parse_stylesheet("@media (min-width: 5000px) { @theme { --x: red; } }");
   assert_eq!(sheet.rules.len(), 1);
   assert_eq!(sheet.rules[0].media_queries.len(), 1);
+}
+
+#[cfg(feature = "fragmentation")]
+#[test]
+fn a_page_rule_warns_of_the_values_it_drops() {
+  let css = "@page { color: notacolor; @top-center { width: notawidth } }";
+  let (_, warnings) =
+    Warnings::collect(|warnings| StyleSheet::parse_with_warnings([css], warnings));
+  let texts: Vec<_> = warnings.iter().map(ToString::to_string).collect();
+
+  assert_eq!(texts.len(), 2, "{texts:?}");
+  assert!(
+    texts
+      .iter()
+      .any(|text| text.contains("color:notacolor") || text.contains("color: notacolor"))
+  );
+  assert!(texts.iter().any(|text| text.contains("notawidth")));
 }

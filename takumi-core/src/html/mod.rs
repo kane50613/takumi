@@ -25,26 +25,30 @@ pub(crate) mod markup;
 mod named_references;
 
 use std::{
-  borrow::Cow,
   cell::{Cell, RefCell},
   collections::HashMap,
+  ops::Range,
   str::FromStr,
-  sync::{Arc, LazyLock},
+  sync::Arc,
 };
 
 #[cfg(feature = "html-svg-nodes")]
 use crate::resources::image::SvgSource;
 use crate::{
+  diagnostics::Warnings,
   form_control::InputType,
   layout::node::{
     ImageData, ImageSourceInput, MAXIMUM_DOM_TREE_DEPTH, Names, Node, NodeKind, size_attribute,
   },
+  layout::preset::Preset,
   resources::{image::ImageSource, image_buffer::ImageBuffer},
   style::{
     Direction, FromCssStr, Lang, Length, Style, StyleDeclarationBlock, TailwindValues,
     rules::stylesheet::STYLE_OWNER_RULE,
   },
 };
+#[cfg(feature = "html-svg-nodes")]
+use std::borrow::Cow;
 use typed_builder::TypedBuilder;
 
 #[cfg(feature = "html-svg-nodes")]
@@ -54,54 +58,32 @@ use self::dom::{Namespace, NodeData, NodeRef};
 /// Tags whose subtree never reaches the tree, unlike the `display: none` presets.
 const UNRENDERED_TAGS: [&str; 5] = ["head", "meta", "link", "style", "script"];
 
-const DEFAULT_PRESETS: &[(&str, &str)] = &[
-  ("html", "display:block"),
-  ("head", "display:none"),
-  ("meta", "display:none"),
-  ("title", "display:none"),
-  ("link", "display:none"),
-  ("style", "display:none"),
-  ("script", "display:none"),
-  ("noscript", "display:none"),
-  ("datalist", "display:none"),
-  ("template", "display:none"),
-  ("source", "display:none"),
-  ("body", "margin:8px;display:block"),
-  ("p", "margin-top:1em;margin-bottom:1em;display:block"),
-  (
-    "blockquote",
-    "margin-top:1em;margin-bottom:1em;margin-left:40px;margin-right:40px;display:block",
-  ),
-  (
-    "figure",
-    "margin-top:1em;margin-bottom:1em;margin-left:40px;margin-right:40px;display:block",
-  ),
-  ("figcaption", "display:block"),
-  ("address", "font-style:italic;display:block"),
-  ("article", "display:block"),
-  ("aside", "display:block"),
-  ("footer", "display:block"),
-  ("header", "display:block"),
-  ("hgroup", "display:block"),
-  ("main", "display:block"),
-  ("nav", "display:block"),
-  ("section", "display:block"),
-  ("center", "text-align:center;display:block"),
+macro_rules! presets {
+  ($lookup:ident, $table:ident, $(($tag:literal, $css:literal $(,)?)),+ $(,)?) => {
+    #[cfg(test)]
+    const $table: &[(&str, &str)] = &[$(($tag, $css)),+];
+
+    pub(crate) fn $lookup(tag: &str) -> Option<&'static Arc<Style>> {
+      match tag {
+        $($tag => {
+          static PRESET: Preset = Preset::new($css);
+          Some(PRESET.style())
+        },)+
+        _ => None,
+      }
+    }
+  };
+}
+
+include!(concat!(env!("OUT_DIR"), "/presets.rs"));
+
+// HTML has additional controls and a few defaults that differ from the 2.x JSX table.
+presets!(
+  html_preset,
+  DEFAULT_PRESETS,
   (
     "hr",
     "margin-top:0.5em;margin-bottom:0.5em;margin-left:auto;margin-right:auto;border:1px inset;color:gray;overflow:hidden;display:block",
-  ),
-  (
-    "ul",
-    "margin-top:1em;margin-bottom:1em;padding-inline-start:40px;display:block;list-style-type:disc",
-  ),
-  (
-    "ol",
-    "margin-top:1em;margin-bottom:1em;padding-inline-start:40px;display:block;list-style-type:decimal",
-  ),
-  (
-    "menu",
-    "margin-top:1em;margin-bottom:1em;padding-inline-start:40px;display:block;list-style-type:disc",
   ),
   (
     "dir",
@@ -110,89 +92,17 @@ const DEFAULT_PRESETS: &[(&str, &str)] = &[
   (":nested-list", "margin-block:0"),
   (":nested-circle", "list-style-type:circle"),
   (":nested-square", "list-style-type:square"),
-  ("li", "display:list-item"),
-  ("dl", "margin-top:1em;margin-bottom:1em;display:block"),
-  ("dt", "display:block"),
-  ("dd", "margin-left:40px;display:block"),
-  ("form", "display:block"),
   (
     "fieldset",
     "margin-left:2px;margin-right:2px;padding-top:0.35em;padding-right:0.75em;padding-bottom:0.625em;padding-left:0.75em;border-width:2px;min-inline-size:min-content;display:block",
   ),
-  ("legend", "padding-left:2px;padding-right:2px;display:block"),
-  ("details", "display:block"),
-  ("summary", "display:block"),
   (
     "dialog",
     "position:absolute;inset-inline-start:0;inset-inline-end:0;width:fit-content;height:fit-content;margin:auto;border:solid;padding:1em;background-color:canvas;color:canvastext;display:block",
   ),
-  ("search", "display:block"),
-  (
-    "h1",
-    "font-size:2em;margin-top:0.67em;margin-bottom:0.67em;margin-left:0;margin-right:0;font-weight:bold;display:block",
-  ),
-  (
-    "h2",
-    "font-size:1.5em;margin-top:0.83em;margin-bottom:0.83em;margin-left:0;margin-right:0;font-weight:bold;display:block",
-  ),
-  (
-    "h3",
-    "font-size:1.17em;margin-top:1em;margin-bottom:1em;margin-left:0;margin-right:0;font-weight:bold;display:block",
-  ),
-  (
-    "h4",
-    "margin-top:1.33em;margin-bottom:1.33em;margin-left:0;margin-right:0;font-weight:bold;display:block",
-  ),
-  (
-    "h5",
-    "font-size:0.83em;margin-top:1.67em;margin-bottom:1.67em;margin-left:0;margin-right:0;font-weight:bold;display:block",
-  ),
-  (
-    "h6",
-    "font-size:0.67em;margin-top:2.33em;margin-bottom:2.33em;margin-left:0;margin-right:0;font-weight:bold;display:block",
-  ),
-  ("bdo", "unicode-bidi:isolate-override"),
-  ("u", "text-decoration:underline"),
-  ("ins", "text-decoration:underline"),
-  ("strong", "font-weight:bolder"),
-  ("b", "font-weight:bolder"),
-  ("i", "font-style:italic"),
-  ("em", "font-style:italic"),
-  ("cite", "font-style:italic"),
-  ("dfn", "font-style:italic"),
-  ("var", "font-style:italic"),
-  ("code", "font-family:monospace"),
-  ("kbd", "font-family:monospace"),
-  ("samp", "font-family:monospace"),
   ("tt", "font-family:monospace"),
-  (
-    "pre",
-    "font-family:monospace;white-space:pre;margin:1em 0;display:block",
-  ),
-  ("mark", "background-color:yellow;color:black"),
-  ("big", "font-size:larger"),
-  ("small", "font-size:smaller"),
-  ("s", "text-decoration:line-through"),
   ("strike", "text-decoration:line-through"),
-  ("del", "text-decoration:line-through"),
   ("nobr", "white-space:nowrap"),
-  ("sub", "font-size:smaller;vertical-align:sub"),
-  ("sup", "font-size:smaller;vertical-align:super"),
-  ("div", "display:block"),
-  (
-    "table",
-    "display:table;box-sizing:border-box;border-spacing:2px",
-  ),
-  (
-    "thead",
-    "display:table-header-group;vertical-align:middle;break-inside:avoid",
-  ),
-  ("tbody", "display:table-row-group;vertical-align:middle"),
-  (
-    "tfoot",
-    "display:table-footer-group;vertical-align:middle;break-inside:avoid",
-  ),
-  ("tr", "display:table-row;vertical-align:inherit"),
   (
     "td",
     "display:table-cell;padding:1px;vertical-align:inherit",
@@ -201,9 +111,6 @@ const DEFAULT_PRESETS: &[(&str, &str)] = &[
     "th",
     "display:table-cell;padding:1px;vertical-align:inherit;font-weight:bold;text-align:-internal-center",
   ),
-  ("caption", "display:table-caption;text-align:center"),
-  ("colgroup", "display:table-column-group"),
-  ("col", "display:table-column"),
   // `html.css` for a text field, which `input_preset` picks by the element's `type`.
   // Approximate: Blink's `-webkit-small-control` resolves to Arial, which a document rarely loads,
   // so this names `system-ui`, and a document that loads Arial still draws its fields without it.
@@ -238,19 +145,7 @@ const DEFAULT_PRESETS: &[(&str, &str)] = &[
   ),
   // Blink's `HTMLTextAreaElement::CollectStyleForPresentationAttribute` for `wrap="off"`.
   ("textarea[wrap=off]", "white-space:pre;overflow-wrap:normal"),
-];
-
-static DEFAULT_STYLE_PRESETS: LazyLock<HashMap<Box<str>, Arc<Style>>> = LazyLock::new(|| {
-  DEFAULT_PRESETS
-    .iter()
-    .map(|&(tag, css)| {
-      (
-        tag.into(),
-        Arc::new(Style::from(StyleDeclarationBlock::parse_loosy(css))),
-      )
-    })
-    .collect()
-});
+);
 
 /// Errors raised while parsing HTML into a node tree.
 #[derive(Debug, thiserror::Error)]
@@ -267,22 +162,26 @@ pub enum HtmlError {
 /// static at no allocation cost. Supply your own with [`From`]; disable presets
 /// with [`StylePresets::empty`].
 #[derive(Debug, Clone)]
-pub struct StylePresets(Cow<'static, HashMap<Box<str>, Arc<Style>>>);
+pub struct StylePresets(Option<HashMap<Box<str>, Arc<Style>>>);
 
 impl StylePresets {
   /// Built-in Chromium element presets.
   pub fn chromium() -> Self {
-    Self(Cow::Borrowed(&DEFAULT_STYLE_PRESETS))
+    Self(None)
   }
 
   /// Empty presets — every element keeps its bare style.
   pub fn empty() -> Self {
-    Self(Cow::Owned(HashMap::new()))
+    Self(Some(HashMap::new()))
   }
 
   /// The preset of `tag`, shared until an element changes its copy.
   fn get(&self, tag: &str) -> Option<&Arc<Style>> {
-    self.0.get(tag)
+    match &self.0 {
+      Some(presets) => presets.get(tag),
+      None if tag == "br" => None,
+      None => html_preset(tag).or_else(|| jsx_preset(tag)),
+    }
   }
 
   fn combine<'a>(&self, keys: impl IntoIterator<Item = &'a str>) -> Option<Arc<Style>> {
@@ -305,10 +204,10 @@ impl Default for StylePresets {
 
 impl From<HashMap<Box<str>, Style>> for StylePresets {
   fn from(presets: HashMap<Box<str>, Style>) -> Self {
-    Self(Cow::Owned(
+    Self(Some(
       presets
         .into_iter()
-        .map(|(tag, style)| (tag, Arc::new(style)))
+        .map(|(tag, style)| (tag, style.into()))
         .collect(),
     ))
   }
@@ -361,7 +260,7 @@ impl Default for FromHtmlOptions {
 /// closes `p`, `li`, `dt`, `dd`, `option`, and table rows and cells implicitly, but does not
 /// reconstruct misnested formatting elements or foster-parent table content.
 pub fn from_html(source: &str, options: FromHtmlOptions) -> Result<Node, HtmlError> {
-  parse_html(source, options).map(|parsed| parsed.node)
+  Warnings::logged(|warnings| parse_html(source, options, warnings)).map(|parsed| parsed.node)
 }
 
 /// A node tree, the CSS of its `<style>` elements, and the style sheets it links.
@@ -465,10 +364,15 @@ pub struct StyleSheetLink {
 }
 
 /// Parse HTML markup into a node tree, its `<style>` elements, and the style sheets it links.
-pub fn parse_html(source: &str, options: FromHtmlOptions) -> Result<ParsedHtml, HtmlError> {
+pub fn parse_html(
+  source: &str,
+  options: FromHtmlOptions,
+  warnings: &Warnings,
+) -> Result<ParsedHtml, HtmlError> {
   // Decoding drops a leading byte order mark: https://encoding.spec.whatwg.org/#decode
   let source = source.strip_prefix('\u{feff}').unwrap_or(source);
-  let builder = NodeBuilder {
+  let mut builder = NodeBuilder {
+    warnings,
     presets: &options.presets,
     tw_property: options.tailwind_property.as_deref().unwrap_or("tw"),
     max_depth: options.max_depth,
@@ -749,13 +653,19 @@ fn collapse(mut nodes: Vec<Node>) -> Node {
   }
 }
 
+struct CachedStyle {
+  style: Style,
+  warnings: Range<usize>,
+}
+
 /// Turns parsed DOM handles into nodes under one set of options.
 struct NodeBuilder<'a> {
+  warnings: &'a Warnings,
   presets: &'a StylePresets,
   tw_property: &'a str,
   max_depth: usize,
   /// Parsed `style` attributes, by source text.
-  styles: RefCell<HashMap<Box<str>, Style>>,
+  styles: RefCell<HashMap<Box<str>, CachedStyle>>,
   /// The element and attribute names built so far.
   names: Names,
   /// How many `<fieldset disabled>` hold the element being built outside their first `<legend>`.
@@ -766,7 +676,7 @@ struct NodeBuilder<'a> {
 
 impl NodeBuilder<'_> {
   fn build_nodes(
-    &self,
+    &mut self,
     handle: NodeRef<'_>,
     depth: usize,
     out: &mut Vec<Node>,
@@ -794,7 +704,7 @@ impl NodeBuilder<'_> {
   }
 
   fn build_element(
-    &self,
+    &mut self,
     handle: NodeRef<'_>,
     tag: &str,
     depth: usize,
@@ -805,7 +715,7 @@ impl NodeBuilder<'_> {
 
     let node = match tag {
       "br" => Node::text("\n"),
-      "img" => match handle.attribute("src").filter(|src| !src.trim().is_empty()) {
+      "img" => match handle.attribute("src") {
         Some(src) => Node::image(ImageData {
           src: ImageSourceInput::from_src(src.into()),
           width: pixels(handle, tag, "width"),
@@ -835,7 +745,7 @@ impl NodeBuilder<'_> {
   }
 
   fn build_children(
-    &self,
+    &mut self,
     handle: NodeRef<'_>,
     tag: &str,
     depth: usize,
@@ -922,7 +832,7 @@ impl NodeBuilder<'_> {
     )
   }
 
-  fn apply_metadata(&self, mut node: Node, handle: NodeRef<'_>, tag: &str) -> Node {
+  fn apply_metadata(&mut self, mut node: Node, handle: NodeRef<'_>, tag: &str) -> Node {
     node = node.with_tag_name(self.names.get(tag));
 
     let preset = if matches!(tag, "input" | "textarea" | "button") {
@@ -1016,13 +926,17 @@ impl NodeBuilder<'_> {
   /// The source of an inline `<svg>`: its subtree as nodes, which the page's stylesheet reaches,
   /// or its markup when the nodes do not form a document.
   #[cfg(feature = "html-svg-nodes")]
-  fn inline_svg(&self, handle: NodeRef<'_>, depth: usize) -> Result<ImageSourceInput, HtmlError> {
+  fn inline_svg(
+    &mut self,
+    handle: NodeRef<'_>,
+    depth: usize,
+  ) -> Result<ImageSourceInput, HtmlError> {
     let markup = handle.outer_xml();
     let root = self.svg_node(handle, depth)?;
     let source = str::from_utf8(&markup)
       .ok()
       .zip(root)
-      .and_then(|(markup, root)| SvgSource::from_inline_element(&root, markup).ok());
+      .and_then(|(markup, root)| SvgSource::from_inline_element(&root, markup, self.warnings).ok());
 
     Ok(match source {
       Some(source) => ImageSourceInput::Loaded(ImageSource::from(source)),
@@ -1031,13 +945,17 @@ impl NodeBuilder<'_> {
   }
 
   #[cfg(not(feature = "html-svg-nodes"))]
-  fn inline_svg(&self, handle: NodeRef<'_>, _depth: usize) -> Result<ImageSourceInput, HtmlError> {
+  fn inline_svg(
+    &mut self,
+    handle: NodeRef<'_>,
+    _depth: usize,
+  ) -> Result<ImageSourceInput, HtmlError> {
     Ok(ImageSourceInput::Buffer(handle.outer_xml()))
   }
 
   /// An inline `<svg>` element with its attributes under their qualified names, or a text.
   #[cfg(feature = "html-svg-nodes")]
-  fn svg_node(&self, handle: NodeRef<'_>, depth: usize) -> Result<Option<Node>, HtmlError> {
+  fn svg_node(&mut self, handle: NodeRef<'_>, depth: usize) -> Result<Option<Node>, HtmlError> {
     if depth >= self.max_depth {
       return Err(HtmlError::MaxDepthExceeded(self.max_depth));
     }
@@ -1067,13 +985,22 @@ impl NodeBuilder<'_> {
 
   /// The style a `style` attribute of `css` sets.
   fn style(&self, css: &str) -> Style {
-    if let Some(style) = self.styles.borrow().get(css) {
-      return style.clone();
+    if let Some(cached) = self.styles.borrow().get(css) {
+      self.warnings.repeat(cached.warnings.clone());
+      return cached.style.clone();
     }
 
-    let style = Style::from(StyleDeclarationBlock::parse_loosy(css));
+    let (style, positions) = self
+      .warnings
+      .record(|| Style::from(StyleDeclarationBlock::parse_attribute(css, self.warnings)));
 
-    self.styles.borrow_mut().insert(css.into(), style.clone());
+    self.styles.borrow_mut().insert(
+      css.into(),
+      CachedStyle {
+        style: style.clone(),
+        warnings: positions,
+      },
+    );
     style
   }
 }
@@ -1222,13 +1149,15 @@ mod tests {
 
   #[test]
   fn builtin_presets_parse() {
-    let presets = StylePresets::default();
     for (tag, _) in DEFAULT_PRESETS {
-      let style = presets.get(tag).expect("preset present");
-      assert!(
-        !style.declarations.is_empty(),
-        "preset `{tag}` produced no declarations",
-      );
+      assert!(!html_preset(tag).unwrap().declarations.is_empty(), "{tag}");
+    }
+    let groups: HashMap<String, Style> =
+      serde_json::from_str(include_str!("presets.json")).unwrap();
+    for (tags, expected) in groups {
+      for tag in tags.split_ascii_whitespace() {
+        assert_eq!(jsx_preset(tag).unwrap().as_ref(), &expected, "{tag}");
+      }
     }
   }
 
@@ -1241,7 +1170,7 @@ mod tests {
       ("ul", "list-style-type:disc"),
       ("li", "display:list-item"),
     ] {
-      let (_, css) = DEFAULT_PRESETS
+      let (_, css) = JSX_PRESETS
         .iter()
         .find(|(name, _)| *name == tag)
         .expect("preset present");
@@ -1294,7 +1223,7 @@ mod tests {
   #[test]
   fn the_document_option_wraps_a_fragment_in_html_and_body() {
     let options = FromHtmlOptions::builder().document(true).build();
-    let node = parse_html("<style>p{}</style><p>hi</p>", options)
+    let node = parse_html("<style>p{}</style><p>hi</p>", options, &Warnings::empty())
       .unwrap()
       .node;
 
@@ -1313,6 +1242,7 @@ mod tests {
     let node = parse_html(
       "<!doctype html><html><body><p>hi</p></body></html>",
       options,
+      &Warnings::empty(),
     )
     .unwrap()
     .node;
@@ -1367,8 +1297,19 @@ mod tests {
   }
 
   #[test]
+  fn an_empty_src_stays_a_url() {
+    let node = parse(r#"<img src=" ">"#);
+    let NodeKind::Image(data) = &node.kind else {
+      panic!("expected image");
+    };
+
+    assert!(matches!(&data.src, ImageSourceInput::Url(url) if url.is_empty()));
+    assert!(node.to_html().contains(r#"src="""#));
+  }
+
+  #[test]
   fn an_img_without_a_source_is_a_replaced_element_with_no_pixels() {
-    let node = parse(r#"<img src="" width="10" height="20">"#);
+    let node = parse(r#"<img width="10" height="20">"#);
     let NodeKind::Image(data) = &node.kind else {
       panic!("expected image");
     };
@@ -1414,6 +1355,25 @@ mod tests {
     };
     assert_eq!(children.len(), 2);
     assert!(node.to_html().contains("100%"));
+  }
+
+  #[test]
+  fn a_shared_style_warns_for_each_element_and_prints_once() {
+    let (html, warnings) = Warnings::collect(|w| {
+      parse_html(
+        r#"<p style="colr:1">a</p><p style="colr:1">b</p>"#,
+        FromHtmlOptions::default(),
+        w,
+      )
+    });
+    html.unwrap();
+    let (_, replayed) = Warnings::collect(|w| {
+      w.replay(&warnings);
+      w.replay(&warnings);
+    });
+    assert_eq!(replayed.len(), 2);
+    assert!(replayed[0].claim_print());
+    assert!(!replayed[1].claim_print());
   }
 
   #[test]
@@ -1511,8 +1471,7 @@ mod tests {
   fn style_elements_become_css_in_document_order() {
     let parsed = parse_html(
       "<!doctype html><head><style>a{}</style></head><body><style></style><div><style>b{}</style></div><svg><style>c{}</style></svg></body>",
-      FromHtmlOptions::default(),
-    )
+      FromHtmlOptions::default(), &Warnings::empty())
     .unwrap();
 
     assert_eq!(parsed.css, ["a{}", "b{}"]);
@@ -1523,6 +1482,7 @@ mod tests {
     let parsed = parse_html(
       r#"<style media=" print ">a{}</style><style media="">b{}</style>"#,
       FromHtmlOptions::default(),
+      &Warnings::empty(),
     )
     .unwrap();
 
@@ -1541,8 +1501,7 @@ mod tests {
   fn a_style_inside_an_svg_integration_point_becomes_css() {
     let parsed = parse_html(
       "<svg><style>a{}</style><foreignObject><div><style>b{}</style></div></foreignObject><desc><style>c{}</style></desc></svg>",
-      FromHtmlOptions::default(),
-    )
+      FromHtmlOptions::default(), &Warnings::empty())
     .unwrap();
 
     assert_eq!(parsed.css, ["b{}", "c{}"]);
@@ -1552,8 +1511,7 @@ mod tests {
   fn a_style_of_another_type_holds_no_css() {
     let parsed = parse_html(
       r#"<style type="text/plain">a{}</style><style type="TEXT/CSS">b{}</style><style type="">c{}</style>"#,
-      FromHtmlOptions::default(),
-    )
+      FromHtmlOptions::default(), &Warnings::empty())
     .unwrap();
 
     assert_eq!(parsed.css, ["b{}", "c{}"]);
@@ -1563,8 +1521,7 @@ mod tests {
   fn stylesheet_links_keep_their_place_among_the_style_elements() {
     let parsed = parse_html(
       r#"<!doctype html><head><link rel="stylesheet" href="a.css"><style>b{}</style><link rel="Preload StyleSheet" href="c.css" media=" print "></head><body><style>d{}</style><link rel=stylesheet href="e.css"></body>"#,
-      FromHtmlOptions::default(),
-    )
+      FromHtmlOptions::default(), &Warnings::empty())
     .unwrap();
     let css =
       parsed.css_with_links(|link| (link.href != "c.css").then(|| format!("{}{{}}", link.href)));
@@ -1592,8 +1549,7 @@ mod tests {
   fn a_link_that_loads_no_style_sheet_is_left_out() {
     let parsed = parse_html(
       r#"<link rel="icon" href="a.css"><link rel="alternate stylesheet" href="b.css"><link rel="stylesheet" href="c.css" disabled><link rel="stylesheet" href="d.css" type="text/less"><link rel="stylesheet" href=" "><link rel="stylesheet"><link rel="stylesheet" href="e.css" type=" TEXT/CSS; charset=utf-8">"#,
-      FromHtmlOptions::default(),
-    )
+      FromHtmlOptions::default(), &Warnings::empty())
     .unwrap();
 
     assert_eq!(
@@ -1610,8 +1566,7 @@ mod tests {
   fn only_the_preferred_style_sheet_set_applies() {
     let parsed = parse_html(
       r#"<style>a{}</style><style title="dark">b{}</style><style title="light">c{}</style><link rel="alternate stylesheet" title="dark" href="d.css"><link rel="alternate stylesheet" title="light" href="e.css"><link rel="stylesheet" title="light" href="f.css">"#,
-      FromHtmlOptions::default(),
-    )
+      FromHtmlOptions::default(), &Warnings::empty())
     .unwrap();
 
     assert_eq!(parsed.css, ["a{}", "b{}"]);
@@ -1630,6 +1585,7 @@ mod tests {
     let parsed = parse_html(
       r#"<style title="dark"></style><style title="light">a{}</style><style>b{}</style>"#,
       FromHtmlOptions::default(),
+      &Warnings::empty(),
     )
     .unwrap();
 
@@ -1640,8 +1596,7 @@ mod tests {
   fn a_default_style_meta_picks_the_style_sheet_set() {
     let parsed = parse_html(
       r#"<meta http-equiv="Default-Style" content="light"><style title="dark">a{}</style><style title="light">b{}</style>"#,
-      FromHtmlOptions::default(),
-    )
+      FromHtmlOptions::default(), &Warnings::empty())
     .unwrap();
 
     assert_eq!(parsed.css, ["b{}"]);
@@ -1651,8 +1606,7 @@ mod tests {
   fn the_first_base_with_an_href_sets_the_base() {
     let parsed = parse_html(
       r#"<!doctype html><head><base target="_top"><base href="https://example.com/a/"><base href="/b/"></head>"#,
-      FromHtmlOptions::default(),
-    )
+      FromHtmlOptions::default(), &Warnings::empty())
     .unwrap();
 
     assert_eq!(parsed.base_href.as_deref(), Some("https://example.com/a/"));

@@ -44,6 +44,7 @@ use takumi::{
   write_image,
 };
 use takumi_core::{
+  context::BoxStyle,
   geometry::{Point, Rect, Size},
   layout::{
     page_container::{PageContainers, PageFragment},
@@ -51,7 +52,7 @@ use takumi_core::{
   },
   resources::cache::Cache,
   scene::Scene,
-  style::{PageName, page_rule::PageContext},
+  style::{PageName, SizingContext, page_rule::PageContext},
   viewport::MediaTarget,
 };
 use test_utils::{CONTEXT, matches_fragments};
@@ -1233,10 +1234,17 @@ impl Runner {
         .build()
     };
     let (bitmaps, page_boxes) = if print {
-      let root = PageContext::from_root(
-        &options(Viewport::print_page(PRINT_PAGE_SIZE)).take_render_context(),
-        &node,
-      );
+      let context = BoxStyle::builder()
+        .fonts(self.fonts.snapshot())
+        .sizing(
+          SizingContext::builder()
+            .viewport(Viewport::print_page(PRINT_PAGE_SIZE))
+            .build(),
+        )
+        .images(Rc::new(images.clone()))
+        .stylesheet(Arc::clone(&stylesheet))
+        .build();
+      let root = PageContext::from_root(&context, &node);
       let rules = Rc::new(PageRules::new(
         Arc::clone(&stylesheet),
         PageBox {
@@ -1250,7 +1258,7 @@ impl Runner {
           ..PageBox::default()
         },
         root,
-        &options(Viewport::print_page(PRINT_PAGE_SIZE)).take_render_context(),
+        &context,
       ));
       // The pages, and each page's box and name, with the content's viewport the first page's
       // area as a page `first_name`.
@@ -1272,10 +1280,16 @@ impl Runner {
         });
         let mut pages = Vec::new();
 
-        render_pages(options(viewport), sizer, usize::MAX, |page| {
-          pages.push(page);
-          Ok(())
-        })
+        render_pages(
+          options(viewport),
+          sizer,
+          usize::MAX,
+          &takumi_core::diagnostics::Warnings::empty(),
+          |page| {
+            pages.push(page);
+            Ok(())
+          },
+        )
         .map_err(|error| format!("render: {error}"))?;
 
         Ok((pages, laid.take()))

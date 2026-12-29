@@ -1,9 +1,6 @@
 //! Inline layout, ported from Blink's `core/layout/inline`.
 
-use crate::{
-  geometry::Point,
-  style::{AppliedTextDecorations, Color, PaintOrder, TextDecorationSkipInk},
-};
+use crate::geometry::Point;
 
 pub(crate) mod atomic_inline;
 mod background;
@@ -51,18 +48,14 @@ pub(crate) mod unpositioned_list_marker;
 pub use self::{
   background::{FragmentBackground, InlineBackgroundFragment},
   decorations::DecorationLine,
-  fragment_items::FragmentItems,
+  fragment_items::{FragmentItems, TextFragment, TextItem},
   image_glyph::{GraphemeImages, ImageGlyph},
-  items::{DecorationLink, InlineBoxItem, ProcessedInlineSpan},
   metrics::{InlineBoxKind, VisualInlineBox},
   outline::InlineOutlineRect,
-  runs::{
-    InlineRunLayout, MeasuredInlineBox, MeasuredInlineRun, PositionedGlyph, PositionedInlineRun,
-    RunMetrics, ShapedRun, TextFace,
-  },
+  runs::{MeasuredInlineBox, MeasuredInlineRun, PositionedGlyph, RunMetrics, TextFace},
 };
 pub(crate) use self::{
-  fragment_items::{ContentBox, InkBox},
+  fragment_items::InkBox,
   inline_content::InlineContent,
   items::{InlineContentKind, InlineOutOfFlow},
   outline::{ElementOutlineRects, OutlineOrder, RightAngleContour, RightAnglePath},
@@ -76,37 +69,4 @@ pub(crate) struct StaticPosition {
   pub(crate) point: Point<f32>,
   /// Whether the inline start is the right edge, in a right-to-left paragraph.
   pub(crate) from_end: bool,
-}
-
-#[derive(Clone, PartialEq, Debug)]
-/// Paint attributes carried per glyph run through the inline layout.
-pub struct InlineBrush {
-  /// Span this run originated from, if any.
-  pub source_span_id: Option<u64>,
-  /// Text fill color.
-  pub color: Color,
-  /// The decorations the run paints.
-  pub decorations: AppliedTextDecorations,
-  /// Whether decorations skip over glyph ink.
-  pub decoration_skip_ink: TextDecorationSkipInk,
-  /// `-webkit-text-stroke` colour, which a span may set for itself.
-  pub stroke_color: Color,
-  /// `-webkit-text-stroke` width in pixels.
-  pub stroke_width: f32,
-  /// `paint-order`, which decides whether the stroke paints under the fill.
-  pub paint_order: PaintOrder,
-}
-
-impl Default for InlineBrush {
-  fn default() -> Self {
-    Self {
-      source_span_id: None,
-      color: Color::black(),
-      decorations: AppliedTextDecorations::default(),
-      decoration_skip_ink: TextDecorationSkipInk::default(),
-      stroke_color: Color::black(),
-      stroke_width: 0.0,
-      paint_order: PaintOrder::default(),
-    }
-  }
 }

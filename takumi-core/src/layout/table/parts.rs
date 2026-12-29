@@ -3,7 +3,7 @@
 use std::mem::take;
 
 use crate::{
-  context::RenderContext,
+  context::{BoxStyle, ResolvedStyle},
   layout::{
     node::{HtmlTag, html_integer::parse_clamped_non_negative_integer},
     tree::{NodeOrigin, RenderNode},
@@ -73,14 +73,14 @@ impl TableRole {
 impl RenderNode {
   /// Whether a box `context` styles places its children as table parts: a table, row group, row,
   /// column group, or column.
-  pub(in crate::layout) fn holds_table_parts(context: &RenderContext) -> bool {
+  pub(in crate::layout) fn holds_table_parts(context: &ResolvedStyle) -> bool {
     TableRole::of(context.style.base_data.display).is_some()
   }
 
   /// `children` of a table part, each in a parent that accepts it, as Blink's
   /// `LayoutBlock::AddChild` wraps them; `None` for any other display.
   pub(in crate::layout) fn fix_up_table_children(
-    context: &mut RenderContext,
+    context: &mut BoxStyle,
     children: Vec<RenderNode>,
   ) -> Option<Vec<RenderNode>> {
     let role = TableRole::of(context.style.base_data.display)?;
@@ -125,7 +125,7 @@ impl RenderNode {
   }
 
   fn flush_wrapped_run(
-    context: &RenderContext,
+    context: &BoxStyle,
     role: TableRole,
     run: &mut Vec<RenderNode>,
     fixed: &mut Vec<RenderNode>,
@@ -151,7 +151,7 @@ impl RenderNode {
   /// Wraps each run of table parts outside a table in an anonymous table, as Blink's
   /// `LayoutObject::AddChild` does.
   pub(in crate::layout) fn wrap_orphan_table_parts(
-    parent: &RenderContext,
+    parent: &BoxStyle,
     children: Box<[RenderNode]>,
   ) -> Box<[RenderNode]> {
     let is_part = |child: &RenderNode| child.context.style.base_data.display.is_table_part();
@@ -205,7 +205,7 @@ impl RenderNode {
   /// A `display` box generated inside `parent` around `children`, styled only by what it
   /// inherits, as Blink's `CreateAnonymousStyleBuilderWithDisplay` styles it.
   fn anonymous_table_box(
-    parent: &RenderContext,
+    parent: &BoxStyle,
     display: Display,
     children: Vec<RenderNode>,
   ) -> RenderNode {
@@ -215,7 +215,7 @@ impl RenderNode {
     style.make_computed(&parent.sizing);
 
     RenderNode::new(
-      RenderContext::from_parent(parent, style, parent.sizing.clone(), parent.current_color),
+      BoxStyle::from_parent(parent, style, parent.sizing.clone(), parent.current_color),
       NodeOrigin::Anonymous,
       None,
       Some(children.into_boxed_slice()),

@@ -4,7 +4,7 @@
 use std::{ops::Range, rc::Rc};
 
 use takumi_core::{
-  context::RenderContext,
+  context::BoxStyle,
   geometry::Point,
   layout::{
     node::{Node, NodeKind},
@@ -15,7 +15,8 @@ use takumi_core::{
 
 use crate::{
   counters::{has_page_counters, substitute_page_counters},
-  emitter::{DocumentState, Emitter},
+  document::DocumentState,
+  emitter::Emitter,
   interactive::{Interactive, LinkTarget},
   options::{BAND_EDGE_PADDING, PageBand, PdfError},
   page::{PageBands, PageFrame},
@@ -126,7 +127,7 @@ enum RepeatTemplate {
 /// under, so a re-layout inherits what its ancestors gave it.
 pub(crate) struct FixedTemplate {
   pub(crate) node: Node,
-  pub(crate) parent: RenderContext,
+  pub(crate) parent: BoxStyle,
   pub(crate) source_order: usize,
 }
 
@@ -139,7 +140,7 @@ impl FixedTemplate {
   /// Lays the box out again with the counters a page asks for.
   fn prepare(
     &self,
-    page_context: &RenderContext,
+    page_context: &BoxStyle,
     page: usize,
     pages: usize,
     page_area: Viewport,
@@ -231,7 +232,7 @@ impl Repeatable {
   pub(crate) fn for_page(
     &self,
     inputs: &TreeInputs<'_>,
-    page_context: &RenderContext,
+    page_context: &BoxStyle,
     frame: &PageFrame,
     page: usize,
     pages: usize,
@@ -300,7 +301,7 @@ impl RepeatablePage<'_> {
   pub(crate) fn emit(
     &self,
     frame: &PageFrame,
-    state: &DocumentState<'_>,
+    state: &mut DocumentState,
     surface: &mut Surface,
   ) -> Result<(), PdfError> {
     if self.hidden {

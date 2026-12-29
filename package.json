@@ -33,6 +33,7 @@
     "knip": "^6.57.0",
     "lefthook": "^2.3.3",
     "publint": "^0.3.25",
+    "tailwindcss": "catalog:",
     "tegami": "^1.6.0",
     "typescript": "catalog:"
   },

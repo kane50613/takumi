@@ -1,12 +1,4 @@
-use std::{
-  cell::Cell,
-  collections::HashMap,
-  rc::Rc,
-  sync::{
-    Arc,
-    atomic::{AtomicU64, Ordering},
-  },
-};
+use std::{cell::Cell, collections::HashMap, ops::Deref, rc::Rc, sync::Arc};
 
 use typed_builder::TypedBuilder;
 
@@ -14,6 +6,7 @@ use typed_builder::TypedBuilder;
 use crate::{resources::font::Fonts, viewport::Viewport};
 
 use crate::{
+  diagnostics::{WarningKind, Warnings},
   font_style::ExpandedFamilies,
   fonts::{
     font::Font,
@@ -22,17 +15,14 @@ use crate::{
     font_fallback_map::FontFallbackMap,
   },
   form_control::Control,
-  geometry::{ComputedLayout, Point},
   layout::inline::{GraphemeImages, InlineLayoutCache},
   resources::{cache::Cache, font::FontsSnapshot, image::ImageSource},
-  style::{
-    AbsoluteColor, AppliedTextDecorations, ComputedStyle, MatchedStyleCache, SizingContext, Style,
-    StyleSheet,
-  },
+  style::{AbsoluteColor, AppliedTextDecorations, ComputedStyle, SizingContext, Style, StyleSheet},
 };
 
-/// What every context of one render shares.
-struct RenderShared {
+/// Fonts, images, caches, warnings and the clock shared by a document.
+pub struct RenderResources {
+  warnings: Warnings,
   fonts: FontsSnapshot,
   images: Rc<HashMap<Arc<str>, ImageSource>>,
   grapheme_images: GraphemeImages,
@@ -41,21 +31,23 @@ struct RenderShared {
   font_families: ExpandedFamilies,
   font_fallback_map: FontFallbackMap,
   inline_cache: InlineLayoutCache,
-  matched_styles: MatchedStyleCache,
+
   time_ms: u64,
-  /// What [`RenderContext::valid_until_ms`] returns.
+  /// What [`RenderResources::valid_until_ms`] returns.
   valid_until_ms: Rc<Cell<u64>>,
   draw_debug_border: bool,
   dither_gradients: bool,
 }
 
-/// The values a render starts from, collected by [`RenderContext::builder`].
+/// The root style and document resources collected by [`BoxStyle::builder`].
 #[derive(TypedBuilder)]
 #[builder(
-  builder_type(name = RenderContextBuilder),
-  build_method(into = RenderContext)
+  builder_type(name = BoxStyleBuilder),
+  build_method(into = BoxStyle)
 )]
-pub struct RenderContextInit {
+pub struct BoxStyleInit {
+  #[builder(default = Warnings::empty())]
+  warnings: Warnings,
   fonts: FontsSnapshot,
   sizing: SizingContext,
   #[builder(default = AbsoluteColor::BLACK)]
@@ -103,34 +95,36 @@ fn keyed_by_url(
   images
 }
 
-impl From<RenderContextInit> for RenderContext {
-  fn from(init: RenderContextInit) -> Self {
+impl From<BoxStyleInit> for BoxStyle {
+  fn from(init: BoxStyleInit) -> Self {
     Self {
-      shared: Rc::new(RenderShared {
-        #[cfg(feature = "font-face")]
-        fonts: init.fonts.with_font_faces(
-          &init.stylesheet,
-          init.sizing.viewport,
-          init.cache.font_faces(),
-        ),
-        #[cfg(not(feature = "font-face"))]
-        fonts: init.fonts,
-        images: keyed_by_url(init.images),
-        grapheme_images: init.grapheme_images,
-        cache: init.cache,
-        stylesheet: init.stylesheet,
-        font_families: ExpandedFamilies::default(),
-        font_fallback_map: FontFallbackMap::default(),
-        inline_cache: InlineLayoutCache::default(),
-        matched_styles: MatchedStyleCache::default(),
-        time_ms: init.time_ms,
-        valid_until_ms: Rc::new(Cell::new(u64::MAX)),
-        draw_debug_border: init.draw_debug_border,
-        dither_gradients: init.dither_gradients,
+      resolved: Rc::new(ResolvedStyle {
+        resources: Rc::new(RenderResources {
+          warnings: init.warnings,
+          #[cfg(feature = "font-face")]
+          fonts: init.fonts.with_font_faces(
+            &init.stylesheet,
+            init.sizing.viewport,
+            init.cache.font_faces(),
+          ),
+          #[cfg(not(feature = "font-face"))]
+          fonts: init.fonts,
+          images: keyed_by_url(init.images),
+          grapheme_images: init.grapheme_images,
+          cache: init.cache,
+          stylesheet: init.stylesheet,
+          font_families: ExpandedFamilies::default(),
+          font_fallback_map: FontFallbackMap::default(),
+          inline_cache: InlineLayoutCache::default(),
+          time_ms: init.time_ms,
+          valid_until_ms: Rc::new(Cell::new(u64::MAX)),
+          draw_debug_border: init.draw_debug_border,
+          dither_gradients: init.dither_gradients,
+        }),
+        sizing: init.sizing,
+        current_color: init.current_color,
+        style: Rc::unwrap_or_clone(init.style),
       }),
-      sizing: init.sizing,
-      current_color: init.current_color,
-      style: init.style,
       text_decorations: AppliedTextDecorations::default(),
       collapsed_borders: init.collapsed_borders,
       table_cell_style: None,
@@ -139,45 +133,35 @@ impl From<RenderContextInit> for RenderContext {
       image_density: 1.0,
       #[cfg(feature = "svg")]
       svg_element: false,
-      identity: BoxIdentity::new(),
     }
   }
 }
 
-/// Which box a context belongs to, compared where Blink compares `LayoutObject` or
-/// `ComputedStyle` pointers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct BoxId(u64);
+/// The result of resolving declarations under a parent, shared across cache hits.
+#[derive(Clone)]
+pub struct ResolvedStyle {
+  /// Fonts, images and other resources used to resolve and paint this style.
+  pub resources: Rc<RenderResources>,
+  /// The inherited and cascaded properties.
+  pub style: ComputedStyle,
+  /// The bases for resolving lengths in this style.
+  pub sizing: SizingContext,
+  /// The computed value of currentColor.
+  pub current_color: AbsoluteColor,
+}
 
-/// The [`BoxId`] a context holds. A clone is another box's context, so it takes a new id, as a
-/// copy at another address would compare unequal by pointer.
-struct BoxIdentity(BoxId);
-
-impl BoxIdentity {
-  fn new() -> Self {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-
-    Self(BoxId(NEXT.fetch_add(1, Ordering::Relaxed)))
+impl Deref for BoxStyle {
+  type Target = ResolvedStyle;
+  fn deref(&self) -> &ResolvedStyle {
+    &self.resolved
   }
 }
 
-impl Clone for BoxIdentity {
-  fn clone(&self) -> Self {
-    Self::new()
-  }
-}
-
-/// The context for the internal rendering.
+/// A box's resolved style with the decorations and HTML attributes that apply to this box.
 #[derive(Clone)]
 #[non_exhaustive]
-pub struct RenderContext {
-  shared: Rc<RenderShared>,
-  /// The sizing context.
-  pub sizing: SizingContext,
-  /// What the `currentColor` value is resolved to.
-  pub current_color: AbsoluteColor,
-  /// The style after inheritance.
-  pub style: Rc<ComputedStyle>,
+pub struct BoxStyle {
+  pub(crate) resolved: Rc<ResolvedStyle>,
   /// The decorations the box's text paints, from it and the boxes around it.
   pub(crate) text_decorations: AppliedTextDecorations,
   /// Whether this box is a table that collapses its borders, or one of its cells.
@@ -194,17 +178,15 @@ pub struct RenderContext {
   /// `color` as an inline `svg` does.
   #[cfg(feature = "svg")]
   pub(crate) svg_element: bool,
-  identity: BoxIdentity,
 }
 
-/// A [`RenderContextBuilder`] with nothing set yet.
-type UnsetRenderContextBuilder =
-  RenderContextBuilder<((), (), (), (), (), (), (), (), (), (), (), ())>;
+/// A [`BoxStyleBuilder`] with nothing set yet.
+type UnsetBoxStyleBuilder = BoxStyleBuilder<((), (), (), (), (), (), (), (), (), (), (), (), ())>;
 
-impl RenderContext {
-  /// Starts a root context; `fonts` and `sizing` are required.
-  pub fn builder() -> UnsetRenderContextBuilder {
-    RenderContextInit::builder()
+impl BoxStyle {
+  /// Starts a root style; `fonts` and `sizing` are required.
+  pub fn builder() -> UnsetBoxStyleBuilder {
+    BoxStyleInit::builder()
   }
 
   /// This context for drawing the content of an `svg` element, whose SVG inherits the box's `color`
@@ -224,19 +206,25 @@ impl RenderContext {
     self.svg_element
   }
 
-  /// The box this context belongs to.
-  pub fn box_id(&self) -> BoxId {
-    self.identity.0
+  /// Takes the time of `host`, so what reads it here ends the host's hold too.
+  #[cfg(feature = "svg")]
+  pub(crate) fn share_clock(&mut self, host: &Self) {
+    if let Some(shared) = Rc::get_mut(&mut Rc::make_mut(&mut self.resolved).resources) {
+      shared.time_ms = host.resources.time_ms;
+      shared.valid_until_ms = Rc::clone(&host.resources.valid_until_ms);
+    }
   }
+}
 
-  /// The border box's position in the paint layout passed to inline runs.
-  pub(crate) fn box_paint_offset(&self, layout: ComputedLayout) -> Point<f32> {
-    layout.location
+impl RenderResources {
+  /// The warnings of this call, shared by every box.
+  pub fn warnings(&self) -> &Warnings {
+    &self.warnings
   }
 
   /// The font snapshot this render draws with.
   pub fn fonts(&self) -> &FontsSnapshot {
-    &self.shared.fonts
+    &self.fonts
   }
 
   /// The active time for animation sampling.
@@ -246,8 +234,8 @@ impl RenderContext {
 
   /// Samples the time, which holds the render until the time the sample says it changes.
   pub(crate) fn sample_time<T>(&self, sample: impl FnOnce(u64) -> (T, u64)) -> T {
-    let (value, until) = sample(self.shared.time_ms);
-    let valid_until = &self.shared.valid_until_ms;
+    let (value, until) = sample(self.time_ms);
+    let valid_until = &self.valid_until_ms;
 
     valid_until.set(valid_until.get().min(until));
     value
@@ -257,58 +245,44 @@ impl RenderContext {
   /// read [`Self::time_ms`], which holds for that time alone.
   #[doc(hidden)]
   pub fn valid_until_ms(&self) -> u64 {
-    self.shared.valid_until_ms.get()
-  }
-
-  /// Takes the time of `host`, so what reads it here ends the host's hold too.
-  #[cfg(feature = "svg")]
-  pub(crate) fn share_clock(&mut self, host: &Self) {
-    if let Some(shared) = Rc::get_mut(&mut self.shared) {
-      shared.time_ms = host.shared.time_ms;
-      shared.valid_until_ms = Rc::clone(&host.shared.valid_until_ms);
-    }
+    self.valid_until_ms.get()
   }
 
   /// Whether to draw debug borders.
   pub fn draw_debug_border(&self) -> bool {
-    self.shared.draw_debug_border
+    self.draw_debug_border
   }
 
   /// Whether gradient fills dither before quantizing, set from the render's `dithering` option.
   pub fn dither_gradients(&self) -> bool {
-    self.shared.dither_gradients
+    self.dither_gradients
   }
 
   /// The resources fetched externally.
   pub(crate) fn images(&self) -> &HashMap<Arc<str>, ImageSource> {
-    &self.shared.images
+    &self.images
   }
 
   pub(crate) fn grapheme_images(&self) -> &GraphemeImages {
-    &self.shared.grapheme_images
+    &self.grapheme_images
   }
 
   /// What the render keeps for the renders after it.
   pub fn cache(&self) -> &Cache {
-    &self.shared.cache
+    &self.cache
   }
 
   /// The stylesheets to apply before layout/rendering.
   pub(crate) fn stylesheet(&self) -> &Arc<StyleSheet> {
-    &self.shared.stylesheet
+    &self.stylesheet
   }
 
   pub(crate) fn inline_cache(&self) -> &InlineLayoutCache {
-    &self.shared.inline_cache
+    &self.inline_cache
   }
 
   pub(crate) fn font_families(&self) -> &ExpandedFamilies {
-    &self.shared.font_families
-  }
-
-  /// Per-render cache of the styles boxes resolved from the declarations they matched.
-  pub(crate) fn matched_styles(&self) -> &MatchedStyleCache {
-    &self.shared.matched_styles
+    &self.font_families
   }
 
   /// The font `description` names, its fallback list shared across the render.
@@ -321,17 +295,29 @@ impl RenderContext {
 
   /// Blink's `FontFallbackMap::Get`: the fallback list `key` names, shared across the render.
   pub(crate) fn font_fallback_list(&self, key: &FontFallbackKey) -> Rc<FontFallbackList> {
-    self.shared.font_fallback_map.get(&self.shared.fonts, key)
+    let list = self.font_fallback_map.get(&self.fonts, key, &self.warnings);
+    if list.missing_monospace && !key.family.is_preset {
+      self.warnings.push_once(("family", "monospace"), || {
+        WarningKind::UnresolvedFontFamily {
+          family: "monospace".into(),
+        }
+      });
+    }
+    list
   }
+}
 
+impl BoxStyle {
   /// Blink's `CreateAnonymousStyleWithDisplay`, keeping the parent's applied text decorations.
   /// https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/core/css/resolver/style_resolver.cc
   pub(crate) fn for_anonymous(parent: &Self) -> Self {
     Self {
-      shared: parent.shared.clone(),
-      sizing: parent.sizing.clone(),
-      current_color: parent.current_color,
-      style: Rc::new(ComputedStyle::for_anonymous(&parent.style, &parent.sizing)),
+      resolved: Rc::new(ResolvedStyle {
+        resources: Rc::clone(&parent.resources),
+        sizing: parent.sizing.clone(),
+        current_color: parent.current_color,
+        style: ComputedStyle::for_anonymous(&parent.style, &parent.sizing),
+      }),
       text_decorations: parent.text_decorations.clone(),
       collapsed_borders: parent.collapsed_borders,
       table_cell_style: parent.table_cell_style.clone(),
@@ -340,29 +326,35 @@ impl RenderContext {
       image_density: 1.0,
       #[cfg(feature = "svg")]
       svg_element: false,
-      identity: BoxIdentity::new(),
     }
   }
 
   pub(crate) fn from_parent(
     parent: &Self,
-    style: impl Into<Rc<ComputedStyle>>,
+    style: ComputedStyle,
     sizing: SizingContext,
     current_color: AbsoluteColor,
   ) -> Self {
-    let style = style.into();
+    Self::from_resolved(
+      parent,
+      Rc::new(ResolvedStyle {
+        resources: Rc::clone(&parent.resources),
+        style,
+        sizing,
+        current_color,
+      }),
+    )
+  }
 
+  pub(crate) fn from_resolved(parent: &Self, resolved: Rc<ResolvedStyle>) -> Self {
     Self {
-      shared: parent.shared.clone(),
       text_decorations: parent.text_decorations.for_child(
         &parent.style,
-        &style,
-        &sizing,
-        current_color,
+        &resolved.style,
+        &resolved.sizing,
+        resolved.current_color,
       ),
-      sizing,
-      current_color,
-      style,
+      resolved,
       collapsed_borders: false,
       table_cell_style: parent.table_cell_style.clone(),
       is_rule: false,
@@ -370,13 +362,23 @@ impl RenderContext {
       image_density: 1.0,
       #[cfg(feature = "svg")]
       svg_element: false,
-      identity: BoxIdentity::new(),
     }
   }
 
   /// The style to change in place, copied first when another box shares it.
   pub(crate) fn style_mut(&mut self) -> &mut ComputedStyle {
-    Rc::make_mut(&mut self.style)
+    &mut Rc::make_mut(&mut self.resolved).style
+  }
+
+  /// Blink's `ComputedStyle::HasBackground`.
+  pub(crate) fn has_background(&self) -> bool {
+    self.style.has_background_image()
+      || !self
+        .style
+        .background_data
+        .background_color
+        .resolve(self.current_color)
+        .is_fully_transparent()
   }
 
   /// Blockifies `display`, leaving a shared style shared when it is already block-level.
@@ -390,7 +392,7 @@ impl RenderContext {
 }
 
 #[cfg(test)]
-impl RenderContext {
+impl BoxStyle {
   /// A context with no registered fonts whose `color` is `current_color`.
   pub(crate) fn with_current_color(current_color: AbsoluteColor) -> Self {
     Self::builder()

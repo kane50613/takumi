@@ -15,7 +15,7 @@ use takumi_core::{
 };
 
 use super::{Gradient, GradientShape, GradientStop, Interpolation};
-use crate::RenderContext;
+use crate::context::ResolvedStyle;
 
 /// A gradient's shader, or the solid color a degenerate one paints.
 type Built = Result<Gradient, Option<[u8; 4]>>;
@@ -41,7 +41,7 @@ impl Gradient {
     gradient: &LinearGradient,
     size: Size<f32>,
     transform: Affine,
-    context: &RenderContext,
+    context: &ResolvedStyle,
   ) -> Built {
     let (start, end) = gradient.end_points(size.width, size.height);
     let spread = spread_method(gradient.repeating);
@@ -68,7 +68,7 @@ impl Gradient {
       spread,
       interpolation,
       transform,
-      context.dither_gradients(),
+      context.resources.dither_gradients(),
     )
   }
 
@@ -77,7 +77,7 @@ impl Gradient {
     gradient: &RadialGradient,
     size: Size<f32>,
     transform: Affine,
-    context: &RenderContext,
+    context: &ResolvedStyle,
   ) -> Built {
     let geometry = gradient.resolve_geometry(
       size.width,
@@ -143,7 +143,7 @@ impl Gradient {
       spread,
       interpolation,
       transform,
-      context.dither_gradients(),
+      context.resources.dither_gradients(),
     )
   }
 
@@ -152,7 +152,7 @@ impl Gradient {
     gradient: &ConicGradient,
     size: Size<f32>,
     transform: Affine,
-    context: &RenderContext,
+    context: &ResolvedStyle,
   ) -> Built {
     const FULL_TURN: f32 = 360.0;
 
@@ -196,7 +196,7 @@ impl Gradient {
       spread,
       interpolation,
       transform,
-      context.dither_gradients(),
+      context.resources.dither_gradients(),
     )
   }
 }
@@ -237,7 +237,7 @@ impl CssStops {
     spread: SpreadMethod,
     interpolation: ColorInterpolationMethod,
     clamp_negative: bool,
-    context: &RenderContext,
+    context: &ResolvedStyle,
   ) -> Self {
     let items =
       ResolvedGradientItem::resolve(stops, length, &context.sizing, context.current_color);

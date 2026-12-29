@@ -8,12 +8,12 @@ use takumi_core::{
 
 use crate::{
   Backdrop, BorderProperties, Canvas, CanvasDevice, CanvasSubcanvas, CanvasViewport, Error,
-  FilterImage, NodeMask, PlacedMask, RasterContext, Result, draw_debug_border,
+  FilterImage, NodeMask, PlacedMask, RasterContext, Result, draw_background, draw_debug_border,
   draw_table_box_shell, filter_image,
   inline_drawing::{draw_inline_outlines, draw_own_content},
   layout::tree::RenderNode,
   style::{
-    Affine, BlendMode, ImageScalingAlgorithm, MapDirection, map_filter_bounds,
+    Affine, BlendMode, Filter, ImageScalingAlgorithm, MapDirection, map_filter_bounds,
     map_filter_bounds_in_layer,
   },
 };
@@ -150,6 +150,18 @@ impl<'s> ScenePainter<'s, '_> {
     let canvas = &mut *self.canvas;
 
     match chunk.part {
+      ChunkPart::Canvas => match BoxPainter::of_canvas(chunk.node, node) {
+        Some(painter) => draw_background(
+          &painter,
+          RasterContext {
+            render: painter.context(),
+            ..context
+          },
+          canvas,
+          None,
+        ),
+        None => Ok(()),
+      },
       ChunkPart::Decorations if node.paints_own_box() => {
         let text_clip = TextClip::of(root, results, chunk.node, context.render)?;
         let table = TableDecorations::of(root, results, chunk.node)?;
@@ -173,16 +185,15 @@ impl<'s> ScenePainter<'s, '_> {
       ChunkPart::Decorations | ChunkPart::CollapsedBorders => Ok(()),
       ChunkPart::Content => draw_node_content(
         node,
-        OwnContent::of_paint(root, node, chunk.node),
+        OwnContent::of_paint(self.scene, node, chunk.node),
         context,
         canvas,
         layout,
       ),
       ChunkPart::InlineOutlines(range) => draw_inline_outlines(
-        (OwnContent::of_paint(root, node, chunk.node), range),
+        (OwnContent::of_paint(self.scene, node, chunk.node), range),
         context,
         canvas,
-        layout,
       ),
       ChunkPart::Outline => context.draw_outline(layout, canvas),
     }
@@ -221,6 +232,21 @@ impl<'s> ScenePainter<'s, '_> {
       .filter(|(_, residual)| !residual.is_translation());
     let canvas = &mut *self.canvas;
     let style = &context.render.style;
+    let viewport = canvas.viewport();
+    let visible = bounds.and_then(|bounds| viewport.clamp_bounds(bounds));
+
+    // A backdrop and a reference filter can draw where the group's content does not.
+    if bounds.is_some()
+      && visible.is_none()
+      && style.misc1_data.backdrop_filter.is_empty()
+      && !style
+        .misc1_data
+        .filter
+        .iter()
+        .any(|filter| matches!(filter, Filter::Url(_)))
+    {
+      return Ok(OpenEffect::Hidden);
+    }
 
     let backdrop =
       if effect.kind == EffectKind::Group && !style.misc1_data.backdrop_filter.is_empty() {
@@ -237,7 +263,6 @@ impl<'s> ScenePainter<'s, '_> {
         None
       };
 
-    let viewport = canvas.viewport();
     let surface = match layer_space {
       Some((scale, _)) => match layer_space_surface(viewport, content, context, scale) {
         None => return Ok(OpenEffect::Hidden),
@@ -250,9 +275,7 @@ impl<'s> ScenePainter<'s, '_> {
       None if effect.kind == EffectKind::Filter => content
         .and_then(|content| layer_placement(viewport, content, context))
         .unwrap_or_else(|| viewport.placement()),
-      None => bounds
-        .and_then(|bounds| viewport.clamp_bounds(bounds))
-        .unwrap_or_else(|| viewport.placement()),
+      None => visible.unwrap_or_else(|| viewport.placement()),
     };
     let mut count = 0;
 
@@ -378,9 +401,8 @@ impl<'s> ScenePainter<'s, '_> {
         Some(desired) => filter_image(
           image,
           filters,
-          &context.render.sizing,
+          context.render,
           scale,
-          context.render.current_color,
           reference_box,
           desired,
           &canvas.budget,
@@ -471,7 +493,7 @@ fn placed<'r>(
   paint: &NodePaint,
   space: Affine,
 ) -> Result<(&'r RenderNode, Layout, RasterContext<'r>)> {
-  let Some(node) = scene.root.node_at_path(&paint.path) else {
+  let Some(node) = paint.resolve(scene.root) else {
     return Err(Error::InvalidLayoutNode(paint.node_id.into()));
   };
   let layout = paint.layout(scene.results)?;
@@ -542,7 +564,7 @@ fn draw_node_content(
   canvas: &mut Canvas,
   layout: Layout,
 ) -> Result<()> {
-  let debug = context.render.draw_debug_border();
+  let debug = context.render.resources.draw_debug_border();
   let inline = node.should_create_inline_layout();
   if debug && inline {
     draw_debug_border(canvas, layout, context.transform);
@@ -559,7 +581,8 @@ mod tests {
   use std::error::Error;
 
   use crate::{
-    Bitmap, Fonts, RenderOptions, layout::node::Node, mul_div_255, render, viewport::Viewport,
+    Bitmap, Fonts, RenderOptions, canvas::LAYER_PIXELS, layout::node::Node, mul_div_255, render,
+    viewport::Viewport,
   };
 
   type TestResult = Result<(), Box<dyn Error>>;
@@ -572,7 +595,10 @@ mod tests {
       .node(node)
       .fonts(&fonts)
       .build();
-    Ok(render(options)?)
+    Ok(render(
+      options,
+      &takumi_core::diagnostics::Warnings::empty(),
+    )?)
   }
 
   #[test]
@@ -651,6 +677,7 @@ mod tests {
         .node(node)
         .fonts(&fonts)
         .build(),
+      &takumi_core::diagnostics::Warnings::empty(),
     )?;
 
     assert_eq!(image.get_pixel(8999, 50)[..3], [0, 0, 0]);
@@ -953,6 +980,27 @@ mod tests {
     let without_zero = render_json(&tree(bar))?;
 
     assert_eq!(with_zero.as_raw(), without_zero.as_raw());
+    Ok(())
+  }
+
+  #[test]
+  fn a_group_that_paints_nothing_on_the_canvas_takes_no_layer() -> TestResult {
+    for style in [
+      r#""opacity": 0.5, "width": "0px", "height": "0px""#,
+      r##""opacity": 0.5, "width": "9px", "height": "9px", "backgroundColor": "#ff0000""##,
+      r##""filter": "blur(2px)", "width": "9px", "height": "9px", "backgroundColor": "#ff0000""##,
+    ] {
+      LAYER_PIXELS.set(0);
+
+      let image = render_json(&format!(
+        r#"{{"type": "container", "style": {{"display": "flex", "width": "100%", "height": "100%"}}, "children": [
+          {{"type": "container", "style": {{"position": "absolute", "left": "-50px", "top": "0px", {style}}}, "children": []}}
+        ]}}"#
+      ))?;
+
+      assert!(image.as_raw().iter().all(|&byte| byte == 0));
+      assert_eq!(LAYER_PIXELS.get(), 0, "{style}");
+    }
     Ok(())
   }
 

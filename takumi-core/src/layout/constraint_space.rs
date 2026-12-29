@@ -103,7 +103,7 @@ pub(crate) struct ConstraintSpace {
   /// aligns its own to.
   pub(crate) table_cell_alignment_baseline: Option<LayoutUnit>,
   /// The floats placed so far in the block formatting context.
-  pub(crate) exclusion_space: Rc<ExclusionSpace>,
+  pub(crate) exclusion_space: Option<Rc<ExclusionSpace>>,
   /// The margins adjoining the box's block start.
   pub(crate) margin_strut: MarginStrut,
   /// Blink's `ClearanceOffset`, `LayoutUnit::MIN` for none.
@@ -180,7 +180,7 @@ impl ConstraintSpace {
       is_restricted_block_size_table_cell: false,
       is_restricted_block_size_table_cell_child: false,
       table_cell_alignment_baseline: None,
-      exclusion_space: ExclusionSpace::empty(),
+      exclusion_space: None,
       margin_strut: MarginStrut::default(),
       clearance_offset: LayoutUnit::MIN,
       forced_bfc_block_offset: None,

@@ -1,24 +1,32 @@
 //! The writer [`Glyph`] implementation and its ToUnicode span mapping.
 
-use std::ops::Range;
+use std::{borrow::Cow, ops::Range};
 
 use indexmap::IndexSet;
 use takumi_core::{
   geometry::{PathCommand, Point},
-  layout::inline::{PositionedInlineRun, ShapedRun},
+  layout::inline::TextFragment,
   path::Path,
   resources::glyph::{ResolvedBitmapGlyph, ResolvedGlyph},
+  shadow::SizedShadow,
+  style::{Affine, LineJoin, PaintPhase},
 };
 
+#[cfg(feature = "images")]
+use crate::image::draw_blurred_silhouettes;
 use crate::{
   options::{PdfError, UncoveredText},
-  paint::{normalized, pdf_path},
+  paint::{fill_from_rgba, normalized, pdf_path},
+  shadow::Band,
   writer::{
     num::NormalizedF32,
+    paint::{Fill, Stroke},
     surface::{Location, Surface},
-    text::{Glyph, GlyphId},
+    text::{Font, Glyph, GlyphId},
   },
 };
+
+const NO_BREAK_SPACE: char = '\u{A0}';
 
 /// A run's colour glyphs, which a shadow fills as silhouettes, as Blink's does through `SrcIn`.
 pub(crate) struct ColorGlyphs<'r> {
@@ -32,20 +40,20 @@ pub(crate) struct ColorGlyphs<'r> {
 
 impl<'r> ColorGlyphs<'r> {
   /// The colour glyphs of `run` placed from `origin`.
-  pub(crate) fn of(run: &'r PositionedInlineRun, origin: Point<f32>) -> Self {
+  pub(crate) fn of(run: &'r TextFragment<'_>, origin: Point<f32>) -> Self {
     let mut opaque: Vec<PathCommand> = Vec::new();
     let mut outlines = Vec::new();
     let mut bitmaps = Vec::new();
 
-    for glyph in &run.glyph_run.glyphs {
+    for glyph in run.glyphs() {
       let at = Point {
         x: origin.x + glyph.x,
         y: origin.y + glyph.y,
       };
 
-      match run.resolved_glyphs.get(&glyph.id).map(AsRef::as_ref) {
+      match run.resolved_glyph(glyph.id).map(AsRef::as_ref) {
         Some(ResolvedGlyph::Outline(outline)) => {
-          for (color, paths) in run.resolve_color_layers(outline, run.glyph_run.brush.color) {
+          for (color, paths) in run.resolve_color_layers(outline, run.style.color) {
             let placed = paths
               .iter()
               .map(|command| command.map_points(|point| point + at));
@@ -89,8 +97,8 @@ impl<'r> ColorGlyphs<'r> {
   }
 
   /// Whether `run` paints the glyph `id` in the font's own colours.
-  pub(crate) fn contains(run: &PositionedInlineRun, id: GlyphId) -> bool {
-    match run.resolved_glyphs.get(&id.to_u32()).map(AsRef::as_ref) {
+  pub(crate) fn contains(run: &TextFragment<'_>, id: GlyphId) -> bool {
+    match run.resolved_glyph(id.to_u32()).map(AsRef::as_ref) {
       Some(ResolvedGlyph::Outline(outline)) => outline.color_layers().is_some(),
       Some(ResolvedGlyph::Bitmap(_)) => true,
       None => false,
@@ -117,11 +125,14 @@ impl Uncovered {
   }
 
   fn draws_placeholder(&self) -> bool {
-    self.policy != UncoveredText::Blank
+    self.policy != UncoveredText::Blank && self.forbidden_by.is_none()
   }
 
+  /// Fonts leave control characters out, so one is no sign of a missing font.
   fn record(&mut self, character: char) {
-    self.characters.insert(character);
+    if !character.is_control() {
+      self.characters.insert(character);
+    }
   }
 
   pub(crate) fn into_error(self) -> Option<PdfError> {
@@ -146,9 +157,29 @@ impl Uncovered {
   }
 }
 
+/// `text` as a reader copies it, with a space for each control character, as Chrome prints it. One
+/// past ASCII becomes a no-break space, which keeps the byte offsets of the text after it.
+pub(crate) fn readable(text: &str) -> Cow<'_, str> {
+  let is_unreadable =
+    |character: char| character.is_control() && !matches!(character, '\t' | '\n' | '\r');
+
+  if !text.contains(is_unreadable) {
+    return Cow::Borrowed(text);
+  }
+
+  text
+    .chars()
+    .map(|character| match character {
+      _ if !is_unreadable(character) => character,
+      _ if character.is_ascii() => ' ',
+      _ => NO_BREAK_SPACE,
+    })
+    .collect()
+}
+
 /// The run's glyphs, each with the source text it maps to.
 pub(crate) fn run_glyphs(
-  shaped: &ShapedRun,
+  shaped: &TextFragment<'_>,
   run_text: &str,
   uncovered: &mut Uncovered,
 ) -> Vec<PdfGlyph> {
@@ -160,12 +191,11 @@ pub(crate) fn run_glyphs(
 
   let mut spans = clusters
     // Alignment unknown: map every glyph to the whole run.
-    .unwrap_or_else(|| vec![0..run_text.len(); shaped.glyphs.len()]);
+    .unwrap_or_else(|| vec![0..run_text.len(); shaped.glyphs().len()]);
 
   merge_overlapping_spans(&mut spans);
   shaped
-    .glyphs
-    .iter()
+    .glyphs()
     .zip(spans)
     .filter(|(glyph, _)| glyph.id != 0 || uncovered.draws_placeholder())
     .map(|(glyph, range)| PdfGlyph {
@@ -179,12 +209,12 @@ pub(crate) fn run_glyphs(
 
 /// Adds the characters that came out as `.notdef`, from the shaper's unmerged clusters.
 fn collect_uncovered(
-  shaped: &ShapedRun,
+  shaped: &TextFragment<'_>,
   run_text: &str,
   clusters: &[Range<usize>],
   uncovered: &mut Uncovered,
 ) {
-  for (glyph, cluster) in shaped.glyphs.iter().zip(clusters) {
+  for (glyph, cluster) in shaped.glyphs().zip(clusters) {
     if glyph.id != 0 {
       continue;
     }
@@ -195,22 +225,17 @@ fn collect_uncovered(
 }
 
 /// Each glyph's bytes in `run_text`, `None` when the clusters do not line up.
-fn cluster_spans(shaped: &ShapedRun, run_text: &str) -> Option<Vec<Range<usize>>> {
-  if shaped.cluster_ranges.len() != shaped.glyphs.len() {
-    return None;
-  }
-
-  run_cluster_spans(&shaped.cluster_ranges, shaped.text_range.start, run_text)
+fn cluster_spans(shaped: &TextFragment<'_>, run_text: &str) -> Option<Vec<Range<usize>>> {
+  run_cluster_spans(shaped.clusters(), shaped.text_range.start, run_text)
 }
 
 /// `clusters` rebased onto `run_text`, or `None` when one falls inside a character.
 fn run_cluster_spans(
-  clusters: &[Range<usize>],
+  clusters: impl Iterator<Item = Range<usize>>,
   base: usize,
   run_text: &str,
 ) -> Option<Vec<Range<usize>>> {
   let spans: Vec<Range<usize>> = clusters
-    .iter()
     .map(|range| {
       let start = range.start.saturating_sub(base).min(run_text.len());
       let end = range.end.saturating_sub(base).min(run_text.len());
@@ -285,9 +310,185 @@ impl Glyph for PdfGlyph {
   }
 }
 
+/// A run ready to draw: its font, the text its glyphs map to, and where it
+/// starts.
+pub(crate) struct GlyphRun<'r> {
+  pub(crate) font: Font,
+  pub(crate) text: Cow<'r, str>,
+  pub(crate) glyphs: Vec<PdfGlyph>,
+  pub(crate) font_size: f32,
+  pub(crate) origin: Point<f32>,
+  /// Whether this page owns the run's line and shows its text, not just its outlines.
+  pub(crate) owned: bool,
+}
+
+impl GlyphRun<'_> {
+  pub(crate) fn draw(&self, outlined: bool, surface: &mut Surface) {
+    surface.draw_glyphs(
+      self.origin,
+      &self.glyphs,
+      &self.font,
+      &self.text,
+      self.font_size,
+      outlined,
+    );
+  }
+
+  /// Draws the run in `paint`, and its `-webkit-text-stroke` as a pass of its own.
+  pub(crate) fn draw_painted(
+    &self,
+    run: &TextFragment<'_>,
+    paint: Fill,
+    text_stroke: Option<Stroke>,
+    surface: &mut Surface,
+  ) {
+    let bold = synthetic_stroke(run, &paint);
+    let Some(text_stroke) = text_stroke else {
+      surface.set_fill(Some(paint));
+      surface.set_stroke(bold);
+      return self.draw(!self.owned, surface);
+    };
+    let mut fill = Some((paint, bold));
+    let mut stroke = Some(text_stroke);
+    let phases = run
+      .style
+      .parent
+      .svg_inherited_data
+      .paint_order
+      .text_phases();
+
+    for phase in phases {
+      match phase {
+        PaintPhase::Fill => {
+          let Some((paint, bold)) = fill.take() else {
+            continue;
+          };
+
+          surface.set_fill(Some(paint));
+          surface.set_stroke(bold);
+          self.draw(!self.owned, surface);
+        }
+        // Outlined, so the text layer holds the text once.
+        PaintPhase::Stroke => {
+          // An outlined color or bitmap glyph would paint its layers or image again.
+          let outlines: Vec<_> = self
+            .glyphs
+            .iter()
+            .filter(|glyph| !ColorGlyphs::contains(run, glyph.id))
+            .cloned()
+            .collect();
+
+          surface.set_fill(None);
+          surface.set_stroke(stroke.take());
+          surface.draw_glyphs(
+            self.origin,
+            &outlines,
+            &self.font,
+            &self.text,
+            self.font_size,
+            true,
+          );
+        }
+        PaintPhase::Markers => {}
+      }
+    }
+  }
+
+  /// Draws the run as a blurred shadow. Each band spreads the glyphs by stroking them, `spread`
+  /// wider, inside a group of the band's opacity so the fill and stroke, and neighbouring glyphs,
+  /// don't stack where they overlap.
+  pub(crate) fn draw_blurred(
+    &self,
+    colors: &ColorGlyphs<'_>,
+    shadow: &SizedShadow,
+    rgba: [u8; 4],
+    spread: f32,
+    surface: &mut Surface,
+  ) {
+    let opaque = [rgba[0], rgba[1], rgba[2], u8::MAX];
+    // The shadow colour's alpha applies once, over bands drawn opaque.
+    let translucent = rgba[3] != u8::MAX;
+
+    if translucent {
+      surface.push_opacity(normalized(f32::from(rgba[3]) / 255.0));
+    }
+    for band in Band::of(shadow.blur_radius) {
+      let width = 2.0 * band.spread + spread;
+      let fill = fill_from_rgba(opaque, 1.0);
+
+      surface.push_opacity(normalized(band.alpha));
+      surface.set_stroke((width > 0.0).then(|| {
+        let mut stroke = Stroke::solid(fill.paint.clone(), NormalizedF32::ONE, width);
+
+        stroke.outline.line_join = LineJoin::Round;
+        stroke
+      }));
+      surface.set_fill(Some(fill));
+      self.draw(true, surface);
+      colors.draw_outlines(surface);
+      surface.pop();
+    }
+    #[cfg(feature = "images")]
+    draw_blurred_silhouettes(&colors.bitmaps, shadow.blur_radius, opaque, surface);
+    if translucent {
+      surface.pop();
+    }
+  }
+}
+
+/// Shears the text about the run's baseline for faux oblique. Approximate: raster shears each
+/// glyph about its own origin.
+pub(crate) fn push_oblique(
+  shaped: &TextFragment<'_>,
+  origin: Point<f32>,
+  surface: &mut Surface,
+) -> bool {
+  let Some(degrees) = shaped.synthetic_skew else {
+    return false;
+  };
+  let tangent = degrees.to_radians().tan();
+
+  surface.push_transform(&Affine {
+    a: 1.0,
+    b: 0.0,
+    c: tangent,
+    d: 1.0,
+    x: -tangent * (origin.y + shaped.baseline),
+    y: 0.0,
+  });
+  true
+}
+
+/// The stroke that fakes bold for a face with no weight of its own to reach, at the width the
+/// raster renderer emboldens with.
+pub(crate) fn background_stroke(shaped: &TextFragment<'_>, fill: &Fill) -> Option<Stroke> {
+  let width = shaped
+    .synthetic_bold
+    .unwrap_or(0.0)
+    .max(shaped.style.stroke_width);
+
+  (width > 0.0).then(|| Stroke::solid(fill.paint.clone(), fill.opacity, width))
+}
+
+pub(crate) fn synthetic_stroke(shaped: &TextFragment<'_>, fill: &Fill) -> Option<Stroke> {
+  // A colour's alpha lives in the fill's opacity, not its paint, so a stroke
+  // built from the paint alone comes out fully opaque.
+  Some(Stroke::solid(
+    fill.paint.clone(),
+    fill.opacity,
+    shaped.synthetic_bold?,
+  ))
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn a_control_character_reads_as_a_space_of_its_length() {
+    assert_eq!(readable("a\u{B}b\u{85}c\td"), "a b\u{A0}c\td");
+    assert!(matches!(readable("a\tb"), Cow::Borrowed(_)));
+  }
 
   #[test]
   fn overlapping_spans_share_one_range() {
@@ -303,7 +504,10 @@ mod tests {
     let run_text = "يحب الناس القهوة";
     let skewed = [26..28, 24..26, 22..24, 21..22, 49..51];
 
-    assert_eq!(run_cluster_spans(&skewed, 21, run_text), None);
+    assert_eq!(
+      run_cluster_spans(skewed.iter().cloned(), 21, run_text),
+      None
+    );
   }
 
   #[test]
@@ -312,7 +516,7 @@ mod tests {
     let clusters = [25..27, 23..25, 21..23];
 
     assert_eq!(
-      run_cluster_spans(&clusters, 21, run_text),
+      run_cluster_spans(clusters.iter().cloned(), 21, run_text),
       Some(vec![4..6, 2..4, 0..2])
     );
   }

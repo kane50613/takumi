@@ -28,6 +28,18 @@ impl CssWideKeyword {
       .any(|keyword| ident.eq_ignore_ascii_case(keyword))
   }
 
+  /// The keyword as CSS spells it.
+  pub(crate) fn name(self) -> &'static str {
+    match self {
+      Self::Initial => "initial",
+      Self::Inherit => "inherit",
+      Self::Unset => "unset",
+      Self::Revert => "revert",
+      Self::RevertLayer => "revert-layer",
+      Self::RevertRule => "revert-rule",
+    }
+  }
+
   /// Whether the cascade rolls this back to a weaker declaration.
   pub(crate) fn reverts(self) -> bool {
     matches!(self, Self::Revert | Self::RevertLayer | Self::RevertRule)

@@ -4,13 +4,12 @@
 //! the [`TagTree`], or export fails.
 
 use std::{
-  cell::LazyCell,
   cmp::PartialEq,
   collections::{BTreeMap, btree_map::Entry},
 };
 
 use pdf_writer::{
-  Chunk, Finish, Name, Ref, Str, TextStr,
+  Finish, Name, Ref, Str, TextStr,
   types::{RoleMapOpts, StructRole, StructRole2},
   writers::{PropertyList, StructElement},
 };
@@ -18,9 +17,9 @@ use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 
 use crate::writer::{
-  chunk_container::ChunkContainer,
   configure::{PdfVersion, ValidationError},
   error::{WriterError, WriterResult},
+  object_stream::ObjectStream,
   serialize::SerializeContext,
 };
 
@@ -101,7 +100,7 @@ impl PageTagIdentifier {
 #[derive(Copy, Clone, Debug, Eq, PartialEq, Hash)]
 pub(crate) struct AnnotationIdentifier {
   pub(crate) page_index: usize,
-  pub(crate) annot_index: usize,
+  pub(crate) reference: Ref,
 }
 
 impl From<AnnotationIdentifier> for IdentifierType {
@@ -113,15 +112,6 @@ impl From<AnnotationIdentifier> for IdentifierType {
 impl From<AnnotationIdentifier> for Identifier {
   fn from(value: AnnotationIdentifier) -> Self {
     Identifier(IdentifierInner::Real(value.into()))
-  }
-}
-
-impl AnnotationIdentifier {
-  pub fn new(page_index: usize, annot_index: usize) -> Self {
-    Self {
-      page_index,
-      annot_index,
-    }
   }
 }
 
@@ -144,10 +134,6 @@ pub(crate) enum IdentifierInner {
 pub struct Identifier(pub(crate) IdentifierInner);
 
 impl Identifier {
-  pub(crate) fn new_annotation(page_index: usize, annot_index: usize) -> Self {
-    AnnotationIdentifier::new(page_index, annot_index).into()
-  }
-
   pub(crate) fn dummy() -> Self {
     Self(IdentifierInner::Dummy)
   }
@@ -189,21 +175,21 @@ impl Tag {
           }
           struct_elem.custom_kind(role2.to_name(&mut [0; 6]));
         } else {
-          struct_elem.kind_2(role2, sc.ssn_ref);
+          struct_elem.kind_2(role2, sc.namespace());
         }
       }
       TagKind::Strong => {
         if pdf_version < PdfVersion::Pdf20 {
           struct_elem.custom_kind(Name(b"Strong"));
         } else {
-          struct_elem.kind_2(StructRole2::Strong, sc.ssn_ref);
+          struct_elem.kind_2(StructRole2::Strong, sc.namespace());
         }
       }
       TagKind::Em => {
         if pdf_version < PdfVersion::Pdf20 {
           struct_elem.custom_kind(Name(b"Em"));
         } else {
-          struct_elem.kind_2(StructRole2::Em, sc.ssn_ref);
+          struct_elem.kind_2(StructRole2::Em, sc.namespace());
         }
       }
     };
@@ -233,7 +219,7 @@ fn write_kind_compat(
     let compat = role.compatibility_1_7(RoleMapOpts::default());
     struct_elem.kind(compat.role());
   } else {
-    struct_elem.kind_2(role, sc.ssn_ref);
+    struct_elem.kind_2(role, sc.namespace());
   }
 }
 
@@ -248,12 +234,12 @@ pub enum Node {
 
 impl Node {
   pub(crate) fn serialize(
-    &self,
+    self,
     sc: &mut SerializeContext,
     parent_tree_map: &mut FxHashMap<IdentifierType, Ref>,
     id_tree: &mut BTreeMap<TagId, Ref>,
     parent: Ref,
-    struct_elems: &mut Chunk,
+    struct_elems: &mut ObjectStream,
   ) -> WriterResult<Option<Reference>> {
     match self {
       Node::Group(g) => Ok(Some(g.serialize(
@@ -318,35 +304,38 @@ impl TagGroup {
   }
 
   pub(crate) fn serialize(
-    &self,
+    mut self,
     sc: &mut SerializeContext,
     parent_tree_map: &mut FxHashMap<IdentifierType, Ref>,
     id_tree: &mut BTreeMap<TagId, Ref>,
     parent_ref: Ref,
-    struct_elems: &mut Chunk,
+    struct_elems: &mut ObjectStream,
   ) -> WriterResult<Reference> {
     let elem_ref = sc.new_ref();
     let mut children_refs: SmallVec<[Reference; 4]> = SmallVec::with_capacity(self.children.len());
 
-    for child in &self.children {
+    for child in self.children {
       let serialized = child.serialize(sc, parent_tree_map, id_tree, elem_ref, struct_elems)?;
       if let Some(ref_) = serialized {
         children_refs.push(ref_);
       }
     }
 
-    let mut struct_elem = struct_elems.struct_element(elem_ref);
+    let mut struct_elem = struct_elems.indirect(elem_ref).start::<StructElement>();
     self.tag.write_kind(&mut struct_elem, sc);
     struct_elem.parent(parent_ref);
 
-    if let Some(id) = &self.tag.id {
-      match id_tree.entry(id.clone()) {
+    if let Some(id) = self.tag.id.take() {
+      match id_tree.entry(id) {
         Entry::Vacant(vacant) => {
-          struct_elem.id(Str(id.as_bytes()));
+          struct_elem.id(Str(vacant.key().as_bytes()));
           vacant.insert(elem_ref);
         }
-        Entry::Occupied(_) => {
-          return Err(WriterError::DuplicateTagId(id.clone(), self.tag.location));
+        Entry::Occupied(entry) => {
+          return Err(WriterError::DuplicateTagId(
+            entry.key().clone(),
+            self.tag.location,
+          ));
         }
       }
     }
@@ -370,35 +359,26 @@ impl TagGroup {
       struct_elem.title(TextStr(title));
     }
 
-    let mut attributes = LazyCell::new(|| struct_elem.attributes());
-
-    // Lazily initialize the list attributes to avoid an empty array.
-    let mut list_attributes = LazyCell::new(|| attributes.push().list());
-
-    if let Some(numbering) = self.tag.numbering {
-      list_attributes.list_numbering(numbering.to_pdf());
+    let table =
+      self.tag.scope.is_some() || self.tag.row_span.is_some() || self.tag.col_span.is_some();
+    if self.tag.numbering.is_some() || table {
+      let mut attributes = struct_elem.attributes();
+      if let Some(numbering) = self.tag.numbering {
+        attributes.push().list().list_numbering(numbering.to_pdf());
+      }
+      if table {
+        let mut attrs = attributes.push().table();
+        if let Some(scope) = self.tag.scope {
+          attrs.scope(scope.to_pdf());
+        }
+        if let Some(n) = self.tag.row_span {
+          attrs.row_span(n.get() as i32);
+        }
+        if let Some(n) = self.tag.col_span {
+          attrs.col_span(n.get() as i32);
+        }
+      }
     }
-
-    list_attributes.finish();
-
-    // Lazily initialize the table attributes to avoid an empty array.
-    let mut table_attributes = LazyCell::new(|| attributes.push().table());
-
-    if let Some(scope) = self.tag.scope {
-      table_attributes.scope(scope.to_pdf());
-    }
-
-    if let Some(n) = self.tag.row_span {
-      table_attributes.row_span(n.get() as i32);
-    }
-
-    if let Some(n) = self.tag.col_span {
-      table_attributes.col_span(n.get() as i32);
-    }
-
-    table_attributes.finish();
-
-    attributes.finish();
 
     serialize_children(
       sc,
@@ -456,26 +436,19 @@ impl TagTree {
   }
 
   pub(crate) fn serialize(
-    &self,
+    self,
     sc: &mut SerializeContext,
-    chunk_container: &mut ChunkContainer,
+    struct_elems: &mut ObjectStream,
     parent_tree_map: &mut FxHashMap<IdentifierType, Ref>,
     id_tree_map: &mut BTreeMap<TagId, Ref>,
     struct_tree_ref: Ref,
   ) -> WriterResult<Ref> {
     let root_ref = sc.new_ref();
-    let mut struct_elems = sc.new_chunk();
 
     let mut children_refs = Vec::with_capacity(self.children.len());
 
-    for child in &self.children {
-      let serialized = child.serialize(
-        sc,
-        parent_tree_map,
-        id_tree_map,
-        root_ref,
-        &mut struct_elems,
-      )?;
+    for child in self.children {
+      let serialized = child.serialize(sc, parent_tree_map, id_tree_map, root_ref, struct_elems)?;
 
       if let Some(ref_) = serialized {
         children_refs.push(ref_);
@@ -497,7 +470,6 @@ impl TagTree {
     )?;
 
     struct_elem.finish();
-    chunk_container.non_stream.struct_elements = Some(struct_elems);
 
     Ok(root_ref)
   }
@@ -535,7 +507,7 @@ fn serialize_children(
                 sc.page_infos().len()
               ))
             })?
-            .ref_();
+            .reference;
 
           if struct_page_ref.is_none() {
             struct_page_ref = Some(page_ref);
@@ -560,40 +532,26 @@ fn serialize_children(
         }
         IdentifierType::AnnotationIdentifier(ai) => {
           let page_count = sc.page_infos().len();
-          let Some(page_info) = sc.page_infos_mut().get_mut(ai.page_index) else {
+          let Some(page_info) = sc.page_infos().get(ai.page_index) else {
             return Err(WriterError::TagTree(format!(
               "tag tree contains identifier from page {}, but document only has {page_count} pages",
               ai.page_index + 1,
             )));
           };
 
-          let page_ref = page_info.ref_();
-          let annotation_count = page_info.annotations().len();
-          let Some((annotation_ref, struct_parent)) =
-            page_info.annotations_mut().get_mut(ai.annot_index)
-          else {
+          let page_ref = page_info.reference;
+          if parent_tree_map.insert(ai.into(), parent_ref).is_some() {
             return Err(WriterError::TagTree(format!(
-              "tag tree contains identifier from annotation {} on page {}, but page only has {annotation_count} annotations",
-              ai.annot_index + 1,
+              "identifier (page {}, object {}) appears twice in the tag tree",
               ai.page_index + 1,
-            )));
-          };
-
-          if parent_tree_map.insert(ai.into(), *annotation_ref).is_some() {
-            return Err(WriterError::TagTree(format!(
-              "identifier (page {}, annotation {}) appears twice in the tag tree",
-              ai.page_index + 1,
-              ai.annot_index + 1
+              ai.reference.get()
             )));
           }
-
-          // The duplicate check above keeps each annotation to one parent.
-          let _ = struct_parent.set(parent_ref);
 
           struct_children
             .object_ref()
             .page(page_ref)
-            .object(*annotation_ref);
+            .object(ai.reference);
         }
       },
     }

@@ -8,7 +8,7 @@ use crate::{
   geometry::{PathCommand, Point, Rect},
   paint::SpreadMethod,
   path::{Stroke, StrokeDash},
-  resources::{image_buffer::ImageBuffer, image_decoder::decode_image},
+  resources::{cache::Allocation, image_buffer::ImageBuffer, image_decoder::decode_image},
   style::{Affine, BlendMode, Color, ImageScalingAlgorithm, LineCap, LineJoin},
 };
 
@@ -98,36 +98,34 @@ pub enum SvgOp {
 
 impl SvgOp {
   /// The bytes `ops` retain, for cache budgeting.
-  pub(crate) fn estimated_bytes(ops: &[SvgOp]) -> usize {
-    ops
-      .iter()
-      .map(|op| {
-        size_of::<SvgOp>()
-          + match op {
-            Self::PushClip { path, .. } => size_of_val(path.as_slice()),
-            Self::PushMask { ops, .. } => Self::estimated_bytes(ops),
-            Self::Draw {
-              path, fill, stroke, ..
-            } => {
-              size_of_val(path.as_slice())
-                + fill.as_ref().map_or(0, |fill| fill.paint.estimated_bytes())
-                + stroke.as_ref().map_or(0, |stroke| {
-                  stroke.paint.estimated_bytes()
-                    + stroke
-                      .dash
-                      .as_ref()
-                      .map_or(0, |(dashes, _)| size_of_val(dashes.as_slice()))
-                })
-            }
-            Self::Image { data, .. } => match data {
-              SvgImageData::Encoded(bytes) => bytes.len(),
-              SvgImageData::Bitmap(buffer) => buffer.data().len(),
-            },
-            Self::PushFilter(filters) => filters.estimated_bytes(),
-            _ => 0,
+  pub(crate) fn estimated_bytes(ops: &Vec<SvgOp>) -> usize {
+    ops.allocated_bytes()
+      + ops
+        .iter()
+        .map(|op| match op {
+          Self::PushClip { path, .. } => path.allocated_bytes(),
+          Self::PushMask { ops, .. } => Self::estimated_bytes(ops),
+          Self::Draw {
+            path, fill, stroke, ..
+          } => {
+            path.allocated_bytes()
+              + fill.as_ref().map_or(0, |fill| fill.paint.estimated_bytes())
+              + stroke.as_ref().map_or(0, |stroke| {
+                stroke.paint.estimated_bytes()
+                  + stroke
+                    .dash
+                    .as_ref()
+                    .map_or(0, |(dashes, _)| dashes.allocated_bytes())
+              })
           }
-      })
-      .sum()
+          Self::Image { data, .. } => match data {
+            SvgImageData::Encoded(bytes) => bytes.len(),
+            SvgImageData::Bitmap(buffer) => buffer.data().len(),
+          },
+          Self::PushFilter(filters) => filters.estimated_bytes(),
+          _ => 0,
+        })
+        .sum::<usize>()
   }
 }
 
@@ -136,7 +134,7 @@ impl SvgOpPaint {
   fn estimated_bytes(&self) -> usize {
     match self {
       Self::Linear { gradient, .. } | Self::Radial { gradient, .. } => {
-        size_of_val(gradient.stops.as_slice())
+        gradient.stops.allocated_bytes()
       }
       Self::Pattern { ops, .. } => SvgOp::estimated_bytes(ops),
       Self::Color(_) => 0,
@@ -213,18 +211,6 @@ pub struct SvgFill {
   /// `true` for the even-odd fill rule, `false` for nonzero.
   pub evenodd: bool,
 }
-
-/// The old name of [`LineCap`].
-#[deprecated(note = "use `takumi_core::style::LineCap`")]
-pub type SvgLineCap = LineCap;
-
-/// The old name of [`LineJoin`].
-#[deprecated(note = "use `takumi_core::style::LineJoin`")]
-pub type SvgLineJoin = LineJoin;
-
-/// The old name of [`SpreadMethod`].
-#[deprecated(note = "use `takumi_core::paint::SpreadMethod`")]
-pub type SvgSpreadMethod = SpreadMethod;
 
 /// Stroke style for [`SvgOp::Draw`].
 #[derive(Debug, Clone)]

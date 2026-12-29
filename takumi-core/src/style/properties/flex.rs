@@ -5,10 +5,8 @@ use cssparser::{
 };
 
 use crate::style::{
-  AbsoluteColor, AspectRatio, ComputedValue, FromCss, FromCssStr, Length, NonNegative, ParseMode,
-  ParseResult, Size, SizingContext, ToCss, ValueError, discrete, impl_css_enum, merge_token_lists,
-  merged_token_len,
-  tw::{Namespace, TailwindPropertyParser},
+  AbsoluteColor, ComputedValue, FromCss, Length, NonNegative, ParseMode, ParseResult, Size,
+  SizingContext, ToCss, ValueError, discrete, impl_css_enum, merge_token_lists, merged_token_len,
   unexpected_token,
 };
 
@@ -112,18 +110,6 @@ impl ToCss for FlexBasis {
       Self::Content => dest.write_str("content"),
       Self::Size(size) => size.to_css(dest),
     }
-  }
-}
-
-impl TailwindPropertyParser for FlexBasis {
-  const NAMESPACES: &'static [Namespace] = Size::NAMESPACES;
-
-  fn parse_tw(token: &str) -> Option<Self> {
-    if token.eq_ignore_ascii_case("content") {
-      return Some(Self::Content);
-    }
-
-    Size::parse_tw(token).map(Self::Size)
   }
 }
 
@@ -262,23 +248,6 @@ pub struct Flex {
   pub basis: FlexBasis,
 }
 
-impl TailwindPropertyParser for Flex {
-  fn parse_tw(token: &str) -> Option<Self> {
-    match_ignore_ascii_case! {token,
-      "auto" => return Some(Flex::auto()),
-      "none" => return Some(Flex::none()),
-      "initial" => return Some(Flex::initial()),
-      _ => {}
-    }
-
-    let Ok(AspectRatio::Ratio(ratio)) = AspectRatio::from_css_str(token) else {
-      return None;
-    };
-
-    Some(Flex::from_number(ratio))
-  }
-}
-
 impl Flex {
   /// The flex-grow value is 1.
   pub const fn auto() -> Self {
@@ -295,24 +264,6 @@ impl Flex {
       grow: 0.0,
       shrink: 0.0,
       basis: FlexBasis::auto(),
-    }
-  }
-
-  /// The flex-grow value is 0 and the flex-shrink value is 1.
-  pub(crate) const fn initial() -> Self {
-    Self {
-      grow: 0.0,
-      shrink: 1.0,
-      basis: FlexBasis::auto(),
-    }
-  }
-
-  /// Create a new Flex from a number.
-  const fn from_number(number: f32) -> Self {
-    Self {
-      grow: number,
-      shrink: 1.0,
-      basis: FlexBasis::ZERO_PERCENT,
     }
   }
 }
@@ -435,32 +386,27 @@ impl ComputedValue for Flex {
   }
 }
 
-/// The `flex-direction` property.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-#[non_exhaustive]
-pub enum FlexDirection {
-  /// Items are laid out in the same direction as the text direction (left-to-right for English)
-  #[default]
-  Row,
-  /// Items are laid out perpendicular to the text direction (top-to-bottom)
-  Column,
-  /// Items are laid out in the opposite direction to the text direction (right-to-left for English)
-  RowReverse,
-  /// Items are laid out opposite to the column direction (bottom-to-top)
-  ColumnReverse,
+impl_css_enum! {
+  /// The `flex-direction` property.
+  #[derive(Debug, Clone, Copy, PartialEq, Default)]
+  #[non_exhaustive]
+  pub enum FlexDirection {
+    /// Items are laid out in the same direction as the text direction (left-to-right for English)
+    #[default]
+    Row => "row",
+    /// Items are laid out perpendicular to the text direction (top-to-bottom)
+    Column => "column",
+    /// Items are laid out in the opposite direction to the text direction (right-to-left for English)
+    RowReverse => "row-reverse",
+    /// Items are laid out opposite to the column direction (bottom-to-top)
+    ColumnReverse => "column-reverse",
+  }
 }
-
-impl_css_enum!(
-  FlexDirection,
-  "row" => FlexDirection::Row,
-  "column" => FlexDirection::Column,
-  "row-reverse" => FlexDirection::RowReverse,
-  "column-reverse" => FlexDirection::ColumnReverse
-);
 
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::style::FromCssStr;
 
   #[test]
   fn test_flex_three_values() {

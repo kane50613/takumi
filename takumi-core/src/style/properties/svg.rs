@@ -292,24 +292,19 @@ impl ToCss for StrokeMiterlimit {
   }
 }
 
-/// Blink's `LineCap`, as `stroke-linecap` sets it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub enum LineCap {
-  /// The stroke ends flat at the endpoint.
-  #[default]
-  Butt,
-  /// The stroke ends in a half circle past the endpoint.
-  Round,
-  /// The stroke ends in a half square past the endpoint.
-  Square,
+impl_css_enum! {
+  /// Blink's `LineCap`, as `stroke-linecap` sets it.
+  #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+  pub enum LineCap {
+    /// The stroke ends flat at the endpoint.
+    #[default]
+    Butt => "butt",
+    /// The stroke ends in a half circle past the endpoint.
+    Round => "round",
+    /// The stroke ends in a half square past the endpoint.
+    Square => "square",
+  }
 }
-
-impl_css_enum!(
-  LineCap,
-  "butt" => LineCap::Butt,
-  "round" => LineCap::Round,
-  "square" => LineCap::Square,
-);
 
 /// One phase `paint-order` orders.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -485,16 +480,18 @@ impl ToCss for PaintOrder {
   }
 }
 
-/// Blink's `ETextAnchor`.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub enum TextAnchor {
-  /// Text starts at the anchor.
-  #[default]
-  Start,
-  /// Text is centered on the anchor.
-  Middle,
-  /// Text ends at the anchor.
-  End,
+impl_css_enum! {
+  /// Blink's `ETextAnchor`.
+  #[derive(Debug, Clone, Copy, PartialEq, Default)]
+  pub enum TextAnchor {
+    /// Text starts at the anchor.
+    #[default]
+    Start => "start",
+    /// Text is centered on the anchor.
+    Middle => "middle",
+    /// Text ends at the anchor.
+    End => "end",
+  }
 }
 
 impl TextAnchor {
@@ -509,177 +506,123 @@ impl TextAnchor {
   }
 }
 
-impl_css_enum!(
-  TextAnchor,
-  "start" => TextAnchor::Start,
-  "middle" => TextAnchor::Middle,
-  "end" => TextAnchor::End,
-);
-
-/// Blink's `EDominantBaseline`.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub enum DominantBaseline {
-  /// The baseline the writing mode implies.
-  #[default]
-  Auto,
-  /// The alphabetic baseline.
-  Alphabetic,
-  /// The ideographic baseline.
-  Ideographic,
-  /// The middle baseline.
-  Middle,
-  /// The central baseline.
-  Central,
-  /// The mathematical baseline.
-  Mathematical,
-  /// The hanging baseline.
-  Hanging,
-  /// The baseline of the dominant script.
-  UseScript,
-  /// The baseline of the parent.
-  NoChange,
-  /// The baseline of the parent, with the font size reset.
-  ResetSize,
-  /// The text-after-edge baseline.
-  TextAfterEdge,
-  /// The text-before-edge baseline.
-  TextBeforeEdge,
+impl_css_enum! {
+  /// Blink's `EDominantBaseline`.
+  #[derive(Debug, Clone, Copy, PartialEq, Default)]
+  pub enum DominantBaseline {
+    /// The baseline the writing mode implies.
+    #[default]
+    Auto => "auto",
+    /// The alphabetic baseline.
+    Alphabetic => "alphabetic",
+    /// The ideographic baseline.
+    Ideographic => "ideographic",
+    /// The middle baseline.
+    Middle => "middle",
+    /// The central baseline.
+    Central => "central",
+    /// The mathematical baseline.
+    Mathematical => "mathematical",
+    /// The hanging baseline.
+    Hanging => "hanging",
+    /// The baseline of the dominant script.
+    UseScript => "use-script",
+    /// The baseline of the parent.
+    NoChange => "no-change",
+    /// The baseline of the parent, with the font size reset.
+    ResetSize => "reset-size",
+    /// The text-after-edge baseline.
+    TextAfterEdge => "text-after-edge",
+    /// The text-before-edge baseline.
+    TextBeforeEdge => "text-before-edge",
+  }
 }
 
-impl_css_enum!(
-  DominantBaseline,
-  "auto" => DominantBaseline::Auto,
-  "alphabetic" => DominantBaseline::Alphabetic,
-  "ideographic" => DominantBaseline::Ideographic,
-  "middle" => DominantBaseline::Middle,
-  "central" => DominantBaseline::Central,
-  "mathematical" => DominantBaseline::Mathematical,
-  "hanging" => DominantBaseline::Hanging,
-  "use-script" => DominantBaseline::UseScript,
-  "no-change" => DominantBaseline::NoChange,
-  "reset-size" => DominantBaseline::ResetSize,
-  "text-after-edge" => DominantBaseline::TextAfterEdge,
-  "text-before-edge" => DominantBaseline::TextBeforeEdge,
-);
-
-/// Blink's `EAlignmentBaseline`.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub enum AlignmentBaseline {
-  /// The baseline the parent implies.
-  #[default]
-  Auto,
-  /// The dominant baseline.
-  Baseline,
-  /// The alphabetic baseline.
-  Alphabetic,
-  /// The ideographic baseline.
-  Ideographic,
-  /// The middle baseline.
-  Middle,
-  /// The central baseline.
-  Central,
-  /// The mathematical baseline.
-  Mathematical,
-  /// The before-edge baseline.
-  BeforeEdge,
-  /// The text-before-edge baseline.
-  TextBeforeEdge,
-  /// The after-edge baseline.
-  AfterEdge,
-  /// The text-after-edge baseline.
-  TextAfterEdge,
-  /// The hanging baseline.
-  Hanging,
+impl_css_enum! {
+  /// Blink's `EAlignmentBaseline`.
+  #[derive(Debug, Clone, Copy, PartialEq, Default)]
+  pub enum AlignmentBaseline {
+    /// The baseline the parent implies.
+    #[default]
+    Auto => "auto",
+    /// The dominant baseline.
+    Baseline => "baseline",
+    /// The alphabetic baseline.
+    Alphabetic => "alphabetic",
+    /// The ideographic baseline.
+    Ideographic => "ideographic",
+    /// The middle baseline.
+    Middle => "middle",
+    /// The central baseline.
+    Central => "central",
+    /// The mathematical baseline.
+    Mathematical => "mathematical",
+    /// The before-edge baseline.
+    BeforeEdge => "before-edge",
+    /// The text-before-edge baseline.
+    TextBeforeEdge => "text-before-edge",
+    /// The after-edge baseline.
+    AfterEdge => "after-edge",
+    /// The text-after-edge baseline.
+    TextAfterEdge => "text-after-edge",
+    /// The hanging baseline.
+    Hanging => "hanging",
+  }
 }
 
-impl_css_enum!(
-  AlignmentBaseline,
-  "auto" => AlignmentBaseline::Auto,
-  "baseline" => AlignmentBaseline::Baseline,
-  "alphabetic" => AlignmentBaseline::Alphabetic,
-  "ideographic" => AlignmentBaseline::Ideographic,
-  "middle" => AlignmentBaseline::Middle,
-  "central" => AlignmentBaseline::Central,
-  "mathematical" => AlignmentBaseline::Mathematical,
-  "before-edge" => AlignmentBaseline::BeforeEdge,
-  "text-before-edge" => AlignmentBaseline::TextBeforeEdge,
-  "after-edge" => AlignmentBaseline::AfterEdge,
-  "text-after-edge" => AlignmentBaseline::TextAfterEdge,
-  "hanging" => AlignmentBaseline::Hanging,
-);
-
-/// Blink's `EShapeRendering`.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub enum ShapeRendering {
-  /// Anti-aliased.
-  #[default]
-  Auto,
-  /// Favors speed over fidelity, which draws without anti-aliasing.
-  OptimizeSpeed,
-  /// Favors sharp edges, which draws without anti-aliasing.
-  CrispEdges,
-  /// Favors fidelity over speed.
-  GeometricPrecision,
+impl_css_enum! {
+  /// Blink's `EShapeRendering`.
+  #[derive(Debug, Clone, Copy, PartialEq, Default)]
+  pub enum ShapeRendering {
+    /// Anti-aliased.
+    #[default]
+    Auto => "auto",
+    /// Favors speed over fidelity, which draws without anti-aliasing.
+    OptimizeSpeed => "optimizeSpeed",
+    /// Favors sharp edges, which draws without anti-aliasing.
+    CrispEdges => "crispEdges",
+    /// Favors fidelity over speed.
+    GeometricPrecision => "geometricPrecision",
+  }
 }
 
-impl_css_enum!(
-  ShapeRendering,
-  "auto" => ShapeRendering::Auto,
-  "optimizeSpeed" => ShapeRendering::OptimizeSpeed,
-  "crispEdges" => ShapeRendering::CrispEdges,
-  "geometricPrecision" => ShapeRendering::GeometricPrecision,
-);
-
-/// Blink's `EColorInterpolation`.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub enum ColorInterpolation {
-  /// Interpolates in sRGB.
-  #[default]
-  Srgb,
-  /// Interpolates in linear RGB.
-  LinearRgb,
-  /// Leaves the choice to the renderer.
-  Auto,
+impl_css_enum! {
+  /// Blink's `EColorInterpolation`.
+  #[derive(Debug, Clone, Copy, PartialEq, Default)]
+  pub enum ColorInterpolation {
+    /// Interpolates in sRGB.
+    #[default]
+    Srgb => "sRGB",
+    /// Interpolates in linear RGB.
+    LinearRgb => "linearRGB",
+    /// Leaves the choice to the renderer.
+    Auto => "auto",
+  }
 }
 
-impl_css_enum!(
-  ColorInterpolation,
-  "sRGB" => ColorInterpolation::Srgb,
-  "linearRGB" => ColorInterpolation::LinearRgb,
-  "auto" => ColorInterpolation::Auto,
-);
-
-/// Blink's `EVectorEffect`.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub enum VectorEffect {
-  /// The stroke scales with the transform.
-  #[default]
-  None,
-  /// The stroke keeps its width in the host coordinate system.
-  NonScalingStroke,
+impl_css_enum! {
+  /// Blink's `EVectorEffect`.
+  #[derive(Debug, Clone, Copy, PartialEq, Default)]
+  pub enum VectorEffect {
+    /// The stroke scales with the transform.
+    #[default]
+    None => "none",
+    /// The stroke keeps its width in the host coordinate system.
+    NonScalingStroke => "non-scaling-stroke",
+  }
 }
 
-impl_css_enum!(
-  VectorEffect,
-  "none" => VectorEffect::None,
-  "non-scaling-stroke" => VectorEffect::NonScalingStroke,
-);
-
-/// Blink's `EMaskType`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub enum MaskType {
-  /// The mask is the luminance of its content.
-  #[default]
-  Luminance,
-  /// The mask is the alpha of its content.
-  Alpha,
+impl_css_enum! {
+  /// Blink's `EMaskType`.
+  #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+  pub enum MaskType {
+    /// The mask is the luminance of its content.
+    #[default]
+    Luminance => "luminance",
+    /// The mask is the alpha of its content.
+    Alpha => "alpha",
+  }
 }
-
-impl_css_enum!(
-  MaskType,
-  "luminance" => MaskType::Luminance,
-  "alpha" => MaskType::Alpha,
-);
 
 /// Blink's `baseline-shift`: a length, or `sub`/`super`.
 #[derive(Debug, Clone, PartialEq)]

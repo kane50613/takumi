@@ -17,17 +17,18 @@ use takumi_core::{
 #[cfg(feature = "svg")]
 use crate::svg::apply_to_layer;
 use crate::{
-  BlurType, BorderProperties, Canvas, CanvasViewport, PaintSource, Placement, RenderContext,
-  Result, SizedShadow, apply_blur_alpha_bytes, apply_blur_rgba_bytes,
+  BlurType, BorderProperties, Canvas, CanvasViewport, PaintSource, Placement, Result, SizedShadow,
+  apply_blur_alpha_bytes, apply_blur_rgba_bytes,
   canvas::blit_paint_source_translation,
   checked_area, clamp_to_max_texture_size,
   color_filter::ColorFilters,
+  context::ResolvedStyle,
   fit_to_max_texture_size, mul_div_255, render_mask,
   sampler::{ImageFilter, ImageShader},
   source_over::{composite_premultiplied_over, scale_premultiplied_pixel},
   style::{
-    AbsoluteColor, Affine, BlendMode, Color, Filter, ImageScalingAlgorithm, MapDirection,
-    SizingContext, map_filter_bounds_in_layer,
+    Affine, BlendMode, Color, Filter, ImageScalingAlgorithm, MapDirection,
+    map_filter_bounds_in_layer,
   },
 };
 
@@ -173,7 +174,7 @@ impl Backdrop {
     border: BorderProperties,
     layout_size: Size<f32>,
     transform: Affine,
-    context: &RenderContext,
+    context: &ResolvedStyle,
   ) -> Result<Option<Self>> {
     let filters: Vec<Filter> = context
       .style
@@ -250,9 +251,8 @@ impl Backdrop {
         origin: layer.origin,
       },
       &filters,
-      &context.sizing,
+      context,
       scale,
-      context.current_color,
       reference_box,
       desired,
       &canvas.budget,
@@ -430,9 +430,8 @@ impl FilterImage {
 pub(crate) fn filter_image(
   mut image: FilterImage,
   filters: &[Filter],
-  sizing: &SizingContext,
+  context: &ResolvedStyle,
   scale: Point<f32>,
-  current_color: AbsoluteColor,
   reference_box: SceneBounds,
   desired: SceneBounds,
   budget: &PixelBudget,
@@ -450,7 +449,7 @@ pub(crate) fn filter_image(
   for index in (0..filters.len().saturating_sub(1)).rev() {
     wanted_after[index] = filters[index + 1].map_bounds(
       wanted_after[index + 1],
-      sizing,
+      &context.sizing,
       scale,
       reference_box,
       MapDirection::Reverse,
@@ -478,12 +477,18 @@ pub(crate) fn filter_image(
 
     match filter {
       Filter::Blur(blur) => {
-        let radius = blur.to_px(sizing, 1.0);
+        let radius = blur.to_px(&context.sizing, 1.0);
         // The blur fills what it writes toward `wanted` from what lies within its reach of it.
-        let reach = filter.map_bounds(wanted, sizing, scale, reference_box, MapDirection::Reverse);
+        let reach = filter.map_bounds(
+          wanted,
+          &context.sizing,
+          scale,
+          reference_box,
+          MapDirection::Reverse,
+        );
         let written = filter.map_bounds(
           image.bounds(),
-          sizing,
+          &context.sizing,
           scale,
           reference_box,
           MapDirection::Forward,
@@ -516,7 +521,8 @@ pub(crate) fn filter_image(
           width: image.pixmap.width() as f32,
           height: image.pixmap.height() as f32,
         };
-        let shadow = SizedShadow::from_text_shadow(drop_shadow, sizing, current_color, size);
+        let shadow =
+          SizedShadow::from_text_shadow(drop_shadow, &context.sizing, context.current_color, size);
         let Some(mask) = ShadowMask::of(image.pixmap.as_ref(), &shadow, scale, budget)? else {
           continue;
         };
@@ -541,7 +547,7 @@ pub(crate) fn filter_image(
       #[cfg(feature = "svg")]
       Filter::Reference(reference) => {
         let Some(svg) = reference
-          .filter(reference_box)
+          .filter_with_cache(context.resources.cache(), reference_box)
           .map_err(Error::ImageResolveError)?
         else {
           // An invalid filter reference hides the element.
@@ -708,7 +714,7 @@ mod tests {
     Fonts, RenderOptions,
     layout::node::Node,
     render,
-    style::{Angle, Color, Length, PercentageNumber},
+    style::{Angle, Color, Length, PercentageNumber, SizingContext},
     viewport::Viewport,
   };
 
@@ -760,6 +766,7 @@ mod tests {
         .node(node)
         .fonts(&fonts)
         .build(),
+      &takumi_core::diagnostics::Warnings::empty(),
     )
     .unwrap();
   }
@@ -782,11 +789,21 @@ mod tests {
     assert_eq!(bounds(&middle_rows), Some((1, 1, 3, 1)));
   }
 
+  /// The context of a box in a viewport `size` wide and high.
+  fn context(size: u32) -> takumi_core::context::BoxStyle {
+    takumi_core::context::BoxStyle::builder()
+      .fonts(Fonts::default().snapshot())
+      .sizing(
+        SizingContext::builder()
+          .viewport(Viewport::new((size, size)))
+          .build(),
+      )
+      .build()
+  }
+
   /// `pixel` once `filters` run over it.
   fn filtered(pixel: [u8; 4], filters: &[Filter]) -> [u8; 4] {
-    let sizing = SizingContext::builder()
-      .viewport(Viewport::new((1, 1)))
-      .build();
+    let context = context(1);
     let image = FilterImage {
       pixmap: Pixmap::from_vec(pixel.to_vec(), Size::new(1, 1)).unwrap(),
       origin: Point { x: 0, y: 0 },
@@ -796,9 +813,8 @@ mod tests {
     filter_image(
       image,
       filters,
-      &sizing,
+      &context,
       UNSCALED,
-      AbsoluteColor::BLACK,
       bounds,
       bounds,
       &PixelBudget::default(),
@@ -834,9 +850,7 @@ mod tests {
 
   /// A square of red, `blur` run over it in a layer drawn at `scale`.
   fn blurred(blur: f32, scale: Point<f32>) -> Vec<u8> {
-    let sizing = SizingContext::builder()
-      .viewport(Viewport::new((64, 64)))
-      .build();
+    let context = context(64);
     let mut pixels = vec![0u8; 64 * 64 * 4];
 
     for y in 24..40 {
@@ -853,9 +867,8 @@ mod tests {
     let filtered = filter_image(
       image,
       &[Filter::Blur(Length::Px(blur))],
-      &sizing,
+      &context,
       scale,
-      AbsoluteColor::BLACK,
       bounds,
       bounds,
       &PixelBudget::default(),

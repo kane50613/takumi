@@ -15,7 +15,7 @@ use crate::{
   style::{
     AbsoluteColor, Color, ColorInput, ColorInterpolationMethod, ComputedValue, FromCss, Length,
     ParseMode, ParseResult, SizingContext, ToCss, impl_css_enum, is_math_function, lerp,
-    parse_angle, parse_nested_block, tw::TailwindPropertyParser, unexpected_token,
+    parse_angle, parse_nested_block, unexpected_token,
   },
 };
 
@@ -309,18 +309,6 @@ impl ComputedValue for Angle {
   }
 }
 
-impl TailwindPropertyParser for Angle {
-  fn parse_tw(token: &str) -> Option<Self> {
-    if token.eq_ignore_ascii_case("none") {
-      return Some(Angle::zero());
-    }
-
-    let angle = token.parse::<f32>().ok()?;
-
-    Some(Angle::new(angle))
-  }
-}
-
 impl Neg for Angle {
   type Output = Self;
 
@@ -360,37 +348,29 @@ impl Angle {
   }
 }
 
-/// Represents a horizontal keyword.
-#[derive(Debug, Clone, Copy, PartialEq)]
-#[non_exhaustive]
-pub enum HorizontalKeyword {
-  /// The left keyword.
-  Left,
-  /// The right keyword.
-  Right,
+impl_css_enum! {
+  /// Represents a horizontal keyword.
+  #[derive(Debug, Clone, Copy, PartialEq)]
+  #[non_exhaustive]
+  pub enum HorizontalKeyword {
+    /// The left keyword.
+    Left => "left",
+    /// The right keyword.
+    Right => "right",
+  }
 }
 
-/// Represents a vertical keyword.
-#[derive(Debug, Clone, Copy, PartialEq)]
-#[non_exhaustive]
-pub enum VerticalKeyword {
-  /// The top keyword.
-  Top,
-  /// The bottom keyword.
-  Bottom,
+impl_css_enum! {
+  /// Represents a vertical keyword.
+  #[derive(Debug, Clone, Copy, PartialEq)]
+  #[non_exhaustive]
+  pub enum VerticalKeyword {
+    /// The top keyword.
+    Top => "top",
+    /// The bottom keyword.
+    Bottom => "bottom",
+  }
 }
-
-impl_css_enum!(
-  HorizontalKeyword,
-  "left" => HorizontalKeyword::Left,
-  "right" => HorizontalKeyword::Right,
-);
-
-impl_css_enum!(
-  VerticalKeyword,
-  "top" => VerticalKeyword::Top,
-  "bottom" => VerticalKeyword::Bottom,
-);
 
 /// The original `to <side-or-corner>` direction parsed from CSS.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -520,32 +500,6 @@ impl<'i> FromCss<'i> for LinearGradientDirection {
   }
 
   const VALID_TOKENS: &'static [&'static str] = Angle::VALID_TOKENS;
-}
-
-/// `bg-linear-to-tr` names a corner, `bg-linear-45` an angle, as Tailwind's
-/// `linearGradientDirections` reads them.
-impl TailwindPropertyParser for LinearGradientDirection {
-  fn parse_tw(token: &str) -> Option<Self> {
-    let (vertical, horizontal) = match token {
-      "to-t" => (Some(VerticalKeyword::Top), None),
-      "to-tr" => (Some(VerticalKeyword::Top), Some(HorizontalKeyword::Right)),
-      "to-r" => (None, Some(HorizontalKeyword::Right)),
-      "to-br" => (
-        Some(VerticalKeyword::Bottom),
-        Some(HorizontalKeyword::Right),
-      ),
-      "to-b" => (Some(VerticalKeyword::Bottom), None),
-      "to-bl" => (Some(VerticalKeyword::Bottom), Some(HorizontalKeyword::Left)),
-      "to-l" => (None, Some(HorizontalKeyword::Left)),
-      "to-tl" => (Some(VerticalKeyword::Top), Some(HorizontalKeyword::Left)),
-      _ => return Angle::parse_tw(token).map(Self::Angle),
-    };
-
-    Some(Self::Keyword(GradientKeywordDirection {
-      horizontal,
-      vertical,
-    }))
-  }
 }
 
 impl LinearGradient {

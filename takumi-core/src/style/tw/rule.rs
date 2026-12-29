@@ -3,7 +3,10 @@
 //! sorts them.
 
 use crate::sort_key::sort_by_key;
-use std::cmp::{Ordering, Reverse};
+use std::{
+  cmp::{Ordering, Reverse},
+  sync::{Arc, LazyLock},
+};
 
 use selectors::parser::{Selector, SelectorList};
 use smallvec::SmallVec;
@@ -11,14 +14,13 @@ use xxhash_rust::xxh3::xxh3_64;
 
 use super::{
   Breakpoint, BreakpointOverrides,
-  builder::TailwindDeclarationBuilder,
-  property_order::{property_index, property_indices},
-  utility,
+  table::theme_variables,
+  utility::Utility,
   variant::{VariantOrder, Variants},
 };
 use crate::{
   style::{
-    ContentItem, ContentValue, LonghandId, PropertyMask, StyleDeclaration, StyleDeclarationBlock,
+    ContentItem, ContentValue, LonghandId, StyleDeclaration, StyleDeclarationBlock,
     rules::{
       media_query::{ContainerQuery, MediaQueryList},
       selector::{PseudoElement, SelectorImpl},
@@ -39,43 +41,15 @@ pub(crate) struct TwOrder {
 }
 
 impl TwOrder {
-  /// The key of the utility `name` writing `declarations`, its properties read as Tailwind's
-  /// [`getPropertySort`](https://github.com/tailwindlabs/tailwindcss/blob/main/packages/tailwindcss/src/compile.ts)
-  /// reads them: a `--tw-sort` of `sort` naming a known property stands for every declaration.
-  fn new<'d>(
-    name: &str,
-    declarations: impl ExactSizeIterator<Item = &'d StyleDeclaration>,
-    sort: Option<&str>,
-    variants: VariantOrder,
-  ) -> Self {
-    let mut properties = SmallVec::<[u16; 4]>::new();
-    let count = declarations.len() + usize::from(sort.is_some());
+  fn new(name: &str, utility: &Utility, variants: VariantOrder) -> Self {
+    let mut properties = utility.properties.clone();
 
-    if let Some(index) = sort.and_then(property_index) {
-      properties.push(index);
-    } else {
-      let mut longhands = PropertyMask::default();
-
-      for declaration in declarations {
-        match declaration {
-          StyleDeclaration::CustomProperty(property, _) => {
-            properties.extend(property_index(property));
-          }
-          _ => longhands.union(&declaration.affected_longhands()),
-        }
-      }
-
-      properties.extend(property_indices(longhands));
-    }
-
-    sort_by_key(&mut properties, |&property| property);
-    properties.dedup();
     properties.push(u16::MAX);
 
     Self {
       variants,
       properties,
-      count: Reverse(count),
+      count: Reverse(utility.count),
       name: NaturalName(name.into()),
     }
   }
@@ -161,6 +135,8 @@ pub(crate) struct TwRule {
   /// The pseudo-element the rule styles on each element its selector matches.
   pub(crate) pseudo_element: Option<PseudoElement>,
   pub(crate) order: TwOrder,
+  /// The theme variables the utility has no value without, any one of which will do.
+  pub(crate) needs: Vec<String>,
   /// A digest of the utility's token, which names the rule among the ones a box matched.
   pub(crate) id: u64,
 }
@@ -172,61 +148,99 @@ impl TwRule {
     self.pseudo_element.is_some() && self.declarations.sets(LonghandId::Content)
   }
 
-  /// The rule a class compiles to: its variants, then the utility, `!` marking it important at
-  /// either end, as Tailwind's `parseCandidate` reads one.
-  pub(super) fn parse(source: &str) -> Option<Self> {
-    let (variants, token) = Variants::parse(source)?;
+  /// What Tailwind's [preflight](https://github.com/tailwindlabs/tailwindcss/blob/main/packages/tailwindcss/preflight.css)
+  /// sets under a utility that gives every side a border style, `border: 0`, so that only a side
+  /// with a width draws.
+  pub(crate) fn preflight(&self) -> Option<&'static Arc<Self>> {
+    static NO_BORDER: LazyLock<Option<Arc<TwRule>>> =
+      LazyLock::new(|| TwRule::parse("border-0").pop().map(Arc::new));
+
+    let sets_style_only = self.declarations.sets(LonghandId::BorderTopStyle)
+      && !self.declarations.sets(LonghandId::BorderTopWidth);
+
+    NO_BORDER.as_ref().filter(|_| sets_style_only)
+  }
+
+  /// The rules a class compiles to, none when Tailwind has no such utility.
+  pub(super) fn parse(source: &str) -> SmallVec<[Self; 1]> {
+    let Some((variants, token)) = Variants::parse(source) else {
+      return SmallVec::new();
+    };
     let (token, important) = match token.strip_prefix('!').or_else(|| token.strip_suffix('!')) {
       Some(stripped) => (stripped, true),
       None => (token, false),
     };
-    let mut builder = TailwindDeclarationBuilder::with_capacity(1);
+
+    if token == "container" {
+      return Self::container(source, variants, important).unwrap_or_default();
+    }
+
+    Utility::parse(token)
+      .and_then(|utility| Self::new(source, utility, important, variants))
+      .into_iter()
+      .collect()
+  }
+
+  /// Tailwind's `container`: as wide as its parent, up to the largest breakpoint that holds.
+  fn container(source: &str, variants: Variants, important: bool) -> Option<SmallVec<[Self; 1]>> {
+    let full = Self::new(source, Utility::parse("container")?, important, variants)?;
+
+    let mut breakpoints: Vec<Breakpoint> = theme_variables("--breakpoint-")
+      .filter_map(|name| Breakpoint::parse(name.trim_start_matches("--breakpoint-")))
+      .collect();
+    let mut rules = SmallVec::new();
+
+    sort_by_key(&mut breakpoints, Breakpoint::order);
+
+    for (index, breakpoint) in breakpoints.into_iter().enumerate() {
+      let (variants, _) = Variants::parse(source)?;
+      let token = &breakpoint.token;
+      let mut rule = Self::new(
+        &format!("{token}:{source}"),
+        Utility::property("max-width", &format!("var(--breakpoint-{token})")),
+        important,
+        variants,
+      )?;
+
+      // Tailwind sorts the whole utility as one, its media queries inside in this order.
+      rule.order = full.order.clone();
+      rule.order.name = NaturalName(format!("{source} {index}").into());
+      rule.breakpoint.push(breakpoint);
+      rules.push(rule);
+    }
+
+    rules.insert(0, full);
+    Some(rules)
+  }
+
+  /// The rule of the class `source`, or `None` when its variants form no selector.
+  fn new(
+    source: &str,
+    mut utility: Utility,
+    important: bool,
+    mut variants: Variants,
+  ) -> Option<Self> {
+    if utility.between_children {
+      variants.push_between_children()?;
+    }
+
+    let id = xxh3_64(source.as_bytes());
+    let order = TwOrder::new(source, &utility, variants.order());
 
     // Tailwind's `before:` and `after:` open each rule with `content: var(--tw-content)`, which
     // `@property` starts as the empty string, so the box exists without a `content-*` utility.
-    if variants.pseudo_element.is_some() {
-      builder.push(StyleDeclaration::content(ContentValue::Items(
-        [ContentItem::Text("".into())].into(),
-      )));
+    if variants.pseudo_element.is_some() && !utility.declarations.sets(LonghandId::Content) {
+      utility.declarations.push(
+        StyleDeclaration::content(ContentValue::Items([ContentItem::Text("".into())].into())),
+        false,
+      );
     }
-
-    let variant_declarations = builder.declarations.len();
-
-    utility::emit(token, &mut builder)?;
-
-    let sort = builder.sort;
-
-    Self::new(
-      source,
-      builder.finish(),
-      variant_declarations,
-      sort,
-      important,
-      variants,
-    )
-  }
-
-  /// The rule `token` compiles to, its utility's declarations following the first
-  /// `variant_declarations` and sorting as `sort`, or `None` when its variants form no selector.
-  fn new(
-    token: &str,
-    declarations: StyleDeclarationBlock,
-    variant_declarations: usize,
-    sort: Option<&str>,
-    important: bool,
-    variants: Variants,
-  ) -> Option<Self> {
-    let id = xxh3_64(token.as_bytes());
 
     Some(Self {
       selector: variants.selector(id)?,
-      order: TwOrder::new(
-        token,
-        declarations.iter().skip(variant_declarations),
-        sort,
-        variants.order(),
-      ),
-      declarations,
+      order,
+      declarations: utility.declarations,
+      needs: utility.needs,
       important,
       breakpoint: variants.breakpoint,
       container: variants

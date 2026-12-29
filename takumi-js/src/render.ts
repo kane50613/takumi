@@ -6,6 +6,8 @@ import {
   resolveDocument,
   sheetsOf,
   warnUnknownOptions,
+  warn,
+  type WarningOptions,
 } from "@takumi-rs/bindings-js";
 import type { EmojiType } from "@takumi-rs/helpers/emoji";
 import {
@@ -37,10 +39,10 @@ export type ImagesInput =
     });
 
 /** The managed-renderer plumbing shared by every entry point. */
-type SharedRenderExtras = {
+type SharedRenderExtras = WarningOptions & {
   renderer: Renderer;
   signal?: AbortSignal;
-  jsx?: FromJsxOptions;
+  jsx?: Omit<FromJsxOptions, "onWarning">;
   images?: ImagesInput;
   /**
    * The emoji set to draw the emoji no loaded font draws from. `false` leaves them to the fonts, as
@@ -128,9 +130,12 @@ async function resolveRenderer(options?: PipelineOptions): Promise<Renderer> {
 }
 
 /** The emoji set `emoji` names, defaulting to Twemoji. */
-function emojiSet(emoji: SharedRenderExtras["emoji"] = "twemoji"): EmojiType | false {
+function emojiSet(
+  emoji: SharedRenderExtras["emoji"] = "twemoji",
+  onWarning?: WarningOptions["onWarning"],
+): EmojiType | false {
   if (emoji === "from-font") {
-    warnDeprecated('`emoji: "from-font"`', "`emoji: false`");
+    warnDeprecated('`emoji: "from-font"`', "`emoji: false`", onWarning);
 
     return false;
   }
@@ -160,14 +165,20 @@ function bindingOptions(
 
 const warnedDeprecations = new Set<string>();
 
-/** Warns once per process that `option` is deprecated in favor of `replacement`. */
-function warnDeprecated(option: string, replacement: string): void {
-  if (warnedDeprecations.has(option)) {
+/** Reports that `option` is deprecated in favor of `replacement`. */
+function warnDeprecated(
+  option: string,
+  replacement: string,
+  onWarning?: WarningOptions["onWarning"],
+): void {
+  if (!onWarning && warnedDeprecations.has(option)) {
     return;
   }
 
-  warnedDeprecations.add(option);
-  console.warn(`takumi: ${option} is deprecated, use ${replacement} instead.`);
+  if (!onWarning) {
+    warnedDeprecations.add(option);
+  }
+  warn(onWarning, "deprecated-option", `${option} is deprecated, use ${replacement} instead.`);
 }
 
 function mergeCss(options: PipelineOptions | undefined, extra: string[]): CssInput[] {
@@ -176,7 +187,7 @@ function mergeCss(options: PipelineOptions | undefined, extra: string[]): CssInp
   }
 
   if (options?.stylesheets !== undefined) {
-    warnDeprecated("the `stylesheets` option", "`css`");
+    warnDeprecated("the `stylesheets` option", "`css`", options.onWarning);
   }
 
   return sheetsOf(options?.css ?? options?.stylesheets, extra) ?? [];
@@ -190,13 +201,37 @@ type SceneOutput = ReturnType<typeof bindingOptions> & { signal?: AbortSignal };
 /** The calls that take what a renderer prepared, as methods so that either backend's renderer fits. */
 type PreparedRenderer = {
   render(source: PreparedSource, options: SceneOutput): Promise<RenderedImage>;
-  renderSvg(source: PreparedSource, options: { signal?: AbortSignal }): Promise<string>;
-  measure(source: PreparedSource, options: { signal?: AbortSignal }): Promise<napi.MeasuredNode>;
+  renderSvg(
+    source: PreparedSource,
+    options: WarningOptions & { signal?: AbortSignal },
+  ): Promise<string>;
+  measure(
+    source: PreparedSource,
+    options: WarningOptions & { signal?: AbortSignal },
+  ): Promise<napi.MeasuredNode>;
   renderAnimation(
     animation: PreparedAnimation,
-    options: { signal?: AbortSignal },
+    options: WarningOptions & { signal?: AbortSignal },
   ): Promise<RenderedImage>;
 };
+
+/** The final draw reports the source diagnostics. Preparation owns resource loading. */
+function loadingWarnings(onWarning: WarningOptions["onWarning"]): WarningOptions["onWarning"] {
+  if (!onWarning) {
+    return undefined;
+  }
+  return (warning) => {
+    switch (warning.code) {
+      case "backend-fallback":
+      case "missing-glyph":
+      case "image-load-failed":
+      case "font-load-failed":
+      case "deprecated-option":
+      case "unknown-option":
+        return onWarning(warning);
+    }
+  };
+}
 
 /** Readies a single scene for its render, fetching what the renderer reads after the cascade. */
 async function prepareScene(
@@ -205,16 +240,20 @@ async function prepareScene(
 ): Promise<{ renderer: PreparedRenderer; prepared: PreparedSource; output: SceneOutput }> {
   options?.signal?.throwIfAborted();
 
+  options ??= {};
   const [renderer, { node, css }] = await Promise.all([
     resolveRenderer(options),
-    resolveDocument(element, options?.jsx),
+    resolveDocument(element, { ...options.jsx, onWarning: options.onWarning }),
   ]);
   const layout = bindingOptions(options, mergeCss(options, css));
   const prepared = await renderer.prepare(node, {
     ...layout,
+    onWarning: loadingWarnings(options.onWarning),
     images: options?.images,
     signal: options?.signal,
-    loadFallbacks: layout.loadFallbacks ?? defaultFallbacks({ emoji: emojiSet(options?.emoji) }),
+    loadFallbacks:
+      layout.loadFallbacks ??
+      defaultFallbacks({ emoji: emojiSet(options?.emoji, options?.onWarning) }),
   });
 
   const { loadFallbacks: _, loadFallbackFonts: _legacy, ...output } = layout;
@@ -277,7 +316,10 @@ export async function measure(
 
   const scene = await prepareScene(element, options);
 
-  return scene.renderer.measure(scene.prepared, { signal: options?.signal });
+  return scene.renderer.measure(scene.prepared, {
+    signal: options?.signal,
+    onWarning: scene.output.onWarning,
+  });
 }
 
 /**
@@ -298,7 +340,10 @@ export async function renderSvg(element: RenderInput, options?: RenderSvgOptions
 
   const scene = await prepareScene(element, options);
 
-  return scene.renderer.renderSvg(scene.prepared, { signal: options?.signal });
+  return scene.renderer.renderSvg(scene.prepared, {
+    signal: options?.signal,
+    onWarning: scene.output.onWarning,
+  });
 }
 
 /**
@@ -327,7 +372,10 @@ export async function renderAnimation(
 
   const { renderer, prepared } = await prepareAnimation(options);
 
-  return renderer.renderAnimation(prepared, { signal: options.signal });
+  return renderer.renderAnimation(prepared, {
+    signal: options.signal,
+    onWarning: options.onWarning,
+  });
 }
 
 /** Readies every scene of an animation for its render, as {@link prepareScene} does for one. */
@@ -339,14 +387,20 @@ async function prepareAnimation(
   const [renderer, ...scenes] = await Promise.all([
     resolveRenderer(options),
     ...options.scenes.map(async (scene) => {
-      const { node, css } = await resolveDocument(scene.node, options.jsx);
+      const { node, css } = await resolveDocument(scene.node, {
+        ...options.jsx,
+        onWarning: options.onWarning,
+      });
       return { node, durationMs: scene.durationMs, css };
     }),
   ]);
   const { css: _, stylesheets: _alias, emoji: _emoji, ...forward } = options;
   const prepared = await renderer.prepareAnimation({
     ...forward,
-    loadFallbacks: forward.loadFallbacks ?? defaultFallbacks({ emoji: emojiSet(options.emoji) }),
+    onWarning: loadingWarnings(options.onWarning),
+    loadFallbacks:
+      forward.loadFallbacks ??
+      defaultFallbacks({ emoji: emojiSet(options.emoji, options.onWarning) }),
     css: mergeCss(
       options,
       scenes.flatMap((scene) => scene.css),

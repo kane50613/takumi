@@ -76,3 +76,29 @@ describe("unregisterFont", () => {
     expect(Buffer.compare(await renderer.render(node("Geist Mono"), options), fallback)).toBe(0);
   });
 });
+
+test("the default cache keeps a listed Chinese font across renders", async () => {
+  const renderer = new Renderer();
+  const data = await Bun.file(
+    "../assets/fonts/noto-sans/NotoSansTC-VariableFont_wght.woff2",
+  ).arrayBuffer();
+  let loads = 0;
+  const fonts = [
+    {
+      name: "Chinese",
+      data: () => {
+        loads++;
+        return data;
+      },
+    },
+  ];
+  const card = text("臺灣", { fontFamily: "Chinese", fontSize: 32 });
+  try {
+    await renderer.render(card, { ...options, fonts });
+    await renderer.render(card, { ...options, fonts });
+    expect(loads).toBe(1);
+    expect(renderer.cacheStats().glyphs.hits).toBeGreaterThan(0);
+  } finally {
+    renderer.free();
+  }
+});

@@ -1,5 +1,7 @@
 import {
   type Awaitable,
+  type WarningOptions,
+  warn,
   type JsonSource,
   type ListedFont,
   type WasmBinding,
@@ -13,6 +15,7 @@ import initWasm, {
   type MeasuredSize,
   type MeasureOptions,
   PdfRenderer as WasmPdfRenderer,
+  type PdfOutput,
   type PdfRenderOptions,
   type RegisteredFamily,
   type RendererOptions,
@@ -29,6 +32,11 @@ export type PdfBinding = WasmBinding<RegisteredFamily> & {
     options: PdfRenderOptions,
     signal?: AbortSignal,
   ): Awaitable<Uint8Array<ArrayBuffer>>;
+  renderPdfWithLayout(
+    source: Source,
+    options: PdfRenderOptions,
+    signal?: AbortSignal,
+  ): Awaitable<PdfOutput>;
   measurePdf(
     source: Source,
     options: MeasureOptions,
@@ -48,6 +56,8 @@ export type NativeSource = {
   wasm: () => Promise<InitInput>;
 };
 
+let fallback: string | undefined;
+let printedFallback = false;
 let native: NativeSource | undefined;
 const wasm = new WasmModule<InitInput, SyncInitInput, InitOutput>(initWasm, initWasmSync, () =>
   native?.wasm(),
@@ -61,6 +71,7 @@ export function useNative(source: NativeSource): void {
 }
 
 async function loadNative({ core }: NativeSource): Promise<void> {
+  fallback = undefined;
   // Deno asks for permission to load an addon, and WebContainer cannot load one.
   if (!process.versions.deno && !process.versions.webcontainer) {
     try {
@@ -68,9 +79,7 @@ async function loadNative({ core }: NativeSource): Promise<void> {
 
       return;
     } catch (error) {
-      console.warn(
-        `takumi: PDFs render with WebAssembly on the JavaScript thread, because @takumi-rs/core did not load. See https://takumi.kane.tw/docs/pdf/runtimes\n${error instanceof Error ? error.message : error}`,
-      );
+      fallback = `PDFs render with WebAssembly on the JavaScript thread, because @takumi-rs/core did not load. See https://takumi.kane.tw/docs/pdf/runtimes\n${error instanceof Error ? error.message : error}`;
     }
   }
 
@@ -78,18 +87,36 @@ async function loadNative({ core }: NativeSource): Promise<void> {
   Renderer = WasmPdfRenderer;
 }
 
+function reportFallback({ onWarning }: WarningOptions = {}): void {
+  if (!fallback || (!onWarning && printedFallback)) {
+    return;
+  }
+
+  printedFallback ||= !onWarning;
+  warn(onWarning, "backend-fallback", fallback);
+}
+
 /** The binding every renderer is made from: the wasm one, unless {@link useNative} named another. */
 export const binding = {
   isLoaded: (): boolean => (native ? Renderer !== undefined : wasm.isLoaded()),
-  whenLoaded: (): Promise<unknown> => {
+  // `registerFont` passes no options, so the render after it reports the fallback.
+  whenLoaded: async (options?: WarningOptions): Promise<unknown> => {
     if (!native) {
       return wasm.whenLoaded();
     }
 
-    return (loading ??= loadNative(native).catch((error: unknown) => {
-      loading = undefined;
+    try {
+      await (loading ??= loadNative(native).catch((error: unknown) => {
+        loading = undefined;
+        throw error;
+      }));
+    } catch (error) {
+      reportFallback(options);
       throw error;
-    }));
+    }
+    if (options) {
+      reportFallback(options);
+    }
   },
   create: (options?: RendererOptions): PdfBinding => new (Renderer ?? WasmPdfRenderer)(options),
 };

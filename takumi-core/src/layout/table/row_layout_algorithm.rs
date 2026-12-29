@@ -9,16 +9,17 @@ use crate::{
     constraint_space::{CacheSlot, ConstraintSpace},
     content_alignment::BlockContentAlignment,
     fragmentation_layout_input::{ChildBreakToken, FragmentationLayoutInput},
-    layout_result::LayoutResult,
+    layout_result::{LayoutResult, PlacedChild},
     logical_rect::LogicalSize,
     table::{
-      columns::span_inline_size,
+      columns::{ColumnLocation, span_inline_size},
       constraint_space_data::TableConstraintSpaceData,
       rows::{CellMeasure, RowBaselineTabulator, cell_block_size},
     },
     tree::LayoutTree,
   },
   layout_unit::LayoutUnit,
+  style::EmptyCells,
 };
 #[cfg(feature = "fragmentation")]
 use crate::{
@@ -26,7 +27,7 @@ use crate::{
     box_fragment_builder::BoxFragmentBuilder,
     break_token_algorithm_data::BreakTokenAlgorithmData,
     fragmentation_utils::{
-      IndexedBlockChildIterator, finish_fragmentation, fragment_index,
+      BlockChildIterator, finish_fragmentation, fragment_index,
       fragmentation_layout_input_for_child, is_break_inside, join_fragmentainer_break_values,
       setup_fragment_builder_for_fragmentation, setup_space_builder_for_fragmentation,
     },
@@ -35,19 +36,19 @@ use crate::{
   style::BreakBetween,
 };
 
-/// A cell laid out for the row to place.
-struct PlacedCell {
-  node: NodeId,
-  #[cfg_attr(not(feature = "fragmentation"), allow(dead_code))]
-  token: ChildBreakToken,
-  location: Point<LayoutUnit>,
-  result: Rc<LayoutResult>,
+/// Whether every column a cell spans is collapsed, which hides it.
+fn is_hidden_due_to_layout(locations: &[ColumnLocation], column: usize, colspan: usize) -> bool {
+  let Some(last) = locations.len().checked_sub(1) else {
+    return false;
+  };
+
+  (column.min(last)..=(column + colspan - 1).min(last)).all(|index| locations[index].is_collapsed)
 }
 
 /// What laying a row's cells out found.
 #[derive(Default)]
 struct PlacedCells {
-  cells: Vec<PlacedCell>,
+  cells: Vec<PlacedChild>,
   /// The tallest cell that grows the row past the block size its table gave it.
   max_cell_block_size: LayoutUnit,
   /// Whether a cell spanning only this row broke inside.
@@ -85,15 +86,15 @@ impl<'t, 'r> TableRowLayoutAlgorithm<'t, 'r> {
     #[cfg(feature = "fragmentation")]
     let builder = {
       let node = data.structure.sections[section].rows[row].node;
-      let style = Rc::clone(tree.layout_style_rc(node));
+      let style = tree.layout_style(node);
       let mut builder = BoxFragmentBuilder::new(
         space,
-        &style,
+        style,
         LogicalBoxStrut::default(),
         input.break_token.clone(),
       );
 
-      setup_fragment_builder_for_fragmentation(space, &style, data.inline_size, &mut builder);
+      setup_fragment_builder_for_fragmentation(space, style, data.inline_size, &mut builder);
       builder
     };
 
@@ -143,8 +144,12 @@ impl<'t, 'r> TableRowLayoutAlgorithm<'t, 'r> {
     let mut out_of_flow = Vec::new();
 
     for cell in &placed.cells {
-      if self.space.cache_slot == CacheSlot::Layout {
-        self.place_cell(cell);
+      #[cfg(feature = "fragmentation")]
+      if self.space.cache_slot == CacheSlot::Layout && self.space.has_block_fragmentation() {
+        let style = self.tree.layout_style(cell.node);
+        self
+          .builder
+          .add_result(self.space, style, &cell.result, LayoutUnit::ZERO);
       }
       out_of_flow.extend(cell.result.out_of_flow_moved_by(cell.location));
     }
@@ -158,6 +163,9 @@ impl<'t, 'r> TableRowLayoutAlgorithm<'t, 'r> {
     result.first_baseline = Some(baseline);
     result.last_baseline = Some(baseline);
     result.out_of_flow = out_of_flow;
+    if self.space.cache_slot == CacheSlot::Layout {
+      result.children = placed.cells;
+    }
     self.finish_break_info(&mut result);
     result
   }
@@ -208,11 +216,17 @@ impl<'t, 'r> TableRowLayoutAlgorithm<'t, 'r> {
         self.space.cache_slot,
       );
 
+      let render_node = self.tree.render_node(cell.node);
+      let has_content = render_node.has_table_cell_content();
+      space.is_hidden_due_to_layout = row_data.is_collapsed
+        || is_hidden_due_to_layout(&data.column_locations, cell.column, cell.colspan)
+        || (!data.structure.borders.is_collapsed
+          && render_node.context.style.inherited_data.empty_cells == EmptyCells::Hide
+          && !has_content);
       space.table_cell_alignment_baseline = row_baseline;
       self.setup_cell_space_for_fragmentation(&mut space, cell.node, encompasses_intrinsic_size);
 
       let result = self.lay_out_cell(cell.node, &space, &token);
-      let render_node = self.tree.render_node(cell.node);
       let padding = self.tree.padding(cell.node, Some(data.inline_size));
 
       placed.baselines.process_cell(
@@ -222,7 +236,7 @@ impl<'t, 'r> TableRowLayoutAlgorithm<'t, 'r> {
         },
         cell.borders.bottom + padding.bottom,
         BlockContentAlignment::for_table_cell(&render_node.context.style),
-        render_node.has_table_cell_content(),
+        has_content,
         has_rowspan,
         constraint.has_descendant_that_depends_on_percentage_block_size,
       );
@@ -245,9 +259,12 @@ impl<'t, 'r> TableRowLayoutAlgorithm<'t, 'r> {
       if !has_rowspan && !placed.has_inflow_break_inside {
         placed.has_inflow_break_inside = Self::breaks_inside(&result);
       }
-      placed.cells.push(PlacedCell {
+      placed.cells.push(PlacedChild {
         node: cell.node,
-        token,
+        #[cfg(feature = "fragmentation")]
+        fragment_index: fragment_index(token.as_deref()),
+        #[cfg(not(feature = "fragmentation"))]
+        fragment_index: 0,
         location: Point::new(x, LayoutUnit::ZERO),
         result,
       });
@@ -259,14 +276,9 @@ impl<'t, 'r> TableRowLayoutAlgorithm<'t, 'r> {
 #[cfg(feature = "fragmentation")]
 impl TableRowLayoutAlgorithm<'_, '_> {
   /// Blink's `BlockChildIterator` over the row's cells, by index in the row.
-  fn cell_entries(&self) -> IndexedBlockChildIterator {
-    let cells: Rc<[NodeId]> = self.data.structure.sections[self.section].rows[self.row]
-      .cells
-      .iter()
-      .map(|cell| cell.node)
-      .collect();
-
-    IndexedBlockChildIterator::new(cells, self.input.break_token.as_deref())
+  fn cell_entries(&self) -> BlockChildIterator {
+    let cells = &self.data.structure.sections[self.section].rows[self.row].cells;
+    BlockChildIterator::new(cells, |cell| cell.node, self.input.break_token.as_deref())
   }
 
   /// A cell's block size in this fragment: what the row gives it, less what its earlier fragments
@@ -347,23 +359,6 @@ impl TableRowLayoutAlgorithm<'_, '_> {
       .break_token
       .as_deref()
       .is_some_and(|token| !token.is_at_block_end)
-  }
-
-  fn place_cell(&mut self, cell: &PlacedCell) {
-    self.tree.place_child(
-      cell.node,
-      fragment_index(cell.token.as_deref()),
-      fragment_index(self.input.break_token.as_deref()),
-      cell.location,
-      &cell.result,
-    );
-    if self.space.has_block_fragmentation() {
-      let style = Rc::clone(self.tree.layout_style_rc(cell.node));
-
-      self
-        .builder
-        .add_result(self.space, &style, &cell.result, LayoutUnit::ZERO);
-    }
   }
 
   fn previously_consumed_row_block_size(&self) -> LayoutUnit {
@@ -469,12 +464,6 @@ impl TableRowLayoutAlgorithm<'_, '_> {
 
   fn breaks_inside(_result: &LayoutResult) -> bool {
     false
-  }
-
-  fn place_cell(&mut self, cell: &PlacedCell) {
-    self
-      .tree
-      .place_child(cell.node, 0, 0, cell.location, &cell.result);
   }
 
   fn previously_consumed_row_block_size(&self) -> LayoutUnit {

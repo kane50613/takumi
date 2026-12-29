@@ -215,10 +215,6 @@ impl ShapeResultRun {
     self.glyph_data.size() as u32
   }
 
-  pub(crate) fn has_ligatures(&self) -> bool {
-    self.num_glyphs() < self.num_characters
-  }
-
   pub(crate) fn is_ltr(&self) -> bool {
     matches!(
       self.direction,

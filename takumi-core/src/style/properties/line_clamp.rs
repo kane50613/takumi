@@ -2,9 +2,7 @@ use std::fmt;
 
 use cssparser::{BasicParseErrorKind, ParseError as CssParseError, Parser, serialize_string};
 
-use crate::style::{
-  ComputedValue, FromCss, ParseMode, ParseResult, ToCss, impl_css_enum, tw::TailwindPropertyParser,
-};
+use crate::style::{ComputedValue, FromCss, ParseMode, ParseResult, ToCss, impl_css_enum};
 
 /// `block-ellipsis`: `no-ellipsis | auto | <string>`. Inherited.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -48,30 +46,25 @@ impl ToCss for BlockEllipsis {
   }
 }
 
-/// `continue`: `normal | collapse | -webkit-legacy`. Not inherited.
-///
-/// `collapse` turns the box into a fragmentation context that discards content past `max-lines`;
-/// `line-clamp` sets it. `-webkit-legacy`, which `-webkit-line-clamp` sets, does so only in a
-/// `display: -webkit-box` with `-webkit-box-orient: vertical`.
-/// <https://drafts.csswg.org/css-overflow-4/#continue>
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[non_exhaustive]
-pub enum Continue {
-  /// Default fragmentation behavior; content is not clamped.
-  #[default]
-  Normal,
-  /// Discard content past the `max-lines` limit.
-  Collapse,
-  /// Discard content past the `max-lines` limit in a vertical legacy `-webkit-box`.
-  WebkitLegacy,
+impl_css_enum! {
+  /// `continue`: `normal | collapse | -webkit-legacy`. Not inherited.
+  ///
+  /// `collapse` turns the box into a fragmentation context that discards content past `max-lines`;
+  /// `line-clamp` sets it. `-webkit-legacy`, which `-webkit-line-clamp` sets, does so only in a
+  /// `display: -webkit-box` with `-webkit-box-orient: vertical`.
+  /// <https://drafts.csswg.org/css-overflow-4/#continue>
+  #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+  #[non_exhaustive]
+  pub enum Continue {
+    /// Default fragmentation behavior; content is not clamped.
+    #[default]
+    Normal => "normal",
+    /// Discard content past the `max-lines` limit.
+    Collapse => "collapse",
+    /// Discard content past the `max-lines` limit in a vertical legacy `-webkit-box`.
+    WebkitLegacy => "-webkit-legacy",
+  }
 }
-
-impl_css_enum!(
-  Continue,
-  "normal" => Continue::Normal,
-  "collapse" => Continue::Collapse,
-  "-webkit-legacy" => Continue::WebkitLegacy,
-);
 
 /// A CSS `<integer [1,∞]>`.
 fn parse_positive_integer<'i>(input: &mut Parser<'i>) -> ParseResult<'i, u32> {
@@ -295,21 +288,6 @@ impl<'i> FromCss<'i> for WebkitLineClamp {
   }
 
   const VALID_TOKENS: &'static [&'static str] = &["none", "<integer>"];
-}
-
-impl TailwindPropertyParser for WebkitLineClamp {}
-
-impl TailwindPropertyParser for LineClamp {
-  fn parse_tw(token: &str) -> Option<Self> {
-    if token.eq_ignore_ascii_case("none") {
-      return Some(Self::default());
-    }
-    let count = token.parse::<u32>().ok()?;
-    if count == 0 {
-      return None;
-    }
-    Some(Self::clamp(count))
-  }
 }
 
 #[cfg(test)]

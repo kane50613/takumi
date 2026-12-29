@@ -9,7 +9,7 @@ use crate::{
   layout::{
     constraint_space::ConstraintSpace,
     fragmentation_layout_input::ChildBreakToken,
-    layout_result::{LayoutResult, LayoutStatus, OutOfFlowCandidate},
+    layout_result::{LayoutResult, LayoutStatus, OutOfFlowCandidate, PlacedChild},
     logical_rect::LogicalBoxStrut,
     table::{TableLayoutAlgorithm, TableStructure, rows::Rows},
   },
@@ -108,7 +108,7 @@ impl TableLayoutAlgorithm<'_, '_> {
   /// Blink's `TableChildIterator`: the captions and sections this fragment resumes or starts, top
   /// captions first and bottom captions last, with the tokens they resume at.
   pub(super) fn child_entries(&self) -> Vec<(TableChild, ChildBreakToken)> {
-    let structure = Rc::clone(&self.structure);
+    let structure = &self.structure;
     let caption_side = |index: usize| {
       self
         .tree
@@ -129,21 +129,7 @@ impl TableLayoutAlgorithm<'_, '_> {
       )
       .collect();
 
-    self
-      .resumed_child_entries(
-        children
-          .iter()
-          .map(|child| child.node(&structure))
-          .collect(),
-      )
-      .into_iter()
-      .filter_map(|(node, token)| {
-        children
-          .iter()
-          .find(|child| child.node(&structure) == node)
-          .map(|&child| (child, token))
-      })
-      .collect()
+    self.resumed_child_entries(children)
   }
 }
 
@@ -168,12 +154,18 @@ impl TableLayoutAlgorithm<'_, '_> {
     margins.bottom = logical.block_end;
   }
 
-  fn resumed_child_entries(&self, children: Vec<NodeId>) -> Vec<(NodeId, ChildBreakToken)> {
+  fn resumed_child_entries(&self, children: Vec<TableChild>) -> Vec<(TableChild, ChildBreakToken)> {
     let break_token = self
       .tree
       .without_out_of_flow_tokens(self.input.break_token.as_ref());
 
-    BlockChildIterator::new(children.into(), break_token.as_deref()).collect()
+    BlockChildIterator::new(
+      &children,
+      |child| child.node(&self.structure),
+      break_token.as_deref(),
+    )
+    .map(|(index, token)| (children[index], token))
+    .collect()
   }
 
   /// Blink's `FragmentIndex` of the table fragment this layout makes.
@@ -269,16 +261,6 @@ impl TableLayoutAlgorithm<'_, '_> {
       .lay_out_repeatable_root(section, space, token.as_deref())
   }
 
-  /// Copies a repeated section's first fragment's descendants under its fragment resumed at
-  /// `token`.
-  pub(super) fn repeat_section_fragments(&mut self, section: NodeId, token: &ChildBreakToken) {
-    let fragment_index = fragment_index(token.as_deref());
-
-    if fragment_index > 0 {
-      self.tree.repeat_fragments(section, 0, fragment_index);
-    }
-  }
-
   pub(super) fn is_repeated(token: &ChildBreakToken) -> bool {
     token.as_deref().is_some_and(|token| token.is_repeated)
   }
@@ -301,13 +283,13 @@ impl TableLayoutAlgorithm<'_, '_> {
       return true;
     }
 
-    let style = Rc::clone(self.tree.layout_style_rc(footer));
+    let style = self.tree.layout_style(footer);
     let fragmentainer_block_offset = self.builder.fragmentainer_offset(true) + offset;
 
     move_past_breakpoint(
       self.space,
       &mut self.builder.clone(),
-      Some((footer, &style)),
+      Some((footer, style)),
       result,
       fragmentainer_block_offset,
       BreakAppeal::LastResort,
@@ -317,12 +299,12 @@ impl TableLayoutAlgorithm<'_, '_> {
 
   /// Breaks before a repeated footer that does not fit, as a last resort.
   pub(super) fn break_before_repeated_footer(&mut self, footer: NodeId, result: &LayoutResult) {
-    let style = Rc::clone(self.tree.layout_style_rc(footer));
+    let style = self.tree.layout_style(footer);
 
     break_before_child(
       self.space,
       &mut self.builder,
-      Some((footer, &style)),
+      Some((footer, style)),
       Some(result),
       BreakAppeal::LastResort,
       false,
@@ -490,13 +472,13 @@ impl TableLayoutAlgorithm<'_, '_> {
       return Ok(false);
     }
 
-    let style = Rc::clone(self.tree.layout_style_rc(child));
+    let style = self.tree.layout_style(child);
     let fragmentainer_block_offset = self.builder.fragmentainer_offset(true) + offset;
 
     break_before_child_if_needed(
       self.space,
       &mut self.builder,
-      (child, &style),
+      (child, style),
       result,
       fragmentainer_block_offset,
       has_container_separation,
@@ -511,22 +493,19 @@ impl TableLayoutAlgorithm<'_, '_> {
     child: NodeId,
     token: &ChildBreakToken,
     location: Point<LayoutUnit>,
-    result: &LayoutResult,
+    result: &Rc<LayoutResult>,
   ) {
-    let child_fragment_index = fragment_index(token.as_deref());
-
-    self.tree.place_child(
-      child,
-      child_fragment_index,
-      self.fragment_index(),
+    self.children.push(PlacedChild {
+      node: child,
+      fragment_index: fragment_index(token.as_deref()),
       location,
-      result,
-    );
-    let style = Rc::clone(self.tree.layout_style_rc(child));
+      result: Rc::clone(result),
+    });
+    let style = self.tree.layout_style(child);
 
     self
       .builder
-      .add_result(self.space, &style, result, location.y);
+      .add_result(self.space, style, result, location.y);
   }
 
   /// Takes in the break values of `child` measured as `result`, which a measure places nowhere.
@@ -535,14 +514,9 @@ impl TableLayoutAlgorithm<'_, '_> {
       return;
     }
 
-    let style = Rc::clone(self.tree.layout_style_rc(child));
+    let style = self.tree.layout_style(child);
 
-    self.builder.propagate_child_break_values(result, &style);
-  }
-
-  /// The fragment index `child` resumed at `token` lays out.
-  pub(super) fn child_fragment_index(token: &ChildBreakToken) -> usize {
-    fragment_index(token.as_deref())
+    self.builder.propagate_child_break_values(result, style);
   }
 
   pub(super) fn resumes_past_block_end(token: &ChildBreakToken) -> bool {
@@ -643,7 +617,7 @@ impl TableLayoutAlgorithm<'_, '_> {
   ) {
   }
 
-  fn resumed_child_entries(&self, children: Vec<NodeId>) -> Vec<(NodeId, ChildBreakToken)> {
+  fn resumed_child_entries(&self, children: Vec<TableChild>) -> Vec<(TableChild, ChildBreakToken)> {
     children.into_iter().map(|child| (child, ())).collect()
   }
 
@@ -682,8 +656,6 @@ impl TableLayoutAlgorithm<'_, '_> {
   ) -> Rc<LayoutResult> {
     self.tree.layout(section, space)
   }
-
-  pub(super) fn repeat_section_fragments(&mut self, _section: NodeId, _token: &ChildBreakToken) {}
 
   pub(super) fn is_repeated(_token: &ChildBreakToken) -> bool {
     false
@@ -798,16 +770,17 @@ impl TableLayoutAlgorithm<'_, '_> {
     child: NodeId,
     _token: &ChildBreakToken,
     location: Point<LayoutUnit>,
-    result: &LayoutResult,
+    result: &Rc<LayoutResult>,
   ) {
-    self.tree.place_child(child, 0, 0, location, result);
+    self.children.push(PlacedChild {
+      node: child,
+      fragment_index: 0,
+      location,
+      result: Rc::clone(result),
+    });
   }
 
   pub(super) fn measure_table_child(&mut self, _child: NodeId, _result: &LayoutResult) {}
-
-  pub(super) fn child_fragment_index(_token: &ChildBreakToken) -> usize {
-    0
-  }
 
   pub(super) fn resumes_past_block_end(_token: &ChildBreakToken) -> bool {
     false

@@ -2,42 +2,32 @@ use std::fmt;
 
 use cssparser::Parser;
 
-use crate::style::{tw::TailwindPropertyParser, *};
+use crate::style::*;
 
-/// Keyword values for the CSS `vertical-align` property.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-#[non_exhaustive]
-pub enum VerticalAlignKeyword {
-  /// Aligns the baseline of the box with the baseline of the parent box.
-  #[default]
-  Baseline,
-  /// Aligns the top of the box with the top of the line box.
-  Top,
-  /// Aligns the middle of the box with the baseline of the parent box plus half the x-height of the parent.
-  Middle,
-  /// Aligns the bottom of the box with the bottom of the line box.
-  Bottom,
-  /// Aligns the top of the box with the top of the parent's font.
-  TextTop,
-  /// Aligns the bottom of the box with the bottom of the parent's font.
-  TextBottom,
-  /// Aligns the baseline of the box with the subscript-baseline of the parent box.
-  Sub,
-  /// Aligns the baseline of the box with the superscript-baseline of the parent box.
-  Super,
+impl_css_enum! {
+  /// Keyword values for the CSS `vertical-align` property.
+  #[derive(Debug, Clone, Copy, PartialEq, Default)]
+  #[non_exhaustive]
+  pub enum VerticalAlignKeyword {
+    /// Aligns the baseline of the box with the baseline of the parent box.
+    #[default]
+    Baseline => "baseline",
+    /// Aligns the top of the box with the top of the line box.
+    Top => "top",
+    /// Aligns the middle of the box with the baseline of the parent box plus half the x-height of the parent.
+    Middle => "middle",
+    /// Aligns the bottom of the box with the bottom of the line box.
+    Bottom => "bottom",
+    /// Aligns the top of the box with the top of the parent's font.
+    TextTop => "text-top",
+    /// Aligns the bottom of the box with the bottom of the parent's font.
+    TextBottom => "text-bottom",
+    /// Aligns the baseline of the box with the subscript-baseline of the parent box.
+    Sub => "sub",
+    /// Aligns the baseline of the box with the superscript-baseline of the parent box.
+    Super => "super",
+  }
 }
-
-impl_css_enum!(
-  VerticalAlignKeyword,
-  "baseline" => VerticalAlignKeyword::Baseline,
-  "top" => VerticalAlignKeyword::Top,
-  "middle" => VerticalAlignKeyword::Middle,
-  "bottom" => VerticalAlignKeyword::Bottom,
-  "text-top" => VerticalAlignKeyword::TextTop,
-  "text-bottom" => VerticalAlignKeyword::TextBottom,
-  "sub" => VerticalAlignKeyword::Sub,
-  "super" => VerticalAlignKeyword::Super
-);
 
 /// Defines the vertical alignment of an inline-level box.
 #[derive(Debug, Clone, PartialEq)]
@@ -117,33 +107,20 @@ impl ComputedValue for VerticalAlign {
   impl_length_variant!(make_computed);
 }
 
-impl TailwindPropertyParser for VerticalAlign {
-  fn parse_tw(token: &str) -> Option<Self> {
-    VerticalAlignKeyword::from_css_str(token)
-      .ok()
-      .map(Self::Keyword)
+impl_css_enum! {
+  /// Keyword values for the CSS `baseline-source` property.
+  #[derive(Debug, Clone, Copy, PartialEq, Default)]
+  #[non_exhaustive]
+  pub enum BaselineSource {
+    /// The last baseline for an inline-block, the first for every other box.
+    #[default]
+    Auto => "auto",
+    /// The first baseline.
+    First => "first",
+    /// The last baseline.
+    Last => "last",
   }
 }
-
-/// Keyword values for the CSS `baseline-source` property.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-#[non_exhaustive]
-pub enum BaselineSource {
-  /// The last baseline for an inline-block, the first for every other box.
-  #[default]
-  Auto,
-  /// The first baseline.
-  First,
-  /// The last baseline.
-  Last,
-}
-
-impl_css_enum!(
-  BaselineSource,
-  "auto" => BaselineSource::Auto,
-  "first" => BaselineSource::First,
-  "last" => BaselineSource::Last
-);
 
 #[cfg(test)]
 mod tests {

@@ -6,7 +6,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use serde::Serialize;
 
 use crate::{
-  context::RenderContext,
+  context::BoxStyle,
   font_style::SizedFontStyle,
   fonts::{
     font::Font,
@@ -22,10 +22,7 @@ use crate::{
     node::{ImageSourceInput, NodeKind, is_image_reference, resolve_image},
     tree::RenderNode,
   },
-  resources::{
-    font::Fonts,
-    image::{ImageSource, is_svg_like},
-  },
+  resources::image::{ImageSource, is_svg_like},
   style::{BackgroundImage, Display, Float, FontVariantCaps, IgnoredDeclaration, find_keyframes},
   text::character::{treat_as_space, treat_as_zero_width_space},
 };
@@ -47,7 +44,7 @@ pub struct RenderNeeds {
   /// The characters no face font fallback reaches draws, the last resort included, each once in document order.
   pub missing_characters: Vec<char>,
   /// The graphemes of inline text that hold a missing character, each once in document order, for
-  /// a host to load a font or, with [`grapheme_images`](crate::context::RenderContextInit), an image for.
+  /// a host to load a font or, with [`grapheme_images`](crate::context::BoxStyleInit), an image for.
   pub fallbacks: Vec<Fallback>,
   /// The families the text's `font-family` stacks or the render's fallback name that no face provides.
   pub unresolved_families: Vec<String>,
@@ -146,6 +143,9 @@ struct NeedsCollector {
   /// faces.
   walked: FxHashMap<*const FontFallbackList, (Rc<FontFallbackList>, WalkedCharacters)>,
   files: FontFiles,
+  /// The fallback lists whose families were checked, each by whether an element's default style
+  /// named them.
+  checked: FxHashSet<(*const FontFallbackList, bool)>,
   /// The characters `needs.missing_characters` holds.
   missing: FxHashSet<char>,
   /// The graphemes `needs.fallbacks` holds.
@@ -215,6 +215,7 @@ impl RenderNode {
     IgnoredDeclaration::unique(
       self
         .context
+        .resources
         .stylesheet()
         .ignored_declarations()
         .iter()
@@ -235,7 +236,7 @@ impl RenderNode {
       },
       #[cfg(feature = "font-face")]
       files: FontFiles {
-        loaded: self.context.fonts().loaded_font_files(),
+        loaded: self.context.resources.fonts().loaded_font_files(),
         ..FontFiles::default()
       },
       ..NeedsCollector::default()
@@ -251,6 +252,9 @@ impl RenderNode {
     // `walked`: an ancestor's inline walk already read this node's text.
     while let Some((node, walked)) = stack.pop() {
       needs.add_style(&node.context);
+      if let Some(canvas) = &node.canvas_background {
+        needs.add_style(&canvas.context);
+      }
       needs.add_primary_face(&node.context);
 
       if let Some(NodeKind::Image(image)) = node.node.as_ref().map(|node| &node.kind) {
@@ -293,7 +297,7 @@ impl RenderNode {
 
 impl NeedsCollector {
   /// Adds the images the box's style draws.
-  fn add_style(&mut self, context: &RenderContext) {
+  fn add_style(&mut self, context: &BoxStyle) {
     for_each_style_image(context, |_, url| {
       if is_image_reference(url) {
         self.needs.images.insert(url.to_owned());
@@ -305,15 +309,17 @@ impl NeedsCollector {
 
   /// Adds the loaded `@font-face` file whose metrics size the box's font-relative lengths and lines,
   /// whether or not the box has text.
-  fn add_primary_face(&mut self, context: &RenderContext) {
+  fn add_primary_face(&mut self, context: &BoxStyle) {
     if self.files.loaded.is_empty() {
       return;
     }
 
-    let font = context.font(FontDescription::new(&SizedFontStyle::from_style(
-      &context.style,
-      context,
-    )));
+    let font = context
+      .resources
+      .font(FontDescription::new(&SizedFontStyle::from_style(
+        &context.style,
+        context,
+      )));
 
     if let Some(id) = font.fallback_list.primary_face() {
       self.files.insert_loaded(&mut self.needs, id);
@@ -321,16 +327,18 @@ impl NeedsCollector {
   }
 
   /// Adds the text an SVG image's `text` elements draw.
-  fn add_svg_text(&mut self, image: impl FnOnce() -> Option<ImageSource>, context: &RenderContext) {
+  fn add_svg_text(&mut self, image: impl FnOnce() -> Option<ImageSource>, context: &BoxStyle) {
     #[cfg(feature = "svg")]
     if let Some(ImageSource::Svg(svg)) = image() {
       for (context, text) in svg.text_runs(context) {
-        let font = context.font(FontDescription::new(&SizedFontStyle::from_style(
-          &context.style,
-          &context,
-        )));
+        let font = context
+          .resources
+          .font(FontDescription::new(&SizedFontStyle::from_style(
+            &context.style,
+            &context,
+          )));
 
-        self.add_text(context.fonts(), &font, text);
+        self.add_text(&context, &font, text);
       }
     }
     #[cfg(not(feature = "svg"))]
@@ -342,7 +350,7 @@ impl NeedsCollector {
   fn add_inline_text(&mut self, root: &RenderNode) {
     let mut data = InlineNode::new(root).collect_inlines();
     let context = &root.context;
-    let grapheme_images = context.grapheme_images();
+    let grapheme_images = context.resources.grapheme_images();
     let text = &data.text_content;
 
     grapheme_images.split(&mut data.items, text, |cluster| {
@@ -366,11 +374,9 @@ impl NeedsCollector {
           self.needs.images.insert(src.to_string());
         }
       } else {
-        self.add_text(
-          context.fonts(),
-          &data.fonts.get(object.context()),
-          item_text,
-        );
+        let context = object.context();
+
+        self.add_text(context, &context.inline_font(), item_text);
       }
     }
 
@@ -396,16 +402,16 @@ impl NeedsCollector {
 
   /// Adds the pending faces `font` would load to draw `text`, the loaded `@font-face` files it draws
   /// with, and the characters it has no face for, at Blink's `SymbolsIterator` priorities.
-  fn add_text(&mut self, fonts: &Fonts, font: &Font, text: &str) {
+  fn add_text(&mut self, context: &BoxStyle, font: &Font, text: &str) {
+    let fonts = context.resources.fonts();
     let list = &font.fallback_list;
+    let is_preset = font.description.fallback.family.is_preset;
 
-    if !self.walked.contains_key(&Rc::as_ptr(list)) {
+    if self.checked.insert((Rc::as_ptr(list), is_preset)) {
       let key = &font.description.fallback;
+      let missing = fonts.missing_requested_families(key, is_preset);
 
-      for family in fonts
-        .missing_families(key)
-        .chain(fonts.missing_fallback_families(&key.selection))
-      {
+      for family in missing.chain(fonts.missing_fallback_families(&key.selection)) {
         if self.unresolved.insert(fold_family_name(family)) {
           self.needs.unresolved_families.push(family.to_owned());
         }
@@ -526,7 +532,7 @@ fn is_variation_selector(character: char) -> bool {
 
 /// Hands `visit` each URL the box's backgrounds, mask, list marker, and `@keyframes` draw an image
 /// from, with what names it.
-pub(crate) fn for_each_style_image(context: &RenderContext, mut visit: impl FnMut(&str, &str)) {
+pub(crate) fn for_each_style_image(context: &BoxStyle, mut visit: impl FnMut(&'static str, &str)) {
   let style = &context.style;
 
   for (property, images) in [
@@ -550,7 +556,11 @@ pub(crate) fn for_each_style_image(context: &RenderContext, mut visit: impl FnMu
   }
 
   for name in style.misc1_data.animation_name.iter().flatten() {
-    let Some(rule) = find_keyframes(context.stylesheet(), name, context.sizing.viewport) else {
+    let Some(rule) = find_keyframes(
+      context.resources.stylesheet(),
+      name,
+      context.sizing.viewport,
+    ) else {
       continue;
     };
 
@@ -565,9 +575,9 @@ pub(crate) fn for_each_style_image(context: &RenderContext, mut visit: impl FnMu
 }
 
 /// The SVG `src` names when the render can read it without fetching.
-fn svg_url(src: &str, context: &RenderContext) -> Option<ImageSource> {
+fn svg_url(src: &str, context: &BoxStyle) -> Option<ImageSource> {
   if is_image_reference(src) {
-    return context.images().get(src).cloned();
+    return context.resources.images().get(src).cloned();
   }
 
   let svg_data_uri = src
@@ -575,14 +585,14 @@ fn svg_url(src: &str, context: &RenderContext) -> Option<ImageSource> {
     .is_some_and(|prefix| prefix.eq_ignore_ascii_case(DATA_SVG_PREFIX));
 
   (is_svg_like(src) || svg_data_uri)
-    .then(|| resolve_image(src, context).ok())
+    .then(|| resolve_image(src, &context.resources).ok())
     .flatten()
 }
 
 const DATA_SVG_PREFIX: &str = "data:image/svg+xml";
 
 /// [`svg_url`] for an image element's source, which bytes or a loaded image can also give.
-fn svg_image(src: &ImageSourceInput, context: &RenderContext) -> Option<ImageSource> {
+fn svg_image(src: &ImageSourceInput, context: &BoxStyle) -> Option<ImageSource> {
   match src {
     ImageSourceInput::Url(url) => svg_url(url, context),
     other => other.resolve(context).ok(),
@@ -595,7 +605,7 @@ mod tests {
 
   use super::{Fallback, RenderNeeds};
   use crate::{
-    context::RenderContext,
+    context::BoxStyle,
     fonts::shaping::testing::{GEIST_MONO, register},
     layout::{
       inline::{
@@ -609,7 +619,7 @@ mod tests {
       font::{Fonts, PendingFontFace},
       unicode_range::{UnicodeRange, UnicodeRangeSet},
     },
-    style::{SizingContext, StyleSheet},
+    style::{SizingContext, Style, StyleDeclarationBlock, StyleSheet},
     viewport::Viewport,
   };
 
@@ -825,7 +835,7 @@ mod tests {
 
     register(&mut fonts, GEIST_MONO, "Geist Mono");
 
-    let context = RenderContext::builder()
+    let context = BoxStyle::builder()
       .fonts(fonts.snapshot())
       .sizing(
         SizingContext::builder()
@@ -893,14 +903,46 @@ mod tests {
   }
 
   #[test]
-  fn reports_each_family_no_face_provides_but_no_generic_keyword() {
+  fn reports_only_missing_names_before_the_first_resolved_family() {
     let needs = render_tree(
       [Node::text("a")],
-      ".container { font-family: Missing, 'Geist Mono', missing, sans-serif, Absent }",
+      ".container { font-family: Missing, missing, sans-serif, 'Geist Mono', monospace, Absent }",
     )
     .needs();
 
-    assert_eq!(needs.unresolved_families, ["Missing", "Absent"]);
+    assert_eq!(needs.unresolved_families, ["Missing"]);
+  }
+
+  #[test]
+  fn a_named_font_does_not_assign_the_monospace_keyword() {
+    let needs = render_tree(
+      [Node::text("abc"), Node::text("123")],
+      ".container { font-family: monospace, monospace }",
+    )
+    .needs();
+
+    assert_eq!(needs.unresolved_families, ["monospace"]);
+  }
+
+  #[test]
+  fn monospace_is_missing_only_where_the_author_wrote_it() {
+    let code = |style: &str| {
+      Node::container([Node::text("a")])
+        .with_preset(Style::from(StyleDeclarationBlock::parse_loosy(
+          "font-family: monospace",
+        )))
+        .with_style(Style::from(StyleDeclarationBlock::parse_loosy(style)))
+    };
+    let families = |children: Vec<Node>| render_tree(children, "").needs().unresolved_families;
+
+    assert!(families(vec![code("")]).is_empty());
+    assert_eq!(families(vec![code("font-family: Missing")]), ["Missing"]);
+    for children in [
+      vec![code(""), code("font-family: monospace")],
+      vec![code("font-family: monospace"), code("")],
+    ] {
+      assert_eq!(families(children), ["monospace"]);
+    }
   }
 
   #[test]

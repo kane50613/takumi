@@ -603,16 +603,19 @@ impl Product for Pdf {
     fonts: &Fonts,
     images: &Images,
   ) -> Result<RenderNeeds, Box<dyn Error>> {
-    Ok(pdf_needs(
-      MeasureOptions::builder()
-        .fonts(fonts)
-        .node(document.node.clone())
-        .stylesheet(Arc::clone(&document.stylesheet))
-        .images(images.clone())
-        .page(PageOptions::A4)
-        .lang(document.language())
-        .build(),
-    )?)
+    Ok(crate::logger::report(|warnings| {
+      pdf_needs(
+        MeasureOptions::builder()
+          .fonts(fonts)
+          .node(document.node.clone())
+          .stylesheet(Arc::clone(&document.stylesheet))
+          .images(images.clone())
+          .page(PageOptions::A4)
+          .lang(document.language())
+          .build(),
+        warnings,
+      )
+    })?)
   }
 
   fn render(
@@ -652,7 +655,7 @@ impl Product for Pdf {
     options.header = header;
     options.footer = footer;
 
-    render_pdf(options).map_err(|error| match error {
+    crate::logger::report(|warnings| render_pdf(options, warnings)).map_err(|error| match error {
       PdfError::UncoveredCharacters(characters) => format!(
         "no font draws {characters}. Pass a font that does with `--font`, check the `font-family` of that text, or pass `--uncovered-text placeholder` to render without them."
       )

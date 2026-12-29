@@ -31,7 +31,7 @@ use crate::{
     fragmentation_layout_input::FragmentationLayoutInput,
     layout_result::{
       BlockEdge, InlineEdge, LayoutResult, LayoutStatus, LogicalAlignmentDirection,
-      LogicalStaticPosition, OutOfFlowCandidate,
+      LogicalStaticPosition, OutOfFlowCandidate, PlacedChild,
     },
     layout_style::{LayoutLength, LayoutStyle},
     length_utils::{
@@ -300,19 +300,12 @@ impl BaselineAccumulator {
   }
 }
 
-/// A child placed in the fragment: its border box's location and its layout.
-struct PlacedChild {
-  node: NodeId,
-  location: Point<LayoutUnit>,
-  result: Rc<LayoutResult>,
-}
-
 /// Blink's `FlexLayoutAlgorithm` with its `BoxFragmentBuilder`.
 pub(crate) struct FlexLayoutAlgorithm<'t, 'r> {
   tree: &'t mut LayoutTree<'r>,
   node: NodeId,
   space: &'t ConstraintSpace,
-  style: Rc<LayoutStyle>,
+  style: &'r LayoutStyle,
   border_padding: LogicalBoxStrut,
   /// The border-box inline size, none while sizing intrinsically.
   inline_size: Option<LayoutUnit>,
@@ -354,8 +347,8 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
     #[cfg_attr(not(feature = "fragmentation"), expect(unused_variables))]
     input: &FragmentationLayoutInput,
   ) -> Self {
-    let style = Rc::clone(tree.layout_style_rc(node));
-    let resolver = LengthResolver::new(space, &style);
+    let style = tree.layout_style(node);
+    let resolver = LengthResolver::new(space, style);
     let border_padding = resolver.border_padding;
     let inline_size = (!is_intrinsic).then(|| {
       resolver.inline_size_for_fragment(&mut |size_type| tree.min_max_sizes(node, space, size_type))
@@ -537,7 +530,7 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
     }
 
     let border_padding = self.border_padding.block_sum();
-    let resolver = LengthResolver::new(self.space, &self.style);
+    let resolver = LengthResolver::new(self.space, self.style);
     let intrinsic_size = sum_hypothetical_main_size.map(|sum| sum + border_padding);
 
     if let Some(block_size) =
@@ -746,15 +739,12 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
 
   /// The in-flow and out-of-flow children, in `order`, laying out empty the ones `display: none`
   /// hides.
-  fn flex_children(&mut self, phase: Phase) -> Vec<NodeId> {
+  fn flex_children(&self) -> Vec<NodeId> {
     let children = self.tree.child_nodes(self.node);
     let mut shown = Vec::with_capacity(children.len());
 
     for &child in children.iter() {
       if self.tree.layout_style(child).display == Display::None {
-        if phase == Phase::Layout && self.space.cache_slot == CacheSlot::Layout {
-          self.tree.hide(child);
-        }
         continue;
       }
       shown.push(child);
@@ -856,12 +846,12 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
   /// Blink's `ConstructAndAppendFlexItems`: the items with their flex base and hypothetical main
   /// sizes, and the out-of-flow children.
   fn construct_and_append_flex_items(&mut self, phase: Phase) -> Vec<NodeId> {
-    let children = self.flex_children(phase);
+    let children = self.flex_children();
     let child_count = children.len();
     let mut out_of_flow = Vec::new();
 
     for child in children {
-      let child_style = Rc::clone(self.tree.layout_style_rc(child));
+      let child_style = self.tree.layout_style(child);
 
       if child_style.is_out_of_flow() {
         if phase == Phase::Layout {
@@ -872,17 +862,17 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
 
       let flex_grow = child_style.flex_grow;
       let flex_shrink = child_style.flex_shrink;
-      let alignment = self.resolved_align_self(&child_style, false);
+      let alignment = self.resolved_align_self(child_style, false);
       let mut max_content_contribution = None;
 
       if phase == Phase::ColumnWrapIntrinsicSize {
-        let space = self.space_for_intrinsic_inline_size(&child_style, alignment);
+        let space = self.space_for_intrinsic_inline_size(child_style, alignment);
         let mut contributions = self
           .tree
           .min_and_max_content_contribution(child, &space)
           .sizes;
         let margins = margins_for(
-          &child_style,
+          child_style,
           space.percentage_resolution_inline_size,
           self.direction(),
         );
@@ -896,7 +886,7 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
 
       // A horizontal writing mode keeps a row's main axis inline and a column's block.
       let is_main_axis_inline_axis = self.is_horizontal_flow;
-      let flex_basis_space = self.space_for_flex_basis(&child_style);
+      let flex_basis_space = self.space_for_flex_basis(child_style);
       let physical_child_margins = {
         let margins = child_style
           .margin
@@ -910,7 +900,7 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
           left: margins.left,
         }
       };
-      let resolver = LengthResolver::new(&flex_basis_space, &child_style);
+      let resolver = LengthResolver::new(&flex_basis_space, child_style);
       let border_padding = resolver.border_padding;
       let main_axis_auto_margin_count = if self.is_horizontal_flow {
         u8::from(child_style.margin.left.is_auto()) + u8::from(child_style.margin.right.is_auto())
@@ -923,7 +913,7 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
         border_padding.block_sum()
       };
       let child_space = self.space_for_layout(
-        &child_style,
+        child_style,
         alignment,
         self.is_column && !is_main_axis_inline_axis,
         max_content_contribution,
@@ -966,7 +956,7 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
                 is_used_flex_basis_indefinite.set(true);
                 algorithm.child_block_size(
                   child,
-                  &child_style,
+                  child_style,
                   &child_space,
                   &flex_basis_space,
                   border_padding,
@@ -1018,7 +1008,7 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
 
       let mut auto_min_length = None;
 
-      if self.should_apply_auto_min_size(&child_style) {
+      if self.should_apply_auto_min_size(child_style) {
         let specified_size_suggestion = if specified_length_in_main_axis.is_auto() {
           LayoutUnit::MAX
         } else if is_main_axis_inline_axis {
@@ -1040,7 +1030,7 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
               &mut |size_type| {
                 self.child_block_size(
                   child,
-                  &child_style,
+                  child_style,
                   &child_space,
                   &flex_basis_space,
                   border_padding,
@@ -1082,7 +1072,7 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
               algorithm
                 .child_block_size(
                   child,
-                  &child_style,
+                  child_style,
                   &child_space,
                   &flex_basis_space,
                   border_padding,
@@ -1125,7 +1115,7 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
           &mut |size_type| {
             self.child_block_size(
               child,
-              &child_style,
+              child_style,
               &child_space,
               &flex_basis_space,
               border_padding,
@@ -1230,9 +1220,9 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
           continue;
         }
 
-        let item_style = Rc::clone(self.tree.layout_style_rc(item.node));
+        let item_style = self.tree.layout_style(item.node);
         let space = self.space_for_layout(
-          &item_style,
+          item_style,
           item.alignment,
           item.is_initial_block_size_indefinite,
           item.max_content_contribution,
@@ -1242,7 +1232,7 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
         let mut layout_result = None;
         let cross_axis_size = if self.tree.is_replaced(item.node) {
           let natural = self.tree.natural_size(item.node);
-          let size = LengthResolver::new(&space, &item_style)
+          let size = LengthResolver::new(&space, item_style)
             .replaced_size(natural, ReplacedSizeMode::Normal);
 
           if self.is_horizontal_flow {
@@ -1251,7 +1241,7 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
             size.inline_size
           }
         } else if !self.is_horizontal_flow {
-          self.child_inline_size(item.node, &item_style, &space)
+          self.child_inline_size(item.node, item_style, &space)
         } else if phase == Phase::ColumnWrapIntrinsicSize {
           item.max_content_contribution.unwrap_or_default()
         } else {
@@ -1380,7 +1370,7 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
       return result;
     }
 
-    self.tree.layout_provisionally(node, space)
+    self.tree.layout(node, space)
   }
 
   /// Blink's `GiveItemsFinalPositionAndSize`.
@@ -1480,9 +1470,9 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
 
       for &item_index in &line.item_indices {
         let item = self.flex_items[item_index].clone();
-        let item_style = Rc::clone(self.tree.layout_style_rc(item.node));
+        let item_style = self.tree.layout_style(item.node);
         let child_space = self.space_for_layout(
-          &item_style,
+          item_style,
           item.alignment,
           item.is_initial_block_size_indefinite,
           None,
@@ -1491,7 +1481,7 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
         );
         let result = self.final_item_layout(item.node, &child_space);
 
-        self.join_row_break_between(&line, line_index, item_index, &item_style, &result);
+        self.join_row_break_between(&line, line_index, item_index, item_style, &result);
 
         let cross_axis_size = if self.is_column {
           result.size.inline_size
@@ -1531,7 +1521,7 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
           margin.main_end = main_axis_auto_margin.next();
         }
 
-        let space = if self.is_align_self_safe(&item_style) {
+        let space = if self.is_align_self_safe(item_style) {
           cross_axis_space.clamp_negative_to_zero()
         } else {
           cross_axis_space
@@ -1638,6 +1628,7 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
       .out_of_flow
       .extend(result.out_of_flow_moved_by(location));
     self.children.push(PlacedChild {
+      fragment_index: result.fragment_index(),
       node,
       location,
       result,
@@ -1694,8 +1685,8 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
     };
 
     for child in children {
-      let child_style = Rc::clone(self.tree.layout_style_rc(child));
-      let position = self.resolved_align_self(&child_style, true);
+      let child_style = self.tree.layout_style(child);
+      let position = self.resolved_align_self(child_style, true);
       // Blink's `CrossAxisStaticPositionEdge`: `stretch` stays at the start, which `wrap-reverse`
       // moves to the end.
       let cross_axis_edge = match position {
@@ -1780,8 +1771,8 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
       None => self.place_flex_items(Phase::Layout),
     };
     let inline_size = self.inline_size.unwrap_or_default();
-    let style = Rc::clone(&self.style);
-    let mut resolver = LengthResolver::new(self.space, &style);
+    let style = self.style;
+    let mut resolver = LengthResolver::new(self.space, style);
 
     resolver.border_padding = self.border_padding_for_size(resolver.border_padding);
     self.total_block_size = resolver
@@ -1793,7 +1784,7 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
       && !self.space.should_propagate_child_break_values
     {
       let size = LogicalSize::new(inline_size, self.total_block_size);
-      let mut result = LayoutResult::of_box(size, &style, self.space);
+      let mut result = LayoutResult::of_box(size, style, self.space);
       result.intrinsic_block_size = total_intrinsic_block_size;
       result.bfc_line_offset = self.space.bfc_offset.line_offset;
       result.bfc_block_offset = Some(self.space.bfc_offset.block_offset);
@@ -1813,31 +1804,20 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
     self.keep_break_token_data(flex_lines, held_out_of_flow, total_intrinsic_block_size);
 
     let size = LogicalSize::new(inline_size, block_size);
-    let mut result = LayoutResult::of_box(size, &style, self.space);
+    let mut result = LayoutResult::of_box(size, style, self.space);
 
+    if self.space.cache_slot == CacheSlot::Layout {
+      result.children = take(&mut self.children);
+    }
     self.out_of_flow = self.tree.lay_out_container_out_of_flow(
       (self.node, self.fragment_index()),
-      &self.style,
-      size,
+      self.style,
+      &mut result,
       self.space,
       take(&mut self.out_of_flow),
       #[cfg(feature = "fragmentation")]
       &mut self.builder,
     );
-
-    if self.space.cache_slot == CacheSlot::Layout {
-      let fragment_index = self.fragment_index();
-
-      for child in take(&mut self.children) {
-        self.tree.place_child(
-          child.node,
-          child.result.fragment_index(),
-          fragment_index,
-          child.location,
-          &child.result,
-        );
-      }
-    }
 
     result.intrinsic_block_size = self.fragment_intrinsic_block_size(total_intrinsic_block_size);
     result.bfc_line_offset = self.space.bfc_offset.line_offset;
@@ -1850,7 +1830,7 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
   }
 
   /// Blink's `ComputeMinMaxSizes`.
-  pub(crate) fn compute_min_max_sizes(mut self) -> MinMaxSizesResult {
+  pub(crate) fn compute_min_max_sizes(self) -> MinMaxSizesResult {
     if !self.is_column {
       return self.compute_min_max_size_of_row_container();
     }
@@ -1863,18 +1843,18 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
     let mut sizes = MinMaxSizes::default();
     let mut depends_on_block_constraints = false;
 
-    for child in self.flex_children(Phase::RowIntrinsicSize) {
-      let child_style = Rc::clone(self.tree.layout_style_rc(child));
+    for child in self.flex_children() {
+      let child_style = self.tree.layout_style(child);
 
       if child_style.is_out_of_flow() {
         continue;
       }
 
-      let alignment = self.resolved_align_self(&child_style, false);
-      let space = self.space_for_intrinsic_inline_size(&child_style, alignment);
+      let alignment = self.resolved_align_self(child_style, false);
+      let space = self.space_for_intrinsic_inline_size(child_style, alignment);
       let mut child_result = self.tree.min_and_max_content_contribution(child, &space);
       let margins = margins_for(
-        &child_style,
+        child_style,
         space.percentage_resolution_inline_size,
         self.direction(),
       );
@@ -1945,8 +1925,8 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
 
       for index in start..start + count {
         let item = self.flex_items[index].clone();
-        let child_style = Rc::clone(self.tree.layout_style_rc(item.node));
-        let space = self.space_for_intrinsic_inline_size(&child_style, item.alignment);
+        let child_style = self.tree.layout_style(item.node);
+        let space = self.space_for_intrinsic_inline_size(child_style, item.alignment);
         let contributions = self
           .tree
           .min_and_max_content_contribution(item.node, &space);

@@ -331,7 +331,13 @@ impl<'s, 'a, 'c> InlineLayoutAlgorithm<'s, 'a, 'c> {
       break_token,
       context,
       atomic_inline,
-      container_builder: LineBoxFragment::new((*constraint_space.exclusion_space).clone()),
+      container_builder: LineBoxFragment::new(
+        constraint_space
+          .exclusion_space
+          .as_deref()
+          .cloned()
+          .unwrap_or_default(),
+      ),
       apply_text_fit: node.should_apply_text_fit(items_data),
       adjoining_object_types: constraint_space.adjoining_object_types,
     }
@@ -340,7 +346,11 @@ impl<'s, 'a, 'c> InlineLayoutAlgorithm<'s, 'a, 'c> {
   /// Blink's `Layout`: the line in the first layout opportunity it fits.
   pub(crate) fn layout(mut self) -> LineBoxFragment<'a, 'c> {
     let space = self.constraint_space;
-    let mut initial_exclusion_space = (*space.exclusion_space).clone();
+    let mut initial_exclusion_space = space
+      .exclusion_space
+      .as_deref()
+      .cloned()
+      .unwrap_or_default();
     let mut leading_floats = LeadingFloats::default();
     let mut end_margin_strut = space.margin_strut;
     let mut is_pushed_by_floats = false;
@@ -530,7 +540,11 @@ impl<'s, 'a, 'c> InlineLayoutAlgorithm<'s, 'a, 'c> {
       // Blink's `PlaceBlockInInline` takes the margins and floats after the block.
       if let Some(result) = &block_in_inline_result {
         end_margin_strut = result.end_margin_strut;
-        self.container_builder.exclusion_space = (*result.exclusion_space).clone();
+        self.container_builder.exclusion_space = result
+          .exclusion_space
+          .as_deref()
+          .cloned()
+          .unwrap_or_default();
         self.adjoining_object_types = result.adjoining_object_types;
         lines_until_clamp = result.lines_until_clamp;
       }
@@ -787,11 +801,9 @@ impl<'s, 'a, 'c> InlineLayoutAlgorithm<'s, 'a, 'c> {
     {
       let is_ellipsis_caused_by_line_clamp = line_clamp_state == LineClampState::LineClampEllipsis;
 
-      inline_size = LineTruncator::new(line_info, is_ellipsis_caused_by_line_clamp).truncate_line(
-        inline_size,
-        line_box,
-        self.context.box_states(),
-      );
+      inline_size =
+        LineTruncator::new(self.node.block, line_info, is_ellipsis_caused_by_line_clamp)
+          .truncate_line(inline_size, line_box, self.context.box_states());
     }
 
     if line_clamp_state == LineClampState::Hide {

@@ -108,7 +108,7 @@ impl PageAreas {
       .with_final_block_size()
       .in_fragments(&mut builder);
 
-      for candidate in tree.lay_out_out_of_flow(part, take(&mut candidates)) {
+      for candidate in tree.lay_out_out_of_flow(part, take(&mut candidates), None) {
         let (offset, result) =
           tree.lay_out_out_of_flow_box(&candidate, page_containing_block, &space);
 
@@ -145,16 +145,14 @@ impl FixedBox {
   ) {
     let repetition = page - self.first_page;
 
-    tree.place_child(
+    tree.commit_fragment(
       self.node,
       repetition,
       root_fragment_index,
       self.offset + page_start - root_origin,
       &self.result,
+      repetition > 0,
     );
-    if repetition > 0 {
-      tree.repeat_fragments(self.node, 0, repetition);
-    }
-    tree.add_hoisted_child(NodeId::ROOT, self.node);
+    tree.add_hoisted_child(NodeId::ROOT, self.node, repetition);
   }
 }

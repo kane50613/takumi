@@ -8,13 +8,15 @@ use takumi_core::resources::{
     CacheOptions as PoolOptions,
   },
   glyph_cache,
-  image::ImageCacheMode,
+  image::{ImageCacheMode, ImageLimits},
 };
 
 /// Options for constructing a renderer.
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct RendererOptions {
+  /// Per-image decode limits for this renderer.
+  pub image_limits: Option<ImageLimitOptions>,
   /// The memory the renderer keeps across renders.
   pub cache: Option<CacheOptions>,
   /// The old name of [`CacheOptions::max_bytes`].
@@ -39,12 +41,43 @@ pub struct CacheOptions {
   pub fonts: Option<ImageCacheMode>,
 }
 
+/// [`ImageLimits`] with every limit optional, the default one when absent.
+#[derive(Deserialize, Clone, Copy)]
+#[serde(rename_all = "camelCase")]
+pub struct ImageLimitOptions {
+  max_dimension: Option<f64>,
+  max_pixels: Option<f64>,
+  max_animation_pixels: Option<f64>,
+  max_animation_frames: Option<f64>,
+}
+
+impl From<ImageLimitOptions> for ImageLimits {
+  fn from(options: ImageLimitOptions) -> Self {
+    let mut limits = Self::default();
+
+    limits.max_dimension = options.max_dimension.map(|edge| edge as u32);
+    if let Some(pixels) = options.max_pixels {
+      limits.max_pixels = pixels as u64;
+    }
+    if let Some(pixels) = options.max_animation_pixels {
+      limits.max_animation_pixels = pixels as u64;
+    }
+    if let Some(frames) = options.max_animation_frames {
+      limits.max_animation_frames = frames as usize;
+    }
+    limits
+  }
+}
+
 impl RendererOptions {
   /// The cache a renderer built with these options keeps.
   pub fn cache(&self) -> Cache {
     let cache = self.cache.unwrap_or_default();
     let mut options = PoolOptions::default();
 
+    options.image_limits = self
+      .image_limits
+      .map_or_else(ImageLimits::default, Into::into);
     options.max_bytes = cache
       .max_bytes
       .or(self.cache_max_bytes)
@@ -141,6 +174,141 @@ fn bytes(value: f64) -> u64 {
   value.max(0.0) as u64
 }
 
+/// Exposes the same constructor, font leases and cache methods on each WASM renderer.
+/// The binding supplies its own wasm-bindgen extern types and any extra source caches.
+#[cfg(feature = "wasm")]
+#[macro_export]
+macro_rules! wasm_renderer {
+  ($renderer:ident $(, $extra:ident)*) => {
+    #[wasm_bindgen]
+    impl $renderer {
+      /// Creates a renderer with the bundled last-resort fonts.
+      #[wasm_bindgen(constructor)]
+      pub fn new(options: Option<RendererOptionsType>) -> Result<$renderer, js_sys::Error> {
+        let options: RendererOptions = options
+          .map(|options| from_value(options.into()).map_err(map_error))
+          .transpose()?
+          .unwrap_or_default();
+
+        let cache = options.cache();
+
+        Ok($renderer {
+          fonts: FontStore::new(cache.clone()).map_err(map_error)?,
+          cache,
+          sources: JsSourceCache::default(),
+          $($extra: JsSourceCache::default(),)*
+        })
+      }
+
+      /// Registers fonts into the renderer, returning the families each font produced.
+      #[wasm_bindgen(js_name = registerFont)]
+      pub fn register_font(
+        &self,
+        font: FontType,
+        key: Option<String>,
+      ) -> Result<RegisteredFamiliesType, js_sys::Error> {
+        self
+          .fonts
+          .register_value(font, key.as_deref(), $crate::registrations::Retention::Pinned, None)
+      }
+
+      /// Registers a font a render's `fonts` list loaded under `key`, its file leased to `lease` and
+      /// evicted once no lease holds it and the renderer's cache needs the room.
+      #[wasm_bindgen(js_name = cacheFont)]
+      pub fn cache_font(
+        &self,
+        font: FontType,
+        key: &str,
+        lease: Option<u32>,
+      ) -> Result<RegisteredFamiliesType, js_sys::Error> {
+        self
+          .fonts
+          .register_value(font, Some(key), $crate::registrations::Retention::Evictable, lease)
+      }
+
+      /// A hash of a font's bytes, by which its key finds it again in another buffer.
+      #[wasm_bindgen(js_name = hashFont)]
+      pub fn hash_font(&self, data: &[u8]) -> f64 {
+        $crate::hash_font(data)
+      }
+
+      /// The families a registration under `key` added, while the renderer holds its file. Leases the
+      /// file to `lease`, or with `pin` keeps it from eviction for good.
+      #[wasm_bindgen(js_name = cachedFonts)]
+      pub fn cached_fonts(
+        &self,
+        key: &str,
+        pin: bool,
+        lease: Option<u32>,
+      ) -> Result<Option<RegisteredFamiliesType>, js_sys::Error> {
+        self.fonts.cached_value(key, pin, lease)
+      }
+
+      /// Loads the `@font-face` file `url` names, as `needs` reported it, leased to `lease` and evicted
+      /// once no lease holds it and the renderer's cache needs the room.
+      #[wasm_bindgen(js_name = cacheFontFile)]
+      pub fn cache_font_file(
+        &self,
+        url: &str,
+        data: Vec<u8>,
+        lease: Option<u32>,
+      ) -> Result<(), js_sys::Error> {
+        self
+          .fonts
+          .cache_font_file(url, data, lease)
+          .map_err(map_error)
+      }
+
+      /// Whether the renderer still holds the `@font-face` file `url`, leasing it to `lease` when it
+      /// does.
+      #[wasm_bindgen(js_name = cachedFontFile)]
+      pub fn cached_font_file(&self, url: &str, lease: u32) -> bool {
+        self.fonts.cached_font_file(url, lease)
+      }
+
+      /// Opens a set of leases that keeps the font files a render uses from eviction until
+      /// `releaseFonts`.
+      #[wasm_bindgen(js_name = leaseFonts)]
+      pub fn lease_fonts(&self) -> u32 {
+        self.fonts.lease_fonts()
+      }
+
+      /// Releases the leases of the set `lease` names, evicting what no longer fits.
+      #[wasm_bindgen(js_name = releaseFonts)]
+      pub fn release_fonts(&self, lease: u32) {
+        self.fonts.release_fonts(lease);
+      }
+
+      /// Forgets the fonts registered under `keys` whose files no render leases, as a font with
+      /// `cache: "none"` asks once its render settles, returning those keys and the ones nothing is
+      /// registered under.
+      #[wasm_bindgen(js_name = dropFonts)]
+      pub fn drop_fonts(&self, keys: Vec<String>) -> Vec<String> {
+        self.fonts.drop_fonts(&keys)
+      }
+
+      /// What the renderer's caches hold and how their lookups went since it was created.
+      #[wasm_bindgen(js_name = cacheStats)]
+      pub fn cache_stats(&self) -> Result<CacheStatsType, js_sys::Error> {
+        self.fonts.cache_stats_value()
+      }
+
+      /// Removes every face registered under `family`, each `unicodeRange` subset alike, returning
+      /// whether it had any.
+      #[wasm_bindgen(js_name = unregisterFont)]
+      pub fn unregister_font(&self, family: &str) -> bool {
+        self.fonts.unregister_family(family)
+      }
+
+      /// Removes every registered font, leaving the bundled fallback font.
+      #[wasm_bindgen(js_name = clearFonts)]
+      pub fn clear_fonts(&self) -> Result<(), js_sys::Error> {
+        self.fonts.reset().map_err(map_error)
+      }
+    }
+  };
+}
+
 #[cfg(test)]
 mod tests {
   use std::sync::Arc;
@@ -171,8 +339,38 @@ mod tests {
   }
 
   #[test]
+  fn an_absent_limit_keeps_its_default() {
+    let limits = |json| options(json).image_limits.map(ImageLimits::from);
+    let mut expected = ImageLimits::default();
+
+    expected.max_pixels = 9;
+    assert_eq!(limits(r#"{ "imageLimits": null }"#), None);
+    assert_eq!(
+      limits(
+        r#"{ "imageLimits": { "maxPixels": 9, "maxDimension": null, "maxAnimationFrames": null } }"#
+      ),
+      Some(expected)
+    );
+  }
+
+  #[test]
+  fn an_infinite_limit_is_the_largest_one() {
+    let limits = ImageLimits::from(ImageLimitOptions {
+      max_dimension: Some(f64::INFINITY),
+      max_pixels: Some(f64::INFINITY),
+      max_animation_pixels: Some(f64::INFINITY),
+      max_animation_frames: Some(f64::INFINITY),
+    });
+
+    assert_eq!(limits.max_dimension, Some(u32::MAX));
+    assert_eq!(limits.max_pixels, u64::MAX);
+    assert_eq!(limits.max_animation_pixels, u64::MAX);
+    assert_eq!(limits.max_animation_frames, usize::MAX);
+  }
+
+  #[test]
   fn max_bytes_sets_the_pool() {
-    assert!(keeps_stylesheets(r#"{ "cache": { "maxBytes": 1024 } }"#));
+    assert!(keeps_stylesheets(r#"{ "cache": { "maxBytes": 1048576 } }"#));
     assert!(!keeps_stylesheets(r#"{ "cache": { "maxBytes": 0 } }"#));
   }
 

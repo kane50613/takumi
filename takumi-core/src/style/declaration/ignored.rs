@@ -1,19 +1,16 @@
 //! The declarations and at-rules the style parser drops, as Chromium DevTools strikes them through
 //! in the Styles pane instead of logging them.
 
-use std::{
-  fmt,
-  sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-  },
-};
+use std::fmt;
 
 use cssparser::SourceLocation;
 use rustc_hash::FxHashSet;
 use serde::{Serialize, Serializer};
 
-use crate::style::{PropertyId, PropertyMask};
+use crate::{
+  diagnostics::{Warning, WarningKind},
+  style::{PropertyId, PropertyMask},
+};
 
 /// Why the style parser dropped a declaration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -167,27 +164,6 @@ pub(crate) fn drop_shows(
   !name.starts_with('-') && !prefixed && !set.intersects(&property.target_longhands())
 }
 
-/// A dropped value's warning, said once, when the declarations around it reach an element.
-#[derive(Debug)]
-pub(crate) struct HeldWarning {
-  message: String,
-  said: AtomicBool,
-}
-
-impl HeldWarning {
-  pub(crate) fn say(&self) {
-    if !self.said.swap(true, Ordering::Relaxed) {
-      log::warn!(target: "takumi::style", "{}", self.message);
-    }
-  }
-}
-
-impl PartialEq for HeldWarning {
-  fn eq(&self, other: &Self) -> bool {
-    self.message == other.message
-  }
-}
-
 /// The values a declaration list dropped, held until the whole list shows what stands in for them.
 #[derive(Default)]
 pub(crate) struct DroppedValues(Vec<(IgnoredDeclaration, SourceLocation)>);
@@ -207,7 +183,7 @@ impl DroppedValues {
     self,
     set: &PropertyMask,
     ignored: &mut impl Extend<IgnoredDeclaration>,
-  ) -> Vec<Arc<HeldWarning>> {
+  ) -> Vec<Warning> {
     let mut warnings = Vec::new();
 
     ignored.extend(self.0.into_iter().map(|(declaration, location)| {
@@ -217,13 +193,12 @@ impl DroppedValues {
         // A `data:` URL can run to megabytes.
         let shown: String = declaration.to_string().chars().take(80).collect();
 
-        warnings.push(Arc::new(HeldWarning {
+        warnings.push(Warning::from(WarningKind::DroppedValue {
           message: format!(
             "ignored `{shown}` at line {}, column {} of its style sheet or `style` attribute, since takumi cannot read the value. Check its spelling.",
             location.line + 1,
             location.column
           ),
-          said: AtomicBool::new(false),
         }));
       }
 

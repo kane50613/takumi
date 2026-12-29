@@ -7,14 +7,12 @@ use crate::{
   layout::layout_style::LayoutLength,
   layout_unit::LayoutUnit,
   style::{
-    AbsoluteColor, AspectRatio, CalculationValue, ComputedValue, FromCss, FromCssStr, MathExpr,
-    ParseMode, ParseResult, SizingContext, ToCss, ValueError, discrete, is_math_function, lerp,
-    parse_length,
-    tw::{Namespace, TW_VAR_SPACING, TailwindPropertyParser},
+    AbsoluteColor, CalculationValue, ComputedValue, FromCss, MathExpr, ParseMode, ParseResult,
+    SizingContext, ToCss, ValueError, discrete, is_math_function, lerp, parse_length,
     unexpected_token,
     values::{
       calculation::{CalculationNode, PixelsAndPercent},
-      math_expression::{Operator, Unit, ValueRange},
+      math_expression::{Operator, ValueRange},
       number::NumericLiteral,
     },
   },
@@ -55,110 +53,183 @@ fn clamp_px_for_integer_cast(value: f32) -> f32 {
   value.clamp(SAFE_INT_MIN_PX, SAFE_INT_MAX_PX)
 }
 
-/// Represents a value that can be a specific length, percentage, or automatic.
-#[derive(Debug, Clone, PartialEq, Default)]
-#[non_exhaustive]
-pub enum Length {
-  /// Automatic sizing based on content
-  #[default]
-  Auto,
-  /// Percentage value relative to parent container (0-100)
-  Percentage(f32),
-  /// Rem value relative to the root font size
-  Rem(f32),
-  /// Em value relative to the font size
-  Em(f32),
-  /// Lh value relative to the element's computed line-height
-  Lh(f32),
-  /// Rlh value relative to the root element's computed line-height
-  Rlh(f32),
-  /// Ch value relative to the advance of the element's `0` glyph
-  Ch(f32),
-  /// Ex value relative to the x-height of the element's font
-  Ex(f32),
-  /// Cap value relative to the cap height of the element's font
-  Cap(f32),
-  /// Rcap value relative to the cap height of the root element's font
-  Rcap(f32),
-  /// Vh value relative to the viewport height (0-100)
-  Vh(f32),
-  /// Vw value relative to the viewport width (0-100)
-  Vw(f32),
-  /// Cqh value relative to the query container height (0-100)
-  CqH(f32),
-  /// Cqw value relative to the query container width (0-100)
-  CqW(f32),
-  /// Cqmin value relative to the query container smaller dimension (0-100)
-  CqMin(f32),
-  /// Cqmax value relative to the query container larger dimension (0-100)
-  CqMax(f32),
-  /// Vmin value relative to the smaller viewport dimension (0-100)
-  VMin(f32),
-  /// Vmax value relative to the larger viewport dimension (0-100)
-  VMax(f32),
-  /// Vi value relative to the viewport's inline size (0-100)
-  Vi(f32),
-  /// Vb value relative to the viewport's block size (0-100)
-  Vb(f32),
-  /// Svw value relative to the small viewport's width (0-100)
-  Svw(f32),
-  /// Svh value relative to the small viewport's height (0-100)
-  Svh(f32),
-  /// Svi value relative to the small viewport's inline size (0-100)
-  Svi(f32),
-  /// Svb value relative to the small viewport's block size (0-100)
-  Svb(f32),
-  /// Svmin value relative to the small viewport's smaller dimension (0-100)
-  SvMin(f32),
-  /// Svmax value relative to the small viewport's larger dimension (0-100)
-  SvMax(f32),
-  /// Lvw value relative to the large viewport's width (0-100)
-  Lvw(f32),
-  /// Lvh value relative to the large viewport's height (0-100)
-  Lvh(f32),
-  /// Lvi value relative to the large viewport's inline size (0-100)
-  Lvi(f32),
-  /// Lvb value relative to the large viewport's block size (0-100)
-  Lvb(f32),
-  /// Lvmin value relative to the large viewport's smaller dimension (0-100)
-  LvMin(f32),
-  /// Lvmax value relative to the large viewport's larger dimension (0-100)
-  LvMax(f32),
-  /// Dvw value relative to the dynamic viewport's width (0-100)
-  Dvw(f32),
-  /// Dvh value relative to the dynamic viewport's height (0-100)
-  Dvh(f32),
-  /// Dvi value relative to the dynamic viewport's inline size (0-100)
-  Dvi(f32),
-  /// Dvb value relative to the dynamic viewport's block size (0-100)
-  Dvb(f32),
-  /// Dvmin value relative to the dynamic viewport's smaller dimension (0-100)
-  DvMin(f32),
-  /// Dvmax value relative to the dynamic viewport's larger dimension (0-100)
-  DvMax(f32),
-  /// Cqi value relative to the query container's inline size (0-100)
-  CqI(f32),
-  /// Cqb value relative to the query container's block size (0-100)
-  CqB(f32),
-  /// Centimeter value
-  Cm(f32),
-  /// Millimeter value
-  Mm(f32),
-  /// Inch value
-  In(f32),
-  /// Quarter value
-  Q(f32),
-  /// Point value
-  Pt(f32),
-  /// Picas value
-  Pc(f32),
-  /// Specific pixel value
-  Px(f32),
-  /// A specified math function, such as `calc(10px + 2em)`
-  Math(MathExpr),
-  /// A computed math function that needs the percentage basis to resolve, such as
-  /// `calc(10% + 20px)`, in CSS px
-  Calculated(CalculationValue),
+macro_rules! define_units {
+  (
+    lengths { $($(#[$attr:meta])* $variant:ident => $unit:ident = $name:literal,)+ }
+    dimensions { $($other:ident = $other_name:literal,)+ }
+  ) => {
+    /// The unit of a numeric literal, Blink's `CSSPrimitiveValue::UnitType`.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub(crate) enum Unit {
+      Number,
+      Integer,
+      Percent,
+      $($unit,)+
+      $($other,)+
+    }
+
+    impl Unit {
+      pub(crate) fn from_dimension(name: &str) -> Option<Self> {
+        Some(match_ignore_ascii_case! { name,
+          $($name => Self::$unit,)+
+          $($other_name => Self::$other,)+
+          _ => return None,
+        })
+      }
+
+      pub(crate) fn name(self) -> &'static str {
+        match self {
+          Self::Number | Self::Integer => "",
+          Self::Percent => "%",
+          $(Self::$unit => $name,)+
+          $(Self::$other => $other_name,)+
+        }
+      }
+    }
+
+    /// A length, percentage, or automatic size.
+    #[derive(Debug, Clone, PartialEq, Default)]
+    #[non_exhaustive]
+    pub enum Length {
+      /// Automatic sizing based on content.
+      #[default]
+      Auto,
+      /// A percentage of the reference size (0-100).
+      Percentage(f32),
+      $($(#[$attr])* $variant(f32),)+
+      /// A specified math function, such as `calc(10px + 2em)`.
+      Math(MathExpr),
+      /// A computed math function that still needs its percentage basis.
+      Calculated(CalculationValue),
+    }
+
+    impl Length {
+      pub(crate) fn literal(&self) -> Option<(f32, Unit)> {
+        Some(match *self {
+          Self::Percentage(value) => (value, Unit::Percent),
+          $(Self::$variant(value) => (value, Unit::$unit),)+
+          Self::Auto | Self::Math(_) | Self::Calculated(_) => return None,
+        })
+      }
+
+      fn from_literal(value: f32, unit: Unit) -> Option<Self> {
+        Some(match unit {
+          Unit::Percent => Self::Percentage(value),
+          $(Unit::$unit => Self::$variant(value),)+
+          Unit::Number | Unit::Integer $(| Unit::$other)+ => return None,
+        })
+      }
+    }
+  };
+}
+
+define_units! {
+  lengths {
+    /// Rem value relative to the root font size
+    Rem => Rem = "rem",
+    /// Em value relative to the font size
+    Em => Em = "em",
+    /// Lh value relative to the element's computed line-height
+    Lh => Lh = "lh",
+    /// Rlh value relative to the root element's computed line-height
+    Rlh => Rlh = "rlh",
+    /// Ch value relative to the advance of the element's `0` glyph
+    Ch => Ch = "ch",
+    /// Ex value relative to the x-height of the element's font
+    Ex => Ex = "ex",
+    /// Cap value relative to the cap height of the element's font
+    Cap => Cap = "cap",
+    /// Rcap value relative to the cap height of the root element's font
+    Rcap => Rcap = "rcap",
+    /// Vh value relative to the viewport height (0-100)
+    Vh => Vh = "vh",
+    /// Vw value relative to the viewport width (0-100)
+    Vw => Vw = "vw",
+    /// Cqh value relative to the query container height (0-100)
+    CqH => Cqh = "cqh",
+    /// Cqw value relative to the query container width (0-100)
+    CqW => Cqw = "cqw",
+    /// Cqmin value relative to the query container smaller dimension (0-100)
+    CqMin => Cqmin = "cqmin",
+    /// Cqmax value relative to the query container larger dimension (0-100)
+    CqMax => Cqmax = "cqmax",
+    /// Vmin value relative to the smaller viewport dimension (0-100)
+    VMin => Vmin = "vmin",
+    /// Vmax value relative to the larger viewport dimension (0-100)
+    VMax => Vmax = "vmax",
+    /// Vi value relative to the viewport's inline size (0-100)
+    Vi => Vi = "vi",
+    /// Vb value relative to the viewport's block size (0-100)
+    Vb => Vb = "vb",
+    /// Svw value relative to the small viewport's width (0-100)
+    Svw => Svw = "svw",
+    /// Svh value relative to the small viewport's height (0-100)
+    Svh => Svh = "svh",
+    /// Svi value relative to the small viewport's inline size (0-100)
+    Svi => Svi = "svi",
+    /// Svb value relative to the small viewport's block size (0-100)
+    Svb => Svb = "svb",
+    /// Svmin value relative to the small viewport's smaller dimension (0-100)
+    SvMin => Svmin = "svmin",
+    /// Svmax value relative to the small viewport's larger dimension (0-100)
+    SvMax => Svmax = "svmax",
+    /// Lvw value relative to the large viewport's width (0-100)
+    Lvw => Lvw = "lvw",
+    /// Lvh value relative to the large viewport's height (0-100)
+    Lvh => Lvh = "lvh",
+    /// Lvi value relative to the large viewport's inline size (0-100)
+    Lvi => Lvi = "lvi",
+    /// Lvb value relative to the large viewport's block size (0-100)
+    Lvb => Lvb = "lvb",
+    /// Lvmin value relative to the large viewport's smaller dimension (0-100)
+    LvMin => Lvmin = "lvmin",
+    /// Lvmax value relative to the large viewport's larger dimension (0-100)
+    LvMax => Lvmax = "lvmax",
+    /// Dvw value relative to the dynamic viewport's width (0-100)
+    Dvw => Dvw = "dvw",
+    /// Dvh value relative to the dynamic viewport's height (0-100)
+    Dvh => Dvh = "dvh",
+    /// Dvi value relative to the dynamic viewport's inline size (0-100)
+    Dvi => Dvi = "dvi",
+    /// Dvb value relative to the dynamic viewport's block size (0-100)
+    Dvb => Dvb = "dvb",
+    /// Dvmin value relative to the dynamic viewport's smaller dimension (0-100)
+    DvMin => Dvmin = "dvmin",
+    /// Dvmax value relative to the dynamic viewport's larger dimension (0-100)
+    DvMax => Dvmax = "dvmax",
+    /// Cqi value relative to the query container's inline size (0-100)
+    CqI => Cqi = "cqi",
+    /// Cqb value relative to the query container's block size (0-100)
+    CqB => Cqb = "cqb",
+    /// Centimeter value
+    Cm => Cm = "cm",
+    /// Millimeter value
+    Mm => Mm = "mm",
+    /// Inch value
+    In => In = "in",
+    /// Quarter value
+    Q => Q = "q",
+    /// Point value
+    Pt => Pt = "pt",
+    /// Picas value
+    Pc => Pc = "pc",
+    /// Specific pixel value
+    Px => Px = "px",
+  }
+  dimensions {
+    Deg = "deg",
+    Rad = "rad",
+    Grad = "grad",
+    Turn = "turn",
+    S = "s",
+    Ms = "ms",
+    Hz = "hz",
+    Khz = "khz",
+    Dppx = "dppx",
+    X = "x",
+    Dpi = "dpi",
+    Dpcm = "dpcm",
+  }
 }
 
 impl Length {
@@ -175,78 +246,6 @@ impl Length {
   /// Blink's `Length::IsZero`: a zero that no math function computes.
   pub(crate) fn is_zero(&self) -> bool {
     self.literal().is_some_and(|(value, _)| value == 0.0)
-  }
-
-  /// Construct a length from a Tailwind spacing-scale multiplier.
-  #[inline]
-  pub(crate) fn from_spacing(units: f32) -> Self {
-    Length::Rem(units * TW_VAR_SPACING)
-  }
-}
-
-impl Length {
-  /// Tailwind's default `--container-*` width `token` names, which `max-w-*` and the `@` container
-  /// variants read.
-  pub(crate) fn container_width(token: &str) -> Option<Self> {
-    match token {
-      "3xs" => Some(Length::Rem(16.0)),
-      "2xs" => Some(Length::Rem(18.0)),
-      "xs" => Some(Length::Rem(20.0)),
-      "sm" => Some(Length::Rem(24.0)),
-      "md" => Some(Length::Rem(28.0)),
-      "lg" => Some(Length::Rem(32.0)),
-      "xl" => Some(Length::Rem(36.0)),
-      "2xl" => Some(Length::Rem(42.0)),
-      "3xl" => Some(Length::Rem(48.0)),
-      "4xl" => Some(Length::Rem(56.0)),
-      "5xl" => Some(Length::Rem(64.0)),
-      "6xl" => Some(Length::Rem(72.0)),
-      "7xl" => Some(Length::Rem(80.0)),
-      _ => None,
-    }
-  }
-}
-
-impl TailwindPropertyParser for Length {
-  const NAMESPACES: &'static [Namespace] = &[Namespace::Spacing];
-
-  fn parse_tw(token: &str) -> Option<Self> {
-    if let Ok(value) = token.parse::<f32>() {
-      return Some(Length::from_spacing(value));
-    }
-
-    match AspectRatio::from_css_str(token) {
-      Ok(AspectRatio::Ratio(ratio)) => return Some(Length::Percentage(ratio * 100.0)),
-      Ok(AspectRatio::Auto) => return Some(Length::Auto),
-      _ => {}
-    }
-
-    if let Some(width) = Self::container_width(token) {
-      return Some(width);
-    }
-
-    match_ignore_ascii_case! {token,
-      "auto" => Some(Length::Auto),
-      "dvw" => Some(Length::Dvw(100.0)),
-      "svw" => Some(Length::Svw(100.0)),
-      "lvw" => Some(Length::Lvw(100.0)),
-      "cqw" => Some(Length::CqW(100.0)),
-      "cqi" => Some(Length::CqI(100.0)),
-      "vi" => Some(Length::Vi(100.0)),
-      "dvh" => Some(Length::Dvh(100.0)),
-      "svh" => Some(Length::Svh(100.0)),
-      "lvh" => Some(Length::Lvh(100.0)),
-      "cqh" => Some(Length::CqH(100.0)),
-      "cqb" => Some(Length::CqB(100.0)),
-      "vb" => Some(Length::Vb(100.0)),
-      "vmin" => Some(Length::VMin(100.0)),
-      "cqmin" => Some(Length::CqMin(100.0)),
-      "vmax" => Some(Length::VMax(100.0)),
-      "cqmax" => Some(Length::CqMax(100.0)),
-      "px" => Some(Length::Px(1.0)),
-      "full" => Some(Length::Percentage(100.0)),
-      _ => None,
-    }
   }
 }
 
@@ -284,128 +283,6 @@ impl Neg for Length {
 
   fn neg(self) -> Self::Output {
     self.negative()
-  }
-}
-
-impl Length {
-  /// The value and unit of a length of one unit, Blink's `CSSNumericLiteralValue`.
-  pub(crate) fn literal(&self) -> Option<(f32, Unit)> {
-    Some(match *self {
-      Self::Percentage(value) => (value, Unit::Percent),
-      Self::Px(value) => (value, Unit::Px),
-      Self::Rem(value) => (value, Unit::Rem),
-      Self::Em(value) => (value, Unit::Em),
-      Self::Lh(value) => (value, Unit::Lh),
-      Self::Rlh(value) => (value, Unit::Rlh),
-      Self::Ch(value) => (value, Unit::Ch),
-      Self::Ex(value) => (value, Unit::Ex),
-      Self::Cap(value) => (value, Unit::Cap),
-      Self::Rcap(value) => (value, Unit::Rcap),
-      Self::Vh(value) => (value, Unit::Vh),
-      Self::Vw(value) => (value, Unit::Vw),
-      Self::CqH(value) => (value, Unit::Cqh),
-      Self::CqW(value) => (value, Unit::Cqw),
-      Self::CqMin(value) => (value, Unit::Cqmin),
-      Self::CqMax(value) => (value, Unit::Cqmax),
-      Self::VMin(value) => (value, Unit::Vmin),
-      Self::VMax(value) => (value, Unit::Vmax),
-      Self::Vi(value) => (value, Unit::Vi),
-      Self::Vb(value) => (value, Unit::Vb),
-      Self::Svw(value) => (value, Unit::Svw),
-      Self::Svh(value) => (value, Unit::Svh),
-      Self::Svi(value) => (value, Unit::Svi),
-      Self::Svb(value) => (value, Unit::Svb),
-      Self::SvMin(value) => (value, Unit::Svmin),
-      Self::SvMax(value) => (value, Unit::Svmax),
-      Self::Lvw(value) => (value, Unit::Lvw),
-      Self::Lvh(value) => (value, Unit::Lvh),
-      Self::Lvi(value) => (value, Unit::Lvi),
-      Self::Lvb(value) => (value, Unit::Lvb),
-      Self::LvMin(value) => (value, Unit::Lvmin),
-      Self::LvMax(value) => (value, Unit::Lvmax),
-      Self::Dvw(value) => (value, Unit::Dvw),
-      Self::Dvh(value) => (value, Unit::Dvh),
-      Self::Dvi(value) => (value, Unit::Dvi),
-      Self::Dvb(value) => (value, Unit::Dvb),
-      Self::DvMin(value) => (value, Unit::Dvmin),
-      Self::DvMax(value) => (value, Unit::Dvmax),
-      Self::CqI(value) => (value, Unit::Cqi),
-      Self::CqB(value) => (value, Unit::Cqb),
-      Self::Cm(value) => (value, Unit::Cm),
-      Self::Mm(value) => (value, Unit::Mm),
-      Self::In(value) => (value, Unit::In),
-      Self::Q(value) => (value, Unit::Q),
-      Self::Pt(value) => (value, Unit::Pt),
-      Self::Pc(value) => (value, Unit::Pc),
-      Self::Auto | Self::Math(_) | Self::Calculated(_) => return None,
-    })
-  }
-
-  /// The length of `value` of `unit`, the inverse of [`Self::literal`], or `None` for a unit that
-  /// is not a length or percentage.
-  fn from_literal(value: f32, unit: Unit) -> Option<Self> {
-    Some(match unit {
-      Unit::Percent => Self::Percentage(value),
-      Unit::Px => Self::Px(value),
-      Unit::Cm => Self::Cm(value),
-      Unit::Mm => Self::Mm(value),
-      Unit::Q => Self::Q(value),
-      Unit::In => Self::In(value),
-      Unit::Pt => Self::Pt(value),
-      Unit::Pc => Self::Pc(value),
-      Unit::Em => Self::Em(value),
-      Unit::Rem => Self::Rem(value),
-      Unit::Ex => Self::Ex(value),
-      Unit::Cap => Self::Cap(value),
-      Unit::Rcap => Self::Rcap(value),
-      Unit::Ch => Self::Ch(value),
-      Unit::Lh => Self::Lh(value),
-      Unit::Rlh => Self::Rlh(value),
-      Unit::Vw => Self::Vw(value),
-      Unit::Vh => Self::Vh(value),
-      Unit::Vmin => Self::VMin(value),
-      Unit::Vmax => Self::VMax(value),
-      Unit::Cqw => Self::CqW(value),
-      Unit::Cqh => Self::CqH(value),
-      Unit::Vi => Self::Vi(value),
-      Unit::Vb => Self::Vb(value),
-      Unit::Svw => Self::Svw(value),
-      Unit::Svh => Self::Svh(value),
-      Unit::Svi => Self::Svi(value),
-      Unit::Svb => Self::Svb(value),
-      Unit::Svmin => Self::SvMin(value),
-      Unit::Svmax => Self::SvMax(value),
-      Unit::Lvw => Self::Lvw(value),
-      Unit::Lvh => Self::Lvh(value),
-      Unit::Lvi => Self::Lvi(value),
-      Unit::Lvb => Self::Lvb(value),
-      Unit::Lvmin => Self::LvMin(value),
-      Unit::Lvmax => Self::LvMax(value),
-      Unit::Dvw => Self::Dvw(value),
-      Unit::Dvh => Self::Dvh(value),
-      Unit::Dvi => Self::Dvi(value),
-      Unit::Dvb => Self::Dvb(value),
-      Unit::Dvmin => Self::DvMin(value),
-      Unit::Dvmax => Self::DvMax(value),
-      Unit::Cqi => Self::CqI(value),
-      Unit::Cqb => Self::CqB(value),
-      Unit::Cqmin => Self::CqMin(value),
-      Unit::Cqmax => Self::CqMax(value),
-      Unit::Number
-      | Unit::Integer
-      | Unit::Deg
-      | Unit::Rad
-      | Unit::Grad
-      | Unit::Turn
-      | Unit::S
-      | Unit::Ms
-      | Unit::Hz
-      | Unit::Khz
-      | Unit::Dppx
-      | Unit::X
-      | Unit::Dpi
-      | Unit::Dpcm => return None,
-    })
   }
 }
 
@@ -909,7 +786,12 @@ impl LengthUnit for f32 {
 pub(crate) trait NonNegative: Sized {
   /// The value in the range, `None` for a negative literal, and a math function clamped where it
   /// computes.
-  fn non_negative(self) -> Option<Self>;
+  fn non_negative(mut self) -> Option<Self> {
+    self.restrict().then_some(self)
+  }
+
+  /// Applies the range in place. Discard the declaration if any component fails.
+  fn restrict(&mut self) -> bool;
 
   /// An interpolated value brought into the range, as Blink's interpolation types create the
   /// result with the property's `kNonNegative`.
@@ -917,8 +799,8 @@ pub(crate) trait NonNegative: Sized {
 }
 
 impl<T: NonNegative> NonNegative for Box<[T]> {
-  fn non_negative(self) -> Option<Self> {
-    self.into_iter().map(NonNegative::non_negative).collect()
+  fn restrict(&mut self) -> bool {
+    self.iter_mut().all(NonNegative::restrict)
   }
 
   fn clamp_interpolated(&mut self) {
@@ -929,11 +811,8 @@ impl<T: NonNegative> NonNegative for Box<[T]> {
 }
 
 impl<T: NonNegative> NonNegative for Option<T> {
-  fn non_negative(self) -> Option<Self> {
-    match self {
-      Some(value) => value.non_negative().map(Some),
-      None => Some(None),
-    }
+  fn restrict(&mut self) -> bool {
+    self.as_mut().is_none_or(NonNegative::restrict)
   }
 
   fn clamp_interpolated(&mut self) {
@@ -947,27 +826,29 @@ impl Length {
   /// The length with its math function's range lifted, as Blink's `InterpolableLength` reads an
   /// endpoint before the property's range applies to the result.
   pub(crate) fn without_range(&self) -> Self {
-    match self {
-      Self::Math(expr) => Self::Math(expr.clone().in_range(ValueRange::All)),
-      Self::Calculated(value) => Self::Calculated(value.clone().in_range(ValueRange::All)),
-      length => length.clone(),
+    let mut length = self.clone();
+    match &mut length {
+      Self::Math(expr) => expr.set_range(ValueRange::All),
+      Self::Calculated(value) => value.set_range(ValueRange::All),
+      _ => {}
     }
+    length
   }
 }
 
 impl NonNegative for Length {
-  fn non_negative(self) -> Option<Self> {
-    match self {
-      Self::Math(expr) => Some(Self::Math(expr.in_range(ValueRange::NonNegative))),
-      length if length.literal().is_some_and(|(value, _)| value < 0.0) => None,
-      length => Some(length),
+  fn restrict(&mut self) -> bool {
+    if let Self::Math(expr) = self {
+      expr.set_range(ValueRange::NonNegative);
+      return true;
     }
+    !self.literal().is_some_and(|(value, _)| value < 0.0)
   }
 
   fn clamp_interpolated(&mut self) {
     match self {
-      Self::Math(expr) => *expr = expr.clone().in_range(ValueRange::NonNegative),
-      Self::Calculated(value) => *value = value.clone().in_range(ValueRange::NonNegative),
+      Self::Math(expr) => expr.set_range(ValueRange::NonNegative),
+      Self::Calculated(value) => value.set_range(ValueRange::NonNegative),
       length => {
         if let Some((value, unit)) = length.literal()
           && let Some(clamped) = Self::from_literal(value.max(0.0), unit)
@@ -982,6 +863,7 @@ impl NonNegative for Length {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::style::FromCssStr;
   use crate::{geometry::Size, viewport::Viewport};
 
   fn svg_attribute_length(css: &str) -> ParseResult<'_, Length> {

@@ -8,7 +8,7 @@ use crate::layout::{
   box_fragment_builder::BoxFragmentBuilder,
   break_appeal::BreakAppeal,
   fragmentation_utils::{
-    FlexItemBreak, IndexedBlockChildIterator, break_before_child_if_needed, finish_fragmentation,
+    BlockChildIterator, FlexItemBreak, break_before_child_if_needed, finish_fragmentation,
     fragment_index, fragmentation_layout_input_for_child, is_early_break_target,
     join_fragmentainer_break_values, setup_fragment_builder_for_fragmentation,
     setup_space_builder_for_fragmentation,
@@ -20,7 +20,7 @@ use crate::{
   layout::{
     constraint_space::{CacheSlot, ConstraintSpace},
     fragmentation_layout_input::{ChildBreakToken, FragmentationLayoutInput},
-    layout_result::{LayoutResult, LayoutStatus},
+    layout_result::{LayoutResult, LayoutStatus, PlacedChild},
     logical_rect::LogicalSize,
     table::constraint_space_data::{TableConstraintSpaceData, TablePart},
     tree::LayoutTree,
@@ -58,15 +58,15 @@ impl<'t, 'r> TableSectionLayoutAlgorithm<'t, 'r> {
     let node = data.structure.sections[section].node;
     #[cfg(feature = "fragmentation")]
     let builder = {
-      let style = Rc::clone(tree.layout_style_rc(node));
+      let style = tree.layout_style(node);
       let mut builder = BoxFragmentBuilder::new(
         space,
-        &style,
+        style,
         LogicalBoxStrut::default(),
         input.break_token.clone(),
       );
 
-      setup_fragment_builder_for_fragmentation(space, &style, data.inline_size, &mut builder);
+      setup_fragment_builder_for_fragmentation(space, style, data.inline_size, &mut builder);
       builder
     };
 
@@ -100,6 +100,7 @@ impl<'t, 'r> TableSectionLayoutAlgorithm<'t, 'r> {
     let mut first_baseline = None;
     let mut row_offsets = vec![LayoutUnit::ZERO];
     let mut actual_start_row = start_row;
+    let mut children = Vec::new();
     let mut out_of_flow = Vec::new();
     let mut entries = self.row_entries();
     let mut breaks_before_row = false;
@@ -121,8 +122,8 @@ impl<'t, 'r> TableSectionLayoutAlgorithm<'t, 'r> {
         section: self.section,
         row: index,
       };
-      #[cfg_attr(not(feature = "fragmentation"), allow(unused_mut))]
       let mut space = data.space(self.space, part);
+      space.is_hidden_due_to_layout |= is_row_collapsed;
 
       self.setup_row_space_for_fragmentation(row.node, &mut space, offset);
 
@@ -140,7 +141,24 @@ impl<'t, 'r> TableSectionLayoutAlgorithm<'t, 'r> {
 
       let location = Point::new(LayoutUnit::ZERO, offset);
 
-      self.place_row(row.node, &token, location, &result);
+      #[cfg(feature = "fragmentation")]
+      self.builder.add_result(
+        self.space,
+        self.tree.layout_style(row.node),
+        &result,
+        location.y,
+      );
+      if self.space.cache_slot == CacheSlot::Layout {
+        children.push(PlacedChild {
+          node: row.node,
+          #[cfg(feature = "fragmentation")]
+          fragment_index: fragment_index(token.as_deref()),
+          #[cfg(not(feature = "fragmentation"))]
+          fragment_index: 0,
+          location,
+          result: Rc::clone(&result),
+        });
+      }
       out_of_flow.extend(result.out_of_flow_moved_by(location));
       offset += result.size.block_size;
       is_first_non_collapsed_row &= is_row_collapsed;
@@ -155,7 +173,7 @@ impl<'t, 'r> TableSectionLayoutAlgorithm<'t, 'r> {
         break;
       }
     }
-    if !breaks_before_row && entries.len() == 0 {
+    if !breaks_before_row && entries.next().is_none() {
       self.set_has_seen_all_children();
     }
 
@@ -172,6 +190,7 @@ impl<'t, 'r> TableSectionLayoutAlgorithm<'t, 'r> {
 
     result.first_baseline = first_baseline;
     result.out_of_flow = out_of_flow;
+    result.children = children;
     if row_offsets.len() > 1 {
       result.table_section_row_offsets = Some((actual_start_row, row_offsets));
     }
@@ -245,9 +264,10 @@ impl TableSectionLayoutAlgorithm<'_, '_> {
   }
 
   /// Blink's `BlockChildIterator` over the section's rows, by index in the section.
-  fn row_entries(&self) -> IndexedBlockChildIterator {
-    IndexedBlockChildIterator::new(
-      Rc::clone(&self.data.structure.sections[self.section].row_nodes),
+  fn row_entries(&self) -> BlockChildIterator {
+    BlockChildIterator::new(
+      &self.data.structure.sections[self.section].rows,
+      |row| row.node,
       self.input.break_token.as_deref(),
     )
   }
@@ -304,41 +324,18 @@ impl TableSectionLayoutAlgorithm<'_, '_> {
       return Ok(false);
     }
 
-    let style = Rc::clone(self.tree.layout_style_rc(row));
+    let style = self.tree.layout_style(row);
     let fragmentainer_block_offset = self.builder.fragmentainer_offset(true) + offset;
 
     break_before_child_if_needed(
       self.space,
       &mut self.builder,
-      (row, &style),
+      (row, style),
       result,
       fragmentainer_block_offset,
       has_container_separation,
       FlexItemBreak::default(),
     )
-  }
-
-  fn place_row(
-    &mut self,
-    row: NodeId,
-    token: &ChildBreakToken,
-    location: Point<LayoutUnit>,
-    result: &LayoutResult,
-  ) {
-    if self.space.cache_slot == CacheSlot::Layout {
-      self.tree.place_child(
-        row,
-        fragment_index(token.as_deref()),
-        fragment_index(self.input.break_token.as_deref()),
-        location,
-        result,
-      );
-    }
-    let style = Rc::clone(self.tree.layout_style_rc(row));
-
-    self
-      .builder
-      .add_result(self.space, &style, result, location.y);
   }
 
   fn resumes_past_block_end(token: &ChildBreakToken) -> bool {
@@ -442,18 +439,6 @@ impl TableSectionLayoutAlgorithm<'_, '_> {
     _has_container_separation: bool,
   ) -> Result<bool, LayoutStatus> {
     Ok(false)
-  }
-
-  fn place_row(
-    &mut self,
-    row: NodeId,
-    _token: &ChildBreakToken,
-    location: Point<LayoutUnit>,
-    result: &LayoutResult,
-  ) {
-    if self.space.cache_slot == CacheSlot::Layout {
-      self.tree.place_child(row, 0, 0, location, result);
-    }
   }
 
   fn resumes_past_block_end(_token: &ChildBreakToken) -> bool {

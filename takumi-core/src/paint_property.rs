@@ -11,10 +11,9 @@
 use std::iter::successors;
 
 use crate::{
-  context::RenderContext,
+  context::{BoxStyle, ResolvedStyle},
   geometry::{ComputedLayout, Point, Size},
-  layout::tree::StitchedFragment,
-  painter::{BoxPainter, FillShape, OverflowClip, UNBOUNDED},
+  painter::{BoxPainter, FillShape, UNBOUNDED},
   scene::SceneBounds,
   style::{Affine, Filter},
 };
@@ -43,8 +42,8 @@ pub struct ClipNode {
   pub transform: Affine,
   /// The region.
   pub kind: ClipKind,
-  /// Child-index path from the root to the box that owns the clip.
-  pub owner: Vec<usize>,
+  /// The subtree of the box that owns the clip.
+  pub owner: std::ops::Range<usize>,
 }
 
 impl ClipNode {
@@ -82,8 +81,8 @@ pub struct EffectNode {
   /// The clip the group composites under, or `None` when a descendant escapes the clips the
   /// owner sits in and the group has to open outside all of them.
   pub output_clip: Option<ClipId>,
-  /// Child-index path from the root to the box that owns the effect.
-  pub owner: Vec<usize>,
+  /// The subtree of the box that owns the effect.
+  pub owner: std::ops::Range<usize>,
   /// Device-space bounds of what the group paints, filters included, or `None` when unknown.
   pub bounds: Option<SceneBounds>,
   /// Device-space bounds of what the group's content paints before its filters, which cc's
@@ -119,25 +118,24 @@ pub struct NodeProperties {
 }
 
 impl NodeProperties {
-  /// Adds the box's clip and effect stages in Blink's self and children order; an inline layer's,
-  /// whose `display: inline` box has no overflow to clip, with `clips_overflow` false.
+  /// Adds the box's clip and effect stages in Blink's self and children order.
   pub(crate) fn build(
     trees: &mut PropertyTrees,
     state: PropertyState,
-    path: &[usize],
-    context: &RenderContext,
-    (fragment, clips_overflow): (StitchedFragment, bool),
+    subtree: &std::ops::Range<usize>,
+    context: &BoxStyle,
+    layout: ComputedLayout,
     transform: Affine,
-    paint_offset: Point<f32>,
+    overflow_clip: Option<(FillShape, Point<f32>)>,
   ) -> Self {
-    let output_clip = BoxPainter::new(context, fragment.layout)
+    let output_clip = BoxPainter::new(context, layout)
       .clip_path()
       .map(|shape| {
         trees.add_clip(ClipNode {
           parent: state.clip,
           transform,
           kind: ClipKind::ClipPath(shape),
-          owner: path.to_vec(),
+          owner: subtree.clone(),
         })
       })
       .or(state.clip);
@@ -146,7 +144,7 @@ impl NodeProperties {
         kind: EffectKind::Group,
         parent: state.effect,
         output_clip,
-        owner: path.to_vec(),
+        owner: subtree.clone(),
         bounds: None,
         content_bounds: None,
       }))
@@ -160,7 +158,7 @@ impl NodeProperties {
         kind: EffectKind::Filter,
         parent: effect,
         output_clip,
-        owner: path.to_vec(),
+        owner: subtree.clone(),
         bounds: None,
         content_bounds: None,
       }))
@@ -178,25 +176,18 @@ impl NodeProperties {
         parent: output_clip,
         transform,
         kind: ClipKind::PixelMovingFilter(effect),
-        owner: path.to_vec(),
+        owner: subtree.clone(),
       }))
     } else {
       output_clip
     };
-    // Blink's `PhysicalBoxFragment::OverflowClipRect` when printing, and its
-    // `UpdateInnerBorderRadiusClip`, clip a fragment to the stitched box.
-    let stitched_offset = Point::new(0.0, fragment.block_offset);
-    let clip = OverflowClip::of(context, fragment.stitched, paint_offset - stitched_offset)
-      .filter(|_| clips_overflow)
-      .map(|clip| {
-        let (shape, origin) = clip.shape();
-        let origin = origin - stitched_offset;
-
+    let clip = overflow_clip
+      .map(|(shape, origin)| {
         trees.add_clip(ClipNode {
           parent: input_clip,
           transform: transform * Affine::translation(origin.x, origin.y),
           kind: ClipKind::Shape(shape),
-          owner: path.to_vec(),
+          owner: subtree.clone(),
         })
       })
       .or(input_clip);
@@ -224,7 +215,7 @@ impl LineClampFloatClip {
   /// The clip a line-clamp container sets up for its floats, as Blink's paint property tree builder
   /// records it: its content box's block end.
   pub(crate) fn of(
-    context: &RenderContext,
+    context: &ResolvedStyle,
     layout: ComputedLayout,
     transform: Affine,
   ) -> Option<Self> {
@@ -240,7 +231,7 @@ impl LineClampFloatClip {
     self,
     trees: &mut PropertyTrees,
     state: PropertyState,
-    owner: &[usize],
+    owner: &std::ops::Range<usize>,
   ) -> PropertyState {
     let clip = trees.add_clip(ClipNode {
       parent: state.clip,
@@ -249,7 +240,7 @@ impl LineClampFloatClip {
         width: 2.0 * UNBOUNDED,
         height: UNBOUNDED + self.block_end,
       })),
-      owner: owner.to_vec(),
+      owner: owner.clone(),
     });
 
     PropertyState {
@@ -263,8 +254,8 @@ impl LineClampFloatClip {
 pub(crate) struct ContainerContents {
   /// The clip the containing block's contents paint under.
   pub(crate) clip: Option<ClipId>,
-  /// Child-index path from the root to the containing block.
-  pub(crate) path: Vec<usize>,
+  /// The containing block's preorder id.
+  pub(crate) order: usize,
   /// The containing block's fragment the scene paints, which holds the boxes hoisted to it.
   pub(crate) fragment_index: usize,
 }
@@ -329,7 +320,7 @@ impl PropertyTrees {
   ) {
     let escaped: Vec<EffectId> = self
       .effect_chain(effect)
-      .take_while(|&id| !container.path.starts_with(&self.effect(id).owner))
+      .take_while(|&id| !self.effect(id).owner.contains(&container.order))
       .filter(|&id| self.effect(id).output_clip != clip)
       .collect();
 
@@ -408,7 +399,7 @@ mod tests {
 
   use super::{ClipKind, EffectKind, NodeProperties};
   use crate::{
-    context::RenderContext,
+    context::BoxStyle,
     layout::{node::Node, tree::RenderNode},
     resources::font::Fonts,
     scene::{PaintItemKind, Scene, StackingContextNode},
@@ -431,7 +422,7 @@ mod tests {
   /// Lays out `node` under [`STYLES`].
   fn scene(node: Node) -> Scene {
     let fonts = Fonts::default();
-    let context = RenderContext::builder()
+    let context = BoxStyle::builder()
       .fonts(fonts.snapshot())
       .sizing(
         SizingContext::builder()
@@ -464,7 +455,7 @@ mod tests {
               PaintItemKind::Context(_) | PaintItemKind::CollapsedBorders(_) => None,
             },
           ))
-          .find(|node| node.path == path)
+          .find(|node| node.path_in(&scene.root) == path)
           .map(|node| node.properties)
       };
 

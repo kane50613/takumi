@@ -186,9 +186,9 @@ pub(crate) struct InlineItemsBuilder<'c> {
 }
 
 impl<'c> InlineItemsBuilder<'c> {
-  pub(crate) fn new() -> Self {
+  pub(crate) fn with_capacity(capacity: usize) -> Self {
     Self {
-      items: InlineItems::new(),
+      items: InlineItems::with_capacity(capacity),
       text: String::new(),
       boxes: Vec::new(),
       bidi_context: Vec::new(),
@@ -804,7 +804,7 @@ impl<'c> InlineItemsBuilder<'c> {
   /// Blink's `Exit`: closes the contexts `node` opened.
   fn exit(&mut self, node: Option<&'c RenderNode>) {
     while let Some(context) = self.bidi_context.last()
-      && context.node.map(|node| node.context.box_id()) == node.map(|node| node.context.box_id())
+      && context.node.map(|node| node.order) == node.map(|node| node.order)
     {
       let (layout_object, exit) = (context.layout_object, context.exit);
 

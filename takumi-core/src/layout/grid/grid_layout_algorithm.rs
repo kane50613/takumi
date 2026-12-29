@@ -9,6 +9,10 @@
 #[cfg(feature = "fragmentation")]
 mod fragmentation;
 
+mod baselines;
+mod track_geometry;
+
+use super::layout_grid::LayoutGrid;
 use std::{
   mem::{swap, take},
   rc::Rc,
@@ -48,7 +52,7 @@ use crate::{
       },
     },
     layout_result::{
-      BlockEdge, InlineEdge, LayoutResult, LogicalStaticPosition, OutOfFlowCandidate,
+      FragmentContent, LayoutResult, LogicalStaticPosition, OutOfFlowCandidate, PlacedChild,
     },
     layout_style::{LayoutLength, LayoutStyle},
     length_utils::{FitContentMode, LengthResolver, child_available_size, margins_for},
@@ -66,14 +70,15 @@ use crate::{
 };
 
 use GridTrackSizingDirection::{ForColumns, ForRows};
-
-/// What a grid keeps of its last layout to place its out-of-flow boxes in their grid areas.
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct GridGeometry {
-  layout_data: GridLayoutData,
-  direction: Direction,
-  inline_size: LayoutUnit,
-}
+use baselines::{
+  BaselineCollectionPhase, GridBaselineAccumulator, extra_margin_for_baseline,
+  first_baseline_or_synthesize, item_baseline, set_track_baseline, synthesized_baseline,
+  track_baseline,
+};
+pub(crate) use track_geometry::GridGeometry;
+use track_geometry::{
+  alignment_offset_for_out_of_flow, compute_out_of_flow_item_containing_rect, logical_rect,
+};
 
 /// What Blink's `ComputeGridGeometry` hands `PlaceGridItems`: the grid's items, its tracks, which
 /// fragmentation moves, and the finalized layout subtree its subgrids lay out in.
@@ -88,6 +93,7 @@ struct GridLayoutState {
 impl GridLayoutState {
   fn geometry(&self, direction: Direction, inline_size: LayoutUnit) -> GridGeometry {
     GridGeometry {
+      placement_data: Rc::clone(&self.placement_data),
       direction,
       inline_size,
       layout_data: self.layout_data.clone(),
@@ -150,7 +156,9 @@ fn validate_min_max_sizes_cache(
     .layout_data
     .is_subgrid_with_standalone_axis(direction)
   {
-    let layout_grid = &mut tree.node_state_mut(tree_node.node).layout_grid;
+    let Some(layout_grid) = &mut tree.node_state_mut(tree_node.node).layout_grid else {
+      return should_invalidate_min_max_sizes_cache;
+    };
 
     if !should_invalidate_min_max_sizes_cache {
       should_invalidate_min_max_sizes_cache =
@@ -161,14 +169,6 @@ fn validate_min_max_sizes_cache(
     }
   }
   should_invalidate_min_max_sizes_cache
-}
-
-/// Blink's `BaselineCollectionPhase`: which items a baseline pass measures.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum BaselineCollectionPhase {
-  BaselinesForTrackSizing,
-  FinalBaselines,
-  BaselinesForStandaloneAxes,
 }
 
 /// Blink's `BlockSizeDependentGridItem`.
@@ -207,223 +207,6 @@ impl ItemMeasure {
         track_baseline - baseline - self.extra_margin_for_baseline
       })
   }
-}
-
-/// A laid-out item waiting to be placed.
-struct PlacedChild {
-  node: NodeId,
-  location: Point<LayoutUnit>,
-  result: Rc<LayoutResult>,
-}
-
-/// Blink's `GridBaselineAccumulator`.
-#[derive(Default)]
-struct GridBaselineAccumulator {
-  first_fallback_baseline: Option<(usize, usize, LayoutUnit)>,
-  last_fallback_baseline: Option<(usize, usize, LayoutUnit)>,
-  first_major_baseline: Option<(usize, LayoutUnit)>,
-  last_major_baseline: Option<(usize, LayoutUnit)>,
-  first_minor_baseline: Option<(usize, LayoutUnit)>,
-  last_minor_baseline: Option<(usize, LayoutUnit)>,
-  first_set_index: Option<usize>,
-  last_set_index: Option<usize>,
-}
-
-impl GridBaselineAccumulator {
-  /// Blink's `Accumulate` for an item at `block_offset` laid out as `result`. Every in-flow item
-  /// has a definite area, so the fallbacks compare start and end lines.
-  fn accumulate(&mut self, item: &GridItemData, result: &LayoutResult, block_offset: LayoutUnit) {
-    let area = &item.resolved_position;
-    let (row_start, column_start) = (area.rows.start_line(), area.columns.start_line());
-    let (row_end, column_end) = (area.rows.end_line(), area.columns.end_line());
-
-    if self
-      .first_fallback_baseline
-      .is_none_or(|(row, column, _)| (row_start, column_start) < (row, column))
-    {
-      self.first_fallback_baseline = Some((
-        row_start,
-        column_start,
-        block_offset + first_baseline_or_synthesize(item, result),
-      ));
-    }
-    if self
-      .last_fallback_baseline
-      .is_none_or(|(row, column, _)| row_end > row || (row_end == row && column_end >= column))
-    {
-      self.last_fallback_baseline = Some((
-        row_end,
-        column_end,
-        block_offset + last_baseline_or_synthesize(item, result),
-      ));
-    }
-
-    let (begin, end) = item.set_indices(ForRows);
-
-    if self.first_set_index.is_none_or(|index| begin < index) {
-      self.first_set_index = Some(begin);
-    }
-    if self.last_set_index.is_none_or(|index| end - 1 > index) {
-      self.last_set_index = Some(end - 1);
-    }
-  }
-
-  /// Blink's `AccumulateRows`.
-  fn accumulate_rows(&mut self, layout_data: &GridLayoutData) {
-    let rows = &layout_data.rows;
-
-    for index in 0..rows.set_count() {
-      let set_offset = rows.set_offset(index);
-
-      if let Some(baseline) = layout_data.major_baseline(ForRows, index) {
-        let baseline = set_offset + baseline;
-
-        self.first_major_baseline.get_or_insert((index, baseline));
-        self.last_major_baseline = Some((index, baseline));
-      }
-      if let Some(baseline) = layout_data.minor_baseline(ForRows, index) {
-        let baseline = set_offset
-          + rows
-            .calculate_set_span_size(index, index + 1)
-            .unwrap_or_default()
-          - baseline;
-
-        self.first_minor_baseline.get_or_insert((index, baseline));
-        self.last_minor_baseline = Some((index, baseline));
-      }
-    }
-  }
-
-  fn first_baseline(&self) -> Option<LayoutUnit> {
-    [self.first_major_baseline, self.first_minor_baseline]
-      .into_iter()
-      .flatten()
-      .find(|&(index, _)| Some(index) == self.first_set_index)
-      .map(|(_, baseline)| baseline)
-      .or(
-        self
-          .first_fallback_baseline
-          .map(|(_, _, baseline)| baseline),
-      )
-  }
-
-  fn last_baseline(&self) -> Option<LayoutUnit> {
-    [self.last_minor_baseline, self.last_major_baseline]
-      .into_iter()
-      .flatten()
-      .find(|&(index, _)| Some(index) == self.last_set_index)
-      .map(|(_, baseline)| baseline)
-      .or(self.last_fallback_baseline.map(|(_, _, baseline)| baseline))
-  }
-}
-
-/// A scroll container's baseline clamped to its border box, as Blink's `LogicalBoxFragment` gives
-/// it.
-fn clamped_baseline(
-  item: &GridItemData,
-  baseline: Option<LayoutUnit>,
-  block_size: LayoutUnit,
-) -> Option<LayoutUnit> {
-  baseline.map(|baseline| {
-    if item.style.is_scroll_container() {
-      baseline.min(block_size).max(LayoutUnit::ZERO)
-    } else {
-      baseline
-    }
-  })
-}
-
-/// Blink's `FirstBaselineOrSynthesize` for an alphabetic baseline: the block-end edge when the
-/// item has none.
-fn first_baseline_or_synthesize(item: &GridItemData, result: &LayoutResult) -> LayoutUnit {
-  clamped_baseline(item, result.first_baseline, result.size.block_size)
-    .unwrap_or(result.size.block_size)
-}
-
-fn last_baseline_or_synthesize(item: &GridItemData, result: &LayoutResult) -> LayoutUnit {
-  clamped_baseline(item, result.last_baseline, result.size.block_size)
-    .unwrap_or(result.size.block_size)
-}
-
-/// Blink's `GetLogicalBaseline` in `direction`'s baseline writing mode. A column baseline lies in
-/// `vertical-lr` or `vertical-rl`, which a horizontal item has no baseline in.
-fn item_baseline(
-  item: &GridItemData,
-  direction: GridTrackSizingDirection,
-  grid_direction: Direction,
-  result: &LayoutResult,
-) -> LayoutUnit {
-  match direction {
-    ForColumns => synthesized_baseline(direction, grid_direction, result.size.inline_size),
-    ForRows => first_baseline_or_synthesize(item, result),
-  }
-}
-
-/// Blink's `GetSynthesizedLogicalBaseline`.
-fn synthesized_baseline(
-  direction: GridTrackSizingDirection,
-  grid_direction: Direction,
-  block_size: LayoutUnit,
-) -> LayoutUnit {
-  match (direction, grid_direction) {
-    (ForColumns, Direction::Ltr) => LayoutUnit::ZERO,
-    _ => block_size,
-  }
-}
-
-/// The margin before an item's baseline in `direction`'s baseline writing mode.
-fn baseline_margin(margins: LogicalBoxStrut, direction: GridTrackSizingDirection) -> LayoutUnit {
-  match direction {
-    ForColumns => margins.inline_start,
-    ForRows => margins.block_start,
-  }
-}
-
-/// Blink's `GetTrackBaseline`: the baseline of the set `item` starts in for its major group, or
-/// ends in for its minor one.
-fn track_baseline(
-  item: &GridItemData,
-  layout_data: &GridLayoutData,
-  direction: GridTrackSizingDirection,
-) -> Option<LayoutUnit> {
-  let (begin_set_index, end_set_index) = item.set_indices(direction);
-
-  match item.baseline_group(direction) {
-    BaselineGroup::Major => layout_data.major_baseline(direction, begin_set_index),
-    BaselineGroup::Minor => layout_data.minor_baseline(direction, end_set_index - 1),
-  }
-}
-
-/// Blink's `SetTrackBaseline`.
-fn set_track_baseline(
-  item: &GridItemData,
-  direction: GridTrackSizingDirection,
-  baseline: LayoutUnit,
-  layout_data: &mut GridLayoutData,
-) {
-  let (begin_set_index, end_set_index) = item.set_indices(direction);
-
-  match item.baseline_group(direction) {
-    BaselineGroup::Major => layout_data.set_major_baseline(direction, begin_set_index, baseline),
-    BaselineGroup::Minor => layout_data.set_minor_baseline(direction, end_set_index - 1, baseline),
-  }
-}
-
-/// Blink's `GetExtraMarginForBaseline`: what the subgrids `subgridded_item` lies in add before its
-/// baseline, its own margin, from the edge of its baseline-sharing group.
-fn extra_margin_for_baseline(
-  margins: LogicalBoxStrut,
-  subgridded_item: &GridItemData,
-  track_collection: &GridTrackCollection,
-) -> LayoutUnit {
-  let direction = track_collection.direction;
-  let (begin_set_index, end_set_index) = subgridded_item.set_indices(direction);
-  let subgrid_extra_margin = match subgridded_item.baseline_group(direction) {
-    BaselineGroup::Major => track_collection.start_extra_margin(begin_set_index),
-    BaselineGroup::Minor => track_collection.end_extra_margin(end_set_index),
-  };
-
-  subgrid_extra_margin + baseline_margin(margins, direction)
 }
 
 /// Blink's `AlignmentOffset`.
@@ -530,247 +313,22 @@ fn calculate_automatic_repetitions(
   usize::try_from(count).unwrap_or(0).max(1)
 }
 
-/// Blink's `ComputeTrackSizesInRange`: each set's size per track, as a quotient and remainder of
-/// raw values.
-fn track_sizes_in_range(
-  track_collection: &GridTrackCollection,
-  range_begin_set_index: usize,
-  range_set_count: usize,
-) -> Vec<(i32, i32)> {
-  (range_begin_set_index..range_begin_set_index + range_set_count)
-    .map(|index| {
-      let set_track_count = track_collection.set_track_count(index) as i32;
-      let set_size = (track_collection.set_offset(index + 1)
-        - track_collection.set_offset(index)
-        - track_collection.gutter_size * set_track_count)
-        .clamp_negative_to_zero();
-
-      (
-        set_size.raw_value() / set_track_count,
-        set_size.raw_value() % set_track_count,
-      )
-    })
-    .collect()
-}
-
-/// Blink's `ComputeTrackOffsetInRange`.
-fn track_offset_in_range(
-  track_collection: &GridTrackCollection,
-  range_begin_set_index: usize,
-  range_set_count: usize,
-  offset_in_range: usize,
-) -> LayoutUnit {
-  if range_set_count == 0 || offset_in_range == 0 {
-    return LayoutUnit::ZERO;
-  }
-
-  let floor_set_track_count = offset_in_range / range_set_count;
-  let remaining_track_count = offset_in_range % range_set_count;
-  let mut index_offset = track_collection.gutter_size * offset_in_range as i32;
-
-  for (index, (quotient, remainder)) in
-    track_sizes_in_range(track_collection, range_begin_set_index, range_set_count)
-      .into_iter()
-      .enumerate()
-  {
-    let set_count = (floor_set_track_count + usize::from(remaining_track_count > index)) as i32;
-
-    index_offset += LayoutUnit::from_raw_value(set_count.min(remainder) + set_count * quotient);
-  }
-
-  index_offset
-}
-
-/// Blink's `TrackOffset`.
-fn track_offset(
-  track_collection: &GridTrackCollection,
-  range_index: usize,
-  offset_in_range: usize,
-  snap_to_end_of_track: bool,
-) -> LayoutUnit {
-  let range = &track_collection.ranges[range_index];
-  let mut offset = if offset_in_range == range.track_count {
-    track_collection.set_offset(range.begin_set_index + range.set_count)
-  } else {
-    track_collection.set_offset(range.begin_set_index)
-      + track_offset_in_range(
-        track_collection,
-        range.begin_set_index,
-        range.set_count,
-        offset_in_range,
-      )
-  };
-
-  if snap_to_end_of_track && (range.set_count > 0 || range_index > 0) {
-    offset -= track_collection.gutter_size;
-  }
-  offset
-}
-
-/// Blink's `TrackStartOffset`.
-fn track_start_offset(
-  track_collection: &GridTrackCollection,
-  range_index: usize,
-  offset_in_range: usize,
-) -> LayoutUnit {
-  if track_collection.range_count() == 0 {
-    return track_collection.set_offset(0);
-  }
-
-  let is_end_of_last_range = offset_in_range == track_collection.ranges[range_index].track_count
-    && range_index == track_collection.range_count() - 1;
-
-  track_offset(
-    track_collection,
-    range_index,
-    offset_in_range,
-    is_end_of_last_range,
-  )
-}
-
-/// Blink's `TrackEndOffset`.
-fn track_end_offset(
-  track_collection: &GridTrackCollection,
-  range_index: usize,
-  offset_in_range: usize,
-) -> LayoutUnit {
-  if track_collection.range_count() == 0 {
-    return track_collection.set_offset(0);
-  }
-
-  track_offset(
-    track_collection,
-    range_index,
-    offset_in_range,
-    offset_in_range != 0 || range_index != 0,
-  )
-}
-
-/// Blink's `ComputeOutOfFlowItemContainingRect`: the grid area `item` resolves its insets against,
-/// within `padding_box_rect`.
-fn compute_out_of_flow_item_containing_rect(
-  placement_data: &GridPlacementData,
-  layout_data: &GridLayoutData,
-  padding_box_rect: LogicalRect,
-  item: &mut GridItemData,
-) -> LogicalRect {
-  item.compute_out_of_flow_item_placement(&layout_data.columns, placement_data);
-  item.compute_out_of_flow_item_placement(&layout_data.rows, placement_data);
-
-  let mut rect = padding_box_rect;
-  let edges = |placement: GridItemIndices,
-               offsets: GridItemIndices,
-               track_collection: &GridTrackCollection| {
-    (
-      placement
-        .begin
-        .zip(offsets.begin)
-        .map(|(range, offset)| track_start_offset(track_collection, range, offset)),
-      placement
-        .end
-        .zip(offsets.end)
-        .map(|(range, offset)| track_end_offset(track_collection, range, offset)),
-    )
-  };
-  let (inline_start, inline_end) = edges(
-    item.column_placement.range_index,
-    item.column_placement.offset_in_range,
-    &layout_data.columns,
-  );
-  let (block_start, block_end) = edges(
-    item.row_placement.range_index,
-    item.row_placement.offset_in_range,
-    &layout_data.rows,
-  );
-
-  // Blink's `ShiftInlineStartEdgeTo` and the rest.
-  if let Some(edge) = inline_start {
-    rect.size.inline_size =
-      (rect.offset.inline_offset + rect.size.inline_size - edge).clamp_negative_to_zero();
-    rect.offset.inline_offset = edge;
-  }
-  if let Some(edge) = inline_end {
-    rect.size.inline_size = (edge - rect.offset.inline_offset).clamp_negative_to_zero();
-  }
-  if let Some(edge) = block_start {
-    rect.size.block_size =
-      (rect.offset.block_offset + rect.size.block_size - edge).clamp_negative_to_zero();
-    rect.offset.block_offset = edge;
-  }
-  if let Some(edge) = block_end {
-    rect.size.block_size = (edge - rect.offset.block_offset).clamp_negative_to_zero();
-  }
-  rect
-}
-
-/// Blink's `AlignmentOffsetForOutOfFlow`.
-fn alignment_offset_for_out_of_flow(
-  inline_axis_edge: AxisEdge,
-  block_axis_edge: AxisEdge,
-  container_size: LogicalSize,
-  static_position: &mut LogicalStaticPosition,
-) {
-  match inline_axis_edge {
-    AxisEdge::Start | AxisEdge::FirstBaseline => static_position.inline_edge = InlineEdge::Start,
-    AxisEdge::Center => {
-      static_position.inline_edge = InlineEdge::Center;
-      static_position.offset.inline_offset += container_size.inline_size / 2;
-    }
-    AxisEdge::End => {
-      static_position.inline_edge = InlineEdge::End;
-      static_position.offset.inline_offset += container_size.inline_size;
-    }
-  }
-
-  match block_axis_edge {
-    AxisEdge::Start | AxisEdge::FirstBaseline => static_position.block_edge = BlockEdge::Start,
-    AxisEdge::Center => {
-      static_position.block_edge = BlockEdge::Center;
-      static_position.offset.block_offset += container_size.block_size / 2;
-    }
-    AxisEdge::End => {
-      static_position.block_edge = BlockEdge::End;
-      static_position.offset.block_offset += container_size.block_size;
-    }
-  }
-}
-
-/// A physical rectangle in a box `inline_size` wide as a logical one in `direction`.
-fn logical_rect(
-  origin: Point<LayoutUnit>,
-  size: Size<LayoutUnit>,
-  direction: Direction,
-  inline_size: LayoutUnit,
-) -> LogicalRect {
-  let inline_offset = match direction {
-    Direction::Ltr => origin.x,
-    Direction::Rtl => inline_size - origin.x - size.width,
-  };
-
-  LogicalRect::new(inline_offset, origin.y, size.width, size.height)
-}
-
 impl<'r> LayoutTree<'r> {
-  /// The grid area an out-of-flow `node` resolves its insets against, else `containing_block`.
+  /// The grid area an out-of-flow `node` resolves its insets against.
   pub(crate) fn grid_area(
     &self,
+    geometry: &GridGeometry,
     container: NodeId,
     node: NodeId,
     containing_block: ContainingBlock,
     previously_consumed_block_size: LayoutUnit,
   ) -> ContainingBlock {
-    let container_state = self.node_state(container);
-    let (Some(geometry), Some(placement_data)) = (
-      container_state.grid_geometry.as_deref(),
-      container_state.layout_grid.last_placement_data(),
-    ) else {
-      return containing_block;
-    };
+    let placement_data = &geometry.placement_data;
     let container_style = self.layout_style(container);
     let (direction, inline_size) = (geometry.direction, geometry.inline_size);
     let mut item = GridItemData::new(
       node,
-      Rc::clone(self.layout_style_rc(node)),
+      self.layout_style(node),
       container_style,
       self.is_replaced(node),
     );
@@ -784,6 +342,7 @@ impl<'r> LayoutTree<'r> {
         inline_size,
       ),
       &mut item,
+      self.layout_style(node),
     );
     let x = match direction {
       Direction::Ltr => rect.offset.inline_offset,
@@ -805,7 +364,7 @@ pub(crate) struct GridLayoutAlgorithm<'t, 'r> {
   tree: &'t mut LayoutTree<'r>,
   node: NodeId,
   space: &'t ConstraintSpace,
-  style: Rc<LayoutStyle>,
+  style: &'r LayoutStyle,
   grid_style: Rc<GridStyle>,
   border_padding: LogicalBoxStrut,
   /// The border-box inline size, none while sizing intrinsically.
@@ -858,9 +417,9 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
     input: &FragmentationLayoutInput,
     min_max_sizes: &mut MinMaxSizesFn<'_, 'r>,
   ) -> Self {
-    let style = Rc::clone(tree.layout_style_rc(node));
+    let style = tree.layout_style(node);
     let grid_style = style.grid.clone().unwrap_or_default();
-    let resolver = LengthResolver::new(space, &style);
+    let resolver = LengthResolver::new(space, style);
     let border_padding = resolver.border_padding;
     let inline_size = (!is_intrinsic)
       .then(|| resolver.inline_size_for_fragment(&mut |size_type| min_max_sizes(tree, size_type)));
@@ -916,12 +475,12 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
     #[cfg(feature = "fragmentation")]
     let builder = {
       let mut builder =
-        BoxFragmentBuilder::new(space, &style, border_padding, input.break_token.clone());
+        BoxFragmentBuilder::new(space, style, border_padding, input.break_token.clone());
 
       builder.has_non_visible_block_overflow = tree.has_non_visible_block_overflow(node);
       setup_fragment_builder_for_fragmentation(
         space,
-        &style,
+        style,
         inline_size.unwrap_or_default(),
         &mut builder,
       );
@@ -959,7 +518,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
     let input = FragmentationLayoutInput::default();
     let mut needs_to_compute_min_max_sizes = false;
 
-    LengthResolver::new(space, &subgrid.style).inline_size_for_fragment(&mut |_| {
+    LengthResolver::new(space, tree.layout_style(node)).inline_size_for_fragment(&mut |_| {
       needs_to_compute_min_max_sizes = true;
       MinMaxSizesResult::default()
     });
@@ -995,7 +554,8 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
     if let Some(sizes) = tree
       .node_state(node)
       .layout_grid
-      .cached_subgrid_min_max_sizes()
+      .as_deref()
+      .and_then(LayoutGrid::cached_subgrid_min_max_sizes)
     {
       return sizes;
     }
@@ -1012,6 +572,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
     tree
       .node_state_mut(node)
       .layout_grid
+      .get_or_insert_default()
       .set_subgrid_min_max_sizes_cache(sizes, &sizing_tree.node(index).layout_data);
     sizes
   }
@@ -1029,7 +590,8 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
     if let Some(sizes) = tree
       .node_state(node)
       .layout_grid
-      .cached_subgrid_min_max_sizes()
+      .as_deref()
+      .and_then(LayoutGrid::cached_subgrid_min_max_sizes)
     {
       return sizes.max_size;
     }
@@ -1047,6 +609,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
     tree
       .node_state_mut(node)
       .layout_grid
+      .get_or_insert_default()
       .set_subgrid_min_max_sizes_cache(
         MinMaxSizes::both(block_size),
         &sizing_tree.node(index).layout_data,
@@ -1079,7 +642,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
     parent_gutter_size: LayoutUnit,
   ) -> LayoutUnit {
     calculate_gutter_size(
-      &self.style,
+      self.style,
       &self.grid_style,
       self.grid_available_size,
       direction,
@@ -1150,8 +713,8 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
   /// Blink's `BuildGridLineResolver`: this grid's, a subgrid's in its area of the grid `parent` resolves.
   fn build_grid_line_resolver(
     &self,
-    parent: Option<(&GridLineResolver, GridArea)>,
-  ) -> GridLineResolver {
+    parent: Option<(&Rc<GridLineResolver>, GridArea)>,
+  ) -> Rc<GridLineResolver> {
     let subgrid_area = parent
       .as_ref()
       .map_or_else(GridArea::default, |(_, area)| *area);
@@ -1159,11 +722,11 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
       self.compute_automatic_repetitions(subgrid_area.columns, ForColumns);
     let row_auto_repetitions = self.compute_automatic_repetitions(subgrid_area.rows, ForRows);
 
-    match parent {
+    Rc::new(match parent {
       Some((parent_line_resolver, subgrid_area)) => GridLineResolver::for_subgrid(
         Rc::clone(&self.grid_style),
         self.direction(),
-        parent_line_resolver,
+        Rc::clone(parent_line_resolver),
         subgrid_area,
         column_auto_repetitions,
         row_auto_repetitions,
@@ -1174,7 +737,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
         column_auto_repetitions,
         row_auto_repetitions,
       ),
-    }
+    })
   }
 
   /// Blink's `GridNode::ConstructGridItems`: the in-flow children as items placed as `line_resolver`
@@ -1182,7 +745,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
   /// out-of-flow children, and whether an item is a subgrid.
   fn construct_grid_items(
     &mut self,
-    line_resolver: &GridLineResolver,
+    line_resolver: &Rc<GridLineResolver>,
     must_invalidate_placement_cache: &mut bool,
     mut out_of_flow_children: Option<&mut Vec<NodeId>>,
   ) -> (GridItems, Rc<GridPlacementData>, bool) {
@@ -1190,12 +753,9 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
     let mut has_nested_subgrid = false;
 
     for &child in self.tree.child_nodes(self.node).iter() {
-      let child_style = Rc::clone(self.tree.layout_style_rc(child));
+      let child_style = self.tree.layout_style(child);
 
       if child_style.display == Display::None {
-        if self.space.cache_slot == CacheSlot::Layout {
-          self.tree.hide(child);
-        }
         continue;
       }
       if child_style.is_out_of_flow() {
@@ -1208,8 +768,8 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
       let item = GridItemData::new_in_grid(
         child,
         child_style,
-        &self.style,
-        &self.style,
+        self.style,
+        self.style,
         self.tree.is_replaced(child),
         line_resolver.has_standalone_axis(ForColumns),
         line_resolver.has_standalone_axis(ForRows),
@@ -1219,15 +779,12 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
       grid_items.append(item);
     }
 
-    let placement_styles: Vec<Rc<LayoutStyle>> = [Rc::clone(&self.style)]
-      .into_iter()
-      .chain(grid_items.iter().map(|item| Rc::clone(&item.style)))
-      .collect();
     let cached_placement_data = self
       .tree
       .node_state(self.node)
       .layout_grid
-      .cached_placement_data(&placement_styles)
+      .as_deref()
+      .and_then(|grid| grid.cached_placement_data())
       .filter(|placement_data| {
         !*must_invalidate_placement_cache && placement_data.line_resolver == *line_resolver
       })
@@ -1237,9 +794,12 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
     *must_invalidate_placement_cache |= cached_placement_data.is_none();
 
     let placement_data = cached_placement_data.unwrap_or_else(|| {
-      let item_styles: Vec<&LayoutStyle> = grid_items.iter().map(|item| &*item.style).collect();
+      let item_styles: Vec<&LayoutStyle> = grid_items
+        .iter()
+        .map(|item| self.tree.layout_style(item.node))
+        .collect();
       let placement_data = Rc::new(
-        GridPlacement::new(&self.grid_style, line_resolver.clone())
+        GridPlacement::new(&self.grid_style, Rc::clone(line_resolver))
           .run_auto_placement_algorithm(&item_styles),
       );
 
@@ -1247,7 +807,8 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
         .tree
         .node_state_mut(self.node)
         .layout_grid
-        .set_cached_placement_data(Rc::clone(&placement_data), placement_styles);
+        .get_or_insert_default()
+        .set_cached_placement_data(Rc::clone(&placement_data));
       placement_data
     });
 
@@ -1280,9 +841,9 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
       for subgrid_item in subgrid_node.grid_items.iter() {
         let mut subgridded_item = GridItemData::new_in_grid(
           subgrid_item.node,
-          Rc::clone(&subgrid_item.style),
-          &current_item.style,
-          &self.style,
+          self.tree.layout_style(subgrid_item.node),
+          self.tree.layout_style(current_item.node),
+          self.style,
           self.tree.is_replaced(subgrid_item.node),
           current_item.must_consider_grid_items_for_column_sizing,
           current_item.must_consider_grid_items_for_row_sizing,
@@ -1378,7 +939,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
   fn build_grid_sizing_subtree(
     &mut self,
     sizing_tree: &mut GridSizingTree,
-    line_resolver: &GridLineResolver,
+    line_resolver: &Rc<GridLineResolver>,
     out_of_flow_children: Option<&mut Vec<NodeId>>,
     subgrid_data: Option<SubgriddedItemData>,
     mut must_invalidate_placement_cache: bool,
@@ -1388,7 +949,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
       (
         GridItems::default(),
         Rc::new(
-          GridPlacement::new(&self.grid_style, line_resolver.clone())
+          GridPlacement::new(&self.grid_style, Rc::clone(line_resolver))
             .run_auto_placement_algorithm(&[]),
         ),
         false,
@@ -1531,7 +1092,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
       range_indices.end.unwrap_or(0),
       self.gutter_size(direction, parent_track_collection.gutter_size),
       margins_for(
-        &self.style,
+        self.style,
         self.space.percentage_resolution_inline_size,
         self.direction(),
       ),
@@ -1691,7 +1252,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
     let direction = track_collection.direction;
     let geometry = GridTrackSizingAlgorithm::compute_first_set_geometry(
       track_collection,
-      &self.style,
+      self.style,
       self.available_size(direction),
       self.border_padding_start(direction),
     );
@@ -1713,7 +1274,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
     let mut space = ConstraintSpace::for_child(
       self.space,
       containing_grid_area_size.inline_size,
-      item.style.direction,
+      self.tree.layout_style(item.node).direction,
     );
 
     space.is_new_formatting_context = true;
@@ -1742,7 +1303,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
     containing_grid_area_size: AvailableLogicalSize,
   ) -> AvailableLogicalSize {
     let margins = margins_for(
-      &subgrid.style,
+      self.tree.layout_style(subgrid.node),
       containing_grid_area_size.inline_size,
       self.direction(),
     );
@@ -1863,7 +1424,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
     direction: GridTrackSizingDirection,
     item: &mut GridItemData,
   ) -> LayoutUnit {
-    let item_style = Rc::clone(&item.style);
+    let item_style = self.tree.layout_style(item.node);
     let measure = {
       let (subgridded_item, parent_layout_data) = if item.is_subgridded_to_parent_grid {
         let subgridded_item_data = sizing_tree.lookup_subgridded_item_data(item);
@@ -1882,7 +1443,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
       let track_collection = parent_layout_data.collection(direction);
       let (begin_set_index, end_set_index) = subgridded_item.set_indices(direction);
       let margins = margins_for(
-        &item_style,
+        item_style,
         space.percentage_resolution_inline_size,
         self.direction(),
       );
@@ -1943,7 +1504,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
   ) -> LayoutUnit {
     let direction = measure.direction;
     let is_for_columns = direction == ForColumns;
-    let item_style = Rc::clone(&item.style);
+    let item_style = self.tree.layout_style(item.node);
     let special_spanning_criteria = !item.is_spanning_auto_minimum_track(direction)
       || (item.is_spanning_flexible_track(direction) && item.span_size(direction) > 1);
     let (main_length, min_length, overflow) = if is_for_columns {
@@ -1978,7 +1539,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
       | LayoutLength::Calculated(_) => {}
     }
 
-    let resolver = LengthResolver::new(&measure.space, &item_style);
+    let resolver = LengthResolver::new(&measure.space, item_style);
 
     if !min_length.is_auto() || !overflow.is_clip_or_visible() || special_spanning_criteria {
       if !is_for_columns {
@@ -2061,7 +1622,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
         subgrid_index,
         &measure.space,
       );
-      let block_size = LengthResolver::new(&measure.space, &item.style)
+      let block_size = LengthResolver::new(&measure.space, self.tree.layout_style(item.node))
         .block_size_for_fragment(
           Some(intrinsic_block_size),
           measure.space.available_inline_size,
@@ -2110,7 +1671,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
         &measure.space,
       );
 
-      LengthResolver::new(&measure.space, &item.style)
+      LengthResolver::new(&measure.space, self.tree.layout_style(item.node))
         .min_and_max_content_contribution(&mut |_| MinMaxSizesResult::new(sizes, false))
     } else {
       self
@@ -2219,7 +1780,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
 
     let mut grid_items = take(&mut sizing_tree.node_mut(index).grid_items);
     let algorithm = GridTrackSizingAlgorithm::new(
-      &self.style,
+      self.style,
       self.grid_available_size,
       self.grid_min_available_size,
       sizing_constraint,
@@ -2455,7 +2016,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
         range_indices.end.unwrap_or(0),
         self.gutter_size(direction, parent_track_collection.gutter_size),
         margins_for(
-          &self.style,
+          self.style,
           self.space.percentage_resolution_inline_size,
           self.direction(),
         ),
@@ -2613,7 +2174,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
             .0
         };
         let margins = margins_for(
-          &item.style,
+          self.tree.layout_style(item.node),
           space.percentage_resolution_inline_size,
           self.direction(),
         );
@@ -2635,7 +2196,11 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
       // Blink's `MeasureAndStoreItemBaseline`. A column baseline is always synthesized.
       let has_synthesized_baseline = direction == ForColumns || result.first_baseline.is_none();
 
-      item.set_alignment_fallback(direction, has_synthesized_baseline);
+      item.set_alignment_fallback(
+        direction,
+        self.tree.layout_style(item.node),
+        has_synthesized_baseline,
+      );
       if !item.is_baseline_aligned(direction) {
         continue;
       }
@@ -2654,7 +2219,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
     }
 
     self.space.is_initial_block_size_indefinite
-      && LengthResolver::new(self.space, &self.style)
+      && LengthResolver::new(self.space, self.style)
         .block_size_for_fragment(None, self.inline_size, None)
         .is_some()
   }
@@ -2669,9 +2234,10 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
       .tree
       .node_state(self.node)
       .layout_grid
-      .last_placement_data()
+      .as_deref()
+      .and_then(|grid| grid.cached_placement_data())
     {
-      Some(placement_data) => placement_data.line_resolver.clone(),
+      Some(placement_data) => Rc::clone(&placement_data.line_resolver),
       None => self.build_grid_line_resolver(None),
     };
     let mut out_of_flow_children = Vec::new();
@@ -2769,7 +2335,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
       && self.style.min_size.height.is_auto();
 
     if self.grid_available_size.block_size.is_none() || applies_auto_min_size {
-      let block_size = LengthResolver::new(self.space, &self.style)
+      let block_size = LengthResolver::new(self.space, self.style)
         .block_size_for_fragment(Some(intrinsic_block_size), self.inline_size, None)
         .unwrap_or(intrinsic_block_size);
       let content_block_size =
@@ -2857,7 +2423,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
       let (space, mut containing_grid_area) =
         self.create_constraint_space_for_layout(item, layout_data, layout_subtree);
       let margins = margins_for(
-        &item.style,
+        self.tree.layout_style(item.node),
         space.percentage_resolution_inline_size,
         self.direction(),
       );
@@ -2926,6 +2492,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
 
       baseline_accumulator.accumulate(item, &result, containing_grid_area.offset.block_offset);
       children.push(PlacedChild {
+        fragment_index: result.fragment_index(),
         node: item.node,
         location,
         result,
@@ -2983,11 +2550,11 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
     for child in out_of_flow_children {
       let mut item = GridItemData::new(
         child,
-        Rc::clone(self.tree.layout_style_rc(child)),
-        &self.style,
+        self.tree.layout_style(child),
+        self.style,
         self.tree.is_replaced(child),
       );
-      let position = item.style.position;
+      let position = self.tree.layout_style(item.node).position;
       let containing_block_rect = ((claims.absolute && position == Position::Absolute)
         || (claims.fixed && position == Position::Fixed))
         .then(|| {
@@ -2996,6 +2563,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
             &grid_state.layout_data,
             padding_box_rect,
             &mut item,
+            self.tree.layout_style(child),
           )
         });
       let mut static_position = LogicalStaticPosition {
@@ -3047,8 +2615,8 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
       (children, baselines),
     );
     let inline_size = self.inline_size.unwrap_or_default();
-    let style = Rc::clone(&self.style);
-    let mut resolver = LengthResolver::new(self.space, &style);
+    let style = self.style;
+    let mut resolver = LengthResolver::new(self.space, style);
 
     resolver.border_padding = self.border_padding_for_size(resolver.border_padding);
 
@@ -3070,36 +2638,25 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
       self.place_out_of_flow_items(&grid_state, block_size, out_of_flow_children);
 
     out_of_flow.extend(candidates);
-    self.tree.node_state_mut(self.node).grid_geometry =
-      Some(Rc::new(grid_state.geometry(self.direction(), inline_size)));
+    let geometry = grid_state.geometry(self.direction(), inline_size);
     self.keep_break_token_data(grid_state, intrinsic_block_size, held_out_of_flow);
 
     let size = LogicalSize::new(inline_size, fragment_block_size);
-    let mut result = LayoutResult::of_box(size, &style, self.space);
+    let mut result = LayoutResult::of_box(size, style, self.space);
+    result.content = Some(FragmentContent::Grid(Rc::new(geometry)));
 
+    if self.space.cache_slot == CacheSlot::Layout {
+      result.children = children;
+    }
     out_of_flow = self.tree.lay_out_container_out_of_flow(
       (self.node, self.fragment_index()),
-      &self.style,
-      size,
+      self.style,
+      &mut result,
       self.space,
       out_of_flow,
       #[cfg(feature = "fragmentation")]
       &mut self.builder,
     );
-
-    if self.space.cache_slot == CacheSlot::Layout {
-      let fragment_index = self.fragment_index();
-
-      for child in children {
-        self.tree.place_child(
-          child.node,
-          child.result.fragment_index(),
-          fragment_index,
-          child.location,
-          &child.result,
-        );
-      }
-    }
 
     result.intrinsic_block_size = self.fragment_intrinsic_block_size(intrinsic_block_size);
     result.bfc_line_offset = self.space.bfc_offset.line_offset;

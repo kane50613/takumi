@@ -18,12 +18,11 @@ pub use self::document::*;
 use self::outlines::Outlines;
 use crate::{
   Fonts,
-  context::RenderContext,
+  context::BoxStyle,
+  diagnostics::Warnings,
   error::Result,
   geometry::Size,
-  layout::{
-    inline::GraphemeImages, needs::RenderNeeds, node::Node, omissions::Omissions, tree::RenderNode,
-  },
+  layout::{inline::GraphemeImages, needs::RenderNeeds, node::Node, omissions, tree::RenderNode},
   resources::{cache::Cache, image::ImageSource as DecodedImage},
   scene::Scene,
   style::{Affine, ComputedStyle, FontFamily, Lang, SizingContext, StyleSheet},
@@ -84,8 +83,9 @@ impl PaintTree {
 
 impl PaintTreeOptions<'_> {
   /// The styled render tree of `node`.
-  fn into_render_tree(self) -> RenderNode {
-    let context = RenderContext::builder()
+  fn into_render_tree(self, warnings: &Warnings) -> RenderNode {
+    let context = BoxStyle::builder()
+      .warnings(warnings.clone())
       .fonts(
         self
           .fonts
@@ -105,16 +105,16 @@ impl PaintTreeOptions<'_> {
 }
 
 /// What `options.node` needs fetched before it paints; see [`RenderNode::needs`].
-pub fn paint_tree_needs(options: PaintTreeOptions<'_>) -> RenderNeeds {
-  options.into_render_tree().needs()
+pub fn paint_tree_needs(options: PaintTreeOptions<'_>, warnings: &Warnings) -> RenderNeeds {
+  options.into_render_tree(warnings).needs()
 }
 
 /// Lays out `options.node` and records what painting it would draw.
-pub fn paint_tree(options: PaintTreeOptions<'_>) -> Result<PaintTree> {
+pub fn paint_tree(options: PaintTreeOptions<'_>, warnings: &Warnings) -> Result<PaintTree> {
   let viewport = options.viewport;
-  let root = options.into_render_tree();
+  let root = options.into_render_tree(warnings);
 
-  Omissions::default().report(&root);
+  omissions::report(&root);
 
   let scene = Scene::lay_out(root, viewport, false)?;
   let Size { width, height } = scene.size;
@@ -122,35 +122,38 @@ pub fn paint_tree(options: PaintTreeOptions<'_>) -> Result<PaintTree> {
     Some(paint) => walk::recorded(&scene, paint)?.is_some(),
     None => false,
   };
-  let mut walker = walk::Walker::new((!has_root).then(|| PaintNode {
-    id: 0,
-    parent: None,
-    element: None,
-    transform: Affine::IDENTITY.to_cols_array(),
-    width,
-    height,
-    bounds: PaintRect {
-      x: 0.0,
-      y: 0.0,
+  let mut walker = walk::Walker::new(
+    &scene,
+    (!has_root).then(|| PaintNode {
+      id: 0,
+      parent: None,
+      element: None,
+      transform: Affine::IDENTITY.to_cols_array(),
       width,
       height,
-    },
-    drawables: Vec::new(),
-    children: Vec::new(),
-    kind: NodeKind::Box {
-      content_box: PaintRect {
+      bounds: PaintRect {
         x: 0.0,
         y: 0.0,
         width,
         height,
       },
-      outline: Vec::new(),
-      effects: None,
-      overflow_clip: None,
-    },
-  }));
+      drawables: Vec::new(),
+      children: Vec::new(),
+      kind: NodeKind::Box {
+        content_box: PaintRect {
+          x: 0.0,
+          y: 0.0,
+          width,
+          height,
+        },
+        outline: Vec::new(),
+        effects: None,
+        overflow_clip: None,
+      },
+    }),
+  );
 
-  walker.scene(&scene, &[])?;
+  walker.walk()?;
   walker.link();
 
   let (fonts, data) = walker.fonts.finish();

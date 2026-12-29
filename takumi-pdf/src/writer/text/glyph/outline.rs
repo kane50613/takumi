@@ -10,7 +10,7 @@ use crate::writer::{
   text::{Font, GlyphId},
 };
 
-pub(crate) fn glyph_path(font: Font, glyph: GlyphId) -> Option<Path> {
+pub(crate) fn glyph_path(font: &Font, glyph: GlyphId) -> Option<Path> {
   let outline_glyphs = font.outline_glyphs();
   let mut path_builder = PathBuilder::new();
 
@@ -28,7 +28,7 @@ pub(crate) fn glyph_path(font: Font, glyph: GlyphId) -> Option<Path> {
 
 /// Draw an outline-based glyph on a surface.
 pub(crate) fn draw_glyph(
-  font: Font,
+  font: &Font,
   glyph: GlyphId,
   base_transform: Affine,
   surface: &mut Surface,

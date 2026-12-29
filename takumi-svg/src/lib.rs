@@ -53,7 +53,7 @@ use std::{borrow::Cow, fmt::NumBuffer, io, mem, rc::Rc, str, sync::Arc};
 pub use render::{SvgOptions, render};
 use rustc_hash::FxHashMap;
 use takumi_core::{
-  context::RenderContext,
+  context::{BoxStyle, ResolvedStyle},
   filter::ColorMatrix,
   geometry::{PathCommand, Rect, Size},
   painter::{BoxFrame, FillShape, StrokeStyle},
@@ -979,7 +979,7 @@ impl SvgDocument {
   pub(crate) fn filter(
     &mut self,
     filters: &[Filter],
-    context: &RenderContext,
+    context: &BoxStyle,
     size: Size<f32>,
     restore_opaque_alpha: bool,
   ) -> io::Result<Vec<String>> {
@@ -1054,7 +1054,7 @@ impl SvgDocument {
   fn function_chain_filter(
     &mut self,
     filters: &[&Filter],
-    context: &RenderContext,
+    context: &BoxStyle,
     size: Size<f32>,
     restore_opaque_alpha: bool,
   ) -> io::Result<String> {
@@ -1093,7 +1093,7 @@ impl SvgDocument {
     filter: &Filter,
     input: &str,
     result: &str,
-    context: &RenderContext,
+    context: &ResolvedStyle,
     size: Size<f32>,
   ) {
     let sizing = &context.sizing;

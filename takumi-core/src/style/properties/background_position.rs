@@ -3,11 +3,11 @@ use std::fmt;
 use cssparser::{Parser, Token, match_ignore_ascii_case};
 
 use crate::{
-  context::RenderContext,
+  context::ResolvedStyle,
   style::{
     AbsoluteColor, ComputedValue, FromCss, Length, ListInterpolationStrategy, MathExpr, ParseMode,
     ParseResult, SizingContext, SpacePair, ToCss, impl_length_variant, parse_comma_list,
-    tw::TailwindPropertyParser, unexpected_token,
+    unexpected_token,
   },
 };
 
@@ -46,7 +46,7 @@ pub enum PositionComponent {
 
 impl PositionComponent {
   /// Where this component lands in `available` space, `auto` centring.
-  pub fn resolve(self, context: &RenderContext, available: f32) -> f32 {
+  pub fn resolve(self, context: &ResolvedStyle, available: f32) -> f32 {
     match Length::from(self) {
       Length::Auto => available * 0.5,
       length => length.to_px(&context.sizing, available),
@@ -146,50 +146,6 @@ impl PositionValue {
       Length::from(self.0.x.clone()).to_px(sizing, width),
       Length::from(self.0.y.clone()).to_px(sizing, height),
     )
-  }
-}
-
-impl TailwindPropertyParser for PositionValue {
-  fn parse_tw(token: &str) -> Option<Self> {
-    match token {
-      "top-left" => Some(Self::from_keywords(
-        PositionKeywordX::Left,
-        PositionKeywordY::Top,
-      )),
-      "top" => Some(Self::from_keywords(
-        PositionKeywordX::Center,
-        PositionKeywordY::Top,
-      )),
-      "top-right" => Some(Self::from_keywords(
-        PositionKeywordX::Right,
-        PositionKeywordY::Top,
-      )),
-      "left" => Some(Self::from_keywords(
-        PositionKeywordX::Left,
-        PositionKeywordY::Center,
-      )),
-      "center" => Some(Self::from_keywords(
-        PositionKeywordX::Center,
-        PositionKeywordY::Center,
-      )),
-      "right" => Some(Self::from_keywords(
-        PositionKeywordX::Right,
-        PositionKeywordY::Center,
-      )),
-      "bottom-left" => Some(Self::from_keywords(
-        PositionKeywordX::Left,
-        PositionKeywordY::Bottom,
-      )),
-      "bottom" => Some(Self::from_keywords(
-        PositionKeywordX::Center,
-        PositionKeywordY::Bottom,
-      )),
-      "bottom-right" => Some(Self::from_keywords(
-        PositionKeywordX::Right,
-        PositionKeywordY::Bottom,
-      )),
-      _ => None,
-    }
   }
 }
 

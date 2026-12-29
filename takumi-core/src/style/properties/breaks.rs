@@ -9,46 +9,34 @@ use crate::style::{
   impl_css_enum, lerp,
 };
 
-/// A `break-before` or `break-after` value, Blink's `EBreakBetween`.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-#[non_exhaustive]
-pub enum BreakBetween {
-  /// No forced break, and none avoided.
-  #[default]
-  Auto,
-  /// Avoid a break in any fragmentation context.
-  Avoid,
-  /// Avoid a page break.
-  AvoidPage,
-  /// Avoid a column break.
-  AvoidColumn,
-  /// Force a column break.
-  Column,
-  /// Force a page break.
-  Page,
-  /// Force a page break to a left page.
-  Left,
-  /// Force a page break to a right page.
-  Right,
-  /// Force a page break to a recto page.
-  Recto,
-  /// Force a page break to a verso page.
-  Verso,
+impl_css_enum! {
+  /// A `break-before` or `break-after` value, Blink's `EBreakBetween`.
+  #[derive(Debug, Clone, Copy, PartialEq, Default)]
+  #[non_exhaustive]
+  pub enum BreakBetween {
+    /// No forced break, and none avoided.
+    #[default]
+    Auto => "auto",
+    /// Avoid a break in any fragmentation context.
+    Avoid => "avoid",
+    /// Avoid a page break.
+    AvoidPage => "avoid-page",
+    /// Avoid a column break.
+    AvoidColumn => "avoid-column",
+    /// Force a column break.
+    Column => "column",
+    /// Force a page break.
+    Page => "page" | "always",
+    /// Force a page break to a left page.
+    Left => "left",
+    /// Force a page break to a right page.
+    Right => "right",
+    /// Force a page break to a recto page.
+    Recto => "recto",
+    /// Force a page break to a verso page.
+    Verso => "verso",
+  }
 }
-
-impl_css_enum!(
-  BreakBetween,
-  "auto" => BreakBetween::Auto,
-  "avoid" => BreakBetween::Avoid,
-  "avoid-page" => BreakBetween::AvoidPage,
-  "avoid-column" => BreakBetween::AvoidColumn,
-  "column" => BreakBetween::Column,
-  "page" | "always" => BreakBetween::Page,
-  "left" => BreakBetween::Left,
-  "right" => BreakBetween::Right,
-  "recto" => BreakBetween::Recto,
-  "verso" => BreakBetween::Verso
-);
 
 impl BreakBetween {
   /// Whether the value forces a page break, as Blink's `IsForcedBreakValue` decides when paginated.
@@ -65,28 +53,22 @@ impl BreakBetween {
   }
 }
 
-/// A `break-inside` value, Blink's `EBreakInside`.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-#[non_exhaustive]
-pub enum BreakInside {
-  /// The box may be split across pages.
-  #[default]
-  Auto,
-  /// Avoid a break inside the box in any fragmentation context.
-  Avoid,
-  /// Avoid a page break inside the box.
-  AvoidPage,
-  /// Avoid a column break inside the box.
-  AvoidColumn,
+impl_css_enum! {
+  /// A `break-inside` value, Blink's `EBreakInside`.
+  #[derive(Debug, Clone, Copy, PartialEq, Default)]
+  #[non_exhaustive]
+  pub enum BreakInside {
+    /// The box may be split across pages.
+    #[default]
+    Auto => "auto",
+    /// Avoid a break inside the box in any fragmentation context.
+    Avoid => "avoid",
+    /// Avoid a page break inside the box.
+    AvoidPage => "avoid-page",
+    /// Avoid a column break inside the box.
+    AvoidColumn => "avoid-column",
+  }
 }
-
-impl_css_enum!(
-  BreakInside,
-  "auto" => BreakInside::Auto,
-  "avoid" => BreakInside::Avoid,
-  "avoid-page" => BreakInside::AvoidPage,
-  "avoid-column" => BreakInside::AvoidColumn
-);
 
 impl BreakInside {
   /// Whether the value avoids a page break, as Blink's `IsAvoidBreakValue` decides when paginated.
@@ -154,24 +136,20 @@ impl ToCss for MinLines {
   }
 }
 
-/// A `box-decoration-break` value, deciding how box decorations paint across
-/// page fragments.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-#[non_exhaustive]
-pub enum BoxDecorationBreak {
-  /// Decorations paint as if the box were unfragmented, then get sliced: the
-  /// edge at a break is open.
-  #[default]
-  Slice,
-  /// Every fragment paints its own complete decorations.
-  Clone,
+impl_css_enum! {
+  /// A `box-decoration-break` value, deciding how box decorations paint across
+  /// page fragments.
+  #[derive(Debug, Clone, Copy, PartialEq, Default)]
+  #[non_exhaustive]
+  pub enum BoxDecorationBreak {
+    /// Decorations paint as if the box were unfragmented, then get sliced: the
+    /// edge at a break is open.
+    #[default]
+    Slice => "slice",
+    /// Every fragment paints its own complete decorations.
+    Clone => "clone",
+  }
 }
-
-impl_css_enum!(
-  BoxDecorationBreak,
-  "slice" => BoxDecorationBreak::Slice,
-  "clone" => BoxDecorationBreak::Clone
-);
 
 /// A `page` value: the named page a box starts on, Blink's `ComputedStyle::Page`. `auto` names
 /// none, so the box takes its container's.

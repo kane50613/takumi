@@ -7,8 +7,7 @@ use std::{mem::take, sync::Arc};
 use self::reader::{Frame, Lzw, Reader};
 use super::{
   DecodeError, DecodeFailure, DecodeResult, DecodeTarget, DetectedImageFormat, Dispose, FrameInfo,
-  MAX_ANIMATION_FRAMES, MAX_ANIMATION_TOTAL_PIXELS, check_dimensions, check_max_dimensions,
-  detect_image_format, fit_to_target,
+  ImageLimits, detect_image_format, fit_to_target,
 };
 use crate::resources::image_buffer::ImageBuffer;
 
@@ -17,8 +16,11 @@ pub(crate) fn is_gif(bytes: &[u8]) -> bool {
 }
 
 /// Checks that the first frame decodes, without drawing a canvas only to discard it.
-pub(crate) fn gif_first_frame_size(bytes: &[u8]) -> DecodeResult<Option<(u32, u32)>> {
-  let mut reader = Reader::new(bytes)?;
+pub(crate) fn gif_first_frame_size(
+  bytes: &[u8],
+  limits: ImageLimits,
+) -> DecodeResult<Option<(u32, u32)>> {
+  let mut reader = Reader::new(bytes, limits)?;
   let Some(frame) = reader.next()? else {
     return Ok(None);
   };
@@ -27,14 +29,14 @@ pub(crate) fn gif_first_frame_size(bytes: &[u8]) -> DecodeResult<Option<(u32, u3
 }
 
 #[cfg(feature = "svg")]
-pub(crate) fn gif_dimensions(bytes: &[u8]) -> DecodeResult<(u32, u32)> {
-  Ok(Reader::new(bytes)?.size)
+pub(crate) fn gif_dimensions(bytes: &[u8], limits: ImageLimits) -> DecodeResult<(u32, u32)> {
+  Ok(Reader::new(bytes, limits)?.size)
 }
 
-pub(crate) fn gif_frame_infos(bytes: &[u8]) -> DecodeResult<Box<[FrameInfo]>> {
-  let mut reader = Reader::new(bytes)?;
+pub(crate) fn gif_frame_infos(bytes: &[u8], limits: ImageLimits) -> DecodeResult<Box<[FrameInfo]>> {
+  let mut reader = Reader::new(bytes, limits)?;
   let mut frames = Vec::new();
-  while frames.len() < MAX_ANIMATION_FRAMES {
+  loop {
     match reader.next_info() {
       Ok(Some(info)) => frames.push(info),
       Err(error) if frames.is_empty() => return Err(error),
@@ -104,18 +106,20 @@ impl Frame<'_> {
 /// Emits the canvas after each requested frame, before disposal.
 pub(crate) fn decode_gif_frames(
   bytes: &[u8],
+  limits: ImageLimits,
   skip: usize,
   limit: Option<usize>,
   target: Option<DecodeTarget>,
   push: &mut dyn FnMut(Arc<ImageBuffer>),
 ) -> DecodeResult<bool> {
-  let mut reader = Reader::new(bytes)?;
+  let mut reader = Reader::new(bytes, limits)?;
   let (width, height) = reader.size;
   let target = target.filter(|target| target.shrinks(width, height));
   let mut canvas = vec![0; (width * height * 4) as usize];
   let mut lzw = Lzw::default();
   let mut pushed = 0;
-  for index in 0..MAX_ANIMATION_FRAMES {
+  let mut index = 0;
+  loop {
     if limit == Some(pushed) {
       return Ok(false);
     }
@@ -130,7 +134,8 @@ pub(crate) fn decode_gif_frames(
       Err(_) => return Ok(true),
     };
     let dispose = frame.info.dispose;
-    if index < skip {
+    index += 1;
+    if index <= skip {
       match dispose {
         Dispose::Keep => frame.draw(&mut canvas, reader.size, indices),
         Dispose::Background => frame.clear(&mut canvas, reader.size),
@@ -159,7 +164,7 @@ pub(crate) fn decode_gif_frames(
     push(Arc::new(buffer.ok_or(DecodeError::InvalidBuffer)?));
     pushed += 1;
     if last {
-      return Ok(limit != Some(pushed) && index + 1 < MAX_ANIMATION_FRAMES);
+      return Ok(limit != Some(pushed));
     }
     if let Some(previous) = saved {
       canvas = previous;
@@ -167,18 +172,18 @@ pub(crate) fn decode_gif_frames(
       frame.clear(&mut canvas, reader.size);
     }
   }
-  Ok(false)
 }
 
 /// Decodes a frame whose pixels do not depend on earlier frames.
 pub(crate) fn decode_gif_frame_alone(
   bytes: &[u8],
+  limits: ImageLimits,
   index: usize,
   target: Option<DecodeTarget>,
 ) -> Option<ImageBuffer> {
-  let mut reader = Reader::new(bytes).ok()?;
+  let mut reader = Reader::new(bytes, limits).ok()?;
   for _ in 0..index {
-    reader.read().ok()??;
+    reader.next_info().ok()??;
   }
   let frame = reader.next().ok()??;
   let (width, height) = reader.size;
@@ -237,7 +242,12 @@ mod tests {
       bytes.extend_from_slice(b"\x2c\x00\x00\x00\x00\x00\x20\x00\x20\x00\x02\x02\x44\x01\x00");
     }
     bytes.push(b'\x3b');
-    assert_eq!(gif_frame_infos(&bytes).unwrap().len(), 4);
+    assert_eq!(
+      gif_frame_infos(&bytes, ImageLimits::default())
+        .unwrap()
+        .len(),
+      4
+    );
   }
 
   #[test]
@@ -245,14 +255,14 @@ mod tests {
     let bytes = oversized_frame_gif();
 
     assert!(matches!(
-      decode_gif_frames(&bytes, 0, None, None, &mut |_| {}),
+      decode_gif_frames(&bytes, ImageLimits::default(), 0, None, None, &mut |_| {}),
       Err(DecodeError::OverBudget(65535, 65535))
     ));
     assert!(matches!(
-      gif_frame_infos(&bytes),
+      gif_frame_infos(&bytes, ImageLimits::default()),
       Err(DecodeError::OverBudget(65535, 65535))
     ));
-    assert!(decode_gif_frame_alone(&bytes, 0, None).is_none());
+    assert!(decode_gif_frame_alone(&bytes, ImageLimits::default(), 0, None).is_none());
   }
 
   #[test]
@@ -260,11 +270,20 @@ mod tests {
     let bytes = oversized_frame_gif();
     let truncated = &bytes[..bytes.len() - 2];
     assert_eq!(
-      gif_frame_infos(truncated).unwrap_err().failure(),
+      gif_frame_infos(truncated, ImageLimits::default())
+        .unwrap_err()
+        .failure(),
       Some(DecodeFailure::Truncated)
     );
     assert!(matches!(
-      decode_gif_frames(truncated, 0, None, None, &mut |_| {}),
+      decode_gif_frames(
+        truncated,
+        ImageLimits::default(),
+        0,
+        None,
+        None,
+        &mut |_| {}
+      ),
       Err(DecodeError::OverBudget(65535, 65535))
     ));
   }
@@ -274,9 +293,12 @@ mod tests {
     let mut bytes = b"GIF89a\x04\0\x02\0\x80\0\0\0\0\0\xff\xff\xff".to_vec();
     bytes.extend(b"\x2c\0\0\0\0\x01\0\x01\0\0\x02\x02\x44\x01\0");
     bytes.push(0x2c);
-    assert_eq!(gif_first_frame_size(&bytes).unwrap(), Some((4, 2)));
+    assert_eq!(
+      gif_first_frame_size(&bytes, ImageLimits::default()).unwrap(),
+      Some((4, 2))
+    );
     bytes.truncate(bytes.len() - 4);
-    assert!(gif_first_frame_size(&bytes).is_err());
+    assert!(gif_first_frame_size(&bytes, ImageLimits::default()).is_err());
   }
 
   #[test]
@@ -309,22 +331,30 @@ mod tests {
       b"GIF89a\x02\0\x01\0\x80\0\0\0\0\0\xff\xff\xff\x2c\0\0\0\0\x02\0\x01\0\0\x02\x02\x44\x01"
         .to_vec();
     let failure = |data: &[u8]| {
-      decode_gif_frames(data, 0, None, None, &mut |_| {})
+      decode_gif_frames(data, ImageLimits::default(), 0, None, None, &mut |_| {})
         .unwrap_err()
         .failure()
     };
     assert_eq!(failure(&bytes), Some(DecodeFailure::Truncated));
     bytes.extend([0, 0x3b]);
     assert_eq!(failure(&bytes), Some(DecodeFailure::Malformed));
-    assert_eq!(gif_frame_infos(&bytes).unwrap().len(), 1);
+    assert_eq!(
+      gif_frame_infos(&bytes, ImageLimits::default())
+        .unwrap()
+        .len(),
+      1
+    );
   }
 
   #[test]
   fn a_complete_picture_survives_a_missing_terminator() {
     let bytes =
       b"GIF89a\x01\0\x01\0\x80\0\0\0\0\0\xff\xff\xff\x2c\0\0\0\0\x01\0\x01\0\0\x02\x02\x44\x01";
-    assert_eq!(gif_first_frame_size(bytes).unwrap(), Some((1, 1)));
-    assert!(decode_gif_frame_alone(bytes, 0, None).is_some());
+    assert_eq!(
+      gif_first_frame_size(bytes, ImageLimits::default()).unwrap(),
+      Some((1, 1))
+    );
+    assert!(decode_gif_frame_alone(bytes, ImageLimits::default(), 0, None).is_some());
   }
 
   #[test]
@@ -334,12 +364,19 @@ mod tests {
     let three_pixels = [&head[..], b"\x02\0\x0a"].concat();
 
     assert_eq!(
-      decode_gif_frames(&two_pixels, 0, None, None, &mut |_| {})
-        .unwrap_err()
-        .failure(),
+      decode_gif_frames(
+        &two_pixels,
+        ImageLimits::default(),
+        0,
+        None,
+        None,
+        &mut |_| {}
+      )
+      .unwrap_err()
+      .failure(),
       Some(DecodeFailure::Truncated)
     );
-    assert!(decode_gif_frame_alone(&three_pixels, 0, None).is_some());
+    assert!(decode_gif_frame_alone(&three_pixels, ImageLimits::default(), 0, None).is_some());
   }
 
   #[test]
@@ -347,9 +384,14 @@ mod tests {
     let bytes =
       b"GIF89a\x01\0\x01\0\x80\0\0\0\0\0\xff\xff\xff\x2c\0\0\0\0\x01\0\x01\0\0\x02\x02\x44\x01\0\
       \x2c\0\0\0\0\x01\0\x01\0\0\x02\x01\x3c\0\x3b";
-    assert_eq!(gif_frame_infos(bytes).unwrap().len(), 2);
+    assert_eq!(
+      gif_frame_infos(bytes, ImageLimits::default())
+        .unwrap()
+        .len(),
+      2
+    );
     assert_eq!(our_frames(bytes, 0), [(vec![0, 0, 0, 255], 1)]);
-    assert!(decode_gif_frame_alone(bytes, 1, None).is_none());
+    assert!(decode_gif_frame_alone(bytes, ImageLimits::default(), 1, None).is_none());
   }
 
   fn rgba_patch(width: u16, height: u16, rgba: [u8; 4]) -> Vec<u8> {
@@ -482,14 +524,21 @@ mod tests {
   }
 
   fn our_frames(bytes: &[u8], skip: usize) -> Vec<(Vec<u8>, u32)> {
-    let infos = gif_frame_infos(bytes).unwrap();
+    let infos = gif_frame_infos(bytes, ImageLimits::default()).unwrap();
     let mut frames = Vec::new();
-    let ended = decode_gif_frames(bytes, skip, None, None, &mut |buffer| {
-      frames.push((
-        buffer.data().to_vec(),
-        infos[skip + frames.len()].duration_ms,
-      ));
-    })
+    let ended = decode_gif_frames(
+      bytes,
+      ImageLimits::default(),
+      skip,
+      None,
+      None,
+      &mut |buffer| {
+        frames.push((
+          buffer.data().to_vec(),
+          infos[skip + frames.len()].duration_ms,
+        ));
+      },
+    )
     .unwrap();
     assert!(ended);
     frames
@@ -725,8 +774,15 @@ mod tests {
     );
 
     let mut frames = Vec::new();
-    let ended =
-      decode_gif_frames(&bytes, 0, Some(1), None, &mut |frame| frames.push(frame)).unwrap();
+    let ended = decode_gif_frames(
+      &bytes,
+      ImageLimits::default(),
+      0,
+      Some(1),
+      None,
+      &mut |frame| frames.push(frame),
+    )
+    .unwrap();
     assert!(!ended);
     assert_eq!(frames.len(), 1);
   }

@@ -9,7 +9,7 @@ use std::sync::{
 use crate::{
   geometry::CoverageMask,
   resources::{
-    cache::{ENTRY_OVERHEAD, KindStore, Weighed},
+    cache::{KindStore, Weighed},
     glyph::ResolvedGlyph,
     image::ImageCacheMode,
   },
@@ -35,8 +35,7 @@ pub(crate) fn default_mode() -> ImageCacheMode {
   }
 }
 
-/// The share of the glyph bytes one entry may take: a 32nd, what one shard of the cache holds on
-/// an eight-core machine, so a single raster cannot crowd out the glyphs.
+/// Limit each raster to a 32nd of the glyph budget so it cannot crowd out other glyphs.
 const ENTRY_SHARE: u64 = 32;
 
 /// The glyph bytes an entry's share is taken from, the old default glyph budget.
@@ -118,7 +117,7 @@ impl GlyphCache {
   ) -> CoverageMask<Arc<Vec<u8>>> {
     let cached = self.get_or_insert((key, GlyphKind::Mask), || {
       let mask = render();
-      let bytes = mask.alpha.capacity() + ENTRY_OVERHEAD;
+      let bytes = mask.alpha.capacity() + size_of::<Vec<u8>>();
 
       Some((CachedGlyph::Mask(mask.shared()), bytes))
     });

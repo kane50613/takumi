@@ -19,13 +19,15 @@ use takumi_bindings_common::{
   FontScope, FontStore, NeedsOutput, append_css,
   input::{ImageSource, ListedFonts, decode_images, retain_svg},
   number,
-  registrations::Retention,
   renderer::RendererOptions,
   source::{JsSourceCache, read_source},
+  source_cache::Pass,
   stylesheet,
-  warning::WarningLog,
+  warning::Reporter,
+  wasm_renderer,
 };
 use takumi_core::{
+  diagnostics::Warnings,
   layout::inline::GraphemeImages,
   paint_tree::{PaintTree, PaintTreeOptions, paint_tree, paint_tree_needs},
   resources::cache::Cache,
@@ -129,12 +131,18 @@ impl Painter {
     node: NodeType,
     mut options: RenderOptions,
     listed: Option<&ListedFonts>,
-    run: impl FnOnce(PaintTreeOptions<'_>) -> T,
+    pass: Pass,
+    warnings: &Warnings,
+    run: impl FnOnce(PaintTreeOptions<'_>, &Warnings) -> T,
   ) -> Result<T, js_sys::Error> {
-    let (node, document_css) = read_source(node.into(), &self.sources)?;
+    let (node, document_css) = read_source(node.into(), &self.sources, pass, warnings)?;
 
     options.css = append_css(options.css.take(), document_css);
-    let images = decode_images(&self.cache, options.images.as_deref().unwrap_or_default());
+    let images = decode_images(
+      warnings,
+      &self.cache,
+      options.images.as_deref().unwrap_or_default(),
+    );
     let lang = options
       .lang
       .as_deref()
@@ -160,150 +168,42 @@ impl Painter {
         .images(images)
         .grapheme_images(options.grapheme_images.unwrap_or_default())
         .cache(self.cache.clone())
-        .stylesheet(stylesheet(&self.cache, options.css, Vec::new()).map_err(map_error)?)
+        .stylesheet(stylesheet(warnings, &self.cache, options.css, Vec::new()).map_err(map_error)?)
         .font_families(options.font_families.map(FontFamily::from_names))
         .lang(lang)
         .build(),
+      warnings,
     ))
   }
 }
 
+wasm_renderer!(Painter);
+
 #[wasm_bindgen]
 impl Painter {
-  /// Creates a renderer with the bundled last-resort fonts.
-  #[wasm_bindgen(constructor)]
-  pub fn new(options: Option<RendererOptionsType>) -> Result<Painter, js_sys::Error> {
-    WarningLog::print_to_console();
-
-    let options: RendererOptions = options
-      .map(|options| from_value(options.into()).map_err(map_error))
-      .transpose()?
-      .unwrap_or_default();
-
-    let cache = options.cache();
-
-    Ok(Painter {
-      fonts: FontStore::new(cache.clone()).map_err(map_error)?,
-      cache,
-      sources: JsSourceCache::default(),
-    })
-  }
-
-  /// Registers a font (raw bytes or a details object), returning the families
-  /// it produced.
-  #[wasm_bindgen(js_name = registerFont)]
-  pub fn register_font(
-    &self,
-    font: FontType,
-    key: Option<String>,
-  ) -> Result<RegisteredFamiliesType, js_sys::Error> {
-    self
-      .fonts
-      .register_value(font, key.as_deref(), Retention::Pinned, None)
-  }
-
-  /// Registers a font a render's `fonts` list loaded under `key`, its file leased to `lease` and
-  /// evicted once no lease holds it and the renderer's cache needs the room.
-  #[wasm_bindgen(js_name = cacheFont)]
-  pub fn cache_font(
-    &self,
-    font: FontType,
-    key: &str,
-    lease: Option<u32>,
-  ) -> Result<RegisteredFamiliesType, js_sys::Error> {
-    self
-      .fonts
-      .register_value(font, Some(key), Retention::Evictable, lease)
-  }
-
-  /// The families a registration under `key` added, while the renderer holds its file. Leases the
-  /// file to `lease`, or with `pin` keeps it from eviction for good.
-  #[wasm_bindgen(js_name = cachedFonts)]
-  pub fn cached_fonts(
-    &self,
-    key: &str,
-    pin: bool,
-    lease: Option<u32>,
-  ) -> Result<Option<RegisteredFamiliesType>, js_sys::Error> {
-    self.fonts.cached_value(key, pin, lease)
-  }
-
-  /// Loads the `@font-face` file `url` names, as `needs` reported it, leased to `lease` and evicted
-  /// once no lease holds it and the renderer's cache needs the room.
-  #[wasm_bindgen(js_name = cacheFontFile)]
-  pub fn cache_font_file(
-    &self,
-    url: &str,
-    data: Vec<u8>,
-    lease: Option<u32>,
-  ) -> Result<(), js_sys::Error> {
-    self
-      .fonts
-      .cache_font_file(url, data, lease)
-      .map_err(map_error)
-  }
-
-  /// Whether the renderer still holds the `@font-face` file `url`, leasing it to `lease` when it
-  /// does.
-  #[wasm_bindgen(js_name = cachedFontFile)]
-  pub fn cached_font_file(&self, url: &str, lease: u32) -> bool {
-    self.fonts.cached_font_file(url, lease)
-  }
-
-  /// Opens a set of leases that keeps the font files a render uses from eviction until
-  /// `releaseFonts`.
-  #[wasm_bindgen(js_name = leaseFonts)]
-  pub fn lease_fonts(&self) -> u32 {
-    self.fonts.lease_fonts()
-  }
-
-  /// Releases the leases of the set `lease` names, evicting what no longer fits.
-  #[wasm_bindgen(js_name = releaseFonts)]
-  pub fn release_fonts(&self, lease: u32) {
-    self.fonts.release_fonts(lease);
-  }
-
-  /// Forgets the fonts registered under `keys` whose files no render leases, as a font with
-  /// `cache: "none"` asks once its render settles, returning those keys and the ones nothing is
-  /// registered under.
-  #[wasm_bindgen(js_name = dropFonts)]
-  pub fn drop_fonts(&self, keys: Vec<String>) -> Vec<String> {
-    self.fonts.drop_fonts(&keys)
-  }
-
-  /// What the renderer's caches hold and how their lookups went since it was created.
-  #[wasm_bindgen(js_name = cacheStats)]
-  pub fn cache_stats(&self) -> Result<CacheStatsType, js_sys::Error> {
-    self.fonts.cache_stats_value()
-  }
-
-  /// Removes every face registered under `family`, each `unicodeRange` subset alike, returning
-  /// whether it had any.
-  #[wasm_bindgen(js_name = unregisterFont)]
-  pub fn unregister_font(&self, family: &str) -> bool {
-    self.fonts.unregister_family(family)
-  }
-
-  /// Removes every registered font, leaving the bundled fallback font.
-  #[wasm_bindgen(js_name = clearFonts)]
-  pub fn clear_fonts(&self) -> Result<(), js_sys::Error> {
-    self.fonts.reset().map_err(map_error)
-  }
-
   /// Lays out a node tree and returns what painting it would draw.
   pub fn paint(
     &self,
     node: NodeType,
     options: Option<RenderOptionsType>,
   ) -> Result<RenderedPaint, js_sys::Error> {
-    let mut tree = self
-      .with_tree_options(node, RenderOptions::read(options)?, None, paint_tree)?
-      .map_err(map_error)?;
-    let raw = take(&mut tree.document)
-      .serialize(&Serializer::json_compatible())
-      .map_err(map_error)?;
+    Reporter::from_options(options.as_ref().map(AsRef::as_ref)).run(|warnings| {
+      let mut tree = self
+        .with_tree_options(
+          node,
+          RenderOptions::read(options)?,
+          None,
+          Pass::Render,
+          warnings,
+          paint_tree,
+        )?
+        .map_err(map_error)?;
+      let raw = take(&mut tree.document)
+        .serialize(&Serializer::json_compatible())
+        .map_err(map_error)?;
 
-    Ok(RenderedPaint { tree, raw })
+      Ok(RenderedPaint { tree, raw })
+    })
   }
 
   /// Reads the images a node tree looks up and the pending fonts its text loads.
@@ -313,18 +213,27 @@ impl Painter {
     options: Option<RenderOptionsType>,
     fonts: Option<ListedFontsType>,
   ) -> Result<RenderNeedsType, js_sys::Error> {
-    let listed = self.fonts.listed(fonts.map(Into::into))?;
-    let mut options = RenderOptions::read(options)?;
+    Reporter::from_options(options.as_ref().map(AsRef::as_ref)).run(|warnings| {
+      let listed = self.fonts.listed(fonts.map(Into::into))?;
+      let mut options = RenderOptions::read(options)?;
 
-    retain_svg(&mut options.images);
+      retain_svg(&mut options.images);
 
-    let needs = self.with_tree_options(node, options, listed.as_ref(), paint_tree_needs)?;
+      let needs = self.with_tree_options(
+        node,
+        options,
+        listed.as_ref(),
+        Pass::Needs,
+        warnings,
+        paint_tree_needs,
+      )?;
 
-    Ok(
-      to_value(&NeedsOutput::new(needs, listed.as_ref()))
-        .map_err(map_error)?
-        .unchecked_into(),
-    )
+      Ok(
+        to_value(&NeedsOutput::new(needs, listed.as_ref()))
+          .map_err(map_error)?
+          .unchecked_into(),
+      )
+    })
   }
 }
 

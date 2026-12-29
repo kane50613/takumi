@@ -11,7 +11,7 @@ use super::{
   view_box::PreserveAspectRatio,
 };
 use crate::{
-  context::RenderContext,
+  context::BoxStyle,
   geometry::{Rect, Size},
   resources::svg_size::ViewBox,
   style::{Affine, Length, Overflow, ParseMode},
@@ -280,7 +280,7 @@ impl SvgLayout<'_> {
   fn convert_use_content(
     &mut self,
     source: &Styled,
-    children_context: &RenderContext,
+    children_context: &BoxStyle,
     transform: Affine,
     scope: &Scope,
     is_context_element: bool,

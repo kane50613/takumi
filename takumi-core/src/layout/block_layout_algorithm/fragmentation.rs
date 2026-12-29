@@ -20,7 +20,7 @@ use crate::{
     fragmentation_layout_input::{ChildBreakToken, FragmentationLayoutInput},
     fragmentation_utils::{
       BlockChildIterator, FlexItemBreak, FragmentationChild, adjust_margins_for_fragmentation,
-      adjusted_margin_after_final_child_fragment, attempt_soft_break, break_before_child,
+      adjusted_margin_after_final_child_fragment, attempt_soft_break,
       calculate_break_appeal_before, calculate_break_between_value, finish_fragmentation,
       fragment_index, fragmentation_layout_input_for_child, is_break_inside, is_early_break_target,
       is_forced_break_value, move_past_breakpoint, setup_fragment_builder_for_fragmentation,
@@ -63,7 +63,7 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
       self.tree.has_non_visible_block_overflow(self.node);
     if setup_fragment_builder_for_fragmentation(
       self.space,
-      &self.style,
+      self.style,
       self.inline_size,
       &mut self.builder,
     ) {
@@ -89,8 +89,10 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
 
   /// Blink's `BlockChildIterator`: the children this fragment resumes or starts, with the tokens
   /// they resume at.
-  pub(super) fn block_child_entries(&self) -> BlockChildIterator {
-    BlockChildIterator::new(
+  pub(super) fn block_child_entries(
+    &self,
+  ) -> impl Iterator<Item = (NodeId, ChildBreakToken)> + use<> {
+    BlockChildIterator::nodes(
       self.tree.child_nodes(self.node),
       self.input.break_token.as_deref(),
     )
@@ -195,6 +197,24 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
     fragmentation_layout_input_for_child(child, token.clone(), self.input.early_break.as_deref())
   }
 
+  /// A forced break between siblings cannot be cancelled by the next child's
+  /// descendants. A break propagated from them is known only after layout.
+  pub(super) fn force_break_before(
+    &mut self,
+    child: Option<NodeId>,
+    value: BreakBetween,
+    previous: &mut PreviousInflowPosition,
+  ) -> bool {
+    if !is_forced_break_value(self.space, value) {
+      return false;
+    }
+    self
+      .builder
+      .add_break_before_child(child, BreakAppeal::Perfect, true);
+    self.consume_remaining_fragmentainer_space(previous);
+    true
+  }
+
   /// The forced break check of Blink's `HandleFloat` and `HandleOutOfFlowPositioned` for `child`.
   pub(super) fn breaks_before_float_or_out_of_flow(&mut self, child: NodeId) -> bool {
     if !self.space.has_block_fragmentation() {
@@ -228,7 +248,7 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
   /// Gives a float in a fragmentation context the pages it breaks across.
   pub(super) fn setup_float_for_fragmentation(
     &self,
-    unpositioned_float: &mut UnpositionedFloat<'_>,
+    unpositioned_float: &mut UnpositionedFloat<'r>,
     child: NodeId,
     token: &ChildBreakToken,
   ) {
@@ -238,7 +258,7 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
 
     unpositioned_float.fragmentation = Some(FloatFragmentation {
       node: child,
-      style: Rc::clone(self.tree.layout_style_rc(child)),
+      style: self.tree.layout_style(child),
       break_token: token.clone(),
       fragmentainer_block_size: self
         .builder
@@ -344,11 +364,11 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
     result: &LayoutResult,
     block_offset: LayoutUnit,
   ) {
-    let child_style = Rc::clone(self.tree.layout_style_rc(node));
+    let child_style = self.tree.layout_style(node);
 
     self
       .builder
-      .add_result(self.space, &child_style, result, block_offset);
+      .add_result(self.space, child_style, result, block_offset);
   }
 
   /// What Blink's `FragmentBuilder::PropagateFromFragment` reads off a line.
@@ -362,11 +382,11 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
     }
     if let Some((render_node, result)) = line.block_in_inline() {
       let node = self.tree.atomic_inline_node(render_node);
-      let child_style = Rc::clone(self.tree.layout_style_rc(node));
+      let child_style = self.tree.layout_style(node);
 
       self
         .builder
-        .propagate_result(self.space, &child_style, result, block_offset);
+        .propagate_result(self.space, child_style, result, block_offset);
     }
     // A line that resumes a block-in-inline in a parallel flow counts for neither `orphans` nor
     // `widows`, nor where the lines resume.
@@ -509,16 +529,7 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
     if has_container_separation {
       let break_between = calculate_break_between_value(child_style, result, &self.builder);
 
-      if is_forced_break_value(self.space, break_between) {
-        break_before_child(
-          self.space,
-          &mut self.builder,
-          child,
-          Some(result),
-          BreakAppeal::Perfect,
-          true,
-        );
-        self.consume_remaining_fragmentainer_space(previous);
+      if self.force_break_before(child.map(|(node, _)| node), break_between, previous) {
         return Ok(true);
       }
     }
