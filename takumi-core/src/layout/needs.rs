@@ -893,7 +893,7 @@ mod tests {
   }
 
   #[test]
-  fn reports_each_family_no_face_provides_but_no_generic_keyword() {
+  fn ignores_an_unassigned_sans_serif_family() {
     let needs = render_tree(
       [Node::text("a")],
       ".container { font-family: Missing, 'Geist Mono', missing, sans-serif, Absent }",
@@ -901,6 +901,17 @@ mod tests {
     .needs();
 
     assert_eq!(needs.unresolved_families, ["Missing", "Absent"]);
+  }
+
+  #[test]
+  fn a_named_font_does_not_assign_the_monospace_keyword() {
+    let needs = render_tree(
+      [Node::text("abc"), Node::text("123")],
+      ".container { font-family: monospace, monospace }",
+    )
+    .needs();
+
+    assert_eq!(needs.unresolved_families, ["monospace"]);
   }
 
   #[test]

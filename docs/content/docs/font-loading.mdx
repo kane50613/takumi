@@ -30,6 +30,8 @@ const image = await render(<div tw="font-mono">let x = 1;</div>, {
 await Bun.write("out.png", image);
 ```
 
+When `prepare` checks font coverage, it warns if no font claims `monospace`. A render that uses `loadFallbacks` checks coverage too. Set `generic: "monospace"` on a fixed-width font to avoid falling back to a proportional one.
+
 | Descriptor field | Effect                                                                                      |
 | ---------------- | ------------------------------------------------------------------------------------------- |
 | `name`           | The family name.                                                                            |

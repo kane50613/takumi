@@ -559,14 +559,21 @@ impl Fonts {
       .collect()
   }
 
-  /// The families `key` names that no face, loaded or pending, provides. Generic keywords resolve
-  /// through the fallback families, so they never count.
+  /// Missing named families and an unassigned monospace stack, whose fallback may be proportional.
   pub(crate) fn missing_families<'k>(
     &self,
     key: &'k FontFallbackKey,
   ) -> impl Iterator<Item = &'k str> + use<'_, 'k> {
     key.family.tokens().iter().filter_map(|token| match token {
       FontFamilyToken::Owned(name) if !self.has_family(name, &key.selection) => Some(name.as_str()),
+      FontFamilyToken::Generic(generic @ GenericFamilyType::Monospace)
+        if self
+          .registry
+          .get_font_data(&key.selection, generic.keyword(), true)
+          .is_none() =>
+      {
+        Some(generic.keyword())
+      }
       _ => None,
     })
   }

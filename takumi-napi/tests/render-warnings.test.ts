@@ -225,3 +225,15 @@ describe("a render without prepare", () => {
     expect(quotedOf(warnings, unresolvedFamily)).toEqual(["Missing"]);
   });
 });
+
+test("monospace warns until a font claims the generic family", async () => {
+  const renderer = new Renderer();
+  const source = line("code", "monospace");
+  const before = await prepareWarnings(source, options, renderer);
+
+  expect(before.warnings).toEqual([expect.stringContaining('generic: "monospace"')]);
+  await renderer.registerFont({ data: monoData, generic: "monospace" });
+  const after = await prepareWarnings(source, options, renderer);
+
+  expect(after.warnings).toEqual([]);
+});
