@@ -1,22 +1,9 @@
-import { backendNames } from "./options";
 import type { TakumiWarning, WarningOptions } from "@takumi-rs/helpers";
 import { type FailedImage, shownUrl, warn } from "@takumi-rs/helpers/renderer";
 export type { TakumiWarning, WarningOptions } from "@takumi-rs/helpers";
 export { warn };
 
 const shownCharacters = 20;
-
-/** Check options before the renderer splits them between preparation and drawing. */
-export function withWarnings<T extends WarningOptions>(
-  options: T,
-  caller: keyof typeof backendNames | undefined,
-): T {
-  if (caller && options.onWarning) {
-    warnUnknownOptions(caller, options, backendNames[caller]);
-  }
-
-  return options;
-}
 
 /** The binding calls this after leaving the render's collection scope. */
 export function bindingWarnings(
