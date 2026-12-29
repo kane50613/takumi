@@ -399,7 +399,7 @@ mod tests {
 
   use super::{ClipKind, EffectKind, NodeProperties};
   use crate::{
-    context::BoxStyle,
+    context::{BoxStyle, RenderResources},
     layout::{node::Node, tree::RenderNode},
     resources::font::Fonts,
     scene::{PaintItemKind, Scene, StackingContextNode},
@@ -422,17 +422,17 @@ mod tests {
   /// Lays out `node` under [`STYLES`].
   fn scene(node: Node) -> Scene {
     let fonts = Fonts::default();
-    let context = BoxStyle::builder()
-      .fonts(fonts.snapshot())
-      .sizing(
-        SizingContext::builder()
-          .viewport(Viewport::new((200, 200)))
-          .build(),
-      )
-      .stylesheet(Arc::new(
-        StyleSheet::parse(STYLES).expect("stylesheet parses"),
-      ))
-      .build();
+    let context = BoxStyle::root(
+      RenderResources::builder()
+        .fonts(fonts.snapshot())
+        .stylesheet(Arc::new(
+          StyleSheet::parse(STYLES).expect("stylesheet parses"),
+        ))
+        .build(),
+      SizingContext::builder()
+        .viewport(Viewport::new((200, 200)))
+        .build(),
+    );
 
     Scene::lay_out(
       RenderNode::from_node(&context, node),

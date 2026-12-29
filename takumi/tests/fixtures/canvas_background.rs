@@ -1,7 +1,10 @@
 use std::fs;
 use takumi::prelude::*;
 use takumi_core::{
-  context::BoxStyle, layout::tree::RenderNode, scene::Scene, style::SizingContext,
+  context::{BoxStyle, RenderResources},
+  layout::tree::RenderNode,
+  scene::Scene,
+  style::SizingContext,
 };
 use takumi_raster::render_scene;
 
@@ -79,10 +82,10 @@ fn canvas_background_and_content_share_root_opacity() {
     FromHtmlOptions::default(),
   ).unwrap();
   let viewport = Viewport::new((20, 20));
-  let context = BoxStyle::builder()
-    .fonts(CONTEXT.snapshot())
-    .sizing(SizingContext::builder().viewport(viewport).build())
-    .build();
+  let context = BoxStyle::root(
+    RenderResources::builder().fonts(CONTEXT.snapshot()).build(),
+    SizingContext::builder().viewport(viewport).build(),
+  );
   let root = RenderNode::from_initial_containing_block(&context, Node::container([html]));
   let scene = Scene::lay_out(root, viewport, true).unwrap();
   let image = render_scene(&scene).unwrap();

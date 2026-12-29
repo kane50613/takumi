@@ -7,6 +7,7 @@ use std::{
 use takumi_core::diagnostics::Warnings;
 
 use takumi_core::{
+  RenderOptions,
   html::{FromHtmlOptions, from_html},
   viewport::Viewport,
 };
@@ -74,7 +75,10 @@ fn sections(count: usize) -> String {
 fn live_bytes_per_pass(source: &str, early: usize, late: usize) -> Vec<[isize; 2]> {
   let (fonts, _) = load_fonts();
   let options = PdfOptions::builder()
-    .node(from_html(source, FromHtmlOptions::default()).expect("parse the document"))
+    .document(RenderOptions::new(
+      &fonts,
+      from_html(source, FromHtmlOptions::default()).expect("parse the document"),
+    ))
     .page(PageOptions {
       width: 320.0,
       height: 240.0,
@@ -87,7 +91,6 @@ fn live_bytes_per_pass(source: &str, early: usize, late: usize) -> Vec<[isize; 2
       )
       .expect("parse the header"),
     )
-    .fonts(&fonts)
     .build();
   let passes = RefCell::new(Vec::new());
 
@@ -141,11 +144,13 @@ fn a_total_pages_document_keeps_live_bytes_flat_through_both_passes() {
 fn live_bytes_left_by(source: &str) -> isize {
   let (fonts, _) = load_fonts();
   let render_once = || {
-    let options = PdfOptions::builder()
-      .node(from_html(source, FromHtmlOptions::default()).expect("parse the document"))
-      .viewport(Viewport::new((200, 100)))
-      .fonts(&fonts)
-      .build();
+    let options = PdfOptions::from(
+      RenderOptions::builder()
+        .node(from_html(source, FromHtmlOptions::default()).expect("parse the document"))
+        .viewport(Viewport::new((200, 100)))
+        .fonts(&fonts)
+        .build(),
+    );
 
     drop(crate::render(options, &Warnings::empty()).expect("the document renders"));
   };

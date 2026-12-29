@@ -40,7 +40,6 @@ mod coverage;
 pub use coverage::fuzzing;
 /// Debug drawing utilities
 mod debug_drawing;
-mod dithering;
 /// Filter rasterization (blur, drop-shadow, backdrop, color filters)
 mod filter;
 mod gif;
@@ -78,7 +77,6 @@ pub(crate) use background_drawing::*;
 pub(crate) use canvas::*;
 pub(crate) use components::*;
 pub(crate) use debug_drawing::*;
-pub use dithering::*;
 pub(crate) use filter::*;
 pub(crate) use image_drawing::*;
 pub(crate) use node_paint::*;

@@ -20,7 +20,7 @@ use typed_builder::TypedBuilder;
 #[cfg(not(feature = "rayon"))]
 use crate::render::sequential_frames;
 #[cfg(feature = "rayon")]
-use crate::render::{HeldSample, prepare_scenes, render_span};
+use crate::render::{HeldSample, render_span};
 /// Encode a sequence of RGBA frames into an animated WebP and write to `destination`.
 pub use crate::webp::write_animated_webp;
 use crate::{
@@ -994,14 +994,10 @@ impl Iterator for ChunkedFrames<'_, '_> {
     let chunk = &self.spans[self.next..(self.next + frame_batch_len()).min(self.spans.len())];
     self.next += chunk.len();
 
-    // `PreparedScene` is not `Send`: each worker prepares and reuses its own copy.
     let scenes = self.scenes;
     let samples: Vec<_> = chunk
       .par_iter()
-      .map_init(
-        || prepare_scenes(scenes),
-        |prepared, &span| render_span(prepared, span),
-      )
+      .map(|&span| render_span(scenes, span))
       .collect();
 
     // Only the last sample of a chunk can paint a span not yet rendered.
