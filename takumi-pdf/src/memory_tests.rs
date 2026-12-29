@@ -90,7 +90,7 @@ fn live_bytes_per_pass(source: &str, early: usize, late: usize) -> Vec<[isize; 2
     .build();
   let passes = RefCell::new(Vec::new());
 
-  render_settling(options, &|layout| {
+  render_settling(options, false, &|layout| {
     let pages = layout.page_count();
     let mut passes = passes.borrow_mut();
 

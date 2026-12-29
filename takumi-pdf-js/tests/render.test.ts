@@ -530,3 +530,72 @@ test("warns about an option it does not have", async () => {
     warn.mockRestore();
   }
 });
+
+test("onLayout counts the pages written, including prepared documents", async () => {
+  const content = rows(60);
+  const options = { size: { width: 400, height: 300 }, margin: 24 };
+  const counts: number[] = [];
+  const onLayout = async ({ pageCount }: { pageCount: number }) => {
+    await Promise.resolve();
+    counts.push(pageCount);
+  };
+  const full = await renderer.render(content, { ...options, onLayout });
+  const prepared = await renderer.prepare(content, { ...options, pageRanges: [2, 3] });
+  const range = await renderer.render(prepared, { onLayout });
+  const single = await renderer.render("<div></div>", {
+    viewport: { width: 80, height: 40 },
+    onLayout,
+  });
+
+  expect(counts).toEqual([pageCount(full), 2, 1]);
+  expect(pageCount(range)).toBe(2);
+  expect(pageCount(single)).toBe(1);
+  expect(full).toEqual(await renderer.render(content, options));
+  await expect(
+    renderer.render(content, { ...options, pageRanges: [999], onLayout }),
+  ).rejects.toThrow();
+  expect(counts).toHaveLength(3);
+});
+
+test("a rejected onLayout rejects the render", async () => {
+  await expect(
+    renderer.render("<div>Invoice</div>", {
+      onLayout: () => Promise.reject(new Error("too many pages")),
+    }),
+  ).rejects.toThrow("too many pages");
+});
+
+test("onLayout reports only body fragments on the selected pages", async () => {
+  const source =
+    '<div><div id="fixed" style="position:fixed;left:0;top:0;width:20px;height:10px">F</div><div id="body" style="height:400px;background:red"></div></div>';
+  const fragments: string[] = [];
+
+  await renderer.render(source, {
+    size: { width: 280, height: 180 },
+    margin: 30,
+    header: '<div id="head">Header</div>',
+    footer: '<div id="foot">Footer</div>',
+    pageRanges: [2, 4],
+    onLayout({ rects }) {
+      for (const { id, page } of rects) {
+        fragments.push(`${id} on ${page}`);
+      }
+    },
+  });
+
+  expect(fragments).toEqual(["body on 1", "body on 2"]);
+});
+
+test("onLayout clips named boxes to the viewport and ancestor overflow", async () => {
+  const source =
+    '<div style="overflow:hidden;width:60px;height:40px"><div id="wide" style="width:120px;height:80px"></div><div id="below" style="height:20px"></div></div>';
+  const viewport = { width: 200, height: 32 };
+  const onLayout = mock(() => {});
+  const pdf = await renderer.render(source, { viewport, onLayout });
+
+  expect(onLayout).toHaveBeenCalledWith({
+    pageCount: 1,
+    rects: [{ id: "wide", page: 1, x: 0, y: 0, width: 45, height: 24 }],
+  });
+  expect(pdf).toEqual(await renderer.render(source, { viewport }));
+});

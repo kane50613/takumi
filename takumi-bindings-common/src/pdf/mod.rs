@@ -17,7 +17,7 @@ use takumi_pdf::{
   Attachment, MeasureOptions, PageOverride, PageRange, PageRules, PdfMetadata, PdfOptions,
   PdfStandard, Tagging, UncoveredText,
 };
-pub use takumi_pdf::{Band, MeasuredSize};
+pub use takumi_pdf::{Band, MeasuredSize, RenderedPdf};
 
 use crate::{
   append_css,
@@ -88,12 +88,12 @@ impl<B> Document<B> {
     })
   }
 
-  /// The document as PDF bytes, drawn with `fonts`.
-  pub fn render(self, fonts: &Fonts, cache: &Cache) -> Result<Vec<u8>, String> {
+  /// The document ready for the PDF writer.
+  fn into_options<'f>(self, fonts: &'f Fonts, cache: &Cache) -> Result<PdfOptions<'f>, String> {
     let options = self.options;
     let (viewport, page) = options.geometry()?;
 
-    takumi_pdf::render(PdfOptions {
+    Ok(PdfOptions {
       viewport,
       fonts,
       node: self.node,
@@ -127,7 +127,16 @@ impl<B> Document<B> {
         .map(UncoveredText::from)
         .unwrap_or_default(),
     })
-    .map_err(|error| error.to_string())
+  }
+
+  /// The document as PDF bytes, drawn with `fonts`.
+  pub fn render(self, fonts: &Fonts, cache: &Cache) -> Result<Vec<u8>, String> {
+    takumi_pdf::render(self.into_options(fonts, cache)?).map_err(|error| error.to_string())
+  }
+
+  /// The PDF and its layout from the same render.
+  pub fn render_document(self, fonts: &Fonts, cache: &Cache) -> Result<RenderedPdf, String> {
+    takumi_pdf::render_document(self.into_options(fonts, cache)?).map_err(|error| error.to_string())
   }
 
   /// The main tree's laid-out size in CSS px.

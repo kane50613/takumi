@@ -21,10 +21,7 @@ use skrifa::{
 use crate::resources::image_decoder::decode_png;
 use crate::{
   geometry::{PathCommand as Command, Placement, Point},
-  resources::{
-    cache::ENTRY_OVERHEAD,
-    image_buffer::{ImageBuffer, rgba_len},
-  },
+  resources::image_buffer::{ImageBuffer, rgba_len},
   sort_key::sort_by_key,
   style::{Affine, Color},
 };
@@ -261,21 +258,20 @@ impl ResolvedOutlineGlyph {
 }
 
 impl ResolvedGlyph {
-  /// Approximate retained size in bytes, for glyph-cache budgeting. Element
-  /// sizes are exact; the constant covers map-slot and allocator overhead.
+  /// The resolved glyph and the buffers it owns.
   pub(crate) fn estimated_bytes(&self) -> usize {
-    match self {
-      Self::Bitmap(bitmap) => bitmap.image.data().len() + ENTRY_OVERHEAD,
-      Self::Outline(ResolvedOutlineGlyph::Plain { paths, .. }) => {
-        paths.capacity() * size_of::<Command>() + ENTRY_OVERHEAD
+    size_of::<Self>()
+      + match self {
+        Self::Bitmap(bitmap) => bitmap.image.data().len(),
+        Self::Outline(ResolvedOutlineGlyph::Plain { paths, .. }) => {
+          paths.capacity() * size_of::<Command>()
+        }
+        Self::Outline(ResolvedOutlineGlyph::Color { paths, layers, .. }) => {
+          let layer_commands: usize = layers.iter().map(|layer| layer.paths.capacity()).sum();
+          (paths.capacity() + layer_commands) * size_of::<Command>()
+            + layers.capacity() * size_of::<ResolvedColorLayer>()
+        }
       }
-      Self::Outline(ResolvedOutlineGlyph::Color { paths, layers, .. }) => {
-        let layer_commands: usize = layers.iter().map(|layer| layer.paths.capacity()).sum();
-        (paths.capacity() + layer_commands) * size_of::<Command>()
-          + layers.capacity() * size_of::<ResolvedColorLayer>()
-          + ENTRY_OVERHEAD
-      }
-    }
   }
 
   /// Ink extents from the pen origin in device pixels, never smaller than the ink.

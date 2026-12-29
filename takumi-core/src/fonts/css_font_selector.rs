@@ -39,6 +39,25 @@ pub(crate) struct CssFontSelector {
 }
 
 impl CssFontSelector {
+  /// A document owns the index and the faces its rules added. Registered faces are shared.
+  #[cfg(feature = "font-face")]
+  pub(crate) fn heap_bytes(&self) -> usize {
+    self.font_face_cache.heap_bytes()
+      + self.font_faces.capacity() * size_of::<Arc<FontFace>>()
+      + self.fallback_families.capacity() * size_of::<Arc<str>>()
+      + self
+        .font_faces
+        .iter()
+        .filter(|face| face.css_connected)
+        .map(|face| {
+          size_of::<FontFace>()
+            + face.family.len()
+            + size_of_val(face.descriptors.variation_settings.as_slice())
+            + size_of_val(face.descriptors.feature_settings.as_slice())
+        })
+        .sum::<usize>()
+  }
+
   /// Adds `font_face` after every other face, listing its family under `generic_family`, or moves
   /// the face registered with its family, data, and descriptors there, as registering it anew
   /// places it.
