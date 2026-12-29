@@ -157,20 +157,18 @@ impl<'a> LayoutView<'a> {
   }
 
   /// Each fragment of `node_id` the layout has placed, with the container fragment holding it.
+  #[cfg(feature = "fragmentation")]
   pub(crate) fn fragment_containers(
     self,
     node_id: NodeId,
   ) -> impl DoubleEndedIterator<Item = (usize, usize)> + 'a {
-    #[cfg(feature = "fragmentation")]
-    return self
+    self
       .parts(node_id)
       .ok()
       .into_iter()
       .flat_map(|(fragments, _)| fragments.iter().enumerate())
       .filter(move |(_, fragment)| self.is_placed(fragment))
-      .map(|(index, fragment)| (index, fragment.container_fragment_index));
-    #[cfg(not(feature = "fragmentation"))]
-    return self.parts(node_id).ok().map(|_| (0, 0)).into_iter();
+      .map(|(index, fragment)| (index, fragment.container_fragment_index))
   }
 
   /// The container fragment holding `node_id`'s fragment `fragment_index`, once layout placed it.
