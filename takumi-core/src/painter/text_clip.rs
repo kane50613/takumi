@@ -8,10 +8,10 @@ use crate::{
   context::RenderContext,
   error::{Error, Result},
   font_style::SizedFontStyle,
-  geometry::{ComputedLayout, NodeId, Point},
+  geometry::{NodeId, Point},
   layout::{
     layout_view::LayoutView,
-    tree::{ContainingBlocks, RenderNode},
+    tree::{ContainingBlocks, RenderNode, StitchedFragment},
   },
   scene::NodePaint,
   style::{Affine, BackgroundClip, Display},
@@ -23,7 +23,7 @@ pub struct TextClip<'s> {
   context: &'s RenderContext,
   node_id: NodeId,
   fragment_index: usize,
-  layout: ComputedLayout,
+  fragment: StitchedFragment,
   results: LayoutView<'s>,
 }
 
@@ -50,7 +50,7 @@ impl<'s> TextClip<'s> {
       node,
       context,
       node_id: owner.node_id,
-      layout: owner.layout(results)?,
+      fragment: owner.stitched_fragment(results)?,
       fragment_index: owner.fragment_index,
       results,
     }))
@@ -60,14 +60,15 @@ impl<'s> TextClip<'s> {
   /// decorations of its text.
   pub fn paint_background(&self, origin: Point<f32>, device: &mut dyn GlyphDevice) -> Result<()> {
     let context = self.context;
-    let background = BoxPainter::new(context, self.layout).background();
+    let frame = BoxFrame::new(self.fragment.layout, origin);
+    let background = BoxPainter::of_fragment(context, self.fragment).background();
     let at = origin + background.offset;
     let clip = FillShape::Rect(background.size);
     let background = StripBackground {
       node: self.node,
       context,
       background,
-      strip: BoxFrame::new(self.layout, origin),
+      strip: frame,
     };
     let mut result = Ok(());
 
@@ -81,7 +82,7 @@ impl<'s> TextClip<'s> {
             self.node,
             self.context,
             (self.node_id, self.fragment_index),
-            BoxFrame::new(self.layout, origin),
+            frame,
             mask,
           );
         }
@@ -95,7 +96,8 @@ impl<'s> TextClip<'s> {
 /// The boxes drawing their text into a text clip, as Blink's `kTextClip` reaches them.
 struct TextMask<'r> {
   results: LayoutView<'r>,
-  containing_blocks: ContainingBlocks<BoxFrame>,
+  /// The frame and fragment index of each box whose children may be hoisted to it.
+  containing_blocks: ContainingBlocks<(BoxFrame, usize)>,
 }
 
 impl<'r> TextMask<'r> {
@@ -124,7 +126,9 @@ impl<'r> TextMask<'r> {
 
     let is_inline_formatting_context = node.should_create_inline_layout();
 
-    self.containing_blocks.record_placement(node_id, frame);
+    self
+      .containing_blocks
+      .record_placement(node_id, (frame, index));
 
     let is_flex_or_grid_item = node
       .context
@@ -134,9 +138,9 @@ impl<'r> TextMask<'r> {
       .should_blockify_children();
 
     for child in self.results.box_children(node_id)? {
-      let Some(base) = self
+      let Some((base, container_index)) = self
         .containing_blocks
-        .recorded_placement_for(self.results.hoisted_cb(node_id, child), frame)
+        .recorded_placement_for(self.results.hoisted_cb(node_id, child), (frame, index))
       else {
         continue;
       };
@@ -153,7 +157,7 @@ impl<'r> TextMask<'r> {
         continue;
       }
 
-      let Some(fragment) = self.results.fragment_in(child.node_id, index) else {
+      let Some(fragment) = self.results.fragment_in(child.node_id, container_index) else {
         continue;
       };
       let child_layout = self.results.fragment_layout(child.node_id, fragment)?;

@@ -457,8 +457,9 @@ fn background_clip_text_descendants() {
 #[test]
 fn background_clip_text_over_pages() {
   run_pdf_fixture("background-clip-text-over-pages", |fonts| {
-    let source = r##"<div style="font-size: 24px; font-weight: 700; line-height: 1.5; background-image: linear-gradient(90deg, #2563eb, #db2777); background-clip: text; color: transparent">
+    let source = r##"<div style="font-size: 24px; font-weight: 700; line-height: 1.5; position: relative; background-image: linear-gradient(#2563eb, #db2777); background-clip: text; color: transparent">
       <div>One</div><div>Two</div><div>Three</div><div>Four</div><div>Five</div>
+      <div><div style="position: absolute; top: 112px; right: 0">Aside</div></div>
     </div>"##;
 
     PdfOptions::builder()

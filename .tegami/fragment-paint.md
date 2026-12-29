@@ -9,7 +9,7 @@ packages:
 
 If you draw a scene with `takumi-core`, you can visit fragments in any order. Each `NodePaint` identifies its fragment and places its border box in the coordinate space used for pixel snapping.
 
-In a PDF, a block with `background-clip: text` that breaks over pages shows on each page only the lines of that page. Every page used to show all of its lines on top of each other.
+In a PDF, a block with `background-clip: text` that breaks over pages shows on each page only the lines of that page. Every page used to show all of its lines on top of each other. Its gradient now continues from page to page.
 
 #### Migration
 
