@@ -15,10 +15,7 @@ use std::{
 
 use ::png::{BitDepth, ColorType, Transformations};
 use pdf_writer::{Dict, Finish, Name, Ref, Str};
-use takumi_core::resources::{
-  image::Orientation,
-  webp_reader::{self, WebpReader},
-};
+use takumi_core::resources::{image::Orientation, webp_reader::WebpReader};
 
 use crate::writer::{
   Data,
@@ -615,7 +612,9 @@ fn webp_metadata(data: &[u8]) -> Result<ImageMetadata, String> {
 }
 
 fn decode_webp(data: Data) -> Result<Repr, String> {
-  let first_frame = webp_reader::read_rgba(data.as_ref()).map_err(|e| e.to_string())?;
+  let first_frame = WebpReader::new(data.as_ref())
+    .and_then(WebpReader::read_rgba)
+    .map_err(|e| e.to_string())?;
   let (color_channel, alpha_channel, bits_per_component) =
     handle_u8_image(&first_frame, ColorType::Rgba);
 

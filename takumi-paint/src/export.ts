@@ -1,3 +1,4 @@
+export type { TakumiWarning } from "@takumi-rs/bindings-js";
 import type { CssInput, Node } from "@takumi-rs/helpers";
 import {
   type DocumentInput,
@@ -144,7 +145,10 @@ export class Painter extends WasmRenderer<RegisteredFamily, PainterInternal> {
   }
 
   /** Lays out a node tree, JSX, an HTML string, or a prepared document and returns what painting it would draw. */
-  paint(document: PreparedSource, options?: Pick<PaintOptions, "signal">): Promise<PaintTree>;
+  paint(
+    document: PreparedSource,
+    options?: Pick<PaintOptions, "signal" | "onWarning">,
+  ): Promise<PaintTree>;
   paint(node: NodeInput, options?: WithPromisedFonts<PaintOptions>): Promise<PaintTree>;
   async paint(
     node: PreparedSource | NodeInput,
@@ -157,7 +161,7 @@ export class Painter extends WasmRenderer<RegisteredFamily, PainterInternal> {
     const painted = await renderPrepared(
       fonts,
       prepared,
-      { signal: options.signal },
+      { signal: options.signal, onWarning: options.onWarning },
       (native, opts) => inner.paint(native, opts),
     );
 
@@ -174,7 +178,7 @@ export class Painter extends WasmRenderer<RegisteredFamily, PainterInternal> {
       extras,
       layout: { css, jsx, ...rest },
     } = splitExtras(options);
-    const main = await resolveNode(node, jsx);
+    const main = await resolveNode(node, { ...jsx, onWarning: extras.onWarning });
     const layout = { ...rest, css: sheetsOf(css, main.css) };
 
     return collect(fonts, main.node, layout, extras, (request) =>
@@ -196,7 +200,7 @@ export function prepare(
 /** Paints with a lazily created shared {@link Painter}. */
 export function paint(
   document: PreparedSource,
-  options?: Pick<PaintOptions, "signal">,
+  options?: Pick<PaintOptions, "signal" | "onWarning">,
 ): Promise<PaintTree>;
 export function paint(
   node: NodeInput,

@@ -7,12 +7,13 @@
 //! when the process exits. All parallel work runs through [`install`].
 
 use std::{
+  panic::{AssertUnwindSafe, catch_unwind},
   sync::Arc,
   thread::{Builder, JoinHandle, yield_now},
 };
 
 use arc_swap::ArcSwapOption;
-use napi::Env;
+use napi::{Env, Error, Result};
 use rayon::{ThreadPool, ThreadPoolBuilder};
 use takumi_core::layout::node::RENDER_STACK_SIZE;
 
@@ -82,16 +83,23 @@ fn pool() -> Option<Arc<Pool>> {
   }
 }
 
-/// Runs `op` with all nested rayon work dispatched to the owned pool.
-pub(crate) fn install<OP, R>(op: OP) -> R
-where
-  OP: FnOnce() -> R + Send,
-  R: Send,
-{
-  match pool() {
+/// Runs `op` with all nested rayon work dispatched to the owned pool. A panic becomes an error here,
+/// since the N-API callback that runs a task cannot unwind.
+pub(crate) fn install<R: Send>(op: impl FnOnce() -> Result<R> + Send) -> Result<R> {
+  let run = AssertUnwindSafe(|| match pool() {
     Some(pool) => pool.pool.install(op),
     None => op(),
-  }
+  });
+
+  catch_unwind(run).unwrap_or_else(|panic| {
+    let message = panic
+      .downcast_ref::<String>()
+      .map(String::as_str)
+      .or_else(|| panic.downcast_ref::<&str>().copied())
+      .unwrap_or("unknown cause");
+
+    Err(Error::from_reason(format!("panicked: {message}")))
+  })
 }
 
 /// Joins the pool's workers so none outlive the N-API environment, first waiting for any work

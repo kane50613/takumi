@@ -27,6 +27,7 @@ use crate::{
 #[derive(Clone)]
 pub(crate) struct ExpandedFontFamily {
   tokens: Vec<FontFamilyToken>,
+  pub(crate) is_preset: bool,
   /// The tokens hashed in order, so cache keys hash one word instead of every name.
   digest: u64,
 }
@@ -62,6 +63,7 @@ impl ExpandedFontFamily {
 
     Self {
       tokens,
+      is_preset: false,
       digest: hasher.finish(),
     }
   }
@@ -77,7 +79,10 @@ impl ExpandedFontFamily {
   }
 
   pub(crate) fn expand(family: &FontFamily) -> Self {
-    Self::new(family.tokens().to_vec())
+    Self {
+      is_preset: family.is_preset(),
+      ..Self::new(family.tokens().to_vec())
+    }
   }
 }
 

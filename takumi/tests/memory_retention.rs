@@ -224,15 +224,21 @@ fn a_streamed_document_keeps_live_bytes_flat_across_pages() {
     .build();
   let (mut pages, mut early, mut late) = (0, 0, 0);
 
-  render_pages(options, PAGE_SIZE, usize::MAX, |_| {
-    pages += 1;
-    match pages {
-      EARLY_PAGE => early = LIVE_BYTES.load(Ordering::Relaxed),
-      LATE_PAGE => late = LIVE_BYTES.load(Ordering::Relaxed),
-      _ => {}
-    }
-    Ok(())
-  })
+  render_pages(
+    options,
+    PAGE_SIZE,
+    usize::MAX,
+    &takumi_core::diagnostics::Warnings::empty(),
+    |_| {
+      pages += 1;
+      match pages {
+        EARLY_PAGE => early = LIVE_BYTES.load(Ordering::Relaxed),
+        LATE_PAGE => late = LIVE_BYTES.load(Ordering::Relaxed),
+        _ => {}
+      }
+      Ok(())
+    },
+  )
   .unwrap();
 
   assert!(pages > LATE_PAGE, "the document has {pages} pages");

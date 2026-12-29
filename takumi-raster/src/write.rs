@@ -10,6 +10,7 @@ use std::{
 };
 
 use png::chunk::{acTL, fcTL};
+use takumi_core::diagnostics::Warnings;
 use takumi_core::resources::{
   image_buffer::rgba_len,
   png_encoder::{Pixels, PngEncoding, write_image_data},
@@ -882,6 +883,7 @@ pub fn write_animation<W: Write>(
   fps: u32,
   format: AnimationFormat,
   destination: &mut W,
+  warnings: &Warnings,
 ) -> Result<()> {
   let max_fps = format.max_fps();
   if fps > max_fps {
@@ -896,7 +898,7 @@ pub fn write_animation<W: Write>(
   #[cfg(feature = "rayon")]
   {
     encode_frames(
-      ChunkedFrames::new(scenes, &spans),
+      ChunkedFrames::new(scenes, &spans, warnings),
       &spans,
       format,
       destination,
@@ -905,7 +907,7 @@ pub fn write_animation<W: Write>(
   #[cfg(not(feature = "rayon"))]
   {
     encode_frames(
-      sequential_frames(scenes, &spans),
+      sequential_frames(scenes, &spans, warnings),
       &spans,
       format,
       destination,
@@ -938,6 +940,7 @@ pub(crate) fn frame_batch_len() -> usize {
 /// and the last painted one paints no more.
 #[cfg(feature = "rayon")]
 struct ChunkedFrames<'a, 'g> {
+  warnings: &'a Warnings,
   scenes: &'a [SequentialScene<'g>],
   spans: &'a [FrameSpan],
   next: usize,
@@ -947,8 +950,13 @@ struct ChunkedFrames<'a, 'g> {
 
 #[cfg(feature = "rayon")]
 impl<'a, 'g> ChunkedFrames<'a, 'g> {
-  fn new(scenes: &'a [SequentialScene<'g>], spans: &'a [FrameSpan]) -> Self {
+  fn new(
+    scenes: &'a [SequentialScene<'g>],
+    spans: &'a [FrameSpan],
+    warnings: &'a Warnings,
+  ) -> Self {
     Self {
+      warnings,
       scenes,
       spans,
       next: 0,
@@ -981,10 +989,11 @@ impl Iterator for ChunkedFrames<'_, '_> {
     self.next += chunk.len();
 
     // `PreparedScene` is not `Send`: each worker prepares and reuses its own copy.
+    let scenes = self.scenes;
     let samples: Vec<_> = chunk
       .par_iter()
       .map_init(
-        || prepare_scenes(self.scenes),
+        || prepare_scenes(scenes),
         |prepared, &span| render_span(prepared, span),
       )
       .collect();
@@ -992,21 +1001,18 @@ impl Iterator for ChunkedFrames<'_, '_> {
     // Only the last sample of a chunk can paint a span not yet rendered.
     let next = self.spans.get(self.next);
 
-    self.ready.extend(
-      chunk
-        .iter()
-        .zip(samples)
-        .enumerate()
-        .map(|(index, (&span, sample))| {
-          let sample = sample?;
+    self.ready.extend(chunk.iter().zip(samples).enumerate().map(
+      |(index, (&span, (sample, frame)))| {
+        self.warnings.replay(&frame);
+        let sample = sample?;
 
-          Ok(if index + 1 == chunk.len() {
-            self.held.keep(span, sample, next)
-          } else {
-            sample.into_frame(span)
-          })
-        }),
-    );
+        Ok(if index + 1 == chunk.len() {
+          self.held.keep(span, sample, next)
+        } else {
+          sample.into_frame(span)
+        })
+      },
+    ));
     self.ready.pop_front()
   }
 }

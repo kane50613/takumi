@@ -1726,7 +1726,6 @@ version = "0.0.0"
 dependencies = [
  "dlmalloc",
  "js-sys",
- "log",
  "serde",
  "serde-wasm-bindgen",
  "serde_bytes",
@@ -1836,7 +1835,6 @@ dependencies = [
  "fdeflate",
  "icu_normalizer",
  "indexmap",
- "log",
  "pdf-writer",
  "png",
  "rustc-hash",

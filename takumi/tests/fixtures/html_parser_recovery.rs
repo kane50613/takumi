@@ -1,6 +1,6 @@
 use takumi::prelude::*;
 
-use takumi::unstable::html::parse_html;
+use takumi::parse_html;
 
 use crate::test_utils::{
   CONTEXT, TEST_IMAGES, create_test_viewport, run_fixture_test, write_goldens,

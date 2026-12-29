@@ -2,6 +2,7 @@
 
 use std::{collections::HashMap, io, rc::Rc, slice, sync::Arc};
 
+use takumi_core::diagnostics::Warnings;
 use takumi_core::{
   Fonts,
   context::RenderContext,
@@ -14,7 +15,7 @@ use takumi_core::{
     inline::{GraphemeImages, ImageGlyph, InlineBoxItem, PositionedInlineRun, VisualInlineBox},
     inline_box::{ReplacedInlineBox, resolve_inline_box},
     node::Node,
-    omissions::Omissions,
+    omissions,
     tree::RenderNode,
   },
   paint_chunk::OutlineRange,
@@ -79,10 +80,11 @@ pub struct SvgOptions<'g> {
 }
 
 /// Renders a node tree to a vector SVG string.
-pub fn render(options: SvgOptions<'_>) -> Result<String> {
+pub fn render(options: SvgOptions<'_>, warnings: &Warnings) -> Result<String> {
   let viewport = options.viewport;
 
   let context = RenderContext::builder()
+    .warnings(warnings.clone())
     .fonts(
       options
         .fonts
@@ -102,7 +104,7 @@ pub fn render(options: SvgOptions<'_>) -> Result<String> {
 
   let root = RenderNode::from_node(&context, options.node);
 
-  Omissions::default().report(&root);
+  omissions::report(&root);
 
   let scene = Scene::lay_out(root, viewport, true)?;
   let mut doc = SvgDocument::new(scene.size.width, scene.size.height)?;
@@ -1118,6 +1120,7 @@ mod tests {
         .viewport(Viewport::new((300, 200)))
         .fonts(&fonts)
         .build(),
+      &takumi_core::diagnostics::Warnings::empty(),
     )
     .expect("renders");
     assert_tags_close(&svg);
@@ -1138,6 +1141,7 @@ mod tests {
         .viewport(Viewport::new((120, 80)))
         .fonts(&fonts)
         .build(),
+      &takumi_core::diagnostics::Warnings::empty(),
     )
     .unwrap();
     assert!(svg.starts_with("<svg xmlns=\"http://www.w3.org/2000/svg\""));
@@ -1168,6 +1172,7 @@ mod tests {
         .viewport(Viewport::new((32, 32)))
         .fonts(&fonts)
         .build(),
+      &takumi_core::diagnostics::Warnings::empty(),
     )
     .unwrap();
     let embedded = markup.replacen("<svg", r#"<svg color="rgb(0, 0, 255)""#, 1);
@@ -1193,6 +1198,7 @@ mod tests {
         .viewport(Viewport::new((8, 8)))
         .fonts(&fonts)
         .build(),
+      &takumi_core::diagnostics::Warnings::empty(),
     )
     .unwrap();
     let definition = svg
@@ -1222,6 +1228,7 @@ mod tests {
           .viewport(Viewport::new((16, 8)))
           .fonts(&fonts)
           .build(),
+        &takumi_core::diagnostics::Warnings::empty(),
       )
       .unwrap()
     };

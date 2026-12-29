@@ -6,20 +6,10 @@ mod lossy;
 
 use lossless::Pixel;
 
-#[cfg(all(feature = "webp", not(target_arch = "wasm32")))]
-use crate::resources::image_decoder;
 use crate::resources::image_decoder::DecodeFailure::{self, Malformed, TooLarge, Truncated};
 
 /// The most pixels a canvas has: 1 GiB of RGBA.
 const MAX_PIXELS: usize = 1 << 28;
-
-/// The first frame of a WebP file as rows of RGBA, through libwebp where the build has it.
-pub fn read_rgba(input: &[u8]) -> Result<Vec<u8>, DecodeFailure> {
-  #[cfg(all(feature = "webp", not(target_arch = "wasm32")))]
-  return image_decoder::read_webp_rgba(input);
-  #[cfg(not(all(feature = "webp", not(target_arch = "wasm32"))))]
-  WebpReader::new(input)?.read_rgba()
-}
 
 /// A WebP file, which gives the images of its frames one after another. A still has one.
 #[non_exhaustive]
@@ -411,7 +401,7 @@ mod tests {
     WebPPictureFree, WebPPictureImportRGBA,
   };
 
-  use super::{Chunks, Frame, WebpReader, read_rgba};
+  use super::{Chunks, Frame, WebpReader};
   use crate::resources::{image_decoder::DecodeFailure, webp_writer::encode_webp_lossless};
 
   const SIZE: (usize, usize) = (45, 38);
@@ -494,7 +484,6 @@ mod tests {
 
     assert!(pixels.is_null());
     assert!(matches!(read(&bytes), Err(DecodeFailure::Malformed)));
-    assert!(read_rgba(&bytes).is_err());
   }
 
   /// The pixels libwebp reads.
@@ -541,10 +530,7 @@ mod tests {
 
   #[track_caller]
   fn assert_reads_as_libwebp(bytes: &[u8]) {
-    let pixels = read(bytes).unwrap();
-
-    assert!(pixels == read_by_libwebp(bytes));
-    assert!(read_rgba(bytes) == Ok(pixels));
+    assert!(read(bytes).unwrap() == read_by_libwebp(bytes));
   }
 
   #[test]
@@ -721,7 +707,6 @@ mod tests {
     }
     assert!(reader.next_frame().is_none());
     assert!(reader.read_rgba().as_ref() == Ok(&expected[0]));
-    assert!(read_rgba(bytes).as_ref() == Ok(&expected[0]));
   }
 
   #[test]

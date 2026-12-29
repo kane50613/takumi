@@ -1,3 +1,4 @@
+export type { TakumiWarning } from "@takumi-rs/bindings-js";
 export type {
   ContainerNode,
   FetchOptions,

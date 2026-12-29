@@ -4,6 +4,7 @@ use std::{
   alloc::{GlobalAlloc, Layout, System},
   cell::{Cell, RefCell},
 };
+use takumi_core::diagnostics::Warnings;
 
 use takumi_core::{
   html::{FromHtmlOptions, from_html},
@@ -90,22 +91,27 @@ fn live_bytes_per_pass(source: &str, early: usize, late: usize) -> Vec<[isize; 2
     .build();
   let passes = RefCell::new(Vec::new());
 
-  render_settling(options, false, &|layout| {
-    let pages = layout.page_count();
-    let mut passes = passes.borrow_mut();
+  render_settling(
+    options,
+    false,
+    &|layout| {
+      let pages = layout.page_count();
+      let mut passes = passes.borrow_mut();
 
-    if pages == 1 {
-      passes.push([0, 0]);
-    }
-    if let Some(pass) = passes.last_mut() {
-      if pages == early {
-        pass[0] = live_bytes();
-      } else if pages == late {
-        pass[1] = live_bytes();
+      if pages == 1 {
+        passes.push([0, 0]);
       }
-    }
-    layout.settled_pages()
-  })
+      if let Some(pass) = passes.last_mut() {
+        if pages == early {
+          pass[0] = live_bytes();
+        } else if pages == late {
+          pass[1] = live_bytes();
+        }
+      }
+      layout.settled_pages()
+    },
+    &Warnings::empty(),
+  )
   .expect("the document renders");
   passes.into_inner()
 }
@@ -141,7 +147,7 @@ fn live_bytes_left_by(source: &str) -> isize {
       .fonts(&fonts)
       .build();
 
-    drop(crate::render(options).expect("the document renders"));
+    drop(crate::render(options, &Warnings::empty()).expect("the document renders"));
   };
 
   render_once();

@@ -246,7 +246,11 @@ impl SvgLayout<'_> {
           return None;
         }
 
-        let document = SvgDocument::parse(str::from_utf8(&data).ok()?).ok()?;
+        let document = SvgDocument::parse(
+          str::from_utf8(&data).ok()?,
+          self.styles.root_context().warnings(),
+        )
+        .ok()?;
         let (width, height) = document.canvas_size();
         let size = positive_size(width, height)?;
 
@@ -298,6 +302,7 @@ impl SvgLayout<'_> {
       current_color: None,
       fonts: self.fonts,
       cache: Some(self.styles.root_context().cache()),
+      warnings: self.styles.root_context().warnings(),
     };
     let mut layout = SvgLayout::nested(document, host, container, self.image_depth + 1);
 

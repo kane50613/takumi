@@ -15,7 +15,7 @@ use std::collections::HashMap;
 use std::hash::Hash;
 
 use harfrust::{Feature, font::Variation};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use skrifa::{
   FontRef, GlyphId, MetadataProvider,
   attribute::Style,
@@ -40,6 +40,7 @@ use crate::{
     font_custom_platform_data::FontCustomPlatformData,
     font_description::{FontFallbackKey, FontSelectionDescription},
     font_face::{FaceData, FontFace, FontFaceDescriptors, FontMetricsOverride, PendingSource},
+    font_face_cache::fold_family_name,
     font_height::{FontHeight, calculate_leading_space},
     system_fonts::SystemFonts,
   },
@@ -51,9 +52,6 @@ use crate::{
   },
   style::{FontFamily, FontFamilyToken, FontStyle as CssFontStyle, GenericFamilyType},
 };
-
-/// The log target of the warning that a style's first `font-family` has no loaded face.
-pub const MISSING_FAMILY_LOG_TARGET: &str = "takumi::font::missing";
 
 /// Errors that can occur during font loading and conversion.
 #[derive(Debug, Error)]
@@ -546,14 +544,27 @@ impl Fonts {
   }
 
   /// The faces each of `families` resolves to, as Blink's `FontFallbackList` takes them: every
-  /// face of the family matching `description` best, several when `unicode-range` splits it.
+  /// face of the family matching `description` best, several when `unicode-range` splits it. A
+  /// family listed again adds nothing, since the first already has every glyph it could give.
   pub(crate) fn font_group(
     &self,
     families: &[FontFamilyToken],
     description: &FontSelectionDescription,
   ) -> Vec<Vec<FaceData<MatchedFace>>> {
+    let mut seen = FxHashSet::default();
+
     families
       .iter()
+      .filter(|family| {
+        if families.len() == 1 {
+          return true;
+        }
+
+        seen.insert(match family {
+          FontFamilyToken::Owned(name) => (false, Cow::Owned(fold_family_name(name))),
+          FontFamilyToken::Generic(generic) => (true, Cow::Borrowed(generic.keyword())),
+        })
+      })
       .filter_map(|family| self.family_faces(family, description))
       .map(|faces| {
         faces
@@ -562,6 +573,26 @@ impl Fonts {
           .collect()
       })
       .collect()
+  }
+
+  /// Families requested before the first available face, excluding implicit presets.
+  pub(crate) fn missing_requested_families<'k>(
+    &self,
+    key: &'k FontFallbackKey,
+    is_preset: bool,
+  ) -> impl Iterator<Item = &'k str> + use<'_, 'k> {
+    key
+      .family
+      .tokens()
+      .iter()
+      .take_while(move |family| self.family_faces(family, &key.selection).is_none())
+      .filter_map(move |family| match family {
+        FontFamilyToken::Owned(name) => Some(name.as_str()),
+        FontFamilyToken::Generic(generic @ GenericFamilyType::Monospace) if !is_preset => {
+          Some(generic.keyword())
+        }
+        FontFamilyToken::Generic(_) => None,
+      })
   }
 
   /// The families `key` names that no face, loaded or pending, provides. Generic keywords resolve
@@ -1636,6 +1667,15 @@ mod tests {
       NORMAL_WIDTH_VALUE,
       NORMAL_SLOPE_VALUE,
     ))
+  }
+
+  #[test]
+  fn a_family_listed_again_resolves_once() {
+    let (fonts, _) = with_system_geist("Geist");
+    let families =
+      ["Geist", "Missing", "geist", "GEIST"].map(|name| FontFamilyToken::Owned(name.to_owned()));
+
+    assert_eq!(fonts.font_group(&families, &regular()).len(), 1);
   }
 
   /// The id of the data the first face `family` resolves to draws with.

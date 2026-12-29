@@ -84,34 +84,6 @@ pub(super) fn decode_webp(bytes: &[u8]) -> DecodeResult<ImageBuffer> {
   rgba_buffer(pixels, size)
 }
 
-/// The first frame as rows of RGBA, not multiplied by its alpha.
-#[cfg(all(not(target_arch = "wasm32"), feature = "webp"))]
-pub(crate) fn read_webp_rgba(bytes: &[u8]) -> Result<Vec<u8>, DecodeFailure> {
-  let read = || {
-    let (width, height) = webp_dimensions(bytes)?;
-
-    if !is_animated_webp(bytes) {
-      return decode_webp_into(bytes, width, height, false);
-    }
-
-    let mut decoder = AnimDecoder::new(bytes)?;
-
-    if decoder.canvas != (width, height) {
-      return Err(webp_error(DecodeFailure::Malformed));
-    }
-    decoder
-      .next_frame()
-      .flatten()
-      .map(<[u8]>::to_vec)
-      .ok_or_else(|| webp_error(classify(bytes, DecodeFailure::Malformed)))
-  };
-
-  read().map_err(|error| match error {
-    DecodeError::Format { cause, .. } => cause,
-    _ => DecodeFailure::TooLarge,
-  })
-}
-
 #[cfg(all(not(target_arch = "wasm32"), feature = "webp"))]
 pub(super) fn decode_webp(bytes: &[u8]) -> DecodeResult<ImageBuffer> {
   if is_animated_webp(bytes) {
@@ -121,10 +93,7 @@ pub(super) fn decode_webp(bytes: &[u8]) -> DecodeResult<ImageBuffer> {
   let (width, height) = webp_dimensions(bytes)?;
 
   check_pixel_budget(width, height)?;
-  rgba_buffer(
-    decode_webp_into(bytes, width, height, false)?,
-    (width, height),
-  )
+  decode_webp_into(bytes, width, height, false)
 }
 
 /// Decodes a WebP at the target size through libwebp's rescaler, `None` when it cannot.
@@ -155,16 +124,18 @@ pub(super) fn decode_webp_scaled(
     return Some(Err(error));
   }
 
-  Some(
-    decode_webp_into(bytes, width, height, true)
-      .and_then(|pixels| rgba_buffer(pixels, (width, height))),
-  )
+  Some(decode_webp_into(bytes, width, height, true))
 }
 
-/// Decodes to rows of RGBA, `width` x `height`; with `scale`,
+/// Decodes into a caller-owned buffer sized `width` x `height`; with `scale`,
 /// libwebp rescales to those dimensions, otherwise they must be the native ones.
 #[cfg(all(not(target_arch = "wasm32"), feature = "webp"))]
-fn decode_webp_into(bytes: &[u8], width: u32, height: u32, scale: bool) -> DecodeResult<Vec<u8>> {
+fn decode_webp_into(
+  bytes: &[u8],
+  width: u32,
+  height: u32,
+  scale: bool,
+) -> DecodeResult<ImageBuffer> {
   let buffer_len = rgba_len(width, height).ok_or(DecodeError::InvalidBuffer)?;
   let stride = i32::try_from(width)
     .ok()
@@ -198,7 +169,7 @@ fn decode_webp_into(bytes: &[u8], width: u32, height: u32, scale: bool) -> Decod
     return Err(webp_error(status));
   }
 
-  Ok(image_data)
+  rgba_buffer(image_data, (width, height))
 }
 
 /// Whether the `VP8X` header sets the animation flag.

@@ -96,7 +96,14 @@ test("imageLimits applies before scaling and belongs to one renderer", async () 
   });
 
   const first = await ordinary.render(source, { width: 16, height: 16, format: "raw" });
-  const omitted = await limited.render(source, { width: 16, height: 16, format: "raw" });
+  const codes: string[] = [];
+  const omitted = await limited.render(source, {
+    width: 16,
+    height: 16,
+    format: "raw",
+    onWarning: ({ code }) => codes.push(code),
+  });
+  expect(codes).toEqual(["image-decode-failed"]);
 
   expect(first.some((value) => value !== 0)).toBe(true);
   expect(omitted.every((value) => value === 0)).toBe(true);

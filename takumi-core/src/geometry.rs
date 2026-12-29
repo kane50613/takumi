@@ -388,6 +388,7 @@ impl Rect<f32> {
   }
 
   /// The rect both cover, none where they do not overlap.
+  #[cfg(feature = "svg-raster")]
   pub(crate) fn intersection(&self, other: &Self) -> Option<Self> {
     Self::from_ltrb(
       self.left.max(other.left),

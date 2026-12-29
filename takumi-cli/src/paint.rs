@@ -207,11 +207,9 @@ impl Product for PaintProduct {
     fonts: &Fonts,
     images: &Images,
   ) -> Result<RenderNeeds, Box<dyn Error>> {
-    Ok(paint_tree_needs(self.options(
-      document,
-      fonts,
-      images.clone(),
-    )))
+    Ok(crate::logger::report(|warnings| {
+      paint_tree_needs(self.options(document, fonts, images.clone()), warnings)
+    }))
   }
 
   fn render(
@@ -221,7 +219,9 @@ impl Product for PaintProduct {
     fonts: &Fonts,
     images: Images,
   ) -> Result<Vec<u8>, Box<dyn Error>> {
-    let tree = paint_tree(self.options(&document, fonts, images))?;
+    let tree = crate::logger::report(|warnings| {
+      paint_tree(self.options(&document, fonts, images), warnings)
+    })?;
     let described = match self.format {
       PaintFormat::Json => self.json(&tree.document)?,
       PaintFormat::Text => self.text(&tree.document),

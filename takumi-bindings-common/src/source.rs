@@ -3,8 +3,10 @@
 use std::cell::Cell;
 
 use js_sys::{Error, JSON, Reflect};
-use serde_wasm_bindgen::from_value;
+use serde_wasm_bindgen::Deserializer;
+use takumi_core::diagnostics::{Warning, Warnings};
 use takumi_core::html::{FromHtmlOptions, parse_html};
+use takumi_core::layout::node::Node;
 use wasm_bindgen::{JsCast, JsValue};
 
 use crate::source_cache::{ParsedSource, Pass, SourceCache, SourceKind};
@@ -14,23 +16,28 @@ use crate::source_cache::{ParsedSource, Pass, SourceCache, SourceKind};
 #[derive(Default)]
 pub struct JsSourceCache {
   texts: SourceCache,
-  tree: Cell<Option<(JsValue, ParsedSource)>>,
+  tree: Cell<Option<(JsValue, ParsedSource, Vec<Warning>)>>,
 }
 
 impl JsSourceCache {
   /// The tree `source` deserializes to, unless `source` is the object read last.
-  fn read_tree(&self, source: JsValue) -> Result<ParsedSource, Error> {
-    if let Some((held, parsed)) = self.tree.take()
+  fn read_tree(&self, source: JsValue, output: &Warnings) -> Result<ParsedSource, Error> {
+    if let Some((held, parsed, warnings)) = self.tree.take()
       && held == source
     {
-      self.tree.set(Some((held, parsed.clone())));
+      output.replay(&warnings);
+      self.tree.set(Some((held, parsed.clone(), warnings)));
 
       return Ok(parsed);
     }
 
-    let parsed: ParsedSource = (from_value(source.clone()).map_err(error)?, Vec::new());
+    let (tree, warnings) = Warnings::collect(|warnings| {
+      Node::deserialize_with_warnings(Deserializer::from(source.clone()), warnings)
+    });
+    output.replay(&warnings);
+    let parsed: ParsedSource = (tree.map_err(error)?, Vec::new());
 
-    self.tree.set(Some((source, parsed.clone())));
+    self.tree.set(Some((source, parsed.clone(), warnings)));
 
     Ok(parsed)
   }
@@ -42,27 +49,35 @@ pub fn read_source(
   source: JsValue,
   sources: &JsSourceCache,
   pass: Pass,
+  output: &Warnings,
 ) -> Result<ParsedSource, Error> {
   if let Some(html) = source.as_string() {
-    return sources.texts.parse(SourceKind::Html, html, pass, |html| {
-      let parsed = parse_html(html, FromHtmlOptions::default()).map_err(error)?;
+    return sources
+      .texts
+      .parse(SourceKind::Html, html, pass, output, |html, warnings| {
+        let parsed = parse_html(html, FromHtmlOptions::default(), warnings).map_err(error)?;
 
-      Ok((parsed.node, parsed.css))
-    });
+        Ok((parsed.node, parsed.css))
+      });
   }
 
   if let Some(json) = Reflect::get(&source, &JsValue::from_str("json"))
     .ok()
     .and_then(|json| json.as_string())
   {
-    return sources.texts.parse(SourceKind::Json, json, pass, |json| {
-      let tree = JSON::parse(json).map_err(JsCast::unchecked_into::<Error>)?;
+    return sources
+      .texts
+      .parse(SourceKind::Json, json, pass, output, |json, warnings| {
+        let tree = JSON::parse(json).map_err(JsCast::unchecked_into::<Error>)?;
 
-      Ok((from_value(tree).map_err(error)?, Vec::new()))
-    });
+        Ok((
+          Node::deserialize_with_warnings(Deserializer::from(tree), warnings).map_err(error)?,
+          Vec::new(),
+        ))
+      });
   }
 
-  sources.read_tree(source)
+  sources.read_tree(source, output)
 }
 
 fn error(message: impl ToString) -> Error {

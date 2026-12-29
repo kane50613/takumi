@@ -1,10 +1,45 @@
-import { type FailedImage, shownUrl } from "@takumi-rs/helpers/renderer";
+import { backendNames } from "./options";
+import type { TakumiWarning, WarningOptions } from "@takumi-rs/helpers";
+import { type FailedImage, shownUrl, warn } from "@takumi-rs/helpers/renderer";
+export type { TakumiWarning, WarningOptions } from "@takumi-rs/helpers";
+export { warn };
 
 const shownCharacters = 20;
 
-/** Prints `message` with `console.warn` in the form takumi's Rust warnings take. */
-function warn(message: string): void {
-  console.warn(`takumi: ${message}`);
+/** Check options before the renderer splits them between preparation and drawing. */
+export function withWarnings<T extends WarningOptions>(
+  options: T,
+  caller: keyof typeof backendNames | undefined,
+): T {
+  if (caller && options.onWarning) {
+    warnUnknownOptions(caller, options, backendNames[caller]);
+  }
+
+  return options;
+}
+
+/** The binding calls this after leaving the render's collection scope. */
+export function bindingWarnings(
+  onWarning: WarningOptions["onWarning"],
+  phase: "needs" | "render",
+): {
+  reportWarning?: (code: TakumiWarning["code"], message: string) => void;
+} {
+  if (!onWarning) {
+    return {};
+  }
+  return {
+    reportWarning(code, message) {
+      if (code === "unresolved-font-family") {
+        // A needs pass can still load the family. Only its final coverage says what's missing.
+        if (phase === "render") {
+          warnFamily(message, onWarning);
+        }
+      } else {
+        warn(onWarning, code, message);
+      }
+    },
+  };
 }
 
 /** Whether `a` is `b` but for letter case or one typo, a swap of two neighbors included. */
@@ -32,29 +67,38 @@ function isNear(a: string, b: string): boolean {
 const warnedOptions = new Set<string>();
 
 /**
- * Warns once per process for each option of `options` that `caller` has no option of the name of,
- * `known` holding the names it has.
+ * Reports unknown options on each call, or once per process when printing to the console.
  *
  * @internal
  */
 export function warnUnknownOptions(
   caller: string,
-  options: object | undefined,
+  options: WarningOptions | undefined,
   known: Record<string, true>,
 ): void {
   for (const [name, value] of Object.entries(options ?? {})) {
     const key = `${caller} ${name}`;
 
-    if (value === undefined || Object.hasOwn(known, name) || warnedOptions.has(key)) {
+    if (
+      value === undefined ||
+      Object.hasOwn(known, name) ||
+      (!options?.onWarning && warnedOptions.has(key))
+    ) {
       continue;
     }
 
-    warnedOptions.add(key);
+    if (!options?.onWarning) {
+      warnedOptions.add(key);
+    }
 
     const near = Object.keys(known).find((candidate) => isNear(name, candidate));
     const hint = near ? ` Did you mean \`${near}\`?` : "";
 
-    warn(`ignored the option \`${name}\`, since \`${caller}\` has no option of that name.${hint}`);
+    warn(
+      options?.onWarning,
+      "unknown-option",
+      `ignored the option \`${name}\`, since \`${caller}\` has no option of that name.${hint}`,
+    );
   }
 }
 
@@ -77,8 +121,16 @@ function messageOf(cause: unknown): string {
  *
  * @internal
  */
-export function warnFontLoadFailed(source: string, error: unknown): void {
-  warn(`Failed to load the font ${shownUrl(source)}: ${messageOf(error)}`);
+export function warnFontLoadFailed(
+  source: string,
+  error: unknown,
+  onWarning?: WarningOptions["onWarning"],
+): void {
+  warn(
+    onWarning,
+    "font-load-failed",
+    `Failed to load the font ${shownUrl(source)}: ${messageOf(error)}`,
+  );
 }
 
 /**
@@ -90,6 +142,7 @@ export function warnUndrawn(
   missingCharacters: string[],
   unresolvedFamilies: string[],
   failedImages: FailedImage[],
+  onWarning?: WarningOptions["onWarning"],
 ): void {
   if (missingCharacters.length > 0) {
     const shown = missingCharacters.slice(0, shownCharacters).join("");
@@ -98,23 +151,31 @@ export function warnUndrawn(
     const them = missingCharacters.length > 1 ? "them" : "it";
 
     warn(
+      onWarning,
+      "missing-glyph",
       `No font draws "${shown}"${rest}. Add a font that covers ${them} to \`fonts\`, or return one from \`loadFallbacks\`.`,
     );
   }
 
   for (const family of unresolvedFamilies) {
-    if (family === "monospace") {
-      warn(
-        'No font provides the family "monospace". Set `generic: "monospace"` for the CSS keyword or `name: "monospace"` for the quoted family.',
-      );
-      continue;
-    }
-    warn(
-      `No font provides the family "${family}". Add a font named "${family}" to \`fonts\`, or correct the name.`,
-    );
+    warnFamily(family, onWarning);
   }
 
   for (const { src, error } of failedImages) {
-    warn(`Failed to load the image ${shownUrl(src)}: ${messageOf(error)}`);
+    warn(
+      onWarning,
+      "image-load-failed",
+      `Failed to load the image ${shownUrl(src)}: ${messageOf(error)}`,
+    );
   }
+}
+
+function warnFamily(family: string, onWarning: WarningOptions["onWarning"]): void {
+  warn(
+    onWarning,
+    "unresolved-font-family",
+    family === "monospace"
+      ? 'No font provides the family "monospace". Set `generic: "monospace"` for the CSS keyword or `name: "monospace"` for the quoted family.'
+      : `No font provides the family "${family}". Add a font named "${family}" to \`fonts\`, or correct the name.`,
+  );
 }

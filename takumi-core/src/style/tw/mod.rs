@@ -174,7 +174,7 @@ impl PartialEq for TailwindValues {
 
 impl TailwindValues {
   /// The class list as written.
-  pub(crate) fn source(&self) -> &str {
+  pub(crate) fn source(&self) -> &Arc<str> {
     &self.source
   }
 

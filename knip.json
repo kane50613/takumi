@@ -49,7 +49,7 @@
       "ignoreUnresolved": ["#backend"]
     },
     "takumi-napi": {
-      "entry": ["tests/**/*.test.{ts,tsx}"],
+      "entry": ["tests/**/*.test.{ts,tsx}", "tests/animation-warnings.ts"],
       "ignoreUnresolved": ["../index"]
     },
     "takumi-wasm": {
@@ -57,7 +57,7 @@
       "ignore": ["pkg*/**"]
     },
     "takumi-pdf-js": {
-      "entry": ["tests/**/*.test.{ts,tsx}"],
+      "entry": ["tests/**/*.test.{ts,tsx}", "tests/register-font-fallback.ts"],
       "ignore": ["pkg*/**"],
       "ignoreDependencies": ["react"]
     },
