@@ -16,6 +16,7 @@ use super::image_decoder::{
   decode_webp_frame_alone, decode_webp_frames, is_animated_webp, webp_dimensions, webp_frame_infos,
 };
 use super::{
+  cache::{Cache, SizedKey},
   image::{ImageError, ImageLimits},
   image_buffer::ImageBuffer,
   image_decoder::{DecodeError, DecodeTarget, FrameInfo, Orientation, needs_previous_frame},
@@ -147,6 +148,8 @@ struct AnimatedInner {
   width: u32,
   height: u32,
   orientation: Orientation,
+  /// The key a cache keeps the frames drawn from it under, none for a source no cache holds.
+  key: Option<u64>,
   timing: OnceLock<AnimationTiming>,
 }
 
@@ -185,6 +188,7 @@ impl AnimatedSource {
     format: AnimatedFormat,
     bytes: &[u8],
     limits: ImageLimits,
+    key: Option<u64>,
   ) -> Result<Self, ImageError> {
     let (width, height) = format
       .validated_dimensions(bytes, limits)
@@ -199,6 +203,7 @@ impl AnimatedSource {
         width,
         height,
         orientation: Orientation::read(bytes),
+        key,
         timing: OnceLock::new(),
       }),
     })
@@ -256,16 +261,18 @@ impl AnimatedSource {
     height: u32,
     algorithm: ImageScalingAlgorithm,
   ) -> Arc<ImageBuffer> {
-    self.sample(time_ms, width, height, algorithm).0
+    self.sample(time_ms, width, height, algorithm, None).0
   }
 
-  /// [`Self::frame_at_time_covering`] with the playback time the next frame replaces it.
+  /// [`Self::frame_at_time_covering`] with the playback time the next frame replaces it. The frame
+  /// comes from `cache`, if one is given.
   pub(crate) fn sample(
     &self,
     time_ms: u64,
     width: u32,
     height: u32,
     algorithm: ImageScalingAlgorithm,
+    cache: Option<&Cache>,
   ) -> (Arc<ImageBuffer>, u64) {
     let (index, until) = self.timing().frame_at(time_ms);
     let orientation = self.inner.orientation;
@@ -275,19 +282,33 @@ impl AnimatedSource {
       algorithm,
     ));
 
-    let image = self
-      .decode_frame(index, target)
-      .or_else(|| self.decode_frame(0, target))
-      .and_then(|frame| {
+    let frame = |index| {
+      let decode = || {
+        let frame = self
+          .decode_frame(index, target)
+          .ok_or(ImageError::InvalidAnimation)?;
+
         if orientation == Orientation::default() {
-          return Some(frame);
+          return Ok(frame);
         }
         orientation
           .apply(Arc::unwrap_or_clone(frame))
-          .ok()
           .map(Arc::new)
-      })
-      .unwrap_or_else(|| {
+          .map_err(ImageError::decode)
+      };
+
+      match cache {
+        Some(cache) => cache.sized(
+          self.inner.key,
+          SizedKey::new(index as u64, target.width, target.height, algorithm),
+          decode,
+        ),
+        None => decode(),
+      }
+    };
+    let image = frame(index)
+      .or_else(|_| frame(0))
+      .unwrap_or_else(|_| {
         log::warn!(target: "takumi::image", "Failed to decode any frame of an animated image, drawing nothing.");
         Arc::new(ImageBuffer::transparent_pixel())
       });
@@ -317,7 +338,7 @@ impl AnimatedSource {
       })
   }
 
-  /// Bytes retained for cache budgeting: decoded frames are never held.
+  /// Bytes retained for cache budgeting: a cache weighs the frames it keeps on their own.
   pub(crate) fn decoded_bytes(&self) -> usize {
     self.inner.bytes.len()
   }

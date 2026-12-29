@@ -635,18 +635,18 @@ impl ImageSource {
     bytes: &[u8],
     limits: ImageLimits,
     key: Option<u64>,
-    svg_key: impl FnOnce() -> Option<u64>,
+    source_key: impl FnOnce() -> Option<u64>,
   ) -> ImageResult {
     #[cfg(feature = "svg-sizing")]
     if let Ok(text) = from_utf8(bytes)
       && is_svg_like(text)
     {
-      return SvgSource::parse(text, svg_key()).map(Self::from);
+      return SvgSource::parse(text, source_key()).map(Self::from);
     }
 
     #[cfg(any(feature = "png", feature = "gif", feature = "webp"))]
     if let Some(format) = AnimatedFormat::detect(bytes) {
-      return AnimatedSource::from_bytes(format, bytes, limits).map(Self::Animated);
+      return AnimatedSource::from_bytes(format, bytes, limits, source_key()).map(Self::Animated);
     }
 
     // Uncached WebP decodes have always accepted the format's full edge length.
@@ -754,7 +754,8 @@ impl ImageSource {
       }),
       #[cfg(any(feature = "png", feature = "gif", feature = "webp"))]
       ImageSource::Animated(animated) => {
-        let sample = |time_ms| animated.sample(time_ms, width, height, image_rendering);
+        let sample =
+          |time_ms| animated.sample(time_ms, width, height, image_rendering, Some(host.cache()));
         let source = match time_ms {
           Some(time_ms) => sample(time_ms).0,
           None => host.sample_time(sample),
@@ -1222,11 +1223,9 @@ mod tests {
   use crate::resources::image_decoder::gif_frame_infos;
   use crate::style::Color;
   #[cfg(feature = "svg")]
-  use crate::{
-    Fonts,
-    style::{ColorSpace, FontFamily, FromCssStr},
-    viewport::Viewport,
-  };
+  use crate::style::{ColorSpace, FontFamily, FromCssStr};
+  #[cfg(any(feature = "svg", feature = "png"))]
+  use crate::{Fonts, viewport::Viewport};
 
   use super::*;
 
@@ -1437,6 +1436,32 @@ mod tests {
     assert_eq!(apng.frame_at_time(150).pixel(2, 2), FRAME_COLORS[1]);
     assert_eq!(apng.frame_at_time(250).pixel(2, 2), FRAME_COLORS[2]);
     assert_eq!(apng.frame_at_time(350).pixel(2, 2), FRAME_COLORS[0]);
+  }
+
+  #[cfg(feature = "png")]
+  #[test]
+  fn an_animation_drawn_twice_decodes_its_frame_once() {
+    let apng = ImageSource::from_bytes(&encoded_apng(&[(0, 100), (1, 100)])).unwrap();
+    let host = RenderContext::builder()
+      .fonts(Fonts::default().snapshot())
+      .sizing(
+        SizingContext::builder()
+          .viewport(Viewport::default())
+          .build(),
+      )
+      .cache(Cache::default())
+      .build();
+    let draw = |size, time_ms| match apng
+      .render_for_layout(size, size, ImageScalingAlgorithm::Auto, time_ms, &host)
+      .unwrap()
+    {
+      RenderedImage::Sampled { source, .. } => source,
+      RenderedImage::Rasterized(_) => unreachable!("an animation draws a sampled frame"),
+    };
+
+    assert!(Arc::ptr_eq(&draw(4, 150), &draw(4, 180)));
+    assert!(!Arc::ptr_eq(&draw(4, 150), &draw(4, 50)));
+    assert!(!Arc::ptr_eq(&draw(4, 150), &draw(2, 150)));
   }
 
   #[cfg(feature = "png")]

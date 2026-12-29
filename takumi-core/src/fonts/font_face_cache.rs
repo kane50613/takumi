@@ -19,6 +19,10 @@ use super::{
 
 /// The key a family name looks up under, as Blink's `DeprecatedCaseFoldingHashTraits` compares.
 pub(crate) fn fold_family_name(family: &str) -> String {
+  if family.is_ascii() {
+    return family.to_ascii_lowercase();
+  }
+
   family.chars().flat_map(char::to_lowercase).collect()
 }
 

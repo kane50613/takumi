@@ -2,6 +2,8 @@
 
 #[cfg(all(feature = "svg", feature = "images"))]
 use std::collections::hash_map::Entry;
+#[cfg(feature = "images")]
+use std::ptr;
 use std::{borrow::Cow, cell::RefCell, rc::Rc};
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -3041,10 +3043,51 @@ fn draw_blurred_silhouettes(
   color: [u8; 4],
   surface: &mut Surface,
 ) {
-  let sigma = BlurType::Shadow.to_sigma(blur_radius);
-  let pad = (3.0 * sigma).ceil() as usize;
+  let silhouettes = blurred_silhouettes(bitmaps, blur_radius, color);
 
   for (bitmap, origin) in bitmaps {
+    if let Some(silhouette) = silhouettes.get(&ptr::from_ref(*bitmap)) {
+      draw_alpha_image(
+        silhouette.image.clone(),
+        silhouette.size,
+        Affine::translation(origin.x, origin.y) * silhouette.transform,
+        surface,
+      );
+    }
+  }
+}
+
+/// The blurred silhouette of each glyph among `bitmaps`, one for all the places it is drawn at.
+#[cfg(feature = "images")]
+fn blurred_silhouettes(
+  bitmaps: &[(&ResolvedBitmapGlyph, Point<f32>)],
+  blur_radius: f32,
+  color: [u8; 4],
+) -> FxHashMap<*const ResolvedBitmapGlyph, BlurredSilhouette> {
+  let mut silhouettes = FxHashMap::default();
+
+  for (bitmap, _) in bitmaps {
+    silhouettes
+      .entry(ptr::from_ref(*bitmap))
+      .or_insert_with(|| BlurredSilhouette::new(bitmap, blur_radius, color));
+  }
+  silhouettes
+}
+
+/// A bitmap glyph's alpha, blurred and filled with a colour.
+#[cfg(feature = "images")]
+struct BlurredSilhouette {
+  image: PdfImage,
+  size: Size<u32>,
+  /// From the image's pixels to the glyph's space.
+  transform: Affine,
+}
+
+#[cfg(feature = "images")]
+impl BlurredSilhouette {
+  fn new(bitmap: &ResolvedBitmapGlyph, blur_radius: f32, color: [u8; 4]) -> Self {
+    let sigma = image_filter_sigma(BlurType::Shadow.to_sigma(blur_radius));
+    let pad = (3.0 * sigma).ceil() as usize;
     let (width, height) = (
       bitmap.placement.width as usize,
       bitmap.placement.height as usize,
@@ -3056,27 +3099,25 @@ fn draw_blurred_silhouettes(
 
     bitmap.write_alpha_mask(&mut raw);
     for (row, line) in raw.chunks_exact(width.max(1)).enumerate() {
-      let dst_start = (row + pad) * padded_width + pad;
-      alpha[dst_start..dst_start + width].copy_from_slice(line);
+      let start = (row + pad) * padded_width + pad;
+      alpha[start..start + width].copy_from_slice(line);
     }
-    blur_alpha(
-      &mut alpha,
-      padded_width,
-      padded_height,
-      image_filter_sigma(sigma),
-    );
+    blur_alpha(&mut alpha, padded_width, padded_height, sigma);
 
-    draw_alpha(
-      &alpha,
-      padded_width as u32,
-      padded_height as u32,
-      color,
-      Affine::translation(
-        origin.x + bitmap.placement.left as f32 - pad as f32,
-        origin.y - bitmap.placement.top as f32 - pad as f32,
+    let size = Size {
+      width: padded_width as u32,
+      height: padded_height as u32,
+    };
+    let edge = pad as f32;
+
+    Self {
+      image: alpha_image(&alpha, size, color),
+      size,
+      transform: Affine::translation(
+        bitmap.placement.left as f32 - edge,
+        -(bitmap.placement.top as f32) - edge,
       ),
-      surface,
-    );
+    }
   }
 }
 
@@ -3090,17 +3131,34 @@ fn draw_alpha(
   transform: Affine,
   surface: &mut Surface,
 ) {
-  let Some(size) = Size::positive(width as f32, height as f32) else {
+  if width == 0 || height == 0 {
     return;
-  };
+  }
+
+  let size = Size { width, height };
+
+  draw_alpha_image(alpha_image(alpha, size, color), size, transform, surface);
+}
+
+/// An alpha mask of `size` filled with `color`.
+#[cfg(feature = "images")]
+fn alpha_image(alpha: &[u8], size: Size<u32>, color: [u8; 4]) -> PdfImage {
   let mut rgb = Vec::with_capacity(alpha.len() * 3);
   let mut out_alpha = Vec::with_capacity(alpha.len());
+
   for &value in alpha {
     rgb.extend_from_slice(&color[..3]);
     out_alpha.push(((u16::from(value) * u16::from(color[3]) + 127) / 255) as u8);
   }
+  PdfImage::from_rgb8_and_alpha(&rgb, &out_alpha, size.width, size.height)
+}
 
-  let image = PdfImage::from_rgb8_and_alpha(&rgb, &out_alpha, width, height);
+/// Draws an image of `size` pixels, one for each unit of `transform`.
+#[cfg(feature = "images")]
+fn draw_alpha_image(image: PdfImage, size: Size<u32>, transform: Affine, surface: &mut Surface) {
+  let Some(size) = Size::positive(size.width as f32, size.height as f32) else {
+    return;
+  };
 
   surface.push_transform(&transform);
   surface.draw_image(image, size);
@@ -3177,4 +3235,45 @@ fn synthetic_stroke(shaped: &ShapedRun, fill: &Fill) -> Option<Stroke> {
     fill.opacity,
     shaped.synthetic_bold?,
   ))
+}
+
+#[cfg(all(test, feature = "images"))]
+mod tests {
+  use takumi_core::{
+    geometry::Point,
+    resources::{glyph::ResolvedBitmapGlyph, image_buffer::ImageBuffer},
+  };
+
+  use super::{BlurredSilhouette, blurred_silhouettes};
+
+  fn glyph() -> ResolvedBitmapGlyph {
+    let image = ImageBuffer::from_rgba_bytes(vec![255; 40 * 40 * 4], 40, 40).expect("an image");
+
+    ResolvedBitmapGlyph::stretched(image, 40.0, 40.0)
+  }
+
+  #[test]
+  fn a_wide_blur_keeps_the_silhouette_small() {
+    let glyph = glyph();
+    let blurred = |radius| BlurredSilhouette::new(&glyph, radius, [0, 0, 0, 255]).size;
+
+    assert_eq!(blurred(8.0).width, 40 + 2 * 12);
+    assert_eq!(blurred(100.0).width, 40 + 2 * 150);
+    let pad = (3.0 * super::image_filter_sigma(f32::MAX)).ceil() as u32;
+    assert_eq!(blurred(1.0e9).width, 40 + 2 * pad);
+  }
+
+  #[test]
+  fn a_repeated_glyph_blurs_once() {
+    let (smile, wave) = (glyph(), glyph());
+    let at = |x| Point { x, y: 0.0 };
+    let line = [
+      (&smile, at(0.0)),
+      (&smile, at(40.0)),
+      (&wave, at(80.0)),
+      (&smile, at(120.0)),
+    ];
+
+    assert_eq!(blurred_silhouettes(&line, 8.0, [0, 0, 0, 255]).len(), 2);
+  }
 }
