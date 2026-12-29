@@ -767,15 +767,19 @@ impl ContentBuilder {
         let mut cur_x = x;
         let mut cur_y = ys;
 
-        // When the glyph ranges are monotonically decreasing, the glyphs are in reverse
-        // order and we should write `/ReversedChars` marked content.
-        let reversed = glyphs.len() > 1
+        // https://skia.googlesource.com/skia/+/main/src/pdf/SkClusterator.cpp
+        let reversed = matches!(glyphs, [first, .., last]
+          if first.text_range().start != 0 && last.text_range().start == 0)
           && glyphs
-            .windows(2)
-            .all(|w| w[0].text_range().start >= w[1].text_range().end);
+            .iter()
+            .map(|glyph| glyph.text_range().start)
+            .is_sorted_by(|a, b| a >= b);
 
         action(sb, sc, chunk_container);
         sb.content.begin_text();
+        if reversed {
+          sb.content.begin_marked_content(Name(b"ReversedChars"));
+        }
 
         let font_container = sc.register_font_container(font.clone());
         let do_text_span = reversed
@@ -812,7 +816,6 @@ impl ContentBuilder {
               context_color,
               text,
               font_size,
-              reversed,
             )
           }
         } else {
@@ -828,10 +831,12 @@ impl ContentBuilder {
             context_color,
             text,
             font_size,
-            reversed,
           )
         }
 
+        if reversed {
+          sb.content.end_marked_content();
+        }
         sb.content.end_text();
       },
       sc,
@@ -851,17 +856,12 @@ impl ContentBuilder {
     context_color: rgb::Color,
     text: &str,
     font_size: f32,
-    reversed: bool,
   ) {
     if let Some(text) = fragment.actual_text() {
       let mut actual_text = self
         .content
         .begin_marked_content_with_properties(Name(b"Span"));
       actual_text.properties().actual_text(TextStr(text));
-    }
-
-    if reversed {
-      self.content.begin_marked_content(Name(b"ReversedChars"));
     }
 
     let closing = fragment.actual_text().and_then(|_| {
@@ -898,10 +898,6 @@ impl ContentBuilder {
         font_size,
         closing,
       )
-    }
-
-    if reversed {
-      self.content.end_marked_content();
     }
 
     if fragment.actual_text().is_some() {

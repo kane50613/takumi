@@ -8410,11 +8410,11 @@ fn wrapped_arabic_paragraph<'a>(fonts: &'a Fonts, style: &str) -> PdfOptions<'a>
 #[test]
 fn a_wrapped_kerned_arabic_paragraph_renders_with_its_own_text() {
   let fonts = arabic_space_kern_fonts();
-  let kerned = actual_texts(&run_pdf_fixture_with(
-    "wrapped-kerned-arabic",
-    &fonts,
-    |fonts| wrapped_arabic_paragraph(fonts, ""),
-  ));
+  let pdf = run_pdf_fixture_with("wrapped-kerned-arabic", &fonts, |fonts| {
+    wrapped_arabic_paragraph(fonts, "")
+  });
+  assert_eq!(inflated_text(&pdf).matches("/ReversedChars").count(), 2);
+  let kerned = actual_texts(&pdf);
   let unkerned = actual_texts(&render_pinned(wrapped_arabic_paragraph(
     &fonts,
     "font-kerning:none",
