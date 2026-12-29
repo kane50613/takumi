@@ -47,6 +47,8 @@ pub struct NodePaint {
   pub transform: Affine,
   /// Blink's paint offset of the border box: where it sits in the space paint snaps to pixels in.
   pub paint_offset: Point<f32>,
+  /// Where the page the fragment was laid out on starts, `0.0` without pages.
+  pub page_top: f32,
   /// Containing-block size; `None` on an axis is indefinite.
   pub container_size: Size<Option<f32>>,
   /// Device-space bounds of the paint output, if any.
@@ -382,6 +384,7 @@ impl StackingContextNode {
 struct ChildBase {
   transform: Affine,
   paint_offset: Point<f32>,
+  page_top: f32,
 }
 
 struct StackingContextBuildVisit {
@@ -531,6 +534,7 @@ fn build_layers(
         base: ChildBase {
           transform: Affine::translation(paint_offset.x, paint_offset.y),
           paint_offset,
+          page_top: paint_offset.y,
         },
         container_size,
         state: PropertyState::default(),
@@ -617,6 +621,7 @@ fn build_layers(
           .style
           .paint_offset_after_translation(placed, local_transform)
       },
+      page_top: visit.base.page_top,
     };
     // An inline layer shares its block's node, whose placement and contents stay the block's.
     if layer.is_none() {
@@ -676,6 +681,7 @@ fn build_layers(
       fragment_index: visit.fragment_index,
       transform: current_transform,
       paint_offset: child_base.paint_offset,
+      page_top: child_base.page_top,
       container_size: visit.container_size,
       paint_bounds: match layer {
         Some(layer) => layer.bounds,

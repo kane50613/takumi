@@ -2,7 +2,7 @@
 //! the items the inline layout port's line boxes place, as fragment items for painting.
 
 #[cfg(feature = "fragmentation")]
-use super::NamedRect;
+use super::{LineItem, NamedRect};
 #[cfg(feature = "fragmentation")]
 use std::collections::BTreeMap;
 use std::{cell::RefCell, ops::Range, ptr, rc::Rc};
@@ -215,7 +215,11 @@ impl FragmentItems {
             }
             if let Some(&(_, layer)) = named.get(&span) {
               let key = (layer, span, line_index, own.then_some(child_index));
-              InkBox::include(bounds.entry(key).or_default(), origin + content, size);
+              let (_, extent) = bounds
+                .entry(key)
+                .or_insert(((baseline + content.y, line_box), None));
+
+              InkBox::include(extent, origin + content, size);
             }
           }
         }
@@ -358,7 +362,7 @@ impl FragmentItems {
 
     items.layers = InlineLayerRect::of(&span_fragments);
     #[cfg(feature = "fragmentation")]
-    for ((layer, span, _, _), extent) in bounds {
+    for ((layer, span, _, _), ((baseline, line_box), extent)) in bounds {
       if let Some(extent) = extent {
         let (origin, size) = extent.rect();
         items.named_rects.push(NamedRect {
@@ -366,6 +370,12 @@ impl FragmentItems {
           id: named[&span].0.into(),
           origin,
           size,
+          line: LineItem {
+            baseline,
+            top: origin.y,
+            bottom: origin.y + size.height,
+            line: (line_box.0 + content.y, line_box.1 + content.y),
+          },
         });
       }
     }
@@ -910,10 +920,17 @@ impl LogicalLineItem<'_, '_> {
         fragment.size.inline_size,
         fragment.size.block_size,
       ),
-      Some(LineFragment::AtomicInline {
-        node,
-        layout_result,
-      }) => (
+      Some(
+        LineFragment::AtomicInline {
+          node,
+          layout_result,
+        }
+        | LineFragment::BlockInInline {
+          node,
+          layout_result,
+          ..
+        },
+      ) => (
         spans.spans[spans.span_of(node)?].chain()?,
         layout_result.inline_size,
         layout_result.block_size,

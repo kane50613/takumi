@@ -247,7 +247,7 @@
     "test:bundlers": "bun test tests/bundlers.test.ts",
     "prepublishOnly": "bun ../scripts/license.mts",
     "publish-lint": "attw --pack . && publint --strict .",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "bun check",
     "typecheck:published": "tsc --noEmit -p tests/types"
   },
   "dependencies": {

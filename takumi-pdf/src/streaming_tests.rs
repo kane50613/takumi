@@ -765,3 +765,106 @@ fn rects_keep_empty_markers_at_their_layout_position() {
   assert_eq!((marker.page, marker.x, marker.y), (1, 24.0, 48.0));
   assert_eq!((marker.width, marker.height), (0.0, 0.0));
 }
+
+#[test]
+fn a_span_at_a_page_edge_has_a_rect_on_the_page_that_draws_it() {
+  let fonts = fonts();
+  let lines = "<div>Line</div>".repeat(12);
+  for style in ["", "opacity:.9"] {
+    let source = format!(
+      r#"<div style="font-size:16px;line-height:1">{lines}<b id="total" style="{style}">Total</b></div>"#
+    );
+    let result = render_document(options(&source, &fonts)).unwrap();
+    let [total] = result.rects.as_slice() else {
+      panic!("{style}: {:?}", result.rects);
+    };
+    assert_eq!((result.page_count, total.page, total.y), (2, 2, 18.0));
+  }
+}
+
+#[test]
+fn rects_keep_markers_on_the_edges_of_clips_and_pages() {
+  let fonts = fonts();
+  for (source, page, x, y) in [
+    (
+      r#"<div style="overflow:hidden"><div style="height:40px"></div><div id="m"></div></div>"#,
+      1,
+      18.0,
+      48.0,
+    ),
+    (
+      r#"<div style="overflow:hidden"><div id="m"></div></div>"#,
+      1,
+      18.0,
+      18.0,
+    ),
+    (
+      r#"<div style="position:relative;height:20px"><div id="m" style="position:absolute;right:0;top:0"></div></div>"#,
+      1,
+      222.0,
+      18.0,
+    ),
+    (
+      r#"<div><div style="height:192px"></div><div id="m"></div></div>"#,
+      1,
+      18.0,
+      162.0,
+    ),
+    (
+      r#"<div><div style="height:192px"></div><div id="m"></div><div style="height:20px"></div></div>"#,
+      1,
+      18.0,
+      162.0,
+    ),
+    (
+      r#"<div><div style="height:192px"></div><div id="m" style="break-before:page"></div><div style="height:20px"></div></div>"#,
+      2,
+      18.0,
+      18.0,
+    ),
+  ] {
+    let result = render_document(options(source, &fonts)).unwrap();
+    let [marker] = result.rects.as_slice() else {
+      panic!("{source}: {:?}", result.rects);
+    };
+    assert_eq!((marker.page, marker.x, marker.y), (page, x, y), "{source}");
+    assert_eq!((marker.width, marker.height), (0.0, 0.0), "{source}");
+  }
+}
+
+#[test]
+fn inline_rects_cover_the_line_of_a_block_inside_them() {
+  let fonts = fonts();
+  for (source, y) in [
+    (
+      r#"<div><a id="card"><div style="width:100px;height:40px"></div></a></div>"#,
+      18.0,
+    ),
+    (
+      r#"<div><a id="card"><div style="height:20px"></div><div style="height:20px"></div></a></div>"#,
+      18.0,
+    ),
+    (
+      r#"<div style="border-top:4px solid"><a id="card"><b><div style="height:40px"></div></b></a></div>"#,
+      21.0,
+    ),
+  ] {
+    let result = render_document(options(source, &fonts)).unwrap();
+    let [card] = result.rects.as_slice() else {
+      panic!("{source}: {:?}", result.rects);
+    };
+    assert_eq!(
+      (card.x, card.y, card.width, card.height),
+      (18.0, y, 204.0, 30.0),
+      "{source}"
+    );
+  }
+  let split = r#"<div><a id="card"><div style="height:300px"></div></a></div>"#;
+  let result = render_document(options(split, &fonts)).unwrap();
+  let pages: Vec<_> = result
+    .rects
+    .iter()
+    .map(|rect| (rect.page, rect.height))
+    .collect();
+  assert_eq!(pages, [(1, 144.0), (2, 81.0)]);
+}

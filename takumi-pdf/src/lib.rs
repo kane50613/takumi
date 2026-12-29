@@ -203,6 +203,7 @@ use crate::{
   page::{PageBands, PageDrawing, PagePlan, band_viewport},
   paint::paint_page_background,
   tree::{PreparedTree, TreeInputs, fill_root},
+  window::{ContentWindow, Window},
   writer::{
     Document, SerializeSettings, configure::Configuration, destination::XyzDestination,
     page::PageSettings,
@@ -505,13 +506,17 @@ impl SinglePage {
     state.record_rects(
       content.view(),
       1,
-      Point::ZERO,
-      (
-        0.0,
-        0.0,
-        content.scene.size.width,
-        content.scene.size.height,
-      ),
+      &ContentWindow {
+        clip: (
+          0.0,
+          0.0,
+          content.scene.size.width,
+          content.scene.size.height,
+        ),
+        translate: Point::ZERO,
+        window: Window::default(),
+        artifact: false,
+      },
     );
     emitter.emit(&mut surface)?;
     surface.pop();
