@@ -5,12 +5,9 @@ use pdf_writer::types::{
 };
 use smallvec::SmallVec;
 
-use crate::writer::surface::Location;
-
 /// The semantics of a [`TagGroup`](super::TagGroup), with the attributes its kind takes.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Tag {
-  pub(crate) location: Option<Location>,
   pub(crate) kind: TagKind,
   pub(crate) id: Option<TagId>,
   pub(crate) alt_text: Option<String>,
@@ -42,7 +39,6 @@ impl Tag {
 
   const fn plain(kind: TagKind) -> Self {
     Self {
-      location: None,
       kind,
       id: None,
       alt_text: None,

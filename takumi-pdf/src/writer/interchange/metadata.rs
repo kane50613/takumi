@@ -1,10 +1,4 @@
-//! Setting document metadata.
-//!
-//! PDF allows for the inclusion of metadata in a PDF document. To do so in the writer,
-//! you can simply create a [`Metadata`] object, set the data, and then include it
-//! in the document via [`Document::set_metadata`].
-//!
-//! [`Document::set_metadata`]: crate::writer::Document::set_metadata
+use crate::options::{PdfDate, PdfMetadata};
 use pdf_writer::{Finish, Ref, TextStr, writers::DocumentInfo};
 
 use xmp_writer::{
@@ -17,19 +11,6 @@ use crate::writer::{
   configure::{PdfVersion, ValidationError},
   serialize::SerializeContext,
 };
-
-/// Metadata for a PDF document.
-#[derive(Default, Clone, Debug)]
-pub struct Metadata {
-  pub(crate) title: Option<String>,
-  pub(crate) description: Option<String>,
-  pub(crate) creator: Option<String>,
-  pub(crate) keywords: Option<Vec<String>>,
-  pub(crate) authors: Option<Vec<String>>,
-  pub(crate) language: Option<String>,
-  pub(crate) creation_date: Option<DateTime>,
-  pub(crate) custom_schemas: Vec<XmpSchema>,
-}
 
 /// Writes the caller's namespaces as properties. Their schema descriptions are
 /// written by the validators, which own the packet's single schema bag.
@@ -75,77 +56,7 @@ pub(crate) fn write_custom_schemas<'n>(
   }
 }
 
-impl Metadata {
-  /// Create new metadata.
-  pub fn new() -> Self {
-    Self {
-      ..Default::default()
-    }
-  }
-
-  /// The title of the document.
-  pub fn title(mut self, title: String) -> Self {
-    if !title.is_empty() {
-      self.title = Some(title);
-    }
-    self
-  }
-
-  /// The description of the document.
-  ///
-  /// This should be a short, human-readable abstract, summary, or description
-  /// of the topic of the document.
-  pub fn description(mut self, description: String) -> Self {
-    if !description.is_empty() {
-      self.description = Some(description);
-    }
-    self
-  }
-
-  /// The keywords that describe the document.
-  pub fn keywords(mut self, keywords: Vec<String>) -> Self {
-    if !keywords.is_empty() {
-      self.keywords = Some(keywords);
-    }
-    self
-  }
-
-  /// The main language of the document, as an RFC 3066 language tag.
-  ///
-  /// This property is required for some export modes, like for example PDF/A-3a.
-  pub fn language(mut self, language: String) -> Self {
-    self.language = Some(language);
-    self
-  }
-
-  /// The creator tool of the document.
-  pub fn creator(mut self, creator: String) -> Self {
-    if !creator.is_empty() {
-      self.creator = Some(creator);
-    }
-    self
-  }
-
-  /// The authors of the document.
-  pub fn authors(mut self, authors: Vec<String>) -> Self {
-    if !authors.is_empty() {
-      self.authors = Some(authors);
-    }
-    self
-  }
-
-  /// The creation date of the document.
-  pub fn creation_date(mut self, creation_date: DateTime) -> Self {
-    self.creation_date = Some(creation_date);
-    self
-  }
-
-  /// Custom namespaces written into the XMP packet.
-  pub fn custom_schemas(mut self, custom_schemas: Vec<XmpSchema>) -> Self {
-    self.custom_schemas = custom_schemas;
-    self
-  }
-
+impl PdfMetadata {
   pub(crate) fn serialize_xmp_metadata(
     &self,
     xmp: &mut XmpWriter,
@@ -160,49 +71,25 @@ impl Metadata {
       xmp.description([(None, description.as_str())]);
     }
 
-    if let Some(keywords) = &self.keywords {
-      let joined = keywords.join(", ");
+    if !self.keywords.is_empty() {
+      let joined = self.keywords.join(", ");
       xmp.pdf_keywords(joined.as_str());
     }
 
-    match &self.authors {
-      Some(authors) if sc.serialize_settings().pdf_version() >= PdfVersion::Pdf20 => {
-        // PDF 2.0+ deprecates the document information dictionary, so
-        // we can use the array here.
-        xmp.creator(authors.iter().map(String::as_str));
+    if !self.authors.is_empty() {
+      if sc.serialize_settings().pdf_version() >= PdfVersion::Pdf20 {
+        xmp.creator(self.authors.iter().map(String::as_str));
+      } else {
+        // Keep the same author list in XMP and the info dictionary.
+        xmp.creator([self.authors.join(", ").as_str()]);
       }
-      Some(authors) => {
-        // Turns out that if the authors are given in both the document
-        // information dictionary and the XMP metadata, Acrobat takes a
-        // little bit of both: The first author from the document
-        // information dictionary and the remaining authors from the XMP
-        // metadata.
-        //
-        // To fix this for Acrobat, we could omit the remaining authors
-        // or all metadata from the document information catalog (it is
-        // optional) and only write XMP. However, not all other tools
-        // (including Apple Preview) read the XMP data. This means we do
-        // want to include all authors in the document information
-        // dictionary.
-        //
-        // Thus, the only alternative is to fold all authors into a
-        // single `<rdf:li>` in the XMP metadata. This is, in fact,
-        // exactly what the PDF/A spec Part 1 section 6.7.3 has to say
-        // about the matter. It's a bit weird to not use the array (and
-        // it makes Acrobat show the author list in quotes), but there's
-        // not much we can do about that.
-        let joined = authors.join(", ");
-        xmp.creator([joined.as_str()]);
-      }
-      None => {}
     }
-
     if let Some(creator) = &self.creator {
       xmp.creator_tool(creator);
     }
 
-    if let Some(lang) = &self.language {
-      xmp.language([LangId(lang)]);
+    if let Some(lang) = sc.output.language.as_ref() {
+      xmp.language([LangId(lang.as_str())]);
     }
 
     if let Some(date) = self.creation_date.map(xmp_date) {
@@ -267,12 +154,12 @@ impl Metadata {
         document_info.subject(TextStr(description));
       }
 
-      if let Some(keywords) = metadata.and_then(|m| m.keywords.as_ref()) {
+      if let Some(keywords) = metadata.map(|m| &m.keywords).filter(|v| !v.is_empty()) {
         let joined = keywords.join(", ");
         document_info.keywords(TextStr(&joined));
       }
 
-      if let Some(authors) = metadata.and_then(|m| m.authors.as_ref()) {
+      if let Some(authors) = metadata.map(|m| &m.authors).filter(|v| !v.is_empty()) {
         let joined = authors.join(", ");
         document_info.author(TextStr(&joined));
       }
@@ -291,132 +178,50 @@ impl Metadata {
     Some(id)
   }
 }
-
-/// A datetime. Invalid values will be clamped.
-#[derive(Debug, Copy, Clone, Eq, PartialEq, Hash)]
-pub struct DateTime {
-  /// The year (0-9999).
-  pub(crate) year: u16,
-  /// The month (0-11).
-  pub(crate) month: Option<u8>,
-  /// The day (0-31).
-  pub(crate) day: Option<u8>,
-  /// The hour (0-23).
-  pub(crate) hour: Option<u8>,
-  /// The minute (0-59).
-  pub(crate) minute: Option<u8>,
-  /// The second (0-59).
-  pub(crate) second: Option<u8>,
-  /// The hour offset from UTC (-23 through 23).
-  pub(crate) utc_offset_hour: Option<i8>,
-  /// The minute offset from UTC (0-59). Will carry over the sign from
-  /// `utc_offset_hour`.
-  pub(crate) utc_offset_minute: u8,
-}
-
-impl DateTime {
-  /// Create a new, minimal date. The year will be clamped within the range
-  /// 0-9999.
-  #[inline]
-  pub fn new(year: u16) -> Self {
+impl PdfDate {
+  fn zone(self) -> (i8, u8) {
+    (
+      ((self.utc_offset_minutes / 60) as i8).clamp(-23, 23),
+      (self.utc_offset_minutes % 60).unsigned_abs() as u8,
+    )
+  }
+  fn normalized(self) -> Self {
     Self {
-      year: year.min(9999),
-      month: None,
-      day: None,
-      hour: None,
-      minute: None,
-      second: None,
-      utc_offset_hour: None,
-      utc_offset_minute: 0,
+      year: self.year.min(9999),
+      month: self.month.clamp(1, 12),
+      day: self.day.clamp(1, 31),
+      hour: self.hour.min(23),
+      minute: self.minute.min(59),
+      second: self.second.min(59),
+      ..self
     }
   }
-
-  /// Add the month field. It will be clamped within the range 1-12.
-  #[inline]
-  pub fn month(mut self, month: u8) -> Self {
-    self.month = Some(month.clamp(1, 12));
-    self
-  }
-
-  /// Add the day field. It will be clamped within the range 1-31.
-  #[inline]
-  pub fn day(mut self, day: u8) -> Self {
-    self.day = Some(day.clamp(1, 31));
-    self
-  }
-
-  /// Add the hour field. It will be clamped within the range 0-23.
-  #[inline]
-  pub fn hour(mut self, hour: u8) -> Self {
-    self.hour = Some(hour.min(23));
-    self
-  }
-
-  /// Add the minute field. It will be clamped within the range 0-59.
-  #[inline]
-  pub fn minute(mut self, minute: u8) -> Self {
-    self.minute = Some(minute.min(59));
-    self
-  }
-
-  /// Add the second field. It will be clamped within the range 0-59.
-  #[inline]
-  pub fn second(mut self, second: u8) -> Self {
-    self.second = Some(second.min(59));
-    self
-  }
-
-  /// Add the offset from UTC in hours. If not specified, the time will be
-  /// assumed to be local to the viewer's time zone. It will be clamped within
-  /// the range -23-23.
-  #[inline]
-  pub fn utc_offset_hour(mut self, hour: i8) -> Self {
-    self.utc_offset_hour = Some(hour.clamp(-23, 23));
-    self
-  }
-
-  /// Add the minutes of the offset from UTC, which take the sign of `utc_offset_hour`. It will be
-  /// clamped within the range 0-59.
-  #[inline]
-  pub fn utc_offset_minute(mut self, minute: u8) -> Self {
-    self.utc_offset_minute = minute.min(59);
-    self
-  }
 }
-
-/// Converts a datetime to a pdf-writer date.
-pub(crate) fn pdf_date(date_time: DateTime) -> pdf_writer::Date {
-  // We always assume a full date with all fields because for some reason
-  // Acrobat doesn't like PDF/A-1 files without everything set.
-  pdf_writer::Date::new(date_time.year)
-    .month(date_time.month.unwrap_or(1))
-    .day(date_time.day.unwrap_or(1))
-    .hour(date_time.hour.unwrap_or(0))
-    .minute(date_time.minute.unwrap_or(0))
-    .second(date_time.second.unwrap_or(0))
-    .utc_offset_hour(date_time.utc_offset_hour.unwrap_or(0))
-    .utc_offset_minute(date_time.utc_offset_minute)
+pub(crate) fn pdf_date(date: PdfDate) -> pdf_writer::Date {
+  let d = date.normalized();
+  let (hour, minute) = d.zone();
+  pdf_writer::Date::new(d.year)
+    .month(d.month)
+    .day(d.day)
+    .hour(d.hour)
+    .minute(d.minute)
+    .second(d.second)
+    .utc_offset_hour(hour)
+    .utc_offset_minute(minute)
 }
-
-/// Converts a datetime to an xmp-writer datetime.
-fn xmp_date(datetime: DateTime) -> xmp_writer::DateTime {
-  let timezone = match (datetime.utc_offset_hour, datetime.utc_offset_minute) {
-    (Some(h), m) => Some(Timezone::Local {
-      hour: h,
-      minute: m as i8,
-    }),
-    _ => Some(Timezone::Utc),
-  };
-
-  // We always assume a full date with all fields because for some reason
-  // Acrobat doesn't like PDF/A-1 files without everything set.
+fn xmp_date(date: PdfDate) -> xmp_writer::DateTime {
+  let d = date.normalized();
+  let (hour, minute) = d.zone();
   xmp_writer::DateTime {
-    year: datetime.year,
-    month: Some(datetime.month.unwrap_or(1)),
-    day: Some(datetime.day.unwrap_or(1)),
-    hour: Some(datetime.hour.unwrap_or(0)),
-    minute: Some(datetime.minute.unwrap_or(0)),
-    second: Some(datetime.second.unwrap_or(0)),
-    timezone,
+    year: d.year,
+    month: Some(d.month),
+    day: Some(d.day),
+    hour: Some(d.hour),
+    minute: Some(d.minute),
+    second: Some(d.second),
+    timezone: Some(Timezone::Local {
+      hour,
+      minute: minute as i8,
+    }),
   }
 }

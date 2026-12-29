@@ -4,44 +4,38 @@ use pdf_writer::{Finish, Name, Ref, TextStr, types::AnnotationFlags};
 use takumi_core::geometry::Rect;
 
 use crate::writer::{
-  configure::ValidationError,
-  geom::pdf_rect,
-  interactive::{action::LinkAction, destination::XyzDestination},
-  page::page_root_transform,
-  serialize::SerializeContext,
-  surface::Location,
+  configure::ValidationError, geom::pdf_rect, interactive::destination::XyzDestination,
+  page::page_root_transform, serialize::SerializeContext,
 };
 
 /// An annotation target.
-pub enum Target {
+pub enum Target<'a> {
   /// A destination within the document.
   Destination(XyzDestination),
   /// A link to open.
-  Action(LinkAction),
+  Uri(&'a str),
 }
 
 /// A link annotation.
-pub struct Annotation {
+pub struct Annotation<'a> {
   rect: Rect<f32>,
-  target: Target,
-  alt: Option<String>,
+  target: Target<'a>,
+  alt: Option<&'a str>,
   pub(crate) struct_parent: Option<i32>,
-  location: Option<Location>,
 }
 
-impl Annotation {
+impl<'a> Annotation<'a> {
   /// A link over `rect`. PDF/UA requires the alt text.
-  pub fn new_link(rect: Rect<f32>, target: Target, alt: Option<String>) -> Self {
+  pub fn new_link(rect: Rect<f32>, target: Target<'a>, alt: Option<&'a str>) -> Self {
     Self {
       rect,
       target,
       alt,
       struct_parent: None,
-      location: None,
     }
   }
 
-  pub(crate) fn serialize(&self, sc: &mut SerializeContext, root_ref: Ref, page_height: f32) {
+  pub(crate) fn serialize(self, sc: &mut SerializeContext, root_ref: Ref, page_height: f32) {
     let mut chunk = sc.new_chunk();
     let mut annotation = chunk
       .indirect(root_ref)
@@ -56,11 +50,16 @@ impl Annotation {
     annotation.rect(pdf_rect(actual_rect));
     annotation.border(0.0, 0.0, 0.0, None);
 
-    match &self.target {
+    match self.target {
       Target::Destination(destination) => {
-        destination.write_ref(sc, annotation.insert(Name(b"Dest")));
+        annotation.pair(Name(b"Dest"), sc.register_xyz_destination(destination));
       }
-      Target::Action(action) => action.serialize(annotation.action()),
+      Target::Uri(uri) => {
+        annotation
+          .action()
+          .action_type(pdf_writer::types::ActionType::Uri)
+          .uri(pdf_writer::Str(uri.as_bytes()));
+      }
     }
 
     annotation.flags(AnnotationFlags::PRINT);
@@ -69,12 +68,12 @@ impl Annotation {
       annotation.struct_parent(struct_parent);
     }
 
-    if let Some(alt_text) = &self.alt {
+    if let Some(alt_text) = self.alt {
       annotation.contents(TextStr(alt_text));
     }
 
-    if self.alt.as_ref().is_none_or(String::is_empty) {
-      sc.register_validation_error(ValidationError::MissingAnnotationAltText(self.location));
+    if self.alt.is_none_or(str::is_empty) {
+      sc.register_validation_error(ValidationError::MissingAnnotationAltText);
     }
 
     annotation.finish();

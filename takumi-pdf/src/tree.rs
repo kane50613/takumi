@@ -44,7 +44,7 @@ pub(crate) struct TreeInputs<'g> {
   pub(crate) cache: Cache,
   pub(crate) font_families: Option<FontFamily>,
   pub(crate) lang: Option<Lang>,
-  pub(crate) warnings: Warnings,
+  pub(crate) warnings: &'g Warnings,
 }
 
 impl TreeInputs<'_> {
@@ -279,13 +279,13 @@ fn take_repeating_fixed(node: &mut RenderNode) -> Vec<(RenderNode, BoxStyle)> {
   let Some(children) = node.children.take() else {
     return Vec::new();
   };
-  let parent = node.context.clone();
+
   let mut repeating = Vec::new();
   let mut kept = Vec::with_capacity(children.len());
 
   for mut child in children.into_vec() {
     if child.context.style.base_data.position == Position::Fixed {
-      repeating.push((child, parent.clone()));
+      repeating.push((child, node.context.clone()));
       continue;
     }
     if !child.context.style.contains_fixed_descendants() {

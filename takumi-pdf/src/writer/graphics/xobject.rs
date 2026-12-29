@@ -1,72 +1,67 @@
-use std::sync::Arc;
-
 use pdf_writer::{Filter, Finish, Name, Ref};
 use takumi_core::geometry::Rect;
 
 use crate::writer::{
   geom::pdf_rect,
-  graphics::color::{DEVICE_CMYK, DEVICE_GRAY, DEVICE_RGB, rgb},
-  serialize::{Cacheable, MaybeDeviceColorSpace, SerializeContext},
+  graphics::color::rgb,
+  serialize::{Cacheable, SerializeContext},
   stream::Stream,
-  util::{NameExt, Prehashed},
+  util::{SipHashable, typed_hash},
 };
 
-#[derive(Debug, Hash, Eq, PartialEq)]
-struct Repr {
-  stream: Stream,
+pub(crate) struct XObject<'a> {
+  stream: &'a Stream,
   isolated: bool,
   transparency_group_color_space: bool,
   custom_bbox: Option<Rect<f32>>,
 }
 
-#[derive(Debug, Hash, Clone, Eq, PartialEq)]
-pub(crate) struct XObject(Arc<Prehashed<Repr>>);
-
-impl XObject {
+#[cfg(all(feature = "images", feature = "svg"))]
+#[derive(Clone, Copy)]
+pub(crate) struct Form {
+  pub reference: Ref,
+  pub bbox: Rect<f32>,
+}
+impl<'a> XObject<'a> {
   pub(crate) fn new(
-    stream: Stream,
+    stream: &'a Stream,
     isolated: bool,
     mut transparency_group_color_space: bool,
     custom_bbox: Option<Rect<f32>>,
   ) -> Self {
-    // In case a mask was invoked in the content stream, we _always_ create
-    // a new transparency group. Please see <https://github.com/typst/typst/issues/5509>.
-    // Just to provide a brief explanation: I have not found any mention
-    // of a transparency group being required when using a soft mask in the
-    // PDF spec. However, Apple Preview (and only them!) have a weird bug
-    // where if you transform an XObject with a soft mask but not transparency
-    // group, the transform gets applied twice to the mask, resulting in
-    // rendering issues. Using a transparency group in this case seems to
-    // fix the issue.
-    // TODO: Apply group transparency to page as well.
+    // A transparency group keeps Preview from applying a soft mask's transform twice.
     transparency_group_color_space |= stream.uses_mask;
 
-    Self(Arc::new(Prehashed::new(Repr {
+    Self {
       stream,
       isolated,
       transparency_group_color_space,
       custom_bbox,
-    })))
+    }
   }
-
-  pub(crate) fn is_empty(&self) -> bool {
-    self.0.stream.is_empty()
-  }
-
   pub(crate) fn bbox(&self) -> Rect<f32> {
-    self.0.custom_bbox.unwrap_or(self.0.stream.bbox)
+    self.custom_bbox.unwrap_or(self.stream.bbox)
   }
 }
 
-impl Cacheable for XObject {
+impl SipHashable for XObject<'_> {
+  fn sip_hash(&self) -> u128 {
+    typed_hash::<XObject<'static>>(&(
+      self.stream,
+      self.isolated,
+      self.transparency_group_color_space,
+      self.custom_bbox,
+    ))
+  }
+}
+impl Cacheable for XObject<'_> {
   fn serialize(self, sc: &mut SerializeContext, root_ref: Ref) {
     let mut chunk = sc.new_chunk();
 
-    for validation_error in &self.0.stream.validation_errors {
-      sc.register_validation_error(validation_error.clone());
-    }
+    let bbox = self.bbox();
+    self.stream.register_errors(sc);
 
-    let use_transparency_group = self.0.isolated || self.0.transparency_group_color_space;
+    let use_transparency_group = self.isolated || self.transparency_group_color_space;
 
     let serialize_settings = sc.serialize_settings();
 
@@ -83,34 +78,26 @@ impl Cacheable for XObject {
       None
     };
 
-    let x_object_stream = sc.compress(&self.0.stream.content);
+    let x_object_stream = sc.compress(&self.stream.content);
     let mut x_object = chunk.form_xobject(root_ref, &[]);
     x_object.filter(Filter::FlateDecode);
 
     self
-      .0
       .stream
       .resource_dictionary
       .to_pdf_resources(&mut x_object, sc, false);
-    x_object.bbox(pdf_rect(self.bbox()));
+    x_object.bbox(pdf_rect(bbox));
 
     if use_transparency_group {
       let mut group = x_object.group();
       let transparency = group.transparency();
 
-      if self.0.isolated {
-        transparency.isolated(self.0.isolated);
+      if self.isolated {
+        transparency.isolated(self.isolated);
       }
 
       if let Some(transparency_group_cs) = transparency_group_cs {
-        let pdf_cs = transparency.insert(Name(b"CS"));
-
-        match transparency_group_cs {
-          MaybeDeviceColorSpace::DeviceRgb => pdf_cs.primitive(DEVICE_RGB.to_pdf_name()),
-          MaybeDeviceColorSpace::ColorSpace(cs) => pdf_cs.primitive(cs),
-          MaybeDeviceColorSpace::DeviceGray => pdf_cs.primitive(DEVICE_GRAY.to_pdf_name()),
-          MaybeDeviceColorSpace::DeviceCMYK => pdf_cs.primitive(DEVICE_CMYK.to_pdf_name()),
-        }
+        transparency_group_cs.write(transparency.insert(Name(b"CS")));
       }
 
       transparency.finish();
