@@ -7,7 +7,7 @@ use rustc_hash::FxHashSet;
 
 use crate::{
   Error, Result,
-  geometry::{AvailableSpace, NodeId, Point, Size},
+  geometry::{AvailableSpace, Point, Size},
   layout::{
     block_break_token::BlockBreakToken,
     break_appeal::BreakAppeal,
@@ -16,14 +16,13 @@ use crate::{
     fragmentation_layout_input::FragmentationLayoutInput,
     fragmentation_utils::{adjust_margins_for_fragmentation, fragment_index, is_break_inside},
     layout_result::LayoutResult,
-    layout_view::LayoutView,
     length_utils::margins_for,
     logical_rect::LogicalBoxStrut,
     page_area::PageAreas,
     page_sizes::{PageSizer, PageSizes},
     paint_reach::PaintReach,
     pending_boxes::PendingBoxes,
-    tree::{LayoutResults, LayoutTree, RenderNode},
+    tree::{BoxId, Boxes, LayoutResults, LayoutTree},
   },
   layout_unit::LayoutUnit,
   scene::scrollable_block_end,
@@ -33,7 +32,7 @@ use crate::{
 /// A render tree laid out across pages sized as a [`PageSizer`] says, one page at a time, each
 /// resuming where the one before broke.
 pub struct PagedLayout<'r> {
-  root: &'r RenderNode,
+  boxes: &'r Boxes,
   tree: LayoutTree<'r>,
   sizer: PageSizer,
   /// The pages laid out.
@@ -58,13 +57,13 @@ pub struct PagedLayout<'r> {
 }
 
 impl<'r> PagedLayout<'r> {
-  /// Starts laying `root` out on at most `max_pages` pages sized as `sizer` says.
-  pub fn new(root: &'r RenderNode, sizer: PageSizer, max_pages: usize) -> Self {
-    let reach = PaintReach::of(root);
+  /// Starts laying `boxes` out on at most `max_pages` pages sized as `sizer` says.
+  pub fn new(boxes: &'r Boxes, sizer: PageSizer, max_pages: usize) -> Self {
+    let reach = PaintReach::of(boxes);
 
     Self {
-      root,
-      tree: LayoutTree::from_render_node(root),
+      boxes,
+      tree: LayoutTree::new(boxes),
       sizer,
       sizes: PageSizes::default(),
       max_pages,
@@ -74,7 +73,7 @@ impl<'r> PagedLayout<'r> {
       last_root_page: 0,
       is_finished: false,
       overflow_end: None,
-      moves_boxes: moves_boxes(root),
+      moves_boxes: moves_boxes(boxes),
       reach_back: reach.back,
       pending: PendingBoxes::new(&reach),
     }
@@ -139,13 +138,13 @@ impl<'r> PagedLayout<'r> {
               && is_break_inside(result.break_info.break_token.as_deref())))
         {
           self.sizes.push(laid_page.size, laid_page.name);
-          self.break_token = Some(Rc::new(BlockBreakToken::break_before(NodeId::ROOT, false)));
+          self.break_token = Some(Rc::new(BlockBreakToken::break_before(BoxId::ROOT, false)));
 
           return Ok(true);
         }
 
         self.tree.place_child(
-          NodeId::ROOT,
+          BoxId::ROOT,
           fragment_index,
           page,
           Point::new(
@@ -188,7 +187,7 @@ impl<'r> PagedLayout<'r> {
     if laid_root {
       self.last_root_page = page;
       if self.moves_boxes || self.break_token.is_none() {
-        let end = scrollable_block_end(self.root, self.tree.view(), &self.sizes, page)?;
+        let end = scrollable_block_end(self.boxes, &self.tree.results, &self.sizes, page)?;
 
         self.overflow_end = self.overflow_end.into_iter().chain(end).reduce(f32::max);
       }
@@ -225,7 +224,7 @@ impl<'r> PagedLayout<'r> {
 
     let mut space = self.tree.root_space(size.map(AvailableSpace::Definite));
     let mut margins = margins_for(
-      self.tree.layout_style(NodeId::ROOT),
+      self.tree.layout_style(BoxId::ROOT),
       space.percentage_resolution_inline_size,
       Direction::Ltr,
     );
@@ -247,7 +246,7 @@ impl<'r> PagedLayout<'r> {
       min_block_size_should_encompass_intrinsic_size: false,
     });
     // Blink's `SetupSpaceBuilderForFragmentation` for the root in the page area.
-    space.page_name = self.tree.layout_style(NodeId::ROOT).breaks.page.clone();
+    space.page_name = self.tree.layout_style(BoxId::ROOT).breaks.page.clone();
 
     Ok(PageSpace {
       size,
@@ -264,7 +263,7 @@ impl<'r> PagedLayout<'r> {
       break_token: self.break_token.clone(),
       early_break: None,
     };
-    let result = self.tree.layout_fragment(NodeId::ROOT, &page.space, &input);
+    let result = self.tree.layout_fragment(BoxId::ROOT, &page.space, &input);
 
     Ok(LaidRoot { page, result })
   }
@@ -273,7 +272,7 @@ impl<'r> PagedLayout<'r> {
   fn root_page_name(&self, laid: &LaidRoot) -> PageName {
     [
       &laid.result.break_info.propagated_page_name,
-      &self.tree.layout_style(NodeId::ROOT).breaks.page,
+      &self.tree.layout_style(BoxId::ROOT).breaks.page,
     ]
     .into_iter()
     .find(|name| name.is_named())
@@ -287,13 +286,13 @@ impl<'r> PagedLayout<'r> {
   }
 
   /// Whether the box `node` had no fragment to come once the first `pages` pages were laid out.
-  pub fn has_ended_by(&self, node: NodeId, pages: usize) -> bool {
+  pub fn has_ended_by(&self, node: BoxId, pages: usize) -> bool {
     self.tree.ended_by(node, pages)
   }
 
   /// The layout so far.
-  pub fn view(&self) -> LayoutView<'_> {
-    self.tree.view()
+  pub fn results(&self) -> &LayoutResults {
+    &self.tree.results
   }
 
   /// How many of the first pages no later page can paint onto, so a consumer may paint them from
@@ -307,7 +306,7 @@ impl<'r> PagedLayout<'r> {
     }
 
     let mut pinned = self.page_count();
-    let mut chain = vec![NodeId::ROOT];
+    let mut chain = vec![BoxId::ROOT];
 
     // The page areas after the root's last fragment attach to it, so it paints more with each.
     if self.break_token.is_none() && self.page_areas.resumes() {
@@ -348,12 +347,7 @@ impl<'r> PagedLayout<'r> {
   // keeps the block's first page open until it is laid out. A box clipping to its stitched padding box, or
   // painting a background image, keeps its own first page open until it ends, and so does a block
   // in an inline, which its line's break token resumes.
-  fn pin_pending_boxes(
-    &self,
-    token: &BlockBreakToken,
-    chain: &mut Vec<NodeId>,
-    pinned: &mut usize,
-  ) {
+  fn pin_pending_boxes(&self, token: &BlockBreakToken, chain: &mut Vec<BoxId>, pinned: &mut usize) {
     // A box that made no fragment yet starts on a page not laid out.
     if token.is_break_before {
       return;
@@ -386,7 +380,7 @@ impl<'r> PagedLayout<'r> {
   fn pin_stitched_boxes(
     &self,
     token: &BlockBreakToken,
-    chain: &mut Vec<NodeId>,
+    chain: &mut Vec<BoxId>,
     pinned: &mut usize,
   ) {
     if token.is_break_before {
@@ -404,10 +398,10 @@ impl<'r> PagedLayout<'r> {
 
   /// Whether the height of `node`'s stitched box, unknown until its last fragment, shapes what it
   /// paints on every page.
-  fn paints_by_stitched_box(&self, node: NodeId) -> bool {
+  fn paints_by_stitched_box(&self, node: BoxId) -> bool {
     self
       .tree
-      .render_node(node)
+      .layout_box(node)
       .context
       .style
       .resolve_overflows()
@@ -417,14 +411,13 @@ impl<'r> PagedLayout<'r> {
 
   /// Whether `node` paints a background image in its stitched box, whose height, unknown until its
   /// last fragment, places the image on every page.
-  fn paints_background_image(&self, node: NodeId) -> bool {
-    let render_node = self.tree.render_node(node);
+  fn paints_background_image(&self, node: BoxId) -> bool {
+    let render_node = self.tree.layout_box(node);
     let style = &render_node.context.style;
 
     (render_node.paints_own_box() && style.has_background_image())
       || render_node
-        .canvas_background
-        .as_ref()
+        .canvas_background()
         .is_some_and(|canvas| canvas.context.style.has_background_image())
   }
 
@@ -436,8 +429,8 @@ impl<'r> PagedLayout<'r> {
     self.pending.update(&self.tree, open.as_ref());
   }
 
-  fn start_page(&self, chain: &[NodeId]) -> usize {
-    let view = self.tree.view();
+  fn start_page(&self, chain: &[BoxId]) -> usize {
+    let view = &self.tree.results;
     let mut fragment_index = 0;
 
     for &node in chain.iter().rev() {
@@ -476,7 +469,7 @@ impl<'r> PagedLayout<'r> {
 }
 
 /// The boxes `root_token`'s box and the boxes under it have fragments still to come for.
-fn open_nodes(root_token: Option<&BlockBreakToken>) -> FxHashSet<NodeId> {
+fn open_nodes(root_token: Option<&BlockBreakToken>) -> FxHashSet<BoxId> {
   let mut open = FxHashSet::default();
   let mut stack: Vec<&BlockBreakToken> = root_token.into_iter().collect();
 
@@ -509,18 +502,12 @@ struct LaidRoot {
   result: Rc<LayoutResult>,
 }
 
-/// Whether a box under `root` takes a transform or `position: relative`, which can move it past
+/// Whether a box of `boxes` takes a transform or `position: relative`, which can move it past
 /// the page its fragment sits on.
-fn moves_boxes(root: &RenderNode) -> bool {
-  let mut stack = vec![root];
-
-  while let Some(node) = stack.pop() {
+fn moves_boxes(boxes: &Boxes) -> bool {
+  boxes.root().descendants().any(|node| {
     let style = &node.context.style;
 
-    if style.has_transform_related_property() || style.base_data.position == Position::Relative {
-      return true;
-    }
-    stack.extend(node.children.iter().flatten());
-  }
-  false
+    style.has_transform_related_property() || style.base_data.position == Position::Relative
+  })
 }

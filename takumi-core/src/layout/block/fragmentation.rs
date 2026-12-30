@@ -6,7 +6,6 @@
 use std::rc::Rc;
 
 use crate::{
-  geometry::NodeId,
   layout::{
     block::{child::ChildData, inline_content::InlineChild, layout::BlockLayoutAlgorithm},
     break_appeal::BreakAppeal,
@@ -21,6 +20,7 @@ use crate::{
     layout_result::{LayoutResult, LayoutStatus},
     logical_rect::LogicalBoxStrut,
     margin_strut::MarginStrut,
+    tree::BoxId,
   },
   layout_unit::LayoutUnit,
   style::BreakBetween,
@@ -53,10 +53,7 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
   }
 
   /// Whether the breakpoint to honor is the one before `child`, or before the next line as `None`.
-  pub(super) fn breaks_early_before(
-    &mut self,
-    child: Option<NodeId>,
-  ) -> Result<bool, LayoutStatus> {
+  pub(super) fn breaks_early_before(&mut self, child: Option<BoxId>) -> Result<bool, LayoutStatus> {
     let breaks = self.frame.breaks_early_before(child);
 
     if breaks {
@@ -69,7 +66,7 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
 
   /// A forced break between siblings cannot be cancelled by the next child's descendants. A break
   /// propagated from them is known only after layout.
-  pub(super) fn forces_break_before(&mut self, child: Option<NodeId>, value: BreakBetween) -> bool {
+  pub(super) fn forces_break_before(&mut self, child: Option<BoxId>, value: BreakBetween) -> bool {
     let forces = is_forced_break_value(self.frame.space, value);
 
     if forces {
@@ -83,7 +80,7 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
   }
 
   /// The forced break check of Blink's `HandleFloat` and `HandleOutOfFlowPositioned` for `child`.
-  pub(super) fn forces_break_before_out_of_line(&mut self, child: NodeId) -> bool {
+  pub(super) fn forces_break_before_out_of_line(&mut self, child: BoxId) -> bool {
     let builder = &mut self.frame.builder;
     let forces = is_forced_break_value(
       self.frame.space,
@@ -137,7 +134,7 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
       return;
     }
     if let Some((render_node, result)) = line.block_in_inline() {
-      let node = self.frame.tree.atomic_inline_node(render_node);
+      let node = render_node.id;
       let style = self.frame.tree.layout_style(node);
 
       self
@@ -326,7 +323,7 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
   }
 
   fn orphans_and_widows(&self) -> (usize, usize) {
-    let render_node = self.frame.tree.render_node(self.frame.node);
+    let render_node = self.frame.tree.layout_box(self.frame.node);
     let inherited = &render_node.context.style.misc_inherited1_data;
 
     (inherited.orphans.get(), inherited.widows.get())

@@ -8,7 +8,6 @@ use std::ops::RangeInclusive;
 
 use smallvec::SmallVec;
 
-use crate::resources::image::ImageSource;
 use crate::{
   context::ResolvedStyle,
   geometry::{ComputedLayout, Point, Rect, Size},
@@ -16,6 +15,7 @@ use crate::{
   layout_unit::{
     BoxStrut, LayoutUnit, UnitOffset, UnitRect, UnitSize, snap_size_to_pixel_allowing_zero,
   },
+  resources::image::ImageSource,
   style::{
     AbsoluteColor, BackgroundClip, BackgroundImage, BackgroundOrigin, BackgroundRepeat,
     BackgroundRepeatStyle, BackgroundSize, BlendMode, BorderCollapse, BorderStyle,

@@ -8,7 +8,6 @@
 use std::ops::{Deref, DerefMut};
 
 use crate::{
-  geometry::NodeId,
   layout::{
     constraint_space::AutoSizeBehavior,
     grid::{
@@ -18,6 +17,7 @@ use crate::{
       grid_track_collection::{GridTrackCollection, TrackSpanProperties},
     },
     layout_style::LayoutStyle,
+    tree::BoxId,
   },
   layout_unit::LayoutUnit,
   style::AlignItems,
@@ -163,7 +163,7 @@ fn axis_edge_from_item_position(
 /// Blink's `GridItemData`.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct GridItemData {
-  pub(crate) node: NodeId,
+  pub(crate) node: BoxId,
   pub(crate) is_scroll_container: bool,
   pub(crate) resolved_position: GridArea,
   pub(crate) is_overflow_safe_for_columns: bool,
@@ -197,7 +197,7 @@ impl GridItemData {
   /// Blink's `GridItemData(node, parent_style)`: an item of the grid styled `grid_style` that no
   /// track sizing considers, as an out-of-flow box is.
   pub(crate) fn new(
-    node: NodeId,
+    node: BoxId,
     style: &LayoutStyle,
     grid_style: &LayoutStyle,
     is_replaced: bool,
@@ -216,7 +216,7 @@ impl GridItemData {
   /// Blink's `GridItemData` constructor: an item of the grid styled `parent_grid_style`, whose
   /// tracks the root grid styled `root_grid_style` sizes in the axes the parent `must_consider`.
   pub(crate) fn new_in_grid(
-    node: NodeId,
+    node: BoxId,
     style: &LayoutStyle,
     parent_grid_style: &LayoutStyle,
     root_grid_style: &LayoutStyle,

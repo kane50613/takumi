@@ -1319,7 +1319,7 @@ impl Runner {
 
           let viewport =
             Viewport::new((size.width, size.height)).with_media_target(MediaTarget::Print);
-          let mut scene = Scene::lay_out(fragment.root, viewport, true)
+          let mut scene = Scene::lay_out(fragment.boxes, viewport, true)
             .map_err(|error| format!("lay out a page box: {error}"))?;
 
           scene.size = page;
