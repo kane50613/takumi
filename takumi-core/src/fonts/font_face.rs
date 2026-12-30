@@ -1,23 +1,17 @@
-//! Blink's [`FontFace`](https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/core/css/font_face.cc),
-//! with the part of [`CSSFontFace`](https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/core/css/css_font_face.cc)
-//! and its `BinaryDataFontFaceSource`; a pending face stands for a `RemoteFontFaceSource` still loading.
-//! Approximate: `auto` descriptors take the face's own capabilities as CSS Fonts 4 asks, Blink's `normal` on a pending face.
+//! A face registered under a family, its `@font-face` descriptors, and the instance of it a style
+//! draws with.
 
 use std::{
   hash::{Hash, Hasher},
   sync::Arc,
 };
 
-use harfrust::{Feature, font::Variation};
+use harfrust::{Feature, Tag, font::Variation};
 use skrifa::raw::FileRef;
 
 use super::{
-  font_custom_platform_data::{FontCustomPlatformData, FontPlatformData},
-  font_description::{FontSelectionDescription, sort_by_tag},
-  font_selection_types::{
-    FontSelectionCapabilities, FontSelectionRange, FontSelectionValue, NORMAL_SLOPE_VALUE,
-    NORMAL_WEIGHT_VALUE, NORMAL_WIDTH_VALUE, RangeType,
-  },
+  selection::{BOLD, Capabilities, FontSelection, ITALIC, Range},
+  typeface::{ITAL, OPSZ, SLNT, Typeface, WDTH, WGHT},
 };
 use crate::resources::{
   font::{RegisteredSource, SharedBytes},
@@ -76,7 +70,7 @@ impl Hash for FontFaceDescriptors {
   }
 }
 
-/// Blink's `FontMetricsOverride`: each metric as a fraction of the font size, none for `normal`.
+/// Each metric as a fraction of the font size, none for `normal`.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct FontMetricsOverride {
   pub(crate) ascent: Option<f32>,
@@ -84,12 +78,10 @@ pub(crate) struct FontMetricsOverride {
   pub(crate) line_gap: Option<f32>,
 }
 
-/// Where a face's data comes from: Blink's `CSSFontFaceSource`.
+/// Where a face's data comes from.
 #[derive(Debug)]
-pub(crate) enum FontFaceSource {
-  /// Blink's `BinaryDataFontFaceSource`.
-  Binary(Arc<FontCustomPlatformData>),
-  /// Blink's `RemoteFontFaceSource` before it loads.
+pub(crate) enum FaceSource {
+  Loaded(Arc<Typeface>),
   Pending(PendingSource),
 }
 
@@ -103,52 +95,70 @@ pub(crate) enum PendingSource {
   Url(Arc<str>),
 }
 
-/// Blink's `FontDataForRangeSet` whose `CustomFontData` is loading.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct PendingFace {
-  pub(crate) source: PendingSource,
-  pub(crate) range_set: UnicodeRangeSet,
+/// The ranges the descriptors of a face set, none for `auto`.
+#[derive(Clone, Copy, Debug, Default)]
+struct DescriptorRanges {
+  width: Option<Range>,
+  slope: Option<Range>,
+  weight: Option<Range>,
 }
 
-/// A face's data, or the pending face that has none yet.
-#[derive(Clone, Debug)]
-pub(crate) enum FaceData<T> {
-  Loaded(T),
-  Pending(PendingFace),
-}
-
-impl<T> FaceData<T> {
-  /// The data of a loaded face.
-  pub(crate) fn loaded(&self) -> Option<&T> {
-    match self {
-      Self::Loaded(data) => Some(data),
-      Self::Pending(_) => None,
-    }
-  }
-}
-
-/// Blink's `FontFace`.
+/// A face of a family.
 #[derive(Debug)]
 pub(crate) struct FontFace {
-  /// Blink's `familyNameUnquoted`.
   pub(crate) family: Arc<str>,
   pub(crate) descriptors: FontFaceDescriptors,
-  pub(crate) source: FontFaceSource,
-  /// Whether an `@font-face` rule made the face, rather than a registration from script.
+  pub(crate) source: FaceSource,
+  /// Whether an `@font-face` rule made the face, rather than a registration.
   pub(crate) css_connected: bool,
+  /// What matching compares with a request.
+  pub(crate) capabilities: Capabilities,
+  explicit: DescriptorRanges,
+}
+
+/// The variations and synthesis that draw a face in a style.
+pub(crate) struct FaceInstance {
+  /// The axes set away from their default, in the order the font lists them.
+  pub(crate) variations: Vec<Variation>,
+  pub(crate) synthetic_bold: bool,
+  pub(crate) synthetic_italic: bool,
 }
 
 impl FontFace {
+  /// An `auto` descriptor reads what the face itself covers. One of an `@font-face` rule, or of a
+  /// face still loading, is `normal`, as in a browser.
   pub(crate) fn new(
     family: Arc<str>,
     descriptors: FontFaceDescriptors,
-    custom_platform_data: Arc<FontCustomPlatformData>,
+    source: FaceSource,
+    css_connected: bool,
   ) -> Self {
+    let auto = match &source {
+      FaceSource::Loaded(typeface) if !css_connected => typeface.capabilities(),
+      _ => Capabilities::NORMAL,
+    };
+    let range = |(from, to)| Range::new(from, to);
+    // A weight out of range drops the other two with it, as in Blink.
+    let explicit = match descriptors.weight {
+      Some((from, to)) if from < 1.0 || to > 1000.0 => DescriptorRanges::default(),
+      weight => DescriptorRanges {
+        width: descriptors.width.map(range),
+        slope: descriptors.slope.map(range),
+        weight: weight.map(range),
+      },
+    };
+
     Self {
       family,
       descriptors,
-      source: FontFaceSource::Binary(custom_platform_data),
-      css_connected: false,
+      source,
+      css_connected,
+      capabilities: Capabilities {
+        width: explicit.width.unwrap_or(auto.width),
+        slope: explicit.slope.unwrap_or(auto.slope),
+        weight: explicit.weight.unwrap_or(auto.weight),
+      },
+      explicit,
     }
   }
 
@@ -158,282 +168,314 @@ impl FontFace {
     data: &SharedBytes,
     id: u64,
     descriptors: &FontFaceDescriptors,
-    typeface: impl Fn(u32) -> Option<Arc<FontCustomPlatformData>>,
+    typeface: impl Fn(u32) -> Option<Arc<Typeface>>,
   ) -> Vec<Self> {
     let count = FileRef::new((**data).as_ref()).map_or(0, |file| file.fonts().count());
 
     (0..count)
       .filter_map(|index| u32::try_from(index).ok())
       .filter_map(|index| {
-        let platform_data = typeface(index)
-          .or_else(|| FontCustomPlatformData::create(Arc::clone(data), id, index).map(Arc::new))?;
+        let typeface =
+          typeface(index).or_else(|| Typeface::new(Arc::clone(data), id, index).map(Arc::new))?;
         let family = descriptors
           .family
           .clone()
-          .or_else(|| platform_data.family_name_for_inspector().map(Arc::from))
+          .or_else(|| typeface.family_name().map(Arc::from))
           .filter(|family| !family.is_empty())?;
 
-        Some(Self::new(family, descriptors.clone(), platform_data))
+        Some(Self::new(
+          family,
+          descriptors.clone(),
+          FaceSource::Loaded(typeface),
+          false,
+        ))
       })
       .collect()
   }
 
-  /// A face of `family` with no data yet, which matching finds loading from `source`.
-  pub(crate) fn pending(
-    family: Arc<str>,
-    descriptors: FontFaceDescriptors,
-    source: PendingSource,
-  ) -> Self {
-    Self {
-      family,
-      descriptors,
-      source: FontFaceSource::Pending(source),
-      css_connected: false,
+  /// The decoded face, none while it is pending.
+  pub(crate) fn typeface(&self) -> Option<&Arc<Typeface>> {
+    match &self.source {
+      FaceSource::Loaded(typeface) => Some(typeface),
+      FaceSource::Pending(_) => None,
     }
   }
 
-  /// The decoded face, none while it is pending.
-  pub(crate) fn custom_platform_data(&self) -> Option<&Arc<FontCustomPlatformData>> {
-    match &self.source {
-      FontFaceSource::Binary(custom_platform_data) => Some(custom_platform_data),
-      FontFaceSource::Pending(_) => None,
-    }
+  /// The codepoints the face may serve.
+  pub(crate) fn range(&self) -> &UnicodeRangeSet {
+    &self.descriptors.unicode_range
   }
 
   /// Whether registering `source` added it.
   pub(crate) fn is_from(&self, source: &RegisteredSource) -> bool {
     self.descriptors == source.descriptors
       && self
-        .custom_platform_data()
+        .typeface()
         .is_some_and(|typeface| typeface.id == source.id)
   }
 
-  /// The capabilities of an `auto` descriptor: the face's own when it was registered from script,
-  /// and Blink's `normal` for an `@font-face` rule or a pending face.
-  fn auto_font_selection_capabilities(&self) -> FontSelectionCapabilities {
-    match &self.source {
-      FontFaceSource::Binary(custom_platform_data) if !self.css_connected => {
-        custom_platform_data.auto_font_selection_capabilities()
-      }
-      _ => FontSelectionCapabilities::new(
-        FontSelectionRange::single(NORMAL_WIDTH_VALUE),
-        FontSelectionRange::single(NORMAL_SLOPE_VALUE),
-        FontSelectionRange::single(NORMAL_WEIGHT_VALUE),
-      ),
-    }
-  }
-
-  /// Blink's `GetFontSelectionCapabilities`.
-  pub(crate) fn get_font_selection_capabilities(&self) -> FontSelectionCapabilities {
-    let auto_capabilities = self.auto_font_selection_capabilities();
-    let mut capabilities = auto_capabilities;
-
-    if let Some(width) = self.descriptors.width {
-      capabilities.width = explicit_range(width);
-    }
-
-    if let Some(slope) = self.descriptors.slope {
-      capabilities.slope = explicit_range(slope);
-    }
-
-    if let Some((from, to)) = self.descriptors.weight {
-      if from < 1.0 || to > 1000.0 {
-        return auto_capabilities;
-      }
-
-      capabilities.weight = explicit_range((from, to));
-    }
-
-    capabilities
-  }
-
-  /// Blink's `GetFontVariationSettings`: the descriptor's axes by tag, the last of a tag winning.
-  fn get_font_variation_settings(&self) -> Vec<Variation> {
-    let mut settings: Vec<Variation> = Vec::new();
-
-    for variation in &self.descriptors.variation_settings {
-      match settings
-        .iter_mut()
-        .find(|existing| existing.tag == variation.tag)
-      {
-        Some(existing) => existing.value = variation.value,
-        None => settings.push(*variation),
-      }
-    }
-
-    sort_by_tag(&mut settings);
-    settings
-  }
-
-  /// Blink's `CSSFontFace::Ranges`.
-  pub(crate) fn ranges(&self) -> &UnicodeRangeSet {
-    &self.descriptors.unicode_range
-  }
-
-  /// Blink's `CSSFontFace::GetFontData`, or the pending face while its source loads.
-  pub(crate) fn get_font_data(
-    &self,
-    font_description: &FontSelectionDescription,
-  ) -> FaceData<FontPlatformData> {
-    let custom_platform_data = match &self.source {
-      FontFaceSource::Binary(custom_platform_data) => custom_platform_data,
-      FontFaceSource::Pending(source) => {
-        return FaceData::Pending(PendingFace {
-          source: source.clone(),
-          range_set: self.ranges().clone(),
-        });
-      }
+  /// Whether `other`, a face of the same family, has the same data under the same descriptors.
+  pub(crate) fn is_same(&self, other: &Self) -> bool {
+    let data = |face: &Self| {
+      face
+        .typeface()
+        .map(|typeface| (typeface.id, typeface.index))
     };
-    let mut description = font_description.clone();
 
-    description.merge_font_variation_settings_with_descriptor(&self.get_font_variation_settings());
-
-    let mut platform_data = custom_platform_data
-      .get_font_platform_data(&description, &self.get_font_selection_capabilities());
-
-    platform_data.unicode_range = self.ranges().clone();
-    platform_data.feature_settings = self.descriptors.feature_settings.clone();
-    platform_data.size_adjust = self.descriptors.size_adjust;
-    platform_data.metrics_override = self.descriptors.metrics_override;
-
-    FaceData::Loaded(platform_data)
+    data(self).is_some()
+      && data(self) == data(other)
+      && self.css_connected == other.css_connected
+      && self.descriptors == other.descriptors
   }
-}
 
-/// A descriptor's start and end as a range, swapped so it never decreases.
-/// <https://drafts.csswg.org/css-fonts/#font-prop-desc>
-fn explicit_range((from, to): (f32, f32)) -> FontSelectionRange {
-  let (minimum, maximum) = if from < to { (from, to) } else { (to, from) };
+  #[cfg(feature = "font-face")]
+  pub(crate) fn heap_bytes(&self) -> usize {
+    size_of::<Self>()
+      + self.family.len()
+      + size_of_val(self.descriptors.variation_settings.as_slice())
+      + size_of_val(self.descriptors.feature_settings.as_slice())
+  }
 
-  FontSelectionRange::with_type(
-    FontSelectionValue::new(minimum),
-    FontSelectionValue::new(maximum),
-    RangeType::SetExplicitly,
-  )
+  /// How `typeface`, this face's data, draws `selection`: each axis at the style's setting, else
+  /// the descriptor's, else the value the request asks for within what the face covers, and bold
+  /// and italic synthesized where neither the face nor an axis gives them.
+  pub(crate) fn instance(&self, typeface: &Typeface, selection: &FontSelection) -> FaceInstance {
+    let Self {
+      capabilities,
+      explicit,
+      ..
+    } = self;
+    let setting = |tag: Tag| {
+      let last = |settings: &[Variation]| {
+        settings
+          .iter()
+          .rev()
+          .find(|setting| setting.tag == tag)
+          .map(|setting| setting.value)
+      };
+
+      last(&selection.variation_settings).or_else(|| last(&self.descriptors.variation_settings))
+    };
+    // An `auto` descriptor of a rule covers `normal` alone, but its axis still follows the request.
+    let auto_axis = |explicit: Option<Range>, tag| match explicit {
+      Some(_) => None,
+      None => typeface.axis_range(tag),
+    };
+    let weights = auto_axis(explicit.weight, WGHT);
+    let widths = auto_axis(explicit.width, WDTH);
+    let slants = auto_axis(explicit.slope, SLNT);
+    let uses_italic_axis = selection.is_italic_keyword && typeface.has_italic_axis();
+    let variations = typeface
+      .axes
+      .iter()
+      .filter_map(|axis| {
+        let value = setting(axis.tag).or_else(|| match axis.tag {
+          ITAL => Some(f32::from(u8::from(uses_italic_axis))),
+          OPSZ => selection.optical_size,
+          WDTH => Some(
+            widths
+              .unwrap_or(capabilities.width)
+              .clamp(selection.width()),
+          ),
+          WGHT => Some(
+            weights
+              .unwrap_or(capabilities.weight)
+              .clamp(selection.weight()),
+          ),
+          // CSS and OpenType slant in opposite directions.
+          SLNT if !uses_italic_axis => Some(match slants {
+            Some(slants) => slants.clamp(-selection.slope()),
+            None => -capabilities.slope.clamp(selection.slope()),
+          }),
+          _ => None,
+        })?;
+
+        (value != axis.default).then_some(Variation {
+          tag: axis.tag,
+          value,
+        })
+      })
+      .collect();
+
+    FaceInstance {
+      variations,
+      synthetic_bold: selection.synthetic_bold_allowed
+        && selection.weight() >= BOLD
+        && capabilities.weight.maximum < BOLD
+        && weights.is_none_or(|weights| weights.maximum <= 400.0)
+        && !typeface.is_bold(),
+      synthetic_italic: selection.synthetic_italic_allowed
+        && selection.slope() >= ITALIC
+        && capabilities.slope.maximum < ITALIC
+        && slants.is_none_or(|slants| slants.minimum >= 0.0)
+        && !uses_italic_axis
+        && !typeface.is_italic(),
+    }
+  }
 }
 
 #[cfg(test)]
 mod tests {
-  use harfrust::Tag;
-
   use super::*;
-  use crate::fonts::font_selection_types::{
-    BOLD_WEIGHT_VALUE, ITALIC_SLOPE_VALUE, NORMAL_WEIGHT_VALUE,
-  };
 
   const GEIST: &str = "../assets/fonts/geist/Geist[wght].woff2";
+  const ARCHIVO: &str = "../assets/fonts/archivo/Archivo-VariableFont_wdth,wght.ttf";
+  const INTER: &str = "../assets/fonts/inter/inter-latin-opsz-wght-normal.woff2";
+  const POPPINS: &str = "../assets/fonts/poppins/poppins-v24-devanagari_latin-regular.woff2";
+  const POPPINS_BOLD: &str = "../assets/fonts/poppins/poppins-v24-devanagari_latin-700.woff2";
 
-  fn geist(descriptors: FontFaceDescriptors) -> FontFace {
+  fn face(path: &str, descriptors: FontFaceDescriptors, css_connected: bool) -> FontFace {
+    let typeface = Typeface::from_asset(path).remove(0);
+
     FontFace::new(
-      "Geist".into(),
+      "Face".into(),
       descriptors,
-      FontCustomPlatformData::from_asset(GEIST).remove(0),
+      FaceSource::Loaded(typeface),
+      css_connected,
     )
   }
 
-  #[test]
-  fn auto_descriptors_take_the_face_s_own_capabilities() {
-    let face = geist(FontFaceDescriptors::default());
+  fn plain(path: &str) -> FontFace {
+    face(path, FontFaceDescriptors::default(), false)
+  }
 
+  fn instance(face: &FontFace, selection: &FontSelection) -> FaceInstance {
+    face.instance(face.typeface().unwrap(), selection)
+  }
+
+  /// The value `face` sets the axis `tag` to, none at its default.
+  fn axis(face: &FontFace, selection: &FontSelection, tag: Tag) -> Option<f32> {
+    instance(face, selection)
+      .variations
+      .iter()
+      .find(|variation| variation.tag == tag)
+      .map(|variation| variation.value)
+  }
+
+  fn weight(weight: f32) -> FontSelection {
+    FontSelection::new(weight, 100.0, 0.0)
+  }
+
+  #[test]
+  fn auto_descriptors_read_the_face() {
+    let geist = plain(GEIST).capabilities;
+
+    assert_eq!(geist.weight, Range::new(100.0, 900.0));
+    assert_eq!(geist.width, Range::single(100.0));
+    assert_eq!(geist.slope, Range::single(0.0));
     assert_eq!(
-      face.get_font_selection_capabilities(),
-      face.auto_font_selection_capabilities()
+      plain(POPPINS_BOLD).capabilities.weight,
+      Range::single(700.0)
+    );
+    assert_ne!(plain(ARCHIVO).capabilities.width, Range::single(100.0));
+    assert_eq!(
+      face(GEIST, FontFaceDescriptors::default(), true).capabilities,
+      Capabilities::NORMAL
     );
   }
 
   #[test]
-  fn descriptors_override_and_swap_decreasing_ranges() {
-    let face = geist(FontFaceDescriptors {
-      weight: Some((700.0, 400.0)),
-      slope: Some((14.0, 14.0)),
-      ..Default::default()
-    });
-    let capabilities = face.get_font_selection_capabilities();
+  fn descriptors_set_ranges_in_either_order() {
+    let described = |weight| {
+      face(
+        GEIST,
+        FontFaceDescriptors {
+          weight: Some(weight),
+          slope: Some((14.0, 14.0)),
+          ..Default::default()
+        },
+        false,
+      )
+      .capabilities
+    };
+    let set = described((700.0, 400.0));
 
-    assert_eq!(
-      capabilities.weight,
-      FontSelectionRange::new(NORMAL_WEIGHT_VALUE, BOLD_WEIGHT_VALUE)
-    );
-    assert!(!capabilities.weight.is_range_set_from_auto());
-    assert_eq!(
-      capabilities.slope,
-      FontSelectionRange::single(ITALIC_SLOPE_VALUE)
-    );
+    assert_eq!(set.weight, Range::new(400.0, 700.0));
+    assert_eq!(set.slope, Range::single(ITALIC));
+    assert_eq!(described((0.0, 400.0)), plain(GEIST).capabilities);
   }
 
   #[test]
-  fn an_out_of_range_weight_drops_every_descriptor() {
-    let face = geist(FontFaceDescriptors {
-      weight: Some((0.0, 400.0)),
-      slope: Some((14.0, 14.0)),
-      ..Default::default()
-    });
+  fn a_variable_face_follows_the_requested_weight() {
+    for css_connected in [false, true] {
+      let geist = face(GEIST, FontFaceDescriptors::default(), css_connected);
 
-    assert_eq!(
-      face.get_font_selection_capabilities(),
-      face.auto_font_selection_capabilities()
+      assert_eq!(axis(&geist, &weight(350.0), WGHT), Some(350.0));
+      assert_eq!(axis(&geist, &weight(1000.0), WGHT), Some(900.0));
+      assert!(!instance(&geist, &weight(700.0)).synthetic_bold);
+    }
+
+    let light = face(
+      GEIST,
+      FontFaceDescriptors {
+        weight: Some((300.0, 500.0)),
+        ..Default::default()
+      },
+      false,
     );
+
+    assert_eq!(axis(&light, &weight(800.0), WGHT), Some(500.0));
+    assert!(instance(&light, &weight(800.0)).synthetic_bold);
   }
 
   #[test]
-  fn descriptor_variations_yield_to_the_style_s() {
-    let wght = Tag::new(b"wght");
-    let grad = Tag::new(b"GRAD");
-    let face = geist(FontFaceDescriptors {
-      variation_settings: vec![
-        Variation {
-          tag: wght,
-          value: 300.0,
-        },
-        Variation {
-          tag: wght,
-          value: 350.0,
-        },
-        Variation {
-          tag: grad,
-          value: 1.0,
-        },
-      ],
-      ..Default::default()
-    });
+  fn a_missing_bold_or_italic_is_synthesized() {
+    let poppins = plain(POPPINS);
+    let mut both = FontSelection::new(700.0, 100.0, ITALIC);
+    let drawn = instance(&poppins, &both);
 
-    assert_eq!(
-      face.get_font_variation_settings(),
-      [
-        Variation {
-          tag: grad,
-          value: 1.0
-        },
-        Variation {
-          tag: wght,
-          value: 350.0
-        },
-      ]
+    assert!(drawn.synthetic_bold && drawn.synthetic_italic);
+    assert!(drawn.variations.is_empty());
+    assert!(!instance(&poppins, &FontSelection::new(400.0, 100.0, 10.0)).synthetic_italic);
+
+    let bold = instance(&plain(POPPINS_BOLD), &both);
+
+    assert!(!bold.synthetic_bold && bold.synthetic_italic);
+
+    both.synthetic_bold_allowed = false;
+    both.synthetic_italic_allowed = false;
+
+    let drawn = instance(&poppins, &both);
+
+    assert!(!drawn.synthetic_bold && !drawn.synthetic_italic);
+  }
+
+  #[test]
+  fn a_style_s_axis_settings_win_over_the_descriptor_s() {
+    let set = |tag, value| Variation { tag, value };
+    let geist = face(
+      GEIST,
+      FontFaceDescriptors {
+        variation_settings: vec![set(WGHT, 300.0), set(WGHT, 350.0)],
+        ..Default::default()
+      },
+      false,
     );
+    let mut selection = weight(700.0);
 
-    let mut description = FontSelectionDescription::for_request(Default::default());
+    assert_eq!(axis(&geist, &selection, WGHT), Some(350.0));
 
-    assert_eq!(
-      face
-        .get_font_data(&description)
-        .loaded()
-        .unwrap()
-        .variation(b"wght"),
-      Some(350.0)
-    );
+    selection.variation_settings = vec![set(WGHT, 800.0)];
 
-    description.variation_settings = vec![Variation {
-      tag: wght,
-      value: 800.0,
+    assert_eq!(axis(&geist, &selection, WGHT), Some(800.0));
+  }
+
+  #[test]
+  fn optical_sizing_follows_the_size_unless_set() {
+    let inter = plain(INTER);
+    let mut selection = weight(400.0);
+
+    assert_eq!(axis(&inter, &selection, OPSZ), None);
+
+    selection.optical_size = Some(24.0);
+
+    assert_eq!(axis(&inter, &selection, OPSZ), Some(24.0));
+
+    selection.variation_settings = vec![Variation {
+      tag: OPSZ,
+      value: 18.0,
     }];
 
-    assert_eq!(
-      face
-        .get_font_data(&description)
-        .loaded()
-        .unwrap()
-        .variation(b"wght"),
-      Some(800.0)
-    );
+    assert_eq!(axis(&inter, &selection, OPSZ), Some(18.0));
   }
 }
