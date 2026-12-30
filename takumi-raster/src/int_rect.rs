@@ -86,18 +86,7 @@ impl IntRect {
     (rect.left < rect.right && rect.top < rect.bottom).then_some(rect)
   }
 
-  /// The rect moved by `dx` and `dy`, its edges saturating.
-  #[cfg(feature = "svg")]
-  pub(crate) fn translated(&self, dx: i32, dy: i32) -> Self {
-    Self {
-      left: self.left.saturating_add(dx),
-      top: self.top.saturating_add(dy),
-      right: self.right.saturating_add(dx),
-      bottom: self.bottom.saturating_add(dy),
-    }
-  }
-
-  /// [`Self::translated`], none where it is empty or an edge overflows.
+  /// The rect moved by `dx` and `dy`, none where it is empty or an edge overflows.
   #[cfg(any(feature = "svg", test))]
   pub(crate) fn checked_translated(&self, dx: i32, dy: i32) -> Option<Self> {
     let translated = Self {
