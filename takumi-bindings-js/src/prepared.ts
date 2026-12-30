@@ -175,6 +175,8 @@ type PreparedState<TSource, TLayout> = {
   implicitFamilies: boolean;
   /** `fonts` and every listed font a read loaded, which the render forgets once it settles if they use `cache: "none"`. */
   loadedFonts: FontLoader[];
+  /** Forgets `loadedFonts` in the renderer that prepared the source, which another one may render. */
+  dropUnkept: () => void;
   fontFamilies: string[] | undefined;
   images: ImageSource[];
   graphemeImages: Record<string, string> | undefined;
@@ -212,6 +214,12 @@ export class Prepared<TSource = unknown, TLayout = unknown> {
     stateOf = (prepared) => prepared.#state;
   }
 }
+
+/** Lets the fonts of a document go when it is collected, where the runtime can tell. Rendered or not, nothing else needs them then. */
+const abandoned =
+  typeof FinalizationRegistry === "undefined"
+    ? undefined
+    : new FinalizationRegistry<() => void>((drop) => drop());
 
 /** Registers the fonts of `state` for one call, with `use` taking the families it falls back through. */
 function withFonts<TFamily extends RegisteredFamilyLike, T>(
@@ -255,7 +263,14 @@ export async function prepareSource<TFamily extends RegisteredFamilyLike, TSourc
     state.failedFontFiles.push(...failed);
   });
 
-  return createPrepared(state);
+  const prepared = createPrepared(state);
+  const { loadedFonts } = state;
+
+  if (loadedFonts.length > 0) {
+    abandoned?.register(prepared, () => registry.dropUnkept(loadedFonts));
+  }
+
+  return prepared;
 }
 
 /**
@@ -355,6 +370,7 @@ function openState<TSource, TLayout>(
   { fontFamilies, graphemeImages }: SourceExtras,
   fontFetch: Omit<FontFetch, "signal">,
   needs: SourceReader,
+  dropUnkept: () => void,
 ): PreparedState<TSource, TLayout> {
   const state: PreparedState<TSource, TLayout> = {
     source,
@@ -362,6 +378,7 @@ function openState<TSource, TLayout>(
     fonts,
     implicitFamilies: false,
     loadedFonts: [],
+    dropUnkept,
     fontFamilies,
     images: [],
     graphemeImages,
@@ -413,13 +430,14 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
     ...fetchOptions
   } = Array.isArray(images) ? { sources: images } : images;
   const provided = await resolveImageLoaders({ sources, cache });
-  const state = openState(
+  const state: PreparedState<TSource, TLayout> = openState(
     source,
     layout,
     { fonts, listed, keys: fonts?.map((font) => registry.keyOf(font)) },
     extras,
     { ...fetchOptions, fetchCache },
     needs,
+    () => registry.dropUnkept(state.loadedFonts),
   );
   const failed = state.failedFontFiles;
 
@@ -706,5 +724,6 @@ export async function renderPrepared<
     );
   } finally {
     registry.dropUnkept(state.loadedFonts);
+    state.dropUnkept();
   }
 }

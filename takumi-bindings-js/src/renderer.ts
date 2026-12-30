@@ -242,6 +242,12 @@ export class FontRegistry<TFamily extends RegisteredFamilyLike> {
     }
   }
 
+  /** A prepared document may outlive the renderer that held its fonts. */
+  dispose(): void {
+    this.transient.clear();
+    this.unkept.clear();
+  }
+
   /** Calls `use` with a set of leases, released once what it returns settles. */
   async leased<T>(use: (lease: number) => Awaitable<T>): Promise<T> {
     const lease = this.backend.leaseFonts();
@@ -272,6 +278,10 @@ export class FontRegistry<TFamily extends RegisteredFamilyLike> {
    * earlier render left because another render leased them then.
    */
   dropUnkept(fonts: FontLoader[] | undefined): void {
+    if (this.transient.size === 0) {
+      return;
+    }
+
     for (const font of fonts ?? []) {
       const key = this.keyOf(font);
 

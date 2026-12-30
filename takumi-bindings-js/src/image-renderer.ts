@@ -119,7 +119,7 @@ function withWarnings<T extends WarningOptions>(options: T, caller: keyof typeof
 }
 
 export class ImageRenderer<Bytes, B extends Backend<Bytes>> {
-  private readonly fonts: FontRegistry<RegisteredFamily>;
+  protected readonly fonts: FontRegistry<RegisteredFamily>;
 
   constructor(protected readonly inner: B) {
     this.fonts = new FontRegistry(inner);
