@@ -128,18 +128,18 @@
   <path d="M465 72h112v50h-112v-50Zm3 3h106v44h-106v-44Z" fill="#9333ea" fill-rule="evenodd"/>
   <rect x="599" y="67" width="122" height="4" fill="#272d37"/>
   <rect x="599" y="71" width="122" height="4" fill="#a1bae0"/>
-  <rect x="599" y="119" width="122" height="4" fill="#272d37"/>
   <rect x="599" y="123" width="122" height="4" fill="#a1bae0"/>
+  <rect x="599" y="119" width="122" height="4" fill="#272d37"/>
   <clipPath id="cp0">
     <path d="M721 66.9l-8 8v52.1h8Z"/>
   </clipPath>
   <g clip-path="url(#cp0)">
     <clipPath id="cp1">
-      <path shape-rendering="crispEdges" d="M721 67h-8v52.1l8 8Z"/>
+      <path shape-rendering="crispEdges" d="M721 127.1l-8-8v-52.1h8Z"/>
     </clipPath>
     <g clip-path="url(#cp1)">
-      <rect x="713" y="67" width="4" height="60" fill="#272d37"/>
       <rect x="717" y="67" width="4" height="60" fill="#a1bae0"/>
+      <rect x="713" y="67" width="4" height="60" fill="#272d37"/>
     </g>
   </g>
   <clipPath id="cp2">
@@ -147,7 +147,7 @@
   </clipPath>
   <g clip-path="url(#cp2)">
     <clipPath id="cp3">
-      <path shape-rendering="crispEdges" d="M599 127h8v-52.1l-8-8Z"/>
+      <path shape-rendering="crispEdges" d="M599 66.9l8 8v52.1h-8Z"/>
     </clipPath>
     <g clip-path="url(#cp3)">
       <rect x="599" y="67" width="4" height="60" fill="#272d37"/>
@@ -156,18 +156,18 @@
   </g>
   <rect x="739" y="67" width="94" height="4" fill="#a1bae0"/>
   <rect x="739" y="71" width="94" height="4" fill="#272d37"/>
-  <rect x="739" y="119" width="94" height="4" fill="#a1bae0"/>
   <rect x="739" y="123" width="94" height="4" fill="#272d37"/>
+  <rect x="739" y="119" width="94" height="4" fill="#a1bae0"/>
   <clipPath id="cp4">
     <path d="M833 66.9l-8 8v52.1h8Z"/>
   </clipPath>
   <g clip-path="url(#cp4)">
     <clipPath id="cp5">
-      <path shape-rendering="crispEdges" d="M833 67h-8v52.1l8 8Z"/>
+      <path shape-rendering="crispEdges" d="M833 127.1l-8-8v-52.1h8Z"/>
     </clipPath>
     <g clip-path="url(#cp5)">
-      <rect x="825" y="67" width="4" height="60" fill="#a1bae0"/>
       <rect x="829" y="67" width="4" height="60" fill="#272d37"/>
+      <rect x="825" y="67" width="4" height="60" fill="#a1bae0"/>
     </g>
   </g>
   <clipPath id="cp6">
@@ -175,7 +175,7 @@
   </clipPath>
   <g clip-path="url(#cp6)">
     <clipPath id="cp7">
-      <path shape-rendering="crispEdges" d="M739 127h8v-52.1l-8-8Z"/>
+      <path shape-rendering="crispEdges" d="M739 66.9l8 8v52.1h-8Z"/>
     </clipPath>
     <g clip-path="url(#cp7)">
       <rect x="739" y="67" width="4" height="60" fill="#a1bae0"/>
@@ -184,12 +184,12 @@
   </g>
   <rect x="851" y="67" width="92" height="8" fill="#272d37"/>
   <rect x="851" y="119" width="92" height="8" fill="#a1bae0"/>
-  <path d="M935 75v52h8v-60Z" fill="#a1bae0"/>
-  <path d="M851 67v60l8-8v-52Z" fill="#272d37"/>
+  <path d="M943 67l-8 8v52h8Z" fill="#a1bae0"/>
+  <path d="M851 127l8-8v-52h-8Z" fill="#272d37"/>
   <rect x="961" y="67" width="115" height="8" fill="#a1bae0"/>
   <rect x="961" y="119" width="115" height="8" fill="#272d37"/>
-  <path d="M1068 75v52h8v-60Z" fill="#272d37"/>
-  <path d="M961 67v60l8-8v-52Z" fill="#a1bae0"/>
+  <path d="M1076 67l-8 8v52h8Z" fill="#272d37"/>
+  <path d="M961 127l8-8v-52h-8Z" fill="#a1bae0"/>
   <g opacity=".502">
     <clipPath id="cp8">
       <path d="M70 204v-64h802v64Zm1021-75v-64h39v64Z"/>
