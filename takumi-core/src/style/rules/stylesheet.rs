@@ -24,6 +24,7 @@ use crate::{
     BreakpointOverrides, ContainerQuery, FromCssStr, IgnoredDeclaration, KeyframesRule, Length,
     LonghandId, Registrations, Stamped, StyleDeclaration, StyleDeclarationBlock,
     rules::{
+      MAX_RULE_DEPTH,
       layer::{LayerName, LayerPath, LayerTree},
       media_query::MediaQueryList,
       media_query::is_media_length,
@@ -399,6 +400,7 @@ impl StyleSheet {
       source_bytes += css.as_ref().len();
 
       let mut parser = Parser::new(css.as_ref());
+      parser.set_nested_block_limit(MAX_RULE_DEPTH);
       let mut rule_parser = NestingContext::root(&warnings, lossy);
 
       for parsed in StyleSheetParser::new(&mut parser, &mut rule_parser) {

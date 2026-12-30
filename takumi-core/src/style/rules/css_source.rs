@@ -10,16 +10,17 @@ use cssparser::{ParseError, Parser};
 use selectors::parser::ParseRelative;
 use serde::{
   Deserialize, Deserializer,
-  de::{self, MapAccess, Visitor},
+  de::{self, DeserializeSeed, MapAccess, SeqAccess, Visitor},
 };
 
 use crate::{
   error::StyleSheetParseError,
+  input::{Nesting, Optional},
   style::{
     CssInput, CssValueSeed, ParseMode, PropertyId,
     rules::{
-      layer::parse_layer_name, media_query::MediaQueryList, selector::parse_selectors,
-      supports::parse_supports_condition,
+      MAX_RULE_DEPTH, layer::parse_layer_name, media_query::MediaQueryList,
+      selector::parse_selectors, supports::parse_supports_condition,
     },
   },
 };
@@ -147,60 +148,84 @@ impl std::error::Error for CssSourceError {}
 
 impl<'de> Deserialize<'de> for CssSource {
   fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-    struct SourceVisitor;
-
-    impl<'de> Visitor<'de> for SourceVisitor {
-      type Value = CssSource;
-
-      fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("stylesheet text or a rule object")
-      }
-
-      fn visit_str<E: de::Error>(self, text: &str) -> Result<CssSource, E> {
-        Ok(CssSource::Text(text.to_owned()))
-      }
-
-      fn visit_string<E: de::Error>(self, text: String) -> Result<CssSource, E> {
-        Ok(CssSource::Text(text))
-      }
-
-      fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<CssSource, A::Error> {
-        CssRule::read(map)
-          .filter(|rule| rule.kind != RuleKind::KeyframeStep)
-          .map(CssSource::Rule)
-          .ok_or_else(|| {
-            de::Error::custom("data did not match any variant of untagged enum CssSource")
-          })
-      }
+    RuleSeed {
+      nesting: Nesting::new("CSS rule objects", usize::from(MAX_RULE_DEPTH)),
+      step: false,
     }
-
-    deserializer.deserialize_any(SourceVisitor)
+    .deserialize(deserializer)
   }
 }
 
-/// A step in an animation's `steps`.
-struct KeyframeStep(CssRule);
+/// Only the top-level source starts a new count. Both kinds of child list inherit it.
+#[derive(Clone, Copy)]
+struct RuleSeed {
+  nesting: Nesting,
+  step: bool,
+}
 
-impl<'de> Deserialize<'de> for KeyframeStep {
-  fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-    struct StepVisitor;
+impl<'de> DeserializeSeed<'de> for RuleSeed {
+  type Value = CssSource;
 
-    impl<'de> Visitor<'de> for StepVisitor {
-      type Value = KeyframeStep;
-
-      fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("a keyframe step")
-      }
-
-      fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<KeyframeStep, A::Error> {
-        CssRule::read(map)
-          .filter(|rule| rule.kind == RuleKind::KeyframeStep)
-          .map(KeyframeStep)
-          .ok_or_else(|| de::Error::custom("not a keyframe step"))
-      }
+  fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<CssSource, D::Error> {
+    if self.step {
+      deserializer.deserialize_map(self)
+    } else {
+      deserializer.deserialize_any(self)
     }
+  }
+}
 
-    deserializer.deserialize_map(StepVisitor)
+impl<'de> Visitor<'de> for RuleSeed {
+  type Value = CssSource;
+
+  fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+    formatter.write_str(if self.step {
+      "a keyframe step"
+    } else {
+      "stylesheet text or a rule object"
+    })
+  }
+
+  fn visit_str<E: de::Error>(self, text: &str) -> Result<CssSource, E> {
+    self.visit_string(text.to_owned())
+  }
+
+  fn visit_string<E: de::Error>(self, text: String) -> Result<CssSource, E> {
+    if self.step {
+      return Err(E::custom("not a keyframe step"));
+    }
+    Ok(CssSource::Text(text))
+  }
+
+  fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<CssSource, A::Error> {
+    let nesting = self.nesting.descend().map_err(de::Error::custom)?;
+    CssRule::read(map, nesting, self.step).map(CssSource::Rule)
+  }
+}
+
+struct RuleList(RuleSeed);
+
+impl<'de> DeserializeSeed<'de> for RuleList {
+  type Value = Vec<CssSource>;
+
+  fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
+    deserializer.deserialize_seq(self)
+  }
+}
+
+impl<'de> Visitor<'de> for RuleList {
+  type Value = Vec<CssSource>;
+
+  fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+    formatter.write_str("a list of CSS rules")
+  }
+
+  fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+    let mut rules = Vec::new();
+    while let Some(rule) = seq.next_element_seed(self.0)? {
+      rules.push(rule);
+    }
+    Ok(rules)
   }
 }
 
@@ -292,33 +317,53 @@ fn parse_offset(input: &mut Parser<'_>) -> Result<(), ParseError<StyleSheetParse
 }
 
 impl CssRule {
-  /// The rule an object's keys name, or `None` when they fit none. A key set to `null` is there,
-  /// and only a layer's `rules` may be `null`.
-  fn read<'de, A: MapAccess<'de>>(mut map: A) -> Option<Self> {
+  /// A key set to `null` is present. Only a layer's `rules` may be `null`.
+  fn read<'de, A: MapAccess<'de>>(
+    mut map: A,
+    nesting: Nesting,
+    step: bool,
+  ) -> Result<Self, A::Error> {
+    let invalid = || {
+      de::Error::custom(if step {
+        "not a keyframe step"
+      } else {
+        "invalid CSS rule object"
+      })
+    };
     let mut rule = None;
     let mut style = None;
     let mut steps = None;
     let mut rules = None;
 
-    while let Some(key) = map.next_key::<String>().ok()? {
+    while let Some(key) = map.next_key::<String>()? {
       match key.as_str() {
-        "style" => style = Some(map.next_value().ok()?),
-        "steps" => steps = Some(map.next_value::<Vec<KeyframeStep>>().ok()?),
-        "rules" => rules = Some(map.next_value::<Option<Vec<CssSource>>>().ok()?),
+        "style" => style = Some(map.next_value()?),
+        "steps" => {
+          steps = Some(map.next_value_seed(RuleList(RuleSeed {
+            nesting,
+            step: true,
+          }))?)
+        }
+        "rules" => {
+          rules = Some(map.next_value_seed(Optional(RuleList(RuleSeed {
+            nesting,
+            step: false,
+          })))?)
+        }
         key => {
-          let kind = RuleKind::from_key(key)?;
-
-          if rule.replace((kind, map.next_value().ok()?)).is_some() {
-            return None;
+          let kind = RuleKind::from_key(key).ok_or_else(invalid)?;
+          if rule.replace((kind, map.next_value()?)).is_some() {
+            return Err(invalid());
           }
         }
       }
     }
 
-    let (kind, prelude) = rule?;
-
-    if style.is_some() && !matches!(kind, RuleKind::Style | RuleKind::KeyframeStep) {
-      return None;
+    let (kind, prelude) = rule.ok_or_else(invalid)?;
+    if (kind == RuleKind::KeyframeStep) != step
+      || (style.is_some() && !matches!(kind, RuleKind::Style | RuleKind::KeyframeStep))
+    {
+      return Err(invalid());
     }
 
     let rules = match (kind, steps, rules) {
@@ -326,21 +371,13 @@ impl CssRule {
       (RuleKind::Style, None, Some(Some(rules))) if rules.iter().all(CssSource::is_style_rule) => {
         Some(rules)
       }
-      (RuleKind::Keyframes, steps, None) => {
-        let steps = steps.unwrap_or_default().into_iter();
-
-        Some(
-          steps
-            .map(|KeyframeStep(step)| CssSource::Rule(step))
-            .collect(),
-        )
-      }
+      (RuleKind::Keyframes, steps, None) => Some(steps.unwrap_or_default()),
       (RuleKind::Media | RuleKind::Supports, None, Some(Some(rules))) => Some(rules),
       (RuleKind::Layer, None, rules) => rules.flatten(),
-      _ => return None,
+      _ => return Err(invalid()),
     };
 
-    Some(Self {
+    Ok(Self {
       kind,
       prelude,
       style: style.unwrap_or_default(),
@@ -464,6 +501,22 @@ mod tests {
     from_value::<CssSource>(source)
       .expect("source should deserialize")
       .into_css()
+  }
+
+  #[test]
+  fn rule_groups_and_keyframe_steps_share_the_same_depth() {
+    let mut source = json!({ "keyframes": "fade", "steps": [{ "offset": "to" }] });
+    for _ in 2..MAX_RULE_DEPTH {
+      source = json!({ "supports": "(display: block)", "rules": [source] });
+    }
+    assert!(from_value::<CssSource>(source.clone()).is_ok());
+    let too_deep = json!({ "layer": "base", "rules": [source] });
+    let error = from_value::<CssSource>(too_deep).unwrap_err();
+    assert!(
+      error
+        .to_string()
+        .contains("CSS rule objects nest deeper than 75 levels")
+    );
   }
 
   #[test]

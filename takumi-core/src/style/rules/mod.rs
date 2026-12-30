@@ -1,5 +1,8 @@
 //! Style sheets: their selectors, at-rules, and the rule objects that stand for them.
 
+/// The default block limit of cssparser, shared by stylesheet text and rule objects.
+const MAX_RULE_DEPTH: u8 = 75;
+
 mod css_source;
 #[cfg(feature = "font-face")]
 pub(crate) mod font_face_rule;
