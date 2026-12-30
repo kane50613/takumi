@@ -20,6 +20,7 @@ use crate::{
 };
 
 /// Stacks the rows of the section `section_index` at the block sizes their table gave them.
+#[inline(never)]
 pub(super) fn lay_out_section(
   mut frame: LayoutFrame<'_, '_>,
   data: &Rc<TableConstraintSpaceData>,

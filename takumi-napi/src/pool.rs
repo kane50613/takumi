@@ -24,12 +24,13 @@ struct Pool {
 
 impl Pool {
   /// Builds an owned pool whose worker `JoinHandle`s are retained for joining.
-  fn build() -> Option<Self> {
+  fn build(threads: usize) -> Option<Self> {
     let mut handles = Vec::new();
 
     // `spawn_handler` is `FnMut` and called synchronously during `build`, so the
     // handles can be collected without interior mutability.
     let pool = ThreadPoolBuilder::new()
+      .num_threads(threads)
       .stack_size(RENDER_STACK_SIZE)
       .spawn_handler(|thread| {
         let mut builder = Builder::new();
@@ -42,8 +43,13 @@ impl Pool {
         handles.push(builder.spawn(|| thread.run())?);
         Ok(())
       })
-      .build()
-      .ok()?;
+      .build();
+    let Ok(pool) = pool else {
+      for handle in handles {
+        let _ = handle.join();
+      }
+      return None;
+    };
 
     Some(Self { pool, handles })
   }
@@ -68,7 +74,7 @@ fn pool() -> Option<Arc<Pool>> {
   let mut shared = shared();
 
   if shared.is_none() {
-    *shared = Pool::build().map(Arc::new);
+    *shared = Pool::build(0).or_else(|| Pool::build(1)).map(Arc::new);
   }
   shared.clone()
 }
@@ -77,7 +83,7 @@ fn pool() -> Option<Arc<Pool>> {
 pub(crate) fn install<R: Send>(op: impl FnOnce() -> Result<R> + Send) -> Result<R> {
   let run = AssertUnwindSafe(|| match pool() {
     Some(pool) => pool.pool.install(op),
-    None => op(),
+    None => Err(Error::from_reason("Could not start render workers")),
   });
 
   catch_unwind(run).unwrap_or_else(|panic| {

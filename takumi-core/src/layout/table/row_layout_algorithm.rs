@@ -47,6 +47,7 @@ struct PlacedCells {
 
 /// Lays the cells of the row `row` of `section` out at the block size of the rows each spans, its
 /// content aligned in it.
+#[inline(never)]
 pub(super) fn lay_out_row(
   mut frame: LayoutFrame<'_, '_>,
   data: &TableConstraintSpaceData,

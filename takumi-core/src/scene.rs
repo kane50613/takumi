@@ -848,6 +848,7 @@ impl Scene {
   /// Lays `boxes` out in `viewport` and builds its scene at the origin.
   pub fn lay_out(boxes: Boxes, viewport: Viewport, paint_bounds: bool) -> Result<Self> {
     let results = LayoutResults::compute_for_paint(&boxes, viewport.into());
+    results.check_depth()?;
     let container_size = Size::from(viewport.size);
     let size = container_size.zip_map(results.layout(BoxId::ROOT).size, Option::unwrap_or);
 

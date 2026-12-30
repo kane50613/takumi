@@ -70,8 +70,18 @@ pub(crate) struct TableLayoutAlgorithm<'t, 'r> {
   pub(super) is_known_to_be_last_table_box: bool,
 }
 
+/// Sizes and captions shared by the sections of a table fragment.
+struct TableGeometry {
+  data: Rc<TableConstraintSpaceData>,
+  table_inline_size: LayoutUnit,
+  minimal_grid_block_size: LayoutUnit,
+  total_table_min_block_size: LayoutUnit,
+  captions: Vec<CaptionResult>,
+}
+
 impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
   /// Lays the table `node` out in `space`, resumed as `input` says.
+  #[inline(never)]
   pub(crate) fn lay_out(
     tree: &mut LayoutTree<'r>,
     node: BoxId,
@@ -128,6 +138,12 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
 
   /// Blink's `Layout`.
   fn layout(&mut self) -> Result<LayoutResult, LayoutStatus> {
+    let geometry = self.measure_grid();
+    self.generate(&geometry)
+  }
+
+  #[inline(never)]
+  fn measure_grid(&mut self) -> TableGeometry {
     let columns = self.column_constraints();
     let undistributable =
       columns.undistributable_space(self.inline_border_padding(), self.spacing.0);
@@ -205,13 +221,13 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
       rtl: self.frame.style.direction == Direction::Rtl,
     });
 
-    self.generate(
-      &data,
+    TableGeometry {
+      data,
       table_inline_size,
       minimal_grid_block_size,
       total_table_min_block_size,
-      &captions,
-    )
+      captions,
+    }
   }
 
   /// Lays every caption out at the table's inline size, Blink's `ComputeCaptionFragments`.
@@ -290,14 +306,12 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
 
   /// Blink's `TableLayoutAlgorithm::GenerateFragment`: the table's captions and sections stacked in
   /// this fragment, resumed where the last one broke.
-  fn generate(
-    &mut self,
-    data: &Rc<TableConstraintSpaceData>,
-    table_inline_size: LayoutUnit,
-    mut minimal_grid_block_size: LayoutUnit,
-    total_table_min_block_size: LayoutUnit,
-    captions: &[CaptionResult],
-  ) -> Result<LayoutResult, LayoutStatus> {
+  fn generate(&mut self, geometry: &TableGeometry) -> Result<LayoutResult, LayoutStatus> {
+    let data = &geometry.data;
+    let table_inline_size = geometry.table_inline_size;
+    let mut minimal_grid_block_size = geometry.minimal_grid_block_size;
+    let total_table_min_block_size = geometry.total_table_min_block_size;
+    let captions = &geometry.captions;
     let structure = self.structure;
     let border_padding = self.border_padding;
     let block_spacing = self.spacing.1;

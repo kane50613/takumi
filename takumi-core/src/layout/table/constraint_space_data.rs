@@ -113,6 +113,7 @@ pub(crate) struct TablePartSpace {
 
 impl TablePartSpace {
   /// Blink's `DetermineAlgorithmAndRun` for a table section or row.
+  #[inline(never)]
   pub(crate) fn lay_out(
     &self,
     tree: &mut LayoutTree<'_>,

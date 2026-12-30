@@ -84,6 +84,7 @@ pub(crate) struct GridLayoutAlgorithm<'t, 'r> {
 
 impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
   /// Lays the grid `node` out in `space`, resumed as `input` says.
+  #[inline(never)]
   pub(crate) fn lay_out(
     tree: &mut LayoutTree<'r>,
     node: BoxId,
