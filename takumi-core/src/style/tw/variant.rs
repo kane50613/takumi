@@ -18,7 +18,9 @@ use crate::{
     FromCssStr, Length, ToCss,
     rules::{
       media_query::{ContainerQuery, MediaQueryList, is_media_length, viewport_width_matches},
-      selector::{PseudoClass, PseudoElement, SelectorImpl, TakumiSelectorParser},
+      selector::{
+        PseudoClass, PseudoElement, SelectorImpl, TakumiSelectorParser, count_combinators,
+      },
       supports::parse_supports_condition,
     },
     values::number,
@@ -683,33 +685,6 @@ impl VariantOrder {
 
 fn parse_selector(selector: &str, relative: ParseRelative) -> Option<SelectorList<SelectorImpl>> {
   SelectorList::parse(&TakumiSelectorParser, &mut Parser::new(selector), relative).ok()
-}
-
-/// The combinators `selector` holds, those inside its `:is()`, `:where()`, `:not()`, and `:has()`
-/// included, along its deepest branch.
-fn count_combinators(selector: &Selector<SelectorImpl>) -> usize {
-  let nested = |list: &SelectorList<SelectorImpl>| {
-    list
-      .slice()
-      .iter()
-      .map(count_combinators)
-      .max()
-      .unwrap_or(0)
-  };
-
-  selector
-    .iter_raw_match_order()
-    .map(|component| match component {
-      Component::Combinator(_) => 1,
-      Component::Is(list) | Component::Where(list) | Component::Negation(list) => nested(list),
-      Component::Has(relatives) => relatives
-        .iter()
-        .map(|relative| count_combinators(&relative.selector))
-        .max()
-        .unwrap_or(0),
-      _ => 0,
-    })
-    .sum()
 }
 
 /// Whether `selector`'s subject compound is `&` itself, so it matches only what `&` does.

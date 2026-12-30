@@ -1,7 +1,10 @@
 use std::sync::Arc;
 
 use crate::{int_rect::IntRect, pixmap::Pixmap};
-use takumi_core::{geometry::Rect, style::Affine};
+use takumi_core::{
+  geometry::{PathCommand, Point, Rect},
+  style::Affine,
+};
 
 use super::{LayerRoom, PixelBudget, SvgPixmapRasterizer, Target};
 use takumi_core::{
@@ -227,11 +230,9 @@ fn nested_filter_layer_stays_within_the_root_limit() {
   else {
     panic!("expected a filter op");
   };
-  let mut root = Pixmap::new(Size::new(10, 10)).unwrap();
-  let mut root_view = root.as_mut();
+  let root = Pixmap::new(Size::new(10, 10)).unwrap();
   let budget = PixelBudget::default();
-  let root_target =
-    Target::root(&mut root_view, Affine::IDENTITY, LayerRoom::new(&budget)).unwrap();
+  let root_target = Target::root(root, Affine::IDENTITY, LayerRoom::new(&budget)).unwrap();
   let bounds = root_target.layer_bounds(None, Some(filters)).unwrap();
 
   assert_eq!(
@@ -239,10 +240,8 @@ fn nested_filter_layer_stays_within_the_root_limit() {
     IntRect::checked_from_size(-20, -20, 50, 50).unwrap()
   );
 
-  let mut layer = Pixmap::new(bounds.size()).unwrap();
-  let mut layer_view = layer.as_mut();
   let nested = Target {
-    pixmap: &mut layer_view,
+    pixmap: Pixmap::new(bounds.size()).unwrap(),
     transform: Affine::translation(20.0, 20.0),
     clip: None,
     limit: root_target.limit.checked_translated(20, 20).unwrap(),
@@ -256,11 +255,53 @@ fn nested_filter_layer_stays_within_the_root_limit() {
 }
 
 #[test]
-fn an_isolation_layer_covers_its_paint_bounds() {
-  let mut pixmap = Pixmap::new(Size::new(100, 100)).unwrap();
-  let mut view = pixmap.as_mut();
+fn scopes_open_one_inside_the_other_without_a_limit() {
+  let source: SvgSource =
+    format!(r#"<svg {NS} width="8" height="8"><rect width="8" height="8"/></svg>"#)
+      .parse()
+      .unwrap();
+  let picture = source.picture(
+    &context(Color::black()),
+    Size {
+      width: 8.0,
+      height: 8.0,
+    },
+  );
+  let left_half = [(0.0, 0.0), (4.0, 0.0), (4.0, 8.0), (0.0, 8.0)]
+    .into_iter()
+    .map(|(x, y)| PathCommand::LineTo(Point::new(x, y)))
+    .collect::<Vec<_>>();
+  let levels = 20_000;
+  let mut ops = vec![
+    SvgOp::PushClip {
+      path: left_half,
+      evenodd: false,
+      bounds: None,
+    };
+    levels
+  ];
+
+  ops.extend_from_slice(picture.ops());
+  ops.extend(vec![SvgOp::Pop; levels]);
+
   let budget = PixelBudget::default();
-  let target = Target::root(&mut view, Affine::IDENTITY, LayerRoom::new(&budget)).unwrap();
+  let drawn = super::draw(
+    &ops,
+    Affine::IDENTITY,
+    Pixmap::new(Size::new(8, 8)).unwrap(),
+    LayerRoom::new(&budget),
+  )
+  .unwrap();
+
+  assert_eq!(drawn.pixels()[4 * 8 + 1][3], 255);
+  assert_eq!(drawn.pixels()[4 * 8 + 6][3], 0);
+}
+
+#[test]
+fn an_isolation_layer_covers_its_paint_bounds() {
+  let pixmap = Pixmap::new(Size::new(100, 100)).unwrap();
+  let budget = PixelBudget::default();
+  let target = Target::root(pixmap, Affine::IDENTITY, LayerRoom::new(&budget)).unwrap();
 
   assert_eq!(
     target.scope_bounds(Rect {

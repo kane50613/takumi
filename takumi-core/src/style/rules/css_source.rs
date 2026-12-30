@@ -7,7 +7,7 @@ use std::{
 };
 
 use cssparser::{ParseError, Parser};
-use selectors::parser::{ParseRelative, SelectorList};
+use selectors::parser::ParseRelative;
 use serde::{
   Deserialize, Deserializer,
   de::{self, MapAccess, Visitor},
@@ -18,9 +18,7 @@ use crate::{
   style::{
     CssInput, CssValueSeed, ParseMode, PropertyId,
     rules::{
-      layer::parse_layer_name,
-      media_query::MediaQueryList,
-      selector::{SelectorImpl, TakumiSelectorParser},
+      layer::parse_layer_name, media_query::MediaQueryList, selector::parse_selectors,
       supports::parse_supports_condition,
     },
   },
@@ -268,10 +266,7 @@ impl RuleKind {
 
   fn parse_prelude(self, input: &mut Parser<'_>) -> Result<(), ParseError<StyleSheetParseError>> {
     match self {
-      Self::Style => {
-        SelectorList::<SelectorImpl>::parse(&TakumiSelectorParser, input, ParseRelative::ForNesting)
-          .map(|_| ())
-      }
+      Self::Style => parse_selectors(input, ParseRelative::ForNesting).map(|_| ()),
       Self::Keyframes => input.expect_ident().map(|_| ()).map_err(Into::into),
       Self::KeyframeStep => input.parse_comma_separated(parse_offset).map(|_| ()),
       Self::Media => MediaQueryList::parse(input).map(|_| ()),

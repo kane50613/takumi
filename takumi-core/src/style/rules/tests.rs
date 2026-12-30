@@ -4,6 +4,7 @@ use cssparser::ToCss;
 
 use super::{layer::*, preflight::*, stylesheet::*};
 use crate::{
+  layout::node::MAXIMUM_DOM_TREE_DEPTH,
   style::{
     Color, ColorInput, ComputedStyle, Length, Style, StyleDeclaration, StyleDeclarationBlock,
     ToCss as _,
@@ -815,6 +816,61 @@ fn test_parse_supports_not_and_or_conditions() {
   );
 
   assert_selectors(&sheet, &[".grid", ".flex"]);
+}
+
+/// `not` takes parentheses, not another `not`:
+/// <https://drafts.csswg.org/css-conditional-3/#at-supports>.
+#[test]
+fn a_supports_condition_takes_one_not() {
+  let condition = |nots: usize| {
+    format!(
+      "@supports {}(display: grid) {{ .nots {{ width: 1px }} }} .after {{ width: 1px }}",
+      "not ".repeat(nots)
+    )
+  };
+
+  assert_selectors(&parse_stylesheet_loosy(&condition(0)), &[".nots", ".after"]);
+  assert_selectors(&parse_stylesheet_loosy(&condition(1)), &[".after"]);
+  assert_selectors(&parse_stylesheet_loosy(&condition(2)), &[".after"]);
+  assert_selectors(&parse_stylesheet_loosy(&condition(20_000)), &[".after"]);
+}
+
+#[test]
+fn a_selector_holds_as_many_combinators_as_a_tree_has_levels() {
+  let chain = |combinators: usize| {
+    format!(
+      "{}p {{ width: 1px }} .after {{ width: 1px }}",
+      "p + ".repeat(combinators)
+    )
+  };
+  let rules = |css: &str| parse_stylesheet_loosy(css).rules.len();
+
+  assert_eq!(rules(&chain(MAXIMUM_DOM_TREE_DEPTH)), 2);
+  assert_eq!(rules(&chain(MAXIMUM_DOM_TREE_DEPTH + 1)), 1);
+}
+
+#[test]
+fn a_long_selector_leaves_the_other_selectors_in_its_rule() {
+  let chain = "li + ".repeat(MAXIMUM_DOM_TREE_DEPTH + 1);
+  let sheet = parse_stylesheet_loosy(&format!(".title, {chain}li, .summary {{ width: 1px }}"));
+  assert_selectors(&sheet, &[".title, .summary"]);
+  assert_eq!(sheet.warnings().len(), 1);
+  assert!(sheet.warnings()[0].to_string().contains("combinators"));
+
+  let sheet = parse_stylesheet_loosy(&format!(
+    "{chain}li {{ width: 1px }} .next {{ width: 2px }}"
+  ));
+  assert_selectors(&sheet, &[".next"]);
+  assert_eq!(sheet.warnings().len(), 1);
+
+  let sheet = parse_stylesheet_loosy(&format!(
+    "@scope ({chain}li) {{ .hidden {{ width: 1px }} }} .after {{ width: 1px }}"
+  ));
+  assert_selectors(&sheet, &[".after"]);
+  assert_eq!(sheet.warnings().len(), 1);
+
+  let sheet = parse_stylesheet_loosy(".title, . { width: 1px }");
+  assert!(sheet.rules.is_empty());
 }
 
 #[test]

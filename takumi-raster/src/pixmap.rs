@@ -203,14 +203,6 @@ impl<'a> PixmapMut<'a> {
   pub(crate) fn pixels_mut(&mut self) -> &mut [[u8; 4]] {
     self.data.as_chunks_mut().0
   }
-
-  #[cfg(feature = "svg")]
-  pub(crate) fn as_ref(&self) -> PixmapRef<'_> {
-    PixmapRef {
-      data: self.data,
-      size: self.size,
-    }
-  }
 }
 
 impl<'a> TryFrom<&'a ImageBuffer> for PixmapRef<'a> {

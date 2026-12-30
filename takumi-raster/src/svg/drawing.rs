@@ -1,13 +1,13 @@
 //! Draws flattened SVG ops onto a pixmap. A layer covers its supplied paint bounds, or a
 //! filter layer's region when it has none.
 
-use std::slice::Iter;
+use std::{mem::replace, slice::Iter};
 
 use crate::{
   int_rect::IntRect,
   matrix::{local_clip, map_rect, resolution_scale},
   mipmap::DecodedImage,
-  pixmap::{Mask, Pixmap, PixmapMut, PixmapRef},
+  pixmap::{Mask, Pixmap, PixmapRef},
   style::FillRule,
 };
 use takumi_core::{
@@ -77,8 +77,8 @@ impl<'a> LayerRoom<'a> {
 }
 
 /// A pixmap being drawn on, with the transform and clip that apply to what is drawn.
-struct Target<'a, 'b> {
-  pixmap: &'a mut PixmapMut<'b>,
+struct Target<'a> {
+  pixmap: Pixmap,
   transform: Affine,
   clip: Option<Mask>,
   /// The root pixmap grown by twice its size on each side, in this pixmap's pixels, as resvg's `max_bbox`.
@@ -86,8 +86,28 @@ struct Target<'a, 'b> {
   room: LayerRoom<'a>,
 }
 
-impl<'a, 'b> Target<'a, 'b> {
-  fn root(pixmap: &'a mut PixmapMut<'b>, transform: Affine, room: LayerRoom<'a>) -> Option<Self> {
+/// What the `Pop` closing a scope puts back.
+enum Scope<'a> {
+  Transform(Affine),
+  Clip {
+    outer: Option<Mask>,
+    room: LayerRoom<'a>,
+  },
+  /// A layer that joins the target below it.
+  Layer {
+    below: Target<'a>,
+    composite: Composite<'a>,
+    bounds: IntRect,
+  },
+  /// A clipped copy of the target below it, which replaces what it copied.
+  Copy {
+    below: Target<'a>,
+    bounds: IntRect,
+  },
+}
+
+impl<'a> Target<'a> {
+  fn root(pixmap: Pixmap, transform: Affine, room: LayerRoom<'a>) -> Option<Self> {
     let width = pixmap.width();
     let height = pixmap.height();
     let limit = IntRect::checked_from_size(
@@ -140,139 +160,185 @@ impl<'a, 'b> Target<'a, 'b> {
     }
   }
 
-  /// Draws ops up to the `Pop` closing the scope they are in, or the end of `ops`.
-  fn run(&mut self, ops: &mut Iter<'_, SvgOp>) {
+  /// Draws `ops`, none when they ask for too much. The open scopes are a list, since clips that
+  /// chain below nested groups open one inside the other thousands deep.
+  fn run(mut self, ops: &'a [SvgOp]) -> Option<Pixmap> {
+    let mut ops = ops.iter();
+    let mut scopes = Vec::new();
+
     while let Some(op) = ops.next() {
-      // Nothing is left once the picture asked for too much.
-      if self.room.spend(0).is_none() {
-        return;
-      }
+      self.room.spend(0)?;
 
-      match op {
-        SvgOp::Pop => return,
+      let composite = match op {
+        SvgOp::Pop => {
+          let Some(scope) = scopes.pop() else {
+            break;
+          };
+
+          self.close(scope);
+          continue;
+        }
         SvgOp::PushTransform(transform) => {
-          let outer = self.transform;
+          let transform = self.transform * *transform;
 
-          self.transform = outer * *transform;
-          self.run(ops);
-          self.transform = outer;
+          scopes.push(Scope::Transform(replace(&mut self.transform, transform)));
+          continue;
         }
         SvgOp::PushClip {
           path,
           evenodd,
           bounds,
         } => {
-          if self.clip.is_none()
-            && !scope_has_unbounded_effects(&mut ops.clone())
-            && self.clip_layer(ops, path, *evenodd, *bounds)
-          {
-            continue;
-          }
-          let outer_room = self.room;
-          let Some(room) = outer_room.nested(self.pixmap.size()) else {
-            return;
+          let copied = if self.clip.is_none() && !scope_has_unbounded_effects(ops.clone()) {
+            self.open_copy(path, *evenodd, *bounds)
+          } else {
+            None
           };
-          let outer = self.clip.take();
 
-          self.room = room;
-          self.clip = clipped(outer.as_ref(), path, *evenodd, self);
-          self.run(ops);
-          self.clip = outer;
-          self.room = outer_room;
+          scopes.push(match copied {
+            Some(scope) => scope,
+            None => self.open_clip(path, *evenodd)?,
+          });
+          continue;
         }
-        SvgOp::PushOpacity { opacity, bounds } => self.layer(
-          ops,
-          Composite {
-            opacity: Some(*opacity),
-            ..Composite::default()
-          },
-          *bounds,
-        ),
-        SvgOp::PushBlend { blend, bounds } => self.layer(
-          ops,
-          Composite {
-            blend: Some(*blend),
-            ..Composite::default()
-          },
-          *bounds,
-        ),
-        SvgOp::PushIsolation { bounds } => self.layer(ops, Composite::default(), *bounds),
-        SvgOp::PushMask {
-          ops: mask_ops,
-          luminance,
-        } => match self.mask(mask_ops, *luminance) {
-          Some(mask) => self.layer(
-            ops,
-            Composite {
-              mask: Some(mask),
-              ..Composite::default()
-            },
-            None,
-          ),
-          None => skip_scope(ops),
-        },
-        SvgOp::PushFilter(filters) => self.layer(
-          ops,
-          Composite {
-            filters: Some(filters),
-            ..Composite::default()
-          },
-          None,
-        ),
         SvgOp::Draw {
           path,
           fill,
           stroke,
           anti_alias,
           rect,
-        } => self.draw_path(path, fill.as_ref(), stroke.as_ref(), *anti_alias, *rect),
+        } => {
+          self.draw_path(path, fill.as_ref(), stroke.as_ref(), *anti_alias, *rect);
+          continue;
+        }
         SvgOp::Image {
           data,
           width,
           height,
           rendering,
-        } => self.draw_image(data, *width, *height, *rendering),
+        } => {
+          self.draw_image(data, *width, *height, *rendering);
+          continue;
+        }
+        SvgOp::PushOpacity { opacity, bounds } => Some((
+          Composite {
+            opacity: Some(*opacity),
+            ..Composite::default()
+          },
+          *bounds,
+        )),
+        SvgOp::PushBlend { blend, bounds } => Some((
+          Composite {
+            blend: Some(*blend),
+            ..Composite::default()
+          },
+          *bounds,
+        )),
+        SvgOp::PushIsolation { bounds } => Some((Composite::default(), *bounds)),
+        SvgOp::PushMask {
+          ops: mask_ops,
+          luminance,
+        } => self.mask(mask_ops, *luminance).map(|mask| {
+          (
+            Composite {
+              mask: Some(mask),
+              ..Composite::default()
+            },
+            None,
+          )
+        }),
+        SvgOp::PushFilter(filters) => Some((
+          Composite {
+            filters: Some(filters),
+            ..Composite::default()
+          },
+          None,
+        )),
+      };
+
+      match composite.and_then(|(composite, scope)| self.open_layer(composite, scope)) {
+        Some(scope) => scopes.push(scope),
+        None => skip_scope(&mut ops),
+      }
+    }
+
+    while let Some(scope) = scopes.pop() {
+      self.close(scope);
+    }
+
+    self.room.spend(0)?;
+    Some(self.pixmap)
+  }
+
+  /// Ends the innermost scope, whose target becomes the one below it.
+  fn close(&mut self, scope: Scope<'a>) {
+    match scope {
+      Scope::Transform(outer) => self.transform = outer,
+      Scope::Clip { outer, room } => {
+        self.clip = outer;
+        self.room = room;
+      }
+      Scope::Layer {
+        below,
+        composite,
+        bounds,
+      } => {
+        let layer = replace(self, below);
+
+        self.composite(layer, &composite, bounds);
+      }
+      Scope::Copy { below, bounds } => {
+        let copy = replace(self, below);
+
+        copy_from_layer(&copy.pixmap, &mut self.pixmap, bounds);
       }
     }
   }
 
-  /// Draws the scope that follows into a fresh layer and composites it onto this target.
-  fn layer(&mut self, ops: &mut Iter<'_, SvgOp>, composite: Composite, scope: Option<Rect<f32>>) {
-    let Some(bounds) = self.layer_bounds(scope, composite.filters) else {
-      skip_scope(ops);
-      return;
-    };
-    let Some(room) = self.room.nested(bounds.size()) else {
-      return;
-    };
-    let Some(mut layer) = Pixmap::new(bounds.size()) else {
-      skip_scope(ops);
-      return;
-    };
-    let transform = Affine::translation(-bounds.left as f32, -bounds.top as f32) * self.transform;
-    let Some(limit) = self.limit.checked_translated(-bounds.left, -bounds.top) else {
-      skip_scope(ops);
-      return;
-    };
-    let mut view = layer.as_mut();
+  /// Draws through `path` as well as the clip already set, none when the masks hold too much.
+  fn open_clip(&mut self, path: &[PathCommand], evenodd: bool) -> Option<Scope<'a>> {
+    let room = self.room.nested(self.pixmap.size())?;
+    let clip = clipped(self.clip.as_ref(), path, evenodd, self);
 
-    Target {
-      pixmap: &mut view,
-      transform,
+    Some(Scope::Clip {
+      outer: replace(&mut self.clip, clip),
+      room: replace(&mut self.room, room),
+    })
+  }
+
+  /// Turns to a fresh layer for the scope that follows, none where it draws nothing.
+  fn open_layer(
+    &mut self,
+    composite: Composite<'a>,
+    scope: Option<Rect<f32>>,
+  ) -> Option<Scope<'a>> {
+    let bounds = self.layer_bounds(scope, composite.filters)?;
+    let room = self.room.nested(bounds.size())?;
+    let layer = Target {
+      pixmap: Pixmap::new(bounds.size())?,
+      transform: Affine::translation(-bounds.left as f32, -bounds.top as f32) * self.transform,
       clip: None,
-      limit,
+      limit: self.limit.checked_translated(-bounds.left, -bounds.top)?,
       room,
-    }
-    .run(ops);
+    };
 
+    Some(Scope::Layer {
+      below: replace(self, layer),
+      composite,
+      bounds,
+    })
+  }
+
+  /// Joins `layer`, drawn over `bounds`, onto this target.
+  fn composite(&mut self, mut layer: Self, composite: &Composite, bounds: IntRect) {
     if let Some(filters) = composite.filters {
       for filter in filters.filters() {
-        apply_filter(filter, transform, &mut layer, room);
+        apply_filter(filter, layer.transform, &mut layer.pixmap, layer.room);
       }
     }
     if let Some(mask) = &composite.mask {
       // Skia's `DestinationIn` with the mask's coverage.
-      let pixels = layer.pixels_mut();
+      let pixels = layer.pixmap.pixels_mut();
 
       for (pixel, alpha) in pixels.iter_mut().zip(mask.data()) {
         *pixel = scale_premultiplied_pixel(*pixel, *alpha);
@@ -280,8 +346,8 @@ impl<'a, 'b> Target<'a, 'b> {
     }
 
     composite_layer(
-      self.pixmap,
-      &layer,
+      &mut self.pixmap.as_mut(),
+      &layer.pixmap,
       Point::new(bounds.left, bounds.top),
       composite.blend.unwrap_or_default(),
       composite.opacity.unwrap_or(1.0),
@@ -289,46 +355,34 @@ impl<'a, 'b> Target<'a, 'b> {
     );
   }
 
-  /// Draws a clipped scope against a copied backdrop, then replaces that clipped region.
-  fn clip_layer(
+  /// Turns to a clipped copy of the pixels `scope` covers, none where it cannot be copied.
+  fn open_copy(
     &mut self,
-    ops: &mut Iter<'_, SvgOp>,
     path: &[PathCommand],
     evenodd: bool,
     scope: Option<Rect<f32>>,
-  ) -> bool {
-    let Some(scope) = scope.and_then(|scope| self.scope_bounds(scope)) else {
-      return false;
-    };
-    if !within_raster_pixel_budget(scope.width(), scope.height()) {
-      return false;
+  ) -> Option<Scope<'a>> {
+    let bounds = self.scope_bounds(scope?)?;
+
+    if !within_raster_pixel_budget(bounds.width(), bounds.height()) {
+      return None;
     }
-    let Some(room) = self.room.nested(scope.size()) else {
-      return true;
-    };
-    let Some(mut layer) = self.pixmap.as_ref().clone_rect(scope) else {
-      return false;
-    };
-    let transform = Affine::translation(-(scope.left as f32), -(scope.top as f32)) * self.transform;
-    let Some(limit) = self.limit.checked_translated(-scope.left, -scope.top) else {
-      return false;
-    };
-    let mut view = layer.as_mut();
-    let mut target = Target {
-      pixmap: &mut view,
-      transform,
+
+    let room = self.room.nested(bounds.size())?;
+    let mut copy = Target {
+      pixmap: self.pixmap.clone_rect(bounds)?,
+      transform: Affine::translation(-(bounds.left as f32), -(bounds.top as f32)) * self.transform,
       clip: None,
-      limit,
+      limit: self.limit.checked_translated(-bounds.left, -bounds.top)?,
       room,
     };
-    let Some(clip) = clipped(None, path, evenodd, &target) else {
-      return false;
-    };
 
-    target.clip = Some(clip);
-    target.run(ops);
-    copy_from_layer(&layer, self.pixmap, scope);
-    true
+    copy.clip = Some(clipped(None, path, evenodd, &copy)?);
+
+    Some(Scope::Copy {
+      below: replace(self, copy),
+      bounds,
+    })
   }
 
   /// The mask `ops` draw, which cuts the layer it is pushed with: their alpha, or the luminance of
@@ -337,9 +391,12 @@ impl<'a, 'b> Target<'a, 'b> {
     let width = self.pixmap.width();
     let height = self.pixmap.height();
     let room = self.room.nested(self.pixmap.size())?;
-    let mut drawn = Pixmap::new(Size::new(width, height))?;
-
-    draw(ops, self.transform, &mut drawn.as_mut(), room);
+    let drawn = draw(
+      ops,
+      self.transform,
+      Pixmap::new(Size::new(width, height))?,
+      room,
+    )?;
 
     let coverage = drawn
       .pixels()
@@ -469,7 +526,7 @@ impl<'a, 'b> Target<'a, 'b> {
         clip: self.clip.as_ref().map(MaskView::local),
         mode: BlendMode::Normal,
       }
-      .paint(self.pixmap, Paint::Shader(shader));
+      .paint(&mut self.pixmap.as_mut(), Paint::Shader(shader));
     }
   }
 
@@ -629,16 +686,12 @@ fn shader_of<'t>(
 
       let size = Size::new(tile_width, tile_height);
       let room = room.nested(size)?;
-      let mut pixmap = Pixmap::new(size)?;
-
-      draw(
+      let tile = tile.insert(draw(
         ops,
         Affine::scale(scale_x, scale_y),
-        &mut pixmap.as_mut(),
+        Pixmap::new(size)?,
         room,
-      );
-
-      let tile = tile.insert(pixmap);
+      )?);
       let tile_to_device =
         transform * pattern_transform * Affine::scale(1.0 / scale_x, 1.0 / scale_y);
 
@@ -675,25 +728,30 @@ impl SvgRasterizer for SvgPixmapRasterizer {
     width: u32,
     height: u32,
   ) -> Option<ImageBuffer> {
-    let mut pixmap = Pixmap::new(Size::new(width, height))?;
-
     let budget = PixelBudget::default();
-    let room = LayerRoom::new(&budget);
+    let pixmap = draw(
+      ops,
+      transform,
+      Pixmap::new(Size::new(width, height))?,
+      LayerRoom::new(&budget),
+    )?;
 
-    draw(ops, transform, &mut pixmap.as_mut(), room);
-    room.spend(0)?;
     ImageBuffer::from_premultiplied_rgba(pixmap.take(), width, height)
   }
 }
 
-/// Draws `ops` onto `pixmap` with `transform` as the canvas transform.
-pub(super) fn draw(ops: &[SvgOp], transform: Affine, pixmap: &mut PixmapMut, room: LayerRoom) {
-  if let Some(mut target) = Target::root(pixmap, transform, room) {
-    target.run(&mut ops.iter());
-  }
+/// `pixmap` with `ops` drawn onto it, `transform` the canvas transform, or none when they ask for
+/// too much.
+pub(super) fn draw(
+  ops: &[SvgOp],
+  transform: Affine,
+  pixmap: Pixmap,
+  room: LayerRoom,
+) -> Option<Pixmap> {
+  Target::root(pixmap, transform, room)?.run(ops)
 }
 
-fn copy_from_layer(source: &Pixmap, target: &mut PixmapMut, bounds: IntRect) {
+fn copy_from_layer(source: &Pixmap, target: &mut Pixmap, bounds: IntRect) {
   let width = bounds.width() as usize;
   let target_width = target.width() as usize;
   let target_x = bounds.left as usize;
@@ -708,7 +766,7 @@ fn copy_from_layer(source: &Pixmap, target: &mut PixmapMut, bounds: IntRect) {
   }
 }
 
-fn scope_has_unbounded_effects(ops: &mut Iter<'_, SvgOp>) -> bool {
+fn scope_has_unbounded_effects(ops: Iter<'_, SvgOp>) -> bool {
   let mut depth = 0;
 
   for op in ops {
