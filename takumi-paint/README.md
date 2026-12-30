@@ -22,7 +22,7 @@ Takumi's packages share one layout engine, with text and inline layout ported fr
 ## Install
 
 ```bash
-npm install takumi-paint
+npm install takumi-paint react
 ```
 
 ## Paint an element

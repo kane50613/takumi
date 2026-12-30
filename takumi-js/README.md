@@ -16,7 +16,7 @@ Takumi's packages share one layout engine, with text and inline layout ported fr
 ## Install
 
 ```bash
-npm install takumi-js
+npm install takumi-js react
 ```
 
 ## Render an image
