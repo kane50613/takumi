@@ -17,10 +17,6 @@ macro_rules! unit {
       const SCALE: $storage = 1 << $bits;
       pub(crate) const ZERO: Self = Self(0);
 
-      pub(crate) fn from_float_round(value: f32) -> Self {
-        Self((value * Self::SCALE as f32).round() as $storage)
-      }
-
       pub(crate) fn to_float(self) -> f32 {
         self.0 as f32 / Self::SCALE as f32
       }
@@ -107,18 +103,17 @@ macro_rules! pixel_constructors {
 pixel_constructors!(LayoutUnit, i32);
 pixel_constructors!(TextRunLayoutUnit, i32);
 #[cfg(test)]
-pixel_constructors!(InlineLayoutUnit, i64);
-
-#[cfg(test)]
 impl InlineLayoutUnit {
+  pub(crate) fn from_float(value: f32) -> Self {
+    Self((value * Self::SCALE as f32) as i64)
+  }
   pub(crate) fn from_int(value: i32) -> Self {
     Self(i64::from(value) * Self::SCALE)
   }
 }
 impl TextRunLayoutUnit {
-  #[cfg(test)]
-  pub(crate) fn from_int(value: i32) -> Self {
-    Self(value.saturating_mul(Self::SCALE))
+  pub(crate) fn from_float_round(value: f32) -> Self {
+    Self((value * Self::SCALE as f32).round() as i32)
   }
   #[cfg(test)]
   pub(crate) fn raw_value(self) -> i32 {
@@ -138,12 +133,12 @@ impl InlineLayoutUnit {
       self.0.saturating_add(TEXT_SCALE - 1).div_euclid(TEXT_SCALE),
     ))
   }
-  pub(crate) fn clamp_negative_to_zero(self) -> Self {
-    self.max(Self::ZERO)
-  }
 }
 
 impl LayoutUnit {
+  pub(crate) fn from_float_round(value: f32) -> Self {
+    Self((value * Self::SCALE as f32).round() as i32)
+  }
   pub(crate) const fn from_int(value: i32) -> Self {
     Self(value.saturating_mul(Self::SCALE))
   }

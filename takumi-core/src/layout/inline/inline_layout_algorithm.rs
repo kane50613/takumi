@@ -24,7 +24,7 @@ use super::{
   text_fit_utils::LineFitter,
 };
 use crate::{
-  fonts::{font_height::FontHeight, shaping::shape_result_view::ShapeResultView},
+  fonts::font_height::FontHeight,
   layout::{
     bfc_rect::BfcOffset,
     constraint_space::{AdjoiningObjectTypes, ConstraintSpace},
@@ -703,7 +703,7 @@ impl<'s, 'a, 'c> InlineLayoutAlgorithm<'s, 'a, 'c> {
     );
     line.results.push(InlineItemResult {
       inline_size: width,
-      shape_result: Some(Rc::new(ShapeResultView::create_from_result(shape))),
+      shape_result: Some(Rc::clone(shape)),
       should_create_line_box: true,
       ..InlineItemResult::new(item, 0..item.end_offset())
     });
