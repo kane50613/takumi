@@ -38,7 +38,7 @@ use crate::{
   error::Error,
   int_rect::IntRect,
   mul_div_255,
-  pixel_budget::PixelBudget,
+  pixel_budget::{PixelBudget, area},
   source_over::scale_premultiplied_pixel,
   style::{Affine, BlendMode, ImageScalingAlgorithm},
 };
@@ -137,7 +137,7 @@ pub(crate) struct Canvas {
   constraint_mask_stack: Vec<MaskStackEntry>,
   /// The cache of the render painting it, which keeps its glyph and shape masks.
   cache: Cache,
-  /// What the filters painted onto it may still draw.
+  /// What its layers, masks and filters may still draw.
   pub(crate) budget: PixelBudget,
   /// The pixels of the layers it has taken.
   #[cfg(test)]
@@ -231,15 +231,13 @@ impl Canvas {
     bounds: Placement,
     clips: SubcanvasClips,
   ) -> Result<CanvasSubcanvas> {
-    let image = Self::acquire_offscreen(Size {
-      width: bounds.width,
-      height: bounds.height,
-    })?;
+    let size = Size::new(bounds.width, bounds.height);
+    let pixels = area(size);
+    self.budget.spend(pixels)?;
+    let image = Self::acquire_offscreen(size)?;
 
     #[cfg(test)]
     {
-      let pixels = u64::from(bounds.width) * u64::from(bounds.height);
-
       self.layer_pixels += pixels;
       self.largest_layer = self.largest_layer.max(pixels);
     }
@@ -597,6 +595,19 @@ fn dimension_mismatch() -> Error {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn layers_share_the_canvas_allowance_and_a_failed_open_keeps_the_parent() {
+    let mut canvas = Canvas::new(Size::new(4, 4));
+    let placement = canvas.viewport().placement();
+
+    canvas.budget = PixelBudget::new(16);
+    let layer = canvas.begin_effect_subcanvas(placement).unwrap();
+    assert!(canvas.begin_subcanvas(placement).is_err());
+    canvas.take_subcanvas(layer);
+    assert_eq!(canvas.layer_pixels, 16);
+    assert_eq!(canvas.viewport().placement(), placement);
+  }
 
   /// A wide output's reach gives way where the room on each side would pass the pixmap budget
   /// together, and the output stays whole.
