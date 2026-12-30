@@ -41,7 +41,11 @@ impl ColorSchemes {
   }
 }
 
-impl ComputedValue for ColorSchemes {}
+impl ComputedValue for ColorSchemes {
+  fn list_bytes(&self) -> usize {
+    size_of_val(self.0.as_ref()) + self.0.iter().map(|name| name.len()).sum::<usize>()
+  }
+}
 
 impl<'i> FromCss<'i> for ColorSchemes {
   fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {

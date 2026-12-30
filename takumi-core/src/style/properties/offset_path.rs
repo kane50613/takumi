@@ -138,6 +138,14 @@ impl ComputedValue for OffsetPath {
       shape.make_computed(sizing);
     }
   }
+
+  fn list_bytes(&self) -> usize {
+    match self {
+      Self::Shape(shape) => shape.list_bytes(),
+      Self::Ray(ray) => ray.position.list_bytes(),
+      Self::CoordBox(_) => 0,
+    }
+  }
 }
 
 impl<'i> FromCss<'i> for OffsetPath {

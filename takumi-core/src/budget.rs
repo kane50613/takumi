@@ -18,6 +18,9 @@ pub const COLOR_COMMANDS: u64 = 1 << 26;
 pub const GLYPH_COMMANDS: u64 = 1 << 20;
 /// As much text as one CSS variable may supply, shared by all pseudo-elements.
 pub const GENERATED_TEXT_BYTES: u64 = 2 << 20;
+/// Each element copies the lists of its style, such as `box-shadow`, as soon as one property beside
+/// them differs.
+pub const STYLE_LIST_BYTES: u64 = 256 << 20;
 /// Each nested selector can repeat the whole parent for every `&`.
 pub const SELECTOR_PARTS: u64 = 1 << 14;
 /// Count every instance expanded by `use`, including those in nested images.

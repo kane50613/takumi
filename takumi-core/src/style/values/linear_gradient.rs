@@ -41,6 +41,10 @@ impl ComputedValue for LinearGradient {
   fn make_computed(&mut self, sizing: &SizingContext) {
     self.stops.make_computed(sizing);
   }
+
+  fn list_bytes(&self) -> usize {
+    self.stops.list_bytes()
+  }
 }
 
 impl LinearGradient {
@@ -115,6 +119,10 @@ impl ComputedValue for StopPosition {
   fn make_computed(&mut self, sizing: &SizingContext) {
     self.0.make_computed(sizing);
   }
+
+  fn list_bytes(&self) -> usize {
+    self.0.list_bytes()
+  }
 }
 
 /// Represents a gradient stop.
@@ -140,6 +148,13 @@ impl ComputedValue for GradientStop {
         hint.make_computed(sizing);
       }
       GradientStop::Hint(hint) => hint.make_computed(sizing),
+    }
+  }
+
+  fn list_bytes(&self) -> usize {
+    match self {
+      Self::ColorHint { color, hint } => color.list_bytes() + hint.list_bytes(),
+      Self::Hint(hint) => hint.list_bytes(),
     }
   }
 }

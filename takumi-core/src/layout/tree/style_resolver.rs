@@ -274,6 +274,12 @@ impl BoxStyle {
     matched: MatchedDeclarationsView<'_>,
     is_document_root: bool,
   ) -> (ResolvedStyle, bool) {
+    let unstyled = NodeStyleLayers::default();
+    let (layers, matched) = if self.resources.style_lists_spent() {
+      (&unstyled, MatchedDeclarationsView::default())
+    } else {
+      (layers, matched)
+    };
     // What reads the container through the parent's sizing while the child resolves is the
     // child's read.
     let parent_read = self.cascade_sizing().container_read.take();
@@ -318,6 +324,7 @@ impl BoxStyle {
         LineHeight::Length(Length::Px(sizing.to_css(sizing.line_height)));
     }
     style.make_computed(&sizing, &set);
+    self.resources.charge_style_lists(&style, &inherited_parent);
     if self.cascade_sizing().container_read.replace(parent_read) {
       sizing.container_read.set(true);
     }

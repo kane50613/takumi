@@ -85,6 +85,10 @@ impl<T: ComputedValue> ComputedValue for Sides<T> {
     }
   }
 
+  fn list_bytes(&self) -> usize {
+    self.0.iter().map(T::list_bytes).sum()
+  }
+
   fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
     Self(array::from_fn(|i| at.between(&from.0[i], &to.0[i])))
   }

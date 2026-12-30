@@ -41,6 +41,15 @@ impl ComputedValue for BackgroundImage {
     }
   }
 
+  fn list_bytes(&self) -> usize {
+    match self {
+      Self::Linear(gradient) => gradient.list_bytes(),
+      Self::Radial(gradient) => gradient.list_bytes(),
+      Self::Conic(gradient) => gradient.list_bytes(),
+      Self::None | Self::Url(_) => 0,
+    }
+  }
+
   fn list_interpolation_strategy() -> ListInterpolationStrategy {
     ListInterpolationStrategy::RepeatToLcm
   }

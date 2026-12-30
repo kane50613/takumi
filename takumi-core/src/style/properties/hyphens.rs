@@ -33,7 +33,11 @@ pub enum HyphenateCharacter {
   String(Arc<str>),
 }
 
-impl ComputedValue for HyphenateCharacter {}
+impl ComputedValue for HyphenateCharacter {
+  fn list_bytes(&self) -> usize {
+    0
+  }
+}
 
 impl<'i> FromCss<'i> for HyphenateCharacter {
   fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {

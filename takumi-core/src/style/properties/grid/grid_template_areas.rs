@@ -11,7 +11,16 @@ use crate::style::{ComputedValue, FromCss, ParseResult, ToCss, ValueParser, unex
 #[non_exhaustive]
 pub struct GridTemplateAreas(pub Vec<Vec<String>>);
 
-impl ComputedValue for GridTemplateAreas {}
+impl ComputedValue for GridTemplateAreas {
+  fn list_bytes(&self) -> usize {
+    self
+      .0
+      .iter()
+      .map(|row| size_of_val(row.as_slice()) + row.iter().map(String::len).sum::<usize>())
+      .sum::<usize>()
+      + size_of_val(self.0.as_slice())
+  }
+}
 
 /// The rows of a `grid-template-areas` value as they are parsed, with the rectangle each named
 /// area covers so far, Blink's `NamedGridAreaMap`.
