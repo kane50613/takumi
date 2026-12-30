@@ -43,7 +43,7 @@ if [[ "$packages" == false ]]; then
 fi
 
 if [[ "$packages" == false && "$docs" == false ]]; then
-  skip+=(build-helpers build-js build-and-test-napi build-wasm build-pdf-wasm build-paint-wasm test-examples)
+  skip+=(build-helpers build-js build-and-test-napi build-wasm build-pdf-wasm build-paint-wasm test-templates test-workers test-examples)
 fi
 
 echo "docs=$docs"
