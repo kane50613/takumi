@@ -1,24 +1,20 @@
 //! WOFF 2.0 decoding into the sfnt or collection it wraps, per <https://www.w3.org/TR/WOFF2/>.
-//! Brotli output goes into the sfnt itself, and only transformed tables are buffered. Tables keep the
-//! order they have in the stream, and a rebuilt `glyf` and its `loca` come after every other one, so the output matches Google's decoder table by table but not byte for byte. Duplicate tags
+//! Brotli output streams straight into each table's final place, and only transformed tables are
+//! buffered. A rebuilt `glyf` and its `loca` sit after every other table rather than in tag order,
+//! so the output matches Google's decoder table by table but not byte for byte. Duplicate tags
 //! within a font are rejected, where Google's decoder keeps them.
 
-// Ours is 11 KB smaller in the download and as fast in WebAssembly. Elsewhere the crate is 4 to 10%
-// faster, and glyphs are rebuilt while it decompresses what follows them.
-#[cfg(any(test, fuzzing, target_arch = "wasm32"))]
-mod brotli;
 mod glyf;
-#[cfg(not(target_arch = "wasm32"))]
-mod stream;
 
 use std::{mem, ops::Range};
 
+use brotli_decompressor::{
+  Allocator, BrotliDecompressStream, BrotliResult, BrotliState, SliceWrapper, SliceWrapperMut,
+};
 use thiserror::Error;
 
 use super::sfnt;
 use glyf::{GlyfWriter, Glyphs};
-#[cfg(not(target_arch = "wasm32"))]
-use stream::Stream;
 
 /// The most memory a WOFF2 file's sfnt and transformed tables take.
 const MAX_DECODED_LEN: u64 = 128 << 20;
@@ -158,144 +154,47 @@ impl<'a> Woff2<'a> {
   }
 
   pub(crate) fn into_sfnt(self) -> Result<Vec<u8>, Woff2Error> {
-    let layout = self.layout(self.glyph_tables()?);
-    #[cfg(not(target_arch = "wasm32"))]
-    let decoded = self.decode_by_table(&layout);
-    #[cfg(target_arch = "wasm32")]
-    let decoded = self.decode_at_once(&layout);
-    let sfnt = decoded.and_then(|decoded| self.finish(layout, decoded));
-
-    #[cfg(all(fuzzing, not(target_arch = "wasm32")))]
-    {
-      let layout = self.layout(self.glyph_tables()?);
-      let at_once = self
-        .decode_at_once(&layout)
-        .and_then(|decoded| self.finish(layout, decoded));
-
-      assert!(
-        match (&sfnt, &at_once) {
-          (Ok(by_table), Ok(at_once)) => by_table == at_once,
-          (Err(by_table), Err(at_once)) =>
-            mem::discriminant(by_table) == mem::discriminant(at_once),
-          _ => false,
-        },
-        "the two brotli decoders differ"
-      );
-    }
-
-    sfnt
-  }
-
-  /// Decompresses each table into its place, and rebuilds every `glyf` while the tables after the
-  /// last one decompress.
-  #[cfg(not(target_arch = "wasm32"))]
-  fn decode_by_table(&self, layout: &Layout) -> Result<Decoded, Woff2Error> {
+    let mut layout = self.layout(self.glyph_tables()?);
     let mut sfnt = vec![0; layout.total_len()?];
     let mut transformed = vec![Vec::new(); self.tables.len()];
+
+    // Every `glyf` rebuilds while the tables after the last one decompress.
     let split = layout
       .pairs
       .iter()
       .map(|pair| pair.glyf + 1)
       .max()
       .unwrap_or(self.tables.len());
-    let mut stream = Stream::new(self.compressed);
-    let (fixed, rebuilt_tables) = sfnt.split_at_mut(layout.fixed_end);
+    let rebuilt = {
+      let mut stream = Stream::new(self.compressed);
+      let (fixed, rebuilt_tables) = sfnt.split_at_mut(layout.fixed_end);
 
-    self.decode_tables(
-      &mut stream,
-      0..split,
-      fixed,
-      &layout.offsets,
-      &mut transformed,
-    )?;
+      self.decode_tables(
+        &mut stream,
+        0..split,
+        fixed,
+        &layout.offsets,
+        &mut transformed,
+      )?;
 
-    let (before, after) = transformed.split_at_mut(split);
-    let (rebuilt, rest) = join(
-      || layout.rebuild_glyph_tables(before, rebuilt_tables),
-      || {
-        self.decode_tables(
-          &mut stream,
-          split..self.tables.len(),
-          fixed,
-          &layout.offsets,
-          after,
-        )?;
-        stream.finish().ok_or(Brotli)
-      },
-    );
+      let (before, after) = transformed.split_at_mut(split);
+      let (rebuilt, rest) = join(
+        || layout.rebuild_glyph_tables(before, rebuilt_tables),
+        || {
+          self.decode_tables(
+            &mut stream,
+            split..self.tables.len(),
+            fixed,
+            &layout.offsets,
+            after,
+          )?;
+          stream.finish()
+        },
+      );
 
-    rest?;
-    Ok(Decoded {
-      sfnt,
-      transformed,
-      rebuilt,
-    })
-  }
-
-  /// Decompresses all tables to the end of the sfnt, copies the transformed ones out, and moves the
-  /// others forward to their places, which come in the same order.
-  #[cfg(any(test, fuzzing, target_arch = "wasm32"))]
-  fn decode_at_once(&self, layout: &Layout) -> Result<Decoded, Woff2Error> {
-    let len = layout.total_len()?;
-    let stream_len = self.stream_len();
-    // Enough that each table lies behind the places of all tables before it.
-    let mut room = len;
-    let mut end = self.headers_len() as usize;
-    let mut left = stream_len;
-
-    for (index, table) in self.tables.iter().enumerate() {
-      room = room.max(end + left);
-      left -= table.stream_len as usize;
-      if !layout.is_rebuilt(index) {
-        end = layout.offsets[index] + layout.lengths[index].next_multiple_of(4);
-      }
-    }
-
-    let mut sfnt = vec![0; room];
-    let mut at = room - stream_len;
-
-    if brotli::decompress(self.compressed, &mut sfnt[at..]) != Some(stream_len) {
-      return Err(Brotli);
-    }
-
-    let mut transformed = vec![Vec::new(); self.tables.len()];
-    for (index, table) in self.tables.iter().enumerate() {
-      let bytes = at..at + table.stream_len as usize;
-
-      at = bytes.end;
-      if table.transformed {
-        transformed[index] = sfnt[bytes].to_vec();
-      } else {
-        sfnt.copy_within(bytes, layout.offsets[index]);
-      }
-    }
-    // The stream lay where the headers, the padding and the rebuilt tables go.
-    let mut end = 0;
-    for (index, table) in self.tables.iter().enumerate() {
-      if !table.transformed {
-        sfnt[end..layout.offsets[index]].fill(0);
-        end = layout.offsets[index] + table.stream_len as usize;
-      }
-    }
-    sfnt.truncate(len);
-    sfnt[end..].fill(0);
-
-    let rebuilt = layout.rebuild_glyph_tables(&transformed, &mut sfnt[layout.fixed_end..]);
-
-    Ok(Decoded {
-      sfnt,
-      transformed,
-      rebuilt,
-    })
-  }
-
-  /// Rebuilds what is left to rebuild, and writes the directories.
-  fn finish(&self, mut layout: Layout, decoded: Decoded) -> Result<Vec<u8>, Woff2Error> {
-    let Decoded {
-      mut sfnt,
-      transformed,
-      rebuilt,
-    } = decoded;
+      rest?;
+      rebuilt
+    };
     let rebuilt = match rebuilt {
       Err(TooLarge) => loop {
         // A rebuilt `glyf` outgrew its original length, so rebuild them all with more room.
@@ -442,7 +341,7 @@ impl<'a> Woff2<'a> {
         .sum::<u64>()
   }
 
-  /// Places each table that keeps its original length after the headers, in stream order, then
+  /// Places each table that keeps its original length after the headers, in tag order, then
   /// sets aside each rebuilt `loca` and `glyf`, `glyf` with room for its original length.
   fn layout(&self, pairs: Vec<GlyphTables>) -> Layout {
     let mut rebuilt = vec![false; self.tables.len()];
@@ -458,9 +357,14 @@ impl<'a> Woff2<'a> {
       .iter()
       .map(|table| table.sfnt_len() as usize)
       .collect();
+    let mut order: Vec<usize> = (0..self.tables.len())
+      .filter(|&index| !rebuilt[index])
+      .collect();
     let mut end = self.headers_len() as usize;
 
-    for index in (0..self.tables.len()).filter(|&index| !rebuilt[index]) {
+    order.sort_unstable_by_key(|&index| self.tables[index].tag);
+
+    for index in order {
       offsets[index] = end;
       end += lengths[index].next_multiple_of(4);
     }
@@ -480,20 +384,11 @@ impl<'a> Woff2<'a> {
     }
   }
 
-  /// How long the tables are, one after another.
-  #[cfg(any(test, fuzzing, target_arch = "wasm32"))]
-  fn stream_len(&self) -> usize {
-    let lengths = self.tables.iter().map(|table| table.stream_len as usize);
-
-    lengths.sum()
-  }
-
   /// Decompresses the tables in `range`, in stream order, into their places in `fixed`, or into
   /// `transformed`, which starts at `range.start`, for transformed tables.
-  #[cfg(not(target_arch = "wasm32"))]
   fn decode_tables(
     &self,
-    stream: &mut Stream,
+    stream: &mut Stream<'_>,
     range: Range<usize>,
     fixed: &mut [u8],
     offsets: &[usize],
@@ -509,11 +404,9 @@ impl<'a> Woff2<'a> {
         let buffer = &mut transformed[index - first];
 
         *buffer = vec![0; len];
-        stream.fill(buffer).ok_or(Brotli)?;
+        stream.fill(buffer)?;
       } else {
-        stream
-          .fill(&mut fixed[offsets[index]..][..len])
-          .ok_or(Brotli)?;
+        stream.fill(&mut fixed[offsets[index]..][..len])?;
       }
     }
 
@@ -744,15 +637,6 @@ struct GlyphTables {
   loca: usize,
 }
 
-/// The tables of a WOFF2 file, but for its directories and any `hmtx` that is rebuilt.
-struct Decoded {
-  sfnt: Vec<u8>,
-  /// Each transformed table as the stream holds it.
-  transformed: Vec<Vec<u8>>,
-  /// What [`Layout::rebuild_glyph_tables`] returned.
-  rebuilt: Result<Vec<(Vec<i16>, usize)>, Woff2Error>,
-}
-
 /// The place of each table in the sfnt, by table directory index.
 struct Layout {
   offsets: Vec<usize>,
@@ -767,15 +651,6 @@ struct Layout {
 }
 
 impl Layout {
-  /// Whether table `index` is a `glyf` or a `loca` that comes after the others.
-  #[cfg(any(test, fuzzing, target_arch = "wasm32"))]
-  fn is_rebuilt(&self, index: usize) -> bool {
-    self
-      .pairs
-      .iter()
-      .any(|pair| pair.glyf == index || pair.loca == index)
-  }
-
   /// The room a rebuilt `loca` takes, padded to four bytes.
   fn loca_room(&self, pair: &GlyphTables) -> usize {
     self.lengths[pair.loca].next_multiple_of(4)
@@ -988,6 +863,97 @@ fn checksum(data: &[u8]) -> u32 {
   })
 }
 
+/// The heap, as the brotli decoder asks for it.
+#[derive(Clone, Copy, Default)]
+struct Heap;
+
+struct HeapSlice<T>(Box<[T]>);
+
+impl<T> Default for HeapSlice<T> {
+  fn default() -> Self {
+    Self(Box::default())
+  }
+}
+
+impl<T> SliceWrapper<T> for HeapSlice<T> {
+  fn slice(&self) -> &[T] {
+    &self.0
+  }
+}
+
+impl<T> SliceWrapperMut<T> for HeapSlice<T> {
+  fn slice_mut(&mut self) -> &mut [T] {
+    &mut self.0
+  }
+}
+
+impl<T: Clone + Default> Allocator<T> for Heap {
+  type AllocatedMemory = HeapSlice<T>;
+
+  fn alloc_cell(&mut self, len: usize) -> HeapSlice<T> {
+    HeapSlice(vec![T::default(); len].into_boxed_slice())
+  }
+
+  fn free_cell(&mut self, _: HeapSlice<T>) {}
+}
+
+/// The brotli stream, decompressed into one destination slice at a time.
+struct Stream<'a> {
+  input: &'a [u8],
+  input_offset: usize,
+  state: BrotliState<Heap, Heap, Heap>,
+}
+
+impl<'a> Stream<'a> {
+  fn new(input: &'a [u8]) -> Self {
+    Self {
+      input,
+      input_offset: 0,
+      state: BrotliState::new_strict(Heap, Heap, Heap),
+    }
+  }
+
+  fn step(&mut self, out: &mut [u8], output_offset: &mut usize) -> BrotliResult {
+    let mut available_in = self.input.len() - self.input_offset;
+    let mut available_out = out.len() - *output_offset;
+    let mut total_out = 0;
+
+    BrotliDecompressStream(
+      &mut available_in,
+      &mut self.input_offset,
+      self.input,
+      &mut available_out,
+      output_offset,
+      out,
+      &mut total_out,
+      &mut self.state,
+    )
+  }
+
+  /// Fills `out` exactly from the stream.
+  fn fill(&mut self, out: &mut [u8]) -> Result<(), Woff2Error> {
+    let mut output_offset = 0;
+
+    while output_offset < out.len() {
+      match self.step(out, &mut output_offset) {
+        BrotliResult::NeedsMoreOutput => {}
+        BrotliResult::ResultSuccess if output_offset == out.len() => {}
+        _ => return Err(Brotli),
+      }
+    }
+
+    Ok(())
+  }
+
+  /// Checks that the stream ends after the last table.
+  fn finish(&mut self) -> Result<(), Woff2Error> {
+    match self.step(&mut [], &mut 0) {
+      BrotliResult::ResultSuccess => Ok(()),
+      _ => Err(Brotli),
+    }
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use std::{fs, path::Path};
@@ -1005,6 +971,14 @@ mod tests {
         .join(path),
     )
     .unwrap()
+  }
+
+  /// An empty stream with a 2^30 window, which only Brotli's large window extension has.
+  #[test]
+  fn a_window_brotli_does_not_have_is_refused() {
+    let result = Stream::new(&[0x11, 0xde]).step(&mut [], &mut 0);
+
+    assert!(matches!(result, BrotliResult::ResultFailure));
   }
 
   fn decode(woff2: &[u8]) -> Result<Vec<u8>, Woff2Error> {

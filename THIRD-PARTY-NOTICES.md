@@ -8,10 +8,6 @@ The native and WebAssembly packages contain code that other projects license und
 
 This software is based in part on the work of the Independent JPEG Group.
 
-## Brotli
-
-`@takumi-rs/core`, `@takumi-rs/wasm`, `takumi-pdf`, `takumi-paint`, and `@takumi-rs/cli` read WOFF2 fonts with the dictionary, word transforms and literal contexts of [Brotli](https://github.com/google/brotli), under the MIT License. [`takumi-core/LICENSE-BROTLI`](takumi-core/LICENSE-BROTLI) names the file and carries the license.
-
 ## Chromium and Skia
 
 `@takumi-rs/core`, `@takumi-rs/wasm`, `takumi-pdf`, `takumi-paint`, and `@takumi-rs/cli` contain parts of `takumi-core` that follow algorithms from Chromium's Blink renderer and from Skia. [`takumi-core/LICENSE-CHROMIUM`](takumi-core/LICENSE-CHROMIUM) names each part and the notice its source carries.
