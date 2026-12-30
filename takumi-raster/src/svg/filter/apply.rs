@@ -23,7 +23,7 @@ use super::{
   morphology, turbulence,
 };
 use takumi_core::{
-  blur::{MIN_SIGMA, blur_alpha_axes, blur_rgba_axes},
+  blur::{MIN_SIGMA, blur_alpha_axes, blur_pixels, blur_rgba_axes, image_filter_sigma},
   geometry::{Point, Rect, Size},
   math::approx_eq,
   resources::{
@@ -171,20 +171,6 @@ pub(crate) fn apply(filter: &SvgFilter, transform: Affine, layer: &mut Pixmap, r
   }
 }
 
-/// The kernel cells that cost as much as one pass over a pixel.
-const PASS_CELLS: u64 = 8;
-
-/// The passes over the filter region a primitive takes.
-fn passes(kind: &Kind) -> u64 {
-  match kind {
-    Kind::ConvolveMatrix(fe) => {
-      (u64::from(fe.kernel.columns()) * u64::from(fe.kernel.rows())).div_ceil(PASS_CELLS)
-    }
-    Kind::Turbulence(fe) => u64::from(fe.num_octaves.max(1)),
-    _ => kind.inputs().len().max(1) as u64,
-  }
-}
-
 /// The output of the primitives on the layer, in sRGB.
 fn run(filter: &SvgFilter, transform: Affine, source: Pixmap, room: LayerRoom) -> Option<Image> {
   let size = source.size();
@@ -220,8 +206,6 @@ fn run(filter: &SvgFilter, transform: Affine, source: Pixmap, room: LayerRoom) -
     if run.slots[slot].readers == 0 {
       continue;
     }
-
-    room.spend(area(size) * passes(&primitive.kind))?;
 
     let image = run.primitive(primitive, &inputs)?;
     run.store(slot, image);
@@ -389,7 +373,14 @@ impl Run<'_> {
       .subregion
       .transformed(self.transform)
       .and_then(pixel_bounds)?;
-    let mut image = match subregion.intersection(&self.filter_bounds) {
+    let crop = subregion.intersection(&self.filter_bounds);
+    let work = if crop.is_some() {
+      self.work(&primitive.kind, self.window(subregion))
+    } else {
+      area(self.size)
+    };
+    self.room.spend(work)?;
+    let mut image = match crop {
       Some(crop) => {
         let image = self.apply_kind(primitive, subregion, inputs)?;
 
@@ -414,6 +405,32 @@ impl Run<'_> {
     image.region = subregion;
 
     Some(image)
+  }
+
+  /// Pointwise filters visit only their window. Blurs read across its edges.
+  fn work(&self, kind: &Kind, window: Rect<usize>) -> u64 {
+    let layer = area(self.size);
+    let pixels = (window.right - window.left) as u64 * (window.bottom - window.top) as u64;
+    match kind {
+      Kind::ConvolveMatrix(fe) => {
+        let cells = u64::from(fe.kernel.columns()) * u64::from(fe.kernel.rows());
+        layer.max(pixels * cells)
+      }
+      Kind::Turbulence(fe) => {
+        // Each octave samples four corners, with a gradient for each RGBA channel.
+        layer.max(pixels * u64::from(fe.num_octaves) * 4 * 4)
+      }
+      Kind::GaussianBlur {
+        std_dev_x,
+        std_dev_y,
+        ..
+      } => blur_pixels(
+        self.size,
+        self.scaled(*std_dev_x, *std_dev_y).map(image_filter_sigma),
+      ),
+      Kind::DropShadow(fe) => blur_pixels(self.size, self.scaled(fe.std_dev_x, fe.std_dev_y)),
+      _ => layer * kind.inputs().len().max(1) as u64,
+    }
   }
 
   fn apply_kind(
