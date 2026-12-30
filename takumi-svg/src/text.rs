@@ -13,13 +13,10 @@ use takumi_core::{
   style::Affine,
 };
 
-use crate::{
-  Frame, GlyphStroke, ImageKey, Rgba, SvgDocument,
-  render::{DocumentDevice, emit_inline_box},
-};
+use crate::{Frame, GlyphStroke, ImageKey, Rgba, SvgDocument, render::DocumentDevice};
 
 /// Emits the inline `content` of the box at `frame` in `context`: lays out the inline items in
-/// the content box, paints the runs, then recurses into each positioned inline box.
+/// the content box and paints the runs.
 pub(crate) fn emit_inline_content(
   content: OwnContent<'_>,
   context: &BoxStyle,
@@ -34,16 +31,7 @@ pub(crate) fn emit_inline_content(
 
   DocumentDevice::paint(doc, |device| {
     painted.paint(frame.origin, device);
-  })?;
-
-  if !matches!(content, OwnContent::Inline(..)) {
-    return Ok(());
-  }
-
-  for (_, replaced) in painted.replaced_boxes() {
-    emit_inline_box(replaced, frame, doc)?;
-  }
-  Ok(())
+  })
 }
 
 /// The `-webkit-text-stroke` a run carries. A span may set it for itself, so it

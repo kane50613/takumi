@@ -6,8 +6,7 @@ use std::{cmp::Reverse, collections::VecDeque, ops::Range};
 use rustc_hash::FxHashMap;
 
 use super::{
-  VisualInlineBox, background::fitted_radii, inline_layout_algorithm::LineBoxFragment,
-  line_item::LineContent,
+  background::fitted_radii, inline_layout_algorithm::LineBoxFragment, line_item::LineContent,
 };
 use crate::{
   context::ResolvedStyle,
@@ -150,19 +149,17 @@ pub(super) struct OutlineBox {
   pub(super) rect: UnitRect,
 }
 
-impl VisualInlineBox {
-  /// The rect the box adds to the outlines of the spans around it: its border box, where
-  /// `positioned` places its margin box in the container laid out at `container`, mapped through
-  /// its transform as Blink's `LocalToAncestorRect` maps it.
-  pub(super) fn outline_rect(
-    &self,
+impl OutlineBox {
+  /// The rect of `node`, the item at `place`, with its border box at `origin` and of `size`, mapped
+  /// through its transform as Blink's `LocalToAncestorRect` maps it.
+  pub(super) fn new(
+    (line_index, child_index): (usize, usize),
     node: BoxRef<'_>,
-    container: ComputedLayout,
-  ) -> Option<UnitRect> {
-    let border_box = self.placed_border_box(node, container);
-    let Size { width, height } = border_box.size;
+    origin: Point<f32>,
+    Size { width, height }: Size<f32>,
+  ) -> Option<Self> {
     let context = &node.context;
-    let placed = Affine::translation(border_box.location.x, border_box.location.y)
+    let placed = Affine::translation(origin.x, origin.y)
       * context
         .style
         .local_transform(width, height, &context.sizing);
@@ -174,7 +171,12 @@ impl VisualInlineBox {
     }
     .transformed(placed)?;
 
-    Some(UnitRect::enclosing(rect))
+    Some(Self {
+      line_index,
+      child_index,
+      span: node.id,
+      rect: UnitRect::enclosing(rect),
+    })
   }
 }
 
