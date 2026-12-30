@@ -9,7 +9,7 @@ use std::{
 use rustc_hash::{FxHashMap, FxHasher};
 
 use super::{font_description::FontFallbackKey, font_fallback_list::FontFallbackList};
-use crate::{diagnostics::Warnings, resources::font::Fonts};
+use crate::resources::font::Fonts;
 
 /// The keys that share a digest, with their lists.
 type Bucket = Vec<(FontFallbackKey, Rc<FontFallbackList>)>;
@@ -25,12 +25,7 @@ pub(crate) struct FontFallbackMap {
 
 impl FontFallbackMap {
   /// Blink's `Get`.
-  pub(crate) fn get(
-    &self,
-    fonts: &Fonts,
-    key: &FontFallbackKey,
-    warnings: &Warnings,
-  ) -> Rc<FontFallbackList> {
+  pub(crate) fn get(&self, fonts: &Fonts, key: &FontFallbackKey) -> Rc<FontFallbackList> {
     let mut hasher = FxHasher::default();
 
     key.family.hash_tokens(&mut hasher);
@@ -44,7 +39,7 @@ impl FontFallbackMap {
       return Rc::clone(list);
     }
 
-    let list = Rc::new(FontFallbackList::new(fonts, key, warnings));
+    let list = Rc::new(FontFallbackList::new(fonts, key));
 
     bucket.push((key.clone(), Rc::clone(&list)));
     list

@@ -185,7 +185,6 @@ fn the_paint_tree_lists_what_was_ignored() {
       .node(node)
       .fonts(&CONTEXT)
       .build(),
-    &takumi_core::diagnostics::Warnings::empty(),
   )
   .unwrap();
 

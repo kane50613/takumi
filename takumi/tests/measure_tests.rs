@@ -2891,3 +2891,37 @@ fn test_measure_image_minimum_keeps_a_shrunk_container_open() {
     assert_eq!(measured.children[0].width, expected, "{min_width}");
   }
 }
+
+/// How many letters Chrome puts on each line.
+#[test]
+fn test_measure_balanced_rtl_hyphens_break_as_in_chrome() {
+  let text =
+    "in-for-ma-tion about ty-pog-ra-phy and hy-phen-ation in par-a-graphs that bal-ance their \
+    lines with com-pli-cated ar-range-ments"
+      .replace('-', "\u{ad}");
+
+  for (width, expected) in [
+    (212, vec![16, 13, 17, 17, 20, 17]),
+    (228, vec![18, 13, 15, 17, 17, 20]),
+    (244, vec![23, 19, 21, 20, 17]),
+  ] {
+    let html = format!(
+      "<div style=\"width:{width}px;direction:rtl;unicode-bidi:bidi-override;text-wrap:balance;\
+        font-family:Geist;font-size:20px\">{text}</div>"
+    );
+    let node = Node::from_html(&html, FromHtmlOptions::default()).unwrap();
+    let measured = measure(node, create_test_viewport());
+    let lines: Vec<usize> = measured_text_runs(&measured)
+      .chunk_by(|a, b| (a.y - b.y).abs() < 1.0)
+      .map(|line| {
+        line
+          .iter()
+          .flat_map(|run| run.text.chars())
+          .filter(char::is_ascii_alphabetic)
+          .count()
+      })
+      .collect();
+
+    assert_eq!(lines, expected, "{width}px");
+  }
+}
