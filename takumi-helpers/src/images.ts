@@ -1,15 +1,15 @@
 import type { CSSProperties } from "react";
 import type { Node } from "./types";
+import { cssUrls } from "./css";
 import type { FetchOptions } from "./fetch";
 import { fetchImages, isRemoteUrl, stripAsciiWhitespace } from "./fetch/images";
 
-const cssUrlPattern = /url\(\s*(['"]?)(.*?)\1\s*\)/g;
-
 function collectCssUrls(value: unknown, urls: Set<string>) {
   if (typeof value === "string") {
-    for (const match of value.matchAll(cssUrlPattern)) {
-      const url = match[2]?.trim();
-      if (url && isRemoteUrl(url)) {
+    for (const address of cssUrls(value)) {
+      const url = stripAsciiWhitespace(address);
+
+      if (isRemoteUrl(url)) {
         urls.add(url);
       }
     }

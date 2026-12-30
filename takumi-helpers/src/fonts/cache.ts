@@ -1,5 +1,5 @@
 import { type FetchOptions, shownUrl } from "../fetch";
-import { fetchBytes } from "../fetch/bytes";
+import { fetchDownload } from "../fetch/bytes";
 import type { MemoryStore } from "../fetch/store";
 
 const chromeUserAgent =
@@ -13,9 +13,14 @@ const stylesheetInit: RequestInit = { headers: { "User-Agent": chromeUserAgent }
 /** A cache of stylesheet text by URL. */
 export type StylesheetCache = Pick<Map<string, Promise<string>>, "get" | "set" | "delete">;
 
+// A caller's cache holds only text. Keep its base for as long as that entry lives.
+const bases = new WeakMap<Promise<string>, string>();
+
+type Stylesheet = { css: string; base?: string };
+
 function readStylesheet(url: string, options: FetchOptions & { store: MemoryStore | null }) {
-  return fetchBytes(url, { ...options, init: stylesheetInit }, maxCssBytes).then((buffer) =>
-    new TextDecoder().decode(buffer),
+  return fetchDownload(url, { ...options, init: stylesheetInit }, maxCssBytes).then(
+    ({ bytes, url: base }) => ({ css: new TextDecoder().decode(bytes), base }),
   );
 }
 
@@ -26,7 +31,7 @@ function readStylesheet(url: string, options: FetchOptions & { store: MemoryStor
 export function loadFontStylesheet(
   url: string,
   options: FetchOptions & { cache?: StylesheetCache; store: MemoryStore | null },
-): Promise<string> {
+): Promise<Stylesheet> {
   options.signal?.throwIfAborted();
 
   const cache = options.cache;
@@ -49,11 +54,16 @@ export function loadFontStylesheet(
         throw new Error(`Response exceeds ${maxBytes} bytes fetching ${shownUrl(url)}`);
       }
 
-      return css;
+      return { css, base: bases.get(cached) };
     });
   }
 
-  const pending = readStylesheet(url, { ...options, store: null });
+  const stylesheet = readStylesheet(url, { ...options, store: null });
+  const pending = stylesheet.then(({ css, base }) => {
+    bases.set(pending, base);
+
+    return css;
+  });
 
   cache.set(url, pending);
   pending.catch(() => {
@@ -62,5 +72,5 @@ export function loadFontStylesheet(
     }
   });
 
-  return pending;
+  return stylesheet;
 }

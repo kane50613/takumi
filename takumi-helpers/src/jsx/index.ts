@@ -109,16 +109,18 @@ class NodeBuilder implements RenderEnv {
     private readonly inPicture = false,
   ) {}
 
-  async build(element: ReactNode | ReactElementLike): Promise<ConvertedNodes> {
+  build(element: ReactNode | ReactElementLike): ConvertedNodes | Promise<ConvertedNodes> {
     if (element === undefined || element === null || typeof element === "boolean") {
       return emptyResult();
     }
 
     // If element is a server component, wait for it to resolve first
-    if (element instanceof Promise) return this.build(await element);
+    if (element instanceof Promise) {
+      return element.then((resolved) => this.build(resolved));
+    }
 
     if (isEscapedHtml(element)) {
-      return fromStaticMarkup(await resolveEscapedHtml(element), this.metadata);
+      return resolveEscapedHtml(element).then((markup) => fromStaticMarkup(markup, this.metadata));
     }
 
     // If element is an iterable, collect the children
@@ -231,36 +233,57 @@ class NodeBuilder implements RenderEnv {
     return this.selectValues.has(value);
   }
 
-  private children(element: ReactElementLike): Promise<ConvertedNodes> {
+  private children(element: ReactElementLike): ConvertedNodes | Promise<ConvertedNodes> {
     return this.build(getElementChildren(element));
   }
 
-  private async iterable(iterable: Iterable<ReactNode>): Promise<ConvertedNodes> {
-    const groupedResults: ConvertedNodes[] = [];
+  private iterable(iterable: Iterable<ReactNode>): ConvertedNodes | Promise<ConvertedNodes> {
+    const results: ConvertedNodes[] = [];
     const inFlight = new Set<Promise<void>>();
-    let index = 0;
 
-    for (const element of iterable) {
-      const currentIndex = index++;
-      const task = this.build(element)
-        .then((nodes) => {
-          groupedResults[currentIndex] = nodes;
-        })
-        .finally(() => inFlight.delete(task));
+    const collect = () => ({
+      nodes: results.flatMap((group) => group.nodes),
+      css: results.flatMap((group) => group.css),
+    });
 
-      inFlight.add(task);
+    const append = (element: ReactNode) => {
+      const index = results.length;
+      const built = this.build(element);
+      if (built instanceof Promise) {
+        results.push(emptyResult());
+        const task = built.then((result) => {
+          results[index] = result;
+          inFlight.delete(task);
+        });
+        inFlight.add(task);
+        void task.catch(() => {});
+      } else {
+        results.push(built);
+      }
+    };
 
+    const appendRemaining = async (iterator: IterableIterator<ReactNode>) => {
+      for (const element of iterator) {
+        append(element);
+        if (inFlight.size >= MAX_CONCURRENT_ITERABLE_RESOLUTION) {
+          await Promise.race(inFlight);
+        }
+      }
+      await Promise.all(inFlight);
+      return collect();
+    };
+
+    const elements = (function* () {
+      yield* iterable;
+    })();
+    for (let next = elements.next(); !next.done; next = elements.next()) {
+      append(next.value);
       if (inFlight.size >= MAX_CONCURRENT_ITERABLE_RESOLUTION) {
-        await Promise.race(inFlight);
+        return Promise.race(inFlight).then(() => appendRemaining(elements));
       }
     }
 
-    await Promise.all(inFlight);
-
-    return {
-      nodes: groupedResults.flatMap((group) => group.nodes),
-      css: groupedResults.flatMap((group) => group.css),
-    };
+    return inFlight.size ? Promise.all(inFlight).then(collect) : collect();
   }
 
   private elementMetadata(element: ReactElementLike): NodeMetadata {

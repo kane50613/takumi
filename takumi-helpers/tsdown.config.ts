@@ -122,7 +122,7 @@ const config: UserConfig = defineConfig({
       groups: [
         {
           name: "shared",
-          test: /\/src\/(?:fetch(?:\/[\w-]+)?|fonts|helpers|emoji-set|unicode-range|html\/entities|jsx\/escaped-html)\.ts$/,
+          test: /\/src\/(?:fetch(?:\/[\w-]+)?|fonts|helpers|css|emoji-set|unicode-range|html\/entities|jsx\/escaped-html)\.ts$/,
           minShareCount: 2,
         },
       ],

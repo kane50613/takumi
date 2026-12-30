@@ -1,7 +1,7 @@
 import { assertAllowed, fetchBody, type FetchLike, type FetchOptions, withinLimit } from "../fetch";
 
 /** Bytes a store keeps for the URL they were requested at. */
-type StoredDownload = {
+export type StoredDownload = {
   bytes: ArrayBuffer;
   /** The URL the bytes came from after redirects, which a later request's `allowUrl` checks. */
   url: string;
@@ -95,7 +95,7 @@ export async function fetchStored(
   options: FetchOptions & { init?: RequestInit },
   store: MemoryStore,
   maxBytes: number,
-): Promise<ArrayBuffer> {
+): Promise<StoredDownload> {
   assertAllowed(url, options.allowUrl);
 
   options.signal?.throwIfAborted();
@@ -103,12 +103,14 @@ export async function fetchStored(
   const stored = store.get(url);
 
   if (stored && (!options.allowUrl || options.allowUrl(stored.url))) {
-    return withinLimit(stored.bytes, maxBytes, url);
+    withinLimit(stored.bytes, maxBytes, url);
+
+    return stored;
   }
 
   const download = await fetchBody(url, options, maxBytes);
 
   store.set(url, download);
 
-  return download.bytes;
+  return download;
 }

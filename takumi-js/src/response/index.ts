@@ -107,6 +107,10 @@ export class ImageResponse extends Response {
       headers.set("content-type", contentTypeMap[options?.format ?? "png"]);
     }
 
+    if (options?.format === "raw" && !headers.has("x-content-type-options")) {
+      headers.set("x-content-type-options", "nosniff");
+    }
+
     super(stream, { headers, status: options?.status, statusText: options?.statusText });
     this.ready = ready;
   }

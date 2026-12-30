@@ -607,3 +607,127 @@ describe("fontFromUrl", () => {
     }
   });
 });
+
+describe("a stylesheet of a mirror", () => {
+  const load = async (css: string) => {
+    const requested: string[] = [];
+    const fonts = await googleFonts({
+      families: ["Brand"],
+      baseUrl: "https://mirror.test/fonts/css2",
+      fetch: async (url) => {
+        requested.push(url);
+
+        return new Response(url.includes("css2") ? css : new Uint8Array(4));
+      },
+    });
+
+    await Promise.all(fonts.map((font) => font.data()));
+
+    return { fonts, requested: requested.slice(1) };
+  };
+
+  test("resolves a relative font address against the stylesheet", async () => {
+    const { requested } = await load(
+      "@font-face { font-family: Brand; src: url(files/brand.woff2) }",
+    );
+
+    expect(requested).toEqual(["https://mirror.test/fonts/files/brand.woff2"]);
+  });
+
+  test("decodes escapes in quoted and unquoted font addresses", async () => {
+    const { requested } = await load(String.raw`
+      @font-face { font-family: Brand; src: url(a\)b.woff2) }
+      @font-face { font-family: Brand; src: url("c\29 d.woff2") }`);
+
+    expect(requested).toEqual([
+      "https://mirror.test/fonts/a)b.woff2",
+      "https://mirror.test/fonts/c)d.woff2",
+    ]);
+  });
+
+  test("uses the final stylesheet address on a download and a cache hit", async () => {
+    for (const cache of [undefined, new Map<string, Promise<string>>()]) {
+      const requested: string[] = [];
+      const fetch = async (url: string) => {
+        requested.push(url);
+        if (url.includes("css2")) {
+          return Object.defineProperty(
+            new Response("@font-face { font-family: Brand; src: url(brand.woff2) }"),
+            "url",
+            { value: "https://cdn.test/f/fonts.css" },
+          );
+        }
+        return new Response(new Uint8Array(4));
+      };
+      for (let request = 0; request < 2; request++) {
+        const fonts = await googleFonts({ families: ["Brand"], fetch, cache });
+        await Promise.all(fonts.map((font) => font.data()));
+      }
+      expect(requested.slice(1)).toEqual(["https://cdn.test/f/brand.woff2"]);
+    }
+  });
+
+  test("leaves the address as written when a cache supplies only stylesheet text", async () => {
+    const cache = new Map<string, Promise<string>>();
+    const requested: string[] = [];
+    const fetch = async (url: string) => {
+      requested.push(url);
+      return new Response(new Uint8Array(4));
+    };
+    const options = { families: ["Brand"], fetch, cache };
+    await googleFonts(options);
+    for (const url of cache.keys()) {
+      cache.set(url, Promise.resolve("@font-face { font-family: Brand; src: url(brand.woff2) }"));
+    }
+    const fonts = await googleFonts(options);
+    await Promise.all(fonts.map((font) => font.data()));
+
+    expect(requested.slice(1)).toEqual(["brand.woff2"]);
+  });
+
+  test("reads the source and not text in a family name or a comment", async () => {
+    const { fonts, requested } = await load(`/* latin */
+      @font-face {
+        font-family: "src:url(https://other.test/a)";
+        /* src: url(old.woff2); } */
+        src: local("Brand"), url("https://mirror.test/brand.woff2") format("woff2");
+      }`);
+
+    expect(fonts.map(({ name, key }) => [name, key])).toEqual([
+      ["src:url(https://other.test/a)", "src:url(https://other.test/a) latin::::"],
+    ]);
+    expect(requested).toEqual(["https://mirror.test/brand.woff2"]);
+  });
+});
+
+test("deduplicates Google Fonts weights", async () => {
+  const fetch = mockInter();
+  await googleFonts({
+    families: [{ name: "Inter", weight: Array.from({ length: 3000 }, () => 400) }],
+    fetch,
+  });
+  expect(cssRequest(fetch).url.searchParams.get("family")).toBe("Inter:wght@400");
+});
+
+test("rejects a Google Fonts URL above the request limit", async () => {
+  const fetch = mockInter();
+  await expect(
+    googleFonts({
+      families: [{ name: "Inter", weight: Array.from({ length: 2000 }, (_, index) => index) }],
+      fetch,
+    }),
+  ).rejects.toThrow("8192-byte limit");
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+test("requests each identical Google Fonts weight range once", async () => {
+  const fetch = mockInter();
+  await googleFonts({
+    families: [
+      { name: "Inter", weight: "100..900" },
+      { name: "Inter", weight: "100..900" },
+    ],
+    fetch,
+  });
+  expect(cssRequest(fetch).url.searchParams.getAll("family")).toEqual(["Inter:wght@100..900"]);
+});

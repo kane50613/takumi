@@ -1070,3 +1070,27 @@ describe("select", () => {
     error.mockRestore();
   });
 });
+
+test("walks synchronous nested children without waiting and preserves asynchronous order", async () => {
+  const first = Promise.withResolvers<string>();
+  let visited = false;
+  function* children() {
+    for (let index = 0; index < 9; index++) {
+      yield [[String(index)]];
+    }
+    visited = true;
+    yield [first.promise, Promise.resolve("last")];
+  }
+
+  const result = fromJsx(children());
+  expect(visited).toBe(true);
+  first.resolve("first");
+  const { node } = await result;
+  expect(node.type).toBe("container");
+  if (node.type === "container") {
+    expect(node.children?.slice(-2).map((child) => child.type === "text" && child.text)).toEqual([
+      "first",
+      "last",
+    ]);
+  }
+});

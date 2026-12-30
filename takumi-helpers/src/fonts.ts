@@ -4,6 +4,7 @@ import type { FetchOptions } from "./fetch";
 import { fetchBytes } from "./fetch/bytes";
 import { defaultStore } from "./fetch/store";
 import { loadFontStylesheet, type StylesheetCache } from "./fonts/cache";
+import { cssDeclarations, cssTokens, cssUrls, fontFaceBlocks } from "./css";
 import { decodeHtmlEntities } from "./html/entities";
 import { unicodeRangeOf } from "./unicode-range";
 
@@ -92,6 +93,7 @@ const GOOGLE_FONTS_CSS = "https://fonts.googleapis.com/css2";
  * with one file and a 7694-character one with every `unicode-range` subset.
  */
 const MAX_TEXT_LENGTH = 6000;
+const MAX_GOOGLE_FONTS_URL_LENGTH = 8192;
 
 /** The css2 `text` parameter for `text`, each character once and sorted so equal sets share a URL. */
 function textParameter(text: string): string | undefined {
@@ -110,7 +112,7 @@ function familyValue(
   style: string | string[] = "normal",
   customAxes: Record<string, number | string> = {},
 ) {
-  const weights = [...listOf(weight)].sort((a, b) => Number(a) - Number(b));
+  const weights = [...new Set(listOf(weight).map(String))];
   const styles = listOf(style);
   const hasItalic = styles.includes("italic");
   const { ital: _ital, wght: _wght, ...axes } = customAxes;
@@ -131,13 +133,15 @@ function familyValue(
 function buildUrl(options: GoogleFontsOptions, text: string | undefined) {
   const url = new URL(options.baseUrl ?? GOOGLE_FONTS_CSS);
 
-  for (const family of options.families) {
-    url.searchParams.append(
-      "family",
+  const families = new Set(
+    options.families.map((family) =>
       typeof family === "string"
         ? familyValue(family)
         : familyValue(family.name, family.weight, family.style, family.axes),
-    );
+    ),
+  );
+  for (const family of families) {
+    url.searchParams.append("family", family);
   }
   if (options.display) {
     url.searchParams.set("display", options.display);
@@ -146,10 +150,13 @@ function buildUrl(options: GoogleFontsOptions, text: string | undefined) {
     url.searchParams.set("text", text);
   }
 
-  return url.toString();
-}
+  const address = url.toString();
+  if (address.length > MAX_GOOGLE_FONTS_URL_LENGTH) {
+    throw new Error(`Google Fonts URL exceeds the ${MAX_GOOGLE_FONTS_URL_LENGTH}-byte limit.`);
+  }
 
-const fontFaceBlockPattern = /(?:\/\*\s*([^*]+?)\s*\*\/\s*)?@font-face\s*\{([^}]*)\}/g;
+  return address;
+}
 
 type SubsetFace = Pick<FontSubset, "name" | "weight" | "style" | "unicodeRange"> & {
   subset: string;
@@ -186,8 +193,15 @@ function parseUnicodeRange(value: string): [number, number][] {
   });
 }
 
+/** The family a `font-family` descriptor names, a string or bare words. */
+function familyNameOf(value: string): string {
+  const [first] = cssTokens(value);
+
+  return (first?.type === "string" ? first.value : value).trim();
+}
+
 /**
- * The face of each `@font-face` block, with its subset label. The faces that share a variable font's
+ * The face of each `@font-face` block with its subset label. The faces that share a variable font's
  * file are one weightless face, so the renderer drives its `wght` axis instead of pinning every
  * weight to the default.
  */
@@ -195,29 +209,29 @@ function parseSubsetFaces(css: string): SubsetFace[] {
   const faces = new Map<string, SubsetFace>();
   let index = 0;
 
-  for (const [, label, body = ""] of css.matchAll(fontFaceBlockPattern)) {
-    const url = body
-      .match(/src:\s*url\(([^)]+)\)/)?.[1]
-      ?.replace(/['"]/g, "")
-      .trim();
-    const name = body.match(/font-family:\s*['"]?([^'";]+)['"]?/)?.[1]?.trim();
+  for (const { label, body } of fontFaceBlocks(css)) {
+    const descriptors = new Map(
+      [...cssDeclarations(body)].map(({ name, value }) => [name.toLowerCase(), value]),
+    );
+    const [url] = cssUrls(descriptors.get("src") ?? "");
+    const name = familyNameOf(descriptors.get("font-family") ?? "");
 
     if (!url || !name) {
       continue;
     }
 
-    const weights = body.match(/font-weight:\s*(\d+)(?:\s+(\d+))?/);
+    const weights = descriptors.get("font-weight")?.match(/^(\d+)(?:\s+(\d+))?/);
     const weight = weights && !weights[2] ? Number(weights[1]) : undefined;
     const known = faces.get(url);
 
     faces.set(url, {
       ...(known ?? {
         name,
-        subset: label?.trim() || `subset-${index}`,
+        subset: label || `subset-${index}`,
         url,
-        style: body.match(/font-style:\s*([a-z]+)/i)?.[1],
+        style: descriptors.get("font-style")?.match(/^[a-z]+/i)?.[0],
         // No `unicode-range` (e.g. a full static font) means the face covers everything.
-        unicodeRange: parseUnicodeRange(body.match(/unicode-range:\s*([^;]+)/)?.[1] ?? ""),
+        unicodeRange: parseUnicodeRange(descriptors.get("unicode-range") ?? ""),
       }),
       weight: known && known.weight !== weight ? undefined : weight,
     });
@@ -345,7 +359,7 @@ export async function googleFonts(
   const download = { ...fetchOptions, store: defaultStore(options.fetch) };
   const text = options.text === undefined ? undefined : textParameter(options.text);
   const policy = text ? "none" : cacheMode;
-  const css = await loadFontStylesheet(buildUrl(options, text), { ...download, cache });
+  const { css, base } = await loadFontStylesheet(buildUrl(options, text), { ...download, cache });
 
   // css2 orders faces its own way. Restore the requested family order, which a render without
   // `fontFamilies` falls back through.
@@ -382,7 +396,7 @@ export async function googleFonts(
         key: [...coverage, ...(text ? [text] : [])].join(":"),
         generic,
         ...(policy ? { cache: policy } : {}),
-        data: () => fetchBytes(url, download),
+        data: async () => fetchBytes(base ? new URL(url, base).href : url, download),
       };
     });
 }
