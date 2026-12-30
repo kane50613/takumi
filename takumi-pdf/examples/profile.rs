@@ -38,7 +38,6 @@ fn main() {
         .document(RenderOptions::new(&fonts, node))
         .page(PageOptions::A4.with_margin(36.0))
         .build(),
-      &takumi_core::diagnostics::Warnings::empty(),
     )
     .expect("render");
 

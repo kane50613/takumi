@@ -13,6 +13,8 @@ use pdf_writer::{Chunk, Finish, Limits, Name, Ref, Str, TextStr, writers::Catalo
 use siphasher::sip128::{Hasher128, SipHasher13};
 use xmp_writer::{RenditionClass, XmpWriter};
 
+#[cfg(feature = "rayon")]
+use crate::writer::stream::Waiting;
 use crate::writer::{
   configure::{PdfVersion, ValidationError},
   interchange::metadata::write_custom_properties,
@@ -27,6 +29,8 @@ pub(crate) struct Output<'a> {
   pub(super) position: u64,
   pub(super) xref: Xref,
   error: Option<io::Error>,
+  #[cfg(feature = "rayon")]
+  waiting: Waiting,
   pub(super) limits: Limits,
   pub(super) metadata: Option<PdfMetadata>,
   pub(super) language: Option<takumi_core::style::Lang>,
@@ -48,15 +52,56 @@ impl Output<'_> {
   }
 
   pub(crate) fn object(&mut self, object: Chunk) {
+    #[cfg(feature = "rayon")]
+    if !self.waiting.is_empty() {
+      return self.waiting.object(object);
+    }
     self.objects(object, &[0]);
   }
 
+  /// Deflates `content` on another thread. What is written next waits behind it.
+  #[cfg(feature = "rayon")]
+  pub(super) fn wait_for(&mut self, header: Chunk, content: Vec<u8>) {
+    self.waiting.stream(header, content);
+    while self.waiting.is_due() {
+      self.write_waiting();
+    }
+  }
+
+  #[cfg(feature = "rayon")]
+  fn write_waiting(&mut self) -> bool {
+    let Some((object, data)) = self.waiting.next() else {
+      return false;
+    };
+    match data {
+      Some(data) => self.write_parts(object, data.len(), &mut once(data.as_slice())),
+      None => self.write_objects(object, &[0]),
+    }
+    true
+  }
+
+  /// Writes everything that waits, so that the position and the hash are those of the file.
+  pub(super) fn settle(&mut self) {
+    #[cfg(feature = "rayon")]
+    while self.write_waiting() {}
+  }
+
   pub(super) fn objects(&mut self, object: Chunk, offsets: &[usize]) {
+    self.settle();
+    self.write_objects(object, offsets);
+  }
+
+  fn write_objects(&mut self, object: Chunk, offsets: &[usize]) {
     self.record(&object, offsets);
     self.bytes(object.as_bytes());
   }
 
   pub(crate) fn parts(&mut self, header: Chunk, len: usize, data: &mut dyn Iterator<Item = &[u8]>) {
+    self.settle();
+    self.write_parts(header, len, data);
+  }
+
+  fn write_parts(&mut self, header: Chunk, len: usize, data: &mut dyn Iterator<Item = &[u8]>) {
     self.record(&header, &[0]);
     // The typed stream writers always start with /Length and append the payload on drop.
     // Give them an empty slice so the payload goes straight to the sink.
@@ -95,6 +140,8 @@ impl<'a> Output<'a> {
       position: 0,
       xref: Xref::default(),
       error: None,
+      #[cfg(feature = "rayon")]
+      waiting: Waiting::default(),
       limits: Limits::new(),
       metadata: None,
       language: None,
@@ -131,6 +178,7 @@ impl<'a> Output<'a> {
 }
 impl SerializeContext<'_> {
   pub(super) fn write_catalog(&mut self) {
+    self.output.settle();
     let metadata = self.output.metadata.take();
     let missing_title = metadata.as_ref().is_none_or(|m| m.title.is_none());
 

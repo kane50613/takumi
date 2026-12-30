@@ -61,6 +61,8 @@ json = ["dep:serde_json"]
 raster = ["dep:takumi-raster"]
 # Options and documents for the bindings that render PDFs.
 pdf = ["dep:takumi-pdf"]
+# Work on more than one thread, which a wasm binding has not.
+rayon = ["takumi-pdf?/rayon"]
 
 [dev-dependencies.serde_json]
 workspace = true

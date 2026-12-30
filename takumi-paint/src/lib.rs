@@ -133,7 +133,7 @@ impl Painter {
     listed: Option<&ListedFonts>,
     pass: Pass,
     warnings: &Warnings,
-    run: impl FnOnce(takumi_core::RenderOptions<'_>, &Warnings) -> T,
+    run: impl FnOnce(takumi_core::RenderOptions<'_>) -> T,
   ) -> Result<T, js_sys::Error> {
     let (node, document_css) = read_source(node.into(), &self.sources, pass, warnings)?;
 
@@ -152,28 +152,28 @@ impl Painter {
     let fonts = self
       .fonts
       .for_needs(&mut options.font_families, listed, &options.font_scope);
-    Ok(run(
-      takumi_core::RenderOptions::builder()
-        .viewport(
-          Viewport::new((options.width, options.height))
-            .with_device_pixel_ratio(
-              options
-                .device_pixel_ratio
-                .unwrap_or(DEFAULT_DEVICE_PIXEL_RATIO),
-            )
-            .with_color_scheme(options.color_scheme.unwrap_or_default()),
-        )
-        .fonts(&fonts)
-        .node(node)
-        .images(images)
-        .grapheme_images(options.grapheme_images.unwrap_or_default())
-        .cache(self.cache.clone())
-        .stylesheet(stylesheet(warnings, &self.cache, options.css, Vec::new()).map_err(map_error)?)
-        .font_families(options.font_families.map(FontFamily::from_names))
-        .lang(lang)
-        .build(),
-      warnings,
-    ))
+    let mut options = takumi_core::RenderOptions::builder()
+      .viewport(
+        Viewport::new((options.width, options.height))
+          .with_device_pixel_ratio(
+            options
+              .device_pixel_ratio
+              .unwrap_or(DEFAULT_DEVICE_PIXEL_RATIO),
+          )
+          .with_color_scheme(options.color_scheme.unwrap_or_default()),
+      )
+      .fonts(&fonts)
+      .node(node)
+      .images(images)
+      .grapheme_images(options.grapheme_images.unwrap_or_default())
+      .cache(self.cache.clone())
+      .stylesheet(stylesheet(&self.cache, options.css, Vec::new()).map_err(map_error)?)
+      .font_families(options.font_families.map(FontFamily::from_names))
+      .lang(lang)
+      .build();
+
+    options.warnings = warnings.clone();
+    Ok(run(options))
   }
 }
 

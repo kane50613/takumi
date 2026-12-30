@@ -31,15 +31,16 @@ await render(html, { onWarning: (warning) => warnings.push(warning) });
 
 #### Migration
 
-The Rust backends now take a warning list. Pass the same list through HTML parsing, layout and rendering to collect warnings for one document. The entry points in `takumi` keep their signatures.
+`RenderOptions::warnings` in the Rust backends holds the warnings of one document. The entry points keep their signatures. Clones of a `Warnings` share one list, so keep one before the render takes the options.
 
-```diff
-+use takumi_core::diagnostics::Warnings;
--let pdf = takumi_pdf::render(options)?;
-+let (pdf, warnings) = Warnings::collect(|warnings| takumi_pdf::render(options, warnings));
-+let pdf = pdf?;
+```rust
+let warnings = options.document.warnings.clone();
+let pdf = takumi_pdf::render(options)?;
+for warning in warnings.take() {
+  eprintln!("{warning}");
+}
 ```
 
-Pass the list to `render`, `render_document`, `measure`, `needs`, `render_animation`, `write_animation`, `uncovered_characters`, `parse_html`, `paint_tree` and `paint_tree_needs` as the last argument. For `render_pages`, pass it before the page callback. A standalone `BoxStyle` owns a fresh list. Call `context.resources.warnings().take()` to read it or pass an existing list with `.warnings(warnings.clone())`.
+`render_animation`, `write_animation` and `parse_html` take a list as their last argument. A standalone `BoxStyle` owns a fresh list. Call `context.resources.warnings().take()` to read it or pass an existing list with `.warnings(warnings.clone())`.
 
 For an animated image, replace `frame_at_time_covering(time, width, height, scaling)` with `sample(time, width, height, scaling, None, warnings).0`. The second tuple item gives the time of the next frame.
