@@ -24,7 +24,10 @@ use crate::{
   },
   resources::image::{ImageSource, is_svg_like},
   style::{BackgroundImage, Display, Float, FontVariantCaps, IgnoredDeclaration, find_keyframes},
-  text::character::{treat_as_space, treat_as_zero_width_space},
+  text::{
+    case_map::CaseMap,
+    character::{treat_as_space, treat_as_zero_width_space},
+  },
 };
 
 /// The images a render tree looks up by URL and the pending fonts its text loads.
@@ -450,20 +453,27 @@ impl NeedsCollector {
           character,
           priority,
         );
+      }
 
-        // Synthesized caps shape the other case, which can fall back to another face, so request both.
-        if synthesizes_caps {
-          for mapped in character.to_uppercase().chain(character.to_lowercase()) {
-            reach(
-              &mut self.needs,
-              &mut self.files,
-              &mut self.missing,
-              walked,
-              list,
-              mapped,
-              priority,
-            );
-          }
+      // Synthesized caps shape the other case, which can fall back to another face, so request both.
+      if synthesizes_caps {
+        let case_map = CaseMap::new(None);
+        let run = &text[start..end];
+
+        for mapped in case_map
+          .to_upper(run)
+          .chars()
+          .chain(case_map.to_lower(run).chars())
+        {
+          reach(
+            &mut self.needs,
+            &mut self.files,
+            &mut self.missing,
+            walked,
+            list,
+            mapped,
+            priority,
+          );
         }
       }
 

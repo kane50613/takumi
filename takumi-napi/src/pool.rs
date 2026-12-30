@@ -8,11 +8,10 @@
 
 use std::{
   panic::{AssertUnwindSafe, catch_unwind},
-  sync::Arc,
+  sync::{Arc, Mutex, MutexGuard, PoisonError},
   thread::{Builder, JoinHandle, yield_now},
 };
 
-use arc_swap::ArcSwapOption;
 use napi::{Env, Error, Result};
 use rayon::{ThreadPool, ThreadPoolBuilder};
 use takumi_core::layout::node::RENDER_STACK_SIZE;
@@ -58,29 +57,20 @@ impl Pool {
   }
 }
 
-static SHARED: ArcSwapOption<Pool> = ArcSwapOption::const_empty();
+static SHARED: Mutex<Option<Arc<Pool>>> = Mutex::new(None);
 
-/// The current pool, built again if a previous N-API environment shut it down on its own
-/// teardown. Of two threads building at once, the one that loses joins its own pool.
+fn shared() -> MutexGuard<'static, Option<Arc<Pool>>> {
+  SHARED.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The current pool, built again if a previous N-API environment shut it down on its own teardown.
 fn pool() -> Option<Arc<Pool>> {
-  if let Some(pool) = SHARED.load_full() {
-    return Some(pool);
+  let mut shared = shared();
+
+  if shared.is_none() {
+    *shared = Pool::build().map(Arc::new);
   }
-
-  let built = Arc::new(Pool::build()?);
-  let previous = SHARED.compare_and_swap(&None::<Arc<Pool>>, Some(Arc::clone(&built)));
-
-  match &*previous {
-    None => Some(built),
-    Some(current) => {
-      let current = Arc::clone(current);
-
-      if let Ok(built) = Arc::try_unwrap(built) {
-        built.join();
-      }
-      Some(current)
-    }
-  }
+  shared.clone()
 }
 
 /// Runs `op` on the owned pool and returns a panic as an error, since N-API callbacks cannot unwind.
@@ -104,7 +94,7 @@ pub(crate) fn install<R: Send>(op: impl FnOnce() -> Result<R> + Send) -> Result<
 /// Joins the pool's workers so none outlive the N-API environment, first waiting for any work
 /// still in flight to let go of the pool.
 fn shutdown() {
-  let Some(mut pool) = SHARED.swap(None) else {
+  let Some(mut pool) = shared().take() else {
     return;
   };
 

@@ -1,6 +1,9 @@
 use std::borrow::Cow;
 
-use crate::layout::node::{HtmlTag, Node, NodeKind, html_integer::parse_non_negative_integer};
+use crate::{
+  layout::node::{HtmlTag, Node, NodeKind, html_integer::parse_non_negative_integer},
+  style::values::number,
+};
 
 /// The state of an `<input>` element's `type` attribute.
 /// <https://html.spec.whatwg.org/multipage/input.html#attr-input-type>
@@ -220,32 +223,10 @@ fn number_attribute(node: &Node, name: &str) -> Option<f64> {
   let value = node
     .attribute(name)?
     .trim_start_matches(['\t', '\n', '\u{c}', '\r', ' ']);
-  let bytes = value.as_bytes();
-  let digits = |from: usize| {
-    from
-      + bytes[from..]
-        .iter()
-        .take_while(|byte| byte.is_ascii_digit())
-        .count()
-  };
-  let sign = |at: usize| usize::from(matches!(bytes.get(at), Some(b'+' | b'-')));
-  let mut end = digits(sign(0));
 
-  if bytes.get(end) == Some(&b'.') {
-    end = digits(end + 1);
-  }
-  if matches!(bytes.get(end), Some(b'e' | b'E')) {
-    let exponent = end + 1 + sign(end + 1);
-
-    if digits(exponent) > exponent {
-      end = digits(exponent);
-    }
-  }
-
-  value[..end]
-    .parse()
-    .ok()
-    .filter(|number: &f64| number.is_finite())
+  number::read(value.as_bytes())
+    .map(|(number, _)| number)
+    .filter(|number| number.is_finite())
 }
 
 /// Blink's `HTMLProgressElement::position`.
@@ -430,7 +411,7 @@ pub(crate) fn text_content(node: &Node) -> String {
 fn is_valid_number(value: &str) -> bool {
   value.starts_with(|first: char| first == '-' || first == '.' || first.is_ascii_digit())
     && !value.ends_with('.')
-    && value.parse::<f64>().is_ok_and(f64::is_finite)
+    && number::parse(value).is_some_and(f64::is_finite)
 }
 
 fn strip_line_breaks(value: &str) -> Cow<'_, str> {

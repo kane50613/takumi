@@ -216,7 +216,15 @@ fn gradient_content_renders_with_default_object_size() {
     r#".hero::before { content: linear-gradient(red, blue); display: block; }"#,
   );
   // css-images-3 §5.1 default object size for gradients: 300x150.
-  assert_eq!(result.height, 150.0, "result = {result:?}");
+  let image = &result.children[0].children[0];
+
+  assert_eq!(
+    (image.width, image.height),
+    (300.0, 150.0),
+    "result = {result:?}"
+  );
+  // It sits on the baseline of a line, as in Chrome, with the descent below it.
+  assert!(result.height > 150.0, "result = {result:?}");
 }
 
 #[test]

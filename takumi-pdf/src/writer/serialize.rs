@@ -4,15 +4,15 @@ use std::{
   num::NonZeroU16,
 };
 
-use indexmap::{IndexMap, IndexSet};
 use pdf_writer::{
   Chunk, Content, Finish, Limits, Name, Obj, Ref, Settings, Str, TextStr,
   types::{StructRole, StructRole2},
   writers::{Namespace, OutputIntent, StructTreeRoot},
 };
-use rustc_hash::{FxBuildHasher, FxHashMap};
+use rustc_hash::FxHashMap;
 
 use crate::PdfError;
+use crate::interner::Interner;
 use crate::writer::{
   color::{CieBasedColorSpace, DeviceColorSpace},
   configure::{
@@ -33,7 +33,7 @@ use crate::writer::{
   output::Output,
   page::{Page, PageSettings},
   stream::Compressor,
-  text::{Font, FontContainer},
+  text::{Font, FontContainer, FontId},
   util::{NameExt, SipHashable},
 };
 
@@ -140,7 +140,7 @@ pub(crate) struct SerializeContext<'w> {
   tag_refs: BTreeMap<TagId, Ref>,
   /// All validation errors that are collected as part of the export process
   /// alongside the validators that raised the error.
-  validation_errors: IndexSet<(ValidationError, Validators)>,
+  validation_errors: Interner<(ValidationError, Validators)>,
   /// Settings used for serialization.
   serialize_settings: SerializeSettings,
 }
@@ -168,7 +168,7 @@ impl<'w> SerializeContext<'w> {
       page_infos: vec![],
 
       tag_refs: BTreeMap::new(),
-      validation_errors: IndexSet::new(),
+      validation_errors: Interner::default(),
       serialize_settings,
     })
   }
@@ -252,13 +252,13 @@ impl<'w> SerializeContext<'w> {
   }
 
   pub(crate) fn font(&mut self, font: &Font) -> (&mut FontContainer, &mut Ref) {
-    let container = self
-      .global_objects
-      .font_map
-      .entry(font.id())
-      .or_insert_with(|| FontContainer::new(font.clone()));
+    let objects = &mut self.global_objects;
+    let number = objects.font_ids.insert(font.id());
 
-    (container, &mut self.cur_ref)
+    if number == objects.fonts.len() {
+      objects.fonts.push(FontContainer::new(font.clone()));
+    }
+    (&mut objects.fonts[number], &mut self.cur_ref)
   }
 
   pub(crate) fn finish(mut self) -> Result<(), PdfError> {
@@ -287,15 +287,13 @@ impl<'w> SerializeContext<'w> {
 
     self.check_validator_limits();
 
-    if !self.validation_errors.is_empty() {
-      return Err(WriterError::Validation(
-        std::mem::take(&mut self.validation_errors)
-          .into_iter()
-          .collect(),
-      ));
-    }
+    let errors = std::mem::take(&mut self.validation_errors).into_values();
 
-    Ok(())
+    if errors.is_empty() {
+      Ok(())
+    } else {
+      Err(WriterError::Validation(errors))
+    }
   }
 }
 
@@ -434,8 +432,7 @@ impl SerializeContext<'_> {
   }
 
   fn serialize_fonts(&mut self) -> WriterResult<()> {
-    let fonts = std::mem::take(&mut self.global_objects.font_map);
-    for font in fonts.into_values() {
+    for font in std::mem::take(&mut self.global_objects.fonts) {
       font.serialize(self)?;
     }
 
@@ -596,8 +593,9 @@ impl SerializeContext<'_> {
 
 #[derive(Default)]
 pub(crate) struct GlobalObjects {
-  /// A map from fonts to font container.
-  font_map: IndexMap<crate::writer::text::FontId, FontContainer, FxBuildHasher>,
+  /// The fonts in the order the document first uses them, each at its number in `font_ids`.
+  fonts: Vec<FontContainer>,
+  font_ids: Interner<FontId>,
   /// All XYZ destinations used in the document. The reason we need to store them
   /// separately is that we can only serialize them in the very end, once all pages
   /// have been written, so that we know the Ref of the page they belong to.

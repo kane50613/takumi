@@ -1,14 +1,13 @@
 use std::hash::Hash;
 
-use indexmap::IndexMap;
 use pdf_writer::{
   Filter, Finish, Name, Ref, Str,
   types::{FontFlags, UnicodeCmap},
   writers::WMode,
 };
-use rustc_hash::FxBuildHasher;
 use takumi_core::style::Affine;
 
+use crate::interner::Interner;
 use crate::writer::{
   color::rgb,
   geom::{UNIT_RECT, expand, pdf_rect},
@@ -45,49 +44,52 @@ impl ColoredGlyph {
 /// select a PDF font, and its low byte is the character code in that font.
 #[derive(Default)]
 pub(super) struct ColorGlyphs {
-  entries: IndexMap<ColoredGlyph, String, FxBuildHasher>,
+  glyphs: Interner<ColoredGlyph>,
+  /// What each glyph reads as.
+  texts: Vec<String>,
   pub(super) refs: Vec<Option<Ref>>,
 }
 impl ColorGlyphs {
   pub(super) fn lookup(&self, glyph: &ColoredGlyph) -> Option<usize> {
-    self.entries.get_index_of(glyph)
+    self.glyphs.get(glyph)
   }
   pub(super) fn insert(&mut self, glyph: ColoredGlyph, text: &str) -> usize {
-    let index = self.entries.len();
+    let index = self.glyphs.insert(glyph);
     if index.is_multiple_of(256) {
       self.refs.push(None);
     }
-    self.entries.insert(glyph, text.to_owned());
+    self.texts.push(text.to_owned());
     index
   }
   pub(super) fn text(&self, index: usize) -> &str {
-    &self.entries[index]
+    &self.texts[index]
   }
   pub(super) fn serialize(&self, font: &Font, sc: &mut SerializeContext) {
-    for (i, reference) in self.refs.iter().enumerate() {
-      let glyphs = &self.entries[i * 256..((i + 1) * 256).min(self.entries.len())];
+    let fonts = self.glyphs.values().chunks(256).zip(self.texts.chunks(256));
+    for (reference, (glyphs, texts)) in self.refs.iter().zip(fonts) {
       if let Some(id) = reference {
-        write_font(font, glyphs, sc, *id);
+        write_font(font, glyphs, texts, sc, *id);
       }
     }
   }
 }
 fn write_font(
   font: &Font,
-  glyphs: &indexmap::map::Slice<ColoredGlyph, String>,
+  glyphs: &[ColoredGlyph],
+  texts: &[String],
   sc: &mut SerializeContext,
   root_ref: Ref,
 ) {
   let widths = || {
     glyphs
-      .keys()
+      .iter()
       .map(|g| font.advance_width(g.glyph_id).unwrap_or_default())
   };
   let mut rd_builder = ResourceDictionaryBuilder::default();
   let mut font_bbox = UNIT_RECT;
 
   let glyph_streams = glyphs
-    .keys()
+    .iter()
     .zip(widths())
     .map(|(glyph, width)| {
       let stream = Stream::draw(sc, |surface| {
@@ -227,9 +229,8 @@ fn write_font(
   let cmap = {
     let mut cmap = UnicodeCmap::new(CMAP_NAME, SYSTEM_INFO);
 
-    for g in (0..=u8::MAX).take(glyphs.len()) {
-      let entry = Some(&glyphs[g as usize]);
-      write_cmap_entry(font, entry, sc, &mut cmap, g);
+    for (g, text) in (0..=u8::MAX).zip(texts) {
+      write_cmap_entry(font, Some(text), sc, &mut cmap, g);
     }
 
     cmap

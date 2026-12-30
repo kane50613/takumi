@@ -18,7 +18,7 @@ use harfrust::{
 use skrifa::{
   FontRef, MetadataProvider,
   attribute::{Attributes, Style},
-  raw::TableProvider,
+  raw::{TableProvider, tables::name::Encoding},
   string::StringId,
 };
 
@@ -237,8 +237,8 @@ impl FontCustomPlatformData {
 
     [StringId::TYPOGRAPHIC_FAMILY_NAME, StringId::FAMILY_NAME]
       .into_iter()
-      .find_map(|id| font.localized_strings(id).english_or_first())
-      .map(|name| name.chars().collect())
+      .find_map(|id| names(&font, id).min_by_key(|&(rank, _)| rank))
+      .map(|(_, name)| name)
   }
 
   /// Whether `name` is the face's full font name or PostScript name, as fontconfig matches
@@ -251,13 +251,8 @@ impl FontCustomPlatformData {
 
     [StringId::FULL_NAME, StringId::POSTSCRIPT_NAME]
       .into_iter()
-      .flat_map(|id| font.localized_strings(id))
-      .any(|unique_name| {
-        unique_name
-          .chars()
-          .collect::<String>()
-          .eq_ignore_ascii_case(name)
-      })
+      .flat_map(|id| names(&font, id))
+      .any(|(_, unique_name)| unique_name.eq_ignore_ascii_case(name))
   }
 
   /// Skia's `SkTypeface::isBold`.
@@ -522,6 +517,35 @@ impl Debug for FontCustomPlatformData {
       .field("attributes", &self.attributes)
       .finish_non_exhaustive()
   }
+}
+
+/// The names `font` gives for `id`, each ranked by its language: American English, English, none,
+/// and any other.
+fn names<'f>(font: &FontRef<'f>, id: StringId) -> impl Iterator<Item = (u8, String)> + use<'f> {
+  const MACINTOSH: u16 = 1;
+  const WINDOWS: u16 = 3;
+
+  font.name().into_iter().flat_map(move |table| {
+    let records = table.name_record().iter();
+
+    records
+      .filter(move |record| record.name_id() == id)
+      .filter_map(move |record| {
+        if Encoding::new(record.platform_id(), record.encoding_id()) == Encoding::Unknown {
+          return None;
+        }
+
+        let rank = match (record.platform_id(), record.language_id()) {
+          (MACINTOSH | WINDOWS, 0x0409) => 0,
+          (MACINTOSH | WINDOWS, 0) => 1,
+          (MACINTOSH | WINDOWS, _) => 3,
+          _ => 2,
+        };
+        let name = record.string(table.string_data()).ok()?;
+
+        Some((rank, name.chars().collect()))
+      })
+  })
 }
 
 #[cfg(test)]

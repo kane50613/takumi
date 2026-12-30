@@ -1,8 +1,6 @@
 //! Bitmap decoding behind one format sniff: still images, animation timelines, and scaled decodes
 //! that never hold a full-size frame.
 
-#[cfg(not(all(feature = "png", feature = "jpeg", feature = "webp")))]
-use std::io::ErrorKind;
 use std::{
   fmt::{self, Display, Formatter},
   iter::from_fn,
@@ -395,27 +393,53 @@ pub(crate) fn decodes_mime(mime: &str) -> bool {
   })
 }
 
-/// Dimensions from the format header, for a format whose decoder is compiled out.
-#[cfg(not(all(feature = "png", feature = "jpeg", feature = "webp")))]
-pub(super) fn header_dimensions(bytes: &[u8]) -> DecodeResult<(u32, u32)> {
-  let format = detect_image_format(bytes).ok_or(DecodeError::Unsupported)?;
-  let size = imagesize::blob_size(bytes).map_err(|error| {
-    let cause = match error {
-      imagesize::ImageError::IoError(io) if io.kind() == ErrorKind::UnexpectedEof => {
-        DecodeFailure::Truncated
-      }
-      _ => DecodeFailure::Malformed,
-    };
-
-    DecodeError::format(format, cause)
-  })?;
-  let (width, height) = (size.width as u32, size.height as u32);
-
-  check_dimensions(width, height)?;
-  Ok((width, height))
-}
-
 impl DetectedImageFormat {
+  /// The size its header states, for a format whose decoder is compiled out.
+  #[cfg(any(test, not(all(feature = "png", feature = "jpeg", feature = "webp"))))]
+  pub(super) fn header_dimensions(self, bytes: &[u8]) -> DecodeResult<(u32, u32)> {
+    let be16 = |bytes: &[u8]| Some(u32::from(u16::from_be_bytes(*bytes.first_chunk()?)));
+    let le16 = |bytes: &[u8]| Some(u32::from(u16::from_le_bytes(*bytes.first_chunk()?)));
+    let be32 = |bytes: &[u8]| Some(u32::from_be_bytes(*bytes.first_chunk()?));
+    let le32 = |bytes: &[u8]| Some(u32::from_le_bytes(*bytes.first_chunk()?));
+    let size = || match self {
+      Self::Png => Some((be32(bytes.get(16..)?)?, be32(bytes.get(20..)?)?)),
+      Self::Jpeg => {
+        let (_, frame) = jpeg_segments(bytes).find(
+          |(marker, _)| matches!(marker, 0xC0..=0xCF if !matches!(marker, 0xC4 | 0xC8 | 0xCC)),
+        )?;
+
+        Some((be16(frame.get(3..)?)?, be16(frame.get(1..)?)?))
+      }
+      // The first chunk holds the canvas of an extended file, or the frame of a simple one.
+      Self::WebP => {
+        let chunk = bytes.get(20..)?;
+
+        match bytes.get(12..16)? {
+          b"VP8X" => Some((
+            (le32(chunk.get(4..)?)? & 0xFF_FFFF) + 1,
+            (le32(chunk.get(6..)?)? >> 8) + 1,
+          )),
+          b"VP8L" => {
+            let bits = le32(chunk.get(1..)?)?;
+
+            Some(((bits & 0x3FFF) + 1, (bits >> 14 & 0x3FFF) + 1))
+          }
+          b"VP8 " => Some((
+            le16(chunk.get(6..)?)? & 0x3FFF,
+            le16(chunk.get(8..)?)? & 0x3FFF,
+          )),
+          _ => None,
+        }
+      }
+      Self::Gif => None,
+    };
+    let (width, height) =
+      size().ok_or_else(|| DecodeError::format(self, DecodeFailure::Malformed))?;
+
+    check_dimensions(width, height)?;
+    Ok((width, height))
+  }
+
   pub(super) fn dimensions(self, bytes: &[u8], limits: ImageLimits) -> DecodeResult<(u32, u32)> {
     let (width, height) = match self {
       #[cfg(feature = "png")]
@@ -425,7 +449,7 @@ impl DetectedImageFormat {
       Self::WebP => webp_dimensions(bytes),
       Self::Gif => Err(DecodeError::Unsupported),
       #[cfg(not(all(feature = "jpeg", feature = "png")))]
-      _ => header_dimensions(bytes),
+      format => format.header_dimensions(bytes),
     }?;
     limits.check_bitmap(bytes, width, height)?;
     Ok((width, height))
@@ -486,6 +510,36 @@ pub(super) fn next_png_chunk<'a>(bytes: &mut &'a [u8]) -> Option<([u8; 4], &'a [
   Some((*id, data, u32::from_be_bytes(*crc)))
 }
 
+/// Segments of a JPEG up to its first scan, as `(marker, payload)` pairs.
+pub(super) fn jpeg_segments(bytes: &[u8]) -> impl Iterator<Item = (u8, &[u8])> {
+  let mut rest = bytes.get(2..).unwrap_or_default();
+
+  from_fn(move || {
+    loop {
+      while rest.starts_with(&[0xFF, 0xFF]) {
+        rest = &rest[1..];
+      }
+
+      let &[0xFF, marker, ref after @ ..] = rest else {
+        return None;
+      };
+
+      match marker {
+        // Start of scan or end of image: the headers are over.
+        0xDA | 0xD9 => return None,
+        0x01 | 0xD0..=0xD7 => rest = after,
+        _ => {
+          let length = usize::from(u16::from_be_bytes(*after.first_chunk()?));
+          let payload = after.get(2..length)?;
+
+          rest = &after[length..];
+          return Some((marker, payload));
+        }
+      }
+    }
+  })
+}
+
 /// Top-level RIFF chunks of a WebP, as `(id, payload)` pairs.
 pub(super) fn webp_chunks(bytes: &[u8]) -> impl Iterator<Item = ([u8; 4], &[u8])> {
   let mut offset = 12;
@@ -507,8 +561,42 @@ pub(super) fn rgba_buffer(data: Vec<u8>, (width, height): (u32, u32)) -> DecodeR
 
 #[cfg(all(test, any(feature = "png", feature = "webp")))]
 mod tests {
+  use std::{fs, path::Path};
+
   use super::*;
   use crate::resources::image::ImageError;
+
+  /// A build without a decoder sizes a file as one with it does.
+  #[cfg(all(feature = "png", feature = "jpeg", feature = "webp"))]
+  #[test]
+  fn a_header_states_the_size_its_decoder_reads() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let (mut png, mut jpeg, mut webp) = (0, 0, 0);
+
+    for folder in ["tests/jpeg", "tests/webp/reference", "../assets/images"] {
+      for file in fs::read_dir(root.join(folder)).unwrap() {
+        let path = file.unwrap().path();
+        let Ok(bytes) = fs::read(&path) else {
+          continue;
+        };
+        let Some(format) = detect_image_format(&bytes) else {
+          continue;
+        };
+        let Ok(size) = format.dimensions(&bytes, ImageLimits::default()) else {
+          continue;
+        };
+
+        assert_eq!(format.header_dimensions(&bytes).unwrap(), size, "{path:?}");
+        assert!(format.header_dimensions(&bytes[..14]).is_err(), "{path:?}");
+        *match format {
+          DetectedImageFormat::Png => &mut png,
+          DetectedImageFormat::Jpeg => &mut jpeg,
+          _ => &mut webp,
+        } += 1;
+      }
+    }
+    assert!(png > 0 && jpeg > 0 && webp > 0);
+  }
 
   #[cfg(all(feature = "png", feature = "jpeg"))]
   #[test]

@@ -4,6 +4,8 @@ mod animated;
 mod bits;
 pub mod cache;
 pub mod color_glyph;
+/// `data:` URLs
+pub mod data_url;
 /// Font loading and processing functionality
 pub mod font;
 /// Glyph rasterization: shaped glyph ids to bitmaps or vector outlines.

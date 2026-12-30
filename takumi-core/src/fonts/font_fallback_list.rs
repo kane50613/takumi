@@ -193,10 +193,7 @@ impl FontFallbackList {
         fonts.face_family(typeface.id, typeface.index)
       })
       .unwrap_or("no font");
-    let later: Vec<String> = later
-      .iter()
-      .map(|name| format!("\"{}\"", name.escape_debug()))
-      .collect();
+    let later: Vec<String> = later.iter().map(|name| format!("\"{name}\"")).collect();
 
     log::debug!(
       target: "takumi::font",

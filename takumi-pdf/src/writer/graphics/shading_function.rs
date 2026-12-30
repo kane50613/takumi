@@ -1,9 +1,11 @@
 use std::{
+  cell::OnceCell,
   hash::{Hash, Hasher},
+  iter::repeat_with,
+  mem::take,
   ops::DerefMut,
 };
 
-use bumpalo::Bump;
 use pdf_writer::{
   Filter, Finish, Name, Ref,
   types::{FunctionShadingType, PostScriptOp},
@@ -272,8 +274,7 @@ fn serialize_postscript_shading(
 ) {
   let domain = post_script_gradient.domain;
 
-  let bump = Bump::new();
-  let function_ref = select_postscript_function(post_script_gradient, sc, &bump, use_opacities);
+  let function_ref = serialize_postscript_function(post_script_gradient, sc, use_opacities);
   let mut object = sc.new_chunk();
   let mut shading = object.function_shading(root_ref);
   shading.shading_type(FunctionShadingType::Function);
@@ -407,60 +408,50 @@ fn separate_coincident_stops(stops: &mut Vec<Stop>) {
   }
 }
 
-fn select_postscript_function(
+/// The function from a point of the gradient's domain to its color there.
+fn serialize_postscript_function(
   properties: &PostScriptGradient,
   sc: &mut SerializeContext,
-  bump: &Bump,
-  use_opacities: bool,
-) -> Ref {
-  debug_assert!(properties.stops.len() > 1);
-
-  match properties.gradient_type {
-    GradientType::Linear => serialize_linear_postscript(properties, sc, use_opacities),
-    GradientType::Sweep => serialize_sweep_postscript(properties, sc, bump, use_opacities),
-  }
-}
-
-fn serialize_sweep_postscript(
-  properties: &PostScriptGradient,
-  sc: &mut SerializeContext,
-  bump: &Bump,
   use_opacities: bool,
 ) -> Ref {
   use pdf_writer::types::PostScriptOp::*;
 
+  debug_assert!(properties.stops.len() > 1);
+
   let root_ref = sc.new_ref();
+  let (min, max) = (properties.min, properties.max);
+  let stops = padded_stops(properties.stops);
+  let branches: Vec<_> = repeat_with(OnceCell::new).take(stops.len()).collect();
+  // Stack: x y
+  let mut code = match properties.gradient_type {
+    // Ignore the y coordinate. We account for it in the gradient transform.
+    GradientType::Linear => vec![Pop],
+    GradientType::Sweep => vec![
+      // Shift by cy, so gradient actually starts from the center
+      Real(properties.cy),
+      Sub,
+      Exch,
+      // y x
+      // Shift by cx, so gradient actually starts from the center
+      Real(properties.cx),
+      Sub,
+      // Make sure x is never 0.
+      Dup,
+      Dup,
+      Real(0.0001),
+      Lt,
+      Exch,
+      Real(-0.0001),
+      Gt,
+      And,
+      If(&[Pop, Real(0.0001)]),
+      // Get the angle
+      Atan,
+    ],
+  };
 
-  let min: f32 = properties.min;
-  let max: f32 = properties.max;
-
-  let mut code = vec![];
-  code.extend([
-    // Stack: x y
-    // Shift by cy, so gradient actually starts from the center
-    Real(properties.cy),
-    Sub,
-    Exch,
-    // y x
-    // Shift by cx, so gradient actually starts from the center
-    Real(properties.cx),
-    Sub,
-    // Make sure x is never 0.
-    Dup,
-    Dup,
-    Real(0.0001),
-    Lt,
-    Exch,
-    Real(-0.0001),
-    Gt,
-    And,
-    If(bump.alloc([Pop, Real(0.0001)])),
-    // Get the angle
-    Atan,
-  ]);
-
-  encode_spread_method(min, max, &mut code, bump, properties.spread_method);
-  encode_postscript_stops(properties.stops, min, max, &mut code, bump, use_opacities);
+  encode_spread_method(min, max, &mut code, properties.spread_method);
+  code.extend(stop_code(&stops, min, max, &branches, use_opacities));
 
   let encoded = PostScriptOp::encode(&code);
   sc.register_limits(encoded.limits());
@@ -505,63 +496,14 @@ fn trim_stops(stops: &[Stop]) -> Vec<Stop> {
   new_stops
 }
 
-fn serialize_linear_postscript(
-  properties: &PostScriptGradient,
-  sc: &mut SerializeContext,
-  use_opacities: bool,
-) -> Ref {
-  use pdf_writer::types::PostScriptOp::*;
-
-  let bump = Bump::new();
-  let root_ref = sc.new_ref();
-
-  let min: f32 = properties.min;
-  let max: f32 = properties.max;
-
-  let mut code = vec![];
-  code.extend([
-    // Stack: x y
-    // Ignore the y coordinate. We account for it in the gradient transform.
-    Pop,
-    // x
-  ]);
-
-  encode_spread_method(min, max, &mut code, &bump, properties.spread_method);
-  encode_postscript_stops(properties.stops, min, max, &mut code, &bump, use_opacities);
-
-  let encoded = PostScriptOp::encode(&code);
-  sc.register_limits(encoded.limits());
-  let encoded = sc.compress(&encoded);
-  let mut object = sc.new_chunk();
-  let mut postscript_function = object.post_script_function(root_ref, &[]);
-  postscript_function.filter(Filter::FlateDecode);
-  postscript_function.domain([
-    properties.domain.left,
-    properties.domain.right,
-    properties.domain.top,
-    properties.domain.bottom,
-  ]);
-
-  if use_opacities {
-    postscript_function.range([0.0, 1.0]);
-  } else {
-    postscript_function.range([0.0, 1.0, 0.0, 1.0, 0.0, 1.0]);
-  }
-
-  postscript_function.finish();
-  sc.output.stream(object, &encoded);
-  root_ref
-}
-
 /// Postscript code that, given an arbitrary x coordinate, normalizes it to an x coordinate
 /// between min and max that yields the correct color, depending on the spread mode. In the case
 /// of the `Pad` spread methods, the coordinate will not be normalized since the Postscript functions
 /// assign the correct value by default.
-fn encode_spread_method<'a>(
+fn encode_spread_method(
   min: f32,
   max: f32,
-  code: &mut Vec<PostScriptOp<'a>>,
-  bump: &'a Bump,
+  code: &mut Vec<PostScriptOp>,
   spread_method: SpreadMethod,
 ) {
   use pdf_writer::types::PostScriptOp::*;
@@ -628,7 +570,7 @@ fn encode_spread_method<'a>(
     Gt,
     // x length min o {(abs(i) % 2) > 0}
     if spread_method == SpreadMethod::Reflect {
-      If(bump.alloc([Integer(2), Index, Exch, Sub]))
+      If(&[Integer(2), Index, Exch, Sub])
     } else {
       Pop
     },
@@ -645,132 +587,115 @@ fn encode_spread_method<'a>(
   ]);
 }
 
-/// Postscript code that, given an x coordinate between the min and max
-/// of a gradient, returns the interpolated color value depending on where it
-/// lies within the stops.
-fn encode_postscript_stops<'a>(
-  stops: &[Stop],
-  min: f32,
-  max: f32,
-  code: &mut Vec<PostScriptOp<'a>>,
-  bump: &'a Bump,
-  use_opacities: bool,
-) {
-  // Bound the nesting depth of PostScript conditionals.
+/// The stops with one at each end of the gradient, few enough to bound how deep the conditionals nest.
+fn padded_stops(stops: &[Stop]) -> Vec<Stop> {
   let mut stops = if stops.len() > MAX_POSTSCRIPT_STOPS {
     trim_stops(stops)
   } else {
     stops.to_vec()
   };
 
-  if let Some(first) = stops.first() {
-    let mut first = *first;
-    first.offset = NormalizedF32::ZERO;
-    stops.insert(0, first);
+  if let (Some(&first), Some(&last)) = (stops.first(), stops.last()) {
+    stops.insert(
+      0,
+      Stop {
+        offset: NormalizedF32::ZERO,
+        ..first
+      },
+    );
+    stops.push(Stop {
+      offset: NormalizedF32::ONE,
+      ..last
+    });
   }
-
-  if let Some(last) = stops.last() {
-    let mut last = *last;
-    last.offset = NormalizedF32::ONE;
-    stops.push(last);
-  }
-
-  encode_stops_impl(&stops, min, max, code, bump, use_opacities);
+  stops
 }
 
-fn encode_stops_impl<'a>(
+/// Postscript code that, given an x coordinate between the min and max of a gradient, returns the
+/// color between the two stops it lies in. Each pair of stops tests for its own part and leaves the
+/// rest to the pair after it, so the code is written from the last stop back. A conditional borrows
+/// its two branches from `branches`.
+fn stop_code<'a>(
   stops: &[Stop],
   min: f32,
   max: f32,
-  code: &mut Vec<PostScriptOp<'a>>,
-  bump: &'a Bump,
+  branches: &'a [OnceCell<[Vec<PostScriptOp<'a>>; 2]>],
   use_opacities: bool,
-) {
+) -> Vec<PostScriptOp<'a>> {
   use pdf_writer::types::PostScriptOp::*;
 
-  let encode_two_stops =
-    |c0: &[f32], c1: &[f32], min: f32, max: f32, code: &mut Vec<PostScriptOp>| {
-      if min == max {
-        code.push(Pop);
-        code.extend(c0.iter().map(|n| Real(*n)));
-        return;
-      }
+  let components = |stop: &Stop| {
+    if use_opacities {
+      vec![stop.opacity.get()]
+    } else {
+      stop.color.to_pdf_color()
+    }
+  };
+  let position = |stop: &Stop| min + (max - min) * stop.offset.get();
+  let Some(last) = stops.last() else {
+    return Vec::new();
+  };
+  let mut code: Vec<_> = components(last).into_iter().map(Real).collect();
 
-      // Sanity check that both stops have the same number of components.
-      debug_assert_eq!(
-        c0.len(),
-        c1.len(),
-        "cannot create gradient with stops from different color spaces"
+  for (pair, branch) in stops.windows(2).zip(branches).rev() {
+    let end = position(&pair[1]);
+    let [between, after] = branch.get_or_init(|| {
+      let between = interpolate(
+        &components(&pair[0]),
+        &components(&pair[1]),
+        position(&pair[0]),
+        end,
       );
 
-      // Normalize the x coordinate to be between 0 and 1.
-      code.extend([Real(min), Sub, Real(max), Real(min), Sub, Div]);
+      [between, take(&mut code)]
+    });
 
-      for i in 0..c0.len() {
-        // Interpolate each color component c0 + x_norm * (x1 - c0).
-        code.extend([
-          Integer(i as i32),
-          Index,
-          Real(c0[i]),
-          Exch,
-          Real(c1[i]),
-          Real(c0[i]),
-          Sub,
-          Mul,
-          Add,
-        ]);
-        // x_norm, c0, c1, ...
-      }
-      // Remove x_norm from the stack.
-      code.extend([Integer((c0.len() + 1) as i32), Integer(-1), Roll, Pop]);
-      // c0, c1, c2, ...
-    };
-
-  if stops.len() == 1 {
-    if use_opacities {
-      code.push(Real(stops[0].opacity.get()));
-    } else {
-      code.extend(stops[0].color.to_pdf_color().into_iter().map(Real));
-    }
-  } else {
-    let length = max - min;
-    let stops_min = min + length * stops[0].offset.get();
-    let stops_max = min + length * stops[1].offset.get();
-    // Write the if conditions to find the corresponding set of two stops.
-
-    // `Bump` never drops what it holds, so each branch is built in a `Vec` and only its
-    // operations move into the arena.
-    let mut if_stops = vec![];
-    if use_opacities {
-      encode_two_stops(
-        &[stops[0].opacity.get()],
-        &[stops[1].opacity.get()],
-        stops_min,
-        stops_max,
-        &mut if_stops,
-      )
-    } else {
-      encode_two_stops(
-        &stops[0].color.to_pdf_color(),
-        &stops[1].color.to_pdf_color(),
-        stops_min,
-        stops_max,
-        &mut if_stops,
-      )
-    };
-    let mut else_stops = vec![];
-    encode_stops_impl(&stops[1..], min, max, &mut else_stops, bump, use_opacities);
-
-    code.extend([
-      Dup,
-      Real(stops_max),
-      Le,
-      IfElse(
-        bump.alloc_slice_fill_iter(if_stops),
-        bump.alloc_slice_fill_iter(else_stops),
-      ),
-    ]);
+    code = vec![Dup, Real(end), Le, IfElse(between, after)];
   }
+  code
+}
+
+/// Postscript code that turns an x coordinate between `min` and `max` into the color between `c0`
+/// and `c1`.
+fn interpolate<'a>(c0: &[f32], c1: &[f32], min: f32, max: f32) -> Vec<PostScriptOp<'a>> {
+  use pdf_writer::types::PostScriptOp::*;
+
+  if min == max {
+    let mut code = vec![Pop];
+
+    code.extend(c0.iter().copied().map(Real));
+    return code;
+  }
+
+  // Sanity check that both stops have the same number of components.
+  debug_assert_eq!(
+    c0.len(),
+    c1.len(),
+    "cannot create gradient with stops from different color spaces"
+  );
+
+  // Normalize the x coordinate to be between 0 and 1.
+  let mut code = vec![Real(min), Sub, Real(max), Real(min), Sub, Div];
+
+  for i in 0..c0.len() {
+    // Interpolate each color component c0 + x_norm * (x1 - c0).
+    code.extend([
+      Integer(i as i32),
+      Index,
+      Real(c0[i]),
+      Exch,
+      Real(c1[i]),
+      Real(c0[i]),
+      Sub,
+      Mul,
+      Add,
+    ]);
+    // x_norm, c0, c1, ...
+  }
+  // Remove x_norm from the stack.
+  code.extend([Integer((c0.len() + 1) as i32), Integer(-1), Roll, Pop]);
+  // c0, c1, c2, ...
+  code
 }
 
 fn serialize_stitching(stops: &[Stop], sc: &mut SerializeContext, use_opacities: bool) -> Ref {

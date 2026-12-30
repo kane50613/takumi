@@ -202,7 +202,7 @@
   <g transform="matrix(.707 .707 -.707 .707 222.063 25.965)">
   </g>
   <g transform="matrix(.707 .707 -.707 .707 301.516 25.965)">
-    <path d="M5 0h2v7h-2Zm-5 5h7v2h-7Z" fill="#101010" fill-opacity=".302"/>
+    <path d="M7 0v7h-2v-7Zm0 7h-7v-2h7Z" fill="#101010" fill-opacity=".302"/>
   </g>
   <g transform="matrix(.707 .707 -.707 .707 301.516 25.965)">
   </g>
