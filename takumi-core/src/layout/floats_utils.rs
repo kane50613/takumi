@@ -40,7 +40,7 @@ use crate::{
 };
 
 /// Blink's `EFloat` resolved to a physical side, as `ComputedStyle::Floating` returns it.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub(crate) enum Float {
   #[default]
   None,
@@ -281,7 +281,7 @@ fn adjust_to_top_edge_alignment_rule(
 /// Blink's `FindLayoutOpportunityForFloat`.
 fn find_layout_opportunity_for_float(
   unpositioned_float: &UnpositionedFloat<'_>,
-  exclusion_space: &ExclusionSpace,
+  exclusion_space: &mut ExclusionSpace,
   inline_size: LayoutUnit,
 ) -> LayoutOpportunity {
   let mut adjusted_origin_point =

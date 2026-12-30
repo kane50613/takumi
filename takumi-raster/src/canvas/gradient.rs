@@ -67,7 +67,7 @@ impl GradientTile {
         scale(pixels.width, size.width),
         scale(pixels.height, size.height),
       );
-    let gradient = ResolvedGradient::new(image, size, &context.sizing, context.current_color)?;
+    let gradient = ResolvedGradient::new(image, size, context.zoom(), context.current_color())?;
 
     Some(Self {
       size: pixels,

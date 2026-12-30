@@ -9,19 +9,16 @@ use std::{
 
 use cssparser::{Parser, Token, match_ignore_ascii_case, serialize_identifier, serialize_string};
 
-use crate::{
-  layout::layout_style::LayoutLength,
-  style::{
-    AbsoluteColor, AnimationTime, BackgroundImage, ColorInput, ComputedValue, FromCss, Length,
-    SizingContext, ToCss, Transform, Transforms, contains_token, contains_var_references,
-    is_math_function, is_reserved_custom_ident, lerp, parse_resolution,
-    values::{
-      calculation::{CalculationNode, PixelsAndPercent},
-      math::interpolate_number,
-      math_expression::{Category, Unit, numeric_value, parse_typed, write_calculation},
-      math_functions::{clamp_angle, clamp_to_f32},
-      number::NumericLiteral,
-    },
+use crate::style::{
+  AbsoluteColor, AnimationTime, BackgroundImage, ColorInput, ComputedValue, FromCss, Length,
+  SizingContext, ToCss, Transform, Transforms, contains_token, contains_var_references,
+  is_math_function, is_reserved_custom_ident, lerp, parse_resolution,
+  values::{
+    calculation::{CalculationNode, PixelsAndPercent},
+    math::interpolate_number,
+    math_expression::{Category, Unit, numeric_value, parse_typed, write_calculation},
+    math_functions::{clamp_angle, clamp_to_f32},
+    number::NumericLiteral,
   },
 };
 
@@ -539,16 +536,10 @@ fn is_length(length: &Length, percentage: bool) -> bool {
 fn length_item(length: &Length, percentage: bool, sizing: Option<&SizingContext>) -> Option<Item> {
   let sizing = sizing?;
 
-  // Blink's `ConvertToLength` against unzoomed sizes, a math function's units but the percentage
-  // computed.
-  let computed = match length {
-    Length::Math(expr) => expr.make_computed(sizing),
-    length => match length.to_layout_length(sizing) {
-      LayoutLength::Fixed(px) => Length::Px(sizing.to_css(px)),
-      LayoutLength::Percent(fraction) => Length::Percentage(fraction * 100.0),
-      _ => return None,
-    },
-  };
+  // Blink's `ConvertToLength` against unzoomed sizes.
+  let mut computed = length.clone();
+
+  computed.make_computed(sizing);
 
   match computed {
     Length::Px(px) if percentage => Some(Item::LengthPercentage(PixelsAndPercent::pixels(px))),

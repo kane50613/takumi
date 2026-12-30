@@ -4,10 +4,13 @@ use bitflags::bitflags;
 use cssparser::Token;
 use typed_builder::TypedBuilder;
 
-use crate::style::{
-  AbsoluteColor, BoxDecorationBreak, Color, ColorInput, ComputedStyle, ComputedValue, Float,
-  FromCss, InterpolationContext, Length, ParseResult, SizingContext, ToCss, ValueParser, discrete,
-  impl_css_enum, unexpected_token, write_keywords,
+use crate::{
+  context::ResolvedStyle,
+  style::{
+    AbsoluteColor, BoxDecorationBreak, Color, ColorInput, ComputedStyle, ComputedValue, Float,
+    FromCss, InterpolationContext, Length, ParseResult, SizingContext, ToCss, ValueParser,
+    discrete, impl_css_enum, unexpected_token, write_keywords,
+  },
 };
 
 bitflags! {
@@ -182,12 +185,12 @@ pub struct SizedInsetLength {
 
 impl SizedInsetLength {
   /// `length` resolved against `sizing`, its percentage kept.
-  fn new(length: &Length, sizing: &SizingContext) -> Self {
-    let fixed = length.to_px(sizing, 0.0);
+  fn new(length: &Length, zoom: f32) -> Self {
+    let fixed = length.used_px(zoom, 0.0);
 
     Self {
       fixed,
-      fraction: length.to_px(sizing, 1.0) - fixed,
+      fraction: length.used_px(zoom, 1.0) - fixed,
     }
   }
 
@@ -216,12 +219,12 @@ impl SizedTextDecorationInset {
 
 impl TextDecorationInset {
   /// The inset resolved against `sizing`.
-  pub(crate) fn sized(&self, sizing: &SizingContext) -> SizedTextDecorationInset {
+  pub(crate) fn sized(&self, zoom: f32) -> SizedTextDecorationInset {
     match self {
       Self::Auto => SizedTextDecorationInset::Auto,
       Self::Edges(start, end) => SizedTextDecorationInset::Edges(
-        SizedInsetLength::new(start, sizing),
-        SizedInsetLength::new(end, sizing),
+        SizedInsetLength::new(start, zoom),
+        SizedInsetLength::new(end, zoom),
       ),
     }
   }
@@ -267,13 +270,8 @@ pub struct AppliedTextDecorations(Option<Arc<[AppliedTextDecoration]>>);
 
 impl AppliedTextDecorations {
   /// These decorations propagated into a child box, as Blink's `StyleAdjuster` does.
-  pub(crate) fn for_child(
-    &self,
-    parent: &ComputedStyle,
-    style: &ComputedStyle,
-    sizing: &SizingContext,
-    current_color: AbsoluteColor,
-  ) -> Self {
+  pub(crate) fn for_child(&self, parent: &ComputedStyle, child: &ResolvedStyle) -> Self {
+    let (style, zoom, font_size) = (&child.style, child.zoom(), child.font_size());
     let display = if parent.base_data.display.should_blockify_children() {
       style.base_data.display.as_blockified()
     } else {
@@ -293,14 +291,14 @@ impl AppliedTextDecorations {
     let own = AppliedTextDecoration {
       line,
       style: style.misc_data.text_decoration_style,
-      color: decoration_color(style, sizing, current_color).to_rgba8(),
-      thickness: style.resolved_text_decoration_thickness(sizing),
+      color: decoration_color(child).to_rgba8(),
+      thickness: style.resolved_text_decoration_thickness(zoom, font_size),
       underline_offset: style
         .misc_inherited1_data
         .text_underline_offset
-        .resolve_px(sizing),
+        .resolve_px(zoom, font_size),
       underline_position: style.misc_inherited_data.text_underline_position,
-      inset: style.misc3_data.text_decoration_inset.sized(sizing),
+      inset: style.misc3_data.text_decoration_inset.sized(zoom),
       box_decoration_break: style.box_data.box_decoration_break,
     };
 
@@ -321,11 +319,8 @@ impl AppliedTextDecorations {
 /// Blink's `ComputedStyle::DecorationColorIncludingFallback`: a `currentColor` decoration takes the
 /// text's stroke colour when it strokes with one that is neither `currentColor` nor transparent
 /// with a transparent `currentColor`, and its fill colour otherwise.
-fn decoration_color(
-  style: &ComputedStyle,
-  sizing: &SizingContext,
-  current_color: AbsoluteColor,
-) -> AbsoluteColor {
+fn decoration_color(resolved: &ResolvedStyle) -> AbsoluteColor {
+  let (style, current_color) = (&resolved.style, resolved.current_color());
   let decoration = &style.misc3_data.text_decoration_color;
 
   if !matches!(decoration, ColorInput::CurrentColor) {
@@ -337,7 +332,7 @@ fn decoration_color(
     .webkit_text_stroke_width
     .clone()
     .unwrap_or_default()
-    .to_px(sizing, sizing.font_size)
+    .used_px(resolved.zoom(), resolved.font_size())
     > 0.0;
 
   if strokes
@@ -394,10 +389,10 @@ crate::style::impl_css_enum! {
 
 impl TextUnderlineOffset {
   /// Resolves the offset to pixels, or `None` for `auto`.
-  fn resolve_px(&self, sizing: &SizingContext) -> Option<f32> {
+  fn resolve_px(&self, zoom: f32, font_size: f32) -> Option<f32> {
     match self {
       Self::Auto => None,
-      Self::Length(length) => Some(length.to_px(sizing, sizing.font_size)),
+      Self::Length(length) => Some(length.used_px(zoom, font_size)),
     }
   }
 }
@@ -500,8 +495,8 @@ mod tests {
   use super::*;
   use crate::style::FromCssStr;
   use crate::{
+    context::BoxStyle,
     style::{Color, Style, StyleDeclarationBlock},
-    viewport::Viewport,
   };
 
   /// A `currentColor` decoration takes the stroke colour of stroked text, else its fill colour, as
@@ -513,20 +508,13 @@ mod tests {
       Color([255, 0, 0, 255]),
       Color([0, 128, 0, 255]),
     );
-    let sizing = SizingContext::builder()
-      .viewport(Viewport::new((100, 100)))
-      .font_size(16.0)
-      .line_height(0.0)
-      .ch(8.0)
-      .ex(8.0)
-      .build();
     let color = |css: &str| {
       let style = Style::from(StyleDeclarationBlock::parse_loosy(&format!(
         "-webkit-text-fill-color: rgb(255,0,0); {css}"
       )))
       .inherit(&ComputedStyle::default());
 
-      decoration_color(&style, &sizing, Color([0, 0, 0, 255]).into())
+      decoration_color(&BoxStyle::with_current_color(Color::black().into()).with_style(style))
     };
 
     assert_eq!(

@@ -37,7 +37,7 @@ fn margins(node: BoxRef<'_>) -> [f32; 3] {
   let data = &node.context.style.box_data;
 
   [&data.margin_top, &data.margin_bottom, &data.margin_left]
-    .map(|margin| margin.to_px(&node.context.sizing, 0.0))
+    .map(|margin| margin.to_px(node.context.cascade_sizing(), 0.0))
 }
 
 /// A style every row repeats stays shared while the rows' other styles come and go.
@@ -145,16 +145,23 @@ fn a_container_read_stays_on_the_box_that_reads() {
   );
   let reader = tree.root().child(0);
 
-  assert!(!tree.root().context.sizing.container_read.get());
-  assert!(reader.context.sizing.container_read.get());
-  assert!(!reader.child(0).context.sizing.container_read.get());
+  assert!(!tree.root().context.cascade_sizing().container_read.get());
+  assert!(reader.context.cascade_sizing().container_read.get());
+  assert!(
+    !reader
+      .child(0)
+      .context
+      .cascade_sizing()
+      .container_read
+      .get()
+  );
 }
 
 #[test]
 fn anonymous_box_has_no_used_border_width() {
   let anonymous = BoxStyle::for_anonymous(&BoxStyle::styled(""));
   let style = &anonymous.style;
-  let sizing = &anonymous.sizing;
+  let zoom = anonymous.zoom();
 
   // `border-style` is `none`, so the initial `medium` width has a used value
   // of zero: an anonymous box reports no border it cannot render.
@@ -164,7 +171,7 @@ fn anonymous_box_has_no_used_border_width() {
     &style.box_data.border_bottom_width,
     &style.box_data.border_left_width,
   ] {
-    assert_eq!(width.to_used_px(sizing), 0.0);
+    assert_eq!(width.to_used_px(zoom), 0.0);
   }
 }
 
@@ -236,7 +243,7 @@ fn a_line_height_reads_lh_from_its_parent_once() {
     child.context.style.inherited_data.line_height,
     LineHeight::Length(Length::Px(24.0))
   );
-  assert_eq!(child.context.sizing.line_height, 24.0);
+  assert_eq!(child.context.cascade_sizing().line_height, 24.0);
 }
 
 #[test]
@@ -278,7 +285,7 @@ fn a_display_contents_element_gives_its_children_to_its_parent() {
   let colors: Vec<_> = tree
     .root()
     .children()
-    .map(|item| item.context.current_color)
+    .map(|item| item.context.current_color())
     .collect();
 
   assert_eq!(colors[0], colors[1]);

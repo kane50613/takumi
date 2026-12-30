@@ -97,7 +97,7 @@ impl PageContext {
       root: Some(root.clone()),
       ..Self::new(
         root.style.inherited_data.direction,
-        root.sizing.clone(),
+        root.cascade_sizing().clone(),
         root.style.custom_properties.inherited(),
       )
     }

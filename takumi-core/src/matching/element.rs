@@ -1,6 +1,6 @@
 //! The selector engine's element view, indexed in tree order.
 
-use std::{cell::OnceCell, fmt, iter::successors};
+use std::{fmt, iter::successors};
 
 use rustc_hash::FxHashMap;
 use selectors::{
@@ -27,10 +27,7 @@ use crate::{
 
 pub(super) struct StyleArena<'a> {
   pub(super) nodes: Vec<StyleNode<'a>>,
-  /// Built on the first form state query, so a match pass reads the tree for it once.
-  form_controls: OnceCell<FormControls>,
-  /// Each node's directionality, built on the first `:dir()` query, as Blink caches it on the node.
-  directionality: OnceCell<Box<[Direction]>>,
+  form_controls: FormControls,
   /// The language past the root, Blink's `Document::ContentLanguage`, or the inherited language of
   /// an inline `svg` element's host.
   document_lang: Option<&'a str>,
@@ -40,7 +37,8 @@ pub(super) struct StyleArena<'a> {
   tailwind: &'a TailwindCache,
 }
 
-/// Checkedness and selectedness the whole tree decides, by arena index.
+/// Checkedness and selectedness the whole tree decides, by arena index. Empty in a tree without an
+/// `<input>`, `<select>`, or `<legend>`.
 #[derive(Default)]
 struct FormControls {
   /// The group of each radio button.
@@ -56,6 +54,16 @@ struct FormControls {
 impl FormControls {
   fn new(arena: &StyleArena<'_>) -> Self {
     let mut controls = Self::default();
+
+    if !arena.nodes.iter().any(|style_node| {
+      matches!(
+        style_node.node.html_tag(),
+        Some(HtmlTag::Input | HtmlTag::Select | HtmlTag::Legend)
+      )
+    }) {
+      return controls;
+    }
+
     let mut form_owners: Vec<Option<usize>> = Vec::with_capacity(arena.nodes.len());
     let mut named_groups: FxHashMap<(Option<usize>, &str), usize> = FxHashMap::default();
 
@@ -117,6 +125,8 @@ impl FormControls {
 }
 pub(super) struct StyleNode<'a> {
   pub(super) node: &'a Node,
+  /// The element's directionality, kept on the node as Blink does.
+  direction: Direction,
   /// The node's classes, split once for every selector that reads them.
   pub(super) classes: Box<[&'a str]>,
   pub(super) parent: Option<usize>,
@@ -139,27 +149,6 @@ impl fmt::Debug for ArenaElement<'_> {
 }
 
 impl<'a> StyleArena<'a> {
-  /// Every node's directionality, in one pass: an `auto` scan stops at descendants with their own
-  /// `dir`, so each text is read once.
-  fn directionalities(&self) -> Box<[Direction]> {
-    let mut directions: Vec<Direction> = Vec::with_capacity(self.nodes.len());
-
-    for style_node in &self.nodes {
-      // Tree order puts every parent before its children.
-      let node = style_node.node;
-      let direction = node
-        .own_directionality()
-        .unwrap_or_else(|| match style_node.parent {
-          Some(parent) if !node.keeps_ltr_directionality() => directions[parent],
-          _ => Direction::Ltr,
-        });
-
-      directions.push(direction);
-    }
-
-    directions.into()
-  }
-
   pub(super) fn new(
     root: &'a Node,
     document_lang: Option<&'a str>,
@@ -168,13 +157,13 @@ impl<'a> StyleArena<'a> {
   ) -> Self {
     let mut arena = StyleArena {
       nodes: Vec::new(),
-      form_controls: OnceCell::new(),
-      directionality: OnceCell::new(),
+      form_controls: FormControls::default(),
       document_lang,
       root: root_kind,
       tailwind,
     };
     arena.add_tree(root);
+    arena.form_controls = FormControls::new(&arena);
     arena
   }
 
@@ -237,7 +226,14 @@ impl<'a> StyleArena<'a> {
     prev_sibling: Option<usize>,
   ) -> usize {
     let index = self.nodes.len();
-    self.nodes.push(StyleNode::new(node, parent, prev_sibling));
+    let direction = node.own_directionality().unwrap_or_else(|| match parent {
+      Some(parent) if !node.keeps_ltr_directionality() => self.nodes[parent].direction,
+      _ => Direction::Ltr,
+    });
+
+    self
+      .nodes
+      .push(StyleNode::new(node, direction, parent, prev_sibling));
 
     if let Some(prev) = prev_sibling {
       self.nodes[prev].next_sibling = Some(index);
@@ -248,13 +244,19 @@ impl<'a> StyleArena<'a> {
 }
 
 impl<'a> StyleNode<'a> {
-  pub(super) fn new(node: &'a Node, parent: Option<usize>, prev_sibling: Option<usize>) -> Self {
+  pub(super) fn new(
+    node: &'a Node,
+    direction: Direction,
+    parent: Option<usize>,
+    prev_sibling: Option<usize>,
+  ) -> Self {
     let mut classes: Vec<_> = node.classes().collect();
     classes.sort_unstable();
     classes.dedup();
 
     Self {
       node,
+      direction,
       classes: classes.into_boxed_slice(),
       parent,
       prev_sibling,
@@ -380,10 +382,7 @@ impl<'a> ArenaElement<'a> {
   }
 
   fn form_controls(&self) -> &'a FormControls {
-    self
-      .tree
-      .form_controls
-      .get_or_init(|| FormControls::new(self.tree))
+    &self.tree.form_controls
   }
 
   /// HTML's selectedness of an `<option>`, from `selected` attributes.
@@ -475,10 +474,7 @@ impl<'a> ArenaElement<'a> {
 
   /// HTML's [directionality](https://html.spec.whatwg.org/multipage/dom.html#the-directionality).
   fn directionality(&self) -> Direction {
-    self
-      .tree
-      .directionality
-      .get_or_init(|| self.tree.directionalities())[self.index]
+    self.style_node().direction
   }
 
   fn at(&self, index: Option<usize>) -> Option<Self> {

@@ -6,7 +6,7 @@ use crate::{
   geometry::{Point, Size},
   style::{
     AbsoluteColor, BackgroundImage, Color, ColorInterpolationMethod, ColorSpace,
-    ResolvedGradientItem, SizingContext,
+    ResolvedGradientItem,
   },
 };
 
@@ -88,7 +88,7 @@ impl ResolvedGradient {
   pub fn new(
     image: &BackgroundImage,
     size: Size<f32>,
-    sizing: &SizingContext,
+    zoom: f32,
     current_color: AbsoluteColor,
   ) -> Option<Self> {
     let (line, repeating, interpolation, stops) = match image {
@@ -103,7 +103,7 @@ impl ResolvedGradient {
         )
       }
       BackgroundImage::Radial(gradient) => {
-        let (center, radii) = gradient.ellipse(size, sizing);
+        let (center, radii) = gradient.ellipse(size, zoom);
 
         (
           GradientLine::Radial { center, radii },
@@ -113,7 +113,7 @@ impl ResolvedGradient {
         )
       }
       BackgroundImage::Conic(gradient) => {
-        let (x, y) = gradient.resolve_center(size.width, size.height, sizing);
+        let (x, y) = gradient.resolve_center(size.width, size.height, zoom);
 
         (
           GradientLine::Conic {
@@ -127,7 +127,7 @@ impl ResolvedGradient {
       }
       BackgroundImage::Url(_) | BackgroundImage::None => return None,
     };
-    let items = ResolvedGradientItem::resolve(stops, line.length(), sizing, current_color);
+    let items = ResolvedGradientItem::resolve(stops, line.length(), zoom, current_color);
     let mut stops = ResolvedGradientItem::replace_hints(&items, interpolation);
 
     // A radius cannot be negative, so stops before the center move onto it.
@@ -372,15 +372,12 @@ impl GradientLine {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::{style::FromCssStr, viewport::Viewport};
+  use crate::style::FromCssStr;
 
   fn resolved(css: &str, size: Size<f32>) -> ResolvedGradient {
     let image = BackgroundImage::from_css_str(css).unwrap_or_else(|_| panic!("{css}"));
-    let sizing = SizingContext::builder()
-      .viewport(Viewport::new((100, 100)))
-      .build();
 
-    ResolvedGradient::new(&image, size, &sizing, Color::black().into())
+    ResolvedGradient::new(&image, size, 1.0, Color::black().into())
       .unwrap_or_else(|| panic!("{css} has no stops"))
   }
 

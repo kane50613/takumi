@@ -193,11 +193,11 @@ crate::style::impl_css_enum! {
 
 impl OffsetAnchor {
   /// The explicit anchor point, or `None` when it defaults to transform-origin.
-  pub fn resolve(&self, sizing: &SizingContext, width: f32, height: f32) -> Option<(f32, f32)> {
+  pub fn resolve(&self, zoom: f32, width: f32, height: f32) -> Option<(f32, f32)> {
     match self {
       OffsetAnchor::Auto => None,
       OffsetAnchor::Position(position) => {
-        let point = position.to_point(sizing, Size { width, height });
+        let point = position.to_point(zoom, Size { width, height });
         Some((point.x, point.y))
       }
     }
@@ -220,9 +220,9 @@ crate::style::impl_css_enum! {
 }
 
 impl OffsetPosition {
-  fn resolve(&self, sizing: &SizingContext, border_box: Size<f32>) -> Option<Point<f32>> {
+  fn resolve(&self, zoom: f32, border_box: Size<f32>) -> Option<Point<f32>> {
     match self {
-      OffsetPosition::Position(position) => Some(position.to_point(sizing, border_box)),
+      OffsetPosition::Position(position) => Some(position.to_point(zoom, border_box)),
       _ => None,
     }
   }
@@ -400,17 +400,12 @@ impl<'i> FromCss<'i> for OffsetShorthand {
 }
 
 /// Blink's `ComputedStyle::CalculatePointAndTangentOnPath`: the point `distance` along `path` and
-/// the direction there, wrapping around a closed path and clamped to an open one. `zoom` scales a
-/// path in CSS px into the box.
-fn sample_path(
-  path: &Path,
-  zoom: f32,
-  distance: Length,
-  sizing: &SizingContext,
-) -> (Point<f32>, f32) {
+/// the direction there, wrapping around a closed path and clamped to an open one. `scale` takes the
+/// path into the box.
+fn sample_path(path: &Path, scale: f32, distance: Length, zoom: f32) -> (Point<f32>, f32) {
   let measure = PathMeasure::new(path);
   let length = measure.length();
-  let distance = distance.to_px_unclamped(sizing, length * zoom) / zoom;
+  let distance = distance.used_px_unclamped(zoom, length * scale) / scale;
   let distance = if path.is_last_contour_closed() && length > 0.0 {
     distance.rem_euclid(length)
   } else {
@@ -418,7 +413,7 @@ fn sample_path(
   };
   let (point, tangent) = measure.point_and_tangent_at_length(distance);
 
-  (point.scale(zoom), tangent)
+  (point.scale(scale), tangent)
 }
 
 /// The ray's 100% length, resolved against the box (Blink `CalculateRayPathLength`).
@@ -476,18 +471,18 @@ fn sample_ray(
   ray: &RayShape,
   distance: Length,
   offset_position: &OffsetPosition,
-  sizing: &SizingContext,
+  zoom: f32,
   border_box: Size<f32>,
 ) -> (Point<f32>, f32) {
   let start = ray
     .position
     .as_ref()
-    .map(|position| position.to_point(sizing, border_box))
-    .or_else(|| offset_position.resolve(sizing, border_box))
-    .unwrap_or_else(|| ShapePosition::default().to_point(sizing, border_box));
+    .map(|position| position.to_point(zoom, border_box))
+    .or_else(|| offset_position.resolve(zoom, border_box))
+    .unwrap_or_else(|| ShapePosition::default().to_point(zoom, border_box));
 
   let length = ray_length(start, ray, border_box);
-  let traveled = distance.to_px(sizing, length);
+  let traveled = distance.used_px(zoom, length);
   // 0deg points up; the direction (and tangent) is the angle minus a quarter turn.
   let tangent = *ray.angle - 90.0;
   let direction = tangent.to_radians();
@@ -508,28 +503,22 @@ impl OffsetPath {
     &self,
     distance: Length,
     offset_position: &OffsetPosition,
-    sizing: &SizingContext,
+    zoom: f32,
     border_box: Size<f32>,
   ) -> Option<(Point<f32>, f32)> {
     match self {
-      OffsetPath::Ray(ray) => Some(sample_ray(
-        ray,
-        distance,
-        offset_position,
-        sizing,
-        border_box,
-      )),
+      OffsetPath::Ray(ray) => Some(sample_ray(ray, distance, offset_position, zoom, border_box)),
       OffsetPath::Shape(BasicShape::Path(shape)) => Some(sample_path(
         &PathCommand::build_path(&PathData::parse(&shape.path).0)?,
-        sizing.to_device(1.0),
+        zoom,
         distance,
-        sizing,
+        zoom,
       )),
       OffsetPath::Shape(shape) => Some(sample_path(
-        &PathCommand::build_path(&shape.path_commands(sizing, border_box))?,
+        &PathCommand::build_path(&shape.path_commands(zoom, border_box))?,
         1.0,
         distance,
-        sizing,
+        zoom,
       )),
       // Every coord box falls back to the available border box.
       OffsetPath::CoordBox(_) => Some(sample_path(
@@ -541,7 +530,7 @@ impl OffsetPath {
         )?),
         1.0,
         distance,
-        sizing,
+        zoom,
       )),
     }
   }
@@ -551,12 +540,6 @@ impl OffsetPath {
 mod tests {
   use super::*;
   use crate::{style::FromCssStr, viewport::Viewport};
-
-  fn test_sizing() -> SizingContext {
-    SizingContext::builder()
-      .viewport(Viewport::new((200, 200)))
-      .build()
-  }
 
   #[test]
   fn parses_keywords_and_angles() {
@@ -607,7 +590,7 @@ mod tests {
 
     OffsetPath::from_css_str(path)
       .unwrap()
-      .sample(distance, &OffsetPosition::Normal, &test_sizing(), size)
+      .sample(distance, &OffsetPosition::Normal, 1.0, size)
       .unwrap()
       .0
   }
@@ -637,10 +620,15 @@ mod tests {
   /// A `calc()` with a percentage resolves against a huge path's whole length too.
   #[test]
   fn samples_a_calc_percentage_of_a_huge_line() {
-    let point = sample_at(
-      "path('M 0 0 L 100000000000000000000 0')",
-      Length::from_css_str("calc(50% + 0px)").unwrap(),
+    let mut distance = Length::from_css_str("calc(50% + 0px)").unwrap();
+
+    distance.make_computed(
+      &SizingContext::builder()
+        .viewport(Viewport::new((200, 200)))
+        .build(),
     );
+
+    let point = sample_at("path('M 0 0 L 100000000000000000000 0')", distance);
 
     assert!((point.x / 5e19 - 1.0).abs() < 1e-3, "x = {}", point.x);
   }
@@ -674,12 +662,7 @@ mod tests {
     };
 
     let (point, tangent) = path
-      .sample(
-        Length::Percentage(50.0),
-        &OffsetPosition::Normal,
-        &test_sizing(),
-        size,
-      )
+      .sample(Length::Percentage(50.0), &OffsetPosition::Normal, 1.0, size)
       .unwrap();
 
     assert!((point.x - 50.0).abs() < 0.5, "x = {}", point.x);
@@ -699,7 +682,7 @@ mod tests {
       .sample(
         Length::Percentage(150.0),
         &OffsetPosition::Normal,
-        &test_sizing(),
+        1.0,
         size,
       )
       .unwrap();
@@ -713,17 +696,9 @@ mod tests {
       width: 400.0,
       height: 400.0,
     };
-    let sizing = SizingContext::builder()
-      .viewport(Viewport::new((400, 400)).with_device_pixel_ratio(2.0))
-      .build();
 
     let (point, _) = path
-      .sample(
-        Length::Percentage(50.0),
-        &OffsetPosition::Normal,
-        &sizing,
-        size,
-      )
+      .sample(Length::Percentage(50.0), &OffsetPosition::Normal, 2.0, size)
       .unwrap();
 
     // The authored 100px line is CSS px; at dpr 2 its midpoint sits at 100 device px.
@@ -740,12 +715,7 @@ mod tests {
 
     // Start at center (100, 100); 0deg points up, so distance moves -y.
     let (point, _) = path
-      .sample(
-        Length::Px(50.0),
-        &OffsetPosition::Normal,
-        &test_sizing(),
-        size,
-      )
+      .sample(Length::Px(50.0), &OffsetPosition::Normal, 1.0, size)
       .unwrap();
 
     assert!((point.x - 100.0).abs() < 0.5, "x = {}", point.x);
@@ -762,12 +732,7 @@ mod tests {
 
     // Start at (0,0); 90deg points right, so distance moves +x.
     let (point, _) = path
-      .sample(
-        Length::Px(30.0),
-        &OffsetPosition::Normal,
-        &test_sizing(),
-        size,
-      )
+      .sample(Length::Px(30.0), &OffsetPosition::Normal, 1.0, size)
       .unwrap();
 
     assert!((point.x - 30.0).abs() < 0.5, "x = {}", point.x);
