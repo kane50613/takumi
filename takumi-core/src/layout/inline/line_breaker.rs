@@ -682,7 +682,7 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
   /// after it share one shape.
   fn shape_tabs(&self, item: &InlineItem<'_>) -> Rc<ShapeResult> {
     let is_resumed = self.current.text_offset > item.start_offset();
-    let resumed_tabs = &mut self.items_data.breaks.borrow_mut().resumed_tabs;
+    let resumed_tabs = &mut self.items_data.breaks().resumed_tabs;
 
     if is_resumed
       && let Some((index, shape_result)) = resumed_tabs

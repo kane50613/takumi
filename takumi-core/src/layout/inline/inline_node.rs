@@ -2,13 +2,11 @@
 
 use std::{mem, ptr, rc::Rc};
 
-use icu_properties::props::Script;
 use smallvec::{SmallVec, smallvec};
 
 use crate::{
   fonts::{
     font::Font,
-    font_fallback_priority::FontFallbackPriority,
     shaping::{
       harfbuzz_shaper::HarfBuzzShaper,
       run_segmenter::{RunSegmenter, RunSegmenterRange},
@@ -217,8 +215,93 @@ impl<'c> InlineNode<'c> {
     builder.finish()
   }
 
+  fn plain_text(self) -> Option<InlineNodeData<'c>> {
+    let block = self.block;
+    let style = &block.context.style;
+    if self.is_svg_text
+      || block.marker().is_some()
+      || block.origin == NodeOrigin::Marker
+      || style.inherited_data.direction != TextDirection::Ltr
+      || style
+        .misc_data
+        .unicode_bidi
+        .block_controls(TextDirection::Ltr)
+        .is_some()
+      || style.misc_data.unicode_bidi == UnicodeBidi::Plaintext
+      || !block.context.resources.grapheme_images().is_empty()
+    {
+      return None;
+    }
+    let mut children = block.children();
+    let owner = match (block.get().own_text(), children.next()) {
+      (Some(_), None) => block,
+      (None, Some(child))
+        if children.next().is_none()
+          && child.is_dom_text()
+          && child.participates_in_inline_formatting_context()
+          && !child.is_out_of_flow()
+          && child.context.style.base_data.float == Float::None
+          && !child.is_atomic_inline()
+          && child.marker().is_none()
+          && child.children().next().is_none() =>
+      {
+        child
+      }
+      _ => return None,
+    };
+    let text = owner.get().own_text()?;
+    if text.is_empty()
+      || !owner
+        .context
+        .style
+        .inherited_data
+        .white_space_collapse
+        .should_collapse_white_spaces()
+      || text.starts_with(' ')
+      || text.ends_with(' ')
+      || text.contains("  ")
+      || !text.bytes().all(|b| (32..=126).contains(&b))
+      || owner.context.style.apply_text_transform(text, ' ') != text
+    {
+      return None;
+    }
+    let font = owner.context.inline_font();
+    if font.description.letter_spacing != 0.0 || font.description.word_spacing != 0.0 {
+      return None;
+    }
+    let range = RunSegmenterRange::latin(text.len());
+    let shape = font.fallback_list.shape_cache.get_or_create(
+      text,
+      0,
+      text.len(),
+      TextDirection::Ltr,
+      &font.description,
+      &|| {
+        HarfBuzzShaper::new(text).shape_pre_segmented(
+          &font,
+          TextDirection::Ltr,
+          0,
+          text.len(),
+          &range,
+        )
+      },
+    );
+    let mut data = InlineNodeData {
+      text_content: text.to_owned(),
+      ..Default::default()
+    };
+    data.items = super::inline_node_data::Items::Text {
+      run: (LayoutObject::Text(owner), shape),
+      wrapped: Default::default(),
+    };
+    Some(data)
+  }
+
   /// Blink's `PrepareLayout`: the items of the context, segmented and shaped.
   pub(crate) fn prepare_layout(self) -> InlineNodeData<'c> {
+    if let Some(data) = self.plain_text() {
+      return data;
+    }
     let mut data = self.collect_inlines();
 
     self.segment_text(&mut data);
@@ -283,7 +366,7 @@ impl<'c> InlineNode<'c> {
       let mut text = String::with_capacity(data.text_content.len() + 16);
       let mut last_offset = 0;
 
-      for item in &data.items {
+      for item in data.items.iter() {
         if item.is_floating_or_out_of_flow_positioned() {
           let offset = item.start_offset();
 
@@ -305,7 +388,7 @@ impl<'c> InlineNode<'c> {
     let character_length = OBJECT_REPLACEMENT_CHARACTER.len_utf8();
     let mut out_of_flow_index = 0;
     let item_count = data.items.len();
-    let mut source = mem::replace(&mut data.items, Vec::with_capacity(item_count))
+    let mut source = mem::replace(&mut *data.items, Vec::with_capacity(item_count))
       .into_iter()
       .peekable();
     let mut start = 0;
@@ -342,12 +425,7 @@ impl<'c> InlineNode<'c> {
     }
 
     if (is_8bit(&data.text_content) || !data.has_non_orc_16bit) && !data.is_bidi_enabled {
-      let range = RunSegmenterRange {
-        start: 0,
-        end: data.text_content.len(),
-        script: Script::Latin,
-        font_fallback_priority: FontFallbackPriority::Text,
-      };
+      let range = RunSegmenterRange::latin(data.text_content.len());
 
       set_segment_data(&range, &mut data.items);
       data.segments = None;
@@ -497,7 +575,7 @@ impl<'c> InlineNode<'c> {
           end_offset,
           direction,
           &font.description,
-          shape,
+          &shape,
         )
       } else {
         Rc::new(shape())
