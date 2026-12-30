@@ -429,7 +429,6 @@ impl<'r> LayoutTree<'r> {
         let containing_block = match content {
           Some(FragmentContent::Grid(grid)) => self.grid_area(
             grid,
-            part.container,
             candidate.node,
             part.containing_block,
             part.previously_consumed_block_size,
