@@ -1275,6 +1275,56 @@ describe("a kept font and allowUrl", () => {
     expect(await failedOf()).toEqual([]);
   });
 
+  test("a direct render goes without a file that arrives while it starts", async () => {
+    const drawn: number[] = [];
+
+    for (let delay = 0; delay < 40; delay++) {
+      const { backend, fonts } = fontBackend();
+      const fetch = mock(async () => new Response(bytes()));
+      const loading = fonts.loadFontFiles([address], { fetch }, { lease: 1, failed: [] });
+      const prepared = await readSource(fonts, node, {}, { images: { allowUrl: refuse } }, () => ({
+        images: [],
+        fonts: [],
+      }));
+
+      for (let turn = 0; turn < delay; turn++) {
+        await Promise.resolve();
+      }
+
+      await renderPrepared(fonts, prepared, {}, (_source, options) => {
+        const failed = options.fontScope?.failed ?? [];
+
+        if (backend.cachedFontFile(address, 0) && !failed.includes(address)) {
+          drawn.push(delay);
+        }
+      });
+      await loading;
+    }
+
+    expect(drawn).toEqual([]);
+  });
+
+  test("a direct render asks its hook for a font in place of a refused file", async () => {
+    const { fonts } = fontBackend();
+    const fetch = mock(async () => new Response(bytes()));
+    const loadFallbackFonts = mock(() => undefined);
+
+    await fonts.loadFontFiles([address], { fetch }, { lease: 1, failed: [] });
+    await readSource(
+      fonts,
+      node,
+      {},
+      { images: { allowUrl: refuse }, loadFallbackFonts },
+      ({ fontScope }) => ({
+        images: [],
+        fonts: [],
+        missingCharacters: fontScope?.failed?.includes(address) ? ["a"] : [],
+      }),
+    );
+
+    expect(loadFallbackFonts).toHaveBeenCalledWith(["a"]);
+  });
+
   test("a font listed by URL is refused to a render that may not fetch it", async () => {
     const { fonts } = fontBackend();
     const fetch = mock(async () => new Response(bytes()));

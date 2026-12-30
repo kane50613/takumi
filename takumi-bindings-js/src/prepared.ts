@@ -457,6 +457,10 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
   );
   const failed = state.failedFontFiles;
 
+  if (!fetchMissing) {
+    failed.push(...registry.refusedFiles(allowUrl));
+  }
+
   // Each read parses the whole source. Report the last pass, including one that fails.
   let pending: TakumiWarning[] = [];
   const receiver = onWarning && ((warning: TakumiWarning) => pending.push(warning));
@@ -698,10 +702,7 @@ export async function renderPrepared<
 
   signal?.throwIfAborted();
 
-  /**
-   * Leases the files the source draws with, loads the evicted ones again, and returns the ones this
-   * render goes without: those that failed, and the kept ones it may not use.
-   */
+  /** Leases the files the source draws with, loads the evicted ones again, and returns the ones that failed. */
   const holdFiles = async (lease: number) => {
     const failed = [...state.failedFontFiles];
     const fetch = {
@@ -724,12 +725,7 @@ export async function renderPrepared<
       await loadReached(registry, await read(), read, { ...load, tried, fetch, signal });
     }
 
-    // A source that was never read, as a direct render's, names no files to check.
-    const refused = registry
-      .refusedFiles(fetch.allowUrl)
-      .filter((url) => !state.fontFiles.includes(url));
-
-    return [...failed.slice(state.failedFontFiles.length), ...refused];
+    return failed.slice(state.failedFontFiles.length);
   };
 
   try {
@@ -740,6 +736,12 @@ export async function renderPrepared<
       ({ fontFamilies, listed, failed }) => {
         signal?.throwIfAborted();
 
+        // A source that was never read, as a direct render's, names no files to check. Another
+        // render can add one until the call.
+        const refused = registry
+          .refusedFiles(state.fontFetch.allowUrl)
+          .filter((url) => !state.fontFiles.includes(url));
+
         return call(
           state.source,
           {
@@ -748,7 +750,9 @@ export async function renderPrepared<
             ...bindingWarnings(onWarning, "render"),
             images: state.images,
             fontFamilies,
-            fontScope: fontScope(listed, [...state.failedFontFiles, ...failed]),
+            fontScope: fontScope(listed, [
+              ...new Set([...state.failedFontFiles, ...failed, ...refused]),
+            ]),
             graphemeImages: state.graphemeImages,
           },
           signal,

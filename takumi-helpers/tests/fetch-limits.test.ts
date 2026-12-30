@@ -1,5 +1,5 @@
 import { describe, expect, mock, test } from "bun:test";
-import { fetchBody, fetchOk } from "../src/fetch";
+import { fetchBody, fetchOk, sourceUrlOf } from "../src/fetch";
 import { fetchImages, fetchImagesSettled } from "../src/fetch/images";
 import { DownloadTotal } from "../src/fetch/total";
 import { fontFromUrl } from "../src/fonts";
@@ -92,6 +92,26 @@ describe("the downloads of one render", () => {
       },
     });
     expect(cancelled).toBe(urls.length);
+  });
+
+  test("count a file that names its source, and one fetched again past a refused copy", async () => {
+    const [url = ""] = urls;
+    const fetchMock = mock(async () => new Response(new Uint8Array(8)));
+    const fetchCache = new Map<string, Promise<ArrayBuffer>>();
+    const total = new DownloadTotal();
+    let asked = 0;
+
+    total.add(256 * 1024 * 1024 - 16);
+
+    const load = (allowUrl?: (url: string) => boolean) =>
+      fetchImages({ urls: [url], fetch: fetchMock, fetchCache, allowUrl, total });
+    const [kept] = await load();
+
+    expect(sourceUrlOf(kept?.data)).toBe(url);
+    // Allows the request, refuses the kept copy, and allows the request made in its place.
+    await load(() => ++asked !== 2);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    await expect(load(() => ++asked !== 5)).rejects.toThrow("Downloads of one render exceed");
   });
 
   test("run sixteen at a time", async () => {
