@@ -70,8 +70,8 @@ impl ConicGradient {
   /// The centre in a `width` × `height` box.
   pub fn resolve_center(&self, width: f32, height: f32, zoom: f32) -> (f32, f32) {
     (
-      Length::from(self.center.0.x.clone()).used_px(zoom, width),
-      Length::from(self.center.0.y.clone()).used_px(zoom, height),
+      self.center.0.x.as_length().used_px(zoom, width),
+      self.center.0.y.as_length().used_px(zoom, height),
     )
   }
 }

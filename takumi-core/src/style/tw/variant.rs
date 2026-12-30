@@ -20,6 +20,7 @@ use crate::{
       selector::{PseudoClass, PseudoElement, SelectorImpl, TakumiSelectorParser},
       supports::parse_supports_condition,
     },
+    values::number,
   },
   viewport::Viewport,
 };
@@ -166,16 +167,7 @@ fn compare_breakpoints(a: &str, z: &str, ascending: bool) -> Ordering {
 
 /// JavaScript's `parseFloat`: the number `text` starts with, `NaN` without one.
 fn leading_number(text: &str) -> f64 {
-  let end = text
-    .char_indices()
-    .find(|&(index, character)| {
-      !(character.is_ascii_digit()
-        || character == '.'
-        || (index == 0 && matches!(character, '-' | '+')))
-    })
-    .map_or(text.len(), |(index, _)| index);
-
-  text[..end].parse().unwrap_or(f64::NAN)
+  number::read(text.as_bytes()).map_or(f64::NAN, |(number, _)| number)
 }
 
 impl ContainerVariant {

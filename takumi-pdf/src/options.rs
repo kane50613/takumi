@@ -10,7 +10,7 @@ use std::{
 use pdf_writer::types::AssociationKind;
 use serde::{Deserialize, Deserializer, de};
 use takumi_core::{
-  RenderOptions,
+  BytesVisitor, RenderOptions,
   error::Error as TakumiError,
   geometry::{Rect, Size},
   layout::node::Node,
@@ -732,17 +732,9 @@ impl PdfMetadata {
   }
 }
 
+/// Bytes, or text for its UTF-8.
 fn attachment_bytes<'de, D: Deserializer<'de>>(input: D) -> Result<Vec<u8>, D::Error> {
-  #[derive(Deserialize)]
-  #[serde(untagged)]
-  enum Data {
-    Bytes(serde_bytes::ByteBuf),
-    Text(String),
-  }
-  Ok(match Data::deserialize(input)? {
-    Data::Bytes(bytes) => bytes.into_vec(),
-    Data::Text(text) => text.into_bytes(),
-  })
+  input.deserialize_any(BytesVisitor)
 }
 
 fn null_default<'de, D: Deserializer<'de>, T: Deserialize<'de> + Default>(

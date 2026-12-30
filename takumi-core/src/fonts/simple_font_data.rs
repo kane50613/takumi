@@ -135,13 +135,12 @@ impl SimpleFontData {
   }
 
   /// The variation coordinates the face is instanced at, as user-space `(tag, value)` pairs.
-  pub(crate) fn variation_settings(&self) -> Vec<([u8; 4], f32)> {
+  pub(crate) fn variation_settings(&self) -> impl Iterator<Item = ([u8; 4], f32)> {
     self
       .face
       .variations
       .iter()
       .map(|variation| (variation.tag.to_be_bytes(), variation.value))
-      .collect()
   }
 
   /// Where the face's variations put it on `font`'s axes.

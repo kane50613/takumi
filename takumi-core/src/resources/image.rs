@@ -40,6 +40,7 @@ pub use crate::svg_vector::{
 use crate::{
   context::BoxStyle,
   resources::{
+    data_url::DataUrl,
     image_buffer::ImageBuffer,
     image_decoder::{DecodeError, DecodeTarget, DetectedImageFormat, detect_image_format},
   },
@@ -872,37 +873,6 @@ fn after_doctype(mut rest: &[u8]) -> Option<&[u8]> {
   }
 }
 
-/// A decoded `data:` URI body with its `type/subtype` MIME string.
-pub(crate) struct DecodedDataUri {
-  #[cfg_attr(not(feature = "svg"), allow(dead_code))]
-  pub mime: String,
-  pub bytes: Vec<u8>,
-}
-
-pub(crate) enum DataUriError {
-  /// The URI could not be processed.
-  Malformed,
-  /// The body could not be decoded.
-  Undecodable,
-}
-
-/// Decodes a `data:` URI, escaping a raw `#` that would otherwise end it as a fragment.
-pub(crate) fn decode_data_uri(src: &str) -> Result<DecodedDataUri, DataUriError> {
-  let escaped = src.split_once(',').and_then(|(header, body)| {
-    body
-      .contains('#')
-      .then(|| format!("{header},{}", body.replace('#', "%23")))
-  });
-  let url = data_url::DataUrl::process(escaped.as_deref().unwrap_or(src))
-    .map_err(|_| DataUriError::Malformed)?;
-
-  let mime = url.mime_type();
-  let mime = format!("{}/{}", mime.type_, mime.subtype);
-  let (bytes, _) = url.decode_to_vec().map_err(|_| DataUriError::Undecodable)?;
-
-  Ok(DecodedDataUri { mime, bytes })
-}
-
 /// The SVG `<filter>` with `id="{filter_id}"` in `markup`, resolved for a `width` by `height`
 /// layer, or `None` when no element has that id or the filter does not resolve at that size.
 #[cfg(feature = "svg-raster")]
@@ -951,30 +921,7 @@ pub fn sniff_mime(bytes: &[u8]) -> &'static str {
 
 /// Encodes bytes as a base64 `data:` URI.
 pub fn to_data_url(mime: &str, bytes: &[u8]) -> String {
-  const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-  let mut out =
-    String::with_capacity("data:;base64,".len() + mime.len() + bytes.len().div_ceil(3) * 4);
-
-  out.push_str("data:");
-  out.push_str(mime);
-  out.push_str(";base64,");
-  for chunk in bytes.chunks(3) {
-    let n = u32::from_be_bytes([
-      0,
-      chunk[0],
-      *chunk.get(1).unwrap_or(&0),
-      *chunk.get(2).unwrap_or(&0),
-    ]);
-
-    for (index, shift) in [18, 12, 6, 0].into_iter().enumerate() {
-      out.push(if index > chunk.len() {
-        '='
-      } else {
-        char::from(ALPHABET[(n >> shift) as usize & 63])
-      });
-    }
-  }
-  out
+  DataUrl::encode(mime, bytes)
 }
 
 /// An image, loaded or failed.
@@ -1938,17 +1885,6 @@ mod tests {
       svg_root_name_end(markup.as_bytes()).map(|end| &markup[end..]),
       Some(" width='4'/>")
     );
-  }
-
-  #[test]
-  fn to_data_url_matches_rfc4648_vectors() {
-    assert_eq!(to_data_url("x", b""), "data:x;base64,");
-    assert_eq!(to_data_url("x", b"f"), "data:x;base64,Zg==");
-    assert_eq!(to_data_url("x", b"fo"), "data:x;base64,Zm8=");
-    assert_eq!(to_data_url("x", b"foo"), "data:x;base64,Zm9v");
-    assert_eq!(to_data_url("x", b"foob"), "data:x;base64,Zm9vYg==");
-    assert_eq!(to_data_url("x", b"fooba"), "data:x;base64,Zm9vYmE=");
-    assert_eq!(to_data_url("x", b"foobar"), "data:x;base64,Zm9vYmFy");
   }
 
   /// The key of `svg`'s picture at 4 by 4 as the content of an `svg` element of `color`.

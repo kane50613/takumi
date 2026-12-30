@@ -112,23 +112,20 @@ impl Ink<'_, '_> {
       if line == TextDecorationLines::LINE_THROUGH {
         for run in runs {
           let (x, y) = run.origin;
-          let mut result = Some(());
-          run
-            .shape
-            .for_each_glyph(0., |_, id, offset, advance, font| {
-              if let Some(data) = font
-                && result.is_some()
-              {
-                let transform =
-                  run.transform * Affine::translation(x + advance + offset.x, y + offset.y);
-                let coords = match fonts.iter().find(|(f, _)| ptr::eq(*f, data)) {
-                  Some((_, coords)) => coords,
-                  None => &fonts.push_mut((data, data.normalized_coords())).1,
-                };
-                result = self.glyph(cache, data, coords, u32::from(id), transform);
-              }
-            });
-          result?;
+          for span in run.shape.font_spans() {
+            let Some(data) = run.shape.span_font(&span) else {
+              continue;
+            };
+            let coords = match fonts.iter().find(|(f, _)| ptr::eq(*f, data)) {
+              Some((_, coords)) => coords,
+              None => &fonts.push_mut((data, data.normalized_coords())).1,
+            };
+            for glyph in run.shape.span_glyphs(&span) {
+              let transform = run.transform
+                * Affine::translation(x + glyph.advance + glyph.offset.x, y + glyph.offset.y);
+              self.glyph(cache, data, coords, u32::from(glyph.glyph), transform)?;
+            }
+          }
         }
         self.flush();
       }

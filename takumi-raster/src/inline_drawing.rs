@@ -5,7 +5,7 @@ use takumi_core::{
 };
 
 use crate::{
-  BoxStyle, Canvas, CanvasDevice, Result, draw_box_shell,
+  BoxStyle, Canvas, CanvasDevice, Result,
   node_paint::draw_image_node_content,
   painter::{BoxPainter, OwnContent},
   style::Affine,
@@ -43,20 +43,7 @@ impl Canvas {
       return Ok(());
     };
     let line = line?;
-    CanvasDevice::paint(self, style, |device| line.paint(Point::ZERO, device))?;
-    if matches!(content, OwnContent::Inline(..)) {
-      for (_, child) in line.replaced_boxes() {
-        if child.node.paints_own_box() {
-          self.translated(child.offset, |canvas| {
-            let painter = BoxPainter::new(&child.node.context, child.layout);
-            draw_box_shell(&painter, canvas, None, true)?;
-            canvas.draw_own_content(child.node, OwnContent::of(child.node), child.layout)?;
-            canvas.draw_outline(&painter)
-          })?;
-        }
-      }
-    }
-    Ok(())
+    CanvasDevice::paint(self, style, |device| line.paint(Point::ZERO, device))
   }
 
   pub(crate) fn draw_inline_outlines(

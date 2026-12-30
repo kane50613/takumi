@@ -7,7 +7,7 @@ use crate::{
     dom::{AttributeNamespace, NodeData, NodeRef},
     markup::parse,
   },
-  resources::image::{DataUriError, decode_data_uri},
+  resources::data_url::{DataUrl, DataUrlError},
 };
 #[cfg(feature = "svg-raster")]
 use crate::{
@@ -46,9 +46,9 @@ impl FilterReference {
   pub const ID: &str = "takumi-filter";
   /// Parses a `filter: url(...)` value, `data:image/svg+xml` URIs only.
   pub(crate) fn from_url(url: &str) -> Result<Self, FilterReferenceError> {
-    let decoded = decode_data_uri(url).map_err(|error| match error {
-      DataUriError::Malformed => FilterReferenceError::UnsupportedUrl,
-      DataUriError::Undecodable => FilterReferenceError::InvalidDataUri("undecodable body"),
+    let decoded = DataUrl::decode(url).map_err(|error| match error {
+      DataUrlError::Malformed => FilterReferenceError::UnsupportedUrl,
+      DataUrlError::Undecodable => FilterReferenceError::InvalidDataUri("undecodable body"),
     })?;
 
     if decoded.mime != "image/svg+xml" {

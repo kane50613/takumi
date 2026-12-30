@@ -7,7 +7,7 @@ use std::{
 
 use crate::{
   geometry::{PathCommand, Point, Rect},
-  style::Affine,
+  style::{Affine, values::number},
 };
 
 /// Numbers a single path command serializes (a cubic carries three coordinate
@@ -28,20 +28,17 @@ impl PathData {
   pub fn parse(text: &str) -> (Vec<PathCommand>, bool) {
     let mut scanner = Scanner::new(text);
     let mut normalizer = Normalizer::default();
-    let mut previous_command = None;
 
     loop {
       scanner.skip_spaces();
-
       if scanner.at_end() {
         return (normalizer.commands, true);
       }
 
-      let Some((absolute, segment)) = scanner.segment(&mut previous_command) else {
-        return (normalizer.commands, false);
-      };
+      let kept = normalizer.commands.len();
 
-      if !normalizer.push(absolute, segment) {
+      if normalizer.segment(&mut scanner).is_none() {
+        normalizer.commands.truncate(kept);
         return (normalizer.commands, false);
       }
     }
@@ -118,39 +115,22 @@ pub fn quantize_path(value: f32) -> f32 {
 pub fn write_path_data(out: &mut String, commands: &[PathCommand], transform: Affine) {
   let [a, b, c, d, e, f] = transform.to_cols_array();
   out.reserve(commands.len() * NUMBERS_PER_COMMAND * APPROX_CHARS_PER_NUMBER);
-  let path = PathData {
-    out: std::mem::take(out),
-    prev_was_number: false,
-    prev_had_dot: false,
-    last_command: None,
+  let mut emit = RelEmit {
+    path: PathData {
+      out: std::mem::take(out),
+      prev_was_number: false,
+      prev_had_dot: false,
+      last_command: None,
+    },
+    pen: Point::ZERO,
+    start: None,
+    previous: PreviousControl::None,
   };
-  let map = |p: Point<f32>| (a * p.x + c * p.y + e, b * p.x + d * p.y + f);
-  let mut emit = RelEmit::new(path);
+
   for command in commands {
-    match command {
-      PathCommand::MoveTo(p) => {
-        let (x, y) = map(*p);
-        emit.move_to(x, y);
-      }
-      PathCommand::LineTo(p) => {
-        let (x, y) = map(*p);
-        emit.line_to(x, y);
-      }
-      PathCommand::QuadTo(c0, p) => {
-        let (cx, cy) = map(*c0);
-        let (x, y) = map(*p);
-        emit.quad_to(cx, cy, x, y);
-      }
-      PathCommand::CubicTo(c0, c1, p) => {
-        let (c1x, c1y) = map(*c0);
-        let (c2x, c2y) = map(*c1);
-        let (x, y) = map(*p);
-        emit.cubic_to(c1x, c1y, c2x, c2y, x, y);
-      }
-      PathCommand::Close => emit.close(),
-    }
+    emit.push(command.map_points(|p| Point::new(a * p.x + c * p.y + e, b * p.x + d * p.y + f)));
   }
-  *out = emit.finish();
+  *out = emit.path.into_string();
 }
 
 /// Serializes `commands` under `transform` to relative path data, carrying rounding error forward
@@ -161,139 +141,109 @@ pub fn path_data(commands: &[PathCommand], transform: Affine) -> String {
   out
 }
 
-/// The control point of the previous curve (reconstructed in absolute space),
-/// used to detect smooth joins for the `s`/`t` shorthands.
-#[derive(Clone, Copy)]
-enum PrevControl {
+/// The control point of the previous curve, which a smooth curve reflects.
+#[derive(Clone, Copy, Default)]
+enum PreviousControl<T> {
+  #[default]
   None,
-  Cubic(f32, f32),
-  Quad(f32, f32),
+  Cubic(Point<T>),
+  Quad(Point<T>),
 }
 
 /// Writes relative commands into a [`PathData`] from the quantized pen position.
 struct RelEmit {
   path: PathData,
-  x: f32,
-  y: f32,
-  start_x: f32,
-  start_y: f32,
-  started: bool,
-  prev: PrevControl,
+  pen: Point<f32>,
+  /// Where the subpath starts, none before the first.
+  start: Option<Point<f32>>,
+  previous: PreviousControl<f32>,
 }
 
 impl RelEmit {
-  fn new(path: PathData) -> Self {
-    Self {
-      path,
-      x: 0.0,
-      y: 0.0,
-      start_x: 0.0,
-      start_y: 0.0,
-      started: false,
-      prev: PrevControl::None,
-    }
-  }
+  fn push(&mut self, command: PathCommand) {
+    let pen = self.pen;
+    let relative = |to: Point<f32>| (to - pen).map(quantize_path);
+    let reflects = |first: Point<f32>, control: Point<f32>| {
+      let off = first - (pen.scale(2.0) - control);
 
-  /// Advances the reconstructed pen by an already-quantized delta.
-  fn advance(&mut self, dx: f32, dy: f32) {
-    self.x = quantize_path(self.x + dx);
-    self.y = quantize_path(self.y + dy);
-  }
-
-  fn move_to(&mut self, x: f32, y: f32) {
-    if self.started {
-      let (dx, dy) = (quantize_path(x - self.x), quantize_path(y - self.y));
-      self.path.command(b'm');
-      self.path.pair(dx, dy);
-      self.advance(dx, dy);
-    } else {
-      let (qx, qy) = (quantize_path(x), quantize_path(y));
-      self.path.command(b'M');
-      self.path.pair(qx, qy);
-      self.x = qx;
-      self.y = qy;
-      self.started = true;
-    }
-    self.start_x = self.x;
-    self.start_y = self.y;
-    self.prev = PrevControl::None;
-  }
-
-  fn line_to(&mut self, x: f32, y: f32) {
-    let (dx, dy) = (quantize_path(x - self.x), quantize_path(y - self.y));
-    if dx == 0.0 && dy == 0.0 {
-      return;
-    }
-    if dy == 0.0 {
-      self.path.command(b'h');
-      self.path.number(dx);
-    } else if dx == 0.0 {
-      self.path.command(b'v');
-      self.path.number(dy);
-    } else {
-      self.path.command(b'l');
-      self.path.pair(dx, dy);
-    }
-    self.advance(dx, dy);
-    self.prev = PrevControl::None;
-  }
-
-  fn quad_to(&mut self, cx: f32, cy: f32, x: f32, y: f32) {
-    let (ox, oy) = (self.x, self.y);
-    let (dx, dy) = (quantize_path(x - ox), quantize_path(y - oy));
-    let control = match self.prev {
-      PrevControl::Quad(px, py) if near(cx, 2.0 * ox - px) && near(cy, 2.0 * oy - py) => {
-        self.path.command(b't');
-        self.path.pair(dx, dy);
-        (2.0 * ox - px, 2.0 * oy - py)
-      }
-      _ => {
-        let (dcx, dcy) = (quantize_path(cx - ox), quantize_path(cy - oy));
-        self.path.command(b'q');
-        self.path.pair(dcx, dcy);
-        self.path.pair(dx, dy);
-        (ox + dcx, oy + dcy)
-      }
+      off.x.abs() < REFLECT_TOLERANCE && off.y.abs() < REFLECT_TOLERANCE
     };
-    self.advance(dx, dy);
-    self.prev = PrevControl::Quad(control.0, control.1);
-  }
+    let mut previous = PreviousControl::None;
 
-  fn cubic_to(&mut self, c1x: f32, c1y: f32, c2x: f32, c2y: f32, x: f32, y: f32) {
-    let (ox, oy) = (self.x, self.y);
-    let (dx, dy) = (quantize_path(x - ox), quantize_path(y - oy));
-    let (dc2x, dc2y) = (quantize_path(c2x - ox), quantize_path(c2y - oy));
-    match self.prev {
-      PrevControl::Cubic(px, py) if near(c1x, 2.0 * ox - px) && near(c1y, 2.0 * oy - py) => {
-        self.path.command(b's');
-      }
-      _ => {
-        self.path.command(b'c');
+    match command {
+      PathCommand::MoveTo(to) => {
+        let by = relative(to);
+
         self
           .path
-          .pair(quantize_path(c1x - ox), quantize_path(c1y - oy));
+          .command(if self.start.is_some() { b'm' } else { b'M' });
+        self.pair(by);
+        self.advance(by);
+        self.start = Some(self.pen);
+      }
+      PathCommand::LineTo(to) => {
+        let by = relative(to);
+
+        if by == Point::ZERO {
+          return;
+        }
+        if by.y == 0.0 {
+          self.path.command(b'h');
+          self.path.number(by.x);
+        } else if by.x == 0.0 {
+          self.path.command(b'v');
+          self.path.number(by.y);
+        } else {
+          self.path.command(b'l');
+          self.pair(by);
+        }
+        self.advance(by);
+      }
+      PathCommand::QuadTo(control, to) => {
+        let control = match self.previous {
+          PreviousControl::Quad(last) if reflects(control, last) => {
+            self.path.command(b't');
+            pen.scale(2.0) - last
+          }
+          _ => {
+            self.path.command(b'q');
+            self.pair(relative(control));
+            pen + relative(control)
+          }
+        };
+
+        self.pair(relative(to));
+        self.advance(relative(to));
+        previous = PreviousControl::Quad(control);
+      }
+      PathCommand::CubicTo(first, second, to) => {
+        if matches!(self.previous, PreviousControl::Cubic(last) if reflects(first, last)) {
+          self.path.command(b's');
+        } else {
+          self.path.command(b'c');
+          self.pair(relative(first));
+        }
+        self.pair(relative(second));
+        self.pair(relative(to));
+        self.advance(relative(to));
+        previous = PreviousControl::Cubic(pen + relative(second));
+      }
+      PathCommand::Close => {
+        self.path.close();
+        self.pen = self.start.unwrap_or(pen);
       }
     }
-    self.path.pair(dc2x, dc2y);
-    self.path.pair(dx, dy);
-    self.advance(dx, dy);
-    self.prev = PrevControl::Cubic(ox + dc2x, oy + dc2y);
+    self.previous = previous;
   }
 
-  fn close(&mut self) {
-    self.path.close();
-    self.x = self.start_x;
-    self.y = self.start_y;
-    self.prev = PrevControl::None;
+  fn pair(&mut self, by: Point<f32>) {
+    self.path.pair(by.x, by.y);
   }
 
-  fn finish(self) -> String {
-    self.path.into_string()
+  /// Moves the pen by an already quantized distance.
+  fn advance(&mut self, by: Point<f32>) {
+    self.pen = (self.pen + by).map(quantize_path);
   }
-}
-
-fn near(a: f32, b: f32) -> bool {
-  (a - b).abs() < REFLECT_TOLERANCE
 }
 
 /// Builds the `d` data for an axis-aligned rectangle from its edges.
@@ -425,14 +375,9 @@ impl PathData {
     let mut scanner = Scanner::new(text);
     let mut points = Vec::new();
 
-    while !scanner.at_end() {
-      let Some((x, y)) = scanner.pair() else {
-        break;
-      };
-
-      points.push(single((x, y)));
+    while let Some(point) = scanner.pair() {
+      points.push(single(point));
     }
-
     points
   }
 }
@@ -443,26 +388,11 @@ struct Scanner<'a> {
   position: usize,
 }
 
-/// One path data segment as authored, before it is made absolute.
-enum Segment {
-  MoveTo(f64, f64),
-  LineTo(f64, f64),
-  Horizontal(f64),
-  Vertical(f64),
-  Cubic([f64; 6]),
-  SmoothCubic([f64; 4]),
-  Quadratic([f64; 4]),
-  SmoothQuadratic(f64, f64),
-  Arc(ArcSegment),
-  Close,
-}
-
-struct ArcSegment {
-  radii: (f64, f64),
+struct Arc {
+  radii: Point<f64>,
   rotation: f64,
   large_arc: bool,
   sweep: bool,
-  to: (f64, f64),
 }
 
 impl<'a> Scanner<'a> {
@@ -490,56 +420,20 @@ impl<'a> Scanner<'a> {
     }
   }
 
-  fn skip_digits(&mut self) {
-    while self.peek().is_some_and(|byte| byte.is_ascii_digit()) {
-      self.position += 1;
-    }
-  }
-
   /// A number, where `e` not followed by `m` or `x` starts an exponent.
   fn number(&mut self) -> Option<f64> {
     self.skip_spaces();
 
-    let start = self.position;
-    let mut byte = self.peek()?;
+    let (number, length) = number::read(self.bytes.get(self.position..)?)?;
 
-    if matches!(byte, b'+' | b'-') {
-      self.position += 1;
-      byte = self.peek()?;
+    self.position += length;
+
+    // An exponent without digits, unless it is the unit `em` or `ex`.
+    if matches!(self.peek(), Some(b'e' | b'E'))
+      && !matches!(self.bytes.get(self.position + 1), Some(b'm' | b'x'))
+    {
+      return None;
     }
-
-    match byte {
-      b'0'..=b'9' => self.skip_digits(),
-      b'.' => {}
-      _ => return None,
-    }
-
-    if self.peek() == Some(b'.') {
-      self.position += 1;
-      self.skip_digits();
-    }
-
-    if matches!(self.peek(), Some(b'e' | b'E')) {
-      let next = *self.bytes.get(self.position + 1)?;
-
-      if next != b'm' && next != b'x' {
-        self.position += 1;
-
-        match self.peek()? {
-          b'+' | b'-' => {
-            self.position += 1;
-            self.skip_digits();
-          }
-          b'0'..=b'9' => self.skip_digits(),
-          _ => return None,
-        }
-      }
-    }
-
-    let number = str::from_utf8(self.bytes.get(start..self.position)?)
-      .ok()?
-      .parse::<f64>()
-      .ok()?;
 
     (number as f32).is_finite().then_some(number)
   }
@@ -582,330 +476,200 @@ impl<'a> Scanner<'a> {
     Some(flag)
   }
 
-  fn pair(&mut self) -> Option<(f64, f64)> {
-    Some((self.list_number()?, self.list_number()?))
-  }
-
-  /// The next segment and whether its coordinates are absolute. `previous_command` is the last
-  /// command letter, which a number with no letter repeats (a moveto repeats as a lineto).
-  fn segment(&mut self, previous_command: &mut Option<u8>) -> Option<(bool, Segment)> {
-    let first = self.peek()?;
-
-    if previous_command.is_none() && !matches!(first, b'M' | b'm') {
-      return None;
-    }
-
-    let (command, implicit_moveto) = if is_command(first) {
-      self.position += 1;
-
-      (first, false)
-    } else if matches!(first, b'0'..=b'9' | b'.' | b'-' | b'+') {
-      match (*previous_command)? {
-        b'Z' | b'z' => return None,
-        b'M' => (b'L', true),
-        b'm' => (b'l', true),
-        repeated => (repeated, false),
-      }
-    } else {
-      return None;
-    };
-
-    let absolute = command.is_ascii_uppercase();
-    let segment = match command.to_ascii_lowercase() {
-      b'm' => {
-        let (x, y) = self.pair()?;
-
-        Segment::MoveTo(x, y)
-      }
-      b'l' => {
-        let (x, y) = self.pair()?;
-
-        Segment::LineTo(x, y)
-      }
-      b'h' => Segment::Horizontal(self.list_number()?),
-      b'v' => Segment::Vertical(self.list_number()?),
-      b'c' => Segment::Cubic([
-        self.list_number()?,
-        self.list_number()?,
-        self.list_number()?,
-        self.list_number()?,
-        self.list_number()?,
-        self.list_number()?,
-      ]),
-      b's' => Segment::SmoothCubic([
-        self.list_number()?,
-        self.list_number()?,
-        self.list_number()?,
-        self.list_number()?,
-      ]),
-      b'q' => Segment::Quadratic([
-        self.list_number()?,
-        self.list_number()?,
-        self.list_number()?,
-        self.list_number()?,
-      ]),
-      b't' => {
-        let (x, y) = self.pair()?;
-
-        Segment::SmoothQuadratic(x, y)
-      }
-      b'a' => Segment::Arc(ArcSegment {
-        radii: self.pair()?,
-        rotation: self.list_number()?,
-        large_arc: self.flag()?,
-        sweep: self.flag()?,
-        to: self.pair()?,
-      }),
-      _ => Segment::Close,
-    };
-
-    *previous_command = Some(match (implicit_moveto, absolute) {
-      (true, true) => b'M',
-      (true, false) => b'm',
-      (false, _) => command,
-    });
-
-    Some((absolute, segment))
+  fn pair(&mut self) -> Option<Point<f64>> {
+    Some(Point::new(self.list_number()?, self.list_number()?))
   }
 }
 
-fn is_command(byte: u8) -> bool {
-  matches!(
-    byte.to_ascii_lowercase(),
-    b'm' | b'z' | b'l' | b'h' | b'v' | b'c' | b's' | b'q' | b't' | b'a'
-  )
-}
-
-/// What the last segment leaves a smooth curve to reflect.
-#[derive(Clone, Copy, Default)]
-enum Reflection {
-  #[default]
-  None,
-  Cubic {
-    control: (f64, f64),
-    end: (f64, f64),
-  },
-  Quadratic {
-    control: (f64, f64),
-    end: (f64, f64),
-  },
-  SmoothQuadratic {
-    end: (f64, f64),
-  },
-}
-
-/// Makes segments absolute and appends them as [`PathCommand`]s, after svgtypes'
+/// Reads segments, makes them absolute and appends them as [`PathCommand`]s, after svgtypes'
 /// `SimplifyingPathParser`.
 #[derive(Default)]
 struct Normalizer {
   commands: Vec<PathCommand>,
-  current: (f64, f64),
-  subpath_start: (f64, f64),
-  reflection: Reflection,
-  smooth_quadratic_control: (f64, f64),
+  /// The last command letter, which a number with no letter repeats.
+  letter: Option<u8>,
+  current: Point<f64>,
+  subpath_start: Point<f64>,
+  previous: PreviousControl<f64>,
   closed: bool,
 }
 
 impl Normalizer {
-  /// Appends the segment, or drops it and returns false when a coordinate overflows `f32`.
-  fn push(&mut self, absolute: bool, segment: Segment) -> bool {
-    let appended_from = self.commands.len();
-    let replaced = self.commands.last().copied();
+  /// Appends the next segment, none where it does not parse or a coordinate overflows `f32`. What
+  /// a failed one appended is for the caller to drop.
+  fn segment(&mut self, scanner: &mut Scanner) -> Option<()> {
+    let first = scanner.peek()?;
+    let letter = match (first, self.letter) {
+      (b'M' | b'm', _) => first,
+      (_, None) => return None,
+      _ if b"zlhvcsqtaZLHVCSQTA".contains(&first) => first,
+      // A moveto repeats as a lineto.
+      (b'0'..=b'9' | b'.' | b'-' | b'+', Some(b'M' | b'L')) => b'L',
+      (b'0'..=b'9' | b'.' | b'-' | b'+', Some(b'm' | b'l')) => b'l',
+      (b'0'..=b'9' | b'.' | b'-' | b'+', Some(last)) if !matches!(last, b'Z' | b'z') => last,
+      _ => return None,
+    };
 
-    self.append(absolute, segment);
-
-    let mut finite = true;
-
-    // A moveto after a moveto replaces it in place, so the last old command is checked too.
-    for command in &self.commands[appended_from.saturating_sub(1)..] {
-      command.map_points(|point| {
-        finite &= point.x.is_finite() && point.y.is_finite();
-        point
-      });
+    if first.is_ascii_alphabetic() {
+      scanner.position += 1;
     }
+    self.letter = Some(letter);
 
-    if !finite {
-      self.commands.truncate(appended_from);
+    let origin = if letter.is_ascii_uppercase() {
+      Point::new(0.0, 0.0)
+    } else {
+      self.current
+    };
+    let current = self.current;
+    let mut pair = || Some(origin + scanner.pair()?);
+    let mut previous = PreviousControl::None;
 
-      if let (Some(replaced), Some(last)) = (replaced, appended_from.checked_sub(1)) {
-        self.commands[last] = replaced;
+    match letter.to_ascii_lowercase() {
+      b'm' => {
+        let to = pair()?;
+
+        self.move_to(to)?;
       }
-    }
+      b'l' => {
+        let to = pair()?;
 
-    finite
-  }
+        self.draw(PathCommand::LineTo(single(to)), to)?;
+      }
+      b'h' => {
+        let to = Point::new(origin.x + scanner.list_number()?, current.y);
 
-  fn append(&mut self, absolute: bool, segment: Segment) {
-    if self.closed && !matches!(segment, Segment::MoveTo(..) | Segment::Close) {
-      self.move_to(self.subpath_start);
-    }
+        self.draw(PathCommand::LineTo(single(to)), to)?;
+      }
+      b'v' => {
+        let to = Point::new(current.x, origin.y + scanner.list_number()?);
 
-    let (origin_x, origin_y) = if absolute { (0.0, 0.0) } else { self.current };
-    let (current_x, current_y) = self.current;
-
-    match segment {
-      Segment::MoveTo(x, y) => {
-        let (origin_x, origin_y) = match (absolute, self.closed) {
-          (true, _) => (0.0, 0.0),
-          (false, true) => self.subpath_start,
-          (false, false) => self.current,
+        self.draw(PathCommand::LineTo(single(to)), to)?;
+      }
+      smooth @ (b'c' | b's') => {
+        let first = match self.previous {
+          _ if smooth == b'c' => pair()?,
+          PreviousControl::Cubic(control) => reflected(control, current),
+          _ => current,
         };
+        let (second, to) = (pair()?, pair()?);
 
-        self.move_to((x + origin_x, y + origin_y));
-        self.reflection = Reflection::None;
+        self.draw(
+          PathCommand::CubicTo(single(first), single(second), single(to)),
+          to,
+        )?;
+        previous = PreviousControl::Cubic(second);
       }
-      Segment::LineTo(x, y) => {
-        self.line_to((x + origin_x, y + origin_y));
-        self.reflection = Reflection::None;
-      }
-      Segment::Horizontal(x) => {
-        self.line_to((x + origin_x, current_y));
-        self.reflection = Reflection::None;
-      }
-      Segment::Vertical(y) => {
-        self.line_to((current_x, y + origin_y));
-        self.reflection = Reflection::None;
-      }
-      Segment::Cubic([x1, y1, x2, y2, x, y]) => {
-        let control = (x2 + origin_x, y2 + origin_y);
-        let end = (x + origin_x, y + origin_y);
-
-        self.cubic_to((x1 + origin_x, y1 + origin_y), control, end);
-        self.reflection = Reflection::Cubic { control, end };
-      }
-      Segment::SmoothCubic([x2, y2, x, y]) => {
-        let first = match self.reflection {
-          Reflection::Cubic { control, end } => (end.0 * 2.0 - control.0, end.1 * 2.0 - control.1),
-          _ => self.current,
+      smooth @ (b'q' | b't') => {
+        let control = match self.previous {
+          _ if smooth == b'q' => pair()?,
+          PreviousControl::Quad(control) => reflected(control, current),
+          _ => current,
         };
-        let control = (x2 + origin_x, y2 + origin_y);
-        let end = (x + origin_x, y + origin_y);
+        let to = pair()?;
 
-        self.cubic_to(first, control, end);
-        self.reflection = Reflection::Cubic { control, end };
+        self.draw(PathCommand::QuadTo(single(control), single(to)), to)?;
+        previous = PreviousControl::Quad(control);
       }
-      Segment::Quadratic([x1, y1, x, y]) => {
-        let control = (x1 + origin_x, y1 + origin_y);
-        let end = (x + origin_x, y + origin_y);
-
-        self.quadratic_to(control, end);
-        self.reflection = Reflection::Quadratic { control, end };
-      }
-      Segment::SmoothQuadratic(x, y) => {
-        let control = match self.reflection {
-          Reflection::Quadratic { control, end } => {
-            (end.0 * 2.0 - control.0, end.1 * 2.0 - control.1)
-          }
-          Reflection::SmoothQuadratic { end } => (
-            end.0 * 2.0 - self.smooth_quadratic_control.0,
-            end.1 * 2.0 - self.smooth_quadratic_control.1,
-          ),
-          _ => self.current,
+      b'a' => {
+        let arc = Arc {
+          radii: scanner.pair()?,
+          rotation: scanner.list_number()?,
+          large_arc: scanner.flag()?,
+          sweep: scanner.flag()?,
         };
-        let end = (x + origin_x, y + origin_y);
+        let to = origin + scanner.pair()?;
 
-        self.smooth_quadratic_control = control;
-        self.quadratic_to(control, end);
-        self.reflection = Reflection::SmoothQuadratic { end };
+        for command in arc.commands(current, to) {
+          self.draw(command, to)?;
+        }
       }
-      Segment::Arc(arc) => {
-        let end = (arc.to.0 + origin_x, arc.to.1 + origin_y);
-
-        self.arc_to(&arc, end);
-        self.reflection = Reflection::None;
-      }
-      Segment::Close => {
+      _ => {
         if !self.closed {
           self.commands.push(PathCommand::Close);
         }
-
         self.current = self.subpath_start;
         self.closed = true;
-        self.reflection = Reflection::None;
-
-        return;
       }
     }
-
-    self.closed = false;
+    self.previous = previous;
+    Some(())
   }
 
   /// A moveto right after a moveto replaces it, as [`crate::path::PathBuilder::move_to`] does.
-  fn move_to(&mut self, point: (f64, f64)) {
-    let command = PathCommand::MoveTo(single(point));
+  fn move_to(&mut self, point: Point<f64>) -> Option<()> {
+    let command = finite(PathCommand::MoveTo(single(point)))?;
 
     if let Some(last @ PathCommand::MoveTo(_)) = self.commands.last_mut() {
       *last = command;
     } else {
       self.commands.push(command);
     }
-
     self.current = point;
     self.subpath_start = point;
+    self.closed = false;
+    Some(())
   }
 
-  fn line_to(&mut self, point: (f64, f64)) {
-    self.commands.push(PathCommand::LineTo(single(point)));
-    self.current = point;
-  }
-
-  fn quadratic_to(&mut self, control: (f64, f64), end: (f64, f64)) {
-    self
-      .commands
-      .push(PathCommand::QuadTo(single(control), single(end)));
-    self.current = end;
-  }
-
-  fn cubic_to(&mut self, first: (f64, f64), second: (f64, f64), end: (f64, f64)) {
-    self.commands.push(PathCommand::CubicTo(
-      single(first),
-      single(second),
-      single(end),
-    ));
-    self.current = end;
-  }
-
-  fn arc_to(&mut self, arc: &ArcSegment, end: (f64, f64)) {
-    match arc.cubics(self.current, end) {
-      Some(cubics) => {
-        for [first, second, to] in cubics {
-          self.cubic_to(first, second, to);
-        }
-      }
-      None => self.line_to(end),
+  /// Appends `command`, which ends at `to`, in a new subpath after a close.
+  fn draw(&mut self, command: PathCommand, to: Point<f64>) -> Option<()> {
+    if self.closed {
+      self.move_to(self.subpath_start)?;
     }
+    self.commands.push(finite(command)?);
+    self.current = to;
+    Some(())
   }
 }
 
-impl ArcSegment {
-  /// The arc from `from` to `to` as at most four cubics, or none where it is a straight line.
-  /// Blink's `SVGPathNormalizer::DecomposeArcToCubic` (core/svg/svg_path_parser.cc).
-  fn cubics(&self, from: (f64, f64), to: (f64, f64)) -> Option<Vec<[(f64, f64); 3]>> {
+/// `command`, none where a coordinate is not finite.
+fn finite(command: PathCommand) -> Option<PathCommand> {
+  let mut finite = true;
+
+  command.map_points(|point| {
+    finite &= point.is_finite();
+    point
+  });
+  finite.then_some(command)
+}
+
+/// `control` on the other side of `center`.
+fn reflected(control: Point<f64>, center: Point<f64>) -> Point<f64> {
+  Point::new(center.x * 2.0 - control.x, center.y * 2.0 - control.y)
+}
+
+impl Arc {
+  /// The arc from `from` to `to` as at most four cubics, or a line where it is straight. Blink's
+  /// `SVGPathNormalizer::DecomposeArcToCubic` (core/svg/svg_path_parser.cc).
+  fn commands(&self, from: Point<f64>, to: Point<f64>) -> Vec<PathCommand> {
+    self
+      .cubics(from, to)
+      .unwrap_or_else(|| vec![PathCommand::LineTo(single(to))])
+  }
+
+  fn cubics(&self, from: Point<f64>, to: Point<f64>) -> Option<Vec<PathCommand>> {
     let angle = self.rotation.to_radians();
-    let (mut rx, mut ry) = (self.radii.0.abs(), self.radii.1.abs());
+    let Point { x: rx, y: ry } = self.radii.map(f64::abs);
 
     if rx == 0.0 || ry == 0.0 || from == to {
       return None;
     }
 
-    let mid = ((from.0 - to.0) * 0.5, (from.1 - to.1) * 0.5);
-    let mid = rotated(mid, -angle);
-    let radii_scale = mid.0 * mid.0 / (rx * rx) + mid.1 * mid.1 / (ry * ry);
+    let middle = rotated(
+      Point::new((from.x - to.x) * 0.5, (from.y - to.y) * 0.5),
+      -angle,
+    );
+    // Radii too small to reach both ends grow until they do.
+    let growth = ((middle.x / rx).powi(2) + (middle.y / ry).powi(2))
+      .max(1.0)
+      .sqrt();
+    let (rx, ry) = (rx * growth, ry * growth);
+    let [start, end] = [from, to].map(|point| {
+      let Point { x, y } = rotated(point, -angle);
 
-    if radii_scale > 1.0 {
-      rx *= radii_scale.sqrt();
-      ry *= radii_scale.sqrt();
-    }
-
-    let to_unit_circle = |point| {
-      let (x, y) = rotated(point, -angle);
-
-      (x / rx, y / ry)
-    };
-    let point1 = to_unit_circle(from);
-    let point2 = to_unit_circle(to);
-    let delta = (point2.0 - point1.0, point2.1 - point1.1);
-    let mut scale_factor = (1.0 / (delta.0 * delta.0 + delta.1 * delta.1) - 0.25)
+      Point::new(x / rx, y / ry)
+    });
+    let delta = end - start;
+    let mut scale_factor = (1.0 / (delta.x * delta.x + delta.y * delta.y) - 0.25)
       .max(0.0)
       .sqrt()
       .min(f64::from(f32::MAX));
@@ -914,13 +678,12 @@ impl ArcSegment {
       scale_factor = -scale_factor;
     }
 
-    let center = (
-      (point1.0 + point2.0) * 0.5 - delta.1 * scale_factor,
-      (point1.1 + point2.1) * 0.5 + delta.0 * scale_factor,
+    let center = Point::new(
+      (start.x + end.x) * 0.5 - delta.y * scale_factor,
+      (start.y + end.y) * 0.5 + delta.x * scale_factor,
     );
-    let theta1 = (point1.1 - center.1).atan2(point1.0 - center.0);
-    let theta2 = (point2.1 - center.1).atan2(point2.0 - center.0);
-    let mut sweep = theta2 - theta1;
+    let theta = (start.y - center.y).atan2(start.x - center.x);
+    let mut sweep = (end.y - center.y).atan2(end.x - center.x) - theta;
 
     if sweep < 0.0 && self.sweep {
       sweep += TAU;
@@ -933,39 +696,35 @@ impl ArcSegment {
     }
 
     // The extra 0.001 keeps a quarter turn that atan2 rounds a little over from becoming two cubics.
-    let segments = (sweep / (FRAC_PI_2 + 0.001)).abs().ceil() as usize;
-    let to_user_space = |(x, y): (f64, f64)| rotated((x * rx, y * ry), angle);
-    let mut cubics = Vec::with_capacity(segments);
+    let segments = (sweep / (FRAC_PI_2 + 0.001)).abs().ceil();
+    let step = sweep / segments;
+    let tangent = (8.0 / 6.0) * (0.25 * step).tan();
 
-    for index in 0..segments {
-      let start = theta1 + index as f64 * sweep / segments as f64;
-      let end = theta1 + (index + 1) as f64 * sweep / segments as f64;
-      let tangent = (8.0 / 6.0) * (0.25 * (end - start)).tan();
-
-      if !tangent.is_finite() {
-        return None;
-      }
-
-      let (sin_start, cos_start) = start.sin_cos();
-      let (sin_end, cos_end) = end.sin_cos();
-      let first = (
-        cos_start - tangent * sin_start + center.0,
-        sin_start + tangent * cos_start + center.1,
-      );
-      let end_point = (cos_end + center.0, sin_end + center.1);
-      let second = (
-        end_point.0 + tangent * sin_end,
-        end_point.1 - tangent * cos_end,
-      );
-
-      cubics.push([
-        to_user_space(first),
-        to_user_space(second),
-        to_user_space(end_point),
-      ]);
+    if !tangent.is_finite() {
+      return None;
     }
 
-    Some(cubics)
+    // The point at `angle` on the unit circle, `along` its tangent there.
+    let point = |index: f64, along: f64| {
+      let (sin, cos) = (theta + index * step).sin_cos();
+      let (x, y) = (cos - along * sin + center.x, sin + along * cos + center.y);
+
+      single(rotated(Point::new(x * rx, y * ry), angle))
+    };
+
+    Some(
+      (0..segments as usize)
+        .map(|index| {
+          let index = index as f64;
+
+          PathCommand::CubicTo(
+            point(index, tangent),
+            point(index + 1.0, -tangent),
+            point(index + 1.0, 0.0),
+          )
+        })
+        .collect(),
+    )
   }
 }
 
@@ -974,34 +733,27 @@ impl PathData {
   /// with radii `rx` and `ry`, as the corners of a `rect` and the sides of an `ellipse` take.
   #[cfg(feature = "svg")]
   pub(crate) fn corner_arc(from: (f32, f32), to: (f32, f32), rx: f32, ry: f32) -> Vec<PathCommand> {
-    let point = |(x, y): (f32, f32)| (f64::from(x), f64::from(y));
-    let arc = ArcSegment {
-      radii: (f64::from(rx), f64::from(ry)),
+    let point = |(x, y): (f32, f32)| Point::new(f64::from(x), f64::from(y));
+
+    Arc {
+      radii: point((rx, ry)),
       rotation: 0.0,
       large_arc: false,
       sweep: true,
-      to: point(to),
-    };
-
-    match arc.cubics(point(from), point(to)) {
-      Some(cubics) => cubics
-        .into_iter()
-        .map(|[first, second, to]| PathCommand::CubicTo(single(first), single(second), single(to)))
-        .collect(),
-      None => vec![PathCommand::LineTo(Point::new(to.0, to.1))],
     }
+    .commands(point(from), point(to))
   }
 }
 
 /// `point` turned by `angle` radians.
-fn rotated((x, y): (f64, f64), angle: f64) -> (f64, f64) {
+fn rotated(point: Point<f64>, angle: f64) -> Point<f64> {
   let (sin, cos) = angle.sin_cos();
 
-  (x * cos - y * sin, x * sin + y * cos)
+  Point::new(point.x * cos - point.y * sin, point.x * sin + point.y * cos)
 }
 
-fn single((x, y): (f64, f64)) -> Point<f32> {
-  Point::new(x as f32, y as f32)
+fn single(point: Point<f64>) -> Point<f32> {
+  point.map(|value| value as f32)
 }
 
 #[cfg(test)]

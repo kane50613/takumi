@@ -21,7 +21,7 @@ use crate::{
 };
 use std::{iter::repeat_n, ops::Range};
 
-use super::{TextFragment, TextItem};
+use super::{TextFragment, TextItem, runs::glyph_skips_ink};
 
 /// The font a box aligns its children against.
 #[derive(Clone, Copy, Debug)]
@@ -477,10 +477,19 @@ impl DecorationPlacement {
 impl TextFragment<'_> {
   /// The outlines `skip-ink` gives way to, positioned from `origin`.
   fn ink_outlines(&self, origin: Point<f32>) -> Vec<(Point<f32>, &ResolvedOutlineGlyph)> {
+    let is_color = self
+      .shaped_font()
+      .is_some_and(|font| font.face.typeface.is_color);
+
+    if is_color {
+      return Vec::new();
+    }
+
     self
       .glyphs()
-      .filter(|glyph| glyph.skips_ink)
-      .filter_map(|glyph| {
+      .zip(self.clusters())
+      .filter(|(_, cluster)| glyph_skips_ink(self.items.text(), cluster.clone()))
+      .filter_map(|(glyph, _)| {
         let ResolvedGlyph::Outline(outline) = self.resolved_glyph(glyph.id)?.as_ref() else {
           return None;
         };

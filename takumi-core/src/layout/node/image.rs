@@ -7,8 +7,11 @@ use crate::{
     node::{ImageData, ImageSourceInput, Node, NodeKind, html_dimension::parse_dimension_value},
   },
   layout_unit::LayoutUnit,
-  resources::image::{ImageCacheMode, ImageError, ImageResult, decode_data_uri, is_svg_like},
-  style::{FromCssStr, Length, NonNegative, Style, StyleDeclaration},
+  resources::{
+    data_url::DataUrl,
+    image::{ImageCacheMode, ImageError, ImageResult, is_svg_like},
+  },
+  style::{FromCssStr, Length, NonNegative, Style, StyleDeclaration, values::number},
 };
 
 /// Whether `src` names an image the render looks up in its `images`.
@@ -105,9 +108,8 @@ pub(crate) fn size_attribute(tag: &str, value: &str) -> Option<Length> {
       Length::from_css_str(value)
         .ok()
         .or_else(|| {
-          value
-            .parse::<f32>()
-            .ok()
+          number::parse(value)
+            .map(|number| number as f32)
             .filter(|number| number.is_finite())
             .map(Length::Px)
         })
@@ -123,7 +125,7 @@ const DATA_URI_PREFIX: &str = "data:";
 /// Resolve an image source string (data URI, SVG, or registered URL) to its bytes.
 pub fn resolve_image(src: &str, resources: &RenderResources) -> ImageResult {
   if src.starts_with(DATA_URI_PREFIX) {
-    let decoded = decode_data_uri(src).map_err(|_| ImageError::InvalidDataUriFormat)?;
+    let decoded = DataUrl::decode(src).map_err(|_| ImageError::InvalidDataUriFormat)?;
 
     return resources.cache().decode_image_with_warnings(
       &decoded.bytes,

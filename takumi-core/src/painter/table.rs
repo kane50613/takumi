@@ -2,7 +2,7 @@
 //! [`table_painters.cc`](https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/core/paint/table_painters.cc).
 //! Follows Blink under the notice in LICENSE-CHROMIUM.
 
-use super::{PaintDevice, PaintRole, box_side::BoxSideRect};
+use super::{PaintDevice, PaintRole, box_side::BoxSide};
 use crate::layout::tree::LayoutResults;
 use crate::{
   Result,
@@ -771,14 +771,7 @@ pub fn paint_collapsed_borders(
         BorderSide::Left
       };
 
-      BoxSideRect {
-        side,
-        x1: rect.left,
-        y1: rect.top,
-        x2: rect.right,
-        y2: rect.bottom,
-      }
-      .paint(
+      BoxSide { side, rect }.paint(
         borders.border_color(index - 1),
         edge.style,
         [0, 0],

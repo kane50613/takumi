@@ -2,7 +2,7 @@ use crate::{
   context::{BoxStyle, ResolvedStyle},
   geometry::{PathBuilder, PathCommand as Command, Point, Rect, Size},
   layout::{
-    contoured_rect::{Corner, opposite_corners_factor},
+    contoured_rect::{Corner, ROUND, opposite_corners_factor},
     corner_shape::{CornerContour, KAPPA, corner_contour},
     decoration::{ClipBox, ContourOrigin},
   },
@@ -26,18 +26,52 @@ pub enum BorderSide {
 }
 
 impl BorderSide {
-  /// The two sides that meet this one at its corners.
-  pub fn adjacent(self) -> [Self; 2] {
-    match self {
-      Self::Top | Self::Bottom => [Self::Left, Self::Right],
-      Self::Right | Self::Left => [Self::Top, Self::Bottom],
-    }
+  /// Every side, clockwise from the top.
+  pub(crate) const ALL: [Self; 4] = [Self::Top, Self::Right, Self::Bottom, Self::Left];
+
+  /// The sides before and after this one, clockwise.
+  pub(crate) fn neighbours(self) -> [Self; 2] {
+    [3, 1].map(|step| Self::ALL[(self as usize + step) % 4])
   }
 
-  /// Whether a 3D `style` shades this side dark: `inset` darkens the top and left, and `outset`
-  /// the bottom and right, as Blink's `DarkenBoxSide` decides.
-  pub(crate) fn darkened_by(self, style: BorderStyle) -> bool {
-    matches!(self, Self::Top | Self::Left) == (style == BorderStyle::Inset)
+  /// The side across the box.
+  pub(crate) fn opposite(self) -> Self {
+    Self::ALL[(self as usize + 2) % 4]
+  }
+
+  /// Whether this is the left or the right side.
+  pub(crate) fn is_vertical(self) -> bool {
+    matches!(self, Self::Left | Self::Right)
+  }
+
+  /// Whether light from the top-left falls on this side of a raised box.
+  pub(crate) fn is_top_or_left(self) -> bool {
+    matches!(self, Self::Top | Self::Left)
+  }
+
+  /// The colours of the outer and the inner half of this side in `style`: the shades of a 3D
+  /// style, as Blink's `DarkenBoxSide` decides, or `color` twice.
+  pub(crate) fn shades(self, color: AbsoluteColor, style: BorderStyle) -> [AbsoluteColor; 2] {
+    if !style.is_shaded() {
+      return [color; 2];
+    }
+
+    let darken = self.is_top_or_left() == matches!(style, BorderStyle::Inset | BorderStyle::Groove);
+
+    [darken, !darken].map(|darken| color.inset_outset(darken))
+  }
+
+  /// The radii at the start and the end of this side, clockwise, `x` along it and `y` inward.
+  pub(crate) fn radii(self, radii: &Sides<SpacePair<f32>>) -> [SpacePair<f32>; 2] {
+    [self as usize, (self as usize + 1) % 4].map(|corner| {
+      let SpacePair { x, y } = radii.0[corner];
+
+      if self.is_vertical() {
+        SpacePair { x: y, y: x }
+      } else {
+        SpacePair { x, y }
+      }
+    })
   }
 
   /// This side's entry in `sides`.
@@ -408,128 +442,37 @@ impl BorderProperties {
     path.reserve_exact(BorderProperties::PATH_COMMANDS_AMOUNT);
 
     let radii = self.scaled_corner_radii(border_box);
-    let [top_left, top_right, bottom_right, bottom_left] = radii.0;
+    let corners = Corner::of_box(offset, border_box, &radii, [ROUND; 4]);
 
-    path.move_to((offset.x + top_left.x, offset.y));
+    path.move_to((offset.x + radii.0[0].x, offset.y));
 
-    path.line_to((offset.x + border_box.width - top_right.x, offset.y));
+    for (index, corner) in corners.into_iter().enumerate() {
+      let index = (index + 1) % 4;
+      let radius = radii.0[index];
+      let Corner {
+        start,
+        outer,
+        end,
+        center,
+        ..
+      } = corner;
 
-    if top_right.x > 0.0 && top_right.y > 0.0 {
-      let SpacePair { x: rx, y: ry } = top_right;
+      path.line_to((start.x, start.y));
+      if radius.x <= 0.0 || radius.y <= 0.0 {
+        path.line_to((outer.x, outer.y));
+      } else if self.shape.0[index].is_round() {
+        let (first, second) = (outer.lerp(start, 1.0 - KAPPA), outer.lerp(end, 1.0 - KAPPA));
 
-      if self.shape.0[1].is_round() {
-        path.curve_to(
-          (offset.x + border_box.width - rx * (1.0 - KAPPA), offset.y),
-          (offset.x + border_box.width, offset.y + ry * (1.0 - KAPPA)),
-          (offset.x + border_box.width, offset.y + ry),
-        );
+        path.curve_to((first.x, first.y), (second.x, second.y), (end.x, end.y));
       } else {
         append_shaped_corner(
           path,
-          self.shape.0[1],
-          Point {
-            x: offset.x + border_box.width - rx,
-            y: offset.y + ry,
-          },
-          Point { x: rx, y: 0.0 },
-          Point { x: 0.0, y: -ry },
+          self.shape.0[index],
+          center,
+          outer - start,
+          start - center,
         );
       }
-    } else {
-      path.line_to((offset.x + border_box.width, offset.y));
-    }
-
-    path.line_to((
-      offset.x + border_box.width,
-      offset.y + border_box.height - bottom_right.y,
-    ));
-
-    if bottom_right.x > 0.0 && bottom_right.y > 0.0 {
-      let SpacePair { x: rx, y: ry } = bottom_right;
-
-      if self.shape.0[2].is_round() {
-        path.curve_to(
-          (
-            offset.x + border_box.width,
-            offset.y + border_box.height - ry * (1.0 - KAPPA),
-          ),
-          (
-            offset.x + border_box.width - rx * (1.0 - KAPPA),
-            offset.y + border_box.height,
-          ),
-          (
-            offset.x + border_box.width - rx,
-            offset.y + border_box.height,
-          ),
-        );
-      } else {
-        append_shaped_corner(
-          path,
-          self.shape.0[2],
-          Point {
-            x: offset.x + border_box.width - rx,
-            y: offset.y + border_box.height - ry,
-          },
-          Point { x: 0.0, y: ry },
-          Point { x: rx, y: 0.0 },
-        );
-      }
-    } else {
-      path.line_to((offset.x + border_box.width, offset.y + border_box.height));
-    }
-
-    path.line_to((offset.x + bottom_left.x, offset.y + border_box.height));
-
-    if bottom_left.x > 0.0 && bottom_left.y > 0.0 {
-      let SpacePair { x: rx, y: ry } = bottom_left;
-
-      if self.shape.0[3].is_round() {
-        path.curve_to(
-          (offset.x + rx * (1.0 - KAPPA), offset.y + border_box.height),
-          (offset.x, offset.y + border_box.height - ry * (1.0 - KAPPA)),
-          (offset.x, offset.y + border_box.height - ry),
-        );
-      } else {
-        append_shaped_corner(
-          path,
-          self.shape.0[3],
-          Point {
-            x: offset.x + rx,
-            y: offset.y + border_box.height - ry,
-          },
-          Point { x: -rx, y: 0.0 },
-          Point { x: 0.0, y: ry },
-        );
-      }
-    } else {
-      path.line_to((offset.x, offset.y + border_box.height));
-    }
-
-    path.line_to((offset.x, offset.y + top_left.y));
-
-    if top_left.x > 0.0 && top_left.y > 0.0 {
-      let SpacePair { x: rx, y: ry } = top_left;
-
-      if self.shape.0[0].is_round() {
-        path.curve_to(
-          (offset.x, offset.y + ry * (1.0 - KAPPA)),
-          (offset.x + rx * (1.0 - KAPPA), offset.y),
-          (offset.x + rx, offset.y),
-        );
-      } else {
-        append_shaped_corner(
-          path,
-          self.shape.0[0],
-          Point {
-            x: offset.x + rx,
-            y: offset.y + ry,
-          },
-          Point { x: 0.0, y: -ry },
-          Point { x: -rx, y: 0.0 },
-        );
-      }
-    } else {
-      path.line_to((offset.x, offset.y));
     }
 
     path.close();
@@ -636,17 +579,21 @@ impl BorderStyle {
     }
   }
 
+  /// Whether the style shades its sides for a 3D look.
+  pub(crate) fn is_shaded(self) -> bool {
+    matches!(
+      self,
+      BorderStyle::Inset | BorderStyle::Outset | BorderStyle::Ridge | BorderStyle::Groove
+    )
+  }
+
   /// Blink's `ComputedStyleUtils::BorderSideColor`: what a side of this style without a colour
   /// takes. Blink shades every box but a table's from `#eee`, where CSS has `currentcolor`, so
   /// that holds for an `<hr>` alone, whose line it draws light.
   fn current_color(self, context: &BoxStyle) -> AbsoluteColor {
     let display = context.style.base_data.display;
-    let is_shaded = matches!(
-      self,
-      BorderStyle::Inset | BorderStyle::Outset | BorderStyle::Ridge | BorderStyle::Groove
-    );
 
-    if context.is_rule && is_shaded && !display.is_table() && !display.is_table_part() {
+    if context.is_rule && self.is_shaded() && !display.is_table() && !display.is_table_part() {
       return Color([238, 238, 238, 255]).into();
     }
     context.current_color()

@@ -1,6 +1,6 @@
 //! Numbers written the two ways Blink writes them into CSS text: a numeric literal value through
 //! `CSSNumericLiteralValue::Serialize`, and a colour parameter or easing point through
-//! `StringBuilder::AppendNumber`.
+//! `StringBuilder::AppendNumber`. And the way CSS, HTML and SVG read them.
 
 use std::fmt::{self, Display, Write};
 
@@ -9,6 +9,83 @@ pub(crate) const DEFAULT_PRECISION: usize = 6;
 
 /// The most significant digits the exact decimal expansion of an `f64` has.
 const MAX_EXACT_DIGITS: usize = 767;
+
+/// The number `text` starts with, `[+-]?[0-9]*(\.[0-9]*)?([eE][+-]?[0-9]+)?` with a digit before the
+/// exponent, and its length.
+///
+/// Exact for up to 15 digits and powers of ten up to 22, and a few units in the last place of an
+/// `f64` off past them. `str::parse` is exact everywhere, for 10 KB of powers in the WASM download.
+pub(crate) fn read(text: &[u8]) -> Option<(f64, usize)> {
+  /// Leaves room for one more digit in a `u64`.
+  const MAX_MANTISSA: u64 = u64::MAX / 10 - 1;
+
+  let digit = |at: usize| {
+    text
+      .get(at)
+      .map(|byte| byte.wrapping_sub(b'0'))
+      .filter(|&digit| digit < 10)
+  };
+  let sign = |at: usize| usize::from(matches!(text.get(at), Some(b'+' | b'-')));
+  let mut end = sign(0);
+  let (mut mantissa, mut power) = (0_u64, 0_i32);
+  let (mut in_fraction, mut has_digits) = (false, false);
+
+  loop {
+    if let Some(digit) = digit(end) {
+      has_digits = true;
+      if mantissa <= MAX_MANTISSA {
+        mantissa = mantissa * 10 + u64::from(digit);
+        power -= i32::from(in_fraction);
+      } else {
+        power += i32::from(!in_fraction);
+      }
+    } else if !in_fraction && text.get(end) == Some(&b'.') {
+      in_fraction = true;
+    } else {
+      break;
+    }
+    end += 1;
+  }
+
+  if !has_digits {
+    return None;
+  }
+
+  if matches!(text.get(end), Some(b'e' | b'E')) {
+    let mut at = end + 1 + sign(end + 1);
+    let negative = text.get(end + 1) == Some(&b'-');
+    let mut exponent = 0_i32;
+
+    while let Some(digit) = digit(at) {
+      exponent = exponent.saturating_mul(10).saturating_add(i32::from(digit));
+      at += 1;
+      end = at;
+    }
+
+    power = power.saturating_add(if negative { -exponent } else { exponent });
+  }
+
+  let magnitude = match mantissa {
+    // Not `0 * infinity`.
+    0 => 0.0,
+    _ if power < 0 => mantissa as f64 / 10_f64.powi(power.saturating_neg()),
+    _ => mantissa as f64 * 10_f64.powi(power),
+  };
+
+  Some((
+    if text.first() == Some(&b'-') {
+      -magnitude
+    } else {
+      magnitude
+    },
+    end,
+  ))
+}
+
+/// The number that all of `text` spells: decimal digits with an optional sign, point and exponent.
+pub fn parse(text: &str) -> Option<f64> {
+  read(text.as_bytes()).and_then(|(number, end)| (end == text.len()).then_some(number))
+}
 
 /// Blink's `CSSNumericLiteralValue::Serialize` of a number with `unit`: an integer of up to six
 /// digits as itself, any other finite value as `printf("%.6g")`, and a non-finite value as its
@@ -243,6 +320,60 @@ mod tests {
 
   fn fixed(value: f32) -> String {
     FixedPrecision::new(f64::from(value), DEFAULT_PRECISION).to_string()
+  }
+
+  #[test]
+  fn reads_the_number_a_text_starts_with() {
+    for (text, expected) in [
+      ("12px", Some((12.0, 2))),
+      ("-.5e1,", Some((-5.0, 5))),
+      ("+1.", Some((1.0, 3))),
+      ("1.2.3", Some((1.2, 3))),
+      ("3em", Some((3.0, 1))),
+      ("1e+", Some((1.0, 1))),
+      ("0e999", Some((0.0, 5))),
+      ("1e999", Some((f64::INFINITY, 5))),
+      ("1e-999", Some((0.0, 6))),
+      ("1e99999999999", Some((f64::INFINITY, 13))),
+      ("", None),
+      (".", None),
+      ("-e5", None),
+      ("inf", None),
+    ] {
+      assert_eq!(read(text.as_bytes()), expected, "{text}");
+    }
+  }
+
+  #[test]
+  fn reads_as_the_standard_library_does() {
+    let mut state = 0x2545_F491_4F6C_DD1D_u64;
+
+    for _ in 0..200_000 {
+      state ^= state << 13;
+      state ^= state >> 7;
+      state ^= state << 17;
+
+      let digits = state % 1_000_000_000_000_000;
+      let exponent = state >> 60;
+      let short = format!(
+        "{}.{:06}e-{exponent}",
+        digits / 1_000_000,
+        digits % 1_000_000
+      );
+
+      assert_eq!(parse(&short), short.parse().ok(), "{short}");
+
+      let long = f64::from_bits(state);
+
+      if long.is_finite() && long.abs() > 1e-290 {
+        let read = parse(&long.to_string()).expect("a number");
+
+        assert!(
+          ((read - long) / long).abs() < 1e-14,
+          "{long} reads as {read}"
+        );
+      }
+    }
   }
 
   #[test]

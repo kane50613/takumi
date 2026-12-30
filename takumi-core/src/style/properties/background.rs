@@ -1,9 +1,6 @@
 use cssparser::{ParseError as CssParseError, Parser};
 
-use crate::{
-  layout::background_image_geometry::FillLayerType,
-  style::{impl_comma_list_from_css, unexpected_token, *},
-};
+use crate::style::{impl_comma_list_from_css, unexpected_token, *};
 
 /// Parsed `background` shorthand value.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -56,6 +53,13 @@ pub(super) struct LayerValues {
   pub origin: Option<BackgroundOrigin>,
   pub clip: Option<BackgroundClip>,
   pub composite: Option<CompositeOperator>,
+}
+
+/// Blink's `EFillLayerType`: which shorthand a layer belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum FillLayerType {
+  Background,
+  Mask,
 }
 
 /// Parses a layer of either shorthand. A mask layer takes `mask-composite` and no color or

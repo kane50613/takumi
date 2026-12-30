@@ -13,6 +13,7 @@ use std::{
   },
 };
 
+use cssparser::serialize_string;
 use rustc_hash::{FxBuildHasher, FxHashSet};
 
 use crate::layout::omissions::{element, excerpt, shortened};
@@ -272,11 +273,11 @@ impl fmt::Display for WarningKind {
       ),
       Self::UnsupportedValue { message } | Self::DroppedValue { message } => f.write_str(message),
       Self::InvalidCss { message } => write!(f, "ignoring {message}"),
-      Self::UnresolvedFontFamily { family } => write!(
-        f,
-        "no face is loaded for font-family \"{}\", so text falls back to the next family that has one. Load the font, or check the name in font-family.",
-        family.escape_debug()
-      ),
+      Self::UnresolvedFontFamily { family } => {
+        f.write_str("no face is loaded for font-family ")?;
+        serialize_string(family, f)?;
+        f.write_str(", so text falls back to the next family that has one. Load the font, or check the name in font-family.")
+      }
       Self::ImageDecodeFailed {
         src: Some(src),
         error,

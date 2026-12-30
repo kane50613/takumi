@@ -1,6 +1,7 @@
 //! Shaped glyph runs resolved for painting and measuring.
 
 use crate::{
+  fonts::simple_font_data::SimpleFontData,
   geometry::{ComputedLayout, PathCommand},
   layout::intercept::skips_ink,
   resources::{
@@ -30,8 +31,6 @@ pub struct PositionedGlyph {
   pub x: f32,
   /// Vertical position from the line origin, the run's baseline included.
   pub y: f32,
-  /// Whether `text-decoration-skip-ink` cuts a decoration around the glyph.
-  pub skips_ink: bool,
 }
 
 /// Vertical font metrics for a shaped run, in px.
@@ -48,6 +47,25 @@ pub struct RunMetrics {
   pub underline_offset: f32,
   /// Underline stroke thickness.
   pub underline_size: f32,
+}
+
+impl RunMetrics {
+  /// The metrics of a run of `font`, its line height given by `line_height`.
+  pub(super) fn of(
+    font: &SimpleFontData,
+    line_height: impl FnOnce(Option<PrimaryFontMetrics>) -> f32,
+  ) -> Self {
+    let metrics = font.font_metrics();
+    let underline = metrics.and_then(|metrics| metrics.underline);
+
+    Self {
+      ascent: metrics.map_or(0.0, |metrics| metrics.exact.ascent),
+      descent: metrics.map_or(0.0, |metrics| metrics.exact.descent),
+      line_height: line_height(metrics),
+      underline_offset: underline.map_or(0.0, |underline| -underline.position),
+      underline_size: underline.map_or(0.0, |underline| underline.thickness),
+    }
+  }
 }
 
 /// Whether `text-decoration-skip-ink` cuts a decoration around a glyph of the non-emoji cluster
@@ -97,16 +115,39 @@ impl TextFace {
     }
   }
 
-  /// Whether `other` draws in the same face and metrics, wherever it draws.
-  pub(super) fn same_face(&self, other: &Self) -> bool {
-    self.font_id() == other.font_id()
-      && self.metrics == other.metrics
-      && self.font_size == other.font_size
-      && self.font_index == other.font_index
-      && self.variations == other.variations
-      && self.synthetic_bold == other.synthetic_bold
-      && self.synthetic_skew == other.synthetic_skew
-      && self.normalized_coords == other.normalized_coords
+  pub(super) fn new(font: &SimpleFontData, metrics: RunMetrics) -> Self {
+    let typeface = &font.face.typeface;
+    let RunSynthesis { embolden, skew } = font.synthesis();
+
+    Self {
+      metrics,
+      font_size: font.size,
+      font_index: typeface.index,
+      variations: font.variation_settings().collect(),
+      synthetic_bold: embolden,
+      synthetic_skew: skew,
+      normalized_coords: font.normalized_coords(),
+      font_data: typeface.blob(),
+      glyph_table: RefCell::default(),
+    }
+  }
+
+  /// Whether runs of `font` with `metrics` draw in it.
+  pub(super) fn draws(&self, font: &SimpleFontData, metrics: &RunMetrics) -> bool {
+    let typeface = &font.face.typeface;
+    let RunSynthesis { embolden, skew } = font.synthesis();
+
+    self.font_id() == typeface.id
+      && self.font_index == typeface.index
+      && self.font_size == font.size
+      && self.metrics == *metrics
+      && self.synthetic_bold == embolden
+      && self.synthetic_skew == skew
+      && self
+        .variations
+        .iter()
+        .copied()
+        .eq(font.variation_settings())
   }
 
   /// Font bytes for `skrifa::FontRef::from_index`, paired with [`Self::font_index`].
@@ -230,20 +271,6 @@ pub struct MeasuredInlineRun<'a> {
   pub height: f32,
   /// URI of the nearest enclosing anchor's `href`, if any.
   pub link: Option<Arc<str>>,
-}
-
-/// A measured inline box's local bounding box, with text-fit line scaling applied to in-flow boxes'
-/// x position.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct MeasuredInlineBox {
-  /// Left edge, relative to the inline formatting context's origin.
-  pub x: f32,
-  /// Top edge, relative to the inline formatting context's origin.
-  pub y: f32,
-  /// Box width.
-  pub width: f32,
-  /// Box height.
-  pub height: f32,
 }
 
 pub(super) fn slice_text_at_char_boundaries(text: &str, byte_range: Range<usize>) -> &str {

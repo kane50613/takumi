@@ -2,17 +2,14 @@
 
 use std::borrow::Cow;
 
-use super::{
-  metrics::{InlineBoxKind, VisualInlineBox},
-  outline::InlineOutline,
-};
+use super::outline::InlineOutline;
 use crate::{
-  geometry::{ComputedLayout, Point, Rect, Size},
+  geometry::{Rect, Size},
   layout::{
     border::BorderProperties,
     tree::{BoxFlags, BoxRef, LayoutBox},
   },
-  style::{Color, Direction, Float, Length, SpacePair},
+  style::{Color, Direction, Length, SpacePair},
 };
 
 impl LayoutBox {
@@ -39,17 +36,6 @@ impl LayoutBox {
   /// Blink's `LayoutObject::ComputeIsAbsoluteContainer` decides.
   pub(crate) fn contains_absolute_as_inline(&self) -> bool {
     self.context.style.base_data.position.is_positioned() || self.contains_fixed_as_inline()
-  }
-
-  /// How the box standing in for this node sits in its line.
-  pub(super) fn inline_box_kind(&self) -> InlineBoxKind {
-    if self.context.style.base_data.position.is_out_of_flow() {
-      InlineBoxKind::OutOfFlow
-    } else if self.context.style.base_data.float != Float::None {
-      InlineBoxKind::Float
-    } else {
-      InlineBoxKind::InFlow
-    }
   }
 }
 
@@ -145,25 +131,4 @@ impl<'c> BoxRef<'c> {
 pub(crate) enum InlineContentKind<'c> {
   Text(Cow<'c, str>),
   Box,
-}
-
-impl VisualInlineBox {
-  /// The border box inside the margin box placed by the line.
-  pub(crate) fn placed_border_box(
-    &self,
-    node: BoxRef<'_>,
-    container: ComputedLayout,
-  ) -> ComputedLayout {
-    let width = container.content_box_size().width;
-    let margin = node.margin_px(width);
-    ComputedLayout::new(
-      container.content_box_offset() + Point::new(self.x + margin.left, self.y + margin.top),
-      Size::new(
-        (self.width - margin.horizontal()).max(0.0),
-        (self.height - margin.vertical()).max(0.0),
-      ),
-      node.border_px(),
-      node.padding_px(width),
-    )
-  }
 }

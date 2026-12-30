@@ -120,9 +120,9 @@ impl FillShape {
     }
   }
 
-  /// Closed polygons of `N` corners each, filled nonzero.
-  pub(crate) fn polygons<const N: usize>(
-    polygons: impl IntoIterator<Item = [Point<f32>; N]>,
+  /// Closed polygons with these corners, filled nonzero.
+  pub(crate) fn polygons<P: IntoIterator<Item = Point<f32>>>(
+    polygons: impl IntoIterator<Item = P>,
   ) -> Self {
     let commands = polygons
       .into_iter()

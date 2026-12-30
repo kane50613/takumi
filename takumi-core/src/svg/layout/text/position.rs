@@ -303,8 +303,11 @@ impl<'a> Line<'a> {
           // A position inside a ligature takes effect at the next glyph boundary.
           let mut clusters = Vec::new();
           if split {
-            ShapeResultView::create_from_result(shape)
-              .for_each_glyph(0., |offset, _, _, _, _| clusters.push(offset as usize));
+            clusters.extend(
+              ShapeResultView::create_from_result(shape)
+                .glyphs()
+                .map(|glyph| glyph.character as usize),
+            );
             if shape.is_rtl() {
               clusters.reverse();
             }

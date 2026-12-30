@@ -3,7 +3,6 @@
 
 use std::{collections::HashMap, error::Error, path::PathBuf, sync::Arc};
 
-use indexmap::IndexMap;
 use takumi::{
   parse_html,
   prelude::{
@@ -294,8 +293,8 @@ fn read_or_skip(
 /// The images of every document in one render, each file read and decoded once.
 #[derive(Default)]
 pub(crate) struct ImageCache {
-  keys: HashMap<Arc<str>, usize>,
-  decoded: IndexMap<Url, ImageSource>,
+  keys: HashMap<Arc<str>, Arc<Url>>,
+  decoded: HashMap<Arc<Url>, ImageSource>,
 }
 
 impl ImageCache {
@@ -307,15 +306,14 @@ impl ImageCache {
     sandbox: &mut Sandbox,
     warnings: &mut Vec<String>,
   ) -> Result<(), ResourceError> {
-    if let Some(&index) = self.keys.get(written.as_str()) {
-      let (kept, _) = self.decoded.get_index(index).expect("stored image");
-      if *kept != url {
+    if let Some(kept) = self.keys.get(written.as_str()) {
+      if **kept != url {
         warnings.push(format!("`{written}` names {kept} in one document and {url} in another, so both draw {kept}. Give the files different names."));
       }
       return Ok(());
     }
-    let index = match self.decoded.get_index_of(&url) {
-      Some(index) => index,
+    let url = match self.decoded.get_key_value(&url) {
+      Some((url, _)) => Arc::clone(url),
       None => {
         let Some(bytes) = read_or_skip(&url, sandbox, warnings)? else {
           return Ok(());
@@ -327,12 +325,14 @@ impl ImageCache {
             return Ok(());
           }
         };
-        self.decoded.insert_full(url, image).0
+        let url = Arc::new(url);
+
+        self.decoded.insert(Arc::clone(&url), image);
+        url
       }
     };
-    let (url, _) = self.decoded.get_index(index).expect("stored image");
     log::debug!(target: "takumi::image", "loaded {url}");
-    self.keys.insert(Arc::from(written), index);
+    self.keys.insert(Arc::from(written), url);
     Ok(())
   }
 
@@ -341,7 +341,7 @@ impl ImageCache {
     self
       .keys
       .into_iter()
-      .map(|(key, index)| (key, self.decoded[index].clone()))
+      .map(|(key, url)| (key, self.decoded[&url].clone()))
       .collect()
   }
 }

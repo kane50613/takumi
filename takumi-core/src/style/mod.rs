@@ -16,4 +16,4 @@ pub use properties::*;
 pub use rules::page_rule;
 pub use rules::*;
 pub use tw::*;
-pub use values::{math, *};
+pub use values::{math, number, *};

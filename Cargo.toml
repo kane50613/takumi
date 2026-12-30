@@ -19,14 +19,10 @@ members = [
 exclude = ["**/node_modules/**", "fuzz"]
 
 [workspace.dependencies]
-arc-swap = "1"
 bitflags = "2.13"
-bumpalo = "3.20"
 criterion = "0.8"
 cssparser = "0.38"
-data-url = "0.3"
 fdeflate = "0.3"
-indexmap = "2.14"
 js-sys = "0.3"
 log = "0.4"
 napi-build = "2"
@@ -38,7 +34,6 @@ rayon = "1.12"
 rustc-hash = "2.1"
 selectors = "0.44"
 serde-wasm-bindgen = "0.6"
-serde_bytes = "0.11"
 serde_json = "1"
 siphasher = "1"
 thin-vec = "0.2"
@@ -69,10 +64,6 @@ features = ["zlib-rs"]
 [workspace.dependencies.clap]
 version = "4.6"
 features = ["derive"]
-
-[workspace.dependencies.imagesize]
-version = "0.15"
-default-features = false
 
 [workspace.dependencies.napi]
 version = "3"
@@ -128,6 +119,7 @@ features = ["serde"]
 
 [workspace.dependencies.brotli-decompressor]
 version = "6.4"
+default-features = false
 
 [workspace.dependencies.xxhash-rust]
 version = "0.8"
@@ -207,8 +199,6 @@ incremental = true
 # Size-optimizing them is perf-neutral (verified via the napi JS bench). Hot
 # raster and shaping stay at opt-level 3, as do the exceptions below.
 # The package.json of each WASM package lowers every dependency with no entry here to "s".
-[profile.release.package.imagesize]
-opt-level = "z"
 [profile.release.package.cssparser]
 opt-level = "z"
 [profile.release.package.selectors]

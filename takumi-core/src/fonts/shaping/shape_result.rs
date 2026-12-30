@@ -11,7 +11,7 @@ use super::{
 };
 use crate::{
   fonts::{font::Font, simple_font_data::SimpleFontData},
-  layout_unit::{FixedPoint, InlineLayoutUnit, LayoutUnit, TextRunLayoutUnit},
+  layout_unit::{InlineLayoutUnit, LayoutUnit, TextRunLayoutUnit},
   style::{Direction as TextDirection, TabSize, TextJustify},
 };
 
@@ -596,7 +596,7 @@ impl ShapeResult {
         if next_character_index <= character_index {
           if next_character_index < character_index {
             let x_position = if is_rtl {
-              total_advance.to_ceil::<LayoutUnit>()
+              total_advance.ceil_to_layout()
             } else {
               last_x_position
             };
@@ -608,7 +608,7 @@ impl ShapeResult {
             }
           }
 
-          last_x_position = total_advance.to_ceil::<LayoutUnit>();
+          last_x_position = total_advance.ceil_to_layout();
           character_position[character_index as usize].set_cached_data(
             last_x_position,
             true,
@@ -623,7 +623,7 @@ impl ShapeResult {
 
     if next_character_index < num_characters {
       let x_position = if is_rtl {
-        total_advance.to_ceil::<LayoutUnit>()
+        total_advance.ceil_to_layout()
       } else {
         last_x_position
       };
@@ -991,7 +991,7 @@ fn harfbuzz_position_to_float(value: i32) -> f32 {
 
 /// Blink's `HarfBuzzPositionToTextLayoutUnit`.
 fn harfbuzz_position_to_text_layout_unit(value: i32) -> TextRunLayoutUnit {
-  TextRunLayoutUnit::from_fixed(16, i128::from(value))
+  TextRunLayoutUnit::from_raw_value(value)
 }
 
 /// Blink's `SafeToBreakBefore`.
