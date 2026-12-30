@@ -404,6 +404,26 @@ fn text_reordered_clusters() {
   render_pinned(unicode);
 }
 
+/// The accents of the first `g` show in another order than they are written, so its glyph is kept
+/// for that text before the plain one is, here in a variable font away from its default.
+#[test]
+fn text_reordered_clusters_of_a_variable_font() {
+  let mut fonts = Fonts::default();
+  register(
+    &mut fonts,
+    "../assets/fonts/noto-sans/NotoSansTC-VariableFont_wght.woff2",
+  );
+
+  let node = parse("<p style=\"font-weight: 650\">\u{1e7}\u{323} g</p>");
+  let mut options = single(&fonts, node, (300, 100));
+  // The font has no dot below.
+  options.uncovered_text = UncoveredText::Blank;
+  let haystack = inflated_text(&render_pinned(options));
+
+  assert!(haystack.contains("/FontFile2"));
+  assert!(haystack.contains("<0067>"));
+}
+
 /// The background of `<body>` covers the page area of every page, a gradient running on from page to
 /// page.
 #[test]

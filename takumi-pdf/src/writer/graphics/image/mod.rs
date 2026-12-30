@@ -14,7 +14,7 @@ use std::{
 use pdf_writer::{Filter, Finish, Name, Ref, Str};
 use takumi_core::resources::{
   image::DecodeFailure,
-  png_reader::{ColorType, PngReader},
+  png_reader::{ColorType, Header, PngReader},
 };
 use takumi_core::resources::{image::Orientation, webp_reader::WebpReader};
 
@@ -31,33 +31,17 @@ use crate::writer::{
   util::cache_key,
 };
 
-/// The number of bits per color component.
-#[derive(Debug, Hash, Eq, PartialEq, Copy, Clone)]
-pub enum BitsPerComponent {
-  /// Eight bits per component.
-  Eight,
-  /// Sixteen bits per component.
-  Sixteen,
-}
-
-impl BitsPerComponent {
-  fn as_u8(&self) -> u8 {
-    match self {
-      BitsPerComponent::Eight => 8,
-      BitsPerComponent::Sixteen => 16,
-    }
-  }
-}
-
 struct SampledRepr {
   color_channel: Vec<u8>,
+  /// In samples of 16 bits where the colors are, and of 8 bits otherwise.
   alpha_channel: Option<Vec<u8>>,
-  bits_per_component: BitsPerComponent,
+  bits_per_component: u8,
+  /// The colors that `color_channel` holds indexes of.
+  palette: Option<Vec<u8>>,
 }
 
 struct JpegRepr {
   data: Data,
-  bits_per_component: BitsPerComponent,
   invert_cmyk: bool,
 }
 
@@ -70,9 +54,17 @@ enum Repr {
 impl Repr {
   fn bits_per_component(&self) -> u8 {
     match self {
-      Repr::Sampled(s) => s.bits_per_component.as_u8(),
-      Repr::Jpeg(j) => j.bits_per_component.as_u8(),
-      Repr::Png(p, _) => p.header.bit_depth,
+      Repr::Sampled(sampled) => sampled.bits_per_component,
+      Repr::Jpeg(_) => 8,
+      Repr::Png(png, _) => png.header.bit_depth,
+    }
+  }
+
+  fn palette(&self) -> Option<&[u8]> {
+    match self {
+      Repr::Sampled(sampled) => sampled.palette.as_deref(),
+      Repr::Jpeg(_) => None,
+      Repr::Png(png, data) => png.palette(data.as_ref()),
     }
   }
 }
@@ -159,11 +151,7 @@ impl Image {
     let (metadata, invert_cmyk) = jpeg_metadata(data.as_ref())?;
 
     Ok(Self(Arc::new(ImageRepr {
-      inner: Ok(Repr::Jpeg(JpegRepr {
-        data,
-        bits_per_component: BitsPerComponent::Eight,
-        invert_cmyk,
-      })),
+      inner: Ok(Repr::Jpeg(JpegRepr { data, invert_cmyk })),
       metadata,
       sip: hash,
       interpolate,
@@ -232,7 +220,8 @@ impl Image {
       inner: Ok(Repr::Sampled(SampledRepr {
         color_channel,
         alpha_channel,
-        bits_per_component: BitsPerComponent::Eight,
+        bits_per_component: 8,
+        palette: None,
       })),
       metadata,
       sip: hash,
@@ -242,18 +231,18 @@ impl Image {
 
   /// The bytes the encoded streams hold.
   pub(crate) fn estimated_bytes(&self) -> usize {
-    match &self.0.inner {
-      Ok(Repr::Sampled(sampled)) => {
-        sampled.color_channel.len()
-          + sampled
-            .alpha_channel
-            .as_ref()
-            .map_or(0, |alpha| alpha.len())
+    let Ok(repr) = &self.0.inner else {
+      return 0;
+    };
+    let data = match repr {
+      Repr::Sampled(sampled) => {
+        sampled.color_channel.len() + sampled.alpha_channel.as_ref().map_or(0, Vec::len)
       }
-      Ok(Repr::Jpeg(jpeg)) => jpeg.data.as_ref().len(),
-      Ok(Repr::Png(png, data)) => png.len() + png.palette(data.as_ref()).map_or(0, <[u8]>::len),
-      Err(_) => 0,
-    }
+      Repr::Jpeg(jpeg) => jpeg.data.as_ref().len(),
+      Repr::Png(png, _) => png.len(),
+    };
+
+    data + repr.palette().map_or(0, <[u8]>::len)
   }
 
   /// Return the size of the image.
@@ -320,7 +309,7 @@ impl Cacheable for Image {
           s_mask.interpolate(true);
         }
 
-        s_mask.bits_per_component(repr.bits_per_component() as i32);
+        s_mask.bits_per_component(repr.bits_per_component().max(8).into());
         s_mask.finish();
         sc.output.stream(chunk, mask_data);
         soft_mask_id
@@ -350,9 +339,7 @@ impl Cacheable for Image {
     image_x_object.width(self.size().0 as i32);
     image_x_object.height(self.size().1 as i32);
 
-    if let Repr::Png(png, data) = repr
-      && let Some(palette) = png.palette(data.as_ref())
-    {
+    if let Some(palette) = repr.palette() {
       let mut indexed = image_x_object.insert(Name(b"ColorSpace")).array();
 
       indexed.item(Name(b"Indexed"));
@@ -421,30 +408,77 @@ fn decode_png(data: Data) -> Result<Repr, String> {
     return Ok(Repr::Png(png, data));
   }
 
-  let mut reader = PngReader::new(data.as_ref()).map_err(|error| error.to_string())?;
-  if reader.header.bit_depth == 16 {
-    return read_16_bit(&mut reader).map_err(|error| error.to_string());
-  }
-
-  let mut pixels = reader.read_rgba().map_err(|error| error.to_string())?;
-  let color = if png_color_space(reader.header.color_type) == ColorSpace::Gray {
-    // Each gray level is repeated in the three color channels.
-    let count = pixels.len() / 4;
-    for pixel in 0..count {
-      pixels[pixel * 2] = pixels[pixel * 4];
-      pixels[pixel * 2 + 1] = pixels[pixel * 4 + 3];
-    }
-    pixels.truncate(count * 2);
-    ColorType::GrayscaleAlpha
-  } else {
-    ColorType::Rgba
-  };
-
-  Ok(Repr::sampled(pixels, color, BitsPerComponent::Eight))
+  PngReader::new(data.as_ref())
+    .and_then(|mut reader| match reader.header {
+      Header {
+        color_type: ColorType::Rgb | ColorType::Rgba,
+        bit_depth: 8,
+        ..
+      } if reader.has_alpha() => Ok(Repr::sampled(reader.read_rgba()?, ColorType::Rgba, 8)),
+      Header {
+        color_type: ColorType::Grayscale | ColorType::Indexed,
+        bit_depth: ..=8,
+        ..
+      } => read_indexes(&mut reader),
+      _ => read_samples(&mut reader),
+    })
+    .map_err(|error| error.to_string())
 }
 
-/// The pixels of a PNG with 16-bit samples, which a PDF stores as they are.
-fn read_16_bit(reader: &mut PngReader<'_>) -> Result<Repr, DecodeFailure> {
+/// The pixels of a PNG with one sample each, a gray level or a palette index, as deep as they are.
+fn read_indexes(reader: &mut PngReader<'_>) -> Result<Repr, DecodeFailure> {
+  let depth = usize::from(reader.header.bit_depth);
+  let width = reader.size().0 as usize;
+  let pixels = reader.frame_pixels()?;
+  let stride = (width * depth).div_ceil(8);
+  let palette = (reader.header.color_type == ColorType::Indexed)
+    .then(|| reader.palette().ok_or(DecodeFailure::Malformed))
+    .transpose()?
+    .map(|palette| palette[..palette.len().min(3 << depth)].to_vec());
+  let colors = reader.colors();
+  let mut samples = vec![0; pixels / width * stride];
+  let mut alpha = vec![u8::MAX; if reader.has_alpha() { pixels } else { 0 }];
+
+  reader.read_rows(&mut |row| {
+    let target = &mut samples[row.y * stride..][..stride];
+    let sample = |index: usize| {
+      let bit = index * depth;
+
+      row.samples[bit / 8] >> (8 - depth - bit % 8) & (u8::MAX >> (8 - depth))
+    };
+
+    if row.step == 1 && row.x == 0 {
+      target.copy_from_slice(row.samples);
+    } else {
+      for index in 0..row.width {
+        let bit = (row.x + index * row.step) * depth;
+
+        target[bit / 8] |= sample(index) << (8 - depth - bit % 8);
+      }
+    }
+
+    if !alpha.is_empty() {
+      for index in 0..row.width {
+        alpha[row.y * width + row.x + index * row.step] = colors.alpha(sample(index));
+      }
+    }
+  })?;
+
+  Ok(Repr::Sampled(SampledRepr {
+    color_channel: deflate_encode(&samples),
+    alpha_channel: alpha
+      .iter()
+      .any(|&alpha| alpha != u8::MAX)
+      .then(|| deflate_encode(&alpha)),
+    bits_per_component: depth as u8,
+    palette,
+  }))
+}
+
+/// The pixels of a PNG with samples of whole bytes, which a PDF stores as they are.
+fn read_samples(reader: &mut PngReader<'_>) -> Result<Repr, DecodeFailure> {
+  let depth = reader.header.bit_depth;
+  let sample = usize::from(depth / 8);
   let width = reader.size().0 as usize;
   let has_alpha = reader.has_alpha();
   let color = match png_color_space(reader.header.color_type) {
@@ -454,10 +488,11 @@ fn read_16_bit(reader: &mut PngReader<'_>) -> Result<Repr, DecodeFailure> {
     _ => ColorType::Rgb,
   };
   let (source, stride) = (
-    reader.header.color_type.channels() * 2,
-    color.channels() * 2,
+    reader.header.color_type.channels() * sample,
+    color.channels() * sample,
   );
   let colors = reader.colors();
+  let has_transparent_color = source < stride;
   let mut pixels = vec![u8::MAX; reader.frame_pixels()? * stride];
 
   reader.read_rows(&mut |row| {
@@ -467,12 +502,12 @@ fn read_16_bit(reader: &mut PngReader<'_>) -> Result<Repr, DecodeFailure> {
       let pixel = &mut pixels[(first + index * row.step) * stride..][..stride];
 
       pixel[..source].copy_from_slice(samples);
-      if colors.is_transparent(samples) {
+      if has_transparent_color && colors.is_transparent(samples) {
         pixel[source..].fill(0);
       }
     }
   })?;
-  Ok(Repr::sampled(pixels, color, BitsPerComponent::Sixteen))
+  Ok(Repr::sampled(pixels, color, depth))
 }
 
 fn jpeg_metadata(data: &[u8]) -> Result<(ImageMetadata, bool), String> {
@@ -517,17 +552,13 @@ fn decode_webp(data: Data) -> Result<Repr, String> {
   let first_frame = WebpReader::new(data.as_ref())
     .and_then(WebpReader::read_rgba)
     .map_err(|e| e.to_string())?;
-  Ok(Repr::sampled(
-    first_frame,
-    ColorType::Rgba,
-    BitsPerComponent::Eight,
-  ))
+  Ok(Repr::sampled(first_frame, ColorType::Rgba, 8))
 }
 
 impl Repr {
-  fn sampled(mut pixels: Vec<u8>, color: ColorType, bits_per_component: BitsPerComponent) -> Self {
+  fn sampled(mut pixels: Vec<u8>, color: ColorType, bits_per_component: u8) -> Self {
     let alpha_channel = if matches!(color, ColorType::Rgba | ColorType::GrayscaleAlpha) {
-      let sample = usize::from(bits_per_component.as_u8() / 8);
+      let sample = usize::from(bits_per_component / 8);
       let stride = color.channels() * sample;
       let colors = stride - sample;
       let mut alpha = Vec::with_capacity(pixels.len() / stride * sample);
@@ -539,8 +570,7 @@ impl Repr {
         dest += colors;
       }
       pixels.truncate(dest);
-      (bits_per_component == BitsPerComponent::Sixteen || alpha.iter().any(|&a| a != 255))
-        .then(|| deflate_encode(&alpha))
+      (bits_per_component == 16 || alpha.iter().any(|&a| a != 255)).then(|| deflate_encode(&alpha))
     } else {
       None
     };
@@ -548,42 +578,44 @@ impl Repr {
       color_channel: deflate_encode(&pixels),
       alpha_channel,
       bits_per_component,
+      palette: None,
     })
   }
 }
 
 #[cfg(test)]
 mod tests {
-  use super::{BitsPerComponent, ColorType, Image, Repr, deflate_encode};
+  use super::{ColorType, Data, Image, Repr, decode_png, deflate_encode};
   use std::sync::Arc;
+  use takumi_core::resources::deflate::crc32;
 
   #[test]
   fn split_samples_preserves_channel_order_and_depth() {
     for (color, depth, input, pixels, alpha) in [
       (
         ColorType::Rgba,
-        BitsPerComponent::Eight,
+        8,
         &[1, 2, 3, 4, 5, 6, 7, 8][..],
         &[1, 2, 3, 5, 6, 7][..],
         &[4, 8][..],
       ),
       (
         ColorType::GrayscaleAlpha,
-        BitsPerComponent::Eight,
+        8,
         &[1, 255, 2, 255],
         &[1, 2],
         &[],
       ),
       (
         ColorType::GrayscaleAlpha,
-        BitsPerComponent::Sixteen,
+        16,
         &[1, 2, 3, 4, 5, 6, 7, 8],
         &[1, 2, 5, 6],
         &[3, 4, 7, 8],
       ),
       (
         ColorType::Rgba,
-        BitsPerComponent::Sixteen,
+        16,
         &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 255, 255],
         &[1, 2, 3, 4, 5, 6, 9, 10, 11, 12, 13, 14],
         &[7, 8, 255, 255],
@@ -598,6 +630,97 @@ mod tests {
         (!alpha.is_empty()).then(|| deflate_encode(alpha))
       );
       assert_eq!(image.bits_per_component, depth);
+    }
+  }
+
+  /// A PNG of 13 by 11 pixels with one sample each, that has a pattern and the `chunks`.
+  fn png(color_type: ColorType, depth: u8, interlaced: bool, chunks: &[(&[u8; 4], &[u8])]) -> Data {
+    const PASSES: [([u32; 2], [u32; 2]); 7] = [
+      ([0, 0], [8, 8]),
+      ([4, 0], [8, 8]),
+      ([0, 4], [4, 8]),
+      ([2, 0], [4, 4]),
+      ([0, 2], [2, 4]),
+      ([1, 0], [2, 2]),
+      ([0, 1], [1, 2]),
+    ];
+    let passes = if interlaced {
+      &PASSES[..]
+    } else {
+      &[([0, 0], [1, 1])]
+    };
+    let mut rows = Vec::new();
+
+    for &([left, top], [across, down]) in passes {
+      for y in (top..11).step_by(down as usize) {
+        rows.push(0);
+
+        let xs: Vec<_> = (left..13).step_by(across as usize).collect();
+
+        rows.extend(xs.chunks(8 / usize::from(depth)).map(|xs| {
+          xs.iter().zip(0..).fold(0_u8, |byte, (x, index)| {
+            let sample = (x * 5 + y * 3 + x * y) as u8 & (u8::MAX >> (8 - depth));
+
+            byte | sample << (8 - depth - index * depth)
+          })
+        }));
+      }
+    }
+
+    let mut header = [0, 0, 0, 13, 0, 0, 0, 11, depth, color_type as u8, 0, 0, 0];
+    header[12] = u8::from(interlaced);
+
+    let data = fdeflate::compress_to_vec(&rows);
+    let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+    let chunks = [(b"IHDR", &header[..])]
+      .into_iter()
+      .chain(chunks.iter().copied())
+      .chain([(b"IDAT", &data[..]), (b"IEND", &[])]);
+
+    for (id, data) in chunks {
+      png.extend((data.len() as u32).to_be_bytes());
+      png.extend(id);
+      png.extend(data);
+      png.extend(crc32(crc32(0, id), data).to_be_bytes());
+    }
+    Arc::new(png).into()
+  }
+
+  #[test]
+  fn an_interlaced_image_keeps_its_depth() {
+    let palette: Vec<u8> = (0..=255)
+      .flat_map(|index| [index, 0, 255 - index])
+      .collect();
+
+    for depth in [1, 2, 4, 8] {
+      for color_type in [ColorType::Grayscale, ColorType::Indexed] {
+        let palette = &palette[..3 << depth];
+        let is_indexed = color_type == ColorType::Indexed;
+        let chunks = [(b"PLTE", palette)];
+        let transparent = [(b"tRNS", if is_indexed { &[0][..] } else { &[0, 0] })];
+        let chunks = if is_indexed { &chunks[..] } else { &[] };
+        let read = |interlaced, chunks: &[_]| {
+          let Ok(Repr::Sampled(image)) = decode_png(png(color_type, depth, interlaced, chunks))
+          else {
+            unreachable!()
+          };
+
+          image
+        };
+        // An image without `tRNS` that is not interlaced is embedded as it is.
+        let plain = read(false, &[chunks, &transparent].concat());
+        let interlaced = read(true, chunks);
+
+        assert_eq!(interlaced.color_channel, plain.color_channel);
+        assert_eq!(interlaced.alpha_channel, None);
+        assert_eq!(interlaced.bits_per_component, depth);
+        assert_eq!(interlaced.palette.as_deref(), is_indexed.then_some(palette));
+        assert_eq!(
+          read(true, &[chunks, &transparent].concat()).alpha_channel,
+          plain.alpha_channel
+        );
+        assert!(plain.alpha_channel.is_some());
+      }
     }
   }
 

@@ -5,9 +5,9 @@
 mod cff;
 mod outline;
 
-use std::borrow::Cow;
+use std::{borrow::Cow, collections::hash_map::Entry};
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use skrifa::{
   FontRef, GlyphId, Tag,
   instance::LocationRef,
@@ -66,6 +66,40 @@ impl GlyphRemapper {
   pub(crate) fn old_ids(&self) -> &[u16] {
     &self.old_ids
   }
+
+  /// The original ID of each glyph in the subset, and the lowest new ID it is kept under, which is
+  /// not always the one of [`Self::remap`].
+  fn with_first(&self) -> impl Iterator<Item = (u16, u16)> {
+    let mut first = FxHashMap::default();
+
+    self
+      .old_ids
+      .iter()
+      .zip(0..)
+      .map(move |(&old, new)| (old, *first.entry(old).or_insert(new)))
+  }
+}
+
+/// How many more bytes a subset may read, over all its glyphs, where the font can name the same
+/// ones again. Real fonts read about twice what their outlines take.
+struct Budget(usize);
+
+impl Budget {
+  fn new(outlines: usize) -> Self {
+    /// 65,536 points of five bytes, each with a contour end of two. A small font may hold such a
+    /// glyph too.
+    const LARGEST_GLYPH: usize = 7 << 16;
+
+    Self(outlines.saturating_mul(16).saturating_add(LARGEST_GLYPH))
+  }
+
+  fn read<'a>(&mut self, data: &'a [u8]) -> Option<&'a [u8]> {
+    let left = self.0.checked_sub(data.len() + 1);
+    // Nothing is read after what was too much.
+    self.0 = left.unwrap_or_default();
+
+    left.map(|_| data)
+  }
 }
 
 /// Subsets `font` to `glyphs`, or returns `None` if one of them cannot be read.
@@ -74,20 +108,27 @@ pub(crate) fn subset(
   location: LocationRef<'_>,
   mut glyphs: GlyphRemapper,
 ) -> Option<Vec<u8>> {
-  let source = GlyphSource::new(font);
+  let source = match (font.glyf(), font.loca(None)) {
+    (Ok(glyf), Ok(loca)) => Some(GlyphSource { glyf, loca }),
+    _ => None,
+  };
 
-  if let Some(source) = &source {
-    source.add_components(&mut glyphs);
-  } else if let Ok(cff) = font.cff() {
-    return cff::subset(&cff, &glyphs);
+  if source.is_none()
+    && let Ok(cff) = font.cff()
+  {
+    return cff::subset(font, &cff, &glyphs);
   }
 
   let copied = source.filter(|_| location.is_default());
   let is_copied = copied.is_some();
-  let outlines = match copied {
-    Some(source) => source.copy(font, &glyphs)?,
+  let mut outlines = match copied {
+    Some(source) => {
+      source.add_components(&mut glyphs)?;
+      source.copy(font, &glyphs)?
+    }
     None => outline::instance(font, location, &glyphs)?,
   };
+  outlines.refer_to_repeated(&glyphs)?;
 
   let table = |tag| Some(font.table_data(Tag::new(tag))?.as_bytes());
   let (glyf, loca, is_long) = write_glyphs(&outlines.glyphs);
@@ -100,7 +141,8 @@ pub(crate) fn subset(
     .copy_from_slice(&[0, u8::from(is_long)]);
 
   let mut hhea = table(b"hhea")?.to_vec();
-  *hhea.last_chunk_mut()? = long_metrics.to_be_bytes();
+  hhea.resize(hhea.len().max(36), 0);
+  hhea[34..36].copy_from_slice(&long_metrics.to_be_bytes());
 
   let mut maxp = vec![0, 1, 0, 0];
   maxp.extend(glyphs.num_gids().to_be_bytes());
@@ -121,12 +163,13 @@ pub(crate) fn subset(
     }
   }
 
-  if let Some(name) = table(b"name") {
-    tables.push((*b"name", subset_names(name)?));
+  // A viewer draws the glyphs without these.
+  if let Some(name) = table(b"name").and_then(subset_names) {
+    tables.push((*b"name", name));
   }
 
-  if let Some(post) = table(b"post") {
-    tables.push((*b"post", subset_glyph_names(post, &glyphs)?));
+  if let Some(post) = table(b"post").and_then(|post| subset_glyph_names(post, &glyphs)) {
+    tables.push((*b"post", post));
   }
 
   Some(write_font(tables))
@@ -134,11 +177,60 @@ pub(crate) fn subset(
 
 /// What the subset holds for each glyph, in the order of the new IDs.
 struct Outlines<'a> {
+  /// Empty for a glyph kept before.
   glyphs: Vec<Cow<'a, [u8]>>,
   /// Advance and left side bearing.
   metrics: Vec<(u16, i16)>,
   /// The `maxp` table after its glyph count.
   limits: Cow<'a, [u8]>,
+}
+
+impl Outlines<'_> {
+  /// Makes each glyph that was kept before a composite of the first one.
+  fn refer_to_repeated(&mut self, glyphs: &GlyphRemapper) -> Option<()> {
+    let mut has_repeated = false;
+
+    for (new, (_, first)) in glyphs.with_first().enumerate() {
+      let Some((bounds, _)) = self
+        .glyphs
+        .get(usize::from(first))
+        .filter(|_| new != usize::from(first))
+        .and_then(|glyph| glyph.get(2..)?.split_first_chunk::<8>())
+      else {
+        continue;
+      };
+      let flags = CompositeGlyphFlags::ARGS_ARE_XY_VALUES | CompositeGlyphFlags::USE_MY_METRICS;
+      let mut composite = vec![0xff, 0xff];
+
+      composite.extend(bounds);
+      composite.extend(flags.bits().to_be_bytes());
+      composite.extend(first.to_be_bytes());
+      // No offset.
+      composite.extend([0, 0]);
+      self.glyphs[new] = composite.into();
+      has_repeated = true;
+    }
+
+    if has_repeated {
+      // `maxPoints` to `maxCompositeContours`, `maxComponentElements` and `maxComponentDepth`
+      let [points, contours, composite_points, composite_contours] =
+        [0, 2, 4, 6].map(|at| read_u16(&self.limits, at));
+      let limits = self.limits.to_mut();
+
+      for (at, limit) in [
+        (4, composite_points?.max(points?)),
+        (6, composite_contours?.max(contours?)),
+        (22, read_u16(limits, 22)?.max(1)),
+        (24, read_u16(limits, 24)?.saturating_add(1)),
+      ] {
+        limits
+          .get_mut(at..at + 2)?
+          .copy_from_slice(&limit.to_be_bytes());
+      }
+    }
+
+    Some(())
+  }
 }
 
 struct GlyphSource<'a> {
@@ -147,30 +239,36 @@ struct GlyphSource<'a> {
 }
 
 impl<'a> GlyphSource<'a> {
-  fn new(font: &FontRef<'a>) -> Option<Self> {
-    Some(Self {
-      glyf: font.glyf().ok()?,
-      loca: font.loca(None).ok()?,
-    })
+  /// The data of a glyph, empty where `loca` gives it none or a range that is not in the table.
+  fn glyph(&self, id: u16) -> &'a [u8] {
+    let offset = |at| Some(self.loca.get_raw(at)? as usize);
+    let at = usize::from(id);
+
+    offset(at)
+      .zip(offset(at + 1))
+      .and_then(|(start, end)| self.glyf.offset_data().as_bytes().get(start..end))
+      .unwrap_or_default()
   }
 
-  fn glyph(&self, id: u16) -> Option<&'a [u8]> {
-    let start = self.loca.get_raw(id.into())? as usize;
-    let end = self.loca.get_raw(usize::from(id) + 1)? as usize;
-
-    self.glyf.offset_data().as_bytes().get(start..end)
-  }
-
-  /// Adds the glyphs that composite glyphs are made of.
-  fn add_components(&self, glyphs: &mut GlyphRemapper) {
+  /// Adds the glyphs that composite glyphs are made of. `None` if the glyphs share so much data that
+  /// they are over the budget.
+  fn add_components(&self, glyphs: &mut GlyphRemapper) -> Option<()> {
+    let mut budget = Budget::new(self.glyf.offset_data().len());
     let mut pending = glyphs.old_ids.clone();
+    let mut walked = FxHashSet::default();
 
     while let Some(id) = pending.pop() {
+      if !walked.insert(id) {
+        continue;
+      }
+
       glyphs.remap(id);
 
-      let Some(glyph) = self.glyph(id).filter(|glyph| is_composite(glyph)) else {
+      let glyph = budget.read(self.glyph(id))?;
+
+      if !is_composite(glyph) {
         continue;
-      };
+      }
 
       pending.extend(
         components(glyph)
@@ -180,10 +278,14 @@ impl<'a> GlyphSource<'a> {
           .filter(|&component| glyphs.get(component).is_none()),
       );
     }
+
+    Some(())
   }
 
   fn copy(&self, font: &FontRef<'a>, glyphs: &GlyphRemapper) -> Option<Outlines<'a>> {
-    let hmtx = font.hmtx().ok()?;
+    let metrics = font.h_glyph_metric_records().ok();
+    // A component is the copy that holds the outline, so that it adds no level.
+    let new_ids: FxHashMap<_, _> = glyphs.with_first().collect();
     let mut outlines = Outlines {
       glyphs: Vec::with_capacity(glyphs.old_ids.len()),
       metrics: Vec::with_capacity(glyphs.old_ids.len()),
@@ -194,19 +296,28 @@ impl<'a> GlyphSource<'a> {
         .into(),
     };
 
-    for &id in &glyphs.old_ids {
-      let glyph = self.glyph(id)?;
+    for (new, (id, first)) in glyphs.with_first().enumerate() {
+      let glyph = self.glyph(id);
 
-      outlines.glyphs.push(if is_composite(glyph) {
-        remap_components(glyph, glyphs)?.into()
+      outlines.glyphs.push(if new != usize::from(first) {
+        Cow::default()
+      } else if is_composite(glyph) {
+        // A glyph that is cut short is empty.
+        remap_components(glyph, &new_ids).unwrap_or_default().into()
       } else {
         glyph.into()
       });
 
       let id = GlyphId::from(id);
+      let advance = metrics.as_ref().and_then(|metrics| metrics.advance(id));
+      let bearing = metrics
+        .as_ref()
+        .and_then(|metrics| metrics.side_bearing(id));
+
+      // What is missing is 0 to skrifa too, which moves the glyph by its bearing.
       outlines
         .metrics
-        .push((hmtx.advance(id)?, hmtx.side_bearing(id)?));
+        .push((advance.unwrap_or_default(), bearing.unwrap_or_default()));
     }
 
     Some(outlines)
@@ -256,12 +367,12 @@ fn components(glyph: &[u8]) -> (Vec<usize>, Option<usize>) {
   (places, None)
 }
 
-fn remap_components(glyph: &[u8], glyphs: &GlyphRemapper) -> Option<Vec<u8>> {
+fn remap_components(glyph: &[u8], new_ids: &FxHashMap<u16, u16>) -> Option<Vec<u8>> {
   let (places, end) = components(glyph);
   let mut remapped = glyph.get(..end?)?.to_vec();
 
   for at in places {
-    let new = glyphs.get(read_u16(glyph, at)?)?;
+    let new = new_ids.get(&read_u16(glyph, at)?)?;
     remapped
       .get_mut(at..at + 2)?
       .copy_from_slice(&new.to_be_bytes());
@@ -334,34 +445,52 @@ fn subset_names(name: &[u8]) -> Option<Cow<'_, [u8]>> {
 
   let count = usize::from(read_u16(name, 2)?);
   let strings = name.get(usize::from(read_u16(name, 4)?)..)?;
+  let mut budget = Budget::new(strings.len());
   let mut records = Vec::new();
+  let mut storage = Vec::new();
+  let mut offsets = FxHashMap::default();
 
-  for record in name.get(6..6 + count * RECORD_LEN)?.chunks(RECORD_LEN) {
+  for record in name.get(6..)?.chunks_exact(RECORD_LEN).take(count) {
     let platform = read_u16(record, 0)?;
     let is_unicode = platform == 0 || platform == 3 && matches!(read_u16(record, 2)?, 0 | 1 | 10);
 
-    if is_unicode && matches!(read_u16(record, 6)?, 0..=9 | 11..=14) {
-      records.push(record);
+    if !is_unicode || !matches!(read_u16(record, 6)?, 0..=9 | 11..=14) {
+      continue;
     }
+
+    let start = usize::from(read_u16(record, 10)?);
+    // A string that is not there goes without its record.
+    let Some(string) = strings
+      .get(start..start + usize::from(read_u16(record, 8)?))
+      .and_then(|string| budget.read(string))
+    else {
+      continue;
+    };
+    let offset = match offsets.entry(string) {
+      Entry::Occupied(offset) => *offset.get(),
+      Entry::Vacant(entry) => {
+        let Ok(offset) = u16::try_from(storage.len()) else {
+          continue;
+        };
+
+        storage.extend_from_slice(string);
+        *entry.insert(offset)
+      }
+    };
+
+    records.push((&record[..10], offset));
   }
 
   let mut subset = vec![0, 0];
   subset.extend((records.len() as u16).to_be_bytes());
-  subset.extend(((6 + records.len() * RECORD_LEN) as u16).to_be_bytes());
+  subset.extend(
+    u16::try_from(6 + records.len() * RECORD_LEN)
+      .ok()?
+      .to_be_bytes(),
+  );
 
-  let mut storage = Vec::new();
-  let mut offsets = FxHashMap::default();
-
-  for record in records {
-    let start = usize::from(read_u16(record, 10)?);
-    let string = strings.get(start..start + usize::from(read_u16(record, 8)?))?;
-    let offset = *offsets.entry(string).or_insert_with(|| {
-      let offset = storage.len() as u16;
-      storage.extend_from_slice(string);
-      offset
-    });
-
-    subset.extend_from_slice(&record[..10]);
+  for (record, offset) in records {
+    subset.extend_from_slice(record);
     subset.extend(offset.to_be_bytes());
   }
 
@@ -383,7 +512,8 @@ fn subset_glyph_names<'a>(post: &'a [u8], glyphs: &GlyphRemapper) -> Option<Cow<
   let (indexes, mut strings) = post.get(HEADER_LEN + 2..)?.split_at_checked(2 * count)?;
   let mut names = Vec::new();
 
-  while let Some((&len, rest)) = strings.split_first()
+  while names.len() < count
+    && let Some((&len, rest)) = strings.split_first()
     && len != 0
     && let Some((name, rest)) = rest.split_at_checked(len.into())
   {
@@ -395,21 +525,25 @@ fn subset_glyph_names<'a>(post: &'a [u8], glyphs: &GlyphRemapper) -> Option<Cow<
   subset.extend(glyphs.num_gids().to_be_bytes());
 
   let mut storage = Vec::new();
-  let mut next = STANDARD_NAMES;
+  let mut new_indexes = FxHashMap::default();
 
   for &id in &glyphs.old_ids {
-    let index = read_u16(indexes, 2 * usize::from(id))?;
+    // The table may name fewer glyphs than there are.
+    let mut index = read_u16(indexes, 2 * usize::from(id)).unwrap_or(0);
 
-    let Some(custom) = index.checked_sub(STANDARD_NAMES) else {
-      subset.extend(index.to_be_bytes());
-      continue;
-    };
+    if let Some(custom) = index.checked_sub(STANDARD_NAMES) {
+      let next = STANDARD_NAMES.checked_add(new_indexes.len() as u16)?;
 
-    let name = names.get(usize::from(custom)).copied().unwrap_or_default();
-    subset.extend(next.to_be_bytes());
-    storage.push(name.len() as u8);
-    storage.extend_from_slice(name);
-    next = next.checked_add(1)?;
+      index = *new_indexes.entry(custom).or_insert_with(|| {
+        let name = names.get(usize::from(custom)).copied().unwrap_or_default();
+
+        storage.push(name.len() as u8);
+        storage.extend_from_slice(name);
+        next
+      });
+    }
+
+    subset.extend(index.to_be_bytes());
   }
 
   subset.extend(storage);
@@ -474,4 +608,487 @@ fn checksum(data: &[u8]) -> u32 {
 
 fn read_u16(data: &[u8], at: usize) -> Option<u16> {
   Some(u16::from_be_bytes(*data.get(at..)?.first_chunk()?))
+}
+
+#[cfg(test)]
+mod tests {
+  use std::fmt::Write;
+
+  use skrifa::{
+    MetadataProvider,
+    outline::{DrawSettings, OutlinePen},
+    prelude::Size,
+    raw::types::F2Dot14,
+  };
+
+  use super::*;
+
+  /// The outline of a glyph in words.
+  #[derive(Default)]
+  struct Words(String);
+
+  impl OutlinePen for Words {
+    fn move_to(&mut self, x: f32, y: f32) {
+      write!(self.0, "M{x} {y}").unwrap();
+    }
+
+    fn line_to(&mut self, x: f32, y: f32) {
+      write!(self.0, "L{x} {y}").unwrap();
+    }
+
+    fn quad_to(&mut self, cx: f32, cy: f32, x: f32, y: f32) {
+      write!(self.0, "Q{cx} {cy} {x} {y}").unwrap();
+    }
+
+    fn curve_to(&mut self, cx0: f32, cy0: f32, cx1: f32, cy1: f32, x: f32, y: f32) {
+      write!(self.0, "C{cx0} {cy0} {cx1} {cy1} {x} {y}").unwrap();
+    }
+
+    fn close(&mut self) {
+      self.0.push('Z');
+    }
+  }
+
+  pub(super) fn outline(font: &FontRef<'_>, id: u16) -> String {
+    let mut words = Words::default();
+
+    font
+      .outline_glyphs()
+      .get(id.into())
+      .expect("a glyph")
+      .draw(
+        DrawSettings::unhinted(Size::unscaled(), LocationRef::default()),
+        &mut words,
+      )
+      .expect("an outline");
+    words.0
+  }
+
+  pub(super) fn words(words: &[i16]) -> Vec<u8> {
+    words.iter().flat_map(|word| word.to_be_bytes()).collect()
+  }
+
+  /// A font of `count` glyphs 500 units wide, 1,000 to the em, with the `outlines` tables.
+  pub(super) fn font(count: u16, outlines: Vec<([u8; 4], Cow<'_, [u8]>)>) -> Vec<u8> {
+    let mut head = words(&[1, 0, 1, 0, 0, 0, 0x5f0f, 0x3cf5, 0, 1000]);
+    head.resize(54, 0);
+    head[51] = 1;
+
+    let mut hhea = words(&[1, 0, 800, -200]);
+    hhea.resize(34, 0);
+    hhea.extend(count.to_be_bytes());
+
+    let mut maxp = words(&[1, 0]);
+    maxp.extend(count.to_be_bytes());
+    maxp.extend(words(&[4, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0]));
+
+    let mut tables = vec![
+      (*b"head", head.into()),
+      (*b"hhea", hhea.into()),
+      (*b"hmtx", words(&[500, 0]).repeat(usize::from(count)).into()),
+      (*b"maxp", maxp.into()),
+    ];
+    tables.extend(outlines);
+
+    write_font(tables)
+  }
+
+  /// A square with sides of `size`.
+  fn square(size: i16) -> Vec<u8> {
+    words(&[1, 0, 0, size, size, 3, 0])
+      .into_iter()
+      .chain([1; 4])
+      .chain(words(&[0, size, 0, -size, 0, 0, size, 0]))
+      .collect()
+  }
+
+  /// A glyph made of others, each moved to the right.
+  fn composite(components: &[(i16, i8)]) -> Vec<u8> {
+    let mut glyph = words(&[-1, 0, 0, 500, 500]);
+
+    for (index, &(id, x)) in components.iter().enumerate() {
+      let more = if index + 1 < components.len() {
+        0x20
+      } else {
+        0
+      };
+
+      glyph.extend(words(&[0x2 | more, id]));
+      glyph.extend([x as u8, 0]);
+    }
+    glyph
+  }
+
+  fn glyf_font(glyphs: &[Vec<u8>], extra: Vec<([u8; 4], Cow<'_, [u8]>)>) -> Vec<u8> {
+    let mut loca = vec![0; 4];
+    let mut end = 0_u32;
+
+    for glyph in glyphs {
+      end += glyph.len() as u32;
+      loca.extend(end.to_be_bytes());
+    }
+
+    let mut tables = vec![(*b"glyf", glyphs.concat().into()), (*b"loca", loca.into())];
+    tables.extend(extra);
+    font(glyphs.len() as u16, tables)
+  }
+
+  /// A letter, two marks, and two letters that have both marks.
+  fn accented_letters() -> Vec<Vec<u8>> {
+    vec![
+      Vec::new(),
+      square(400),
+      square(50),
+      square(60),
+      composite(&[(1, 0), (2, 10), (3, 20)]),
+      composite(&[(1, 0), (3, 30), (2, 40)]),
+      composite(&[(4, 0), (5, 5)]),
+    ]
+  }
+
+  #[test]
+  fn composites_share_the_glyphs_they_are_made_of() {
+    let data = glyf_font(&accented_letters(), Vec::new());
+    let font = FontRef::new(&data).unwrap();
+    let mut glyphs = GlyphRemapper::new();
+
+    for id in [4, 5, 6] {
+      glyphs.remap(id);
+    }
+
+    let subset = subset(&font, LocationRef::default(), glyphs).unwrap();
+    let subset = FontRef::new(&subset).unwrap();
+
+    assert_eq!(subset.maxp().unwrap().num_glyphs(), 7);
+    for (new, old) in [(1, 4), (2, 5), (3, 6)] {
+      assert_eq!(outline(&subset, new), outline(&font, old));
+    }
+  }
+
+  #[test]
+  fn a_glyph_kept_twice_is_stored_once() {
+    let data = glyf_font(&accented_letters(), Vec::new());
+    let font = FontRef::new(&data).unwrap();
+    let mut glyphs = GlyphRemapper::new();
+
+    for id in [1, 4] {
+      glyphs.remap(id);
+      glyphs.duplicate(id);
+    }
+
+    let subset = subset(&font, LocationRef::default(), glyphs).unwrap();
+    let subset = FontRef::new(&subset).unwrap();
+    let maxp = subset.maxp().unwrap();
+    let source = GlyphSource {
+      glyf: subset.glyf().unwrap(),
+      loca: subset.loca(None).unwrap(),
+    };
+
+    for (new, old) in [(1, 1), (2, 1), (3, 4), (4, 4)] {
+      assert_eq!(outline(&subset, new), outline(&font, old));
+    }
+    assert_eq!(source.glyph(2).len(), 16);
+    assert_eq!(maxp.max_component_elements(), Some(1));
+    assert_eq!(maxp.max_component_depth(), Some(1));
+  }
+
+  #[test]
+  fn only_a_glyph_that_ends_before_it_starts_is_empty() {
+    let mut data = glyf_font(&accented_letters(), Vec::new());
+    let loca = FontRef::new(&data)
+      .unwrap()
+      .table_directory
+      .table_records()
+      .iter()
+      .find(|record| record.tag() == Tag::new(b"loca"))
+      .unwrap()
+      .offset() as usize;
+    // The second glyph then ends at the start of the first, where the third one starts.
+    data.copy_within(loca + 4..loca + 8, loca + 12);
+
+    let font = FontRef::new(&data).unwrap();
+    let mut glyphs = GlyphRemapper::new();
+
+    for id in [1, 2, 3] {
+      glyphs.remap(id);
+    }
+
+    let subset = subset(&font, LocationRef::default(), glyphs).unwrap();
+    let subset = FontRef::new(&subset).unwrap();
+    let source = GlyphSource {
+      glyf: subset.glyf().unwrap(),
+      loca: subset.loca(None).unwrap(),
+    };
+
+    assert_eq!(outline(&subset, 1), outline(&font, 1));
+    assert!(source.glyph(2).is_empty());
+    assert_eq!(outline(&subset, 3), outline(&font, 1));
+  }
+
+  #[test]
+  fn a_font_with_too_few_metrics_keeps_its_glyphs_in_place() {
+    let mut glyph = square(400);
+    // The left edge is 50 units in.
+    glyph[3] = 50;
+    glyph[19] = 50;
+    let mut data = glyf_font(&[Vec::new(), glyph], Vec::new());
+    let hhea = FontRef::new(&data)
+      .unwrap()
+      .table_directory
+      .table_records()
+      .iter()
+      .find(|record| record.tag() == Tag::new(b"hhea"))
+      .unwrap()
+      .offset() as usize;
+
+    // No advances, and more than the table has.
+    for count in [0u16, 258] {
+      data[hhea + 34..hhea + 36].copy_from_slice(&count.to_be_bytes());
+
+      let font = FontRef::new(&data).unwrap();
+      let mut glyphs = GlyphRemapper::new();
+      glyphs.remap(1);
+      let subset = subset(&font, LocationRef::default(), glyphs).unwrap();
+
+      assert_eq!(
+        outline(&FontRef::new(&subset).unwrap(), 1),
+        outline(&font, 1),
+        "{count} advances"
+      );
+    }
+  }
+
+  #[test]
+  fn a_small_font_can_hold_a_glyph_of_many_points() {
+    // 200 points from corner to corner and back, 16 times 16 times.
+    let mut line = words(&[1, 0, 0, 400, 400, 199, 0]);
+    line.extend([1; 200]);
+    line.extend(words(&[400, -400].repeat(200)));
+    let outlines = [
+      Vec::new(),
+      line,
+      composite(&[1; 16].map(|part| (part, 0))),
+      composite(&[2; 16].map(|part| (part, 0))),
+    ];
+    let data = glyf_font(&outlines, Vec::new());
+    let font = FontRef::new(&data).unwrap();
+    let mut glyphs = GlyphRemapper::new();
+    glyphs.remap(3);
+    let subset = subset(&font, LocationRef::new(&[F2Dot14::from_f32(0.5)]), glyphs).unwrap();
+
+    assert!(subset.len() > 1 << 16);
+    assert_eq!(
+      outline(&FontRef::new(&subset).unwrap(), 1),
+      outline(&font, 3)
+    );
+  }
+
+  #[test]
+  fn glyphs_can_share_their_data() {
+    let mut data = glyf_font(&[square(400), Vec::new(), Vec::new()], Vec::new());
+    let loca = FontRef::new(&data)
+      .unwrap()
+      .table_directory
+      .table_records()
+      .iter()
+      .find(|record| record.tag() == Tag::new(b"loca"))
+      .unwrap()
+      .offset() as usize;
+    // The last glyph starts at the first one.
+    data[loca + 8..loca + 12].fill(0);
+
+    let font = FontRef::new(&data).unwrap();
+    let mut glyphs = GlyphRemapper::new();
+    glyphs.remap(2);
+    let subset = subset(&font, LocationRef::default(), glyphs).unwrap();
+
+    assert_ne!(outline(&font, 2), "");
+    assert_eq!(
+      outline(&FontRef::new(&subset).unwrap(), 1),
+      outline(&font, 2)
+    );
+  }
+
+  #[test]
+  fn a_glyph_can_be_kept_again_before_it_is_kept() {
+    let data = glyf_font(&[Vec::new(), square(400)], Vec::new());
+    let font = FontRef::new(&data).unwrap();
+
+    for location in [0.0, 0.5] {
+      let mut glyphs = GlyphRemapper::new();
+      let ids = [glyphs.duplicate(1), glyphs.remap(1), glyphs.duplicate(1)];
+      let coords = [F2Dot14::from_f32(location)];
+      let subset = subset(&font, LocationRef::new(&coords), glyphs).unwrap();
+      let subset = FontRef::new(&subset).unwrap();
+
+      assert_eq!(ids, [1, 2, 3]);
+      for id in ids {
+        assert_eq!(
+          outline(&subset, id),
+          outline(&font, 1),
+          "{id} at {location}"
+        );
+      }
+    }
+  }
+
+  #[test]
+  fn a_damaged_glyph_is_empty_away_from_the_default() {
+    let mut data = glyf_font(&accented_letters(), Vec::new());
+    let loca = FontRef::new(&data)
+      .unwrap()
+      .table_directory
+      .table_records()
+      .iter()
+      .find(|record| record.tag() == Tag::new(b"loca"))
+      .unwrap()
+      .offset() as usize;
+    // The second glyph then ends before it starts.
+    data.copy_within(loca + 4..loca + 8, loca + 12);
+
+    let mut glyphs = GlyphRemapper::new();
+    glyphs.remap(1);
+    glyphs.remap(2);
+
+    assert!(
+      subset(
+        &FontRef::new(&data).unwrap(),
+        LocationRef::new(&[F2Dot14::from_f32(0.5)]),
+        glyphs
+      )
+      .is_some()
+    );
+  }
+
+  #[test]
+  fn a_small_font_can_hold_many_glyphs_of_many_parts() {
+    // 200 points from corner to corner and back.
+    let mut line = words(&[1, 0, 0, 400, 400, 199, 0]);
+    line.extend([1; 200]);
+    line.extend(words(&[400, -400].repeat(200)));
+
+    let mut outlines = vec![Vec::new(), line];
+    outlines.extend((0..100).map(|_| composite(&[1; 16].map(|part| (part, 0)))));
+    let data = glyf_font(&outlines, Vec::new());
+    let font = FontRef::new(&data).unwrap();
+    let mut glyphs = GlyphRemapper::new();
+    for id in 2..102 {
+      glyphs.remap(id);
+    }
+    let subset = subset(&font, LocationRef::new(&[F2Dot14::from_f32(0.5)]), glyphs).unwrap();
+
+    assert!(subset.len() > 16 * data.len() + (7 << 16));
+    assert_eq!(
+      outline(&FontRef::new(&subset).unwrap(), 100),
+      outline(&font, 101)
+    );
+  }
+
+  #[test]
+  fn a_component_kept_again_adds_no_level() {
+    let outlines = [Vec::new(), square(400), composite(&[(1, 0)])];
+    let data = glyf_font(&outlines, Vec::new());
+    let font = FontRef::new(&data).unwrap();
+    let mut glyphs = GlyphRemapper::new();
+    let first = glyphs.duplicate(1);
+    let parent = glyphs.remap(2);
+    glyphs.remap(1);
+    let subset = subset(&font, LocationRef::default(), glyphs).unwrap();
+    let subset = FontRef::new(&subset).unwrap();
+    let source = GlyphSource {
+      glyf: subset.glyf().unwrap(),
+      loca: subset.loca(None).unwrap(),
+    };
+
+    assert_eq!(read_u16(source.glyph(parent), 12), Some(first));
+    assert!(!is_composite(source.glyph(first)));
+    assert_eq!(outline(&subset, parent), outline(&font, 2));
+  }
+
+  #[test]
+  fn a_header_that_is_cut_short_is_filled_up() {
+    let mut data = glyf_font(&[Vec::new(), square(400)], Vec::new());
+    let place = FontRef::new(&data)
+      .unwrap()
+      .table_directory
+      .table_records()
+      .iter()
+      .position(|record| record.tag() == Tag::new(b"hhea"))
+      .unwrap();
+    // The length in its record.
+    data[12 + 16 * place + 15] = 4;
+
+    let mut glyphs = GlyphRemapper::new();
+    glyphs.remap(1);
+    let subset = subset(
+      &FontRef::new(&data).unwrap(),
+      LocationRef::default(),
+      glyphs,
+    )
+    .unwrap();
+
+    assert_eq!(
+      FontRef::new(&subset)
+        .unwrap()
+        .hhea()
+        .unwrap()
+        .number_of_h_metrics(),
+      1
+    );
+  }
+
+  #[test]
+  fn a_font_of_pictures_alone_has_empty_glyphs() {
+    let data = font(2, Vec::new());
+    let mut glyphs = GlyphRemapper::new();
+    glyphs.remap(1);
+    let subset = subset(
+      &FontRef::new(&data).unwrap(),
+      LocationRef::default(),
+      glyphs,
+    )
+    .unwrap();
+
+    assert_eq!(outline(&FontRef::new(&subset).unwrap(), 1), "");
+  }
+
+  #[test]
+  fn a_name_that_is_not_there_is_left_out() {
+    let mut name = words(&[0, 3, 42]);
+
+    // The family, a style past the end, and the family again as the full name.
+    for (id, len, offset) in [(1, 8, 0), (2, 8, 500), (4, 8, 0)] {
+      name.extend(words(&[3, 1, 0x409, id, len, offset]));
+    }
+    name.extend(b"\0N\0a\0m\0e");
+
+    let mut expected = words(&[0, 2, 30]);
+    expected.extend(words(&[3, 1, 0x409, 1, 8, 0]));
+    expected.extend(words(&[3, 1, 0x409, 4, 8, 0]));
+    expected.extend(b"\0N\0a\0m\0e");
+
+    assert_eq!(subset_names(&name).as_deref(), Some(&expected[..]));
+  }
+
+  #[test]
+  fn a_glyph_without_a_name_reads_as_notdef() {
+    let mut post = words(&[2, 0]);
+    post.resize(32, 0);
+    post.extend(words(&[2, 0, 258]));
+    post.extend(b"\x03one");
+
+    let mut glyphs = GlyphRemapper::new();
+    glyphs.remap(1);
+    glyphs.remap(2);
+    glyphs.duplicate(1);
+
+    let mut expected = post[..32].to_vec();
+    expected.extend(words(&[4, 0, 258, 0, 258]));
+    expected.extend(b"\x03one");
+
+    assert_eq!(
+      subset_glyph_names(&post, &glyphs).as_deref(),
+      Some(&expected[..])
+    );
+  }
 }
