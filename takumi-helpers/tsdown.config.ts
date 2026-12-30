@@ -113,7 +113,7 @@ const config: UserConfig = defineConfig({
     level: "error",
   },
   deps: {
-    onlyBundle: ["ultrahtml"],
+    onlyBundle: [],
   },
   minify: true,
   outputOptions: {

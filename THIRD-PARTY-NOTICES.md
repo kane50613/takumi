@@ -35,7 +35,3 @@ This software is based in part on the work of the Independent JPEG Group.
 ## Geist
 
 `@takumi-rs/core`, `@takumi-rs/wasm`, `takumi-pdf`, `takumi-paint`, and `@takumi-rs/cli` embed the [Geist](https://github.com/vercel/geist-font) font, under the SIL Open Font License 1.1. [`takumi-cli/assets/Geist-OFL.txt`](takumi-cli/assets/Geist-OFL.txt) carries the license.
-
-## ultrahtml
-
-`@takumi-rs/helpers` bundles [ultrahtml](https://github.com/natemoo-re/ultrahtml) to parse HTML, under the MIT License. [`takumi-helpers/LICENSE-ULTRAHTML`](takumi-helpers/LICENSE-ULTRAHTML) carries its notice.

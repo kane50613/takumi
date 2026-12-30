@@ -1,22 +1,23 @@
-import { COMMENT_NODE, DOCUMENT_NODE, ELEMENT_NODE, parse, renderSync, TEXT_NODE } from "ultrahtml";
-import type {
-  DocumentNode as UltraHtmlDocumentNode,
-  ElementNode as UltraHtmlElementNode,
-  Node as UltraHtmlNode,
-} from "ultrahtml";
 import { container, image, text } from "../helpers";
 import type { ConvertedNodes } from "../root";
 import type { Declarations, Node } from "../types";
 import { NodeMetadataReader } from "../jsx/metadata";
 import { isAsciiWhitespace, isUnrenderedElement } from "../jsx/utils";
 import { decodeHtmlEntities } from "./entities";
+import {
+  type MarkupElement,
+  type MarkupNode,
+  type MarkupText,
+  parseMarkup,
+  writeElement,
+} from "./parse";
 
 /** Converts HTML into nodes, `<style>` contents into stylesheets, and `<img>` and `<svg>` into images. */
 export function fromStaticMarkup(
   markup: string,
   metadata: NodeMetadataReader = new NodeMetadataReader(),
 ): ConvertedNodes {
-  return new NodeBuilder(metadata).build(parse(markup) as UltraHtmlDocumentNode);
+  return new NodeBuilder(metadata).build(parseMarkup(markup));
 }
 
 class NodeBuilder {
@@ -24,11 +25,11 @@ class NodeBuilder {
 
   constructor(private readonly metadata: NodeMetadataReader) {}
 
-  build(document: UltraHtmlDocumentNode): ConvertedNodes {
-    return { nodes: this.nodes(document.children), css: this.css };
+  build(markup: MarkupNode[]): ConvertedNodes {
+    return { nodes: this.nodes(markup), css: this.css };
   }
 
-  private nodes(children: UltraHtmlNode[], parent?: string): Node[] {
+  private nodes(children: MarkupNode[], parent?: string): Node[] {
     const nodes: Node[] = [];
 
     for (const child of children) {
@@ -38,39 +39,16 @@ class NodeBuilder {
     return nodes;
   }
 
-  private append(node: UltraHtmlNode, nodes: Node[], parent?: string): void {
-    if (node.type === COMMENT_NODE) {
+  private append(element: MarkupNode, nodes: Node[], parent?: string): void {
+    if ("value" in element) {
+      nodes.push(text({ text: textOf(element), preset: this.metadata.presets?.span }));
       return;
     }
 
-    if (node.type === TEXT_NODE) {
-      const value = decodeHtmlEntities(node.value ?? "");
-      if (value) {
-        nodes.push(text({ text: value, preset: this.metadata.presets?.span }));
-      }
-      return;
-    }
-
-    if (node.type === DOCUMENT_NODE) {
-      for (const child of node.children) {
-        this.append(child, nodes);
-      }
-      return;
-    }
-
-    if (node.type !== ELEMENT_NODE) {
-      return;
-    }
-
-    const element = node as UltraHtmlElementNode;
     if (element.name === "style") {
-      let content = "";
-
-      for (const child of element.children) {
-        if (child.type === TEXT_NODE && typeof child.value === "string") {
-          content += child.value;
-        }
-      }
+      const content = element.children
+        .map((child) => ("value" in child ? child.value : ""))
+        .join("");
 
       if (content) {
         this.css.push(content);
@@ -90,9 +68,9 @@ class NodeBuilder {
     }
 
     if (element.name === "img") {
-      const src = element.attributes?.src;
+      const src = element.attributes.src;
       // In a `<picture>`, a preceding `<source>` can give the image.
-      if (!src && !element.attributes?.srcset && parent !== "picture") {
+      if (!src && !element.attributes.srcset && parent !== "picture") {
         throw new Error("Image element must have a 'src' or 'srcset' attribute.");
       }
 
@@ -105,27 +83,13 @@ class NodeBuilder {
     }
 
     if (element.name === "svg") {
-      nodes.push(image({ src: renderSync(element), ...metadata }));
+      nodes.push(image({ src: writeElement(element), ...metadata }));
       return;
     }
 
-    let onlyTextChildren = true;
-    let textContent = "";
-
-    for (const child of element.children) {
-      if (child.type === COMMENT_NODE) {
-        continue;
-      }
-
-      if (child.type !== TEXT_NODE) {
-        onlyTextChildren = false;
-        break;
-      }
-
-      textContent += child.value ?? "";
-    }
-
-    const decodedText = onlyTextChildren ? decodeHtmlEntities(textContent) : "";
+    const [first] = element.children;
+    const decodedText =
+      element.children.length === 1 && first && "value" in first ? textOf(first) : "";
 
     if (!isAsciiWhitespace(decodedText)) {
       nodes.push(text({ text: decodedText, ...metadata }));
@@ -135,8 +99,8 @@ class NodeBuilder {
     nodes.push(container({ children: this.nodes(element.children, element.name), ...metadata }));
   }
 
-  private elementMetadata(element: UltraHtmlElementNode) {
-    const props = element.attributes ? decodeAttributeMap(element.attributes) : {};
+  private elementMetadata(element: MarkupElement) {
+    const props = decodeAttributeMap(element.attributes);
 
     return this.metadata.read(
       element.name,
@@ -145,6 +109,10 @@ class NodeBuilder {
       typeof props.style === "string" ? parseInlineStyle(props.style) : undefined,
     );
   }
+}
+
+function textOf({ value, raw }: MarkupText): string {
+  return raw ? value : decodeHtmlEntities(value);
 }
 
 function decodeAttributeMap(attributes: Record<string, string>): Record<string, string> {
