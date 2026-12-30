@@ -9,13 +9,15 @@ packages:
   takumi-js: patch
 ---
 
-# The WASM build is smaller without the `png` crate
+# Cards are written to PNG faster
 
-Takumi now reads and writes PNG files with its own code. The `@takumi-rs/wasm` file is about 22 KB smaller after Brotli compression, and most PNG images decode faster. Images draw the same pixels, and exported files keep the same bytes.
+A 1200 × 630 card of text and flat colors now renders to PNG in about a quarter less time, and its file is about 2% smaller. A page that shows a photo takes about as long as before. The pixels are the same, but the bytes of a file can change.
 
-In `takumi-core`, `PngWriter` replaces `PngEncoding::write` and `png_encoder::write_image_data`, and `Pixels::color_type` returns `png_reader::ColorType`.
+Takumi now reads and writes PNG with its own code instead of the `png` crate.
 
 #### Migration
+
+In `takumi-core`, `PngWriter` replaces `PngEncoding::write` and `png_encoder::write_image_data`. `PngEncoding::encode` returns `Vec<u8>` instead of `io::Result<Vec<u8>>`, and `Pixels::color_type` returns `png_reader::ColorType`.
 
 ```diff
 - let mut encoder = png::Encoder::new(&mut out, width, height);
