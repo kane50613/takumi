@@ -73,6 +73,7 @@ pub mod paint_tree;
 pub mod painter;
 pub mod path;
 pub mod path_data;
+mod render_options;
 /// Font and image resource management.
 pub mod resources;
 pub mod scene;
@@ -111,7 +112,10 @@ use std::collections::HashSet;
 pub use error::{Error, Result};
 use xxhash_rust::xxh3::Xxh3DefaultBuilder;
 
-pub use crate::resources::{cache::Cache, font::Fonts};
+pub use crate::{
+  render_options::{DitheringAlgorithm, RenderOptions},
+  resources::{cache::Cache, font::Fonts},
+};
 
 /// Type alias for HashSet using XXH3 hasher
 pub(crate) type Xxh3HashSet<T> = HashSet<T, Xxh3DefaultBuilder>;

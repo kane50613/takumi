@@ -99,6 +99,7 @@ const samples = withDefaults(await loadDesignSystem(theme));
 const dataTypes = `image url color percentage position bg-size length line-width number
 integer ratio angle vector family-name generic-name absolute-size relative-size`.split(/\s+/);
 const shadows = new Set(["shadow", "inset-shadow", "text-shadow", "drop-shadow"]);
+const shadowName = /^(?:inset-|text-|drop-)?shadow-/;
 
 interface Template {
   kinds: string[];
@@ -277,7 +278,9 @@ function referenceFor(name: string) {
 
 for (const name of names) {
   const body = css(referenceFor(name));
-  if (body && !hasTemplate(name, body)) {
+  // The reader writes a shadow of the theme from its variable.
+  const isThemeShadow = shadowName.test(name) && variables.has(`--${name}`);
+  if (body && !isThemeShadow && !hasTemplate(name, body)) {
     rows.push(row(name, [], sortKey(name), body));
   }
 }
@@ -285,6 +288,10 @@ for (const name of names) {
 const propertyTable = await Bun.file(join(style, "declaration/property_table.rs")).text();
 // Keep the transition variables even though Takumi does not draw transitions.
 const known = new Set(["--tw-duration", "--tw-ease"]);
+// The reader puts these into the shadows it writes.
+for (const shadow of shadows) {
+  known.add(`--tw-${shadow}-color`).add(`--tw-${shadow}-alpha`);
+}
 const properties = propertyTable.slice(propertyTable.indexOf("define_style! {"));
 for (const [name] of properties.matchAll(/(?<=^ +)[a-z_0-9]+(?=: )/gm)) {
   known.add(name.replaceAll("_", "-").replace(/^webkit-/, "-webkit-"));
@@ -333,9 +340,6 @@ function shareValues() {
   }
 }
 
-// The reader puts a colour of their own in these, which a keyword row would hide.
-const shadowName = /^(?:inset-|text-|drop-)?shadow(?:-|$)/;
-
 // `object-contain` and `object-cover` are one row, `object` with the keywords `=contain` and
 // `=cover`. A keyword that differs from its CSS holds it after a colon, `_` standing for a space.
 function withKeywords(rows: Row[]): Row[] {
@@ -354,9 +358,7 @@ function withKeywords(rows: Row[]): Row[] {
       const root = row.name.slice(0, index);
       const name = row.name.slice(index + 1);
       // `text-lg` reads the variables of its name, and `object-contain` has one value.
-      const isNamed =
-        !shadowName.test(row.name) &&
-        row.declarations.every((d) => d.value.includes(`--${row.name}`));
+      const isNamed = row.declarations.every((d) => d.value.includes(`--${row.name}`));
       const isPlain =
         !/[_{]|var\(|^$/.test(value) && row.declarations.every((d) => d.value === value);
       if (!isNamed && !isPlain) {

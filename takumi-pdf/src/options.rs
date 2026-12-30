@@ -2,23 +2,21 @@
 //! points, plus the page geometry constants.
 
 use std::{
-  collections::HashMap,
   error::Error,
   fmt::{self, Display, Formatter},
   io,
-  sync::Arc,
 };
 
 use pdf_writer::types::AssociationKind;
 use serde::{Deserialize, Deserializer, de};
 use takumi_core::{
-  Fonts,
+  RenderOptions,
   error::Error as TakumiError,
   geometry::{Rect, Size},
-  layout::{inline::GraphemeImages, node::Node},
-  resources::{cache::Cache, font::FontError, image::ImageSource},
+  layout::node::Node,
+  resources::font::FontError,
   style::{
-    Color, FontFamily, Lang, Length, SizingContext, StyleSheet,
+    Color, Length, SizingContext, StyleSheet,
     page_rule::{PageContext, PageSize},
   },
   units::{ONE_IN_PX, ONE_MM_IN_PX, ONE_PT_IN_PX},
@@ -47,8 +45,6 @@ pub enum PdfError {
   Io(io::Error),
   /// The computed page size is empty or non-finite.
   InvalidPageSize,
-  /// Single-page output ([`PdfOptions::page`] unset) needs a viewport.
-  MissingViewport,
   /// The requested archival standard could not be configured.
   InvalidStandard,
   /// An attachment's mime type is not a valid `type/subtype` pair.
@@ -90,9 +86,6 @@ impl Display for PdfError {
       Self::Io(error) => write!(f, "Writing the PDF failed: {error}"),
       Self::Writer(error) => write!(f, "Writing the PDF failed: {error}"),
       Self::InvalidPageSize => f.write_str("Page size must be finite and larger than zero"),
-      Self::MissingViewport => {
-        f.write_str("Single-page output needs a viewport. Pass `viewport` or `size`.")
-      }
       Self::InvalidStandard => f.write_str(
         "These standards cannot be combined. PDF/UA-1 goes with PDF/A-2 and PDF/A-3, and PDF/UA-2 with PDF/A-4.",
       ),
@@ -365,35 +358,9 @@ impl PageSelection {
 /// Inputs for [`crate::render`], built with [`PdfOptions::builder`].
 #[derive(TypedBuilder)]
 pub struct PdfOptions<'g> {
-  /// The viewport to render in. Required for single-page output; ignored when
-  /// [`Self::page`] is set (the page geometry defines the layout width).
-  #[builder(default, setter(strip_option))]
-  pub viewport: Option<Viewport>,
-  /// The font context.
-  pub fonts: &'g Fonts,
-  /// The root node to render.
-  pub node: Node,
-  /// CSS stylesheets to apply before layout.
-  #[builder(default)]
-  pub stylesheet: Arc<StyleSheet>,
-  /// Resources fetched externally, keyed by URL.
-  #[builder(default)]
-  pub images: HashMap<Arc<str>, ImageSource>,
-  /// The image `src` each grapheme cluster draws as.
-  #[builder(default)]
-  pub grapheme_images: GraphemeImages,
-  /// What the render keeps for the renders after it, [`Cache::shared`] unless it has its own.
-  #[builder(
-    via_mutators(init = Cache::shared()),
-    mutators(
-      /// Keeps what the render reuses in `cache` instead of [`Cache::shared`].
-      pub fn cache(&mut self, cache: Cache) {
-        self.cache = cache;
-      }
-    )
-  )]
-  pub cache: Cache,
-  /// Paged output; `None` renders a single page at the viewport size.
+  /// The document. A paged render lays it out in the page area instead of its viewport.
+  pub document: RenderOptions<'g>,
+  /// Paged output; `None` renders a single page the size of the document's viewport.
   #[builder(default, setter(strip_option))]
   pub page: Option<PageOptions>,
   /// The pages the output keeps, 1-based like a print dialog. Layout and page
@@ -419,12 +386,6 @@ pub struct PdfOptions<'g> {
   /// What some pages draw differently from the rest.
   #[builder(default)]
   pub pages: PageRules,
-  /// Per-render font fallback chain (family names in order).
-  #[builder(default)]
-  pub font_families: Option<FontFamily>,
-  /// Default BCP-47 language tag applied to the root.
-  #[builder(default)]
-  pub lang: Option<Lang>,
   /// Document metadata written to the PDF's info dictionary.
   #[builder(default, setter(strip_option))]
   pub metadata: Option<PdfMetadata>,
@@ -451,6 +412,13 @@ pub struct PdfOptions<'g> {
   /// What a character no registered font covers turns into on the page.
   #[builder(default)]
   pub uncovered_text: UncoveredText,
+}
+
+impl<'g> From<RenderOptions<'g>> for PdfOptions<'g> {
+  /// A single page the size of the document's viewport.
+  fn from(document: RenderOptions<'g>) -> Self {
+    Self::builder().document(document).build()
+  }
 }
 
 impl PdfOptions<'_> {
@@ -646,7 +614,7 @@ impl AttachmentRelationship {
   }
 }
 
-/// Document metadata for the PDF's info dictionary. [`PdfOptions::lang`]
+/// Document metadata for the PDF's info dictionary. The document's `lang`
 /// doubles as the metadata language.
 #[derive(Default, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -806,49 +774,6 @@ fn date<'de, D: Deserializer<'de>>(input: D, name: &str) -> Result<Option<PdfDat
 mod page;
 pub(crate) use page::{BAND_EDGE_PADDING, PT_PER_PX};
 pub use page::{PageMargin, PageMargins, PageOptions};
-/// Inputs for [`crate::measure`], built with [`MeasureOptions::builder`].
-#[derive(TypedBuilder)]
-pub struct MeasureOptions<'g> {
-  /// The viewport to lay out in. Required unless [`Self::page`] is set.
-  #[builder(default, setter(strip_option))]
-  pub viewport: Option<Viewport>,
-  /// The font context.
-  pub fonts: &'g Fonts,
-  /// The node tree to measure.
-  pub node: Node,
-  /// CSS stylesheets to apply before layout.
-  #[builder(default)]
-  pub stylesheet: Arc<StyleSheet>,
-  /// Resources fetched externally, keyed by URL.
-  #[builder(default)]
-  pub images: HashMap<Arc<str>, ImageSource>,
-  /// The image `src` each grapheme cluster draws as.
-  #[builder(default)]
-  pub grapheme_images: GraphemeImages,
-  /// What the render keeps for the renders after it, [`Cache::shared`] unless it has its own.
-  #[builder(
-    via_mutators(init = Cache::shared()),
-    mutators(
-      /// Keeps what the render reuses in `cache` instead of [`Cache::shared`].
-      pub fn cache(&mut self, cache: Cache) {
-        self.cache = cache;
-      }
-    )
-  )]
-  pub cache: Cache,
-  /// Lays out at the full page width with unbounded height, exactly how
-  /// [`crate::render`] measures a header/footer band. Margins do not affect the
-  /// result.
-  #[builder(default, setter(strip_option))]
-  pub page: Option<PageOptions>,
-  /// Per-render font fallback chain (family names in order).
-  #[builder(default)]
-  pub font_families: Option<FontFamily>,
-  /// Default BCP-47 language tag applied to the root.
-  #[builder(default)]
-  pub lang: Option<Lang>,
-}
-
 /// A node tree's laid-out size in px.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MeasuredSize {

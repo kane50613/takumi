@@ -21,7 +21,7 @@ use super::{
   morphology, turbulence,
 };
 use takumi_core::{
-  blur::{MIN_SIGMA, blur_rgba_axes},
+  blur::{MIN_SIGMA, blur_alpha_axes, blur_rgba_axes},
   geometry::{Point, Rect, Size},
   math::approx_eq,
   resources::{
@@ -35,7 +35,7 @@ use takumi_core::{
 };
 
 use crate::{
-  canvas::{PaintSource, blit_paint_source_translation},
+  canvas::{PaintSource, alpha_mask},
   pixel_budget::{PixelBudget, area},
   source_over::scale_premultiplied_pixel,
   svg::drawing::{LayerRoom, draw as draw_svg},
@@ -642,16 +642,21 @@ impl Run<'_> {
   fn drop_shadow(&self, shadow: &DropShadow, input: Image, space: ColorSpace) -> Option<Image> {
     let offset = self.scaled(shadow.dx, shadow.dy);
     let sigma = self.scaled(shadow.std_dev_x, shadow.std_dev_y);
-    let input = input.into_color_space(space).take();
-    let mut shadow_pixmap = input.clone();
-
-    blur(&mut shadow_pixmap, sigma);
+    let input = input.into_color_space(space);
+    let mut alpha = alpha_mask(input.pixmap.data());
+    blur_alpha_axes(
+      &mut alpha,
+      input.pixmap.width() as usize,
+      input.pixmap.height() as usize,
+      sigma,
+    );
+    let mut shadow_pixmap = input.blank_like()?;
 
     let Color([red, green, blue, _]) = shadow.color;
     let opacity = unorm_to_byte(shadow.opacity);
 
-    for pixel in shadow_pixmap.pixels_mut() {
-      *pixel = premultiply_pixel([red, green, blue, mul_div_255(pixel[3], opacity)]);
+    for (pixel, coverage) in shadow_pixmap.pixels_mut().iter_mut().zip(alpha) {
+      *pixel = premultiply_pixel([red, green, blue, mul_div_255(coverage, opacity)]);
     }
 
     // The shadow color is defined in sRGB, so only a linearRGB interpolation space needs a
@@ -669,7 +674,7 @@ impl Run<'_> {
       offset.y as i32,
       Layer::OVER,
     );
-    draw(&mut pixmap, input.as_ref(), 0, 0, Layer::OVER);
+    draw(&mut pixmap, input.view(), 0, 0, Layer::OVER);
     Some(Image::new(pixmap, space))
   }
 
@@ -921,13 +926,7 @@ impl Layer {
 fn draw(target: &mut Pixmap, source: PixmapRef, x: i32, y: i32, layer: Layer) {
   let operator = match layer {
     Layer::Blend(mode) => {
-      blit_paint_source_translation(
-        &mut target.as_mut(),
-        PaintSource::Pixmap(source),
-        Point::new(x as f32, y as f32),
-        mode,
-        None,
-      );
+      PaintSource::Pixmap(source).blit(&mut target.as_mut(), Point::new(x, y), mode, None, None);
       return;
     }
     Layer::PorterDuff(operator) => operator,
