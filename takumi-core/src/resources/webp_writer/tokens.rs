@@ -63,17 +63,22 @@ impl Histogram {
   }
 
   pub(super) fn add(&mut self, token: Token) {
+    self.add_times(token, 1);
+  }
+
+  #[inline(always)]
+  pub(super) fn add_times(&mut self, token: Token, times: u32) {
     match token {
       Token::Literal([red, green, blue, alpha]) => {
-        self.counts[usize::from(green)] += 1;
-        self.counts[SYMBOLS + usize::from(red)] += 1;
-        self.counts[SYMBOLS + LEVELS + usize::from(blue)] += 1;
-        self.counts[SYMBOLS + 2 * LEVELS + usize::from(alpha)] += 1;
+        self.counts[usize::from(green)] += times;
+        self.counts[SYMBOLS + usize::from(red)] += times;
+        self.counts[SYMBOLS + LEVELS + usize::from(blue)] += times;
+        self.counts[SYMBOLS + 2 * LEVELS + usize::from(alpha)] += times;
       }
-      Token::Cached(index) => self.counts[CACHE_BASE + usize::from(index)] += 1,
+      Token::Cached(index) => self.counts[CACHE_BASE + usize::from(index)] += times,
       Token::Copy { length, distance } => {
-        self.counts[LEVELS + run_symbol(usize::from(length)).0] += 1;
-        self.counts[SYMBOLS + 3 * LEVELS + run_symbol(distance as usize).0] += 1;
+        self.counts[LEVELS + run_symbol(usize::from(length)).0] += times;
+        self.counts[SYMBOLS + 3 * LEVELS + run_symbol(distance as usize).0] += times;
       }
     }
   }
@@ -97,52 +102,53 @@ impl Histogram {
   /// headers, where runs of unused symbols take little.
   pub(super) fn bits(&self) -> f64 {
     let [green, .., distance] = self.channels();
-    let mut bits = [&green[LEVELS..CACHE_BASE], distance]
+    let extra = [&green[LEVELS..CACHE_BASE], distance]
       .into_iter()
       .flat_map(|counts| counts.iter().enumerate())
       .map(|(symbol, &count)| f64::from(count) * f64::from(extra_bits(symbol)))
       .sum::<f64>();
 
-    for channel in self.channels() {
-      let mut total = 0;
-      let mut used = 0;
-      let mut wide = false;
-      let mut gap = 0;
-      let mut entropy = 0.0;
-      let mut header = 45.0;
+    extra + self.channels().into_iter().map(channel_bits).sum::<f64>()
+  }
+}
 
-      for (symbol, &count) in channel.iter().enumerate() {
-        if count == 0 {
-          gap += 1;
-          continue;
-        }
+/// About the bits of the symbols of one code and of its header.
+fn channel_bits(counts: &[u32]) -> f64 {
+  let mut total = 0;
+  let mut used = 0;
+  let mut wide = false;
+  let mut gap = 0;
+  let mut entropy = 0.0;
+  let mut header = 45.0;
 
-        let frequency = f64::from(count);
-
-        header += match gap {
-          0 => 2.2,
-          1..=2 => 2.2 + 2.0 * f64::from(gap),
-          _ => 2.2 + 5.0,
-        };
-        gap = 0;
-        wide |= symbol > 1;
-        used += 1;
-        total += count;
-        entropy -= frequency * frequency.log2();
-      }
-
-      let total = f64::from(total);
-
-      bits += match (used, wide) {
-        (0, _) | (1, false) => 4.0,
-        (1, true) => 11.0,
-        // No symbol takes less than a bit.
-        (2, _) => 19.0 + total,
-        _ => header + (entropy + total * total.log2()).max(total),
-      };
+  for (symbol, &count) in counts.iter().enumerate() {
+    if count == 0 {
+      gap += 1;
+      continue;
     }
 
-    bits
+    let frequency = f64::from(count);
+
+    header += match gap {
+      0 => 2.2,
+      1..=2 => 2.2 + 2.0 * f64::from(gap),
+      _ => 2.2 + 5.0,
+    };
+    gap = 0;
+    wide |= symbol > 1;
+    used += 1;
+    total += count;
+    entropy -= frequency * frequency.log2();
+  }
+
+  let total = f64::from(total);
+
+  match (used, wide) {
+    (0, _) | (1, false) => 4.0,
+    (1, true) => 11.0,
+    // No symbol takes less than a bit.
+    (2, _) => 19.0 + total,
+    _ => header + (entropy + total * total.log2()).max(total),
   }
 }
 
@@ -217,7 +223,7 @@ pub(super) struct Groups {
 }
 
 /// The most groups a picture is split into.
-const MAX_GROUPS: usize = 8;
+const MAX_GROUPS: usize = 32;
 
 /// How often each symbol comes in each square, which is all that grouping asks of the tokens.
 pub(super) struct Squares {
@@ -324,10 +330,12 @@ impl Squares {
   /// What each square takes with the codes of each group.
   #[optimize(speed)]
   fn costs(&self, histograms: &[Histogram]) -> Vec<[u32; MAX_GROUPS]> {
+    // Whole vectors of groups.
+    let width = histograms.len().next_multiple_of(8);
     let mut prices = vec![[0; MAX_GROUPS]; HISTOGRAM];
 
     for (group, histogram) in histograms.iter().enumerate() {
-      for (symbol, price) in Prices::new(histogram).with_extra_bits().enumerate() {
+      for (symbol, price) in self::prices(histogram).enumerate() {
         prices[symbol][group] = price;
       }
     }
@@ -338,7 +346,7 @@ impl Squares {
         let mut costs = [0; MAX_GROUPS];
 
         for &(symbol, count) in counts {
-          for (cost, price) in costs.iter_mut().zip(&prices[usize::from(symbol)]) {
+          for (cost, price) in costs[..width].iter_mut().zip(&prices[usize::from(symbol)]) {
             *cost += price * count;
           }
         }
@@ -502,18 +510,31 @@ impl Tokens {
       return Self::runs(pixels);
     }
 
-    let mut matches = Matches::new(pixels.len(), Matches::DEPTH);
+    /// After this many literals in a row, one more pixel at a time goes by without a search, up to
+    /// a block. Photographs hardly repeat, so most of a search there finds nothing.
+    const PATIENCE: usize = 64;
+
+    let mut matches = Matches::new(pixels.len());
     let mut tokens = Vec::new();
     let mut at = 0;
+    let mut literals = 0;
 
     while at < pixels.len() {
-      let token = match matches.find(pixels, at, width) {
-        Some((length, distance)) => Token::copy(length, distance_code(distance, width)),
-        None => Token::Literal(pixels[at]),
-      };
+      if let Some((length, distance)) = matches.find(pixels, at, width) {
+        tokens.push(Token::copy(length, distance_code(distance, width)));
+        at += length;
+        literals = 0;
+        continue;
+      }
 
-      at += token.length();
-      tokens.push(token);
+      let mut end = at + 1;
+
+      if matches.lookahead.is_none() {
+        end = (end + (literals / PATIENCE).min(BLOCK)).min(pixels.len());
+      }
+      tokens.extend(pixels[at..end].iter().copied().map(Token::Literal));
+      literals += end - at;
+      at = end;
     }
 
     Self {
@@ -523,26 +544,16 @@ impl Tokens {
   }
 
   /// The same copies of a picture whose colors have other names.
-  pub(super) fn renamed(&self, pixels: &[Pixel]) -> Self {
+  pub(super) fn renamed(mut self, pixels: &[Pixel]) -> Self {
     let mut at = 0;
-    let tokens = self
-      .tokens
-      .iter()
-      .map(|&token| {
-        let token = match token {
-          Token::Literal(_) => Token::Literal(pixels[at]),
-          other => other,
-        };
 
-        at += token.length();
-        token
-      })
-      .collect();
-
-    Self {
-      tokens,
-      cache_bits: self.cache_bits,
+    for token in &mut self.tokens {
+      if let Token::Literal(pixel) = token {
+        *pixel = pixels[at];
+      }
+      at += token.length();
     }
+    self
   }
 
   pub(super) fn histogram(&self) -> Histogram {
@@ -593,131 +604,6 @@ impl Tokens {
       0
     } else {
       1 << self.cache_bits
-    }
-  }
-
-  /// The cheapest path through the picture at the prices that these tokens set.
-  #[optimize(speed)]
-  pub(super) fn refined(self, pixels: &[Pixel], width: usize) -> Self {
-    const MAX_TOKENS: usize = 1 << 17;
-    /// The search keeps a step for each pixel.
-    const MAX_PIXELS: usize = 1 << 24;
-
-    #[derive(Clone, Copy, Default)]
-    struct Step {
-      /// The price of the way here, or 0 when none is known.
-      price: u32,
-      distance: u32,
-      length: u16,
-    }
-
-    if !THOROUGH || self.tokens.len() > MAX_TOKENS || pixels.len() > MAX_PIXELS {
-      return self;
-    }
-
-    let histogram = self.histogram();
-    let prices = Prices::new(&histogram);
-    let mut cache = Cache::new(self.cache_bits);
-    let mut matches = Matches::new(pixels.len(), Matches::THOROUGH);
-    let mut steps = vec![Step::default(); pixels.len() + 1];
-    let reach = |steps: &mut [Step], to: usize, price: u32, length: usize, distance: usize| {
-      let step = &mut steps[to];
-
-      if step.price == 0 || price < step.price {
-        *step = Step {
-          price,
-          distance: distance as u32,
-          length: length as u16,
-        };
-      }
-    };
-    let mut at = 0;
-
-    steps[0].price = 1;
-
-    while at < pixels.len() {
-      let here = steps[at].price;
-      let alone = here + prices.token(cache.token(pixels[at]));
-      let mut next = at + 1;
-
-      reach(&mut steps, at + 1, alone, 1, 0);
-
-      let key = matches.key(pixels, at);
-      let mut longest = 0;
-
-      for (index, offset) in matches.offsets(at, width, key).enumerate() {
-        let is_neighbor = index < Matches::NEIGHBORS;
-
-        if !is_neighbor
-          && pixels.get(at + longest) != (at + longest).checked_sub(offset).map(|at| &pixels[at])
-        {
-          continue;
-        }
-
-        let length = common(pixels, at, offset);
-
-        if length == 0 || (!is_neighbor && length <= longest) {
-          continue;
-        }
-
-        let code = distance_code(offset, width);
-        let price = here + prices.distance(code);
-        let first = if is_neighbor { 1 } else { longest + 1 };
-
-        for (length, extra) in prices.lengths[..=length.min(LONG)]
-          .iter()
-          .enumerate()
-          .skip(first)
-        {
-          reach(&mut steps, at + length, price + extra, length, code);
-        }
-        if length > LONG {
-          reach(
-            &mut steps,
-            at + length,
-            price + prices.length(length),
-            length,
-            code,
-          );
-        }
-        longest = longest.max(length);
-      }
-
-      if longest > LONG {
-        next = at + longest;
-      }
-      if let Some(key) = key {
-        matches.insert(key, at);
-        matches.insert_within(pixels, at, next - at);
-      }
-      cache.insert(&pixels[at..next]);
-      at = next;
-    }
-
-    let mut tokens = Vec::new();
-
-    while at > 0 {
-      let Step {
-        length, distance, ..
-      } = steps[at];
-
-      at -= usize::from(length);
-      tokens.push(if distance == 0 {
-        Token::Literal(pixels[at])
-      } else {
-        Token::Copy { length, distance }
-      });
-    }
-    tokens.reverse();
-
-    let mut refined = Self { tokens, ..self };
-
-    refined.cache(pixels, width);
-
-    if refined.histogram().bits() < histogram.bits() {
-      refined
-    } else {
-      self
     }
   }
 
@@ -816,88 +702,35 @@ impl Tokens {
   }
 }
 
-/// A copy longer than this is taken whole.
-pub(super) const LONG: usize = 32;
+/// What each symbol takes with the bits that follow it, in sixteenths of a bit, by how often it came.
+fn prices(histogram: &Histogram) -> impl Iterator<Item = u32> {
+  const BIT: f32 = 16.0;
 
-/// What each symbol takes in sixteenths of a bit, by how often it came.
-pub(super) struct Prices {
-  pub(super) symbols: [u32; HISTOGRAM],
-  pub(super) lengths: [u32; LONG + 1],
-}
-
-impl Prices {
-  pub(super) const BIT: f32 = 16.0;
-
-  pub(super) fn new(histogram: &Histogram) -> Self {
-    let mut symbols = [0; HISTOGRAM];
-    let mut prices = symbols.iter_mut();
-
-    for channel in histogram.channels() {
+  histogram
+    .channels()
+    .into_iter()
+    .flat_map(|channel| {
       let total = channel.iter().sum::<u32>().max(1) as f32;
-      let price = |count: f32| ((total / count).log2() * Self::BIT) as u32;
+      let price = move |count: f32| ((total / count).log2() * BIT) as u32;
       // A symbol that never came would lengthen the codes of the others.
       let unused = price(0.5);
 
-      for (&count, out) in channel.iter().zip(&mut prices) {
-        *out = if count == 0 {
+      channel.iter().map(move |&count| {
+        if count == 0 {
           unused
         } else {
           price(count as f32)
-        };
-      }
-    }
-
-    let mut prices = Self {
-      symbols,
-      lengths: [0; LONG + 1],
-    };
-
-    for length in 1..prices.lengths.len() {
-      prices.lengths[length] = prices.length(length);
-    }
-    prices
-  }
-
-  /// What each symbol takes with the bits that follow it.
-  fn with_extra_bits(&self) -> impl Iterator<Item = u32> {
-    self.symbols.iter().enumerate().map(|(symbol, price)| {
+        }
+      })
+    })
+    .enumerate()
+    .map(|(symbol, price)| {
       let extra = match symbol {
         LEVELS..CACHE_BASE => extra_bits(symbol - LEVELS),
         DISTANCES.. => extra_bits(symbol - DISTANCES),
         _ => 0,
       };
 
-      price + extra * Self::BIT as u32
+      price + extra * BIT as u32
     })
-  }
-
-  pub(super) fn run(&self, first: usize, number: usize) -> u32 {
-    let (symbol, bits, _) = run_symbol(number);
-
-    self.symbols[first + symbol] + bits * Self::BIT as u32
-  }
-
-  pub(super) fn length(&self, length: usize) -> u32 {
-    self.run(LEVELS, length)
-  }
-
-  pub(super) fn distance(&self, code: usize) -> u32 {
-    self.run(SYMBOLS + 3 * LEVELS, code)
-  }
-
-  #[inline(always)]
-  pub(super) fn token(&self, token: Token) -> u32 {
-    match token {
-      Token::Literal([red, green, blue, alpha]) => {
-        self.symbols[usize::from(green)]
-          + self.symbols[SYMBOLS + usize::from(red)]
-          + self.symbols[SYMBOLS + LEVELS + usize::from(blue)]
-          + self.symbols[SYMBOLS + 2 * LEVELS + usize::from(alpha)]
-      }
-      Token::Cached(index) => self.symbols[CACHE_BASE + usize::from(index)],
-      Token::Copy { length, distance } => {
-        self.length(usize::from(length)) + self.distance(distance as usize)
-      }
-    }
-  }
 }
