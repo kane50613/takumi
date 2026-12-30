@@ -27,7 +27,11 @@ pub(super) struct Node {
 
 impl Ord for Node {
   fn cmp(&self, other: &Self) -> Ordering {
-    other.count.cmp(&self.count)
+    // Adjacent symbols of equal frequency get adjacent depths, so the header can repeat them.
+    other
+      .count
+      .cmp(&self.count)
+      .then(other.index.cmp(&self.index))
   }
 }
 
@@ -191,9 +195,8 @@ pub(super) fn evened(counts: &[u32]) -> Vec<u32> {
     let length = end - start;
 
     if length >= 4 || (length == 3 && sum == 0) {
-      let level = (sum + length as u32 / 2) / length as u32;
-
-      counts[start..end].fill(if sum == 0 { 0 } else { level.max(1) });
+      // Round up so an occupied run stays occupied.
+      counts[start..end].fill(sum.div_ceil(length as u32));
     }
     start = end.max(start + 1);
   }
@@ -406,5 +409,16 @@ impl Bits {
       self.symbol(&length_code, symbol);
       self.write(value as u32, bits);
     }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::{Code, MAX_CODE_LENGTH};
+
+  #[test]
+  fn equal_frequencies_keep_equal_lengths_together() {
+    let code = Code::new(&[1; 149], MAX_CODE_LENGTH);
+    assert_eq!(code.lengths[..149].chunk_by(|a, b| a == b).count(), 2);
   }
 }
