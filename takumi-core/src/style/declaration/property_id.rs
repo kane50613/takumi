@@ -7,7 +7,7 @@ use cssparser::{
 
 use smallvec::smallvec;
 
-use crate::diagnostics::{WarningKind, Warnings};
+use crate::diagnostics::WarningKind;
 use crate::style::{
   CssExpectedMessage, CssInput, CssWideKeyword, DeferredDeclaration, FromCss, LonghandId,
   ParseMode, ParseResult, ParsedDeclarations, PropertyMask, ShorthandId, StyleDeclaration,
@@ -303,11 +303,12 @@ pub(in crate::style) fn is_inert_property(name: &str) -> bool {
     )
 }
 
-/// Logs the declaration of a property takumi has no support for, as a warning when it could change the render.
-pub(crate) fn log_unsupported_property(warnings: &Warnings, name: &str, location: SourceLocation) {
+/// What to warn of for the declaration of a property takumi has no support for, none when it could
+/// not change the render.
+pub(crate) fn unsupported_property(name: &str, location: SourceLocation) -> Option<WarningKind> {
   // A vendor-prefixed property is written for another engine, not by mistake.
   if name.starts_with('-') {
-    return;
+    return None;
   }
 
   if is_inert_property(name) {
@@ -315,14 +316,14 @@ pub(crate) fn log_unsupported_property(warnings: &Warnings, name: &str, location
       target: "takumi::style",
       "ignored the property `{name}`, which changes nothing in a render"
     );
-    return;
+    return None;
   }
 
-  warnings.push(WarningKind::UnsupportedProperty {
+  Some(WarningKind::UnsupportedProperty {
     property: name.to_owned(),
     line: location.line,
     column: location.column,
-  });
+  })
 }
 
 impl LonghandId {

@@ -16,11 +16,11 @@ packages:
 A PDF takes the document in `PdfOptions::document`. `MeasureOptions` is gone, and `measure` and `needs` take the document and an optional page.
 
 ```diff
-- render(PdfOptions::builder().fonts(&fonts).node(node).page(PageOptions::A4).build(), &warnings)?;
-- measure(MeasureOptions::builder().fonts(&fonts).node(node).page(PageOptions::A4).build(), &warnings)?;
+- render(PdfOptions::builder().fonts(&fonts).node(node).page(PageOptions::A4).build())?;
+- measure(MeasureOptions::builder().fonts(&fonts).node(node).page(PageOptions::A4).build())?;
 + let document = RenderOptions::new(&fonts, node);
-+ render(PdfOptions::builder().document(document.clone()).page(PageOptions::A4).build(), &warnings)?;
-+ measure(document, Some(PageOptions::A4), &warnings)?;
++ render(PdfOptions::builder().document(document.clone()).page(PageOptions::A4).build())?;
++ measure(document, Some(PageOptions::A4))?;
 ```
 
 A PDF with neither a page nor a viewport is now one page the size of its content, and `PdfError::MissingViewport` is gone.

@@ -206,24 +206,6 @@ pub(super) struct NestedStyleRuleParser<'a> {
   pub(super) declarations: bool,
 }
 
-/// One declaration of a rule body, which a style sheet wrote.
-pub(super) fn parse_body_declaration<'i>(
-  warnings: &Warnings,
-  name: CowRcStr<'i>,
-  input: &mut Parser<'i>,
-  state: &ParserState,
-) -> Result<StyleRuleBodyItem, ParseError<StyleSheetParseError>> {
-  let mut parser = StyleDeclarationParser {
-    warnings,
-    origin: DeclarationOrigin::StyleSheet,
-    takes_important: true,
-  };
-  parser
-    .parse_value(name, input, state)
-    .map(Box::new)
-    .map(StyleRuleBodyItem::Declarations)
-}
-
 impl<'i> DeclarationParser<'i> for NestedStyleRuleParser<'_> {
   type Declaration = StyleRuleBodyItem;
   type Error = StyleSheetParseError;
@@ -234,7 +216,7 @@ impl<'i> DeclarationParser<'i> for NestedStyleRuleParser<'_> {
     input: &mut Parser<'i>,
     state: &ParserState,
   ) -> Result<Self::Declaration, ParseError<Self::Error>> {
-    parse_body_declaration(self.context.warnings, name, input, state)
+    self.context.parse_body_declaration(name, input, state)
   }
 }
 
@@ -352,6 +334,24 @@ impl<'i> RuleBodyItemParser<'i, StyleRuleBodyItem, StyleSheetParseError>
 }
 
 impl<'a> NestingContext<'a> {
+  /// One declaration of a rule body, which a style sheet wrote.
+  fn parse_body_declaration<'i>(
+    &self,
+    name: CowRcStr<'i>,
+    input: &mut Parser<'i>,
+    state: &ParserState,
+  ) -> Result<StyleRuleBodyItem, ParseError<StyleSheetParseError>> {
+    let mut parser = StyleDeclarationParser {
+      warnings: self.warnings,
+      origin: DeclarationOrigin::StyleSheet,
+      takes_important: true,
+    };
+    parser
+      .parse_value(name, input, state)
+      .map(Box::new)
+      .map(StyleRuleBodyItem::Declarations)
+  }
+
   pub(super) fn root(warnings: &'a Warnings, lossy: bool) -> Self {
     Self {
       top_level: true,
@@ -441,7 +441,7 @@ impl<'i> DeclarationParser<'i> for ThemeBlockParser<'_> {
     input: &mut Parser<'i>,
     state: &ParserState,
   ) -> Result<Self::Declaration, ParseError<Self::Error>> {
-    parse_body_declaration(self.context.warnings, name, input, state)
+    self.context.parse_body_declaration(name, input, state)
   }
 }
 
