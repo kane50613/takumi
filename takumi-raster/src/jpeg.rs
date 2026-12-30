@@ -6,6 +6,10 @@ use std::{
   io::{self, Write},
 };
 
+use takumi_core::cpu::dispatch;
+
+use crate::write::Sink;
+
 /// Most tokens held before the Huffman tables are settled, 16 MB of them. A larger picture codes
 /// the rest with the tables its first part gave, in constant memory.
 const MAX_HELD_TOKENS: usize = 1 << 22;
@@ -19,6 +23,18 @@ const ZIGZAG: [u8; 64] = [
   13, 6, 7, 14, 21, 28, 35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51, 58, 59, 52,
   45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63,
 ];
+
+/// The place in the zigzag scan of each coefficient of a block.
+const SCANNED: [u8; 64] = {
+  let mut places = [0; 64];
+  let mut place = 0;
+
+  while place < 64 {
+    places[ZIGZAG[place] as usize] = place as u8;
+    place += 1;
+  }
+  places
+};
 
 /// T.81 Annex K's quantization tables for quality 50, in rows.
 const LUMA_QUANT: [u8; 64] = [
@@ -40,16 +56,17 @@ pub(crate) fn write_jpeg(
   rgba: &[u8],
   (width, height): (u16, u16),
   quality: u8,
-  destination: &mut impl Write,
+  destination: &mut Sink<'_>,
 ) -> io::Result<()> {
   write_holding(rgba, (width, height), quality, destination, MAX_HELD_TOKENS)
 }
 
+#[cfg_attr(target_arch = "wasm32", optimize(size))]
 fn write_holding(
   rgba: &[u8],
   (width, height): (u16, u16),
   quality: u8,
-  destination: &mut impl Write,
+  destination: &mut Sink<'_>,
   max_held_tokens: usize,
 ) -> io::Result<()> {
   let picture = Picture {
@@ -67,7 +84,10 @@ fn write_holding(
   }
 
   for y in (0..picture.height).step_by(8) {
-    coder.read_row(&picture, y, &quant, &mut tokens);
+    dispatch(
+      #[inline(always)]
+      || coder.read_row(&picture, y, &quant, &mut tokens),
+    );
 
     if scan.is_some() || tokens.list.len() > max_held_tokens {
       let scan = match &mut scan {
@@ -119,6 +139,7 @@ struct QuantTable {
 }
 
 impl QuantTable {
+  #[cfg_attr(target_arch = "wasm32", optimize(size))]
   fn new(base: &[u8; 64], quality: u8) -> Self {
     let quality = u32::from(quality.clamp(1, 100));
     let scale = if quality < 50 {
@@ -259,6 +280,7 @@ impl Tokens {
   }
 
   /// Gives every symbol of an 8-bit picture a code, for blocks that are yet to come.
+  #[cfg_attr(target_arch = "wasm32", optimize(size))]
   fn count_every_symbol(&mut self) {
     for table in Table::ALL {
       let most = match table {
@@ -283,7 +305,8 @@ struct BlockCoder {
 }
 
 impl BlockCoder {
-  #[optimize(speed)]
+  #[cfg_attr(target_arch = "wasm32", optimize(size), inline(never))]
+  #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
   fn read_row(
     &mut self,
     picture: &Picture,
@@ -379,23 +402,20 @@ impl BlockCoder {
 /// A bit for each coefficient that is not zero, the first of the zigzag scan lowest.
 #[inline(always)]
 fn nonzero_in_zigzag(block: &Block) -> u64 {
-  #[cfg(not(target_arch = "wasm32"))]
-  {
-    let mut rest = 0;
-    for &value in &block[1..] {
-      rest |= value;
-    }
-    if rest == 0 {
-      return u64::from(block[0] != 0);
-    }
+  let mut left = 0;
+
+  for (row, values) in (0..).zip(block.as_chunks::<8>().0) {
+    // The product gathers the lowest bit of each byte in the top one.
+    let bytes = u64::from_le_bytes(values.map(|value| u8::from(value != 0)));
+
+    left |= (bytes.wrapping_mul(0x0102_0408_1020_4080) >> 56) << (row * 8);
   }
-  let mut bits = 0u64;
-  for (i, positions) in ZIGZAG.as_chunks::<8>().0.iter().enumerate() {
-    let mut byte = 0u8;
-    for j in 0..8 {
-      byte |= u8::from(block[(positions[j] as usize) & 63] != 0) << j;
-    }
-    bits |= u64::from(byte) << (8 * i);
+
+  let mut bits = 0;
+
+  while left != 0 {
+    bits |= 1 << SCANNED[left.trailing_zeros() as usize];
+    left &= left - 1;
   }
   bits
 }
@@ -522,6 +542,7 @@ struct Scan {
 
 impl Scan {
   /// Writes the segments ahead of the coded blocks, with Huffman tables made for `tokens`.
+  #[cfg_attr(target_arch = "wasm32", optimize(size))]
   fn start(tokens: &Tokens, (width, height): (u16, u16), quant: &[QuantTable; 2]) -> Self {
     let mut scan = Self {
       bytes: vec![0xFF, 0xD8],
@@ -569,6 +590,7 @@ impl Scan {
     scan
   }
 
+  #[cfg_attr(target_arch = "wasm32", optimize(size))]
   fn segment(&mut self, marker: u8, parts: &[&[u8]]) {
     let length = parts.iter().map(|part| part.len()).sum::<usize>() + 2;
 
@@ -622,6 +644,7 @@ impl Scan {
   }
 
   /// Fills the last byte with ones, and ends the picture.
+  #[cfg_attr(target_arch = "wasm32", optimize(size))]
   fn end(&mut self) {
     let padding = (8 - self.count % 8) % 8;
     let count = (self.count + padding) / 8;
@@ -636,6 +659,7 @@ impl Scan {
 /// `jpeg_gen_optimal_table`, how many codes have each length from 1 to 16, and the symbols in the
 /// order of their codes.
 /// <https://github.com/libjpeg-turbo/libjpeg-turbo/blob/main/src/jchuff.c>
+#[cfg_attr(target_arch = "wasm32", optimize(size))]
 fn huffman_code(counts: &[u32]) -> ([u8; 16], Vec<u8>) {
   /// Longer than any code 257 symbols can take before it is cut to 16 bits.
   const MAX_LENGTH: usize = 257;
@@ -729,8 +753,8 @@ mod tests {
   use takumi_core::resources::image::ImageSource;
 
   use super::{
-    BlockCoder, CHROMA_QUANT, LUMA_QUANT, Picture, QuantTable, Tokens, transform, write_holding,
-    ycc_from_rgb,
+    BlockCoder, CHROMA_QUANT, LUMA_QUANT, Picture, QuantTable, Sink, Tokens, transform,
+    write_holding, ycc_from_rgb,
   };
 
   /// The RGBA of a file the `cjpeg` references were made from.
@@ -746,7 +770,17 @@ mod tests {
   fn write(max_held_tokens: usize) -> Vec<u8> {
     let mut bytes = Vec::new();
 
-    write_holding(&rgba(), (35, 21), 75, &mut bytes, max_held_tokens).unwrap();
+    write_holding(
+      &rgba(),
+      (35, 21),
+      75,
+      &mut Sink(&mut |part| {
+        bytes.extend_from_slice(part);
+        Ok(())
+      }),
+      max_held_tokens,
+    )
+    .unwrap();
     bytes
   }
 

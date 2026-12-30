@@ -125,13 +125,11 @@ impl ImageBuffer {
     demultiply_truncating_in_place(&mut straight);
 
     let pixels = Pixels::rgba(&straight, self.width as usize)?;
-    let mut out = Vec::new();
-    let mut writer = PngWriter::new(&mut out, pixels).ok()?;
+    let mut writer = PngWriter::new(pixels).ok()?;
     let image_data = PngEncoding::for_pixels(pixels).encode(pixels);
 
-    writer.image_data(&image_data, None).ok()?;
-    writer.finish().ok()?;
-    Some(out)
+    writer.image_data(&image_data, None);
+    Some(writer.finish())
   }
 
   /// Reads the premultiplied RGBA value at `(x, y)`, or `[0; 4]` if out of bounds.

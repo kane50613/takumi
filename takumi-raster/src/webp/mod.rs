@@ -3,7 +3,7 @@ use std::{borrow::Cow, io::Write, ops::Range};
 use crate::{
   Result,
   error::{Error, WebPError},
-  write::{AnimatedWebpOptions, Bitmap, FrameRegion},
+  write::{AnimatedWebpOptions, Bitmap, FrameRegion, Sink},
 };
 
 mod encoder;
@@ -175,17 +175,19 @@ fn anmf_chunk_bytes(vp8_len: usize) -> Result<usize> {
     .ok_or(WebPError::ContainerSizeOverflow.into())
 }
 
-fn write_le24<W: Write>(destination: &mut W, value: u32) -> Result<()> {
-  destination.write_all(&value.to_le_bytes()[..3])?;
-  Ok(())
+fn le24(value: u32) -> [u8; 3] {
+  let [low, middle, high, _] = value.to_le_bytes();
+
+  [low, middle, high]
 }
 
 /// Writes the animated WebP container around already-encoded frames.
-fn write_riff_container<W: Write>(
+#[cfg_attr(target_arch = "wasm32", optimize(size))]
+fn write_riff_container(
   frames: &[EncodedFrame],
   canvas_width: u32,
   canvas_height: u32,
-  destination: &mut W,
+  destination: &mut Sink<'_>,
   options: &AnimatedWebpOptions,
 ) -> Result<()> {
   let chunks = || {
@@ -207,38 +209,40 @@ fn write_riff_container<W: Write>(
   let riff_payload =
     u32::try_from(riff_payload_usize).map_err(|_| WebPError::ContainerSizeOverflow)?;
 
-  destination.write_all(b"RIFF")?;
-  destination.write_all(&riff_payload.to_le_bytes())?;
-  destination.write_all(b"WEBP")?;
-
   let vp8x_flags: u8 = (1 << 1) | (1 << 4); // animation + alpha
-  destination.write_all(b"VP8X")?;
-  destination.write_all(&10u32.to_le_bytes())?;
-  destination.write_all(&[vp8x_flags, 0, 0, 0])?;
-  write_le24(destination, canvas_width - 1)?;
-  write_le24(destination, canvas_height - 1)?;
+  let header = [
+    &b"RIFF"[..],
+    &riff_payload.to_le_bytes(),
+    b"WEBPVP8X",
+    &10u32.to_le_bytes(),
+    &[vp8x_flags, 0, 0, 0],
+    &le24(canvas_width - 1),
+    &le24(canvas_height - 1),
+    b"ANIM",
+    &6u32.to_le_bytes(),
+    &[0; 4],
+    &options.loop_count.unwrap_or(0).to_le_bytes(),
+  ];
 
-  destination.write_all(b"ANIM")?;
-  destination.write_all(&6u32.to_le_bytes())?;
-  destination.write_all(&[0u8; 4])?;
-  destination.write_all(&options.loop_count.unwrap_or(0).to_le_bytes())?;
+  destination.write_all(&header.concat())?;
 
   for frame in chunks() {
-    let vp8_len = frame.payload.len();
-    let anmf_payload_size = u32::try_from(anmf_chunk_bytes(vp8_len)? - 8)
+    let anmf_payload_size = u32::try_from(anmf_chunk_bytes(frame.payload.len())? - 8)
       .map_err(|_| WebPError::ContainerSizeOverflow)?;
-
     let region = frame.placement.region;
     let frame_flags: u8 = (u8::from(!frame.placement.blend) << 1) | u8::from(options.dispose);
+    let header = [
+      &b"ANMF"[..],
+      &anmf_payload_size.to_le_bytes(),
+      &le24(region.x / 2),
+      &le24(region.y / 2),
+      &le24(region.width - 1),
+      &le24(region.height - 1),
+      &le24(frame.duration_ms),
+      &[frame_flags],
+    ];
 
-    destination.write_all(b"ANMF")?;
-    destination.write_all(&anmf_payload_size.to_le_bytes())?;
-    write_le24(destination, region.x / 2)?;
-    write_le24(destination, region.y / 2)?;
-    write_le24(destination, region.width - 1)?;
-    write_le24(destination, region.height - 1)?;
-    write_le24(destination, frame.duration_ms)?;
-    destination.write_all(&[frame_flags])?;
+    destination.write_all(&header.concat())?;
     destination.write_all(frame.payload)?;
   }
 

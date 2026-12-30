@@ -4,7 +4,7 @@
 mod scanline;
 mod zlib;
 
-use std::io::{self, Write};
+use std::{io, mem};
 
 pub use self::scanline::Pixels;
 use self::{scanline::Scanlines, zlib::compress_segmented};
@@ -119,16 +119,14 @@ impl PngEncoding {
 /// Longest chunk payload PNG allows.
 const MAX_CHUNK_LEN: usize = i32::MAX as usize;
 
-/// Writes a PNG file chunk by chunk.
-pub struct PngWriter<W>(W);
+/// Puts a PNG file together chunk by chunk.
+pub struct PngWriter(Vec<u8>);
 
-impl<W: Write> PngWriter<W> {
+impl PngWriter {
   /// Starts a file of the size and color type of `pixels`.
-  pub fn new(mut destination: W, pixels: Pixels<'_>) -> io::Result<Self> {
+  pub fn new(pixels: Pixels<'_>) -> io::Result<Self> {
     let side = |length: usize| u32::try_from(length).map_err(io::Error::other);
     let (width, height) = pixels.size();
-
-    destination.write_all(&PNG_SIGNATURE)?;
 
     let mut header = [0; 13];
     header[..4].copy_from_slice(&side(width)?.to_be_bytes());
@@ -136,53 +134,64 @@ impl<W: Write> PngWriter<W> {
     header[8] = 8;
     header[9] = pixels.color_type() as u8;
 
-    let mut writer = Self(destination);
-    writer.chunk(*b"IHDR", &header)?;
+    let mut writer = Self(PNG_SIGNATURE.to_vec());
+    writer.chunk(*b"IHDR", &header);
     Ok(writer)
   }
 
-  /// Writes the RGB `colors` of a palette, and the alpha of its first ones.
-  pub fn palette(&mut self, colors: &[u8], alphas: Option<&[u8]>) -> io::Result<()> {
-    self.chunk(*b"PLTE", colors)?;
-    alphas.map_or(Ok(()), |alphas| self.chunk(*b"tRNS", alphas))
+  /// Adds the RGB `colors` of a palette, and the alpha of its first ones.
+  pub fn palette(&mut self, colors: &[u8], alphas: Option<&[u8]>) {
+    self.chunk(*b"PLTE", colors);
+    if let Some(alphas) = alphas {
+      self.chunk(*b"tRNS", alphas);
+    }
   }
 
-  /// Writes one chunk.
-  pub fn chunk(&mut self, name: [u8; 4], data: &[u8]) -> io::Result<()> {
-    self.prefixed_chunk(name, &[], data)
+  /// Adds one chunk.
+  pub fn chunk(&mut self, name: [u8; 4], data: &[u8]) {
+    self.prefixed_chunk(name, &[], data);
   }
 
-  /// Writes a zlib `stream` as image data: `IDAT` chunks, or with `sequence`, an animation frame's
+  /// Adds a zlib `stream` as image data: `IDAT` chunks, or with `sequence`, an animation frame's
   /// `fdAT` chunks, each leading with the next sequence number.
-  pub fn image_data(&mut self, stream: &[u8], sequence: Option<&mut u32>) -> io::Result<()> {
+  pub fn image_data(&mut self, stream: &[u8], sequence: Option<&mut u32>) {
     let Some(sequence) = sequence else {
-      return stream
-        .chunks(MAX_CHUNK_LEN)
-        .try_for_each(|data| self.chunk(*b"IDAT", data));
+      for data in stream.chunks(MAX_CHUNK_LEN) {
+        self.chunk(*b"IDAT", data);
+      }
+      return;
     };
 
     for data in stream.chunks(MAX_CHUNK_LEN - 4) {
-      self.prefixed_chunk(*b"fdAT", &sequence.to_be_bytes(), data)?;
+      self.prefixed_chunk(*b"fdAT", &sequence.to_be_bytes(), data);
       *sequence += 1;
     }
-    Ok(())
   }
 
-  /// Ends the file.
-  pub fn finish(mut self) -> io::Result<()> {
-    self.chunk(*b"IEND", &[])?;
-    self.0.flush()
+  /// The bytes added since the last call, for a file that is written while it grows.
+  pub fn take(&mut self) -> Vec<u8> {
+    mem::take(&mut self.0)
   }
 
-  fn prefixed_chunk(&mut self, name: [u8; 4], prefix: &[u8], data: &[u8]) -> io::Result<()> {
+  /// Ends the file and gives the bytes not taken yet.
+  pub fn finish(mut self) -> Vec<u8> {
+    self.chunk(*b"IEND", &[]);
+    self.0
+  }
+
+  fn prefixed_chunk(&mut self, name: [u8; 4], prefix: &[u8], data: &[u8]) {
     let length = (prefix.len() + data.len()) as u32;
     let crc = crc32(crc32(crc32(0, &name), prefix), data);
 
-    self.0.write_all(&length.to_be_bytes())?;
-    self.0.write_all(&name)?;
-    self.0.write_all(prefix)?;
-    self.0.write_all(data)?;
-    self.0.write_all(&crc.to_be_bytes())
+    for part in [
+      &length.to_be_bytes()[..],
+      &name,
+      prefix,
+      data,
+      &crc.to_be_bytes(),
+    ] {
+      self.0.extend_from_slice(part);
+    }
   }
 }
 
