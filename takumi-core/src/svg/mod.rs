@@ -1,7 +1,7 @@
 //! SVG documents styled through takumi's cascade and laid out to drawing ops, after Blink's
 //! `SVGImage`.
 
-mod element;
+pub(crate) mod element;
 #[cfg(feature = "svg-raster")]
 pub(crate) mod filter;
 mod layout;
