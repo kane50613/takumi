@@ -105,3 +105,22 @@ fn an_undecorated_inline_match_is_named() {
     "{message}"
   );
 }
+
+#[test]
+fn a_positioned_inline_element_keeps_its_own_size() {
+  let dir = TempDir::new("selector-positioned");
+
+  fs::write(
+    dir.join("page.html"),
+    r#"<body style="margin:0"><p style="margin:0;width:300px"><span id="name" style="position:relative;background:gold">Name</span><br>More</p></body>"#,
+  )
+  .unwrap();
+
+  let output = dir.takumi(&["image", "page.html", "-o", "out.png", "--selector", "#name"]);
+
+  assert!(output.status.success(), "{output:?}");
+
+  let (width, height) = png_size(&fs::read(dir.join("out.png")).unwrap());
+
+  assert!(width < 100 && height < 40, "{width} x {height}");
+}
