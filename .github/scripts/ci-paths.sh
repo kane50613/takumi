@@ -34,7 +34,7 @@ if [[ "$rust" == false ]]; then
   skip+=(clippy check-crates test-rust test-wpt)
 fi
 if [[ "$packages" == false ]]; then
-  skip+=(test-js test-bundlers test-pdf-bundlers test-pdf-native test-wasm check-packaging)
+  skip+=(test-js test-bundlers test-pdf-bundlers test-wasm check-packaging)
 fi
 
 echo "docs=$docs"
