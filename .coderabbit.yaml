@@ -39,6 +39,12 @@ reviews:
         Faults worth the most attention:
         - A value that reaches one path and not its siblings, such as raster but not SVG or PDF, one writing direction, one pseudo-element, or a cache key that omits it.
         - A panic, unbounded recursion, or unbounded work that a document, stylesheet, font, or image can cause. Library crates deny `unwrap_used`, `expect_used`, and `panic`, so `unwrap` outside tests is already a lint error.
+        - Cost that grows faster than its input. For new or changed code that walks a document, ask what twice as many nodes, levels, rules, references, frames, or glyphs cost. Flag work that is repeated for each reader of a shared item, such as a node that several `<use>` or `feImage` name, a child laid out again with the same constraints, a scan of a list inside a loop over that list, and a copy of something shared for each element or run.
+        - A level of nesting that no counter sees. Every recursive reader of nested input goes through the shared depth counter. Drops, clones, and comparisons of nested types recurse too.
+        - A number read from a document, font, or image that sizes a loop, a buffer, or a surface before it is checked against what is there.
+        - A limit that holds for one item and not for their sum, is checked after the work, counts something other than what runs out, or whose result the caller ignores.
+        - A cache whose key leaves out something the value depends on, or whose weight leaves out something the entry keeps alive.
+        - State that stays behind after an error, an abort, or a WebAssembly trap, and reaches the next render.
         - An `unsafe` block whose `// SAFETY:` comment does not name the invariant that makes this use sound, and new `unsafe` that safe code could replace.
 
         Structure:
@@ -59,6 +65,9 @@ reviews:
     - path: "**/*.{ts,tsx,mts}"
       instructions: |
         - Flag type assertions, non-null assertions, `any`, `@ts-ignore`, and `@ts-expect-error`. A type error is fixed at its source.
+        - Follow an address or a path through every form it takes: relative, `data:`, `blob:`, after a redirect, and through a symlink. Flag one that is checked in one form and used in another, and an error message that shows more of it than the caller passed in.
+        - Text that a document supplies and that reaches SVG or HTML output is escaped where it is written.
+        - Flag a helper that recurses or loops over nested input without a bound, and work repeated for each child or each request of the same address.
         - Check that both backends, native and WebAssembly, accept an option the shared code passes, and that a rejected promise reaches the caller.
         - `bun lint`, `bun fmt`, and `bun check` run in CI. Leave style, missing braces, and missing types to them.
     - path: "docs/**"
