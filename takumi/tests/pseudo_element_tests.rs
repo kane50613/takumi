@@ -1,8 +1,12 @@
 use std::collections::BTreeMap;
 
-use takumi::prelude::{Length::*, *};
+use takumi::{
+  from_html,
+  prelude::{Length::*, *},
+};
+use takumi_core::paint_tree::paint_tree;
 
-use crate::test_utils::{block, measure_with_css, run_texts};
+use crate::test_utils::{CONTEXT, block, create_test_viewport, measure_with_css, run_texts};
 
 #[test]
 fn before_string_content_inserts_text_at_start() {
@@ -356,4 +360,34 @@ fn a_pseudo_element_animates() {
     ),
     250.0
   );
+}
+
+/// Generated text stops at 2 MiB for the whole document, and the render says so once.
+#[test]
+fn generated_text_past_the_limit_is_left_out_with_a_warning() {
+  let warnings_of = |count: usize| {
+    let content = "attr(title) ".repeat(count);
+    let node = from_html(
+      &format!(r#"<p title="{}"></p>"#, "a ".repeat(32 * 1024)),
+      FromHtmlOptions::default(),
+    )
+    .unwrap();
+    let options = RenderOptions::builder()
+      .viewport(create_test_viewport())
+      .node(node)
+      .fonts(&CONTEXT)
+      .stylesheet(StyleSheet::parse_loosy(&format!("p::before {{ content: {content} }}")).into())
+      .build();
+    let warnings = options.warnings.clone();
+
+    paint_tree(options).unwrap();
+    warnings
+      .take()
+      .iter()
+      .map(ToString::to_string)
+      .collect::<Vec<_>>()
+  };
+
+  assert!(warnings_of(32).is_empty());
+  assert!(matches!(&warnings_of(34)[..], [warning] if warning.contains("2 MiB")));
 }

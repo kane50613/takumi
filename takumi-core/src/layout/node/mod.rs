@@ -14,7 +14,7 @@ pub(crate) use directionality::DirectionStyle;
 pub(crate) use responsive_image::{Selection, select_image_sources};
 pub(crate) use tag::{HtmlTag, Tag};
 
-use std::{collections::BTreeMap, mem::take, sync::Arc};
+use std::{cmp::Ordering, collections::BTreeMap, mem::take, sync::Arc};
 
 use serde::Deserialize;
 
@@ -52,7 +52,7 @@ pub const RENDER_STACK_SIZE: usize = 8 * 1024 * 1024;
 /// An element or attribute name, which the elements of a parsed document carrying it share.
 pub(crate) type Name = Arc<str>;
 
-/// An element's attributes as name and value pairs, in name order: a slice, since a `BTreeMap`
+/// An element's attributes as name and value pairs, in [`attribute_name_order`]: a slice, since a `BTreeMap`
 /// leaf takes 368 bytes for even one attribute.
 pub(crate) type Attributes = Box<[(Name, Box<str>)]>;
 
@@ -78,9 +78,36 @@ impl Names {
 /// a map would.
 pub(crate) fn sorted_attributes(mut attributes: Vec<(Name, Box<str>)>) -> Box<[(Name, Box<str>)]> {
   attributes.reverse();
-  attributes.sort_by(|(a, _), (b, _)| a.cmp(b));
+  attributes.sort_by(|(a, _), (b, _)| attribute_name_order(a, b).then_with(|| a.cmp(b)));
   attributes.dedup_by(|(later, _), (kept, _)| later == kept);
   attributes.into_boxed_slice()
+}
+
+/// The order attributes are kept in: shorter names first, and names of one length without their
+/// ASCII case, as looking one up compares them. Most steps of a search compare two lengths.
+fn attribute_name_order(left: &str, right: &str) -> Ordering {
+  let by_length = left.len().cmp(&right.len());
+
+  if by_length.is_ne() {
+    return by_length;
+  }
+
+  const CHUNK: usize = 32;
+  let (left, right) = (left.as_bytes(), right.as_bytes());
+  // Names may share a long prefix, which is compared a chunk at a time.
+  let shared = left
+    .as_chunks::<CHUNK>()
+    .0
+    .iter()
+    .zip(right.as_chunks::<CHUNK>().0)
+    .take_while(|(left, right)| left.eq_ignore_ascii_case(*right))
+    .count()
+    * CHUNK;
+
+  left[shared..]
+    .iter()
+    .map(u8::to_ascii_lowercase)
+    .cmp(right[shared..].iter().map(u8::to_ascii_lowercase))
 }
 
 /// Attributes held in node fields rather than `attributes`.
@@ -507,12 +534,12 @@ impl Node {
 
   /// Sets the element attributes and returns the updated node.
   pub fn with_attributes(mut self, attributes: BTreeMap<Box<str>, Box<str>>) -> Self {
-    self.metadata.attributes = Some(
+    self.metadata.attributes = Some(sorted_attributes(
       attributes
         .into_iter()
         .map(|(name, value)| (Name::from(name), value))
         .collect(),
-    );
+    ));
     self
   }
 
@@ -591,7 +618,10 @@ impl Node {
       _ => (None, None, None),
     };
 
-    for (name, value) in metadata.attributes.iter().flatten() {
+    let mut attributes: Vec<_> = metadata.attributes.iter().flatten().collect();
+    attributes.sort_unstable_by(|(left, _), (right, _)| left.cmp(right));
+
+    for (name, value) in attributes {
       // An image's own width and height win over an attribute of the same name.
       let is_image_size = match &**name {
         "width" => width.is_some(),
@@ -784,12 +814,13 @@ impl Node {
   /// The value of attribute `name`, as written when `attributes` keeps it, else from the field that
   /// holds it.
   pub(crate) fn attribute(&self, name: &str) -> Option<&str> {
-    self
-      .metadata
-      .attributes
-      .iter()
-      .flat_map(|attributes| attributes.iter())
-      .find(|(attr_name, _)| attr_name.eq_ignore_ascii_case(name))
+    let attributes = self.metadata.attributes.as_deref().unwrap_or_default();
+    let first =
+      attributes.partition_point(|(other, _)| attribute_name_order(other, name) == Ordering::Less);
+
+    attributes
+      .get(first)
+      .filter(|(other, _)| other.eq_ignore_ascii_case(name))
       .map(|(_, value)| value.as_ref())
       .or_else(|| self.lifted_attribute(name).flatten())
   }
@@ -945,6 +976,39 @@ impl Node {
 mod tests {
   use super::*;
   use crate::style::{BackgroundImage, Style, StyleDeclaration};
+
+  #[test]
+  fn an_attribute_is_found_by_its_name_in_any_case() {
+    let node = Node::container([]).with_attributes(
+      ["viewBox", "data-b", "Data-a", "data-c", "_x", "Z"]
+        .map(|name| (name.into(), name.into()))
+        .into(),
+    );
+
+    for name in ["viewbox", "DATA-B", "data-a", "data-c", "_X", "z"] {
+      assert!(
+        node
+          .attribute(name)
+          .is_some_and(|value| value.eq_ignore_ascii_case(name)),
+        "{name}"
+      );
+    }
+    assert_eq!(node.attribute("data"), None);
+  }
+
+  // Comparing each lookup with every name is far too slow.
+  #[test]
+  fn each_of_many_attributes_is_found() {
+    let prefix = "a".repeat(100);
+    let node = Node::container([]).with_attributes(
+      (0..50_000)
+        .map(|index| (format!("{prefix}{index:05}").into(), "".into()))
+        .collect(),
+    );
+    let missing = format!("{prefix}x");
+
+    assert!((0..20_000).all(|_| node.attribute(&missing).is_none()));
+  }
 
   #[test]
   fn sorted_attributes_keep_the_last_value_of_a_name() {

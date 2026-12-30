@@ -426,10 +426,9 @@ impl Length {
       Self::Auto => 0.0,
       Self::Px(value) => *value,
       Self::Percentage(value) => (value / 100.0) * percentage_full_px,
-      Self::Calculated(value) => value.evaluate_zoomed(
-        percentage_full_px,
-        f64::from(sizing.viewport.effective_dpr()),
-      ),
+      Self::Calculated(value) => {
+        value.evaluate_zoomed(percentage_full_px, sizing.viewport.effective_dpr())
+      }
       Self::Math(expr) => expr.to_px(sizing, percentage_full_px),
       length => length.literal().map_or(0.0, |(value, unit)| {
         match (unit.px(), sizing.unit_basis(unit)) {
@@ -453,7 +452,7 @@ impl Length {
       Self::Percentage(percent) => Some(CalculationNode::PixelsAndPercent(
         PixelsAndPercent::percent(percent),
       )),
-      Self::Calculated(value) => Some(value.node().clone()),
+      Self::Calculated(value) => Some(value.node().into_owned()),
       length => Some(CalculationNode::PixelsAndPercent(PixelsAndPercent::pixels(
         sizing.to_css(length.to_px(sizing, 0.0)),
       ))),
@@ -503,7 +502,7 @@ impl Length {
     match self {
       Self::Px(value) => value * zoom,
       Self::Percentage(value) => (value / 100.0) * basis,
-      Self::Calculated(value) => value.evaluate_zoomed(basis, f64::from(zoom)),
+      Self::Calculated(value) => value.evaluate_zoomed(basis, zoom),
       length => {
         debug_assert!(matches!(length, Self::Auto), "{length:?} is not computed");
         0.0
@@ -524,7 +523,7 @@ impl Length {
     match self {
       Self::Auto => LayoutLength::Auto,
       Self::Percentage(value) => LayoutLength::Percent(clamp_px_for_integer_cast(value / 100.0)),
-      Self::Calculated(value) => LayoutLength::Calculated(value.zoom(f64::from(zoom))),
+      Self::Calculated(value) => LayoutLength::Calculated(value.zoom(zoom)),
       length => LayoutLength::Fixed(length.used_px(zoom, 0.0)),
     }
   }

@@ -161,7 +161,7 @@ impl Operator {
     matches!(self, Self::Multiply | Self::Divide)
   }
 
-  fn is_arithmetic(self) -> bool {
+  pub(super) fn is_arithmetic(self) -> bool {
     self.is_add_or_subtract() || self.is_multiply_or_divide() || self == Self::Invert
   }
 

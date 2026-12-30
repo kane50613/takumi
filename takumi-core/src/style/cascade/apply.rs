@@ -104,8 +104,8 @@ pub(in crate::style) fn substituted_rollbacks(
     }
     let Some(keyword) = style
       .custom_properties
-      .get(name)
-      .and_then(|resolved| CssWideKeyword::from_css_str(resolved).ok())
+      .value(name)
+      .and_then(|resolved| resolved.wide_keyword())
       .filter(|keyword| keyword.reverts())
     else {
       continue;

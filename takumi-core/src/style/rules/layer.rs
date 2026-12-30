@@ -1,6 +1,9 @@
 use std::{
   collections::HashMap,
-  sync::atomic::{AtomicUsize, Ordering},
+  sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+  },
 };
 
 use cssparser::{ParseError, Parser};
@@ -13,8 +16,8 @@ use crate::{
 /// A name in a cascade layer path.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum LayerName {
-  /// An explicitly named layer.
-  Named(String),
+  /// An explicitly named layer, its name shared by the path of each layer under it.
+  Named(Arc<str>),
   /// An anonymous layer, which no other `@layer` names, as Blink's anonymous `CascadeLayer`s are
   /// all distinct.
   Anonymous(usize),
@@ -30,7 +33,7 @@ impl LayerName {
 
   pub(super) fn heap_bytes(&self) -> usize {
     match self {
-      Self::Named(name) => name.capacity(),
+      Self::Named(name) => name.len(),
       Self::Anonymous(_) => 0,
     }
   }
@@ -120,7 +123,7 @@ pub(crate) fn parse_layer_name<'i>(
     if CssWideKeyword::spells(name) {
       return Err(ParseError::unexpected_token());
     }
-    segments.push(LayerName::Named(name.to_string()));
+    segments.push(LayerName::Named(name.as_ref().into()));
     if segments.len() > MAX_LAYER_DEPTH {
       return Err(ParseError::unexpected_token());
     }

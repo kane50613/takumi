@@ -9,6 +9,7 @@ use crate::layout::counters::PageObject;
 use crate::layout::widget::{adjust_control, adjust_menu_list_inner, render_widgets, shown_child};
 use crate::{
   context::{BoxStyle, ResolvedStyle},
+  diagnostics::WarningKind,
   form_control::{ControlPart, is_drop_down_select, text_content},
   geometry::Size,
   layout::{
@@ -35,6 +36,10 @@ use super::{
   BoxBuilder, Boxes, DraftId, LayoutBox, LayoutTree,
   boxes::{BoxFlags, NodeOrigin},
 };
+
+/// The most text the `content` of all pseudo-elements generates, as much as one `var()` may write.
+/// Each `attr()` and counter repeats text for a few bytes of CSS.
+const MAX_GENERATED_TEXT_BYTES: usize = 2 * 1024 * 1024;
 
 impl BoxBuilder {
   pub(in crate::layout) fn anonymous_text_item(
@@ -162,7 +167,6 @@ impl BoxBuilder {
     let mut children = Vec::with_capacity(items.len());
     let mut text = String::new();
     let mut alternative = None;
-    let direction = pseudo_context.style.inherited_data.direction;
     let flush = |builder: &mut Self, text: &mut String, children: &mut Vec<DraftId>| {
       if !text.is_empty() {
         children.push(builder.anonymous_text_item(pseudo_context, take(text)));
@@ -179,13 +183,19 @@ impl BoxBuilder {
           let mut resolved = String::new();
 
           for item in &items {
-            Self::push_content_text(&mut resolved, item, originating_node, direction, counters);
+            self.push_content_text(
+              &mut resolved,
+              item,
+              originating_node,
+              pseudo_context,
+              counters,
+            );
           }
 
           alternative = Some(Rc::<str>::from(resolved));
         }
         item => {
-          Self::push_content_text(&mut text, &item, originating_node, direction, counters);
+          self.push_content_text(&mut text, &item, originating_node, pseudo_context, counters);
         }
       }
     }
@@ -202,27 +212,44 @@ impl BoxBuilder {
     children
   }
 
-  /// Appends the text `item` generates, nothing for one that is not text.
+  /// Appends the text `item` generates, nothing for one that is not text or past
+  /// [`MAX_GENERATED_TEXT_BYTES`].
   fn push_content_text(
+    &mut self,
     text: &mut String,
     item: &ContentItem,
     originating_node: &Node,
-    direction: Direction,
+    pseudo_context: &BoxStyle,
     counters: &mut CountersAttachmentContext,
   ) {
-    match item {
-      ContentItem::Text(content) => text.push_str(content),
-      ContentItem::Attr(attr) => text.push_str(
-        originating_node
-          .attribute(&attr.name)
-          .unwrap_or(&attr.fallback),
-      ),
+    let counted;
+    let generated = match item {
+      ContentItem::Text(content) => content,
+      ContentItem::Attr(attr) => originating_node
+        .attribute(&attr.name)
+        .unwrap_or(&attr.fallback),
       ContentItem::Counter(counter) => {
         let values = counters.get_counter_values(&counter.name, counter.separator.is_none());
+        let direction = pseudo_context.style.inherited_data.direction;
 
-        text.push_str(&counter.text(&values, direction));
+        counted = counter.text(&values, direction);
+        &counted
       }
-      ContentItem::Image(_) | ContentItem::Alternative(_) => {}
+      ContentItem::Image(_) | ContentItem::Alternative(_) => return,
+    };
+
+    if self.generated_text + generated.len() <= MAX_GENERATED_TEXT_BYTES {
+      self.generated_text += generated.len();
+      text.push_str(generated);
+    } else {
+      pseudo_context
+        .resources
+        .warnings()
+        .push_once("generated text", || WarningKind::DroppedValue {
+          message:
+            "left out generated text, since the `content` of a document gives at most 2 MiB."
+              .to_owned(),
+        });
     }
   }
 

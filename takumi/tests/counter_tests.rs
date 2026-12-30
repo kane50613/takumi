@@ -128,3 +128,29 @@ fn an_li_that_is_not_a_list_item_leaves_the_list_item_counter_alone() {
 
   assert_eq!(counted(css, list), ["1", "1", "2"]);
 }
+
+// Merging these names by search is far too slow.
+#[test]
+fn one_element_resets_many_counters() {
+  let names = (0..60_000)
+    .map(|index| format!("c{index} "))
+    .collect::<String>();
+  let css =
+    format!(".root {{ counter-reset: {names} }} .root::after {{ content: counter(c59999) }}");
+
+  assert_eq!(counted(&css, element("root", [element("item", [])])), ["0"]);
+}
+
+#[test]
+fn nested_containment_reads_the_counters_around_it() {
+  let css = ".root { counter-reset: c 1 } .scope { contain: style }
+    .inner { counter-increment: c 10 } .item { counter-increment: c }
+    .item::before, .inner::before, .root::after { content: counters(c, '.') }";
+  let scope = element(
+    "scope",
+    [element("scope", [element("item", [element("inner", [])])])],
+  );
+  let root = element("root", [element("item", []), scope, element("item", [])]);
+
+  assert_eq!(counted(css, root), ["2", "2.1", "2.11", "3", "3"]);
+}

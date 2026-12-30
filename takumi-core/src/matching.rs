@@ -1122,9 +1122,9 @@ mod tests {
   use crate::{
     context::{BoxStyle, RenderResources},
     layout::{node::Node, tree::Boxes},
-    matching::element::{StyleNode, lang_matches},
+    matching::element::{StyleNode, lang_matches, language_tag},
     resources::{cache::Cache, font::Fonts},
-    style::{Direction, Length, SizingContext, StyleSheet},
+    style::{Direction, Lang, Length, SizingContext, StyleSheet},
     viewport::Viewport,
   };
 
@@ -1142,12 +1142,14 @@ mod tests {
 
   #[test]
   fn a_malformed_or_empty_lang_never_matches() {
-    assert!(lang_matches("en-US", "en"));
-    assert!(lang_matches("EN", "en"));
-    assert!(!lang_matches("en-", "en"));
-    assert!(!lang_matches("en_US", "en"));
-    assert!(!lang_matches("english-x", "en"));
-    assert!(!lang_matches("", "en"));
+    let matches = |lang| language_tag(lang).is_some_and(|lang| lang_matches(lang, "en"));
+
+    assert!(matches("en-US"));
+    assert!(matches("EN"));
+    assert!(!matches("en-"));
+    assert!(!matches("en_US"));
+    assert!(!matches("english-x"));
+    assert!(!matches(""));
   }
 
   #[test]
@@ -1325,5 +1327,59 @@ mod tests {
     // One question for each scope, element and root around it, where walking the ancestors at every
     // level asks about their product.
     assert!(scope_roots.steps <= 4 * depth * depth);
+  }
+
+  /// How many of the `children` under `depth` boxes of an English document `rules` leaves.
+  fn leaves_left(rules: &str, depth: usize, children: Vec<Node>) -> usize {
+    let mut root = Node::container(children);
+    for _ in 0..depth {
+      root = Node::container([root]);
+    }
+    let context = context(rules);
+    let boxes = Boxes::from_node(
+      &context,
+      root.with_lang(Lang::parse("en").expect("a language")),
+    );
+    let mut node = boxes.root();
+    for _ in 0..depth {
+      node = node.children().next().expect("the chain");
+    }
+
+    node.children().count()
+  }
+
+  // Walking up to the root, or cleaning the value again, for each question is far too slow here.
+  #[test]
+  fn many_rules_read_an_inherited_state_and_a_long_value_at_once() {
+    let many = |selector: &str| format!("{} {{ display: none }}", vec![selector; 2000].join(","));
+    let rows = || (0..2000).map(|_| Node::container([]).with_tag_name("p"));
+
+    for selector in ["p:read-only:lang(fr)", "p:read-write:lang(en)"] {
+      assert_eq!(
+        leaves_left(&many(selector), 150, rows().collect()),
+        2000,
+        "{selector}"
+      );
+    }
+    assert_eq!(
+      leaves_left(
+        "p:read-only:lang(en) { display: none }",
+        150,
+        rows().collect()
+      ),
+      0
+    );
+
+    let input = Node::container([])
+      .with_tag_name("input")
+      .with_attributes(BTreeMap::from([
+        ("placeholder".into(), "p".into()),
+        ("value".into(), "a".repeat(10 << 20).into()),
+      ]));
+
+    assert_eq!(
+      leaves_left(&many("input:placeholder-shown"), 1, vec![input]),
+      1
+    );
   }
 }

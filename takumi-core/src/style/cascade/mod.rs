@@ -15,6 +15,7 @@ pub(crate) use animation::{ElementAnimations, find_keyframes};
 pub use animation::{KeyframeRule, KeyframesRule};
 pub(crate) use apply::*;
 pub use custom_properties::CustomProperties;
+pub(crate) use custom_properties::CustomPropertyValue;
 pub(crate) use custom_properties::Registrations;
 pub(crate) use matched_style_cache::{MatchedStyle, MatchedStyleCache, MatchedStyleKey};
 pub(crate) use origin::*;

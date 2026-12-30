@@ -34,6 +34,8 @@ struct Draft {
 #[derive(Default)]
 pub struct BoxBuilder {
   drafts: Vec<Draft>,
+  /// The bytes of text `content` has generated.
+  pub(super) generated_text: usize,
 }
 
 impl Index<DraftId> for BoxBuilder {
