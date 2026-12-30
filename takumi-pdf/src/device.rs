@@ -18,8 +18,6 @@ use takumi_core::{
   style::{Affine, Color, FillRule, MaskType},
 };
 
-#[cfg(feature = "images")]
-use crate::image::{draw_blurred_silhouettes, draw_silhouettes};
 use crate::{
   emitter::Emitter,
   glyph::{
@@ -35,6 +33,11 @@ use crate::{
     surface::Surface,
     tagging::ContentTag,
   },
+};
+#[cfg(feature = "images")]
+use crate::{
+  image::{draw_blurred_silhouettes, draw_silhouettes},
+  writer::text::bitmap::check_pictures,
 };
 
 /// The PDF surface as a [`PaintDevice`], with a block's glyphs drawn as extractable text.
@@ -141,7 +144,9 @@ impl<'x> Emitter<'x> {
     let text = text
       .and_then(|text| text.get(run.text_range.clone()))
       .unwrap_or_default();
-    let glyphs = run_glyphs(run, text, &mut self.document.uncovered);
+    #[cfg(feature = "images")]
+    check_pictures(&font, run);
+    let glyphs = run_glyphs(run, &font, text, &mut self.document.uncovered);
 
     Some(GlyphRun {
       font,
@@ -549,7 +554,7 @@ impl PdfDevice<'_, '_, '_, '_> {
           glyphs.draw(true, surface);
           colors.draw_outlines(surface);
           #[cfg(feature = "images")]
-          draw_silhouettes(&colors.bitmaps, rgba, surface);
+          draw_silhouettes(&colors.bitmaps, colors.font, rgba, surface);
         }
       }
       None => {
@@ -772,6 +777,7 @@ impl GlyphDevice for PdfDevice<'_, '_, '_, '_> {
         surface.push_transform(&transform);
         draw_blurred_silhouettes(
           &[(&bitmap, Point::ZERO)],
+          &[],
           shadow.blur_radius,
           self.emitter.filtered(shadow.color),
           surface,

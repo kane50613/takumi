@@ -27,7 +27,7 @@ use takumi_core::{
 };
 
 #[cfg(feature = "svg")]
-use takumi_core::resources::{glyph::ResolvedBitmapGlyph, image_buffer::ImageBuffer};
+use takumi_core::resources::glyph::ResolvedBitmapGlyph;
 
 #[cfg(feature = "svg")]
 use crate::{
@@ -537,8 +537,16 @@ impl<'c> CanvasDevice<'c> {
             }
           }
           Some(ResolvedGlyph::Bitmap(bitmap)) => {
-            coverages
-              .extend(bitmap_coverage(bitmap, transform, viewport).map(CoverageMask::shared));
+            let coverage = bitmap_coverage(
+              bitmap,
+              run.font_data(),
+              transform,
+              viewport,
+              self.canvas.glyphs(),
+              &self.canvas.budget,
+            )?;
+
+            coverages.extend(coverage.map(CoverageMask::shared));
           }
           None => {}
         }
@@ -576,6 +584,7 @@ impl<'c> CanvasDevice<'c> {
           draw_glyph(
             phase,
             content,
+            run.font_data(),
             self.canvas,
             &run.style,
             stroke,

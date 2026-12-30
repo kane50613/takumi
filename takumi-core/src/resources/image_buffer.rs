@@ -6,7 +6,8 @@ use std::{array, sync::OnceLock};
 #[cfg(feature = "png")]
 use crate::resources::png_encoder::{Pixels, PngEncoding, PngWriter};
 use crate::{
-  resources::image_resampler::resample_premultiplied,
+  geometry::Size,
+  resources::{image_resampler::resample_premultiplied, mip_level::MipLevel},
   style::{ImageScalingAlgorithm, values::math::mul_div_255},
 };
 
@@ -112,6 +113,11 @@ impl ImageBuffer {
     &self.data
   }
 
+  /// The premultiplied RGBA bytes, taken out of the image.
+  pub fn into_data(self) -> Vec<u8> {
+    self.data
+  }
+
   /// Whether every pixel is opaque, as Blink's decoders leave a frame without alpha.
   pub fn is_opaque(&self) -> bool {
     *self.opaque.get_or_init(|| has_opaque_alpha(&self.data))
@@ -140,16 +146,34 @@ impl ImageBuffer {
   /// `<image>` data URL. Returns `None` if encoding fails.
   #[cfg(feature = "png")]
   pub fn encode_png(&self) -> Option<Vec<u8>> {
-    let mut straight = self.data.clone();
+    self.clone().into_png()
+  }
 
-    demultiply_truncating_in_place(&mut straight);
+  /// [`Self::encode_png`] without a second copy of the pixels.
+  #[cfg(feature = "png")]
+  pub(crate) fn into_png(mut self) -> Option<Vec<u8>> {
+    demultiply_truncating_in_place(&mut self.data);
 
-    let pixels = Pixels::rgba(&straight, self.width as usize)?;
+    let pixels = Pixels::rgba(&self.data, self.width as usize)?;
     let mut writer = PngWriter::new(pixels).ok()?;
     let image_data = PngEncoding::for_pixels(pixels).encode(pixels);
 
     writer.image_data(&image_data, None);
     Some(writer.finish())
+  }
+
+  /// Level `level` of the image's mipmap, the image itself for 0.
+  pub(crate) fn into_mip_level(self, level: u32) -> Option<Self> {
+    if level == 0 {
+      return Some(self);
+    }
+
+    let mut mip = MipLevel::new(Size::new(self.width, self.height), level);
+
+    for row in self.data.chunks_exact(self.width as usize * 4) {
+      mip.push_row(row.as_chunks().0);
+    }
+    mip.finish()
   }
 
   /// Reads the premultiplied RGBA value at `(x, y)`, or `[0; 4]` if out of bounds.

@@ -33,6 +33,9 @@ pub(crate) struct ColorGlyphs<'r> {
   /// The colour-layered outlines, placed, each with the alpha its layer paints at; the opaque
   /// layers joined into one path.
   outlines: Vec<(NormalizedF32, Path)>,
+  /// The file the bitmap glyphs are in.
+  #[cfg_attr(not(feature = "images"), expect(dead_code))]
+  pub(crate) font: &'r [u8],
   /// The bitmap glyphs, each with its origin.
   #[cfg_attr(not(feature = "images"), expect(dead_code))]
   pub(crate) bitmaps: Vec<(&'r ResolvedBitmapGlyph, Point<f32>)>,
@@ -77,7 +80,11 @@ impl<'r> ColorGlyphs<'r> {
 
     outlines.extend(opaque.finish().map(|path| (NormalizedF32::ONE, path)));
 
-    Self { outlines, bitmaps }
+    Self {
+      outlines,
+      font: run.font_data(),
+      bitmaps,
+    }
   }
 
   /// Fills and strokes the colour-layered outlines with the surface's paint, each layer at its
@@ -181,13 +188,14 @@ pub(crate) fn readable(text: &str) -> Cow<'_, str> {
 /// The run's glyphs, each with the source text it maps to.
 pub(crate) fn run_glyphs(
   shaped: &TextFragment<'_>,
+  font: &Font,
   run_text: &str,
   uncovered: &mut Uncovered,
 ) -> Vec<PdfGlyph> {
   let clusters = cluster_spans(shaped, run_text);
 
   if let Some(clusters) = &clusters {
-    collect_uncovered(shaped, run_text, clusters, uncovered);
+    collect_uncovered(shaped, font, run_text, clusters, uncovered);
   }
 
   let mut spans = clusters
@@ -208,15 +216,17 @@ pub(crate) fn run_glyphs(
     .collect()
 }
 
-/// Adds the characters that came out as `.notdef`, from the shaper's unmerged clusters.
+/// Adds the characters that came out as `.notdef` or whose picture is damaged with no outline behind
+/// it, from the shaper's unmerged clusters.
 fn collect_uncovered(
   shaped: &TextFragment<'_>,
+  font: &Font,
   run_text: &str,
   clusters: &[Range<usize>],
   uncovered: &mut Uncovered,
 ) {
   for (glyph, cluster) in shaped.glyphs().zip(clusters) {
-    if glyph.id != 0 {
+    if glyph.id != 0 && !font.lost_glyph(GlyphId::new(glyph.id)) {
       continue;
     }
     for character in run_text
@@ -409,7 +419,13 @@ impl GlyphRun<'_> {
       surface.pop();
     }
     #[cfg(feature = "images")]
-    draw_blurred_silhouettes(&colors.bitmaps, shadow.blur_radius, opaque, surface);
+    draw_blurred_silhouettes(
+      &colors.bitmaps,
+      colors.font,
+      shadow.blur_radius,
+      opaque,
+      surface,
+    );
     if translucent {
       surface.pop();
     }

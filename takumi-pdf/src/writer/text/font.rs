@@ -1,6 +1,6 @@
 use std::{
   hash::Hash,
-  sync::{Arc, Mutex, OnceLock},
+  sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError},
 };
 
 use rustc_hash::FxHashMap;
@@ -61,7 +61,48 @@ impl Font {
       font_ref_yoke,
       advance_widths: Mutex::default(),
       codepoints,
+      damaged_pictures: Mutex::default(),
     })))
+  }
+
+  /// Notes whether the picture of `glyph` is damaged.
+  #[cfg(feature = "images")]
+  pub(crate) fn note_picture(&self, glyph: GlyphId, is_damaged: bool) {
+    self.pictures().insert(glyph, is_damaged);
+  }
+
+  /// Whether the picture of `glyph` is known to be sound or damaged.
+  #[cfg(feature = "images")]
+  pub(crate) fn has_noted_picture(&self, glyph: GlyphId) -> bool {
+    self.pictures().contains_key(&glyph)
+  }
+
+  /// Whether the font holds a picture of `glyph` that does not decode, which its outline stands in
+  /// for.
+  pub(crate) fn has_damaged_picture(&self, glyph: GlyphId) -> bool {
+    self
+      .pictures()
+      .get(&glyph)
+      .is_some_and(|&is_damaged| is_damaged)
+  }
+
+  fn pictures(&self) -> MutexGuard<'_, FxHashMap<GlyphId, bool>> {
+    self
+      .0
+      .damaged_pictures
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner)
+  }
+
+  /// Whether `glyph` has a damaged picture and nothing else to draw.
+  pub(crate) fn lost_glyph(&self, glyph: GlyphId) -> bool {
+    self.has_damaged_picture(glyph)
+      && self
+        .font_ref()
+        .color_glyphs()
+        .get(glyph.to_skrifa())
+        .is_none()
+      && super::outline::glyph_path(self, glyph).is_none()
   }
 
   pub(crate) fn postscript_name(&self) -> Option<&str> {
@@ -209,6 +250,8 @@ struct Repr {
   advance_widths: Mutex<FxHashMap<GlyphId, Option<f32>>>,
   /// Each glyph's lowest `cmap` codepoint, by glyph id, with `u32::MAX` for an unmapped glyph.
   codepoints: Codepoints,
+  /// Whether the picture of each glyph drawn so far is damaged.
+  damaged_pictures: Mutex<FxHashMap<GlyphId, bool>>,
 }
 
 impl FontInfo {

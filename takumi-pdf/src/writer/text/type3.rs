@@ -11,7 +11,10 @@ use crate::interner::Interner;
 use crate::writer::{
   color::Color,
   geom::{UNIT_RECT, expand, pdf_rect},
-  graphics::{paint::Fill, xobject::XObject},
+  graphics::{
+    paint::{Fill, Paint},
+    xobject::XObject,
+  },
   resource::{Resource, ResourceDictionaryBuilder, ResourceName},
   serialize::SerializeContext,
   stream::Stream,
@@ -104,7 +107,15 @@ fn write_font(
           && let Some(path) = glyph_path(font, glyph.glyph_id)
         {
           // Viewers disagree on the paint inherited by uncolored Type 3 glyphs.
-          surface.set_fill(Some(Fill::default()));
+          surface.set_fill(Some(if font.has_damaged_picture(glyph.glyph_id) {
+            // The outline of a picture that does not decode takes the color of the text.
+            Fill {
+              paint: Paint::Color(glyph.context_color),
+              ..Fill::default()
+            }
+          } else {
+            Fill::default()
+          }));
           surface.set_stroke(None);
           surface.draw_path(&path);
         }

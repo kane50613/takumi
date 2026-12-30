@@ -1100,6 +1100,8 @@ impl GlyphCache {
         outline_glyphs: font_ref.outline_glyphs(),
         color_glyphs: font_ref.color_glyphs(),
         bitmap_strikes: font_ref.bitmap_strikes(),
+        font: (font_ref.data().as_bytes(), font_id),
+        cache: self,
         font_size,
         size: Size::new(font_size),
         location: LocationRef::new(normalized_coords),

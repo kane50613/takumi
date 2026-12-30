@@ -1,6 +1,6 @@
 //! Resolves a shaped glyph to a bitmap or an outline, COLR layers included.
 
-use std::{cell::Cell, sync::Arc};
+use std::{cell::Cell, ops::Range, sync::Arc};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use skrifa::{
@@ -10,7 +10,7 @@ use skrifa::{
     Brush, ColorGlyphCollection, ColorGlyphFormat, ColorPainter, ColorPalette, CompositeMode,
     PaintCachedColorGlyph, Transform,
   },
-  instance::{LocationRef, Size},
+  instance::LocationRef,
   outline::{
     AdjustedMetrics, DrawError, DrawSettings, OutlineGlyph, OutlineGlyphCollection, OutlinePen,
   },
@@ -20,12 +20,16 @@ use skrifa::{
 #[cfg(feature = "png")]
 use crate::resources::{
   image::ImageLimits,
-  image_decoder::{bitmap_dimensions, decode_png},
+  image_decoder::{DetectedImageFormat, decode_png_level},
 };
 use crate::{
   content_key::ContentKey,
-  geometry::{PathCommand as Command, Placement, Point},
-  resources::image_buffer::{ImageBuffer, rgba_len},
+  geometry::{PathCommand as Command, Placement, Point, Size},
+  resources::{
+    glyph_cache::GlyphCache,
+    image_buffer::{ImageBuffer, rgba_len},
+    mip_level::MipLevel,
+  },
   style::{Affine, Color},
 };
 
@@ -41,11 +45,74 @@ pub enum ResolvedGlyph {
   Outline(ResolvedOutlineGlyph),
 }
 
+/// A picture a font holds for a glyph, its size read from its header alone.
+pub struct FontPicture<'a> {
+  /// The picture as the font stores it, never a mask.
+  pub glyph: BitmapGlyph<'a>,
+  /// Its size in pixels.
+  pub size: Size<u32>,
+}
+
+impl<'a> FontPicture<'a> {
+  /// The picture of `glyph` in the strike that suits `size`, `None` for one past the limits of an
+  /// image.
+  pub fn of(
+    strikes: &BitmapStrikes<'a>,
+    size: skrifa::instance::Size,
+    glyph: GlyphId,
+  ) -> Option<Self> {
+    let glyph = strikes.glyph_for_size(size, glyph)?;
+    let (width, height) = match glyph.data {
+      #[cfg(feature = "png")]
+      BitmapData::Png(bytes) => DetectedImageFormat::Png
+        .dimensions(bytes, ImageLimits::default())
+        .ok()?,
+      BitmapData::Bgra(bytes) => {
+        bytes.get(..rgba_len(glyph.width, glyph.height)?)?;
+        (glyph.width, glyph.height)
+      }
+      _ => return None,
+    };
+
+    Some(Self {
+      glyph,
+      size: Size::new(width, height),
+    })
+  }
+
+  /// Whether the picture decodes, which `cache` remembers. `font` is the file it is in, which
+  /// `font_id` names, and `font_size` the size it draws at.
+  pub fn is_sound(
+    &self,
+    font: &[u8],
+    font_id: ContentKey,
+    font_size: f32,
+    cache: &GlyphCache,
+  ) -> bool {
+    ResolvedBitmapGlyph::in_font(self, font, font_id, font_size)
+      .is_some_and(|bitmap| bitmap.is_sound(font, cache))
+  }
+}
+
+/// Where the pixels of a bitmap glyph come from.
+#[derive(Clone)]
+enum BitmapSource {
+  Decoded(Arc<ImageBuffer>),
+  /// A picture in the font file, which decodes when it draws.
+  Font {
+    bytes: Range<usize>,
+    is_png: bool,
+    /// The key of the font and of all that places the picture in it.
+    key: ContentKey,
+  },
+}
+
 /// A glyph backed by an embedded bitmap.
 #[derive(Clone)]
 pub struct ResolvedBitmapGlyph {
-  /// Source bitmap.
-  pub image: ImageBuffer,
+  source: BitmapSource,
+  /// The size of the source bitmap.
+  pub size: Size<u32>,
   /// Horizontal scale from source to placement.
   pub scale_x: f32,
   /// Vertical scale from source to placement.
@@ -57,17 +124,143 @@ pub struct ResolvedBitmapGlyph {
 impl ResolvedBitmapGlyph {
   /// `image` stretched over a `width` by `height` box at the glyph's origin, its pixel box
   /// rounded out.
-  pub fn stretched(image: ImageBuffer, width: f32, height: f32) -> Self {
+  pub fn stretched(image: Arc<ImageBuffer>, width: f32, height: f32) -> Self {
+    let size = Size::new(image.width(), image.height());
+
     Self {
-      scale_x: width / image.width() as f32,
-      scale_y: height / image.height() as f32,
+      source: BitmapSource::Decoded(image),
+      size,
+      scale_x: width / size.width as f32,
+      scale_y: height / size.height as f32,
       placement: Placement {
         left: 0,
         top: 0,
         width: width.ceil() as u32,
         height: height.ceil() as u32,
       },
-      image,
+    }
+  }
+
+  /// `picture` of the file `font`, which `font_id` names, drawn at `font_size`.
+  fn in_font(
+    FontPicture { glyph, size }: &FontPicture<'_>,
+    font: &[u8],
+    font_id: ContentKey,
+    font_size: f32,
+  ) -> Option<Self> {
+    let (bytes, is_png) = match glyph.data {
+      BitmapData::Png(bytes) => (bytes, true),
+      BitmapData::Bgra(bytes) => (bytes, false),
+      BitmapData::Mask(_) => return None,
+    };
+    let start = bytes.as_ptr().addr().checked_sub(font.as_ptr().addr())?;
+    let scale = |ppem: f32| if ppem > 0.0 { font_size / ppem } else { 1.0 };
+    let (scale_x, scale_y) = (scale(glyph.ppem_x), scale(glyph.ppem_y));
+    let top = match glyph.placement_origin {
+      Origin::TopLeft => glyph.inner_bearing_y,
+      Origin::BottomLeft => glyph.inner_bearing_y + glyph.height as f32,
+    };
+
+    Some(Self {
+      source: BitmapSource::Font {
+        bytes: start..start + bytes.len(),
+        is_png,
+        key: ContentKey::of_value(&(font_id, start, bytes.len(), size.width, size.height, is_png)),
+      },
+      size: *size,
+      scale_x,
+      scale_y,
+      placement: Placement {
+        left: (glyph.inner_bearing_x * scale_x).round() as i32,
+        top: (top * scale_y).round() as i32,
+        width: (size.width as f32 * scale_x).round().max(1.0) as u32,
+        height: (size.height as f32 * scale_y).round().max(1.0) as u32,
+      },
+    })
+  }
+
+  /// Whether the bitmap decodes. It tries the level that a draw at the font size reads, so the draw
+  /// finds it in `cache`.
+  fn is_sound(&self, font: &[u8], cache: &GlyphCache) -> bool {
+    let BitmapSource::Font { key, .. } = self.source else {
+      return true;
+    };
+
+    cache.is_sound(key, || {
+      let level = MipLevel::for_scale(self.size, self.scale_x, self.scale_y);
+
+      self.level(font, level, cache, |_| true).is_some()
+    })
+  }
+
+  /// The bitmap at `level` of its mipmap, level 0 for the whole of it. `font` is the file the glyph
+  /// resolved from. `cache` keeps a level decoded from it, and `spend` is asked for the pixels a
+  /// decode reads.
+  pub fn level(
+    &self,
+    font: &[u8],
+    level: u32,
+    cache: &GlyphCache,
+    spend: impl FnOnce(u64) -> bool,
+  ) -> Option<Arc<ImageBuffer>> {
+    let BitmapSource::Font { key, .. } = self.source else {
+      return self.decode(font, level);
+    };
+
+    cache.picture(key, level, || {
+      if !spend(u64::from(self.size.width) * u64::from(self.size.height)) {
+        return None;
+      }
+      self.decode(font, level).map(Arc::unwrap_or_clone)
+    })
+  }
+
+  /// [`Self::level`] decoded for this one use.
+  pub fn decode(&self, font: &[u8], level: u32) -> Option<Arc<ImageBuffer>> {
+    let (bytes, is_png) = match &self.source {
+      BitmapSource::Decoded(image) if level == 0 => return Some(Arc::clone(image)),
+      BitmapSource::Decoded(image) => {
+        return ImageBuffer::clone(image)
+          .into_mip_level(level)
+          .map(Arc::new);
+      }
+      BitmapSource::Font { bytes, is_png, .. } => (font.get(bytes.clone())?, *is_png),
+    };
+
+    if is_png {
+      #[cfg(feature = "png")]
+      return decode_png_level(bytes, level).ok().map(Arc::new);
+      #[cfg(not(feature = "png"))]
+      return None;
+    }
+
+    let Size { width, height } = self.size;
+    let rgba = bytes
+      .get(..rgba_len(width, height)?)?
+      .as_chunks::<4>()
+      .0
+      .iter()
+      .flat_map(|&[blue, green, red, alpha]| [red, green, blue, alpha])
+      .collect();
+
+    ImageBuffer::from_rgba_bytes(rgba, width, height)?
+      .into_mip_level(level)
+      .map(Arc::new)
+  }
+
+  /// The whole bitmap as a PNG, for a document that embeds it. `cache` keeps the PNG of a picture in
+  /// the file `font`, not its pixels.
+  #[cfg(feature = "png")]
+  pub fn encode_png(&self, font: &[u8], cache: &GlyphCache) -> Option<Arc<[u8]>> {
+    let encode = || {
+      let pixels = self.decode(font, 0)?;
+
+      Arc::unwrap_or_clone(pixels).into_png().map(Arc::from)
+    };
+
+    match self.source {
+      BitmapSource::Decoded(_) => encode(),
+      BitmapSource::Font { key, .. } => cache.png(key, encode),
     }
   }
 
@@ -78,8 +271,9 @@ impl ResolvedBitmapGlyph {
       * Affine::scale(self.scale_x, self.scale_y)
   }
 
-  /// Write the glyph's alpha channel into `mask`, scaling to the placement size.
-  pub fn write_alpha_mask(&self, mask: &mut [u8]) {
+  /// Write the alpha channel of `image`, the whole bitmap, into `mask`, scaling to the placement
+  /// size.
+  pub fn write_alpha_mask(&self, image: &ImageBuffer, mask: &mut [u8]) {
     let width = self.placement.width as usize;
     let height = self.placement.height as usize;
     if width == 0 || height == 0 {
@@ -90,9 +284,9 @@ impl ResolvedBitmapGlyph {
     let mask_len = mask.len();
     let write_len = alpha_len.min(mask_len);
     let mask = &mut mask[..write_len];
-    let source_width = self.image.width() as usize;
-    let source_height = self.image.height() as usize;
-    let source_raw = self.image.data();
+    let source_width = image.width() as usize;
+    let source_height = image.height() as usize;
+    let source_raw = image.data();
 
     if source_width == width && source_height == height {
       for (i, alpha) in source_raw.iter().skip(3).step_by(4).copied().enumerate() {
@@ -241,7 +435,8 @@ impl ResolvedGlyph {
   pub(crate) fn estimated_bytes(&self) -> usize {
     size_of::<Self>()
       + match self {
-        Self::Bitmap(bitmap) => bitmap.image.data().len(),
+        // The font holds the picture, and the cache weighs what it decodes to by itself.
+        Self::Bitmap(_) => 0,
         Self::Outline(ResolvedOutlineGlyph::Plain { paths, .. }) => {
           paths.capacity() * size_of::<Command>()
         }
@@ -449,7 +644,7 @@ impl ColorBudget {
 /// The outlines a color glyph's layers and clips draw, each read once however many name it.
 pub(crate) struct ColorOutlines<'a> {
   glyphs: OutlineGlyphCollection<'a>,
-  size: Size,
+  size: skrifa::instance::Size,
   location: LocationRef<'a>,
   drawn: FxHashMap<GlyphId, Option<Arc<[Command]>>>,
   pub(crate) budget: ColorBudget,
@@ -461,7 +656,7 @@ impl<'a> ColorOutlines<'a> {
 
   pub(crate) fn new(
     glyphs: OutlineGlyphCollection<'a>,
-    size: Size,
+    size: skrifa::instance::Size,
     location: LocationRef<'a>,
   ) -> Self {
     Self {
@@ -504,8 +699,11 @@ pub(crate) struct GlyphResolveContext<'a> {
   pub(crate) outline_glyphs: OutlineGlyphCollection<'a>,
   pub(crate) color_glyphs: ColorGlyphCollection<'a>,
   pub(crate) bitmap_strikes: BitmapStrikes<'a>,
+  /// The font file, and the id that names it in a cache.
+  pub(crate) font: (&'a [u8], ContentKey),
+  pub(crate) cache: &'a GlyphCache,
   pub(crate) font_size: f32,
-  pub(crate) size: Size,
+  pub(crate) size: skrifa::instance::Size,
   pub(crate) location: LocationRef<'a>,
   pub(crate) skew: Option<f32>,
   pub(crate) embolden: Option<f32>,
@@ -531,8 +729,11 @@ impl<'a> GlyphResolveContext<'a> {
   }
 
   fn resolve_bitmap_glyph(&self, glyph_id: GlyphId) -> Option<ResolvedBitmapGlyph> {
-    let bitmap = self.bitmap_strikes.glyph_for_size(self.size, glyph_id)?;
-    scale_bitmap_glyph(bitmap, self.font_size)
+    let picture = FontPicture::of(&self.bitmap_strikes, self.size, glyph_id)?;
+    let (font, font_id) = self.font;
+
+    ResolvedBitmapGlyph::in_font(&picture, font, font_id, self.font_size)
+      .filter(|bitmap| bitmap.is_sound(font, self.cache))
   }
 
   fn resolve_color_outline_glyph(&self, glyph_id: GlyphId) -> Option<ResolvedOutlineGlyph> {
@@ -637,7 +838,7 @@ impl ColorPainter for ColorLayerCollector<'_> {
 fn resolve_outline_commands(
   outline_glyphs: &OutlineGlyphCollection<'_>,
   glyph_id: GlyphId,
-  size: Size,
+  size: skrifa::instance::Size,
   location: LocationRef<'_>,
 ) -> Option<Vec<Command>> {
   let glyph = outline_glyphs.get(glyph_id)?;
@@ -652,62 +853,4 @@ fn transform_commands(paths: &mut [Command], skew_degrees: f32) {
   for command in paths {
     *command = command.map_points(|point| Point::new(point.x + point.y * skew_tangent, point.y));
   }
-}
-
-fn decode_bitmap_image(bitmap: &BitmapGlyph<'_>) -> Option<(ImageBuffer, Origin)> {
-  let image = match &bitmap.data {
-    #[cfg(feature = "png")]
-    BitmapData::Png(bytes) => {
-      bitmap_dimensions(bytes, ImageLimits::default())?.ok()?;
-      decode_png(bytes, None).ok()?
-    }
-    #[cfg(not(feature = "png"))]
-    BitmapData::Png(_) => return None,
-    BitmapData::Bgra(bytes) => {
-      let bgra = bytes.get(..rgba_len(bitmap.width, bitmap.height)?)?;
-      let rgba = bgra
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .flat_map(|&[blue, green, red, alpha]| [red, green, blue, alpha])
-        .collect();
-
-      ImageBuffer::from_rgba_bytes(rgba, bitmap.width, bitmap.height)?
-    }
-    BitmapData::Mask(_) => return None,
-  };
-
-  Some((image, bitmap.placement_origin))
-}
-
-fn scale_bitmap_glyph(bitmap: BitmapGlyph<'_>, font_size: f32) -> Option<ResolvedBitmapGlyph> {
-  let (image, origin) = decode_bitmap_image(&bitmap)?;
-  let scale_x = if bitmap.ppem_x > 0.0 {
-    font_size / bitmap.ppem_x
-  } else {
-    1.0
-  };
-  let scale_y = if bitmap.ppem_y > 0.0 {
-    font_size / bitmap.ppem_y
-  } else {
-    1.0
-  };
-  let width = ((image.width() as f32) * scale_x).round().max(1.0) as u32;
-  let height = ((image.height() as f32) * scale_y).round().max(1.0) as u32;
-  let top = match origin {
-    Origin::TopLeft => bitmap.inner_bearing_y,
-    Origin::BottomLeft => bitmap.inner_bearing_y + bitmap.height as f32,
-  };
-
-  Some(ResolvedBitmapGlyph {
-    image,
-    scale_x,
-    scale_y,
-    placement: Placement {
-      left: (bitmap.inner_bearing_x * scale_x).round() as i32,
-      top: (top * scale_y).round() as i32,
-      width,
-      height,
-    },
-  })
 }

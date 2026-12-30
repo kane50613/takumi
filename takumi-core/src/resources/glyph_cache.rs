@@ -13,6 +13,7 @@ use crate::{
     cache::{Pool, Weighed},
     glyph::ResolvedGlyph,
     image::ImageCacheMode,
+    image_buffer::ImageBuffer,
   },
 };
 
@@ -46,6 +47,10 @@ const GLYPH_BYTES: u64 = 8 << 20;
 pub(crate) enum CachedGlyph {
   Resolved(Arc<ResolvedGlyph>),
   Mask(CoverageMask<Arc<Vec<u8>>>),
+  Picture(Arc<ImageBuffer>),
+  Sound(bool),
+  #[cfg(feature = "png")]
+  Png(Arc<[u8]>),
 }
 
 /// Which stage a slot holds. Part of the key rather than a bit folded into it,
@@ -54,6 +59,13 @@ pub(crate) enum CachedGlyph {
 pub(crate) enum GlyphKind {
   Resolved,
   Mask,
+  /// A picture of a font at one level of its mipmap.
+  Picture(u32),
+  /// Whether the picture decodes.
+  Sound,
+  /// The whole picture encoded as a PNG.
+  #[cfg(feature = "png")]
+  Png,
 }
 
 pub(crate) type GlyphKey = (ContentKey, GlyphKind);
@@ -100,6 +112,55 @@ impl GlyphCache {
 
     match cached {
       Some(CachedGlyph::Resolved(glyph)) => Some(glyph),
+      _ => None,
+    }
+  }
+
+  /// The picture `key` names at `level` of its mipmap, decoded once across concurrent misses.
+  pub(crate) fn picture(
+    &self,
+    key: ContentKey,
+    level: u32,
+    decode: impl FnOnce() -> Option<ImageBuffer>,
+  ) -> Option<Arc<ImageBuffer>> {
+    let cached = self.get_or_insert((key, GlyphKind::Picture(level)), || {
+      let picture = decode()?;
+      let bytes = size_of::<ImageBuffer>() + picture.data().len();
+
+      Some((CachedGlyph::Picture(Arc::new(picture)), bytes))
+    });
+
+    match cached {
+      Some(CachedGlyph::Picture(picture)) => Some(picture),
+      _ => None,
+    }
+  }
+
+  /// Whether the picture `key` names decodes, tried once across concurrent misses.
+  pub(crate) fn is_sound(&self, key: ContentKey, decodes: impl FnOnce() -> bool) -> bool {
+    let cached = self.get_or_insert((key, GlyphKind::Sound), || {
+      Some((CachedGlyph::Sound(decodes()), size_of::<CachedGlyph>()))
+    });
+
+    matches!(cached, Some(CachedGlyph::Sound(true)))
+  }
+
+  /// The PNG of the picture `key` names, encoded once across concurrent misses.
+  #[cfg(feature = "png")]
+  pub(crate) fn png(
+    &self,
+    key: ContentKey,
+    encode: impl FnOnce() -> Option<Arc<[u8]>>,
+  ) -> Option<Arc<[u8]>> {
+    let cached = self.get_or_insert((key, GlyphKind::Png), || {
+      let png = encode()?;
+      let bytes = png.len();
+
+      Some((CachedGlyph::Png(png), bytes))
+    });
+
+    match cached {
+      Some(CachedGlyph::Png(png)) => Some(png),
       _ => None,
     }
   }

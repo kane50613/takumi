@@ -66,6 +66,13 @@ impl Pixmap {
     })
   }
 
+  /// `image` without a copy, none where it is empty or too large.
+  pub(crate) fn from_image(image: ImageBuffer) -> Option<Self> {
+    let size = Pixmap::checked_size(image.width(), image.height())?;
+
+    Self::from_vec(image.into_data(), size)
+  }
+
   /// A `size` pixmap over `data`, none where its length does not match.
   pub(crate) fn from_vec(data: Vec<u8>, size: Size<u32>) -> Option<Self> {
     (Some(data.len()) == byte_len(size, 4)).then_some(Self { data, size })

@@ -581,18 +581,24 @@ impl Recorder {
             }
           }
         }
-        GlyphPaint::Bitmap(bitmap) => self.record_bitmap(bitmap, placed),
+        GlyphPaint::Bitmap(bitmap) => self.record_bitmap(bitmap, run, placed),
       }
     }
   }
 
-  /// Records a bitmap glyph placed by `transform`.
+  /// Records a bitmap glyph of `run`, placed by `transform`.
   #[cfg(feature = "png")]
-  fn record_bitmap(&mut self, bitmap: &ResolvedBitmapGlyph, transform: Affine) {
-    let Some(png) = bitmap.image.encode_png() else {
+  fn record_bitmap(
+    &mut self,
+    bitmap: &ResolvedBitmapGlyph,
+    run: &TextFragment<'_>,
+    transform: Affine,
+  ) {
+    let Some(png) = bitmap.encode_png(run.font_data(), run.node.context.resources.cache().glyphs())
+    else {
       return;
     };
-    let [width, height] = [bitmap.image.width(), bitmap.image.height()].map(|n| n as f32);
+    let [width, height] = [bitmap.size.width, bitmap.size.height].map(|n| n as f32);
     let placed = transform
       * Affine::translation(bitmap.placement.left as f32, -(bitmap.placement.top as f32))
       * Affine::scale(bitmap.scale_x, bitmap.scale_y);
@@ -613,7 +619,13 @@ impl Recorder {
 
   /// Approximate: without an encoder for the bitmap, it draws nothing.
   #[cfg(not(feature = "png"))]
-  fn record_bitmap(&mut self, _bitmap: &ResolvedBitmapGlyph, _transform: Affine) {}
+  fn record_bitmap(
+    &mut self,
+    _bitmap: &ResolvedBitmapGlyph,
+    _run: &TextFragment<'_>,
+    _transform: Affine,
+  ) {
+  }
 
   /// The run's `-webkit-text-stroke` and its colour, when it shows.
   fn text_stroke(&self, run: &TextFragment<'_>) -> Option<(Stroke, [u8; 4])> {

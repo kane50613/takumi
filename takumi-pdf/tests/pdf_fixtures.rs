@@ -8036,3 +8036,37 @@ fn a_figure_is_named_after_the_image_it_draws() {
   assert!(text.contains("/Alt(Shown)"));
   assert!(!text.contains("(Hidden)"));
 }
+
+/// Noto Color Emoji has no outlines, so an emoji whose picture is damaged is one no font covers.
+#[test]
+fn an_emoji_whose_picture_is_damaged_is_uncovered() {
+  let mut font = std::fs::read("../assets/fonts/noto-sans/NotoColorEmoji.ttf").expect("a font");
+  let data: Vec<usize> = font
+    .windows(4)
+    .enumerate()
+    .filter(|(_, tag)| tag == b"IDAT")
+    .map(|(at, _)| at + 4)
+    .collect();
+
+  for at in data {
+    font[at] = 0xff;
+  }
+
+  let mut fonts = Fonts::default();
+
+  fonts.register(FontResource::new(font)).expect("registers");
+
+  let mut options = PdfOptions::from(
+    RenderOptions::builder()
+      .viewport(Viewport::new((120, 40)))
+      .node(Node::text("\u{1F600}".to_string()))
+      .fonts(&fonts)
+      .build(),
+  );
+
+  options.uncovered_text = UncoveredText::Error;
+  assert!(matches!(
+    render(options),
+    Err(PdfError::UncoveredCharacters(named)) if named.contains("U+1F600")
+  ));
+}

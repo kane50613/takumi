@@ -254,26 +254,30 @@ fn paint_picture(
   }
 }
 
-/// Draws each bitmap glyph's alpha filled with `color`.
+/// Draws the alpha of each bitmap glyph of the file `font` filled with `color`.
 pub(crate) fn draw_silhouettes(
   bitmaps: &[(&ResolvedBitmapGlyph, Point<f32>)],
+  font: &[u8],
   color: [u8; 4],
   surface: &mut Surface,
 ) {
   for (bitmap, origin) in bitmaps {
-    let alpha: Vec<u8> = bitmap
-      .image
-      .data()
-      .iter()
-      .skip(3)
-      .step_by(4)
-      .copied()
-      .collect();
+    let Some(alpha) = bitmap.decode(font, 0).map(|image| {
+      image
+        .data()
+        .iter()
+        .skip(3)
+        .step_by(4)
+        .copied()
+        .collect::<Vec<u8>>()
+    }) else {
+      continue;
+    };
 
     draw_alpha(
       &alpha,
-      bitmap.image.width(),
-      bitmap.image.height(),
+      bitmap.size.width,
+      bitmap.size.height,
       color,
       Affine::translation(origin.x, origin.y) * bitmap.image_transform(),
       surface,
@@ -281,14 +285,15 @@ pub(crate) fn draw_silhouettes(
   }
 }
 
-/// Draws each bitmap glyph's alpha blurred as Blink's `DropShadowPaintFilter` blurs it.
+/// Draws the alpha of each bitmap glyph of the file `font` blurred as Blink's `DropShadowPaintFilter` blurs it.
 pub(crate) fn draw_blurred_silhouettes(
   bitmaps: &[(&ResolvedBitmapGlyph, Point<f32>)],
+  font: &[u8],
   blur_radius: f32,
   color: [u8; 4],
   surface: &mut Surface,
 ) {
-  let silhouettes = blurred_silhouettes(bitmaps, blur_radius, color);
+  let silhouettes = blurred_silhouettes(bitmaps, font, blur_radius, color);
 
   for (bitmap, origin) in bitmaps {
     if let Some(silhouette) = silhouettes.get(&ptr::from_ref(*bitmap)) {
@@ -305,6 +310,7 @@ pub(crate) fn draw_blurred_silhouettes(
 /// The blurred silhouette of each glyph among `bitmaps`, one for all the places it is drawn at.
 fn blurred_silhouettes(
   bitmaps: &[(&ResolvedBitmapGlyph, Point<f32>)],
+  font: &[u8],
   blur_radius: f32,
   color: [u8; 4],
 ) -> FxHashMap<*const ResolvedBitmapGlyph, BlurredSilhouette> {
@@ -313,7 +319,7 @@ fn blurred_silhouettes(
   for (bitmap, _) in bitmaps {
     silhouettes
       .entry(ptr::from_ref(*bitmap))
-      .or_insert_with(|| BlurredSilhouette::new(bitmap, blur_radius, color));
+      .or_insert_with(|| BlurredSilhouette::new(bitmap, font, blur_radius, color));
   }
   silhouettes
 }
@@ -327,7 +333,7 @@ struct BlurredSilhouette {
 }
 
 impl BlurredSilhouette {
-  fn new(bitmap: &ResolvedBitmapGlyph, blur_radius: f32, color: [u8; 4]) -> Self {
+  fn new(bitmap: &ResolvedBitmapGlyph, font: &[u8], blur_radius: f32, color: [u8; 4]) -> Self {
     let sigma = image_filter_sigma(BlurType::Shadow.to_sigma(blur_radius));
     let pad = (3.0 * sigma).ceil() as usize;
     let (width, height) = (
@@ -339,7 +345,9 @@ impl BlurredSilhouette {
     let mut raw = vec![0u8; width * height];
     let mut alpha = vec![0u8; padded_width * padded_height];
 
-    bitmap.write_alpha_mask(&mut raw);
+    if let Some(image) = bitmap.decode(font, 0) {
+      bitmap.write_alpha_mask(&image, &mut raw);
+    }
     for (row, line) in raw.chunks_exact(width.max(1)).enumerate() {
       let start = (row + pad) * padded_width + pad;
       alpha[start..start + width].copy_from_slice(line);
@@ -435,13 +443,13 @@ mod tests {
   fn glyph() -> ResolvedBitmapGlyph {
     let image = ImageBuffer::from_rgba_bytes(vec![255; 40 * 40 * 4], 40, 40).expect("an image");
 
-    ResolvedBitmapGlyph::stretched(image, 40.0, 40.0)
+    ResolvedBitmapGlyph::stretched(image.into(), 40.0, 40.0)
   }
 
   #[test]
   fn a_wide_blur_keeps_the_silhouette_small() {
     let glyph = glyph();
-    let blurred = |radius| BlurredSilhouette::new(&glyph, radius, [0, 0, 0, 255]).size;
+    let blurred = |radius| BlurredSilhouette::new(&glyph, &[], radius, [0, 0, 0, 255]).size;
 
     assert_eq!(blurred(8.0).width, 40 + 2 * 12);
     assert_eq!(blurred(100.0).width, 40 + 2 * 150);
@@ -460,6 +468,9 @@ mod tests {
       (&smile, at(120.0)),
     ];
 
-    assert_eq!(blurred_silhouettes(&line, 8.0, [0, 0, 0, 255]).len(), 2);
+    assert_eq!(
+      blurred_silhouettes(&line, &[], 8.0, [0, 0, 0, 255]).len(),
+      2
+    );
   }
 }
