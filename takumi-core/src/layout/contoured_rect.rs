@@ -5,7 +5,10 @@
 
 // Follows Blink, under the notice in LICENSE-CHROMIUM.
 
-use std::f32::consts::{FRAC_1_SQRT_2, SQRT_2};
+use std::{
+  array::from_fn,
+  f32::consts::{FRAC_1_SQRT_2, SQRT_2},
+};
 
 use crate::{
   geometry::{PathBuilder, PathCommand, Point, Rect, Size},
@@ -38,47 +41,44 @@ impl Corner {
     curvatures: [f32; 4],
   ) -> [Self; 4] {
     let [top_left, top_right, bottom_right, bottom_left] = radii.0;
-    let point = |x, y| Point {
-      x: origin.x + x,
-      y: origin.y + y,
-    };
     let Size { width, height } = size;
-    let [
-      top_left_curvature,
-      top_right_curvature,
-      bottom_right_curvature,
-      bottom_left_curvature,
-    ] = curvatures;
+    let corner = |at: usize, start: (f32, f32), outer: (f32, f32), end: (f32, f32)| {
+      let point = |(x, y)| origin + Point::new(x, y);
+      // The two edges are axis-aligned, so the center has the coordinates the outer corner lacks.
+      let across = |start: f32, outer: f32, end: f32| if start == outer { end } else { start };
+
+      Self {
+        start: point(start),
+        outer: point(outer),
+        end: point(end),
+        center: point((
+          across(start.0, outer.0, end.0),
+          across(start.1, outer.1, end.1),
+        )),
+        curvature: curvatures[at],
+      }
+    };
 
     [
-      Self {
-        start: point(width - top_right.x, 0.0),
-        outer: point(width, 0.0),
-        end: point(width, top_right.y),
-        center: point(width - top_right.x, top_right.y),
-        curvature: top_right_curvature,
-      },
-      Self {
-        start: point(width, height - bottom_right.y),
-        outer: point(width, height),
-        end: point(width - bottom_right.x, height),
-        center: point(width - bottom_right.x, height - bottom_right.y),
-        curvature: bottom_right_curvature,
-      },
-      Self {
-        start: point(bottom_left.x, height),
-        outer: point(0.0, height),
-        end: point(0.0, height - bottom_left.y),
-        center: point(bottom_left.x, height - bottom_left.y),
-        curvature: bottom_left_curvature,
-      },
-      Self {
-        start: point(0.0, top_left.y),
-        outer: point(0.0, 0.0),
-        end: point(top_left.x, 0.0),
-        center: point(top_left.x, top_left.y),
-        curvature: top_left_curvature,
-      },
+      corner(
+        1,
+        (width - top_right.x, 0.0),
+        (width, 0.0),
+        (width, top_right.y),
+      ),
+      corner(
+        2,
+        (width, height - bottom_right.y),
+        (width, height),
+        (width - bottom_right.x, height),
+      ),
+      corner(
+        3,
+        (bottom_left.x, height),
+        (0.0, height),
+        (0.0, height - bottom_left.y),
+      ),
+      corner(0, (0.0, top_left.y), (0.0, 0.0), (top_left.x, 0.0)),
     ]
   }
 
@@ -88,17 +88,15 @@ impl Corner {
     radii: &Sides<SpacePair<f32>>,
     shapes: &Sides<Superellipse>,
   ) -> [f32; 4] {
-    let mut curvatures = [ROUND; 4];
-
-    for (index, curvature) in curvatures.iter_mut().enumerate() {
+    from_fn(|index| {
       let radius = radii.0[index];
 
       if radius.x != 0.0 && radius.y != 0.0 {
-        *curvature = shapes.0[index].exponent().clamp(NOTCH, STRAIGHT);
+        shapes.0[index].exponent().clamp(NOTCH, STRAIGHT)
+      } else {
+        ROUND
       }
-    }
-
-    curvatures
+    })
   }
 
   fn v1(&self) -> Point<f32> {
@@ -126,27 +124,32 @@ impl Corner {
       && self.curvature == other.curvature
   }
 
+  /// How far this corner lies inside `origin` along its start and its end edge. Blink keeps insets
+  /// beyond the radius because `FloatRoundedRect` clamps the inset radii to zero.
+  fn insets_from(&self, origin: &Self, (start, end): (f32, f32)) -> (f32, f32) {
+    let inset = |edge: f32, origin: Point<f32>, own: Point<f32>| {
+      if edge >= 0.0 && length(own) == 0.0 {
+        edge
+      } else {
+        length(origin) - length(own)
+      }
+    };
+
+    (
+      inset(start, origin.v2(), self.v2()),
+      inset(end, origin.v3(), self.v3()),
+    )
+  }
+
   /// Blink's `AlignedToOrigin`: this corner of a rectangle inset from the one `origin` belongs to,
   /// reshaped so the band between them keeps one thickness along the curve.
-  fn aligned_to_origin(&self, origin: &Self, edge_inset_start: f32, edge_inset_end: f32) -> Self {
+  fn aligned_to_origin(&self, origin: &Self, edge_insets: (f32, f32)) -> Self {
     if origin.is_empty() || self.same_as(origin) {
       return *self;
     }
 
-    let start_radius = length(origin.v2());
-    let end_radius = length(origin.v3());
-    // Blink keeps insets beyond the radius because `FloatRoundedRect` clamps the inset radii to
-    // zero.
-    let start_inset = if edge_inset_start >= 0.0 && length(self.v2()) == 0.0 {
-      edge_inset_start
-    } else {
-      start_radius - length(self.v2())
-    };
-    let end_inset = if edge_inset_end >= 0.0 && length(self.v3()) == 0.0 {
-      edge_inset_end
-    } else {
-      end_radius - length(self.v3())
-    };
+    let (start_radius, end_radius) = (length(origin.v2()), length(origin.v3()));
+    let (start_inset, end_inset) = self.insets_from(origin, edge_insets);
     let parameter = origin.curvature.log2();
     let exponent = parameter.abs().exp2();
     let convex_half_corner = 0.5f32.powf(1.0 / exponent);
@@ -569,29 +572,14 @@ impl Corner {
 /// The corner of an inset rectangle after Blink's `AddContouredRect` subtracts the
 /// [border-aligned corner clip-out path](https://drafts.csswg.org/css-borders-4/#border-aligned-corner-clip-out-path),
 /// `None` when it stays square.
-fn inset_corner(
-  origin: &Corner,
-  target: &Corner,
-  edge_inset_start: f32,
-  edge_inset_end: f32,
-) -> Option<Vec<Segment>> {
-  let start_radius = length(origin.v2());
-  let end_radius = length(origin.v3());
+fn inset_corner(origin: &Corner, target: &Corner, edge_insets: (f32, f32)) -> Option<Vec<Segment>> {
+  let (start_radius, end_radius) = (length(origin.v2()), length(origin.v3()));
 
   if start_radius == 0.0 || end_radius == 0.0 || origin.curvature >= STRAIGHT {
     return None;
   }
 
-  let start_inset = if edge_inset_start >= 0.0 && length(target.v2()) == 0.0 {
-    edge_inset_start
-  } else {
-    start_radius - length(target.v2())
-  };
-  let end_inset = if edge_inset_end >= 0.0 && length(target.v3()) == 0.0 {
-    edge_inset_end
-  } else {
-    end_radius - length(target.v3())
-  };
+  let (start_inset, end_inset) = target.insets_from(origin, edge_insets);
   let inset_difference = (end_inset - start_inset).clamp(-start_radius, end_radius);
 
   if origin.curvature <= 1.0
@@ -600,7 +588,7 @@ fn inset_corner(
     return None;
   }
 
-  let aligned = target.aligned_to_origin(origin, edge_inset_start, edge_inset_end);
+  let aligned = target.aligned_to_origin(origin, edge_insets);
   let along_start = normalize(origin.v1());
   let along_end = normalize(origin.v2());
   // Past the start edge while this grows through zero, and still inside the end edge while this
@@ -628,6 +616,46 @@ fn inset_corner(
   (!pieces.is_empty()).then_some(pieces)
 }
 
+/// Each corner of the box at `origin`, the corner of `target` inside it, and how far the start and
+/// the end edge of that corner lie inside the box.
+fn inset_corners(
+  origin: Point<f32>,
+  size: Size<f32>,
+  radii: &Sides<SpacePair<f32>>,
+  curvatures: [f32; 4],
+  target: Rect<f32>,
+) -> [(Corner, Corner, (f32, f32)); 4] {
+  let left = target.left - origin.x;
+  let top = target.top - origin.y;
+  let right = origin.x + size.width - target.right;
+  let bottom = origin.y + size.height - target.bottom;
+  let shrink = |radius: f32, inset: f32| {
+    if radius > 0.0 {
+      (radius - inset).max(0.0)
+    } else {
+      radius
+    }
+  };
+  let insets = [(left, top), (right, top), (right, bottom), (left, bottom)];
+  let target_radii = Sides(from_fn(|at| SpacePair {
+    x: shrink(radii.0[at].x, insets[at].0),
+    y: shrink(radii.0[at].y, insets[at].1),
+  }));
+  let outer = Corner::of_box(origin, size, radii, curvatures);
+  let inner = Corner::of_box(
+    Point::new(target.left, target.top),
+    Size {
+      width: (target.right - target.left).max(0.0),
+      height: (target.bottom - target.top).max(0.0),
+    },
+    &target_radii,
+    curvatures,
+  );
+  let edges = [top, right, bottom, left];
+
+  from_fn(|at| (outer[at], inner[at], (edges[at], edges[(at + 1) % 4])))
+}
+
 /// An inset contoured rectangle, as Blink's `AddContouredRect` draws it.
 pub(crate) fn append_inset_contour(
   origin_offset: Point<f32>,
@@ -637,58 +665,6 @@ pub(crate) fn append_inset_contour(
   target: Rect<f32>,
   path: &mut Vec<PathCommand>,
 ) {
-  let origin_corners = Corner::of_box(origin_offset, origin_size, radii, curvatures);
-  let insets = Rect {
-    left: target.left - origin_offset.x,
-    top: target.top - origin_offset.y,
-    right: origin_offset.x + origin_size.width - target.right,
-    bottom: origin_offset.y + origin_size.height - target.bottom,
-  };
-  let shrink = |radius: f32, inset: f32| {
-    if radius > 0.0 {
-      (radius - inset).max(0.0)
-    } else {
-      radius
-    }
-  };
-  let [top_left, top_right, bottom_right, bottom_left] = radii.0;
-  let target_radii = Sides([
-    SpacePair {
-      x: shrink(top_left.x, insets.left),
-      y: shrink(top_left.y, insets.top),
-    },
-    SpacePair {
-      x: shrink(top_right.x, insets.right),
-      y: shrink(top_right.y, insets.top),
-    },
-    SpacePair {
-      x: shrink(bottom_right.x, insets.right),
-      y: shrink(bottom_right.y, insets.bottom),
-    },
-    SpacePair {
-      x: shrink(bottom_left.x, insets.left),
-      y: shrink(bottom_left.y, insets.bottom),
-    },
-  ]);
-  let size = Size {
-    width: (target.right - target.left).max(0.0),
-    height: (target.bottom - target.top).max(0.0),
-  };
-  let target_corners = Corner::of_box(
-    Point {
-      x: target.left,
-      y: target.top,
-    },
-    size,
-    &target_radii,
-    curvatures,
-  );
-  let edge_insets = [
-    (insets.top, insets.right),
-    (insets.right, insets.bottom),
-    (insets.bottom, insets.left),
-    (insets.left, insets.top),
-  ];
   let mut started = false;
   let mut visit = |point: Point<f32>, path: &mut Vec<PathCommand>| {
     if started {
@@ -699,10 +675,10 @@ pub(crate) fn append_inset_contour(
     }
   };
 
-  for ((origin, target), (start, end)) in
-    origin_corners.iter().zip(&target_corners).zip(edge_insets)
+  for (origin, target, edge_insets) in
+    inset_corners(origin_offset, origin_size, radii, curvatures, target)
   {
-    match inset_corner(origin, target, start, end) {
+    match inset_corner(&origin, &target, edge_insets) {
       Some(pieces) => {
         visit(pieces[0].start(), path);
         for piece in &pieces {
@@ -779,64 +755,8 @@ pub(crate) fn aligned_inset_corners(
   curvatures: [f32; 4],
   inner: Rect<f32>,
 ) -> [Corner; 4] {
-  let origin_corners = Corner::of_box(Point::ZERO, origin_size, radii, curvatures);
-  let insets = Rect {
-    left: inner.left,
-    top: inner.top,
-    right: origin_size.width - inner.right,
-    bottom: origin_size.height - inner.bottom,
-  };
-  let shrink = |radius: f32, inset: f32| {
-    if radius > 0.0 {
-      (radius - inset).max(0.0)
-    } else {
-      radius
-    }
-  };
-  let [top_left, top_right, bottom_right, bottom_left] = radii.0;
-  let inner_radii = Sides([
-    SpacePair {
-      x: shrink(top_left.x, insets.left),
-      y: shrink(top_left.y, insets.top),
-    },
-    SpacePair {
-      x: shrink(top_right.x, insets.right),
-      y: shrink(top_right.y, insets.top),
-    },
-    SpacePair {
-      x: shrink(bottom_right.x, insets.right),
-      y: shrink(bottom_right.y, insets.bottom),
-    },
-    SpacePair {
-      x: shrink(bottom_left.x, insets.left),
-      y: shrink(bottom_left.y, insets.bottom),
-    },
-  ]);
-  let inner_corners = Corner::of_box(
-    Point {
-      x: inner.left,
-      y: inner.top,
-    },
-    Size {
-      width: (inner.right - inner.left).max(0.0),
-      height: (inner.bottom - inner.top).max(0.0),
-    },
-    &inner_radii,
-    curvatures,
-  );
-  let edge_insets = [
-    (insets.top, insets.right),
-    (insets.right, insets.bottom),
-    (insets.bottom, insets.left),
-    (insets.left, insets.top),
-  ];
-  let mut aligned = inner_corners;
-
-  for (index, (start, end)) in edge_insets.into_iter().enumerate() {
-    aligned[index] = inner_corners[index].aligned_to_origin(&origin_corners[index], start, end);
-  }
-
-  aligned
+  inset_corners(Point::ZERO, origin_size, radii, curvatures, inner)
+    .map(|(origin, inner, edge_insets)| inner.aligned_to_origin(&origin, edge_insets))
 }
 
 /// Blink's `ExtendInnerCornerToIncludePaddingEdgeIfNeeded`: grows the inner corner inward so it
