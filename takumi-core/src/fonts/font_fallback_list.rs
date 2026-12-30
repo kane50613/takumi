@@ -46,7 +46,7 @@ pub(crate) enum ReachedFace {
 }
 
 /// The faces `font-family` names, then every face the registry falls back to.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub(crate) struct FontFallbackList {
   pub(crate) faces: Vec<ListedFace>,
   fallback: Vec<ListedFace>,
@@ -64,6 +64,36 @@ pub(crate) struct FontFallbackList {
 }
 
 impl FontFallbackList {
+  fn listed<'a>(
+    family: usize,
+    faces: impl IntoIterator<Item = &'a Arc<FontFace>>,
+    key: &FontFallbackKey,
+  ) -> Vec<ListedFace> {
+    faces
+      .into_iter()
+      .filter_map(|face| {
+        let font = match face.typeface() {
+          Some(typeface) => Some(Rc::new(SimpleFontData::new(face, typeface, key)?)),
+          None => None,
+        };
+
+        Some(ListedFace {
+          family,
+          face: Arc::clone(face),
+          font,
+        })
+      })
+      .collect()
+  }
+
+  #[cfg(feature = "font-face")]
+  pub(crate) fn for_family(faces: Vec<&Arc<FontFace>>, key: &FontFallbackKey) -> Self {
+    Self {
+      faces: Self::listed(0, faces, key),
+      ..Self::default()
+    }
+  }
+
   fn new(fonts: &Fonts, key: &FontFallbackKey, ranks: &mut FaceRanks) -> Self {
     let mut listed = |(family, faces): (usize, &[Arc<FontFace>])| {
       let ordered = match faces {
@@ -78,21 +108,7 @@ impl FontFallbackList {
           })
           .as_slice(),
       };
-      ordered
-        .iter()
-        .filter_map(|face| {
-          let font = match face.typeface() {
-            Some(typeface) => Some(Rc::new(SimpleFontData::new(face, typeface, key)?)),
-            None => None,
-          };
-
-          Some(ListedFace {
-            family,
-            face: Arc::clone(face),
-            font,
-          })
-        })
-        .collect::<Vec<_>>()
+      Self::listed(family, ordered, key)
     };
     let tokens = key.family.tokens();
     let serif = FontFamilyToken::Generic(GenericFamilyType::Serif);
@@ -126,15 +142,11 @@ impl FontFallbackList {
     let mut list = Self {
       faces,
       fallback,
-      answers: RefCell::default(),
-      shape_cache: ShapeCache::default(),
-      primary_with_space: None,
-      primary_with_digit_zero: None,
       missing_monospace: tokens.contains(&FontFamilyToken::Generic(GenericFamilyType::Monospace))
         && fonts
           .missing_requested_families(&key.family, false)
           .any(|family| family == "monospace"),
-      missing_family: None,
+      ..Self::default()
     };
 
     list.primary_with_space = list.primary_for(' ').cloned();

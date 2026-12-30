@@ -211,6 +211,12 @@ impl Renderer {
     self.state.fonts.cached_font_file(&url, lease)
   }
 
+  /// Advances the pending font lookups of this read.
+  #[napi(catch_unwind, js_name = "nextFontFiles")]
+  pub fn next_font_files(&self, lease: u32, failed: Vec<String>) -> Vec<String> {
+    self.state.fonts.next_font_files(lease, failed)
+  }
+
   /// Opens a set of leases that keeps the font files a render uses from eviction until
   /// `releaseFonts`.
   #[napi(catch_unwind, js_name = "leaseFonts")]

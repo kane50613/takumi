@@ -1,7 +1,12 @@
 //! An HTML document and everything it loads through the sandbox: style sheets, images, and
 //! `@font-face` files.
 
-use std::{collections::HashMap, error::Error, path::PathBuf, sync::Arc};
+use std::{
+  collections::{BTreeSet, HashMap},
+  error::Error,
+  path::PathBuf,
+  sync::Arc,
+};
 
 use takumi::{
   parse_html,
@@ -10,7 +15,7 @@ use takumi::{
     NodeKind, ParsedHtml, RenderOptions, StyleSheet, Viewport,
   },
 };
-use takumi_core::Cache;
+use takumi_core::{Cache, resources::font::FontLoad};
 use url::Url;
 
 use crate::{
@@ -152,32 +157,17 @@ impl Document {
     sandbox: &mut Sandbox,
     warnings: &mut Vec<String>,
   ) -> Result<(), Box<dyn Error>> {
-    let needed = loop {
-      let needs = media.needs(self, fonts);
-
-      if needs.font_files.is_empty() {
-        break needs.images;
+    let needed = self.resolve_fonts(media, fonts, |fonts, written| {
+      let Some(bytes) = self.read(written, sandbox, warnings)? else {
+        return Ok(false);
+      };
+      if let Err(error) = fonts.load_font_file(written, FontSource::from(bytes)) {
+        warnings.push(format!("{written} could not be decoded: {error}"));
+        return Ok(false);
       }
-
-      let mut failed = Vec::new();
-
-      for written in needs.font_files {
-        let Some(bytes) = self.read(&written, sandbox, warnings)? else {
-          failed.push(written);
-          continue;
-        };
-
-        if let Err(error) = fonts.load_font_file(written.as_str(), FontSource::from(bytes)) {
-          warnings.push(format!("{written} could not be decoded: {error}"));
-          failed.push(written);
-          continue;
-        }
-
-        log::debug!(target: "takumi::font", "loaded {written}");
-      }
-
-      *fonts = fonts.with_failed_font_files(&failed);
-    };
+      log::debug!(target: "takumi::font", "loaded {written}");
+      Ok(true)
+    })?;
 
     for written in needed {
       let Ok(url) = self.base.join(&written) else {
@@ -188,6 +178,34 @@ impl Document {
     }
 
     Ok(())
+  }
+
+  fn resolve_fonts(
+    &self,
+    media: &Media,
+    fonts: &mut Fonts,
+    mut load: impl FnMut(&mut Fonts, &str) -> Result<bool, Box<dyn Error>>,
+  ) -> Result<BTreeSet<String>, Box<dyn Error>> {
+    let lookup = FontLoad::default();
+    loop {
+      let needs = media.needs(self, &lookup.watch(fonts));
+
+      if needs.font_files.is_empty() {
+        return Ok(needs.images);
+      }
+      let mut pending = needs.font_files;
+      let mut failed = Vec::new();
+      while !pending.is_empty() {
+        let first = failed.len();
+        for written in pending {
+          if !load(fonts, &written)? {
+            failed.push(written);
+          }
+        }
+        pending = lookup.next(fonts, &failed[first..]).collect();
+      }
+      *fonts = fonts.with_failed_font_files(&failed);
+    }
   }
 
   /// Prints each image and font the document reaches, fallback `@font-face` sources included,
@@ -206,21 +224,10 @@ impl Document {
       listing.push(self.listing_line("image", written, sandbox));
     }
 
-    // Marking every source failed reaches the next one, as a font that fails to load would.
-    loop {
-      let font_files: Vec<String> = media.needs(self, &fonts).font_files.into_iter().collect();
-
-      if font_files.is_empty() {
-        break;
-      }
-
-      for written in &font_files {
-        listing.push(self.listing_line("font", written, sandbox));
-      }
-
-      fonts = fonts.with_failed_font_files(&font_files);
-    }
-
+    self.resolve_fonts(media, &mut fonts, |_, written| {
+      listing.push(self.listing_line("font", written, sandbox));
+      Ok(false)
+    })?;
     Ok(())
   }
 

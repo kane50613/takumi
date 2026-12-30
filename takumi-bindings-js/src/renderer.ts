@@ -41,6 +41,8 @@ export type Awaitable<T> = T | Promise<T>;
  * @internal
  */
 export type FontScope = {
+  /** The lease holding the font lookups for this read. */
+  loading?: number;
   /** The keys of the render's `fonts` list, in order, which scope it to the fonts it lists. */
   listed?: string[];
   /** The `@font-face` files and optional fonts that failed to load, which the render moves on from. */
@@ -53,8 +55,16 @@ export type FontScope = {
  *
  * @internal
  */
-export function fontScope(listed: string[] | undefined, failed: string[]): FontScope {
-  return { ...(listed ? { listed } : {}), ...(failed.length > 0 ? { failed } : {}) };
+export function fontScope(
+  listed: string[] | undefined,
+  failed: string[],
+  loading?: number,
+): FontScope {
+  return {
+    ...(loading === undefined ? {} : { loading }),
+    ...(listed ? { listed } : {}),
+    ...(failed.length > 0 ? { failed } : {}),
+  };
 }
 
 /**
@@ -79,6 +89,7 @@ export type FontBackend<TFamily extends RegisteredFamilyLike> = {
   cacheFontFile(url: string, data: Uint8Array, lease: number): Awaitable<void>;
   /** Whether the backend holds the `@font-face` file `url`, leasing it to `lease` when it does. */
   cachedFontFile(url: string, lease: number): boolean;
+  nextFontFiles(lease: number, failed: string[]): string[];
   /** Opens a set of leases, which keeps the files a render uses from eviction until `releaseFonts`. */
   leaseFonts(): number;
   /** Releases the leases `leaseFonts` opened, so the backend can evict their files. */
@@ -386,6 +397,10 @@ export class FontRegistry<TFamily extends RegisteredFamilyLike> {
   /** Leases each of the `@font-face` files `urls` the backend still holds to `lease`, returning the others. */
   leaseFontFiles(urls: string[], lease: number): string[] {
     return urls.filter((url) => !this.backend.cachedFontFile(url, lease));
+  }
+
+  nextFontFiles(lease: number, failed: string[]): string[] {
+    return this.backend.nextFontFiles(lease, failed);
   }
 
   /** Fetches the `@font-face` files `urls` with `fetch` and loads each under `load`, adding the ones that fail to it, which it also returns. */
