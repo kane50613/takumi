@@ -186,7 +186,7 @@ impl BlockLayoutAlgorithm<'_, '_> {
     }
 
     let resolver = LengthResolver::new(space, self.frame.style);
-    let block_sizes = resolver.initial_min_max_block_sizes(None);
+    let block_sizes = resolver.initial_min_max_block_sizes();
 
     let Some(max_lines) = line_clamp else {
       // A clamp point in a box of a fixed block size would not shrink the container, but the

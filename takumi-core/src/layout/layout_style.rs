@@ -61,6 +61,11 @@ impl LayoutLength {
     *self == Self::Auto
   }
 
+  /// The length, `auto_length` for `auto`.
+  pub(crate) fn or_auto<'l>(&'l self, auto_length: &'l Self) -> &'l Self {
+    if self.is_auto() { auto_length } else { self }
+  }
+
   /// Blink's `HasPercent`.
   pub(crate) fn has_percent(&self) -> bool {
     match self {
