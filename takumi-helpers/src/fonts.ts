@@ -110,7 +110,7 @@ function familyValue(
   style: string | string[] = "normal",
   customAxes: Record<string, number | string> = {},
 ) {
-  const weights = listOf(weight).toSorted((a, b) => Number(a) - Number(b));
+  const weights = [...listOf(weight)].sort((a, b) => Number(a) - Number(b));
   const styles = listOf(style);
   const hasItalic = styles.includes("italic");
   const { ital: _ital, wght: _wght, ...axes } = customAxes;

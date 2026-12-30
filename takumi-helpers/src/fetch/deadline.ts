@@ -13,7 +13,7 @@ export class FetchDeadline {
       timeout <= 0 ? undefined : AbortSignal.timeout(timeout),
     ].filter((signal): signal is AbortSignal => signal != null);
 
-    this.signal = signals.length ? AbortSignal.any(signals) : undefined;
+    this.signal = signals.length > 1 ? anySignal(signals) : signals[0];
   }
 
   waitFor<T>(promise: Promise<T>): Promise<T> {
@@ -33,4 +33,26 @@ export class FetchDeadline {
       }
     });
   }
+}
+
+/** A signal that aborts with the first of `signals`. Node.js has `AbortSignal.any` from 18.17 on. */
+function anySignal(signals: AbortSignal[]): AbortSignal {
+  if ("any" in AbortSignal) {
+    return AbortSignal.any(signals);
+  }
+
+  const controller = new AbortController();
+
+  for (const signal of signals) {
+    const abort = () => controller.abort(signal.reason);
+
+    if (signal.aborted) {
+      abort();
+      break;
+    }
+
+    signal.addEventListener("abort", abort, { once: true, signal: controller.signal });
+  }
+
+  return controller.signal;
 }
