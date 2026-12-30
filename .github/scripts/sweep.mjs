@@ -1,81 +1,89 @@
-// node sweep.mjs <old dir> <new dir> [filter]: draws every case with both builds in turn, prints what got slower or larger.
+// node sweep.mjs <old dir> <new dir> [filter] [pictures.json]: draws every case with both builds in turn, prints what got slower or larger.
 // A dir holds node_modules/@takumi-rs/core. `old old` is the control and should report no regressions.
+// The JSON file adds whole pictures, a node tree under each name.
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { cpus } from "node:os";
-import cases from "./native-scenes.cjs";
-const load = (d) => createRequire(resolve(d, "x.js"))("@takumi-rs/core").Renderer;
-const [, , a, b, only = ""] = process.argv;
-
-const A = new (load(a))(),
-  B = new (load(b))();
-const now = () => performance.now();
-async function pair(k, n) {
-  const [node, o] = cases[k];
-
-  const ta = [],
-    tb = [];
-  let sa, sb;
-  for (let i = 0; i < n + 2; i++) {
-    const go = async (r, t) => {
-      const s = now();
-      const x = await r.render(node, o);
-      t.push(now() - s);
-      return x.length;
-    };
-    if (i & 1) {
-      sa = await go(A, ta);
-      sb = await go(B, tb);
-    } else {
-      sb = await go(B, tb);
-      sa = await go(A, ta);
+import scenes from "./native-scenes.cjs";
+const { cases } = scenes;
+const [, , oldDir, newDir, filter = "", pictures] = process.argv;
+if (pictures) {
+  for (const [name, node] of Object.entries(JSON.parse(readFileSync(pictures, "utf8")))) {
+    for (const format of ["raw", "png"]) {
+      cases[`picture ${name} ${format}`] = [node, { width: 1200, height: 630, format }];
     }
   }
-  const q = (t) => t.slice(2).sort((x, y) => x - y)[n >> 2];
-  return { a: q(ta), b: q(tb), sa, sb };
 }
-const start = now(),
-  slow = [],
-  big = [],
-  bad = [];
-let faster = 0,
-  count = 0;
-for (const k in cases) {
-  if (!k.includes(only)) {
-    continue;
-  }
-  count++;
-  try {
-    let r = await pair(k, 8);
-    if (r.sb > r.sa * 1.05 && r.sb > r.sa + 300) {
-      big.push(`${k}: ${r.sa} -> ${r.sb} bytes`);
-    }
-    if (r.b > r.a * 1.12 && r.b > r.a + 0.1) {
-      r = await pair(k, 40);
-      if (r.b > r.a * 1.12 && r.b > r.a + 0.1) {
-        slow.push([r.b / r.a, `${k}: ${r.a.toFixed(2)} -> ${r.b.toFixed(2)} ms`]);
+function load(directory) {
+  const { Renderer } = createRequire(resolve(directory, "x.js"))("@takumi-rs/core");
+  return new Renderer();
+}
+const baseline = load(oldDir);
+const candidate = load(newDir);
+async function measure([node, options], samples) {
+  const before = { renderer: baseline, times: [] };
+  const after = { renderer: candidate, times: [] };
+  const order = [before, after];
+  // Alternate the first renderer and discard two warmups per build.
+  for (let round = 0; round < samples + 2; round++) {
+    for (const build of order.reverse()) {
+      const start = performance.now();
+      const bytes = await build.renderer.render(node, options);
+      if (round >= 2) {
+        build.times.push(performance.now() - start);
       }
-    } else if (r.a > r.b * 1.12) {
+      build.size = bytes.length;
+    }
+  }
+  const quartile = ({ times }) => times.sort((left, right) => left - right)[samples / 4];
+  const oldTime = quartile(before);
+  const newTime = quartile(after);
+  return {
+    oldTime,
+    newTime,
+    oldSize: before.size,
+    newSize: after.size,
+    slower: newTime > oldTime * 1.12 && newTime > oldTime + 0.1,
+  };
+}
+const start = performance.now();
+const slow = [],
+  larger = [],
+  failed = [];
+let faster = 0;
+const names = Object.keys(cases).filter((name) => name.includes(filter));
+for (const name of names) {
+  try {
+    const scene = cases[name];
+    const first = await measure(scene, 8);
+    if (first.newSize > first.oldSize * 1.05 && first.newSize > first.oldSize + 300) {
+      larger.push(`larger  ${name}: ${first.oldSize} -> ${first.newSize} bytes`);
+    }
+    if (first.slower) {
+      const { oldTime, newTime, slower } = await measure(scene, 40);
+      if (slower) {
+        const ratio = newTime / oldTime;
+        slow.push({
+          ratio,
+          line: `slower x${ratio.toFixed(2)}  ${name}: ${oldTime.toFixed(2)} -> ${newTime.toFixed(2)} ms`,
+        });
+      }
+    } else if (first.oldTime > first.newTime * 1.12) {
       faster++;
     }
-  } catch (e) {
-    bad.push(`${k}: ${String(e).slice(0, 90)}`);
+  } catch (error) {
+    failed.push(`failed  ${name}: ${String(error).slice(0, 90)}`);
   }
 }
-slow.sort((x, y) => y[0] - x[0]);
+const seconds = ((performance.now() - start) / 1000).toFixed(0);
 console.log(
-  `${count} cases, ${faster} faster, ${slow.length} slower, ${big.length} larger, ${bad.length} failed, ${((now() - start) / 1000).toFixed(0)} s on ${cpus()[0].model}`,
+  `${names.length} cases, ${faster} faster, ${slow.length} slower, ${larger.length} larger, ${failed.length} failed, ${seconds} s on ${cpus()[0].model}`,
 );
-for (const [r, s] of slow) {
-  console.log(`slower x${r.toFixed(2)}  ${s}`);
+slow.sort((left, right) => right.ratio - left.ratio);
+for (const line of [...slow.map((result) => result.line), ...larger, ...failed]) {
+  console.log(line);
 }
-for (const s of big) {
-  console.log(`larger  ${s}`);
-}
-for (const s of bad) {
-  console.log(`failed  ${s}`);
-}
-
-if (bad.length) {
+if (failed.length) {
   process.exitCode = 1;
 }
