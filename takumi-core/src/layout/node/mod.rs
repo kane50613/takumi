@@ -1139,7 +1139,7 @@ mod matching_tests {
   use crate::{
     Cache,
     layout::node::Node,
-    matching::{MatchedDeclarationsView, NodeMatchedDeclarations, match_stylesheets_view},
+    matching::{MatchedDeclarations, MatchedDeclarationsView, match_stylesheets_view},
     style::{ComputedStyle, Length, Style, StyleSheet},
     viewport::Viewport,
   };
@@ -1149,11 +1149,7 @@ mod matching_tests {
   }
 
   /// The rules of `css` that match each element of `root`, in document order, for `read`.
-  fn matching<R>(
-    root: &Node,
-    css: &str,
-    read: impl FnOnce(&[NodeMatchedDeclarations<'_>]) -> R,
-  ) -> R {
+  fn matching<R>(root: &Node, css: &str, read: impl FnOnce(&MatchedDeclarations<'_>) -> R) -> R {
     let stylesheet = StyleSheet::parse(css).expect("stylesheet parses");
 
     read(&match_stylesheets_view(
@@ -1165,11 +1161,11 @@ mod matching_tests {
   }
 
   /// The width and height in px `matches` declares, zero for `auto`.
-  fn declared_size(matches: &MatchedDeclarationsView<'_>) -> [f32; 2] {
+  fn declared_size(matches: MatchedDeclarationsView<'_>) -> [f32; 2] {
     let mut style = Style::default();
 
-    for declarations in matches.normal().iter().chain(matches.important()) {
-      for declaration in declarations.iter() {
+    for matched in matches.blocks(false).chain(matches.blocks(true)) {
+      for declaration in matched.block.iter() {
         style.push(declaration.clone(), false);
       }
     }
@@ -1309,12 +1305,15 @@ mod matching_tests {
       &element("test"),
       ".test { width: 10px; height: 20px !important }",
       |matched| {
-        let element = matched[0].element();
+        let element = matched.get(0).unwrap().element();
 
-        assert_eq!(element.normal()[0].len(), 1);
-        assert!(!element.normal()[0].has_important());
-        assert_eq!(element.important()[0].len(), 1);
-        assert!(element.important()[0].has_important());
+        let blocks = [false, true].map(|important| {
+          let block = element.blocks(important).next().unwrap().block;
+
+          (block.len(), block.has_important())
+        });
+
+        assert_eq!(blocks, [(1, false), (1, true)]);
       },
     );
   }
@@ -1329,7 +1328,15 @@ mod matching_tests {
     ]);
 
     matching(&root, ".box:empty { width: 10px }", |matched| {
-      let matches_empty = |index: usize| !matched[index].element().normal().is_empty();
+      let matches_empty = |index: usize| {
+        matched
+          .get(index)
+          .unwrap()
+          .element()
+          .blocks(false)
+          .next()
+          .is_some()
+      };
 
       assert!(matches_empty(1));
       assert!(!matches_empty(3));
@@ -1358,12 +1365,18 @@ mod matching_tests {
       ),
     ] {
       matching(&root, css, |matched| {
-        assert_eq!(matched.len(), 1);
+        assert_eq!(matched.iter().count(), 1);
         assert_eq!(
           [
-            !matched[0].element().normal().is_empty(),
-            matched[0].before().is_some(),
-            matched[0].after().is_some(),
+            matched
+              .get(0)
+              .unwrap()
+              .element()
+              .blocks(false)
+              .next()
+              .is_some(),
+            matched.get(0).unwrap().before().is_some(),
+            matched.get(0).unwrap().after().is_some(),
           ],
           buckets,
           "{css}"

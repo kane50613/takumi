@@ -12,7 +12,7 @@ use crate::{
     node::{HtmlTag, Node, NodeStyleLayers},
     table::TABLE_CELL_TAGS,
   },
-  matching::{MatchedDeclarationsView, NodeMatchedDeclarations},
+  matching::{MatchedDeclarations, MatchedDeclarationsView},
   resources::font::PrimaryFontMetrics,
   style::{
     AbsoluteColor, AnimationOrigin, CascadeOrigin, CascadeSource, ComputedStyle, ComputedValue,
@@ -79,7 +79,7 @@ impl BoxStyle {
   fn match_result<'a>(
     layers: &'a NodeStyleLayers,
     directions: &'a [Option<StyleDeclaration>; 4],
-    matched: &'a MatchedDeclarationsView<'_>,
+    matched: MatchedDeclarationsView<'a>,
   ) -> MatchResult<'a> {
     // A matched rule keeps one identity across its normal and important blocks, after the
     // identities of the blocks that are no stylesheet's rule.
@@ -116,14 +116,18 @@ impl BoxStyle {
     if let Some(inline) = inline {
       result.take_element_state(inline);
     }
-    for (origin, important, blocks) in [
-      (CascadeOrigin::Author, false, matched.normal()),
-      (CascadeOrigin::AuthorImportant, true, matched.important()),
+    for (origin, important) in [
+      (CascadeOrigin::Author, false),
+      (CascadeOrigin::AuthorImportant, true),
     ] {
-      for block in blocks {
+      for matched in matched.blocks(important) {
         result.extend_block(
-          block,
-          source(origin, block.layer, STYLE_ATTRIBUTE + 1 + block.position),
+          matched.block,
+          source(
+            origin,
+            matched.layer,
+            STYLE_ATTRIBUTE + 1 + matched.position,
+          ),
         );
       }
       if let Some(inline) = inline {
@@ -180,7 +184,7 @@ impl BoxStyle {
       ..NodeStyleLayers::default()
     };
     let (resolved, _) =
-      self.resolve_uncached_child_style(&layers, &MatchedDeclarationsView::default(), false);
+      self.resolve_uncached_child_style(&layers, MatchedDeclarationsView::default(), false);
 
     Self::from_resolved(self, Rc::new(resolved))
   }
@@ -188,7 +192,7 @@ impl BoxStyle {
   /// Resolves a generated box's style and sizing from its matched declarations.
   pub(in crate::layout) fn resolve_pseudo_style(
     &self,
-    pseudo_matched: &MatchedDeclarationsView<'_>,
+    pseudo_matched: MatchedDeclarationsView<'_>,
   ) -> ResolvedStyle {
     self
       .resolve_uncached_child_style(&NodeStyleLayers::default(), pseudo_matched, false)
@@ -201,14 +205,13 @@ impl BoxStyle {
     &self,
     node: &mut Node,
     source_order: usize,
-    matched_declarations: &[NodeMatchedDeclarations<'_>],
+    matched_declarations: &MatchedDeclarations<'_>,
     cache: Option<&mut MatchedStyleCache>,
   ) -> Rc<ResolvedStyle> {
-    let default_matched = MatchedDeclarationsView::default();
     let matched = matched_declarations
       .get(source_order)
-      .map(NodeMatchedDeclarations::element)
-      .unwrap_or(&default_matched);
+      .map(|matched| matched.element())
+      .unwrap_or_default();
     // `rem` resolves against the viewport in a tree built in code, and the `<html>` element in a
     // parsed document.
     let is_document_root = source_order == 0 && node.is_element(HtmlTag::Html);
@@ -268,7 +271,7 @@ impl BoxStyle {
   fn resolve_uncached_child_style(
     &self,
     layers: &NodeStyleLayers,
-    matched: &MatchedDeclarationsView<'_>,
+    matched: MatchedDeclarationsView<'_>,
     is_document_root: bool,
   ) -> (ResolvedStyle, bool) {
     // What reads the container through the parent's sizing while the child resolves is the
@@ -637,7 +640,7 @@ impl PageContext {
     parent_context: &'s BoxStyle,
     tree: &Node,
     root_kind: MatchRoot,
-  ) -> Option<Vec<NodeMatchedDeclarations<'s>>> {
+  ) -> Option<MatchedDeclarations<'s>> {
     let stylesheet = parent_context.resources.stylesheet();
 
     (!stylesheet.page_rules.is_empty()).then(|| {
@@ -659,7 +662,7 @@ impl PageContext {
     context: &BoxStyle,
     root: &Node,
     source_order: usize,
-    matched: &[NodeMatchedDeclarations<'_>],
+    matched: &MatchedDeclarations<'_>,
   ) -> Self {
     let resolved = context.resolve_child_style(
       &mut root.without_children_keeping_direction(),
