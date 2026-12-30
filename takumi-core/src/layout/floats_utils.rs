@@ -515,17 +515,10 @@ fn position_fragmented_float<'c>(
   }
 
   if needs_break_before {
-    // An exclusion past everything on the page keeps later floats from starting above it.
-    let past_everything = BfcOffset::new(
-      LayoutUnit::ZERO,
+    exclusion_space.break_before_float(
+      float_type,
       fragmentation.fragmentainer_block_size - fragmentation.fragmentainer_offset_at_bfc,
     );
-
-    exclusion_space.add(ExclusionArea::new(
-      BfcRect::new(past_everything, past_everything),
-      float_type,
-    ));
-    exclusion_space.set_has_break_before_float(float_type);
   } else {
     exclusion_space.add(create_exclusion_area(
       float_margin_bfc_offset,
