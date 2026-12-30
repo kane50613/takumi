@@ -367,3 +367,17 @@ describe("ImageResponse", () => {
     await expect(response.arrayBuffer()).resolves.toBeDefined();
   });
 });
+
+test("sets nosniff on raw responses unless the caller provides the header", async () => {
+  const raw = new ImageResponse(<div />, { format: "raw", width: 2, height: 2 });
+  const custom = new ImageResponse(<div />, {
+    format: "raw",
+    width: 2,
+    height: 2,
+    headers: { "X-Content-Type-Options": "custom" },
+  });
+
+  await Promise.all([raw.arrayBuffer(), custom.arrayBuffer()]);
+  expect(raw.headers.get("x-content-type-options")).toBe("nosniff");
+  expect(custom.headers.get("x-content-type-options")).toBe("custom");
+});

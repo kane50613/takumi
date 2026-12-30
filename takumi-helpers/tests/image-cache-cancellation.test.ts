@@ -37,3 +37,38 @@ test.each(["abort", "timeout"])(
     expect(await prepareImages({ node, fetchCache })).toHaveLength(1);
   },
 );
+
+test.each([false, true])(
+  "a failed image only cancels unshared downloads (shared: %s)",
+  async (shared) => {
+    const failed = "https://example.com/failed.png";
+    const idle = "https://example.com/idle.png";
+    const download = Promise.withResolvers<Response>();
+    const signals = new Map<string, AbortSignal>();
+    const fetch = (url: string, init?: RequestInit) => {
+      if (init?.signal) {
+        signals.set(url, init.signal);
+      }
+      if (url === failed) {
+        return Promise.reject(new Error("download failed"));
+      }
+      return download.promise;
+    };
+    const fetchCache = new Map<string, Promise<ArrayBuffer>>();
+    const first = prepareImages({
+      node,
+      urls: [failed, idle],
+      fetch,
+      fetchCache,
+    });
+    const second = shared ? prepareImages({ node, fetch, fetchCache }) : undefined;
+    try {
+      await expect(first).rejects.toThrow("download failed");
+      expect(signals.get(idle)?.aborted).toBe(true);
+      expect(signals.get(node.src)?.aborted).toBe(!shared);
+    } finally {
+      download.resolve(new Response(new Uint8Array([1])));
+      await second;
+    }
+  },
+);

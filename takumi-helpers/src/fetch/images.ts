@@ -41,6 +41,10 @@ function withoutFragment(url: string): string {
 
 /** The URL each download a `fetchCache` keeps came from after redirects. */
 const finalUrls = new WeakMap<Promise<ArrayBuffer>, string>();
+const pendingDownloads = new WeakMap<
+  Promise<ArrayBuffer>,
+  { controller: AbortController; readers: number }
+>();
 
 /**
  * Fetches `url` through a deprecated `fetchCache`, which keeps the pending download by URL. A kept
@@ -55,30 +59,53 @@ async function fetchCached(
   assertAllowed(url, options.allowUrl);
 
   const maxBytes = options.maxBytes ?? defaultMaxFetchBytes;
-  const cached = fetchCache.get(url);
+  const deadline = new FetchDeadline(options);
+  deadline.signal?.throwIfAborted();
+  let download = fetchCache.get(url);
 
-  if (cached) {
-    const data = await namingUrl(url, options, () => new FetchDeadline(options).waitFor(cached));
+  if (!download) {
+    const controller = new AbortController();
+    const pending = { controller, readers: 0 };
+    const started = fetchBody(url, { ...options, signal: controller.signal, timeout: 0 }, maxBytes)
+      .then((body) => {
+        finalUrls.set(started, body.url);
+        return body.bytes;
+      })
+      .catch((error: unknown) => {
+        if (fetchCache.get(url) === started) {
+          fetchCache.delete(url);
+        }
+        throw error;
+      })
+      .finally(() => pendingDownloads.delete(started));
 
-    if (options.allowUrl && !options.allowUrl(finalUrls.get(cached) ?? url)) {
-      return fetchBytes(url, options);
-    }
-
-    return withinLimit(data, maxBytes, url);
+    download = started;
+    pendingDownloads.set(download, pending);
+    fetchCache.set(url, download);
   }
 
-  const download: Promise<ArrayBuffer> = fetchBody(url, options, maxBytes).then((body) => {
-    finalUrls.set(download, body.url);
+  const pending = pendingDownloads.get(download);
+  if (pending) {
+    pending.readers++;
+  }
 
-    return body.bytes;
-  });
+  let data: ArrayBuffer;
+  try {
+    data = await namingUrl(url, options, () => deadline.waitFor(download));
+  } finally {
+    if (pending && --pending.readers === 0 && pendingDownloads.has(download)) {
+      if (fetchCache.get(url) === download) {
+        fetchCache.delete(url);
+      }
+      pending.controller.abort(deadline.signal?.reason);
+    }
+  }
 
-  fetchCache.set(url, download);
+  if (options.allowUrl && !options.allowUrl(finalUrls.get(download) ?? url)) {
+    return fetchBytes(url, options);
+  }
 
-  return download.catch((error) => {
-    fetchCache.delete(url);
-    throw error;
-  });
+  return withinLimit(data, maxBytes, url);
 }
 
 /**
@@ -142,13 +169,19 @@ export async function fetchImages<T extends { src: string } = FetchedImage>({
     return (await fetchImagesSettled(options)).images;
   }
 
-  const { provided, tasks } = startFetches(options);
+  const controller = new AbortController();
+  const signal = new FetchDeadline({ signal: options.signal, timeout: 0 }, controller.signal)
+    .signal;
+  const { provided, tasks } = startFetches({ ...options, signal });
   const optional = fulfilled(tasks.filter(({ src }) => isOptional(src, options.graphemeImages)));
   const fetched = await Promise.all(
     tasks
       .filter(({ src }) => !isOptional(src, options.graphemeImages))
       .map(({ fetched }) => fetched),
-  );
+  ).catch((error: unknown) => {
+    controller.abort(error);
+    throw error;
+  });
   const optionalFetched = await optional;
 
   options.signal?.throwIfAborted();

@@ -150,6 +150,13 @@ describe("fromHtml", () => {
     expect(node.style).toEqual({ "--value": `foo${backslash};bar`, color: "red" });
   });
 
+  test("keeps a semicolon after an escaped parenthesis in a URL", () => {
+    const css = String.raw`url(icons/a\)b;c.png)`;
+    const { node } = fromHtml(`<div style="background-image:${css};color:red">x</div>`);
+
+    expect(node.style).toMatchObject({ backgroundImage: css, color: "red" });
+  });
+
   test("keeps a semicolon inside a comment out of the split", () => {
     const { node } = fromHtml(`<div style="color:red/* ; */;font-size:12px">x</div>`);
 

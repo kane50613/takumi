@@ -1090,13 +1090,10 @@ describe('a font with cache: "none" prepared by one renderer and rendered by ano
       cache: "none",
       data: async () => bytes(),
     };
-    const prepared = await prepareSource(
-      owner.fonts,
-      textNode("a"),
-      {},
-      { fonts: [font] },
-      () => ({ images: [], fonts: [] }),
-    );
+    const prepared = await prepareSource(owner.fonts, textNode("a"), {}, { fonts: [font] }, () => ({
+      images: [],
+      fonts: [],
+    }));
 
     expect(owner.held.has("brand")).toBe(true);
 
@@ -1107,4 +1104,22 @@ describe('a font with cache: "none" prepared by one renderer and rendered by ano
     expect(owner.held.has("brand")).toBe(false);
     expect(other.held.has("brand")).toBe(false);
   });
+});
+
+test("a font request takes the download options of `images` and nothing else", async () => {
+  const { fonts } = fontBackend();
+  const fetch = mock(async (_input: string, _init?: RequestInit) => new Response(bytes()));
+  const images = { fetch, init: { method: "POST", body: "note" } };
+
+  await prepareSource(
+    fonts,
+    textNode("a"),
+    {},
+    { fonts: ["https://fonts.test/a.woff2"], images },
+    () => ({ images: [], fonts: [] }),
+  );
+
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(fetch.mock.calls[0]?.[1]?.method).toBeUndefined();
+  expect(fetch.mock.calls[0]?.[1]?.body).toBeUndefined();
 });

@@ -190,3 +190,22 @@ describe("prepareImages with whitespace around a URL", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });
+
+test("reads each url() of a style once, quoted or not", async () => {
+  const fetch = mock(async (_url: string) => new Response(new Uint8Array(4)));
+  const backgroundImage = [
+    "url(https://a.test/1.png)",
+    `url( "https://a.test/2).png" )`,
+    "/* url(https://a.test/no.png) */ url('https://a.test/3.png')",
+    `url(${" ".repeat(100_000)}https://a.test/4.png)`,
+  ].join(", ");
+
+  await prepareImages({ node: { type: "container", style: { backgroundImage } }, fetch });
+
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+    "https://a.test/1.png",
+    "https://a.test/2).png",
+    "https://a.test/3.png",
+    "https://a.test/4.png",
+  ]);
+});

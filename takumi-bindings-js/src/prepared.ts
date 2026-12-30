@@ -427,8 +427,14 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
     cache,
     throwOnError = true,
     fetchCache,
-    ...fetchOptions
-  } = Array.isArray(images) ? { sources: images } : images;
+    fetch,
+    timeout,
+    maxBytes,
+    allowUrl,
+  }: Exclude<PrepareImagesInput, ImageLoader[]> = Array.isArray(images)
+    ? { sources: images }
+    : images;
+  const fetchOptions = { fetch, timeout, maxBytes, allowUrl };
   const provided = await resolveImageLoaders({ sources, cache });
   const state: PreparedState<TSource, TLayout> = openState(
     source,
