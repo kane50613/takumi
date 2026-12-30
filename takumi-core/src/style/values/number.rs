@@ -13,8 +13,9 @@ const MAX_EXACT_DIGITS: usize = 767;
 /// The number `text` starts with, `[+-]?[0-9]*(\.[0-9]*)?([eE][+-]?[0-9]+)?` with a digit before the
 /// exponent, and its length.
 ///
-/// Exact for up to 15 digits and powers of ten up to 22, and a few units in the last place of an
-/// `f64` off past them. `str::parse` is exact everywhere, for 10 KB of powers in the WASM download.
+/// Correctly rounded for up to 15 digits and a power of ten from -22 to 22. Past them the last places
+/// of the `f64` can be off, and a power of ten below -308 gives zero. `str::parse` rounds every
+/// number correctly, for 10 KB of powers in the WASM download.
 pub(crate) fn read(text: &[u8]) -> Option<(f64, usize)> {
   /// Leaves room for one more digit in a `u64`.
   const MAX_MANTISSA: u64 = u64::MAX / 10 - 1;
