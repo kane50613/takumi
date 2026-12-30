@@ -7,10 +7,9 @@ use takumi_core::{
 };
 
 use crate::{
-  Backdrop, BorderProperties, Canvas, CanvasDevice, CanvasSubcanvas, CanvasViewport, Error,
-  FilterImage, NodeMask, PlacedMask, RasterContext, Result, draw_background, draw_debug_border,
+  Backdrop, BorderProperties, BoxStyle, Canvas, CanvasDevice, CanvasSubcanvas, CanvasViewport,
+  Error, FilterImage, NodeMask, PlacedMask, Result, draw_background, draw_debug_border,
   draw_table_box_shell, filter_image,
-  inline_drawing::{draw_inline_outlines, draw_own_content},
   layout::tree::RenderNode,
   style::{
     Affine, BlendMode, Filter, ImageScalingAlgorithm, MapDirection, map_filter_bounds,
@@ -71,34 +70,24 @@ enum OpenEffect<'s> {
 
 struct EffectGroup<'s> {
   layer: CanvasSubcanvas,
-  /// Keeps nested effects from sampling the already filtered backdrop.
-  content_layer: Option<CanvasSubcanvas>,
-  masks: usize,
-  context: RasterContext<'s>,
-  kind: EffectKind,
-  /// Where the group's layer sits in the space it draws in.
-  origin: Point<i32>,
-  /// What the group's content paints in the space its filters run in, Blink's
-  /// `FilterReferenceBox`, which a reference filter resolves its units against.
-  reference_box: Option<SceneBounds>,
-  /// The layer space the group draws in when its filters cannot run in its parent's.
-  layer_space: Option<LayerSpace>,
+  render: &'s BoxStyle,
+  output: Output,
 }
 
-/// A filtered group drawn into a layer of its own, as cc draws a render surface at its contents
-/// scale and places it through the transform left over, so the filters run in the element's own
-/// axes. A group whose transform scales and moves only draws in its parent's space instead.
-struct LayerSpace {
-  /// The space the parent draws in, which resumes once the layer composites.
-  outer: Affine,
-  /// The layer's scale, which the filters run at.
-  scale: Point<f32>,
-  /// The layer's space to the parent's.
-  to_parent: Affine,
-  /// The part of the parent's viewport the layer's space reaches, which its filters write toward.
-  visible: Option<SceneBounds>,
-  /// What the group's content paints, in the layer's space.
-  reference_box: Option<SceneBounds>,
+enum Output {
+  Composite {
+    masked: bool,
+    // Keep nested effects from sampling the filtered backdrop.
+    content: Option<CanvasSubcanvas>,
+  },
+  Filter {
+    outer: Affine,
+    scale: Point<f32>,
+    to_parent: Affine,
+    visible: SceneBounds,
+    reference_box: Option<SceneBounds>,
+    origin: Point<i32>,
+  },
 }
 
 /// Paints chunks and enters their clips and effects on one canvas.
@@ -132,70 +121,48 @@ impl<'s> ScenePainter<'s, '_> {
       return;
     }
 
-    let result = placed(self.scene, chunk.node, self.space)
-      .and_then(|(node, layout, context)| self.paint_part(chunk, node, context, layout));
-
+    let result = self.paint_part(chunk);
     self.record(result);
   }
 
-  /// Draws `chunk`'s part of its box, laid out at `layout`.
-  fn paint_part(
-    &mut self,
-    chunk: &PaintChunk<'_>,
-    node: &RenderNode,
-    context: RasterContext<'_>,
-    layout: Layout,
-  ) -> Result<()> {
+  fn paint_part(&mut self, chunk: &PaintChunk<'_>) -> Result<()> {
+    let (node, layout) = placed(self.scene, chunk.node)?;
+    let render = &node.context;
     let SceneView { root, results, .. } = self.scene;
     let canvas = &mut *self.canvas;
-
+    canvas.transform = self.space * chunk.node.transform;
+    let content = || OwnContent::of_paint(self.scene, node, chunk.node);
     match chunk.part {
-      ChunkPart::Canvas => match BoxPainter::of_canvas(chunk.node, node) {
-        Some(painter) => draw_background(
-          &painter,
-          RasterContext {
-            render: painter.context(),
-            ..context
-          },
-          canvas,
-          None,
-        ),
-        None => Ok(()),
-      },
-      ChunkPart::Decorations if node.paints_own_box() => {
-        let text_clip = TextClip::of(root, results, chunk.node, context.render)?;
-        let table = TableDecorations::of(root, results, chunk.node)?;
-
-        draw_table_box_shell(
-          &BoxPainter::of(results, chunk.node, context.render)?,
-          context,
-          canvas,
-          text_clip.as_ref(),
-          table,
-        )
-      }
+      ChunkPart::Canvas => BoxPainter::of_canvas(chunk.node, node)
+        .map_or(Ok(()), |painter| draw_background(&painter, canvas, None)),
+      ChunkPart::Decorations if node.paints_own_box() => draw_table_box_shell(
+        &BoxPainter::of(results, chunk.node, render)?,
+        canvas,
+        TextClip::of(root, results, chunk.node, render)?.as_ref(),
+        TableDecorations::of(root, results, chunk.node)?,
+      ),
       ChunkPart::CollapsedBorders if node.paints_collapsed_borders() => {
-        let mut result = Ok(());
-
-        CanvasDevice::paint(canvas, context, |device| {
-          result = paint_collapsed_borders(results, chunk.node, Affine::IDENTITY, None, device);
-        })?;
+        let mut device = CanvasDevice::of(canvas, render);
+        let result =
+          paint_collapsed_borders(results, chunk.node, Affine::IDENTITY, None, &mut device);
+        device.finish()?;
         result
       }
       ChunkPart::Decorations | ChunkPart::CollapsedBorders => Ok(()),
-      ChunkPart::Content => draw_node_content(
-        node,
-        OwnContent::of_paint(self.scene, node, chunk.node),
-        context,
-        canvas,
-        layout,
-      ),
-      ChunkPart::InlineOutlines(range) => draw_inline_outlines(
-        (OwnContent::of_paint(self.scene, node, chunk.node), range),
-        context,
-        canvas,
-      ),
-      ChunkPart::Outline => context.draw_outline(layout, canvas),
+      ChunkPart::Content => {
+        let debug = render.resources.draw_debug_border();
+        let inline = node.should_create_inline_layout();
+        if debug && inline {
+          draw_debug_border(canvas, layout);
+        }
+        canvas.draw_own_content(node, content(), layout)?;
+        if debug && !inline {
+          draw_debug_border(canvas, layout);
+        }
+        Ok(())
+      }
+      ChunkPart::InlineOutlines(range) => canvas.draw_inline_outlines(render, content(), range),
+      ChunkPart::Outline => canvas.draw_outline(&BoxPainter::new(render, layout)),
     }
   }
 
@@ -222,16 +189,16 @@ impl<'s> ScenePainter<'s, '_> {
     }
 
     // The masks read the owner's paint offset, which differs between its fragments.
-    let (_, layout, context) = placed(self.scene, paint, self.space)?;
+    let (node, layout) = placed(self.scene, paint)?;
+    let render = &node.context;
+    let transform = self.space * paint.transform;
+    self.canvas.transform = transform;
     let bounds = effect.bounds.and_then(|bounds| self.in_space(bounds));
     let content = effect
       .content_bounds
       .and_then(|bounds| self.in_space(bounds));
-    let layer_space = (effect.kind == EffectKind::Filter)
-      .then(|| context.transform.decompose_layer())
-      .filter(|(_, residual)| !residual.is_translation());
     let canvas = &mut *self.canvas;
-    let style = &context.render.style;
+    let style = &render.style;
     let viewport = canvas.viewport();
     let visible = bounds.and_then(|bounds| viewport.clamp_bounds(bounds));
 
@@ -248,193 +215,166 @@ impl<'s> ScenePainter<'s, '_> {
       return Ok(OpenEffect::Hidden);
     }
 
-    let backdrop =
-      if effect.kind == EffectKind::Group && !style.misc1_data.backdrop_filter.is_empty() {
-        let border = BorderProperties::from_context(context.render, layout.size, layout.border);
+    if effect.kind == EffectKind::Filter {
+      let (scale, residual) = transform.decompose_layer();
+      let outer = self.space;
+      let (placement, visible, reference_box, to_parent, space) = if residual.is_translation() {
+        let placement = content
+          .and_then(|bounds| layer_placement(viewport, bounds, render, transform))
+          .unwrap_or_else(|| viewport.placement());
+        (
+          placement,
+          viewport.bounds(),
+          content,
+          Affine::IDENTITY,
+          outer,
+        )
+      } else {
+        // Draw rotated or skewed content in its own axes, then place it through the residual.
+        let Some(inverse) = transform.invert_layer_residual() else {
+          return Ok(OpenEffect::Hidden);
+        };
+        let Some(visible) = viewport.bounds().mapped(inverse) else {
+          return Ok(OpenEffect::Hidden);
+        };
+        let reference_box = content.and_then(|bounds| bounds.mapped(inverse));
+        let source = reference_box.unwrap_or(visible);
+        let read = map_filter_bounds_in_layer(
+          &style.misc1_data.filter,
+          visible,
+          &render.sizing,
+          scale,
+          source,
+          MapDirection::Reverse,
+        );
+        let Some(surface) = CanvasViewport::render_surface(read, source) else {
+          return Ok(OpenEffect::Hidden);
+        };
+        (
+          surface.placement(),
+          visible,
+          reference_box,
+          residual,
+          inverse * outer,
+        )
+      };
+      let layer = canvas.begin_effect_subcanvas(placement)?;
+      self.space = space;
+      return Ok(OpenEffect::Group(Box::new(EffectGroup {
+        layer,
+        render,
+        output: Output::Filter {
+          outer,
+          scale,
+          to_parent,
+          visible,
+          reference_box,
+          origin: Point {
+            x: placement.left,
+            y: placement.top,
+          },
+        },
+      })));
+    }
 
-        Backdrop::new(
-          canvas,
-          border,
-          layout.size,
-          context.transform,
-          context.render,
-        )?
+    let backdrop = if style.misc1_data.backdrop_filter.is_empty() {
+      None
+    } else {
+      let border = BorderProperties::from_context(render, layout.size, layout.border);
+      Backdrop::new(canvas, border, layout.size, transform, render)?
+    };
+    let masked = match NodeMask::of(render, layout, canvas)? {
+      Some(NodeMask::Hidden) => return Ok(OpenEffect::Hidden),
+      Some(NodeMask::Masked(mask)) => {
+        canvas.push_mask(mask);
+        true
+      }
+      None => false,
+    };
+    let placement = visible.unwrap_or_else(|| viewport.placement());
+    let result = (|| {
+      let layer = canvas.begin_effect_subcanvas(placement)?;
+      let content = if let Some(backdrop) = backdrop {
+        backdrop.paint(canvas);
+        match canvas.begin_effect_subcanvas(placement) {
+          Ok(content) => Some(content),
+          Err(error) => {
+            canvas.composite_subcanvas(layer, BlendMode::Normal, 0.0);
+            return Err(error);
+          }
+        }
       } else {
         None
       };
-
-    let surface = match layer_space {
-      Some((scale, _)) => match layer_space_surface(viewport, content, context, scale) {
-        None => return Ok(OpenEffect::Hidden),
-        surface => surface,
-      },
-      None => None,
-    };
-    let placement = match surface {
-      Some(surface) => surface.placement(),
-      None if effect.kind == EffectKind::Filter => content
-        .and_then(|content| layer_placement(viewport, content, context))
-        .unwrap_or_else(|| viewport.placement()),
-      None => visible.unwrap_or_else(|| viewport.placement()),
-    };
-    let mut count = 0;
-
-    if effect.kind == EffectKind::Group {
-      match NodeMask::of(context, layout, canvas)? {
-        Some(NodeMask::Hidden) => return Ok(OpenEffect::Hidden),
-        Some(NodeMask::Masked(mask)) => {
-          canvas.push_mask(mask);
-          count = 1;
-        }
-        None => {}
-      }
+      Ok(OpenEffect::Group(Box::new(EffectGroup {
+        layer,
+        render,
+        output: Output::Composite { masked, content },
+      })))
+    })();
+    if masked && result.is_err() {
+      canvas.pop_mask();
     }
-
-    let layer = match canvas.begin_effect_subcanvas(placement) {
-      Ok(layer) => layer,
-      Err(error) => {
-        for _ in 0..count {
-          canvas.pop_mask();
-        }
-
-        return Err(error);
-      }
-    };
-
-    let content_layer = if let Some(backdrop) = backdrop {
-      backdrop.paint(canvas);
-
-      match canvas.begin_effect_subcanvas(placement) {
-        Ok(content) => Some(content),
-        Err(error) => {
-          canvas.composite_subcanvas(layer, BlendMode::Normal, 0.0);
-          for _ in 0..count {
-            canvas.pop_mask();
-          }
-
-          return Err(error);
-        }
-      }
-    } else {
-      None
-    };
-
-    let layer_space = layer_space.map(|(scale, residual)| {
-      let outer = self.space;
-      let to_layer = context.transform.invert_layer_residual();
-
-      if let Some(to_layer) = to_layer {
-        self.space = to_layer * outer;
-      }
-
-      LayerSpace {
-        outer,
-        scale,
-        to_parent: residual,
-        visible: to_layer.and_then(|to_layer| viewport.bounds().mapped(to_layer)),
-        reference_box: to_layer
-          .zip(content)
-          .and_then(|(to_layer, content)| content.mapped(to_layer)),
-      }
-    });
-    let reference_box = match &layer_space {
-      Some(space) => space.reference_box,
-      None => content,
-    };
-
-    Ok(OpenEffect::Group(Box::new(EffectGroup {
-      layer,
-      content_layer,
-      masks: count,
-      context,
-      kind: effect.kind,
-      origin: Point {
-        x: placement.left,
-        y: placement.top,
-      },
-      reference_box,
-      layer_space,
-    })))
+    result
   }
 
-  /// Filters the source before compositing it through the group's output masks.
   fn close_effect(&mut self, effect: OpenEffect<'_>) -> Result<()> {
-    let canvas = &mut *self.canvas;
-
     let OpenEffect::Group(group) = effect else {
       return Ok(());
     };
     let EffectGroup {
       layer,
-      content_layer,
-      masks,
-      context,
-      kind,
-      origin,
-      reference_box,
-      layer_space,
+      render,
+      output,
     } = *group;
-    if let Some(content) = content_layer {
-      canvas.composite_subcanvas(content, BlendMode::Normal, 1.0);
-    }
-    if kind == EffectKind::Filter {
-      let image = FilterImage {
-        pixmap: canvas.take_subcanvas(layer),
-        origin,
-      };
-      let filters = &context.render.style.misc1_data.filter;
-      let (scale, to_parent, desired) = match &layer_space {
-        Some(space) => (space.scale, space.to_parent, space.visible),
-        None => (
-          context.transform.decompose_layer().0,
-          Affine::IDENTITY,
-          Some(canvas.viewport().bounds()),
-        ),
-      };
-      let reference_box = reference_box.unwrap_or_else(|| image.bounds());
-
-      if let Some(LayerSpace { outer, .. }) = layer_space {
-        self.space = outer;
+    let canvas = &mut *self.canvas;
+    match output {
+      Output::Composite { masked, content } => {
+        if let Some(content) = content {
+          canvas.composite_subcanvas(content, BlendMode::Normal, 1.0);
+        }
+        canvas.composite_subcanvas(
+          layer,
+          render.style.misc_data.mix_blend_mode,
+          render.style.svg_data.opacity.0,
+        );
+        if masked {
+          canvas.pop_mask();
+        }
       }
-
-      let result = match desired {
-        Some(desired) => filter_image(
+      Output::Filter {
+        outer,
+        scale,
+        to_parent,
+        visible,
+        reference_box,
+        origin,
+      } => {
+        self.space = outer;
+        let image = FilterImage {
+          pixmap: canvas.take_subcanvas(layer),
+          origin,
+        };
+        let reference_box = reference_box.unwrap_or_else(|| image.bounds());
+        if let Some(filtered) = filter_image(
           image,
-          filters,
-          context.render,
+          &render.style.misc1_data.filter,
+          render,
           scale,
           reference_box,
-          desired,
+          visible,
           &canvas.budget,
-        ),
-        None => Ok(None),
-      };
-
-      if let Ok(Some(filtered)) = &result {
-        canvas.overlay_image(
-          filtered.pixmap.as_ref(),
-          BorderProperties::default(),
-          to_parent * Affine::translation(filtered.origin.x as f32, filtered.origin.y as f32),
-          ImageScalingAlgorithm::Auto,
-          BlendMode::Normal,
-        );
+        )? {
+          canvas.overlay_image(
+            filtered.pixmap.as_ref(),
+            BorderProperties::default(),
+            to_parent * Affine::translation(filtered.origin.x as f32, filtered.origin.y as f32),
+            ImageScalingAlgorithm::Auto,
+            BlendMode::Normal,
+          );
+        }
       }
-      for _ in 0..masks {
-        canvas.pop_mask();
-      }
-
-      return result.map(|_| ());
     }
-    canvas.composite_subcanvas(
-      layer,
-      context.render.style.misc_data.mix_blend_mode,
-      context.render.style.svg_data.opacity.0,
-    );
-
-    for _ in 0..masks {
-      canvas.pop_mask();
-    }
-
     Ok(())
   }
 }
@@ -488,24 +428,13 @@ impl PropertySink for ScenePainter<'_, '_> {
 
 /// The box `paint` names in `scene`, its layout, and its context set to paint where the scene
 /// placed it. The tree stays as it was, as pages still to lay out read it.
-fn placed<'r>(
-  scene: SceneView<'r>,
-  paint: &NodePaint,
-  space: Affine,
-) -> Result<(&'r RenderNode, Layout, RasterContext<'r>)> {
+fn placed<'r>(scene: SceneView<'r>, paint: &NodePaint) -> Result<(&'r RenderNode, Layout)> {
   let Some(node) = paint.resolve(scene.root) else {
     return Err(Error::InvalidLayoutNode(paint.node_id.into()));
   };
   let layout = paint.layout(scene.results)?;
 
-  Ok((
-    node,
-    layout,
-    RasterContext {
-      render: &node.context,
-      transform: space * paint.transform,
-    },
-  ))
+  Ok((node, layout))
 }
 
 /// cc's `RenderSurfaceImpl::CalculateClippedAccumulatedContentRect`: the group's source
@@ -515,65 +444,19 @@ fn placed<'r>(
 fn layer_placement(
   viewport: CanvasViewport,
   content: SceneBounds,
-  context: RasterContext<'_>,
+  render: &BoxStyle,
+  transform: Affine,
 ) -> Option<Placement> {
   let read = map_filter_bounds(
-    &context.render.style.misc1_data.filter,
+    &render.style.misc1_data.filter,
     viewport.bounds(),
     content,
-    &context.render.sizing,
-    context.transform,
+    &render.sizing,
+    transform,
     MapDirection::Reverse,
   );
 
   CanvasViewport::render_surface(read, content).map(CanvasViewport::placement)
-}
-
-/// cc's render surface for a group drawn in its own layer space: the group's `content`, in its
-/// parent's space, in the layer's, within what its filters read to fill the part of the parent's
-/// `viewport` the layer reaches, clamped to the max texture size.
-fn layer_space_surface(
-  viewport: CanvasViewport,
-  content: Option<SceneBounds>,
-  context: RasterContext<'_>,
-  scale: Point<f32>,
-) -> Option<CanvasViewport> {
-  let to_layer = context.transform.invert_layer_residual()?;
-  let visible = viewport.bounds().mapped(to_layer)?;
-  let content = content
-    .and_then(|content| content.mapped(to_layer))
-    .unwrap_or(visible);
-  let read = map_filter_bounds_in_layer(
-    &context.render.style.misc1_data.filter,
-    visible,
-    &context.render.sizing,
-    scale,
-    content,
-    MapDirection::Reverse,
-  );
-
-  CanvasViewport::render_surface(read, content)
-}
-
-/// Paints `content`, a node's own, and its debug border, an inline formatting context over the
-/// border.
-fn draw_node_content(
-  node: &RenderNode,
-  content: OwnContent<'_>,
-  context: RasterContext<'_>,
-  canvas: &mut Canvas,
-  layout: Layout,
-) -> Result<()> {
-  let debug = context.render.resources.draw_debug_border();
-  let inline = node.should_create_inline_layout();
-  if debug && inline {
-    draw_debug_border(canvas, layout, context.transform);
-  }
-  draw_own_content(node, content, context, canvas, layout)?;
-  if debug && !inline {
-    draw_debug_border(canvas, layout, context.transform);
-  }
-  Ok(())
 }
 
 #[cfg(test)]
