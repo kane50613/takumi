@@ -11,10 +11,9 @@ use std::{mem::take, rc::Rc};
 
 #[cfg(feature = "fragmentation")]
 use crate::layout::{
-  block_break_token::BlockBreakToken,
-  box_fragment_builder::BoxFragmentBuilder,
-  break_token::BreakToken,
-  fragmentation_utils::{is_break_inside, setup_space_for_fragmentation},
+  block_break_token::BlockBreakToken, box_fragment_builder::BoxFragmentBuilder,
+  break_token::BreakToken, constraint_space::BlockFragmentation,
+  fragmentation_utils::is_break_inside,
 };
 use crate::{
   geometry::{Point, Rect, Size},
@@ -159,7 +158,7 @@ impl<'b> OutOfFlowLayoutPart<'b> {
     let container_token = self
       .builder
       .as_deref()
-      .and_then(|builder| builder.previous_break_token.as_deref());
+      .and_then(|builder| builder.previous());
     let monolithic_overflow =
       container_token.map_or(LayoutUnit::ZERO, |token| token.monolithic_overflow);
     let fragmentation = self.space.block_fragmentation;
@@ -784,12 +783,13 @@ impl<'r> LayoutTree<'r> {
       && let page_offset = fragmentation.fragmentainer_offset + offset_info.offset.y
       && (page_offset >= LayoutUnit::ZERO || part.stitched_size == StitchedSize::ConfinedToFragment)
     {
-      setup_space_for_fragmentation(
+      self.fragmentation_child(candidate.node).set_up_space(
         part.space,
-        self.fragmentation_child(candidate.node),
-        page_offset,
-        fragmentation.fragmentainer_block_size,
-        candidate.requires_content_before_breaking,
+        BlockFragmentation {
+          fragmentainer_offset: page_offset,
+          requires_content_before_breaking: candidate.requires_content_before_breaking,
+          ..fragmentation
+        },
         &mut space,
       );
     }

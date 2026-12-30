@@ -15,7 +15,7 @@ use crate::{
     ColorInput, FromCss, MathExpr, ParseResult, ToCss, unexpected_token,
     values::{
       math_expression::{
-        ColorMathKind, clamp_double, is_math_function, numeric_value, parse_color_math,
+        ColorMathKind, MathFunction, clamp_double, numeric_value, parse_color_math,
       },
       math_functions::clamp_angle,
       number::NumericLiteral,
@@ -24,18 +24,30 @@ use crate::{
   viewport::ColorScheme,
 };
 
-/// Blink's `ColorSpaceFromFunctionName`.
-fn space_from_function_name(name: &str) -> Option<ColorSpace> {
-  Some(match_ignore_ascii_case! { name,
-    "rgb" | "rgba" => ColorSpace::SrgbLegacy,
-    "hsl" | "hsla" => ColorSpace::Hsl,
-    "hwb" => ColorSpace::Hwb,
-    "lab" => ColorSpace::Lab,
-    "lch" => ColorSpace::Lch,
-    "oklab" => ColorSpace::Oklab,
-    "oklch" => ColorSpace::Oklch,
-    _ => return None,
-  })
+/// A function that gives a colour by its channels.
+#[derive(Clone, Copy)]
+pub(crate) enum ColorFunction {
+  /// `color()`, whose first argument names the space.
+  Color,
+  /// A function of one space, such as `lab()`.
+  In(ColorSpace),
+}
+
+impl ColorFunction {
+  /// Blink's `ColorSpaceFromFunctionName`, and `color()`.
+  pub(crate) fn from_name(name: &str) -> Option<Self> {
+    Some(Self::In(match_ignore_ascii_case! { name,
+      "color" => return Some(Self::Color),
+      "rgb" | "rgba" => ColorSpace::SrgbLegacy,
+      "hsl" | "hsla" => ColorSpace::Hsl,
+      "hwb" => ColorSpace::Hwb,
+      "lab" => ColorSpace::Lab,
+      "lch" => ColorSpace::Lch,
+      "oklab" => ColorSpace::Oklab,
+      "oklch" => ColorSpace::Oklch,
+      _ => return None,
+    }))
+  }
 }
 
 /// Blink's `ColorSpaceFromColorSpaceArgument`, the spaces `color()` names.
@@ -128,23 +140,24 @@ impl ColorChannel {
     input.skip_whitespace();
 
     let start = input.position();
-    let token = input.next()?.clone();
-    let value = numeric_value(input.slice_from(start));
+    let token = input.next()?;
+    let value = |input: &Parser<'i>| numeric_value(input.slice_from(start));
     let is_hue = space.hue_index() == Some(index);
 
     let keywords = channel_keywords(space);
 
-    match &token {
+    match token {
       Token::Ident(ident) if ident.eq_ignore_ascii_case("none") => Ok(Self::None),
       Token::Ident(ident) if relative => keywords
         .iter()
         .position(|name| ident.eq_ignore_ascii_case(name))
         .map(Self::Keyword)
-        .ok_or_else(|| unexpected_token!(ColorInput, &token)),
+        .ok_or_else(|| unexpected_token!(ColorInput, token)),
       // Blink's `ConsumeNumber`, `ConsumePercent` and `ConsumeAngle` take a math function, and
       // `ConsumeRelativeColorChannel` one with channel keywords.
-      Token::Function(name) if is_math_function(name) => {
-        let (expr, kind) = parse_color_math(name, input, if relative { &keywords } else { &[] })?;
+      Token::Function(name) if let Some(function) = MathFunction::from_name(name) => {
+        let (expr, kind) =
+          parse_color_math(function, input, if relative { &keywords } else { &[] })?;
         let expected = if is_hue {
           matches!(kind, ColorMathKind::Number | ColorMathKind::Angle)
         } else {
@@ -154,21 +167,23 @@ impl ColorChannel {
         if expected {
           Ok(Self::Math(expr, kind))
         } else {
-          Err(unexpected_token!(ColorInput, &token))
+          Err(input.new_error_for_next_token())
         }
       }
-      Token::Number { .. } => Ok(Self::Number(value)),
-      Token::Percentage { .. } if !is_hue => Ok(Self::Percentage(value)),
+      Token::Number { .. } => Ok(Self::Number(value(input))),
+      Token::Percentage { .. } if !is_hue => Ok(Self::Percentage(value(input))),
       Token::Dimension { unit, .. } if is_hue => {
-        Ok(Self::Angle(match_ignore_ascii_case! { unit.as_ref(),
-          "deg" => value,
-          "grad" => value * (360.0 / 400.0),
-          "turn" => value * 360.0,
-          "rad" => value.to_degrees(),
-          _ => return Err(unexpected_token!(ColorInput, &token)),
-        }))
+        let to_degrees: fn(f64) -> f64 = match_ignore_ascii_case! { unit.as_ref(),
+          "deg" => |value| value,
+          "grad" => |value| value * (360.0 / 400.0),
+          "turn" => |value| value * 360.0,
+          "rad" => f64::to_degrees,
+          _ => return Err(unexpected_token!(ColorInput, token)),
+        };
+
+        Ok(Self::Angle(to_degrees(value(input))))
       }
-      _ => Err(unexpected_token!(ColorInput, &token)),
+      _ => Err(unexpected_token!(ColorInput, token)),
     }
   }
 
@@ -240,7 +255,7 @@ impl ColorChannel {
   /// Blink's `ToChannelValue` of a relative colour's channel at `index` in `space`, whose
   /// `CalculationValue` evaluates in single precision with the origin's channels as `keywords`.
   fn relative_value(
-    self,
+    &self,
     keywords: [Option<f32>; 4],
     space: ColorSpace,
     index: usize,
@@ -248,10 +263,10 @@ impl ColorChannel {
     // The metadata's NaN, which no percentage of a hue takes, clamps as the largest float.
     let base = percentage_base(space, index) as f32;
     let max = if base.is_nan() { f32::MAX } else { base };
-    let value = match self {
+    let value = match *self {
       Self::None => return None,
       Self::Keyword(keyword) => return keywords[keyword].map(f64::from),
-      Self::Math(expr, _) => match expr.channel_keyword() {
+      Self::Math(ref expr, _) => match expr.channel_keyword() {
         Some(keyword) => return keywords[keyword].map(f64::from),
         None => expr.evaluate_channel(keywords, max),
       },
@@ -364,14 +379,8 @@ fn from_channels(
 /// `name`.
 pub(crate) fn parse_color_function<'i>(
   input: &mut Parser<'i>,
-  name: &str,
+  function: ColorFunction,
 ) -> ParseResult<'i, ColorInput> {
-  let is_color_function = name.eq_ignore_ascii_case("color");
-
-  if !is_color_function && space_from_function_name(name).is_none() {
-    return Err(input.new_error_for_next_token());
-  }
-
   let origin = if input
     .try_parse(|input| input.expect_ident_matching("from"))
     .is_ok()
@@ -380,15 +389,15 @@ pub(crate) fn parse_color_function<'i>(
   } else {
     None
   };
-  let space = if is_color_function {
+  let space = if let ColorFunction::In(space) = function {
+    space
+  } else {
     let token = input.next()?;
     let Token::Ident(argument) = token else {
       return Err(unexpected_token!(ColorInput, token));
     };
 
     space_from_argument(argument).ok_or_else(|| unexpected_token!(ColorInput, token))?
-  } else {
-    space_from_function_name(name).ok_or_else(|| input.new_error_for_next_token())?
   };
   let relative = origin.is_some();
   let mut channels = [const { ColorChannel::None }; 3];
@@ -565,15 +574,11 @@ impl RelativeColorValue {
       }
     }
 
-    let mut channels = from_fn(|index| {
-      self.channels[index]
-        .clone()
-        .relative_value(keywords, space, index)
-    });
+    let mut channels = from_fn(|index| self.channels[index].relative_value(keywords, space, index));
     let mut alpha = self
       .alpha
-      .clone()
-      .unwrap_or(ColorChannel::Keyword(ALPHA_CHANNEL))
+      .as_ref()
+      .unwrap_or(&ColorChannel::Keyword(ALPHA_CHANNEL))
       .relative_value(keywords, space, ALPHA_CHANNEL);
 
     make_per_color_space_adjustments(true, false, space, &mut channels, &mut alpha);
@@ -600,7 +605,7 @@ impl ToCss for RelativeColorValue {
       write!(dest, " {}", space.name())?;
     }
 
-    for channel in self.channels.clone() {
+    for channel in &self.channels {
       dest.write_char(' ')?;
       channel.to_css(dest, space)?;
     }

@@ -19,8 +19,11 @@ use crate::{
     node::{Node, NodeKind},
     tree::{BoxBuilder, BoxFlags, DraftId, LayoutBox, NodeOrigin},
   },
-  style::{Display, Float, FromCss, Length, ParseMode, Position, TextDecorationLines, Visibility},
-  svg::{HostReads, element::SvgElementKind as Tag, length::LengthAxis},
+  style::{
+    Display, Float, FromCss, HostReads, Length, ParseMode, Position, TextDecorationLines,
+    Visibility,
+  },
+  svg::{element::SvgElementKind as Tag, length::LengthAxis},
 };
 pub(super) use text_path::TextPathShape;
 

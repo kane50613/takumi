@@ -1,4 +1,7 @@
-use crate::style::{AbsoluteColor, BoxShadow, Color, SizingContext, TextShadow};
+use crate::{
+  context::ResolvedStyle,
+  style::{BoxShadow, Color, TextShadow},
+};
 
 /// Represents a resolved box shadow with all its properties.
 #[derive(Clone, Copy, PartialEq)]
@@ -17,33 +20,29 @@ pub struct SizedShadow {
 
 impl SizedShadow {
   /// Creates a new [`SizedShadow`] from a [`BoxShadow`].
-  pub(crate) fn from_box_shadow(
-    shadow: &BoxShadow,
-    sizing: &SizingContext,
-    current_color: AbsoluteColor,
-  ) -> Self {
+  pub(crate) fn from_box_shadow(shadow: &BoxShadow, style: &ResolvedStyle) -> Self {
+    let zoom = style.zoom();
+
     Self {
-      offset_x: shadow.offset_x.to_px(sizing, 0.0),
-      offset_y: shadow.offset_y.to_px(sizing, 0.0),
-      blur_radius: shadow.blur_radius.to_px(sizing, 0.0),
-      spread_radius: shadow.spread_radius.to_px(sizing, 0.0),
-      color: shadow.color.resolve(current_color).to_rgba8(),
+      offset_x: shadow.offset_x.used_px(zoom, 0.0),
+      offset_y: shadow.offset_y.used_px(zoom, 0.0),
+      blur_radius: shadow.blur_radius.used_px(zoom, 0.0),
+      spread_radius: shadow.spread_radius.used_px(zoom, 0.0),
+      color: shadow.color.resolve(style.current_color()).to_rgba8(),
     }
   }
 
   /// Creates a new `SizedShadow` from a `TextShadow`.
-  pub fn from_text_shadow(
-    shadow: &TextShadow,
-    sizing: &SizingContext,
-    current_color: AbsoluteColor,
-  ) -> Self {
+  pub fn from_text_shadow(shadow: &TextShadow, style: &ResolvedStyle) -> Self {
+    let zoom = style.zoom();
+
     Self {
-      offset_x: shadow.offset_x.to_px(sizing, 0.0),
-      offset_y: shadow.offset_y.to_px(sizing, 0.0),
-      blur_radius: shadow.blur_radius.to_px(sizing, 0.0),
+      offset_x: shadow.offset_x.used_px(zoom, 0.0),
+      offset_y: shadow.offset_y.used_px(zoom, 0.0),
+      blur_radius: shadow.blur_radius.used_px(zoom, 0.0),
       // Text shadows do not support spread radius; set to 0.
       spread_radius: 0.0,
-      color: shadow.color.resolve(current_color).to_rgba8(),
+      color: shadow.color.resolve(style.current_color()).to_rgba8(),
     }
   }
 

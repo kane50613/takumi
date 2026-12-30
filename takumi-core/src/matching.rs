@@ -1124,7 +1124,7 @@ mod tests {
     layout::{node::Node, tree::Boxes},
     matching::element::{StyleNode, lang_matches},
     resources::{cache::Cache, font::Fonts},
-    style::{Length, SizingContext, StyleSheet},
+    style::{Direction, Length, SizingContext, StyleSheet},
     viewport::Viewport,
   };
 
@@ -1248,7 +1248,7 @@ mod tests {
     let index = stylesheet.rule_index();
     let mut out = Vec::new();
 
-    let element = StyleNode::new(node, None, None);
+    let element = StyleNode::new(node, Direction::Ltr, None, None);
     index.candidates(
       &element,
       &index.matching_media(Viewport::default()),

@@ -2,7 +2,7 @@
 
 use takumi_core::{
   filter::{ColorMatrix, ColorMatrixChain},
-  style::{Color, Filter, SizingContext, ToCss},
+  style::{Color, Filter, ToCss},
 };
 
 /// The filter list as written, applied in order. CSS clamps each function's
@@ -30,12 +30,12 @@ pub(crate) fn unsupported_filter(filters: &[Filter]) -> Option<String> {
 /// without, written back as CSS.
 pub(crate) fn omitted_filters<'a>(
   filters: &'a [Filter],
-  sizing: &'a SizingContext,
+  zoom: f32,
 ) -> impl Iterator<Item = String> + 'a {
   filters
     .iter()
-    .filter(|filter| match filter {
-      Filter::Blur(radius) => radius.to_px(sizing, 1.0) > 0.0,
+    .filter(move |filter| match filter {
+      Filter::Blur(radius) => radius.used_px(zoom, 1.0) > 0.0,
       Filter::DropShadow(_) => true,
       _ => false,
     })

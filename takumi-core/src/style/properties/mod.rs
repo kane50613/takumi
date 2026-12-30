@@ -108,7 +108,7 @@ pub use direction::*;
 pub use display::*;
 pub use filter::{
   BlurType, Filter, Filters, LUMA_WEIGHTS, MapDirection, SEPIA_WEIGHTS, TransferTable,
-  expand_filter_bounds, map_filter_bounds, map_filter_bounds_in_layer,
+  expand_filter_bounds_at, map_filter_bounds_at, map_filter_bounds_in_layer_at,
 };
 #[cfg(feature = "svg")]
 pub use filter_reference::FilterReference;

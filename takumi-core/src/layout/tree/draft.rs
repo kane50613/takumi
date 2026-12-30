@@ -400,7 +400,7 @@ impl Boxes {
         let index = usize::from(id);
         let layout_box = &mut boxes.boxes[index];
         let mut style =
-          layout_box.layout_style_in(own[index].as_deref(), &layout_box.context.sizing);
+          layout_box.layout_style_in(own[index].as_deref(), layout_box.context.zoom());
 
         percentages[index] = Percentages::of(layout_box, &style);
         adjust(&mut style);

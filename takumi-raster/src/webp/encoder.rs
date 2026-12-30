@@ -298,6 +298,13 @@ impl FramePlacement {
 mod tests {
   use super::*;
 
+  fn animated(frames: &[AnimationFrame], options: AnimatedWebpOptions) -> Vec<u8> {
+    let mut bytes = Vec::new();
+
+    write_animated_webp(Cow::Borrowed(frames), &mut bytes, options).unwrap();
+    bytes
+  }
+
   #[test]
   fn write_animated_webp_respects_blend_dispose_and_loop_count() {
     let frame_a = AnimationFrame::new(
@@ -321,10 +328,8 @@ mod tests {
       240,
     );
 
-    let mut bytes = Vec::new();
-    let encode_result = write_animated_webp(
-      Cow::Owned(vec![frame_a, frame_b]),
-      &mut bytes,
+    let bytes = animated(
+      &[frame_a, frame_b],
       AnimatedWebpOptions {
         blend: true,
         dispose: true,
@@ -334,7 +339,6 @@ mod tests {
         speed: None,
       },
     );
-    assert!(encode_result.is_ok(), "failed to encode animated webp");
 
     assert_eq!(u16::from_le_bytes(bytes[42..44].try_into().unwrap()), 7);
     assert_eq!(anmf_chunks(&bytes)[0][15], 1);
@@ -350,16 +354,13 @@ mod tests {
         100,
       )
     });
-    let mut bytes = Vec::new();
-    write_animated_webp(
-      Cow::Borrowed(&frames),
-      &mut bytes,
+    let bytes = animated(
+      &frames,
       AnimatedWebpOptions {
         lossless: false,
         ..Default::default()
       },
-    )
-    .unwrap();
+    );
     let mut reader = WebpReader::new(&bytes).unwrap();
     let chunks = anmf_chunks(&bytes);
     assert_eq!(chunks.len(), frames.len());
@@ -386,19 +387,13 @@ mod tests {
   fn write_animated_webp_lossy_produces_valid_animation() {
     let frame = AnimationFrame::new(Bitmap::from_fn(2, 2, |_, _| [20, 80, 220, 255]), 100);
 
-    let mut bytes = Vec::new();
-    let encode_result = write_animated_webp(
-      Cow::Owned(vec![frame]),
-      &mut bytes,
+    let bytes = animated(
+      &[frame],
       AnimatedWebpOptions {
         lossless: false,
         quality: 70,
         ..Default::default()
       },
-    );
-    assert!(
-      encode_result.is_ok(),
-      "failed to encode lossy animated webp"
     );
 
     assert!(
@@ -419,16 +414,7 @@ mod tests {
     let frame_b = AnimationFrame::new(image_a, 70);
     let frame_c = AnimationFrame::new(image_b, 30);
 
-    let mut bytes = Vec::new();
-    let encode_result = write_animated_webp(
-      Cow::Owned(vec![frame_a, frame_b, frame_c]),
-      &mut bytes,
-      AnimatedWebpOptions::default(),
-    );
-    assert!(
-      encode_result.is_ok(),
-      "failed to encode animated webp with repeated frames"
-    );
+    let bytes = animated(&[frame_a, frame_b, frame_c], AnimatedWebpOptions::default());
 
     assert_eq!(anmf_durations(&bytes), [120, 30]);
   }
@@ -465,16 +451,7 @@ mod tests {
       AnimationFrame::new(Bitmap::from_pixel(2, 2, [255, 255, 0, 255]), 40),
     ];
 
-    let mut bytes = Vec::new();
-    let encode_result = write_animated_webp(
-      Cow::Borrowed(&frames),
-      &mut bytes,
-      AnimatedWebpOptions::default(),
-    );
-    assert!(
-      encode_result.is_ok(),
-      "failed to encode animated webp in parallel"
-    );
+    let bytes = animated(&frames, AnimatedWebpOptions::default());
 
     assert_eq!(anmf_durations(&bytes), [10, 20, 30, 40]);
     assert_eq!(
@@ -528,13 +505,10 @@ mod tests {
       AnimationFrame::new(first, 500),
       AnimationFrame::new(second, 500),
     ];
-    let mut bytes = Vec::new();
-    write_animated_webp(
-      Cow::Borrowed(&frames),
-      &mut bytes,
+    let bytes = animated(
+      &frames,
       AnimatedWebpOptions::builder().lossless(false).build(),
-    )
-    .unwrap();
+    );
     assert_eq!(bytes, include_bytes!("../../tests/fixtures/webp-ramp.webp"));
     for (decoded, frame) in decode_animation(&bytes).iter().zip(frames) {
       assert_eq!(decoded.as_raw(), frame.image.as_raw());
@@ -546,13 +520,10 @@ mod tests {
     let image = Bitmap::from_fn(32, 16, |x, y| {
       [(x * 7) as u8, (x * 6 + y * 12).min(255) as u8, y as u8, 128]
     });
-    let mut bytes = Vec::new();
-    write_animated_webp(
-      Cow::Owned(vec![AnimationFrame::new(image.clone(), 50)]),
-      &mut bytes,
+    let bytes = animated(
+      &[AnimationFrame::new(image.clone(), 50)],
       AnimatedWebpOptions::builder().lossless(false).build(),
-    )
-    .unwrap();
+    );
     assert_eq!(decode_rgba(&bytes).as_raw(), image.as_raw());
   }
 
@@ -564,16 +535,13 @@ mod tests {
     let mut second = first.clone();
     second.put_pixel(0, 0, [0, 200, 150, 64]);
     second.put_pixel(31, 15, [255, 120, 130, 32]);
-    let mut bytes = Vec::new();
-    write_animated_webp(
-      Cow::Owned(vec![
+    let bytes = animated(
+      &[
         AnimationFrame::new(first, 50),
         AnimationFrame::new(second, 50),
-      ]),
-      &mut bytes,
+      ],
       AnimatedWebpOptions::builder().lossless(false).build(),
-    )
-    .unwrap();
+    );
     assert!(bytes.windows(4).any(|chunk| chunk == b"VP8 "));
     let frames = decode_animation(&bytes);
     assert_eq!(&frames[0].pixels()[1..511], &frames[1].pixels()[1..511]);
@@ -672,47 +640,37 @@ mod tests {
       .collect()
   }
 
-  fn frames_visibly_equal(a: &Bitmap, b: &Bitmap) -> bool {
-    a.dimensions() == b.dimensions()
-      && a
-        .pixels()
-        .iter()
-        .zip(b.pixels())
-        .all(|(a, b)| a == b || (a[3] == 0 && b[3] == 0))
-  }
+  /// Asserts that `encoded` shows `frames`, whatever color a transparent pixel has.
+  #[track_caller]
+  fn assert_shows(encoded: &[u8], frames: &[AnimationFrame]) {
+    let composited = decode_animation(encoded);
 
-  #[test]
-  fn cropped_animation_composites_to_source_frames() {
-    let frames = moving_box_frames();
-    let mut encoded = Vec::new();
-    write_animated_webp(
-      Cow::Borrowed(&frames),
-      &mut encoded,
-      AnimatedWebpOptions::default(),
-    )
-    .unwrap();
-
-    let composited = decode_animation(&encoded);
     assert_eq!(composited.len(), frames.len());
+    for (index, (decoded, source)) in composited.iter().zip(frames).enumerate() {
+      let mismatch = decoded
+        .enumerate_pixels()
+        .zip(source.image.enumerate_pixels())
+        .find(|((_, _, a), (_, _, b))| a != b && !(a[3] == 0 && b[3] == 0));
 
-    for (index, (decoded, source)) in composited.iter().zip(&frames).enumerate() {
+      assert_eq!(decoded.dimensions(), source.image.dimensions());
       assert!(
-        frames_visibly_equal(decoded, &source.image),
-        "composited frame {index} deviates from the source frame"
+        mismatch.is_none(),
+        "composited frame {index} deviates from the source frame: {mismatch:?}"
       );
     }
   }
 
   #[test]
+  fn cropped_animation_composites_to_source_frames() {
+    let frames = moving_box_frames();
+
+    assert_shows(&animated(&frames, AnimatedWebpOptions::default()), &frames);
+  }
+
+  #[test]
   fn frames_after_the_first_are_cropped_and_do_not_blend() {
     let frames = moving_box_frames();
-    let mut encoded = Vec::new();
-    write_animated_webp(
-      Cow::Borrowed(&frames),
-      &mut encoded,
-      AnimatedWebpOptions::default(),
-    )
-    .unwrap();
+    let encoded = animated(&frames, AnimatedWebpOptions::default());
 
     let rects = anmf_rects(&encoded);
     assert_eq!(rects.len(), frames.len());
@@ -744,40 +702,16 @@ mod tests {
       })
       .collect();
 
-    let mut encoded = Vec::new();
-    write_animated_webp(
-      Cow::Borrowed(&frames),
-      &mut encoded,
-      AnimatedWebpOptions::default(),
-    )
-    .unwrap();
-
-    let composited = decode_animation(&encoded);
-    assert_eq!(composited.len(), frames.len());
-
-    for (index, (decoded, source)) in composited.iter().zip(&frames).enumerate() {
-      let mismatch = decoded
-        .enumerate_pixels()
-        .zip(source.image.enumerate_pixels())
-        .find(|((_, _, a), (_, _, b))| a != b && !(a[3] == 0 && b[3] == 0));
-
-      assert!(
-        mismatch.is_none(),
-        "composited frame {index} deviates from the source frame: {mismatch:?}"
-      );
-    }
+    assert_shows(&animated(&frames, AnimatedWebpOptions::default()), &frames);
   }
 
   #[test]
   fn dispose_keeps_full_canvas_frames() {
     let frames = moving_box_frames();
-    let mut encoded = Vec::new();
-    write_animated_webp(
-      Cow::Borrowed(&frames),
-      &mut encoded,
+    let encoded = animated(
+      &frames,
       AnimatedWebpOptions::builder().dispose(true).build(),
-    )
-    .unwrap();
+    );
 
     for &(x, y, width, height, flags) in &anmf_rects(&encoded) {
       assert_eq!((x, y, width, height), (0, 0, 120, 80));
@@ -797,13 +731,7 @@ mod tests {
       AnimationFrame::new(transparent_a, 40),
       AnimationFrame::new(transparent_b, 40),
     ];
-    let mut encoded = Vec::new();
-    write_animated_webp(
-      Cow::Borrowed(&frames),
-      &mut encoded,
-      AnimatedWebpOptions::default(),
-    )
-    .unwrap();
+    let encoded = animated(&frames, AnimatedWebpOptions::default());
 
     assert_eq!(
       encoded.as_slice(),
@@ -820,14 +748,11 @@ mod tests {
   #[test]
   fn long_hold_preserves_a_translucent_canvas() {
     let image = Bitmap::from_pixel(2, 2, [18, 122, 190, 140]);
-    let mut encoded = Vec::new();
 
-    write_animated_webp(
-      Cow::Owned(vec![AnimationFrame::new(image.clone(), U24_MAX + 1)]),
-      &mut encoded,
+    let encoded = animated(
+      &[AnimationFrame::new(image.clone(), U24_MAX + 1)],
       AnimatedWebpOptions::default(),
-    )
-    .unwrap();
+    );
 
     assert_eq!(
       encoded,
@@ -841,14 +766,11 @@ mod tests {
   #[test]
   fn long_hold_keeps_the_lossy_pixels_without_encoding_them_again() {
     let image = Bitmap::from_pixel(1, 1, [143, 182, 16, 255]);
-    let mut encoded = Vec::new();
 
-    write_animated_webp(
-      Cow::Owned(vec![AnimationFrame::new(image, 2 * U24_MAX + 1)]),
-      &mut encoded,
+    let encoded = animated(
+      &[AnimationFrame::new(image, 2 * U24_MAX + 1)],
       AnimatedWebpOptions::builder().lossless(false).build(),
-    )
-    .unwrap();
+    );
 
     let frames = decode_animation(&encoded);
 
@@ -876,14 +798,13 @@ mod tests {
           AnimationFrame::new(changed.clone(), 80),
           AnimationFrame::new(image.clone(), 30),
         ];
-        let mut encoded = Vec::new();
         let options = AnimatedWebpOptions::builder()
           .lossless(true)
           .dispose(dispose)
           .blend(blend)
           .build();
 
-        write_animated_webp(Cow::Owned(frames), &mut encoded, options).unwrap();
+        let encoded = animated(&frames, options);
 
         let durations = anmf_durations(&encoded);
 
@@ -904,16 +825,10 @@ mod tests {
   fn long_hold_sums_delays_past_u32() {
     for duration in [0, U24_MAX, u32::MAX] {
       let frame = AnimationFrame::new(Bitmap::from_pixel(1, 1, [1, 2, 3, 255]), duration);
-      let mut encoded = Vec::new();
       let repeats = if duration == u32::MAX { 2 } else { 1 };
       let expected = u64::from(duration) * repeats as u64;
 
-      write_animated_webp(
-        Cow::Owned(vec![frame; repeats]),
-        &mut encoded,
-        AnimatedWebpOptions::default(),
-      )
-      .unwrap();
+      let encoded = animated(&vec![frame; repeats], AnimatedWebpOptions::default());
 
       let durations = anmf_durations(&encoded);
 
@@ -970,16 +885,14 @@ mod tests {
     let frames = opaque_box_frames();
     let lossy = AnimatedWebpOptions::builder().lossless(false).build();
 
-    let mut cropped = Vec::new();
-    write_animated_webp(Cow::Borrowed(&frames), &mut cropped, lossy).unwrap();
+    let cropped = animated(&frames, lossy);
 
     // dispose forces full-canvas frames, reproducing the pre-crop behaviour.
     let full_frame = AnimatedWebpOptions::builder()
       .lossless(false)
       .dispose(true)
       .build();
-    let mut full = Vec::new();
-    write_animated_webp(Cow::Borrowed(&frames), &mut full, full_frame).unwrap();
+    let full = animated(&frames, full_frame);
 
     let cropped_worst = worst_channel_error(&decode_animation(&cropped), &frames);
     let full_worst = worst_channel_error(&decode_animation(&full), &frames);

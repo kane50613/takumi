@@ -261,13 +261,13 @@ impl Tokens {
   /// Gives every symbol of an 8-bit picture a code, for blocks that are yet to come.
   fn count_every_symbol(&mut self) {
     for table in Table::ALL {
-      let sizes = match table {
-        Table::LumaDc | Table::ChromaDc => (0..=0, 0..=11),
-        Table::LumaAc | Table::ChromaAc => (0..=15, 0..=10),
+      let most = match table {
+        Table::LumaDc | Table::ChromaDc => (0, 11),
+        Table::LumaAc | Table::ChromaAc => (15, 10),
       };
 
-      for run in sizes.0 {
-        for size in sizes.1.clone() {
+      for run in 0..=most.0 {
+        for size in 0..=most.1 {
           self.counts[(table as usize) << 8 | run << 4 | size] += 1;
         }
       }

@@ -414,7 +414,7 @@ impl<'c> InlineNode<'c> {
         let symbol_width = width_of_symbol(start_context).to_float();
 
         items[index].shape_result = Some(Rc::new(ShapeResult::of_spaces(
-          font.primary_font(),
+          font.primary_font().cloned(),
           direction,
           start_offset..end_offset,
           text[start_offset..end_offset]

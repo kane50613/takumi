@@ -10,9 +10,7 @@ use crate::layout::{
   block_break_token::BlockBreakToken,
   break_appeal::BreakAppeal,
   constraint_space::BlockFragmentation,
-  fragmentation_utils::{
-    adjust_margins_for_fragmentation, is_break_inside, move_past_breakpoint_without_builder,
-  },
+  fragmentation_utils::{adjust_margins_for_fragmentation, is_break_inside, stays_on_page},
   inline::{inline_break_token::InlineBreakToken, inline_item_text_index::InlineItemTextIndex},
   layout_style::LayoutStyle,
   logical_rect::LogicalBoxStrut,
@@ -40,7 +38,7 @@ use crate::{
 };
 
 /// Blink's `EFloat` resolved to a physical side, as `ComputedStyle::Floating` returns it.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub(crate) enum Float {
   #[default]
   None,
@@ -281,7 +279,7 @@ fn adjust_to_top_edge_alignment_rule(
 /// Blink's `FindLayoutOpportunityForFloat`.
 fn find_layout_opportunity_for_float(
   unpositioned_float: &UnpositionedFloat<'_>,
-  exclusion_space: &ExclusionSpace,
+  exclusion_space: &mut ExclusionSpace,
   inline_size: LayoutUnit,
 ) -> LayoutOpportunity {
   let mut adjusted_origin_point =
@@ -446,9 +444,8 @@ fn position_fragmented_float<'c>(
       space.block_fragmentation = Some(BlockFragmentation {
         fragmentainer_block_size: fragmentation.fragmentainer_block_size,
         fragmentainer_offset,
-        requires_content_before_breaking: false,
         min_break_appeal: fragmentation.min_break_appeal,
-        min_block_size_should_encompass_intrinsic_size: false,
+        ..BlockFragmentation::default()
       });
     }
 
@@ -493,7 +490,7 @@ fn position_fragmented_float<'c>(
         > fragmentation.fragmentainer_block_size
       && !is_break_inside(fragmentation.break_token.as_deref());
 
-    needs_break_before = !move_past_breakpoint_without_builder(
+    needs_break_before = !stays_on_page(
       (
         fragmentation.fragmentainer_block_size,
         fragmentation.min_break_appeal,

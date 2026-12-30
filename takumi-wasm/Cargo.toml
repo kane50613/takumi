@@ -8,31 +8,16 @@ license = "MIT OR Apache-2.0"
 test = false
 crate-type = ["cdylib"]
 
-[dependencies]
-serde-wasm-bindgen.workspace = true
-wasm-bindgen.workspace = true
-js-sys.workspace = true
-
 [dependencies.takumi-bindings-common]
 path = "../takumi-bindings-common"
-features = ["wasm", "raster"]
+features = ["wasm"]
 
-[dependencies.serde]
-workspace = true
-features = ["rc"]
+[dependencies.takumi-wasm-bindings]
+path = "bindings"
 
-[dependencies.takumi-core]
-path = "../takumi-core"
-default-features = false
-features = ["woff2", "svg-raster", "image-decoding", "host-text"]
-
-[dependencies.takumi-raster]
-path = "../takumi-raster"
-default-features = false
-features = ["svg"]
-
-[dependencies.takumi-svg]
-path = "../takumi-svg"
+[features]
+# `renderPdf` and its companions beside the image methods.
+pdf = ["takumi-wasm-bindings/pdf"]
 
 [package.metadata.wasm-pack.profile.release]
 wasm-opt = false

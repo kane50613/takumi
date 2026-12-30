@@ -72,7 +72,7 @@ impl BlockLayoutAlgorithm<'_, '_> {
       position.offset.inline_offset += static_inline_offset(
         &self.frame.tree.layout_box(self.frame.node).context,
         origin,
-        &self.exclusion_space,
+        &mut self.exclusion_space,
         available,
       );
     } else {
@@ -178,7 +178,7 @@ impl BlockLayoutAlgorithm<'_, '_> {
     // The layout goes on with this container, as the float establishes a parallel flow.
     #[cfg(feature = "fragmentation")]
     if positioned.is_pushed_to_next_page() {
-      self.frame.builder.add_break_token_before(child);
+      self.frame.builder.add_break_token_before(child, false);
       return;
     }
 
@@ -195,7 +195,7 @@ impl BlockLayoutAlgorithm<'_, '_> {
 fn static_inline_offset(
   container: &ResolvedStyle,
   origin: BfcOffset,
-  exclusion_space: &ExclusionSpace,
+  exclusion_space: &mut ExclusionSpace,
   available: LayoutUnit,
 ) -> LayoutUnit {
   let style = &container.style;
@@ -219,5 +219,5 @@ fn static_inline_offset(
   offset
     + text_indent
       .amount
-      .minimum_value_for(&container.sizing, available)
+      .minimum_value_for(container.zoom(), available)
 }

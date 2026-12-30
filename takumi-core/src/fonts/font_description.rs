@@ -1,7 +1,5 @@
 //! What shaping reads of a font's style, named for Blink's `FontDescription`.
 
-use std::rc::Rc;
-
 use std::str::FromStr;
 
 use harfrust::{Feature, Language, Tag, font::Variation};
@@ -9,9 +7,11 @@ use rustc_hash::FxHashSet;
 
 use super::font_selection_types::FontSelectionRequest;
 use crate::{
-  font_style::{ExpandedFontFamily, SizedFontStyle},
   sort_key::sort_by_key,
-  style::{FontLanguageOverride, FontOpticalSizing, FontSynthesic, FontVariantCaps},
+  style::{
+    ComputedStyle, FontFamily, FontLanguageOverride, FontOpticalSizing, FontSynthesic,
+    FontVariantCaps, Length,
+  },
 };
 
 /// The style a font is matched and shaped with.
@@ -57,19 +57,21 @@ impl FontDescription {
     Language::from_str(&language).ok()
   }
 
-  /// The description of `style`'s font, as Blink's `FontBuilder` resolves it.
-  pub(crate) fn new(style: &SizedFontStyle<'_>) -> Self {
-    let computed = style.parent;
+  /// The description of the font of `computed` at `font_size` in device pixels, `zoom` of them to
+  /// a CSS px, as Blink's `FontBuilder` resolves it.
+  pub(crate) fn new(computed: &ComputedStyle, font_size: f32, zoom: f32) -> Self {
+    let spacing = |length: &Length| length.used_px(zoom, font_size);
+    let letter_spacing = spacing(&computed.inherited_data.letter_spacing);
 
     Self {
       fallback: FontFallbackKey {
-        family: Rc::clone(&style.font_family),
-        selection: computed.font_selection_description(&style.sizing),
-        computed_size: style.sizing.font_size,
-        specified_size: style.sizing.font_size,
+        family: computed.inherited_data.font_family.clone(),
+        selection: computed.font_selection_description(font_size, zoom),
+        computed_size: font_size,
+        specified_size: font_size,
       },
       features: computed
-        .resolved_font_features(style.letter_spacing != 0.0, FontVariantCaps::Normal)
+        .resolved_font_features(letter_spacing != 0.0, FontVariantCaps::Normal)
         .iter()
         .map(|feature| feature.into_harfrust())
         .collect(),
@@ -84,10 +86,10 @@ impl FontDescription {
         .as_ref()
         .and_then(|lang| Language::from_str(lang.as_str()).ok()),
       language_override: computed.inherited_data.font_language_override,
-      variant_caps: style.caps,
+      variant_caps: computed.inherited_data.font_variant_caps,
       font_synthesis_small_caps: computed.inherited_data.font_synthesis_small_caps,
-      letter_spacing: style.letter_spacing,
-      word_spacing: style.word_spacing,
+      letter_spacing,
+      word_spacing: spacing(&computed.inherited_data.word_spacing),
       is_letter_spacing_fixed: !computed.inherited_data.letter_spacing.has_percentage(),
       is_word_spacing_fixed: !computed.inherited_data.word_spacing.has_percentage(),
     }
@@ -96,16 +98,26 @@ impl FontDescription {
 
 /// What a [`FontFallbackList`](super::font_fallback_list::FontFallbackList) reads of Blink's
 /// `FontDescription`, so styles that differ only in shaping share one list.
-#[derive(Clone, PartialEq)]
+#[derive(Clone)]
 pub(crate) struct FontFallbackKey {
   /// The `font-family` list.
-  pub(crate) family: Rc<ExpandedFontFamily>,
+  pub(crate) family: FontFamily,
   /// What font matching reads of the style, apart from the families.
   pub(crate) selection: FontSelectionDescription,
   /// Blink's `ComputedSize`.
   pub(crate) computed_size: f32,
   /// Blink's `SpecifiedSize`.
   pub(crate) specified_size: f32,
+}
+
+/// A preset and an author that name the same families share one list.
+impl PartialEq for FontFallbackKey {
+  fn eq(&self, other: &Self) -> bool {
+    self.family.names_same(&other.family)
+      && self.selection == other.selection
+      && self.computed_size == other.computed_size
+      && self.specified_size == other.specified_size
+  }
 }
 
 /// What font matching reads of Blink's `FontDescription`, apart from the families.

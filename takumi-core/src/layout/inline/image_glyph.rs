@@ -231,7 +231,7 @@ pub(crate) fn shape(
   let width = glyph.advance(font.description.fallback.computed_size);
 
   Some(ShapeResult::of_spaces(
-    font.primary_font(),
+    font.primary_font().cloned(),
     item.direction(),
     start..end,
     [(start, width)],
