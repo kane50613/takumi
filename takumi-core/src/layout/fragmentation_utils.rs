@@ -13,7 +13,7 @@ use crate::{
     break_token::BreakToken,
     constraint_space::{BlockFragmentation, ConstraintSpace},
     early_break::{EarlyBreak, EarlyBreakTarget},
-    fragmentation_layout_input::FragmentationLayoutInput,
+    fragmentation_layout_input::{ChildBreakToken, FragmentationLayoutInput},
     layout_result::{BreakInfo, LayoutResult, LayoutStatus},
     layout_style::LayoutStyle,
     length_utils::LengthResolver,
@@ -129,16 +129,17 @@ pub(crate) fn adjust_margins_for_fragmentation(
 
 /// Blink's `BlockChildIterator`. Resume broken children first, then start the rest.
 /// Only tokens need to carry an index. A fresh table row just walks a range.
-pub(crate) struct BlockChildIterator {
-  tokens: IntoIter<(Option<usize>, Rc<BlockBreakToken>)>,
+pub(crate) struct BlockChildIterator<'t> {
+  tokens: IntoIter<(Option<usize>, &'t Rc<BlockBreakToken>)>,
   fresh: Range<usize>,
 }
 
-impl BlockChildIterator {
+impl<'t> BlockChildIterator<'t> {
   pub(crate) fn new<T>(
     children: &[T],
     node: impl Fn(&T) -> BoxId,
-    break_token: Option<&BlockBreakToken>,
+    break_token: Option<&'t BlockBreakToken>,
+    is_child: impl Fn(BoxId) -> bool,
   ) -> Self {
     let index = |id: BoxId| {
       // Sections and rows follow tree order. Children reordered by CSS may not.
@@ -151,8 +152,8 @@ impl BlockChildIterator {
       .into_iter()
       .flat_map(|parent| &parent.child_break_tokens)
       .filter_map(|token| match token {
-        BreakToken::Block(token) => Some((index(token.node), Rc::clone(token))),
-        BreakToken::Inline(_) => None,
+        BreakToken::Block(token) if is_child(token.node) => Some((index(token.node), token)),
+        _ => None,
       })
       .collect();
     let first = match tokens.last() {
@@ -167,8 +168,8 @@ impl BlockChildIterator {
   }
 }
 
-impl Iterator for BlockChildIterator {
-  type Item = (usize, Option<Rc<BlockBreakToken>>);
+impl<'t> Iterator for BlockChildIterator<'t> {
+  type Item = (usize, ChildBreakToken<'t>);
 
   fn next(&mut self) -> Option<Self::Item> {
     for (index, token) in self.tokens.by_ref() {
@@ -182,15 +183,15 @@ impl Iterator for BlockChildIterator {
 
 /// Blink's `GetFragmentationLayoutInputForChild`: `child` resumed at `token`, with the breakpoint
 /// inside it that `early_break` names.
-pub(crate) fn fragmentation_layout_input_for_child(
+pub(crate) fn fragmentation_layout_input_for_child<'t>(
   child: BoxId,
-  token: Option<Rc<BlockBreakToken>>,
-  early_break: Option<&EarlyBreak>,
-) -> FragmentationLayoutInput {
+  token: ChildBreakToken<'t>,
+  early_break: Option<&'t EarlyBreak>,
+) -> FragmentationLayoutInput<'t> {
   FragmentationLayoutInput {
     break_token: token,
     early_break: early_break.and_then(|early_break| match &early_break.target {
-      EarlyBreakTarget::Block { node, break_inside } if *node == child => break_inside.clone(),
+      EarlyBreakTarget::Block { node, break_inside } if *node == child => break_inside.as_deref(),
       _ => None,
     }),
   }
@@ -256,7 +257,7 @@ pub(crate) fn stays_on_page(
 }
 
 /// Where the box breaks. A child's offset is in the box.
-impl BoxFragmentBuilder {
+impl BoxFragmentBuilder<'_> {
   /// Blink's `SetupFragmentBuilderForFragmentation` for a box of `style` laid out `inline_size` wide
   /// in `space`: whether the fragment leaves its block-start border and padding out.
   pub(crate) fn set_up(

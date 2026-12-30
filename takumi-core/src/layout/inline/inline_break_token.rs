@@ -7,7 +7,7 @@ use std::rc::Rc;
 use super::inline_item_text_index::InlineItemTextIndex;
 #[cfg(feature = "fragmentation")]
 use crate::layout::block_break_token::BlockBreakToken;
-use crate::layout::fragmentation_layout_input::ChildBreakToken;
+use crate::layout::fragmentation_layout_input::KeptBreakToken;
 
 /// The style a break token resumes with: the block's, or that of the inline item whose box has it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -30,7 +30,7 @@ pub(crate) struct InlineBreakToken {
   /// its end, beside the lines after it.
   pub(crate) is_in_parallel_block_flow: bool,
   /// Blink's `GetBlockBreakToken`: where the block-in-inline at `start` resumes.
-  pub(crate) block_break_token: ChildBreakToken,
+  pub(crate) block_break_token: KeptBreakToken,
 }
 
 #[cfg(feature = "fragmentation")]

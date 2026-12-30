@@ -48,7 +48,7 @@ impl<'c> AtomicInlineLayout<'c> for TestAtomicInline {
 
   fn layout_float(
     &mut self,
-    node: BoxRef<'c>,
+    node: BoxRef<'_>,
     space: &ConstraintSpace,
     input: &FragmentationLayoutInput,
   ) -> Rc<BoxLayoutResult> {

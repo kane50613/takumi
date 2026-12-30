@@ -799,7 +799,7 @@ impl<'r> LayoutTree<'r> {
     (fragment_index, holds_every_line): (usize, bool),
     result: &mut LayoutResult,
     space: &ConstraintSpace,
-    #[cfg(feature = "fragmentation")] mut builder: Option<&mut BoxFragmentBuilder>,
+    #[cfg(feature = "fragmentation")] mut builder: Option<&mut BoxFragmentBuilder<'_>>,
   ) -> Vec<OutOfFlowCandidate> {
     let boxes = self.child_nodes(node);
     let layout = result.computed_layout(Point::default());

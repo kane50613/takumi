@@ -176,7 +176,7 @@ fn place_cells(
       rowspan_block_size
     } else {
       // What the row gives it, less what its earlier fragments took past the row's.
-      LayoutFrame::consumed_by_child(&token).map_or(row_block_size, |consumed| {
+      LayoutFrame::consumed_by_child(token).map_or(row_block_size, |consumed| {
         row_block_size - (frame.previously_consumed_block_size() - consumed)
       })
     };
@@ -207,7 +207,7 @@ fn place_cells(
       space.encompass_intrinsic_block_size();
     }
 
-    let result = frame.lay_out_child(cell.node, &space, &token);
+    let result = frame.lay_out_child(cell.node, &space, token);
     let padding = frame.tree.padding(cell.node, Some(data.inline_size));
 
     placed.baselines.process_cell(
@@ -246,7 +246,7 @@ fn place_cells(
 
     placed.cells.push(PlacedChild {
       node: cell.node,
-      fragment_index: LayoutFrame::child_fragment_index(&token),
+      fragment_index: LayoutFrame::child_fragment_index(token),
       location: Point::new(x, LayoutUnit::ZERO),
       result,
     });

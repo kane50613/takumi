@@ -68,7 +68,7 @@ pub(super) fn lay_out_section(
     space.is_hidden_due_to_layout |= is_collapsed;
     frame.set_up_child_space(node, offset, &mut space);
 
-    let result = frame.lay_out_child(node, &space, &token);
+    let result = frame.lay_out_child(node, &space, token);
 
     match frame.break_before_child_if_needed(node, &result, offset, has_seen_row) {
       Ok(true) => break,
@@ -81,11 +81,11 @@ pub(super) fn lay_out_section(
 
     let block_size = result.size.block_size;
 
-    frame.place(node, &token, Point::new(LayoutUnit::ZERO, offset), result);
+    frame.place(node, token, Point::new(LayoutUnit::ZERO, offset), result);
     offset += block_size;
     intrinsic_block_size = offset;
     has_seen_row |= !is_collapsed;
-    if data.structure.borders.is_collapsed && !LayoutFrame::is_child_at_block_end(&token) {
+    if data.structure.borders.is_collapsed && !LayoutFrame::is_child_at_block_end(token) {
       row_offsets
         .get_or_insert_with(|| (section_rows.start_row + index, vec![LayoutUnit::ZERO]))
         .1

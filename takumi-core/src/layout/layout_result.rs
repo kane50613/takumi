@@ -152,10 +152,10 @@ impl OutOfFlowCandidate {
     return false;
   }
 
-  pub(crate) fn layout_input(&self) -> FragmentationLayoutInput {
+  pub(crate) fn layout_input(&self) -> FragmentationLayoutInput<'_> {
     #[cfg(feature = "fragmentation")]
     return FragmentationLayoutInput {
-      break_token: self.break_token.clone(),
+      break_token: self.break_token.as_ref(),
       ..FragmentationLayoutInput::default()
     };
     #[cfg(not(feature = "fragmentation"))]

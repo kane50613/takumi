@@ -16,6 +16,7 @@ use crate::{
     break_appeal::BreakAppeal,
     break_token::BreakToken,
     constraint_space::{BlockFragmentation, ConstraintSpace},
+    fragmentation_layout_input::ChildBreakToken,
     fragmentation_utils::{fragment_index, is_break_inside},
     inline::inline_break_token::InlineBreakToken,
     layout_result::{BreakInfo, LayoutResult, LayoutStatus, StaticPosition},
@@ -29,7 +30,7 @@ use crate::{
 
 /// Blink's `BoxFragmentBuilder` as block fragmentation reads and writes it.
 #[derive(Debug, Clone)]
-pub(crate) struct BoxFragmentBuilder {
+pub(crate) struct BoxFragmentBuilder<'t> {
   /// The space's fragmentation fields.
   pub(crate) block_fragmentation: Option<BlockFragmentation>,
   pub(crate) propagates_break_values: bool,
@@ -42,7 +43,7 @@ pub(crate) struct BoxFragmentBuilder {
   /// Blink's `BorderScrollbarPadding`, which a resumed or broken fragment clears.
   pub(crate) border_padding: LogicalBoxStrut,
   /// Blink's `PreviousBreakToken`: where this fragment resumes the box.
-  pub(crate) previous_break_token: Option<Rc<BlockBreakToken>>,
+  pub(crate) previous_break_token: ChildBreakToken<'t>,
   /// Where the next fragment resumes the box, once [`Self::should_break`].
   pub(crate) token: BlockBreakToken,
   /// What the box's layout result tells its container about breaking.
@@ -102,14 +103,14 @@ impl ChildFlow {
   }
 }
 
-impl BoxFragmentBuilder {
+impl<'t> BoxFragmentBuilder<'t> {
   /// A builder for `node`, a box of `style` laid out in `space`, resuming at
   /// `previous_break_token`.
   pub(crate) fn new(
     node: BoxId,
     space: &ConstraintSpace,
     style: &LayoutStyle,
-    previous_break_token: Option<Rc<BlockBreakToken>>,
+    previous_break_token: ChildBreakToken<'t>,
   ) -> Self {
     let propagates_break_values = space.should_propagate_child_break_values;
 
@@ -162,12 +163,12 @@ impl BoxFragmentBuilder {
   }
 
   /// The break token this fragment starts at.
-  pub(crate) fn previous(&self) -> Option<&BlockBreakToken> {
-    self.previous_break_token.as_deref()
+  pub(crate) fn previous(&self) -> Option<&'t BlockBreakToken> {
+    self.previous_break_token.map(Rc::as_ref)
   }
 
   /// [`Self::previous`] of a box that made a fragment before.
-  pub(crate) fn resumed(&self) -> Option<&BlockBreakToken> {
+  pub(crate) fn resumed(&self) -> Option<&'t BlockBreakToken> {
     self.previous().filter(|token| !token.is_break_before)
   }
 

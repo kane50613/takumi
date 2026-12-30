@@ -586,7 +586,7 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
         self
           .baselines
           .add_item(&result, offset.block_offset, edge_lines);
-        self.place(item.node, &ChildBreakToken::default(), offset, result);
+        self.place(item.node, ChildBreakToken::default(), offset, result);
       }
       line_offset += line.cross_size + space_between_lines.next() + self.gap_between_lines;
     }
@@ -610,7 +610,7 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
   pub(super) fn place(
     &mut self,
     node: BoxId,
-    token: &ChildBreakToken,
+    token: ChildBreakToken<'_>,
     offset: LogicalOffset,
     result: Rc<LayoutResult>,
   ) {
