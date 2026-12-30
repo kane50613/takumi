@@ -106,7 +106,7 @@ impl TableFragment {
       visit_columns(table, &structure.columns, column_count, &mut builder);
       fragment.columns = builder.into_sorted();
     }
-    if structure.borders.is_collapsed && !structure.borders.edges.is_empty() {
+    if structure.borders.is_collapsed && structure.borders.edge_count() != 0 {
       fragment.column_edges = locations
         .iter()
         .flat_map(|location| {

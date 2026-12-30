@@ -469,18 +469,25 @@ struct CollapsedEdge<'b> {
 }
 
 impl<'b> CollapsedEdge<'b> {
+  #[cfg_attr(target_arch = "wasm32", inline(never))]
+  #[cfg_attr(not(target_arch = "wasm32"), inline)]
   fn new(borders: &'b TableBorders, index: Option<usize>) -> Self {
-    let index = index.filter(|index| *index < borders.edges.len());
+    let index = index.filter(|index| *index < borders.edge_count());
+
+    let (width, style) = index.map_or((LayoutUnit::ZERO, BorderStyle::None), |index| {
+      borders.border_metrics(index)
+    });
 
     Self {
       borders,
       index,
-      width: index.map_or(LayoutUnit::ZERO, |index| borders.border_width(index)),
-      style: index.map_or(BorderStyle::None, |index| borders.border_style(index)),
+      width,
+      style,
     }
   }
 
   /// The edge `offset` edges past this one.
+  #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
   fn offset(&self, offset: isize) -> Self {
     let index = self
       .index
@@ -493,11 +500,11 @@ impl<'b> CollapsedEdge<'b> {
     self.index.is_some() && self.style.is_rendered() && self.width != LayoutUnit::ZERO
   }
 
+  #[cfg_attr(not(target_arch = "wasm32"), inline)]
   fn box_order(&self) -> u32 {
     self
       .index
-      .and_then(|index| self.borders.edges.get(index))
-      .map_or(0, |edge| edge.box_order)
+      .map_or(0, |index| self.borders.edge(index).box_order)
   }
 
   /// Whether the edge runs along a row line rather than a column line.
@@ -719,16 +726,18 @@ pub fn paint_collapsed_borders(
 
       first..row_offsets.partition_point(|offset| *offset <= bottom)
     });
-    let end = ((start_row + rows.end) * per_row).min(borders.edges.len());
-    let mut index = (start_row + rows.start) * per_row;
+    let edges = (start_row + rows.start..start_row + rows.end).flat_map(|row| {
+      borders
+        .set_edges(row)
+        .into_iter()
+        .map(move |column| row * per_row + column)
+    });
 
-    while index < end {
+    for index in edges {
       let edge = CollapsedEdge::new(borders, Some(index));
       let table_row = index / per_row;
       let table_column = index % per_row / 2;
       let fragment_row = table_row - start_row;
-
-      index += 1;
 
       if !edge.can_paint() {
         continue;
@@ -738,8 +747,8 @@ pub fn paint_collapsed_borders(
       let Some(&column_start) = fragment.column_edges.get(table_column) else {
         continue;
       };
-      let inline_axis = edge.is_inline_axis(index - 1);
-      let joints = EdgeJoints::of(&edge, index - 1, false, false);
+      let inline_axis = edge.is_inline_axis(index);
+      let joints = EdgeJoints::of(&edge, index, false, false);
       let (mut inline_start, mut block_start, mut inline_size, mut block_size);
 
       if inline_axis {
@@ -809,7 +818,7 @@ pub fn paint_collapsed_borders(
       };
 
       BoxSide { side, rect }.paint(
-        borders.border_color(index - 1),
+        borders.border_color(index),
         edge.style,
         [0, 0],
         transform,
