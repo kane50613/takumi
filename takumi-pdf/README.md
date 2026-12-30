@@ -18,7 +18,7 @@ This renders an HTML file to an A4 PDF. It needs `takumi-core` with the `html` f
 use std::{error::Error, fs, sync::Arc};
 
 use takumi_core::{
-  Fonts, diagnostics::Warnings,
+  Fonts, RenderOptions, diagnostics::Warnings,
   html::{FromHtmlOptions, parse_html},
   resources::font::FontResource,
   style::StyleSheet,
@@ -33,10 +33,14 @@ fn main() -> Result<(), Box<dyn Error>> {
   let html = parse_html(&fs::read_to_string("invoice.html")?, FromHtmlOptions::default(), &warnings)?;
   let pdf = render(
     PdfOptions::builder()
-      .node(html.node)
-      .stylesheet(Arc::new(StyleSheet::parse_owned_list_loosy(html.css)))
+      .document(
+        RenderOptions::builder()
+          .node(html.node)
+          .stylesheet(Arc::new(StyleSheet::parse_owned_list_loosy(html.css)))
+          .fonts(&fonts)
+          .build(),
+      )
       .page(PageOptions::A4)
-      .fonts(&fonts)
       .build(),
     &warnings,
   )?;
@@ -49,8 +53,8 @@ fn main() -> Result<(), Box<dyn Error>> {
 [`parse_html`] returns the tree in `node` and the CSS of the document's `<style>` elements in
 `css`, which the example passes as the stylesheet.
 
-Without [`PdfOptions::page`], the document is a single page the size of
-[`PdfOptions::viewport`]. [`measure`] lays out a tree without writing a PDF, for example to find
+[`PdfOptions::document`] takes the same options as an image render. Without
+[`PdfOptions::page`], it is a single page the size of its viewport. [`measure`] lays out a tree without writing a PDF, for example to find
 how tall a header band is. [`needs`] lists the images and fonts a tree needs fetched before it
 renders.
 
@@ -116,7 +120,7 @@ filter fails with [`PdfError::UnsupportedFilter`].
 [`PdfOptions::page_ranges`]: https://docs.rs/takumi-pdf/latest/takumi_pdf/struct.PdfOptions.html#structfield.page_ranges
 [`PdfOptions::standard`]: https://docs.rs/takumi-pdf/latest/takumi_pdf/struct.PdfOptions.html#structfield.standard
 [`PdfOptions::tagged`]: https://docs.rs/takumi-pdf/latest/takumi_pdf/struct.PdfOptions.html#structfield.tagged
-[`PdfOptions::viewport`]: https://docs.rs/takumi-pdf/latest/takumi_pdf/struct.PdfOptions.html#structfield.viewport
+[`PdfOptions::document`]: https://docs.rs/takumi-pdf/latest/takumi_pdf/struct.PdfOptions.html#structfield.document
 [`measure`]: https://docs.rs/takumi-pdf/latest/takumi_pdf/fn.measure.html
 [`needs`]: https://docs.rs/takumi-pdf/latest/takumi_pdf/fn.needs.html
 [`parse_html`]: https://docs.rs/takumi-core/latest/takumi_core/html/fn.parse_html.html

@@ -22,12 +22,14 @@ pub fn render(
       .build(),
   );
   let document = takumi_pdf::render(
-    PdfOptions::builder()
-      .viewport(viewport)
-      .node(node)
-      .fonts(fonts)
-      .stylesheet(stylesheet.into())
-      .build(),
+    PdfOptions::from(
+      RenderOptions::builder()
+        .viewport(viewport)
+        .node(node)
+        .fonts(fonts)
+        .stylesheet(stylesheet.into())
+        .build(),
+    ),
     &Warnings::empty(),
   );
 

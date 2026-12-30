@@ -2,7 +2,7 @@ import type { GoogleFontShapeFamilies, GoogleFontShapes } from "./google-fonts-c
 import type { CacheMode, Node } from "./types";
 import type { FetchOptions } from "./fetch";
 import { fetchBytes } from "./fetch/bytes";
-import { defaultStore, type MemoryStore } from "./fetch/store";
+import { defaultStore } from "./fetch/store";
 import { loadFontStylesheet, type StylesheetCache } from "./fonts/cache";
 import { decodeHtmlEntities } from "./html/entities";
 import { unicodeRangeOf } from "./unicode-range";
@@ -101,56 +101,43 @@ function textParameter(text: string): string | undefined {
   return characters && encoded <= MAX_TEXT_LENGTH ? characters : undefined;
 }
 
-// Plain parameters, since relating the ~2000-member GoogleFontFamily union overflows tsc (TS2590).
+const listOf = <T>(value: T | T[]): T[] => (Array.isArray(value) ? value : [value]);
+
+/** The css2 `family` parameter. Plain parameters, since relating the ~2000-member GoogleFontFamily union overflows tsc (TS2590). */
 function familyValue(
-  family: string,
-  weights: string[],
-  styles: string[],
-  customAxes: [string, string][],
+  name: string,
+  weight: number | string | number[] = 400,
+  style: string | string[] = "normal",
+  customAxes: Record<string, number | string> = {},
 ) {
-  const axisValues = new Map(customAxes);
+  const weights = listOf(weight).toSorted((a, b) => Number(a) - Number(b));
+  const styles = listOf(style);
   const hasItalic = styles.includes("italic");
-  const italics = hasItalic ? (styles.includes("normal") ? [0, 1] : [1]) : [undefined];
-
-  const tags = [...(hasItalic ? ["ital"] : []), ...axisValues.keys(), "wght"].sort();
-
-  const tuples = italics
+  const { ital: _ital, wght: _wght, ...axes } = customAxes;
+  const tags = [...(hasItalic ? ["ital"] : []), ...Object.keys(axes), "wght"].sort();
+  const tuples = (hasItalic && styles.includes("normal") ? [0, 1] : [1])
     .flatMap((ital) =>
-      weights.map((w) =>
-        tags
-          .map((tag) => {
-            if (tag === "ital") {
-              return String(ital);
-            }
-            return tag === "wght" ? w : (axisValues.get(tag) ?? "");
-          })
-          .join(","),
-      ),
+      weights.map((wght) => {
+        const values: Record<string, number | string> = { ...axes, ital, wght };
+
+        return tags.map((tag) => values[tag]).join(",");
+      }),
     )
     .sort();
 
-  return `${family}:${tags.join(",")}@${tuples.join(";")}`;
+  return `${name}:${tags.join(",")}@${tuples.join(";")}`;
 }
 
 function buildUrl(options: GoogleFontsOptions, text: string | undefined) {
   const url = new URL(options.baseUrl ?? GOOGLE_FONTS_CSS);
+
   for (const family of options.families) {
-    if (typeof family === "string") {
-      url.searchParams.append("family", familyValue(family, ["400"], ["normal"], []));
-      continue;
-    }
-
-    const weight = family.weight ?? 400;
-    const weights = (Array.isArray(weight) ? [...weight].sort((a, b) => a - b) : [weight]).map(
-      String,
+    url.searchParams.append(
+      "family",
+      typeof family === "string"
+        ? familyValue(family)
+        : familyValue(family.name, family.weight, family.style, family.axes),
     );
-    const style = family.style ?? "normal";
-    const styles = (Array.isArray(style) ? style : [style]).map(String);
-    const customAxes = Object.entries(family.axes ?? {})
-      .filter(([tag]) => tag !== "ital" && tag !== "wght")
-      .map(([tag, value]): [string, string] => [tag, String(value)]);
-
-    url.searchParams.append("family", familyValue(family.name, weights, styles, customAxes));
   }
   if (options.display) {
     url.searchParams.set("display", options.display);
@@ -158,19 +145,15 @@ function buildUrl(options: GoogleFontsOptions, text: string | undefined) {
   if (text) {
     url.searchParams.set("text", text);
   }
+
   return url.toString();
 }
 
 const fontFaceBlockPattern = /(?:\/\*\s*([^*]+?)\s*\*\/\s*)?@font-face\s*\{([^}]*)\}/g;
 
-type SubsetFace = {
-  /** Logical family from the block's `font-family`; groups subsets across one request. */
-  family: string;
+type SubsetFace = Pick<FontSubset, "name" | "weight" | "style" | "unicodeRange"> & {
   subset: string;
   url: string;
-  weight?: number;
-  style?: string;
-  ranges: [number, number][];
 };
 
 /** A loaded font subset, ready to hand to a renderer's `fonts`. */
@@ -191,121 +174,57 @@ export type FontSubset = {
   data: () => Promise<ArrayBuffer>;
 };
 
-function toSubset(
-  face: SubsetFace,
-  options: FetchOptions & { store: MemoryStore | null; cache?: CacheMode },
-  generic: GenericFontFamily | undefined,
-  text: string | undefined,
-): FontSubset {
-  const range = face.ranges.map(([lo, hi]) => `${lo}-${hi}`).join(",");
-  const coverage = `${face.family} ${face.subset}:${face.weight ?? ""}:${face.style ?? ""}:${range}:${generic ?? ""}`;
-
-  return {
-    name: face.family,
-    // Stable coverage identity, not the woff2 URL Google may rotate, so the renderer dedups
-    // across calls yet never merges two subsets that cover different ranges or characters.
-    key: text ? `${coverage}:${text}` : coverage,
-    weight: face.weight,
-    style: face.style,
-    unicodeRange: face.ranges,
-    generic,
-    ...(options.cache ? { cache: options.cache } : {}),
-    data: () => fetchBytes(face.url, options),
-  };
-}
-
 /** Parse `U+0460-052F, U+20B4, U+30??` into inclusive `[lo, hi]` codepoint ranges. */
 function parseUnicodeRange(value: string): [number, number][] {
-  const ranges: [number, number][] = [];
-
-  for (const raw of value.split(",")) {
+  return value.split(",").flatMap((raw): [number, number][] => {
     const token = raw.trim().replace(/^U\+/i, "");
-    if (!token) {
-      continue;
-    }
+    const [lo, hi = lo] = token.includes("?")
+      ? [token.replaceAll("?", "0"), token.replaceAll("?", "F")]
+      : token.split("-");
 
-    if (token.includes("-")) {
-      const [lo, hi] = token.split("-");
-      if (lo && hi) {
-        ranges.push([parseInt(lo, 16), parseInt(hi, 16)]);
-      }
-    } else if (token.includes("?")) {
-      ranges.push([
-        parseInt(token.replace(/\?/g, "0"), 16),
-        parseInt(token.replace(/\?/g, "F"), 16),
-      ]);
-    } else {
-      const cp = parseInt(token, 16);
-      ranges.push([cp, cp]);
-    }
-  }
-
-  return ranges;
+    return lo && hi ? [[parseInt(lo, 16), parseInt(hi, 16)]] : [];
+  });
 }
 
-/** Parse each `@font-face` block, keeping its subset label and `unicode-range`. */
+/**
+ * The face of each `@font-face` block, with its subset label. The faces that share a variable font's
+ * file are one weightless face, so the renderer drives its `wght` axis instead of pinning every
+ * weight to the default.
+ */
 function parseSubsetFaces(css: string): SubsetFace[] {
-  const faces: SubsetFace[] = [];
-
+  const faces = new Map<string, SubsetFace>();
   let index = 0;
-  for (const match of css.matchAll(fontFaceBlockPattern)) {
-    const body = match[2];
-    if (!body) {
-      continue;
-    }
 
+  for (const [, label, body = ""] of css.matchAll(fontFaceBlockPattern)) {
     const url = body
       .match(/src:\s*url\(([^)]+)\)/)?.[1]
       ?.replace(/['"]/g, "")
       .trim();
-    const family = body.match(/font-family:\s*['"]?([^'";]+)['"]?/)?.[1]?.trim();
-    if (!url || !family) {
+    const name = body.match(/font-family:\s*['"]?([^'";]+)['"]?/)?.[1]?.trim();
+
+    if (!url || !name) {
       continue;
     }
 
-    const range = body.match(/unicode-range:\s*([^;]+)/)?.[1];
-    const weight = body.match(/font-weight:\s*(\d+)(?:\s+(\d+))?/);
+    const weights = body.match(/font-weight:\s*(\d+)(?:\s+(\d+))?/);
+    const weight = weights && !weights[2] ? Number(weights[1]) : undefined;
+    const known = faces.get(url);
 
-    faces.push({
-      family,
-      subset: match[1]?.trim() || `subset-${index}`,
-      url,
-      weight: weight && !weight[2] ? Number(weight[1]) : undefined,
-      style: body.match(/font-style:\s*([a-z]+)/i)?.[1],
-      // No `unicode-range` (e.g. a full static font) means the face covers everything.
-      ranges: range ? parseUnicodeRange(range) : [],
+    faces.set(url, {
+      ...(known ?? {
+        name,
+        subset: label?.trim() || `subset-${index}`,
+        url,
+        style: body.match(/font-style:\s*([a-z]+)/i)?.[1],
+        // No `unicode-range` (e.g. a full static font) means the face covers everything.
+        unicodeRange: parseUnicodeRange(body.match(/unicode-range:\s*([^;]+)/)?.[1] ?? ""),
+      }),
+      weight: known && known.weight !== weight ? undefined : weight,
     });
     index += 1;
   }
 
-  return faces;
-}
-
-/**
- * Collapses the faces that share a variable font's file into one weightless face, so the renderer
- * drives its `wght` axis instead of pinning every weight to the default.
- */
-function mergeVariableFaces(faces: SubsetFace[]): SubsetFace[] {
-  const weightsByUrl = new Map<string, Set<number | undefined>>();
-  for (const face of faces) {
-    const weights = weightsByUrl.get(face.url) ?? new Set();
-    weights.add(face.weight);
-    weightsByUrl.set(face.url, weights);
-  }
-
-  const seen = new Set<string>();
-  const merged: SubsetFace[] = [];
-  for (const face of faces) {
-    if (seen.has(face.url)) {
-      continue;
-    }
-
-    seen.add(face.url);
-    const sharedAcrossWeights = (weightsByUrl.get(face.url)?.size ?? 0) > 1;
-    merged.push(sharedAcrossWeights ? { ...face, weight: undefined } : face);
-  }
-
-  return merged;
+  return [...faces.values()];
 }
 
 /** Content trees, HTML markup, or strings whose codepoints count, character references decoded too. */
@@ -422,29 +341,48 @@ export async function googleFonts(
     return [];
   }
 
-  const store = defaultStore(options.fetch);
   const { cache, cacheMode, ...fetchOptions } = options;
+  const download = { ...fetchOptions, store: defaultStore(options.fetch) };
   const text = options.text === undefined ? undefined : textParameter(options.text);
   const policy = text ? "none" : cacheMode;
-  const css = await loadFontStylesheet(buildUrl(options, text), { ...fetchOptions, cache, store });
+  const css = await loadFontStylesheet(buildUrl(options, text), { ...download, cache });
 
   // css2 orders faces its own way. Restore the requested family order, which a render without
   // `fontFamilies` falls back through.
-  const familyOrder = new Map(
-    options.families.map((family, index) => [
-      typeof family === "string" ? family : family.name,
-      index,
-    ]),
+  const names = options.families.map((family) =>
+    typeof family === "string" ? family : family.name,
   );
-  const generics = new Map(
-    options.families.flatMap((family) =>
-      typeof family === "string" || !family.generic ? [] : [[family.name, family.generic] as const],
-    ),
-  );
+  const generics = new Map<string, GenericFontFamily>();
 
-  return mergeVariableFaces(parseSubsetFaces(css))
-    .sort((a, b) => (familyOrder.get(a.family) ?? 0) - (familyOrder.get(b.family) ?? 0))
-    .map((face) =>
-      toSubset(face, { ...fetchOptions, store, cache: policy }, generics.get(face.family), text),
-    );
+  for (const family of options.families) {
+    if (typeof family !== "string" && family.generic) {
+      generics.set(family.name, family.generic);
+    }
+  }
+
+  const orderOf = ({ name }: SubsetFace) => Math.max(names.lastIndexOf(name), 0);
+
+  return parseSubsetFaces(css)
+    .sort((a, b) => orderOf(a) - orderOf(b))
+    .map(({ url, subset, ...face }) => {
+      const generic = generics.get(face.name);
+      const range = face.unicodeRange.map(([lo, hi]) => `${lo}-${hi}`).join(",");
+      const coverage = [
+        `${face.name} ${subset}`,
+        face.weight ?? "",
+        face.style ?? "",
+        range,
+        generic ?? "",
+      ];
+
+      return {
+        ...face,
+        // Stable coverage identity, not the woff2 URL Google may rotate, so the renderer dedups
+        // across calls yet never merges two subsets that cover different ranges or characters.
+        key: [...coverage, ...(text ? [text] : [])].join(":"),
+        generic,
+        ...(policy ? { cache: policy } : {}),
+        data: () => fetchBytes(url, download),
+      };
+    });
 }

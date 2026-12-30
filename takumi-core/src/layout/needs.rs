@@ -46,7 +46,7 @@ pub struct RenderNeeds {
   /// The characters no face font fallback reaches draws, the last resort included, each once in document order.
   pub missing_characters: Vec<char>,
   /// The graphemes of inline text that hold a missing character, each once in document order, for
-  /// a host to load a font or, with [`grapheme_images`](crate::context::BoxStyleInit), an image for.
+  /// a host to load a font or, with [`grapheme_images`](crate::RenderOptions), an image for.
   pub fallbacks: Vec<Fallback>,
   /// The families the text's `font-family` stacks or the render's fallback name that no face provides.
   pub unresolved_families: Vec<String>,
@@ -606,6 +606,7 @@ mod tests {
   use std::{collections::BTreeSet, sync::Arc};
 
   use super::{Fallback, RenderNeeds};
+  use crate::context::RenderResources;
   use crate::{
     context::BoxStyle,
     fonts::shaping::testing::{GEIST_MONO, register},
@@ -837,23 +838,23 @@ mod tests {
 
     register(&mut fonts, GEIST_MONO, "Geist Mono");
 
-    let context = BoxStyle::builder()
-      .fonts(fonts.snapshot())
-      .sizing(
-        SizingContext::builder()
-          .viewport(Viewport::default())
-          .build(),
-      )
-      .stylesheet(Arc::new(
-        StyleSheet::parse(".container { display: block; font-family: 'Geist Mono' }")
-          .expect("stylesheet parses"),
-      ))
-      .grapheme_images(GraphemeImages::from_iter([
-        ("😀", "https://example.com/smile.svg"),
-        ("🙂", "data:image/svg+xml,<svg/>"),
-        ("👍", "https://example.com/thumb.svg"),
-      ]))
-      .build();
+    let context = BoxStyle::root(
+      RenderResources::builder()
+        .fonts(fonts.snapshot())
+        .stylesheet(Arc::new(
+          StyleSheet::parse(".container { display: block; font-family: 'Geist Mono' }")
+            .expect("stylesheet parses"),
+        ))
+        .grapheme_images(GraphemeImages::from_iter([
+          ("😀", "https://example.com/smile.svg"),
+          ("🙂", "data:image/svg+xml,<svg/>"),
+          ("👍", "https://example.com/thumb.svg"),
+        ]))
+        .build(),
+      SizingContext::builder()
+        .viewport(Viewport::default())
+        .build(),
+    );
     let needs_of = |children| {
       RenderNode::from_node(
         &context,

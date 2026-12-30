@@ -51,6 +51,14 @@ pub(crate) struct LineClampData {
 }
 
 impl LineClampData {
+  /// The clamp of a container whose clamp point hides nothing.
+  pub(crate) fn dont_clamp() -> Self {
+    Self {
+      state: LineClampState::DontClamp,
+      ..Self::default()
+    }
+  }
+
   /// Blink's `IsLineClampContext`.
   pub(crate) fn is_line_clamp_context(self) -> bool {
     self.state != LineClampState::Disabled

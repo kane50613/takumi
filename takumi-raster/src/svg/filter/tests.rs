@@ -298,3 +298,45 @@ fn tiling_repeats_the_input_across_the_region() {
     assert_eq!(layer[index..index + 4], [0, 128, 0, 255], "({x}, {y})");
   }
 }
+
+#[test]
+fn a_drop_shadow_uses_only_the_blurred_alpha() {
+  let mut pixels = vec![0; 64 * 32 * 4];
+  for y in 8..24 {
+    for x in 4..16 {
+      let start = (y * 64 + x) * 4;
+      pixels[start..start + 4].copy_from_slice(&[52, 91, 123, 143]);
+    }
+  }
+  let render = |primitive: &str| {
+    let mut layer = pixels.clone();
+    let markup =
+      format!(r#"<filter id="f" x="0" y="0" width="100%" height="100%">{primitive}</filter>"#);
+    apply_svg_filter(&mut layer, 64, 32, &markup, "f").unwrap();
+    layer
+  };
+  let blurred = render(r#"<feGaussianBlur stdDeviation="2 4"/>"#);
+  let shadow = render(r#"<feDropShadow dx="32" dy="0" stdDeviation="2 4" flood-color="black"/>"#);
+  assert!(
+    shadow
+      .as_chunks::<256>()
+      .0
+      .iter()
+      .any(|row| row[128..].iter().any(|&v| v != 0))
+  );
+  for (row, source) in shadow
+    .as_chunks::<256>()
+    .0
+    .iter()
+    .zip(blurred.as_chunks::<256>().0)
+  {
+    for (pixel, reference) in row[128..]
+      .as_chunks::<4>()
+      .0
+      .iter()
+      .zip(source.as_chunks::<4>().0)
+    {
+      assert_eq!(*pixel, [0, 0, 0, reference[3]]);
+    }
+  }
+}

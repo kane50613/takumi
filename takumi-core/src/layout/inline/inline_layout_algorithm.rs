@@ -149,6 +149,7 @@ impl<'c> LineBoxFragment<'_, 'c> {
 
   /// The line's block-in-inline and its box layout, which Blink's `LayoutResultForPropagation`
   /// reads the line's break data off.
+  #[cfg(feature = "fragmentation")]
   pub(crate) fn block_in_inline(&self) -> Option<(&'c RenderNode, &Rc<BoxLayoutResult>)> {
     self.items.iter().find_map(|child| match &child.content {
       LineContent::BlockInInline { node, result, .. } => Some((*node, result)),

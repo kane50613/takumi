@@ -6,13 +6,15 @@ use super::{
   whole_pixel_translation,
 };
 use crate::{
-  Placement, mul_div_255,
+  Placement,
+  int_rect::IntRect,
+  mul_div_255,
   pixmap::{PixmapMut, PixmapRef},
   resources::image_buffer::premultiplied_or_transparent,
   sampler::{Bilerp, ScaledRows, interpolate},
   shader::{ShadedPixel, Shader},
   source_over::{
-    composite_premultiplied_over_color, composite_premultiplied_over_run,
+    composite_premultiplied_over, composite_premultiplied_over_color,
     composite_scaled_color_over_run, scale_premultiplied_pixel,
   },
   style::BlendMode,
@@ -26,7 +28,7 @@ pub(crate) enum Paint<'a> {
   Shader(&'a Shader<'a>),
   Image(PaintSource<'a>, SamplingOptions),
   Layer(PixmapRef<'a>, u8),
-  Tile(PaintSource<'a>),
+  Tile(PaintSource<'a>, Option<IntRect>),
 }
 
 #[derive(Clone, Copy)]
@@ -49,7 +51,17 @@ impl<'a> Fill<'a> {
   #[optimize(speed)]
   pub(crate) fn paint(self, target: &mut PixmapMut<'_>, paint: Paint<'_>) {
     let p = self.placement;
-    let Some(bounds) = p.clamp_to(target.size()) else {
+    let area = match &paint {
+      Paint::Tile(_, Some(part)) => Placement {
+        left: part.left,
+        top: part.top,
+        width: part.width(),
+        height: part.height(),
+      }
+      .translate(p.left, p.top),
+      _ => p,
+    };
+    let Some(bounds) = area.clamp_to(target.size()) else {
       return;
     };
     if self.coverage.is_some_and(<[u8]>::is_empty) {
@@ -62,7 +74,7 @@ impl<'a> Fill<'a> {
     let mode = self.mode;
     let rows = match paint {
       Paint::Solid(color)
-      | Paint::Tile(PaintSource::Color(color, _))
+      | Paint::Tile(PaintSource::Color(color, _), _)
       | Paint::Image(PaintSource::Color(color, _), _) => {
         if color[3] == 0 {
           return;
@@ -75,7 +87,7 @@ impl<'a> Fill<'a> {
       Paint::Layer(image, alpha) => {
         return self.copy(target, bounds, image, -p.left, -p.top, alpha);
       }
-      Paint::Tile(PaintSource::Pixmap(image)) => {
+      Paint::Tile(PaintSource::Pixmap(image), _) => {
         return self.copy(target, bounds, image, -p.left, -p.top, 255);
       }
       #[cfg(feature = "svg")]
@@ -86,10 +98,12 @@ impl<'a> Fill<'a> {
       Paint::Shader(shader) => {
         return self.shader(target, bounds, shader, Point::new(p.left, p.top));
       }
-      Paint::Tile(PaintSource::Gradient(tile)) if mode == BlendMode::Normal => {
+      Paint::Tile(PaintSource::Gradient(tile), None) if mode == BlendMode::Normal => {
         return self.shader(target, bounds, &tile.shader, tile.origin);
       }
-      Paint::Tile(source) => source.rows((bounds.left - self.placement.left) as u32, bounds.width),
+      Paint::Tile(source, _) => {
+        source.rows((bounds.left - self.placement.left) as u32, bounds.width)
+      }
       Paint::Image(source, sampling) => {
         let transform = sampling.logical_to_source;
         if mode == BlendMode::Normal
@@ -395,49 +409,36 @@ impl Row<'_> {
       return composite_premultiplied_over_color(self.dst, premultiplied_or_transparent(color));
     };
     let clip = self.clip.filter(|_| self.shape.is_some());
-    let runs = mask.as_chunks::<MASK_RUN>().0;
-    let clips = clip.map(|a| a.as_chunks::<MASK_RUN>().0);
-    let mut i = 0;
-    while i < runs.len() {
-      let first = i * MASK_RUN;
-      let a = u64::from_ne_bytes(runs[i]);
-      let b = clips.map_or(u64::MAX, |c| u64::from_ne_bytes(c[i]));
-      i += 1;
-      if a == 0 || b == 0 {
-        continue;
-      }
-      if a & b == u64::MAX {
-        while i < runs.len()
-          && u64::from_ne_bytes(runs[i]) == u64::MAX
-          && clips.is_none_or(|c| u64::from_ne_bytes(c[i]) == u64::MAX)
-        {
-          i += 1;
+    let (dst, tail) = self.dst.as_chunks_mut::<MASK_RUN>();
+    let (runs, rest) = mask.as_chunks::<MASK_RUN>();
+    if let Some(clip) = clip {
+      let blend = |dst: &mut [[u8; 4]], mask: &[u8], clip: &[u8]| {
+        for ((pixel, &alpha), &coverage) in dst.iter_mut().zip(mask).zip(clip) {
+          let source = scale_premultiplied_pixel(color, alpha);
+          composite_premultiplied_over(pixel, scale_premultiplied_pixel(source, coverage));
         }
-        composite_premultiplied_over_color(&mut self.dst[first..i * MASK_RUN], color);
-      } else if let Some(clips) = clips {
-        composite_premultiplied_over_run(
-          &mut self.dst[first..i * MASK_RUN],
-          runs[i - 1]
-            .into_iter()
-            .zip(clips[i - 1])
-            .map(|(a, b)| scale_premultiplied_pixel(scale_premultiplied_pixel(color, a), b)),
-        );
-      } else {
-        composite_scaled_color_over_run(
-          &mut self.dst.as_chunks_mut::<MASK_RUN>().0[i - 1],
-          &runs[i - 1],
-          color,
-        );
+      };
+      let (clips, last) = clip.as_chunks::<MASK_RUN>();
+      for ((dst, mask), clip) in dst.iter_mut().zip(runs).zip(clips) {
+        match (u64::from_ne_bytes(*mask), u64::from_ne_bytes(*clip)) {
+          (0, _) | (_, 0) => {}
+          (u64::MAX, u64::MAX) if color[3] == 255 => dst.fill(color),
+          _ => blend(dst, mask, clip),
+        }
+      }
+      blend(tail, rest, last);
+    } else {
+      for (dst, mask) in dst.iter_mut().zip(runs) {
+        match u64::from_ne_bytes(*mask) {
+          0 => {}
+          u64::MAX if color[3] == 255 => dst.fill(color),
+          _ => composite_scaled_color_over_run(dst, mask, color),
+        }
+      }
+      for (pixel, &alpha) in tail.iter_mut().zip(rest) {
+        composite_premultiplied_over(pixel, scale_premultiplied_pixel(color, alpha));
       }
     }
-    let first = runs.len() * MASK_RUN;
-    composite_premultiplied_over_run(
-      &mut self.dst[first..],
-      mask[first..].iter().enumerate().map(|(i, &a)| {
-        let pixel = scale_premultiplied_pixel(color, a);
-        clip.map_or(pixel, |b| scale_premultiplied_pixel(pixel, b[first + i]))
-      }),
-    );
   }
 }
 
