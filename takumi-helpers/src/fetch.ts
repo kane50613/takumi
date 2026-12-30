@@ -1,4 +1,5 @@
 import { FetchDeadline } from "./fetch/deadline";
+import type { DownloadTotal } from "./fetch/total";
 
 const maxRedirectHops = 5;
 const redirectStatuses = new Set([301, 302, 303, 307, 308]);
@@ -127,17 +128,17 @@ async function download<T>(
 
 /**
  * Fetches a URL's body as {@link fetchOk} does, rejecting past `maxBytes`, with the URL it ended
- * at after redirects.
+ * at after redirects. The bytes count toward `options.total` as they arrive.
  *
  * @internal
  */
 export async function fetchBody(
   url: string,
-  options: FetchOptions & { init?: RequestInit },
+  options: FetchOptions & { init?: RequestInit; total?: DownloadTotal },
   maxBytes: number,
 ): Promise<{ bytes: ArrayBuffer; url: string }> {
   return download(url, options, async (followed) => ({
-    bytes: await readBodyLimited(followed.response, maxBytes),
+    bytes: await readBodyLimited(followed.response, maxBytes, options.total),
     url: followed.url,
   }));
 }
@@ -325,7 +326,11 @@ function redirectTarget(location: string, base: string): URL {
 }
 
 /** Reads a response body, rejecting once it exceeds `maxBytes` (by content-length or streamed size). */
-export async function readBodyLimited(response: Response, maxBytes: number): Promise<ArrayBuffer> {
+export async function readBodyLimited(
+  response: Response,
+  maxBytes: number,
+  total?: Pick<DownloadTotal, "add">,
+): Promise<ArrayBuffer> {
   const declared = Number(response.headers.get("content-length"));
   if (Number.isFinite(declared) && declared > maxBytes) {
     // Cancelling stays pending while a clone of the body is open.
@@ -340,26 +345,31 @@ export async function readBodyLimited(response: Response, maxBytes: number): Pro
 
   const reader = body.getReader();
   let bytes = new Uint8Array(Number.isFinite(declared) && declared > 0 ? declared : 65_536);
-  let total = 0;
+  let length = 0;
   for (;;) {
     const { done, value } = await reader.read();
     if (done) {
       break;
     }
 
-    const offset = total;
-    total += value.byteLength;
-    if (total > maxBytes) {
+    const offset = length;
+    length += value.byteLength;
+    try {
+      if (length > maxBytes) {
+        throw new Error(`Response exceeds ${maxBytes} bytes`);
+      }
+      total?.add(value.byteLength);
+    } catch (error) {
       await reader.cancel().catch(() => {});
-      throw new Error(`Response exceeds ${maxBytes} bytes`);
+      throw error;
     }
-    if (total > bytes.length) {
-      const grown = new Uint8Array(Math.max(total, bytes.length * 2));
+    if (length > bytes.length) {
+      const grown = new Uint8Array(Math.max(length, bytes.length * 2));
       grown.set(bytes.subarray(0, offset));
       bytes = grown;
     }
     bytes.set(value, offset);
   }
 
-  return total === bytes.length ? bytes.buffer : bytes.buffer.slice(0, total);
+  return length === bytes.length ? bytes.buffer : bytes.buffer.slice(0, length);
 }

@@ -11,6 +11,7 @@ import type { FetchedImage, ImageFetchCache, PrepareImagesOptions } from "../ima
 import { fetchBytes } from "./bytes";
 import { FetchDeadline } from "./deadline";
 import { defaultStore, type MemoryStore } from "./store";
+import { DownloadTotal } from "./total";
 
 /** Whether `value` is an `http:` or `https:` URL, the only kind fetched without a custom `fetch`. */
 export function isRemoteUrl(value: string): boolean {
@@ -53,7 +54,7 @@ const pendingDownloads = new WeakMap<
  */
 async function fetchCached(
   url: string,
-  options: FetchOptions,
+  options: FetchOptions & { total: DownloadTotal },
   fetchCache: ImageFetchCache,
 ): Promise<ArrayBuffer> {
   assertAllowed(url, options.allowUrl);
@@ -144,6 +145,8 @@ export type FetchImagesOptions<T extends { src: string } = FetchedImage> = Omit<
    * store for each `fetch` function, 32 MiB at most, and other images to none.
    */
   store?: MemoryStore | null;
+  /** The downloads of the render the images are for, only these images when left out. */
+  total?: DownloadTotal;
   /**
    * The `src` of the images drawn in place of glyphs. One that fails to fetch is left out without
    * rejecting the render, and its cluster falls back to the fonts.
@@ -241,6 +244,7 @@ function startFetches<T extends { src: string }>({
   signal,
   maxBytes,
   allowUrl,
+  total = new DownloadTotal(maxBytes),
 }: Omit<FetchImagesOptions<T>, "throwOnError">): {
   provided: T[];
   tasks: ImageFetch[];
@@ -251,7 +255,7 @@ function startFetches<T extends { src: string }>({
     (url) =>
       !registered.has(stripAsciiWhitespace(url)) && (fetch !== undefined || isRemoteUrl(url)),
   );
-  const fetchOptions: FetchOptions = { fetch, timeout, signal, maxBytes, allowUrl };
+  const fetchOptions = { fetch, timeout, signal, maxBytes, allowUrl, total };
   /** The downloads of the built-in `fetch` by URL without fragment, one for all of a file's fragments. */
   const downloads = new Map<string, Promise<ArrayBuffer>>();
   const download = async (src: string): Promise<ArrayBuffer> => {
@@ -280,7 +284,7 @@ function startFetches<T extends { src: string }>({
     provided: [...provided.values()],
     tasks: missing.map((src) => ({
       src,
-      fetched: download(src).then((data) => ({ src, data })),
+      fetched: total.run(() => download(src)).then((data) => ({ src, data })),
     })),
   };
 }
