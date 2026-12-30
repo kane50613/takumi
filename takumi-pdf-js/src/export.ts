@@ -4,7 +4,6 @@ import {
   type DocumentInput,
   type DocumentOptions,
   type JsonSource,
-  lazy,
   needsArgs,
   Prepared,
   type PrepareImagesInput,
@@ -587,46 +586,13 @@ export class PdfRenderer extends WasmRenderer<RegisteredFamily, PdfBinding> {
   }
 }
 
-const shared = lazy(() => new PdfRenderer());
+const shared = new PdfRenderer();
 
-/** Prepares with a lazily created shared {@link PdfRenderer}. */
-export function prepare(
-  node: NodeInput,
-  options?: WithPromisedFonts<PrepareOptions>,
-): Promise<PreparedSource> {
-  return shared().prepare(node, options);
-}
+/** Prepares with a shared {@link PdfRenderer}. */
+export const prepare: PdfRenderer["prepare"] = shared.prepare.bind(shared);
 
-/** Renders with a lazily created shared {@link PdfRenderer}. */
-export function render(
-  document: PreparedSource,
-  options?: PreparedRenderOptions,
-): Promise<Uint8Array<ArrayBuffer>>;
-export function render(
-  node: NodeInput,
-  options?: WithPromisedFonts<RenderOptions>,
-): Promise<Uint8Array<ArrayBuffer>>;
-export function render(
-  node: PreparedSource | NodeInput,
-  options?: WithPromisedFonts<RenderOptions>,
-): Promise<Uint8Array<ArrayBuffer>> {
-  return node instanceof Prepared ? shared().render(node, options) : shared().render(node, options);
-}
+/** Renders with a shared {@link PdfRenderer}. */
+export const render: PdfRenderer["render"] = shared.render.bind(shared);
 
-/** Measures with a lazily created shared {@link PdfRenderer}. */
-export function measure(
-  document: PreparedSource,
-  options?: Pick<MeasureOptions, "signal" | "onWarning">,
-): Promise<MeasuredSize>;
-export function measure(
-  node: NodeInput,
-  options?: WithPromisedFonts<MeasureOptions>,
-): Promise<MeasuredSize>;
-export function measure(
-  node: PreparedSource | NodeInput,
-  options?: WithPromisedFonts<MeasureOptions>,
-): Promise<MeasuredSize> {
-  return node instanceof Prepared
-    ? shared().measure(node, options)
-    : shared().measure(node, options);
-}
+/** Measures with a shared {@link PdfRenderer}. */
+export const measure: PdfRenderer["measure"] = shared.measure.bind(shared);
