@@ -1,6 +1,8 @@
 //! Blink's [`BlockBreakToken`](https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/core/layout/block_break_token.h),
 //! for pages alone: no column spanners.
 
+use std::rc::Rc;
+
 use crate::{
   geometry::Point,
   layout::{
@@ -39,12 +41,99 @@ pub(crate) struct BlockBreakToken {
   pub(crate) child_break_tokens: Vec<BreakToken>,
   /// Blink's `TokenData`: what the box's algorithm resumes from.
   pub(crate) algorithm_data: Option<BreakTokenAlgorithmData>,
+  /// Out-of-flow children whose first fragment is still ahead.
+  pub(crate) pending_oof: Option<Rc<PendingOutOfFlow>>,
+  /// Placement order in the containing block, if this token resumes a positioned box.
+  pub(crate) oof_order: Option<usize>,
   /// Blink's `OofInlineStartOffset` and `OofBlockStartOffset`: where in the next fragment's border
   /// box an out-of-flow box resumes.
   pub(crate) oof_start_offset: Point<LayoutUnit>,
   /// The static position of an out-of-flow box its containing block holds back until its last
   /// fragment. Takumi's own, Blink has no such token.
   pub(crate) held_static_position: Option<StaticPosition>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct OutOfFlowStart {
+  pub(crate) node: BoxId,
+  pub(crate) offset: Point<LayoutUnit>,
+  pub(crate) order: usize,
+}
+
+/// Starts found together, in block offset order. A page advances only the head.
+#[derive(Debug, Clone, PartialEq)]
+struct Starts {
+  boxes: Rc<[OutOfFlowStart]>,
+  first: usize,
+  /// Distance from the run’s original page start to the current page start.
+  consumed: LayoutUnit,
+  /// Earliest start on this page after monolithic content from previous pages.
+  overflow: LayoutUnit,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct PendingOutOfFlow {
+  runs: Vec<Starts>,
+  /// First unused placement order among this containing block’s positioned children.
+  pub(crate) next_order: usize,
+}
+
+impl PendingOutOfFlow {
+  pub(crate) fn add(&mut self, mut starts: Vec<OutOfFlowStart>) {
+    if starts.is_empty() {
+      return;
+    }
+    // Runs shrink geometrically so a new group does not copy every earlier child.
+    while let Some(run) = self
+      .runs
+      .pop_if(|run| run.boxes.len() - run.first <= starts.len() * 2)
+    {
+      starts.extend(
+        run.boxes[run.first..]
+          .iter()
+          .map(|start| run.relative(*start)),
+      );
+    }
+    starts.sort_unstable_by_key(|start| (start.offset.y, start.order));
+    self.runs.push(Starts {
+      boxes: starts.into(),
+      first: 0,
+      consumed: LayoutUnit::ZERO,
+      overflow: LayoutUnit::ZERO,
+    });
+  }
+
+  /// All remaining starts shift by the same distance, so only the run’s origin moves.
+  pub(crate) fn advance(
+    &mut self,
+    page_offset: LayoutUnit,
+    space: LayoutUnit,
+    overflow: LayoutUnit,
+    mut ready: impl FnMut(OutOfFlowStart),
+  ) -> bool {
+    self.runs.retain_mut(|run| {
+      run.overflow = run.overflow.max(overflow);
+      while let Some(start) = run.boxes.get(run.first) {
+        let start = run.relative(*start);
+        if start.offset.y - page_offset > space {
+          break;
+        }
+        ready(start);
+        run.first += 1;
+      }
+      run.consumed += page_offset + space;
+      run.overflow = (run.overflow - page_offset - space).clamp_negative_to_zero();
+      run.first < run.boxes.len()
+    });
+    !self.runs.is_empty()
+  }
+}
+
+impl Starts {
+  fn relative(&self, mut start: OutOfFlowStart) -> OutOfFlowStart {
+    start.offset.y = (start.offset.y - self.consumed).max(self.overflow);
+    start
+  }
 }
 
 impl BlockBreakToken {
@@ -106,6 +195,8 @@ impl BlockBreakToken {
       has_unpositioned_list_marker: false,
       child_break_tokens: Vec::new(),
       algorithm_data: None,
+      pending_oof: None,
+      oof_order: None,
       oof_start_offset: Point::default(),
       held_static_position: None,
     }

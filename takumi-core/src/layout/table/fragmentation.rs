@@ -9,6 +9,7 @@ use crate::{
   layout::{
     constraint_space::ConstraintSpace,
     fragmentation_layout_input::ChildBreakToken,
+    frame::ChildEntries,
     layout_result::{LayoutResult, LayoutStatus},
     table::{
       TableBreakTokenData, TableLayoutAlgorithm, constraint_space_data::TableConstraintSpaceData,
@@ -68,7 +69,7 @@ impl<'t> TableLayoutAlgorithm<'t, '_> {
   /// starts on the table box's first page.
   pub(super) fn repeated_sections(
     &self,
-    entries: &[(usize, ChildBreakToken<'_>)],
+    entries: &ChildEntries<'_>,
     data: &TableConstraintSpaceData,
     has_entered_table_box: bool,
   ) -> RepeatedSections {
@@ -78,8 +79,10 @@ impl<'t> TableLayoutAlgorithm<'t, '_> {
     };
     let max_block_size = fragmentation.fragmentainer_block_size / 4;
 
-    for (index, token) in entries {
-      let (node, child) = self.structure.children[*index];
+    let children = &self.structure.children;
+    let first = children.partition_point(|(_, child)| matches!(child, TableChild::TopCaption));
+    for (index, token) in entries.in_range(first..first + self.structure.sections.len()) {
+      let (node, child) = self.structure.children[index];
       let is_header = self.structure.is_header(child);
       let TableChild::Section(section) = child else {
         continue;
@@ -94,7 +97,7 @@ impl<'t> TableLayoutAlgorithm<'t, '_> {
       let starts_repeating =
         !has_entered_table_box && block_size <= max_block_size && break_inside.avoids_page_break();
 
-      if !starts_repeating && !Self::is_repeated(*token) {
+      if !starts_repeating && !Self::is_repeated(token) {
         continue;
       }
       if is_header {
@@ -152,28 +155,28 @@ impl<'t> TableLayoutAlgorithm<'t, '_> {
   pub(super) fn finish_children(
     &mut self,
     data: &Rc<TableConstraintSpaceData>,
-    mut entries: &[(usize, ChildBreakToken<'_>)],
+    mut entries: ChildEntries<'_>,
     pending_footer: Option<(Point<LayoutUnit>, LayoutUnit)>,
     has_entered_non_repeated_section: bool,
   ) -> bool {
     if let Some((location, block_size)) = pending_footer {
-      let count = self.add_pending_repeated_footer(
+      self.add_pending_repeated_footer(
         data,
-        entries,
+        &mut entries,
         location,
         block_size,
         has_entered_non_repeated_section,
       );
-
-      entries = &entries[count..];
     }
     // A break before the table box can skip a footer that already repeated. Its sequence number
     // stays, along with any other continuation left.
-    while let [(_, Some(token)), rest @ ..] = entries {
+    for (_, token) in entries {
+      let Some(token) = token else {
+        return false;
+      };
       self.frame.builder.resume_child(token);
-      entries = rest;
     }
-    entries.is_empty()
+    true
   }
 
   /// Keeps what the next fragment resumes from, and the `sides` of the box this one includes. A
@@ -205,17 +208,17 @@ impl<'t> TableLayoutAlgorithm<'t, '_> {
   }
 
   /// The repeated footer of a broken fragment, found in `entries` and placed at `location`, or at
-  /// the page end where monolithic content overflows it: how many entries that took.
+  /// the page end where monolithic content overflows it.
   fn add_pending_repeated_footer(
     &mut self,
     data: &Rc<TableConstraintSpaceData>,
-    entries: &[(usize, ChildBreakToken<'_>)],
+    entries: &mut ChildEntries<'_>,
     mut location: Point<LayoutUnit>,
     footer_block_size: LayoutUnit,
     has_entered_non_repeated_section: bool,
-  ) -> usize {
-    for (count, (index, token)) in entries.iter().enumerate() {
-      let (node, child) = self.structure.children[*index];
+  ) {
+    for (index, token) in entries {
+      let (node, child) = self.structure.children[index];
       let TableChild::Section(section) = child else {
         self.frame.builder.add_break_token_before(node, false);
         continue;
@@ -230,7 +233,7 @@ impl<'t> TableLayoutAlgorithm<'t, '_> {
       }
 
       let mut space = data.space(self.frame.space, TablePart::Section(section));
-      let result = self.lay_out_repeated_section(node, &mut space, *token, true);
+      let result = self.lay_out_repeated_section(node, &mut space, token, true);
       let builder = &mut self.frame.builder;
       let child = Some((node, self.frame.tree.layout_style(node)));
       let appeal = BreakAppeal::LastResort;
@@ -241,13 +244,12 @@ impl<'t> TableLayoutAlgorithm<'t, '_> {
           .move_past_breakpoint(child, &result, location.y, appeal);
 
       if fits {
-        self.frame.place(node, *token, location, result);
+        self.frame.place(node, token, location, result);
       } else {
         builder.break_before_child(child, Some(&result), appeal, false);
       }
-      return count + 1;
+      return;
     }
-    entries.len()
   }
 
   /// Blink's `FragmentainerCapacityForChildren` less the space's own offset.
@@ -279,7 +281,7 @@ impl<'t> TableLayoutAlgorithm<'t, '_> {
 
   pub(super) fn repeated_sections(
     &self,
-    _: &[(usize, ChildBreakToken<'_>)],
+    _: &ChildEntries<'_>,
     _: &TableConstraintSpaceData,
     _: bool,
   ) -> RepeatedSections {
@@ -309,11 +311,11 @@ impl<'t> TableLayoutAlgorithm<'t, '_> {
   pub(super) fn finish_children(
     &mut self,
     _: &Rc<TableConstraintSpaceData>,
-    entries: &[(usize, ChildBreakToken<'_>)],
+    mut entries: ChildEntries<'_>,
     _: Option<(Point<LayoutUnit>, LayoutUnit)>,
     _: bool,
   ) -> bool {
-    entries.is_empty()
+    entries.next().is_none()
   }
 
   pub(super) fn keep_for_next_fragment(

@@ -380,7 +380,7 @@ impl<'r> LayoutTree<'r> {
     let breaks_after = part
       .builder
       .as_deref()
-      .is_some_and(BoxFragmentBuilder::should_break);
+      .is_some_and(BoxFragmentBuilder::breaks_in_flow);
 
     while !candidates.is_empty() {
       for candidate in take(&mut candidates) {
@@ -394,13 +394,18 @@ impl<'r> LayoutTree<'r> {
         }
 
         #[cfg(feature = "fragmentation")]
+        let order = part
+          .builder
+          .as_deref_mut()
+          .map_or(0, |builder| builder.out_of_flow_order(candidate.order));
+        #[cfg(feature = "fragmentation")]
         if breaks_after
           && part.stitched_size == StitchedSize::Growing
           && !candidate.is_resumed()
           && depends_on_containing_block_block_size(self.layout_style(candidate.node))
           && let Some(builder) = part.builder.as_deref_mut()
         {
-          builder.holds_out_of_flow(candidate.node, candidate.static_position);
+          builder.holds_out_of_flow(candidate.node, candidate.static_position, order);
           continue;
         }
 
@@ -421,13 +426,17 @@ impl<'r> LayoutTree<'r> {
           ),
           _ => part.containing_block,
         };
+        #[cfg(all(test, feature = "fragmentation"))]
+        {
+          self.positioned_offsets += 1;
+        }
         let offset_info = self.calculate_out_of_flow_offset(&candidate, containing_block, &part);
         let offset = offset_info.offset;
 
         #[cfg(feature = "fragmentation")]
         if let Some(builder) = part.builder.as_deref_mut()
           && !is_break_inside(candidate.break_token.as_deref())
-          && builder.breaks_before_out_of_flow(candidate.node, offset)
+          && builder.breaks_before_out_of_flow(candidate.node, offset, order)
         {
           continue;
         }
@@ -436,7 +445,7 @@ impl<'r> LayoutTree<'r> {
 
         #[cfg(feature = "fragmentation")]
         if let Some(builder) = part.builder.as_deref_mut() {
-          builder.add_out_of_flow_result(&result, offset);
+          builder.add_out_of_flow_result(&result, offset, order);
         }
         candidates.extend(result.out_of_flow_moved_by(offset));
         if part.space.cache_slot == CacheSlot::Layout {
@@ -474,6 +483,8 @@ impl<'r> LayoutTree<'r> {
     candidates: Vec<OutOfFlowCandidate>,
     #[cfg(feature = "fragmentation")] builder: &mut BoxFragmentBuilder<'_>,
   ) -> Vec<OutOfFlowCandidate> {
+    #[cfg(feature = "fragmentation")]
+    let candidates = builder.resume_starts(candidates, builder.breaks_out_of_flow_children(style));
     if candidates.is_empty() {
       return candidates;
     }
@@ -767,5 +778,49 @@ impl<'r> LayoutTree<'r> {
       );
     }
     self.layout_fragment(candidate.node, &space, &candidate.layout_input())
+  }
+}
+
+#[cfg(feature = "fragmentation")]
+impl BoxFragmentBuilder<'_> {
+  pub(crate) fn resume_starts(
+    &mut self,
+    mut candidates: Vec<OutOfFlowCandidate>,
+    breaks: bool,
+  ) -> Vec<OutOfFlowCandidate> {
+    let Some(previous) = self.previous() else {
+      return candidates;
+    };
+    let Some(pending) = &previous.pending_oof else {
+      return candidates;
+    };
+    let page_offset = self
+      .block_fragmentation
+      .map_or(LayoutUnit::ZERO, |page| page.fragmentainer_offset);
+    let space = if breaks {
+      self.fragmentainer_space_left(true)
+    } else {
+      LayoutUnit::MAX
+    };
+    let mut pending = (**pending).clone();
+    let more = pending.advance(page_offset, space, previous.monolithic_overflow, |start| {
+      let token = Rc::new(BlockBreakToken {
+        oof_start_offset: start.offset,
+        oof_order: Some(start.order),
+        ..BlockBreakToken::break_before(start.node, false)
+      });
+      candidates.extend(OutOfFlowCandidate::resuming(
+        start.node,
+        &token,
+        self.previously_consumed_block_size(),
+        self.requires_content_before_breaking,
+      ));
+    });
+    if more {
+      self.token.pending_oof = Some(Rc::new(pending));
+    }
+    // Resume earlier placements in order before the children discovered on this page.
+    candidates.sort_by_key(|candidate| (candidate.order.is_none(), candidate.order));
+    candidates
   }
 }

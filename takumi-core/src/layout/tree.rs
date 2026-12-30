@@ -15,6 +15,7 @@ use rustc_hash::FxHashMap;
 #[cfg(feature = "fragmentation")]
 use crate::layout::{
   layout_result::LayoutResult,
+  pending_boxes::PendingBoxes,
   releases::{Finished, Releases},
 };
 
@@ -50,6 +51,8 @@ pub use results::{LayoutResults, StitchedFragment};
 /// The boxes of a document as layout lays them out.
 pub struct LayoutTree<'r> {
   pub(in crate::layout) results: LayoutResults,
+  #[cfg(feature = "fragmentation")]
+  pub(super) pending: PendingBoxes,
   boxes: &'r Boxes,
   /// What layout keeps of each box.
   nodes: Vec<LayoutInput<'r>>,
@@ -69,6 +72,10 @@ pub struct LayoutTree<'r> {
   /// The boxes that measured or prepared inline items since `release_unplaced` last ran.
   #[cfg(feature = "fragmentation")]
   measured: Vec<BoxId>,
+  #[cfg(all(test, feature = "fragmentation"))]
+  pub(super) positioned_offsets: usize,
+  #[cfg(all(test, feature = "fragmentation"))]
+  pub(super) caption_measures: usize,
 }
 
 /// A box's reusable measurements. Paint reads only the committed results.
@@ -242,6 +249,8 @@ impl<'r> LayoutTree<'r> {
       nodes,
       table_columns: FxHashMap::default(),
       running: Vec::new(),
+      #[cfg(feature = "fragmentation")]
+      pending: PendingBoxes::default(),
       #[cfg(target_family = "wasm")]
       sizing_depth: 0,
       #[cfg(feature = "fragmentation")]
@@ -250,6 +259,10 @@ impl<'r> LayoutTree<'r> {
       releases: None,
       #[cfg(feature = "fragmentation")]
       measured: Vec::new(),
+      #[cfg(all(test, feature = "fragmentation"))]
+      positioned_offsets: 0,
+      #[cfg(all(test, feature = "fragmentation"))]
+      caption_measures: 0,
     }
   }
 
@@ -455,6 +468,10 @@ impl<'r> LayoutTree<'r> {
         "a fragment follows the one before it"
       );
       fragments.push(fragment);
+      #[cfg(feature = "fragmentation")]
+      if fragment_index == 0 && self.layout_box(node).is_out_of_flow() {
+        self.pending.placed(node);
+      }
     }
     #[cfg(feature = "fragmentation")]
     self.link_child(node, container);

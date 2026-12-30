@@ -12,7 +12,7 @@ use std::{
 use crate::{
   geometry::Point,
   layout::{
-    block_break_token::BlockBreakToken,
+    block_break_token::{BlockBreakToken, OutOfFlowStart, PendingOutOfFlow},
     break_appeal::BreakAppeal,
     break_token::BreakToken,
     constraint_space::{BlockFragmentation, ConstraintSpace},
@@ -50,6 +50,10 @@ pub(crate) struct BoxFragmentBuilder<'t> {
   pub(crate) info: BreakInfo,
   /// The break tokens of the out-of-flow boxes, which go before the others as Blink sorts them first.
   out_of_flow_break_tokens: Vec<BreakToken>,
+  /// Positioned children found in this fragment that start beyond its end.
+  starts: Vec<OutOfFlowStart>,
+  /// Placement order for the next positioned child this containing block discovers.
+  next_order: usize,
   /// The break token of the last line added, where the lines resume.
   last_inline_break_token: Option<InlineBreakToken>,
   /// Blink's `HasInflowChildBreakInside`.
@@ -126,6 +130,10 @@ impl<'t> BoxFragmentBuilder<'t> {
       token: BlockBreakToken::new(node),
       info: BreakInfo::default(),
       out_of_flow_break_tokens: Vec::new(),
+      starts: Vec::new(),
+      next_order: previous_break_token
+        .and_then(|t| t.pending_oof.as_ref())
+        .map_or(0, |p| p.next_order),
       last_inline_break_token: None,
       has_inflow_child_break_inside: false,
       did_break_self: false,
@@ -399,9 +407,21 @@ impl<'t> BoxFragmentBuilder<'t> {
     self.token.monolithic_overflow = self.token.monolithic_overflow.max(overflow);
   }
 
+  fn has_out_of_flow_break(&self) -> bool {
+    !self.out_of_flow_break_tokens.is_empty()
+      || !self.starts.is_empty()
+      || self.token.pending_oof.is_some()
+  }
+
+  pub(crate) fn out_of_flow_order(&mut self, order: Option<usize>) -> usize {
+    let order = order.unwrap_or(self.next_order);
+    self.next_order = self.next_order.max(order + 1);
+    order
+  }
+
   /// Blink's `HasInsertedChildBreak`.
   pub(crate) fn has_inserted_child_break(&self) -> bool {
-    !self.token.child_break_tokens.is_empty() || !self.out_of_flow_break_tokens.is_empty()
+    !self.token.child_break_tokens.is_empty() || self.has_out_of_flow_break()
   }
 
   /// Blink's check in `LayoutCandidates` that an out-of-flow `node` at `offset` starts past the end
@@ -410,28 +430,33 @@ impl<'t> BoxFragmentBuilder<'t> {
     &mut self,
     node: BoxId,
     offset: Point<LayoutUnit>,
+    order: usize,
   ) -> bool {
     let block_overflow = offset.y - self.fragmentainer_space_left(true);
     let breaks = self.has_block_fragmentation() && block_overflow > LayoutUnit::ZERO;
 
     if breaks {
-      self.out_of_flow_break_tokens.push(
-        BlockBreakToken {
-          oof_start_offset: Point::new(offset.x, block_overflow),
-          ..BlockBreakToken::break_before(node, false)
-        }
-        .into(),
-      );
+      self.starts.push(OutOfFlowStart {
+        node,
+        offset: Point::new(offset.x, block_overflow),
+        order,
+      });
     }
     breaks
   }
 
   /// Holds the out-of-flow box `node` back to this box's last fragment with a break before it.
-  pub(crate) fn holds_out_of_flow(&mut self, node: BoxId, mut static_position: StaticPosition) {
+  pub(crate) fn holds_out_of_flow(
+    &mut self,
+    node: BoxId,
+    mut static_position: StaticPosition,
+    order: usize,
+  ) {
     static_position.offset.y += self.previously_consumed_block_size();
     self.out_of_flow_break_tokens.push(
       BlockBreakToken {
         held_static_position: Some(static_position),
+        oof_order: Some(order),
         ..BlockBreakToken::break_before(node, false)
       }
       .into(),
@@ -444,6 +469,7 @@ impl<'t> BoxFragmentBuilder<'t> {
     &mut self,
     result: &LayoutResult,
     offset: Point<LayoutUnit>,
+    order: usize,
   ) {
     if self.has_block_fragmentation() {
       // The next fragment cannot work out the inline offset again from a static position.
@@ -451,6 +477,7 @@ impl<'t> BoxFragmentBuilder<'t> {
         self.out_of_flow_break_tokens.push(
           BlockBreakToken {
             oof_start_offset: Point::new(offset.x, LayoutUnit::ZERO),
+            oof_order: Some(order),
             ..(**token).clone()
           }
           .into(),
@@ -465,7 +492,7 @@ impl<'t> BoxFragmentBuilder<'t> {
 
   /// Blink's `ShouldBreakInsideForContent`.
   pub(crate) fn should_break_inside_for_content(&self) -> bool {
-    !self.out_of_flow_break_tokens.is_empty() || self.should_break_inside_for_inflow_content()
+    self.has_out_of_flow_break() || self.should_break_inside_for_inflow_content()
   }
 
   fn should_break_inside_for_inflow_content(&self) -> bool {
@@ -473,6 +500,11 @@ impl<'t> BoxFragmentBuilder<'t> {
       || self.last_inline_break_token.is_some()
       || self.token.monolithic_overflow > LayoutUnit::ZERO
       || self.has_subsequent_children
+  }
+
+  /// Whether the containing block continues before considering its positioned descendants.
+  pub(crate) fn breaks_in_flow(&self) -> bool {
+    self.did_break_self || self.should_break_inside_for_inflow_content()
   }
 
   /// Blink's `ShouldBreak`.
@@ -531,6 +563,15 @@ impl<'t> BoxFragmentBuilder<'t> {
     let mut token = replace(&mut self.token, BlockBreakToken::new(node));
     let mut child_break_tokens = take(&mut self.out_of_flow_break_tokens);
 
+    if !self.starts.is_empty() || token.pending_oof.is_some() {
+      let pending = Rc::make_mut(
+        token
+          .pending_oof
+          .get_or_insert_with(|| Rc::new(PendingOutOfFlow::default())),
+      );
+      pending.next_order = self.next_order;
+      pending.add(take(&mut self.starts));
+    }
     child_break_tokens.append(&mut token.child_break_tokens);
     child_break_tokens.extend(self.last_inline_break_token.take().map(BreakToken::Inline));
     token.child_break_tokens = child_break_tokens;
@@ -661,7 +702,7 @@ impl<'t> BoxFragmentBuilder<'t> {
   /// those out in the pages themselves, which leaves no break inside the box to avoid. Blink's
   /// `FragmentedOofInCb`, which this layout follows otherwise, still counts that break.
   fn breaks_for_out_of_flow_alone(&self) -> bool {
-    !self.out_of_flow_break_tokens.is_empty()
+    self.has_out_of_flow_break()
       && !self.did_break_self
       && !self.should_break_inside_for_inflow_content()
   }

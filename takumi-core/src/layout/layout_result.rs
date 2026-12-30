@@ -93,6 +93,8 @@ pub(crate) struct OutOfFlowCandidate {
   /// containing block.
   #[cfg(feature = "fragmentation")]
   pub(crate) break_token: Option<Rc<BlockBreakToken>>,
+  #[cfg(feature = "fragmentation")]
+  pub(crate) order: Option<usize>,
   /// Blink's `RequiresContentBeforeBreaking` of the box that found the box.
   #[cfg(feature = "fragmentation")]
   pub(crate) requires_content_before_breaking: bool,
@@ -106,6 +108,8 @@ impl OutOfFlowCandidate {
       static_position,
       #[cfg(feature = "fragmentation")]
       break_token: None,
+      #[cfg(feature = "fragmentation")]
+      order: None,
       #[cfg(feature = "fragmentation")]
       requires_content_before_breaking: false,
     }
@@ -124,7 +128,7 @@ impl OutOfFlowCandidate {
       return None;
     }
 
-    Some(match token.held_static_position {
+    let mut candidate = match token.held_static_position {
       Some(mut static_position) => {
         static_position.offset.y -= previously_consumed_block_size;
 
@@ -138,7 +142,9 @@ impl OutOfFlowCandidate {
         requires_content_before_breaking,
         ..Self::new(node, StaticPosition::default())
       },
-    })
+    };
+    candidate.order = token.oof_order;
+    Some(candidate)
   }
 
   /// Whether a page found the box before, so it resumes at its break token.
