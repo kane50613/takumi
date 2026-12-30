@@ -11,7 +11,7 @@ use crate::{
     data_url::DataUrl,
     image::{ImageCacheMode, ImageError, ImageResult, is_svg_like},
   },
-  style::{FromCssStr, Length, NonNegative, Style, StyleDeclaration},
+  style::{FromCssStr, Length, NonNegative, Style, StyleDeclaration, values::number},
 };
 
 /// Whether `src` names an image the render looks up in its `images`.
@@ -108,9 +108,8 @@ pub(crate) fn size_attribute(tag: &str, value: &str) -> Option<Length> {
       Length::from_css_str(value)
         .ok()
         .or_else(|| {
-          value
-            .parse::<f32>()
-            .ok()
+          number::parse(value)
+            .map(|number| number as f32)
             .filter(|number| number.is_finite())
             .map(Length::Px)
         })

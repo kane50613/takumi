@@ -2,7 +2,7 @@
 //! (`third_party/blink/renderer/core/html/html_dimension.cc`).
 //! <https://html.spec.whatwg.org/multipage/common-microsyntaxes.html#rules-for-parsing-dimension-values>
 
-use crate::style::Length;
+use crate::style::{Length, values::number};
 
 /// Blink's `ParseDimensionValue` as `AddHTMLLengthToStyle` maps it: a number of pixels or a
 /// percentage, none for a relative `*` dimension. A number past `f32`'s range clamps to it, as
@@ -20,8 +20,7 @@ pub(crate) fn parse_dimension_value(value: &str) -> Option<Length> {
     Some(fraction) => integer_end + 1 + ascii_digits_len(fraction),
     None => integer_end,
   };
-  let number: f64 = value[..number_end].parse().ok()?;
-  let number = number.min(f64::from(f32::MAX)) as f32;
+  let number = number::parse(&value[..number_end])?.min(f64::from(f32::MAX)) as f32;
 
   match value[number_end..].chars().next() {
     Some('%') => Some(Length::Percentage(number)),
