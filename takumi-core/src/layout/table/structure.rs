@@ -86,7 +86,7 @@ impl TableStructure {
       let mut rows = Vec::new();
 
       for row in table.boxes().get(node).children() {
-        let mut cells = Vec::new();
+        let mut cells = Vec::with_capacity(row.children().count());
 
         tabulator.start_row();
         for cell_node in row.children() {

@@ -3,7 +3,10 @@
 
 use std::ops::Range;
 
-use takumi_core::geometry::{Point, Size};
+use takumi_core::{
+  geometry::{Point, Size},
+  paint::ResolvedGradient,
+};
 
 #[cfg(test)]
 use super::MaskView;
@@ -64,17 +67,12 @@ impl GradientTile {
         scale(pixels.width, size.width),
         scale(pixels.height, size.height),
       );
-    let gradient = match image {
-      BackgroundImage::Linear(gradient) => Gradient::css_linear(gradient, size, transform, context),
-      BackgroundImage::Radial(gradient) => Gradient::css_radial(gradient, size, transform, context),
-      BackgroundImage::Conic(gradient) => Gradient::css_conic(gradient, size, transform, context),
-      _ => return None,
-    };
+    let gradient = ResolvedGradient::new(image, size, &context.sizing, context.current_color)?;
 
     Some(Self {
       size: pixels,
       origin,
-      shader: match gradient {
+      shader: match Gradient::css(&gradient, transform, context.resources.dither_gradients()) {
         Ok(gradient) => Shader::Gradient(gradient),
         Err(color) => Shader::Solid(color.unwrap_or([0; 4])),
       },

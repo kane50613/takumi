@@ -9,7 +9,6 @@ readme = "README.md"
 rust-version = "1.101"
 
 [dependencies]
-png.workspace = true
 typed-builder.workspace = true
 smallvec.workspace = true
 skrifa.workspace = true
@@ -35,6 +34,7 @@ rayon = ["dep:rayon", "takumi-core/rayon"]
 pages = ["takumi-core/fragmentation"]
 
 [dev-dependencies]
+png.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies.takumi-core]

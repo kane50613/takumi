@@ -6,15 +6,13 @@ mod clip_mask;
 mod filter;
 mod image;
 mod marker;
-mod object;
+mod ops;
 mod paint;
 mod paint_server;
-mod painter;
 mod shape;
-mod switch;
 mod text;
-mod use_element;
 mod view_box;
+mod viewport;
 
 #[cfg(feature = "svg-raster")]
 use std::sync::Arc;
@@ -26,25 +24,23 @@ use rustc_hash::FxHashMap;
 use self::{
   budget::Budget,
   image::ImageContent,
-  object::{Container, Fill, LayoutClip, LayoutDocument, LayoutMask, LayoutObject, Paint, Stroke},
-  painter::SvgPainter,
+  ops::{OpList, bound_layers, is_identity},
+  paint::ContextPaints,
+  paint_server::Server,
   view_box::PreserveAspectRatio,
 };
 use super::{
-  HostReads, SvgDocument, SvgHost,
+  HostReads, SvgDocument, SvgHost, Targets,
   element::SvgElementKind,
   length::{LengthAxis, SvgLengthContext},
   style::StyleResolver,
 };
-#[cfg(feature = "svg-raster")]
-use crate::svg::filter::SvgFilter;
 use crate::{
   context::BoxStyle,
-  geometry::{Rect, Size},
-  math::approx_eq,
+  geometry::{PathCommand, Rect, Size},
   resources::{
     font::FontsSnapshot,
-    image::{SvgGradientStop, SvgOp},
+    image::{SvgFill, SvgGradientStop, SvgOp, SvgOpPaint},
     svg_size::ViewBox,
   },
   style::{
@@ -52,6 +48,8 @@ use crate::{
     Isolation, Length, SizingContext, SvgResource,
   },
 };
+#[cfg(feature = "svg-raster")]
+use crate::{resources::image::SvgFilters, svg::filter::SvgFilter};
 
 /// An element with the style it resolved to.
 #[derive(Clone)]
@@ -71,44 +69,71 @@ impl Styled {
   }
 }
 
+/// The union of the outlines an element lays out, drawn or not, in the space around it. None when
+/// it lays out nothing.
+type Bounds = Option<Rect<f32>>;
+
+fn joined(first: Bounds, second: Bounds) -> Bounds {
+  match (first, second) {
+    (Some(first), Some(second)) => Some(first.union(&second)),
+    (first, second) => first.or(second),
+  }
+}
+
+/// What a length or a coordinate system is relative to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Units {
+  UserSpaceOnUse,
+  ObjectBoundingBox,
+}
+
 /// What a subtree is laid out within.
-#[derive(Clone)]
-struct Scope {
+#[derive(Clone, Copy)]
+struct Scope<'s> {
   /// Whether this subtree defines a clip, with black fill and no stroke.
   in_clip_path: bool,
-  /// The markers being laid out, which a marker may not recurse into.
-  parent_markers: Vec<usize>,
   /// The fill and stroke of the `use` element or marked shape, for `context-fill` and
   /// `context-stroke`.
-  context_paints: Option<(Option<Fill>, Option<Stroke>)>,
+  context_paints: Option<&'s ContextPaints>,
   /// The nearest viewport, which percentages are of.
   view_box: Rect<f32>,
   /// The size a `use` element gives the `svg` it references.
   use_size: (Option<f32>, Option<f32>),
+  /// The transform from the space of the subtree to the canvas, or to the edge of the resource it
+  /// belongs to.
+  to_canvas: Affine,
 }
 
 /// Lays one document out.
 pub(super) struct SvgLayout<'a> {
   document: &'a SvgDocument,
   styles: StyleResolver<'a, 'a>,
+  /// What the document draws so far.
+  ops: Vec<SvgOp>,
+  /// The bounds of the shapes on the canvas.
+  extent: Bounds,
   /// The clip paths and masks laid out, by element and the viewport their percentages resolved
   /// against.
-  clip_paths: FxHashMap<(usize, [u32; 4]), Rc<LayoutClip>>,
-  masks: FxHashMap<(usize, [u32; 4]), Rc<LayoutMask>>,
+  resources: FxHashMap<(usize, [u32; 4]), Rc<OpList>>,
+  /// Whether the clip path or mask being laid out depends on the box of the content it applies to.
+  read_object_box: bool,
+  /// Whether a paint of the `use` being laid out waits for its bounding box.
+  awaits_use_box: bool,
+  /// The bounding box of the last `use` whose content paints in units of it, by the element it
+  /// instantiates.
+  use_boxes: FxHashMap<usize, Bounds>,
   /// The filters in user units, by element and the viewport their percentages resolved against.
   #[cfg(feature = "svg-raster")]
   filters: FxHashMap<(usize, [u32; 4]), Arc<SvgFilter>>,
   #[cfg(feature = "svg-raster")]
   draw_filter_images: bool,
-  /// Whether each clip path or mask, or one it chains to, is in bounding box units.
-  bounding_box_units: FxHashMap<(clip_mask::Resource, usize), bool>,
   /// The paint servers laid out, by element and the viewport their percentages resolved against.
-  paint_servers: FxHashMap<(usize, [u32; 4]), Paint>,
+  servers: FxHashMap<(usize, [u32; 4]), Rc<Server>>,
   /// The stops of the gradients laid out so far, by the element that holds them.
   gradient_stops: FxHashMap<usize, Rc<[SvgGradientStop]>>,
   /// The images decoded so far by the element that names them.
   images: FxHashMap<usize, Option<(ImageContent, Size<f32>)>>,
-  /// The `use` elements and resources being laid out, which may not contain themselves.
+  /// The `use` elements, markers and resources being laid out, which may not contain themselves.
   active: Vec<usize>,
   /// The outlines of the shapes `textPath` elements name, by the element.
   text_paths: FxHashMap<usize, Rc<text::TextPathShape>>,
@@ -154,14 +179,17 @@ impl<'a> SvgLayout<'a> {
         SvgHost::Image { .. } => 1.0,
         SvgHost::Inline(context) => context.sizing.viewport.effective_dpr(),
       },
-      clip_paths: FxHashMap::default(),
-      masks: FxHashMap::default(),
+      ops: Vec::new(),
+      extent: None,
+      resources: FxHashMap::default(),
+      read_object_box: false,
+      awaits_use_box: false,
+      use_boxes: FxHashMap::default(),
       #[cfg(feature = "svg-raster")]
       filters: FxHashMap::default(),
       #[cfg(feature = "svg-raster")]
       draw_filter_images: true,
-      bounding_box_units: FxHashMap::default(),
-      paint_servers: FxHashMap::default(),
+      servers: FxHashMap::default(),
       gradient_stops: FxHashMap::default(),
       images: FxHashMap::default(),
       text_paths: FxHashMap::default(),
@@ -184,12 +212,18 @@ impl<'a> SvgLayout<'a> {
   /// The ops of the document and what they read from the host, none when its root cannot be laid
   /// out and empty ops when it outgrows the budget.
   pub(super) fn layout(mut self) -> Option<(Vec<SvgOp>, HostReads)> {
-    let document = self.layout_root()?;
+    self.layout_root()?;
 
+    let reads = self.host_reads();
     // A document that outgrows the budget draws nothing.
-    let ops = SvgPainter::paint(&document.root, &mut self.budget).unwrap_or_default();
+    let mut ops = if self.budget.exhausted() {
+      Vec::new()
+    } else {
+      self.ops
+    };
 
-    Some((ops, self.host_reads()))
+    bound_layers(&mut ops);
+    Some((ops, reads))
   }
 
   /// What the layout has read from the host so far, its styles' font metrics included.
@@ -225,91 +259,82 @@ impl<'a> SvgLayout<'a> {
     self.reads.set(all);
   }
 
-  /// The document as Blink's `LayoutSVGRoot` lays it out: the container of everything it draws and
-  /// the canvas size.
-  fn layout_root(&mut self) -> Option<LayoutDocument> {
+  /// Draws the document as Blink's `LayoutSVGRoot` lays it out, none when its root has no size.
+  fn layout_root(&mut self) -> Option<()> {
     let canvas = Size::new(
       self.viewport.width / self.zoom,
       self.viewport.height / self.zoom,
     );
     let parent_context = self.styles.root_context().clone();
     let root = self.styled(0, &parent_context);
-    let view_box = self
-      .attribute(0, "viewBox")
-      .and_then(ViewBox::parse)
-      .and_then(|view_box| {
-        Rect::positive_from_xywh(view_box.x, view_box.y, view_box.width, view_box.height)
-      });
-    let (view_box_rect, aspect) = match view_box {
-      Some(view_box) => (
-        view_box,
-        self
-          .attribute(0, "preserveAspectRatio")
-          .and_then(PreserveAspectRatio::parse)
-          .unwrap_or_default(),
-      ),
+    let (view_box, aspect) = match self.view_box(0) {
+      Some((view_box, aspect)) => (view_box, aspect),
       // Blink's `SVGSVGElement::CurrentPreserveAspectRatio` stretches a synthesized view box.
-      None if self.synthesizes_view_box => {
-        let size = self.synthesized_view_box_size();
-
-        (
-          Rect::positive_from_xywh(0.0, 0.0, size.width, size.height)?,
-          PreserveAspectRatio::NONE,
-        )
-      }
-      None => (
-        Rect::positive_from_xywh(0.0, 0.0, canvas.width, canvas.height)?,
-        PreserveAspectRatio::default(),
+      None if self.synthesizes_view_box => (
+        ViewBox::of(self.synthesized_view_box_size()),
+        PreserveAspectRatio::NONE,
       ),
+      None => (ViewBox::of(canvas), PreserveAspectRatio::default()),
     };
-    let background =
-      Some(self.resolve_color(&root, &root.style().background_data.background_color))
-        .filter(|color| color.0[3] != 0);
-    let scope = Scope::root(view_box_rect);
-    let mut tree = Container::new(Affine::IDENTITY);
+    let scope = Scope {
+      in_clip_path: false,
+      context_paints: None,
+      view_box: view_box.rect()?,
+      use_size: (None, None),
+      to_canvas: Affine::IDENTITY,
+    };
 
     if !self.is_visible_element(&root, &scope) {
-      return Some(LayoutDocument {
-        width: self.viewport.width,
-        height: self.viewport.height,
-        root: tree,
+      return Some(());
+    }
+
+    let (background, opacity) = self
+      .resolve_color(&root, &root.style().background_data.background_color)
+      .split_alpha();
+
+    // The root's background propagates to the canvas, which the viewport covers.
+    if opacity > 0.0 {
+      let rect = ViewBox::of(self.viewport).rect()?;
+
+      self.reach(rect, &scope);
+      self.push(SvgOp::Draw {
+        path: PathCommand::rectangle(0.0, 0.0, rect.width(), rect.height()),
+        fill: Some(SvgFill {
+          paint: SvgOpPaint::Color(background),
+          opacity,
+          evenodd: false,
+        }),
+        stroke: None,
+        anti_alias: true,
+        rect: true,
       });
     }
 
-    let root_transform = Affine::scale(self.zoom, self.zoom)
-      * ViewBox {
-        x: view_box_rect.left,
-        y: view_box_rect.top,
-        width: view_box_rect.width(),
-        height: view_box_rect.height(),
-      }
-      .to_transform(aspect, canvas);
-    let identity = root_transform.to_cols_array() == Affine::IDENTITY.to_cols_array();
+    let transform = Affine::scale(self.zoom, self.zoom) * view_box.to_transform(aspect, canvas);
 
-    // The root's background propagates to the canvas, which the viewport covers.
-    if let Some(background) = background {
-      tree.children.push(LayoutObject::background(
-        Rect::positive_from_xywh(0.0, 0.0, self.viewport.width, self.viewport.height)?,
-        background,
-      )?);
-    }
+    self.layer(transform, None, &scope, |layout, scope| {
+      layout.convert_element(0, &parent_context, scope)
+    });
+    Some(())
+  }
 
-    if identity {
-      self.convert_element(0, &parent_context, &scope, &mut tree);
-    } else {
-      let mut group = Container::new(root_transform);
+  /// Notes that a shape covers `bounds` of the space of `scope`.
+  fn reach(&mut self, bounds: Rect<f32>, scope: &Scope) {
+    self.extent = joined(self.extent, bounds.transformed(scope.to_canvas));
+  }
 
-      group.transform = root_transform;
-      self.convert_element(0, &parent_context, &scope, &mut group);
-      group.finish();
-      tree.push_group(group);
-    }
+  /// The `viewBox` of the element and how it fits a viewport.
+  fn view_box(&self, index: usize) -> Option<(ViewBox, PreserveAspectRatio)> {
+    let view_box = ViewBox::parse(self.attribute(index, "viewBox")?)?;
 
-    Some(LayoutDocument {
-      width: self.viewport.width,
-      height: self.viewport.height,
-      root: tree,
-    })
+    Some((view_box, self.aspect_ratio(index)))
+  }
+
+  fn aspect_ratio(&self, index: usize) -> PreserveAspectRatio {
+    self
+      .attribute(index, "preserveAspectRatio")
+      .and_then(PreserveAspectRatio::parse)
+      .unwrap_or_default()
   }
 
   /// `transform` without the root's zoom, the space Blink's `ComputeNonScalingStrokeTransform`
@@ -354,9 +379,11 @@ impl<'a> SvgLayout<'a> {
     {
       return declared;
     }
-    Self::new(document, host, declared)
+    let mut layout = Self::new(document, host, declared);
+
+    layout
       .layout_root()
-      .and_then(|document| document.root.absolute_bounds())
+      .and(layout.extent)
       .filter(|bounds| bounds.right > 0.0 && bounds.bottom > 0.0)
       .map_or(declared, |bounds| Size::new(bounds.right, bounds.bottom))
   }
@@ -371,6 +398,20 @@ impl<'a> SvgLayout<'a> {
 
     self.budget.leave();
     Some(result)
+  }
+
+  /// Runs `f` unless the element at `index` is already being laid out, which would recurse.
+  fn guarded<R>(&mut self, index: usize, f: impl FnOnce(&mut Self) -> R) -> Option<R> {
+    if self.active.contains(&index) {
+      return None;
+    }
+
+    self.active.push(index);
+
+    let result = self.deeper(f);
+
+    self.active.pop();
+    result
   }
 
   fn styled(&self, index: usize, parent: &BoxStyle) -> Styled {
@@ -437,9 +478,14 @@ impl<'a> SvgLayout<'a> {
 
   /// The element an `href` attribute names.
   fn href_target(&self, index: usize) -> Option<usize> {
+    self.href_ids(index).map(|ids| ids.last)
+  }
+
+  /// The first and the last element with the `id` an `href` attribute names.
+  fn href_ids(&self, index: usize) -> Option<&'a Targets> {
     let fragment = self.attribute(index, "href")?.trim().strip_prefix('#')?;
 
-    self.document.ids.get(fragment).map(|id| id.last)
+    self.document.ids.get(fragment)
   }
 
   /// `length` in user units against the viewport of `scope`.
@@ -503,181 +549,216 @@ impl<'a> SvgLayout<'a> {
     Affine::translation(x, y) * transform * Affine::translation(-x, -y)
   }
 
-  fn convert_children(
-    &mut self,
-    index: usize,
-    context: &BoxStyle,
-    scope: &Scope,
-    parent: &mut Container,
-  ) {
+  /// Whether the element's `requiredExtensions` and `systemLanguage` let it render for a user who
+  /// reads English, as Blink's `SVGTests::IsValid` reads them. Chrome dropped `requiredFeatures`.
+  fn passes_conditions(&self, index: usize) -> bool {
+    !self.has_attribute(index, "requiredExtensions")
+      && self
+        .attribute(index, "systemLanguage")
+        .is_none_or(|languages| {
+          languages.split(',').any(|language| {
+            let primary = language.split('-').next().unwrap_or(language);
+
+            primary.trim().eq_ignore_ascii_case("en")
+          })
+        })
+  }
+
+  fn convert_children(&mut self, index: usize, context: &BoxStyle, scope: &Scope) -> Bounds {
+    let mut bounds = None;
+
     for child in self.document.element_children(index) {
-      self.convert_element(child, context, scope, parent);
+      bounds = joined(bounds, self.convert_element(child, context, scope));
     }
+
+    bounds
   }
 
-  /// Lays out the element at `index`, styled against `parent_context`, into `parent`.
-  fn convert_element(
-    &mut self,
-    index: usize,
-    parent_context: &BoxStyle,
-    scope: &Scope,
-    parent: &mut Container,
-  ) {
-    if scope.in_clip_path {
-      if self.document.elements[index].kind.is_graphic() {
-        self.lay_out_element(index, parent_context, scope, parent);
-      }
-    } else {
-      self.deeper(|layout| layout.lay_out_element(index, parent_context, scope, parent));
-    }
-  }
-
-  fn lay_out_element(
-    &mut self,
-    index: usize,
-    parent_context: &BoxStyle,
-    scope: &Scope,
-    parent: &mut Container,
-  ) {
-    if !self.budget.spend_instance() {
-      return;
-    }
-
+  /// Draws the element at `index`, styled against `parent_context`.
+  fn convert_element(&mut self, index: usize, parent_context: &BoxStyle, scope: &Scope) -> Bounds {
     let kind = self.document.elements[index].kind;
 
     if !kind.is_graphic()
-      && !matches!(
-        kind,
-        SvgElementKind::G | SvgElementKind::Switch | SvgElementKind::Svg
-      )
+      && (scope.in_clip_path
+        || !matches!(
+          kind,
+          SvgElementKind::G | SvgElementKind::Switch | SvgElementKind::Svg
+        ))
     {
-      return;
-    }
-
-    let styled = self.styled(index, parent_context);
-
-    if !self.is_visible_element(&styled, scope) {
-      return;
-    }
-
-    match kind {
-      SvgElementKind::Use => self.convert_use(&styled, scope, parent),
-      SvgElementKind::Switch => self.convert_switch(&styled, scope, parent),
-      // A nested `svg` makes its own group, so it must not be wrapped in another.
-      SvgElementKind::Svg if index != 0 => {
-        self.convert_nested_svg(&styled, scope, parent);
-      }
-      _ => {
-        let group = self.convert_group(&styled, scope, false, parent, |layout, group| {
-          layout.convert_element_content(&styled, scope, group);
-        });
-
-        if let Some(group) = group {
-          parent.push_group(group);
-        }
-      }
-    }
-  }
-
-  fn convert_element_content(&mut self, styled: &Styled, scope: &Scope, parent: &mut Container) {
-    match styled.kind {
-      SvgElementKind::Line | SvgElementKind::Image if scope.in_clip_path => {}
-      kind if kind.is_shape() => {
-        if let Some(commands) = self.shape_commands(styled, scope) {
-          self.convert_shape(styled, scope, commands, parent);
-        }
-      }
-      SvgElementKind::Image => self.convert_image(styled, scope, parent),
-      SvgElementKind::Svg | SvgElementKind::G => {
-        self.convert_children(styled.index, &styled.context, scope, parent);
-      }
-      SvgElementKind::Text => self.convert_text(styled, scope, parent),
-      _ => {}
-    }
-  }
-
-  fn convert_group(
-    &mut self,
-    styled: &Styled,
-    scope: &Scope,
-    force: bool,
-    parent: &mut Container,
-    collect_children: impl FnOnce(&mut Self, &mut Container),
-  ) -> Option<Container> {
-    let style = styled.style();
-    // A `clipPath` child cannot have an opacity.
-    let opacity = if !scope.in_clip_path {
-      style.svg_data.opacity.0.clamp(0.0, 1.0)
-    } else {
-      1.0
-    };
-    let transform = self.resolve_transform(styled, scope);
-    let blend_mode = style.misc_data.mix_blend_mode;
-    let isolate = style.misc_data.isolation == Isolation::Isolate;
-    let is_g_or_use = matches!(styled.kind, SvgElementKind::G | SvgElementKind::Use);
-    let mut group = Container::new(parent.abs_transform * transform);
-
-    group.transform = transform;
-    group.opacity = opacity;
-    group.blend_mode = blend_mode;
-    group.isolate = isolate;
-    collect_children(self, &mut group);
-
-    // The bounding box of the children, which clip paths and masks may be in units of.
-    let object_bounding_box = group.object_bounding_box();
-    let mut clip_path = None;
-
-    if let Some(BasicShape::Url(resource)) = &style.misc1_data.clip_path
-      && let Some(link) = self.reference(resource)
-      && !self.active.contains(&link)
-    {
-      clip_path = Some(self.convert_clip_path(link, scope, object_bounding_box)?);
-    }
-
-    let mut mask = None;
-
-    if !scope.in_clip_path
-      && let Some(link) = self.mask_reference(style)
-      && !self.active.contains(&link)
-    {
-      mask = Some(self.convert_mask(link, scope, object_bounding_box)?);
-    }
-
-    // A filter and a mask cannot be set on a `clipPath` child.
-    #[cfg(feature = "svg-raster")]
-    let filters = if !scope.in_clip_path {
-      self.convert_filters(styled, scope, object_bounding_box)?
-    } else {
-      Vec::new()
-    };
-    #[cfg(feature = "svg-raster")]
-    let filtered = !filters.is_empty();
-    #[cfg(not(feature = "svg-raster"))]
-    let filtered = false;
-
-    let required = !approx_eq(opacity, 1.0)
-      || filtered
-      || clip_path.is_some()
-      || mask.is_some()
-      || transform.to_cols_array() != Affine::IDENTITY.to_cols_array()
-      || blend_mode != BlendMode::Normal
-      || isolate
-      || is_g_or_use
-      || force;
-
-    if !required {
-      parent.children.append(&mut group.children);
       return None;
     }
 
-    group.clip_path = clip_path;
-    group.mask = mask;
-    #[cfg(feature = "svg-raster")]
-    {
-      group.filters = filters;
+    self
+      .deeper(|layout| {
+        if !layout.budget.spend_instance() {
+          return None;
+        }
+
+        let styled = layout.styled(index, parent_context);
+
+        if !layout.is_visible_element(&styled, scope) {
+          return None;
+        }
+
+        match kind {
+          SvgElementKind::Use => return layout.convert_use(&styled, scope),
+          SvgElementKind::Svg if index != 0 => return layout.convert_nested_svg(&styled, scope),
+          _ => {}
+        }
+
+        let transform = layout.resolve_transform(&styled, scope);
+
+        layout.group(&styled, scope, transform, |layout, scope| match kind {
+          SvgElementKind::Line | SvgElementKind::Image if scope.in_clip_path => None,
+          SvgElementKind::Image => layout.convert_image(&styled, scope),
+          SvgElementKind::Text => layout.convert_text(&styled, scope),
+          SvgElementKind::Svg | SvgElementKind::G => {
+            layout.convert_children(index, &styled.context, scope)
+          }
+          // Blink's `SVGSwitchElement` draws the first child whose conditions pass.
+          SvgElementKind::Switch => {
+            let document = layout.document;
+            let child = document.element_children(index).find(|child| {
+              document.elements[*child].kind.is_instantiable() && layout.passes_conditions(*child)
+            })?;
+
+            layout.convert_element(child, &styled.context, scope)
+          }
+          _ => {
+            let commands = layout.shape_commands(&styled, scope)?;
+
+            layout.convert_shape(&styled, scope, commands)
+          }
+        })
+      })
+      .flatten()
+  }
+
+  /// Draws `content` in the space `transform` maps to the one of `scope`, clipped to `clip` there.
+  /// Nothing stays of a layer whose content lays out nothing.
+  fn layer(
+    &mut self,
+    transform: Affine,
+    clip: Bounds,
+    scope: &Scope,
+    content: impl FnOnce(&mut Self, &Scope) -> Bounds,
+  ) -> Bounds {
+    let start = self.ops.len();
+    let extent = self.extent;
+
+    self.push_transform(transform);
+
+    if let Some(clip) = clip {
+      self.push_clip_rect(clip);
     }
-    group.finish();
-    Some(group)
+
+    let opened = self.ops.len() - start;
+    let inner = Scope {
+      to_canvas: scope.to_canvas * transform,
+      ..*scope
+    };
+    let Some(bounds) = content(self, &inner) else {
+      self.ops.truncate(start);
+      self.extent = extent;
+      return None;
+    };
+
+    self.pop(opened);
+    Some(bounds.transformed(transform).unwrap_or(bounds))
+  }
+
+  /// Draws `content` as [`Self::layer`] does, under the clip path, mask, blend mode, opacity and
+  /// filters of `styled`.
+  fn group(
+    &mut self,
+    styled: &Styled,
+    scope: &Scope,
+    transform: Affine,
+    content: impl FnOnce(&mut Self, &Scope) -> Bounds,
+  ) -> Bounds {
+    self.layer(transform, None, scope, |layout, scope| {
+      let start = layout.ops.len();
+      let bounds = content(layout, scope);
+      let effects = layout.effects(styled, scope, bounds.filter(Rect::has_area))?;
+      let count = effects.len();
+
+      for op in &effects {
+        layout.budget.spend_op(ops::weight(op));
+      }
+
+      layout.ops.splice(start..start, effects);
+      layout.pop(count);
+
+      // A container that lays out nothing sits at its origin, and one without effects is none.
+      let is_container = matches!(styled.kind, SvgElementKind::G | SvgElementKind::Use);
+
+      bounds.or((count > 0 || is_container || !is_identity(transform)).then_some(Rect::ZERO))
+    })
+  }
+
+  /// The layers the style of an element opens around content with `object_box`, none when one of
+  /// them is invalid, which hides the content.
+  fn effects(&mut self, styled: &Styled, scope: &Scope, object_box: Bounds) -> Option<Vec<SvgOp>> {
+    let style = styled.style();
+    let mut effects = Vec::new();
+    let clip_path = match &style.misc1_data.clip_path {
+      Some(BasicShape::Url(resource)) => self.reference(resource),
+      _ => None,
+    };
+    // A `clipPath` child cannot have a mask, a filter or an opacity.
+    let mask = self.mask_reference(style).filter(|_| !scope.in_clip_path);
+
+    let read_object_box = self.read_object_box;
+
+    for (kind, link) in [
+      (SvgElementKind::ClipPath, clip_path),
+      (SvgElementKind::Mask, mask),
+    ] {
+      if let Some(link) = link
+        && !self.active.contains(&link)
+      {
+        let layers = self.resource(kind, link, scope, object_box)?;
+
+        effects.extend_from_slice(&layers.ops);
+      }
+    }
+
+    // The box they read is the one of this element, whatever resource it stands in.
+    self.read_object_box = read_object_box;
+
+    let opacity = if scope.in_clip_path {
+      1.0
+    } else {
+      style.svg_data.opacity.0.clamp(0.0, 1.0)
+    };
+    let blend = style.misc_data.mix_blend_mode;
+
+    if blend != BlendMode::Normal {
+      effects.push(SvgOp::PushBlend {
+        blend,
+        bounds: None,
+      });
+    } else if style.misc_data.isolation == Isolation::Isolate && opacity >= 1.0 {
+      effects.push(SvgOp::PushIsolation { bounds: None });
+    }
+
+    if opacity < 1.0 {
+      effects.push(SvgOp::PushOpacity {
+        opacity,
+        bounds: None,
+      });
+    }
+
+    #[cfg(feature = "svg-raster")]
+    if !scope.in_clip_path {
+      let filters = self.convert_filters(styled, scope, object_box)?;
+
+      if !filters.is_empty() {
+        effects.push(SvgOp::PushFilter(SvgFilters::new(filters)));
+      }
+    }
+
+    Some(effects)
   }
 
   /// The element a `mask` property names: the `mask-image` layer that is a `url()` to a fragment.
@@ -695,14 +776,19 @@ impl<'a> SvgLayout<'a> {
   }
 }
 
-impl Scope {
-  fn root(view_box: Rect<f32>) -> Self {
+impl ViewBox {
+  /// The box of `size` at the origin.
+  fn of(size: Size<f32>) -> Self {
     Self {
-      in_clip_path: false,
-      parent_markers: Vec::new(),
-      context_paints: None,
-      view_box,
-      use_size: (None, None),
+      x: 0.0,
+      y: 0.0,
+      width: size.width,
+      height: size.height,
     }
+  }
+
+  /// The box as a rect, none unless it has an area.
+  fn rect(self) -> Bounds {
+    Rect::positive_from_xywh(self.x, self.y, self.width, self.height)
   }
 }
