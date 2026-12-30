@@ -26,7 +26,7 @@ This software is based in part on the work of the Independent JPEG Group.
 
 ## krilla and subsetter
 
-`takumi-pdf` and `@takumi-rs/cli` write PDF with a vendored copy of [krilla](https://github.com/LaurenzV/krilla) 0.8.2 and subset fonts with a vendored copy of [subsetter](https://github.com/typst/subsetter) 0.2.6, both under the MIT License or the Apache License 2.0. [`takumi-pdf/LICENSE-KRILLA`](takumi-pdf/LICENSE-KRILLA) and [`takumi-pdf/LICENSE-SUBSETTER`](takumi-pdf/LICENSE-SUBSETTER) carry their notices.
+`takumi-pdf` and `@takumi-rs/cli` write PDF with a vendored copy of [krilla](https://github.com/LaurenzV/krilla) 0.8.2 and subset fonts with code based on [subsetter](https://github.com/typst/subsetter) 0.2.6, both under the MIT License or the Apache License 2.0. [`takumi-pdf/LICENSE-KRILLA`](takumi-pdf/LICENSE-KRILLA) and [`takumi-pdf/LICENSE-SUBSETTER`](takumi-pdf/LICENSE-SUBSETTER) carry their notices.
 
 ## Tailwind CSS
 
