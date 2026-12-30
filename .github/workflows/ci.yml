@@ -1575,6 +1575,14 @@ jobs:
           done
           rm -r takumi-napi/profiled
 
+      - name: Fall back to the ordinary bindings
+        if: steps.profiled.outcome != 'success'
+        run: |
+          rm -rf takumi-napi/profiled
+          message="The profiled @takumi-rs/core bindings did not download, so this release ships the ordinary ones."
+          echo "::warning::$message"
+          echo "$message" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Download N-API bindings artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
