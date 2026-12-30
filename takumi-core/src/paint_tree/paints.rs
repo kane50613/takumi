@@ -176,7 +176,7 @@ impl Paint {
       BackgroundImage::Url(src) => {
         let (width, height) = resolve_image(src, &context.resources)
           .ok()?
-          .size(&context.sizing);
+          .size(context.zoom());
 
         Some(Self::Image {
           image: ImageSource {
@@ -191,7 +191,7 @@ impl Paint {
   }
 
   fn gradient(image: &BackgroundImage, size: Size<f32>, context: &ResolvedStyle) -> Option<Self> {
-    let gradient = ResolvedGradient::new(image, size, &context.sizing, context.current_color)?;
+    let gradient = ResolvedGradient::new(image, size, context.zoom(), context.current_color())?;
     let even = gradient.even_stops();
     let (from, to) = (even.start, even.end);
     let (stops, spread) = even.into();
@@ -297,11 +297,10 @@ impl PaintFilter {
       resolved.extend(Self::matrices(&mut matrices));
       resolved.push(match filter {
         Filter::Blur(radius) => Self::Blur {
-          radius: radius.to_px(&context.sizing, 1.0),
+          radius: radius.used_px(context.zoom(), 1.0),
         },
         Filter::DropShadow(shadow) => {
-          let shadow =
-            SizedShadow::from_text_shadow(shadow, &context.sizing, context.current_color);
+          let shadow = SizedShadow::from_text_shadow(shadow, context);
 
           Self::DropShadow {
             offset: PaintPoint {

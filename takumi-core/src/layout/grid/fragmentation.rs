@@ -18,10 +18,7 @@ use crate::{
     break_token::BreakToken,
     break_token_algorithm_data::BreakTokenAlgorithmData,
     fragmentation_layout_input::ChildBreakToken,
-    fragmentation_utils::{
-      calculate_break_appeal_before, is_avoid_break_value, is_forced_break_value,
-      join_fragmentainer_break_values, move_past_breakpoint_without_builder,
-    },
+    fragmentation_utils::stays_on_page,
     frame::LayoutFrame,
     layout_result::{LayoutResult, LayoutStatus},
     logical_rect::LogicalOffset,
@@ -107,7 +104,7 @@ impl GridLayoutAlgorithm<'_, '_> {
     let mut grid = self.size();
     let set_count = grid.geometry.data.rows.tracks.set_count();
 
-    if self.frame.space.should_propagate_child_break_values() {
+    if self.frame.space.should_propagate_child_break_values {
       self.pages.row_breaks = vec![BreakBetween::Auto; set_count + 1];
     }
     self.pages.row_shifts = vec![LayoutUnit::ZERO; set_count + 1];
@@ -130,20 +127,12 @@ impl GridLayoutAlgorithm<'_, '_> {
     relative_offset: Point<LayoutUnit>,
   ) -> bool {
     if !self.pages.row_breaks.is_empty() {
-      let breaks = &self.frame.tree.layout_style(item.node).breaks;
-      let info = &result.break_info;
+      let style = self.frame.tree.layout_style(item.node);
+      let (before, after) = result.break_info.joined_break_values(style);
       let (begin, end) = item[Axis::Rows].sets;
 
-      for (row, own, inner) in [
-        (begin, breaks.break_before, info.initial_break_before),
-        (end, breaks.break_after, info.final_break_after),
-      ] {
-        let value = &mut self.pages.row_breaks[row];
-
-        *value = join_fragmentainer_break_values(
-          *value,
-          join_fragmentainer_break_values(own, inner.unwrap_or_default()),
-        );
+      for (row, value) in [(begin, before), (end, after)] {
+        self.pages.row_breaks[row] = self.pages.row_breaks[row].join(value);
       }
     }
     if !self.frame.involved_in_block_fragmentation() {
@@ -279,7 +268,7 @@ impl GridLayoutAlgorithm<'_, '_> {
     grown_row: Option<usize>,
   ) -> Page {
     let mut page = Page::default();
-    let (space, start) = (self.frame.space, self.pages.start);
+    let start = self.pages.start;
     let capacity = self.capacity();
     let is_resuming = self.frame.is_resuming();
     let own_token = self
@@ -348,19 +337,19 @@ impl GridLayoutAlgorithm<'_, '_> {
       {
         let break_between = self.pages.row_breaks.get(row).copied().unwrap_or_default();
 
-        if is_forced_break_value(space, break_between) {
-          self.frame.builder.has_forced_break = true;
+        if self.frame.builder.forces_break(break_between) {
+          self.frame.builder.info.has_forced_break = true;
           page.break_before(row);
           continue;
         }
-        self.frame.builder.previous_break_after = break_between;
+        self.frame.builder.info.final_break_after = break_between;
 
         let style = self.frame.tree.layout_style(item.node);
         let builder = &self.frame.builder;
-        let appeal = calculate_break_appeal_before(space, Some(style), &result, builder, true);
+        let appeal = builder.appeal_before(Some((item.node, style)), &result, true);
 
-        if !move_past_breakpoint_without_builder(
-          (capacity, space.min_break_appeal()),
+        if !stays_on_page(
+          (capacity, builder.min_break_appeal()),
           (item.node, style),
           &result,
           builder.fragmentainer_offset(true) + offset,
@@ -368,7 +357,7 @@ impl GridLayoutAlgorithm<'_, '_> {
         ) {
           page.break_before(row);
           // A break before a row that avoids one goes before an earlier row that does not.
-          if is_avoid_break_value(space, break_between)
+          if break_between.avoids_page_break()
             && let Some(row) = (0..row)
               .rev()
               .take_while(|&row| self.row_offset(grid, row) > LayoutUnit::ZERO)
@@ -428,11 +417,11 @@ impl GridLayoutAlgorithm<'_, '_> {
   ) -> Result<(LayoutUnit, LayoutUnit), LayoutStatus> {
     let builder = &mut self.frame.builder;
 
-    if self.frame.space.should_propagate_child_break_values()
+    if self.frame.space.should_propagate_child_break_values
       && let [first, .., last] = self.pages.row_breaks[..]
     {
-      builder.initial_break_before = Some(first);
-      builder.previous_break_after = last;
+      builder.info.initial_break_before = Some(first);
+      builder.info.final_break_after = last;
     }
 
     let intrinsic_block_size = if builder.involved_in_block_fragmentation() {
@@ -452,7 +441,7 @@ impl GridLayoutAlgorithm<'_, '_> {
       let mut pages = take(&mut self.pages);
 
       pages.start += take(&mut pages.size);
-      self.frame.builder.break_token_data =
+      self.frame.builder.token.algorithm_data =
         Some(BreakTokenAlgorithmData::Grid(Rc::new(GridBreakTokenData {
           grid,
           pages,

@@ -206,24 +206,6 @@ pub(super) struct NestedStyleRuleParser<'a> {
   pub(super) declarations: bool,
 }
 
-/// One declaration of a rule body, which a style sheet wrote.
-pub(super) fn parse_body_declaration<'i>(
-  warnings: &Warnings,
-  name: CowRcStr<'i>,
-  input: &mut Parser<'i>,
-  state: &ParserState,
-) -> Result<StyleRuleBodyItem, ParseError<StyleSheetParseError>> {
-  let mut parser = StyleDeclarationParser {
-    warnings,
-    origin: DeclarationOrigin::StyleSheet,
-    takes_important: true,
-  };
-  parser
-    .parse_value(name, input, state)
-    .map(Box::new)
-    .map(StyleRuleBodyItem::Declarations)
-}
-
 impl<'i> DeclarationParser<'i> for NestedStyleRuleParser<'_> {
   type Declaration = StyleRuleBodyItem;
   type Error = StyleSheetParseError;
@@ -234,7 +216,7 @@ impl<'i> DeclarationParser<'i> for NestedStyleRuleParser<'_> {
     input: &mut Parser<'i>,
     state: &ParserState,
   ) -> Result<Self::Declaration, ParseError<Self::Error>> {
-    parse_body_declaration(self.context.warnings, name, input, state)
+    self.context.parse_body_declaration(name, input, state)
   }
 }
 
@@ -352,6 +334,24 @@ impl<'i> RuleBodyItemParser<'i, StyleRuleBodyItem, StyleSheetParseError>
 }
 
 impl<'a> NestingContext<'a> {
+  /// One declaration of a rule body, which a style sheet wrote.
+  fn parse_body_declaration<'i>(
+    &self,
+    name: CowRcStr<'i>,
+    input: &mut Parser<'i>,
+    state: &ParserState,
+  ) -> Result<StyleRuleBodyItem, ParseError<StyleSheetParseError>> {
+    let mut parser = StyleDeclarationParser {
+      warnings: self.warnings,
+      origin: DeclarationOrigin::StyleSheet,
+      takes_important: true,
+    };
+    parser
+      .parse_value(name, input, state)
+      .map(Box::new)
+      .map(StyleRuleBodyItem::Declarations)
+  }
+
   pub(super) fn root(warnings: &'a Warnings, lossy: bool) -> Self {
     Self {
       top_level: true,
@@ -441,7 +441,7 @@ impl<'i> DeclarationParser<'i> for ThemeBlockParser<'_> {
     input: &mut Parser<'i>,
     state: &ParserState,
   ) -> Result<Self::Declaration, ParseError<Self::Error>> {
-    parse_body_declaration(self.context.warnings, name, input, state)
+    self.context.parse_body_declaration(name, input, state)
   }
 }
 
@@ -843,12 +843,10 @@ pub(super) fn parse_at_rule_prelude<'i>(
   }
 
   if name.eq_ignore_ascii_case("import") {
-    let target = match input.next()? {
-      Token::QuotedString(value) => value.clone(),
-      _ => return Err(ParseError::unexpected_token()),
+    let Token::QuotedString(target) = input.next()? else {
+      return Err(ParseError::unexpected_token());
     };
-
-    let Some(preflight) = tailwind_entry_preflight(&target) else {
+    let Some(preflight) = tailwind_entry_preflight(target) else {
       return Err(ParseError::from_basic_kind(
         BasicParseErrorKind::AtRuleInvalid,
       ));
@@ -885,8 +883,8 @@ pub(super) fn parse_at_rule_prelude<'i>(
 
   if name.eq_ignore_ascii_case("theme") {
     while !input.is_exhausted() {
-      let modifier = input.expect_ident()?.clone();
-      match_ignore_ascii_case! {&modifier,
+      let modifier = input.expect_ident()?;
+      match_ignore_ascii_case! {modifier,
         "reference" | "default" | "static" | "inline" => {},
         _ => return Err(ParseError::unexpected_token()),
       }

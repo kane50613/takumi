@@ -8,8 +8,8 @@ use crate::{
   layout::layout_style::LayoutLength,
   layout_unit::LayoutUnit,
   style::{
-    CalculationValue, ComputedValue, FromCss, MathExpr, ParseMode, ParseResult, SizingContext,
-    ToCss, UnitBasis, ValueError, ValueParser, discrete, is_math_function, lerp, parse_length,
+    CalculationValue, ComputedValue, FromCss, MathExpr, MathFunction, ParseMode, ParseResult,
+    SizingContext, ToCss, UnitBasis, ValueError, ValueParser, discrete, lerp, parse_length,
     unexpected_token,
     values::{
       calculation::{CalculationNode, PixelsAndPercent},
@@ -325,14 +325,6 @@ impl Length {
     }
   }
 
-  /// Whether the length can come to other than zero, as any percentage but `0%` can.
-  pub(crate) fn may_be_nonzero(&self, sizing: &SizingContext) -> bool {
-    match self {
-      Self::Percentage(value) => *value != 0.0,
-      length => length.has_percentage() || length.to_px(sizing, 0.0) != 0.0,
-    }
-  }
-
   /// Returns a zero pixel length unit.
   pub const fn zero() -> Self {
     Self::Px(0.0)
@@ -368,10 +360,8 @@ impl<'i> FromCss<'i> for Length {
         "auto" => Ok(Self::Auto),
         _ => Err(unexpected_token!(token)),
       },
-      Token::Function(function) if is_math_function(function) => {
-        let function = function.clone();
-
-        parse_length(&function, input)
+      Token::Function(name) if let Some(function) = MathFunction::from_name(name) => {
+        parse_length(function, input)
       }
       Token::Dimension { value, unit, .. } => Unit::from_dimension(unit)
         .and_then(|unit| Self::from_literal(*value, unit))
@@ -470,19 +460,6 @@ impl Length {
     }
   }
 
-  /// Resolves to a layout length, keeping percent and calc unresolved.
-  pub(crate) fn to_layout_length(&self, sizing: &SizingContext) -> LayoutLength {
-    match self {
-      Self::Math(expr) => expr.to_layout_length(sizing),
-      Self::Auto => LayoutLength::Auto,
-      Self::Percentage(value) => LayoutLength::Percent(clamp_px_for_integer_cast(value / 100.0)),
-      Self::Calculated(value) => {
-        LayoutLength::Calculated(value.zoom(f64::from(sizing.viewport.effective_dpr())))
-      }
-      length => LayoutLength::Fixed(length.to_px(sizing, 0.0)),
-    }
-  }
-
   /// Resolves to device pixels, applying the device-pixel ratio to absolute units.
   pub fn to_px(&self, sizing: &SizingContext, percentage_full_px: f32) -> f32 {
     clamp_px_for_integer_cast(self.to_px_unclamped(sizing, percentage_full_px))
@@ -507,32 +484,70 @@ impl Length {
       .literal()
       .is_some_and(|(_, unit)| unit == Unit::Px || unit.px().is_some())
   }
+}
+
+/// A computed length: `auto`, CSS px, a percentage, or a calculation of the two. `zoom` is device
+/// pixels per CSS px.
+impl Length {
+  /// This computed length in device pixels, `auto` as zero and a percentage of `basis`.
+  #[inline]
+  pub fn used_px(&self, zoom: f32, basis: f32) -> f32 {
+    clamp_px_for_integer_cast(self.used_px_unclamped(zoom, basis))
+  }
+
+  /// [`Self::used_px`] without the clamp to what layout's integer pixels hold, Blink's
+  /// `FloatValueForLength`.
+  pub(crate) fn used_px_unclamped(&self, zoom: f32, basis: f32) -> f32 {
+    match self {
+      Self::Px(value) => value * zoom,
+      Self::Percentage(value) => (value / 100.0) * basis,
+      Self::Calculated(value) => value.evaluate_zoomed(basis, f64::from(zoom)),
+      length => {
+        debug_assert!(matches!(length, Self::Auto), "{length:?} is not computed");
+        0.0
+      }
+    }
+  }
+
+  /// Whether the length can come to other than zero, as any percentage but `0%` can.
+  pub(crate) fn may_be_nonzero(&self) -> bool {
+    match self {
+      Self::Percentage(value) => *value != 0.0,
+      length => length.has_percentage() || length.used_px(1.0, 0.0) != 0.0,
+    }
+  }
+
+  /// Resolves to a layout length, keeping percent and calc unresolved.
+  pub(crate) fn to_layout_length(&self, zoom: f32) -> LayoutLength {
+    match self {
+      Self::Auto => LayoutLength::Auto,
+      Self::Percentage(value) => LayoutLength::Percent(clamp_px_for_integer_cast(value / 100.0)),
+      Self::Calculated(value) => LayoutLength::Calculated(value.zoom(f64::from(zoom))),
+      length => LayoutLength::Fixed(length.used_px(zoom, 0.0)),
+    }
+  }
 
   /// Blink's `MinimumValueForLength`: this length in layout units against `maximum`, `auto` as
   /// zero.
-  pub(crate) fn minimum_value_for(
-    &self,
-    sizing: &SizingContext,
-    maximum: LayoutUnit,
-  ) -> LayoutUnit {
+  pub(crate) fn minimum_value_for(&self, zoom: f32, maximum: LayoutUnit) -> LayoutUnit {
     match *self {
       Length::Auto => LayoutUnit::ZERO,
       Length::Percentage(percent) => LayoutUnit::from_float(maximum.to_float() * percent / 100.0),
-      _ => LayoutUnit::from_float(self.to_px(sizing, maximum.to_float())),
+      _ => LayoutUnit::from_float(self.used_px(zoom, maximum.to_float())),
     }
   }
 
   /// Blink's `ValueForLength`: this length in layout units against `maximum`, `auto` as all of it.
-  pub(crate) fn value_for(&self, sizing: &SizingContext, maximum: LayoutUnit) -> LayoutUnit {
+  pub(crate) fn value_for(&self, zoom: f32, maximum: LayoutUnit) -> LayoutUnit {
     match self {
       Length::Auto => maximum,
-      length => length.minimum_value_for(sizing, maximum),
+      length => length.minimum_value_for(zoom, maximum),
     }
   }
 
   /// Resolves to device pixels, then snaps the result as a border width.
-  pub(crate) fn to_border_px(&self, sizing: &SizingContext, percentage_full_px: f32) -> f32 {
-    snap_as_border_width(self.to_px(sizing, percentage_full_px))
+  pub(crate) fn to_border_px(&self, zoom: f32, percentage_full_px: f32) -> f32 {
+    snap_as_border_width(self.used_px(zoom, percentage_full_px))
   }
 }
 
@@ -1045,7 +1060,7 @@ mod tests {
   #[test]
   fn percentage_lays_out_as_a_fraction() {
     assert_eq!(
-      Length::Percentage(50.0).to_layout_length(&sizing()),
+      Length::Percentage(50.0).to_layout_length(2.0),
       LayoutLength::Percent(0.5)
     );
   }
@@ -1074,10 +1089,10 @@ mod tests {
   fn rem_to_layout_length_does_not_double_apply_dpr_when_root_font_size_set() {
     let sizing = descendant_sizing();
 
-    assert_eq!(
-      Length::Rem(1.0).to_layout_length(&sizing),
-      LayoutLength::Fixed(32.0)
-    );
+    let mut length = Length::Rem(1.0);
+
+    length.make_computed(&sizing);
+    assert_eq!(length.to_layout_length(2.0), LayoutLength::Fixed(32.0));
   }
 
   #[test]
@@ -1376,10 +1391,13 @@ mod tests {
     ] {
       let parsed = Length::from_css_str(css);
       assert!(parsed.is_ok(), "expected {css} to parse, got {parsed:?}");
-      let Ok(length) = parsed else {
+      let Ok(mut length) = parsed else {
         continue;
       };
-      let finite = match length.to_layout_length(&sizing) {
+
+      length.make_computed(&sizing);
+
+      let finite = match length.to_layout_length(2.0) {
         LayoutLength::Fixed(px) => px.is_finite(),
         LayoutLength::Percent(percent) => percent.is_finite(),
         LayoutLength::Calculated(value) => value.evaluate(200.0).is_finite(),
@@ -1398,7 +1416,7 @@ mod tests {
       (f32::NAN, 0.0),
     ] {
       assert_eq!(
-        Length::Percentage(value).to_layout_length(&sizing()),
+        Length::Percentage(value).to_layout_length(2.0),
         LayoutLength::Percent(expected),
         "for {value}"
       );

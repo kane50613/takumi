@@ -271,7 +271,7 @@ impl<'s> Walker<'s> {
       .src
       .resolve(context)
       .ok()
-      .map(|source| source.size(&context.sizing))
+      .map(|source| source.size(context.zoom()))
       .filter(|(width, height)| *width > 0.0 && *height > 0.0);
     let painter = BoxPainter::new(context, layout);
     let content_rect = PaintRect::sized(Point::ZERO, content);
@@ -497,7 +497,11 @@ impl<'s> Walker<'s> {
           font: self.fonts.intern(context.resources.fonts(), run),
           font_size: run.font_size,
           line_height: run.metrics.line_height,
-          letter_spacing: style.letter_spacing,
+          letter_spacing: style
+            .parent
+            .inherited_data
+            .letter_spacing
+            .used_px(style.zoom, style.font_size),
           glyphs: run
             .glyphs()
             .zip(run.glyph_clusters())

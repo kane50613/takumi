@@ -16,7 +16,7 @@ use crate::style::{
 };
 use crate::{
   Xxh3HashSet,
-  diagnostics::Warnings,
+  diagnostics::{Warning, Warnings},
   error::StyleSheetParseError,
   matching::RuleIndex,
   resources::cache::Allocation,
@@ -107,6 +107,8 @@ pub struct StyleSheet {
   pub(crate) breakpoints: BreakpointOverrides,
   /// The declarations and at-rules parsing dropped, each once.
   pub(super) ignored: Box<[IgnoredDeclaration]>,
+  /// What parsing it warned of, which each render with it gives.
+  warnings: Vec<Warning>,
   /// The length of the CSS it was read from.
   source_bytes: usize,
 }
@@ -158,6 +160,7 @@ impl StyleSheet {
       layer_count: _,
       breakpoints: _,
       ignored,
+      warnings,
       source_bytes,
     } = self;
     let mut bytes = size_of::<Self>()
@@ -166,7 +169,8 @@ impl StyleSheet {
       + rule_index.estimated_bytes()
       + keyframes.allocated_bytes()
       + property_rules.allocated_bytes()
-      + size_of_val(ignored.as_ref());
+      + size_of_val(ignored.as_ref())
+      + Warning::list_bytes(warnings);
 
     for rule in rules.iter() {
       bytes += rule.normal_declarations.list_bytes()
@@ -319,19 +323,11 @@ impl StyleSheet {
   }
 
   /// Extends the stylesheet with keyframes.
-  pub fn extend_keyframes(&mut self, keyframes: Vec<KeyframesRule>) {
-    Warnings::logged(|warnings| self.extend_keyframes_with_warnings(keyframes, warnings));
-  }
-
-  /// Like [`Self::extend_keyframes`], giving the keyframes' warnings to this call.
-  #[doc(hidden)]
-  pub fn extend_keyframes_with_warnings(
-    &mut self,
-    mut keyframes: Vec<KeyframesRule>,
-    warnings: &Warnings,
-  ) {
+  pub fn extend_keyframes(&mut self, mut keyframes: Vec<KeyframesRule>) {
     for keyframe in keyframes.iter_mut().flat_map(|rule| &mut rule.keyframes) {
-      warnings.replay(&take(&mut keyframe.declarations.warnings));
+      self
+        .warnings
+        .extend(take(&mut keyframe.declarations.warnings));
     }
     self.keyframes.extend(keyframes);
   }
@@ -342,7 +338,7 @@ impl StyleSheet {
     I: IntoIterator<Item = S>,
     S: AsRef<str>,
   {
-    Warnings::logged(|warnings| Self::parse_with_mode(stylesheets, false, warnings))
+    Self::parse_with_mode(stylesheets, false).inspect(Self::log_warnings)
   }
 
   /// Parses a list of stylesheets while discarding invalid rules.
@@ -351,9 +347,10 @@ impl StyleSheet {
     I: IntoIterator<Item = S>,
     S: AsRef<str>,
   {
-    Warnings::logged(|warnings| {
-      Self::parse_with_mode(stylesheets, true, warnings).unwrap_or_default()
-    })
+    let sheet = Self::parse_with_mode(stylesheets, true).unwrap_or_default();
+
+    sheet.log_warnings();
+    sheet
   }
 
   /// Parses a list of owned stylesheets while discarding invalid rules.
@@ -361,11 +358,14 @@ impl StyleSheet {
     Self::parse_list_loosy(stylesheets)
   }
 
-  pub(crate) fn parse_with_warnings(
-    sources: impl IntoIterator<Item = impl AsRef<str>>,
-    warnings: &Warnings,
-  ) -> Self {
-    Self::parse_with_mode(sources, true, warnings).unwrap_or_default()
+  /// What parsing it warned of.
+  pub(crate) fn warnings(&self) -> &[Warning] {
+    &self.warnings
+  }
+
+  /// Logs what parsing it warned of. A render with it does not log that again.
+  pub(crate) fn log_warnings(&self) {
+    Warnings::logged(|warnings| warnings.replay(&self.warnings));
   }
 
   /// Parses a stylesheet.
@@ -380,11 +380,11 @@ impl StyleSheet {
 
   /// Parses each of `stylesheets` on its own, as Blink's `CSSParserImpl::ParseStyleSheet` parses
   /// each `StyleSheetContents`, so an unclosed block or comment ends with its sheet.
-  pub(super) fn parse_with_mode<S: AsRef<str>>(
+  pub(crate) fn parse_with_mode<S: AsRef<str>>(
     stylesheets: impl IntoIterator<Item = S>,
     lossy: bool,
-    warnings: &Warnings,
   ) -> Result<Self, StyleSheetParseError> {
+    let warnings = Warnings::default();
     let mut fragment = StyleSheetFragment::default();
     let mut source_bytes = 0;
 
@@ -392,7 +392,7 @@ impl StyleSheet {
       source_bytes += css.as_ref().len();
 
       let mut parser = Parser::new(css.as_ref());
-      let mut rule_parser = NestingContext::root(warnings, lossy);
+      let mut rule_parser = NestingContext::root(&warnings, lossy);
 
       for parsed in StyleSheetParser::new(&mut parser, &mut rule_parser) {
         match parsed {
@@ -432,45 +432,39 @@ impl StyleSheet {
     }
 
     let mut layers = LayerTree::default();
-    let mut layer_ids = HashMap::<&LayerPath, usize>::new();
-    let used_layers = rules.iter().filter_map(|rule| rule.layer.as_ref());
-    #[cfg(feature = "font-face")]
-    let used_layers = used_layers.chain(font_faces.iter().filter_map(|rule| rule.layer.as_ref()));
-    #[cfg(feature = "fragmentation")]
-    let used_layers = used_layers.chain(page_rules.iter().filter_map(|rule| rule.layer.as_ref()));
 
-    for layer_name in declared_layers.iter().chain(used_layers) {
-      if !layer_ids.contains_key(layer_name) {
-        layer_ids.insert(layer_name, layers.insert(layer_name));
-      }
+    for path in &declared_layers {
+      layers.insert(path);
     }
-    let orders = layers.orders();
-    let layer_order: HashMap<LayerPath, usize> = layer_ids
-      .into_iter()
-      .map(|(layer_name, layer)| (layer_name.clone(), orders[layer]))
-      .collect();
+
+    let mut place = |path: &Option<LayerPath>| path.as_ref().map(|path| layers.insert(path));
 
     for rule in &mut rules {
-      rule.layer_order = rule
-        .layer
-        .as_ref()
-        .and_then(|layer_name| layer_order.get(layer_name).copied());
+      rule.layer_order = place(&rule.layer);
     }
-
     #[cfg(feature = "font-face")]
     for font_face in &mut font_faces {
-      font_face.layer_order = font_face
-        .layer
-        .as_ref()
-        .and_then(|layer_name| layer_order.get(layer_name).copied());
+      font_face.layer_order = place(&font_face.layer);
     }
-
     #[cfg(feature = "fragmentation")]
     for page_rule in &mut page_rules {
-      page_rule.layer_order = page_rule
-        .layer
-        .as_ref()
-        .and_then(|layer_name| layer_order.get(layer_name).copied());
+      page_rule.layer_order = place(&page_rule.layer);
+    }
+
+    // Every layer is known now, which numbers them.
+    let orders = layers.orders();
+    let number = |layer: &mut Option<usize>| *layer = layer.map(|layer| orders[layer]);
+
+    for rule in &mut rules {
+      number(&mut rule.layer_order);
+    }
+    #[cfg(feature = "font-face")]
+    for font_face in &mut font_faces {
+      number(&mut font_face.layer_order);
+    }
+    #[cfg(feature = "fragmentation")]
+    for page_rule in &mut page_rules {
+      number(&mut page_rule.layer_order);
     }
 
     rules.retain(|rule| {
@@ -489,8 +483,9 @@ impl StyleSheet {
       font_faces,
       #[cfg(feature = "fragmentation")]
       page_rules,
-      layer_count: layer_order.len(),
+      layer_count: orders.len() - 1,
       ignored: IgnoredDeclaration::unique(&ignored).into(),
+      warnings: warnings.take(),
       source_bytes,
     })
   }

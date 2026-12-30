@@ -123,10 +123,13 @@ impl<'i> FromCss<'i> for GridTemplateAreas {
     let mut areas = NamedGridAreas::default();
 
     while !at_value_end(input) {
-      let row = input.expect_string()?;
+      let token = input.next()?;
+      let Token::QuotedString(row) = token else {
+        return Err(unexpected_token!(token));
+      };
 
       if !areas.push_row(row) {
-        return Err(unexpected_token!(&Token::QuotedString(row.clone())));
+        return Err(unexpected_token!(token));
       }
     }
 

@@ -1,4 +1,4 @@
-use std::{cell::Cell, collections::HashMap, ops::Deref, rc::Rc, sync::Arc};
+use std::{cell::RefCell, collections::HashMap, ops::Deref, rc::Rc, sync::Arc};
 
 use typed_builder::TypedBuilder;
 
@@ -7,15 +7,16 @@ use crate::{resources::font::Fonts, viewport::Viewport};
 
 use crate::{
   diagnostics::{WarningKind, Warnings},
-  font_style::ExpandedFamilies,
   fonts::{
     font::Font,
     font_description::{FontDescription, FontFallbackKey},
     font_fallback_list::FontFallbackList,
     font_fallback_map::FontFallbackMap,
+    simple_font_data::SimpleFontData,
   },
   form_control::Control,
-  layout::inline::{GraphemeImages, InlineLayoutCache},
+  geometry::Size,
+  layout::inline::{GraphemeImages, InlineLayoutCache, RunMetrics, TextFace},
   resources::{cache::Cache, font::FontsSnapshot, image::ImageSource},
   style::{AbsoluteColor, AppliedTextDecorations, ComputedStyle, SizingContext, Style, StyleSheet},
 };
@@ -23,7 +24,7 @@ use crate::{
 /// Fonts, images, caches, warnings and the clock shared by a document.
 #[derive(TypedBuilder)]
 pub struct RenderResources {
-  #[builder(default = Warnings::empty())]
+  #[builder(default)]
   warnings: Warnings,
   fonts: FontsSnapshot,
   #[builder(default)]
@@ -36,21 +37,34 @@ pub struct RenderResources {
   #[builder(default)]
   stylesheet: Arc<StyleSheet>,
   #[builder(default, setter(skip))]
-  font_families: ExpandedFamilies,
-  #[builder(default, setter(skip))]
-  font_fallback_map: FontFallbackMap,
-  #[builder(default, setter(skip))]
-  inline_cache: InlineLayoutCache,
-
+  progress: RefCell<RenderProgress>,
   #[builder(default)]
   time_ms: u64,
-  /// What [`RenderResources::valid_until_ms`] returns.
-  #[builder(default = Rc::new(Cell::new(u64::MAX)), setter(skip))]
-  valid_until_ms: Rc<Cell<u64>>,
+  /// The resources of the box an inline SVG draws in, whose time it reads.
+  #[builder(default, setter(skip))]
+  host: Option<Rc<RenderResources>>,
   #[builder(default)]
   draw_debug_border: bool,
   #[builder(default)]
   dither_gradients: bool,
+}
+
+/// What a render has worked out so far, for the boxes after it and for its caller.
+struct RenderProgress {
+  font_fallback_map: FontFallbackMap,
+  inline_cache: InlineLayoutCache,
+  /// What [`RenderResources::valid_until_ms`] returns.
+  valid_until_ms: u64,
+}
+
+impl Default for RenderProgress {
+  fn default() -> Self {
+    Self {
+      font_fallback_map: FontFallbackMap::default(),
+      inline_cache: InlineLayoutCache::default(),
+      valid_until_ms: u64::MAX,
+    }
+  }
 }
 
 /// `images` with each key also under the URL it names, which has no ASCII whitespace around it.
@@ -81,10 +95,102 @@ pub struct ResolvedStyle {
   pub resources: Rc<RenderResources>,
   /// The inherited and cascaded properties.
   pub style: ComputedStyle,
-  /// The bases for resolving lengths in this style.
-  pub sizing: SizingContext,
-  /// The computed value of currentColor.
-  pub current_color: AbsoluteColor,
+  /// What the cascade measured this style's lengths by, which its children inherit.
+  sizing: SizingContext,
+  /// Its font, which most boxes share with their parent. A root's is `None` until a box asks.
+  font: Option<Rc<Font>>,
+}
+
+impl ResolvedStyle {
+  /// A child of `parent` with `style`, whose lengths `sizing` finished, and `current_color` as its
+  /// computed `color`.
+  pub(crate) fn new(
+    parent: &Self,
+    mut style: ComputedStyle,
+    sizing: SizingContext,
+    current_color: AbsoluteColor,
+  ) -> Self {
+    style.set_current_color(current_color);
+
+    let description =
+      FontDescription::new(&style, sizing.font_size, sizing.viewport.effective_dpr());
+    let font = parent
+      .font
+      .as_ref()
+      .filter(|font| font.is_described_by(&description))
+      .cloned()
+      .unwrap_or_else(|| Rc::new(parent.resources.font(description)));
+
+    Self {
+      resources: Rc::clone(&parent.resources),
+      style,
+      sizing,
+      font: Some(font),
+    }
+  }
+
+  /// Blink's `ComputedStyle::GetFont`.
+  pub(crate) fn inline_font(&self) -> Rc<Font> {
+    self.font.clone().unwrap_or_else(|| {
+      Rc::new(self.resources.font(FontDescription::new(
+        &self.style,
+        self.font_size(),
+        self.zoom(),
+      )))
+    })
+  }
+
+  /// What the cascade resolves the lengths of this style's children and generated boxes by, and
+  /// SVG those of its attributes. Layout and paint read computed lengths and [`Self::zoom`].
+  pub(crate) fn cascade_sizing(&self) -> &SizingContext {
+    &self.sizing
+  }
+
+  /// Device pixels per CSS px, Blink's `EffectiveZoom`.
+  #[inline]
+  pub fn zoom(&self) -> f32 {
+    self.sizing.viewport.effective_dpr()
+  }
+
+  /// The computed font size in device pixels.
+  #[inline]
+  pub fn font_size(&self) -> f32 {
+    self.sizing.font_size
+  }
+
+  /// CSS px in device pixels.
+  #[inline]
+  pub(crate) fn to_device(&self, css_px: f32) -> f32 {
+    css_px * self.zoom()
+  }
+
+  /// The computed `color`, which `currentColor` stands for.
+  #[inline]
+  pub fn current_color(&self) -> AbsoluteColor {
+    self
+      .style
+      .inherited_data
+      .color
+      .resolve(AbsoluteColor::BLACK)
+  }
+
+  /// The box `offset-path` resolves against, for a box of `size`. Approximate: the query container
+  /// or the viewport stands for Blink's `GetReferenceBox`.
+  pub(crate) fn offset_path_box(&self, size: Size<f32>) -> Size<f32> {
+    let container = self.sizing.container_size;
+    let viewport = self.sizing.viewport.size;
+    let side = |container: Option<f32>, viewport: Option<u32>, side| {
+      container
+        .filter(|length| *length > 0.0)
+        .or(viewport.map(|length| length as f32))
+        .unwrap_or(side)
+    };
+
+    Size {
+      width: side(container.width, viewport.width, size.width),
+      height: side(container.height, viewport.height, size.height),
+    }
+  }
 }
 
 impl Deref for BoxStyle {
@@ -134,8 +240,8 @@ impl BoxStyle {
       resolved: Rc::new(ResolvedStyle {
         resources: Rc::new(resources),
         sizing,
-        current_color: AbsoluteColor::BLACK,
         style: ComputedStyle::default(),
+        font: None,
       }),
       text_decorations: AppliedTextDecorations::default(),
       collapsed_borders: false,
@@ -156,7 +262,7 @@ impl BoxStyle {
 
   /// This root with `color` as its `currentColor`.
   pub fn with_color(mut self, color: AbsoluteColor) -> Self {
-    Rc::make_mut(&mut self.resolved).current_color = color;
+    self.style_mut().set_current_color(color);
     self
   }
 
@@ -181,8 +287,7 @@ impl BoxStyle {
   #[cfg(feature = "svg")]
   pub(crate) fn share_clock(&mut self, host: &Self) {
     if let Some(shared) = Rc::get_mut(&mut Rc::make_mut(&mut self.resolved).resources) {
-      shared.time_ms = host.resources.time_ms;
-      shared.valid_until_ms = Rc::clone(&host.resources.valid_until_ms);
+      shared.host = Some(Rc::clone(&host.resources));
     }
   }
 }
@@ -205,10 +310,14 @@ impl RenderResources {
 
   /// Samples the time, which holds the render until the time the sample says it changes.
   pub(crate) fn sample_time<T>(&self, sample: impl FnOnce(u64) -> (T, u64)) -> T {
-    let (value, until) = sample(self.time_ms);
-    let valid_until = &self.valid_until_ms;
+    if let Some(host) = &self.host {
+      return host.sample_time(sample);
+    }
 
-    valid_until.set(valid_until.get().min(until));
+    let (value, until) = sample(self.time_ms);
+    let mut progress = self.progress.borrow_mut();
+
+    progress.valid_until_ms = progress.valid_until_ms.min(until);
     value
   }
 
@@ -216,7 +325,7 @@ impl RenderResources {
   /// read [`Self::time_ms`], which holds for that time alone.
   #[doc(hidden)]
   pub fn valid_until_ms(&self) -> u64 {
-    self.valid_until_ms.get()
+    self.progress.borrow().valid_until_ms
   }
 
   /// Whether to draw debug borders.
@@ -248,12 +357,13 @@ impl RenderResources {
     &self.stylesheet
   }
 
-  pub(crate) fn inline_cache(&self) -> &InlineLayoutCache {
-    &self.inline_cache
-  }
-
-  pub(crate) fn font_families(&self) -> &ExpandedFamilies {
-    &self.font_families
+  /// The face runs of `font` with `metrics` draw in, shared with recent ones.
+  pub(crate) fn share_face(&self, font: &SimpleFontData, metrics: RunMetrics) -> Rc<TextFace> {
+    self
+      .progress
+      .borrow_mut()
+      .inline_cache
+      .share_face(font, metrics)
   }
 
   /// The font `description` names, its fallback list shared across the render.
@@ -266,13 +376,19 @@ impl RenderResources {
 
   /// Blink's `FontFallbackMap::Get`: the fallback list `key` names, shared across the render.
   pub(crate) fn font_fallback_list(&self, key: &FontFallbackKey) -> Rc<FontFallbackList> {
-    let list = self.font_fallback_map.get(&self.fonts, key, &self.warnings);
-    if list.missing_monospace && !key.family.is_preset {
-      self.warnings.push_once(("family", "monospace"), || {
-        WarningKind::UnresolvedFontFamily {
-          family: "monospace".into(),
-        }
-      });
+    let list = self
+      .progress
+      .borrow_mut()
+      .font_fallback_map
+      .get(&self.fonts, key);
+    let monospace = (list.missing_monospace && !key.family.is_preset()).then_some("monospace");
+
+    for family in list.missing_family.as_deref().into_iter().chain(monospace) {
+      self
+        .warnings
+        .push_once(("family", family), || WarningKind::UnresolvedFontFamily {
+          family: family.into(),
+        });
     }
     list
   }
@@ -286,8 +402,8 @@ impl BoxStyle {
       resolved: Rc::new(ResolvedStyle {
         resources: Rc::clone(&parent.resources),
         sizing: parent.sizing.clone(),
-        current_color: parent.current_color,
         style: ComputedStyle::for_anonymous(&parent.style, &parent.sizing),
+        font: parent.font.clone(),
       }),
       text_decorations: parent.text_decorations.clone(),
       collapsed_borders: parent.collapsed_borders,
@@ -300,31 +416,9 @@ impl BoxStyle {
     }
   }
 
-  pub(crate) fn from_parent(
-    parent: &Self,
-    style: ComputedStyle,
-    sizing: SizingContext,
-    current_color: AbsoluteColor,
-  ) -> Self {
-    Self::from_resolved(
-      parent,
-      Rc::new(ResolvedStyle {
-        resources: Rc::clone(&parent.resources),
-        style,
-        sizing,
-        current_color,
-      }),
-    )
-  }
-
   pub(crate) fn from_resolved(parent: &Self, resolved: Rc<ResolvedStyle>) -> Self {
     Self {
-      text_decorations: parent.text_decorations.for_child(
-        &parent.style,
-        &resolved.style,
-        &resolved.sizing,
-        resolved.current_color,
-      ),
+      text_decorations: parent.text_decorations.for_child(&parent.style, &resolved),
       resolved,
       collapsed_borders: false,
       table_cell_style: parent.table_cell_style.clone(),
@@ -334,6 +428,11 @@ impl BoxStyle {
       #[cfg(feature = "svg")]
       svg_element: false,
     }
+  }
+
+  /// Measures the container units of its children by `size`.
+  pub(crate) fn set_container_size(&mut self, size: Size<Option<f32>>) {
+    Rc::make_mut(&mut self.resolved).sizing.container_size = size;
   }
 
   /// The style to change in place, copied first when another box shares it.
@@ -348,7 +447,7 @@ impl BoxStyle {
         .style
         .background_data
         .background_color
-        .resolve(self.current_color)
+        .resolve(self.current_color())
         .is_fully_transparent()
   }
 
@@ -364,6 +463,19 @@ impl BoxStyle {
 
 #[cfg(test)]
 impl BoxStyle {
+  /// A root styled with `css` and no registered fonts.
+  pub(crate) fn styled(css: &str) -> Self {
+    Self::root(
+      RenderResources::builder()
+        .fonts(Fonts::default().snapshot())
+        .stylesheet(Arc::new(StyleSheet::parse(css).expect("stylesheet parses")))
+        .build(),
+      SizingContext::builder()
+        .viewport(Viewport::default())
+        .build(),
+    )
+  }
+
   /// A context with no registered fonts whose `color` is `current_color`.
   pub(crate) fn with_current_color(current_color: AbsoluteColor) -> Self {
     Self::root(

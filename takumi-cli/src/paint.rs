@@ -87,9 +87,10 @@ impl PaintArgs {
          images,
          ..
        }| {
-        let tree = crate::logger::report(|warnings| {
-          paint_tree(document.render_options(viewport, &fonts, images), warnings)
-        })?;
+        let tree = crate::logger::report(
+          document.render_options(viewport, &fonts, images),
+          paint_tree,
+        )?;
         Ok(
           match format {
             PaintFormat::Json => self.json(&tree.document)?,

@@ -3,3 +3,4 @@
 takumi-core.opt-level = "z"
 takumi-svg.opt-level = "s"
 takumi-raster.opt-level = "s"
+siphasher.opt-level = "z"

@@ -1,13 +1,10 @@
 use std::{
-  cell::OnceCell,
   hash::{Hash, Hasher},
-  iter::repeat_with,
-  mem::take,
   ops::DerefMut,
 };
 
 use pdf_writer::{
-  Filter, Finish, Name, Ref,
+  Buf, Filter, Finish, Name, Ref,
   types::{FunctionShadingType, PostScriptOp},
 };
 use takumi_core::{
@@ -421,7 +418,6 @@ fn serialize_postscript_function(
   let root_ref = sc.new_ref();
   let (min, max) = (properties.min, properties.max);
   let stops = padded_stops(properties.stops);
-  let branches: Vec<_> = repeat_with(OnceCell::new).take(stops.len()).collect();
   // Stack: x y
   let mut code = match properties.gradient_type {
     // Ignore the y coordinate. We account for it in the gradient transform.
@@ -451,9 +447,8 @@ fn serialize_postscript_function(
   };
 
   encode_spread_method(min, max, &mut code, properties.spread_method);
-  code.extend(stop_code(&stops, min, max, &branches, use_opacities));
 
-  let encoded = PostScriptOp::encode(&code);
+  let encoded = encode_stops(&code, &stops, min, max, use_opacities);
   sc.register_limits(encoded.limits());
   let encoded = sc.compress(&encoded);
   let mut object = sc.new_chunk();
@@ -611,19 +606,15 @@ fn padded_stops(stops: &[Stop]) -> Vec<Stop> {
   stops
 }
 
-/// Postscript code that, given an x coordinate between the min and max of a gradient, returns the
-/// color between the two stops it lies in. Each pair of stops tests for its own part and leaves the
-/// rest to the pair after it, so the code is written from the last stop back. A conditional borrows
-/// its two branches from `branches`.
-fn stop_code<'a>(
+/// `code` followed by Postscript code that, given an x coordinate between the min and max of a
+/// gradient, returns the color between the two stops it lies in.
+fn encode_stops(
+  code: &[PostScriptOp<'_>],
   stops: &[Stop],
   min: f32,
   max: f32,
-  branches: &'a [OnceCell<[Vec<PostScriptOp<'a>>; 2]>],
   use_opacities: bool,
-) -> Vec<PostScriptOp<'a>> {
-  use pdf_writer::types::PostScriptOp::*;
-
+) -> Buf {
   let components = |stop: &Stop| {
     if use_opacities {
       vec![stop.opacity.get()]
@@ -631,28 +622,43 @@ fn stop_code<'a>(
       stop.color.to_pdf_color()
     }
   };
-  let position = |stop: &Stop| min + (max - min) * stop.offset.get();
-  let Some(last) = stops.last() else {
-    return Vec::new();
-  };
-  let mut code: Vec<_> = components(last).into_iter().map(Real).collect();
+  let pieces: Vec<_> = stops
+    .windows(2)
+    .map(|pair| {
+      let [start, end] = [&pair[0], &pair[1]].map(|stop| min + (max - min) * stop.offset.get());
 
-  for (pair, branch) in stops.windows(2).zip(branches).rev() {
-    let end = position(&pair[1]);
-    let [between, after] = branch.get_or_init(|| {
-      let between = interpolate(
-        &components(&pair[0]),
-        &components(&pair[1]),
-        position(&pair[0]),
+      (
         end,
-      );
+        interpolate(&components(&pair[0]), &components(&pair[1]), start, end),
+      )
+    })
+    .collect();
+  let last: Vec<_> = stops
+    .last()
+    .into_iter()
+    .flat_map(components)
+    .map(PostScriptOp::Real)
+    .collect();
 
-      [between, take(&mut code)]
-    });
+  encode_pieces(code, &pieces, &last)
+}
 
-    code = vec![Dup, Real(end), Le, IfElse(between, after)];
+/// `code`, then each of `pieces` up to the x coordinate it ends at, then `rest`. A conditional
+/// borrows the code of both its branches, so each piece from the last back is wrapped around the
+/// ones after it in a call of its own, as deep as [`MAX_POSTSCRIPT_STOPS`] allows.
+fn encode_pieces(
+  code: &[PostScriptOp<'_>],
+  pieces: &[(f32, Vec<PostScriptOp<'_>>)],
+  rest: &[PostScriptOp<'_>],
+) -> Buf {
+  use pdf_writer::types::PostScriptOp::*;
+
+  match pieces {
+    [] => PostScriptOp::encode(&[code, rest].concat()),
+    [before @ .., (end, piece)] => {
+      encode_pieces(code, before, &[Dup, Real(*end), Le, IfElse(piece, rest)])
+    }
   }
-  code
 }
 
 /// Postscript code that turns an x coordinate between `min` and `max` into the color between `c0`

@@ -1,9 +1,8 @@
 //! Fonts for shaping tests.
 
-use std::{fs::read, path::Path, rc::Rc};
+use std::{fs::read, path::Path};
 
 use crate::{
-  font_style::ExpandedFontFamily,
   fonts::{
     font::Font,
     font_description::{FontDescription, FontFallbackKey, FontSelectionDescription},
@@ -17,8 +16,6 @@ use crate::{
 
 pub(crate) const GEIST: &str = "../assets/fonts/geist/Geist[wght].woff2";
 pub(crate) const GEIST_MONO: &str = "../assets/fonts/geist/GeistMono[wght].woff2";
-pub(crate) const NOTO_SANS_DEVANAGARI: &str =
-  "../assets/fonts/noto-sans/noto-sans-devanagari-v30-devanagari-regular.woff2";
 pub(crate) const NOTO_SANS_TC: &str =
   "../assets/fonts/noto-sans/NotoSansTC-VariableFont_wght.woff2";
 pub(crate) const TWEMOJI: &str = "../assets/fonts/twemoji/TwemojiMozilla-colr.woff2";
@@ -43,7 +40,7 @@ pub(crate) fn font(fonts: &Fonts, family: &str) -> Font {
     fonts,
     FontDescription {
       fallback: FontFallbackKey {
-        family: Rc::new(ExpandedFontFamily::expand(&family)),
+        family,
         selection: FontSelectionDescription::for_request(FontSelectionRequest::new(
           NORMAL_WEIGHT_VALUE,
           NORMAL_WIDTH_VALUE,

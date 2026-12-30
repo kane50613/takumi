@@ -7,8 +7,8 @@ use crate::{
   math::{NEARLY_ZERO, clamp_to_finite, nearly_zero},
   style::{
     AbsoluteColor, ColorInput, ColorInterpolationMethod, FromCss, GradientStop, Length,
-    ParseResult, PositionValue, ResolvedGradientItem, SizingContext, StopPosition, ToCss,
-    parse_nested_block, unexpected_token,
+    ParseResult, PositionValue, ResolvedGradientItem, StopPosition, ToCss, parse_nested_block,
+    unexpected_token,
   },
 };
 
@@ -79,7 +79,10 @@ pub(crate) fn parse_gradient_function<'i, T: FromCss<'i>>(
   input: &mut Parser<'i>,
   [name, repeating_name]: [&str; 2],
 ) -> ParseResult<'i, bool> {
-  let function = input.expect_function()?;
+  let token = input.next()?;
+  let Token::Function(function) = token else {
+    return Err(unexpected_token!(T, token));
+  };
 
   if function.eq_ignore_ascii_case(name) {
     return Ok(false);
@@ -89,7 +92,7 @@ pub(crate) fn parse_gradient_function<'i, T: FromCss<'i>>(
     return Ok(true);
   }
 
-  Err(unexpected_token!(T, &Token::Function(function.clone())))
+  Err(unexpected_token!(T, token))
 }
 
 /// Appends `at <center>` to a gradient prelude unless the center is the default.
@@ -203,12 +206,12 @@ impl StopPosition {
   /// resolves it: a percentage as it is, and any other length divided by `length`, or 0 for a line
   /// of no length. Each first clamps to finite floats, as `ComputePercentage<float>` and
   /// `ComputeLength<float>` do.
-  fn offset(self, sizing: &SizingContext, length: f32) -> f32 {
-    match self.0 {
-      Length::Percentage(percentage) => clamp_to_finite(percentage) / 100.0,
+  fn offset(&self, zoom: f32, length: f32) -> f32 {
+    match &self.0 {
+      &Length::Percentage(percentage) => clamp_to_finite(percentage) / 100.0,
       position => {
         if length > 0.0 {
-          clamp_to_finite(position.to_px_unclamped(sizing, length)) / length
+          clamp_to_finite(position.used_px_unclamped(zoom, length)) / length
         } else {
           0.0
         }
@@ -237,7 +240,7 @@ impl ResolvedGradientItem {
   pub fn resolve(
     stops: &[GradientStop],
     length: f32,
-    sizing: &SizingContext,
+    zoom: f32,
     current_color: AbsoluteColor,
   ) -> SmallVec<[Self; 4]> {
     let mut resolved: SmallVec<[(Self, bool); 4]> = SmallVec::with_capacity(stops.len());
@@ -250,7 +253,7 @@ impl ResolvedGradientItem {
             offset: 0.0,
             color: color.resolve(current_color).to_rgba8(),
           },
-          hint.clone(),
+          hint.as_ref(),
         ),
         GradientStop::Hint(hint) => {
           let follows_a_stop = matches!(resolved.last(), Some((Self::Stop { .. }, _)));
@@ -261,11 +264,11 @@ impl ResolvedGradientItem {
             continue;
           }
 
-          (Self::Hint(0.0), Some(hint.clone()))
+          (Self::Hint(0.0), Some(hint))
         }
       };
       let offset = match position {
-        Some(position) => Some(position.offset(sizing, length)),
+        Some(position) => Some(position.offset(zoom, length)),
         None if resolved.is_empty() => Some(0.0),
         None if index == stops.len() - 1 => Some(1.0),
         None => None,
@@ -420,10 +423,7 @@ impl ResolvedGradientItem {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::{
-    style::{Color, FromCssStr, Length, LinearGradient, StopPosition},
-    viewport::Viewport,
-  };
+  use crate::style::{Color, FromCssStr, Length, LinearGradient, StopPosition};
 
   #[derive(Debug, Clone, PartialEq)]
   struct ResolvedStop {
@@ -434,10 +434,9 @@ mod tests {
   fn resolve(
     stops: &[GradientStop],
     length: f32,
-    sizing: &SizingContext,
     interpolation: ColorInterpolationMethod,
   ) -> Vec<ResolvedStop> {
-    let items = ResolvedGradientItem::resolve(stops, length, sizing, Color::black().into());
+    let items = ResolvedGradientItem::resolve(stops, length, 1.0, Color::black().into());
 
     ResolvedGradientItem::replace_hints(&items, interpolation)
       .into_iter()
@@ -465,20 +464,7 @@ mod tests {
       },
     ];
 
-    let sizing = SizingContext::builder()
-      .viewport(Viewport::new((40, 40)))
-      .build();
-
-    let width = sizing.viewport.size.width;
-
-    assert!(width.is_some());
-
-    let resolved = resolve(
-      &stops,
-      width.unwrap_or_default() as f32,
-      &sizing,
-      ColorInterpolationMethod::LEGACY,
-    );
+    let resolved = resolve(&stops, 40.0, ColorInterpolationMethod::LEGACY);
 
     assert_eq!(
       resolved[0],
@@ -522,16 +508,7 @@ mod tests {
       },
     ];
 
-    let sizing = SizingContext::builder()
-      .viewport(Viewport::new((40, 40)))
-      .build();
-
-    let resolved = resolve(
-      &stops,
-      sizing.viewport.size.width.unwrap_or_default() as f32,
-      &sizing,
-      ColorInterpolationMethod::LEGACY,
-    );
+    let resolved = resolve(&stops, 40.0, ColorInterpolationMethod::LEGACY);
 
     assert_eq!(
       resolved.as_slice(),
@@ -542,11 +519,11 @@ mod tests {
         },
         ResolvedStop {
           color: Color([0, 255, 0, 255]),
-          position: sizing.viewport.size.width.unwrap_or_default() as f32 / 2.0,
+          position: 40.0 / 2.0,
         },
         ResolvedStop {
           color: Color([0, 0, 255, 255]),
-          position: sizing.viewport.size.width.unwrap_or_default() as f32,
+          position: 40.0,
         },
       ]
     );
@@ -554,11 +531,7 @@ mod tests {
 
   fn resolve_on_100px(css: &str) -> Vec<ResolvedStop> {
     let gradient = LinearGradient::from_css_str(css).unwrap_or_else(|_| panic!("{css}"));
-    let sizing = SizingContext::builder()
-      .viewport(Viewport::new((100, 100)))
-      .build();
-
-    resolve(&gradient.stops, 100.0, &sizing, gradient.interpolation)
+    resolve(&gradient.stops, 100.0, gradient.interpolation)
   }
 
   /// Blink mixes a hint's stops in sRGB unless the author wrote a method, even where modern colors

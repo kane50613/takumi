@@ -1,6 +1,6 @@
 //! Blink's [`FontFallbackList`](https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/platform/fonts/font_fallback_list.cc), resolving every family up front; approximate, see #2001.
 
-use std::{cell::OnceCell, rc::Rc};
+use std::rc::Rc;
 
 use super::{
   font_cache::FontCache,
@@ -14,7 +14,6 @@ use super::{
   simple_font_data::SimpleFontData,
 };
 use crate::{
-  diagnostics::{WarningKind, Warnings},
   resources::font::Fonts,
   style::{FontFamilyToken, GenericFamilyType},
 };
@@ -70,17 +69,19 @@ pub(crate) struct FontFallbackList {
   /// Blink's `PrimaryFont()->GetShapeCache()`.
   pub(crate) shape_cache: ShapeCache,
   /// Blink's `cached_primary_simple_font_data_with_space_`.
-  primary_with_space: OnceCell<Option<Rc<SimpleFontData>>>,
+  primary_with_space: Option<Rc<SimpleFontData>>,
   /// Blink's `cached_primary_simple_font_data_with_digit_zero_`.
-  primary_with_digit_zero: OnceCell<Option<Rc<SimpleFontData>>>,
+  primary_with_digit_zero: Option<Rc<SimpleFontData>>,
   /// Whether the registry the list resolved from holds a pending face.
   has_pending_faces: bool,
   /// A preset and an explicit request can share the list. Only the latter should warn.
   pub(crate) missing_monospace: bool,
+  /// The first family the key names, when no loaded face has it.
+  pub(crate) missing_family: Option<String>,
 }
 
 impl FontFallbackList {
-  pub(crate) fn new(fonts: &Fonts, key: &FontFallbackKey, warnings: &Warnings) -> Self {
+  pub(crate) fn new(fonts: &Fonts, key: &FontFallbackKey) -> Self {
     let simple_font_data = |face: FontPlatformData| {
       SimpleFontData::new(face, key.computed_size, key.specified_size).map(Rc::new)
     };
@@ -126,12 +127,12 @@ impl FontFallbackList {
 
     font_list.extend(standard);
 
-    let list = Self {
+    let mut list = Self {
       font_list,
       font_cache,
       shape_cache: ShapeCache::default(),
-      primary_with_space: OnceCell::new(),
-      primary_with_digit_zero: OnceCell::new(),
+      primary_with_space: None,
+      primary_with_digit_zero: None,
       has_pending_faces: fonts.has_pending_faces(),
       missing_monospace: key
         .family
@@ -140,26 +141,23 @@ impl FontFallbackList {
         && fonts
           .missing_requested_families(key, false)
           .any(|family| family == "monospace"),
+      missing_family: None,
     };
 
-    Self::report_missing_families(
-      warnings,
-      fonts,
-      key,
-      list.primary_simple_font_data().as_deref(),
-    );
+    list.primary_with_space = list.determine_primary_simple_font_data(' ');
+    list.primary_with_digit_zero = list.determine_primary_simple_font_data('0');
+    list.missing_family = Self::missing_family(fonts, key, list.primary_with_space.as_deref());
 
     list
   }
 
-  /// Logs the families `key` names that no loaded face has: the first, the one the style asks
-  /// for, as a warning, and the rest at debug level with the family text falls back to.
-  fn report_missing_families(
-    warnings: &Warnings,
+  /// The first family `key` names, the one the style asks for, when no loaded face has it. Logs
+  /// the later ones that miss at debug level with the family text falls back to.
+  fn missing_family(
     fonts: &Fonts,
     key: &FontFallbackKey,
     primary: Option<&SimpleFontData>,
-  ) {
+  ) -> Option<String> {
     let missing: Vec<&str> = fonts.missing_families(key).collect();
     // Blink reads `-apple-system` and `BlinkMacSystemFont` as `system-ui`, a generic family.
     let asks_for_first = matches!(
@@ -170,20 +168,11 @@ impl FontFallbackList {
             .iter()
             .any(|alias| name.eq_ignore_ascii_case(alias))
     );
-    let later = if asks_for_first {
-      warnings.push_once(("family", missing[0]), || {
-        WarningKind::UnresolvedFontFamily {
-          family: missing[0].to_owned(),
-        }
-      });
-
-      &missing[1..]
-    } else {
-      &missing[..]
-    };
+    let (first, later) = missing.split_at(usize::from(asks_for_first));
+    let first = first.first().map(|&family| family.to_owned());
 
     if later.is_empty() || !log::log_enabled!(target: "takumi::font", log::Level::Debug) {
-      return;
+      return first;
     }
 
     let used = primary
@@ -200,6 +189,7 @@ impl FontFallbackList {
       "no face is loaded for font-family {}, so text uses {used}",
       later.join(", ")
     );
+    first
   }
 
   /// Whether the registry the list resolved from holds a pending face.
@@ -213,19 +203,13 @@ impl FontFallbackList {
   }
 
   /// Blink's `PrimarySimpleFontDataWithSpace`: the font metrics come from.
-  pub(crate) fn primary_simple_font_data(&self) -> Option<Rc<SimpleFontData>> {
-    self
-      .primary_with_space
-      .get_or_init(|| self.determine_primary_simple_font_data(' '))
-      .clone()
+  pub(crate) fn primary_simple_font_data(&self) -> Option<&Rc<SimpleFontData>> {
+    self.primary_with_space.as_ref()
   }
 
   /// Blink's `PrimarySimpleFontDataWithDigitZero`: the font `ch` measures.
-  pub(crate) fn primary_simple_font_data_with_digit_zero(&self) -> Option<Rc<SimpleFontData>> {
-    self
-      .primary_with_digit_zero
-      .get_or_init(|| self.determine_primary_simple_font_data('0'))
-      .clone()
+  pub(crate) fn primary_simple_font_data_with_digit_zero(&self) -> Option<&Rc<SimpleFontData>> {
+    self.primary_with_digit_zero.as_ref()
   }
 
   /// Blink's `DeterminePrimarySimpleFontDataCore`; approximate, the last resort where Blink takes a pending font's loading fallback.

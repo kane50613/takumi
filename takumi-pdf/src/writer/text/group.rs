@@ -5,8 +5,8 @@ use crate::{
     text::{Font, FontContainer, PDFGlyph, cid::Cid, type3::ColoredGlyph},
   },
 };
-use icu_normalizer::DecomposingNormalizerBorrowed;
 use smallvec::SmallVec;
+use takumi_core::text::normalize::decompose;
 
 pub(crate) struct Mapped<'a> {
   pub glyph: &'a PdfGlyph,
@@ -105,7 +105,6 @@ fn cluster_unicode(
     return (Vec::new(), Vec::new());
   }
 
-  let nfd = DecomposingNormalizerBorrowed::new_nfd();
   let mut unicode = vec![None; glyphs.len()];
   let mut reordered = Vec::new();
   let mut start = 0;
@@ -120,7 +119,7 @@ fn cluster_unicode(
 
     if end - start > 1 {
       let cluster = &text[range.start..range.end];
-      let mut rest = nfd.normalize(cluster).chars().collect::<Vec<_>>();
+      let mut rest = decompose(cluster).chars().collect::<Vec<_>>();
       let mut uncovered = Vec::new();
 
       for (index, glyph) in (start..end).zip(&glyphs[start..end]) {
@@ -129,7 +128,7 @@ fn cluster_unicode(
           continue;
         };
 
-        for decomposed in nfd.normalize(character.encode_utf8(&mut [0; 4])).chars() {
+        for decomposed in decompose(character.encode_utf8(&mut [0; 4])).chars() {
           if let Some(at) = rest.iter().position(|&left| left == decomposed) {
             rest.remove(at);
           }
@@ -155,7 +154,7 @@ fn cluster_unicode(
         .collect::<String>();
       // A glyph left to the whole cluster's text reads it a second time.
       let reads_as_cluster =
-        shown.iter().all(Option::is_some) && nfd.normalize(&read) == nfd.normalize(cluster);
+        shown.iter().all(Option::is_some) && decompose(&read) == decompose(cluster);
 
       // A right-to-left cluster shows its glyphs backwards, which a viewer undoes itself.
       if !reads_as_cluster && !cluster.chars().any(is_right_to_left) {
@@ -179,10 +178,7 @@ fn split_over(text: &str, glyphs: &mut [Option<String>]) {
   let mut characters = text.chars().collect::<Vec<_>>();
 
   if characters.len() < glyphs.len() {
-    characters = DecomposingNormalizerBorrowed::new_nfd()
-      .normalize(text)
-      .chars()
-      .collect();
+    characters = decompose(text).chars().collect();
   }
 
   let shares = characters.len().min(glyphs.len());

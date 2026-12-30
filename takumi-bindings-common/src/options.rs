@@ -78,11 +78,9 @@ impl RenderOptions {
     &mut self,
     cache: &Cache,
     document: Vec<String>,
-    warnings: &Warnings,
   ) -> Result<Arc<StyleSheet>, CssSourceError> {
     let css = css_or_stylesheets(self.css.take(), self.stylesheets.take());
     stylesheet(
-      warnings,
       cache,
       append_css(css, document),
       self.keyframes.take().unwrap_or_default(),
@@ -111,12 +109,14 @@ pub struct Image<'f> {
   pub cache: &'f Cache,
   pub stylesheet: Arc<StyleSheet>,
   pub images: HashMap<Arc<str>, DecodedImage>,
+  /// What reading the source warned of, which the render adds to.
+  pub warnings: Warnings,
 }
 
 impl<'f> Image<'f> {
-  pub fn encode(self, warnings: &Warnings) -> Result<Vec<u8>, Error> {
+  pub fn encode(self) -> Result<Vec<u8>, Error> {
     let format = self.options.encoding();
-    let image = render(self.raster()?, warnings)?;
+    let image = render(self.raster()?)?;
     let Some(format) = format else {
       return Ok(image.into_raw());
     };
@@ -126,22 +126,23 @@ impl<'f> Image<'f> {
   }
   /// The raster options for drawing the source under these options.
   pub fn raster(self) -> Result<RasterRenderOptions<'f>, Error> {
-    Ok(
-      RasterRenderOptions::builder()
-        .viewport(self.options.viewport())
-        .draw_debug_border(self.options.draw_debug_border.unwrap_or_default())
-        .dithering(self.options.dithering.unwrap_or_default())
-        .time_ms(time_ms(self.options.time_ms))
-        .font_families(self.options.font_families.map(FontFamily::from_names))
-        .lang(parse_lang(self.options.lang.as_deref())?)
-        .images(self.images)
-        .grapheme_images(self.options.grapheme_images.unwrap_or_default())
-        .cache(self.cache.clone())
-        .stylesheet(self.stylesheet)
-        .fonts(self.fonts)
-        .node(self.node)
-        .build(),
-    )
+    let mut options = RasterRenderOptions::builder()
+      .viewport(self.options.viewport())
+      .draw_debug_border(self.options.draw_debug_border.unwrap_or_default())
+      .dithering(self.options.dithering.unwrap_or_default())
+      .time_ms(time_ms(self.options.time_ms))
+      .font_families(self.options.font_families.map(FontFamily::from_names))
+      .lang(parse_lang(self.options.lang.as_deref())?)
+      .images(self.images)
+      .grapheme_images(self.options.grapheme_images.unwrap_or_default())
+      .cache(self.cache.clone())
+      .stylesheet(self.stylesheet)
+      .fonts(self.fonts)
+      .node(self.node)
+      .build();
+
+    options.warnings = self.warnings;
+    Ok(options)
   }
 
   /// The options for drawing the source as SVG, which has a device pixel ratio of 1.
@@ -206,18 +207,19 @@ pub struct Animation<'f> {
   frames: Vec<(RasterRenderOptions<'f>, u32)>,
   fps: u32,
   format: AnimationFormat,
+  warnings: Warnings,
 }
 
 impl Animation<'_> {
-  pub fn needs(self, warnings: &Warnings) -> RenderNeeds {
+  pub fn needs(self) -> RenderNeeds {
     self
       .frames
       .into_iter()
-      .map(|(options, _)| needs(options, warnings))
+      .map(|(options, _)| needs(options))
       .collect()
   }
 
-  pub fn encode(self, warnings: &Warnings) -> Result<Vec<u8>, Error> {
+  pub fn encode(self) -> Result<Vec<u8>, Error> {
     let scenes = self
       .frames
       .into_iter()
@@ -229,7 +231,7 @@ impl Animation<'_> {
       })
       .collect::<Vec<_>>();
     let mut bytes = Vec::new();
-    write_animation(&scenes, self.fps, self.format, &mut bytes, warnings)?;
+    write_animation(&scenes, self.fps, self.format, &mut bytes, &self.warnings)?;
     Ok(bytes)
   }
 }
@@ -257,7 +259,6 @@ impl<S> RenderAnimationOptions<S> {
       .collect::<Result<Vec<_>, E>>()?;
     let css = css_or_stylesheets(self.css.take(), self.stylesheets.take());
     let sheet = stylesheet(
-      warnings,
       cache,
       append_css(css, document),
       self.keyframes.take().unwrap_or_default(),
@@ -272,7 +273,7 @@ impl<S> RenderAnimationOptions<S> {
     let frames = nodes
       .into_iter()
       .map(|(node, duration)| {
-        let options = RasterRenderOptions::builder()
+        let mut options = RasterRenderOptions::builder()
           .viewport(viewport)
           .draw_debug_border(self.draw_debug_border.unwrap_or_default())
           .font_families(font_families.clone())
@@ -284,6 +285,8 @@ impl<S> RenderAnimationOptions<S> {
           .fonts(fonts)
           .node(node)
           .build();
+
+        options.warnings = warnings.clone();
         (options, duration)
       })
       .collect();
@@ -294,6 +297,7 @@ impl<S> RenderAnimationOptions<S> {
         .format
         .unwrap_or_default()
         .raster(self.quality, self.lossless),
+      warnings: warnings.clone(),
     })
   }
 }

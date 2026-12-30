@@ -68,11 +68,9 @@ impl MeasuredNode {
       let layout = results.layout(node.id);
       let transform = base
         * Affine::translation(layout.location.x, layout.location.y)
-        * node.context.style.local_transform(
-          layout.size.width,
-          layout.size.height,
-          &node.context.sizing,
-        );
+        * node
+          .context
+          .local_transform(layout.size.width, layout.size.height);
       let own_content = OwnContent::of_fragment(node, results.fragment_items(node.id, 0));
       let font_style = SizedFontStyle::from_style(&node.context.style, &node.context);
       let items = own_content.fragment_items(&font_style).filter(|_| {

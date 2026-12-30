@@ -128,7 +128,7 @@ pub(crate) fn draw_image(
   canvas: &mut Canvas,
   layout: Layout,
 ) -> Result<()> {
-  let (width, height) = image.size(&context.sizing);
+  let (width, height) = image.size(context.zoom());
   let replaced = BoxPainter::new(context, layout).replaced_content(Size { width, height });
   let content_offset = layout.content_box_offset();
   let (crop_origin, crop) = match replaced.clip {
@@ -328,12 +328,7 @@ mod tests {
       .node(node)
       .build();
 
-    render(options, &takumi_core::diagnostics::Warnings::empty())
-      .unwrap()
-      .into_raw()
-      .as_chunks()
-      .0
-      .to_vec()
+    render(options).unwrap().into_raw().as_chunks().0.to_vec()
   }
 
   /// `pixmap` sampled bilinearly at each pixel centre of a `width` by `height` draw under

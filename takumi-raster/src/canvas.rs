@@ -129,12 +129,6 @@ pub(crate) struct DrawTarget<'a> {
   pub glyphs: &'a GlyphCache,
 }
 
-#[cfg(test)]
-thread_local! {
-  /// The pixels of the layers this thread has taken.
-  pub(crate) static LAYER_PIXELS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-}
-
 /// A canvas that can be used to draw images onto.
 pub(crate) struct Canvas {
   pub(crate) transform: Affine,
@@ -145,6 +139,9 @@ pub(crate) struct Canvas {
   cache: Cache,
   /// What the filters painted onto it may still draw.
   pub(crate) budget: PixelBudget,
+  /// The pixels of the layers it has taken.
+  #[cfg(test)]
+  pub(crate) layer_pixels: u64,
 }
 
 pub(crate) struct CanvasSubcanvas {
@@ -175,6 +172,8 @@ impl Canvas {
       constraint_mask_stack: Vec::new(),
       cache,
       budget: PixelBudget::default(),
+      #[cfg(test)]
+      layer_pixels: 0,
     })
   }
 
@@ -210,8 +209,6 @@ impl Canvas {
       return Err(Error::InvalidViewport);
     }
 
-    #[cfg(test)]
-    LAYER_PIXELS.set(LAYER_PIXELS.get() + u64::from(size.width) * u64::from(size.height));
     Pixmap::new(size).ok_or_else(dimension_mismatch)
   }
 
@@ -233,6 +230,11 @@ impl Canvas {
       width: bounds.width,
       height: bounds.height,
     })?;
+
+    #[cfg(test)]
+    {
+      self.layer_pixels += u64::from(bounds.width) * u64::from(bounds.height);
+    }
 
     if bounds == self.viewport().placement() {
       return Ok(CanvasSubcanvas {

@@ -12,6 +12,7 @@ members = [
   "takumi-bindings-common",
   "takumi-napi",
   "takumi-wasm",
+  "takumi-wasm/bindings",
   "example/rust",
 ]
 # cargo doesn't need this. tegami reads every Cargo.toml under a member, so
@@ -183,6 +184,9 @@ opt-level = 3
 [profile.release.package."takumi-bindings-common"]
 opt-level = "z"
 
+[profile.release.package."takumi-wasm-bindings"]
+opt-level = "z"
+
 [profile.bench]
 debug = true
 strip = "debuginfo"
@@ -264,9 +268,10 @@ rev = "d493ee3fdfbe7704892c65c8452f826cc57fd44d"
 git = "https://github.com/kane50613/fontations"
 rev = "d493ee3fdfbe7704892c65c8452f826cc57fd44d"
 
-# The fork gates the AAT tables (`morx`, `mort`, `kerx`, `ankr`, `trak`) behind `aat`
-# synthesized legacy Arabic lookups behind `arabic_fallback`, and the formats with 24-bit glyph IDs
-# behind `wide_glyph_ids`, all off in takumi.
+# The fork gates the AAT tables (`morx`, `mort`, `kerx`, `ankr`, `trak`) behind `aat`, synthesized
+# legacy Arabic lookups behind `arabic_fallback`, the formats with 24-bit glyph IDs behind
+# `wide_glyph_ids`, and its own tables of Unicode properties that ICU4X has too behind
+# `builtin_properties`, all off in takumi. The tables it keeps are unpacked on first use.
 [patch.crates-io.harfrust]
 git = "https://github.com/kane50613/harfrust"
-rev = "2492964295bd0607d17ec8153e3e445ff91748ba"
+rev = "83979c4868ff8de0057b4de182b8c0ff2ef396c6"

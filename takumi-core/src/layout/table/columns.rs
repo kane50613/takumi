@@ -11,7 +11,7 @@ use crate::{
   },
   layout_unit::LayoutUnit,
   sort_key::sort_by_key,
-  style::{BoxSizing, ComputedStyle, Display, Length, SizingContext, Visibility},
+  style::{BoxSizing, ComputedStyle, Display, Length, Visibility},
 };
 
 /// Blink's `TableTypes::kTableMaxInlineSize`.
@@ -29,11 +29,11 @@ pub(super) enum TableLength {
 }
 
 impl TableLength {
-  pub(super) fn of(length: Option<Length>, sizing: &SizingContext) -> Self {
+  pub(super) fn of(length: Option<&Length>, zoom: f32) -> Self {
     match length {
       None | Some(Length::Auto) => Self::Other,
-      Some(Length::Percentage(percent)) => Self::Percent(percent),
-      Some(length) => match length.to_layout_length(sizing) {
+      Some(Length::Percentage(percent)) => Self::Percent(*percent),
+      Some(length) => match length.to_layout_length(zoom) {
         LayoutLength::Fixed(px) => Self::Fixed(LayoutUnit::from_float(px)),
         LayoutLength::Percent(fraction) => Self::Percent(fraction * 100.0),
         _ => Self::Other,
@@ -66,7 +66,7 @@ struct InlineSizes {
 }
 
 impl InlineSizes {
-  fn of(style: &ComputedStyle, sizing: &SizingContext, border_padding: LayoutUnit) -> Self {
+  fn of(style: &ComputedStyle, zoom: f32, border_padding: LayoutUnit) -> Self {
     let box_data = &style.box_data;
     let content_box = box_data.box_sizing == BoxSizing::ContentBox;
     let with_border_padding = |size: LayoutUnit| {
@@ -76,9 +76,9 @@ impl InlineSizes {
         size.max(border_padding)
       }
     };
-    let width = TableLength::of(box_data.width.as_length(), sizing);
-    let max_length = TableLength::of(box_data.max_width.as_length(), sizing);
-    let min_inline_size = TableLength::of(box_data.min_width.as_length(), sizing)
+    let width = TableLength::of(box_data.width.as_length(), zoom);
+    let max_length = TableLength::of(box_data.max_width.as_length(), zoom);
+    let min_inline_size = TableLength::of(box_data.min_width.as_length(), zoom)
       .fixed()
       .map(with_border_padding);
     let max_inline_size = max_length
@@ -124,12 +124,12 @@ impl CellInlineConstraint {
   /// content `min_max` measured only when a table that is not fixed needs it.
   pub(super) fn of(
     style: &ComputedStyle,
-    sizing: &SizingContext,
+    zoom: f32,
     is_fixed_layout: bool,
     border_padding: LayoutUnit,
     min_max: impl FnOnce() -> (LayoutUnit, LayoutUnit),
   ) -> Self {
-    let sizes = InlineSizes::of(style, sizing, border_padding);
+    let sizes = InlineSizes::of(style, zoom, border_padding);
     // Measured lazily: a fixed table with a fixed `width` never needs the content.
     let mut measure = Some(min_max);
     let mut cached = None;
@@ -219,11 +219,11 @@ impl Column {
   /// Blink's `TableTypes::CreateColumn` for a `<col>` or `<colgroup>` of `style`.
   fn of(
     style: &ComputedStyle,
-    sizing: &SizingContext,
+    zoom: f32,
     default_inline_size: Option<LayoutUnit>,
     is_table_fixed: bool,
   ) -> Self {
-    let sizes = InlineSizes::of(style, sizing, LayoutUnit::ZERO);
+    let sizes = InlineSizes::of(style, zoom, LayoutUnit::ZERO);
     let mut inline_size = sizes.inline_size.or(default_inline_size);
 
     if let (Some(min), Some(size)) = (sizes.min_inline_size, inline_size) {
@@ -389,14 +389,14 @@ pub(super) fn visit_columns<V: ColumnVisitor>(
 }
 
 /// Blink's `ColumnConstraintsBuilder`: the constraints `<col>` and `<colgroup>` widths set.
-struct ColumnElementConstraints<'s> {
+struct ColumnElementConstraints {
   columns: Vec<Column>,
-  sizing: &'s SizingContext,
+  zoom: f32,
   is_fixed_layout: bool,
   group: Option<Column>,
 }
 
-impl ColumnVisitor for ColumnElementConstraints<'_> {
+impl ColumnVisitor for ColumnElementConstraints {
   fn visit_column(&mut self, column: BoxRef<'_>, __start: usize, span: usize) {
     let default_inline_size = self
       .group
@@ -404,7 +404,7 @@ impl ColumnVisitor for ColumnElementConstraints<'_> {
       .and_then(|group| group.max_inline_size);
     let constraint = Column::of(
       &column.context.style,
-      self.sizing,
+      self.zoom,
       default_inline_size,
       self.is_fixed_layout,
     );
@@ -415,7 +415,7 @@ impl ColumnVisitor for ColumnElementConstraints<'_> {
   fn enter_group(&mut self, group: BoxRef<'_>, _start: usize) {
     self.group = Some(Column::of(
       &group.context.style,
-      self.sizing,
+      self.zoom,
       None,
       self.is_fixed_layout,
     ));
@@ -446,7 +446,7 @@ impl ColumnConstraints {
   ) -> Self {
     let mut builder = ColumnElementConstraints {
       columns: Vec::new(),
-      sizing: &table.context.sizing,
+      zoom: table.context.zoom(),
       is_fixed_layout,
       group: None,
     };

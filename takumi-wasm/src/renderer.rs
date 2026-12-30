@@ -42,7 +42,7 @@ impl Renderer {
       options.map(Into::into),
       Pass::Render,
       None,
-      |image, warnings, _| image.encode(warnings).map_err(map_error),
+      |image, _| image.encode().map_err(map_error),
     )
   }
 
@@ -58,9 +58,7 @@ impl Renderer {
       options.map(Into::into),
       Pass::Render,
       None,
-      |image, warnings, _| {
-        takumi_svg::render(image.svg().map_err(map_error)?, warnings).map_err(map_error)
-      },
+      |image, _| takumi_svg::render(image.svg().map_err(map_error)?).map_err(map_error),
     )
   }
 
@@ -76,8 +74,8 @@ impl Renderer {
       options.map(Into::into),
       Pass::Render,
       None,
-      |image, warnings, _| {
-        let layout = measure(image.raster().map_err(map_error)?, warnings).map_err(map_error)?;
+      |image, _| {
+        let layout = measure(image.raster().map_err(map_error)?).map_err(map_error)?;
         to_value(&layout).map(Into::into).map_err(map_error)
       },
     )
@@ -96,8 +94,8 @@ impl Renderer {
       options.map(Into::into),
       Pass::Needs,
       fonts,
-      |image, warnings, listed| {
-        let result = needs(image.raster().map_err(map_error)?, warnings);
+      |image, listed| {
+        let result = needs(image.raster().map_err(map_error)?);
         to_value(&listed_needs(result, listed))
           .map(Into::into)
           .map_err(map_error)
@@ -120,8 +118,8 @@ impl Renderer {
       let format = options
         .encoding()
         .ok_or_else(|| js_sys::Error::new("Raw format is not supported for data URL"))?;
-      let bytes = self.draw(parsed, options, warnings, None, |image, warnings, _| {
-        image.encode(warnings).map_err(map_error)
+      let bytes = self.draw(parsed, options, warnings, None, |image, _| {
+        image.encode().map_err(map_error)
       })?;
       Ok(to_data_url(format.content_type(), &bytes))
     })
@@ -143,7 +141,7 @@ impl Renderer {
         listed.as_ref(),
         &options.font_scope,
       );
-      let result = self.animation(&fonts, options, warnings)?.needs(warnings);
+      let result = self.animation(&fonts, options, warnings)?.needs();
       Ok(
         to_value(&listed_needs(result, listed.as_ref()))
           .map_err(map_error)?
@@ -163,7 +161,7 @@ impl Renderer {
       Ok(
         self
           .animation(&fonts, options, warnings)?
-          .encode(warnings)
+          .encode()
           .map_err(map_error)?,
       )
     })
@@ -177,7 +175,7 @@ impl Renderer {
     options: Option<JsValue>,
     pass: Pass,
     fonts: Option<ListedFontsType>,
-    run: impl FnOnce(Image<'_>, &Warnings, Option<&ListedFonts>) -> Result<T, js_sys::Error>,
+    run: impl FnOnce(Image<'_>, Option<&ListedFonts>) -> Result<T, js_sys::Error>,
   ) -> Result<T, js_sys::Error> {
     Reporter::from_options(options.as_ref()).run(|warnings| {
       let listed = self.fonts.listed(fonts.map(Into::into))?;
@@ -200,7 +198,7 @@ impl Renderer {
     mut options: RenderOptions,
     warnings: &Warnings,
     listed: Option<&ListedFonts>,
-    run: impl FnOnce(Image<'_>, &Warnings, Option<&ListedFonts>) -> Result<T, js_sys::Error>,
+    run: impl FnOnce(Image<'_>, Option<&ListedFonts>) -> Result<T, js_sys::Error>,
   ) -> Result<T, js_sys::Error> {
     let images = decode_images(
       warnings,
@@ -210,9 +208,7 @@ impl Renderer {
     let fonts = self
       .fonts
       .for_needs(&mut options.font_families, listed, &options.font_scope);
-    let stylesheet = options
-      .stylesheet(&self.cache, css, warnings)
-      .map_err(map_error)?;
+    let stylesheet = options.stylesheet(&self.cache, css).map_err(map_error)?;
     let image = Image {
       options,
       node,
@@ -220,8 +216,9 @@ impl Renderer {
       cache: &self.cache,
       stylesheet,
       images,
+      warnings: warnings.clone(),
     };
-    run(image, warnings, listed)
+    run(image, listed)
   }
 
   fn animation<'f>(

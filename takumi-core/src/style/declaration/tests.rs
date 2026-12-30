@@ -8,7 +8,9 @@ use crate::style::{
   StyleDeclarationBlock, resolve_var_references,
 };
 use crate::{
+  context::{BoxStyle, RenderResources},
   geometry::Size,
+  resources::font::Fonts,
   style::{
     Angle, Color, ColorInput, ComputedStyle, CustomProperties, DeferredDeclaration, FromCssStr,
     IgnoredDeclaration, IgnoredReason, Length, ParseMode, PercentageNumber, SizingContext,
@@ -97,7 +99,7 @@ fn resolve_var(
   let mut properties = CustomProperties::default();
 
   for (name, value) in custom_properties {
-    properties.set(name.to_owned(), value.to_owned());
+    properties.set(name, value.to_owned());
   }
 
   resolve_var_references(specified_value, &properties)
@@ -1312,7 +1314,14 @@ fn test_offset_path_moves_element_onto_path_and_creates_stacking_context() {
 
   // The default offset-anchor is transform-origin (the box center). At 50% the
   // anchor lands on the path midpoint (50, 0).
-  let local = style.local_transform(border_box.width, border_box.height, &sizing);
+  let context = BoxStyle::root(
+    RenderResources::builder()
+      .fonts(Fonts::default().snapshot())
+      .build(),
+    sizing,
+  )
+  .with_style(style);
+  let local = context.local_transform(border_box.width, border_box.height);
   let (placed_x, placed_y) = local.transform_point(50.0, 20.0);
   assert!((placed_x - 50.0).abs() < 0.5, "x = {}", placed_x);
   assert!(placed_y.abs() < 0.5, "y = {}", placed_y);
@@ -1686,10 +1695,10 @@ fn test_var_resolves_inside_nested_blocks() {
 #[test]
 fn test_var_gives_up_on_exponential_fan_out() {
   let mut custom_properties = CustomProperties::default();
-  custom_properties.set("--l0".to_owned(), "x".to_owned());
+  custom_properties.set("--l0", "x".to_owned());
   for level in 1..=24 {
     custom_properties.set(
-      format!("--l{level}"),
+      &format!("--l{level}"),
       format!("var(--l{prev})var(--l{prev})", prev = level - 1),
     );
   }

@@ -112,9 +112,11 @@ impl<'i, T: SettingValue> FromCss<'i> for Arc<[FontSetting<T>]> {
       return Ok(Arc::new([]));
     }
     parse_comma_separated(input, |input| {
-      let name = input.expect_string()?;
-      let tag =
-        Tag::parse(name).ok_or_else(|| unexpected_token!(&Token::QuotedString(name.clone())))?;
+      let token = input.next()?;
+      let Token::QuotedString(name) = token else {
+        return Err(unexpected_token!(token));
+      };
+      let tag = Tag::parse(name).ok_or_else(|| unexpected_token!(token))?;
       Ok(FontSetting::new(tag, T::parse(input)?))
     })
     .map(Into::into)

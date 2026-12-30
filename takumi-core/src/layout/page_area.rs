@@ -10,7 +10,6 @@ use crate::{
     box_fragment_builder::BoxFragmentBuilder,
     constraint_space::ConstraintSpace,
     layout_result::{LayoutResult, OutOfFlowCandidate},
-    logical_rect::LogicalBoxStrut,
     out_of_flow::{ContainingBlock, ContainingBlockClaims, OutOfFlowLayoutPart, StitchedSize},
     page_sizes::PageSizes,
     tree::{BoxId, LayoutTree},
@@ -84,9 +83,9 @@ impl PageAreas {
     }
 
     let mut builder = BoxFragmentBuilder::new(
+      BoxId::ROOT,
       &space,
       tree.layout_style(BoxId::ROOT),
-      LogicalBoxStrut::default(),
       self.break_token.take(),
     );
     let mut candidates = tree.resumed_out_of_flow(&builder);
@@ -123,7 +122,7 @@ impl PageAreas {
 
     self.break_token = builder
       .has_inserted_child_break()
-      .then(|| Rc::new(builder.create_break_token(BoxId::ROOT)));
+      .then(|| Rc::new(builder.create_break_token()));
 
     for fixed in &self.fixed {
       fixed.place_repetition(tree, page, page_start, (fragment_index, origin));
