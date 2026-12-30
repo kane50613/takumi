@@ -364,6 +364,19 @@ impl BoxStyle {
 
 #[cfg(test)]
 impl BoxStyle {
+  /// A root styled with `css` and no registered fonts.
+  pub(crate) fn styled(css: &str) -> Self {
+    Self::root(
+      RenderResources::builder()
+        .fonts(Fonts::default().snapshot())
+        .stylesheet(Arc::new(StyleSheet::parse(css).expect("stylesheet parses")))
+        .build(),
+      SizingContext::builder()
+        .viewport(Viewport::default())
+        .build(),
+    )
+  }
+
   /// A context with no registered fonts whose `color` is `current_color`.
   pub(crate) fn with_current_color(current_color: AbsoluteColor) -> Self {
     Self::root(
