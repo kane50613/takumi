@@ -600,7 +600,7 @@ impl SvgLayout<'_> {
           .collect()
       })
       .unwrap_or_default();
-    let (x, y) = match numbers.as_slice() {
+    let (x, y) = match numbers.as_ref() {
       [x, y] => (*x, *y),
       [x] => (*x, *x),
       _ => (0.0, 0.0),
@@ -631,12 +631,12 @@ impl SvgLayout<'_> {
   fn color_matrix(&self, fe: usize) -> Option<ColorMatrix> {
     let values = self.number_list(fe, "values").unwrap_or_default();
 
-    match (self.attribute(fe, "type"), values.as_slice()) {
+    match (self.attribute(fe, "type"), values.as_ref()) {
       (Some("saturate"), &[amount]) => Some(ColorMatrix::saturate(amount)),
       (Some("hueRotate"), &[angle]) => Some(ColorMatrix::hue_rotate(Angle::new(angle))),
       (Some("luminanceToAlpha"), _) => Some(ColorMatrix::luminance_to_alpha()),
       (Some("saturate" | "hueRotate"), _) => None,
-      _ => <[f32; 20]>::try_from(values)
+      _ => <[f32; 20]>::try_from(values.as_ref())
         .ok()
         .map(ColorMatrix::from_values),
     }
@@ -669,7 +669,12 @@ impl SvgLayout<'_> {
 
   fn transfer_function(&self, node: usize) -> Option<TransferFunction> {
     let number = |name: &str, default: f32| self.number_attribute(node, name).unwrap_or(default);
-    let table = || self.number_list(node, "tableValues").unwrap_or_default();
+    let table = || {
+      self
+        .number_list(node, "tableValues")
+        .unwrap_or_default()
+        .to_vec()
+    };
 
     match self.attribute(node, "type")? {
       "identity" => Some(TransferFunction::Identity),
@@ -733,7 +738,7 @@ impl SvgLayout<'_> {
       parse_target(self.number_attribute(fe, "targetY"), order_y)?,
       order_x,
       order_y,
-      matrix,
+      matrix.to_vec(),
     )?;
 
     Some(Kind::ConvolveMatrix(ConvolveMatrix {
@@ -775,7 +780,7 @@ impl SvgLayout<'_> {
     let (mut base_frequency_x, mut base_frequency_y) = (0.0, 0.0);
 
     if let Some(list) = self.number_list(fe, "baseFrequency") {
-      let (x, y) = match list.as_slice() {
+      let (x, y) = match list.as_ref() {
         [x, y] => (*x, *y),
         [x] => (*x, *x),
         _ => (0.0, 0.0),

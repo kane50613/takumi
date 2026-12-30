@@ -368,6 +368,19 @@ fn a_filter_url_or_a_filter_function_makes_a_filter_layer() {
   }
 }
 
+/// The box of a filter in units of it differs by shape, and the lists of its primitives do not.
+#[cfg(feature = "svg-raster")]
+#[test]
+fn a_long_list_of_a_filter_used_many_times_is_parsed_once() {
+  let values = "0 1 ".repeat(100_000);
+  let shapes = r##"<rect width="1" height="1" filter="url(#f)"/>"##.repeat(2_000);
+  let painted = ops(&format!(
+    r#"<filter id="f"><feComponentTransfer><feFuncR type="table" tableValues="{values}"/></feComponentTransfer></filter>{shapes}"#
+  ));
+
+  assert_eq!(filter_count(&painted), 2_000);
+}
+
 #[test]
 fn a_filter_that_names_nothing_hides_the_element_and_none_leaves_it() {
   let missing = ops(r##"<rect width="10" height="10" filter="url(#missing)"/>"##);

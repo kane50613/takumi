@@ -14,9 +14,9 @@ mod text;
 mod view_box;
 mod viewport;
 
-use std::rc::Rc;
 #[cfg(feature = "svg-raster")]
 use std::sync::Arc;
+use std::{cell::RefCell, rc::Rc};
 
 use cssparser::Parser;
 use rustc_hash::FxHashMap;
@@ -141,6 +141,8 @@ pub(super) struct SvgLayout<'a> {
   active: Vec<usize>,
   /// The outlines of the shapes `textPath` elements name, by the element.
   text_paths: FxHashMap<usize, Rc<text::TextPathShape>>,
+  /// The number lists of the attributes read so far, by the element and the attribute.
+  number_lists: RefCell<NumberLists>,
   /// The position and rotation lists of the elements in a `text`, by the element.
   position_lists: FxHashMap<usize, Rc<text::PositionLists>>,
   /// The size the root is laid out at.
@@ -160,6 +162,9 @@ pub(super) struct SvgLayout<'a> {
   /// Whether the root inherits the host's `color`.
   inherits_color: bool,
 }
+
+/// The numbers of each attribute read, by its element and name, none for a list that does not parse.
+type NumberLists = FxHashMap<(usize, &'static str), Option<Rc<[f32]>>>;
 
 impl<'a> SvgLayout<'a> {
   /// A layout of `document` drawn in `host` at `viewport`, Blink's container size of an
@@ -198,6 +203,7 @@ impl<'a> SvgLayout<'a> {
       gradient_stops: FxHashMap::default(),
       images: FxHashMap::default(),
       text_paths: FxHashMap::default(),
+      number_lists: RefCell::default(),
       position_lists: FxHashMap::default(),
       active: Vec::new(),
       image_depth,
@@ -462,8 +468,23 @@ impl<'a> SvgLayout<'a> {
   }
 
   /// The numbers a list attribute holds, none unless every one parses, as Blink's
-  /// `SVGNumberList::SetValueAsString` clears the list on an error.
-  fn number_list(&self, index: usize, name: &str) -> Option<Vec<f32>> {
+  /// `SVGNumberList::SetValueAsString` clears the list on an error. However many elements reference
+  /// the one at `index`, its text is read once.
+  fn number_list(&self, index: usize, name: &'static str) -> Option<Rc<[f32]>> {
+    if let Some(list) = self.number_lists.borrow().get(&(index, name)) {
+      return list.clone();
+    }
+
+    let list = self.parse_number_list(index, name).map(Rc::from);
+
+    self
+      .number_lists
+      .borrow_mut()
+      .insert((index, name), list.clone());
+    list
+  }
+
+  fn parse_number_list(&self, index: usize, name: &str) -> Option<Vec<f32>> {
     let mut parser = Parser::new(self.attribute(index, name)?);
     let mut numbers = Vec::new();
 
