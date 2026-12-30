@@ -757,7 +757,7 @@ fn a_row_without_borders_keeps_no_collapsed_edges() {
   );
   let borders = root.root().table_borders().expect("a table has borders");
 
-  assert_eq!(borders.set_edges(1).count(), 0);
+  assert!(borders.set_edges(1).is_empty());
   assert!(borders.edge_count() > 300_000);
 }
 
@@ -778,6 +778,7 @@ fn borders_past_the_array_are_the_ones_the_array_holds() {
       .flat_map(|row| {
         borders
           .set_edges(row)
+          .into_iter()
           .take_while(|&column| column < 6)
           .map(|column| {
             let index = row * borders.edges_per_row + column;

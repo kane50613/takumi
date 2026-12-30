@@ -276,7 +276,7 @@ impl<'c> InlineNode<'c> {
       text.len(),
       TextDirection::Ltr,
       &font.description,
-      || {
+      &|| {
         HarfBuzzShaper::new(text).shape_pre_segmented(
           &font,
           TextDirection::Ltr,
@@ -575,7 +575,7 @@ impl<'c> InlineNode<'c> {
           end_offset,
           direction,
           &font.description,
-          shape,
+          &shape,
         )
       } else {
         Rc::new(shape())

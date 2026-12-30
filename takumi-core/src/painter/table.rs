@@ -469,7 +469,8 @@ struct CollapsedEdge<'b> {
 }
 
 impl<'b> CollapsedEdge<'b> {
-  #[inline]
+  #[cfg_attr(target_arch = "wasm32", inline(never))]
+  #[cfg_attr(not(target_arch = "wasm32"), inline)]
   fn new(borders: &'b TableBorders, index: Option<usize>) -> Self {
     let index = index.filter(|index| *index < borders.edge_count());
 
@@ -486,7 +487,7 @@ impl<'b> CollapsedEdge<'b> {
   }
 
   /// The edge `offset` edges past this one.
-  #[inline(always)]
+  #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
   fn offset(&self, offset: isize) -> Self {
     let index = self
       .index
@@ -499,7 +500,7 @@ impl<'b> CollapsedEdge<'b> {
     self.index.is_some() && self.style.is_rendered() && self.width != LayoutUnit::ZERO
   }
 
-  #[inline]
+  #[cfg_attr(not(target_arch = "wasm32"), inline)]
   fn box_order(&self) -> u32 {
     self
       .index
@@ -728,6 +729,7 @@ pub fn paint_collapsed_borders(
     let edges = (start_row + rows.start..start_row + rows.end).flat_map(|row| {
       borders
         .set_edges(row)
+        .into_iter()
         .map(move |column| row * per_row + column)
     });
 

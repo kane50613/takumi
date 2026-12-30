@@ -520,28 +520,43 @@ impl Placer {
       bands.cover(columns);
     }
 
-    let mut starts = FxHashMap::default();
+    // Runs only grow, so in dense flow an item finds no room before the end of the last one of its
+    // size on the same lines.
+    let same_start = |&item: &usize| {
+      let area = self.data.areas[items[item]];
 
-    for &index in items {
+      if self.is_sparse {
+        (area[major].start_line(), 0, 0)
+      } else {
+        (
+          area[major].start_line(),
+          area[major].end_line(),
+          area[minor].size(),
+        )
+      }
+    };
+    let mut order: Vec<usize> = (0..items.len()).collect();
+    let mut previous = vec![None; items.len()];
+
+    sort_by_key(&mut order, same_start);
+    for pair in order.windows(2) {
+      if same_start(&pair[0]) == same_start(&pair[1]) {
+        previous[pair[1]] = Some(items[pair[0]]);
+      }
+    }
+
+    for (&index, previous) in items.iter().zip(previous) {
+      let from = previous.map_or(0, |item: usize| self.data.areas[item][minor].end_line());
       let span = self.data.areas[index][major];
       let rows = (span.start_line(), span.end_line());
       let span = &mut self.data.areas[index][minor];
       let size = span.size();
-      // Runs only grow, so in dense flow an item finds no room before the end of the last one of
-      // its size on the same lines.
-      let start = if self.is_sparse {
-        starts.entry((rows.0, 0, 0))
-      } else {
-        starts.entry((rows.0, rows.1, size))
-      }
-      .or_insert(0);
 
       bands.select(rows);
-      *span = GridSpan::from_start(bands.first_fit(*start, size), size);
+      *span = GridSpan::from_start(bands.first_fit(from, size), size);
 
       let columns = (span.start_line(), span.end_line());
 
-      *start = columns.1;
       self.minor_end = self.minor_end.max(columns.1);
       bands.cover(columns);
       if has_open {
@@ -836,6 +851,7 @@ mod tests {
       }
     }
   }
+
   #[test]
   fn many_short_gaps_are_passed_once() {
     let mut previous = 0;

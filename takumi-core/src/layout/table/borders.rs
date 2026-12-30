@@ -396,31 +396,25 @@ impl TableBorders {
   }
 
   /// The places in row line `row` of the edges with a border source, in order.
-  pub(crate) fn set_edges(&self, row: usize) -> impl Iterator<Item = usize> + '_ {
-    let array = self.edges.chunks(self.edges_per_row.max(1)).nth(row);
+  pub(crate) fn set_edges(&self, row: usize) -> Vec<usize> {
+    let mut columns = Vec::new();
+    let mut add = |start: usize, edges: &[Edge]| {
+      for (column, edge) in edges.iter().enumerate() {
+        if edge.source.is_some() {
+          columns.push(start + column);
+        }
+      }
+    };
 
-    array
-      .into_iter()
-      .flatten()
-      .enumerate()
-      .filter(|(_, edge)| edge.source.is_some())
-      .map(|(column, _)| column)
-      .chain(
-        self
-          .blocks
-          .get(row)
-          .into_iter()
-          .flatten()
-          .enumerate()
-          .filter_map(|(i, block)| Some((i, block.as_ref()?)))
-          .flat_map(|(i, block)| {
-            block
-              .iter()
-              .enumerate()
-              .filter(|(_, e)| e.source.is_some())
-              .map(move |(j, _)| i * BLOCK + j)
-          }),
-      )
+    if let Some(edges) = self.edges.chunks(self.edges_per_row.max(1)).nth(row) {
+      add(0, edges);
+    }
+    if let Some(blocks) = self.blocks.get(row) {
+      for (index, block) in blocks.iter().enumerate() {
+        add(index * BLOCK, block.as_deref().unwrap_or_default());
+      }
+    }
+    columns
   }
 
   fn get(&self, index: usize) -> Option<&Edge> {
@@ -489,7 +483,7 @@ impl TableBorders {
       .map_or(LayoutUnit::ZERO, |&edge| self.width_of(edge))
   }
 
-  #[inline]
+  #[cfg_attr(not(target_arch = "wasm32"), inline)]
   pub(crate) fn border_metrics(&self, index: usize) -> (LayoutUnit, BorderStyle) {
     if let Some(&edge) = self.get(index)
       && let Some(source) = self.source(edge)
@@ -512,7 +506,7 @@ impl TableBorders {
   }
 
   /// Blink's `TableBorders::CanPaint`.
-  #[inline(always)]
+  #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
   pub(crate) fn can_paint(&self, index: usize) -> bool {
     let (width, style) = self.border_metrics(index);
 
@@ -1002,7 +996,7 @@ mod tests {
     assert_eq!(lengths(&borders), [0, 2]);
 
     borders.grow(rows, BLOCK + 10);
-    assert_eq!(borders.set_edges(1).collect::<Vec<_>>(), [BLOCK + 1]);
+    assert_eq!(borders.set_edges(1), [BLOCK + 1]);
     assert!(
       borders
         .edge(borders.edges_per_row + BLOCK + 9)
@@ -1011,9 +1005,6 @@ mod tests {
     );
     borders.set_edge(borders.edges_per_row + BLOCK + 9, edge);
     assert_eq!(lengths(&borders), [0, 10]);
-    assert_eq!(
-      borders.set_edges(1).collect::<Vec<_>>(),
-      [BLOCK + 1, BLOCK + 9]
-    );
+    assert_eq!(borders.set_edges(1), [BLOCK + 1, BLOCK + 9]);
   }
 }

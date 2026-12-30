@@ -61,32 +61,17 @@ impl ObjectStream {
     sc.output.objects(self.chunk, &self.offsets);
   }
 
-  fn compress<'a>(
-    sc: &mut SerializeContext,
-    header: Vec<u8>,
-    body_size: usize,
-    parts: impl Iterator<Item = &'a [u8]>,
-  ) -> Vec<u8> {
-    if header.len() + body_size > Compressor::BATCH {
-      let mut data = header;
-      data.reserve(body_size);
-      for part in parts {
-        data.extend_from_slice(part);
-      }
-      return compress_segmented(
-        data.len(),
-        1,
-        Compressor::SEARCH,
-        data.len().div_ceil(Compressor::BATCH),
-        |range, out| out.extend_from_slice(&data[range]),
-      );
+  fn compress(sc: &mut SerializeContext, data: &[u8]) -> Vec<u8> {
+    if data.len() <= Compressor::BATCH {
+      return sc.compressor().complete(data);
     }
-    let compressor = sc.compressor();
-    compressor.push(&header);
-    for part in parts {
-      compressor.push(part);
-    }
-    compressor.complete(&[])
+    compress_segmented(
+      data.len(),
+      1,
+      Compressor::SEARCH,
+      data.len().div_ceil(Compressor::BATCH),
+      |range, out| out.extend_from_slice(&data[range]),
+    )
   }
 
   pub(crate) fn write(self, children: Self, sc: &mut SerializeContext) {
@@ -109,10 +94,14 @@ impl ObjectStream {
       }
       const SPACES: [u8; BODY_STEP] = [b' '; BODY_STEP];
       let first = data.len();
-      let parts = batch
-        .iter()
-        .flat_map(|&(_, body)| [body, &SPACES[body.len() % BODY_STEP..]]);
-      let compressed = Self::compress(sc, data, size, parts);
+
+      data.reserve(size);
+      for &(_, body) in batch {
+        data.extend_from_slice(body);
+        data.extend_from_slice(&SPACES[body.len() % BODY_STEP..]);
+      }
+
+      let compressed = Self::compress(sc, &data);
       let mut chunk = sc.new_chunk();
       let mut stream = chunk.stream(id, &[]);
       stream
