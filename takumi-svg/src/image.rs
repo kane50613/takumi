@@ -6,7 +6,7 @@
 //! where takumi-core's replaced-content placement puts it. An image drawn again from the same
 //! `src` reuses its encoding and, when stretched to its box, one `<defs>` entry.
 
-use std::{io, rc::Rc, sync::Arc};
+use std::{rc::Rc, sync::Arc};
 
 use takumi_core::{
   context::{BoxStyle, ResolvedStyle},
@@ -32,11 +32,11 @@ pub(crate) fn emit_image(
   painter: &BoxPainter,
   frame: BoxFrame,
   doc: &mut SvgDocument,
-) -> io::Result<()> {
+) {
   let content = Frame::content_box(frame);
 
   if content.w <= 0.0 || content.h <= 0.0 {
-    return Ok(());
+    return;
   }
   let source = image.src.resolve(context).ok();
   let intrinsic = source
@@ -75,18 +75,16 @@ pub(crate) fn emit_image(
       doc,
     )
   }) else {
-    return Ok(());
+    return;
   };
 
-  DocumentDevice::paint(doc, |device| {
-    if let Some(clip) = replaced.clip {
-      device.push_clip(&clip.into(), frame.translation());
-    }
-    device.write(|doc| doc.draw(&drawing, rect, aspect));
-    if replaced.clip.is_some() {
-      device.pop_clip();
-    }
-  })
+  let depth = doc.depth();
+
+  if let Some(clip) = replaced.clip {
+    DocumentDevice::new(doc).push_clip(&clip.into(), frame.translation());
+  }
+  doc.draw(&drawing, rect, aspect);
+  doc.close_to(depth);
 }
 
 fn intrinsic_size(source: &ImageSource, context: &ResolvedStyle) -> Option<(f32, f32)> {
@@ -246,20 +244,20 @@ fn vector_ops(svg: &SvgSource, context: &BoxStyle, viewport: Size<f32>) -> Optio
 
 impl SvgDocument {
   /// Draws `drawing` stretched over `rect`, an `<image>` keeping `aspect`.
-  pub(crate) fn draw(&mut self, drawing: &Drawing, rect: Frame, aspect: &str) -> io::Result<()> {
+  pub(crate) fn draw(&mut self, drawing: &Drawing, rect: Frame, aspect: &str) {
     match drawing {
       Drawing::Ops { picture, canvas } => self.svg_image(picture.ops(), *canvas, rect),
       Drawing::Raster {
         href,
         definition: Some((key, natural)),
       } if aspect == PRESERVE_ASPECT_NONE => self.image_use(key, href, *natural, rect),
-      Drawing::Raster { href, .. } => self.image(rect, href, Some(aspect)),
+      Drawing::Raster { href, .. } => self.image(rect, href, aspect),
     }
   }
 
   /// Writes an SVG image's `ops`, drawn on `canvas`, stretched over `rect`.
-  fn svg_image(&mut self, ops: &[SvgOp], canvas: Frame, rect: Frame) -> io::Result<()> {
-    let clip = self.clip_path(&canvas.path_data(), FillRule::NonZero, None)?;
+  fn svg_image(&mut self, ops: &[SvgOp], canvas: Frame, rect: Frame) {
+    let clip = self.clip_path(&canvas.path_data(), FillRule::NonZero, false);
     let transform = Affine {
       a: rect.w / canvas.w,
       b: 0.0,
@@ -268,12 +266,12 @@ impl SvgDocument {
       x: rect.x,
       y: rect.y,
     };
-    let group = self.begin_group(transform, 1.0, Some(&clip), None)?;
-    let isolated = self.begin_isolate_group()?;
+    let depth = self.depth();
 
-    self.svg_ops(ops)?;
-    self.end_group(isolated)?;
-    self.end_group(group)
+    self.open_group(transform, 1.0, Some(&clip), None);
+    self.open_isolated();
+    self.svg_ops(ops);
+    self.close_to(depth);
   }
 }
 
