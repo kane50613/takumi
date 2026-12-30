@@ -295,6 +295,7 @@ impl Places {
 fn list(drafts: Vec<Draft>, has_background: bool) -> Boxes {
   let mut own_styles = Vec::with_capacity(drafts.len());
   let mut boxes = Boxes {
+    query_exhausted: false,
     boxes: drafts
       .into_iter()
       .map(|draft| {

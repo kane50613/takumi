@@ -375,7 +375,10 @@ impl Boxes {
       if pass > 0 {
         tree = Self::build_in_containers(parent_context, node.clone(), root, containers.as_ref());
       }
-      let sizes = tree.query_containers();
+      let Some(sizes) = tree.query_containers() else {
+        tree.query_exhausted = true;
+        return tree;
+      };
 
       budget = budget.max(sizes.len());
       // A build past one per container settled nothing more; its tree stands.
@@ -465,7 +468,7 @@ impl Boxes {
   /// lays the tree out in too. Approximate: a PDF finds them in its first page area, so a later
   /// page kind of another content width reads the first one's container sizes, where Blink sizes
   /// each fragment's containers in its own page.
-  fn query_containers(&self) -> QueryContainers {
+  fn query_containers(&self) -> Option<QueryContainers> {
     let mut tree = LayoutTree::new(self);
     let viewport = self.root().context.cascade_sizing().viewport;
     let available_space = tree.initial_containing_block(viewport.into());
@@ -473,33 +476,38 @@ impl Boxes {
     tree.compute_layout(available_space);
 
     let results = tree.into_results();
+    if results.work_exhausted {
+      return None;
+    }
 
-    self
-      .root()
-      .descendants()
-      .filter_map(|node| {
-        let source_order = node.source_order()?;
-        let style = &node.context.style.misc_data;
+    Some(
+      self
+        .root()
+        .descendants()
+        .filter_map(|node| {
+          let source_order = node.source_order()?;
+          let style = &node.context.style.misc_data;
 
-        // An inline box in lines has no size to query.
-        if (style.container_type == ContainerType::Normal && style.container_name.0.is_empty())
-          || node.flags.contains(BoxFlags::IN_LINES)
-        {
-          return None;
-        }
+          // An inline box in lines has no size to query.
+          if (style.container_type == ContainerType::Normal && style.container_name.0.is_empty())
+            || node.flags.contains(BoxFlags::IN_LINES)
+          {
+            return None;
+          }
 
-        Some((
-          source_order,
-          QueryContainer {
-            // Blink's `ContainerQueryEvaluator::UpdateContainerSize` keeps the axes it contains.
-            container_type: node.layout_style().contained_container_type(),
-            name: style.container_name.clone(),
-            size: results.layout(node.id).content_box_size(),
-            font: QueryFont::of(node.context.cascade_sizing()),
-          },
-        ))
-      })
-      .collect()
+          Some((
+            source_order,
+            QueryContainer {
+              // Blink's `ContainerQueryEvaluator::UpdateContainerSize` keeps the axes it contains.
+              container_type: node.layout_style().contained_container_type(),
+              name: style.container_name.clone(),
+              size: results.layout(node.id).content_box_size(),
+              font: QueryFont::of(node.context.cascade_sizing()),
+            },
+          ))
+        })
+        .collect(),
+    )
   }
 }
 

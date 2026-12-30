@@ -156,6 +156,7 @@ pub struct LayoutBox {
 /// The boxes of a document, or of a part laid out alone, in document order.
 #[derive(Clone)]
 pub struct Boxes {
+  pub(super) query_exhausted: bool,
   pub(super) boxes: Vec<LayoutBox>,
   /// The children each box lays out, in layout order, one range per box.
   pub(super) layout_children: Vec<BoxId>,

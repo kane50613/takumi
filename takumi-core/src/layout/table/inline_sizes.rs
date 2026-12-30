@@ -162,6 +162,9 @@ impl TableLayoutAlgorithm<'_, '_> {
         space.is_table_cell = true;
         space.cache_slot = CacheSlot::Measure;
 
+        if !tree.begin_layout_call() {
+          return (LayoutUnit::ZERO, LayoutUnit::ZERO);
+        }
         let sizes = tree
           .compute_min_max_sizes(cell.node, &space, SizeType::Intrinsic)
           .sizes;

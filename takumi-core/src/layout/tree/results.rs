@@ -93,6 +93,7 @@ impl<P: Copy> ContainingBlocks<P> {
 /// Immutable per-node layout output after computing a tree.
 #[derive(Default)]
 pub struct LayoutResults {
+  pub(super) work_exhausted: bool,
   #[cfg(target_family = "wasm")]
   pub(in crate::layout) depth_exceeded: bool,
   pub(in crate::layout) nodes: Vec<LayoutResultNode>,
@@ -114,8 +115,13 @@ pub(in crate::layout) struct LayoutResultNode {
 }
 
 impl LayoutResults {
-  /// Reports a layout that nested more boxes than the engine stack can hold.
-  pub fn check_depth(&self) -> Result<()> {
+  /// Reports a layout that exceeded its work or nesting limit.
+  pub fn check_limits(&self) -> Result<()> {
+    if self.work_exhausted {
+      return Err(Error::Layout(
+        "the document takes too much layout work".into(),
+      ));
+    }
     #[cfg(target_family = "wasm")]
     if self.depth_exceeded {
       return Err(Error::Layout(format!(
