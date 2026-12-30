@@ -986,6 +986,16 @@ macro_rules! declare_box_alignment_enum_impl {
       }
     }
 
+    impl $enum_type {
+      /// The alignment on its own, and whether it says `safe` or `unsafe`.
+      pub(crate) fn split_overflow(self) -> (Self, Option<bool>) {
+        match self {
+          $(Self::$safe_variant => (Self::$base_variant, Some(true)),)*
+          $($(Self::$unsafe_variant => (Self::$base_variant, Some(false)),)?)*
+          value => (value, None),
+        }
+      }
+    }
   };
 }
 

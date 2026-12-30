@@ -2,10 +2,7 @@ use std::{borrow::Cow, rc::Rc};
 
 use crate::{
   context::ResolvedStyle,
-  fonts::{
-    font_description::FontSelectionDescription,
-    font_selection_types::{FontSelectionRequest, FontSelectionValue},
-  },
+  fonts::selection::FontSelection,
   geometry::{Point, Size as CoreSize},
   style::{
     ComputedStyle, Lang, LonghandId, PropertyMask, SizingContext, Stamped,
@@ -488,36 +485,29 @@ impl ComputedStyle {
   }
 
   /// What font matching reads of this style at `font_size` device pixels, apart from the families.
-  pub(crate) fn font_selection_description(
-    &self,
-    font_size: f32,
-    zoom: f32,
-  ) -> FontSelectionDescription {
+  pub(crate) fn font_selection(&self, font_size: f32, zoom: f32) -> FontSelection {
     let inherited = &self.inherited_data;
+    let mut selection = FontSelection::new(
+      inherited.font_weight.value(),
+      inherited.font_stretch.percentage() * 100.0,
+      inherited.font_style.slope(),
+    );
 
-    FontSelectionDescription {
-      font_selection_request: FontSelectionRequest::new(
-        FontSelectionValue::new(inherited.font_weight.value()),
-        FontSelectionValue::new(inherited.font_stretch.percentage() * 100.0),
-        FontSelectionValue::new(inherited.font_style.slope()),
-      ),
-      is_italic_keyword: inherited.font_style.is_italic(),
-      synthetic_bold_allowed: inherited.font_synthesis_weight.is_allowed(),
-      synthetic_italic_allowed: inherited.font_synthesis_style.is_allowed(),
-      is_synthetic_bold: false,
-      is_synthetic_italic: false,
-      effective_font_size: font_size,
-      adjusted_specified_size: font_size / zoom,
-      font_optical_sizing: inherited.font_optical_sizing,
-      variation_settings: inherited
-        .font_variation_settings
-        .iter()
-        .map(|variation| harfrust::font::Variation {
-          tag: variation.tag.into_harfrust(),
-          value: variation.value,
-        })
-        .collect(),
-    }
+    selection.is_italic_keyword = inherited.font_style.is_italic();
+    selection.synthetic_bold_allowed = inherited.font_synthesis_weight.is_allowed();
+    selection.synthetic_italic_allowed = inherited.font_synthesis_style.is_allowed();
+    selection.optical_size =
+      (inherited.font_optical_sizing == FontOpticalSizing::Auto).then_some(font_size / zoom);
+    selection.variation_settings = inherited
+      .font_variation_settings
+      .iter()
+      .map(|variation| harfrust::font::Variation {
+        tag: variation.tag.into_harfrust(),
+        value: variation.value,
+      })
+      .collect();
+
+    selection
   }
 
   /// The `font-variant-*` features, then `font-feature-settings`, which wins on conflicts.

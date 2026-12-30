@@ -1,4 +1,5 @@
 /// Tile geometry of background and mask layers.
+pub(crate) mod alignment;
 pub mod background_image_geometry;
 pub(crate) mod bfc_rect;
 pub(crate) mod block;
@@ -17,7 +18,6 @@ pub(crate) mod break_token;
 pub(crate) mod break_token_algorithm_data;
 pub mod clip;
 pub(crate) mod constraint_space;
-pub(crate) mod content_alignment;
 pub(crate) mod contoured_rect;
 pub(crate) mod corner_shape;
 /// CSS counters in scope while a render tree is built.
