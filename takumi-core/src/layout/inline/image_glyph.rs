@@ -31,7 +31,6 @@ use crate::{
   resources::{
     glyph::ResolvedBitmapGlyph,
     image::{ImageError, ImageSource, RenderedImage},
-    image_buffer::ImageBuffer,
   },
   text::segmenter::grapheme_boundaries,
 };
@@ -206,7 +205,7 @@ impl ImageGlyph {
       self.image.render_in_context(width, height, &self.host)?;
 
     Ok(Some(ResolvedBitmapGlyph::stretched(
-      ImageBuffer::clone(&source),
+      source,
       size.width,
       size.height,
     )))

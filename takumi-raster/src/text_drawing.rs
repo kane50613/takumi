@@ -11,13 +11,14 @@ use takumi_core::{
 use crate::{
   Canvas, CanvasViewport, Result, SamplingOptions, SizedFontStyle, Style, checked_area, coverage,
   cull_bounds,
-  mipmap::mipmap_level,
-  pixel_budget::area,
+  mipmap::glyph_level,
+  pixel_budget::{PixelBudget, area},
   pixmap::{Pixmap, PixmapRef},
   render_mask,
   resources::{
     glyph::{ResolvedBitmapGlyph, ResolvedColorLayer, ResolvedGlyph, ResolvedOutlineGlyph},
     glyph_cache::GlyphCache,
+    image_buffer::ImageBuffer,
   },
   sampler::{ImageFilter, ImageShader},
   shader::Shader,
@@ -273,12 +274,13 @@ impl<'a, 'b> GlyphPaintCtx<'a, 'b> {
   }
 }
 
-/// Draws `phase` of `glyph`, resolved at `font_size`: its fill, with any synthetic bold, or its
+/// Draws `phase` of `glyph`, resolved from the file `font` at `font_size`: its fill, with any synthetic bold, or its
 /// `-webkit-text-stroke`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_glyph(
   phase: PaintPhase,
   glyph: &ResolvedGlyph,
+  font: &[u8],
   canvas: &mut Canvas,
   style: &SizedFontStyle,
   stroke: (f32, Color),
@@ -292,7 +294,13 @@ pub(crate) fn draw_glyph(
 
   match (glyph, phase) {
     (ResolvedGlyph::Bitmap(bitmap), PaintPhase::Fill) => {
-      draw_bitmap_glyph(canvas, bitmap, transform, ImageScalingAlgorithm::default())
+      draw_bitmap_glyph(
+        canvas,
+        bitmap,
+        font,
+        transform,
+        ImageScalingAlgorithm::default(),
+      )?;
     }
     (ResolvedGlyph::Outline(outline), PaintPhase::Fill) => {
       if let Some(color_layers) = outline.color_layers()
@@ -374,32 +382,59 @@ fn draw_color_layer(
   Ok(canvas.budget.spend(drawn + layer.paths.len() as u64)?)
 }
 
-/// The alpha coverage `bitmap` leaves on the canvas drawn under `transform`, within `cull`.
-/// Draws `bitmap`'s pixels at its placement under `transform`, sampled with `algorithm` from the
-/// mipmap level nearest the size it lands at.
+/// The pixels a draw of `bitmap` reads at `level` of its mipmap, and the map from the whole bitmap
+/// onto them. A level that is not cached costs `budget` the decode.
+fn bitmap_level(
+  bitmap: &ResolvedBitmapGlyph,
+  font: &[u8],
+  level: u32,
+  glyphs: &GlyphCache,
+  budget: &PixelBudget,
+) -> Result<Option<(Arc<ImageBuffer>, Affine)>> {
+  let mut spent = Ok(());
+  let pixels = bitmap.level(font, level, glyphs, |pixels| {
+    spent = budget.spend(pixels);
+    spent.is_ok()
+  });
+
+  spent?;
+  Ok(pixels.map(|pixels| {
+    let to_level = Affine::scale(
+      pixels.width() as f32 / bitmap.size.width as f32,
+      pixels.height() as f32 / bitmap.size.height as f32,
+    );
+
+    (pixels, to_level)
+  }))
+}
+
+/// Draws the pixels of `bitmap`, a glyph of the file `font`, at its placement under `transform`,
+/// sampled with `algorithm` from the mipmap level nearest the size it lands at.
 pub(crate) fn draw_bitmap_glyph(
   canvas: &mut Canvas,
   bitmap: &ResolvedBitmapGlyph,
+  font: &[u8],
   transform: Affine,
   algorithm: ImageScalingAlgorithm,
-) {
-  let Ok(source) = PixmapRef::try_from(&bitmap.image) else {
-    return;
-  };
+) -> Result<()> {
   let transform = transform * bitmap.image_transform();
   // Pixelated sampling reads the original pixels, as an image's does.
-  let level = (algorithm != ImageScalingAlgorithm::Pixelated)
-    .then(|| mipmap_level(source, transform))
-    .flatten();
-  let (pixels, logical_to_source) = level
-    .as_ref()
-    .map_or((source, Affine::IDENTITY), |(level, image_to_level)| {
-      (level.as_ref(), *image_to_level)
-    });
+  let level = match algorithm {
+    ImageScalingAlgorithm::Pixelated => 0,
+    _ => glyph_level(bitmap.size, transform),
+  };
+  let Some((pixels, logical_to_source)) =
+    bitmap_level(bitmap, font, level, canvas.glyphs(), &canvas.budget)?
+  else {
+    return Ok(());
+  };
+  let Ok(pixels) = PixmapRef::try_from(&*pixels) else {
+    return Ok(());
+  };
 
   canvas.overlay_sampled_pixmap(
     pixels,
-    source.size(),
+    bitmap.size,
     Default::default(),
     transform,
     SamplingOptions {
@@ -408,16 +443,40 @@ pub(crate) fn draw_bitmap_glyph(
     },
     BlendMode::Normal,
   );
+  Ok(())
 }
 
+/// The alpha coverage `bitmap`, a glyph of the file `font`, leaves on a canvas with `glyphs` and
+/// `budget` drawn under `transform`, within `cull`.
 pub(crate) fn bitmap_coverage(
+  bitmap: &ResolvedBitmapGlyph,
+  font: &[u8],
+  transform: Affine,
+  cull: CanvasViewport,
+  glyphs: &GlyphCache,
+  budget: &PixelBudget,
+) -> Result<Option<CoverageMask>> {
+  let transform = transform * bitmap.image_transform();
+  let Some(placement) = bitmap_placement(bitmap, transform, cull) else {
+    return Ok(None);
+  };
+  let local = Affine::translation(-placement.left as f32, -placement.top as f32) * transform;
+  let level = glyph_level(bitmap.size, local);
+
+  Ok(
+    bitmap_level(bitmap, font, level, glyphs, budget)?.and_then(|(pixels, to_level)| {
+      sampled_coverage(bitmap.size, &pixels, to_level, local, placement)
+    }),
+  )
+}
+
+/// The pixels within `cull` that `bitmap` reaches with its own pixels under `transform`.
+fn bitmap_placement(
   bitmap: &ResolvedBitmapGlyph,
   transform: Affine,
   cull: CanvasViewport,
-) -> Option<CoverageMask> {
-  let source = PixmapRef::try_from(&bitmap.image).ok()?;
-  let transform = transform * bitmap.image_transform();
-  let (width, height) = (source.width() as f32, source.height() as f32);
+) -> Option<Placement> {
+  let (width, height) = (bitmap.size.width as f32, bitmap.size.height as f32);
   let (mut min_x, mut min_y) = (f32::INFINITY, f32::INFINITY);
   let (mut max_x, mut max_y) = (f32::NEG_INFINITY, f32::NEG_INFINITY);
 
@@ -441,20 +500,26 @@ pub(crate) fn bitmap_coverage(
   )?;
 
   checked_area(placement.width, placement.height, 4)?;
+  Some(placement)
+}
 
-  // The source rect filled without antialiasing and sampled bilinearly.
-  let local = Affine::translation(-placement.left as f32, -placement.top as f32) * transform;
-  let size = Pixmap::checked_size(placement.width, placement.height)?;
-  let outline = Path::from_rect(Rect::from_xywh(0.0, 0.0, width, height)?).transform(local)?;
-  let mut alpha = coverage::fill_path_aliased(&outline, FillRule::NonZero, size);
-  let level = mipmap_level(source, local);
-  let (pixels, level_to_device) = match &level {
-    Some((level, image_to_level)) => (level.as_ref(), local * image_to_level.skia_invert()?),
-    None => (source, local),
-  };
+/// A rect of `size` filled under `local` without antialiasing, at the alpha `pixels` holds, sampled
+/// bilinearly. `to_level` maps the rect onto them.
+fn sampled_coverage(
+  size: Size<u32>,
+  pixels: &ImageBuffer,
+  to_level: Affine,
+  local: Affine,
+  placement: Placement,
+) -> Option<CoverageMask> {
+  let pixels = PixmapRef::try_from(pixels).ok()?;
+  let rect = Rect::from_xywh(0.0, 0.0, size.width as f32, size.height as f32)?;
+  let outline = Path::from_rect(rect).transform(local)?;
+  let covered = Pixmap::checked_size(placement.width, placement.height)?;
+  let mut alpha = coverage::fill_path_aliased(&outline, FillRule::NonZero, covered);
   let shader = Shader::Image(ImageShader::new(
     pixels,
-    level_to_device,
+    local * to_level.skia_invert()?,
     Some(outline.bounds()),
     SpreadMethod::Pad,
     ImageFilter::Linear,

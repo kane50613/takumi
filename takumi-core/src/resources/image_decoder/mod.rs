@@ -48,7 +48,7 @@ pub(crate) use self::webp::{
   decode_webp_frame_alone, decode_webp_frames, is_animated_webp, webp_frame_infos,
 };
 #[cfg(feature = "png")]
-pub(crate) use png::decode_png;
+pub(crate) use png::{decode_png, decode_png_level};
 use webp::webp_dimensions;
 
 pub(super) const PNG_SIGNATURE: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10];
@@ -475,7 +475,7 @@ impl DetectedImageFormat {
 }
 
 /// The dimensions a backend may use before decoding or embedding the original bytes.
-#[cfg(any(feature = "svg", feature = "png"))]
+#[cfg(any(feature = "svg", all(test, feature = "png")))]
 pub(crate) fn bitmap_dimensions(
   bytes: &[u8],
   limits: ImageLimits,

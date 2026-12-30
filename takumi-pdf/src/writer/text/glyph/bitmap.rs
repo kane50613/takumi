@@ -1,8 +1,11 @@
 use skrifa::{
   MetadataProvider,
-  bitmap::{BitmapData, BitmapFormat, BitmapGlyph, Origin},
+  bitmap::{BitmapData, BitmapFormat, Origin},
+  instance,
 };
-use takumi_core::{geometry::Size, style::Affine};
+use takumi_core::{
+  geometry::Size, layout::inline::TextFragment, resources::glyph::FontPicture, style::Affine,
+};
 
 use crate::writer::{
   graphics::image::Image,
@@ -11,31 +14,72 @@ use crate::writer::{
 };
 
 pub(crate) fn has_bitmap_data(font: &Font, glyph: GlyphId) -> bool {
-  // We only support PNG.
-  get_bitmap_glyph(font, glyph).is_some_and(|b| matches!(b.data, BitmapData::Png(_)))
+  // We only support PNG. A damaged one keeps its glyph here too, where its outline draws as a path
+  // and no subset has to hold it.
+  font.has_damaged_picture(glyph)
+    || font_picture(font, glyph)
+      .is_some_and(|picture| matches!(picture.glyph.data, BitmapData::Png(_)))
 }
 
-fn get_bitmap_glyph(font: &Font, glyph: GlyphId) -> Option<BitmapGlyph<'_>> {
-  let bitmap_strikes = font.font_ref().bitmap_strikes();
-  bitmap_strikes.glyph_for_size(skrifa::instance::Size::unscaled(), glyph.to_skrifa())
+/// Notes in `font` which glyphs of `run` have a picture that does not decode.
+pub(crate) fn check_pictures(font: &Font, run: &TextFragment<'_>) {
+  let strikes = font.font_ref().bitmap_strikes();
+
+  if strikes.format().is_none() {
+    return;
+  }
+
+  let cache = run.node.context.resources.cache().glyphs();
+
+  for glyph in run.glyphs() {
+    let id = GlyphId::new(glyph.id);
+
+    if font.has_noted_picture(id) {
+      continue;
+    }
+
+    let has_picture = strikes
+      .glyph_for_size(instance::Size::unscaled(), id.to_skrifa())
+      .is_some_and(|picture| matches!(picture.data, BitmapData::Png(_)));
+    let is_sound = || {
+      font_picture(font, id).is_some_and(|picture| {
+        picture.is_sound(run.font_data(), run.font_id(), run.font_size, cache)
+      })
+    };
+
+    font.note_picture(id, has_picture && !is_sound());
+  }
+}
+
+/// The largest picture `font` holds for `glyph`, `None` for a damaged one.
+fn font_picture(font: &Font, glyph: GlyphId) -> Option<FontPicture<'_>> {
+  if font.has_damaged_picture(glyph) {
+    return None;
+  }
+
+  FontPicture::of(
+    &font.font_ref().bitmap_strikes(),
+    instance::Size::unscaled(),
+    glyph.to_skrifa(),
+  )
 }
 
 /// Draw a bitmap-based glyph on a surface.
 pub(crate) fn draw_glyph(font: &Font, glyph: GlyphId, surface: &mut Surface) -> Option<()> {
   let metrics = font
     .font_ref()
-    .metrics(skrifa::instance::Size::unscaled(), font.location_ref());
-
-  let bitmap_strikes = font.font_ref().bitmap_strikes();
-  let bitmap_glyph =
-    bitmap_strikes.glyph_for_size(skrifa::instance::Size::unscaled(), glyph.to_skrifa())?;
+    .metrics(instance::Size::unscaled(), font.location_ref());
+  let FontPicture {
+    glyph: bitmap_glyph,
+    size: Size { width, height },
+  } = font_picture(font, glyph)?;
 
   let upem = metrics.units_per_em as f32;
 
   match bitmap_glyph.data {
     BitmapData::Png(data) => {
       let image = Image::from_png_glyph(data.to_vec().into()).ok()?;
-      let size = Size::positive(image.size().0 as f32, image.size().1 as f32)?;
+      let size = Size::positive(width as f32, height as f32)?;
 
       // Adapted from vello.
       let scale_factor = upem / (bitmap_glyph.ppem_y);
@@ -45,10 +89,10 @@ pub(crate) fn draw_glyph(font: &Font, glyph: GlyphId, surface: &mut Surface) -> 
 
       transform = match bitmap_glyph.placement_origin {
         Origin::TopLeft => transform,
-        Origin::BottomLeft => transform * Affine::translation(0.0, -(image.size().1 as f32)),
+        Origin::BottomLeft => transform * Affine::translation(0.0, -(height as f32)),
       };
 
-      transform = if let Some(format) = bitmap_strikes.format() {
+      transform = if let Some(format) = font.font_ref().bitmap_strikes().format() {
         if format == BitmapFormat::Sbix {
           // For unknown reasons, using Apple Color Emoji will lead to a vertical shift on MacOS, but this shift
           // doesn't seem to be coming from the font and most likely is somehow hardcoded. On Windows,

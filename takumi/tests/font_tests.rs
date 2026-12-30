@@ -241,6 +241,124 @@ fn an_off_canvas_bitmap_glyph_blurs_its_shadow_onto_the_canvas() {
   );
 }
 
+/// A 136 by 128 emoji keeps its pixels for the size it lands at on the canvas, not all of them.
+#[test]
+fn an_emoji_is_kept_at_the_size_it_is_drawn() {
+  let mut fonts = Fonts::default();
+
+  fonts
+    .register(FontResource::new(read_font("noto-sans/NotoColorEmoji.ttf")))
+    .unwrap();
+
+  let kept = |transform: &str| {
+    let cache = Cache::default();
+    let stylesheet: Arc<StyleSheet> = StyleSheet::parse(&format!(
+      ".emoji {{ font-size: 16px; line-height: 1; transform: {transform}; }}"
+    ))
+    .unwrap()
+    .into();
+
+    render(
+      RenderOptions::builder()
+        .viewport(Viewport::new((160, 160)))
+        .node(Node::text("😀".to_string()).with_class_name("emoji"))
+        .fonts(&fonts)
+        .stylesheet(stylesheet)
+        .cache(cache.clone())
+        .build(),
+    )
+    .unwrap();
+    cache.stats().glyphs.current
+  };
+  let whole = 136 * 128 * 4;
+
+  assert!(kept("none") < whole / 8, "{}", kept("none"));
+  assert!(kept("scale(8)") >= whole, "{}", kept("scale(8)"));
+}
+
+/// `font` with a damaged picture for each of its glyphs in an `sbix` table.
+fn with_damaged_pictures(font: &[u8]) -> Vec<u8> {
+  // The start of a PNG of 32 by 32 pixels, whose image data is missing.
+  const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0 \0\0\0 \x08\x06\0\0\0szz\xf4";
+
+  let count = usize::from(u16::from_be_bytes([font[4], font[5]]));
+  let mut tables: Vec<([u8; 4], &[u8])> = font[12..12 + 16 * count]
+    .as_chunks::<16>()
+    .0
+    .iter()
+    .map(|record| {
+      let [offset, length] =
+        [8, 12].map(|at| u32::from_be_bytes(*record[at..].first_chunk().unwrap()) as usize);
+
+      (
+        *record.first_chunk().unwrap(),
+        &font[offset..offset + length],
+      )
+    })
+    .collect();
+  let maxp = tables.iter().find(|(tag, _)| tag == b"maxp").unwrap().1;
+  let glyphs = u32::from(u16::from_be_bytes([maxp[4], maxp[5]]));
+  let picture = [&[0; 4], b"png ", PNG].concat();
+  let first = 4 + 4 * (glyphs + 1);
+  let mut sbix = [0, 1, 0, 1, 0, 0, 0, 1, 0, 0, 0, 12, 0, 32, 0, 72].to_vec();
+
+  for glyph in 0..=glyphs {
+    sbix.extend((first + glyph * picture.len() as u32).to_be_bytes());
+  }
+  sbix.extend(picture.repeat(glyphs as usize));
+  tables.push((*b"sbix", &sbix));
+  tables.sort_by_key(|&(tag, _)| tag);
+
+  let mut out = [&font[..4], &(tables.len() as u16).to_be_bytes(), &[0; 6]].concat();
+  let mut data = Vec::new();
+
+  for (tag, table) in &tables {
+    let offset = (12 + 16 * tables.len() + data.len()) as u32;
+
+    out.extend(
+      [
+        *tag,
+        [0; 4],
+        offset.to_be_bytes(),
+        (table.len() as u32).to_be_bytes(),
+      ]
+      .concat(),
+    );
+    data.extend_from_slice(table);
+    data.resize(data.len().next_multiple_of(4), 0);
+  }
+  out.extend(data);
+  out
+}
+
+#[test]
+fn a_glyph_whose_picture_is_damaged_draws_its_outline() {
+  let plain = read_font("archivo/Archivo-VariableFont_wdth,wght.ttf");
+  let damaged = with_damaged_pictures(&plain);
+  let [plain, damaged] = [plain, damaged].map(|font| {
+    let mut fonts = Fonts::default();
+
+    fonts.register(FontResource::new(font)).unwrap();
+
+    let options = || {
+      RenderOptions::builder()
+        .viewport(Viewport::new((120, 40)))
+        .node(Node::text("Aa".to_string()))
+        .fonts(&fonts)
+        .cache(Cache::default())
+        .build()
+    };
+
+    (
+      render(options()).unwrap().as_raw().to_vec(),
+      render_svg(options()).unwrap(),
+    )
+  });
+
+  assert!(plain.0.iter().any(|&channel| channel != 0));
+  assert!(plain == damaged);
+}
+
 /// Unregistering a family removes every subset of it, so it renders as an unknown family does,
 /// and registering it again brings it back.
 #[test]

@@ -4,9 +4,11 @@ use super::{
   DecodeError, DecodeFailure, DecodeResult, DecodeTarget, DetectedImageFormat, Dispose, FrameInfo,
   ImageLimits, check_dimensions, covers_canvas, fit_to_target, rgba_buffer,
 };
+use crate::geometry::Size;
 use crate::resources::{
   image_buffer::{ImageBuffer, premultiply_rgba_in_place},
   image_resampler::StreamResampler,
+  mip_level::MipLevel,
   png_reader::{Chunks, Header, PngReader, frame_control},
 };
 
@@ -15,27 +17,16 @@ pub(crate) fn decode_png(bytes: &[u8], target: Option<DecodeTarget>) -> DecodeRe
   let mut reader = open(bytes)?;
   let header = reader.header;
   let size = (header.width, header.height);
-  let has_alpha = reader.has_alpha();
 
   if let Some(target) = target.filter(|t| !header.interlaced && t.shrinks(size.0, size.1)) {
-    let colors = reader.colors();
     let mut resampler = StreamResampler::new(size, (target.width, target.height), target.algorithm);
-    let mut rgba = vec![0; size.0 as usize * 4];
 
-    reader
-      .read_rows(&mut |row| {
-        colors.write_rgba(&header, row.samples, &mut rgba);
-        if has_alpha {
-          premultiply_rgba_in_place(&mut rgba);
-        }
-        resampler.push_row(&rgba);
-      })
-      .map_err(png_decode_error)?;
+    read_premultiplied_rows(&mut reader, &mut |row| resampler.push_row(row))?;
     return resampler.finish().ok_or(DecodeError::InvalidBuffer);
   }
 
   let pixels = reader.read_rgba().map_err(png_decode_error)?;
-  let buffer = if has_alpha {
+  let buffer = if reader.has_alpha() {
     rgba_buffer(pixels, size)?
   } else {
     ImageBuffer::from_premultiplied_rgba(pixels, size.0, size.1)
@@ -43,6 +34,43 @@ pub(crate) fn decode_png(bytes: &[u8], target: Option<DecodeTarget>) -> DecodeRe
   };
 
   fit_to_target(buffer, target)
+}
+
+/// Level `level` of the PNG's mipmap, built from its rows where they come in order.
+pub(crate) fn decode_png_level(bytes: &[u8], level: u32) -> DecodeResult<ImageBuffer> {
+  let mut reader = open(bytes)?;
+
+  if level == 0 || reader.header.interlaced {
+    return decode_png(bytes, None)?
+      .into_mip_level(level)
+      .ok_or(DecodeError::InvalidBuffer);
+  }
+
+  let mut mip = MipLevel::new(Size::new(reader.header.width, reader.header.height), level);
+
+  read_premultiplied_rows(&mut reader, &mut |row| mip.push_row(row.as_chunks().0))?;
+  mip.finish().ok_or(DecodeError::InvalidBuffer)
+}
+
+/// Passes each row of a PNG without interlacing to `push` as premultiplied RGBA.
+fn read_premultiplied_rows(
+  reader: &mut PngReader<'_>,
+  push: &mut dyn FnMut(&[u8]),
+) -> DecodeResult<()> {
+  let header = reader.header;
+  let has_alpha = reader.has_alpha();
+  let colors = reader.colors();
+  let mut rgba = vec![0; header.width as usize * 4];
+
+  reader
+    .read_rows(&mut |row| {
+      colors.write_rgba(&header, row.samples, &mut rgba);
+      if has_alpha {
+        premultiply_rgba_in_place(&mut rgba);
+      }
+      push(&rgba);
+    })
+    .map_err(png_decode_error)
 }
 
 pub(super) fn png_dimensions(bytes: &[u8]) -> DecodeResult<(u32, u32)> {

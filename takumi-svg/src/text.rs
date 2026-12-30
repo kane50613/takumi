@@ -158,14 +158,13 @@ pub(crate) fn emit_run_glyphs(
         };
         let Some(href) = doc.image_href(&key, || {
           bitmap
-            .image
-            .encode_png()
+            .encode_png(run.font_data(), run.node.context.resources.cache().glyphs())
             .map(|png| to_data_url("image/png", &png))
         }) else {
           continue;
         };
         doc.flush_glyph_uses(&mut uses, fill, stroke);
-        let (width, height) = (bitmap.image.width() as f32, bitmap.image.height() as f32);
+        let (width, height) = (bitmap.size.width as f32, bitmap.size.height as f32);
         let bitmap_matrix = placed * bitmap.image_transform();
         let silhouette = color_override.map(|color| doc.silhouette_filter(color));
 

@@ -13,6 +13,7 @@ use crate::{
     font::RunFace,
     glyph::ResolvedGlyph,
     image::{SvgFill, SvgImageData, SvgOp, SvgOpPaint, SvgStrokeStyle},
+    image_buffer::{ImageBuffer, rgba_len},
   },
   style::{
     Affine, Color, ImageScalingAlgorithm, LineCap, LineJoin, SizedTextDecorationThickness,
@@ -255,13 +256,15 @@ impl Ink<'_, '_> {
       if let ResolvedGlyph::Bitmap(bitmap) = glyph.as_ref()
         && let Some(fill) = fill
       {
-        let image = &bitmap.image;
         self.layout.budget.spend_painted(1).then_some(())?;
         self
           .layout
           .budget
-          .spend_image_bytes(image.data().len())
+          .spend_image_bytes(rgba_len(bitmap.size.width, bitmap.size.height)?)
           .then_some(())?;
+        let Some(image) = bitmap.level(font.data().as_bytes(), 0, cache.glyphs(), |_| true) else {
+          return Some(());
+        };
         let (width, height) = (image.width() as f32, image.height() as f32);
         let layer = self.layout.layer(
           transform * bitmap.image_transform(),
@@ -277,7 +280,7 @@ impl Ink<'_, '_> {
                 });
               }
               layout.push(SvgOp::Image {
-                data: SvgImageData::Bitmap(image.clone()),
+                data: SvgImageData::Bitmap(ImageBuffer::clone(&image)),
                 width,
                 height,
                 rendering: ImageScalingAlgorithm::Auto,

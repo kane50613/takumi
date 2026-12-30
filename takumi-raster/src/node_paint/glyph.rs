@@ -137,12 +137,12 @@ impl CanvasDevice<'_> {
       #[cfg(feature = "svg")]
       ImageSource::Svg(svg) if glyph.image().is_drawable_at(width, height) => {
         Some(ResolvedBitmapGlyph::stretched(
-          ImageBuffer::clone(&*svg.rasterize_cached(
+          svg.rasterize_cached(
             SvgRaster::whole(size, width, height),
             rendering,
             glyph.host(),
             &SvgPixmapRasterizer,
-          )?),
+          )?,
           size.width,
           size.height,
         ))
@@ -159,7 +159,16 @@ impl CanvasDevice<'_> {
       let cast =
         self.canvas.transform * Affine::translation(shadow.offset_x, shadow.offset_y) * transform;
 
-      if let Some(coverage) = bitmap_coverage(&bitmap, cast, viewport) {
+      let coverage = bitmap_coverage(
+        &bitmap,
+        &[],
+        cast,
+        viewport,
+        self.canvas.glyphs(),
+        &self.canvas.budget,
+      )?;
+
+      if let Some(coverage) = coverage {
         self.draw_blurred_coverage(coverage, blur_radius, shadow.color);
       }
       return Ok(());
@@ -168,9 +177,9 @@ impl CanvasDevice<'_> {
     draw_bitmap_glyph(
       self.canvas,
       &bitmap,
+      &[],
       self.canvas.transform * transform,
       rendering,
-    );
-    Ok(())
+    )
   }
 }

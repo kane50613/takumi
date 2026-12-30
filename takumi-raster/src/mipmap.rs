@@ -8,6 +8,7 @@
 use takumi_core::{
   geometry::{Rect, Size},
   math::{NEARLY_ZERO, nearly_zero},
+  resources::mip_level::MipLevel,
   style::{Affine, ImageScalingAlgorithm},
 };
 
@@ -159,7 +160,7 @@ fn scale_pixels(image: PixmapRef<'_>, size: Size<u32>) -> Option<Pixmap> {
   // takes the scale back out of.
   let inverse_x = 1.0 / (size.width as f32 / image.width() as f32);
   let inverse_y = 1.0 / (size.height as f32 / image.height() as f32);
-  let level = accessor_level(image, 1.0 / inverse_x, 1.0 / inverse_y);
+  let level = MipLevel::for_scale(image.size(), 1.0 / inverse_x, 1.0 / inverse_y);
   let upper = mipmap_level_pixels(image, level)?;
   let upper = upper.as_ref().map_or(image, Pixmap::as_ref);
   // `fUpperInv` concatenated after the shader's inverse matrix.
@@ -188,115 +189,32 @@ fn scale_pixels(image: PixmapRef<'_>, size: Size<u32>) -> Option<Pixmap> {
   Some(scaled)
 }
 
-/// The level of `image`'s mipmap that `SkMipmapAccessor` samples for a draw under
-/// `image_to_device` with `SkMipmapMode::kNearest`, as Skia's font scalers draw a bitmap glyph, and
-/// the map from `image`'s pixels onto it. `None` where it samples the image itself.
-pub(crate) fn mipmap_level(
-  image: PixmapRef<'_>,
-  image_to_device: Affine,
-) -> Option<(Pixmap, Affine)> {
-  let inverse = image_to_device.skia_invert()?;
+/// The level of the mipmap of an image of `size` that `SkMipmapAccessor` samples for a draw under
+/// `image_to_device` with `SkMipmapMode::kNearest`, as Skia's font scalers draw a bitmap glyph,
+/// where level 0 is the image itself.
+pub(crate) fn glyph_level(size: Size<u32>, image_to_device: Affine) -> u32 {
+  let Some(inverse) = image_to_device.skia_invert() else {
+    return 0;
+  };
   // `SkMatrix::decomposeScale` of the inverse, which `SkMipmapAccessor` takes the scale out of.
   let inverse_x = (inverse.a * inverse.a + inverse.b * inverse.b).sqrt();
   let inverse_y = (inverse.c * inverse.c + inverse.d * inverse.d).sqrt();
-  let level = mipmap_level_pixels(
-    image,
-    accessor_level(image, 1.0 / inverse_x, 1.0 / inverse_y),
-  )??;
-  let image_to_level = Affine::scale(
-    level.width() as f32 / image.width() as f32,
-    level.height() as f32 / image.height() as f32,
-  );
 
-  Some((level, image_to_level))
-}
-
-/// [`mip_level`] for `image`, or 0 past its mipmap's last level, where `SkMipmapAccessor` samples
-/// the image itself.
-fn accessor_level(image: PixmapRef<'_>, scale_x: f32, scale_y: f32) -> u32 {
-  let level = mip_level(scale_x, scale_y);
-
-  if level > image.width().max(image.height()).ilog2() {
-    0
-  } else {
-    level
-  }
+  MipLevel::for_scale(size, 1.0 / inverse_x, 1.0 / inverse_y)
 }
 
 /// Level `level` of `image`'s mipmap, `Some(None)` for level 0, the image itself.
 fn mipmap_level_pixels(image: PixmapRef<'_>, level: u32) -> Option<Option<Pixmap>> {
-  let mut upper = None;
-
-  for _ in 0..level {
-    upper = Some(downsample(upper.as_ref().map_or(image, Pixmap::as_ref))?);
+  if level == 0 {
+    return Some(None);
   }
 
-  Some(upper)
-}
+  let mut mip = MipLevel::new(image.size(), level);
 
-/// The mipmap level `SkMipmapAccessor` samples under `SkMipmapMode::kNearest` for a scale of
-/// `scale_x` by `scale_y`: `SkMipmap::ComputeLevel` rounded, where level 0 is the image itself. It
-/// takes the geometric mean of the scales, as Chrome builds Skia with
-/// `SK_SUPPORT_LEGACY_ANISOTROPIC_MIPMAP_SCALE`.
-fn mip_level(scale_x: f32, scale_y: f32) -> u32 {
-  let scale = (scale_x * scale_y).sqrt();
-
-  if scale >= 1.0 || scale <= 0.0 || !scale.is_finite() {
-    return 0;
+  for row in image.pixels().chunks_exact(image.width() as usize) {
+    mip.push_row(row);
   }
-
-  // The -0.5 bias emulates the GPU's sharpening mipmap option.
-  let level = (-scale.log2() - 0.5).max(0.0);
-
-  // `sk_float_round2int`.
-  (level + 0.5).floor() as u32
-}
-
-/// The next level of `SkMipmap` below `source`, half its size rounded down and at least 1, filtered
-/// as `SkMipmapHQDownSampler::buildLevel` filters it.
-fn downsample(source: PixmapRef<'_>) -> Option<Pixmap> {
-  let size = Size::new((source.width() >> 1).max(1), (source.height() >> 1).max(1));
-  let columns = filter_taps(source.width());
-  let rows = filter_taps(source.height());
-  let shift = (columns.iter().sum::<u16>() * rows.iter().sum::<u16>()).trailing_zeros();
-  let stride = source.width() as usize;
-  let pixels = source.pixels();
-  let mut level = Pixmap::new(size)?;
-
-  for (y, row) in level
-    .pixels_mut()
-    .chunks_exact_mut(size.width as usize)
-    .enumerate()
-  {
-    for (x, out) in row.iter_mut().enumerate() {
-      let mut sum = [0_u16; 4];
-
-      for (dy, row_weight) in rows.iter().enumerate() {
-        for (dx, column_weight) in columns.iter().enumerate() {
-          let texel = pixels[(2 * y + dy) * stride + 2 * x + dx];
-
-          for (sum, channel) in sum.iter_mut().zip(texel) {
-            *sum += row_weight * column_weight * u16::from(channel);
-          }
-        }
-      }
-
-      *out = sum.map(|sum| (sum >> shift) as u8);
-    }
-  }
-
-  Some(level)
-}
-
-/// The weights `SkMipmapHQDownSampler` gives the texels one destination texel reads along an axis
-/// `extent` texels long: the one texel where it is 1, a 1-2-1 triangle over three where it is odd,
-/// and a 2x box where it is even. Its eight `downsample_*` kernels are the products of two of these.
-fn filter_taps(extent: u32) -> &'static [u16] {
-  match extent {
-    1 => &[1],
-    extent if extent % 2 == 1 => &[1, 2, 1],
-    _ => &[1, 1],
-  }
+  mip.finish().and_then(Pixmap::from_image).map(Some)
 }
 
 #[cfg(test)]
@@ -322,53 +240,6 @@ mod tests {
     assert_eq!(decode_level(source, Size::new(26, 10)), 2);
     assert_eq!(decode_level(source, Size::new(25, 10)), 2);
     assert_eq!(decode_level(Size::new(1, 1), Size::new(1, 1)), 0);
-  }
-
-  /// `downsample_2_2` averages four texels with a truncating shift, and `downsample_3_3` weights
-  /// nine by 1-2-1 on each axis.
-  #[test]
-  fn downsampling_matches_the_hq_kernels() {
-    let even = pixmap(
-      2,
-      2,
-      &[
-        [1, 0, 0, 255],
-        [2, 0, 0, 255],
-        [3, 0, 0, 255],
-        [5, 0, 0, 255],
-      ],
-    );
-
-    assert_eq!(
-      downsample(even.as_ref()).unwrap().as_ref().pixels(),
-      &[[2, 0, 0, 255]]
-    );
-
-    let odd: Vec<[u8; 4]> = (0..9).map(|index| [index * 16, 0, 0, 255]).collect();
-    let odd = pixmap(3, 3, &odd);
-
-    // (0 + 2*16 + 32 + 2*48 + 4*64 + 2*80 + 96 + 2*112 + 128) / 16.
-    assert_eq!(
-      downsample(odd.as_ref()).unwrap().as_ref().pixels(),
-      &[[64, 0, 0, 255]]
-    );
-
-    let column = pixmap(1, 3, &[[0; 4], [255; 4], [255; 4]]);
-
-    // `downsample_1_3`: (0 + 2*255 + 255) / 4, truncated.
-    assert_eq!(
-      downsample(column.as_ref()).unwrap().as_ref().pixels(),
-      &[[191; 4]]
-    );
-  }
-
-  /// A quarter scale rounds `-log2(1/4) - 0.5` to level 2, and a scale just under a half to 1.
-  #[test]
-  fn the_mip_level_rounds_the_biased_log() {
-    assert_eq!(mip_level(0.25, 0.25), 2);
-    assert_eq!(mip_level(0.45, 0.45), 1);
-    assert_eq!(mip_level(0.8, 0.8), 0);
-    assert_eq!(mip_level(1.0, 0.25), 1);
   }
 
   /// A 4x4 checkerboard of black and white scaled to a quarter decodes to the average grey.
@@ -400,11 +271,9 @@ mod tests {
   /// A glyph drawn at a quarter samples level 2 of Skia's mipmap, and one at 0.8 the bitmap itself.
   #[test]
   fn a_quarter_scale_draw_samples_the_second_mipmap_level() {
-    let image = pixmap(16, 16, &[[255; 4]; 256]);
-    let (level, image_to_level) = mipmap_level(image.as_ref(), Affine::scale(0.25, 0.25)).unwrap();
+    let size = Size::new(16, 16);
 
-    assert_eq!((level.width(), level.height()), (4, 4));
-    assert_eq!(image_to_level, Affine::scale(0.25, 0.25));
-    assert!(mipmap_level(image.as_ref(), Affine::scale(0.8, 0.8)).is_none());
+    assert_eq!(glyph_level(size, Affine::scale(0.25, 0.25)), 2);
+    assert_eq!(glyph_level(size, Affine::scale(0.8, 0.8)), 0);
   }
 }
