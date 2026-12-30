@@ -19,7 +19,7 @@ use takumi_core::{
 };
 
 use crate::{
-  GroupToken, SvgDocument,
+  SvgDocument,
   render::{DocumentDevice, PlacedBox, emit_background, open_effect_stage},
 };
 
@@ -55,17 +55,19 @@ impl<'a> SceneEmitter<'a> {
       backdrops,
       base,
       doc,
-      groups: Vec::new(),
-      error: None,
+      depths: Vec::new(),
+      result: Ok(()),
     };
 
     for chunk in emitted {
       conversion.switch_to(chunk.state(), &mut writer);
-      writer.emit(chunk);
+      if writer.result.is_ok() {
+        writer.result = writer.emit(chunk);
+      }
     }
 
     conversion.finish(&mut writer);
-    writer.error.map_or(Ok(()), Err)
+    writer.result
   }
 
   /// The box `paint` names, placed relative to `current`, with the transform its group needs
@@ -102,8 +104,10 @@ struct ChunkWriter<'e, 'a, 'd> {
   /// The document transform the scene's transforms are relative to.
   base: Affine,
   doc: &'d mut SvgDocument,
-  groups: Vec<Vec<GroupToken>>,
-  error: Option<io::Error>,
+  /// How deep the document was before each open clip and effect.
+  depths: Vec<usize>,
+  /// The first error.
+  result: io::Result<()>,
 }
 
 impl ChunkWriter<'_, '_, '_> {
@@ -112,89 +116,63 @@ impl ChunkWriter<'_, '_, '_> {
     self.base.invert().unwrap_or(Affine::IDENTITY) * self.doc.transform()
   }
 
-  fn record(&mut self, result: io::Result<()>) {
-    if let Err(error) = result {
-      self.error.get_or_insert(error);
-    }
-  }
-
   /// Writes one chunk under the groups already open.
-  fn emit(&mut self, chunk: &PaintChunk<'_>) {
-    if self.error.is_some() {
-      return;
-    }
-
+  fn emit(&mut self, chunk: &PaintChunk<'_>) -> io::Result<()> {
     let Some((placed, group_transform)) = self.emitter.place(chunk.node, self.current()) else {
-      return;
+      return Ok(());
     };
+    let scene = self.emitter.scene;
     let doc = &mut *self.doc;
-    let result = (|| {
-      let group = (!group_transform.is_identity())
-        .then(|| doc.begin_group(group_transform, 1.0, None, None))
-        .transpose()?;
+    let depth = doc.depth();
 
-      match chunk.part {
-        ChunkPart::Canvas => {
-          if let Some(painter) = BoxPainter::of_canvas(chunk.node, placed.node) {
-            emit_background(&painter, placed.frame, None, doc)?;
-          }
+    doc.open_transformed(group_transform);
+    match chunk.part {
+      ChunkPart::Canvas => {
+        if let Some(painter) = BoxPainter::of_canvas(chunk.node, placed.node) {
+          emit_background(&painter, placed.frame, None, doc)?;
         }
-        ChunkPart::Decorations => {
-          let scene = self.emitter.scene;
-          let text_clip = TextClip::of(
-            &scene.boxes,
-            &scene.results,
-            chunk.node,
-            &placed.node.context,
-          )
+      }
+      ChunkPart::Decorations => {
+        let text_clip = TextClip::of(
+          &scene.boxes,
+          &scene.results,
+          chunk.node,
+          &placed.node.context,
+        )
+        .map_err(io::Error::other)?;
+        let table = TableDecorations::of(&scene.boxes, &scene.results, chunk.node)
           .map_err(io::Error::other)?;
 
-          let table = TableDecorations::of(&scene.boxes, &scene.results, chunk.node)
-            .map_err(io::Error::other)?;
-
-          placed.emit_decorations(text_clip.as_ref(), table, doc)?;
-        }
-        ChunkPart::CollapsedBorders => {
-          let scene = self.emitter.scene;
-          let mut result = Ok(());
-
-          DocumentDevice::paint(doc, |device| {
-            result = paint_collapsed_borders(
-              placed.node,
-              &scene.results,
-              chunk.node,
-              placed.frame.translation(),
-              None,
-              device,
-            );
-          })?;
-          result.map_err(io::Error::other)?;
-        }
-        ChunkPart::Content => placed.emit_own_content(
-          OwnContent::of_paint(self.emitter.scene.view(), placed.node, chunk.node),
-          doc,
-        )?,
-        ChunkPart::InlineOutlines(range) => placed.emit_inline_outlines(
-          OwnContent::of_paint(self.emitter.scene.view(), placed.node, chunk.node),
-          range,
-          doc,
-        )?,
-        ChunkPart::Outline => placed.emit_outline(doc)?,
+        placed.emit_decorations(text_clip.as_ref(), table, doc)?;
       }
-
-      match group {
-        Some(group) => doc.end_group(group),
-        None => Ok(()),
-      }
-    })();
-
-    self.record(result);
+      ChunkPart::CollapsedBorders => paint_collapsed_borders(
+        placed.node,
+        &scene.results,
+        chunk.node,
+        placed.frame.translation(),
+        None,
+        &mut DocumentDevice::new(doc),
+      )
+      .map_err(io::Error::other)?,
+      ChunkPart::Content => placed.emit_own_content(
+        OwnContent::of_paint(scene.view(), placed.node, chunk.node),
+        doc,
+      )?,
+      ChunkPart::InlineOutlines(range) => placed.emit_inline_outlines(
+        OwnContent::of_paint(scene.view(), placed.node, chunk.node),
+        range,
+        doc,
+      ),
+      ChunkPart::Outline => placed.emit_outline(doc),
+    }
+    doc.close_to(depth);
+    Ok(())
   }
 
   /// Emits the backdrop before opening effect groups, which SVG does not apply to it.
-  fn open_effect(&mut self, paint: &NodePaint, kind: EffectKind) -> io::Result<Vec<GroupToken>> {
+  fn open_effect(&mut self, paint: &NodePaint, kind: EffectKind) {
     let Some((placed, group_transform)) = self.emitter.place(paint, self.current()) else {
-      return Ok(Vec::new());
+      return;
     };
 
     if kind == EffectKind::Group
@@ -207,20 +185,14 @@ impl ChunkWriter<'_, '_, '_> {
         .backdrop_filter
         .is_empty()
     {
-      self.emit_backdrop(&placed, paint, group_transform)?;
+      self.emit_backdrop(&placed, paint, group_transform);
     }
-
-    open_effect_stage(&placed, group_transform, kind, self.doc)
+    open_effect_stage(&placed, group_transform, kind, self.doc);
   }
 
   /// Emits `placed`'s backdrop: the chunks before its own, filtered and clipped to its border box,
   /// since SVG has no backdrop source of its own.
-  fn emit_backdrop(
-    &mut self,
-    placed: &PlacedBox,
-    paint: &NodePaint,
-    group_transform: Affine,
-  ) -> io::Result<()> {
+  fn emit_backdrop(&mut self, placed: &PlacedBox, paint: &NodePaint, group_transform: Affine) {
     let context = &placed.node.context;
     let size = placed.frame.layout.size;
     let filters: Vec<Filter> = context
@@ -233,72 +205,52 @@ impl ChunkWriter<'_, '_, '_> {
       .collect();
 
     if filters.is_empty() || size.width <= 0.0 || size.height <= 0.0 {
-      return Ok(());
+      return;
     }
 
     let doc = &mut *self.doc;
-    let outer = (!group_transform.is_identity())
-      .then(|| doc.begin_group(group_transform, 1.0, None, None))
-      .transpose()?;
+    let depth = doc.depth();
     let border_box_path = placed.border_box_path_data();
-    let clip_group = doc.begin_clipped_group(&border_box_path)?;
-    let mask = placed.begin_mask_group(doc)?;
+
+    doc.open_transformed(group_transform);
+    doc.open_clipped_to(&border_box_path);
+    placed.open_mask_group(doc);
+
     // Restore the alpha a blur feathers at the backdrop's edges, except for `opacity()`.
     let restore_alpha = !filters.iter().any(|f| matches!(f, Filter::Opacity(_)));
-    let filter_refs = doc.filter(&filters, context, restore_alpha)?;
-    let filter_wrappers = doc.begin_filter_wrappers(&filter_refs)?;
-    let filter_group = doc.begin_group(
-      Affine::IDENTITY,
-      1.0,
-      None,
-      filter_refs.first().map(String::as_str),
-    )?;
+    let filter_refs = doc.filter(&filters, context, restore_alpha);
+
+    doc.open_filtered(&filter_refs);
     // The filter reads only the backdrop inside the border box, as browsers do.
-    let backdrop_clip = doc.begin_clipped_group(&border_box_path)?;
+    doc.open_clipped_to(&border_box_path);
     // The replay is emitted in the scene's space; cancel the groups open around it.
-    let to_scene = (self.base.invert().unwrap_or(Affine::IDENTITY) * doc.transform())
-      .invert()
-      .unwrap_or(Affine::IDENTITY);
-    let scene_group = (!to_scene.is_identity())
-      .then(|| doc.begin_group(to_scene, 1.0, None, None))
-      .transpose()?;
+    doc.open_transformed(
+      (self.base.invert().unwrap_or(Affine::IDENTITY) * doc.transform())
+        .invert()
+        .unwrap_or(Affine::IDENTITY),
+    );
+
     let start = self
       .chunks
       .iter()
       .position(|chunk| chunk.node.subtree == paint.subtree)
       .unwrap_or(self.chunks.len());
 
-    self
-      .emitter
-      .emit_chunks(self.chunks, &self.chunks[..start], self.owners, false, doc)?;
+    let result =
+      self
+        .emitter
+        .emit_chunks(self.chunks, &self.chunks[..start], self.owners, false, doc);
 
-    if let Some(group) = scene_group {
-      doc.end_group(group)?;
+    doc.close_to(depth);
+    if self.result.is_ok() {
+      self.result = result;
     }
-    doc.end_group(backdrop_clip)?;
-    doc.end_group(filter_group)?;
-    doc.end_filter_wrappers(filter_wrappers)?;
-    for group in [mask].into_iter().flatten() {
-      doc.end_group(group)?;
-    }
-    doc.end_group(clip_group)?;
-    if let Some(group) = outer {
-      doc.end_group(group)?;
-    }
-    Ok(())
   }
 
   fn close(&mut self) {
-    let Some(groups) = self.groups.pop() else {
-      return;
-    };
-    let doc = &mut *self.doc;
-    let result = groups
-      .into_iter()
-      .rev()
-      .try_for_each(|group| doc.end_group(group));
-
-    self.record(result);
+    if let Some(depth) = self.depths.pop() {
+      self.doc.close_to(depth);
+    }
   }
 }
 
@@ -308,18 +260,12 @@ impl PropertySink for ChunkWriter<'_, '_, '_> {
       return;
     };
     let relative = self.current().invert().unwrap_or(Affine::IDENTITY) * clip.transform;
-    let doc = &mut *self.doc;
-    let opened = doc
-      .clip_shape(shape, relative)
-      .and_then(|reference| doc.begin_group(Affine::IDENTITY, 1.0, Some(&reference), None));
 
-    match opened {
-      Ok(group) => self.groups.push(vec![group]),
-      Err(error) => {
-        self.groups.push(Vec::new());
-        self.record(Err(error));
-      }
-    }
+    self.depths.push(self.doc.depth());
+
+    let reference = self.doc.clip_shape(shape, relative);
+
+    self.doc.open_clipped(&reference);
   }
 
   fn pop_clip(&mut self, clip: &ClipNode) {
@@ -329,17 +275,9 @@ impl PropertySink for ChunkWriter<'_, '_, '_> {
   }
 
   fn begin_effect(&mut self, id: EffectId, effect: &EffectNode) {
-    let opened = match self.owners[id.index()] {
-      Some(owner) => self.open_effect(owner, effect.kind),
-      None => Ok(Vec::new()),
-    };
-
-    match opened {
-      Ok(groups) => self.groups.push(groups),
-      Err(error) => {
-        self.groups.push(Vec::new());
-        self.record(Err(error));
-      }
+    self.depths.push(self.doc.depth());
+    if let Some(owner) = self.owners[id.index()] {
+      self.open_effect(owner, effect.kind);
     }
   }
 

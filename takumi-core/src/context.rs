@@ -24,7 +24,7 @@ use crate::{
 /// Fonts, images, caches, warnings and the clock shared by a document.
 #[derive(TypedBuilder)]
 pub struct RenderResources {
-  #[builder(default = Warnings::empty())]
+  #[builder(default)]
   warnings: Warnings,
   fonts: FontsSnapshot,
   #[builder(default)]
@@ -333,13 +333,15 @@ impl RenderResources {
 
   /// Blink's `FontFallbackMap::Get`: the fallback list `key` names, shared across the render.
   pub(crate) fn font_fallback_list(&self, key: &FontFallbackKey) -> Rc<FontFallbackList> {
-    let list = self.font_fallback_map.get(&self.fonts, key, &self.warnings);
-    if list.missing_monospace && !key.family.is_preset {
-      self.warnings.push_once(("family", "monospace"), || {
-        WarningKind::UnresolvedFontFamily {
-          family: "monospace".into(),
-        }
-      });
+    let list = self.font_fallback_map.get(&self.fonts, key);
+    let monospace = (list.missing_monospace && !key.family.is_preset).then_some("monospace");
+
+    for family in list.missing_family.as_deref().into_iter().chain(monospace) {
+      self
+        .warnings
+        .push_once(("family", family), || WarningKind::UnresolvedFontFamily {
+          family: family.into(),
+        });
     }
     list
   }

@@ -285,7 +285,17 @@ impl AnimatedSource {
         self.inner.orientation,
         |stored| {
           self
-            .decode_frame(index, stored, warnings)
+            .decode_frame(index, stored)
+            .unwrap_or_else(|error| {
+              warnings.push_once(("frame", self.inner.id, Some(index)), || {
+                WarningKind::ImageDecodeFailed {
+                  src: None,
+                  frame: Some(index),
+                  error: error.to_string(),
+                }
+              });
+              None
+            })
             .ok_or(ImageError::InvalidAnimation)
         },
       )
@@ -309,8 +319,7 @@ impl AnimatedSource {
     &self,
     index: usize,
     target: DecodeTarget,
-    warnings: &Warnings,
-  ) -> Option<ImageBuffer> {
+  ) -> Result<Option<ImageBuffer>, DecodeError> {
     if self.stands_alone(index)
       && let Some(frame) =
         self
@@ -318,27 +327,14 @@ impl AnimatedSource {
           .format
           .decode_frame_alone(&self.inner.bytes, index, target, self.inner.limits)
     {
-      return Some(frame);
+      return Ok(Some(frame));
     }
 
     // A decoder can stop at the last intact frame even when the timeline lists more.
-    match self
+    self
       .inner
       .format
       .frame(&self.inner.bytes, index, Some(target), self.inner.limits)
-    {
-      Ok(frame) => frame,
-      Err(error) => {
-        warnings.push_once(("frame", self.inner.id, Some(index)), || {
-          WarningKind::ImageDecodeFailed {
-            src: None,
-            frame: Some(index),
-            error: error.to_string(),
-          }
-        });
-        None
-      }
-    }
   }
 
   /// Bytes retained for cache budgeting: a cache weighs the frames it keeps on their own.

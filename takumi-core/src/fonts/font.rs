@@ -7,7 +7,7 @@ use super::{
   simple_font_data::SimpleFontData,
 };
 #[cfg(test)]
-use crate::{diagnostics::Warnings, resources::font::Fonts};
+use crate::resources::font::Fonts;
 use crate::{resources::font::PrimaryFontMetrics, style::TabSize};
 
 /// A font as shaping takes it.
@@ -19,11 +19,7 @@ pub(crate) struct Font {
 impl Font {
   #[cfg(test)]
   pub(crate) fn new(fonts: &Fonts, description: FontDescription) -> Self {
-    let fallback_list = Rc::new(FontFallbackList::new(
-      fonts,
-      &description.fallback,
-      &Warnings::empty(),
-    ));
+    let fallback_list = Rc::new(FontFallbackList::new(fonts, &description.fallback));
 
     Self {
       description,

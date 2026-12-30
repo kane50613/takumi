@@ -144,7 +144,7 @@ impl InlineItemSegments {
     // Approximate: Blink's `Ranges` checks for a non-empty range, though `FitLine` shapes the empty
     // results `HandleEmptyText` adds, which its release build shapes to nothing, as this does.
     if start_offset == end_offset {
-      return ShapeResult::new(start_offset as u32, 0, direction);
+      return ShapeResult::new(start_offset..end_offset, direction);
     }
 
     let ranges: Vec<RunSegmenterRange> =
