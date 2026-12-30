@@ -257,9 +257,11 @@ type CounterStack = Vec<Option<CounterEntry>>;
 /// The counters in scope while a render tree is built, and the boxes entered but not yet left.
 #[derive(Default, Clone)]
 pub(super) struct CountersAttachmentContext {
-  counter_inheritance_table: FxHashMap<Arc<str>, CounterStack>,
+  names: FxHashMap<Arc<str>, usize>,
+  stacks: Vec<CounterStack>,
+  directives: DirectiveCache,
   /// The names counted inside each open style containment scope, the innermost last.
-  scopes: Vec<Vec<Arc<str>>>,
+  scopes: Vec<Vec<usize>>,
   path: Vec<ObjectId>,
   next_object: ObjectId,
   /// The page context box entered last, while it is being entered or left.
@@ -268,35 +270,112 @@ pub(super) struct CountersAttachmentContext {
   pub(super) page_count: Option<i32>,
 }
 
+type Changes = Arc<[CounterChange]>;
+
+struct CounterStep {
+  name: usize,
+  kind: u8,
+  value: i32,
+}
+
+/// The merged changes of the lists met so far.
+#[derive(Default)]
+struct DirectiveCache(FxHashMap<[usize; 3], DirectiveList>);
+
+impl Clone for DirectiveCache {
+  /// Empty, since a page takes a snapshot of its counters for each of its margin boxes.
+  fn clone(&self) -> Self {
+    Self::default()
+  }
+}
+
+struct DirectiveList {
+  // Keeps the lists alive so their addresses cannot be reused as keys.
+  _changes: [Changes; 3],
+  entries: Arc<[CounterStep]>,
+}
+
 impl CountersAttachmentContext {
+  fn name_id(&mut self, name: &str) -> usize {
+    if let Some(&id) = self.names.get(name) {
+      return id;
+    }
+
+    let id = self.stacks.len();
+    self.stacks.push(Vec::new());
+    self.names.insert(Arc::from(name), id);
+    id
+  }
+
+  fn directives(&mut self, style: &ComputedStyle) -> Arc<[CounterStep]> {
+    let misc = &style.misc1_data;
+    let lists = [
+      misc.counter_reset.shared(),
+      misc.counter_increment.shared(),
+      misc.counter_set.shared(),
+    ];
+    let key = lists.map(|list| {
+      if list.is_empty() {
+        0
+      } else {
+        list.as_ptr() as usize
+      }
+    });
+    if let Some(directives) = self.directives.0.get(&key) {
+      return Arc::clone(&directives.entries);
+    }
+
+    let entries: Arc<[_]> = counter_directives(style)
+      .into_iter()
+      .filter_map(|(name, directive)| {
+        let (kind, value) = directive.type_and_value()?;
+        Some(CounterStep {
+          name: self.name_id(&name),
+          kind,
+          value,
+        })
+      })
+      .collect();
+    self.directives.0.insert(
+      key,
+      DirectiveList {
+        _changes: lists.map(Arc::clone),
+        entries: Arc::clone(&entries),
+      },
+    );
+    entries
+  }
+
+  fn implicit_counter(&mut self, directives: &[CounterStep], name: &str) -> Option<usize> {
+    let id = self.name_id(name);
+    (!directives.iter().any(|step| step.name == id)).then_some(id)
+  }
+
   /// Enters the box of an element or a `::before` or `::after` whose style is `style`, after its
   /// parent and before its children.
   pub(super) fn enter_object(&mut self, style: &ComputedStyle, list_item: ListItemCounter) {
     self.path.push(self.next_object);
     self.next_object += 1;
 
-    let counter_directives = counter_directives(style);
-
-    for (counter_name, directives) in &counter_directives {
-      let Some((counter_type, value_argument)) = directives.type_and_value() else {
-        continue;
-      };
-
-      self.process_counter(counter_name, counter_type, value_argument);
+    let directives = self.directives(style);
+    for &CounterStep { name, kind, value } in directives.iter() {
+      self.process_counter(name, kind, value);
     }
 
     // If there were no explicit counter related property set for `list-item` counter, maybe we
     // need to create implicit one.
-    if list_item != ListItemCounter::None && !has_counter(&counter_directives, LIST_ITEM) {
-      self.maybe_create_list_item_counter(list_item);
+    if list_item != ListItemCounter::None
+      && let Some(id) = self.implicit_counter(&directives, LIST_ITEM)
+    {
+      self.maybe_create_list_item_counter(id, list_item);
     }
 
     // By default, @page boxes keep track of the page number: with no directive for `page`, it
     // goes up by one. <https://drafts.csswg.org/css-page-3/#page-based-counters>
     if self.page_object == Some(PageObject::PageBox)
-      && !has_counter(&counter_directives, PAGE_COUNTER)
+      && let Some(id) = self.implicit_counter(&directives, PAGE_COUNTER)
     {
-      self.process_counter(PAGE_COUNTER, INCREMENT_TYPE, 1);
+      self.process_counter(id, INCREMENT_TYPE, 1);
     }
 
     // The element itself is not in its style containment scope.
@@ -327,28 +406,23 @@ impl CountersAttachmentContext {
       self.leave_style_containment_scope();
     }
 
-    let counter_directives = counter_directives(style);
-
-    for (counter_name, directives) in &counter_directives {
-      let Some((counter_type, _)) = directives.type_and_value() else {
-        continue;
-      };
-
+    let directives = self.directives(style);
+    for &CounterStep { name, kind, .. } in directives.iter() {
       if let Some(object) = self.page_object {
-        self.unobscure_page_counter_if_needed(counter_name, counter_type, object);
-      }
-
-      if !is_reset(counter_type) {
-        continue;
+        self.unobscure_page_counter_if_needed(name, kind, object);
       }
 
       // Remove self from stack if previous counter on stack is ancestor to self, as every later
       // element would inherit the ancestor's instead.
-      self.remove_counter_if_ancestor_exists(counter_name);
+      if is_reset(kind) {
+        self.remove_counter_if_ancestor_exists(name);
+      }
     }
 
-    if list_item != ListItemCounter::None && !has_counter(&counter_directives, LIST_ITEM) {
-      self.remove_counter_if_ancestor_exists(LIST_ITEM);
+    if list_item != ListItemCounter::None
+      && let Some(id) = self.implicit_counter(&directives, LIST_ITEM)
+    {
+      self.remove_counter_if_ancestor_exists(id);
     }
 
     self.path.pop();
@@ -357,17 +431,17 @@ impl CountersAttachmentContext {
   /// The values `counter()`, when `only_last` is set, or `counters()` reads for `counter_name` in
   /// the box entered last, the innermost first.
   pub(super) fn get_counter_values(&mut self, counter_name: &str, only_last: bool) -> Vec<i32> {
-    self.remove_stale_counters(counter_name);
-
     if counter_name == PAGES_COUNTER
       && let Some(page_count) = self.page_count
     {
       return vec![page_count];
     }
 
-    let Some(counter_stack) = self.counter_inheritance_table.get(counter_name) else {
+    let Some(&id) = self.names.get(counter_name) else {
       return vec![0];
     };
+    self.remove_stale_counters(id);
+    let counter_stack = &self.stacks[id];
     let mut result = Vec::new();
     // Counters changed within a page or page margin context obscure all counters of the same
     // name within the document.
@@ -405,32 +479,32 @@ impl CountersAttachmentContext {
     result
   }
 
-  fn maybe_create_list_item_counter(&mut self, list_item: ListItemCounter) {
-    self.remove_stale_counters(LIST_ITEM);
+  fn maybe_create_list_item_counter(&mut self, id: usize, list_item: ListItemCounter) {
+    self.remove_stale_counters(id);
 
     match list_item {
       ListItemCounter::None => {}
       ListItemCounter::Item {
         explicit_value: Some(value),
         ..
-      } => self.create_counter(LIST_ITEM, value),
+      } => self.create_counter(id, value),
       ListItemCounter::Item { reversed, .. } => {
-        self.update_counter_value(LIST_ITEM, INCREMENT_TYPE, if reversed { -1 } else { 1 });
+        self.update_counter_value(id, INCREMENT_TYPE, if reversed { -1 } else { 1 });
       }
       ListItemCounter::OrderedList {
         initial_counter,
         reversed,
       } => {
         self.create_counter(
-          LIST_ITEM,
+          id,
           initial_counter.saturating_add(if reversed { 1 } else { -1 }),
         );
       }
-      ListItemCounter::OtherList => self.create_counter(LIST_ITEM, 0),
+      ListItemCounter::OtherList => self.create_counter(id, 0),
     }
   }
 
-  fn process_counter(&mut self, counter_name: &str, counter_type: u8, value_argument: i32) {
+  fn process_counter(&mut self, counter_name: usize, counter_type: u8, value_argument: i32) {
     // First, there might be some counters on stack that are stale, remove those.
     self.remove_stale_counters(counter_name);
 
@@ -458,7 +532,7 @@ impl CountersAttachmentContext {
   /// (<https://github.com/w3c/csswg-drafts/issues/4759>).
   fn obscure_page_counter_if_needed(
     &mut self,
-    counter_name: &str,
+    counter_name: usize,
     counter_type: u8,
     value_argument: i32,
     object: PageObject,
@@ -474,11 +548,7 @@ impl CountersAttachmentContext {
       scope: self.scopes.len(),
       is_page: true,
     };
-    let Some(Some(last)) = self
-      .counter_inheritance_table
-      .get(counter_name)
-      .and_then(|counter_stack| counter_stack.last())
-    else {
+    let Some(Some(last)) = self.stacks[counter_name].last() else {
       return false;
     };
     if last.scope != self.scopes.len() {
@@ -499,7 +569,7 @@ impl CountersAttachmentContext {
   /// pushed, down to its boundary.
   fn unobscure_page_counter_if_needed(
     &mut self,
-    counter_name: &str,
+    counter_name: usize,
     counter_type: u8,
     object: PageObject,
   ) {
@@ -507,9 +577,7 @@ impl CountersAttachmentContext {
       return;
     }
 
-    let Some(counter_stack) = self.counter_inheritance_table.get_mut(counter_name) else {
-      return;
-    };
+    let counter_stack = &mut self.stacks[counter_name];
 
     let scope = self.scopes.len();
 
@@ -523,7 +591,7 @@ impl CountersAttachmentContext {
 
   /// Pushes a counter, after removing the innermost one when its box is a sibling of the box
   /// entered last, per <https://drafts.csswg.org/css-lists/#instantiating-counters>.
-  fn create_counter(&mut self, counter_name: &str, value: i32) {
+  fn create_counter(&mut self, counter_name: usize, value: i32) {
     let new_entry = CounterEntry {
       layout_object: self.current(),
       parent: self.current_parent(),
@@ -532,11 +600,10 @@ impl CountersAttachmentContext {
       is_page: self.page_object.is_some(),
     };
 
-    if let Some(counter_stack) = self.counter_inheritance_table.get_mut(counter_name) {
-      counter_stack.pop_if(|last| {
-        last.is_some_and(|last| last.parent == new_entry.parent && last.scope == new_entry.scope)
-      });
-    }
+    let counter_stack = &mut self.stacks[counter_name];
+    counter_stack.pop_if(|last| {
+      last.is_some_and(|last| last.parent == new_entry.parent && last.scope == new_entry.scope)
+    });
 
     self.push_counter(counter_name, [Some(new_entry)]);
   }
@@ -545,31 +612,19 @@ impl CountersAttachmentContext {
   /// style containment scope.
   fn push_counter<const N: usize>(
     &mut self,
-    counter_name: &str,
+    counter_name: usize,
     entries: [Option<CounterEntry>; N],
   ) {
-    let name = match self.counter_inheritance_table.get_key_value(counter_name) {
-      Some((name, _)) => Arc::clone(name),
-      None => Arc::from(counter_name),
-    };
-
     if let Some(scope) = self.scopes.last_mut() {
-      scope.push(Arc::clone(&name));
+      scope.push(counter_name);
     }
-
-    self
-      .counter_inheritance_table
-      .entry(name)
-      .or_default()
-      .extend(entries);
+    self.stacks[counter_name].extend(entries);
   }
 
   /// Removes the counters whose box's parent is not an ancestor of the box entered last: the
   /// builder has left their scope.
-  fn remove_stale_counters(&mut self, counter_name: &str) {
-    let Some(counter_stack) = self.counter_inheritance_table.get(counter_name) else {
-      return;
-    };
+  fn remove_stale_counters(&mut self, counter_name: usize) {
+    let counter_stack = &self.stacks[counter_name];
     let stale = counter_stack
       .iter()
       .rev()
@@ -582,20 +637,17 @@ impl CountersAttachmentContext {
       })
       .count();
 
-    if let Some(counter_stack) = self.counter_inheritance_table.get_mut(counter_name) {
-      counter_stack.truncate(counter_stack.len() - stale);
-    }
+    let counter_stack = &mut self.stacks[counter_name];
+    counter_stack.truncate(counter_stack.len() - stale);
   }
 
   /// When leaving the box that created the last counter, removes that counter if the one before
   /// it belongs to an ancestor, or to an earlier sibling of an ancestor: it would never be
   /// inherited, as an ancestor's counter always comes first.
-  fn remove_counter_if_ancestor_exists(&mut self, counter_name: &str) {
+  fn remove_counter_if_ancestor_exists(&mut self, counter_name: usize) {
     let current = self.current();
     let current_parent = self.current_parent();
-    let Some(counter_stack) = self.counter_inheritance_table.get(counter_name) else {
-      return;
-    };
+    let counter_stack = &self.stacks[counter_name];
     // Don't remove the last on stack counter or style containment boundary.
     let [.., Some(previous_entry), Some(last_entry)] = counter_stack.as_slice() else {
       return;
@@ -610,22 +662,18 @@ impl CountersAttachmentContext {
         .parent
         .is_some_and(|parent| self.is_ancestor(parent) && Some(parent) != current_parent);
 
-    if removes && let Some(counter_stack) = self.counter_inheritance_table.get_mut(counter_name) {
-      counter_stack.pop();
+    if removes {
+      self.stacks[counter_name].pop();
     }
   }
 
   /// Updates the value of the last counter on the stack, or creates one when there is none.
-  fn update_counter_value(&mut self, counter_name: &str, counter_type: u8, counter_value: i32) {
+  fn update_counter_value(&mut self, counter_name: usize, counter_type: u8, counter_value: i32) {
     let default_counter_value = calculate_counter_value(counter_type, counter_value, 0);
 
     let scope = self.scopes.len();
 
-    match self
-      .counter_inheritance_table
-      .get_mut(counter_name)
-      .and_then(|counter_stack| counter_stack.last_mut())
-    {
+    match self.stacks[counter_name].last_mut() {
       // Otherwise take the value of last counter on stack and update it.
       Some(Some(current)) if current.scope == scope => {
         current.value = calculate_counter_value(counter_type, counter_value, current.value);
@@ -645,12 +693,11 @@ impl CountersAttachmentContext {
     let scope = self.scopes.len();
 
     for counter_name in self.scopes.pop().unwrap_or_default() {
-      if let Some(counter_stack) = self.counter_inheritance_table.get_mut(&counter_name) {
-        while counter_stack
-          .pop_if(|last| last.is_some_and(|last| last.scope == scope))
-          .is_some()
-        {}
-      }
+      let counter_stack = &mut self.stacks[counter_name];
+      while counter_stack
+        .pop_if(|last| last.is_some_and(|last| last.scope == scope))
+        .is_some()
+      {}
     }
   }
 
@@ -675,8 +722,27 @@ impl CountersAttachmentContext {
   }
 }
 
-fn has_counter(counter_directives: &[(Arc<str>, CounterDirectives)], counter_name: &str) -> bool {
-  counter_directives
-    .iter()
-    .any(|(name, _)| &**name == counter_name)
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::style::{CounterIncrement, FromCssStr};
+
+  #[test]
+  fn counter_changes_are_merged_once_for_shared_declarations() {
+    let mut style = ComputedStyle::default();
+    style.misc1_data_mut().counter_increment =
+      CounterIncrement::from_css_str("chapter 1 chapter 2 section 4").unwrap();
+
+    let mut counters = CountersAttachmentContext::default();
+    for _ in 0..100 {
+      let style = style.clone();
+      counters.enter_object(&style, ListItemCounter::None);
+      counters.leave_object(&style, ListItemCounter::None);
+    }
+
+    assert_eq!(counters.directives.0.len(), 1);
+    assert!(counters.clone().directives.0.is_empty());
+    assert_eq!(counters.get_counter_values("chapter", true), [300]);
+    assert_eq!(counters.get_counter_values("section", true), [400]);
+  }
 }
