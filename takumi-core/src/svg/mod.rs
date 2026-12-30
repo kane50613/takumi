@@ -26,7 +26,7 @@ use crate::{
   },
   layout::node::{MAXIMUM_DOM_TREE_DEPTH, Names, Node, NodeKind},
   resources::{
-    cache::{Allocation, Cache},
+    cache::{Allocation, Cache, HeapSize},
     font::FontsSnapshot,
     image::{ImageError, SvgOp},
     svg_size::{SvgSize, SvgSizeError},
@@ -248,7 +248,7 @@ impl SvgDocument {
   /// The retained markup tree, its presentation declarations and the element index.
   pub(crate) fn estimated_bytes(&self) -> usize {
     let mut bytes =
-      size_of::<Self>() + self.elements.allocated_bytes() + self.stylesheet.estimated_bytes();
+      size_of::<Self>() + self.elements.allocated_bytes() + self.stylesheet.heap_bytes();
     bytes += self.ids.capacity() * size_of::<(Box<str>, Targets)>()
       + self.ids.keys().map(|id| id.len()).sum::<usize>();
     for node in self.nodes() {

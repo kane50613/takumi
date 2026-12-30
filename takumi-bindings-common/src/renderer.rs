@@ -394,7 +394,7 @@ mod tests {
   fn the_old_cache_size_sets_max_bytes() {
     assert!(!keeps_stylesheets(r#"{ "cacheMaxBytes": 0 }"#));
     assert!(keeps_stylesheets(
-      r#"{ "cacheMaxBytes": 0, "cache": { "maxBytes": 2048 } }"#
+      r#"{ "cacheMaxBytes": 0, "cache": { "maxBytes": 1048576 } }"#
     ));
   }
 

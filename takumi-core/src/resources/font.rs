@@ -399,8 +399,6 @@ mod woff;
 mod woff2;
 #[cfg(feature = "font-face")]
 use font_face_set::FontFile;
-#[cfg(feature = "font-face")]
-pub(crate) use font_face_set::{DocumentKey, DocumentRegistries};
 impl Deref for FontsSnapshot {
   type Target = Fonts;
 

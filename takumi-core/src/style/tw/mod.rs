@@ -17,7 +17,7 @@ pub(crate) use variant::{Breakpoint, BreakpointOverrides, waits_for_interaction}
 
 use crate::{
   content_key::ContentKey,
-  resources::cache::{Allocation, Pool, Weighed},
+  resources::cache::{HeapSize, Pool},
   sort_key::sort_by,
   style::*,
   viewport::Viewport,
@@ -102,6 +102,9 @@ pub struct TailwindValues {
 /// The rules a class list compiles to, in the order they were written.
 type Rules = Arc<Vec<Arc<TwRule>>>;
 
+/// The longest class a cache keeps, in bytes. A longer one holds a value written for one document.
+const LONGEST_KEPT_CLASS: usize = 256;
+
 /// The rules a [`Cache`](crate::Cache) keeps, by the class list they compile from.
 pub(crate) type TailwindCache = Pool;
 
@@ -112,28 +115,16 @@ pub(crate) struct CompiledClasses {
   rules: Rules,
 }
 
-impl CompiledClasses {
-  /// Whether it is a list of several, whose rules the entries of its classes hold.
-  fn is_shared(&self) -> bool {
-    self.source.contains(char::is_whitespace)
-  }
+impl HeapSize for CompiledClasses {
+  /// A list weighs the rules of its classes in full, since it holds them once their own entries go.
+  fn heap_bytes(&self) -> usize {
+    let values = if self.rules.iter().any(|rule| rule.declarations.owns_heap()) {
+      self.source.len() * StyleDeclarationBlock::HEAP_PER_TEXT_BYTE
+    } else {
+      0
+    };
 
-  fn estimated_bytes(&self) -> usize {
-    let owned: &[Arc<TwRule>] = if self.is_shared() { &[] } else { &self.rules };
-
-    self.source.len()
-      + size_of_val(self.rules.as_ref())
-      + self.rules.allocated_bytes()
-      + owned
-        .iter()
-        .map(|rule| {
-          size_of::<TwRule>()
-            + rule.declarations.heap_bytes()
-            + rule.breakpoint.allocated_bytes()
-            + rule.container.allocated_bytes()
-            + rule.media.allocated_bytes()
-        })
-        .sum::<usize>()
+    self.source.heap_bytes() + self.rules.heap_bytes() + values
   }
 }
 
@@ -141,6 +132,14 @@ impl TailwindCache {
   /// The rules `source` compiles to, compiled once across the renders that send it. Each of its
   /// classes is kept as a list of one, which the lists that share it read.
   pub(crate) fn compile(&self, source: &Arc<str>) -> Rules {
+    if source.len() > LONGEST_KEPT_CLASS
+      && source
+        .split_whitespace()
+        .any(|class| class.len() > LONGEST_KEPT_CLASS)
+    {
+      return Arc::new(compile(source));
+    }
+
     let compiled = self
       .get_or_insert_with(ContentKey::of(source.as_bytes()), || {
         let rules = if source.contains(char::is_whitespace) {
@@ -151,13 +150,11 @@ impl TailwindCache {
         } else {
           compile(source)
         };
-        let compiled = CompiledClasses {
+
+        Ok::<_, Infallible>(CompiledClasses {
           source: Arc::clone(source),
           rules: Arc::new(rules),
-        };
-        let bytes = compiled.estimated_bytes();
-
-        Ok::<_, Infallible>(Weighed::new(compiled, bytes))
+        })
       })
       .unwrap_or_else(|never| match never {});
 

@@ -244,14 +244,6 @@ impl FontFace {
       && self.descriptors == other.descriptors
   }
 
-  #[cfg(feature = "font-face")]
-  pub(crate) fn heap_bytes(&self) -> usize {
-    size_of::<Self>()
-      + self.family.len()
-      + size_of_val(self.descriptors.variation_settings.as_slice())
-      + size_of_val(self.descriptors.feature_settings.as_slice())
-  }
-
   /// How `typeface`, this face's data, draws `selection`: each axis at the style's setting, else
   /// the descriptor's, else the value the request asks for within what the face covers, and bold
   /// and italic synthesized where neither the face nor an axis gives them.

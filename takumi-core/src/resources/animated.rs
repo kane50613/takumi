@@ -17,7 +17,7 @@ use super::image_decoder::{
   decode_webp_frame_alone, decode_webp_frames, is_animated_webp, webp_frame_infos,
 };
 use super::{
-  cache::Cache,
+  cache::{ARC_COUNTS, Cache, HeapSize},
   image::{ImageError, ImageLimits},
   image_buffer::ImageBuffer,
   image_decoder::{DecodeError, DecodeTarget, FrameInfo, Orientation, needs_previous_frame},
@@ -342,9 +342,11 @@ impl AnimatedSource {
       .format
       .frame(&self.inner.bytes, index, Some(target), self.inner.limits)
   }
+}
 
-  /// Bytes retained for cache budgeting: a cache weighs the frames it keeps on their own.
-  pub(crate) fn decoded_bytes(&self) -> usize {
-    self.inner.bytes.len()
+impl HeapSize for AnimatedSource {
+  /// A cache weighs the frames it keeps on their own.
+  fn heap_bytes(&self) -> usize {
+    ARC_COUNTS + size_of::<AnimatedInner>() + self.inner.bytes.len()
   }
 }

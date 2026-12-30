@@ -26,6 +26,7 @@ use crate::{
   content_key::ContentKey,
   geometry::{PathCommand as Command, Placement, Point, Size},
   resources::{
+    cache::{Allocation, HeapSize},
     glyph_cache::GlyphCache,
     image_buffer::{ImageBuffer, rgba_len},
     mip_level::MipLevel,
@@ -430,24 +431,21 @@ impl ResolvedOutlineGlyph {
   }
 }
 
-impl ResolvedGlyph {
-  /// The resolved glyph and the buffers it owns.
-  pub(crate) fn estimated_bytes(&self) -> usize {
-    size_of::<Self>()
-      + match self {
-        // The font holds the picture, and the cache weighs what it decodes to by itself.
-        Self::Bitmap(_) => 0,
-        Self::Outline(ResolvedOutlineGlyph::Plain { paths, .. }) => {
-          paths.capacity() * size_of::<Command>()
-        }
-        Self::Outline(ResolvedOutlineGlyph::Color { paths, layers, .. }) => {
-          // `paths` repeats each outline the layers share once.
-          2 * paths.capacity() * size_of::<Command>()
-            + layers.capacity() * size_of::<ResolvedColorLayer>()
-        }
+impl HeapSize for ResolvedGlyph {
+  fn heap_bytes(&self) -> usize {
+    match self {
+      // The font holds the picture, and the cache weighs what it decodes to by itself.
+      Self::Bitmap(_) => 0,
+      Self::Outline(ResolvedOutlineGlyph::Plain { paths, .. }) => paths.allocated_bytes(),
+      Self::Outline(ResolvedOutlineGlyph::Color { paths, layers, .. }) => {
+        // `paths` repeats each outline the layers share once.
+        2 * paths.allocated_bytes() + layers.allocated_bytes()
       }
+    }
   }
+}
 
+impl ResolvedGlyph {
   /// Ink extents from the pen origin in device pixels, never smaller than the ink.
   pub(crate) fn ink_extents(&self) -> InkExtents {
     match self {

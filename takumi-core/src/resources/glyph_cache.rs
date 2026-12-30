@@ -10,7 +10,7 @@ use crate::{
   content_key::ContentKey,
   geometry::CoverageMask,
   resources::{
-    cache::{Pool, Weighed},
+    cache::{HeapSize, Pool},
     glyph::ResolvedGlyph,
     image::ImageCacheMode,
     image_buffer::ImageBuffer,
@@ -53,6 +53,19 @@ pub(crate) enum CachedGlyph {
   Png(Arc<[u8]>),
 }
 
+impl HeapSize for CachedGlyph {
+  fn heap_bytes(&self) -> usize {
+    match self {
+      Self::Resolved(glyph) => glyph.heap_bytes(),
+      Self::Mask(mask) => mask.alpha.heap_bytes(),
+      Self::Picture(picture) => picture.heap_bytes(),
+      Self::Sound(_) => 0,
+      #[cfg(feature = "png")]
+      Self::Png(png) => png.heap_bytes(),
+    }
+  }
+}
+
 /// Which stage a slot holds. Part of the key rather than a bit folded into it,
 /// so a caller keeps its full key and the two stages cannot alias.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -84,16 +97,9 @@ impl GlyphCache {
   fn get_or_insert(
     &self,
     key: GlyphKey,
-    f: impl FnOnce() -> Option<(CachedGlyph, usize)>,
+    f: impl FnOnce() -> Option<CachedGlyph>,
   ) -> Option<CachedGlyph> {
-    self
-      .store
-      .get_or_insert_with(key, || {
-        f()
-          .map(|(value, bytes)| Weighed::new(value, bytes))
-          .ok_or(())
-      })
-      .ok()
+    self.store.get_or_insert_with(key, || f().ok_or(())).ok()
   }
 
   /// The resolved outline or bitmap for `key`, resolved once across concurrent misses.
@@ -103,11 +109,7 @@ impl GlyphCache {
     resolve: impl Fn() -> Option<ResolvedGlyph>,
   ) -> Option<Arc<ResolvedGlyph>> {
     let cached = self.get_or_insert((key, GlyphKind::Resolved), || {
-      resolve().map(|glyph| {
-        let bytes = glyph.estimated_bytes();
-
-        (CachedGlyph::Resolved(Arc::new(glyph)), bytes)
-      })
+      resolve().map(|glyph| CachedGlyph::Resolved(Arc::new(glyph)))
     });
 
     match cached {
@@ -124,10 +126,7 @@ impl GlyphCache {
     decode: impl FnOnce() -> Option<ImageBuffer>,
   ) -> Option<Arc<ImageBuffer>> {
     let cached = self.get_or_insert((key, GlyphKind::Picture(level)), || {
-      let picture = decode()?;
-      let bytes = size_of::<ImageBuffer>() + picture.data().len();
-
-      Some((CachedGlyph::Picture(Arc::new(picture)), bytes))
+      Some(CachedGlyph::Picture(Arc::new(decode()?)))
     });
 
     match cached {
@@ -139,7 +138,7 @@ impl GlyphCache {
   /// Whether the picture `key` names decodes, tried once across concurrent misses.
   pub(crate) fn is_sound(&self, key: ContentKey, decodes: impl FnOnce() -> bool) -> bool {
     let cached = self.get_or_insert((key, GlyphKind::Sound), || {
-      Some((CachedGlyph::Sound(decodes()), size_of::<CachedGlyph>()))
+      Some(CachedGlyph::Sound(decodes()))
     });
 
     matches!(cached, Some(CachedGlyph::Sound(true)))
@@ -152,12 +151,7 @@ impl GlyphCache {
     key: ContentKey,
     encode: impl FnOnce() -> Option<Arc<[u8]>>,
   ) -> Option<Arc<[u8]>> {
-    let cached = self.get_or_insert((key, GlyphKind::Png), || {
-      let png = encode()?;
-      let bytes = png.len();
-
-      Some((CachedGlyph::Png(png), bytes))
-    });
+    let cached = self.get_or_insert((key, GlyphKind::Png), || Some(CachedGlyph::Png(encode()?)));
 
     match cached {
       Some(CachedGlyph::Png(png)) => Some(png),
@@ -178,10 +172,7 @@ impl GlyphCache {
     render: impl Fn() -> CoverageMask,
   ) -> CoverageMask<Arc<Vec<u8>>> {
     let cached = self.get_or_insert((key, GlyphKind::Mask), || {
-      let mask = render();
-      let bytes = mask.alpha.capacity() + size_of::<Vec<u8>>();
-
-      Some((CachedGlyph::Mask(mask.shared()), bytes))
+      Some(CachedGlyph::Mask(render().shared()))
     });
 
     match cached {

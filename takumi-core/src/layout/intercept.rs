@@ -9,7 +9,7 @@ use crate::{
   content_key::ContentKey,
   geometry::{PathCommand, Point},
   resources::{
-    cache::{Pool, Weighed},
+    cache::{Allocation, HeapSize, Pool},
     glyph::ResolvedOutlineGlyph,
   },
   sort_key::sort_by,
@@ -103,6 +103,12 @@ const NO_SKIP_INK_BLOCKS: &[RangeInclusive<u32>] = &[
 /// The intercepts a [`Cache`](crate::Cache) keeps, by outline signature and band.
 pub(crate) type InterceptCache = Pool;
 
+impl HeapSize for Spans {
+  fn heap_bytes(&self) -> usize {
+    self.allocated_bytes()
+  }
+}
+
 /// An outline's signature, and the bits of its band's top and bottom.
 pub(crate) type InterceptKey = (ContentKey, u32, u32);
 
@@ -122,13 +128,7 @@ impl InterceptCache {
       Spans::new()
     };
 
-    let heap = if spans.spilled() {
-      spans.capacity() * size_of::<(f32, f32)>()
-    } else {
-      0
-    };
-
-    self.insert(key, Weighed::new(spans.clone(), heap));
+    self.insert(key, spans.clone());
     spans
   }
 }

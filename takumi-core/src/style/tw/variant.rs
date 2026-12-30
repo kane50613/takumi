@@ -13,6 +13,7 @@ use super::{
   value::find_top_level,
 };
 use crate::{
+  resources::cache::{Allocation, HeapSize},
   style::{
     FromCssStr, Length, ToCss,
     rules::{
@@ -653,6 +654,31 @@ pub(crate) struct VariantOrder {
   container: Vec<WidthOrder>,
   breakpoint: Vec<BreakpointOrder>,
   ranks: u64,
+}
+
+impl VariantOrder {
+  pub(super) fn heap_bytes(&self) -> usize {
+    let Self {
+      arbitrary,
+      late: _,
+      container,
+      breakpoint,
+      ranks: _,
+    } = self;
+
+    arbitrary.allocated_bytes()
+      + arbitrary.iter().map(String::capacity).sum::<usize>()
+      + container.allocated_bytes()
+      + container
+        .iter()
+        .map(|order| order.width.len())
+        .sum::<usize>()
+      + breakpoint.allocated_bytes()
+      + breakpoint
+        .iter()
+        .map(|(order, token)| order.width.len() + token.heap_bytes())
+        .sum::<usize>()
+  }
 }
 
 fn parse_selector(selector: &str, relative: ParseRelative) -> Option<SelectorList<SelectorImpl>> {

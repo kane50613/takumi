@@ -1,5 +1,6 @@
 use std::{
   fmt,
+  mem::needs_drop,
   ops::DerefMut,
   rc::Rc,
   sync::{Arc, LazyLock, OnceLock},

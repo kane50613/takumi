@@ -118,12 +118,7 @@ pub(crate) fn rasterized_image(
   let image = context.resources.cache().encoded_image(
     buffer,
     filter.map(ColorFilter::key).unwrap_or_default(),
-    || {
-      let image = bitmap_image(buffer, filter);
-      let bytes = image.estimated_bytes();
-
-      Some((image, bytes))
-    },
+    || Some(bitmap_image(buffer, filter)),
   );
 
   Ok(image)
