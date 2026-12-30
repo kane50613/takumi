@@ -168,7 +168,7 @@ impl SvgLayout<'_> {
       match self.document.elements[i].kind {
         Tag::CharacterData => {
           if let NodeKind::Text(data) = &self.styles.node(i).kind
-            && self.budget.spend_text_bytes(data.text.len())
+            && self.budget.spend_text_bytes(data.text.len()).is_some()
           {
             let text = Node::text(data.text.replace(['\t', '\r', '\n'], " "));
             let mut run =
@@ -183,9 +183,7 @@ impl SvgLayout<'_> {
         Tag::TextPath if id == 0 => {}
         _ => continue,
       }
-      if !self.budget.spend_instance() {
-        return None;
-      }
+      self.budget.spend_instance()?;
       let child = self.styled(i, &node.context);
       if self.is_visible_element(&child, scope) {
         children
@@ -229,10 +227,7 @@ impl SvgLayout<'_> {
         .insert(id, Rc::new(TextPathShape::new(path)));
     }
     let path = self.text_paths.get(&id)?;
-    self
-      .budget
-      .spend_painted(path.commands.len())
-      .then_some(())?;
+    self.budget.spend_painted(path.commands.len())?;
     let start = match self.length_attribute(node.index, "startOffset") {
       Some(Length::Percentage(p)) => path.length() * p / 100.,
       Some(v) => self.px(node, scope, &v, LengthAxis::X),

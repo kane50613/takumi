@@ -588,6 +588,39 @@ fn a_long_chain_of_clip_paths_is_walked_once_for_all_its_references() {
   assert!(with_deep_stack(move || draw_count(&ops(&body))).is_some());
 }
 
+#[test]
+fn every_use_of_a_resource_counts_toward_the_paint_budget() {
+  for (tag, property) in [
+    ("clipPath", "clip-path"),
+    ("mask", "mask"),
+    ("pattern", "fill"),
+  ] {
+    let pyramid = |levels: usize| {
+      let mut body = String::new();
+
+      for level in 0..levels {
+        let child = format!(
+          r##"<rect width="9" height="9" {property}="url(#r{})"/>"##,
+          level + 1
+        );
+        let _ = write!(
+          body,
+          r#"<{tag} id="r{level}" width="9" height="9">{child}{child}</{tag}>"#
+        );
+      }
+
+      let _ = write!(
+        body,
+        r##"<{tag} id="r{levels}" width="9" height="9"><rect width="9" height="9"/></{tag}><rect width="9" height="9" {property}="url(#r0)"/>"##
+      );
+      ops(&body)
+    };
+
+    assert_eq!(draw_count(&pyramid(4)), 1, "{tag}");
+    assert!(draw_count(&pyramid(40)) <= 1, "{tag}");
+  }
+}
+
 fn geist() -> FontsSnapshot {
   let mut fonts = Fonts::default();
 

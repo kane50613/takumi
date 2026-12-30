@@ -204,9 +204,7 @@ impl SvgLayout<'_> {
       return stops.first().cloned().map(Err);
     }
 
-    if !self.budget.spend_painted(stops.len()) {
-      return None;
-    }
+    self.budget.spend_painted(stops.len())?;
 
     let units = self.units(index, "gradientUnits", Units::ObjectBoundingBox);
     let spread_source = self.resolve_attr(index, "spreadMethod");
@@ -287,7 +285,7 @@ impl SvgLayout<'_> {
       to_canvas: Affine::IDENTITY,
       ..*scope
     };
-    let content = self.list(|layout| layout.convert_children(source, &context, &content_scope));
+    let content = self.list(|layout| layout.convert_children(source, &context, &content_scope))?;
 
     // A pattern without content paints nothing, so its fallback does.
     content.bounds?;

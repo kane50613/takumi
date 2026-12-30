@@ -392,7 +392,7 @@ impl<'a> Line<'a> {
     stretch: bool,
     budget: &mut Budget,
   ) -> Option<()> {
-    budget.spend_painted(range.len()).then_some(())?;
+    budget.spend_painted(range.len())?;
     let region = &mut self.places[range.clone()];
     let (left, right) = extent(region);
     if left == f32::INFINITY || stretch && left >= right {
@@ -441,7 +441,7 @@ impl<'a> Line<'a> {
       p.x += advance;
       tail += 1;
     }
-    budget.spend_painted(tail).then_some(())
+    budget.spend_painted(tail)
   }
 
   fn anchor(&mut self) {

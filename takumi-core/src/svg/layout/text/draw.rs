@@ -210,7 +210,7 @@ impl Ink<'_, '_> {
     stroke: Option<SvgStrokeStyle>,
     first: bool,
   ) -> Option<()> {
-    self.layout.budget.spend_painted(path.len()).then_some(())?;
+    self.layout.budget.spend_painted(path.len())?;
     self.emit(path, fill, stroke, first);
     Some(())
   }
@@ -256,12 +256,11 @@ impl Ink<'_, '_> {
       if let ResolvedGlyph::Bitmap(bitmap) = glyph.as_ref()
         && let Some(fill) = fill
       {
-        self.layout.budget.spend_painted(1).then_some(())?;
+        self.layout.budget.spend_painted(1)?;
         self
           .layout
           .budget
-          .spend_image_bytes(rgba_len(bitmap.size.width, bitmap.size.height)?)
-          .then_some(())?;
+          .spend_image_bytes(rgba_len(bitmap.size.width, bitmap.size.height)?)?;
         let Some(image) = bitmap.level(font.data().as_bytes(), 0, cache.glyphs(), |_| true) else {
           return Some(());
         };
@@ -337,11 +336,7 @@ impl Ink<'_, '_> {
       }
     }
     if layers.is_empty() && bold.is_none() {
-      self
-        .layout
-        .budget
-        .spend_painted(outline.paths().len())
-        .then_some(())?;
+      self.layout.budget.spend_painted(outline.paths().len())?;
       self.outlines.extend(place(outline.paths(), transform));
       return Some(());
     }

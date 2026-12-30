@@ -299,7 +299,7 @@ impl SvgLayout<'_> {
       }
 
       // Each primitive holds buffers of the filter region when it runs, so it costs an instance.
-      if !self.budget.spend_instance() {
+      if self.budget.spend_instance().is_none() {
         return Vec::new();
       }
 
@@ -864,7 +864,7 @@ impl SvgLayout<'_> {
       };
 
       self.list(|layout| layout.draw_image(content, natural, placement, &scope))
-    };
+    }?;
 
     image.bounds.map(|_| image.ops)
   }

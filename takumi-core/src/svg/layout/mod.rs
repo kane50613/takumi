@@ -599,9 +599,7 @@ impl<'a> SvgLayout<'a> {
 
     self
       .deeper(|layout| {
-        if !layout.budget.spend_instance() {
-          return None;
-        }
+        layout.budget.spend_instance()?;
 
         let styled = layout.styled(index, parent_context);
 
@@ -691,9 +689,9 @@ impl<'a> SvgLayout<'a> {
       let effects = layout.effects(styled, scope, bounds.filter(Rect::has_area))?;
       let count = effects.len();
 
-      for op in &effects {
-        layout.budget.spend_op(ops::weight(op));
-      }
+      layout
+        .budget
+        .spend_painted(effects.iter().map(ops::weight).sum())?;
 
       layout.ops.splice(start..start, effects);
       layout.pop(count);

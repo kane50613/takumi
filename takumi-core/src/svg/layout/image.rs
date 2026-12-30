@@ -167,9 +167,7 @@ impl SvgLayout<'_> {
   /// What an `image` shows, and its natural size. Only `data:` URLs load, as files and the network
   /// are not the image's to read.
   pub(super) fn image_content(&mut self, href: &str) -> Option<(ImageContent, Size<f32>)> {
-    if !self.budget.spend_image_bytes(href.len()) {
-      return None;
-    }
+    self.budget.spend_image_bytes(href.len())?;
 
     let DataUrl { mime, bytes: data } = DataUrl::decode(href).ok()?;
     let source = match mime.as_str() {
@@ -226,13 +224,11 @@ impl SvgLayout<'_> {
     let size = positive_size(width as f32, height as f32)?;
 
     // A frame decodes to four bytes a pixel.
-    if !self.budget.spend_image_bytes(
+    self.budget.spend_image_bytes(
       (width as usize)
         .saturating_mul(height as usize)
         .saturating_mul(4),
-    ) {
-      return None;
-    }
+    )?;
 
     let frame = GifFrames::new(&data, limits)
       .and_then(|frames| Replays::default().frame(frames, 0, None))
