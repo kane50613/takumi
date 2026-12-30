@@ -1721,6 +1721,7 @@ dependencies = [
  "fdeflate",
  "icu_normalizer",
  "pdf-writer",
+ "rayon",
  "rustc-hash",
  "serde",
  "siphasher",
