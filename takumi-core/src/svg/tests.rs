@@ -1043,3 +1043,27 @@ fn xml_lang_takes_precedence_over_lang() {
 
   assert_eq!(fills(&ops), [red(), red(), red()]);
 }
+
+#[test]
+fn an_entity_the_document_declares_is_not_an_html_one() {
+  let text = |markup: &str| {
+    let document = SvgDocument::parse(markup, &Warnings::empty()).unwrap();
+
+    document
+      .text_runs(SvgHost::black(&Warnings::empty()))
+      .into_iter()
+      .map(|(_, text)| text.to_owned())
+      .collect::<String>()
+  };
+
+  assert_eq!(
+    text(
+      r#"<!DOCTYPE svg [<!-- <!ENTITY amp "old"> --> <!-- it's "own" --> <!ENTITY sol "]>x">]><svg xmlns="http://www.w3.org/2000/svg"><text>a&sol;&amp;b</text></svg>"#
+    ),
+    "a&sol;&b"
+  );
+  assert_eq!(
+    text(r#"<svg xmlns="http://www.w3.org/2000/svg"><text>a&sol;b</text></svg>"#),
+    "a/b"
+  );
+}

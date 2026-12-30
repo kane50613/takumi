@@ -7,11 +7,16 @@
 //! open element only. Misnested formatting elements are not reconstructed, table content is not
 //! foster-parented, and HTML elements inside `<svg>` do not break out of it.
 
+use std::{
+  borrow::Cow,
+  collections::{HashMap, HashSet},
+};
+
 use super::{
   dom::{
     Attribute, AttributeNamespace, Dom, ElementName, Namespace, NodeData, NodeId, VOID_ELEMENTS,
   },
-  entities,
+  entities::{self, Declared},
 };
 
 /// Parses `source`, wrapping its content in `<html>`, `<head>`, and `<body>` as a browser does
@@ -69,8 +74,12 @@ struct Parser<'a> {
   dom: Dom,
   // A template directs children to a detached document instead of the element itself.
   open: Vec<(NodeId, NodeId)>,
+  /// How many open elements have each name, in lowercase, so an end tag without a start tag is
+  /// known without a look at each of them.
+  open_names: HashMap<Box<str>, usize>,
   document: bool,
   xml_empty_elements: bool,
+  declared: Declared<'a>,
   quirks: bool,
   html: Option<NodeId>,
   head: Option<NodeId>,
@@ -88,7 +97,7 @@ impl<'a> Parser<'a> {
     if end != 0 {
       let (text, tail) = rest.split_at(end);
       self.rest = tail;
-      self.text(&entities::decode(text));
+      self.text(&entities::decode(text, &self.declared));
       return;
     }
     if let Some(comment) = rest.strip_prefix("<!--") {
@@ -105,7 +114,14 @@ impl<'a> Parser<'a> {
       self.rest = tail;
       self.text(text);
     } else if let Some(declaration) = rest.strip_prefix("<!").or_else(|| rest.strip_prefix("<?")) {
-      let (value, tail) = declaration.split_once('>').unwrap_or((declaration, ""));
+      let (value, tail) = if self.xml_empty_elements
+        && let Some((value, declared, tail)) = split_internal_subset(declaration)
+      {
+        self.declared = declared;
+        (value, tail)
+      } else {
+        declaration.split_once('>').unwrap_or((declaration, ""))
+      };
       self.rest = tail;
       if let Some((kind, name)) = value.split_at_checked(7)
         && kind.eq_ignore_ascii_case("doctype")
@@ -141,13 +157,18 @@ impl<'a> Parser<'a> {
         self.attributes(None);
         if name.eq_ignore_ascii_case("br") {
           self.start("br", false);
-        } else if let Some(i) = self.open.iter().rposition(|&(id, _)| {
-          self
-            .dom
-            .element_name(id)
-            .is_some_and(|n| n.local.eq_ignore_ascii_case(name))
-        }) {
-          self.open.truncate(i);
+        } else if self
+          .open_names
+          .get(&*lowercase(name))
+          .is_some_and(|&count| count > 0)
+          && let Some(i) = self.open.iter().rposition(|&(id, _)| {
+            self
+              .dom
+              .element_name(id)
+              .is_some_and(|n| n.local.eq_ignore_ascii_case(name))
+          })
+        {
+          self.close_to(i);
         }
       } else {
         if name.bytes().any(|b| b.is_ascii_uppercase()) {
@@ -155,6 +176,34 @@ impl<'a> Parser<'a> {
         } else {
           self.start(name, true);
         }
+      }
+    }
+  }
+
+  fn push_open(&mut self, id: NodeId, children: NodeId) {
+    if let Some(name) = self.dom.element_name(id) {
+      let name = lowercase(&name.local);
+
+      match self.open_names.get_mut(&*name) {
+        Some(count) => *count += 1,
+        None => {
+          self.open_names.insert(name.into(), 1);
+        }
+      }
+    }
+    self.open.push((id, children));
+  }
+
+  /// Closes the open elements from place `first` on.
+  fn close_to(&mut self, first: usize) {
+    for (id, _) in self.open.drain(first..) {
+      let Some(name) = self.dom.element_name(id) else {
+        continue;
+      };
+      let name = lowercase(&name.local);
+
+      if let Some(count) = self.open_names.get_mut(&*name) {
+        *count -= 1;
       }
     }
   }
@@ -178,7 +227,7 @@ impl<'a> Parser<'a> {
       Section::Body => {
         let head = self.section(Section::Head);
         if let Some(i) = self.open.iter().position(|&(id, _)| id == head) {
-          self.open.truncate(i);
+          self.close_to(i);
         }
         (self.section(Section::Html), "body")
       }
@@ -288,7 +337,7 @@ impl<'a> Parser<'a> {
         let id = self.section(kind);
         self.attributes(Some(id));
         if !exists && kind != Section::Html {
-          self.open.push((id, id));
+          self.push_open(id, id);
         }
         return;
       }
@@ -310,7 +359,7 @@ impl<'a> Parser<'a> {
           }
           _ => break,
         }
-        self.open.pop();
+        self.close_to(self.open.len() - 1);
       }
     }
     let parent = self.parent(HEAD_ELEMENTS.contains(&name));
@@ -328,7 +377,9 @@ impl<'a> Parser<'a> {
       let text = self.raw_text(name);
       if !text.is_empty() {
         if matches!(name, "textarea" | "title") {
-          self.dom.append_text(id, &entities::decode(text));
+          self
+            .dom
+            .append_text(id, &entities::decode(text, &self.declared));
         } else {
           self.dom.append_text(id, text);
         }
@@ -341,12 +392,17 @@ impl<'a> Parser<'a> {
       } else {
         id
       };
-      self.open.push((id, children));
+      self.push_open(id, children);
     }
   }
 
   // Consume even ignored attributes: quoted values can contain '>'.
   fn attributes(&mut self, id: Option<NodeId>) -> bool {
+    /// How many attributes are compared one by one before their names go into a set.
+    const COMPARED: usize = 16;
+
+    let mut names = HashSet::new();
+
     loop {
       self.rest = self
         .rest
@@ -384,12 +440,20 @@ impl<'a> Parser<'a> {
         let attr = foreign_attribute(
           name.ns,
           key.to_ascii_lowercase(),
-          entities::decode_attribute(value).into_owned(),
+          entities::decode_attribute(value, &self.declared).into_owned(),
         );
-        if !attrs
-          .iter()
-          .any(|a| a.ns == attr.ns && a.local == attr.local)
-        {
+        let is_new = if attrs.len() < COMPARED {
+          !attrs
+            .iter()
+            .any(|a| a.ns == attr.ns && a.local == attr.local)
+        } else {
+          if names.is_empty() {
+            names.extend(attrs.iter().map(|a| (a.ns, a.local.clone())));
+          }
+          names.insert((attr.ns, attr.local.clone()))
+        };
+
+        if is_new {
           attrs.push(attr);
         }
       }
@@ -413,6 +477,53 @@ impl<'a> Parser<'a> {
     rest
   }
 }
+
+fn lowercase(name: &str) -> Cow<'_, str> {
+  if name.bytes().any(|byte| byte.is_ascii_uppercase()) {
+    Cow::Owned(name.to_ascii_lowercase())
+  } else {
+    Cow::Borrowed(name)
+  }
+}
+
+/// The parts of a document type declaration at the start of `source` that has an internal subset:
+/// what stands before it, its entity declarations, and the source after the declaration.
+/// <https://www.w3.org/TR/xml/#NT-doctypedecl>
+fn split_internal_subset(source: &str) -> Option<(&str, Declared<'_>, &str)> {
+  let (before, subset) = source.split_once('[')?;
+
+  if before.contains('>') {
+    return None;
+  }
+
+  let mut declared = Declared::default();
+  let mut rest = subset;
+
+  loop {
+    let index = rest.find(['"', '\'', ']', '<'])?;
+    let (_, found) = split_or_whole(rest, index);
+
+    rest = if let Some(comment) = found.strip_prefix("<!--") {
+      comment.split_once("-->")?.1
+    } else if let Some(tail) = found.strip_prefix(']') {
+      return Some((
+        before,
+        declared,
+        tail.split_once('>').map_or("", |(_, tail)| tail),
+      ));
+    } else if let Some(tail) = found.strip_prefix("<!ENTITY") {
+      declared.declare(tail);
+      tail
+    } else if let Some(tail) = found.strip_prefix('<') {
+      tail
+    } else {
+      let quote = found.chars().next()?;
+
+      found.strip_prefix(quote)?.split_once(quote)?.1
+    };
+  }
+}
+
 fn is_tag_delimiter(character: char) -> bool {
   character.is_ascii_whitespace() || matches!(character, '/' | '>')
 }
@@ -866,5 +977,23 @@ mod tests {
   fn closes_what_is_still_open_at_the_end() {
     assert_eq!(fragment("<div><span>a"), "<div><span>a</span></div>");
     assert_eq!(fragment("a < b <3"), "a &lt; b &lt;3");
+  }
+
+  #[test]
+  fn the_first_of_two_attributes_counts_in_a_long_list() {
+    let names: String = (0..40).map(|i| format!(" a{i}=1")).collect();
+
+    assert_eq!(
+      fragment(&format!("<p{names} a3=2 a39=2 b=3 b=4>x")),
+      fragment(&format!("<p{names} b=3>x"))
+    );
+  }
+
+  #[test]
+  fn an_end_tag_closes_its_element_whatever_the_case() {
+    assert_eq!(
+      fragment("<svg><linearGradient><stop></lineargradient></b><g></SVG>x"),
+      fragment("<svg><linearGradient><stop></stop></linearGradient><g></g></svg>x")
+    );
   }
 }
