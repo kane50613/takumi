@@ -2,17 +2,12 @@
 
 use std::{collections::HashSet, sync::Arc};
 
-use super::{
-  Scope, Styled, SvgLayout,
-  object::{Container, Units},
-  painter::SvgPainter,
-  view_box::PreserveAspectRatio,
-};
+use super::{Bounds, Scope, Styled, SvgLayout, Units, image::Placement};
 use crate::{
   filter::{ColorMatrix, ColorMatrixChain, TransferFunction},
   geometry::{Rect, Size},
   resources::image::SvgOp,
-  style::{Angle, BlendMode, Color, ColorInterpolation, Filter, FromCssStr, Length},
+  style::{Affine, Angle, BlendMode, Color, ColorInterpolation, Filter, FromCssStr, Length},
   svg::{
     element::SvgElementKind,
     filter::{
@@ -44,7 +39,15 @@ impl SvgLayout<'_> {
     let link = self.document.ids.get(id)?.last;
     let bounds = Rect::positive_from_xywh(0.0, 0.0, width, height)?;
 
-    self.filter_element(link, &Scope::root(bounds), Some(bounds))
+    let scope = Scope {
+      in_clip_path: false,
+      context_paints: None,
+      view_box: bounds,
+      use_size: (None, None),
+      to_canvas: Affine::IDENTITY,
+    };
+
+    self.filter_element(link, &scope, Some(bounds))
   }
 
   /// The filters an element draws through, none when one of them names no filter and nothing else
@@ -53,7 +56,7 @@ impl SvgLayout<'_> {
     &mut self,
     styled: &Styled,
     scope: &Scope,
-    bounding_box: Option<Rect<f32>>,
+    bounding_box: Bounds,
   ) -> Option<Vec<Arc<SvgFilter>>> {
     let mut filters = Vec::new();
     let mut names_nothing = false;
@@ -125,7 +128,7 @@ impl SvgLayout<'_> {
   }
 
   /// The filter a CSS filter function stands for, none for one without a region to filter.
-  fn function_filter(&self, kind: Kind, bounding_box: Option<Rect<f32>>) -> Option<Arc<SvgFilter>> {
+  fn function_filter(&self, kind: Kind, bounding_box: Bounds) -> Option<Arc<SvgFilter>> {
     let bounding_box = bounding_box?;
     let fraction =
       |x, y, size| Rect::positive_from_xywh(x, y, size, size)?.in_bounding_box(&bounding_box);
@@ -185,7 +188,7 @@ impl SvgLayout<'_> {
         }
       }
       Filter::DropShadow(shadow) => {
-        let Color([red, green, blue, alpha]) = self.resolve_color(styled, &shadow.color);
+        let (color, opacity) = self.resolve_color(styled, &shadow.color).split_alpha();
 
         Kind::DropShadow(DropShadow {
           input,
@@ -197,8 +200,8 @@ impl SvgLayout<'_> {
           std_dev_y: self
             .px(styled, scope, &shadow.blur_radius, LengthAxis::X)
             .max(0.0),
-          color: Color([red, green, blue, 255]),
-          opacity: f32::from(alpha) / 255.0,
+          color,
+          opacity,
         })
       }
       _ => return None,
@@ -211,7 +214,7 @@ impl SvgLayout<'_> {
     &mut self,
     link: usize,
     scope: &Scope,
-    bounding_box: Option<Rect<f32>>,
+    bounding_box: Bounds,
   ) -> Option<Arc<SvgFilter>> {
     if self.document.elements[link].kind != SvgElementKind::Filter {
       return None;
@@ -245,7 +248,7 @@ impl SvgLayout<'_> {
     units: Units,
     primitive_units: Units,
     scope: &Scope,
-    bounding_box: Option<Rect<f32>>,
+    bounding_box: Bounds,
   ) -> Option<Arc<SvgFilter>> {
     let number = |layout: &mut Self, name: &str, percent: f32| {
       layout.resolve_number(link, name, units, scope, Length::Percentage(percent))
@@ -288,7 +291,7 @@ impl SvgLayout<'_> {
     filter: usize,
     units: Units,
     scope: &Scope,
-    bounding_box: Option<Rect<f32>>,
+    bounding_box: Bounds,
     region: Rect<f32>,
   ) -> Vec<Primitive> {
     let scale = match (units, bounding_box) {
@@ -373,9 +376,9 @@ impl SvgLayout<'_> {
     child: usize,
     units: Units,
     scope: &Scope,
-    bounding_box: Option<Rect<f32>>,
+    bounding_box: Bounds,
     default: Rect<f32>,
-  ) -> Option<Rect<f32>> {
+  ) -> Bounds {
     let styled = self.styled_in_place(child);
     let length = |name: &str, axis| {
       let length = self.length_attribute(child, name)?;
@@ -520,7 +523,9 @@ impl SvgLayout<'_> {
       },
       // An image and a flood have the same subregion and neither reads the source graphic.
       "feImage" if !self.draw_filter_images => Self::dummy_primitive(),
-      "feImage" => self.image_primitive(fe, subregion, scope),
+      "feImage" => self
+        .image_ops(fe, subregion, scope)
+        .map_or_else(Self::dummy_primitive, Kind::Image),
       "feComponentTransfer" => Kind::ComponentTransfer {
         input: input(self, "in"),
         tables: Box::new(
@@ -834,72 +839,53 @@ impl SvgLayout<'_> {
   }
 
   /// The ops of the element or image an `feImage` names, laid out at the origin.
-  fn image_primitive(&mut self, fe: usize, subregion: Rect<f32>, scope: &Scope) -> Kind {
-    let Some(ops) = self.image_ops(fe, subregion, scope) else {
-      return Self::dummy_primitive();
-    };
-
-    Kind::Image(ops)
-  }
-
   fn image_ops(&mut self, fe: usize, subregion: Rect<f32>, scope: &Scope) -> Option<Vec<SvgOp>> {
-    let mut root = Container::new(crate::style::Affine::IDENTITY);
-
-    if let Some(target) = self.href_target(fe) {
+    // The filter may be shared, so its image paints apart from the element it filters.
+    let scope = Scope {
+      context_paints: None,
+      to_canvas: Affine::IDENTITY,
+      ..*scope
+    };
+    let image = if let Some(target) = self.href_target(fe) {
       let parent_context = match self.document.elements[target].parent {
         Some(parent) => self.styles.in_place(parent),
         None => self.styles.root_context().clone(),
       };
 
-      self.convert_element(target, &parent_context, scope, &mut root);
+      self.list(|layout| layout.convert_element(target, &parent_context, &scope))
     } else {
-      let (content, size) = self.image_content(self.attribute(fe, "href")?)?;
-      let aspect = self
-        .attribute(fe, "preserveAspectRatio")
-        .and_then(PreserveAspectRatio::parse)
-        .unwrap_or_default();
-      let rect = Rect::positive_from_xywh(0.0, 0.0, subregion.width(), subregion.height())?;
-      let (content, size) = self.picture_content(content, size, aspect, rect)?;
-      let picture = super::object::Picture {
-        content,
-        width: size.width,
-        height: size.height,
-        visible: true,
+      let (content, natural) = self.image_content(self.attribute(fe, "href")?)?;
+      let placement = Placement {
+        aspect: self.aspect_ratio(fe),
+        rect: Rect::positive_from_xywh(0.0, 0.0, subregion.width(), subregion.height())?,
         rendering: self
           .styled_in_place(fe)
           .style()
           .misc_inherited_data
           .image_rendering,
+        visible: true,
       };
 
-      Self::fit_image(picture, aspect, size, rect, &mut root)?;
-    }
+      self.list(|layout| layout.draw_image(content, natural, placement, &scope))
+    };
 
-    if !root.has_children() {
-      return None;
-    }
-
-    root.finish();
-    SvgPainter::paint(&root, &mut self.budget)
+    image.bounds.map(|_| image.ops)
   }
 
   /// The color and opacity of the flood `styled` makes, from `flood-color` and `flood-opacity`.
   fn flood(&self, styled: &Styled) -> (Color, f32) {
     let data = &styled.style().svg_misc_data;
-    let Color([red, green, blue, alpha]) = self.resolve_color(styled, &data.flood_color);
+    let (color, opacity) = self.resolve_color(styled, &data.flood_color).split_alpha();
 
-    (
-      Color([red, green, blue, 255]),
-      f32::from(alpha) / 255.0 * data.flood_opacity.0.clamp(0.0, 1.0),
-    )
+    (color, opacity * data.flood_opacity.0.clamp(0.0, 1.0))
   }
 
   /// The color of the lighting primitive `styled`, whose alpha does not matter.
   fn lighting_color(&self, styled: &Styled) -> Color {
-    let Color([red, green, blue, _]) =
-      self.resolve_color(styled, &styled.style().svg_misc_data.lighting_color);
-
-    Color([red, green, blue, 255])
+    self
+      .resolve_color(styled, &styled.style().svg_misc_data.lighting_color)
+      .split_alpha()
+      .0
   }
 }
 
@@ -918,7 +904,7 @@ fn default_subregion(
     return region;
   }
 
-  let mut union: Option<Rect<f32>> = None;
+  let mut union: Bounds = None;
 
   for input in inputs {
     let Input::Reference(name) = input else {

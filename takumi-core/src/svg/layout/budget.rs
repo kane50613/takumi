@@ -20,6 +20,8 @@ pub(super) struct Budget {
   image_bytes: usize,
   text_bytes: usize,
   depth: usize,
+  /// Whether an op found no budget left, after which the document draws nothing.
+  exhausted: bool,
 }
 
 impl Default for Budget {
@@ -30,6 +32,7 @@ impl Default for Budget {
       image_bytes: MAXIMUM_IMAGE_BYTES,
       text_bytes: MAXIMUM_TEXT_BYTES,
       depth: 0,
+      exhausted: false,
     }
   }
 }
@@ -37,7 +40,22 @@ impl Default for Budget {
 impl Budget {
   /// Takes one element instance, false once they are spent.
   pub(super) fn spend_instance(&mut self) -> bool {
-    Self::spend(&mut self.instances, 1)
+    !self.exhausted && Self::spend(&mut self.instances, 1)
+  }
+
+  /// Takes the `weight` of one op, false from the first op that finds too little left.
+  pub(super) fn spend_op(&mut self, weight: usize) -> bool {
+    self.exhausted |= !Self::spend(&mut self.painted, weight);
+    !self.exhausted
+  }
+
+  pub(super) fn exhausted(&self) -> bool {
+    self.exhausted
+  }
+
+  /// What is left of the painted ops and path commands.
+  pub(super) fn painted(&self) -> usize {
+    self.painted
   }
 
   /// Takes `amount` of painted ops and path commands, false once they are spent.
