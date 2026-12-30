@@ -361,12 +361,7 @@ pub(crate) fn open_effect_stage(
     return Ok(groups);
   }
 
-  let filter_refs = doc.filter(
-    &style.misc1_data.filter,
-    context,
-    placed.frame.layout.size,
-    false,
-  )?;
+  let filter_refs = doc.filter(&style.misc1_data.filter, context, false)?;
 
   groups.extend(doc.begin_filter_wrappers(&filter_refs)?);
 

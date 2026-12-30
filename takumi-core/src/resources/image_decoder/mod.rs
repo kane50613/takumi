@@ -476,23 +476,14 @@ fn decode_bitmap_scaled(bytes: &[u8], target: DecodeTarget) -> DecodeResult<Imag
   )
 }
 
-/// Chunks of a PNG stream, as `(type, data)` pairs.
-pub(super) fn png_chunks(bytes: &[u8]) -> impl Iterator<Item = ([u8; 4], &[u8], u32)> {
-  let mut offset = PNG_SIGNATURE.len();
-  from_fn(move || {
-    let header: [u8; 8] = bytes.get(offset..offset.checked_add(8)?)?.try_into().ok()?;
-    let length = u32::from_be_bytes([header[0], header[1], header[2], header[3]]) as usize;
-    let start = offset + 8;
-    let end = start.checked_add(length)?;
-    let data = bytes.get(start..end)?;
-    let crc: [u8; 4] = bytes.get(end..end.checked_add(4)?)?.try_into().ok()?;
-    offset = end + 4;
-    Some((
-      [header[4], header[5], header[6], header[7]],
-      data,
-      u32::from_be_bytes(crc),
-    ))
-  })
+/// Reads one complete PNG chunk and advances past its checksum.
+pub(super) fn next_png_chunk<'a>(bytes: &mut &'a [u8]) -> Option<([u8; 4], &'a [u8], u32)> {
+  let (length, rest) = bytes.split_first_chunk()?;
+  let (id, rest) = rest.split_first_chunk()?;
+  let (data, rest) = rest.split_at_checked(u32::from_be_bytes(*length) as usize)?;
+  let (crc, rest) = rest.split_first_chunk()?;
+  *bytes = rest;
+  Some((*id, data, u32::from_be_bytes(*crc)))
 }
 
 /// Top-level RIFF chunks of a WebP, as `(id, payload)` pairs.

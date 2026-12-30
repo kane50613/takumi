@@ -4,150 +4,245 @@
 use std::rc::Rc;
 
 use super::{
-  Scope, SvgLayout,
-  object::{Container, GradientGeometry, GradientPaint, Paint, PatternPaint, Units},
-  view_box::PreserveAspectRatio,
+  Scope, SvgLayout, Units, ops::is_identity, paint::Paint, view_box::PreserveAspectRatio,
 };
 use crate::{
   geometry::{Point, Rect, Size},
   math::approx_eq,
   paint::SpreadMethod,
-  resources::{image::SvgGradientStop, svg_size::ViewBox},
-  style::{Affine, Color, FromCssStr, Length, PercentageNumber},
+  resources::{
+    image::{SvgGradient, SvgGradientStop, SvgOp, SvgOpPaint},
+    svg_size::ViewBox,
+  },
+  style::{Affine, FromCssStr, Length, PercentageNumber},
   svg::{
     element::SvgElementKind,
     length::{LengthAxis, SvgLengthContext},
   },
 };
 
-/// What a paint server element paints with: the server, or the one color it degenerates to.
-pub(super) enum PaintServer {
-  Server(Paint),
-  Color { color: Color, opacity: f32 },
+/// A gradient or a pattern in its own units.
+pub(super) struct Server {
+  units: Units,
+  /// The paint in those units. A pattern's `transform` does not hold the corner of its tile yet.
+  paint: SvgOpPaint,
+  tile: Option<Tile>,
+}
+
+/// How a pattern sizes and fills its tile.
+struct Tile {
+  rect: Rect<f32>,
+  content_units: Units,
+  view_box: Option<(ViewBox, PreserveAspectRatio)>,
+  weight: usize,
+}
+
+impl Server {
+  /// What each draw of it costs beside its op.
+  pub(super) fn weight(&self) -> usize {
+    self.tile.as_ref().map_or(0, |tile| tile.weight)
+  }
+
+  /// Whether its geometry is in units of the bounding box.
+  pub(super) fn is_placed_by_box(&self) -> bool {
+    self.units == Units::ObjectBoundingBox
+  }
+
+  /// Whether it needs a bounding box at all, for its content too.
+  pub(super) fn reads_box(&self) -> bool {
+    self.is_placed_by_box()
+      || self
+        .tile
+        .as_ref()
+        .is_some_and(|tile| tile.content_units == Units::ObjectBoundingBox)
+  }
+
+  /// The paint in user units on content with `object_box`, none where that has no area to size it.
+  pub(super) fn placed(&self, object_box: Rect<f32>) -> Option<SvgOpPaint> {
+    if self.reads_box() && !object_box.has_area() {
+      return None;
+    }
+
+    let mut paint = self.paint.clone();
+    let Some(tile) = &self.tile else {
+      return Some(if self.is_placed_by_box() {
+        paint.transformed(object_box.unit_square_transform())
+      } else {
+        paint
+      });
+    };
+    let SvgOpPaint::Pattern {
+      ops,
+      transform,
+      width,
+      height,
+    } = &mut paint
+    else {
+      return None;
+    };
+    let rect = if self.is_placed_by_box() {
+      tile.rect.in_bounding_box(&object_box)?
+    } else {
+      tile.rect
+    };
+
+    // A `viewBox` takes the place of the content units.
+    let fit = if let Some((view_box, aspect)) = tile.view_box {
+      view_box.to_transform(aspect, Size::new(rect.width(), rect.height()))
+    } else if tile.content_units == Units::ObjectBoundingBox {
+      Affine::scale(object_box.width(), object_box.height())
+    } else {
+      Affine::IDENTITY
+    };
+
+    if !is_identity(fit) {
+      ops.insert(0, SvgOp::PushTransform(fit));
+      ops.push(SvgOp::Pop);
+    }
+
+    *transform *= Affine::translation(rect.left, rect.top);
+    *width = rect.width();
+    *height = rect.height();
+    Some(paint)
+  }
+}
+
+impl SvgOpPaint {
+  fn transform_mut(&mut self) -> Option<&mut Affine> {
+    match self {
+      Self::Color(_) => None,
+      Self::Linear { gradient, .. } | Self::Radial { gradient, .. } => {
+        Some(&mut gradient.transform)
+      }
+      Self::Pattern { transform, .. } => Some(transform),
+    }
+  }
+
+  /// The paint drawn in a space that `outer` maps its user space into.
+  pub(super) fn transformed(mut self, outer: Affine) -> Self {
+    if let Some(transform) = self.transform_mut() {
+      *transform = outer * *transform;
+    }
+
+    self
+  }
 }
 
 impl SvgLayout<'_> {
-  /// The paint the server element at `index` makes.
-  pub(super) fn paint_server(&mut self, index: usize, scope: &Scope) -> Option<PaintServer> {
+  /// The paint the server element at `index` makes with its opacity, a colour where it degenerates
+  /// to one, none where the element is no server.
+  pub(super) fn paint_server(&mut self, index: usize, scope: &Scope) -> Option<(Paint, f32)> {
     let key = (index, scope.view_box.to_bits());
-    // A pattern reads the paints of the `use` or marker it sits in, so one inside them is not shared.
-    let cacheable = scope.context_paints.is_none();
 
-    if cacheable && let Some(paint) = self.paint_servers.get(&key) {
-      return Some(PaintServer::Server(paint.clone()));
+    if let Some(server) = self.servers.get(&key) {
+      return Some((Paint::Server(Rc::clone(server), None), 1.0));
     }
 
-    let server = match self.document.elements[index].kind {
-      SvgElementKind::LinearGradient => self.linear_gradient(index, scope),
-      SvgElementKind::RadialGradient => self.radial_gradient(index, scope),
+    let kind = self.document.elements[index].kind;
+    let server = match kind {
+      SvgElementKind::LinearGradient | SvgElementKind::RadialGradient => {
+        match self.gradient(index, kind, scope)? {
+          Ok(server) => server,
+          Err(stop) => return Some((Paint::Color(stop.color), stop.opacity)),
+        }
+      }
       SvgElementKind::Pattern => self
         .guarded(index, |layout| layout.pattern(index, scope))
-        .flatten(),
-      _ => None,
-    }?;
+        .flatten()?,
+      _ => return None,
+    };
+    let server = Rc::new(server);
 
-    if cacheable && let PaintServer::Server(paint) = &server {
-      self.paint_servers.insert(key, paint.clone());
+    // A pattern reads the paints of the `use` or marker it sits in, so one inside them is not shared.
+    if scope.context_paints.is_none() || server.tile.is_none() {
+      self.servers.insert(key, Rc::clone(&server));
     }
 
-    Some(server)
+    Some((Paint::Server(server, None), 1.0))
   }
 
-  fn linear_gradient(&mut self, index: usize, scope: &Scope) -> Option<PaintServer> {
+  /// The gradient, or the one stop it paints with everywhere.
+  fn gradient(
+    &mut self,
+    index: usize,
+    kind: SvgElementKind,
+    scope: &Scope,
+  ) -> Option<Result<Server, SvgGradientStop>> {
     let stops = self.gradient_stops(index)?;
 
     if stops.len() < 2 {
-      return stops_to_color(&stops);
+      return stops.first().cloned().map(Err);
+    }
+
+    if !self.budget.spend_painted(stops.len()) {
+      return None;
     }
 
     let units = self.units(index, "gradientUnits", Units::ObjectBoundingBox);
-    let number = |layout: &mut Self, name: &str, default: Length| {
-      layout.resolve_number(index, name, units, scope, default)
+    let spread = match self.attribute(self.resolve_attr(index, "spreadMethod"), "spreadMethod") {
+      Some("reflect") => SpreadMethod::Reflect,
+      Some("repeat") => SpreadMethod::Repeat,
+      _ => SpreadMethod::Pad,
     };
-    let geometry = GradientGeometry::Linear {
-      start: Point::new(
-        number(self, "x1", Length::zero()),
-        number(self, "y1", Length::zero()),
-      ),
-      end: Point::new(
-        number(self, "x2", Length::Percentage(100.0)),
-        number(self, "y2", Length::zero()),
-      ),
+    let gradient = SvgGradient {
+      transform: self.own_transform(index, scope),
+      spread,
+      stops: stops.to_vec(),
     };
-
-    Some(PaintServer::Server(Paint::Gradient(Rc::new(
-      GradientPaint {
-        geometry,
-        units,
-        transform: self.own_transform(index, scope),
-        spread: self.spread_method(index),
-        stops,
-      },
-    ))))
-  }
-
-  fn radial_gradient(&mut self, index: usize, scope: &Scope) -> Option<PaintServer> {
-    let stops = self.gradient_stops(index)?;
-
-    if stops.len() < 2 {
-      return stops_to_color(&stops);
-    }
-
-    let units = self.units(index, "gradientUnits", Units::ObjectBoundingBox);
     let mut number =
       |name: &str, default: Length| self.resolve_number(index, name, units, scope, default);
-    let radius = number("r", Length::Percentage(50.0));
-    let focal_radius = number("fr", Length::zero());
+    let paint = if kind == SvgElementKind::LinearGradient {
+      SvgOpPaint::Linear {
+        start: Point::new(number("x1", Length::zero()), number("y1", Length::zero())),
+        end: Point::new(
+          number("x2", Length::Percentage(100.0)),
+          number("y2", Length::zero()),
+        ),
+        gradient,
+      }
+    } else {
+      let positive = |length: f32| length > 0.0 && length.is_finite();
+      let radius = number("r", Length::Percentage(50.0));
 
-    // A radius of zero paints the area with the color and opacity of the last stop.
-    // https://www.w3.org/TR/SVG11/pservers.html#RadialGradientElementRAttribute
-    if !(radius > 0.0 && radius.is_finite()) {
-      let stop = stops.last()?;
+      // A radius of zero paints the area with the color and opacity of the last stop.
+      // https://www.w3.org/TR/SVG11/pservers.html#RadialGradientElementRAttribute
+      if !positive(radius) {
+        return stops.last().cloned().map(Err);
+      }
 
-      return Some(PaintServer::Color {
-        color: stop.color,
-        opacity: stop.opacity,
-      });
-    }
+      let center = Point::new(
+        number("cx", Length::Percentage(50.0)),
+        number("cy", Length::Percentage(50.0)),
+      );
 
-    let cx = number("cx", Length::Percentage(50.0));
-    let cy = number("cy", Length::Percentage(50.0));
-    let fx = number("fx", Length::Px(cx));
-    let fy = number("fy", Length::Px(cy));
-    let geometry = GradientGeometry::Radial {
-      center: Point::new(cx, cy),
-      radius,
-      focal: Point::new(fx, fy),
-      focal_radius: if focal_radius > 0.0 && focal_radius.is_finite() {
-        focal_radius
-      } else {
-        0.0
-      },
+      SvgOpPaint::Radial {
+        center,
+        radius,
+        focal: Point::new(
+          number("fx", Length::Px(center.x)),
+          number("fy", Length::Px(center.y)),
+        ),
+        focal_radius: Some(number("fr", Length::zero()))
+          .filter(|radius| positive(*radius))
+          .unwrap_or(0.0),
+        gradient,
+      }
     };
 
-    Some(PaintServer::Server(Paint::Gradient(Rc::new(
-      GradientPaint {
-        geometry,
-        units,
-        transform: self.own_transform(index, scope),
-        spread: self.spread_method(index),
-        stops,
-      },
-    ))))
+    Some(Ok(Server {
+      units,
+      paint,
+      tile: None,
+    }))
   }
 
-  fn pattern(&mut self, index: usize, scope: &Scope) -> Option<PaintServer> {
-    let with_children = self.pattern_with_children(index)?;
-    let view_box_source = self.resolve_attr(index, "viewBox");
-    let aspect_source = self.resolve_attr(index, "preserveAspectRatio");
+  fn pattern(&mut self, index: usize, scope: &Scope) -> Option<Server> {
+    let source = self.pattern_with_children(index)?;
     let view_box = self
-      .attribute(view_box_source, "viewBox")
+      .attribute(self.resolve_attr(index, "viewBox"), "viewBox")
       .and_then(ViewBox::parse)
       .map(|view_box| {
-        let aspect = self
-          .attribute(aspect_source, "preserveAspectRatio")
-          .and_then(PreserveAspectRatio::parse)
-          .unwrap_or_default();
+        let aspect = self.aspect_ratio(self.resolve_attr(index, "preserveAspectRatio"));
 
         (view_box, aspect)
       });
@@ -157,44 +252,31 @@ impl SvgLayout<'_> {
     let mut number = |name: &str| self.resolve_number(index, name, units, scope, Length::zero());
     let rect =
       Rect::positive_from_xywh(number("x"), number("y"), number("width"), number("height"))?;
-    let context = self.styles.in_place(with_children);
-    let mut root = Container::new(Affine::IDENTITY);
+    let context = self.styles.in_place(source);
+    let content_scope = Scope {
+      to_canvas: Affine::IDENTITY,
+      ..*scope
+    };
+    let content = self.list(|layout| layout.convert_children(source, &context, &content_scope));
 
-    // The viewBox applies now only when no bounding box is needed to place the content.
-    if let Some((view_box, aspect)) = view_box
-      && units == Units::UserSpaceOnUse
-      && content_units == Units::UserSpaceOnUse
-    {
-      let transform = view_box.to_transform(aspect, Size::new(rect.width(), rect.height()));
-      let mut group = Container::new(transform);
+    // A pattern without content paints nothing, so its fallback does.
+    content.bounds?;
 
-      group.transform = transform;
-      self.convert_children(with_children, &context, scope, &mut group);
-
-      if !group.has_children() {
-        return None;
-      }
-
-      group.finish();
-      root.push_group(group);
-    } else {
-      self.convert_children(with_children, &context, scope, &mut root);
-
-      if !root.has_children() {
-        return None;
-      }
-    }
-
-    root.finish();
-
-    Some(PaintServer::Server(Paint::Pattern(Rc::new(PatternPaint {
+    Some(Server {
       units,
-      content_units,
-      transform,
-      rect,
-      view_box,
-      root,
-    }))))
+      paint: SvgOpPaint::Pattern {
+        ops: content.ops,
+        transform,
+        width: 0.0,
+        height: 0.0,
+      },
+      tile: Some(Tile {
+        rect,
+        content_units,
+        view_box,
+        weight: content.weight,
+      }),
+    })
   }
 
   /// The elements an `href` chain visits from the one at `index`, stopping before a cycle.
@@ -294,14 +376,6 @@ impl SvgLayout<'_> {
     }
   }
 
-  fn spread_method(&self, index: usize) -> SpreadMethod {
-    match self.attribute(self.resolve_attr(index, "spreadMethod"), "spreadMethod") {
-      Some("reflect") => SpreadMethod::Reflect,
-      Some("repeat") => SpreadMethod::Repeat,
-      _ => SpreadMethod::Pad,
-    }
-  }
-
   /// The element's own `gradientTransform` or `patternTransform`, moved by its transform origin.
   fn own_transform(&mut self, index: usize, scope: &Scope) -> Affine {
     let styled = self.styled_in_place(index);
@@ -366,41 +440,19 @@ impl SvgLayout<'_> {
       previous_offset = offset;
 
       let styled = self.styled_in_place(stop);
-      let color = self.resolve_color(&styled, &styled.style().svg_stop_data.stop_color);
-      let opacity =
-        f32::from(color.0[3]) / 255.0 * styled.style().svg_stop_data.stop_opacity.0.clamp(0.0, 1.0);
+      let data = &styled.style().svg_stop_data;
+      let (color, opacity) = self.resolve_color(&styled, &data.stop_color).split_alpha();
 
       stops.push(SvgGradientStop {
         offset: offset.clamp(0.0, 1.0),
-        color: Color([color.0[0], color.0[1], color.0[2], 255]),
-        opacity,
+        color,
+        opacity: opacity * data.stop_opacity.0.clamp(0.0, 1.0),
       });
     }
 
     spread_equal_offsets(&mut stops);
     stops
   }
-
-  /// Runs `f` unless the element at `index` is already being laid out, which would recurse.
-  pub(super) fn guarded<R>(&mut self, index: usize, f: impl FnOnce(&mut Self) -> R) -> Option<R> {
-    if self.active.contains(&index) {
-      return None;
-    }
-
-    self.active.push(index);
-
-    let result = self.deeper(f);
-
-    self.active.pop();
-    result
-  }
-}
-
-fn stops_to_color(stops: &[SvgGradientStop]) -> Option<PaintServer> {
-  stops.first().map(|stop| PaintServer::Color {
-    color: stop.color,
-    opacity: stop.opacity,
-  })
 }
 
 /// Gives the stops that share an offset distinct ones, as usvg does.

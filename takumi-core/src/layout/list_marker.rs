@@ -13,8 +13,8 @@ use crate::{
   layout_unit::LayoutUnit,
   matching::MatchedDeclarationsView,
   style::{
-    BackgroundImage, ComputedStyle, ComputedValue, Direction, Display, Length, ListStylePosition,
-    ListStyleType, TextWrapMode, WhiteSpaceCollapse,
+    BackgroundImage, ComputedStyle, Direction, Display, Length, ListStylePosition, ListStyleType,
+    TextWrapMode, WhiteSpaceCollapse,
   },
 };
 
@@ -43,8 +43,12 @@ pub(super) fn list_marker(
   let style_type = &item_context.style.misc_inherited1_data.list_style_type;
   let image = available_marker_image(item_context);
   let has_image = image.is_some();
-  let (mut style, sizing, current_color) =
-    item_context.resolve_pseudo_style(&MatchedDeclarationsView::default());
+  let ResolvedStyle {
+    mut style,
+    sizing,
+    current_color,
+    ..
+  } = item_context.resolve_pseudo_style(&MatchedDeclarationsView::default());
 
   match position {
     ListStylePosition::Outside => {
@@ -57,7 +61,8 @@ pub(super) fn list_marker(
       style.base_data_mut().display = Display::InlineBlock;
     }
     ListStylePosition::Inside => {
-      let (margin_start, margin_end) = inline_margins_for_inside(has_image, style_type);
+      let (margin_start, margin_end) =
+        inline_margins_for_inside(has_image, style_type, sizing.to_css(sizing.font_size));
       let box_data = style.box_data_mut();
       let (start, end) =
         direction.inline_sides(&mut box_data.margin_left, &mut box_data.margin_right);
@@ -99,16 +104,24 @@ pub(super) fn list_marker(
 }
 
 /// Blink's `InlineMarginsForInside`: the marker box's inline-start and inline-end margins.
-fn inline_margins_for_inside(has_image: bool, style_type: &ListStyleType) -> (Length, Length) {
+fn inline_margins_for_inside(
+  has_image: bool,
+  style_type: &ListStyleType,
+  font_size: f32,
+) -> (Length, Length) {
   if has_image {
     return (Length::zero(), Length::Px(MARKER_GAP_PX));
   }
 
   match style_type {
-    ListStyleType::DisclosureOpen | ListStyleType::DisclosureClosed => {
-      (Length::zero(), Length::Em(INSIDE_DISCLOSURE_GAP_EM))
-    }
-    _ if style_type.is_symbolic() => (Length::Px(-1.0), Length::Em(INSIDE_SYMBOL_GAP_EM)),
+    ListStyleType::DisclosureOpen | ListStyleType::DisclosureClosed => (
+      Length::zero(),
+      Length::Px(INSIDE_DISCLOSURE_GAP_EM * font_size),
+    ),
+    _ if style_type.is_symbolic() => (
+      Length::Px(-1.0),
+      Length::Px(INSIDE_SYMBOL_GAP_EM * font_size),
+    ),
     _ => (Length::zero(), Length::zero()),
   }
 }
@@ -266,15 +279,7 @@ fn available_marker_image(item_context: &BoxStyle) -> Option<BackgroundImage> {
 }
 
 /// A marker image at its natural size.
-fn marker_image(
-  builder: &mut BoxBuilder,
-  context: &BoxStyle,
-  mut image: BackgroundImage,
-) -> DraftId {
-  // Inheriting the image shares it, so its lengths resolve here rather than
-  // once per node that inherited it.
-  image.make_computed(&context.sizing);
-
+fn marker_image(builder: &mut BoxBuilder, context: &BoxStyle, image: BackgroundImage) -> DraftId {
   let item = builder.anonymous_image_item(context, image);
 
   if let Some(layout_style) = builder.layout_style_mut(item) {
@@ -421,7 +426,7 @@ mod tests {
       tree::{BoxRef, Boxes, NodeOrigin},
     },
     resources::font::Fonts,
-    style::{SizingContext, StyleSheet},
+    style::{SizingContext, StyleSheet, ToCss},
     viewport::Viewport,
   };
 
@@ -489,6 +494,24 @@ mod tests {
   }
 
   const LIST_CSS: &str = ".list { list-style-type: decimal } .item { display: list-item }";
+
+  #[test]
+  fn a_marker_image_inherits_the_lengths_of_the_box_that_sets_it() {
+    let css = ".list { font-size: 10px; list-style-image: linear-gradient(red 1em, blue 2rem) } \
+               .item { display: list-item; font-size: 40px }";
+    let tree = render_tree(
+      Node::container([item([Node::text("one")])]).with_class_name("list"),
+      css,
+    );
+    let image = first_child(tree.root())
+      .context
+      .style
+      .misc_inherited1_data
+      .list_style_image
+      .to_css_string();
+
+    assert!(image.contains("10px") && image.contains("32px"), "{image}");
+  }
 
   /// A 1x1 PNG, so the marker image resolves without a registered resource.
   const PIXEL_DATA_URI: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";

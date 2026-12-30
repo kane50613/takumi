@@ -9,7 +9,7 @@ use crate::{
     table::borders::TableBorders,
     tree::{BoxBuilder, BoxId, BoxRef, DraftId, LayoutBox, NodeOrigin},
   },
-  style::{BorderCollapse, ComputedStyle, Display},
+  style::{BorderCollapse, ComputedStyle, Display, PropertyMask},
 };
 
 /// The tags of Blink's `HTMLTableCellElement`.
@@ -124,7 +124,9 @@ impl BoxBuilder {
           continue;
         }
         for row in self.children(section).to_vec() {
-          for cell in self.children(row).to_vec() {
+          for index in 0..self.children(row).len() {
+            let cell = self.children(row)[index];
+
             self[cell].context.collapsed_borders = true;
           }
         }
@@ -220,7 +222,7 @@ impl BoxBuilder {
     let mut style = ComputedStyle::from_parent(&parent.style);
 
     style.base_data_mut().display = display;
-    style.make_computed(&parent.sizing);
+    style.make_computed(&parent.sizing, &PropertyMask::new());
 
     let mut context =
       BoxStyle::from_parent(parent, style, parent.sizing.clone(), parent.current_color);

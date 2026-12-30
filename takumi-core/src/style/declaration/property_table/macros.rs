@@ -109,14 +109,11 @@ macro_rules! define_style {
         ];
 
         /// The two cascade phases that run before the remaining longhands.
-        pub(crate) fn high_priority() -> [PropertyMask; 2] {
-          const PRIORITIES: [PropertyMask; 2] = {
-            let mut phases = [PropertyMask::new(); 2];
-            $($($(phases[define_style!(@priority $priority)].insert(LonghandId::[<$longhand:camel>]);)?)*)*
-            phases
-          };
-          PRIORITIES
-        }
+        pub(crate) const HIGH_PRIORITY: [PropertyMask; 2] = {
+          let mut phases = [PropertyMask::new(); 2];
+          $($($(phases[define_style!(@priority $priority)].insert(LonghandId::[<$longhand:camel>]);)?)*)*
+          phases
+        };
 
         /// The longhands `all` resets: every one but `direction`, `unicode-bidi`, and the logical-axis
         /// ones, which resolve onto the others.
@@ -306,11 +303,6 @@ macro_rules! define_style {
         impl $group_ty {
           /// Whether this group's fields inherit.
           const INHERITED: bool = define_style!(@inherited $($inherit)?);
-
-          /// Resolves relative units against the sizing context.
-          fn make_computed(&mut self, sizing: &SizingContext) {
-            $(self.$longhand.make_computed(sizing);)*
-          }
         }
       )*
 
@@ -418,14 +410,15 @@ macro_rules! define_style {
           });
         }
 
-        /// Resolves relative units in the groups this style owns alone. A shared group came
-        /// from the parent or the computed initial style, which resolved it already.
-        pub(in crate::style) fn make_computed_values(&mut self, sizing: &SizingContext) {
-          $(
-            if let Some(group) = Rc::get_mut(&mut self.$group) {
-              group.make_computed(sizing);
-            }
-          )*
+        /// [`Self::value`] to change in place, `None` in a group another style shares.
+        pub(in crate::style) fn owned_value_mut(
+          &mut self,
+          property: LonghandId,
+        ) -> Option<&mut AnyValue> {
+          Some(match property {
+            $($(LonghandId::[<$longhand:camel>] => &mut Rc::get_mut(&mut self.$group)?.$longhand,)*)*
+            $(LonghandId::[<$transient:camel>] => return None,)*
+          })
         }
 
         /// A copy that shares no group, for checking the shared groups against values resolved
@@ -509,7 +502,7 @@ macro_rules! define_style {
                 share_group(
                   $group_ty {
                     $($($longhand: { let _ = $longhand_anonymous; parent.$group.$longhand.clone() },)?)*
-                    ..Default::default()
+                    ..(**initial.$group).clone()
                   },
                   &parent.$group,
                   &initial.$group,
@@ -521,7 +514,7 @@ macro_rules! define_style {
           // css 2.1 9.2.1.1: an anonymous box is a block container, and `display` starts
           // at its initial `inline`.
           style.base_data_mut().display.blockify();
-          style.make_computed(sizing);
+          style.make_computed(sizing, &PropertyMask::new());
           // An anonymous block truncates as the box it stands in for, which clips for it.
           style.misc4_data_mut().text_overflow = if parent.clips_overflow() {
             parent.misc4_data.text_overflow.clone()
@@ -576,7 +569,7 @@ macro_rules! define_style {
         )*
 
         /// The value it sets its longhand to, when it has one of the longhand's type.
-        pub(in crate::style) fn value_mut(&mut self) -> Option<&mut AnyValue> {
+        pub(in crate::style) fn value(&self) -> Option<&AnyValue> {
           Some(match self {
             $($(Self::[<$longhand:camel>](value) => value,)*)*
             $(Self::[<$transient:camel>](value) => value,)*

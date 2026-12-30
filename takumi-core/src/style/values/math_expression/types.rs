@@ -1,6 +1,7 @@
 use std::f64::consts::PI;
 
 use super::{Node, SizingContext, Unit};
+use crate::style::UnitBasis;
 
 /// CSS px in an inch, and Blink's other absolute units in CSS px.
 const PX_PER_IN: f64 = 96.0;
@@ -187,52 +188,12 @@ impl Lengths<'_> {
         _ => device_px,
       })
     };
-    let viewport_width = || basis(sizing.viewport.unit_width()) / 100.0;
-    let viewport_height = || basis(sizing.viewport.unit_height()) / 100.0;
-    let container_width = || basis(sizing.query_container_width()) / 100.0;
-    let container_height = || basis(sizing.query_container_height()) / 100.0;
 
     Some(
       value
-        * match unit {
-          Unit::Em => basis(sizing.font_size),
-          Unit::Rem => basis(sizing.rem_basis()),
-          Unit::Ex => basis(sizing.ex_basis()),
-          Unit::Cap => basis(sizing.cap_basis()),
-          Unit::Rcap => basis(sizing.root_cap_basis()),
-          Unit::Ch => basis(sizing.ch_basis()),
-          Unit::Lh => basis(sizing.lh_basis()),
-          Unit::Rlh => basis(sizing.root_line_height_basis()),
-          // A render has no retractable UA chrome, so Blink's small, large and dynamic viewports
-          // are one size, and horizontal-tb, the only writing mode takumi lays out, puts the
-          // inline axis across.
-          Unit::Vw
-          | Unit::Vi
-          | Unit::Svw
-          | Unit::Svi
-          | Unit::Lvw
-          | Unit::Lvi
-          | Unit::Dvw
-          | Unit::Dvi => viewport_width(),
-          Unit::Vh
-          | Unit::Vb
-          | Unit::Svh
-          | Unit::Svb
-          | Unit::Lvh
-          | Unit::Lvb
-          | Unit::Dvh
-          | Unit::Dvb => viewport_height(),
-          Unit::Vmin | Unit::Svmin | Unit::Lvmin | Unit::Dvmin => {
-            viewport_width().min(viewport_height())
-          }
-          Unit::Vmax | Unit::Svmax | Unit::Lvmax | Unit::Dvmax => {
-            viewport_width().max(viewport_height())
-          }
-          Unit::Cqw | Unit::Cqi => container_width(),
-          Unit::Cqh | Unit::Cqb => container_height(),
-          Unit::Cqmin => container_width().min(container_height()),
-          Unit::Cqmax => container_width().max(container_height()),
-          _ => return None,
+        * match sizing.unit_basis(unit)? {
+          UnitBasis::Whole(device_px) => basis(device_px),
+          UnitBasis::Hundredth(device_px) => basis(device_px) / 100.0,
         },
     )
   }

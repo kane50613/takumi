@@ -516,12 +516,8 @@ pub(crate) fn filter_image(
         )?;
       }
       Filter::DropShadow(drop_shadow) => {
-        let size = Size {
-          width: image.pixmap.width() as f32,
-          height: image.pixmap.height() as f32,
-        };
         let shadow =
-          SizedShadow::from_text_shadow(drop_shadow, &context.sizing, context.current_color, size);
+          SizedShadow::from_text_shadow(drop_shadow, &context.sizing, context.current_color);
         let Some(mask) = ShadowMask::of(image.pixmap.as_ref(), &shadow, scale, budget)? else {
           continue;
         };

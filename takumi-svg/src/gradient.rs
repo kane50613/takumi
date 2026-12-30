@@ -1,17 +1,19 @@
 //! CSS gradient / background-image → SVG paint emission.
 
-use std::{f32::consts::TAU, io, sync::Arc};
+use std::{
+  array::from_fn,
+  f32::consts::{SQRT_2, TAU},
+  io,
+  sync::Arc,
+};
 
 use takumi_core::{
   context::BoxStyle,
   geometry::{Point, Size},
   layout::background_image_geometry::{BackgroundLayer, ImageTiling},
-  paint::{ConicGradientTile, SrgbStop},
+  paint::{ColorStop, GradientLine, ResolvedGradient, SpreadMethod},
   path_data::{APPROX_CHARS_PER_NUMBER, PathData},
-  resources::image_buffer::demultiplied,
-  style::{
-    BackgroundImage, BlendMode, ConicGradient, FillRule, LinearGradient, RadialGradient, ToCss,
-  },
+  style::{BackgroundImage, BlendMode, FillRule, ToCss},
 };
 
 use crate::{
@@ -19,7 +21,8 @@ use crate::{
   image::{Drawing, PRESERVE_ASPECT_NONE},
 };
 
-const CONIC_WEDGES: usize = 180;
+/// How much of a turn one color fills where a conic gradient blends.
+const BLENDED_WEDGE: f32 = 1.0 / 180.0;
 
 /// Emits background/mask image layers for one node into an SVG document.
 pub(crate) struct LayerEmitter<'a, 'd> {
@@ -119,9 +122,9 @@ impl<'a, 'd> LayerEmitter<'a, 'd> {
     image_size: Size<f32>,
   ) -> io::Result<()> {
     match image {
-      BackgroundImage::Linear(gradient) => self.linear(gradient, rect),
-      BackgroundImage::Radial(gradient) => self.radial(gradient, rect),
-      BackgroundImage::Conic(gradient) => self.conic(gradient, rect),
+      BackgroundImage::Linear(_) | BackgroundImage::Radial(_) | BackgroundImage::Conic(_) => {
+        self.gradient(image, rect)
+      }
       BackgroundImage::Url(url) => self.url(url, rect, image_size),
       BackgroundImage::None => Ok(()),
     }
@@ -135,148 +138,125 @@ impl<'a, 'd> LayerEmitter<'a, 'd> {
     self.doc.draw(&drawing, rect, PRESERVE_ASPECT_NONE)
   }
 
-  fn linear(&mut self, gradient: &LinearGradient, rect: Frame) -> io::Result<()> {
-    let Frame { x, y, w, h } = rect;
-    let geometry =
-      gradient.resolve_geometry(w, h, &self.context.sizing, self.context.current_color);
-    let resolved = geometry.stops();
-    if resolved.is_empty() {
+  fn gradient(&mut self, image: &BackgroundImage, rect: Frame) -> io::Result<()> {
+    let context = self.context;
+    let size = Size::new(rect.w, rect.h);
+    let Some(gradient) = ResolvedGradient::new(image, size, &context.sizing, context.current_color)
+    else {
       return Ok(());
+    };
+    let origin = Point::new(rect.x, rect.y);
+
+    if let GradientLine::Conic { center, from } = gradient.line {
+      return self.conic(&gradient, origin + center, from, rect);
     }
 
-    let max_extent = geometry.axis_length / 2.0;
-    let (cx, cy) = (x + w / 2.0, y + h / 2.0);
-    let point_at = |t: f32| {
-      (
-        cx + (t - max_extent) * geometry.dir_x,
-        cy + (t - max_extent) * geometry.dir_y,
-      )
+    let even = gradient.even_stops();
+    let repeating = even.spread == SpreadMethod::Repeat;
+    let stops: Vec<GradientStop> = even
+      .stops
+      .iter()
+      .map(|stop| GradientStop {
+        offset: stop.offset,
+        color: Rgba(stop.color.0),
+      })
+      .collect();
+    let paint = match gradient.line {
+      GradientLine::Radial { center, radii } => {
+        let radius = radii.width.max(1e-6);
+        let center = origin + center;
+
+        self.doc.radial_gradient(
+          (center.x, center.y),
+          radius * even.end,
+          (1.0, radii.height.max(1e-6) / radius),
+          repeating,
+          &stops,
+        )?
+      }
+      GradientLine::Linear { start, end } => {
+        let [start, end] = [even.start, even.end].map(|at| origin + start.lerp(end, at));
+
+        self
+          .doc
+          .linear_gradient((start.x, start.y), (end.x, end.y), repeating, &stops)?
+      }
+      GradientLine::Conic { .. } => return Ok(()),
     };
 
-    let (t0, t1, stops) = if gradient.repeating {
-      let first = resolved.first().map_or(0.0, |s| s.position);
-      let last = resolved.last().map_or(geometry.axis_length, |s| s.position);
-      (
-        first,
-        last,
-        svg_stops(SrgbStop::spanned(resolved, first, last - first)),
-      )
-    } else {
-      (
-        0.0,
-        geometry.axis_length,
-        svg_stops(SrgbStop::sampled(
-          resolved,
-          geometry.axis_length,
-          gradient.interpolation,
-        )),
-      )
-    };
-    let paint = self
-      .doc
-      .linear_gradient(point_at(t0), point_at(t1), gradient.repeating, &stops)?;
     self.doc.rect_paint(rect, &paint)
   }
 
-  fn radial(&mut self, gradient: &RadialGradient, rect: Frame) -> io::Result<()> {
+  fn conic(
+    &mut self,
+    gradient: &ResolvedGradient,
+    center: Point<f32>,
+    from: f32,
+    rect: Frame,
+  ) -> io::Result<()> {
     let Frame { x, y, w, h } = rect;
-    let geometry =
-      gradient.resolve_geometry(w, h, &self.context.sizing, self.context.current_color);
-    let resolved = geometry.stops();
-    if resolved.is_empty() {
-      return Ok(());
-    }
-
-    let radius_x = geometry.inv_radius_x.recip();
-    let radius_y = geometry.inv_radius_y.recip();
-    let (r, stops) = if gradient.repeating {
-      let first = resolved.first().map_or(0.0, |s| s.position);
-      let last = resolved
-        .last()
-        .map_or(geometry.radius_scale, |s| s.position);
-      (
-        (last - first).max(1e-6),
-        svg_stops(SrgbStop::spanned(resolved, first, last - first)),
-      )
-    } else {
-      (
-        geometry.radius_scale,
-        svg_stops(SrgbStop::sampled(
-          resolved,
-          geometry.radius_scale,
-          gradient.interpolation,
-        )),
-      )
-    };
-    let scale = (
-      (radius_x / geometry.radius_scale.max(1e-6)).max(1e-6),
-      (radius_y / geometry.radius_scale.max(1e-6)).max(1e-6),
-    );
-    let paint = self.doc.radial_gradient(
-      (x + geometry.cx, y + geometry.cy),
-      r,
-      scale,
-      gradient.repeating,
-      &stops,
-    )?;
-    self.doc.rect_paint(rect, &paint)
-  }
-
-  fn conic(&mut self, gradient: &ConicGradient, rect: Frame) -> io::Result<()> {
-    let Frame { x, y, w, h } = rect;
-    let tile = ConicGradientTile::new(
-      gradient,
-      w as u32,
-      h as u32,
-      &self.context.sizing,
-      self.context.current_color,
-    );
-    let lut_len = tile.lut.len();
-    if lut_len == 0 {
-      return Ok(());
-    }
-
-    let (cx, cy) = gradient.resolve_center(w, h, &self.context.sizing);
-    let (ccx, ccy) = (x + cx, y + cy);
+    // Even the middle of the widest wedge reaches past the corners.
     let radius = [(x, y), (x + w, y), (x, y + h), (x + w, y + h)]
       .into_iter()
-      .map(|(px, py)| (px - ccx).hypot(py - ccy))
-      .fold(0.0_f32, f32::max);
-
+      .map(|(x, y)| center.distance(Point::new(x, y)))
+      .fold(0.0_f32, f32::max)
+      * SQRT_2;
+    let stops = gradient.stops_between(0.0, 1.0);
+    let (Some(first), Some(last)) = (stops.first(), stops.last()) else {
+      return Ok(());
+    };
+    let edges = [
+      &[ColorStop {
+        offset: 0.0,
+        ..*first
+      }],
+      stops.as_slice(),
+      &[ColorStop {
+        offset: 1.0,
+        ..*last
+      }],
+    ]
+    .concat();
     let group = self.doc.begin_clipped_group(&rect.path_data())?;
-    for i in 0..CONIC_WEDGES {
-      let a0 = i as f32 / CONIC_WEDGES as f32 * TAU;
-      let a1 = (i + 1) as f32 / CONIC_WEDGES as f32 * TAU;
-      let mid = (a0 + a1) / 2.0;
-      let adjusted = (mid - tile.start_rad).rem_euclid(TAU);
-      let idx = tile.lut_index_for_adjusted_angle_with_len(adjusted, lut_len);
-      let fill = Rgba(demultiplied(tile.lut.sample(idx)));
-      if fill.0[3] == 0 {
-        continue;
+
+    for pair in edges.windows(2) {
+      let (start, end) = (pair[0].offset, pair[1].offset);
+      let most = if pair[0].color == pair[1].color {
+        0.25
+      } else {
+        BLENDED_WEDGE
+      };
+      let wedges = ((end - start) / most).ceil();
+
+      for wedge in 0..wedges as usize {
+        let at = |step: f32| start + (end - start) * (wedge as f32 + step) / wedges;
+        let weight = (wedge as f32 + 0.5) / wedges;
+        let fill = Rgba(from_fn(|channel| {
+          let [from, to] = [0, 1].map(|side| f32::from(pair[side].color.0[channel]));
+
+          (from + (to - from) * weight).round() as u8
+        }));
+
+        if fill.0[3] == 0 {
+          continue;
+        }
+
+        let mut path = PathData::with_capacity(6 * APPROX_CHARS_PER_NUMBER);
+
+        path.command(b'M');
+        path.pair(center.x, center.y);
+        path.command(b'L');
+        for step in [0.0, 1.0] {
+          let (sin, cos) = (from.to_radians() + at(step) * TAU).sin_cos();
+
+          path.pair(center.x + radius * sin, center.y - radius * cos);
+        }
+        path.close();
+        self
+          .doc
+          .fill_path(&path.into_string(), fill, FillRule::NonZero)?;
       }
-      let (x0, y0) = (ccx + radius * a0.sin(), ccy - radius * a0.cos());
-      let (x1, y1) = (ccx + radius * a1.sin(), ccy - radius * a1.cos());
-      let mut wedge = PathData::with_capacity(6 * APPROX_CHARS_PER_NUMBER);
-      wedge.command(b'M');
-      wedge.pair(ccx, ccy);
-      wedge.command(b'L');
-      wedge.pair(x0, y0);
-      wedge.pair(x1, y1);
-      wedge.close();
-      self
-        .doc
-        .fill_path(&wedge.into_string(), fill, FillRule::NonZero)?;
     }
     self.doc.end_group(group)
   }
-}
-
-fn svg_stops(stops: Vec<SrgbStop>) -> Vec<GradientStop> {
-  stops
-    .into_iter()
-    .map(|stop| GradientStop {
-      offset: stop.offset,
-      color: Rgba(stop.color.0),
-    })
-    .collect()
 }

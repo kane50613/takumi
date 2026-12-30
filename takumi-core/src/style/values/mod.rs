@@ -42,8 +42,7 @@ pub use length::*;
 pub use linear_easing::LinearEasing;
 pub use linear_gradient::{
   Angle, GradientKeywordDirection, GradientStop, HorizontalKeyword, LinearGradient,
-  LinearGradientDirection, ResolvedGradientItem, ResolvedGradientStop, StopPosition,
-  VerticalKeyword,
+  LinearGradientDirection, ResolvedGradientItem, StopPosition, VerticalKeyword,
 };
 pub(crate) use math::lerp;
 pub use math_expression::MathExpr;
@@ -55,8 +54,8 @@ pub(crate) use parse::*;
 pub use percentage_number::*;
 pub use radial_gradient::{RadialGradient, RadialShape, RadialSize};
 pub use sides::*;
-pub(crate) use sizing::FontUnits;
 pub use sizing::SizingContext;
+pub(crate) use sizing::{FontUnits, UnitBasis};
 pub use space_pair::*;
 pub use traits::*;
 pub(crate) use traits::{declare_box_alignment_enum_impl, impl_comma_list_from_css, impl_css_enum};

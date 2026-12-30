@@ -285,10 +285,15 @@ impl<'r> BoxRef<'r> {
   }
 
   /// Every box it lays out, in document order: its children, or for an inline formatting context the
-  /// atomic and out-of-flow boxes in its inline content.
+  /// atomic and out-of-flow boxes in its inline content. Text or a span lays out none, the block
+  /// whose lines hold it does.
   pub(crate) fn laid_out_children(self) -> impl Iterator<Item = Self> {
     let mut next = self.subtree().start + 1;
-    let end = self.subtree().end;
+    let end = if self.flags.contains(BoxFlags::IN_LINES) {
+      next
+    } else {
+      self.subtree().end
+    };
 
     from_fn(move || {
       while next < end {
@@ -308,17 +313,6 @@ impl<'r> BoxRef<'r> {
   /// The style it lays out with.
   pub(crate) fn layout_style(self) -> &'r LayoutStyle {
     &self.boxes.layout_styles[self.get().layout_style as usize]
-  }
-
-  /// The style it lays out with, had its container sizes been those of `sizing`.
-  #[cfg(feature = "fragmentation")]
-  pub(crate) fn layout_style_for(self, sizing: &SizingContext) -> LayoutStyle {
-    let own = self
-      .flags
-      .contains(BoxFlags::OWN_LAYOUT_STYLE)
-      .then(|| self.layout_style());
-
-    self.layout_style_in(own, sizing)
   }
 
   pub(in crate::layout) fn table(self) -> Option<&'r Rc<TableStructure>> {

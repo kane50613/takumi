@@ -6,20 +6,19 @@ mod zlib;
 
 use std::io::{self, Write};
 
-use png::{
-  EncodingError, Filter, Writer,
-  chunk::{IDAT, fdAT},
-};
+use zlib_rs::crc32::crc32;
 
 pub use self::scanline::Pixels;
 use self::{scanline::Scanlines, zlib::compress_segmented};
+use crate::resources::{image_decoder::PNG_SIGNATURE, png_reader::ColorType};
 
 /// The zlib level, scanline filter, and segments an image's data deflates with, chosen once and
 /// reused for every frame of an animation.
 #[derive(Clone, Copy)]
 pub struct PngEncoding {
   level: u8,
-  filter: Filter,
+  /// Whether each row takes the filter that suits it, in place of none.
+  adaptive: bool,
   /// Segments the image data deflates in at once.
   segments: usize,
 }
@@ -27,14 +26,14 @@ pub struct PngEncoding {
 /// Flat art deflates best unfiltered, where long runs repeat across rows.
 const FLAT_PNG: PngEncoding = PngEncoding {
   level: 7,
-  filter: Filter::NoFilter,
+  adaptive: false,
   segments: 1,
 };
 
 /// Photographs deflate best filtered, and level 3 already captures most of it.
 const PHOTO_PNG: PngEncoding = PngEncoding {
   level: 3,
-  filter: Filter::Adaptive,
+  adaptive: true,
   segments: 1,
 };
 
@@ -57,7 +56,7 @@ impl PngEncoding {
       return FLAT_PNG;
     };
     let size = |encoding: Self| encoding.encode(sample).ok().map(|stream| stream.len());
-    if sample.color_type() == png::ColorType::Indexed {
+    if sample.color_type() == ColorType::Indexed {
       return size(FLAT_PNG).map_or(FLAT_PNG, |len| FLAT_PNG.with_segments(len));
     }
     #[cfg(feature = "rayon")]
@@ -69,16 +68,6 @@ impl PngEncoding {
       (Some(flat), _) => FLAT_PNG.with_segments(flat),
       _ => FLAT_PNG,
     }
-  }
-
-  /// Writes `pixels` as image data in this encoding, as [`write_image_data`] does.
-  pub fn write<W: Write>(
-    self,
-    writer: &mut Writer<W>,
-    pixels: Pixels<'_>,
-    sequence: Option<&mut u32>,
-  ) -> Result<(), EncodingError> {
-    write_image_data(writer, &self.encode(pixels)?, sequence)
   }
 
   /// This encoding in the segments a 1-in-32 row sample deflating to `sample` bytes calls for.
@@ -93,7 +82,7 @@ impl PngEncoding {
   #[inline]
   #[optimize(speed)]
   pub fn encode(self, pixels: Pixels<'_>) -> io::Result<Vec<u8>> {
-    let scanlines = Scanlines::new(pixels, matches!(self.filter, Filter::Adaptive));
+    let scanlines = Scanlines::new(pixels, self.adaptive);
 
     compress_segmented(
       pixels.rows(),
@@ -108,35 +97,75 @@ impl PngEncoding {
 /// Longest chunk payload PNG allows.
 const MAX_CHUNK_LEN: usize = i32::MAX as usize;
 
-/// Writes a zlib `stream` as image data: `IDAT` chunks, or with `sequence`, an animation frame's
-/// `fdAT` chunks, each leading with the next sequence number.
-pub fn write_image_data<W: Write>(
-  writer: &mut Writer<W>,
-  stream: &[u8],
-  sequence: Option<&mut u32>,
-) -> Result<(), EncodingError> {
-  let Some(sequence) = sequence else {
-    for chunk in stream.chunks(MAX_CHUNK_LEN) {
-      writer.write_chunk(IDAT, chunk)?;
-    }
-    return Ok(());
-  };
+/// Writes a PNG file chunk by chunk.
+pub struct PngWriter<W>(W);
 
-  for chunk in stream.chunks(MAX_CHUNK_LEN - 4) {
-    let mut frame_data = Vec::with_capacity(4 + chunk.len());
+impl<W: Write> PngWriter<W> {
+  /// Starts a file of the size and color type of `pixels`.
+  pub fn new(mut destination: W, pixels: Pixels<'_>) -> io::Result<Self> {
+    let side = |length: usize| u32::try_from(length).map_err(io::Error::other);
+    let (width, height) = pixels.size();
 
-    frame_data.extend_from_slice(&sequence.to_be_bytes());
-    frame_data.extend_from_slice(chunk);
-    writer.write_chunk(fdAT, &frame_data)?;
-    *sequence += 1;
+    destination.write_all(&PNG_SIGNATURE)?;
+
+    let mut header = [0; 13];
+    header[..4].copy_from_slice(&side(width)?.to_be_bytes());
+    header[4..8].copy_from_slice(&side(height)?.to_be_bytes());
+    header[8] = 8;
+    header[9] = pixels.color_type() as u8;
+
+    let mut writer = Self(destination);
+    writer.chunk(*b"IHDR", &header)?;
+    Ok(writer)
   }
-  Ok(())
+
+  /// Writes the RGB `colors` of a palette, and the alpha of its first ones.
+  pub fn palette(&mut self, colors: &[u8], alphas: Option<&[u8]>) -> io::Result<()> {
+    self.chunk(*b"PLTE", colors)?;
+    alphas.map_or(Ok(()), |alphas| self.chunk(*b"tRNS", alphas))
+  }
+
+  /// Writes one chunk.
+  pub fn chunk(&mut self, name: [u8; 4], data: &[u8]) -> io::Result<()> {
+    self.prefixed_chunk(name, &[], data)
+  }
+
+  /// Writes a zlib `stream` as image data: `IDAT` chunks, or with `sequence`, an animation frame's
+  /// `fdAT` chunks, each leading with the next sequence number.
+  pub fn image_data(&mut self, stream: &[u8], sequence: Option<&mut u32>) -> io::Result<()> {
+    let Some(sequence) = sequence else {
+      return stream
+        .chunks(MAX_CHUNK_LEN)
+        .try_for_each(|data| self.chunk(*b"IDAT", data));
+    };
+
+    for data in stream.chunks(MAX_CHUNK_LEN - 4) {
+      self.prefixed_chunk(*b"fdAT", &sequence.to_be_bytes(), data)?;
+      *sequence += 1;
+    }
+    Ok(())
+  }
+
+  /// Ends the file.
+  pub fn finish(mut self) -> io::Result<()> {
+    self.chunk(*b"IEND", &[])?;
+    self.0.flush()
+  }
+
+  fn prefixed_chunk(&mut self, name: [u8; 4], prefix: &[u8], data: &[u8]) -> io::Result<()> {
+    let length = (prefix.len() + data.len()) as u32;
+    let crc = crc32(crc32(crc32(0, &name), prefix), data);
+
+    self.0.write_all(&length.to_be_bytes())?;
+    self.0.write_all(&name)?;
+    self.0.write_all(prefix)?;
+    self.0.write_all(data)?;
+    self.0.write_all(&crc.to_be_bytes())
+  }
 }
 
 #[cfg(test)]
 mod tests {
-  use png::Filter;
-
   use super::{MAX_SEGMENTS, Pixels, PngEncoding};
 
   fn band(width: u32, height: u32, pixel: impl Fn(u32, u32) -> [u8; 4]) -> Vec<u8> {
@@ -156,10 +185,7 @@ mod tests {
       }
     });
 
-    assert!(matches!(
-      PngEncoding::for_pixels(Pixels::rgba(&rgba, 256).unwrap()).filter,
-      Filter::NoFilter
-    ));
+    assert!(!PngEncoding::for_pixels(Pixels::rgba(&rgba, 256).unwrap()).adaptive);
   }
 
   #[test]
@@ -190,7 +216,7 @@ mod tests {
     });
     let encoding = PngEncoding::for_pixels(Pixels::rgba(&rgba, 1200).unwrap());
 
-    assert!(matches!(encoding.filter, Filter::NoFilter));
+    assert!(!encoding.adaptive);
     assert_eq!(encoding.segments, MAX_SEGMENTS);
   }
 
@@ -206,9 +232,6 @@ mod tests {
       ]
     });
 
-    assert!(matches!(
-      PngEncoding::for_pixels(Pixels::rgba(&rgba, 256).unwrap()).filter,
-      Filter::Adaptive
-    ));
+    assert!(PngEncoding::for_pixels(Pixels::rgba(&rgba, 256).unwrap()).adaptive);
   }
 }

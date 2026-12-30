@@ -15,70 +15,38 @@
       <path d="M213 110h174v70h-174v-70Z"/>
     </clipPath>
     <g clip-path="url(#cp1)">
-      <linearGradient id="lg2" gradientUnits="userSpaceOnUse" x1="213" y1="145" x2="387" y2="145">
+      <linearGradient id="lg2" gradientUnits="userSpaceOnUse" x1="213" y1="110" x2="387" y2="110">
         <stop offset="0" stop-color="#ff5f6d"/>
-        <stop offset=".016" stop-color="#fe607a"/>
-        <stop offset=".032" stop-color="#fd6186"/>
-        <stop offset=".048" stop-color="#fc6292"/>
         <stop offset=".063" stop-color="#fa649d"/>
-        <stop offset=".079" stop-color="#f766a9"/>
-        <stop offset=".095" stop-color="#f469b3"/>
-        <stop offset=".111" stop-color="#f06cbe"/>
-        <stop offset=".127" stop-color="#ec6fc8"/>
-        <stop offset=".143" stop-color="#e872d1"/>
-        <stop offset=".159" stop-color="#e375db"/>
-        <stop offset=".175" stop-color="#de79e3"/>
-        <stop offset=".19" stop-color="#d87ceb"/>
-        <stop offset=".206" stop-color="#d280f3"/>
-        <stop offset=".222" stop-color="#cc84fa"/>
-        <stop offset=".238" stop-color="#c588ff"/>
-        <stop offset=".254" stop-color="#be8cff"/>
-        <stop offset=".27" stop-color="#b690ff"/>
-        <stop offset=".286" stop-color="#ae94ff"/>
-        <stop offset=".302" stop-color="#a698ff"/>
-        <stop offset=".317" stop-color="#9d9cff"/>
-        <stop offset=".333" stop-color="#94a1ff"/>
-        <stop offset=".349" stop-color="#8aa5ff"/>
-        <stop offset=".365" stop-color="#80a9ff"/>
-        <stop offset=".381" stop-color="#75adff"/>
-        <stop offset=".397" stop-color="#6ab1ff"/>
-        <stop offset=".413" stop-color="#5db5ff"/>
-        <stop offset=".429" stop-color="#4fb9ff"/>
-        <stop offset=".444" stop-color="#40bdff"/>
-        <stop offset=".46" stop-color="#2cc1ff"/>
-        <stop offset=".476" stop-color="#08c4ff"/>
+        <stop offset=".125" stop-color="#ed6ec7"/>
+        <stop offset=".188" stop-color="#d97cea"/>
+        <stop offset=".25" stop-color="#c08bff"/>
+        <stop offset=".313" stop-color="#a09bff"/>
+        <stop offset=".375" stop-color="#7aacff"/>
+        <stop offset=".406" stop-color="#62b4ff"/>
+        <stop offset=".438" stop-color="#47bbff"/>
+        <stop offset=".453" stop-color="#35bfff"/>
+        <stop offset=".469" stop-color="#1dc2ff"/>
+        <stop offset=".473" stop-color="#14c3ff"/>
+        <stop offset=".477" stop-color="#06c4ff"/>
+        <stop offset=".48" stop-color="#00c5ff"/>
+        <stop offset=".484" stop-color="#00c6ff"/>
         <stop offset=".492" stop-color="#00c7ff"/>
-        <stop offset=".508" stop-color="#00caff"/>
-        <stop offset=".524" stop-color="#00cdfa"/>
-        <stop offset=".54" stop-color="#00d0f4"/>
-        <stop offset=".556" stop-color="#00d2ee"/>
-        <stop offset=".571" stop-color="#00d5e7"/>
-        <stop offset=".587" stop-color="#00d7e0"/>
-        <stop offset=".603" stop-color="#00d8d8"/>
-        <stop offset=".619" stop-color="#00dad1"/>
-        <stop offset=".635" stop-color="#00dbc9"/>
-        <stop offset=".651" stop-color="#00dcc1"/>
-        <stop offset=".667" stop-color="#24dcba"/>
-        <stop offset=".683" stop-color="#3cddb2"/>
-        <stop offset=".698" stop-color="#4eddaa"/>
-        <stop offset=".714" stop-color="#5ddda2"/>
-        <stop offset=".73" stop-color="#6bdd9b"/>
-        <stop offset=".746" stop-color="#78dc93"/>
-        <stop offset=".762" stop-color="#84db8c"/>
-        <stop offset=".778" stop-color="#90da85"/>
-        <stop offset=".794" stop-color="#9bd97f"/>
-        <stop offset=".81" stop-color="#a5d879"/>
-        <stop offset=".825" stop-color="#afd674"/>
-        <stop offset=".841" stop-color="#b9d56f"/>
-        <stop offset=".857" stop-color="#c2d36b"/>
-        <stop offset=".873" stop-color="#cad268"/>
-        <stop offset=".889" stop-color="#d3d065"/>
-        <stop offset=".905" stop-color="#dace64"/>
-        <stop offset=".921" stop-color="#e1cc64"/>
-        <stop offset=".937" stop-color="#e8ca65"/>
-        <stop offset=".952" stop-color="#efc866"/>
-        <stop offset=".968" stop-color="#f5c669"/>
-        <stop offset=".984" stop-color="#fac56d"/>
+        <stop offset=".5" stop-color="#00c9ff"/>
+        <stop offset=".516" stop-color="#00ccfd"/>
+        <stop offset=".531" stop-color="#00cff7"/>
+        <stop offset=".563" stop-color="#00d3eb"/>
+        <stop offset=".594" stop-color="#00d7dd"/>
+        <stop offset=".609" stop-color="#00d9d5"/>
+        <stop offset=".625" stop-color="#00dace"/>
+        <stop offset=".688" stop-color="#42ddaf"/>
+        <stop offset=".719" stop-color="#61dda0"/>
+        <stop offset=".75" stop-color="#7bdc92"/>
+        <stop offset=".813" stop-color="#a7d878"/>
+        <stop offset=".875" stop-color="#cbd167"/>
+        <stop offset=".906" stop-color="#dbce64"/>
+        <stop offset=".938" stop-color="#e9ca65"/>
+        <stop offset=".969" stop-color="#f5c669"/>
         <stop offset="1" stop-color="#ffc371"/>
       </linearGradient>
       <rect x="213" y="110" width="174" height="70" fill="url(#lg2)"/>
@@ -118,271 +86,23 @@
     <use href="#g14" x="397.49" y="201.5"/>
   </g>
   <radialGradient id="rg3" gradientUnits="userSpaceOnUse" cx="180" cy="94.5" r="390" gradientTransform="matrix(1 0 0 .323 0 63.969)">
-    <stop offset="0" stop-color="#6466f1" stop-opacity=".502"/>
-    <stop offset=".016" stop-color="#6466f1" stop-opacity=".49"/>
-    <stop offset=".032" stop-color="#6466f0" stop-opacity=".478"/>
-    <stop offset=".048" stop-color="#6365f2" stop-opacity=".467"/>
-    <stop offset=".063" stop-color="#6365f2" stop-opacity=".455"/>
-    <stop offset=".079" stop-color="#6366f1" stop-opacity=".443"/>
-    <stop offset=".095" stop-color="#6466f1" stop-opacity=".431"/>
-    <stop offset=".111" stop-color="#6466f1" stop-opacity=".42"/>
-    <stop offset=".127" stop-color="#6565f0" stop-opacity=".408"/>
-    <stop offset=".143" stop-color="#6265f2" stop-opacity=".396"/>
-    <stop offset=".159" stop-color="#6365f2" stop-opacity=".384"/>
-    <stop offset=".175" stop-color="#6366f2" stop-opacity=".373"/>
-    <stop offset=".19" stop-color="#6467f1" stop-opacity=".361"/>
-    <stop offset=".206" stop-color="#6467f1" stop-opacity=".349"/>
-    <stop offset=".222" stop-color="#6565f0" stop-opacity=".337"/>
-    <stop offset=".238" stop-color="#6265f3" stop-opacity=".325"/>
-    <stop offset=".254" stop-color="#6366f2" stop-opacity=".314"/>
-    <stop offset=".27" stop-color="#6367f2" stop-opacity=".302"/>
-    <stop offset=".286" stop-color="#6467f1" stop-opacity=".29"/>
-    <stop offset=".302" stop-color="#6565f1" stop-opacity=".278"/>
-    <stop offset=".317" stop-color="#6565f4" stop-opacity=".267"/>
-    <stop offset=".333" stop-color="#6266f3" stop-opacity=".255"/>
-    <stop offset=".349" stop-color="#6367f3" stop-opacity=".243"/>
-    <stop offset=".365" stop-color="#6368f2" stop-opacity=".231"/>
-    <stop offset=".381" stop-color="#6464f1" stop-opacity=".22"/>
-    <stop offset=".397" stop-color="#6565f1" stop-opacity=".208"/>
-    <stop offset=".413" stop-color="#6666f5" stop-opacity=".196"/>
-    <stop offset=".429" stop-color="#6267f4" stop-opacity=".184"/>
-    <stop offset=".444" stop-color="#6368f3" stop-opacity=".173"/>
-    <stop offset=".46" stop-color="#6464f3" stop-opacity=".161"/>
-    <stop offset=".476" stop-color="#6565f2" stop-opacity=".149"/>
-    <stop offset=".492" stop-color="#6666f0" stop-opacity=".137"/>
-    <stop offset=".508" stop-color="#6868f7" stop-opacity=".125"/>
-    <stop offset=".524" stop-color="#616af6" stop-opacity=".114"/>
-    <stop offset=".54" stop-color="#626cf5" stop-opacity=".102"/>
-    <stop offset=".556" stop-color="#6464f4" stop-opacity=".09"/>
-    <stop offset=".571" stop-color="#6666f2" stop-opacity=".078"/>
-    <stop offset=".587" stop-color="#6969f0" stop-opacity=".067"/>
-    <stop offset=".603" stop-color="#6d6dff" stop-opacity=".055"/>
-    <stop offset=".619" stop-color="#5d74ff" stop-opacity=".043"/>
-    <stop offset=".635" stop-color="#6060ff" stop-opacity=".031"/>
-    <stop offset=".651" stop-color="#66f" stop-opacity=".02"/>
-    <stop offset=".667" stop-color="#55a" stop-opacity=".012"/>
-    <stop offset=".683" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".698" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".714" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".73" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".746" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".762" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".778" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".794" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".81" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".825" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".841" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".857" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".873" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".889" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".905" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".921" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".937" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".952" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".968" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".984" stop-color="#000" stop-opacity="0"/>
-    <stop offset="1" stop-color="#000" stop-opacity="0"/>
+    <stop offset="0" stop-color="#6366f1" stop-opacity=".502"/>
+    <stop offset=".68" stop-color="#6366f1" stop-opacity="0"/>
   </radialGradient>
   <rect x="0" y="0" width="600" height="315" fill="url(#rg3)"/>
   <radialGradient id="rg4" gradientUnits="userSpaceOnUse" cx="360" cy="204.75" r="360" gradientTransform="matrix(1 0 0 .438 0 115.172)">
-    <stop offset="0" stop-color="#2dd5be" stop-opacity=".4"/>
-    <stop offset=".016" stop-color="#2ed4bd" stop-opacity=".392"/>
-    <stop offset=".032" stop-color="#2dd5bd" stop-opacity=".38"/>
-    <stop offset=".048" stop-color="#2ed4bf" stop-opacity=".373"/>
-    <stop offset=".063" stop-color="#2cd5bf" stop-opacity=".361"/>
-    <stop offset=".079" stop-color="#2dd5be" stop-opacity=".353"/>
-    <stop offset=".095" stop-color="#2bd4bc" stop-opacity=".345"/>
-    <stop offset=".111" stop-color="#2dd5c0" stop-opacity=".333"/>
-    <stop offset=".127" stop-color="#2ed4be" stop-opacity=".325"/>
-    <stop offset=".143" stop-color="#2cd3bd" stop-opacity=".318"/>
-    <stop offset=".159" stop-color="#2ed5be" stop-opacity=".306"/>
-    <stop offset=".175" stop-color="#2cd3bc" stop-opacity=".298"/>
-    <stop offset=".19" stop-color="#2dd5c0" stop-opacity=".286"/>
-    <stop offset=".206" stop-color="#2fd4be" stop-opacity=".278"/>
-    <stop offset=".222" stop-color="#2cd3bc" stop-opacity=".271"/>
-    <stop offset=".238" stop-color="#2ed5bd" stop-opacity=".259"/>
-    <stop offset=".254" stop-color="#2cd3bf" stop-opacity=".251"/>
-    <stop offset=".27" stop-color="#2dd2bd" stop-opacity=".243"/>
-    <stop offset=".286" stop-color="#2bd4be" stop-opacity=".231"/>
-    <stop offset=".302" stop-color="#2dd2bc" stop-opacity=".224"/>
-    <stop offset=".317" stop-color="#2fd5c2" stop-opacity=".212"/>
-    <stop offset=".333" stop-color="#2cd3bf" stop-opacity=".204"/>
-    <stop offset=".349" stop-color="#2ed1bd" stop-opacity=".196"/>
-    <stop offset=".365" stop-color="#2bd4be" stop-opacity=".184"/>
-    <stop offset=".381" stop-color="#2dd2bb" stop-opacity=".176"/>
-    <stop offset=".397" stop-color="#2bd5c2" stop-opacity=".165"/>
-    <stop offset=".413" stop-color="#2dd2bf" stop-opacity=".157"/>
-    <stop offset=".429" stop-color="#2fd0bc" stop-opacity=".149"/>
-    <stop offset=".444" stop-color="#2cd3bd" stop-opacity=".137"/>
-    <stop offset=".46" stop-color="#2ed1c1" stop-opacity=".129"/>
-    <stop offset=".476" stop-color="#29cebd" stop-opacity=".122"/>
-    <stop offset=".492" stop-color="#2ed1bf" stop-opacity=".11"/>
-    <stop offset=".508" stop-color="#31d8ba" stop-opacity=".102"/>
-    <stop offset=".524" stop-color="#2cdebc" stop-opacity=".09"/>
-    <stop offset=".54" stop-color="#31dbc2" stop-opacity=".082"/>
-    <stop offset=".556" stop-color="#28d7bc" stop-opacity=".075"/>
-    <stop offset=".571" stop-color="#30dfbf" stop-opacity=".063"/>
-    <stop offset=".587" stop-color="#24dbb6" stop-opacity=".055"/>
-    <stop offset=".603" stop-color="#2bd5bf" stop-opacity=".047"/>
-    <stop offset=".619" stop-color="#39e3c6" stop-opacity=".035"/>
-    <stop offset=".635" stop-color="#24dbb6" stop-opacity=".027"/>
-    <stop offset=".651" stop-color="#40ffbf" stop-opacity=".016"/>
-    <stop offset=".667" stop-color="#00ff80" stop-opacity=".008"/>
-    <stop offset=".683" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".698" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".714" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".73" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".746" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".762" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".778" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".794" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".81" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".825" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".841" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".857" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".873" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".889" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".905" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".921" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".937" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".952" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".968" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".984" stop-color="#000" stop-opacity="0"/>
-    <stop offset="1" stop-color="#000" stop-opacity="0"/>
+    <stop offset="0" stop-color="#2dd4bf" stop-opacity=".4"/>
+    <stop offset=".68" stop-color="#2dd4bf" stop-opacity="0"/>
   </radialGradient>
   <rect x="0" y="0" width="600" height="315" fill="url(#rg4)"/>
   <radialGradient id="rg5" gradientUnits="userSpaceOnUse" cx="120" cy="252" r="420" gradientTransform="matrix(1 0 0 .45 0 138.6)">
-    <stop offset="0" stop-color="#eb4799" stop-opacity=".451"/>
-    <stop offset=".016" stop-color="#ed4799" stop-opacity=".439"/>
-    <stop offset=".032" stop-color="#ea4899" stop-opacity=".431"/>
-    <stop offset=".048" stop-color="#ec4799" stop-opacity=".42"/>
-    <stop offset=".063" stop-color="#eb479a" stop-opacity=".408"/>
-    <stop offset=".079" stop-color="#eb4699" stop-opacity=".4"/>
-    <stop offset=".095" stop-color="#ea4898" stop-opacity=".388"/>
-    <stop offset=".111" stop-color="#ec489a" stop-opacity=".376"/>
-    <stop offset=".127" stop-color="#e94798" stop-opacity=".369"/>
-    <stop offset=".143" stop-color="#eb469a" stop-opacity=".357"/>
-    <stop offset=".159" stop-color="#eb489a" stop-opacity=".345"/>
-    <stop offset=".175" stop-color="#ed4899" stop-opacity=".333"/>
-    <stop offset=".19" stop-color="#e9479a" stop-opacity=".325"/>
-    <stop offset=".206" stop-color="#ec4699" stop-opacity=".314"/>
-    <stop offset=".222" stop-color="#eb4998" stop-opacity=".302"/>
-    <stop offset=".238" stop-color="#eb4799" stop-opacity=".294"/>
-    <stop offset=".254" stop-color="#ea4798" stop-opacity=".282"/>
-    <stop offset=".27" stop-color="#ed469b" stop-opacity=".271"/>
-    <stop offset=".286" stop-color="#e84898" stop-opacity=".263"/>
-    <stop offset=".302" stop-color="#eb4897" stop-opacity=".251"/>
-    <stop offset=".317" stop-color="#ee479b" stop-opacity=".239"/>
-    <stop offset=".333" stop-color="#e94597" stop-opacity=".231"/>
-    <stop offset=".349" stop-color="#ed499b" stop-opacity=".22"/>
-    <stop offset=".365" stop-color="#ec489a" stop-opacity=".208"/>
-    <stop offset=".381" stop-color="#eb4696" stop-opacity=".2"/>
-    <stop offset=".397" stop-color="#ea459a" stop-opacity=".188"/>
-    <stop offset=".413" stop-color="#ee4a99" stop-opacity=".176"/>
-    <stop offset=".429" stop-color="#e7479a" stop-opacity=".169"/>
-    <stop offset=".444" stop-color="#ec4699" stop-opacity=".157"/>
-    <stop offset=".46" stop-color="#ea4598" stop-opacity=".145"/>
-    <stop offset=".476" stop-color="#f04b9e" stop-opacity=".133"/>
-    <stop offset=".492" stop-color="#e74897" stop-opacity=".125"/>
-    <stop offset=".508" stop-color="#ed4695" stop-opacity=".114"/>
-    <stop offset=".524" stop-color="#eb459d" stop-opacity=".102"/>
-    <stop offset=".54" stop-color="#ea4a95" stop-opacity=".094"/>
-    <stop offset=".556" stop-color="#e7499e" stop-opacity=".082"/>
-    <stop offset=".571" stop-color="#f1479c" stop-opacity=".071"/>
-    <stop offset=".587" stop-color="#df408f" stop-opacity=".063"/>
-    <stop offset=".603" stop-color="#eb4e9d" stop-opacity=".051"/>
-    <stop offset=".619" stop-color="#ff4d99" stop-opacity=".039"/>
-    <stop offset=".635" stop-color="#df409f" stop-opacity=".031"/>
-    <stop offset=".651" stop-color="#f39" stop-opacity=".02"/>
-    <stop offset=".667" stop-color="#ff8080" stop-opacity=".008"/>
-    <stop offset=".683" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".698" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".714" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".73" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".746" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".762" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".778" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".794" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".81" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".825" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".841" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".857" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".873" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".889" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".905" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".921" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".937" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".952" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".968" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".984" stop-color="#000" stop-opacity="0"/>
-    <stop offset="1" stop-color="#000" stop-opacity="0"/>
+    <stop offset="0" stop-color="#ec4899" stop-opacity=".451"/>
+    <stop offset=".68" stop-color="#ec4899" stop-opacity="0"/>
   </radialGradient>
   <rect x="0" y="0" width="600" height="315" fill="url(#rg5)"/>
   <radialGradient id="rg6" gradientUnits="userSpaceOnUse" cx="420" cy="63" r="480" gradientTransform="matrix(1 0 0 .394 0 38.194)">
-    <stop offset="0" stop-color="#8a5df6" stop-opacity=".549"/>
-    <stop offset=".016" stop-color="#8a5df6" stop-opacity=".537"/>
-    <stop offset=".032" stop-color="#8a5ef7" stop-opacity=".522"/>
-    <stop offset=".048" stop-color="#8b5cf7" stop-opacity=".51"/>
-    <stop offset=".063" stop-color="#8b5cf5" stop-opacity=".498"/>
-    <stop offset=".079" stop-color="#8a5df5" stop-opacity=".486"/>
-    <stop offset=".095" stop-color="#8a5ef7" stop-opacity=".471"/>
-    <stop offset=".111" stop-color="#8b5ef6" stop-opacity=".459"/>
-    <stop offset=".127" stop-color="#8b5cf6" stop-opacity=".447"/>
-    <stop offset=".143" stop-color="#8a5cf6" stop-opacity=".435"/>
-    <stop offset=".159" stop-color="#8a5df5" stop-opacity=".42"/>
-    <stop offset=".175" stop-color="#895df5" stop-opacity=".408"/>
-    <stop offset=".19" stop-color="#8b5df5" stop-opacity=".396"/>
-    <stop offset=".206" stop-color="#8a5ef5" stop-opacity=".384"/>
-    <stop offset=".222" stop-color="#8a5cf7" stop-opacity=".369"/>
-    <stop offset=".238" stop-color="#895cf7" stop-opacity=".357"/>
-    <stop offset=".254" stop-color="#8b5df6" stop-opacity=".345"/>
-    <stop offset=".27" stop-color="#8c5ef6" stop-opacity=".329"/>
-    <stop offset=".286" stop-color="#8b5ef6" stop-opacity=".318"/>
-    <stop offset=".302" stop-color="#895cf5" stop-opacity=".306"/>
-    <stop offset=".317" stop-color="#8b5cf5" stop-opacity=".294"/>
-    <stop offset=".333" stop-color="#8c5df8" stop-opacity=".278"/>
-    <stop offset=".349" stop-color="#8b5ef8" stop-opacity=".267"/>
-    <stop offset=".365" stop-color="#895ef7" stop-opacity=".255"/>
-    <stop offset=".381" stop-color="#885af3" stop-opacity=".243"/>
-    <stop offset=".397" stop-color="#8d5cf6" stop-opacity=".227"/>
-    <stop offset=".413" stop-color="#8b5df6" stop-opacity=".216"/>
-    <stop offset=".429" stop-color="#895df5" stop-opacity=".204"/>
-    <stop offset=".444" stop-color="#8a60fa" stop-opacity=".188"/>
-    <stop offset=".46" stop-color="#8e5bf9" stop-opacity=".176"/>
-    <stop offset=".476" stop-color="#8c5bf3" stop-opacity=".165"/>
-    <stop offset=".492" stop-color="#895cf2" stop-opacity=".153"/>
-    <stop offset=".508" stop-color="#8a5ff8" stop-opacity=".137"/>
-    <stop offset=".524" stop-color="#8760f7" stop-opacity=".125"/>
-    <stop offset=".54" stop-color="#8d61f6" stop-opacity=".114"/>
-    <stop offset=".556" stop-color="#8958f5" stop-opacity=".102"/>
-    <stop offset=".571" stop-color="#8b5dff" stop-opacity=".086"/>
-    <stop offset=".587" stop-color="#865ef2" stop-opacity=".075"/>
-    <stop offset=".603" stop-color="#8f60ef" stop-opacity=".063"/>
-    <stop offset=".619" stop-color="#8962eb" stop-opacity=".051"/>
-    <stop offset=".635" stop-color="#8e55ff" stop-opacity=".035"/>
-    <stop offset=".651" stop-color="#8055ff" stop-opacity=".024"/>
-    <stop offset=".667" stop-color="#55f" stop-opacity=".012"/>
-    <stop offset=".683" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".698" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".714" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".73" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".746" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".762" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".778" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".794" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".81" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".825" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".841" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".857" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".873" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".889" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".905" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".921" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".937" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".952" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".968" stop-color="#000" stop-opacity="0"/>
-    <stop offset=".984" stop-color="#000" stop-opacity="0"/>
-    <stop offset="1" stop-color="#000" stop-opacity="0"/>
+    <stop offset="0" stop-color="#8b5cf6" stop-opacity=".549"/>
+    <stop offset=".68" stop-color="#8b5cf6" stop-opacity="0"/>
   </radialGradient>
   <rect x="0" y="0" width="600" height="315" fill="url(#rg6)"/>
   <g opacity=".4">
@@ -396,186 +116,186 @@
         <path d="M60 32H540V284H60Z"/>
       </clipPath>
       <g clip-path="url(#cp8)">
-        <path d="M300 107.6 300-190.254 310.395-190.072Z" fill="#aa56d8"/>
-        <path d="M300 107.6 310.395-190.072 320.777-189.528Z" fill="#a856da"/>
-        <path d="M300 107.6 320.777-189.528 331.134-188.622Z" fill="#a656dc"/>
-        <path d="M300 107.6 331.134-188.622 341.453-187.355Z" fill="#a457de"/>
-        <path d="M300 107.6 341.453-187.355 351.722-185.729Z" fill="#a257e0"/>
-        <path d="M300 107.6 351.722-185.729 361.927-183.745Z" fill="#a058e2"/>
-        <path d="M300 107.6 361.927-183.745 372.057-181.406Z" fill="#9d58e5"/>
-        <path d="M300 107.6 372.057-181.406 382.1-178.716Z" fill="#9b59e7"/>
-        <path d="M300 107.6 382.1-178.716 392.042-175.676Z" fill="#9959e9"/>
-        <path d="M300 107.6 392.042-175.676 401.872-172.291Z" fill="#975aeb"/>
-        <path d="M300 107.6 401.872-172.291 411.578-168.565Z" fill="#955aed"/>
-        <path d="M300 107.6 411.578-168.565 421.148-164.503Z" fill="#925aef"/>
-        <path d="M300 107.6 421.148-164.503 430.571-160.109Z" fill="#905bf1"/>
-        <path d="M300 107.6 430.571-160.109 439.834-155.389Z" fill="#8e5bf3"/>
-        <path d="M300 107.6 439.834-155.389 448.927-150.349Z" fill="#8c5cf5"/>
-        <path d="M300 107.6 448.927-150.349 457.839-144.994Z" fill="#8a5bf6"/>
-        <path d="M300 107.6 457.839-144.994 466.558-139.332Z" fill="#885af6"/>
-        <path d="M300 107.6 466.558-139.332 475.074-133.369Z" fill="#8759f7"/>
-        <path d="M300 107.6 475.074-133.369 483.377-127.112Z" fill="#8558f7"/>
-        <path d="M300 107.6 483.377-127.112 491.457-120.569Z" fill="#8357f7"/>
-        <path d="M300 107.6 491.457-120.569 499.303-113.749Z" fill="#8156f7"/>
-        <path d="M300 107.6 499.303-113.749 506.907-106.658Z" fill="#7f55f7"/>
-        <path d="M300 107.6 506.907-106.658 514.258-99.307Z" fill="#7d54f8"/>
-        <path d="M300 107.6 514.258-99.307 521.349-91.703Z" fill="#7c52f8"/>
-        <path d="M300 107.6 521.349-91.703 528.169-83.857Z" fill="#7a51f8"/>
-        <path d="M300 107.6 528.169-83.857 534.712-75.777Z" fill="#7850f8"/>
-        <path d="M300 107.6 534.712-75.777 540.969-67.474Z" fill="#764ff8"/>
-        <path d="M300 107.6 540.969-67.474 546.932-58.958Z" fill="#754ef9"/>
-        <path d="M300 107.6 546.932-58.958 552.595-50.238Z" fill="#734df9"/>
-        <path d="M300 107.6 552.595-50.238 557.949-41.327Z" fill="#714cf9"/>
-        <path d="M300 107.6 557.949-41.327 562.989-32.234Z" fill="#6f4af9"/>
-        <path d="M300 107.6 562.989-32.234 567.709-22.971Z" fill="#6d49f9"/>
-        <path d="M300 107.6 567.709-22.971 572.103-13.548Z" fill="#6c48fa"/>
-        <path d="M300 107.6 572.103-13.548 576.165-3.978Z" fill="#6a47fa"/>
-        <path d="M300 107.6 576.165-3.978 579.891 5.728Z" fill="#6846fa"/>
-        <path d="M300 107.6 579.891 5.728 583.276 15.558Z" fill="#6645fa"/>
-        <path d="M300 107.6 583.276 15.558 586.316 25.5Z" fill="#6444fa"/>
-        <path d="M300 107.6 586.316 25.5 589.006 35.543Z" fill="#6343fb"/>
-        <path d="M300 107.6 589.006 35.543 591.345 45.673Z" fill="#6141fb"/>
-        <path d="M300 107.6 591.345 45.673 593.329 55.878Z" fill="#5f40fb"/>
-        <path d="M300 107.6 593.329 55.878 594.955 66.147Z" fill="#5d3ffb"/>
-        <path d="M300 107.6 594.955 66.147 596.222 76.466Z" fill="#5b3efb"/>
-        <path d="M300 107.6 596.222 76.466 597.128 86.823Z" fill="#5a3dfc"/>
-        <path d="M300 107.6 597.128 86.823 597.673 97.205Z" fill="#583cfc"/>
-        <path d="M300 107.6 597.673 97.205 597.854 107.6Z" fill="#563bfc"/>
-        <path d="M300 107.6 597.854 107.6 597.673 117.995Z" fill="#5439fc"/>
-        <path d="M300 107.6 597.673 117.995 597.128 128.377Z" fill="#5238fc"/>
-        <path d="M300 107.6 597.128 128.377 596.222 138.734Z" fill="#5137fd"/>
-        <path d="M300 107.6 596.222 138.734 594.955 149.053Z" fill="#4f36fd"/>
-        <path d="M300 107.6 594.955 149.053 593.329 159.322Z" fill="#4d35fd"/>
-        <path d="M300 107.6 593.329 159.322 591.345 169.527Z" fill="#4b34fd"/>
-        <path d="M300 107.6 591.345 169.527 589.006 179.657Z" fill="#4933fd"/>
-        <path d="M300 107.6 589.006 179.657 586.316 189.7Z" fill="#4832fe"/>
-        <path d="M300 107.6 586.316 189.7 583.276 199.642Z" fill="#4630fe"/>
-        <path d="M300 107.6 583.276 199.642 579.891 209.472Z" fill="#442ffe"/>
-        <path d="M300 107.6 579.891 209.472 576.165 219.178Z" fill="#422efe"/>
-        <path d="M300 107.6 576.165 219.178 572.103 228.748Z" fill="#402dfe"/>
-        <path d="M300 107.6 572.103 228.748 567.709 238.171Z" fill="#3f2cff"/>
-        <path d="M300 107.6 567.709 238.171 562.989 247.434Z" fill="#3d2bff"/>
-        <path d="M300 107.6 562.989 247.434 557.949 256.527Z" fill="#3b2aff"/>
-        <path d="M300 107.6 557.949 256.527 552.594 265.439Z" fill="#3a2bfe"/>
-        <path d="M300 107.6 552.594 265.439 546.932 274.158Z" fill="#3a2efd"/>
-        <path d="M300 107.6 546.932 274.158 540.969 282.674Z" fill="#3933fb"/>
-        <path d="M300 107.6 540.969 282.674 534.712 290.977Z" fill="#3936fa"/>
-        <path d="M300 107.6 534.712 290.977 528.169 299.057Z" fill="#393af9"/>
-        <path d="M300 107.6 528.169 299.057 521.349 306.903Z" fill="#383ef7"/>
-        <path d="M300 107.6 521.349 306.903 514.258 314.507Z" fill="#3841f6"/>
-        <path d="M300 107.6 514.258 314.507 506.907 321.858Z" fill="#3846f4"/>
-        <path d="M300 107.6 506.907 321.858 499.303 328.949Z" fill="#3849f3"/>
-        <path d="M300 107.6 499.303 328.949 491.457 335.769Z" fill="#374df2"/>
-        <path d="M300 107.6 491.457 335.769 483.377 342.312Z" fill="#3751f0"/>
-        <path d="M300 107.6 483.377 342.312 475.074 348.569Z" fill="#3754ef"/>
-        <path d="M300 107.6 475.074 348.569 466.558 354.532Z" fill="#3659ed"/>
-        <path d="M300 107.6 466.558 354.532 457.839 360.194Z" fill="#365cec"/>
-        <path d="M300 107.6 457.839 360.194 448.927 365.549Z" fill="#3660ea"/>
-        <path d="M300 107.6 448.927 365.549 439.834 370.589Z" fill="#3664e9"/>
-        <path d="M300 107.6 439.834 370.589 430.571 375.309Z" fill="#3567e8"/>
-        <path d="M300 107.6 430.571 375.309 421.148 379.703Z" fill="#356ce6"/>
-        <path d="M300 107.6 421.148 379.703 411.578 383.765Z" fill="#356fe5"/>
-        <path d="M300 107.6 411.578 383.765 401.872 387.491Z" fill="#3473e3"/>
-        <path d="M300 107.6 401.872 387.491 392.042 390.876Z" fill="#3477e2"/>
-        <path d="M300 107.6 392.042 390.876 382.1 393.916Z" fill="#347ae1"/>
-        <path d="M300 107.6 382.1 393.916 372.057 396.606Z" fill="#347fdf"/>
-        <path d="M300 107.6 372.057 396.606 361.927 398.945Z" fill="#3382de"/>
-        <path d="M300 107.6 361.927 398.945 351.722 400.929Z" fill="#3386dc"/>
-        <path d="M300 107.6 351.722 400.929 341.453 402.555Z" fill="#338adb"/>
-        <path d="M300 107.6 341.453 402.555 331.134 403.822Z" fill="#328dd9"/>
-        <path d="M300 107.6 331.134 403.822 320.777 404.728Z" fill="#3292d8"/>
-        <path d="M300 107.6 320.777 404.728 310.395 405.273Z" fill="#3295d7"/>
-        <path d="M300 107.6 310.395 405.273 300 405.454Z" fill="#3299d5"/>
-        <path d="M300 107.6 300 405.454 289.605 405.273Z" fill="#319dd4"/>
-        <path d="M300 107.6 289.605 405.273 279.223 404.728Z" fill="#31a0d2"/>
-        <path d="M300 107.6 279.223 404.728 268.866 403.822Z" fill="#31a5d1"/>
-        <path d="M300 107.6 268.866 403.822 258.547 402.555Z" fill="#30a8cf"/>
-        <path d="M300 107.6 258.547 402.555 248.278 400.929Z" fill="#30acce"/>
-        <path d="M300 107.6 248.278 400.929 238.073 398.945Z" fill="#30b0cd"/>
-        <path d="M300 107.6 238.073 398.945 227.943 396.606Z" fill="#2fb3cb"/>
-        <path d="M300 107.6 227.943 396.606 217.9 393.916Z" fill="#2fb7ca"/>
-        <path d="M300 107.6 217.9 393.916 207.958 390.876Z" fill="#2fbbc8"/>
-        <path d="M300 107.6 207.958 390.876 198.128 387.491Z" fill="#2fbfc7"/>
-        <path d="M300 107.6 198.128 387.491 188.422 383.765Z" fill="#2ec3c5"/>
-        <path d="M300 107.6 188.422 383.765 178.852 379.703Z" fill="#2ec6c4"/>
-        <path d="M300 107.6 178.852 379.703 169.429 375.309Z" fill="#2ecbc3"/>
-        <path d="M300 107.6 169.429 375.309 160.166 370.589Z" fill="#2dcec1"/>
-        <path d="M300 107.6 160.166 370.589 151.073 365.549Z" fill="#2dd2c0"/>
-        <path d="M300 107.6 151.073 365.549 142.161 360.194Z" fill="#2fd3bf"/>
-        <path d="M300 107.6 142.161 360.194 133.442 354.532Z" fill="#33d0be"/>
-        <path d="M300 107.6 133.442 354.532 124.926 348.569Z" fill="#38ccbd"/>
-        <path d="M300 107.6 124.926 348.569 116.623 342.312Z" fill="#3cc9bc"/>
-        <path d="M300 107.6 116.623 342.312 108.543 335.769Z" fill="#40c6bb"/>
-        <path d="M300 107.6 108.543 335.769 100.697 328.949Z" fill="#44c3ba"/>
-        <path d="M300 107.6 100.697 328.949 93.093 321.858Z" fill="#48c0ba"/>
-        <path d="M300 107.6 93.093 321.858 85.742 314.507Z" fill="#4dbdb9"/>
-        <path d="M300 107.6 85.742 314.507 78.651 306.903Z" fill="#51bab8"/>
-        <path d="M300 107.6 78.651 306.903 71.831 299.057Z" fill="#55b6b7"/>
-        <path d="M300 107.6 71.831 299.057 65.288 290.977Z" fill="#59b3b6"/>
-        <path d="M300 107.6 65.288 290.977 59.031 282.674Z" fill="#5eb0b5"/>
-        <path d="M300 107.6 59.031 282.674 53.068 274.158Z" fill="#62adb4"/>
-        <path d="M300 107.6 53.068 274.158 47.406 265.438Z" fill="#66aab4"/>
-        <path d="M300 107.6 47.406 265.438 42.051 256.527Z" fill="#6ba7b3"/>
-        <path d="M300 107.6 42.051 256.527 37.011 247.434Z" fill="#6fa4b2"/>
-        <path d="M300 107.6 37.011 247.434 32.291 238.171Z" fill="#73a1b1"/>
-        <path d="M300 107.6 32.291 238.171 27.897 228.748Z" fill="#779eb0"/>
-        <path d="M300 107.6 27.897 228.748 23.835 219.178Z" fill="#7b9baf"/>
-        <path d="M300 107.6 23.835 219.178 20.109 209.472Z" fill="#8097af"/>
-        <path d="M300 107.6 20.109 209.472 16.724 199.642Z" fill="#8494ae"/>
-        <path d="M300 107.6 16.724 199.642 13.684 189.7Z" fill="#8891ad"/>
-        <path d="M300 107.6 13.684 189.7 10.994 179.657Z" fill="#8d8eac"/>
-        <path d="M300 107.6 10.994 179.657 8.655 169.527Z" fill="#918bab"/>
-        <path d="M300 107.6 8.655 169.527 6.671 159.322Z" fill="#9588aa"/>
-        <path d="M300 107.6 6.671 159.322 5.045 149.053Z" fill="#9985a9"/>
-        <path d="M300 107.6 5.045 149.053 3.778 138.734Z" fill="#9d82a9"/>
-        <path d="M300 107.6 3.778 138.734 2.872 128.377Z" fill="#a27ea8"/>
-        <path d="M300 107.6 2.872 128.377 2.328 117.995Z" fill="#a67ba7"/>
-        <path d="M300 107.6 2.328 117.995 2.146 107.6Z" fill="#aa78a6"/>
-        <path d="M300 107.6 2.146 107.6 2.328 97.205Z" fill="#ae75a5"/>
-        <path d="M300 107.6 2.328 97.205 2.872 86.823Z" fill="#b372a4"/>
-        <path d="M300 107.6 2.872 86.823 3.778 76.466Z" fill="#b76fa4"/>
-        <path d="M300 107.6 3.778 76.466 5.045 66.147Z" fill="#bb6ca3"/>
-        <path d="M300 107.6 5.045 66.147 6.671 55.878Z" fill="#c069a2"/>
-        <path d="M300 107.6 6.671 55.878 8.655 45.673Z" fill="#c466a1"/>
-        <path d="M300 107.6 8.655 45.673 10.994 35.543Z" fill="#c862a0"/>
-        <path d="M300 107.6 10.994 35.543 13.684 25.5Z" fill="#cc5f9f"/>
-        <path d="M300 107.6 13.684 25.5 16.724 15.558Z" fill="#d05c9f"/>
-        <path d="M300 107.6 16.724 15.558 20.109 5.728Z" fill="#d5599e"/>
-        <path d="M300 107.6 20.109 5.728 23.835-3.978Z" fill="#d9569d"/>
-        <path d="M300 107.6 23.835-3.978 27.897-13.548Z" fill="#dd539c"/>
-        <path d="M300 107.6 27.897-13.548 32.291-22.971Z" fill="#e1509b"/>
-        <path d="M300 107.6 32.291-22.971 37.011-32.234Z" fill="#e54d9a"/>
-        <path d="M300 107.6 37.011-32.234 42.051-41.327Z" fill="#ea4999"/>
-        <path d="M300 107.6 42.051-41.327 47.406-50.239Z" fill="#eb489a"/>
-        <path d="M300 107.6 47.406-50.239 53.068-58.958Z" fill="#e9499c"/>
-        <path d="M300 107.6 53.068-58.958 59.031-67.474Z" fill="#e7499e"/>
-        <path d="M300 107.6 59.031-67.474 65.288-75.777Z" fill="#e54aa0"/>
-        <path d="M300 107.6 65.288-75.777 71.831-83.857Z" fill="#e24aa2"/>
-        <path d="M300 107.6 71.831-83.857 78.651-91.703Z" fill="#e04aa4"/>
-        <path d="M300 107.6 78.651-91.703 85.742-99.307Z" fill="#de4ba7"/>
-        <path d="M300 107.6 85.742-99.307 93.093-106.658Z" fill="#dc4ba9"/>
-        <path d="M300 107.6 93.093-106.658 100.697-113.749Z" fill="#da4caa"/>
-        <path d="M300 107.6 100.697-113.749 108.543-120.569Z" fill="#d74cad"/>
-        <path d="M300 107.6 108.543-120.569 116.623-127.112Z" fill="#d54daf"/>
-        <path d="M300 107.6 116.623-127.112 124.926-133.369Z" fill="#d34db1"/>
-        <path d="M300 107.6 124.926-133.369 133.442-139.332Z" fill="#d14eb3"/>
-        <path d="M300 107.6 133.442-139.332 142.161-144.994Z" fill="#cf4eb5"/>
-        <path d="M300 107.6 142.161-144.994 151.073-150.349Z" fill="#cd4eb7"/>
-        <path d="M300 107.6 151.073-150.349 160.166-155.389Z" fill="#cb4fb9"/>
-        <path d="M300 107.6 160.166-155.389 169.429-160.109Z" fill="#c84fbb"/>
-        <path d="M300 107.6 169.429-160.109 178.852-164.503Z" fill="#c650bd"/>
-        <path d="M300 107.6 178.852-164.503 188.422-168.565Z" fill="#c450bf"/>
-        <path d="M300 107.6 188.422-168.565 198.128-172.291Z" fill="#c251c1"/>
-        <path d="M300 107.6 198.128-172.291 207.958-175.676Z" fill="#c051c3"/>
-        <path d="M300 107.6 207.958-175.676 217.9-178.716Z" fill="#be52c6"/>
-        <path d="M300 107.6 217.9-178.716 227.943-181.406Z" fill="#bc52c8"/>
-        <path d="M300 107.6 227.943-181.406 238.073-183.745Z" fill="#b952ca"/>
-        <path d="M300 107.6 238.073-183.745 248.278-185.729Z" fill="#b753cc"/>
-        <path d="M300 107.6 248.278-185.729 258.547-187.355Z" fill="#b553ce"/>
-        <path d="M300 107.6 258.547-187.355 268.866-188.622Z" fill="#b354d0"/>
-        <path d="M300 107.6 268.866-188.622 279.223-189.528Z" fill="#b154d2"/>
-        <path d="M300 107.6 279.223-189.528 289.605-190.072Z" fill="#ae55d4"/>
-        <path d="M300 107.6 289.605-190.072 300-190.254Z" fill="#ac55d6"/>
+        <path d="M300 107.6 664.795 318.215 657.222 330.817Z" fill="#3a2bfe"/>
+        <path d="M300 107.6 657.222 330.817 649.215 343.148Z" fill="#3a2ffd"/>
+        <path d="M300 107.6 649.215 343.148 640.781 355.192Z" fill="#3933fb"/>
+        <path d="M300 107.6 640.781 355.192 631.933 366.934Z" fill="#3936fa"/>
+        <path d="M300 107.6 631.933 366.934 622.68 378.361Z" fill="#393af9"/>
+        <path d="M300 107.6 622.68 378.361 613.034 389.457Z" fill="#383ef7"/>
+        <path d="M300 107.6 613.034 389.457 603.007 400.21Z" fill="#3842f6"/>
+        <path d="M300 107.6 603.007 400.21 592.61 410.607Z" fill="#3846f4"/>
+        <path d="M300 107.6 592.61 410.607 581.857 420.634Z" fill="#3849f3"/>
+        <path d="M300 107.6 581.857 420.634 570.761 430.28Z" fill="#374df1"/>
+        <path d="M300 107.6 570.761 430.28 559.335 439.533Z" fill="#3751f0"/>
+        <path d="M300 107.6 559.335 439.533 547.592 448.381Z" fill="#3755ef"/>
+        <path d="M300 107.6 547.592 448.381 535.548 456.815Z" fill="#3659ed"/>
+        <path d="M300 107.6 535.548 456.815 523.217 464.823Z" fill="#365cec"/>
+        <path d="M300 107.6 523.217 464.823 510.615 472.395Z" fill="#3660ea"/>
+        <path d="M300 107.6 510.615 472.395 497.755 479.523Z" fill="#3664e9"/>
+        <path d="M300 107.6 497.755 479.523 484.655 486.198Z" fill="#3568e8"/>
+        <path d="M300 107.6 484.655 486.198 471.329 492.412Z" fill="#356ce6"/>
+        <path d="M300 107.6 471.329 492.412 457.795 498.157Z" fill="#356fe5"/>
+        <path d="M300 107.6 457.795 498.157 444.069 503.426Z" fill="#3473e3"/>
+        <path d="M300 107.6 444.069 503.426 430.167 508.213Z" fill="#3477e2"/>
+        <path d="M300 107.6 430.167 508.213 416.106 512.511Z" fill="#347be0"/>
+        <path d="M300 107.6 416.106 512.511 401.905 516.317Z" fill="#347fdf"/>
+        <path d="M300 107.6 401.905 516.317 387.578 519.624Z" fill="#3382de"/>
+        <path d="M300 107.6 387.578 519.624 373.146 522.43Z" fill="#3386dc"/>
+        <path d="M300 107.6 373.146 522.43 358.624 524.73Z" fill="#338adb"/>
+        <path d="M300 107.6 358.624 524.73 344.03 526.522Z" fill="#328ed9"/>
+        <path d="M300 107.6 344.03 526.522 329.383 527.803Z" fill="#3292d8"/>
+        <path d="M300 107.6 329.383 527.803 314.701 528.572Z" fill="#3295d6"/>
+        <path d="M300 107.6 314.701 528.572 300 528.829Z" fill="#3199d5"/>
+        <path d="M300 107.6 300 528.829 285.299 528.572Z" fill="#319dd4"/>
+        <path d="M300 107.6 285.299 528.572 270.617 527.803Z" fill="#31a1d2"/>
+        <path d="M300 107.6 270.617 527.803 255.969 526.522Z" fill="#31a5d1"/>
+        <path d="M300 107.6 255.969 526.522 241.376 524.73Z" fill="#30a8cf"/>
+        <path d="M300 107.6 241.376 524.73 226.854 522.43Z" fill="#30acce"/>
+        <path d="M300 107.6 226.854 522.43 212.422 519.624Z" fill="#30b0cd"/>
+        <path d="M300 107.6 212.422 519.624 198.095 516.317Z" fill="#2fb4cb"/>
+        <path d="M300 107.6 198.095 516.317 183.893 512.511Z" fill="#2fb8ca"/>
+        <path d="M300 107.6 183.893 512.511 169.833 508.213Z" fill="#2fbbc8"/>
+        <path d="M300 107.6 169.833 508.213 155.931 503.426Z" fill="#2fbfc7"/>
+        <path d="M300 107.6 155.931 503.426 142.205 498.157Z" fill="#2ec3c5"/>
+        <path d="M300 107.6 142.205 498.157 128.671 492.412Z" fill="#2ec7c4"/>
+        <path d="M300 107.6 128.671 492.412 115.345 486.198Z" fill="#2ecbc3"/>
+        <path d="M300 107.6 115.345 486.198 102.245 479.523Z" fill="#2dcec1"/>
+        <path d="M300 107.6 102.245 479.523 89.385 472.395Z" fill="#2dd2c0"/>
+        <path d="M300 107.6 89.385 472.395 76.783 464.822Z" fill="#2fd2bf"/>
+        <path d="M300 107.6 76.783 464.822 64.452 456.815Z" fill="#33cfbe"/>
+        <path d="M300 107.6 64.452 456.815 52.408 448.381Z" fill="#38ccbd"/>
+        <path d="M300 107.6 52.408 448.381 40.665 439.533Z" fill="#3cc9bc"/>
+        <path d="M300 107.6 40.665 439.533 29.239 430.28Z" fill="#40c6bb"/>
+        <path d="M300 107.6 29.239 430.28 18.143 420.634Z" fill="#44c3ba"/>
+        <path d="M300 107.6 18.143 420.634 7.39 410.607Z" fill="#49c0ba"/>
+        <path d="M300 107.6 7.39 410.607-3.007 400.21Z" fill="#4dbdb9"/>
+        <path d="M300 107.6-3.007 400.21-13.034 389.457Z" fill="#51bab8"/>
+        <path d="M300 107.6-13.034 389.457-22.68 378.361Z" fill="#55b6b7"/>
+        <path d="M300 107.6-22.68 378.361-31.933 366.935Z" fill="#5ab3b6"/>
+        <path d="M300 107.6-31.933 366.935-40.781 355.192Z" fill="#5eb0b5"/>
+        <path d="M300 107.6-40.781 355.192-49.215 343.148Z" fill="#62adb4"/>
+        <path d="M300 107.6-49.215 343.148-57.223 330.817Z" fill="#66aab4"/>
+        <path d="M300 107.6-57.223 330.817-64.795 318.214Z" fill="#6ba7b3"/>
+        <path d="M300 107.6-64.795 318.214-71.923 305.355Z" fill="#6fa4b2"/>
+        <path d="M300 107.6-71.923 305.355-78.598 292.255Z" fill="#73a1b1"/>
+        <path d="M300 107.6-78.598 292.255-84.812 278.929Z" fill="#779eb0"/>
+        <path d="M300 107.6-84.812 278.929-90.557 265.395Z" fill="#7c9aaf"/>
+        <path d="M300 107.6-90.557 265.395-95.826 251.669Z" fill="#8097af"/>
+        <path d="M300 107.6-95.826 251.669-100.613 237.767Z" fill="#8494ae"/>
+        <path d="M300 107.6-100.613 237.767-104.911 223.706Z" fill="#8891ad"/>
+        <path d="M300 107.6-104.911 223.706-108.717 209.504Z" fill="#8d8eac"/>
+        <path d="M300 107.6-108.717 209.504-112.024 195.178Z" fill="#918bab"/>
+        <path d="M300 107.6-112.024 195.178-114.83 180.746Z" fill="#9588aa"/>
+        <path d="M300 107.6-114.83 180.746-117.13 166.224Z" fill="#9985a9"/>
+        <path d="M300 107.6-117.13 166.224-118.922 151.63Z" fill="#9d82a9"/>
+        <path d="M300 107.6-118.922 151.63-120.203 136.983Z" fill="#a27ea8"/>
+        <path d="M300 107.6-120.203 136.983-120.972 122.301Z" fill="#a67ba7"/>
+        <path d="M300 107.6-120.972 122.301-121.229 107.6Z" fill="#aa78a6"/>
+        <path d="M300 107.6-121.229 107.6-120.972 92.899Z" fill="#ae75a5"/>
+        <path d="M300 107.6-120.972 92.899-120.203 78.217Z" fill="#b372a4"/>
+        <path d="M300 107.6-120.203 78.217-118.921 63.569Z" fill="#b76fa4"/>
+        <path d="M300 107.6-118.921 63.569-117.13 48.976Z" fill="#bb6ca3"/>
+        <path d="M300 107.6-117.13 48.976-114.83 34.454Z" fill="#bf69a2"/>
+        <path d="M300 107.6-114.83 34.454-112.024 20.022Z" fill="#c466a1"/>
+        <path d="M300 107.6-112.024 20.022-108.717 5.695Z" fill="#c862a0"/>
+        <path d="M300 107.6-108.717 5.695-104.911-8.507Z" fill="#cc5f9f"/>
+        <path d="M300 107.6-104.911-8.507-100.613-22.567Z" fill="#d05c9e"/>
+        <path d="M300 107.6-100.613-22.567-95.826-36.469Z" fill="#d5599e"/>
+        <path d="M300 107.6-95.826-36.469-90.557-50.195Z" fill="#d9569d"/>
+        <path d="M300 107.6-90.557-50.195-84.812-63.729Z" fill="#dd539c"/>
+        <path d="M300 107.6-84.812-63.729-78.598-77.055Z" fill="#e1509b"/>
+        <path d="M300 107.6-78.598-77.055-71.923-90.155Z" fill="#e64d9a"/>
+        <path d="M300 107.6-71.923-90.155-64.795-103.014Z" fill="#ea4a99"/>
+        <path d="M300 107.6-64.795-103.014-57.222-115.617Z" fill="#eb489a"/>
+        <path d="M300 107.6-57.222-115.617-49.215-127.948Z" fill="#e9499c"/>
+        <path d="M300 107.6-49.215-127.948-40.781-139.992Z" fill="#e7499e"/>
+        <path d="M300 107.6-40.781-139.992-31.933-151.735Z" fill="#e44aa0"/>
+        <path d="M300 107.6-31.933-151.735-22.68-163.161Z" fill="#e24aa2"/>
+        <path d="M300 107.6-22.68-163.161-13.034-174.257Z" fill="#e04aa4"/>
+        <path d="M300 107.6-13.034-174.257-3.007-185.01Z" fill="#de4ba6"/>
+        <path d="M300 107.6-3.007-185.01 7.39-195.407Z" fill="#dc4ba9"/>
+        <path d="M300 107.6 7.39-195.407 18.143-205.434Z" fill="#da4cab"/>
+        <path d="M300 107.6 18.143-205.434 29.239-215.08Z" fill="#d84cad"/>
+        <path d="M300 107.6 29.239-215.08 40.666-224.333Z" fill="#d54daf"/>
+        <path d="M300 107.6 40.666-224.333 52.408-233.182Z" fill="#d34db1"/>
+        <path d="M300 107.6 52.408-233.182 64.452-241.615Z" fill="#d14eb3"/>
+        <path d="M300 107.6 64.452-241.615 76.783-249.622Z" fill="#cf4eb5"/>
+        <path d="M300 107.6 76.783-249.622 89.385-257.195Z" fill="#cd4eb7"/>
+        <path d="M300 107.6 89.385-257.195 102.245-264.323Z" fill="#cb4fb9"/>
+        <path d="M300 107.6 102.245-264.323 115.345-270.998Z" fill="#c84fbb"/>
+        <path d="M300 107.6 115.345-270.998 128.671-277.212Z" fill="#c650bd"/>
+        <path d="M300 107.6 128.671-277.212 142.205-282.957Z" fill="#c450bf"/>
+        <path d="M300 107.6 142.205-282.957 155.931-288.226Z" fill="#c251c1"/>
+        <path d="M300 107.6 155.931-288.226 169.833-293.013Z" fill="#c051c3"/>
+        <path d="M300 107.6 169.833-293.013 183.894-297.311Z" fill="#be52c5"/>
+        <path d="M300 107.6 183.894-297.311 198.096-301.117Z" fill="#bc52c8"/>
+        <path d="M300 107.6 198.096-301.117 212.422-304.424Z" fill="#b952ca"/>
+        <path d="M300 107.6 212.422-304.424 226.854-307.23Z" fill="#b753cc"/>
+        <path d="M300 107.6 226.854-307.23 241.376-309.53Z" fill="#b553ce"/>
+        <path d="M300 107.6 241.376-309.53 255.97-311.321Z" fill="#b354d0"/>
+        <path d="M300 107.6 255.97-311.321 270.617-312.603Z" fill="#b154d2"/>
+        <path d="M300 107.6 270.617-312.603 285.299-313.372Z" fill="#af55d4"/>
+        <path d="M300 107.6 285.299-313.372 300-313.629Z" fill="#ac55d6"/>
+        <path d="M300 107.6 300-313.629 314.701-313.372Z" fill="#aa56d8"/>
+        <path d="M300 107.6 314.701-313.372 329.384-312.603Z" fill="#a856da"/>
+        <path d="M300 107.6 329.384-312.603 344.03-311.322Z" fill="#a656dc"/>
+        <path d="M300 107.6 344.03-311.322 358.624-309.53Z" fill="#a457de"/>
+        <path d="M300 107.6 358.624-309.53 373.146-307.23Z" fill="#a257e0"/>
+        <path d="M300 107.6 373.146-307.23 387.578-304.424Z" fill="#9f58e2"/>
+        <path d="M300 107.6 387.578-304.424 401.905-301.117Z" fill="#9d58e4"/>
+        <path d="M300 107.6 401.905-301.117 416.107-297.311Z" fill="#9b59e7"/>
+        <path d="M300 107.6 416.107-297.311 430.167-293.013Z" fill="#9959e9"/>
+        <path d="M300 107.6 430.167-293.013 444.069-288.226Z" fill="#975aeb"/>
+        <path d="M300 107.6 444.069-288.226 457.795-282.957Z" fill="#955aed"/>
+        <path d="M300 107.6 457.795-282.957 471.329-277.212Z" fill="#935aef"/>
+        <path d="M300 107.6 471.329-277.212 484.655-270.998Z" fill="#905bf1"/>
+        <path d="M300 107.6 484.655-270.998 497.755-264.323Z" fill="#8e5bf3"/>
+        <path d="M300 107.6 497.755-264.323 510.615-257.195Z" fill="#8c5cf5"/>
+        <path d="M300 107.6 510.615-257.195 523.218-249.622Z" fill="#8a5bf6"/>
+        <path d="M300 107.6 523.218-249.622 535.548-241.615Z" fill="#885af6"/>
+        <path d="M300 107.6 535.548-241.615 547.592-233.181Z" fill="#8759f7"/>
+        <path d="M300 107.6 547.592-233.181 559.335-224.333Z" fill="#8558f7"/>
+        <path d="M300 107.6 559.335-224.333 570.761-215.08Z" fill="#8357f7"/>
+        <path d="M300 107.6 570.761-215.08 581.857-205.434Z" fill="#8156f7"/>
+        <path d="M300 107.6 581.857-205.434 592.61-195.407Z" fill="#7f55f7"/>
+        <path d="M300 107.6 592.61-195.407 603.007-185.01Z" fill="#7e54f8"/>
+        <path d="M300 107.6 603.007-185.01 613.034-174.257Z" fill="#7c52f8"/>
+        <path d="M300 107.6 613.034-174.257 622.68-163.161Z" fill="#7a51f8"/>
+        <path d="M300 107.6 622.68-163.161 631.933-151.734Z" fill="#7850f8"/>
+        <path d="M300 107.6 631.933-151.734 640.782-139.992Z" fill="#764ff8"/>
+        <path d="M300 107.6 640.782-139.992 649.215-127.948Z" fill="#754ef9"/>
+        <path d="M300 107.6 649.215-127.948 657.223-115.617Z" fill="#734df9"/>
+        <path d="M300 107.6 657.223-115.617 664.795-103.015Z" fill="#714cf9"/>
+        <path d="M300 107.6 664.795-103.015 671.923-90.155Z" fill="#6f4af9"/>
+        <path d="M300 107.6 671.923-90.155 678.598-77.055Z" fill="#6d49f9"/>
+        <path d="M300 107.6 678.598-77.055 684.812-63.729Z" fill="#6c48fa"/>
+        <path d="M300 107.6 684.812-63.729 690.557-50.195Z" fill="#6a47fa"/>
+        <path d="M300 107.6 690.557-50.195 695.826-36.469Z" fill="#6846fa"/>
+        <path d="M300 107.6 695.826-36.469 700.613-22.567Z" fill="#6645fa"/>
+        <path d="M300 107.6 700.613-22.567 704.911-8.506Z" fill="#6444fa"/>
+        <path d="M300 107.6 704.911-8.506 708.717 5.696Z" fill="#6343fb"/>
+        <path d="M300 107.6 708.717 5.696 712.024 20.022Z" fill="#6141fb"/>
+        <path d="M300 107.6 712.024 20.022 714.83 34.455Z" fill="#5f40fb"/>
+        <path d="M300 107.6 714.83 34.455 717.13 48.976Z" fill="#5d3ffb"/>
+        <path d="M300 107.6 717.13 48.976 718.922 63.57Z" fill="#5b3efb"/>
+        <path d="M300 107.6 718.922 63.57 720.203 78.217Z" fill="#5a3dfc"/>
+        <path d="M300 107.6 720.203 78.217 720.972 92.899Z" fill="#583cfc"/>
+        <path d="M300 107.6 720.972 92.899 721.229 107.6Z" fill="#563bfc"/>
+        <path d="M300 107.6 721.229 107.6 720.972 122.301Z" fill="#5439fc"/>
+        <path d="M300 107.6 720.972 122.301 720.203 136.983Z" fill="#5238fc"/>
+        <path d="M300 107.6 720.203 136.983 718.922 151.631Z" fill="#5137fd"/>
+        <path d="M300 107.6 718.922 151.631 717.13 166.224Z" fill="#4f36fd"/>
+        <path d="M300 107.6 717.13 166.224 714.83 180.746Z" fill="#4d35fd"/>
+        <path d="M300 107.6 714.83 180.746 712.024 195.179Z" fill="#4b34fd"/>
+        <path d="M300 107.6 712.024 195.179 708.717 209.504Z" fill="#4933fd"/>
+        <path d="M300 107.6 708.717 209.504 704.911 223.706Z" fill="#4832fe"/>
+        <path d="M300 107.6 704.911 223.706 700.613 237.767Z" fill="#4630fe"/>
+        <path d="M300 107.6 700.613 237.767 695.826 251.669Z" fill="#442ffe"/>
+        <path d="M300 107.6 695.826 251.669 690.557 265.395Z" fill="#422efe"/>
+        <path d="M300 107.6 690.557 265.395 684.812 278.93Z" fill="#402dfe"/>
+        <path d="M300 107.6 684.812 278.93 678.598 292.255Z" fill="#3f2cff"/>
+        <path d="M300 107.6 678.598 292.255 671.923 305.355Z" fill="#3d2bff"/>
+        <path d="M300 107.6 671.923 305.355 664.795 318.215Z" fill="#3b2aff"/>
       </g>
     </g>
   </g>

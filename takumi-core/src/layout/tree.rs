@@ -22,7 +22,7 @@ use crate::{
   geometry::{AvailableSpace, Point, Size},
   layout::{
     constraint_space::CacheSlot,
-    grid::layout_grid::LayoutGrid,
+    grid::GridCache,
     inline::{
       inline_node::InlineNode,
       inline_node_data::{InlineData, InlineNodeData},
@@ -74,8 +74,8 @@ pub struct LayoutTree<'r> {
 pub(crate) struct LayoutInput<'r> {
   pub(crate) inline_data: InlineData<'r>,
   pub(crate) cache: LayoutCache,
-  /// What a grid keeps across its layouts, Blink's `LayoutGrid`.
-  pub(crate) layout_grid: Option<Box<LayoutGrid>>,
+  /// What a grid keeps across its layouts, as Blink's `LayoutGrid`.
+  pub(crate) layout_grid: Option<Box<GridCache>>,
   /// The pages laid out when its last fragment was placed, none while it has fragments to come
   /// or when the layout does not release.
   #[cfg(feature = "fragmentation")]
