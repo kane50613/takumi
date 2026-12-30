@@ -1,10 +1,15 @@
 //! A low-level abstraction over a single content stream.
 
+mod operators;
 mod path;
 mod text;
-use std::{collections::HashSet, ops::Range};
+use std::collections::HashSet;
 
-use pdf_writer::{Content, Name, TextStr, types::TextRenderingMode};
+use self::{
+  operators::Operators,
+  path::{PathOp, simplify_path},
+};
+use pdf_writer::{Name, TextStr, types::TextRenderingMode};
 
 #[cfg(feature = "images")]
 use takumi_core::geometry::Size;
@@ -39,7 +44,7 @@ use crate::writer::{
 
 pub(crate) struct ContentBuilder {
   rd_builder: ResourceDictionaryBuilder,
-  content: Content,
+  content: Operators,
   validation_errors: HashSet<ValidationError>,
   root_transform: Affine,
   pub(super) transform: Affine,
@@ -55,10 +60,6 @@ pub(crate) struct ContentBuilder {
   scratch: Vec<u8>,
   pub(crate) active_marked_content: bool,
   in_artifact: bool,
-  /// Where the operator that ended the last artifact is.
-  artifact_end: Option<Range<usize>>,
-  /// The operators between two adjacent artifacts, left out so that the two are one.
-  artifact_joins: Vec<Range<usize>>,
   /// The matrix and graphics state of the `q` block left open for the next solid fill.
   open_block: Option<(Affine, ExtGState)>,
   /// What the innermost `q` block has already set.
@@ -86,28 +87,12 @@ fn is_solid(fill: &Fill) -> bool {
   matches!(fill.paint, Paint::Color(_))
 }
 
-/// `bytes` without the ascending, separate `ranges`.
-fn without_ranges(mut bytes: Vec<u8>, ranges: &[Range<usize>]) -> Vec<u8> {
-  let mut from = 0;
-  let mut kept = 0;
-  for range in ranges {
-    bytes.copy_within(from..range.start, kept);
-    kept += range.start - from;
-    from = range.end;
-  }
-  if from != 0 {
-    bytes.copy_within(from.., kept);
-    bytes.truncate(kept + bytes.len() - from);
-  }
-  bytes
-}
-
 impl ContentBuilder {
   pub(crate) fn new(root_transform: Affine, bbox_important: bool, sc: &SerializeContext) -> Self {
     Self {
       rd_builder: ResourceDictionaryBuilder::default(),
       validation_errors: HashSet::new(),
-      content: sc.new_content(),
+      content: Operators::new(sc.new_content()),
       root_transform,
       uses_mask: false,
       bbox_important,
@@ -117,8 +102,6 @@ impl ContentBuilder {
       scratch: Vec::new(),
       active_marked_content: false,
       in_artifact: false,
-      artifact_end: None,
-      artifact_joins: Vec::new(),
       open_block: None,
       written: Written::default(),
     }
@@ -149,7 +132,7 @@ impl ContentBuilder {
     sc.register_limits(buf.limits());
 
     Stream::new(
-      without_ranges(buf.into_vec(), &self.artifact_joins),
+      buf.into_vec(),
       self.bbox.unwrap_or(UNIT_RECT),
       self.validation_errors.into_iter().collect(),
       self.rd_builder.finish(),
@@ -168,14 +151,10 @@ impl ContentBuilder {
     self.start_marked_content_prelude();
     self.in_artifact = true;
 
-    let start = self.content.len();
-
-    self
-      .content
-      .begin_marked_content(ContentTag::Artifact.name());
-
-    if let Some(end) = self.artifact_end.take().filter(|end| end.end == start) {
-      self.artifact_joins.push(end.start..self.content.len());
+    if !self.content.resume_artifact() {
+      self
+        .content
+        .begin_marked_content(ContentTag::Artifact.name());
     }
   }
 
@@ -216,13 +195,12 @@ impl ContentBuilder {
       return;
     }
 
-    let start = self.content.len();
-
-    self.content.end_marked_content();
     self.active_marked_content = false;
 
     if std::mem::take(&mut self.in_artifact) {
-      self.artifact_end = Some(start..self.content.len());
+      self.content.end_artifact();
+    } else {
+      self.content.end_marked_content();
     }
   }
 
@@ -285,7 +263,13 @@ impl ContentBuilder {
       self.expand_bbox(stroke_bounds);
     }
     let shared = self.begin_paint(sc, fill, stroke, bounds, stroke_bounds, false);
-    self.content_draw_path(path.segments());
+    let operations = simplify_path(path.segments());
+    if let ([PathOp::Rect(rect)], true, None) = (operations.as_slice(), fill.is_some(), stroke) {
+      self.content.fill_rect(*rect);
+      self.end(shared);
+      return;
+    }
+    self.content_draw_path(operations);
     match (fill.map(|f| f.rule), stroke.is_some()) {
       (Some(FillRule::NonZero), false) => self.content.fill_nonzero(),
       (Some(FillRule::EvenOdd), false) => self.content.fill_even_odd(),
@@ -299,7 +283,7 @@ impl ContentBuilder {
     self.close_block();
     self.content_save_state();
     match path.clone().transform(self.root_transform * self.transform) {
-      Some(path) => self.content_draw_path(path.segments()),
+      Some(path) => self.content_draw_path(simplify_path(path.segments())),
       // A transform that overflows the path leaves nothing inside the clip.
       None => {
         self.content.rect(0.0, 0.0, 0.0, 0.0);

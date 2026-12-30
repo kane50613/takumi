@@ -1,10 +1,10 @@
 //! Blink's [`HarfBuzzShaper`](https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/platform/fonts/shaping/harfbuzz_shaper.cc).
 
-use std::{borrow::Cow, collections::VecDeque, rc::Rc};
+use std::{borrow::Cow, collections::VecDeque, ops::Range, rc::Rc};
 
 use harfrust::{
-  Advances, Buffer, Direction as HbDirection, Feature, FontFuncs, GlyphExtents, GlyphId, Language,
-  ShapeOptions, ShaperFont, shape,
+  Advances, Buffer, Direction as HbDirection, Feature, FontFuncs, GlyphExtents, GlyphId, GlyphInfo,
+  Language, ShapeOptions, ShaperFont, shape,
 };
 use icu_properties::{PropertyNamesShort, props::Script};
 use skrifa::MetadataProvider;
@@ -13,7 +13,6 @@ use super::{
   case_mapping_harfbuzz_buffer_filler::CaseMapIntend,
   run_segmenter::{RunSegmenter, RunSegmenterRange},
   shape_result::ShapeResult,
-  shape_result_run::ShapeResultRun,
 };
 use crate::{
   fonts::{
@@ -112,15 +111,6 @@ impl<'a> RangeContext<'a> {
       TextDirection::Rtl => HbDirection::RightToLeft,
     }
   }
-}
-
-/// Blink's `BufferSlice`.
-#[derive(Debug, Clone, Copy)]
-struct BufferSlice {
-  start_character_index: usize,
-  num_characters: usize,
-  start_glyph_index: usize,
-  num_glyphs: usize,
 }
 
 /// Blink's `FallbackFontStage`.
@@ -236,49 +226,11 @@ fn shape_range(
   Some(())
 }
 
-/// Blink's `ComputeSlice`.
-fn compute_slice(
-  range_data: &RangeContext<'_>,
-  current_queue_item: &ReshapeQueueItem,
-  old_glyph_index: usize,
-  new_glyph_index: usize,
-) -> BufferSlice {
-  let glyph_info = range_data.buffer.glyph_infos();
-  let num_glyphs = glyph_info.len();
-  let shape_end = range_data.shape_end(current_queue_item);
-  let (start_character_index, num_characters) = if range_data.text_direction == TextDirection::Ltr {
-    let start_character_index = glyph_info[old_glyph_index].cluster as usize;
-    let num_characters = if new_glyph_index == num_glyphs {
-      shape_end - start_character_index
-    } else {
-      glyph_info[new_glyph_index].cluster as usize - start_character_index
-    };
-
-    (start_character_index, num_characters)
-  } else {
-    let start_character_index = glyph_info[new_glyph_index - 1].cluster as usize;
-    let num_characters = if old_glyph_index == 0 {
-      shape_end - start_character_index
-    } else {
-      glyph_info[old_glyph_index - 1].cluster as usize - start_character_index
-    };
-
-    (start_character_index, num_characters)
-  };
-
-  BufferSlice {
-    start_character_index,
-    num_characters,
-    start_glyph_index: old_glyph_index,
-    num_glyphs: new_glyph_index - old_glyph_index,
-  }
-}
-
 /// Blink's `QueueCharacters`.
 fn queue_characters(
   reshape_queue: &mut VecDeque<ReshapeQueueItem>,
   font_cycle_queued: &mut bool,
-  slice: &BufferSlice,
+  characters: Range<usize>,
   font_stage: FallbackFontStage,
 ) {
   if !*font_cycle_queued {
@@ -290,12 +242,9 @@ fn queue_characters(
     *font_cycle_queued = true;
   }
 
-  debug_assert!(slice.num_characters > 0);
+  debug_assert!(!characters.is_empty());
 
-  reshape_queue.push_back(ReshapeQueueItem::range(
-    slice.start_character_index,
-    slice.num_characters,
-  ));
+  reshape_queue.push_back(ReshapeQueueItem::range(characters.start, characters.len()));
 }
 
 /// Blink's `HarfBuzzFace` callbacks.
@@ -378,14 +327,6 @@ fn is_unmatched_variation_sequence(font: &SimpleFontData, text: &str) -> bool {
   }
 }
 
-/// Blink's `ClusterResult`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ClusterResult {
-  Shaped,
-  NotDef,
-  Unknown,
-}
-
 /// Blink's `HarfBuzzShaper`, over text its caller owns.
 pub(crate) struct HarfBuzzShaper<'t> {
   text: &'t str,
@@ -407,7 +348,7 @@ impl<'t> HarfBuzzShaper<'t> {
     assert!(end >= start);
     assert!(end <= self.text.len());
 
-    let mut result = ShapeResult::new(start as u32, (end - start) as u32, direction);
+    let mut result = ShapeResult::new(start..end, direction);
     let mut range_data = RangeContext::new(font, direction, start, end);
 
     // Blink keeps text that fits Latin-1 in 8 bits, and shapes it as one Latin segment.
@@ -451,7 +392,7 @@ impl<'t> HarfBuzzShaper<'t> {
     debug_assert_eq!(ranges.first().map(|range| range.start), Some(start));
     debug_assert_eq!(ranges.last().map(|range| range.end), Some(end));
 
-    let mut result = ShapeResult::new(start as u32, (end - start) as u32, direction);
+    let mut result = ShapeResult::new(start..end, direction);
     let mut range_data = RangeContext::new(font, direction, start, end);
 
     for segmented_range in ranges {
@@ -476,7 +417,7 @@ impl<'t> HarfBuzzShaper<'t> {
     assert!(end <= self.text.len());
     debug_assert!(start >= pre_segmented.start && end <= pre_segmented.end);
 
-    let mut result = ShapeResult::new(start as u32, (end - start) as u32, direction);
+    let mut result = ShapeResult::new(start..end, direction);
     let mut range_data = RangeContext::new(font, direction, start, end);
 
     self.shape_segment(&mut range_data, pre_segmented, &mut result);
@@ -713,210 +654,77 @@ impl<'t> HarfBuzzShaper<'t> {
     ignore_variation_selectors: bool,
     shape_result: &mut ShapeResult,
   ) {
-    let mut current_cluster_result = ClusterResult::Unknown;
-    let mut previous_cluster_result = ClusterResult::Unknown;
-    let mut current_cluster = 0;
-    let glyph_info = range_data.buffer.glyph_infos();
-    let num_glyphs = glyph_info.len();
-    let mut last_change_glyph_index = 0;
-    let mut previous_cluster_start_glyph_index = 0;
-
-    if num_glyphs == 0 {
-      return;
-    }
-
+    let infos = range_data.buffer.glyph_infos();
+    let positions = range_data.buffer.glyph_positions();
+    let direction = range_data.text_direction;
     let space_glyph = u32::from(current_font.space_glyph);
     let shape_end = range_data.shape_end(current_queue_item);
-    let commit = |range_data: &RangeContext<'_>, shape_result: &mut ShapeResult, slice| {
-      self.commit_glyphs(
-        range_data,
-        current_font,
-        current_run_script,
-        slice,
-        shape_result,
-      );
-    };
+    let script = icu_script_to_hb_script(current_run_script);
+    let mut finish = |glyphs: Range<usize>, is_shaped: bool, stage: FallbackFontStage| {
+      if is_shaped || stage.is_last_font_to_shape() {
+        shape_result.insert_shaped(
+          current_font,
+          script,
+          &infos[glyphs.clone()],
+          &positions[glyphs],
+        );
 
-    for (glyph_index, glyph) in glyph_info.iter().enumerate() {
-      let previous_cluster = current_cluster;
+        return;
+      }
 
-      current_cluster = glyph.cluster as usize;
-
-      let glyph_id = glyph.glyph_id;
-      let glyph_result = if glyph_id == 0 {
-        // Glyph 0 is `.notdef`:
-        // https://docs.microsoft.com/en-us/typography/opentype/spec/recom#glyph-0-the-notdef-glyph
-        ClusterResult::NotDef
-      } else if glyph_id == space_glyph
-        && !fallback_stage.is_last_font_to_shape()
-        && self.text[current_cluster..].starts_with(IDEOGRAPHIC_SPACE)
-      {
-        // HarfBuzz draws U+3000 with the space glyph (crbug.com/1193282, harfbuzz#2889).
-        ClusterResult::NotDef
-      } else if !ignore_variation_selectors
-        && is_unmatched_variation_sequence(current_font, &self.text[current_cluster..shape_end])
-      {
-        // Blink's `kUnmatchedVSGlyphId`: a later font may have the sequence.
-        *fallback_stage = fallback_stage.change_stage_to_vs();
-
-        ClusterResult::NotDef
-      } else {
-        ClusterResult::Shaped
+      let (first, next) = match direction {
+        TextDirection::Ltr => (glyphs.start, infos.get(glyphs.end)),
+        TextDirection::Rtl => (glyphs.end - 1, infos[..glyphs.start].last()),
       };
+      let end = next.map_or(shape_end, |info| info.cluster as usize);
 
-      if current_cluster != previous_cluster {
-        if previous_cluster_result != current_cluster_result
-          && previous_cluster_result != ClusterResult::Unknown
-        {
-          let slice = compute_slice(
-            range_data,
-            current_queue_item,
-            last_change_glyph_index,
-            previous_cluster_start_glyph_index,
-          );
-
-          if current_cluster_result == ClusterResult::Shaped
-            && !fallback_stage.is_last_font_to_shape()
-          {
-            queue_characters(
-              &mut range_data.reshape_queue,
-              font_cycle_queued,
-              &slice,
-              *fallback_stage,
-            );
-          } else {
-            commit(range_data, shape_result, slice);
-          }
-
-          last_change_glyph_index = previous_cluster_start_glyph_index;
-        }
-
-        previous_cluster_result = current_cluster_result;
-        previous_cluster_start_glyph_index = glyph_index;
-        current_cluster_result = glyph_result;
-      } else {
-        current_cluster_result = if glyph_result == ClusterResult::Shaped
-          && matches!(
-            current_cluster_result,
-            ClusterResult::Shaped | ClusterResult::Unknown
-          ) {
-          ClusterResult::Shaped
-        } else {
-          ClusterResult::NotDef
-        };
-      }
-    }
-
-    if current_cluster_result != previous_cluster_result
-      && previous_cluster_result != ClusterResult::Unknown
-      && !fallback_stage.is_last_font_to_shape()
-    {
-      let before = compute_slice(
-        range_data,
-        current_queue_item,
-        last_change_glyph_index,
-        previous_cluster_start_glyph_index,
-      );
-      let last = compute_slice(
-        range_data,
-        current_queue_item,
-        previous_cluster_start_glyph_index,
-        num_glyphs,
-      );
-
-      if current_cluster_result == ClusterResult::Shaped {
-        queue_characters(
-          &mut range_data.reshape_queue,
-          font_cycle_queued,
-          &before,
-          *fallback_stage,
-        );
-        commit(range_data, shape_result, last);
-      } else {
-        commit(range_data, shape_result, before);
-        queue_characters(
-          &mut range_data.reshape_queue,
-          font_cycle_queued,
-          &last,
-          *fallback_stage,
-        );
-      }
-
-      return;
-    }
-
-    let slice = compute_slice(
-      range_data,
-      current_queue_item,
-      last_change_glyph_index,
-      num_glyphs,
-    );
-
-    if current_cluster_result == ClusterResult::NotDef && !fallback_stage.is_last_font_to_shape() {
       queue_characters(
         &mut range_data.reshape_queue,
         font_cycle_queued,
-        &slice,
-        *fallback_stage,
+        infos[first].cluster as usize..end,
+        stage,
       );
-    } else {
-      commit(range_data, shape_result, slice);
-    }
-  }
+    };
+    // The clusters since `start`, which all have glyphs in the font or all lack them.
+    let mut start = 0;
+    let mut was_shaped = None;
+    let mut index = 0;
 
-  /// Blink's `CommitGlyphs`.
-  fn commit_glyphs(
-    &self,
-    range_data: &RangeContext<'_>,
-    current_font: &Rc<SimpleFontData>,
-    current_run_script: Script,
-    slice: BufferSlice,
-    shape_result: &mut ShapeResult,
-  ) {
-    let direction = range_data.harfbuzz_direction();
-    let script = icu_script_to_hb_script(current_run_script);
-    let mut current_slice = slice;
-    let mut run_start_index = slice.start_character_index;
-
-    loop {
-      let run = ShapeResultRun::new(
-        Some(current_font.clone()),
-        direction,
-        script,
-        run_start_index as u32,
-        current_slice.num_glyphs as u32,
-        current_slice.num_characters as u32,
-      );
-      let (next_start_glyph, run_num_characters) = shape_result.insert_run_from_buffer(
-        run,
-        current_slice.start_glyph_index,
-        current_slice.num_glyphs,
-        &range_data.buffer,
-      );
-
-      debug_assert!(current_slice.start_glyph_index + current_slice.num_glyphs >= next_start_glyph);
-
-      let next_num_glyphs =
-        current_slice.num_glyphs - (next_start_glyph - current_slice.start_glyph_index);
-
-      if next_num_glyphs == 0 {
-        break;
-      }
-
-      let run_num_characters = run_num_characters as usize;
-
-      debug_assert!(current_slice.num_characters > run_num_characters);
-
-      current_slice = BufferSlice {
-        start_character_index: current_slice.start_character_index + run_num_characters,
-        num_characters: current_slice.num_characters - run_num_characters,
-        start_glyph_index: next_start_glyph,
-        num_glyphs: next_num_glyphs,
+    for cluster in infos.chunk_by(|a, b| a.cluster == b.cluster) {
+      let text = &self.text[cluster[0].cluster as usize..shape_end];
+      let is_last_font = fallback_stage.is_last_font_to_shape();
+      // Glyph 0 is `.notdef`:
+      // https://docs.microsoft.com/en-us/typography/opentype/spec/recom#glyph-0-the-notdef-glyph
+      let is_missing = |info: &GlyphInfo| {
+        info.glyph_id == 0
+          // HarfBuzz draws U+3000 with the space glyph (crbug.com/1193282, harfbuzz#2889).
+          || (info.glyph_id == space_glyph
+            && !is_last_font
+            && text.starts_with(IDEOGRAPHIC_SPACE))
       };
+      let mut is_shaped = !cluster.iter().any(is_missing);
 
-      if range_data.text_direction == TextDirection::Ltr {
-        run_start_index = current_slice.start_character_index;
+      if !ignore_variation_selectors
+        && !cluster.iter().all(is_missing)
+        && is_unmatched_variation_sequence(current_font, text)
+      {
+        // Blink's `kUnmatchedVSGlyphId`: a later font may have the sequence.
+        *fallback_stage = fallback_stage.change_stage_to_vs();
+        is_shaped = false;
       }
+
+      if let Some(was_shaped) = was_shaped.replace(is_shaped)
+        && was_shaped != is_shaped
+      {
+        finish(start..index, was_shaped, *fallback_stage);
+        start = index;
+      }
+
+      index += cluster.len();
+    }
+
+    if let Some(is_shaped) = was_shaped {
+      finish(start..index, is_shaped, *fallback_stage);
     }
   }
 
@@ -959,10 +767,7 @@ mod tests {
 
   use super::*;
   use crate::{
-    fonts::shaping::{
-      glyph_data::HarfBuzzRunGlyphData,
-      testing::{GEIST, NOTO_SANS_DEVANAGARI, NOTO_SANS_TC, TWEMOJI, font, geist, register},
-    },
+    fonts::shaping::testing::{GEIST, NOTO_SANS_TC, TWEMOJI, font, geist, register},
     resources::font::{FontResource, Fonts},
     style::{FontSynthesic, FontVariantCaps},
   };
@@ -986,27 +791,12 @@ mod tests {
   }
 
   /// Each run's characters, font size, and glyphs.
-  fn caps_runs(font: &Font, text: &str) -> Vec<(u32, u32, f32, Vec<u16>)> {
+  fn caps_runs(font: &Font, text: &str) -> Vec<(Range<usize>, f32, Vec<u16>)> {
     HarfBuzzShaper::new(text)
       .shape_all(font, TextDirection::Ltr)
-      .runs
-      .iter()
-      .map(|run| {
-        (
-          run.start_index,
-          run.num_characters,
-          run
-            .font_data
-            .as_ref()
-            .map_or(0.0, |font_data| font_data.size),
-          run
-            .glyph_data
-            .glyphs()
-            .iter()
-            .map(|glyph| glyph.glyph)
-            .collect(),
-        )
-      })
+      .test_runs()
+      .into_iter()
+      .map(|(range, glyphs, font, _)| (range, font.size, glyphs))
       .collect()
   }
 
@@ -1019,15 +809,11 @@ mod tests {
   fn prefix_run_colors(font: &Font, text: &str, end: usize) -> Vec<bool> {
     HarfBuzzShaper::new(text)
       .shape(font, TextDirection::Ltr, 0, end)
-      .runs
-      .iter()
-      .map(|run| {
-        assert!(run.glyph_data.glyphs().iter().all(|glyph| glyph.glyph != 0));
-
-        run
-          .font_data
-          .as_ref()
-          .is_some_and(|font_data| font_data.face.typeface.is_color)
+      .test_runs()
+      .into_iter()
+      .map(|(_, glyphs, font, _)| {
+        assert!(!glyphs.contains(&0));
+        font.face.typeface.is_color
       })
       .collect()
   }
@@ -1087,8 +873,8 @@ mod tests {
     assert_eq!(
       caps_runs(&small_caps, "aB"),
       [
-        (0, 1, 11.0, vec![plain[0].3[0]]),
-        (1, 1, 16.0, vec![plain[0].3[1]])
+        (0..1, 11.0, vec![plain[0].2[0]]),
+        (1..2, 16.0, vec![plain[0].2[1]])
       ]
     );
   }
@@ -1108,7 +894,7 @@ mod tests {
     );
     let runs = caps_runs(&small_caps, "\u{DF}");
 
-    assert_eq!((runs[0].0, runs[0].1, runs[0].3.len()), (0, 2, 2));
+    assert_eq!((&runs[0].0, runs[0].2.len()), (&(0..2), 2));
   }
 
   /// `font-synthesis-small-caps: none` leaves the text as it is.
@@ -1145,32 +931,15 @@ mod tests {
     );
     let runs = caps_runs(&small_caps, "a");
 
-    assert_eq!((runs.len(), runs[0].2), (1, 16.0));
-    assert_ne!(runs[0].3, plain[0].3);
-  }
-
-  /// Blink's `ShapeResultRunData`.
-  fn runs(result: &ShapeResult) -> Vec<(u32, u32, u32, harfrust::Script)> {
-    result
-      .runs
-      .iter()
-      .map(|run| {
-        (
-          run.start_index,
-          run.num_characters,
-          run.num_glyphs(),
-          run.script,
-        )
-      })
-      .collect()
+    assert_eq!((runs.len(), runs[0].1), (1, 16.0));
+    assert_ne!(runs[0].2, plain[0].2);
   }
 
   /// The family each run's font was registered under, as the font blob tells.
   fn run_fonts(result: &ShapeResult) -> Vec<u64> {
     result
-      .runs
-      .iter()
-      .map(|run| run.font_data.as_ref().unwrap().face.typeface.id)
+      .run_fonts()
+      .map(|font| font.face.typeface.id)
       .collect()
   }
 
@@ -1185,9 +954,9 @@ mod tests {
     let second = shaper.shape(&font, direction, 6, 11);
     let third = shaper.shape(&font, direction, 11, 12);
 
-    assert_eq!((runs(&first)[0].0, runs(&first)[0].1), (0, 6));
-    assert_eq!((runs(&second)[0].0, runs(&second)[0].1), (6, 5));
-    assert_eq!((runs(&third)[0].0, runs(&third)[0].1), (11, 1));
+    assert_eq!(first.test_runs()[0].0, 0..6);
+    assert_eq!(second.test_runs()[0].0, 6..11);
+    assert_eq!(third.test_runs()[0].0, 11..12);
 
     let first_reference = HarfBuzzShaper::new(&string[0..6]).shape_all(&font, direction);
     let second_reference = HarfBuzzShaper::new(&string[6..11]).shape_all(&font, direction);
@@ -1209,7 +978,7 @@ mod tests {
     let font = font(&fonts, "Geist");
     let result = HarfBuzzShaper::new("a").shape_all(&font, TextDirection::Ltr);
 
-    assert!(result.runs.is_empty());
+    assert_eq!(result.glyphs().len(), 0);
   }
 
   #[test]
@@ -1219,123 +988,9 @@ mod tests {
     for string in ["\u{FFF0}", "\u{FFF0}Hello", "\u{AD}"] {
       let result = HarfBuzzShaper::new(string).shape_all(&font, TextDirection::Ltr);
 
-      assert_eq!(result.start_index, 0);
-      assert_eq!(result.end_index() as usize, string.len());
+      assert_eq!(result.range.start, 0);
+      assert_eq!(result.range.end, string.len());
     }
-  }
-
-  #[test]
-  fn max_glyphs_simple() {
-    let (_fonts, font) = geist();
-    let length = HarfBuzzRunGlyphData::MAX_CHARACTERS + 1;
-    let string = "X".repeat(length as usize);
-    let shaper = HarfBuzzShaper::new(&string);
-    let latin = icu_script_to_hb_script(Script::Latin);
-
-    let ltr = shaper.shape_all(&font, TextDirection::Ltr);
-
-    assert_eq!((ltr.num_characters, ltr.num_glyphs()), (length, length));
-    assert_eq!(
-      runs(&ltr),
-      [
-        (0, length - 1, length - 1, latin),
-        (length - 1, 1, 1, latin)
-      ]
-    );
-
-    let rtl = shaper.shape_all(&font, TextDirection::Rtl);
-
-    assert_eq!((rtl.num_characters, rtl.num_glyphs()), (length, length));
-    assert_eq!(
-      runs(&rtl),
-      [(1, length - 1, length - 1, latin), (0, 1, 1, latin)]
-    );
-  }
-
-  /// `X` and U+0300 COMBINING GRAVE ACCENT, `length` characters long, with a cluster at each end.
-  fn latin_clusters(length: usize) -> String {
-    format!("X\u{300}{}Z\u{300}", "X".repeat(length - 4))
-  }
-
-  /// Blink's `MaxGlyphsClusterLatin`, in UTF-8 bytes: U+0300 takes two, so the string runs three
-  /// bytes past `MAX_CHARACTERS` and the cluster at the end that passes it takes a run of its own.
-  #[test]
-  fn max_glyphs_cluster_latin() {
-    let (_fonts, font) = geist();
-    let max = HarfBuzzRunGlyphData::MAX_CHARACTERS;
-    let text = latin_clusters(max as usize + 1);
-    let shaper = HarfBuzzShaper::new(&text);
-    let latin = icu_script_to_hb_script(Script::Latin);
-
-    let ltr = shaper.shape_all(&font, TextDirection::Ltr);
-
-    assert_eq!((ltr.num_characters, ltr.num_glyphs()), (max + 3, max + 1));
-    assert_eq!(runs(&ltr), [(0, max, max - 1, latin), (max, 3, 2, latin)]);
-
-    let rtl = shaper.shape_all(&font, TextDirection::Rtl);
-
-    assert_eq!(runs(&rtl), [(3, max, max - 1, latin), (0, 3, 2, latin)]);
-  }
-
-  /// Blink's `MaxGlyphsClusterLatin2`, in UTF-8 bytes.
-  #[test]
-  fn max_glyphs_cluster_latin2() {
-    let (_fonts, font) = geist();
-    let max = HarfBuzzRunGlyphData::MAX_CHARACTERS;
-    let text = latin_clusters(max as usize + 2);
-    let shaper = HarfBuzzShaper::new(&text);
-    let latin = icu_script_to_hb_script(Script::Latin);
-
-    let ltr = shaper.shape_all(&font, TextDirection::Ltr);
-
-    assert_eq!((ltr.num_characters, ltr.num_glyphs()), (max + 4, max + 2));
-    assert_eq!(runs(&ltr), [(0, max, max - 1, latin), (max, 4, 3, latin)]);
-
-    let rtl = shaper.shape_all(&font, TextDirection::Rtl);
-
-    assert_eq!(runs(&rtl), [(3, max + 1, max, latin), (0, 3, 2, latin)]);
-  }
-
-  /// Blink's `MaxGlyphsClusterDevanagari`, in UTF-8 bytes: U+0930 takes three, so a run holds the
-  /// 10,923 clusters that start within `MAX_CHARACTER_INDEX` bytes of it.
-  #[test]
-  fn max_glyphs_cluster_devanagari() {
-    let mut fonts = Fonts::default();
-
-    register(&mut fonts, NOTO_SANS_DEVANAGARI, "Noto Sans Devanagari");
-
-    let font = font(&fonts, "Noto Sans Devanagari");
-    let length = HarfBuzzRunGlyphData::MAX_CHARACTERS + 1;
-    let cluster = "\u{930}\u{93F}\u{902}";
-    let string = format!(
-      "{cluster}{}{cluster}",
-      "\u{930}".repeat(length as usize - 6)
-    );
-    let shaper = HarfBuzzShaper::new(&string);
-    let devanagari = icu_script_to_hb_script(Script::Devanagari);
-
-    let ltr = shaper.shape_all(&font, TextDirection::Ltr);
-
-    assert_eq!((ltr.num_characters, ltr.num_glyphs()), (3 * length, length));
-    assert_eq!(
-      runs(&ltr),
-      [
-        (0, 32769, 10923, devanagari),
-        (32769, 32769, 10923, devanagari),
-        (65538, 32769, 10923, devanagari)
-      ]
-    );
-
-    let rtl = shaper.shape_all(&font, TextDirection::Rtl);
-
-    assert_eq!(
-      runs(&rtl),
-      [
-        (65532, 32775, 10925, devanagari),
-        (32763, 32769, 10923, devanagari),
-        (0, 32763, 10921, devanagari)
-      ]
-    );
   }
 
   #[test]
@@ -1346,8 +1001,8 @@ mod tests {
     for direction in [TextDirection::Ltr, TextDirection::Rtl] {
       let result = HarfBuzzShaper::new(string).shape_all(&font, direction);
 
-      assert_eq!(result.start_index, 0);
-      assert_eq!(result.end_index() as usize, string.len());
+      assert_eq!(result.range.start, 0);
+      assert_eq!(result.range.end, string.len());
     }
   }
 
@@ -1376,17 +1031,14 @@ mod tests {
     let font = font(&fonts, "Geist, 'Noto Sans TC'");
     let geist = run_fonts(&HarfBuzzShaper::new("a").shape_all(&font, TextDirection::Ltr))[0];
     let result = HarfBuzzShaper::new("ab\u{203B}cd").shape_all(&font, TextDirection::Ltr);
-    let ranges: Vec<(u32, u32)> = runs(&result)
-      .into_iter()
-      .map(|(start, characters, ..)| (start, characters))
-      .collect();
+    let ranges: Vec<_> = result.test_runs().into_iter().map(|run| run.0).collect();
     let fonts = run_fonts(&result);
 
-    assert_eq!(ranges, [(0, 2), (2, 3), (5, 2)]);
+    assert_eq!(ranges, [0..2, 2..5, 5..7]);
     assert_eq!(fonts[0], geist);
     assert_ne!(fonts[1], geist);
     assert_eq!(fonts[2], geist);
-    assert_eq!(result.num_characters as usize, "ab\u{203B}cd".len());
+    assert_eq!(result.range.len(), "ab\u{203B}cd".len());
   }
 
   #[test]
@@ -1406,9 +1058,7 @@ mod tests {
     ] {
       let uncovered = HarfBuzzShaper::new(text)
         .shape_all(&font, TextDirection::Ltr)
-        .runs
-        .iter()
-        .flat_map(|run| run.glyph_data.glyphs())
+        .glyphs()
         .filter(|glyph| glyph.glyph == 0)
         .count();
 
@@ -1426,9 +1076,7 @@ mod tests {
     let glyphs = |text| {
       HarfBuzzShaper::new(text)
         .shape_all(&font, TextDirection::Ltr)
-        .runs
-        .iter()
-        .flat_map(|run| run.glyph_data.glyphs())
+        .glyphs()
         .map(|glyph| glyph.glyph)
         .collect::<Vec<_>>()
     };
@@ -1451,7 +1099,7 @@ mod tests {
       .collect();
     let result = HarfBuzzShaper::new(&text).shape_all(&font(&fonts, "Geist"), TextDirection::Ltr);
 
-    assert_eq!(result.num_characters as usize, text.len());
+    assert_eq!(result.range.len(), text.len());
   }
 
   /// Without `GPOS` anchors, a mark is placed by the boxes of its outline and its base's.
@@ -1471,7 +1119,7 @@ mod tests {
 
     let shaped =
       HarfBuzzShaper::new("X\u{301}").shape_all(&font(&fonts, "Archivo"), TextDirection::Ltr);
-    let offset = shaped.runs[0].glyph_data.offsets()[1];
+    let offset = shaped.glyphs().nth(1).unwrap().offset;
 
     // Centered over the base, whose advance the mark starts after.
     assert!((offset.x + 6.976).abs() < 0.05, "{offset:?}");

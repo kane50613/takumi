@@ -77,6 +77,7 @@ pub(crate) struct PdfJob {
   input: Option<(NodeSource, PdfRenderOptions<BandInput>)>,
   fonts: Arc<Fonts>,
   state: Arc<RendererState>,
+  warnings: Warnings,
 }
 
 impl PdfJob {
@@ -84,23 +85,28 @@ impl PdfJob {
     source: NodeSource,
     options: PdfRenderOptions<BandInput>,
     state: Arc<RendererState>,
+    warnings: &Warnings,
   ) -> Self {
     Self {
       fonts: state.fonts.for_render(&options.font_scope),
       input: Some((source, options)),
       state,
+      warnings: warnings.clone(),
     }
   }
 
   /// The document with its main tree and bands parsed.
-  fn document(&mut self, pass: Pass, warnings: &Warnings) -> Result<Document<BandInput>> {
+  fn document(&mut self, pass: Pass) -> Result<Document<BandInput>> {
     let Some((source, options)) = self.input.take() else {
       return Err(Error::from_reason("this PDF job already used its input"));
     };
 
+    let warnings = &self.warnings;
+
     Document::read(
       source.into_parts(&self.state.sources, pass, warnings)?,
       options,
+      warnings,
       |band| {
         Ok(match band {
           BandInput::Off => (Band::Off, Vec::new()),
@@ -126,11 +132,11 @@ impl Work for PdfRenderTask {
   type Output = Vec<u8>;
   type JsValue = Uint8Array;
 
-  fn compute(&mut self, warnings: &Warnings) -> Result<Self::Output> {
-    let document = self.0.document(Pass::Render, warnings)?;
+  fn compute(&mut self) -> Result<Self::Output> {
+    let document = self.0.document(Pass::Render)?;
 
     document
-      .render(&self.0.fonts, &self.0.state.cache, warnings)
+      .render(&self.0.fonts, &self.0.state.cache)
       .map_err(map_error)
   }
 
@@ -145,11 +151,11 @@ impl Work for PdfLayoutTask {
   type Output = RenderedPdf;
   type JsValue = PdfOutput;
 
-  fn compute(&mut self, warnings: &Warnings) -> Result<Self::Output> {
-    let document = self.0.document(Pass::Render, warnings)?;
+  fn compute(&mut self) -> Result<Self::Output> {
+    let document = self.0.document(Pass::Render)?;
 
     document
-      .render_document(&self.0.fonts, &self.0.state.cache, warnings)
+      .render_document(&self.0.fonts, &self.0.state.cache)
       .map_err(map_error)
   }
 
@@ -168,11 +174,11 @@ impl Work for PdfMeasureTask {
   type Output = MeasuredSize;
   type JsValue = PdfMeasuredSize;
 
-  fn compute(&mut self, warnings: &Warnings) -> Result<Self::Output> {
-    let document = self.0.document(Pass::Render, warnings)?;
+  fn compute(&mut self) -> Result<Self::Output> {
+    let document = self.0.document(Pass::Render)?;
 
     document
-      .measure(&self.0.fonts, &self.0.state.cache, warnings)
+      .measure(&self.0.fonts, &self.0.state.cache)
       .map_err(map_error)
   }
 
@@ -195,9 +201,10 @@ impl PdfNeedsTask {
     mut options: PdfRenderOptions<BandInput>,
     fonts: Option<Vec<ListedFont>>,
     state: Arc<RendererState>,
+    warnings: &Warnings,
   ) -> Self {
     let listed = state.listed(&mut options.font_families, fonts);
-    let mut job = PdfJob::new(source, options, state);
+    let mut job = PdfJob::new(source, options, state, warnings);
 
     job.fonts = with_listed(job.fonts, listed.as_ref());
 
@@ -209,11 +216,11 @@ impl Work for PdfNeedsTask {
   type Output = takumi_raster::RenderNeeds;
   type JsValue = Unknown<'static>;
 
-  fn compute(&mut self, warnings: &Warnings) -> Result<Self::Output> {
-    let document = self.job.document(Pass::Needs, warnings)?;
+  fn compute(&mut self) -> Result<Self::Output> {
+    let document = self.job.document(Pass::Needs)?;
 
     document
-      .needs(&self.job.fonts, &self.job.state.cache, warnings)
+      .needs(&self.job.fonts, &self.job.state.cache)
       .map_err(map_error)
   }
 

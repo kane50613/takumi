@@ -27,7 +27,6 @@ fn main() -> Result<(), Box<dyn Error>> {
         margin: PageMargins::uniform(24.0),
       })
       .build(),
-    &takumi_core::diagnostics::Warnings::empty(),
   )?;
   let elapsed = start.elapsed();
   let text = String::from_utf8_lossy(&pdf);
