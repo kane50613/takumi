@@ -16,8 +16,7 @@ use crate::{
   resources::font::PrimaryFontMetrics,
   shadow::SizedShadow,
   style::{
-    AbsoluteColor, Color, ComputedStyle, FontFamily, FontFamilyToken, FontVariantCaps,
-    LineHeight as CssLineHeight, SizingContext,
+    Color, ComputedStyle, FontFamily, FontFamilyToken, FontVariantCaps, LineHeight as CssLineHeight,
   },
 };
 
@@ -118,8 +117,10 @@ pub struct SizedFontStyle<'s> {
   pub color: Color,
   /// Text stroke color.
   pub text_stroke_color: Color,
-  /// Resolved sizing context (font size, etc.).
-  pub sizing: SizingContext,
+  /// The computed font size in device pixels.
+  pub font_size: f32,
+  /// Device pixels per CSS px.
+  pub zoom: f32,
 }
 
 impl SizedFontStyle<'_> {
@@ -134,27 +135,25 @@ impl SizedFontStyle<'_> {
 }
 
 #[inline]
-pub(crate) fn stroke_width(style: &ComputedStyle, sizing: &SizingContext) -> f32 {
+pub(crate) fn stroke_width(style: &ResolvedStyle) -> f32 {
   style
+    .style
     .misc_inherited1_data
     .webkit_text_stroke_width
     .as_ref()
-    .map_or(0.0, |width| width.to_px(sizing, sizing.font_size))
+    .map_or(0.0, |width| width.used_px(style.zoom(), style.font_size()))
 }
 
-pub(crate) fn resolved_text_shadows(
-  style: &ComputedStyle,
-  sizing: &SizingContext,
-  current_color: AbsoluteColor,
-) -> SmallVec<[SizedShadow; 4]> {
+pub(crate) fn resolved_text_shadows(style: &ResolvedStyle) -> SmallVec<[SizedShadow; 4]> {
   style
+    .style
     .misc_inherited1_data
     .text_shadow
     .as_ref()
     .map_or_else(SmallVec::new, |shadows| {
       shadows
         .iter()
-        .map(|shadow| SizedShadow::from_text_shadow(shadow, sizing, current_color))
+        .map(|shadow| SizedShadow::from_text_shadow(shadow, style))
         .collect()
     })
 }
@@ -173,16 +172,14 @@ pub(crate) enum BoxLineHeight {
 impl BoxLineHeight {
   /// The line height of a box styled `style` in `context`.
   pub(crate) fn of(style: &ComputedStyle, context: &ResolvedStyle) -> Self {
-    let sizing = &context.sizing;
-
-    match style.inherited_data.line_height {
+    match &style.inherited_data.line_height {
       CssLineHeight::Normal => Self::Normal,
       CssLineHeight::Unitless(value) => Self::Number {
-        value,
-        font_size: sizing.font_size,
+        value: *value,
+        font_size: context.font_size(),
       },
-      CssLineHeight::Length(_) => Self::Length(LayoutUnit::from_float(
-        LayoutUnit::from_float_round(style.inherited_data.line_height.to_px(sizing, 0.0))
+      CssLineHeight::Length(length) => Self::Length(LayoutUnit::from_float(
+        LayoutUnit::from_float_round(length.used_px(context.zoom(), context.font_size()).max(0.0))
           .to_float(),
       )),
     }
@@ -236,35 +233,36 @@ impl<'s> SizedFontStyle<'s> {
   /// Resolves a sized font style from a computed style and render context.
   pub fn from_style(style: &'s ComputedStyle, context: &ResolvedStyle) -> Self {
     Self {
-      sizing: context.sizing.to_owned(),
+      font_size: context.font_size(),
+      zoom: context.zoom(),
       parent: style,
       font_family: context
         .resources
         .expand_font_family(&style.inherited_data.font_family),
       caps: style.inherited_data.font_variant_caps,
-      stroke_width: stroke_width(style, &context.sizing),
+      stroke_width: stroke_width(context),
       letter_spacing: style
         .inherited_data
         .letter_spacing
-        .to_px(&context.sizing, context.sizing.font_size),
+        .used_px(context.zoom(), context.font_size()),
       word_spacing: style
         .inherited_data
         .word_spacing
-        .to_px(&context.sizing, context.sizing.font_size),
-      text_shadow: resolved_text_shadows(style, &context.sizing, context.current_color),
+        .used_px(context.zoom(), context.font_size()),
+      text_shadow: resolved_text_shadows(context),
       color: style
         .misc_inherited1_data
         .webkit_text_fill_color
         .as_ref()
         .unwrap_or(&style.inherited_data.color)
-        .resolve(context.current_color)
+        .resolve(context.current_color())
         .to_rgba8(),
       text_stroke_color: style
         .misc_inherited1_data
         .webkit_text_stroke_color
         .as_ref()
-        .map_or(context.current_color, |color| {
-          color.resolve(context.current_color)
+        .map_or(context.current_color(), |color| {
+          color.resolve(context.current_color())
         })
         .to_rgba8(),
     }

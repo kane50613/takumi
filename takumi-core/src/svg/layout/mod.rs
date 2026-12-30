@@ -65,7 +65,7 @@ impl Styled {
   }
 
   fn sizing(&self) -> &SizingContext {
-    &self.context.sizing
+    self.context.cascade_sizing()
   }
 }
 
@@ -177,7 +177,7 @@ impl<'a> SvgLayout<'a> {
       synthesizes_view_box: matches!(host, SvgHost::Image { .. }),
       zoom: match host {
         SvgHost::Image { .. } => 1.0,
-        SvgHost::Inline(context) => context.sizing.viewport.effective_dpr(),
+        SvgHost::Inline(context) => context.zoom(),
       },
       ops: Vec::new(),
       extent: None,
@@ -236,12 +236,12 @@ impl<'a> SvgLayout<'a> {
   }
 
   /// `color` in the context of `styled`.
-  /// Approximate: a colour reading `currentColor` under an ancestor's own `color` counts as a read
-  /// of the host's.
+  /// Approximate: a colour reading a `currentColor` equal to the host's counts as a read of the
+  /// host's.
   fn resolve_color(&self, styled: &Styled, color: &ColorInput) -> Color {
     if self.inherits_color
       && color.reads_current_color()
-      && styled.style().inherited_data.color == ColorInput::CurrentColor
+      && styled.context.current_color() == self.styles.root_context().current_color()
     {
       self.read(HostReads {
         color: true,
@@ -249,7 +249,7 @@ impl<'a> SvgLayout<'a> {
       });
     }
 
-    color.resolve(styled.context.current_color).to_rgba8()
+    color.resolve(styled.context.current_color()).to_rgba8()
   }
 
   fn read(&self, reads: HostReads) {
@@ -523,7 +523,7 @@ impl<'a> SvgLayout<'a> {
 
     Some(Affine::from_transforms(
       transforms.iter(),
-      styled.sizing(),
+      styled.context.zoom(),
       scope.view_box.width(),
       scope.view_box.height(),
     ))
@@ -537,7 +537,7 @@ impl<'a> SvgLayout<'a> {
       .filter(|transform| transform.is_renderable())
       .unwrap_or(Affine::IDENTITY);
     let (x, y) = styled.style().svg_data.transform_origin.to_point(
-      styled.sizing(),
+      styled.context.zoom(),
       scope.view_box.width(),
       scope.view_box.height(),
     );

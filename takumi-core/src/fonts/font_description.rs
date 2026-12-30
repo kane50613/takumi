@@ -64,9 +64,9 @@ impl FontDescription {
     Self {
       fallback: FontFallbackKey {
         family: Rc::clone(&style.font_family),
-        selection: computed.font_selection_description(&style.sizing),
-        computed_size: style.sizing.font_size,
-        specified_size: style.sizing.font_size,
+        selection: computed.font_selection_description(style.font_size, style.zoom),
+        computed_size: style.font_size,
+        specified_size: style.font_size,
       },
       features: computed
         .resolved_font_features(style.letter_spacing != 0.0, FontVariantCaps::Normal)

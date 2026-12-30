@@ -41,8 +41,8 @@ impl MatchedStyleKey {
     Self {
       rules: matched.rules().collect(),
       inline: layers.inline.as_ref().map(Arc::as_ptr),
-      parent_color: parent.current_color.key(),
-      parent_font_size: parent.sizing.font_size.to_bits(),
+      parent_color: parent.current_color().key(),
+      parent_font_size: parent.cascade_sizing().font_size.to_bits(),
     }
   }
 }
@@ -69,7 +69,10 @@ impl MatchedStyle {
       && self.layers.lang == layers.lang
       && self.layers.presentation == layers.presentation
       && (Rc::ptr_eq(&self.parent, parent)
-        || self.parent.sizing.resolves_like(&parent.sizing)
+        || self
+          .parent
+          .cascade_sizing()
+          .resolves_like(parent.cascade_sizing())
           && self.parent.style.inherited_equal(&parent.style)
           && (!self.inherits_explicitly || self.parent.style.non_inherited_equal(&parent.style)))
   }

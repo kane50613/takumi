@@ -88,9 +88,8 @@ impl<'a, 'doc: 'a> StyleResolver<'a, 'doc> {
             .cache(host.resources.cache().clone())
             .stylesheet(Arc::clone(host.resources.stylesheet()))
             .build(),
-          track(host.sizing.in_css_pixels()),
+          track(host.cascade_sizing().in_css_pixels()),
         )
-        .with_color(host.current_color)
         .with_style(host.style.clone());
         root.share_clock(host);
         inline = [
@@ -100,7 +99,7 @@ impl<'a, 'doc: 'a> StyleResolver<'a, 'doc> {
         (
           root,
           inline.as_slice(),
-          host.sizing.viewport,
+          host.cascade_sizing().viewport,
           host.style.inherited_language(),
         )
       }
@@ -128,7 +127,7 @@ impl<'a, 'doc: 'a> StyleResolver<'a, 'doc> {
   pub(super) fn read_fonts(&self) -> bool {
     self
       .root_context
-      .sizing
+      .cascade_sizing()
       .font_read
       .as_ref()
       .is_some_and(|read| read.get())
@@ -139,7 +138,7 @@ impl<'a, 'doc: 'a> StyleResolver<'a, 'doc> {
   pub(super) fn read_current_color(&self) -> bool {
     self
       .root_context
-      .sizing
+      .cascade_sizing()
       .current_color_read
       .as_ref()
       .is_some_and(|read| read.get())
