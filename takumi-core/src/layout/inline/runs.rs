@@ -241,7 +241,10 @@ impl TextFragment<'_> {
   ) -> Vec<(Color, &'g [PathCommand])> {
     let Some(layers) = outline.color_layers().filter(|layers| {
       budget
-        .spend(layers.iter().map(|layer| layer.paths.len()).sum())
+        .spend(
+          layers.iter().map(|layer| layer.paths.len() as u64).sum(),
+          self.node.context.resources.warnings(),
+        )
         .is_some()
     }) else {
       return Vec::new();

@@ -11,6 +11,7 @@ use pdf_writer::{
   writers::{Namespace, OutputIntent, StructTreeRoot},
 };
 use rustc_hash::FxHashMap;
+use takumi_core::diagnostics::Warnings;
 use takumi_core::geometry::Size;
 use takumi_core::resources::glyph::ColorBudget;
 
@@ -48,6 +49,7 @@ pub struct SerializeSettings {
   /// Written as `/Producer` and `pdf:Producer`, whether or not the document
   /// carries metadata.
   pub producer: String,
+  pub(crate) warnings: Warnings,
 }
 
 impl SerializeSettings {
@@ -76,6 +78,7 @@ impl Default for SerializeSettings {
     Self {
       configuration: Configuration::default(),
       producer: crate::PRODUCER.to_string(),
+      warnings: Warnings::empty(),
     }
   }
 }

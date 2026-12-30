@@ -1,6 +1,6 @@
 //! Resolves a shaped glyph to a bitmap or an outline, COLR layers included.
 
-use std::{cell::Cell, ops::Range, sync::Arc};
+use std::{ops::Range, sync::Arc};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use skrifa::{
@@ -23,7 +23,9 @@ use crate::resources::{
   image_decoder::{DetectedImageFormat, decode_png_level},
 };
 use crate::{
+  budget::{Budget, COLOR_COMMANDS, GLYPH_COMMANDS},
   content_key::ContentKey,
+  diagnostics::{WarningKind, Warnings},
   geometry::{PathCommand as Command, Placement, Point, Size},
   resources::{
     cache::{Allocation, HeapSize},
@@ -606,36 +608,41 @@ impl OutlinePen for GlyphOutlinePen {
 
 /// The path commands and color stops that color glyphs may still draw, none once they asked for
 /// more. takumi's own limit, since a layer or a clip of a few bytes can name an outline of any size.
-pub struct ColorBudget(Cell<Option<usize>>);
+pub struct ColorBudget(Budget);
 
 impl Default for ColorBudget {
-  /// What one document may draw. All of Noto Color Emoji's COLRv1 font draws 9,700,000.
   fn default() -> Self {
-    Self::new(1 << 24)
+    Self(Budget::new(COLOR_COMMANDS))
   }
 }
 
 impl ColorBudget {
-  fn new(commands: usize) -> Self {
-    Self(Cell::new(Some(commands)))
+  pub(crate) fn spend(&self, commands: u64, warnings: &Warnings) -> Option<()> {
+    self
+      .0
+      .spend(commands)
+      .inspect_err(|_| Self::warn(warnings, "color glyph commands in a document"))
+      .ok()
   }
 
-  /// What one glyph may draw. The largest glyph of Noto Color Emoji's COLRv1 font draws 205,639.
-  fn glyph() -> Self {
-    Self::new(1 << 20)
+  pub(crate) fn warn_glyph(warnings: &Warnings) {
+    Self::warn(warnings, "path commands in a color glyph");
   }
 
-  /// Takes `commands`. Once they do not fit, nothing after them does.
-  pub(crate) fn spend(&self, commands: usize) -> Option<()> {
-    let left = self.0.get().and_then(|left| left.checked_sub(commands));
-
-    self.0.set(left);
-    left.map(|_| ())
+  fn warn(warnings: &Warnings, subject: &'static str) {
+    warnings.push_once(subject, || WarningKind::DroppedValue {
+      message: format!("used the text color because the limit on {subject} was exceeded."),
+    });
   }
 
-  /// Takes what `glyph` drew of its own budget.
-  pub(crate) fn spend_glyph(&self, glyph: &Self) -> Option<()> {
-    self.spend(Self::glyph().0.get()? - glyph.0.get()?)
+  /// Charges the document for the work done by one glyph.
+  pub(crate) fn spend_glyph(&self, glyph: &Budget, warnings: &Warnings) -> Option<()> {
+    let left = glyph
+      .remaining()
+      .inspect_err(|_| Self::warn_glyph(warnings))
+      .ok()?;
+
+    self.spend(GLYPH_COMMANDS - left, warnings)
   }
 }
 
@@ -645,7 +652,7 @@ pub(crate) struct ColorOutlines<'a> {
   size: skrifa::instance::Size,
   location: LocationRef<'a>,
   drawn: FxHashMap<GlyphId, Option<Arc<[Command]>>>,
-  pub(crate) budget: ColorBudget,
+  pub(crate) budget: Budget,
 }
 
 impl<'a> ColorOutlines<'a> {
@@ -662,18 +669,21 @@ impl<'a> ColorOutlines<'a> {
       size,
       location,
       drawn: FxHashMap::default(),
-      budget: ColorBudget::glyph(),
+      budget: Budget::new(GLYPH_COMMANDS),
     }
   }
 
   /// Takes a layer of `commands`. Once one does not fit, nothing after it does.
   pub(crate) fn spend(&self, commands: usize) -> Option<()> {
-    self.budget.spend(commands.saturating_add(Self::LAYER))
+    self
+      .budget
+      .spend(commands.saturating_add(Self::LAYER) as u64)
+      .ok()
   }
 
   /// The outline of `glyph` drawn once more, with the y-axis pointing down.
   pub(crate) fn draw(&mut self, glyph: GlyphId) -> Option<Arc<[Command]>> {
-    self.budget.0.get()?;
+    self.budget.remaining().ok()?;
 
     let paths = self
       .drawn
@@ -708,7 +718,11 @@ pub(crate) struct GlyphResolveContext<'a> {
 }
 
 impl<'a> GlyphResolveContext<'a> {
-  pub(crate) fn resolve_glyph(&self, glyph_id: u32) -> Option<ResolvedGlyph> {
+  pub(crate) fn resolve_glyph(
+    &self,
+    glyph_id: u32,
+    over_budget: &mut bool,
+  ) -> Option<ResolvedGlyph> {
     let glyph_id = GlyphId::new(glyph_id);
 
     self
@@ -716,7 +730,7 @@ impl<'a> GlyphResolveContext<'a> {
       .map(ResolvedGlyph::Bitmap)
       .or_else(|| {
         self
-          .resolve_color_outline_glyph(glyph_id)
+          .resolve_color_outline_glyph(glyph_id, over_budget)
           .map(ResolvedGlyph::Outline)
       })
       .or_else(|| {
@@ -734,7 +748,11 @@ impl<'a> GlyphResolveContext<'a> {
       .filter(|bitmap| bitmap.is_sound(font, self.cache))
   }
 
-  fn resolve_color_outline_glyph(&self, glyph_id: GlyphId) -> Option<ResolvedOutlineGlyph> {
+  fn resolve_color_outline_glyph(
+    &self,
+    glyph_id: GlyphId,
+    over_budget: &mut bool,
+  ) -> Option<ResolvedOutlineGlyph> {
     let color_glyph = self
       .color_glyphs
       .get_with_format(glyph_id, ColorGlyphFormat::ColrV0)?;
@@ -742,8 +760,13 @@ impl<'a> GlyphResolveContext<'a> {
       outlines: ColorOutlines::new(self.outline_glyphs.clone(), self.size, self.location),
       layers: Vec::new(),
     };
-    color_glyph.paint(self.location, &mut collector).ok()?;
-    collector.outlines.budget.0.get()?;
+    let painted = color_glyph.paint(self.location, &mut collector);
+
+    *over_budget = collector.outlines.budget.exhausted();
+    if *over_budget {
+      return None;
+    }
+    painted.ok()?;
     let color_layers = collector.layers;
     if color_layers.is_empty() {
       return None;
