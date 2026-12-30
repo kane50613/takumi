@@ -341,7 +341,7 @@ jobs:
         if: github.event_name == 'pull_request' && needs.docs-changed.outputs.rust == 'false'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          key: bindings-${{ github.job }}-${{ github.event.pull_request.base.sha }}
+          key: bindings-${{ github.job }}-${{ needs.docs-changed.outputs.base }}
           path: &binding-files |
             takumi-napi/core.*.node
             takumi-napi/index.js
@@ -1831,6 +1831,7 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
+      base: ${{ steps.filter.outputs.base }}
       docs: ${{ steps.filter.outputs.docs }}
       rust: ${{ steps.filter.outputs.rust }}
       skip: ${{ steps.filter.outputs.skip }}
@@ -1842,8 +1843,6 @@ jobs:
 
       - name: Select checks
         id: filter
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: bash .github/scripts/ci-paths.sh >> "$GITHUB_OUTPUT"
 
   deploy-docs:

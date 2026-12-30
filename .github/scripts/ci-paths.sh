@@ -6,8 +6,9 @@ docs=false
 rust=true
 packages=true
 if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
-  test "$(git rev-parse HEAD^1)" = "$BASE_SHA"
-  git diff --no-renames --name-only -z "$BASE_SHA" HEAD > "$RUNNER_TEMP/changed-paths"
+  base=$(git rev-parse HEAD^1)
+  echo "base=$base"
+  git diff --no-renames --name-only -z "$base" HEAD > "$RUNNER_TEMP/changed-paths"
   rust=false
   packages=false
   while IFS= read -r -d '' path; do
