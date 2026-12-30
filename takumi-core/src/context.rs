@@ -18,7 +18,10 @@ use crate::{
   geometry::Size,
   layout::inline::{GraphemeImages, InlineLayoutCache, RunMetrics, TextFace},
   resources::{cache::Cache, font::FontsSnapshot, image::ImageSource},
-  style::{AbsoluteColor, AppliedTextDecorations, ComputedStyle, SizingContext, Style, StyleSheet},
+  style::{
+    AbsoluteColor, AppliedTextDecorations, ComputedStyle, MotionPaths, SizingContext, Style,
+    StyleSheet,
+  },
 };
 
 /// Fonts, images, caches, warnings and the clock shared by a document.
@@ -40,6 +43,8 @@ pub struct RenderResources {
   stylesheet: Arc<StyleSheet>,
   #[builder(default, setter(skip))]
   progress: RefCell<RenderProgress>,
+  #[builder(default, setter(skip))]
+  motion_paths: MotionPaths,
   #[builder(default)]
   time_ms: u64,
   /// The resources of the box an inline SVG draws in, whose time it reads.
@@ -354,6 +359,11 @@ impl RenderResources {
 
   pub(crate) fn grapheme_images(&self) -> &GraphemeImages {
     &self.grapheme_images
+  }
+
+  /// The paths its boxes move along.
+  pub(crate) fn motion_paths(&self) -> &MotionPaths {
+    &self.motion_paths
   }
 
   /// What the render keeps for the renders after it.

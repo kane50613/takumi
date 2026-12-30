@@ -576,7 +576,7 @@ impl PropertySink for ChunkWriter<'_, '_, '_, '_> {
     let (current, window) = (self.current, self.emitter.window);
     let relative = current.invert().unwrap_or(Affine::IDENTITY) * clip.transform;
     let mut pushed = 0;
-    let (ClipKind::Shape(shape) | ClipKind::ClipPath(shape)) = &clip.kind else {
+    let Some(shape) = clip.kind.shape() else {
       return;
     };
     let origin = if relative.only_translation() {

@@ -9,7 +9,7 @@ use takumi_core::{
     transformed_rect_extents,
   },
   layout::background_image_geometry::BackgroundLayer,
-  paint_property::{ClipKind, ClipNode},
+  paint_property::ClipNode,
   painter::{BackgroundClipArea, BoxBackground, FillShape},
   resources::glyph_cache::GlyphCache,
   scene::SceneBounds,
@@ -323,9 +323,8 @@ impl PlacedMask {
     transform: Affine,
     viewport: CanvasViewport,
   ) -> Option<Self> {
-    let (ClipKind::Shape(shape) | ClipKind::ClipPath(shape)) = &clip.kind else {
-      return None;
-    };
+    let shape = clip.kind.shape()?;
+
     Pixmap::checked_size(viewport.size.width, viewport.size.height)?;
 
     let rect = match shape {
