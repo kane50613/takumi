@@ -224,7 +224,11 @@ impl CIDFont {
       self.font.location_ref(),
       self.glyph_remapper,
     )
-    .ok_or_else(|| WriterError::Font("failed to subset font".to_string()))?;
+    .ok_or_else(|| {
+      let name = self.font.postscript_name().unwrap_or("unknown");
+
+      WriterError::Font(format!("failed to subset font {name}"))
+    })?;
 
     let cff_name;
     let base_font_type0 = if is_cff {

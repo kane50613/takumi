@@ -618,6 +618,11 @@ impl<'a> PngReader<'a> {
     Colors::new(&self.header, self.palette, self.transparency)
   }
 
+  /// The RGB entries of `PLTE`.
+  pub fn palette(&self) -> Option<&'a [u8]> {
+    self.palette
+  }
+
   /// The ICC profile `iCCP` holds.
   pub fn icc_profile(&self) -> Option<Vec<u8>> {
     let data = self.profile?;
@@ -691,6 +696,11 @@ impl Colors {
         }
       }),
     }
+  }
+
+  /// The alpha of a pixel that is one sample of at most 8 bits.
+  pub fn alpha(&self, sample: u8) -> u8 {
+    self.table[usize::from(sample)][3]
   }
 
   /// Whether `tRNS` makes the pixel of these `samples`, more than one byte, transparent.
@@ -837,11 +847,13 @@ impl<'a> Rows<'a> {
     let len = self.row_bytes + 1;
 
     while self.filled - self.start < len {
-      let kept = self.start.min(self.filled.saturating_sub(WINDOW));
+      if self.filled == self.buffer.len() {
+        let kept = self.start.min(self.filled.saturating_sub(WINDOW));
 
-      self.buffer.copy_within(kept..self.filled, 0);
-      self.start -= kept;
-      self.filled -= kept;
+        self.buffer.copy_within(kept..self.filled, 0);
+        self.start -= kept;
+        self.filled -= kept;
+      }
 
       let end = (self.filled + self.left).min(self.buffer.len());
       while self.stream.input.is_empty() && self.stream.following > 0 {

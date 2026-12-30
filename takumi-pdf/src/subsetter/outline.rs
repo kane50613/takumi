@@ -1,15 +1,17 @@
 //! Draws glyphs at a location of a variable font and writes them as
 //! [simple glyphs](https://learn.microsoft.com/en-us/typography/opentype/spec/glyf#simple-glyph-description).
 
+use std::borrow::Cow;
+
 use skrifa::{
-  FontRef, GlyphId, MetadataProvider,
+  FontRef, GlyphId, MetadataProvider, Tag,
   instance::LocationRef,
   outline::{DrawSettings, OutlinePen},
   prelude::Size,
 };
 use takumi_core::{geometry::Point, resources::glyph::draw_outline};
 
-use super::{GlyphRemapper, Outlines};
+use super::{Budget, GlyphRemapper, Outlines};
 
 const ON_CURVE_POINT: u8 = 0x01;
 const X_SHORT_VECTOR: u8 = 0x02;
@@ -18,6 +20,10 @@ const REPEAT_FLAG: u8 = 0x08;
 const X_IS_SAME_OR_POSITIVE: u8 = 0x10;
 const Y_IS_SAME_OR_POSITIVE: u8 = 0x20;
 
+/// What each glyph may take outside the budget. A glyph drawn from hundreds of small parts takes as
+/// much, however short the font is.
+const OWN_BYTES: usize = 1 << 15;
+
 pub(super) fn instance(
   font: &FontRef<'_>,
   location: LocationRef<'_>,
@@ -25,21 +31,40 @@ pub(super) fn instance(
 ) -> Option<Outlines<'static>> {
   let outlines = font.outline_glyphs();
   let glyph_metrics = font.glyph_metrics(Size::unscaled(), location);
-  let mut written = Vec::with_capacity(glyphs.old_ids().len());
-  let mut metrics = Vec::with_capacity(glyphs.old_ids().len());
+  let mut written: Vec<Cow<'_, [u8]>> = Vec::with_capacity(glyphs.old_ids().len());
+  let mut budget = Budget::new(
+    [b"glyf", b"CFF2", b"CFF "]
+      .into_iter()
+      .find_map(|tag| font.table_data(Tag::new(tag)))
+      .map_or(0, |outlines| outlines.len()),
+  );
+  let mut metrics: Vec<(u16, i16)> = Vec::with_capacity(glyphs.old_ids().len());
   let (mut max_points, mut max_contours) = (0, 0);
 
-  for &id in glyphs.old_ids() {
+  for (new, (id, first)) in glyphs.with_first().enumerate() {
+    if new != usize::from(first) {
+      written.push(Cow::default());
+      metrics.push(*metrics.get(usize::from(first))?);
+      continue;
+    }
+
     let id = GlyphId::from(id);
     let mut path = OutlinePath::default();
 
-    if let Some(outline) = outlines.get(id) {
-      draw_outline(
+    // A glyph that cannot be read is empty, as on the screen.
+    if let Some(outline) = outlines.get(id)
+      && draw_outline(
         &outline,
         DrawSettings::unhinted(Size::unscaled(), location),
         &mut path,
       )
-      .ok()?;
+      .is_err()
+    {
+      path = OutlinePath::default();
+    }
+
+    if path.is_full() {
+      return None;
     }
 
     let glyph = SimpleGlyph::new(&path.contours);
@@ -55,7 +80,10 @@ pub(super) fn instance(
     written.push(if path.contours.is_empty() {
       Vec::new().into()
     } else {
-      glyph.to_bytes().into()
+      let bytes = glyph.to_bytes();
+
+      budget.read(bytes.get(OWN_BYTES..).unwrap_or_default())?;
+      bytes.into()
     });
   }
 
@@ -96,11 +124,22 @@ struct OutlinePoint {
 #[derive(Default)]
 struct OutlinePath {
   contours: Vec<Vec<OutlinePoint>>,
+  points: usize,
   last_point: Point<f64>,
 }
 
 impl OutlinePath {
+  /// Whether there are more points than a glyph can have, even if it implies every second one.
+  fn is_full(&self) -> bool {
+    self.points > 2 * (usize::from(u16::MAX) + 1)
+  }
+
   fn push(&mut self, x: f32, y: f32, on_curve: bool) {
+    if self.is_full() {
+      return;
+    }
+
+    self.points += 1;
     let point = Point::new(x.into(), y.into());
 
     if let Some(contour) = self.contours.last_mut() {
@@ -113,7 +152,9 @@ impl OutlinePath {
 
 impl OutlinePen for OutlinePath {
   fn move_to(&mut self, x: f32, y: f32) {
-    self.contours.push(Vec::new());
+    if !self.is_full() {
+      self.contours.push(Vec::new());
+    }
     self.push(x, y, true);
   }
 
@@ -134,6 +175,10 @@ impl OutlinePen for OutlinePath {
       Point::new(x.into(), y.into()),
     ];
 
+    if self.is_full() {
+      return;
+    }
+
     for [control, to] in cubic_to_quads(cubic) {
       self.quad_to(control.x as f32, control.y as f32, to.x as f32, to.y as f32);
     }
@@ -146,6 +191,7 @@ impl OutlinePen for OutlinePath {
       && contour.first() == contour.last()
     {
       contour.pop();
+      self.points -= 1;
     }
   }
 }
