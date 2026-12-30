@@ -22,9 +22,7 @@ use crate::{
   layout::{
     break_appeal::BreakAppeal,
     break_token_algorithm_data::BreakTokenAlgorithmData,
-    fragmentation_utils::{
-      break_before_child, is_avoid_break_inside_value, is_break_inside, move_past_breakpoint,
-    },
+    fragmentation_utils::is_break_inside,
     table::{constraint_space_data::TablePart, structure::TableChild},
   },
   style::BoxDecorationBreak,
@@ -93,9 +91,8 @@ impl TableLayoutAlgorithm<'_, '_> {
 
       let block_size = data.rows.sections[section].block_size;
       let break_inside = self.frame.tree.layout_style(node).breaks.break_inside;
-      let starts_repeating = !has_entered_table_box
-        && block_size <= max_block_size
-        && is_avoid_break_inside_value(self.frame.space, break_inside);
+      let starts_repeating =
+        !has_entered_table_box && block_size <= max_block_size && break_inside.avoids_page_break();
 
       if !starts_repeating && !Self::is_repeated(token) {
         continue;
@@ -203,7 +200,7 @@ impl TableLayoutAlgorithm<'_, '_> {
     let builder = &mut self.frame.builder;
 
     (builder.includes_block_start, builder.includes_block_end) = sides;
-    builder.break_token_data = Some(BreakTokenAlgorithmData::Table(Rc::new(progress)));
+    builder.token.algorithm_data = Some(BreakTokenAlgorithmData::Table(Rc::new(progress)));
     Ok(())
   }
 
@@ -220,12 +217,12 @@ impl TableLayoutAlgorithm<'_, '_> {
     for (count, (index, token)) in entries.iter().enumerate() {
       let (node, child) = self.structure.children[*index];
       let TableChild::Section(section) = child else {
-        self.frame.builder.add_break_token_before(node);
+        self.frame.builder.add_break_token_before(node, false);
         continue;
       };
 
       if !self.structure.is_footer(child) {
-        self.frame.builder.add_break_token_before(node);
+        self.frame.builder.add_break_token_before(node, false);
         continue;
       }
       if has_entered_non_repeated_section && let Some(space_left) = self.space_left_past_offset() {
@@ -236,32 +233,17 @@ impl TableLayoutAlgorithm<'_, '_> {
       let result = self.lay_out_repeated_section(node, &mut space, token, true);
       let builder = &mut self.frame.builder;
       let child = Some((node, self.frame.tree.layout_style(node)));
-      let fits = token.as_deref().is_some_and(|token| !token.is_break_before) || {
-        let offset = builder.fragmentainer_offset(true) + location.y;
-
-        // The builder's own early break stays as the sections left it.
-        move_past_breakpoint(
-          self.frame.space,
-          &mut builder.clone(),
-          child,
-          &result,
-          offset,
-          BreakAppeal::LastResort,
-          false,
-        )
-      };
+      let appeal = BreakAppeal::LastResort;
+      let fits = token.as_deref().is_some_and(|token| !token.is_break_before)
+        // The builder stays as the sections left it.
+        || builder
+          .clone()
+          .move_past_breakpoint(child, &result, location.y, appeal);
 
       if fits {
         self.frame.place(node, token, location, result);
       } else {
-        break_before_child(
-          self.frame.space,
-          builder,
-          child,
-          Some(&result),
-          BreakAppeal::LastResort,
-          false,
-        );
+        builder.break_before_child(child, Some(&result), appeal, false);
       }
       return count + 1;
     }
