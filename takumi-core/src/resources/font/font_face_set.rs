@@ -3,20 +3,28 @@
 //! the host loads each `src` file and hands it over by URL, and each rule makes the face its
 //! first usable source gives.
 
-use crate::sort_key::sort_by_key;
-use std::sync::Arc;
+use std::{
+  collections::{BTreeSet, HashSet},
+  sync::{Arc, Mutex, MutexGuard, PoisonError},
+};
 
+use rustc_hash::FxHashMap;
 use skrifa::{FontRef, raw::TableProvider};
 
 use super::{FontError, FontRegistry, FontSource, Fonts, FontsSnapshot, SharedBytes};
 use crate::{
   content_key::ContentKey,
   fonts::{
+    face_set::matching_faces,
+    font_description::FontFallbackKey,
     font_face::{FaceSource, FontFace, PendingSource},
+    font_fallback_list::{FontFallbackList, ReachedFace},
+    font_fallback_priority::FontFallbackPriority,
     typeface::{Typeface, UNITS_PER_EM_RANGE},
   },
+  sort_key::sort_by_key,
   style::{
-    StyleSheet,
+    FontFamilyToken, StyleSheet,
     rules::font_face_rule::{FontFaceRule, FontFaceSrc},
   },
   viewport::Viewport,
@@ -165,7 +173,7 @@ impl FontsSnapshot {
     let revision = ContentKey::of_value(&key);
     let faces: Vec<_> = sources
       .iter()
-      .filter_map(|source| source.font_face(base))
+      .filter_map(RuleSource::font_face)
       .map(Arc::new)
       .collect();
     let mut registry = (**base).clone();
@@ -194,7 +202,7 @@ enum SourceData<'r> {
   /// The system or registered face a `local()` names.
   Local(&'r Arc<Typeface>),
   /// A `url()` the host has not loaded yet.
-  Pending,
+  Pending(&'r Arc<str>),
 }
 
 impl FontRegistry {
@@ -212,22 +220,184 @@ impl FontRegistry {
 impl Fonts {
   /// The source `rule` reaches, none when every source has failed or names no face.
   fn source_of<'r>(&'r self, rule: &'r FontFaceRule) -> Option<RuleSource<'r>> {
-    rule.sources.iter().enumerate().find_map(|(index, src)| {
+    let (index, data) = self.first_source(&rule.sources, &HashSet::new())?;
+    Some(RuleSource {
+      rule,
+      sources: &rule.sources[index..],
+      data,
+    })
+  }
+
+  fn first_source<'a>(
+    &'a self,
+    sources: &'a [FontFaceSrc],
+    failed: &HashSet<String>,
+  ) -> Option<(usize, SourceData<'a>)> {
+    sources.iter().enumerate().find_map(|(index, src)| {
       let data = match src {
+        FontFaceSrc::Url(url) if failed.contains(url.as_ref()) => return None,
         FontFaceSrc::Url(url) => match self.font_files.get(url) {
           Some(FontFile::Loaded(face)) => SourceData::File(face),
           Some(FontFile::Failed) => return None,
-          None => SourceData::Pending,
+          None => SourceData::Pending(url),
         },
         FontFaceSrc::Local(name) => SourceData::Local(self.registry.local_face(name)?),
       };
-
-      Some(RuleSource {
-        rule,
-        sources: &rule.sources[index..],
-        data,
-      })
+      Some((index, data))
     })
+  }
+}
+
+/// The portion of a rule from its pending URL on.
+#[derive(Debug)]
+pub(crate) struct PendingRule {
+  pub(crate) url: Arc<str>,
+  sources: Arc<[FontFaceSrc]>,
+  index: usize,
+}
+
+impl PendingRule {
+  /// The reached URL and later URLs up to the first available local face.
+  pub(crate) fn urls(&self, fonts: &Fonts) -> Vec<String> {
+    self.sources[self.index..]
+      .iter()
+      .map_while(|src| match src {
+        FontFaceSrc::Url(url) => Some(Some(url.to_string())),
+        FontFaceSrc::Local(name) => fonts.registry.local_face(name).is_none().then_some(None),
+      })
+      .flatten()
+      .collect()
+  }
+
+  pub(crate) fn has_next(&self) -> bool {
+    self.index + 1 < self.sources.len()
+  }
+
+  fn advance(face: &mut Arc<FontFace>, fonts: &Fonts, failed: &HashSet<String>) -> bool {
+    let FaceSource::Pending(PendingSource::Rule(rule)) = &face.source else {
+      return true;
+    };
+    let Some((offset, data)) = fonts.first_source(&rule.sources[rule.index..], failed) else {
+      return false;
+    };
+    let source = match data {
+      SourceData::Pending(_) if offset == 0 => return true,
+      SourceData::Pending(url) => FaceSource::Pending(PendingSource::Rule(Arc::new(PendingRule {
+        url: Arc::clone(url),
+        sources: Arc::clone(&rule.sources),
+        index: rule.index + offset,
+      }))),
+      SourceData::File(file) | SourceData::Local(file) => FaceSource::Loaded(Arc::clone(file)),
+    };
+    *face = Arc::new(FontFace::new(
+      Arc::clone(&face.family),
+      face.descriptors.clone(),
+      source,
+      true,
+    ));
+    true
+  }
+}
+
+/// The font lookups waiting on a file during one read.
+/// Keep each character's place because rebuilding the snapshot scans every rule on each failure.
+#[derive(Clone, Default)]
+pub struct FontLoad(Arc<Mutex<Requests>>);
+
+#[derive(Default)]
+struct Requests {
+  failed: HashSet<String>,
+  lookups: Vec<Lookup>,
+}
+
+struct Lookup {
+  key: FontFallbackKey,
+  families: Vec<Vec<Arc<FontFace>>>,
+  waiting: Vec<(char, FontFallbackPriority, usize, Arc<PendingRule>)>,
+}
+
+impl FontLoad {
+  fn requests(&self) -> MutexGuard<'_, Requests> {
+    self.0.lock().unwrap_or_else(PoisonError::into_inner)
+  }
+
+  /// Records pending lookups in the next read of these fonts.
+  pub fn watch(&self, fonts: &Fonts) -> Fonts {
+    self.requests().lookups.clear();
+    Fonts {
+      loading: Some(self.clone()),
+      ..fonts.clone()
+    }
+  }
+
+  pub(crate) fn record(
+    &self,
+    fonts: &Fonts,
+    key: &FontFallbackKey,
+    slot: &mut Option<usize>,
+    pending: impl Iterator<Item = (char, FontFallbackPriority, Arc<PendingRule>)>,
+  ) {
+    let mut requests = self.requests();
+    let index = *slot.get_or_insert_with(|| {
+      let families = key
+        .family
+        .tokens()
+        .iter()
+        .map(|token| fonts.all_faces(token).to_vec())
+        .collect();
+      requests.lookups.push(Lookup {
+        key: key.clone(),
+        families,
+        waiting: Vec::new(),
+      });
+      requests.lookups.len() - 1
+    });
+    requests.lookups[index]
+      .waiting
+      .extend(pending.map(|(ch, p, rule)| (ch, p, 0, rule)));
+  }
+
+  /// The files that the characters still waiting for a glyph reach next.
+  pub fn next(&self, fonts: &Fonts, failures: &[String]) -> impl Iterator<Item = String> + use<> {
+    let mut requests = self.requests();
+    let Requests { failed, lookups } = &mut *requests;
+    failed.extend(failures.iter().cloned());
+    let mut urls = BTreeSet::new();
+    lookups.retain_mut(|lookup| {
+      let mut lists = FxHashMap::default();
+      lookup
+        .waiting
+        .retain_mut(|(ch, priority, index, previous)| {
+          while let Some(family) = lookup.families.get_mut(*index) {
+            let list = lists.entry(*index).or_insert_with(|| {
+              family.retain_mut(|face| PendingRule::advance(face, fonts, failed));
+              if family.is_empty()
+                && let FontFamilyToken::Owned(name) = &lookup.key.family.tokens()[*index]
+              {
+                family.extend_from_slice(fonts.registry.system_fonts.family(name));
+              }
+              let faces = matching_faces(family, &lookup.key.selection);
+              FontFallbackList::for_family(faces, &lookup.key)
+            });
+            match list.face_for_character(*ch, *priority) {
+              Some(ReachedFace::Pending(PendingSource::Rule(rule))) => {
+                // A rule tries its next source before fallback can reach another family.
+                let retry = Arc::ptr_eq(&rule.sources, &previous.sources);
+                if !retry {
+                  *previous = Arc::clone(&rule);
+                }
+                urls.insert((!retry, Arc::clone(&previous.url), Arc::clone(&rule.url)));
+                return true;
+              }
+              Some(_) => return false,
+              None => *index += 1,
+            }
+          }
+          false
+        });
+      !lookup.waiting.is_empty()
+    });
+    urls.into_iter().map(|(_, _, url)| url.to_string())
   }
 }
 
@@ -236,31 +406,21 @@ impl RuleSource<'_> {
   fn file_id(&self) -> Option<ContentKey> {
     match self.data {
       SourceData::File(face) => Some(face.id),
-      SourceData::Local(_) | SourceData::Pending => None,
+      SourceData::Local(_) | SourceData::Pending(_) => None,
     }
   }
 
-  /// The URLs the rule tries from the reached source on, up to a `local()` that names a face of
-  /// `registry`.
-  fn urls(&self, registry: &FontRegistry) -> Arc<[Arc<str>]> {
-    self
-      .sources
-      .iter()
-      .map_while(|src| match src {
-        FontFaceSrc::Url(url) => Some(Some(Arc::clone(url))),
-        FontFaceSrc::Local(name) => registry.local_face(name).is_none().then_some(None),
-      })
-      .flatten()
-      .collect()
-  }
-
   /// The face the rule makes, drawing with the source's data or waiting on its URLs.
-  fn font_face(&self, registry: &FontRegistry) -> Option<FontFace> {
+  fn font_face(&self) -> Option<FontFace> {
     let source = match self.data {
       SourceData::File(typeface) | SourceData::Local(typeface) => {
         FaceSource::Loaded(Arc::clone(typeface))
       }
-      SourceData::Pending => FaceSource::Pending(PendingSource::Urls(self.urls(registry))),
+      SourceData::Pending(url) => FaceSource::Pending(PendingSource::Rule(Arc::new(PendingRule {
+        url: Arc::clone(url),
+        sources: self.sources.into(),
+        index: 0,
+      }))),
     };
     let descriptors = self.rule.descriptors.clone();
     let url = match (&self.data, self.sources) {

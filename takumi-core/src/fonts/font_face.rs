@@ -16,6 +16,8 @@ use super::{
   selection::{BOLD, Capabilities, FontSelection, ITALIC, Range},
   typeface::{ITAL, OPSZ, SLNT, Typeface, WDTH, WGHT},
 };
+#[cfg(feature = "font-face")]
+use crate::resources::font::PendingRule;
 use crate::resources::{
   font::{RegisteredSource, SharedBytes},
   unicode_range::UnicodeRangeSet,
@@ -89,14 +91,13 @@ pub(crate) enum FaceSource {
 }
 
 /// What a pending face loads from.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub(crate) enum PendingSource {
   /// A face registered with [`crate::Fonts::register_pending`], by the id the caller gave it.
   Listed(usize),
-  /// The `src` URLs of an `@font-face` rule, the one it waits on first and then each it moves on to
-  /// when the one before fails.
+  /// The rule waiting on its first remaining URL.
   #[cfg(feature = "font-face")]
-  Urls(Arc<[Arc<str>]>),
+  Rule(Arc<PendingRule>),
 }
 
 /// The ranges the descriptors of a face set, none for `auto`.

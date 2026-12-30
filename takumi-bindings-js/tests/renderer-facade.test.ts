@@ -304,9 +304,71 @@ describe("@font-face files", () => {
 
 describe("@font-face rules with several sources", () => {
   const url = (name: string) => `https://fonts.test/${name}.woff2`;
+  test("concurrent reads resume only their own downloads", async () => {
+    const { fonts, backend, leases } = fontBackend();
+    const owner = new Map<number, string>();
+    const fetch = async () => new Response(null, { status: 404 });
+    backend.nextFontFiles.mockImplementation((lease, failed) => {
+      const name = owner.get(lease);
+      if (!name) {
+        throw new Error("Unknown lease");
+      }
+      return failed.includes(url(name)) ? [url(name + "-next")] : [];
+    });
+    await Promise.all(
+      ["left", "right"].map(async (name) => {
+        const read = mock(({ fontScope: { loading, failed } }: { fontScope: FontScope }) => {
+          if (loading === undefined) {
+            throw new Error("Missing lease");
+          }
+          owner.set(loading, name);
+          return {
+            images: [],
+            fonts: [],
+            moreFontFiles: true,
+            fontFiles: failed ? [] : [url(name)],
+          };
+        });
+        const warnings: string[] = [];
+        await prepareSource(
+          fonts,
+          textNode(name),
+          {},
+          { images: { fetch }, onWarning: (warning) => warnings.push(warning.message) },
+          read,
+        );
+        expect(read).toHaveBeenCalledTimes(2);
+        expect(read.mock.calls[1]?.[0].fontScope.failed).toEqual([url(name), url(name + "-next")]);
+      }),
+    );
+    expect(owner.size).toBe(2);
+    expect(leases.size).toBe(0);
+  });
+
+  test("aborting a download releases the pending lookups", async () => {
+    const { fonts, backend, leases } = fontBackend();
+    const controller = new AbortController();
+    const fetch = async () => {
+      controller.abort();
+      return new Response(null, { status: 404 });
+    };
+    const read = () => ({ images: [], fonts: [], fontFiles: [url("abort")] });
+    await expect(
+      prepareSource(
+        fonts,
+        textNode("a"),
+        {},
+        { images: { fetch }, signal: controller.signal },
+        read,
+      ),
+    ).rejects.toThrow();
+    expect(backend.nextFontFiles).not.toHaveBeenCalled();
+    expect(leases.size).toBe(0);
+  });
 
   test("reach the one that loads without another read for each that fails", async () => {
-    const { fonts, files } = fontBackend();
+    const { fonts, files, backend } = fontBackend();
+    backend.nextFontFiles.mockReturnValueOnce([url("c")]).mockReturnValueOnce([url("good")]);
     const requested: string[] = [];
     const fetch = async (input: string | URL | Request) => {
       requested.push(String(input));
@@ -318,6 +380,7 @@ describe("@font-face rules with several sources", () => {
     const reads = mock(({ fontScope: { failed = [] } }: { fontScope: FontScope }) => ({
       images: [],
       fonts: [],
+      moreFontFiles: true,
       fontFiles: failed.length > 0 ? [] : [url("a"), url("b")],
       fontFileSources: [
         [url("a"), url("c"), url("good"), url("unused")],
@@ -352,6 +415,7 @@ describe("@font-face files a prepared render loaded", () => {
     const { fonts, backend, leases } = fontBackend();
     const fetch = mock(async () => new Response(bytes()));
     const prepared = await prepare(fonts, fetch);
+    expect(backend.nextFontFiles).not.toHaveBeenCalled();
     let leased: number[] = [];
 
     await renderPrepared(fonts, prepared, {}, () => {

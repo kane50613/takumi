@@ -272,6 +272,8 @@ pub struct Fonts {
   /// The files available to this snapshot, including URLs no rule currently uses.
   #[cfg(feature = "font-face")]
   font_files: Arc<HashMap<Arc<str>, FontFile>>,
+  #[cfg(feature = "font-face")]
+  pub(crate) loading: Option<FontLoad>,
   /// The families a snapshot's fallback walks before the system fonts, in place of every
   /// registered family.
   fallback_families: Option<Vec<Arc<str>>>,
@@ -394,6 +396,10 @@ mod woff;
 mod woff2;
 #[cfg(feature = "font-face")]
 use font_face_set::FontFile;
+#[cfg(feature = "font-face")]
+pub use font_face_set::FontLoad;
+#[cfg(feature = "font-face")]
+pub(crate) use font_face_set::PendingRule;
 impl Deref for FontsSnapshot {
   type Target = Fonts;
 
@@ -577,6 +583,8 @@ impl Fonts {
       registry: Arc::clone(&self.registry),
       #[cfg(feature = "font-face")]
       font_files: Arc::clone(&self.font_files),
+      #[cfg(feature = "font-face")]
+      loading: self.loading.clone(),
       fallback_families,
     })
   }
@@ -628,6 +636,8 @@ impl Fonts {
       registry: Arc::new(registry),
       #[cfg(feature = "font-face")]
       font_files: Arc::default(),
+      #[cfg(feature = "font-face")]
+      loading: None,
       fallback_families: None,
     })
   }

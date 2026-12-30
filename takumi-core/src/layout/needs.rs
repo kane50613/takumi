@@ -1,5 +1,7 @@
 //! What a render tree needs from outside before it renders, read from the styled tree.
 
+#[cfg(feature = "font-face")]
+use crate::{fonts::font_face::FaceSource, resources::font::PendingRule};
 use std::{collections::BTreeSet, hash::Hash, rc::Rc, sync::Arc};
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -45,6 +47,10 @@ pub struct RenderNeeds {
   /// `font_files`, so a host whose download fails can load the next without reading the tree again.
   #[serde(skip_serializing_if = "Vec::is_empty")]
   pub font_file_sources: Vec<Vec<String>>,
+  /// Whether a pending lookup can reach another file, including one from a later family that
+  /// `font_file_sources` does not list.
+  #[serde(skip_serializing_if = "std::ops::Not::not")]
+  pub more_font_files: bool,
   /// The URLs of the loaded `@font-face` files font fallback draws from, which a host keeps loaded
   /// until the render runs.
   pub loaded_font_files: BTreeSet<String>,
@@ -66,6 +72,7 @@ impl Extend<RenderNeeds> for RenderNeeds {
       self.faces.extend(read.faces);
       self.font_files.extend(read.font_files);
       self.font_file_sources.extend(read.font_file_sources);
+      self.more_font_files |= read.more_font_files;
       self.loaded_font_files.extend(read.loaded_font_files);
       self.missing_characters.extend(read.missing_characters);
       self.fallbacks.extend(read.fallbacks);
@@ -154,9 +161,8 @@ struct NeedsCollector {
 #[derive(Default)]
 struct FontFiles {
   loaded: FxHashMap<*const str, Arc<str>>,
-  /// The URLs of each rule that waits on one, by their own address.
   #[cfg(feature = "font-face")]
-  pending: FxHashMap<*const Arc<str>, Arc<[Arc<str>]>>,
+  pending: FxHashMap<*const PendingRule, Arc<PendingRule>>,
 }
 
 /// The characters a fallback list has walked, each at a fallback priority.
@@ -164,6 +170,10 @@ struct FontFiles {
 struct WalkedCharacters {
   /// The ASCII characters walked as text, a bit each.
   ascii: [u64; 2],
+  #[cfg(feature = "font-face")]
+  lookup: Option<usize>,
+  #[cfg(feature = "font-face")]
+  pending: Vec<(char, FontFallbackPriority, Arc<PendingRule>)>,
   others: FxHashSet<(char, FontFallbackPriority)>,
 }
 
@@ -280,16 +290,18 @@ impl Boxes {
       .loaded_font_files
       .extend(needs.files.loaded.into_values().map(|url| url.to_string()));
     #[cfg(feature = "font-face")]
-    for urls in needs.files.pending.into_values() {
-      let urls: Vec<_> = urls.iter().map(ToString::to_string).collect();
-
-      needs.needs.font_files.extend(urls.first().cloned());
-
-      if urls.len() > 1 {
-        needs.needs.font_file_sources.push(urls);
+    {
+      for rule in needs.files.pending.into_values() {
+        needs.needs.font_files.insert(rule.url.to_string());
+        if rule.has_next() {
+          let urls = rule.urls(root.context.resources.fonts());
+          if urls.len() > 1 {
+            needs.needs.font_file_sources.push(urls);
+          }
+        }
       }
+      needs.needs.font_file_sources.sort_unstable();
     }
-    needs.needs.font_file_sources.sort_unstable();
     keep_first(&mut needs.needs.unresolved_families, |family| {
       fold_family_name(family)
     });
@@ -466,6 +478,27 @@ impl NeedsCollector {
       start = end;
     }
 
+    #[cfg(feature = "font-face")]
+    if let Some(load) = &fonts.loading
+      && !walked.pending.is_empty()
+    {
+      if walked.lookup.is_some()
+        || list.faces.iter().any(|face| {
+          matches!(&face.face.source, FaceSource::Pending(PendingSource::Rule(rule))
+          if rule.has_next() || !self.files.pending.contains_key(&Arc::as_ptr(rule)))
+        })
+      {
+        self.needs.more_font_files = true;
+        load.record(
+          fonts,
+          &font.description.fallback,
+          &mut walked.lookup,
+          walked.pending.drain(..),
+        );
+      } else {
+        walked.pending.clear();
+      }
+    }
     self.walked.insert(Rc::as_ptr(&list), (list, walked));
   }
 
@@ -487,8 +520,13 @@ impl NeedsCollector {
         self.needs.faces.insert(id);
       }
       #[cfg(feature = "font-face")]
-      Some(ReachedFace::Pending(PendingSource::Urls(urls))) => {
-        self.files.pending.entry(urls.as_ptr()).or_insert(urls);
+      Some(ReachedFace::Pending(PendingSource::Rule(rule))) => {
+        self
+          .files
+          .pending
+          .entry(Arc::as_ptr(&rule))
+          .or_insert_with(|| Arc::clone(&rule));
+        walked.pending.push((character, priority, rule));
       }
       Some(ReachedFace::Loaded(url)) => self.files.insert_loaded(url),
       None if !is_invisible(character) && self.missing.insert(character) => {

@@ -97,6 +97,8 @@ pub struct FontScope {
   pub listed: Vec<String>,
   /// The `@font-face` files and optional fonts of the render that failed to load.
   pub failed: Vec<String>,
+  /// The lease tracking the pending lookups of this read.
+  pub loading: Option<u32>,
 }
 
 /// A renderer's registered fonts, the registrations that added them, and the leases its renders
@@ -138,12 +140,14 @@ impl FontStore {
   pub fn for_render(&self, scope: &FontScope) -> Arc<Fonts> {
     self.release_evicted();
 
-    let fonts = {
-      let book = self.book();
-
-      book.registrations.listing(&book.fonts, &scope.listed)
+    let book = self.book();
+    let fonts = book.registrations.listing(&book.fonts, &scope.listed);
+    let loading = scope.loading.and_then(|id| book.leases.loading(id));
+    drop(book);
+    let fonts = match loading {
+      Some(load) => Arc::new(load.watch(&fonts)),
+      None => fonts,
     };
-
     if scope.failed.is_empty() {
       fonts
     } else {
@@ -367,6 +371,17 @@ impl FontStore {
     book.leases.hold(Some(lease), held);
 
     true
+  }
+
+  /// The next URLs reached after the last downloads settled.
+  pub fn next_font_files(&self, lease: u32, failed: Vec<String>) -> Vec<String> {
+    let book = self.book();
+    let Some(load) = book.leases.loading(lease) else {
+      return Vec::new();
+    };
+    let fonts = Arc::clone(&book.fonts);
+    drop(book);
+    load.next(&fonts, &failed).collect()
   }
 
   /// Opens a set of leases a render holds until [`Self::release_fonts`].

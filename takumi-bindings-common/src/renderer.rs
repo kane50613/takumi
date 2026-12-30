@@ -266,6 +266,12 @@ macro_rules! wasm_renderer {
         self.fonts.cached_font_file(url, lease)
       }
 
+      /// Advances the pending font lookups of this read.
+      #[wasm_bindgen(js_name = nextFontFiles)]
+      pub fn next_font_files(&self, lease: u32, failed: Vec<String>) -> Vec<String> {
+        self.fonts.next_font_files(lease, failed)
+      }
+
       /// Opens a set of leases that keeps the font files a render uses from eviction until
       /// `releaseFonts`.
       #[wasm_bindgen(js_name = leaseFonts)]
