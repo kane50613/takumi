@@ -1,7 +1,12 @@
+#[cfg(feature = "fragmentation")]
+use crate::{
+  layout::{constraint_space::CacheSlot, inline::testing::render_tree},
+  layout_unit::LayoutUnit,
+};
 use std::{rc::Rc, str::FromStr};
 
 use super::{
-  BoxFlags, BoxRef, Boxes, NodeOrigin, draft::RecentStyles,
+  BoxFlags, BoxId, BoxRef, Boxes, LayoutTree, NodeOrigin, draft::RecentStyles,
   style_resolver::registered_custom_property_parent_style,
 };
 #[cfg(feature = "fragmentation")]
@@ -10,8 +15,13 @@ use crate::style::{
   rules::page_rule::{PageContext, PageKind},
 };
 use crate::{
+  Error,
+  budget::Budget,
   context::BoxStyle,
-  layout::{floats_utils::Float as LayoutFloat, layout_style::LayoutStyle, node::Node},
+  layout::{
+    constraint_space::ConstraintSpace, floats_utils::Float as LayoutFloat,
+    layout_style::LayoutStyle, min_max_sizes::SizeType, node::Node,
+  },
   style::{
     ComputedStyle, Direction, Display, Float, Lang, Length, LineHeight, PropertyRule,
     PropertySyntax, Style, StyleDeclaration, StyleDeclarationBlock, StyleSheet,
@@ -600,4 +610,58 @@ fn an_inline_table_lays_out_with_its_collapsed_borders() {
 
   assert!(style.size.width.is_auto());
   assert_eq!(style.border.left, 2.0);
+}
+
+#[test]
+fn a_cached_size_and_a_layout_each_spend_one_call() {
+  let boxes = tree("", element("", []));
+  let mut layout = LayoutTree::new(&boxes);
+  let space = ConstraintSpace::new(None, Direction::Ltr);
+
+  layout.work = Budget::new(2);
+  for _ in 0..2 {
+    layout.min_max_sizes(BoxId::ROOT, &space, SizeType::Content);
+  }
+  assert_eq!(layout.work.remaining(), Ok(0));
+  assert!(layout.results.check_limits().is_ok());
+
+  layout.layout(BoxId::ROOT, &space);
+  assert!(matches!(
+    layout.results.check_limits(),
+    Err(Error::Layout(message)) if message == "the document takes too much layout work"
+  ));
+}
+
+#[cfg(feature = "fragmentation")]
+#[test]
+fn a_box_measured_many_times_counts_once_in_the_release_batch() {
+  let boxes = tree("", element("", []));
+  let mut layout = LayoutTree::new(&boxes);
+  layout.start_releases();
+  for _ in 0..2 {
+    layout.note_measured(BoxId::ROOT);
+  }
+  assert_eq!(layout.measured.len(), 1);
+  layout.release_unplaced();
+  assert!(layout.measured.is_empty());
+}
+
+#[cfg(feature = "fragmentation")]
+#[test]
+fn a_flex_line_measures_the_baselines_of_its_grid_item() {
+  let boxes = render_tree(
+    [Node::container([Node::text("text")]).with_class_name("grid")],
+    ".container { display: flex } .grid { display: grid; height: 48px }",
+  );
+  let mut layout = LayoutTree::new(&boxes);
+  let mut space = ConstraintSpace::new(Some(LayoutUnit::from_int(96)), Direction::Ltr);
+  space.is_new_formatting_context = true;
+  space.cache_slot = CacheSlot::Measure;
+  let measured = layout.layout(BoxId::ROOT, &space);
+
+  space.cache_slot = CacheSlot::Layout;
+  let placed = layout.layout(BoxId::ROOT, &space);
+  assert_ne!(placed.first_baseline, Some(placed.size.block_size));
+  assert_eq!(measured.first_baseline, placed.first_baseline);
+  assert_eq!(measured.last_baseline, placed.last_baseline);
 }

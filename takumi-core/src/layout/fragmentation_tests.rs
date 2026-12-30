@@ -2162,3 +2162,97 @@ fn a_positioned_box_resolves_its_offset_only_when_found_and_when_it_starts() {
   assert_eq!(layout.page_count(), 40);
   assert_eq!(layout.tree().positioned_offsets, 79);
 }
+
+#[cfg(feature = "html")]
+#[test]
+fn doubling_nesting_depth_bounds_layout_work() {
+  const GRID: &str = "display:grid";
+  const AUTO: &str = "display:grid;grid-template-columns:auto auto";
+  const FR: &str = "display:grid;grid-template-columns:1fr 1fr";
+  const SUBGRID: &str = "display:grid;grid-template-columns:subgrid;grid-template-rows:subgrid";
+  const RATIO: &str = "aspect-ratio:2";
+  const FLEX_RATIO: &str = "display:flex;aspect-ratio:1;min-height:0";
+  const TEXT: &str = "<div>aa bbbb c</div>";
+  const FLOAT: &str = r#"<div style="float:left">ff f</div>"#;
+  const TALL: &str = r#"<div style="height:120px">tall</div>"#;
+  const PERCENT: &str = r#"<div style="width:50%;height:50%">p p</div>"#;
+
+  // A page repeats its ancestors. A changed row height can change every nested ratio's minimum.
+  let mut failures = Vec::new();
+  for (styles, sibling, paged, quadratic) in [
+    (["display:table-cell;height:100%"; 2], FLOAT, false, false),
+    (["display:flex;flex-wrap:wrap"; 2], TEXT, true, false),
+    ([GRID; 2], TEXT, true, false),
+    (["display:inline-grid"; 2], FLOAT, true, false),
+    (
+      ["display:grid;grid-template-columns:min-content"; 2],
+      TEXT,
+      true,
+      false,
+    ),
+    (
+      ["display:grid;grid-template-columns:max-content"; 2],
+      FLOAT,
+      true,
+      false,
+    ),
+    ([GRID; 2], TALL, true, true),
+    ([SUBGRID, FLEX_RATIO], TEXT, false, true),
+    ([AUTO, FLEX_RATIO], TEXT, false, true),
+    ([FR, FLEX_RATIO], FLOAT, false, true),
+    ([GRID, RATIO], FLOAT, false, true),
+    ([AUTO, RATIO], PERCENT, false, true),
+    ([SUBGRID, RATIO], TALL, true, true),
+    ([AUTO, FLEX_RATIO], TALL, true, true),
+    ([SUBGRID, FLEX_RATIO], TEXT, true, true),
+  ] {
+    let calls = |depth: usize| {
+      let mut html = String::from("xx yy");
+      for level in (0..depth).rev() {
+        html = format!(
+          r#"<div style="{}">{sibling}{html}</div>"#,
+          styles[level % 2]
+        );
+      }
+      let root = crate::html::from_html(&html, Default::default()).unwrap();
+      let boxes = render(root, "");
+      if paged {
+        let mut layout = PagedLayout::new(&boxes, page(200.0), 500).with_release();
+        let mut calls = 0;
+        while layout.next_page().unwrap() {
+          calls += layout.tree().layout_calls();
+        }
+        calls
+      } else {
+        let mut tree = LayoutTree::new(&boxes);
+        tree.compute_layout(Size::all(crate::geometry::AvailableSpace::Definite(200.0)));
+        tree.layout_calls()
+      }
+    };
+    let depth = if styles[0].starts_with("display:table-cell") {
+      32
+    } else {
+      8
+    };
+    let small = calls(depth);
+    let large = calls(depth * 2);
+    let factor = if quadratic { 9 } else { 5 };
+    if 2 * large > factor * small {
+      failures.push((styles, sibling, small, large));
+    }
+  }
+  assert!(failures.is_empty(), "{failures:?}");
+}
+
+#[test]
+fn a_paged_flex_line_uses_the_baseline_of_a_nested_line() {
+  let text = div("flex baseline", [Node::text("xx yy")]).with_id("text");
+  let item = div("flex", [text]).with_id("item");
+  let boxes = render(
+    root([div("flex baseline", [item])]),
+    ".baseline { align-items: baseline; font: 16px/20px Geist }",
+  );
+  let (fragments, _) = pages(&boxes, 200.0);
+  assert_eq!(fragments["item"][0].origin.y, 0.0);
+  assert_eq!(fragments["text"][0].origin.y, 0.0);
+}
