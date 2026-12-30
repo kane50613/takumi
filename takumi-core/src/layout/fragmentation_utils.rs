@@ -293,7 +293,7 @@ pub(crate) fn setup_fragment_builder_for_fragmentation(
     resolver.border_padding = builder.border_padding_for_size(resolver.border_padding);
 
     let max_block_size = resolver
-      .block_size_for_fragment(Some(LayoutUnit::MAX), Some(inline_size), None)
+      .block_size_for_fragment(Some(LayoutUnit::MAX), Some(inline_size))
       .unwrap_or(LayoutUnit::MAX);
 
     if max_block_size != LayoutUnit::MAX

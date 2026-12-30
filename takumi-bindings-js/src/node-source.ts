@@ -1,6 +1,6 @@
 import type { Node } from "@takumi-rs/helpers";
 import { defaultStylePresets } from "@takumi-rs/helpers/jsx";
-import { type JsonSource, toJsonSource } from "@takumi-rs/helpers/renderer";
+import { type SharedJsonSource as JsonSource, toJsonSource } from "@takumi-rs/helpers/renderer";
 import groups from "../../takumi-core/src/html/presets.json";
 
 export type { JsonSource };

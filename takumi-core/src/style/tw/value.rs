@@ -3,7 +3,6 @@
 use std::borrow::Cow;
 
 use super::{decode_arbitrary_value, is_ident_byte as is_ident, table::theme_variable};
-use crate::style::{Color, FromCssStr};
 
 /// What a name stands for.
 pub(super) enum Reading {
@@ -34,26 +33,6 @@ const COLOR_KEYWORDS: [(&str, &str); 3] = [
   ("transparent", "transparent"),
 ];
 
-/// The types an arbitrary value may have, in the order they are tried.
-const DATA_TYPES: [&str; 16] = [
-  "image",
-  "color",
-  "number",
-  "family-name",
-  "percentage",
-  "position",
-  "bg-size",
-  "line-width",
-  "length",
-  "url",
-  "absolute-size",
-  "relative-size",
-  "ratio",
-  "integer",
-  "angle",
-  "vector",
-];
-
 impl<'c> Value<'c> {
   pub(super) fn parse(text: &'c str) -> Option<Self> {
     let bracketed = text
@@ -81,24 +60,6 @@ impl<'c> Value<'c> {
       data_type,
       css: format!("var({})", decode_arbitrary_value(variable)).into(),
     })
-  }
-
-  /// The kind among `kinds` an arbitrary value is read as.
-  pub(super) fn arbitrary_kind<'k>(&self, kinds: &[&'k str]) -> Option<&'k str> {
-    let Self::Arbitrary { data_type, css } = self else {
-      return None;
-    };
-    let find = |wanted: &str| kinds.iter().copied().find(|kind| *kind == wanted);
-
-    match data_type {
-      Some(data_type) => find(data_type),
-      None if css.starts_with("var(") => None,
-      None => DATA_TYPES
-        .iter()
-        .filter_map(|data_type| find(data_type))
-        .find(|data_type| has_type(css, data_type)),
-    }
-    .or_else(|| find("*"))
   }
 
   /// The CSS a name stands for as `kind`.
@@ -224,191 +185,38 @@ fn spacing(name: &str) -> Option<String> {
   })
 }
 
-/// Whether `css` is a `data_type`, as Tailwind's [`inferDataType`](https://github.com/tailwindlabs/tailwindcss/blob/main/packages/tailwindcss/src/utils/infer-data-type.ts)
-/// reads one.
-fn has_type(css: &str, data_type: &str) -> bool {
-  let every = |separator, is: fn(&str) -> bool| {
-    let mut found = false;
+/// Each byte of `css` outside quotes with where it stands and how many brackets are open around it,
+/// a closing one among those it closes. A bracket opened before `css` counts as none.
+pub(super) fn unquoted(css: &str) -> impl Iterator<Item = (usize, u8, u32)> {
+  let (mut depth, mut quote, mut escaped) = (0_u32, None, false);
 
-    segments(css, separator)
-      .map(str::trim)
-      .filter(|part| !part.starts_with("var("))
-      .all(|part| {
-        found = true;
-        is(part)
-      })
-      && found
-  };
+  css.bytes().enumerate().filter_map(move |(at, byte)| {
+    let around = depth;
 
-  match data_type {
-    "color" => css.starts_with('#') || Color::from_css_str(css).is_ok() || is_color_function(css),
-    "url" => css.starts_with("url("),
-    "image" => every(',', |part| {
-      function(part).is_some_and(|name| {
-        matches!(
-          name,
-          "url" | "element" | "image" | "cross-fade" | "image-set"
-        ) || name.ends_with("-gradient")
-      })
-    }),
-    "percentage" => is_percentage(css),
-    "length" => is_length(css),
-    "number" => is_dimension(css, str::is_empty),
-    "integer" => css.bytes().all(|byte| byte.is_ascii_digit()),
-    "ratio" => segments(css, '/').count() == 2 && every('/', |part| part.parse::<f64>().is_ok()),
-    "angle" => {
-      function(css).is_none()
-        && is_dimension(css, |unit| matches!(unit, "deg" | "rad" | "grad" | "turn"))
+    if escaped || byte == b'\\' {
+      escaped = !escaped;
+      return None;
     }
-    "vector" => segments(css, ' ').count() == 3 && every(' ', |part| part.parse::<f64>().is_ok()),
-    "line-width" => every(' ', |part| {
-      is_length(part)
-        || is_dimension(part, str::is_empty)
-        || matches!(part, "thin" | "medium" | "thick")
-    }),
-    "position" => every(' ', |part| {
-      matches!(part, "center" | "top" | "right" | "bottom" | "left")
-        || is_length(part)
-        || is_percentage(part)
-    }),
-    "bg-size" => every(',', |part| {
-      matches!(part, "cover" | "contain")
-        || (segments(part, ' ').count() <= 2
-          && segments(part, ' ')
-            .all(|part| part == "auto" || is_length(part) || is_percentage(part)))
-    }),
-    "absolute-size" => matches!(
-      css,
-      "xx-small" | "x-small" | "small" | "medium" | "large" | "x-large" | "xx-large" | "xxx-large"
-    ),
-    "relative-size" => matches!(css, "larger" | "smaller"),
-    "family-name" => every(',', |part| {
-      !part.starts_with(|character: char| character.is_ascii_digit())
-    }),
-    _ => false,
-  }
-}
-
-/// The function `css` opens with.
-pub(super) fn function(css: &str) -> Option<&str> {
-  css.split_once('(').map(|(name, _)| name)
-}
-
-pub(super) fn is_math(css: &str) -> bool {
-  matches!(
-    function(css),
-    Some(
-      "calc"
-        | "min"
-        | "max"
-        | "mod"
-        | "rem"
-        | "sin"
-        | "cos"
-        | "tan"
-        | "asin"
-        | "acos"
-        | "atan"
-        | "atan2"
-        | "pow"
-        | "sqrt"
-        | "hypot"
-        | "log"
-        | "exp"
-        | "round"
-        | "abs"
-        | "sign"
-        | "clamp"
-    )
-  )
-}
-
-pub(super) fn is_color_function(css: &str) -> bool {
-  matches!(
-    function(css),
-    Some(
-      "color"
-        | "color-mix"
-        | "contrast-color"
-        | "device-cmyk"
-        | "hsl"
-        | "hsla"
-        | "hwb"
-        | "lab"
-        | "lch"
-        | "light-dark"
-        | "oklab"
-        | "oklch"
-        | "rgb"
-        | "rgba"
-        | "--alpha"
-    )
-  )
-}
-
-/// Whether `css` is a number whose unit `is_unit` takes, or a math function.
-fn is_dimension(css: &str, is_unit: impl Fn(&str) -> bool) -> bool {
-  let end = css
-    .rfind(|character: char| character.is_ascii_digit())
-    .map_or(0, |last| last + 1);
-  let (number, unit) = css.split_at(end);
-
-  is_math(css) || (number.parse::<f64>().is_ok() && is_unit(unit))
-}
-
-fn is_percentage(css: &str) -> bool {
-  is_dimension(css, |unit| unit == "%")
-}
-
-fn is_length(css: &str) -> bool {
-  css.starts_with("--spacing(")
-    || is_dimension(css, |unit| {
-      !matches!(
-        unit,
-        "" | "deg" | "rad" | "grad" | "turn" | "s" | "ms" | "fr"
-      ) && unit.bytes().all(|byte| byte.is_ascii_alphabetic())
-    })
-}
-
-/// `css` split at each `separator` outside brackets and quotes.
-pub(super) fn segments(css: &str, separator: char) -> impl Iterator<Item = &str> {
-  let mut rest = Some(css);
-
-  std::iter::from_fn(move || {
-    let text = rest?;
-
-    match find_top_level(text, separator) {
-      Some(at) => {
-        rest = Some(&text[at + separator.len_utf8()..]);
-        Some(&text[..at])
+    match (quote, byte) {
+      (Some(open), _) => {
+        if byte == open {
+          quote = None;
+        }
+        return None;
       }
-      None => rest.take(),
+      (None, b'"' | b'\'') => quote = Some(byte),
+      (None, b'(' | b'[' | b'{') => depth += 1,
+      (None, b')' | b']' | b'}') => depth = depth.saturating_sub(1),
+      (None, _) => {}
     }
+    Some((at, byte, around))
   })
 }
 
 /// Where `wanted`, an ASCII character, first stands in `css` outside brackets and quotes. A closing
 /// bracket is found where it closes one opened before `css`.
 pub(super) fn find_top_level(css: &str, wanted: char) -> Option<usize> {
-  let mut depth = 0_u32;
-  let mut quote = None;
-  let mut escaped = false;
-
-  css.bytes().position(|byte| {
-    if escaped {
-      escaped = false;
-      return false;
-    }
-    match (quote, byte) {
-      (_, b'\\') => escaped = true,
-      (Some(open), _) if byte == open => quote = None,
-      (Some(_), _) => {}
-      (None, _) if depth == 0 && char::from(byte) == wanted => return true,
-      (None, b'"' | b'\'') => quote = Some(byte),
-      (None, b'(' | b'[' | b'{') => depth += 1,
-      (None, b')' | b']' | b'}') => depth = depth.saturating_sub(1),
-      (None, _) => {}
-    }
-    false
-  })
+  unquoted(css)
+    .find(|&(_, byte, depth)| depth == 0 && char::from(byte) == wanted)
+    .map(|(at, ..)| at)
 }

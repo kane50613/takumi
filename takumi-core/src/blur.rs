@@ -73,7 +73,7 @@ pub fn blur_alpha_region(
   mask_at: Placement,
   image: Size<u32>,
   region: Placement,
-  sigma: f32,
+  sigma: Point<f32>,
 ) -> Vec<u8> {
   let mut pixels = vec![[0u8; 1]; region.width as usize * region.height as usize];
 
@@ -88,18 +88,14 @@ pub fn blur_alpha_region(
     height: image.height,
   });
   let region = spans(region);
-  let reach = reach(sigma).ceil() as i64;
+  let [x, y] = [sigma.x, sigma.y].map(|s| reach(s).ceil() as i64);
   // The image clips the mask, as it would once drawn into it, and no pixel past the blur's reach
   // of the region touches it.
-  let footprint = intersect(image, region.map(|span| span.grow(reach)));
+  let footprint = intersect(image, [region[0].grow(x), region[1].grow(y)]);
   let Some(source) = Image::new(mask.as_chunks::<1>().0, spans(mask_at)).within(footprint) else {
     return pixels.into_flattened();
   };
-  let blur = Blur::new(
-    Point { x: sigma, y: sigma },
-    source.spans,
-    intersect(region, image),
-  );
+  let blur = Blur::new(sigma, source.spans, intersect(region, image));
 
   blur.run(source, &mut pixels, region);
   pixels.into_flattened()
@@ -1108,7 +1104,7 @@ mod tests {
 
     for sigma in [2.0, 200.0] {
       assert_eq!(
-        blur_alpha_region(&[255; 3], mask_at, image, region, sigma),
+        blur_alpha_region(&[255; 3], mask_at, image, region, Point::new(sigma, sigma)),
         [0; 64]
       );
     }
@@ -1137,7 +1133,7 @@ mod tests {
       };
 
       assert_eq!(
-        blur_alpha_region(&[255], mask_at, image, region, 2.0),
+        blur_alpha_region(&[255], mask_at, image, region, Point::new(2.0, 2.0)),
         [0; 64],
         "mask at ({left}, {top})"
       );
@@ -1175,7 +1171,7 @@ mod tests {
         height: 4,
       },
       at,
-      1e30,
+      Point::new(1e30, 1e30),
     );
 
     assert_eq!(blurred.len(), 16);
@@ -1252,6 +1248,41 @@ mod tests {
       .collect()
   }
 
+  #[test]
+  fn a_shadow_with_unequal_axes_matches_the_padded_image() {
+    let image = Size::new(133, 92);
+    let target = Placement {
+      left: 0,
+      top: 0,
+      width: image.width,
+      height: image.height,
+    };
+    let at = Placement {
+      left: 37,
+      top: 19,
+      width: 33,
+      height: 47,
+    };
+    let mask = rounded_box(at.width, at.height, 7.0);
+    for sigma in [
+      Point::new(0.0, 7.5),
+      Point::new(3.1, 0.0),
+      Point::new(9.0, 2.3),
+    ] {
+      let width = image.width as usize;
+      let mut padded = vec![0; width * image.height as usize];
+      for (dst, src) in padded
+        .chunks_exact_mut(width)
+        .skip(at.top as usize)
+        .zip(mask.chunks_exact(at.width as usize))
+      {
+        dst[at.left as usize..at.right() as usize].copy_from_slice(src);
+      }
+      super::blur_alpha_axes(&mut padded, width, image.height as usize, sigma);
+      assert_eq!(blur_alpha_region(&mask, at, image, target, sigma), padded);
+    }
+  }
+
   /// A box's mask blurs to the pixels the whole image blurs to, whichever part the region reaches.
   #[test]
   fn a_box_region_blurs_as_the_whole_image_does() {
@@ -1299,7 +1330,7 @@ mod tests {
           };
 
           assert_eq!(
-            blur_alpha_region(&mask, mask_at, image, region, sigma),
+            blur_alpha_region(&mask, mask_at, image, region, Point::new(sigma, sigma)),
             whole_image_region(&mask, mask_at, image, region, sigma),
             "box {width}x{height} radius {radius} sigma {sigma} region {region:?}"
           );
@@ -1360,7 +1391,7 @@ mod tests {
       ] {
         for region in regions {
           assert_eq!(
-            blur_alpha_region(&mask, mask_at, image, region, sigma),
+            blur_alpha_region(&mask, mask_at, image, region, Point::new(sigma, sigma)),
             whole_image_region(&mask, mask_at, image, region, sigma),
             "mask {mask_at:?} sigma {sigma} region {region:?}"
           );

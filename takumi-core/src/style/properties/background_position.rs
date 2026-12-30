@@ -7,8 +7,8 @@ use crate::{
   context::ResolvedStyle,
   style::{
     ComputedValue, FromCss, Length, ListInterpolationStrategy, MathExpr, ParseResult,
-    SizingContext, SpacePair, ToCss, ValueParser, impl_length_variant, parse_comma_list,
-    unexpected_token,
+    SizingContext, SpacePair, ToCss, ValueError, ValueParser, impl_length_variant,
+    parse_comma_list, unexpected_token,
   },
 };
 
@@ -382,8 +382,13 @@ impl PositionComponent {
 
 impl<'i> FromCss<'i> for PositionComponent {
   fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
-    if let Ok(v) = input.try_value(Length::from_css_in) {
-      return Ok(v.into());
+    let length = input.try_value(|input| match Length::from_css_in(input)? {
+      Length::Auto => Err(ValueError::invalid("a position takes no `auto`")),
+      length => Ok(length),
+    });
+
+    if let Ok(length) = length {
+      return Ok(length.into());
     }
 
     let token = input.next()?;
