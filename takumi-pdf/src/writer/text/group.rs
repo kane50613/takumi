@@ -15,6 +15,7 @@ pub(crate) struct Mapped<'a> {
   pub glyph: &'a PdfGlyph,
 
   pub code: PDFGlyph,
+  pub width: f32,
   pub actual: bool,
 }
 impl FontContainer {
@@ -32,7 +33,14 @@ impl FontContainer {
     };
     Mapped {
       glyph,
-
+      width: match code {
+        PDFGlyph::Cid(cid) => self.cid_font.width(cid),
+        PDFGlyph::Type3(_) => self
+          .cid_font
+          .font()
+          .advance_width(glyph.id)
+          .unwrap_or_default(),
+      },
       code,
       actual,
     }
@@ -69,7 +77,7 @@ impl FontContainer {
       let mut item = if let Some(&Some(cid)) = aliases.get(i) {
         Mapped {
           glyph: g,
-
+          width: self.cid_font.width(cid),
           code: PDFGlyph::Cid(cid),
           actual: false,
         }

@@ -2516,11 +2516,23 @@ fn clip_operators(pdf: &[u8]) -> usize {
     .count()
 }
 
-/// Counts text-show operators across the page content streams.
+/// One line can contain several text matrices and shows inside the same BT/ET.
+fn text_shows(pdf: &[u8]) -> impl Iterator<Item = Vec<u8>> {
+  content_lines(pdf).flat_map(|line| {
+    let mut start = 0;
+    let mut shows = Vec::new();
+    for (index, op) in line.windows(3).enumerate() {
+      if matches!(op, b")Tj" | b">Tj" | b"]TJ") {
+        shows.push(line[start..index + 3].to_vec());
+        start = index + 3;
+      }
+    }
+    shows
+  })
+}
+
 fn text_show_operators(pdf: &[u8]) -> usize {
-  content_lines(pdf)
-    .filter(|line| line.ends_with(b"TJ") || line.ends_with(b"Tj"))
-    .count()
+  text_shows(pdf).count()
 }
 
 /// Tagging a long table costs what its cells need, not what their object numbers spell out.
@@ -6448,9 +6460,7 @@ fn a_fixed_box_fills_its_page_counters() {
   let pdf = run_pdf_fixture("fixed-page-counters", |fonts| {
     paged(fonts, parse(doc), PageOptions::A4)
   });
-  let shown: Vec<Vec<u8>> = content_lines(&pdf)
-    .filter(|line| line.ends_with(b"TJ") || line.ends_with(b"Tj"))
-    .collect();
+  let shown: Vec<Vec<u8>> = text_shows(&pdf).collect();
 
   assert_eq!(
     inflated_text(&pdf).matches("/Count 2").count(),

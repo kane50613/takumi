@@ -2,14 +2,13 @@
 //! deflated a segment at a time.
 
 mod scanline;
-mod zlib;
 
 use std::{io, mem};
 
 pub use self::scanline::Pixels;
-use self::{scanline::Scanlines, zlib::compress_segmented};
+use self::scanline::Scanlines;
 use crate::resources::{
-  deflate::{Search, crc32},
+  deflate::{Search, compress_segmented, crc32},
   image_decoder::PNG_SIGNATURE,
   png_reader::ColorType,
 };
