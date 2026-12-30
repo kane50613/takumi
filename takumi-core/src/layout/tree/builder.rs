@@ -108,9 +108,8 @@ impl BoxBuilder {
   /// An element's own text, moved into a child so generated content can precede it or its
   /// content can align.
   fn generated_sibling_text(&mut self, parent_context: &BoxStyle, text: String) -> DraftId {
-    let (style, sizing, current_color) =
-      parent_context.resolve_pseudo_style(&MatchedDeclarationsView::default());
-    let context = BoxStyle::from_parent(parent_context, style, sizing, current_color);
+    let resolved = parent_context.resolve_pseudo_style(&MatchedDeclarationsView::default());
+    let context = BoxStyle::from_resolved(parent_context, Rc::new(resolved));
 
     self.text_item(context, text)
   }
@@ -892,19 +891,19 @@ impl PendingPseudo {
     parent_context: &BoxStyle,
     pseudo_matched: &MatchedDeclarationsView<'_>,
   ) -> Option<Self> {
-    let (mut style, sizing, current_color) = parent_context.resolve_pseudo_style(pseudo_matched);
+    let mut resolved = parent_context.resolve_pseudo_style(pseudo_matched);
 
-    if matches!(style.base_data.display, Display::None) {
+    if matches!(resolved.style.base_data.display, Display::None) {
       return None;
     }
 
-    let items = match take(&mut style.misc1_data_mut().content) {
+    let items = match take(&mut resolved.style.misc1_data_mut().content) {
       ContentValue::Items(items) => items,
       _ => return None,
     };
 
     Some(Self {
-      context: BoxStyle::from_parent(parent_context, style, sizing, current_color),
+      context: BoxStyle::from_resolved(parent_context, Rc::new(resolved)),
       items,
     })
   }
