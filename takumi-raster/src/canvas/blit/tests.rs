@@ -139,12 +139,12 @@ fn normal_rows_match_the_pixel_path() {
     }
     let mut target = Pixmap::new(canvas).unwrap();
     target.pixels_mut().copy_from_slice(&actual);
-    blit_paint_source_translation(
+    PaintSource::Pixmap(source.as_ref()).blit(
       &mut target.as_mut(),
-      source.as_ref().into(),
-      Point::new(-2.0, 1.0),
+      Point::new(-2, 1),
       BlendMode::Normal,
       clip,
+      None,
     );
     actual.copy_from_slice(target.pixels());
     for dest_y in bounds.top..bounds.bottom() {
