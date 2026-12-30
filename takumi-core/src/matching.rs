@@ -9,9 +9,9 @@ pub(crate) use container::{QueryContainer, QueryContainers, QueryFont};
 
 use element::{ArenaElement, StyleArena, StyleNode, text_of};
 use matcher::Matcher;
-use std::{collections::HashMap, ops::Deref, ptr, rc::Rc, sync::Arc};
+use std::{collections::HashMap, ptr, rc::Rc, sync::Arc};
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use selectors::{
   bloom::BloomFilter,
   matching::{QuirksMode, selector_may_match},
@@ -20,7 +20,7 @@ use selectors::{
 use smallvec::SmallVec;
 
 use crate::{
-  diagnostics::Warnings,
+  diagnostics::{WarningKind, Warnings},
   form_control::InputType,
   layout::node::Node,
   resources::cache::Allocation,
@@ -46,135 +46,290 @@ pub(crate) enum MatchRoot {
   InitialContainingBlock,
 }
 
-/// A matched declaration block: a stylesheet rule's, or the rule a `tw` utility compiles to.
-#[derive(Debug, Clone)]
-enum MatchedBlock<'a> {
-  Sheet(&'a StyleDeclarationBlock),
-  Tw(Arc<TwRule>),
-}
-
 /// A declaration block and its place in the cascade, as in Blink's `MatchedProperties`.
-#[derive(Debug, Clone)]
-pub(crate) struct MatchedProperties<'a> {
-  block: MatchedBlock<'a>,
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct MatchedProperties<'m> {
+  pub(crate) block: &'m StyleDeclarationBlock,
   pub(crate) layer: usize,
   /// Sheet rules in source order, then utilities in Tailwind order.
   pub(crate) position: usize,
 }
 
-impl Deref for MatchedProperties<'_> {
-  type Target = StyleDeclarationBlock;
+/// A block of a [`RuleTable`]: the place of its rule twice, plus one for the `!important` block of
+/// a sheet rule or the [`TwRule::preflight`] of a utility.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct BlockNumber(u32);
 
-  fn deref(&self) -> &StyleDeclarationBlock {
-    match &self.block {
-      MatchedBlock::Sheet(declarations) => declarations,
-      MatchedBlock::Tw(rule) => &rule.declarations,
+impl BlockNumber {
+  /// Past `u32` places all rules share one, as [`MatchedRule`] sorts them.
+  fn new(place: usize, second: bool) -> Self {
+    Self(u32::try_from(place).unwrap_or(u32::MAX) << 1 | u32::from(second))
+  }
+}
+
+/// The rules the lists of a render number: those of its sheets in source order, then the
+/// utilities of its nodes in Tailwind's order.
+#[derive(Debug, Default)]
+struct RuleTable<'a> {
+  sheets: Vec<TableSheet<'a>>,
+  /// How many rules the sheets hold.
+  sheet_rules: usize,
+  utilities: Vec<Arc<TwRule>>,
+  /// The named layers and the `tw` layer after them.
+  layers: usize,
+}
+
+#[derive(Debug)]
+struct TableSheet<'a> {
+  rules: &'a [StyleRule],
+  rule_offset: usize,
+  layer_offset: usize,
+}
+
+impl RuleTable<'_> {
+  fn properties(&self, number: BlockNumber) -> MatchedProperties<'_> {
+    let position = (number.0 >> 1) as usize;
+    let second = number.0 & 1 == 1;
+
+    if let Some(place) = position.checked_sub(self.sheet_rules) {
+      let rule = &self.utilities[place];
+
+      return match rule.preflight().filter(|_| second) {
+        Some(preflight) => MatchedProperties {
+          block: &preflight.declarations,
+          layer: 0,
+          position: 0,
+        },
+        None => MatchedProperties {
+          block: &rule.declarations,
+          layer: self.layers - 1,
+          position,
+        },
+      };
+    }
+
+    let sheet = self
+      .sheets
+      .partition_point(|sheet| sheet.rule_offset <= position)
+      - 1;
+    let sheet = &self.sheets[sheet];
+    let rule = &sheet.rules[position - sheet.rule_offset];
+
+    MatchedProperties {
+      block: if second {
+        &rule.important_declarations
+      } else {
+        &rule.normal_declarations
+      },
+      layer: rule
+        .layer_order
+        .map_or(self.layers, |layer| sheet.layer_offset + layer),
+      position,
     }
   }
 }
 
-/// Names a matched rule the same on every element of a render: a stylesheet rule by its position,
-/// a `tw` rule by its utility.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) enum RuleId {
-  Sheet(usize),
-  Tw(u64),
-}
-
-/// Declaration blocks that apply to one element, split by `!important`.
+/// The blocks that apply to one element or pseudo-element, the `!important` ones last. The
+/// elements of a render that match the same rules share one list.
 #[derive(Debug, Default, Clone)]
-pub(crate) struct MatchedDeclarationsView<'a> {
-  blocks: SmallVec<[MatchedProperties<'a>; 4]>,
+struct MatchedList {
+  blocks: Option<Rc<[BlockNumber]>>,
   important_start: usize,
 }
 
-impl<'a> MatchedDeclarationsView<'a> {
-  /// Blocks without `!important`, in cascade order.
-  pub(crate) fn normal(&self) -> &[MatchedProperties<'a>] {
-    &self.blocks[..self.important_start]
+/// Declaration blocks that apply to one element, split by `!important`.
+#[derive(Debug, Default, Clone, Copy)]
+pub(crate) struct MatchedDeclarationsView<'m> {
+  blocks: &'m [BlockNumber],
+  important_start: usize,
+  table: Option<&'m RuleTable<'m>>,
+}
+
+impl<'m> MatchedDeclarationsView<'m> {
+  /// The blocks marked `!important`, or the ones without it, in cascade order.
+  pub(crate) fn blocks(
+    &self,
+    important: bool,
+  ) -> impl Iterator<Item = MatchedProperties<'m>> + use<'m> {
+    let (normal, last) = self.blocks.split_at(self.important_start);
+    let blocks = if important { last } else { normal };
+
+    self
+      .table
+      .into_iter()
+      .flat_map(move |table| blocks.iter().map(|&number| table.properties(number)))
   }
 
-  /// Blocks marked `!important`, in cascade order.
-  pub(crate) fn important(&self) -> &[MatchedProperties<'a>] {
-    &self.blocks[self.important_start..]
+  /// Names what it holds among the views of the same render.
+  pub(crate) fn id(&self) -> MatchedListId {
+    MatchedListId(ptr::from_ref(self.blocks).cast(), self.important_start)
+  }
+}
+
+/// The address of a list of matched blocks and where its `!important` ones start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct MatchedListId(*const (), usize);
+
+/// How many matched blocks the lists of one render hold, 128 MiB of them.
+const MAX_MATCHED_BLOCKS: usize = 1 << 25;
+
+/// The lists of blocks the elements of a render matched, each once.
+struct MatchedLists {
+  lists: FxHashSet<Rc<[BlockNumber]>>,
+  /// The list being looked up.
+  current: Vec<BlockNumber>,
+  /// How many more blocks the lists may hold, none once a list found no room.
+  room: Option<usize>,
+}
+
+impl MatchedLists {
+  fn new(room: usize) -> Self {
+    Self {
+      lists: FxHashSet::default(),
+      current: Vec::new(),
+      room: Some(room),
+    }
   }
 
-  /// Each block's rule and whether it is `!important`, which name the same block on every element.
-  pub(crate) fn rules(&self) -> impl ExactSizeIterator<Item = (RuleId, bool)> {
-    self.blocks.iter().enumerate().map(|(index, matched)| {
-      let id = match &matched.block {
-        MatchedBlock::Sheet(_) => RuleId::Sheet(matched.position),
-        MatchedBlock::Tw(rule) => RuleId::Tw(rule.id),
-      };
-      (id, index >= self.important_start)
-    })
+  /// Takes `rules` as one list in cascade order, empty when it finds no room.
+  fn take(&mut self, rules: &mut Vec<MatchedRule>) -> MatchedList {
+    if rules.is_empty() {
+      return MatchedList::default();
+    }
+
+    sort_by_key(rules, |rule| rule.sort_key);
+
+    let important_start = rules.partition_point(|rule| rule.sort_key < MatchedRule::IMPORTANT);
+
+    self.current.clear();
+    self.current.extend(rules.drain(..).map(|rule| rule.block));
+
+    let blocks = if let Some(blocks) = self.lists.get(self.current.as_slice()) {
+      Rc::clone(blocks)
+    } else {
+      self.room = self
+        .room
+        .and_then(|room| room.checked_sub(self.current.len()));
+
+      if self.room.is_none() {
+        return MatchedList::default();
+      }
+
+      let blocks: Rc<[BlockNumber]> = self.current.as_slice().into();
+
+      self.lists.insert(Rc::clone(&blocks));
+      blocks
+    };
+
+    MatchedList {
+      blocks: Some(blocks),
+      important_start,
+    }
   }
+}
+
+/// What each node of a tree matched, in tree order.
+#[derive(Debug, Default)]
+pub(crate) struct MatchedDeclarations<'a> {
+  nodes: Vec<NodeMatches>,
+  table: RuleTable<'a>,
+}
+
+impl MatchedDeclarations<'_> {
+  pub(crate) fn get(&self, source_order: usize) -> Option<NodeMatchedDeclarations<'_>> {
+    self
+      .nodes
+      .get(source_order)
+      .map(|node| NodeMatchedDeclarations {
+        node,
+        table: &self.table,
+      })
+  }
+
+  #[cfg(test)]
+  pub(crate) fn iter(&self) -> impl Iterator<Item = NodeMatchedDeclarations<'_>> {
+    (0..self.nodes.len()).filter_map(|source_order| self.get(source_order))
+  }
+}
+
+/// The lists of an element and of any matched `::before` / `::after` pseudo-elements.
+#[derive(Debug, Default, Clone)]
+struct NodeMatches {
+  element: MatchedList,
+  /// Boxed, as few elements have one and every node of the tree holds this.
+  before: Option<Box<MatchedList>>,
+  after: Option<Box<MatchedList>>,
+  unchecked_radio: bool,
 }
 
 /// Per-node matching result: the element's own declarations plus declarations
 /// for any matched `::before` / `::after` pseudo-elements.
-#[derive(Debug, Default, Clone)]
-pub(crate) struct NodeMatchedDeclarations<'a> {
-  element: MatchedDeclarationsView<'a>,
-  /// Boxed, as few elements have one and every node of the tree holds this.
-  before: Option<Box<MatchedDeclarationsView<'a>>>,
-  after: Option<Box<MatchedDeclarationsView<'a>>>,
-  /// A radio button whose `checked` a later one of its group overrides or the node lacks.
-  pub(crate) unchecked_radio: bool,
+#[derive(Clone, Copy)]
+pub(crate) struct NodeMatchedDeclarations<'m> {
+  node: &'m NodeMatches,
+  table: &'m RuleTable<'m>,
 }
 
-impl<'a> NodeMatchedDeclarations<'a> {
+impl<'m> NodeMatchedDeclarations<'m> {
+  fn view(&self, list: &'m MatchedList) -> MatchedDeclarationsView<'m> {
+    MatchedDeclarationsView {
+      blocks: list.blocks.as_deref().unwrap_or_default(),
+      important_start: list.important_start,
+      table: Some(self.table),
+    }
+  }
+
   /// Declarations matching the element itself.
-  pub fn element(&self) -> &MatchedDeclarationsView<'a> {
-    &self.element
+  pub(crate) fn element(&self) -> MatchedDeclarationsView<'m> {
+    self.view(&self.node.element)
   }
 
   /// Declarations matching the element's `::before`, if any rule targeted it.
-  pub fn before(&self) -> Option<&MatchedDeclarationsView<'a>> {
-    self.before.as_deref()
+  pub(crate) fn before(&self) -> Option<MatchedDeclarationsView<'m>> {
+    self.node.before.as_deref().map(|list| self.view(list))
   }
 
   /// Declarations matching the element's `::after`, if any rule targeted it.
-  pub fn after(&self) -> Option<&MatchedDeclarationsView<'a>> {
-    self.after.as_deref()
+  pub(crate) fn after(&self) -> Option<MatchedDeclarationsView<'m>> {
+    self.node.after.as_deref().map(|list| self.view(list))
+  }
+
+  /// Whether it is a radio button whose `checked` a later one of its group overrides or the node
+  /// lacks.
+  pub(crate) fn unchecked_radio(&self) -> bool {
+    self.node.unchecked_radio
   }
 }
 
 #[derive(Debug, Clone)]
-struct MatchedRule<'a> {
+struct MatchedRule {
   sort_key: u128,
-  properties: MatchedProperties<'a>,
+  block: BlockNumber,
 }
 
-impl<'a> MatchedRule<'a> {
+impl MatchedRule {
   const IMPORTANT: u128 = 1 << 112;
 
   /// Blink's `MatchedRule::SortKey` and position, with importance and 32-bit layer order.
   fn new(
-    properties: MatchedProperties<'a>,
+    block: BlockNumber,
+    (layer, position): (usize, usize),
     important: bool,
     layers: usize,
     specificity: u32,
     proximity: u32,
   ) -> Self {
-    let layer = if important {
-      layers - properties.layer
-    } else {
-      properties.layer
-    };
+    let layer = if important { layers - layer } else { layer };
     let layer = u32::try_from(layer).unwrap_or(u32::MAX);
     let proximity = u16::MAX - u16::try_from(proximity).unwrap_or(u16::MAX);
-    let position = u32::try_from(properties.position).unwrap_or(u32::MAX);
+    let position = u32::try_from(position).unwrap_or(u32::MAX);
     let sort_key = (if important { Self::IMPORTANT } else { 0 })
       | (u128::from(layer) << 80)
       | (u128::from(specificity) << 48)
       | (u128::from(proximity) << 32)
       | u128::from(position);
 
-    Self {
-      sort_key,
-      properties,
-    }
+    Self { sort_key, block }
   }
 }
 
@@ -431,7 +586,7 @@ pub(crate) fn match_stylesheets_view<'a>(
   stylesheets: &[&'a StyleSheet],
   viewport: Viewport,
   tailwind: &TailwindCache,
-) -> Vec<NodeMatchedDeclarations<'a>> {
+) -> MatchedDeclarations<'a> {
   match_stylesheets_in_containers(
     (root, MatchRoot::Element),
     stylesheets,
@@ -455,7 +610,7 @@ pub(crate) fn match_stylesheets_in_containers<'a>(
   containers: Option<&QueryContainers>,
   document_lang: Option<&str>,
   warnings: &Warnings,
-) -> Vec<NodeMatchedDeclarations<'a>> {
+) -> MatchedDeclarations<'a> {
   let mut placements = Vec::with_capacity(stylesheets.len());
   let (mut rule_offset, mut layer_offset) = (0, 0);
 
@@ -477,7 +632,7 @@ pub(crate) fn match_stylesheets_in_containers<'a>(
 
   let arena = StyleArena::new(root, document_lang, root_kind, tailwind);
   let node_count = arena.nodes.len();
-  let mut per_node = vec![NodeMatchedDeclarations::default(); node_count];
+  let mut per_node = vec![NodeMatches::default(); node_count];
 
   for (index, matched) in per_node.iter_mut().enumerate() {
     let element = arena.element(index);
@@ -485,7 +640,7 @@ pub(crate) fn match_stylesheets_in_containers<'a>(
     matched.unchecked_radio =
       InputType::of(element.node()) == Some(InputType::Radio) && !element.is_checked();
   }
-  let (tw_order, reaching_tw_rules) = tw_rule_order(&arena, tailwind);
+  let (tw_order, reaching_tw_rules, utilities) = tw_rule_order(&arena, tailwind);
   // A sheet rule or a utility reaching past its owner can give any element's pseudo-element
   // `content`.
   let shared_pseudo_content = placements
@@ -496,6 +651,19 @@ pub(crate) fn match_stylesheets_in_containers<'a>(
       .any(|reaching| reaching.rule.sets_pseudo_content());
   // The named layers, then the `tw` layer, declared last.
   let layers = layer_offset + 1;
+  let table = RuleTable {
+    sheets: placements
+      .iter()
+      .map(|placement| TableSheet {
+        rules: placement.sheet.rules(),
+        rule_offset: placement.rule_offset,
+        layer_offset: placement.layer_offset,
+      })
+      .collect(),
+    sheet_rules: rule_offset,
+    utilities,
+    layers,
+  };
 
   // Every distinct media query list gates some rule, so none matching means no
   // stylesheet rule applies. Without utilities either, skip the matching walk.
@@ -504,11 +672,15 @@ pub(crate) fn match_stylesheets_in_containers<'a>(
     .all(|placement| !placement.matching_media.contains(&true))
     && tw_order.is_empty()
   {
-    return per_node;
+    return MatchedDeclarations {
+      nodes: per_node,
+      table,
+    };
   }
 
   // Indexed by `SelectorTarget`, each emptied into the node's view once it is matched.
-  let mut node_rules: [Vec<MatchedRule<'a>>; 3] = Default::default();
+  let mut node_rules: [Vec<MatchedRule>; 3] = Default::default();
+  let mut lists = MatchedLists::new(MAX_MATCHED_BLOCKS);
 
   let mut ancestor_bloom_filter = BloomFilter::new();
   let mut ancestor_stack: Vec<usize> = Vec::new();
@@ -679,14 +851,29 @@ pub(crate) fn match_stylesheets_in_containers<'a>(
 
     let [element_rules, before, after] = &mut node_rules;
 
-    finalize_bucket(element_rules, &mut matched.element);
-    matched.before = take_pseudo_bucket(before).map(Box::new);
-    matched.after = take_pseudo_bucket(after).map(Box::new);
+    matched.element = lists.take(element_rules);
+    matched.before = take_pseudo_bucket(before, &mut lists, &table);
+    matched.after = take_pseudo_bucket(after, &mut lists, &table);
+
+    if lists.room.is_none() {
+      warnings.push_once("matched rules", || WarningKind::DroppedValue {
+        message: format!(
+          "left out the rules of the elements from the {}th on, since the elements before match \
+           more than {MAX_MATCHED_BLOCKS} rules in different sets.",
+          i + 1
+        ),
+      });
+      break;
+    }
+
     ancestor_stack.push(i);
     arena.nodes[i].add_hashes(&mut ancestor_bloom_filter);
   }
 
-  per_node
+  MatchedDeclarations {
+    nodes: per_node,
+    table,
+  }
 }
 
 /// The roots of each `@scope` rule along the ancestor chain of the element being matched, so that
@@ -899,14 +1086,14 @@ fn selector_target(selector: &Selector<SelectorImpl>) -> Option<SelectorTarget> 
 
 /// Records `rule`'s blocks in `bucket` at the specificity and scope proximity it matched with,
 /// when one of its selectors matched.
-fn record_matches<'a>(
+fn record_matches(
   warnings: &Warnings,
-  rule: &'a StyleRule,
+  rule: &StyleRule,
   source_order: usize,
   layer_offset: usize,
   layers: usize,
   best_specificity: Option<(u32, u32)>,
-  bucket: &mut Vec<MatchedRule<'a>>,
+  bucket: &mut Vec<MatchedRule>,
 ) {
   let Some((specificity, proximity)) = best_specificity else {
     return;
@@ -921,11 +1108,8 @@ fn record_matches<'a>(
   ] {
     if !declarations.is_empty() {
       bucket.push(MatchedRule::new(
-        MatchedProperties {
-          block: MatchedBlock::Sheet(declarations),
-          layer: layer.unwrap_or(layers),
-          position: source_order,
-        },
+        BlockNumber::new(source_order, important),
+        (layer.unwrap_or(layers), source_order),
         important,
         layers,
         specificity,
@@ -937,34 +1121,27 @@ fn record_matches<'a>(
 
 /// Records the rule `tw_rule` compiles to in `bucket` at the specificity it matched with, in the
 /// `tw` layer, the last of `layers`.
-fn record_tw_match<'a>(
+fn record_tw_match(
   tw_rule: &Arc<TwRule>,
   specificity: u32,
   source_order: usize,
   layers: usize,
-  bucket: &mut Vec<MatchedRule<'a>>,
+  bucket: &mut Vec<MatchedRule>,
 ) {
-  if let Some(preflight) = tw_rule.preflight() {
+  if tw_rule.preflight().is_some() {
     // The lowest key, and in front of the author rules that share it, since the sort is stable.
     bucket.insert(
       0,
       MatchedRule {
         sort_key: 0,
-        properties: MatchedProperties {
-          block: MatchedBlock::Tw(Arc::clone(preflight)),
-          layer: 0,
-          position: 0,
-        },
+        block: BlockNumber::new(source_order, true),
       },
     );
   }
 
   bucket.push(MatchedRule::new(
-    MatchedProperties {
-      block: MatchedBlock::Tw(Arc::clone(tw_rule)),
-      layer: layers - 1,
-      position: source_order,
-    },
+    BlockNumber::new(source_order, false),
+    (layers - 1, source_order),
     tw_rule.important,
     layers,
     specificity,
@@ -972,26 +1149,16 @@ fn record_tw_match<'a>(
   ));
 }
 
-fn finalize_bucket<'a>(
-  rules: &mut Vec<MatchedRule<'a>>,
-  matched: &mut MatchedDeclarationsView<'a>,
-) {
-  sort_by_key(rules, |rule| rule.sort_key);
-
-  matched.blocks.reserve(rules.len());
-  for rule in rules.drain(..) {
-    if rule.sort_key < MatchedRule::IMPORTANT {
-      matched.important_start += 1;
-    }
-    matched.blocks.push(rule.properties);
-  }
-}
-
-fn take_pseudo_bucket<'a>(rules: &mut Vec<MatchedRule<'a>>) -> Option<MatchedDeclarationsView<'a>> {
+fn take_pseudo_bucket(
+  rules: &mut Vec<MatchedRule>,
+  lists: &mut MatchedLists,
+  table: &RuleTable<'_>,
+) -> Option<Box<MatchedList>> {
   // `content` does not inherit, and its initial `normal` computes to `none` on these pseudo-elements.
   let sets_content = rules.iter().any(|rule| {
-    rule
-      .properties
+    table
+      .properties(rule.block)
+      .block
       .iter()
       .any(|declaration| declaration.affects(LonghandId::Content))
   });
@@ -1000,9 +1167,7 @@ fn take_pseudo_bucket<'a>(rules: &mut Vec<MatchedRule<'a>>) -> Option<MatchedDec
     rules.clear();
     return None;
   }
-  let mut view = MatchedDeclarationsView::default();
-  finalize_bucket(rules, &mut view);
-  Some(view)
+  Some(Box::new(lists.take(rules)))
 }
 
 /// The places of the rules `tw` utilities in `arena` compile to, in Tailwind's sort of them: the
@@ -1011,7 +1176,11 @@ fn take_pseudo_bucket<'a>(rules: &mut Vec<MatchedRule<'a>>) -> Option<MatchedDec
 fn tw_rule_order<'a>(
   arena: &StyleArena<'a>,
   tailwind: &TailwindCache,
-) -> (FxHashMap<u64, usize>, Vec<ReachingTwRule<'a>>) {
+) -> (
+  FxHashMap<u64, usize>,
+  Vec<ReachingTwRule<'a>>,
+  Vec<Arc<TwRule>>,
+) {
   let mut rules: FxHashMap<u64, &'a Arc<TwRule>> = FxHashMap::default();
 
   for style_node in &arena.nodes {
@@ -1038,13 +1207,14 @@ fn tw_rule_order<'a>(
       _ => None,
     })
     .collect();
+  let utilities = sorted.iter().map(|&rule| Arc::clone(rule)).collect();
   let order = sorted
     .into_iter()
     .enumerate()
     .map(|(place, rule)| (rule.id, place))
     .collect();
 
-  (order, reaching)
+  (order, reaching, utilities)
 }
 
 /// A `tw` rule whose selector reaches past its owner, which every element is matched against, with
@@ -1058,7 +1228,10 @@ struct ReachingTwRule<'a> {
 mod tests {
   use std::{collections::BTreeMap, sync::Arc};
 
-  use super::{MatchRoot, Matcher, ScopeRoots, StyleArena};
+  use super::{
+    BlockNumber, MatchRoot, MatchedLists, MatchedProperties, MatchedRule, Matcher, ScopeRoots,
+    StyleArena, match_stylesheets_view,
+  };
   use crate::{
     context::{BoxStyle, RenderResources},
     layout::{node::Node, tree::Boxes},
@@ -1078,6 +1251,88 @@ mod tests {
         .viewport(Viewport::default())
         .build(),
     )
+  }
+
+  #[test]
+  fn elements_that_match_the_same_rules_share_one_list() {
+    let sheet =
+      StyleSheet::parse("i { top: 0 } i { left: 0 !important } .a { top: 1px }").expect("parses");
+    let element = |class_name: &str| {
+      Node::container([])
+        .with_tag_name("i")
+        .with_class_name(class_name)
+    };
+    let root = Node::container([element("a"), element("b"), element("a"), element("")]);
+    let cache = Cache::default();
+    let matched = match_stylesheets_view(&root, &[&sheet], Viewport::default(), cache.tailwind());
+    let ids: Vec<_> = matched.iter().map(|node| node.element().id()).collect();
+
+    assert_eq!(ids[1], ids[3]);
+    assert_eq!(ids[2], ids[4]);
+    assert_ne!(ids[1], ids[2]);
+    let first = matched.get(1).unwrap().element();
+
+    assert_eq!(first.blocks(false).count(), 2);
+    assert_eq!(first.blocks(true).count(), 1);
+
+    let mut lists = MatchedLists::new(3);
+    let mut take = |blocks: &[usize]| {
+      let mut rules = blocks
+        .iter()
+        .map(|&place| MatchedRule {
+          sort_key: 0,
+          block: BlockNumber::new(place, false),
+        })
+        .collect();
+
+      lists.take(&mut rules).blocks.map(|blocks| blocks.len())
+    };
+
+    // The second list finds room for one block of its two, and the first is still shared.
+    assert_eq!(
+      [take(&[0, 1]), take(&[0, 2]), take(&[0, 1])],
+      [Some(2), None, Some(2)]
+    );
+  }
+
+  /// Each number reads the rule it was made from, whatever sheet or utility that is.
+  #[test]
+  fn a_block_number_finds_its_rule_layer_and_place() {
+    let [first, second] = [
+      "i { top: 0 }",
+      "@layer x { i { left: 0; right: 0 !important } }",
+    ]
+    .map(|css| StyleSheet::parse(css).expect("parses"));
+    let root = Node::container([])
+      .with_tag_name("i")
+      .with_tw("border-solid".parse().expect("a class list parses"));
+    let cache = Cache::default();
+    let matched = match_stylesheets_view(
+      &root,
+      &[&first, &second],
+      Viewport::default(),
+      cache.tailwind(),
+    );
+    let element = matched.get(0).unwrap().element();
+    let places = |blocks: Vec<MatchedProperties<'_>>| {
+      blocks
+        .iter()
+        .map(|matched| {
+          (
+            matched.layer,
+            matched.position,
+            matched.block.iter().count() > 0,
+          )
+        })
+        .collect::<Vec<_>>()
+    };
+
+    // The preflight of the utility, the layered rule, the utility, then the rule outside a layer.
+    assert_eq!(
+      places(element.blocks(false).collect()),
+      [(0, 0, true), (0, 1, true), (1, 2, true), (2, 0, true)]
+    );
+    assert_eq!(places(element.blocks(true).collect()), [(0, 1, true)]);
   }
 
   #[test]

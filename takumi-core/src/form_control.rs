@@ -479,8 +479,8 @@ mod tests {
     );
     tree_order(root)
       .iter()
-      .zip(&matched)
-      .filter(|(_, matched)| !matched.element().normal().is_empty())
+      .zip(matched.iter())
+      .filter(|(_, matched)| matched.element().blocks(false).next().is_some())
       .filter_map(|(node, _)| node.id().map(str::to_owned))
       .collect()
   }

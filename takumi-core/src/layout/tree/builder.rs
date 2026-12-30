@@ -23,7 +23,7 @@ use crate::{
     text_control::{TextControl, TextControlBox},
   },
   matching::{
-    MatchRoot, MatchedDeclarationsView, NodeMatchedDeclarations, QueryContainer, QueryContainers,
+    MatchRoot, MatchedDeclarations, MatchedDeclarationsView, QueryContainer, QueryContainers,
     QueryFont, match_stylesheets_in_containers,
   },
   style::{
@@ -109,7 +109,7 @@ impl BoxBuilder {
   /// An element's own text, moved into a child so generated content can precede it or its
   /// content can align.
   fn generated_sibling_text(&mut self, parent_context: &BoxStyle, text: String) -> DraftId {
-    let resolved = parent_context.resolve_pseudo_style(&MatchedDeclarationsView::default());
+    let resolved = parent_context.resolve_pseudo_style(MatchedDeclarationsView::default());
     let context = BoxStyle::from_resolved(parent_context, Rc::new(resolved));
 
     self.text_item(context, text)
@@ -589,7 +589,7 @@ impl BoxBuilder {
     &mut self,
     parent_context: &BoxStyle,
     root: Node,
-    matched_declarations: &[NodeMatchedDeclarations<'_>],
+    matched_declarations: &MatchedDeclarations<'_>,
     containers: Option<&QueryContainers>,
     root_blockifies_children: bool,
     list_item_counts: &mut ListItemCounts,
@@ -894,7 +894,7 @@ fn block_style(context: &ResolvedStyle) -> Rc<LayoutStyle> {
 /// counters in scope, and the item count of each list that numbers its items from it.
 struct TreeWalk<'a, 'm> {
   styles: MatchedStyleCache,
-  matched_declarations: &'a [NodeMatchedDeclarations<'m>],
+  matched_declarations: &'a MatchedDeclarations<'m>,
   containers: Option<&'a QueryContainers>,
   source_cursor: usize,
   counters: CountersAttachmentContext,
@@ -911,7 +911,7 @@ impl PendingPseudo {
   /// The pseudo-element `pseudo_matched` styles under `parent_context`, when it generates a box.
   pub(super) fn resolve(
     parent_context: &BoxStyle,
-    pseudo_matched: &MatchedDeclarationsView<'_>,
+    pseudo_matched: MatchedDeclarationsView<'_>,
   ) -> Option<Self> {
     let mut resolved = parent_context.resolve_pseudo_style(pseudo_matched);
 
@@ -1010,7 +1010,7 @@ impl PendingBox {
         *checked &= !walk
           .matched_declarations
           .get(source_order)
-          .is_some_and(|matched| matched.unchecked_radio);
+          .is_some_and(|matched| matched.unchecked_radio());
       }
       context.control = Some(control);
       adjust_control(&mut context, control);

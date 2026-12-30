@@ -9,7 +9,7 @@ use smallvec::SmallVec;
 use crate::{
   context::{BoxStyle, ResolvedStyle},
   layout::node::NodeStyleLayers,
-  matching::{MatchedDeclarationsView, RuleId},
+  matching::{MatchedDeclarationsView, MatchedListId},
   style::{AbsoluteColorKey, Style},
 };
 
@@ -24,7 +24,7 @@ const MAX_COMPARED: usize = 16;
 /// which Blink's key also hashes to keep a key's entries few.
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub(crate) struct MatchedStyleKey {
-  rules: SmallVec<[(RuleId, bool); 8]>,
+  rules: MatchedListId,
   /// Elements with the same `style` share one, which the entries keep alive.
   inline: Option<*const Style>,
   parent_color: AbsoluteColorKey,
@@ -34,12 +34,12 @@ pub(crate) struct MatchedStyleKey {
 impl MatchedStyleKey {
   /// The key of a box with `layers` that matched `matched` under `parent`.
   pub(crate) fn new(
-    matched: &MatchedDeclarationsView<'_>,
+    matched: MatchedDeclarationsView<'_>,
     layers: &NodeStyleLayers,
     parent: &ResolvedStyle,
   ) -> Self {
     Self {
-      rules: matched.rules().collect(),
+      rules: matched.id(),
       inline: layers.inline.as_ref().map(Arc::as_ptr),
       parent_color: parent.current_color().key(),
       parent_font_size: parent.cascade_sizing().font_size.to_bits(),
