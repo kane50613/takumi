@@ -2,14 +2,14 @@
 
 use crate::{
   geometry::Point,
-  layout::{constraint_space::ConstraintSpace, logical_rect::LogicalOffset, tree::RenderNode},
+  layout::{constraint_space::ConstraintSpace, logical_rect::LogicalOffset, tree::BoxRef},
   layout_unit::LayoutUnit,
   style::{Direction, Length},
 };
 
 impl ConstraintSpace {
   /// Blink's `ComputeRelativeOffsetForInline`, line-left and down.
-  pub(crate) fn compute_relative_offset_for_inline(&self, node: &RenderNode) -> LogicalOffset {
+  pub(crate) fn compute_relative_offset_for_inline(&self, node: BoxRef<'_>) -> LogicalOffset {
     let offset = compute_relative_offset(
       node,
       self.direction,
@@ -30,7 +30,7 @@ impl ConstraintSpace {
 
 /// Blink's `ComputeRelativeOffset`.
 pub(crate) fn compute_relative_offset(
-  node: &RenderNode,
+  node: BoxRef<'_>,
   direction: Direction,
   inline_size: Option<f32>,
   block_size: Option<f32>,

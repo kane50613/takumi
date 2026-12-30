@@ -11,7 +11,7 @@ impl<'c> LineBreaker<'_, '_, 'c> {
   pub(in crate::layout::inline) fn current_context(&self) -> &'c BoxStyle {
     self
       .items_data
-      .break_token_context(self.current_style, &self.node.block.context)
+      .break_token_context(self.current_style, &self.node.block.get().context)
   }
 
   /// Blink's `SetCurrentStyle`.

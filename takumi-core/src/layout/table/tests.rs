@@ -3,10 +3,10 @@ use std::{collections::BTreeMap, sync::Arc};
 use crate::{
   context::{BoxStyle, RenderResources},
   fonts::shaping::testing::{GEIST, register},
-  geometry::{AvailableSpace, ComputedLayout, NodeId, Point, Size},
+  geometry::{AvailableSpace, ComputedLayout, Point, Size},
   layout::{
     node::Node,
-    tree::{LayoutResults, RenderNode},
+    tree::{BoxId, BoxRef, Boxes, LayoutResults},
   },
   resources::font::Fonts,
   style::{SizingContext, StyleSheet},
@@ -28,7 +28,7 @@ const STYLESHEET: &str = r"
 ";
 
 /// The render tree of `root`, its displays from [`STYLESHEET`] and `css`.
-fn render(root: Node, css: &str) -> RenderNode {
+fn render(root: Node, css: &str) -> Boxes {
   let stylesheet = StyleSheet::parse(&format!("{STYLESHEET}{css}")).expect("stylesheet parses");
   let mut fonts = Fonts::default();
 
@@ -43,7 +43,7 @@ fn render(root: Node, css: &str) -> RenderNode {
       .build(),
   );
 
-  RenderNode::from_node(&context, root)
+  Boxes::from_node(&context, root)
 }
 
 /// A box with an id, laid out.
@@ -57,15 +57,15 @@ struct Placed {
 }
 
 /// Each box with an id, laid out in `width`.
-fn boxes(root: &RenderNode, width: f32) -> BTreeMap<String, Placed> {
+fn boxes(root: &Boxes, width: f32) -> BTreeMap<String, Placed> {
   fn collect(
-    node: &RenderNode,
-    node_id: NodeId,
+    node: BoxRef<'_>,
+    node_id: BoxId,
     origin: Point<f32>,
     results: &LayoutResults,
     boxes: &mut BTreeMap<String, Placed>,
   ) {
-    let layout = results.layout(node_id).expect("layout");
+    let layout = results.layout(node_id);
     let at = origin + layout.location;
 
     if let Some(id) = node.node.as_ref().and_then(|node| node.id()) {
@@ -74,20 +74,12 @@ fn boxes(root: &RenderNode, width: f32) -> BTreeMap<String, Placed> {
         Placed {
           origin: at,
           layout,
-          hidden: results.view().is_hidden_for_paint(node_id),
+          hidden: results.is_hidden_for_paint(node_id),
         },
       );
     }
-    for child in results.box_children(node_id).expect("children") {
-      if let Some(render) = node
-        .children
-        .as_deref()
-        .unwrap_or_default()
-        .get(child.render_index)
-        && render.order - node.order == usize::from(child.node_id) - usize::from(node_id)
-      {
-        collect(render, child.node_id, at, results, boxes);
-      }
+    for child in results.children_of(node) {
+      collect(child, child.id, at, results, boxes);
     }
   }
 
@@ -100,7 +92,7 @@ fn boxes(root: &RenderNode, width: f32) -> BTreeMap<String, Placed> {
   );
   let mut boxes = BTreeMap::new();
 
-  collect(root, NodeId::ROOT, Point::ZERO, &results, &mut boxes);
+  collect(root.root(), BoxId::ROOT, Point::ZERO, &results, &mut boxes);
   boxes
 }
 

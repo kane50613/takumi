@@ -6,7 +6,8 @@ use crate::{
   context::{BoxStyle, ResolvedStyle},
   layout::{
     node::{HtmlTag, html_integer::parse_clamped_non_negative_integer},
-    tree::{NodeOrigin, RenderNode},
+    table::borders::TableBorders,
+    tree::{BoxBuilder, BoxId, BoxRef, DraftId, LayoutBox, NodeOrigin},
   },
   style::{BorderCollapse, ComputedStyle, Display},
 };
@@ -70,93 +71,109 @@ impl TableRole {
   }
 }
 
-impl RenderNode {
+impl LayoutBox {
   /// Whether a box `context` styles places its children as table parts: a table, row group, row,
   /// column group, or column.
   pub(in crate::layout) fn holds_table_parts(context: &ResolvedStyle) -> bool {
     TableRole::of(context.style.base_data.display).is_some()
   }
+}
 
+impl BoxBuilder {
   /// `children` of a table part, each in a parent that accepts it, as Blink's
-  /// `LayoutBlock::AddChild` wraps them; `None` for any other display.
+  /// `LayoutBlock::AddChild` wraps them, and as they are for any other display.
   pub(in crate::layout) fn fix_up_table_children(
+    &mut self,
     context: &mut BoxStyle,
-    children: Vec<RenderNode>,
-  ) -> Option<Vec<RenderNode>> {
-    let role = TableRole::of(context.style.base_data.display)?;
+    children: Vec<DraftId>,
+  ) -> Vec<DraftId> {
+    let Some(role) = TableRole::of(context.style.base_data.display) else {
+      return children;
+    };
     let mut fixed = Vec::with_capacity(children.len());
     let mut run = Vec::new();
 
     for child in children {
       // Blink's `CanHaveWhitespaceChildren`: white space a table part holds renders only after
       // text, approximated as inside a run already wrapped, or when it preserves its spaces.
-      if child.is_collapsible_whitespace_only_text_node() && run.is_empty() {
+      if self[child].is_collapsible_whitespace_only_text_node() && run.is_empty() {
         continue;
       }
 
-      if role.accepts(child.context.style.base_data.display) {
-        Self::flush_wrapped_run(context, role, &mut run, &mut fixed);
+      if role.accepts(self[child].context.style.base_data.display) {
+        self.flush_wrapped_run(context, role, &mut run, &mut fixed);
         fixed.push(child);
       } else if role.wrapper().is_some() {
         run.push(child);
       }
     }
 
-    Self::flush_wrapped_run(context, role, &mut run, &mut fixed);
+    self.flush_wrapped_run(context, role, &mut run, &mut fixed);
 
     if role == TableRole::Table
       && context.style.inherited_data.border_collapse == BorderCollapse::Collapse
     {
-      let sections = fixed
-        .iter_mut()
-        .filter(|child| child.context.style.base_data.display.is_table_section());
+      for &section in &fixed {
+        if !self[section]
+          .context
+          .style
+          .base_data
+          .display
+          .is_table_section()
+        {
+          continue;
+        }
+        for row in self.children(section).to_vec() {
+          for index in 0..self.children(row).len() {
+            let cell = self.children(row)[index];
 
-      for section in sections {
-        for row in section.children.as_deref_mut().into_iter().flatten() {
-          for cell in row.children.as_deref_mut().into_iter().flatten() {
-            cell.context.collapsed_borders = true;
+            self[cell].context.collapsed_borders = true;
           }
         }
       }
       context.collapsed_borders = true;
     }
 
-    Some(fixed)
+    fixed
   }
 
   fn flush_wrapped_run(
+    &mut self,
     context: &BoxStyle,
     role: TableRole,
-    run: &mut Vec<RenderNode>,
-    fixed: &mut Vec<RenderNode>,
+    run: &mut Vec<DraftId>,
+    fixed: &mut Vec<DraftId>,
   ) {
     let Some(display) = role.wrapper().filter(|_| {
       run
         .iter()
-        .any(|child| !child.is_collapsible_whitespace_only_text_node())
+        .any(|&child| !self[child].is_collapsible_whitespace_only_text_node())
     }) else {
       run.clear();
       return;
     };
-    let mut wrapper = Self::anonymous_table_box(context, display, Vec::new());
-
-    wrapper.children = Some(Self::normalize_children(
-      &mut wrapper.context,
-      take(run).into_boxed_slice(),
-      false,
-    ));
-    fixed.push(wrapper);
+    fixed.push(self.push_table_box(context, display, take(run)));
   }
 
   /// Wraps each run of table parts outside a table in an anonymous table, as Blink's
   /// `LayoutObject::AddChild` does.
   pub(in crate::layout) fn wrap_orphan_table_parts(
+    &mut self,
     parent: &BoxStyle,
-    children: Box<[RenderNode]>,
-  ) -> Box<[RenderNode]> {
-    let is_part = |child: &RenderNode| child.context.style.base_data.display.is_table_part();
+    children: Vec<DraftId>,
+  ) -> Vec<DraftId> {
+    let is_part = |builder: &Self, child: DraftId| {
+      builder[child]
+        .context
+        .style
+        .base_data
+        .display
+        .is_table_part()
+    };
 
-    if TableRole::of(parent.style.base_data.display).is_some() || !children.iter().any(is_part) {
+    if TableRole::of(parent.style.base_data.display).is_some()
+      || !children.iter().any(|&child| is_part(self, child))
+    {
       return children;
     }
 
@@ -169,83 +186,76 @@ impl RenderNode {
     let mut run = Vec::new();
     // Collapsible white space between two parts belongs to neither, and goes.
     let mut gap = Vec::new();
-    let flush = |run: &mut Vec<RenderNode>, wrapped: &mut Vec<RenderNode>| {
-      if run.is_empty() {
-        return;
+    let flush = |builder: &mut Self, run: &mut Vec<DraftId>, wrapped: &mut Vec<DraftId>| {
+      if !run.is_empty() {
+        wrapped.push(builder.push_table_box(parent, display, take(run)));
       }
-      let mut table = Self::anonymous_table_box(parent, display, Vec::new());
-
-      table.children = Some(Self::normalize_children(
-        &mut table.context,
-        take(run).into_boxed_slice(),
-        false,
-      ));
-      wrapped.push(table);
     };
 
     for child in children {
-      if is_part(&child) {
+      if is_part(self, child) {
         gap.clear();
         run.push(child);
-      } else if !run.is_empty() && child.is_collapsible_whitespace_only_text_node() {
+      } else if !run.is_empty() && self[child].is_collapsible_whitespace_only_text_node() {
         gap.push(child);
       } else {
-        flush(&mut run, &mut wrapped);
+        flush(self, &mut run, &mut wrapped);
         wrapped.append(&mut gap);
         wrapped.push(child);
       }
     }
 
-    flush(&mut run, &mut wrapped);
+    flush(self, &mut run, &mut wrapped);
     wrapped.append(&mut gap);
 
-    wrapped.into_boxed_slice()
+    wrapped
   }
 
   /// A `display` box generated inside `parent` around `children`, styled only by what it
   /// inherits, as Blink's `CreateAnonymousStyleBuilderWithDisplay` styles it.
-  fn anonymous_table_box(
+  fn push_table_box(
+    &mut self,
     parent: &BoxStyle,
     display: Display,
-    children: Vec<RenderNode>,
-  ) -> RenderNode {
+    children: Vec<DraftId>,
+  ) -> DraftId {
     let mut style = ComputedStyle::from_parent(&parent.style);
 
     style.base_data_mut().display = display;
     style.make_computed(&parent.sizing);
 
-    RenderNode::new(
-      BoxStyle::from_parent(parent, style, parent.sizing.clone(), parent.current_color),
-      NodeOrigin::Anonymous,
-      None,
-      Some(children.into_boxed_slice()),
+    let mut context =
+      BoxStyle::from_parent(parent, style, parent.sizing.clone(), parent.current_color);
+    let children = self.normalize_children(&mut context, children, false);
+
+    self.push(
+      LayoutBox::new(context, NodeOrigin::Anonymous, None),
+      children,
     )
   }
+}
 
-  /// The row groups in layout order, as Blink's `TableGroupedChildren` orders them.
-  pub fn table_sections(&self) -> Vec<(usize, TableSectionKind)> {
-    if !self.context.style.base_data.display.is_table() {
-      return Vec::new();
-    }
-
-    let grouped = TableGroupedChildren::of(self);
-
-    grouped
-      .sections()
-      .map(|(index, is_body)| {
-        let kind = if is_body {
-          TableSectionKind::Body
-        } else if Some(index) == grouped.header {
-          TableSectionKind::Header
-        } else {
-          TableSectionKind::Footer
-        };
-
-        (index, kind)
-      })
-      .collect()
+impl<'r> BoxRef<'r> {
+  /// The first column of its cell `cell`.
+  pub(crate) fn table_cell_column(self, cell: BoxId) -> Option<usize> {
+    self.table()?.cell_columns.get(&cell).copied()
   }
 
+  pub(crate) fn table_borders(self) -> Option<&'r TableBorders> {
+    Some(&self.table()?.borders)
+  }
+
+  /// The row groups in layout order.
+  pub fn table_sections(self) -> impl Iterator<Item = (Self, TableSectionKind)> {
+    self
+      .table()
+      .into_iter()
+      .flat_map(|table| &table.sections)
+      .map(move |section| (self.boxes().get(section.node), section.kind))
+  }
+}
+
+impl LayoutBox {
   /// Blink's `LayoutTableCell::ColSpan`: a `td` or `th` element's `colspan` attribute, from 1 to
   /// 1000.
   pub fn table_cell_colspan(&self) -> usize {
@@ -283,11 +293,6 @@ impl RenderNode {
 
     parse_clamped_non_negative_integer(node.attribute(name)?, min, max)
   }
-
-  /// Blink's `IsEmptyTableSection`: a row group without rows.
-  pub(super) fn is_empty_table_section(&self) -> bool {
-    self.children.as_deref().is_none_or(<[_]>::is_empty)
-  }
 }
 
 /// The role a row group plays in its table's layout.
@@ -301,46 +306,42 @@ pub enum TableSectionKind {
   Footer,
 }
 
-/// A table's child indices by role, as Blink's `TableGroupedChildren` sorts them.
-pub(crate) struct TableGroupedChildren {
-  pub(crate) captions: Vec<usize>,
-  pub(crate) columns: Vec<usize>,
-  pub(crate) header: Option<usize>,
-  pub(crate) bodies: Vec<usize>,
-  pub(crate) footer: Option<usize>,
+/// A table's children by role, as Blink's `TableGroupedChildren` sorts them.
+pub(super) struct TableGroupedChildren {
+  pub(super) captions: Vec<BoxId>,
+  pub(super) columns: Vec<BoxId>,
+  /// The row groups in layout order.
+  pub(super) sections: Vec<(BoxId, TableSectionKind)>,
 }
 
 impl TableGroupedChildren {
-  pub(crate) fn of(table: &RenderNode) -> Self {
+  pub(super) fn of(table: BoxRef<'_>) -> Self {
     let mut grouped = Self {
       captions: Vec::new(),
       columns: Vec::new(),
-      header: None,
-      bodies: Vec::new(),
-      footer: None,
+      sections: Vec::new(),
     };
+    let mut header = None;
+    let mut footer = None;
 
-    for (index, child) in table.children.iter().flatten().enumerate() {
+    for child in table.children() {
       match child.context.style.base_data.display {
-        Display::TableCaption => grouped.captions.push(index),
-        Display::TableColumn | Display::TableColumnGroup => grouped.columns.push(index),
-        Display::TableHeaderGroup if grouped.header.is_none() => grouped.header = Some(index),
-        Display::TableFooterGroup if grouped.footer.is_none() => grouped.footer = Some(index),
-        _ => grouped.bodies.push(index),
+        Display::TableCaption => grouped.captions.push(child.id),
+        Display::TableColumn | Display::TableColumnGroup => grouped.columns.push(child.id),
+        Display::TableHeaderGroup if header.is_none() => header = Some(child.id),
+        Display::TableFooterGroup if footer.is_none() => footer = Some(child.id),
+        _ => grouped.sections.push((child.id, TableSectionKind::Body)),
       }
+    }
+    if let Some(header) = header {
+      grouped
+        .sections
+        .insert(0, (header, TableSectionKind::Header));
+    }
+    if let Some(footer) = footer {
+      grouped.sections.push((footer, TableSectionKind::Footer));
     }
 
     grouped
-  }
-
-  /// The sections in layout order, each with whether it counts as a body, as Blink's
-  /// `TableGroupedChildrenIterator` walks them.
-  pub(crate) fn sections(&self) -> impl Iterator<Item = (usize, bool)> + '_ {
-    self
-      .header
-      .map(|header| (header, false))
-      .into_iter()
-      .chain(self.bodies.iter().map(|&body| (body, true)))
-      .chain(self.footer.map(|footer| (footer, false)))
   }
 }

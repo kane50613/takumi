@@ -27,7 +27,7 @@ use crate::{
     floats_utils::UnpositionedFloat,
     fragmentation_layout_input::FragmentationLayoutInput,
     layout_result::LayoutResult as BoxLayoutResult,
-    tree::RenderNode,
+    tree::BoxRef,
   },
   layout_unit::LayoutUnit,
   style::{BoxDecorationBreak, Direction as TextDirection, UnicodeBidi},
@@ -60,13 +60,13 @@ pub(crate) enum LineBreakerMode {
 /// `BlockNode::Layout`, and `ComputeMinAndMaxContentContribution`.
 pub(crate) trait AtomicInlineLayout<'c> {
   /// The box laid out in the line's available space.
-  fn layout(&mut self, node: &'c RenderNode) -> LayoutResult;
+  fn layout(&mut self, node: BoxRef<'c>) -> LayoutResult;
 
   /// The float laid out in `space`, which Blink's `CreateConstraintSpaceForFloat` builds, resumed
   /// as `input` says.
   fn layout_float(
     &mut self,
-    node: &'c RenderNode,
+    node: BoxRef<'c>,
     space: &ConstraintSpace,
     input: &FragmentationLayoutInput,
   ) -> Rc<BoxLayoutResult>;
@@ -85,13 +85,13 @@ pub(crate) trait AtomicInlineLayout<'c> {
   /// `BlockNode::Layout`.
   fn layout_block_in_inline(
     &mut self,
-    node: &'c RenderNode,
+    node: BoxRef<'c>,
     space: &ConstraintSpace,
     input: &FragmentationLayoutInput,
   ) -> Rc<BoxLayoutResult>;
 
   /// The box's min-content and max-content contributions, without margins.
-  fn min_max_sizes(&mut self, node: &'c RenderNode) -> (LayoutUnit, LayoutUnit);
+  fn min_max_sizes(&mut self, node: BoxRef<'c>) -> (LayoutUnit, LayoutUnit);
 }
 
 /// Blink's `WhitespaceState`.
@@ -212,7 +212,7 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
       line_opportunity,
       line: LineInfo::new(
         items_data,
-        &node.block.context,
+        &node.block.get().context,
         items_data.base_direction,
         current,
       ),
@@ -248,7 +248,7 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
   }
 
   pub(super) fn block_context(&self) -> &'c BoxStyle {
-    &self.node.block.context
+    &self.node.block.get().context
   }
 
   pub(super) fn text(&self) -> &'a str {
@@ -401,7 +401,7 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
       }
     }
 
-    let block = &self.node.block.context;
+    let block = &self.node.block.get().context;
     let is_plaintext = block.style.misc_data.unicode_bidi == UnicodeBidi::Plaintext;
     let base_direction = is_plaintext
       .then(|| {
@@ -447,7 +447,7 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
 
   /// The indent `text-indent` gives the line.
   fn text_indent(&self) -> LayoutUnit {
-    let block = &self.node.block.context;
+    let block = &self.node.block.get().context;
     let text_indent = &block.style.misc_inherited1_data.text_indent;
     let is_first_line = self.is_first_formatted_line
       || (self.previous_line_had_forced_break && text_indent.each_line);
@@ -477,7 +477,7 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
       self.finish_line();
     }
 
-    let block = &self.node.block.context;
+    let block = &self.node.block.get().context;
     let next = LineInfo::new(
       self.items_data,
       block,
@@ -674,7 +674,7 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
   /// `InlineNode::FontForTab`, and count from the container's edge, not from the floats beside the
   /// line.
   fn shape_tabs(&self, item: &InlineItem<'_>) -> Rc<ShapeResult> {
-    let block = &self.node.block.context;
+    let block = &self.node.block.get().context;
     let style = item.style().unwrap_or(&block.style);
 
     Rc::new(ShapeResult::create_for_tabulation_characters(
@@ -725,7 +725,7 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
   }
 
   /// Blink's `ComputeMinMaxContentSizeForBlockChild`.
-  fn content_contribution(&mut self, node: &'c RenderNode) -> LayoutUnit {
+  fn content_contribution(&mut self, node: BoxRef<'c>) -> LayoutUnit {
     let (min_size, max_size) = self.atomic_inline.min_max_sizes(node);
 
     if self.mode == LineBreakerMode::MinContent {

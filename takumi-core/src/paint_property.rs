@@ -13,6 +13,7 @@ use std::iter::successors;
 use crate::{
   context::{BoxStyle, ResolvedStyle},
   geometry::{ComputedLayout, Point, Size},
+  layout::tree::BoxId,
   painter::{BoxPainter, FillShape, UNBOUNDED},
   scene::SceneBounds,
   style::{Affine, Filter},
@@ -255,7 +256,7 @@ pub(crate) struct ContainerContents {
   /// The clip the containing block's contents paint under.
   pub(crate) clip: Option<ClipId>,
   /// The containing block's preorder id.
-  pub(crate) order: usize,
+  pub(crate) node: BoxId,
   /// The containing block's fragment the scene paints, which holds the boxes hoisted to it.
   pub(crate) fragment_index: usize,
 }
@@ -320,7 +321,7 @@ impl PropertyTrees {
   ) {
     let escaped: Vec<EffectId> = self
       .effect_chain(effect)
-      .take_while(|&id| !self.effect(id).owner.contains(&container.order))
+      .take_while(|&id| !self.effect(id).owner.contains(&usize::from(container.node)))
       .filter(|&id| self.effect(id).output_clip != clip)
       .collect();
 
@@ -400,7 +401,7 @@ mod tests {
   use super::{ClipKind, EffectKind, NodeProperties};
   use crate::{
     context::{BoxStyle, RenderResources},
-    layout::{node::Node, tree::RenderNode},
+    layout::{node::Node, tree::Boxes},
     resources::font::Fonts,
     scene::{PaintItemKind, Scene, StackingContextNode},
     style::{SizingContext, StyleSheet},
@@ -435,7 +436,7 @@ mod tests {
     );
 
     Scene::lay_out(
-      RenderNode::from_node(&context, node),
+      Boxes::from_node(&context, node),
       Viewport::new((200, 200)),
       false,
     )
@@ -455,7 +456,7 @@ mod tests {
               PaintItemKind::Context(_) | PaintItemKind::CollapsedBorders(_) => None,
             },
           ))
-          .find(|node| node.path_in(&scene.root) == path)
+          .find(|node| node.resolve(&scene.boxes).child_path() == path)
           .map(|node| node.properties)
       };
 

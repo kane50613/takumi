@@ -7,13 +7,13 @@
 
 use crate::{
   context::BoxStyle,
-  geometry::{AvailableSpace, NodeId, Point, Rect, Size},
+  geometry::{AvailableSpace, Point, Rect, Size},
   layout::{
     counters::{CountersAttachmentContext, ListItemCounter, PAGES_COUNTER, PageObject},
     floats_utils::Float,
     layout_style::{LayoutLength, LayoutStyle},
     page_sizes::PageBox,
-    tree::{LayoutResults, LayoutTree, RenderNode},
+    tree::{BoxBuilder, BoxId, Boxes, LayoutResults, LayoutTree},
   },
   layout_unit::LayoutUnit,
   style::{
@@ -42,7 +42,7 @@ pub struct PageFragment {
   /// The box's border-box size.
   pub size: Size<f32>,
   /// The box, which lays out at `size` whatever space it is given.
-  pub root: RenderNode,
+  pub boxes: Boxes,
 }
 
 /// One page's boxes around its page area.
@@ -467,11 +467,11 @@ struct MarginBox {
 
 impl MarginBox {
   /// The box laid out as `style`, with the content its `content` generates.
-  fn node(&self, style: LayoutStyle, counters: &CountersAttachmentContext) -> RenderNode {
-    let children =
-      RenderNode::page_margin_content(&self.context, &mut counters.clone()).unwrap_or_default();
+  fn node(&self, style: LayoutStyle, counters: &CountersAttachmentContext) -> Boxes {
+    let mut builder = BoxBuilder::default();
+    let children = builder.page_margin_content(&self.context, &mut counters.clone());
 
-    RenderNode::page_box(self.context.clone(), children, style)
+    builder.page_box(self.context.clone(), children, style)
   }
 
   /// `self.style` with its box model resolved: a border box of `size`, no margins, and its
@@ -498,8 +498,7 @@ impl MarginBox {
       counters,
     );
 
-    LayoutTree::from_render_node(&node)
-      .root_min_max_widths(AvailableSpace::Definite(self.area.size.height))
+    LayoutTree::new(&node).root_min_max_widths(AvailableSpace::Definite(self.area.size.height))
   }
 
   /// The box's border-box height around its content at a border-box `width`.
@@ -516,9 +515,7 @@ impl MarginBox {
       ),
     );
 
-    results
-      .layout(NodeId::ROOT)
-      .map_or(0.0, |layout| layout.size.height)
+    results.layout(BoxId::ROOT).size.height
   }
 
   /// The box's border-box size across `horizontal` in a space that stretches it: its specified
@@ -637,7 +634,7 @@ impl MarginBox {
     PageFragment {
       offset: self.area.origin + offset,
       size,
-      root: self.node(self.sized(size.map(LayoutLength::Fixed)), counters),
+      boxes: self.node(self.sized(size.map(LayoutLength::Fixed)), counters),
     }
   }
 }
@@ -677,9 +674,9 @@ impl PageContainers {
       PageFragment {
         offset,
         size,
-        root: RenderNode::page_box(
+        boxes: BoxBuilder::default().page_box(
           context,
-          Box::default(),
+          Vec::new(),
           LayoutStyle {
             display: Display::FlowRoot,
             position: Position::Static,

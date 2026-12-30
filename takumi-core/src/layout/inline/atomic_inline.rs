@@ -14,13 +14,13 @@ use super::{
   line_breaker::AtomicInlineLayout,
 };
 use crate::{
-  geometry::{AvailableSpace, NodeId, Size},
+  geometry::{AvailableSpace, Size},
   layout::{
     constraint_space::{AutoSizeBehavior, BaselineAlgorithmType, CacheSlot, ConstraintSpace},
     fragmentation_layout_input::FragmentationLayoutInput,
     layout_result::LayoutResult as BoxLayoutResult,
     margin_strut::MarginStrut,
-    tree::{LayoutTree, RenderNode},
+    tree::{BoxId, BoxRef, LayoutTree},
   },
   layout_unit::LayoutUnit,
   style::BaselineSource,
@@ -45,25 +45,22 @@ impl<'t, 'r> BoxAtomicInline<'t, 'r> {
   }
 
   /// The atomic inline `render_node` laid out as [`AtomicInlineLayout::layout`] lays it out.
-  fn lay_out_atomic_inline(
-    &mut self,
-    render_node: &'r RenderNode,
-  ) -> (NodeId, Rc<BoxLayoutResult>) {
-    let node = self.tree.atomic_inline_node(render_node);
+  fn lay_out_atomic_inline(&mut self, render_node: BoxRef<'r>) -> (BoxId, Rc<BoxLayoutResult>) {
+    let node = render_node.id;
 
     (node, self.lay_out_node(node))
   }
 
   /// The box `node` of the layout tree laid out as an atomic inline, as Blink's
   /// `LayoutAtomicInline` lays out an outside list marker beside block content.
-  pub(crate) fn lay_out_node(&mut self, node: NodeId) -> Rc<BoxLayoutResult> {
+  pub(crate) fn lay_out_node(&mut self, node: BoxId) -> Rc<BoxLayoutResult> {
     let space = self.atomic_inline_space(node);
 
     self.tree.layout(node, &space)
   }
 
   /// `result`, the box `node` laid out, as an atomic inline of a line.
-  pub(crate) fn line_result(&self, node: NodeId, result: &BoxLayoutResult) -> LayoutResult {
+  pub(crate) fn line_result(&self, node: BoxId, result: &BoxLayoutResult) -> LayoutResult {
     LayoutResult {
       inline_size: result.size.inline_size,
       block_size: result.size.block_size,
@@ -76,11 +73,11 @@ impl<'t, 'r> BoxAtomicInline<'t, 'r> {
   /// or a float as its line laid it out to `line_result`.
   pub(crate) fn lay_out_inline_content_box(
     &mut self,
-    render_node: &'r RenderNode,
+    render_node: BoxRef<'r>,
     line_result: Option<Rc<BoxLayoutResult>>,
-  ) -> (NodeId, Rc<BoxLayoutResult>) {
+  ) -> (BoxId, Rc<BoxLayoutResult>) {
     if let Some(result) = line_result {
-      return (self.tree.atomic_inline_node(render_node), result);
+      return (render_node.id, result);
     }
 
     self.lay_out_atomic_inline(render_node)
@@ -89,7 +86,7 @@ impl<'t, 'r> BoxAtomicInline<'t, 'r> {
   /// The space Blink's `LayoutAtomicInline` lays `node` out in: a new formatting context in the
   /// containing block's available size, its baselines an inline-block's unless `baseline-source`
   /// picks one.
-  fn atomic_inline_space(&self, node: NodeId) -> ConstraintSpace {
+  fn atomic_inline_space(&self, node: BoxId) -> ConstraintSpace {
     let mut space = self.block_space(node);
 
     space.is_new_formatting_context = true;
@@ -101,7 +98,7 @@ impl<'t, 'r> BoxAtomicInline<'t, 'r> {
   }
 
   /// The space of a box in the containing block's available size.
-  fn block_space(&self, node: NodeId) -> ConstraintSpace {
+  fn block_space(&self, node: BoxId) -> ConstraintSpace {
     let mut space = ConstraintSpace::new(
       self.available_space.width.definite(),
       self.tree.layout_style(node).direction,
@@ -115,7 +112,7 @@ impl<'t, 'r> BoxAtomicInline<'t, 'r> {
 }
 
 impl<'r> AtomicInlineLayout<'r> for BoxAtomicInline<'_, 'r> {
-  fn layout(&mut self, render_node: &'r RenderNode) -> LayoutResult {
+  fn layout(&mut self, render_node: BoxRef<'r>) -> LayoutResult {
     let (node, result) = self.lay_out_atomic_inline(render_node);
 
     self.line_result(node, &result)
@@ -123,11 +120,11 @@ impl<'r> AtomicInlineLayout<'r> for BoxAtomicInline<'_, 'r> {
 
   fn layout_float(
     &mut self,
-    render_node: &'r RenderNode,
+    render_node: BoxRef<'r>,
     space: &ConstraintSpace,
     input: &FragmentationLayoutInput,
   ) -> Rc<BoxLayoutResult> {
-    let node = self.tree.atomic_inline_node(render_node);
+    let node = render_node.id;
 
     self.tree.layout_fragment(node, space, input)
   }
@@ -142,7 +139,7 @@ impl<'r> AtomicInlineLayout<'r> for BoxAtomicInline<'_, 'r> {
     let Some(block_fragmentation) = space.block_fragmentation else {
       return;
     };
-    let node = self.tree.atomic_inline_node(unpositioned_float.node);
+    let node = unpositioned_float.node.id;
 
     unpositioned_float.fragmentation = Some(FloatFragmentation {
       node,
@@ -158,19 +155,19 @@ impl<'r> AtomicInlineLayout<'r> for BoxAtomicInline<'_, 'r> {
 
   fn layout_block_in_inline(
     &mut self,
-    render_node: &'r RenderNode,
+    render_node: BoxRef<'r>,
     space: &ConstraintSpace,
     input: &FragmentationLayoutInput,
   ) -> Rc<BoxLayoutResult> {
-    let node = self.tree.atomic_inline_node(render_node);
+    let node = render_node.id;
     let mut space = space.clone();
 
     space.inline_auto_behavior = AutoSizeBehavior::StretchImplicit;
     self.tree.layout_fragment(node, &space, input)
   }
 
-  fn min_max_sizes(&mut self, render_node: &'r RenderNode) -> (LayoutUnit, LayoutUnit) {
-    let node = self.tree.atomic_inline_node(render_node);
+  fn min_max_sizes(&mut self, render_node: BoxRef<'r>) -> (LayoutUnit, LayoutUnit) {
+    let node = render_node.id;
     let mut space = self.atomic_inline_space(node);
 
     space.available_inline_size = None;
@@ -244,8 +241,8 @@ mod tests {
       ".box { display: inline-block; box-sizing: content-box; width: 50px; height: 20px; \
        padding: 5px; border: 1px solid; margin: 7px }",
     );
-    let child = &block.children.as_deref().expect("children")[0];
-    let mut tree = LayoutTree::from_render_node(&block);
+    let child = block.root().child(0);
+    let mut tree = LayoutTree::new(&block);
     let result = atomic_inline(&mut tree, 100.0).layout(child);
 
     assert_eq!(
@@ -261,8 +258,8 @@ mod tests {
       [Node::container([]).with_class_name("box")],
       ".box { display: inline-block; width: 50%; height: 10px }",
     );
-    let child = &block.children.as_deref().expect("children")[0];
-    let mut tree = LayoutTree::from_render_node(&block);
+    let child = block.root().child(0);
+    let mut tree = LayoutTree::new(&block);
 
     assert_eq!(
       atomic_inline(&mut tree, 80.0).layout(child).inline_size,
@@ -277,8 +274,8 @@ mod tests {
       [Node::image("data:image/png;base64,iVBOR").with_class_name("image")],
       ".image { width: 20px; height: 10px; box-sizing: content-box; padding-left: 10% }",
     );
-    let child = &block.children.as_deref().expect("children")[0];
-    let mut tree = LayoutTree::from_render_node(&block);
+    let child = block.root().child(0);
+    let mut tree = LayoutTree::new(&block);
     let wide = atomic_inline(&mut tree, 200.0).layout(child).inline_size;
     let narrow = atomic_inline(&mut tree, 100.0).layout(child).inline_size;
 
@@ -292,8 +289,8 @@ mod tests {
       [Node::container([Node::text("a")]).with_class_name("box")],
       ".box { display: inline-block; padding-top: 4px; margin-top: 3px }",
     );
-    let child = &block.children.as_deref().expect("children")[0];
-    let mut tree = LayoutTree::from_render_node(&block);
+    let child = block.root().child(0);
+    let mut tree = LayoutTree::new(&block);
 
     // Geist Mono at 10px with `line-height: 1` puts the baseline 8px below the line top.
     assert_eq!(
@@ -309,8 +306,8 @@ mod tests {
       [Node::container([Node::text("aa bbb")]).with_class_name("box")],
       ".box { display: inline-block; padding: 1px }",
     );
-    let child = &block.children.as_deref().expect("children")[0];
-    let mut tree = LayoutTree::from_render_node(&block);
+    let child = block.root().child(0);
+    let mut tree = LayoutTree::new(&block);
 
     assert_eq!(
       atomic_inline(&mut tree, 100.0).min_max_sizes(child),

@@ -591,7 +591,7 @@ mod tests {
   fn fitted_lines(text: &str, css: &str, available_width: f32) -> Vec<(f32, Vec<FittedText>)> {
     let block = render_tree([Node::text(text)], css);
 
-    read_lines(&block, available_width, |_, lines| {
+    read_lines(block.root(), available_width, |_, lines| {
       lines
         .iter()
         .map(|line| {
@@ -634,7 +634,7 @@ mod tests {
       [Node::text("aaa")],
       ".container { text-fit: grow per-line-all }",
     );
-    let block_size = read_lines(&block, 36.0, |_, lines| lines[0].block_size);
+    let block_size = read_lines(block.root(), 36.0, |_, lines| lines[0].block_size);
 
     assert_eq!(block_size.to_float(), 20.0);
   }
@@ -646,7 +646,7 @@ mod tests {
       [span("aaa")],
       ".container { text-fit: grow per-line-all; letter-spacing: 1px } .span { line-height: 3 }",
     );
-    let block_size = read_lines(&block, 42.0, |_, lines| lines[0].block_size);
+    let block_size = read_lines(block.root(), 42.0, |_, lines| lines[0].block_size);
 
     assert!(
       (block_size.to_float() - 3.0 * 10.0 * 39.0 / 18.0).abs() < 0.1,

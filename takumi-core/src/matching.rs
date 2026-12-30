@@ -1126,7 +1126,7 @@ mod tests {
   use super::{MatchRoot, ScopeRoots, StyleArena};
   use crate::{
     context::{BoxStyle, RenderResources},
-    layout::{node::Node, tree::RenderNode},
+    layout::{node::Node, tree::Boxes},
     matching::element::{StyleNode, lang_matches},
     resources::{cache::Cache, font::Fonts},
     style::{Length, SizingContext, StyleSheet},
@@ -1161,16 +1161,14 @@ mod tests {
     let parent = |class_name: &str| {
       Node::container([Node::container([]).with_class_name("c")]).with_class_name(class_name)
     };
-    let root = RenderNode::from_node(
+    let root = Boxes::from_node(
       &context,
       Node::container([parent("x\ta\n"), parent("a\u{a0}x")]),
     );
     let kept: Vec<_> = root
-      .children
-      .as_deref()
-      .expect("children")
-      .iter()
-      .map(|parent| parent.children.as_deref().map_or(0, <[_]>::len))
+      .root()
+      .children()
+      .map(|parent| parent.children().count())
       .collect();
 
     // U+00A0 is not ASCII whitespace, so `a\u{a0}x` is one class and its child stays.
@@ -1185,13 +1183,18 @@ mod tests {
     );
     let html = Node::container([Node::container([]).with_tag_name("body")]).with_tag_name("html");
     let initial_containing_block =
-      RenderNode::from_initial_containing_block(&context, Node::container([html]));
-    let html = &initial_containing_block.children.as_deref().expect("root")[0];
-    let body = &html.children.as_deref().expect("body")[0];
+      Boxes::from_initial_containing_block(&context, Node::container([html]));
+    let html = initial_containing_block.root().child(0);
+    let body = html.child(0);
 
     // The initial containing block is no element, so no selector reaches it or past it.
     assert_ne!(
-      initial_containing_block.context.style.box_data.padding_left,
+      initial_containing_block
+        .root()
+        .context
+        .style
+        .box_data
+        .padding_left,
       Length::Px(5.0)
     );
     assert_eq!(html.context.style.box_data.width, Length::Px(20.0).into());
@@ -1219,9 +1222,9 @@ mod tests {
       Node::container([]).with_tag_name("div"),
       Node::container([]).with_tag_name("p"),
     ];
-    let root = RenderNode::from_node(&context, Node::container(siblings));
+    let root = Boxes::from_node(&context, Node::container(siblings));
 
-    root.children.as_deref().map_or(0, <[_]>::len) == 3
+    root.root().children().count() == 3
   }
 
   #[test]

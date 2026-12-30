@@ -59,8 +59,8 @@ impl SvgLayout<'_> {
       })
       .collect();
 
-    for group in runs.chunk_by(|a, b| owner(a.node) == owner(b.node)) {
-      let id = owner(group[0].node);
+    for group in runs.chunk_by(|a, b| owner(&a.node) == owner(&b.node)) {
+      let id = owner(&group[0].node);
       let span = &spans[id];
 
       if span.opacity <= 0. {

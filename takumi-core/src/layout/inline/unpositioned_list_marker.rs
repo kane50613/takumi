@@ -11,7 +11,7 @@ use super::{
 };
 use crate::{
   geometry::{ComputedLayout, Point},
-  layout::{list_marker::inline_margins_for_outside, tree::RenderNode},
+  layout::{list_marker::inline_margins_for_outside, tree::BoxRef},
   layout_unit::LayoutUnit,
   style::Direction,
 };
@@ -19,7 +19,7 @@ use crate::{
 /// Blink's `UnpositionedListMarker`.
 #[derive(Clone, Copy)]
 pub(crate) struct UnpositionedListMarker<'c> {
-  pub(crate) node: &'c RenderNode,
+  pub(crate) node: BoxRef<'c>,
 }
 
 impl<'c> UnpositionedListMarker<'c> {
@@ -173,8 +173,8 @@ mod tests {
       [Node::container([Node::text("item")]).with_class_name("item")],
       css,
     );
-    let item = &tree.children.as_deref().expect("children")[0];
-    let mut layout_tree = LayoutTree::from_render_node(&tree);
+    let item = tree.root().child(0);
+    let mut layout_tree = LayoutTree::new(&tree);
     let mut atomic_inline = atomic_inline(&mut layout_tree);
 
     read_lines(item, 100.0, |data, lines| {
@@ -227,7 +227,7 @@ mod tests {
       [Node::container([Node::text("item")]).with_class_name("item")],
       &format!(".item {{ display: list-item; list-style-image: url({SQUARE_DATA_URI}) }}"),
     );
-    let item = &tree.children.as_deref().expect("children")[0];
+    let item = tree.root().child(0);
     let (top, ascent) = read_lines(item, 100.0, |_, lines| {
       (lines[0].line_box_bfc_block_offset, lines[0].metrics.ascent)
     });

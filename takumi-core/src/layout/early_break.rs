@@ -1,8 +1,9 @@
 //! Blink's [`EarlyBreak`](https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/core/layout/early_break.h).
 
+use crate::layout::tree::BoxId;
 use std::rc::Rc;
 
-use crate::{geometry::NodeId, layout::break_appeal::BreakAppeal};
+use crate::layout::break_appeal::BreakAppeal;
 
 /// Blink's `EarlyBreak`: a good breakpoint seen earlier, to go back and break at when the space
 /// runs out somewhere worse.
@@ -19,7 +20,7 @@ pub(crate) enum EarlyBreakTarget {
   Line(usize),
   /// Before the block, or inside it at the breakpoint given.
   Block {
-    node: NodeId,
+    node: BoxId,
     break_inside: Option<Rc<EarlyBreak>>,
   },
 }
@@ -27,7 +28,7 @@ pub(crate) enum EarlyBreakTarget {
 impl EarlyBreak {
   /// Blink's `EarlyBreak(BlockNode, BreakAppeal, const EarlyBreak*)`.
   pub(crate) fn block(
-    node: NodeId,
+    node: BoxId,
     break_appeal: BreakAppeal,
     break_inside: Option<Rc<EarlyBreak>>,
   ) -> Self {

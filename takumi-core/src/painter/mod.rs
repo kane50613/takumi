@@ -30,13 +30,12 @@ pub use self::{
 use crate::{
   context::BoxStyle,
   error::Result,
-  geometry::{ComputedLayout, NodeId, PathCommand, Point, Rect, Size},
+  geometry::{ComputedLayout, PathCommand, Point, Rect, Size},
   layout::{
     border::{BorderDash, BorderProperties},
     clip::push_ellipse,
     decoration::{ClipBox, ContourOrigin, OutlineGeometry},
-    layout_view::LayoutView,
-    tree::{RenderNode, StitchedFragment},
+    tree::{BoxId, BoxRef, LayoutResults, StitchedFragment},
   },
   path::{Stroke, StrokeDash},
   scene::NodePaint,
@@ -229,8 +228,8 @@ impl OverflowClip {
   /// any fragment's padding box, even when each fragment clones its own border.
   pub(crate) fn for_fragment(
     context: &BoxStyle,
-    results: LayoutView<'_>,
-    node: NodeId,
+    results: &LayoutResults,
+    node: BoxId,
     index: usize,
     paint_offset: Point<f32>,
   ) -> Result<Option<(FillShape, Point<f32>)>> {
@@ -249,7 +248,7 @@ impl OverflowClip {
     {
       let mut commands = Vec::new();
       let mut position = Point::ZERO;
-      for part in results.fragments(node)? {
+      for part in results.fragments(node) {
         if let Some(clip) = Self::of(context, part.layout, origin + position) {
           let (shape, inset) = clip.shape();
           commands.extend(
@@ -487,7 +486,7 @@ impl<'c> BoxPainter<'c> {
   }
 
   /// Prepares the fragment `paint` paints, from `results`, for painting in `context`.
-  pub fn of(results: LayoutView<'_>, paint: &NodePaint, context: &'c BoxStyle) -> Result<Self> {
+  pub fn of(results: &LayoutResults, paint: &NodePaint, context: &'c BoxStyle) -> Result<Self> {
     Ok(Self::of_fragment(
       context,
       paint.stitched_fragment(results)?,
@@ -509,8 +508,8 @@ impl<'c> BoxPainter<'c> {
 
   /// Prepares the canvas `paint` covers for painting the background `root`, the root element's node,
   /// gives it. `None` when `paint` paints no canvas.
-  pub fn of_canvas(paint: &NodePaint, root: &'c RenderNode) -> Option<Self> {
-    let context = &root.canvas_background.as_deref()?.context;
+  pub fn of_canvas(paint: &NodePaint, root: BoxRef<'c>) -> Option<Self> {
+    let context = &root.canvas_background()?.get().context;
     let canvas = paint.canvas?;
     let layout = canvas.layout(paint.paint_offset);
 

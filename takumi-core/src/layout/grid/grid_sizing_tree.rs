@@ -6,17 +6,15 @@
 //!
 //! Follows Blink under the notice in LICENSE-CHROMIUM.
 
+use crate::layout::tree::BoxId;
 use std::rc::Rc;
 
 use rustc_hash::FxHashMap;
 
-use crate::{
-  geometry::NodeId,
-  layout::grid::{
-    grid_data::GridLayoutData,
-    grid_item::{GridItemData, GridItems},
-    grid_style::GridTrackSizingDirection,
-  },
+use crate::layout::grid::{
+  grid_data::GridLayoutData,
+  grid_item::{GridItemData, GridItems},
+  grid_style::GridTrackSizingDirection,
 };
 
 /// Blink's `SubgriddedItemData`: an item of a subgrid, with its data in the subgrid that holds it,
@@ -45,7 +43,7 @@ impl SubgriddedItemData {
 /// Blink's `GridSizingTree::GridTreeNode`.
 #[derive(Debug, Clone)]
 pub(crate) struct GridTreeNode {
-  pub(crate) node: NodeId,
+  pub(crate) node: BoxId,
   pub(crate) grid_items: GridItems,
   pub(crate) parent: Option<SubgriddedItemData>,
   pub(crate) layout_data: GridLayoutData,
@@ -56,8 +54,8 @@ pub(crate) struct GridTreeNode {
 #[derive(Debug, Default)]
 pub(crate) struct GridSizingTree {
   tree_data: Vec<GridTreeNode>,
-  subgrid_index_lookup_map: FxHashMap<NodeId, usize>,
-  subgridded_item_data_lookup_map: FxHashMap<NodeId, SubgriddedItemData>,
+  subgrid_index_lookup_map: FxHashMap<BoxId, usize>,
+  subgridded_item_data_lookup_map: FxHashMap<BoxId, SubgriddedItemData>,
   tree_has_baselines: bool,
   has_subgrid_with_indefinite_standalone_axis: bool,
   has_block_size_dependent_grid_item: bool,
@@ -68,7 +66,7 @@ impl GridSizingTree {
   /// Blink's `AddToPreorderTraversal`: the index of `node`.
   pub(crate) fn add_to_preorder_traversal(
     &mut self,
-    node: NodeId,
+    node: BoxId,
     parent: Option<SubgriddedItemData>,
   ) -> usize {
     let index = self.tree_data.len();
@@ -166,7 +164,7 @@ impl GridSizingTree {
   }
 
   /// Blink's `LookupSubgridIndex`.
-  pub(crate) fn lookup_subgrid_index(&self, node: NodeId) -> usize {
+  pub(crate) fn lookup_subgrid_index(&self, node: BoxId) -> usize {
     self.subgrid_index_lookup_map[&node]
   }
 

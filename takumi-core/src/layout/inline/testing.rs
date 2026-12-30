@@ -5,7 +5,7 @@ use std::{rc::Rc, sync::Arc};
 use crate::{
   context::{BoxStyle, RenderResources},
   fonts::shaping::testing::{GEIST_MONO, register},
-  geometry::{AvailableSpace, NodeId, Size},
+  geometry::{AvailableSpace, Size},
   layout::{
     block::BlockLayoutAlgorithm,
     constraint_space::{AutoSizeBehavior, ConstraintSpace},
@@ -19,7 +19,7 @@ use crate::{
     layout_result::LayoutResult as BoxLayoutResult,
     line_clamp_data::LineClampData,
     node::Node,
-    tree::{LayoutTree, RenderNode},
+    tree::{BoxRef, Boxes, LayoutTree},
   },
   layout_unit::LayoutUnit,
   resources::font::Fonts,
@@ -35,8 +35,8 @@ const CSS: &str = ".container { display: block; font-size: 10px; font-family: 'G
 pub(crate) struct TestAtomicInline;
 
 impl<'c> AtomicInlineLayout<'c> for TestAtomicInline {
-  fn layout(&mut self, node: &'c RenderNode) -> LayoutResult {
-    let mut tree = LayoutTree::from_render_node(node);
+  fn layout(&mut self, node: BoxRef<'c>) -> LayoutResult {
+    let mut tree = LayoutTree::new(node.boxes());
     let result =
       BoxAtomicInline::new(&mut tree, Size::all(AvailableSpace::MaxContent)).layout(node);
 
@@ -48,11 +48,11 @@ impl<'c> AtomicInlineLayout<'c> for TestAtomicInline {
 
   fn layout_float(
     &mut self,
-    node: &'c RenderNode,
+    node: BoxRef<'c>,
     space: &ConstraintSpace,
     input: &FragmentationLayoutInput,
   ) -> Rc<BoxLayoutResult> {
-    let mut tree = LayoutTree::from_render_node(node);
+    let mut tree = LayoutTree::new(node.boxes());
 
     BoxAtomicInline::new(&mut tree, Size::all(AvailableSpace::MaxContent))
       .layout_float(node, space, input)
@@ -60,17 +60,17 @@ impl<'c> AtomicInlineLayout<'c> for TestAtomicInline {
 
   fn layout_block_in_inline(
     &mut self,
-    node: &'c RenderNode,
+    node: BoxRef<'c>,
     space: &ConstraintSpace,
     input: &FragmentationLayoutInput,
   ) -> Rc<BoxLayoutResult> {
-    let mut tree = LayoutTree::from_render_node(node);
+    let mut tree = LayoutTree::new(node.boxes());
 
     BoxAtomicInline::new(&mut tree, Size::all(AvailableSpace::MaxContent))
       .layout_block_in_inline(node, space, input)
   }
 
-  fn min_max_sizes(&mut self, node: &'c RenderNode) -> (LayoutUnit, LayoutUnit) {
+  fn min_max_sizes(&mut self, node: BoxRef<'c>) -> (LayoutUnit, LayoutUnit) {
     let width = self.layout(node).inline_size;
 
     (width, width)
@@ -78,7 +78,7 @@ impl<'c> AtomicInlineLayout<'c> for TestAtomicInline {
 }
 
 /// `root` laid out with `css`, its only font the family `family` at `path`.
-pub(crate) fn render_root(path: &str, family: &str, root: Node, css: &str) -> RenderNode {
+pub(crate) fn render_root(path: &str, family: &str, root: Node, css: &str) -> Boxes {
   let mut fonts = Fonts::default();
 
   register(&mut fonts, path, family);
@@ -86,7 +86,7 @@ pub(crate) fn render_root(path: &str, family: &str, root: Node, css: &str) -> Re
 }
 
 /// `root` styled with `css` and `fonts`.
-pub(crate) fn render_with_fonts(fonts: &Fonts, root: Node, css: &str) -> RenderNode {
+pub(crate) fn render_with_fonts(fonts: &Fonts, root: Node, css: &str) -> Boxes {
   let context = BoxStyle::root(
     RenderResources::builder()
       .fonts(fonts.snapshot())
@@ -97,11 +97,11 @@ pub(crate) fn render_with_fonts(fonts: &Fonts, root: Node, css: &str) -> RenderN
       .build(),
   );
 
-  RenderNode::from_node(&context, root)
+  Boxes::from_node(&context, root)
 }
 
 /// `children` in a block of Geist Mono.
-pub(crate) fn render_tree(children: impl Into<Vec<Node>>, css: &str) -> RenderNode {
+pub(crate) fn render_tree(children: impl Into<Vec<Node>>, css: &str) -> Boxes {
   render_root(
     GEIST_MONO,
     "Geist Mono",
@@ -114,15 +114,15 @@ pub(crate) fn span(text: &str) -> Node {
   Node::text(text).with_class_name("span")
 }
 
-/// `block`'s lines laid out `available_width` wide as the root of a layout tree of its own, for
+/// `block`'s lines laid out `available_width` wide on its own, for
 /// `read` to read with the items they lay out.
 pub(crate) fn read_lines<'r, R>(
-  block: &'r RenderNode,
+  block: BoxRef<'r>,
   available_width: f32,
   read: impl FnOnce(&InlineNodeData<'r>, &[LineBoxFragment<'_, 'r>]) -> R,
 ) -> R {
-  let mut tree = LayoutTree::from_render_node(block);
-  let items_data = tree.inline_node_data(usize::from(NodeId::ROOT));
+  let mut tree = LayoutTree::new(block.boxes());
+  let items_data = tree.inline_node_data(block.id);
   let mut space = ConstraintSpace::new(
     Some(LayoutUnit::from_float(available_width)),
     block.context.style.inherited_data.direction,
@@ -135,7 +135,7 @@ pub(crate) fn read_lines<'r, R>(
   let mut clamp = LineClampData::default();
 
   loop {
-    let frame = LayoutFrame::new(&mut tree, NodeId::ROOT, &space, &input);
+    let frame = LayoutFrame::new(&mut tree, block.id, &space, &input);
     let mut algorithm = BlockLayoutAlgorithm::new(frame, clamp);
     let lines = algorithm
       .start()
