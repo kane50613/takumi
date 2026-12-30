@@ -37,70 +37,8 @@
     <path d="M102 96h75v26h-75v-26Z"/>
   </clipPath>
   <g clip-path="url(#cp0)">
-    <linearGradient id="lg1" gradientUnits="userSpaceOnUse" x1="102" y1="109" x2="177" y2="109">
+    <linearGradient id="lg1" gradientUnits="userSpaceOnUse" x1="102" y1="96" x2="177" y2="96">
       <stop offset="0" stop-color="#ffb0d3"/>
-      <stop offset=".016" stop-color="#ffafd1"/>
-      <stop offset=".032" stop-color="#ffadce"/>
-      <stop offset=".048" stop-color="#ffaccc"/>
-      <stop offset=".063" stop-color="#ffabc9"/>
-      <stop offset=".079" stop-color="#ffaac7"/>
-      <stop offset=".095" stop-color="#ffa8c4"/>
-      <stop offset=".111" stop-color="#ffa7c2"/>
-      <stop offset=".127" stop-color="#ffa6bf"/>
-      <stop offset=".143" stop-color="#ffa5bd"/>
-      <stop offset=".159" stop-color="#ffa3ba"/>
-      <stop offset=".175" stop-color="#ffa2b8"/>
-      <stop offset=".19" stop-color="#ffa1b5"/>
-      <stop offset=".206" stop-color="#ff9fb3"/>
-      <stop offset=".222" stop-color="#ff9eb1"/>
-      <stop offset=".238" stop-color="#ff9dae"/>
-      <stop offset=".254" stop-color="#ff9cac"/>
-      <stop offset=".27" stop-color="#ff9aa9"/>
-      <stop offset=".286" stop-color="#ff99a7"/>
-      <stop offset=".302" stop-color="#ff98a4"/>
-      <stop offset=".317" stop-color="#ff97a2"/>
-      <stop offset=".333" stop-color="#ff959f"/>
-      <stop offset=".349" stop-color="#ff949d"/>
-      <stop offset=".365" stop-color="#ff939a"/>
-      <stop offset=".381" stop-color="#ff9298"/>
-      <stop offset=".397" stop-color="#ff9095"/>
-      <stop offset=".413" stop-color="#ff8f93"/>
-      <stop offset=".429" stop-color="#ff8e91"/>
-      <stop offset=".444" stop-color="#ff8c8e"/>
-      <stop offset=".46" stop-color="#ff8b8c"/>
-      <stop offset=".476" stop-color="#ff8a89"/>
-      <stop offset=".492" stop-color="#ff8987"/>
-      <stop offset=".508" stop-color="#ff8784"/>
-      <stop offset=".524" stop-color="#ff8682"/>
-      <stop offset=".54" stop-color="#ff857f"/>
-      <stop offset=".556" stop-color="#ff847d"/>
-      <stop offset=".571" stop-color="#ff827a"/>
-      <stop offset=".587" stop-color="#ff8178"/>
-      <stop offset=".603" stop-color="#ff8076"/>
-      <stop offset=".619" stop-color="#ff7e73"/>
-      <stop offset=".635" stop-color="#ff7d71"/>
-      <stop offset=".651" stop-color="#ff7c6e"/>
-      <stop offset=".667" stop-color="#ff7b6c"/>
-      <stop offset=".683" stop-color="#ff7969"/>
-      <stop offset=".698" stop-color="#ff7867"/>
-      <stop offset=".714" stop-color="#ff7764"/>
-      <stop offset=".73" stop-color="#ff7662"/>
-      <stop offset=".746" stop-color="#ff745f"/>
-      <stop offset=".762" stop-color="#ff735d"/>
-      <stop offset=".778" stop-color="#ff725a"/>
-      <stop offset=".794" stop-color="#ff7158"/>
-      <stop offset=".81" stop-color="#ff6f56"/>
-      <stop offset=".825" stop-color="#ff6e53"/>
-      <stop offset=".841" stop-color="#ff6d51"/>
-      <stop offset=".857" stop-color="#ff6b4e"/>
-      <stop offset=".873" stop-color="#ff6a4c"/>
-      <stop offset=".889" stop-color="#ff6949"/>
-      <stop offset=".905" stop-color="#ff6847"/>
-      <stop offset=".921" stop-color="#f64"/>
-      <stop offset=".937" stop-color="#ff6542"/>
-      <stop offset=".952" stop-color="#ff643f"/>
-      <stop offset=".968" stop-color="#ff633d"/>
-      <stop offset=".984" stop-color="#ff613a"/>
       <stop offset="1" stop-color="#ff6038"/>
     </linearGradient>
     <rect x="102" y="96" width="75" height="26" fill="url(#lg1)"/>

@@ -2,8 +2,8 @@
 //! natural size.
 
 use super::{
-  DecodeError, DecodeResult, DecodeTarget, DetectedImageFormat, detect_image_format, png_chunks,
-  webp_chunks,
+  DecodeError, DecodeResult, DecodeTarget, DetectedImageFormat, detect_image_format,
+  next_png_chunk, webp_chunks,
 };
 use crate::{resources::image_buffer::ImageBuffer, style::Affine};
 
@@ -192,7 +192,8 @@ fn jpeg_exif(bytes: &[u8]) -> Option<&[u8]> {
 
 /// The `eXIf` chunk, which counts only ahead of the pixels.
 fn png_exif(bytes: &[u8]) -> Option<&[u8]> {
-  png_chunks(bytes)
+  let mut rest = bytes.strip_prefix(&super::PNG_SIGNATURE)?;
+  std::iter::from_fn(|| next_png_chunk(&mut rest))
     .take_while(|(id, ..)| id != b"IDAT")
     .find_map(|(id, data, _)| (&id == b"eXIf").then_some(data))
 }
