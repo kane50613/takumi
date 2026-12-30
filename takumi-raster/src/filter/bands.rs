@@ -8,7 +8,7 @@ use super::{
 };
 #[cfg(feature = "svg")]
 use crate::svg::apply_reference;
-use takumi_core::blur::blur_region;
+use takumi_core::blur::{blur_pixels, blur_region};
 
 /// The last blur held at reduced resolution and the operations still to run on each band.
 pub(crate) struct LayerFilters {
@@ -125,16 +125,36 @@ impl Step {
   }
 }
 
+fn filter_sigma(radius: f32, scale: Point<f32>) -> Point<f32> {
+  scale.map(|axis| BlurType::Filter.to_sigma(axis * radius))
+}
+
 impl LayerFilters {
+  /// Bands share the cost of filtering the layer once.
+  pub(crate) fn pixels(
+    size: Size<u32>,
+    filters: &[Filter],
+    context: &ResolvedStyle,
+    scale: Point<f32>,
+  ) -> u64 {
+    let mut pixels = area(size) * filters.len() as u64;
+    for filter in filters {
+      let radius = match filter {
+        Filter::Blur(radius) => radius.used_px(context.zoom(), 1.0),
+        Filter::DropShadow(shadow) => SizedShadow::from_text_shadow(shadow, context).blur_radius,
+        _ => continue,
+      };
+      pixels += blur_pixels(size, filter_sigma(radius, scale));
+    }
+    pixels
+  }
+
   pub(crate) fn reduces(filters: &[Filter], zoom: f32, scale: Point<f32>, rows: u32) -> bool {
     filters.iter().any(|filter| {
       let Filter::Blur(radius) = filter else {
         return false;
       };
-      Self::keep(
-        scale.map(|s| BlurType::Filter.to_sigma(s * radius.used_px(zoom, 1.0))),
-        rows,
-      )
+      Self::keep(filter_sigma(radius.used_px(zoom, 1.0), scale), rows)
     })
   }
 
@@ -282,11 +302,10 @@ impl LayerFilters {
       if let Some(image) = resident.as_mut() {
         apply_color_filters(&mut image.pixmap.as_mut(), &mem::take(colors));
       }
-      let sigma = |radius| scale.map(|axis| BlurType::Filter.to_sigma(axis * radius));
 
       let (frame, sigma, output, shadow) = match filter {
         Filter::Blur(radius) => {
-          let sigma = sigma(radius.used_px(zoom, 1.0));
+          let sigma = filter_sigma(radius.used_px(zoom, 1.0), scale);
           let Some(frame) = blur_frame(filter, source.bounds(), wanted, zoom, scale, reference)
           else {
             return Ok(None);
@@ -296,7 +315,7 @@ impl LayerFilters {
             return Ok(None);
           };
           if let Some(image) = resident.take() {
-            budget.spend(area(frame.size))?;
+            budget.spend(blur_pixels(frame.size, sigma))?;
             let Some(next) = image.blurred(frame, output, sigma) else {
               return Ok(None);
             };
@@ -331,7 +350,7 @@ impl LayerFilters {
           if color.0[3] == 0 {
             continue;
           }
-          let sigma = sigma(shadow.blur_radius);
+          let sigma = filter_sigma(shadow.blur_radius, scale);
           // Keep offsets beyond the coordinate range outside the image.
           let offset = |v: f32| (v.floor() as i64).clamp(-(1 << 40), 1 << 40);
           let offset = Point::new(
@@ -365,7 +384,7 @@ impl LayerFilters {
             return Ok(None);
           };
           if resident.is_some() {
-            budget.spend(area(frame.size))?;
+            budget.spend(blur_pixels(frame.size, sigma))?;
           }
           let mut reduced = None;
           if Self::keep(sigma, rows)
