@@ -55,23 +55,18 @@ pub(crate) enum LayoutStatus {
   NeedsRelayoutAsLastTableBox,
 }
 
-/// Blink's `LogicalStaticPosition::InlineEdge`.
+/// Blink's `LogicalStaticPosition::InlineEdge` and `BlockEdge`, and `InsetBias`: which edge of a box
+/// stays put in one axis.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) enum InlineEdge {
+pub(crate) enum StaticEdge {
   #[default]
   Start,
   Center,
   End,
 }
 
-/// Blink's `LogicalStaticPosition::BlockEdge`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) enum BlockEdge {
-  #[default]
-  Start,
-  Center,
-  End,
-}
+pub(crate) type InlineEdge = StaticEdge;
+pub(crate) type BlockEdge = StaticEdge;
 
 /// Blink's `PhysicalStaticPosition::HorizontalEdge`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

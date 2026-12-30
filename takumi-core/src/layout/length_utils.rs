@@ -28,7 +28,7 @@ enum LengthType {
 
 /// Blink's `FitContentMode`: what `fit-content` resolves to in an indefinite available size.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) enum FitContentMode {
+enum FitContentMode {
   /// min-content for a min size, max-content for a max size.
   #[default]
   Normal,
@@ -64,99 +64,62 @@ pub(crate) fn default_natural_size(sizing: &SizingContext) -> LogicalSize {
   )
 }
 
-/// Blink's `InlineSizeFromAspectRatio`.
-pub(crate) fn inline_size_from_aspect_ratio(
+/// An aspect ratio, width over height, on a border box.
+#[derive(Clone, Copy)]
+pub(crate) struct AspectRatio {
+  ratio: f32,
   border_padding: LogicalBoxStrut,
-  aspect_ratio: f32,
   box_sizing: BoxSizing,
-  block_size: LayoutUnit,
-) -> LayoutUnit {
-  if box_sizing == BoxSizing::BorderBox {
-    return border_padding
-      .inline_sum()
-      .max(LayoutUnit::from_float(block_size.to_float() * aspect_ratio));
-  }
-
-  let content_block_size = block_size - border_padding.block_sum();
-
-  LayoutUnit::from_float(content_block_size.to_float() * aspect_ratio) + border_padding.inline_sum()
 }
 
-/// Blink's `BlockSizeFromAspectRatio`.
-pub(crate) fn block_size_from_aspect_ratio(
-  border_padding: LogicalBoxStrut,
-  aspect_ratio: f32,
-  box_sizing: BoxSizing,
-  inline_size: LayoutUnit,
-) -> LayoutUnit {
-  if box_sizing == BoxSizing::BorderBox {
-    return border_padding.block_sum().max(LayoutUnit::from_float(
-      inline_size.to_float() / aspect_ratio,
-    ));
-  }
-
-  let content_inline_size = inline_size - border_padding.inline_sum();
-
-  LayoutUnit::from_float(content_inline_size.to_float() / aspect_ratio) + border_padding.block_sum()
-}
-
-/// Blink's `ComputeTransferredMinMaxInlineSizes`.
-fn transferred_min_max_inline_sizes(
-  aspect_ratio: f32,
-  block_min_max: MinMaxSizes,
-  border_padding: LogicalBoxStrut,
-  box_sizing: BoxSizing,
-) -> MinMaxSizes {
-  let mut transferred = MinMaxSizes::UNCONSTRAINED;
-
-  if block_min_max.min_size > LayoutUnit::ZERO {
-    transferred.min_size = inline_size_from_aspect_ratio(
-      border_padding,
-      aspect_ratio,
-      box_sizing,
-      block_min_max.min_size,
+impl AspectRatio {
+  /// Blink's `InlineSizeFromAspectRatio`.
+  pub(crate) fn inline_size(self, block_size: LayoutUnit) -> LayoutUnit {
+    let (inline, block) = (
+      self.border_padding.inline_sum(),
+      self.border_padding.block_sum(),
     );
-  }
-  if block_min_max.max_size != LayoutUnit::MAX {
-    transferred.max_size = inline_size_from_aspect_ratio(
-      border_padding,
-      aspect_ratio,
-      box_sizing,
-      block_min_max.max_size,
-    );
-  }
-  // Minimum size wins over maximum size.
-  transferred.max_size = transferred.max_size.max(transferred.min_size);
-  transferred
-}
+    let transfer = |size: LayoutUnit| LayoutUnit::from_float(size.to_float() * self.ratio);
 
-/// Blink's `ComputeTransferredMinMaxBlockSizes`.
-pub(crate) fn transferred_min_max_block_sizes(
-  aspect_ratio: f32,
-  inline_min_max: MinMaxSizes,
-  border_padding: LogicalBoxStrut,
-  box_sizing: BoxSizing,
-) -> MinMaxSizes {
-  let mut transferred = MinMaxSizes::UNCONSTRAINED;
+    match self.box_sizing {
+      BoxSizing::BorderBox => inline.max(transfer(block_size)),
+      BoxSizing::ContentBox => transfer(block_size - block) + inline,
+    }
+  }
 
-  if inline_min_max.min_size > LayoutUnit::ZERO {
-    transferred.min_size = block_size_from_aspect_ratio(
-      border_padding,
-      aspect_ratio,
-      box_sizing,
-      inline_min_max.min_size,
+  /// Blink's `BlockSizeFromAspectRatio`.
+  pub(crate) fn block_size(self, inline_size: LayoutUnit) -> LayoutUnit {
+    let (inline, block) = (
+      self.border_padding.inline_sum(),
+      self.border_padding.block_sum(),
     );
+    let transfer = |size: LayoutUnit| LayoutUnit::from_float(size.to_float() / self.ratio);
+
+    match self.box_sizing {
+      BoxSizing::BorderBox => block.max(transfer(inline_size)),
+      BoxSizing::ContentBox => transfer(inline_size - inline) + block,
+    }
   }
-  if inline_min_max.max_size != LayoutUnit::MAX {
-    transferred.max_size = block_size_from_aspect_ratio(
-      border_padding,
-      aspect_ratio,
-      box_sizing,
-      inline_min_max.max_size,
-    );
+
+  /// Blink's `ComputeTransferredMinMaxInlineSizes` and `ComputeTransferredMinMaxBlockSizes`: the
+  /// limits `sizes` of one axis set on the other, whose size `transfer` gives.
+  pub(crate) fn transferred(
+    self,
+    sizes: MinMaxSizes,
+    transfer: impl Fn(Self, LayoutUnit) -> LayoutUnit,
+  ) -> MinMaxSizes {
+    let mut transferred = MinMaxSizes::UNCONSTRAINED;
+
+    if sizes.min_size > LayoutUnit::ZERO {
+      transferred.min_size = transfer(self, sizes.min_size);
+    }
+    if sizes.max_size != LayoutUnit::MAX {
+      transferred.max_size = transfer(self, sizes.max_size);
+    }
+    // Minimum size wins over maximum size.
+    transferred.max_size = transferred.max_size.max(transferred.min_size);
+    transferred
   }
-  transferred.max_size = transferred.max_size.max(transferred.min_size);
-  transferred
 }
 
 /// Blink's `ResolveInlineAutoMargins`: `margins` with its auto inline sides taking the space a box
@@ -219,6 +182,12 @@ pub(crate) fn padding(space: &ConstraintSpace, style: &LayoutStyle) -> LogicalBo
   )
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Axis {
+  Inline,
+  Block,
+}
+
 /// A box's style and border box resolved under a constraint space, which resolve its sizes: the
 /// arguments every Blink `length_utils` function shares.
 #[derive(Clone, Copy)]
@@ -226,6 +195,8 @@ pub(crate) struct LengthResolver<'a> {
   pub(crate) space: &'a ConstraintSpace,
   pub(crate) style: &'a LayoutStyle,
   pub(crate) border_padding: LogicalBoxStrut,
+  /// The space's, but for a table, whose captions take their part first.
+  pub(crate) available_block_size: Option<LayoutUnit>,
 }
 
 impl<'a> LengthResolver<'a> {
@@ -235,6 +206,7 @@ impl<'a> LengthResolver<'a> {
       space,
       style,
       border_padding: borders(style) + padding(space, style),
+      available_block_size: space.available_block_size,
     }
   }
 
@@ -247,74 +219,122 @@ impl<'a> LengthResolver<'a> {
     )
   }
 
-  /// Blink's `ResolveInlineLengthInternal`.
-  #[allow(clippy::too_many_arguments)]
-  fn resolve_inline_length(
+  /// The box's `aspect-ratio`.
+  pub(crate) fn aspect_ratio(&self) -> Option<AspectRatio> {
+    self.style.aspect_ratio.map(|ratio| self.with_ratio(ratio))
+  }
+
+  fn with_ratio(&self, ratio: f32) -> AspectRatio {
+    AspectRatio {
+      ratio,
+      border_padding: self.border_padding,
+      box_sizing: self.style.box_sizing_for_aspect_ratio(),
+    }
+  }
+
+  /// The available size less the margins, none where indefinite.
+  fn stretch_size(&self, axis: Axis) -> Option<LayoutUnit> {
+    match axis {
+      Axis::Inline => self
+        .space
+        .available_inline_size
+        .map(|available_size| available_size - self.margins_for_self().inline_sum()),
+      Axis::Block => self.available_block_size.map(|available_size| {
+        let margins = self.margins_for_self();
+        let (ignore_start, ignore_end) = self.space.ignore_block_margins_for_stretch;
+        let used = |margin, is_ignored| if is_ignored { LayoutUnit::ZERO } else { margin };
+
+        available_size
+          - used(margins.block_start, ignore_start)
+          - used(margins.block_end, ignore_end)
+      }),
+    }
+  }
+
+  /// Blink's `ResolveInlineLengthInternal` and `ResolveBlockLengthInternal`: the border-box size of
+  /// `length`, one that names the content's size from `content_size`.
+  fn resolve_length(
     &self,
-    min_max_sizes: &mut MinMaxSizesFn<'_>,
-    original_length: &LayoutLength,
-    auto_length: Option<&LayoutLength>,
+    axis: Axis,
+    length: &LayoutLength,
     length_type: LengthType,
-    fit_content_mode: FitContentMode,
-    override_available_size: Option<LayoutUnit>,
+    content_size: &mut dyn FnMut(&LayoutLength) -> Option<LayoutUnit>,
   ) -> Option<LayoutUnit> {
-    let length = match (original_length, auto_length) {
-      (LayoutLength::Auto, Some(auto_length)) => auto_length,
-      (length, _) => length,
+    let (border_padding, percentage_size) = match axis {
+      Axis::Inline => (
+        self.border_padding.inline_sum(),
+        self.space.percentage_resolution_inline_size,
+      ),
+      Axis::Block => (
+        self.border_padding.block_sum(),
+        self.space.percentage_resolution_block_size,
+      ),
     };
-    let border_padding = self.border_padding.inline_sum();
-    let available_size = override_available_size.or(self.space.available_inline_size);
+    // A block size that cannot resolve is the content's.
+    let is_content_if_indefinite = axis == Axis::Block && length_type == LengthType::Main;
 
     match length {
-      LayoutLength::Stretch => {
-        let available_size = available_size?;
-        let margins = self.margins_for_self();
-
-        Some(border_padding.max(available_size - margins.inline_sum()))
-      }
+      LayoutLength::Stretch => match self.stretch_size(axis) {
+        Some(size) => Some(border_padding.max(size)),
+        None if is_content_if_indefinite => content_size(&LayoutLength::FitContent),
+        None => None,
+      },
       LayoutLength::Fixed(_) | LayoutLength::Percent(_) | LayoutLength::Calculated(_) => {
-        let mut percentage_resolution_size = self.space.percentage_resolution_inline_size;
-
-        if length.has_percent() && percentage_resolution_size.is_none() {
-          if length_type != LengthType::Min {
-            return None;
+        let basis = match percentage_size {
+          None if length_type == LengthType::Min => Some(LayoutUnit::ZERO),
+          None if length.has_percent() => {
+            return is_content_if_indefinite
+              .then(|| content_size(&LayoutLength::FitContent))
+              .flatten();
           }
-          percentage_resolution_size = Some(LayoutUnit::ZERO);
-        }
-
-        let value = length.resolve(percentage_resolution_size)?;
+          percentage_size => percentage_size,
+        };
+        let value = length.resolve(basis)?;
 
         Some(match self.style.box_sizing {
           BoxSizing::BorderBox => border_padding.max(value),
           BoxSizing::ContentBox => value + border_padding,
         })
       }
-      LayoutLength::MaxContent => Some(min_max_sizes(SizeType::Content).sizes.max_size),
-      LayoutLength::MinContent => Some(min_max_sizes(SizeType::Content).sizes.min_size),
-      LayoutLength::MinIntrinsic => Some(min_max_sizes(SizeType::Intrinsic).sizes.min_size),
-      LayoutLength::FitContent => {
-        let Some(available_size) = available_size else {
-          return match (fit_content_mode, length_type) {
-            (FitContentMode::Normal, LengthType::Min) | (FitContentMode::MinContribution, _) => {
-              Some(min_max_sizes(SizeType::Content).sizes.min_size)
-            }
-            (FitContentMode::Normal, LengthType::Main) => None,
-            (FitContentMode::Normal, LengthType::Max) | (FitContentMode::MaxContribution, _) => {
-              Some(min_max_sizes(SizeType::Content).sizes.max_size)
-            }
-          };
-        };
-        let margins = self.margins_for_self();
-
-        Some(
-          min_max_sizes(SizeType::Content)
-            .sizes
-            .shrink_to_fit((available_size - margins.inline_sum()).clamp_negative_to_zero()),
-        )
-      }
-      LayoutLength::Auto if length_type == LengthType::Min => Some(border_padding),
-      LayoutLength::Auto => None,
+      LayoutLength::Auto => (length_type == LengthType::Min).then_some(border_padding),
+      LayoutLength::MinContent
+      | LayoutLength::MaxContent
+      | LayoutLength::FitContent
+      | LayoutLength::MinIntrinsic => content_size(length),
     }
+  }
+
+  /// What a `length` that names the content's size takes of `min_max_sizes`.
+  fn inline_content_size(
+    &self,
+    min_max_sizes: &mut MinMaxSizesFn<'_>,
+    length: &LayoutLength,
+    length_type: LengthType,
+    fit_content_mode: FitContentMode,
+  ) -> Option<LayoutUnit> {
+    let takes_max_size = match length {
+      LayoutLength::MinIntrinsic => return Some(min_max_sizes(SizeType::Intrinsic).sizes.min_size),
+      LayoutLength::FitContent => {
+        if let Some(size) = self.stretch_size(Axis::Inline) {
+          let sizes = min_max_sizes(SizeType::Content).sizes;
+
+          return Some(sizes.shrink_to_fit(size.clamp_negative_to_zero()));
+        }
+        match (fit_content_mode, length_type) {
+          (FitContentMode::Normal, LengthType::Main) => return None,
+          (FitContentMode::Normal, length_type) => length_type == LengthType::Max,
+          (mode, _) => mode == FitContentMode::MaxContribution,
+        }
+      }
+      length => *length == LayoutLength::MaxContent,
+    };
+    let sizes = min_max_sizes(SizeType::Content).sizes;
+
+    Some(if takes_max_size {
+      sizes.max_size
+    } else {
+      sizes.min_size
+    })
   }
 
   /// Blink's `ResolveMinInlineLength`.
@@ -322,40 +342,14 @@ impl<'a> LengthResolver<'a> {
     &self,
     min_max_sizes: &mut MinMaxSizesFn<'_>,
     length: &LayoutLength,
-    auto_length: Option<&LayoutLength>,
-    override_available_size: Option<LayoutUnit>,
-    fit_content_mode: FitContentMode,
   ) -> LayoutUnit {
-    self
-      .resolve_inline_length(
-        min_max_sizes,
-        length,
-        auto_length,
-        LengthType::Min,
-        fit_content_mode,
-        override_available_size,
-      )
-      .unwrap_or(self.border_padding.inline_sum())
-  }
+    let (length_type, mode) = (LengthType::Min, FitContentMode::Normal);
 
-  /// Blink's `ResolveMaxInlineLength`.
-  fn resolve_max_inline_length(
-    &self,
-    min_max_sizes: &mut MinMaxSizesFn<'_>,
-    length: &LayoutLength,
-    override_available_size: Option<LayoutUnit>,
-    fit_content_mode: FitContentMode,
-  ) -> LayoutUnit {
     self
-      .resolve_inline_length(
-        min_max_sizes,
-        length,
-        None,
-        LengthType::Max,
-        fit_content_mode,
-        override_available_size,
-      )
-      .unwrap_or(LayoutUnit::MAX)
+      .resolve_length(Axis::Inline, length, length_type, &mut |length| {
+        self.inline_content_size(min_max_sizes, length, length_type, mode)
+      })
+      .unwrap_or(self.border_padding.inline_sum())
   }
 
   /// Blink's `ResolveMainInlineLength`.
@@ -363,196 +357,78 @@ impl<'a> LengthResolver<'a> {
     &self,
     min_max_sizes: &mut MinMaxSizesFn<'_>,
     length: &LayoutLength,
-    auto_length: Option<&LayoutLength>,
-    override_available_size: Option<LayoutUnit>,
   ) -> Option<LayoutUnit> {
-    self.resolve_inline_length(
-      min_max_sizes,
-      length,
-      auto_length,
-      LengthType::Main,
-      FitContentMode::Normal,
-      override_available_size,
-    )
-  }
+    let (length_type, mode) = (LengthType::Main, FitContentMode::Normal);
 
-  /// Blink's `ResolveBlockLengthInternal`.
-  fn resolve_block_length(
-    &self,
-    original_length: &LayoutLength,
-    auto_length: Option<&LayoutLength>,
-    length_type: LengthType,
-    override_available_size: Option<LayoutUnit>,
-    override_percentage_resolution_size: Option<Option<LayoutUnit>>,
-    block_size: &mut BlockSizeFn<'_>,
-  ) -> Option<LayoutUnit> {
-    let length = match (original_length, auto_length) {
-      (LayoutLength::Auto, Some(auto_length)) => auto_length,
-      (length, _) => length,
-    };
-    let border_padding = self.border_padding.block_sum();
-
-    match length {
-      LayoutLength::Stretch => {
-        let Some(available_size) = override_available_size.or(self.space.available_block_size)
-        else {
-          return match length_type {
-            LengthType::Main => block_size(SizeType::Content),
-            LengthType::Min | LengthType::Max => None,
-          };
-        };
-        let margins = self.margins_for_self();
-        let (ignore_start, ignore_end) = self.space.ignore_block_margins_for_stretch;
-        let start = if ignore_start {
-          LayoutUnit::ZERO
-        } else {
-          margins.block_start
-        };
-        let end = if ignore_end {
-          LayoutUnit::ZERO
-        } else {
-          margins.block_end
-        };
-
-        Some(border_padding.max(available_size - start - end))
-      }
-      LayoutLength::Fixed(_) | LayoutLength::Percent(_) | LayoutLength::Calculated(_) => {
-        let mut percentage_resolution_size = override_percentage_resolution_size
-          .unwrap_or(self.space.percentage_resolution_block_size);
-
-        if length.has_percent() && percentage_resolution_size.is_none() {
-          match length_type {
-            LengthType::Min => percentage_resolution_size = Some(LayoutUnit::ZERO),
-            LengthType::Main => return block_size(SizeType::Content),
-            LengthType::Max => return None,
-          }
-        }
-
-        let value = length.resolve(percentage_resolution_size)?;
-
-        Some(match self.style.box_sizing {
-          BoxSizing::BorderBox => border_padding.max(value),
-          BoxSizing::ContentBox => value + border_padding,
-        })
-      }
-      LayoutLength::MinContent | LayoutLength::MaxContent | LayoutLength::FitContent => {
-        block_size(SizeType::Content)
-      }
-      LayoutLength::MinIntrinsic => block_size(SizeType::Intrinsic),
-      LayoutLength::Auto if length_type == LengthType::Min => Some(border_padding),
-      LayoutLength::Auto => None,
-    }
+    self.resolve_length(Axis::Inline, length, length_type, &mut |length| {
+      self.inline_content_size(min_max_sizes, length, length_type, mode)
+    })
   }
 
   /// Blink's `ResolveInitialMinBlockLength`.
-  pub(crate) fn resolve_initial_min_block_length(
-    &self,
-    length: &LayoutLength,
-    override_available_size: Option<LayoutUnit>,
-  ) -> LayoutUnit {
+  pub(crate) fn resolve_initial_min_block_length(&self, length: &LayoutLength) -> LayoutUnit {
     self
-      .resolve_block_length(
-        length,
-        Some(&LayoutLength::Auto),
-        LengthType::Min,
-        override_available_size,
-        None,
-        &mut |_| None,
-      )
+      .resolve_length(Axis::Block, length, LengthType::Min, &mut |_| None)
       .unwrap_or(self.border_padding.block_sum())
-  }
-
-  /// Blink's `ResolveMinBlockLength`.
-  fn resolve_min_block_length(
-    &self,
-    block_size: &mut BlockSizeFn<'_>,
-    length: &LayoutLength,
-    auto_length: Option<&LayoutLength>,
-    override_available_size: Option<LayoutUnit>,
-    override_percentage_resolution_size: Option<Option<LayoutUnit>>,
-  ) -> LayoutUnit {
-    self
-      .resolve_block_length(
-        length,
-        auto_length,
-        LengthType::Min,
-        override_available_size,
-        override_percentage_resolution_size,
-        block_size,
-      )
-      .unwrap_or(self.border_padding.block_sum())
-  }
-
-  /// Blink's `ResolveInitialMaxBlockLength`.
-  fn resolve_initial_max_block_length(
-    &self,
-    length: &LayoutLength,
-    override_available_size: Option<LayoutUnit>,
-  ) -> LayoutUnit {
-    self
-      .resolve_block_length(
-        length,
-        Some(&LayoutLength::Auto),
-        LengthType::Max,
-        override_available_size,
-        None,
-        &mut |_| None,
-      )
-      .unwrap_or(LayoutUnit::MAX)
-  }
-
-  /// Blink's `ResolveMaxBlockLength`.
-  fn resolve_max_block_length(
-    &self,
-    length: &LayoutLength,
-    block_size: &mut BlockSizeFn<'_>,
-    override_available_size: Option<LayoutUnit>,
-    override_percentage_resolution_size: Option<Option<LayoutUnit>>,
-  ) -> LayoutUnit {
-    self
-      .resolve_block_length(
-        length,
-        Some(&LayoutLength::Auto),
-        LengthType::Max,
-        override_available_size,
-        override_percentage_resolution_size,
-        block_size,
-      )
-      .unwrap_or(LayoutUnit::MAX)
   }
 
   /// Blink's `ResolveMainBlockLength`.
   pub(crate) fn resolve_main_block_length(
     &self,
     length: &LayoutLength,
-    auto_length: Option<&LayoutLength>,
     block_size: &mut BlockSizeFn<'_>,
-    override_available_size: Option<LayoutUnit>,
   ) -> Option<LayoutUnit> {
-    self.resolve_block_length(
-      length,
-      auto_length,
-      LengthType::Main,
-      override_available_size,
-      None,
-      block_size,
-    )
+    self.resolve_length(Axis::Block, length, LengthType::Main, &mut |length| {
+      block_size(content_size_type(length))
+    })
+  }
+
+  /// The least and the greatest size of the box in `axis`, `auto_min_length` for a min size of
+  /// `auto`.
+  fn min_max_lengths(
+    &self,
+    axis: Axis,
+    auto_min_length: Option<&LayoutLength>,
+    content_size: &mut dyn FnMut(&LayoutLength, LengthType) -> Option<LayoutUnit>,
+  ) -> MinMaxSizes {
+    let (min_length, max_length, border_padding) = match axis {
+      Axis::Inline => (
+        &self.style.min_size.width,
+        &self.style.max_size.width,
+        self.border_padding.inline_sum(),
+      ),
+      Axis::Block => (
+        &self.style.min_size.height,
+        &self.style.max_size.height,
+        self.border_padding.block_sum(),
+      ),
+    };
+    let auto_min_length = auto_min_length.filter(|_| min_length.is_auto());
+    let mut resolve = |length: &LayoutLength, length_type| {
+      self.resolve_length(axis, length, length_type, &mut |length| {
+        content_size(length, length_type)
+      })
+    };
+    let min_size =
+      resolve(auto_min_length.unwrap_or(min_length), LengthType::Min).unwrap_or(border_padding);
+    let max_size = resolve(max_length, LengthType::Max).unwrap_or(LayoutUnit::MAX);
+
+    if auto_min_length.is_some() {
+      // Clamp the auto min-size by the max-size.
+      return MinMaxSizes {
+        min_size: min_size.min(max_size),
+        max_size,
+      };
+    }
+    MinMaxSizes {
+      min_size,
+      max_size: max_size.max(min_size),
+    }
   }
 
   /// Blink's `ComputeInitialMinMaxBlockSizes`.
-  pub(crate) fn initial_min_max_block_sizes(
-    &self,
-    override_available_size: Option<LayoutUnit>,
-  ) -> MinMaxSizes {
-    let mut sizes = MinMaxSizes {
-      min_size: self
-        .resolve_initial_min_block_length(&self.style.min_size.height, override_available_size),
-      max_size: self
-        .resolve_initial_max_block_length(&self.style.max_size.height, override_available_size),
-    };
-
-    sizes.max_size = sizes.max_size.max(sizes.min_size);
-    sizes
+  pub(crate) fn initial_min_max_block_sizes(&self) -> MinMaxSizes {
+    self.min_max_block_sizes(None, &mut |_| None)
   }
 
   /// Blink's `ComputeMinMaxBlockSizes`.
@@ -560,41 +436,17 @@ impl<'a> LengthResolver<'a> {
     &self,
     auto_min_length: Option<&LayoutLength>,
     block_size: &mut BlockSizeFn<'_>,
-    override_available_size: Option<LayoutUnit>,
   ) -> MinMaxSizes {
-    let mut sizes = MinMaxSizes {
-      min_size: self.resolve_min_block_length(
-        block_size,
-        &self.style.min_size.height,
-        auto_min_length,
-        override_available_size,
-        None,
-      ),
-      max_size: self.resolve_max_block_length(
-        &self.style.max_size.height,
-        block_size,
-        override_available_size,
-        None,
-      ),
-    };
-
-    // Clamp the auto min-size by the max-size.
-    if auto_min_length.is_some() && self.style.min_size.height.is_auto() {
-      sizes.min_size = sizes.min_size.min(sizes.max_size);
-    }
-
-    sizes.max_size = sizes.max_size.max(sizes.min_size);
-    sizes
+    self.min_max_lengths(Axis::Block, auto_min_length, &mut |length, _| {
+      block_size(content_size_type(length))
+    })
   }
 
   /// Blink's `ComputeMinMaxInlineSizesFromAspectRatio`.
-  pub(crate) fn min_max_inline_sizes_from_aspect_ratio(&self, aspect_ratio: f32) -> MinMaxSizes {
-    transferred_min_max_inline_sizes(
-      aspect_ratio,
-      self.initial_min_max_block_sizes(None),
-      self.border_padding,
-      self.style.box_sizing_for_aspect_ratio(),
-    )
+  pub(crate) fn min_max_inline_sizes_from_aspect_ratio(&self) -> Option<MinMaxSizes> {
+    self
+      .aspect_ratio()
+      .map(|ratio| ratio.transferred(self.initial_min_max_block_sizes(), AspectRatio::inline_size))
   }
 
   /// Blink's `ComputeMinMaxInlineSizes`.
@@ -603,45 +455,35 @@ impl<'a> LengthResolver<'a> {
     auto_min_length: Option<&LayoutLength>,
     min_max_sizes: &mut MinMaxSizesFn<'_>,
     transfers_sizes: bool,
-    fit_content_mode: FitContentMode,
-    override_available_size: Option<LayoutUnit>,
   ) -> MinMaxSizes {
-    let style = self.style;
-    let mut sizes = MinMaxSizes {
-      min_size: self.resolve_min_inline_length(
-        min_max_sizes,
-        &style.min_size.width,
-        auto_min_length,
-        override_available_size,
-        fit_content_mode,
-      ),
-      max_size: self.resolve_max_inline_length(
-        min_max_sizes,
-        &style.max_size.width,
-        override_available_size,
-        fit_content_mode,
-      ),
-    };
+    let mode = FitContentMode::Normal;
 
-    // Clamp the auto min-size by the max-size.
-    if auto_min_length.is_some() && style.min_size.width.is_auto() {
-      sizes.min_size = sizes.min_size.min(sizes.max_size);
-    }
+    self.min_max_inline_sizes_in(mode, auto_min_length, min_max_sizes, transfers_sizes)
+  }
+
+  fn min_max_inline_sizes_in(
+    &self,
+    fit_content_mode: FitContentMode,
+    auto_min_length: Option<&LayoutLength>,
+    min_max_sizes: &mut MinMaxSizesFn<'_>,
+    transfers_sizes: bool,
+  ) -> MinMaxSizes {
+    let mut sizes = self.min_max_lengths(Axis::Inline, auto_min_length, &mut |length, kind| {
+      self.inline_content_size(min_max_sizes, length, kind, fit_content_mode)
+    });
 
     // https://drafts.csswg.org/css-sizing-4/#aspect-ratio-size-transfers
     if transfers_sizes
-      && let Some(aspect_ratio) = style.aspect_ratio
-      && style.size.width.is_auto()
+      && self.style.size.width.is_auto()
       && self.space.inline_auto_behavior != AutoSizeBehavior::StretchExplicit
+      && let Some(transferred) = self.min_max_inline_sizes_from_aspect_ratio()
     {
-      let transferred = self.min_max_inline_sizes_from_aspect_ratio(aspect_ratio);
-
       sizes.min_size = sizes.min_size.max(transferred.min_size.min(sizes.max_size));
       sizes.max_size = sizes.max_size.min(transferred.max_size);
     }
 
     // Tables can't shrink below their min-intrinsic size.
-    if style.display.is_table() {
+    if self.style.display.is_table() {
       sizes.encompass(min_max_sizes(SizeType::Intrinsic).sizes.min_size);
     }
 
@@ -649,45 +491,33 @@ impl<'a> LengthResolver<'a> {
     sizes
   }
 
-  /// Whether the box resolves its block size with no content, for its aspect ratio.
-  fn resolves_block_size_without_content(&self) -> bool {
-    self.block_size_for_fragment(None, None, None).is_some()
-  }
-
   /// Blink's `ComputeInlineSizeForFragmentInternal`.
   pub(crate) fn inline_size_for_fragment_ignoring_fixed(
     &self,
     min_max_sizes: &mut MinMaxSizesFn<'_>,
   ) -> LayoutUnit {
-    let style = self.style;
-    let width = &style.size.width;
-    let may_apply_aspect_ratio = style.aspect_ratio.is_some()
+    let (style, space) = (self.style, self.space);
+    let applies_aspect_ratio = style.aspect_ratio.is_some()
       && !(style.size.height.is_auto()
-        && self.space.block_auto_behavior != AutoSizeBehavior::StretchExplicit)
-      && self.resolves_block_size_without_content();
-    let auto_length = if self.space.available_inline_size.is_none() {
-      LayoutLength::MinContent
-    } else if self.space.inline_auto_behavior == AutoSizeBehavior::StretchExplicit {
-      LayoutLength::Stretch
-    } else if may_apply_aspect_ratio {
-      LayoutLength::FitContent
-    } else if self.space.inline_auto_behavior == AutoSizeBehavior::StretchImplicit {
-      LayoutLength::Stretch
-    } else {
-      LayoutLength::FitContent
-    };
+        && space.block_auto_behavior != AutoSizeBehavior::StretchExplicit)
+      && self.block_size_for_fragment(None, None).is_some();
+    let length = style
+      .size
+      .width
+      .or_auto(if space.available_inline_size.is_none() {
+        &LayoutLength::MinContent
+      } else {
+        space.inline_auto_behavior.auto_length(applies_aspect_ratio)
+      });
     // https://drafts.csswg.org/css-sizing-4/#aspect-ratio-minimum
     let applies_automatic_min_size = style.overflow.x == Overflow::Visible
-      && may_apply_aspect_ratio
-      && (width.is_content_or_intrinsic()
-        || (width.is_auto() && auto_length.is_content_or_intrinsic()));
-    let extent = self.resolve_main_inline_length(min_max_sizes, width, Some(&auto_length), None);
+      && applies_aspect_ratio
+      && length.is_content_or_intrinsic();
+    let extent = self.resolve_main_inline_length(min_max_sizes, length);
     let min_max = self.min_max_inline_sizes(
       applies_automatic_min_size.then_some(&LayoutLength::MinIntrinsic),
       min_max_sizes,
       true,
-      FitContentMode::Normal,
-      None,
     );
 
     min_max.clamp_size_to_min_and_max(extent.unwrap_or(LayoutUnit::ZERO))
@@ -705,95 +535,64 @@ impl<'a> LengthResolver<'a> {
     self.inline_size_for_fragment_ignoring_fixed(min_max_sizes)
   }
 
-  /// Blink's `ComputeBlockSizeForFragmentInternal`.
-  fn block_size_for_fragment_ignoring_fixed(
-    &self,
-    intrinsic_size: Option<LayoutUnit>,
-    inline_size: Option<LayoutUnit>,
-    override_available_size: Option<LayoutUnit>,
-  ) -> Option<LayoutUnit> {
-    let style = self.style;
-    let height = &style.size.height;
-    // https://drafts.csswg.org/css-tables-3/#row-layout
-    if self.space.is_restricted_block_size_table_cell_child {
-      return Some(
-        self.resolve_initial_min_block_length(&style.min_size.height, override_available_size),
-      );
-    }
-    let may_apply_aspect_ratio = style.aspect_ratio.is_some() && inline_size.is_some();
-    let auto_length = if self.space.available_block_size.is_none() {
-      LayoutLength::FitContent
-    } else if self.space.block_auto_behavior == AutoSizeBehavior::StretchExplicit {
-      LayoutLength::Stretch
-    } else if may_apply_aspect_ratio {
-      LayoutLength::FitContent
-    } else if self.space.block_auto_behavior == AutoSizeBehavior::StretchImplicit {
-      LayoutLength::Stretch
-    } else {
-      LayoutLength::FitContent
-    };
-    // https://drafts.csswg.org/css-sizing-4/#aspect-ratio-minimum
-    let applies_automatic_min_size = intrinsic_size.is_some()
-      && style.overflow.y == Overflow::Visible
-      && may_apply_aspect_ratio
-      && (height.is_content_or_intrinsic()
-        || (height.is_auto() && auto_length.is_content_or_intrinsic()));
-    let mut block_size = |size_type: SizeType| match (size_type, style.aspect_ratio, inline_size) {
-      (SizeType::Content, Some(aspect_ratio), Some(inline_size)) => {
-        Some(block_size_from_aspect_ratio(
-          self.border_padding,
-          aspect_ratio,
-          style.box_sizing_for_aspect_ratio(),
-          inline_size,
-        ))
-      }
-      _ => intrinsic_size,
-    };
-    let extent = self.resolve_main_block_length(
-      height,
-      Some(&auto_length),
-      &mut block_size,
-      override_available_size,
-    )?;
-    let mut min_max = self.min_max_block_sizes(
-      applies_automatic_min_size.then_some(&LayoutLength::MinIntrinsic),
-      &mut block_size,
-      override_available_size,
-    );
-
-    if self.space.min_block_size_should_encompass_intrinsic_size()
-      && let Some(intrinsic_size) = intrinsic_size
-    {
-      min_max.encompass(intrinsic_size.min(min_max.max_size));
-    }
-    Some(min_max.clamp_size_to_min_and_max(extent))
-  }
-
   /// Blink's `ComputeBlockSizeForFragment`: `None` where it depends on an indefinite
   /// `intrinsic_size`.
   pub(crate) fn block_size_for_fragment(
     &self,
     intrinsic_size: Option<LayoutUnit>,
     inline_size: Option<LayoutUnit>,
-    override_available_size: Option<LayoutUnit>,
   ) -> Option<LayoutUnit> {
-    if self.space.is_fixed_block_size {
-      let block_size = override_available_size.or(self.space.available_block_size);
+    let (style, space) = (self.style, self.space);
+    let encompasses_intrinsic_size = space.min_block_size_should_encompass_intrinsic_size();
 
-      if self.space.min_block_size_should_encompass_intrinsic_size() {
-        return block_size.max(intrinsic_size);
-      }
-      return block_size;
+    if space.is_fixed_block_size {
+      return if encompasses_intrinsic_size {
+        self.available_block_size.max(intrinsic_size)
+      } else {
+        self.available_block_size
+      };
     }
-    if self.space.is_table_cell && intrinsic_size.is_some() {
+    if space.is_table_cell && intrinsic_size.is_some() {
       return intrinsic_size;
     }
+    // https://drafts.csswg.org/css-tables-3/#row-layout
+    if space.is_restricted_block_size_table_cell_child {
+      return Some(self.resolve_initial_min_block_length(&style.min_size.height));
+    }
 
-    self.block_size_for_fragment_ignoring_fixed(
-      intrinsic_size,
-      inline_size,
-      override_available_size,
-    )
+    let ratio_block_size = self
+      .aspect_ratio()
+      .zip(inline_size)
+      .map(|(ratio, inline_size)| ratio.block_size(inline_size));
+    let length = style
+      .size
+      .height
+      .or_auto(if self.available_block_size.is_none() {
+        &LayoutLength::FitContent
+      } else {
+        space
+          .block_auto_behavior
+          .auto_length(ratio_block_size.is_some())
+      });
+    // https://drafts.csswg.org/css-sizing-4/#aspect-ratio-minimum
+    let applies_automatic_min_size = intrinsic_size.is_some()
+      && style.overflow.y == Overflow::Visible
+      && ratio_block_size.is_some()
+      && length.is_content_or_intrinsic();
+    let mut block_size = |size_type| match size_type {
+      SizeType::Content => ratio_block_size.or(intrinsic_size),
+      SizeType::Intrinsic => intrinsic_size,
+    };
+    let extent = self.resolve_main_block_length(length, &mut block_size)?;
+    let mut min_max = self.min_max_block_sizes(
+      applies_automatic_min_size.then_some(&LayoutLength::MinIntrinsic),
+      &mut block_size,
+    );
+
+    if encompasses_intrinsic_size && let Some(intrinsic_size) = intrinsic_size {
+      min_max.encompass(intrinsic_size.min(min_max.max_size));
+    }
+    Some(min_max.clamp_size_to_min_and_max(extent))
   }
 
   /// Blink's `ComputeInitialBlockSizeForFragment`.
@@ -806,267 +605,142 @@ impl<'a> LengthResolver<'a> {
       return intrinsic_size;
     }
 
-    self.block_size_for_fragment(intrinsic_size, inline_size, None)
+    self.block_size_for_fragment(intrinsic_size, inline_size)
   }
 
   /// Blink's `ComputeNormalizedNaturalSize`: the border-box natural size of replaced content.
   fn normalized_natural_size(&self, natural: NaturalSize) -> Option<LogicalSize> {
-    let border_padding = self.border_padding;
-    let box_sizing = self.style.box_sizing_for_aspect_ratio();
-    let mut inline_size = natural
-      .inline_size
-      .map(|size| size + border_padding.inline_sum())
-      .or_else(|| {
-        natural
-          .aspect_ratio
-          .is_none()
-          .then(|| natural.default_size.inline_size + border_padding.inline_sum())
-      });
-    let mut block_size = natural
-      .block_size
-      .map(|size| size + border_padding.block_sum())
-      .or_else(|| {
-        natural
-          .aspect_ratio
-          .is_none()
-          .then(|| natural.default_size.block_size + border_padding.block_sum())
-      });
+    let (inline, block) = (
+      self.border_padding.inline_sum(),
+      self.border_padding.block_sum(),
+    );
+    let Some(ratio) = natural.aspect_ratio.map(|ratio| self.with_ratio(ratio)) else {
+      let default_size = natural.default_size;
 
-    // If we have one natural size reflect via. the aspect-ratio.
-    if let (None, Some(block), Some(aspect_ratio)) = (inline_size, block_size, natural.aspect_ratio)
-    {
-      inline_size = Some(inline_size_from_aspect_ratio(
-        border_padding,
-        aspect_ratio,
-        box_sizing,
-        block,
+      return Some(LogicalSize::new(
+        natural.inline_size.unwrap_or(default_size.inline_size) + inline,
+        natural.block_size.unwrap_or(default_size.block_size) + block,
       ));
-    }
+    };
     // The natural block size always follows the aspect ratio when there is one.
-    if let (Some(inline), Some(aspect_ratio)) = (inline_size, natural.aspect_ratio) {
-      block_size = Some(block_size_from_aspect_ratio(
-        border_padding,
-        aspect_ratio,
-        box_sizing,
-        inline,
-      ));
-    }
+    let inline_size = match natural.inline_size {
+      Some(size) => size + inline,
+      None => ratio.inline_size(natural.block_size? + block),
+    };
 
-    Some(LogicalSize::new(inline_size?, block_size?))
+    Some(LogicalSize::new(inline_size, ratio.block_size(inline_size)))
   }
 
   /// Blink's `ComputeReplacedSize`: the border box of replaced content with natural size
   /// `natural`, ignoring the inline or block lengths as `mode` says.
   pub(crate) fn replaced_size(&self, natural: NaturalSize, mode: ReplacedSizeMode) -> LogicalSize {
-    let style = self.style;
-    let border_padding = self.border_padding;
-    let box_sizing = style.box_sizing_for_aspect_ratio();
-    let aspect_ratio = natural.aspect_ratio;
+    let (style, space) = (self.style, self.space);
+    let ratio = natural.aspect_ratio.map(|ratio| self.with_ratio(ratio));
     let natural_size = self.normalized_natural_size(natural);
-    let mut block_size_fn = |_: SizeType| -> Option<LayoutUnit> {
-      let Some(_) = aspect_ratio else {
-        return natural_size.map(|size| size.block_size);
-      };
-
-      if mode == ReplacedSizeMode::Normal {
-        return Some(
-          self
-            .replaced_size(natural, ReplacedSizeMode::IgnoreBlockLengths)
-            .block_size,
-        );
-      }
-
-      natural_size.map(|size| size.block_size)
-    };
-
-    let mut replaced_block = None;
-    let block_min_max_sizes = if mode == ReplacedSizeMode::IgnoreBlockLengths {
-      MinMaxSizes::UNCONSTRAINED
+    let (block_limits, replaced_block) = if mode == ReplacedSizeMode::IgnoreBlockLengths {
+      (MinMaxSizes::UNCONSTRAINED, None)
     } else {
-      let mut sizes = MinMaxSizes {
-        min_size: self.resolve_min_block_length(
-          &mut block_size_fn,
-          &style.min_size.height,
-          None,
-          None,
-          None,
-        ),
-        max_size: self.resolve_max_block_length(
-          &style.max_size.height,
-          &mut block_size_fn,
-          None,
-          None,
-        ),
+      let mut content_size = |_| match ratio {
+        Some(_) if mode == ReplacedSizeMode::Normal => {
+          let size = self.replaced_size(natural, ReplacedSizeMode::IgnoreBlockLengths);
+
+          Some(size.block_size)
+        }
+        _ => natural_size.map(|size| size.block_size),
+      };
+      let limits = self.min_max_block_sizes(None, &mut content_size);
+      let block_size = if space.is_fixed_block_size {
+        space.available_block_size
+      } else {
+        let auto_length = space.block_auto_behavior.auto_length(false);
+
+        self
+          .resolve_main_block_length(style.size.height.or_auto(auto_length), &mut content_size)
+          .map(|block_size| limits.clamp_size_to_min_and_max(block_size))
       };
 
-      sizes.max_size = sizes.min_size.max(sizes.max_size);
+      (limits, block_size)
+    };
+    let transferred = ratio.map_or(MinMaxSizes::UNCONSTRAINED, |ratio| {
+      ratio.transferred(block_limits, AspectRatio::inline_size)
+    });
+    let (inline_limits, mut replaced_inline) = if mode == ReplacedSizeMode::IgnoreInlineLengths {
+      (transferred, None)
+    } else {
+      let mut content_size = |_| {
+        let size = match (ratio, replaced_block, natural_size) {
+          (Some(ratio), Some(block_size), _) => Some(ratio.inline_size(block_size)),
+          (Some(_), None, Some(_)) if mode == ReplacedSizeMode::Normal => {
+            let size = self.replaced_size(natural, ReplacedSizeMode::IgnoreInlineLengths);
 
-      if self.space.is_fixed_block_size {
-        replaced_block = self.space.available_block_size;
-      } else {
-        let auto_block_length = if self.space.is_block_auto_behavior_stretch() {
-          LayoutLength::Stretch
-        } else {
-          LayoutLength::FitContent
+            Some(size.inline_size)
+          }
+          _ => natural_size.map(|size| size.inline_size),
         };
 
-        replaced_block = self
-          .resolve_main_block_length(
-            &style.size.height,
-            Some(&auto_block_length),
-            &mut block_size_fn,
-            None,
-          )
-          .map(|block_size| sizes.clamp_size_to_min_and_max(block_size));
-      }
-
-      sizes
-    };
-
-    let transferred_min_max_sizes = match aspect_ratio {
-      None => MinMaxSizes::UNCONSTRAINED,
-      Some(aspect_ratio) => transferred_min_max_inline_sizes(
-        aspect_ratio,
-        block_min_max_sizes,
-        border_padding,
-        box_sizing,
-      ),
-    };
-
-    let mut min_max_sizes_fn = |_: SizeType| -> MinMaxSizesResult {
-      let size = match (aspect_ratio, replaced_block, natural_size) {
-        (None, _, natural_size) => natural_size.map(|size| size.inline_size),
-        (Some(aspect_ratio), Some(block), _) => Some(inline_size_from_aspect_ratio(
-          border_padding,
-          aspect_ratio,
-          box_sizing,
-          block,
-        )),
-        (Some(_), None, Some(natural_size)) => Some(if mode == ReplacedSizeMode::Normal {
-          self
-            .replaced_size(natural, ReplacedSizeMode::IgnoreInlineLengths)
-            .inline_size
-        } else {
-          natural_size.inline_size
-        }),
-        (Some(_), None, None) => None,
+        // An unknown natural size resolves as indefinite, which Blink spells `kIndefiniteSize`.
+        MinMaxSizesResult::new(
+          MinMaxSizes::both(size.unwrap_or(LayoutUnit::from_int(-1))),
+          false,
+        )
       };
-
-      // An unknown natural size resolves as indefinite, which Blink spells `kIndefiniteSize`.
-      MinMaxSizesResult::new(
-        MinMaxSizes::both(size.unwrap_or(LayoutUnit::from_int(-1))),
-        false,
-      )
-    };
-
-    let mut replaced_inline = None;
-    let inline_min_max_sizes = if mode == ReplacedSizeMode::IgnoreInlineLengths {
-      transferred_min_max_sizes
-    } else {
-      let mut sizes = MinMaxSizes {
-        min_size: self.resolve_min_inline_length(
-          &mut min_max_sizes_fn,
-          &style.min_size.width,
-          None,
-          None,
+      let mut limits = self.min_max_lengths(Axis::Inline, None, &mut |length, length_type| {
+        self.inline_content_size(
+          &mut content_size,
+          length,
+          length_type,
           FitContentMode::Normal,
-        ),
-        max_size: self.resolve_max_inline_length(
-          &mut min_max_sizes_fn,
-          &style.max_size.width,
-          None,
-          FitContentMode::Normal,
-        ),
-      };
-
-      sizes.max_size = sizes.min_size.max(sizes.max_size);
-
-      if self.space.is_fixed_inline_size {
-        replaced_inline = self.space.available_inline_size;
+        )
+      });
+      let inline_size = if space.is_fixed_inline_size {
+        space.available_inline_size
       } else {
-        let auto_length = if self.space.is_inline_auto_behavior_stretch() {
-          LayoutLength::Stretch
-        } else {
-          LayoutLength::FitContent
-        };
+        let auto_length = space.inline_auto_behavior.auto_length(false);
 
-        replaced_inline = self
-          .resolve_main_inline_length(
-            &mut min_max_sizes_fn,
-            &style.size.width,
-            Some(&auto_length),
-            None,
-          )
+        self
+          .resolve_main_inline_length(&mut content_size, style.size.width.or_auto(auto_length))
           .filter(|size| *size >= LayoutUnit::ZERO)
-          .map(|inline_size| sizes.clamp_size_to_min_and_max(inline_size));
-      }
+          .map(|inline_size| limits.clamp_size_to_min_and_max(inline_size))
+      };
 
       // https://drafts.csswg.org/css-sizing-4/#aspect-ratio-size-transfers
-      if replaced_inline.is_none() {
-        sizes.min_size = sizes
+      if inline_size.is_none() {
+        limits.min_size = limits
           .min_size
-          .max(transferred_min_max_sizes.min_size.min(sizes.max_size));
-        sizes.max_size = sizes.max_size.min(transferred_min_max_sizes.max_size);
+          .max(transferred.min_size.min(limits.max_size));
+        limits.max_size = limits.max_size.min(transferred.max_size);
       }
 
-      sizes
-    };
-
-    if let (Some(inline), Some(block)) = (replaced_inline, replaced_block) {
-      return LogicalSize::new(inline, block);
-    }
-
-    let stretch_fit = || -> LayoutUnit {
-      if let Some(available) = self.space.available_inline_size {
-        return border_padding
-          .inline_sum()
-          .max(available - self.margins_for_self().inline_sum());
-      }
-      // All browsers now use the default natural-size for a percentage.
-      if style.size.width.has_percent() {
-        return natural.default_size.inline_size + border_padding.inline_sum();
-      }
-
-      border_padding.inline_sum()
+      (limits, inline_size)
     };
 
     // An aspect-ratio alone, with no sizes natural or otherwise, stretches.
     if natural_size.is_none() && replaced_inline.is_none() && replaced_block.is_none() {
-      replaced_inline = Some(inline_min_max_sizes.clamp_size_to_min_and_max(stretch_fit()));
-    }
-
-    if let Some(inline) = replaced_inline {
-      let block = match (aspect_ratio, natural_size) {
-        (Some(aspect_ratio), _) => {
-          block_size_from_aspect_ratio(border_padding, aspect_ratio, box_sizing, inline)
-        }
-        (None, Some(natural_size)) => natural_size.block_size,
-        (None, None) => LayoutUnit::ZERO,
+      let border_padding = self.border_padding.inline_sum();
+      let stretch_fit = match self.stretch_size(Axis::Inline) {
+        Some(size) => border_padding.max(size),
+        // All browsers now use the default natural-size for a percentage.
+        None if style.size.width.has_percent() => natural.default_size.inline_size + border_padding,
+        None => border_padding,
       };
 
-      return LogicalSize::new(inline, block_min_max_sizes.clamp_size_to_min_and_max(block));
+      replaced_inline = Some(inline_limits.clamp_size_to_min_and_max(stretch_fit));
     }
 
-    if let Some(block) = replaced_block {
-      let inline = match (aspect_ratio, natural_size) {
-        (Some(aspect_ratio), _) => {
-          inline_size_from_aspect_ratio(border_padding, aspect_ratio, box_sizing, block)
-        }
-        (None, Some(natural_size)) => natural_size.inline_size,
-        (None, None) => LayoutUnit::ZERO,
-      };
-
-      return LogicalSize::new(
-        inline_min_max_sizes.clamp_size_to_min_and_max(inline),
-        block,
-      );
-    }
-
-    let natural_size = natural_size.unwrap_or(natural.default_size);
+    let size = match (replaced_inline, replaced_block, ratio) {
+      (Some(inline_size), Some(block_size), _) => return LogicalSize::new(inline_size, block_size),
+      (Some(inline_size), None, Some(ratio)) => {
+        LogicalSize::new(inline_size, ratio.block_size(inline_size))
+      }
+      (None, Some(block_size), Some(ratio)) => {
+        LogicalSize::new(ratio.inline_size(block_size), block_size)
+      }
+      _ => natural_size.unwrap_or(natural.default_size),
+    };
 
     LogicalSize::new(
-      inline_min_max_sizes.clamp_size_to_min_and_max(natural_size.inline_size),
-      block_min_max_sizes.clamp_size_to_min_and_max(natural_size.block_size),
+      replaced_inline.unwrap_or_else(|| inline_limits.clamp_size_to_min_and_max(size.inline_size)),
+      replaced_block.unwrap_or_else(|| block_limits.clamp_size_to_min_and_max(size.block_size)),
     )
   }
 
@@ -1079,7 +753,7 @@ impl<'a> LengthResolver<'a> {
     let style = self.style;
     let depends_on_block_constraints = Cell::new(false);
     let applied_aspect_ratio = Cell::new(false);
-    let mut sizes_fn = |size_type: SizeType| {
+    let mut sizes_fn = |size_type| {
       let result = min_max_sizes(size_type);
 
       depends_on_block_constraints
@@ -1087,45 +761,28 @@ impl<'a> LengthResolver<'a> {
       applied_aspect_ratio.set(applied_aspect_ratio.get() | result.applied_aspect_ratio);
       result
     };
-    let extent = self.resolve_main_inline_length(
-      &mut sizes_fn,
-      &style.size.width,
-      Some(&LayoutLength::FitContent),
-      None,
-    );
-    let mut sizes = match extent {
+    let width = style.size.width.or_auto(&LayoutLength::FitContent);
+    let mut sizes = match self.resolve_main_inline_length(&mut sizes_fn, width) {
       Some(extent) => MinMaxSizes::both(extent),
       None => sizes_fn(SizeType::Content).sizes,
     };
     // https://drafts.csswg.org/css-sizing-4/#aspect-ratio-minimum
     let auto_min_length = (style.overflow.x == Overflow::Visible && applied_aspect_ratio.get())
-      .then_some(LayoutLength::MinIntrinsic);
-
+      .then_some(&LayoutLength::MinIntrinsic);
+    let mut limits =
+      |mode| self.min_max_inline_sizes_in(mode, auto_min_length, &mut sizes_fn, true);
+    let min_limits = limits(FitContentMode::MinContribution);
     // A `fit-content` min or max size resolves once as min-content and once as max-content.
     // https://github.com/w3c/csswg-drafts/issues/10721
-    if style.min_size.width == LayoutLength::FitContent
-      || style.max_size.width == LayoutLength::FitContent
-    {
-      let mut clamp =
-        |mode| self.min_max_inline_sizes(auto_min_length.as_ref(), &mut sizes_fn, true, mode, None);
-      let min_sizes = clamp(FitContentMode::MinContribution);
-      let max_sizes = clamp(FitContentMode::MaxContribution);
+    let max_limits =
+      if [&style.min_size.width, &style.max_size.width].contains(&&LayoutLength::FitContent) {
+        limits(FitContentMode::MaxContribution)
+      } else {
+        min_limits
+      };
 
-      sizes.min_size = min_sizes.clamp_size_to_min_and_max(sizes.min_size);
-      sizes.max_size = max_sizes.clamp_size_to_min_and_max(sizes.max_size);
-    } else {
-      let min_max_sizes = self.min_max_inline_sizes(
-        auto_min_length.as_ref(),
-        &mut sizes_fn,
-        true,
-        FitContentMode::Normal,
-        None,
-      );
-
-      sizes.constrain(min_max_sizes.max_size);
-      sizes.encompass(min_max_sizes.min_size);
-    }
-
+    sizes.min_size = min_limits.clamp_size_to_min_and_max(sizes.min_size);
+    sizes.max_size = max_limits.clamp_size_to_min_and_max(sizes.max_size);
     MinMaxSizesResult::new(sizes, depends_on_block_constraints.get())
   }
 
@@ -1135,29 +792,33 @@ impl<'a> LengthResolver<'a> {
     natural: NaturalSize,
   ) -> MinMaxSizesResult {
     let style = self.style;
-    let inline_size = self
-      .replaced_size(natural, ReplacedSizeMode::Normal)
-      .inline_size;
-    let mut sizes = MinMaxSizes::both(inline_size);
+    let size = self.replaced_size(natural, ReplacedSizeMode::Normal);
+    let mut sizes = MinMaxSizes::both(size.inline_size);
 
     if style.size.width.has_percent() || style.max_size.width.has_percent() {
-      sizes.min_size = self.resolve_min_inline_length(
-        &mut |_| MinMaxSizesResult::new(MinMaxSizes::both(inline_size), false),
-        &style.min_size.width,
-        None,
-        None,
-        FitContentMode::Normal,
-      );
+      let content_sizes = MinMaxSizesResult::new(sizes, false);
+
+      sizes.min_size =
+        self.resolve_min_inline_length(&mut |_| content_sizes, &style.min_size.width);
     }
 
     // Replaced elements which have a percentage block-size always depend on their block
     // constraints, as their aspect ratio changes their min and max content sizes.
-    let depends_on_block_constraints = style.size.height.has_percent()
-      || style.min_size.height.has_percent()
-      || style.max_size.height.has_percent()
+    let depends_on_block_constraints = style
+      .block_lengths()
+      .into_iter()
+      .any(LayoutLength::has_percent)
       || (style.size.height.is_auto() && self.space.is_block_auto_behavior_stretch());
 
     MinMaxSizesResult::new(sizes, depends_on_block_constraints)
+  }
+}
+
+/// Which size of a box's content a block length that names one takes.
+fn content_size_type(length: &LayoutLength) -> SizeType {
+  match length {
+    LayoutLength::MinIntrinsic => SizeType::Intrinsic,
+    _ => SizeType::Content,
   }
 }
 
@@ -1167,14 +828,6 @@ pub(crate) enum ReplacedSizeMode {
   Normal,
   IgnoreInlineLengths,
   IgnoreBlockLengths,
-}
-
-/// Blink's `CalculateChildAvailableSize`.
-pub(crate) fn child_available_size(
-  border_box_size: AvailableLogicalSize,
-  border_padding: LogicalBoxStrut,
-) -> AvailableLogicalSize {
-  border_box_size.shrink(border_padding)
 }
 
 /// Blink's `CalculateChildPercentageSize`: an anonymous block passes its parent's percentage block

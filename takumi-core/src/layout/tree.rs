@@ -21,13 +21,13 @@ use crate::layout::{
 use crate::{
   geometry::{AvailableSpace, Point, Size},
   layout::{
-    block_node::LayoutCache,
     constraint_space::CacheSlot,
     grid::layout_grid::LayoutGrid,
     inline::{
       inline_node::InlineNode,
       inline_node_data::{InlineData, InlineNodeData},
     },
+    layout_cache::LayoutCache,
     layout_result::{OutOfFlowCandidate, StaticPosition},
     layout_style::LayoutStyle,
     length_utils::margins_for,

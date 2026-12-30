@@ -13,10 +13,7 @@ use crate::{
     },
     layout_result::LayoutResult,
     layout_style::{LayoutLength, LayoutStyle},
-    length_utils::{
-      FitContentMode, LengthResolver, ReplacedSizeMode, block_size_from_aspect_ratio, margins_for,
-      transferred_min_max_block_sizes,
-    },
+    length_utils::{AspectRatio, LengthResolver, ReplacedSizeMode, margins_for},
     min_max_sizes::{MinMaxSizes, SizeType},
     tree::{BoxId, LayoutTree},
   },
@@ -118,15 +115,10 @@ impl ItemSizer<'_> {
       );
     }
 
-    let aspect_ratio = self.style.aspect_ratio;
+    let aspect_ratio = self.resolver.aspect_ratio();
 
     if let (Some(aspect_ratio), SizeType::Content) = (aspect_ratio, size_type) {
-      return Some(block_size_from_aspect_ratio(
-        self.resolver.border_padding,
-        aspect_ratio,
-        self.style.box_sizing_for_aspect_ratio(),
-        tree.item_inline_size(self.child, self.space),
-      ));
+      return Some(aspect_ratio.block_size(tree.item_inline_size(self.child, self.space)));
     }
 
     let intrinsic_size = self
@@ -142,41 +134,25 @@ impl ItemSizer<'_> {
           None,
           &mut |size_type| tree.min_max_sizes(self.child, self.space, size_type),
           false,
-          FitContentMode::Normal,
-          None,
         );
 
-        transferred_min_max_block_sizes(
-          aspect_ratio,
-          inline_sizes,
-          self.resolver.border_padding,
-          self.style.box_sizing_for_aspect_ratio(),
-        )
-        .clamp_size_to_min_and_max(intrinsic_size)
+        aspect_ratio
+          .transferred(inline_sizes, AspectRatio::block_size)
+          .clamp_size_to_min_and_max(intrinsic_size)
       }
     })
   }
 
-  /// The border-box main size `length` gives, `auto_length` in place of `auto`.
-  fn resolve(
-    &mut self,
-    tree: &mut LayoutTree<'_>,
-    length: &LayoutLength,
-    auto_length: Option<&LayoutLength>,
-  ) -> Option<LayoutUnit> {
+  /// The border-box main size `length` gives.
+  fn resolve(&mut self, tree: &mut LayoutTree<'_>, length: &LayoutLength) -> Option<LayoutUnit> {
     let mut reads_content = false;
     let size = if self.is_column {
       let resolver = self.resolver;
 
-      resolver.resolve_main_block_length(
-        length,
-        auto_length,
-        &mut |size_type| {
-          reads_content = true;
-          self.content_block_size(tree, size_type)
-        },
-        None,
-      )
+      resolver.resolve_main_block_length(length, &mut |size_type| {
+        reads_content = true;
+        self.content_block_size(tree, size_type)
+      })
     } else {
       self.resolver.resolve_main_inline_length(
         &mut |size_type| {
@@ -184,8 +160,6 @@ impl ItemSizer<'_> {
           tree.min_max_sizes(self.child, self.space, size_type)
         },
         length,
-        auto_length,
-        None,
       )
     };
 
@@ -194,13 +168,8 @@ impl ItemSizer<'_> {
   }
 
   /// Blink's `resolve_main_length`, where a length that does not resolve takes the content's size.
-  fn resolve_basis(
-    &mut self,
-    tree: &mut LayoutTree<'_>,
-    length: &LayoutLength,
-    auto_length: Option<&LayoutLength>,
-  ) -> LayoutUnit {
-    if let Some(size) = self.resolve(tree, length, auto_length) {
+  fn resolve_basis(&mut self, tree: &mut LayoutTree<'_>, length: &LayoutLength) -> LayoutUnit {
+    if let Some(size) = self.resolve(tree, length) {
       return size;
     }
     if self.is_column {
@@ -246,18 +215,14 @@ impl ItemSizer<'_> {
     let resolver = self.resolver;
 
     if self.is_column {
-      resolver.min_max_block_sizes(
-        auto_min_length,
-        &mut |size_type| self.content_block_size(tree, size_type),
-        None,
-      )
+      resolver.min_max_block_sizes(auto_min_length, &mut |size_type| {
+        self.content_block_size(tree, size_type)
+      })
     } else {
       resolver.min_max_inline_sizes(
         auto_min_length,
         &mut |size_type| tree.min_max_sizes(self.child, self.space, size_type),
         false,
-        FitContentMode::Normal,
-        None,
       )
     }
   }
@@ -530,9 +495,10 @@ impl<'r> FlexLayoutAlgorithm<'_, 'r> {
         LayoutLength::MaxContent
       };
 
-      length_of(sizer.resolve_basis(tree, main_length, Some(&auto_length)))
+      length_of(sizer.resolve_basis(tree, main_length.or_auto(&auto_length)))
     });
-    let base_border_size = sizer.resolve_basis(tree, &style.flex_basis, auto_basis.as_ref());
+    let base_border_size =
+      sizer.resolve_basis(tree, auto_basis.as_ref().unwrap_or(&style.flex_basis));
     let base_size = base_border_size - main_border_padding;
     let is_basis_indefinite = sizer.reads_content;
     let auto_min_length = self.should_apply_auto_min_size(style).then(|| {
@@ -540,9 +506,7 @@ impl<'r> FlexLayoutAlgorithm<'_, 'r> {
       let specified_size = if main_length.is_auto() {
         LayoutUnit::MAX
       } else {
-        sizer
-          .resolve(tree, main_length, None)
-          .unwrap_or(LayoutUnit::MAX)
+        sizer.resolve(tree, main_length).unwrap_or(LayoutUnit::MAX)
       };
       // The automatic minimum only matters when the item shrinks, which it never does here.
       let never_shrinks = specified_size <= base_border_size

@@ -86,6 +86,22 @@ export async function namingUrl<T>(
   }
 }
 
+/** Throws unless `allowUrl` lets `url` be fetched. */
+export function assertAllowed(url: string, allowUrl: FetchOptions["allowUrl"]): void {
+  if (allowUrl && !allowUrl(url)) {
+    throw new Error(`URL blocked by allowUrl policy: ${shownUrl(url)}`);
+  }
+}
+
+/** The kept `bytes` of `url`, which throws when they are more than `maxBytes`. */
+export function withinLimit(bytes: ArrayBuffer, maxBytes: number, url: string): ArrayBuffer {
+  if (bytes.byteLength > maxBytes) {
+    throw new Error(`Response exceeds ${maxBytes} bytes fetching ${shownUrl(url)}`);
+  }
+
+  return bytes;
+}
+
 /** Fetches a URL, applying a timeout signal and throwing on a non-OK status. */
 export async function fetchOk(
   url: string,
@@ -132,9 +148,7 @@ class FetchRequest {
   private readonly init: RequestInit;
 
   constructor(url: string, options: FetchOptions & { init?: RequestInit }) {
-    if (options.allowUrl && !options.allowUrl(url)) {
-      throw new Error(`URL blocked by allowUrl policy: ${shownUrl(url)}`);
-    }
+    assertAllowed(url, options.allowUrl);
     this.url = url;
     this.allowUrl = options.allowUrl;
     this.fetchImpl = options.fetch ?? globalThis.fetch;
@@ -241,9 +255,7 @@ class FetchRequest {
       void response.body?.cancel().catch(() => {});
       const next = new URL(location, current);
 
-      if (!allowUrl(next.href)) {
-        throw new Error(`URL blocked by allowUrl policy: ${shownUrl(next.href)}`);
-      }
+      assertAllowed(next.href, allowUrl);
       if (
         (next.protocol !== "https:" && next.protocol !== "http:") ||
         next.username ||

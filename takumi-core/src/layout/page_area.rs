@@ -11,7 +11,7 @@ use crate::{
     constraint_space::ConstraintSpace,
     layout_result::{LayoutResult, OutOfFlowCandidate},
     logical_rect::LogicalBoxStrut,
-    out_of_flow::{ContainingBlock, ContainingBlockClaims, OutOfFlowLayoutPart},
+    out_of_flow::{ContainingBlock, ContainingBlockClaims, OutOfFlowLayoutPart, StitchedSize},
     page_sizes::PageSizes,
     tree::{BoxId, LayoutTree},
   },
@@ -105,8 +105,7 @@ impl PageAreas {
         initial_containing_block,
         &space,
       )
-      .with_final_block_size()
-      .in_fragments(&mut builder);
+      .in_fragments(&mut builder, StitchedSize::Final);
 
       for candidate in tree.lay_out_out_of_flow(part, take(&mut candidates), None) {
         let (offset, result) =

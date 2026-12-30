@@ -19,9 +19,7 @@ use crate::{
       BlockEdge, InlineEdge, LayoutResult, LayoutStatus, LogicalAlignmentDirection,
       LogicalStaticPosition, OutOfFlowCandidate,
     },
-    length_utils::{
-      LengthResolver, ReplacedSizeMode, child_available_size, child_percentage_size, margins_for,
-    },
+    length_utils::{LengthResolver, ReplacedSizeMode, child_percentage_size, margins_for},
     logical_rect::{AvailableLogicalSize, LogicalBoxStrut, LogicalOffset, LogicalSize},
     min_max_sizes::{MinMaxSizes, MinMaxSizesResult},
     relative_utils::compute_relative_offset,
@@ -154,13 +152,11 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
       resolver
         .inline_size_for_fragment(&mut |size_type| frame.tree.min_max_sizes(node, space, size_type))
     });
-    let available_size = child_available_size(
-      AvailableLogicalSize {
-        inline_size,
-        block_size: resolver.initial_block_size_for_fragment(None, inline_size),
-      },
-      resolver.border_padding,
-    );
+    let available_size = AvailableLogicalSize {
+      inline_size,
+      block_size: resolver.initial_block_size_for_fragment(None, inline_size),
+    }
+    .shrink(resolver.border_padding);
     let percentage_size =
       child_percentage_size(space, frame.tree.is_anonymous(node), available_size);
     let is_column = matches!(
@@ -228,9 +224,8 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
       .block_size_for_fragment(
         content_size.map(|size| size + border_padding),
         self.inline_size,
-        None,
       )
-      .unwrap_or_else(|| resolver.initial_min_max_block_sizes(None).max_size);
+      .unwrap_or_else(|| resolver.initial_min_max_block_sizes().max_size);
 
     if block_size == LayoutUnit::MAX {
       return block_size;
@@ -244,7 +239,7 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
 
     resolver.border_padding = self.frame.border_padding_for_size(resolver.border_padding);
     resolver
-      .block_size_for_fragment(Some(intrinsic_block_size), self.inline_size, None)
+      .block_size_for_fragment(Some(intrinsic_block_size), self.inline_size)
       .unwrap_or(intrinsic_block_size)
   }
 

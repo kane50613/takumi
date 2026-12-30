@@ -1,5 +1,11 @@
 import type { ReactNode } from "react";
-import { isFunctionComponent, type ReactElementLike } from "./utils";
+import {
+  componentRenderer,
+  isFragmentLike,
+  isFunctionComponent,
+  isReactMemo,
+  type ReactElementLike,
+} from "./utils";
 
 /**
  * A server-semantics hooks dispatcher installed around component calls, as
@@ -88,15 +94,48 @@ const REACT_PROVIDER_TYPE = Symbol.for("react.provider");
 const REACT_CONSUMER_TYPE = Symbol.for("react.consumer");
 const REACT_CONTEXT_TYPE = Symbol.for("react.context");
 
+/** What an element renders in its own place, and the contexts that sees. */
+interface Expansion {
+  children: ReactNode | ReactElementLike;
+  contexts: RenderEnv["contexts"];
+}
+
 /**
- * What a context provider or consumer renders, and the contexts that sees; `undefined` for another
- * element. A `react.context` type is a provider on React 19 and a consumer on 18, told apart by its
- * render-prop children.
+ * What `element` renders when it is a component, a context, a `memo`, or a fragment; `undefined`
+ * for an element with a tag.
  */
-export function enterContext(
-  element: ReactElementLike,
-  env: RenderEnv,
-): { children: ReactNode; contexts: RenderEnv["contexts"] } | undefined {
+export function expandElement(element: ReactElementLike, env: RenderEnv): Expansion | undefined {
+  const { type } = element;
+
+  if (typeof type === "string") {
+    return undefined;
+  }
+
+  const { contexts } = env;
+  const context = enterContext(element, env);
+
+  if (context) {
+    return context;
+  }
+
+  const render = componentRenderer(type);
+
+  if (render) {
+    return { children: callWithDispatcher(render, element.props, env), contexts };
+  }
+
+  if (isReactMemo(type)) {
+    return { children: { ...element, type: type.type }, contexts };
+  }
+
+  return isFragmentLike(element) ? { children: getElementChildren(element), contexts } : undefined;
+}
+
+/**
+ * What a context provider or consumer renders; `undefined` for another element. A `react.context`
+ * type is a provider on React 19 and a consumer on 18, told apart by its render-prop children.
+ */
+function enterContext(element: ReactElementLike, env: RenderEnv): Expansion | undefined {
   const { type } = element;
   const tag = getProperty(type, "$$typeof");
   if (tag !== REACT_PROVIDER_TYPE && tag !== REACT_CONSUMER_TYPE && tag !== REACT_CONTEXT_TYPE) {
@@ -175,11 +214,11 @@ function createDispatcher(env: RenderEnv, callId: number): Record<string, unknow
 const MAX_THENABLE_REPLAYS = 64;
 
 /** Calls a function component under the dispatcher, replaying it while `use()` suspends. */
-export async function callWithDispatcher(
+async function callWithDispatcher(
   component: (props: unknown) => ReactNode,
   props: unknown,
   env: RenderEnv,
-): Promise<ReactNode> {
+): Promise<Awaited<ReactNode>> {
   const slot = await getSlot();
   if (!slot) return component(props);
 

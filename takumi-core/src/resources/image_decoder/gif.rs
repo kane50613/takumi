@@ -175,16 +175,9 @@ mod tests {
       4,
       4,
       &[
-        test_frame(4, 4, (0, 0), rgba_patch(4, 4, [255; 4]), Dispose::Keep, 1),
-        test_frame(
-          2,
-          2,
-          (6, 3),
-          rgba_patch(2, 2, [0; 4]),
-          Dispose::Background,
-          1,
-        ),
-        test_frame(2, 2, (6, 3), rgba_patch(2, 2, [0; 4]), Dispose::Keep, 1),
+        solid(4, (0, 0), [255; 4], Dispose::Keep, 1),
+        solid(2, (6, 3), [0; 4], Dispose::Background, 1),
+        solid(2, (6, 3), [0; 4], Dispose::Keep, 1),
       ],
     );
     assert!(
@@ -384,6 +377,11 @@ mod tests {
   }
 
   // A clear code before every literal keeps all codes four bits wide.
+  /// A square frame of one color.
+  fn solid(side: u16, at: (u16, u16), rgba: [u8; 4], dispose: Dispose, delay: u16) -> Patch {
+    test_frame(side, side, at, rgba_patch(side, side, rgba), dispose, delay)
+  }
+
   fn encode_test_gif(width: u16, height: u16, frames: &[Patch]) -> Vec<u8> {
     let mut bytes = b"GIF89a".to_vec();
     bytes.extend(width.to_le_bytes());
@@ -499,37 +497,24 @@ mod tests {
   }
 
   #[test]
-  fn gif_compositing_matches_the_reference_for_keep_disposal() {
-    assert_matches_reference(
-      4,
-      4,
-      &[
-        test_frame(
-          4,
-          4,
-          (0, 0),
-          rgba_patch(4, 4, [255, 0, 0, 255]),
-          Dispose::Keep,
-          1,
-        ),
-        test_frame(
-          2,
-          2,
-          (1, 1),
-          rgba_patch(2, 2, [0, 255, 0, 255]),
-          Dispose::Keep,
-          2,
-        ),
-        test_frame(
-          2,
-          2,
-          (2, 2),
-          rgba_patch(2, 2, [0, 0, 255, 255]),
-          Dispose::Keep,
-          3,
-        ),
-      ],
-    );
+  fn gif_compositing_matches_the_reference_for_every_disposal() {
+    use Dispose::{Background, Keep, Previous};
+
+    for [(first, one), (second, two), (third, three)] in [
+      [(Keep, 1), (Keep, 2), (Keep, 3)],
+      [(Background, 1), (Background, 1), (Keep, 1)],
+      [(Keep, 1), (Previous, 1), (Keep, 1)],
+    ] {
+      assert_matches_reference(
+        4,
+        4,
+        &[
+          solid(4, (0, 0), [255, 0, 0, 255], first, one),
+          solid(2, (1, 1), [0, 255, 0, 255], second, two),
+          solid(2, (2, 2), [0, 0, 255, 255], third, three),
+        ],
+      );
+    }
   }
 
   #[test]
@@ -541,83 +526,8 @@ mod tests {
       4,
       4,
       &[
-        test_frame(
-          4,
-          4,
-          (0, 0),
-          rgba_patch(4, 4, [255, 0, 0, 255]),
-          Dispose::Keep,
-          1,
-        ),
+        solid(4, (0, 0), [255, 0, 0, 255], Dispose::Keep, 1),
         test_frame(2, 2, (1, 1), patch, Dispose::Keep, 1),
-      ],
-    );
-  }
-
-  #[test]
-  fn gif_compositing_matches_the_reference_for_background_disposal() {
-    assert_matches_reference(
-      4,
-      4,
-      &[
-        test_frame(
-          4,
-          4,
-          (0, 0),
-          rgba_patch(4, 4, [255, 0, 0, 255]),
-          Dispose::Background,
-          1,
-        ),
-        test_frame(
-          2,
-          2,
-          (1, 1),
-          rgba_patch(2, 2, [0, 255, 0, 255]),
-          Dispose::Background,
-          1,
-        ),
-        test_frame(
-          2,
-          2,
-          (2, 2),
-          rgba_patch(2, 2, [0, 0, 255, 255]),
-          Dispose::Keep,
-          1,
-        ),
-      ],
-    );
-  }
-
-  #[test]
-  fn gif_compositing_matches_the_reference_for_previous_disposal() {
-    assert_matches_reference(
-      4,
-      4,
-      &[
-        test_frame(
-          4,
-          4,
-          (0, 0),
-          rgba_patch(4, 4, [255, 0, 0, 255]),
-          Dispose::Keep,
-          1,
-        ),
-        test_frame(
-          2,
-          2,
-          (1, 1),
-          rgba_patch(2, 2, [0, 255, 0, 255]),
-          Dispose::Previous,
-          1,
-        ),
-        test_frame(
-          2,
-          2,
-          (2, 2),
-          rgba_patch(2, 2, [0, 0, 255, 255]),
-          Dispose::Keep,
-          1,
-        ),
       ],
     );
   }
@@ -636,14 +546,7 @@ mod tests {
       8,
       8,
       &[
-        test_frame(
-          8,
-          8,
-          (0, 0),
-          rgba_patch(8, 8, [255, 0, 0, 255]),
-          Dispose::Keep,
-          1,
-        ),
+        solid(8, (0, 0), [255, 0, 0, 255], Dispose::Keep, 1),
         interlaced,
       ],
     );
@@ -673,22 +576,8 @@ mod tests {
       2,
       2,
       &[
-        test_frame(
-          2,
-          2,
-          (0, 0),
-          rgba_patch(2, 2, [255, 0, 0, 255]),
-          Dispose::Keep,
-          0,
-        ),
-        test_frame(
-          2,
-          2,
-          (0, 0),
-          rgba_patch(2, 2, [0, 255, 0, 255]),
-          Dispose::Keep,
-          0,
-        ),
+        solid(2, (0, 0), [255, 0, 0, 255], Dispose::Keep, 0),
+        solid(2, (0, 0), [0, 255, 0, 255], Dispose::Keep, 0),
       ],
     );
     assert!(our_frames(&bytes, 0).iter().all(|(_, ms)| *ms == 1));
@@ -700,22 +589,8 @@ mod tests {
       2,
       2,
       &[
-        test_frame(
-          2,
-          2,
-          (0, 0),
-          rgba_patch(2, 2, [255, 0, 0, 255]),
-          Dispose::Keep,
-          1,
-        ),
-        test_frame(
-          2,
-          2,
-          (0, 0),
-          rgba_patch(2, 2, [0, 255, 0, 255]),
-          Dispose::Keep,
-          1,
-        ),
+        solid(2, (0, 0), [255, 0, 0, 255], Dispose::Keep, 1),
+        solid(2, (0, 0), [0, 255, 0, 255], Dispose::Keep, 1),
       ],
     );
 

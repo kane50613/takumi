@@ -17,7 +17,7 @@ use crate::{
     frame::LayoutFrame,
     inline::{inline_layout_algorithm::LineBoxFragment, inline_node_data::InlineNodeData},
     layout_result::{LayoutResult, LayoutStatus},
-    length_utils::{LengthResolver, child_available_size, child_percentage_size},
+    length_utils::{LengthResolver, child_percentage_size},
     line_clamp_data::LineClampData,
     logical_rect::{AvailableLogicalSize, LogicalBoxStrut, LogicalSize},
     margin_strut::MarginStrut,
@@ -83,13 +83,11 @@ impl<'t, 'r> BlockLayoutAlgorithm<'t, 'r> {
     let mut border_padding = resolver.border_padding;
     let inline_size = resolver
       .inline_size_for_fragment(&mut |size_type| frame.tree.min_max_sizes(node, space, size_type));
-    let available_size = child_available_size(
-      AvailableLogicalSize {
-        inline_size: Some(inline_size),
-        block_size: resolver.initial_block_size_for_fragment(None, Some(inline_size)),
-      },
-      border_padding,
-    );
+    let available_size = AvailableLogicalSize {
+      inline_size: Some(inline_size),
+      block_size: resolver.initial_block_size_for_fragment(None, Some(inline_size)),
+    }
+    .shrink(border_padding);
     let percentage_size =
       child_percentage_size(space, frame.tree.is_anonymous(node), available_size);
 
@@ -408,7 +406,7 @@ impl<'t, 'r> BlockLayoutAlgorithm<'t, 'r> {
     let stitched_block_size =
       self.frame.previously_consumed_block_size() + self.intrinsic_block_size;
     let block_size = resolver
-      .block_size_for_fragment(Some(stitched_block_size), Some(self.inline_size), None)
+      .block_size_for_fragment(Some(stitched_block_size), Some(self.inline_size))
       .unwrap_or(stitched_block_size);
 
     // Something solid to hang on to: a block size, a fragment before, or no way through.

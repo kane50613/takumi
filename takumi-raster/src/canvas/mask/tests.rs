@@ -180,9 +180,21 @@ fn attenuate_matches_the_branching_formula_for_every_pair() {
     height: 256,
   };
 
-  let mut dst: Vec<u8> = (0..256 * 256).map(|i| (i / 256) as u8).collect();
+  let dst: Vec<u8> = (0..256 * 256).map(|i| (i / 256) as u8).collect();
   let mask: Vec<u8> = (0..256 * 256).map(|i| (i % 256) as u8).collect();
-  attenuate_alpha_by_mask(&mut dst, placement, &mask, placement);
+  let dst = clip_alpha(
+    CoverageMask {
+      alpha: dst,
+      placement,
+    },
+    &CoverageMask {
+      alpha: mask,
+      placement,
+    },
+    true,
+  )
+  .unwrap()
+  .alpha;
 
   for (i, &alpha) in dst.iter().enumerate() {
     assert_eq!(
@@ -222,7 +234,17 @@ fn intersect_alpha_masks_respects_overlap_placement() {
   let Some(CoverageMask {
     alpha: mask,
     placement,
-  }) = intersect_alpha_masks(&lhs, lhs_placement, &rhs, rhs_placement)
+  }) = clip_alpha(
+    CoverageMask {
+      alpha: lhs,
+      placement: lhs_placement,
+    },
+    &CoverageMask {
+      alpha: rhs,
+      placement: rhs_placement,
+    },
+    false,
+  )
   else {
     unreachable!("should overlap");
   };
@@ -242,7 +264,7 @@ fn intersect_alpha_masks_respects_overlap_placement() {
 
 #[test]
 fn attenuate_alpha_by_mask_applies_overlap_only() {
-  let mut dst = vec![
+  let dst = vec![
     255, 255, 255, //
     255, 255, 255, //
     255, 255, 255, //
@@ -265,7 +287,19 @@ fn attenuate_alpha_by_mask_applies_overlap_only() {
     height: 2,
   };
 
-  attenuate_alpha_by_mask(&mut dst, dst_placement, &mask, mask_placement);
+  let dst = clip_alpha(
+    CoverageMask {
+      alpha: dst,
+      placement: dst_placement,
+    },
+    &CoverageMask {
+      alpha: mask,
+      placement: mask_placement,
+    },
+    true,
+  )
+  .unwrap()
+  .alpha;
 
   assert_eq!(dst[0], 255);
   assert_eq!(dst[4], 255);
@@ -293,4 +327,31 @@ fn a_mask_outside_the_cull_rect_is_skipped() {
     cull_bounds([0, 0, 100, 200], None),
     Placement::from_bounds(0, 0, 100, 200)
   );
+}
+
+#[test]
+fn clipping_packs_rows_in_the_original_allocation() {
+  let dst = CoverageMask {
+    alpha: (0..20).collect::<Vec<_>>(),
+    placement: Placement {
+      left: -3,
+      top: -2,
+      width: 5,
+      height: 4,
+    },
+  };
+  let storage = dst.alpha.as_ptr();
+  let clip = CoverageMask {
+    alpha: vec![255; 6],
+    placement: Placement {
+      left: -2,
+      top: -1,
+      width: 2,
+      height: 3,
+    },
+  };
+  let result = clip_alpha(dst, &clip, false).unwrap();
+  assert_eq!(result.placement, clip.placement);
+  assert_eq!(result.alpha, [6, 7, 11, 12, 16, 17]);
+  assert_eq!(result.alpha.as_ptr(), storage);
 }
