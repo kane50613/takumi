@@ -181,6 +181,13 @@ opt-level = "z"
 debug = true
 strip = "debuginfo"
 
+[profile.quick]
+inherits = "release"
+lto = "off"
+codegen-units = 16
+opt-level = 1
+panic = "unwind"
+
 # The WPT reftests render every test at full optimization, but link without the shipped binary's
 # fat LTO and single codegen unit, which would take most of a run.
 [profile.wpt]

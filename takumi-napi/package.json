@@ -66,6 +66,7 @@
   },
   "scripts": {
     "build": "napi build --release --no-const-enum --platform --esm --strip",
+    "build:quick": "napi build --profile quick --no-const-enum --platform --esm --strip",
     "build:js": "bun --bun tsdown --config-loader native",
     "prepublishOnly": "bun artifacts && bun ../scripts/license.mts && napi prepublish -t npm --no-gh-release",
     "artifacts": "napi create-npm-dirs && napi artifacts && napi version",
