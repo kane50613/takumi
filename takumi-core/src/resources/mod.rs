@@ -6,6 +6,8 @@ pub mod cache;
 pub mod color_glyph;
 /// `data:` URLs
 pub mod data_url;
+/// Compressing with DEFLATE, for PNG files and PDF streams.
+pub mod deflate;
 /// Font loading and processing functionality
 pub mod font;
 /// Glyph rasterization: shaped glyph ids to bitmaps or vector outlines.

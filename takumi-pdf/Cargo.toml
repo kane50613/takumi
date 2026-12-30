@@ -26,7 +26,6 @@ siphasher.workspace = true
 skrifa.workspace = true
 xmp-writer.workspace = true
 yoke.workspace = true
-zlib-rs.workspace = true
 
 [dependencies.rayon]
 workspace = true
