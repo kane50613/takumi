@@ -133,8 +133,8 @@ impl TextFragment<'_> {
       .or_else(|| {
         self
           .block
-          .inline_ancestors(self.owner)
-          .last()?
+          .inline_ancestors_up(self.owner)
+          .next()?
           .source_order()
       })
   }
@@ -188,8 +188,12 @@ impl TextFragment<'_> {
 #[cfg(test)]
 mod tests {
   use crate::{
-    geometry::{AvailableSpace, NodeId, Point, Size},
-    layout::{inline::testing::render_tree, node::Node, tree::LayoutResults},
+    geometry::{AvailableSpace, Point, Size},
+    layout::{
+      inline::testing::render_tree,
+      node::Node,
+      tree::{BoxId, LayoutResults},
+    },
   };
 
   #[test]
@@ -199,9 +203,9 @@ mod tests {
       ".container { width: 18px; hyphenate-character: '-' }",
     );
     let results = LayoutResults::compute_document(&block, Size::all(AvailableSpace::MaxContent));
-    let items = results.view().fragment_items(NodeId::ROOT, 0).unwrap();
+    let items = results.fragment_items(BoxId::ROOT, 0).unwrap();
     let hyphen = items
-      .runs(&block, Point::ZERO)
+      .runs(block.root(), Point::ZERO)
       .find(|run| &items.text()[run.text_range.clone()] == "-")
       .expect("line ends with a generated hyphen");
     assert_eq!(hyphen.text(), "");

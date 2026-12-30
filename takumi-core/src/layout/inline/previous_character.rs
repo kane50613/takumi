@@ -4,7 +4,7 @@
 use std::borrow::Cow;
 
 use crate::{
-  layout::tree::RenderNode,
+  layout::tree::{BoxRef, LayoutBox},
   style::{ComputedStyle, Display, Float, TextTransformCase},
 };
 
@@ -13,7 +13,7 @@ pub(crate) struct PreviousCharacter<'c> {
   character: char,
   /// Boxes passed since `character`, whose content is laid out apart and read only when a text
   /// needs it.
-  boxes: Vec<&'c RenderNode>,
+  boxes: Vec<BoxRef<'c>>,
 }
 
 impl<'c> PreviousCharacter<'c> {
@@ -50,12 +50,12 @@ impl<'c> PreviousCharacter<'c> {
   }
 
   /// The walk past an atomic inline, a float, or an out-of-flow box.
-  pub(crate) fn pass_box(&mut self, node: &'c RenderNode) {
+  pub(crate) fn pass_box(&mut self, node: BoxRef<'c>) {
     self.boxes.push(node);
   }
 
   /// The walk into `node`'s content, which ends a word unless the box passes the character before.
-  pub(crate) fn enter_box(&mut self, node: &RenderNode) {
+  pub(crate) fn enter_box(&mut self, node: BoxRef<'_>) {
     if !node.passes_previous_character() {
       self.character = ' ';
       self.boxes.clear();
@@ -63,7 +63,7 @@ impl<'c> PreviousCharacter<'c> {
   }
 }
 
-impl RenderNode {
+impl LayoutBox {
   /// Blink skips out-of-flow and inline boxes looking for the character before a text.
   fn passes_previous_character(&self) -> bool {
     let style = &self.context.style.base_data;
@@ -77,14 +77,14 @@ impl RenderNode {
 
 /// A step of the walk backward through boxes in pre-order.
 enum Step<'c> {
-  Enter(&'c RenderNode),
-  Text(&'c RenderNode),
-  Exit(&'c RenderNode),
+  Enter(BoxRef<'c>),
+  Text(BoxRef<'c>),
+  Exit(BoxRef<'c>),
 }
 
 /// Blink's walk back from a text through the content of `boxes`: the last character of the last
 /// text, a space at a box that ends a word, or `character_before` when neither comes first.
-fn character_after(boxes: &[&RenderNode], character_before: char) -> char {
+fn character_after(boxes: &[BoxRef<'_>], character_before: char) -> char {
   let mut steps: Vec<Step> = boxes.iter().map(|&node| Step::Enter(node)).collect();
 
   while let Some(step) = steps.pop() {
@@ -97,7 +97,7 @@ fn character_after(boxes: &[&RenderNode], character_before: char) -> char {
           steps.push(Step::Text(node));
         }
 
-        steps.extend(node.children_after_marker().iter().map(Step::Enter));
+        steps.extend(node.children_after_marker().map(Step::Enter));
       }
       Step::Text(node) => {
         let Some(text) = node.own_text() else {

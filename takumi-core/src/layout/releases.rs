@@ -1,19 +1,18 @@
 //! The layout data a streamed layout frees once the pages it sat on are drawn. The source tree and
 //! the tree of boxes stay for the whole render.
 
+use crate::layout::tree::BoxId;
 use std::collections::VecDeque;
 
 use rustc_hash::FxHashMap;
-
-use crate::geometry::NodeId;
 
 /// What layout has stopped reading.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Finished {
   /// The box has no fragments to come, so it keeps no layout or intrinsic size.
-  Ended(NodeId),
+  Ended(BoxId),
   /// The fragment items of the box's fragment, which the page it sits on has painted.
-  Items { node: NodeId, fragment: usize },
+  Items { node: BoxId, fragment: usize },
 }
 
 /// What a streamed layout frees, by the page count that made it free.
@@ -23,7 +22,7 @@ pub(crate) struct Releases {
   laid: usize,
   log: VecDeque<(usize, Finished)>,
   /// By box, what waits for it to end.
-  held: FxHashMap<NodeId, Vec<(usize, Finished)>>,
+  held: FxHashMap<BoxId, Vec<(usize, Finished)>>,
 }
 
 impl Releases {
@@ -42,7 +41,7 @@ impl Releases {
   }
 
   /// Logs `finished`, which waits for `holder` to end.
-  pub(crate) fn push_until_ended(&mut self, holder: NodeId, finished: Finished) {
+  pub(crate) fn push_until_ended(&mut self, holder: BoxId, finished: Finished) {
     self
       .held
       .entry(holder)
@@ -59,7 +58,7 @@ impl Releases {
   }
 
   /// What waited for `holder` to end.
-  pub(crate) fn take_held(&mut self, holder: NodeId) -> Vec<(usize, Finished)> {
+  pub(crate) fn take_held(&mut self, holder: BoxId) -> Vec<(usize, Finished)> {
     self.held.remove(&holder).unwrap_or_default()
   }
 }
@@ -72,18 +71,18 @@ mod tests {
   fn a_committed_page_releases_its_items_once() {
     let mut releases = Releases::default();
     let item = Finished::Items {
-      node: NodeId::new(2),
+      node: BoxId::new(2),
       fragment: 0,
     };
     releases.begin_page(1);
     releases.push(item);
     releases.begin_page(2);
-    releases.push(Finished::Ended(NodeId::ROOT));
+    releases.push(Finished::Ended(BoxId::ROOT));
     assert_eq!(releases.pop_up_to(1), Some((1, item)));
     assert_eq!(releases.pop_up_to(1), None);
     assert_eq!(
       releases.pop_up_to(2),
-      Some((2, Finished::Ended(NodeId::ROOT)))
+      Some((2, Finished::Ended(BoxId::ROOT)))
     );
   }
 }

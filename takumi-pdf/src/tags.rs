@@ -8,7 +8,10 @@ use std::{
 
 use rustc_hash::FxHashMap;
 use takumi_core::{
-  layout::{node::NodeKind, tree::RenderNode},
+  layout::{
+    node::NodeKind,
+    tree::{BoxId, BoxRef},
+  },
   style::{CaptionSide, Display, FlexDirection, ListStyleType},
 };
 
@@ -28,7 +31,7 @@ pub(crate) struct TagCollector {
 
 /// One identifier a source node recorded, `None` once the structure tree took it.
 struct Record {
-  node: usize,
+  node: BoxId,
   kind: RecordKind,
   identifier: Option<Identifier>,
 }
@@ -64,19 +67,19 @@ impl TagCollector {
     }
   }
 
-  pub(crate) fn record(&mut self, node: usize, identifier: Identifier) {
+  pub(crate) fn record(&mut self, node: BoxId, identifier: Identifier) {
     self.push(node, RecordKind::Content, identifier);
   }
 
-  pub(crate) fn record_label(&mut self, node: usize, identifier: Identifier) {
+  pub(crate) fn record_label(&mut self, node: BoxId, identifier: Identifier) {
     self.push(node, RecordKind::Label, identifier);
   }
 
-  pub(crate) fn record_annotation(&mut self, node: usize, identifier: Identifier) {
+  pub(crate) fn record_annotation(&mut self, node: BoxId, identifier: Identifier) {
     self.push(node, RecordKind::Annotation, identifier);
   }
 
-  fn push(&mut self, node: usize, kind: RecordKind, identifier: Identifier) {
+  fn push(&mut self, node: BoxId, kind: RecordKind, identifier: Identifier) {
     self.records.push(Record {
       node,
       kind,
@@ -85,7 +88,7 @@ impl TagCollector {
   }
 
   /// What `node` recorded and the tree has not taken yet, with the records sorted by node.
-  fn take(&mut self, node: usize) -> Recorded {
+  fn take(&mut self, node: BoxId) -> Recorded {
     let start = self.records.partition_point(|record| record.node < node);
     let mut recorded = Recorded::default();
 
@@ -110,9 +113,9 @@ impl TagCollector {
   /// the recorded identifiers.
   pub(crate) fn build_tree(
     &mut self,
-    root: &RenderNode,
+    root: BoxRef<'_>,
     lang: Option<&str>,
-    targets: &FxHashMap<usize, &TagId>,
+    targets: &FxHashMap<BoxId, &TagId>,
   ) -> TagTree {
     // Stable, so each node's identifiers keep the order they were drawn in.
     self.records.sort_by_key(|record| record.node);
@@ -166,12 +169,12 @@ struct Walk<'c> {
   collector: &'c mut TagCollector,
   headings: Vec<u8>,
   /// Paths a destination points at, whose structure elements need an id.
-  targets: &'c FxHashMap<usize, &'c TagId>,
+  targets: &'c FxHashMap<BoxId, &'c TagId>,
 }
 
 impl Walk<'_> {
-  fn name_target(&self, node: &RenderNode, kind: &mut Tag) -> bool {
-    let Some(&id) = self.targets.get(&node.order) else {
+  fn name_target(&self, node: BoxRef<'_>, kind: &mut Tag) -> bool {
+    let Some(&id) = self.targets.get(&node.id) else {
       return false;
     };
     kind.id = Some(id.clone());
@@ -200,7 +203,7 @@ struct Nesting {
 }
 
 fn build_node(
-  node: &RenderNode,
+  node: BoxRef<'_>,
   walk: &mut Walk,
   parent: &mut Vec<TagGroup>,
   pending: &mut Vec<Identifier>,
@@ -213,7 +216,7 @@ fn build_node(
   }
   let mut role = role(node, walk, nesting);
 
-  if role.is_none() && walk.targets.contains_key(&node.order) {
+  if role.is_none() && walk.targets.contains_key(&node.id) {
     // A link target keeps its structure element, as PDF/UA-2 asks.
     role = Some(Tag::P);
   }
@@ -241,7 +244,7 @@ fn build_node(
         identifiers,
         labels,
         annotations,
-      } = walk.collector.take(node.order);
+      } = walk.collector.take(node.id);
       // Items of a row-direction flex container read as one visual line, so
       // their block boundaries do not split the paragraph run.
       let block = is_block(node) && !nesting.in_row;
@@ -266,7 +269,7 @@ fn build_node(
 
 /// One structure element of `kind`, `None` when empty unless named or `keep_empty`.
 fn build_element(
-  node: &RenderNode,
+  node: BoxRef<'_>,
   walk: &mut Walk,
   mut kind: Tag,
   nesting: Nesting,
@@ -276,7 +279,7 @@ fn build_element(
     identifiers,
     labels,
     mut annotations,
-  } = walk.collector.take(node.order);
+  } = walk.collector.take(node.id);
   let is_link = kind.is_link();
   let is_list_item = kind.is_list_item();
   let is_list = kind.is_list();
@@ -343,7 +346,7 @@ fn span(span: usize) -> Option<NonZeroU32> {
 }
 
 /// `TH` or `TD` for a cell, a `TH` scoped per ISO 32000-2 §14.8.4.8.3.
-fn cell_kind(cell: &RenderNode, in_header: bool, rows_left: usize) -> Tag {
+fn cell_kind(cell: BoxRef<'_>, in_header: bool, rows_left: usize) -> Tag {
   let source = cell.node.as_ref();
   let tag_name = source.and_then(|node| node.tag_name());
   let row_span = span(cell.table_cell_rowspan().min(rows_left));
@@ -378,12 +381,12 @@ fn cell_kind(cell: &RenderNode, in_header: bool, rows_left: usize) -> Tag {
 }
 
 /// A table's structure, one `Table` across pages as ISO 14289-2:2024 §8.2.2 requires.
-fn build_table(node: &RenderNode, walk: &mut Walk, parent: &mut Vec<TagGroup>, nesting: Nesting) {
+fn build_table(node: BoxRef<'_>, walk: &mut Walk, parent: &mut Vec<TagGroup>, nesting: Nesting) {
   let Recorded {
     identifiers,
     mut annotations,
     ..
-  } = walk.collector.take(node.order);
+  } = walk.collector.take(node.id);
   let mut kind = Tag::TABLE;
   let is_target = walk.name_target(node, &mut kind);
   let mut groups = Vec::new();
@@ -394,9 +397,8 @@ fn build_table(node: &RenderNode, walk: &mut Walk, parent: &mut Vec<TagGroup>, n
     in_list: false,
     in_figure: nesting.in_figure,
   };
-  let children = node.children.as_deref().unwrap_or_default();
   let captions = |side: CaptionSide, walk: &mut Walk, groups: &mut Vec<TagGroup>| {
-    for child in children.iter() {
+    for child in node.children() {
       if child.context.style.base_data.display != Display::TableCaption
         || child.context.style.inherited_data.caption_side != side
       {
@@ -421,19 +423,18 @@ fn build_table(node: &RenderNode, walk: &mut Walk, parent: &mut Vec<TagGroup>, n
     ));
   }
 
-  for (index, _) in node.table_sections() {
-    let section = &children[index];
+  for (section, _) in node.table_sections() {
     let display = section.context.style.base_data.display;
     let in_header = display == Display::TableHeaderGroup;
-    let row_count = section.children.as_deref().map_or(0, <[RenderNode]>::len);
-    let section_links = walk.collector.take(section.order).annotations;
+    let row_count = section.children().count();
+    let section_links = walk.collector.take(section.id).annotations;
     let mut rows = Vec::new();
 
-    for (row_index, row) in section.children.iter().flatten().enumerate() {
-      let row_links = walk.collector.take(row.order).annotations;
+    for (row_index, row) in section.children().enumerate() {
+      let row_links = walk.collector.take(row.id).annotations;
       let mut cells = Vec::new();
 
-      for cell in row.children.iter().flatten() {
+      for cell in row.children() {
         // An empty cell still holds its place in the row, so the row keeps
         // the cell count the spec's regularity asks for.
         cells.extend(build_element(
@@ -500,28 +501,25 @@ fn push_row_links(
 }
 
 fn build_children(
-  node: &RenderNode,
+  node: BoxRef<'_>,
   walk: &mut Walk,
   parent: &mut Vec<TagGroup>,
   pending: &mut Vec<Identifier>,
   nesting: Nesting,
 ) {
-  let Some(children) = node.children.as_ref() else {
-    return;
-  };
   let nesting = Nesting {
     in_row: is_row_flex(node),
     ..nesting
   };
 
-  for child in children.iter() {
+  for child in node.children() {
     build_node(child, walk, parent, pending, nesting);
   }
 }
 
 /// Whether the node is an `<img>`, or an image in `content` that has alternative text, a gradient
 /// included. The text of `content` has no source node.
-pub(crate) fn is_image(node: &RenderNode) -> bool {
+pub(crate) fn is_image(node: BoxRef<'_>) -> bool {
   node
     .node
     .as_ref()
@@ -529,30 +527,32 @@ pub(crate) fn is_image(node: &RenderNode) -> bool {
 }
 
 /// The alternate text of an image, `None` when it has none or the node is no image.
-pub(crate) fn image_alt(node: &RenderNode) -> Option<&str> {
+pub(crate) fn image_alt(node: BoxRef<'_>) -> Option<&str> {
   if !is_image(node) {
     return None;
   }
 
-  node
+  let layout_box = node.get();
+
+  layout_box
     .alternative_text
     .as_deref()
-    .or_else(|| node.node.as_ref()?.alt())
+    .or_else(|| layout_box.node.as_ref()?.alt())
 }
 
 /// The alternate description a `<figure>` takes from the image it illustrates.
-fn figure_alt(node: &RenderNode) -> Option<String> {
+fn figure_alt(node: BoxRef<'_>) -> Option<String> {
   if is_image(node) {
     return image_alt(node)
       .filter(|alt| !alt.is_empty())
       .map(str::to_string);
   }
-  node.children.iter().flatten().find_map(figure_alt)
+  node.children().find_map(figure_alt)
 }
 
 /// Whether the node opens a block-level container, i.e. a paragraph boundary
 /// for bare text runs.
-fn is_block(node: &RenderNode) -> bool {
+fn is_block(node: BoxRef<'_>) -> bool {
   !matches!(
     node.context.style.base_data.display,
     Display::Inline | Display::InlineBlock | Display::InlineFlex | Display::InlineGrid
@@ -560,7 +560,7 @@ fn is_block(node: &RenderNode) -> bool {
 }
 
 /// Whether the node lays its children out on one horizontal line.
-fn is_row_flex(node: &RenderNode) -> bool {
+fn is_row_flex(node: BoxRef<'_>) -> bool {
   matches!(
     node.context.style.base_data.display,
     Display::Flex | Display::InlineFlex
@@ -570,7 +570,7 @@ fn is_row_flex(node: &RenderNode) -> bool {
   )
 }
 
-fn role(node: &RenderNode, walk: &mut Walk, nesting: Nesting) -> Option<Tag> {
+fn role(node: BoxRef<'_>, walk: &mut Walk, nesting: Nesting) -> Option<Tag> {
   let source = node.node.as_ref()?;
 
   // `alt=""` marks a decorative image: emitted as an artifact, no element.
@@ -588,12 +588,7 @@ fn role(node: &RenderNode, walk: &mut Walk, nesting: Nesting) -> Option<Tag> {
 
       // A heading with nothing in it is dropped further down, and numbering it
       // would still shift every heading that follows.
-      if title.is_none()
-        && node
-          .children
-          .as_ref()
-          .is_none_or(|children| children.is_empty())
-      {
+      if title.is_none() && !node.has_children() {
         return None;
       }
       let level = walk.heading_level(tag_name.as_bytes()[1] - b'0');
@@ -619,7 +614,7 @@ fn role(node: &RenderNode, walk: &mut Walk, nesting: Nesting) -> Option<Tag> {
 
 /// The numbering the list's counter style advertises; per-item overrides and
 /// marker images are not consulted.
-fn list_numbering(node: &RenderNode) -> ListNumbering {
+fn list_numbering(node: BoxRef<'_>) -> ListNumbering {
   match &node.context.style.misc_inherited1_data.list_style_type {
     ListStyleType::None | ListStyleType::String(_) => ListNumbering::None,
     ListStyleType::Disc => ListNumbering::Disc,
@@ -636,16 +631,16 @@ fn list_numbering(node: &RenderNode) -> ListNumbering {
 
 /// The text a node contributes, including the anonymous runs the layout
 /// merges inline children into.
-pub(crate) fn text_content(node: &RenderNode) -> String {
+pub(crate) fn text_content(node: BoxRef<'_>) -> String {
   let mut out = String::new();
 
   collect_text(node, &mut out, &mut None);
   out.trim().to_string()
 }
 
-fn collect_text<'a>(node: &'a RenderNode, out: &mut String, read: &mut Option<&'a Rc<str>>) {
+fn collect_text<'a>(node: BoxRef<'a>, out: &mut String, read: &mut Option<&'a Rc<str>>) {
   // The boxes sharing an alternative are neighbours, so the last one read is enough to know it.
-  if let Some(alternative) = &node.alternative_text {
+  if let Some(alternative) = &node.get().alternative_text {
     if !read
       .replace(alternative)
       .is_some_and(|read| Rc::ptr_eq(read, alternative))
@@ -660,9 +655,7 @@ fn collect_text<'a>(node: &'a RenderNode, out: &mut String, read: &mut Option<&'
   if let Some(anonymous) = node.anonymous_text_content.as_deref() {
     out.push_str(anonymous);
   }
-  if let Some(children) = node.children.as_ref() {
-    for child in children.iter() {
-      collect_text(child, out, read);
-    }
+  for child in node.children() {
+    collect_text(child, out, read);
   }
 }

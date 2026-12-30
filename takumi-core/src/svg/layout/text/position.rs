@@ -9,7 +9,7 @@ use crate::{
   geometry::Rect,
   layout::{
     inline::{inline_item::InlineItemType, inline_node_data::InlineNodeData},
-    tree::RenderNode,
+    tree::BoxRef,
   },
   resources::font::PrimaryFontMetrics as Metrics,
   style::{
@@ -30,7 +30,7 @@ pub(super) struct Line<'a> {
 }
 
 pub(super) struct Run<'a> {
-  pub(super) node: &'a RenderNode,
+  pub(super) node: BoxRef<'a>,
   pub(super) shape: ShapeResultView,
   pub(super) metrics: Option<Metrics>,
   pub(super) transform: Affine,
@@ -212,7 +212,7 @@ impl Cursor<'_> {
 impl<'a> Line<'a> {
   pub(super) fn layout(
     &mut self,
-    root: &'a RenderNode,
+    root: BoxRef<'a>,
     data: &InlineNodeData<'a>,
     spans: &[Span],
     viewport: Rect<f32>,
@@ -233,7 +233,7 @@ impl<'a> Line<'a> {
       .iter()
       .filter_map(|i| Some((i.item_type, i.layout_object?.node(), Some(i))));
     for (kind, node, item) in open.chain(items).chain(close) {
-      let id = owner(node);
+      let id = owner(&node);
       let span = &spans[id];
       let first = self.places.len();
       match kind {
@@ -254,7 +254,7 @@ impl<'a> Line<'a> {
                 axis.push(List {
                   id,
                   first,
-                  context: &node.context,
+                  context: &node.get().context,
                   inside: path.is_some(),
                   values,
                 });

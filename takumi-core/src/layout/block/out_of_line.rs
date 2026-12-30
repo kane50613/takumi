@@ -5,7 +5,6 @@
 use crate::layout::floats_utils::FloatFragmentation;
 use crate::{
   context::ResolvedStyle,
-  geometry::NodeId,
   layout::{
     bfc_rect::BfcOffset,
     block::layout::BlockLayoutAlgorithm,
@@ -17,6 +16,7 @@ use crate::{
     layout_result::{InlineEdge, LogicalStaticPosition, OutOfFlowCandidate},
     layout_style::LayoutStyle,
     logical_rect::LogicalOffset,
+    tree::BoxId,
   },
   layout_unit::LayoutUnit,
   style::{AlignItems, Direction},
@@ -27,7 +27,7 @@ impl BlockLayoutAlgorithm<'_, '_> {
   #[cfg_attr(not(feature = "fragmentation"), allow(unused_variables))]
   pub(super) fn handle_out_of_flow(
     &mut self,
-    child: NodeId,
+    child: BoxId,
     style: &LayoutStyle,
     token: &ChildBreakToken,
   ) {
@@ -55,7 +55,7 @@ impl BlockLayoutAlgorithm<'_, '_> {
     if self
       .frame
       .tree
-      .render_node(child)
+      .layout_box(child)
       .is_original_display_inline_type()
     {
       // An inline-level box's static position follows the floats before it.
@@ -70,7 +70,7 @@ impl BlockLayoutAlgorithm<'_, '_> {
       );
 
       position.offset.inline_offset += static_inline_offset(
-        &self.frame.tree.render_node(self.frame.node).context,
+        &self.frame.tree.layout_box(self.frame.node).context,
         origin,
         &self.exclusion_space,
         available,
@@ -109,7 +109,7 @@ impl BlockLayoutAlgorithm<'_, '_> {
   }
 
   /// Blink's `HandleFloat`.
-  pub(super) fn handle_float(&mut self, child: NodeId, token: &ChildBreakToken) {
+  pub(super) fn handle_float(&mut self, child: BoxId, token: &ChildBreakToken) {
     #[cfg(feature = "fragmentation")]
     if self.forces_break_before_out_of_line(child) {
       return;
@@ -134,7 +134,7 @@ impl BlockLayoutAlgorithm<'_, '_> {
     }
 
     let mut float = UnpositionedFloat::new(
-      self.frame.tree.render_node(child),
+      self.frame.tree.layout_box(child),
       (self.available_size, self.percentage_size),
       origin,
       space,

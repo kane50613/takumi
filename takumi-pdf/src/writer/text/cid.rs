@@ -6,16 +6,12 @@ use pdf_writer::{
   writers::{FontDescriptor, WMode},
 };
 use rustc_hash::FxHashMap;
-use skrifa::{
-  MetadataProvider,
-  instance::{LocationRef, Size},
-  raw::{TableProvider, TopLevelTable, tables::cff::Cff},
-};
+use skrifa::raw::TableProvider;
 use takumi_core::geometry::Rect;
 
 use super::PDF_UNITS_PER_EM;
 use crate::{
-  subsetter::{GlyphRemapper, Tag as SubsetTag, subset},
+  subsetter::{GlyphRemapper, subset},
   writer::{
     configure::ValidationError,
     error::{WriterError, WriterResult},
@@ -255,18 +251,16 @@ impl CIDFont {
       sc.register_validation_error(ValidationError::RestrictedLicense(self.font.id()));
     }
 
-    let base_font = base_font_name(&self.font, &self.glyph_remapper);
+    let base_font = base_font_name(&self.font, &self.glyph_remapper.old_ids());
     let count = self.glyph_remapper.num_gids();
-    let (subsetted_data, global_bbox, cff_range) = subset_font(&self.font, self.glyph_remapper)?;
+    let subsetted_data = subset(
+      self.font.font_ref(),
+      self.font.location_ref(),
+      self.glyph_remapper,
+    )
+    .ok_or_else(|| WriterError::Font("failed to subset font".to_string()))?;
 
-    let font_stream = {
-      let data = match cff_range {
-        Some((start, end)) => &subsetted_data[start..end],
-        None => subsetted_data.as_slice(),
-      };
-
-      sc.compress(data)
-    };
+    let font_stream = sc.compress(&subsetted_data);
 
     let cff_name;
     let base_font_type0 = if is_cff {
@@ -339,6 +333,8 @@ impl CIDFont {
     flags.insert(FontFlags::SYMBOLIC);
     flags.insert(FontFlags::SMALL_CAP);
 
+    // `/FontBBox` has to enclose every glyph, which the font's own box already does.
+    let global_bbox = self.font.bbox();
     let bbox = pdf_rect(
       Rect::from_ltrb(
         to_pdf_units(global_bbox.left),
@@ -447,45 +443,4 @@ pub(crate) fn base_font_name<T: Hash>(font: &Font, data: &T) -> String {
   let subset_tag = subset_tag(&data);
 
   format!("{subset_tag}+{trimmed}")
-}
-
-fn subset_font(
-  font: &Font,
-  glyph_remapper: GlyphRemapper,
-) -> WriterResult<(Vec<u8>, Rect<f32>, Option<(usize, usize)>)> {
-  let variation_coordinates = font
-    .variation_coordinates()
-    .iter()
-    .map(|v| (SubsetTag::new(v.0.get()), v.1.get()))
-    .collect::<Vec<_>>();
-  let data = subset(
-    font.font_data(),
-    font.index(),
-    &variation_coordinates,
-    glyph_remapper,
-  )
-  .map_err(|e| WriterError::Font(format!("failed to subset font: {e}")))?;
-
-  let subsetted_ref = skrifa::FontRef::new(&data)
-    .map_err(|_| WriterError::Font("failed to subset font".to_string()))?;
-  let metrics = subsetted_ref.metrics(Size::unscaled(), LocationRef::default());
-  let units_per_em = metrics.units_per_em as f32;
-  // `/FontBBox` has to enclose every glyph in the font, which the font's own
-  // box already does. Tracing each outline to tighten it costs a full pass over
-  // the subset per render and buys nothing a reader looks at.
-  let bbox = metrics
-    .bounds
-    .and_then(|b| Rect::from_ltrb(b.x_min, b.y_min, b.x_max, b.y_max))
-    .or_else(|| Rect::from_xywh(0.0, 0.0, units_per_em, units_per_em))
-    .ok_or_else(|| WriterError::Font("failed to subset font".to_string()))?;
-
-  // If we have a CFF font, locate the standalone CFF table byte range inside `data`
-  // without re-parsing the subsetted font a second time.
-  let cff_range = subsetted_ref.data_for_tag(Cff::TAG).map(|cff| {
-    let slice = cff.as_bytes();
-    let offset = slice.as_ptr() as usize - data.as_ptr() as usize;
-    (offset, offset + slice.len())
-  });
-
-  Ok((data, bbox, cff_range))
 }

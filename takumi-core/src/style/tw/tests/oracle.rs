@@ -10,7 +10,7 @@ use xxhash_rust::xxh3::xxh3_64;
 use crate::{
   Fonts,
   context::{BoxStyle, RenderResources},
-  layout::{node::Node, tree::RenderNode},
+  layout::{node::Node, tree::Boxes},
   style::{
     ComputedStyle, LonghandId, SizingContext, StyleSheet, TailwindValues, tw::cascade_order,
   },
@@ -27,17 +27,14 @@ fn styles(sheet: StyleSheet, node: Node) -> Vec<ComputedStyle> {
       .viewport(Viewport::new((1200, 630)))
       .build(),
   );
-  let tree = RenderNode::from_node(&context, Node::container([node]));
-  let mut found = Vec::new();
-  let mut queue = vec![&tree];
+  let tree = Boxes::from_node(&context, Node::container([node]));
 
-  while let Some(node) = queue.pop() {
-    if node.node.is_some() {
-      found.push(node.context.style.clone());
-    }
-    queue.extend(node.children.iter().flatten().rev());
-  }
-  found
+  tree
+    .root()
+    .descendants()
+    .filter(|node| node.node.is_some())
+    .map(|node| node.context.style.clone())
+    .collect()
 }
 
 #[test]

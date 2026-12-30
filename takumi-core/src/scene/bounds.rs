@@ -8,7 +8,7 @@ use crate::{
   layout::{
     decoration::OutlineGeometry,
     inline::{FragmentItems, InkBox, OutlineOrder},
-    tree::RenderNode,
+    tree::{BoxId, BoxRef, Boxes},
   },
   paint_chunk::PaintChunk,
   paint_property::{EffectKind, PropertyTrees},
@@ -79,7 +79,7 @@ impl SceneBounds {
 /// Bounds each effect of `properties` by what paints under it, nested effects grown by their
 /// owners' filters first.
 pub(super) fn set_effect_bounds(
-  root: &RenderNode,
+  boxes: &Boxes,
   contexts: &[StackingContextNode],
   properties: &mut PropertyTrees,
 ) {
@@ -106,8 +106,8 @@ pub(super) fn set_effect_bounds(
   for &id in ids.iter().rev() {
     let (union, unknown) = bounds[id.index()];
     let grown = if properties.effect(id).kind == EffectKind::Filter {
-      match owners[id.index()].and_then(|owner| Some((owner, owner.resolve(root)?))) {
-        Some((owner, node)) => filter_bounds(union, &node.context, owner.transform),
+      match owners[id.index()] {
+        Some(owner) => filter_bounds(union, &owner.resolve(boxes).get().context, owner.transform),
         None => union,
       }
     } else {
@@ -232,7 +232,7 @@ fn box_visual_rect(
 }
 
 pub(super) fn compute_node_paint_bounds(
-  node: &RenderNode,
+  node: BoxRef<'_>,
   items: Option<&FragmentItems>,
   layout: ComputedLayout,
   transform: Affine,
@@ -275,16 +275,16 @@ pub(super) fn compute_node_paint_bounds(
   )
 }
 
-pub(crate) fn has_inline_paint_content(node: &RenderNode) -> bool {
+pub(crate) fn has_inline_paint_content(node: BoxRef<'_>) -> bool {
   matches!(OwnContent::of(node), OwnContent::Inline(..))
 }
 
 /// The outlines of this block or the inline layer it contains.
 pub(super) fn inline_outlines(
-  node: &RenderNode,
+  node: BoxRef<'_>,
   items: Option<&FragmentItems>,
-  span: Option<usize>,
-) -> Option<Vec<(usize, OutlineOrder)>> {
+  span: Option<BoxId>,
+) -> Option<Vec<(BoxId, OutlineOrder)>> {
   let items = items?;
   items.outline_rects_in(span).first()?;
 
@@ -295,7 +295,7 @@ pub(super) fn inline_outlines(
     block_in_inlines
       .iter()
       .copied()
-      .filter(|(id, _)| node.subtree().contains(id))
+      .filter(|&(id, _)| node.contains(id))
       .collect(),
   )
 }

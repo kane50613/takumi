@@ -19,7 +19,7 @@ use crate::{
     exclusions::layout_opportunity::LineLayoutOpportunity,
     floats_utils::{Clear, Float},
     min_max_sizes::MinMaxSizes,
-    tree::RenderNode,
+    tree::BoxRef,
   },
   layout_unit::LayoutUnit,
   style::Direction as TextDirection,
@@ -35,7 +35,7 @@ impl<'c> InlineNode<'c> {
     let [item] = data.items.as_slice() else {
       return None;
     };
-    let context = &self.block.context;
+    let context = &self.block.get().context;
     if item.item_type != InlineItemType::Text
       || !item.is_normal_text()
       || context
@@ -66,7 +66,7 @@ impl<'c> InlineNode<'c> {
     if self.should_apply_text_fit(data) || self.block.context.style.line_clamp().is_some() {
       return None;
     }
-    let mut state = InlineBoxState::new(&self.block.context);
+    let mut state = InlineBoxState::new(&self.block.get().context);
     state.compute_text_metrics(None);
     if state.include_used_fonts {
       state.accumulate_used_fonts(shape.run_fonts(), 1.0);
@@ -179,7 +179,7 @@ impl<'c> InlineNode<'c> {
 }
 
 /// The inline sum of `node`'s margins in a container of `direction`, whose width is not known yet.
-fn float_inline_margins(node: &RenderNode, direction: TextDirection) -> LayoutUnit {
+fn float_inline_margins(node: BoxRef<'_>, direction: TextDirection) -> LayoutUnit {
   LineBoxStrut::from_physical(node.margin_px(0.0), direction).inline_sum()
 }
 
@@ -197,7 +197,7 @@ mod tests {
   /// Blink's `MinMaxTest`, at 6px a character where Ahem has 10px; lengths in px stay.
   fn min_max(children: impl Into<Vec<Node>>, css: &str) -> (f32, f32) {
     let block = render_tree(children, css);
-    let node = InlineNode::new(&block);
+    let node = InlineNode::new(block.root());
     let data = node.prepare_layout();
     let MinMaxSizes { min_size, max_size } =
       node.compute_min_max_sizes(&data, &mut TestAtomicInline);

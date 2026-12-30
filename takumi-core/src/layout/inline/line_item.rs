@@ -16,7 +16,7 @@ use crate::{
     floats_utils::PositionedFloat,
     layout_result::LayoutResult as BoxLayoutResult,
     logical_rect::{LogicalOffset, LogicalSize},
-    tree::RenderNode,
+    tree::BoxRef,
   },
   layout_unit::LayoutUnit,
   style::Direction as TextDirection,
@@ -50,7 +50,7 @@ impl LineText<'_, '_> {
 /// The part of an inline box on one line, or one of its parts when bidi splits it.
 #[derive(Clone)]
 pub(crate) struct InlineBoxFragment<'c> {
-  pub(crate) node: &'c RenderNode,
+  pub(crate) node: BoxRef<'c>,
   pub(crate) size: LogicalSize,
   /// The border and padding above the content.
   pub(crate) line_over_edge: LayoutUnit,
@@ -68,25 +68,25 @@ pub(crate) struct InlineBoxFragment<'c> {
 pub(crate) enum LineContent<'a, 'c> {
   Text(LineText<'a, 'c>),
   AtomicInline {
-    node: &'c RenderNode,
+    node: BoxRef<'c>,
     layout_result: LayoutResult,
   },
   BlockInInline {
-    node: &'c RenderNode,
+    node: BoxRef<'c>,
     layout_result: LayoutResult,
     result: Rc<BoxLayoutResult>,
   },
   Float {
-    node: &'c RenderNode,
+    node: BoxRef<'c>,
     positioned_float: PositionedFloat,
   },
   /// A float that goes below the line, placed once the line's height is known.
   UnpositionedFloat {
-    node: &'c RenderNode,
+    node: BoxRef<'c>,
     start: InlineItemTextIndex,
   },
   OutOfFlow {
-    node: &'c RenderNode,
+    node: BoxRef<'c>,
     container_direction: TextDirection,
   },
   BidiControl,

@@ -6,13 +6,13 @@ use crate::{
   Error,
   context::{BoxStyle, RenderResources},
   fonts::shaping::testing::{GEIST, register},
-  geometry::{NodeId, PathCommand, Point, Size},
+  geometry::{PathCommand, Point, Size},
   layout::{
     node::Node,
     page_sizes::PageSizer,
     paged_layout::PagedLayout,
     paged_layout_oracles as oracles,
-    tree::{LayoutResults, LayoutTree, RenderNode},
+    tree::{BoxId, BoxRef, Boxes, LayoutResults, LayoutTree},
   },
   page_stream::PageStream,
   paint_property::ClipKind,
@@ -30,7 +30,7 @@ struct Placed {
   height: f32,
 }
 
-fn render(root: Node, css: &str) -> RenderNode {
+fn render(root: Node, css: &str) -> Boxes {
   let stylesheet = StyleSheet::parse(&format!(
     ".block {{ display: block }} p {{ display: block; margin: 0; font-family: Geist; font-size: 16px; line-height: 20px; white-space: pre-line }} {css}"
   ))
@@ -48,22 +48,21 @@ fn render(root: Node, css: &str) -> RenderNode {
       .build(),
   );
 
-  RenderNode::from_node(&context, root)
+  Boxes::from_node(&context, root)
 }
 
 /// Each fragment of each box with an id, `root` laid out on pages 300 wide and `page_height`
 /// tall, with the page count.
-fn pages(root: &RenderNode, page_height: f32) -> (BTreeMap<String, Vec<Placed>>, usize) {
+fn pages(root: &Boxes, page_height: f32) -> (BTreeMap<String, Vec<Placed>>, usize) {
   fn collect(
-    node: &RenderNode,
-    node_id: NodeId,
+    node: BoxRef<'_>,
+    node_id: BoxId,
     containers: &[(usize, Point<f32>)],
     results: &LayoutResults,
     boxes: &mut BTreeMap<String, Vec<Placed>>,
   ) {
     let fragments: Vec<(usize, Point<f32>, f32)> = results
       .fragments(node_id)
-      .expect("fragments")
       .iter()
       .map(|fragment| {
         let (page, origin) = containers[fragment.container_fragment_index];
@@ -95,13 +94,8 @@ fn pages(root: &RenderNode, page_height: f32) -> (BTreeMap<String, Vec<Placed>>,
       .map(|&(page, origin, _)| (page, origin))
       .collect();
 
-    for child in results.box_children(node_id).expect("children") {
-      let order = node.order + (usize::from(child.node_id) - usize::from(node_id));
-      let render = node.box_at(order);
-
-      if let Some(render) = render {
-        collect(render, child.node_id, &containers, results, boxes);
-      }
+    for child in results.children_of(node) {
+      collect(child, child.id, &containers, results, boxes);
     }
   }
 
@@ -120,7 +114,7 @@ fn pages(root: &RenderNode, page_height: f32) -> (BTreeMap<String, Vec<Placed>>,
     (0..page_count).map(|page| (page, Point::ZERO)).collect();
   let mut boxes = BTreeMap::new();
 
-  collect(root, NodeId::ROOT, &containers, &results, &mut boxes);
+  collect(root.root(), BoxId::ROOT, &containers, &results, &mut boxes);
   (boxes, page_count)
 }
 
@@ -506,8 +500,10 @@ fn paints_of(scene: &Scene, id: &str) -> Vec<NodePaint> {
     })
     .filter(|paint| {
       paint
-        .resolve(&scene.root)
-        .and_then(|node| node.node.as_ref())
+        .resolve(&scene.boxes)
+        .get()
+        .node
+        .as_ref()
         .and_then(|node| node.id())
         == Some(id)
     })
@@ -519,7 +515,6 @@ fn paints_of(scene: &Scene, id: &str) -> Vec<NodePaint> {
 fn line_count(scene: &Scene, paint: &NodePaint) -> usize {
   scene
     .results
-    .view()
     .fragment_items(paint.node_id, paint.fragment_index)
     .expect("the fragment's lines")
     .line_boxes()
@@ -702,8 +697,8 @@ fn a_sliced_box_leaves_its_border_out_where_it_breaks() {
   )
   .expect("pages lay out");
   let page_count = sizes.len();
-  let b = results.box_children(NodeId::ROOT).expect("children")[1].node_id;
-  let fragments = results.fragments(b).expect("fragments");
+  let b = tree.root().child(1).id;
+  let fragments = results.fragments(b);
 
   assert_eq!(page_count, 2);
   assert_eq!(fragments.len(), 2);
@@ -746,12 +741,12 @@ fn a_later_page_keeps_the_out_of_flow_boxes_an_earlier_one_positioned() {
   )
   .expect("pages lay out");
   let page_count = sizes.len();
-  let body = results.box_children(NodeId::ROOT).expect("root children")[0].node_id;
-  let abs = &results.box_children(body).expect("body children")[0];
+  let body = tree.root().child(0).id;
+  let abs = tree.get(body).child(0).id;
 
   assert_eq!(page_count, 2);
   // The page area positioned it, which the second page's layout does not forget.
-  assert_eq!(abs.hoisted_cb, Some(NodeId::ROOT));
+  assert_eq!(results.hoisted_cb(abs), Some(BoxId::ROOT));
 }
 
 #[test]
@@ -866,12 +861,12 @@ fn ten_rows() -> [(&'static str, Node); 10] {
 }
 
 /// A table of [`ten_rows`].
-fn ten_row_table() -> RenderNode {
+fn ten_row_table() -> Boxes {
   render(root([table(ten_rows())]), TABLE_CSS)
 }
 
 /// A table of [`ten_rows`], the only item of the flexbox `flexbox` in `direction`.
-fn ten_row_table_in_flexbox(direction: &str) -> RenderNode {
+fn ten_row_table_in_flexbox(direction: &str) -> Boxes {
   let flexbox = Node::container([table(ten_rows())])
     .with_class_name("flex")
     .with_id("flexbox");
@@ -883,7 +878,7 @@ fn ten_row_table_in_flexbox(direction: &str) -> RenderNode {
 }
 
 /// `tree` laid out on pages 200 tall up to its second, freeing what the first kept on the way.
-fn second_page_after_release(tree: &RenderNode) -> PagedLayout<'_> {
+fn second_page_after_release(tree: &Boxes) -> PagedLayout<'_> {
   let page_size = Size {
     width: 300.0,
     height: 200.0,
@@ -903,11 +898,11 @@ fn is_released(layout: &PagedLayout<'_>, id: &str) -> bool {
   tree.node_state(node_with_id(tree, id)).cache.is_released()
 }
 
-fn node_with_id(tree: &LayoutTree<'_>, id: &str) -> NodeId {
+fn node_with_id(tree: &LayoutTree<'_>, id: &str) -> BoxId {
   tree
     .results
     .ids()
-    .find(|&node| tree.render_node(node).node.as_ref().and_then(Node::id) == Some(id))
+    .find(|&node| tree.layout_box(node).node.as_ref().and_then(Node::id) == Some(id))
     .expect("a box with the id")
 }
 
@@ -963,15 +958,12 @@ fn a_tables_rows_still_to_come_drop_their_measures() {
 
   let tree = layout.tree();
   let cell_has_measures = |content: &str| {
-    let (cell, _) = tree
-      .node_state(node_with_id(tree, content))
-      .box_parent
+    let cell = tree
+      .layout_box(node_with_id(tree, content))
+      .layout_parent()
       .expect("a cell holds the content");
 
-    tree
-      .node_state(NodeId::new(cell as usize))
-      .cache
-      .has_measures()
+    tree.node_state(cell.id).cache.has_measures()
   };
 
   assert!(cell_has_measures("r0-cell"));
@@ -1171,7 +1163,7 @@ fn a_short_table_footer_repeats_at_the_end_of_every_page() {
 /// The fragments of the first child of `root`'s first child, laid out on pages 300 wide and
 /// `page_height` tall: their containers' fragment indices, block offsets, and block sizes, with
 /// the page count.
-fn nested_fragments(root: &RenderNode, page_height: f32) -> (Vec<(usize, f32, f32)>, usize) {
+fn nested_fragments(root: &Boxes, page_height: f32) -> (Vec<(usize, f32, f32)>, usize) {
   let (results, sizes) = LayoutResults::compute_pages(
     root,
     PageSizer::uniform(Size {
@@ -1182,11 +1174,9 @@ fn nested_fragments(root: &RenderNode, page_height: f32) -> (Vec<(usize, f32, f3
   )
   .expect("pages lay out");
   let page_count = sizes.len();
-  let parent = results.box_children(NodeId::ROOT).expect("root children")[0].node_id;
-  let child = results.box_children(parent).expect("children")[0].node_id;
+  let child = root.root().child(0).child(0).id;
   let fragments = results
     .fragments(child)
-    .expect("fragments")
     .iter()
     .map(|fragment| {
       (
@@ -1579,15 +1569,14 @@ fn a_fixed_box_starting_on_a_later_page_repeats_from_that_page() {
   )
   .expect("pages lay out");
   let page_count = sizes.len();
-  let body = results.box_children(NodeId::ROOT).expect("root children")[0].node_id;
-  let fixed = results.box_children(body).expect("body children")[1].node_id;
+  let body = tree.root().child(0).id;
+  let fixed = tree.get(body).child(1).id;
 
   assert_eq!(page_count, 2);
   // Blink's page area of the first page never sees a box that starts on the second.
   assert_eq!(
     results
       .fragments(fixed)
-      .expect("fragments")
       .iter()
       .map(|fragment| (
         fragment.container_fragment_index,
@@ -1641,7 +1630,7 @@ fn a_fixed_box_inside_a_repeated_fixed_box_repeats_too() {
   let page_count = sizes.len();
   let inner_fragments = results
     .ids()
-    .filter_map(|node| results.fragments(node).ok())
+    .map(|node| results.fragments(node))
     .find(|fragments| {
       fragments
         .first()
@@ -1871,7 +1860,9 @@ fn a_grid_row_after_a_forced_break_starts_the_next_page() {
 #[test]
 fn a_box_knows_whether_a_descendant_resolves_a_percentage_block_size_against_it() {
   let depends = |child: Node, css: &str| {
-    render(root([child]), css).has_descendant_that_depends_on_percentage_block_size()
+    render(root([child]), css)
+      .root()
+      .has_descendant_that_depends_on_percentage_block_size()
   };
   let css = ".half { height: 50% } .fixed { height: 20px } .abs { position: absolute } \
     .rel { position: relative; top: 10% } .inline { display: inline }";
@@ -1987,7 +1978,7 @@ fn an_absolute_box_taller_than_a_page_breaks_across_the_pages_of_a_table() {
 }
 
 /// How many pages are final after each page of `root` is laid out on pages 300 wide.
-fn finalized_after_each_page(root: &RenderNode, page_height: f32) -> Vec<usize> {
+fn finalized_after_each_page(root: &Boxes, page_height: f32) -> Vec<usize> {
   let page_size = Size {
     width: 300.0,
     height: page_height,
@@ -2066,9 +2057,7 @@ fn an_absolute_box_found_on_a_later_page_keeps_every_page_open_until_then() {
   .expect("pages lay out");
   let _ = sizes.len();
   // The box is the last in the tree, found on the second page and placed a page above it.
-  let late = results
-    .fragments(results.ids().next_back().expect("last box"))
-    .expect("fragments");
+  let late = results.fragments(results.ids().next_back().expect("last box"));
 
   assert_eq!(late.len(), 1);
   assert_eq!(late[0].container_fragment_index, 1);
@@ -2457,12 +2446,9 @@ fn a_change_of_page_name_breaks_and_sizes_the_page() {
     .map(|page| (sizes.name(page).get(), sizes.size(page)))
     .collect();
   let width = |index: usize| {
-    let child = results.box_children(NodeId::ROOT).expect("root children")[index].node_id;
+    let child = tree.root().child(index).id;
 
-    results.fragments(child).expect("fragments")[0]
-      .layout
-      .size
-      .width
+    results.fragments(child)[0].layout.size.width
   };
 
   assert_eq!(

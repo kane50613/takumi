@@ -11,7 +11,7 @@ use crate::{
       testing::{TestAtomicInline, render_tree, span},
     },
     node::Node,
-    tree::RenderNode,
+    tree::BoxRef,
   },
   layout_unit::LayoutUnit,
 };
@@ -28,7 +28,7 @@ struct BrokenLines {
 }
 
 /// Blink's `BreakLines`.
-fn break_lines_with_state(block: &RenderNode, available_width: f32) -> BrokenLines {
+fn break_lines_with_state(block: BoxRef<'_>, available_width: f32) -> BrokenLines {
   let node = InlineNode::new(block);
   let data = node.prepare_layout();
   let available_width = LayoutUnit::from_float(available_width);
@@ -95,7 +95,7 @@ fn break_lines_with_state(block: &RenderNode, available_width: f32) -> BrokenLin
   broken
 }
 
-fn break_lines(block: &RenderNode, available_width: f32) -> Vec<(String, usize)> {
+fn break_lines(block: BoxRef<'_>, available_width: f32) -> Vec<(String, usize)> {
   break_lines_with_state(block, available_width).lines
 }
 
@@ -118,7 +118,7 @@ fn a_block_in_inline_takes_a_line_of_its_own() {
     ])],
     ".block { display: block }",
   );
-  let broken = break_lines_with_state(&tree, 100.0);
+  let broken = break_lines_with_state(tree.root(), 100.0);
 
   assert_eq!(texts(broken.lines), ["", "\u{FFFC}", ""]);
   assert_eq!(broken.flags, [(false, true), (true, false), (false, true)]);
@@ -136,7 +136,7 @@ fn text_around_a_block_in_inline_breaks_apart() {
     ])],
     ".block { display: block; height: 10px }",
   );
-  let broken = break_lines_with_state(&tree, 100.0);
+  let broken = break_lines_with_state(tree.root(), 100.0);
 
   assert_eq!(texts(broken.lines), ["123 456", "\u{FFFC}", "789"]);
   assert_eq!(
@@ -158,7 +158,7 @@ fn an_empty_block_in_inline_leaves_an_empty_line() {
   );
 
   assert_eq!(
-    break_lines_with_state(&tree, 100.0).flags,
+    break_lines_with_state(tree.root(), 100.0).flags,
     [(false, false), (true, true), (false, false)]
   );
 }
@@ -167,8 +167,8 @@ fn an_empty_block_in_inline_leaves_an_empty_line() {
 fn single_node() {
   let tree = render_tree([Node::text("123 456 789")], "");
 
-  assert_eq!(texts(break_lines(&tree, 48.0)), ["123 456", "789"]);
-  assert_eq!(texts(break_lines(&tree, 36.0)), ["123", "456", "789"]);
+  assert_eq!(texts(break_lines(tree.root(), 48.0)), ["123 456", "789"]);
+  assert_eq!(texts(break_lines(tree.root(), 36.0)), ["123", "456", "789"]);
 }
 
 #[test]
@@ -176,9 +176,9 @@ fn overflow_word() {
   let tree = render_tree([Node::text("12345 678")], "");
 
   // The first line overflows, the last does not.
-  assert_eq!(texts(break_lines(&tree, 24.0)), ["12345", "678"]);
+  assert_eq!(texts(break_lines(tree.root(), 24.0)), ["12345", "678"]);
   // Both overflow.
-  assert_eq!(texts(break_lines(&tree, 12.0)), ["12345", "678"]);
+  assert_eq!(texts(break_lines(tree.root(), 12.0)), ["12345", "678"]);
 }
 
 #[test]
@@ -188,7 +188,7 @@ fn overflow_tab() {
     ".container { tab-size: 8; white-space: pre-wrap }",
   );
 
-  assert_eq!(texts(break_lines(&tree, 60.0)), ["12345\t\t", "678"]);
+  assert_eq!(texts(break_lines(tree.root(), 60.0)), ["12345\t\t", "678"]);
 }
 
 #[test]
@@ -198,7 +198,7 @@ fn overflow_tab_break_word() {
     ".container { tab-size: 8; white-space: pre-wrap; overflow-wrap: break-word }",
   );
 
-  assert_eq!(texts(break_lines(&tree, 60.0)), ["12345\t\t", "678"]);
+  assert_eq!(texts(break_lines(tree.root(), 60.0)), ["12345\t\t", "678"]);
 }
 
 #[test]
@@ -212,14 +212,20 @@ fn overflow_atomic_inline() {
     "",
   );
 
-  assert_eq!(texts(break_lines(&tree, 48.0)), ["12345\u{FFFC}", "678"]);
-  assert_eq!(texts(break_lines(&tree, 42.0)), ["12345", "\u{FFFC}678"]);
   assert_eq!(
-    texts(break_lines(&tree, 24.0)),
+    texts(break_lines(tree.root(), 48.0)),
+    ["12345\u{FFFC}", "678"]
+  );
+  assert_eq!(
+    texts(break_lines(tree.root(), 42.0)),
+    ["12345", "\u{FFFC}678"]
+  );
+  assert_eq!(
+    texts(break_lines(tree.root(), 24.0)),
     ["12345", "\u{FFFC}", "678"]
   );
   assert_eq!(
-    texts(break_lines(&tree, 12.0)),
+    texts(break_lines(tree.root(), 12.0)),
     ["12345", "\u{FFFC}", "678"]
   );
 }
@@ -234,8 +240,8 @@ fn overflow_margin() {
     ],
     ".margin { display: inline; margin-right: 24px }",
   );
-  let data = InlineNode::new(&tree).prepare_layout();
-  let lines = break_lines(&tree, 48.0);
+  let data = InlineNode::new(tree.root()).prepare_layout();
+  let lines = break_lines(tree.root(), 48.0);
 
   assert_eq!(texts(lines.clone()), ["123", "456", "789"]);
   assert_eq!(
@@ -244,7 +250,7 @@ fn overflow_margin() {
   );
 
   // "456" with its margin overflows the line.
-  let lines = break_lines(&tree, 36.0);
+  let lines = break_lines(tree.root(), 36.0);
 
   assert_eq!(texts(lines.clone()), ["123", "456", "789"]);
   assert_eq!(data.items[lines[1].1].item_type, InlineItemType::CloseTag);
@@ -258,7 +264,7 @@ fn overflow_after_spaces_across_elements() {
   );
 
   assert_eq!(
-    texts(break_lines(&tree, 60.0)),
+    texts(break_lines(tree.root(), 60.0)),
     ["12345  ", "1234567890", "123"]
   );
 }
@@ -271,7 +277,10 @@ fn wrap_last_word() {
     "",
   );
 
-  assert_eq!(texts(break_lines(&tree, 60.0)), ["AAA AAA", "AAA BB CC"]);
+  assert_eq!(
+    texts(break_lines(tree.root(), 60.0)),
+    ["AAA AAA", "AAA BB CC"]
+  );
 }
 
 #[test]
@@ -281,7 +290,7 @@ fn wrap_letter_spacing() {
     ".container { letter-spacing: 10px }",
   );
 
-  assert_eq!(texts(break_lines(&tree, 0.0)), ["Star", "Wars"]);
+  assert_eq!(texts(break_lines(tree.root(), 0.0)), ["Star", "Wars"]);
 }
 
 /// An element boundary inside "456789" does not break it.
@@ -289,18 +298,24 @@ fn wrap_letter_spacing() {
 fn boundary_in_word() {
   let tree = render_tree([span("123 456"), Node::text("789 abc")], "");
 
-  assert_eq!(texts(break_lines(&tree, 48.0)), ["123", "456789", "abc"]);
+  assert_eq!(
+    texts(break_lines(tree.root(), 48.0)),
+    ["123", "456789", "abc"]
+  );
   // "456789" overflows.
-  assert_eq!(texts(break_lines(&tree, 30.0)), ["123", "456789", "abc"]);
+  assert_eq!(
+    texts(break_lines(tree.root(), 30.0)),
+    ["123", "456789", "abc"]
+  );
 }
 
 #[test]
 fn boundary_in_first_word() {
   let tree = render_tree([span("123"), Node::text("456 789")], "");
 
-  assert_eq!(texts(break_lines(&tree, 48.0)), ["123456", "789"]);
-  assert_eq!(texts(break_lines(&tree, 30.0)), ["123456", "789"]);
-  assert_eq!(texts(break_lines(&tree, 12.0)), ["123456", "789"]);
+  assert_eq!(texts(break_lines(tree.root(), 48.0)), ["123456", "789"]);
+  assert_eq!(texts(break_lines(tree.root(), 30.0)), ["123456", "789"]);
+  assert_eq!(texts(break_lines(tree.root(), 12.0)), ["123456", "789"]);
 }
 
 fn br() -> Node {
@@ -363,7 +378,7 @@ fn whitespace_state() {
     );
 
     assert_eq!(
-      break_lines_with_state(&tree, 30.0).trailing_whitespaces[0],
+      break_lines_with_state(tree.root(), 30.0).trailing_whitespaces[0],
       expected,
       "{description}"
     );
@@ -420,7 +435,7 @@ fn trailing_space_width() {
     );
 
     assert_eq!(
-      break_lines_with_state(&tree, 30.0).first_hang_width,
+      break_lines_with_state(tree.root(), 30.0).first_hang_width,
       LayoutUnit::from_int(6 * hanging_spaces),
       "{description}"
     );
@@ -431,8 +446,8 @@ fn trailing_space_width() {
 #[test]
 fn break_moves_after_close_tag() {
   let tree = render_tree([span("12 "), Node::text("34")], "");
-  let data = InlineNode::new(&tree).prepare_layout();
-  let lines = break_lines(&tree, 12.0);
+  let data = InlineNode::new(tree.root()).prepare_layout();
+  let lines = break_lines(tree.root(), 12.0);
 
   assert_eq!(texts(lines.clone()), ["12", "34"]);
   assert_eq!(data.items[lines[0].1].item_type, InlineItemType::CloseTag);
@@ -449,7 +464,7 @@ fn float_narrows_its_line() {
     ".float { float: left; width: 24px; height: 10px }",
   );
 
-  assert_eq!(texts(break_lines(&tree, 60.0)), ["123", "456 789"]);
+  assert_eq!(texts(break_lines(tree.root(), 60.0)), ["123", "456 789"]);
 }
 
 /// A tab beside a float reaches the container's next tab stop, 48px from its edge, not the
@@ -465,7 +480,7 @@ fn tab_stops_count_from_the_container_edge() {
   );
 
   assert_eq!(
-    break_lines_with_state(&tree, 120.0).widths,
+    break_lines_with_state(tree.root(), 120.0).widths,
     [LayoutUnit::from_int(30 + 6)]
   );
 }

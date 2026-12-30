@@ -1,7 +1,7 @@
 use std::{rc::Rc, str::FromStr, sync::Arc};
 
 use super::{
-  LayoutTree, NodeOrigin, RecentStyles, RenderNode,
+  BoxFlags, BoxRef, Boxes, NodeOrigin, draft::RecentStyles,
   style_resolver::registered_custom_property_parent_style,
 };
 #[cfg(feature = "fragmentation")]
@@ -11,7 +11,7 @@ use crate::style::{
 };
 use crate::{
   context::{BoxStyle, RenderResources},
-  layout::{floats_utils::Float as LayoutFloat, node::Node},
+  layout::{floats_utils::Float as LayoutFloat, layout_style::LayoutStyle, node::Node},
   resources::font::Fonts,
   style::{
     ComputedStyle, Display, Float, Length, LineHeight, PropertyRule, PropertySyntax, SizingContext,
@@ -29,15 +29,25 @@ fn parse_stylesheet(css: &str) -> StyleSheet {
 /// A style every row repeats stays shared while the rows' other styles come and go.
 #[test]
 fn a_style_repeated_among_many_others_stays_shared() {
-  let mut styles = RecentStyles::default();
-  let first = styles.share(0);
+  let mut recent = RecentStyles::default();
+  let mut styles = Vec::new();
+  let mut share = |flex_line_count| {
+    recent.share(
+      &mut styles,
+      LayoutStyle {
+        flex_line_count,
+        ..LayoutStyle::default()
+      },
+    )
+  };
+  let first = share(0);
 
   for row in 1..=40 {
     for other in 0..12 {
-      styles.share(row * 100 + other);
+      share(row * 100 + other);
     }
 
-    assert!(Rc::ptr_eq(&first, &styles.share(0)), "row {row}");
+    assert_eq!(first, share(0), "row {row}");
   }
 }
 
@@ -114,7 +124,7 @@ fn only_container_units_read_a_query_container() {
     let root =
       Node::container([Node::container([]).with_class_name("box")]).with_class_name("container");
 
-    RenderNode::from_node(&context, root).reads_query_container()
+    Boxes::from_node(&context, root).reads_query_container()
   };
   let container = ".container { container-type: inline-size; width: 400px }";
 
@@ -140,35 +150,13 @@ fn a_container_read_stays_on_the_box_that_reads() {
         .build());
   let root = Node::container([Node::container([Node::container([])]).with_class_name("box")])
     .with_class_name("container");
-  let tree = RenderNode::from_node(&context, root);
-  let reader = &tree.children.as_deref().expect("has the box")[0];
-  let inside = &reader.children.as_deref().expect("has a child")[0];
+  let tree = Boxes::from_node(&context, root);
+  let reader = tree.root().child(0);
+  let inside = reader.child(0);
 
-  assert!(!tree.context.sizing.container_read.get());
+  assert!(!tree.root().context.sizing.container_read.get());
   assert!(reader.context.sizing.container_read.get());
   assert!(!inside.context.sizing.container_read.get());
-}
-
-#[test]
-fn render_node_drop_is_iterative() {
-  let context = BoxStyle::root(
-    RenderResources::builder()
-      .fonts(Fonts::default().snapshot())
-      .build(),
-    SizingContext::builder()
-      .viewport(Viewport::default())
-      .build(),
-  );
-  let leaf = |children: Option<Box<[RenderNode]>>| {
-    RenderNode::new(context.clone(), NodeOrigin::Anonymous, None, children)
-  };
-
-  let mut root = leaf(None);
-  for _ in 0..500_000 {
-    root = leaf(Some(Box::new([root])));
-  }
-
-  drop(root);
 }
 
 #[test]
@@ -210,12 +198,12 @@ fn a_flex_or_grid_item_keeps_its_computed_float_and_lays_out_without_it() {
   );
 
   for (parent, item_floats) in [("flex", false), ("grid", false), ("block", true)] {
-    let tree = RenderNode::from_node(
+    let tree = Boxes::from_node(
       &context,
       Node::container([Node::container([]).with_class_name("float")]).with_class_name(parent),
     );
-    let child = &tree.children.as_deref().expect("children")[0];
-    let layout_float = child.layout_style.as_ref().expect("resolved item").float;
+    let child = tree.root().child(0);
+    let layout_float = child.layout_style().float;
 
     assert_eq!(child.context.style.base_data.float, Float::Left, "{parent}");
     assert_eq!(layout_float != LayoutFloat::None, item_floats, "{parent}");
@@ -240,11 +228,11 @@ fn a_registered_length_inherits_as_the_px_its_parent_computes() {
       .viewport(Viewport::default())
       .build(),
   );
-  let tree = RenderNode::from_node(
+  let tree = Boxes::from_node(
     &context,
     Node::container([Node::container([]).with_class_name("c")]).with_class_name("p"),
   );
-  let child = &tree.children.as_deref().expect("children")[0];
+  let child = tree.root().child(0);
   let margin = |length: Length| length.to_px(&child.context.sizing, 0.0);
 
   assert_eq!(
@@ -282,7 +270,7 @@ fn lh_reads_the_elements_own_font_size_and_line_height() {
       .viewport(Viewport::default())
       .build(),
   );
-  let tree = RenderNode::from_node(
+  let tree = Boxes::from_node(
     &context,
     Node::container([
       Node::container([]).with_class_name("c u"),
@@ -292,10 +280,8 @@ fn lh_reads_the_elements_own_font_size_and_line_height() {
     .with_class_name("p"),
   );
   let margins = tree
-    .children
-    .as_deref()
-    .expect("children")
-    .iter()
+    .root()
+    .children()
     .map(|child| {
       child
         .context
@@ -324,11 +310,11 @@ fn a_line_height_reads_lh_from_its_parent_once() {
       .viewport(Viewport::default())
       .build(),
   );
-  let tree = RenderNode::from_node(
+  let tree = Boxes::from_node(
     &context,
     Node::container([Node::container([]).with_class_name("c")]).with_class_name("p"),
   );
-  let child = &tree.children.as_deref().expect("children")[0];
+  let child = tree.root().child(0);
 
   assert_eq!(
     child.context.style.inherited_data.line_height,
@@ -352,11 +338,9 @@ fn a_display_contents_element_gives_its_children_to_its_parent() {
       .viewport(Viewport::default())
       .build(),
   );
-  let ids = |node: &RenderNode| -> Vec<String> {
+  let ids = |node: BoxRef<'_>| -> Vec<String> {
     node
-      .children
-      .iter()
-      .flatten()
+      .children()
       .filter_map(|child| child.node.as_ref()?.id().map(str::to_owned))
       .collect()
   };
@@ -370,37 +354,36 @@ fn a_display_contents_element_gives_its_children_to_its_parent() {
       .with_class_name("contents"),
   ])
   .with_class_name("contents abs");
-  let tree = RenderNode::from_node(
+  let tree = Boxes::from_node(
     &context,
     Node::container([unboxed, Node::container([]).with_id("c")]).with_class_name("flex"),
   );
 
-  assert_eq!(ids(&tree), ["a", "b", "c"]);
+  assert_eq!(ids(tree.root()), ["a", "b", "c"]);
 
-  for item in tree.children.iter().flatten() {
-    assert!(item.is_flex_or_grid_item);
+  for item in tree.root().children() {
+    assert!(item.flags.contains(BoxFlags::FLEX_OR_GRID_ITEM));
     assert_eq!(item.context.style.base_data.display, Display::Block);
   }
 
   let colors: Vec<_> = tree
-    .children
-    .iter()
-    .flatten()
+    .root()
+    .children()
     .map(|item| item.context.current_color)
     .collect();
 
   assert_eq!(colors[0], colors[1]);
   assert_ne!(colors[1], colors[2]);
 
-  let root = RenderNode::from_node(
+  let root = Boxes::from_node(
     &context,
     Node::container([Node::container([]).with_id("child")]).with_class_name("contents"),
   );
 
-  assert_eq!(root.context.style.base_data.display, Display::Block);
-  assert_eq!(ids(&root), ["child"]);
+  assert_eq!(root.root().context.style.base_data.display, Display::Block);
+  assert_eq!(ids(root.root()), ["child"]);
 
-  let runs = RenderNode::from_node(
+  let runs = Boxes::from_node(
     &context,
     Node::container([
       Node::text("a"),
@@ -411,13 +394,10 @@ fn a_display_contents_element_gives_its_children_to_its_parent() {
     ])
     .with_class_name("flex"),
   );
-  let items = runs.children.as_deref().expect("items");
+  let items: Vec<_> = runs.root().children().collect();
 
   assert_eq!(items.len(), 2);
-  assert_eq!(
-    items[0].children.as_deref().map(<[RenderNode]>::len),
-    Some(2)
-  );
+  assert_eq!(items[0].children().count(), 2);
   assert!(matches!(items[0].origin, NodeOrigin::Anonymous));
 }
 
@@ -733,7 +713,7 @@ fn dir_pseudo_class_matches_the_nearest_dir_attribute() {
 
   use crate::{
     context::{BoxStyle, RenderResources},
-    layout::{node::Node, tree::RenderNode},
+    layout::{node::Node, tree::Boxes},
     resources::font::Fonts,
     style::{Direction, SizingContext},
   };
@@ -756,17 +736,20 @@ fn dir_pseudo_class_matches_the_nearest_dir_attribute() {
       .viewport(Viewport::default())
       .build(),
   );
-  let tree = RenderNode::from_node(
+  let tree = Boxes::from_node(
     &context,
     Node::container([
       Node::container([Node::text("inherits")]).with_dir(Direction::Rtl),
       Node::container([Node::container([Node::text("deeper")])]).with_dir(Direction::Rtl),
     ]),
   );
-  let children = tree.children.as_deref().expect("block children");
-  let grandchild = &children[1].children.as_deref().expect("block children")[0];
+  let children: Vec<_> = tree.root().children().collect();
+  let grandchild = children[1].child(0);
 
-  assert_eq!(tree.context.style.box_data.width, Length::Px(10.0).into());
+  assert_eq!(
+    tree.root().context.style.box_data.width,
+    Length::Px(10.0).into()
+  );
   assert_eq!(
     children[0].context.style.box_data.width,
     Length::Px(20.0).into()
@@ -775,7 +758,10 @@ fn dir_pseudo_class_matches_the_nearest_dir_attribute() {
     grandchild.context.style.box_data.width,
     Length::Px(20.0).into()
   );
-  assert_eq!(tree.context.style.box_data.height, Length::Auto.into());
+  assert_eq!(
+    tree.root().context.style.box_data.height,
+    Length::Auto.into()
+  );
 }
 
 #[test]
@@ -784,7 +770,7 @@ fn lang_pseudo_class_matches_the_nearest_ancestor_or_self_lang_attribute() {
 
   use crate::{
     context::BoxStyle,
-    layout::{node::Node, tree::RenderNode},
+    layout::{node::Node, tree::Boxes},
     resources::font::Fonts,
     style::{Lang, SizingContext},
   };
@@ -808,7 +794,7 @@ fn lang_pseudo_class_matches_the_nearest_ancestor_or_self_lang_attribute() {
       .build(),
   );
 
-  let tree = RenderNode::from_node(
+  let tree = Boxes::from_node(
     &context,
     Node::container([
       // No `lang` of its own — `:lang(zh-Hant)` must walk up to the root to match.
@@ -818,9 +804,12 @@ fn lang_pseudo_class_matches_the_nearest_ancestor_or_self_lang_attribute() {
     .with_lang(Lang::parse("zh-Hant").unwrap()),
   );
 
-  assert_eq!(tree.context.style.box_data.width, Length::Px(10.0).into());
+  assert_eq!(
+    tree.root().context.style.box_data.width,
+    Length::Px(10.0).into()
+  );
 
-  let children = tree.children.as_deref().expect("block children");
+  let children: Vec<_> = tree.root().children().collect();
   assert_eq!(
     children[0].context.style.box_data.width,
     Length::Px(10.0).into()
@@ -838,7 +827,7 @@ fn lang_pseudo_class_matches_the_document_language_without_a_lang_attribute() {
 
   use crate::{
     context::BoxStyle,
-    layout::{node::Node, tree::RenderNode},
+    layout::{node::Node, tree::Boxes},
     resources::font::Fonts,
     style::{ComputedStyle, Lang, SizingContext},
   };
@@ -856,16 +845,19 @@ fn lang_pseudo_class_matches_the_document_language_without_a_lang_attribute() {
   )
   .with_style(ComputedStyle::root(Lang::parse("fr").ok(), None));
 
-  let tree = RenderNode::from_node(
+  let tree = Boxes::from_node(
     &context,
     Node::container([
       Node::container([Node::text("inherits")]),
       Node::container([Node::text("overrides")]).with_lang(Lang::parse("en").unwrap()),
     ]),
   );
-  let children = tree.children.as_deref().expect("block children");
+  let children: Vec<_> = tree.root().children().collect();
 
-  assert_eq!(tree.context.style.box_data.width, Length::Px(10.0).into());
+  assert_eq!(
+    tree.root().context.style.box_data.width,
+    Length::Px(10.0).into()
+  );
   assert_eq!(
     children[0].context.style.box_data.width,
     Length::Px(10.0).into()
@@ -882,7 +874,7 @@ fn rem_follows_the_document_root_only_when_the_tree_is_a_document() {
 
   use crate::{
     context::BoxStyle,
-    layout::{node::Node, tree::RenderNode},
+    layout::{node::Node, tree::Boxes},
     resources::font::Fonts,
     style::{SizingContext, StyleSheet},
     viewport::Viewport,
@@ -902,8 +894,8 @@ fn rem_follows_the_document_root_only_when_the_tree_is_a_document() {
         .build(),
     );
 
-    let tree = RenderNode::from_node(&context, root);
-    let children = tree.children.as_deref().expect("children");
+    let tree = Boxes::from_node(&context, root);
+    let children: Vec<_> = tree.root().children().collect();
 
     let child = &children[0];
 
@@ -930,8 +922,6 @@ fn rem_follows_the_document_root_only_when_the_tree_is_a_document() {
 fn boxes_under_parents_with_equal_inherited_values_share_a_style() {
   use std::{rc::Rc, sync::Arc};
 
-  use crate::layout::node::Node;
-
   let stylesheet = StyleSheet::parse(
     ".a { width: 10px } .b { width: 20px } .cell { height: 5px } .inherits { width: inherit }",
   )
@@ -952,10 +942,10 @@ fn boxes_under_parents_with_equal_inherited_values_share_a_style() {
     ])
     .with_class_name(class)
   };
-  let tree = RenderNode::from_node(&context, Node::container([row("a"), row("b")]));
-  let rows = tree.children.as_deref().expect("rows");
-  let first = rows[0].children.as_deref().expect("cells");
-  let second = rows[1].children.as_deref().expect("cells");
+  let tree = Boxes::from_node(&context, Node::container([row("a"), row("b")]));
+  let cells = |row: usize| tree.root().child(row).children().collect::<Vec<_>>();
+  let first = cells(0);
+  let second = cells(1);
 
   assert!(Rc::ptr_eq(
     &first[0].context.resolved,
@@ -988,14 +978,11 @@ fn alternative_texts(content: &str) -> Vec<Option<Rc<str>>> {
   let paragraph = Node::container([])
     .with_tag_name("p")
     .with_attributes([("data-label".into(), "Item".into())].into());
-  let tree = RenderNode::from_node(&context, Node::container([paragraph]).with_tag_name("div"));
-  let paragraphs = tree.children.as_deref().expect("paragraph");
-  let pseudos = paragraphs[0].children.as_deref().expect("::before");
+  let tree = Boxes::from_node(&context, Node::container([paragraph]).with_tag_name("div"));
+  let pseudos: Vec<_> = tree.root().child(0).children().collect();
 
   pseudos[0]
-    .children
-    .iter()
-    .flatten()
+    .children()
     .map(|child| child.alternative_text.clone())
     .collect()
 }
@@ -1015,7 +1002,7 @@ fn boxes_share_one_alternative_text() {
 }
 
 #[test]
-fn inline_table_styles_survive_attachment_and_subtree_layout() {
+fn an_inline_table_lays_out_with_its_collapsed_borders() {
   let context = BoxStyle::root(
     RenderResources::builder()
       .fonts(Fonts::default().snapshot())
@@ -1028,26 +1015,15 @@ fn inline_table_styles_survive_attachment_and_subtree_layout() {
       .viewport(Viewport::default())
       .build(),
   );
-  let root = RenderNode::from_node(
+  let root = Boxes::from_node(
     &context,
     Node::container([
       Node::container([Node::container([]).with_class_name("c")]).with_class_name("t")
     ]),
   );
-  let table = &root.children.as_deref().expect("inline children")[0];
-  let mut tree = LayoutTree::from_render_node(&root);
-  let table_id = tree.atomic_inline_node(table);
-  let cell = tree.table_structure(table_id).expect("table").sections[0].rows[0].cells[0].node;
-  let style = tree.layout_style(cell);
+  let table = root.root().child(0);
+  let cell = table.table().expect("table").sections[0].rows[0].cells[0].node;
+  let style = root.get(cell).layout_style();
   assert!(style.size.width.is_auto());
   assert_eq!(style.border.left, 2.0);
-  let subtree = LayoutTree::from_render_node(table);
-  let local = subtree
-    .table_structure(table.id_of(table))
-    .expect("table")
-    .sections[0]
-    .rows[0]
-    .cells[0]
-    .node;
-  assert!(std::ptr::eq(style, subtree.layout_style(local)));
 }

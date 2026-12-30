@@ -1,6 +1,6 @@
 //! What a render tree needs from outside before it renders, read from the styled tree.
 
-use std::{collections::BTreeSet, iter::from_fn, rc::Rc, sync::Arc};
+use std::{collections::BTreeSet, rc::Rc, sync::Arc};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde::Serialize;
@@ -20,7 +20,7 @@ use crate::{
   layout::{
     inline::{image_glyph::held_clusters, inline_item::InlineItemType, inline_node::InlineNode},
     node::{ImageSourceInput, NodeKind, is_image_reference, resolve_image},
-    tree::RenderNode,
+    tree::{BoxFlags, BoxRef, Boxes, LayoutBox},
   },
   resources::image::{ImageSource, is_svg_like},
   style::{BackgroundImage, Display, Float, FontVariantCaps, IgnoredDeclaration, find_keyframes},
@@ -189,41 +189,33 @@ impl WalkedCharacters {
   }
 }
 
-impl RenderNode {
+impl LayoutBox {
   /// Whether an inline walk passes this box without reading its content, which lays out on its own.
   fn lays_out_apart(&self) -> bool {
     self.is_out_of_flow()
       || self.context.style.base_data.float != Float::None
       || self.is_atomic_inline()
-      || self.is_block_in_inline
+      || self.flags.contains(BoxFlags::BLOCK_IN_INLINE)
   }
+}
 
+impl Boxes {
   /// The declarations and at-rules the style parser dropped from the stylesheet and the boxes' styles, each once.
   pub fn ignored_declarations(&self) -> Vec<IgnoredDeclaration> {
-    let mut stack = vec![self];
-    let nodes = from_fn(|| {
-      let node = stack.pop()?;
-
-      stack.extend(
-        node
-          .children
-          .iter()
-          .flat_map(|children| children.iter())
-          .rev(),
-      );
-      Some(node)
-    });
-
     IgnoredDeclaration::unique(
       self
+        .root()
+        .get()
         .context
         .resources
         .stylesheet()
         .ignored_declarations()
         .iter()
         .chain(
-          nodes
-            .filter_map(|node| node.node.as_ref())
+          self
+            .root()
+            .descendants()
+            .filter_map(|node| node.get().node.as_ref())
             .filter_map(|node| node.metadata.style.as_ref())
             .flat_map(|style| style.declarations.ignored.iter()),
         ),
@@ -232,6 +224,7 @@ impl RenderNode {
 
   /// What this render tree needs before it renders.
   pub fn needs(&self) -> RenderNeeds {
+    let root = self.root();
     let mut needs = NeedsCollector {
       needs: RenderNeeds {
         ignored_declarations: self.ignored_declarations(),
@@ -239,23 +232,23 @@ impl RenderNode {
       },
       #[cfg(feature = "font-face")]
       files: FontFiles {
-        loaded: self.context.resources.fonts().loaded_font_files(),
+        loaded: root.context.resources.fonts().loaded_font_files(),
         ..FontFiles::default()
       },
       ..NeedsCollector::default()
     };
 
     // The tree builder drops hidden children but keeps a hidden root.
-    if self.context.style.base_data.display == Display::None {
+    if root.context.style.base_data.display == Display::None {
       return needs.needs;
     }
 
-    let mut stack = vec![(self, false)];
+    let mut stack = vec![(root, false)];
 
     // `walked`: an ancestor's inline walk already read this node's text.
     while let Some((node, walked)) = stack.pop() {
       needs.add_style(&node.context);
-      if let Some(canvas) = &node.canvas_background {
+      if let Some(canvas) = node.canvas_background() {
         needs.add_style(&canvas.context);
       }
       needs.add_primary_face(&node.context);
@@ -277,15 +270,15 @@ impl RenderNode {
 
       let walks_children = walked || creates_inline_context;
 
-      // Reversed, so the stack pops the children in document order.
+      let first = stack.len();
+
       stack.extend(
         node
-          .children
-          .iter()
-          .flat_map(|children| children.iter())
-          .rev()
+          .children()
           .map(|child| (child, walks_children && !child.lays_out_apart())),
       );
+      // So the stack pops the children in document order.
+      stack[first..].reverse();
     }
 
     #[cfg(feature = "font-face")]
@@ -350,7 +343,7 @@ impl NeedsCollector {
 
   /// Adds the text of the inline formatting context `root` establishes, collected and split into
   /// image glyphs as layout does.
-  fn add_inline_text(&mut self, root: &RenderNode) {
+  fn add_inline_text(&mut self, root: BoxRef<'_>) {
     let mut data = InlineNode::new(root).collect_inlines();
     let context = &root.context;
     let grapheme_images = context.resources.grapheme_images();
@@ -617,7 +610,7 @@ mod tests {
         testing::{render_tree, render_with_fonts, span},
       },
       node::Node,
-      tree::RenderNode,
+      tree::Boxes,
     },
     resources::{
       font::{Fonts, PendingFontFace},
@@ -857,7 +850,7 @@ mod tests {
         .build(),
     );
     let needs_of = |children| {
-      RenderNode::from_node(
+      Boxes::from_node(
         &context,
         Node::container(children).with_class_name("container"),
       )

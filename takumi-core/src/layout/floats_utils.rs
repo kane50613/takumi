@@ -6,19 +6,17 @@
 use std::rc::Rc;
 
 #[cfg(feature = "fragmentation")]
-use crate::{
-  geometry::NodeId,
-  layout::{
-    block_break_token::BlockBreakToken,
-    break_appeal::BreakAppeal,
-    constraint_space::BlockFragmentation,
-    fragmentation_utils::{
-      adjust_margins_for_fragmentation, is_break_inside, move_past_breakpoint_without_builder,
-    },
-    inline::{inline_break_token::InlineBreakToken, inline_item_text_index::InlineItemTextIndex},
-    layout_style::LayoutStyle,
-    logical_rect::LogicalBoxStrut,
+use crate::layout::{
+  block_break_token::BlockBreakToken,
+  break_appeal::BreakAppeal,
+  constraint_space::BlockFragmentation,
+  fragmentation_utils::{
+    adjust_margins_for_fragmentation, is_break_inside, move_past_breakpoint_without_builder,
   },
+  inline::{inline_break_token::InlineBreakToken, inline_item_text_index::InlineItemTextIndex},
+  layout_style::LayoutStyle,
+  logical_rect::LogicalBoxStrut,
+  tree::BoxId,
 };
 
 use crate::{
@@ -35,7 +33,7 @@ use crate::{
     layout_result::LayoutResult,
     line_clamp_data::LineClampFloatState,
     logical_rect::AvailableLogicalSize,
-    tree::RenderNode,
+    tree::BoxRef,
   },
   layout_unit::LayoutUnit,
   style::Direction as TextDirection,
@@ -62,12 +60,12 @@ pub(crate) enum Clear {
 
 /// Lays a float out in a space, as Blink's `BlockNode::Layout` lays out the float's node.
 pub(crate) type LayoutFloat<'l, 'c> =
-  dyn FnMut(&'c RenderNode, &ConstraintSpace) -> Rc<LayoutResult> + 'l;
+  dyn FnMut(BoxRef<'c>, &ConstraintSpace) -> Rc<LayoutResult> + 'l;
 
 /// Blink's `UnpositionedFloat`: a float to place, and where its search starts. It keeps the
 /// parent space's direction and cache slot rather than the space itself.
 pub(crate) struct UnpositionedFloat<'c> {
-  pub(crate) node: &'c RenderNode,
+  pub(crate) node: BoxRef<'c>,
   /// The containing block's available size.
   pub(crate) available_size: AvailableLogicalSize,
   /// The size the float's percentages resolve against.
@@ -90,7 +88,7 @@ pub(crate) struct UnpositionedFloat<'c> {
 #[cfg(feature = "fragmentation")]
 #[derive(Clone)]
 pub(crate) struct FloatFragmentation<'c> {
-  pub(crate) node: NodeId,
+  pub(crate) node: BoxId,
   pub(crate) style: &'c LayoutStyle,
   /// Where the float resumes after a break inside it on an earlier page.
   pub(crate) break_token: Option<Rc<BlockBreakToken>>,
@@ -108,7 +106,7 @@ impl<'c> UnpositionedFloat<'c> {
   /// A float `node` of a line laid out in `space`, from `origin_bfc_block_offset`, resumed as
   /// `input` says.
   pub(crate) fn in_line(
-    node: &'c RenderNode,
+    node: BoxRef<'c>,
     space: &ConstraintSpace,
     origin_bfc_block_offset: LayoutUnit,
     input: &FragmentationLayoutInput,
@@ -127,7 +125,7 @@ impl<'c> UnpositionedFloat<'c> {
   }
 
   pub(crate) fn new(
-    node: &'c RenderNode,
+    node: BoxRef<'c>,
     (available_size, percentage_size): (AvailableLogicalSize, AvailableLogicalSize),
     origin_bfc_offset: BfcOffset,
     parent_space: &ConstraintSpace,

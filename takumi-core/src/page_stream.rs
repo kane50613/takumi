@@ -5,10 +5,9 @@ use std::ops::Range;
 use crate::{
   Error, Result,
   layout::{
-    layout_view::LayoutView,
     page_sizes::{PageSizer, PageSizes},
     paged_layout::PagedLayout,
-    tree::RenderNode,
+    tree::{Boxes, LayoutResults},
   },
   scene::{PageWindows, SceneRef},
 };
@@ -30,7 +29,7 @@ pub struct Settled {
 
 /// A tree laid out a page at a time, with the windows to paint the settled pages from.
 pub struct PageStream<'r> {
-  root: &'r RenderNode,
+  boxes: &'r Boxes,
   layout: PagedLayout<'r>,
   windows: PageWindows,
   handed_over: usize,
@@ -38,11 +37,11 @@ pub struct PageStream<'r> {
 }
 
 impl<'r> PageStream<'r> {
-  /// Starts laying `root` out on at most `max_pages` pages sized as `sizer` says.
-  pub fn new(root: &'r RenderNode, sizer: PageSizer, max_pages: usize) -> Self {
+  /// Starts laying `boxes` out on at most `max_pages` pages sized as `sizer` says.
+  pub fn new(boxes: &'r Boxes, sizer: PageSizer, max_pages: usize) -> Self {
     Self {
-      root,
-      layout: PagedLayout::new(root, sizer, max_pages).with_release(),
+      boxes,
+      layout: PagedLayout::new(boxes, sizer, max_pages).with_release(),
       windows: PageWindows::default(),
       handed_over: 0,
       released: 0,
@@ -66,8 +65,8 @@ impl<'r> PageStream<'r> {
 
     if !pages.is_empty() {
       self.windows.refresh(
-        self.root,
-        self.layout.view(),
+        self.boxes,
+        self.layout.results(),
         self.layout.sizes(),
         self.layout.finalized_pages(),
       )?;
@@ -90,8 +89,8 @@ impl<'r> PageStream<'r> {
   }
 
   /// The layout so far.
-  pub fn view(&self) -> LayoutView<'_> {
-    self.layout.view()
+  pub fn results(&self) -> &LayoutResults {
+    self.layout.results()
   }
 
   /// How many pages are laid out.
@@ -129,11 +128,15 @@ impl<'r> PageStream<'r> {
     }
 
     if let Some(layers) = self.windows.take_measured(&pages) {
-      return Ok(SceneRef::of_layers(self.root, self.layout.view(), layers));
+      return Ok(SceneRef::of_layers(
+        self.boxes,
+        self.layout.results(),
+        layers,
+      ));
     }
     SceneRef::window(
-      self.root,
-      self.layout.view(),
+      self.boxes,
+      self.layout.results(),
       self.layout.sizes(),
       &pages,
       true,

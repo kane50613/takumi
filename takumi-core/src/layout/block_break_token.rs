@@ -2,10 +2,10 @@
 //! for pages alone: no column spanners.
 
 use crate::{
-  geometry::{NodeId, Point},
+  geometry::Point,
   layout::{
     break_token::BreakToken, break_token_algorithm_data::BreakTokenAlgorithmData,
-    layout_result::StaticPosition,
+    layout_result::StaticPosition, tree::BoxId,
   },
   layout_unit::LayoutUnit,
 };
@@ -13,7 +13,7 @@ use crate::{
 /// Blink's `BlockBreakToken`: where a box resumes in the next fragmentainer.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct BlockBreakToken {
-  pub(crate) node: NodeId,
+  pub(crate) node: BoxId,
   /// Blink's `ConsumedBlockSize`: the block size the box's earlier fragments took.
   pub(crate) consumed_block_size: LayoutUnit,
   /// Blink's `SequenceNumber`: the fragment's index, undefined for a break before the box.
@@ -91,7 +91,7 @@ impl BlockBreakToken {
   }
 
   /// Blink's `CreateRepeated`: where `node` repeats after its fragment `sequence_number`.
-  pub(crate) fn repeated(node: NodeId, sequence_number: u32) -> Self {
+  pub(crate) fn repeated(node: BoxId, sequence_number: u32) -> Self {
     Self {
       sequence_number,
       is_break_before: false,
@@ -101,7 +101,7 @@ impl BlockBreakToken {
   }
 
   /// Blink's `CreateBreakBefore`: a break before `node`, which made no fragment yet.
-  pub(crate) fn break_before(node: NodeId, is_forced_break: bool) -> Self {
+  pub(crate) fn break_before(node: BoxId, is_forced_break: bool) -> Self {
     Self {
       node,
       consumed_block_size: LayoutUnit::ZERO,
@@ -124,7 +124,7 @@ impl BlockBreakToken {
   /// A break before an out-of-flow box its containing block holds back, laid out from
   /// `static_position`.
   pub(crate) fn break_before_held_out_of_flow(
-    node: NodeId,
+    node: BoxId,
     static_position: StaticPosition,
   ) -> Self {
     Self {
@@ -134,10 +134,7 @@ impl BlockBreakToken {
   }
 
   /// Blink's `CreateBreakBefore` for an out-of-flow box pushed past its containing block's fragment.
-  pub(crate) fn break_before_out_of_flow(
-    node: NodeId,
-    oof_start_offset: Point<LayoutUnit>,
-  ) -> Self {
+  pub(crate) fn break_before_out_of_flow(node: BoxId, oof_start_offset: Point<LayoutUnit>) -> Self {
     Self {
       oof_start_offset,
       ..Self::break_before(node, false)
@@ -147,10 +144,11 @@ impl BlockBreakToken {
 
 #[cfg(test)]
 mod tests {
+  use crate::layout::tree::BoxId;
   use std::rc::Rc;
 
   use super::BlockBreakToken;
-  use crate::{geometry::NodeId, layout::break_token::BreakToken, layout_unit::LayoutUnit};
+  use crate::{layout::break_token::BreakToken, layout_unit::LayoutUnit};
 
   fn token(node: usize, overflow: i32, children: Vec<BlockBreakToken>) -> BlockBreakToken {
     BlockBreakToken {
@@ -159,7 +157,7 @@ mod tests {
         .into_iter()
         .map(|child| BreakToken::Block(Rc::new(child)))
         .collect(),
-      ..BlockBreakToken::break_before(NodeId::new(node), false)
+      ..BlockBreakToken::break_before(BoxId::new(node), false)
     }
   }
 

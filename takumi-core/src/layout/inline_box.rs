@@ -4,7 +4,7 @@ use crate::{
   geometry::{ComputedLayout, Point},
   layout::{
     inline::{InlineBoxKind, VisualInlineBox},
-    tree::RenderNode,
+    tree::BoxRef,
   },
   painter::PaintedInline,
 };
@@ -12,7 +12,7 @@ use crate::{
 /// A replaced inline box, which paints its own chrome and content into `layout`.
 pub struct ReplacedInlineBox<'n> {
   /// The node the box wraps.
-  pub node: &'n RenderNode,
+  pub node: BoxRef<'n>,
   /// The origin in the container's border box.
   pub offset: Point<f32>,
   /// The box's layout in the container's snapping space.
@@ -27,7 +27,7 @@ impl PaintedInline<'_> {
       .iter()
       .filter(|item| item.kind == InlineBoxKind::InFlow)
       .filter_map(|item| {
-        let node = self.node.box_at(item.id)?;
+        let node = self.node.boxes().get(item.id);
         if node.context.style.svg_data.opacity.0 == 0.0 || node.is_inline_content_box() {
           return None;
         }
