@@ -29,8 +29,9 @@ use takumi_core::{
 };
 
 use crate::{
-  Frame, GlyphStroke, GroupToken, Rgba, SvgDocument,
+  Frame, GlyphStroke, Rgba, SvgDocument,
   box_model::{rounded_rect_path_data, shape_path_data},
+  document::Value,
   gradient::LayerEmitter,
   image::{Drawing, PRESERVE_ASPECT_NONE, emit_image},
   scene_emit::SceneEmitter,
@@ -46,11 +47,11 @@ pub fn render(options: RenderOptions<'_>) -> Result<String> {
   omissions::report(&boxes);
 
   let scene = Scene::lay_out(boxes, viewport, true)?;
-  let mut doc = SvgDocument::new(scene.size.width, scene.size.height)?;
+  let mut doc = SvgDocument::new(scene.size.width, scene.size.height);
 
   SceneEmitter { scene: &scene }.emit(&mut doc)?;
 
-  Ok(doc.finish()?)
+  Ok(doc.finish())
 }
 
 /// A render node laid out at its [`BoxFrame`].
@@ -79,68 +80,50 @@ impl<'n> PlacedBox<'n> {
     rounded_rect_path_data(self.border(), self.frame.layout.size, self.frame.origin)
   }
 
-  /// Emits the element's background (color then image layers) clipped to the
-  /// region selected by `background-clip`, or through `text_clip` when it has one.
-  fn emit_background(&self, text_clip: Option<&TextClip>, doc: &mut SvgDocument) -> io::Result<()> {
-    emit_background(&self.painter, self.frame, text_clip, doc)
-  }
-
   /// Emits the element's `mask-image` as an SVG `<mask>` painted into the border
-  /// box and opens the masked group wrapping the element.
-  pub(crate) fn begin_mask_group(&self, doc: &mut SvgDocument) -> io::Result<Option<GroupToken>> {
-    let style = &self.node.context.style;
-    let Some(images) = style.misc2_data.mask_image.as_deref() else {
-      return Ok(None);
-    };
-    if !images.iter().any(BackgroundImage::paints) {
-      return Ok(None);
-    }
-    let size = self.frame.layout.size;
-    if size.width <= 0.0 || size.height <= 0.0 {
-      return Ok(None);
+  /// box and opens the masked group wrapping the element, none without an image.
+  pub(crate) fn open_mask_group(&self, doc: &mut SvgDocument) {
+    let context = &self.node.context;
+    let BoxFrame { layout, .. } = self.frame;
+    let paints = context
+      .style
+      .misc2_data
+      .mask_image
+      .as_deref()
+      .is_some_and(|images| images.iter().any(BackgroundImage::paints));
+
+    if !paints || layout.size.width <= 0.0 || layout.size.height <= 0.0 {
+      return;
     }
 
     let border = *self.painter.border();
-    let mask = BoxBackground::mask(
-      &self.node.context,
-      self.frame.layout,
-      border,
-      self.frame.layout.location,
-    );
+    let mask = BoxBackground::mask(context, layout, border, layout.location);
+    let is_plain = mask.layers.iter().all(BackgroundLayer::is_plain_mask);
+    let depth = doc.depth();
+    let reference = doc.open_mask(!is_plain);
 
-    if !mask.layers.iter().all(BackgroundLayer::is_plain_mask) {
-      let (token, reference) = doc.begin_mask(true)?;
+    if is_plain {
+      if !border.is_zero()
+        && let Some(shape) = BackgroundClipArea::BorderBox(border).shape(layout.size)
+      {
+        let clip = doc.clip_shape(&shape, self.frame.translation());
 
-      self.emit_composite_mask(&mask, doc)?;
-      doc.end_mask(token)?;
-      return Ok(Some(doc.begin_masked_group(&reference)?));
-    }
-
-    let (token, reference) = doc.begin_mask(false)?;
-    let border_box = Frame::border_box(self.frame);
-    let clip = if border.is_zero() {
-      None
-    } else if let Some(shape) = BackgroundClipArea::BorderBox(border).shape(size) {
-      let clip = doc.clip_shape(&shape, self.frame.translation())?;
-
-      Some(doc.begin_group(Affine::IDENTITY, 1.0, Some(&clip), None)?)
+        doc.open_clipped(&clip);
+      }
+      LayerEmitter::new(context, doc).layers(&mask.layers, Frame::border_box(self.frame));
     } else {
-      None
-    };
-
-    LayerEmitter::new(&self.node.context, doc).layers(&mask.layers, border_box)?;
-    if let Some(clip) = clip {
-      doc.end_group(clip)?;
+      self.emit_composite_mask(&mask, doc);
     }
-    doc.end_mask(token)?;
-    Ok(Some(doc.begin_masked_group(&reference)?))
+    doc.close_to(depth);
+    doc.open_masked(&reference);
   }
 
   /// Emits `mask`'s layers as one luminance picture, each blended onto those before it.
-  fn emit_composite_mask(&self, mask: &BoxBackground<'_>, doc: &mut SvgDocument) -> io::Result<()> {
+  fn emit_composite_mask(&self, mask: &BoxBackground<'_>, doc: &mut SvgDocument) {
     let border_box = Frame::border_box(self.frame);
+    let depth = doc.depth();
 
-    doc.rect(border_box, Rgba([0, 0, 0, 255]))?;
+    doc.rect(border_box, Rgba([0, 0, 0, 255]));
     for layer in &mask.layers {
       let area = BackgroundClipArea::mask(
         layer.clip,
@@ -151,60 +134,45 @@ impl<'n> PlacedBox<'n> {
       let Some(shape) = area.shape(mask.size) else {
         continue;
       };
-      let clip = doc.clip_shape(&shape, self.frame.translation())?;
+      let clip = doc.clip_shape(&shape, self.frame.translation());
 
       for stroke in MaskStroke::of(layer.composite) {
         // The blend goes outside the clip, since a clipped group may be isolated.
-        let blended = if stroke.blend_mode == BlendMode::Normal {
-          None
-        } else {
-          Some(doc.begin_blend_group(&stroke.blend_mode.to_css_string())?)
-        };
-        let clipped = doc.begin_group(Affine::IDENTITY, 1.0, Some(&clip), None)?;
-
-        if stroke.paint == MaskPaint::Gray {
-          doc.rect(border_box, Rgba([0, 0, 0, 255]))?;
+        if stroke.blend_mode != BlendMode::Normal {
+          doc.open_blended(&stroke.blend_mode.to_css_string());
         }
-        let shaped = if stroke.paint == MaskPaint::Black {
-          None
-        } else {
-          let (token, reference) = doc.begin_mask(false)?;
+        doc.open_clipped(&clip);
+        if stroke.paint == MaskPaint::Gray {
+          doc.rect(border_box, Rgba([0, 0, 0, 255]));
+        }
+        if stroke.paint != MaskPaint::Black {
+          let reference = doc.open_mask(false);
 
-          LayerEmitter::new(&self.node.context, doc).layers(slice::from_ref(layer), border_box)?;
-          doc.end_mask(token)?;
-          Some(doc.begin_masked_group(&reference)?)
-        };
+          LayerEmitter::new(&self.node.context, doc).layers(slice::from_ref(layer), border_box);
+          doc.close();
+          doc.open_masked(&reference);
+        }
+
         let level = stroke.paint.level();
 
-        doc.rect(border_box, Rgba([level, level, level, 255]))?;
-        if let Some(shaped) = shaped {
-          doc.end_group(shaped)?;
-        }
-        doc.end_group(clipped)?;
-        if let Some(blended) = blended {
-          doc.end_group(blended)?;
-        }
+        doc.rect(border_box, Rgba([level, level, level, 255]));
+        doc.close_to(depth);
       }
     }
-    Ok(())
   }
 
   /// Emits the outer `box-shadow`s behind the element.
-  fn emit_box_shadows(&self, doc: &mut SvgDocument) -> io::Result<()> {
-    DocumentDevice::paint(doc, |device| {
-      self
-        .painter
-        .paint_normal_box_shadows(self.frame.origin, device);
-    })
+  fn emit_box_shadows(&self, doc: &mut SvgDocument) {
+    self
+      .painter
+      .paint_normal_box_shadows(self.frame.origin, &mut DocumentDevice::new(doc));
   }
 
   /// Emits the inset `box-shadow`s inside the element's padding box.
-  fn emit_inset_box_shadows(&self, doc: &mut SvgDocument) -> io::Result<()> {
-    DocumentDevice::paint(doc, |device| {
-      self
-        .painter
-        .paint_inset_box_shadows(self.frame.origin, device);
-    })
+  fn emit_inset_box_shadows(&self, doc: &mut SvgDocument) {
+    self
+      .painter
+      .paint_inset_box_shadows(self.frame.origin, &mut DocumentDevice::new(doc));
   }
 
   /// Emits the box's shadows, background, through `text_clip` when it has one, and border, as
@@ -250,11 +218,12 @@ impl<'n> PlacedBox<'n> {
         Ok(())
       }
       TableDecorations::Part { cells } => {
-        self.emit_box_shadows(doc)?;
+        self.emit_box_shadows(doc);
         for background in cells {
           emit_cell_background(&self.node.context, self.frame, background, doc)?;
         }
-        self.emit_inset_box_shadows(doc)
+        self.emit_inset_box_shadows(doc);
+        Ok(())
       }
     }
   }
@@ -267,24 +236,23 @@ impl<'n> PlacedBox<'n> {
     paints_border: bool,
     doc: &mut SvgDocument,
   ) -> io::Result<()> {
-    self.emit_box_shadows(doc)?;
+    self.emit_box_shadows(doc);
     // `background-clip` picks the shape a background fills, never when it paints:
     // the border draws over the ring, as it does in Blink.
-    self.emit_background(text_clip, doc)?;
-    self.emit_inset_box_shadows(doc)?;
-    if !paints_border {
-      return Ok(());
+    emit_background(&self.painter, self.frame, text_clip, doc)?;
+    self.emit_inset_box_shadows(doc);
+    if paints_border {
+      self
+        .painter
+        .paint_border(self.frame.origin, &mut DocumentDevice::new(doc));
     }
-    DocumentDevice::paint(doc, |device| {
-      self.painter.paint_border(self.frame.origin, device);
-    })
+    Ok(())
   }
 
   /// Emits the box's outline.
-  pub(crate) fn emit_outline(&self, doc: &mut SvgDocument) -> io::Result<()> {
-    match self.painter.pending_outline(self.frame.origin) {
-      Some(outline) => DocumentDevice::paint(doc, |device| outline.paint(device)),
-      None => Ok(()),
+  pub(crate) fn emit_outline(&self, doc: &mut SvgDocument) {
+    if let Some(outline) = self.painter.pending_outline(self.frame.origin) {
+      outline.paint(&mut DocumentDevice::new(doc));
     }
   }
 
@@ -294,14 +262,11 @@ impl<'n> PlacedBox<'n> {
     content: OwnContent<'_>,
     range: OutlineRange,
     doc: &mut SvgDocument,
-  ) -> io::Result<()> {
+  ) {
     let font_style = content.font_style(&self.node.context);
 
-    match content.inline_outlines(&font_style, range) {
-      Some(outlines) => DocumentDevice::paint(doc, |device| {
-        outlines.paint(self.frame.origin, |_| true, device);
-      }),
-      None => Ok(()),
+    if let Some(outlines) = content.inline_outlines(&font_style, range) {
+      outlines.paint(self.frame.origin, |_| true, &mut DocumentDevice::new(doc));
     }
   }
 
@@ -316,139 +281,66 @@ impl<'n> PlacedBox<'n> {
       OwnContent::Inline(..) | OwnContent::InlineLayer(..) => {
         emit_inline_content(content, &self.node.context, self.frame, doc)
       }
-      OwnContent::Image(image) => emit_image(
-        image,
-        &self.node.image_context(self.painter.context()),
-        &self.painter,
-        self.frame,
-        doc,
-      ),
+      OwnContent::Image(image) => {
+        emit_image(
+          image,
+          &self.node.image_context(self.painter.context()),
+          &self.painter,
+          self.frame,
+          doc,
+        );
+        Ok(())
+      }
       OwnContent::None => Ok(()),
     }
   }
 }
 
-/// Opens one property-tree effect stage around everything a box and its descendants paint, and gives
-/// its groups, outermost first.
+/// Opens one property-tree effect stage around everything a box and its descendants paint.
 pub(crate) fn open_effect_stage(
   placed: &PlacedBox,
   group_transform: Affine,
   kind: EffectKind,
   doc: &mut SvgDocument,
-) -> io::Result<Vec<GroupToken>> {
+) {
   let context = &placed.node.context;
   let style = &context.style;
-  let mut groups = Vec::new();
 
-  if !group_transform.is_identity() {
-    groups.push(doc.begin_group(group_transform, 1.0, None, None)?);
-  }
+  doc.open_transformed(group_transform);
 
   if kind == EffectKind::Group {
     if style.misc_data.mix_blend_mode != BlendMode::Normal {
-      groups.push(doc.begin_blend_group(&style.misc_data.mix_blend_mode.to_css_string())?);
+      doc.open_blended(&style.misc_data.mix_blend_mode.to_css_string());
     }
     if style.misc_data.isolation == Isolation::Isolate {
-      groups.push(doc.begin_isolate_group()?);
+      doc.open_isolated();
     }
-    groups.extend(placed.begin_mask_group(doc)?);
-
+    placed.open_mask_group(doc);
     if style.svg_data.opacity.0 < 1.0 {
-      groups.push(doc.begin_group(Affine::IDENTITY, style.svg_data.opacity.0, None, None)?);
+      doc.open_group(Affine::IDENTITY, style.svg_data.opacity.0, None, None);
     }
-
-    return Ok(groups);
+    return;
   }
 
-  let filter_refs = doc.filter(&style.misc1_data.filter, context, false)?;
+  let filter_refs = doc.filter(&style.misc1_data.filter, context, false);
 
-  groups.extend(doc.begin_filter_wrappers(&filter_refs)?);
-
-  if !filter_refs.is_empty() {
-    groups.push(doc.begin_group(
-      Affine::IDENTITY,
-      1.0,
-      None,
-      filter_refs.first().map(String::as_str),
-    )?);
-  }
-
+  doc.open_filtered(&filter_refs);
   // An invisible rect anchors the filter region to the border box when nothing paints.
   if !filter_refs.is_empty() {
-    doc.rect(Frame::border_box(placed.frame), Rgba::TRANSPARENT)?;
+    doc.rect(Frame::border_box(placed.frame), Rgba::TRANSPARENT);
   }
-
-  Ok(groups)
 }
 
-/// A [`PaintDevice`] writing into an [`SvgDocument`], keeping the first write error.
+/// A [`PaintDevice`] writing into an [`SvgDocument`].
 pub(crate) struct DocumentDevice<'d> {
   doc: &'d mut SvgDocument,
-  groups: Vec<GroupToken>,
   /// The shadow every draw becomes while one is open: its colour and offset.
   shadow: Option<(Color, Point<f32>)>,
-  error: Option<io::Error>,
 }
 
 impl<'d> DocumentDevice<'d> {
   pub(crate) fn new(doc: &'d mut SvgDocument) -> Self {
-    Self {
-      doc,
-      groups: Vec::new(),
-      shadow: None,
-      error: None,
-    }
-  }
-
-  /// Surfaces the first write error.
-  pub(crate) fn finish(self) -> io::Result<()> {
-    self.error.map_or(Ok(()), Err)
-  }
-
-  /// Runs `paint` against `doc`, surfacing the first write error.
-  pub(crate) fn paint(doc: &'d mut SvgDocument, paint: impl FnOnce(&mut Self)) -> io::Result<()> {
-    let mut device = Self::new(doc);
-
-    paint(&mut device);
-    device.finish()
-  }
-
-  /// Runs `write` against the document unless an earlier write failed, keeping its error.
-  pub(crate) fn write(&mut self, write: impl FnOnce(&mut SvgDocument) -> io::Result<()>) {
-    if self.error.is_some() {
-      return;
-    }
-    if let Err(error) = write(self.doc) {
-      self.error = Some(error);
-    }
-  }
-
-  /// Opens the group `open` writes, keeping the first write error.
-  fn open_group(&mut self, open: impl FnOnce(&mut SvgDocument) -> io::Result<GroupToken>) {
-    if self.error.is_some() {
-      return;
-    }
-
-    match open(self.doc) {
-      Ok(group) => self.groups.push(group),
-      Err(error) => self.error = Some(error),
-    }
-  }
-
-  /// Closes the most recent group, keeping the first write error.
-  fn close_group(&mut self) {
-    if let Some(group) = self.groups.pop() {
-      self.write(|doc| doc.end_group(group));
-    }
-  }
-
-  /// Opens a group clipped to `data`.
-  fn begin_clip(&mut self, data: &str, rule: FillRule) {
-    self.open_group(|doc| {
-      let clip = doc.clip_path(data, rule, None)?;
-
-      doc.begin_group(Affine::IDENTITY, 1.0, Some(&clip), None)
-    });
+    Self { doc, shadow: None }
   }
 
   /// `color` and `transform`, or the open shadow's colour and `transform` moved by its offset.
@@ -467,6 +359,27 @@ impl<'d> DocumentDevice<'d> {
       None => transform,
     }
   }
+
+  /// Opens a group clipped to `shape`, or to what lies outside it.
+  fn open_clip(&mut self, shape: &FillShape, transform: Affine, out: bool, aliased: bool) {
+    let data = path_data(&shape.to_commands(), self.shadow_moved(transform));
+    let clip = if out {
+      let everywhere = edges_path_data(Rect {
+        left: -UNBOUNDED,
+        top: -UNBOUNDED,
+        right: UNBOUNDED,
+        bottom: UNBOUNDED,
+      });
+
+      self
+        .doc
+        .clip_path(&(everywhere + &data), FillRule::EvenOdd, aliased)
+    } else {
+      self.doc.clip_path(&data, shape.rule(), aliased)
+    };
+
+    self.doc.open_clipped(&clip);
+  }
 }
 
 impl PaintDevice for DocumentDevice<'_> {
@@ -477,78 +390,48 @@ impl PaintDevice for DocumentDevice<'_> {
   fn fill_shape(&mut self, shape: &FillShape, color: Color, transform: Affine) {
     let (color, transform) = self.shadowed(color, transform);
 
-    self.write(|doc| match shape {
-      FillShape::Rect(size) if transform.only_translation() => doc.rect(
+    match shape {
+      FillShape::Rect(size) if transform.only_translation() => self.doc.rect(
         Frame::new(transform.x, transform.y, size.width, size.height),
         Rgba(color.0),
       ),
-      _ => doc.fill_path_commands(&shape.to_commands(), transform, Rgba(color.0), shape.rule()),
-    });
+      _ => self.doc.fill_path(
+        Value::Path(&shape.to_commands(), transform),
+        Rgba(color.0),
+        shape.rule(),
+      ),
+    }
   }
 
   fn stroke_shape(&mut self, shape: &FillShape, stroke: &StrokeStyle, transform: Affine) {
     let (color, transform) = self.shadowed(stroke.color, transform);
     let stroke = StrokeStyle { color, ..*stroke };
 
-    self.write(|doc| doc.stroke_path_commands(&shape.to_commands(), transform, &stroke));
+    self
+      .doc
+      .stroke_path(&shape.to_commands(), transform, &stroke);
   }
 
   fn push_clip(&mut self, shape: &FillShape, transform: Affine) {
-    let transform = self.shadow_moved(transform);
+    let clip = self.doc.clip_shape(shape, self.shadow_moved(transform));
 
-    self.open_group(|doc| {
-      let clip = doc.clip_shape(shape, transform)?;
-
-      doc.begin_group(Affine::IDENTITY, 1.0, Some(&clip), None)
-    });
+    self.doc.open_clipped(&clip);
   }
 
   fn push_clip_out(&mut self, shape: &FillShape, transform: Affine) {
-    let everywhere = edges_path_data(Rect {
-      left: -UNBOUNDED,
-      top: -UNBOUNDED,
-      right: UNBOUNDED,
-      bottom: UNBOUNDED,
-    });
-    let data = format!(
-      "{everywhere}{}",
-      path_data(&shape.to_commands(), self.shadow_moved(transform))
-    );
-
-    self.begin_clip(&data, FillRule::EvenOdd);
+    self.open_clip(shape, transform, true, false);
   }
 
   fn push_aliased_clip_out(&mut self, shape: &FillShape, transform: Affine) {
-    let everywhere = edges_path_data(Rect {
-      left: -UNBOUNDED,
-      top: -UNBOUNDED,
-      right: UNBOUNDED,
-      bottom: UNBOUNDED,
-    });
-    let data = format!(
-      "{everywhere}{}",
-      path_data(&shape.to_commands(), self.shadow_moved(transform))
-    );
-
-    self.open_group(|doc| {
-      let clip = doc.aliased_clip_path(&data, FillRule::EvenOdd)?;
-
-      doc.begin_group(Affine::IDENTITY, 1.0, Some(&clip), None)
-    });
+    self.open_clip(shape, transform, true, true);
   }
 
   fn push_aliased_clip(&mut self, shape: &FillShape, transform: Affine) {
-    let data = path_data(&shape.to_commands(), self.shadow_moved(transform));
-
-    self.open_group(|doc| {
-      let clip = doc.aliased_clip_path(&data, shape.rule())?;
-
-      doc.begin_group(Affine::IDENTITY, 1.0, Some(&clip), None)
-    });
+    self.open_clip(shape, transform, false, true);
   }
 
   fn pop_clip(&mut self) {
-    self.close_group();
+    self.doc.close();
   }
 
   fn with_border_mask(
@@ -565,11 +448,11 @@ impl PaintDevice for DocumentDevice<'_> {
   }
 
   fn begin_layer(&mut self, opacity: f32, _bounds: Option<LayerBounds>) {
-    self.open_group(|doc| doc.begin_group(Affine::IDENTITY, opacity, None, None));
+    self.doc.open_group(Affine::IDENTITY, opacity, None, None);
   }
 
   fn end_layer(&mut self) {
-    self.close_group();
+    self.doc.close();
   }
 
   fn fill_shadow(&mut self, shape: &ShadowShape, shadow: &SizedShadow, transform: Affine) {
@@ -579,10 +462,8 @@ impl PaintDevice for DocumentDevice<'_> {
       Affine::translation(shadow.offset_x, shadow.offset_y) * transform,
     );
 
-    self.write(|doc| {
-      doc.with_blur(shadow.blur_radius, |doc| {
-        doc.fill_path(&data, Rgba(shadow.color.0), fill.rule())
-      })
+    self.doc.with_blur(shadow.blur_radius, |doc| {
+      doc.fill_path(Value::Raw(&data), Rgba(shadow.color.0), fill.rule());
     });
   }
 }
@@ -595,23 +476,19 @@ impl GlyphDevice for DocumentDevice<'_> {
     transform: Affine,
   ) {
     self.push_clip(clip, transform);
-    self.write(|doc| {
-      LayerEmitter::new(&background.node.context, doc).layers(
-        &background.background.layers,
-        Frame::border_box(background.strip),
-      )
-    });
+    LayerEmitter::new(&background.node.context, self.doc).layers(
+      &background.background.layers,
+      Frame::border_box(background.strip),
+    );
     self.pop_clip();
   }
 
   fn begin_shadow(&mut self, shadow: &SizedShadow) {
-    self.open_group(|doc| {
-      let filter = (shadow.blur_radius > 0.0)
-        .then(|| doc.blur_filter(shadow.blur_radius / 2.0))
-        .transpose()?;
+    let filter = (shadow.blur_radius > 0.0).then(|| self.doc.blur_filter(shadow.blur_radius / 2.0));
 
-      doc.begin_group(Affine::IDENTITY, 1.0, None, filter.as_deref())
-    });
+    self
+      .doc
+      .open_group(Affine::IDENTITY, 1.0, None, filter.as_deref());
     self.shadow = Some((
       shadow.color,
       Point {
@@ -623,7 +500,7 @@ impl GlyphDevice for DocumentDevice<'_> {
 
   fn end_shadow(&mut self) {
     self.shadow = None;
-    self.close_group();
+    self.doc.close();
   }
 
   fn draw_image_glyph(
@@ -641,22 +518,20 @@ impl GlyphDevice for DocumentDevice<'_> {
     };
     let transform = self.shadow_moved(transform);
 
-    self.write(|doc| {
-      let Some(drawing) = Drawing::of_glyph(glyph, size, doc) else {
-        return Ok(());
-      };
-      let silhouette = silhouette
-        .map(|color| doc.silhouette_filter(color))
-        .transpose()?;
-      let group = doc.begin_group(transform, 1.0, None, silhouette.as_deref())?;
+    let Some(drawing) = Drawing::of_glyph(glyph, size, self.doc) else {
+      return;
+    };
+    let silhouette = silhouette.map(|color| self.doc.silhouette_filter(color));
 
-      doc.draw(
-        &drawing,
-        Frame::new(0.0, 0.0, size.width, size.height),
-        PRESERVE_ASPECT_NONE,
-      )?;
-      doc.end_group(group)
-    });
+    self
+      .doc
+      .open_group(transform, 1.0, None, silhouette.as_deref());
+    self.doc.draw(
+      &drawing,
+      Frame::new(0.0, 0.0, size.width, size.height),
+      PRESERVE_ASPECT_NONE,
+    );
+    self.doc.close();
   }
 
   fn draw_glyph_run(&mut self, run: &TextFragment<'_>, fill: GlyphFill, frame: BoxFrame) {
@@ -666,8 +541,7 @@ impl GlyphDevice for DocumentDevice<'_> {
       let color = Rgba(color.0);
       let stroke = stroke.map(|stroke| GlyphStroke { color, ..stroke });
 
-      return self
-        .write(|doc| emit_run_glyphs(run, frame.shifted(offset), Some(color), stroke, doc));
+      return emit_run_glyphs(run, frame.shifted(offset), Some(color), stroke, self.doc);
     }
     if fill == GlyphFill::Mask {
       let black = Rgba(Color::black().0);
@@ -678,26 +552,22 @@ impl GlyphDevice for DocumentDevice<'_> {
         join: run.style.parent.misc_inherited_data.stroke_linejoin,
       });
 
-      return self.write(|doc| emit_run_glyphs(run, frame, Some(black), stroke, doc));
+      return emit_run_glyphs(run, frame, Some(black), stroke, self.doc);
     }
 
-    self.write(|doc| {
-      for phase in run
-        .style
-        .parent
-        .svg_inherited_data
-        .paint_order
-        .text_phases()
-      {
-        match (phase, stroke) {
-          (PaintPhase::Fill, _) => emit_run_glyphs(run, frame, None, None, doc)?,
-          (PaintPhase::Stroke, Some(stroke)) => emit_run_strokes(run, frame, stroke, doc)?,
-          (PaintPhase::Stroke, None) | (PaintPhase::Markers, _) => {}
-        }
+    for phase in run
+      .style
+      .parent
+      .svg_inherited_data
+      .paint_order
+      .text_phases()
+    {
+      match (phase, stroke) {
+        (PaintPhase::Fill, _) => emit_run_glyphs(run, frame, None, None, self.doc),
+        (PaintPhase::Stroke, Some(stroke)) => emit_run_strokes(run, frame, stroke, self.doc),
+        (PaintPhase::Stroke, None) | (PaintPhase::Markers, _) => {}
       }
-
-      Ok(())
-    });
+    }
   }
 
   fn fill_text_clip(
@@ -717,22 +587,13 @@ impl GlyphDevice for DocumentDevice<'_> {
 impl DocumentDevice<'_> {
   /// Emits what `content` draws in a group masked by the alpha of what `mask` draws.
   fn with_painted_mask(&mut self, mask: impl FnOnce(&mut Self), content: impl FnOnce(&mut Self)) {
-    if self.error.is_some() {
-      return;
-    }
-    let (token, reference) = match self.doc.begin_mask(false) {
-      Ok(mask) => mask,
-      Err(error) => {
-        self.error = Some(error);
-        return;
-      }
-    };
+    let reference = self.doc.open_mask(false);
 
     mask(self);
-    self.write(|doc| doc.end_mask(token));
-    self.open_group(|doc| doc.begin_masked_group(&reference));
+    self.doc.close();
+    self.doc.open_masked(&reference);
     content(self);
-    self.close_group();
+    self.doc.close();
   }
 }
 
@@ -791,63 +652,49 @@ pub(crate) fn emit_background(
     let Some(text_clip) = text_clip else {
       return Ok(());
     };
-    let mut result = Ok(());
-
-    DocumentDevice::paint(doc, |device| {
-      result = text_clip.paint_background(frame.origin, device);
-    })?;
-
-    return result.map_err(io::Error::other);
+    return text_clip
+      .paint_background(frame.origin, &mut DocumentDevice::new(doc))
+      .map_err(io::Error::other);
   }
+
+  let depth = doc.depth();
+
   // A blending layer mixes with the layers and color beneath it and nothing behind the box.
-  let isolate = background
+  if background
     .layers
     .iter()
     .any(|layer| layer.blend_mode != BlendMode::Normal)
-    .then(|| doc.begin_isolate_group())
-    .transpose()?;
-
+  {
+    doc.open_isolated();
+  }
   // The colour fill carries the clip shape itself, so it goes outside the
   // group. Only the image layers need the clip.
   if background.color.is_some() {
-    DocumentDevice::paint(doc, |device| {
-      painter.background_color(frame.origin, device);
-    })?;
+    painter.background_color(frame.origin, &mut DocumentDevice::new(doc));
   }
 
-  if background.layers.is_empty() {
-    return Ok(());
-  }
-  if let Some(mask) = background.clip.border_mask() {
-    DocumentDevice::paint(doc, |device| {
-      let origin = frame.origin + background.offset;
+  let border_box = Frame::border_box(frame);
 
-      device.with_border_mask(&mask, background.size, origin, |device| {
-        device.write(|doc| {
-          LayerEmitter::new(painter.context(), doc)
-            .layers(&background.layers, Frame::border_box(frame))
-        });
-      });
-    })?;
-    if let Some(isolate) = isolate {
-      doc.end_group(isolate)?;
+  if let Some(mask) = background.clip.border_mask()
+    && !background.layers.is_empty()
+  {
+    DocumentDevice::new(doc).with_border_mask(
+      &mask,
+      background.size,
+      frame.origin + background.offset,
+      |device| {
+        LayerEmitter::new(painter.context(), device.doc).layers(&background.layers, border_box);
+      },
+    );
+  } else if !background.layers.is_empty() {
+    if let Some((data, rule)) = background_clip_path_data(&background, frame) {
+      let clip = doc.clip_path(&data, rule, false);
+
+      doc.open_clipped(&clip);
     }
-    return Ok(());
+    LayerEmitter::new(painter.context(), doc).layers(&background.layers, border_box);
   }
-  let group = background_clip_path_data(&background, frame)
-    .map(|(data, rule)| {
-      let clip = doc.clip_path(&data, rule, None)?;
-
-      doc.begin_group(Affine::IDENTITY, 1.0, Some(&clip), None)
-    })
-    .transpose()?;
-  LayerEmitter::new(painter.context(), doc).layers(&background.layers, Frame::border_box(frame))?;
-  if let Some(group) = group {
-    doc.end_group(group)?;
-  }
-  if let Some(isolate) = isolate {
-    doc.end_group(isolate)?;
-  }
+  doc.close_to(depth);
   Ok(())
 }
 
@@ -859,20 +706,19 @@ fn within_cell(
   emit: impl FnOnce(&mut SvgDocument) -> io::Result<()>,
 ) -> io::Result<()> {
   let at = origin + cell.offset;
-  let clip = doc.clip_path(
-    &edges_path_data(Rect {
-      left: at.x,
-      top: at.y,
-      right: at.x + cell.size.width,
-      bottom: at.y + cell.size.height,
-    }),
-    FillRule::NonZero,
-    None,
-  )?;
-  let group = doc.begin_group(Affine::IDENTITY, 1.0, Some(&clip), None)?;
+  let depth = doc.depth();
 
-  emit(doc)?;
-  doc.end_group(group)
+  doc.open_clipped_to(&edges_path_data(Rect {
+    left: at.x,
+    top: at.y,
+    right: at.x + cell.size.width,
+    bottom: at.y + cell.size.height,
+  }));
+
+  let result = emit(doc);
+
+  doc.close_to(depth);
+  result
 }
 
 #[cfg(test)]
