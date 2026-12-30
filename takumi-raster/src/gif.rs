@@ -4,8 +4,10 @@
 use std::{borrow::Borrow, io::Write, iter::Fuse};
 
 use crate::{
-  AnimatedGifOptions, AnimationFrame, Bitmap, Result, error::Error, palette::Palette,
-  write::FrameRegion,
+  AnimatedGifOptions, AnimationFrame, Bitmap, Result,
+  error::Error,
+  palette::Palette,
+  write::{FrameRegion, Sink},
 };
 
 /// What a frame leaves on the canvas for the next one.
@@ -117,10 +119,11 @@ fn written_pixels(
 }
 
 /// Writes `frames`, each with its delay in hundredths of a second, as one GIF.
-pub(crate) fn write_gif<W: Write, F: Borrow<AnimationFrame> + Sync>(
+#[cfg_attr(target_arch = "wasm32", optimize(size))]
+pub(crate) fn write_gif<F: Borrow<AnimationFrame> + Sync>(
   frames: impl Iterator<Item = Result<(F, u16)>>,
   (width, height): (u16, u16),
-  destination: &mut W,
+  destination: &mut Sink<'_>,
   options: AnimatedGifOptions,
 ) -> Result<()> {
   let mut header = b"GIF89a".to_vec();

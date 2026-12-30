@@ -391,12 +391,38 @@ fn duration_ms_to_apng_delay(duration_ms: u32) -> u16 {
   duration_ms.min(u16::MAX as u32) as u16
 }
 
+/// Where the encoders write, a caller's `Write` behind one function. They are not generic over it,
+/// and a `dyn Write` would bring every method of the trait into the WebAssembly file.
+pub(crate) struct Sink<'a>(pub(crate) &'a mut dyn FnMut(&[u8]) -> io::Result<()>);
+
+impl Write for Sink<'_> {
+  fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+    (self.0)(bytes)?;
+    Ok(bytes.len())
+  }
+
+  fn flush(&mut self) -> io::Result<()> {
+    Ok(())
+  }
+}
+
 /// Writes a single rendered image to `destination` using `format`.
 pub fn write_image<T: Write>(
   image: &Bitmap,
   destination: &mut T,
   format: OutputFormat,
 ) -> Result<()> {
+  encode_image(
+    image,
+    &mut Sink(&mut |bytes| destination.write_all(bytes)),
+    format,
+  )
+}
+
+/// Neither generic nor inlined, so that the encoders are compiled here and not with the settings of
+/// the calling crate, which may be optimized for size.
+#[inline(never)]
+fn encode_image(image: &Bitmap, destination: &mut Sink<'_>, format: OutputFormat) -> Result<()> {
   match format {
     OutputFormat::Jpeg { quality } => {
       write_jpeg(
@@ -418,20 +444,16 @@ pub fn write_image<T: Write>(
       }
       .ok_or_else(empty_image)?;
 
-      let mut writer = PngWriter::new(destination, pixels).map_err(Error::encode)?;
+      let mut writer = PngWriter::new(pixels).map_err(Error::encode)?;
 
       if let Some(palette) = &palette {
-        writer
-          .palette(&palette.rgb(), palette.alphas().as_deref())
-          .map_err(Error::encode)?;
+        writer.palette(&palette.rgb(), palette.alphas().as_deref());
       }
 
       let image_data = png_image_data(PngEncoding::for_pixels(pixels), pixels);
 
-      writer
-        .image_data(&image_data, None)
-        .map_err(Error::encode)?;
-      writer.finish().map_err(Error::encode)?;
+      writer.image_data(&image_data, None);
+      destination.write_all(&writer.finish())?;
     }
     OutputFormat::WebP { quality } => {
       destination.write_all(&webp::encode(image, Some(quality))?)?
@@ -460,7 +482,8 @@ fn empty_image() -> Error {
 
 /// Writes `image` as an ICO holding one PNG-compressed icon, as the ICO format allows from
 /// Windows Vista on. <https://learn.microsoft.com/en-us/previous-versions/ms997538(v=msdn.10)>
-fn write_ico(image: &Bitmap, destination: &mut impl Write) -> Result<()> {
+#[cfg_attr(target_arch = "wasm32", optimize(size))]
+fn write_ico(image: &Bitmap, destination: &mut Sink<'_>) -> Result<()> {
   let side = |length: u32| match length {
     1..=255 => Ok(length as u8),
     256 => Ok(0),
@@ -497,7 +520,11 @@ pub fn write_animated_gif<W: Write>(
   options: AnimatedGifOptions,
 ) -> Result<()> {
   ensure_uniform_frame_dimensions(&frames)?;
-  encode_animated_gif(frames.iter().map(Ok), destination, options)
+  encode_animated_gif(
+    frames.iter().map(Ok),
+    &mut Sink(&mut |bytes| destination.write_all(bytes)),
+    options,
+  )
 }
 
 /// Rejects mismatched frame dimensions up front, so a slice-based encoder writes
@@ -516,13 +543,13 @@ fn ensure_uniform_frame_dimensions(frames: &[AnimationFrame]) -> Result<()> {
 }
 
 /// Streams frames into an animated GIF, holding only a batch of them and the ones on either side.
-fn encode_animated_gif<W, F, I>(
+#[cfg_attr(target_arch = "wasm32", optimize(size))]
+fn encode_animated_gif<F, I>(
   mut frames: I,
-  destination: &mut W,
+  destination: &mut Sink<'_>,
   options: AnimatedGifOptions,
 ) -> Result<()>
 where
-  W: Write,
   F: Borrow<AnimationFrame> + Sync,
   I: Iterator<Item = Result<F>>,
 {
@@ -621,21 +648,21 @@ pub fn write_animated_png<W: Write>(
   encode_animated_png(
     frames.iter().map(Ok),
     frames.len() as u32,
-    destination,
+    &mut Sink(&mut |bytes| destination.write_all(bytes)),
     options,
   )
 }
 
 /// Streams frames into an animated PNG. `frame_count` is passed in because APNG
 /// writes it into the header before the first frame.
-fn encode_animated_png<W, F, I>(
+#[cfg_attr(target_arch = "wasm32", optimize(size))]
+fn encode_animated_png<F, I>(
   mut frames: I,
   frame_count: u32,
-  destination: &mut W,
+  destination: &mut Sink<'_>,
   options: AnimatedPngOptions,
 ) -> Result<()>
 where
-  W: Write,
   F: Borrow<AnimationFrame>,
   I: Iterator<Item = Result<F>>,
 {
@@ -646,14 +673,12 @@ where
   let (width, height) = (first_image.width(), first_image.height());
   let first_pixels = Pixels::rgba(first_image.as_raw(), width as usize).ok_or_else(empty_image)?;
   let encoding = PngEncoding::for_pixels(first_pixels);
-  let mut writer = PngWriter::new(destination, first_pixels).map_err(Error::encode)?;
+  let mut writer = PngWriter::new(first_pixels).map_err(Error::encode)?;
   let mut animation_control = [0; 8];
 
   animation_control[..4].copy_from_slice(&frame_count.to_be_bytes());
   animation_control[4..].copy_from_slice(&u32::from(options.loop_count.unwrap_or(0)).to_be_bytes());
-  writer
-    .chunk(*b"acTL", &animation_control)
-    .map_err(Error::encode)?;
+  writer.chunk(*b"acTL", &animation_control);
 
   let mut sequence = 0_u32;
   let mut written = 0_u32;
@@ -679,9 +704,7 @@ where
       .unwrap_or(FrameRegion::ORIGIN),
     };
 
-    writer
-      .chunk(*b"fcTL", &frame_control(sequence, region, *duration_ms))
-      .map_err(Error::encode)?;
+    writer.chunk(*b"fcTL", &frame_control(sequence, region, *duration_ms));
     sequence += 1;
 
     let part;
@@ -696,9 +719,8 @@ where
 
     let image_data = png_image_data(encoding, frame_pixels);
 
-    writer
-      .image_data(&image_data, (written > 0).then_some(&mut sequence))
-      .map_err(Error::encode)?;
+    writer.image_data(&image_data, (written > 0).then_some(&mut sequence));
+    destination.write_all(&writer.take())?;
     written += 1;
     previous = Some(frame);
   }
@@ -707,7 +729,8 @@ where
     return Err(frame_count_mismatch());
   }
 
-  writer.finish().map_err(Error::encode)
+  destination.write_all(&writer.finish())?;
+  Ok(())
 }
 
 /// The pixels of the canvas a frame of an animation replaces.
@@ -882,6 +905,25 @@ pub fn write_animation<W: Write>(
   destination: &mut W,
   warnings: &Warnings,
 ) -> Result<()> {
+  encode_scenes(
+    scenes,
+    fps,
+    format,
+    &mut Sink(&mut |bytes| destination.write_all(bytes)),
+    warnings,
+  )
+}
+
+/// Compiled here, as [`encode_image`].
+#[inline(never)]
+#[cfg_attr(target_arch = "wasm32", optimize(size))]
+fn encode_scenes(
+  scenes: &[SequentialScene<'_>],
+  fps: u32,
+  format: AnimationFormat,
+  destination: &mut Sink<'_>,
+  warnings: &Warnings,
+) -> Result<()> {
   let max_fps = format.max_fps();
   if fps > max_fps {
     return Err(Error::AnimationFrameRateTooHigh { fps, max_fps });
@@ -912,11 +954,12 @@ pub fn write_animation<W: Write>(
   }
 }
 
-fn encode_frames<W: Write>(
+#[cfg_attr(target_arch = "wasm32", optimize(size))]
+fn encode_frames(
   frames: impl Iterator<Item = Result<AnimationFrame>>,
   spans: &[FrameSpan],
   format: AnimationFormat,
-  destination: &mut W,
+  destination: &mut Sink<'_>,
 ) -> Result<()> {
   match format {
     AnimationFormat::WebP(options) => encode_animated_webp(frames, destination, options),

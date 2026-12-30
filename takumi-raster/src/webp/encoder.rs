@@ -15,7 +15,7 @@ use crate::{
   webp::{
     EncodedFrame, FramePlacement, U24_MAX, aligned, pixels_visibly_equal, write_riff_container,
   },
-  write::{AnimatedWebpOptions, AnimationFrame, Bitmap, FrameRegion, Quality},
+  write::{AnimatedWebpOptions, AnimationFrame, Bitmap, FrameRegion, Quality, Sink},
 };
 
 pub(crate) fn encode(image: &Bitmap, quality: Option<Quality>) -> Result<Vec<u8>> {
@@ -47,19 +47,19 @@ pub fn write_animated_webp<W: Write>(
   destination: &mut W,
   options: AnimatedWebpOptions,
 ) -> Result<()> {
-  encode_frames(frames.iter().map(Ok), destination, options)
+  encode_frames(
+    frames.iter().map(Ok),
+    &mut Sink(&mut |bytes| destination.write_all(bytes)),
+    options,
+  )
 }
 
 /// Encodes a batch at a time. The RIFF size depends on all the encoded frames.
-pub(crate) fn encode_animated_webp<W, I>(
-  frames: I,
-  destination: &mut W,
+pub(crate) fn encode_animated_webp(
+  frames: impl Iterator<Item = Result<AnimationFrame>>,
+  destination: &mut Sink<'_>,
   options: AnimatedWebpOptions,
-) -> Result<()>
-where
-  W: Write,
-  I: Iterator<Item = Result<AnimationFrame>>,
-{
+) -> Result<()> {
   encode_frames(frames, destination, options)
 }
 
@@ -69,9 +69,10 @@ struct FrameRun<F> {
   delay: u64,
 }
 
-fn encode_frames<W: Write, F: Borrow<AnimationFrame> + Sync>(
+#[cfg_attr(target_arch = "wasm32", optimize(size))]
+fn encode_frames<F: Borrow<AnimationFrame> + Sync>(
   mut frames: impl Iterator<Item = Result<F>>,
-  destination: &mut W,
+  destination: &mut Sink<'_>,
   options: AnimatedWebpOptions,
 ) -> Result<()> {
   let Some(first) = frames.next().transpose()? else {
@@ -181,6 +182,7 @@ struct Replay {
 }
 
 impl Replay {
+  #[cfg_attr(target_arch = "wasm32", optimize(size))]
   fn flush<F: Borrow<AnimationFrame> + Sync>(
     &mut self,
     batch: &mut Vec<FrameRun<F>>,
@@ -268,6 +270,7 @@ impl Replay {
 
   // Only a replacement containing both translucent changes and unchanged pixels needs the
   // previously decoded colors. Blended updates have only opaque changes and transparent holes.
+  #[cfg_attr(target_arch = "wasm32", optimize(size))]
   fn draw(&mut self, output: &[EncodedFrame], stride: usize) -> Result<()> {
     for frame in &output[self.drawn..] {
       let pixels = WebpReader::new(&frame.encoded)

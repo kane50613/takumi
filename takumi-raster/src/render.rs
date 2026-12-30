@@ -264,6 +264,7 @@ pub(crate) fn render_span(
 }
 
 /// The frames of `spans` in order, painting only where one can differ from the last painted.
+#[cfg_attr(target_arch = "wasm32", optimize(size))]
 pub(crate) fn sequential_frames<'a>(
   scenes: &'a [SequentialScene<'_>],
   spans: &'a [FrameSpan],

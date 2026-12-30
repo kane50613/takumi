@@ -37,7 +37,8 @@ pub mod blur;
 mod bytes;
 /// Render context threading style, sizing, and resources through layout.
 pub mod context;
-mod cpu;
+/// Runs a loop with the widest vectors the CPU has.
+pub mod cpu;
 /// The warnings a render gives, collected for the render that gave them.
 pub mod diagnostics;
 /// A CSS `filter` function as a colour matrix.

@@ -43,7 +43,7 @@ impl Level {
 /// Runs `work` compiled for the widest vectors the CPU has. The closure and what it calls need
 /// `#[inline(always)]`, as code that stays outside keeps the target's own vectors.
 #[inline(always)]
-pub(crate) fn dispatch<T>(work: impl FnOnce() -> T) -> T {
+pub fn dispatch<T>(work: impl FnOnce() -> T) -> T {
   #[cfg(target_arch = "x86_64")]
   {
     #[target_feature(enable = "avx2")]
