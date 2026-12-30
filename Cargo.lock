@@ -682,10 +682,11 @@ dependencies = [
 [[package]]
 name = "harfrust"
 version = "0.16.2"
-source = "git+https://github.com/kane50613/harfrust?rev=2492964295bd0607d17ec8153e3e445ff91748ba#2492964295bd0607d17ec8153e3e445ff91748ba"
+source = "git+https://github.com/kane50613/harfrust?rev=83979c4868ff8de0057b4de182b8c0ff2ef396c6#83979c4868ff8de0057b4de182b8c0ff2ef396c6"
 dependencies = [
  "bitflags",
  "bytemuck",
+ "icu_properties",
  "read-fonts",
  "smallvec",
  "yoke",
