@@ -37,10 +37,6 @@ use super::{
   boxes::{BoxFlags, NodeOrigin},
 };
 
-/// The most text the `content` of all pseudo-elements generates, as much as one `var()` may write.
-/// Each `attr()` and counter repeats text for a few bytes of CSS.
-const MAX_GENERATED_TEXT_BYTES: usize = 2 * 1024 * 1024;
-
 impl BoxBuilder {
   pub(in crate::layout) fn anonymous_text_item(
     &mut self,
@@ -212,8 +208,7 @@ impl BoxBuilder {
     children
   }
 
-  /// Appends the text `item` generates, nothing for one that is not text or past
-  /// [`MAX_GENERATED_TEXT_BYTES`].
+  /// An oversized item leaves room for a shorter item after it.
   fn push_content_text(
     &mut self,
     text: &mut String,
@@ -238,8 +233,14 @@ impl BoxBuilder {
       ContentItem::Image(_) | ContentItem::Alternative(_) => return,
     };
 
-    if self.generated_text + generated.len() <= MAX_GENERATED_TEXT_BYTES {
-      self.generated_text += generated.len();
+    let bytes = generated.len() as u64;
+
+    if self
+      .generated_text
+      .remaining()
+      .is_ok_and(|left| bytes <= left)
+      && self.generated_text.spend(bytes).is_ok()
+    {
       text.push_str(generated);
     } else {
       pseudo_context

@@ -16,6 +16,18 @@ pub const MAX_FRAMES: u64 = 1 << 20;
 pub const COLOR_COMMANDS: u64 = 1 << 26;
 /// The largest glyph of those fonts draws about 590,000 commands, including its clips.
 pub const GLYPH_COMMANDS: u64 = 1 << 20;
+/// As much text as one CSS variable may supply, shared by all pseudo-elements.
+pub const GENERATED_TEXT_BYTES: u64 = 2 << 20;
+/// Each nested selector can repeat the whole parent for every `&`.
+pub const SELECTOR_PARTS: u64 = 1 << 14;
+/// Count every instance expanded by `use`, including those in nested images.
+pub const SVG_INSTANCES: u64 = 100_000;
+/// A resource can paint all its operations and path commands again at each reference.
+pub const SVG_PAINTED: u64 = 4_000_000;
+/// Embedded images share room for 32 MiB of payload, including GIF frames as RGBA.
+pub const SVG_IMAGE_BYTES: u64 = 32 << 20;
+/// Text repeated through SVG references shares a quarter MiB of shaping input.
+pub const SVG_TEXT_BYTES: u64 = 1 << 18;
 
 /// An operation asked for more than the remaining allowance.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

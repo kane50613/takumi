@@ -9,6 +9,7 @@ use selectors::parser::{
 };
 
 use crate::{
+  budget::{Budget, SELECTOR_PARTS},
   diagnostics::{WarningKind, Warnings},
   error::{StyleSheetParseError, StyleSheetParseErrorKind},
   layout::node::MAXIMUM_DOM_TREE_DEPTH,
@@ -441,26 +442,26 @@ pub(crate) fn count_combinators(selector: &Selector<SelectorImpl>) -> usize {
     .sum()
 }
 
-/// The most simple selectors and combinators one selector of a nested rule has once expanded.
-/// Matching walks every copy of the parent, so two `&` in each rule double the work a level.
-pub(super) const MAX_NESTED_SELECTOR_SIZE: usize = 1 << 14;
-
-/// `nested` with each `&` standing for `parent`, or an error past [`MAX_NESTED_SELECTOR_SIZE`].
+/// Expands each `&` to `parent` if every resulting selector fits.
 pub(super) fn expand_nested_selector(
   nested: &SelectorList<SelectorImpl>,
   parent: &SelectorList<SelectorImpl>,
+  warnings: &Warnings,
 ) -> Result<SelectorList<SelectorImpl>, ParseError<StyleSheetParseError>> {
-  let fits = selector_room(parent.slice(), 1, MAX_NESTED_SELECTOR_SIZE).is_some_and(|left| {
-    // `&` becomes an `:is()` around the parent.
-    let parent = MAX_NESTED_SELECTOR_SIZE - left + 1;
+  let room = Budget::new(SELECTOR_PARTS);
+  let fits = selector_room(parent.slice(), 1, &room).is_some_and(|()| {
+    // Each `&` becomes an `:is()` around the parent.
+    let parent = SELECTOR_PARTS - room.remaining().unwrap_or_default() + 1;
 
-    nested
-      .slice()
-      .iter()
-      .all(|selector| selector_room(from_ref(selector), parent, MAX_NESTED_SELECTOR_SIZE).is_some())
+    nested.slice().iter().all(|selector| {
+      selector_room(from_ref(selector), parent, &Budget::new(SELECTOR_PARTS)).is_some()
+    })
   });
 
   if !fits {
+    warnings.push(WarningKind::UnsupportedValue {
+      message: format!("Skipped a nested selector with more than {SELECTOR_PARTS} parts."),
+    });
     return Err(ParseError::custom(
       StyleSheetParseErrorKind::InvalidStyleSheet("nested selector is too large".to_owned()),
     ));
@@ -468,30 +469,29 @@ pub(super) fn expand_nested_selector(
   Ok(nested.replace_parent_selector(parent))
 }
 
-/// What `selectors` leave of `room`, each `&` in them taking `parent`, or `None` when they do not
-/// fit.
-pub(super) fn selector_room(
-  selectors: &[Selector<SelectorImpl>],
-  parent: usize,
-  room: usize,
-) -> Option<usize> {
-  selectors
-    .iter()
-    .flat_map(Selector::iter_raw_match_order)
-    .try_fold(room, |room, component| match component {
-      Component::ParentSelector => room.checked_sub(parent),
+/// Charges each part once, including the selectors inside functional pseudo-classes.
+fn selector_room(selectors: &[Selector<SelectorImpl>], parent: u64, room: &Budget) -> Option<()> {
+  for component in selectors.iter().flat_map(Selector::iter_raw_match_order) {
+    if matches!(component, Component::ParentSelector) {
+      room.spend(parent).ok()?;
+      continue;
+    }
+    room.spend(1).ok()?;
+    match component {
       Component::Is(list) | Component::Where(list) | Component::Negation(list) => {
-        selector_room(list.slice(), parent, room.checked_sub(1)?)
+        selector_room(list.slice(), parent, room)?;
       }
-      Component::NthOf(nth) => selector_room(nth.selectors(), parent, room.checked_sub(1)?),
-      Component::Host(Some(host)) => selector_room(from_ref(host), parent, room.checked_sub(1)?),
-      Component::Has(relatives) => relatives
-        .iter()
-        .try_fold(room.checked_sub(1)?, |room, relative| {
-          selector_room(from_ref(&relative.selector), parent, room)
-        }),
-      _ => room.checked_sub(1),
-    })
+      Component::NthOf(nth) => selector_room(nth.selectors(), parent, room)?,
+      Component::Host(Some(host)) => selector_room(from_ref(host), parent, room)?,
+      Component::Has(relatives) => {
+        for relative in relatives.iter() {
+          selector_room(from_ref(&relative.selector), parent, room)?;
+        }
+      }
+      _ => {}
+    }
+  }
+  Some(())
 }
 
 /// The selectors of the declarations directly in an `@scope`, which apply to its root with no
