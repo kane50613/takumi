@@ -1505,6 +1505,17 @@ mod tests {
   }
 
   #[test]
+  fn gradient_lists_of_other_lengths_animate_discretely_as_a_whole() {
+    let list = |length| {
+      BackgroundImages::from_css_str(&vec!["linear-gradient(red, blue)"; length].join(","))
+        .expect("parses")
+    };
+
+    assert_eq!(blend(&list(31), &list(32), 0.25), list(31));
+    assert_eq!(blend(&list(31), &list(32), 0.5), list(32));
+  }
+
+  #[test]
   fn boxed_transform_lists_pad_to_longest_with_neutral_values() {
     let values: Box<[Transform]> = blend(
       &[Transform::Scale(1.0, 1.0)].into(),

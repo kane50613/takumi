@@ -409,6 +409,12 @@ pub(crate) trait ComputedValue: Sized + Clone {
     None
   }
 
+  /// Whether a repeatable list holding this value pairs its items. A list with one that does not
+  /// animates discretely as a whole.
+  fn pairs_in_list(&self) -> bool {
+    true
+  }
+
   fn missing_value() -> Option<Self> {
     None
   }
@@ -521,7 +527,12 @@ fn interpolate_list<T: ComputedValue>(
     ListInterpolationStrategy::Discrete => {
       (from.len() == to.len()).then(|| from.iter().zip(to).map(|(a, b)| at.between(a, b)).collect())
     }
-    ListInterpolationStrategy::RepeatToLcm => interpolate_repeated_list(from, to, at),
+    ListInterpolationStrategy::RepeatToLcm => from
+      .iter()
+      .chain(to)
+      .all(T::pairs_in_list)
+      .then(|| interpolate_repeated_list(from, to, at))
+      .flatten(),
     ListInterpolationStrategy::PadToLongestWithNeutral => (0..from.len().max(to.len()))
       .map(|i| match (from.get(i), to.get(i)) {
         (Some(a), Some(b)) => Some(at.between(a, b)),

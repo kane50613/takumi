@@ -16,10 +16,10 @@ use takumi_core::resources::{
 };
 use typed_builder::TypedBuilder;
 
+#[cfg(feature = "rayon")]
+use crate::render::HeldSample;
 #[cfg(not(feature = "rayon"))]
 use crate::render::sequential_frames;
-#[cfg(feature = "rayon")]
-use crate::render::{HeldSample, render_span};
 /// Encode a sequence of RGBA frames into an animated WebP and write to `destination`.
 pub use crate::webp::write_animated_webp;
 use crate::{
@@ -28,7 +28,7 @@ use crate::{
   gif::write_gif,
   jpeg::write_jpeg,
   palette::Palette,
-  render::{FrameSpan, SequentialScene, frame_spans},
+  render::{SequentialScene, Timeline},
   webp::{self, encode_animated_webp},
 };
 
@@ -929,16 +929,16 @@ fn encode_scenes(
     return Err(Error::AnimationFrameRateTooHigh { fps, max_fps });
   }
 
-  let spans = frame_spans(scenes, fps);
-  if spans.is_empty() {
+  let timeline = Timeline::new(scenes, fps)?;
+  if timeline.len() == 0 {
     return Err(Error::EmptyAnimationFrames);
   }
 
   #[cfg(feature = "rayon")]
   {
     encode_frames(
-      ChunkedFrames::new(scenes, &spans, warnings),
-      &spans,
+      ChunkedFrames::new(&timeline, warnings),
+      timeline.len(),
       format,
       destination,
     )
@@ -946,8 +946,8 @@ fn encode_scenes(
   #[cfg(not(feature = "rayon"))]
   {
     encode_frames(
-      sequential_frames(scenes, &spans, warnings),
-      &spans,
+      sequential_frames(&timeline, warnings),
+      timeline.len(),
       format,
       destination,
     )
@@ -957,7 +957,7 @@ fn encode_scenes(
 #[cfg_attr(target_arch = "wasm32", optimize(size))]
 fn encode_frames(
   frames: impl Iterator<Item = Result<AnimationFrame>>,
-  spans: &[FrameSpan],
+  frame_count: u32,
   format: AnimationFormat,
   destination: &mut Sink<'_>,
 ) -> Result<()> {
@@ -965,7 +965,7 @@ fn encode_frames(
     AnimationFormat::WebP(options) => encode_animated_webp(frames, destination, options),
     AnimationFormat::Gif(options) => encode_animated_gif(frames, destination, options),
     AnimationFormat::Apng(options) => {
-      encode_animated_png(frames, spans.len() as u32, destination, options)
+      encode_animated_png(frames, frame_count, destination, options)
     }
   }
 }
@@ -981,24 +981,18 @@ pub(crate) fn frame_batch_len() -> usize {
 #[cfg(feature = "rayon")]
 struct ChunkedFrames<'a, 'g> {
   warnings: &'a Warnings,
-  scenes: &'a [SequentialScene<'g>],
-  spans: &'a [FrameSpan],
-  next: usize,
+  timeline: &'a Timeline<'a, 'g>,
+  next: u32,
   ready: VecDeque<Result<AnimationFrame>>,
   held: HeldSample,
 }
 
 #[cfg(feature = "rayon")]
 impl<'a, 'g> ChunkedFrames<'a, 'g> {
-  fn new(
-    scenes: &'a [SequentialScene<'g>],
-    spans: &'a [FrameSpan],
-    warnings: &'a Warnings,
-  ) -> Self {
+  fn new(timeline: &'a Timeline<'a, 'g>, warnings: &'a Warnings) -> Self {
     Self {
       warnings,
-      scenes,
-      spans,
+      timeline,
       next: 0,
       ready: VecDeque::new(),
       held: HeldSample::default(),
@@ -1017,7 +1011,8 @@ impl Iterator for ChunkedFrames<'_, '_> {
       return Some(frame);
     }
 
-    let &span = self.spans.get(self.next)?;
+    let timeline = self.timeline;
+    let span = timeline.span(self.next)?;
 
     if let Some(frame) = self.held.frame(span) {
       self.next += 1;
@@ -1025,17 +1020,19 @@ impl Iterator for ChunkedFrames<'_, '_> {
       return Some(Ok(frame));
     }
 
-    let chunk = &self.spans[self.next..(self.next + frame_batch_len()).min(self.spans.len())];
-    self.next += chunk.len();
-
-    let scenes = self.scenes;
+    let end = timeline.len().min(self.next + frame_batch_len() as u32);
+    let chunk: Vec<_> = (self.next..end)
+      .filter_map(|index| timeline.span(index))
+      .collect();
     let samples: Vec<_> = chunk
       .par_iter()
-      .map(|&span| render_span(scenes, span))
+      .map(|&span| timeline.render(span))
       .collect();
 
+    self.next = end;
+
     // Only the last sample of a chunk can paint a span not yet rendered.
-    let next = self.spans.get(self.next);
+    let next = timeline.span(self.next);
 
     self.ready.extend(chunk.iter().zip(samples).enumerate().map(
       |(index, (&span, (sample, frame)))| {
