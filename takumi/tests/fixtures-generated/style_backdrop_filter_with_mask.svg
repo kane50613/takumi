@@ -1,4 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
+<g id="bd6">
   <rect x="0" y="0" width="1200" height="630" fill="#000"/>
   <pattern id="pat0" patternUnits="userSpaceOnUse" x="0" y="0" width="48" height="48">
     <linearGradient id="lg1" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="48">
@@ -52,94 +53,43 @@
   <g mask="url(#mk4)">
     <rect x="0" y="0" width="1200" height="630" fill="#ef4444"/>
   </g>
-  <clipPath id="cp6">
+</g>
+  <clipPath id="cp7">
     <path d="M0 0h1200v630h-1200v-630Z"/>
   </clipPath>
-  <g clip-path="url(#cp6)">
-    <mask id="mk7" maskUnits="userSpaceOnUse" style="mask-type:alpha" x="0" y="0" width="1200" height="630">
-      <radialGradient id="rg8" gradientUnits="userSpaceOnUse" cx="600" cy="315" r="848.528" gradientTransform="matrix(1 0 0 .525 0 149.625)">
+  <g clip-path="url(#cp7)">
+    <mask id="mk8" maskUnits="userSpaceOnUse" style="mask-type:alpha" x="0" y="0" width="1200" height="630">
+      <radialGradient id="rg9" gradientUnits="userSpaceOnUse" cx="600" cy="315" r="848.528" gradientTransform="matrix(1 0 0 .525 0 149.625)">
         <stop offset=".3" stop-color="#000" stop-opacity="0"/>
         <stop offset="1" stop-color="#000"/>
       </radialGradient>
-      <rect x="0" y="0" width="1200" height="630" fill="url(#rg8)"/>
+      <rect x="0" y="0" width="1200" height="630" fill="url(#rg9)"/>
     </mask>
-    <g mask="url(#mk7)">
-      <filter id="ft9" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB">
+    <g mask="url(#mk8)">
+      <filter id="ft10" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB">
         <feGaussianBlur in="SourceGraphic" stdDeviation="24" result="f0"/>
         <feComponentTransfer in="f0">
           <feFuncA type="discrete" tableValues="1"/>
         </feComponentTransfer>
       </filter>
-      <g filter="url(#ft9)">
-        <clipPath id="cp10">
+      <g filter="url(#ft10)">
+        <clipPath id="cp11">
           <path d="M0 0h1200v630h-1200v-630Z"/>
         </clipPath>
-        <g clip-path="url(#cp10)">
-          <rect x="0" y="0" width="1200" height="630" fill="#000"/>
-          <pattern id="pat11" patternUnits="userSpaceOnUse" x="0" y="0" width="48" height="48">
-            <linearGradient id="lg12" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="48">
-              <stop offset=".167" stop-color="#fff"/>
-              <stop offset=".167" stop-color="#000" stop-opacity="0"/>
-            </linearGradient>
-            <rect x="0" y="0" width="48" height="48" fill="url(#lg12)"/>
-          </pattern>
-          <rect x="0" y="0" width="1200" height="630" fill="url(#pat11)"/>
-          <pattern id="pat13" patternUnits="userSpaceOnUse" x="0" y="0" width="48" height="48">
-            <linearGradient id="lg14" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="48" y2="0">
-              <stop offset=".167" stop-color="#fff"/>
-              <stop offset=".167" stop-color="#000" stop-opacity="0"/>
-            </linearGradient>
-            <rect x="0" y="0" width="48" height="48" fill="url(#lg14)"/>
-          </pattern>
-          <rect x="0" y="0" width="1200" height="630" fill="url(#pat13)"/>
-          <g fill="#fff">
-            <use href="#g0" x="274.86" y="332"/>
-            <use href="#g1" x="307.88" y="332"/>
-            <use href="#g2" x="336.59" y="332"/>
-            <use href="#g3" x="365.1" y="332"/>
-            <use href="#g4" x="384.16" y="332"/>
-            <use href="#g5" x="425.53" y="332"/>
-            <use href="#g6" x="453.76" y="332"/>
-            <use href="#g7" x="482.32" y="332"/>
-            <use href="#g8" x="509.96" y="332"/>
-            <use href="#g6" x="530.65" y="332"/>
-            <use href="#g3" x="559.21" y="332"/>
-            <use href="#g9" x="577.02" y="332"/>
-            <use href="#g10" x="599.29" y="332"/>
-            <use href="#g11" x="629.48" y="332"/>
-            <use href="#g12" x="644.12" y="332"/>
-            <use href="#g3" x="673.26" y="332"/>
-            <use href="#g3" x="692.32" y="332"/>
-            <use href="#g6" x="710.8" y="332"/>
-            <use href="#g13" x="739.36" y="332"/>
-            <use href="#g6" x="780.73" y="332"/>
-            <use href="#g13" x="809.29" y="332"/>
-            <use href="#g14" x="839.24" y="332"/>
-            <use href="#g6" x="869.2" y="332"/>
-            <use href="#g15" x="897.76" y="332"/>
-          </g>
-          <mask id="mk15" maskUnits="userSpaceOnUse" style="mask-type:alpha" x="0" y="0" width="1200" height="630">
-            <linearGradient id="lg16" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="630">
-              <stop offset=".1" stop-color="#000" stop-opacity="0"/>
-              <stop offset="1" stop-color="#000"/>
-            </linearGradient>
-            <rect x="0" y="0" width="1200" height="630" fill="url(#lg16)"/>
-          </mask>
-          <g mask="url(#mk15)">
-            <rect x="0" y="0" width="1200" height="630" fill="#ef4444"/>
-          </g>
+        <g clip-path="url(#cp11)">
+          <use href="#bd6"/>
         </g>
       </g>
     </g>
   </g>
-  <mask id="mk17" maskUnits="userSpaceOnUse" style="mask-type:alpha" x="0" y="0" width="1200" height="630">
-    <radialGradient id="rg18" gradientUnits="userSpaceOnUse" cx="600" cy="315" r="848.528" gradientTransform="matrix(1 0 0 .525 0 149.625)">
+  <mask id="mk12" maskUnits="userSpaceOnUse" style="mask-type:alpha" x="0" y="0" width="1200" height="630">
+    <radialGradient id="rg13" gradientUnits="userSpaceOnUse" cx="600" cy="315" r="848.528" gradientTransform="matrix(1 0 0 .525 0 149.625)">
       <stop offset=".3" stop-color="#000" stop-opacity="0"/>
       <stop offset="1" stop-color="#000"/>
     </radialGradient>
-    <rect x="0" y="0" width="1200" height="630" fill="url(#rg18)"/>
+    <rect x="0" y="0" width="1200" height="630" fill="url(#rg13)"/>
   </mask>
-  <g mask="url(#mk17)">
+  <g mask="url(#mk12)">
   </g>
   <defs>
     <path id="g0" d="M17.02.77q-4.4 0-7.55-1.49t-4.94-4.17-2.03-6.33l7.34-.37q.28 2.03 1.18 3.45.89 1.41 2.39 2.14 1.51.72 3.7.72 1.83 0 3.11-.44t1.95-1.31q.67-.89.67-2.19 0-1.17-.57-2.08t-2.21-1.65q-1.62-.75-4.81-1.47-4.36-.97-7.03-2.22-2.66-1.25-3.86-3.14-1.2-1.91-1.2-4.8 0-3.05 1.53-5.36t4.39-3.61 6.84-1.29q4.24 0 7.16 1.48t4.58 4.08 2.01 5.97l-7.3.34q-.17-1.76-.98-3.06-.81-1.31-2.2-2.03-1.39-.74-3.36-.74-2.47 0-3.89 1.1-1.41 1.09-1.41 2.87 0 1.27.63 2.11t2.17 1.45q1.53.61 4.28 1.21 4.73.93 7.5 2.42 2.76 1.47 3.94 3.48 1.17 2 1.17 4.6 0 3.17-1.61 5.5t-4.58 3.58q-2.95 1.25-7.01 1.25Z"/>

@@ -270,3 +270,41 @@ fn nested_backdrops_do_not_read_the_filtered_parent_backdrop() {
 
   assert_eq!(pixels[100 * 320 + 120], [0, 255, 255, 255]);
 }
+
+#[test]
+fn an_svg_backdrop_draws_a_clipped_group_that_holds_a_backdrop() {
+  let html = "<div class='page'><div class='clip'><div class='tall'></div><div class='glass'></div><div class='dot'></div></div><div class='glass'></div></div>";
+  let css = ".page { width: 320px; height: 240px; background: red; }
+     .clip { position: absolute; left: 40px; top: 40px; width: 100px; height: 100px; overflow: hidden; }
+     .tall { position: absolute; width: 50px; height: 180px; background: lime; }
+     .dot { position: absolute; left: 60px; top: 60px; width: 80px; height: 20px; background: blue; }
+     .glass { position: absolute; left: 0; top: 0; width: 320px; height: 240px; backdrop-filter: invert(1); }";
+  let fonts = Fonts::default();
+  let node = Node::from_html(
+    html,
+    FromHtmlOptions::builder()
+      .presets(StylePresets::empty())
+      .build(),
+  )
+  .unwrap();
+  let svg = takumi::render_svg(
+    takumi_svg::SvgOptions::builder()
+      .viewport(Viewport::new((320, 240)))
+      .node(node)
+      .stylesheet(StyleSheet::parse(css).unwrap().into())
+      .fonts(&fonts)
+      .build(),
+  )
+  .unwrap();
+  let image = crate::test_utils::rasterize_svg(svg, 320, 240);
+  let at = |x: usize, y: usize| image.as_raw().as_chunks::<4>().0[y * 320 + x];
+
+  assert_eq!(at(20, 20), [0, 255, 255, 255], "the page");
+  assert_eq!(at(60, 100), [255, 0, 255, 255], "the tall box");
+  assert_eq!(at(60, 180), [0, 255, 255, 255], "below the clip");
+  assert_eq!(
+    at(120, 110),
+    [255, 255, 0, 255],
+    "what follows the inner backdrop"
+  );
+}

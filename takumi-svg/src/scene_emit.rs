@@ -5,7 +5,7 @@
 //! translation folds into the draw origin to keep the output compact, and a rotation or scale
 //! becomes a group's `transform`.
 
-use std::io;
+use std::{io, slice};
 
 use takumi_core::{
   geometry::Point,
@@ -32,42 +32,21 @@ impl<'a> SceneEmitter<'a> {
   pub(crate) fn emit(&self, doc: &mut SvgDocument) -> io::Result<()> {
     let chunks = PaintChunk::in_paint_order(&self.scene.contexts);
     let owners = PaintChunk::effect_owners(&chunks, &self.scene.properties);
-
-    self.emit_chunks(&chunks, &chunks, &owners, true, doc)
-  }
-
-  /// Emits `emitted`, a prefix of the scene's `chunks`, entering their clips and effects. Only a
-  /// top-level pass replays backdrops, since a replay would replay again for each nested one.
-  fn emit_chunks(
-    &self,
-    chunks: &[PaintChunk<'a>],
-    emitted: &[PaintChunk<'a>],
-    owners: &[Option<&'a NodePaint>],
-    backdrops: bool,
-    doc: &mut SvgDocument,
-  ) -> io::Result<()> {
-    let base = doc.transform();
     let mut conversion = ConversionContext::new(&self.scene.properties);
     let mut writer = ChunkWriter {
       emitter: self,
-      chunks,
       owners,
-      backdrops,
-      base,
+      layers: vec![Layer::new(doc, doc.depth(), doc.out.len())],
       doc,
-      depths: Vec::new(),
-      result: Ok(()),
     };
 
-    for chunk in emitted {
+    for chunk in &chunks {
       conversion.switch_to(chunk.state(), &mut writer);
-      if writer.result.is_ok() {
-        writer.result = writer.emit(chunk);
-      }
+      writer.emit(chunk)?;
     }
 
     conversion.finish(&mut writer);
-    writer.result
+    Ok(())
   }
 
   /// The box `paint` names, placed relative to `current`, with the transform its group needs
@@ -95,30 +74,100 @@ impl<'a> SceneEmitter<'a> {
   }
 }
 
+/// The page, or a clip or effect open on it, and what it has drawn.
+///
+/// SVG has no backdrop to filter, so a backdrop draws everything before it once more. What the
+/// layers drew since the backdrop before it is wrapped in groups with ids where it stands, and
+/// each backdrop puts the layers together again from `<use>` elements.
+struct Layer {
+  /// How deep the document was before its groups.
+  depth: usize,
+  /// Where its groups start.
+  start: usize,
+  /// The start tags of its groups.
+  tags: Vec<String>,
+  /// Where what it drew without an id yet starts.
+  unnamed: usize,
+  /// What it drew before that, in order.
+  drawings: Vec<Drawing>,
+  /// Whether a chunk painted in it.
+  painted: bool,
+  /// Whether a backdrop stands in it, which later backdrops leave out.
+  holds_backdrop: bool,
+}
+
+/// A group drawn again by its id.
+struct Drawing {
+  id: u32,
+  /// How many drawings it joins. Two that join as many become one, so a layer keeps few.
+  joined: usize,
+}
+
+impl Layer {
+  /// The layer of the groups opened since the document was `depth` deep and ended at `start`.
+  fn new(doc: &SvgDocument, depth: usize, start: usize) -> Self {
+    Self {
+      depth,
+      start,
+      tags: doc.start_tags(depth).map(str::to_owned).collect(),
+      unnamed: doc.content_start(depth),
+      drawings: Vec::new(),
+      painted: false,
+      holds_backdrop: false,
+    }
+  }
+
+  /// Adds the drawing `id` names after the others.
+  fn add_drawing(&mut self, id: u32, doc: &mut SvgDocument) {
+    let mut drawing = Drawing { id, joined: 1 };
+
+    while let Some(before) = self
+      .drawings
+      .pop_if(|before| before.joined == drawing.joined)
+    {
+      drawing = Drawing {
+        id: doc.define_drawing(|doc| {
+          doc.use_drawing(before.id);
+          doc.use_drawing(drawing.id);
+        }),
+        joined: before.joined + drawing.joined,
+      };
+    }
+
+    self.drawings.push(drawing);
+  }
+
+  /// Draws `layers`, each inside the one before it, once more.
+  fn draw_again(layers: &[Self], doc: &mut SvgDocument) {
+    let depth = doc.depth();
+
+    for layer in layers {
+      for tag in &layer.tags {
+        doc.open_again(tag);
+      }
+      for drawing in &layer.drawings {
+        doc.use_drawing(drawing.id);
+      }
+    }
+
+    doc.close_to(depth);
+  }
+}
+
 /// A [`PropertySink`] writing chunks into an [`SvgDocument`].
 struct ChunkWriter<'e, 'a, 'd> {
   emitter: &'e SceneEmitter<'a>,
-  chunks: &'e [PaintChunk<'a>],
-  owners: &'e [Option<&'a NodePaint>],
-  backdrops: bool,
-  /// The document transform the scene's transforms are relative to.
-  base: Affine,
+  owners: Vec<Option<&'a NodePaint>>,
   doc: &'d mut SvgDocument,
-  /// How deep the document was before each open clip and effect.
-  depths: Vec<usize>,
-  /// The first error.
-  result: io::Result<()>,
+  /// The page and each clip and effect open on it, innermost last.
+  layers: Vec<Layer>,
 }
 
 impl ChunkWriter<'_, '_, '_> {
-  /// The transform the open groups add to the scene's space.
-  fn current(&self) -> Affine {
-    self.base.invert().unwrap_or(Affine::IDENTITY) * self.doc.transform()
-  }
-
   /// Writes one chunk under the groups already open.
   fn emit(&mut self, chunk: &PaintChunk<'_>) -> io::Result<()> {
-    let Some((placed, group_transform)) = self.emitter.place(chunk.node, self.current()) else {
+    let Some((placed, group_transform)) = self.emitter.place(chunk.node, self.doc.transform())
+    else {
       return Ok(());
     };
     let scene = self.emitter.scene;
@@ -166,33 +215,16 @@ impl ChunkWriter<'_, '_, '_> {
       ChunkPart::Outline => placed.emit_outline(doc),
     }
     doc.close_to(depth);
+    if let Some(layer) = self.layers.last_mut() {
+      layer.painted = true;
+    }
     Ok(())
   }
 
-  /// Emits the backdrop before opening effect groups, which SVG does not apply to it.
-  fn open_effect(&mut self, paint: &NodePaint, kind: EffectKind) {
-    let Some((placed, group_transform)) = self.emitter.place(paint, self.current()) else {
-      return;
-    };
-
-    if kind == EffectKind::Group
-      && self.backdrops
-      && !placed
-        .node
-        .context
-        .style
-        .misc1_data
-        .backdrop_filter
-        .is_empty()
-    {
-      self.emit_backdrop(&placed, paint, group_transform);
-    }
-    open_effect_stage(&placed, group_transform, kind, self.doc);
-  }
-
-  /// Emits `placed`'s backdrop: the chunks before its own, filtered and clipped to its border box,
-  /// since SVG has no backdrop source of its own.
-  fn emit_backdrop(&mut self, placed: &PlacedBox, paint: &NodePaint, group_transform: Affine) {
+  /// Emits `placed`'s backdrop: everything drawn before it, filtered and clipped to its border box,
+  /// since SVG has no backdrop source of its own. The backdrops before it are left out, since each
+  /// would draw those before it again.
+  fn emit_backdrop(&mut self, placed: &PlacedBox, group_transform: Affine) {
     let context = &placed.node.context;
     let size = placed.frame.layout.size;
     let filters: Vec<Filter> = context
@@ -206,6 +238,11 @@ impl ChunkWriter<'_, '_, '_> {
 
     if filters.is_empty() || size.width <= 0.0 || size.height <= 0.0 {
       return;
+    }
+
+    self.name_drawings();
+    for layer in &mut self.layers {
+      layer.holds_backdrop = true;
     }
 
     let doc = &mut *self.doc;
@@ -223,33 +260,95 @@ impl ChunkWriter<'_, '_, '_> {
     doc.open_filtered(&filter_refs);
     // The filter reads only the backdrop inside the border box, as browsers do.
     doc.open_clipped_to(&border_box_path);
-    // The replay is emitted in the scene's space; cancel the groups open around it.
-    doc.open_transformed(
-      (self.base.invert().unwrap_or(Affine::IDENTITY) * doc.transform())
-        .invert()
-        .unwrap_or(Affine::IDENTITY),
-    );
+    // What is drawn again stands in the scene's space, so the groups open around it are cancelled.
+    doc.open_transformed(doc.transform().invert().unwrap_or(Affine::IDENTITY));
 
-    let start = self
-      .chunks
-      .iter()
-      .position(|chunk| chunk.node.subtree == paint.subtree)
-      .unwrap_or(self.chunks.len());
+    // A layer nothing painted in yet, such as the element's own filter, is no part of the backdrop.
+    let painted = self.layers.iter().rposition(|layer| layer.painted);
 
-    let result =
-      self
-        .emitter
-        .emit_chunks(self.chunks, &self.chunks[..start], self.owners, false, doc);
-
+    Layer::draw_again(&self.layers[..painted.map_or(0, |last| last + 1)], doc);
     doc.close_to(depth);
-    if self.result.is_ok() {
-      self.result = result;
+    if let Some(layer) = self.layers.last_mut() {
+      layer.unnamed = doc.out.len();
     }
   }
 
+  /// Gives what each layer drew since the last backdrop an id.
+  fn name_drawings(&mut self) {
+    let doc = &mut *self.doc;
+    let end = doc.out.len();
+    let ends: Vec<usize> = self
+      .layers
+      .iter()
+      .skip(1)
+      .map(|layer| layer.start)
+      .chain([end])
+      .collect();
+    let Some(first) = self
+      .layers
+      .iter()
+      .zip(&ends)
+      .position(|(layer, &end)| layer.unnamed < end)
+    else {
+      return;
+    };
+    let from = self.layers[first].unnamed;
+    let mut text = String::with_capacity(end - from);
+    let mut written = from;
+    let mut named = Vec::new();
+
+    for (index, (layer, &end)) in self.layers.iter_mut().zip(&ends).enumerate().skip(first) {
+      if index > first {
+        layer.start = from + text.len();
+      }
+
+      text.push_str(&doc.out[written..layer.unnamed]);
+
+      if layer.unnamed < end {
+        named.push((index, doc.name_drawing(layer.unnamed..end, &mut text)));
+      }
+
+      layer.unnamed = from + text.len();
+      written = end;
+    }
+
+    doc.out.truncate(from);
+    doc.out.push_str(&text);
+
+    for (index, id) in named {
+      self.layers[index].add_drawing(id, doc);
+    }
+  }
+
+  /// Closes the innermost clip or effect. One that holds a backdrop is drawn again without it.
   fn close(&mut self) {
-    if let Some(depth) = self.depths.pop() {
-      self.doc.close_to(depth);
+    let holds_backdrop = self.layers.last().is_some_and(|layer| layer.holds_backdrop);
+
+    if holds_backdrop {
+      self.name_drawings();
+    }
+
+    let Some(layer) = self.layers.pop() else {
+      return;
+    };
+    let drawing = (holds_backdrop && layer.painted).then(|| {
+      self
+        .doc
+        .define_drawing(|doc| Layer::draw_again(slice::from_ref(&layer), doc))
+    });
+
+    self.doc.close_to(layer.depth);
+
+    let Some(outer) = self.layers.last_mut() else {
+      return;
+    };
+
+    outer.painted |= layer.painted;
+    if let Some(id) = drawing {
+      outer.add_drawing(id, self.doc);
+    }
+    if holds_backdrop {
+      outer.unnamed = self.doc.out.len();
     }
   }
 }
@@ -259,13 +358,13 @@ impl PropertySink for ChunkWriter<'_, '_, '_> {
     let (ClipKind::Shape(shape) | ClipKind::ClipPath(shape)) = &clip.kind else {
       return;
     };
-    let relative = self.current().invert().unwrap_or(Affine::IDENTITY) * clip.transform;
+    let relative = self.doc.transform().invert().unwrap_or(Affine::IDENTITY) * clip.transform;
 
-    self.depths.push(self.doc.depth());
-
+    let (depth, start) = (self.doc.depth(), self.doc.out.len());
     let reference = self.doc.clip_shape(shape, relative);
 
     self.doc.open_clipped(&reference);
+    self.layers.push(Layer::new(self.doc, depth, start));
   }
 
   fn pop_clip(&mut self, clip: &ClipNode) {
@@ -275,10 +374,21 @@ impl PropertySink for ChunkWriter<'_, '_, '_> {
   }
 
   fn begin_effect(&mut self, id: EffectId, effect: &EffectNode) {
-    self.depths.push(self.doc.depth());
-    if let Some(owner) = self.owners[id.index()] {
-      self.open_effect(owner, effect.kind);
+    let placed =
+      self.owners[id.index()].and_then(|owner| self.emitter.place(owner, self.doc.transform()));
+
+    if let Some((placed, group_transform)) = &placed
+      && effect.kind == EffectKind::Group
+    {
+      self.emit_backdrop(placed, *group_transform);
     }
+
+    let (depth, start) = (self.doc.depth(), self.doc.out.len());
+
+    if let Some((placed, group_transform)) = &placed {
+      open_effect_stage(placed, *group_transform, effect.kind, self.doc);
+    }
+    self.layers.push(Layer::new(self.doc, depth, start));
   }
 
   fn end_effect(&mut self) {

@@ -127,7 +127,7 @@ impl SvgLayout<'_> {
 
     self.layer(Affine::IDENTITY, crop, scope, |layout, scope| {
       layout.layer(transform, None, scope, |layout, _| {
-        if placement.visible {
+        if placement.visible && !layout.measures {
           match content {
             ImageContent::Bitmap(Some(data)) => layout.push(SvgOp::Image {
               data,
@@ -205,8 +205,9 @@ impl SvgLayout<'_> {
           return None;
         }
 
-        let document = SvgDocument::parse(
+        let document = SvgDocument::parse_nested(
           str::from_utf8(&data).ok()?,
+          self.image_depth + 1,
           self.styles.root_context().resources.warnings(),
         )
         .ok()?;

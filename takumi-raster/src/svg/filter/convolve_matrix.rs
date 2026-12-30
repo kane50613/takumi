@@ -27,8 +27,11 @@ pub(super) fn apply(
   let target_y = matrix.kernel.target_y() as isize;
   let gain = 1.0 / matrix.divisor;
   let padded_width = span + columns - 1;
-  let mut padded = vec![vec![[0.0_f32; 4]; padded_width]; rows];
-  let mut padded_rows = vec![None; rows];
+  let height = source.len() / width;
+  let cache_rows = rows.min(height);
+  let mut padded = vec![vec![[0.0_f32; 4]; padded_width]; cache_rows];
+  let mut padded_rows = vec![None; cache_rows];
+  let mut transparent = Vec::new();
   let mut sum = vec![[0.0_f32; 4]; span];
 
   for y in window.top..window.bottom {
@@ -36,25 +39,34 @@ pub(super) fn apply(
 
     for ky in 0..rows {
       let input_row = y as isize + ky as isize - target_y;
-      let slot = input_row.rem_euclid(rows as isize) as usize;
-
-      if padded_rows[slot] != Some(input_row) {
-        pad_row(
-          matrix,
-          source,
-          width,
-          window,
-          input_row,
-          target_x,
-          &mut padded[slot],
-        );
-        padded_rows[slot] = Some(input_row);
-      }
+      let samples = if let Some(input_row) = sample_position(
+        matrix.edge_mode,
+        input_row,
+        window.top,
+        window.bottom,
+        height,
+      ) {
+        let slot = input_row % cache_rows;
+        if padded_rows[slot] != Some(input_row) {
+          pad_row(
+            matrix,
+            &source[input_row * width..][..width],
+            window,
+            target_x,
+            &mut padded[slot],
+          );
+          padded_rows[slot] = Some(input_row);
+        }
+        &padded[slot]
+      } else {
+        transparent.resize(padded_width, [0.0; 4]);
+        &transparent
+      };
 
       for kx in 0..columns {
         let entry = kernel[ky * columns + kx];
 
-        for (sum, sample) in sum.iter_mut().zip(&padded[slot][kx..]) {
+        for (sum, sample) in sum.iter_mut().zip(&samples[kx..]) {
           for channel in 0..4 {
             sum[channel] += sample[channel] * entry;
           }
@@ -119,51 +131,47 @@ fn skia_kernel(matrix: &ConvolveMatrix) -> Vec<f32> {
   kernel
 }
 
-/// Fills `padded` with the source row `input_row` as the kernel reads it, from `target_x` left of
-/// the window on: straight colors when it preserves alpha, and the edge mode past the window.
+fn sample_position(
+  edge: EdgeMode,
+  position: isize,
+  start: usize,
+  end: usize,
+  extent: usize,
+) -> Option<usize> {
+  let start = start as isize;
+  let end = end as isize;
+
+  if (start..end).contains(&position) {
+    return Some(position as usize);
+  }
+
+  match edge {
+    EdgeMode::None => (0..extent as isize)
+      .contains(&position)
+      .then_some(position as usize),
+    EdgeMode::Duplicate => Some(position.clamp(start, end - 1) as usize),
+    EdgeMode::Wrap => Some((start + (position - start).rem_euclid(end - start)) as usize),
+  }
+}
+
+/// Reads the padded colors from one source row, starting `target_x` left of the window.
 fn pad_row(
   matrix: &ConvolveMatrix,
   source: &[[u8; 4]],
-  width: usize,
   window: Rect<usize>,
-  input_row: isize,
   target_x: isize,
   padded: &mut [[f32; 4]],
 ) {
-  let height = source.len() / width;
-  let tile = |position: isize, start: usize, end: usize| -> Option<usize> {
-    let start = start as isize;
-    let end = end as isize;
-
-    match matrix.edge_mode {
-      EdgeMode::None => None,
-      EdgeMode::Duplicate => Some(position.clamp(start, end - 1) as usize),
-      EdgeMode::Wrap => Some((start + (position - start).rem_euclid(end - start)) as usize),
-    }
-  };
-  let inside =
-    |position: isize, start: usize, end: usize| (start as isize..end as isize).contains(&position);
-  let y = if inside(input_row, window.top, window.bottom) {
-    Some(input_row as usize)
-  } else if matrix.edge_mode == EdgeMode::None {
-    inside(input_row, 0, height).then_some(input_row as usize)
-  } else {
-    tile(input_row, window.top, window.bottom)
-  };
-
   for (offset, sample) in padded.iter_mut().enumerate() {
     let position = window.left as isize + offset as isize - target_x;
-    let x = if inside(position, window.left, window.right) {
-      Some(position as usize)
-    } else if matrix.edge_mode == EdgeMode::None {
-      inside(position, 0, width).then_some(position as usize)
-    } else {
-      tile(position, window.left, window.right)
-    };
-    let pixel = match (x, y) {
-      (Some(x), Some(y)) => source[y * width + x],
-      _ => [0; 4],
-    };
+    let pixel = sample_position(
+      matrix.edge_mode,
+      position,
+      window.left,
+      window.right,
+      source.len(),
+    )
+    .map_or([0; 4], |x| source[x]);
     let color = pixel.map(|channel| f32::from(channel) * BYTE_TO_FLOAT);
 
     *sample = if matrix.preserve_alpha {
@@ -185,6 +193,54 @@ fn pad_row(
 mod tests {
   use super::*;
   use takumi_core::svg_filter::{Input, Kernel};
+
+  #[test]
+  fn a_tall_kernel_matches_direct_sampling_of_a_thin_image() {
+    let source = [[64, 16, 40, 255], [200, 120, 36, 255]];
+    for edge_mode in [EdgeMode::None, EdgeMode::Duplicate, EdgeMode::Wrap] {
+      let matrix = ConvolveMatrix {
+        input: Input::SourceGraphic,
+        kernel: Kernel::new(0, 2, 1, 5, vec![1.0, 2.0, 3.0, 4.0, 5.0]).unwrap(),
+        divisor: 15.0,
+        bias: 0.0,
+        edge_mode,
+        preserve_alpha: false,
+      };
+      let mut out = [[0; 4]; 2];
+      apply(
+        &matrix,
+        &source,
+        1,
+        Rect {
+          left: 0,
+          top: 0,
+          right: 1,
+          bottom: 2,
+        },
+        &mut out,
+      );
+
+      for (y, actual) in out.into_iter().enumerate() {
+        let mut expected = [0.0; 4];
+        for (ky, weight) in matrix.kernel.data().iter().rev().enumerate() {
+          let y = (y + ky) as isize - 2;
+          let row = match edge_mode {
+            EdgeMode::None if !(0..2).contains(&y) => continue,
+            EdgeMode::None => y,
+            EdgeMode::Duplicate => y.clamp(0, 1),
+            EdgeMode::Wrap => y.rem_euclid(2),
+          };
+          for (channel, value) in expected.iter_mut().zip(source[row as usize]) {
+            *channel += f32::from(value) * BYTE_TO_FLOAT * weight;
+          }
+        }
+        assert_eq!(
+          actual,
+          expected.map(|value| unorm_to_byte(value * (1.0 / 15.0)))
+        );
+      }
+    }
+  }
 
   #[test]
   fn a_gain_past_floats_clears_transparent_pixels() {

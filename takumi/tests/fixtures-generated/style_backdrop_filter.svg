@@ -1,4 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
+<g id="bd1">
   <linearGradient id="lg0" gradientUnits="userSpaceOnUse" x1="142.5" y1="-142.5" x2="1057.5" y2="772.5">
     <stop offset="0" stop-color="#667eea"/>
     <stop offset=".25" stop-color="#764ba2"/>
@@ -7,32 +8,27 @@
     <stop offset="1" stop-color="#ffb199"/>
   </linearGradient>
   <rect x="0" y="0" width="1200" height="630" fill="url(#lg0)"/>
-  <clipPath id="cp1">
+</g>
+  <clipPath id="cp2">
     <path d="M0 0h300v157.5h-300v-157.5Z"/>
   </clipPath>
-  <g clip-path="url(#cp1)">
-    <filter id="ft2" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB">
+  <g clip-path="url(#cp2)">
+    <filter id="ft3" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB">
       <feGaussianBlur in="SourceGraphic" stdDeviation="0" result="f0"/>
       <feComponentTransfer in="f0">
         <feFuncA type="discrete" tableValues="1"/>
       </feComponentTransfer>
     </filter>
-    <g filter="url(#ft2)">
-      <clipPath id="cp3">
+    <g filter="url(#ft3)">
+      <clipPath id="cp4">
         <path d="M0 0h300v157.5h-300v-157.5Z"/>
       </clipPath>
-      <g clip-path="url(#cp3)">
-        <linearGradient id="lg4" gradientUnits="userSpaceOnUse" x1="142.5" y1="-142.5" x2="1057.5" y2="772.5">
-          <stop offset="0" stop-color="#667eea"/>
-          <stop offset=".25" stop-color="#764ba2"/>
-          <stop offset=".5" stop-color="#f857a6"/>
-          <stop offset=".75" stop-color="#ff5858"/>
-          <stop offset="1" stop-color="#ffb199"/>
-        </linearGradient>
-        <rect x="0" y="0" width="1200" height="630" fill="url(#lg4)"/>
+      <g clip-path="url(#cp4)">
+        <use href="#bd1"/>
       </g>
     </g>
   </g>
+<g id="bd5">
   <rect x="0" y="0" width="300" height="158" fill="#fff" fill-opacity=".235"/>
   <g fill="#000">
     <use href="#g0" x="121" y="83.75"/>
@@ -45,44 +41,33 @@
     <use href="#g7" x="166.96" y="83.75"/>
     <use href="#g8" x="175.15" y="83.75"/>
   </g>
-  <clipPath id="cp5">
+</g>
+  <defs>
+    <g id="bd6">
+      <use href="#bd1"/>
+      <use href="#bd5"/>
+    </g>
+  </defs>
+  <clipPath id="cp7">
     <path d="M300 0h300v157.5h-300v-157.5Z"/>
   </clipPath>
-  <g clip-path="url(#cp5)">
-    <filter id="ft6" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB">
+  <g clip-path="url(#cp7)">
+    <filter id="ft8" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB">
       <feGaussianBlur in="SourceGraphic" stdDeviation="5" result="f0"/>
       <feComponentTransfer in="f0">
         <feFuncA type="discrete" tableValues="1"/>
       </feComponentTransfer>
     </filter>
-    <g filter="url(#ft6)">
-      <clipPath id="cp7">
+    <g filter="url(#ft8)">
+      <clipPath id="cp9">
         <path d="M300 0h300v157.5h-300v-157.5Z"/>
       </clipPath>
-      <g clip-path="url(#cp7)">
-        <linearGradient id="lg8" gradientUnits="userSpaceOnUse" x1="142.5" y1="-142.5" x2="1057.5" y2="772.5">
-          <stop offset="0" stop-color="#667eea"/>
-          <stop offset=".25" stop-color="#764ba2"/>
-          <stop offset=".5" stop-color="#f857a6"/>
-          <stop offset=".75" stop-color="#ff5858"/>
-          <stop offset="1" stop-color="#ffb199"/>
-        </linearGradient>
-        <rect x="0" y="0" width="1200" height="630" fill="url(#lg8)"/>
-        <rect x="0" y="0" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g0" x="121" y="83.75"/>
-          <use href="#g1" x="129.26" y="83.75"/>
-          <use href="#g2" x="132.86" y="83.75"/>
-          <use href="#g3" x="140.91" y="83.75"/>
-          <use href="#g4" x="146.21" y="83.75"/>
-          <use href="#g5" x="150.05" y="83.75"/>
-          <use href="#g6" x="159.33" y="83.75"/>
-          <use href="#g7" x="166.96" y="83.75"/>
-          <use href="#g8" x="175.15" y="83.75"/>
-        </g>
+      <g clip-path="url(#cp9)">
+        <use href="#bd6"/>
       </g>
     </g>
   </g>
+<g id="bd10">
   <rect x="300" y="0" width="300" height="158" fill="#fff" fill-opacity=".235"/>
   <g fill="#000">
     <use href="#g0" x="421.25" y="83.75"/>
@@ -95,56 +80,28 @@
     <use href="#g7" x="466.69" y="83.75"/>
     <use href="#g8" x="474.88" y="83.75"/>
   </g>
-  <clipPath id="cp9">
+</g>
+  <clipPath id="cp11">
     <path d="M600 0h300v157.5h-300v-157.5Z"/>
   </clipPath>
-  <g clip-path="url(#cp9)">
-    <filter id="ft10" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB">
+  <g clip-path="url(#cp11)">
+    <filter id="ft12" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB">
       <feGaussianBlur in="SourceGraphic" stdDeviation="10" result="f0"/>
       <feComponentTransfer in="f0">
         <feFuncA type="discrete" tableValues="1"/>
       </feComponentTransfer>
     </filter>
-    <g filter="url(#ft10)">
-      <clipPath id="cp11">
+    <g filter="url(#ft12)">
+      <clipPath id="cp13">
         <path d="M600 0h300v157.5h-300v-157.5Z"/>
       </clipPath>
-      <g clip-path="url(#cp11)">
-        <linearGradient id="lg12" gradientUnits="userSpaceOnUse" x1="142.5" y1="-142.5" x2="1057.5" y2="772.5">
-          <stop offset="0" stop-color="#667eea"/>
-          <stop offset=".25" stop-color="#764ba2"/>
-          <stop offset=".5" stop-color="#f857a6"/>
-          <stop offset=".75" stop-color="#ff5858"/>
-          <stop offset="1" stop-color="#ffb199"/>
-        </linearGradient>
-        <rect x="0" y="0" width="1200" height="630" fill="url(#lg12)"/>
-        <rect x="0" y="0" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g0" x="121" y="83.75"/>
-          <use href="#g1" x="129.26" y="83.75"/>
-          <use href="#g2" x="132.86" y="83.75"/>
-          <use href="#g3" x="140.91" y="83.75"/>
-          <use href="#g4" x="146.21" y="83.75"/>
-          <use href="#g5" x="150.05" y="83.75"/>
-          <use href="#g6" x="159.33" y="83.75"/>
-          <use href="#g7" x="166.96" y="83.75"/>
-          <use href="#g8" x="175.15" y="83.75"/>
-        </g>
-        <rect x="300" y="0" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g0" x="421.25" y="83.75"/>
-          <use href="#g1" x="429.51" y="83.75"/>
-          <use href="#g2" x="433.11" y="83.75"/>
-          <use href="#g3" x="441.16" y="83.75"/>
-          <use href="#g4" x="446.46" y="83.75"/>
-          <use href="#g9" x="450.3" y="83.75"/>
-          <use href="#g6" x="459.06" y="83.75"/>
-          <use href="#g7" x="466.69" y="83.75"/>
-          <use href="#g8" x="474.88" y="83.75"/>
-        </g>
+      <g clip-path="url(#cp13)">
+        <use href="#bd6"/>
+        <use href="#bd10"/>
       </g>
     </g>
   </g>
+<g id="bd14">
   <rect x="600" y="0" width="300" height="158" fill="#fff" fill-opacity=".235"/>
   <g fill="#000">
     <use href="#g0" x="718.38" y="83.75"/>
@@ -158,69 +115,39 @@
     <use href="#g7" x="769.57" y="83.75"/>
     <use href="#g8" x="777.76" y="83.75"/>
   </g>
-  <clipPath id="cp13">
+</g>
+  <defs>
+    <g id="bd15">
+      <use href="#bd10"/>
+      <use href="#bd14"/>
+    </g>
+  </defs>
+  <defs>
+    <g id="bd16">
+      <use href="#bd6"/>
+      <use href="#bd15"/>
+    </g>
+  </defs>
+  <clipPath id="cp17">
     <path d="M900 0h300v157.5h-300v-157.5Z"/>
   </clipPath>
-  <g clip-path="url(#cp13)">
-    <filter id="ft14" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB">
+  <g clip-path="url(#cp17)">
+    <filter id="ft18" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB">
       <feGaussianBlur in="SourceGraphic" stdDeviation="20" result="f0"/>
       <feComponentTransfer in="f0">
         <feFuncA type="discrete" tableValues="1"/>
       </feComponentTransfer>
     </filter>
-    <g filter="url(#ft14)">
-      <clipPath id="cp15">
+    <g filter="url(#ft18)">
+      <clipPath id="cp19">
         <path d="M900 0h300v157.5h-300v-157.5Z"/>
       </clipPath>
-      <g clip-path="url(#cp15)">
-        <linearGradient id="lg16" gradientUnits="userSpaceOnUse" x1="142.5" y1="-142.5" x2="1057.5" y2="772.5">
-          <stop offset="0" stop-color="#667eea"/>
-          <stop offset=".25" stop-color="#764ba2"/>
-          <stop offset=".5" stop-color="#f857a6"/>
-          <stop offset=".75" stop-color="#ff5858"/>
-          <stop offset="1" stop-color="#ffb199"/>
-        </linearGradient>
-        <rect x="0" y="0" width="1200" height="630" fill="url(#lg16)"/>
-        <rect x="0" y="0" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g0" x="121" y="83.75"/>
-          <use href="#g1" x="129.26" y="83.75"/>
-          <use href="#g2" x="132.86" y="83.75"/>
-          <use href="#g3" x="140.91" y="83.75"/>
-          <use href="#g4" x="146.21" y="83.75"/>
-          <use href="#g5" x="150.05" y="83.75"/>
-          <use href="#g6" x="159.33" y="83.75"/>
-          <use href="#g7" x="166.96" y="83.75"/>
-          <use href="#g8" x="175.15" y="83.75"/>
-        </g>
-        <rect x="300" y="0" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g0" x="421.25" y="83.75"/>
-          <use href="#g1" x="429.51" y="83.75"/>
-          <use href="#g2" x="433.11" y="83.75"/>
-          <use href="#g3" x="441.16" y="83.75"/>
-          <use href="#g4" x="446.46" y="83.75"/>
-          <use href="#g9" x="450.3" y="83.75"/>
-          <use href="#g6" x="459.06" y="83.75"/>
-          <use href="#g7" x="466.69" y="83.75"/>
-          <use href="#g8" x="474.88" y="83.75"/>
-        </g>
-        <rect x="600" y="0" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g0" x="718.38" y="83.75"/>
-          <use href="#g1" x="726.64" y="83.75"/>
-          <use href="#g2" x="730.23" y="83.75"/>
-          <use href="#g3" x="738.28" y="83.75"/>
-          <use href="#g4" x="743.59" y="83.75"/>
-          <use href="#g10" x="747.43" y="83.75"/>
-          <use href="#g5" x="752.66" y="83.75"/>
-          <use href="#g6" x="761.94" y="83.75"/>
-          <use href="#g7" x="769.57" y="83.75"/>
-          <use href="#g8" x="777.76" y="83.75"/>
-        </g>
+      <g clip-path="url(#cp19)">
+        <use href="#bd16"/>
       </g>
     </g>
   </g>
+<g id="bd20">
   <rect x="900" y="0" width="300" height="158" fill="#fff" fill-opacity=".235"/>
   <g fill="#000">
     <use href="#g0" x="1016.73" y="83.75"/>
@@ -234,82 +161,28 @@
     <use href="#g7" x="1071.22" y="83.75"/>
     <use href="#g8" x="1079.41" y="83.75"/>
   </g>
-  <clipPath id="cp17">
+</g>
+  <clipPath id="cp21">
     <path d="M0 157.5h300v157.5h-300v-157.5Z"/>
   </clipPath>
-  <g clip-path="url(#cp17)">
-    <filter id="ft18" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB">
+  <g clip-path="url(#cp21)">
+    <filter id="ft22" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB">
       <feColorMatrix in="SourceGraphic" type="matrix" values=".213 .715 .072 0 0 .213 .715 .072 0 0 .213 .715 .072 0 0 0 0 0 1 0" result="f0"/>
       <feComponentTransfer in="f0">
         <feFuncA type="discrete" tableValues="1"/>
       </feComponentTransfer>
     </filter>
-    <g filter="url(#ft18)">
-      <clipPath id="cp19">
+    <g filter="url(#ft22)">
+      <clipPath id="cp23">
         <path d="M0 157.5h300v157.5h-300v-157.5Z"/>
       </clipPath>
-      <g clip-path="url(#cp19)">
-        <linearGradient id="lg20" gradientUnits="userSpaceOnUse" x1="142.5" y1="-142.5" x2="1057.5" y2="772.5">
-          <stop offset="0" stop-color="#667eea"/>
-          <stop offset=".25" stop-color="#764ba2"/>
-          <stop offset=".5" stop-color="#f857a6"/>
-          <stop offset=".75" stop-color="#ff5858"/>
-          <stop offset="1" stop-color="#ffb199"/>
-        </linearGradient>
-        <rect x="0" y="0" width="1200" height="630" fill="url(#lg20)"/>
-        <rect x="0" y="0" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g0" x="121" y="83.75"/>
-          <use href="#g1" x="129.26" y="83.75"/>
-          <use href="#g2" x="132.86" y="83.75"/>
-          <use href="#g3" x="140.91" y="83.75"/>
-          <use href="#g4" x="146.21" y="83.75"/>
-          <use href="#g5" x="150.05" y="83.75"/>
-          <use href="#g6" x="159.33" y="83.75"/>
-          <use href="#g7" x="166.96" y="83.75"/>
-          <use href="#g8" x="175.15" y="83.75"/>
-        </g>
-        <rect x="300" y="0" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g0" x="421.25" y="83.75"/>
-          <use href="#g1" x="429.51" y="83.75"/>
-          <use href="#g2" x="433.11" y="83.75"/>
-          <use href="#g3" x="441.16" y="83.75"/>
-          <use href="#g4" x="446.46" y="83.75"/>
-          <use href="#g9" x="450.3" y="83.75"/>
-          <use href="#g6" x="459.06" y="83.75"/>
-          <use href="#g7" x="466.69" y="83.75"/>
-          <use href="#g8" x="474.88" y="83.75"/>
-        </g>
-        <rect x="600" y="0" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g0" x="718.38" y="83.75"/>
-          <use href="#g1" x="726.64" y="83.75"/>
-          <use href="#g2" x="730.23" y="83.75"/>
-          <use href="#g3" x="738.28" y="83.75"/>
-          <use href="#g4" x="743.59" y="83.75"/>
-          <use href="#g10" x="747.43" y="83.75"/>
-          <use href="#g5" x="752.66" y="83.75"/>
-          <use href="#g6" x="761.94" y="83.75"/>
-          <use href="#g7" x="769.57" y="83.75"/>
-          <use href="#g8" x="777.76" y="83.75"/>
-        </g>
-        <rect x="900" y="0" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g0" x="1016.73" y="83.75"/>
-          <use href="#g1" x="1024.99" y="83.75"/>
-          <use href="#g2" x="1028.59" y="83.75"/>
-          <use href="#g3" x="1036.64" y="83.75"/>
-          <use href="#g4" x="1041.95" y="83.75"/>
-          <use href="#g11" x="1045.64" y="83.75"/>
-          <use href="#g5" x="1054.31" y="83.75"/>
-          <use href="#g6" x="1063.59" y="83.75"/>
-          <use href="#g7" x="1071.22" y="83.75"/>
-          <use href="#g8" x="1079.41" y="83.75"/>
-        </g>
+      <g clip-path="url(#cp23)">
+        <use href="#bd16"/>
+        <use href="#bd20"/>
       </g>
     </g>
   </g>
+<g id="bd24">
   <rect x="0" y="158" width="300" height="157" fill="#fff" fill-opacity=".235"/>
   <g fill="#000">
     <use href="#g12" x="97.81" y="241.25"/>
@@ -328,100 +201,34 @@
     <use href="#g18" x="187.1" y="241.25"/>
     <use href="#g8" x="198.33" y="241.25"/>
   </g>
-  <clipPath id="cp21">
+</g>
+  <defs>
+    <g id="bd25">
+      <use href="#bd20"/>
+      <use href="#bd24"/>
+    </g>
+  </defs>
+  <clipPath id="cp26">
     <path d="M300 157.5h300v157.5h-300v-157.5Z"/>
   </clipPath>
-  <g clip-path="url(#cp21)">
-    <filter id="ft22" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB">
+  <g clip-path="url(#cp26)">
+    <filter id="ft27" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB">
       <feColorMatrix in="SourceGraphic" type="matrix" values=".393 .769 .189 0 0 .349 .686 .168 0 0 .272 .534 .131 0 0 0 0 0 1 0" result="f0"/>
       <feComponentTransfer in="f0">
         <feFuncA type="discrete" tableValues="1"/>
       </feComponentTransfer>
     </filter>
-    <g filter="url(#ft22)">
-      <clipPath id="cp23">
+    <g filter="url(#ft27)">
+      <clipPath id="cp28">
         <path d="M300 157.5h300v157.5h-300v-157.5Z"/>
       </clipPath>
-      <g clip-path="url(#cp23)">
-        <linearGradient id="lg24" gradientUnits="userSpaceOnUse" x1="142.5" y1="-142.5" x2="1057.5" y2="772.5">
-          <stop offset="0" stop-color="#667eea"/>
-          <stop offset=".25" stop-color="#764ba2"/>
-          <stop offset=".5" stop-color="#f857a6"/>
-          <stop offset=".75" stop-color="#ff5858"/>
-          <stop offset="1" stop-color="#ffb199"/>
-        </linearGradient>
-        <rect x="0" y="0" width="1200" height="630" fill="url(#lg24)"/>
-        <rect x="0" y="0" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g0" x="121" y="83.75"/>
-          <use href="#g1" x="129.26" y="83.75"/>
-          <use href="#g2" x="132.86" y="83.75"/>
-          <use href="#g3" x="140.91" y="83.75"/>
-          <use href="#g4" x="146.21" y="83.75"/>
-          <use href="#g5" x="150.05" y="83.75"/>
-          <use href="#g6" x="159.33" y="83.75"/>
-          <use href="#g7" x="166.96" y="83.75"/>
-          <use href="#g8" x="175.15" y="83.75"/>
-        </g>
-        <rect x="300" y="0" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g0" x="421.25" y="83.75"/>
-          <use href="#g1" x="429.51" y="83.75"/>
-          <use href="#g2" x="433.11" y="83.75"/>
-          <use href="#g3" x="441.16" y="83.75"/>
-          <use href="#g4" x="446.46" y="83.75"/>
-          <use href="#g9" x="450.3" y="83.75"/>
-          <use href="#g6" x="459.06" y="83.75"/>
-          <use href="#g7" x="466.69" y="83.75"/>
-          <use href="#g8" x="474.88" y="83.75"/>
-        </g>
-        <rect x="600" y="0" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g0" x="718.38" y="83.75"/>
-          <use href="#g1" x="726.64" y="83.75"/>
-          <use href="#g2" x="730.23" y="83.75"/>
-          <use href="#g3" x="738.28" y="83.75"/>
-          <use href="#g4" x="743.59" y="83.75"/>
-          <use href="#g10" x="747.43" y="83.75"/>
-          <use href="#g5" x="752.66" y="83.75"/>
-          <use href="#g6" x="761.94" y="83.75"/>
-          <use href="#g7" x="769.57" y="83.75"/>
-          <use href="#g8" x="777.76" y="83.75"/>
-        </g>
-        <rect x="900" y="0" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g0" x="1016.73" y="83.75"/>
-          <use href="#g1" x="1024.99" y="83.75"/>
-          <use href="#g2" x="1028.59" y="83.75"/>
-          <use href="#g3" x="1036.64" y="83.75"/>
-          <use href="#g4" x="1041.95" y="83.75"/>
-          <use href="#g11" x="1045.64" y="83.75"/>
-          <use href="#g5" x="1054.31" y="83.75"/>
-          <use href="#g6" x="1063.59" y="83.75"/>
-          <use href="#g7" x="1071.22" y="83.75"/>
-          <use href="#g8" x="1079.41" y="83.75"/>
-        </g>
-        <rect x="0" y="158" width="300" height="157" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g12" x="97.81" y="241.25"/>
-          <use href="#g3" x="106.13" y="241.25"/>
-          <use href="#g13" x="110.87" y="241.25"/>
-          <use href="#g14" x="118.25" y="241.25"/>
-          <use href="#g15" x="125.41" y="241.25"/>
-          <use href="#g16" x="132.55" y="241.25"/>
-          <use href="#g13" x="140.25" y="241.25"/>
-          <use href="#g1" x="147.82" y="241.25"/>
-          <use href="#g17" x="151.47" y="241.25"/>
-          <use href="#g4" x="159.33" y="241.25"/>
-          <use href="#g10" x="163.16" y="241.25"/>
-          <use href="#g5" x="168.4" y="241.25"/>
-          <use href="#g5" x="177.82" y="241.25"/>
-          <use href="#g18" x="187.1" y="241.25"/>
-          <use href="#g8" x="198.33" y="241.25"/>
-        </g>
+      <g clip-path="url(#cp28)">
+        <use href="#bd16"/>
+        <use href="#bd25"/>
       </g>
     </g>
   </g>
+<g id="bd29">
   <rect x="300" y="158" width="300" height="157" fill="#fff" fill-opacity=".235"/>
   <g fill="#000">
     <use href="#g15" x="411.56" y="241.25"/>
@@ -436,11 +243,12 @@
     <use href="#g18" x="473.37" y="241.25"/>
     <use href="#g8" x="484.6" y="241.25"/>
   </g>
-  <clipPath id="cp25">
+</g>
+  <clipPath id="cp30">
     <path d="M600 157.5h300v157.5h-300v-157.5Z"/>
   </clipPath>
-  <g clip-path="url(#cp25)">
-    <filter id="ft26" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB">
+  <g clip-path="url(#cp30)">
+    <filter id="ft31" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB">
       <feComponentTransfer in="SourceGraphic" result="f0">
         <feFuncR type="table" tableValues="1 0"/>
         <feFuncG type="table" tableValues="1 0"/>
@@ -450,104 +258,18 @@
         <feFuncA type="discrete" tableValues="1"/>
       </feComponentTransfer>
     </filter>
-    <g filter="url(#ft26)">
-      <clipPath id="cp27">
+    <g filter="url(#ft31)">
+      <clipPath id="cp32">
         <path d="M600 157.5h300v157.5h-300v-157.5Z"/>
       </clipPath>
-      <g clip-path="url(#cp27)">
-        <linearGradient id="lg28" gradientUnits="userSpaceOnUse" x1="142.5" y1="-142.5" x2="1057.5" y2="772.5">
-          <stop offset="0" stop-color="#667eea"/>
-          <stop offset=".25" stop-color="#764ba2"/>
-          <stop offset=".5" stop-color="#f857a6"/>
-          <stop offset=".75" stop-color="#ff5858"/>
-          <stop offset="1" stop-color="#ffb199"/>
-        </linearGradient>
-        <rect x="0" y="0" width="1200" height="630" fill="url(#lg28)"/>
-        <rect x="0" y="0" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g0" x="121" y="83.75"/>
-          <use href="#g1" x="129.26" y="83.75"/>
-          <use href="#g2" x="132.86" y="83.75"/>
-          <use href="#g3" x="140.91" y="83.75"/>
-          <use href="#g4" x="146.21" y="83.75"/>
-          <use href="#g5" x="150.05" y="83.75"/>
-          <use href="#g6" x="159.33" y="83.75"/>
-          <use href="#g7" x="166.96" y="83.75"/>
-          <use href="#g8" x="175.15" y="83.75"/>
-        </g>
-        <rect x="300" y="0" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g0" x="421.25" y="83.75"/>
-          <use href="#g1" x="429.51" y="83.75"/>
-          <use href="#g2" x="433.11" y="83.75"/>
-          <use href="#g3" x="441.16" y="83.75"/>
-          <use href="#g4" x="446.46" y="83.75"/>
-          <use href="#g9" x="450.3" y="83.75"/>
-          <use href="#g6" x="459.06" y="83.75"/>
-          <use href="#g7" x="466.69" y="83.75"/>
-          <use href="#g8" x="474.88" y="83.75"/>
-        </g>
-        <rect x="600" y="0" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g0" x="718.38" y="83.75"/>
-          <use href="#g1" x="726.64" y="83.75"/>
-          <use href="#g2" x="730.23" y="83.75"/>
-          <use href="#g3" x="738.28" y="83.75"/>
-          <use href="#g4" x="743.59" y="83.75"/>
-          <use href="#g10" x="747.43" y="83.75"/>
-          <use href="#g5" x="752.66" y="83.75"/>
-          <use href="#g6" x="761.94" y="83.75"/>
-          <use href="#g7" x="769.57" y="83.75"/>
-          <use href="#g8" x="777.76" y="83.75"/>
-        </g>
-        <rect x="900" y="0" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g0" x="1016.73" y="83.75"/>
-          <use href="#g1" x="1024.99" y="83.75"/>
-          <use href="#g2" x="1028.59" y="83.75"/>
-          <use href="#g3" x="1036.64" y="83.75"/>
-          <use href="#g4" x="1041.95" y="83.75"/>
-          <use href="#g11" x="1045.64" y="83.75"/>
-          <use href="#g5" x="1054.31" y="83.75"/>
-          <use href="#g6" x="1063.59" y="83.75"/>
-          <use href="#g7" x="1071.22" y="83.75"/>
-          <use href="#g8" x="1079.41" y="83.75"/>
-        </g>
-        <rect x="0" y="158" width="300" height="157" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g12" x="97.81" y="241.25"/>
-          <use href="#g3" x="106.13" y="241.25"/>
-          <use href="#g13" x="110.87" y="241.25"/>
-          <use href="#g14" x="118.25" y="241.25"/>
-          <use href="#g15" x="125.41" y="241.25"/>
-          <use href="#g16" x="132.55" y="241.25"/>
-          <use href="#g13" x="140.25" y="241.25"/>
-          <use href="#g1" x="147.82" y="241.25"/>
-          <use href="#g17" x="151.47" y="241.25"/>
-          <use href="#g4" x="159.33" y="241.25"/>
-          <use href="#g10" x="163.16" y="241.25"/>
-          <use href="#g5" x="168.4" y="241.25"/>
-          <use href="#g5" x="177.82" y="241.25"/>
-          <use href="#g18" x="187.1" y="241.25"/>
-          <use href="#g8" x="198.33" y="241.25"/>
-        </g>
-        <rect x="300" y="158" width="300" height="157" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g15" x="411.56" y="241.25"/>
-          <use href="#g17" x="418.7" y="241.25"/>
-          <use href="#g6" x="426.42" y="241.25"/>
-          <use href="#g19" x="434.61" y="241.25"/>
-          <use href="#g13" x="437.88" y="241.25"/>
-          <use href="#g4" x="445.6" y="241.25"/>
-          <use href="#g10" x="449.43" y="241.25"/>
-          <use href="#g5" x="454.67" y="241.25"/>
-          <use href="#g5" x="464.09" y="241.25"/>
-          <use href="#g18" x="473.37" y="241.25"/>
-          <use href="#g8" x="484.6" y="241.25"/>
-        </g>
+      <g clip-path="url(#cp32)">
+        <use href="#bd16"/>
+        <use href="#bd25"/>
+        <use href="#bd29"/>
       </g>
     </g>
   </g>
+<g id="bd33">
   <rect x="600" y="158" width="300" height="157" fill="#fff" fill-opacity=".235"/>
   <g fill="#000">
     <use href="#g19" x="710.52" y="241.25"/>
@@ -563,129 +285,45 @@
     <use href="#g18" x="774.4" y="241.25"/>
     <use href="#g8" x="785.63" y="241.25"/>
   </g>
-  <clipPath id="cp29">
+</g>
+  <defs>
+    <g id="bd34">
+      <use href="#bd29"/>
+      <use href="#bd33"/>
+    </g>
+  </defs>
+  <defs>
+    <g id="bd35">
+      <use href="#bd25"/>
+      <use href="#bd34"/>
+    </g>
+  </defs>
+  <defs>
+    <g id="bd36">
+      <use href="#bd16"/>
+      <use href="#bd35"/>
+    </g>
+  </defs>
+  <clipPath id="cp37">
     <path d="M900 157.5h300v157.5h-300v-157.5Z"/>
   </clipPath>
-  <g clip-path="url(#cp29)">
-    <filter id="ft30" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB">
+  <g clip-path="url(#cp37)">
+    <filter id="ft38" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB">
       <feColorMatrix in="SourceGraphic" type="hueRotate" values="180" result="f0"/>
       <feComponentTransfer in="f0">
         <feFuncA type="discrete" tableValues="1"/>
       </feComponentTransfer>
     </filter>
-    <g filter="url(#ft30)">
-      <clipPath id="cp31">
+    <g filter="url(#ft38)">
+      <clipPath id="cp39">
         <path d="M900 157.5h300v157.5h-300v-157.5Z"/>
       </clipPath>
-      <g clip-path="url(#cp31)">
-        <linearGradient id="lg32" gradientUnits="userSpaceOnUse" x1="142.5" y1="-142.5" x2="1057.5" y2="772.5">
-          <stop offset="0" stop-color="#667eea"/>
-          <stop offset=".25" stop-color="#764ba2"/>
-          <stop offset=".5" stop-color="#f857a6"/>
-          <stop offset=".75" stop-color="#ff5858"/>
-          <stop offset="1" stop-color="#ffb199"/>
-        </linearGradient>
-        <rect x="0" y="0" width="1200" height="630" fill="url(#lg32)"/>
-        <rect x="0" y="0" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g0" x="121" y="83.75"/>
-          <use href="#g1" x="129.26" y="83.75"/>
-          <use href="#g2" x="132.86" y="83.75"/>
-          <use href="#g3" x="140.91" y="83.75"/>
-          <use href="#g4" x="146.21" y="83.75"/>
-          <use href="#g5" x="150.05" y="83.75"/>
-          <use href="#g6" x="159.33" y="83.75"/>
-          <use href="#g7" x="166.96" y="83.75"/>
-          <use href="#g8" x="175.15" y="83.75"/>
-        </g>
-        <rect x="300" y="0" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g0" x="421.25" y="83.75"/>
-          <use href="#g1" x="429.51" y="83.75"/>
-          <use href="#g2" x="433.11" y="83.75"/>
-          <use href="#g3" x="441.16" y="83.75"/>
-          <use href="#g4" x="446.46" y="83.75"/>
-          <use href="#g9" x="450.3" y="83.75"/>
-          <use href="#g6" x="459.06" y="83.75"/>
-          <use href="#g7" x="466.69" y="83.75"/>
-          <use href="#g8" x="474.88" y="83.75"/>
-        </g>
-        <rect x="600" y="0" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g0" x="718.38" y="83.75"/>
-          <use href="#g1" x="726.64" y="83.75"/>
-          <use href="#g2" x="730.23" y="83.75"/>
-          <use href="#g3" x="738.28" y="83.75"/>
-          <use href="#g4" x="743.59" y="83.75"/>
-          <use href="#g10" x="747.43" y="83.75"/>
-          <use href="#g5" x="752.66" y="83.75"/>
-          <use href="#g6" x="761.94" y="83.75"/>
-          <use href="#g7" x="769.57" y="83.75"/>
-          <use href="#g8" x="777.76" y="83.75"/>
-        </g>
-        <rect x="900" y="0" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g0" x="1016.73" y="83.75"/>
-          <use href="#g1" x="1024.99" y="83.75"/>
-          <use href="#g2" x="1028.59" y="83.75"/>
-          <use href="#g3" x="1036.64" y="83.75"/>
-          <use href="#g4" x="1041.95" y="83.75"/>
-          <use href="#g11" x="1045.64" y="83.75"/>
-          <use href="#g5" x="1054.31" y="83.75"/>
-          <use href="#g6" x="1063.59" y="83.75"/>
-          <use href="#g7" x="1071.22" y="83.75"/>
-          <use href="#g8" x="1079.41" y="83.75"/>
-        </g>
-        <rect x="0" y="158" width="300" height="157" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g12" x="97.81" y="241.25"/>
-          <use href="#g3" x="106.13" y="241.25"/>
-          <use href="#g13" x="110.87" y="241.25"/>
-          <use href="#g14" x="118.25" y="241.25"/>
-          <use href="#g15" x="125.41" y="241.25"/>
-          <use href="#g16" x="132.55" y="241.25"/>
-          <use href="#g13" x="140.25" y="241.25"/>
-          <use href="#g1" x="147.82" y="241.25"/>
-          <use href="#g17" x="151.47" y="241.25"/>
-          <use href="#g4" x="159.33" y="241.25"/>
-          <use href="#g10" x="163.16" y="241.25"/>
-          <use href="#g5" x="168.4" y="241.25"/>
-          <use href="#g5" x="177.82" y="241.25"/>
-          <use href="#g18" x="187.1" y="241.25"/>
-          <use href="#g8" x="198.33" y="241.25"/>
-        </g>
-        <rect x="300" y="158" width="300" height="157" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g15" x="411.56" y="241.25"/>
-          <use href="#g17" x="418.7" y="241.25"/>
-          <use href="#g6" x="426.42" y="241.25"/>
-          <use href="#g19" x="434.61" y="241.25"/>
-          <use href="#g13" x="437.88" y="241.25"/>
-          <use href="#g4" x="445.6" y="241.25"/>
-          <use href="#g10" x="449.43" y="241.25"/>
-          <use href="#g5" x="454.67" y="241.25"/>
-          <use href="#g5" x="464.09" y="241.25"/>
-          <use href="#g18" x="473.37" y="241.25"/>
-          <use href="#g8" x="484.6" y="241.25"/>
-        </g>
-        <rect x="600" y="158" width="300" height="157" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g19" x="710.52" y="241.25"/>
-          <use href="#g20" x="714.02" y="241.25"/>
-          <use href="#g21" x="721.67" y="241.25"/>
-          <use href="#g17" x="728.81" y="241.25"/>
-          <use href="#g3" x="736.53" y="241.25"/>
-          <use href="#g22" x="741.13" y="241.25"/>
-          <use href="#g4" x="746.62" y="241.25"/>
-          <use href="#g10" x="750.46" y="241.25"/>
-          <use href="#g5" x="755.69" y="241.25"/>
-          <use href="#g5" x="765.12" y="241.25"/>
-          <use href="#g18" x="774.4" y="241.25"/>
-          <use href="#g8" x="785.63" y="241.25"/>
-        </g>
+      <g clip-path="url(#cp39)">
+        <use href="#bd36"/>
       </g>
     </g>
   </g>
+<g id="bd40">
   <rect x="900" y="158" width="300" height="157" fill="#fff" fill-opacity=".235"/>
   <g fill="#000">
     <use href="#g23" x="988.94" y="241.25"/>
@@ -707,11 +345,12 @@
     <use href="#g12" x="1098.89" y="241.25"/>
     <use href="#g8" x="1107.21" y="241.25"/>
   </g>
-  <clipPath id="cp33">
+</g>
+  <clipPath id="cp41">
     <path d="M0 315h300v157.5h-300v-157.5Z"/>
   </clipPath>
-  <g clip-path="url(#cp33)">
-    <filter id="ft34" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB">
+  <g clip-path="url(#cp41)">
+    <filter id="ft42" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB">
       <feComponentTransfer in="SourceGraphic" result="f0">
         <feFuncR type="linear" slope=".5"/>
         <feFuncG type="linear" slope=".5"/>
@@ -721,140 +360,17 @@
         <feFuncA type="discrete" tableValues="1"/>
       </feComponentTransfer>
     </filter>
-    <g filter="url(#ft34)">
-      <clipPath id="cp35">
+    <g filter="url(#ft42)">
+      <clipPath id="cp43">
         <path d="M0 315h300v157.5h-300v-157.5Z"/>
       </clipPath>
-      <g clip-path="url(#cp35)">
-        <linearGradient id="lg36" gradientUnits="userSpaceOnUse" x1="142.5" y1="-142.5" x2="1057.5" y2="772.5">
-          <stop offset="0" stop-color="#667eea"/>
-          <stop offset=".25" stop-color="#764ba2"/>
-          <stop offset=".5" stop-color="#f857a6"/>
-          <stop offset=".75" stop-color="#ff5858"/>
-          <stop offset="1" stop-color="#ffb199"/>
-        </linearGradient>
-        <rect x="0" y="0" width="1200" height="630" fill="url(#lg36)"/>
-        <rect x="0" y="0" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g0" x="121" y="83.75"/>
-          <use href="#g1" x="129.26" y="83.75"/>
-          <use href="#g2" x="132.86" y="83.75"/>
-          <use href="#g3" x="140.91" y="83.75"/>
-          <use href="#g4" x="146.21" y="83.75"/>
-          <use href="#g5" x="150.05" y="83.75"/>
-          <use href="#g6" x="159.33" y="83.75"/>
-          <use href="#g7" x="166.96" y="83.75"/>
-          <use href="#g8" x="175.15" y="83.75"/>
-        </g>
-        <rect x="300" y="0" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g0" x="421.25" y="83.75"/>
-          <use href="#g1" x="429.51" y="83.75"/>
-          <use href="#g2" x="433.11" y="83.75"/>
-          <use href="#g3" x="441.16" y="83.75"/>
-          <use href="#g4" x="446.46" y="83.75"/>
-          <use href="#g9" x="450.3" y="83.75"/>
-          <use href="#g6" x="459.06" y="83.75"/>
-          <use href="#g7" x="466.69" y="83.75"/>
-          <use href="#g8" x="474.88" y="83.75"/>
-        </g>
-        <rect x="600" y="0" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g0" x="718.38" y="83.75"/>
-          <use href="#g1" x="726.64" y="83.75"/>
-          <use href="#g2" x="730.23" y="83.75"/>
-          <use href="#g3" x="738.28" y="83.75"/>
-          <use href="#g4" x="743.59" y="83.75"/>
-          <use href="#g10" x="747.43" y="83.75"/>
-          <use href="#g5" x="752.66" y="83.75"/>
-          <use href="#g6" x="761.94" y="83.75"/>
-          <use href="#g7" x="769.57" y="83.75"/>
-          <use href="#g8" x="777.76" y="83.75"/>
-        </g>
-        <rect x="900" y="0" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g0" x="1016.73" y="83.75"/>
-          <use href="#g1" x="1024.99" y="83.75"/>
-          <use href="#g2" x="1028.59" y="83.75"/>
-          <use href="#g3" x="1036.64" y="83.75"/>
-          <use href="#g4" x="1041.95" y="83.75"/>
-          <use href="#g11" x="1045.64" y="83.75"/>
-          <use href="#g5" x="1054.31" y="83.75"/>
-          <use href="#g6" x="1063.59" y="83.75"/>
-          <use href="#g7" x="1071.22" y="83.75"/>
-          <use href="#g8" x="1079.41" y="83.75"/>
-        </g>
-        <rect x="0" y="158" width="300" height="157" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g12" x="97.81" y="241.25"/>
-          <use href="#g3" x="106.13" y="241.25"/>
-          <use href="#g13" x="110.87" y="241.25"/>
-          <use href="#g14" x="118.25" y="241.25"/>
-          <use href="#g15" x="125.41" y="241.25"/>
-          <use href="#g16" x="132.55" y="241.25"/>
-          <use href="#g13" x="140.25" y="241.25"/>
-          <use href="#g1" x="147.82" y="241.25"/>
-          <use href="#g17" x="151.47" y="241.25"/>
-          <use href="#g4" x="159.33" y="241.25"/>
-          <use href="#g10" x="163.16" y="241.25"/>
-          <use href="#g5" x="168.4" y="241.25"/>
-          <use href="#g5" x="177.82" y="241.25"/>
-          <use href="#g18" x="187.1" y="241.25"/>
-          <use href="#g8" x="198.33" y="241.25"/>
-        </g>
-        <rect x="300" y="158" width="300" height="157" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g15" x="411.56" y="241.25"/>
-          <use href="#g17" x="418.7" y="241.25"/>
-          <use href="#g6" x="426.42" y="241.25"/>
-          <use href="#g19" x="434.61" y="241.25"/>
-          <use href="#g13" x="437.88" y="241.25"/>
-          <use href="#g4" x="445.6" y="241.25"/>
-          <use href="#g10" x="449.43" y="241.25"/>
-          <use href="#g5" x="454.67" y="241.25"/>
-          <use href="#g5" x="464.09" y="241.25"/>
-          <use href="#g18" x="473.37" y="241.25"/>
-          <use href="#g8" x="484.6" y="241.25"/>
-        </g>
-        <rect x="600" y="158" width="300" height="157" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g19" x="710.52" y="241.25"/>
-          <use href="#g20" x="714.02" y="241.25"/>
-          <use href="#g21" x="721.67" y="241.25"/>
-          <use href="#g17" x="728.81" y="241.25"/>
-          <use href="#g3" x="736.53" y="241.25"/>
-          <use href="#g22" x="741.13" y="241.25"/>
-          <use href="#g4" x="746.62" y="241.25"/>
-          <use href="#g10" x="750.46" y="241.25"/>
-          <use href="#g5" x="755.69" y="241.25"/>
-          <use href="#g5" x="765.12" y="241.25"/>
-          <use href="#g18" x="774.4" y="241.25"/>
-          <use href="#g8" x="785.63" y="241.25"/>
-        </g>
-        <rect x="900" y="158" width="300" height="157" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g23" x="988.94" y="241.25"/>
-          <use href="#g2" x="996.86" y="241.25"/>
-          <use href="#g17" x="1004.77" y="241.25"/>
-          <use href="#g24" x="1012.63" y="241.25"/>
-          <use href="#g3" x="1018.49" y="241.25"/>
-          <use href="#g25" x="1023.24" y="241.25"/>
-          <use href="#g22" x="1030.84" y="241.25"/>
-          <use href="#g13" x="1036.19" y="241.25"/>
-          <use href="#g22" x="1043.2" y="241.25"/>
-          <use href="#g17" x="1048.47" y="241.25"/>
-          <use href="#g4" x="1056.32" y="241.25"/>
-          <use href="#g10" x="1060.16" y="241.25"/>
-          <use href="#g26" x="1065.25" y="241.25"/>
-          <use href="#g5" x="1073.71" y="241.25"/>
-          <use href="#g27" x="1082.99" y="241.25"/>
-          <use href="#g17" x="1091.18" y="241.25"/>
-          <use href="#g12" x="1098.89" y="241.25"/>
-          <use href="#g8" x="1107.21" y="241.25"/>
-        </g>
+      <g clip-path="url(#cp43)">
+        <use href="#bd36"/>
+        <use href="#bd40"/>
       </g>
     </g>
   </g>
+<g id="bd44">
   <rect x="0" y="315" width="300" height="158" fill="#fff" fill-opacity=".235"/>
   <g fill="#000">
     <use href="#g0" x="97.81" y="398.75"/>
@@ -873,11 +389,18 @@
     <use href="#g18" x="187.1" y="398.75"/>
     <use href="#g8" x="198.33" y="398.75"/>
   </g>
-  <clipPath id="cp37">
+</g>
+  <defs>
+    <g id="bd45">
+      <use href="#bd40"/>
+      <use href="#bd44"/>
+    </g>
+  </defs>
+  <clipPath id="cp46">
     <path d="M300 315h300v157.5h-300v-157.5Z"/>
   </clipPath>
-  <g clip-path="url(#cp37)">
-    <filter id="ft38" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB">
+  <g clip-path="url(#cp46)">
+    <filter id="ft47" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB">
       <feComponentTransfer in="SourceGraphic" result="f0">
         <feFuncR type="linear" slope="1.5"/>
         <feFuncG type="linear" slope="1.5"/>
@@ -887,158 +410,17 @@
         <feFuncA type="discrete" tableValues="1"/>
       </feComponentTransfer>
     </filter>
-    <g filter="url(#ft38)">
-      <clipPath id="cp39">
+    <g filter="url(#ft47)">
+      <clipPath id="cp48">
         <path d="M300 315h300v157.5h-300v-157.5Z"/>
       </clipPath>
-      <g clip-path="url(#cp39)">
-        <linearGradient id="lg40" gradientUnits="userSpaceOnUse" x1="142.5" y1="-142.5" x2="1057.5" y2="772.5">
-          <stop offset="0" stop-color="#667eea"/>
-          <stop offset=".25" stop-color="#764ba2"/>
-          <stop offset=".5" stop-color="#f857a6"/>
-          <stop offset=".75" stop-color="#ff5858"/>
-          <stop offset="1" stop-color="#ffb199"/>
-        </linearGradient>
-        <rect x="0" y="0" width="1200" height="630" fill="url(#lg40)"/>
-        <rect x="0" y="0" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g0" x="121" y="83.75"/>
-          <use href="#g1" x="129.26" y="83.75"/>
-          <use href="#g2" x="132.86" y="83.75"/>
-          <use href="#g3" x="140.91" y="83.75"/>
-          <use href="#g4" x="146.21" y="83.75"/>
-          <use href="#g5" x="150.05" y="83.75"/>
-          <use href="#g6" x="159.33" y="83.75"/>
-          <use href="#g7" x="166.96" y="83.75"/>
-          <use href="#g8" x="175.15" y="83.75"/>
-        </g>
-        <rect x="300" y="0" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g0" x="421.25" y="83.75"/>
-          <use href="#g1" x="429.51" y="83.75"/>
-          <use href="#g2" x="433.11" y="83.75"/>
-          <use href="#g3" x="441.16" y="83.75"/>
-          <use href="#g4" x="446.46" y="83.75"/>
-          <use href="#g9" x="450.3" y="83.75"/>
-          <use href="#g6" x="459.06" y="83.75"/>
-          <use href="#g7" x="466.69" y="83.75"/>
-          <use href="#g8" x="474.88" y="83.75"/>
-        </g>
-        <rect x="600" y="0" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g0" x="718.38" y="83.75"/>
-          <use href="#g1" x="726.64" y="83.75"/>
-          <use href="#g2" x="730.23" y="83.75"/>
-          <use href="#g3" x="738.28" y="83.75"/>
-          <use href="#g4" x="743.59" y="83.75"/>
-          <use href="#g10" x="747.43" y="83.75"/>
-          <use href="#g5" x="752.66" y="83.75"/>
-          <use href="#g6" x="761.94" y="83.75"/>
-          <use href="#g7" x="769.57" y="83.75"/>
-          <use href="#g8" x="777.76" y="83.75"/>
-        </g>
-        <rect x="900" y="0" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g0" x="1016.73" y="83.75"/>
-          <use href="#g1" x="1024.99" y="83.75"/>
-          <use href="#g2" x="1028.59" y="83.75"/>
-          <use href="#g3" x="1036.64" y="83.75"/>
-          <use href="#g4" x="1041.95" y="83.75"/>
-          <use href="#g11" x="1045.64" y="83.75"/>
-          <use href="#g5" x="1054.31" y="83.75"/>
-          <use href="#g6" x="1063.59" y="83.75"/>
-          <use href="#g7" x="1071.22" y="83.75"/>
-          <use href="#g8" x="1079.41" y="83.75"/>
-        </g>
-        <rect x="0" y="158" width="300" height="157" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g12" x="97.81" y="241.25"/>
-          <use href="#g3" x="106.13" y="241.25"/>
-          <use href="#g13" x="110.87" y="241.25"/>
-          <use href="#g14" x="118.25" y="241.25"/>
-          <use href="#g15" x="125.41" y="241.25"/>
-          <use href="#g16" x="132.55" y="241.25"/>
-          <use href="#g13" x="140.25" y="241.25"/>
-          <use href="#g1" x="147.82" y="241.25"/>
-          <use href="#g17" x="151.47" y="241.25"/>
-          <use href="#g4" x="159.33" y="241.25"/>
-          <use href="#g10" x="163.16" y="241.25"/>
-          <use href="#g5" x="168.4" y="241.25"/>
-          <use href="#g5" x="177.82" y="241.25"/>
-          <use href="#g18" x="187.1" y="241.25"/>
-          <use href="#g8" x="198.33" y="241.25"/>
-        </g>
-        <rect x="300" y="158" width="300" height="157" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g15" x="411.56" y="241.25"/>
-          <use href="#g17" x="418.7" y="241.25"/>
-          <use href="#g6" x="426.42" y="241.25"/>
-          <use href="#g19" x="434.61" y="241.25"/>
-          <use href="#g13" x="437.88" y="241.25"/>
-          <use href="#g4" x="445.6" y="241.25"/>
-          <use href="#g10" x="449.43" y="241.25"/>
-          <use href="#g5" x="454.67" y="241.25"/>
-          <use href="#g5" x="464.09" y="241.25"/>
-          <use href="#g18" x="473.37" y="241.25"/>
-          <use href="#g8" x="484.6" y="241.25"/>
-        </g>
-        <rect x="600" y="158" width="300" height="157" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g19" x="710.52" y="241.25"/>
-          <use href="#g20" x="714.02" y="241.25"/>
-          <use href="#g21" x="721.67" y="241.25"/>
-          <use href="#g17" x="728.81" y="241.25"/>
-          <use href="#g3" x="736.53" y="241.25"/>
-          <use href="#g22" x="741.13" y="241.25"/>
-          <use href="#g4" x="746.62" y="241.25"/>
-          <use href="#g10" x="750.46" y="241.25"/>
-          <use href="#g5" x="755.69" y="241.25"/>
-          <use href="#g5" x="765.12" y="241.25"/>
-          <use href="#g18" x="774.4" y="241.25"/>
-          <use href="#g8" x="785.63" y="241.25"/>
-        </g>
-        <rect x="900" y="158" width="300" height="157" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g23" x="988.94" y="241.25"/>
-          <use href="#g2" x="996.86" y="241.25"/>
-          <use href="#g17" x="1004.77" y="241.25"/>
-          <use href="#g24" x="1012.63" y="241.25"/>
-          <use href="#g3" x="1018.49" y="241.25"/>
-          <use href="#g25" x="1023.24" y="241.25"/>
-          <use href="#g22" x="1030.84" y="241.25"/>
-          <use href="#g13" x="1036.19" y="241.25"/>
-          <use href="#g22" x="1043.2" y="241.25"/>
-          <use href="#g17" x="1048.47" y="241.25"/>
-          <use href="#g4" x="1056.32" y="241.25"/>
-          <use href="#g10" x="1060.16" y="241.25"/>
-          <use href="#g26" x="1065.25" y="241.25"/>
-          <use href="#g5" x="1073.71" y="241.25"/>
-          <use href="#g27" x="1082.99" y="241.25"/>
-          <use href="#g17" x="1091.18" y="241.25"/>
-          <use href="#g12" x="1098.89" y="241.25"/>
-          <use href="#g8" x="1107.21" y="241.25"/>
-        </g>
-        <rect x="0" y="315" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g0" x="97.81" y="398.75"/>
-          <use href="#g3" x="106" y="398.75"/>
-          <use href="#g19" x="110.89" y="398.75"/>
-          <use href="#g12" x="114.16" y="398.75"/>
-          <use href="#g23" x="122.27" y="398.75"/>
-          <use href="#g22" x="129.84" y="398.75"/>
-          <use href="#g20" x="135.4" y="398.75"/>
-          <use href="#g17" x="143.37" y="398.75"/>
-          <use href="#g15" x="151.08" y="398.75"/>
-          <use href="#g15" x="158.22" y="398.75"/>
-          <use href="#g4" x="165.5" y="398.75"/>
-          <use href="#g9" x="169.34" y="398.75"/>
-          <use href="#g5" x="177.82" y="398.75"/>
-          <use href="#g18" x="187.1" y="398.75"/>
-          <use href="#g8" x="198.33" y="398.75"/>
-        </g>
+      <g clip-path="url(#cp48)">
+        <use href="#bd36"/>
+        <use href="#bd45"/>
       </g>
     </g>
   </g>
+<g id="bd49">
   <rect x="300" y="315" width="300" height="158" fill="#fff" fill-opacity=".235"/>
   <g fill="#000">
     <use href="#g0" x="395.13" y="398.75"/>
@@ -1058,11 +440,12 @@
     <use href="#g18" x="489.79" y="398.75"/>
     <use href="#g8" x="501.02" y="398.75"/>
   </g>
-  <clipPath id="cp41">
+</g>
+  <clipPath id="cp50">
     <path d="M600 315h300v157.5h-300v-157.5Z"/>
   </clipPath>
-  <g clip-path="url(#cp41)">
-    <filter id="ft42" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB">
+  <g clip-path="url(#cp50)">
+    <filter id="ft51" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB">
       <feComponentTransfer in="SourceGraphic" result="f0">
         <feFuncR type="linear" slope=".5" intercept=".25"/>
         <feFuncG type="linear" slope=".5" intercept=".25"/>
@@ -1072,177 +455,18 @@
         <feFuncA type="discrete" tableValues="1"/>
       </feComponentTransfer>
     </filter>
-    <g filter="url(#ft42)">
-      <clipPath id="cp43">
+    <g filter="url(#ft51)">
+      <clipPath id="cp52">
         <path d="M600 315h300v157.5h-300v-157.5Z"/>
       </clipPath>
-      <g clip-path="url(#cp43)">
-        <linearGradient id="lg44" gradientUnits="userSpaceOnUse" x1="142.5" y1="-142.5" x2="1057.5" y2="772.5">
-          <stop offset="0" stop-color="#667eea"/>
-          <stop offset=".25" stop-color="#764ba2"/>
-          <stop offset=".5" stop-color="#f857a6"/>
-          <stop offset=".75" stop-color="#ff5858"/>
-          <stop offset="1" stop-color="#ffb199"/>
-        </linearGradient>
-        <rect x="0" y="0" width="1200" height="630" fill="url(#lg44)"/>
-        <rect x="0" y="0" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g0" x="121" y="83.75"/>
-          <use href="#g1" x="129.26" y="83.75"/>
-          <use href="#g2" x="132.86" y="83.75"/>
-          <use href="#g3" x="140.91" y="83.75"/>
-          <use href="#g4" x="146.21" y="83.75"/>
-          <use href="#g5" x="150.05" y="83.75"/>
-          <use href="#g6" x="159.33" y="83.75"/>
-          <use href="#g7" x="166.96" y="83.75"/>
-          <use href="#g8" x="175.15" y="83.75"/>
-        </g>
-        <rect x="300" y="0" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g0" x="421.25" y="83.75"/>
-          <use href="#g1" x="429.51" y="83.75"/>
-          <use href="#g2" x="433.11" y="83.75"/>
-          <use href="#g3" x="441.16" y="83.75"/>
-          <use href="#g4" x="446.46" y="83.75"/>
-          <use href="#g9" x="450.3" y="83.75"/>
-          <use href="#g6" x="459.06" y="83.75"/>
-          <use href="#g7" x="466.69" y="83.75"/>
-          <use href="#g8" x="474.88" y="83.75"/>
-        </g>
-        <rect x="600" y="0" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g0" x="718.38" y="83.75"/>
-          <use href="#g1" x="726.64" y="83.75"/>
-          <use href="#g2" x="730.23" y="83.75"/>
-          <use href="#g3" x="738.28" y="83.75"/>
-          <use href="#g4" x="743.59" y="83.75"/>
-          <use href="#g10" x="747.43" y="83.75"/>
-          <use href="#g5" x="752.66" y="83.75"/>
-          <use href="#g6" x="761.94" y="83.75"/>
-          <use href="#g7" x="769.57" y="83.75"/>
-          <use href="#g8" x="777.76" y="83.75"/>
-        </g>
-        <rect x="900" y="0" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g0" x="1016.73" y="83.75"/>
-          <use href="#g1" x="1024.99" y="83.75"/>
-          <use href="#g2" x="1028.59" y="83.75"/>
-          <use href="#g3" x="1036.64" y="83.75"/>
-          <use href="#g4" x="1041.95" y="83.75"/>
-          <use href="#g11" x="1045.64" y="83.75"/>
-          <use href="#g5" x="1054.31" y="83.75"/>
-          <use href="#g6" x="1063.59" y="83.75"/>
-          <use href="#g7" x="1071.22" y="83.75"/>
-          <use href="#g8" x="1079.41" y="83.75"/>
-        </g>
-        <rect x="0" y="158" width="300" height="157" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g12" x="97.81" y="241.25"/>
-          <use href="#g3" x="106.13" y="241.25"/>
-          <use href="#g13" x="110.87" y="241.25"/>
-          <use href="#g14" x="118.25" y="241.25"/>
-          <use href="#g15" x="125.41" y="241.25"/>
-          <use href="#g16" x="132.55" y="241.25"/>
-          <use href="#g13" x="140.25" y="241.25"/>
-          <use href="#g1" x="147.82" y="241.25"/>
-          <use href="#g17" x="151.47" y="241.25"/>
-          <use href="#g4" x="159.33" y="241.25"/>
-          <use href="#g10" x="163.16" y="241.25"/>
-          <use href="#g5" x="168.4" y="241.25"/>
-          <use href="#g5" x="177.82" y="241.25"/>
-          <use href="#g18" x="187.1" y="241.25"/>
-          <use href="#g8" x="198.33" y="241.25"/>
-        </g>
-        <rect x="300" y="158" width="300" height="157" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g15" x="411.56" y="241.25"/>
-          <use href="#g17" x="418.7" y="241.25"/>
-          <use href="#g6" x="426.42" y="241.25"/>
-          <use href="#g19" x="434.61" y="241.25"/>
-          <use href="#g13" x="437.88" y="241.25"/>
-          <use href="#g4" x="445.6" y="241.25"/>
-          <use href="#g10" x="449.43" y="241.25"/>
-          <use href="#g5" x="454.67" y="241.25"/>
-          <use href="#g5" x="464.09" y="241.25"/>
-          <use href="#g18" x="473.37" y="241.25"/>
-          <use href="#g8" x="484.6" y="241.25"/>
-        </g>
-        <rect x="600" y="158" width="300" height="157" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g19" x="710.52" y="241.25"/>
-          <use href="#g20" x="714.02" y="241.25"/>
-          <use href="#g21" x="721.67" y="241.25"/>
-          <use href="#g17" x="728.81" y="241.25"/>
-          <use href="#g3" x="736.53" y="241.25"/>
-          <use href="#g22" x="741.13" y="241.25"/>
-          <use href="#g4" x="746.62" y="241.25"/>
-          <use href="#g10" x="750.46" y="241.25"/>
-          <use href="#g5" x="755.69" y="241.25"/>
-          <use href="#g5" x="765.12" y="241.25"/>
-          <use href="#g18" x="774.4" y="241.25"/>
-          <use href="#g8" x="785.63" y="241.25"/>
-        </g>
-        <rect x="900" y="158" width="300" height="157" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g23" x="988.94" y="241.25"/>
-          <use href="#g2" x="996.86" y="241.25"/>
-          <use href="#g17" x="1004.77" y="241.25"/>
-          <use href="#g24" x="1012.63" y="241.25"/>
-          <use href="#g3" x="1018.49" y="241.25"/>
-          <use href="#g25" x="1023.24" y="241.25"/>
-          <use href="#g22" x="1030.84" y="241.25"/>
-          <use href="#g13" x="1036.19" y="241.25"/>
-          <use href="#g22" x="1043.2" y="241.25"/>
-          <use href="#g17" x="1048.47" y="241.25"/>
-          <use href="#g4" x="1056.32" y="241.25"/>
-          <use href="#g10" x="1060.16" y="241.25"/>
-          <use href="#g26" x="1065.25" y="241.25"/>
-          <use href="#g5" x="1073.71" y="241.25"/>
-          <use href="#g27" x="1082.99" y="241.25"/>
-          <use href="#g17" x="1091.18" y="241.25"/>
-          <use href="#g12" x="1098.89" y="241.25"/>
-          <use href="#g8" x="1107.21" y="241.25"/>
-        </g>
-        <rect x="0" y="315" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g0" x="97.81" y="398.75"/>
-          <use href="#g3" x="106" y="398.75"/>
-          <use href="#g19" x="110.89" y="398.75"/>
-          <use href="#g12" x="114.16" y="398.75"/>
-          <use href="#g23" x="122.27" y="398.75"/>
-          <use href="#g22" x="129.84" y="398.75"/>
-          <use href="#g20" x="135.4" y="398.75"/>
-          <use href="#g17" x="143.37" y="398.75"/>
-          <use href="#g15" x="151.08" y="398.75"/>
-          <use href="#g15" x="158.22" y="398.75"/>
-          <use href="#g4" x="165.5" y="398.75"/>
-          <use href="#g9" x="169.34" y="398.75"/>
-          <use href="#g5" x="177.82" y="398.75"/>
-          <use href="#g18" x="187.1" y="398.75"/>
-          <use href="#g8" x="198.33" y="398.75"/>
-        </g>
-        <rect x="300" y="315" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g0" x="395.13" y="398.75"/>
-          <use href="#g3" x="403.32" y="398.75"/>
-          <use href="#g19" x="408.2" y="398.75"/>
-          <use href="#g12" x="411.48" y="398.75"/>
-          <use href="#g23" x="419.58" y="398.75"/>
-          <use href="#g22" x="427.16" y="398.75"/>
-          <use href="#g20" x="432.72" y="398.75"/>
-          <use href="#g17" x="440.68" y="398.75"/>
-          <use href="#g15" x="448.4" y="398.75"/>
-          <use href="#g15" x="455.54" y="398.75"/>
-          <use href="#g4" x="462.82" y="398.75"/>
-          <use href="#g10" x="466.65" y="398.75"/>
-          <use href="#g9" x="472.03" y="398.75"/>
-          <use href="#g5" x="480.51" y="398.75"/>
-          <use href="#g18" x="489.79" y="398.75"/>
-          <use href="#g8" x="501.02" y="398.75"/>
-        </g>
+      <g clip-path="url(#cp52)">
+        <use href="#bd36"/>
+        <use href="#bd45"/>
+        <use href="#bd49"/>
       </g>
     </g>
   </g>
+<g id="bd53">
   <rect x="600" y="315" width="300" height="158" fill="#fff" fill-opacity=".235"/>
   <g fill="#000">
     <use href="#g16" x="705.03" y="398.75"/>
@@ -1259,11 +483,24 @@
     <use href="#g18" x="779.88" y="398.75"/>
     <use href="#g8" x="791.1" y="398.75"/>
   </g>
-  <clipPath id="cp45">
+</g>
+  <defs>
+    <g id="bd54">
+      <use href="#bd49"/>
+      <use href="#bd53"/>
+    </g>
+  </defs>
+  <defs>
+    <g id="bd55">
+      <use href="#bd45"/>
+      <use href="#bd54"/>
+    </g>
+  </defs>
+  <clipPath id="cp56">
     <path d="M900 315h300v157.5h-300v-157.5Z"/>
   </clipPath>
-  <g clip-path="url(#cp45)">
-    <filter id="ft46" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB">
+  <g clip-path="url(#cp56)">
+    <filter id="ft57" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB">
       <feComponentTransfer in="SourceGraphic" result="f0">
         <feFuncR type="linear" slope="2" intercept="-.5"/>
         <feFuncG type="linear" slope="2" intercept="-.5"/>
@@ -1273,193 +510,17 @@
         <feFuncA type="discrete" tableValues="1"/>
       </feComponentTransfer>
     </filter>
-    <g filter="url(#ft46)">
-      <clipPath id="cp47">
+    <g filter="url(#ft57)">
+      <clipPath id="cp58">
         <path d="M900 315h300v157.5h-300v-157.5Z"/>
       </clipPath>
-      <g clip-path="url(#cp47)">
-        <linearGradient id="lg48" gradientUnits="userSpaceOnUse" x1="142.5" y1="-142.5" x2="1057.5" y2="772.5">
-          <stop offset="0" stop-color="#667eea"/>
-          <stop offset=".25" stop-color="#764ba2"/>
-          <stop offset=".5" stop-color="#f857a6"/>
-          <stop offset=".75" stop-color="#ff5858"/>
-          <stop offset="1" stop-color="#ffb199"/>
-        </linearGradient>
-        <rect x="0" y="0" width="1200" height="630" fill="url(#lg48)"/>
-        <rect x="0" y="0" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g0" x="121" y="83.75"/>
-          <use href="#g1" x="129.26" y="83.75"/>
-          <use href="#g2" x="132.86" y="83.75"/>
-          <use href="#g3" x="140.91" y="83.75"/>
-          <use href="#g4" x="146.21" y="83.75"/>
-          <use href="#g5" x="150.05" y="83.75"/>
-          <use href="#g6" x="159.33" y="83.75"/>
-          <use href="#g7" x="166.96" y="83.75"/>
-          <use href="#g8" x="175.15" y="83.75"/>
-        </g>
-        <rect x="300" y="0" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g0" x="421.25" y="83.75"/>
-          <use href="#g1" x="429.51" y="83.75"/>
-          <use href="#g2" x="433.11" y="83.75"/>
-          <use href="#g3" x="441.16" y="83.75"/>
-          <use href="#g4" x="446.46" y="83.75"/>
-          <use href="#g9" x="450.3" y="83.75"/>
-          <use href="#g6" x="459.06" y="83.75"/>
-          <use href="#g7" x="466.69" y="83.75"/>
-          <use href="#g8" x="474.88" y="83.75"/>
-        </g>
-        <rect x="600" y="0" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g0" x="718.38" y="83.75"/>
-          <use href="#g1" x="726.64" y="83.75"/>
-          <use href="#g2" x="730.23" y="83.75"/>
-          <use href="#g3" x="738.28" y="83.75"/>
-          <use href="#g4" x="743.59" y="83.75"/>
-          <use href="#g10" x="747.43" y="83.75"/>
-          <use href="#g5" x="752.66" y="83.75"/>
-          <use href="#g6" x="761.94" y="83.75"/>
-          <use href="#g7" x="769.57" y="83.75"/>
-          <use href="#g8" x="777.76" y="83.75"/>
-        </g>
-        <rect x="900" y="0" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g0" x="1016.73" y="83.75"/>
-          <use href="#g1" x="1024.99" y="83.75"/>
-          <use href="#g2" x="1028.59" y="83.75"/>
-          <use href="#g3" x="1036.64" y="83.75"/>
-          <use href="#g4" x="1041.95" y="83.75"/>
-          <use href="#g11" x="1045.64" y="83.75"/>
-          <use href="#g5" x="1054.31" y="83.75"/>
-          <use href="#g6" x="1063.59" y="83.75"/>
-          <use href="#g7" x="1071.22" y="83.75"/>
-          <use href="#g8" x="1079.41" y="83.75"/>
-        </g>
-        <rect x="0" y="158" width="300" height="157" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g12" x="97.81" y="241.25"/>
-          <use href="#g3" x="106.13" y="241.25"/>
-          <use href="#g13" x="110.87" y="241.25"/>
-          <use href="#g14" x="118.25" y="241.25"/>
-          <use href="#g15" x="125.41" y="241.25"/>
-          <use href="#g16" x="132.55" y="241.25"/>
-          <use href="#g13" x="140.25" y="241.25"/>
-          <use href="#g1" x="147.82" y="241.25"/>
-          <use href="#g17" x="151.47" y="241.25"/>
-          <use href="#g4" x="159.33" y="241.25"/>
-          <use href="#g10" x="163.16" y="241.25"/>
-          <use href="#g5" x="168.4" y="241.25"/>
-          <use href="#g5" x="177.82" y="241.25"/>
-          <use href="#g18" x="187.1" y="241.25"/>
-          <use href="#g8" x="198.33" y="241.25"/>
-        </g>
-        <rect x="300" y="158" width="300" height="157" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g15" x="411.56" y="241.25"/>
-          <use href="#g17" x="418.7" y="241.25"/>
-          <use href="#g6" x="426.42" y="241.25"/>
-          <use href="#g19" x="434.61" y="241.25"/>
-          <use href="#g13" x="437.88" y="241.25"/>
-          <use href="#g4" x="445.6" y="241.25"/>
-          <use href="#g10" x="449.43" y="241.25"/>
-          <use href="#g5" x="454.67" y="241.25"/>
-          <use href="#g5" x="464.09" y="241.25"/>
-          <use href="#g18" x="473.37" y="241.25"/>
-          <use href="#g8" x="484.6" y="241.25"/>
-        </g>
-        <rect x="600" y="158" width="300" height="157" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g19" x="710.52" y="241.25"/>
-          <use href="#g20" x="714.02" y="241.25"/>
-          <use href="#g21" x="721.67" y="241.25"/>
-          <use href="#g17" x="728.81" y="241.25"/>
-          <use href="#g3" x="736.53" y="241.25"/>
-          <use href="#g22" x="741.13" y="241.25"/>
-          <use href="#g4" x="746.62" y="241.25"/>
-          <use href="#g10" x="750.46" y="241.25"/>
-          <use href="#g5" x="755.69" y="241.25"/>
-          <use href="#g5" x="765.12" y="241.25"/>
-          <use href="#g18" x="774.4" y="241.25"/>
-          <use href="#g8" x="785.63" y="241.25"/>
-        </g>
-        <rect x="900" y="158" width="300" height="157" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g23" x="988.94" y="241.25"/>
-          <use href="#g2" x="996.86" y="241.25"/>
-          <use href="#g17" x="1004.77" y="241.25"/>
-          <use href="#g24" x="1012.63" y="241.25"/>
-          <use href="#g3" x="1018.49" y="241.25"/>
-          <use href="#g25" x="1023.24" y="241.25"/>
-          <use href="#g22" x="1030.84" y="241.25"/>
-          <use href="#g13" x="1036.19" y="241.25"/>
-          <use href="#g22" x="1043.2" y="241.25"/>
-          <use href="#g17" x="1048.47" y="241.25"/>
-          <use href="#g4" x="1056.32" y="241.25"/>
-          <use href="#g10" x="1060.16" y="241.25"/>
-          <use href="#g26" x="1065.25" y="241.25"/>
-          <use href="#g5" x="1073.71" y="241.25"/>
-          <use href="#g27" x="1082.99" y="241.25"/>
-          <use href="#g17" x="1091.18" y="241.25"/>
-          <use href="#g12" x="1098.89" y="241.25"/>
-          <use href="#g8" x="1107.21" y="241.25"/>
-        </g>
-        <rect x="0" y="315" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g0" x="97.81" y="398.75"/>
-          <use href="#g3" x="106" y="398.75"/>
-          <use href="#g19" x="110.89" y="398.75"/>
-          <use href="#g12" x="114.16" y="398.75"/>
-          <use href="#g23" x="122.27" y="398.75"/>
-          <use href="#g22" x="129.84" y="398.75"/>
-          <use href="#g20" x="135.4" y="398.75"/>
-          <use href="#g17" x="143.37" y="398.75"/>
-          <use href="#g15" x="151.08" y="398.75"/>
-          <use href="#g15" x="158.22" y="398.75"/>
-          <use href="#g4" x="165.5" y="398.75"/>
-          <use href="#g9" x="169.34" y="398.75"/>
-          <use href="#g5" x="177.82" y="398.75"/>
-          <use href="#g18" x="187.1" y="398.75"/>
-          <use href="#g8" x="198.33" y="398.75"/>
-        </g>
-        <rect x="300" y="315" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g0" x="395.13" y="398.75"/>
-          <use href="#g3" x="403.32" y="398.75"/>
-          <use href="#g19" x="408.2" y="398.75"/>
-          <use href="#g12" x="411.48" y="398.75"/>
-          <use href="#g23" x="419.58" y="398.75"/>
-          <use href="#g22" x="427.16" y="398.75"/>
-          <use href="#g20" x="432.72" y="398.75"/>
-          <use href="#g17" x="440.68" y="398.75"/>
-          <use href="#g15" x="448.4" y="398.75"/>
-          <use href="#g15" x="455.54" y="398.75"/>
-          <use href="#g4" x="462.82" y="398.75"/>
-          <use href="#g10" x="466.65" y="398.75"/>
-          <use href="#g9" x="472.03" y="398.75"/>
-          <use href="#g5" x="480.51" y="398.75"/>
-          <use href="#g18" x="489.79" y="398.75"/>
-          <use href="#g8" x="501.02" y="398.75"/>
-        </g>
-        <rect x="600" y="315" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g16" x="705.03" y="398.75"/>
-          <use href="#g25" x="712.54" y="398.75"/>
-          <use href="#g20" x="720.42" y="398.75"/>
-          <use href="#g22" x="727.99" y="398.75"/>
-          <use href="#g3" x="733.55" y="398.75"/>
-          <use href="#g13" x="738.3" y="398.75"/>
-          <use href="#g15" x="745.93" y="398.75"/>
-          <use href="#g22" x="752.79" y="398.75"/>
-          <use href="#g4" x="758.27" y="398.75"/>
-          <use href="#g9" x="762.11" y="398.75"/>
-          <use href="#g5" x="770.59" y="398.75"/>
-          <use href="#g18" x="779.88" y="398.75"/>
-          <use href="#g8" x="791.1" y="398.75"/>
-        </g>
+      <g clip-path="url(#cp58)">
+        <use href="#bd36"/>
+        <use href="#bd55"/>
       </g>
     </g>
   </g>
+<g id="bd59">
   <rect x="900" y="315" width="300" height="158" fill="#fff" fill-opacity=".235"/>
   <g fill="#000">
     <use href="#g16" x="1000.31" y="398.75"/>
@@ -1477,220 +538,29 @@
     <use href="#g18" x="1084.62" y="398.75"/>
     <use href="#g8" x="1095.85" y="398.75"/>
   </g>
-  <clipPath id="cp49">
+</g>
+  <clipPath id="cp60">
     <path d="M0 472.5h300v157.5h-300v-157.5Z"/>
   </clipPath>
-  <g clip-path="url(#cp49)">
-    <filter id="ft50" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB">
+  <g clip-path="url(#cp60)">
+    <filter id="ft61" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB">
       <feColorMatrix in="SourceGraphic" type="saturate" values="0" result="f0"/>
       <feComponentTransfer in="f0">
         <feFuncA type="discrete" tableValues="1"/>
       </feComponentTransfer>
     </filter>
-    <g filter="url(#ft50)">
-      <clipPath id="cp51">
+    <g filter="url(#ft61)">
+      <clipPath id="cp62">
         <path d="M0 472.5h300v157.5h-300v-157.5Z"/>
       </clipPath>
-      <g clip-path="url(#cp51)">
-        <linearGradient id="lg52" gradientUnits="userSpaceOnUse" x1="142.5" y1="-142.5" x2="1057.5" y2="772.5">
-          <stop offset="0" stop-color="#667eea"/>
-          <stop offset=".25" stop-color="#764ba2"/>
-          <stop offset=".5" stop-color="#f857a6"/>
-          <stop offset=".75" stop-color="#ff5858"/>
-          <stop offset="1" stop-color="#ffb199"/>
-        </linearGradient>
-        <rect x="0" y="0" width="1200" height="630" fill="url(#lg52)"/>
-        <rect x="0" y="0" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g0" x="121" y="83.75"/>
-          <use href="#g1" x="129.26" y="83.75"/>
-          <use href="#g2" x="132.86" y="83.75"/>
-          <use href="#g3" x="140.91" y="83.75"/>
-          <use href="#g4" x="146.21" y="83.75"/>
-          <use href="#g5" x="150.05" y="83.75"/>
-          <use href="#g6" x="159.33" y="83.75"/>
-          <use href="#g7" x="166.96" y="83.75"/>
-          <use href="#g8" x="175.15" y="83.75"/>
-        </g>
-        <rect x="300" y="0" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g0" x="421.25" y="83.75"/>
-          <use href="#g1" x="429.51" y="83.75"/>
-          <use href="#g2" x="433.11" y="83.75"/>
-          <use href="#g3" x="441.16" y="83.75"/>
-          <use href="#g4" x="446.46" y="83.75"/>
-          <use href="#g9" x="450.3" y="83.75"/>
-          <use href="#g6" x="459.06" y="83.75"/>
-          <use href="#g7" x="466.69" y="83.75"/>
-          <use href="#g8" x="474.88" y="83.75"/>
-        </g>
-        <rect x="600" y="0" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g0" x="718.38" y="83.75"/>
-          <use href="#g1" x="726.64" y="83.75"/>
-          <use href="#g2" x="730.23" y="83.75"/>
-          <use href="#g3" x="738.28" y="83.75"/>
-          <use href="#g4" x="743.59" y="83.75"/>
-          <use href="#g10" x="747.43" y="83.75"/>
-          <use href="#g5" x="752.66" y="83.75"/>
-          <use href="#g6" x="761.94" y="83.75"/>
-          <use href="#g7" x="769.57" y="83.75"/>
-          <use href="#g8" x="777.76" y="83.75"/>
-        </g>
-        <rect x="900" y="0" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g0" x="1016.73" y="83.75"/>
-          <use href="#g1" x="1024.99" y="83.75"/>
-          <use href="#g2" x="1028.59" y="83.75"/>
-          <use href="#g3" x="1036.64" y="83.75"/>
-          <use href="#g4" x="1041.95" y="83.75"/>
-          <use href="#g11" x="1045.64" y="83.75"/>
-          <use href="#g5" x="1054.31" y="83.75"/>
-          <use href="#g6" x="1063.59" y="83.75"/>
-          <use href="#g7" x="1071.22" y="83.75"/>
-          <use href="#g8" x="1079.41" y="83.75"/>
-        </g>
-        <rect x="0" y="158" width="300" height="157" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g12" x="97.81" y="241.25"/>
-          <use href="#g3" x="106.13" y="241.25"/>
-          <use href="#g13" x="110.87" y="241.25"/>
-          <use href="#g14" x="118.25" y="241.25"/>
-          <use href="#g15" x="125.41" y="241.25"/>
-          <use href="#g16" x="132.55" y="241.25"/>
-          <use href="#g13" x="140.25" y="241.25"/>
-          <use href="#g1" x="147.82" y="241.25"/>
-          <use href="#g17" x="151.47" y="241.25"/>
-          <use href="#g4" x="159.33" y="241.25"/>
-          <use href="#g10" x="163.16" y="241.25"/>
-          <use href="#g5" x="168.4" y="241.25"/>
-          <use href="#g5" x="177.82" y="241.25"/>
-          <use href="#g18" x="187.1" y="241.25"/>
-          <use href="#g8" x="198.33" y="241.25"/>
-        </g>
-        <rect x="300" y="158" width="300" height="157" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g15" x="411.56" y="241.25"/>
-          <use href="#g17" x="418.7" y="241.25"/>
-          <use href="#g6" x="426.42" y="241.25"/>
-          <use href="#g19" x="434.61" y="241.25"/>
-          <use href="#g13" x="437.88" y="241.25"/>
-          <use href="#g4" x="445.6" y="241.25"/>
-          <use href="#g10" x="449.43" y="241.25"/>
-          <use href="#g5" x="454.67" y="241.25"/>
-          <use href="#g5" x="464.09" y="241.25"/>
-          <use href="#g18" x="473.37" y="241.25"/>
-          <use href="#g8" x="484.6" y="241.25"/>
-        </g>
-        <rect x="600" y="158" width="300" height="157" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g19" x="710.52" y="241.25"/>
-          <use href="#g20" x="714.02" y="241.25"/>
-          <use href="#g21" x="721.67" y="241.25"/>
-          <use href="#g17" x="728.81" y="241.25"/>
-          <use href="#g3" x="736.53" y="241.25"/>
-          <use href="#g22" x="741.13" y="241.25"/>
-          <use href="#g4" x="746.62" y="241.25"/>
-          <use href="#g10" x="750.46" y="241.25"/>
-          <use href="#g5" x="755.69" y="241.25"/>
-          <use href="#g5" x="765.12" y="241.25"/>
-          <use href="#g18" x="774.4" y="241.25"/>
-          <use href="#g8" x="785.63" y="241.25"/>
-        </g>
-        <rect x="900" y="158" width="300" height="157" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g23" x="988.94" y="241.25"/>
-          <use href="#g2" x="996.86" y="241.25"/>
-          <use href="#g17" x="1004.77" y="241.25"/>
-          <use href="#g24" x="1012.63" y="241.25"/>
-          <use href="#g3" x="1018.49" y="241.25"/>
-          <use href="#g25" x="1023.24" y="241.25"/>
-          <use href="#g22" x="1030.84" y="241.25"/>
-          <use href="#g13" x="1036.19" y="241.25"/>
-          <use href="#g22" x="1043.2" y="241.25"/>
-          <use href="#g17" x="1048.47" y="241.25"/>
-          <use href="#g4" x="1056.32" y="241.25"/>
-          <use href="#g10" x="1060.16" y="241.25"/>
-          <use href="#g26" x="1065.25" y="241.25"/>
-          <use href="#g5" x="1073.71" y="241.25"/>
-          <use href="#g27" x="1082.99" y="241.25"/>
-          <use href="#g17" x="1091.18" y="241.25"/>
-          <use href="#g12" x="1098.89" y="241.25"/>
-          <use href="#g8" x="1107.21" y="241.25"/>
-        </g>
-        <rect x="0" y="315" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g0" x="97.81" y="398.75"/>
-          <use href="#g3" x="106" y="398.75"/>
-          <use href="#g19" x="110.89" y="398.75"/>
-          <use href="#g12" x="114.16" y="398.75"/>
-          <use href="#g23" x="122.27" y="398.75"/>
-          <use href="#g22" x="129.84" y="398.75"/>
-          <use href="#g20" x="135.4" y="398.75"/>
-          <use href="#g17" x="143.37" y="398.75"/>
-          <use href="#g15" x="151.08" y="398.75"/>
-          <use href="#g15" x="158.22" y="398.75"/>
-          <use href="#g4" x="165.5" y="398.75"/>
-          <use href="#g9" x="169.34" y="398.75"/>
-          <use href="#g5" x="177.82" y="398.75"/>
-          <use href="#g18" x="187.1" y="398.75"/>
-          <use href="#g8" x="198.33" y="398.75"/>
-        </g>
-        <rect x="300" y="315" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g0" x="395.13" y="398.75"/>
-          <use href="#g3" x="403.32" y="398.75"/>
-          <use href="#g19" x="408.2" y="398.75"/>
-          <use href="#g12" x="411.48" y="398.75"/>
-          <use href="#g23" x="419.58" y="398.75"/>
-          <use href="#g22" x="427.16" y="398.75"/>
-          <use href="#g20" x="432.72" y="398.75"/>
-          <use href="#g17" x="440.68" y="398.75"/>
-          <use href="#g15" x="448.4" y="398.75"/>
-          <use href="#g15" x="455.54" y="398.75"/>
-          <use href="#g4" x="462.82" y="398.75"/>
-          <use href="#g10" x="466.65" y="398.75"/>
-          <use href="#g9" x="472.03" y="398.75"/>
-          <use href="#g5" x="480.51" y="398.75"/>
-          <use href="#g18" x="489.79" y="398.75"/>
-          <use href="#g8" x="501.02" y="398.75"/>
-        </g>
-        <rect x="600" y="315" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g16" x="705.03" y="398.75"/>
-          <use href="#g25" x="712.54" y="398.75"/>
-          <use href="#g20" x="720.42" y="398.75"/>
-          <use href="#g22" x="727.99" y="398.75"/>
-          <use href="#g3" x="733.55" y="398.75"/>
-          <use href="#g13" x="738.3" y="398.75"/>
-          <use href="#g15" x="745.93" y="398.75"/>
-          <use href="#g22" x="752.79" y="398.75"/>
-          <use href="#g4" x="758.27" y="398.75"/>
-          <use href="#g9" x="762.11" y="398.75"/>
-          <use href="#g5" x="770.59" y="398.75"/>
-          <use href="#g18" x="779.88" y="398.75"/>
-          <use href="#g8" x="791.1" y="398.75"/>
-        </g>
-        <rect x="900" y="315" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g16" x="1000.31" y="398.75"/>
-          <use href="#g25" x="1007.82" y="398.75"/>
-          <use href="#g20" x="1015.7" y="398.75"/>
-          <use href="#g22" x="1023.27" y="398.75"/>
-          <use href="#g3" x="1028.83" y="398.75"/>
-          <use href="#g13" x="1033.58" y="398.75"/>
-          <use href="#g15" x="1041.21" y="398.75"/>
-          <use href="#g22" x="1048.07" y="398.75"/>
-          <use href="#g4" x="1053.55" y="398.75"/>
-          <use href="#g11" x="1057.25" y="398.75"/>
-          <use href="#g5" x="1065.92" y="398.75"/>
-          <use href="#g5" x="1075.34" y="398.75"/>
-          <use href="#g18" x="1084.62" y="398.75"/>
-          <use href="#g8" x="1095.85" y="398.75"/>
-        </g>
+      <g clip-path="url(#cp62)">
+        <use href="#bd36"/>
+        <use href="#bd55"/>
+        <use href="#bd59"/>
       </g>
     </g>
   </g>
+<g id="bd63">
   <rect x="0" y="473" width="300" height="157" fill="#fff" fill-opacity=".235"/>
   <g fill="#000">
     <use href="#g15" x="109.56" y="556.25"/>
@@ -1706,235 +576,35 @@
     <use href="#g18" x="175.36" y="556.25"/>
     <use href="#g8" x="186.59" y="556.25"/>
   </g>
-  <clipPath id="cp53">
+</g>
+  <defs>
+    <g id="bd64">
+      <use href="#bd59"/>
+      <use href="#bd63"/>
+    </g>
+  </defs>
+  <clipPath id="cp65">
     <path d="M300 472.5h300v157.5h-300v-157.5Z"/>
   </clipPath>
-  <g clip-path="url(#cp53)">
-    <filter id="ft54" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB">
+  <g clip-path="url(#cp65)">
+    <filter id="ft66" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB">
       <feColorMatrix in="SourceGraphic" type="saturate" values="2" result="f0"/>
       <feComponentTransfer in="f0">
         <feFuncA type="discrete" tableValues="1"/>
       </feComponentTransfer>
     </filter>
-    <g filter="url(#ft54)">
-      <clipPath id="cp55">
+    <g filter="url(#ft66)">
+      <clipPath id="cp67">
         <path d="M300 472.5h300v157.5h-300v-157.5Z"/>
       </clipPath>
-      <g clip-path="url(#cp55)">
-        <linearGradient id="lg56" gradientUnits="userSpaceOnUse" x1="142.5" y1="-142.5" x2="1057.5" y2="772.5">
-          <stop offset="0" stop-color="#667eea"/>
-          <stop offset=".25" stop-color="#764ba2"/>
-          <stop offset=".5" stop-color="#f857a6"/>
-          <stop offset=".75" stop-color="#ff5858"/>
-          <stop offset="1" stop-color="#ffb199"/>
-        </linearGradient>
-        <rect x="0" y="0" width="1200" height="630" fill="url(#lg56)"/>
-        <rect x="0" y="0" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g0" x="121" y="83.75"/>
-          <use href="#g1" x="129.26" y="83.75"/>
-          <use href="#g2" x="132.86" y="83.75"/>
-          <use href="#g3" x="140.91" y="83.75"/>
-          <use href="#g4" x="146.21" y="83.75"/>
-          <use href="#g5" x="150.05" y="83.75"/>
-          <use href="#g6" x="159.33" y="83.75"/>
-          <use href="#g7" x="166.96" y="83.75"/>
-          <use href="#g8" x="175.15" y="83.75"/>
-        </g>
-        <rect x="300" y="0" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g0" x="421.25" y="83.75"/>
-          <use href="#g1" x="429.51" y="83.75"/>
-          <use href="#g2" x="433.11" y="83.75"/>
-          <use href="#g3" x="441.16" y="83.75"/>
-          <use href="#g4" x="446.46" y="83.75"/>
-          <use href="#g9" x="450.3" y="83.75"/>
-          <use href="#g6" x="459.06" y="83.75"/>
-          <use href="#g7" x="466.69" y="83.75"/>
-          <use href="#g8" x="474.88" y="83.75"/>
-        </g>
-        <rect x="600" y="0" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g0" x="718.38" y="83.75"/>
-          <use href="#g1" x="726.64" y="83.75"/>
-          <use href="#g2" x="730.23" y="83.75"/>
-          <use href="#g3" x="738.28" y="83.75"/>
-          <use href="#g4" x="743.59" y="83.75"/>
-          <use href="#g10" x="747.43" y="83.75"/>
-          <use href="#g5" x="752.66" y="83.75"/>
-          <use href="#g6" x="761.94" y="83.75"/>
-          <use href="#g7" x="769.57" y="83.75"/>
-          <use href="#g8" x="777.76" y="83.75"/>
-        </g>
-        <rect x="900" y="0" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g0" x="1016.73" y="83.75"/>
-          <use href="#g1" x="1024.99" y="83.75"/>
-          <use href="#g2" x="1028.59" y="83.75"/>
-          <use href="#g3" x="1036.64" y="83.75"/>
-          <use href="#g4" x="1041.95" y="83.75"/>
-          <use href="#g11" x="1045.64" y="83.75"/>
-          <use href="#g5" x="1054.31" y="83.75"/>
-          <use href="#g6" x="1063.59" y="83.75"/>
-          <use href="#g7" x="1071.22" y="83.75"/>
-          <use href="#g8" x="1079.41" y="83.75"/>
-        </g>
-        <rect x="0" y="158" width="300" height="157" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g12" x="97.81" y="241.25"/>
-          <use href="#g3" x="106.13" y="241.25"/>
-          <use href="#g13" x="110.87" y="241.25"/>
-          <use href="#g14" x="118.25" y="241.25"/>
-          <use href="#g15" x="125.41" y="241.25"/>
-          <use href="#g16" x="132.55" y="241.25"/>
-          <use href="#g13" x="140.25" y="241.25"/>
-          <use href="#g1" x="147.82" y="241.25"/>
-          <use href="#g17" x="151.47" y="241.25"/>
-          <use href="#g4" x="159.33" y="241.25"/>
-          <use href="#g10" x="163.16" y="241.25"/>
-          <use href="#g5" x="168.4" y="241.25"/>
-          <use href="#g5" x="177.82" y="241.25"/>
-          <use href="#g18" x="187.1" y="241.25"/>
-          <use href="#g8" x="198.33" y="241.25"/>
-        </g>
-        <rect x="300" y="158" width="300" height="157" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g15" x="411.56" y="241.25"/>
-          <use href="#g17" x="418.7" y="241.25"/>
-          <use href="#g6" x="426.42" y="241.25"/>
-          <use href="#g19" x="434.61" y="241.25"/>
-          <use href="#g13" x="437.88" y="241.25"/>
-          <use href="#g4" x="445.6" y="241.25"/>
-          <use href="#g10" x="449.43" y="241.25"/>
-          <use href="#g5" x="454.67" y="241.25"/>
-          <use href="#g5" x="464.09" y="241.25"/>
-          <use href="#g18" x="473.37" y="241.25"/>
-          <use href="#g8" x="484.6" y="241.25"/>
-        </g>
-        <rect x="600" y="158" width="300" height="157" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g19" x="710.52" y="241.25"/>
-          <use href="#g20" x="714.02" y="241.25"/>
-          <use href="#g21" x="721.67" y="241.25"/>
-          <use href="#g17" x="728.81" y="241.25"/>
-          <use href="#g3" x="736.53" y="241.25"/>
-          <use href="#g22" x="741.13" y="241.25"/>
-          <use href="#g4" x="746.62" y="241.25"/>
-          <use href="#g10" x="750.46" y="241.25"/>
-          <use href="#g5" x="755.69" y="241.25"/>
-          <use href="#g5" x="765.12" y="241.25"/>
-          <use href="#g18" x="774.4" y="241.25"/>
-          <use href="#g8" x="785.63" y="241.25"/>
-        </g>
-        <rect x="900" y="158" width="300" height="157" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g23" x="988.94" y="241.25"/>
-          <use href="#g2" x="996.86" y="241.25"/>
-          <use href="#g17" x="1004.77" y="241.25"/>
-          <use href="#g24" x="1012.63" y="241.25"/>
-          <use href="#g3" x="1018.49" y="241.25"/>
-          <use href="#g25" x="1023.24" y="241.25"/>
-          <use href="#g22" x="1030.84" y="241.25"/>
-          <use href="#g13" x="1036.19" y="241.25"/>
-          <use href="#g22" x="1043.2" y="241.25"/>
-          <use href="#g17" x="1048.47" y="241.25"/>
-          <use href="#g4" x="1056.32" y="241.25"/>
-          <use href="#g10" x="1060.16" y="241.25"/>
-          <use href="#g26" x="1065.25" y="241.25"/>
-          <use href="#g5" x="1073.71" y="241.25"/>
-          <use href="#g27" x="1082.99" y="241.25"/>
-          <use href="#g17" x="1091.18" y="241.25"/>
-          <use href="#g12" x="1098.89" y="241.25"/>
-          <use href="#g8" x="1107.21" y="241.25"/>
-        </g>
-        <rect x="0" y="315" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g0" x="97.81" y="398.75"/>
-          <use href="#g3" x="106" y="398.75"/>
-          <use href="#g19" x="110.89" y="398.75"/>
-          <use href="#g12" x="114.16" y="398.75"/>
-          <use href="#g23" x="122.27" y="398.75"/>
-          <use href="#g22" x="129.84" y="398.75"/>
-          <use href="#g20" x="135.4" y="398.75"/>
-          <use href="#g17" x="143.37" y="398.75"/>
-          <use href="#g15" x="151.08" y="398.75"/>
-          <use href="#g15" x="158.22" y="398.75"/>
-          <use href="#g4" x="165.5" y="398.75"/>
-          <use href="#g9" x="169.34" y="398.75"/>
-          <use href="#g5" x="177.82" y="398.75"/>
-          <use href="#g18" x="187.1" y="398.75"/>
-          <use href="#g8" x="198.33" y="398.75"/>
-        </g>
-        <rect x="300" y="315" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g0" x="395.13" y="398.75"/>
-          <use href="#g3" x="403.32" y="398.75"/>
-          <use href="#g19" x="408.2" y="398.75"/>
-          <use href="#g12" x="411.48" y="398.75"/>
-          <use href="#g23" x="419.58" y="398.75"/>
-          <use href="#g22" x="427.16" y="398.75"/>
-          <use href="#g20" x="432.72" y="398.75"/>
-          <use href="#g17" x="440.68" y="398.75"/>
-          <use href="#g15" x="448.4" y="398.75"/>
-          <use href="#g15" x="455.54" y="398.75"/>
-          <use href="#g4" x="462.82" y="398.75"/>
-          <use href="#g10" x="466.65" y="398.75"/>
-          <use href="#g9" x="472.03" y="398.75"/>
-          <use href="#g5" x="480.51" y="398.75"/>
-          <use href="#g18" x="489.79" y="398.75"/>
-          <use href="#g8" x="501.02" y="398.75"/>
-        </g>
-        <rect x="600" y="315" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g16" x="705.03" y="398.75"/>
-          <use href="#g25" x="712.54" y="398.75"/>
-          <use href="#g20" x="720.42" y="398.75"/>
-          <use href="#g22" x="727.99" y="398.75"/>
-          <use href="#g3" x="733.55" y="398.75"/>
-          <use href="#g13" x="738.3" y="398.75"/>
-          <use href="#g15" x="745.93" y="398.75"/>
-          <use href="#g22" x="752.79" y="398.75"/>
-          <use href="#g4" x="758.27" y="398.75"/>
-          <use href="#g9" x="762.11" y="398.75"/>
-          <use href="#g5" x="770.59" y="398.75"/>
-          <use href="#g18" x="779.88" y="398.75"/>
-          <use href="#g8" x="791.1" y="398.75"/>
-        </g>
-        <rect x="900" y="315" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g16" x="1000.31" y="398.75"/>
-          <use href="#g25" x="1007.82" y="398.75"/>
-          <use href="#g20" x="1015.7" y="398.75"/>
-          <use href="#g22" x="1023.27" y="398.75"/>
-          <use href="#g3" x="1028.83" y="398.75"/>
-          <use href="#g13" x="1033.58" y="398.75"/>
-          <use href="#g15" x="1041.21" y="398.75"/>
-          <use href="#g22" x="1048.07" y="398.75"/>
-          <use href="#g4" x="1053.55" y="398.75"/>
-          <use href="#g11" x="1057.25" y="398.75"/>
-          <use href="#g5" x="1065.92" y="398.75"/>
-          <use href="#g5" x="1075.34" y="398.75"/>
-          <use href="#g18" x="1084.62" y="398.75"/>
-          <use href="#g8" x="1095.85" y="398.75"/>
-        </g>
-        <rect x="0" y="473" width="300" height="157" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g15" x="109.56" y="556.25"/>
-          <use href="#g13" x="116.9" y="556.25"/>
-          <use href="#g22" x="123.91" y="556.25"/>
-          <use href="#g2" x="129.32" y="556.25"/>
-          <use href="#g3" x="137.37" y="556.25"/>
-          <use href="#g13" x="142.11" y="556.25"/>
-          <use href="#g22" x="149.13" y="556.25"/>
-          <use href="#g17" x="154.39" y="556.25"/>
-          <use href="#g4" x="162.24" y="556.25"/>
-          <use href="#g5" x="166.08" y="556.25"/>
-          <use href="#g18" x="175.36" y="556.25"/>
-          <use href="#g8" x="186.59" y="556.25"/>
-        </g>
+      <g clip-path="url(#cp67)">
+        <use href="#bd36"/>
+        <use href="#bd55"/>
+        <use href="#bd64"/>
       </g>
     </g>
   </g>
+<g id="bd68">
   <rect x="300" y="473" width="300" height="157" fill="#fff" fill-opacity=".235"/>
   <g fill="#000">
     <use href="#g15" x="400.59" y="556.25"/>
@@ -1952,251 +622,29 @@
     <use href="#g18" x="484.34" y="556.25"/>
     <use href="#g8" x="495.57" y="556.25"/>
   </g>
-  <clipPath id="cp57">
+</g>
+  <clipPath id="cp69">
     <path d="M600 472.5h300v157.5h-300v-157.5Z"/>
   </clipPath>
-  <g clip-path="url(#cp57)">
-    <filter id="ft58" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB">
+  <g clip-path="url(#cp69)">
+    <filter id="ft70" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB">
       <feComponentTransfer in="SourceGraphic" result="f0">
         <feFuncA type="linear" slope=".5"/>
       </feComponentTransfer>
     </filter>
-    <g filter="url(#ft58)">
-      <clipPath id="cp59">
+    <g filter="url(#ft70)">
+      <clipPath id="cp71">
         <path d="M600 472.5h300v157.5h-300v-157.5Z"/>
       </clipPath>
-      <g clip-path="url(#cp59)">
-        <linearGradient id="lg60" gradientUnits="userSpaceOnUse" x1="142.5" y1="-142.5" x2="1057.5" y2="772.5">
-          <stop offset="0" stop-color="#667eea"/>
-          <stop offset=".25" stop-color="#764ba2"/>
-          <stop offset=".5" stop-color="#f857a6"/>
-          <stop offset=".75" stop-color="#ff5858"/>
-          <stop offset="1" stop-color="#ffb199"/>
-        </linearGradient>
-        <rect x="0" y="0" width="1200" height="630" fill="url(#lg60)"/>
-        <rect x="0" y="0" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g0" x="121" y="83.75"/>
-          <use href="#g1" x="129.26" y="83.75"/>
-          <use href="#g2" x="132.86" y="83.75"/>
-          <use href="#g3" x="140.91" y="83.75"/>
-          <use href="#g4" x="146.21" y="83.75"/>
-          <use href="#g5" x="150.05" y="83.75"/>
-          <use href="#g6" x="159.33" y="83.75"/>
-          <use href="#g7" x="166.96" y="83.75"/>
-          <use href="#g8" x="175.15" y="83.75"/>
-        </g>
-        <rect x="300" y="0" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g0" x="421.25" y="83.75"/>
-          <use href="#g1" x="429.51" y="83.75"/>
-          <use href="#g2" x="433.11" y="83.75"/>
-          <use href="#g3" x="441.16" y="83.75"/>
-          <use href="#g4" x="446.46" y="83.75"/>
-          <use href="#g9" x="450.3" y="83.75"/>
-          <use href="#g6" x="459.06" y="83.75"/>
-          <use href="#g7" x="466.69" y="83.75"/>
-          <use href="#g8" x="474.88" y="83.75"/>
-        </g>
-        <rect x="600" y="0" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g0" x="718.38" y="83.75"/>
-          <use href="#g1" x="726.64" y="83.75"/>
-          <use href="#g2" x="730.23" y="83.75"/>
-          <use href="#g3" x="738.28" y="83.75"/>
-          <use href="#g4" x="743.59" y="83.75"/>
-          <use href="#g10" x="747.43" y="83.75"/>
-          <use href="#g5" x="752.66" y="83.75"/>
-          <use href="#g6" x="761.94" y="83.75"/>
-          <use href="#g7" x="769.57" y="83.75"/>
-          <use href="#g8" x="777.76" y="83.75"/>
-        </g>
-        <rect x="900" y="0" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g0" x="1016.73" y="83.75"/>
-          <use href="#g1" x="1024.99" y="83.75"/>
-          <use href="#g2" x="1028.59" y="83.75"/>
-          <use href="#g3" x="1036.64" y="83.75"/>
-          <use href="#g4" x="1041.95" y="83.75"/>
-          <use href="#g11" x="1045.64" y="83.75"/>
-          <use href="#g5" x="1054.31" y="83.75"/>
-          <use href="#g6" x="1063.59" y="83.75"/>
-          <use href="#g7" x="1071.22" y="83.75"/>
-          <use href="#g8" x="1079.41" y="83.75"/>
-        </g>
-        <rect x="0" y="158" width="300" height="157" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g12" x="97.81" y="241.25"/>
-          <use href="#g3" x="106.13" y="241.25"/>
-          <use href="#g13" x="110.87" y="241.25"/>
-          <use href="#g14" x="118.25" y="241.25"/>
-          <use href="#g15" x="125.41" y="241.25"/>
-          <use href="#g16" x="132.55" y="241.25"/>
-          <use href="#g13" x="140.25" y="241.25"/>
-          <use href="#g1" x="147.82" y="241.25"/>
-          <use href="#g17" x="151.47" y="241.25"/>
-          <use href="#g4" x="159.33" y="241.25"/>
-          <use href="#g10" x="163.16" y="241.25"/>
-          <use href="#g5" x="168.4" y="241.25"/>
-          <use href="#g5" x="177.82" y="241.25"/>
-          <use href="#g18" x="187.1" y="241.25"/>
-          <use href="#g8" x="198.33" y="241.25"/>
-        </g>
-        <rect x="300" y="158" width="300" height="157" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g15" x="411.56" y="241.25"/>
-          <use href="#g17" x="418.7" y="241.25"/>
-          <use href="#g6" x="426.42" y="241.25"/>
-          <use href="#g19" x="434.61" y="241.25"/>
-          <use href="#g13" x="437.88" y="241.25"/>
-          <use href="#g4" x="445.6" y="241.25"/>
-          <use href="#g10" x="449.43" y="241.25"/>
-          <use href="#g5" x="454.67" y="241.25"/>
-          <use href="#g5" x="464.09" y="241.25"/>
-          <use href="#g18" x="473.37" y="241.25"/>
-          <use href="#g8" x="484.6" y="241.25"/>
-        </g>
-        <rect x="600" y="158" width="300" height="157" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g19" x="710.52" y="241.25"/>
-          <use href="#g20" x="714.02" y="241.25"/>
-          <use href="#g21" x="721.67" y="241.25"/>
-          <use href="#g17" x="728.81" y="241.25"/>
-          <use href="#g3" x="736.53" y="241.25"/>
-          <use href="#g22" x="741.13" y="241.25"/>
-          <use href="#g4" x="746.62" y="241.25"/>
-          <use href="#g10" x="750.46" y="241.25"/>
-          <use href="#g5" x="755.69" y="241.25"/>
-          <use href="#g5" x="765.12" y="241.25"/>
-          <use href="#g18" x="774.4" y="241.25"/>
-          <use href="#g8" x="785.63" y="241.25"/>
-        </g>
-        <rect x="900" y="158" width="300" height="157" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g23" x="988.94" y="241.25"/>
-          <use href="#g2" x="996.86" y="241.25"/>
-          <use href="#g17" x="1004.77" y="241.25"/>
-          <use href="#g24" x="1012.63" y="241.25"/>
-          <use href="#g3" x="1018.49" y="241.25"/>
-          <use href="#g25" x="1023.24" y="241.25"/>
-          <use href="#g22" x="1030.84" y="241.25"/>
-          <use href="#g13" x="1036.19" y="241.25"/>
-          <use href="#g22" x="1043.2" y="241.25"/>
-          <use href="#g17" x="1048.47" y="241.25"/>
-          <use href="#g4" x="1056.32" y="241.25"/>
-          <use href="#g10" x="1060.16" y="241.25"/>
-          <use href="#g26" x="1065.25" y="241.25"/>
-          <use href="#g5" x="1073.71" y="241.25"/>
-          <use href="#g27" x="1082.99" y="241.25"/>
-          <use href="#g17" x="1091.18" y="241.25"/>
-          <use href="#g12" x="1098.89" y="241.25"/>
-          <use href="#g8" x="1107.21" y="241.25"/>
-        </g>
-        <rect x="0" y="315" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g0" x="97.81" y="398.75"/>
-          <use href="#g3" x="106" y="398.75"/>
-          <use href="#g19" x="110.89" y="398.75"/>
-          <use href="#g12" x="114.16" y="398.75"/>
-          <use href="#g23" x="122.27" y="398.75"/>
-          <use href="#g22" x="129.84" y="398.75"/>
-          <use href="#g20" x="135.4" y="398.75"/>
-          <use href="#g17" x="143.37" y="398.75"/>
-          <use href="#g15" x="151.08" y="398.75"/>
-          <use href="#g15" x="158.22" y="398.75"/>
-          <use href="#g4" x="165.5" y="398.75"/>
-          <use href="#g9" x="169.34" y="398.75"/>
-          <use href="#g5" x="177.82" y="398.75"/>
-          <use href="#g18" x="187.1" y="398.75"/>
-          <use href="#g8" x="198.33" y="398.75"/>
-        </g>
-        <rect x="300" y="315" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g0" x="395.13" y="398.75"/>
-          <use href="#g3" x="403.32" y="398.75"/>
-          <use href="#g19" x="408.2" y="398.75"/>
-          <use href="#g12" x="411.48" y="398.75"/>
-          <use href="#g23" x="419.58" y="398.75"/>
-          <use href="#g22" x="427.16" y="398.75"/>
-          <use href="#g20" x="432.72" y="398.75"/>
-          <use href="#g17" x="440.68" y="398.75"/>
-          <use href="#g15" x="448.4" y="398.75"/>
-          <use href="#g15" x="455.54" y="398.75"/>
-          <use href="#g4" x="462.82" y="398.75"/>
-          <use href="#g10" x="466.65" y="398.75"/>
-          <use href="#g9" x="472.03" y="398.75"/>
-          <use href="#g5" x="480.51" y="398.75"/>
-          <use href="#g18" x="489.79" y="398.75"/>
-          <use href="#g8" x="501.02" y="398.75"/>
-        </g>
-        <rect x="600" y="315" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g16" x="705.03" y="398.75"/>
-          <use href="#g25" x="712.54" y="398.75"/>
-          <use href="#g20" x="720.42" y="398.75"/>
-          <use href="#g22" x="727.99" y="398.75"/>
-          <use href="#g3" x="733.55" y="398.75"/>
-          <use href="#g13" x="738.3" y="398.75"/>
-          <use href="#g15" x="745.93" y="398.75"/>
-          <use href="#g22" x="752.79" y="398.75"/>
-          <use href="#g4" x="758.27" y="398.75"/>
-          <use href="#g9" x="762.11" y="398.75"/>
-          <use href="#g5" x="770.59" y="398.75"/>
-          <use href="#g18" x="779.88" y="398.75"/>
-          <use href="#g8" x="791.1" y="398.75"/>
-        </g>
-        <rect x="900" y="315" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g16" x="1000.31" y="398.75"/>
-          <use href="#g25" x="1007.82" y="398.75"/>
-          <use href="#g20" x="1015.7" y="398.75"/>
-          <use href="#g22" x="1023.27" y="398.75"/>
-          <use href="#g3" x="1028.83" y="398.75"/>
-          <use href="#g13" x="1033.58" y="398.75"/>
-          <use href="#g15" x="1041.21" y="398.75"/>
-          <use href="#g22" x="1048.07" y="398.75"/>
-          <use href="#g4" x="1053.55" y="398.75"/>
-          <use href="#g11" x="1057.25" y="398.75"/>
-          <use href="#g5" x="1065.92" y="398.75"/>
-          <use href="#g5" x="1075.34" y="398.75"/>
-          <use href="#g18" x="1084.62" y="398.75"/>
-          <use href="#g8" x="1095.85" y="398.75"/>
-        </g>
-        <rect x="0" y="473" width="300" height="157" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g15" x="109.56" y="556.25"/>
-          <use href="#g13" x="116.9" y="556.25"/>
-          <use href="#g22" x="123.91" y="556.25"/>
-          <use href="#g2" x="129.32" y="556.25"/>
-          <use href="#g3" x="137.37" y="556.25"/>
-          <use href="#g13" x="142.11" y="556.25"/>
-          <use href="#g22" x="149.13" y="556.25"/>
-          <use href="#g17" x="154.39" y="556.25"/>
-          <use href="#g4" x="162.24" y="556.25"/>
-          <use href="#g5" x="166.08" y="556.25"/>
-          <use href="#g18" x="175.36" y="556.25"/>
-          <use href="#g8" x="186.59" y="556.25"/>
-        </g>
-        <rect x="300" y="473" width="300" height="157" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g15" x="400.59" y="556.25"/>
-          <use href="#g13" x="407.93" y="556.25"/>
-          <use href="#g22" x="414.94" y="556.25"/>
-          <use href="#g2" x="420.35" y="556.25"/>
-          <use href="#g3" x="428.4" y="556.25"/>
-          <use href="#g13" x="433.14" y="556.25"/>
-          <use href="#g22" x="440.16" y="556.25"/>
-          <use href="#g17" x="445.42" y="556.25"/>
-          <use href="#g4" x="453.28" y="556.25"/>
-          <use href="#g11" x="456.97" y="556.25"/>
-          <use href="#g5" x="465.64" y="556.25"/>
-          <use href="#g5" x="475.06" y="556.25"/>
-          <use href="#g18" x="484.34" y="556.25"/>
-          <use href="#g8" x="495.57" y="556.25"/>
-        </g>
+      <g clip-path="url(#cp71)">
+        <use href="#bd36"/>
+        <use href="#bd55"/>
+        <use href="#bd64"/>
+        <use href="#bd68"/>
       </g>
     </g>
   </g>
+<g id="bd72">
   <rect x="600" y="473" width="300" height="157" fill="#fff" fill-opacity=".235"/>
   <g fill="#000">
     <use href="#g25" x="708.09" y="556.25"/>
@@ -2212,265 +660,48 @@
     <use href="#g18" x="776.82" y="556.25"/>
     <use href="#g8" x="788.05" y="556.25"/>
   </g>
-  <clipPath id="cp61">
+</g>
+  <defs>
+    <g id="bd73">
+      <use href="#bd68"/>
+      <use href="#bd72"/>
+    </g>
+  </defs>
+  <defs>
+    <g id="bd74">
+      <use href="#bd64"/>
+      <use href="#bd73"/>
+    </g>
+  </defs>
+  <defs>
+    <g id="bd75">
+      <use href="#bd55"/>
+      <use href="#bd74"/>
+    </g>
+  </defs>
+  <defs>
+    <g id="bd76">
+      <use href="#bd36"/>
+      <use href="#bd75"/>
+    </g>
+  </defs>
+  <clipPath id="cp77">
     <path d="M900 472.5h300v157.5h-300v-157.5Z"/>
   </clipPath>
-  <g clip-path="url(#cp61)">
-    <filter id="ft62" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB">
+  <g clip-path="url(#cp77)">
+    <filter id="ft78" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB">
       <feGaussianBlur in="SourceGraphic" stdDeviation="5" result="f0"/>
       <feColorMatrix in="f0" type="matrix" values=".606 .358 .036 0 0 .106 .858 .036 0 0 .106 .358 .536 0 0 0 0 0 1 0" result="f1"/>
       <feComponentTransfer in="f1">
         <feFuncA type="discrete" tableValues="1"/>
       </feComponentTransfer>
     </filter>
-    <g filter="url(#ft62)">
-      <clipPath id="cp63">
+    <g filter="url(#ft78)">
+      <clipPath id="cp79">
         <path d="M900 472.5h300v157.5h-300v-157.5Z"/>
       </clipPath>
-      <g clip-path="url(#cp63)">
-        <linearGradient id="lg64" gradientUnits="userSpaceOnUse" x1="142.5" y1="-142.5" x2="1057.5" y2="772.5">
-          <stop offset="0" stop-color="#667eea"/>
-          <stop offset=".25" stop-color="#764ba2"/>
-          <stop offset=".5" stop-color="#f857a6"/>
-          <stop offset=".75" stop-color="#ff5858"/>
-          <stop offset="1" stop-color="#ffb199"/>
-        </linearGradient>
-        <rect x="0" y="0" width="1200" height="630" fill="url(#lg64)"/>
-        <rect x="0" y="0" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g0" x="121" y="83.75"/>
-          <use href="#g1" x="129.26" y="83.75"/>
-          <use href="#g2" x="132.86" y="83.75"/>
-          <use href="#g3" x="140.91" y="83.75"/>
-          <use href="#g4" x="146.21" y="83.75"/>
-          <use href="#g5" x="150.05" y="83.75"/>
-          <use href="#g6" x="159.33" y="83.75"/>
-          <use href="#g7" x="166.96" y="83.75"/>
-          <use href="#g8" x="175.15" y="83.75"/>
-        </g>
-        <rect x="300" y="0" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g0" x="421.25" y="83.75"/>
-          <use href="#g1" x="429.51" y="83.75"/>
-          <use href="#g2" x="433.11" y="83.75"/>
-          <use href="#g3" x="441.16" y="83.75"/>
-          <use href="#g4" x="446.46" y="83.75"/>
-          <use href="#g9" x="450.3" y="83.75"/>
-          <use href="#g6" x="459.06" y="83.75"/>
-          <use href="#g7" x="466.69" y="83.75"/>
-          <use href="#g8" x="474.88" y="83.75"/>
-        </g>
-        <rect x="600" y="0" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g0" x="718.38" y="83.75"/>
-          <use href="#g1" x="726.64" y="83.75"/>
-          <use href="#g2" x="730.23" y="83.75"/>
-          <use href="#g3" x="738.28" y="83.75"/>
-          <use href="#g4" x="743.59" y="83.75"/>
-          <use href="#g10" x="747.43" y="83.75"/>
-          <use href="#g5" x="752.66" y="83.75"/>
-          <use href="#g6" x="761.94" y="83.75"/>
-          <use href="#g7" x="769.57" y="83.75"/>
-          <use href="#g8" x="777.76" y="83.75"/>
-        </g>
-        <rect x="900" y="0" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g0" x="1016.73" y="83.75"/>
-          <use href="#g1" x="1024.99" y="83.75"/>
-          <use href="#g2" x="1028.59" y="83.75"/>
-          <use href="#g3" x="1036.64" y="83.75"/>
-          <use href="#g4" x="1041.95" y="83.75"/>
-          <use href="#g11" x="1045.64" y="83.75"/>
-          <use href="#g5" x="1054.31" y="83.75"/>
-          <use href="#g6" x="1063.59" y="83.75"/>
-          <use href="#g7" x="1071.22" y="83.75"/>
-          <use href="#g8" x="1079.41" y="83.75"/>
-        </g>
-        <rect x="0" y="158" width="300" height="157" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g12" x="97.81" y="241.25"/>
-          <use href="#g3" x="106.13" y="241.25"/>
-          <use href="#g13" x="110.87" y="241.25"/>
-          <use href="#g14" x="118.25" y="241.25"/>
-          <use href="#g15" x="125.41" y="241.25"/>
-          <use href="#g16" x="132.55" y="241.25"/>
-          <use href="#g13" x="140.25" y="241.25"/>
-          <use href="#g1" x="147.82" y="241.25"/>
-          <use href="#g17" x="151.47" y="241.25"/>
-          <use href="#g4" x="159.33" y="241.25"/>
-          <use href="#g10" x="163.16" y="241.25"/>
-          <use href="#g5" x="168.4" y="241.25"/>
-          <use href="#g5" x="177.82" y="241.25"/>
-          <use href="#g18" x="187.1" y="241.25"/>
-          <use href="#g8" x="198.33" y="241.25"/>
-        </g>
-        <rect x="300" y="158" width="300" height="157" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g15" x="411.56" y="241.25"/>
-          <use href="#g17" x="418.7" y="241.25"/>
-          <use href="#g6" x="426.42" y="241.25"/>
-          <use href="#g19" x="434.61" y="241.25"/>
-          <use href="#g13" x="437.88" y="241.25"/>
-          <use href="#g4" x="445.6" y="241.25"/>
-          <use href="#g10" x="449.43" y="241.25"/>
-          <use href="#g5" x="454.67" y="241.25"/>
-          <use href="#g5" x="464.09" y="241.25"/>
-          <use href="#g18" x="473.37" y="241.25"/>
-          <use href="#g8" x="484.6" y="241.25"/>
-        </g>
-        <rect x="600" y="158" width="300" height="157" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g19" x="710.52" y="241.25"/>
-          <use href="#g20" x="714.02" y="241.25"/>
-          <use href="#g21" x="721.67" y="241.25"/>
-          <use href="#g17" x="728.81" y="241.25"/>
-          <use href="#g3" x="736.53" y="241.25"/>
-          <use href="#g22" x="741.13" y="241.25"/>
-          <use href="#g4" x="746.62" y="241.25"/>
-          <use href="#g10" x="750.46" y="241.25"/>
-          <use href="#g5" x="755.69" y="241.25"/>
-          <use href="#g5" x="765.12" y="241.25"/>
-          <use href="#g18" x="774.4" y="241.25"/>
-          <use href="#g8" x="785.63" y="241.25"/>
-        </g>
-        <rect x="900" y="158" width="300" height="157" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g23" x="988.94" y="241.25"/>
-          <use href="#g2" x="996.86" y="241.25"/>
-          <use href="#g17" x="1004.77" y="241.25"/>
-          <use href="#g24" x="1012.63" y="241.25"/>
-          <use href="#g3" x="1018.49" y="241.25"/>
-          <use href="#g25" x="1023.24" y="241.25"/>
-          <use href="#g22" x="1030.84" y="241.25"/>
-          <use href="#g13" x="1036.19" y="241.25"/>
-          <use href="#g22" x="1043.2" y="241.25"/>
-          <use href="#g17" x="1048.47" y="241.25"/>
-          <use href="#g4" x="1056.32" y="241.25"/>
-          <use href="#g10" x="1060.16" y="241.25"/>
-          <use href="#g26" x="1065.25" y="241.25"/>
-          <use href="#g5" x="1073.71" y="241.25"/>
-          <use href="#g27" x="1082.99" y="241.25"/>
-          <use href="#g17" x="1091.18" y="241.25"/>
-          <use href="#g12" x="1098.89" y="241.25"/>
-          <use href="#g8" x="1107.21" y="241.25"/>
-        </g>
-        <rect x="0" y="315" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g0" x="97.81" y="398.75"/>
-          <use href="#g3" x="106" y="398.75"/>
-          <use href="#g19" x="110.89" y="398.75"/>
-          <use href="#g12" x="114.16" y="398.75"/>
-          <use href="#g23" x="122.27" y="398.75"/>
-          <use href="#g22" x="129.84" y="398.75"/>
-          <use href="#g20" x="135.4" y="398.75"/>
-          <use href="#g17" x="143.37" y="398.75"/>
-          <use href="#g15" x="151.08" y="398.75"/>
-          <use href="#g15" x="158.22" y="398.75"/>
-          <use href="#g4" x="165.5" y="398.75"/>
-          <use href="#g9" x="169.34" y="398.75"/>
-          <use href="#g5" x="177.82" y="398.75"/>
-          <use href="#g18" x="187.1" y="398.75"/>
-          <use href="#g8" x="198.33" y="398.75"/>
-        </g>
-        <rect x="300" y="315" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g0" x="395.13" y="398.75"/>
-          <use href="#g3" x="403.32" y="398.75"/>
-          <use href="#g19" x="408.2" y="398.75"/>
-          <use href="#g12" x="411.48" y="398.75"/>
-          <use href="#g23" x="419.58" y="398.75"/>
-          <use href="#g22" x="427.16" y="398.75"/>
-          <use href="#g20" x="432.72" y="398.75"/>
-          <use href="#g17" x="440.68" y="398.75"/>
-          <use href="#g15" x="448.4" y="398.75"/>
-          <use href="#g15" x="455.54" y="398.75"/>
-          <use href="#g4" x="462.82" y="398.75"/>
-          <use href="#g10" x="466.65" y="398.75"/>
-          <use href="#g9" x="472.03" y="398.75"/>
-          <use href="#g5" x="480.51" y="398.75"/>
-          <use href="#g18" x="489.79" y="398.75"/>
-          <use href="#g8" x="501.02" y="398.75"/>
-        </g>
-        <rect x="600" y="315" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g16" x="705.03" y="398.75"/>
-          <use href="#g25" x="712.54" y="398.75"/>
-          <use href="#g20" x="720.42" y="398.75"/>
-          <use href="#g22" x="727.99" y="398.75"/>
-          <use href="#g3" x="733.55" y="398.75"/>
-          <use href="#g13" x="738.3" y="398.75"/>
-          <use href="#g15" x="745.93" y="398.75"/>
-          <use href="#g22" x="752.79" y="398.75"/>
-          <use href="#g4" x="758.27" y="398.75"/>
-          <use href="#g9" x="762.11" y="398.75"/>
-          <use href="#g5" x="770.59" y="398.75"/>
-          <use href="#g18" x="779.88" y="398.75"/>
-          <use href="#g8" x="791.1" y="398.75"/>
-        </g>
-        <rect x="900" y="315" width="300" height="158" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g16" x="1000.31" y="398.75"/>
-          <use href="#g25" x="1007.82" y="398.75"/>
-          <use href="#g20" x="1015.7" y="398.75"/>
-          <use href="#g22" x="1023.27" y="398.75"/>
-          <use href="#g3" x="1028.83" y="398.75"/>
-          <use href="#g13" x="1033.58" y="398.75"/>
-          <use href="#g15" x="1041.21" y="398.75"/>
-          <use href="#g22" x="1048.07" y="398.75"/>
-          <use href="#g4" x="1053.55" y="398.75"/>
-          <use href="#g11" x="1057.25" y="398.75"/>
-          <use href="#g5" x="1065.92" y="398.75"/>
-          <use href="#g5" x="1075.34" y="398.75"/>
-          <use href="#g18" x="1084.62" y="398.75"/>
-          <use href="#g8" x="1095.85" y="398.75"/>
-        </g>
-        <rect x="0" y="473" width="300" height="157" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g15" x="109.56" y="556.25"/>
-          <use href="#g13" x="116.9" y="556.25"/>
-          <use href="#g22" x="123.91" y="556.25"/>
-          <use href="#g2" x="129.32" y="556.25"/>
-          <use href="#g3" x="137.37" y="556.25"/>
-          <use href="#g13" x="142.11" y="556.25"/>
-          <use href="#g22" x="149.13" y="556.25"/>
-          <use href="#g17" x="154.39" y="556.25"/>
-          <use href="#g4" x="162.24" y="556.25"/>
-          <use href="#g5" x="166.08" y="556.25"/>
-          <use href="#g18" x="175.36" y="556.25"/>
-          <use href="#g8" x="186.59" y="556.25"/>
-        </g>
-        <rect x="300" y="473" width="300" height="157" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g15" x="400.59" y="556.25"/>
-          <use href="#g13" x="407.93" y="556.25"/>
-          <use href="#g22" x="414.94" y="556.25"/>
-          <use href="#g2" x="420.35" y="556.25"/>
-          <use href="#g3" x="428.4" y="556.25"/>
-          <use href="#g13" x="433.14" y="556.25"/>
-          <use href="#g22" x="440.16" y="556.25"/>
-          <use href="#g17" x="445.42" y="556.25"/>
-          <use href="#g4" x="453.28" y="556.25"/>
-          <use href="#g11" x="456.97" y="556.25"/>
-          <use href="#g5" x="465.64" y="556.25"/>
-          <use href="#g5" x="475.06" y="556.25"/>
-          <use href="#g18" x="484.34" y="556.25"/>
-          <use href="#g8" x="495.57" y="556.25"/>
-        </g>
-        <rect x="600" y="473" width="300" height="157" fill="#fff" fill-opacity=".235"/>
-        <g fill="#000">
-          <use href="#g25" x="708.09" y="556.25"/>
-          <use href="#g6" x="715.98" y="556.25"/>
-          <use href="#g13" x="724.36" y="556.25"/>
-          <use href="#g16" x="731.99" y="556.25"/>
-          <use href="#g19" x="739.5" y="556.25"/>
-          <use href="#g22" x="742.35" y="556.25"/>
-          <use href="#g14" x="747.7" y="556.25"/>
-          <use href="#g4" x="755.22" y="556.25"/>
-          <use href="#g9" x="759.05" y="556.25"/>
-          <use href="#g5" x="767.54" y="556.25"/>
-          <use href="#g18" x="776.82" y="556.25"/>
-          <use href="#g8" x="788.05" y="556.25"/>
-        </g>
+      <g clip-path="url(#cp79)">
+        <use href="#bd76"/>
       </g>
     </g>
   </g>

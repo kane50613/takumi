@@ -175,7 +175,7 @@ fn filter_markup(filter: NodeRef<'_>) -> String {
   while let Some(step) = steps.pop() {
     match step {
       Step::Open(node) => match node.data() {
-        NodeData::Text(text) => escape_into(&mut out, text),
+        NodeData::Text(text) => escape_into(&mut out, text, false),
         NodeData::Element { .. } => {
           let Some(name) = node
             .svg_element_name()
@@ -233,7 +233,7 @@ fn write_attributes(out: &mut String, element: NodeRef<'_>, skip_id: bool) {
     out.push_str(prefix);
     out.push_str(&attribute.local);
     out.push_str("=\"");
-    escape_into(out, &attribute.value);
+    escape_into(out, &attribute.value, true);
     out.push('"');
   }
 }
@@ -247,14 +247,19 @@ fn is_xml_name(name: &str) -> bool {
       .all(|character| character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | '.'))
 }
 
-/// Appends `text` to `out` with the characters XML gives meaning escaped.
-fn escape_into(out: &mut String, text: &str) {
+/// Appends `text` to `out` with the characters XML gives meaning escaped. In an `attribute` those
+/// include the white space an XML reader turns into spaces.
+/// <https://www.w3.org/TR/xml/#AVNormalize>
+fn escape_into(out: &mut String, text: &str, attribute: bool) {
   for character in text.chars() {
     match character {
       '&' => out.push_str("&amp;"),
       '<' => out.push_str("&lt;"),
       '>' => out.push_str("&gt;"),
       '"' => out.push_str("&quot;"),
+      '\t' if attribute => out.push_str("&#9;"),
+      '\n' if attribute => out.push_str("&#10;"),
+      '\r' => out.push_str("&#13;"),
       _ => out.push(character),
     }
   }
@@ -348,6 +353,19 @@ mod tests {
     assert_eq!(
       &*reference.markup,
       r#"<filter id="takumi-filter"><feFlood flood-color="&quot;&gt;&lt;script&gt;"/></filter>"#
+    );
+  }
+
+  #[test]
+  fn white_space_in_an_attribute_reads_back_the_same() {
+    let reference = FilterReference::from_markup(
+      r#"<filter><feFlood result="a&#9;b"/><feOffset in="a&#9;b" dx="2"/></filter>"#,
+    )
+    .unwrap();
+
+    assert_eq!(
+      &*reference.markup,
+      r#"<filter id="takumi-filter"><feFlood result="a&#9;b"/><feOffset in="a&#9;b" dx="2"/></filter>"#
     );
   }
 

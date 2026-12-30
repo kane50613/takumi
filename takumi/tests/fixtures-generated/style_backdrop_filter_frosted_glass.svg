@@ -1,31 +1,28 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
+<g id="bd1">
   <clipPath id="cp0">
     <path d="M0 0H1200V630H0Z"/>
   </clipPath>
   <g clip-path="url(#cp0)">
     <use href="#i0" transform="matrix(9.375 0 0 9.375 0 -285)"/>
   </g>
-  <clipPath id="cp1">
+</g>
+  <clipPath id="cp2">
     <path d="M413.56 212.5h372.88c13.25 0 24 10.75 24 24v157c0 13.25-10.75 24-24 24h-372.88c-13.25 0-24-10.75-24-24v-157c0-13.25 10.75-24 24-24Z"/>
   </clipPath>
-  <g clip-path="url(#cp1)">
-    <filter id="ft2" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB">
+  <g clip-path="url(#cp2)">
+    <filter id="ft3" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB">
       <feGaussianBlur in="SourceGraphic" stdDeviation="16" result="f0"/>
       <feComponentTransfer in="f0">
         <feFuncA type="discrete" tableValues="1"/>
       </feComponentTransfer>
     </filter>
-    <g filter="url(#ft2)">
-      <clipPath id="cp3">
+    <g filter="url(#ft3)">
+      <clipPath id="cp4">
         <path d="M413.56 212.5h372.88c13.25 0 24 10.75 24 24v157c0 13.25-10.75 24-24 24h-372.88c-13.25 0-24-10.75-24-24v-157c0-13.25 10.75-24 24-24Z"/>
       </clipPath>
-      <g clip-path="url(#cp3)">
-        <clipPath id="cp4">
-          <path d="M0 0H1200V630H0Z"/>
-        </clipPath>
-        <g clip-path="url(#cp4)">
-          <use href="#i0" transform="matrix(9.375 0 0 9.375 0 -285)"/>
-        </g>
+      <g clip-path="url(#cp4)">
+        <use href="#bd1"/>
       </g>
     </g>
   </g>
