@@ -306,10 +306,10 @@ struct ResolvedSource {
 
 impl ResolvedSource {
   /// The bytes as a source when `bytes` resolve to them and a face holds them.
-  fn matching(&self, bytes: &[u8], digest: &OnceCell<u128>) -> Option<FontSource<'static>> {
+  fn matching(&self, bytes: &[u8], digest: &mut Option<u128>) -> Option<FontSource<'static>> {
     let data = self.data.upgrade()?;
     let is_same = match self.digest {
-      Some(resolved) => *digest.get_or_init(|| xxh3_128(bytes)) == resolved,
+      Some(resolved) => *digest.get_or_insert_with(|| xxh3_128(bytes)) == resolved,
       None => (*data).as_ref() == bytes,
     };
 
@@ -616,13 +616,13 @@ impl Fonts {
   /// `font` resolved to the bytes a face from the same source holds, decoding nothing.
   pub fn resolved(&self, font: &FontResource<'_>) -> Option<FontResource<'static>> {
     let bytes = font.source.as_ref();
-    let digest = OnceCell::new();
+    let mut digest = None;
     let source = self
       .registry
       .resolved_sources
       .get(&bytes.len())?
       .iter()
-      .find_map(|resolved| resolved.matching(bytes, &digest))?;
+      .find_map(|resolved| resolved.matching(bytes, &mut digest))?;
 
     Some(FontResource {
       source,

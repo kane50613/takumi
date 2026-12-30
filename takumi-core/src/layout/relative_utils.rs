@@ -44,7 +44,7 @@ pub(crate) fn compute_relative_offset(
   let inset = |length: &Length, basis: Option<f32>| match (length, basis) {
     (Length::Auto, _) => None,
     (length, None) if length.has_percentage() => None,
-    (length, basis) => Some(length.to_px(&node.context.sizing, basis.unwrap_or(0.0))),
+    (length, basis) => Some(length.used_px(node.context.zoom(), basis.unwrap_or(0.0))),
   };
   let surround = &style.surround_data;
   let (left, right) = (

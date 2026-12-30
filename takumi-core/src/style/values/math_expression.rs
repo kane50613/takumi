@@ -22,7 +22,6 @@ use std::{
 };
 
 use crate::{
-  layout::layout_style::LayoutLength,
   math::clamp_to_finite,
   style::{
     Length, SizingContext, ToCss,
@@ -974,18 +973,8 @@ impl MathExpr {
       })
   }
 
-  /// The length layout resolves against `sizing`, Blink's `ConvertToLength`: device px without a
-  /// percentage, a fraction of the basis for a percentage alone, and a computed calculation
-  /// otherwise.
-  pub(crate) fn to_layout_length(&self, sizing: &SizingContext) -> LayoutLength {
-    match self.convert(Lengths::Device(sizing)) {
-      Converted::Fixed(px) => LayoutLength::Fixed(px),
-      Converted::Percent(percent) => LayoutLength::Percent(percent / 100.0),
-      Converted::Calculated(value) => LayoutLength::Calculated(value),
-    }
-  }
-
-  /// The computed length against `sizing`, as [`Self::to_layout_length`] in CSS px.
+  /// The computed length against `sizing`, Blink's `ConvertToLength` in CSS px: a length without a
+  /// percentage, a percentage alone, or a calculation.
   pub(crate) fn make_computed(&self, sizing: &SizingContext) -> Length {
     match self.convert(Lengths::Css(sizing)) {
       Converted::Fixed(px) => Length::Px(px),

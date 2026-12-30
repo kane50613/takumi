@@ -3,7 +3,7 @@
 use crate::layout::{bfc_rect::BfcRect, floats_utils::Float};
 
 /// Blink's `ExclusionArea`: a float's margin box.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Hash)]
 pub(crate) struct ExclusionArea {
   pub(crate) rect: BfcRect,
   /// `Left` or `Right`, resolved against the containing block's direction.

@@ -17,8 +17,7 @@ use crate::{
   style::{
     AbsoluteColor, BackgroundImage, BackgroundOrigin, BackgroundRepeat, BackgroundRepeatStyle,
     BackgroundSize, BlendMode, BorderCollapse, BorderStyle, BoxDecorationBreak, CompositeOperator,
-    ComputedStyle, IntrinsicSizing, Length, MaskBox, PositionValue, SizingContext,
-    repeated_list_value,
+    ComputedStyle, IntrinsicSizing, Length, MaskBox, PositionValue, repeated_list_value,
   },
 };
 
@@ -146,7 +145,7 @@ impl<'s> FillLayers<'s> {
 
         Some(BackgroundLayer {
           image,
-          tiling: layer.tiling(paint_context, &context.sizing)?,
+          tiling: layer.tiling(paint_context, context.zoom())?,
           blend_mode: repeated_list_value(self.blend_modes, index),
           composite,
           clip: mask_clip,
@@ -222,7 +221,7 @@ impl LayerImage {
     };
 
     Self {
-      natural: natural.scale(&context.sizing),
+      natural: natural.scale(context.zoom()),
       bitmap_size,
     }
   }
@@ -620,7 +619,7 @@ impl FillLayer {
     &self,
     exact: [LayoutUnit; 2],
     snapped: [LayoutUnit; 2],
-    sizing: &SizingContext,
+    zoom: f32,
   ) -> [LayoutUnit; 2] {
     let natural = self.image.natural;
     let ratio = natural
@@ -655,8 +654,8 @@ impl FillLayer {
 
     let area = if natural.is_none() { snapped } else { exact };
     let mut tile = [
-      width.value_for(sizing, area[0]),
-      height.value_for(sizing, area[1]),
+      width.value_for(zoom, area[0]),
+      height.value_for(zoom, area[1]),
     ];
 
     match self.auto_axes() {
@@ -696,11 +695,7 @@ impl FillLayer {
   /// Blink's `BackgroundImageGeometry::Calculate` for a layer that is not `fixed` and a box with no
   /// `border-shape`, then the tiles `DrawTiledBackground` and `OptimizeToSingleTileDraw` draw, or
   /// `None` where nothing paints.
-  fn tiling(
-    &self,
-    context: &BoxBackgroundPaintContext,
-    sizing: &SizingContext,
-  ) -> Option<ImageTiling> {
+  fn tiling(&self, context: &BoxBackgroundPaintContext, zoom: f32) -> Option<ImageTiling> {
     let axes = &context.axes;
     let origins = axes
       .each_ref()
@@ -713,7 +708,7 @@ impl FillLayer {
         .snapped()
         .size
     });
-    let natural_tile = self.tile_size(exact, snapped, sizing);
+    let natural_tile = self.tile_size(exact, snapped, zoom);
     if natural_tile.contains(&LayoutUnit::ZERO) {
       return None;
     }
@@ -750,7 +745,7 @@ impl FillLayer {
           Length::Auto => &Length::Percentage(50.0),
           length => length,
         }
-        .minimum_value_for(sizing, free)
+        .minimum_value_for(zoom, free)
           - axis.positioning_offset
       };
       let tile = tile[at];
@@ -951,10 +946,7 @@ fn axis_origin(phase: f32, step: f32, index: i64) -> f32 {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::{
-    style::{BackgroundRepeats, BackgroundSizes, FromCssStr, PositionValues},
-    viewport::Viewport,
-  };
+  use crate::style::{BackgroundRepeats, BackgroundSizes, FromCssStr, PositionValues};
 
   fn layer(size: &str, position: &str, repeat: &str, natural: IntrinsicSizing) -> FillLayer {
     FillLayer {
@@ -987,12 +979,7 @@ mod tests {
     fill_layer: &FillLayer,
     paint_context: &BoxBackgroundPaintContext,
   ) -> Option<ImageTiling> {
-    fill_layer.tiling(
-      paint_context,
-      &SizingContext::builder()
-        .viewport(Viewport::new((1200, 630)))
-        .build(),
-    )
+    fill_layer.tiling(paint_context, 1.0)
   }
 
   /// The block-axis tile origins of `fill_layer` on the last fragment, 100px tall, of a box 300px

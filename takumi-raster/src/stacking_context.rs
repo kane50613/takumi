@@ -12,8 +12,8 @@ use crate::{
   draw_table_box_shell, filter_image,
   layout::tree::BoxRef,
   style::{
-    Affine, BlendMode, Filter, ImageScalingAlgorithm, MapDirection, map_filter_bounds,
-    map_filter_bounds_in_layer,
+    Affine, BlendMode, Filter, ImageScalingAlgorithm, MapDirection, map_filter_bounds_at,
+    map_filter_bounds_in_layer_at,
   },
 };
 
@@ -245,10 +245,10 @@ impl<'s> ScenePainter<'s, '_> {
         };
         let reference_box = content.and_then(|bounds| bounds.mapped(inverse));
         let source = reference_box.unwrap_or(visible);
-        let read = map_filter_bounds_in_layer(
+        let read = map_filter_bounds_in_layer_at(
           &style.misc1_data.filter,
           visible,
-          &render.sizing,
+          render.zoom(),
           scale,
           source,
           MapDirection::Reverse,
@@ -451,11 +451,11 @@ fn layer_placement(
   render: &BoxStyle,
   transform: Affine,
 ) -> Option<Placement> {
-  let read = map_filter_bounds(
+  let read = map_filter_bounds_at(
     &render.style.misc1_data.filter,
     viewport.bounds(),
     content,
-    &render.sizing,
+    render.zoom(),
     transform,
     MapDirection::Reverse,
   );
@@ -467,9 +467,10 @@ fn layer_placement(
 mod tests {
   use std::error::Error;
 
+  use super::paint_scene;
   use crate::{
-    Bitmap, Fonts, RenderOptions, canvas::LAYER_PIXELS, layout::node::Node, mul_div_255, render,
-    style::Style, viewport::Viewport,
+    Bitmap, Canvas, Fonts, RenderOptions, geometry::Size, layout::node::Node, mul_div_255, render,
+    scene::Scene, style::Style, viewport::Viewport,
   };
 
   type TestResult = Result<(), Box<dyn Error>>;
@@ -486,8 +487,12 @@ mod tests {
   }
 
   /// A box styled `css` in a container styled `backdrop` that fills `size`.
-  fn paint_at(size: (u32, u32), backdrop: &str, css: &str) -> Result<Bitmap, Box<dyn Error>> {
-    let fonts = Fonts::default();
+  fn boxed<'f>(
+    fonts: &'f Fonts,
+    size: (u32, u32),
+    backdrop: &str,
+    css: &str,
+  ) -> Result<RenderOptions<'f>, Box<dyn Error>> {
     let element = |css: String, children: Vec<Node>| -> Result<Node, Box<dyn Error>> {
       let style = css
         .parse::<Style>()
@@ -501,18 +506,23 @@ mod tests {
       vec![styled],
     )?;
 
-    Ok(render(
+    Ok(
       RenderOptions::builder()
         .viewport(Viewport::new(size))
         .node(root)
-        .fonts(&fonts)
+        .fonts(fonts)
         .build(),
-    )?)
+    )
   }
 
-  /// [`paint_at`] on 100 by 100 pixels.
+  /// [`boxed`] painted on 100 by 100 pixels.
   fn paint(backdrop: &str, css: &str) -> Result<Bitmap, Box<dyn Error>> {
-    paint_at((100, 100), backdrop, css)
+    Ok(render(boxed(
+      &Fonts::default(),
+      (100, 100),
+      backdrop,
+      css,
+    )?)?)
   }
 
   #[test]
@@ -548,11 +558,12 @@ mod tests {
   /// filters all of it.
   #[test]
   fn a_backdrop_wider_than_the_max_texture_size_filters_whole() -> TestResult {
-    let image = paint_at(
+    let image = render(boxed(
+      &Fonts::default(),
       (9000, 100),
       "background-color: white",
       "left: 0; top: 0; width: 100%; height: 100%; backdrop-filter: brightness(0)",
-    )?;
+    )?)?;
 
     assert_eq!(image.get_pixel(8999, 50)[..3], [0, 0, 0]);
 
@@ -808,12 +819,15 @@ mod tests {
       "opacity: 0.5; width: 9px; height: 9px; background-color: #ff0000",
       "filter: blur(2px); width: 9px; height: 9px; background-color: #ff0000",
     ] {
-      LAYER_PIXELS.set(0);
+      let fonts = Fonts::default();
+      let css = format!("left: -50px; top: 0; {style}");
+      let options = boxed(&fonts, (100, 100), "", &css)?;
+      let scene = Scene::lay_out(options.into_render_tree(), Viewport::new((100, 100)), true)?;
+      let mut canvas = Canvas::new(Size::new(100, 100));
 
-      let image = paint("", &format!("left: -50px; top: 0; {style}"))?;
-
-      assert!(image.as_raw().iter().all(|&byte| byte == 0));
-      assert_eq!(LAYER_PIXELS.get(), 0, "{style}");
+      paint_scene(&scene, &mut canvas)?;
+      assert_eq!(canvas.layer_pixels, 0, "{style}");
+      assert!(canvas.into_inner()?.as_raw().iter().all(|&byte| byte == 0));
     }
     Ok(())
   }

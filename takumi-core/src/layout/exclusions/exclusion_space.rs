@@ -2,9 +2,13 @@
 //! without `shape-outside` or initial letters.
 
 use std::{
-  cell::{Ref, RefCell},
+  hash::{Hash, Hasher},
+  iter::successors,
+  mem::take,
   rc::Rc,
 };
+
+use xxhash_rust::xxh3::Xxh3Default;
 
 use super::{exclusion_area::ExclusionArea, layout_opportunity::LayoutOpportunity};
 use crate::{
@@ -17,7 +21,7 @@ use crate::{
 };
 
 /// The floats touching one side of an open shelf.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 struct Edge(Vec<(LayoutUnit, LayoutUnit)>);
 
 impl Edge {
@@ -41,7 +45,7 @@ impl Edge {
   }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 struct Shelf {
   space: LayoutOpportunity,
   left: Edge,
@@ -124,7 +128,7 @@ impl Shelf {
 }
 
 /// Once closed, the two lists of floats reduce to one exclusive bound on query starts.
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 struct ClosedArea {
   rect: BfcRect,
   until: LayoutUnit,
@@ -142,6 +146,20 @@ impl DerivedGeometry {
     Self {
       shelves: vec![Shelf::default()],
       areas: Vec::new(),
+      block_offset_limit,
+    }
+  }
+
+  /// A copy for the queries that start at `block_offset_limit` or below.
+  fn below(&self, block_offset_limit: LayoutUnit) -> Self {
+    Self {
+      shelves: self.shelves.clone(),
+      areas: self
+        .areas
+        .iter()
+        .filter(|area| area.until > block_offset_limit)
+        .copied()
+        .collect(),
       block_offset_limit,
     }
   }
@@ -231,51 +249,64 @@ impl DerivedGeometry {
   }
 }
 
-/// The first `len` exclusions of an array copies share, as Blink's `ExclusionSpaceInternal` does.
+/// The exclusions, the latest first. Copies of a space share the ones they both have, as copies of
+/// Blink's `ExclusionSpaceInternal` do, and nothing changes one that is in.
 #[derive(Debug, Clone, Default)]
-struct Exclusions {
-  /// In ascending block start order.
-  shared: Option<Rc<RefCell<Vec<ExclusionArea>>>>,
-  len: usize,
+struct Exclusions(Option<Rc<Exclusion>>);
+
+#[derive(Debug)]
+struct Exclusion {
+  area: ExclusionArea,
+  earlier: Exclusions,
+  /// The hash of it and of every exclusion before it, by which spaces compare.
+  digest: u64,
 }
 
 impl Exclusions {
   fn is_empty(&self) -> bool {
-    self.len == 0
+    self.0.is_none()
   }
 
-  fn get(&self) -> Option<Ref<'_, [ExclusionArea]>> {
-    let shared = self.shared.as_ref()?;
-
-    Some(Ref::map(shared.borrow(), |areas| &areas[..self.len]))
+  fn digest(&self) -> u64 {
+    self.0.as_ref().map_or(0, |latest| latest.digest)
   }
 
-  /// Blink's `ExclusionSpaceInternal::Add` of `exclusion` to the array: in place at its end, as the
-  /// one an earlier layout pass added there, or else onto a copy of what this one sees.
-  fn push(&mut self, exclusion: ExclusionArea) {
-    let Some(shared) = &self.shared else {
-      self.shared = Some(Rc::new(RefCell::new(vec![exclusion])));
-      self.len = 1;
-      return;
-    };
-    let mut areas = shared.borrow_mut();
+  /// From the latest to the first, whose block starts only descend.
+  fn iter(&self) -> impl Iterator<Item = &ExclusionArea> {
+    successors(self.0.as_deref(), |exclusion| {
+      exclusion.earlier.0.as_deref()
+    })
+    .map(|exclusion| &exclusion.area)
+  }
 
-    if areas.len() == self.len {
-      areas.push(exclusion);
-    } else if areas[self.len] != exclusion {
-      let mut copy = areas[..self.len].to_vec();
+  /// Blink's `ExclusionSpaceInternal::Add`.
+  fn push(&mut self, area: ExclusionArea) {
+    let mut hasher = Xxh3Default::new();
 
-      copy.push(exclusion);
-      drop(areas);
-      self.shared = Some(Rc::new(RefCell::new(copy)));
+    hasher.write_u64(self.digest());
+    area.hash(&mut hasher);
+    self.0 = Some(Rc::new(Exclusion {
+      area,
+      digest: hasher.finish(),
+      earlier: take(self),
+    }));
+  }
+}
+
+/// Drops the ones before it in a loop, since thousands of floats would nest too deep to recurse.
+impl Drop for Exclusion {
+  fn drop(&mut self) {
+    let mut next = self.earlier.0.take();
+
+    while let Some(mut exclusion) = next.and_then(|exclusion| Rc::try_unwrap(exclusion).ok()) {
+      next = exclusion.earlier.0.take();
     }
-    self.len += 1;
   }
 }
 
 /// Blink's `ExclusionSpace`: the floats of a block formatting context, queried for the space
 /// they leave.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct ExclusionSpace {
   exclusions: Exclusions,
   /// The lowest block end of the left and right floats, for clearance.
@@ -287,7 +318,8 @@ pub(crate) struct ExclusionSpace {
   /// floats a page broke before or inside.
   #[cfg(feature = "fragmentation")]
   float_breaks: FloatBreaks,
-  derived_geometry: RefCell<Option<DerivedGeometry>>,
+  /// Blink's `derived_geometry_`, which copies share until one of them adds a float.
+  derived_geometry: Option<Rc<DerivedGeometry>>,
 }
 
 /// The left and right floats a page broke before or inside.
@@ -300,23 +332,7 @@ struct FloatBreaks {
   inside_right: bool,
 }
 
-/// Blink's copy constructor, which moves the derived geometry to the copy, where it is more likely
-/// to be used next.
-impl Clone for ExclusionSpace {
-  fn clone(&self) -> Self {
-    Self {
-      exclusions: self.exclusions.clone(),
-      left_clear_offset: self.left_clear_offset,
-      right_clear_offset: self.right_clear_offset,
-      last_float_block_start: self.last_float_block_start,
-      #[cfg(feature = "fragmentation")]
-      float_breaks: self.float_breaks,
-      derived_geometry: RefCell::new(self.derived_geometry.take()),
-    }
-  }
-}
-
-/// Blink's `operator==`: copies of the same exclusions, compared by the array they share.
+/// Blink's `operator==`: the same exclusions, compared by their hash.
 impl PartialEq for ExclusionSpace {
   fn eq(&self, other: &Self) -> bool {
     if self.exclusions.is_empty() && other.exclusions.is_empty() {
@@ -326,11 +342,7 @@ impl PartialEq for ExclusionSpace {
     if self.float_breaks != other.float_breaks {
       return false;
     }
-    self.exclusions.len == other.exclusions.len
-      && match (&self.exclusions.shared, &other.exclusions.shared) {
-        (Some(shared), Some(other_shared)) => Rc::ptr_eq(shared, other_shared),
-        _ => false,
-      }
+    self.exclusions.digest() == other.exclusions.digest()
   }
 }
 
@@ -382,8 +394,17 @@ impl ExclusionSpace {
       Float::None => {}
     }
 
-    if let Some(derived_geometry) = self.derived_geometry.get_mut() {
-      derived_geometry.add(&exclusion);
+    if let Some(shared) = &mut self.derived_geometry {
+      if let Some(geometry) = Rc::get_mut(shared) {
+        geometry.add(&exclusion);
+      } else {
+        // Another space reads it too. No later float starts above this one, so what ends above it
+        // stays behind.
+        let mut geometry = shared.below(exclusion_block_offset);
+
+        geometry.add(&exclusion);
+        *shared = Rc::new(geometry);
+      }
     }
 
     self.exclusions.push(exclusion);
@@ -392,7 +413,7 @@ impl ExclusionSpace {
   /// Blink's `FindLayoutOpportunity`: within the area from `offset`, `available_inline_size`
   /// wide, the first opportunity at least `minimum_inline_size` wide.
   pub(crate) fn find_layout_opportunity(
-    &self,
+    &mut self,
     offset: BfcOffset,
     available_inline_size: LayoutUnit,
     direction: TextDirection,
@@ -409,21 +430,20 @@ impl ExclusionSpace {
       ));
     }
 
-    self.with_derived_geometry(offset.block_offset, |geometry| {
-      geometry
-        .opportunities(offset, available_inline_size, direction)
-        .find(|o| {
-          let width = o.rect.inline_size();
-          width >= minimum_inline_size
-            || (width == available_inline_size && o.rect.line_start_offset() == offset.line_offset)
-        })
-        .unwrap_or_default()
-    })
+    self
+      .derived_geometry(offset.block_offset)
+      .opportunities(offset, available_inline_size, direction)
+      .find(|o| {
+        let width = o.rect.inline_size();
+        width >= minimum_inline_size
+          || (width == available_inline_size && o.rect.line_start_offset() == offset.line_offset)
+      })
+      .unwrap_or_default()
   }
 
   /// Blink's `AllLayoutOpportunities`.
   pub(crate) fn all_layout_opportunities(
-    &self,
+    &mut self,
     offset: BfcOffset,
     available_inline_size: LayoutUnit,
     direction: TextDirection,
@@ -438,11 +458,10 @@ impl ExclusionSpace {
       ))];
     }
 
-    self.with_derived_geometry(offset.block_offset, |geometry| {
-      geometry
-        .opportunities(offset, available_inline_size, direction)
-        .collect()
-    })
+    self
+      .derived_geometry(offset.block_offset)
+      .opportunities(offset, available_inline_size, direction)
+      .collect()
   }
 
   /// Blink's `ClearanceOffset`.
@@ -513,53 +532,38 @@ impl ExclusionSpace {
 
   /// Blink's `GetDerivedGeometry`: the geometry valid from `block_offset_limit`, rebuilt from the
   /// highest exclusion past the others above it.
-  fn with_derived_geometry<R>(
-    &self,
-    block_offset_limit: LayoutUnit,
-    query: impl FnOnce(&DerivedGeometry) -> R,
-  ) -> R {
-    let mut derived_geometry = self.derived_geometry.borrow_mut();
-
+  fn derived_geometry(&mut self, block_offset_limit: LayoutUnit) -> &DerivedGeometry {
     // Built for a higher limit, it does not cover this one.
-    if derived_geometry
+    if self
+      .derived_geometry
       .as_ref()
       .is_some_and(|geometry| block_offset_limit < geometry.block_offset_limit)
     {
-      *derived_geometry = None;
+      self.derived_geometry = None;
     }
 
-    let geometry = derived_geometry.get_or_insert_with(|| {
-      let shared = self.exclusions.get();
-      let exclusions = shared.as_deref().unwrap_or_default();
-      // The first exclusion starting at or after the limit.
-      let mut index = exclusions
-        .partition_point(|exclusion| exclusion.rect.block_start_offset() < block_offset_limit);
-      let limit = if index == 0 {
-        LayoutUnit::MIN
-      } else {
-        // The highest exclusion past the others.
-        loop {
-          index -= 1;
+    self.derived_geometry.get_or_insert_with(|| {
+      let mut exclusions = Vec::new();
+      let mut limit = LayoutUnit::MIN;
 
-          if index == 0 || exclusions[index].is_past_other_exclusions {
+      for exclusion in self.exclusions.iter() {
+        exclusions.push(exclusion);
+        if exclusion.rect.block_start_offset() < block_offset_limit {
+          limit = exclusion.rect.block_start_offset();
+          if exclusion.is_past_other_exclusions {
             break;
           }
         }
+      }
 
-        debug_assert!(exclusions[index].rect.block_start_offset() <= block_offset_limit);
-
-        exclusions[index].rect.block_start_offset()
-      };
       let mut geometry = DerivedGeometry::new(limit);
 
-      for exclusion in &exclusions[index..] {
+      for exclusion in exclusions.into_iter().rev() {
         geometry.add(exclusion);
       }
 
-      geometry
-    });
-
-    query(geometry)
+      Rc::new(geometry)
+    })
   }
 }
 
@@ -600,7 +604,7 @@ mod tests {
 
   /// Each opportunity's start and end, as Blink's `TEST_OPPORTUNITY` compares them.
   fn all(
-    space: &ExclusionSpace,
+    space: &mut ExclusionSpace,
     start: (i32, i32),
     available_size: i32,
     direction: TextDirection,
@@ -635,18 +639,18 @@ mod tests {
 
   #[test]
   fn empty() {
-    let space = ExclusionSpace::default();
+    let mut space = ExclusionSpace::default();
 
     assert_eq!(
-      all(&space, (0, 0), 100, TextDirection::Ltr),
+      all(&mut space, (0, 0), 100, TextDirection::Ltr),
       [((0, 0), (100, MAX))]
     );
     assert_eq!(
-      all(&space, (-30, -100), 50, TextDirection::Ltr),
+      all(&mut space, (-30, -100), 50, TextDirection::Ltr),
       [((-30, -100), (20, MAX))]
     );
     assert_eq!(
-      all(&space, (30, 100), 50, TextDirection::Ltr),
+      all(&mut space, (30, 100), 50, TextDirection::Ltr),
       [((30, 100), (80, MAX))]
     );
   }
@@ -696,7 +700,7 @@ mod tests {
     add(&mut space, (10, 20), (60, 90), Float::Left);
 
     assert_eq!(
-      all(&space, (0, 0), 100, TextDirection::Ltr),
+      all(&mut space, (0, 0), 100, TextDirection::Ltr),
       [
         ((0, 0), (100, 20)),
         ((60, 0), (100, MAX)),
@@ -704,7 +708,7 @@ mod tests {
       ]
     );
     assert_eq!(
-      all(&space, (-10, -100), 100, TextDirection::Ltr),
+      all(&mut space, (-10, -100), 100, TextDirection::Ltr),
       [
         ((-10, -100), (90, 20)),
         ((60, -100), (90, MAX)),
@@ -713,7 +717,7 @@ mod tests {
     );
     // A zero-width opportunity on the right.
     assert_eq!(
-      all(&space, (10, 10), 50, TextDirection::Ltr),
+      all(&mut space, (10, 10), 50, TextDirection::Ltr),
       [
         ((10, 10), (60, 20)),
         ((60, 10), (60, MAX)),
@@ -722,7 +726,7 @@ mod tests {
     );
     // The right opportunity outside the area is zero-width too.
     assert_eq!(
-      all(&space, (10, 10), 49, TextDirection::Ltr),
+      all(&mut space, (10, 10), 49, TextDirection::Ltr),
       [
         ((10, 10), (59, 20)),
         ((60, 10), (60, MAX)),
@@ -739,7 +743,7 @@ mod tests {
     add(&mut space, (100, 75), (400, 150), Float::Right);
 
     assert_eq!(
-      all(&space, (0, 0), 400, TextDirection::Ltr),
+      all(&mut space, (0, 0), 400, TextDirection::Ltr),
       [
         ((150, 0), (400, 75)),
         ((0, 75), (100, MAX)),
@@ -759,7 +763,7 @@ mod tests {
     add(&mut space, (50, 25), (70, 35), Float::Right);
 
     assert_eq!(
-      all(&space, (0, 0), 80, TextDirection::Ltr),
+      all(&mut space, (0, 0), 80, TextDirection::Ltr),
       [
         ((20, 0), (65, 25)),
         ((30, 0), (50, MAX)),
@@ -780,7 +784,7 @@ mod tests {
     add(&mut space, (70, 25), (90, 35), Float::Right);
 
     assert_eq!(
-      all(&space, (0, 0), 80, TextDirection::Ltr),
+      all(&mut space, (0, 0), 80, TextDirection::Ltr),
       [
         ((20, 0), (65, MAX)),
         ((0, 15), (80, 25)),
@@ -800,7 +804,7 @@ mod tests {
     add(&mut space, (10, 15), (30, 25), Float::Left);
 
     assert_eq!(
-      all(&space, (30, 15), 30, TextDirection::Ltr),
+      all(&mut space, (30, 15), 30, TextDirection::Ltr),
       [
         ((30, 15), (60, MAX)),
         ((30, 25), (60, MAX)),
@@ -816,7 +820,7 @@ mod tests {
     add(&mut space, (0, 0), (100, 10), Float::Left);
 
     assert_eq!(
-      all(&space, (0, 0), 100, TextDirection::Ltr),
+      all(&mut space, (0, 0), 100, TextDirection::Ltr),
       [((100, 0), (100, MAX)), ((0, 10), (100, MAX))]
     );
   }
@@ -828,11 +832,11 @@ mod tests {
     add(&mut space, (0, 0), (120, 10), Float::Left);
 
     assert_eq!(
-      all(&space, (0, 0), 100, TextDirection::Ltr),
+      all(&mut space, (0, 0), 100, TextDirection::Ltr),
       [((120, 0), (120, MAX)), ((0, 10), (100, MAX))]
     );
     assert_eq!(
-      all(&space, (0, 0), 100, TextDirection::Rtl),
+      all(&mut space, (0, 0), 100, TextDirection::Rtl),
       [((100, 0), (100, MAX)), ((0, 10), (100, MAX))]
     );
   }
@@ -844,11 +848,11 @@ mod tests {
     add(&mut space, (-20, 0), (100, 10), Float::Right);
 
     assert_eq!(
-      all(&space, (0, 0), 100, TextDirection::Ltr),
+      all(&mut space, (0, 0), 100, TextDirection::Ltr),
       [((0, 0), (0, MAX)), ((0, 10), (100, MAX))]
     );
     assert_eq!(
-      all(&space, (0, 0), 100, TextDirection::Rtl),
+      all(&mut space, (0, 0), 100, TextDirection::Rtl),
       [((-20, 0), (-20, MAX)), ((0, 10), (100, MAX))]
     );
   }

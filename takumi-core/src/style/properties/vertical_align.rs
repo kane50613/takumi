@@ -68,10 +68,10 @@ impl Default for ResolvedVerticalAlign {
 impl VerticalAlign {
   /// Resolves a length against the box's own `line_height` in pixels, which a percentage refers
   /// to.
-  pub fn resolve(self, sizing: &SizingContext, line_height: f32) -> ResolvedVerticalAlign {
+  pub fn resolve(self, zoom: f32, line_height: f32) -> ResolvedVerticalAlign {
     match self {
       Self::Keyword(keyword) => ResolvedVerticalAlign::Keyword(keyword),
-      Self::Length(length) => ResolvedVerticalAlign::Shift(length.to_px(sizing, line_height)),
+      Self::Length(length) => ResolvedVerticalAlign::Shift(length.used_px(zoom, line_height)),
     }
   }
 }
@@ -93,26 +93,7 @@ impl_css_enum! {
 
 #[cfg(test)]
 mod tests {
-
   use super::*;
-  use crate::viewport::Viewport;
-
-  fn sizing() -> SizingContext {
-    SizingContext::builder()
-      .viewport(Viewport {
-        size: (200, 100).into(),
-        font_size: 16.0,
-        device_pixel_ratio: 2.0,
-        media_target: Default::default(),
-        unit_reference: None,
-        color_scheme: Default::default(),
-      })
-      .font_size(10.0)
-      .line_height(0.0)
-      .ch(16.0 / 2.0)
-      .ex(16.0 / 2.0)
-      .build()
-  }
 
   #[test]
   fn parse_keywords_and_length_percentage() {
@@ -136,14 +117,14 @@ mod tests {
 
   #[test]
   fn resolve_length_to_shift_px() {
-    let resolved = VerticalAlign::Length(Length::Px(8.0)).resolve(&sizing(), 18.0);
+    let resolved = VerticalAlign::Length(Length::Px(8.0)).resolve(2.0, 18.0);
 
     assert_eq!(resolved, ResolvedVerticalAlign::Shift(16.0));
   }
 
   #[test]
   fn resolve_percentage_against_the_line_height() {
-    let resolved = VerticalAlign::Length(Length::Percentage(50.0)).resolve(&sizing(), 18.0);
+    let resolved = VerticalAlign::Length(Length::Percentage(50.0)).resolve(2.0, 18.0);
 
     assert_eq!(resolved, ResolvedVerticalAlign::Shift(9.0));
   }
@@ -152,7 +133,7 @@ mod tests {
   fn resolve_keeps_keywords_for_the_line_box() {
     for keyword in [VerticalAlignKeyword::Sub, VerticalAlignKeyword::Middle] {
       assert_eq!(
-        VerticalAlign::Keyword(keyword).resolve(&sizing(), 18.0),
+        VerticalAlign::Keyword(keyword).resolve(2.0, 18.0),
         ResolvedVerticalAlign::Keyword(keyword)
       );
     }

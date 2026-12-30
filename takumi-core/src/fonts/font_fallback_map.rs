@@ -1,7 +1,6 @@
 //! Blink's [`FontFallbackMap`](https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/platform/fonts/font_fallback_map.cc).
 
 use std::{
-  cell::RefCell,
   hash::{Hash, Hasher},
   rc::Rc,
 };
@@ -20,20 +19,19 @@ type Bucket = Vec<(FontFallbackKey, Rc<FontFallbackList>)>;
 pub(crate) struct FontFallbackMap {
   /// The lists by a digest of their key, each bucket searched by equality, as the key's sizes
   /// are floats.
-  lists: RefCell<FxHashMap<u64, Bucket>>,
+  lists: FxHashMap<u64, Bucket>,
 }
 
 impl FontFallbackMap {
   /// Blink's `Get`.
-  pub(crate) fn get(&self, fonts: &Fonts, key: &FontFallbackKey) -> Rc<FontFallbackList> {
+  pub(crate) fn get(&mut self, fonts: &Fonts, key: &FontFallbackKey) -> Rc<FontFallbackList> {
     let mut hasher = FxHasher::default();
 
-    key.family.hash_tokens(&mut hasher);
+    hasher.write_u64(key.family.digest());
     key.selection.font_selection_request.hash(&mut hasher);
     hasher.write_u32(key.computed_size.to_bits());
 
-    let mut lists = self.lists.borrow_mut();
-    let bucket = lists.entry(hasher.finish()).or_default();
+    let bucket = self.lists.entry(hasher.finish()).or_default();
 
     if let Some((_, list)) = bucket.iter().find(|(cached, _)| cached == key) {
       return Rc::clone(list);
