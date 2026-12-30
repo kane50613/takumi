@@ -94,7 +94,7 @@ impl SvgSize {
     let sizing = SizingContext::builder()
       .viewport(Viewport::new((0, 0)).with_font_size(FONT_SIZE))
       .build();
-    let sizing = length("font-size").map_or(sizing.clone(), |size| {
+    let sizing = if let Some(size) = length("font-size") {
       let font_size = size.to_px(&sizing, FONT_SIZE);
 
       sizing.with_font_metrics(
@@ -108,7 +108,9 @@ impl SvgSize {
           cap: font_size / 2.0,
         },
       )
-    });
+    } else {
+      sizing
+    };
     let view_box = attribute("viewBox")
       .and_then(ViewBox::parse)
       .map(|view_box| (view_box.width, view_box.height));
@@ -119,12 +121,12 @@ impl SvgSize {
 
     let (width_px, height_px) = match view_box {
       Some((box_width, box_height)) => {
-        let width_px = width
-          .clone()
-          .unwrap_or(default.clone())
-          .to_px(&sizing, box_width);
-        let height_px = height.clone().unwrap_or(default).to_px(&sizing, box_height);
-        match (width.clone(), height.clone()) {
+        let width_px = width.as_ref().unwrap_or(&default).to_px(&sizing, box_width);
+        let height_px = height
+          .as_ref()
+          .unwrap_or(&default)
+          .to_px(&sizing, box_height);
+        match (&width, &height) {
           (Some(_), None) => (width_px, box_height * width_px / box_width),
           (None, Some(_)) => (box_width * height_px / box_height, height_px),
           _ => (width_px, height_px),
@@ -132,12 +134,12 @@ impl SvgSize {
       }
       None => (
         width
-          .clone()
-          .unwrap_or(default.clone())
+          .as_ref()
+          .unwrap_or(&default)
           .to_px(&sizing, DEFAULT_SIZE),
         height
-          .clone()
-          .unwrap_or(default)
+          .as_ref()
+          .unwrap_or(&default)
           .to_px(&sizing, DEFAULT_SIZE),
       ),
     };

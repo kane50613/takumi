@@ -575,7 +575,7 @@ impl<'c> BoxPainter<'c> {
       .style
       .background_data
       .background_color
-      .resolve(self.context.current_color);
+      .resolve(self.context.current_color());
 
     if color.is_fully_transparent() {
       return;
@@ -605,9 +605,7 @@ impl<'c> BoxPainter<'c> {
     let Some(shadows) = self.context.style.misc1_data.box_shadow.as_deref() else {
       return BoxShadows::default();
     };
-    let resolve = |shadow: &BoxShadow| {
-      SizedShadow::from_box_shadow(shadow, &self.context.sizing, self.context.current_color)
-    };
+    let resolve = |shadow: &BoxShadow| SizedShadow::from_box_shadow(shadow, self.context);
     let visible = |shadow: &SizedShadow| shadow.color.0[3] != 0 && !shadow.is_fully_obscured();
 
     BoxShadows {

@@ -452,7 +452,7 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
     let is_first_line = self.is_first_formatted_line
       || (self.previous_line_had_forced_break && text_indent.each_line);
 
-    if is_first_line == text_indent.hanging || !text_indent.amount.may_be_nonzero(&block.sizing) {
+    if is_first_line == text_indent.hanging || !text_indent.amount.may_be_nonzero() {
       return LayoutUnit::ZERO;
     }
 
@@ -465,7 +465,7 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
 
     text_indent
       .amount
-      .minimum_value_for(&block.sizing, maximum_value)
+      .minimum_value_for(block.zoom(), maximum_value)
   }
 
   /// Blink's `NextLine`.
@@ -681,7 +681,7 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
       &block.inline_font(),
       item.direction(),
       &style.misc_inherited1_data.tab_size,
-      &block.sizing,
+      block.zoom(),
       (self.end_position() + self.float_offset()).to_float(),
       item.start_offset()..item.end_offset(),
     ))

@@ -268,7 +268,7 @@ impl<'c> BoxBackground<'c> {
     let color = style
       .background_data
       .background_color
-      .resolve(context.current_color);
+      .resolve(context.current_color());
     let snapped = SnappedBox::new(paint_offset, layout.size);
     let images = style
       .background_data

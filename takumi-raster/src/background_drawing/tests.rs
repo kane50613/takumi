@@ -46,7 +46,7 @@ fn bilinear_rows_match_the_per_pixel_sampler() {
       logical_height,
       ImageScalingAlgorithm::Auto,
     );
-    let rows = view.bilinear_rows(0, logical_width).unwrap();
+    let mut rows = view.bilinear_rows(0, logical_width).unwrap();
     let mut row = vec![[0; 4]; logical_width as usize];
 
     for y in 0..logical_height {

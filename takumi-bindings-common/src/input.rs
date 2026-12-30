@@ -41,9 +41,10 @@ pub fn node_from_json(json: &str, warnings: &Warnings) -> Result<Node, String> {
       let message = error.to_string();
       let position = format!(" at line {} column {}", error.line(), error.column());
 
-      message
-        .strip_suffix(&position)
-        .map_or(message.clone(), str::to_owned)
+      match message.strip_suffix(&position) {
+        Some(message) => message.to_owned(),
+        None => message,
+      }
     })
 }
 

@@ -70,9 +70,7 @@ impl InlineDecoration<'_> {
 
   pub(super) fn radii(&self, width: f32, height: f32) -> [(f32, f32); 4] {
     self.corners().map(|corner| {
-      let radius = corner
-        .clone()
-        .to_px(&self.owner.context.sizing, width, height);
+      let radius = corner.used_px(self.owner.context.zoom(), width, height);
       (radius.x, radius.y)
     })
   }
@@ -103,7 +101,7 @@ impl<'c> BoxRef<'c> {
     let color = style
       .background_data
       .background_color
-      .resolve(self.context.current_color)
+      .resolve(self.context.current_color())
       .to_rgba8();
     let border = BorderProperties::from_context(&self.context, Size::ZERO, self.border_px());
     let outline = InlineOutline::of(&self.context);

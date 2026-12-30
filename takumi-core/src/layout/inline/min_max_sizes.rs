@@ -43,7 +43,7 @@ impl<'c> InlineNode<'c> {
         .misc_inherited1_data
         .text_indent
         .amount
-        .may_be_nonzero(&context.sizing)
+        .may_be_nonzero()
       || !item
         .style()?
         .inherited_data

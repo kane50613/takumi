@@ -175,8 +175,8 @@ impl TableLayoutAlgorithm<'_, '_> {
       .fold(LayoutUnit::ZERO, |total, row| total + row.block_size);
     section_block_size += self.spacing.1 * row_count.saturating_sub(1) as i32;
 
-    let sizing = &section_node.context.sizing;
-    let section_length = TableLength::of(section_style.box_data.height.as_length(), sizing);
+    let zoom = section_node.context.zoom();
+    let section_length = TableLength::of(section_style.box_data.height.as_length(), zoom);
     let mut measured = Section {
       start_row,
       row_count,
@@ -221,11 +221,11 @@ impl TableLayoutAlgorithm<'_, '_> {
       let has_effective_rowspan = effective_rowspan > 1;
       let render_node = self.frame.tree.layout_box(cell.node);
       let style = &render_node.context.style;
-      let sizing = &render_node.context.sizing;
+      let zoom = render_node.context.zoom();
       let alignment = BlockContentAlignment::for_table_cell(style);
       let inline_size = span_inline_size(column_locations, cell.column, cell.colspan);
       let measure = self.measure_cell(cell, inline_size, grid_inline_size);
-      let height = TableLength::of(style.box_data.height.as_length(), sizing);
+      let height = TableLength::of(style.box_data.height.as_length(), zoom);
       let padding = self.frame.tree.padding(cell.node, Some(grid_inline_size));
       let border_padding = cell.borders.top + cell.borders.bottom + padding.top + padding.bottom;
       let constraint = CellBlockConstraint {
@@ -247,7 +247,7 @@ impl TableLayoutAlgorithm<'_, '_> {
       );
       rows.cells.push(constraint);
 
-      // https://quirks.spec.whatwg.org/#the-table-cell-height-box-sizing-quirk does not apply,
+      // https://quirks.spec.whatwg.org/#the-table-cell-height-box-zoom-quirk does not apply,
       // as takumi renders in no-quirks mode.
       let css_block_size = height.fixed().map(|size| {
         if style.box_data.box_sizing == BoxSizing::BorderBox {
@@ -286,7 +286,7 @@ impl TableLayoutAlgorithm<'_, '_> {
     let row_node = self.frame.tree.layout_box(row.node);
     let row_height = TableLength::of(
       row_node.context.style.box_data.height.as_length(),
-      &row_node.context.sizing,
+      row_node.context.zoom(),
     );
 
     match row_height {

@@ -92,7 +92,7 @@ impl Breakpoint {
     let at_least = !self.below;
     let width = self
       .width
-      .clone()
+      .as_ref()
       .map(|width| width.to_css_string().into())
       .unwrap_or_default();
 

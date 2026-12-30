@@ -391,9 +391,7 @@ fn test_gradient_stop_position_is_used_in_apply() {
 fn root_with(variables: &[(&str, &str)]) -> ComputedStyle {
   let mut root = ComputedStyle::default();
   for (name, value) in variables {
-    root
-      .custom_properties
-      .set((*name).to_owned(), (*value).to_owned());
+    root.custom_properties.set(name, (*value).to_owned());
   }
 
   root
@@ -925,7 +923,7 @@ fn test_a_registered_gradient_name_starts_from_its_initial_value() {
     )]))));
   parent
     .custom_properties
-    .set("--tw-gradient-from-position".to_owned(), "25%".to_owned());
+    .set("--tw-gradient-from-position", "25%".to_owned());
 
   let child = ComputedStyle::from_parent(&parent);
 
