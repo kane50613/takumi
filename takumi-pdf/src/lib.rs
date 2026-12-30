@@ -419,6 +419,7 @@ fn open_document<'a>(
       .ok_or(PdfError::InvalidStandard)?;
   let mut document = Document::new(
     SerializeSettings {
+      warnings: options.document.warnings.clone(),
       configuration,
       producer: options
         .producer

@@ -8,10 +8,11 @@ use std::sync::{
 
 use crate::{
   content_key::ContentKey,
+  diagnostics::Warnings,
   geometry::CoverageMask,
   resources::{
     cache::{HeapSize, Pool},
-    glyph::ResolvedGlyph,
+    glyph::{ColorBudget, ResolvedGlyph},
     image::ImageCacheMode,
     image_buffer::ImageBuffer,
   },
@@ -45,7 +46,10 @@ const GLYPH_BYTES: u64 = 8 << 20;
 
 #[derive(Clone)]
 pub(crate) enum CachedGlyph {
-  Resolved(Arc<ResolvedGlyph>),
+  Resolved {
+    glyph: Option<Arc<ResolvedGlyph>>,
+    over_budget: bool,
+  },
   Mask(CoverageMask<Arc<Vec<u8>>>),
   Picture(Arc<ImageBuffer>),
   Sound(bool),
@@ -56,7 +60,7 @@ pub(crate) enum CachedGlyph {
 impl HeapSize for CachedGlyph {
   fn heap_bytes(&self) -> usize {
     match self {
-      Self::Resolved(glyph) => glyph.heap_bytes(),
+      Self::Resolved { glyph, .. } => glyph.heap_bytes(),
       Self::Mask(mask) => mask.alpha.heap_bytes(),
       Self::Picture(picture) => picture.heap_bytes(),
       Self::Sound(_) => 0,
@@ -106,14 +110,23 @@ impl GlyphCache {
   pub(crate) fn resolved_glyph(
     &self,
     key: ContentKey,
-    resolve: impl Fn() -> Option<ResolvedGlyph>,
+    warnings: &Warnings,
+    resolve: impl FnOnce(&mut bool) -> Option<ResolvedGlyph>,
   ) -> Option<Arc<ResolvedGlyph>> {
     let cached = self.get_or_insert((key, GlyphKind::Resolved), || {
-      resolve().map(|glyph| CachedGlyph::Resolved(Arc::new(glyph)))
+      let mut over_budget = false;
+      let glyph = resolve(&mut over_budget).map(Arc::new);
+
+      (glyph.is_some() || over_budget).then_some(CachedGlyph::Resolved { glyph, over_budget })
     });
 
     match cached {
-      Some(CachedGlyph::Resolved(glyph)) => Some(glyph),
+      Some(CachedGlyph::Resolved { glyph, over_budget }) => {
+        if over_budget {
+          ColorBudget::warn_glyph(warnings);
+        }
+        glyph
+      }
       _ => None,
     }
   }
@@ -227,7 +240,9 @@ mod tests {
     let key = ContentKey::exact(0x5eed_1234_5678_9abc);
 
     let cached = cache.glyph_mask(key, || mask(vec![7; 4]));
-    let resolved = cache.resolved_glyph(key, || Some(outline(42))).unwrap();
+    let resolved = cache
+      .resolved_glyph(key, &Warnings::empty(), |_| Some(outline(42)))
+      .unwrap();
 
     // Same raw key, disjoint entries: the mask must survive resolving, and each
     // side must get back its own kind.
@@ -246,14 +261,40 @@ mod tests {
     // Two keys that differ only in the top bit, which a key packed into a shifted
     // integer would have dropped.
     let low = cache
-      .resolved_glyph(ContentKey::exact(0), || Some(outline(1)))
+      .resolved_glyph(ContentKey::exact(0), &Warnings::empty(), |_| {
+        Some(outline(1))
+      })
       .unwrap();
     let high = cache
-      .resolved_glyph(ContentKey::exact(1 << 127), || Some(outline(2)))
+      .resolved_glyph(ContentKey::exact(1 << 127), &Warnings::empty(), |_| {
+        Some(outline(2))
+      })
       .unwrap();
 
     assert_eq!(signature_of(&low), Some(ContentKey::exact(1)));
     assert_eq!(signature_of(&high), Some(ContentKey::exact(2)));
+  }
+
+  #[test]
+  fn a_cached_plain_outline_repeats_the_color_limit_warning_on_the_next_render() {
+    let cache = cache();
+    let key = ContentKey::exact(4);
+    let warnings = Warnings::empty();
+
+    cache
+      .glyphs()
+      .resolved_glyph(key, &warnings, |over_budget| {
+        *over_budget = true;
+        Some(outline(7))
+      });
+    assert_eq!(warnings.take().len(), 1);
+    let cached = cache
+      .glyphs()
+      .resolved_glyph(key, &warnings, |_| None)
+      .unwrap();
+
+    assert_eq!(signature_of(&cached), Some(ContentKey::exact(7)));
+    assert_eq!(warnings.take().len(), 1);
   }
 
   #[test]
@@ -262,8 +303,14 @@ mod tests {
     let cache = cache.glyphs();
     let key = ContentKey::exact(0xfa11_0000_0000_0001);
 
-    assert!(cache.resolved_glyph(key, || None).is_none());
-    let resolved = cache.resolved_glyph(key, || Some(outline(7))).unwrap();
+    assert!(
+      cache
+        .resolved_glyph(key, &Warnings::empty(), |_| None)
+        .is_none()
+    );
+    let resolved = cache
+      .resolved_glyph(key, &Warnings::empty(), |_| Some(outline(7)))
+      .unwrap();
     assert_eq!(signature_of(&resolved), Some(ContentKey::exact(7)));
   }
 }

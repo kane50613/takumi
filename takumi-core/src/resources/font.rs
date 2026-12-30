@@ -30,6 +30,7 @@ use std::iter::once;
 use crate::resources::glyph::ResolvedGlyph;
 use crate::{
   content_key::{ContentHasher, ContentKey},
+  diagnostics::Warnings,
   fonts::{
     face_set::FaceSet,
     font_face::{FaceSource, FontFace, FontFaceDescriptors, PendingSource},
@@ -1040,10 +1041,11 @@ impl GlyphCache {
     face: RunFace<'_>,
     font_ref: FontRef,
     glyph_id: u32,
+    warnings: &Warnings,
   ) -> Option<Arc<ResolvedGlyph>> {
     let mut resolved = GlyphTable::default();
 
-    self.resolve_into(&mut resolved, face, font_ref, once(glyph_id));
+    self.resolve_into(&mut resolved, face, font_ref, once(glyph_id), warnings);
     resolved.remove(&glyph_id).flatten()
   }
 
@@ -1054,6 +1056,7 @@ impl GlyphCache {
     face: RunFace<'_>,
     font_ref: FontRef,
     glyph_ids: impl Iterator<Item = u32>,
+    warnings: &Warnings,
   ) {
     let RunFace {
       font_id,
@@ -1089,9 +1092,11 @@ impl GlyphCache {
     );
     for glyph_id in glyph_ids {
       resolved.entry(glyph_id).or_insert_with(|| {
-        self.resolved_glyph(resolved_glyph_cache_key(key_prefix, glyph_id), || {
-          resolver().resolve_glyph(glyph_id)
-        })
+        self.resolved_glyph(
+          resolved_glyph_cache_key(key_prefix, glyph_id),
+          warnings,
+          |over_budget| resolver().resolve_glyph(glyph_id, over_budget),
+        )
       });
     }
   }

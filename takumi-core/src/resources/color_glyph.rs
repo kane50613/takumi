@@ -5,6 +5,7 @@
 use std::sync::Arc;
 
 use crate::{
+  diagnostics::Warnings,
   geometry::{Point, Rect},
   path::{Path, PathBuilder},
   style::Affine,
@@ -129,12 +130,19 @@ impl ColorGlyph {
     location: LocationRef<'_>,
     glyph: GlyphId,
     budget: &ColorBudget,
+    warnings: &Warnings,
   ) -> Option<Self> {
     let color_glyph = font.color_glyphs().get(glyph)?;
     let mut recorder = Recorder::new(font, location);
 
-    color_glyph.paint(location, &mut recorder).ok()?;
-    budget.spend_glyph(&recorder.outlines.budget)?;
+    let painted = color_glyph.paint(location, &mut recorder);
+
+    if recorder.outlines.budget.exhausted() {
+      ColorBudget::warn_glyph(warnings);
+      return None;
+    }
+    painted.ok()?;
+    budget.spend_glyph(&recorder.outlines.budget, warnings)?;
     recorder.finish()
   }
 }
@@ -429,7 +437,7 @@ mod tests {
     raw::{TableProvider, types::BoundingBox},
   };
 
-  use super::{Arc, ColorBudget, ColorGlyph, Recorder};
+  use super::{Arc, ColorBudget, ColorGlyph, Recorder, Warnings};
 
   const FONT: &[u8] =
     include_bytes!("../../../assets/fonts/noto-sans/NotoColorEmoji.COLR.subset.ttf");
@@ -480,6 +488,7 @@ mod tests {
       LocationRef::default(),
       glyph,
       &ColorBudget::default(),
+      &Warnings::empty(),
     )
     .unwrap();
 
@@ -501,6 +510,26 @@ mod tests {
   }
 
   #[test]
+  fn a_document_draws_every_character_of_a_detailed_font() {
+    let font = FontRef::new(include_bytes!(
+      "../../../assets/fonts/bitcount/BitcountPropDoubleInk.subset.ttf"
+    ))
+    .unwrap();
+    let budget = ColorBudget::default();
+    let warnings = Warnings::empty();
+
+    for (character, glyph) in font.charmap().mappings() {
+      if font.color_glyphs().get(glyph).is_some() {
+        assert!(
+          ColorGlyph::record(&font, LocationRef::default(), glyph, &budget, &warnings).is_some(),
+          "U+{character:04X}"
+        );
+      }
+    }
+    assert!(warnings.take().is_empty());
+  }
+
+  #[test]
   fn a_document_draws_color_glyphs_until_its_budget_is_spent() {
     let font = FontRef::new(FONT).unwrap();
     let glyph = (0..font.maxp().unwrap().num_glyphs())
@@ -508,10 +537,19 @@ mod tests {
       .find(|&glyph| font.color_glyphs().get(glyph).is_some())
       .unwrap();
     let budget = ColorBudget::default();
-    let record = || ColorGlyph::record(&font, LocationRef::default(), glyph, &budget);
+    let warnings = Warnings::empty();
+    let record = || ColorGlyph::record(&font, LocationRef::default(), glyph, &budget, &warnings);
 
     assert!(record().is_some());
-    assert!(budget.spend(usize::MAX).is_none());
+    assert!(budget.spend(u64::MAX, &warnings).is_none());
     assert!(record().is_none());
+    let warnings = warnings.take();
+    assert_eq!(warnings.len(), 1);
+    assert!(
+      warnings[0]
+        .kind()
+        .to_string()
+        .contains("used the text color")
+    );
   }
 }
