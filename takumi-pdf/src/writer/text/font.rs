@@ -14,7 +14,7 @@ use skrifa::{
   raw::{ReadError, TableProvider, types::Fixed},
   string::StringId,
 };
-use takumi_core::geometry::Rect;
+use takumi_core::{geometry::Rect, style::number};
 use yoke::{Yoke, Yokeable};
 
 use crate::writer::{Data, num::FiniteF32, text::GlyphId, util::Prehashed};
@@ -467,11 +467,7 @@ fn fixed_decimal(coordinate: f32) -> String {
   let fixed = Fixed::from_f64(f64::from(coordinate));
   let text = (0..5)
     .map(|decimals| format!("{coordinate:.decimals$}"))
-    .find(|text| {
-      text
-        .parse()
-        .is_ok_and(|value| Fixed::from_f64(value) == fixed)
-    })
+    .find(|text| number::parse(text).is_some_and(|value| Fixed::from_f64(value) == fixed))
     .unwrap_or_else(|| format!("{coordinate:.5}"));
 
   if coordinate.abs() < 1.0 {

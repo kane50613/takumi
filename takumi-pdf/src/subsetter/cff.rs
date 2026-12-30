@@ -10,6 +10,7 @@ use skrifa::{
     tables::cff::Cff,
   },
 };
+use takumi_core::style::number;
 
 use super::GlyphRemapper;
 
@@ -366,7 +367,7 @@ impl Number {
           11 => text.push('E'),
           12 => text.push_str("E-"),
           14 => text.push('-'),
-          15 => return text.parse().ok().map(Self::Real),
+          15 => return number::parse(&text).map(|real| Self::Real(real as f32)),
           _ => return None,
         }
       }
