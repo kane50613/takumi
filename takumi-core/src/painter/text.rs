@@ -12,9 +12,7 @@ use crate::{
   context::BoxStyle,
   geometry::{ComputedLayout, Point, Size},
   layout::{
-    inline::{
-      DecorationLine, FragmentBackground, ImageGlyph, InlineBackgroundFragment, TextFragment,
-    },
+    inline::{DecorationLine, ImageGlyph, InlineBackgroundFragment, TextFragment},
     list_marker::{DisclosureOrientation, SymbolMarker, SymbolShape},
     tree::{BoxId, BoxRef},
   },
@@ -209,8 +207,8 @@ impl PaintedInline<'_> {
         .filter(|fragment| {
           keep(LineItem::spanning(
             fragment.baseline,
-            fragment.y,
-            fragment.y + fragment.height,
+            fragment.layout.location.y,
+            fragment.layout.location.y + fragment.layout.size.height,
           ))
         })
         .collect(),
@@ -226,7 +224,7 @@ impl InlineLines<'_> {
       .retain(|run| block.inline_layer(run.owner) == layer);
     self
       .background_fragments
-      .retain(|fragment| block.inline_layer(fragment.owner().id) == layer);
+      .retain(|fragment| block.inline_layer(fragment.owner.id) == layer);
     self
   }
 
@@ -263,10 +261,7 @@ impl InlineLines<'_> {
   ) {
     // Only a background clipped to the text paints through the runs, and only through the ones
     // inside the fragment.
-    let runs = if fragment
-      .background
-      .is_some_and(|background| background.clips_text())
-    {
+    let runs = if fragment.strip.is_some() && fragment.clips_text() {
       self.painted_runs(frame, device, Some(fragment))
     } else {
       Vec::new()
@@ -282,20 +277,15 @@ impl InlineLines<'_> {
     frame: BoxFrame,
     device: &mut dyn GlyphDevice,
   ) {
-    if let Some(background) = &fragment.background {
-      background.paint(fragment, frame, runs, device);
+    let snapped = fragment.snapped_box(frame.layout.location);
+    let origin = frame.origin + fragment.layout.location + snapped.offset();
+
+    if let Some(strip) = fragment.strip {
+      fragment.paint_background(strip, (&snapped, origin), frame, runs, device);
     }
 
-    let snapped = fragment.snapped_box(frame.layout.location);
-
     device.set_role(PaintRole::Border);
-    BoxBorderPainter::new(&fragment.border, snapped.size()).paint(
-      Point {
-        x: frame.origin.x + fragment.x,
-        y: frame.origin.y + fragment.y,
-      } + snapped.offset(),
-      device,
-    );
+    BoxBorderPainter::new(&fragment.border, snapped.size()).paint(origin, device);
   }
 
   #[cfg(feature = "paint-tree")]
@@ -400,44 +390,40 @@ impl InlineLines<'_> {
   }
 }
 
-impl<'c> FragmentBackground<'c> {
+impl InlineBackgroundFragment<'_> {
+  /// The fragment's border box pixel-snapped where its span paints.
+  fn snapped_box(&self, offset: Point<f32>) -> SnappedBox {
+    SnappedBox::new(offset + self.layout.location, self.layout.size)
+  }
+
   /// Whether the span's background shows only through its text.
   fn clips_text(&self) -> bool {
-    self.node.context.style.background_data.background_clip == BackgroundClip::Text
+    self.owner.context.style.background_data.background_clip == BackgroundClip::Text
   }
 
-  /// The span's background on `fragment` of the block at `frame`.
-  fn background(
+  /// Paints the span's background, laid over `strip`, in the fragment's `snapped` box at `at`, as
+  /// Blink's `BoxPainterBase::PaintFillLayers`.
+  fn paint_background(
     &self,
-    fragment: &InlineBackgroundFragment,
-    frame: BoxFrame,
-  ) -> StripBackground<'c> {
-    StripBackground {
-      node: self.node,
-      context: &self.node.get().context,
-      background: BoxBackground::new(
-        &self.node.get().context,
-        self.strip,
-        fragment.border,
-        frame.layout.location + self.strip_origin,
-      ),
-      strip: BoxFrame::new(self.strip, frame.origin + self.strip_origin),
-    }
-  }
-
-  /// Paints a span's background on `fragment`, as Blink's `BoxPainterBase::PaintFillLayers`.
-  fn paint(
-    &self,
-    fragment: &InlineBackgroundFragment,
+    strip: ComputedLayout,
+    (snapped, at): (&SnappedBox, Point<f32>),
     frame: BoxFrame,
     runs: &[PaintedRun],
     device: &mut dyn GlyphDevice,
   ) {
-    let context = &self.node.context;
-    let snapped = fragment.snapped_box(frame.layout.location);
-    let at = frame.origin + self.fragment.location + snapped.offset();
+    let context = &self.owner.get().context;
     let transform = Affine::translation(at.x, at.y);
-    let background = self.background(fragment, frame);
+    let background = StripBackground {
+      node: self.owner,
+      context,
+      background: BoxBackground::new(
+        context,
+        strip,
+        self.border,
+        frame.layout.location + strip.location,
+      ),
+      strip: BoxFrame::new(strip, frame.origin + strip.location),
+    };
 
     device.set_role(PaintRole::InlineBackground);
 
@@ -447,7 +433,7 @@ impl<'c> FragmentBackground<'c> {
         &FillShape::Rect(snapped.size()),
         transform,
         &mut |mask| {
-          for painted in runs.iter().filter(|painted| painted.run.lies_in(fragment)) {
+          for painted in runs.iter().filter(|painted| painted.run.lies_in(self)) {
             painted.paint_mask(frame, mask);
           }
         },
@@ -455,8 +441,8 @@ impl<'c> FragmentBackground<'c> {
       return;
     }
 
-    if let Some(clip) = BackgroundClipArea::new(context, self.fragment, fragment.border, &snapped)
-      .shape(snapped.size())
+    if let Some(clip) =
+      BackgroundClipArea::new(context, self.layout, self.border, snapped).shape(snapped.size())
     {
       background.fill(&clip, transform, device);
     }
@@ -469,7 +455,7 @@ impl TextFragment<'_> {
       && self
         .block
         .inline_ancestors_up(self.owner)
-        .any(|node| node == fragment.owner())
+        .any(|node| node == fragment.owner)
   }
 }
 
@@ -636,22 +622,5 @@ impl DisclosureOrientation {
     };
 
     corners.map(|(x, y)| Point { x, y })
-  }
-}
-
-impl InlineBackgroundFragment<'_> {
-  /// The fragment's border box pixel-snapped where its span paints.
-  fn snapped_box(&self, offset: Point<f32>) -> SnappedBox {
-    SnappedBox::new(
-      offset
-        + Point {
-          x: self.x,
-          y: self.y,
-        },
-      Size {
-        width: self.width,
-        height: self.height,
-      },
-    )
   }
 }

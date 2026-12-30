@@ -41,7 +41,7 @@ pub(crate) mod text_fit_utils;
 pub(crate) mod unpositioned_list_marker;
 
 pub use self::{
-  background::{FragmentBackground, InlineBackgroundFragment},
+  background::InlineBackgroundFragment,
   decorations::DecorationLine,
   fragment_items::{FragmentItems, TextFragment, TextItem},
   image_glyph::{GraphemeImages, ImageGlyph},

@@ -83,11 +83,9 @@ impl InlineOutlines {
       .iter()
       .copied()
       .filter(|rect| {
-        keep(LineItem::spanning(
-          rect.y + rect.height / 2.0,
-          rect.y,
-          rect.y + rect.height,
-        ))
+        let Rect { top, bottom, .. } = rect.rect;
+
+        keep(LineItem::spanning((top + bottom) / 2.0, top, bottom))
       })
       .collect();
 
@@ -108,12 +106,9 @@ impl ElementOutlineRects {
     }
 
     if let Some(rect) = self.lone_rect() {
-      let [left, top, right, bottom] = rect.pixel_snapped();
+      let snapped = rect.pixel_snapped();
       let geometry = OutlineGeometry::ring(
-        Size {
-          width: right - left,
-          height: bottom - top,
-        },
+        snapped.size(),
         offset,
         BorderProperties {
           width: Sides([width; 4]).into(),
@@ -123,14 +118,10 @@ impl ElementOutlineRects {
           ..BorderProperties::default()
         },
       );
-      let origin = Point {
-        x: origin.x + left,
-        y: origin.y + top,
-      };
 
       return PendingOutline {
         outline: geometry,
-        origin,
+        origin: origin + snapped.top_left(),
       }
       .paint(device);
     }
