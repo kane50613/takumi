@@ -81,6 +81,19 @@ impl Emitter<'_> {
     let Some(size) = Size::positive(dw, dh) else {
       return;
     };
+    let (mut top, mut bottom) = (iy, iy + dh);
+
+    if replaced.clip.is_some() {
+      (top, bottom) = (top.max(by), bottom.min(by + h));
+    }
+
+    // The page's clip would hide it, but the file would still hold it.
+    if Rect::from_ltrb(ix, top, ix + dw, bottom)
+      .is_none_or(|shown| self.window.excludes_rect(shown))
+    {
+      return;
+    }
+
     let clip_path = replaced.clip.and_then(|clip| {
       if clip.border.is_zero() {
         Rect::from_xywh(bx, by, w, h).map(Path::from_rect)

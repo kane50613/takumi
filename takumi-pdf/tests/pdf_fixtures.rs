@@ -7916,3 +7916,66 @@ fn sliced_overflow_includes_the_next_fragment() {
   let pdf = render_fragmented_html("sliced-overflow", 70.0);
   assert!(inflated_text(&pdf).contains("14.25 38.25 121.5 -42 re"));
 }
+
+/// The pages of a small tagged document that `page_ranges` keeps, inflated.
+fn tagged_pages(html: &str, pages: Option<usize>) -> String {
+  let fonts = fonts();
+  let page = PageOptions {
+    width: 320.0,
+    height: 240.0,
+    margin: PageMargins::uniform(24.0),
+  };
+  let mut options = tagged(&fonts, parse(html), page, Tagging::On);
+
+  options.page_ranges = pages.map(|page| vec![PageRange::single(page)]);
+  inflated_text(&draw(options))
+}
+
+#[test]
+fn a_heading_on_a_page_left_out_is_not_in_the_structure_tree() {
+  let html = r#"<div><h2>Kept</h2><h2 style="break-before:page">Dropped</h2><p>End</p></div>"#;
+  let titles =
+    |pages| ["(Kept)", "(Dropped)"].map(|title| tagged_pages(html, pages).contains(title));
+
+  assert_eq!(titles(None), [true, true]);
+  assert_eq!(titles(Some(1)), [true, false]);
+}
+
+/// One opaque pixel as a `data:` URL.
+fn pixel_url() -> String {
+  let pixel = ImageBuffer::from_rgba_bytes(vec![0, 0, 255, 255], 1, 1).unwrap();
+
+  to_data_url("image/png", &pixel.encode_png().unwrap())
+}
+
+#[test]
+fn an_image_shown_only_on_a_page_left_out_is_not_in_the_file() {
+  let url = pixel_url();
+
+  for html in [
+    format!(
+      r#"<div><img src="{url}" style="display:block;width:100px;height:300px;object-fit:none;object-position:left bottom"></div>"#
+    ),
+    format!(
+      r#"<div><div style="width:100px;height:300px;background:url({url}) left bottom no-repeat"></div></div>"#
+    ),
+  ] {
+    let has_image = |page| tagged_pages(&html, Some(page)).contains("/Subtype/Image");
+
+    assert_eq!([has_image(1), has_image(2)], [false, true], "{html}");
+  }
+}
+
+#[test]
+fn a_figure_is_named_after_the_image_it_draws() {
+  let url = pixel_url();
+  let text = tagged_pages(
+    &format!(
+      r#"<figure><img src="{url}" alt="Hidden" style="visibility:hidden"><img src="{url}" alt="Shown"></figure>"#
+    ),
+    None,
+  );
+
+  assert!(text.contains("/Alt(Shown)"));
+  assert!(!text.contains("(Hidden)"));
+}

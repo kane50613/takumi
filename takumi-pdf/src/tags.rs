@@ -87,9 +87,22 @@ impl TagCollector {
     });
   }
 
+  /// Whether `node` drew content, with the records sorted by node.
+  fn has_content(&self, node: BoxId) -> bool {
+    self.records[self.first_of(node)..]
+      .iter()
+      .take_while(|record| record.node == node)
+      .any(|record| matches!(record.kind, RecordKind::Content))
+  }
+
+  /// Where the records of `node` start, with the records sorted by node.
+  fn first_of(&self, node: BoxId) -> usize {
+    self.records.partition_point(|record| record.node < node)
+  }
+
   /// What `node` recorded and the tree has not taken yet, with the records sorted by node.
   fn take(&mut self, node: BoxId) -> Recorded {
-    let start = self.records.partition_point(|record| record.node < node);
+    let start = self.first_of(node);
     let mut recorded = Recorded::default();
 
     for record in self.records[start..]
@@ -540,14 +553,16 @@ pub(crate) fn image_alt(node: BoxRef<'_>) -> Option<&str> {
     .or_else(|| layout_box.node.as_ref()?.alt())
 }
 
-/// The alternate description a `<figure>` takes from the image it illustrates.
-fn figure_alt(node: BoxRef<'_>) -> Option<String> {
+/// The alternate description a `<figure>` takes from the first image it draws.
+fn figure_alt(node: BoxRef<'_>, collector: &TagCollector) -> Option<String> {
   if is_image(node) {
     return image_alt(node)
-      .filter(|alt| !alt.is_empty())
+      .filter(|alt| !alt.is_empty() && collector.has_content(node.id))
       .map(str::to_string);
   }
-  node.children().find_map(figure_alt)
+  node
+    .children()
+    .find_map(|child| figure_alt(child, collector))
 }
 
 /// Whether the node opens a block-level container, i.e. a paragraph boundary
@@ -597,7 +612,7 @@ fn role(node: BoxRef<'_>, walk: &mut Walk, nesting: Nesting) -> Option<Tag> {
     }
     "p" => Some(Tag::P),
     // A `Figure` encloses the illustration, and only with alternate text, as PDF/UA requires.
-    "figure" => Some(Tag::figure(Some(figure_alt(node)?))),
+    "figure" => Some(Tag::figure(Some(figure_alt(node, walk.collector)?))),
     "a" if source.href().is_some() => Some(Tag::LINK),
     "blockquote" => Some(Tag::BLOCK_QUOTE),
     "section" => Some(Tag::SECTION),

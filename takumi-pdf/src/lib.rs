@@ -389,11 +389,15 @@ fn write_settling(
     );
   }
   if let Some(collector) = &mut state.tags {
-    pdf.set_tag_tree(collector.build_tree(
-      rendered.boxes().root(),
-      state.lang.as_ref().map(Lang::as_str),
-      &rendered.summary().destination_targets(),
-    ));
+    pdf.set_tag_tree(
+      collector.build_tree(
+        rendered.boxes().root(),
+        state.lang.as_ref().map(Lang::as_str),
+        &rendered
+          .summary()
+          .destination_targets(|top, id| rendered.destination(top, id).is_some()),
+      ),
+    );
   }
   // The layout and scene are done with; serializing the fonts and objects needs neither.
   drop(rendered);

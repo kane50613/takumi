@@ -199,6 +199,10 @@ impl Emitter<'_> {
 
     #[cfg(feature = "images")]
     if let BackgroundImage::Url(url) = image {
+      if Rect::from_xywh(at.x, at.y, w, h).is_some_and(|tile| self.window.excludes_rect(tile)) {
+        return;
+      }
+
       let Ok(source) = resolve_image(url, &node.context.resources) else {
         return;
       };

@@ -109,6 +109,7 @@ impl DocumentState {
           .collect();
         let font = Font::new_variable(
           Data::from(shaped.font_blob().shared_data()),
+          shaped.font_id(),
           shaped.font_index,
           &variations,
         )?;

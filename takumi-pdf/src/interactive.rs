@@ -318,18 +318,24 @@ impl PageSummary {
     }
   }
 
-  /// Structure ids by document order, for the boxes a destination names.
-  pub(crate) fn destination_targets(&self) -> FxHashMap<BoxId, &TagId> {
+  /// Structure ids by box, for the boxes a destination names: the ones `is_written` finds on a
+  /// page of the output, from their place in the content.
+  pub(crate) fn destination_targets(
+    &self,
+    is_written: impl Fn(f32, &TagId) -> bool,
+  ) -> FxHashMap<BoxId, &TagId> {
     self
       .anchors
       .values()
-      .map(|anchor| (anchor.node, &anchor.id))
+      .map(|anchor| (anchor.top, anchor.node, &anchor.id))
       .chain(
         self
           .headings
           .iter()
-          .map(|heading| (heading.node, &heading.id)),
+          .map(|heading| (heading.top, heading.node, &heading.id)),
       )
+      .filter(|&(top, _, id)| is_written(top, id))
+      .map(|(_, node, id)| (node, id))
       .collect()
   }
 
