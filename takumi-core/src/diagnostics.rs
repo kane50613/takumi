@@ -2,13 +2,11 @@
 //! for the render that gave them.
 
 use std::{
-  cell::RefCell,
   fmt,
   hash::{BuildHasher, Hash},
   ops::Deref,
-  rc::Rc,
   sync::{
-    Arc,
+    Arc, Mutex, MutexGuard, PoisonError,
     atomic::{AtomicBool, Ordering},
   },
 };
@@ -308,9 +306,9 @@ impl fmt::Display for WarningKind {
   }
 }
 
-/// The warnings of one call. Clones share the same ordered list.
-#[derive(Clone, Debug)]
-pub struct Warnings(Rc<RefCell<Collection>>);
+/// The warnings of one call. Clones share the same ordered list, across threads too.
+#[derive(Clone, Debug, Default)]
+pub struct Warnings(Arc<Mutex<Collection>>);
 
 #[derive(Debug, Default)]
 struct Collection {
@@ -321,7 +319,11 @@ struct Collection {
 impl Warnings {
   /// Start a new list for one call.
   pub fn empty() -> Self {
-    Self(Rc::new(RefCell::new(Collection::default())))
+    Self::default()
+  }
+
+  fn collection(&self) -> MutexGuard<'_, Collection> {
+    self.0.lock().unwrap_or_else(PoisonError::into_inner)
   }
 
   /// Return the output and the warnings raised before the call finished.
@@ -334,41 +336,48 @@ impl Warnings {
 
   /// Take all warnings collected so far, starting a fresh list for the next call.
   pub fn take(&self) -> Vec<Warning> {
-    std::mem::take(&mut *self.0.borrow_mut()).list
+    std::mem::take(&mut *self.collection()).list
   }
 
   /// Forward the warnings of a Rust entry point to its logger.
   pub fn logged<T>(call: impl FnOnce(&Self) -> T) -> T {
-    let (result, warnings) = Self::collect(call);
-    for warning in warnings {
+    let warnings = Self::default();
+    let result = call(&warnings);
+
+    warnings.log();
+    result
+  }
+
+  /// Hands all warnings collected so far to the logger, starting a fresh list.
+  pub fn log(&self) {
+    for warning in self.take() {
       let target = warning.0.kind.log_target();
       if log::log_enabled!(target: target, log::Level::Warn) && warning.claim_print() {
         log::warn!(target: target, "{warning}");
       }
     }
-    result
   }
 
   /// Append a warning.
   pub fn push(&self, kind: WarningKind) {
-    self.0.borrow_mut().list.push(kind.into());
+    self.collection().list.push(kind.into());
   }
 
   /// Build the warning only on the first occurrence of its subject.
   pub fn push_once(&self, subject: impl Hash, kind: impl FnOnce() -> WarningKind) {
     let subject = FxBuildHasher.hash_one(subject);
-    if self.0.borrow_mut().seen.insert(subject) {
+    if self.collection().seen.insert(subject) {
       let warning = Warning::about(Some(subject), kind());
-      self.0.borrow_mut().list.push(warning);
+      self.collection().list.push(warning);
     }
   }
 
   /// Keep the positions of the diagnostics of a shared style attribute.
   #[cfg(feature = "html")]
   pub(crate) fn record<T>(&self, parse: impl FnOnce() -> T) -> (T, std::ops::Range<usize>) {
-    let start = self.0.borrow().list.len();
+    let start = self.collection().list.len();
     let parsed = parse();
-    (parsed, start..self.0.borrow().list.len())
+    (parsed, start..self.collection().list.len())
   }
 
   /// A different element with the same attribute is a new occurrence for callbacks.
@@ -378,7 +387,7 @@ impl Warnings {
     if positions.is_empty() {
       return;
     }
-    let mut collection = self.0.borrow_mut();
+    let mut collection = self.collection();
     let list = &mut collection.list;
     let start = list.len();
     list.extend_from_within(positions);
@@ -389,7 +398,7 @@ impl Warnings {
 
   /// Append cached warnings once per call. The list keeps their addresses live.
   pub fn replay<'w>(&self, warnings: impl IntoIterator<Item = &'w Warning>) {
-    let mut collection = self.0.borrow_mut();
+    let mut collection = self.collection();
     for warning in warnings {
       let id = warning
         .0
@@ -478,7 +487,7 @@ mod tests {
 
     for _ in 0..2 {
       let (_, warnings) = Warnings::collect(|warnings| {
-        cache.parse_stylesheet_with_warnings(vec![css.clone()], warnings)
+        warnings.replay(cache.stylesheet(vec![css.clone()]).warnings())
       });
 
       assert_eq!(warnings.len(), 1_000);

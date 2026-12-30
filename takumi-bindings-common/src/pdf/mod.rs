@@ -34,6 +34,8 @@ pub struct Document<B> {
   footer: Option<Node>,
   pages: PageRules,
   options: PdfRenderOptions<B>,
+  /// What reading the sources warned of, which the render adds to.
+  warnings: Warnings,
 }
 
 impl<B> Document<B> {
@@ -41,6 +43,7 @@ impl<B> Document<B> {
   pub fn read<E>(
     (node, mut document_css): ParsedSource,
     mut options: PdfRenderOptions<B>,
+    warnings: &Warnings,
     mut read: impl FnMut(&B) -> Result<(Band, Vec<String>), E>,
   ) -> Result<Self, E> {
     let mut band = |input: &Option<B>| -> Result<Option<Band>, E> {
@@ -85,18 +88,14 @@ impl<B> Document<B> {
       footer,
       pages,
       options,
+      warnings: warnings.clone(),
     })
   }
 
   /// The document ready for the PDF writer.
-  fn into_options<'f>(
-    self,
-    fonts: &'f Fonts,
-    cache: &Cache,
-    warnings: &Warnings,
-  ) -> Result<PdfOptions<'f>, String> {
+  fn into_options<'f>(self, fonts: &'f Fonts, cache: &Cache) -> Result<PdfOptions<'f>, String> {
     let mut options = self.options;
-    let (document, page) = page_document(self.node, &mut options, fonts, cache, warnings)?;
+    let (document, page) = page_document(self.node, &mut options, fonts, cache, self.warnings)?;
 
     Ok(PdfOptions {
       document,
@@ -122,46 +121,25 @@ impl<B> Document<B> {
   }
 
   /// The document as PDF bytes, drawn with `fonts`.
-  pub fn render(
-    self,
-    fonts: &Fonts,
-    cache: &Cache,
-    warnings: &Warnings,
-  ) -> Result<Vec<u8>, String> {
-    takumi_pdf::render(self.into_options(fonts, cache, warnings)?, warnings)
-      .map_err(|error| error.to_string())
+  pub fn render(self, fonts: &Fonts, cache: &Cache) -> Result<Vec<u8>, String> {
+    takumi_pdf::render(self.into_options(fonts, cache)?).map_err(|error| error.to_string())
   }
 
   /// The PDF and its layout from the same render.
-  pub fn render_document(
-    self,
-    fonts: &Fonts,
-    cache: &Cache,
-    warnings: &Warnings,
-  ) -> Result<RenderedPdf, String> {
-    takumi_pdf::render_document(self.into_options(fonts, cache, warnings)?, warnings)
-      .map_err(|error| error.to_string())
+  pub fn render_document(self, fonts: &Fonts, cache: &Cache) -> Result<RenderedPdf, String> {
+    takumi_pdf::render_document(self.into_options(fonts, cache)?).map_err(|error| error.to_string())
   }
 
   /// The main tree's laid-out size in CSS px.
-  pub fn measure(
-    mut self,
-    fonts: &Fonts,
-    cache: &Cache,
-    warnings: &Warnings,
-  ) -> Result<MeasuredSize, String> {
-    let (document, page) = page_document(self.node, &mut self.options, fonts, cache, warnings)?;
+  pub fn measure(mut self, fonts: &Fonts, cache: &Cache) -> Result<MeasuredSize, String> {
+    let (document, page) =
+      page_document(self.node, &mut self.options, fonts, cache, self.warnings)?;
 
-    takumi_pdf::measure(document, page, warnings).map_err(|error| error.to_string())
+    takumi_pdf::measure(document, page).map_err(|error| error.to_string())
   }
 
   /// The images the document and its bands look up, and the pending fonts their text loads.
-  pub fn needs(
-    mut self,
-    fonts: &Fonts,
-    cache: &Cache,
-    warnings: &Warnings,
-  ) -> Result<RenderNeeds, String> {
+  pub fn needs(mut self, fonts: &Fonts, cache: &Cache) -> Result<RenderNeeds, String> {
     retain_svg(&mut self.options.images);
 
     let PageRules {
@@ -179,8 +157,13 @@ impl<B> Document<B> {
       .chain(self.header)
       .chain(self.footer)
       .chain(bands);
-    let (document, page) =
-      page_document(Node::default(), &mut self.options, fonts, cache, warnings)?;
+    let (document, page) = page_document(
+      Node::default(),
+      &mut self.options,
+      fonts,
+      cache,
+      self.warnings,
+    )?;
 
     Ok(
       trees
@@ -188,7 +171,7 @@ impl<B> Document<B> {
           let mut tree = document.clone();
 
           tree.node = node;
-          takumi_pdf::needs(tree, page, warnings)
+          takumi_pdf::needs(tree, page)
         })
         .collect(),
     )
@@ -201,18 +184,18 @@ fn page_document<'g, B>(
   options: &mut PdfRenderOptions<B>,
   fonts: &'g Fonts,
   cache: &Cache,
-  warnings: &Warnings,
+  warnings: Warnings,
 ) -> Result<(RenderOptions<'g>, Option<PageOptions>), String> {
   let (viewport, page) = options.geometry()?;
-  let stylesheet = stylesheet(warnings, cache, options.css.take(), Vec::new())
-    .map_err(|error| error.to_string())?;
-  let document = RenderOptions::builder()
+  let stylesheet =
+    stylesheet(cache, options.css.take(), Vec::new()).map_err(|error| error.to_string())?;
+  let mut document = RenderOptions::builder()
     .viewport(viewport)
     .fonts(fonts)
     .node(node)
     .stylesheet(stylesheet)
     .images(decode_images(
-      warnings,
+      &warnings,
       cache,
       &options.images.take().unwrap_or_default(),
     ))
@@ -222,5 +205,6 @@ fn page_document<'g, B>(
     .lang(parse_lang(options.lang.as_deref()).map_err(|error| error.to_string())?)
     .build();
 
+  document.warnings = warnings;
   Ok((document, page))
 }

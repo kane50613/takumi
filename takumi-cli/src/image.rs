@@ -177,12 +177,10 @@ impl ImageArgs {
     format: ImageFormat,
   ) -> Result<Vec<u8>, Box<dyn Error>> {
     let fonts = &fonts;
-    let uncovered = crate::logger::report(|warnings| {
-      uncovered_characters(
-        document.render_options(viewport, fonts, images.clone()),
-        warnings,
-      )
-    })
+    let uncovered = crate::logger::report(
+      document.render_options(viewport, fonts, images.clone()),
+      uncovered_characters,
+    )
     .unwrap_or_default();
 
     if !uncovered.is_empty() {
@@ -198,9 +196,8 @@ impl ImageArgs {
     }
     let format = match (format, self.quality.map(Quality::new)) {
       (ImageFormat::Svg, _) => {
-        let svg = crate::logger::report(|warnings| {
-          render_svg(document.render_options(viewport, fonts, images), warnings)
-        })?;
+        let svg =
+          crate::logger::report(document.render_options(viewport, fonts, images), render_svg)?;
 
         return Ok(svg.into_bytes());
       }
@@ -215,17 +212,15 @@ impl ImageArgs {
       .selector
       .as_ref()
       .map(|selector| -> Result<_, Box<dyn Error>> {
-        let tree = crate::logger::report(|warnings| {
-          paint_tree(
-            document.render_options(viewport, fonts, images.clone()),
-            warnings,
-          )
-        })?;
+        let tree = crate::logger::report(
+          document.render_options(viewport, fonts, images.clone()),
+          paint_tree,
+        )?;
 
         Ok((selector, tree.document))
       })
       .transpose()?;
-    let bitmap = crate::logger::report(|warnings|render(document.render_options(viewport, fonts, images),warnings)).map_err(|error| -> Box<dyn Error> {
+    let bitmap = crate::logger::report(document.render_options(viewport, fonts, images), render).map_err(|error| -> Box<dyn Error> {
       match error {
         RenderError::InvalidViewport if viewport.size.height.is_none() => {
           let device_width = viewport.size.width.unwrap_or(1).max(1);

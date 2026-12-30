@@ -8,7 +8,7 @@ use crate::{
   diagnostics::Warnings,
   error::StyleSheetParseError,
   style::{
-    DeclarationOrigin, DroppedValues, PropertyId, StyleDeclarationBlock, log_unsupported_property,
+    DeclarationOrigin, DroppedValues, PropertyId, StyleDeclarationBlock, unsupported_property,
   },
 };
 
@@ -32,8 +32,10 @@ impl<'i> DeclarationParser<'i> for StyleDeclarationParser<'_> {
     _state: &ParserState,
   ) -> Result<Self::Declaration, ParseError<Self::Error>> {
     let property = PropertyId::from_kebab_case(&name);
-    if property == PropertyId::Ignored {
-      log_unsupported_property(self.warnings, &name, input.current_source_location());
+    if property == PropertyId::Ignored
+      && let Some(kind) = unsupported_property(&name, input.current_source_location())
+    {
+      self.warnings.push(kind);
     }
 
     if !self.takes_important {

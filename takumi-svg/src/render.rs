@@ -5,7 +5,6 @@ use std::{io, slice};
 use takumi_core::{
   RenderOptions,
   context::BoxStyle,
-  diagnostics::Warnings,
   error::Result,
   geometry::{ComputedLayout, Point, Rect, Size},
   layout::{
@@ -39,10 +38,10 @@ use crate::{
 };
 
 /// Renders a node tree to a vector SVG string.
-pub fn render(options: RenderOptions<'_>, warnings: &Warnings) -> Result<String> {
+pub fn render(options: RenderOptions<'_>) -> Result<String> {
   let viewport = options.viewport;
 
-  let boxes = options.into_render_tree(warnings);
+  let boxes = options.into_render_tree();
 
   omissions::report(&boxes);
 
@@ -939,7 +938,6 @@ mod tests {
         .viewport(Viewport::new((300, 200)))
         .fonts(&fonts)
         .build(),
-      &takumi_core::diagnostics::Warnings::empty(),
     )
     .expect("renders");
     assert_tags_close(&svg);
@@ -960,7 +958,6 @@ mod tests {
         .viewport(Viewport::new((120, 80)))
         .fonts(&fonts)
         .build(),
-      &takumi_core::diagnostics::Warnings::empty(),
     )
     .unwrap();
     assert!(svg.starts_with("<svg xmlns=\"http://www.w3.org/2000/svg\""));
@@ -991,7 +988,6 @@ mod tests {
         .viewport(Viewport::new((32, 32)))
         .fonts(&fonts)
         .build(),
-      &takumi_core::diagnostics::Warnings::empty(),
     )
     .unwrap();
     let embedded = markup.replacen("<svg", r#"<svg color="rgb(0, 0, 255)""#, 1);
@@ -1017,7 +1013,6 @@ mod tests {
         .viewport(Viewport::new((8, 8)))
         .fonts(&fonts)
         .build(),
-      &takumi_core::diagnostics::Warnings::empty(),
     )
     .unwrap();
     let definition = svg
@@ -1047,7 +1042,6 @@ mod tests {
           .viewport(Viewport::new((16, 8)))
           .fonts(&fonts)
           .build(),
-        &takumi_core::diagnostics::Warnings::empty(),
       )
       .unwrap()
     };
