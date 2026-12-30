@@ -12,7 +12,6 @@ use takumi_core::{
     background_image_geometry::BackgroundLayer,
     border::BorderProperties,
     inline::{ImageGlyph, TextFragment},
-    inline_box::ReplacedInlineBox,
     omissions,
     tree::BoxRef,
   },
@@ -21,8 +20,8 @@ use takumi_core::{
   painter::{
     BackgroundClipArea, BoxBackground, BoxBorderPainter, BoxFrame, BoxPainter, CellArea,
     CellBackground, FillShape, GlyphDevice, GlyphFill, LayerBounds, MaskPaint, MaskStroke,
-    OverflowClip, OwnContent, PaintDevice, ShadowShape, StripBackground, StrokeStyle,
-    TableDecorations, TextClip, UNBOUNDED,
+    OwnContent, PaintDevice, ShadowShape, StripBackground, StrokeStyle, TableDecorations, TextClip,
+    UNBOUNDED,
   },
   path_data::{edges_path_data, path_data},
   scene::Scene,
@@ -76,47 +75,9 @@ impl<'n> PlacedBox<'n> {
     self.painter.border()
   }
 
-  /// The element's paint transform moved into absolute space, or `None` when
-  /// it has none.
-  fn element_transform(&self) -> Option<Affine> {
-    let context = &self.node.context;
-    let Point { x, y } = self.frame.origin;
-    let size = self.frame.layout.size;
-    let local = context
-      .style
-      .local_transform(size.width, size.height, &context.sizing);
-
-    if local.is_identity() {
-      return None;
-    }
-    // Children are emitted in absolute coordinates; move the local transform into
-    // that space: M_abs = T(x, y) * local * T(-x, -y).
-    Some(Affine::translation(x, y) * local * Affine::translation(-x, -y))
-  }
-
   /// Absolute SVG path `d` for the rounded border box.
   pub(crate) fn border_box_path_data(&self) -> String {
     rounded_rect_path_data(self.border(), self.frame.layout.size, self.frame.origin)
-  }
-
-  /// Absolute SVG path `d` the box clips its children to, or `None` when
-  /// overflow is visible.
-  fn overflow_clip_path_data(&self) -> Option<String> {
-    Some(
-      match OverflowClip::of(
-        &self.node.context,
-        self.frame.layout,
-        self.frame.layout.location,
-      )? {
-        OverflowClip::Rounded(clip) => shape_path_data(&(*clip).into(), self.frame.origin),
-        OverflowClip::Axes(edges) => edges_path_data(Rect {
-          left: self.frame.origin.x + edges.left,
-          top: self.frame.origin.y + edges.top,
-          right: self.frame.origin.x + edges.right,
-          bottom: self.frame.origin.y + edges.bottom,
-        }),
-      },
-    )
   }
 
   /// Emits the element's background (color then image layers) clipped to the
@@ -227,18 +188,6 @@ impl<'n> PlacedBox<'n> {
       }
     }
     Ok(())
-  }
-
-  /// Opens a group clipping the element and its descendants to its `clip-path`.
-  fn begin_clip_path_group(&self, doc: &mut SvgDocument) -> io::Result<Option<GroupToken>> {
-    let Some(shape) = self.painter.clip_path() else {
-      return Ok(None);
-    };
-    let clip = doc.clip_shape(&shape, self.frame.translation())?;
-
-    doc
-      .begin_group(Affine::IDENTITY, 1.0, Some(&clip), None)
-      .map(Some)
   }
 
   /// Emits the outer `box-shadow`s behind the element.
@@ -380,91 +329,57 @@ impl<'n> PlacedBox<'n> {
   }
 }
 
-/// The groups a box's effects open around everything it and its descendants paint.
-pub(crate) struct EffectGroups(Vec<GroupToken>);
+/// Opens one property-tree effect stage around everything a box and its descendants paint, and gives
+/// its groups, outermost first.
+pub(crate) fn open_effect_stage(
+  placed: &PlacedBox,
+  group_transform: Affine,
+  kind: EffectKind,
+  doc: &mut SvgDocument,
+) -> io::Result<Vec<GroupToken>> {
+  let context = &placed.node.context;
+  let style = &context.style;
+  let mut groups = Vec::new();
 
-impl EffectGroups {
-  /// Opens the normal and filter effect stages of an inline box.
-  pub(crate) fn open(
-    placed: &PlacedBox,
-    group_transform: Affine,
-    doc: &mut SvgDocument,
-  ) -> io::Result<Self> {
-    let mut groups = Self::open_stage(placed, group_transform, EffectKind::Group, doc)?.0;
-
-    groups.extend(placed.begin_clip_path_group(doc)?);
-
-    if !placed.node.context.style.misc1_data.filter.is_empty() {
-      groups.extend(Self::open_stage(placed, Affine::IDENTITY, EffectKind::Filter, doc)?.0);
-    }
-
-    Ok(Self(groups))
+  if !group_transform.is_identity() {
+    groups.push(doc.begin_group(group_transform, 1.0, None, None)?);
   }
 
-  /// Opens one property-tree effect stage.
-  pub(crate) fn open_stage(
-    placed: &PlacedBox,
-    group_transform: Affine,
-    kind: EffectKind,
-    doc: &mut SvgDocument,
-  ) -> io::Result<Self> {
-    let context = &placed.node.context;
-    let style = &context.style;
-    let mut groups = Vec::new();
+  if kind == EffectKind::Group {
+    if style.misc_data.mix_blend_mode != BlendMode::Normal {
+      groups.push(doc.begin_blend_group(&style.misc_data.mix_blend_mode.to_css_string())?);
+    }
+    if style.misc_data.isolation == Isolation::Isolate {
+      groups.push(doc.begin_isolate_group()?);
+    }
+    groups.extend(placed.begin_mask_group(doc)?);
 
-    if !group_transform.is_identity() {
-      groups.push(doc.begin_group(group_transform, 1.0, None, None)?);
+    if style.svg_data.opacity.0 < 1.0 {
+      groups.push(doc.begin_group(Affine::IDENTITY, style.svg_data.opacity.0, None, None)?);
     }
 
-    if kind == EffectKind::Group {
-      if style.misc_data.mix_blend_mode != BlendMode::Normal {
-        groups.push(doc.begin_blend_group(&style.misc_data.mix_blend_mode.to_css_string())?);
-      }
-      if style.misc_data.isolation == Isolation::Isolate {
-        groups.push(doc.begin_isolate_group()?);
-      }
-      groups.extend(placed.begin_mask_group(doc)?);
-
-      if style.svg_data.opacity.0 < 1.0 {
-        groups.push(doc.begin_group(Affine::IDENTITY, style.svg_data.opacity.0, None, None)?);
-      }
-
-      return Ok(Self(groups));
-    }
-
-    let filter_refs = doc.filter(&style.misc1_data.filter, context, false)?;
-
-    groups.extend(doc.begin_filter_wrappers(&filter_refs)?);
-
-    if !filter_refs.is_empty() {
-      groups.push(doc.begin_group(
-        Affine::IDENTITY,
-        1.0,
-        None,
-        filter_refs.first().map(String::as_str),
-      )?);
-    }
-
-    // An invisible rect anchors the filter region to the border box when nothing paints.
-    if !filter_refs.is_empty() {
-      doc.rect(Frame::border_box(placed.frame), Rgba::TRANSPARENT)?;
-    }
-
-    Ok(Self(groups))
+    return Ok(groups);
   }
 
-  /// The groups, outermost first.
-  pub(crate) fn into_tokens(self) -> Vec<GroupToken> {
-    self.0
+  let filter_refs = doc.filter(&style.misc1_data.filter, context, false)?;
+
+  groups.extend(doc.begin_filter_wrappers(&filter_refs)?);
+
+  if !filter_refs.is_empty() {
+    groups.push(doc.begin_group(
+      Affine::IDENTITY,
+      1.0,
+      None,
+      filter_refs.first().map(String::as_str),
+    )?);
   }
 
-  /// Closes the groups, innermost first.
-  pub(crate) fn close(self, doc: &mut SvgDocument) -> io::Result<()> {
-    for group in self.0.into_iter().rev() {
-      doc.end_group(group)?;
-    }
-    Ok(())
+  // An invisible rect anchors the filter region to the border box when nothing paints.
+  if !filter_refs.is_empty() {
+    doc.rect(Frame::border_box(placed.frame), Rgba::TRANSPARENT)?;
   }
+
+  Ok(groups)
 }
 
 /// A [`PaintDevice`] writing into an [`SvgDocument`], keeping the first write error.
@@ -820,35 +735,6 @@ impl DocumentDevice<'_> {
     content(self);
     self.close_group();
   }
-}
-
-/// Emits an in-flow replaced inline box where the inline layout positioned it.
-pub(crate) fn emit_inline_box(
-  ReplacedInlineBox {
-    node,
-    layout,
-    offset,
-  }: ReplacedInlineBox<'_>,
-  container: BoxFrame,
-  doc: &mut SvgDocument,
-) -> io::Result<()> {
-  let placed = PlacedBox::new(node, BoxFrame::new(layout, container.origin + offset));
-  let group_transform = placed.element_transform().unwrap_or(Affine::IDENTITY);
-  let groups = EffectGroups::open(&placed, group_transform, doc)?;
-
-  placed.emit_decorations(None, TableDecorations::None, doc)?;
-
-  let content_clip = placed
-    .overflow_clip_path_data()
-    .map(|data| doc.begin_clipped_group(&data))
-    .transpose()?;
-
-  placed.emit_own_content(OwnContent::of(placed.node), doc)?;
-  if let Some(group) = content_clip {
-    doc.end_group(group)?;
-  }
-  placed.emit_outline(doc)?;
-  groups.close(doc)
 }
 
 /// The clip path `d` and fill rule for a background's `clip` area. A square border box needs none,

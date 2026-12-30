@@ -6,8 +6,9 @@ use std::{cmp::Reverse, collections::VecDeque, ops::Range};
 use rustc_hash::FxHashMap;
 
 use super::{
-  VisualInlineBox, background::fitted_radii, inline_layout_algorithm::LineBoxFragment,
-  line_item::LineContent,
+  background::fitted_radii,
+  inline_layout_algorithm::LineBoxFragment,
+  line_item::{LineContent, PlacedItem},
 };
 use crate::{
   context::ResolvedStyle,
@@ -140,42 +141,69 @@ impl OutlineOrder {
   }
 }
 
-/// An atomic inline or float, the item at `child_index` on line `line_index`, with the rect it adds
-/// to the outlines of the spans around it.
-pub(super) struct OutlineBox {
-  pub(super) line_index: usize,
-  pub(super) child_index: usize,
-  /// Its span, whose index follows the source order.
-  pub(super) span: BoxId,
-  pub(super) rect: UnitRect,
-}
-
-impl VisualInlineBox {
-  /// The rect the box adds to the outlines of the spans around it: its border box, where
-  /// `positioned` places its margin box in the container laid out at `container`, mapped through
-  /// its transform as Blink's `LocalToAncestorRect` maps it.
-  pub(super) fn outline_rect(
-    &self,
-    node: BoxRef<'_>,
-    container: ComputedLayout,
-  ) -> Option<UnitRect> {
-    let border_box = self.placed_border_box(node, container);
-    let Size { width, height } = border_box.size;
-    let context = &node.context;
-    let placed = Affine::translation(border_box.location.x, border_box.location.y)
-      * context
-        .style
-        .local_transform(width, height, &context.sizing);
-    let rect = Rect {
-      left: 0.0,
-      top: 0.0,
-      right: width,
-      bottom: height,
-    }
-    .transformed(placed)?;
-
-    Some(UnitRect::enclosing(rect))
+/// The rect the atomic inline or float `item` adds to the outlines of the spans around it on `line`,
+/// in the box whose content box sits at `content`: its border box, mapped through its transform as
+/// Blink's `LocalToAncestorRect` maps it.
+fn outline_box(
+  line: &LineBoxFragment<'_, '_>,
+  item: &PlacedItem<'_, '_>,
+  content: Point<f32>,
+) -> Option<UnitRect> {
+  if line.is_hidden_due_to_layout || item.is_hidden {
+    return None;
   }
+
+  let line_top = line.line_box_bfc_block_offset?;
+  let (node, origin, width, height) = match &item.content {
+    LineContent::AtomicInline {
+      node,
+      layout_result,
+    } => {
+      let (paint_offset, paint_block_size) = layout_result.paint_block_extent();
+
+      (
+        *node,
+        Point {
+          x: line.bfc_line_offset.to_float() + item.offset.inline_offset.to_float(),
+          y: line_top.to_float() + item.offset.block_offset.to_float() - paint_offset.to_float(),
+        },
+        layout_result.inline_size,
+        paint_block_size,
+      )
+    }
+    LineContent::Float {
+      node,
+      positioned_float,
+    } => {
+      let offset = positioned_float.bfc_offset;
+      let size = positioned_float.layout_result.size;
+
+      (
+        *node,
+        Point {
+          x: offset.line_offset.to_float(),
+          y: offset.block_offset.to_float(),
+        },
+        size.inline_size,
+        size.block_size,
+      )
+    }
+    _ => return None,
+  };
+  let (width, height) = (width.to_float(), height.to_float());
+  let context = &node.context;
+  let placed = Affine::translation(content.x + origin.x, content.y + origin.y)
+    * context
+      .style
+      .local_transform(width, height, &context.sizing);
+  let rect = Rect {
+    left: 0.0,
+    top: 0.0,
+    right: width,
+    bottom: height,
+  };
+
+  rect.transformed(placed).map(UnitRect::enclosing)
 }
 
 impl InlineOutlineRect {
@@ -190,18 +218,18 @@ impl InlineOutlineRect {
     lines: &[LineBoxFragment<'_, '_>],
     block: BoxRef<'_>,
     layout: ComputedLayout,
-    boxes: &[OutlineBox],
   ) -> Vec<Self> {
     let content = layout.content_box_offset();
-    let box_rects: FxHashMap<(usize, usize), &OutlineBox> = boxes
-      .iter()
-      .map(|outline_box| {
-        (
-          (outline_box.line_index, outline_box.child_index),
-          outline_box,
-        )
+    let is_outlined = lines.iter().flat_map(|line| &line.items).any(|item| {
+      item.inline_box().is_some_and(|fragment| {
+        fragment.node.opens_inline() && InlineOutline::of(&fragment.node.context).is_some()
       })
-      .collect();
+    });
+
+    if !is_outlined {
+      return Vec::new();
+    }
+
     let mut fragments: FxHashMap<BoxId, Vec<(usize, Range<usize>)>> = FxHashMap::default();
 
     for (line_index, line) in lines.iter().enumerate() {
@@ -223,18 +251,26 @@ impl InlineOutlineRect {
 
     // The rects of the boxes inside a span's fragments, in source order.
     let boxes_inside = |span: BoxId| {
-      let mut inside: Vec<&OutlineBox> = fragments
+      let mut inside: Vec<(BoxId, UnitRect)> = fragments
         .get(&span)
         .into_iter()
         .flatten()
         .flat_map(|(line_index, range)| {
-          range
-            .clone()
-            .filter_map(|index| box_rects.get(&(*line_index, index)).copied())
+          let line = &lines[*line_index];
+
+          line.items[range.clone()].iter().filter_map(move |item| {
+            let (LineContent::AtomicInline { node, .. } | LineContent::Float { node, .. }) =
+              &item.content
+            else {
+              return None;
+            };
+
+            Some((node.id, outline_box(line, item, content)?))
+          })
         })
         .collect();
 
-      sort_by_key(&mut inside, |outline_box| outline_box.span);
+      sort_by_key(&mut inside, |(id, _)| *id);
       inside
     };
     let mut first_fragments: FxHashMap<BoxId, (usize, usize)> = FxHashMap::default();
@@ -343,16 +379,14 @@ impl InlineOutlineRect {
                 owned.extend(
                   boxes_inside(id)
                     .into_iter()
-                    .map(|outline_box| unit_rect(outline_box.rect)),
+                    .map(|(_, inner)| unit_rect(inner)),
                 );
               }
             }
             index += nested.descendants + 1;
             continue;
           }
-          if let Some(outline_box) = box_rects.get(&(line_index, index)) {
-            owned.push(unit_rect(outline_box.rect));
-          }
+          owned.extend(outline_box(line, item, content).map(unit_rect));
           index += 1;
         }
       }
