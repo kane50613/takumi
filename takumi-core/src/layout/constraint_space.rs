@@ -151,7 +151,7 @@ pub(crate) struct ConstraintSpace {
 /// The fields Blink's `ConstraintSpace` keeps for block fragmentation, for pages alone: a space
 /// that has them is Blink's `kFragmentPage`.
 #[cfg(feature = "fragmentation")]
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub(crate) struct BlockFragmentation {
   /// Blink's `FragmentainerBlockSize`.
   pub(crate) fragmentainer_block_size: LayoutUnit,
@@ -384,13 +384,6 @@ impl ConstraintSpace {
 
 #[cfg(feature = "fragmentation")]
 impl ConstraintSpace {
-  /// Blink's `RequiresContentBeforeBreaking`.
-  pub(crate) fn requires_content_before_breaking(&self) -> bool {
-    self
-      .block_fragmentation
-      .is_some_and(|fragmentation| fragmentation.requires_content_before_breaking)
-  }
-
   /// Blink's `MinBreakAppeal`.
   pub(crate) fn min_break_appeal(&self) -> BreakAppeal {
     self
@@ -398,11 +391,6 @@ impl ConstraintSpace {
       .map_or(BreakAppeal::LastResort, |fragmentation| {
         fragmentation.min_break_appeal
       })
-  }
-
-  /// Blink's `ShouldPropagateChildBreakValues`.
-  pub(crate) fn should_propagate_child_break_values(&self) -> bool {
-    self.should_propagate_child_break_values
   }
 }
 

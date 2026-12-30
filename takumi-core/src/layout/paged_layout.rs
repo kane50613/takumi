@@ -10,7 +10,6 @@ use crate::{
   geometry::{AvailableSpace, Point, Size},
   layout::{
     block_break_token::BlockBreakToken,
-    break_appeal::BreakAppeal,
     break_token::BreakToken,
     constraint_space::{BlockFragmentation, ConstraintSpace},
     fragmentation_layout_input::FragmentationLayoutInput,
@@ -241,9 +240,7 @@ impl<'r> PagedLayout<'r> {
     space.block_fragmentation = Some(BlockFragmentation {
       fragmentainer_block_size: LayoutUnit::from_float(size.height),
       fragmentainer_offset: margins.block_start,
-      requires_content_before_breaking: false,
-      min_break_appeal: BreakAppeal::LastResort,
-      min_block_size_should_encompass_intrinsic_size: false,
+      ..BlockFragmentation::default()
     });
     // Blink's `SetupSpaceBuilderForFragmentation` for the root in the page area.
     space.page_name = self.tree.layout_style(BoxId::ROOT).breaks.page.clone();

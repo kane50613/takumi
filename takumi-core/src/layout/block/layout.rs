@@ -497,7 +497,7 @@ impl<'t, 'r> BlockLayoutAlgorithm<'t, 'r> {
     }
     #[cfg(feature = "fragmentation")]
     {
-      self.frame.builder.has_unpositioned_list_marker |= self.list_marker.is_some();
+      self.frame.builder.token.has_unpositioned_list_marker |= self.list_marker.is_some();
     }
 
     Ok(self.frame.finish(LayoutResult {
