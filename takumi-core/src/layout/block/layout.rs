@@ -66,6 +66,7 @@ pub(crate) struct BlockLayoutAlgorithm<'t, 'r> {
 
 impl<'t, 'r> BlockLayoutAlgorithm<'t, 'r> {
   /// Lays the block container `node` out in `space`, resumed as `input` says.
+  #[inline(never)]
   pub(crate) fn lay_out(
     tree: &mut LayoutTree<'r>,
     node: BoxId,
@@ -217,19 +218,21 @@ impl<'t, 'r> BlockLayoutAlgorithm<'t, 'r> {
     };
 
     match clamp {
-      Some(clamp) => {
-        let LayoutFrame {
-          tree,
-          node,
-          space,
-          input,
-          ..
-        } = self.frame;
-
-        Self::new(LayoutFrame::new(tree, node, space, input), clamp).layout()
-      }
+      Some(clamp) => self.relayout_clamped(clamp),
       None => self.abort(LayoutStatus::NeedsLineClampRelayout),
     }
+  }
+
+  #[inline(never)]
+  fn relayout_clamped(self, clamp: LineClampData) -> LayoutResult {
+    let LayoutFrame {
+      tree,
+      node,
+      space,
+      input,
+      ..
+    } = self.frame;
+    Self::new(LayoutFrame::new(tree, node, space, input), clamp).layout()
   }
 
   /// The layout as far as it got, for the container to act on `status`.
@@ -282,6 +285,7 @@ impl<'t, 'r> BlockLayoutAlgorithm<'t, 'r> {
   }
 
   /// The loop over the children in Blink's `Layout`.
+  #[inline(never)]
   fn layout_block_children(&mut self) -> Result<(), LayoutStatus> {
     let children = self.frame.tree.child_nodes(self.frame.node);
     #[cfg(feature = "fragmentation")]
@@ -341,6 +345,7 @@ impl<'t, 'r> BlockLayoutAlgorithm<'t, 'r> {
   }
 
   /// Blink's `FinishLayout`.
+  #[inline(never)]
   fn finish(
     &mut self,
     lines: Option<(&InlineNodeData<'r>, Vec<LineBoxFragment<'_, 'r>>)>,

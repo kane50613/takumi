@@ -56,6 +56,8 @@ pub struct LayoutTree<'r> {
   /// Each table's column constraints, measured on its first layout.
   table_columns: FxHashMap<BoxId, Rc<ColumnConstraints>>,
   pub(in crate::layout) running: Vec<BoxId>,
+  #[cfg(target_family = "wasm")]
+  pub(in crate::layout) sizing_depth: usize,
   /// The first layout of each repeated table header and footer, which every repetition reuses,
   /// as Blink reads a repeated root's first layout result.
   #[cfg(feature = "fragmentation")]
@@ -216,6 +218,16 @@ impl LayoutTree<'_> {
 }
 
 impl<'r> LayoutTree<'r> {
+  #[cfg(target_family = "wasm")]
+  pub(in crate::layout) fn at_depth_limit(&mut self) -> bool {
+    self.results.depth_exceeded |= self.running.len() + self.sizing_depth >= Self::MAX_LAYOUT_DEPTH;
+    self.results.depth_exceeded
+  }
+
+  /// Open layout and intrinsic sizing calls share the WebAssembly engine stack.
+  #[cfg(target_family = "wasm")]
+  pub(in crate::layout) const MAX_LAYOUT_DEPTH: usize = 256;
+
   /// The boxes `boxes` lists, none laid out yet.
   pub fn new(boxes: &'r Boxes) -> Self {
     let len = boxes.len();
@@ -230,6 +242,8 @@ impl<'r> LayoutTree<'r> {
       nodes,
       table_columns: FxHashMap::default(),
       running: Vec::new(),
+      #[cfg(target_family = "wasm")]
+      sizing_depth: 0,
       #[cfg(feature = "fragmentation")]
       repeated_roots: FxHashMap::default(),
       #[cfg(feature = "fragmentation")]

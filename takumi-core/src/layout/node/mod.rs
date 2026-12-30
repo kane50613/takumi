@@ -43,17 +43,16 @@ use crate::{
 
 /// The most levels a node tree nests when it arrives as data: layout and paint
 /// recurse once per level. Blink's `HTMLConstructionSite::kMaximumHTMLParserDOMTreeDepth`, but fewer
-/// in Wasm, where a tree also recurses on the engine's stack, which the module cannot enlarge: V8's
-/// default holds 256 nested `inline-table`, the box that takes the most.
+/// in Wasm, where recursion also uses the engine stack, which the module cannot enlarge.
 pub const MAXIMUM_DOM_TREE_DEPTH: usize = if cfg!(target_family = "wasm") {
   192
 } else {
   512
 };
 
-/// The stack a thread needs to render a tree [`MAXIMUM_DOM_TREE_DEPTH`] levels deep, which takes
-/// about 5 MiB natively. The 2 MiB a spawned Rust thread gets by default holds about 200 levels.
-pub const RENDER_STACK_SIZE: usize = 8 * 1024 * 1024;
+/// Render workers reserve 16 MiB. At [`MAXIMUM_DOM_TREE_DEPTH`], nested inline tables
+/// use about 7 MiB on native x86-64 release builds.
+pub const RENDER_STACK_SIZE: usize = 16 * 1024 * 1024;
 
 /// An element or attribute name, which the elements of a parsed document carrying it share.
 pub(crate) type Name = Arc<str>;

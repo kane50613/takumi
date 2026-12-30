@@ -93,6 +93,8 @@ impl<P: Copy> ContainingBlocks<P> {
 /// Immutable per-node layout output after computing a tree.
 #[derive(Default)]
 pub struct LayoutResults {
+  #[cfg(target_family = "wasm")]
+  pub(in crate::layout) depth_exceeded: bool,
   pub(in crate::layout) nodes: Vec<LayoutResultNode>,
   /// The boxes each fragment of a box positioned as their containing block, repeating when it was
   /// laid out again.
@@ -112,6 +114,18 @@ pub(in crate::layout) struct LayoutResultNode {
 }
 
 impl LayoutResults {
+  /// Reports a layout that nested more boxes than the engine stack can hold.
+  pub fn check_depth(&self) -> Result<()> {
+    #[cfg(target_family = "wasm")]
+    if self.depth_exceeded {
+      return Err(Error::Layout(format!(
+        "nodes nest deeper than {} levels",
+        LayoutTree::MAX_LAYOUT_DEPTH
+      )));
+    }
+    Ok(())
+  }
+
   pub(in crate::layout) fn node(&self, node: BoxId) -> &LayoutResultNode {
     &self.nodes[usize::from(node)]
   }

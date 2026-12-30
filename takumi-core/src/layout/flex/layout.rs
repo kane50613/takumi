@@ -96,6 +96,7 @@ pub(crate) struct FlexLayoutAlgorithm<'t, 'r> {
 
 impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
   /// Lays the flex container `node` out in `space`, resumed as `input` says.
+  #[inline(never)]
   pub(crate) fn lay_out(
     tree: &mut LayoutTree<'r>,
     node: BoxId,

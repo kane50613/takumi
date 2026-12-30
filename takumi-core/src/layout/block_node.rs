@@ -72,15 +72,19 @@ impl<'r> LayoutTree<'r> {
     space: &ConstraintSpace,
     input: &FragmentationLayoutInput,
   ) -> Rc<LayoutResult> {
+    // Count the boxes layout actually enters, including anonymous table sections, rows and cells.
+    #[cfg(target_family = "wasm")]
+    if self.at_depth_limit() {
+      return Rc::new(LayoutResult::new(LogicalSize::default()));
+    }
     if let Some(result) = self.node_state(node).cache.get(space, input) {
       return result;
     }
     self.running.push(node);
-    let result = Rc::new(LayoutResult {
-      is_line_clamp_clipped_float: space.is_line_clamp_clipped_float,
-      is_hidden_due_to_layout: space.is_hidden_due_to_layout,
-      ..self.run_algorithm(node, space, input)
-    });
+    let mut result = self.run_algorithm(node, space, input);
+    result.is_line_clamp_clipped_float = space.is_line_clamp_clipped_float;
+    result.is_hidden_due_to_layout = space.is_hidden_due_to_layout;
+    let result = Rc::new(result);
     self.running.pop();
 
     if result.status == LayoutStatus::Success {
@@ -394,6 +398,13 @@ impl<'r> LayoutTree<'r> {
     }
 
     let input = FragmentationLayoutInput::default();
+    #[cfg(target_family = "wasm")]
+    {
+      if self.at_depth_limit() {
+        return MinMaxSizesResult::default();
+      }
+      self.sizing_depth += 1;
+    }
     let mut result = match algorithm {
       Algorithm::Flex => {
         FlexLayoutAlgorithm::new(LayoutFrame::new(self, node, space, &input), true)
@@ -434,6 +445,10 @@ impl<'r> LayoutTree<'r> {
       }
       _ => block_min_max_sizes(self, node, space),
     };
+    #[cfg(target_family = "wasm")]
+    {
+      self.sizing_depth -= 1;
+    }
 
     // Blink's `MenuListIntrinsicInlineSize` sizes a drop-down box ignoring its children, its
     // min-content as wide as its max-content.
@@ -496,6 +511,7 @@ impl<'r> LayoutTree<'r> {
   }
 
   /// Blink's `LayoutReplaced` sizing a replaced box in `space`.
+  #[inline(never)]
   fn lay_out_replaced(&mut self, node: BoxId, space: &ConstraintSpace) -> LayoutResult {
     let style = self.layout_style(node);
     let size = LengthResolver::new(space, style)

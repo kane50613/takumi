@@ -461,6 +461,7 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
   }
 
   /// Blink's `NextLine`.
+  #[inline(never)]
   pub(crate) fn next_line(&mut self) -> LineInfo<'a, 'c> {
     self.prepare_next_line();
 
@@ -531,6 +532,7 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
   }
 
   /// Blink's `BreakLine`.
+  #[inline(never)]
   fn break_line(&mut self) {
     // A min-content line overflows anyway, so it skips `handle_overflow`.
     self.state = if self.mode == LineBreakerMode::MinContent {

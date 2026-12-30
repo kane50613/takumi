@@ -120,6 +120,7 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
 
   /// The scale every line of a consistent `text-fit` takes, as Blink's `LayoutInlineChild`
   /// measures it with a layout of its own.
+  #[inline(never)]
   fn measure_paragraph_scale(
     &mut self,
     node: InlineNode<'r>,

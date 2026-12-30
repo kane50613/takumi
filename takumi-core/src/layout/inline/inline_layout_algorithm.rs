@@ -716,6 +716,7 @@ impl<'s, 'a, 'c> InlineLayoutAlgorithm<'s, 'a, 'c> {
   }
 
   /// Opens the boxes the line starts inside, unless the line before left them open.
+  #[inline(never)]
   fn prepare_boxes(&mut self, line_info: &LineInfo<'a, 'c>, scales_line_height: bool) {
     let Some(break_token) = &self.break_token else {
       self.context.open_boxes.clear();
@@ -738,6 +739,7 @@ impl<'s, 'a, 'c> InlineLayoutAlgorithm<'s, 'a, 'c> {
   }
 
   /// Blink's `CreateLine`.
+  #[inline(never)]
   fn create_line(
     &mut self,
     opportunity: &LineLayoutOpportunity,

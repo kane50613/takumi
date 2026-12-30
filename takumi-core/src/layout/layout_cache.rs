@@ -61,6 +61,7 @@ impl LayoutCache {
 
   /// The layout for `space` resumed as `input` says: the last layout of that fragment from the
   /// same break token, which serves a measure too, or a measure of a fresh layout.
+  #[inline(never)]
   pub(super) fn get(
     &self,
     space: &ConstraintSpace,
@@ -89,6 +90,7 @@ impl LayoutCache {
       .map(|(_, result)| Rc::clone(result))
   }
 
+  #[inline(never)]
   pub(super) fn store(
     &mut self,
     space: &ConstraintSpace,

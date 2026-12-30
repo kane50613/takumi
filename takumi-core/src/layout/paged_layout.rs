@@ -261,6 +261,7 @@ impl<'r> PagedLayout<'r> {
       early_break: None,
     };
     let result = self.tree.layout_fragment(BoxId::ROOT, &page.space, &input);
+    self.tree.results.check_depth()?;
 
     Ok(LaidRoot { page, result })
   }

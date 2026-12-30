@@ -54,7 +54,7 @@ pub(crate) struct LayoutFrame<'t, 'r> {
   /// The out-of-flow boxes found so far, for this box or one around it to lay out.
   pub(crate) out_of_flow: Vec<OutOfFlowCandidate>,
   #[cfg(feature = "fragmentation")]
-  pub(crate) builder: BoxFragmentBuilder<'t>,
+  pub(crate) builder: Box<BoxFragmentBuilder<'t>>,
 }
 
 impl<'t, 'r> LayoutFrame<'t, 'r> {
@@ -68,7 +68,12 @@ impl<'t, 'r> LayoutFrame<'t, 'r> {
 
     Self {
       #[cfg(feature = "fragmentation")]
-      builder: BoxFragmentBuilder::new(node, space, style, input.break_token),
+      builder: Box::new(BoxFragmentBuilder::new(
+        node,
+        space,
+        style,
+        input.break_token,
+      )),
       tree,
       node,
       space,
@@ -92,44 +97,57 @@ impl<'t, 'r> LayoutFrame<'t, 'r> {
 
     #[cfg(feature = "fragmentation")]
     if result.status != LayoutStatus::Success {
-      let mut result = result;
-      let mut unfragmented = None;
-      // What an attempt left to honor instead of the breakpoint of `input`.
-      let mut early_break = None;
-
-      loop {
-        match (result.status, result.break_info.early_break.take()) {
-          (LayoutStatus::NeedsEarlierBreak, Some(found)) => {
-            early_break = Some(Some(found));
-          }
-          (LayoutStatus::DisableFragmentation, _) => {
-            unfragmented = Some(space.without_fragmentation());
-            early_break = Some(None);
-          }
-          (
-            LayoutStatus::NeedsRelayoutWithRowCrossSizeChanges
-            | LayoutStatus::NeedsRelayoutAsLastTableBox,
-            _,
-          ) => {}
-          (_, found) => {
-            result.break_info.early_break = found;
-            return result;
-          }
-        }
-        result = attempt(LayoutFrame::new(
-          tree,
-          node,
-          unfragmented.as_ref().unwrap_or(space),
-          &FragmentationLayoutInput {
-            early_break: early_break
-              .as_ref()
-              .map_or(input.early_break, Option::as_deref),
-            ..*input
-          },
-        ));
-      }
+      return Self::retry(tree, node, space, input, attempt, result);
     }
     result
+  }
+
+  /// Keep the alternate space and break point off the stack during the first attempt.
+  #[cfg(feature = "fragmentation")]
+  #[inline(never)]
+  fn retry(
+    tree: &mut LayoutTree<'r>,
+    node: BoxId,
+    space: &ConstraintSpace,
+    input: &FragmentationLayoutInput<'_>,
+    mut attempt: impl FnMut(LayoutFrame<'_, 'r>) -> LayoutResult,
+    mut result: LayoutResult,
+  ) -> LayoutResult {
+    let mut unfragmented = None;
+    // What an attempt left to honor instead of the breakpoint of `input`.
+    let mut early_break = None;
+
+    loop {
+      match (result.status, result.break_info.early_break.take()) {
+        (LayoutStatus::NeedsEarlierBreak, Some(found)) => {
+          early_break = Some(Some(found));
+        }
+        (LayoutStatus::DisableFragmentation, _) => {
+          unfragmented = Some(space.without_fragmentation());
+          early_break = Some(None);
+        }
+        (
+          LayoutStatus::NeedsRelayoutWithRowCrossSizeChanges
+          | LayoutStatus::NeedsRelayoutAsLastTableBox,
+          _,
+        ) => {}
+        (_, found) => {
+          result.break_info.early_break = found;
+          return result;
+        }
+      }
+      result = attempt(LayoutFrame::new(
+        tree,
+        node,
+        unfragmented.as_ref().unwrap_or(space),
+        &FragmentationLayoutInput {
+          early_break: early_break
+            .as_ref()
+            .map_or(input.early_break, Option::as_deref),
+          ..*input
+        },
+      ));
+    }
   }
 
   /// Whether this layout places its children, rather than measuring the box.

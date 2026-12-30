@@ -6,6 +6,47 @@ describe("HTML sources", () => {
 
   afterAll(() => renderer.free());
 
+  it("counts anonymous table boxes toward the layout depth limit", async () => {
+    const boxes = (
+      await Bun.file(new URL("../../takumi/tests/fixtures/nesting.txt", import.meta.url)).text()
+    )
+      .trim()
+      .split(/\r?\n/);
+    const options = { width: 32, height: 32 };
+    const draw = async (html: string) => {
+      const raw = await renderer.render(html, { ...options, format: "raw" });
+      expect(raw.byteLength).toBe(32 * 32 * 4);
+    };
+    const nested = (kinds: string[], depth: number) => {
+      let html = "x";
+      while (depth > 0) {
+        for (const kind of kinds) {
+          html = kind.replace("{}", html);
+          if (--depth === 0) {
+            break;
+          }
+        }
+      }
+      return html;
+    };
+    for (const box of boxes) {
+      const html = nested([box], 191);
+      if (box.includes("table")) {
+        await expect(draw(html)).rejects.toThrow(/nest deeper/);
+        await draw(nested([box], 64));
+      } else {
+        await draw(html);
+      }
+    }
+    await draw(nested(boxes, 96));
+    const tables = nested(['<div style="display:inline-table">{}</div>'], 65);
+    await expect(renderer.measure(tables, options)).rejects.toThrow(/nest deeper/);
+    await expect(renderer.renderSvg(tables, options)).rejects.toThrow(/nest deeper/);
+    await draw(
+      `<svg width="32" height="32">${"<g>".repeat(190)}<rect width="8" height="8"/>${"</g>".repeat(190)}</svg>`,
+    );
+  });
+
   const firstPixel = async (html: string, css: string[]) => {
     const raw = await renderer.render(html, { width: 4, height: 4, format: "raw", css });
 

@@ -1,0 +1,11 @@
+<div style="display:inline-table">{}</div>
+<div style="display:table">{}</div>
+<div style="display:table-cell">{}</div>
+<div style="display:table-row">{}</div>
+<div style="display:inline-block">{}</div>
+<button>{}</button>
+<div style="display:flex">{}</div>
+<div style="display:grid">{}</div>
+<div style="display:list-item">{}</div>
+<details open>{}</details>
+<span>{}</span>
