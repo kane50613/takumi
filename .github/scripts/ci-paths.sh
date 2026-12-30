@@ -15,7 +15,7 @@ if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
     case "$path" in
       docs/*) docs=true; continue ;;
       .tegami/*) continue ;;
-      */*) ;;
+      THIRD-PARTY-NOTICES.md|*/*) ;;
       *.md|*.txt) continue ;;
     esac
     packages=true
