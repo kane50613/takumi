@@ -50,12 +50,13 @@ jobs:
       - name: Check docs translations
         run: bun docs/scripts/translations.ts
 
-  test-rust:
-    name: Rust Test
+  clippy:
+    name: Clippy
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout code
+      - &rust-checkout
+        name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -63,19 +64,9 @@ jobs:
       - name: Setup Rust
         uses: ./.github/actions/setup-rust
         with:
-          binstall: cargo-audit,cargo-deny,cargo-llvm-cov,cargo-rdme@1.5.1,cargo-machete
-          components: rustfmt,clippy
+          components: clippy
           targets: wasm32-unknown-unknown
           stage: test
-
-      - name: Check formatting
-        run: cargo fmt --all -- --check
-
-      - name: Check unused dependencies
-        run: cargo machete
-
-      - name: Check dependency sources and duplicates
-        run: cargo deny --locked check bans sources
 
       - name: Run Clippy
         run: cargo clippy --locked --all-targets --all-features -- -D warnings
@@ -99,6 +90,29 @@ jobs:
       - name: Run Clippy for PDF images without SVG
         run: cargo clippy --locked -p takumi-pdf --all-targets --no-default-features --features images -- -D warnings
 
+  check-crates:
+    name: Check crates
+    runs-on: ubuntu-latest
+
+    steps:
+      - *rust-checkout
+
+      - name: Setup Rust
+        uses: ./.github/actions/setup-rust
+        with:
+          binstall: cargo-audit,cargo-deny,cargo-rdme@1.5.1,cargo-machete
+          components: rustfmt
+          stage: test
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Check unused dependencies
+        run: cargo machete
+
+      - name: Check dependency sources and duplicates
+        run: cargo deny --locked check bans sources
+
       # crates.io ignores `[patch]`, so a Rust project gets the released crates in place of our forks.
       - name: Check the build without our forks
         run: |
@@ -114,6 +128,26 @@ jobs:
           done < <(cargo metadata --locked --format-version 1 --no-deps \
             | jq -r '.packages[] | select(.publish != []) | select(any(.targets[]; .kind | index("lib"))) | .manifest_path | rtrimstr("/Cargo.toml")')
           exit $fail
+
+      - name: Run security audit
+        run: cargo audit
+
+      - name: Test Publish (--dry-run)
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/v3')
+        run: cargo publish --locked --dry-run --workspace
+
+  test-rust:
+    name: Rust Test
+    runs-on: ubuntu-latest
+
+    steps:
+      - *rust-checkout
+
+      - name: Setup Rust
+        uses: ./.github/actions/setup-rust
+        with:
+          binstall: cargo-llvm-cov
+          stage: test
 
       # The WPT job runs the reftests. The cached target directory may still hold an old checkout.
       - name: Run tests
@@ -225,13 +259,6 @@ jobs:
           echo ""
           cat changed_files.txt
           exit 1
-
-      - name: Run security audit
-        run: cargo audit
-
-      - name: Test Publish (--dry-run)
-        if: github.event_name == 'push' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/v3')
-        run: cargo publish --locked --dry-run --workspace
 
   build-helpers:
     name: Build @takumi-rs/helpers
@@ -431,15 +458,14 @@ jobs:
   # Two more builds for each target, so only a run that publishes or one started by hand trains. A target
   # that fails here ships the ordinary binding. The Intel Mac binding does not load in the Node of
   # the runner that builds it, so it is not trained.
-  profile-napi:
-    needs: [publishes, build-and-test-napi, build-napi-platforms]
+  train-napi:
+    needs: [publishes, build-helpers]
     if: >-
       !cancelled()
       && (github.event_name == 'workflow_dispatch' || needs.publishes.outputs.napi == 'true')
-      && needs.build-and-test-napi.result == 'success'
-      && needs.build-napi-platforms.result == 'success'
+      && needs.build-helpers.result == 'success'
     continue-on-error: true
-    strategy:
+    strategy: &profile-strategy
       fail-fast: false
       matrix:
         settings:
@@ -484,12 +510,6 @@ jobs:
           name: helpers-dist
           path: takumi-helpers/dist
 
-      - name: Download the ordinary binding
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: bindings-${{ matrix.settings.target }}
-          path: takumi-napi
-
       - name: Install dependencies
         run: bun install --frozen-lockfile --filter ./takumi-napi
 
@@ -499,6 +519,76 @@ jobs:
         timeout-minutes: 25
         env: *napi-env
         run: bash ../.github/scripts/build-profiled.sh ${{ matrix.settings.target }} -- --locked
+
+      - name: Upload the candidate binding
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: candidate-${{ matrix.settings.target }}
+          path: takumi-napi/core.*.node
+          if-no-files-found: error
+          retention-days: 1
+
+      - &profile-fallback
+        name: Report the fallback
+        if: failure()
+        shell: bash
+        run: |
+          message="No profiled @takumi-rs/core for ${{ matrix.settings.target }}, so a release ships the ordinary binding."
+          echo "::warning::$message"
+          echo "$message" >> "$GITHUB_STEP_SUMMARY"
+
+  # Only bindings that match the ordinary build and pass its tests reach the profiled-* artifacts.
+  profile-napi:
+    needs: [train-napi, build-and-test-napi, build-napi-platforms]
+    if: >-
+      !cancelled()
+      && needs.train-napi.result != 'skipped'
+      && needs.build-and-test-napi.result == 'success'
+      && needs.build-napi-platforms.result == 'success'
+    continue-on-error: true
+    strategy: *profile-strategy
+    name: Verify @takumi-rs/core profile for ${{ matrix.settings.target }}
+    runs-on: ${{ matrix.settings.host }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Bun
+        uses: ./.github/actions/setup-bun
+
+      - name: Download helpers artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: helpers-dist
+          path: takumi-helpers/dist
+
+      - name: Download the ordinary binding
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: bindings-${{ matrix.settings.target }}
+          path: takumi-napi
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile --filter ./takumi-napi
+
+      - name: Download the candidate binding
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: candidate-${{ matrix.settings.target }}
+          path: takumi-napi/candidate
+
+      - name: Compare the rendered bytes
+        shell: bash
+        run: |
+          node=(node)
+          if [[ "${{ matrix.settings.target }}" == *-musl ]]; then
+            node=(docker run --rm -v "$PWD:$PWD:ro" -w "$PWD" node:24-alpine node)
+          fi
+          candidate=(takumi-napi/candidate/core.*.node)
+          ordinary="takumi-napi/${candidate[0]##*/}"
+          "${node[@]}" .github/scripts/train-native.cjs "$PWD/${candidate[0]}" "$PWD/$ordinary"
+          mv "${candidate[0]}" "$ordinary"
 
       - name: Test bindings
         working-directory: takumi-napi
@@ -518,13 +608,7 @@ jobs:
           path: takumi-napi/core.*.node
           if-no-files-found: error
 
-      - name: Report the fallback
-        if: failure()
-        shell: bash
-        run: |
-          message="No profiled @takumi-rs/core for ${{ matrix.settings.target }}, so a release ships the ordinary binding."
-          echo "::warning::$message"
-          echo "$message" >> "$GITHUB_STEP_SUMMARY"
+      - *profile-fallback
 
   test-napi-intel-mac:
     name: Test @takumi-rs/core for x86_64-apple-darwin
@@ -1470,6 +1554,8 @@ jobs:
     needs:
       [
         lint-and-format,
+        clippy,
+        check-crates,
         test-rust,
         test-wpt,
         test-js,
