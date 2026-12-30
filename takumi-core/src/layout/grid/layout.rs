@@ -18,7 +18,6 @@ use super::{
   tracks::GridTracks,
 };
 use crate::{
-  geometry::NodeId,
   layout::{
     constraint_space::{CacheSlot, ConstraintSpace},
     content_alignment::ContentAlignment,
@@ -26,13 +25,14 @@ use crate::{
     frame::LayoutFrame,
     layout_result::{FragmentContent, LayoutResult, LayoutStatus, OutOfFlowCandidate},
     layout_style::LayoutLength,
-    length_utils::{FitContentMode, LengthResolver, child_available_size, margins_for},
+    length_utils::{LengthResolver, margins_for},
     logical_rect::{
       AvailableLogicalSize, LogicalBoxStrut, LogicalOffset, LogicalRect, LogicalSize,
     },
     min_max_sizes::{MinMaxSizes, MinMaxSizesResult},
+    out_of_flow::ContainingBlockClaims,
     relative_utils::compute_relative_offset,
-    tree::LayoutTree,
+    tree::{BoxId, LayoutTree},
     widget::default_checkable_size,
   },
   layout_unit::LayoutUnit,
@@ -54,7 +54,7 @@ pub(super) struct SizedGrid {
   pub(super) items: GridItems,
   pub(super) subtree: Rc<GridSubtree>,
   pub(super) geometry: Rc<GridGeometry>,
-  pub(super) out_of_flow: Vec<NodeId>,
+  pub(super) out_of_flow: Vec<BoxId>,
   pub(super) intrinsic_block_size: LayoutUnit,
 }
 
@@ -87,7 +87,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
   /// Lays the grid `node` out in `space`, resumed as `input` says.
   pub(crate) fn lay_out(
     tree: &mut LayoutTree<'r>,
-    node: NodeId,
+    node: BoxId,
     space: &ConstraintSpace,
     input: &FragmentationLayoutInput,
   ) -> LayoutResult {
@@ -107,13 +107,11 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
   pub(crate) fn new(frame: LayoutFrame<'t, 'r>, inline_size: Option<LayoutUnit>) -> Self {
     let resolver = LengthResolver::new(frame.space, frame.style);
     let border_padding = resolver.border_padding;
-    let size = child_available_size(
-      AvailableLogicalSize {
-        inline_size,
-        block_size: resolver.initial_block_size_for_fragment(None, inline_size),
-      },
-      border_padding,
-    );
+    let size = AvailableLogicalSize {
+      inline_size,
+      block_size: resolver.initial_block_size_for_fragment(None, inline_size),
+    }
+    .shrink(border_padding);
     let available = |axis: Axis, size: Option<LayoutUnit>, bounds: &dyn Fn() -> MinMaxSizes| {
       let bounds = size.map_or_else(
         || {
@@ -146,16 +144,10 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
       inline_size,
       available: Axes {
         columns: available(Axis::Columns, size.inline_size, &|| {
-          resolver.min_max_inline_sizes(
-            None,
-            &mut |_| MinMaxSizesResult::default(),
-            true,
-            FitContentMode::Normal,
-            None,
-          )
+          resolver.min_max_inline_sizes(None, &mut |_| MinMaxSizesResult::default(), true)
         }),
         rows: available(Axis::Rows, size.block_size, &|| {
-          resolver.initial_min_max_block_sizes(None)
+          resolver.initial_min_max_block_sizes()
         }),
       },
       #[cfg(feature = "fragmentation")]
@@ -169,7 +161,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
   /// indefinite without one when it reads them.
   pub(super) fn for_subgrid(
     tree: &'t mut LayoutTree<'r>,
-    node: NodeId,
+    node: BoxId,
     space: &'t ConstraintSpace,
     input: &'t FragmentationLayoutInput,
     mut grids: Option<(&mut GridSizingTree, usize)>,
@@ -229,14 +221,14 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
 
     resolver.border_padding = border_padding;
     resolver
-      .block_size_for_fragment(Some(intrinsic_block_size), self.inline_size, None)
+      .block_size_for_fragment(Some(intrinsic_block_size), self.inline_size)
       .unwrap_or(intrinsic_block_size)
   }
 
   /// Blink's `CalculateIntrinsicBlockSize`: the block size `rows` take, or without the items when
   /// the grid contains its block size.
   pub(super) fn intrinsic_block_size(&mut self, rows: &GridTracks) -> LayoutUnit {
-    let context = &self.frame.tree.render_node(self.frame.node).context;
+    let context = &self.frame.tree.layout_box(self.frame.node).context;
     let content = if let Some(size) = default_checkable_size(context) {
       size
     } else if self.frame.style.contains_block_size() {
@@ -391,7 +383,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
           align(Axis::Rows, area.size.block_size, result.size.block_size),
         );
       let relative_offset = compute_relative_offset(
-        self.frame.tree.render_node(item.node),
+        self.frame.tree.layout_box(item.node),
         direction,
         Some(area.size.inline_size.to_float()),
         Some(area.size.block_size.to_float()),
@@ -425,7 +417,8 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
   fn place_out_of_flow(&mut self, grid: &mut SizedGrid, block_size: LayoutUnit) {
     let inline_size = self.inline_size.unwrap_or_default();
     let (container, direction) = (self.frame.style, self.direction());
-    let claims = self.frame.tree.claims(self.frame.node);
+    let claims =
+      ContainingBlockClaims::of(&self.frame.tree.layout_box(self.frame.node).context.style);
     let inset = |edges: LogicalBoxStrut| {
       LogicalRect::new(
         edges.inline_start,

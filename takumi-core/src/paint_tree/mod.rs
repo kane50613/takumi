@@ -42,7 +42,7 @@ impl PaintTree {
   }
 }
 
-/// What `options.node` needs fetched before it paints; see [`RenderNode::needs`].
+/// What `options.node` needs fetched before it paints; see [`Boxes::needs`].
 pub fn paint_tree_needs(options: RenderOptions<'_>, warnings: &Warnings) -> RenderNeeds {
   options.into_render_tree(warnings).needs()
 }
@@ -50,11 +50,11 @@ pub fn paint_tree_needs(options: RenderOptions<'_>, warnings: &Warnings) -> Rend
 /// Lays out `options.node` and records what painting it would draw.
 pub fn paint_tree(options: RenderOptions<'_>, warnings: &Warnings) -> Result<PaintTree> {
   let viewport = options.viewport;
-  let root = options.into_render_tree(warnings);
+  let boxes = options.into_render_tree(warnings);
 
-  omissions::report(&root);
+  omissions::report(&boxes);
 
-  let scene = Scene::lay_out(root, viewport, false)?;
+  let scene = Scene::lay_out(boxes, viewport, false)?;
   let Size { width, height } = scene.size;
   let walker = walk::Walker::record(&scene)?;
 
@@ -67,8 +67,8 @@ pub fn paint_tree(options: RenderOptions<'_>, warnings: &Warnings) -> Result<Pai
       nodes: walker.nodes,
       fonts,
       steps: walker.steps,
-      unpainted: Unpainted::under(&scene.root),
-      ignored_declarations: scene.root.ignored_declarations(),
+      unpainted: Unpainted::under(&scene.boxes),
+      ignored_declarations: scene.boxes.ignored_declarations(),
     },
     fonts: data,
     outlines: walker.outlines,

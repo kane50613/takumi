@@ -1,5 +1,7 @@
 //! Where an inline formatting context's boxes paint.
 
+use crate::layout::tree::BoxId;
+
 /// How an inline box sits in its line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InlineBoxKind {
@@ -15,7 +17,7 @@ pub enum InlineBoxKind {
 /// An inline box resolved to its painted position and size.
 pub struct VisualInlineBox {
   /// Preorder position of the box in the render tree.
-  pub id: usize,
+  pub id: BoxId,
   /// Left edge.
   pub x: f32,
   /// Top edge.

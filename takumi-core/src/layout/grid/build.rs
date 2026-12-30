@@ -15,8 +15,9 @@ use super::{
   tracks::{GridTracks, SubgridEdges, TrackBaselines, build_ranges},
 };
 use crate::{
-  geometry::NodeId,
-  layout::{fragmentation_layout_input::FragmentationLayoutInput, length_utils::margins_for},
+  layout::{
+    fragmentation_layout_input::FragmentationLayoutInput, length_utils::margins_for, tree::BoxId,
+  },
   layout_unit::LayoutUnit,
   style::Display,
 };
@@ -24,7 +25,7 @@ use crate::{
 /// The children of a grid.
 pub(super) struct PlacedItems {
   pub(super) items: GridItems,
-  pub(super) out_of_flow: Vec<NodeId>,
+  pub(super) out_of_flow: Vec<BoxId>,
   pub(super) placement: Rc<GridPlacementData>,
   /// Whether the items lie elsewhere than in the last layout.
   is_changed: bool,
@@ -169,7 +170,7 @@ impl<'r> GridLayoutAlgorithm<'_, 'r> {
   pub(super) fn build_tree(
     &mut self,
     ignores_children: bool,
-  ) -> (GridSizingTree, Vec<NodeId>, Rc<GridPlacementData>) {
+  ) -> (GridSizingTree, Vec<BoxId>, Rc<GridPlacementData>) {
     let lines = self.lines(None);
     let mut placed = if ignores_children {
       PlacedItems {

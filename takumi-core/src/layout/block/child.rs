@@ -3,7 +3,6 @@
 use std::rc::Rc;
 
 use crate::{
-  geometry::NodeId,
   layout::{
     bfc_rect::BfcOffset,
     block::{
@@ -21,6 +20,7 @@ use crate::{
     logical_rect::{LogicalBoxStrut, LogicalOffset},
     margin_strut::MarginStrut,
     relative_utils::compute_relative_offset,
+    tree::BoxId,
   },
   layout_unit::LayoutUnit,
   style::{AlignItems, Direction, TextAlign},
@@ -29,14 +29,14 @@ use crate::{
 /// Blink's `LayoutInputNode` as `HandleInflow` lays it out: a block, or the next line of the inline
 /// content.
 pub(super) enum InflowChild<'i, 'a, 'r> {
-  Block(NodeId),
+  Block(BoxId),
   Line(&'i mut InlineChild<'a, 'r>),
 }
 
 /// Blink's `InflowChildData`, with the child.
 pub(super) struct ChildData<'r> {
   /// The block child, none for a line.
-  pub(super) node: Option<NodeId>,
+  pub(super) node: Option<BoxId>,
   /// The block child's style, or for a line the container's.
   pub(super) style: &'r LayoutStyle,
   /// Where the block child resumes.
@@ -56,7 +56,7 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
   /// Blink's `ComputeChildData`.
   fn child_data(
     &mut self,
-    node: Option<NodeId>,
+    node: Option<BoxId>,
     style: &'r LayoutStyle,
     token: ChildBreakToken,
     is_new_formatting_context: bool,
@@ -94,7 +94,7 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
   /// move it along the line.
   fn margins_of(
     &mut self,
-    child: NodeId,
+    child: BoxId,
     style: &LayoutStyle,
     is_new_formatting_context: bool,
   ) -> (LogicalBoxStrut, LayoutUnit) {
@@ -147,7 +147,7 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
   }
 
   /// Sets what a child's sizes resolve against on its `space`.
-  fn set_sizes(&self, space: &mut ConstraintSpace, child: Option<NodeId>, style: &LayoutStyle) {
+  fn set_sizes(&self, space: &mut ConstraintSpace, child: Option<BoxId>, style: &LayoutStyle) {
     space.available_block_size = self.available_size.block_size;
     space.percentage_resolution_inline_size = self.percentage_size.inline_size;
     space.percentage_resolution_block_size = self.percentage_size.block_size;
@@ -188,7 +188,7 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
       && !style.is_replaced
       && data
         .node
-        .is_some_and(|child| self.frame.tree.render_node(child).text_control.is_none());
+        .is_some_and(|child| self.frame.tree.layout_box(child).text_control.is_none());
     space.is_new_formatting_context = is_new_formatting_context;
     space.baseline_algorithm = parent.baseline_algorithm;
     space.is_pushed_by_floats = data.is_pushed_by_floats;
@@ -247,7 +247,7 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
   /// Blink's `HandleNewFormattingContext`.
   pub(super) fn handle_new_formatting_context(
     &mut self,
-    child: NodeId,
+    child: BoxId,
     style: &'r LayoutStyle,
     token: ChildBreakToken,
   ) -> Result<(), LayoutStatus> {
@@ -329,7 +329,7 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
   /// fits, `None` when `abort_if_cleared` and floats push it down.
   fn lay_out_beside_floats(
     &mut self,
-    child: NodeId,
+    child: BoxId,
     data: &ChildData<'r>,
     block_offset: LayoutUnit,
     abort_if_cleared: bool,
@@ -629,7 +629,7 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
   /// moves past it as [`Self::move_past`] does.
   fn place_block_child(
     &mut self,
-    child: NodeId,
+    child: BoxId,
     data: &ChildData<'r>,
     result: &Rc<LayoutResult>,
     mut offset: LogicalOffset,
@@ -645,7 +645,7 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
   /// `position: relative`.
   pub(super) fn place(
     &mut self,
-    child: NodeId,
+    child: BoxId,
     token: &ChildBreakToken,
     result: Rc<LayoutResult>,
     offset: LogicalOffset,
@@ -653,7 +653,7 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
     let direction = self.frame.space.direction;
     let location = offset.to_physical(direction, self.inline_size, result.size.inline_size);
     let relative_offset = compute_relative_offset(
-      self.frame.tree.render_node(child),
+      self.frame.tree.layout_box(child),
       direction,
       self.available_size.inline_size.map(LayoutUnit::to_float),
       self.available_size.block_size.map(LayoutUnit::to_float),

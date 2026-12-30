@@ -4,16 +4,16 @@
 use std::{mem::take, rc::Rc};
 
 use crate::{
-  geometry::{NodeId, Point, Size},
+  geometry::{Point, Size},
   layout::{
     block_break_token::BlockBreakToken,
     box_fragment_builder::BoxFragmentBuilder,
     constraint_space::ConstraintSpace,
     layout_result::{LayoutResult, OutOfFlowCandidate},
     logical_rect::LogicalBoxStrut,
-    out_of_flow::{ContainingBlock, ContainingBlockClaims, OutOfFlowLayoutPart},
+    out_of_flow::{ContainingBlock, ContainingBlockClaims, OutOfFlowLayoutPart, StitchedSize},
     page_sizes::PageSizes,
-    tree::LayoutTree,
+    tree::{BoxId, LayoutTree},
   },
   layout_unit::LayoutUnit,
 };
@@ -29,7 +29,7 @@ pub(crate) struct PageAreas {
 /// A fixed box no box contains, which Blink's `LayoutRepeatableRoot` lays out once for every page
 /// from the one it is found on.
 struct FixedBox {
-  node: NodeId,
+  node: BoxId,
   offset: Point<LayoutUnit>,
   result: Rc<LayoutResult>,
   /// The page whose area found the box, the first it repeats on.
@@ -85,7 +85,7 @@ impl PageAreas {
 
     let mut builder = BoxFragmentBuilder::new(
       &space,
-      tree.layout_style(NodeId::ROOT),
+      tree.layout_style(BoxId::ROOT),
       LogicalBoxStrut::default(),
       self.break_token.take(),
     );
@@ -100,13 +100,12 @@ impl PageAreas {
 
     while !candidates.is_empty() {
       let part = OutOfFlowLayoutPart::new(
-        (NodeId::ROOT, fragment_index),
+        (BoxId::ROOT, fragment_index),
         claims,
         initial_containing_block,
         &space,
       )
-      .with_final_block_size()
-      .in_fragments(&mut builder);
+      .in_fragments(&mut builder, StitchedSize::Final);
 
       for candidate in tree.lay_out_out_of_flow(part, take(&mut candidates), None) {
         let (offset, result) =
@@ -124,7 +123,7 @@ impl PageAreas {
 
     self.break_token = builder
       .has_inserted_child_break()
-      .then(|| Rc::new(builder.create_break_token(NodeId::ROOT)));
+      .then(|| Rc::new(builder.create_break_token(BoxId::ROOT)));
 
     for fixed in &self.fixed {
       fixed.place_repetition(tree, page, page_start, (fragment_index, origin));
@@ -153,6 +152,6 @@ impl FixedBox {
       &self.result,
       repetition > 0,
     );
-    tree.add_hoisted_child(NodeId::ROOT, self.node, repetition);
+    tree.add_hoisted_child(BoxId::ROOT, self.node, repetition);
   }
 }

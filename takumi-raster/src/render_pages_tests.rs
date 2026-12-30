@@ -7,10 +7,10 @@ use std::{
   path::{Path, PathBuf},
   sync::Arc,
 };
-use takumi_core::diagnostics::Warnings;
 
 use takumi_core::{
   Fonts,
+  diagnostics::Warnings,
   geometry::Size,
   html::{FromHtmlOptions, from_html},
   layout::{
@@ -84,7 +84,7 @@ fn whole_document(options: RenderOptions<'_>, page_size: Size<f32>) -> Result<Ve
 
   for index in 0..page_count {
     let origin = sizes.origin(index).map(|length| length.round() as i32);
-    let mut canvas = Canvas::try_new(size, scene.root.context.resources.cache().clone())
+    let mut canvas = Canvas::try_new(size, scene.boxes.root().context.resources.cache().clone())
       .ok_or(Error::InvalidViewport)?
       .with_origin(origin);
 

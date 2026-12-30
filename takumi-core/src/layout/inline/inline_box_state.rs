@@ -11,7 +11,7 @@ use crate::{
     font_height::{FontHeight, calculate_leading_space},
     simple_font_data::SimpleFontData,
   },
-  layout::tree::RenderNode,
+  layout::tree::BoxRef,
   layout_unit::LayoutUnit,
   resources::font::PrimaryFontMetrics,
   style::{BoxDecorationBreak, VerticalAlignKeyword},
@@ -79,7 +79,7 @@ pub(super) struct PendingBox {
 #[derive(Clone)]
 pub(crate) struct InlineBoxState<'c> {
   /// Its node, when it draws a box of its own.
-  pub(super) node: Option<&'c RenderNode>,
+  pub(super) node: Option<BoxRef<'c>>,
   pub(crate) style: &'c BoxStyle,
   pub(crate) font: Rc<Font>,
   /// Where its content starts on the current line.

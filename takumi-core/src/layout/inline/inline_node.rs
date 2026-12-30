@@ -30,7 +30,7 @@ use crate::{
     },
     list_marker::width_of_symbol,
     node::{HtmlTag, Node, NodeKind},
-    tree::{NodeOrigin, RenderNode},
+    tree::{BoxFlags, BoxRef, LayoutBox, NodeOrigin},
   },
   style::{
     Direction as TextDirection, Display, Float, ListStylePosition, UnicodeBidi, VerticalAlign,
@@ -45,39 +45,38 @@ use crate::{
 #[derive(Clone, Copy)]
 enum Child<'c> {
   Text(&'c str),
-  Box(&'c RenderNode),
+  Box(BoxRef<'c>),
 }
 
 /// A box being walked, and whether it opened an inline box.
 struct Frame<'c> {
-  node: &'c RenderNode,
-  parent: Option<&'c RenderNode>,
+  node: BoxRef<'c>,
+  parent: Option<BoxRef<'c>>,
   is_inline: bool,
-  marker: Option<&'c RenderNode>,
+  marker: Option<BoxRef<'c>>,
   own_text: Option<&'c str>,
-  children: &'c [RenderNode],
+  /// The next of its children after the marker.
+  next_child: Option<BoxRef<'c>>,
 }
 
 impl<'c> Frame<'c> {
-  fn new(node: &'c RenderNode, parent: Option<&'c RenderNode>, is_inline: bool) -> Self {
+  fn new(node: BoxRef<'c>, parent: Option<BoxRef<'c>>, is_inline: bool) -> Self {
     Self::with_children(node, parent, is_inline, true)
   }
 
   /// The frame of the context's block, whose block-level children the block algorithm lays out.
-  fn root(block: &'c RenderNode) -> Self {
-    let has_inline_children = block.force_inline_layout
+  fn root(block: BoxRef<'c>) -> Self {
+    let has_inline_children = block.flags.contains(BoxFlags::FORCES_INLINE_LAYOUT)
       || block
-        .children
-        .iter()
-        .flatten()
-        .all(RenderNode::participates_in_inline_formatting_context);
+        .children()
+        .all(|child| child.participates_in_inline_formatting_context());
 
     Self::with_children(block, None, false, has_inline_children)
   }
 
   fn with_children(
-    node: &'c RenderNode,
-    parent: Option<&'c RenderNode>,
+    node: BoxRef<'c>,
+    parent: Option<BoxRef<'c>>,
     is_inline: bool,
     has_inline_children: bool,
   ) -> Self {
@@ -86,12 +85,11 @@ impl<'c> Frame<'c> {
       parent,
       is_inline,
       marker: node.marker(),
-      own_text: node.own_text(),
-      children: if has_inline_children {
-        node.children_after_marker()
-      } else {
-        &[]
-      },
+      own_text: node.get().own_text(),
+      next_child: node
+        .children_after_marker()
+        .next()
+        .filter(|_| has_inline_children),
     }
   }
 
@@ -104,7 +102,10 @@ impl<'c> Frame<'c> {
       return Some(Child::Text(text));
     }
 
-    self.children.split_off_first().map(Child::Box)
+    let child = self.next_child?;
+
+    self.next_child = child.next_sibling();
+    Some(Child::Box(child))
   }
 
   /// Blink's `FindSymbolMarkerLayoutText`: whether this box's text is a symbol marker's.
@@ -123,13 +124,13 @@ impl<'c> Frame<'c> {
 /// Blink's `InlineNode`: the inline formatting context `block` establishes.
 #[derive(Clone, Copy)]
 pub(crate) struct InlineNode<'c> {
-  pub(crate) block: &'c RenderNode,
+  pub(crate) block: BoxRef<'c>,
   /// Blink's `IsSvgText`: whether `block` is an SVG `text`, whose spacing applies anywhere.
   is_svg_text: bool,
 }
 
 impl<'c> InlineNode<'c> {
-  pub(crate) fn new(block: &'c RenderNode) -> Self {
+  pub(crate) fn new(block: BoxRef<'c>) -> Self {
     Self {
       block,
       is_svg_text: false,
@@ -138,7 +139,7 @@ impl<'c> InlineNode<'c> {
 
   /// The inline formatting context of the SVG `text` whose box is `block`.
   #[cfg(feature = "svg")]
-  pub(crate) fn svg_text(block: &'c RenderNode) -> Self {
+  pub(crate) fn svg_text(block: BoxRef<'c>) -> Self {
     Self {
       block,
       is_svg_text: true,
@@ -149,7 +150,7 @@ impl<'c> InlineNode<'c> {
   pub(crate) fn collect_inlines(self) -> InlineNodeData<'c> {
     let root = Frame::root(self.block);
     let mut builder = InlineItemsBuilder::with_capacity(
-      root.children.len()
+      self.block.children().count()
         + usize::from(root.own_text.is_some())
         + usize::from(root.marker.is_some()),
     );
@@ -201,7 +202,7 @@ impl<'c> InlineNode<'c> {
           } else if node.opens_inline() {
             builder.enter_inline(node);
             stack.push(Frame::new(node, Some(parent), true));
-          } else if node.is_block_in_inline {
+          } else if node.flags.contains(BoxFlags::BLOCK_IN_INLINE) {
             builder.append_block_in_inline(LayoutObject::Box(node));
             previous_character.pass_box(node);
           } else {
@@ -593,10 +594,8 @@ fn should_break_shaping_before_text(
   start_item: &InlineItem<'_>,
   start_font: &Rc<Font>,
 ) -> bool {
-  let context = item.layout_object.map(|object| &object.node().context);
-  let start_context = start_item
-    .layout_object
-    .map(|object| &object.node().context);
+  let context = item.layout_object.map(LayoutObject::context);
+  let start_context = start_item.layout_object.map(LayoutObject::context);
 
   if let Some(context) = context
     && start_context.is_none_or(|start| !ptr::eq(context, start))
@@ -628,7 +627,7 @@ fn should_break_shaping_after_box(item: &InlineItem<'_>) -> bool {
   })
 }
 
-impl RenderNode {
+impl LayoutBox {
   /// The text of this box's own `LayoutText`, if it has one.
   pub(crate) fn own_text(&self) -> Option<&str> {
     if let Some(text) = self.anonymous_text_content.as_deref() {
@@ -641,7 +640,7 @@ impl RenderNode {
     }
   }
 
-  pub(super) fn opens_inline(&self) -> bool {
+  pub(in crate::layout) fn opens_inline(&self) -> bool {
     self.context.style.base_data.display == Display::Inline
       && !self.is_dom_text()
       && !self.is_atomic_inline()
@@ -657,7 +656,7 @@ impl RenderNode {
     self
       .node
       .as_ref()
-      .is_some_and(|node| node.is_br() || self.is_text_run)
+      .is_some_and(|node| node.is_br() || self.flags.contains(BoxFlags::TEXT_RUN))
   }
 
   /// Blink's `LayoutWordBreak`, which `HTMLWBRElement` creates whatever styles it.
@@ -700,7 +699,7 @@ mod tests {
       },
       list_marker::{DisclosureOrientation, SymbolMarker, SymbolShape},
       node::Node,
-      tree::RenderNode,
+      tree::{BoxFlags, BoxRef, Boxes},
     },
     style::{Direction as TextDirection, Display, Lang},
   };
@@ -712,12 +711,12 @@ mod tests {
     .atomic { display: inline-block } .float { float: left } .abs { position: absolute } \
     .list { list-style-type: disc } .item { display: list-item }";
 
-  fn render_tree(root: Node, css: &str) -> RenderNode {
+  fn render_tree(root: Node, css: &str) -> Boxes {
     render_root(GEIST, "Geist", root, &format!("{CSS} {css}"))
   }
 
   /// The text content and each item's type and text.
-  fn collect(block: &RenderNode) -> (String, Vec<(InlineItemType, String)>) {
+  fn collect(block: BoxRef<'_>) -> (String, Vec<(InlineItemType, String)>) {
     let data = InlineNode::new(block).collect_inlines();
     let text = &data.text_content;
     let items = data
@@ -739,8 +738,8 @@ mod tests {
   }
 
   /// The anonymous block wrapping `block`'s children beside a block-level float.
-  fn anonymous_block(block: &RenderNode) -> &RenderNode {
-    &block.children.as_deref().expect("children")[0]
+  fn anonymous_block(block: BoxRef<'_>) -> BoxRef<'_> {
+    block.child(0)
   }
 
   fn block(children: impl Into<Vec<Node>>) -> Node {
@@ -752,7 +751,7 @@ mod tests {
     let tree = render_tree(block([span("a  "), span(" b "), span("  c")]), "");
 
     assert_eq!(
-      collect(&tree),
+      collect(tree.root()),
       (
         "a b c".to_owned(),
         vec![
@@ -779,7 +778,7 @@ mod tests {
       ".block { text-transform: capitalize }",
     );
 
-    assert_eq!(collect(&tree).0, "Hello WORLD");
+    assert_eq!(collect(tree.root()).0, "Hello WORLD");
   }
 
   /// A text after an atomic inline continues the last text in it.
@@ -794,7 +793,7 @@ mod tests {
       ".block { text-transform: capitalize }",
     );
 
-    assert_eq!(collect(&tree).0, "A \u{FFFC}c D");
+    assert_eq!(collect(tree.root()).0, "A \u{FFFC}c D");
   }
 
   /// An atomic inline that ends in a box ends a word.
@@ -813,7 +812,7 @@ mod tests {
       ".block { text-transform: capitalize }",
     );
 
-    assert_eq!(collect(&tree).0, "A\u{FFFC}C");
+    assert_eq!(collect(tree.root()).0, "A\u{FFFC}C");
   }
 
   /// Case conversion follows the language's rules.
@@ -825,7 +824,7 @@ mod tests {
       ".block { text-transform: uppercase }",
     );
 
-    assert_eq!(collect(&tree).0, "\u{130}STANBUL");
+    assert_eq!(collect(tree.root()).0, "\u{130}STANBUL");
   }
 
   /// An empty `lang` stops the inherited language, as Blink's `Element::ComputeInheritedLanguage`
@@ -839,7 +838,7 @@ mod tests {
       ".block { text-transform: uppercase }",
     );
 
-    assert_eq!(collect(&tree).0, "ISTANBUL");
+    assert_eq!(collect(tree.root()).0, "ISTANBUL");
   }
 
   /// Georgian keeps its Mkhedruli letters, which fonts have, when uppercased.
@@ -850,7 +849,7 @@ mod tests {
       ".block { text-transform: uppercase }",
     );
 
-    assert_eq!(collect(&tree).0, "\u{10E5}\u{10D0}A");
+    assert_eq!(collect(tree.root()).0, "\u{10E5}\u{10D0}A");
   }
 
   #[test]
@@ -859,7 +858,7 @@ mod tests {
       block([span("a"), Node::text("\n").with_tag_name("br"), span("b")]),
       "",
     );
-    let (text, items) = collect(&tree);
+    let (text, items) = collect(tree.root());
 
     assert_eq!(text, "a\nb");
     assert!(items.contains(&(Control, "\n".to_owned())));
@@ -878,7 +877,7 @@ mod tests {
     let tree = render_tree(block([inline_box]), "");
 
     assert_eq!(
-      collect(&tree),
+      collect(tree.root()),
       (
         "Hello\u{FFFC}World".to_owned(),
         vec![
@@ -899,18 +898,18 @@ mod tests {
     let inline_box =
       Node::container([span("a"), block([]), block([]), span("b")]).with_class_name("span");
     let tree = render_tree(block([inline_box]), "");
-    let inline_box = &tree.children.as_deref().expect("children")[0];
-    let children = inline_box.children.as_deref().expect("children");
+    let inline_box = tree.root().child(0);
+    let children: Vec<_> = inline_box.children().collect();
 
     assert_eq!(inline_box.context.style.base_data.display, Display::Inline);
     assert_eq!(
       children
         .iter()
-        .map(|child| child.is_block_in_inline)
+        .map(|child| child.flags.contains(BoxFlags::BLOCK_IN_INLINE))
         .collect::<Vec<_>>(),
       [false, true, false]
     );
-    assert_eq!(children[1].children.as_deref().map(<[_]>::len), Some(2));
+    assert_eq!(children[1].children().count(), 2);
   }
 
   /// A flex item blockifies, so the blocks in it are its own and its inline content goes in an
@@ -922,11 +921,15 @@ mod tests {
       Node::container([item]).with_class_name("flex"),
       ".flex { display: flex }",
     );
-    let item = &tree.children.as_deref().expect("children")[0];
-    let children = item.children.as_deref().expect("children");
+    let item = tree.root().child(0);
+    let children: Vec<_> = item.children().collect();
 
     assert_eq!(item.context.style.base_data.display, Display::Block);
-    assert!(children.iter().all(|child| !child.is_block_in_inline));
+    assert!(
+      children
+        .iter()
+        .all(|child| !child.flags.contains(BoxFlags::BLOCK_IN_INLINE))
+    );
     assert_eq!(children.len(), 2);
   }
 
@@ -941,7 +944,7 @@ mod tests {
       ]),
       ".big { font-size: 40px }",
     );
-    let (_, items) = collect(&tree);
+    let (_, items) = collect(tree.root());
 
     assert!(!items.iter().any(|(item_type, _)| *item_type == OpenTag));
   }
@@ -952,7 +955,7 @@ mod tests {
       block([span("a "), block([]).with_class_name("atomic"), span(" b")]),
       "",
     );
-    let (text, items) = collect(&tree);
+    let (text, items) = collect(tree.root());
 
     assert_eq!(text, "a \u{FFFC} b");
     assert!(items.contains(&(AtomicInline, "\u{FFFC}".to_owned())));
@@ -962,7 +965,7 @@ mod tests {
   #[test]
   fn an_absolute_float_is_out_of_flow() {
     let tree = render_tree(block([block([]).with_class_name("abs float")]), "");
-    let (_, items) = collect(&tree);
+    let (_, items) = collect(tree.root());
 
     assert_eq!(items, [(OutOfFlowPositioned, String::new())]);
   }
@@ -979,7 +982,7 @@ mod tests {
       ]),
       "",
     );
-    let (text, items) = collect(anonymous_block(&tree));
+    let (text, items) = collect(anonymous_block(tree.root()));
 
     assert_eq!(text, "a b c");
     assert!(items.contains(&(Floating, String::new())));
@@ -993,14 +996,18 @@ mod tests {
       ".span { text-transform: uppercase }",
     );
 
-    assert_eq!(collect(&tree).0, "ABC DEF");
+    assert_eq!(collect(tree.root()).0, "ABC DEF");
   }
 
   #[test]
   fn an_rtl_block_enables_bidi() {
     let tree = render_tree(block([span("a")]), ".block { direction: rtl }");
 
-    assert!(InlineNode::new(&tree).collect_inlines().is_bidi_enabled);
+    assert!(
+      InlineNode::new(tree.root())
+        .collect_inlines()
+        .is_bidi_enabled
+    );
   }
 
   /// Tabs and newlines take control items of their own, so the line breaker needs no special case.
@@ -1009,7 +1016,7 @@ mod tests {
     let tree = render_tree(block([span("a\t\tb\nc")]), ".span { white-space: pre }");
 
     assert_eq!(
-      collect(&tree).1,
+      collect(tree.root()).1,
       vec![
         (OpenTag, String::new()),
         (Text, "a".to_owned()),
@@ -1027,7 +1034,7 @@ mod tests {
   fn preserved_breaks_drop_the_spaces_around_them() {
     let tree = render_tree(block([span("a  \n  b")]), ".span { white-space: pre-line }");
 
-    assert_eq!(collect(&tree).0, "a\nb");
+    assert_eq!(collect(tree.root()).0, "a\nb");
   }
 
   /// Text after a preserved newline may start with a multi-byte character.
@@ -1038,7 +1045,7 @@ mod tests {
       ".span { white-space: pre-line }",
     );
 
-    assert_eq!(collect(&tree).0, "\u{E9}\na\n\u{4E2D}");
+    assert_eq!(collect(tree.root()).0, "\u{E9}\na\n\u{4E2D}");
   }
 
   /// css-text-3 §4.1.3: a segment break next to a zero width space goes.
@@ -1046,7 +1053,7 @@ mod tests {
   fn a_newline_next_to_a_zero_width_space_goes() {
     let tree = render_tree(block([span("a\u{200B}\nb")]), "");
 
-    assert_eq!(collect(&tree).0, "a\u{200B}b");
+    assert_eq!(collect(tree.root()).0, "a\u{200B}b");
   }
 
   /// Spaces leading a wrapping `pre-wrap` line end with a soft wrap opportunity.
@@ -1054,7 +1061,7 @@ mod tests {
   fn leading_preserved_spaces_end_with_a_break_opportunity() {
     let tree = render_tree(block([span("  a")]), ".span { white-space: pre-wrap }");
 
-    assert_eq!(collect(&tree).0, "  \u{200B}a");
+    assert_eq!(collect(tree.root()).0, "  \u{200B}a");
   }
 
   #[test]
@@ -1063,7 +1070,7 @@ mod tests {
       block([Node::container([]).with_class_name("span"), span("a")]),
       "",
     );
-    let items = InlineNode::new(&tree).collect_inlines().items;
+    let items = InlineNode::new(tree.root()).collect_inlines().items;
 
     assert!(items[0].should_create_box_fragment);
     assert_eq!(items[2].item_type, InlineItemType::OpenTag);
@@ -1082,13 +1089,9 @@ mod tests {
         block([Node::container([]).with_class_name("span"), span("a")]),
         css,
       );
-      let children = tree.children.as_deref().expect("children");
+      let children: Vec<_> = tree.root().children().collect();
 
-      assert_eq!(
-        inline_box_edges_empty(&children[0]),
-        (empty, empty),
-        "{css}"
-      );
+      assert_eq!(inline_box_edges_empty(children[0]), (empty, empty), "{css}");
     }
   }
 
@@ -1106,7 +1109,7 @@ mod tests {
         .painted { background-color: red } .unpainted { background-image: none }",
     );
 
-    let items = InlineNode::new(&tree).collect_inlines().items;
+    let items = InlineNode::new(tree.root()).collect_inlines().items;
     let open_tags: Vec<_> = items
       .iter()
       .filter(|item| item.item_type == InlineItemType::OpenTag)
@@ -1121,7 +1124,7 @@ mod tests {
   fn an_outside_marker_is_a_list_marker_item() {
     let list = Node::container([Node::text(" a").with_class_name("item")]).with_class_name("list");
     let tree = render_tree(list, "");
-    let (text, items) = collect(&tree.children.as_deref().expect("children")[0]);
+    let (text, items) = collect(tree.root().child(0));
 
     assert_eq!(text, "a");
     assert_eq!(items[0], (ListMarker, String::new()));
@@ -1132,7 +1135,7 @@ mod tests {
   fn an_inside_marker_is_an_inline_box() {
     let list = Node::container([Node::text("a").with_class_name("item")]).with_class_name("list");
     let tree = render_tree(list, ".list { list-style-position: inside }");
-    let item = &tree.children.as_deref().expect("children")[0];
+    let item = tree.root().child(0);
     let data = InlineNode::new(item).collect_inlines();
     let items = &data.items;
     let types: Vec<_> = items.iter().map(|item| item.item_type).collect();
@@ -1148,7 +1151,7 @@ mod tests {
   fn an_outside_marker_text_is_a_symbol_marker() {
     let list = Node::container([Node::text("a").with_class_name("item")]).with_class_name("list");
     let tree = render_tree(list, "");
-    let item = &tree.children.as_deref().expect("children")[0];
+    let item = tree.root().child(0);
     let marker = item.marker().expect("marker");
     let data = InlineNode::new(marker).collect_inlines();
 
@@ -1158,12 +1161,12 @@ mod tests {
 
   /// Blink's `InlineNodeForTest`: items appended as they are, without collapsing.
   struct TestNode<'c> {
-    block: &'c RenderNode,
+    block: BoxRef<'c>,
     data: InlineNodeData<'c>,
   }
 
   impl<'c> TestNode<'c> {
-    fn new(block: &'c RenderNode) -> Self {
+    fn new(block: BoxRef<'c>) -> Self {
       Self {
         block,
         data: InlineNodeData::default(),
@@ -1213,7 +1216,7 @@ mod tests {
   #[test]
   fn segment_ascii() {
     let tree = render_tree(block([]), "");
-    let mut node = TestNode::new(&tree);
+    let mut node = TestNode::new(tree.root());
 
     node.append("Hello");
 
@@ -1223,7 +1226,7 @@ mod tests {
   #[test]
   fn segment_hebrew() {
     let tree = render_tree(block([]), "");
-    let mut node = TestNode::new(&tree);
+    let mut node = TestNode::new(tree.root());
 
     node.append(HEBREW);
 
@@ -1233,7 +1236,7 @@ mod tests {
   #[test]
   fn segment_split_1_to_2() {
     let tree = render_tree(block([]), "");
-    let mut node = TestNode::new(&tree);
+    let mut node = TestNode::new(tree.root());
 
     node.append(&format!("Hello {HEBREW}"));
 
@@ -1243,7 +1246,7 @@ mod tests {
   #[test]
   fn segment_split_3_to_4() {
     let tree = render_tree(block([]), "");
-    let mut node = TestNode::new(&tree);
+    let mut node = TestNode::new(tree.root());
 
     node.append("Hel");
     node.append("lo \u{05E2}");
@@ -1258,7 +1261,7 @@ mod tests {
   #[test]
   fn segment_bidi_override() {
     let tree = render_tree(block([]), "");
-    let mut node = TestNode::new(&tree);
+    let mut node = TestNode::new(tree.root());
 
     node.append("Hello ");
     node.append_control('\u{202E}');
@@ -1274,7 +1277,7 @@ mod tests {
   #[test]
   fn segment_bidi_isolate() {
     let tree = render_tree(block([]), "");
-    let mut node = TestNode::new(&tree);
+    let mut node = TestNode::new(tree.root());
 
     node.append("Hello ");
     node.append_control('\u{2067}');
@@ -1309,7 +1312,7 @@ mod tests {
       block([span(HEBREW), block([]).with_class_name("abs"), span(HEBREW)]),
       ".block { direction: rtl }",
     );
-    let node = InlineNode::new(anonymous_block(&tree));
+    let node = InlineNode::new(anonymous_block(tree.root()));
     let mut data = node.collect_inlines();
 
     node.segment_text(&mut data);
@@ -1327,7 +1330,7 @@ mod tests {
   #[test]
   fn segment_ranges() {
     let tree = render_tree(block([span("\u{306F}orange\u{304C}"), span("text")]), "");
-    let node = InlineNode::new(&tree);
+    let node = InlineNode::new(tree.root());
     let mut data = node.collect_inlines();
 
     node.segment_text(&mut data);
@@ -1360,8 +1363,8 @@ mod tests {
   }
 
   /// Each text item's shaped width.
-  fn shaped_widths(block: &RenderNode) -> Vec<f32> {
-    let data = InlineNode::new(block).prepare_layout();
+  fn shaped_widths(boxes: &Boxes) -> Vec<f32> {
+    let data = InlineNode::new(boxes.root()).prepare_layout();
 
     data
       .items
@@ -1421,7 +1424,7 @@ mod tests {
       list,
       ".list { list-style-position: inside; font: 16px Geist }",
     );
-    let item = &tree.children.as_deref().expect("children")[0];
+    let item = tree.root().child(0);
     let data = InlineNode::new(item).prepare_layout();
     let marker = data
       .items
@@ -1443,9 +1446,9 @@ mod tests {
         list,
         &format!(".list {{ list-style: inside {list_style_type}; font: 16px Geist }}"),
       );
-      let item = &tree.children.as_deref().expect("children")[0];
+      let item = tree.root().child(0);
       let marker = item.marker().expect("marker");
-      let content = &marker.children.as_deref().expect("marker content")[0];
+      let content = marker.child(0);
 
       SymbolMarker::of(&content.context).expect("a symbol marker")
     };
@@ -1468,7 +1471,7 @@ mod tests {
   #[test]
   fn right_to_left_items_shape_right_to_left() {
     let tree = render_tree(block([span(&format!("abc {HEBREW}"))]), "");
-    let data = InlineNode::new(&tree).prepare_layout();
+    let data = InlineNode::new(tree.root()).prepare_layout();
     let directions: Vec<_> = data
       .items
       .iter()

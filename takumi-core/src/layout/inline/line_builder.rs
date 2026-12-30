@@ -25,7 +25,7 @@ use crate::{
   layout::{
     constraint_space::ConstraintSpace,
     logical_rect::{LogicalOffset, LogicalSize},
-    tree::RenderNode,
+    tree::BoxRef,
   },
   layout_unit::LayoutUnit,
   style::{
@@ -59,7 +59,7 @@ impl BoxEdge {
 
 /// An inline box with content on the line.
 struct LineBox<'c> {
-  node: &'c RenderNode,
+  node: BoxRef<'c>,
   parent: Option<usize>,
   block_offset: LayoutUnit,
   block_size: LayoutUnit,
@@ -262,7 +262,7 @@ impl<'s, 'a, 'c> LineBuilder<'s, 'a, 'c> {
 
   fn push_state(
     &mut self,
-    node: Option<&'c RenderNode>,
+    node: Option<BoxRef<'c>>,
     style: &'c BoxStyle,
     item_result: &InlineItemResult<'a, 'c>,
   ) {
@@ -985,13 +985,13 @@ mod tests {
         testing::{TestAtomicInline, render_tree, span},
       },
       node::Node,
-      tree::RenderNode,
+      tree::BoxRef,
     },
     layout_unit::LayoutUnit,
   };
 
   /// The first line of `block`, as Blink's `InlineLayoutAlgorithm::CreateLine` places it.
-  fn place_first_line(block: &RenderNode, available_width: f32) -> (Vec<String>, (f32, f32)) {
+  fn place_first_line(block: BoxRef<'_>, available_width: f32) -> (Vec<String>, (f32, f32)) {
     let node = InlineNode::new(block);
     let data = node.prepare_layout();
     let available_width = LayoutUnit::from_float(available_width);
@@ -1072,7 +1072,7 @@ mod tests {
     );
 
     assert_eq!(
-      place_first_line(&block, 200.0),
+      place_first_line(block.root(), 200.0),
       (
         vec![
           "\"abc\" 0+18 @-10".to_owned(),
@@ -1094,7 +1094,7 @@ mod tests {
     );
 
     assert_eq!(
-      place_first_line(&block, 200.0),
+      place_first_line(block.root(), 200.0),
       (
         vec![
           "\"a\" 0+6 @-10".to_owned(),
@@ -1119,7 +1119,7 @@ mod tests {
     );
 
     assert_eq!(
-      place_first_line(&block, 200.0),
+      place_first_line(block.root(), 200.0),
       (
         vec![
           "\"a\" 0+6 @-10".to_owned(),
@@ -1140,7 +1140,7 @@ mod tests {
     );
 
     assert_eq!(
-      place_first_line(&block, 200.0),
+      place_first_line(block.root(), 200.0),
       (
         vec![
           "\"a\" 0+6 @-10".to_owned(),
@@ -1164,7 +1164,7 @@ mod tests {
     );
 
     assert_eq!(
-      place_first_line(&block, 200.0),
+      place_first_line(block.root(), 200.0),
       (
         vec![
           "\"abc\" 0+18 @-10".to_owned(),
@@ -1188,7 +1188,7 @@ mod tests {
     );
 
     assert_eq!(
-      place_first_line(&block, 200.0),
+      place_first_line(block.root(), 200.0),
       (
         vec![
           "box[ 0+11 @-10".to_owned(),

@@ -16,30 +16,19 @@ use crate::layout::{
 use crate::layout_unit::LayoutUnit;
 
 use crate::{
-  geometry::{AvailableSpace, ComputedLayout, NodeId, Point, Size},
-  layout::{layout_result::FragmentContent, layout_view::LayoutView},
+  Error, Result,
+  geometry::{AvailableSpace, ComputedLayout, Point, Size},
+  layout::{inline::FragmentItems, layout_result::FragmentContent, table::TableFragment},
   style::Affine,
 };
 
-use super::LayoutTree;
-use super::render_node::RenderNode;
-
-/// A render-tree child paired with its layout node id.
-#[derive(Debug, Clone)]
-pub struct OrderedChild {
-  /// Index of the child, or of the inline box holding it, in its parent's render order.
-  pub render_index: usize,
-  /// Layout node id.
-  pub node_id: NodeId,
-  /// Containing block the child was hoisted to, if out-of-flow.
-  pub hoisted_cb: Option<NodeId>,
-}
+use super::{BoxFlags, BoxId, BoxRef, Boxes, LayoutTree};
 
 /// Each visited node's placement and content box, so a hoisted out-of-flow child resolves against
 /// its containing block rather than its box-tree parent.
 pub(crate) struct ContainingBlocks<P = Affine> {
-  placements: FxHashMap<NodeId, P>,
-  content_boxes: FxHashMap<NodeId, Size<Option<f32>>>,
+  placements: FxHashMap<BoxId, P>,
+  content_boxes: FxHashMap<BoxId, Size<Option<f32>>>,
 }
 
 impl<P> Default for ContainingBlocks<P> {
@@ -53,12 +42,12 @@ impl<P> Default for ContainingBlocks<P> {
 
 impl<P: Copy> ContainingBlocks<P> {
   /// Records the placement a node's children start from.
-  pub(crate) fn record_placement(&mut self, node_id: NodeId, placement: P) {
+  pub(crate) fn record_placement(&mut self, node_id: BoxId, placement: P) {
     self.placements.insert(node_id, placement);
   }
 
   /// Records the content box a node lays its children out in.
-  pub fn record_content_box(&mut self, node_id: NodeId, content_box: Size<Option<f32>>) {
+  pub fn record_content_box(&mut self, node_id: BoxId, content_box: Size<Option<f32>>) {
     self.content_boxes.insert(node_id, content_box);
   }
 
@@ -66,7 +55,7 @@ impl<P: Copy> ContainingBlocks<P> {
   /// hoisted, else the parent's.
   pub fn base_for(
     &self,
-    hoisted_cb: Option<NodeId>,
+    hoisted_cb: Option<BoxId>,
     parent_placement: P,
     parent_content_box: Size<Option<f32>>,
   ) -> (P, Size<Option<f32>>) {
@@ -91,7 +80,7 @@ impl<P: Copy> ContainingBlocks<P> {
   /// `hoisted_cb`, which none of the recorded nodes is.
   pub(crate) fn recorded_placement_for(
     &self,
-    hoisted_cb: Option<NodeId>,
+    hoisted_cb: Option<BoxId>,
     parent_placement: P,
   ) -> Option<P> {
     match hoisted_cb {
@@ -104,45 +93,38 @@ impl<P: Copy> ContainingBlocks<P> {
 /// Immutable per-node layout output after computing a tree.
 #[derive(Default)]
 pub struct LayoutResults {
-  /// A preorder id has a slot only if its box participates in layout. Inline spans
-  /// can share their block's lines without taking a layout input or fragment.
-  pub(super) slots: Vec<u32>,
   pub(in crate::layout) nodes: Vec<LayoutResultNode>,
   /// The boxes each box positioned as their containing block.
-  pub(in crate::layout) hoisted_children: FxHashMap<NodeId, Vec<NodeId>>,
+  pub(in crate::layout) hoisted_children: FxHashMap<BoxId, Vec<BoxId>>,
 }
 
+#[derive(Default)]
 pub(in crate::layout) struct LayoutResultNode {
-  pub(super) id: NodeId,
   pub(in crate::layout) fragments: Fragments,
-  pub(in crate::layout) box_children: Box<[OrderedChild]>,
+  /// The containing block that positioned the box, when it is not the box that lays it out.
+  pub(in crate::layout) hoisted_cb: Option<BoxId>,
   #[cfg(feature = "fragmentation")]
   pub(in crate::layout) child_links: Option<Box<ChildLinks>>,
 }
 
 impl LayoutResults {
-  pub(in crate::layout) fn get(&self, node: NodeId) -> Option<&LayoutResultNode> {
-    self.nodes.get(*self.slots.get(usize::from(node))? as usize)
+  pub(in crate::layout) fn node(&self, node: BoxId) -> &LayoutResultNode {
+    &self.nodes[usize::from(node)]
   }
 
-  pub(super) fn slot(&self, node: NodeId) -> usize {
-    self.slots[usize::from(node)] as usize
-  }
-
-  pub(in crate::layout) fn node_mut(&mut self, node: NodeId) -> &mut LayoutResultNode {
-    let slot = self.slot(node);
-    &mut self.nodes[slot]
+  pub(in crate::layout) fn node_mut(&mut self, node: BoxId) -> &mut LayoutResultNode {
+    &mut self.nodes[usize::from(node)]
   }
 
   #[cfg(all(test, feature = "fragmentation"))]
-  pub(in crate::layout) fn ids(&self) -> impl DoubleEndedIterator<Item = NodeId> + '_ {
-    self.nodes.iter().map(|node| node.id)
+  pub(in crate::layout) fn ids(&self) -> impl DoubleEndedIterator<Item = BoxId> + '_ {
+    (0..self.nodes.len()).map(BoxId::new)
   }
 
   /// Lays out the tree under `root`, a box its parent placed, in `available_space`. The root's
   /// margins shrink the space but leave its border box at the origin, where the parent expects it.
-  pub fn compute(root: &RenderNode, available_space: Size<AvailableSpace>) -> Self {
-    let mut results = Self::lay_out(root, available_space, false);
+  pub fn compute(boxes: &Boxes, available_space: Size<AvailableSpace>) -> Self {
+    let mut results = Self::lay_out(boxes, available_space, false);
 
     if let Some(root) = results.nodes.first_mut() {
       root.fragments[0].layout.location = Point::new(0.0, 0.0);
@@ -152,8 +134,8 @@ impl LayoutResults {
 
   /// [`Self::compute`] for the root of a document, whose initial containing block fits the root
   /// when `available_space` leaves its width to the content.
-  pub fn compute_document(root: &RenderNode, available_space: Size<AvailableSpace>) -> Self {
-    let mut results = Self::lay_out(root, available_space, true);
+  pub fn compute_document(boxes: &Boxes, available_space: Size<AvailableSpace>) -> Self {
+    let mut results = Self::lay_out(boxes, available_space, true);
 
     if let Some(root) = results.nodes.first_mut() {
       root.fragments[0].layout.location = Point::new(0.0, 0.0);
@@ -162,15 +144,12 @@ impl LayoutResults {
   }
 
   /// [`Self::compute_document`] for paint, the root at its margin-offset location.
-  pub(crate) fn compute_for_paint(
-    root: &RenderNode,
-    available_space: Size<AvailableSpace>,
-  ) -> Self {
-    Self::lay_out(root, available_space, true)
+  pub(crate) fn compute_for_paint(boxes: &Boxes, available_space: Size<AvailableSpace>) -> Self {
+    Self::lay_out(boxes, available_space, true)
   }
 
-  fn lay_out(root: &RenderNode, available_space: Size<AvailableSpace>, is_document: bool) -> Self {
-    let mut tree = LayoutTree::from_render_node(root);
+  fn lay_out(boxes: &Boxes, available_space: Size<AvailableSpace>, is_document: bool) -> Self {
+    let mut tree = LayoutTree::new(boxes);
     let available_space = if is_document {
       tree.initial_containing_block(available_space)
     } else {
@@ -181,38 +160,14 @@ impl LayoutResults {
     tree.into_results()
   }
 
-  /// The layout as a [`LayoutView`].
-  pub fn view(&self) -> LayoutView<'_> {
-    LayoutView::Final(self)
-  }
-
-  /// Computed layout of a node.
-  pub fn layout(&self, node_id: NodeId) -> crate::Result<ComputedLayout> {
-    self.view().layout(node_id)
-  }
-
-  /// Computed layout of a node's fragment `fragment_index`.
-  pub fn fragment_layout(
-    &self,
-    node_id: NodeId,
-    fragment_index: usize,
-  ) -> crate::Result<ComputedLayout> {
-    self.view().fragment_layout(node_id, fragment_index)
-  }
-
-  /// Paint-ordered children of a node.
-  pub fn box_children(&self, node_id: NodeId) -> crate::Result<&[OrderedChild]> {
-    self.view().box_children(node_id)
-  }
-
   /// [`Self::compute_document`] laid out across pages sized as `sizer` says, with the pages.
   #[cfg(feature = "fragmentation")]
   pub(crate) fn compute_pages(
-    root: &RenderNode,
+    boxes: &Boxes,
     sizer: PageSizer,
     max_pages: usize,
   ) -> crate::Result<(Self, PageSizes)> {
-    let mut layout = PagedLayout::new(root, sizer, max_pages);
+    let mut layout = PagedLayout::new(boxes, sizer, max_pages);
 
     while layout.next_page()? {}
 
@@ -221,9 +176,260 @@ impl LayoutResults {
     Ok((layout.into_results(), sizes))
   }
 
-  #[cfg(all(test, feature = "fragmentation"))]
-  pub(crate) fn fragments(&self, node_id: NodeId) -> crate::Result<&[BoxFragment]> {
-    self.view().fragments(node_id)
+  /// Computed layout of a node.
+  pub fn layout(&self, node_id: BoxId) -> ComputedLayout {
+    self
+      .node(node_id)
+      .fragments
+      .first()
+      .map(|fragment| fragment.layout)
+      .unwrap_or_default()
+  }
+
+  /// Computed layout of a node's fragment.
+  pub fn fragment_layout(&self, node_id: BoxId, fragment_index: usize) -> Result<ComputedLayout> {
+    self
+      .node(node_id)
+      .fragments
+      .get(fragment_index)
+      .map(|fragment| fragment.layout)
+      .ok_or(Error::InvalidLayoutNode(usize::from(node_id) as u64))
+  }
+
+  /// The fragment in the box formed by stitching together its committed fragments.
+  pub(crate) fn stitched_fragment(
+    &self,
+    node_id: BoxId,
+    fragment_index: usize,
+  ) -> Result<StitchedFragment> {
+    let fragments = &self.node(node_id).fragments;
+
+    if fragment_index >= fragments.len() {
+      return Err(Error::InvalidLayoutNode(usize::from(node_id) as u64));
+    }
+
+    #[cfg(feature = "fragmentation")]
+    return Ok(BoxFragment::stitched(fragments, fragment_index));
+    #[cfg(not(feature = "fragmentation"))]
+    return Ok(StitchedFragment::unbroken(fragments[fragment_index].layout));
+  }
+
+  /// `grid`, the table grid of `node_id`'s fragment `fragment_index`, placed in the grids of all
+  /// the table's fragments stitched together, each below the block size of the fragments before
+  /// it, as Blink's `OffsetInStitchedTableGrid` places it.
+  /// <https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/core/paint/box_background_paint_context.cc>
+  pub(crate) fn stitched_table_grid(
+    &self,
+    node_id: BoxId,
+    fragment_index: usize,
+    grid: ComputedLayout,
+  ) -> Result<StitchedFragment> {
+    let fragments = &self.node(node_id).fragments;
+
+    if fragment_index >= fragments.len() {
+      return Err(Error::InvalidLayoutNode(usize::from(node_id) as u64));
+    }
+
+    let mut stitched_block_size = 0.0;
+    let mut united: Option<(f32, f32, f32)> = None;
+    let mut own_top = 0.0;
+
+    for (index, fragment) in fragments.iter().enumerate() {
+      let width = fragment.layout.size.width;
+
+      if let Some(table) = self.table_fragment(node_id, index) {
+        let (offset, size) = table.grid_rect;
+        let top = stitched_block_size + offset;
+
+        united = Some(match united {
+          Some((united_top, bottom, united_width)) => (
+            united_top.min(top),
+            bottom.max(top + size),
+            united_width.max(width),
+          ),
+          None => (top, top + size, width),
+        });
+        if index == fragment_index {
+          own_top = top;
+        }
+      }
+      stitched_block_size += fragment.layout.size.height;
+    }
+
+    let (top, bottom, width) = united.unwrap_or((0.0, grid.size.height, grid.size.width));
+
+    Ok(StitchedFragment {
+      layout: grid,
+      stitched: ComputedLayout {
+        size: Size {
+          width,
+          height: bottom - top,
+        },
+        ..grid
+      },
+      block_offset: own_top - top,
+      has_multiple_fragments: fragments.len() > 1,
+    })
+  }
+
+  /// Whether the fragment repeats an earlier one, as a table header does on each page.
+  pub fn is_repeated_fragment(&self, node_id: BoxId, fragment_index: usize) -> bool {
+    self
+      .node(node_id)
+      .fragments
+      .get(fragment_index)
+      .is_some_and(|fragment| fragment.is_repeated)
+  }
+
+  /// Each fragment of `node_id` the layout has placed, with the container fragment holding it.
+  #[cfg(feature = "fragmentation")]
+  pub(crate) fn fragment_containers(
+    &self,
+    node_id: BoxId,
+  ) -> impl DoubleEndedIterator<Item = (usize, usize)> + '_ {
+    self
+      .node(node_id)
+      .fragments
+      .iter()
+      .enumerate()
+      .map(|(index, fragment)| (index, fragment.container_fragment_index))
+  }
+
+  /// The container fragment holding `node_id`'s fragment `fragment_index`, once layout placed it.
+  #[cfg(feature = "fragmentation")]
+  pub(crate) fn container_of(&self, node_id: BoxId, fragment_index: usize) -> Option<usize> {
+    let fragment = self.node(node_id).fragments.get(fragment_index)?;
+
+    Some(fragment.container_fragment_index)
+  }
+
+  /// The first fragment of `node_id` the parent's fragment `container_fragment_index` holds.
+  pub(crate) fn fragment_in(
+    &self,
+    node_id: BoxId,
+    container_fragment_index: usize,
+  ) -> Option<usize> {
+    self.fragments_in(node_id, container_fragment_index).next()
+  }
+
+  /// Every fragment of `node_id` the parent's fragment holds: more than one for an out-of-flow box
+  /// broken across the pages after its containing block's.
+  pub(crate) fn fragments_in(
+    &self,
+    node_id: BoxId,
+    container_fragment_index: usize,
+  ) -> impl Iterator<Item = usize> + '_ {
+    #[cfg(feature = "fragmentation")]
+    return BoxFragment::held_by(&self.node(node_id).fragments, container_fragment_index);
+    #[cfg(not(feature = "fragmentation"))]
+    return 0..usize::from(
+      !self.node(node_id).fragments.is_empty() && container_fragment_index == 0,
+    );
+  }
+
+  /// The boxes `node` laid out, in document order.
+  pub fn children_of<'r>(&self, node: BoxRef<'r>) -> impl Iterator<Item = BoxRef<'r>> {
+    node
+      .laid_out_children()
+      .filter(|&child| self.is_child(child))
+  }
+
+  /// Whether the box that lays `node` out kept it, as a line may leave out an atomic inline.
+  pub(crate) fn is_child(&self, node: BoxRef<'_>) -> bool {
+    !node.flags.contains(BoxFlags::ATOMIC_INLINE) || !self.node(node.id).fragments.is_empty()
+  }
+
+  /// The containing block that positioned the box `node_id`, when it is not the box that lays it
+  /// out.
+  pub fn hoisted_cb(&self, node_id: BoxId) -> Option<BoxId> {
+    self.node(node_id).hoisted_cb
+  }
+
+  /// The boxes `node_id` positioned as their containing block, parent or not.
+  #[cfg(feature = "fragmentation")]
+  pub(crate) fn hoisted_children(&self, node_id: BoxId) -> impl Iterator<Item = BoxId> + '_ {
+    self
+      .hoisted_children
+      .get(&node_id)
+      .into_iter()
+      .flatten()
+      .copied()
+  }
+
+  /// The children of `node` its fragment holds, in document order, or all of them when it has only
+  /// one fragment.
+  pub(crate) fn children_in<'r>(
+    &self,
+    node: BoxRef<'r>,
+    fragment_index: usize,
+  ) -> SmallVec<[BoxRef<'r>; 8]> {
+    #[cfg(feature = "fragmentation")]
+    if let Some(links) = &self.node(node.id).child_links {
+      let mut children: SmallVec<[BoxRef<'r>; 8]> = links
+        .placed_in(fragment_index)
+        .iter()
+        .chain(links.hoisted())
+        .map(|&child| node.boxes().get(child))
+        .collect();
+
+      children.sort_unstable_by_key(|child| child.id);
+      children.dedup();
+      return children;
+    }
+    #[cfg(not(feature = "fragmentation"))]
+    let _ = fragment_index;
+
+    self.children_of(node).collect()
+  }
+
+  /// The paint data of a table's fragment.
+  pub fn table_fragment(&self, node_id: BoxId, fragment_index: usize) -> Option<&TableFragment> {
+    match self.content(node_id, fragment_index)? {
+      FragmentContent::Table(data) => Some(data),
+      _ => None,
+    }
+  }
+
+  /// Blink's `IsHiddenForPaint`: whether layout hid the box `node_id`.
+  pub fn is_hidden_for_paint(&self, node_id: BoxId) -> bool {
+    self
+      .node(node_id)
+      .fragments
+      .first()
+      .is_some_and(|fragment| fragment.is_hidden_due_to_layout)
+  }
+
+  /// Blink's `IsLineClampClippedFloat` for `node_id`.
+  pub fn is_line_clamp_clipped_float(&self, node_id: BoxId) -> bool {
+    self
+      .node(node_id)
+      .fragments
+      .first()
+      .is_some_and(|first| first.is_line_clamp_clipped_float)
+  }
+
+  /// Whether layout placed or hid the box `node_id`.
+  #[cfg(feature = "fragmentation")]
+  pub(crate) fn is_laid_out(&self, node_id: BoxId) -> bool {
+    self.fragment_containers(node_id).next().is_some()
+  }
+
+  /// Every fragment of `node_id`, in page order.
+  #[cfg(feature = "fragmentation")]
+  pub(crate) fn fragments(&self, node_id: BoxId) -> &[BoxFragment] {
+    &self.node(node_id).fragments
+  }
+
+  /// The lines of the fragment the parent placed.
+  pub(crate) fn fragment_items(&self, node: BoxId, index: usize) -> Option<&FragmentItems> {
+    match self.content(node, index)? {
+      FragmentContent::Inline(items) => Some(items),
+      _ => None,
+    }
+  }
+
+  fn content(&self, node: BoxId, index: usize) -> Option<&FragmentContent> {
+    self.node(node).fragments.get(index)?.content.as_ref()
   }
 }
 
@@ -381,58 +587,43 @@ impl BoxFragment {
   }
 }
 
-/// The positions of a fragmented box's children, grouped by the fragment that holds them.
+/// A fragmented box's children, grouped by the fragment that holds them.
 #[cfg(feature = "fragmentation")]
 #[derive(Default)]
 pub(crate) struct ChildLinks {
-  by_fragment: Vec<Vec<u32>>,
-  /// Sorted.
-  hoisted: Vec<u32>,
+  by_fragment: Vec<Vec<BoxId>>,
+  /// In any order and repeating.
+  hoisted: Vec<BoxId>,
 }
 
 #[cfg(feature = "fragmentation")]
 impl ChildLinks {
-  /// The positions logged as placed in fragment `fragment_index`, in any order and repeating.
-  pub(crate) fn placed_in(&self, fragment_index: usize) -> &[u32] {
+  /// The children logged as placed in fragment `fragment_index`, in any order and repeating.
+  fn placed_in(&self, fragment_index: usize) -> &[BoxId] {
     self
       .by_fragment
       .get(fragment_index)
       .map_or(&[], Vec::as_slice)
   }
 
-  /// The positions logged as positioned by another box.
-  pub(crate) fn hoisted(&self) -> &[u32] {
+  /// The children logged as positioned by another box.
+  fn hoisted(&self) -> &[BoxId] {
     &self.hoisted
   }
 
-  pub(super) fn link(&mut self, fragment_index: usize, position: u32) {
+  pub(super) fn link(&mut self, fragment_index: usize, child: BoxId) {
     if self.by_fragment.len() <= fragment_index {
       self.by_fragment.resize_with(fragment_index + 1, Vec::new);
     }
 
     let placed = &mut self.by_fragment[fragment_index];
 
-    if placed.last() != Some(&position) {
-      placed.push(position);
+    if placed.last() != Some(&child) {
+      placed.push(child);
     }
   }
 
-  pub(in crate::layout) fn link_hoisted(&mut self, position: u32) {
-    if let Err(index) = self.hoisted.binary_search(&position) {
-      self.hoisted.insert(index, position);
-    }
-  }
-
-  /// Moves each position to `moved[position]`, as the box children reorder.
-  pub(super) fn reorder(&mut self, moved: &[u32]) {
-    for position in self
-      .by_fragment
-      .iter_mut()
-      .flatten()
-      .chain(&mut self.hoisted)
-    {
-      *position = moved[*position as usize];
-    }
-    self.hoisted.sort_unstable();
+  pub(in crate::layout) fn link_hoisted(&mut self, child: BoxId) {
+    self.hoisted.push(child);
   }
 }

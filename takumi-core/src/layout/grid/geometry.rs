@@ -12,13 +12,13 @@ use super::{
   subgrid::GridData,
 };
 use crate::{
-  geometry::{NodeId, Point, Size},
+  geometry::{Point, Size},
   layout::{
-    layout_result::{BlockEdge, InlineEdge, LogicalStaticPosition},
+    layout_result::{LogicalStaticPosition, StaticEdge},
     layout_style::LayoutStyle,
     logical_rect::LogicalRect,
     out_of_flow::ContainingBlock,
-    tree::LayoutTree,
+    tree::{BoxId, LayoutTree},
   },
   layout_unit::LayoutUnit,
   style::Direction,
@@ -97,22 +97,19 @@ pub(super) fn static_position(
   let subgridded = subgridded_axes(style, is_replaced);
   let edges =
     Axes::of(|axis| Alignment::new(axis, style, grid, is_replaced, subgridded[axis]).edge);
+  let edge = |edge| match edge {
+    AxisEdge::Start | AxisEdge::FirstBaseline => StaticEdge::Start,
+    AxisEdge::Center => StaticEdge::Center,
+    AxisEdge::End => StaticEdge::End,
+  };
   let mut offset = area.offset;
 
   offset.inline_offset += edges.columns.offset(area.size.inline_size);
   offset.block_offset += edges.rows.offset(area.size.block_size);
   LogicalStaticPosition {
     offset,
-    inline_edge: match edges.columns {
-      AxisEdge::Start | AxisEdge::FirstBaseline => InlineEdge::Start,
-      AxisEdge::Center => InlineEdge::Center,
-      AxisEdge::End => InlineEdge::End,
-    },
-    block_edge: match edges.rows {
-      AxisEdge::Start | AxisEdge::FirstBaseline => BlockEdge::Start,
-      AxisEdge::Center => BlockEdge::Center,
-      AxisEdge::End => BlockEdge::End,
-    },
+    inline_edge: edge(edges.columns),
+    block_edge: edge(edges.rows),
     ..LogicalStaticPosition::default()
   }
 }
@@ -122,7 +119,7 @@ impl LayoutTree<'_> {
   pub(crate) fn grid_area(
     &self,
     geometry: &GridGeometry,
-    node: NodeId,
+    node: BoxId,
     containing_block: ContainingBlock,
     previously_consumed_block_size: LayoutUnit,
   ) -> ContainingBlock {

@@ -174,7 +174,7 @@ impl GridLayoutAlgorithm<'_, '_> {
         || container.is_auto()
         || container.is_content_or_intrinsic())
       && !tree
-        .render_node(item.node)
+        .layout_box(item.node)
         .has_descendant_that_depends_on_percentage_block_size()
   }
 

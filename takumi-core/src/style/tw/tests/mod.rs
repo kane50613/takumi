@@ -1472,7 +1472,13 @@ fn classes_that_keep_their_2_x_look() {
         None => node,
       }
     };
-    let render = |node, css: &str| render_root(GEIST, "Geist", node, css).context.style.clone();
+    let render = |node, css: &str| {
+      render_root(GEIST, "Geist", node, css)
+        .root()
+        .context
+        .style
+        .clone()
+    };
 
     assert_eq!(
       render(node(Some(class)), "a { color: red }"),
@@ -1576,6 +1582,6 @@ fn a_border_style_resets_the_width_below_every_author_rule() {
   for (css, width) in [("@layer base { * { border-width: 4px } }", 4.0), ("", 0.0)] {
     let node = render_root(GEIST, "Geist", Node::container([]).with_tw(tw.clone()), css);
 
-    assert_eq!(node.border_px().top, width, "{css}");
+    assert_eq!(node.root().border_px().top, width, "{css}");
   }
 }

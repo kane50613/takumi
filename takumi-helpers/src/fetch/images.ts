@@ -1,4 +1,11 @@
-import { defaultMaxFetchBytes, fetchBody, type FetchOptions, namingUrl, shownUrl } from "../fetch";
+import {
+  assertAllowed,
+  defaultMaxFetchBytes,
+  fetchBody,
+  type FetchOptions,
+  namingUrl,
+  withinLimit,
+} from "../fetch";
 import { isEmojiImageUrl } from "../emoji-set";
 import type { FetchedImage, ImageFetchCache, PrepareImagesOptions } from "../images";
 import { fetchBytes } from "./bytes";
@@ -45,9 +52,7 @@ async function fetchCached(
   options: FetchOptions,
   fetchCache: ImageFetchCache,
 ): Promise<ArrayBuffer> {
-  if (options.allowUrl && !options.allowUrl(url)) {
-    throw new Error(`URL blocked by allowUrl policy: ${shownUrl(url)}`);
-  }
+  assertAllowed(url, options.allowUrl);
 
   const maxBytes = options.maxBytes ?? defaultMaxFetchBytes;
   const cached = fetchCache.get(url);
@@ -59,11 +64,7 @@ async function fetchCached(
       return fetchBytes(url, options);
     }
 
-    if (data.byteLength > maxBytes) {
-      throw new Error(`Response exceeds ${maxBytes} bytes fetching ${shownUrl(url)}`);
-    }
-
-    return data;
+    return withinLimit(data, maxBytes, url);
   }
 
   const download: Promise<ArrayBuffer> = fetchBody(url, options, maxBytes).then((body) => {

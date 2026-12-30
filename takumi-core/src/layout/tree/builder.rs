@@ -10,7 +10,7 @@ use crate::layout::widget::{adjust_control, adjust_menu_list_inner, render_widge
 use crate::{
   context::{BoxStyle, ResolvedStyle},
   form_control::{ControlPart, is_drop_down_select, text_content},
-  geometry::{NodeId, Size},
+  geometry::Size,
   layout::{
     counters::{CountersAttachmentContext, ListItemCounter},
     inline::InlineContentKind,
@@ -26,195 +26,167 @@ use crate::{
     QueryFont, match_stylesheets_in_containers,
   },
   style::{
-    BackgroundClip, BackgroundImage, BackgroundImages, ComputedStyle, ContainerName, ContainerType,
-    ContentItem, ContentValue, Direction, Display, Float, MatchedStyleCache, TextAlign,
+    BackgroundClip, BackgroundImage, BackgroundImages, ComputedStyle, ContainerType, ContentItem,
+    ContentValue, Direction, Display, Float, MatchedStyleCache, TextAlign,
   },
 };
 
-use super::render_node::{NodeOrigin, RenderNode};
-use super::{LayoutTree, RecentStyles};
-use crate::{geometry::Rect, layout::table::TableStructure, layout_unit::BoxStrut};
+use super::{
+  BoxBuilder, Boxes, DraftId, LayoutBox, LayoutTree,
+  boxes::{BoxFlags, NodeOrigin},
+};
 
-impl RenderNode {
-  /// An anonymous box laid out with `layout_style` instead of its computed style.
-  fn anonymous(
-    context: BoxStyle,
-    node: Option<Node>,
-    children: Option<Box<[RenderNode]>>,
-    layout_style: Rc<LayoutStyle>,
-  ) -> Self {
-    let mut anonymous = Self::new(context, NodeOrigin::Anonymous, node, children);
-
-    anonymous.layout_style_override = Some(layout_style);
-    anonymous
+impl BoxBuilder {
+  pub(in crate::layout) fn anonymous_text_item(
+    &mut self,
+    parent_context: &BoxStyle,
+    text: String,
+  ) -> DraftId {
+    self.text_item(BoxStyle::for_anonymous(parent_context), text)
   }
 
-  pub(in crate::layout) fn anonymous_text_item(parent_context: &BoxStyle, text: String) -> Self {
-    Self::text_item(BoxStyle::for_anonymous(parent_context), text)
-  }
-
-  fn text_item(context: BoxStyle, text: String) -> Self {
+  fn text_item(&mut self, context: BoxStyle, text: String) -> DraftId {
     let layout_style = block_style(&context);
-    let mut item = Self::anonymous(context, None, None, layout_style);
+    let mut item = LayoutBox::new(context, NodeOrigin::Anonymous, None);
 
     item.anonymous_text_content = Some(text);
-    item.force_inline_layout = true;
-    item.is_text_run = true;
-    item
+    item.flags |= BoxFlags::FORCES_INLINE_LAYOUT | BoxFlags::TEXT_RUN;
+    self.push_styled(item, Vec::new(), layout_style)
   }
 
-  fn anonymous_block_container(parent_context: &BoxStyle, children: Vec<RenderNode>) -> Self {
+  /// An anonymous block holding `children`, which takes the direction of the box it is in.
+  fn anonymous_block(
+    &mut self,
+    parent_context: &BoxStyle,
+    children: Vec<DraftId>,
+    flags: BoxFlags,
+  ) -> DraftId {
     let context = BoxStyle::for_anonymous(parent_context);
     let layout_style = block_style(&context);
+    let mut block = LayoutBox::new(context, NodeOrigin::Anonymous, None);
 
-    Self::anonymous(
-      context,
-      None,
-      Some(children.into_boxed_slice()),
-      layout_style,
-    )
-  }
-
-  /// Blink's `LayoutInline::CreateAnonymousContainerForBlockChildren`, which takes the inline box's
-  /// direction for the blocks it holds.
-  fn block_in_inline(parent_context: &BoxStyle, children: Vec<RenderNode>) -> Self {
-    let context = BoxStyle::for_anonymous(parent_context);
-    let layout_style = block_style(&context);
-    let mut block = Self::anonymous(
-      context,
-      None,
-      Some(children.into_boxed_slice()),
-      layout_style,
-    );
-
-    block.is_block_in_inline = true;
-    block
+    block.flags |= flags;
+    self.push_styled(block, children, layout_style)
   }
 
   pub(in crate::layout) fn anonymous_image_item(
+    &mut self,
     parent_context: &BoxStyle,
     image: BackgroundImage,
-  ) -> Self {
+  ) -> DraftId {
     // Cap image content to the parent pseudo's box so explicit `width` / `height`
     // on the pseudo wins over intrinsic / default sizing.
     let max_size = Size::all(LayoutLength::Percent(1.0));
-
-    match image {
-      BackgroundImage::Url(url) => Self::anonymous(
-        BoxStyle::for_anonymous(parent_context),
-        Some(Node::image(url)),
-        None,
-        Rc::new(LayoutStyle {
-          max_size,
-          ..LayoutStyle::default()
-        }),
-      ),
+    let mut context = BoxStyle::for_anonymous(parent_context);
+    let (node, size) = match image {
+      BackgroundImage::Url(url) => (Node::image(url), LayoutStyle::default().size),
       gradient => {
-        let mut context = BoxStyle::for_anonymous(parent_context);
-
         context.style_mut().background_data_mut().background_image =
           Some(BackgroundImages::from([gradient]));
-        Self::anonymous(
-          context,
-          Some(Node::container([])),
-          None,
+        (
+          Node::container([]),
           // css-images-3 §5.1 default object size when the parent is auto.
-          Rc::new(LayoutStyle {
-            size: Size {
-              width: LayoutLength::Fixed(300.0),
-              height: LayoutLength::Fixed(150.0),
-            },
-            max_size,
-            ..LayoutStyle::default()
-          }),
+          Size {
+            width: LayoutLength::Fixed(300.0),
+            height: LayoutLength::Fixed(150.0),
+          },
         )
       }
-    }
+    };
+
+    self.push_styled(
+      LayoutBox::new(context, NodeOrigin::Anonymous, Some(node)),
+      Vec::new(),
+      Rc::new(LayoutStyle {
+        size,
+        max_size,
+        ..LayoutStyle::default()
+      }),
+    )
   }
 
   /// An element's own text, moved into a child so generated content can precede it or its
   /// content can align.
-  fn generated_sibling_text(parent_context: &BoxStyle, text: String) -> Self {
+  fn generated_sibling_text(&mut self, parent_context: &BoxStyle, text: String) -> DraftId {
     let (style, sizing, current_color) =
       parent_context.resolve_pseudo_style(&MatchedDeclarationsView::default());
     let context = BoxStyle::from_parent(parent_context, style, sizing, current_color);
 
-    Self::text_item(context, text)
+    self.text_item(context, text)
   }
 
   /// Blink's `CreateAnonymousPageLayoutObject`: an anonymous block of the page context, styled as
   /// `context` and laid out as `layout_style`, holding `children`.
   #[cfg(feature = "fragmentation")]
-  pub(crate) fn page_box(
+  pub(in crate::layout) fn page_box(
+    mut self,
     context: BoxStyle,
-    children: Box<[Self]>,
+    children: Vec<DraftId>,
     layout_style: LayoutStyle,
-  ) -> Self {
-    let mut page = Self::anonymous(
-      context,
-      Some(Node::container([])),
-      Some(children),
-      Rc::new(layout_style),
-    );
-    page.number_boxes();
-    page
+  ) -> Boxes {
+    let page = LayoutBox::new(context, NodeOrigin::Anonymous, Some(Node::container([])));
+    let page = self.push_styled(page, children, Rc::new(layout_style));
+
+    self.finish(page)
   }
 
   /// Blink's `CreateBlockNodeIfNeeded`: the children the `content` of a page-margin box styled
-  /// as `context` generates, `None` when it is `normal` or `none`.
+  /// as `context` generates, none when it is `normal` or `none`.
   #[cfg(feature = "fragmentation")]
   pub(in crate::layout) fn page_margin_content(
+    &mut self,
     context: &BoxStyle,
     counters: &mut CountersAttachmentContext,
-  ) -> Option<Box<[Self]>> {
+  ) -> Vec<DraftId> {
     let ContentValue::Items(items) = &context.style.misc1_data.content else {
-      return None;
+      return Vec::new();
     };
 
     counters.enter_page_object(&context.style, PageObject::MarginBox);
 
-    let mut children =
-      Self::pseudo_content_children(&Node::container([]), context, items.clone(), counters);
+    let children =
+      self.pseudo_content_children(&Node::container([]), context, items.clone(), counters);
 
     counters.leave_page_object(&context.style, PageObject::MarginBox);
 
     // The box is a block container, where generated images sit in the text's lines.
-    for child in &mut children {
-      if child.anonymous_text_content.is_none() {
-        child.context.style_mut().base_data_mut().display = Display::Inline;
+    for &child in &children {
+      if self[child].anonymous_text_content.is_none() {
+        self[child].context.style_mut().base_data_mut().display = Display::Inline;
 
-        if let Some(style) = &mut child.layout_style_override {
-          Rc::make_mut(style).display = Display::Inline;
+        if let Some(style) = self.layout_style_mut(child) {
+          style.display = Display::Inline;
         }
       }
     }
 
-    Some(children)
+    children
   }
 
   /// The children `items` generate: an image each, and the text between them as one anonymous
   /// text item, as Blink wraps adjacent generated text in one anonymous flex or grid item.
   fn pseudo_content_children(
+    &mut self,
     originating_node: &Node,
     pseudo_context: &BoxStyle,
     items: Box<[ContentItem]>,
     counters: &mut CountersAttachmentContext,
-  ) -> Box<[Self]> {
+  ) -> Vec<DraftId> {
     let mut children = Vec::with_capacity(items.len());
     let mut text = String::new();
     let mut alternative = None;
     let direction = pseudo_context.style.inherited_data.direction;
-    let flush = |text: &mut String, children: &mut Vec<Self>| {
+    let flush = |builder: &mut Self, text: &mut String, children: &mut Vec<DraftId>| {
       if !text.is_empty() {
-        children.push(Self::anonymous_text_item(pseudo_context, take(text)));
+        children.push(builder.anonymous_text_item(pseudo_context, take(text)));
       }
     };
 
     for item in items {
       match item {
         ContentItem::Image(image) => {
-          flush(&mut text, &mut children);
-          children.push(Self::anonymous_image_item(pseudo_context, *image));
+          flush(self, &mut text, &mut children);
+          children.push(self.anonymous_image_item(pseudo_context, *image));
         }
         ContentItem::Alternative(items) => {
           let mut resolved = String::new();
@@ -231,16 +203,16 @@ impl RenderNode {
       }
     }
 
-    flush(&mut text, &mut children);
+    flush(self, &mut text, &mut children);
 
     // The boxes share one string, which is read once for all of them.
     if let Some(alternative) = alternative {
-      for child in &mut children {
-        child.alternative_text = Some(Rc::clone(&alternative));
+      for &child in &children {
+        self[child].alternative_text = Some(Rc::clone(&alternative));
       }
     }
 
-    children.into_boxed_slice()
+    children
   }
 
   /// Appends the text `item` generates, nothing for one that is not text.
@@ -268,11 +240,12 @@ impl RenderNode {
   }
 
   /// The box of `pseudo`, entering and leaving it in `counters` around its content.
-  fn from_pseudo(
+  fn push_pseudo(
+    &mut self,
     pseudo: PendingPseudo,
     originating_node: &Node,
     counters: &mut CountersAttachmentContext,
-  ) -> Box<[Self]> {
+  ) -> Vec<DraftId> {
     let PendingPseudo {
       context: mut pseudo_context,
       items,
@@ -281,7 +254,7 @@ impl RenderNode {
     counters.enter_object(&pseudo_context.style, ListItemCounter::None);
 
     let mut children =
-      Self::pseudo_content_children(originating_node, &pseudo_context, items, counters);
+      self.pseudo_content_children(originating_node, &pseudo_context, items, counters);
 
     counters.leave_object(&pseudo_context.style, ListItemCounter::None);
 
@@ -291,170 +264,55 @@ impl RenderNode {
 
     // A flex or grid pseudo-element lays its content out as items, as a table one fixes up its
     // parts.
-    if Self::holds_table_parts(&pseudo_context)
+    if LayoutBox::holds_table_parts(&pseudo_context)
       || pseudo_context
         .style
         .base_data
         .display
         .should_blockify_children()
     {
-      children = Self::normalize_children(&mut pseudo_context, children, false);
+      children = self.normalize_children(&mut pseudo_context, children, false);
     }
 
-    Box::from([Self::new(
+    let pseudo = LayoutBox::new(
       pseudo_context,
       NodeOrigin::Pseudo,
       Some(Node::container([])),
-      Some(children),
-    )])
+    );
+
+    vec![self.push(pseudo, children)]
   }
 
-  /// The marker as the item's first child, as Blink's `::marker` is.
-  fn attach_marker(&mut self, marker: RenderNode) {
-    if self.should_create_inline_layout() {
-      self.insert_first_child(marker);
-      return;
-    }
-
-    let has_block_content = self.children.as_deref().is_some_and(|children| {
-      children
+  /// The marker as the first child of `item`, as Blink's `::marker` is.
+  fn attach_marker(&mut self, item: DraftId, mut marker: DraftId) {
+    if !self.lays_out_inline(item) {
+      let has_block_content = self
+        .children(item)
         .iter()
-        .any(|child| !child.participates_in_inline_formatting_context())
-    });
+        .any(|&child| !self[child].participates_in_inline_formatting_context());
 
-    if !has_block_content {
-      // Text of its own, or nothing at all: the marker shares that line.
-      self.force_inline_layout = true;
-      self.insert_first_child(marker);
-      return;
-    }
+      if !has_block_content {
+        // Text of its own, or nothing at all: the marker shares that line.
+        self[item].flags |= BoxFlags::FORCES_INLINE_LAYOUT;
+      } else if !self[marker].is_outside_list_marker() {
+        // Block-level content an inside marker may not join, so it gets a line of its own.
+        let context = self[item].context.clone();
 
-    if marker.is_outside_list_marker() {
-      self.insert_first_child(marker);
-      return;
-    }
-
-    // Block-level content an inside marker may not join, so it gets a line of its own.
-    let mut line = RenderNode::anonymous_block_container(&self.context, vec![marker]);
-    line.force_inline_layout = true;
-
-    self.insert_first_child(line);
-  }
-
-  fn insert_first_child(&mut self, child: RenderNode) {
-    let mut children = Vec::from(self.children.take().unwrap_or_default());
-
-    children.insert(0, child);
-    self.children = Some(children.into_boxed_slice());
-  }
-
-  /// Attaches already styled children to a new root and numbers the resulting tree together.
-  pub fn with_children(mut self, children: Box<[Self]>) -> Self {
-    self.children = Some(children);
-    self.number_boxes();
-    self
-  }
-
-  fn number_boxes(&mut self) {
-    enum Visit<'a> {
-      Enter(&'a mut RenderNode),
-      Leave(&'a mut usize),
-    }
-
-    let mut stack = vec![Visit::Enter(&mut *self)];
-    let mut order = 0;
-    while let Some(visit) = stack.pop() {
-      match visit {
-        Visit::Enter(node) => {
-          node.order = order;
-          node.layout_style = None;
-          node.table = None;
-          order += 1;
-          stack.push(Visit::Leave(&mut node.subtree_end));
-          stack.extend(node.children.iter_mut().flatten().rev().map(Visit::Enter));
-        }
-        Visit::Leave(end) => *end = order,
+        marker = self.anonymous_block(&context, vec![marker], BoxFlags::FORCES_INLINE_LAYOUT);
       }
     }
-    let mut styles = RecentStyles::default();
-    let mut pending = vec![self];
-    while let Some(node) = pending.pop() {
-      let display = node.context.style.base_data.display;
-      if display.is_table() {
-        let table = TableStructure::of(node, 0);
-        node.resolve_table_styles(&mut styles, &table);
-        node.table = Some(Rc::new(table));
-      } else if node.layout_style.is_none() {
-        node.resolve_layout_style(&mut styles, |_| {});
-      }
-      pending.extend(node.children.iter_mut().flatten().rev());
-    }
-  }
 
-  fn resolve_layout_style(
-    &mut self,
-    styles: &mut RecentStyles<LayoutStyle>,
-    adjust: impl FnOnce(&mut LayoutStyle),
-  ) {
-    let mut style = self.layout_box_style(&self.context.sizing);
-    adjust(&mut style);
-    self.layout_style = Some(styles.share(style));
+    self.children_mut(item).insert(0, marker);
   }
+}
 
-  fn resolve_table_styles(
-    &mut self,
-    styles: &mut RecentStyles<LayoutStyle>,
-    table: &TableStructure,
-  ) {
-    let border = |b: BoxStrut| Rect {
-      left: b.left.to_float(),
-      right: b.right.to_float(),
-      top: b.top.to_float(),
-      bottom: b.bottom.to_float(),
-    };
-    self.resolve_layout_style(styles, |style| {
-      if table.borders.is_collapsed {
-        style.border = border(table.borders.table_border());
-        style.padding = Rect::all(LayoutLength::Fixed(0.0));
-      }
-    });
-    let children = self.children.as_deref_mut().unwrap_or_default();
-    let part = |style: &mut LayoutStyle| {
-      style.border = border(BoxStrut::ZERO);
-      style.padding = Rect::all(LayoutLength::Fixed(0.0));
-    };
-    for ((index, _), section) in table.grouped.sections().zip(&table.sections) {
-      let group = &mut children[index];
-      group.resolve_layout_style(styles, part);
-      for (row, row_part) in group.children.iter_mut().flatten().zip(&section.rows) {
-        row.resolve_layout_style(styles, part);
-        for (cell, cell_part) in row.children.iter_mut().flatten().zip(&row_part.cells) {
-          cell.resolve_layout_style(styles, |style| {
-            style.border = border(cell_part.borders);
-            style.size = Size::all(LayoutLength::Auto);
-            style.min_size = Size::all(LayoutLength::Auto);
-            style.max_size = Size::all(LayoutLength::Auto);
-            style.margin = Rect::all(LayoutLength::Fixed(0.0));
-          });
-        }
-      }
-    }
-    for &index in &table.grouped.columns {
-      let column = &mut children[index];
-      let hide = |style: &mut LayoutStyle| style.display = Display::None;
-      column.resolve_layout_style(styles, hide);
-      for child in column.children.iter_mut().flatten() {
-        child.resolve_layout_style(styles, hide);
-      }
-    }
-  }
-
-  /// Builds a render tree from a node under the given parent context.
+impl Boxes {
+  /// Builds the boxes of a node under the given parent context.
   pub fn from_node(parent_context: &BoxStyle, node: Node) -> Self {
     Self::build(parent_context, node, MatchRoot::Element)
   }
 
-  /// Builds a render tree from `initial_containing_block`, a box that stands in for the initial
+  /// Builds the boxes of `initial_containing_block`, a box that stands in for the initial
   /// containing block: each node it holds is a root element.
   pub fn from_initial_containing_block(
     parent_context: &BoxStyle,
@@ -536,7 +394,7 @@ impl RenderNode {
     // An `ol` with `reversed` and no `start` numbers its items down from their count, which a first
     // build finds before the second numbers them.
     if counts_list_items(&node) {
-      Self::from_node_iterative(
+      BoxBuilder::default().push_tree(
         parent_context,
         node.clone(),
         &matched_styles,
@@ -546,7 +404,8 @@ impl RenderNode {
       );
     }
 
-    let mut tree = Self::from_node_iterative(
+    let mut builder = BoxBuilder::default();
+    let tree = builder.push_tree(
       parent_context,
       node,
       &matched_styles,
@@ -555,53 +414,119 @@ impl RenderNode {
       &mut list_item_counts,
     );
 
-    tree.make_root_element();
+    builder.make_root_element(tree);
     if blockifies_children {
-      for child in tree.children.iter_mut().flatten() {
-        child.make_root_element();
+      let roots = builder.children(tree).to_vec();
+
+      for &root in &roots {
+        builder.make_root_element(root);
       }
-      if let Some(root) = tree.children.iter_mut().flatten().next() {
-        root.propagate_background_to_canvas();
+      if let Some(&root) = roots.first() {
+        builder.propagate_background_to_canvas(root);
       }
     } else {
-      tree.propagate_background_to_canvas();
+      builder.propagate_background_to_canvas(tree);
     }
-    tree.number_boxes();
-    tree
+    builder.finish(tree)
   }
 
+  /// Whether a box in it is a query container.
+  fn holds_query_container(&self) -> bool {
+    self
+      .root()
+      .descendants()
+      .any(|node| node.context.style.misc_data.container_type != ContainerType::Normal)
+  }
+
+  /// Whether a length of a box in it resolved against a query container while the tree built.
+  /// Approximate: a `list-style-image` gradient resolves its container units only when painted, so
+  /// a tree that reads a container there alone builds once, and the gradient reads the viewport.
+  pub(super) fn reads_query_container(&self) -> bool {
+    self
+      .root()
+      .descendants()
+      .any(|node| node.context.sizing.container_read.get())
+  }
+
+  /// The query containers among its boxes, sized by laying it out in its viewport, which a renderer
+  /// lays the tree out in too. Approximate: a PDF finds them in its first page area, so a later
+  /// page kind of another content width reads the first one's container sizes, where Blink sizes
+  /// each fragment's containers in its own page.
+  fn query_containers(&self) -> QueryContainers {
+    let mut tree = LayoutTree::new(self);
+    let viewport = self.root().context.sizing.viewport;
+    let available_space = tree.initial_containing_block(viewport.into());
+
+    tree.compute_layout(available_space);
+
+    let results = tree.into_results();
+
+    self
+      .root()
+      .descendants()
+      .filter_map(|node| {
+        let source_order = node.source_order()?;
+        let style = &node.context.style.misc_data;
+
+        // An inline box in lines has no size to query.
+        if (style.container_type == ContainerType::Normal && style.container_name.0.is_empty())
+          || node.flags.contains(BoxFlags::IN_LINES)
+        {
+          return None;
+        }
+
+        Some((
+          source_order,
+          QueryContainer {
+            // Blink's `ContainerQueryEvaluator::UpdateContainerSize` keeps the axes it contains.
+            container_type: node.layout_style().contained_container_type(),
+            name: style.container_name.clone(),
+            size: results.layout(node.id).content_box_size(),
+            font: QueryFont::of(&node.context.sizing),
+          },
+        ))
+      })
+      .collect()
+  }
+}
+
+impl LayoutBox {
+  fn is_element(&self, tag: HtmlTag) -> bool {
+    self.node.as_ref().is_some_and(|node| node.is_element(tag))
+  }
+}
+
+impl BoxBuilder {
   /// Moves the background of an `<html>` root element, or of its first `<body>` when it has none, to
   /// the canvas, as Blink's `StyleResolver::PropagateStyleToViewport` does. A tree rooted in a
   /// `<body>` moves that one's, and any other tree has no canvas background.
   /// <https://drafts.csswg.org/css-backgrounds/#special-backgrounds>
-  fn propagate_background_to_canvas(&mut self) {
-    let source = if self.is_element(HtmlTag::Body)
-      || (self.is_element(HtmlTag::Html) && self.context.has_background())
-    {
-      self.take_background()
-    } else if self.is_element(HtmlTag::Html) && !self.context.style.has_containment() {
-      self
-        .first_body()
-        .filter(|body| !body.context.style.has_containment())
-        .and_then(Self::take_background)
-    } else {
-      None
-    };
+  fn propagate_background_to_canvas(&mut self, root: DraftId) {
+    let layout_box = &self[root];
+    let is_html = layout_box.is_element(HtmlTag::Html);
+    let source =
+      if layout_box.is_element(HtmlTag::Body) || (is_html && layout_box.context.has_background()) {
+        Some(root)
+      } else if is_html && !layout_box.context.style.has_containment() {
+        self
+          .first_body(root)
+          .filter(|&body| !self[body].context.style.has_containment())
+      } else {
+        None
+      };
 
-    self.canvas_background = source.map(Box::new);
-  }
-
-  pub(super) fn is_element(&self, tag: HtmlTag) -> bool {
-    self.node.as_ref().is_some_and(|node| node.is_element(tag))
+    if let Some(background) = source.and_then(|source| self.take_background(source)) {
+      self.set_canvas_background(root, background);
+    }
   }
 
   /// The first `<body>` among its children, looking through the anonymous boxes around them.
-  fn first_body(&mut self) -> Option<&mut RenderNode> {
-    self.children.iter_mut().flatten().find_map(|child| {
-      if child.is_element(HtmlTag::Body) {
+  fn first_body(&self, parent: DraftId) -> Option<DraftId> {
+    self.children(parent).iter().find_map(|&child| {
+      if self[child].is_element(HtmlTag::Body) {
         Some(child)
-      } else if child.origin == NodeOrigin::Anonymous {
-        child.first_body()
+      } else if self[child].origin == NodeOrigin::Anonymous {
+        self.first_body(child)
       } else {
         None
       }
@@ -610,117 +535,44 @@ impl RenderNode {
 
   /// Leaves the box without a background and returns a box that has it, clipped to its border box
   /// whatever its `background-clip`.
-  fn take_background(&mut self) -> Option<RenderNode> {
-    if !self.context.has_background() {
+  fn take_background(&mut self, source: DraftId) -> Option<DraftId> {
+    let source = &mut self[source];
+
+    if !source.context.has_background() {
       return None;
     }
 
-    let mut context = self.context.clone();
+    let mut context = source.context.clone();
 
     context.style_mut().background_data_mut().background_clip = BackgroundClip::BorderBox;
-    self.context.style_mut().background_data = ComputedStyle::default().background_data;
-    Some(Self::new(
-      context,
-      NodeOrigin::Anonymous,
-      self.node.clone(),
-      None,
-    ))
-  }
+    source.context.style_mut().background_data = ComputedStyle::default().background_data;
 
-  /// Whether a box in it is a query container.
-  fn holds_query_container(&self) -> bool {
-    self.context.style.misc_data.container_type != ContainerType::Normal
-      || self
-        .children
-        .iter()
-        .flatten()
-        .any(RenderNode::holds_query_container)
-  }
+    let background = LayoutBox::new(context, NodeOrigin::Anonymous, source.node.clone());
 
-  /// Whether a length of a box in it resolved against a query container while the tree built.
-  /// Approximate: a `list-style-image` gradient resolves its container units only when painted, so
-  /// a tree that reads a container there alone builds once, and the gradient reads the viewport.
-  pub(super) fn reads_query_container(&self) -> bool {
-    self.context.sizing.container_read.get()
-      || self
-        .children
-        .iter()
-        .flatten()
-        .any(RenderNode::reads_query_container)
-  }
-
-  /// The query containers among its boxes, sized by laying it out in its viewport, which a renderer
-  /// lays the tree out in too. Approximate: a PDF finds them in its first page area, so a later
-  /// page kind of another content width reads the first one's container sizes, where Blink sizes
-  /// each fragment's containers in its own page.
-  fn query_containers(&self) -> QueryContainers {
-    let mut tree = LayoutTree::from_render_node(self);
-    let available_space = tree.initial_containing_block(self.context.sizing.viewport.into());
-
-    tree.compute_layout(available_space);
-
-    let found: Vec<(NodeId, usize, ContainerType, ContainerName, QueryFont)> = tree
-      .render_nodes
-      .iter()
-      .enumerate()
-      .filter_map(|(index, render_node)| {
-        let NodeOrigin::Authored { source_order } = render_node.origin else {
-          return None;
-        };
-        let style = &render_node.context.style.misc_data;
-        let node = tree.node_at_slot(index);
-
-        // Blink's `ContainerQueryEvaluator::UpdateContainerSize` keeps the axes it contains.
-        (style.container_type != ContainerType::Normal || !style.container_name.0.is_empty()).then(
-          || {
-            (
-              node,
-              source_order,
-              tree.layout_style(node).contained_container_type(),
-              style.container_name.clone(),
-              QueryFont::of(&render_node.context.sizing),
-            )
-          },
-        )
-      })
-      .collect();
-    let results = tree.into_results();
-
-    found
-      .into_iter()
-      .filter_map(|(node, source_order, container_type, name, font)| {
-        let size = results.layout(node).ok()?.content_box_size();
-
-        Some((
-          source_order,
-          QueryContainer {
-            container_type,
-            name,
-            size,
-            font,
-          },
-        ))
-      })
-      .collect()
+    Some(self.push(background, Vec::new()))
   }
 
   /// The root blockified and establishing a formatting context, per
   /// [CSS Display §2.7](https://drafts.csswg.org/css-display/#transformations).
-  fn make_root_element(&mut self) {
-    if self.is_inline_level() {
-      self.context.blockify();
+  fn make_root_element(&mut self, id: DraftId) {
+    let root = &mut self[id];
+
+    if root.is_inline_level() {
+      root.context.blockify();
     }
-    self.is_root_element = true;
+    root.flags |= BoxFlags::ROOT_ELEMENT;
   }
 
-  fn from_node_iterative(
+  /// Takes in the boxes of `root` and its descendants, and returns the first.
+  fn push_tree(
+    &mut self,
     parent_context: &BoxStyle,
     root: Node,
     matched_declarations: &[NodeMatchedDeclarations<'_>],
     containers: Option<&QueryContainers>,
     root_blockifies_children: bool,
     list_item_counts: &mut ListItemCounts,
-  ) -> Self {
+  ) -> DraftId {
     let mut walk = TreeWalk {
       styles: MatchedStyleCache::default(),
       matched_declarations,
@@ -729,7 +581,8 @@ impl RenderNode {
       counters: CountersAttachmentContext::default(),
       list_item_counts,
     };
-    let mut stack = vec![PendingRenderNode::build(
+    let mut stack = vec![PendingBox::build(
+      self,
       parent_context,
       root,
       &mut walk,
@@ -745,7 +598,7 @@ impl RenderNode {
     loop {
       let at_root = stack.len() == 1;
       let Some(current) = stack.last_mut() else {
-        return RenderNode::empty(parent_context);
+        return self.push_empty(parent_context);
       };
 
       if let Some(child) = current.pending_children.next() {
@@ -761,7 +614,8 @@ impl RenderNode {
         }
 
         let display = current.context.style.base_data.display;
-        let mut child_pending = PendingRenderNode::build(
+        let mut child_pending = PendingBox::build(
+          self,
           current
             .container_context
             .as_ref()
@@ -803,7 +657,7 @@ impl RenderNode {
       }
 
       let Some(finished) = stack.pop() else {
-        return RenderNode::empty(parent_context);
+        return self.push_empty(parent_context);
       };
 
       if finished.owns_list_ordinals {
@@ -819,103 +673,103 @@ impl RenderNode {
         .last_mut()
         .map_or(&mut roots, |parent| &mut parent.rendered_children);
 
-      finished.finish(&mut walk.counters, boxes);
+      finished.finish(self, &mut walk.counters, boxes);
       if stack.is_empty() {
         return roots
           .into_iter()
           .next()
-          .unwrap_or_else(|| RenderNode::empty(parent_context));
+          .unwrap_or_else(|| self.push_empty(parent_context));
       }
     }
   }
 
-  fn empty(parent_context: &BoxStyle) -> Self {
-    Self::new(
-      parent_context.clone(),
-      NodeOrigin::Anonymous,
-      Some(Node::container([])),
-      None,
+  fn push_empty(&mut self, parent_context: &BoxStyle) -> DraftId {
+    self.push(
+      LayoutBox::new(
+        parent_context.clone(),
+        NodeOrigin::Anonymous,
+        Some(Node::container([])),
+      ),
+      Vec::new(),
     )
   }
 
   /// Blockifies, trims, and wraps `children` as their parent's display requires.
   pub(in crate::layout) fn normalize_children(
+    &mut self,
     context: &mut BoxStyle,
-    mut children: Box<[RenderNode]>,
+    mut children: Vec<DraftId>,
     blockifies: bool,
-  ) -> Box<[RenderNode]> {
+  ) -> Vec<DraftId> {
     let makes_items = context.style.base_data.display.should_blockify_children();
 
     // CSS Flexbox L1 §4 and Grid L1 §6: each contiguous sequence of child text runs is one
     // anonymous item. Only `display: contents` leaves runs beside each other.
     if makes_items {
-      children = wrap_runs(
+      children = self.wrap_runs(
         children,
-        |child| child.is_text_run || child.is_br(),
-        |run| {
-          if matches!(&run[..], [text] if !text.is_br()) {
+        |child| child.flags.contains(BoxFlags::TEXT_RUN) || child.is_br(),
+        |builder, run| {
+          if matches!(run[..], [text] if !builder[text].is_br()) {
             run
           } else if run
             .iter()
-            .all(RenderNode::is_collapsible_whitespace_only_text_node)
+            .all(|&child| builder[child].is_collapsible_whitespace_only_text_node())
           {
             Vec::new()
           } else {
-            vec![RenderNode::anonymous_block_container(context, run)]
+            vec![builder.anonymous_block(context, run, BoxFlags::default())]
           }
         },
       );
+      for &child in &children {
+        self[child].flags |= BoxFlags::FLEX_OR_GRID_ITEM;
+      }
     }
 
-    for child in &mut children {
-      child.is_flex_or_grid_item = makes_items;
-    }
-    if RenderNode::holds_table_parts(context) {
-      return RenderNode::fix_up_table_children(context, Vec::from(children))
-        .unwrap_or_default()
-        .into_boxed_slice();
+    if LayoutBox::holds_table_parts(context) {
+      return self.fix_up_table_children(context, children);
     }
 
     if makes_items {
       // CSS Flexbox L1 §4 / Grid L1 §6: collapsible whitespace-only text
       // between items is not rendered; every remaining child blockifies.
-      let mut children = Vec::from(children);
-      children.retain(|child| !child.is_collapsible_whitespace_only_text_node());
-      for child in &mut children {
-        child.context.blockify();
+      children.retain(|&child| !self[child].is_collapsible_whitespace_only_text_node());
+      for &child in &children {
+        self[child].context.blockify();
       }
 
-      return children.into_boxed_slice();
+      return children;
     }
 
-    let children = RenderNode::wrap_orphan_table_parts(context, children);
-    // Blink's `Text::TextLayoutObjectIsNeeded` (#711, #992).
-    let children = drop_collapsible_boundary_whitespace(
-      Vec::from(children),
+    let mut children = self.wrap_orphan_table_parts(context, children);
+
+    self.drop_collapsible_boundary_whitespace(
+      &mut children,
       context.style.base_data.display.is_inline(),
-    )
-    .into_boxed_slice();
+    );
 
     // Out-of-flow boxes and floats stay out of anonymous blocks, as Blink's
     // `LayoutBlockFlow::AddChild` keeps them (#738).
     let has_inline = children
       .iter()
-      .any(RenderNode::participates_in_inflow_inline_formatting_context);
+      .any(|&child| self[child].participates_in_inflow_inline_formatting_context());
     let has_block = children
       .iter()
-      .any(|child| !child.participates_in_inline_formatting_context());
+      .any(|&child| !self[child].participates_in_inline_formatting_context());
     let has_out_of_flow = has_inline
       && children
         .iter()
-        .any(|child| child.is_out_of_flow() || child.holds_inline_out_of_flow());
+        .any(|&child| self[child].is_out_of_flow() || self.holds_inline_out_of_flow(child));
     let parent_is_inline = context.style.base_data.display.is_inline();
 
     if parent_is_inline && has_block {
       if !blockifies {
-        return wrap_runs(
+        // Blink's `LayoutInline::CreateAnonymousContainerForBlockChildren`.
+        return self.wrap_runs(
           children,
           |child| !child.participates_in_inline_formatting_context(),
-          |run| vec![RenderNode::block_in_inline(context, run)],
+          |builder, run| vec![builder.anonymous_block(context, run, BoxFlags::BLOCK_IN_INLINE)],
         );
       }
 
@@ -929,20 +783,70 @@ impl RenderNode {
 
     // Blink's `MakeChildrenNonInline`: an out-of-flow box or float stays in the run of inline
     // content around it, and a run of them alone stays among the block children.
-    wrap_runs(
+    self.wrap_runs(
       children,
-      RenderNode::participates_in_inline_formatting_context,
-      |run| {
+      LayoutBox::participates_in_inline_formatting_context,
+      |builder, run| {
         if run
           .iter()
-          .any(RenderNode::participates_in_inflow_inline_formatting_context)
+          .any(|&child| builder[child].participates_in_inflow_inline_formatting_context())
         {
-          vec![RenderNode::anonymous_block_container(context, run)]
+          vec![builder.anonymous_block(context, run, BoxFlags::default())]
         } else {
           run
         }
       },
     )
+  }
+
+  /// `children` with each run of the ones `in_run` picks replaced by what `wrap` makes of it.
+  fn wrap_runs(
+    &mut self,
+    children: Vec<DraftId>,
+    in_run: impl Fn(&LayoutBox) -> bool,
+    wrap: impl Fn(&mut Self, Vec<DraftId>) -> Vec<DraftId>,
+  ) -> Vec<DraftId> {
+    if !children.iter().any(|&child| in_run(&self[child])) {
+      return children;
+    }
+
+    let mut wrapped = Vec::with_capacity(children.len());
+
+    for run in children
+      .chunk_by(|&a, &b| in_run(&self[a]) == in_run(&self[b]))
+      .map(<[_]>::to_vec)
+      .collect::<Vec<_>>()
+    {
+      if in_run(&self[run[0]]) {
+        wrapped.extend(wrap(self, run));
+      } else {
+        wrapped.extend(run);
+      }
+    }
+    wrapped
+  }
+
+  /// Blink's `Text::TextLayoutObjectIsNeeded` (#711, #992), minus the ends-with-space refinement
+  /// (inline collapsing already merges adjacent spaces).
+  fn drop_collapsible_boundary_whitespace(
+    &self,
+    children: &mut Vec<DraftId>,
+    parent_is_inline: bool,
+  ) {
+    let mut after_in_flow_inline = parent_is_inline;
+
+    children.retain(|&child| {
+      let child = &self[child];
+
+      if child.is_collapsible_whitespace_only_text_node() && !after_in_flow_inline {
+        return false;
+      }
+
+      if !child.is_out_of_flow() && child.context.style.base_data.float == Float::None {
+        after_in_flow_inline = child.participates_in_inflow_inline_formatting_context();
+      }
+      true
+    });
   }
 }
 
@@ -962,60 +866,6 @@ fn block_style(context: &ResolvedStyle) -> Rc<LayoutStyle> {
     }
     _ => shared,
   }
-}
-
-/// `children` with each run of the ones `in_run` picks replaced by what `wrap` makes of it.
-fn wrap_runs(
-  children: Box<[RenderNode]>,
-  in_run: impl Fn(&RenderNode) -> bool,
-  wrap: impl Fn(Vec<RenderNode>) -> Vec<RenderNode>,
-) -> Box<[RenderNode]> {
-  let mut wrapped = Vec::new();
-  let mut run = Vec::new();
-
-  for child in children {
-    if in_run(&child) {
-      run.push(child);
-
-      continue;
-    }
-
-    if !run.is_empty() {
-      wrapped.extend(wrap(take(&mut run)));
-    }
-
-    wrapped.push(child);
-  }
-
-  if !run.is_empty() {
-    wrapped.extend(wrap(run));
-  }
-
-  wrapped.into_boxed_slice()
-}
-
-// Mirrors Blink's Text::TextLayoutObjectIsNeeded, minus the ends-with-space
-// refinement (inline collapsing already merges adjacent spaces).
-fn drop_collapsible_boundary_whitespace(
-  input: Vec<RenderNode>,
-  parent_is_inline: bool,
-) -> Vec<RenderNode> {
-  let mut out = Vec::with_capacity(input.len());
-  let mut after_in_flow_inline = parent_is_inline;
-
-  for child in input {
-    if child.is_collapsible_whitespace_only_text_node() && !after_in_flow_inline {
-      continue;
-    }
-
-    if !child.is_out_of_flow() && child.context.style.base_data.float == Float::None {
-      after_in_flow_inline = child.participates_in_inflow_inline_formatting_context();
-    }
-
-    out.push(child);
-  }
-
-  out
 }
 
 /// What building a render tree carries from node to node in document order: each node's matched
@@ -1061,7 +911,7 @@ impl PendingPseudo {
 }
 
 /// A node whose context is resolved while its children are still being built.
-struct PendingRenderNode {
+struct PendingBox {
   context: BoxStyle,
   /// The context its children resolve under when it is a query container, whose container units
   /// read it.
@@ -1075,7 +925,7 @@ struct PendingRenderNode {
   /// The one child a closed `<details>` shows, its summary.
   shown_child: Option<usize>,
 
-  rendered_children: Vec<RenderNode>,
+  rendered_children: Vec<DraftId>,
   /// The `::after`, whose content reads the counters its siblings leave.
   pseudo_after: Option<PendingPseudo>,
   /// The `list-item` counter the node entered with, `None` when it gets no box.
@@ -1090,7 +940,7 @@ struct PendingRenderNode {
   is_text_run: bool,
 }
 
-impl PendingRenderNode {
+impl PendingBox {
   /// Blink's `AdjustStyleForDisplay` for the document element, whose `display: contents` computes
   /// to `block`.
   fn make_root_element(&mut self) {
@@ -1099,7 +949,8 @@ impl PendingRenderNode {
     }
   }
 
-  pub(super) fn build(
+  fn build(
+    builder: &mut BoxBuilder,
     parent_context: &BoxStyle,
     mut node: Node,
     walk: &mut TreeWalk<'_, '_>,
@@ -1190,7 +1041,7 @@ impl PendingRenderNode {
     let pseudo_before = element_matched
       .and_then(|m| m.before())
       .and_then(|m| PendingPseudo::resolve(pseudo_parent, m))
-      .map(|pseudo| RenderNode::from_pseudo(pseudo, &node, &mut walk.counters));
+      .map(|pseudo| builder.push_pseudo(pseudo, &node, &mut walk.counters));
     let pseudo_after = element_matched
       .and_then(|m| m.after())
       .and_then(|m| PendingPseudo::resolve(pseudo_parent, m));
@@ -1198,7 +1049,7 @@ impl PendingRenderNode {
 
     let has_generated_children =
       marker_ordinal.is_some() || pseudo_before.is_some() || pseudo_after.is_some();
-    let mut rendered_children = pseudo_before.map_or_else(Vec::new, Vec::from);
+    let mut rendered_children = pseudo_before.unwrap_or_default();
 
     rendered_children.reserve_exact(children.len() + usize::from(pseudo_after.is_some()));
 
@@ -1213,7 +1064,7 @@ impl PendingRenderNode {
       && TextControl::of(&node).is_none()
       && let Some(text) = node.take_text()
     {
-      rendered_children.push(RenderNode::generated_sibling_text(&context, text));
+      rendered_children.push(builder.generated_sibling_text(&context, text));
     }
 
     Self {
@@ -1239,7 +1090,12 @@ impl PendingRenderNode {
   }
 
   /// Appends this box to its parent, or its children for `display: contents`.
-  fn finish(mut self, counters: &mut CountersAttachmentContext, boxes: &mut Vec<RenderNode>) {
+  fn finish(
+    mut self,
+    builder: &mut BoxBuilder,
+    counters: &mut CountersAttachmentContext,
+    boxes: &mut Vec<DraftId>,
+  ) {
     let control = TextControl::of(&self.node);
 
     if control.is_none()
@@ -1247,7 +1103,7 @@ impl PendingRenderNode {
     {
       self
         .rendered_children
-        .extend(RenderNode::from_pseudo(after, &self.node, counters));
+        .extend(builder.push_pseudo(after, &self.node, counters));
     }
 
     if let Some(list_item) = self.entered_counters {
@@ -1255,70 +1111,68 @@ impl PendingRenderNode {
     }
 
     if self.context.style.base_data.display == Display::Contents {
-      boxes.extend(self.finish_contents());
+      boxes.extend(self.finish_contents(builder));
       return;
     }
 
     if let Some(control) = control {
-      boxes.push(self.finish_text_control(control));
+      boxes.push(self.finish_text_control(builder, control));
       return;
     }
 
     // Text a table part holds itself goes into an anonymous child, as a run of text would. White
     // space alone stays, for a flex or grid parent to drop.
-    if RenderNode::holds_table_parts(&self.context)
+    if LayoutBox::holds_table_parts(&self.context)
       && !self.node.is_whitespace_only_text()
       && let Some(text) = self.node.take_text()
     {
       self
         .rendered_children
-        .insert(0, RenderNode::generated_sibling_text(&self.context, text));
+        .insert(0, builder.generated_sibling_text(&self.context, text));
       self.children_is_some = true;
     }
 
     let mut context = self.context;
     let children = if self.children_is_some {
-      Some(RenderNode::normalize_children(
-        &mut context,
-        self.rendered_children.into_boxed_slice(),
-        self.blockifies,
-      ))
+      builder.normalize_children(&mut context, self.rendered_children, self.blockifies)
     } else {
-      Self::anonymous_text_child(&context, &self.node).map(|child| Box::from([child]))
+      Self::anonymous_text_child(builder, &context, &self.node)
+        .into_iter()
+        .collect()
     };
-    let mut render_node = RenderNode::new(
+    let marker_context = self
+      .marker_ordinal
+      .map(|_| self.container_context.unwrap_or_else(|| context.clone()));
+    let mut layout_box = LayoutBox::new(
       context,
       NodeOrigin::Authored {
         source_order: self.source_order,
       },
       Some(self.node),
-      children,
     );
 
-    render_node.is_text_run = self.is_text_run;
-
-    if let Some(ordinal) = self.marker_ordinal
-      && let Some(marker) = list_marker(
-        self
-          .container_context
-          .as_ref()
-          .unwrap_or(&render_node.context),
-        ordinal,
-      )
-    {
-      render_node.attach_marker(marker);
+    if self.is_text_run {
+      layout_box.flags |= BoxFlags::TEXT_RUN;
     }
 
-    boxes.push(render_node);
+    let id = builder.push(layout_box, children);
+
+    if let Some((ordinal, context)) = self.marker_ordinal.zip(marker_context)
+      && let Some(marker) = list_marker(builder, &context, ordinal)
+    {
+      builder.attach_marker(id, marker);
+    }
+
+    boxes.push(id);
   }
 
   /// Closes a `display: contents` element, whose own text becomes an anonymous inline of its
   /// parent. Generated content took that text already.
-  fn finish_contents(mut self) -> Vec<RenderNode> {
+  fn finish_contents(mut self, builder: &mut BoxBuilder) -> Vec<DraftId> {
     if let Some(text) = self.node.take_text() {
       self
         .rendered_children
-        .insert(0, RenderNode::generated_sibling_text(&self.context, text));
+        .insert(0, builder.generated_sibling_text(&self.context, text));
     }
 
     self.rendered_children
@@ -1326,7 +1180,7 @@ impl PendingRenderNode {
 
   /// Closes a text control, which Blink lays out as a block container whatever its `display`, and
   /// whose inner editor stands in for its generated content.
-  fn finish_text_control(mut self, mut control: TextControl) -> RenderNode {
+  fn finish_text_control(mut self, builder: &mut BoxBuilder, mut control: TextControl) -> DraftId {
     control.adjust_host_style(self.context.style_mut());
 
     let display = self.context.style.base_data.display;
@@ -1339,22 +1193,25 @@ impl PendingRenderNode {
       };
     }
 
-    let editor = control.inner_editor(&self.context, &self.node);
-    let mut render_node = RenderNode::new(
+    let editor = builder.push(control.inner_editor(&self.context, &self.node), Vec::new());
+    let mut host = LayoutBox::new(
       self.context,
       NodeOrigin::Authored {
         source_order: self.source_order,
       },
       Some(self.node),
-      Some(Box::from([editor])),
     );
 
-    render_node.text_control = Some(TextControlBox::Host(control));
-    render_node
+    host.text_control = Some(TextControlBox::Host(control));
+    builder.push(host, vec![editor])
   }
 
   /// The text a childless flex or grid item carries, wrapped as its own child.
-  fn anonymous_text_child(context: &BoxStyle, node: &Node) -> Option<RenderNode> {
+  fn anonymous_text_child(
+    builder: &mut BoxBuilder,
+    context: &BoxStyle,
+    node: &Node,
+  ) -> Option<DraftId> {
     if !context.style.base_data.display.should_blockify_children() {
       return None;
     }
@@ -1364,7 +1221,7 @@ impl PendingRenderNode {
       InlineContentKind::Box => None,
     })?;
 
-    Some(RenderNode::anonymous_text_item(context, text))
+    Some(builder.anonymous_text_item(context, text))
   }
 }
 

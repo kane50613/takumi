@@ -5,7 +5,6 @@ use std::{ops::Range, rc::Rc};
 #[cfg(feature = "fragmentation")]
 use crate::layout::flex::fragmentation::{FlexBreakTokenData, Relayout};
 use crate::{
-  geometry::NodeId,
   layout::{
     constraint_space::{CacheSlot, ConstraintSpace},
     content_alignment::{ContentAlignment, ContentDistribution, ContentPosition},
@@ -20,13 +19,11 @@ use crate::{
       BlockEdge, InlineEdge, LayoutResult, LayoutStatus, LogicalAlignmentDirection,
       LogicalStaticPosition, OutOfFlowCandidate,
     },
-    length_utils::{
-      LengthResolver, ReplacedSizeMode, child_available_size, child_percentage_size, margins_for,
-    },
+    length_utils::{LengthResolver, ReplacedSizeMode, child_percentage_size, margins_for},
     logical_rect::{AvailableLogicalSize, LogicalBoxStrut, LogicalOffset, LogicalSize},
     min_max_sizes::{MinMaxSizes, MinMaxSizesResult},
     relative_utils::compute_relative_offset,
-    tree::LayoutTree,
+    tree::{BoxId, LayoutTree},
     widget::default_checkable_size,
   },
   layout_unit::LayoutUnit,
@@ -121,7 +118,7 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
   /// Lays the flex container `node` out in `space`, resumed as `input` says.
   pub(crate) fn lay_out(
     tree: &mut LayoutTree<'r>,
-    node: NodeId,
+    node: BoxId,
     space: &ConstraintSpace,
     input: &FragmentationLayoutInput,
   ) -> LayoutResult {
@@ -155,13 +152,11 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
       resolver
         .inline_size_for_fragment(&mut |size_type| frame.tree.min_max_sizes(node, space, size_type))
     });
-    let available_size = child_available_size(
-      AvailableLogicalSize {
-        inline_size,
-        block_size: resolver.initial_block_size_for_fragment(None, inline_size),
-      },
-      resolver.border_padding,
-    );
+    let available_size = AvailableLogicalSize {
+      inline_size,
+      block_size: resolver.initial_block_size_for_fragment(None, inline_size),
+    }
+    .shrink(resolver.border_padding);
     let percentage_size =
       child_percentage_size(space, frame.tree.is_anonymous(node), available_size);
     let is_column = matches!(
@@ -229,9 +224,8 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
       .block_size_for_fragment(
         content_size.map(|size| size + border_padding),
         self.inline_size,
-        None,
       )
-      .unwrap_or_else(|| resolver.initial_min_max_block_sizes(None).max_size);
+      .unwrap_or_else(|| resolver.initial_min_max_block_sizes().max_size);
 
     if block_size == LayoutUnit::MAX {
       return block_size;
@@ -245,7 +239,7 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
 
     resolver.border_padding = self.frame.border_padding_for_size(resolver.border_padding);
     resolver
-      .block_size_for_fragment(Some(intrinsic_block_size), self.inline_size, None)
+      .block_size_for_fragment(Some(intrinsic_block_size), self.inline_size)
       .unwrap_or(intrinsic_block_size)
   }
 
@@ -366,8 +360,7 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
     let mut content_size = LayoutUnit::ZERO;
 
     // Blink's `ClampIntrinsicBlockSize`: a block-size-contained box takes none from its lines.
-    if let Some(size) =
-      default_checkable_size(&self.frame.tree.render_node(self.frame.node).context)
+    if let Some(size) = default_checkable_size(&self.frame.tree.layout_box(self.frame.node).context)
     {
       content_size = size;
     } else if !lines.is_empty() && !self.frame.style.contains_block_size() {
@@ -626,7 +619,7 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
 
   /// Lays an item out at its final size. A container that breaks lays its items out again on each
   /// page and places none of these, so a measure of the same size serves.
-  fn lay_out_item(&mut self, node: NodeId, space: &ConstraintSpace) -> Rc<LayoutResult> {
+  fn lay_out_item(&mut self, node: BoxId, space: &ConstraintSpace) -> Rc<LayoutResult> {
     let is_fragmented = self.frame.involved_in_block_fragmentation();
     let tree = &mut *self.frame.tree;
 
@@ -639,14 +632,14 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
   /// Places an item at `offset`, moved by `position: relative`.
   pub(super) fn place(
     &mut self,
-    node: NodeId,
+    node: BoxId,
     token: &ChildBreakToken,
     offset: LogicalOffset,
     result: Rc<LayoutResult>,
   ) {
     let direction = self.frame.space.direction;
     let relative_offset = compute_relative_offset(
-      self.frame.tree.render_node(node),
+      self.frame.tree.layout_box(node),
       direction,
       self.available_size.inline_size.map(LayoutUnit::to_float),
       self.available_size.block_size.map(LayoutUnit::to_float),
@@ -676,9 +669,9 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
   /// whether this one has the container's block center and end.
   fn add_out_of_flow(
     &mut self,
-    mut children: Vec<NodeId>,
+    mut children: Vec<BoxId>,
     (has_center, has_end): (bool, bool),
-  ) -> Vec<NodeId> {
+  ) -> Vec<BoxId> {
     let content_size = self.content_size();
     let justify = ContentAlignment::of(self.frame.style.justify_content);
     let is_spread = matches!(

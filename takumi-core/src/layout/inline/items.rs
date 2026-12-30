@@ -1,8 +1,6 @@
 //! Inline items flattened from a render subtree: text, spacers and boxes.
 
-use std::{borrow::Cow, iter::successors};
-
-use smallvec::SmallVec;
+use std::borrow::Cow;
 
 use super::{
   metrics::{InlineBoxKind, VisualInlineBox},
@@ -10,93 +8,17 @@ use super::{
 };
 use crate::{
   geometry::{ComputedLayout, Point, Rect, Size},
-  layout::{border::BorderProperties, tree::RenderNode},
-  style::{Color, Direction, Float, Length, Position, SpacePair},
+  layout::{
+    border::BorderProperties,
+    tree::{BoxFlags, BoxRef, LayoutBox},
+  },
+  style::{Color, Direction, Float, Length, SpacePair},
 };
 
-/// An out-of-flow box inside inline content.
-#[derive(Clone, Copy)]
-pub(crate) struct InlineOutOfFlow<'n> {
-  /// Index of the child of the inline formatting context that contains this box.
-  pub(crate) render_index: usize,
-  pub(crate) node: &'n RenderNode,
-  /// The inline span that is its containing block, if one is.
-  pub(crate) container: Option<&'n RenderNode>,
-}
-
-/// The innermost inline spans around a point in inline content that contain out-of-flow boxes.
-#[derive(Clone, Copy, Default)]
-struct InlineContainers<'n> {
-  absolute: Option<&'n RenderNode>,
-  fixed: Option<&'n RenderNode>,
-}
-
-impl<'n> InlineContainers<'n> {
-  /// The containers inside `span`.
-  fn within(self, span: &'n RenderNode) -> Self {
-    Self {
-      absolute: span
-        .contains_absolute_as_inline()
-        .then_some(span)
-        .or(self.absolute),
-      fixed: span
-        .contains_fixed_as_inline()
-        .then_some(span)
-        .or(self.fixed),
-    }
-  }
-
-  /// The span containing the out-of-flow `node`.
-  fn of(self, node: &RenderNode) -> Option<&'n RenderNode> {
-    match node.context.style.base_data.position {
-      Position::Fixed => self.fixed,
-      _ => self.absolute,
-    }
-  }
-}
-
-impl RenderNode {
-  /// Whether an out-of-flow box sits among the inline content this node lays out, found the way
-  /// [`InlineNode::collect_inlines`](super::inline_node::InlineNode::collect_inlines) walks it.
-  pub(crate) fn holds_inline_out_of_flow(&self) -> bool {
-    self.children.iter().flatten().any(|child| {
-      child.is_out_of_flow() || (child.is_inline_span() && child.holds_inline_out_of_flow())
-    })
-  }
-
-  /// The out-of-flow boxes among the inline content this node lays out, found the way
-  /// [`InlineNode::collect_inlines`](super::inline_node::InlineNode::collect_inlines) walks it.
-  pub(crate) fn inline_out_of_flow(&self) -> Vec<InlineOutOfFlow<'_>> {
-    fn visit<'n>(
-      node: &'n RenderNode,
-      render_index: usize,
-      containers: InlineContainers<'n>,
-      found: &mut Vec<InlineOutOfFlow<'n>>,
-    ) {
-      if node.is_out_of_flow() {
-        found.push(InlineOutOfFlow {
-          render_index,
-          node,
-          container: containers.of(node),
-        });
-      } else if node.is_inline_span() {
-        let containers = containers.within(node);
-        for child in node.children.iter().flatten() {
-          visit(child, render_index, containers, found);
-        }
-      }
-    }
-
-    let mut found = Vec::new();
-    for (index, child) in self.children.iter().flatten().enumerate() {
-      visit(child, index, InlineContainers::default(), &mut found);
-    }
-    found
-  }
-
+impl LayoutBox {
   /// Whether it is an atomic inline, a float, an outside marker, or a block-in-inline.
   pub(crate) fn is_inline_content_box(&self) -> bool {
-    self.participates_as_inline_box() || self.is_block_in_inline
+    self.participates_as_inline_box() || self.flags.contains(BoxFlags::BLOCK_IN_INLINE)
   }
 
   /// Whether the node is an inline box whose content joins its parent's lines rather than an
@@ -131,64 +53,11 @@ impl RenderNode {
   }
 }
 
-impl RenderNode {
-  /// The last child starting at or before `order` contains the next step in preorder.
-  fn child_towards(&self, order: usize) -> Option<(usize, &Self)> {
-    if self.order >= order {
-      return None;
-    }
-    let children = self.children.as_deref()?;
-    let index = children
-      .partition_point(|child| child.order <= order)
-      .checked_sub(1)?;
-    Some((index, &children[index]))
-  }
-
-  /// The indices from this block to the box at `order`.
-  pub(crate) fn inline_child_path(&self, order: usize) -> Option<SmallVec<[usize; 2]>> {
-    let mut path = SmallVec::new();
-    let mut node = self;
-    while node.order != order {
-      let (index, child) = node.child_towards(order)?;
-      path.push(index);
-      node = child;
-    }
-    Some(path)
-  }
-
-  /// The path from this block to one of its boxes, including both ends.
-  pub fn box_path(&self, order: usize) -> impl Iterator<Item = &Self> {
-    successors(Some(self), move |node| {
-      node.child_towards(order).map(|(_, child)| child)
-    })
-  }
-
-  pub(crate) fn box_at(&self, order: usize) -> Option<&Self> {
-    self.box_path(order).find(|node| node.order == order)
-  }
-
-  /// The inline boxes enclosing this item, outermost first.
-  pub(crate) fn inline_ancestors(&self, order: usize) -> impl Iterator<Item = &Self> {
-    self
-      .box_path(order)
-      .skip(1)
-      .filter(|node| node.opens_inline())
-  }
-
-  pub(crate) fn inline_layer(&self, order: usize) -> Option<usize> {
-    self
-      .inline_ancestors(order)
-      .filter(|node| node.context.style.paints_inline_layer())
-      .last()
-      .map(|node| node.order)
-  }
-}
-
 /// The inline box a `display: inline` span opens: what its line fragments paint and how far it
 /// grows the lines it is open on, resolved from its computed style.
 pub(crate) struct InlineDecoration<'c> {
   /// The span, whose fragments also bound the out-of-flow boxes it contains.
-  pub(crate) owner: &'c RenderNode,
+  pub(crate) owner: BoxRef<'c>,
   /// Whether the fragments paint, which a span kept only as a containing block does not.
   pub(crate) paints: bool,
   pub(crate) color: Color,
@@ -242,8 +111,8 @@ impl InlineDecoration<'_> {
   }
 }
 
-impl RenderNode {
-  pub(super) fn inline_decoration(&self, containing_block_width: f32) -> InlineDecoration<'_> {
+impl<'c> BoxRef<'c> {
+  pub(super) fn inline_decoration(self, containing_block_width: f32) -> InlineDecoration<'c> {
     let style = &self.context.style;
     let color = style
       .background_data
@@ -282,7 +151,7 @@ impl VisualInlineBox {
   /// The border box inside the margin box placed by the line.
   pub(crate) fn placed_border_box(
     &self,
-    node: &RenderNode,
+    node: BoxRef<'_>,
     container: ComputedLayout,
   ) -> ComputedLayout {
     let width = container.content_box_size().width;

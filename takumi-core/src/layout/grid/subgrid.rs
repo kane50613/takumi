@@ -13,7 +13,10 @@ use super::{
   placement::GridPlacementData,
   tracks::{GridTracks, TrackBaselines},
 };
-use crate::{geometry::NodeId, layout::min_max_sizes::MinMaxSizes, layout_unit::LayoutUnit};
+use crate::{
+  layout::{min_max_sizes::MinMaxSizes, tree::BoxId},
+  layout_unit::LayoutUnit,
+};
 
 /// The tracks of one axis, and the baselines they share where an item aligns one.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -48,7 +51,7 @@ impl GridData {
 /// A grid in a [`GridSizingTree`].
 #[derive(Debug)]
 pub(super) struct SizingGrid {
-  pub(super) node: NodeId,
+  pub(super) node: BoxId,
   pub(super) items: GridItems,
   /// Where the tree holds a subgrid as an item of its parent.
   pub(super) parent: Option<ItemPlace>,

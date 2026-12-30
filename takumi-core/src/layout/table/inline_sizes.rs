@@ -5,10 +5,9 @@
 use std::rc::Rc;
 
 use crate::{
-  geometry::NodeId,
   layout::{
     constraint_space::{CacheSlot, ConstraintSpace},
-    length_utils::{LengthResolver, inline_size_from_aspect_ratio},
+    length_utils::LengthResolver,
     min_max_sizes::{MinMaxSizes, MinMaxSizesResult, SizeType},
     table::{
       TableLayoutAlgorithm,
@@ -17,6 +16,7 @@ use crate::{
       },
       structure::{CellPart, TableChild},
     },
+    tree::BoxFlags,
   },
   layout_unit::LayoutUnit,
   style::{Display, Length, Size as StyleSize},
@@ -26,24 +26,17 @@ impl TableLayoutAlgorithm<'_, '_> {
   /// A table inside a cell, flex item or grid item cannot widen itself for a column percentage.
   /// An atomic inline starts a separate layout subtree.
   pub(super) fn allows_intrinsic_column_percentages(&self) -> bool {
-    let mut state = self.frame.tree.node_state(self.frame.node);
-    while let Some((parent, _)) = state.box_parent {
-      if state.is_atomic_inline {
-        break;
-      }
-      let parent = NodeId::new(parent as usize);
-      let display = self
-        .frame
-        .tree
-        .render_node(parent)
-        .context
-        .style
-        .base_data
-        .display;
+    let mut node = self.frame.tree.layout_box(self.frame.node);
+
+    while !node.flags.contains(BoxFlags::ATOMIC_INLINE)
+      && let Some(parent) = node.layout_parent()
+    {
+      let display = parent.context.style.base_data.display;
+
       if display == Display::TableCell || display.is_flex() || display.is_grid() {
         return false;
       }
-      state = self.frame.tree.node_state(parent);
+      node = parent;
     }
     true
   }
@@ -54,7 +47,7 @@ impl TableLayoutAlgorithm<'_, '_> {
     let undistributable =
       columns.undistributable_space(self.inline_border_padding(), self.spacing.0);
     let min_caption = self.min_caption_inline_size();
-    let style = &self.frame.tree.render_node(self.frame.node).context.style;
+    let style = &self.frame.tree.layout_box(self.frame.node).context.style;
     let allows_percentages =
       self.allows_intrinsic_column_percentages() && style.box_data.width != StyleSize::MaxContent;
     let (grid_min, grid_max) =
@@ -98,21 +91,16 @@ impl TableLayoutAlgorithm<'_, '_> {
 
   /// Blink's `ComputeColumnConstraints`.
   pub(super) fn compute_column_constraints(&mut self) -> ColumnConstraints {
-    let structure = Rc::clone(&self.structure);
-    let table = self.frame.tree.render_node(self.frame.node);
+    let structure = self.structure;
+    let table = self.frame.tree.layout_box(self.frame.node);
     let mut columns =
-      ColumnConstraints::of_column_elements(table, &structure.grouped, self.is_fixed_layout);
+      ColumnConstraints::of_column_elements(table, &structure.columns, self.is_fixed_layout);
     let mut cells: Vec<Option<CellInlineConstraint>> = Vec::new();
     let mut colspan_cells = Vec::new();
     let mut is_first_section = true;
 
     for section in &structure.sections {
-      if self
-        .frame
-        .tree
-        .render_node(section.node)
-        .is_empty_table_section()
-      {
+      if section.rows.is_empty() {
         continue;
       }
       for (row_index, row) in section.rows.iter().enumerate() {
@@ -157,7 +145,7 @@ impl TableLayoutAlgorithm<'_, '_> {
   /// Blink's `CreateCellInlineConstraint` with the cell's padding measured against an indefinite
   /// size, as Blink's `CellPaddingForMeasure` measures it.
   pub(super) fn cell_inline_constraint(&mut self, cell: &CellPart) -> CellInlineConstraint {
-    let render_node = self.frame.tree.render_node(cell.node);
+    let render_node = self.frame.tree.layout_box(cell.node);
     let padding = self.frame.tree.padding(cell.node, None);
     let border_padding = cell.borders.left + cell.borders.right + padding.left + padding.right;
     let tree = &mut *self.frame.tree;
@@ -189,7 +177,7 @@ impl TableLayoutAlgorithm<'_, '_> {
   /// Blink's `ComputeCaptionConstraint`: the widest caption's min-content contribution with its
   /// margins, which the table is no narrower than.
   pub(super) fn min_caption_inline_size(&mut self) -> LayoutUnit {
-    let structure = Rc::clone(&self.structure);
+    let structure = self.structure;
     let mut min_size = LayoutUnit::ZERO;
 
     for &(caption, child) in &structure.children {
@@ -246,7 +234,7 @@ impl TableLayoutAlgorithm<'_, '_> {
     let allows_percentages = self
       .frame
       .tree
-      .render_node(self.frame.node)
+      .layout_box(self.frame.node)
       .context
       .style
       .box_data
@@ -268,15 +256,10 @@ impl TableLayoutAlgorithm<'_, '_> {
     let resolver = LengthResolver::new(self.frame.space, style);
 
     resolver.inline_size_for_fragment_ignoring_fixed(&mut |size_type| {
-      if let (Some(aspect_ratio), SizeType::Content) = (style.aspect_ratio, size_type)
-        && let Some(block_size) = resolver.block_size_for_fragment(None, None, None)
+      if let (Some(aspect_ratio), SizeType::Content) = (resolver.aspect_ratio(), size_type)
+        && let Some(block_size) = resolver.block_size_for_fragment(None, None)
       {
-        let inline_size = inline_size_from_aspect_ratio(
-          resolver.border_padding,
-          aspect_ratio,
-          style.box_sizing_for_aspect_ratio(),
-          block_size,
-        );
+        let inline_size = aspect_ratio.inline_size(block_size);
 
         return MinMaxSizesResult::new(MinMaxSizes::both(inline_size), false);
       }
@@ -292,7 +275,7 @@ impl TableLayoutAlgorithm<'_, '_> {
     undistributable: LayoutUnit,
     min_caption: LayoutUnit,
   ) -> LayoutUnit {
-    let style = &self.frame.tree.render_node(self.frame.node).context.style;
+    let style = &self.frame.tree.layout_box(self.frame.node).context.style;
 
     if self.frame.space.is_fixed_inline_size
       || !style.box_data.width.is_auto()

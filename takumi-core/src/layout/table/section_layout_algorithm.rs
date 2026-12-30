@@ -3,11 +3,6 @@
 
 use std::rc::Rc;
 
-#[cfg(feature = "fragmentation")]
-use crate::{
-  geometry::NodeId, layout::fragmentation_utils::join_fragmentainer_break_values,
-  style::BreakBetween,
-};
 use crate::{
   geometry::Point,
   layout::{
@@ -17,6 +12,11 @@ use crate::{
     table::constraint_space_data::{TableConstraintSpaceData, TablePart},
   },
   layout_unit::LayoutUnit,
+};
+#[cfg(feature = "fragmentation")]
+use crate::{
+  layout::{fragmentation_utils::join_fragmentainer_break_values, tree::BoxId},
+  style::BreakBetween,
 };
 
 /// Stacks the rows of the section `section_index` at the block sizes their table gave them.
@@ -146,7 +146,7 @@ fn measure_section(
     && let rows = &data.structure.sections[section_index].rows
     && let (Some(first), Some(last)) = (rows.first(), rows.last())
   {
-    let breaks = |node: NodeId| &frame.tree.layout_style(node).breaks;
+    let breaks = |node: BoxId| &frame.tree.layout_style(node).breaks;
 
     result.break_info.initial_break_before = Some(join_fragmentainer_break_values(
       first.cells.iter().fold(BreakBetween::Auto, |joined, cell| {

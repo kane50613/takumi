@@ -7,7 +7,7 @@ use std::rc::Rc;
 #[cfg(feature = "fragmentation")]
 use crate::layout::fragmentation_utils::adjust_margins_for_fragmentation;
 use crate::{
-  geometry::{NodeId, Point, Rect},
+  geometry::{Point, Rect},
   layout::{
     constraint_space::{AutoSizeBehavior, CacheSlot, ConstraintSpace},
     fragmentation_layout_input::{ChildBreakToken, FragmentationLayoutInput},
@@ -21,7 +21,7 @@ use crate::{
       fragment::TableFragment,
       structure::{TableChild, TableStructure},
     },
-    tree::{LayoutTree, RenderNode},
+    tree::{BoxId, BoxRef, LayoutBox, LayoutTree},
   },
   layout_unit::{BoxStrut, LayoutUnit},
   style::{BorderCollapse, Direction, Size as StyleSize, TableLayout as StyleTableLayout},
@@ -53,7 +53,7 @@ impl TableBoxExtent {
 
 /// A caption laid out at the table's inline size.
 struct CaptionResult {
-  node: NodeId,
+  node: BoxId,
   result: Rc<LayoutResult>,
   margins: BoxStrut,
 }
@@ -61,7 +61,7 @@ struct CaptionResult {
 /// Blink's `TableLayoutAlgorithm`, with the `TableNode` methods it calls.
 pub(crate) struct TableLayoutAlgorithm<'t, 'r> {
   pub(super) frame: LayoutFrame<'t, 'r>,
-  pub(super) structure: Rc<TableStructure>,
+  pub(super) structure: &'r Rc<TableStructure>,
   pub(super) border_padding: BoxStrut,
   /// The inline and block `border-spacing`, none when borders collapse.
   pub(super) spacing: (LayoutUnit, LayoutUnit),
@@ -74,7 +74,7 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
   /// Lays the table `node` out in `space`, resumed as `input` says.
   pub(crate) fn lay_out(
     tree: &mut LayoutTree<'r>,
-    node: NodeId,
+    node: BoxId,
     space: &ConstraintSpace,
     input: &FragmentationLayoutInput,
   ) -> LayoutResult {
@@ -99,7 +99,7 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
   /// The algorithm for the table of `frame`, none for a box the tree gathered no table parts for.
   pub(crate) fn new(frame: LayoutFrame<'t, 'r>) -> Option<Self> {
     let structure = frame.tree.table_structure(frame.node)?;
-    let render_node = frame.tree.render_node(frame.node);
+    let render_node = frame.tree.layout_box(frame.node);
     let inherited = &render_node.context.style.inherited_data;
     let spacing = if inherited.border_collapse == BorderCollapse::Collapse {
       (LayoutUnit::ZERO, LayoutUnit::ZERO)
@@ -195,7 +195,7 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
 
     let data = Rc::new(TableConstraintSpaceData {
       layout_id: TableConstraintSpaceData::next_layout_id(),
-      structure: Rc::clone(&self.structure),
+      structure: Rc::clone(self.structure),
       rows,
       column_locations,
       inline_size: (table_inline_size - self.inline_border_padding() - self.spacing.0 * 2)
@@ -216,7 +216,7 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
 
   /// Lays every caption out at the table's inline size, Blink's `ComputeCaptionFragments`.
   fn lay_out_captions(&mut self, table_inline_size: LayoutUnit) -> Vec<CaptionResult> {
-    let structure = Rc::clone(&self.structure);
+    let structure = self.structure;
 
     structure
       .children
@@ -232,7 +232,7 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
   /// break it when `block_offset` places its margin box.
   fn lay_out_caption(
     &mut self,
-    node: NodeId,
+    node: BoxId,
     table_inline_size: LayoutUnit,
     token: &ChildBreakToken,
     block_offset: Option<LayoutUnit>,
@@ -298,7 +298,7 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
     total_table_min_block_size: LayoutUnit,
     captions: &[CaptionResult],
   ) -> Result<LayoutResult, LayoutStatus> {
-    let structure = Rc::clone(&self.structure);
+    let structure = self.structure;
     let border_padding = self.border_padding;
     let block_spacing = self.spacing.1;
     let is_fragmented = self.frame.involved_in_block_fragmentation();
@@ -609,7 +609,7 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
 
     if self.frame.places_children() {
       result.content = Some(FragmentContent::Table(Rc::new(TableFragment::new(
-        self.frame.tree.render_node(self.frame.node),
+        self.frame.tree.layout_box(self.frame.node),
         data,
         &sections,
         grid_rect,
@@ -625,7 +625,7 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
 }
 
 impl LayoutTree<'_> {
-  pub(super) fn padding(&self, node: NodeId, basis: Option<LayoutUnit>) -> BoxStrut {
+  pub(super) fn padding(&self, node: BoxId, basis: Option<LayoutUnit>) -> BoxStrut {
     self
       .layout_style(node)
       .padding
@@ -634,7 +634,7 @@ impl LayoutTree<'_> {
       .into()
   }
 
-  pub(super) fn margins(&self, node: NodeId, basis: Option<LayoutUnit>) -> BoxStrut {
+  pub(super) fn margins(&self, node: BoxId, basis: Option<LayoutUnit>) -> BoxStrut {
     self
       .layout_style(node)
       .margin
@@ -672,7 +672,7 @@ impl ConstraintSpace {
   }
 }
 
-impl RenderNode {
+impl LayoutBox {
   /// Blink's `ComputedStyle::IsFixedTableLayout`: `table-layout: fixed` with a `width` that is
   /// neither `auto` nor `max-content`.
   pub(crate) fn is_fixed_table_layout(&self) -> bool {
@@ -682,15 +682,12 @@ impl RenderNode {
       && !style.box_data.width.is_auto()
       && style.box_data.width != StyleSize::MaxContent
   }
+}
 
+impl BoxRef<'_> {
   /// Whether a cell holds in-flow content, as Blink's `FinalizeTableCellLayout` asks of the
   /// fragments it built.
-  pub(crate) fn has_table_cell_content(&self) -> bool {
-    self.has_own_inline_content()
-      || self
-        .children
-        .iter()
-        .flatten()
-        .any(|child| !child.is_out_of_flow())
+  pub(crate) fn has_table_cell_content(self) -> bool {
+    self.has_own_inline_content() || self.children().any(|child| !child.is_out_of_flow())
   }
 }

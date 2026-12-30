@@ -34,6 +34,17 @@ pub(crate) enum AutoSizeBehavior {
   StretchExplicit,
 }
 
+impl AutoSizeBehavior {
+  /// The length `auto` stands for, one that stretches implicitly giving way to an aspect ratio.
+  pub(crate) fn auto_length(self, applies_aspect_ratio: bool) -> &'static LayoutLength {
+    match self {
+      Self::StretchImplicit if !applies_aspect_ratio => &LayoutLength::Stretch,
+      Self::StretchExplicit => &LayoutLength::Stretch,
+      Self::StretchImplicit | Self::FitContent => &LayoutLength::FitContent,
+    }
+  }
+}
+
 /// Blink's `LayoutResultCacheSlot`: a layout that places the boxes it lays out, or one that only
 /// measures. A measure lays out its children to measure too, so it never moves them.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -364,10 +375,6 @@ impl ConstraintSpace {
       .forced_bfc_block_offset
       .or(self.optimistic_bfc_block_offset)
       .unwrap_or(self.bfc_offset.block_offset)
-  }
-
-  pub(crate) fn is_inline_auto_behavior_stretch(&self) -> bool {
-    self.inline_auto_behavior != AutoSizeBehavior::FitContent
   }
 
   pub(crate) fn is_block_auto_behavior_stretch(&self) -> bool {

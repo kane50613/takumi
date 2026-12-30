@@ -1,7 +1,6 @@
 //! A scene's paint chunks, resolved once and indexed by height for each page window.
 
 use takumi_core::{
-  layout::tree::RenderNode,
   paint_chunk::{HeightIndex, PaintChunk},
   painter::OwnContent,
   scene::{NodePaint, SceneView},
@@ -12,7 +11,6 @@ use crate::window::Window;
 /// One chunk with the box it paints and what that box paints inside itself.
 pub(crate) struct ResolvedChunk<'s> {
   pub(crate) chunk: PaintChunk<'s>,
-  pub(crate) node: Option<&'s RenderNode>,
   pub(crate) content: OwnContent<'s>,
 }
 
@@ -29,16 +27,9 @@ impl<'s> SceneChunks<'s> {
     let owners = PaintChunk::effect_owners(&chunks, scene.properties);
     let chunks = chunks
       .into_iter()
-      .map(|chunk| {
-        let node = chunk.node.resolve(scene.root);
-
-        ResolvedChunk {
-          chunk,
-          node,
-          content: node.map_or(OwnContent::None, |node| {
-            OwnContent::of_paint(scene, node, chunk.node)
-          }),
-        }
+      .map(|chunk| ResolvedChunk {
+        content: OwnContent::of_paint(scene, chunk.node.resolve(scene.boxes), chunk.node),
+        chunk,
       })
       .collect::<Vec<_>>();
     let index = HeightIndex::new(

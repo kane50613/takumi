@@ -9,7 +9,7 @@ use super::{
 };
 use crate::{
   geometry::Rect,
-  layout::tree::RenderNode,
+  layout::tree::{BoxRef, LayoutBox},
   style::{
     ComputedStyle, Direction as TextDirection, UnicodeBidi, VerticalAlign, WhiteSpaceCollapse,
   },
@@ -72,8 +72,8 @@ struct BoxInfo<'c> {
 }
 
 impl<'c> BoxInfo<'c> {
-  fn new(item_index: usize, node: &'c RenderNode) -> Self {
-    let style = &node.context.style;
+  fn new(item_index: usize, node: BoxRef<'c>) -> Self {
+    let style = &node.get().context.style;
     let text_metrics = node
       .context
       .primary_font_metrics(style, node.context.sizing.font_size)
@@ -92,7 +92,7 @@ impl<'c> BoxInfo<'c> {
   fn should_create_box_fragment_for_child(
     &self,
     child: &BoxInfo<'_>,
-    child_node: &RenderNode,
+    child_node: BoxRef<'_>,
   ) -> bool {
     child_node.may_have_margin() != Rect::default()
       || child.style.base_data.vertical_align != VerticalAlign::default()
@@ -100,7 +100,7 @@ impl<'c> BoxInfo<'c> {
   }
 }
 
-impl RenderNode {
+impl LayoutBox {
   /// Whether this inline box paints, offsets, or contains something of its own, so it needs a
   /// fragment whatever it holds, as Blink's `LayoutInline::ComputeInitialShouldCreateBoxFragment`
   /// decides for the properties takumi has.
@@ -166,7 +166,7 @@ impl RenderNode {
 /// the character that closes it.
 struct BidiContext<'c> {
   /// The inline box it closes with, or none for the block's own.
-  node: Option<&'c RenderNode>,
+  node: Option<BoxRef<'c>>,
   layout_object: LayoutObject<'c>,
   exit: char,
 }
@@ -787,7 +787,7 @@ impl<'c> InlineItemsBuilder<'c> {
   /// Blink's `EnterBidiContext`: opens `enter`, which `exit` closes when `node` does.
   fn enter_bidi_context(
     &mut self,
-    node: Option<&'c RenderNode>,
+    node: Option<BoxRef<'c>>,
     layout_object: LayoutObject<'c>,
     enter: char,
     exit: char,
@@ -802,9 +802,9 @@ impl<'c> InlineItemsBuilder<'c> {
   }
 
   /// Blink's `Exit`: closes the contexts `node` opened.
-  fn exit(&mut self, node: Option<&'c RenderNode>) {
+  fn exit(&mut self, node: Option<BoxRef<'c>>) {
     while let Some(context) = self.bidi_context.last()
-      && context.node.map(|node| node.order) == node.map(|node| node.order)
+      && context.node == node
     {
       let (layout_object, exit) = (context.layout_object, context.exit);
 
@@ -815,7 +815,7 @@ impl<'c> InlineItemsBuilder<'c> {
 
   /// Blink's `EnterBlock`: an RTL or `plaintext` block needs bidi, and an override opens on the
   /// block itself.
-  pub(crate) fn enter_block(&mut self, block: &'c RenderNode) {
+  pub(crate) fn enter_block(&mut self, block: BoxRef<'c>) {
     let style = &block.context.style;
 
     match style.misc_data.unicode_bidi {
@@ -839,7 +839,7 @@ impl<'c> InlineItemsBuilder<'c> {
 
   /// Blink's `EnterInline`, its controls from the bidi control codes injection table.
   /// <https://drafts.csswg.org/css-writing-modes-3/#bidi-control-codes-injection-table>
-  pub(crate) fn enter_inline(&mut self, node: &'c RenderNode) {
+  pub(crate) fn enter_inline(&mut self, node: BoxRef<'c>) {
     let style = &node.context.style;
     let layout_object = LayoutObject::Inline(node);
 
@@ -877,7 +877,7 @@ impl<'c> InlineItemsBuilder<'c> {
   }
 
   /// Blink's `ExitInline`.
-  pub(crate) fn exit_inline(&mut self, node: &'c RenderNode) {
+  pub(crate) fn exit_inline(&mut self, node: BoxRef<'c>) {
     if let Some(current_box) = self.boxes.last() {
       let open_item_index = current_box.item_index;
 

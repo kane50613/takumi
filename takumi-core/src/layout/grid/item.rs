@@ -11,8 +11,7 @@ use super::{
   tracks::{GridTracks, TrackProperties},
 };
 use crate::{
-  geometry::NodeId,
-  layout::{constraint_space::AutoSizeBehavior, layout_style::LayoutStyle},
+  layout::{constraint_space::AutoSizeBehavior, layout_style::LayoutStyle, tree::BoxId},
   layout_unit::LayoutUnit,
   style::AlignItems,
 };
@@ -211,7 +210,7 @@ pub(super) type ItemPlace = (usize, usize);
 /// Blink's `GridItemData`.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct GridItem {
-  pub(super) node: NodeId,
+  pub(super) node: BoxId,
   axes: Axes<ItemAxis>,
   pub(super) is_scroll_container: bool,
   /// Whether its inline axis runs against that of the grid that sizes it.
@@ -241,7 +240,7 @@ impl GridItem {
   /// The box `node` styled `style` in the grid styled `grid`, which sizes its own tracks in the
   /// `standalone` axes.
   pub(super) fn new(
-    node: NodeId,
+    node: BoxId,
     style: &LayoutStyle,
     grid: &LayoutStyle,
     is_replaced: bool,

@@ -14,13 +14,12 @@ use super::{
   tracks::{GridTracks, TrackBaselines, TrackProperties},
 };
 use crate::{
-  geometry::NodeId,
   layout::{
     constraint_space::ConstraintSpace,
     fragmentation_layout_input::FragmentationLayoutInput,
     frame::LayoutFrame,
     layout_style::LayoutLength,
-    length_utils::{FitContentMode, LengthResolver, margins_for},
+    length_utils::{LengthResolver, margins_for},
     min_max_sizes::{MinMaxSizes, MinMaxSizesResult},
     tree::LayoutTree,
   },
@@ -252,7 +251,7 @@ impl<'r> GridLayoutAlgorithm<'_, 'r> {
         _ => {
           let resolver = LengthResolver::new(&space, style);
           let size = if axis == Axis::Rows {
-            resolver.resolve_initial_min_block_length(min_size, None)
+            resolver.resolve_initial_min_block_length(min_size)
           } else {
             let sizes = subgrid.map(|subgrid| {
               let is_standalone = grids.grids[subgrid].data.is_standalone_in(Axis::Columns);
@@ -266,9 +265,6 @@ impl<'r> GridLayoutAlgorithm<'_, 'r> {
             resolver.resolve_min_inline_length(
               &mut |ty| sizes.unwrap_or_else(|| self.frame.tree.min_max_sizes(node, &space, ty)),
               min_size,
-              None,
-              None,
-              FitContentMode::Normal,
             )
           };
 
@@ -312,7 +308,7 @@ impl<'r> GridLayoutAlgorithm<'_, 'r> {
           Self::subgrid_sizes(self.frame.tree, grids, subgrid, &space, Axis::Rows).max_size;
 
         size = LengthResolver::new(&space, style)
-          .block_size_for_fragment(Some(height), space.available_inline_size, None)
+          .block_size_for_fragment(Some(height), space.available_inline_size)
           .unwrap_or(height);
       } else {
         if space.available_inline_size.is_none() {
@@ -528,7 +524,7 @@ impl<'r> GridLayoutAlgorithm<'_, 'r> {
       || rows.has(TrackProperties::DEPENDS_ON_AVAILABLE_SIZE)
       || (space.is_initial_block_size_indefinite
         && LengthResolver::new(space, style)
-          .block_size_for_fragment(None, self.inline_size, None)
+          .block_size_for_fragment(None, self.inline_size)
           .is_some())
   }
 
@@ -651,7 +647,7 @@ impl<'r> GridLayoutAlgorithm<'_, 'r> {
         continue;
       }
 
-      let node: NodeId = item.node;
+      let node = item.node;
       let style = self.frame.tree.layout_style(node);
       let (local, data) = grids.local_item(index, item);
       let (space, _) = self.item_space(

@@ -10,8 +10,7 @@ use crate::resources::image::SvgRaster;
 #[cfg(feature = "svg")]
 use crate::svg::SvgPixmapRasterizer;
 use crate::{
-  BorderProperties, BoxStyle, Canvas, CanvasDevice, PaintSource, RasterContext, Result,
-  SamplingOptions,
+  BorderProperties, BoxStyle, Canvas, CanvasDevice, PaintSource, Result, SamplingOptions,
   painter::BoxPainter,
   resources::image::{ImageSource, RenderedImage},
   style::{Affine, BlendMode, ImageScalingAlgorithm},
@@ -125,12 +124,12 @@ fn process_image_for_object_fit(
 /// is rounded. Content past the box never renders, so a square box needs no clip.
 pub(crate) fn draw_image(
   image: &ImageSource,
-  context: RasterContext<'_>,
+  context: &BoxStyle,
   canvas: &mut Canvas,
   layout: Layout,
 ) -> Result<()> {
-  let (width, height) = image.size(&context.render.sizing);
-  let replaced = BoxPainter::new(context.render, layout).replaced_content(Size { width, height });
+  let (width, height) = image.size(&context.sizing);
+  let replaced = BoxPainter::new(context, layout).replaced_content(Size { width, height });
   let content_offset = layout.content_box_offset();
   let (crop_origin, crop) = match replaced.clip {
     Some(clip) => (clip.offset - content_offset, clip.size),
@@ -138,7 +137,7 @@ pub(crate) fn draw_image(
   };
   let Some(prepared) = process_image_for_object_fit(
     image,
-    context.render,
+    context,
     replaced.placement,
     replaced.container,
     crop_origin,
@@ -164,7 +163,7 @@ pub(crate) fn draw_image(
           clip,
           pixmap.into(),
           Affine::IDENTITY,
-          context.algorithm(),
+          context.style.misc_inherited_data.image_rendering,
         )?;
         return Ok(());
       }
@@ -172,8 +171,8 @@ pub(crate) fn draw_image(
       canvas.overlay_image(
         pixmap,
         BorderProperties::default(),
-        context.transform * image_to_box,
-        context.algorithm(),
+        canvas.transform * image_to_box,
+        context.style.misc_inherited_data.image_rendering,
         // The node's blend mode applies when its layer composites.
         BlendMode::Normal,
       );
@@ -207,7 +206,7 @@ pub(crate) fn draw_image(
       let decoded = DecodedImage::new(
         image,
         subset,
-        context.transform * image_to_box * source_to_logical,
+        canvas.transform * image_to_box * source_to_logical,
         algorithm,
       );
       let Some(pixmap) = decoded.pixmap(image) else {
@@ -231,7 +230,7 @@ pub(crate) fn draw_image(
         pixmap,
         Size { width, height },
         BorderProperties::default(),
-        context.transform * image_to_box,
+        canvas.transform * image_to_box,
         SamplingOptions {
           logical_to_source,
           algorithm,
@@ -263,7 +262,7 @@ impl ImageRect {
   fn draw_clipped(
     &self,
     canvas: &mut Canvas,
-    context: RasterContext<'_>,
+    context: &BoxStyle,
     clip: ClipBox,
     source: PaintSource<'_>,
     logical_to_source: Affine,
