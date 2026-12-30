@@ -245,7 +245,7 @@ impl ChunkWriter<'_, '_, '_> {
     let mask = placed.begin_mask_group(doc)?;
     // Restore the alpha a blur feathers at the backdrop's edges, except for `opacity()`.
     let restore_alpha = !filters.iter().any(|f| matches!(f, Filter::Opacity(_)));
-    let filter_refs = doc.filter(&filters, context, size, restore_alpha)?;
+    let filter_refs = doc.filter(&filters, context, restore_alpha)?;
     let filter_wrappers = doc.begin_filter_wrappers(&filter_refs)?;
     let filter_group = doc.begin_group(
       Affine::IDENTITY,

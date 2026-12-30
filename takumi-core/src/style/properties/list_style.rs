@@ -3,8 +3,8 @@ use std::{fmt, sync::Arc};
 use cssparser::{Token, match_ignore_ascii_case, serialize_string};
 
 use crate::style::{
-  BackgroundImage, ComputedValue, Direction, FromCss, ParseResult, ToCss, ValueParser,
-  impl_css_enum, merge_token_lists, merged_token_len, unexpected_token,
+  BackgroundImage, ComputedValue, Direction, FromCss, ParseResult, SizingContext, ToCss,
+  ValueParser, impl_css_enum, merge_token_lists, merged_token_len, unexpected_token,
 };
 
 /// The `list-style-type` property.
@@ -50,7 +50,13 @@ impl ListStyleImage {
   }
 }
 
-impl ComputedValue for ListStyleImage {}
+impl ComputedValue for ListStyleImage {
+  fn make_computed(&mut self, sizing: &SizingContext) {
+    if let Some(image) = &mut self.0 {
+      Arc::make_mut(image).make_computed(sizing);
+    }
+  }
+}
 
 impl<'i> FromCss<'i> for ListStyleImage {
   fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {

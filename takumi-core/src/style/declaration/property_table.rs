@@ -274,7 +274,7 @@ define_style! {
       offset_rotate: OffsetRotate,
       order: Order,
       outline_color: ColorInput,
-      outline_offset: Length,
+      outline_offset: Length where parse = Length::parse_fixed,
       outline_width: LineWidth where non_negative = true,
       rotate: Option<Angle>,
       row_gap: Gap where alias = "grid_row_gap",

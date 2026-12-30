@@ -56,7 +56,7 @@ pub use takumi_core::RenderOptions as SvgOptions;
 use takumi_core::{
   context::{BoxStyle, ResolvedStyle},
   filter::ColorMatrix,
-  geometry::{PathCommand, Rect, Size},
+  geometry::{PathCommand, Rect},
   painter::{BoxFrame, FillShape, StrokeStyle},
   path_data::{Num, NumBuf, edges_path_data, path_data, quantize_path, write_path_data},
   resources::glyph::ResolvedOutlineGlyph,
@@ -981,7 +981,6 @@ impl SvgDocument {
     &mut self,
     filters: &[Filter],
     context: &BoxStyle,
-    size: Size<f32>,
     restore_opaque_alpha: bool,
   ) -> io::Result<Vec<String>> {
     let mut references = Vec::new();
@@ -991,7 +990,7 @@ impl SvgDocument {
       match filter {
         Filter::Reference(reference) => {
           if !pending.is_empty() {
-            references.push(self.function_chain_filter(&pending, context, size, false)?);
+            references.push(self.function_chain_filter(&pending, context, false)?);
             pending.clear();
           }
           references.push(self.reference_filter(reference)?);
@@ -1002,9 +1001,9 @@ impl SvgDocument {
     }
 
     if !pending.is_empty() {
-      references.push(self.function_chain_filter(&pending, context, size, restore_opaque_alpha)?);
+      references.push(self.function_chain_filter(&pending, context, restore_opaque_alpha)?);
     } else if restore_opaque_alpha && !references.is_empty() {
-      references.push(self.function_chain_filter(&[], context, size, true)?);
+      references.push(self.function_chain_filter(&[], context, true)?);
     }
 
     Ok(references)
@@ -1051,12 +1050,11 @@ impl SvgDocument {
     Ok(filter_reference)
   }
 
-  /// Defines a run of filter functions as one chained `<filter>`, `size` resolving its lengths.
+  /// Defines a run of filter functions as one chained `<filter>`.
   fn function_chain_filter(
     &mut self,
     filters: &[&Filter],
     context: &BoxStyle,
-    size: Size<f32>,
     restore_opaque_alpha: bool,
   ) -> io::Result<String> {
     let (id, reference) = self.alloc_id("ft");
@@ -1072,7 +1070,7 @@ impl SvgDocument {
     let mut prev: Cow<'_, str> = "SourceGraphic".into();
     for (index, filter) in filters.iter().copied().enumerate() {
       let result = format!("f{index}");
-      self.filter_primitive(filter, &prev, &result, context, size);
+      self.filter_primitive(filter, &prev, &result, context);
       prev = result.into();
     }
     if restore_opaque_alpha {
@@ -1095,7 +1093,6 @@ impl SvgDocument {
     input: &str,
     result: &str,
     context: &ResolvedStyle,
-    size: Size<f32>,
   ) {
     let sizing = &context.sizing;
 
@@ -1157,7 +1154,7 @@ impl SvgDocument {
         self.close_tag("feComponentTransfer");
       }
       Filter::DropShadow(shadow) => {
-        let resolved = SizedShadow::from_text_shadow(shadow, sizing, context.current_color, size);
+        let resolved = SizedShadow::from_text_shadow(shadow, sizing, context.current_color);
         let color = Rgba(resolved.color.0);
         self.start_tag("feGaussianBlur");
         self.attr_raw("in", "SourceAlpha");

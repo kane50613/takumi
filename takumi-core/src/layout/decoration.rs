@@ -202,26 +202,19 @@ pub struct OutlineGeometry {
 }
 
 impl OutlineGeometry {
-  pub(crate) fn dimensions(
-    style: &ComputedStyle,
-    sizing: &SizingContext,
-    size: Size<f32>,
-  ) -> Option<(f32, f32)> {
+  pub(crate) fn dimensions(style: &ComputedStyle, sizing: &SizingContext) -> Option<(f32, f32)> {
     let width = style.misc3_data.outline_width.to_used_px(sizing).max(0.0);
     if width <= 0.0 || !style.misc_data.outline_style.is_rendered() {
       return None;
     }
-    let offset = style
-      .misc3_data
-      .outline_offset
-      .to_border_px(sizing, size.width);
+    let offset = style.misc3_data.outline_offset.to_border_px(sizing, 0.0);
     Some((width, offset))
   }
 
   /// The outline a box paints, decided as Blink's ComputedStyle::HasOutline.
   pub(crate) fn painted(context: &BoxStyle, size: Size<f32>) -> Option<Self> {
     let style = &context.style;
-    let (width, offset) = Self::dimensions(style, &context.sizing, size)?;
+    let (width, offset) = Self::dimensions(style, &context.sizing)?;
     Some(Self::ring(
       size,
       offset,
