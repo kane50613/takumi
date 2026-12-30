@@ -21,10 +21,6 @@ version = "0.41.2"
 default-features = false
 features = ["png", "webp-reader"]
 
-[dependencies.serde]
-workspace = true
-features = ["rc"]
-
 [dependencies.rayon]
 workspace = true
 optional = true

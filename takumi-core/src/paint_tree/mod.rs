@@ -9,57 +9,18 @@ mod record;
 mod runs;
 mod walk;
 
-use std::{collections::HashMap, rc::Rc, sync::Arc};
-
 use crate::resources::font::FontBlob;
-use typed_builder::TypedBuilder;
 
 pub use self::document::*;
 use self::outlines::Outlines;
 use crate::{
-  Fonts,
-  context::BoxStyle,
+  RenderOptions,
   diagnostics::Warnings,
   error::Result,
   geometry::Size,
-  layout::{inline::GraphemeImages, needs::RenderNeeds, node::Node, omissions, tree::RenderNode},
-  resources::{cache::Cache, image::ImageSource as DecodedImage},
+  layout::{needs::RenderNeeds, omissions},
   scene::Scene,
-  style::{ComputedStyle, FontFamily, Lang, SizingContext, StyleSheet},
-  viewport::Viewport,
 };
-
-/// Inputs for [`paint_tree`], built with [`PaintTreeOptions::builder`].
-#[derive(TypedBuilder)]
-pub struct PaintTreeOptions<'g> {
-  /// The viewport to lay out in.
-  pub(crate) viewport: Viewport,
-  /// The font registry.
-  pub(crate) fonts: &'g Fonts,
-  /// The root node.
-  pub(crate) node: Node,
-  /// Pre-decoded images keyed by `src`.
-  #[builder(default)]
-  pub(crate) images: HashMap<Arc<str>, DecodedImage>,
-  /// The image `src` each grapheme cluster draws as.
-  #[builder(default)]
-  pub(crate) grapheme_images: GraphemeImages,
-  /// What the render keeps for the renders after it, [`Cache::shared`] unless it has its own.
-  #[builder(default = Cache::shared())]
-  pub(crate) cache: Cache,
-  /// CSS stylesheets to apply before layout.
-  #[builder(default)]
-  pub(crate) stylesheet: Arc<StyleSheet>,
-  /// Global animation time in milliseconds.
-  #[builder(default = 0)]
-  pub(crate) time_ms: u64,
-  /// Per-render font fallback chain.
-  #[builder(default)]
-  pub(crate) font_families: Option<FontFamily>,
-  /// Default BCP-47 language applied to the root.
-  #[builder(default)]
-  pub(crate) lang: Option<Lang>,
-}
 
 /// A painted document, the font files its runs use, and its runs' glyph outlines.
 pub struct PaintTree {
@@ -81,36 +42,13 @@ impl PaintTree {
   }
 }
 
-impl PaintTreeOptions<'_> {
-  /// The styled render tree of `node`.
-  fn into_render_tree(self, warnings: &Warnings) -> RenderNode {
-    let context = BoxStyle::builder()
-      .warnings(warnings.clone())
-      .fonts(
-        self
-          .fonts
-          .snapshot_with_fallbacks(self.font_families.as_ref()),
-      )
-      .sizing(SizingContext::builder().viewport(self.viewport).build())
-      .images(Rc::new(self.images))
-      .grapheme_images(self.grapheme_images)
-      .cache(self.cache)
-      .stylesheet(self.stylesheet)
-      .time_ms(self.time_ms)
-      .style(Box::new(ComputedStyle::root(self.lang, self.font_families)))
-      .build();
-
-    RenderNode::from_node(&context, self.node)
-  }
-}
-
 /// What `options.node` needs fetched before it paints; see [`RenderNode::needs`].
-pub fn paint_tree_needs(options: PaintTreeOptions<'_>, warnings: &Warnings) -> RenderNeeds {
+pub fn paint_tree_needs(options: RenderOptions<'_>, warnings: &Warnings) -> RenderNeeds {
   options.into_render_tree(warnings).needs()
 }
 
 /// Lays out `options.node` and records what painting it would draw.
-pub fn paint_tree(options: PaintTreeOptions<'_>, warnings: &Warnings) -> Result<PaintTree> {
+pub fn paint_tree(options: RenderOptions<'_>, warnings: &Warnings) -> Result<PaintTree> {
   let viewport = options.viewport;
   let root = options.into_render_tree(warnings);
 

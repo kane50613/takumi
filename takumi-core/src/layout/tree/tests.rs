@@ -10,7 +10,7 @@ use crate::style::{
   rules::page_rule::{PageContext, PageKind},
 };
 use crate::{
-  context::BoxStyle,
+  context::{BoxStyle, RenderResources},
   layout::{floats_utils::Float as LayoutFloat, node::Node},
   resources::font::Fonts,
   style::{
@@ -46,15 +46,15 @@ fn a_style_repeated_among_many_others_stays_shared() {
 fn a_page_context_inherits_the_first_root_element() {
   let page = |css: &str| {
     let stylesheet = Arc::new(parse_stylesheet(css));
-    let context = BoxStyle::builder()
-      .fonts(Fonts::default().snapshot())
-      .sizing(
-        SizingContext::builder()
-          .viewport(Viewport::default())
-          .build(),
-      )
-      .stylesheet(Arc::clone(&stylesheet))
-      .build();
+    let context = BoxStyle::root(
+      RenderResources::builder()
+        .fonts(Fonts::default().snapshot())
+        .stylesheet(Arc::clone(&stylesheet))
+        .build(),
+      SizingContext::builder()
+        .viewport(Viewport::default())
+        .build(),
+    );
     let roots = Node::container([
       Node::text(" "),
       Node::container([Node::container([])]).with_class_name("root"),
@@ -102,15 +102,15 @@ fn a_page_context_inherits_the_first_root_element() {
 #[test]
 fn only_container_units_read_a_query_container() {
   let reads = |css: &str| {
-    let context = BoxStyle::builder()
-      .fonts(Fonts::default().snapshot())
-      .sizing(
-        SizingContext::builder()
-          .viewport(Viewport::new((Some(800), Some(600))))
-          .build(),
-      )
-      .stylesheet(Arc::new(parse_stylesheet(css)))
-      .build();
+    let context = BoxStyle::root(
+      RenderResources::builder()
+        .fonts(Fonts::default().snapshot())
+        .stylesheet(Arc::new(parse_stylesheet(css)))
+        .build(),
+      SizingContext::builder()
+        .viewport(Viewport::new((Some(800), Some(600))))
+        .build(),
+    );
     let root =
       Node::container([Node::container([]).with_class_name("box")]).with_class_name("container");
 
@@ -133,17 +133,11 @@ fn only_container_units_read_a_query_container() {
 /// A container read belongs to the box whose length read it, not to its descendants.
 #[test]
 fn a_container_read_stays_on_the_box_that_reads() {
-  let context = BoxStyle::builder()
-    .fonts(Fonts::default().snapshot())
-    .sizing(
-      SizingContext::builder()
-        .viewport(Viewport::new((Some(800), Some(600))))
-        .build(),
-    )
-    .stylesheet(Arc::new(parse_stylesheet(
+  let context = BoxStyle::root(RenderResources::builder().fonts(Fonts::default().snapshot()).stylesheet(Arc::new(parse_stylesheet(
       ".container { container-type: inline-size; width: 400px } .box { width: 10cqw; font-size: 5cqw }",
-    )))
-    .build();
+    ))).build(), SizingContext::builder()
+        .viewport(Viewport::new((Some(800), Some(600))))
+        .build());
   let root = Node::container([Node::container([Node::container([])]).with_class_name("box")])
     .with_class_name("container");
   let tree = RenderNode::from_node(&context, root);
@@ -157,14 +151,14 @@ fn a_container_read_stays_on_the_box_that_reads() {
 
 #[test]
 fn render_node_drop_is_iterative() {
-  let context = BoxStyle::builder()
-    .fonts(Fonts::default().snapshot())
-    .sizing(
-      SizingContext::builder()
-        .viewport(Viewport::default())
-        .build(),
-    )
-    .build();
+  let context = BoxStyle::root(
+    RenderResources::builder()
+      .fonts(Fonts::default().snapshot())
+      .build(),
+    SizingContext::builder()
+      .viewport(Viewport::default())
+      .build(),
+  );
   let leaf = |children: Option<Box<[RenderNode]>>| {
     RenderNode::new(context.clone(), NodeOrigin::Anonymous, None, children)
   };
@@ -182,10 +176,12 @@ fn anonymous_box_has_no_used_border_width() {
   let sizing = SizingContext::builder()
     .viewport(Viewport::default())
     .build();
-  let parent = BoxStyle::builder()
-    .fonts(Fonts::default().snapshot())
-    .sizing(sizing)
-    .build();
+  let parent = BoxStyle::root(
+    RenderResources::builder()
+      .fonts(Fonts::default().snapshot())
+      .build(),
+    sizing,
+  );
 
   let anonymous = BoxStyle::for_anonymous(&parent);
   let style = &anonymous.style;
@@ -203,15 +199,15 @@ fn anonymous_box_has_no_used_border_width() {
 fn a_flex_or_grid_item_keeps_its_computed_float_and_lays_out_without_it() {
   let stylesheet =
     parse_stylesheet(".flex { display: flex } .grid { display: grid } .float { float: left }");
-  let context = BoxStyle::builder()
-    .fonts(Fonts::default().snapshot())
-    .sizing(
-      SizingContext::builder()
-        .viewport(Viewport::default())
-        .build(),
-    )
-    .stylesheet(Arc::new(stylesheet))
-    .build();
+  let context = BoxStyle::root(
+    RenderResources::builder()
+      .fonts(Fonts::default().snapshot())
+      .stylesheet(Arc::new(stylesheet))
+      .build(),
+    SizingContext::builder()
+      .viewport(Viewport::default())
+      .build(),
+  );
 
   for (parent, item_floats) in [("flex", false), ("grid", false), ("block", true)] {
     let tree = RenderNode::from_node(
@@ -235,15 +231,15 @@ fn a_registered_length_inherits_as_the_px_its_parent_computes() {
      .p { font-size: 20px; --g: .5em; --w: .5em }
      .c { font-size: 2em; margin-top: var(--g); margin-bottom: var(--h); margin-left: var(--w) }",
   );
-  let context = BoxStyle::builder()
-    .fonts(Fonts::default().snapshot())
-    .sizing(
-      SizingContext::builder()
-        .viewport(Viewport::default())
-        .build(),
-    )
-    .stylesheet(Arc::new(stylesheet))
-    .build();
+  let context = BoxStyle::root(
+    RenderResources::builder()
+      .fonts(Fonts::default().snapshot())
+      .stylesheet(Arc::new(stylesheet))
+      .build(),
+    SizingContext::builder()
+      .viewport(Viewport::default())
+      .build(),
+  );
   let tree = RenderNode::from_node(
     &context,
     Node::container([Node::container([]).with_class_name("c")]).with_class_name("p"),
@@ -277,15 +273,15 @@ fn lh_reads_the_elements_own_font_size_and_line_height() {
      .u { line-height: 1.5 }
      .e { line-height: 150% }",
   );
-  let context = BoxStyle::builder()
-    .fonts(Fonts::default().snapshot())
-    .sizing(
-      SizingContext::builder()
-        .viewport(Viewport::default())
-        .build(),
-    )
-    .stylesheet(Arc::new(stylesheet))
-    .build();
+  let context = BoxStyle::root(
+    RenderResources::builder()
+      .fonts(Fonts::default().snapshot())
+      .stylesheet(Arc::new(stylesheet))
+      .build(),
+    SizingContext::builder()
+      .viewport(Viewport::default())
+      .build(),
+  );
   let tree = RenderNode::from_node(
     &context,
     Node::container([
@@ -319,15 +315,15 @@ fn a_line_height_reads_lh_from_its_parent_once() {
     ".p { font-size: 16px; line-height: 2 }
      .c { font-size: 20px; line-height: calc(2lh - 2em) }",
   );
-  let context = BoxStyle::builder()
-    .fonts(Fonts::default().snapshot())
-    .sizing(
-      SizingContext::builder()
-        .viewport(Viewport::default())
-        .build(),
-    )
-    .stylesheet(Arc::new(stylesheet))
-    .build();
+  let context = BoxStyle::root(
+    RenderResources::builder()
+      .fonts(Fonts::default().snapshot())
+      .stylesheet(Arc::new(stylesheet))
+      .build(),
+    SizingContext::builder()
+      .viewport(Viewport::default())
+      .build(),
+  );
   let tree = RenderNode::from_node(
     &context,
     Node::container([Node::container([]).with_class_name("c")]).with_class_name("p"),
@@ -347,15 +343,15 @@ fn a_display_contents_element_gives_its_children_to_its_parent() {
     ".flex { display: flex } .contents { display: contents; color: red; float: left } \
      .abs { position: absolute }",
   );
-  let context = BoxStyle::builder()
-    .fonts(Fonts::default().snapshot())
-    .sizing(
-      SizingContext::builder()
-        .viewport(Viewport::default())
-        .build(),
-    )
-    .stylesheet(Arc::new(stylesheet))
-    .build();
+  let context = BoxStyle::root(
+    RenderResources::builder()
+      .fonts(Fonts::default().snapshot())
+      .stylesheet(Arc::new(stylesheet))
+      .build(),
+    SizingContext::builder()
+      .viewport(Viewport::default())
+      .build(),
+  );
   let ids = |node: &RenderNode| -> Vec<String> {
     node
       .children
@@ -736,7 +732,7 @@ fn dir_pseudo_class_matches_the_nearest_dir_attribute() {
   use std::sync::Arc;
 
   use crate::{
-    context::BoxStyle,
+    context::{BoxStyle, RenderResources},
     layout::{node::Node, tree::RenderNode},
     resources::font::Fonts,
     style::{Direction, SizingContext},
@@ -751,15 +747,15 @@ fn dir_pseudo_class_matches_the_nearest_dir_attribute() {
   )
   .expect("stylesheet parses");
   let fonts = Fonts::default();
-  let context = BoxStyle::builder()
-    .fonts(fonts.snapshot())
-    .sizing(
-      SizingContext::builder()
-        .viewport(Viewport::default())
-        .build(),
-    )
-    .stylesheet(Arc::new(stylesheet))
-    .build();
+  let context = BoxStyle::root(
+    RenderResources::builder()
+      .fonts(fonts.snapshot())
+      .stylesheet(Arc::new(stylesheet))
+      .build(),
+    SizingContext::builder()
+      .viewport(Viewport::default())
+      .build(),
+  );
   let tree = RenderNode::from_node(
     &context,
     Node::container([
@@ -802,15 +798,15 @@ fn lang_pseudo_class_matches_the_nearest_ancestor_or_self_lang_attribute() {
   .expect("stylesheet parses");
 
   let fonts = Fonts::default();
-  let context = BoxStyle::builder()
-    .fonts(fonts.snapshot())
-    .sizing(
-      SizingContext::builder()
-        .viewport(Viewport::default())
-        .build(),
-    )
-    .stylesheet(Arc::new(stylesheet))
-    .build();
+  let context = BoxStyle::root(
+    RenderResources::builder()
+      .fonts(fonts.snapshot())
+      .stylesheet(Arc::new(stylesheet))
+      .build(),
+    SizingContext::builder()
+      .viewport(Viewport::default())
+      .build(),
+  );
 
   let tree = RenderNode::from_node(
     &context,
@@ -849,16 +845,16 @@ fn lang_pseudo_class_matches_the_document_language_without_a_lang_attribute() {
 
   let stylesheet = StyleSheet::parse(":lang(fr) { width: 10px; }").expect("stylesheet parses");
   let fonts = Fonts::default();
-  let context = BoxStyle::builder()
-    .fonts(fonts.snapshot())
-    .sizing(
-      SizingContext::builder()
-        .viewport(Viewport::default())
-        .build(),
-    )
-    .style(ComputedStyle::root(Lang::parse("fr").ok(), None))
-    .stylesheet(Arc::new(stylesheet))
-    .build();
+  let context = BoxStyle::root(
+    RenderResources::builder()
+      .fonts(fonts.snapshot())
+      .stylesheet(Arc::new(stylesheet))
+      .build(),
+    SizingContext::builder()
+      .viewport(Viewport::default())
+      .build(),
+  )
+  .with_style(ComputedStyle::root(Lang::parse("fr").ok(), None));
 
   let tree = RenderNode::from_node(
     &context,
@@ -896,15 +892,15 @@ fn rem_follows_the_document_root_only_when_the_tree_is_a_document() {
     let stylesheet = StyleSheet::parse("#root { font-size: 32px } #child { width: 1rem }")
       .expect("stylesheet parses");
     let fonts = Fonts::default();
-    let context = BoxStyle::builder()
-      .fonts(fonts.snapshot())
-      .sizing(
-        SizingContext::builder()
-          .viewport(Viewport::default())
-          .build(),
-      )
-      .stylesheet(Arc::new(stylesheet))
-      .build();
+    let context = BoxStyle::root(
+      RenderResources::builder()
+        .fonts(fonts.snapshot())
+        .stylesheet(Arc::new(stylesheet))
+        .build(),
+      SizingContext::builder()
+        .viewport(Viewport::default())
+        .build(),
+    );
 
     let tree = RenderNode::from_node(&context, root);
     let children = tree.children.as_deref().expect("children");
@@ -940,15 +936,15 @@ fn boxes_under_parents_with_equal_inherited_values_share_a_style() {
     ".a { width: 10px } .b { width: 20px } .cell { height: 5px } .inherits { width: inherit }",
   )
   .expect("stylesheet parses");
-  let context = BoxStyle::builder()
-    .fonts(Fonts::default().snapshot())
-    .sizing(
-      SizingContext::builder()
-        .viewport(Viewport::default())
-        .build(),
-    )
-    .stylesheet(Arc::new(stylesheet))
-    .build();
+  let context = BoxStyle::root(
+    RenderResources::builder()
+      .fonts(Fonts::default().snapshot())
+      .stylesheet(Arc::new(stylesheet))
+      .build(),
+    SizingContext::builder()
+      .viewport(Viewport::default())
+      .build(),
+  );
   let row = |class: &str| {
     Node::container([
       Node::container([]).with_class_name("cell"),
@@ -980,15 +976,15 @@ fn alternative_texts(content: &str) -> Vec<Option<Rc<str>>> {
   let stylesheet = parse_stylesheet(&format!(
     "div {{ counter-reset: n 4 }} p::before {{ counter-increment: n; content: {content} }}"
   ));
-  let context = BoxStyle::builder()
-    .fonts(Fonts::default().snapshot())
-    .sizing(
-      SizingContext::builder()
-        .viewport(Viewport::default())
-        .build(),
-    )
-    .stylesheet(Arc::new(stylesheet))
-    .build();
+  let context = BoxStyle::root(
+    RenderResources::builder()
+      .fonts(Fonts::default().snapshot())
+      .stylesheet(Arc::new(stylesheet))
+      .build(),
+    SizingContext::builder()
+      .viewport(Viewport::default())
+      .build(),
+  );
   let paragraph = Node::container([])
     .with_tag_name("p")
     .with_attributes([("data-label".into(), "Item".into())].into());
@@ -1020,18 +1016,18 @@ fn boxes_share_one_alternative_text() {
 
 #[test]
 fn inline_table_styles_survive_attachment_and_subtree_layout() {
-  let context = BoxStyle::builder()
-    .fonts(Fonts::default().snapshot())
-    .sizing(
-      SizingContext::builder()
-        .viewport(Viewport::default())
-        .build(),
-    )
-    .stylesheet(Arc::new(parse_stylesheet(
-      ".t {display:inline-table; border-collapse:collapse; padding:8px}
+  let context = BoxStyle::root(
+    RenderResources::builder()
+      .fonts(Fonts::default().snapshot())
+      .stylesheet(Arc::new(parse_stylesheet(
+        ".t {display:inline-table; border-collapse:collapse; padding:8px}
        .c {display:table-cell; width:40px; border:4px solid}",
-    )))
-    .build();
+      )))
+      .build(),
+    SizingContext::builder()
+      .viewport(Viewport::default())
+      .build(),
+  );
   let root = RenderNode::from_node(
     &context,
     Node::container([

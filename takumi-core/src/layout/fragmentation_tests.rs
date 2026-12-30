@@ -4,7 +4,7 @@ use std::{collections::BTreeMap, sync::Arc};
 
 use crate::{
   Error,
-  context::BoxStyle,
+  context::{BoxStyle, RenderResources},
   fonts::shaping::testing::{GEIST, register},
   geometry::{NodeId, PathCommand, Point, Size},
   layout::{
@@ -38,15 +38,15 @@ fn render(root: Node, css: &str) -> RenderNode {
   let mut fonts = Fonts::default();
 
   register(&mut fonts, GEIST, "Geist");
-  let context = BoxStyle::builder()
-    .fonts(fonts.snapshot())
-    .sizing(
-      SizingContext::builder()
-        .viewport(Viewport::default())
-        .build(),
-    )
-    .stylesheet(Arc::new(stylesheet))
-    .build();
+  let context = BoxStyle::root(
+    RenderResources::builder()
+      .fonts(fonts.snapshot())
+      .stylesheet(Arc::new(stylesheet))
+      .build(),
+    SizingContext::builder()
+      .viewport(Viewport::default())
+      .build(),
+  );
 
   RenderNode::from_node(&context, root)
 }

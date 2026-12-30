@@ -3,19 +3,21 @@
 use std::{rc::Rc, sync::Arc};
 
 use crate::{
-  context::BoxStyle,
+  context::{BoxStyle, RenderResources},
   fonts::shaping::testing::{GEIST_MONO, register},
   geometry::{AvailableSpace, NodeId, Size},
   layout::{
-    block_layout_algorithm::BlockLayoutAlgorithm,
+    block::BlockLayoutAlgorithm,
     constraint_space::{AutoSizeBehavior, ConstraintSpace},
     fragmentation_layout_input::FragmentationLayoutInput,
+    frame::LayoutFrame,
     inline::{
       atomic_inline::BoxAtomicInline, inline_item_result::LayoutResult,
       inline_layout_algorithm::LineBoxFragment, inline_node_data::InlineNodeData,
       line_breaker::AtomicInlineLayout,
     },
     layout_result::LayoutResult as BoxLayoutResult,
+    line_clamp_data::LineClampData,
     node::Node,
     tree::{LayoutTree, RenderNode},
   },
@@ -85,15 +87,15 @@ pub(crate) fn render_root(path: &str, family: &str, root: Node, css: &str) -> Re
 
 /// `root` styled with `css` and `fonts`.
 pub(crate) fn render_with_fonts(fonts: &Fonts, root: Node, css: &str) -> RenderNode {
-  let context = BoxStyle::builder()
-    .fonts(fonts.snapshot())
-    .sizing(
-      SizingContext::builder()
-        .viewport(Viewport::default())
-        .build(),
-    )
-    .stylesheet(Arc::new(StyleSheet::parse(css).expect("stylesheet parses")))
-    .build();
+  let context = BoxStyle::root(
+    RenderResources::builder()
+      .fonts(fonts.snapshot())
+      .stylesheet(Arc::new(StyleSheet::parse(css).expect("stylesheet parses")))
+      .build(),
+    SizingContext::builder()
+      .viewport(Viewport::default())
+      .build(),
+  );
 
   RenderNode::from_node(&context, root)
 }
@@ -129,30 +131,20 @@ pub(crate) fn read_lines<'r, R>(
   space.is_new_formatting_context = true;
   space.inline_auto_behavior = AutoSizeBehavior::StretchImplicit;
 
-  let mut ignore_line_clamp = false;
+  let input = FragmentationLayoutInput::default();
+  let mut clamp = LineClampData::default();
 
   loop {
-    let mut algorithm = BlockLayoutAlgorithm::new(
-      &mut tree,
-      NodeId::ROOT,
-      &space,
-      &FragmentationLayoutInput::default(),
-    );
-
-    if ignore_line_clamp {
-      algorithm = algorithm.ignoring_line_clamp();
-    }
-
+    let frame = LayoutFrame::new(&mut tree, NodeId::ROOT, &space, &input);
+    let mut algorithm = BlockLayoutAlgorithm::new(frame, clamp);
     let lines = algorithm
-      .start_layout()
-      .and_then(|mut previous| algorithm.layout_lines(&items_data, &mut previous))
+      .start()
+      .and_then(|()| algorithm.layout_lines(&items_data))
       .expect("the lines lay out");
 
-    if !ignore_line_clamp && algorithm.should_relayout_ignoring_line_clamp() {
-      ignore_line_clamp = true;
-      continue;
+    if !algorithm.clamp_hid_nothing() {
+      return read(&items_data, &lines);
     }
-
-    return read(&items_data, &lines);
+    clamp = LineClampData::dont_clamp();
   }
 }

@@ -5,7 +5,7 @@ use crate::geometry::{CoverageMask, Placement};
 #[cfg(feature = "svg-raster")]
 use crate::{
   Fonts,
-  context::BoxStyle,
+  context::{BoxStyle, RenderResources},
   geometry::Size,
   resources::image::{SvgOp, SvgRaster, SvgRasterizer},
   style::{Affine, SizingContext},
@@ -154,15 +154,15 @@ fn an_svg_raster_is_kept_by_the_render_that_draws_it() {
   let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"></svg>"#;
   let source = decoding.decode_image(svg, ImageCacheMode::Auto).unwrap();
   let raster = |cache: &Cache| {
-    let host = BoxStyle::builder()
-      .fonts(Fonts::default().snapshot())
-      .sizing(
-        SizingContext::builder()
-          .viewport(Viewport::new((4, 4)))
-          .build(),
-      )
-      .cache(cache.clone())
-      .build();
+    let host = BoxStyle::root(
+      RenderResources::builder()
+        .fonts(Fonts::default().snapshot())
+        .cache(cache.clone())
+        .build(),
+      SizingContext::builder()
+        .viewport(Viewport::new((4, 4)))
+        .build(),
+    );
 
     let ImageSource::Svg(svg) = &source else {
       panic!("expected an svg");
@@ -194,15 +194,15 @@ fn an_svg_raster_without_pixels_is_refused_before_the_rasterizer_runs() {
   let ImageSource::Svg(source) = cache.decode_image(svg, ImageCacheMode::Auto).unwrap() else {
     panic!("expected an svg");
   };
-  let host = BoxStyle::builder()
-    .fonts(Fonts::default().snapshot())
-    .sizing(
-      SizingContext::builder()
-        .viewport(Viewport::new((4, 4)))
-        .build(),
-    )
-    .cache(cache.clone())
-    .build();
+  let host = BoxStyle::root(
+    RenderResources::builder()
+      .fonts(Fonts::default().snapshot())
+      .cache(cache.clone())
+      .build(),
+    SizingContext::builder()
+      .viewport(Viewport::new((4, 4)))
+      .build(),
+  );
   let viewport = Size {
     width: 4.0,
     height: 4.0,
@@ -246,16 +246,16 @@ fn a_kept_svg_layout_repeats_its_warnings_to_each_render() {
 
   for _ in 0..3 {
     let ((), warnings) = Warnings::collect(|warnings| {
-      let host = BoxStyle::builder()
-        .warnings(warnings.clone())
-        .fonts(Fonts::default().snapshot())
-        .sizing(
-          SizingContext::builder()
-            .viewport(Viewport::new((10, 10)))
-            .build(),
-        )
-        .cache(cache.clone())
-        .build();
+      let host = BoxStyle::root(
+        RenderResources::builder()
+          .warnings(warnings.clone())
+          .fonts(Fonts::default().snapshot())
+          .cache(cache.clone())
+          .build(),
+        SizingContext::builder()
+          .viewport(Viewport::new((10, 10)))
+          .build(),
+      );
 
       source.picture(
         &host,

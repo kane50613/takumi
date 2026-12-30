@@ -9,7 +9,7 @@ use crate::{
   form_control::is_drop_down_select,
   geometry::{AvailableSpace, ComputedLayout, NodeId, Point, Size},
   layout::{
-    block_layout_algorithm::{BlockLayoutAlgorithm, block_min_max_sizes},
+    block::{BlockLayoutAlgorithm, block_min_max_sizes},
     constraint_space::{AutoSizeBehavior, CacheSlot, ConstraintSpace},
     content_alignment::BlockContentAlignment,
     flex::FlexLayoutAlgorithm,
@@ -427,7 +427,7 @@ impl<'r> LayoutTree<'r> {
       Algorithm::Flex => FlexLayoutAlgorithm::lay_out(self, node, space, input),
       Algorithm::Grid => GridLayoutAlgorithm::new(self, node, space, false, input).layout(),
       Algorithm::Replaced => self.lay_out_replaced(node, space),
-      Algorithm::Block => BlockLayoutAlgorithm::new(self, node, space, input).layout(),
+      Algorithm::Block => BlockLayoutAlgorithm::lay_out(self, node, space, input),
     }
   }
 

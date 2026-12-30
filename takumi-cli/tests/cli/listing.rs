@@ -1,7 +1,7 @@
 //! Runs `takumi image` on documents whose files are missing or blocked, or whose text no font
 //! draws.
 
-use std::{env, fs, process::Command};
+use std::{fs, process::Command};
 
 use crate::common::TempDir;
 
@@ -18,11 +18,7 @@ fn a_file_that_would_not_load_is_listed_as_blocked_or_missing() {
   )
   .unwrap();
 
-  let output = Command::new(env!("CARGO_BIN_EXE_takumi"))
-    .args(["image", "--list-resources"])
-    .arg(site.join("page.html"))
-    .output()
-    .expect("runs takumi");
+  let output = dir.takumi(&["image", "--list-resources", "site/page.html"]);
   let listing = String::from_utf8_lossy(&output.stdout);
 
   assert!(output.status.success());
@@ -58,18 +54,13 @@ fn an_image_warns_of_the_characters_no_font_draws() {
   fs::write(dir.join("page.html"), "<p>Hello \u{4F60}\u{597D}</p>").unwrap();
 
   let run = |quiet: bool| {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_takumi"));
+    let mut arguments = vec!["image", "page.html", "-o", "page.png"];
 
-    command
-      .arg("image")
-      .arg(dir.join("page.html"))
-      .arg("-o")
-      .arg(dir.join("page.png"));
     if quiet {
-      command.arg("-q");
+      arguments.push("-q");
     }
 
-    let output = command.output().expect("runs takumi");
+    let output = dir.takumi(&arguments);
 
     assert!(output.status.success());
     String::from_utf8_lossy(&output.stderr).into_owned()
@@ -93,14 +84,7 @@ fn a_pdf_renders_past_uncovered_characters_when_told_to() {
 
   let run = |flags: &[&str]| {
     let pdf = dir.join("page.pdf");
-    let output = Command::new(env!("CARGO_BIN_EXE_takumi"))
-      .arg("pdf")
-      .arg(dir.join("page.html"))
-      .arg("-o")
-      .arg(&pdf)
-      .args(flags)
-      .output()
-      .expect("runs takumi");
+    let output = dir.takumi(&[&["pdf", "page.html", "-o", "page.pdf"], flags].concat());
 
     (
       output.status.success() && pdf.exists(),
@@ -148,11 +132,7 @@ fn listing_a_font_face_raises_no_missing_family_warning() {
   )
   .unwrap();
 
-  let output = Command::new(env!("CARGO_BIN_EXE_takumi"))
-    .args(["image", "--list-resources", "--deny-warnings"])
-    .arg(dir.join("page.html"))
-    .output()
-    .expect("runs takumi");
+  let output = dir.takumi(&["image", "--list-resources", "--deny-warnings", "page.html"]);
   let messages = String::from_utf8_lossy(&output.stderr);
 
   assert!(output.status.success(), "{messages}");

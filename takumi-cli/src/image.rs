@@ -1,13 +1,10 @@
 //! `takumi image`: a PNG, JPEG, WebP, or SVG of the document.
 
-use std::{error::Error, sync::Arc};
+use std::error::Error;
 
 use clap::ValueEnum;
 use takumi::{
-  prelude::{
-    ColorScheme, Error as RenderError, Fonts, OutputFormat, Quality, RenderOptions, SvgOptions,
-    Viewport,
-  },
+  prelude::{ColorScheme, Error as RenderError, OutputFormat, Quality, Viewport},
   unstable::{
     raster::{render, uncovered_characters},
     svg::render as render_svg,
@@ -18,9 +15,8 @@ use takumi::{
 use takumi_core::{paint_tree::paint_tree, resources::image::MAX_RASTER_PIXELS};
 
 use crate::{
-  document::Document,
   input::UsageError,
-  product::{Files, Images, Loaded, Media},
+  product::{Files, Loaded, Media},
   selector::ElementSelector,
 };
 
@@ -169,20 +165,6 @@ impl ImageArgs {
       |loaded| self.render(loaded, viewport, format),
     )
   }
-  fn options<'f>(
-    viewport: Viewport,
-    document: &Document,
-    fonts: &'f Fonts,
-    images: Images,
-  ) -> RenderOptions<'f> {
-    RenderOptions::builder()
-      .viewport(viewport)
-      .node(document.node.clone())
-      .fonts(fonts)
-      .images(images)
-      .stylesheet(Arc::clone(&document.stylesheet))
-      .build()
-  }
   fn render(
     &self,
     Loaded {
@@ -197,7 +179,7 @@ impl ImageArgs {
     let fonts = &fonts;
     let uncovered = crate::logger::report(|warnings| {
       uncovered_characters(
-        Self::options(viewport, &document, fonts, images.clone()),
+        document.render_options(viewport, fonts, images.clone()),
         warnings,
       )
     })
@@ -217,16 +199,7 @@ impl ImageArgs {
     let format = match (format, self.quality.map(Quality::new)) {
       (ImageFormat::Svg, _) => {
         let svg = crate::logger::report(|warnings| {
-          render_svg(
-            SvgOptions::builder()
-              .viewport(viewport)
-              .fonts(fonts)
-              .node(document.node)
-              .images(images)
-              .stylesheet(document.stylesheet)
-              .build(),
-            warnings,
-          )
+          render_svg(document.render_options(viewport, fonts, images), warnings)
         })?;
 
         return Ok(svg.into_bytes());
@@ -244,7 +217,7 @@ impl ImageArgs {
       .map(|selector| -> Result<_, Box<dyn Error>> {
         let tree = crate::logger::report(|warnings| {
           paint_tree(
-            document.paint_options(viewport, fonts, images.clone()),
+            document.render_options(viewport, fonts, images.clone()),
             warnings,
           )
         })?;
@@ -252,7 +225,7 @@ impl ImageArgs {
         Ok((selector, tree.document))
       })
       .transpose()?;
-    let bitmap = crate::logger::report(|warnings|render(Self::options(viewport,&document,fonts,images),warnings)).map_err(|error| -> Box<dyn Error> {
+    let bitmap = crate::logger::report(|warnings|render(document.render_options(viewport, fonts, images),warnings)).map_err(|error| -> Box<dyn Error> {
       match error {
         RenderError::InvalidViewport if viewport.size.height.is_none() => {
           let device_width = viewport.size.width.unwrap_or(1).max(1);

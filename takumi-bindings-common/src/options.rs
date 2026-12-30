@@ -11,14 +11,13 @@ use takumi_core::{
   layout::{inline::GraphemeImages, node::Node},
   resources::{cache::Cache, image::ImageSource as DecodedImage},
   style::{CssSource, CssSourceError, FontFamily, KeyframesRule, StyleSheet},
-  viewport::{ColorScheme, Viewport},
+  viewport::{ColorScheme, DEFAULT_DEVICE_PIXEL_RATIO, Viewport},
 };
 use takumi_raster::{
   AnimatedGifOptions, AnimatedPngOptions, AnimatedWebpOptions, AnimationFormat, DitheringAlgorithm,
   OutputFormat as RasterOutputFormat, Quality, RenderOptions as RasterRenderOptions,
   SequentialScene, needs, render, write_animation, write_image,
 };
-use takumi_svg::SvgOptions;
 
 use crate::{
   FontScope, append_css, css_or_stylesheets, device_pixel_ratio, input::ImageSource,
@@ -145,26 +144,12 @@ impl<'f> Image<'f> {
     )
   }
 
-  /// The SVG options for drawing the source under these options, which draw at a device pixel ratio
-  /// of 1.
-  pub fn svg(self) -> Result<SvgOptions<'f>, Error> {
-    Ok(
-      SvgOptions::builder()
-        .viewport(
-          Viewport::new((self.options.width, self.options.height))
-            .with_color_scheme(self.options.color_scheme.unwrap_or_default()),
-        )
-        .time_ms(time_ms(self.options.time_ms))
-        .font_families(self.options.font_families.map(FontFamily::from_names))
-        .lang(parse_lang(self.options.lang.as_deref())?)
-        .images(self.images)
-        .grapheme_images(self.options.grapheme_images.unwrap_or_default())
-        .cache(self.cache.clone())
-        .stylesheet(self.stylesheet)
-        .fonts(self.fonts)
-        .node(self.node)
-        .build(),
-    )
+  /// The options for drawing the source as SVG, which has a device pixel ratio of 1.
+  pub fn svg(self) -> Result<RasterRenderOptions<'f>, Error> {
+    let mut options = self.raster()?;
+
+    options.viewport.device_pixel_ratio = DEFAULT_DEVICE_PIXEL_RATIO;
+    Ok(options)
   }
 }
 
