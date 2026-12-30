@@ -675,9 +675,9 @@ mod tests {
           let file = encode_webp_lossy(&rgba, (size.0 as u32, size.1 as u32), quality).unwrap();
 
           match (size, alpha, quality) {
-            ((1, 19), true, 50) => assert_eq!(xxh3_64(&file), 0x2331_65cd_6172_135d),
+            ((1, 19), true, 50) => assert_eq!(xxh3_64(&file), 0x587c_1b12_20b4_7c4b),
             ((16, 16), false, 90) => assert_eq!(xxh3_64(&file), 0xe586_c310_a833_b3e2),
-            (SIZE, true, 75) => assert_eq!(xxh3_64(&file), 0xd2d0_9f03_71e3_dc91),
+            (SIZE, true, 75) => assert_eq!(xxh3_64(&file), 0xc91b_1568_e2f2_6ac9),
             _ => {}
           }
           let result = read(&file).unwrap();

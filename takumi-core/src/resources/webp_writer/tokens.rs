@@ -118,6 +118,7 @@ fn channel_bits(counts: &[u32]) -> f64 {
   let mut used = 0;
   let mut wide = false;
   let mut gap = 0;
+  let mut peak = 0;
   let mut entropy = 0.0;
   let mut header = 45.0;
 
@@ -138,6 +139,7 @@ fn channel_bits(counts: &[u32]) -> f64 {
     wide |= symbol > 1;
     used += 1;
     total += count;
+    peak = peak.max(count);
     entropy -= frequency * frequency.log2();
   }
 
@@ -148,7 +150,16 @@ fn channel_bits(counts: &[u32]) -> f64 {
     (1, true) => 11.0,
     // No symbol takes less than a bit.
     (2, _) => 19.0 + total,
-    _ => header + (entropy + total * total.log2()).max(total),
+    _ => {
+      let peak = f64::from(peak);
+      let rest = total - peak;
+      // A majority symbol takes one branch of the root. The others still need their own subtree.
+      if peak > rest {
+        header + total + entropy + peak * peak.log2() + rest * rest.log2()
+      } else {
+        header + entropy + total * total.log2()
+      }
+    }
   }
 }
 
@@ -388,6 +399,7 @@ impl Squares {
       // Each square then moves to the group whose codes suit it best.
       for _ in 0..ROUNDS {
         let costs = self.costs(&self.tally(&split, count));
+        let mut changed = false;
 
         for (pixel, cost) in split.iter_mut().zip(costs) {
           let group = usize::from(pixel[1]);
@@ -395,6 +407,10 @@ impl Squares {
           pixel[1] = (0..count)
             .min_by_key(|&other| (cost[other], other != group))
             .unwrap_or(group) as u8;
+          changed |= usize::from(pixel[1]) != group;
+        }
+        if !changed {
+          break;
         }
       }
 
@@ -733,4 +749,17 @@ fn prices(histogram: &Histogram) -> impl Iterator<Item = u32> {
 
       price + extra * BIT as u32
     })
+}
+
+#[cfg(test)]
+mod tests {
+  use super::channel_bits;
+
+  #[test]
+  fn a_majority_symbol_leaves_a_subtree_for_the_rest() {
+    // With three symbols, each occurrence of the two rarer ones needs a second bit.
+    let more = channel_bits(&[96, 2, 2]);
+    let fewer = channel_bits(&[98, 1, 1]);
+    assert!((more - fewer - 2.0).abs() < 1e-9);
+  }
 }

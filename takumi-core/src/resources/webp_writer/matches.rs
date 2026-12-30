@@ -15,6 +15,8 @@ pub(super) struct Matches {
   /// The newest string of each key, and the one before each string, both counted from 1.
   pub(super) newest: Vec<u32>,
   pub(super) earlier: Vec<u32>,
+  /// The distance of a copy that reached the format's length limit.
+  continuation: usize,
   /// The equal pixels around the string looked at last.
   pub(super) run: Range<usize>,
   pub(super) lookahead: Option<(usize, usize, usize)>,
@@ -34,6 +36,7 @@ impl Matches {
     Self {
       newest: vec![0; length.next_power_of_two().min(Self::MAX_KEYS)],
       earlier: vec![0; length],
+      continuation: 0,
       run: 0..0,
       lookahead: None,
     }
@@ -80,15 +83,17 @@ impl Matches {
   ) -> impl Iterator<Item = usize> {
     let mut next = key.map_or(0, |key| self.newest[key]) as usize;
 
-    [width, 1, width + 1, width - 1].into_iter().chain(
-      iter::from_fn(move || {
-        let previous = next.checked_sub(1)?;
+    [width, 1, self.continuation, width + 1, width - 1]
+      .into_iter()
+      .chain(
+        iter::from_fn(move || {
+          let previous = next.checked_sub(1)?;
 
-        next = self.earlier[previous] as usize;
-        Some(at - previous)
-      })
-      .take(Self::DEPTH),
-    )
+          next = self.earlier[previous] as usize;
+          Some(at - previous)
+        })
+        .take(Self::DEPTH),
+      )
   }
 
   /// Finds the longest copy, preferring a neighbor on ties.
@@ -164,6 +169,7 @@ impl Matches {
       (key, self.longest(pixels, at, width, key, Self::PREFIX - 1))
     };
 
+    self.continuation = 0;
     self.insert(key, at);
 
     let (length, distance) = found?;
@@ -185,6 +191,9 @@ impl Matches {
       return None;
     }
 
+    if length == MAX_RUN {
+      self.continuation = distance;
+    }
     self.insert_within(pixels, at, length);
     Some((length, distance))
   }
@@ -268,3 +277,23 @@ pub(super) fn distance_code(distance: usize, width: usize) -> usize {
 
 /// The copy estimate allows one bit for each channel of a literal.
 pub(super) const LITERAL_BITS: usize = size_of::<Pixel>();
+
+#[cfg(test)]
+mod tests {
+  use super::{MAX_RUN, Matches};
+
+  #[test]
+  fn continues_a_copy_beyond_the_length_limit() {
+    let distance = 2 * MAX_RUN;
+    let pixels = (0..distance as u32)
+      .map(u32::to_le_bytes)
+      .collect::<Vec<_>>()
+      .repeat(2);
+    let mut matches = Matches::new(pixels.len());
+    let key = matches.key(&pixels, 0).unwrap();
+    matches.insert(key, 0);
+    for start in [distance, distance + MAX_RUN] {
+      assert_eq!(matches.find(&pixels, start, 256), Some((MAX_RUN, distance)));
+    }
+  }
+}

@@ -7,6 +7,7 @@ mod matches;
 mod tokens;
 mod transforms;
 
+use crate::resources::vp8l::NEAREST;
 use code::Bits;
 use tokens::{Histogram, Token, Tokens};
 use transforms::{
@@ -92,19 +93,21 @@ enum Way {
 impl Way {
   /// The way of those that only give colors other names that takes the fewest bits, and whether
   /// predictors may take fewer. `copies` has the tokens of the plain pixels, whose copies stay. A
-  /// sample of the literals stands for all.
+  /// sample of the literals stands for all. Returns None if the sample favors block prediction
+  /// even after allowing for the loss of distant copies.
   #[optimize(speed)]
   fn renaming(
     copies: &Tokens,
     pixels: &[Pixel],
     width: usize,
     palette: Option<&Palette>,
-  ) -> (Self, bool) {
+  ) -> Option<(Self, bool)> {
     /// About how many literals are looked at.
     const SAMPLE: usize = 1 << 16;
     /// Residuals repeat less than pixels do, so they lose copies that this does not count.
     const WORTH: f64 = 0.9;
 
+    let mut exposed = pixels.len();
     let mut copied = Histogram::new();
     let mut literals = Vec::new();
     let mut at = 0;
@@ -113,6 +116,11 @@ impl Way {
       if let Token::Literal(_) = token {
         literals.push(at);
       } else {
+        if let Token::Copy { distance, .. } = token
+          && distance as usize <= NEAREST.len()
+        {
+          exposed -= token.length();
+        }
         copied.add(token);
       }
       at += token.length();
@@ -151,10 +159,21 @@ impl Way {
 
       palette.write(&mut colors);
       if indices + (colors.len() as f64) < best {
-        return (Self::Palette, predicts);
+        return Some((Self::Palette, predicts));
       }
     }
-    (way, predicts)
+    if predicts {
+      // Nearby copies often survive prediction. Price the rest as extra literals.
+      // When copies cost more than the literals, compare the actual token streams.
+      let copy_bits = copied.bits();
+      let residual = residuals.min(less_green_residuals) - copy_bits;
+      if residual > copy_bits
+        && residual * (exposed as f64) < (best - copy_bits) * literals.len() as f64
+      {
+        return None;
+      }
+    }
+    Some((way, predicts))
   }
 
   fn apply(
@@ -236,7 +255,10 @@ impl Trial {
     }
 
     let copies = Tokens::new(&pixels, width);
-    let (way, predicts) = Way::renaming(&copies, &pixels, width, palette);
+    let Some((way, predicts)) = Way::renaming(&copies, &pixels, width, palette) else {
+      drop(copies);
+      return Way::Blocks.apply(bits, None, pixels, width, None);
+    };
     let renamed = way.apply(bits.clone(), palette, pixels.clone(), width, Some(copies));
 
     if !predicts {
