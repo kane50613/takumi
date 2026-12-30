@@ -3,7 +3,7 @@ use std::rc::Rc;
 use rustc_hash::FxHashMap;
 
 use crate::{
-  context::{BoxStyle, ResolvedStyle},
+  context::BoxStyle,
   form_control::has_attribute,
   geometry::{Point, Size},
   layout::{
