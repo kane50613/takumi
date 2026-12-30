@@ -51,7 +51,8 @@ export function shownUrl(url: string): string {
 
 /**
  * Runs a download of `url`. A caller's abort rejects with its reason, and any other error names
- * the URL, keeping its name.
+ * the URL, keeping its name. Renders that share a download share its error, so it names the URL
+ * they asked for, also after a redirect.
  *
  * @internal
  */
@@ -253,15 +254,17 @@ class FetchRequest {
 
       // Cancelling stays pending while a clone of the body is open.
       void response.body?.cancel().catch(() => {});
-      const next = new URL(location, current);
+      const next = redirectTarget(location, current);
 
-      assertAllowed(next.href, allowUrl);
+      if (!allowUrl(next.href)) {
+        throw new Error("URL blocked by allowUrl policy after a redirect");
+      }
       if (
         (next.protocol !== "https:" && next.protocol !== "http:") ||
         next.username ||
         next.password
       ) {
-        throw new Error(`Invalid redirect URL: ${shownUrl(next.href)}`);
+        throw new Error("Invalid redirect URL");
       }
       init = FetchRequest.redirectInit(init, response.status, current, next);
       current = next.href;
@@ -309,6 +312,15 @@ class FetchRequest {
       method: changeToGet ? "GET" : init.method,
       body: changeToGet ? undefined : init.body,
     };
+  }
+}
+
+/** The URL a `location` header names. */
+function redirectTarget(location: string, base: string): URL {
+  try {
+    return new URL(location, base);
+  } catch {
+    throw new TypeError("Invalid redirect URL");
   }
 }
 

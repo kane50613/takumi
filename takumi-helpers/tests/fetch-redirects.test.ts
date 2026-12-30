@@ -93,3 +93,20 @@ test("rejects a streamed body that cannot be replayed", async () => {
   ).rejects.toThrow("Cannot replay a streamed request body");
   expect(fetch).toHaveBeenCalledTimes(1);
 });
+
+test.each([
+  ["https://cdn.test/file?signature=abc", "URL blocked by allowUrl policy after a redirect"],
+  ["ftp://cdn.test/file?signature=abc", "Invalid redirect URL"],
+  ["https://[cdn.test/file?signature=abc", "Invalid redirect URL"],
+])("names the requested URL when it refuses the redirect to %s", async (location, reason) => {
+  const fetch = mock(async () => new Response(null, { status: 302, headers: { location } }));
+
+  await expect(
+    fetchOk("https://example.com/start", {
+      fetch,
+      allowUrl: (url) => !url.startsWith("https://cdn.test/"),
+    }),
+  ).rejects.toThrow(
+    expect.objectContaining({ message: `${reason} fetching https://example.com/start` }),
+  );
+});
