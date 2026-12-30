@@ -66,7 +66,7 @@ impl TableLayoutAlgorithm<'_, '_> {
       let distributable = (table_block_size - border_padding.block_sum()).clamp_negative_to_zero();
 
       if distributable > total_min_block_size {
-        let rows = Rc::make_mut(&mut rows);
+        let rows = Rows::make_mut(&mut rows);
 
         distribute_table_block_size_to_sections(
           self.spacing.1,
@@ -80,7 +80,7 @@ impl TableLayoutAlgorithm<'_, '_> {
     let row_count = rows.rows.len();
 
     if rows.has_collapsed_rows {
-      let rows = Rc::make_mut(&mut rows);
+      let rows = Rows::make_mut(&mut rows);
 
       for row in rows.rows.iter_mut().filter(|row| row.is_collapsed) {
         // Collapsed rows take no block size and shrink the table's minimum.

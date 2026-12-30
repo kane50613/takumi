@@ -20,7 +20,6 @@ use crate::{
       break_token_data::CaptionSizes,
       constraint_space_data::{TableConstraintSpaceData, TablePart},
       fragment::TableFragment,
-      rows::RowSums,
       structure::{TableChild, TableStructure},
     },
     tree::{BoxId, BoxRef, LayoutBox, LayoutTree},
@@ -227,7 +226,6 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
     let data = Rc::new(TableConstraintSpaceData {
       layout_id: TableConstraintSpaceData::next_layout_id(),
       structure: Rc::clone(self.structure),
-      row_sums: RowSums::new(&rows.rows),
       rows,
       column_locations,
       inline_size: (table_inline_size - self.inline_border_padding() - self.spacing.0 * 2)

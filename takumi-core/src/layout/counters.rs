@@ -259,7 +259,7 @@ type CounterStack = Vec<Option<CounterEntry>>;
 pub(super) struct CountersAttachmentContext {
   names: FxHashMap<Arc<str>, usize>,
   stacks: Vec<CounterStack>,
-  directives: FxHashMap<[usize; 3], DirectiveList>,
+  directives: DirectiveCache,
   /// The names counted inside each open style containment scope, the innermost last.
   scopes: Vec<Vec<usize>>,
   path: Vec<ObjectId>,
@@ -278,7 +278,17 @@ struct CounterStep {
   value: i32,
 }
 
-#[derive(Clone)]
+/// The merged changes of the lists met so far.
+#[derive(Default)]
+struct DirectiveCache(FxHashMap<[usize; 3], DirectiveList>);
+
+impl Clone for DirectiveCache {
+  /// Empty, since a page takes a snapshot of its counters for each of its margin boxes.
+  fn clone(&self) -> Self {
+    Self::default()
+  }
+}
+
 struct DirectiveList {
   // Keeps the lists alive so their addresses cannot be reused as keys.
   _changes: [Changes; 3],
@@ -311,7 +321,7 @@ impl CountersAttachmentContext {
         list.as_ptr() as usize
       }
     });
-    if let Some(directives) = self.directives.get(&key) {
+    if let Some(directives) = self.directives.0.get(&key) {
       return Arc::clone(&directives.entries);
     }
 
@@ -326,7 +336,7 @@ impl CountersAttachmentContext {
         })
       })
       .collect();
-    self.directives.insert(
+    self.directives.0.insert(
       key,
       DirectiveList {
         _changes: lists.map(Arc::clone),
@@ -730,7 +740,8 @@ mod tests {
       counters.leave_object(&style, ListItemCounter::None);
     }
 
-    assert_eq!(counters.directives.len(), 1);
+    assert_eq!(counters.directives.0.len(), 1);
+    assert!(counters.clone().directives.0.is_empty());
     assert_eq!(counters.get_counter_values("chapter", true), [300]);
     assert_eq!(counters.get_counter_values("section", true), [400]);
   }

@@ -2,7 +2,7 @@
 //! [`table_layout_utils.cc`](https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/core/layout/table/table_layout_utils.cc),
 //! under the notice in LICENSE-CHROMIUM.
 
-use std::{cmp::Ordering, iter, slice};
+use std::{cell::OnceCell, cmp::Ordering, iter, rc::Rc, slice};
 
 use crate::{layout_unit::LayoutUnit, sort_key::sort_by_key};
 
@@ -15,6 +15,51 @@ pub(super) struct Rows {
   pub(super) cells: Vec<CellBlockConstraint>,
   /// Whether any row is collapsed, so a fragment need not look through every row to know.
   pub(super) has_collapsed_rows: bool,
+  sums: RowSums,
+}
+
+impl Rows {
+  /// The rows to change, which drops the sums of their sizes.
+  pub(super) fn make_mut(rows: &mut Rc<Self>) -> &mut Self {
+    let rows = Rc::make_mut(rows);
+
+    rows.sums = RowSums::default();
+    rows
+  }
+
+  /// Blink's `ComputeCellBlockSize`: the block size the rows a cell spans give it, and whether that
+  /// size is indefinite for percentages inside it.
+  pub(super) fn cell_block_size(
+    &self,
+    constraint: &CellBlockConstraint,
+    row_index: usize,
+    block_border_spacing: LayoutUnit,
+    is_table_block_size_specified: bool,
+  ) -> (LayoutUnit, bool) {
+    let row = &self.rows[row_index];
+    let block_size = if row.is_collapsed {
+      // A cell spanning from a collapsed row has no block size, however far it spans.
+      LayoutUnit::ZERO
+    } else if constraint.effective_rowspan <= 1 {
+      row.block_size
+    } else {
+      let sums = self.sums.of(&self.rows);
+      let end = row_index
+        .saturating_add(constraint.effective_rowspan)
+        .min(self.rows.len());
+      let size = sums[end].0 - sums[row_index].0;
+      let spacings = (sums[end].1 - sums[row_index].1 - 1) as i64;
+      let total = size + spacings * i64::from(block_border_spacing.raw_value());
+
+      LayoutUnit::from_raw_value(total.min(i64::from(i32::MAX)) as i32)
+    };
+
+    let has_grown = block_size > constraint.min_block_size;
+    let is_initial_block_size_definite =
+      constraint.is_constrained || (has_grown && is_table_block_size_specified);
+
+    (block_size, !is_initial_block_size_definite)
+  }
 }
 
 /// One cell's measure-pass size and baseline.
@@ -88,52 +133,31 @@ pub(crate) struct Section {
   pub(crate) is_tbody: bool,
 }
 
-/// The block size and number of the rows before each row, collapsed ones apart, so a spanning
-/// cell costs no walk over its rows.
-pub(super) struct RowSums(Vec<(i64, usize)>);
+/// The block size and number of the rows before each row, collapsed ones apart, made for the first
+/// cell that spans several rows, so that no cell walks over its rows.
+#[derive(Clone, Default)]
+struct RowSums(OnceCell<Vec<(i64, usize)>>);
 
 impl RowSums {
-  pub(super) fn new(rows: &[Row]) -> Self {
-    let sums = rows.iter().scan((0_i64, 0), |sum, row| {
-      if !row.is_collapsed {
-        sum.0 += i64::from(row.block_size.raw_value());
-        sum.1 += 1;
-      }
-      Some(*sum)
-    });
+  fn of(&self, rows: &[Row]) -> &[(i64, usize)] {
+    self.0.get_or_init(|| {
+      let sums = rows.iter().scan((0_i64, 0), |sum, row| {
+        if !row.is_collapsed {
+          sum.0 += i64::from(row.block_size.raw_value());
+          sum.1 += 1;
+        }
+        Some(*sum)
+      });
 
-    Self(iter::once((0, 0)).chain(sums).collect())
+      iter::once((0, 0)).chain(sums).collect()
+    })
   }
+}
 
-  /// Blink's `ComputeCellBlockSize`: the block size the rows a cell spans give it, and whether that
-  /// size is indefinite for percentages inside it.
-  pub(super) fn cell_block_size(
-    &self,
-    constraint: &CellBlockConstraint,
-    row_index: usize,
-    block_border_spacing: LayoutUnit,
-    is_table_block_size_specified: bool,
-  ) -> (LayoutUnit, bool) {
-    let rows = self.0.len() - 1;
-    let end = row_index
-      .saturating_add(constraint.effective_rowspan)
-      .min(rows);
-    let mut block_size = LayoutUnit::ZERO;
-
-    // A cell spanning from a collapsed row has no block size, however far it spans.
-    if self.0[row_index + 1].1 != self.0[row_index].1 {
-      let size = self.0[end].0 - self.0[row_index].0;
-      let spacings = (self.0[end].1 - self.0[row_index].1 - 1) as i64;
-      let total = size + spacings * i64::from(block_border_spacing.raw_value());
-
-      block_size = LayoutUnit::from_raw_value(total.min(i64::from(i32::MAX)) as i32);
-    }
-
-    let has_grown = block_size > constraint.min_block_size;
-    let is_initial_block_size_definite =
-      constraint.is_constrained || (has_grown && is_table_block_size_specified);
-
-    (block_size, !is_initial_block_size_definite)
+impl PartialEq for RowSums {
+  /// Always, as they follow from the rows they stand beside.
+  fn eq(&self, _: &Self) -> bool {
+    true
   }
 }
 
@@ -689,5 +713,32 @@ mod tests {
     tabulator.find_next_free_column();
 
     assert_eq!(tabulator.current_column(), 2);
+  }
+  #[test]
+  fn rows_drop_their_sums_when_a_size_changes() {
+    let mut rows = Rc::new(Rows {
+      rows: vec![row(10), row(30), row(5)],
+      ..Rows::default()
+    });
+    let size = |rows: &Rows, effective_rowspan| {
+      let cell = CellBlockConstraint {
+        min_block_size: LayoutUnit::ZERO,
+        effective_rowspan,
+        is_constrained: false,
+        has_descendant_that_depends_on_percentage_block_size: false,
+      };
+
+      rows.cell_block_size(&cell, 0, px(2), false).0
+    };
+
+    assert_eq!(size(&rows, 1), px(10));
+    assert!(rows.sums.0.get().is_none());
+
+    let earlier = Rc::clone(&rows);
+
+    assert_eq!(size(&rows, 2), px(42));
+    Rows::make_mut(&mut rows).rows[1].block_size = px(50);
+    assert_eq!(size(&rows, 3), px(69));
+    assert_eq!(size(&earlier, 3), px(49));
   }
 }

@@ -159,11 +159,11 @@ impl Edge {
   }
 }
 
-/// The most edges a table keeps in Blink's one array, 16 MiB of them.
+/// The most edges a table with rows over one [`BLOCK`] keeps in Blink's one array, 16 MiB of them.
 const MAX_ARRAY_EDGES: usize = 1 << 20;
 
 const BLOCK: usize = 64;
-type EdgeRow = Vec<Option<Box<[Edge; BLOCK]>>>;
+type EdgeRow = Vec<Option<Box<[Edge]>>>;
 
 /// A table's borders, Blink's `TableBorders`.
 #[derive(Clone, Debug)]
@@ -433,7 +433,7 @@ impl TableBorders {
 
     let column = index % self.edges_per_row;
     let block = self.blocks.get(row)?.get(column / BLOCK)?.as_ref()?;
-    Some(&block[column % BLOCK])
+    block.get(column % BLOCK)
   }
 
   pub(crate) fn edge(&self, index: usize) -> Edge {
@@ -453,10 +453,21 @@ impl TableBorders {
   fn write_block(&mut self, row: usize, column: usize, edge: Edge) {
     let blocks = &mut self.blocks[row];
     let i = column / BLOCK;
+    let length = BLOCK.min(self.edges_per_row - i * BLOCK);
+
     if blocks.len() <= i {
       blocks.resize_with(i + 1, || None);
     }
-    let block = blocks[i].get_or_insert_with(|| Box::new([Edge::EMPTY; BLOCK]));
+
+    let block = blocks[i].get_or_insert_default();
+
+    // The row may have been narrower when the block was made.
+    if block.len() < length {
+      let mut edges = std::mem::take(block).into_vec();
+
+      edges.resize(length, Edge::EMPTY);
+      *block = edges.into_boxed_slice();
+    }
     block[column % BLOCK] = edge;
   }
 
@@ -876,7 +887,7 @@ impl TableBorders {
     }
     self.row_lines = row_lines;
     self.edges_per_row = edges_per_row;
-    if row_lines.saturating_mul(edges_per_row) > MAX_ARRAY_EDGES {
+    if edges_per_row > BLOCK && row_lines.saturating_mul(edges_per_row) > MAX_ARRAY_EDGES {
       self.blocks.resize_with(row_lines, Vec::new);
       for (index, edge) in std::mem::take(&mut self.edges).into_iter().enumerate() {
         if edge.is_set() {
@@ -939,5 +950,70 @@ impl ColumnVisitor for ColumnBorders<'_> {
         None,
       );
     }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  fn borders() -> TableBorders {
+    TableBorders {
+      edges: Vec::new(),
+      blocks: Vec::new(),
+      row_lines: 0,
+      sources: Vec::new(),
+      sections: Vec::new(),
+      edges_per_row: 0,
+      table_border: BoxStrut::default(),
+      last_column_index: usize::MAX,
+      is_collapsed: true,
+      rtl: false,
+      max_border_width: LayoutUnit::ZERO,
+    }
+  }
+
+  #[test]
+  fn a_long_narrow_table_keeps_its_edges_in_the_array() {
+    let mut borders = borders();
+
+    borders.grow(MAX_ARRAY_EDGES, 4);
+    assert_eq!(borders.edges.len(), 4 * MAX_ARRAY_EDGES);
+    assert!(borders.blocks.is_empty());
+  }
+
+  #[test]
+  fn a_block_is_no_longer_than_its_row() {
+    let mut borders = borders();
+    let edge = Edge {
+      source: Some(0),
+      ..Edge::EMPTY
+    };
+    let rows = MAX_ARRAY_EDGES / BLOCK;
+    let lengths = |borders: &TableBorders| -> Vec<usize> {
+      borders.blocks[1]
+        .iter()
+        .map(|block| block.as_ref().map_or(0, |block| block.len()))
+        .collect()
+    };
+
+    borders.grow(rows, BLOCK + 2);
+    borders.set_edge(borders.edges_per_row + BLOCK + 1, edge);
+    assert_eq!(lengths(&borders), [0, 2]);
+
+    borders.grow(rows, BLOCK + 10);
+    assert_eq!(borders.set_edges(1).collect::<Vec<_>>(), [BLOCK + 1]);
+    assert!(
+      borders
+        .edge(borders.edges_per_row + BLOCK + 9)
+        .source
+        .is_none()
+    );
+    borders.set_edge(borders.edges_per_row + BLOCK + 9, edge);
+    assert_eq!(lengths(&borders), [0, 10]);
+    assert_eq!(
+      borders.set_edges(1).collect::<Vec<_>>(),
+      [BLOCK + 1, BLOCK + 9]
+    );
   }
 }

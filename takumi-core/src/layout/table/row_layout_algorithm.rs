@@ -165,7 +165,7 @@ fn place_cells(
   for (index, token) in frame.entries(&part.cells, |cell| cell.node) {
     let cell = &part.cells[index];
     let constraint = &rows.cells[row.start_cell_index + index];
-    let (rowspan_block_size, is_initial_block_size_indefinite) = data.row_sums.cell_block_size(
+    let (rowspan_block_size, is_initial_block_size_indefinite) = rows.cell_block_size(
       constraint,
       row_index,
       data.spacing.1,
