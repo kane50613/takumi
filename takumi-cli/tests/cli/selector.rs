@@ -1,11 +1,8 @@
 //! Runs `takumi image --selector` and reads the size of the image it writes.
 
-use std::{
-  env, fs,
-  process::{Command, Output},
-};
+use std::{fs, process::Output};
 
-use crate::common::TempDir;
+use crate::common::{self, TempDir};
 
 const PAGE: &str = r#"<style>
   body { margin: 0 }
@@ -15,20 +12,7 @@ const PAGE: &str = r#"<style>
 <header></header><section id="pro" class="card plan"></section>"#;
 
 fn image(name: &str, arguments: &[&str]) -> (Output, TempDir) {
-  let dir = TempDir::new(&format!("selector-{name}"));
-
-  fs::write(dir.join("page.html"), PAGE).unwrap();
-
-  let output = Command::new(env!("CARGO_BIN_EXE_takumi"))
-    .arg("image")
-    .arg(dir.join("page.html"))
-    .arg("-o")
-    .arg(dir.join("out.png"))
-    .args(arguments)
-    .output()
-    .expect("runs takumi");
-
-  (output, dir)
+  common::image(&format!("selector-{name}"), PAGE, arguments)
 }
 
 /// The width and height a PNG's header records.
@@ -92,14 +76,7 @@ fn the_first_match_in_document_order_wins_over_paint_order() {
 
   fs::write(dir.join("page.html"), html).unwrap();
 
-  let output = Command::new(env!("CARGO_BIN_EXE_takumi"))
-    .arg("image")
-    .arg(dir.join("page.html"))
-    .arg("-o")
-    .arg(dir.join("out.png"))
-    .args(["--selector", ".card"])
-    .output()
-    .expect("runs takumi");
+  let output = dir.takumi(&["image", "page.html", "-o", "out.png", "--selector", ".card"]);
 
   assert!(
     output.status.success(),
@@ -119,14 +96,7 @@ fn an_undecorated_inline_match_is_named() {
   )
   .unwrap();
 
-  let output = Command::new(env!("CARGO_BIN_EXE_takumi"))
-    .arg("image")
-    .arg(dir.join("page.html"))
-    .arg("-o")
-    .arg(dir.join("out.png"))
-    .args(["--selector", "#name"])
-    .output()
-    .expect("runs takumi");
+  let output = dir.takumi(&["image", "page.html", "-o", "out.png", "--selector", "#name"]);
   let message = String::from_utf8(output.stderr).unwrap();
 
   assert_eq!(output.status.code(), Some(1));

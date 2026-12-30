@@ -7,14 +7,12 @@ import {
   faceKey,
   fetchImagesSettled,
   isBuffer,
-  resolveSharedImages as resolveImageLoaders,
   type SharedFamily as RegisteredFamilyLike,
   type SharedFontLoader as FontLoader,
-  type SharedImagesInput as ImagesInput,
   toLoader,
   unicodeRangeOf,
 } from "@takumi-rs/helpers/renderer";
-import type { ByteBuf, Font, ImageSource } from "./image";
+import type { ByteBuf, Font } from "./image";
 export type { ByteBuf, Font, FontDetails, ImageSource } from "./image";
 export type {
   SharedAnimationOutputFormat as AnimationOutputFormatOptions,
@@ -88,31 +86,28 @@ export type FontBackend<TFamily extends RegisteredFamilyLike> = {
   dropFonts(keys: string[]): string[];
 };
 
+/** How {@link FontRegistry.resolveResources} loads and hands over fonts. */
+type ResolveOptions = WarningOptions & {
+  fonts?: FontLoader[];
+  /** The font stack, which wins over the families of `fonts`. */
+  fontFamilies?: string[];
+  /** The fonts join the renderer's registered fallback chain instead of naming the render's families. */
+  implicitFamilies?: boolean;
+  /** Leases the `@font-face` files a prepared render loaded, and returns the ones that failed to load again. */
+  holdFiles?: (lease: number) => Promise<string[]>;
+};
+
 /**
- * The `@font-face` files a prepared render loaded, and how to load the ones evicted since.
+ * The fonts a render uses, as {@link fontScope} takes them.
  *
  * @internal
  */
-export type HeldFontFiles = {
-  urls: string[];
-  /** Loads `urls` leased to `lease`, and the next sources their rules reach when one fails, returning the ones that failed. */
-  load(urls: string[], lease: number): Promise<string[]>;
-};
-
-/** How {@link FontRegistry.resolveResources} loads and hands over fonts. */
-type ResolveOptions = WarningOptions & {
-  /** The `@font-face` files a prepared render loaded, leased again or loaded again. */
-  files?: HeldFontFiles;
-  /** The fonts join the renderer's registered fallback chain instead of naming the render's families. */
-  implicitFamilies?: boolean;
-};
-
-/** The resources a render uses, as the binding expects them. */
-type ResolvedResources = {
-  images?: ImageSource[];
+export type ResolvedResources = {
   fontFamilies?: string[];
-  /** The render's `fonts` list, with the held `@font-face` files that failed to load again and the optional fonts that failed. */
-  fontScope: FontScope;
+  /** The keys of `fonts`, in order. */
+  listed: string[];
+  /** The held `@font-face` files that failed to load again and the optional fonts that failed. */
+  failed: string[];
 };
 
 /**
@@ -145,8 +140,7 @@ export function downloadStore(
 /**
  * Font registration shared by every backend: asks the backend whether it still holds a font before
  * loading it, loads a font once however many renders ask for it at the same time, and turns a set
- * of {@link FontLoader}s plus an {@link ImagesInput} into the `fontFamilies`/`images` the binding
- * expects. The backend keeps the fonts and evicts them; this keeps no record of its own.
+ * of {@link FontLoader}s into the `fontFamilies` the binding expects. The backend keeps the fonts and evicts them; this keeps no record of its own.
  * @internal
  */
 export class FontRegistry<TFamily extends RegisteredFamilyLike> {
@@ -279,7 +273,7 @@ export class FontRegistry<TFamily extends RegisteredFamilyLike> {
    */
   dropUnkept(fonts: FontLoader[] | undefined): void {
     for (const font of fonts ?? []) {
-      const key = this.key(font);
+      const key = this.keyOf(font);
 
       if (this.transient.has(key)) {
         this.unkept.add(key);
@@ -335,27 +329,19 @@ export class FontRegistry<TFamily extends RegisteredFamilyLike> {
 
   /** `fonts` without the ones whose keys `failed` lists. */
   without(fonts: FontLoader[], failed: string[]): FontLoader[] {
-    return failed.length > 0 ? fonts.filter((font) => !failed.includes(this.key(font))) : fonts;
-  }
-
-  /** The keys the backend keeps `fonts` under. */
-  keys(fonts: FontLoader[]): string[] {
-    return fonts.map((font) => this.key(font));
+    return failed.length > 0 ? fonts.filter((font) => !failed.includes(this.keyOf(font))) : fonts;
   }
 
   /** Removes from `failed` the keys of `fonts`, which load again. */
   clearFailures(fonts: FontLoader[], failed: string[]): void {
-    const keys = new Set(fonts.map((font) => this.key(font)));
+    const keys = new Set(fonts.map((font) => this.keyOf(font)));
 
     failed.splice(0, failed.length, ...failed.filter((source) => !keys.has(source)));
   }
 
   /** The key the backend keeps `font` under. */
-  private key(font: FontLoader): string {
-    return this.keyOf(toLoader(font));
-  }
-
-  private keyOf(loader: Exclude<FontLoader, string>) {
+  keyOf(font: FontLoader): string {
+    const loader = toLoader(font);
     const key = createFontKey(loader);
 
     if (typeof key === "string") {
@@ -420,45 +406,28 @@ export class FontRegistry<TFamily extends RegisteredFamilyLike> {
     }
   }
 
-  /** Leases each held file the backend still holds, and loads the others again, returning the ones that failed. */
-  private async holdFiles({ urls, load }: HeldFontFiles, lease: number): Promise<string[]> {
-    const evicted = this.leaseFontFiles(urls, lease);
-
-    return evicted.length > 0 ? load(evicted, lease) : [];
-  }
-
   /**
-   * Registers `fonts`, resolves lazy `images`, and leases the `@font-face` `files` a prepared render
-   * loaded, then calls `use` with the `images` and `fontFamilies` the binding expects. Every font
-   * stays leased until what `use` returns settles. Explicit `fontFamilies` wins over the registered
-   * set.
+   * Registers `fonts`, then calls `use` with what the binding expects. Every font stays leased until
+   * what `use` returns settles.
    */
   async resolveResources<T>(
-    fonts: FontLoader[] | undefined,
-    images: ImagesInput | undefined,
-    fontFamilies: string[] | undefined,
+    { fonts, fontFamilies, implicitFamilies, holdFiles, onWarning }: ResolveOptions,
     use: (resources: ResolvedResources) => Awaitable<T>,
-    { files, implicitFamilies = false, onWarning }: ResolveOptions = {},
   ): Promise<T> {
-    const resolvedImages = images ? await resolveImageLoaders(images) : undefined;
-    const loaders = fonts?.map((font) => toLoader(font)) ?? [];
-
     return this.leased(async (lease) => {
       const load: FontLoad = { lease, failed: [], onWarning };
+      const loaders = fonts?.map((font) => toLoader(font)) ?? [];
       const families = await Promise.all(loaders.map((loader) => this.admit(loader, load)));
-      const failed = [...load.failed, ...(files ? await this.holdFiles(files, lease) : [])];
+      const failed = [...load.failed, ...((await holdFiles?.(lease)) ?? [])];
       const registered =
         fonts && !implicitFamilies
           ? [...new Set(families.flat().map((family) => family.name))]
           : undefined;
 
       return use({
-        images: resolvedImages,
         fontFamilies: fontFamilies ?? registered,
-        fontScope: fontScope(
-          loaders.map((loader) => this.keyOf(loader)),
-          failed,
-        ),
+        listed: loaders.map((loader) => this.keyOf(loader)),
+        failed,
       });
     });
   }
