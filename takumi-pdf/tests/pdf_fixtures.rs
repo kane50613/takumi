@@ -6308,6 +6308,43 @@ fn render_filtered(filter: &str) -> (Vec<u8>, Vec<String>) {
 }
 
 #[test]
+fn filtered_images_keep_resolution_through_scaled_groups_and_tiles() {
+  let fonts = fonts();
+  let pixels =
+    ImageBuffer::from_rgba_bytes(vec![160; 3000 * 2000 * 4], 3000, 2000).expect("photo pixels");
+  let image =
+    r#"<img style="width:240px;height:160px;filter:brightness(1.1) contrast(1.1)" src="photo">"#;
+  let cases = [
+    format!(r#"<div style="transform-origin:top left;transform:scale(4)">{image}</div>"#),
+    format!(r#"<div style="transform-origin:top left;transform:scale(4);opacity:0.9">{image}</div>"#),
+    format!(r#"<div style="transform-origin:top left;transform:scale(4);mask-image:linear-gradient(black,transparent)">{image}</div>"#),
+    r#"<div style="transform-origin:top left;transform:scale(4);width:480px;height:320px;background-image:url(photo);background-size:240px 160px;filter:brightness(1.1) contrast(1.1)"></div>"#.into(),
+  ];
+  for (case, html) in cases.iter().enumerate() {
+    let pdf = render(PdfOptions::from(
+      RenderOptions::builder()
+        .node(parse(html))
+        .images(bitmaps([("photo", pixels.clone())]))
+        .fonts(&fonts)
+        .build(),
+    ))
+    .expect("render filtered image");
+    let image = pdf.split(|&byte| byte == b'\n').find(|line| {
+      line
+        .windows(b"/Subtype/Image".len())
+        .any(|part| part == b"/Subtype/Image")
+        && line
+          .windows(b"/Width 3000".len())
+          .any(|part| part == b"/Width 3000")
+    });
+    assert!(
+      image.is_some(),
+      "case {case} did not embed the 3000 px photo"
+    );
+  }
+}
+
+#[test]
 fn blur_and_drop_shadow_are_left_out_with_one_warning_each() {
   let (plain, warnings) = render_filtered("grayscale(1)");
   assert_eq!(warnings, Vec::<String>::new());

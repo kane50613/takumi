@@ -128,9 +128,13 @@ impl Emitter<'_> {
       return self.draw_svg(svg, context, at, size, size, surface);
     }
     let filter = self.color_filter.as_ref();
+    let samples = surface.image_sample_size(size);
     let drawn = match &image.src {
-      ImageSourceInput::Url(src) => self.document.images.get(src, source, context, filter),
-      _ => rasterized_image(source, context, filter),
+      ImageSourceInput::Url(src) => self
+        .document
+        .images
+        .get(src, source, context, filter, samples),
+      _ => rasterized_image(source, context, filter, samples),
     };
 
     if let Some(drawn) = self.drawable(image_label(&image.src), drawn) {
@@ -155,7 +159,12 @@ impl Emitter<'_> {
       return self.draw_svg(svg, host, Point::ZERO, size, size, surface);
     }
 
-    let image = rasterized_image(image, host, self.color_filter.as_ref());
+    let image = rasterized_image(
+      image,
+      host,
+      self.color_filter.as_ref(),
+      surface.image_sample_size(size),
+    );
 
     if let Some(image) = self.drawable(glyph.src(), image) {
       surface.draw_image(image, size);

@@ -16,7 +16,7 @@ use crate::{
   tags::TagCollector,
   writer::{
     Data,
-    text::{Font, Tag},
+    text::{Codepoints, Font, Tag},
   },
 };
 
@@ -29,6 +29,7 @@ type FontMap = FxHashMap<FontKey, Font>;
 /// What every page of one document shares while it is emitted.
 pub(crate) struct DocumentState {
   fonts: FontMap,
+  codepoints: FxHashMap<(u64, u32), Codepoints>,
   pub(crate) rects: Option<Vec<PageRect>>,
   /// Present when the document is tagged.
   pub(crate) tags: Option<TagCollector>,
@@ -69,6 +70,7 @@ impl DocumentState {
   ) -> Self {
     Self {
       fonts: FontMap::default(),
+      codepoints: FxHashMap::default(),
       rects: collect_rects.then(Vec::new),
       tags: tagged.then(TagCollector::default),
       uncovered,
@@ -107,11 +109,16 @@ impl DocumentState {
           .iter()
           .map(|(axis, value)| (Tag::new(axis), *value))
           .collect();
+        let codepoints = self
+          .codepoints
+          .entry((shaped.font_id(), shaped.font_index))
+          .or_default();
         let font = Font::new_variable(
           Data::from(shaped.font_blob().shared_data()),
           shaped.font_id(),
           shaped.font_index,
           &variations,
+          codepoints.clone(),
         )?;
 
         entry.insert(font)

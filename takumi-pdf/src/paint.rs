@@ -1,7 +1,11 @@
 //! Path, gradient, decoration and image helpers translating takumi paint into the writer.
 
 #[cfg(feature = "images")]
-use std::{collections::hash_map::Entry, sync::Arc};
+use std::{
+  collections::hash_map::Entry,
+  hash::{Hash, Hasher},
+  sync::Arc,
+};
 
 #[cfg(feature = "images")]
 use rustc_hash::FxHashMap;
@@ -9,9 +13,10 @@ use rustc_hash::FxHashMap;
 use takumi_core::{
   context::BoxStyle,
   resources::{
-    image::{ImageError, ImageSource, RenderedImage},
+    image::{EncodedBitmap, ImageError, ImageSource, RenderedImage},
     image_buffer::{ImageBuffer, demultiply_pixel},
   },
+  style::ImageScalingAlgorithm,
 };
 use takumi_core::{
   geometry::{PathCommand, Point, Rect, Size},
@@ -78,6 +83,7 @@ pub(crate) fn rasterized_image(
   source: &ImageSource,
   context: &BoxStyle,
   filter: Option<&ColorFilter>,
+  samples: (u32, u32),
 ) -> Result<Option<PdfImage>, String> {
   if filter.is_none()
     && let ImageSource::Encoded(encoded) = source
@@ -95,19 +101,19 @@ pub(crate) fn rasterized_image(
   if width == 0 || height == 0 {
     return Ok(None);
   }
+  let algorithm = context.style.misc_inherited_data.image_rendering;
+  let (_, (width, height)) = filter_size((width, height), samples, filter);
   let rendered = source
-    .render_for_layout(
-      width,
-      height,
-      context.style.misc_inherited_data.image_rendering,
-      0,
-      context,
-    )
+    .render_for_layout(width, height, algorithm, 0, context)
     .map_err(|error| undrawable_reason(filter.is_some(), &error))?;
   let buffer = match &rendered {
     RenderedImage::Rasterized(buffer) => buffer.as_ref(),
     RenderedImage::Sampled { source, .. } => source.as_ref(),
   };
+
+  let resized = resized_bitmap(buffer, (width, height), algorithm);
+
+  let buffer = resized.as_ref().unwrap_or(buffer);
 
   let image = context.resources.cache().encoded_image(
     buffer,
@@ -123,6 +129,40 @@ pub(crate) fn rasterized_image(
   Ok(image)
 }
 
+#[cfg(feature = "images")]
+pub(crate) fn resized_bitmap(
+  buffer: &ImageBuffer,
+  target: (u32, u32),
+  algorithm: ImageScalingAlgorithm,
+) -> Option<ImageBuffer> {
+  let size = (buffer.width().min(target.0), buffer.height().min(target.1));
+  if size == (buffer.width(), buffer.height()) {
+    return None;
+  }
+  buffer.resample(size.0, size.1, algorithm)
+}
+
+#[cfg(feature = "images")]
+pub(crate) fn filter_size(
+  native: (u32, u32),
+  drawn: (u32, u32),
+  filter: Option<&ColorFilter>,
+) -> (u8, (u32, u32)) {
+  let mut size = native;
+  let mut level = 0;
+  if filter.is_some_and(ColorFilter::has_multiple_stages) {
+    loop {
+      let half = (size.0.div_ceil(2), size.1.div_ceil(2));
+      if half == size || half.0 < drawn.0 || half.1 < drawn.1 {
+        break;
+      }
+      size = half;
+      level += 1;
+    }
+  }
+  (level, size)
+}
+
 /// A decoded bitmap as a straight-alpha PDF image, recolored by `filter`.
 #[cfg(feature = "images")]
 pub(crate) fn bitmap_image(buffer: &ImageBuffer, filter: Option<&ColorFilter>) -> PdfImage {
@@ -134,41 +174,106 @@ pub(crate) fn bitmap_image(buffer: &ImageBuffer, filter: Option<&ColorFilter>) -
   PdfImage::from_pixels(straight, buffer.width(), buffer.height())
 }
 
-/// What a rasterized image depends on: the `src` it resolved from and the filter.
 #[cfg(feature = "images")]
 #[derive(Hash, PartialEq, Eq)]
-struct RasterKey {
-  src: Arc<str>,
-  filter: Vec<u32>,
+enum RasterSource<'a> {
+  Encoded(&'a [u8]),
+  Bitmap((u32, u32), &'a [u8]),
+  Other(&'a str),
 }
 
-/// Images [`rasterized_image`] made for one document, so an image drawn again from the same `src`
-/// is decoded, filtered, and hashed once.
+#[cfg(feature = "images")]
+enum KeptRasterSource {
+  Encoded(Arc<EncodedBitmap>),
+  Bitmap(Arc<ImageBuffer>),
+  Other(Arc<str>),
+}
+
+#[cfg(feature = "images")]
+impl KeptRasterSource {
+  fn new(src: &Arc<str>, source: &ImageSource) -> Self {
+    match source {
+      ImageSource::Encoded(image) => Self::Encoded(Arc::clone(image)),
+      ImageSource::Bitmap(image) => Self::Bitmap(Arc::clone(image)),
+      _ => Self::Other(Arc::clone(src)),
+    }
+  }
+
+  fn content(&self) -> RasterSource<'_> {
+    match self {
+      Self::Encoded(image) => RasterSource::Encoded(image.bytes()),
+      Self::Bitmap(image) => RasterSource::Bitmap((image.width(), image.height()), image.data()),
+      Self::Other(src) => RasterSource::Other(src),
+    }
+  }
+}
+
+#[cfg(feature = "images")]
+impl Hash for KeptRasterSource {
+  fn hash<H: Hasher>(&self, state: &mut H) {
+    self.content().hash(state);
+  }
+}
+
+#[cfg(feature = "images")]
+impl PartialEq for KeptRasterSource {
+  fn eq(&self, other: &Self) -> bool {
+    self.content() == other.content()
+  }
+}
+
+#[cfg(feature = "images")]
+impl Eq for KeptRasterSource {}
+
+#[cfg(feature = "images")]
+#[derive(Hash, PartialEq, Eq)]
+struct Sampling {
+  level: u8,
+  algorithm: u8,
+}
+
+/// Images rasterized in one document, shared by their source content and filter.
 #[cfg(feature = "images")]
 #[derive(Default)]
 pub(crate) struct RasterizedImages {
-  images: FxHashMap<RasterKey, Option<PdfImage>>,
+  aliases: FxHashMap<Arc<str>, usize>,
+  sources: FxHashMap<KeptRasterSource, usize>,
+  images: FxHashMap<(usize, Vec<u32>, Option<Sampling>), Option<PdfImage>>,
 }
 
 #[cfg(feature = "images")]
 impl RasterizedImages {
-  /// [`rasterized_image`] of `source`, which `src` resolved to, reused when it was drawn the same
-  /// way before.
   pub(crate) fn get(
     &mut self,
     src: &Arc<str>,
     source: &ImageSource,
     context: &BoxStyle,
     filter: Option<&ColorFilter>,
+    samples: (u32, u32),
   ) -> Result<Option<PdfImage>, String> {
-    let key = RasterKey {
-      src: Arc::clone(src),
-      filter: filter.map(ColorFilter::key).unwrap_or_default(),
-    };
+    let id = *self.aliases.entry(Arc::clone(src)).or_insert_with(|| {
+      let next = self.sources.len();
+      *self
+        .sources
+        .entry(KeptRasterSource::new(src, source))
+        .or_insert(next)
+    });
+    let (width, height) = source.dimensions();
+    let native = (width as u32, height as u32);
+    let (level, _) = filter_size(native, samples, filter);
+    let sampling = (level != 0).then(|| Sampling {
+      level,
+      algorithm: context.style.misc_inherited_data.image_rendering as u8,
+    });
+    let key = (
+      id,
+      filter.map(ColorFilter::key).unwrap_or_default(),
+      sampling,
+    );
 
     let image = match self.images.entry(key) {
       Entry::Occupied(entry) => entry.into_mut(),
-      Entry::Vacant(entry) => entry.insert(rasterized_image(source, context, filter)?),
+      Entry::Vacant(entry) => entry.insert(rasterized_image(source, context, filter, samples)?),
     };
     Ok(image.clone())
   }
@@ -211,4 +316,60 @@ pub(crate) fn fill_from_rgba([red, green, blue, alpha]: [u8; 4], opacity: f32) -
 /// A value clamped into `0..=1`, with NaN read as one.
 pub(crate) fn normalized(value: f32) -> NormalizedF32 {
   NormalizedF32::new(value.clamp(0.0, 1.0)).unwrap_or(NormalizedF32::ONE)
+}
+
+#[cfg(all(test, feature = "images"))]
+mod image_tests {
+  use std::{slice, sync::Arc};
+
+  use takumi_core::resources::image_buffer::ImageBuffer;
+
+  use takumi_core::style::{Filter, PercentageNumber};
+
+  use super::{ColorFilter, KeptRasterSource, filter_size};
+
+  #[test]
+  fn image_sampling_bounds_only_filter_chains_that_need_multiple_passes() {
+    let brightness = Filter::Brightness(PercentageNumber(2.0));
+    let mixed = Filter::Saturate(PercentageNumber(2.0));
+    let single = ColorFilter::compose(None, slice::from_ref(&brightness));
+    let chain = ColorFilter::compose(None, &[brightness, mixed]);
+    assert_eq!(
+      filter_size((4096, 2048), (1, 2), single.as_ref()),
+      (0, (4096, 2048))
+    );
+    assert_eq!(
+      filter_size((4096, 2048), (1, 2), chain.as_ref()),
+      (10, (4, 2))
+    );
+  }
+
+  #[test]
+  fn five_hundred_drawn_sizes_share_at_most_thirteen_levels() {
+    let filters = [
+      Filter::Brightness(PercentageNumber(2.0)),
+      Filter::Saturate(PercentageNumber(2.0)),
+    ];
+    let chain = ColorFilter::compose(None, &filters);
+    let mut levels = [false; 13];
+    for drawn in (1..=512).chain(3584..4096) {
+      let (level, (width, height)) = filter_size((4096, 4096), (drawn, drawn), chain.as_ref());
+      assert!(width >= drawn && height >= drawn);
+      assert_eq!(width, 4096 >> level);
+      levels[usize::from(level)] = true;
+    }
+    assert!(levels.into_iter().filter(|used| *used).count() <= 13);
+  }
+
+  #[test]
+  fn bitmap_aliases_compare_by_pixels_and_dimensions() {
+    let bitmap = |width, height| {
+      KeptRasterSource::Bitmap(Arc::new(
+        ImageBuffer::from_premultiplied_rgba(vec![0; 8], width, height).expect("pixels"),
+      ))
+    };
+    let first = bitmap(2, 1);
+    assert!(first == bitmap(2, 1));
+    assert!(first != bitmap(1, 2));
+  }
 }

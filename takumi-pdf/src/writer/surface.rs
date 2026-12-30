@@ -271,6 +271,15 @@ impl<'a, 'w> Surface<'a, 'w> {
     std::mem::replace(&mut self.content, parent).finish(self.sc)
   }
 
+  #[cfg(feature = "images")]
+  pub(crate) fn image_sample_size(&self, size: Size<f32>) -> (u32, u32) {
+    // Detached streams can be placed under a transform that is unknown here.
+    if self.page_identifier.is_none() {
+      return (u32::MAX, u32::MAX);
+    }
+    image_samples(size, self.page_transform())
+  }
+
   /// Concatenate a new transform to the current transformation matrix.
   pub fn push_transform(&mut self, transform: &Affine) {
     self
@@ -414,4 +423,75 @@ enum PushInstruction {
   BlendMode(Option<pdf_writer::types::BlendMode>),
   Mask(Box<Mask>),
   Isolated,
+}
+
+#[cfg(feature = "images")]
+fn image_samples(size: Size<f32>, transform: Affine) -> (u32, u32) {
+  // PDF coordinates are 72 points per inch. Keep 300 samples per inch for print.
+  const PRINT_SAMPLES_PER_POINT: f32 = 300.0 / 72.0;
+  let samples =
+    |extent: f32, scale: f32| (extent * scale * PRINT_SAMPLES_PER_POINT).ceil().max(1.0) as u32;
+  (
+    samples(size.width, transform.a.hypot(transform.b)),
+    samples(size.height, transform.c.hypot(transform.d)),
+  )
+}
+
+#[cfg(all(test, feature = "images"))]
+mod sampling_tests {
+  use super::{Affine, Size, image_samples};
+
+  use takumi_core::style::{Filter, PercentageNumber};
+
+  use crate::{filter::ColorFilter, paint::filter_size};
+
+  #[test]
+  fn a_photo_keeps_native_size_above_half_print_resolution() {
+    let filters = [
+      Filter::Brightness(PercentageNumber(1.1)),
+      Filter::Contrast(PercentageNumber(1.1)),
+    ];
+    let filter = ColorFilter::compose(None, &filters);
+    let size = Size {
+      width: 600.0,
+      height: 400.0,
+    };
+    let samples = image_samples(size, Affine::scale(0.75, 0.75));
+    assert_eq!(
+      filter_size((3000, 2000), samples, filter.as_ref()),
+      (0, (3000, 2000))
+    );
+    let half_size = Size {
+      width: 400.0,
+      height: 300.0,
+    };
+    let samples = image_samples(half_size, Affine::scale(0.75, 0.75));
+    assert_eq!(
+      filter_size((3000, 2000), samples, filter.as_ref()),
+      (1, (1500, 1000))
+    );
+  }
+
+  #[test]
+  fn print_sampling_follows_rotated_mirrored_and_nested_axes() {
+    let size = Size {
+      width: 600.0,
+      height: 400.0,
+    };
+    let css = Affine::scale(0.75, 0.75);
+    let rotation = Affine {
+      a: 0.0,
+      b: 1.0,
+      c: -1.0,
+      d: 0.0,
+      x: 0.0,
+      y: 0.0,
+    };
+    assert_eq!(image_samples(size, css), (1875, 1250));
+    assert_eq!(image_samples(size, css * rotation), (1875, 1250));
+    assert_eq!(
+      image_samples(size, css * rotation * Affine::scale(-2.0, 0.5)),
+      (3750, 625)
+    );
+  }
 }

@@ -13,6 +13,7 @@ use std::{
   sync::Arc,
 };
 
+use rustc_hash::FxHashMap;
 use skrifa::FontRef;
 
 use super::{
@@ -37,7 +38,6 @@ use crate::{
   geometry::{ComputedLayout, Point, Size},
   layout::{
     list_marker::SymbolMarker,
-    node::Node,
     tree::{BoxId, BoxRef},
   },
   resources::{
@@ -423,6 +423,7 @@ impl FragmentItems {
   /// Each run's text, link, and box, in the content box of `node`, whose inline content these are.
   pub fn measure_runs(&self, node: BoxRef<'_>) -> Vec<MeasuredInlineRun<'_>> {
     let mut runs = Vec::with_capacity(self.text_items.len());
+    let mut links = FxHashMap::default();
 
     for item in &self.text_items {
       let face = &item.face;
@@ -437,10 +438,12 @@ impl FragmentItems {
       let origin = line_scale.layout_origin - self.content_box.offset;
       let top = item.baseline - face.metrics.ascent;
       let link = if item.has_text_owner {
-        node
-          .box_path_up(item.owner)
-          .find_map(|ancestor| ancestor.get().node.as_ref().and_then(Node::href))
-          .map(Arc::from)
+        node.box_path_up(item.owner).find_map(|ancestor| {
+          let href = ancestor.get().node.as_ref()?.href()?;
+          Some(Arc::clone(
+            links.entry(ancestor.id).or_insert_with(|| Arc::from(href)),
+          ))
+        })
       } else {
         None
       };
@@ -513,7 +516,7 @@ impl FragmentItems {
 
 #[cfg(test)]
 mod tests {
-  use std::{collections::BTreeMap, rc::Rc};
+  use std::{collections::BTreeMap, rc::Rc, sync::Arc};
 
   use crate::{
     geometry::{AvailableSpace, Point, Size},
@@ -576,6 +579,24 @@ mod tests {
     let measured = items.measure_runs(block.root());
     assert_eq!(measured[0].link.as_deref(), Some("https://example.com"));
     assert_eq!(measured[1].link, None);
+  }
+
+  #[test]
+  fn text_runs_in_one_anchor_share_the_href_allocation() {
+    let link = Node::container([span("red").with_class_name("red"), span("blue")])
+      .with_class_name("span")
+      .with_attributes(BTreeMap::from([("href".into(), "#section%201".into())]));
+    let block = render_tree([link], ".red {color: red}");
+    let results = LayoutResults::compute_document(&block, Size::all(AvailableSpace::MaxContent));
+    let items = results
+      .fragment_items(BoxId::ROOT, 0)
+      .expect("inline items");
+    let runs = items.measure_runs(block.root());
+    let first = runs[0].link.as_ref().expect("first link");
+    let second = runs[1].link.as_ref().expect("second link");
+
+    assert_eq!(first.as_ref(), "#section%201");
+    assert!(Arc::ptr_eq(first, second));
   }
 
   #[test]

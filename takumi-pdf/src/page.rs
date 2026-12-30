@@ -1,6 +1,6 @@
 //! The pages of a document: their geometry, and the walk that draws each.
 
-use std::{collections::HashMap, rc::Rc};
+use std::{collections::HashMap, rc::Rc, sync::Arc};
 
 use takumi_core::{
   context::BoxStyle,
@@ -14,8 +14,8 @@ use takumi_core::{
   page_stream::Settle,
   scene::{SceneRef, SceneView},
   style::{
-    Affine, Color, PageName,
-    page_rule::{PageContext, PageStyles},
+    Affine, Color, PageName, StyleSheet,
+    page_rule::{PageContext, PageKind, PageStyles},
   },
   viewport::{MediaTarget, Viewport},
 };
@@ -166,8 +166,10 @@ impl PageFrames {
       .try_zip_map(bands, |page, bands| {
         PageFrame::resolve(page, bands.heights())
       })?
-      .try_zip_map(&page_boxes.styles, |frame, styles| {
-        frame.clone().with_page_style(&page_boxes.root, styles)
+      .try_map_pages(|kind, name, frame| {
+        frame
+          .clone()
+          .with_page_style(&page_boxes.root, &page_boxes.styles(kind, name))
       })
   }
 
@@ -283,8 +285,25 @@ struct Solved {
 struct PageBoxSource {
   /// The root element's context, which page boxes inherit from.
   root: BoxStyle,
-  /// The declarations the `@page` rules give each kind of page.
-  styles: PerPage<PageStyles>,
+  stylesheet: Arc<StyleSheet>,
+  /// The page the `@media` of the rules is read at.
+  media: Viewport,
+  context: PageContext,
+}
+
+impl PageBoxSource {
+  /// The declarations the `@page` rules give a `kind` page named `name`, made for each use: a style
+  /// sheet may name thousands of pages that no box asks for.
+  fn styles(&self, kind: PageKind, name: &PageName) -> PageStyles {
+    self
+      .stylesheet
+      .page_styles(self.media, kind, name, &self.context)
+  }
+
+  /// [`Self::styles`] of page `page`, counted from 0.
+  fn styles_of(&self, page: usize, name: &PageName) -> PageStyles {
+    self.styles(PageKind::of(page, self.context.direction()), name)
+  }
 }
 
 /// What the passes that solved the frame left of the content.
@@ -316,20 +335,11 @@ impl PageDrawing<'_, '_, '_> {
     let initial = self.inputs.context(page.viewport());
     let root = PageContext::from_root(&initial, &node);
     let pages = page.with_page_rules(&self.inputs.document.stylesheet, &root);
-    let media = page.viewport();
     let page_boxes = PageBoxSource {
       root: root.root_context(&initial),
-      styles: PerPage::of_names(
-        self.inputs.document.stylesheet.page_names(),
-        root.direction(),
-        |kind, name| {
-          self
-            .inputs
-            .document
-            .stylesheet
-            .page_styles(media, kind, name, &root)
-        },
-      ),
+      stylesheet: Arc::clone(&self.inputs.document.stylesheet),
+      media: page.viewport(),
+      context: root,
     };
     let (solved, content) = Self::solve(self.inputs, &pages, &bands, node, settle, page_boxes)?;
 
@@ -632,14 +642,14 @@ impl<'c, 'g> PageComposer<'c, 'g> {
 
     for skipped in *next..slice.index {
       containers.skip_next(
-        self.page_boxes.styles.get(skipped, &unnamed),
+        &self.page_boxes.styles_of(skipped, &unnamed),
         self.frames.get(skipped, &unnamed).base_box,
       );
     }
 
     *next = slice.index + 1;
     containers.lay_out_next(
-      self.page_boxes.styles.get(slice.index, &slice.name),
+      &self.page_boxes.styles_of(slice.index, &slice.name),
       frame.base_box,
       Some(pages),
     )

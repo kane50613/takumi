@@ -6,7 +6,12 @@ mod bounds;
 mod pages;
 mod stacking_context;
 
+#[cfg(feature = "fragmentation")]
+use std::cmp::Reverse;
+
 use rustc_hash::{FxHashMap, FxHashSet};
+#[cfg(feature = "fragmentation")]
+use smallvec::SmallVec;
 
 #[cfg(feature = "fragmentation")]
 use crate::painter::{LineItem, OwnContent};
@@ -196,6 +201,7 @@ struct ChildBase {
   page_top: f32,
 }
 
+#[derive(Clone)]
 struct StackingContextBuildVisit<'a> {
   current: BoxRef<'a>,
   node_id: BoxId,
@@ -220,6 +226,7 @@ struct StackingContextBuildVisit<'a> {
 }
 
 /// A visit of a `display: inline` element painting as a layer of its own.
+#[derive(Clone)]
 struct LayerVisit<'a> {
   layer: InlineLayer,
   /// Its block's paint bounds, which hold its ink.
@@ -267,8 +274,8 @@ impl SceneRequest<'_> {
 struct BuildTrace {
   /// The fragments visited of boxes that positioned out-of-flow boxes as their containing block.
   containing_blocks: Vec<(BoxId, usize)>,
-  /// The out-of-flow boxes among the children of the fragments visited, with their parents.
-  out_of_flow: Vec<(BoxId, BoxId)>,
+  /// The boxes with out-of-flow children among the fragments visited.
+  parents: Vec<BoxId>,
 }
 
 /// One of the root's fragments a scene paints, at its offset in the scene.
@@ -281,8 +288,8 @@ struct RootFragment {
 }
 
 /// The scene layers of the root fragments `roots` names, laid out as `layout_results` says.
-fn build_layers(
-  boxes: &Boxes,
+fn build_layers<'a>(
+  boxes: &'a Boxes,
   layout_results: &LayoutResults,
   paint_bounds: bool,
   roots: &[RootFragment],
@@ -342,7 +349,7 @@ fn build_layers(
 
     // A containing block's fragment visits the hoisted fragments it holds that no parent did,
     // once the last box inside it has been visited.
-    while let Some((cb, deferred)) = hoisted.finished(visits.len()) {
+    while let Some((cb, deferred)) = hoisted.finished(visits.len(), boxes, layout_results) {
       for mut visit in deferred.into_iter().rev() {
         let Some(container) = contents.get(&cb) else {
           continue;
@@ -508,15 +515,18 @@ fn build_layers(
           fragment_index: visit.fragment_index,
         },
       );
-      hoisted.enter((visit.node_id, visit.fragment_index), visits.len());
+      hoisted.enter(
+        (visit.node_id, visit.fragment_index),
+        visits.len(),
+        layout_results,
+      );
     }
     #[cfg(feature = "fragmentation")]
     if let Some(trace) = trace.as_deref_mut()
       && layer.is_none()
-      && layout_results
-        .hoisted_children(visit.node_id)
-        .next()
-        .is_some()
+      && !layout_results
+        .hoisted_children((visit.node_id, visit.fragment_index))
+        .is_empty()
     {
       trace
         .containing_blocks
@@ -619,8 +629,14 @@ fn build_layers(
       collapsed_borders.push(visits.len(), (context_id, borders));
     }
 
-    // A box broken across pages visits only the children each of its fragments holds.
-    let mut children = layout_results.children_in(current, visit.fragment_index);
+    // A box broken across pages visits only the children each of its fragments holds, a hoisted one
+    // from the fragment of its containing block that positioned it.
+    let container_index = |cb: BoxId| {
+      contents
+        .get(&cb)
+        .map_or(visit.fragment_index, |container| container.fragment_index)
+    };
+    let mut children = layout_results.children_in(current, visit.fragment_index, container_index);
     // Flex and grid items paint in order-modified document order, where an out-of-flow child
     // counts as `order: 0`.
     let display = current.context.style.base_data.display;
@@ -669,38 +685,48 @@ fn build_layers(
       },
     );
     let first_child = visits.len();
+    let child_visit = |child: BoxRef<'a>| StackingContextBuildVisit {
+      current: child,
+      node_id: child.id,
+      fragment_index: 0,
+      base: child_base,
+      container_size: child_container_size,
+      state: PropertyState {
+        clip: None,
+        effect: node_properties.contents.effect,
+      },
+      context_id,
+      context_fragment,
+      stacking_id,
+      line_clamp_float_clip,
+      parent_display: Some(current.context.style.base_data.display),
+      is_root: false,
+      inline_layer: None,
+    };
+
+    #[cfg(feature = "fragmentation")]
+    {
+      let containers = layout_results.child_containers(visit.node_id);
+
+      if !containers.is_empty() {
+        hoisted.note_parent(
+          child_visit(current),
+          containers
+            .iter()
+            .filter_map(|cb| Some((*cb, contents.get(cb)?.fragment_index)))
+            .collect(),
+        );
+      }
+      if let Some(trace) = trace.as_deref_mut()
+        && (!containers.is_empty() || children.iter().any(|child| child.is_out_of_flow()))
+      {
+        trace.parents.push(visit.node_id);
+      }
+    }
 
     for child in children.into_iter().rev() {
       let hoisted_cb = layout_results.hoisted_cb(child.id);
-      // A hoisted box belongs to the fragment of its containing block that positioned it.
-      let container_fragment_index = hoisted_cb
-        .and_then(|cb| contents.get(&cb))
-        .map_or(visit.fragment_index, |container| container.fragment_index);
-      #[cfg(feature = "fragmentation")]
-      if let Some(trace) = trace.as_deref_mut()
-        && child.is_out_of_flow()
-      {
-        trace.out_of_flow.push((child.id, visit.node_id));
-      }
-
-      let child_visit = |fragment_index, base, container_size, clip| StackingContextBuildVisit {
-        current: child,
-        node_id: child.id,
-        fragment_index,
-        base,
-        container_size,
-        state: PropertyState {
-          clip,
-          effect: node_properties.contents.effect,
-        },
-        context_id,
-        context_fragment,
-        stacking_id,
-        line_clamp_float_clip,
-        parent_display: Some(current.context.style.base_data.display),
-        is_root: false,
-        inline_layer: None,
-      };
+      let container_fragment_index = hoisted_cb.map_or(visit.fragment_index, container_index);
 
       for child_fragment_index in layout_results.fragments_in(child.id, container_fragment_index) {
         if hoisted_cb.is_some() && !hoisted.claim(child.id, child_fragment_index) {
@@ -718,26 +744,16 @@ fn build_layers(
           None => node_properties.contents.clip,
         };
 
-        visits.push(child_visit(
-          child_fragment_index,
+        visits.push(StackingContextBuildVisit {
+          fragment_index: child_fragment_index,
           base,
-          base_container,
-          clip,
-        ));
-      }
-      #[cfg(feature = "fragmentation")]
-      if let Some(cb) = hoisted_cb
-        && contents.contains_key(&cb)
-      {
-        for (child_fragment_index, cb_fragment_index) in layout_results
-          .fragment_containers(child.id)
-          .filter(|&(_, index)| index > container_fragment_index)
-        {
-          hoisted.defer(
-            (cb, cb_fragment_index),
-            child_visit(child_fragment_index, child_base, child_container_size, None),
-          );
-        }
+          container_size: base_container,
+          state: PropertyState {
+            clip,
+            effect: node_properties.contents.effect,
+          },
+          ..child_visit(child)
+        });
       }
     }
     if !layers.is_empty() {
@@ -971,11 +987,23 @@ impl<T> Default for AfterVisits<T> {
 #[cfg(feature = "fragmentation")]
 #[derive(Default)]
 struct HoistedFragments<'a> {
-  /// By containing block fragment, the visits its hoisted fragments take there.
-  deferred: FxHashMap<(BoxId, usize), Vec<StackingContextBuildVisit<'a>>>,
+  /// The parents visited of boxes other boxes positioned.
+  parents: FxHashMap<BoxId, HoistingParent<'a>>,
   claimed: FxHashSet<(BoxId, usize)>,
-  /// The containing block fragments with deferred visits being visited.
+  /// The fragments of containing blocks being visited.
   entered: AfterVisits<(BoxId, usize)>,
+}
+
+/// The first visit of a box whose children other boxes positioned.
+#[cfg(feature = "fragmentation")]
+struct HoistingParent<'a> {
+  /// How many such boxes were visited before it.
+  order: usize,
+  /// What a visit of such a child takes from it.
+  visit: StackingContextBuildVisit<'a>,
+  /// The fragments of the children's containing blocks being visited then. It visits the children
+  /// they hold itself, and leaves those of later ones to them.
+  containers: SmallVec<[(BoxId, usize); 2]>,
 }
 
 #[cfg(feature = "fragmentation")]
@@ -985,24 +1013,73 @@ impl<'a> HoistedFragments<'a> {
     self.claimed.insert((node, fragment_index))
   }
 
-  fn defer(&mut self, container: (BoxId, usize), visit: StackingContextBuildVisit<'a>) {
-    self.deferred.entry(container).or_default().push(visit);
+  fn note_parent(
+    &mut self,
+    visit: StackingContextBuildVisit<'a>,
+    containers: SmallVec<[(BoxId, usize); 2]>,
+  ) {
+    let order = self.parents.len();
+
+    self.parents.entry(visit.node_id).or_insert(HoistingParent {
+      order,
+      visit,
+      containers,
+    });
   }
 
-  fn enter(&mut self, container: (BoxId, usize), visits_left: usize) {
-    if self.deferred.contains_key(&container) {
+  fn enter(&mut self, container: (BoxId, usize), visits_left: usize, results: &LayoutResults) {
+    if !results.hoisted_children(container).is_empty() {
       self.entered.push(visits_left, container);
     }
   }
 
-  /// The containing block whose boxes are done with `visits_len` visits left, and the visits
-  /// deferred to its fragment that no parent claimed.
-  fn finished(&mut self, visits_len: usize) -> Option<(BoxId, Vec<StackingContextBuildVisit<'a>>)> {
+  /// The containing block whose boxes are done with `visits_len` visits left, and the visits of
+  /// the boxes its fragment positioned that no parent claimed, each from its parent's.
+  fn finished(
+    &mut self,
+    visits_len: usize,
+    boxes: &'a Boxes,
+    results: &LayoutResults,
+  ) -> Option<(BoxId, Vec<StackingContextBuildVisit<'a>>)> {
     let container = self.entered.pop_done(visits_len)?;
-    let mut deferred = self.deferred.remove(&container).unwrap_or_default();
+    let mut deferred = Vec::new();
 
-    deferred.retain(|visit| self.claimed.insert((visit.node_id, visit.fragment_index)));
-    Some((container.0, deferred))
+    for &id in results.hoisted_children(container) {
+      let child = boxes.get(id);
+      let Some(HoistingParent { order, visit, .. }) = child
+        .layout_parent()
+        .and_then(|parent| self.parents.get(&parent.id))
+        .filter(|parent| {
+          parent
+            .containers
+            .iter()
+            .any(|&(cb, index)| cb == container.0 && index < container.1)
+        })
+      else {
+        continue;
+      };
+
+      for fragment_index in results.fragments_in(id, container.1) {
+        if self.claimed.insert((id, fragment_index)) {
+          deferred.push((
+            *order,
+            StackingContextBuildVisit {
+              current: child,
+              node_id: id,
+              fragment_index,
+              ..visit.clone()
+            },
+          ));
+        }
+      }
+    }
+    sort_by_key(&mut deferred, |(order, visit)| {
+      (*order, Reverse(visit.node_id))
+    });
+    Some((
+      container.0,
+      deferred.into_iter().map(|(_, visit)| visit).collect(),
+    ))
   }
 }
 
@@ -1016,11 +1093,13 @@ impl HoistedFragments {
     true
   }
 
-  fn enter(&mut self, _container: (BoxId, usize), _visits_left: usize) {}
+  fn enter(&mut self, _container: (BoxId, usize), _visits_left: usize, _results: &LayoutResults) {}
 
   fn finished<'a>(
     &mut self,
     _visits_len: usize,
+    _boxes: &'a Boxes,
+    _results: &LayoutResults,
   ) -> Option<(BoxId, Vec<StackingContextBuildVisit<'a>>)> {
     None
   }

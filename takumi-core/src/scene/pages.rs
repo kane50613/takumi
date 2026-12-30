@@ -1,5 +1,7 @@
 //! The scenes of a paged layout: which root fragments paint on each page.
 
+use std::collections::hash_map::Entry;
+
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::BuildTrace;
@@ -306,8 +308,10 @@ pub struct PageWindows {
   pub(super) reaches: Vec<PageReach>,
   /// The pages each page's scene needs to paint the boxes they defer to its containing blocks.
   pub(super) needs: Vec<Vec<usize>>,
-  /// By out-of-flow box, the parents whose fragments pages visited, with those pages.
-  pub(super) parents: FxHashMap<BoxId, Vec<(BoxId, usize)>>,
+  /// The boxes with out-of-flow children each page visited, until those ended.
+  pub(super) sources: Vec<Vec<BoxId>>,
+  /// By such a box, the pages that visited it and its out-of-flow children still to end.
+  pub(super) parents: FxHashMap<BoxId, (Vec<usize>, Vec<BoxId>)>,
   /// How many of the first pages were added once their fragments could no longer change.
   pub(super) stable: usize,
   /// The layers that measured the last two pages, which the scene painting one of them is built
@@ -338,10 +342,16 @@ impl PageWindows {
     self.reaches.truncate(stable);
     self.needs.truncate(stable);
     self.measured.retain(|(page, _)| *page < stable);
-    self.parents.retain(|_, parents| {
-      parents.retain(|&(_, page)| page < stable);
-      !parents.is_empty()
-    });
+    for parent in self.sources.drain(stable..).flatten() {
+      if let Entry::Occupied(mut held) = self.parents.entry(parent) {
+        let pages = &mut held.get_mut().0;
+
+        pages.truncate(pages.partition_point(|&page| page < stable));
+        if pages.is_empty() {
+          held.remove();
+        }
+      }
+    }
     while self.reaches.len() < laid {
       self.add_page(boxes, layout, sizes)?;
     }
@@ -369,30 +379,45 @@ impl PageWindows {
     let mut reach = layers.reach(markers);
     // Every fragment of a parent visits the boxes it hoists, so this page reaches those of the
     // parents it visits itself.
-    let reached: FxHashSet<BoxId> = trace.out_of_flow.iter().map(|&(child, _)| child).collect();
+    let reached: FxHashSet<BoxId> = trace.parents.iter().copied().collect();
     // A box an earlier page's parent of it hoisted to a fragment of its containing block this page
     // visited paints with this page, wherever the parent is.
-    let mut needs: Vec<usize> = trace
+    let unreached: FxHashSet<BoxId> = trace
       .containing_blocks
       .iter()
       .flat_map(|&(container, fragment_index)| {
-        let reached = &reached;
-
         layout
-          .hoisted_children(container)
-          .filter(move |&child| {
-            !reached.contains(&child) && layout.fragments_in(child, fragment_index).next().is_some()
-          })
-          .filter_map(|child| self.parents.get(&child))
-          .flatten()
-          .filter(move |&&(parent, _)| parent != container)
-          .map(|&(_, source)| source)
+          .hoisted_children((container, fragment_index))
+          .iter()
+          .filter(move |&&child| layout.fragment_in(child, fragment_index).is_some())
+          .filter_map(|&child| boxes.get(child).layout_parent())
+          .map(|parent| parent.id)
+          .filter(move |&parent| parent != container)
       })
+      .filter(|parent| !reached.contains(parent))
+      .collect();
+    let mut needs: Vec<usize> = unreached
+      .iter()
+      .filter_map(|parent| self.parents.get(parent))
+      .flat_map(|(pages, _)| pages)
+      .copied()
       .collect();
 
-    for (child, parent) in trace.out_of_flow {
-      self.parents.entry(child).or_default().push((parent, page));
+    for &parent in &reached {
+      let (pages, _) = self.parents.entry(parent).or_insert_with(|| {
+        let children = boxes
+          .get(parent)
+          .laid_out_children()
+          .filter(|child| child.is_out_of_flow())
+          .map(|child| child.id)
+          .collect();
+
+        (Vec::new(), children)
+      });
+
+      pages.push(page);
     }
+    self.sources.push(reached.into_iter().collect());
     needs.sort_unstable();
     needs.dedup();
     self.needs.push(needs);
@@ -460,24 +485,48 @@ impl PageWindows {
     drawn: usize,
     is_complete: impl Fn(BoxId) -> bool,
   ) -> usize {
-    self.parents.retain(|&child, _| !is_complete(child));
-
     let below = sizes.top(drawn.min(sizes.len()));
     // [`Self::refresh`] measures the pages from `stable` on again.
     let drawn = drawn.min(self.stable).min(self.reaches.len());
-    // A laid-out page can still need an earlier parent after the hoisted box ended.
-    let reaches = self.reaches.get(released..).unwrap_or_default();
-    let reaching = reaches
-      .iter()
-      .enumerate()
-      .filter(|(_, reach)| reach.intersects(below, f32::INFINITY))
-      .map(|(page, _)| released + page);
-    let parents = self.parents.values().flatten().map(|&(_, page)| page);
+    let mut kept = Vec::new();
+
+    for page in released..self.reaches.len() {
+      // A laid-out page can still need an earlier parent after the hoisted box ended.
+      if self.reaches[page].intersects(below, f32::INFINITY)
+        || self.holds_open_parent(page, &is_complete)
+      {
+        kept.push(page);
+        // No page before it is left to release.
+        if page == released {
+          break;
+        }
+      }
+    }
 
     self
-      .with_needs(reaching.chain(parents))
+      .with_needs(kept)
       .first()
       .map_or(drawn, |&first| first.min(drawn))
+  }
+
+  /// Whether page `page` visited a box with an out-of-flow child still to end.
+  /// Forgets the boxes and children it finds ended.
+  fn holds_open_parent(&mut self, page: usize, is_complete: &impl Fn(BoxId) -> bool) -> bool {
+    let Some(parents) = self.sources.get_mut(page) else {
+      return false;
+    };
+
+    while let Some(parent) = parents.last() {
+      if let Some((_, children)) = self.parents.get_mut(parent) {
+        while children.pop_if(|&mut child| is_complete(child)).is_some() {}
+        if !children.is_empty() {
+          return true;
+        }
+        self.parents.remove(parent);
+      }
+      parents.pop();
+    }
+    false
   }
 
   /// The pages whose root fragments a scene needs to paint the root fragment of `page`.

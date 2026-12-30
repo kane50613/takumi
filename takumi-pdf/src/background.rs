@@ -211,10 +211,13 @@ impl Emitter<'_> {
         self.draw_svg(svg, &node.context, at, tiling.image_size, size, surface);
         return;
       }
-      let image = self
-        .document
-        .images
-        .get(url, &source, &node.context, self.color_filter.as_ref());
+      let image = self.document.images.get(
+        url,
+        &source,
+        &node.context,
+        self.color_filter.as_ref(),
+        surface.image_sample_size(size),
+      );
       let Some(pdf_image) = self.drawable(url, image) else {
         return;
       };

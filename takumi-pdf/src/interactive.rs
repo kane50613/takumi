@@ -5,6 +5,7 @@ use std::{
   collections::{HashMap, hash_map::Entry},
   iter::once,
   str::from_utf8,
+  sync::Arc,
 };
 use takumi_core::layout::tree::LayoutResults;
 
@@ -38,12 +39,32 @@ use crate::{
 
 /// A hyperlink box in content coordinates.
 pub(crate) struct LinkTarget {
-  uri: String,
+  uri: Arc<LinkUri>,
   rect: Rect<f32>,
   /// The source node's box, so the annotation can join that node's `Link` element.
   node: BoxId,
   /// Whether a repeated fragment, such as a table header on a later page, paints this link.
   repeated: bool,
+}
+
+struct LinkUri {
+  original: Arc<str>,
+  fragment: Option<String>,
+}
+
+impl LinkUri {
+  fn new(original: Arc<str>) -> Self {
+    let fragment = original.strip_prefix('#').map(percent_decode);
+    Self { original, fragment }
+  }
+
+  fn shared(uri: Arc<str>, uris: &mut FxHashMap<*const str, Arc<Self>>) -> Arc<Self> {
+    Arc::clone(
+      uris
+        .entry(Arc::as_ptr(&uri))
+        .or_insert_with(|| Arc::new(Self::new(uri))),
+    )
+  }
 }
 
 /// Link, heading and anchor targets collected from one tree.
@@ -421,7 +442,7 @@ fn collect_paint_links(scene: SceneView<'_>, paint: &NodePaint, links: &mut Vec<
   match painted.source.href().filter(|uri| allowed_link_uri(uri)) {
     // The whole box is one link; per-run collection would double-annotate it.
     Some(uri) => links.push(LinkTarget {
-      uri: uri.to_string(),
+      uri: Arc::new(LinkUri::new(Arc::from(uri))),
       rect: painted.rect,
       node: painted.node.id,
       repeated: painted.repeated,
@@ -511,6 +532,7 @@ fn collect_inline_links(
   let Some(items) = OwnContent::of_paint(scene, node, paint).fragment_items(&font_style) else {
     return;
   };
+  let mut uris = FxHashMap::default();
   for run in items.measure_runs(node) {
     let Some(uri) = run.link.filter(|uri| allowed_link_uri(uri)) else {
       continue;
@@ -527,7 +549,7 @@ fn collect_inline_links(
     };
 
     links.push(LinkTarget {
-      uri: uri.to_string(),
+      uri: LinkUri::shared(uri, &mut uris),
       rect,
       node: node.id,
       repeated,
@@ -563,12 +585,12 @@ pub(crate) fn add_link_annotations<'l>(
 
     // A fragment that matches no element is dropped: the annotation would be a
     // clickable box that goes nowhere.
-    let target = match link.uri.strip_prefix('#') {
-      Some(id) => match anchor(&percent_decode(id)) {
+    let target = match link.uri.fragment.as_deref() {
+      Some(id) => match anchor(id) {
         Some(destination) => Target::Destination(destination),
         None => continue,
       },
-      None => Target::Uri(&link.uri),
+      None => Target::Uri(&link.uri.original),
     };
     // A repeated fragment is an artifact, and its paths do not join the tag tree.
     let tags = tags.as_deref_mut().filter(|_| !link.repeated);
@@ -577,7 +599,7 @@ pub(crate) fn add_link_annotations<'l>(
       target,
       // Tagged output requires alt text on link annotations; the target URI
       // is the honest description available.
-      tags.is_some().then_some(link.uri.as_str()),
+      tags.is_some().then_some(link.uri.original.as_ref()),
     );
 
     match tags {
@@ -588,5 +610,26 @@ pub(crate) fn add_link_annotations<'l>(
       }
       None => page.add_annotation(annotation),
     }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use std::sync::Arc;
+
+  use rustc_hash::FxHashMap;
+
+  use super::LinkUri;
+
+  #[test]
+  fn runs_of_one_link_share_the_decoded_fragment() {
+    let uri: Arc<str> = Arc::from("#section%201");
+    let mut uris = FxHashMap::default();
+    let first = LinkUri::shared(Arc::clone(&uri), &mut uris);
+    let second = LinkUri::shared(uri, &mut uris);
+
+    assert!(Arc::ptr_eq(&first, &second));
+    assert_eq!(first.fragment.as_deref(), Some("section 1"));
+    assert_eq!(first.original.as_ref(), "#section%201");
   }
 }

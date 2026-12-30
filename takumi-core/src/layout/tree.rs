@@ -407,15 +407,6 @@ impl<'r> LayoutTree<'r> {
     self.results.node(node)
   }
 
-  #[cfg(test)]
-  pub(in crate::layout) fn hoisted_children_of(&self, node: BoxId) -> &[BoxId] {
-    self
-      .results
-      .hoisted_children
-      .get(&node)
-      .map_or(&[], Vec::as_slice)
-  }
-
   pub(crate) fn node_state(&self, node: BoxId) -> &LayoutInput<'r> {
     &self.nodes[usize::from(node)]
   }
@@ -433,14 +424,8 @@ impl<'r> LayoutTree<'r> {
     if fragment_index == 1 && self.output(node).child_links.is_none() {
       let mut links = Box::<ChildLinks>::default();
       for child in self.results.children_of(self.boxes.get(node)) {
-        let output = self.output(child.id);
-
-        if output.hoisted_cb.is_some() {
-          links.link_hoisted(child.id);
-        } else {
-          for placed in &output.fragments {
-            links.link(placed.container_fragment_index, child.id);
-          }
+        for placed in &self.output(child.id).fragments {
+          links.link(placed.container_fragment_index, child.id);
         }
       }
       self.results.node_mut(node).child_links = Some(links);

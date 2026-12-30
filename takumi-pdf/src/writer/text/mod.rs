@@ -11,6 +11,7 @@ pub(crate) mod glyph;
 pub(crate) mod group;
 pub(crate) mod type3;
 
+pub(crate) use font::Codepoints;
 pub use font::*;
 pub use glyph::*;
 

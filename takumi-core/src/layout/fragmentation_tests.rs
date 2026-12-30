@@ -14,7 +14,7 @@ use crate::{
     paged_layout_oracles as oracles,
     tree::{BoxId, BoxRef, Boxes, LayoutResults, LayoutTree},
   },
-  page_stream::PageStream,
+  page_stream::{PageStream, SETTLED_PAGES},
   paint_property::ClipKind,
   resources::font::Fonts,
   scene::{NodePaint, PagedScene, PaintItemKind, Scene},
@@ -1739,6 +1739,36 @@ fn a_background_image_keeps_its_pages_open_until_it_ends() {
       "{background}"
     );
   }
+}
+
+/// Each page paints from its own fragments alone, whatever boxes their parent holds on others.
+#[test]
+fn many_boxes_positioned_on_the_first_page_leave_the_others_alone() {
+  let positioned = (0..8_000).map(|_| div("positioned", []));
+  let body = div(
+    "block",
+    [div("block tall", [])]
+      .into_iter()
+      .chain(positioned)
+      .collect::<Vec<_>>(),
+  );
+  let tree = render(
+    root([body]),
+    ".tall { height: 120000px } .positioned { position: absolute; top: 0; height: 1px }",
+  );
+  let mut stream = PageStream::new(&tree, page(20.0), usize::MAX);
+
+  loop {
+    let settled = stream.advance(SETTLED_PAGES).expect("page lays out");
+
+    for page in settled.pages {
+      assert_eq!(stream.pages_of(page), [page]);
+    }
+    if !settled.laid {
+      break;
+    }
+  }
+  assert_eq!(stream.page_count(), 6_000);
 }
 
 /// An absolute box the page areas go on laying out keeps its pages open until it ends when it
