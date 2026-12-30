@@ -1,5 +1,7 @@
 //! Draws flattened SVG ops onto a writer surface, leaving out a group's SVG filters.
 
+use std::sync::Arc;
+
 use takumi_core::{
   geometry::{Point, Size},
   resources::image::{SvgFill, SvgGradient, SvgImageData, SvgOp, SvgOpPaint, SvgStrokeStyle},
@@ -11,10 +13,10 @@ use crate::{
   paint::{bitmap_image, draw_stream, normalized, pdf_path},
   raster::embedded_image,
   writer::{
-    color::rgb,
+    color::Color as PdfColor,
     image::Image as PdfImage,
     mask::Mask,
-    paint::{Fill, LinearGradient, Paint, Pattern, RadialGradient, Stop, Stroke},
+    paint::{Fill, Gradient, GradientLine, Paint, Pattern, Stop, Stroke},
     surface::Surface,
   },
 };
@@ -125,11 +127,11 @@ impl<'a> SvgPainter<'a> {
   }
 
   /// `color` and `opacity` as the filter leaves them.
-  fn filtered_color(&self, color: Color, opacity: f32) -> (rgb::Color, f32) {
+  fn filtered_color(&self, color: Color, opacity: f32) -> (PdfColor, f32) {
     let [red, green, blue, alpha] = filtered(self.filter, color);
 
     (
-      rgb::Color::new(red, green, blue),
+      PdfColor([red, green, blue]),
       opacity * f32::from(alpha) / 255.0,
     )
   }
@@ -140,65 +142,55 @@ impl<'a> SvgPainter<'a> {
       SvgOpPaint::Color(color) => {
         let (color, opacity) = self.filtered_color(*color, opacity);
 
-        (color.into(), opacity)
+        (Paint::Color(color), opacity)
       }
       SvgOpPaint::Linear {
         start,
         end,
         gradient,
-      } => (
-        LinearGradient {
-          x1: start.x,
-          y1: start.y,
-          x2: end.x,
-          y2: end.y,
-          transform: gradient.transform,
-          spread_method: gradient.spread,
-          stops: self.gradient_stops(gradient),
-        }
-        .into(),
-        opacity,
-      ),
+      } => {
+        let line = GradientLine::Linear {
+          start: *start,
+          end: *end,
+        };
+
+        (self.gradient(line, gradient), opacity)
+      }
       SvgOpPaint::Radial {
         center,
         radius,
         focal,
         focal_radius,
         gradient,
-      } => (
-        RadialGradient {
-          cx: center.x,
-          cy: center.y,
-          cr: *radius,
-          fx: focal.x,
-          fy: focal.y,
-          fr: *focal_radius,
-          transform: gradient.transform,
-          stops: self.gradient_stops(gradient),
-        }
-        .into(),
-        opacity,
-      ),
+      } => {
+        let line = GradientLine::Radial {
+          focal: *focal,
+          focal_radius: *focal_radius,
+          center: *center,
+          radius: *radius,
+        };
+
+        (self.gradient(line, gradient), opacity)
+      }
       SvgOpPaint::Pattern {
         ops,
         transform,
         width,
         height,
       } => (
-        Pattern {
+        Paint::Pattern(Arc::new(Pattern {
           stream: draw_stream(surface, |tile| self.draw_ops(tile, ops)),
           transform: *transform,
           width: *width,
           height: *height,
-        }
-        .into(),
+        })),
         opacity,
       ),
     }
   }
 
-  fn gradient_stops(&self, gradient: &SvgGradient) -> Vec<Stop> {
-    gradient
+  fn gradient(&self, line: GradientLine, gradient: &SvgGradient) -> Paint {
+    let stops = gradient
       .stops
       .iter()
       .map(|stop| {
@@ -206,11 +198,18 @@ impl<'a> SvgPainter<'a> {
 
         Stop {
           offset: normalized(stop.offset),
-          color: color.into(),
+          color,
           opacity: normalized(opacity),
         }
       })
-      .collect()
+      .collect();
+
+    Paint::Gradient(Gradient {
+      line,
+      spread: gradient.spread,
+      transform: gradient.transform,
+      stops,
+    })
   }
 }
 

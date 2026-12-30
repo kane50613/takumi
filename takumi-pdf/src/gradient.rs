@@ -12,13 +12,10 @@ use crate::{
   filter::{ColorFilter, filtered},
   paint::normalized,
   writer::{
-    color::rgb,
+    color::Color as PdfColor,
     geom::rotation_at,
     num::NormalizedF32,
-    paint::{
-      LinearGradient as PdfLinearGradient, Paint, RadialGradient as PdfRadialGradient, Stop,
-      SweepGradient,
-    },
+    paint::{Gradient, GradientLine as PdfGradientLine, Paint, Stop},
   },
 };
 
@@ -40,42 +37,45 @@ impl GradientTile<'_> {
     let gradient =
       ResolvedGradient::new(image, self.size, context.zoom(), context.current_color())?;
 
-    match gradient.line {
-      GradientLine::Linear { start, end } => self.linear(&gradient, self.at + start, self.at + end),
+    let (line, transform) = match gradient.line {
+      GradientLine::Linear { start, end } => {
+        return self.linear(&gradient, self.at + start, self.at + end);
+      }
       GradientLine::Radial { center, radii } => {
         let center = self.at + center;
-        let extent = radii.width.max(1e-6);
-        let paint = PdfRadialGradient {
-          fx: 0.0,
-          fy: 0.0,
-          fr: 0.0,
-          cx: 0.0,
-          cy: 0.0,
-          cr: extent,
-          transform: self.space
-            * Affine::translation(center.x, center.y)
-            * Affine::scale(1.0, radii.height.max(1e-6) / extent),
-          // PDF radial shadings cannot repeat.
-          stops: self.stops(&gradient.stops_between(0.0, 1.0)),
-        };
+        let radius = radii.width.max(1e-6);
 
-        Some((paint.into(), None))
+        (
+          PdfGradientLine::Radial {
+            focal: Point::ZERO,
+            focal_radius: 0.0,
+            center: Point::ZERO,
+            radius,
+          },
+          Affine::translation(center.x, center.y)
+            * Affine::scale(1.0, radii.height.max(1e-6) / radius),
+        )
       }
       GradientLine::Conic { center, from } => {
-        let Point { x: cx, y: cy } = self.at + center;
-        let paint = SweepGradient {
-          cx,
-          cy,
-          start_angle: 0.0,
-          end_angle: 360.0,
-          transform: self.space * rotation_at(from - 90.0, cx, cy),
-          spread_method: SpreadMethod::Pad,
-          stops: self.stops(&gradient.stops_between(0.0, 1.0)),
-        };
+        let center = self.at + center;
 
-        Some((paint.into(), None))
+        (
+          PdfGradientLine::Sweep {
+            center,
+            angles: [0.0, 360.0],
+          },
+          rotation_at(from - 90.0, center.x, center.y),
+        )
       }
-    }
+    };
+    let paint = Gradient {
+      line,
+      spread: SpreadMethod::Pad,
+      transform: self.space * transform,
+      stops: self.stops(&gradient.stops_between(0.0, 1.0)),
+    };
+
+    Some((Paint::Gradient(paint), None))
   }
 
   fn linear(
@@ -123,18 +123,15 @@ impl GradientTile<'_> {
       clip = builder.finish();
     }
 
-    let [from, to] = [even.start, even.end].map(|at| start.lerp(end, at));
-    let paint = PdfLinearGradient {
-      x1: from.x,
-      y1: from.y,
-      x2: to.x,
-      y2: to.y,
+    let [start, end] = [even.start, even.end].map(|at| start.lerp(end, at));
+    let paint = Gradient {
+      line: PdfGradientLine::Linear { start, end },
+      spread: even.spread,
       transform: self.space,
-      spread_method: even.spread,
       stops,
     };
 
-    Some((paint.into(), clip))
+    Some((Paint::Gradient(paint), clip))
   }
 
   /// Writer stops as the filter leaves them.
@@ -146,7 +143,7 @@ impl GradientTile<'_> {
 
         Stop {
           offset: NormalizedF32::new(stop.offset.clamp(0.0, 1.0)).unwrap_or(NormalizedF32::ZERO),
-          color: rgb::Color::new(red, green, blue).into(),
+          color: PdfColor([red, green, blue]),
           opacity: normalized(f32::from(alpha) / 255.0),
         }
       })

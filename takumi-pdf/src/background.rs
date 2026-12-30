@@ -1,5 +1,7 @@
 //! Background and mask layers of a box.
 
+use std::sync::Arc;
+
 #[cfg(all(feature = "svg", feature = "images"))]
 use takumi_core::resources::image::ImageSource;
 #[cfg(feature = "images")]
@@ -26,7 +28,6 @@ use crate::{
   options::PT_PER_PX,
   paint::{draw_stream, fill_from_rgba, shape_path},
   writer::{
-    color::rgb,
     mask::Mask,
     num::NormalizedF32,
     paint::{Fill, Paint, Pattern},
@@ -172,13 +173,12 @@ impl Emitter<'_> {
     let step = tiling.step();
 
     surface.set_fill(Some(Fill {
-      paint: Pattern {
+      paint: Paint::Pattern(Arc::new(Pattern {
         stream,
         transform: Affine::translation(origin.x + tiling.phase.x, origin.y + tiling.phase.y),
         width: step.width,
         height: step.height,
-      }
-      .into(),
+      })),
       opacity: NormalizedF32::ONE,
       rule: FillRule::NonZero,
     }));
@@ -321,11 +321,7 @@ impl Emitter<'_> {
       return;
     };
     let fill_cover = |surface: &mut Surface, level: u8| {
-      surface.set_fill(Some(Fill {
-        paint: rgb::Color::new(level, level, level).into(),
-        opacity: NormalizedF32::ONE,
-        rule: FillRule::NonZero,
-      }));
+      surface.set_fill(Some(fill_from_rgba([level, level, level, 255], 1.0)));
       surface.set_stroke(None);
       surface.draw_path(&cover);
     };
@@ -438,15 +434,12 @@ impl Emitter<'_> {
       );
     });
 
-    Some(
-      Pattern {
-        stream,
-        transform: Affine::translation(origin.x + first_x, origin.y + first_y),
-        width,
-        height,
-      }
-      .into(),
-    )
+    Some(Paint::Pattern(Arc::new(Pattern {
+      stream,
+      transform: Affine::translation(origin.x + first_x, origin.y + first_y),
+      width,
+      height,
+    })))
   }
 
   /// The paints `background`, `node`'s laid over `frame`, fills glyphs with: its colour, then

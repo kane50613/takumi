@@ -1,7 +1,7 @@
 use crate::{
   glyph::PdfGlyph,
   writer::{
-    color::rgb,
+    color::Color,
     text::{Font, FontContainer, PDFGlyph, cid::Cid, type3::ColoredGlyph},
   },
 };
@@ -15,7 +15,7 @@ pub(crate) struct Mapped<'a> {
   pub actual: bool,
 }
 impl FontContainer {
-  fn map<'a>(&mut self, glyph: &'a PdfGlyph, color: rgb::Color, text: &str) -> Mapped<'a> {
+  fn map<'a>(&mut self, glyph: &'a PdfGlyph, color: Color, text: &str) -> Mapped<'a> {
     let key = ColoredGlyph::new(glyph.id, color);
     let (code, actual) = if let Some(cid) = self.cached_cid(glyph.id) {
       self.cid_font.map(cid, text)
@@ -40,7 +40,7 @@ impl FontContainer {
     &mut self,
     glyphs: &'a [PdfGlyph],
     text: &str,
-    color: rgb::Color,
+    color: Color,
     reversed: bool,
   ) -> SmallVec<[Mapped<'a>; 16]> {
     let mut mapped = SmallVec::new();

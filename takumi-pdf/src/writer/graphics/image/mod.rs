@@ -8,11 +8,10 @@ use self::{jpeg::JpegHeader, png::PngData};
 use std::{
   fmt::{Debug, Formatter},
   hash::{Hash, Hasher},
-  ops::DerefMut,
   sync::Arc,
 };
 
-use pdf_writer::{Dict, Filter, Finish, Name, Ref, Str};
+use pdf_writer::{Filter, Finish, Name, Ref, Str};
 use takumi_core::resources::{
   image::DecodeFailure,
   png_reader::{ColorType, PngReader},
@@ -24,12 +23,12 @@ use crate::writer::{
   configure::ValidationError,
   error::WriterError,
   graphics::{
-    color::{DEVICE_GRAY, DeviceColorSpace, luma, rgb},
+    color::ColorSpace,
     icc::{ICCBasedColorSpace, ICCProfile},
   },
-  serialize::{Cacheable, MaybeDeviceColorSpace, SerializeContext},
+  serialize::{Cacheable, SerializeContext},
   stream::{Compressor, deflate_encode},
-  util::{NameExt, SipHashable, stable_hash128},
+  util::{SipHashable, stable_hash128},
 };
 
 /// The number of bits per color component.
@@ -46,27 +45,6 @@ impl BitsPerComponent {
     match self {
       BitsPerComponent::Eight => 8,
       BitsPerComponent::Sixteen => 16,
-    }
-  }
-}
-
-/// The color space of the image.
-#[derive(Debug, Hash, Eq, PartialEq, Copy, Clone)]
-pub enum ImageColorspace {
-  /// The RGB color space.
-  Rgb,
-  /// The luma color space.
-  Luma,
-  /// The CMYK color space.
-  Cmyk,
-}
-
-impl ImageColorspace {
-  fn num_components(&self) -> u8 {
-    match self {
-      ImageColorspace::Luma => 1,
-      ImageColorspace::Rgb => 3,
-      ImageColorspace::Cmyk => 4,
     }
   }
 }
@@ -103,7 +81,7 @@ struct ImageMetadata {
   /// The size the file stores, which the XObject takes.
   size: (u32, u32),
   orientation: Orientation,
-  color_space: ImageColorspace,
+  color_space: ColorSpace,
   icc: Option<ICCProfile>,
 }
 
@@ -119,7 +97,7 @@ impl ImageRepr {
     self.metadata.size
   }
 
-  fn color_space(&self) -> ImageColorspace {
+  fn color_space(&self) -> ColorSpace {
     self.metadata.color_space
   }
 }
@@ -246,7 +224,7 @@ impl Image {
     let metadata = ImageMetadata {
       size: (width, height),
       orientation: Orientation::default(),
-      color_space: ImageColorspace::Rgb,
+      color_space: ColorSpace::Rgb,
       icc: None,
     };
 
@@ -288,7 +266,7 @@ impl Image {
     self.0.metadata.orientation
   }
 
-  fn color_space(&self) -> ImageColorspace {
+  fn color_space(&self) -> ColorSpace {
     self.0.color_space()
   }
 }
@@ -311,23 +289,13 @@ impl Cacheable for Image {
       sc.register_validation_error(ValidationError::ImageInterpolation);
     }
 
-    let cs = {
-      let cs = match self.color_space() {
-        ImageColorspace::Rgb => rgb::color_space(sc.serialize_settings().no_device_cs()).into(),
-        ImageColorspace::Luma => luma::color_space(sc.serialize_settings().no_device_cs()).into(),
-        // A device-independent PDF, such as PDF/A, needs a CMYK profile no image is given.
-        ImageColorspace::Cmyk => {
-          if sc.serialize_settings().no_device_cs() {
-            sc.register_validation_error(ValidationError::MissingCMYKProfile);
-          }
+    let space = self.color_space();
 
-          DeviceColorSpace::Cmyk.into()
-        }
-      };
+    if space == ColorSpace::Cmyk && sc.serialize_settings().no_device_cs() {
+      sc.register_validation_error(ValidationError::MissingCMYKProfile);
+    }
 
-      sc.register_colorspace(cs)
-    };
-
+    let icc_ref = icc_ref.or_else(|| sc.icc_space(space));
     let repr = match &self.0.inner {
       Ok(repr) => repr,
       Err(error) => {
@@ -338,31 +306,25 @@ impl Cacheable for Image {
     };
 
     let alpha_mask = match repr {
-      Repr::Sampled(sampled) => {
-        sampled.alpha_channel.as_ref().map(|mask_data| {
-          let soft_mask_id = sc.new_ref();
-          let mut chunk = sc.new_chunk();
+      Repr::Sampled(sampled) => sampled.alpha_channel.as_ref().map(|mask_data| {
+        let soft_mask_id = sc.new_ref();
+        let mut chunk = sc.new_chunk();
 
-          let mut s_mask = chunk.image_xobject(soft_mask_id, &[]);
-          s_mask.filter(Filter::FlateDecode);
-          s_mask.width(self.size().0 as i32);
-          s_mask.height(self.size().1 as i32);
-          s_mask.pair(
-            Name(b"ColorSpace"),
-            // Mask color space must be device gray -- see Table 145.
-            DEVICE_GRAY.to_pdf_name(),
-          );
+        let mut s_mask = chunk.image_xobject(soft_mask_id, &[]);
+        s_mask.filter(Filter::FlateDecode);
+        s_mask.width(self.size().0 as i32);
+        s_mask.height(self.size().1 as i32);
+        ColorSpace::Gray.write(None, s_mask.insert(Name(b"ColorSpace")));
 
-          if self.0.interpolate {
-            s_mask.interpolate(true);
-          }
+        if self.0.interpolate {
+          s_mask.interpolate(true);
+        }
 
-          s_mask.bits_per_component(repr.bits_per_component() as i32);
-          s_mask.finish();
-          sc.output.stream(chunk, mask_data);
-          soft_mask_id
-        })
-      }
+        s_mask.bits_per_component(repr.bits_per_component() as i32);
+        s_mask.finish();
+        sc.output.stream(chunk, mask_data);
+        soft_mask_id
+      }),
       Repr::Jpeg(_) | Repr::Png(..) => None,
     };
 
@@ -391,11 +353,15 @@ impl Cacheable for Image {
     if let Repr::Png(png, data) = repr
       && let Some(palette) = png.palette(data.as_ref())
     {
-      set_indexed_colorspace(icc_ref, cs, palette, image_x_object.deref_mut());
-    } else if let Some(icc_ref) = icc_ref {
-      image_x_object.pair(Name(b"ColorSpace"), icc_ref);
+      let mut indexed = image_x_object.insert(Name(b"ColorSpace")).array();
+
+      indexed.item(Name(b"Indexed"));
+      space.write(icc_ref, indexed.push());
+      indexed.item((palette.len() / 3 - 1) as i32);
+      indexed.item(Str(palette));
+      indexed.finish();
     } else {
-      cs.write(image_x_object.deref_mut().insert(Name(b"ColorSpace")));
+      space.write(icc_ref, image_x_object.insert(Name(b"ColorSpace")));
     }
 
     if self.0.interpolate {
@@ -409,7 +375,7 @@ impl Cacheable for Image {
     // marker.
     if let Repr::Jpeg(j) = repr {
       if j.invert_cmyk {
-        image_x_object.decode([1.0, 0.0].repeat(self.color_space().num_components() as usize));
+        image_x_object.decode([1.0, 0.0].repeat(self.color_space().components() as usize));
       }
     }
 
@@ -443,10 +409,10 @@ fn png_metadata(data: &[u8], orientation: Orientation) -> Result<ImageMetadata, 
   })
 }
 
-fn png_color_space(color_type: ColorType) -> ImageColorspace {
+fn png_color_space(color_type: ColorType) -> ColorSpace {
   match color_type {
-    ColorType::Grayscale | ColorType::GrayscaleAlpha => ImageColorspace::Luma,
-    ColorType::Rgb | ColorType::Rgba | ColorType::Indexed => ImageColorspace::Rgb,
+    ColorType::Grayscale | ColorType::GrayscaleAlpha => ColorSpace::Gray,
+    ColorType::Rgb | ColorType::Rgba | ColorType::Indexed => ColorSpace::Rgb,
   }
 }
 
@@ -461,7 +427,7 @@ fn decode_png(data: Data) -> Result<Repr, String> {
   }
 
   let mut pixels = reader.read_rgba().map_err(|error| error.to_string())?;
-  let color = if png_color_space(reader.header.color_type) == ImageColorspace::Luma {
+  let color = if png_color_space(reader.header.color_type) == ColorSpace::Gray {
     // Each gray level is repeated in the three color channels.
     let count = pixels.len() / 4;
     for pixel in 0..count {
@@ -482,8 +448,8 @@ fn read_16_bit(reader: &mut PngReader<'_>) -> Result<Repr, DecodeFailure> {
   let width = reader.size().0 as usize;
   let has_alpha = reader.has_alpha();
   let color = match png_color_space(reader.header.color_type) {
-    ImageColorspace::Luma if has_alpha => ColorType::GrayscaleAlpha,
-    ImageColorspace::Luma => ColorType::Grayscale,
+    ColorSpace::Gray if has_alpha => ColorType::GrayscaleAlpha,
+    ColorSpace::Gray => ColorType::Grayscale,
     _ if has_alpha => ColorType::Rgba,
     _ => ColorType::Rgb,
   };
@@ -509,32 +475,12 @@ fn read_16_bit(reader: &mut PngReader<'_>) -> Result<Repr, DecodeFailure> {
   Ok(Repr::sampled(pixels, color, BitsPerComponent::Sixteen))
 }
 
-fn set_indexed_colorspace(
-  icc_ref: Option<Ref>,
-  base: MaybeDeviceColorSpace,
-  palette: &[u8],
-  target: &mut Dict,
-) {
-  let mut color_space = target.insert(Name(b"ColorSpace")).array();
-  color_space.item(Name(b"Indexed"));
-
-  if let Some(icc_ref) = icc_ref {
-    color_space.item(icc_ref);
-  } else {
-    base.write(color_space.push());
-  }
-
-  color_space.item((palette.len() / 3 - 1) as i32);
-  color_space.item(Str(palette));
-  color_space.finish();
-}
-
 fn jpeg_metadata(data: &[u8]) -> Result<(ImageMetadata, bool), String> {
   let header = JpegHeader::read(data)?;
   let color_space = match header.components {
-    1 => ImageColorspace::Luma,
-    3 => ImageColorspace::Rgb,
-    4 => ImageColorspace::Cmyk,
+    1 => ColorSpace::Gray,
+    3 => ColorSpace::Rgb,
+    4 => ColorSpace::Cmyk,
     _ => return Err("image has an unknown color space".to_string()),
   };
 
@@ -547,14 +493,14 @@ fn jpeg_metadata(data: &[u8]) -> Result<(ImageMetadata, bool), String> {
         .icc_profile
         .and_then(|profile| get_icc_profile_type(&profile, color_space)),
     },
-    color_space == ImageColorspace::Cmyk,
+    color_space == ColorSpace::Cmyk,
   ))
 }
 
 fn webp_metadata(data: &[u8]) -> Result<ImageMetadata, String> {
   let decoder = WebpReader::new(data).map_err(|e| e.to_string())?;
   let size = decoder.size();
-  let color_space = ImageColorspace::Rgb;
+  let color_space = ColorSpace::Rgb;
   let icc = decoder
     .icc_profile
     .and_then(|d| get_icc_profile_type(d, color_space));
@@ -606,8 +552,8 @@ impl Repr {
   }
 }
 
-fn get_icc_profile_type(data: &[u8], color_space: ImageColorspace) -> Option<ICCProfile> {
-  ICCProfile::new(data, color_space.num_components())
+fn get_icc_profile_type(data: &[u8], color_space: ColorSpace) -> Option<ICCProfile> {
+  ICCProfile::new(data, color_space.components())
 }
 
 #[cfg(test)]
