@@ -124,6 +124,7 @@ macro_rules! shadow {
         self.offset_x.list_bytes()
           + self.offset_y.list_bytes()
           + self.blur_radius.list_bytes()
+          + self.color.list_bytes()
           $(+ self.$spread.list_bytes())?
       }
 

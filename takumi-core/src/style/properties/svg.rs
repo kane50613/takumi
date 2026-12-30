@@ -12,6 +12,7 @@ use crate::{
     ColorInput, ComputedValue, FromCss, Length, NonNegative, ParseMode, ParseResult, SizingContext,
     ToCss, ValueError, ValueParser, discrete, impl_css_enum, impl_length_variant,
     interpolate_repeated_list, lerp, parse_nested_block, unexpected_token,
+    values::traits::unshared_bytes,
   },
 };
 
@@ -98,7 +99,10 @@ impl ComputedValue for SvgPaint {
   }
 
   fn list_bytes(&self) -> usize {
-    0
+    match self {
+      Self::Color(color) | Self::Url(_, Some(color)) => color.list_bytes(),
+      Self::None | Self::Url(_, None) | Self::ContextFill | Self::ContextStroke => 0,
+    }
   }
 
   fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
@@ -739,7 +743,7 @@ impl SvgPath {
 
 impl ComputedValue for SvgPath {
   fn list_bytes(&self) -> usize {
-    0
+    unshared_bytes(&self.0, |_| 0)
   }
 
   /// Interpolates the absolute commands the path normalizes to, where Blink interpolates the

@@ -540,6 +540,11 @@ pub struct RelativeColorValue {
 }
 
 impl RelativeColorValue {
+  /// The bytes its origin colour has of its own.
+  pub(super) fn list_bytes(&self) -> usize {
+    self.origin_color.list_bytes()
+  }
+
   /// Blink's `ResolveColorValueImpl` for a `CSSRelativeColorValue`.
   pub(crate) fn resolve_color_value(&self, color_scheme: ColorScheme) -> ColorInput {
     let relative_color = Self {

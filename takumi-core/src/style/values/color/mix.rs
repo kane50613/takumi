@@ -26,6 +26,11 @@ pub struct ColorMixValue {
 }
 
 impl ColorMixValue {
+  /// The bytes its colours have of their own.
+  pub(super) fn list_bytes(&self) -> usize {
+    self.color1.list_bytes() + self.color2.list_bytes()
+  }
+
   /// Blink's `CSSColorMixValue::NormalizeMixPercentages`: each colour's share, and the alpha
   /// multiplier.
   fn normalize_percentages(&self) -> ([f64; 2], f32) {
