@@ -46,7 +46,7 @@ pub enum PositionComponent {
 }
 
 impl PositionComponent {
-  fn as_length(&self) -> &Length {
+  pub(crate) fn as_length(&self) -> &Length {
     match self {
       Self::Length(length) => length,
       Self::KeywordX(PositionKeywordX::Center) | Self::KeywordY(PositionKeywordY::Center) => {
