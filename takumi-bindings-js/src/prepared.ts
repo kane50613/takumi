@@ -1,5 +1,10 @@
 import type { FetchOptions, ImageFetchCache, TakumiWarning } from "@takumi-rs/helpers";
-import { type FailedImage, fetchImages, fetchImagesSettled } from "@takumi-rs/helpers/renderer";
+import {
+  DownloadTotal,
+  type FailedImage,
+  fetchImages,
+  fetchImagesSettled,
+} from "@takumi-rs/helpers/renderer";
 import type { Fallback, FallbackAsset, FallbacksLoader } from "./fallbacks";
 import {
   type Awaitable,
@@ -447,6 +452,7 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
     ? { sources: images }
     : images;
   const fetchOptions = { fetch, timeout, maxBytes, allowUrl };
+  const total = new DownloadTotal(maxBytes);
   const provided = await resolveImageLoaders({ sources, cache });
   const state: PreparedState<TSource, TLayout> = openState(
     source,
@@ -495,6 +501,7 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
       fetchCache,
       graphemeImages: new Set(Object.values(state.graphemeImages ?? {})),
       signal,
+      total,
     };
     const { images, failed } = throwOnError
       ? { images: await fetchImages(options), failed: [] }
@@ -548,7 +555,7 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
     first: SourceNeeds | undefined,
     lease: number,
   ): Promise<SourceNeeds | undefined> => {
-    const fetch = { ...state.fontFetch, signal };
+    const fetch = { ...state.fontFetch, signal, total };
     const reach = {
       lease,
       failed,
@@ -698,7 +705,11 @@ export async function renderPrepared<
   const holdFiles = async (lease: number) => {
     const evicted = registry.leaseFontFiles(state.fontFiles, lease);
     const failed = [...state.failedFontFiles];
-    const fetch = { ...state.fontFetch, signal };
+    const fetch = {
+      ...state.fontFetch,
+      signal,
+      total: new DownloadTotal(state.fontFetch.maxBytes),
+    };
     const load = { lease, failed, onWarning };
 
     if (evicted.length > 0) {

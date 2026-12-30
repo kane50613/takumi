@@ -1,4 +1,5 @@
 import { assertAllowed, fetchBody, type FetchLike, type FetchOptions, withinLimit } from "../fetch";
+import type { DownloadTotal } from "./total";
 
 /** Bytes a store keeps for the URL they were requested at. */
 export type StoredDownload = {
@@ -92,7 +93,7 @@ export function defaultStore(fetch: FetchLike = globalThis.fetch): MemoryStore {
  */
 export async function fetchStored(
   url: string,
-  options: FetchOptions & { init?: RequestInit },
+  options: FetchOptions & { init?: RequestInit; total?: DownloadTotal },
   store: MemoryStore,
   maxBytes: number,
 ): Promise<StoredDownload> {

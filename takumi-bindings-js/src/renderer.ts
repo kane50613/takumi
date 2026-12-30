@@ -3,6 +3,7 @@ import {
   asView,
   createFontKey,
   defaultStore,
+  type DownloadTotal,
   extractFontBuffer,
   faceKey,
   fetchImagesSettled,
@@ -115,7 +116,7 @@ export type ResolvedResources = {
  *
  * @internal
  */
-export type FontFetch = FetchOptions & { fetchCache?: ImageFetchCache };
+export type FontFetch = FetchOptions & { fetchCache?: ImageFetchCache; total?: DownloadTotal };
 
 /**
  * How a render loads fonts: leased to `lease`, adding the key or URL of each optional font and
