@@ -746,3 +746,96 @@ fn spanning_cells_that_grow_their_rows_sum_their_own_rows() {
   boxes(table(rows), ".tall { height: 100px }");
   assert!(ROWSPAN_ROW_VISITS.replace(0) <= 10 * CELLS);
 }
+
+/// A row of 150,000 columns and a border in the last row leave the row between without edges.
+#[test]
+fn a_row_without_borders_keeps_no_collapsed_edges() {
+  let wide = row((0..150).map(|index| td(&index.to_string(), "", &[("colspan", "1000")])));
+  let root = table_boxes(
+    table([wide, row([]), row([cell("last", "ruled")])]).with_class_name("table collapse"),
+    ".collapse { border-collapse: collapse; table-layout: fixed; width: 64px } .ruled { border: 1px solid }",
+  );
+  let borders = root.root().table_borders().expect("a table has borders");
+
+  assert!(borders.set_edges(1).is_empty());
+  assert!(borders.edge_count() > 300_000);
+}
+
+/// Cells far to the right push the grid past the array, and leave the near borders as they were.
+#[test]
+fn borders_past_the_array_are_the_ones_the_array_holds() {
+  let near_borders = |far_cells: usize| {
+    let far = (0..far_cells).map(|index| td(&format!("f{index}"), "", &[("colspan", "1000")]));
+    let first = [cell("a", "ruled"), cell("b", "ruled")]
+      .into_iter()
+      .chain(far);
+    let root = table_boxes(
+      table([row(first), row([cell("c", "ruled")])]).with_class_name("table collapse"),
+      ".collapse { border-collapse: collapse } .ruled { border: 1px solid }",
+    );
+    let borders = root.root().table_borders().expect("a table has borders");
+    let near: Vec<_> = (0..3)
+      .flat_map(|row| {
+        borders
+          .set_edges(row)
+          .into_iter()
+          .take_while(|&column| column < 6)
+          .map(|column| {
+            let index = row * borders.edges_per_row + column;
+
+            (
+              row,
+              column,
+              borders.border_width(index),
+              borders.can_paint(index),
+            )
+          })
+          .collect::<Vec<_>>()
+      })
+      .collect();
+
+    (near, borders.edge_count())
+  };
+  let (in_array, small) = near_borders(1);
+  let (past_array, large) = near_borders(600);
+
+  assert!(small < 1 << 20 && large > 1 << 20);
+  assert!(!in_array.is_empty());
+  assert_eq!(in_array, past_array);
+}
+
+#[test]
+fn sparse_table_allocates_no_blocks_for_empty_rows() {
+  let wide = row((0..150).map(|_| td("", "", &[("colspan", "1000")])));
+  let root = table_boxes(
+    table([
+      wide,
+      row([]),
+      row([]),
+      row([]),
+      row([cell("last", "ruled")]),
+    ])
+    .with_class_name("table collapse"),
+    ".collapse { border-collapse: collapse; table-layout: fixed; width: 64px } .ruled { border: 1px solid }",
+  );
+  let borders = root.root().table_borders().unwrap();
+  for row in 1..4 {
+    assert_eq!(borders.block_count(row), 0);
+  }
+  assert_eq!(borders.block_count(4), 1);
+}
+
+#[test]
+fn collapsed_border_blocks_cover_only_occupied_parts_of_a_row() {
+  let first = row([td("a", "", &[("colspan", "1000"), ("rowspan", "530")])]);
+  let rows = std::iter::once(first)
+    .chain((1..531).map(|_| row([])))
+    .chain([row([cell("last", "ruled")])]);
+  let root = table_boxes(
+    table(rows).with_class_name("table collapse"),
+    ".collapse { border-collapse: collapse; table-layout: fixed; width: 64px } .ruled { border: 1px solid }",
+  );
+  let borders = root.root().table_borders().unwrap();
+  assert_eq!(borders.block_count(1), 2000_usize.div_ceil(64));
+  assert_eq!(borders.block_count(530), 0);
+}
