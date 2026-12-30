@@ -84,7 +84,7 @@ impl PdfCall<'_> {
 
       self
         .read_document(node, options, Pass::Render, warnings)?
-        .render(&fonts, self.cache, warnings)
+        .render(&fonts, self.cache)
         .map_err(map_error)
     })
   }
@@ -100,7 +100,7 @@ impl PdfCall<'_> {
       let fonts = self.fonts.for_render(&options.font_scope);
       let rendered = self
         .read_document(node, options, Pass::Render, warnings)?
-        .render_document(&fonts, self.cache, warnings)
+        .render_document(&fonts, self.cache)
         .map_err(map_error)?;
       let output: PdfOutputType = Object::new().unchecked_into();
 
@@ -122,7 +122,7 @@ impl PdfCall<'_> {
       let fonts = self.fonts.for_render(&options.font_scope);
       let measured = self
         .read_document(node, options, Pass::Render, warnings)?
-        .measure(&fonts, self.cache, warnings)
+        .measure(&fonts, self.cache)
         .map_err(map_error)?;
       let size = MeasuredSizeOutput {
         width: measured.width,
@@ -150,7 +150,7 @@ impl PdfCall<'_> {
       );
       let needs = self
         .read_document(node, options, Pass::Needs, warnings)?
-        .needs(&fonts, self.cache, warnings)
+        .needs(&fonts, self.cache)
         .map_err(map_error)?;
 
       to_value(&listed_needs(needs, listed.as_ref())).map_err(map_error)
@@ -166,7 +166,7 @@ impl PdfCall<'_> {
   ) -> Result<Document<BandInput>, Error> {
     let source = read_source(node, self.sources, pass, warnings)?;
 
-    Document::read(source, options, |BandInput(value)| {
+    Document::read(source, options, warnings, |BandInput(value)| {
       match value.as_bool() {
         Some(false) => Ok((Band::Off, Vec::new())),
         Some(true) => Err(Error::new(

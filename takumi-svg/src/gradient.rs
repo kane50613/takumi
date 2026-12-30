@@ -3,7 +3,6 @@
 use std::{
   array::from_fn,
   f32::consts::{SQRT_2, TAU},
-  io,
   sync::Arc,
 };
 
@@ -18,6 +17,7 @@ use takumi_core::{
 
 use crate::{
   Frame, GradientStop, Rgba, SvgDocument,
+  document::Value,
   image::{Drawing, PRESERVE_ASPECT_NONE},
 };
 
@@ -37,34 +37,20 @@ impl<'a, 'd> LayerEmitter<'a, 'd> {
 
   /// Emits resolved background or mask layers, bottom first, over a box whose border box is
   /// `border_box`.
-  pub(crate) fn layers(
-    &mut self,
-    layers: &[BackgroundLayer<'_>],
-    border_box: Frame,
-  ) -> io::Result<()> {
+  pub(crate) fn layers(&mut self, layers: &[BackgroundLayer<'_>], border_box: Frame) {
     for layer in layers {
-      let blend = (layer.blend_mode != BlendMode::Normal)
-        .then(|| {
-          self
-            .doc
-            .begin_blend_group(&layer.blend_mode.to_css_string())
-        })
-        .transpose()?;
+      let depth = self.doc.depth();
 
-      self.layer(layer.image, &layer.tiling, border_box)?;
-      if let Some(blend) = blend {
-        self.doc.end_group(blend)?;
+      if layer.blend_mode != BlendMode::Normal {
+        self.doc.open_blended(&layer.blend_mode.to_css_string());
       }
+
+      self.layer(layer.image, &layer.tiling, border_box);
+      self.doc.close_to(depth);
     }
-    Ok(())
   }
 
-  fn layer(
-    &mut self,
-    image: &BackgroundImage,
-    tiling: &ImageTiling,
-    border_box: Frame,
-  ) -> io::Result<()> {
+  fn layer(&mut self, image: &BackgroundImage, tiling: &ImageTiling, border_box: Frame) {
     let tile = tiling.tile;
     let dest = Frame::new(
       border_box.x + tiling.dest.left,
@@ -90,60 +76,55 @@ impl<'a, 'd> LayerEmitter<'a, 'd> {
         || rect.x + rect.w > dest.x + dest.w
         || rect.y + rect.h > dest.y + dest.h;
 
+      let depth = self.doc.depth();
+
       if overflows {
-        let token = self.doc.begin_clipped_group(&dest.path_data())?;
-        self.tile(image, rect, tiling.image_size)?;
-        return self.doc.end_group(token);
+        self.doc.open_clipped_to(&dest.path_data());
       }
-      return self.tile(image, rect, tiling.image_size);
+      self.tile(image, rect, tiling.image_size);
+      self.doc.close_to(depth);
+      return;
     }
 
     let step = tiling.step();
-    let (token, pattern) = self.doc.begin_pattern(Frame::new(
+    let pattern = self.doc.open_pattern(Frame::new(
       border_box.x + tiling.phase.x,
       border_box.y + tiling.phase.y,
       step.width,
       step.height,
-    ))?;
+    ));
     self.tile(
       image,
       Frame::new(0.0, 0.0, tile.width, tile.height),
       tiling.image_size,
-    )?;
-    self.doc.end_pattern(token)?;
-    self.doc.rect_paint(dest, &pattern)
+    );
+    self.doc.close();
+    self.doc.rect_paint(dest, &pattern);
   }
 
   /// Paints one tile of a layer into `rect`, an image rendered at `image_size` stretched over it.
-  fn tile(
-    &mut self,
-    image: &BackgroundImage,
-    rect: Frame,
-    image_size: Size<f32>,
-  ) -> io::Result<()> {
+  fn tile(&mut self, image: &BackgroundImage, rect: Frame, image_size: Size<f32>) {
     match image {
       BackgroundImage::Linear(_) | BackgroundImage::Radial(_) | BackgroundImage::Conic(_) => {
         self.gradient(image, rect)
       }
       BackgroundImage::Url(url) => self.url(url, rect, image_size),
-      BackgroundImage::None => Ok(()),
+      BackgroundImage::None => {}
     }
   }
 
-  fn url(&mut self, url: &Arc<str>, rect: Frame, image_size: Size<f32>) -> io::Result<()> {
-    let Some(drawing) = Drawing::of_url(url, rect, image_size, self.context, self.doc) else {
-      return Ok(());
-    };
-
-    self.doc.draw(&drawing, rect, PRESERVE_ASPECT_NONE)
+  fn url(&mut self, url: &Arc<str>, rect: Frame, image_size: Size<f32>) {
+    if let Some(drawing) = Drawing::of_url(url, rect, image_size, self.context, self.doc) {
+      self.doc.draw(&drawing, rect, PRESERVE_ASPECT_NONE);
+    }
   }
 
-  fn gradient(&mut self, image: &BackgroundImage, rect: Frame) -> io::Result<()> {
+  fn gradient(&mut self, image: &BackgroundImage, rect: Frame) {
     let context = self.context;
     let size = Size::new(rect.w, rect.h);
     let Some(gradient) = ResolvedGradient::new(image, size, &context.sizing, context.current_color)
     else {
-      return Ok(());
+      return;
     };
     let origin = Point::new(rect.x, rect.y);
 
@@ -172,28 +153,22 @@ impl<'a, 'd> LayerEmitter<'a, 'd> {
           (1.0, radii.height.max(1e-6) / radius),
           repeating,
           &stops,
-        )?
+        )
       }
       GradientLine::Linear { start, end } => {
         let [start, end] = [even.start, even.end].map(|at| origin + start.lerp(end, at));
 
         self
           .doc
-          .linear_gradient((start.x, start.y), (end.x, end.y), repeating, &stops)?
+          .linear_gradient((start.x, start.y), (end.x, end.y), repeating, &stops)
       }
-      GradientLine::Conic { .. } => return Ok(()),
+      GradientLine::Conic { .. } => return,
     };
 
-    self.doc.rect_paint(rect, &paint)
+    self.doc.rect_paint(rect, &paint);
   }
 
-  fn conic(
-    &mut self,
-    gradient: &ResolvedGradient,
-    center: Point<f32>,
-    from: f32,
-    rect: Frame,
-  ) -> io::Result<()> {
+  fn conic(&mut self, gradient: &ResolvedGradient, center: Point<f32>, from: f32, rect: Frame) {
     let Frame { x, y, w, h } = rect;
     // Even the middle of the widest wedge reaches past the corners.
     let radius = [(x, y), (x + w, y), (x, y + h), (x + w, y + h)]
@@ -203,7 +178,7 @@ impl<'a, 'd> LayerEmitter<'a, 'd> {
       * SQRT_2;
     let stops = gradient.stops_between(0.0, 1.0);
     let (Some(first), Some(last)) = (stops.first(), stops.last()) else {
-      return Ok(());
+      return;
     };
     let edges = [
       &[ColorStop {
@@ -217,7 +192,8 @@ impl<'a, 'd> LayerEmitter<'a, 'd> {
       }],
     ]
     .concat();
-    let group = self.doc.begin_clipped_group(&rect.path_data())?;
+
+    self.doc.open_clipped_to(&rect.path_data());
 
     for pair in edges.windows(2) {
       let (start, end) = (pair[0].offset, pair[1].offset);
@@ -254,9 +230,9 @@ impl<'a, 'd> LayerEmitter<'a, 'd> {
         path.close();
         self
           .doc
-          .fill_path(&path.into_string(), fill, FillRule::NonZero)?;
+          .fill_path(Value::Raw(&path.into_string()), fill, FillRule::NonZero);
       }
     }
-    self.doc.end_group(group)
+    self.doc.close();
   }
 }

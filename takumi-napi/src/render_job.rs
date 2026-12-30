@@ -19,29 +19,36 @@ pub(crate) struct RenderJob {
   /// The fonts as they were when the call was made, so a later change leaves this one alone.
   pub(crate) fonts: Arc<Fonts>,
   pub(crate) options: RenderOptions,
+  warnings: Warnings,
 }
 
 impl RenderJob {
-  pub(crate) fn new(source: NodeSource, options: RenderOptions, state: Arc<RendererState>) -> Self {
+  pub(crate) fn new(
+    source: NodeSource,
+    options: RenderOptions,
+    state: Arc<RendererState>,
+    warnings: &Warnings,
+  ) -> Self {
     Self {
       source: Some(source),
       fonts: state.fonts.for_render(&options.font_scope),
       state,
       options,
+      warnings: warnings.clone(),
     }
   }
 
-  pub(crate) fn image(&mut self, pass: Pass, warnings: &Warnings) -> Result<Image<'_>> {
+  pub(crate) fn image(&mut self, pass: Pass) -> Result<Image<'_>> {
     let Some(source) = self.source.take() else {
       return Err(Error::from_reason("this render already used its input"));
     };
-    let (node, css) = source.into_parts(&self.state.sources, pass, warnings)?;
+    let (node, css) = source.into_parts(&self.state.sources, pass, &self.warnings)?;
     let mut options = take(&mut self.options);
     let stylesheet = options
-      .stylesheet(&self.state.cache, css, warnings)
+      .stylesheet(&self.state.cache, css)
       .map_err(map_error)?;
     let images = decode_images(
-      warnings,
+      &self.warnings,
       &self.state.cache,
       &options.images.take().unwrap_or_default(),
     );
@@ -52,6 +59,7 @@ impl RenderJob {
       cache: &self.state.cache,
       stylesheet,
       images,
+      warnings: self.warnings.clone(),
     })
   }
 }

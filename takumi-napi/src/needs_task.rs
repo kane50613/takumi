@@ -33,12 +33,13 @@ impl NeedsTask {
     mut options: RenderOptions,
     fonts: Option<Vec<ListedFont>>,
     state: Arc<RendererState>,
+    warnings: &Warnings,
   ) -> Self {
     let listed = state.listed(&mut options.font_families, fonts);
 
     retain_svg(&mut options.images);
 
-    let mut job = RenderJob::new(source, options, state);
+    let mut job = RenderJob::new(source, options, state, warnings);
 
     job.fonts = with_listed(job.fonts, listed.as_ref());
 
@@ -50,14 +51,9 @@ impl Work for NeedsTask {
   type Output = takumi_raster::RenderNeeds;
   type JsValue = Unknown<'static>;
 
-  fn compute(&mut self, warnings: &Warnings) -> Result<Self::Output> {
+  fn compute(&mut self) -> Result<Self::Output> {
     Ok(needs(
-      self
-        .job
-        .image(Pass::Needs, warnings)?
-        .raster()
-        .map_err(map_error)?,
-      warnings,
+      self.job.image(Pass::Needs)?.raster().map_err(map_error)?,
     ))
   }
 
@@ -98,8 +94,8 @@ impl Work for AnimationNeedsTask {
   type Output = takumi_raster::RenderNeeds;
   type JsValue = Unknown<'static>;
 
-  fn compute(&mut self, warnings: &Warnings) -> Result<Self::Output> {
-    Ok(self.input.scenes(warnings)?.needs(warnings))
+  fn compute(&mut self) -> Result<Self::Output> {
+    Ok(self.input.scenes()?.needs())
   }
 
   fn resolve(&mut self, env: Env, output: Self::Output) -> Result<Self::JsValue> {

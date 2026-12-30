@@ -47,7 +47,7 @@ Pass your [PDF options](https://docs.rs/takumi-pdf/latest/takumi_pdf/struct.PdfO
 use std::io::{BufWriter, Write};
 
 let mut out = BufWriter::new(std::fs::File::create("report.pdf")?);
-takumi_pdf::render_to(options, &mut out, &warnings)?;
+takumi_pdf::render_to(options, &mut out)?;
 out.flush()?;
 ```
 
