@@ -357,7 +357,12 @@ impl LineBreakCandidates {
             HyphenResult::inline_size,
           );
 
-          inline_size.to_float()
+          // Chrome takes the hyphen off a right-to-left line.
+          if shape_result.is_rtl() {
+            -inline_size.to_float()
+          } else {
+            inline_size.to_float()
+          }
         });
       }
 
