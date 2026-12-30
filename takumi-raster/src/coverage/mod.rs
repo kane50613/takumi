@@ -4,15 +4,14 @@
 //! paths by its `SkScan::FillPath`.
 
 mod aliased;
-mod blitter;
-mod cubics;
+mod convexity;
 mod edge;
-mod edge_builder;
-mod edge_clipper;
 #[cfg(fuzzing)]
 pub mod fuzzing;
 mod rect;
 mod scan;
+mod segments;
+mod target;
 
 use crate::style::FillRule;
 use takumi_core::{
@@ -21,7 +20,7 @@ use takumi_core::{
   style::Affine,
 };
 
-use blitter::{Coverage, IntBounds, round_out};
+use target::{IntBounds, Target};
 
 /// A shape on the device grid. The caller chooses the area to rasterize so that
 /// reusable masks keep their origin and immediate fills can clip to the target.
@@ -61,7 +60,7 @@ const MAX_TILE: u32 = 8192 - 1;
 pub(crate) fn fill_path(path: &Path, fill_rule: FillRule, size: Size<u32>) -> Vec<u8> {
   tiled(path, size, &|path, size| {
     let mask_bounds = IntBounds::of_size(size);
-    let ir = round_out(path.bounds());
+    let ir = IntBounds::round_out(path.bounds());
     let fits = |bounds: IntBounds| mask_bounds.contains(bounds);
     // A path inside the mask would lie inside a device-sized clip even where its control points
     // leave the mask, so only a path the mask cuts is clipped. The device is a tile at most, so
@@ -71,7 +70,7 @@ pub(crate) fn fill_path(path: &Path, fill_rule: FillRule, size: Size<u32>) -> Ve
     let inside = fits(ir)
       || path
         .compute_tight_bounds()
-        .is_some_and(|tight| fits(round_out(tight)));
+        .is_some_and(|tight| fits(IntBounds::round_out(tight)));
     let clip = if inside && device.width() <= MAX_TILE as i32 && device.height() <= MAX_TILE as i32
     {
       device
@@ -79,15 +78,15 @@ pub(crate) fn fill_path(path: &Path, fill_rule: FillRule, size: Size<u32>) -> Ve
       mask_bounds
     };
     let clipped_ir = ir.intersect(clip);
-    let mut coverage = Coverage::new(size.width, size.height);
+    let mut target = Target::new(size);
 
     // A tile holds the bounds within `rect_overflows_short_shift`, so the scan never falls back
     // to an aliased fill.
-    if clipped_ir.width() > 0 && clipped_ir.height() > 0 {
-      scan::fill_path(path, fill_rule, ir, clip, &mut coverage);
+    if !clipped_ir.is_empty() {
+      scan::fill_path(path, fill_rule, ir, clip, &mut target);
     }
 
-    coverage.data
+    target.mask
   })
 }
 
@@ -149,11 +148,11 @@ pub(crate) fn fill_rect(rect: [f32; 4], size: Size<u32>) -> Option<Vec<u8>> {
     return None;
   }
 
-  let mut coverage = Coverage::new(size.width, size.height);
+  let mut target = Target::new(size);
 
-  rect::fill_rect(rect, &mut coverage);
+  rect::fill_rect(rect, &mut target);
 
-  Some(coverage.data)
+  Some(target.mask)
 }
 
 #[cfg(test)]

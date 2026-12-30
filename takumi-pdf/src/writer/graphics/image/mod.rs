@@ -8,13 +8,15 @@ use self::{jpeg::JpegHeader, png::PngData};
 use std::{
   fmt::{Debug, Formatter},
   hash::{Hash, Hasher},
-  io::Cursor,
   ops::DerefMut,
   sync::Arc,
 };
 
-use ::png::{BitDepth, ColorType, Transformations};
 use pdf_writer::{Dict, Filter, Finish, Name, Ref, Str};
+use takumi_core::resources::{
+  image::DecodeFailure,
+  png_reader::{ColorType, PngReader},
+};
 use takumi_core::resources::{image::Orientation, webp_reader::WebpReader};
 
 use crate::writer::{
@@ -92,7 +94,7 @@ impl Repr {
     match self {
       Repr::Sampled(s) => s.bits_per_component.as_u8(),
       Repr::Jpeg(j) => j.bits_per_component.as_u8(),
-      Repr::Png(p, _) => p.bit_depth as u8,
+      Repr::Png(p, _) => p.header.bit_depth,
     }
   }
 }
@@ -378,8 +380,8 @@ impl Cacheable for Image {
         let mut params = image_x_object.insert(Name(b"DecodeParms")).dict();
         params
           .pair(Name(b"Predictor"), 15)
-          .pair(Name(b"Colors"), p.color_type.samples() as i32)
-          .pair(Name(b"BitsPerComponent"), p.bit_depth as i32)
+          .pair(Name(b"Colors"), p.header.color_type.channels() as i32)
+          .pair(Name(b"BitsPerComponent"), p.header.bit_depth as i32)
           .pair(Name(b"Columns"), self.size().0 as i32);
       }
     }
@@ -427,65 +429,84 @@ impl Cacheable for Image {
   }
 }
 
-const PNG_TRANSFORMATIONS: Transformations = Transformations::EXPAND;
-
 fn png_metadata(data: &[u8], orientation: Orientation) -> Result<ImageMetadata, String> {
-  let cursor = Cursor::new(data);
-  let mut decoder = ::png::Decoder::new(cursor);
-  decoder.set_transformations(PNG_TRANSFORMATIONS);
-  let reader = decoder
-    .read_info()
-    .map_err(|e| e.to_string().to_ascii_lowercase())?;
-  let info = reader.info();
-
-  let size = (info.width, info.height);
-  let (color_type, _) = reader.output_color_type();
-
-  let image_color_space = match color_type {
-    ColorType::Grayscale => ImageColorspace::Luma,
-    ColorType::GrayscaleAlpha => ImageColorspace::Luma,
-    ColorType::Rgb => ImageColorspace::Rgb,
-    ColorType::Rgba => ImageColorspace::Rgb,
-    ColorType::Indexed => {
-      return Err("image uses an indexed color space, which is unsupported".to_string());
-    }
-  };
-  let icc = info
-    .icc_profile
-    .as_ref()
-    .and_then(|i| get_icc_profile_type(i, image_color_space));
+  let reader = PngReader::new(data).map_err(|error| error.to_string())?;
+  let color_space = png_color_space(reader.header.color_type);
 
   Ok(ImageMetadata {
-    size,
+    size: reader.size(),
     orientation,
-    color_space: image_color_space,
-    icc,
+    color_space,
+    icc: reader
+      .icc_profile()
+      .and_then(|profile| get_icc_profile_type(&profile, color_space)),
   })
+}
+
+fn png_color_space(color_type: ColorType) -> ImageColorspace {
+  match color_type {
+    ColorType::Grayscale | ColorType::GrayscaleAlpha => ImageColorspace::Luma,
+    ColorType::Rgb | ColorType::Rgba | ColorType::Indexed => ImageColorspace::Rgb,
+  }
 }
 
 fn decode_png(data: Data) -> Result<Repr, String> {
   if let Some(png) = PngData::new(data.as_ref()) {
     return Ok(Repr::Png(png, data));
   }
-  let cursor = Cursor::new(data.as_ref());
-  let mut decoder = ::png::Decoder::new(cursor);
-  decoder.set_transformations(PNG_TRANSFORMATIONS);
-  let mut reader = decoder
-    .read_info()
-    .map_err(|e| e.to_string().to_ascii_lowercase())?;
 
-  let mut img_data = vec![0; reader.output_buffer_size().ok_or("image is too large")?];
-  let _ = reader
-    .next_frame(&mut img_data)
-    .map_err(|e| e.to_string())?;
-  let (color_type, bit_depth) = reader.output_color_type();
+  let mut reader = PngReader::new(data.as_ref()).map_err(|error| error.to_string())?;
+  if reader.header.bit_depth == 16 {
+    return read_16_bit(&mut reader).map_err(|error| error.to_string());
+  }
 
-  let depth = match bit_depth {
-    BitDepth::Eight => BitsPerComponent::Eight,
-    BitDepth::Sixteen => BitsPerComponent::Sixteen,
-    _ => return Err("image has an unsupported bit-depth".to_string()),
+  let mut pixels = reader.read_rgba().map_err(|error| error.to_string())?;
+  let color = if png_color_space(reader.header.color_type) == ImageColorspace::Luma {
+    // Each gray level is repeated in the three color channels.
+    let count = pixels.len() / 4;
+    for pixel in 0..count {
+      pixels[pixel * 2] = pixels[pixel * 4];
+      pixels[pixel * 2 + 1] = pixels[pixel * 4 + 3];
+    }
+    pixels.truncate(count * 2);
+    ColorType::GrayscaleAlpha
+  } else {
+    ColorType::Rgba
   };
-  Ok(Repr::sampled(img_data, color_type, depth))
+
+  Ok(Repr::sampled(pixels, color, BitsPerComponent::Eight))
+}
+
+/// The pixels of a PNG with 16-bit samples, which a PDF stores as they are.
+fn read_16_bit(reader: &mut PngReader<'_>) -> Result<Repr, DecodeFailure> {
+  let width = reader.size().0 as usize;
+  let has_alpha = reader.has_alpha();
+  let color = match png_color_space(reader.header.color_type) {
+    ImageColorspace::Luma if has_alpha => ColorType::GrayscaleAlpha,
+    ImageColorspace::Luma => ColorType::Grayscale,
+    _ if has_alpha => ColorType::Rgba,
+    _ => ColorType::Rgb,
+  };
+  let (source, stride) = (
+    reader.header.color_type.channels() * 2,
+    color.channels() * 2,
+  );
+  let colors = reader.colors();
+  let mut pixels = vec![u8::MAX; reader.frame_pixels()? * stride];
+
+  reader.read_rows(&mut |row| {
+    let first = row.y * width + row.x;
+
+    for (index, samples) in row.samples.chunks_exact(source).enumerate() {
+      let pixel = &mut pixels[(first + index * row.step) * stride..][..stride];
+
+      pixel[..source].copy_from_slice(samples);
+      if colors.is_transparent(samples) {
+        pixel[source..].fill(0);
+      }
+    }
+  })?;
+  Ok(Repr::sampled(pixels, color, BitsPerComponent::Sixteen))
 }
 
 fn set_indexed_colorspace(
@@ -561,7 +582,7 @@ impl Repr {
   fn sampled(mut pixels: Vec<u8>, color: ColorType, bits_per_component: BitsPerComponent) -> Self {
     let alpha_channel = if matches!(color, ColorType::Rgba | ColorType::GrayscaleAlpha) {
       let sample = usize::from(bits_per_component.as_u8() / 8);
-      let stride = color.samples() * sample;
+      let stride = color.channels() * sample;
       let colors = stride - sample;
       let mut alpha = Vec::with_capacity(pixels.len() / stride * sample);
       let mut dest = 0;

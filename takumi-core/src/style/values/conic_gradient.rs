@@ -1,23 +1,15 @@
-use std::{f32::consts::TAU, fmt};
+use std::fmt;
 
 use cssparser::{Parser, Token, match_ignore_ascii_case};
-use smallvec::SmallVec;
 use typed_builder::TypedBuilder;
 
 use super::gradient_utils::{
-  ColorLut, LutAxis, parse_gradient_function, parse_gradient_stops, push_center_clause,
-  write_gradient_css,
+  parse_gradient_function, parse_gradient_stops, push_center_clause, write_gradient_css,
 };
 use crate::style::{
-  AbsoluteColor, Angle, ColorInterpolationMethod, ComputedValue, FromCss, GradientStop, Length,
-  ParseResult, PositionValue, ResolvedGradientStop, SizingContext, StopPosition, ToCss,
-  ValueParser, unexpected_token,
+  Angle, ColorInterpolationMethod, ComputedValue, FromCss, GradientStop, Length, ParseResult,
+  PositionValue, SizingContext, StopPosition, ToCss, ValueParser, unexpected_token,
 };
-
-const LUT_INDEX_BOUNDARY_EPSILON: f32 = 0.001;
-
-/// A full turn, the length of a conic gradient's line.
-const FULL_TURN_DEGREES: f32 = 360.0;
 
 /// Represents a CSS conic-gradient.
 #[derive(Debug, Clone, PartialEq, TypedBuilder)]
@@ -43,119 +35,6 @@ impl ComputedValue for ConicGradient {
   fn make_computed(&mut self, sizing: &SizingContext) {
     self.center.make_computed(sizing);
     self.stops.make_computed(sizing);
-  }
-}
-
-/// A conic gradient's colors sampled around the turn, for backends that approximate it with
-/// wedges or a sweep of stops.
-#[derive(Debug, Clone)]
-pub struct ConicGradientTile {
-  /// Center X coordinate in pixels.
-  pub cx: f32,
-  /// Center Y coordinate in pixels.
-  pub cy: f32,
-  /// Starting angle in radians (CSS 0deg = from top, clockwise).
-  pub start_rad: f32,
-  /// Whether this gradient repeats.
-  pub repeating: bool,
-  /// First resolved stop position in degrees, used as repeating origin.
-  pub repeat_start_deg: f32,
-  /// Repeat period in degrees.
-  pub repeat_period_deg: f32,
-  /// Scale converting an adjusted angle in radians to LUT index.
-  pub angle_to_lut_scale: f32,
-  /// Pre-computed colour samples around the turn.
-  pub lut: ColorLut,
-}
-
-impl ConicGradientTile {
-  fn visible_angle_samples(width: u32, height: u32, cx: f32, cy: f32) -> usize {
-    let max_dx = cx.max(width as f32 - cx);
-    let max_dy = cy.max(height as f32 - cy);
-    (max_dx.hypot(max_dy) * TAU).ceil() as usize + 1
-  }
-
-  #[inline(always)]
-  fn stable_floor_index(scaled_position: f32, max_index: usize) -> usize {
-    let nearest = scaled_position.round();
-    let sample = if (scaled_position - nearest).abs() <= LUT_INDEX_BOUNDARY_EPSILON {
-      nearest
-    } else {
-      scaled_position.floor()
-    };
-    (sample as usize).min(max_index)
-  }
-
-  #[inline(always)]
-  fn stable_round_index(scaled_position: f32, max_index: usize) -> usize {
-    let floor = scaled_position.floor();
-    let fraction = scaled_position - floor;
-    let sample = if fraction >= 0.5 - LUT_INDEX_BOUNDARY_EPSILON {
-      floor + 1.0
-    } else {
-      floor
-    };
-    (sample as usize).min(max_index)
-  }
-
-  /// Maps an adjusted angle in radians to a LUT index for a LUT of `lut_len`.
-  #[inline(always)]
-  pub fn lut_index_for_adjusted_angle_with_len(
-    &self,
-    adjusted_angle: f32,
-    lut_len: usize,
-  ) -> usize {
-    if lut_len <= 1 {
-      return 0;
-    }
-
-    let max_index = lut_len - 1;
-    if self.repeating && self.repeat_period_deg > 1e-6 {
-      let degrees = adjusted_angle / TAU * 360.0;
-      let wrapped = (degrees - self.repeat_start_deg).rem_euclid(self.repeat_period_deg);
-      Self::stable_round_index(wrapped * self.angle_to_lut_scale, max_index)
-    } else {
-      Self::stable_floor_index(adjusted_angle * self.angle_to_lut_scale, max_index)
-    }
-  }
-
-  /// Samples a conic gradient around a `width` by `height` box.
-  pub fn new(
-    gradient: &ConicGradient,
-    width: u32,
-    height: u32,
-    sizing: &SizingContext,
-    current_color: AbsoluteColor,
-  ) -> Self {
-    let (cx, cy) = gradient.resolve_center(width as f32, height as f32, sizing);
-    let start_rad = gradient
-      .from_angle
-      .normalized()
-      .to_radians()
-      .rem_euclid(TAU);
-    let resolved_stops = gradient.resolve_stops(sizing, current_color);
-    let axis = LutAxis::new(gradient.repeating, resolved_stops, FULL_TURN_DEGREES);
-    let lut_size = axis.lut_size_covering(Self::visible_angle_samples(width, height, cx, cy));
-    let lut = axis.lut(lut_size, gradient.interpolation);
-    let lut_len = lut.len();
-    let angle_to_lut_scale = if axis.repeating && axis.repeat_period > 1e-6 && lut_len > 1 {
-      (lut_len - 1) as f32 / axis.repeat_period
-    } else if lut_len == 0 {
-      0.0
-    } else {
-      lut_len as f32 / TAU
-    };
-
-    ConicGradientTile {
-      cx,
-      cy,
-      start_rad,
-      repeating: axis.repeating,
-      repeat_start_deg: axis.repeat_start,
-      repeat_period_deg: axis.repeat_period,
-      angle_to_lut_scale,
-      lut,
-    }
   }
 }
 
@@ -193,21 +72,6 @@ impl ConicGradient {
     (
       Length::from(self.center.0.x.clone()).to_px(sizing, width),
       Length::from(self.center.0.y.clone()).to_px(sizing, height),
-    )
-  }
-
-  /// The stops placed in degrees around the full turn.
-  pub(crate) fn resolve_stops(
-    &self,
-    sizing: &SizingContext,
-    current_color: AbsoluteColor,
-  ) -> SmallVec<[ResolvedGradientStop; 4]> {
-    ResolvedGradientStop::resolve(
-      &self.stops,
-      FULL_TURN_DEGREES,
-      sizing,
-      current_color,
-      self.interpolation,
     )
   }
 }
@@ -389,17 +253,5 @@ mod tests {
         stops: named_red_blue_stops(None, None).into(),
       })
     );
-  }
-
-  #[test]
-  fn test_conic_gradient_lut_index_snaps_near_floor_boundary() {
-    assert_eq!(ConicGradientTile::stable_floor_index(127.9995, 360), 128);
-    assert_eq!(ConicGradientTile::stable_floor_index(127.998, 360), 127);
-  }
-
-  #[test]
-  fn test_conic_gradient_lut_index_snaps_near_round_boundary() {
-    assert_eq!(ConicGradientTile::stable_round_index(127.4995, 360), 128);
-    assert_eq!(ConicGradientTile::stable_round_index(127.498, 360), 127);
   }
 }
