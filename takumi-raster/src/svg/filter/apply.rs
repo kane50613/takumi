@@ -365,7 +365,7 @@ pub(crate) fn apply_to_layer(
     filter,
     Affine::translation(reference.0 as f32, reference.1 as f32),
     &mut pixmap,
-    LayerRoom::new(budget),
+    LayerRoom::new(budget, &takumi_core::resources::cache::Cache::for_svg()),
   );
   layer.copy_from_slice(pixmap.data());
 
@@ -954,7 +954,7 @@ mod tests {
       &filter,
       Affine::IDENTITY,
       Pixmap::new(size).unwrap(),
-      LayerRoom::new(&budget),
+      LayerRoom::new(&budget, &takumi_core::resources::cache::Cache::for_svg()),
     )
     .unwrap();
 

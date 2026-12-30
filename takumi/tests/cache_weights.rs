@@ -5,7 +5,7 @@ use std::{
 
 use crate::{MEASURE_LOCK, counting_allocator::LIVE_BYTES, test_utils::CONTEXT};
 use takumi::{prelude::*, render};
-use takumi_core::{content_key::ContentKey, resources::image_buffer::ImageBuffer};
+use takumi_core::{content_key::ContentKey, geometry::Size, resources::image_buffer::ImageBuffer};
 
 /// Count what dropping the owners frees, excluding setup, temporary allocations and
 /// anything the renderer put in a process-wide cache.
@@ -149,6 +149,21 @@ fn charged_bytes_track_the_allocations_kept_by_the_cache() {
       Vec::new()
     },
   );
+  measure(&["SvgValidity", "SvgBitmap"], &|cache, i, extreme| {
+    let side = if extreme { 512 } else { 64 };
+    let size = Size::new(side, side);
+
+    cache
+      .svg_bitmap(
+        ContentKey::exact(i as u128),
+        Some(size),
+        || ImageBuffer::from_rgba_bytes(vec![0; (side * side * 4) as usize], side, side),
+        || Some(()),
+        Some,
+      )
+      .unwrap();
+    Vec::new()
+  });
   let pixels = ImageBuffer::from_rgba_bytes(vec![0; 64 * 64 * 4], 64, 64).unwrap();
   measure(&["EncodedImage"], &|cache, i, extreme| {
     let bytes = if extreme { 512 << 10 } else { 4096 };

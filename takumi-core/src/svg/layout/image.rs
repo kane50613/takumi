@@ -10,8 +10,8 @@ use crate::{
   geometry::{Rect, Size},
   resources::{
     data_url::DataUrl,
-    image::{SvgImageData, SvgOp},
-    image_decoder::{DetectedImageFormat, bitmap_dimensions, detect_image_format},
+    image::{EncodedBitmap, SvgImageData, SvgOp},
+    image_decoder::{DetectedImageFormat, detect_image_format},
   },
   style::{Affine, ImageScalingAlgorithm, Length, Size as SizeValue, Visibility},
   svg::{SvgDocument, SvgHost, length::LengthAxis},
@@ -185,15 +185,16 @@ impl SvgLayout<'_> {
 
     match source {
       Source::Bitmap(data) => {
-        let (width, height) = bitmap_dimensions(
-          &data,
+        let image = EncodedBitmap::in_svg(
+          data,
           self.styles.root_context().resources.cache().image_limits(),
         )?
         .ok()?;
+        let (width, height) = image.dimensions();
         let size = positive_size(width as f32, height as f32)?;
 
         Some((
-          ImageContent::Bitmap(Some(SvgImageData::Encoded(data.into()))),
+          ImageContent::Bitmap(Some(SvgImageData::Encoded(image.into()))),
           size,
         ))
       }

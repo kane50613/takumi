@@ -9,6 +9,7 @@ use takumi_core::{
 use super::{LayerRoom, PixelBudget, SvgPixmapRasterizer, Target};
 use takumi_core::{
   Fonts,
+  content_key::ContentKey,
   context::{BoxStyle, RenderResources},
   geometry::Size,
   resources::{
@@ -232,7 +233,8 @@ fn nested_filter_layer_stays_within_the_root_limit() {
   };
   let root = Pixmap::new(Size::new(10, 10)).unwrap();
   let budget = PixelBudget::default();
-  let root_target = Target::root(root, Affine::IDENTITY, LayerRoom::new(&budget)).unwrap();
+  let images = Cache::for_svg();
+  let root_target = Target::root(root, Affine::IDENTITY, LayerRoom::new(&budget, &images)).unwrap();
   let bounds = root_target.layer_bounds(None, Some(filters)).unwrap();
 
   assert_eq!(
@@ -245,7 +247,7 @@ fn nested_filter_layer_stays_within_the_root_limit() {
     transform: Affine::translation(20.0, 20.0),
     clip: None,
     limit: root_target.limit.checked_translated(20, 20).unwrap(),
-    room: LayerRoom::new(&budget),
+    room: LayerRoom::new(&budget, &images),
   };
 
   assert_eq!(
@@ -285,11 +287,12 @@ fn scopes_open_one_inside_the_other_without_a_limit() {
   ops.extend(vec![SvgOp::Pop; levels]);
 
   let budget = PixelBudget::default();
+  let images = Cache::for_svg();
   let drawn = super::draw(
     &ops,
     Affine::IDENTITY,
     Pixmap::new(Size::new(8, 8)).unwrap(),
-    LayerRoom::new(&budget),
+    LayerRoom::new(&budget, &images),
   )
   .unwrap();
 
@@ -301,7 +304,8 @@ fn scopes_open_one_inside_the_other_without_a_limit() {
 fn an_isolation_layer_covers_its_paint_bounds() {
   let pixmap = Pixmap::new(Size::new(100, 100)).unwrap();
   let budget = PixelBudget::default();
-  let target = Target::root(pixmap, Affine::IDENTITY, LayerRoom::new(&budget)).unwrap();
+  let images = Cache::for_svg();
+  let target = Target::root(pixmap, Affine::IDENTITY, LayerRoom::new(&budget, &images)).unwrap();
 
   assert_eq!(
     target.scope_bounds(Rect {
@@ -585,4 +589,54 @@ fn a_shared_target_reads_the_same_in_either_color_space() {
   // `h` is a second element like `g`, which is drawn on its own.
   assert_eq!(graph("g").data(), graph("h").data());
   assert_ne!(graph("g").data()[3], 0);
+}
+
+#[test]
+fn an_unsampled_bitmap_keeps_only_its_validity() {
+  let cache = Cache::for_svg();
+  let key = ContentKey::exact(1);
+  let decode = || ImageBuffer::from_rgba_bytes(vec![0; 256 * 256 * 4], 256, 256);
+
+  assert!(
+    cache
+      .svg_bitmap(key, None, decode, || Some(()), Some)
+      .is_none()
+  );
+  assert!(cache.stats().memory.current < 256 * 256 * 4);
+  assert!(
+    cache
+      .svg_bitmap(key, None, || panic!("decoded twice"), || Some(()), Some)
+      .is_none()
+  );
+}
+
+#[test]
+fn a_second_size_checks_the_area_before_decoding_again() {
+  let cache = Cache::for_svg();
+  let key = ContentKey::exact(2);
+  let budget = PixelBudget::new(4);
+  let charge = || budget.spend(4).ok();
+
+  assert!(
+    cache
+      .svg_bitmap(
+        key,
+        Some(Size::new(2, 2)),
+        || ImageBuffer::from_rgba_bytes(vec![0; 16], 2, 2),
+        charge,
+        Some
+      )
+      .is_some()
+  );
+  assert!(
+    cache
+      .svg_bitmap(
+        key,
+        Some(Size::new(1, 1)),
+        || panic!("decoded before charging"),
+        charge,
+        Some
+      )
+      .is_none()
+  );
 }

@@ -126,6 +126,56 @@ impl Cache {
     SHARED.clone()
   }
 
+  /// A drawing can retain one canvas of sampled SVG images, even when the host
+  /// keeps nothing between renders.
+  #[cfg(feature = "svg-raster")]
+  pub fn for_svg() -> Self {
+    CacheOptions::builder()
+      .max_bytes(
+        4 * crate::resources::image::MAX_RASTER_PIXELS
+          + ENTRY_OVERHEAD as u64
+          + size_of::<ImageBuffer>() as u64
+          + ARC_COUNTS as u64,
+      )
+      .build()
+  }
+
+  /// The sampled pixels of one embedded bitmap. Failure also lasts for this drawing.
+  #[cfg(feature = "svg-raster")]
+  pub fn svg_bitmap(
+    &self,
+    key: ContentKey,
+    sampled: Option<Size<u32>>,
+    mut decode: impl FnMut() -> Option<ImageBuffer>,
+    charge: impl FnOnce() -> Option<()>,
+    sample: impl FnOnce(ImageBuffer) -> Option<ImageBuffer>,
+  ) -> Option<Arc<ImageBuffer>> {
+    // Invalid bytes cost only the read. Keep validity across sizes, even for a draw
+    // that rounds to zero pixels, without keeping the full decode.
+    let mut first = None;
+    let valid = self
+      .0
+      .pool
+      .get_or_insert_with(key, || {
+        first = decode();
+        Ok::<_, Infallible>(first.is_some())
+      })
+      .unwrap_or_else(|never| match never {});
+    if !valid {
+      return None;
+    }
+    charge()?;
+    let size = sampled?;
+
+    self
+      .0
+      .pool
+      .get_or_insert_with((key, (size.width, size.height)), || {
+        Ok::<_, Infallible>(first.or_else(decode).and_then(sample).map(Arc::new))
+      })
+      .unwrap_or_else(|never| match never {})
+  }
+
   /// What the cache holds and how its lookups went since it was built.
   pub fn stats(&self) -> CacheStats {
     self.0.pool.stats()
@@ -859,6 +909,10 @@ kinds! {
   Image(ContentKey) => ImageSource, Images;
   SizedImage((ContentKey, SizedKey)) => Arc<ImageBuffer>, Images;
   EncodedImage(EncodedImageKey) => EncodedImage, Images;
+  #[cfg(feature = "svg-raster")]
+  SvgValidity(ContentKey) => bool, Images;
+  #[cfg(feature = "svg-raster")]
+  SvgBitmap((ContentKey, (u32, u32))) => Option<Arc<ImageBuffer>>, Images;
   #[cfg(feature = "svg")]
   Picture(ContentKey) => Arc<SvgPicture>, Other;
   #[cfg(feature = "svg")]
@@ -937,6 +991,7 @@ macro_rules! no_heap {
 }
 
 no_heap!(
+  bool,
   u8,
   u32,
   u64,
