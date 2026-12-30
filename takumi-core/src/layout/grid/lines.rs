@@ -234,13 +234,13 @@ struct ParentGrid {
 ///
 /// Blink merges every name of the parent grids into maps of each subgrid's own. This merges a name
 /// when an item asks for it, so a subgrid costs the names its items use.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub(super) struct GridLineResolver {
   style: Rc<GridStyle>,
   direction: Direction,
   pub(super) auto_repetitions: Axes<usize>,
   parent: Option<ParentGrid>,
-  indices: RefCell<Axes<FxHashMap<String, Rc<LineIndex>>>>,
+  indices: RefCell<Axes<FxHashMap<String, LineIndex>>>,
 }
 
 impl PartialEq for GridLineResolver {
@@ -493,15 +493,21 @@ impl GridLineResolver {
   }
 
   /// The lines of [`Self::named_lines`], indexed once for all the items that count them.
-  fn line_index(&self, name: &str, axis: Axis) -> Rc<LineIndex> {
-    if let Some(index) = self.indices.borrow()[axis].get(name) {
-      return Rc::clone(index);
+  fn named_line(&self, name: &str, axis: Axis, from: i32, count: usize, back: bool) -> i32 {
+    let indices = &mut self.indices.borrow_mut()[axis];
+    let lines = match indices.get(name) {
+      Some(lines) => lines,
+      None => indices
+        .entry(name.to_owned())
+        .or_insert_with(|| LineIndex::new(self.named_lines(name, axis).lines())),
+    };
+    let explicit = self.explicit_track_count(axis);
+
+    if back {
+      lines.look_back(from, count, explicit)
+    } else {
+      lines.look_ahead(from, count, explicit)
     }
-
-    let index = Rc::new(LineIndex::new(&self.named_lines(name, axis).lines()));
-
-    self.indices.borrow_mut()[axis].insert(name.to_owned(), Rc::clone(&index));
-    index
   }
 
   /// Blink's `ResolveGridPosition`: the line of a start or end `position` that names one.
@@ -513,14 +519,14 @@ impl GridLineResolver {
         integer,
         name: Some(name),
       } => {
-        let lines = self.line_index(name, axis);
-        let count = integer.unsigned_abs().max(1) as usize;
-
-        if *integer >= 0 {
-          lines.look_ahead(0, count, explicit)
-        } else {
-          lines.look_back(explicit as i32, count, explicit)
-        }
+        let from = if *integer < 0 { explicit as i32 } else { 0 };
+        self.named_line(
+          name,
+          axis,
+          from,
+          integer.unsigned_abs().max(1) as usize,
+          *integer < 0,
+        )
       }
       GridPosition::Explicit { integer, .. } if *integer > 0 => integer - 1,
       GridPosition::Explicit { integer, .. } => {
@@ -550,26 +556,15 @@ impl GridLineResolver {
       GridPosition::Span { span, name } => (*span, name.as_deref()),
       _ => (1, None),
     };
-    let named = name.map(|name| {
-      (
-        self.line_index(name, axis),
-        count.max(1) as usize,
-        self.explicit_track_count(axis),
-      )
+    let step = if is_start { -1 } else { 1 };
+    let other = name.map_or(line + step * count, |name| {
+      self.named_line(name, axis, line + step, count.max(1) as usize, is_start)
     });
 
     if is_start {
-      let start = named.map_or(line - count, |(lines, count, explicit)| {
-        lines.look_back(line - 1, count, explicit)
-      });
-
-      GridSpan::definite(start, line)
+      GridSpan::definite(other, line)
     } else {
-      let end = named.map_or(line + count, |(lines, count, explicit)| {
-        lines.look_ahead(line + 1, count, explicit)
-      });
-
-      GridSpan::definite(line, end)
+      GridSpan::definite(line, other)
     }
   }
 
@@ -669,7 +664,7 @@ mod tests {
       is_standalone: true,
     };
 
-    let index = LineIndex::new(&collection.lines());
+    let index = LineIndex::new(collection.lines());
 
     for _ in 0..10_000 {
       assert_eq!(index.look_ahead(0, 10_000, 10_000_000), 10_007_000);

@@ -576,14 +576,9 @@ impl<'a> Target<'a> {
       transform * Affine::scale(width / size.width as f32, height / size.height as f32)
     };
     let sampled = sampled_size(size, to_device(size), rendering);
-    let sample = || {
-      let buffer = data.decode()?;
+    let sample = |buffer: ImageBuffer| {
       let image = PixmapRef::try_from(&buffer).ok()?;
 
-      // A valid image still costs its area when the draw rounds to zero pixels.
-      if sampled.is_none() {
-        return Some(buffer);
-      }
       match DecodedImage::new(image, image.bounds(), to_device(size), rendering) {
         DecodedImage::Original => Some(buffer),
         DecodedImage::MipLevel { pixmap, .. } => {
@@ -594,21 +589,24 @@ impl<'a> Target<'a> {
         DecodedImage::Empty => None,
       }
     };
+    let charge = || self.room.spend(area(size));
     let pixels = match data {
-      SvgImageData::Encoded(image) => {
-        self
-          .room
-          .images
-          .svg_bitmap(image.content_key(), sampled.unwrap_or(size), sample)
-      }
-      SvgImageData::Bitmap(_) => sample().map(Arc::new),
+      SvgImageData::Encoded(image) => self.room.images.svg_bitmap(
+        image.content_key(),
+        sampled,
+        || data.decode(),
+        charge,
+        sample,
+      ),
+      SvgImageData::Bitmap(_) => charge()
+        .and(sampled)
+        .and_then(|_| data.decode())
+        .and_then(sample)
+        .map(Arc::new),
     };
     let Some(pixels) = pixels else {
       return;
     };
-    if self.room.spend(area(size)).is_none() || sampled.is_none() {
-      return;
-    }
     let Ok(source) = PixmapRef::try_from(&*pixels) else {
       return;
     };

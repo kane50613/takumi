@@ -32,7 +32,13 @@ pub(crate) fn draw(
   foreground: Color,
   surface: &mut Surface,
 ) -> Option<()> {
-  let color_glyph = ColorGlyph::record(font, location, glyph, &surface.sc.color_budget)?;
+  let color_glyph = ColorGlyph::record(
+    font,
+    location,
+    glyph,
+    &surface.sc.color_budget,
+    &surface.sc.serialize_settings().warnings,
+  )?;
   let palettes = font.color_palettes();
   let colors = Colors {
     palette: palettes.get(0),

@@ -679,10 +679,10 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
   /// after it share one shape.
   fn shape_tabs(&self, item: &InlineItem<'_>) -> Rc<ShapeResult> {
     let is_resumed = self.current.text_offset > item.start_offset();
-    let mut resumed_tabs = self.items_data.resumed_tabs.borrow_mut();
+    let resumed_tabs = &mut self.items_data.breaks.borrow_mut().resumed_tabs;
 
     if is_resumed
-      && let Some((index, shape_result)) = &*resumed_tabs
+      && let Some((index, shape_result)) = resumed_tabs
       && *index == item.index
     {
       return Rc::clone(shape_result);

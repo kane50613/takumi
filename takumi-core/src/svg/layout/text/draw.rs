@@ -246,7 +246,12 @@ impl Ink<'_, '_> {
     let Some(font) = data.font_ref() else {
       return Some(());
     };
-    let Some(glyph) = cache.glyphs().resolve(face, font.clone(), id) else {
+    let Some(glyph) = cache.glyphs().resolve(
+      face,
+      font.clone(),
+      id,
+      self.layout.styles.root_context().resources.warnings(),
+    ) else {
       return Some(());
     };
     let span = self.span;

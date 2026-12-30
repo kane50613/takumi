@@ -1040,6 +1040,7 @@ impl ImageError {
 
   /// The same error again, for another caller of the decode that failed. A wrapped error keeps its
   /// message and, for a decode error, its [`Self::decode_failure`].
+  #[cfg(not(all(target_arch = "wasm32", not(target_feature = "atomics"))))]
   pub(crate) fn duplicate(&self) -> Self {
     match self {
       Self::DecodeError(source) => match source.downcast_ref::<DecodeError>() {

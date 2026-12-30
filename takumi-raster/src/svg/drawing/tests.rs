@@ -9,6 +9,7 @@ use takumi_core::{
 use super::{LayerRoom, PixelBudget, SvgPixmapRasterizer, Target};
 use takumi_core::{
   Fonts,
+  content_key::ContentKey,
   context::{BoxStyle, RenderResources},
   geometry::Size,
   resources::{
@@ -588,4 +589,54 @@ fn a_shared_target_reads_the_same_in_either_color_space() {
   // `h` is a second element like `g`, which is drawn on its own.
   assert_eq!(graph("g").data(), graph("h").data());
   assert_ne!(graph("g").data()[3], 0);
+}
+
+#[test]
+fn an_unsampled_bitmap_keeps_only_its_validity() {
+  let cache = Cache::for_svg();
+  let key = ContentKey::exact(1);
+  let decode = || ImageBuffer::from_rgba_bytes(vec![0; 256 * 256 * 4], 256, 256);
+
+  assert!(
+    cache
+      .svg_bitmap(key, None, decode, || Some(()), Some)
+      .is_none()
+  );
+  assert!(cache.stats().memory.current < 256 * 256 * 4);
+  assert!(
+    cache
+      .svg_bitmap(key, None, || panic!("decoded twice"), || Some(()), Some)
+      .is_none()
+  );
+}
+
+#[test]
+fn a_second_size_checks_the_area_before_decoding_again() {
+  let cache = Cache::for_svg();
+  let key = ContentKey::exact(2);
+  let budget = PixelBudget::new(4);
+  let charge = || budget.spend(4).ok();
+
+  assert!(
+    cache
+      .svg_bitmap(
+        key,
+        Some(Size::new(2, 2)),
+        || ImageBuffer::from_rgba_bytes(vec![0; 16], 2, 2),
+        charge,
+        Some
+      )
+      .is_some()
+  );
+  assert!(
+    cache
+      .svg_bitmap(
+        key,
+        Some(Size::new(1, 1)),
+        || panic!("decoded before charging"),
+        charge,
+        Some
+      )
+      .is_none()
+  );
 }

@@ -3,12 +3,11 @@
 use std::{
   any::{Any, TypeId},
   array,
-  collections::HashMap,
   convert::Infallible,
   hash::Hash,
   mem::{needs_drop, take},
   sync::{
-    Arc, LazyLock, Mutex, MutexGuard, OnceLock, PoisonError,
+    Arc, LazyLock, Mutex, MutexGuard, PoisonError,
     atomic::{AtomicBool, AtomicU64, Ordering},
   },
 };
@@ -146,14 +145,33 @@ impl Cache {
   pub fn svg_bitmap(
     &self,
     key: ContentKey,
-    size: Size<u32>,
-    sample: impl FnOnce() -> Option<ImageBuffer>,
+    sampled: Option<Size<u32>>,
+    mut decode: impl FnMut() -> Option<ImageBuffer>,
+    charge: impl FnOnce() -> Option<()>,
+    sample: impl FnOnce(ImageBuffer) -> Option<ImageBuffer>,
   ) -> Option<Arc<ImageBuffer>> {
+    // Invalid bytes cost only the read. Keep validity across sizes, even for a draw
+    // that rounds to zero pixels, without keeping the full decode.
+    let mut first = None;
+    let valid = self
+      .0
+      .pool
+      .get_or_insert_with(key, || {
+        first = decode();
+        Ok::<_, Infallible>(first.is_some())
+      })
+      .unwrap_or_else(|never| match never {});
+    if !valid {
+      return None;
+    }
+    charge()?;
+    let size = sampled?;
+
     self
       .0
       .pool
       .get_or_insert_with((key, (size.width, size.height)), || {
-        Ok::<_, Infallible>(sample().map(Arc::new))
+        Ok::<_, Infallible>(first.or_else(decode).and_then(sample).map(Arc::new))
       })
       .unwrap_or_else(|never| match never {})
   }
@@ -324,18 +342,24 @@ impl Cache {
     self.0.pool.get_or_insert_with((source, sized), compute)
   }
 
-  /// As [`Self::sized`] for a decode of image bytes, which every concurrent miss waits for. See
-  /// [`Pool::decode_once`] for what `decode` must not do.
+  /// Only codecs, orientation and resampling run here. They never enter the cache or
+  /// dispatch work to rayon, so even a worker can wait for the thread filling this key.
   pub(crate) fn decoded(
     &self,
     source: Option<ContentKey>,
     sized: SizedKey,
     decode: impl FnOnce() -> Result<Arc<ImageBuffer>, ImageError>,
   ) -> Result<Arc<ImageBuffer>, ImageError> {
-    match source {
-      Some(source) => self.0.pool.decode_once((source, sized), decode),
-      None => decode(),
-    }
+    let Some(source) = source else {
+      return decode();
+    };
+    let key = (source, sized);
+
+    #[cfg(all(target_arch = "wasm32", not(target_feature = "atomics")))]
+    return self.0.pool.get_or_insert_with(key, decode);
+
+    #[cfg(not(all(target_arch = "wasm32", not(target_feature = "atomics"))))]
+    self.0.pool.decode_once(key, decode)
   }
 
   /// What a backend encodes from `image` under `variant`, anything else the encoding depends on,
@@ -500,11 +524,7 @@ pub(crate) struct Pool {
   /// The most bytes the pool and the fonts in use took after either grew.
   high: AtomicU64,
   lifecycle: PoolLifecycle,
-  /// The image decodes under way, which the later misses of their keys wait for.
-  decoding: Mutex<HashMap<(ContentKey, SizedKey), Arc<Decoding>>>,
 }
-
-type Decoding = OnceLock<Result<Arc<ImageBuffer>, ImageError>>;
 
 impl Pool {
   fn new(options: CacheOptions) -> Self {
@@ -516,19 +536,10 @@ impl Pool {
       held_fonts: AtomicU64::new(0),
       high: AtomicU64::new(0),
       lifecycle,
-      decoding: Mutex::default(),
     }
   }
 
-  fn decoding(&self) -> MutexGuard<'_, HashMap<(ContentKey, SizedKey), Arc<Decoding>>> {
-    self.decoding.lock().unwrap_or_else(PoisonError::into_inner)
-  }
-
-  /// The image kept under `key`, else `decode`d by one miss while the other misses of `key` wait,
-  /// on rayon workers too, and take its error. This holds with nothing kept. `decode` must neither
-  /// hand work to a thread pool nor look anything up here, so that whoever runs it finishes without
-  /// those waiting. The lock of the `Replays` it may take is never held across a decode or a look-up
-  /// here, so no thread waits for a slot while it holds that lock.
+  #[cfg(not(all(target_arch = "wasm32", not(target_feature = "atomics"))))]
   fn decode_once(
     &self,
     key: (ContentKey, SizedKey),
@@ -538,33 +549,38 @@ impl Pool {
       return Ok(image);
     }
 
-    let slot = Arc::clone(self.decoding().entry(key).or_default());
-    let result = slot.get_or_init(|| {
-      // A decode that ended after the lookup above left its image here.
-      let kept = self.store.get(&Arc::<ImageBuffer>::pool_key(key));
-
-      if let Some(image) = kept.and_then(|entry| Arc::<ImageBuffer>::from_entry(entry.value)) {
-        return Ok(image);
-      }
-
-      let image = decode()?;
-
-      self.insert(key, Arc::clone(&image));
-      Ok(image)
-    });
-    let result = result
-      .as_ref()
-      .map(Arc::clone)
-      .map_err(ImageError::duplicate);
-    let mut decoding = self.decoding();
-
-    if decoding
-      .get(&key)
-      .is_some_and(|current| Arc::ptr_eq(current, &slot))
+    // A placeholder publishes to its waiters even when the store declines the entry.
+    // Errors and uncached decodes last only for those waiters.
+    match self
+      .store
+      .get_value_or_guard(&PoolKey::SizedImage(key), None)
     {
-      decoding.remove(&key);
+      GuardResult::Value(entry) => match entry.value {
+        PoolEntry::SizedImage(image) => Ok(image),
+        PoolEntry::Transient(result) => result.map_err(|error| error.duplicate()),
+        _ => decode(),
+      },
+      GuardResult::Guard(guard) => {
+        let result = decode();
+        let entry = match &result {
+          Ok(image) if self.kept(Kind::Images) => Weighed::entry(&key, Arc::clone(image)),
+          _ => Weighed {
+            value: PoolEntry::Transient(
+              result
+                .as_ref()
+                .map(Arc::clone)
+                .map_err(|error| Arc::new(error.duplicate())),
+            ),
+            bytes: 0,
+          },
+        };
+
+        let _ = guard.insert(entry);
+        self.kept_one();
+        result
+      }
+      GuardResult::Timeout => decode(),
     }
-    result
   }
 
   /// Records the bytes held after an entry was kept.
@@ -794,6 +810,10 @@ impl Lifecycle<PoolKey, Weighed<PoolEntry>> for PoolLifecycle {
   >>::RequestState;
 
   fn on_evict(&self, state: &mut Self::RequestState, key: PoolKey, entry: Weighed<PoolEntry>) {
+    #[cfg(not(all(target_arch = "wasm32", not(target_feature = "atomics"))))]
+    if matches!(entry.value, PoolEntry::Transient(_)) {
+      return;
+    }
     self.evicted(&key);
     self.release.on_evict(state, key, entry);
   }
@@ -801,6 +821,9 @@ impl Lifecycle<PoolKey, Weighed<PoolEntry>> for PoolLifecycle {
 
 /// A store holding at most `max_bytes`, with the pool's `lifecycle`.
 fn store(max_bytes: u64, lifecycle: &PoolLifecycle) -> PoolStore {
+  // A transient result must exceed every shard's capacity, even for an unlimited
+  // cache. Leave room for the sum of two resident weights during admission.
+  let max_bytes = max_bytes.min(u64::MAX / 2);
   // ~4 KiB average entry, as glyphs and masks outnumber the rest ⇒ an item-count hint.
   let estimated_items = (max_bytes / (4 << 10)).max(1) as usize;
   // `quick_cache` refuses an entry over the hot part of its shard, so one shard that is all hot
@@ -852,6 +875,8 @@ macro_rules! kinds {
 
     #[derive(Clone)]
     pub(crate) enum PoolEntry {
+      #[cfg(not(all(target_arch = "wasm32", not(target_feature = "atomics"))))]
+      Transient(Result<Arc<ImageBuffer>, Arc<ImageError>>),
       $($(#[$attr])* $variant($value),)*
     }
 
@@ -884,6 +909,8 @@ kinds! {
   Image(ContentKey) => ImageSource, Images;
   SizedImage((ContentKey, SizedKey)) => Arc<ImageBuffer>, Images;
   EncodedImage(EncodedImageKey) => EncodedImage, Images;
+  #[cfg(feature = "svg-raster")]
+  SvgValidity(ContentKey) => bool, Images;
   #[cfg(feature = "svg-raster")]
   SvgBitmap((ContentKey, (u32, u32))) => Option<Arc<ImageBuffer>>, Images;
   #[cfg(feature = "svg")]
@@ -964,6 +991,7 @@ macro_rules! no_heap {
 }
 
 no_heap!(
+  bool,
   u8,
   u32,
   u64,
@@ -1096,8 +1124,12 @@ impl Weighed<PoolEntry> {
 #[derive(Clone)]
 struct ByBytes;
 
-impl<K, V> Weighter<K, Weighed<V>> for ByBytes {
-  fn weight(&self, _key: &K, entry: &Weighed<V>) -> u64 {
+impl Weighter<PoolKey, Weighed<PoolEntry>> for ByBytes {
+  fn weight(&self, _key: &PoolKey, entry: &Weighed<PoolEntry>) -> u64 {
+    #[cfg(not(all(target_arch = "wasm32", not(target_feature = "atomics"))))]
+    if matches!(entry.value, PoolEntry::Transient(_)) {
+      return u64::MAX;
+    }
     (entry.bytes as u64).max(1)
   }
 }

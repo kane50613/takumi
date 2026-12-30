@@ -149,14 +149,18 @@ fn charged_bytes_track_the_allocations_kept_by_the_cache() {
       Vec::new()
     },
   );
-  measure(&["SvgBitmap"], &|cache, i, extreme| {
+  measure(&["SvgValidity", "SvgBitmap"], &|cache, i, extreme| {
     let side = if extreme { 512 } else { 64 };
     let size = Size::new(side, side);
 
     cache
-      .svg_bitmap(ContentKey::exact(i as u128), size, || {
-        ImageBuffer::from_rgba_bytes(vec![0; (side * side * 4) as usize], side, side)
-      })
+      .svg_bitmap(
+        ContentKey::exact(i as u128),
+        Some(size),
+        || ImageBuffer::from_rgba_bytes(vec![0; (side * side * 4) as usize], side, side),
+        || Some(()),
+        Some,
+      )
       .unwrap();
     Vec::new()
   });

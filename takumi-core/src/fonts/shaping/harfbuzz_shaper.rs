@@ -553,7 +553,7 @@ impl<'t> HarfBuzzShaper<'t> {
 
       case_map_intend.fill_buffer(
         &mut range_data.buffer,
-        &range_data.case_mapped,
+        &mut range_data.case_mapped,
         language.map(Language::as_str),
         self.text,
         shape_start,

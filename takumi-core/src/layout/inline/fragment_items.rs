@@ -331,6 +331,7 @@ impl FragmentItems {
             run.run_face(),
             font,
             run.glyphs().map(|glyph| glyph.id),
+            resources.warnings(),
           );
         }
       }

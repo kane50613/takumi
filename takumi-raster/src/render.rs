@@ -6,6 +6,7 @@ pub use takumi_core::{
   },
 };
 use takumi_core::{
+  budget::{Budget, MAX_FRAMES},
   diagnostics::{Warning, Warnings},
   scene::Scene,
 };
@@ -149,9 +150,6 @@ pub(crate) struct FrameSpan {
   duration_ms: u32,
 }
 
-/// The most frames a timeline has, over three hours at the highest rate a format plays back.
-const MAX_FRAMES: u64 = 1 << 20;
-
 /// The frames that show some scenes one after the other at a fixed rate, each worked out when it is
 /// asked for.
 pub(crate) struct Timeline<'a, 'g> {
@@ -175,7 +173,7 @@ impl<'a, 'g> Timeline<'a, 'g> {
       .collect();
     let len = (ends.last().unwrap_or(&0) * u64::from(fps)).div_ceil(1000);
 
-    if len > MAX_FRAMES {
+    if Budget::new(MAX_FRAMES).spend(len).is_err() {
       return Err(Error::TooManyAnimationFrames {
         frames: len,
         max: MAX_FRAMES,

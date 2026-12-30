@@ -63,7 +63,14 @@ impl<'c> InlineData<'c> {
   }
 }
 
-type BreakOpportunities = SmallVec<[(BreakOptions, Rc<[bool]>); 1]>;
+/// The work that successive line breaking passes share for one set of inline items.
+#[derive(Debug, Default)]
+pub(super) struct LineBreakCache {
+  opportunities: SmallVec<[(BreakOptions, Rc<[bool]>); 1]>,
+  hyphens: FxHashMap<*const BoxStyle, HyphenResult>,
+  /// Only the first tab depends on where a line starts.
+  pub(super) resumed_tabs: Option<(usize, Rc<ShapeResult>)>,
+}
 
 /// Blink's `InlineNodeData`, without first-line items, SVG text, ruby, initial letters, or text
 /// emphasis.
@@ -73,10 +80,6 @@ pub(crate) struct InlineNodeData<'c> {
   pub(crate) items: InlineItems<'c>,
   /// The runs of `text_content`, when it has more than one.
   pub(crate) segments: Option<InlineItemSegments>,
-  /// The hyphen of each box a line has hyphenated, which its later lines share.
-  pub(crate) hyphens: RefCell<FxHashMap<*const BoxStyle, HyphenResult>>,
-  /// The shape of the tabs that a line resumed last, and the index of their item.
-  pub(crate) resumed_tabs: RefCell<Option<(usize, Rc<ShapeResult>)>>,
   pub(crate) has_non_orc_16bit: bool,
   pub(crate) is_bidi_enabled: bool,
   pub(crate) base_direction: TextDirection,
@@ -84,9 +87,7 @@ pub(crate) struct InlineNodeData<'c> {
   pub(crate) has_out_of_flow_positioned: bool,
   pub(crate) is_bisect_line_break_disabled: bool,
   pub(crate) is_score_line_break_disabled: bool,
-  /// The soft wrap opportunities of `text_content` per break type, which every line breaking pass
-  /// shares.
-  pub(crate) break_opportunities: RefCell<BreakOpportunities>,
+  pub(super) breaks: RefCell<LineBreakCache>,
   /// Where each paragraph after a line feed starts, and the direction its first strong character
   /// gives it, for `unicode-bidi: plaintext`.
   pub(crate) plaintext_paragraphs: Vec<(usize, TextDirection)>,
@@ -107,8 +108,9 @@ impl<'c> InlineNodeData<'c> {
   /// The hyphen that ends a line of the box `context` styles.
   pub(crate) fn hyphen(&self, context: &BoxStyle) -> HyphenResult {
     self
-      .hyphens
+      .breaks
       .borrow_mut()
+      .hyphens
       .entry(ptr::from_ref(context))
       .or_insert_with(|| HyphenResult::new(context))
       .clone()
@@ -153,7 +155,7 @@ impl<'c> InlineNodeData<'c> {
   /// An iterator over the soft wrap opportunities of `text_content` under `options`, computed
   /// once.
   pub(crate) fn break_iterator(&self, options: BreakOptions) -> LineBreakIterator<'_> {
-    let mut cache = self.break_opportunities.borrow_mut();
+    let cache = &mut self.breaks.borrow_mut().opportunities;
     let breakable = match cache.iter().find(|(key, _)| *key == options) {
       Some((_, breaks)) => Rc::clone(breaks),
       None => {
