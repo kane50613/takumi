@@ -388,6 +388,7 @@ fn css_lab_to_xyz([lightness, a, b]: [f32; 3]) -> [f32; 3] {
 }
 
 /// The `css_oklab_to_linear_srgb` stage.
+#[inline(always)]
 fn css_oklab_to_linear_srgb([lightness, a, b]: [f32; 3]) -> [f32; 3] {
   let l = lightness + 0.396_337_78 * a + 0.215_803_76 * b;
   let m = lightness - 0.105_561_346 * a - 0.063_854_17 * b;
@@ -402,6 +403,7 @@ fn css_oklab_to_linear_srgb([lightness, a, b]: [f32; 3]) -> [f32; 3] {
 }
 
 /// The `css_hcl_to_lab` stage.
+#[inline(always)]
 fn css_hcl_to_lab([hue, chroma, lightness]: [f32; 3]) -> [f32; 3] {
   let radians = hue * (PI / 180.0);
 
@@ -413,6 +415,7 @@ fn css_hcl_to_lab([hue, chroma, lightness]: [f32; 3]) -> [f32; 3] {
 }
 
 /// The raster pipeline's `sin_`.
+#[inline(always)]
 fn approx_sin(x: f32) -> f32 {
   let x = x * -(1.0 / (2.0 * PI)) + 0.25;
 
@@ -420,6 +423,7 @@ fn approx_sin(x: f32) -> f32 {
 }
 
 /// The raster pipeline's `cos_`.
+#[inline(always)]
 fn approx_cos(x: f32) -> f32 {
   let x = x * (1.0 / (2.0 * PI));
 
@@ -429,6 +433,7 @@ fn approx_cos(x: f32) -> f32 {
 /// The raster pipeline's `sin5q_`: `sin(2 pi x)` for `x` within a quarter turn of 0, exact at
 /// multiples of a twelfth.
 #[allow(clippy::excessive_precision)]
+#[inline(always)]
 fn sin5q(x: f32) -> f32 {
   const A: f32 = 6.282_308_58;
   const B: f32 = -41.169_368_7;
