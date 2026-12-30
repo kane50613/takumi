@@ -1,0 +1,34 @@
+name: Native render timings
+on:
+  push:
+    branches: [trial/native-distinct]
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-bun
+      - uses: ./.github/actions/setup-rust
+        with:
+          toolchain: nightly-2026-12-25
+          targets: aarch64-apple-darwin
+          components: rust-src,llvm-tools
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - working-directory: takumi-napi
+        env:
+          CARGO_UNSTABLE_BUILD_STD: std
+          CARGO_UNSTABLE_BUILD_STD_FEATURES: optimize_for_size,panic-unwind
+          CARGO_PROFILE_RELEASE_PANIC: unwind
+          RUSTFLAGS: -Zunstable-options -Zlocation-detail=none -Zpanic-in-drop=abort
+        run: bash ../.github/scripts/build-profiled.sh aarch64-apple-darwin -- --locked
+      - run: |
+          npm install --prefix "$RUNNER_TEMP/old" @takumi-rs/core@2.24.2
+          npm install --prefix "$RUNNER_TEMP/new" @takumi-rs/core@2.25.0
+          cp -R "$RUNNER_TEMP/old" "$RUNNER_TEMP/control"
+          cp takumi-napi/core.*.node "$RUNNER_TEMP/new/node_modules/@takumi-rs/core-darwin-arm64/"
+          node .github/scripts/sweep.mjs "$RUNNER_TEMP/old" "$RUNNER_TEMP/control"
+          node .github/scripts/sweep.mjs "$RUNNER_TEMP/old" "$RUNNER_TEMP/new"

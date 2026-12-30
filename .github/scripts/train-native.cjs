@@ -1,3 +1,5 @@
+const { createHash } = require("node:crypto");
+const scenes = require("./native-scenes.cjs");
 const { readFileSync } = require("node:fs");
 // node train-native.cjs <binding> [reference]: renders the training scenes, and fails when a reference
 // binding draws any of them differently.
@@ -10,6 +12,12 @@ async function draw(path) {
   const { Renderer } = require(path);
   const renderer = new Renderer();
   const outputs = [];
+  for (const [node, options] of Object.values(scenes)) {
+    const bytes = await renderer.render(node, options);
+    if (reference) {
+      outputs.push(createHash("sha256").update(bytes).digest());
+    }
+  }
   await renderer.registerFont(readFileSync("assets/fonts/geist/Geist[wght].woff2"));
 
   const size = { width: 1200, height: 630 };
