@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="160" height="48" viewBox="0 0 160 48">
+  <use href="#g0" x="0" y="16" fill="#000"/>
+  <defs>
+    <path id="g0" d="M.75 0l3.13-4.36-2.97-4.12h1.57l2.22 3.2 2.16-3.2h1.61l-2.94 4.17 3.08 4.31h-1.56l-2.35-3.42-2.34 3.42Z"/>
+  </defs>
+</svg>
