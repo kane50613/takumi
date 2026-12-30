@@ -533,7 +533,7 @@ impl PdfDevice<'_, '_, '_, '_> {
 
     match self.shadow {
       Some(shadow) => {
-        let colors = ColorGlyphs::of(run, glyphs.origin);
+        let colors = ColorGlyphs::of(run, glyphs.origin, &surface.sc.color_budget);
         let stroke = text_stroke.or_else(|| synthetic_stroke(run, &paint));
 
         glyphs

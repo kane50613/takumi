@@ -2,6 +2,8 @@
 
 use std::{cmp::Reverse, sync::Arc};
 
+use rustc_hash::FxHashMap;
+
 use super::{font_face::FontFace, selection::FontSelection};
 use crate::{resources::font::RegisteredSource, sort_key::sort_by_key};
 
@@ -36,18 +38,40 @@ pub(crate) struct FaceSet {
 impl FaceSet {
   /// Adds `face` after every other face of its family. The same face registered before moves there.
   pub(crate) fn add(&mut self, face: Arc<FontFace>) {
-    let key = fold_family_name(&face.family);
+    self.add_all(&[face]);
+  }
 
-    match self.families.iter_mut().find(|family| *family.key == *key) {
-      Some(family) => {
-        family.faces.retain(|other| !other.is_same(&face));
-        family.faces.push(face);
-      }
-      None => self.families.push(Family {
-        key: key.into(),
-        name: Arc::clone(&face.family),
-        faces: vec![face],
-      }),
+  /// Adds the faces of one font, no two of them the same, as [`Self::add`] adds each.
+  pub(crate) fn add_all(&mut self, faces: &[Arc<FontFace>]) {
+    let added: FxHashMap<_, _> = faces
+      .iter()
+      .filter_map(|face| Some((face.typeface()?.key(), (face, face.family_key()))))
+      .collect();
+    let mut positions: FxHashMap<Arc<str>, usize> = FxHashMap::default();
+
+    for (position, family) in self.families.iter_mut().enumerate() {
+      family.faces.retain(|other| {
+        !other
+          .typeface()
+          .and_then(|typeface| added.get(&typeface.key()))
+          .is_some_and(|(face, key)| other.is_same(face) && *key == family.key)
+      });
+      positions.insert(Arc::clone(&family.key), position);
+    }
+
+    for face in faces {
+      let position = *positions
+        .entry(face.family_key())
+        .or_insert_with_key(|key| {
+          self.families.push(Family {
+            key: Arc::clone(key),
+            name: Arc::clone(&face.family),
+            faces: Vec::new(),
+          });
+          self.families.len() - 1
+        });
+
+      self.families[position].faces.push(Arc::clone(face));
     }
   }
 

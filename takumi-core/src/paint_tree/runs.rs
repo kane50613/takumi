@@ -6,7 +6,7 @@ use super::outlines::{OutlineGlyph, RunOutline};
 use crate::{
   geometry::{ComputedLayout, PathCommand, Point},
   layout::inline::TextFragment,
-  resources::glyph::{ResolvedBitmapGlyph, ResolvedGlyph},
+  resources::glyph::{ColorBudget, ResolvedBitmapGlyph, ResolvedGlyph},
   style::{Affine, Color},
 };
 
@@ -67,12 +67,13 @@ impl TextFragment<'_> {
   fn each_glyph(&self, layout: ComputedLayout) -> impl Iterator<Item = Option<PlacedGlyph<'_>>> {
     let run_transform = self.transform(Affine::IDENTITY);
     let glyph_offset = layout.content_box_offset();
+    let budget = ColorBudget::default();
 
     self.glyphs().map(move |glyph| {
       let resolved = self.resolved_glyph(glyph.id)?;
       let paint = match resolved.as_ref() {
         ResolvedGlyph::Outline(outline) => {
-          let layers = self.resolve_color_layers(outline, self.style.color);
+          let layers = self.resolve_color_layers(outline, self.style.color, &budget);
 
           if layers.is_empty() {
             GlyphPaint::Outline {

@@ -13,11 +13,17 @@ use harfrust::{
 use skrifa::{
   FontRef, MetadataProvider,
   attribute::{Attributes, Style},
-  raw::{TableProvider, tables::name::Encoding},
+  raw::{
+    TableProvider,
+    tables::name::{Encoding, NameString},
+  },
   string::StringId,
 };
 
-use super::selection::{BOLD, Capabilities, ITALIC, Range};
+use super::{
+  face_set::fold_family_name,
+  selection::{BOLD, Capabilities, ITALIC, Range},
+};
 use crate::resources::font::{FontBlob, SharedBytes, has_color_table};
 
 /// The `unitsPerEm` range OTS accepts, as [`head.cc`](https://github.com/khaledhosny/ots/blob/main/src/head.cc) checks it.
@@ -41,6 +47,13 @@ pub(crate) struct VariationAxis {
   pub(crate) maximum: f32,
 }
 
+/// The family a face names, shared by every registration of the face.
+pub(crate) struct FamilyName {
+  pub(crate) name: Arc<str>,
+  /// The name by [`fold_family_name`].
+  pub(crate) key: Arc<str>,
+}
+
 /// A font file's face at one index.
 pub(crate) struct Typeface {
   pub(crate) data: SharedBytes,
@@ -53,6 +66,8 @@ pub(crate) struct Typeface {
   pub(crate) attributes: Attributes,
   /// Whether the face has a color glyph table a browser accepts.
   pub(crate) is_color: bool,
+  /// What [`Self::family`] read, once.
+  family: OnceLock<Option<FamilyName>>,
   /// The default instance harfrust shapes with, built once, so every size, variation, and render
   /// of the face shares its layout tables.
   shaping_font: OnceLock<Option<ShapingFont>>,
@@ -89,6 +104,7 @@ impl Typeface {
       axes,
       attributes,
       is_color,
+      family: OnceLock::new(),
       shaping_font: OnceLock::new(),
       shape_plans: Mutex::default(),
     })
@@ -145,19 +161,46 @@ impl Typeface {
     FontBlob::new(Arc::clone(&self.data), self.id)
   }
 
+  /// What tells the face apart from every other: its file's id and its index there.
+  pub(crate) fn key(&self) -> (u64, u32) {
+    (self.id, self.index)
+  }
+
   pub(crate) fn font_ref(&self) -> Option<FontRef<'_>> {
     FontRef::from_index((*self.data).as_ref(), self.index).ok()
   }
 
   /// The typographic family name, else the family name, each in
   /// English when the face has it.
-  pub(crate) fn family_name(&self) -> Option<String> {
-    let font = self.font_ref()?;
+  pub(crate) fn family(&self) -> Option<&FamilyName> {
+    self
+      .family
+      .get_or_init(|| {
+        let name: Arc<str> = self.family_name()?.into();
+        let key = fold_family_name(&name);
 
-    [StringId::TYPOGRAPHIC_FAMILY_NAME, StringId::FAMILY_NAME]
-      .into_iter()
-      .find_map(|id| names(&font, id).min_by_key(|&(rank, _)| rank))
-      .map(|(_, name)| name)
+        Some(FamilyName {
+          key: if *name == *key {
+            Arc::clone(&name)
+          } else {
+            key.into()
+          },
+          name,
+        })
+      })
+      .as_ref()
+  }
+
+  fn family_name(&self) -> Option<String> {
+    names(&self.font_ref()?)
+      .filter(|(id, ..)| {
+        matches!(
+          *id,
+          StringId::TYPOGRAPHIC_FAMILY_NAME | StringId::FAMILY_NAME
+        )
+      })
+      .min_by_key(|&(id, rank, _)| (id != StringId::TYPOGRAPHIC_FAMILY_NAME, rank))
+      .map(|(.., name)| name.chars().collect())
   }
 
   /// Whether `name` is the face's full font name or PostScript name, as `local()` asks for
@@ -168,10 +211,14 @@ impl Typeface {
       return false;
     };
 
-    [StringId::FULL_NAME, StringId::POSTSCRIPT_NAME]
-      .into_iter()
-      .flat_map(|id| names(&font, id))
-      .any(|(_, unique_name)| unique_name.eq_ignore_ascii_case(name))
+    names(&font)
+      .filter(|(id, ..)| matches!(*id, StringId::FULL_NAME | StringId::POSTSCRIPT_NAME))
+      .any(|(.., unique_name)| {
+        unique_name
+          .chars()
+          .map(|character| character.to_ascii_lowercase())
+          .eq(name.chars().map(|character| character.to_ascii_lowercase()))
+      })
   }
 
   pub(crate) fn is_bold(&self) -> bool {
@@ -265,49 +312,51 @@ impl Debug for Typeface {
   }
 }
 
-/// The names `font` gives for `id`, each ranked by its language: American English, English, none,
-/// and any other.
-fn names<'f>(font: &FontRef<'f>, id: StringId) -> impl Iterator<Item = (u8, String)> + use<'f> {
+/// The names `font` gives, each with the rank of its language: American English, English, none, and
+/// any other.
+fn names<'f>(font: &FontRef<'f>) -> impl Iterator<Item = (StringId, u8, NameString<'f>)> + use<'f> {
   const MACINTOSH: u16 = 1;
   const WINDOWS: u16 = 3;
   /// The first language id that counts the tags of a version 1 table.
   /// <https://learn.microsoft.com/en-us/typography/opentype/spec/name#naming-table-version-1>
   const FIRST_TAG: u16 = 0x8000;
+  /// The strings start at a 16-bit offset, after a 6-byte header and 12 bytes for each record.
+  const MAX_RECORDS: usize = (u16::MAX as usize - 6) / 12;
 
-  font.name().into_iter().flat_map(move |table| {
-    let records = table.name_record().iter();
+  font.name().into_iter().flat_map(|table| {
+    let records = table.name_record().iter().take(MAX_RECORDS);
 
-    records
-      .filter(move |record| record.name_id() == id)
-      .filter_map(move |record| {
-        if Encoding::new(record.platform_id(), record.encoding_id()) == Encoding::Unknown {
-          return None;
-        }
+    records.filter_map(move |record| {
+      if Encoding::new(record.platform_id(), record.encoding_id()) == Encoding::Unknown {
+        return None;
+      }
 
-        let rank = match (record.platform_id(), record.language_id()) {
-          (MACINTOSH | WINDOWS, 0x0409) => 0,
-          (MACINTOSH | WINDOWS, 0) => 1,
-          (_, language @ FIRST_TAG..) => {
-            let tag = table
-              .lang_tag_record()
-              .and_then(|tags| tags.get(usize::from(language - FIRST_TAG)))
-              .and_then(|tag| tag.lang_tag(table.string_data()).ok())
-              .map(|tag| tag.to_string());
+      let rank = match (record.platform_id(), record.language_id()) {
+        (MACINTOSH | WINDOWS, 0x0409) => 0,
+        (MACINTOSH | WINDOWS, 0) => 1,
+        (_, language @ FIRST_TAG..) => {
+          let tag = table
+            .lang_tag_record()
+            .and_then(|tags| tags.get(usize::from(language - FIRST_TAG)))
+            .and_then(|tag| tag.lang_tag(table.string_data()).ok());
 
-            match tag.as_deref() {
-              Some("en-US") => 0,
-              Some("en") => 1,
-              None => 2,
-              Some(_) => 3,
-            }
+          match tag {
+            Some(tag) if tag.chars().eq("en-US".chars()) => 0,
+            Some(tag) if tag.chars().eq("en".chars()) => 1,
+            None => 2,
+            Some(_) => 3,
           }
-          (MACINTOSH | WINDOWS, _) => 3,
-          _ => 2,
-        };
-        let name = record.string(table.string_data()).ok()?;
+        }
+        (MACINTOSH | WINDOWS, _) => 3,
+        _ => 2,
+      };
 
-        Some((rank, name.chars().collect()))
-      })
+      Some((
+        record.name_id(),
+        rank,
+        record.string(table.string_data()).ok()?,
+      ))
+    })
   })
 }
 
@@ -352,9 +401,9 @@ mod tests {
     let family = |names: &[(&str, &str)]| {
       let font = tagged_font(names);
 
-      self::names(&FontRef::new(&font).unwrap(), StringId::FAMILY_NAME)
-        .min_by_key(|&(rank, _)| rank)
-        .map(|(_, name)| name)
+      self::names(&FontRef::new(&font).unwrap())
+        .min_by_key(|&(_, rank, _)| rank)
+        .map(|(.., name)| name.to_string())
     };
 
     assert_eq!(

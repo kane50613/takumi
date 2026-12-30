@@ -3,10 +3,10 @@
 use std::{borrow::Cow, ops::Range};
 
 use takumi_core::{
-  geometry::{PathCommand, Point},
+  geometry::Point,
   layout::inline::TextFragment,
-  path::Path,
-  resources::glyph::{ResolvedBitmapGlyph, ResolvedGlyph},
+  path::{Path, PathBuilder},
+  resources::glyph::{ColorBudget, ResolvedBitmapGlyph, ResolvedGlyph},
   shadow::SizedShadow,
   style::{Affine, LineJoin, PaintPhase},
 };
@@ -39,9 +39,9 @@ pub(crate) struct ColorGlyphs<'r> {
 }
 
 impl<'r> ColorGlyphs<'r> {
-  /// The colour glyphs of `run` placed from `origin`.
-  pub(crate) fn of(run: &'r TextFragment<'_>, origin: Point<f32>) -> Self {
-    let mut opaque: Vec<PathCommand> = Vec::new();
+  /// The colour glyphs of `run` placed from `origin`, their outlines while `budget` lasts.
+  pub(crate) fn of(run: &'r TextFragment<'_>, origin: Point<f32>, budget: &ColorBudget) -> Self {
+    let mut opaque = PathBuilder::new();
     let mut outlines = Vec::new();
     let mut bitmaps = Vec::new();
 
@@ -53,14 +53,14 @@ impl<'r> ColorGlyphs<'r> {
 
       match run.resolved_glyph(glyph.id).map(AsRef::as_ref) {
         Some(ResolvedGlyph::Outline(outline)) => {
-          for (color, paths) in run.resolve_color_layers(outline, run.style.color) {
+          for (color, paths) in run.resolve_color_layers(outline, run.style.color, budget) {
             let placed = paths
               .iter()
               .map(|command| command.map_points(|point| point + at));
 
             match color.0[3] {
               0 => {}
-              u8::MAX => opaque.extend(placed),
+              u8::MAX => placed.for_each(|command| opaque.push(command)),
               alpha => outlines.extend(
                 pdf_path(&placed.collect::<Vec<_>>(), Point::ZERO)
                   .map(|path| (normalized(f32::from(alpha) / 255.0), path)),
@@ -75,7 +75,7 @@ impl<'r> ColorGlyphs<'r> {
       }
     }
 
-    outlines.extend(pdf_path(&opaque, Point::ZERO).map(|path| (NormalizedF32::ONE, path)));
+    outlines.extend(opaque.finish().map(|path| (NormalizedF32::ONE, path)));
 
     Self { outlines, bitmaps }
   }

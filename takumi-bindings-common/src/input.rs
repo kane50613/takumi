@@ -18,7 +18,7 @@ use takumi_core::{
   resources::{
     font::{
       FontError, FontOverride, FontResource, FontSource, LoadedFont, PendingFontFace,
-      RegisteredFamily, RegisteredSource,
+      RegisteredSource,
     },
     image::{ImageCacheMode, ImageSource as DecodedImage, is_svg_bytes},
     unicode_range::UnicodeRange,
@@ -76,19 +76,20 @@ impl ListedFonts {
   pub fn read(registrations: &FontRegistrations, listed: Vec<ListedFont>) -> Self {
     let len = listed.len();
     let mut pending = Vec::new();
-    let mut families: Vec<String> = Vec::new();
+    let mut families: Vec<Arc<str>> = Vec::new();
     let mut subsets = Vec::new();
 
     for (id, font) in listed.into_iter().enumerate() {
-      if let Some(held) = registrations.families(&font.key) {
-        families.extend(held.iter().map(|family| family.name.clone()));
+      if let Some(held) = registrations.family_names(&font.key) {
+        families.extend(held.cloned());
         continue;
       }
 
       let Some(name) = font.name.filter(|name| !name.is_empty()) else {
         continue;
       };
-      let mut face = PendingFontFace::new(id, name.as_str());
+      let name: Arc<str> = name.into();
+      let mut face = PendingFontFace::new(id, Arc::clone(&name));
 
       families.push(name);
 
@@ -115,11 +116,11 @@ impl ListedFonts {
 
     let mut seen = HashSet::new();
 
-    families.retain(|family| seen.insert(family.clone()));
+    families.retain(|family| seen.insert(Arc::clone(family)));
 
     Self {
       pending,
-      families: (!families.is_empty()).then_some(families),
+      families: (!families.is_empty()).then(|| families.iter().map(ToString::to_string).collect()),
       len,
       subsets,
     }
@@ -287,13 +288,11 @@ pub fn retain_svg(images: &mut Option<Vec<ImageSource>>) {
 
 /// What registering one font adds, and the font file it holds.
 pub struct RegisteredFont {
-  /// The families it produced.
-  pub families: Vec<RegisteredFamily>,
   /// The font file and descriptors it drew its faces from.
   pub source: RegisteredSource,
   /// The bytes of its decoded font data.
   pub bytes: u64,
-  /// Its faces, which no registry holds yet.
+  /// Its faces, which no registry holds yet, and their families.
   pub font: LoadedFont,
 }
 
@@ -328,7 +327,6 @@ impl RegisteredFont {
     let font = fonts.load(resource)?;
 
     Ok(Self {
-      families: font.families(),
       source,
       bytes,
       font,

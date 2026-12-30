@@ -2,6 +2,8 @@
 //! in font units with the y-axis pointing up, as the COLR table defines them. Colors stay palette
 //! indices until a backend draws them, since the text color resolves the foreground index.
 
+use std::sync::Arc;
+
 use crate::{
   geometry::{Point, Rect},
   path::{Path, PathBuilder},
@@ -11,11 +13,10 @@ use skrifa::{
   FontRef, GlyphId, MetadataProvider,
   color::{Brush, ColorPainter, ColorStop as SkrifaColorStop, CompositeMode, Extend},
   instance::{LocationRef, Size},
-  outline::DrawSettings,
   raw::types::BoundingBox,
 };
 
-use crate::resources::glyph::draw_outline;
+use crate::resources::glyph::{ColorBudget, ColorOutlines};
 
 /// A COLR glyph's drawing, and the box its clips bound.
 pub struct ColorGlyph {
@@ -40,7 +41,7 @@ pub enum ColorInstruction {
     backdrop: Vec<ColorInstruction>,
   },
   /// `paint` filling the last clip, with the clips before it applied.
-  Filled(ColorPaint, Vec<Path>),
+  Filled(ColorPaint, Vec<Arc<Path>>),
 }
 
 /// A palette color, or the text color for the index `0xFFFF`, at an alpha.
@@ -122,23 +123,28 @@ pub enum ColorPaint {
 
 impl ColorGlyph {
   /// The COLR drawing of `glyph`, or `None` when the font has none for it, or it is malformed or
-  /// unbounded, as a fill with no clip is.
-  pub fn record(font: &FontRef<'_>, location: LocationRef<'_>, glyph: GlyphId) -> Option<Self> {
+  /// unbounded, as a fill with no clip is, or draws more than `budget` has left.
+  pub fn record(
+    font: &FontRef<'_>,
+    location: LocationRef<'_>,
+    glyph: GlyphId,
+    budget: &ColorBudget,
+  ) -> Option<Self> {
     let color_glyph = font.color_glyphs().get(glyph)?;
     let mut recorder = Recorder::new(font, location);
 
     color_glyph.paint(location, &mut recorder).ok()?;
+    budget.spend_glyph(&recorder.outlines.budget)?;
     recorder.finish()
   }
 }
 
 /// Builds a [`ColorGlyph`] from skrifa's painter callbacks.
 struct Recorder<'a> {
-  font: &'a FontRef<'a>,
-  location: LocationRef<'a>,
+  outlines: ColorOutlines<'a>,
   /// The number of colors in the font's first palette.
   palette_len: usize,
-  clips: Vec<Vec<Path>>,
+  clips: Vec<Vec<Arc<Path>>>,
   /// Each open layer's instructions, and whether every fill in it is bounded.
   stack: Vec<(Vec<ColorInstruction>, bool)>,
   bounds: Option<Rect<f32>>,
@@ -155,8 +161,7 @@ impl<'a> Recorder<'a> {
       .map_or(0, |palette| palette.colors().len());
 
     Self {
-      font,
-      location,
+      outlines: ColorOutlines::new(font.outline_glyphs(), Size::unscaled(), location),
       palette_len,
       clips: vec![vec![]],
       stack: vec![(vec![], true)],
@@ -196,7 +201,7 @@ impl<'a> Recorder<'a> {
       return;
     }
 
-    clips.push(path);
+    clips.push(Arc::new(path));
     self.clips.push(clips);
   }
 
@@ -215,7 +220,8 @@ impl<'a> Recorder<'a> {
     (color.is_foreground() || usize::from(palette_index) < self.palette_len).then_some(color)
   }
 
-  fn stops(&self, stops: &[SkrifaColorStop]) -> Option<Vec<ColorStop>> {
+  fn stops(&mut self, stops: &[SkrifaColorStop]) -> Option<Vec<ColorStop>> {
+    self.outlines.spend(stops.len())?;
     stops
       .iter()
       .map(|stop| {
@@ -227,7 +233,7 @@ impl<'a> Recorder<'a> {
       .collect()
   }
 
-  fn paint(&self, brush: Brush<'_>) -> Option<ColorPaint> {
+  fn paint(&mut self, brush: Brush<'_>) -> Option<ColorPaint> {
     let transform = *self.transforms.last()?;
 
     Some(match brush {
@@ -307,17 +313,15 @@ impl ColorPainter for Recorder<'_> {
   }
 
   fn push_clip_glyph(&mut self, glyph_id: GlyphId) {
-    let outline_glyphs = self.font.outline_glyphs();
-    let mut builder = PathBuilder::new();
-    let drawn = outline_glyphs.get(glyph_id).is_some_and(|outline| {
-      draw_outline(
-        &outline,
-        DrawSettings::unhinted(Size::unscaled(), self.location),
-        &mut builder,
-      )
-      .is_ok()
+    let path = self.outlines.draw(glyph_id).and_then(|commands| {
+      let mut builder = PathBuilder::new();
+
+      for command in &*commands {
+        builder.push(command.map_points(|point| Point::new(point.x, -point.y)));
+      }
+
+      builder.finish()
     });
-    let path = drawn.then(|| builder.finish()).flatten();
 
     match self.transformed(path) {
       Some(path) => self.push_clip(path),
@@ -355,6 +359,14 @@ impl ColorPainter for Recorder<'_> {
       self.error = true;
       return;
     };
+    // A fill draws under every clip around it.
+    let drawn = clips.iter().map(|clip| clip.verbs().len()).sum();
+
+    if self.outlines.spend(drawn).is_none() {
+      self.error = true;
+      return;
+    }
+
     let Some((stack, bounded)) = self.stack.last_mut() else {
       self.error = true;
       return;
@@ -417,7 +429,7 @@ mod tests {
     raw::{TableProvider, types::BoundingBox},
   };
 
-  use super::{ColorGlyph, Recorder};
+  use super::{Arc, ColorBudget, ColorGlyph, Recorder};
 
   const FONT: &[u8] =
     include_bytes!("../../../assets/fonts/noto-sans/NotoColorEmoji.COLR.subset.ttf");
@@ -463,9 +475,43 @@ mod tests {
       .map(|id| GlyphId::new(u32::from(id)))
       .find(|&glyph| font.color_glyphs().get(glyph).is_some())
       .unwrap();
-    let color_glyph = ColorGlyph::record(&font, LocationRef::default(), glyph).unwrap();
+    let color_glyph = ColorGlyph::record(
+      &font,
+      LocationRef::default(),
+      glyph,
+      &ColorBudget::default(),
+    )
+    .unwrap();
 
     assert!(color_glyph.bounds.is_some());
     assert!(!color_glyph.instructions.is_empty());
+  }
+
+  #[test]
+  fn clips_of_the_same_glyph_share_its_outline() {
+    let font = FontRef::new(FONT).unwrap();
+    let mut recorder = Recorder::new(&font, LocationRef::default());
+    let glyph = (0..font.maxp().unwrap().num_glyphs())
+      .map(|id| GlyphId::new(u32::from(id)))
+      .find(|&glyph| recorder.outlines.draw(glyph).is_some())
+      .unwrap();
+    let [first, second] = [(); 2].map(|()| recorder.outlines.draw(glyph).unwrap());
+
+    assert!(Arc::ptr_eq(&first, &second));
+  }
+
+  #[test]
+  fn a_document_draws_color_glyphs_until_its_budget_is_spent() {
+    let font = FontRef::new(FONT).unwrap();
+    let glyph = (0..font.maxp().unwrap().num_glyphs())
+      .map(|id| GlyphId::new(u32::from(id)))
+      .find(|&glyph| font.color_glyphs().get(glyph).is_some())
+      .unwrap();
+    let budget = ColorBudget::default();
+    let record = || ColorGlyph::record(&font, LocationRef::default(), glyph, &budget);
+
+    assert!(record().is_some());
+    assert!(budget.spend(usize::MAX).is_none());
+    assert!(record().is_none());
   }
 }

@@ -1,5 +1,7 @@
 //! Draws the COLR glyphs takumi-core records onto a writer surface.
 
+use std::sync::Arc;
+
 use skrifa::{
   FontRef, GlyphId, MetadataProvider,
   color::{ColorPalette, CompositeMode, Extend},
@@ -30,7 +32,7 @@ pub(crate) fn draw(
   foreground: Color,
   surface: &mut Surface,
 ) -> Option<()> {
-  let color_glyph = ColorGlyph::record(font, location, glyph)?;
+  let color_glyph = ColorGlyph::record(font, location, glyph, &surface.sc.color_budget)?;
   let palettes = font.color_palettes();
   let colors = Colors {
     palette: palettes.get(0),
@@ -57,7 +59,7 @@ enum Instruction {
     mode: CompositeMode,
     backdrop: Vec<Instruction>,
   },
-  Filled(Box<Fill>, Vec<Path>),
+  Filled(Box<Fill>, Vec<Arc<Path>>),
 }
 
 /// What a glyph's palette indices resolve to.
@@ -255,7 +257,7 @@ fn interpret(instructions: Vec<Instruction>, bounds: &Path, surface: &mut Surfac
           surface.push_clip_path(path, &FillRule::NonZero);
         }
 
-        surface.fill_path(filled.as_ref().unwrap_or(bounds), &fill);
+        surface.fill_path(filled.as_deref().unwrap_or(bounds), &fill);
 
         for _ in 0..clip_count {
           surface.pop();

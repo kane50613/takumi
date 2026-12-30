@@ -155,6 +155,22 @@ pub struct LoadedFont {
 }
 
 impl LoadedFont {
+  /// The name of each family its faces belong to, once.
+  pub fn family_names(&self) -> impl Iterator<Item = &Arc<str>> {
+    self.faces.iter().enumerate().filter_map(|(index, face)| {
+      let is_first = self.faces[..index]
+        .iter()
+        .all(|other| other.family != face.family);
+
+      is_first.then_some(&face.family)
+    })
+  }
+
+  /// Keeps the faces of the families `keep` picks by name.
+  pub fn retain_families(&mut self, keep: impl Fn(&str) -> bool) {
+    self.faces.retain(|face| keep(&face.family));
+  }
+
   /// The families its faces belong to, each with its faces.
   pub fn families(&self) -> Vec<RegisteredFamily> {
     let mut families: Vec<RegisteredFamily> = Vec::new();
@@ -275,7 +291,7 @@ pub(crate) struct FontRegistry {
   /// The decoded faces of every font loaded, while a face holds them, so fonts of the same bytes
   /// share them whether or not the registry holds the fonts, as Blink's `FontCache` shares font
   /// data among documents.
-  typefaces: Vec<Weak<Typeface>>,
+  typefaces: FxHashMap<(u64, u32), Weak<Typeface>>,
 }
 
 /// The sfnt bytes a font resolved to and their id, without keeping the bytes alive.
@@ -337,12 +353,13 @@ impl FontRegistry {
 
     self
       .typefaces
-      .retain(|typeface| typeface.strong_count() > 0);
+      .retain(|_, typeface| typeface.strong_count() > 0);
 
     for typeface in faces.iter().filter_map(|face| face.typeface()) {
-      if self.typeface(typeface.id, typeface.index).is_none() {
-        self.typefaces.push(Arc::downgrade(typeface));
-      }
+      self
+        .typefaces
+        .entry(typeface.key())
+        .or_insert_with(|| Arc::downgrade(typeface));
     }
 
     faces
@@ -350,22 +367,18 @@ impl FontRegistry {
 
   /// The decoded face at `index` of the data `id` names, while a face holds it.
   fn typeface(&self, id: u64, index: u32) -> Option<Arc<Typeface>> {
-    self
-      .typefaces
-      .iter()
-      .filter_map(Weak::upgrade)
-      .find(|typeface| typeface.id == id && typeface.index == index)
+    self.typefaces.get(&(id, index))?.upgrade()
   }
 
   /// Adds `font`'s faces after every registered face.
   fn add(&mut self, font: &LoadedFont) {
-    for font_face in &font.faces {
-      if let Some(keyword) = font.generic_family {
+    if let Some(keyword) = font.generic_family {
+      for font_face in &font.faces {
         self.faces.add_generic(keyword, &font_face.family);
       }
-
-      self.faces.add(Arc::clone(font_face));
     }
+
+    self.faces.add_all(&font.faces);
   }
 
   /// Every face, the system fonts before the registered ones.
@@ -626,9 +639,12 @@ impl Fonts {
       let descriptors = font.descriptors();
       let (data, id) = font.source.into_sfnt_with_id()?;
 
-      for font_face in FontFace::from_data(&data, id, &descriptors, |_| None) {
-        system_fonts.add(Arc::new(font_face));
-      }
+      let faces: Vec<_> = FontFace::from_data(&data, id, &descriptors, |_| None)
+        .into_iter()
+        .map(Arc::new)
+        .collect();
+
+      system_fonts.add_all(&faces);
     }
 
     let mut registry = FontRegistry {
@@ -669,6 +685,7 @@ impl Fonts {
     } = font;
     let (data, id) = source.into_sfnt_with_id()?;
     let registry = Arc::make_mut(&mut self.registry);
+    let faces = registry.load_faces(&data, id, &descriptors);
 
     if let Some(origin) = origin {
       registry.resolved_sources.retain(|_, sources| {
@@ -694,7 +711,7 @@ impl Fonts {
     digest.update(generic_family.unwrap_or_default().as_bytes());
 
     Ok(LoadedFont {
-      faces: registry.load_faces(&data, id, &descriptors),
+      faces,
       generic_family,
       digest: digest.digest(),
     })

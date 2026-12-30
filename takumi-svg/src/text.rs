@@ -105,7 +105,7 @@ pub(crate) fn emit_run_glyphs(
         let color_layers = if color_override.is_some() {
           Vec::new()
         } else {
-          run.resolve_color_layers(outline, fill_color)
+          run.resolve_color_layers(outline, fill_color, &doc.color_budget)
         };
         if color_layers.is_empty() {
           // Synthesized (faux) bold: the raster backend strokes the glyph with

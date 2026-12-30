@@ -368,6 +368,17 @@ impl PathBuilder {
     }
   }
 
+  /// Draws `command`.
+  pub fn push(&mut self, command: PathCommand) {
+    match command {
+      PathCommand::MoveTo(to) => self.move_to(to.x, to.y),
+      PathCommand::LineTo(to) => self.line_to(to.x, to.y),
+      PathCommand::QuadTo(c, to) => self.quad_to(c.x, c.y, to.x, to.y),
+      PathCommand::CubicTo(c, d, to) => self.cubic_to(c.x, c.y, d.x, d.y, to.x, to.y),
+      PathCommand::Close => self.close(),
+    }
+  }
+
   /// Closes the open contour.
   pub fn close(&mut self) {
     if self

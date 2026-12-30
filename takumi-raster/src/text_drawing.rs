@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use skrifa::color::ColorPalette;
 use takumi_core::{
-  geometry::{CoverageMask, PathCommand, Point, Rect},
+  geometry::{CoverageMask, PathCommand, Placement, Point, Rect, Size},
   paint::SpreadMethod,
   path::{Path, Stroke},
 };
@@ -12,6 +12,7 @@ use crate::{
   Canvas, CanvasViewport, Result, SamplingOptions, SizedFontStyle, Style, checked_area, coverage,
   cull_bounds,
   mipmap::mipmap_level,
+  pixel_budget::area,
   pixmap::{Pixmap, PixmapRef},
   render_mask,
   resources::{
@@ -116,7 +117,7 @@ fn draws_as_path(font_size: f32, transform: Affine) -> bool {
 }
 
 /// Paints `paths`, resolved at `font_size`, through [`glyph_mask`], falling back to a direct
-/// rasterization for a dashed stroke, which the cache does not key on.
+/// rasterization for a dashed stroke, which the cache does not key on. Returns where the mask went.
 fn draw_mask_with_cache(
   canvas: &mut Canvas,
   glyph_signature: u64,
@@ -125,7 +126,7 @@ fn draw_mask_with_cache(
   transform: Affine,
   stroke: Option<&Stroke>,
   color: Color,
-) {
+) -> Placement {
   let bucket = GlyphBucket::of(transform);
 
   if stroke.is_some_and(|stroke| stroke.dash.is_some()) {
@@ -140,7 +141,7 @@ fn draw_mask_with_cache(
       mask.placement,
       crate::canvas::Paint::Solid(color.premultiplied()),
     );
-    return;
+    return mask.placement;
   }
 
   let mask = glyph_mask(
@@ -158,6 +159,7 @@ fn draw_mask_with_cache(
     mask.placement,
     crate::canvas::Paint::Solid(color.premultiplied()),
   );
+  mask.placement
 }
 
 /// The mask of `paths`, resolved at `font_size`, drawn under `transform` and placed where the
@@ -296,7 +298,7 @@ pub(crate) fn draw_glyph(
       if let Some(color_layers) = outline.color_layers()
         && let Some(palette) = palette
       {
-        draw_color_outline_image(canvas, color_layers, palette, color, font_size, transform);
+        draw_color_outline_image(canvas, color_layers, palette, color, font_size, transform)?;
       } else {
         draw_mask_with_cache(
           canvas,
@@ -330,17 +332,19 @@ fn draw_color_outline_image(
   foreground_color: Color,
   font_size: f32,
   transform: Affine,
-) {
+) -> Result<()> {
   let foreground_opacity = foreground_color.0[3] as f32 / 255.0;
   if foreground_opacity <= 0.0 {
-    return;
+    return Ok(());
   }
 
   for layer in color_layers {
     if let Some(color) = layer.color(Some(palette), foreground_color) {
-      draw_color_layer(canvas, layer, color, font_size, transform);
+      draw_color_layer(canvas, layer, color, font_size, transform)?;
     }
   }
+
+  Ok(())
 }
 
 /// Paints a COLR `layer`, resolved at `font_size`, through the glyph mask cache as a glyph of its
@@ -352,8 +356,8 @@ fn draw_color_layer(
   color: Color,
   font_size: f32,
   transform: Affine,
-) {
-  draw_mask_with_cache(
+) -> Result<()> {
+  let placement = draw_mask_with_cache(
     canvas,
     layer.cache_signature,
     &layer.paths,
@@ -362,6 +366,12 @@ fn draw_color_layer(
     None,
     color,
   );
+  let drawn = area(Size {
+    width: placement.width,
+    height: placement.height,
+  });
+
+  Ok(canvas.budget.spend(drawn + layer.paths.len() as u64)?)
 }
 
 /// The alpha coverage `bitmap` leaves on the canvas drawn under `transform`, within `cull`.
@@ -485,7 +495,7 @@ mod tests {
 
     ResolvedColorLayer {
       cache_signature: PathCommand::digest(&paths),
-      paths,
+      paths: paths.into(),
       palette_index: 0xFFFF,
       alpha: 1.0,
     }
@@ -504,7 +514,8 @@ mod tests {
         Color([255, 0, 0, 255]),
         16.0,
         Affine::IDENTITY,
-      );
+      )
+      .unwrap();
     }
 
     canvas

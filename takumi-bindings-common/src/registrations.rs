@@ -24,12 +24,11 @@ fn fold(family: &str) -> String {
 }
 
 /// What one registration added from its source.
-#[derive(Clone)]
 struct Registration {
   source: RegisteredSource,
-  families: Vec<RegisteredFamily>,
   /// Made by `registerFont`, so its file is never evicted.
   pinned: bool,
+  /// The faces it added, which know their families.
   font: LoadedFont,
 }
 
@@ -41,9 +40,9 @@ impl Registration {
 
   fn has_family(&self, folded: &str) -> bool {
     self
-      .families
-      .iter()
-      .any(|family| fold(&family.name) == folded)
+      .font
+      .family_names()
+      .any(|family| fold(family) == folded)
   }
 
   /// Whether it added the faces `other` added to the folded `family`.
@@ -61,9 +60,8 @@ pub enum Retention {
 }
 
 /// The registrations of a renderer's fonts and the `@font-face` files it loaded, each by the font
-/// file it holds in the renderer's cache. Clones share no state, so a binding can change a copy and
-/// publish it.
-#[derive(Clone, Default)]
+/// file it holds in the renderer's cache.
+#[derive(Default)]
 pub struct FontRegistrations {
   by_key: HashMap<String, Registration>,
   /// Registrations no key finds: the ones `registerFont` made without a key, and what a pinned one
@@ -73,12 +71,12 @@ pub struct FontRegistrations {
 }
 
 impl FontRegistrations {
-  /// The families a registration under `key` added, counting as no lookup.
-  pub fn families(&self, key: &str) -> Option<&[RegisteredFamily]> {
+  /// The names of the families a registration under `key` added, counting as no lookup.
+  pub fn family_names(&self, key: &str) -> Option<impl Iterator<Item = &Arc<str>>> {
     self
       .by_key
       .get(key)
-      .map(|registration| registration.families.as_slice())
+      .map(|registration| registration.font.family_names())
   }
 
   /// The families a registration under `key` added, with a lease on its file; none once the file
@@ -87,7 +85,7 @@ impl FontRegistrations {
     let registration = self.by_key.get(key)?;
     let lease = cache.fonts().lease(registration.id())?;
 
-    Some((registration.families.clone(), lease))
+    Some((registration.font.families(), lease))
   }
 
   /// The families a registration under `key` added, its faces added to `fonts` and its file kept
@@ -110,7 +108,7 @@ impl FontRegistrations {
 
     registration.pinned = true;
 
-    Some(registration.families.clone())
+    Some(registration.font.families())
   }
 
   /// Records `font` under `key`, returning its families with a lease on its file. A
@@ -131,7 +129,7 @@ impl FontRegistrations {
       || key
         .and_then(|key| self.by_key.get(key))
         .is_some_and(|held| held.id() == id && held.pinned);
-    let families = font.families.clone();
+    let families = font.font.families();
 
     if pinned {
       fonts.add(&font.font);
@@ -139,7 +137,6 @@ impl FontRegistrations {
 
     let registration = Registration {
       source: font.source,
-      families: font.families,
       pinned,
       font: font.font,
     };
@@ -164,14 +161,14 @@ impl FontRegistrations {
   /// drops its file once nothing holds it.
   fn release_replaced(&self, fonts: &mut Fonts, cache: &Cache, replaced: &Registration) {
     if replaced.pinned {
-      for family in &replaced.families {
-        let folded = fold(&family.name);
+      for family in replaced.font.family_names() {
+        let folded = fold(family);
 
         if !self
           .registrations()
           .any(|registration| registration.pinned && registration.shares(replaced, &folded))
         {
-          fonts.unregister_source(&family.name, &replaced.source);
+          fonts.unregister_source(family, &replaced.source);
         }
       }
     }
@@ -294,10 +291,10 @@ impl FontRegistrations {
       let id = registration.id();
 
       registration
-        .families
-        .retain(|each| fold(&each.name) != folded);
+        .font
+        .retain_families(|each| fold(each) != folded);
 
-      if registration.pinned && !registration.families.is_empty() {
+      if registration.pinned && registration.font.family_names().next().is_some() {
         self.unkeyed.push(registration);
       }
 
@@ -521,7 +518,7 @@ mod tests {
 
     assert!(registry.cache.stats().fonts.current <= 4 * file);
     assert!((1..=4).contains(&held), "{held}");
-    assert!(registry.registrations.families("key 63").is_some());
+    assert!(registry.registrations.family_names("key 63").is_some());
     assert_eq!(
       listed, held,
       "a render listing each key sees only the files held"
@@ -565,7 +562,7 @@ mod tests {
     drop(leases.close(lease));
     registry.release();
 
-    assert!(registry.registrations.families("k").is_none());
+    assert!(registry.registrations.family_names("k").is_none());
     assert_eq!(registry.cache.stats().fonts.current, 0);
   }
 
@@ -584,9 +581,9 @@ mod tests {
         .forget_unleased(&mut registry.fonts, &registry.cache, &keys),
       ["free", "absent"]
     );
-    assert!(registry.registrations.families("free").is_none());
+    assert!(registry.registrations.family_names("free").is_none());
     assert!(!registry.fonts.unregister_family("A"));
-    assert!(registry.registrations.families("leased").is_some());
+    assert!(registry.registrations.family_names("leased").is_some());
 
     drop(lease);
 
@@ -608,7 +605,7 @@ mod tests {
     drop(registry.admit("pinned", FontResource::new(geist(1)), Retention::Pinned));
     registry.release();
 
-    assert!(registry.registrations.families("k").is_none());
+    assert!(registry.registrations.family_names("k").is_none());
     assert!(
       registry
         .registrations
@@ -693,10 +690,9 @@ mod tests {
 
     let families: Vec<String> = registry
       .registrations
-      .families("duo")
+      .family_names("duo")
       .unwrap()
-      .iter()
-      .map(|family| family.name.clone())
+      .map(ToString::to_string)
       .collect();
     let [removed, kept] = families.as_slice() else {
       panic!("{families:?}");
@@ -707,7 +703,7 @@ mod tests {
       .forget_family(&registry.cache, removed);
     registry.fonts.unregister_family(removed);
 
-    assert!(registry.registrations.families("duo").is_none());
+    assert!(registry.registrations.family_names("duo").is_none());
 
     registry.register("other", named("Other", geist(0)));
 
@@ -726,15 +722,19 @@ mod tests {
 
     registry.register("duo", FontResource::new(duo()));
 
-    let removed = registry.registrations.families("duo").unwrap()[0]
-      .name
-      .clone();
+    let removed = registry
+      .registrations
+      .family_names("duo")
+      .unwrap()
+      .next()
+      .unwrap()
+      .to_string();
 
     registry
       .registrations
       .forget_family(&registry.cache, &removed);
 
-    assert!(registry.registrations.families("duo").is_none());
+    assert!(registry.registrations.family_names("duo").is_none());
     assert!(registry.cache.fonts().lease(id(duo())).is_none());
   }
 }

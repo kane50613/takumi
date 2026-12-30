@@ -11,6 +11,7 @@ use pdf_writer::{
   writers::{Namespace, OutputIntent, StructTreeRoot},
 };
 use rustc_hash::FxHashMap;
+use takumi_core::resources::glyph::ColorBudget;
 
 use crate::PdfError;
 use crate::interner::Interner;
@@ -101,6 +102,7 @@ pub(crate) struct SerializeContext<'w> {
   /// The PDF 2.0 standard structure namespace (`http://iso.org/pdf2/ssn`).
   ssn_ref: Option<Ref>,
   pub(crate) image_error: Option<WriterError>,
+  pub(crate) color_budget: ColorBudget,
   /// All global objects, such as PDF fonts, that are populated over time.
   pub(crate) global_objects: GlobalObjects,
   /// Information for each page written so far, index by the page index.
@@ -140,6 +142,7 @@ impl<'w> SerializeContext<'w> {
       cached_mappings: FxHashMap::default(),
       ssn_ref: None,
       image_error: None,
+      color_budget: ColorBudget::default(),
       global_objects: GlobalObjects::default(),
       cur_ref,
       page_tree_ref,

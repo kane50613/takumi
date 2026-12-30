@@ -97,8 +97,8 @@ pub struct FontScope {
 }
 
 /// A renderer's registered fonts, the registrations that added them, and the leases its renders
-/// hold, for every binding. A change publishes a new registry, so a render keeps the fonts it
-/// started with.
+/// hold, for every binding. A render shares the registry, and a change made while one does goes to a
+/// copy, so the render keeps the fonts it started with.
 pub struct FontStore {
   /// Every call comes from the binding's JS thread, so the lock never waits. It makes the store
   /// `Sync` for the napi tasks that carry it, and render workers never take it.
@@ -110,20 +110,6 @@ struct FontBook {
   fonts: Arc<Fonts>,
   registrations: FontRegistrations,
   leases: RenderLeases,
-}
-
-// Out of line, since every method that changes the store calls both.
-impl FontBook {
-  #[inline(never)]
-  fn copy(&self) -> (Fonts, FontRegistrations) {
-    (Fonts::clone(&self.fonts), self.registrations.clone())
-  }
-
-  #[inline(never)]
-  fn publish(&mut self, fonts: Fonts, registrations: FontRegistrations) {
-    self.fonts = Arc::new(fonts);
-    self.registrations = registrations;
-  }
 }
 
 impl FontStore {
@@ -246,19 +232,12 @@ impl FontStore {
     self.book.lock().unwrap_or_else(PoisonError::into_inner)
   }
 
-  /// Applies `change` to copies of the registry and the registrations, then publishes both, so a
-  /// change that fails, or panics in a napi build that unwinds, leaves the store as it was.
-  fn update<T>(
-    &self,
-    change: impl FnOnce(&mut Fonts, &mut FontRegistrations) -> Result<T, FontError>,
-  ) -> Result<T, FontError> {
-    let mut book = self.book();
-    let (mut fonts, mut registrations) = book.copy();
-    let changed = change(&mut fonts, &mut registrations)?;
+  /// Applies `change` to the registry, copied first only while a render shares it, and to the
+  /// registrations. A change does what can fail, such as decoding a font, before it changes either.
+  fn update<T>(&self, change: impl FnOnce(&mut Fonts, &mut FontRegistrations) -> T) -> T {
+    let book = &mut *self.book();
 
-    book.publish(fonts, registrations);
-
-    Ok(changed)
+    change(Arc::make_mut(&mut book.fonts), &mut book.registrations)
   }
 
   /// Unregisters what the font files the cache evicted held.
@@ -269,11 +248,7 @@ impl FontStore {
       return;
     }
 
-    let _ = self.update(|fonts, registrations| {
-      registrations.release(fonts, &evicted);
-
-      Ok(())
-    });
+    self.update(|fonts, registrations| registrations.release(fonts, &evicted));
   }
 
   /// The families a registration under `key` added, while the cache holds its file. Leases the file
@@ -282,9 +257,7 @@ impl FontStore {
     self.release_evicted();
 
     if pin {
-      return self
-        .update(|fonts, registrations| Ok(registrations.pin(fonts, &self.cache, key)))
-        .unwrap_or_default();
+      return self.update(|fonts, registrations| registrations.pin(fonts, &self.cache, key));
     }
 
     let mut book = self.book();
@@ -343,13 +316,10 @@ impl FontStore {
 
   /// Removes every face registered under `family`; see [`Fonts::unregister_family`].
   pub fn unregister_family(&self, family: &str) -> bool {
-    self
-      .update(|fonts, registrations| {
-        registrations.forget_family(&self.cache, family);
-
-        Ok(fonts.unregister_family(family))
-      })
-      .unwrap_or_default()
+    self.update(|fonts, registrations| {
+      registrations.forget_family(&self.cache, family);
+      fonts.unregister_family(family)
+    })
   }
 
   /// Loads the `@font-face` file `url` names, as a needs pass reported it, leased to `lease`.
@@ -414,19 +384,19 @@ impl FontStore {
   /// [`FontRegistrations::forget_unleased`].
   pub fn drop_fonts(&self, keys: &[String]) -> Vec<String> {
     self.release_evicted();
-    self
-      .update(|fonts, registrations| Ok(registrations.forget_unleased(fonts, &self.cache, keys)))
-      .unwrap_or_default()
+    self.update(|fonts, registrations| registrations.forget_unleased(fonts, &self.cache, keys))
   }
 
   /// Goes back to the embedded system fonts alone.
   pub fn reset(&self) -> Result<(), FontError> {
-    self.update(|fonts, registrations| {
-      *fonts = default_fonts()?;
-      registrations.clear(&self.cache);
+    let system = default_fonts()?;
 
-      Ok(())
-    })
+    self.update(|fonts, registrations| {
+      *fonts = system;
+      registrations.clear(&self.cache);
+    });
+
+    Ok(())
   }
 }
 
@@ -507,4 +477,59 @@ pub fn stylesheet(
 pub fn listed_needs(mut needs: RenderNeeds, listed: Option<&ListedFonts>) -> RenderNeeds {
   needs.faces = listed.map_or_else(Default::default, |fonts| fonts.to_load(&needs.faces));
   needs
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  const FONT: &[u8] = include_bytes!("../../assets/fonts/geist/geist-latin-wght-300-800.ttf");
+
+  fn register(store: &FontStore, key: &str) -> Vec<RegisteredFamily> {
+    store
+      .register(
+        Font::Buffer(FONT.to_vec()),
+        Some(key),
+        Retention::Pinned,
+        None,
+      )
+      .unwrap()
+  }
+
+  #[test]
+  fn a_font_copies_the_registry_only_while_a_render_shares_it() {
+    let store = FontStore::new(Cache::default()).unwrap();
+    let registry = Arc::as_ptr(&store.current());
+
+    for key in ["a", "b"] {
+      register(&store, key);
+
+      assert_eq!(Arc::as_ptr(&store.current()), registry);
+    }
+
+    let render = store.current();
+
+    assert!(store.unregister_family("Geist"));
+    assert!(!Arc::ptr_eq(&store.current(), &render));
+    assert!(Fonts::clone(&render).unregister_family("Geist"));
+    assert!(!Fonts::clone(&store.current()).unregister_family("Geist"));
+  }
+
+  #[test]
+  fn a_font_that_fails_to_load_leaves_the_others() {
+    let store = FontStore::new(Cache::default()).unwrap();
+    let families = register(&store, "a");
+    let broken = Font::Buffer(b"no font".to_vec());
+
+    assert!(
+      store
+        .register(broken, Some("a"), Retention::Pinned, None)
+        .is_err()
+    );
+    assert_eq!(
+      store.cached("a", false, None).unwrap()[0].name,
+      families[0].name
+    );
+    assert!(Fonts::clone(&store.current()).unregister_family("Geist"));
+  }
 }
