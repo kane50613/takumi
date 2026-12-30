@@ -16,4 +16,4 @@ await response.body?.cancel();
 // After: the render stops, and `report` is not called
 ```
 
-Images that differ only in the part after `#`, such as `icons.svg#home` and `icons.svg#search`, are now downloaded once per render.
+Images that differ only in the part after `#`, such as `icons.svg#home` and `icons.svg#search`, are now downloaded once per render. A `fetch` of your own still gets each URL as you wrote it.
