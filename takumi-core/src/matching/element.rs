@@ -3,12 +3,7 @@
 use std::{cell::OnceCell, fmt, iter::successors};
 
 use rustc_hash::FxHashMap;
-use selectors::{
-  Element, OpaqueElement, SelectorImpl as SelectorImplTrait,
-  attr::{AttrSelectorOperation, CaseSensitivity, NamespaceConstraint},
-  bloom::BloomFilter,
-  matching::{ElementSelectorFlags, MatchingContext},
-};
+use selectors::bloom::BloomFilter;
 use smallvec::SmallVec;
 
 use super::MatchRoot;
@@ -20,7 +15,7 @@ use crate::{
   layout::node::{HtmlTag, Node, NodeKind},
   style::{
     Direction,
-    rules::selector::{FormState, Ident, PseudoClass, SelectorImpl, hash_ascii_case_insensitive},
+    rules::selector::{FormState, PseudoClass, hash_ascii_case_insensitive},
     tw::TailwindCache,
   },
 };
@@ -156,7 +151,13 @@ pub(super) struct StyleNode<'a> {
   pub(super) parent: Option<usize>,
   prev_sibling: Option<usize>,
   next_sibling: Option<usize>,
-  first_child: Option<usize>,
+  pub(super) first_child: Option<usize>,
+  last_child: Option<usize>,
+  /// Where the nodes after its descendants start.
+  pub(super) end: usize,
+  /// How many elements come before it among its siblings.
+  pub(super) place: usize,
+  pub(super) child_elements: usize,
 }
 #[derive(Clone, Copy)]
 pub(super) struct ArenaElement<'a> {
@@ -219,6 +220,7 @@ impl<'a> StyleArena<'a> {
 
     while let Some(frame) = stack.last_mut() {
       if frame.next_child >= frame.children.len() {
+        self.nodes[frame.parent_index].end = self.nodes.len();
         stack.pop();
         continue;
       }
@@ -256,12 +258,20 @@ impl<'a> StyleArena<'a> {
       _ => Direction::Ltr,
     });
 
-    self
-      .nodes
-      .push(StyleNode::new(node, direction, parent, prev_sibling));
+    self.nodes.push(StyleNode {
+      end: index + 1,
+      place: parent.map_or(0, |parent| self.nodes[parent].child_elements),
+      ..StyleNode::new(node, direction, parent, prev_sibling)
+    });
 
     if let Some(prev) = prev_sibling {
       self.nodes[prev].next_sibling = Some(index);
+    }
+    if let Some(parent) = parent {
+      let parent = &mut self.nodes[parent];
+
+      parent.last_child = Some(index);
+      parent.child_elements += usize::from(text_of(node).is_none());
     }
 
     index
@@ -287,6 +297,10 @@ impl<'a> StyleNode<'a> {
       prev_sibling,
       next_sibling: None,
       first_child: None,
+      last_child: None,
+      end: 0,
+      place: 0,
+      child_elements: 0,
     }
   }
 
@@ -300,13 +314,10 @@ impl<'a> StyleNode<'a> {
       .map(hash_ascii_case_insensitive)
   }
 
-  pub(super) fn add_hashes(&self, filter: &mut BloomFilter) -> bool {
-    let mut added = false;
+  pub(super) fn add_hashes(&self, filter: &mut BloomFilter) {
     for hash in self.hashes() {
       filter.insert_hash(hash);
-      added = true;
     }
-    added
   }
 
   pub(super) fn remove_hashes(&self, filter: &mut BloomFilter) {
@@ -570,94 +581,35 @@ impl<'a> ArenaElement<'a> {
 
     None
   }
-}
 
-/// The text of a text node, which selectors do not count as an element; `None` for an element.
-pub(super) fn text_of(node: &Node) -> Option<&str> {
-  match &node.kind {
-    NodeKind::Text(data) if node.tag_name().is_none() => Some(&data.text),
-    _ => None,
-  }
-}
-
-impl Element for ArenaElement<'_> {
-  type Impl = SelectorImpl;
-
-  fn opaque(&self) -> OpaqueElement {
-    OpaqueElement::new(self.node())
-  }
-
-  fn parent_element(&self) -> Option<Self> {
+  pub(super) fn parent_element(&self) -> Option<Self> {
     self
       .at(self.style_node().parent)
       .filter(|parent| !parent.is_initial_containing_block())
   }
 
-  fn parent_node_is_shadow_root(&self) -> bool {
-    false
-  }
-
-  fn containing_shadow_host(&self) -> Option<Self> {
-    None
-  }
-
-  fn is_pseudo_element(&self) -> bool {
-    false
-  }
-
-  fn prev_sibling_element(&self) -> Option<Self> {
+  pub(super) fn prev_sibling_element(&self) -> Option<Self> {
     self.element_from(self.style_node().prev_sibling, |node| node.prev_sibling)
   }
 
-  fn next_sibling_element(&self) -> Option<Self> {
+  pub(super) fn next_sibling_element(&self) -> Option<Self> {
     self.element_from(self.style_node().next_sibling, |node| node.next_sibling)
   }
 
-  fn first_element_child(&self) -> Option<Self> {
+  pub(super) fn first_element_child(&self) -> Option<Self> {
     self.element_from(self.style_node().first_child, |node| node.next_sibling)
   }
 
-  fn is_html_element_in_html_document(&self) -> bool {
-    true
+  pub(super) fn last_element_child(&self) -> Option<Self> {
+    self.element_from(self.style_node().last_child, |node| node.prev_sibling)
   }
 
-  fn has_local_name(&self, local_name: &Ident) -> bool {
-    self
-      .style_node()
-      .node
-      .tag_name()
-      .is_some_and(|tag| tag.eq_ignore_ascii_case(local_name))
-  }
-
-  fn has_namespace(&self, _ns: &Ident) -> bool {
-    false
-  }
-
-  fn is_same_type(&self, other: &Self) -> bool {
-    match (self.node().tag_name(), other.node().tag_name()) {
-      (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
-      (a, b) => a == b,
-    }
-  }
-
-  fn has_id(&self, id: &Ident, _case_sensitivity: CaseSensitivity) -> bool {
-    self.node().id() == Some(&**id)
-  }
-
-  fn has_class(&self, name: &Ident, _case_sensitivity: CaseSensitivity) -> bool {
-    self.style_node().classes.contains(&name.as_ref())
-  }
-
-  fn imported_part(&self, _name: &Ident) -> Option<Ident> {
-    None
-  }
-
-  fn is_part(&self, _name: &Ident) -> bool {
-    false
+  pub(super) fn has_class(&self, class: &str) -> bool {
+    self.style_node().classes.contains(&class)
   }
 
   /// Blink's `:empty`: no element child, and no text with a character in it.
-  fn is_empty(&self) -> bool {
+  pub(super) fn is_empty(&self) -> bool {
     let mut index = self.style_node().first_child;
 
     while let Some(current) = index {
@@ -673,45 +625,15 @@ impl Element for ArenaElement<'_> {
   }
 
   /// Blink's `kPseudoRoot`, the document element.
-  fn is_root(&self) -> bool {
+  pub(super) fn is_root(&self) -> bool {
     !self.is_initial_containing_block() && self.parent_element().is_none()
   }
 
-  fn has_custom_state(&self, _name: &Ident) -> bool {
-    false
-  }
-
-  fn attr_matches(
-    &self,
-    ns: &NamespaceConstraint<&Ident>,
-    local_name: &Ident,
-    operation: &AttrSelectorOperation<&Ident>,
-  ) -> bool {
-    let namespace_supported = match ns {
-      NamespaceConstraint::Any => true,
-      NamespaceConstraint::Specific(url) => url.is_empty(),
-    };
-    if !namespace_supported {
-      return false;
-    }
-
-    self
-      .style_node()
-      .node
-      .attribute(local_name)
-      .is_some_and(|value| operation.eval_str(value))
-  }
-  fn match_non_ts_pseudo_class(
-    &self,
-    pc: &<Self::Impl as SelectorImplTrait>::NonTSPseudoClass,
-    _context: &mut MatchingContext<'_, Self::Impl>,
-  ) -> bool {
-    let range = match pc {
-      PseudoClass::Lang(range) => range,
-      PseudoClass::Dir(direction) => {
-        return *direction == self.directionality().as_str();
-      }
-      PseudoClass::FormState(state) => return self.matches_form_state(*state),
+  pub(super) fn matches_pseudo_class(&self, class: &PseudoClass) -> bool {
+    match class {
+      PseudoClass::Lang(range) => self.matches_lang(range),
+      PseudoClass::Dir(direction) => *direction == self.directionality().as_str(),
+      PseudoClass::FormState(state) => self.matches_form_state(*state),
       PseudoClass::Utility(id) => {
         let utilities = self.memo().utilities.get_or_init(|| {
           let rules = self.node().tw_rules(self.tree.tailwind);
@@ -720,13 +642,15 @@ impl Element for ArenaElement<'_> {
           ids.into_boxed_slice()
         });
 
-        return utilities.binary_search(id).is_ok();
+        utilities.binary_search(id).is_ok()
       }
-      PseudoClass::Other(_) => return false,
-    };
+      PseudoClass::Other(_) => false,
+    }
+  }
 
-    // The nearest `lang`, then the document's, as Blink's `Element::ComputeInheritedLanguage` reads
-    // them. With none, `:lang()` never matches.
+  /// The nearest `lang`, then the document's, as Blink's `Element::ComputeInheritedLanguage` reads
+  /// them. With none, `:lang()` never matches.
+  fn matches_lang(&self, range: &str) -> bool {
     let language = self.inherited(
       |memo| &memo.language,
       |element| {
@@ -747,23 +671,13 @@ impl Element for ArenaElement<'_> {
 
     lang.is_some_and(|lang| lang_matches(lang, range))
   }
-  fn match_pseudo_element(
-    &self,
-    _pe: &<Self::Impl as SelectorImplTrait>::PseudoElement,
-    _context: &mut MatchingContext<'_, Self::Impl>,
-  ) -> bool {
-    false
-  }
+}
 
-  fn apply_selector_flags(&self, _flags: ElementSelectorFlags) {}
-  fn is_link(&self) -> bool {
-    false
-  }
-  fn is_html_slot_element(&self) -> bool {
-    false
-  }
-  fn add_element_unique_hashes(&self, filter: &mut BloomFilter) -> bool {
-    self.style_node().add_hashes(filter)
+/// The text of a text node, which selectors do not count as an element; `None` for an element.
+pub(super) fn text_of(node: &Node) -> Option<&str> {
+  match &node.kind {
+    NodeKind::Text(data) if node.tag_name().is_none() => Some(&data.text),
+    _ => None,
   }
 }
 
