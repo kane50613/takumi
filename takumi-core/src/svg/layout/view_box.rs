@@ -3,43 +3,11 @@
 
 use crate::{geometry::Size, resources::svg_size::ViewBox, style::Affine};
 
-/// Where the `viewBox` sits in a viewport it does not fill.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Align {
-  None,
-  XMinYMin,
-  XMidYMin,
-  XMaxYMin,
-  XMinYMid,
-  XMidYMid,
-  XMaxYMid,
-  XMinYMax,
-  XMidYMax,
-  XMaxYMax,
-}
-
-impl Align {
-  fn from_keyword(keyword: &str) -> Option<Self> {
-    Some(match keyword {
-      "none" => Self::None,
-      "xMinYMin" => Self::XMinYMin,
-      "xMidYMin" => Self::XMidYMin,
-      "xMaxYMin" => Self::XMaxYMin,
-      "xMinYMid" => Self::XMinYMid,
-      "xMidYMid" => Self::XMidYMid,
-      "xMaxYMid" => Self::XMaxYMid,
-      "xMinYMax" => Self::XMinYMax,
-      "xMidYMax" => Self::XMidYMax,
-      "xMaxYMax" => Self::XMaxYMax,
-      _ => return None,
-    })
-  }
-}
-
 /// The `preserveAspectRatio` attribute.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct PreserveAspectRatio {
-  align: Align,
+  /// How much of the free space lies before the content on each axis, none to stretch it instead.
+  align: Option<(f32, f32)>,
   /// `slice` fills the viewport and crops, where `meet` fits inside it.
   pub(super) slice: bool,
 }
@@ -47,7 +15,7 @@ pub(super) struct PreserveAspectRatio {
 impl Default for PreserveAspectRatio {
   fn default() -> Self {
     Self {
-      align: Align::XMidYMid,
+      align: Some((0.5, 0.5)),
       slice: false,
     }
   }
@@ -56,7 +24,7 @@ impl Default for PreserveAspectRatio {
 impl PreserveAspectRatio {
   /// `none`, which stretches the view box over the viewport.
   pub(super) const NONE: Self = Self {
-    align: Align::None,
+    align: None,
     slice: false,
   };
 
@@ -66,7 +34,23 @@ impl PreserveAspectRatio {
 
     words.next_if_eq(&"defer");
 
-    let align = Align::from_keyword(words.next()?)?;
+    let align = match words.next()? {
+      "none" => None,
+      keyword => {
+        let (x, y) = keyword.split_at_checked(4)?;
+        let fraction = |side: &str| match side {
+          "Min" => Some(0.0),
+          "Mid" => Some(0.5),
+          "Max" => Some(1.0),
+          _ => None,
+        };
+
+        Some((
+          fraction(x.strip_prefix('x')?)?,
+          fraction(y.strip_prefix('Y')?)?,
+        ))
+      }
+    };
     let slice = match words.next() {
       None | Some("meet") => false,
       Some("slice") => true,
@@ -78,55 +62,40 @@ impl PreserveAspectRatio {
 
   /// Whether the aspect ratio is not preserved.
   pub(super) fn stretches(self) -> bool {
-    self.align == Align::None
+    self.align.is_none()
   }
 
-  /// `(x, y)` moved by `w` and `h` as far as the alignment says.
-  pub(super) fn aligned_position(self, x: f32, y: f32, w: f32, h: f32) -> (f32, f32) {
-    match self.align {
-      Align::None | Align::XMinYMin => (x, y),
-      Align::XMidYMin => (x + w / 2.0, y),
-      Align::XMaxYMin => (x + w, y),
-      Align::XMinYMid => (x, y + h / 2.0),
-      Align::XMidYMid => (x + w / 2.0, y + h / 2.0),
-      Align::XMaxYMid => (x + w, y + h / 2.0),
-      Align::XMinYMax => (x, y + h),
-      Align::XMidYMax => (x + w / 2.0, y + h),
-      Align::XMaxYMax => (x + w, y + h),
-    }
+  /// `(x, y)` moved into the free `width` and `height` as far as the alignment says.
+  pub(super) fn aligned_position(self, x: f32, y: f32, width: f32, height: f32) -> (f32, f32) {
+    let (across, down) = self.align.unwrap_or_default();
+
+    (x + width * across, y + height * down)
   }
 }
 
 impl ViewBox {
   /// The transform that fits the `viewBox` to a viewport of `size`.
   pub(super) fn to_transform(self, aspect: PreserveAspectRatio, size: Size<f32>) -> Affine {
-    let scale_x = size.width / self.width;
-    let scale_y = size.height / self.height;
-    let (scale_x, scale_y) = if aspect.stretches() {
-      (scale_x, scale_y)
-    } else {
-      let scale = if aspect.slice {
-        if scale_x < scale_y { scale_y } else { scale_x }
-      } else if scale_x > scale_y {
-        scale_y
-      } else {
-        scale_x
-      };
+    let mut a = size.width / self.width;
+    let mut d = size.height / self.height;
 
-      (scale, scale)
-    };
+    if !aspect.stretches() {
+      a = if aspect.slice { a.max(d) } else { a.min(d) };
+      d = a;
+    }
+
     let (x, y) = aspect.aligned_position(
-      -self.x * scale_x,
-      -self.y * scale_y,
-      size.width - self.width * scale_x,
-      size.height - self.height * scale_y,
+      -self.x * a,
+      -self.y * d,
+      size.width - self.width * a,
+      size.height - self.height * d,
     );
 
     Affine {
-      a: scale_x,
+      a,
       b: 0.0,
       c: 0.0,
-      d: scale_y,
+      d,
       x,
       y,
     }

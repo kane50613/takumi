@@ -10,7 +10,7 @@ rust-version = "1.101"
 
 [features]
 default = ["images", "svg", "font-face"]
-images = ["dep:png", "takumi-core/webp-reader"]
+images = ["takumi-core/webp-reader"]
 svg = ["takumi-core/svg"]
 # `@font-face` rules, whose files `needs` reports and `Fonts::load_font_file` takes.
 font-face = ["takumi-core/font-face"]
@@ -31,10 +31,6 @@ zlib-rs.workspace = true
 
 [dependencies.icu_normalizer]
 workspace = true
-
-[dependencies.png]
-workspace = true
-optional = true
 
 [dependencies.smallvec]
 workspace = true

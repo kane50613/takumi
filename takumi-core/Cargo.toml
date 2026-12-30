@@ -42,10 +42,6 @@ features = ["png", "jpeg", "webp", "gif"]
 workspace = true
 optional = true
 
-[dependencies.png]
-workspace = true
-optional = true
-
 [dependencies.libz-rs-sys]
 workspace = true
 optional = true
@@ -91,7 +87,7 @@ optional = true
 [features]
 default = ["woff2", "woff", "svg-raster", "image-decoding"]
 image-decoding = ["png", "jpeg", "webp", "gif"]
-png = ["dep:png", "dep:libz-rs-sys", "dep:zlib-rs"]
+png = ["dep:fdeflate", "dep:libz-rs-sys", "dep:zlib-rs"]
 jpeg = []
 webp-reader = []
 webp = ["webp-reader"]
@@ -124,6 +120,7 @@ workspace = true
 features = ["preserve_order"]
 
 [dev-dependencies]
+png.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies.unicode-bidi]

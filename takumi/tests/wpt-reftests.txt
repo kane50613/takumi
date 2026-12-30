@@ -2957,7 +2957,6 @@ svg/linking/reftests/use-symbol-rendered-001.html
 svg/painting/
 !svg/painting/marker-005.svg
 !svg/painting/marker-006.svg
-!svg/painting/marker-009.svg
 !svg/painting/marker-orient-001.svg
 !svg/painting/reftests/display-none-mask.html
 !svg/painting/reftests/gradient-external-reference.svg
@@ -2965,10 +2964,8 @@ svg/painting/
 !svg/painting/reftests/marker-implicit-subpaths.html
 !svg/painting/reftests/marker-path-003.svg
 !svg/painting/reftests/marker-path-013.svg
-!svg/painting/reftests/marker-path-021.svg
 !svg/painting/reftests/marker-path-022.svg
 !svg/painting/reftests/marker-path-023.svg
-!svg/painting/reftests/markers-orient-002.svg
 !svg/painting/reftests/non-scaling-stroke-001.html
 !svg/painting/reftests/non-scaling-stroke-002.html
 !svg/painting/reftests/non-scaling-stroke-003.html
@@ -2978,7 +2975,6 @@ svg/painting/
 !svg/painting/reftests/non-scaling-stroke-non-uniform-scale.html
 !svg/painting/reftests/non-scaling-stroke-with-none-preserve-aspect-ratio.html
 !svg/painting/reftests/paint-context-003.svg
-!svg/painting/reftests/paint-context-006.svg
 !svg/painting/reftests/paint-order-text-decorations.svg
 !svg/painting/reftests/pattern-external-reference.svg
 !svg/painting/reftests/text-shadow-01.html

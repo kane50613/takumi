@@ -1,61 +1,63 @@
 //! Clip paths and masks, after Blink's `LayoutSVGResourceClipper` and `LayoutSVGResourceMasker`.
 
-use std::{collections::HashSet, rc::Rc};
+use std::rc::Rc;
 
 use super::{
-  Scope, SvgLayout,
-  object::{Container, LayoutClip, LayoutMask, Units},
+  Bounds, Scope, SvgLayout, Units,
+  ops::{OpList, clip_op, is_identity, single_path},
 };
 use crate::{
-  geometry::Rect,
+  geometry::{PathCommand, Point, Rect},
+  resources::image::SvgOp,
   style::{Affine, BasicShape, Length, MaskType, Transforms},
-  svg::{
-    element::SvgElementKind,
-    length::{LengthAxis, SvgLengthContext},
-  },
+  svg::element::SvgElementKind,
 };
 
-/// The kinds of resource a `clip-path` or `mask` chain walks.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(super) enum Resource {
-  ClipPath,
-  Mask,
-}
-
 impl SvgLayout<'_> {
-  /// The clip path the element at `link` makes for content with `object_bounding_box`, none when
-  /// the clip path is invalid, which hides the content.
-  pub(super) fn convert_clip_path(
+  /// The layers to open for the `clipPath` or `mask`, as `kind` says, that the element at `link`
+  /// makes for content with `object_box`. None when it is invalid, which hides the content.
+  pub(super) fn resource(
     &mut self,
+    kind: SvgElementKind,
     link: usize,
     scope: &Scope,
-    object_bounding_box: Option<Rect<f32>>,
-  ) -> Option<Rc<LayoutClip>> {
-    if self.active.contains(&link) {
+    object_box: Bounds,
+  ) -> Option<Rc<OpList>> {
+    if self.document.elements[link].kind != kind {
       return None;
     }
 
-    self.active.push(link);
+    let key = (link, scope.view_box.to_bits());
 
-    let clip = self
-      .deeper(|layout| layout.build_clip_path(link, scope, object_bounding_box))
-      .flatten();
+    if let Some(layers) = self.resources.get(&key) {
+      self.budget.spend_painted(layers.weight);
+      return Some(Rc::clone(layers));
+    }
 
-    self.active.pop();
-    clip
+    let outer = std::mem::take(&mut self.read_object_box);
+    let layers = self
+      .guarded(link, |layout| {
+        if kind == SvgElementKind::ClipPath {
+          layout.clip_layers(link, scope, object_box)
+        } else {
+          layout.mask_layers(link, scope, object_box)
+        }
+      })
+      .flatten()
+      .map(Rc::new);
+
+    // A resource in units of the content's box, or chained to one, belongs to that content.
+    if !self.read_object_box
+      && let Some(layers) = &layers
+    {
+      self.resources.insert(key, Rc::clone(layers));
+    }
+
+    self.read_object_box |= outer;
+    layers
   }
 
-  fn build_clip_path(
-    &mut self,
-    link: usize,
-    scope: &Scope,
-    object_bounding_box: Option<Rect<f32>>,
-  ) -> Option<Rc<LayoutClip>> {
-    // A `clip-path` property must name a `clipPath` element.
-    if self.document.elements[link].kind != SvgElementKind::ClipPath {
-      return None;
-    }
-
+  fn clip_layers(&mut self, link: usize, scope: &Scope, object_box: Bounds) -> Option<OpList> {
     let styled = self.styled_in_place(link);
 
     // The whole clip path is ignored when its transform is invalid.
@@ -70,271 +72,148 @@ impl SvgLayout<'_> {
     }
 
     let mut transform = self.resolve_transform(&styled, scope);
-    let units = match self.attribute(link, "clipPathUnits") {
-      Some("objectBoundingBox") => Units::ObjectBoundingBox,
-      _ => Units::UserSpaceOnUse,
-    };
 
-    // Only a clip path in user units, clipped by none in bounding box units, can be shared, as
-    // the others become specific to the content.
-    let cacheable = !self.clip_path_uses_bounding_box(link);
-
-    if cacheable && let Some(clip) = self.clip_paths.get(&(link, scope.view_box.to_bits())) {
-      return Some(Rc::clone(clip));
-    }
-
-    if units == Units::ObjectBoundingBox {
-      transform *= object_bounding_box?.unit_square_transform();
+    if self.units(link, "clipPathUnits", Units::UserSpaceOnUse) == Units::ObjectBoundingBox {
+      self.read_object_box = true;
+      transform *= object_box?.unit_square_transform();
     }
 
     // A linked clip path must be valid.
-    let nested = match &styled.style().misc1_data.clip_path {
-      Some(BasicShape::Url(resource)) => match self.reference(resource) {
-        Some(nested) if !self.active.contains(&nested) => {
-          Some(self.convert_clip_path(nested, scope, object_bounding_box)?)
-        }
-        _ => None,
-      },
+    let linked = match &styled.style().misc1_data.clip_path {
+      Some(BasicShape::Url(resource)) => self.reference(resource),
       _ => None,
     };
-    let mut clip_scope = scope.clone();
-
-    clip_scope.in_clip_path = true;
-
-    let mut root = Container::new(Affine::IDENTITY);
-
-    self.convert_children(link, &styled.context, &clip_scope, &mut root);
+    let mut layers = self.linked(SvgElementKind::ClipPath, linked, scope, object_box)?;
+    let content_scope = Scope {
+      in_clip_path: true,
+      to_canvas: Affine::IDENTITY,
+      ..*scope
+    };
+    let mut content =
+      self.list(|layout| layout.convert_children(link, &styled.context, &content_scope));
 
     // A clip path without children is invalid.
-    if !root.has_children() {
-      return None;
-    }
+    content.bounds?;
 
-    root.finish();
+    layers.weight += content.weight;
+    layers.ops.push(match single_path(&content.ops, transform) {
+      Some((mut path, evenodd)) => {
+        if path.is_empty() {
+          // A clip path with only hidden children still hides everything.
+          path = vec![
+            PathCommand::MoveTo(Point::ZERO),
+            PathCommand::LineTo(Point::ZERO),
+          ];
+        }
 
-    let clip = Rc::new(LayoutClip {
-      transform,
-      clip_path: nested,
-      root,
+        clip_op(path, evenodd)
+      }
+      None => {
+        if !is_identity(transform) {
+          content.ops.insert(0, SvgOp::PushTransform(transform));
+          content.ops.push(SvgOp::Pop);
+        }
+
+        SvgOp::PushMask {
+          ops: content.ops,
+          luminance: false,
+        }
+      }
     });
-
-    if cacheable {
-      self
-        .clip_paths
-        .insert((link, scope.view_box.to_bits()), Rc::clone(&clip));
-    }
-
-    Some(clip)
+    Some(layers)
   }
 
-  /// Whether the clip path at `link`, or one it is clipped by, is in bounding box units.
-  fn clip_path_uses_bounding_box(&mut self, link: usize) -> bool {
-    self.chain_uses_bounding_box(Resource::ClipPath, link)
-  }
-
-  /// Whether the mask at `link`, or one it is masked by, is in bounding box units.
-  fn mask_uses_bounding_box(&mut self, link: usize) -> bool {
-    self.chain_uses_bounding_box(Resource::Mask, link)
-  }
-
-  /// Whether a resource of the chain that starts at `link` is in bounding box units. Each
-  /// resource is walked once for the document, whatever references it, and a cycle ends the walk.
-  fn chain_uses_bounding_box(&mut self, resource: Resource, link: usize) -> bool {
-    let mut chain = Vec::new();
-    let mut seen = HashSet::new();
-    let mut current = Some(link);
-    let mut result = false;
-
-    while let Some(id) = current {
-      if let Some(&known) = self.bounding_box_units.get(&(resource, id)) {
-        result = known;
-        break;
-      }
-
-      if !seen.insert(id) {
-        break;
-      }
-
-      let (own, next) = self.bounding_box_step(resource, id);
-
-      chain.push((id, own));
-      current = next;
-    }
-
-    // A resource depends on the content when it or the one it chains to does.
-    for (id, own) in chain.into_iter().rev() {
-      result |= own;
-      self.bounding_box_units.insert((resource, id), result);
-    }
-
-    result
-  }
-
-  /// Whether the resource at `id` is in bounding box units, and the resource it chains to.
-  fn bounding_box_step(&mut self, resource: Resource, id: usize) -> (bool, Option<usize>) {
-    match resource {
-      Resource::ClipPath => {
-        let own = self.attribute(id, "clipPathUnits") == Some("objectBoundingBox");
-        let styled = self.styled_in_place(id);
-        let next = match &styled.style().misc1_data.clip_path {
-          Some(BasicShape::Url(url)) => self.reference(url),
-          _ => None,
-        };
-
-        (own, next)
-      }
-      Resource::Mask => {
-        let own = self.attribute(id, "maskUnits") != Some("userSpaceOnUse")
-          || self.attribute(id, "maskContentUnits") == Some("objectBoundingBox");
-
-        let styled = self.styled_in_place(id);
-        (own, self.mask_reference(styled.style()))
-      }
-    }
-  }
-
-  /// The mask the element at `link` makes for content with `object_bounding_box`, none when the
-  /// mask is invalid, which hides the content.
-  pub(super) fn convert_mask(
-    &mut self,
-    link: usize,
-    scope: &Scope,
-    object_bounding_box: Option<Rect<f32>>,
-  ) -> Option<Rc<LayoutMask>> {
-    if self.active.contains(&link) {
-      return None;
-    }
-
-    self.active.push(link);
-
-    let mask = self
-      .deeper(|layout| layout.build_mask(link, scope, object_bounding_box))
-      .flatten();
-
-    self.active.pop();
-    mask
-  }
-
-  fn build_mask(
-    &mut self,
-    link: usize,
-    scope: &Scope,
-    object_bounding_box: Option<Rect<f32>>,
-  ) -> Option<Rc<LayoutMask>> {
-    // A `mask` property must name a `mask` element.
-    if self.document.elements[link].kind != SvgElementKind::Mask {
-      return None;
-    }
-
+  fn mask_layers(&mut self, link: usize, scope: &Scope, object_box: Bounds) -> Option<OpList> {
     let styled = self.styled_in_place(link);
-    let units = match self.attribute(link, "maskUnits") {
-      Some("userSpaceOnUse") => Units::UserSpaceOnUse,
-      _ => Units::ObjectBoundingBox,
-    };
-    let content_units = match self.attribute(link, "maskContentUnits") {
-      Some("objectBoundingBox") => Units::ObjectBoundingBox,
-      _ => Units::UserSpaceOnUse,
-    };
-
-    // Only a mask in user units, masked by none in bounding box units, can be shared, as the
-    // others become specific to the content.
-    let key = (link, scope.view_box.to_bits());
-    let cacheable = !self.mask_uses_bounding_box(link);
-
-    if cacheable && let Some(mask) = self.masks.get(&key) {
-      return Some(Rc::clone(mask));
-    }
-
-    let coordinate = |layout: &Self, name: &str, axis: LengthAxis, default: f32| {
-      let length = layout
-        .length_attribute(link, name)
-        .unwrap_or(Length::Percentage(default));
-
-      if units == Units::ObjectBoundingBox {
-        SvgLengthContext::resolve_in_bounding_box(&length, styled.sizing())
-      } else {
-        layout.px(&styled, scope, &length, axis)
-      }
-    };
+    let units = self.units(link, "maskUnits", Units::ObjectBoundingBox);
+    let mut content_transform = Affine::IDENTITY;
+    let mut side =
+      |name, percent| self.resolve_number(link, name, units, scope, Length::Percentage(percent));
     let mut rect = Rect::positive_from_xywh(
-      coordinate(self, "x", LengthAxis::X, -10.0),
-      coordinate(self, "y", LengthAxis::Y, -10.0),
-      coordinate(self, "width", LengthAxis::X, 120.0),
-      coordinate(self, "height", LengthAxis::Y, 120.0),
+      side("x", -10.0),
+      side("y", -10.0),
+      side("width", 120.0),
+      side("height", 120.0),
     )?;
-    let mut mask_all = false;
+    let mut hides = false;
 
     if units == Units::ObjectBoundingBox {
-      match object_bounding_box {
+      self.read_object_box = true;
+
+      match object_box {
         Some(bounds) => rect = rect.in_bounding_box(&bounds)?,
         // A zero-sized bounding box masks the whole element, as Chrome and Firefox do.
-        None => mask_all = true,
+        None => hides = true,
       }
     }
 
-    if mask_all {
-      let mask = Rc::new(LayoutMask {
-        rect,
-        luminance: true,
-        mask: None,
-        root: Container::new(Affine::IDENTITY),
-      });
-
-      return Some(mask);
+    if !hides
+      && self.units(link, "maskContentUnits", Units::UserSpaceOnUse) == Units::ObjectBoundingBox
+    {
+      self.read_object_box = true;
+      content_transform = object_box?.unit_square_transform();
     }
 
     // A linked mask must be valid.
-    let nested = match self.mask_reference(styled.style()) {
-      Some(nested) if !self.active.contains(&nested) => {
-        Some(self.convert_mask(nested, scope, object_bounding_box)?)
+    let linked = self.mask_reference(styled.style()).filter(|_| !hides);
+    let outer = self.linked(SvgElementKind::Mask, linked, scope, object_box)?;
+    let mut mask = self.list(|layout| {
+      let opened = outer.ops.len();
+
+      layout.ops = outer.ops;
+      layout.push_clip_rect(rect);
+
+      if hides {
+        layout.pop(1);
+        return Some(rect);
       }
-      _ => None,
-    };
-    let mut root = Container::new(Affine::IDENTITY);
-    let mut sub_root = None;
-
-    // Content in bounding box units goes under a group that scales it.
-    if content_units == Units::ObjectBoundingBox {
-      let transform = object_bounding_box?.unit_square_transform();
-      let mut group = Container::new(transform);
-
-      group.transform = transform;
-      sub_root = Some(group);
-    }
-
-    {
-      let real_root = sub_root.as_mut().unwrap_or(&mut root);
 
       // Blink paints the content of a mask without the context paints of the element it masks.
-      let mut content_scope = scope.clone();
+      let content_scope = Scope {
+        context_paints: None,
+        to_canvas: Affine::IDENTITY,
+        ..*scope
+      };
+      let bounds = layout.layer(content_transform, None, &content_scope, |layout, scope| {
+        layout.convert_children(link, &styled.context, scope)
+      });
 
-      content_scope.context_paints = None;
-      self.convert_children(link, &styled.context, &content_scope, real_root);
-
-      // A mask without content is invalid.
-      if !real_root.has_children() {
-        return None;
-      }
-    }
-
-    if let Some(mut group) = sub_root {
-      group.finish();
-      root.push_group(group);
-    }
-
-    root.finish();
-
-    let mask = Rc::new(LayoutMask {
-      rect,
-      luminance: styled.style().svg_data.mask_type != MaskType::Alpha,
-      mask: nested,
-      root,
+      layout.pop(opened + 1);
+      bounds
     });
 
-    if cacheable {
-      self.masks.insert(key, Rc::clone(&mask));
-    }
-
+    // A mask without content is invalid.
+    mask.bounds?;
+    mask.weight += outer.weight;
+    mask.ops = vec![SvgOp::PushMask {
+      ops: mask.ops,
+      luminance: styled.style().svg_data.mask_type != MaskType::Alpha,
+    }];
     Some(mask)
+  }
+
+  /// The layers of the resource a clip path or a mask is itself clipped or masked by, empty when
+  /// it names none.
+  fn linked(
+    &mut self,
+    kind: SvgElementKind,
+    link: Option<usize>,
+    scope: &Scope,
+    object_box: Bounds,
+  ) -> Option<OpList> {
+    let Some(link) = link.filter(|link| !self.active.contains(link)) else {
+      return Some(OpList {
+        ops: Vec::new(),
+        bounds: None,
+        weight: 0,
+      });
+    };
+    let layers = self.resource(kind, link, scope, object_box)?;
+
+    Some(OpList {
+      ops: layers.ops.clone(),
+      bounds: None,
+      weight: layers.weight,
+    })
   }
 }
