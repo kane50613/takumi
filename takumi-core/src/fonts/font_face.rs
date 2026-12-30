@@ -487,7 +487,7 @@ mod tests {
 
     assert_eq!(axis(&geist, &selection, WGHT), Some(350.0));
 
-    selection.variation_settings = vec![set(WGHT, 800.0)];
+    selection.variation_settings = [set(WGHT, 800.0)].into_iter().collect();
 
     assert_eq!(axis(&geist, &selection, WGHT), Some(800.0));
   }
@@ -503,10 +503,12 @@ mod tests {
 
     assert_eq!(axis(&inter, &selection, OPSZ), Some(24.0));
 
-    selection.variation_settings = vec![Variation {
+    selection.variation_settings = [Variation {
       tag: OPSZ,
       value: 18.0,
-    }];
+    }]
+    .into_iter()
+    .collect();
 
     assert_eq!(axis(&inter, &selection, OPSZ), Some(18.0));
   }

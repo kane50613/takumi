@@ -1,5 +1,4 @@
 use std::{
-  borrow::Cow,
   cell::OnceCell,
   fmt::{self, Debug, Formatter},
   ops::Deref,
@@ -32,9 +31,8 @@ use crate::resources::glyph::ResolvedGlyph;
 use crate::{
   content_key::{ContentHasher, ContentKey},
   fonts::{
-    face_set::{FaceSet, fold_family_name, matching_faces},
+    face_set::FaceSet,
     font_face::{FaceSource, FontFace, FontFaceDescriptors, PendingSource},
-    selection::FontSelection,
     typeface::Typeface,
   },
   resources::{
@@ -424,7 +422,7 @@ pub(crate) struct RunFace<'a> {
 impl Fonts {
   /// Every face, loaded or pending, that `family` resolves to: its own, or the ones of the first
   /// family registered for a generic keyword.
-  fn all_faces(&self, family: &FontFamilyToken) -> &[Arc<FontFace>] {
+  pub(crate) fn all_faces(&self, family: &FontFamilyToken) -> &[Arc<FontFace>] {
     match family {
       FontFamilyToken::Owned(name) => self.registry.family(name),
       FontFamilyToken::Generic(generic) => {
@@ -438,35 +436,20 @@ impl Fonts {
     }
   }
 
-  /// The faces of `family` that serve `selection`, several when `unicode-range` splits it.
-  pub(crate) fn family_faces(
-    &self,
-    family: &FontFamilyToken,
-    selection: &FontSelection,
-  ) -> Vec<&Arc<FontFace>> {
-    matching_faces(self.all_faces(family), selection)
-  }
-
-  /// The faces each of `families` resolves to. A family listed again adds nothing, since the first
-  /// already has every glyph it could give.
-  pub(crate) fn font_group(
-    &self,
-    families: &[FontFamilyToken],
-    selection: &FontSelection,
-  ) -> Vec<Vec<&Arc<FontFace>>> {
+  /// Each family in the stack once, in the order it is tried.
+  pub(crate) fn font_group<'a>(
+    &'a self,
+    families: &'a [FontFamilyToken],
+  ) -> impl Iterator<Item = &'a [Arc<FontFace>]> {
     let mut seen = FxHashSet::default();
-
-    families
-      .iter()
-      .filter(|family| {
-        seen.insert(match family {
-          FontFamilyToken::Owned(name) => (false, Cow::Owned(fold_family_name(name))),
-          FontFamilyToken::Generic(generic) => (true, Cow::Borrowed(generic.keyword())),
-        })
-      })
-      .map(|family| self.family_faces(family, selection))
-      .filter(|faces| !faces.is_empty())
-      .collect()
+    families.iter().filter_map(move |family| {
+      let faces = self.all_faces(family);
+      let generic = match family {
+        FontFamilyToken::Generic(g) => Some(g.keyword()),
+        FontFamilyToken::Owned(_) => None,
+      };
+      (!faces.is_empty() && seen.insert((faces.as_ptr(), generic))).then_some(faces)
+    })
   }
 
   /// Families requested before the first available face, excluding implicit presets.
@@ -511,9 +494,8 @@ impl Fonts {
       .map(|family| &**family)
   }
 
-  /// The faces fallback picks from: the fallback families, then the system fonts, each by its best
-  /// match for `selection`.
-  pub(crate) fn fallback_faces(&self, selection: &FontSelection) -> Vec<&Arc<FontFace>> {
+  /// The fallback families followed by the system font families, before selection.
+  pub(crate) fn fallback_faces(&self) -> impl Iterator<Item = &[Arc<FontFace>]> {
     let families: Vec<&[Arc<FontFace>]> = match &self.fallback_families {
       Some(families) => families
         .iter()
@@ -527,17 +509,13 @@ impl Fonts {
         .collect(),
     };
 
-    families
-      .into_iter()
-      .chain(
-        self
-          .registry
-          .system_fonts
-          .fallback_families()
-          .map(|(_, faces)| faces),
-      )
-      .flat_map(|faces| matching_faces(faces, selection))
-      .collect()
+    families.into_iter().chain(
+      self
+        .registry
+        .system_fonts
+        .fallback_families()
+        .map(|(_, faces)| faces),
+    )
   }
 
   /// Feeds `hasher` what selecting a face reads: the registry's revision and the fallback families.
