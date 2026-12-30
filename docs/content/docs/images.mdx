@@ -167,7 +167,7 @@ const images = {
 };
 ```
 
-`allowUrl` sees the URL, not the IP address behind it. To block private addresses, pass a `fetch` that checks them.
+`allowUrl` gets the URL as `new URL(url).href` writes it, so `https://images.example.com` ends in `/` and `..` segments are already resolved. It does not see the IP address behind it. To block private addresses, pass a `fetch` that checks them.
 
 ## Decode limits
 
