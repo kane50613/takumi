@@ -4,7 +4,7 @@ import { fontBackend } from "./font-backend";
 
 /** The `fontFamilies` a render with `loaders` passes on. */
 const families = (fonts: ReturnType<typeof fontBackend>["fonts"], loaders: FontLoader[]) =>
-  fonts.resolveResources(loaders, undefined, undefined, (resources) => resources.fontFamilies);
+  fonts.resolveResources({ fonts: loaders }, (resources) => resources.fontFamilies);
 
 const font = (name: string) => ({ name, data: mock(() => new Uint8Array([1, 2, 3])) });
 
@@ -85,7 +85,7 @@ describe("FontRegistry", () => {
     const { leases, backend, fonts } = fontBackend();
     let during: number[] = [];
 
-    await fonts.resolveResources([font("Inter")], undefined, undefined, async () => {
+    await fonts.resolveResources({ fonts: [font("Inter")] }, async () => {
       during = [...leases];
       await new Promise((resolve) => setTimeout(resolve));
     });
@@ -97,7 +97,7 @@ describe("FontRegistry", () => {
 
   test("releases a render's leases when it fails", async () => {
     const { leases, fonts } = fontBackend();
-    const failing = fonts.resolveResources([font("Inter")], undefined, undefined, () => {
+    const failing = fonts.resolveResources({ fonts: [font("Inter")] }, () => {
       throw new Error("render failed");
     });
 
@@ -120,10 +120,8 @@ describe("FontRegistry", () => {
   test("scopes a render to the fonts it lists, in list order", async () => {
     const { fonts } = fontBackend();
     const keys = await fonts.resolveResources(
-      [font("Inter"), font("Geist")],
-      undefined,
-      undefined,
-      (resources) => resources.fontScope.listed,
+      { fonts: [font("Inter"), font("Geist")] },
+      (resources) => resources.listed,
     );
 
     expect(keys).toEqual(["Inter::::", "Geist::::"]);
@@ -131,12 +129,7 @@ describe("FontRegistry", () => {
 
   test("scopes a render that lists no fonts to none, so another render's list does not reach it", async () => {
     const { fonts } = fontBackend();
-    const keys = await fonts.resolveResources(
-      [],
-      undefined,
-      undefined,
-      (resources) => resources.fontScope.listed,
-    );
+    const keys = await fonts.resolveResources({ fonts: [] }, (resources) => resources.listed);
 
     expect(keys).toEqual([]);
   });

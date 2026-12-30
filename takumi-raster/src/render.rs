@@ -1,18 +1,16 @@
-use std::{collections::HashMap, mem, rc::Rc, sync::Arc};
-
 use takumi_core::diagnostics::{Warning, Warnings};
-pub use takumi_core::layout::{
-  measure::{MeasuredNode, MeasuredTextRun},
-  needs::RenderNeeds,
+use takumi_core::scene::Scene;
+pub use takumi_core::{
+  DitheringAlgorithm, RenderOptions,
+  layout::{
+    measure::{MeasuredNode, MeasuredTextRun},
+    needs::RenderNeeds,
+  },
 };
 #[cfg(feature = "pages")]
 use takumi_core::{
   layout::page_sizes::PageSizer,
   page_stream::{PageStream, SETTLED_PAGES, Settle, Settled},
-};
-use takumi_core::{
-  scene::Scene,
-  style::{ComputedStyle, Lang},
 };
 use typed_builder::TypedBuilder;
 
@@ -20,98 +18,10 @@ use typed_builder::TypedBuilder;
 use crate::stacking_context::ScenePaint;
 
 use crate::{
-  AnimationFrame, Bitmap, BoxStyle, Canvas, DitheringAlgorithm, Error, Fonts, Result,
-  layout::{
-    inline::GraphemeImages,
-    node::Node,
-    omissions,
-    tree::{LayoutResults, RenderNode},
-  },
-  resources::{cache::Cache, font::FontsSnapshot, image::ImageSource},
+  AnimationFrame, Bitmap, Canvas, Error, Result,
+  layout::{omissions, tree::LayoutResults},
   stacking_context::paint_scene,
-  style::{FontFamily, SizingContext, StyleSheet},
-  viewport::Viewport,
 };
-
-#[derive(Clone, TypedBuilder)]
-/// Options for rendering a node, built with [`RenderOptions::builder`].
-pub struct RenderOptions<'g> {
-  /// The viewport to render the node in.
-  pub(crate) viewport: Viewport,
-  /// The font context.
-  pub(crate) fonts: &'g Fonts,
-  /// The node to render.
-  pub(crate) node: Node,
-  /// Whether to draw debug borders.
-  #[builder(default = false)]
-  pub(crate) draw_debug_border: bool,
-  /// Pre-decoded images keyed by `src`, resolved when a node references that URL.
-  #[builder(default)]
-  pub(crate) images: HashMap<Arc<str>, ImageSource>,
-  /// The image `src` each grapheme cluster draws as.
-  #[builder(default)]
-  pub(crate) grapheme_images: GraphemeImages,
-  /// What the render keeps for the renders after it, [`Cache::shared`] unless it has its own.
-  #[builder(
-    via_mutators(init = Cache::shared()),
-    mutators(
-      /// Keeps what the render reuses in `cache` instead of [`Cache::shared`].
-      pub fn cache(&mut self, cache: Cache) {
-        self.cache = cache;
-      }
-    )
-  )]
-  pub(crate) cache: Cache,
-  /// CSS stylesheets to apply before layout/rendering.
-  #[builder(default)]
-  pub(crate) stylesheet: Arc<StyleSheet>,
-  /// Global animation time in milliseconds.
-  #[builder(default = 0)]
-  pub(crate) time_ms: u64,
-  /// Dithers gradient fills before they quantize to 8-bit.
-  #[builder(default)]
-  pub(crate) dithering: DitheringAlgorithm,
-  /// Per-render font fallback chain (family names in order). `None` uses all
-  /// registered families in registration order.
-  #[builder(default)]
-  pub(crate) font_families: Option<FontFamily>,
-  /// Default BCP-47 language tag applied to the root, inherited by nodes without
-  /// their own `lang`. Drives locale-aware shaping and line-breaking.
-  #[builder(default)]
-  pub(crate) lang: Option<Lang>,
-}
-
-impl<'g> RenderOptions<'g> {
-  /// Returns a reference to the viewport.
-  pub fn viewport(&self) -> &Viewport {
-    &self.viewport
-  }
-
-  /// Returns a reference to the root node.
-  pub fn node(&self) -> &Node {
-    &self.node
-  }
-
-  /// Returns the font context.
-  pub fn fonts(&self) -> &'g Fonts {
-    self.fonts
-  }
-
-  /// Returns the CSS stylesheet applied before layout.
-  pub fn stylesheet(&self) -> &Arc<StyleSheet> {
-    &self.stylesheet
-  }
-
-  /// Returns the pre-decoded images keyed by `src`.
-  pub fn images(&self) -> &HashMap<Arc<str>, ImageSource> {
-    &self.images
-  }
-
-  /// Returns the image `src` each grapheme cluster draws as.
-  pub fn grapheme_images(&self) -> &GraphemeImages {
-    &self.grapheme_images
-  }
-}
 
 #[derive(Clone, TypedBuilder)]
 /// A single scene in a sequential animation timeline.
@@ -122,85 +32,35 @@ pub struct SequentialScene<'g> {
   pub(crate) duration_ms: u32,
 }
 
-impl RenderOptions<'_> {
-  /// The render context a node lays out under, taking these options' images.
-  pub(crate) fn take_render_context(&mut self, warnings: &Warnings) -> BoxStyle {
-    let images = Rc::new(mem::take(&mut self.images));
-
-    self.render_context(self.fonts_snapshot(), images, self.time_ms, warnings)
-  }
-
-  fn fonts_snapshot(&self) -> FontsSnapshot {
-    self
-      .fonts
-      .snapshot_with_fallbacks(self.font_families.as_ref())
-  }
-
-  /// Builds the render context for these options at `time_ms`, from a font
-  /// snapshot and image table the caller may share across frames.
-  fn render_context(
-    &self,
-    fonts: FontsSnapshot,
-    images: Rc<HashMap<Arc<str>, ImageSource>>,
-    time_ms: u64,
-    warnings: &Warnings,
-  ) -> BoxStyle {
-    BoxStyle::builder()
-      .warnings(warnings.clone())
-      .fonts(fonts)
-      .sizing(SizingContext::builder().viewport(self.viewport).build())
-      .images(images)
-      .grapheme_images(self.grapheme_images.clone())
-      .cache(self.cache.clone())
-      .stylesheet(self.stylesheet.clone())
-      .time_ms(time_ms)
-      .draw_debug_border(self.draw_debug_border)
-      .dither_gradients(self.dithering != DitheringAlgorithm::None)
-      .style(Box::new(ComputedStyle::root(
-        self.lang,
-        self.font_families.clone(),
-      )))
-      .build()
-  }
-}
-
 /// Measures the layout of a node.
-pub fn measure<'g>(mut options: RenderOptions<'g>, warnings: &Warnings) -> Result<MeasuredNode> {
-  let render_context = options.take_render_context(warnings);
-  let root = RenderNode::from_node(&render_context, options.node);
-  let layout_results = LayoutResults::compute_document(&root, options.viewport.into());
+pub fn measure(options: RenderOptions<'_>, warnings: &Warnings) -> Result<MeasuredNode> {
+  let viewport = options.viewport;
+  let root = options.into_render_tree(warnings);
+  let layout_results = LayoutResults::compute_document(&root, viewport.into());
 
   MeasuredNode::of(&root, &layout_results)
 }
 
 /// The characters of a node's text that no registered font it can use draws, each once. They
 /// render as the font's missing-glyph box.
-pub fn uncovered_characters<'g>(
-  mut options: RenderOptions<'g>,
-  warnings: &Warnings,
-) -> Result<Vec<char>> {
-  let render_context = options.take_render_context(warnings);
-  let root = RenderNode::from_node(&render_context, options.node);
+pub fn uncovered_characters(options: RenderOptions<'_>, warnings: &Warnings) -> Result<Vec<char>> {
+  let viewport = options.viewport;
 
   Ok(
-    Scene::lay_out(root, options.viewport, false)?
+    Scene::lay_out(options.into_render_tree(warnings), viewport, false)?
       .view()
       .uncovered_characters(),
   )
 }
 
 /// What a node needs before it renders: the images it looks up by URL and the pending fonts its text loads.
-pub fn needs(mut options: RenderOptions<'_>, warnings: &Warnings) -> RenderNeeds {
-  let render_context = options.take_render_context(warnings);
-
-  RenderNode::from_node(&render_context, options.node).needs()
+pub fn needs(options: RenderOptions<'_>, warnings: &Warnings) -> RenderNeeds {
+  options.into_render_tree(warnings).needs()
 }
 
 /// Renders a node to an image.
-pub fn render<'g>(mut options: RenderOptions<'g>, warnings: &Warnings) -> Result<Bitmap> {
-  let render_context = options.take_render_context(warnings);
-
-  render_with_context(&render_context, options.node, options.viewport)
+pub fn render(options: RenderOptions<'_>, warnings: &Warnings) -> Result<Bitmap> {
+  Ok(Sample::render(options, warnings)?.image)
 }
 
 /// Paints a laid-out scene to an image the size of `scene.size`.
@@ -249,15 +109,14 @@ pub fn render_pages<'g>(
 /// [`render_pages`] with `settle` saying how many of the first pages are safe to hand over.
 #[cfg(feature = "pages")]
 pub(crate) fn render_pages_settling<'g>(
-  mut options: RenderOptions<'g>,
+  options: RenderOptions<'g>,
   pages: PageSizer,
   max_pages: usize,
   warnings: &Warnings,
   settle: Settle<'_>,
   mut page: impl FnMut(Bitmap) -> Result<()>,
 ) -> Result<()> {
-  let render_context = options.take_render_context(warnings);
-  let root = RenderNode::from_node(&render_context, options.node);
+  let root = options.into_render_tree(warnings);
 
   omissions::report(&root);
 
@@ -282,57 +141,6 @@ pub(crate) fn render_pages_settling<'g>(
       return Ok(());
     }
   }
-}
-
-/// Rasterizes `node` under a [`BoxStyle`] frames share.
-fn render_with_context(
-  render_context: &BoxStyle,
-  node: Node,
-  viewport: Viewport,
-) -> Result<Bitmap> {
-  let root = RenderNode::from_node(render_context, node);
-
-  omissions::report(&root);
-
-  let scene = Scene::lay_out(root, viewport, true)?;
-
-  render_scene(&scene)
-}
-
-/// A scene with the state its frames share built once.
-pub(crate) struct PreparedScene<'a, 'g> {
-  scene: &'a SequentialScene<'g>,
-  fonts: FontsSnapshot,
-  images: Rc<HashMap<Arc<str>, ImageSource>>,
-}
-
-impl<'a, 'g> PreparedScene<'a, 'g> {
-  fn new(scene: &'a SequentialScene<'g>) -> Self {
-    Self {
-      fonts: scene.options.fonts_snapshot(),
-      images: Rc::new(scene.options.images.clone()),
-      scene,
-    }
-  }
-
-  fn render_at_time(&self, time_ms: u64, warnings: &Warnings) -> Result<Sample> {
-    let options = &self.scene.options;
-    let render_context =
-      options.render_context(self.fonts.clone(), self.images.clone(), time_ms, warnings);
-    let image = render_with_context(&render_context, options.node.clone(), options.viewport)?;
-
-    Ok(Sample {
-      image,
-      valid_until_ms: render_context.resources.valid_until_ms(),
-    })
-  }
-}
-
-/// Precomputes the per-frame-invariant state for every scene in a timeline.
-pub(crate) fn prepare_scenes<'a, 'g>(
-  scenes: &'a [SequentialScene<'g>],
-) -> Vec<PreparedScene<'a, 'g>> {
-  scenes.iter().map(PreparedScene::new).collect()
 }
 
 /// A frame's scene, the time into it, and how long it shows. Computed from the timeline and
@@ -388,6 +196,20 @@ pub(crate) struct Sample {
 }
 
 impl Sample {
+  fn render(options: RenderOptions<'_>, warnings: &Warnings) -> Result<Self> {
+    let viewport = options.viewport;
+    let root = options.into_render_tree(warnings);
+
+    omissions::report(&root);
+
+    let scene = Scene::lay_out(root, viewport, true)?;
+
+    Ok(Self {
+      image: render_scene(&scene)?,
+      valid_until_ms: scene.root.context.resources.valid_until_ms(),
+    })
+  }
+
   /// The frame of `span` showing this sample.
   pub(crate) fn into_frame(self, span: FrameSpan) -> AnimationFrame {
     AnimationFrame::new(self.image, span.duration_ms)
@@ -433,10 +255,13 @@ impl HeldSample {
 
 /// Renders the scene of the given [`FrameSpan`] at its time.
 pub(crate) fn render_span(
-  prepared: &[PreparedScene<'_, '_>],
+  scenes: &[SequentialScene<'_>],
   span: FrameSpan,
 ) -> (Result<Sample>, Vec<Warning>) {
-  Warnings::collect(|warnings| prepared[span.scene].render_at_time(span.local_time_ms, warnings))
+  let mut options = scenes[span.scene].options.clone();
+
+  options.time_ms = span.local_time_ms;
+  Warnings::collect(|warnings| Sample::render(options, warnings))
 }
 
 /// The frames of `spans` in order, painting only where one can differ from the last painted.
@@ -445,7 +270,6 @@ pub(crate) fn sequential_frames<'a>(
   spans: &'a [FrameSpan],
   warnings: &'a Warnings,
 ) -> impl Iterator<Item = Result<AnimationFrame>> + 'a {
-  let prepared = prepare_scenes(scenes);
   let mut held = HeldSample::default();
 
   spans.iter().enumerate().map(move |(index, &span)| {
@@ -453,7 +277,7 @@ pub(crate) fn sequential_frames<'a>(
       return Ok(frame);
     }
 
-    let (sample, frame) = render_span(&prepared, span);
+    let (sample, frame) = render_span(scenes, span);
     warnings.replay(&frame);
     let sample = sample?;
 

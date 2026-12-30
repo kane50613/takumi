@@ -366,13 +366,10 @@ impl Paginated {
 
 #[cfg(test)]
 mod tests {
-  use std::rc::Rc;
-
   use takumi_core::{
-    Cache,
+    Fonts, RenderOptions,
     diagnostics::Warnings,
     html::{FromHtmlOptions, from_html},
-    layout::inline::GraphemeImages,
     scene::PagedScene,
   };
 
@@ -382,6 +379,16 @@ mod tests {
     page::{PageFrame, PageFrames},
     test_support::{fixture, fonts, per_kind, uniform_pages},
   };
+
+  fn tree_inputs<'g>(fonts: &'g Fonts, warnings: &'g Warnings) -> TreeInputs<'g> {
+    TreeInputs {
+      document: RenderOptions::builder()
+        .fonts(fonts)
+        .node(Node::default())
+        .build(),
+      warnings,
+    }
+  }
 
   /// Documents with the targets a summary reads in the places a page's root fragment shares with
   /// the pages around it.
@@ -476,16 +483,8 @@ mod tests {
   #[test]
   fn page_summaries_add_up_to_the_summary_of_the_whole_scene() {
     let fonts = fonts();
-    let inputs = TreeInputs {
-      fonts: &fonts,
-      stylesheet: Default::default(),
-      images: Rc::default(),
-      grapheme_images: GraphemeImages::default(),
-      cache: Cache::shared(),
-      font_families: None,
-      lang: None,
-      warnings: &Warnings::empty(),
-    };
+    let warnings = Warnings::empty();
+    let inputs = tree_inputs(&fonts, &warnings);
     let mut documents = synthetic_documents();
 
     for name in [
@@ -544,16 +543,8 @@ mod tests {
   #[test]
   fn first_left_and_right_frames_size_their_own_pages() {
     let fonts = fonts();
-    let inputs = TreeInputs {
-      fonts: &fonts,
-      stylesheet: Default::default(),
-      images: Rc::default(),
-      grapheme_images: GraphemeImages::default(),
-      cache: Cache::shared(),
-      font_families: None,
-      lang: None,
-      warnings: &Warnings::empty(),
-    };
+    let warnings = Warnings::empty();
+    let inputs = tree_inputs(&fonts, &warnings);
     let frame = |height| {
       PageFrame::resolve(
         &PageOptions {
