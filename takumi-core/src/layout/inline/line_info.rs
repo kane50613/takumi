@@ -12,7 +12,6 @@ use super::{
 };
 use crate::{
   context::BoxStyle,
-  fonts::shaping::shape_result_run::AdjustMidCluster,
   layout::{
     bfc_rect::BfcOffset, floats_utils::PositionedFloat,
     layout_result::LayoutResult as BoxLayoutResult,
@@ -334,21 +333,10 @@ impl<'a, 'c> LineInfo<'a, 'c> {
       return (result.inline_size, space_start, true);
     }
 
-    let Some(view) = result.shape_result.as_ref().filter(|_| space_start < end) else {
+    let Some(shape) = result.shape_result.as_ref().filter(|_| space_start < end) else {
       return (LayoutUnit::ZERO, space_start, false);
     };
-    // Positions are visual, so the result's own direction tells which side the spaces are on,
-    // where Blink takes the base direction and an RTL item ending in U+200A U+3000 breaks it.
-    let shape_result = view.create_shape_result();
-    let position = shape_result.position_for_offset(
-      space_start as u32 - shape_result.start_index,
-      AdjustMidCluster::ToEnd,
-    );
-    let width = if shape_result.is_rtl() {
-      position
-    } else {
-      shape_result.width() - position
-    };
+    let width = shape.slice(space_start..shape.range.end).width();
 
     (LayoutUnit::from_float(width), space_start, false)
   }

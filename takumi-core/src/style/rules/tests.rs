@@ -1,8 +1,6 @@
 use cssparser::ToCss;
 
 use super::{layer::*, preflight::*, stylesheet::*};
-#[cfg(feature = "fragmentation")]
-use crate::diagnostics::Warnings;
 use crate::{
   style::{
     Color, ColorInput, ComputedStyle, Length, Style, StyleDeclaration, StyleDeclarationBlock,
@@ -1943,9 +1941,11 @@ fn test_theme_inside_media_is_gated() {
 #[test]
 fn a_page_rule_warns_of_the_values_it_drops() {
   let css = "@page { color: notacolor; @top-center { width: notawidth } }";
-  let (_, warnings) =
-    Warnings::collect(|warnings| StyleSheet::parse_with_warnings([css], warnings));
-  let texts: Vec<_> = warnings.iter().map(ToString::to_string).collect();
+  let texts: Vec<_> = parse_stylesheet(css)
+    .warnings()
+    .iter()
+    .map(ToString::to_string)
+    .collect();
 
   assert_eq!(texts.len(), 2, "{texts:?}");
   assert!(

@@ -32,18 +32,18 @@ pub(crate) enum Media {
 
 impl Media {
   pub(crate) fn needs(&self, document: &Document, fonts: &Fonts) -> RenderNeeds {
-    report(|warnings| match self {
-      Self::Screen(viewport) => paint_tree_needs(
+    match self {
+      Self::Screen(viewport) => report(
         document.render_options(*viewport, fonts, Images::new()),
-        warnings,
+        paint_tree_needs,
       ),
       Self::Print { .. } => {
         let mut options = document.render_options(Viewport::default(), fonts, Images::new());
 
         options.lang = document.lang;
-        pdf_needs(options, Some(PageOptions::A4), warnings)
+        report(options, |options| pdf_needs(options, Some(PageOptions::A4)))
       }
-    })
+    }
   }
 }
 

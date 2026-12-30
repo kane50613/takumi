@@ -62,16 +62,10 @@ fn page_rules() {
   );
   let mut pages = Vec::new();
 
-  render_pages(
-    options(),
-    rules,
-    8,
-    &takumi_core::diagnostics::Warnings::empty(),
-    |page| {
-      pages.push(page);
-      Ok(())
-    },
-  )
+  render_pages(options(), rules, 8, |page| {
+    pages.push(page);
+    Ok(())
+  })
   .unwrap();
 
   let sizes: Vec<_> = pages
@@ -127,16 +121,10 @@ fn page_rules_viewport_units() {
   );
   let mut sizes = Vec::new();
 
-  render_pages(
-    options(),
-    rules,
-    1,
-    &takumi_core::diagnostics::Warnings::empty(),
-    |page| {
-      sizes.push((page.width(), page.height()));
-      Ok(())
-    },
-  )
+  render_pages(options(), rules, 1, |page| {
+    sizes.push((page.width(), page.height()));
+    Ok(())
+  })
   .unwrap();
 
   assert_eq!(sizes, [(201, 101)]);
