@@ -40,8 +40,8 @@ impl ListedFace {
 pub(crate) enum ReachedFace {
   /// A face still loading from its source.
   Pending(PendingSource),
-  /// A loaded face, by the id of the font file it draws from.
-  Loaded(u64),
+  /// A loaded face, by the `@font-face` URL its data came from, none for any other face.
+  Loaded(Option<Arc<str>>),
 }
 
 /// The faces `font-family` names, then every face the registry falls back to.
@@ -250,26 +250,31 @@ impl FontFallbackList {
       .or_else(|| self.last_resort())
   }
 
-  /// The font file of the face whose metrics lay text out.
-  pub(crate) fn primary_face(&self) -> Option<u64> {
-    self.primary_simple_font_data().map(|font| font.typeface.id)
+  /// The `@font-face` URL of the face whose metrics lay text out.
+  pub(crate) fn primary_face_url(&self) -> Option<Arc<str>> {
+    self.primary_simple_font_data()?.face.url.clone()
   }
 
-  /// Every loaded face the list reaches for `character`, a superset of the one shaping picks when a
-  /// variation selector follows it, since a later face may hold the sequence.
-  pub(crate) fn loaded_faces_for_sequence(
+  /// The `@font-face` URL of every loaded face the list reaches for `character`, a superset of the
+  /// one shaping picks when a variation selector follows it, since a later face may hold the
+  /// sequence.
+  pub(crate) fn face_urls_for_sequence(
     &self,
     character: char,
     priority: FontFallbackPriority,
-  ) -> Vec<u64> {
+  ) -> Vec<Arc<str>> {
     let mut iterator = FontFallbackIterator::new(self, priority);
-    let mut faces = Vec::new();
+    let mut urls = Vec::new();
 
     while iterator.has_next() {
-      faces.extend(iterator.next(&[character]).map(|font| font.typeface.id));
+      urls.extend(
+        iterator
+          .next(&[character])
+          .and_then(|font| font.face.url.clone()),
+      );
     }
 
-    faces
+    urls
   }
 
   /// The face shaping reaches for `character`; approximate, hinting with `character` alone.
@@ -288,7 +293,7 @@ impl FontFallbackList {
       }
 
       if let Some(font) = font.filter(|font| font.has_glyph(character)) {
-        return Some(ReachedFace::Loaded(font.typeface.id));
+        return Some(ReachedFace::Loaded(font.face.url.clone()));
       }
     }
 

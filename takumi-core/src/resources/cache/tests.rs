@@ -220,6 +220,30 @@ fn an_svg_raster_without_pixels_is_refused_before_the_rasterizer_runs() {
 
 #[test]
 #[cfg(feature = "svg")]
+fn each_svg_reports_its_own_warnings_once() {
+  for mode in [ImageCacheMode::Auto, ImageCacheMode::None] {
+    let cache = Cache::default();
+    let ((), received) = Warnings::collect(|warnings| {
+      for width in [10, 20, 10] {
+        let svg = format!(
+          r#"<svg width="{width}" height="10"><style>rect {{ colr: red }}</style><rect/></svg>"#
+        );
+        cache
+          .decode_image_with_warnings(svg.as_bytes(), mode, None, warnings)
+          .unwrap();
+      }
+    });
+    assert_eq!(received.len(), 2);
+    assert!(
+      received
+        .iter()
+        .all(|warning| warning.to_string().contains("colr"))
+    );
+  }
+}
+
+#[test]
+#[cfg(feature = "svg")]
 fn a_cached_svg_reports_its_styles_to_each_render() {
   let cache = Cache::default();
   let svg=br#"<svg width="10" height="10"><style>rect { unknown-sheet: 1 }</style><rect style="unknown-attr: 2"/></svg>"#;

@@ -16,6 +16,8 @@ pub(crate) struct HostReads {
   pub(crate) color: bool,
   /// The registered fonts, which text draws with and `ch`, `ex`, `lh`, and `rlh` measure.
   pub(crate) fonts: bool,
+  /// The files the host loaded for `@font-face` rules, which the rules of the image read.
+  pub(crate) font_files: bool,
 }
 
 /// The sizing context used for length value resolving.
@@ -286,6 +288,7 @@ impl SizingContext {
       host_reads.set(HostReads {
         color: all.color || reads.color,
         fonts: all.fonts || reads.fonts,
+        font_files: all.font_files || reads.font_files,
       });
     }
   }
@@ -293,7 +296,7 @@ impl SizingContext {
   fn note_font_read(&self) {
     self.note_host_reads(HostReads {
       fonts: true,
-      color: false,
+      ..HostReads::default()
     });
   }
 
