@@ -394,6 +394,14 @@ impl LayoutStyle {
     ]
   }
 
+  /// An aspect ratio can give a box an automatic minimum based on its contents.
+  pub(crate) fn block_limits_depend_on_content(&self) -> bool {
+    let min = &self.min_size.height;
+    self.aspect_ratio.is_some() && self.overflow.y.is_clip_or_visible() && min.is_auto()
+      || min.is_content_or_intrinsic()
+      || self.max_size.height.is_content_or_intrinsic()
+  }
+
   pub(crate) fn is_out_of_flow(&self) -> bool {
     matches!(self.position, Position::Absolute | Position::Fixed)
   }
