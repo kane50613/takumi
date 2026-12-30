@@ -21,7 +21,11 @@ use takumi_core::{
 };
 
 use crate::writer::{
-  color::rgb, num::NormalizedF32, paint::Fill, stream::Stream, surface::Surface,
+  color::Color as PdfColor,
+  num::NormalizedF32,
+  paint::{Fill, Paint},
+  stream::Stream,
+  surface::Surface,
 };
 #[cfg(feature = "images")]
 use crate::{filter::ColorFilter, raster::embedded_image, writer::image::Image as PdfImage};
@@ -203,11 +207,11 @@ pub(crate) fn pop_transforms(surface: &mut Surface, pushed: usize) {
   }
 }
 
-pub(crate) fn fill_from_rgba(rgba: [u8; 4], opacity: f32) -> Fill {
-  let alpha = (f32::from(rgba[3]) / 255.0) * opacity;
+pub(crate) fn fill_from_rgba([red, green, blue, alpha]: [u8; 4], opacity: f32) -> Fill {
+  let alpha = (f32::from(alpha) / 255.0) * opacity;
 
   Fill {
-    paint: rgb::Color::new(rgba[0], rgba[1], rgba[2]).into(),
+    paint: Paint::Color(PdfColor([red, green, blue])),
     opacity: normalized(alpha),
     rule: FillRule::NonZero,
   }
