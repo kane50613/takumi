@@ -71,6 +71,17 @@ impl Window {
     self.y.is_some_and(|(y0, y1)| bottom <= y0 || top >= y1)
   }
 
+  /// Whether `rect`, in the space of the box painting, lies outside.
+  #[cfg(feature = "images")]
+  pub(crate) fn excludes_rect(&self, rect: Rect<f32>) -> bool {
+    let rect = match self.frame {
+      Some(frame) => rect.transformed(frame.transform),
+      None => Some(rect),
+    };
+
+    rect.is_some_and(|rect| self.excludes(rect.top, rect.bottom))
+  }
+
   pub(crate) fn excludes_bounds(&self, bounds: Option<SceneBounds>) -> bool {
     bounds.is_some_and(|b| self.excludes(b.top as f32, b.bottom as f32))
   }

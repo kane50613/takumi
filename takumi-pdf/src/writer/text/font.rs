@@ -23,15 +23,21 @@ use crate::writer::{Data, num::FiniteF32, text::GlyphId, util::cache_key};
 pub struct Font(Arc<Repr>);
 
 impl Font {
-  /// The key of what tells the font from another, see [`FontInfo`].
+  /// The key of the file, the face in it and the coordinates that tell the font from another.
   pub(crate) fn id(&self) -> u128 {
     self.0.id
   }
 
-  pub fn new_variable(data: Data, index: u32, variation_coords: &[(Tag, f32)]) -> Option<Self> {
+  /// The face `index` of `data`, whose bytes `data_id` names, at `variation_coords`.
+  pub fn new_variable(
+    data: Data,
+    data_id: u64,
+    index: u32,
+    variation_coords: &[(Tag, f32)],
+  ) -> Option<Self> {
     let font_info = FontInfo::new(data.as_ref(), index, variation_coords)?;
 
-    let id = cache_key(&font_info);
+    let id = cache_key(&(data_id, index, &font_info.location));
     let yoke_data = YokeData { data, font_info };
 
     let font_ref_yoke = Yoke::<FontRefYoke<'static>, Box<YokeData>>::try_attach_to_cart(
@@ -172,19 +178,9 @@ struct YokeData {
   font_info: FontInfo,
 }
 
-/// `FontInfo` holds basic information about the font which is necessary
-/// to distinguish a `Font` object from others. The `Hash` implementation
-/// of the `Font` struct solely depends on its `FontInfo` object. The reason
-/// we do this is to avoid hashing the whole font, which can be dozens of megabytes.
-/// Instead, we parse the most basic information as well as additional distinguishing
-/// information, such as the font name and the checksum, and has this instead.
-/// This is much faster, and since we also include the checksum, the odds of two
-/// different fonts ending up with the same hash is pretty much zero.
-#[derive(Hash)]
+/// What the writer reads from a font once, at the coordinates it is embedded at.
 pub(crate) struct FontInfo {
   index: u32,
-  checksum: u32,
-  data_len: usize,
   location: Location,
   units_per_em: u16,
   global_bbox: Rect<f32>,
@@ -263,8 +259,9 @@ impl FontInfo {
       location: &location,
       coordinates: var_coords,
     };
-    let data_len = data.len();
-    let checksum = font_ref.head().ok()?.checksum_adjustment();
+
+    font_ref.head().ok()?;
+
     let num_glyphs = font_ref.glyph_names().num_glyphs();
 
     let metrics = font_ref.metrics(Size::unscaled(), &location);
@@ -315,8 +312,6 @@ impl FontInfo {
 
     Some(FontInfo {
       index,
-      data_len,
-      checksum,
       location,
       num_glyphs,
       units_per_em,
@@ -479,7 +474,9 @@ mod tests {
 
   use skrifa::{FontRef, raw::types::Fixed};
 
-  use super::{FontInfo, Tag, fixed_decimal, postscript_characters};
+  use takumi_core::resources::font::FontSource;
+
+  use super::{Font, FontInfo, Tag, fixed_decimal, postscript_characters};
 
   fn font(path: &str) -> Vec<u8> {
     fs::read(
@@ -555,6 +552,28 @@ mod tests {
     info(data, coordinates)
       .postscript_name
       .expect("PostScript name")
+  }
+
+  #[test]
+  fn files_of_equal_names_and_metrics_are_two_fonts() {
+    let first = archivo();
+    let mut second = first.clone();
+
+    *second.last_mut().expect("font bytes") ^= 1;
+
+    let id = |data: &[u8]| {
+      Font::new_variable(
+        data.to_vec().into(),
+        FontSource::hash(data),
+        0,
+        &[(Tag::new(b"wght"), 500.0)],
+      )
+      .expect("font")
+      .id()
+    };
+
+    assert_eq!(id(&first), id(&first));
+    assert_ne!(id(&first), id(&second));
   }
 
   #[test]
