@@ -1,3 +1,35 @@
+## takumi-core@0.44.1
+
+### Large tables with collapsed borders take less memory
+
+A large table with `border-collapse: collapse` now stores only the parts of its border grid that it uses.
+
+### Grid items that span many fixed rows or columns are placed faster
+
+A grid with thousands of items at fixed rows or columns now takes much less time to place them.
+
+### Tables with short text in each cell render faster
+
+Large tables take less time to render when the text in each cell fits on one line. Column widths still account for every row.
+
+### Long unbroken text in narrow columns takes less time
+
+Text with thousands of letters and no space now shapes the start of each line once, also where it holds soft hyphens.
+
+### Long tagged PDFs take less time to write
+
+With the `rayon` feature enabled, the tags and other objects of a long PDF are now compressed on several threads. Without it, and in WebAssembly, they still use one. Text that continues on the same line shares one text object, which makes tables slightly smaller.
+
+A PDF shows the same pages, text and tags as before, but its bytes differ from those of earlier versions. Update any stored checksums of rendered PDFs.
+
+### Many CSS counters take less time and memory
+
+Elements that change the same counters now share one list of the changes.
+
+### Table cells that span thousands of rows take less work
+
+Table layout no longer adds up the rows again for each cell that spans them.
+
 ## takumi-core@0.44.0
 
 ### Elements that match the same rules share one list of them
