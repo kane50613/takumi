@@ -1,8 +1,8 @@
-use super::ContentBuilder;
+use super::{ContentBuilder, operators::FilledRect};
 use smallvec::SmallVec;
 use takumi_core::geometry::{PathCommand, Point};
 impl ContentBuilder {
-  pub(super) fn content_draw_path(&mut self, path_data: impl Iterator<Item = PathCommand>) {
+  pub(super) fn content_draw_path(&mut self, operations: SmallVec<[PathOp; 8]>) {
     // Taken from resvg
     fn calc(n1: f32, n2: f32) -> f32 {
       (n1 + n2 * 2.0) / 3.0
@@ -10,9 +10,9 @@ impl ContentBuilder {
 
     let mut p_prev = None;
 
-    for operation in simplify_path(path_data) {
+    for operation in operations {
       let operation = match operation {
-        PathOp::Rect { x, y, w, h } => {
+        PathOp::Rect(FilledRect { x, y, w, h }) => {
           self.content.rect(x, y, w, h);
           continue;
         }
@@ -57,16 +57,11 @@ impl ContentBuilder {
 }
 
 /// One drawing operation of a simplified path.
-enum PathOp {
+pub(super) enum PathOp {
   Segment(PathCommand),
   /// An axis-aligned rectangle, which `re` writes in four numbers instead of
   /// four operators.
-  Rect {
-    x: f32,
-    y: f32,
-    w: f32,
-    h: f32,
-  },
+  Rect(FilledRect),
 }
 
 /// Rewrites a path into the shortest operators that paint the same region.
@@ -75,7 +70,7 @@ enum PathOp {
 /// point repeated, from the zero-radius arcs, and with the closing edge written
 /// out before the close. Neither paints anything. What is left of a rectangle is
 /// then four points, which `re` states in one operator.
-fn simplify_path(path_data: impl Iterator<Item = PathCommand>) -> SmallVec<[PathOp; 8]> {
+pub(super) fn simplify_path(path_data: impl Iterator<Item = PathCommand>) -> SmallVec<[PathOp; 8]> {
   let mut out = SmallVec::new();
   let mut subpath: SmallVec<[PathCommand; 8]> = SmallVec::new();
 
@@ -155,17 +150,19 @@ fn as_rect(subpath: &[PathCommand]) -> Option<PathOp> {
     return None;
   };
 
-  (p0.y == p1.y && p1.x == p2.x && p2.y == p3.y && p3.x == p0.x).then_some(PathOp::Rect {
-    x: p0.x,
-    y: p0.y,
-    w: p1.x - p0.x,
-    h: p2.y - p1.y,
-  })
+  (p0.y == p1.y && p1.x == p2.x && p2.y == p3.y && p3.x == p0.x).then_some(PathOp::Rect(
+    FilledRect {
+      x: p0.x,
+      y: p0.y,
+      w: p1.x - p0.x,
+      h: p2.y - p1.y,
+    },
+  ))
 }
 
 #[cfg(test)]
 mod tests {
-  use super::{PathOp, simplify_path};
+  use super::{FilledRect, PathOp, simplify_path};
 
   use takumi_core::geometry::{PathCommand, Point};
 
@@ -181,7 +178,7 @@ mod tests {
     simplify_path(segments.into_iter())
       .into_iter()
       .map(|op| match op {
-        PathOp::Rect { x, y, w, h } => format!("re {x} {y} {w} {h}"),
+        PathOp::Rect(FilledRect { x, y, w, h }) => format!("re {x} {y} {w} {h}"),
         PathOp::Segment(PathCommand::MoveTo(p)) => format!("m {} {}", p.x, p.y),
         PathOp::Segment(PathCommand::LineTo(p)) => format!("l {} {}", p.x, p.y),
         PathOp::Segment(PathCommand::Close) => "h".to_string(),
