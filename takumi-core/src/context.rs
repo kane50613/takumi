@@ -6,6 +6,7 @@ use typed_builder::TypedBuilder;
 use crate::{resources::font::Fonts, viewport::Viewport};
 
 use crate::{
+  budget::{Budget, SVG_PAINTED},
   diagnostics::{WarningKind, Warnings},
   fonts::{
     font::Font,
@@ -25,6 +26,8 @@ use crate::{
 pub struct RenderResources {
   #[builder(default)]
   warnings: Warnings,
+  #[builder(default = Budget::new(SVG_PAINTED), setter(skip))]
+  commands: Budget,
   fonts: FontsSnapshot,
   #[builder(default)]
   images: Arc<HashMap<Arc<str>, ImageSource>>,
@@ -290,6 +293,15 @@ impl BoxStyle {
 }
 
 impl RenderResources {
+  /// A picture or a run spends its commands each time it paints, even on a cache hit.
+  pub(crate) fn paint(&self, commands: u64) -> bool {
+    if let Err(limit) = self.commands.spend(commands) {
+      limit.warn(&self.warnings, "paint commands in a document");
+      return false;
+    }
+    true
+  }
+
   /// The warnings of this call, shared by every box.
   pub fn warnings(&self) -> &Warnings {
     &self.warnings

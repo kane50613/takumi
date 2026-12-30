@@ -329,7 +329,7 @@ impl SvgDocument {
     &self,
     host: SvgHost<'_>,
     viewport: Size<f32>,
-  ) -> Option<(Vec<SvgOp>, HostReads)> {
+  ) -> Option<(Vec<SvgOp>, HostReads, u64)> {
     layout::SvgLayout::new(self, host, viewport).layout()
   }
 

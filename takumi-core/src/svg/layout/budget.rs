@@ -54,11 +54,6 @@ impl Budget {
     }
   }
 
-  /// A missing path or text run would leave the whole drawing incomplete.
-  pub(super) fn exhausted(&self) -> bool {
-    self.painted.exhausted() || self.text_bytes.exhausted()
-  }
-
   pub(super) fn left_painted(&self) -> Option<usize> {
     self.text_bytes.remaining().ok()?;
     Some(self.painted.remaining().ok()? as usize)
