@@ -310,10 +310,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
     let (items, out_of_flow, placement, subtree, intrinsic_block_size);
 
     if let Some(inherited) = &self.frame.space.grid_layout_subtree {
-      let cache = &self.frame.tree.node_state(self.frame.node).layout_grid;
-      let kept = cache.as_ref().and_then(|cache| cache.placement.as_ref());
-      let lines = kept.map_or_else(|| self.lines(None), |kept| Rc::clone(&kept.lines));
-      let mut placed = self.place_children(lines, false);
+      let mut placed = self.children_placed_as(Rc::clone(&inherited.placement), false);
 
       for axis in Axis::BOTH {
         placed.items.locate_in(&inherited.data[axis].tracks, axis);

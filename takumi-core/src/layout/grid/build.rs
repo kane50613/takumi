@@ -115,11 +115,45 @@ impl<'r> GridLayoutAlgorithm<'_, 'r> {
     lines: Rc<GridLineResolver>,
     is_changed: bool,
   ) -> PlacedItems {
-    let tree = &mut *self.frame.tree;
-    let standalone = Axes::of(|axis| lines.has_standalone_axis(axis));
+    let cache = &self.frame.tree.node_state(self.frame.node).layout_grid;
+    let kept = cache
+      .as_ref()
+      .and_then(|cache| cache.placement.clone())
+      .filter(|placement| !is_changed && placement.lines == lines);
+    let is_changed = kept.is_none();
+    let placement = kept.unwrap_or_else(|| {
+      let tree = &*self.frame.tree;
+      let styles: Vec<_> = tree
+        .child_nodes(self.frame.node)
+        .iter()
+        .map(|&node| tree.layout_style(node))
+        .filter(|style| style.display != Display::None && !style.is_out_of_flow())
+        .collect();
+
+      Rc::new(place_items(&self.style, lines, &styles))
+    });
+
+    self
+      .frame
+      .tree
+      .node_state_mut(self.frame.node)
+      .layout_grid
+      .get_or_insert_default()
+      .placement = Some(Rc::clone(&placement));
+    self.children_placed_as(placement, is_changed)
+  }
+
+  /// The grid's children where `placement` has them.
+  pub(super) fn children_placed_as(
+    &self,
+    placement: Rc<GridPlacementData>,
+    is_changed: bool,
+  ) -> PlacedItems {
+    let tree = &*self.frame.tree;
+    let standalone = Axes::of(|axis| placement.lines.has_standalone_axis(axis));
+    let mut areas = placement.areas.iter();
     let mut out_of_flow = Vec::new();
     let mut items = Vec::new();
-    let mut styles = Vec::new();
 
     for &node in tree.child_nodes(self.frame.node).iter() {
       let style = tree.layout_style(node);
@@ -131,32 +165,21 @@ impl<'r> GridLayoutAlgorithm<'_, 'r> {
         out_of_flow.push(node);
         continue;
       }
-      items.push(GridItem::new(
+
+      let mut item = GridItem::new(
         node,
         style,
         self.frame.style,
         tree.is_replaced(node),
         standalone,
-      ));
-      styles.push(style);
-    }
+      );
 
-    let cache = tree
-      .node_state_mut(self.frame.node)
-      .layout_grid
-      .get_or_insert_default();
-    let kept = cache
-      .placement
-      .clone()
-      .filter(|placement| !is_changed && placement.lines == lines);
-    let is_changed = kept.is_none();
-    let placement = kept.unwrap_or_else(|| Rc::new(place_items(&self.style, lines, &styles)));
-
-    cache.placement = Some(Rc::clone(&placement));
-    for (item, area) in items.iter_mut().zip(&placement.areas) {
-      for axis in Axis::BOTH {
-        item[axis].span = area[axis];
+      if let Some(area) = areas.next() {
+        for axis in Axis::BOTH {
+          item[axis].span = area[axis];
+        }
       }
+      items.push(item);
     }
     PlacedItems {
       items: GridItems::new(items),
@@ -185,7 +208,13 @@ impl<'r> GridLayoutAlgorithm<'_, 'r> {
     let mut tree = GridSizingTree::default();
     let items = take(&mut placed.items);
 
-    self.build_subtree(&mut tree, None, items, &placed.placement, placed.is_changed);
+    self.build_subtree(
+      &mut tree,
+      None,
+      items,
+      Rc::clone(&placed.placement),
+      placed.is_changed,
+    );
     (tree, placed.out_of_flow, placed.placement)
   }
 
@@ -196,17 +225,18 @@ impl<'r> GridLayoutAlgorithm<'_, 'r> {
     tree: &mut GridSizingTree,
     parent: Option<ItemPlace>,
     items: GridItems,
-    placement: &GridPlacementData,
+    placement: Rc<GridPlacementData>,
     is_changed: bool,
   ) {
     let index = tree.grids.len();
-    let data = self.cut_tracks(placement, &items);
+    let data = self.cut_tracks(&placement, &items);
 
     tree.grids.push(SizingGrid {
       node: self.frame.node,
       items,
       parent,
       data,
+      placement: Rc::clone(&placement),
       end: index + 1,
     });
     if tree.grids[index]
@@ -260,7 +290,7 @@ impl<'r> GridLayoutAlgorithm<'_, 'r> {
           tree,
           Some((index, item_index)),
           placed.items,
-          &placed.placement,
+          placed.placement,
           placed.is_changed,
         );
         data = take(&mut tree.grids[index].data);
@@ -269,7 +299,7 @@ impl<'r> GridLayoutAlgorithm<'_, 'r> {
       let mut items = take(&mut tree.grids[index].items);
 
       self.add_subgridded_items(tree, &mut items);
-      tree.grids[index].data = self.cut_tracks(placement, &items);
+      tree.grids[index].data = self.cut_tracks(&placement, &items);
       tree.grids[index].items = items;
     }
 

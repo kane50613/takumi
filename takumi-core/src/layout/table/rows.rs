@@ -246,6 +246,13 @@ fn distribute_excess_block_size_to_rows(
     return grow(rows, targets, distributable, &|_| share);
   }
 
+  // Rows of only a percentage had no size before step 1 gave them one.
+  let total = if total == LayoutUnit::ZERO {
+    sum(rows, &non_empty, &size)
+  } else {
+    total
+  };
+
   // Step 5: every row with content, constrained or not, in proportion to its block size.
   grow(rows, &non_empty, distributable, &|row| {
     distributable.mul_div(row.block_size, total)
@@ -552,6 +559,20 @@ mod tests {
 
     // 40 to share, past 40 of rows and 2 of spacing.
     assert_eq!([rows[0].block_size, rows[1].block_size], [px(20), px(60)]);
+  }
+
+  /// Two empty rows of 10% and 30% in 80px take 8px and 24px, then the 48px left in proportion.
+  #[test]
+  fn empty_percentage_rows_share_what_their_percentages_leave() {
+    let mut rows = [10.0, 30.0].map(|percent| Row {
+      percent: Some(percent),
+      is_constrained: true,
+      ..row(0)
+    });
+
+    distribute_excess_block_size_to_rows(&mut rows, px(80), px(0), Some(px(80)));
+
+    assert_eq!(rows.map(|row| row.block_size), [px(20), px(60)]);
   }
 
   #[test]

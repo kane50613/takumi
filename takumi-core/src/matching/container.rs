@@ -62,16 +62,20 @@ pub(crate) struct QueryFont {
 impl QueryFont {
   /// The metrics of a box sized in `sizing`.
   pub(crate) fn of(sizing: &SizingContext) -> Self {
+    // No metric is negative, and none may be NaN, such as an infinite line height times a font size
+    // of zero: a container has to equal itself.
+    let metric = |value: f32| value.max(0.0);
+
     Self {
-      font_size: sizing.font_size,
-      root_font_size: sizing.root_font_size,
-      line_height: sizing.line_height,
-      root_line_height: sizing.root_line_height,
-      root_cap: sizing.root_cap,
+      font_size: metric(sizing.font_size),
+      root_font_size: sizing.root_font_size.map(metric),
+      line_height: metric(sizing.line_height),
+      root_line_height: sizing.root_line_height.map(metric),
+      root_cap: sizing.root_cap.map(metric),
       units: FontUnits {
-        ch: sizing.ch,
-        ex: sizing.ex,
-        cap: sizing.cap,
+        ch: metric(sizing.ch),
+        ex: metric(sizing.ex),
+        cap: metric(sizing.cap),
       },
     }
   }
@@ -160,4 +164,17 @@ fn container_query_holds(
       condition.matches(container.contained_size(), viewport, &sizing)
     })
   })
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn a_container_of_an_infinite_line_height_at_no_font_size_equals_itself() {
+    let mut sizing = SizingContext::for_media(Viewport::new((1, 1)));
+    sizing.line_height = f32::INFINITY * 0.0;
+
+    assert_eq!(QueryFont::of(&sizing), QueryFont::of(&sizing));
+  }
 }
