@@ -1,23 +1,24 @@
-//! Skia's stroker, `SkStroke` and `SkPathStroker` in `src/core/SkStroke.cpp` with the caps and
-//! joins of `src/core/SkStrokerPriv.cpp`: the outline a stroke of a path fills.
+//! The outline a stroke of a path fills, after Skia's `src/core/SkStroke.cpp` and
+//! `src/core/SkStrokerPriv.cpp`: each segment moved to both sides by half the width, with the gaps
+//! between segments joined and the ends capped.
 
 use crate::math::{NEARLY_ZERO, eq_f32, hash_f32, nearly_zero};
 use std::{
   cmp::Ordering,
+  f32::consts::SQRT_2,
   hash::{Hash, Hasher},
 };
 
 use super::{
-  CurveRoots, Path, PathBuilder, PathVerb, Point, RectContour, StrokeDash, chop_cubic_at,
-  conic::{CONIC_TOLERANCE, Conic, ConicSplit, ROOT_2_OVER_2, can_normalize, with_length},
-  eval_cubic_derivative, eval_cubic_pos_at, eval_cubic_tangent, eval_quad_at, eval_quad_tangent,
+  Path, PathBuilder, PathVerb, Point, RectContour, StrokeDash,
+  conic::{CONIC_TOLERANCE, Conic, ConicSplit, ROOT_2_OVER_2, with_length},
+  eval_cubic_derivative, eval_cubic_pos_at, eval_cubic_tangent, eval_quad_at, find_cubic_extrema,
   find_unit_quad_roots, outside,
 };
 use crate::{
   geometry::Rect,
   style::{LineCap, LineJoin},
 };
-use std::f32::consts::SQRT_2;
 
 /// The stroke of a path: its width, caps, joins, and miter limit.
 #[derive(Clone, Debug)]
@@ -86,63 +87,70 @@ impl Stroke {
 }
 
 impl RectContour {
-  /// `SkStroke::strokeRect`: the outline of a closed rect, grown by half the width with its corners
-  /// joined, and the rect shrunk by it turning the other way where the stroke leaves a hole.
-  fn stroke(self, stroke: &Stroke, resolution_scale: f32) -> Option<Path> {
+  /// The corners in the order the contour turns, from the top left.
+  fn corners(self) -> [Point<f32>; 4] {
+    let rect = self.rect;
+    let mut corners = [
+      Point::new(rect.left, rect.top),
+      Point::new(rect.right, rect.top),
+      Point::new(rect.right, rect.bottom),
+      Point::new(rect.left, rect.bottom),
+    ];
+
+    if !self.clockwise {
+      corners[1..].reverse();
+    }
+    corners
+  }
+
+  /// `SkStroke::strokeRect`: the rect grown by half the width with its corners joined, and the rect
+  /// shrunk by it turning the other way where the stroke leaves a hole.
+  fn stroke(self, stroke: &Stroke, split: ConicSplit) -> Option<Path> {
     let radius = stroke.width / 2.0;
-    let RectContour {
-      rect, clockwise, ..
-    } = self;
-    let outer = Rect {
-      left: rect.left - radius,
-      top: rect.top - radius,
-      right: rect.right + radius,
-      bottom: rect.bottom + radius,
+    let grown = |by: f32, clockwise: bool| {
+      Self {
+        rect: self.rect.outset(by, by),
+        clockwise,
+        ..self
+      }
+      .corners()
+    };
+    let outer = grown(radius, self.clockwise);
+    let near = self.corners();
+    // Where the join of a corner begins and ends, beside the corner of the rect itself.
+    let ends = |index: usize| {
+      let (corner, near) = (outer[index % 4], near[index % 4]);
+      let mut ends = [Point::new(corner.x, near.y), Point::new(near.x, corner.y)];
+
+      if index.is_multiple_of(2) != self.clockwise {
+        ends.reverse();
+      }
+      ends
     };
     let mut builder = PathBuilder::new();
 
     match stroke.line_join {
-      LineJoin::Miter if stroke.miter_limit >= SQRT_2 => builder.push_rect(outer, clockwise),
+      LineJoin::Miter if stroke.miter_limit >= SQRT_2 => builder.push_polygon(&outer),
       LineJoin::Round => {
-        let split = ConicSplit {
-          tolerance: CONIC_TOLERANCE / resolution_scale,
-          cull: None,
-        };
+        let first = if self.clockwise { 3 } else { 0 };
+        let start = ends(first)[1];
 
-        builder.push_round_rect(outer, radius, clockwise, split)
+        builder.move_to(start.x, start.y);
+        for index in first + 1..first + 5 {
+          let ([from, to], corner) = (ends(index), outer[index % 4]);
+
+          builder.line_to(from.x, from.y);
+          builder.conic_to(corner.x, corner.y, to.x, to.y, ROOT_2_OVER_2, split);
+        }
+        builder.close();
       }
       LineJoin::Miter | LineJoin::Bevel => {
-        // `addBevel`: the outer rect with its corners cut at the rect's edges.
-        let mut corners = [
-          Point::new(rect.left, outer.top),
-          Point::new(rect.right, outer.top),
-          Point::new(outer.right, rect.top),
-          Point::new(outer.right, rect.bottom),
-          Point::new(rect.right, outer.bottom),
-          Point::new(rect.left, outer.bottom),
-          Point::new(outer.left, rect.bottom),
-          Point::new(outer.left, rect.top),
-        ];
-
-        if !clockwise {
-          corners.reverse();
-        }
-
-        builder.push_polygon(&corners);
+        builder.push_polygon([0, 1, 2, 3].map(ends).as_flattened());
       }
     }
-
-    if stroke.width < rect.width().min(rect.height()) {
-      let inner = Rect {
-        left: rect.left + radius,
-        top: rect.top + radius,
-        right: rect.right - radius,
-        bottom: rect.bottom - radius,
-      };
-
-      builder.push_rect(inner, !clockwise);
+    if stroke.width < self.rect.width().min(self.rect.height()) {
+      builder.push_polygon(&grown(-radius, !self.clockwise));
     }
-
     builder.finish()
   }
 }
@@ -184,1227 +192,532 @@ impl Path {
       return None;
     }
 
+    let conic_split = ConicSplit {
+      tolerance: CONIC_TOLERANCE / resolution_scale,
+      cull,
+    };
+
     if let Some(contour) = self.rect_contour().filter(|contour| contour.closed) {
-      return contour.stroke(stroke, resolution_scale);
+      return contour.stroke(stroke, conic_split);
     }
 
-    let mut stroker = Stroker::new(self, radius, stroke, resolution_scale, cull);
-    let mut records = Records::new(self);
-    let mut last_segment = PathVerb::Move;
+    let resolution = CONIC_TOLERANCE / resolution_scale;
+    let mut stroker = Stroker {
+      radius,
+      resolution,
+      tolerance: resolution,
+      conic_split,
+      cap: stroke.line_cap,
+      join: stroke.line_join,
+      miter_limit: stroke.miter_limit,
+      start: None,
+      last: Ray::default(),
+      is_line: false,
+      outer: PathBuilder::new(),
+      inner: PathBuilder::new(),
+      cusps: PathBuilder::new(),
+      depth: 0,
+    };
+
+    stroker.outer.points.reserve(self.points.len() * 3);
+    stroker.inner.points.reserve(self.points.len());
+
     let reach = stroke.reach();
     let cull = cull.map(|cull| cull.outset(reach, reach));
+    let mut points = &self.points[..];
 
-    while let Some(record) = records.next() {
-      match record {
-        Record::Move(point) => {
-          if cull.is_some_and(|cull| records.skip_contour_outside(cull)) {
-            stroker.finish_contour(false, false);
-          } else {
-            stroker.move_to(point);
-          }
-        }
-        Record::Line(_, to) => {
-          stroker.line_to(to, Some(&records));
-          last_segment = PathVerb::Line;
-        }
-        Record::Quad(_, control, to) => {
-          stroker.curve_to(Curve::Quad([stroker.prev_point, control, to]));
-          last_segment = PathVerb::Quad;
-        }
-        Record::Cubic(_, first, second, to) => {
-          stroker.curve_to(Curve::Cubic([stroker.prev_point, first, second, to]));
-          last_segment = PathVerb::Cubic;
-        }
-        Record::Close => {
-          if stroke.line_cap != LineCap::Butt {
-            // A move and a close, or zero-length segments and a close, draw as a zero-length line,
-            // which has square and round caps.
-            if stroker.segment_count == 0 {
-              stroker.line_to(stroker.first_point, None);
-              last_segment = PathVerb::Line;
-              continue;
-            }
+    for verbs in self.verbs.chunk_by(|_, &verb| verb != PathVerb::Move) {
+      let count = verbs.iter().map(|verb| verb.point_count()).sum();
+      let (contour, rest) = points.split_at(count);
 
-            if stroker.is_current_contour_empty() {
-              last_segment = PathVerb::Line;
-              continue;
-            }
-          }
-
-          stroker.finish_contour(true, last_segment == PathVerb::Line);
-        }
+      points = rest;
+      if !cull.is_some_and(|cull| outside(contour, cull)) {
+        stroker.contour(verbs, contour);
       }
     }
-
-    stroker.finish_contour(false, last_segment == PathVerb::Line);
     stroker.outer.finish()
   }
 }
 
-/// A segment as `SkPath::Iter` walks it without forcing contours closed: a close after a
-/// contour that ends away from its start comes first as the line back.
-#[derive(Copy, Clone)]
-enum Record {
-  Move(Point<f32>),
-  Line(Point<f32>, Point<f32>),
-  Quad(Point<f32>, Point<f32>, Point<f32>),
-  Cubic(Point<f32>, Point<f32>, Point<f32>, Point<f32>),
-  Close,
+/// A point of an outline or the segment it follows, and the way it heads or faces there.
+#[derive(Clone, Copy, Default)]
+struct Ray {
+  point: Point<f32>,
+  direction: Point<f32>,
 }
 
-/// `SkPath::Iter` over a path.
-#[derive(Clone)]
-struct Records<'a> {
-  path: &'a Path,
-  verb: usize,
-  point: usize,
-  move_to: Point<f32>,
-  last: Point<f32>,
-}
-
-impl<'a> Records<'a> {
-  fn new(path: &'a Path) -> Self {
-    Self {
-      path,
-      verb: 0,
-      point: 0,
-      move_to: Point::ZERO,
-      last: Point::ZERO,
-    }
-  }
-
-  /// Passes over the rest of the contour just started when all of it lies on one side of `cull`,
-  /// and returns whether it did.
-  fn skip_contour_outside(&mut self, cull: Rect<f32>) -> bool {
-    let verbs = self.path.verbs()[self.verb..]
-      .iter()
-      .take_while(|&&verb| verb != PathVerb::Move);
-    let (mut verb_count, mut point_count) = (0, 0);
-
-    for verb in verbs {
-      verb_count += 1;
-      point_count += match verb {
-        PathVerb::Move | PathVerb::Close => 0,
-        PathVerb::Line => 1,
-        PathVerb::Quad => 2,
-        PathVerb::Cubic => 3,
-      };
-    }
-
-    // The start is the point before, which the move has taken.
-    let points = &self.path.points()[self.point - 1..self.point + point_count];
-    let outside = outside(points, cull);
-
-    if outside {
-      self.verb += verb_count;
-      self.point += point_count;
-    }
-
-    outside
-  }
-
-  fn take(&mut self, count: usize) -> &'a [Point<f32>] {
-    let points = &self.path.points()[self.point..self.point + count];
-
-    self.point += count;
-    points
-  }
-}
-
-impl Iterator for Records<'_> {
-  type Item = Record;
-
-  fn next(&mut self) -> Option<Record> {
-    let verb = *self.path.verbs().get(self.verb)?;
-
-    self.verb += 1;
-
-    Some(match verb {
-      PathVerb::Move => {
-        let point = self.take(1)[0];
-
-        (self.move_to, self.last) = (point, point);
-        Record::Move(point)
-      }
-      PathVerb::Line => {
-        let to = self.take(1)[0];
-        let from = std::mem::replace(&mut self.last, to);
-
-        Record::Line(from, to)
-      }
-      PathVerb::Quad => {
-        let points = self.take(2);
-        let from = std::mem::replace(&mut self.last, points[1]);
-
-        Record::Quad(from, points[0], points[1])
-      }
-      PathVerb::Cubic => {
-        let points = self.take(3);
-        let from = std::mem::replace(&mut self.last, points[2]);
-
-        Record::Cubic(from, points[0], points[1], points[2])
-      }
-      PathVerb::Close => {
-        let last = self.last;
-        let start = self.move_to;
-
-        if last != start && !last.x.is_nan() && !last.y.is_nan() {
-          // `autoClose`: the line back, with the close itself still to come.
-          self.verb -= 1;
-          self.last = start;
-          Record::Line(last, start)
-        } else {
-          self.last = start;
-          Record::Close
-        }
-      }
-    })
-  }
-}
-
-/// `has_valid_tangent`: whether a segment with a direction comes before the contour ends.
-fn has_valid_tangent(records: &Records) -> bool {
-  for record in records.clone() {
-    match record {
-      Record::Move(_) | Record::Close => return false,
-      Record::Line(from, to) if from == to => {}
-      Record::Quad(from, control, to) if from == control && from == to => {}
-      Record::Cubic(from, first, second, to) if from == first && from == second && from == to => {}
-      _ => return true,
-    }
-  }
-
-  false
-}
-
-fn distance_squared(a: Point<f32>, b: Point<f32>) -> f32 {
-  (a - b).length_squared()
-}
-
-fn degenerate_vector(v: Point<f32>) -> bool {
-  !can_normalize(v.x, v.y)
-}
-
-/// `set_normal_unitnormal`: the left-turned unit vector along `vector` and it scaled by `radius`.
-fn normals(vector: Point<f32>, radius: f32) -> Option<(Point<f32>, Point<f32>)> {
-  let unit = with_length(vector.x, vector.y, 1.0)?;
-  // `SkPointPriv::RotateCCW`.
-  let unit = Point::new(unit.y, -unit.x);
-
-  Some((unit.scale(radius), unit))
-}
-
-/// `SkQuadConstruct`: a quad stroke being fitted to a span of the original curve.
-#[derive(Copy, Clone, Default)]
-struct QuadConstruct {
-  quad: [Point<f32>; 3],
-  tangent_start: Point<f32>,
-  tangent_end: Point<f32>,
-  start_t: f32,
-  mid_t: f32,
-  end_t: f32,
-  start_set: bool,
-  end_set: bool,
-  opposite_tangents: bool,
-}
-
-impl QuadConstruct {
-  fn new(start: f32, end: f32) -> Self {
-    Self {
-      start_t: start,
-      mid_t: (start + end) * 0.5,
-      end_t: end,
-      ..Self::default()
-    }
-  }
-
-  /// The halves of the span, each with the end it shares with the whole, none where floats are too
-  /// coarse for one.
-  fn halves(&self) -> [Option<Self>; 2] {
-    let first = Self {
-      quad: self.quad,
-      tangent_start: self.tangent_start,
-      start_set: true,
-      ..Self::new(self.start_t, self.mid_t)
-    };
-    let second = Self {
-      quad: self.quad,
-      tangent_end: self.tangent_end,
-      end_set: true,
-      ..Self::new(self.mid_t, self.end_t)
-    };
-
-    [first, second]
-      .map(|half| (half.start_t < half.mid_t && half.mid_t < half.end_t).then_some(half))
-  }
-}
-
-#[derive(Copy, Clone, PartialEq)]
-enum StrokeType {
-  Outer,
-  Inner,
-}
-
-#[derive(Copy, Clone, PartialEq)]
-enum ResultType {
-  Split,
-  Degenerate,
-  Quad,
-}
-
-/// A curve being stroked.
-#[derive(Copy, Clone)]
-enum Curve {
-  Quad([Point<f32>; 3]),
-  Cubic([Point<f32>; 4]),
-}
-
-impl Curve {
-  fn points(&self) -> &[Point<f32>] {
-    match self {
-      Self::Quad(points) => points,
-      Self::Cubic(points) => points,
-    }
-  }
-
-  fn at(&self, t: f32) -> Point<f32> {
-    match self {
-      Self::Quad(quad) => eval_quad_at(quad, t),
-      Self::Cubic(cubic) => eval_cubic_pos_at(cubic, t),
-    }
-  }
-
-  /// The way the curve heads at `t`, as `quadPerpRay` and `cubicPerpRay` find it.
-  fn direction(&self, t: f32) -> Point<f32> {
-    let cubic = match self {
-      Self::Quad(quad) => {
-        let direction = eval_quad_tangent(quad, t);
-
-        return if direction == Point::ZERO {
-          quad[2] - quad[0]
-        } else {
-          direction
-        };
-      }
-      Self::Cubic(cubic) => cubic,
-    };
-    let mut direction = eval_cubic_tangent(cubic, t);
-    let mut whole = cubic[3] - cubic[0];
-
-    if direction == Point::ZERO {
-      if nearly_zero(t, NEARLY_ZERO) {
-        direction = cubic[2] - cubic[0];
-      } else if nearly_zero(1.0 - t, NEARLY_ZERO) {
-        direction = cubic[3] - cubic[1];
-      } else {
-        let chopped = chop_cubic_at(cubic, t);
-
-        direction = chopped[3] - chopped[2];
-        if direction == Point::ZERO {
-          direction = chopped[3] - chopped[1];
-          whole = chopped[3] - chopped[0];
-        }
-      }
-    }
-
-    if direction == Point::ZERO {
-      whole
-    } else {
-      direction
-    }
-  }
-
-  /// `CheckQuadLinear` and `CheckCubicLinear`: the points at which a curve that lies on a line
-  /// turns back, or `None` for one that bends.
-  fn turns(&self) -> Option<Vec<Point<f32>>> {
-    let points = self.points();
-    let moves = points
-      .windows(2)
-      .filter(|pair| !degenerate_vector(pair[1] - pair[0]))
-      .count();
-
-    if moves < 2 {
-      return Some(Vec::new());
-    }
-
-    match self {
-      Self::Quad(quad) => in_line(quad, 0.000_005).then(|| {
-        let t = find_quad_max_curvature(quad);
-
-        if t == 0.0 || t == 1.0 {
-          Vec::new()
-        } else {
-          vec![self.at(t)]
-        }
-      }),
-      Self::Cubic(cubic) => in_line(cubic, 0.000_01).then(|| {
-        find_cubic_max_curvature(cubic)
-          .iter()
-          .filter(|&&t| 0.0 < t && t < 1.0)
-          .map(|&t| self.at(t))
-          .filter(|&point| point != cubic[0] && point != cubic[3])
-          .collect()
-      }),
-    }
-  }
-}
-
-/// `kRecursiveLimits` for the tangent search, cubics, and quads.
-const TANGENT_RECURSIVE_LIMIT: u32 = 5 * 3;
-const CUBIC_RECURSIVE_LIMIT: u32 = 24;
-const QUAD_RECURSIVE_LIMIT: u32 = 16;
-
-/// `kOneOverSqrt2` in `SkStrokerPriv.cpp`.
-const ONE_OVER_SQRT_2: f32 = 0.707_106_77;
+/// How often a piece of a curve is cut in half, one of the `kRecursiveLimits`.
+const HALVINGS: u32 = 16;
 
 /// How far off, as a part of its size, a coordinate of the outline can be.
 const FLOAT_ERROR: f32 = 4.0 * f32::EPSILON;
 
-/// `SkPathStroker`.
+/// The unit vector to the left of `direction`, or one to the right of the plane for no direction.
+fn normal(direction: Point<f32>) -> Point<f32> {
+  with_length(direction.y, -direction.x, 1.0).unwrap_or(Point::new(1.0, 0.0))
+}
+
+/// `SkPathStroker`: the outline so far.
 struct Stroker {
   radius: f32,
-  inv_miter_limit: f32,
-  res_scale: f32,
-  inv_res_scale: f32,
-  /// How far the quads of the curve being stroked may lie from its outline.
-  curve_tolerance: f32,
-  /// How caps, joins, and cusps split their conics, to a quarter of a device pixel.
+  /// A quarter of a device pixel, how far off the outline may be, and the same for the curve at hand.
+  resolution: f32,
+  tolerance: f32,
   conic_split: ConicSplit,
-  first_normal: Point<f32>,
-  prev_normal: Point<f32>,
-  first_unit_normal: Point<f32>,
-  prev_unit_normal: Point<f32>,
-  first_point: Point<f32>,
-  prev_point: Point<f32>,
-  first_outer_point: Point<f32>,
-  first_outer_point_index_in_contour: usize,
-  segment_count: i32,
-  prev_is_line: bool,
   cap: LineCap,
   join: LineJoin,
-  inner: PathBuilder,
+  miter_limit: f32,
+  /// Where the contour starts and the normal there, once it has a segment.
+  start: Option<Ray>,
+  /// Where the segment before ends, and the normal there.
+  last: Ray,
+  /// Whether that segment is a line.
+  is_line: bool,
   outer: PathBuilder,
-  cusper: PathBuilder,
-  stroke_type: StrokeType,
-  recursion_depth: u32,
-  found_tangents: bool,
-  join_completed: bool,
+  inner: PathBuilder,
+  /// A circle for each point where a curve turns back on itself.
+  cusps: PathBuilder,
+  depth: u32,
 }
 
 impl Stroker {
-  fn new(
-    source: &Path,
-    radius: f32,
-    stroke: &Stroke,
-    res_scale: f32,
-    cull: Option<Rect<f32>>,
-  ) -> Self {
-    let mut join = stroke.line_join;
-    let mut inv_miter_limit = 0.0;
+  /// Strokes one contour of a path.
+  fn contour(&mut self, verbs: &[PathVerb], mut points: &[Point<f32>]) {
+    let first = points[0];
 
-    if join == LineJoin::Miter {
-      if stroke.miter_limit <= 1.0 {
-        join = LineJoin::Bevel;
-      } else {
-        inv_miter_limit = 1.0 / stroke.miter_limit;
-      }
-    }
+    self.last.point = first;
+    for verb in verbs {
+      let (taken, rest) = points.split_at(verb.point_count());
+      let from = self.last.point;
 
-    let inv_res_scale = 1.0 / (res_scale * 4.0);
-    let mut outer = PathBuilder::new();
-    let mut inner = PathBuilder::new();
+      match *taken {
+        [] => self.line_to(first),
+        [to] => self.line_to(to),
+        // The same curve as a cubic, whose control points are closer to the line between its ends.
+        [control, to] => {
+          let cubic = [
+            from,
+            control.lerp(from, 1.0 / 3.0),
+            control.lerp(to, 1.0 / 3.0),
+            to,
+          ];
 
-    outer.points.reserve(source.points().len() * 3);
-    inner.points.reserve(source.points().len());
-
-    Self {
-      radius,
-      inv_miter_limit,
-      res_scale,
-      inv_res_scale,
-      curve_tolerance: inv_res_scale,
-      conic_split: ConicSplit {
-        tolerance: CONIC_TOLERANCE / res_scale,
-        cull,
-      },
-      first_normal: Point::ZERO,
-      prev_normal: Point::ZERO,
-      first_unit_normal: Point::ZERO,
-      prev_unit_normal: Point::ZERO,
-      first_point: Point::ZERO,
-      prev_point: Point::ZERO,
-      first_outer_point: Point::ZERO,
-      first_outer_point_index_in_contour: 0,
-      segment_count: -1,
-      prev_is_line: false,
-      cap: stroke.line_cap,
-      join,
-      inner,
-      outer,
-      cusper: PathBuilder::new(),
-      stroke_type: StrokeType::Outer,
-      recursion_depth: 0,
-      found_tangents: false,
-      join_completed: false,
-    }
-  }
-
-  fn is_current_contour_empty(&self) -> bool {
-    is_zero_length_since_point(self.inner.points(), 0)
-      && is_zero_length_since_point(self.outer.points(), self.first_outer_point_index_in_contour)
-  }
-
-  fn move_to(&mut self, point: Point<f32>) {
-    if self.segment_count > 0 {
-      self.finish_contour(false, false);
-    }
-
-    self.segment_count = 0;
-    self.first_point = point;
-    self.prev_point = point;
-    self.join_completed = false;
-  }
-
-  fn pre_join_to(&mut self, point: Point<f32>, is_line: bool) -> Option<(Point<f32>, Point<f32>)> {
-    let (normal, unit_normal) =
-      match normals((point - self.prev_point).scale(self.res_scale), self.radius) {
-        Some(normals) => normals,
-        // Square and round caps draw even a zero-length segment, upright.
-        None if self.cap != LineCap::Butt => (Point::new(self.radius, 0.0), Point::new(1.0, 0.0)),
-        None => return None,
-      };
-
-    if self.segment_count == 0 {
-      self.first_normal = normal;
-      self.first_unit_normal = unit_normal;
-      self.first_outer_point = self.prev_point + normal;
-      self
-        .outer
-        .move_to(self.first_outer_point.x, self.first_outer_point.y);
-
-      let inner = self.prev_point - normal;
-
-      self.inner.move_to(inner.x, inner.y);
-    } else {
-      self.join_to(unit_normal, is_line);
-    }
-
-    self.prev_is_line = is_line;
-    Some((normal, unit_normal))
-  }
-
-  fn post_join_to(&mut self, point: Point<f32>, normal: Point<f32>, unit_normal: Point<f32>) {
-    self.join_completed = true;
-    self.prev_point = point;
-    self.prev_unit_normal = unit_normal;
-    self.prev_normal = normal;
-    self.segment_count += 1;
-  }
-
-  fn finish_contour(&mut self, close: bool, is_line: bool) {
-    if self.segment_count > 0 {
-      if close {
-        self.join_to(self.first_unit_normal, is_line);
-        self.outer.close();
-
-        if let Some(last) = self.inner.last_point() {
-          self.outer.move_to(last.x, last.y);
-          self.outer.push_reversed(&self.inner);
-          self.outer.close();
+          self.curve_to(&cubic, 0.000_005 * 4.0 / 9.0);
         }
-      } else if let Some(last) = self.inner.last_point() {
-        self.cap_to(self.prev_point, self.prev_normal, last, is_line);
-        self.outer.push_reversed(&self.inner);
-        self.cap_to(
-          self.first_point,
-          self.first_normal.negate(),
-          self.first_outer_point,
-          self.prev_is_line,
-        );
-        self.outer.close();
+        [first, second, to, ..] => self.curve_to(&[from, first, second, to], 0.000_01),
       }
-
-      if !self.cusper.is_empty() {
-        self.outer.push_builder(&self.cusper);
-        self.cusper.clear();
-      }
+      points = rest;
     }
 
-    self.inner.clear();
-    self.segment_count = -1;
-    self.first_outer_point_index_in_contour = self.outer.points().len();
+    // Square and round caps draw even a contour of no length, upright.
+    if self.start.is_none() && verbs.len() > 1 && self.cap != LineCap::Butt {
+      self.leave(Point::new(1.0, 0.0), true);
+      self.lines_to(first);
+      self.finish(false);
+    } else {
+      self.finish(verbs.last() == Some(&PathVerb::Close));
+    }
   }
 
-  fn line_to_both(&mut self, point: Point<f32>, normal: Point<f32>) {
-    let outer = point + normal;
-    let inner = point - normal;
+  /// Starts a segment at the last point, which it leaves with `normal`.
+  fn leave(&mut self, normal: Point<f32>, is_line: bool) {
+    if self.start.is_some() {
+      self.join_to(normal, is_line);
+    } else {
+      let point = self.last.point;
+      let [outer, inner] = self.sides(point, normal);
+
+      self.start = Some(Ray {
+        point,
+        direction: normal,
+      });
+      self.outer.move_to(outer.x, outer.y);
+      self.inner.move_to(inner.x, inner.y);
+    }
+    self.last.direction = normal;
+    self.is_line = is_line;
+  }
+
+  /// The points of the outer and the inner side beside `point`.
+  fn sides(&self, point: Point<f32>, normal: Point<f32>) -> [Point<f32>; 2] {
+    let across = normal.scale(self.radius);
+
+    [point + across, point - across]
+  }
+
+  /// Draws both sides of a line to `point`.
+  fn lines_to(&mut self, point: Point<f32>) {
+    let [outer, inner] = self.sides(point, self.last.direction);
 
     self.outer.line_to(outer.x, outer.y);
     self.inner.line_to(inner.x, inner.y);
+    self.last.point = point;
   }
 
-  fn line_to(&mut self, point: Point<f32>, records: Option<&Records>) {
-    let tolerance = NEARLY_ZERO * self.inv_res_scale;
-    let teeny = nearly_zero(self.prev_point.x - point.x, tolerance)
-      && nearly_zero(self.prev_point.y - point.y, tolerance);
+  fn line_to(&mut self, point: Point<f32>) {
+    let line = point - self.last.point;
+    let tolerance = NEARLY_ZERO * self.resolution;
 
-    if self.cap == LineCap::Butt && teeny {
+    if !nearly_zero(line.x, tolerance) || !nearly_zero(line.y, tolerance) {
+      self.leave(normal(line), true);
+      self.lines_to(point);
+    }
+  }
+
+  /// Strokes a cubic. One within `line_tolerance` of a line, as a part of its length squared, is
+  /// drawn as lines that turn where it turns back.
+  fn curve_to(&mut self, cubic: &[Point<f32>; 4], line_tolerance: f32) {
+    let [from, first, second, to] = *cubic;
+
+    if let Some(line) = line_through(cubic, line_tolerance) {
+      let [a, b, c, d] = cubic.map(|point| line.dot(point - from));
+      let turns = find_cubic_extrema(a, b, c, d);
+      let join = self.join;
+
+      for point in turns
+        .iter()
+        .map(|&t| eval_cubic_pos_at(cubic, t))
+        .chain([to])
+      {
+        self.line_to(point);
+        self.join = LineJoin::Round;
+      }
+      self.join = join;
       return;
     }
 
-    if teeny && (self.join_completed || records.is_some_and(has_valid_tangent)) {
-      return;
-    }
-
-    if let Some((normal, unit_normal)) = self.pre_join_to(point, true) {
-      self.line_to_both(point, normal);
-      self.post_join_to(point, normal, unit_normal);
-    }
-  }
-
-  /// Draws `steps`, lines through the reduced points of a degenerate curve, joined round.
-  fn degenerate_lines(&mut self, steps: &[Point<f32>]) {
-    let join = std::mem::replace(&mut self.join, LineJoin::Round);
-
-    for &step in steps {
-      self.line_to(step, None);
-    }
-
-    self.join = join;
-  }
-
-  /// Skia asks for a quarter of a device pixel however far out a curve runs, and halves it to its
-  /// limit where floats are coarser than that.
-  fn fit_curve_tolerance(&mut self, curve: &[Point<f32>]) {
-    let extent = curve.iter().fold(0.0_f32, |extent, point| {
+    // Skia asks for a quarter of a device pixel however far out a curve runs, and halves it to its
+    // limit where floats are coarser than that.
+    let extent = cubic.iter().fold(0.0_f32, |extent, point| {
       extent.max(point.x.abs()).max(point.y.abs())
     });
 
-    self.curve_tolerance = self.inv_res_scale.max((extent + self.radius) * FLOAT_ERROR);
-  }
+    self.tolerance = self.resolution.max((extent + self.radius) * FLOAT_ERROR);
+    self.leave(normal(direction_at(cubic, 0.0)), false);
 
-  fn curve_to(&mut self, curve: Curve) {
-    let points = curve.points();
-    let to = points[points.len() - 1];
+    // `SkFindCubicInflections`. A cubic with a cusp has one there, the only root it has.
+    let a = first - from;
+    let b = second - first.scale(2.0) + from;
+    let c = to + (first - second).scale(3.0) - from;
+    let (squared, linear) = (b.cross(c), a.cross(c));
+    let inflections = find_unit_quad_roots(squared, linear, a.cross(b));
 
-    if let Some(turns) = curve.turns() {
-      let steps: Vec<_> = turns.into_iter().chain([to]).collect();
+    for is_outer in [true, false] {
+      let mut start_t = 0.0;
+      let mut start = self.offset(cubic, start_t, is_outer);
 
-      self.line_to(steps[0], None);
-      self.degenerate_lines(&steps[1..]);
-      return;
-    }
+      for end_t in inflections.iter().copied().chain([1.0]) {
+        let end = self.offset(cubic, end_t, is_outer);
 
-    let aim = if degenerate_vector(points[1] - points[0]) {
-      points[2]
-    } else {
-      points[1]
-    };
-    let Some(start_normals) = self.pre_join_to(aim, false) else {
-      self.line_to(to, None);
-      return;
-    };
-    let inflections = match &curve {
-      Curve::Quad(_) => CurveRoots::from_parts([0.0; 2], 0),
-      Curve::Cubic(cubic) => find_cubic_inflections(cubic),
-    };
-    let mut last_t = 0.0;
-
-    self.fit_curve_tolerance(points);
-
-    for next_t in inflections.iter().copied().chain([1.0]) {
-      for stroke_type in [StrokeType::Outer, StrokeType::Inner] {
-        self.stroke_type = stroke_type;
-        // A quad turns one way, so its tangents always meet where its stroke can.
-        self.found_tangents = matches!(curve, Curve::Quad(_));
-        self.recursion_depth = 0;
-        self.curve_stroke(&curve, &mut QuadConstruct::new(last_t, next_t));
+        self.depth = 0;
+        self.fit(cubic, is_outer, [start_t, end_t], [start, end]);
+        (start_t, start) = (end_t, end);
       }
-      last_t = next_t;
     }
 
-    if let Curve::Cubic(cubic) = &curve
-      && let Some(cusp) = find_cubic_cusp(cubic)
+    let cusp = -linear / (2.0 * squared);
+    let size =
+      a.length_squared() + (second - first).length_squared() + (to - second).length_squared();
+
+    if 0.0 < cusp
+      && cusp < 1.0
+      && second != to
+      && eval_cubic_derivative(cubic, cusp).length_squared() < size * 1e-8
     {
+      let center = eval_cubic_pos_at(cubic, cusp);
+
       self
-        .cusper
-        .push_circle(curve.at(cusp), self.radius, self.conic_split);
+        .cusps
+        .push_circle(center, self.radius, self.conic_split);
     }
 
-    // `setQuadEndNormal` and `setCubicEndNormal`.
-    let last = to - points[points.len() - 2];
-    let end = if degenerate_vector(last) {
-      to - points[points.len() - 3]
-    } else {
-      last
+    self.last = Ray {
+      point: to,
+      direction: normal(direction_at(cubic, 1.0)),
     };
-    let (normal, unit_normal) =
-      normals(end.scale(self.res_scale), self.radius).unwrap_or(start_normals);
-
-    self.post_join_to(to, normal, unit_normal);
   }
 
-  fn sink(&mut self) -> &mut PathBuilder {
-    match self.stroke_type {
-      StrokeType::Outer => &mut self.outer,
-      StrokeType::Inner => &mut self.inner,
-    }
-  }
+  /// The point of one side beside the curve's at `t`, and the way the curve heads there.
+  fn offset(&self, cubic: &[Point<f32>; 4], t: f32, is_outer: bool) -> Ray {
+    let direction = direction_at(cubic, t);
+    let [outer, inner] = self.sides(eval_cubic_pos_at(cubic, t), normal(direction));
 
-  fn add_degenerate_line(&mut self, quad_points: &QuadConstruct) {
-    let end = quad_points.quad[2];
-
-    self.sink().line_to(end.x, end.y);
-  }
-
-  fn add_quad(&mut self, quad_points: &QuadConstruct) {
-    let [_, control, end] = quad_points.quad;
-
-    self.sink().quad_to(control.x, control.y, end.x, end.y);
-  }
-
-  /// `setRayPts`: the point `radius` off `point` across `direction`, on this stroke's side.
-  fn ray_points(&self, point: Point<f32>, direction: Point<f32>) -> (Point<f32>, Point<f32>) {
-    let direction =
-      with_length(direction.x, direction.y, self.radius).unwrap_or(Point::new(self.radius, 0.0));
-    let flip = match self.stroke_type {
-      StrokeType::Outer => 1.0,
-      StrokeType::Inner => -1.0,
-    };
-
-    (
-      Point::new(point.x + flip * direction.y, point.y - flip * direction.x),
+    Ray {
+      point: if is_outer { outer } else { inner },
       direction,
-    )
-  }
-
-  /// The stroke point beside the curve's at `t`, and the tangent there.
-  fn perp_ray(&self, curve: &Curve, t: f32) -> (Point<f32>, Point<f32>) {
-    self.ray_points(curve.at(t), curve.direction(t))
-  }
-
-  /// `quadStroke`'s and `cubicQuadEnds`: finds the ends of the span that its parent did not.
-  fn set_ends(&self, curve: &Curve, quad_points: &mut QuadConstruct) {
-    if !quad_points.start_set {
-      (quad_points.quad[0], quad_points.tangent_start) = self.perp_ray(curve, quad_points.start_t);
-      quad_points.start_set = true;
-    }
-
-    if !quad_points.end_set {
-      (quad_points.quad[2], quad_points.tangent_end) = self.perp_ray(curve, quad_points.end_t);
-      quad_points.end_set = true;
     }
   }
 
-  /// `intersectRay`: where the tangents at the quad's ends meet, set as its control point.
-  fn intersect_ray(&self, quad_points: &mut QuadConstruct) -> ResultType {
-    let start = quad_points.quad[0];
-    let end = quad_points.quad[2];
-    let a = quad_points.tangent_start;
-    let b = quad_points.tangent_end;
-    let denom = a.cross(b);
+  /// `cubicStroke`: draws one side of the curve between the parameters `span`, with `ends` there, as
+  /// a line or a quad where one is close enough, or in two halves.
+  fn fit(&mut self, cubic: &[Point<f32>; 4], is_outer: bool, span: [f32; 2], ends: [Ray; 2]) {
+    let [start, end] = ends.map(|end| end.point);
 
-    if denom == 0.0 || !denom.is_finite() {
-      quad_points.opposite_tangents = a.dot(b) < 0.0;
-      return ResultType::Degenerate;
+    if !end.is_finite() {
+      return;
     }
 
-    quad_points.opposite_tangents = false;
+    let middle_t = (span[0] + span[1]) * 0.5;
+    let middle = self.offset(cubic, middle_t, is_outer);
+    let control = meeting(ends).filter(|&control| {
+      self.is_close(
+        &[start, control, end],
+        middle.point,
+        eval_cubic_pos_at(cubic, middle_t),
+      )
+    });
+    let limit = self.tolerance * self.tolerance;
+    let is_flat = control.is_none()
+      && distance_to_line(middle.point, start, end - start) < limit
+      && ((start - end).length_squared() <= limit
+        || distance_to_line(start, end, ends[1].direction) <= limit
+          && distance_to_line(end, start, ends[0].direction) <= limit);
+    let can_halve = control.is_none() && !is_flat && span[0] < middle_t && middle_t < span[1];
 
-    let ab0 = start - end;
-    let mut numer_a = b.cross(ab0);
-    let numer_b = a.cross(ab0);
-
-    if (numer_a >= 0.0) == (numer_b >= 0.0) {
-      let dist1 = pt_to_tangent_line(start, end, quad_points.tangent_end);
-      let dist2 = pt_to_tangent_line(end, start, quad_points.tangent_start);
-
-      return if dist1.max(dist2) <= self.curve_tolerance * self.curve_tolerance {
-        ResultType::Degenerate
-      } else {
-        ResultType::Split
-      };
+    // Skia leaves the depth raised, so a span beside this one that needs a split is a line too.
+    self.depth += u32::from(can_halve);
+    if can_halve && self.depth <= HALVINGS {
+      self.fit(cubic, is_outer, [span[0], middle_t], [ends[0], middle]);
+      self.fit(cubic, is_outer, [middle_t, span[1]], [middle, ends[1]]);
+      self.depth -= 1;
+      return;
     }
 
-    numer_a /= denom;
-
-    if numer_a > numer_a - 1.0 {
-      quad_points.quad[1] = start + quad_points.tangent_start.scale(numer_a);
-      return ResultType::Quad;
-    }
-
-    quad_points.opposite_tangents = a.dot(b) < 0.0;
-    ResultType::Degenerate
-  }
-
-  fn pt_in_quad_bounds(&self, quad: &[Point<f32>; 3], point: Point<f32>) -> bool {
-    let min_x = quad[0].x.min(quad[1].x).min(quad[2].x);
-    let max_x = quad[0].x.max(quad[1].x).max(quad[2].x);
-    let min_y = quad[0].y.min(quad[1].y).min(quad[2].y);
-    let max_y = quad[0].y.max(quad[1].y).max(quad[2].y);
-
-    !(point.x + self.curve_tolerance < min_x
-      || point.x - self.curve_tolerance > max_x
-      || point.y + self.curve_tolerance < min_y
-      || point.y - self.curve_tolerance > max_y)
-  }
-
-  /// `strokeCloseEnough`: whether the quad stroke stays within the resolution of the ray from the
-  /// curve's middle.
-  fn stroke_close_enough(&self, stroke: &[Point<f32>; 3], ray: [Point<f32>; 2]) -> ResultType {
-    let on_stroke = |t: f32, limit: f32| points_within_dist(ray[0], eval_quad_at(stroke, t), limit);
-    let close = on_stroke(0.5, self.curve_tolerance)
-      || self.pt_in_quad_bounds(stroke, ray[0])
-        && match *intersect_quad_ray(ray, stroke) {
-          [root] => on_stroke(
-            root,
-            self.curve_tolerance * (1.0 - (root - 0.5).abs() * 2.0),
-          ),
-          _ => false,
-        };
-
-    if close && !sharp_angle(stroke) {
-      ResultType::Quad
+    let side = if is_outer {
+      &mut self.outer
     } else {
-      ResultType::Split
-    }
-  }
-
-  /// `compareQuadQuad` and `compareQuadCubic`: whether one quad follows the stroke of the span.
-  fn compare(&self, curve: &Curve, quad_points: &mut QuadConstruct) -> ResultType {
-    self.set_ends(curve, quad_points);
-
-    let result = self.intersect_ray(quad_points);
-
-    if result != ResultType::Quad {
-      return result;
-    }
-
-    let (on, _) = self.perp_ray(curve, quad_points.mid_t);
-
-    self.stroke_close_enough(&quad_points.quad, [on, curve.at(quad_points.mid_t)])
-  }
-
-  /// `cubicMidOnLine`.
-  fn mid_on_line(&self, curve: &Curve, quad_points: &QuadConstruct) -> bool {
-    let (mid, _) = self.perp_ray(curve, quad_points.mid_t);
-
-    pt_to_line(mid, quad_points.quad[0], quad_points.quad[2])
-      < self.curve_tolerance * self.curve_tolerance
-  }
-
-  /// `quadStroke` and `cubicStroke`: strokes the span with one quad, or in two halves, false where
-  /// one gives up. A span that cannot split or recurses past its limit gets a line.
-  fn curve_stroke(&mut self, curve: &Curve, quad_points: &mut QuadConstruct) -> bool {
-    if !self.found_tangents {
-      self.set_ends(curve, quad_points);
-
-      let result = self.intersect_ray(quad_points);
-
-      if result == ResultType::Quad {
-        self.found_tangents = true;
-      } else {
-        let [start, _, end] = quad_points.quad;
-
-        if (result == ResultType::Degenerate
-          || points_within_dist(start, end, self.curve_tolerance))
-          && self.mid_on_line(curve, quad_points)
-        {
-          self.add_degenerate_line(quad_points);
-          return true;
-        }
-      }
-    }
-
-    let is_quad = matches!(curve, Curve::Quad(_));
-
-    if self.found_tangents {
-      match self.compare(curve, quad_points) {
-        ResultType::Quad => {
-          self.add_quad(quad_points);
-          return true;
-        }
-        ResultType::Degenerate if is_quad || !quad_points.opposite_tangents => {
-          self.add_degenerate_line(quad_points);
-          return true;
-        }
-        _ => {}
-      }
-    }
-
-    if !quad_points.quad[2].is_finite() {
-      return false;
-    }
-
-    let limit = if is_quad {
-      QUAD_RECURSIVE_LIMIT
-    } else if self.found_tangents {
-      CUBIC_RECURSIVE_LIMIT
-    } else {
-      TANGENT_RECURSIVE_LIMIT
+      &mut self.inner
     };
 
-    self.recursion_depth += 1;
-    if self.recursion_depth > limit {
-      // Skia leaves the depth raised, so a span beside this one that needs a split is a line too.
-      self.add_degenerate_line(quad_points);
-      return true;
+    match control {
+      Some(control) => side.quad_to(control.x, control.y, end.x, end.y),
+      None => side.line_to(end.x, end.y),
     }
-
-    for half in quad_points.halves() {
-      let Some(mut half) = half else {
-        self.add_degenerate_line(quad_points);
-        break;
-      };
-
-      if !self.curve_stroke(curve, &mut half) {
-        return false;
-      }
-    }
-
-    self.recursion_depth -= 1;
-    true
   }
 
-  /// `SkStrokerPriv`'s cappers: ends the contour at `pivot` from its outer side `normal` to `stop`.
-  fn cap_to(
-    &mut self,
-    pivot: Point<f32>,
-    normal: Point<f32>,
-    stop: Point<f32>,
-    extend_last_point: bool,
-  ) {
+  /// `strokeCloseEnough`: whether `quad` passes `on`, which lies across from `center` of the curve,
+  /// within the tolerance near its middle, and does not turn sharply.
+  fn is_close(&self, quad: &[Point<f32>; 3], on: Point<f32>, center: Point<f32>) -> bool {
+    let is_near = |t: f32| {
+      let limit = self.tolerance * (1.0 - (t - 0.5).abs() * 2.0);
+
+      (eval_quad_at(quad, t) - on).length_squared() <= limit * limit
+    };
+    let [a, b, c] = quad.map(|point| (center - on).cross(point - on));
+
+    (quad[1] - quad[0]).dot(quad[1] - quad[2]) <= 0.0
+      && (is_near(0.5)
+        || matches!(*find_unit_quad_roots(a - 2.0 * b + c, 2.0 * (b - a), a), [t] if is_near(t)))
+  }
+
+  /// Ends the contour, back at its start where `is_closed`.
+  fn finish(&mut self, is_closed: bool) {
+    let Some(Ray { point, direction }) = self.start else {
+      return;
+    };
+
+    if is_closed {
+      self.join_to(direction, true);
+      self.outer.close();
+      if let Some(last) = self.inner.last_point() {
+        self.outer.move_to(last.x, last.y);
+      }
+      self.outer.push_reversed(&self.inner);
+    } else {
+      self.cap_to(self.last.point, self.last.direction);
+      self.outer.push_reversed(&self.inner);
+      self.cap_to(point, direction.negate());
+    }
+    self.outer.close();
+    self.outer.push_builder(&self.cusps);
+    self.cusps.clear();
+    self.inner.clear();
+    self.start = None;
+  }
+
+  /// `SkStrokerPriv`'s cappers: goes round the end at `pivot`, from the side of `normal`.
+  fn cap_to(&mut self, pivot: Point<f32>, normal: Point<f32>) {
+    let across = normal.scale(self.radius);
+    // `SkPointPriv::RotateCW`.
+    let out = Point::new(-across.y, across.x);
+    let [near, end, far, stop] =
+      [across + out, out, out - across, across.negate()].map(|by| pivot + by);
+    let split = self.conic_split;
+
     match self.cap {
-      LineCap::Butt => self.outer.line_to(stop.x, stop.y),
+      LineCap::Butt => {}
       LineCap::Round => {
-        // `SkPointPriv::RotateCW`.
-        let parallel = Point::new(-normal.y, normal.x);
-        let center = pivot + parallel;
-        let first = center + normal;
-        let second = center - normal;
-
-        let split = self.conic_split;
-
-        self
-          .outer
-          .conic_to(first.x, first.y, center.x, center.y, ROOT_2_OVER_2, split);
-        self
-          .outer
-          .conic_to(second.x, second.y, stop.x, stop.y, ROOT_2_OVER_2, split);
+        for (corner, to) in [(near, end), (far, stop)] {
+          self
+            .outer
+            .conic_to(corner.x, corner.y, to.x, to.y, ROOT_2_OVER_2, split);
+        }
+        return;
       }
       LineCap::Square => {
-        let parallel = Point::new(-normal.y, normal.x);
-        let near = pivot + normal + parallel;
-        let far = pivot - normal + parallel;
-
-        if extend_last_point {
-          self.outer.set_last_point(near);
-          self.outer.line_to(far.x, far.y);
-        } else {
-          self.outer.line_to(near.x, near.y);
-          self.outer.line_to(far.x, far.y);
-          self.outer.line_to(stop.x, stop.y);
-        }
+        // As in Skia, the last segment of the contour decides for both ends.
+        self.outer.extend_to(near, self.is_line);
+        self.outer.line_to(far.x, far.y);
       }
     }
+    self.outer.line_to(stop.x, stop.y);
   }
 
   /// `SkStrokerPriv`'s joiners: joins the segment before the last point to one that leaves it with
-  /// the unit normal `after`.
+  /// the normal `after`, a line where `is_line`.
   fn join_to(&mut self, mut after: Point<f32>, is_line: bool) {
-    let (mut before, pivot, radius) = (self.prev_unit_normal, self.prev_point, self.radius);
+    let Ray {
+      point: pivot,
+      direction: mut before,
+    } = self.last;
     let dot = before.dot(after);
-    let angle = angle_type(dot);
 
-    if angle == AngleType::NearlyLine && self.join != LineJoin::Bevel {
+    if nearly_zero(1.0 - dot, NEARLY_ZERO) && self.join != LineJoin::Bevel {
       return;
     }
 
-    // Skia leaves the sides of a miter that turns right round where they are.
-    let turns_back = self.join == LineJoin::Miter && angle == AngleType::Nearly180;
-    let ccw = !turns_back && !is_clockwise(before, after);
-
-    if ccw {
+    let is_left = before.cross(after) <= 0.0;
+    let (outer, inner) = if is_left {
       (before, after) = (before.negate(), after.negate());
-    }
-
-    let after_end = pivot + after.scale(radius);
-    let split = self.conic_split;
-    let prev_is_line = self.prev_is_line;
-    let mut ends_at_miter = false;
-    let miter = match self.join {
-      LineJoin::Miter => self.miter(before, after, dot, angle, ccw),
-      _ => None,
-    };
-    let conics = match self.join {
-      LineJoin::Round => Conic::unit_arc(before, after, ccw, radius, pivot),
-      _ => Default::default(),
-    };
-
-    if self.join == LineJoin::Round && conics.is_empty() {
-      return;
-    }
-
-    let (outer, inner) = if ccw {
       (&mut self.inner, &mut self.outer)
     } else {
       (&mut self.outer, &mut self.inner)
     };
+    let across = after.scale(self.radius);
+    let end = pivot + across;
+    // The sine of half the angle between the segments, squared, is half of this.
+    let opening = 1.0 + dot;
 
-    if let Some(miter) = miter {
-      if prev_is_line {
-        outer.set_last_point(pivot + miter);
-      } else {
-        outer.line_to(pivot.x + miter.x, pivot.y + miter.y);
+    match self.join {
+      LineJoin::Round => {
+        for conic in Conic::unit_arc(before, after, is_left, self.radius, pivot) {
+          let [_, corner, to] = conic.points;
+
+          outer.conic_to(
+            corner.x,
+            corner.y,
+            to.x,
+            to.y,
+            conic.weight,
+            self.conic_split,
+          );
+        }
       }
-      ends_at_miter = is_line;
+      LineJoin::Miter
+        if !nearly_zero(opening, NEARLY_ZERO)
+          && (opening / 2.0).sqrt() * self.miter_limit >= 1.0 =>
+      {
+        outer.extend_to(
+          pivot + (before + after).scale(self.radius / opening),
+          self.is_line,
+        );
+        if !is_line {
+          outer.line_to(end.x, end.y);
+        }
+      }
+      LineJoin::Miter | LineJoin::Bevel => outer.line_to(end.x, end.y),
     }
-    for conic in &conics {
-      let [_, control, to] = conic.points;
 
-      outer.conic_to(control.x, control.y, to.x, to.y, conic.weight, split);
-    }
-    if conics.is_empty() && !ends_at_miter {
-      outer.line_to(after_end.x, after_end.y);
-    }
     // `HandleInnerJoin`: goes through the pivot, so a radius wider than the segments does not show
     // a diagonal across the inner side.
+    let end = pivot - across;
+
     inner.line_to(pivot.x, pivot.y);
-    inner.line_to(pivot.x - after.x * radius, pivot.y - after.y * radius);
-  }
-
-  /// `MiterJoiner`: where the outer sides of a join meet, seen from its pivot, none past the limit.
-  fn miter(
-    &self,
-    before: Point<f32>,
-    after: Point<f32>,
-    dot: f32,
-    angle: AngleType,
-    ccw: bool,
-  ) -> Option<Point<f32>> {
-    if angle == AngleType::Nearly180 {
-      return None;
-    }
-    if dot == 0.0 && self.inv_miter_limit <= ONE_OVER_SQRT_2 {
-      // An upright right angle, the common corner of a stroked rect.
-      return Some((before + after).scale(self.radius));
-    }
-
-    let sin_half_angle = ((1.0 + dot) / 2.0).sqrt();
-
-    if sin_half_angle < self.inv_miter_limit {
-      return None;
-    }
-
-    let mid = if angle == AngleType::Sharp {
-      let mid = Point::new(after.y - before.y, before.x - after.x);
-
-      if ccw { mid.negate() } else { mid }
-    } else {
-      before + after
-    };
-
-    Some(with_length(mid.x, mid.y, self.radius / sin_half_angle).unwrap_or(Point::ZERO))
+    inner.line_to(end.x, end.y);
   }
 }
 
-/// `isZeroLengthSincePoint`.
-fn is_zero_length_since_point(points: &[Point<f32>], start: usize) -> bool {
-  let Some(points) = points.get(start..) else {
-    return true;
-  };
-
-  points.len() < 2 || points[1..].iter().all(|&point| point == points[0])
-}
-
-/// `is_clockwise` in `SkStrokerPriv.cpp`.
-fn is_clockwise(before: Point<f32>, after: Point<f32>) -> bool {
-  before.x * after.y > before.y * after.x
-}
-
-#[derive(Copy, Clone, PartialEq)]
-enum AngleType {
-  Nearly180,
-  Sharp,
-  Shallow,
-  NearlyLine,
-}
-
-/// `Dot2AngleType`.
-fn angle_type(dot: f32) -> AngleType {
-  if dot >= 0.0 {
-    if nearly_zero(1.0 - dot, NEARLY_ZERO) {
-      AngleType::NearlyLine
-    } else {
-      AngleType::Shallow
+impl PathVerb {
+  /// How many points it consumes.
+  fn point_count(self) -> usize {
+    match self {
+      Self::Close => 0,
+      Self::Move | Self::Line => 1,
+      Self::Quad => 2,
+      Self::Cubic => 3,
     }
-  } else if nearly_zero(1.0 + dot, NEARLY_ZERO) {
-    AngleType::Nearly180
-  } else {
-    AngleType::Sharp
   }
 }
 
 impl PathBuilder {
+  /// Moves the end of a line drawn last to `point`, which lies ahead of it, or draws a line there.
+  fn extend_to(&mut self, point: Point<f32>, is_line: bool) {
+    match self.points.last_mut() {
+      Some(last) if is_line => *last = point,
+      _ => self.line_to(point.x, point.y),
+    }
+  }
+
   /// `SkPathBuilder::addPolygon`, closed.
   fn push_polygon(&mut self, points: &[Point<f32>]) {
     self.move_to(points[0].x, points[0].y);
-
     for point in &points[1..] {
       self.line_to(point.x, point.y);
     }
-
-    self.close();
-  }
-
-  /// `SkPathBuilder::addRect` from the top left corner.
-  fn push_rect(&mut self, rect: Rect<f32>, clockwise: bool) {
-    let top_right = Point::new(rect.right, rect.top);
-    let bottom_left = Point::new(rect.left, rect.bottom);
-    let (second, fourth) = if clockwise {
-      (top_right, bottom_left)
-    } else {
-      (bottom_left, top_right)
-    };
-
-    self.push_polygon(&[
-      Point::new(rect.left, rect.top),
-      second,
-      Point::new(rect.right, rect.bottom),
-      fourth,
-    ]);
-  }
-
-  /// `SkPathBuilder::addRRect` of `SkRRect::MakeRectXY(rect, radius, radius)` from its default start,
-  /// the bottom of its left side clockwise and the top of it counterclockwise, its corners made
-  /// quads as `split` says.
-  fn push_round_rect(&mut self, rect: Rect<f32>, radius: f32, clockwise: bool, split: ConicSplit) {
-    let Rect {
-      left,
-      top,
-      right,
-      bottom,
-    } = rect;
-    // `SkPath_RRectPointIterator`, clockwise from the left end of the top side.
-    let ends = [
-      Point::new(left + radius, top),
-      Point::new(right - radius, top),
-      Point::new(right, top + radius),
-      Point::new(right, bottom - radius),
-      Point::new(right - radius, bottom),
-      Point::new(left + radius, bottom),
-      Point::new(left, bottom - radius),
-      Point::new(left, top + radius),
-    ];
-    // `SkPath_RectPointIterator`, clockwise from the top left.
-    let corners = [
-      Point::new(left, top),
-      Point::new(right, top),
-      Point::new(right, bottom),
-      Point::new(left, bottom),
-    ];
-    let (start, corner_start, end_step, corner_step) = if clockwise {
-      (6, 3, 1, 1)
-    } else {
-      (7, 0, 7, 3)
-    };
-    let end = |index: usize| ends[(start + index * end_step) % 8];
-    let corner = |index: usize| corners[(corner_start + index * corner_step) % 4];
-
-    self.move_to(end(0).x, end(0).y);
-
-    for side in 0..4 {
-      let line_end = end(2 * side + 1);
-      let corner = corner(side + 1);
-      let conic_end = end(2 * side + 2);
-
-      self.line_to(line_end.x, line_end.y);
-      self.conic_to(
-        corner.x,
-        corner.y,
-        conic_end.x,
-        conic_end.y,
-        ROOT_2_OVER_2,
-        split,
-      );
-    }
-
     self.close();
   }
 
   /// `SkPathBuilder::addCircle`: a clockwise circle of four conics from its right.
   fn push_circle(&mut self, center: Point<f32>, radius: f32, split: ConicSplit) {
-    let left = center.x - radius;
-    let top = center.y - radius;
-    let right = center.x + radius;
-    let bottom = center.y + radius;
-    let middle = Point::new(left * 0.5 + right * 0.5, top * 0.5 + bottom * 0.5);
+    let mut out = Point::new(radius, 0.0);
 
-    self.move_to(right, middle.y);
-    self.conic_to(right, bottom, middle.x, bottom, ROOT_2_OVER_2, split);
-    self.conic_to(left, bottom, left, middle.y, ROOT_2_OVER_2, split);
-    self.conic_to(left, top, middle.x, top, ROOT_2_OVER_2, split);
-    self.conic_to(right, top, right, middle.y, ROOT_2_OVER_2, split);
+    self.move_to(center.x + out.x, center.y);
+    for _ in 0..4 {
+      let next = Point::new(-out.y, out.x);
+      let (corner, to) = (center + out + next, center + next);
+
+      self.conic_to(corner.x, corner.y, to.x, to.y, ROOT_2_OVER_2, split);
+      out = next;
+    }
     self.close();
   }
 }
 
-fn pt_to_line(point: Point<f32>, start: Point<f32>, end: Point<f32>) -> f32 {
-  pt_to_tangent_line(point, start, end - start)
+/// The way `cubic` heads at `t`. Where it stands still that is the way it came.
+fn direction_at(cubic: &[Point<f32>; 4], t: f32) -> Point<f32> {
+  let [from, first, second, to] = *cubic;
+  let bend = (first - from - (second - first)).lerp(second - first - (to - second), t);
+
+  [eval_cubic_tangent(cubic, t), bend]
+    .into_iter()
+    .find(|&direction| direction != Point::ZERO)
+    .unwrap_or(to - from)
 }
 
-fn pt_to_tangent_line(point: Point<f32>, start: Point<f32>, tangent: Point<f32>) -> f32 {
-  let t = tangent.dot(point - start) / tangent.dot(tangent);
+/// `intersectRay`: where the tangents at both ends meet, after the one and before the other.
+fn meeting([start, end]: [Ray; 2]) -> Option<Point<f32>> {
+  let between = start.point - end.point;
+  let turn = start.direction.cross(end.direction);
+  let along = end.direction.cross(between);
+  let is_ahead = (along >= 0.0) != (start.direction.cross(between) >= 0.0);
 
-  if (0.0..=1.0).contains(&t) {
-    distance_squared(start + tangent.scale(t), point)
+  (is_ahead && turn != 0.0 && turn.is_finite())
+    .then(|| start.point + start.direction.scale(along / turn))
+}
+
+/// The squared distance of `point` from the line that leaves `start` for `line`, or from `start`
+/// where it lies beside neither.
+fn distance_to_line(point: Point<f32>, start: Point<f32>, line: Point<f32>) -> f32 {
+  let t = line.dot(point - start) / line.dot(line);
+  let nearest = if (0.0..=1.0).contains(&t) {
+    line.scale(t)
   } else {
-    distance_squared(point, start)
-  }
-}
-
-fn points_within_dist(near: Point<f32>, far: Point<f32>, limit: f32) -> bool {
-  distance_squared(near, far) <= limit * limit
-}
-
-fn sharp_angle(quad: &[Point<f32>; 3]) -> bool {
-  let mut smaller = quad[1] - quad[0];
-  let mut larger = quad[1] - quad[2];
-  let smaller_length = smaller.length_squared();
-  let mut larger_length = larger.length_squared();
-
-  if smaller_length > larger_length {
-    std::mem::swap(&mut smaller, &mut larger);
-    larger_length = smaller_length;
-  }
-
-  let Some(smaller) = with_length(smaller.x, smaller.y, larger_length) else {
-    return false;
+    Point::ZERO
   };
 
-  smaller.dot(larger) > 0.0
+  (start + nearest - point).length_squared()
 }
 
-fn intersect_quad_ray(line: [Point<f32>; 2], quad: &[Point<f32>; 3]) -> CurveRoots<2> {
-  let vector = line[1] - line[0];
-  let r = quad.map(|point| vector.cross(point - line[0]));
-  let (mut a, mut b, c) = (r[2], r[1], r[0]);
-
-  a += c - 2.0 * b;
-  b -= c;
-  find_unit_quad_roots(a, 2.0 * b, c)
-}
-
-/// `quad_in_line` and `cubic_in_line`: whether every point lies close to the line between the two
-/// farthest apart.
-fn in_line(points: &[Point<f32>], tolerance: f32) -> bool {
+/// `cubic_in_line`: the line between the two points farthest apart, if every other lies within
+/// `tolerance` of it, as a part of its length squared.
+fn line_through(points: &[Point<f32>; 4], tolerance: f32) -> Option<Point<f32>> {
   let mut farthest = -1.0;
-  let mut ends = [Point::ZERO; 2];
+  let mut ends = [0; 2];
 
-  for (index, &start) in points.iter().enumerate() {
-    for &end in &points[index + 1..] {
-      let diff = end - start;
-      let distance = diff.x.abs().max(diff.y.abs());
+  for start in 0..3 {
+    for end in start + 1..4 {
+      let line = points[end] - points[start];
+      let distance = line.x.abs().max(line.y.abs());
 
       if farthest < distance {
         (farthest, ends) = (distance, [start, end]);
@@ -1412,162 +725,14 @@ fn in_line(points: &[Point<f32>], tolerance: f32) -> bool {
     }
   }
 
-  let slop = farthest * farthest * tolerance;
+  let [start, end] = ends.map(|index| points[index]);
 
   points
     .iter()
-    .all(|&point| ends.contains(&point) || pt_to_line(point, ends[0], ends[1]) <= slop)
-}
-
-/// `SkFindQuadMaxCurvature`.
-fn find_quad_max_curvature(quad: &[Point<f32>; 3]) -> f32 {
-  let ax = quad[1].x - quad[0].x;
-  let ay = quad[1].y - quad[0].y;
-  let bx = quad[0].x - quad[1].x - quad[1].x + quad[2].x;
-  let by = quad[0].y - quad[1].y - quad[1].y + quad[2].y;
-  let mut numer = -(ax * bx + ay * by);
-  let mut denom = bx * bx + by * by;
-
-  if denom < 0.0 {
-    numer = -numer;
-    denom = -denom;
-  }
-
-  if numer <= 0.0 {
-    return 0.0;
-  }
-
-  if numer >= denom {
-    return 1.0;
-  }
-
-  numer / denom
-}
-
-/// `SkFindCubicInflections`.
-fn find_cubic_inflections(cubic: &[Point<f32>; 4]) -> CurveRoots<2> {
-  let ax = cubic[1].x - cubic[0].x;
-  let ay = cubic[1].y - cubic[0].y;
-  let bx = cubic[2].x - 2.0 * cubic[1].x + cubic[0].x;
-  let by = cubic[2].y - 2.0 * cubic[1].y + cubic[0].y;
-  let cx = cubic[3].x + 3.0 * (cubic[1].x - cubic[2].x) - cubic[0].x;
-  let cy = cubic[3].y + 3.0 * (cubic[1].y - cubic[2].y) - cubic[0].y;
-
-  find_unit_quad_roots(bx * cy - by * cx, ax * cy - ay * cx, ax * by - ay * bx)
-}
-
-/// `formulate_F1DotF2`.
-fn f1_dot_f2(p0: f32, p1: f32, p2: f32, p3: f32) -> [f32; 4] {
-  let a = p1 - p0;
-  let b = p2 - 2.0 * p1 + p0;
-  let c = p3 + 3.0 * (p1 - p2) - p0;
-
-  [c * c, 3.0 * b * c, 2.0 * b * b + c * a, a * b]
-}
-
-/// `SkTPin`: `value` within `low` to `high`, NaN pinned to `low`.
-fn pin(value: f32, low: f32, high: f32) -> f32 {
-  let below = if high < value { high } else { value };
-
-  if low < below { below } else { low }
-}
-
-/// `solve_cubic_poly`: the roots of the cubic `coeff`, clamped to 0 to 1, ascending and distinct.
-fn solve_cubic_poly(coeff: [f32; 4]) -> CurveRoots<3> {
-  let mut values = [0.0; 3];
-
-  if nearly_zero(coeff[0], NEARLY_ZERO) {
-    let roots = find_unit_quad_roots(coeff[1], coeff[2], coeff[3]);
-
-    values[..roots.len()].copy_from_slice(&roots);
-    return CurveRoots::from_parts(values, roots.len());
-  }
-
-  let inverse = 1.0 / coeff[0];
-  let (a, b, c) = (coeff[1] * inverse, coeff[2] * inverse, coeff[3] * inverse);
-  let q = (a * a - b * 3.0) / 9.0;
-  let r = (2.0 * a * a * a - 9.0 * a * b + 27.0 * c) / 54.0;
-  let q3 = q * q * q;
-  let r2_minus_q3 = r * r - q3;
-  let a_third = a / 3.0;
-
-  if r2_minus_q3 < 0.0 {
-    let theta = pin(r / q3.sqrt(), -1.0, 1.0).acos();
-    let neg_2_root_q = -2.0 * q.sqrt();
-    let pi = std::f32::consts::PI;
-
-    values = [
-      theta / 3.0,
-      (theta + 2.0 * pi) / 3.0,
-      (theta - 2.0 * pi) / 3.0,
-    ]
-    .map(|angle| pin(neg_2_root_q * angle.cos() - a_third, 0.0, 1.0));
-    values.sort_by(f32::total_cmp);
-
-    // `collaps_duplicates`.
-    let mut count = 1;
-
-    for index in 1..3 {
-      if values[index] != values[count - 1] {
-        values[count] = values[index];
-        count += 1;
-      }
-    }
-
-    return CurveRoots::from_parts(values, count);
-  }
-
-  // `SkScalarCubeRoot`.
-  let mut big_a = (r.abs() + r2_minus_q3.sqrt()).powf(0.333_333_3);
-
-  if r > 0.0 {
-    big_a = -big_a;
-  }
-
-  if big_a != 0.0 {
-    big_a += q / big_a;
-  }
-
-  values[0] = pin(big_a - a_third, 0.0, 1.0);
-  CurveRoots::from_parts(values, 1)
-}
-
-/// `SkFindCubicMaxCurvature`.
-fn find_cubic_max_curvature(cubic: &[Point<f32>; 4]) -> CurveRoots<3> {
-  let x = f1_dot_f2(cubic[0].x, cubic[1].x, cubic[2].x, cubic[3].x);
-  let y = f1_dot_f2(cubic[0].y, cubic[1].y, cubic[2].y, cubic[3].y);
-
-  solve_cubic_poly([x[0] + y[0], x[1] + y[1], x[2] + y[2], x[3] + y[3]])
-}
-
-/// `on_same_side`.
-fn on_same_side(cubic: &[Point<f32>; 4], test: usize, line: usize) -> bool {
-  let origin = cubic[line];
-  let direction = cubic[line + 1] - origin;
-  let crosses = [0, 1].map(|index| direction.cross(cubic[test + index] - origin));
-
-  crosses[0] * crosses[1] >= 0.0
-}
-
-/// `SkFindCubicCusp`: where the cubic doubles back on itself, if it does.
-fn find_cubic_cusp(cubic: &[Point<f32>; 4]) -> Option<f32> {
-  if cubic[0] == cubic[1] || cubic[2] == cubic[3] {
-    return None;
-  }
-
-  if on_same_side(cubic, 0, 2) || on_same_side(cubic, 2, 0) {
-    return None;
-  }
-
-  let values = find_cubic_max_curvature(cubic);
-  // `calc_cubic_precision`.
-  let precision = (distance_squared(cubic[1], cubic[0])
-    + distance_squared(cubic[2], cubic[1])
-    + distance_squared(cubic[3], cubic[2]))
-    * 1e-8;
-
-  values
-    .iter()
-    .copied()
-    .find(|&t| 0.0 < t && t < 1.0 && (eval_cubic_derivative(cubic, t)).length_squared() < precision)
+    .all(|&point| {
+      point == start
+        || point == end
+        || distance_to_line(point, start, end - start) <= farthest * farthest * tolerance
+    })
+    .then_some(end - start)
 }

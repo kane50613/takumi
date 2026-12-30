@@ -304,19 +304,6 @@ impl PathBuilder {
     }
   }
 
-  /// Moves the last point to `point`, or starts a contour there when there is none.
-  pub(crate) fn set_last_point(&mut self, point: Point<f32>) {
-    match self.points.last_mut() {
-      Some(last) => *last = point,
-      None => self.move_to(point.x, point.y),
-    }
-  }
-
-  /// The points added so far.
-  pub(crate) fn points(&self) -> &[Point<f32>] {
-    &self.points
-  }
-
   /// Empties the builder.
   pub(crate) fn clear(&mut self) {
     self.verbs.clear();
