@@ -1,19 +1,153 @@
-use std::{collections::HashMap, mem};
+use std::{
+  borrow::Cow,
+  collections::HashMap,
+  fmt::{self, Debug, Formatter},
+  mem,
+  sync::Arc,
+};
 
 use cssparser::{ParseError, Parser, Token, TokenSerializationType};
 
-use crate::style::{ComputedStyle, CssWideKeyword, CustomProperties, FromCssStr, PropertySyntax};
+use crate::{
+  Xxh3HashSet,
+  style::{
+    ComputedStyle, CssWideKeyword, CustomProperties, CustomPropertyValue, FromCssStr,
+    PropertySyntax,
+  },
+};
 
 const MAX_VAR_DEPTH: u32 = 100;
 const MAX_VAR_OUTPUT_BYTES: usize = 2 * 1024 * 1024;
+/// A shorter value is copied where a `var()` reads it, which takes about as much as sharing it.
+const MIN_SHARED_BYTES: usize = 128;
 
-#[derive(Clone, Default)]
-struct TokenSequence {
+/// The start of a value, substituted at an offset of a [`TokenSequence`]'s own text.
+struct SharedTokens {
+  offset: usize,
+  sequence: Arc<TokenSequence>,
+  length: usize,
+}
+
+/// Blink's `CSSVariableData` after substitution. The long values its `var()` read are shared, so
+/// it takes memory for what was written, not for what it stands for.
+#[derive(Default)]
+pub(crate) struct TokenSequence {
   text: String,
+  shared: Vec<SharedTokens>,
+  /// The bytes of the whole value, the shared ones included.
+  length: usize,
+  first_token: Option<TokenSerializationType>,
   last_token: TokenSerializationType,
   last_non_whitespace_token: TokenSerializationType,
 }
+
+impl Debug for TokenSequence {
+  fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+    self.text().fmt(f)
+  }
+}
+
+impl PartialEq for TokenSequence {
+  fn eq(&self, other: &Self) -> bool {
+    self.length == other.length && self.text() == other.text()
+  }
+}
+
+impl Drop for TokenSequence {
+  /// Frees a chain of values, as long as the element is deep, without recursion.
+  fn drop(&mut self) {
+    let mut pending = mem::take(&mut self.shared);
+
+    while let Some(shared) = pending.pop() {
+      if let Some(mut sequence) = Arc::into_inner(shared.sequence) {
+        pending.append(&mut sequence.shared);
+      }
+    }
+  }
+}
+
 impl TokenSequence {
+  /// The value written out.
+  pub(crate) fn text(&self) -> Cow<'_, str> {
+    if self.shared.is_empty() {
+      return Cow::Borrowed(&self.text);
+    }
+
+    let mut output = String::with_capacity(self.length);
+
+    self.write_start(self.length, &mut output);
+    Cow::Owned(output)
+  }
+
+  fn into_text(mut self: Arc<Self>) -> String {
+    match Arc::get_mut(&mut self) {
+      Some(sequence) if sequence.shared.is_empty() => mem::take(&mut sequence.text),
+      _ => self.text().into_owned(),
+    }
+  }
+
+  /// Appends the first `length` bytes of the value to `output`.
+  fn write_start(&self, length: usize, output: &mut String) {
+    // Each sequence being written, the next of its shared values, how much of its own text is
+    // written, and where `output` ends with it.
+    let mut open = vec![(self, 0, 0, output.len() + length)];
+
+    while let Some((sequence, next, written, end)) = open.pop() {
+      let shared = sequence.shared.get(next);
+      let own_end = shared.map_or(sequence.text.len(), |shared| shared.offset);
+      let own = &sequence.text[written..own_end];
+
+      output.push_str(&own[..own.len().min(end - output.len())]);
+
+      if let Some(shared) = shared
+        && output.len() < end
+      {
+        let shared_end = end.min(output.len() + shared.length);
+
+        open.push((sequence, next + 1, own_end, end));
+        open.push((&shared.sequence, 0, 0, shared_end));
+      }
+    }
+  }
+
+  /// The length without the white space and comments after the last token.
+  fn trimmed_length(&self) -> usize {
+    let mut sequence = self;
+    let mut length = self.length;
+
+    loop {
+      let last = sequence.shared.last();
+      let tail = &sequence.text[last.map_or(0, |shared| shared.offset)..];
+      let trimmed = strip_trailing_whitespace_and_comments(tail);
+
+      length -= tail.len() - trimmed.len();
+
+      match last {
+        // A shared value has more tokens than white space, and one read in part ends with one.
+        Some(shared) if trimmed.is_empty() && shared.length == shared.sequence.length => {
+          sequence = &shared.sequence;
+        }
+        _ => return length,
+      }
+    }
+  }
+
+  /// The CSS-wide keyword the value is, which its first token tells.
+  pub(crate) fn wide_keyword(&self) -> Option<CssWideKeyword> {
+    let mut sequence = self;
+
+    loop {
+      let first = sequence.shared.first();
+      let start = &sequence.text[..first.map_or(sequence.text.len(), |shared| shared.offset)];
+
+      if !strip_trailing_whitespace_and_comments(start).is_empty() {
+        return CssWideKeyword::from_css_str(start).ok();
+      }
+
+      sequence = &first?.sequence;
+    }
+  }
+
   fn append(&mut self, text: &str, budget: &mut usize) -> Result<(), ()> {
     let mut parser = Parser::new(text);
     let mut first_token = None;
@@ -33,11 +167,7 @@ impl TokenSequence {
       return Ok(());
     };
 
-    let separator = self.last_token.needs_separator_when_before(first_token);
-    charge(budget, text.len() + usize::from(separator) * 4)?;
-    if separator {
-      self.text.push_str("/**/");
-    }
+    self.start_tokens(first_token, text.len(), budget)?;
     self.text.push_str(text);
     self.last_token = last_token.unwrap_or(TokenSerializationType::Nothing);
     if let Some(token) = last_non_whitespace_token {
@@ -46,22 +176,58 @@ impl TokenSequence {
     Ok(())
   }
 
+  /// Makes room for `length` bytes that start with `first_token`.
+  fn start_tokens(
+    &mut self,
+    first_token: TokenSerializationType,
+    length: usize,
+    budget: &mut usize,
+  ) -> Result<(), ()> {
+    let separator = if self.last_token.needs_separator_when_before(first_token) {
+      "/**/"
+    } else {
+      ""
+    };
+
+    charge(budget, length + separator.len())?;
+    self.text.push_str(separator);
+    self.length += length + separator.len();
+    self.first_token.get_or_insert(first_token);
+    Ok(())
+  }
+
   fn append_sequence(
     &mut self,
-    other: &Self,
+    other: &Arc<Self>,
     fallback: bool,
     budget: &mut usize,
   ) -> Result<(), ()> {
-    let text = if fallback {
-      strip_trailing_whitespace_and_comments(&other.text)
+    let length = if fallback {
+      other.trimmed_length()
     } else {
-      &other.text
+      other.length
     };
-    if text.is_empty() {
+    let Some(first_token) = other.first_token.filter(|_| length > 0) else {
       return Ok(());
+    };
+
+    self.start_tokens(first_token, length, budget)?;
+
+    let is_blank = matches!(
+      other.last_non_whitespace_token,
+      TokenSerializationType::Nothing
+    );
+
+    if length < MIN_SHARED_BYTES || is_blank {
+      other.write_start(length, &mut self.text);
+    } else {
+      self.shared.push(SharedTokens {
+        offset: self.text.len(),
+        sequence: Arc::clone(other),
+        length,
+      });
     }
 
-    self.append(text, budget)?;
     self.last_token = if fallback {
       other.last_non_whitespace_token
     } else {
@@ -72,60 +238,32 @@ impl TokenSequence {
   }
 }
 
+/// `text` without the white space and comments after its last token.
 fn strip_trailing_whitespace_and_comments(text: &str) -> &str {
-  #[derive(Clone, Copy, PartialEq)]
-  enum State {
-    Default,
-    SingleQuote,
-    DoubleQuote,
-    Comment,
-  }
-
-  if !text
-    .as_bytes()
-    .iter()
-    .any(|byte| matches!(byte, b'/' | b'\\'))
-  {
+  if !text.bytes().any(|byte| matches!(byte, b'/' | b'\\')) {
     return text.trim_end_matches([' ', '\t', '\n', '\r', '\u{0C}']);
   }
 
-  let mut end = 0;
-  let mut state = State::Default;
-  let mut chars = text.char_indices().peekable();
+  let mut parser = Parser::new(text);
+  let start = parser.position();
+  let mut end = start;
 
-  while let Some((index, ch)) = chars.next() {
-    if state == State::Comment {
-      if ch == '*' && chars.next_if(|(_, next)| *next == '/').is_some() {
-        state = State::Default;
+  while let Ok(token) = parser.next_including_whitespace_and_comments() {
+    match token {
+      Token::WhiteSpace(_) | Token::Comment(_) => continue,
+      Token::Function(_)
+      | Token::ParenthesisBlock
+      | Token::SquareBracketBlock
+      | Token::CurlyBracketBlock => {
+        // Moves past the block, whose content is not read.
+        let _ = parser.parse_nested_block(|_| Ok::<_, ParseError<()>>(()));
       }
-      continue;
+      _ => {}
     }
-    if state == State::Default && matches!(ch, ' ' | '\t' | '\n' | '\r' | '\u{0C}') {
-      continue;
-    }
-    if ch == '\\'
-      && let Some((escaped_index, escaped)) = chars.next()
-    {
-      if state == State::Default {
-        end = escaped_index + escaped.len_utf8();
-      }
-      continue;
-    }
-    if state == State::Default && ch == '/' && chars.next_if(|(_, next)| *next == '*').is_some() {
-      state = State::Comment;
-      continue;
-    }
-
-    end = index + ch.len_utf8();
-    state = match (state, ch) {
-      (State::Default, '\'') => State::SingleQuote,
-      (State::Default, '"') => State::DoubleQuote,
-      (State::SingleQuote, '\'') | (State::DoubleQuote, '"') => State::Default,
-      _ => state,
-    };
+    end = parser.position();
   }
 
-  &text[..end]
+  parser.slice(start..end)
 }
 
 #[derive(Default)]
@@ -166,12 +304,6 @@ impl CycleResolver {
   }
 }
 
-#[derive(Clone)]
-enum Resolution {
-  Invalid,
-  Valid(String),
-}
-
 /// The longhands a registered custom property reads through font-relative units, with the units
 /// that read them and the ones that read them only on the root, as nodes of the cycle graph.
 /// <https://drafts.css-houdini.org/css-properties-values-api-1/#dependency-cycles>
@@ -196,14 +328,15 @@ struct Resolver<'a> {
   specified: &'a CustomProperties,
   /// The inherited custom properties a substituted CSS-wide keyword reads, if it resolves.
   parent: Option<&'a CustomProperties>,
-  resolved: HashMap<String, Resolution>,
+  /// Each property read so far, with its value unless it is invalid.
+  resolved: HashMap<String, Option<Arc<TokenSequence>>>,
   cycles: CycleResolver,
   budget: usize,
   fonts: Option<FontDependencies<'a>>,
   /// Which of [`FONT_LONGHANDS`] a cycle reached.
   font_cycles: [bool; 2],
   /// The custom properties a cycle reached.
-  cycle_names: Vec<String>,
+  cycle_names: Xxh3HashSet<String>,
 }
 
 impl<'a> Resolver<'a> {
@@ -216,13 +349,13 @@ impl<'a> Resolver<'a> {
       budget: MAX_VAR_OUTPUT_BYTES,
       fonts: None,
       font_cycles: [false; 2],
-      cycle_names: Vec::new(),
+      cycle_names: Xxh3HashSet::default(),
     }
   }
 
   /// Walks the font longhand values the registered `name`, resolved to `value`, reads through its
   /// font-relative units, as Blink's `CascadeResolver` does, so a cycle back to `name` reaches both.
-  fn follow_font_longhands(&mut self, name: &str, value: &str, depth: u32) {
+  fn follow_font_longhands(&mut self, name: &str, value: &TokenSequence, depth: u32) {
     let Some(fonts) = self.fonts else {
       return;
     };
@@ -234,6 +367,9 @@ impl<'a> Resolver<'a> {
     {
       return;
     }
+
+    let value = value.text();
+
     for (index, ((longhand, units, root_units), longhand_value)) in
       FONT_LONGHANDS.into_iter().zip(fonts.values).enumerate()
     {
@@ -241,7 +377,7 @@ impl<'a> Resolver<'a> {
         continue;
       };
 
-      if !has_unit(value, units) && !(fonts.is_document_root && has_unit(value, root_units)) {
+      if !has_unit(&value, units) && !(fonts.is_document_root && has_unit(&value, root_units)) {
         continue;
       }
       self.cycles.push(longhand);
@@ -253,33 +389,33 @@ impl<'a> Resolver<'a> {
     }
   }
 
-  fn resolve_property(&mut self, name: &str, depth: u32) -> Option<String> {
+  fn resolve_property(&mut self, name: &str, depth: u32) -> Option<Arc<TokenSequence>> {
     if depth >= MAX_VAR_DEPTH {
       return None;
     }
 
-    match self.resolved.get(name) {
-      Some(Resolution::Valid(value)) => return Some(value.clone()),
-      Some(Resolution::Invalid) => return None,
-      None => {}
+    if let Some(resolved) = self.resolved.get(name) {
+      return resolved.clone();
     }
 
-    let Some(specified) = self.specified.get(name) else {
-      self.resolved.insert(name.to_owned(), Resolution::Invalid);
+    let Some(specified) = self.specified.value(name) else {
+      self.resolved.insert(name.to_owned(), None);
       return None;
     };
 
     self.cycles.push(name);
     let saved_budget = mem::replace(&mut self.budget, MAX_VAR_OUTPUT_BYTES);
-    let value =
-      self.resolve_value(specified, depth + 1).and_then(
-        |value| match CssWideKeyword::from_css_str(&value) {
-          Ok(keyword) if !keyword.reverts() && self.parent.is_some() => {
-            self.specified.keyword_value(name, keyword, self.parent)
-          }
-          _ => Some(value),
-        },
-      );
+    let value = match specified {
+      CustomPropertyValue::Specified(text) => self.resolve_value(&text, depth + 1),
+      CustomPropertyValue::Substituted(sequence) => Some(sequence),
+    }
+    .and_then(|value| match value.wide_keyword() {
+      Some(keyword) if !keyword.reverts() && self.parent.is_some() => self
+        .specified
+        .keyword_value(name, keyword, self.parent)
+        .map(CustomPropertyValue::into_tokens),
+      _ => Some(value),
+    });
 
     if let Some(value) = &value {
       self.follow_font_longhands(name, value, depth + 1);
@@ -288,31 +424,31 @@ impl<'a> Resolver<'a> {
     let in_cycle = self.cycles.in_cycle();
 
     if in_cycle {
-      self.cycle_names.push(name.to_owned());
+      self.cycle_names.insert(name.to_owned());
     }
     self.cycles.pop();
 
-    match (value, in_cycle) {
-      (Some(value), false) => {
-        self
-          .resolved
-          .insert(name.to_owned(), Resolution::Valid(value.clone()));
-        Some(value)
-      }
-      _ => {
-        self.resolved.insert(name.to_owned(), Resolution::Invalid);
-        None
-      }
-    }
+    let value = value.filter(|_| !in_cycle);
+
+    self.resolved.insert(name.to_owned(), value.clone());
+    value
   }
 
-  fn resolve_value(&mut self, specified: &str, depth: u32) -> Option<String> {
+  fn resolve_value(&mut self, specified: &str, depth: u32) -> Option<Arc<TokenSequence>> {
     let mut input = Parser::new(specified);
     let mut sequence = TokenSequence::default();
     self
       .resolve_tokens_into(&mut input, depth, &mut sequence)
       .ok()?;
-    Some(sequence.text)
+
+    // An alias is the value it names.
+    if let ("", [alias]) = (sequence.text.as_str(), sequence.shared.as_slice())
+      && alias.length == alias.sequence.length
+    {
+      return Some(Arc::clone(&alias.sequence));
+    }
+
+    Some(Arc::new(sequence))
   }
 
   fn resolve_tokens_into(
@@ -394,10 +530,7 @@ impl<'a> Resolver<'a> {
       return Err(());
     }
 
-    let value = match self.resolved.get(property_name.as_ref()) {
-      Some(Resolution::Valid(value)) => Some(TokenSequence::from_text(value)),
-      Some(Resolution::Invalid) | None => None,
-    };
+    let value = self.resolved.get(property_name.as_ref()).cloned().flatten();
     let has_fallback = input.try_parse(Parser::expect_comma).is_ok();
 
     match (value, has_fallback) {
@@ -415,14 +548,14 @@ impl<'a> Resolver<'a> {
         let mut fallback = TokenSequence::default();
         self.resolve_tokens_into(input, depth + 1, &mut fallback)?;
         input.expect_exhausted().map_err(|_| ())?;
-        output.append_sequence(&fallback, true, &mut self.budget)
+        output.append_sequence(&Arc::new(fallback), true, &mut self.budget)
       }
     }
   }
 }
 
 impl TokenSequence {
-  fn from_text(text: &str) -> Self {
+  pub(crate) fn from_text(text: &str) -> Self {
     let mut sequence = Self::default();
     let mut budget = usize::MAX;
     let _ = sequence.append(text, &mut budget);
@@ -474,14 +607,14 @@ pub(crate) fn resolve_declared_custom_properties(
   if !follows_fonts
     && !declared
       .iter()
-      .any(|name| properties.get(name).is_some_and(contains_var_references))
+      .any(|name| properties.value(name).is_some_and(|value| value.has_var()))
   {
     return [false; 2];
   }
 
-  let specified: Vec<(&String, Option<String>)> = declared
+  let specified: Vec<(&String, Option<CustomPropertyValue>)> = declared
     .iter()
-    .map(|name| (name, properties.get(name).map(str::to_owned)))
+    .map(|name| (name, properties.value(name)))
     .collect();
   let (resolved, font_cycles, cycle_names) = {
     let mut resolver = Resolver::new(properties, Some(&parent.custom_properties));
@@ -490,7 +623,7 @@ pub(crate) fn resolve_declared_custom_properties(
       values: fonts,
       is_document_root,
     });
-    let resolved: Vec<Option<String>> = declared
+    let resolved: Vec<_> = declared
       .iter()
       .map(|name| resolver.resolve_property(name, 0))
       .collect();
@@ -511,7 +644,7 @@ pub(crate) fn resolve_declared_custom_properties(
   let pending: Vec<&String> = specified
     .iter()
     .filter(|(name, value)| {
-      cycle_names.contains(name) || value.as_deref().is_some_and(contains_var_references)
+      cycle_names.contains(*name) || value.as_ref().is_some_and(CustomPropertyValue::has_var)
     })
     .map(|&(name, _)| name)
     .collect();
@@ -520,7 +653,7 @@ pub(crate) fn resolve_declared_custom_properties(
   if registered_in_cycle {
     let mut others: Vec<&String> = specified
       .into_iter()
-      .filter(|(name, _)| !cycle_names.contains(name))
+      .filter(|(name, _)| !cycle_names.contains(*name))
       .map(|(name, value)| {
         if let Some(value) = value {
           properties.set(name, value);
@@ -528,7 +661,7 @@ pub(crate) fn resolve_declared_custom_properties(
         name
       })
       .collect();
-    let resolved: Vec<Option<String>> = {
+    let resolved: Vec<_> = {
       let mut resolver = Resolver::new(properties, Some(&parent.custom_properties));
 
       others
@@ -537,7 +670,12 @@ pub(crate) fn resolve_declared_custom_properties(
         .collect()
     };
 
-    set_resolved(properties, others.iter().copied(), resolved, &[]);
+    set_resolved(
+      properties,
+      others.iter().copied(),
+      resolved,
+      &Xxh3HashSet::default(),
+    );
     others.retain(|name| pending.contains(name));
     properties.enforce_syntax(others, &parent.custom_properties);
   }
@@ -550,15 +688,15 @@ pub(crate) fn resolve_declared_custom_properties(
 fn set_resolved<'a>(
   properties: &mut CustomProperties,
   names: impl IntoIterator<Item = &'a String>,
-  resolved: Vec<Option<String>>,
-  cycle_names: &[String],
+  resolved: Vec<Option<Arc<TokenSequence>>>,
+  cycle_names: &Xxh3HashSet<String>,
 ) {
   for (name, value) in names.into_iter().zip(resolved) {
     match value {
-      Some(value) => properties.set(name, value),
+      Some(value) => properties.set(name, CustomPropertyValue::Substituted(value)),
       None
         if cycle_names.contains(name)
-          || properties.get(name).is_some_and(contains_var_references) =>
+          || properties.value(name).is_some_and(|value| value.has_var()) =>
       {
         properties.remove(name);
       }
@@ -632,17 +770,22 @@ pub(crate) fn resolve_var_references(
   custom_properties: &CustomProperties,
 ) -> Option<String> {
   let mut resolver = Resolver::new(custom_properties, None);
-  resolver.resolve_value(specified_value, 0)
+  resolver
+    .resolve_value(specified_value, 0)
+    .map(TokenSequence::into_text)
 }
 
 #[cfg(test)]
 mod tests {
+  use std::sync::Arc;
+
   use cssparser::Token;
 
   use super::{
-    contains_token, contains_var_references, is_var_function,
-    strip_trailing_whitespace_and_comments,
+    TokenSequence, contains_token, contains_var_references, is_var_function,
+    resolve_var_references, strip_trailing_whitespace_and_comments,
   };
+  use crate::style::CustomProperties;
 
   #[test]
   fn the_byte_scan_agrees_with_the_tokenizer() {
@@ -672,6 +815,52 @@ mod tests {
     assert!(!contains_token("calc(1px + 1rem)", is_em));
   }
 
+  /// Long values are shared, and read as they would with their text in place.
+  #[test]
+  fn substitutes_shared_values_as_text() {
+    let long = "b".repeat(200);
+    let mut properties = CustomProperties::default();
+
+    properties.set("--long", format!("{long} /* c */ "));
+    properties.set("--twice", "var(--long)var(--long)".to_owned());
+    for (value, expected) in [
+      ("var(--long)", format!("{long} /* c */ ")),
+      ("var(--no, var(--long) )x", format!(" {long}/**/x")),
+      ("var(--no,var(--twice) )", format!("{long} /* c */ {long}")),
+      (
+        "calc(var(--no,a var(--long)))/**/",
+        format!("calc(a {long})/**/"),
+      ),
+      (
+        "var(--twice)1px",
+        format!("{long} /* c */ {long} /* c */ 1px"),
+      ),
+    ] {
+      assert_eq!(
+        resolve_var_references(value, &properties).as_deref(),
+        Some(expected.as_str()),
+        "{value}"
+      );
+    }
+  }
+
+  /// A value that grows with each level of a deep document drops without recursion.
+  #[test]
+  fn frees_a_long_chain_of_shared_values() {
+    let mut value = Arc::new(TokenSequence::from_text(&"b".repeat(200)));
+
+    for _ in 0..200_000 {
+      let mut next = TokenSequence::default();
+
+      next
+        .append_sequence(&value, false, &mut usize::MAX.clone())
+        .expect("fits");
+      value = Arc::new(next);
+    }
+
+    assert_eq!(value.text().len(), 200);
+  }
+
   #[test]
   fn strips_only_trailing_whitespace_and_comments() {
     assert_eq!(
@@ -681,6 +870,14 @@ mod tests {
     assert_eq!(
       strip_trailing_whitespace_and_comments("'/* literal */' /* comment */"),
       "'/* literal */'"
+    );
+    assert_eq!(
+      strip_trailing_whitespace_and_comments("url(https://a.test/b.png/*c) /* d */ "),
+      "url(https://a.test/b.png/*c)"
+    );
+    assert_eq!(
+      strip_trailing_whitespace_and_comments("image-set(url(a/*b) 1x) /* c */"),
+      "image-set(url(a/*b) 1x)"
     );
     assert_eq!(
       strip_trailing_whitespace_and_comments("value /* unfinished"),

@@ -136,9 +136,10 @@ impl<'s> ElementAnimations<'s> {
 
     for animation in &self.animations {
       for name in animation.keyframes.custom_property_names() {
+        let underlying = style.custom_properties.get(name);
         let (from, to, progress, timing_function) = animation.keyframes.custom_property_segment(
           name,
-          style.custom_properties.get(name),
+          underlying.as_deref(),
           animation.sample.progress,
         );
         let resolve = |value: Option<&str>| {

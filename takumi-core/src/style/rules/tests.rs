@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use cssparser::ToCss;
 
 use super::{layer::*, preflight::*, stylesheet::*};
@@ -42,7 +44,7 @@ fn assert_selectors(sheet: &StyleSheet, selectors: &[&str]) {
 fn assert_layer(rule: &StyleRule, names: &[&str]) {
   let names = names
     .iter()
-    .map(|&name| LayerName::Named(name.to_owned()))
+    .map(|&name| LayerName::Named(name.into()))
     .collect();
 
   assert_eq!(rule.layer, Some(names));
@@ -1086,7 +1088,7 @@ fn test_parse_anonymous_nested_layer_has_distinct_order() {
   assert_layer(&sheet.rules[0], &["theme"]);
   assert!(matches!(
     sheet.rules[1].layer.as_deref(),
-    Some([LayerName::Named(theme), LayerName::Anonymous(_)]) if theme == "theme"
+    Some([LayerName::Named(theme), LayerName::Anonymous(_)]) if &**theme == "theme"
   ));
   assert_ne!(sheet.rules[0].layer_order, sheet.rules[1].layer_order);
 }
@@ -1462,6 +1464,19 @@ fn test_apply_rejects_variants_and_unknown_utilities() {
   }
 }
 
+#[test]
+fn sublayers_share_their_parent_name() {
+  let sheet =
+    StyleSheet::parse("@layer base { @layer a { p { top: 0 } } @layer b { p { top: 0 } } }")
+      .unwrap();
+  let parent = |index: usize| match sheet.rules[index].layer.as_deref() {
+    Some([LayerName::Named(parent), _]) => Arc::clone(parent),
+    layer => panic!("{layer:?}"),
+  };
+
+  assert!(Arc::ptr_eq(&parent(0), &parent(1)));
+}
+
 fn preflight_rule_count(sheet: &StyleSheet) -> usize {
   sheet
     .rules
@@ -1470,7 +1485,7 @@ fn preflight_rule_count(sheet: &StyleSheet) -> usize {
       rule.layer.as_ref().is_some_and(|layer| {
         layer
           .first()
-          .is_some_and(|name| matches!(name, LayerName::Named(named) if named == "base"))
+          .is_some_and(|name| matches!(name, LayerName::Named(named) if &**named == "base"))
       })
     })
     .count()

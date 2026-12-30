@@ -203,7 +203,7 @@ fn a_registered_length_inherits_as_the_px_its_parent_computes() {
   let child = tree.root().child(0);
 
   assert_eq!(
-    child.context.style.custom_properties.get("--g"),
+    child.context.style.custom_properties.get("--g").as_deref(),
     Some("10px")
   );
   assert_eq!(margins(child), [10.0, 3.0, 20.0]);
@@ -371,7 +371,8 @@ fn a_registered_custom_property_inherits_as_its_last_rule_says() {
     assert_eq!(
       registered(&parent, &stylesheet)
         .custom_properties
-        .get("--box-size"),
+        .get("--box-size")
+        .as_deref(),
       inherited,
       "{value:?} {rules:?}"
     );
@@ -392,7 +393,10 @@ fn a_registered_tw_property_reaches_the_child() {
   let child = ComputedStyle::from_parent(&registered(&ComputedStyle::default(), &stylesheet));
 
   assert_eq!(
-    child.custom_properties.get("--tw-gradient-from-position"),
+    child
+      .custom_properties
+      .get("--tw-gradient-from-position")
+      .as_deref(),
     Some("0%")
   );
 }
@@ -429,7 +433,8 @@ fn a_registered_custom_property_takes_the_values_of_its_syntax() {
       style
         .inherit(&registered(&ComputedStyle::default(), &stylesheet))
         .custom_properties
-        .get("--p"),
+        .get("--p")
+        .as_deref(),
       Some(computed)
     );
   }

@@ -1925,7 +1925,11 @@ fn a_css_wide_keyword_a_var_substitutes_into_a_custom_property_applies() {
   ] {
     let style = inherited_style_from_pairs([("--a", value)], &parent);
 
-    assert_eq!(style.custom_properties.get("--a"), expected, "{value}");
+    assert_eq!(
+      style.custom_properties.get("--a").as_deref(),
+      expected,
+      "{value}"
+    );
   }
 }
 
@@ -1941,9 +1945,9 @@ fn a_property_reading_a_substituted_keyword_reads_what_it_resolves_to() {
     &parent,
   );
 
-  assert_eq!(style.custom_properties.get("--a"), Some("1"));
-  assert_eq!(style.custom_properties.get("--b"), Some("1"));
-  assert_eq!(style.custom_properties.get("--c"), Some("x 1 y"));
+  assert_eq!(style.custom_properties.get("--a").as_deref(), Some("1"));
+  assert_eq!(style.custom_properties.get("--b").as_deref(), Some("1"));
+  assert_eq!(style.custom_properties.get("--c").as_deref(), Some("x 1 y"));
 }
 
 #[test]

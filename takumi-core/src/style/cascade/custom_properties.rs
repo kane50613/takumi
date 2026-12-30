@@ -2,11 +2,12 @@
 //! `@property` rules that govern them.
 
 use std::{
+  borrow::Cow,
   collections::{HashMap, HashSet},
   sync::Arc,
 };
 
-use super::hash_trie::HashTrie;
+use super::{hash_trie::HashTrie, variables::TokenSequence};
 use crate::style::{
   CssWideKeyword, FromCssStr, PropertySyntax, SizingContext, Stamped, contains_var_references,
   rules::property_rule::PropertyRule,
@@ -15,12 +16,64 @@ use crate::style::{
 /// The `@property` rules in force, by name, shared by every element they reach.
 pub(crate) type Registrations = Arc<Stamped<HashMap<String, PropertyRule>>>;
 
+/// The value of a custom property.
+#[derive(Debug, Clone)]
+pub(crate) enum CustomPropertyValue {
+  /// As declared, perhaps with `var()`.
+  Specified(Arc<str>),
+  /// With each `var()` substituted.
+  Substituted(Arc<TokenSequence>),
+}
+
+impl PartialEq for CustomPropertyValue {
+  fn eq(&self, other: &Self) -> bool {
+    match (self, other) {
+      (Self::Substituted(a), Self::Substituted(b)) => Arc::ptr_eq(a, b) || a == b,
+      _ => self.text() == other.text(),
+    }
+  }
+}
+
+impl From<String> for CustomPropertyValue {
+  fn from(text: String) -> Self {
+    Self::Specified(text.into())
+  }
+}
+
+impl CustomPropertyValue {
+  fn text(&self) -> Cow<'_, str> {
+    match self {
+      Self::Specified(text) => Cow::Borrowed(text),
+      Self::Substituted(tokens) => tokens.text(),
+    }
+  }
+
+  pub(crate) fn into_tokens(self) -> Arc<TokenSequence> {
+    match self {
+      Self::Specified(text) => Arc::new(TokenSequence::from_text(&text)),
+      Self::Substituted(tokens) => tokens,
+    }
+  }
+
+  pub(crate) fn has_var(&self) -> bool {
+    matches!(self, Self::Specified(text) if contains_var_references(text))
+  }
+
+  /// The CSS-wide keyword the value is.
+  pub(crate) fn wide_keyword(&self) -> Option<CssWideKeyword> {
+    match self {
+      Self::Specified(text) => CssWideKeyword::from_css_str(text).ok(),
+      Self::Substituted(tokens) => tokens.wide_keyword(),
+    }
+  }
+}
+
 /// Blink's `StyleInheritedVariables` and `StyleNonInheritedVariables`, with their registrations.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct CustomProperties {
-  inherited: HashTrie<String, Option<String>>,
+  inherited: HashTrie<String, Option<CustomPropertyValue>>,
   /// Registered properties that do not inherit, and the element state below.
-  non_inherited: HashTrie<String, Option<String>>,
+  non_inherited: HashTrie<String, Option<CustomPropertyValue>>,
   registrations: Registrations,
   /// Names a utility engine wrote as this element's own composition state.
   /// Unlike a registration, this does not reach the children.
@@ -28,26 +81,42 @@ pub struct CustomProperties {
 }
 
 impl CustomProperties {
-  /// The specified value of `name`, before `var()` substitution.
-  pub fn get(&self, name: &str) -> Option<&str> {
+  /// The text of `name`'s value.
+  pub fn get(&self, name: &str) -> Option<Cow<'_, str>> {
     match self.values_of(name).get(name) {
-      Some(value) => value.as_deref(),
-      None => self.registration(name)?.initial_value.as_deref(),
+      Some(value) => value.as_ref().map(CustomPropertyValue::text),
+      None => self
+        .registration(name)?
+        .initial_value
+        .as_deref()
+        .map(Cow::Borrowed),
+    }
+  }
+
+  /// The value of `name`, which shares its text.
+  pub(crate) fn value(&self, name: &str) -> Option<CustomPropertyValue> {
+    match self.values_of(name).get(name) {
+      Some(value) => value.clone(),
+      None => self
+        .registration(name)?
+        .initial_value
+        .clone()
+        .map(CustomPropertyValue::from),
     }
   }
 
   /// The value this element holds for `name`, not a registered initial value.
-  fn own(&self, name: &str) -> Option<&str> {
-    self.values_of(name).get(name)?.as_deref()
+  fn own(&self, name: &str) -> Option<&CustomPropertyValue> {
+    self.values_of(name).get(name)?.as_ref()
   }
 
   /// Whether `name` has a specified value.
   pub fn contains(&self, name: &str) -> bool {
-    self.get(name).is_some()
+    self.value(name).is_some()
   }
 
-  pub(crate) fn set(&mut self, name: &str, value: String) {
-    self.values_of_mut(name).insert(name, Some(value));
+  pub(crate) fn set(&mut self, name: &str, value: impl Into<CustomPropertyValue>) {
+    self.values_of_mut(name).insert(name, Some(value.into()));
   }
 
   /// Whether `name`'s value stops at this element instead of reaching its children.
@@ -55,7 +124,7 @@ impl CustomProperties {
     self.element_state.contains(name) || self.registration(name).is_some_and(|rule| !rule.inherits)
   }
 
-  fn values_of(&self, name: &str) -> &HashTrie<String, Option<String>> {
+  fn values_of(&self, name: &str) -> &HashTrie<String, Option<CustomPropertyValue>> {
     if self.stops_here(name) {
       &self.non_inherited
     } else {
@@ -63,7 +132,7 @@ impl CustomProperties {
     }
   }
 
-  fn values_of_mut(&mut self, name: &str) -> &mut HashTrie<String, Option<String>> {
+  fn values_of_mut(&mut self, name: &str) -> &mut HashTrie<String, Option<CustomPropertyValue>> {
     if self.stops_here(name) {
       &mut self.non_inherited
     } else {
@@ -92,7 +161,7 @@ impl CustomProperties {
     name: &str,
     keyword: CssWideKeyword,
     parent: Option<&Self>,
-  ) -> Option<String> {
+  ) -> Option<CustomPropertyValue> {
     let registration = self.registration(name);
     let inherits = registration.is_none_or(|rule| rule.inherits);
     let inherited = match keyword {
@@ -105,8 +174,10 @@ impl CustomProperties {
     };
 
     match parent {
-      Some(parent) if inherited => parent.get(name).map(str::to_owned),
-      _ => registration.and_then(|rule| rule.initial_value.clone()),
+      Some(parent) if inherited => parent.value(name),
+      _ => registration
+        .and_then(|rule| rule.initial_value.clone())
+        .map(CustomPropertyValue::from),
     }
   }
 
@@ -154,7 +225,7 @@ impl CustomProperties {
       let Some(value) = self.get(&rule.name) else {
         continue;
       };
-      let Some(computed_value) = rule.syntax.compute(value, Some(sizing)) else {
+      let Some(computed_value) = rule.syntax.compute(&value, Some(sizing)) else {
         continue;
       };
 
@@ -184,27 +255,39 @@ impl CustomProperties {
 
       // A revert keyword `var()` substituted waits for the cascade to roll it back.
       if value.is_some_and(|value| {
-        contains_var_references(value)
-          || CssWideKeyword::from_css_str(value).is_ok_and(CssWideKeyword::reverts)
+        value.has_var() || value.wide_keyword().is_some_and(CssWideKeyword::reverts)
       }) {
         continue;
       }
-      if let Some(computed) = value.and_then(|value| rule.syntax.compute(value, None)) {
-        self.set(name, computed);
+      // Any value computes to itself.
+      if rule.syntax == PropertySyntax::Universal {
+        if value.is_none() {
+          self.remove(name);
+        }
         continue;
       }
-      if rule.syntax == PropertySyntax::Universal {
-        self.remove(name);
+
+      // The computed text, or none where the value is that already.
+      let computed = value.map(CustomPropertyValue::text).and_then(|text| {
+        let computed = rule.syntax.compute(&text, None)?;
+
+        Some((computed != text).then_some(computed))
+      });
+
+      if let Some(changed) = computed {
+        if let Some(computed) = changed {
+          self.set(name, computed);
+        }
         continue;
       }
 
       match rule
         .inherits
-        .then(|| parent.get(name))
+        .then(|| parent.value(name))
         .flatten()
-        .or(rule.initial_value.as_deref())
+        .or_else(|| rule.initial_value.clone().map(CustomPropertyValue::from))
       {
-        Some(value) => self.set(name, value.to_owned()),
+        Some(value) => self.set(name, value),
         None => self.remove(name),
       }
     }

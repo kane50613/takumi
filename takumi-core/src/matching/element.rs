@@ -1,6 +1,6 @@
 //! The selector engine's element view, indexed in tree order.
 
-use std::{fmt, iter::successors};
+use std::{cell::OnceCell, fmt, iter::successors};
 
 use rustc_hash::FxHashMap;
 use selectors::{
@@ -27,6 +27,8 @@ use crate::{
 
 pub(super) struct StyleArena<'a> {
   pub(super) nodes: Vec<StyleNode<'a>>,
+  /// A memo for each node, made when a selector first asks for one.
+  memos: OnceCell<Box<[Memo]>>,
   form_controls: FormControls,
   /// The language past the root, Blink's `Document::ContentLanguage`, or the inherited language of
   /// an inline `svg` element's host.
@@ -123,6 +125,28 @@ impl FormControls {
       .and_then(|&group| self.checked_radios[group])
   }
 }
+/// Where an element's language comes from.
+#[derive(Clone, Copy)]
+enum Language {
+  /// The `lang` of the element at this arena index, the nearest that has one.
+  Of(usize),
+  /// The document's, as no element up to the root has a `lang`.
+  Document,
+  /// The nearest `lang` is malformed or empty, which `:lang()` never matches.
+  Malformed,
+}
+
+/// What selectors have asked of one element, each filled at the first question.
+#[derive(Default)]
+struct Memo {
+  /// The ids of the node's `tw` rules, ascending, for `:-takumi-utility` to search.
+  utilities: OnceCell<Box<[u64]>>,
+  language: OnceCell<Language>,
+  /// Whether the nearest `contenteditable` makes the node editable.
+  editable: OnceCell<bool>,
+  placeholder_shown: OnceCell<bool>,
+}
+
 pub(super) struct StyleNode<'a> {
   pub(super) node: &'a Node,
   /// The element's directionality, kept on the node as Blink does.
@@ -157,6 +181,7 @@ impl<'a> StyleArena<'a> {
   ) -> Self {
     let mut arena = StyleArena {
       nodes: Vec::new(),
+      memos: OnceCell::new(),
       form_controls: FormControls::default(),
       document_lang,
       root: root_kind,
@@ -304,6 +329,16 @@ impl<'a> ArenaElement<'a> {
     self.style_node().node
   }
 
+  fn memo(&self) -> &'a Memo {
+    let nodes = &self.tree.nodes;
+    let memos = self
+      .tree
+      .memos
+      .get_or_init(|| nodes.iter().map(|_| Memo::default()).collect());
+
+    &memos[self.index]
+  }
+
   fn matches_form_state(&self, state: FormState) -> bool {
     let node = self.node();
 
@@ -322,7 +357,10 @@ impl<'a> ArenaElement<'a> {
         Some(InputType::Radio) => self.form_controls().checked_radio(self.index).is_none(),
         _ => node.is_element(HtmlTag::Progress) && !has_attribute(node, "value"),
       },
-      FormState::PlaceholderShown => is_placeholder_shown(node),
+      FormState::PlaceholderShown => *self
+        .memo()
+        .placeholder_shown
+        .get_or_init(|| is_placeholder_shown(node)),
       FormState::ReadWrite => self.is_read_write(),
       FormState::ReadOnly => !self.is_read_write(),
       FormState::Required => required_state(node) == Some(true),
@@ -453,23 +491,56 @@ impl<'a> ArenaElement<'a> {
       return is_mutable_text_control(node, self.is_actually_disabled());
     }
 
-    let mut current = Some(*self);
+    self.inherited(
+      |memo| &memo.editable,
+      |element| {
+        let value = element.node().attribute("contenteditable")?;
 
-    while let Some(element) = current {
-      match element.node().attribute("contenteditable") {
-        Some(value)
-          if value.is_empty()
-            || value.eq_ignore_ascii_case("true")
-            || value.eq_ignore_ascii_case("plaintext-only") =>
+        if value.is_empty()
+          || value.eq_ignore_ascii_case("true")
+          || value.eq_ignore_ascii_case("plaintext-only")
         {
-          return true;
+          Some(true)
+        } else {
+          value.eq_ignore_ascii_case("false").then_some(false)
         }
-        Some(value) if value.eq_ignore_ascii_case("false") => return false,
-        _ => current = element.parent_element(),
+      },
+      || false,
+    )
+  }
+
+  /// The value `own` reads from the element or from the nearest ancestor it reads one from, else
+  /// `outermost`, kept in the `cell` of each element on the way there.
+  fn inherited<T: Copy>(
+    &self,
+    cell: fn(&'a Memo) -> &'a OnceCell<T>,
+    own: impl Fn(Self) -> Option<T>,
+    outermost: impl FnOnce() -> T,
+  ) -> T {
+    let mut unfilled: SmallVec<[&OnceCell<T>; 16]> = SmallVec::new();
+    let mut current = Some(*self);
+    let value = loop {
+      let Some(element) = current else {
+        break outermost();
+      };
+      let cell = cell(element.memo());
+
+      if let Some(&value) = cell.get() {
+        break value;
       }
+      unfilled.push(cell);
+
+      if let Some(value) = own(element) {
+        break value;
+      }
+      current = element.parent_element();
+    };
+
+    for cell in unfilled {
+      cell.get_or_init(|| value);
     }
 
-    false
+    value
   }
 
   /// HTML's [directionality](https://html.spec.whatwg.org/multipage/dom.html#the-directionality).
@@ -642,27 +713,39 @@ impl Element for ArenaElement<'_> {
       }
       PseudoClass::FormState(state) => return self.matches_form_state(*state),
       PseudoClass::Utility(id) => {
-        return self
-          .node()
-          .tw_rules(self.tree.tailwind)
-          .any(|rule| rule.id == *id);
+        let utilities = self.memo().utilities.get_or_init(|| {
+          let rules = self.node().tw_rules(self.tree.tailwind);
+          let mut ids: Vec<u64> = rules.map(|rule| rule.id).collect();
+          ids.sort_unstable();
+          ids.into_boxed_slice()
+        });
+
+        return utilities.binary_search(id).is_ok();
       }
       PseudoClass::Other(_) => return false,
     };
 
     // The nearest `lang`, then the document's, as Blink's `Element::ComputeInheritedLanguage` reads
     // them. With none, `:lang()` never matches.
-    let mut current = Some(*self);
-    while let Some(element) = current {
-      if let Some(lang) = element.node().attribute("lang") {
-        return lang_matches(lang, range);
-      }
-      current = element.parent_element();
-    }
-    self
-      .tree
-      .document_lang
-      .is_some_and(|lang| lang_matches(lang, range))
+    let language = self.inherited(
+      |memo| &memo.language,
+      |element| {
+        let tag = element.node().attribute("lang")?;
+
+        Some(match language_tag(tag) {
+          Some(_) => Language::Of(element.index),
+          None => Language::Malformed,
+        })
+      },
+      || Language::Document,
+    );
+    let lang = match language {
+      Language::Of(index) => self.tree.nodes[index].node.attribute("lang"),
+      Language::Document => self.tree.document_lang.and_then(language_tag),
+      Language::Malformed => None,
+    };
+
+    lang.is_some_and(|lang| lang_matches(lang, range))
   }
   fn match_pseudo_element(
     &self,
@@ -684,14 +767,18 @@ impl Element for ArenaElement<'_> {
   }
 }
 
-/// Whether the language `lang` matches `range`, as stable Blink's `SelectorChecker` matches
-/// `:lang()`: a malformed or empty `lang` never matches, and `range` matches it as a prefix that
-/// ends at a subtag.
+/// `tag` if `:lang()` can match it: stable Blink's `SelectorChecker` never matches a malformed or
+/// empty `lang`.
+pub(super) fn language_tag(tag: &str) -> Option<&str> {
+  is_valid_language_tag(tag).then_some(tag)
+}
+
+/// Whether the [`language_tag`] `lang` matches `range`, which it does as a prefix that ends at a
+/// subtag.
 pub(super) fn lang_matches(lang: &str, range: &str) -> bool {
-  is_valid_language_tag(lang)
-    && lang
-      .get(..range.len())
-      .is_some_and(|prefix| prefix.eq_ignore_ascii_case(range))
+  lang
+    .get(..range.len())
+    .is_some_and(|prefix| prefix.eq_ignore_ascii_case(range))
     && matches!(lang.as_bytes().get(range.len()), None | Some(b'-'))
 }
 

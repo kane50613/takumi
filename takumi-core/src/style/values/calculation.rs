@@ -2,6 +2,7 @@
 //! <https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/platform/geometry/calculation_expression_node.cc>
 
 use std::{
+  borrow::Cow,
   fmt::{self, Write},
   ops::{Add, Sub},
   sync::Arc,
@@ -67,9 +68,9 @@ impl PixelsAndPercent {
   }
 
   /// Blink's `Zoom` of a `CalculationExpressionPixelsAndPercentNode`.
-  fn zoom(self, factor: f64) -> Self {
+  fn zoom(self, factor: f32) -> Self {
     Self {
-      pixels: (f64::from(self.pixels) * factor) as f32,
+      pixels: self.pixels * factor,
       ..self
     }
   }
@@ -123,19 +124,28 @@ pub(crate) enum CalculationNode {
 impl PartialEq for CalculationNode {
   /// Blink's `CalculationExpressionNode::Equals`.
   fn eq(&self, other: &Self) -> bool {
-    match (self, other) {
-      (Self::Number(a), Self::Number(b)) => equals_preserving_zero_sign(*a, *b),
-      (Self::PixelsAndPercent(a), Self::PixelsAndPercent(b)) => a == b,
-      (Self::ColorChannel(a, _), Self::ColorChannel(b, _)) => a == b,
-      (Self::Operation(a, a_children), Self::Operation(b, b_children)) => {
-        a == b && a_children == b_children
-      }
-      _ => false,
-    }
+    self.eq_at_zoom(other, 1.0, 1.0)
   }
 }
 
 impl CalculationNode {
+  fn eq_at_zoom(&self, other: &Self, zoom: f32, other_zoom: f32) -> bool {
+    match (self, other) {
+      (Self::Number(a), Self::Number(b)) => equals_preserving_zero_sign(*a, *b),
+      (Self::PixelsAndPercent(a), Self::PixelsAndPercent(b)) => a.zoom(zoom) == b.zoom(other_zoom),
+      (Self::ColorChannel(a, _), Self::ColorChannel(b, _)) => a == b,
+      (Self::Operation(a, a_children), Self::Operation(b, b_children)) => {
+        a == b
+          && a_children.len() == b_children.len()
+          && a_children
+            .iter()
+            .zip(b_children)
+            .all(|(a, b)| a.eq_at_zoom(b, zoom, other_zoom))
+      }
+      _ => false,
+    }
+  }
+
   /// The px a node of px alone holds.
   fn fixed_pixels(&self) -> Option<f32> {
     match self {
@@ -152,8 +162,12 @@ impl CalculationNode {
   /// Blink's `CalculationExpressionOperationNode::CreateSimplified`: the operation, computed when
   /// its children are px alone or numbers.
   pub(crate) fn simplified(children: Vec<Self>, operator: Operator) -> Self {
+    Self::fold(&children, operator).unwrap_or(Self::Operation(operator, children))
+  }
+
+  fn fold(children: &[Self], operator: Operator) -> Option<Self> {
     let pixels = |value: f32| Some(Self::PixelsAndPercent(PixelsAndPercent::pixels(value)));
-    let simplified = match (operator, &children[..]) {
+    match (operator, children) {
       (
         Operator::Add | Operator::Subtract,
         [Self::PixelsAndPercent(left), Self::PixelsAndPercent(right)],
@@ -179,7 +193,7 @@ impl CalculationNode {
       (Operator::Invert, [Self::Number(number)]) => {
         Some(Self::Number((1.0 / f64::from(*number)) as f32))
       }
-      (Operator::Min | Operator::Max, _) => Self::all_fixed_pixels(&children).and_then(|values| {
+      (Operator::Min | Operator::Max, _) => Self::all_fixed_pixels(children).and_then(|values| {
         let (first, rest) = values.split_first()?;
 
         pixels(rest.iter().fold(*first, |result, &value| {
@@ -192,23 +206,23 @@ impl CalculationNode {
           if replace { value } else { result }
         }))
       }),
-      (Operator::Clamp, _) => Self::all_fixed_pixels(&children).and_then(|values| {
+      (Operator::Clamp, _) => Self::all_fixed_pixels(children).and_then(|values| {
         let [min, value, max] = values[..] else {
           return None;
         };
 
         pixels(std_max(min, std_min(value, max)))
       }),
-      (Operator::Step(step), _) => Self::all_fixed_pixels(&children).and_then(|values| {
+      (Operator::Step(step), _) => Self::all_fixed_pixels(children).and_then(|values| {
         let [a, b] = values[..] else {
           return None;
         };
 
         pixels(step.evaluate(a, b))
       }),
-      (Operator::Log, _) => Self::all_fixed_pixels(&children)
+      (Operator::Log, _) => Self::all_fixed_pixels(children)
         .and_then(|values| pixels(log(*values.first()?, values.get(1).copied()))),
-      (Operator::Hypot, _) => Self::all_fixed_pixels(&children)
+      (Operator::Hypot, _) => Self::all_fixed_pixels(children)
         .and_then(|values| pixels(values.into_iter().fold(0.0, hypot_step))),
       (Operator::Trigonometric(Trigonometric::Atan2), [a, b]) => a
         .fixed_pixels()
@@ -231,16 +245,14 @@ impl CalculationNode {
       }),
       (Operator::Pow, [Self::Number(a), Self::Number(b)]) => Some(Self::Number(pow(*a, *b))),
       _ => None,
-    };
-
-    simplified.unwrap_or(Self::Operation(operator, children))
+    }
   }
 
   /// Blink's `Evaluate`, `basis` as 100% and each channel keyword as `channels` gives it.
-  fn evaluate(&self, basis: f32, channels: &[Option<f32>]) -> f32 {
+  fn evaluate(&self, basis: f32, zoom: f32, channels: &[Option<f32>]) -> f32 {
     let operation = match self {
       Self::Number(value) => return *value,
-      Self::PixelsAndPercent(value) => return value.evaluate(basis),
+      Self::PixelsAndPercent(value) => return value.zoom(zoom).evaluate(basis),
       // A channel without a value, or without an origin colour, is 0.
       Self::ColorChannel(index, _) => {
         return channels.get(*index).copied().flatten().unwrap_or(0.0);
@@ -248,7 +260,7 @@ impl CalculationNode {
       Self::Operation(operator, children) => (*operator, children),
     };
     let (operator, children) = operation;
-    let child = |index: usize| children[index].evaluate(basis, channels);
+    let child = |index: usize| children[index].evaluate(basis, zoom, channels);
 
     match operator {
       Operator::Add => child(0) + child(1),
@@ -329,8 +341,19 @@ impl CalculationNode {
     }
   }
 
+  // Typed arithmetic can retain an intermediate operation that Zoom folds after rounding its
+  // operands. A simplified node cannot become foldable under zoom, which preserves its variant
+  // and percentage.
+  fn has_unfolded_arithmetic(&self) -> bool {
+    let Self::Operation(operator, children) = self else {
+      return false;
+    };
+    (operator.is_arithmetic() && Self::fold(children, *operator).is_some())
+      || children.iter().any(Self::has_unfolded_arithmetic)
+  }
+
   /// Blink's `Zoom`: px scaled by `factor`.
-  fn zoom(&self, factor: f64) -> Self {
+  fn zoom(&self, factor: f32) -> Self {
     match self {
       Self::PixelsAndPercent(value) => Self::PixelsAndPercent(value.zoom(factor)),
       Self::Number(_) | Self::ColorChannel(..) => self.clone(),
@@ -344,7 +367,7 @@ impl CalculationNode {
   /// Blink's `CalculationValue::Evaluate` of the node: `basis` as 100%, NaN as 0, and the result
   /// within the float range.
   pub(crate) fn evaluate_value(&self, basis: f32, channels: &[Option<f32>]) -> f32 {
-    clamp_to_finite(self.evaluate(basis, channels))
+    clamp_to_finite(self.evaluate(basis, 1.0, channels))
   }
 }
 
@@ -359,18 +382,45 @@ fn std_max(a: f32, b: f32) -> f32 {
 }
 
 /// A computed math function that needs a percentage basis to resolve.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone)]
 pub struct CalculationValue {
   node: Arc<CalculationNode>,
+  zoom: f32,
   range: ValueRange,
+  has_unfolded_arithmetic: bool,
+  is_zoomed: bool,
+}
+
+impl fmt::Debug for CalculationValue {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    f.debug_struct("CalculationValue")
+      .field("node", &self.node())
+      .field("range", &self.range)
+      .finish()
+  }
+}
+
+impl PartialEq for CalculationValue {
+  fn eq(&self, other: &Self) -> bool {
+    if self.range != other.range {
+      return false;
+    }
+
+    let (a, a_zoom) = self.expression();
+    let (b, b_zoom) = other.expression();
+    a.eq_at_zoom(&b, a_zoom, b_zoom)
+  }
 }
 
 impl CalculationValue {
   /// Blink's `CalculationValue::CreateSimplified`.
   pub(crate) fn new(node: CalculationNode, range: ValueRange) -> Self {
     Self {
+      has_unfolded_arithmetic: node.has_unfolded_arithmetic(),
       node: Arc::new(node),
+      zoom: 1.0,
       range,
+      is_zoomed: false,
     }
   }
 
@@ -379,45 +429,72 @@ impl CalculationValue {
     self.range = range;
   }
 
-  pub(crate) fn node(&self) -> &CalculationNode {
-    &self.node
+  fn expression(&self) -> (Cow<'_, CalculationNode>, f32) {
+    if self.is_zoomed && self.has_unfolded_arithmetic {
+      (Cow::Owned(self.node.zoom(self.zoom)), 1.0)
+    } else {
+      (Cow::Borrowed(&self.node), self.zoom)
+    }
+  }
+
+  pub(crate) fn node(&self) -> Cow<'_, CalculationNode> {
+    if self.is_zoomed && (self.zoom != 1.0 || self.has_unfolded_arithmetic) {
+      Cow::Owned(self.node.zoom(self.zoom))
+    } else {
+      Cow::Borrowed(&self.node)
+    }
   }
 
   /// px and a percentage, when they make the value up.
   pub(crate) fn pixels_and_percent(&self) -> Option<PixelsAndPercent> {
-    match *self.node {
-      CalculationNode::PixelsAndPercent(value) => Some(value),
+    let (node, zoom) = self.expression();
+    match *node {
+      CalculationNode::PixelsAndPercent(value) => Some(value.zoom(zoom)),
       _ => None,
     }
   }
 
   /// Blink's `Evaluate`, `basis` as 100%, a negative result as 0 in a non-negative range.
   pub(crate) fn evaluate(&self, basis: f32) -> f32 {
-    self.range.clamp(self.node.evaluate_value(basis, &[]))
+    let (node, zoom) = self.expression();
+    self
+      .range
+      .clamp(clamp_to_finite(node.evaluate(basis, zoom, &[])))
   }
 
   /// [`Self::evaluate`] of [`Self::zoom`], without holding the zoomed tree.
-  pub(crate) fn evaluate_zoomed(&self, basis: f32, factor: f64) -> f32 {
-    self
-      .range
-      .clamp(self.node.zoom(factor).evaluate_value(basis, &[]))
+  pub(crate) fn evaluate_zoomed(&self, basis: f32, factor: f32) -> f32 {
+    debug_assert!(!self.is_zoomed);
+    let result = if self.has_unfolded_arithmetic {
+      self.node.zoom(factor).evaluate_value(basis, &[])
+    } else {
+      clamp_to_finite(self.node.evaluate(basis, factor, &[]))
+    };
+    self.range.clamp(result)
   }
 
   /// Blink's `HasPercent`.
   pub(crate) fn has_percent(&self) -> bool {
-    self.node.has_percent()
+    self.expression().0.has_percent()
   }
 
   /// Blink's `Zoom`: px scaled by `factor`.
-  pub(crate) fn zoom(&self, factor: f64) -> Self {
-    Self::new(self.node.zoom(factor), self.range)
+  pub(crate) fn zoom(&self, factor: f32) -> Self {
+    debug_assert!(!self.is_zoomed);
+    Self {
+      node: Arc::clone(&self.node),
+      zoom: factor,
+      range: self.range,
+      has_unfolded_arithmetic: self.has_unfolded_arithmetic,
+      is_zoomed: true,
+    }
   }
 
   /// The value with its sign flipped, Blink's `CreateSimplified` of a product by -1, in the range
   /// of every value.
   pub(crate) fn negate(&self) -> Self {
     let negated = CalculationNode::simplified(
-      vec![(*self.node).clone(), CalculationNode::Number(-1.0)],
+      vec![self.node().into_owned(), CalculationNode::Number(-1.0)],
       Operator::Multiply,
     );
 
@@ -428,6 +505,41 @@ impl CalculationValue {
 impl ToCss for CalculationValue {
   /// Blink's `CSSMathFunctionValue` of `CSSMathExpressionNode::Create(const CalculationValue&)`.
   fn to_css<W: Write>(&self, dest: &mut W) -> fmt::Result {
-    write_calculation(&self.node, dest)
+    write_calculation(&self.node(), dest)
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn zoom_shares_the_expression_and_preserves_the_zoomed_value() {
+    let px = |px| CalculationNode::PixelsAndPercent(PixelsAndPercent::pixels(px));
+    let percent = CalculationNode::PixelsAndPercent(PixelsAndPercent::percent(33.3));
+    let sum = CalculationNode::Operation(Operator::Add, vec![px(0.1), px(0.2)]);
+    for first in [px(0.3), sum] {
+      let node = CalculationNode::simplified(vec![first, percent.clone(), px(7.3)], Operator::Max);
+      let value = CalculationValue::new(node.clone(), ValueRange::NonNegative);
+      for factor in [1.0, 1.5, 2.0, 3.3] {
+        let zoomed = value.zoom(factor);
+        let expected = CalculationValue::new(node.zoom(factor), value.range);
+
+        assert!(Arc::ptr_eq(&value.node, &zoomed.node));
+        assert_eq!(zoomed, expected);
+        assert_eq!(zoomed.has_percent(), expected.has_percent());
+        assert_eq!(zoomed.to_css_string(), expected.to_css_string());
+        for basis in [0.0, 10.0, 150.0] {
+          assert_eq!(
+            zoomed.evaluate(basis).to_bits(),
+            expected.evaluate(basis).to_bits()
+          );
+          assert_eq!(
+            value.evaluate_zoomed(basis, factor).to_bits(),
+            expected.evaluate(basis).to_bits()
+          );
+        }
+      }
+    }
   }
 }

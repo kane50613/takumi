@@ -928,7 +928,10 @@ fn test_a_registered_gradient_name_starts_from_its_initial_value() {
   let child = ComputedStyle::from_parent(&parent);
 
   assert_eq!(
-    child.custom_properties.get("--tw-gradient-from-position"),
+    child
+      .custom_properties
+      .get("--tw-gradient-from-position")
+      .as_deref(),
     Some("0%")
   );
 }

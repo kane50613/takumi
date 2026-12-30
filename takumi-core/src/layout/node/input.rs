@@ -378,7 +378,7 @@ impl<'de> Visitor<'de> for NodeSeed<'_, '_> {
       {
         let mut attributes = metadata.attributes.unwrap_or_default().into_vec();
         attributes.push((self.tree.names.get("lang"), value));
-        metadata.attributes = Some(attributes.into_boxed_slice());
+        metadata.attributes = Some(sorted_attributes(attributes));
       }
     }
     let kind = match node_type.ok_or_else(|| Error::missing_field("type"))? {

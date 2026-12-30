@@ -3136,3 +3136,49 @@ fn tailwind_attribute_and_compound_variants() {
     assert_eq!(widths, expected, "{html}");
   }
 }
+
+// Searching the element's utilities one by one for each question is far too slow.
+#[test]
+fn many_utilities_reaching_many_elements_match() {
+  let tw: String = (0..3000)
+    .map(|i| format!("[[data-zz]_&>p]:pl-[{i}px] "))
+    .collect();
+  let rows = (0..300).map(|_| Node::container([]).with_tag_name("p"));
+  let rows = Node::container(rows.collect::<Vec<_>>()).with_tw(tw.parse().expect("tw parses"));
+  let result = measure_with_css(rows, "p { display: block }");
+
+  assert_eq!(result.children.len(), 300);
+}
+
+// Looking each name up in a list of the names in cycles is far too slow.
+#[test]
+fn many_variables_naming_themselves_are_dropped() {
+  let variables: String = (0..40_000)
+    .map(|i| format!("--v{i}:var(--v{i});"))
+    .collect();
+  let css = format!(".box {{ {variables} width: var(--v0, 120px) }}");
+  let result = measure_with_css(Node::container([block("box")]), &css);
+
+  assert_eq!(result.children[0].width, 120.0);
+}
+
+#[test]
+fn many_variables_reading_a_long_one_share_it() {
+  let mut variables = format!("--x0: {};", "a ".repeat(1_000));
+
+  for i in 1..=10 {
+    let previous = format!("var(--x{})", i - 1);
+
+    variables.push_str(&format!("--x{i}: {previous} {previous};"));
+  }
+  for i in 0..2_000 {
+    variables.push_str(&format!("--alias{i}: var(--x10) {i}px;"));
+  }
+
+  let css = format!(
+    ".box {{ {variables} --none: var(--alias7) var(--missing); --width: var(--none, 120px); width: var(--width) }}"
+  );
+  let result = measure_with_css(Node::container([block("box")]), &css);
+
+  assert_eq!(result.children[0].width, 120.0);
+}
