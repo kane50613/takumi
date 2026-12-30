@@ -12,7 +12,7 @@ use cssparser::{Parser, Token, match_ignore_ascii_case};
 use super::{absolute_color::AbsoluteColor, color_space::ColorSpace};
 use crate::{
   style::{
-    ColorInput, FromCss, MathExpr, ParseResult, ToCss, unexpected_token,
+    ColorInput, ComputedValue, FromCss, MathExpr, ParseResult, ToCss, unexpected_token,
     values::{
       math_expression::{
         ColorMathKind, MathFunction, clamp_double, numeric_value, parse_color_math,

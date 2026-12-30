@@ -5,7 +5,7 @@ use cssparser::{Parser, Token};
 use super::{AbsoluteColor, ColorInput, ColorInterpolationMethod};
 use crate::{
   style::{
-    FromCss, MathExpr, ParseResult, ToCss, ValueParser, unexpected_token,
+    ComputedValue, FromCss, MathExpr, ParseResult, ToCss, ValueParser, unexpected_token,
     values::{
       math_expression::{ColorMathKind, MathFunction, numeric_value, parse_color_math},
       number::NumericLiteral,
