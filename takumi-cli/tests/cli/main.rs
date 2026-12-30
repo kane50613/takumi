@@ -4,6 +4,8 @@ mod document;
 mod golden;
 mod listing;
 mod log;
+#[cfg(unix)]
+mod nesting;
 mod paint;
 mod pdf_bands;
 mod pdf_options;
