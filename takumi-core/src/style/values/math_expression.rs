@@ -10,7 +10,7 @@ mod types;
 pub(crate) use super::length::Unit;
 use arithmetic::{collect_in_order, first_operator};
 pub(crate) use parser::{
-  ColorMathKind, is_math_function, numeric_value, parse_angle, parse_color_math, parse_length,
+  ColorMathKind, MathFunction, numeric_value, parse_angle, parse_color_math, parse_length,
   parse_number, parse_percentage, parse_resolution, parse_time, parse_typed,
 };
 pub(crate) use types::Category;

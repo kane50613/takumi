@@ -462,9 +462,9 @@ impl<'r> PagedLayout<'r> {
     self.is_finished
   }
 
-  /// The layout as it is.
-  pub fn into_results(self) -> LayoutResults {
-    self.tree.into_results()
+  /// The layout as it is, and the page area of each page laid out.
+  pub fn into_results(self) -> (LayoutResults, PageSizes) {
+    (self.tree.into_results(), self.sizes)
   }
 }
 

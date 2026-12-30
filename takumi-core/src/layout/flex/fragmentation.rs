@@ -472,8 +472,11 @@ impl FlexLayoutAlgorithm<'_, '_> {
     let starts_row = !is_column
       && item == 0
       && token.is_none_or(|token| token.is_break_before && page.resumes_row);
-    let paged_item = self.pages.lines[line].items[item].clone();
-    let node = paged_item.node;
+    let PagedItem {
+      node,
+      offset: LogicalOffset { inline_offset, .. },
+      ..
+    } = self.pages.lines[line].items[item];
     let style = self.frame.tree.layout_style(node);
     let (mut offset, mut row_offset) = self.offset_on_page(entry, starts_row, page);
 
@@ -503,7 +506,7 @@ impl FlexLayoutAlgorithm<'_, '_> {
       self.move_next_line(line, row_growth[line]);
     }
 
-    let result = self.lay_out_item_on_page(entry, &paged_item, offset, page);
+    let result = self.lay_out_item_on_page(entry, offset, page);
 
     if page.early_break.is_none() && self.frame.space.has_block_fragmentation() {
       if starts_row && self.break_before_row_if_needed(line, row_offset, node, page)? {
@@ -568,7 +571,7 @@ impl FlexLayoutAlgorithm<'_, '_> {
     self.place(
       node,
       &entry.token,
-      LogicalOffset::new(paged_item.offset.inline_offset, offset),
+      LogicalOffset::new(inline_offset, offset),
       result,
     );
 
@@ -650,11 +653,11 @@ impl FlexLayoutAlgorithm<'_, '_> {
   fn lay_out_item_on_page(
     &mut self,
     entry: &Entry,
-    item: &PagedItem,
     offset: LayoutUnit,
     page: &Page,
   ) -> Rc<LayoutResult> {
     let line = &self.pages.lines[entry.line];
+    let item = &line.items[entry.item];
     let mut cross_size = line.cross_size;
 
     if !self.is_column

@@ -274,31 +274,107 @@ impl ConstraintSpace {
 
   /// Whether a box laid out in `self` lays out as in `other`, which may only measure it.
   pub(crate) fn lays_out_like(&self, other: &Self) -> bool {
-    *self
-      == Self {
-        cache_slot: self.cache_slot,
-        skip_measure_baselines: self.skip_measure_baselines,
-        ..other.clone()
-      }
+    self.agrees_apart_from_sizes(other)
+      && self.available_inline_size == other.available_inline_size
+      && self.available_block_size == other.available_block_size
+      && self.percentage_resolution_inline_size == other.percentage_resolution_inline_size
+      && self.percentage_resolution_block_size == other.percentage_resolution_block_size
+      && self.is_fixed_inline_size == other.is_fixed_inline_size
+      && self.is_fixed_block_size == other.is_fixed_block_size
+      && self.inline_auto_behavior == other.inline_auto_behavior
+      && self.block_auto_behavior == other.block_auto_behavior
+      && self.is_initial_block_size_indefinite == other.is_initial_block_size_indefinite
+      && self.table_cell_alignment_baseline == other.table_cell_alignment_baseline
   }
 
   /// Blink's `MaySkipLayout`, with the BFC position and the floats equal too: whether this space
   /// and `other` differ at most in the sizes `CalculateSizeBasedLayoutCacheStatus` compares.
   pub(crate) fn differs_only_in_size(&self, other: &Self) -> bool {
-    *self
-      == Self {
-        available_inline_size: self.available_inline_size,
-        available_block_size: self.available_block_size,
-        percentage_resolution_inline_size: self.percentage_resolution_inline_size,
-        percentage_resolution_block_size: self.percentage_resolution_block_size,
-        is_fixed_inline_size: self.is_fixed_inline_size,
-        is_fixed_block_size: self.is_fixed_block_size,
-        inline_auto_behavior: self.inline_auto_behavior,
-        block_auto_behavior: self.block_auto_behavior,
-        is_initial_block_size_indefinite: self.is_initial_block_size_indefinite,
-        table_cell_alignment_baseline: self.table_cell_alignment_baseline,
-        ..other.clone()
-      }
+    self.agrees_apart_from_sizes(other)
+      && self.cache_slot == other.cache_slot
+      && self.skip_measure_baselines == other.skip_measure_baselines
+  }
+
+  /// Whether every field but the sizes and the two that tell a measure apart is equal. It names
+  /// each field, so that a new one has to take a side.
+  fn agrees_apart_from_sizes(&self, other: &Self) -> bool {
+    let Self {
+      available_inline_size: _,
+      available_block_size: _,
+      percentage_resolution_inline_size: _,
+      percentage_resolution_block_size: _,
+      is_fixed_inline_size: _,
+      is_fixed_block_size: _,
+      inline_auto_behavior: _,
+      block_auto_behavior: _,
+      is_initial_block_size_indefinite: _,
+      table_cell_alignment_baseline: _,
+      cache_slot: _,
+      skip_measure_baselines: _,
+      bfc_offset,
+      direction,
+      line_clamp_data,
+      line_clamp_ancestor_chain,
+      is_line_clamp_clipped_float,
+      is_hidden_due_to_layout,
+      is_new_formatting_context,
+      is_table_cell,
+      is_restricted_block_size_table_cell,
+      is_restricted_block_size_table_cell_child,
+      exclusion_space,
+      margin_strut,
+      clearance_offset,
+      forced_bfc_block_offset,
+      optimistic_bfc_block_offset,
+      adjoining_object_types,
+      ancestor_has_clearance_past_adjoining_floats,
+      is_pushed_by_floats,
+      baseline_algorithm,
+      ignore_block_margins_for_stretch,
+      table_part,
+      grid_layout_subtree,
+      should_propagate_child_break_values,
+      #[cfg(feature = "fragmentation")]
+      block_fragmentation,
+      #[cfg(feature = "fragmentation")]
+      should_repeat,
+      #[cfg(feature = "fragmentation")]
+      page_name,
+    } = self;
+
+    #[cfg(feature = "fragmentation")]
+    if *block_fragmentation != other.block_fragmentation
+      || *should_repeat != other.should_repeat
+      || *page_name != other.page_name
+    {
+      return false;
+    }
+
+    *bfc_offset == other.bfc_offset
+      && *direction == other.direction
+      && *line_clamp_data == other.line_clamp_data
+      && *line_clamp_ancestor_chain == other.line_clamp_ancestor_chain
+      && *is_line_clamp_clipped_float == other.is_line_clamp_clipped_float
+      && *is_hidden_due_to_layout == other.is_hidden_due_to_layout
+      && *is_new_formatting_context == other.is_new_formatting_context
+      && *is_table_cell == other.is_table_cell
+      && *is_restricted_block_size_table_cell == other.is_restricted_block_size_table_cell
+      && *is_restricted_block_size_table_cell_child
+        == other.is_restricted_block_size_table_cell_child
+      && *exclusion_space == other.exclusion_space
+      && *margin_strut == other.margin_strut
+      && *clearance_offset == other.clearance_offset
+      && *forced_bfc_block_offset == other.forced_bfc_block_offset
+      && *optimistic_bfc_block_offset == other.optimistic_bfc_block_offset
+      && *adjoining_object_types == other.adjoining_object_types
+      && *ancestor_has_clearance_past_adjoining_floats
+        == other.ancestor_has_clearance_past_adjoining_floats
+      && *is_pushed_by_floats == other.is_pushed_by_floats
+      && *baseline_algorithm == other.baseline_algorithm
+      && *ignore_block_margins_for_stretch == other.ignore_block_margins_for_stretch
+      && *table_part == other.table_part
+      && *grid_layout_subtree == other.grid_layout_subtree
+      && *should_propagate_child_break_values == other.should_propagate_child_break_values
   }
 
   /// Blink's `AreBlockSizeConstraintsEqual`.

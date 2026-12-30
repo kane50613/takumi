@@ -89,13 +89,16 @@ pub enum RadialSize {
 }
 impl<'i> FromCss<'i> for RadialSize {
   fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
-    let ident = input.expect_ident()?;
-    match_ignore_ascii_case! { &ident,
+    let token = input.next()?;
+    let Token::Ident(ident) = token else {
+      return Err(unexpected_token!(token));
+    };
+    match_ignore_ascii_case! { ident,
       "closest-side" => Ok(RadialSize::ClosestSide),
       "farthest-side" => Ok(RadialSize::FarthestSide),
       "closest-corner" => Ok(RadialSize::ClosestCorner),
       "farthest-corner" => Ok(RadialSize::FarthestCorner),
-      _ => Err(unexpected_token!(&Token::Ident(ident.clone()))),
+      _ => Err(unexpected_token!(token)),
     }
   }
 

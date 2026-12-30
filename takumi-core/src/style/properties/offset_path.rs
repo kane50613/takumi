@@ -402,7 +402,7 @@ impl<'i> FromCss<'i> for OffsetShorthand {
 /// Blink's `ComputedStyle::CalculatePointAndTangentOnPath`: the point `distance` along `path` and
 /// the direction there, wrapping around a closed path and clamped to an open one. `scale` takes the
 /// path into the box.
-fn sample_path(path: &Path, scale: f32, distance: Length, zoom: f32) -> (Point<f32>, f32) {
+fn sample_path(path: &Path, scale: f32, distance: &Length, zoom: f32) -> (Point<f32>, f32) {
   let measure = PathMeasure::new(path);
   let length = measure.length();
   let distance = distance.used_px_unclamped(zoom, length * scale) / scale;
@@ -469,7 +469,7 @@ fn ray_length(start: Point<f32>, ray: &RayShape, size: Size<f32>) -> f32 {
 
 fn sample_ray(
   ray: &RayShape,
-  distance: Length,
+  distance: &Length,
   offset_position: &OffsetPosition,
   zoom: f32,
   border_box: Size<f32>,
@@ -501,7 +501,7 @@ impl OffsetPath {
   /// tangent direction (degrees).
   pub(crate) fn sample(
     &self,
-    distance: Length,
+    distance: &Length,
     offset_position: &OffsetPosition,
     zoom: f32,
     border_box: Size<f32>,
@@ -590,7 +590,7 @@ mod tests {
 
     OffsetPath::from_css_str(path)
       .unwrap()
-      .sample(distance, &OffsetPosition::Normal, 1.0, size)
+      .sample(&distance, &OffsetPosition::Normal, 1.0, size)
       .unwrap()
       .0
   }
@@ -662,7 +662,12 @@ mod tests {
     };
 
     let (point, tangent) = path
-      .sample(Length::Percentage(50.0), &OffsetPosition::Normal, 1.0, size)
+      .sample(
+        &Length::Percentage(50.0),
+        &OffsetPosition::Normal,
+        1.0,
+        size,
+      )
       .unwrap();
 
     assert!((point.x - 50.0).abs() < 0.5, "x = {}", point.x);
@@ -680,7 +685,7 @@ mod tests {
 
     let (point, _) = path
       .sample(
-        Length::Percentage(150.0),
+        &Length::Percentage(150.0),
         &OffsetPosition::Normal,
         1.0,
         size,
@@ -698,7 +703,12 @@ mod tests {
     };
 
     let (point, _) = path
-      .sample(Length::Percentage(50.0), &OffsetPosition::Normal, 2.0, size)
+      .sample(
+        &Length::Percentage(50.0),
+        &OffsetPosition::Normal,
+        2.0,
+        size,
+      )
       .unwrap();
 
     // The authored 100px line is CSS px; at dpr 2 its midpoint sits at 100 device px.
@@ -715,7 +725,7 @@ mod tests {
 
     // Start at center (100, 100); 0deg points up, so distance moves -y.
     let (point, _) = path
-      .sample(Length::Px(50.0), &OffsetPosition::Normal, 1.0, size)
+      .sample(&Length::Px(50.0), &OffsetPosition::Normal, 1.0, size)
       .unwrap();
 
     assert!((point.x - 100.0).abs() < 0.5, "x = {}", point.x);
@@ -732,7 +742,7 @@ mod tests {
 
     // Start at (0,0); 90deg points right, so distance moves +x.
     let (point, _) = path
-      .sample(Length::Px(30.0), &OffsetPosition::Normal, 1.0, size)
+      .sample(&Length::Px(30.0), &OffsetPosition::Normal, 1.0, size)
       .unwrap();
 
     assert!((point.x - 30.0).abs() < 0.5, "x = {}", point.x);

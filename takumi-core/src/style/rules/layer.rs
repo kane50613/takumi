@@ -1,6 +1,5 @@
 use std::{
   collections::HashMap,
-  collections::hash_map::Entry,
   sync::atomic::{AtomicUsize, Ordering},
 };
 
@@ -43,20 +42,20 @@ pub(crate) type LayerPath = Vec<LayerName>;
 /// naming a deeper layer is invalid, where Blink has no limit.
 pub(super) const MAX_LAYER_DEPTH: usize = 64;
 
-/// The cascade layer tree, each layer's direct sublayers in the order they first appear, as Blink's
-/// `CascadeLayer` holds them. Layer 0 is the implicit outer layer.
-pub(super) struct LayerTree {
-  pub(super) sublayers: Vec<Vec<usize>>,
-  /// The sublayer of a layer by its name.
-  pub(super) by_name: HashMap<(usize, LayerName), usize>,
+/// Blink's `CascadeLayer`: a layer's direct sublayers.
+#[derive(Default)]
+struct Layer {
+  /// In the order they first appear.
+  sublayers: Vec<usize>,
+  by_name: HashMap<LayerName, usize>,
 }
+
+/// The cascade layer tree. Layer 0 is the implicit outer layer.
+pub(super) struct LayerTree(Vec<Layer>);
 
 impl Default for LayerTree {
   fn default() -> Self {
-    Self {
-      sublayers: vec![Vec::new()],
-      by_name: HashMap::new(),
-    }
+    Self(vec![Layer::default()])
   }
 }
 
@@ -66,14 +65,15 @@ impl LayerTree {
     let mut layer = 0;
 
     for name in path {
-      layer = match self.by_name.entry((layer, name.clone())) {
-        Entry::Occupied(entry) => *entry.get(),
-        Entry::Vacant(entry) => {
-          let sublayer = self.sublayers.len();
+      layer = match self.0[layer].by_name.get(name) {
+        Some(&sublayer) => sublayer,
+        None => {
+          let sublayer = self.0.len();
+          let parent = &mut self.0[layer];
 
-          entry.insert(sublayer);
-          self.sublayers[layer].push(sublayer);
-          self.sublayers.push(Vec::new());
+          parent.by_name.insert(name.clone(), sublayer);
+          parent.sublayers.push(sublayer);
+          self.0.push(Layer::default());
           sublayer
         }
       };
@@ -84,14 +84,14 @@ impl LayerTree {
   /// Each layer's order, after its sublayers', as Blink's `ComputeLayerOrder` numbers the tree.
   /// The outer layer's is the count of the others.
   pub(super) fn orders(&self) -> Vec<usize> {
-    let mut orders = vec![0; self.sublayers.len()];
+    let mut orders = vec![0; self.0.len()];
     let mut next = 0;
     let mut stack = vec![(0, 0)];
 
     while let Some(top) = stack.last_mut() {
       let (layer, child) = *top;
 
-      match self.sublayers[layer].get(child) {
+      match self.0[layer].sublayers.get(child) {
         Some(&sublayer) => {
           top.1 += 1;
           stack.push((sublayer, 0));

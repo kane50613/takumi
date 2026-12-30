@@ -379,14 +379,11 @@ fn parse_amount<'i>(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Percenta
   }
 
   let start = input.state();
-  let token = input.next()?.clone();
-
-  input.reset(&start);
-
   let amount = PercentageNumber::from_css(input)?;
 
   if amount.0 < 0.0 {
-    return Err(unexpected_token!(PercentageNumber, &token));
+    input.reset(&start);
+    return Err(unexpected_token!(PercentageNumber, input.next()?));
   }
 
   Ok(amount)

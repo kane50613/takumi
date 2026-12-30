@@ -13,8 +13,8 @@ use crate::style::values::math_functions::sin_cos_degrees;
 use crate::{
   geometry::Point,
   style::{
-    Color, ColorInput, ColorInterpolationMethod, ComputedValue, FromCss, Length, ParseResult,
-    SizingContext, ToCss, ValueParser, impl_css_enum, is_math_function, lerp, parse_angle,
+    Color, ColorInput, ColorInterpolationMethod, ComputedValue, FromCss, Length, MathFunction,
+    ParseResult, SizingContext, ToCss, ValueParser, impl_css_enum, lerp, parse_angle,
     unexpected_token,
   },
 };
@@ -464,10 +464,8 @@ impl<'i> FromCss<'i> for Angle {
     let token = input.next()?;
 
     match token {
-      Token::Function(function) if is_math_function(function) => {
-        let function = function.clone();
-
-        parse_angle(&function, input).map(Angle::new)
+      Token::Function(name) if let Some(function) = MathFunction::from_name(name) => {
+        parse_angle(function, input).map(Angle::new)
       }
       Token::Number { value, .. } => Ok(Angle::new(*value)),
       Token::Dimension { value, unit, .. } => match unit.as_ref() {

@@ -2,14 +2,14 @@
 
 use cssparser::{ParseError as CssParseError, Parser, Token};
 
-use crate::style::{ParseResult, is_math_function, parse_number, parse_percentage};
+use crate::style::{MathFunction, ParseResult, parse_number, parse_percentage};
 
 /// Parses a `calc(...)` that must reduce to a unitless number.
 pub(crate) fn parse_calc_number_expression<'i>(input: &mut Parser<'i>) -> ParseResult<'i, f32> {
-  let token = input.next()?.clone();
-
-  match &token {
-    Token::Function(function) if is_math_function(function) => parse_number(function, input),
+  match input.next()? {
+    Token::Function(name) if let Some(function) = MathFunction::from_name(name) => {
+      parse_number(function, input)
+    }
     _ => Err(CssParseError::unexpected_token()),
   }
 }
@@ -24,11 +24,11 @@ pub(crate) fn parse_number_value<'i>(input: &mut Parser<'i>) -> ParseResult<'i, 
 
 /// A `<percentage>`, or a math function that reduces to one, as a fraction.
 pub(crate) fn parse_percentage_value<'i>(input: &mut Parser<'i>) -> ParseResult<'i, f32> {
-  let token = input.next()?.clone();
-
-  match token {
-    Token::Percentage { unit_value, .. } => Ok(unit_value),
-    Token::Function(name) if is_math_function(&name) => parse_percentage(&name, input),
+  match input.next()? {
+    Token::Percentage { unit_value, .. } => Ok(*unit_value),
+    Token::Function(name) if let Some(function) = MathFunction::from_name(name) => {
+      parse_percentage(function, input)
+    }
     _ => Err(CssParseError::unexpected_token()),
   }
 }

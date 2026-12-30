@@ -1108,7 +1108,7 @@ mod matching_tests {
     let data = style.inherit(&ComputedStyle::default()).box_data;
 
     [&data.width, &data.height].map(|length| match length.as_length() {
-      Some(Length::Px(px)) => px,
+      Some(Length::Px(px)) => *px,
       _ => 0.0,
     })
   }
