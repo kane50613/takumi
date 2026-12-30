@@ -37,7 +37,7 @@ jobs:
           # The toolchain the wasm builds pin, since `cargo fuzz` needs a nightly.
           toolchain: nightly-2026-12-25
           binstall: cargo-fuzz
-          stage: test
+          cache: true
 
       # The binstalled `cargo fuzz` defaults to musl, whose static libc AddressSanitizer refuses.
       - name: Check
