@@ -3,7 +3,7 @@
 use std::mem::take;
 
 use takumi_core::{
-  geometry::{PathCommand, Point, Size},
+  geometry::{PathCommand, Point, Rect, Size},
   layout::{
     border::BorderProperties,
     inline::{ImageGlyph, TextFragment},
@@ -11,7 +11,7 @@ use takumi_core::{
   },
   painter::{
     BoxBorderPainter, BoxFrame, FillShape, GlyphDevice, GlyphFill, LayerBounds, LineItem,
-    PaintDevice, ShadowShape, StripBackground, StrokeStyle, UNBOUNDED,
+    PaintDevice, ShadowShape, StripBackground, StrokeStyle, UNBOUNDED, page_area,
   },
   path::{Path, Stroke as PathStroke},
   shadow::SizedShadow,
@@ -596,6 +596,13 @@ impl PaintDevice for PdfDevice<'_, '_, '_, '_> {
 
   fn transform(&self) -> Affine {
     Affine::scale(PT_PER_PX.recip(), PT_PER_PX.recip()) * self.surface.page_transform()
+  }
+
+  fn visible_area(&self, transform: Affine) -> Option<Rect<f32>> {
+    page_area(
+      self.surface.page_size().map(|side| side / PT_PER_PX),
+      self.transform() * self.shadow_moved(transform),
+    )
   }
 
   fn fill_shape(&mut self, shape: &FillShape, color: Color, transform: Affine) {

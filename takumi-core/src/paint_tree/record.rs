@@ -15,12 +15,12 @@ use crate::resources::image::to_data_url;
 use crate::{
   context::BoxStyle,
   error::Result,
-  geometry::{ComputedLayout, PathCommand, Point, Size},
+  geometry::{ComputedLayout, PathCommand, Point, Rect, Size},
   layout::{border::BorderProperties, inline::TextFragment},
   painter::{
     BoxBorderPainter, BoxFrame, BoxPainter, CellArea, CellBackground, FillShape, GlyphDevice,
     GlyphFill, LayerBounds, PaintDevice, PaintRole, ShadowShape, StripBackground, StrokeStyle,
-    TableDecorations, TextClip,
+    TableDecorations, TextClip, page_area,
   },
   path_data::path_data,
   resources::glyph::ResolvedBitmapGlyph,
@@ -53,13 +53,16 @@ pub(super) struct Recorder {
   runs: Vec<usize>,
   /// Maps the node's space onto the page.
   transform: Affine,
+  /// The size of the page.
+  page: Size<f32>,
 }
 
 impl Recorder {
-  /// A recorder for a box or image whose space `transform` maps onto the page.
-  pub(super) fn new(transform: Affine) -> Self {
+  /// A recorder for a box or image whose space `transform` maps onto a page of `page` pixels.
+  pub(super) fn new(page: Size<f32>, transform: Affine) -> Self {
     Self {
       transform,
+      page,
       drawables: Vec::new(),
       role: Role::Background,
       clips: Vec::new(),
@@ -70,11 +73,11 @@ impl Recorder {
   }
 
   /// A recorder for a text node holding the block's runs `runs`, in order, its space mapped onto
-  /// the page by `transform`.
-  pub(super) fn text(transform: Affine, runs: Vec<usize>) -> Self {
+  /// a page of `page` pixels by `transform`.
+  pub(super) fn text(page: Size<f32>, transform: Affine, runs: Vec<usize>) -> Self {
     Self {
       runs,
-      ..Self::new(transform)
+      ..Self::new(page, transform)
     }
   }
 
@@ -214,6 +217,10 @@ fn shadow_offset(shadow: &SizedShadow) -> PaintPoint {
 impl PaintDevice for Recorder {
   fn transform(&self) -> Affine {
     self.transform
+  }
+
+  fn visible_area(&self, transform: Affine) -> Option<Rect<f32>> {
+    page_area(self.page, self.transform * self.shadow_moved(transform))
   }
 
   fn set_role(&mut self, role: PaintRole) {
@@ -413,7 +420,7 @@ impl Recorder {
   /// Records what `content` draws as a [`Drawable::Masked`] showing only where `mask` draws.
   fn with_painted_mask(&mut self, mask: impl FnOnce(&mut Self), content: impl FnOnce(&mut Self)) {
     let role = self.role;
-    let mut recorder = Recorder::new(self.transform);
+    let mut recorder = Recorder::new(self.page, self.transform);
 
     mask(&mut recorder);
 

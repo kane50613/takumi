@@ -163,6 +163,17 @@ fn an_empty_block_in_inline_leaves_an_empty_line() {
   );
 }
 
+/// A `display: contents` element has no box, and its text still breaks by its `white-space`.
+#[test]
+fn text_of_a_contents_element_breaks_by_its_own_style() {
+  let tree = render_tree(
+    [Node::container([Node::text("\t\tab")]).with_class_name("contents")],
+    ".contents { display: contents; white-space: break-spaces }",
+  );
+
+  assert_eq!(texts(break_lines(tree.root(), 8.0)), ["\t", "\t", "ab"]);
+}
+
 #[test]
 fn single_node() {
   let tree = render_tree([Node::text("123 456 789")], "");
@@ -189,6 +200,19 @@ fn overflow_tab() {
   );
 
   assert_eq!(texts(break_lines(tree.root(), 60.0)), ["12345\t\t", "678"]);
+}
+
+/// Each tab of a run that wraps before every one of them is as wide as on a line of its own.
+#[test]
+fn tabs_keep_their_width_on_every_line() {
+  let tree = render_tree(
+    [Node::text("\t".repeat(9))],
+    ".container { tab-size: 8; white-space: break-spaces }",
+  );
+  let broken = break_lines_with_state(tree.root(), 90.0);
+
+  assert_eq!(broken.lines.len(), 9);
+  assert!(broken.widths.iter().all(|&width| width == broken.widths[0]));
 }
 
 #[test]

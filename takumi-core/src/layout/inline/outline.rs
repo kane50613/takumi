@@ -1,7 +1,7 @@
 //! Outlines of inline elements: the rects of each element's line fragments and the boxes inside
 //! them, and the right-angle path around their union.
 
-use std::{cmp::Reverse, collections::VecDeque, ops::Range};
+use std::{cmp::Reverse, ops::Range};
 
 use rustc_hash::FxHashMap;
 
@@ -450,209 +450,276 @@ impl ElementOutlineRects {
   }
 }
 
-/// A band of a region: the rows from `top` to `bottom`, and the runs they cover, left to right.
-struct RegionBand {
-  top: i32,
-  bottom: i32,
-  runs: Vec<(i32, i32)>,
+/// Which columns of a sweep down the page some rect covers: a segment tree over the columns
+/// between the rects' vertical edges, counting for each node the rects that cover all of it.
+struct Coverage {
+  /// The edges the columns lie between, left to right.
+  edges: Vec<i32>,
+  nodes: Vec<CoverageNode>,
 }
 
-impl RegionBand {
-  /// The union of `rects` (left, top, right, bottom) as bands down the page, in the canonical form
-  /// of Skia's `SkRegion`: runs that touch merged, and a band that repeats the runs of the band
-  /// right above merged into it.
-  fn of(rects: &[[i32; 4]]) -> Vec<Self> {
-    let mut edges: Vec<i32> = rects.iter().flat_map(|rect| [rect[1], rect[3]]).collect();
-    let mut by_top: Vec<&[i32; 4]> = rects.iter().collect();
+#[derive(Clone, Copy, Default)]
+struct CoverageNode {
+  rects: u32,
+  /// Whether some column below is covered, and whether every one is, by this node or those under it.
+  any: bool,
+  all: bool,
+}
 
+impl Coverage {
+  fn new(mut edges: Vec<i32>) -> Self {
     edges.sort_unstable();
     edges.dedup();
-    sort_by_key(&mut by_top, |rect| rect[1]);
 
-    let mut entering = by_top.into_iter().peekable();
-    let mut active: Vec<&[i32; 4]> = Vec::new();
-    let mut bands: Vec<Self> = Vec::new();
+    let columns = edges.len().saturating_sub(1).next_power_of_two();
 
-    for band in edges.windows(2) {
-      let (top, bottom) = (band[0], band[1]);
+    Self {
+      edges,
+      nodes: vec![CoverageNode::default(); 2 * columns],
+    }
+  }
 
-      while let Some(rect) = entering.next_if(|rect| rect[1] <= top) {
-        active.push(rect);
-      }
-      active.retain(|rect| rect[3] > top);
+  /// The columns from `left` to `right`, both among the edges.
+  fn columns(&self, left: i32, right: i32) -> Range<usize> {
+    let column = |x: i32| self.edges.partition_point(|&edge| edge < x);
 
-      let mut spans: Vec<(i32, i32)> = active.iter().map(|rect| (rect[0], rect[2])).collect();
+    column(left)..column(right)
+  }
 
-      spans.sort_unstable();
+  /// The node that covers every column, with its columns.
+  fn root(&self) -> (usize, Range<usize>) {
+    (1, 0..self.nodes.len() / 2)
+  }
 
-      let mut runs: Vec<(i32, i32)> = Vec::with_capacity(spans.len());
+  /// Covers the columns from `left` to `right` once more and hands `uncovered` those no rect
+  /// covered before, left to right.
+  fn enter(&mut self, left: i32, right: i32, uncovered: &mut impl FnMut(i32, i32)) {
+    let columns = self.columns(left, right);
 
-      for (left, right) in spans {
-        match runs.last_mut() {
-          Some(run) if left <= run.1 => run.1 = run.1.max(right),
-          _ => runs.push((left, right)),
-        }
-      }
+    self.visit_uncovered(self.root(), &columns, uncovered);
+    self.change(self.root(), &columns, &|rects| *rects += 1);
+  }
 
-      if runs.is_empty() {
-        continue;
-      }
-      if let Some(above) = bands.last_mut()
-        && above.bottom == top
-        && above.runs == runs
-      {
-        above.bottom = bottom;
-        continue;
-      }
-      bands.push(Self { top, bottom, runs });
+  /// Takes back one [`Self::enter`] and hands `uncovered` the columns no rect covers after.
+  fn leave(&mut self, left: i32, right: i32, uncovered: &mut impl FnMut(i32, i32)) {
+    let columns = self.columns(left, right);
+
+    self.change(self.root(), &columns, &|rects| *rects -= 1);
+    self.visit_uncovered(self.root(), &columns, uncovered);
+  }
+
+  fn visit_uncovered(
+    &self,
+    (node, held): (usize, Range<usize>),
+    columns: &Range<usize>,
+    visit: &mut impl FnMut(i32, i32),
+  ) {
+    let (start, end) = (held.start.max(columns.start), held.end.min(columns.end));
+    let CoverageNode { any, all, .. } = self.nodes[node];
+
+    if start >= end || all {
+      return;
+    }
+    if !any {
+      return visit(self.edges[start], self.edges[end]);
     }
 
-    bands
+    let middle = usize::midpoint(held.start, held.end);
+
+    self.visit_uncovered((2 * node, held.start..middle), columns, visit);
+    self.visit_uncovered((2 * node + 1, middle..held.end), columns, visit);
+  }
+
+  fn change(
+    &mut self,
+    (node, held): (usize, Range<usize>),
+    columns: &Range<usize>,
+    count: &impl Fn(&mut u32),
+  ) {
+    if held.start >= columns.end || columns.start >= held.end {
+      return;
+    }
+
+    let is_leaf = held.len() == 1;
+
+    if columns.start <= held.start && held.end <= columns.end {
+      count(&mut self.nodes[node].rects);
+    } else {
+      let middle = usize::midpoint(held.start, held.end);
+
+      self.change((2 * node, held.start..middle), columns, count);
+      self.change((2 * node + 1, middle..held.end), columns, count);
+    }
+
+    let (left, right) = if is_leaf {
+      Default::default()
+    } else {
+      (self.nodes[2 * node], self.nodes[2 * node + 1])
+    };
+    let covered = self.nodes[node].rects > 0;
+
+    self.nodes[node].any = covered || left.any || right.any;
+    self.nodes[node].all = covered || (left.all && right.all);
   }
 }
 
-/// A vertical edge of a region's boundary, from `y0` to `y1`, as Skia's `SkRegion_path.cpp`
-/// links them.
+/// A horizontal edge of a region's boundary: the columns from `left` to `right` are covered on one
+/// side of it only, below it when the region `starts` there.
 #[derive(Clone, Copy)]
+struct RegionStep {
+  left: i32,
+  right: i32,
+  starts: bool,
+}
+
+/// A vertical edge of a region's boundary.
 struct RegionEdge {
   x: i32,
-  y0: i32,
-  y1: i32,
-  /// Whether an edge already leads into `y0`, and whether this one already leads out of `y1`.
-  linked: (bool, bool),
+  top: i32,
+  bottom: i32,
+  /// Whether the region lies to its right, which a clockwise contour climbs.
+  climbs: bool,
+  /// The edge the contour goes on to.
   next: usize,
+}
+
+impl RegionEdge {
+  /// Where a contour enters it and where it leaves it.
+  fn ends(&self) -> (i32, i32) {
+    if self.climbs {
+      (self.bottom, self.top)
+    } else {
+      (self.top, self.bottom)
+    }
+  }
 }
 
 /// The contours around the union of `rects` (left, top, right, bottom), each the points a path
 /// visits before it closes, clockwise around the region and counter-clockwise around its holes, as
 /// Skia's `SkRegion::getBoundaryPath` traces them. Follows Skia under the notice in
 /// LICENSE-CHROMIUM.
+///
+/// Skia cuts the region into bands and links the vertical edges of each. At a row where bands meet
+/// it links them in pairs from left to right, which joins an edge that goes on to itself, so only
+/// the columns that change there have edges to link.
 fn region_boundary(rects: &[[i32; 4]]) -> Vec<Vec<Point<f32>>> {
-  let bands = RegionBand::of(rects);
+  let mut coverage = Coverage::new(rects.iter().flat_map(|rect| [rect[0], rect[2]]).collect());
+  let mut sides: Vec<(i32, bool, [i32; 2])> = rects
+    .iter()
+    .flat_map(|&[left, top, right, bottom]| {
+      [(top, false, [left, right]), (bottom, true, [left, right])]
+    })
+    .collect();
+  let mut edges: Vec<RegionEdge> = Vec::new();
+  // The edges the row above ends with, by where they stand.
+  let mut open: FxHashMap<i32, usize> = FxHashMap::default();
+  let mut steps: Vec<RegionStep> = Vec::new();
+
+  // The rects that start at a row come before those that end there, so no column changes twice.
+  sides.sort_unstable();
+  for row in sides.chunk_by(|a, b| a.0 == b.0) {
+    let y = row[0].0;
+
+    steps.clear();
+    for &(_, ends, [left, right]) in row {
+      let mut step = |left, right| {
+        steps.push(RegionStep {
+          left,
+          right,
+          starts: !ends,
+        });
+      };
+
+      if ends {
+        coverage.leave(left, right, &mut step);
+      } else {
+        coverage.enter(left, right, &mut step);
+      }
+    }
+    sort_by_key(&mut steps, |step| step.left);
+    steps.dedup_by(|step, before| {
+      let joins = step.starts == before.starts && step.left == before.right;
+
+      if joins {
+        before.right = step.right;
+      }
+      joins
+    });
+
+    for &RegionStep {
+      left,
+      right,
+      starts,
+    } in &steps
+    {
+      // The edge at `x` ends at this row when one comes down to it, or else starts here. Second,
+      // whether a contour leaves it at the row.
+      let mut meet = |x: i32, climbs: bool| match open.remove(&x) {
+        Some(edge) => {
+          edges[edge].bottom = y;
+          (edge, !edges[edge].climbs)
+        }
+        None => {
+          open.insert(x, edges.len());
+          edges.push(RegionEdge {
+            x,
+            top: y,
+            bottom: y,
+            climbs,
+            next: usize::MAX,
+          });
+          (edges.len() - 1, climbs)
+        }
+      };
+      let (first, leaves_first) = meet(left, starts);
+      let (second, _) = meet(right, !starts);
+
+      if leaves_first {
+        edges[first].next = second;
+      } else {
+        edges[second].next = first;
+      }
+    }
+  }
+
   let point = |x: i32, y: i32| Point {
     x: x as f32,
     y: y as f32,
   };
 
-  if let [RegionBand { top, bottom, runs }] = &bands[..]
-    && let [(left, right)] = runs[..]
-  {
+  if let [left, right] = &edges[..] {
     return vec![vec![
-      point(left, *top),
-      point(right, *top),
-      point(right, *bottom),
-      point(left, *bottom),
+      point(left.x, left.top),
+      point(right.x, right.top),
+      point(right.x, right.bottom),
+      point(left.x, left.bottom),
     ]];
   }
 
-  let mut edges: Vec<RegionEdge> = Vec::new();
-
-  for RegionBand { top, bottom, runs } in &bands {
-    for &(left, right) in runs {
-      let edge = |x, y0, y1| RegionEdge {
-        x,
-        y0,
-        y1,
-        linked: (false, false),
-        next: usize::MAX,
-      };
-
-      edges.push(edge(left, *bottom, *top));
-      edges.push(edge(right, *top, *bottom));
-    }
-  }
-  sort_by_key(&mut edges, |edge| (edge.x, edge.y0.min(edge.y1)));
-
-  // `find_link`: an edge into each edge's `y0` and out of its `y1`, the first after it, which the
-  // edges ending and starting at each y find without Skia's scan.
-  let mut ending: FxHashMap<i32, VecDeque<usize>> = FxHashMap::default();
-  let mut starting: FxHashMap<i32, VecDeque<usize>> = FxHashMap::default();
-
-  for (index, edge) in edges.iter().enumerate() {
-    ending.entry(edge.y1).or_default().push_back(index);
-    starting.entry(edge.y0).or_default().push_back(index);
-  }
-
-  for base in 0..edges.len() {
-    let RegionEdge { y0, y1, linked, .. } = edges[base];
-    if !linked.0
-      && let Some(into) = first_free(ending.get_mut(&y0), base, &edges, |edge| edge.linked.1)
-    {
-      edges[into].next = base;
-      edges[into].linked.1 = true;
-    }
-    if !linked.1
-      && let Some(out) = first_free(starting.get_mut(&y1), base, &edges, |edge| edge.linked.0)
-    {
-      edges[base].next = out;
-      edges[out].linked.0 = true;
-    }
-    edges[base].linked = (true, true);
-  }
-
-  // `extract_path`: each contour from the first edge not yet traced, a horizontal run joining one
-  // edge to the next unless they continue each other.
-  let mut used = vec![false; edges.len()];
+  // `extract_path`: each contour from its leftmost edge, the highest of them.
+  let mut order: Vec<usize> = (0..edges.len()).collect();
+  let mut traced = vec![false; edges.len()];
   let mut contours = Vec::new();
-  let mut untraced = 0;
 
-  while let Some(base) = (untraced..edges.len()).find(|&edge| !used[edge]) {
-    untraced = base;
-    let mut previous = base;
-    let mut edge = edges[base].next;
-    let mut points = vec![point(edges[base].x, edges[base].y0)];
-    let mut closed = false;
+  sort_by_key(&mut order, |&edge| (edges[edge].x, edges[edge].top));
+  for base in order {
+    let mut points = Vec::new();
+    let mut edge = base;
 
-    used[base] = true;
-    // A region's edges always close back to `base`. A contour that reaches an unlinked or already
-    // traced edge instead comes from a degenerate band, and is dropped rather than followed.
-    for _ in 0..edges.len() {
-      let Some(&to) = edges.get(edge) else {
-        break;
-      };
-      let from = edges[previous];
+    while !traced[edge] {
+      let (from, to) = edges[edge].ends();
 
-      if from.x != to.x || from.y1 != to.y0 {
-        points.push(point(from.x, from.y1));
-        points.push(point(to.x, to.y0));
-      }
-      previous = edge;
-      edge = to.next;
-      used[previous] = true;
-      if edge == base {
-        closed = true;
-        break;
-      }
-      if edges.get(edge).is_some_and(|_| used[edge]) {
-        break;
-      }
+      traced[edge] = true;
+      points.push(point(edges[edge].x, from));
+      points.push(point(edges[edge].x, to));
+      edge = edges[edge].next;
     }
-    if closed {
-      points.push(point(edges[previous].x, edges[previous].y1));
+    if !points.is_empty() {
       contours.push(points);
     }
   }
 
   contours
-}
-
-/// The first edge in `queue` after `base` that `taken` leaves free. The edges it passes are never
-/// free again for a later base.
-fn first_free(
-  queue: Option<&mut VecDeque<usize>>,
-  base: usize,
-  edges: &[RegionEdge],
-  taken: fn(&RegionEdge) -> bool,
-) -> Option<usize> {
-  let queue = queue?;
-
-  while queue
-    .front()
-    .is_some_and(|&edge| edge <= base || taken(&edges[edge]))
-  {
-    queue.pop_front();
-  }
-  queue.front().copied()
 }
 
 /// The contours of an outline path, each turning a right angle at every corner.
@@ -1035,8 +1102,8 @@ fn corner_radius(
 mod tests {
   use super::*;
 
-  /// Any set of non-empty rects, extreme ones included, traces to contours that close, and tracing
-  /// always ends.
+  /// Any set of non-empty rects, extreme ones included, traces to contours that close around the
+  /// points the rects hold, and tracing always ends.
   #[test]
   fn tracing_any_rects_ends_with_closed_contours() {
     let mut seed = 0x2545_f491_4f6c_dd1d_u64;
@@ -1062,10 +1129,47 @@ mod tests {
         })
         .collect();
 
-      for contour in region_boundary(&rects) {
+      let contours = region_boundary(&rects);
+
+      for contour in &contours {
         assert!(contour.len() >= 4, "{rects:?}");
       }
+      if round % 50 != 0 {
+        for (x, y) in (-20..32).flat_map(|x| (-20..32).map(move |y| (x, y))) {
+          let holds = |&[left, top, right, bottom]: &[i32; 4]| {
+            (left..right).contains(&x) && (top..bottom).contains(&y)
+          };
+
+          assert_eq!(
+            winding(&contours, x as f32 + 0.5, y as f32 + 0.5),
+            i32::from(rects.iter().any(holds)),
+            "around ({x}, {y}) of {rects:?}"
+          );
+        }
+      }
     }
+  }
+
+  /// How often `contours` wind clockwise around a point.
+  fn winding(contours: &[Vec<Point<f32>>], x: f32, y: f32) -> i32 {
+    contours
+      .iter()
+      .flat_map(|points| points.iter().zip(points.iter().cycle().skip(1)))
+      .filter(|(from, _)| from.x < x)
+      .map(|(from, to)| i32::from(to.y < y && y < from.y) - i32::from(from.y < y && y < to.y))
+      .sum()
+  }
+
+  /// Bars side by side, each starting and ending a row below the one before.
+  #[test]
+  fn overlapping_bars_trace_a_contour_each() {
+    let bars: Vec<[i32; 4]> = (0..4_000)
+      .map(|index| [index * 7, index, index * 7 + 1, index + 8_000])
+      .collect();
+    let contours = corners(&bars);
+
+    assert_eq!(contours.len(), bars.len());
+    assert!(contours.iter().all(|contour| contour.len() == 4));
   }
 
   fn corners(rects: &[[i32; 4]]) -> Vec<Vec<(f32, f32)>> {

@@ -928,6 +928,21 @@ fn a_hundred_thousand_positions_and_a_long_dash_array_end_within_the_budget() {
   assert!(draw_count(&ops) <= 100_000);
 }
 
+/// Each contour of a path draws every dot the pattern has before its first gap.
+#[test]
+fn dashes_count_toward_the_budget_once_for_each_contour() {
+  let dotted = |contours: usize, dashes: usize| {
+    ops(&format!(
+      r#"<path d="{}" stroke="black" stroke-linecap="round" stroke-dasharray="{}1000000000"/>"#,
+      "M0 0L1 1".repeat(contours),
+      "0 ".repeat(dashes)
+    ))
+  };
+
+  assert_eq!(draw_count(&dotted(10, 21)), 1);
+  assert_eq!(draw_count(&dotted(2000, 3999)), 0);
+}
+
 /// The `opacity` of a `tspan`, a `textPath`, or an `a` groups what its characters paint, as Blink
 /// paints each with its effects.
 #[test]

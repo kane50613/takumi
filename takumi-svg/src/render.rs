@@ -20,7 +20,7 @@ use takumi_core::{
     BackgroundClipArea, BoxBackground, BoxBorderPainter, BoxFrame, BoxPainter, CellArea,
     CellBackground, FillShape, GlyphDevice, GlyphFill, LayerBounds, MaskPaint, MaskStroke,
     OwnContent, PaintDevice, ShadowShape, StripBackground, StrokeStyle, TableDecorations, TextClip,
-    UNBOUNDED,
+    UNBOUNDED, page_area,
   },
   path_data::{edges_path_data, path_data},
   scene::Scene,
@@ -385,6 +385,13 @@ impl<'d> DocumentDevice<'d> {
 impl PaintDevice for DocumentDevice<'_> {
   fn transform(&self) -> Affine {
     self.doc.transform()
+  }
+
+  fn visible_area(&self, transform: Affine) -> Option<Rect<f32>> {
+    page_area(
+      self.doc.page(),
+      self.transform() * self.shadow_moved(transform),
+    )
   }
 
   fn fill_shape(&mut self, shape: &FillShape, color: Color, transform: Affine) {

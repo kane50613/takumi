@@ -190,7 +190,7 @@ impl<'s> Walker<'s> {
     // An inline layer's fragments paint its backgrounds, borders, and outline as its content, and
     // its `display: inline` box has no overflow to clip.
     let drawables = if node.paints_own_box() && !inline_layer {
-      Recorder::new(transform).decorations(&painter, text_clip, table)?
+      Recorder::new(self.scene.size, transform).decorations(&painter, text_clip, table)?
     } else {
       Vec::new()
     };
@@ -198,7 +198,7 @@ impl<'s> Walker<'s> {
       .pending_outline(Point::ZERO)
       .filter(|_| !inline_layer)
       .map(|pending| {
-        let mut recorder = Recorder::new(transform);
+        let mut recorder = Recorder::new(self.scene.size, transform);
 
         pending.paint(&mut recorder);
         recorder.finish()
@@ -384,7 +384,7 @@ impl<'s> Walker<'s> {
     } = *inline;
     let Point { x, y } = fragment.layout.location;
     let local = transform * Affine::translation(x, y);
-    let mut recorder = Recorder::new(local);
+    let mut recorder = Recorder::new(self.scene.size, local);
 
     // The fragment draws at the block's origin, so shift the frame to put it at its own.
     lines.paint_background(
@@ -429,7 +429,7 @@ impl<'s> Walker<'s> {
     let Some(outlines) = content.inline_outlines(&font_style, range) else {
       return;
     };
-    let mut recorder = Recorder::new(transform);
+    let mut recorder = Recorder::new(self.scene.size, transform);
 
     outlines.paint(Point::ZERO, |_| true, &mut recorder);
 
@@ -464,7 +464,11 @@ impl<'s> Walker<'s> {
     let layout = frame.layout;
     let context = &block.context;
     let runs = lines.runs();
-    let mut recorder = Recorder::text(transform, runs.iter().map(|run| run.index).collect());
+    let mut recorder = Recorder::text(
+      self.scene.size,
+      transform,
+      runs.iter().map(|run| run.index).collect(),
+    );
 
     lines.paint_glyphs(frame, &mut recorder);
 
@@ -649,7 +653,7 @@ impl<'s> Walker<'s> {
       }
       ChunkPart::Canvas | ChunkPart::CollapsedBorders => {
         let node = paint.resolve(&scene.boxes);
-        let mut recorder = Recorder::new(transform);
+        let mut recorder = Recorder::new(self.scene.size, transform);
         let size = if chunk.part == ChunkPart::Canvas {
           let Some(painter) = BoxPainter::of_canvas(paint, node) else {
             return Ok(());

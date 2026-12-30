@@ -163,12 +163,12 @@ impl ShapeResult {
     range: Range<usize>,
   ) -> Self {
     let font_data = font.primary_font_for_tab_size();
-    let mut position = Some(position);
-    let tabs = range.clone().map(|character| {
-      let width = font.tab_width(font_data.map(Rc::as_ref), tab_size, zoom, position.take());
-
-      (character, width)
-    });
+    let width = |position| font.tab_width(font_data.map(Rc::as_ref), tab_size, zoom, position);
+    let (first, later) = (width(Some(position)), width(None));
+    let start = range.start;
+    let tabs = range
+      .clone()
+      .map(|character| (character, if character == start { first } else { later }));
 
     Self::of_spaces(font_data.cloned(), direction, range, tabs)
   }
