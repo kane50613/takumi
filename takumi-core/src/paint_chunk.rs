@@ -200,7 +200,7 @@ impl<'s> OpenBox<'s> {
     let Some(order) = self.node.inline_outlines.as_ref().and_then(|outlines| {
       outlines
         .iter()
-        .find(|(order, _)| *order == child.subtree.start)
+        .find(|(order, _)| usize::from(*order) == child.subtree.start)
         .map(|&(_, order)| order)
     }) else {
       return;

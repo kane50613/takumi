@@ -11,7 +11,10 @@ use super::{
 use crate::{
   context::ResolvedStyle,
   geometry::{ComputedLayout, PathBuilder, PathCommand, Point, Rect, Size},
-  layout::{corner_shape::KAPPA, tree::RenderNode},
+  layout::{
+    corner_shape::KAPPA,
+    tree::{BoxId, BoxRef},
+  },
   layout_unit::UnitRect,
   sort_key::{sort_by, sort_by_key},
   style::{AbsoluteColor, Affine, BorderStyle, Sides, SpacePair},
@@ -73,7 +76,7 @@ impl InlineOutline {
 #[non_exhaustive]
 pub struct InlineOutlineRect {
   /// The element the rect belongs to, unique within its inline layout.
-  pub(crate) owner: usize,
+  pub(crate) owner: BoxId,
   /// Left edge in border-box space.
   pub(crate) x: f32,
   /// Top edge in border-box space.
@@ -89,7 +92,7 @@ pub struct InlineOutlineRect {
   /// The element's outline.
   pub(crate) outline: InlineOutline,
   /// The span whose layer paints the outline, none for the block's own content.
-  pub(crate) layer: Option<usize>,
+  pub(crate) layer: Option<BoxId>,
   /// Where the outline phase paints the element's outline.
   pub(crate) order: OutlineOrder,
 }
@@ -116,7 +119,7 @@ impl OutlineOrder {
   }
 
   /// Each block-in-inline among `lines`, with where the outline phase paints its outline.
-  pub(super) fn of_block_in_inlines(lines: &[LineBoxFragment<'_, '_>]) -> Vec<(usize, Self)> {
+  pub(super) fn of_block_in_inlines(lines: &[LineBoxFragment<'_, '_>]) -> Vec<(BoxId, Self)> {
     lines
       .iter()
       .enumerate()
@@ -127,7 +130,7 @@ impl OutlineOrder {
           .enumerate()
           .filter_map(move |(index, child)| match &child.content {
             LineContent::BlockInInline { node, .. } => {
-              Some((node.order, Self::new(line_index, index, 1)))
+              Some((node.id, Self::new(line_index, index, 1)))
             }
             _ => None,
           })
@@ -142,7 +145,7 @@ pub(super) struct OutlineBox {
   pub(super) line_index: usize,
   pub(super) child_index: usize,
   /// Its span, whose index follows the source order.
-  pub(super) span: usize,
+  pub(super) span: BoxId,
   pub(super) rect: UnitRect,
 }
 
@@ -151,7 +154,7 @@ impl OutlineBox {
   /// through its transform as Blink's `LocalToAncestorRect` maps it.
   pub(super) fn new(
     (line_index, child_index): (usize, usize),
-    node: &RenderNode,
+    node: BoxRef<'_>,
     origin: Point<f32>,
     Size { width, height }: Size<f32>,
   ) -> Option<Self> {
@@ -171,7 +174,7 @@ impl OutlineBox {
     Some(Self {
       line_index,
       child_index,
-      span: node.order,
+      span: node.id,
       rect: UnitRect::enclosing(rect),
     })
   }
@@ -187,7 +190,7 @@ impl InlineOutlineRect {
   /// order, as `LayoutBoxModelObject::AddOutlineRectsForNormalChildren` walks them.
   pub(super) fn collect(
     lines: &[LineBoxFragment<'_, '_>],
-    block: &RenderNode,
+    block: BoxRef<'_>,
     layout: ComputedLayout,
     boxes: &[OutlineBox],
   ) -> Vec<Self> {
@@ -201,7 +204,7 @@ impl InlineOutlineRect {
         )
       })
       .collect();
-    let mut fragments: FxHashMap<usize, Vec<(usize, Range<usize>)>> = FxHashMap::default();
+    let mut fragments: FxHashMap<BoxId, Vec<(usize, Range<usize>)>> = FxHashMap::default();
 
     for (line_index, line) in lines.iter().enumerate() {
       let children = &line.items;
@@ -213,7 +216,7 @@ impl InlineOutlineRect {
           let end = child_index + 1 + fragment.descendants;
 
           fragments
-            .entry(fragment.node.order)
+            .entry(fragment.node.id)
             .or_default()
             .push((line_index, child_index + 1..end));
         }
@@ -221,7 +224,7 @@ impl InlineOutlineRect {
     }
 
     // The rects of the boxes inside a span's fragments, in source order.
-    let boxes_inside = |span: usize| {
+    let boxes_inside = |span: BoxId| {
       let mut inside: Vec<&OutlineBox> = fragments
         .get(&span)
         .into_iter()
@@ -236,9 +239,9 @@ impl InlineOutlineRect {
       sort_by_key(&mut inside, |outline_box| outline_box.span);
       inside
     };
-    let mut first_fragments: FxHashMap<usize, (usize, usize)> = FxHashMap::default();
-    let mut paint_order: FxHashMap<usize, OutlineOrder> = FxHashMap::default();
-    let mut rects: FxHashMap<usize, Vec<Self>> = FxHashMap::default();
+    let mut first_fragments: FxHashMap<BoxId, (usize, usize)> = FxHashMap::default();
+    let mut paint_order: FxHashMap<BoxId, OutlineOrder> = FxHashMap::default();
+    let mut rects: FxHashMap<BoxId, Vec<Self>> = FxHashMap::default();
 
     // An empty line has no block offset, so its fragments add no rect of their own, but the first
     // fragment of a span may sit on one and add the boxes inside the span there.
@@ -261,22 +264,22 @@ impl InlineOutlineRect {
           .inline_decoration(layout.content_box_size().width);
 
         let first_fragment = *first_fragments
-          .entry(fragment.node.order)
+          .entry(fragment.node.id)
           .or_insert((line_index, child_index));
 
         // Blink paints an element's outline from its first fragment.
         if first_fragment == (line_index, child_index) {
           paint_order.insert(
-            fragment.node.order,
+            fragment.node.id,
             OutlineOrder::new(line_index, child_index, fragment.descendants + 1),
           );
         }
-        let order = paint_order[&fragment.node.order];
+        let order = paint_order[&fragment.node.id];
 
         let Some(outline) = decoration.outline.filter(|_| decoration.paints) else {
           continue;
         };
-        let layer = block.inline_layer(fragment.node.order);
+        let layer = block.inline_layer(fragment.node.id);
         let rounded = decoration
           .corners()
           .iter()
@@ -285,7 +288,7 @@ impl InlineOutlineRect {
           let radii = decoration.radii(width, height);
 
           Self {
-            owner: fragment.node.order,
+            owner: fragment.node.id,
             x,
             y,
             width,
@@ -307,7 +310,7 @@ impl InlineOutlineRect {
 
           rect(left, top, right - left, bottom - top)
         };
-        let owned = rects.entry(fragment.node.order).or_default();
+        let owned = rects.entry(fragment.node.id).or_default();
         let (width, height) = (
           fragment.size.inline_size.to_float(),
           fragment.size.block_size.to_float(),
@@ -336,7 +339,7 @@ impl InlineOutlineRect {
           // span's own fragment rects to the ancestor, which takumi leaves out.
           if let LineContent::InlineBox(nested) = &item.content {
             if nested.node.opens_inline() {
-              let id = nested.node.order;
+              let id = nested.node.id;
 
               if *first_fragments.entry(id).or_insert((line_index, index)) == (line_index, index) {
                 owned.extend(

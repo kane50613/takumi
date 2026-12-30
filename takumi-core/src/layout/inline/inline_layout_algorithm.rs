@@ -25,7 +25,6 @@ use super::{
 };
 use crate::{
   fonts::{font_height::FontHeight, shaping::shape_result_view::ShapeResultView},
-  geometry::NodeId,
   layout::{
     bfc_rect::BfcOffset,
     constraint_space::{AdjoiningObjectTypes, ConstraintSpace},
@@ -40,7 +39,7 @@ use crate::{
     layout_result::{LayoutResult as BoxLayoutResult, LayoutStatus},
     logical_rect::{LogicalOffset, LogicalSize},
     margin_strut::MarginStrut,
-    tree::{NodeOrigin, RenderNode},
+    tree::{BoxId, BoxRef, NodeOrigin},
   },
   layout_unit::LayoutUnit,
   style::{BlockEllipsis, Direction as TextDirection, TextAlign, TextOverflow, TextWrapStyle},
@@ -80,7 +79,7 @@ pub(crate) struct LineBoxFragment<'a, 'c> {
   /// Blink's `LinesUntilClamp`, after this line.
   pub(crate) lines_until_clamp: Option<i32>,
   /// Blink's `LineClampAfterLayoutObject` of a block-in-inline that stopped the line.
-  pub(crate) line_clamp_after_layout_object: Option<NodeId>,
+  pub(crate) line_clamp_after_layout_object: Option<BoxId>,
   /// Blink's `TextFitScale` of the line container.
   pub(crate) text_fit_scale: f32,
   /// `BfcBlockOffsetResolved` when the floats before the line moved, or when its block-in-inline
@@ -150,7 +149,7 @@ impl<'c> LineBoxFragment<'_, 'c> {
   /// The line's block-in-inline and its box layout, which Blink's `LayoutResultForPropagation`
   /// reads the line's break data off.
   #[cfg(feature = "fragmentation")]
-  pub(crate) fn block_in_inline(&self) -> Option<(&'c RenderNode, &Rc<BoxLayoutResult>)> {
+  pub(crate) fn block_in_inline(&self) -> Option<(BoxRef<'c>, &Rc<BoxLayoutResult>)> {
     self.items.iter().find_map(|child| match &child.content {
       LineContent::BlockInInline { node, result, .. } => Some((*node, result)),
       _ => None,
@@ -698,7 +697,7 @@ impl<'s, 'a, 'c> InlineLayoutAlgorithm<'s, 'a, 'c> {
     let item = &self.items_data.items[0];
     let mut line = LineInfo::new(
       self.items_data,
-      &self.node.block.context,
+      &self.node.block.get().context,
       self.items_data.base_direction,
       InlineItemTextIndex::default(),
     );
@@ -863,7 +862,7 @@ impl<'s, 'a, 'c> InlineLayoutAlgorithm<'s, 'a, 'c> {
 
   /// Blink's `GetLineClampState`.
   fn line_clamp_state(&self, line_info: &LineInfo<'a, 'c>) -> LineClampState {
-    let style = &self.node.block.context.style;
+    let style = &self.node.block.get().context.style;
 
     // Blink's `IsHidden`, which the standard `line-clamp` takumi parses turns on.
     if self.constraint_space.line_clamp_data.is_past_clamp_point() {
@@ -1150,7 +1149,7 @@ impl<'s, 'a, 'c> InlineLayoutAlgorithm<'s, 'a, 'c> {
   fn position_float(
     space: &ConstraintSpace,
     origin_bfc_block_offset: LayoutUnit,
-    node: &'c RenderNode,
+    node: BoxRef<'c>,
     exclusion_space: &mut ExclusionSpace,
     atomic_inline: &mut dyn AtomicInlineLayout<'c>,
   ) -> PositionedFloat {
@@ -1203,13 +1202,13 @@ mod tests {
         testing::{read_lines, render_tree, span},
       },
       node::Node,
-      tree::RenderNode,
+      tree::BoxRef,
     },
     layout_unit::LayoutUnit,
   };
 
   /// Each line's line-left offset, top, and inline size, then the text of its items.
-  fn layout_lines(block: &RenderNode, available_width: f32) -> Vec<String> {
+  fn layout_lines(block: BoxRef<'_>, available_width: f32) -> Vec<String> {
     read_lines(block, available_width, |data, lines| {
       lines
         .iter()
@@ -1242,7 +1241,7 @@ mod tests {
   }
 
   /// The tops of `block`'s line boxes, laid out 60px wide.
-  fn line_tops(block: &RenderNode) -> Vec<f32> {
+  fn line_tops(block: BoxRef<'_>) -> Vec<f32> {
     read_lines(block, 60.0, |_, lines| {
       lines
         .iter()
@@ -1262,7 +1261,7 @@ mod tests {
        .second { margin-top: 20px }",
     );
 
-    assert_eq!(line_tops(&block), [0.0, 60.0]);
+    assert_eq!(line_tops(block.root()), [0.0, 60.0]);
   }
 
   /// The margins before the first line box stay inside a new formatting context.
@@ -1273,7 +1272,7 @@ mod tests {
       ".first { display: block; height: 10px; margin-top: 20px }",
     );
 
-    assert_eq!(line_tops(&block), [20.0, 30.0]);
+    assert_eq!(line_tops(block.root()), [20.0, 30.0]);
   }
 
   /// Blink's `PlaceBlockInInline`: the block fills its line from the container's line-left edge,
@@ -1291,7 +1290,7 @@ mod tests {
     );
 
     assert_eq!(
-      layout_lines(&block, 60.0),
+      layout_lines(block.root(), 60.0),
       ["\"ab\" 24@0+12", "\"\" 0@10+60", "\"cd\" 24@30+12"]
     );
   }
@@ -1308,7 +1307,7 @@ mod tests {
       for text in ["a\u{2002}", "a\u{3000}", "a\u{3000}\u{3000}"] {
         let lines = |children: Vec<Node>| {
           layout_lines(
-            &render_tree(children, &format!(".container {{ {css} }}")),
+            render_tree(children, &format!(".container {{ {css} }}")).root(),
             60.0,
           )
         };
@@ -1327,7 +1326,7 @@ mod tests {
     let block = render_tree([Node::text("abc def")], "");
 
     assert_eq!(
-      layout_lines(&block, 30.0),
+      layout_lines(block.root(), 30.0),
       ["\"abc\" 0@0+18", "\"def\" 0@10+18"]
     );
   }
@@ -1337,8 +1336,8 @@ mod tests {
     let center = render_tree([Node::text("abc")], ".container { text-align: center }");
     let end = render_tree([Node::text("abc")], ".container { text-align: end }");
 
-    assert_eq!(layout_lines(&center, 60.0), ["\"abc\" 21@0+18"]);
-    assert_eq!(layout_lines(&end, 60.0), ["\"abc\" 42@0+18"]);
+    assert_eq!(layout_lines(center.root(), 60.0), ["\"abc\" 21@0+18"]);
+    assert_eq!(layout_lines(end.root(), 60.0), ["\"abc\" 42@0+18"]);
   }
 
   /// The two spaces of the first line take its 6px left; the last line aligns to the start.
@@ -1350,7 +1349,7 @@ mod tests {
     );
 
     assert_eq!(
-      layout_lines(&block, 54.0),
+      layout_lines(block.root(), 54.0),
       ["\"ab cd ef\" 0@0+54", "\"gh\" 0@10+12"]
     );
   }
@@ -1360,7 +1359,7 @@ mod tests {
     let block = render_tree([Node::text("abc def")], ".container { text-indent: 12px }");
 
     assert_eq!(
-      layout_lines(&block, 36.0),
+      layout_lines(block.root(), 36.0),
       ["\"abc\" 12@0+18", "\"def\" 0@10+18"]
     );
   }
@@ -1377,7 +1376,7 @@ mod tests {
     );
 
     assert_eq!(
-      layout_lines(&block, 42.0),
+      layout_lines(block.root(), 42.0),
       ["\"abc\" 18@0+18", "\"def\" 18@10+18", "\"ghi\" 0@20+18"]
     );
   }
@@ -1395,7 +1394,7 @@ mod tests {
     );
 
     assert_eq!(
-      layout_lines(&block, 48.0),
+      layout_lines(block.root(), 48.0),
       ["\"\" 18@-1+0", "\"abcdefg\" 0@15+42"]
     );
   }
@@ -1410,11 +1409,11 @@ mod tests {
     );
 
     assert_eq!(
-      layout_lines(&greedy, 66.0),
+      layout_lines(greedy.root(), 66.0),
       ["\"aaa bbb ccc\" 0@0+66", "\"d\" 0@10+6"]
     );
     assert_eq!(
-      layout_lines(&pretty, 66.0),
+      layout_lines(pretty.root(), 66.0),
       ["\"aaa bbb\" 0@0+42", "\"ccc d\" 0@10+30"]
     );
   }
@@ -1428,7 +1427,7 @@ mod tests {
     );
 
     assert_eq!(
-      layout_lines(&block, 66.0),
+      layout_lines(block.root(), 66.0),
       ["\"aaa bbb\" 0@0+42", "\"ccc d\" 0@10+30"]
     );
   }
@@ -1442,7 +1441,7 @@ mod tests {
     );
 
     assert_eq!(
-      layout_lines(&block, 66.0),
+      layout_lines(block.root(), 66.0),
       ["\"aaa bbb\" 0@0+42", "\"ccc d\" 0@10+30"]
     );
   }

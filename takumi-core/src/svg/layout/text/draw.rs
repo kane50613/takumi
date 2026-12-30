@@ -37,8 +37,8 @@ impl SvgLayout<'_> {
   ) {
     let cache = self.styles.root_context().resources.cache();
     let mut fonts = Vec::new();
-    for group in runs.chunk_by(|a, b| owner(a.node) == owner(b.node)) {
-      let span = &spans[owner(group[0].node)];
+    for group in runs.chunk_by(|a, b| owner(&a.node) == owner(&b.node)) {
+      let span = &spans[owner(&group[0].node)];
       if span.opacity <= 0. {
         continue;
       }

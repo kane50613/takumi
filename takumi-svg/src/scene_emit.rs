@@ -71,8 +71,8 @@ impl<'a> SceneEmitter<'a> {
   /// The box `paint` names, placed relative to `current`, with the transform its group needs
   /// beyond a translation.
   fn place(&self, paint: &NodePaint, current: Affine) -> Option<(PlacedBox<'a>, Affine)> {
-    let node = paint.resolve(&self.scene.root)?;
-    let layout = paint.layout(self.scene.results.view()).ok()?;
+    let node = paint.resolve(&self.scene.boxes);
+    let layout = paint.layout(&self.scene.results).ok()?;
     let relative = current.invert().unwrap_or(Affine::IDENTITY) * paint.transform;
     let (origin, group_transform) = if relative.only_translation() {
       (
@@ -142,25 +142,26 @@ impl ChunkWriter<'_, '_, '_> {
         ChunkPart::Decorations => {
           let scene = self.emitter.scene;
           let text_clip = TextClip::of(
-            &scene.root,
-            scene.results.view(),
+            &scene.boxes,
+            &scene.results,
             chunk.node,
             &placed.node.context,
           )
           .map_err(io::Error::other)?;
 
-          let table = TableDecorations::of(&scene.root, scene.results.view(), chunk.node)
+          let table = TableDecorations::of(&scene.boxes, &scene.results, chunk.node)
             .map_err(io::Error::other)?;
 
           placed.emit_decorations(text_clip.as_ref(), table, doc)?;
         }
-        ChunkPart::CollapsedBorders if placed.node.paints_collapsed_borders() => {
+        ChunkPart::CollapsedBorders => {
           let scene = self.emitter.scene;
           let mut result = Ok(());
 
           DocumentDevice::paint(doc, |device| {
             result = paint_collapsed_borders(
-              scene.results.view(),
+              placed.node,
+              &scene.results,
               chunk.node,
               placed.frame.translation(),
               None,
@@ -169,7 +170,6 @@ impl ChunkWriter<'_, '_, '_> {
           })?;
           result.map_err(io::Error::other)?;
         }
-        ChunkPart::CollapsedBorders => {}
         ChunkPart::Content => placed.emit_own_content(
           OwnContent::of_paint(self.emitter.scene.view(), placed.node, chunk.node),
           doc,

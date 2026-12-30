@@ -3,7 +3,10 @@
 use crate::{
   context::BoxStyle,
   geometry::{ComputedLayout, Point},
-  layout::intercept::{Spans, skip_ink_ranges},
+  layout::{
+    intercept::{Spans, skip_ink_ranges},
+    tree::BoxId,
+  },
   layout_unit::LayoutUnit,
   resources::{
     cache::Cache,
@@ -131,7 +134,7 @@ pub(crate) struct DecoratedLeaf {
   pub(crate) width: LayoutUnit,
   pub(crate) decorations: AppliedTextDecorations,
   /// The box whose text it holds, which its other fragments share.
-  pub(crate) object: Option<usize>,
+  pub(crate) object: Option<BoxId>,
   /// Whether its text runs right to left, which swaps its start and end.
   pub(crate) rtl: bool,
 }

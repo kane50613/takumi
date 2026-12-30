@@ -5,7 +5,7 @@
 use std::rc::Rc;
 
 use crate::{
-  geometry::{NodeId, Point},
+  geometry::Point,
   layout::{
     constraint_space::ConstraintSpace,
     fragmentation_layout_input::ChildBreakToken,
@@ -13,6 +13,7 @@ use crate::{
     table::{
       TableBreakTokenData, TableLayoutAlgorithm, constraint_space_data::TableConstraintSpaceData,
     },
+    tree::BoxId,
   },
   layout_unit::LayoutUnit,
 };
@@ -127,7 +128,7 @@ impl TableLayoutAlgorithm<'_, '_> {
   /// and it propagates no break values, to repeat on the next page when `may_repeat_again`.
   pub(super) fn lay_out_repeated_section(
     &mut self,
-    section: NodeId,
+    section: BoxId,
     space: &mut ConstraintSpace,
     token: &ChildBreakToken,
     may_repeat_again: bool,
@@ -307,7 +308,7 @@ impl TableLayoutAlgorithm<'_, '_> {
 
   pub(super) fn lay_out_repeated_section(
     &mut self,
-    section: NodeId,
+    section: BoxId,
     space: &mut ConstraintSpace,
     (): &ChildBreakToken,
     _: bool,

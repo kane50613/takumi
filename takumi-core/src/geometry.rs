@@ -508,32 +508,6 @@ impl ComputedLayout {
   }
 }
 
-/// Opaque identifier for a node within a computed layout tree.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct NodeId(usize);
-
-impl NodeId {
-  /// The root of any layout tree; construction always assigns it index 0.
-  pub const ROOT: Self = Self(0);
-
-  /// The node at `index` in its layout tree.
-  pub(crate) const fn new(index: usize) -> Self {
-    Self(index)
-  }
-}
-
-impl From<NodeId> for usize {
-  fn from(id: NodeId) -> Self {
-    id.0
-  }
-}
-
-impl From<NodeId> for u64 {
-  fn from(id: NodeId) -> Self {
-    id.0 as u64
-  }
-}
-
 /// How much space is available along one axis during layout.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum AvailableSpace {

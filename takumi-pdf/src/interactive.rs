@@ -3,14 +3,20 @@
 
 use std::{
   collections::{HashMap, hash_map::Entry},
+  iter::once,
   str::from_utf8,
 };
+use takumi_core::layout::tree::LayoutResults;
 
 use rustc_hash::FxHashMap;
 use takumi_core::{
   font_style::SizedFontStyle,
   geometry::{Point, Rect, Size, transformed_rect_extents},
-  layout::{layout_view::LayoutView, node::Node, page_sizes::PageSizes, tree::RenderNode},
+  layout::{
+    node::Node,
+    page_sizes::PageSizes,
+    tree::{BoxId, BoxRef, Boxes},
+  },
   painter::OwnContent,
   scene::{NodePaint, PageWindows, SceneRef, SceneView},
   style::{Affine, Position},
@@ -35,7 +41,7 @@ pub(crate) struct LinkTarget {
   uri: String,
   rect: Rect<f32>,
   /// The source node's box, so the annotation can join that node's `Link` element.
-  node: usize,
+  node: BoxId,
   /// Whether a repeated fragment, such as a table header on a later page, paints this link.
   repeated: bool,
 }
@@ -80,7 +86,7 @@ impl BoxExtent {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct AnchorTarget {
   pub(crate) top: f32,
-  order: usize,
+  node: BoxId,
   pub(crate) id: TagId,
 }
 
@@ -90,7 +96,7 @@ pub(crate) struct HeadingTarget {
   level: u8,
   text: String,
   pub(crate) top: f32,
-  order: usize,
+  node: BoxId,
   pub(crate) id: TagId,
 }
 
@@ -166,21 +172,21 @@ impl PageSummary {
 
   /// The summary of the root fragment of one page and the fragments `pages` names.
   pub(crate) fn of_page(
-    root: &RenderNode,
-    layout: LayoutView<'_>,
+    boxes: &Boxes,
+    layout: &LayoutResults,
     sizes: &PageSizes,
     pages: &[usize],
     extents: bool,
   ) -> Result<Self, PdfError> {
-    let scene = SceneRef::window(root, layout, sizes, pages, false)?;
+    let scene = SceneRef::window(boxes, layout, sizes, pages, false)?;
 
     Ok(Self::collect(scene.view(), extents))
   }
 
   /// The summary of a laid-out document: those of its pages, in page order.
   pub(crate) fn of_pages(
-    root: &RenderNode,
-    layout: LayoutView<'_>,
+    boxes: &Boxes,
+    layout: &LayoutResults,
     sizes: &PageSizes,
     windows: &PageWindows,
     extents: bool,
@@ -189,7 +195,7 @@ impl PageSummary {
 
     for page in 0..windows.page_count() {
       summary.absorb(Self::of_page(
-        root,
+        boxes,
         layout,
         sizes,
         &windows.pages_of(page),
@@ -209,7 +215,7 @@ impl PageSummary {
       if !self
         .headings
         .iter()
-        .any(|collected| collected.order == heading.order)
+        .any(|collected| collected.node == heading.node)
       {
         self.headings.push(heading);
       }
@@ -282,50 +288,48 @@ impl PageSummary {
         .entry(id.into())
         .or_insert_with(|| AnchorTarget {
           top: rect.top,
-          order: node.order,
-          id: tag_id(&paint.path_in(scene.root)),
+          node: node.id,
+          id: tag_id(&node.child_path()),
         });
     }
 
     // The heading itself paints only when it holds the text directly; markup
     // like `<h1>Plain <strong>bold</strong></h1>` paints the children instead.
-    let Some((heading, level)) = heading_ancestor(scene, node.order) else {
+    let Some((heading, level)) = heading_ancestor(node) else {
       return;
     };
 
     if self
       .headings
       .iter()
-      .any(|collected| collected.order == heading.order)
+      .any(|collected| collected.node == heading.id)
     {
       return;
     }
     let text = text_content(heading);
 
-    if !text.is_empty()
-      && let Some(path) = scene.root.path_to(heading)
-    {
+    if !text.is_empty() {
       self.headings.push(HeadingTarget {
         level,
         text,
         top: rect.top,
-        order: heading.order,
-        id: tag_id(&path),
+        node: heading.id,
+        id: tag_id(&heading.child_path()),
       });
     }
   }
 
   /// Structure ids by document order, for the boxes a destination names.
-  pub(crate) fn destination_targets(&self) -> FxHashMap<usize, &TagId> {
+  pub(crate) fn destination_targets(&self) -> FxHashMap<BoxId, &TagId> {
     self
       .anchors
       .values()
-      .map(|anchor| (anchor.order, &anchor.id))
+      .map(|anchor| (anchor.node, &anchor.id))
       .chain(
         self
           .headings
           .iter()
-          .map(|heading| (heading.order, &heading.id)),
+          .map(|heading| (heading.node, &heading.id)),
       )
       .collect()
   }
@@ -369,7 +373,7 @@ impl PageSummary {
 }
 
 struct PaintedBox<'s> {
-  node: &'s RenderNode,
+  node: BoxRef<'s>,
   source: &'s Node,
   size: Size<f32>,
   rect: Rect<f32>,
@@ -379,9 +383,9 @@ struct PaintedBox<'s> {
 
 impl<'s> PaintedBox<'s> {
   fn of(scene: SceneView<'s>, paint: &NodePaint) -> Option<Self> {
-    let node = paint.resolve(scene.root)?;
+    let node = paint.resolve(scene.boxes);
     let layout = paint.layout(scene.results).ok()?;
-    let source = node.node.as_ref()?;
+    let source = node.get().node.as_ref()?;
     let rect = transformed_rect(paint.transform, Point::ZERO, layout.size)?;
     let repeated = scene
       .results
@@ -414,7 +418,7 @@ fn collect_paint_links(scene: SceneView<'_>, paint: &NodePaint, links: &mut Vec<
     Some(uri) => links.push(LinkTarget {
       uri: uri.to_string(),
       rect: painted.rect,
-      node: painted.node.order,
+      node: painted.node.id,
       repeated: painted.repeated,
     }),
     None if painted.node.should_create_inline_layout() => {
@@ -425,12 +429,10 @@ fn collect_paint_links(scene: SceneView<'_>, paint: &NodePaint, links: &mut Vec<
 }
 
 /// The nearest heading containing this box, including the box itself.
-fn heading_ancestor(scene: SceneView<'_>, order: usize) -> Option<(&RenderNode, u8)> {
-  scene
-    .root
-    .box_path(order)
-    .filter_map(|node| Some((node, heading_level(node.node.as_ref()?.tag_name()?)?)))
-    .last()
+fn heading_ancestor(node: BoxRef<'_>) -> Option<(BoxRef<'_>, u8)> {
+  once(node)
+    .chain(node.ancestors())
+    .find_map(|node| Some((node, heading_level(node.node.as_ref()?.tag_name()?)?)))
 }
 
 /// Whether a tree links to an element inside the document, whose page the link needs to know.
@@ -495,7 +497,7 @@ fn allowed_link_uri(uri: &str) -> bool {
 /// Measures a box's inline layout and records one link box per glyph run that
 /// sits inside an anchor.
 fn collect_inline_links(
-  (scene, node): (SceneView<'_>, &RenderNode),
+  (scene, node): (SceneView<'_>, BoxRef<'_>),
   paint: &NodePaint,
   repeated: bool,
   links: &mut Vec<LinkTarget>,
@@ -522,7 +524,7 @@ fn collect_inline_links(
     links.push(LinkTarget {
       uri: uri.to_string(),
       rect,
-      node: node.order,
+      node: node.id,
       repeated,
     });
   }

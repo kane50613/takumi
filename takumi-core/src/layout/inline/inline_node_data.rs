@@ -207,7 +207,7 @@ mod tests {
   #[test]
   fn a_measured_line_uses_the_collapsed_text() {
     let block = render_tree([Node::text("Ledger   total")], "");
-    let node = InlineNode::new(&block);
+    let node = InlineNode::new(block.root());
     let mut inline = InlineData::default();
     let measured = inline.prepare(node);
     assert_eq!(measured.text_content, "Ledger total");
@@ -223,7 +223,7 @@ mod tests {
   #[test]
   fn an_indent_still_needs_line_layout() {
     let block = render_tree([Node::text("Ledger")], ".container { text-indent: 2px }");
-    let node = InlineNode::new(&block);
+    let node = InlineNode::new(block.root());
     let mut inline = InlineData::default();
     inline.prepare(node);
     inline.measure_line(node);
@@ -233,7 +233,7 @@ mod tests {
   #[test]
   fn laying_out_a_measured_cell_reuses_its_items() {
     let block = render_tree([Node::text("Ledger")], "");
-    let node = InlineNode::new(&block);
+    let node = InlineNode::new(block.root());
     let mut inline = InlineData::default();
     let measured = inline.prepare(node);
     inline.measure_line(node);

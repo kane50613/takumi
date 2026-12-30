@@ -9,7 +9,7 @@ use takumi_core::{
   layout::{
     background_image_geometry::{BackgroundLayer, ImageTiling},
     border::BorderProperties,
-    tree::RenderNode,
+    tree::BoxRef,
   },
   painter::{
     BackgroundClipArea, BoxBackground, BoxFrame, BoxPainter, CellArea, CellBackground, FillShape,
@@ -39,7 +39,7 @@ impl Emitter<'_> {
   /// Emits the background colour and image layers of the box `painter` paints.
   pub(crate) fn emit_background(
     &mut self,
-    node: &RenderNode,
+    node: BoxRef<'_>,
     painter: &BoxPainter<'_>,
     frame: BoxFrame,
     surface: &mut Surface,
@@ -52,7 +52,7 @@ impl Emitter<'_> {
   /// relative to `frame`, the box painting it.
   pub(crate) fn emit_cell_background(
     &mut self,
-    node: &RenderNode,
+    node: BoxRef<'_>,
     frame: BoxFrame,
     background: CellBackground,
     surface: &mut Surface,
@@ -86,7 +86,7 @@ impl Emitter<'_> {
   /// Paints `background-image` layers bottom first, clipped to the `background-clip` box.
   fn emit_background_layers(
     &mut self,
-    node: &RenderNode,
+    node: BoxRef<'_>,
     background: &BoxBackground<'_>,
     frame: BoxFrame,
     surface: &mut Surface,
@@ -131,7 +131,7 @@ impl Emitter<'_> {
   fn layer(
     &mut self,
     image: &BackgroundImage,
-    node: &RenderNode,
+    node: BoxRef<'_>,
     tiling: &ImageTiling,
     origin: Point<f32>,
     surface: &mut Surface,
@@ -188,7 +188,7 @@ impl Emitter<'_> {
   fn background_layer(
     &mut self,
     image: &BackgroundImage,
-    node: &RenderNode,
+    node: BoxRef<'_>,
     tiling: &ImageTiling,
     at: Point<f32>,
     surface: &mut Surface,
@@ -254,7 +254,7 @@ impl Emitter<'_> {
   /// Builds the soft mask for `mask-image`, drawing its layers into their own stream.
   pub(crate) fn mask(
     &mut self,
-    node: &RenderNode,
+    node: BoxRef<'_>,
     frame: BoxFrame,
     surface: &mut Surface,
   ) -> Option<Mask> {
@@ -291,7 +291,7 @@ impl Emitter<'_> {
   fn mask_layer(
     &mut self,
     layer: &BackgroundLayer<'_>,
-    node: &RenderNode,
+    node: BoxRef<'_>,
     frame: BoxFrame,
     surface: &mut Surface,
   ) {
@@ -309,7 +309,7 @@ impl Emitter<'_> {
   fn composite_mask(
     &mut self,
     mask: &BoxBackground<'_>,
-    node: &RenderNode,
+    node: BoxRef<'_>,
     frame: BoxFrame,
     surface: &mut Surface,
   ) {
@@ -376,7 +376,7 @@ impl Emitter<'_> {
   /// Paints `background`'s layers, `node`'s laid over `frame`, unclipped.
   pub(crate) fn paint_background_layers(
     &mut self,
-    node: &RenderNode,
+    node: BoxRef<'_>,
     background: &BoxBackground<'_>,
     frame: BoxFrame,
     surface: &mut Surface,
@@ -406,7 +406,7 @@ impl Emitter<'_> {
   fn layer_pattern(
     &mut self,
     image: &BackgroundImage,
-    node: &RenderNode,
+    node: BoxRef<'_>,
     tiling: &ImageTiling,
     origin: Point<f32>,
     surface: &mut Surface,
@@ -453,7 +453,7 @@ impl Emitter<'_> {
   /// each layer.
   pub(crate) fn background_fills(
     &mut self,
-    node: &RenderNode,
+    node: BoxRef<'_>,
     background: &BoxBackground<'_>,
     frame: BoxFrame,
     surface: &mut Surface,

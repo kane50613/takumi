@@ -32,7 +32,11 @@ use crate::{
   context::RenderResources,
   font_style::SizedFontStyle,
   geometry::{ComputedLayout, Point, Size},
-  layout::{list_marker::SymbolMarker, node::Node, tree::RenderNode},
+  layout::{
+    list_marker::SymbolMarker,
+    node::Node,
+    tree::{BoxId, BoxRef},
+  },
   resources::{
     font::FontError,
     glyph::{GlyphTable, ResolvedGlyph},
@@ -59,7 +63,7 @@ pub struct FragmentItems {
   outline_rects: Vec<InlineOutlineRect>,
   /// Each block-in-inline, with where the outline phase paints its outline among the
   /// outline rects' elements.
-  block_in_inline_outlines: Vec<(usize, OutlineOrder)>,
+  block_in_inline_outlines: Vec<(BoxId, OutlineOrder)>,
   backgrounds: Vec<BackgroundItem>,
   layers: Vec<InlineLayerRect>,
   #[cfg(feature = "fragmentation")]
@@ -68,7 +72,7 @@ pub struct FragmentItems {
 
 #[cfg(feature = "fragmentation")]
 struct NamedRect {
-  layer: Option<usize>,
+  layer: Option<BoxId>,
   id: Box<str>,
   origin: Point<f32>,
   size: Size<f32>,
@@ -91,7 +95,7 @@ impl std::fmt::Debug for FragmentItems {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct InlineLayerRect {
   /// The span's decoration id.
-  pub(crate) span: usize,
+  pub(crate) span: BoxId,
   pub(crate) origin: Point<f32>,
   pub(crate) size: Size<f32>,
 }
@@ -169,7 +173,7 @@ impl ContentBox {
 pub struct TextItem {
   /// An ellipsis belongs to the line's block and has no source text.
   pub(crate) has_text_owner: bool,
-  pub(crate) owner: usize,
+  pub(crate) owner: BoxId,
   pub(crate) symbol_marker: Option<SymbolMarker>,
   pub(crate) image_glyph: Option<Rc<ImageGlyph>>,
   /// Font instance that shaped these glyphs.
@@ -198,10 +202,10 @@ impl Deref for TextItem {
 /// A text item and its glyphs borrowed for one paint pass.
 pub struct TextFragment<'a> {
   /// The box whose style paints this fragment.
-  pub node: &'a RenderNode,
+  pub node: BoxRef<'a>,
   /// The resolved text style of the box.
   pub style: SizedFontStyle<'a>,
-  pub(crate) block: &'a RenderNode,
+  pub(crate) block: BoxRef<'a>,
   item: &'a TextItem,
   pub(crate) items: &'a FragmentItems,
   resolved: Ref<'a, GlyphTable>,
@@ -219,7 +223,7 @@ impl Deref for TextFragment<'_> {
 
 impl TextFragment<'_> {
   /// The text node, absent for an ellipsis.
-  pub fn text_node(&self) -> Option<&RenderNode> {
+  pub fn text_node(&self) -> Option<BoxRef<'_>> {
     self.has_text_owner.then_some(self.node)
   }
 
@@ -437,7 +441,7 @@ impl FragmentItems {
   /// The outline rects of the outlined elements on these lines whose outlines the layer of the
   /// span `layer` paints, or the block for `None`, grouped by element in the order Blink paints
   /// them.
-  pub(crate) fn outline_rects_in(&self, layer: Option<usize>) -> &[InlineOutlineRect] {
+  pub(crate) fn outline_rects_in(&self, layer: Option<BoxId>) -> &[InlineOutlineRect] {
     let start = self
       .outline_rects
       .partition_point(|rect| rect.layer < layer);
@@ -450,7 +454,7 @@ impl FragmentItems {
 
   /// Each block-in-inline on these lines, with where Blink's outline phase paints its outline
   /// among those of the outlined elements.
-  pub(crate) fn block_in_inline_outlines(&self) -> &[(usize, OutlineOrder)] {
+  pub(crate) fn block_in_inline_outlines(&self) -> &[(BoxId, OutlineOrder)] {
     &self.block_in_inline_outlines
   }
 
@@ -481,7 +485,7 @@ impl FragmentItems {
   }
 
   /// Each run's text, link, and box, in the content box of `node`, whose inline content these are.
-  pub fn measure_runs(&self, node: &RenderNode) -> Vec<MeasuredInlineRun<'_>> {
+  pub fn measure_runs(&self, node: BoxRef<'_>) -> Vec<MeasuredInlineRun<'_>> {
     let mut runs = Vec::with_capacity(self.text_items.len());
 
     for item in &self.text_items {
@@ -498,9 +502,8 @@ impl FragmentItems {
       let top = item.baseline - face.metrics.ascent;
       let link = if item.has_text_owner {
         node
-          .box_path(item.owner)
-          .filter_map(|ancestor| ancestor.node.as_ref().and_then(Node::href))
-          .last()
+          .box_path_up(item.owner)
+          .find_map(|ancestor| ancestor.get().node.as_ref().and_then(Node::href))
           .map(Arc::from)
       } else {
         None
@@ -529,36 +532,38 @@ impl FragmentItems {
 
   pub(crate) fn runs<'a>(
     &'a self,
-    block: &'a RenderNode,
+    block: BoxRef<'a>,
     paint_offset: Point<f32>,
   ) -> impl Iterator<Item = TextFragment<'a>> {
     self
       .text_items
       .iter()
       .enumerate()
-      .filter_map(move |(index, item)| {
+      .map(move |(index, item)| {
         #[cfg(not(feature = "paint-tree"))]
         let _ = index;
-        let node = block.box_at(item.owner)?;
-        Some(TextFragment {
+        let node = block.boxes().get(item.owner);
+        let context = &node.get().context;
+
+        TextFragment {
           node,
           block,
-          style: SizedFontStyle::from_style(&node.context.style, &node.context),
+          style: SizedFontStyle::from_style(&context.style, context),
           item,
           items: self,
           resolved: item.glyph_table.borrow(),
           paint_offset,
           #[cfg(feature = "paint-tree")]
           index,
-        })
+        }
       })
   }
 
-  pub(crate) fn backgrounds<'c>(&self, block: &'c RenderNode) -> Vec<InlineBackgroundFragment<'c>> {
+  pub(crate) fn backgrounds<'c>(&self, block: BoxRef<'c>) -> Vec<InlineBackgroundFragment<'c>> {
     self
       .backgrounds
       .iter()
-      .filter_map(|item| Some(item.resolve(block.box_at(item.span)?)))
+      .map(|item| item.resolve(block.boxes().get(item.span)))
       .collect()
   }
 }
@@ -568,11 +573,11 @@ mod tests {
   use std::{collections::BTreeMap, rc::Rc};
 
   use crate::{
-    geometry::{AvailableSpace, NodeId, Point, Size},
+    geometry::{AvailableSpace, Point, Size},
     layout::{
       inline::testing::{render_tree, span},
       node::Node,
-      tree::LayoutResults,
+      tree::{BoxId, LayoutResults},
     },
   };
 
@@ -585,9 +590,9 @@ mod tests {
       ".container {position:relative} .button {display:inline-block} .badge {position:absolute;top:0;right:0}",
     );
     let results = LayoutResults::compute_document(&block, Size::all(AvailableSpace::MaxContent));
-    let children = results.box_children(NodeId::ROOT).unwrap();
+    let children: Vec<_> = results.children_of(block.root()).collect();
     assert_eq!(children.len(), 1);
-    assert_eq!(results.box_children(children[0].node_id).unwrap().len(), 1);
+    assert_eq!(results.children_of(children[0]).count(), 1);
   }
 
   #[test]
@@ -602,9 +607,9 @@ mod tests {
        .second {display:inline-block;width:60px}",
     );
     let results = LayoutResults::compute_document(&block, Size::all(AvailableSpace::MaxContent));
-    let items = results.view().fragment_items(NodeId::ROOT, 0).unwrap();
-    let run = items.runs(&block, Point::ZERO).next().unwrap();
-    assert_eq!(run.node.order, block.order);
+    let items = results.fragment_items(BoxId::ROOT, 0).unwrap();
+    let run = items.runs(block.root(), Point::ZERO).next().unwrap();
+    assert_eq!(run.node.id, BoxId::ROOT);
   }
 
   #[test]
@@ -620,12 +625,12 @@ mod tests {
       ".span {color: red} .other { display: inline; color: blue }",
     );
     let results = LayoutResults::compute_document(&block, Size::all(AvailableSpace::MaxContent));
-    let items = results.view().fragment_items(NodeId::ROOT, 0).unwrap();
-    let runs: Vec<_> = items.runs(&block, Point::ZERO).collect();
+    let items = results.fragment_items(BoxId::ROOT, 0).unwrap();
+    let runs: Vec<_> = items.runs(block.root(), Point::ZERO).collect();
     assert_eq!(runs.len(), 2);
     assert!(Rc::ptr_eq(&runs[0].face, &runs[1].face));
     assert_ne!(runs[0].style.color, runs[1].style.color);
-    let measured = items.measure_runs(&block);
+    let measured = items.measure_runs(block.root());
     assert_eq!(measured[0].link.as_deref(), Some("https://example.com"));
     assert_eq!(measured[1].link, None);
   }
@@ -645,8 +650,7 @@ mod tests {
       },
     );
     let items = results
-      .view()
-      .fragment_items(NodeId::ROOT, 0)
+      .fragment_items(BoxId::ROOT, 0)
       .expect("the root's lines");
 
     let mut faces = Vec::new();

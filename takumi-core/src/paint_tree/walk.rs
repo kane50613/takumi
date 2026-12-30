@@ -19,7 +19,7 @@ use crate::{
     background_image_geometry::{BoxBackgroundPaintContext, FillLayers},
     inline::InlineBackgroundFragment,
     node::{ImageData, ImageSourceInput},
-    tree::RenderNode,
+    tree::{BoxId, BoxRef, Boxes},
   },
   paint_chunk::{ChunkPart, ConversionContext, OutlineRange, PaintChunk, PropertySink},
   paint_property::{ClipId, ClipKind, ClipNode, EffectId, EffectKind, EffectNode},
@@ -38,7 +38,7 @@ use rustc_hash::FxHashMap;
 /// where the block sits, and the baselines that number its lines.
 #[derive(Clone, Copy)]
 struct InlineText<'t> {
-  block: &'t RenderNode,
+  block: BoxRef<'t>,
   lines: &'t InlineLines<'t>,
   /// Maps the block's border box onto the page.
   transform: Affine,
@@ -50,14 +50,14 @@ struct InlineText<'t> {
 /// A render node placed in the document, inside the box `parent`.
 #[derive(Clone, Copy)]
 struct Placed<'n> {
-  node: &'n RenderNode,
+  node: BoxRef<'n>,
   layout: ComputedLayout,
   transform: Affine,
   parent: usize,
 }
 
 enum Source<'a> {
-  Box(&'a RenderNode, Option<usize>),
+  Box(BoxRef<'a>, Option<usize>),
   Content(usize),
   Anonymous(Option<usize>),
 }
@@ -86,8 +86,8 @@ pub(super) struct Walker<'s> {
   pub(super) nodes: Vec<PaintNode>,
   pub(super) steps: Vec<PaintStep>,
   pub(super) outlines: Outlines,
-  /// Preorder of the box that determines each node's place among its siblings.
-  orders: Vec<Option<usize>>,
+  /// The box that determines each node's place among its siblings.
+  orders: Vec<Option<BoxId>>,
 
   owners: Vec<Option<&'s NodePaint>>,
   paints: FxHashMap<usize, &'s NodePaint>,
@@ -152,11 +152,7 @@ impl<'s> Walker<'s> {
     drawables: Vec<Drawable>,
   ) -> usize {
     let (order, element, parent) = match source {
-      Source::Box(node, parent) => (
-        Some(node.order),
-        ElementInfo::of(&self.scene.root, node),
-        parent,
-      ),
+      Source::Box(node, parent) => (Some(node.id), ElementInfo::of(node), parent),
       Source::Content(id) => (None, self.nodes[id].element.clone(), Some(id)),
       Source::Anonymous(parent) => (None, None, parent),
     };
@@ -182,7 +178,7 @@ impl<'s> Walker<'s> {
   /// one, and returns the node.
   fn record_box(
     &mut self,
-    node: &RenderNode,
+    node: BoxRef<'_>,
     (layout, inline_layer): (ComputedLayout, bool),
     transform: Affine,
     text_clip: Option<&TextClip>,
@@ -345,7 +341,7 @@ impl<'s> Walker<'s> {
   }
 
   /// Records each painted span fragment and then the text of the block.
-  fn text(&mut self, placed: Placed<'_>, block: &RenderNode, painted: &PaintedInline<'_>) {
+  fn text(&mut self, placed: Placed<'_>, block: BoxRef<'_>, painted: &PaintedInline<'_>) {
     let lines = painted.lines(|_| true);
     let (transform, frame) = painted.block_placement(placed.transform);
     let baselines = painted.line_baselines();
@@ -426,7 +422,7 @@ impl<'s> Walker<'s> {
   fn inline_outlines(
     &mut self,
     content: OwnContent<'_>,
-    (node, layout, range): (&RenderNode, ComputedLayout, OutlineRange),
+    (node, layout, range): (BoxRef<'_>, ComputedLayout, OutlineRange),
     transform: Affine,
     parent: usize,
   ) {
@@ -488,7 +484,7 @@ impl<'s> Walker<'s> {
 
         TextRun {
           text: run.text(),
-          element: ElementInfo::authored(&self.scene.root, block, run.element()),
+          element: ElementInfo::authored(block, run.element()),
           x: origin.x,
           y: origin.y,
           width: run.advance,
@@ -557,14 +553,13 @@ impl<'s> Walker<'s> {
       }
     }
 
-    let root = &self.scene.root;
+    let root = self.scene.boxes.root();
     for id in 1..self.nodes.len() {
       let parent = self.nodes[id].parent.unwrap_or_else(|| {
         root
-          .box_path(self.orders[id].unwrap_or(root.order))
-          .filter_map(|node| boxes.get(&node.order).copied())
-          .filter(|&owner| owner != id)
-          .last()
+          .box_path_up(self.orders[id].unwrap_or(BoxId::ROOT))
+          .filter_map(|node| boxes.get(&node.id).copied())
+          .find(|&owner| owner != id)
           .unwrap_or_default()
       });
       self.nodes[id].parent = Some(parent);
@@ -572,7 +567,7 @@ impl<'s> Walker<'s> {
     }
 
     for node in &mut self.nodes {
-      let fallback = self.orders[node.id].unwrap_or(root.order);
+      let fallback = self.orders[node.id].unwrap_or(BoxId::ROOT);
       let order = |id: &usize| self.orders[*id].unwrap_or(fallback);
       sort_by(&mut node.children, |a, b| order(a).cmp(&order(b)));
     }
@@ -585,8 +580,8 @@ impl<'s> Walker<'s> {
     }
     let scene = self.scene;
     let id = if let Some((node, layout)) = recorded(scene, paint)? {
-      let text_clip = TextClip::of(&scene.root, scene.results.view(), paint, &node.context)?;
-      let table = TableDecorations::of(&scene.root, scene.results.view(), paint)?;
+      let text_clip = TextClip::of(&scene.boxes, &scene.results, paint, &node.context)?;
+      let table = TableDecorations::of(&scene.boxes, &scene.results, paint)?;
       Some(self.record_box(
         node,
         (layout, paint.inline_layer.is_some()),
@@ -650,9 +645,7 @@ impl<'s> Walker<'s> {
         }
       }
       ChunkPart::Canvas | ChunkPart::CollapsedBorders => {
-        let Some(node) = paint.resolve(&scene.root) else {
-          return Ok(());
-        };
+        let node = paint.resolve(&scene.boxes);
         let mut recorder = Recorder::new(transform);
         let size = if chunk.part == ChunkPart::Canvas {
           let Some(painter) = BoxPainter::of_canvas(paint, node) else {
@@ -661,11 +654,9 @@ impl<'s> Walker<'s> {
           recorder.background(&painter, Point::ZERO, None)?;
           painter.layout().size
         } else {
-          if !node.paints_collapsed_borders() {
-            return Ok(());
-          }
           paint_collapsed_borders(
-            scene.results.view(),
+            node,
+            &scene.results,
             paint,
             Affine::IDENTITY,
             None,
@@ -758,11 +749,9 @@ impl PropertySink for Walker<'_> {
 fn recorded<'s>(
   scene: &'s Scene,
   paint: &NodePaint,
-) -> Result<Option<(&'s RenderNode, ComputedLayout)>> {
-  let Some(node) = paint.resolve(&scene.root) else {
-    return Ok(None);
-  };
-  let layout = paint.layout(scene.results.view())?;
+) -> Result<Option<(BoxRef<'s>, ComputedLayout)>> {
+  let node = paint.resolve(&scene.boxes);
+  let layout = paint.layout(&scene.results)?;
 
   Ok(
     (!node.context.style.is_invisible() && paint.transform.is_invertible())
@@ -846,26 +835,29 @@ fn text_align(context: &ResolvedStyle) -> &'static str {
 
 impl ElementInfo {
   /// The public document identifies authored elements by child indices.
-  fn of(root: &RenderNode, node: &RenderNode) -> Option<Self> {
-    let input = node.node.as_ref()?;
-    let path = root.inline_child_path(node.order)?.into_vec();
+  fn of(node: BoxRef<'_>) -> Option<Self> {
+    let input = node.get().node.as_ref()?;
 
     Some(Self {
       id: input.id().map(str::to_owned),
       tag_name: input.tag_name().map(str::to_owned),
       class_name: input.class_name().map(str::to_owned),
-      path,
+      path: node.child_path(),
     })
   }
 }
 
 impl Unpainted {
-  /// The outermost elements under `root` that painting skips, in document order.
-  pub(super) fn under(root: &RenderNode) -> Vec<Self> {
+  /// The outermost elements of `boxes` that painting skips, in document order.
+  pub(super) fn under(boxes: &Boxes) -> Vec<Self> {
     let mut unpainted = Vec::new();
-    let mut pending = vec![root];
+    let mut skipped: Option<BoxRef<'_>> = None;
 
-    while let Some(node) = pending.pop() {
+    for node in boxes.root().descendants() {
+      if skipped.is_some_and(|outer| outer.contains(node.id)) {
+        continue;
+      }
+
       let style = &node.context.style;
       let reason = if style.base_data.display == Display::None {
         Some(UnpaintedReason::DisplayNone)
@@ -876,13 +868,9 @@ impl Unpainted {
       };
 
       if let Some(reason) = reason {
-        unpainted.extend(ElementInfo::of(root, node).map(|element| Self { element, reason }));
-        continue;
+        unpainted.extend(ElementInfo::of(node).map(|element| Self { element, reason }));
+        skipped = Some(node);
       }
-
-      let children = node.children.as_deref().unwrap_or_default();
-
-      pending.extend(children.iter().rev());
     }
 
     unpainted
@@ -891,46 +879,37 @@ impl Unpainted {
 
 impl ElementInfo {
   /// The element of a text run, omitted when the block itself supplies the text.
-  fn authored(root: &RenderNode, block: &RenderNode, source_order: Option<usize>) -> Option<Self> {
+  fn authored(block: BoxRef<'_>, source_order: Option<usize>) -> Option<Self> {
     let source_order = source_order?;
-    let mut pending = vec![block];
-    while let Some(node) = pending.pop() {
-      if node.source_order() == Some(source_order) {
-        return if node.order == block.order {
-          None
-        } else {
-          Self::of(root, node)
-        };
-      }
-      pending.extend(node.children.iter().flatten().rev());
-    }
-    None
+
+    block
+      .descendants()
+      .find(|node| node.source_order() == Some(source_order))
+      .filter(|&node| node != block)
+      .and_then(Self::of)
   }
 }
 
 /// The node of the fragment, among `fragments`, of the innermost span around `fragment` on its
 /// line, looking no further out than the inline layer `fragment` paints in.
 fn enclosing_fragment(
-  block: &RenderNode,
+  block: BoxRef<'_>,
   fragment: &InlineBackgroundFragment<'_>,
   fragments: &[(&InlineBackgroundFragment<'_>, usize)],
 ) -> Option<usize> {
-  // A span broken by bidi has several fragments on one line, none inside another.
-  let mut parent = None;
-  for node in block.inline_ancestors(fragment.owner().order) {
-    if node.context.style.paints_inline_layer() {
-      parent = None;
+  for node in block.inline_ancestors_up(fragment.owner().id) {
+    if node != fragment.owner()
+      // A span broken by bidi has several fragments on one line, none inside another.
+      && let Some(&(_, id)) = fragments
+        .iter()
+        .rev()
+        .find(|(outer, _)| outer.owner() == node && outer.line_box == fragment.line_box)
+    {
+      return Some(id);
     }
-    if node.order == fragment.owner().order {
+    if node.context.style.paints_inline_layer() {
       break;
     }
-    if let Some((_, id)) = fragments
-      .iter()
-      .rev()
-      .find(|(outer, _)| outer.owner().order == node.order && outer.line_box == fragment.line_box)
-    {
-      parent = Some(*id);
-    }
   }
-  parent
+  None
 }
