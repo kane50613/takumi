@@ -268,6 +268,8 @@ jobs:
           exit 1
 
   build-helpers:
+    needs: docs-changed
+    if: ${{ !contains(fromJSON(needs.docs-changed.outputs.skip), 'build-helpers') }}
     name: Build @takumi-rs/helpers
     runs-on: ubuntu-slim
     steps:
@@ -309,6 +311,7 @@ jobs:
           if-no-files-found: error
 
   build-and-test-napi:
+    if: ${{ !contains(fromJSON(needs.docs-changed.outputs.skip), 'build-and-test-napi') }}
     needs: [build-helpers, docs-changed]
     strategy:
       matrix:
@@ -1184,6 +1187,7 @@ jobs:
         run: bun run typecheck:published
 
   build-wasm:
+    if: ${{ !contains(fromJSON(needs.docs-changed.outputs.skip), 'build-wasm') }}
     needs: docs-changed
     name: Build @takumi-rs/wasm
     runs-on: ubuntu-latest
@@ -1302,6 +1306,7 @@ jobs:
       - *save-bindings
 
   build-pdf-wasm:
+    if: ${{ !contains(fromJSON(needs.docs-changed.outputs.skip), 'build-pdf-wasm') }}
     name: Build takumi-pdf
     runs-on: ubuntu-latest
     needs: [build-helpers, docs-changed]
@@ -1413,6 +1418,7 @@ jobs:
       - *save-bindings
 
   build-paint-wasm:
+    if: ${{ !contains(fromJSON(needs.docs-changed.outputs.skip), 'build-paint-wasm') }}
     name: Build takumi-paint
     runs-on: ubuntu-latest
     needs: [build-helpers, docs-changed]
@@ -1544,9 +1550,9 @@ jobs:
   preview-packages:
     name: Publish PR preview packages
     runs-on: ubuntu-slim
-    needs: pass-test
+    needs: [pass-test, docs-changed]
     if: >-
-      !cancelled() && needs.pass-test.result == 'success'
+      !contains(fromJSON(needs.docs-changed.outputs.skip), 'build-helpers') && !cancelled() && needs.pass-test.result == 'success'
       && (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1856,6 +1862,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
+          sparse-checkout: .github/scripts
 
       - name: Select checks
         id: filter
