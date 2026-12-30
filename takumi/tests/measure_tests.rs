@@ -6,6 +6,10 @@ use crate::test_utils::{
   CONTEXT, TEST_IMAGES, create_test_viewport, measure_with_css, repo_base_path, run_texts,
 };
 
+fn inline_style(css: &str) -> Style {
+  css.parse().expect("valid inline style")
+}
+
 fn create_measure_viewport_with_dpr(device_pixel_ratio: f32) -> Viewport {
   Viewport::new((
     (1200.0 * device_pixel_ratio) as u32,
@@ -223,17 +227,11 @@ fn test_measure_flex_text_node_anonymous_item_uses_intrinsic_size() {
 #[test]
 fn test_measure_inline_layout() {
   let children: Vec<Node> = vec![
-    Node::text("Hello World".to_string())
-      .with_style(Style::default().with(StyleDeclaration::display(Display::Inline))),
-    Node::image("assets/images/yeecord.png").with_style(
-      Style::default()
-        .with(StyleDeclaration::display(Display::Inline))
-        .with(StyleDeclaration::background_color(ColorInput::from(Color(
-          [255, 0, 0, 255],
-        )))),
-    ),
-    Node::text("This is Takumi Speaking".to_string())
-      .with_style(Style::default().with(StyleDeclaration::display(Display::Inline))),
+    Node::text("Hello World".to_string()).with_style(inline_style("display: inline")),
+    Node::image("assets/images/yeecord.png").with_style(inline_style("display: inline").with(
+      StyleDeclaration::background_color(ColorInput::from(Color([255, 0, 0, 255]))),
+    )),
+    Node::text("This is Takumi Speaking".to_string()).with_style(inline_style("display: inline")),
   ];
 
   let node: Node = Node::container(children).with_style(
@@ -279,45 +277,6 @@ fn test_measure_inline_layout() {
   assert_within(third.y, 134.0, 1.5);
   assert_within(third.width, 85.73, 0.1);
   assert_within(third.height, 26.0, 0.1);
-}
-
-#[test]
-fn test_measure_text_fit_per_line_grow_scales_run_geometry() {
-  let base_style = Style::default()
-    .with(StyleDeclaration::display(Display::Flex))
-    .with(StyleDeclaration::width(Px(320.0)))
-    .with(StyleDeclaration::font_size(Px(34.0).into()))
-    .with(StyleDeclaration::line_height(LineHeight::Unitless(1.0)))
-    .with(StyleDeclaration::text_wrap_mode(TextWrapMode::NoWrap))
-    .with(StyleDeclaration::white_space_collapse(
-      WhiteSpaceCollapse::PreserveBreaks,
-    ));
-  let text = "Short\nA much longer line".to_string();
-
-  let no_fit = measure(
-    Node::text(text.clone()).with_style(base_style.clone()),
-    create_test_viewport(),
-  );
-  let fit = measure(
-    Node::text(text).with_style(
-      base_style.clone().with(StyleDeclaration::text_fit(
-        TextFit::builder()
-          .mode(TextFitMode::Grow)
-          .target(TextFitTarget::PerLineAll)
-          .limit(Some(1.8))
-          .build(),
-      )),
-    ),
-    create_test_viewport(),
-  );
-
-  let no_fit_runs = measured_text_runs(&no_fit);
-  let fit_runs = measured_text_runs(&fit);
-  assert_eq!(no_fit_runs.len(), 2);
-  assert_eq!(fit_runs.len(), 2);
-  assert!(fit_runs[0].width > no_fit_runs[0].width);
-  assert!(fit_runs[0].height > no_fit_runs[0].height);
-  assert!(fit.children[0].height > no_fit.children[0].height);
 }
 
 /// Padding wider than the box leaves the text a negative available width.
@@ -602,15 +561,9 @@ fn test_measure_keeps_authored_text_beside_generated_block_content() {
 
 #[test]
 fn test_measure_text_fit_per_line_shrink_scales_run_geometry() {
-  let base_style = Style::default()
-    .with(StyleDeclaration::display(Display::Block))
-    .with(StyleDeclaration::width(Px(320.0)))
-    .with(StyleDeclaration::font_size(Px(34.0).into()))
-    .with(StyleDeclaration::line_height(LineHeight::Unitless(1.0)))
-    .with(StyleDeclaration::text_wrap_mode(TextWrapMode::NoWrap))
-    .with(StyleDeclaration::white_space_collapse(
-      WhiteSpaceCollapse::PreserveBreaks,
-    ));
+  let base_style = inline_style(
+    "display: block; width: 320px; font-size: 34px; line-height: 1; text-wrap-mode: nowrap; white-space-collapse: preserve-breaks",
+  );
   let text =
     "This first line is intentionally wide\nThis second line also needs shrinking".to_string();
 
@@ -640,15 +593,9 @@ fn test_measure_text_fit_per_line_shrink_scales_run_geometry() {
 
 #[test]
 fn test_measure_text_fit_per_line_skips_forced_break_lines() {
-  let base_style = Style::default()
-    .with(StyleDeclaration::display(Display::Flex))
-    .with(StyleDeclaration::width(Px(320.0)))
-    .with(StyleDeclaration::font_size(Px(34.0).into()))
-    .with(StyleDeclaration::line_height(LineHeight::Unitless(1.0)))
-    .with(StyleDeclaration::text_wrap_mode(TextWrapMode::NoWrap))
-    .with(StyleDeclaration::white_space_collapse(
-      WhiteSpaceCollapse::PreserveBreaks,
-    ));
+  let base_style = inline_style(
+    "display: flex; width: 320px; font-size: 34px; line-height: 1; text-wrap-mode: nowrap; white-space-collapse: preserve-breaks",
+  );
   let text = "Short\nA much longer line".to_string();
 
   let no_fit = measure(
@@ -668,15 +615,8 @@ fn test_measure_text_fit_per_line_skips_forced_break_lines() {
     create_test_viewport(),
   );
   let per_line_all = measure(
-    Node::text(text).with_style(
-      base_style.with(StyleDeclaration::text_fit(
-        TextFit::builder()
-          .mode(TextFitMode::Grow)
-          .target(TextFitTarget::PerLineAll)
-          .limit(Some(1.8))
-          .build(),
-      )),
-    ),
+    Node::text(text)
+      .with_style(base_style.with(StyleDeclaration::text_fit(grow_per_line_all_text_fit()))),
     create_test_viewport(),
   );
 
@@ -684,6 +624,9 @@ fn test_measure_text_fit_per_line_skips_forced_break_lines() {
   let per_line_runs = measured_text_runs(&per_line);
   let per_line_all_runs = measured_text_runs(&per_line_all);
 
+  assert_eq!(no_fit_runs.len(), 2);
+  assert_eq!(per_line_all_runs.len(), 2);
+  assert!(per_line_all.children[0].height > no_fit.children[0].height);
   assert_text_runs_same(per_line_runs, no_fit_runs);
   assert!(per_line_all_runs[0].width > no_fit_runs[0].width);
   assert!(per_line_all_runs[0].height > no_fit_runs[0].height);
@@ -798,11 +741,7 @@ fn test_measure_text_fit_center_alignment_keeps_scaled_text_centered() {
 
 #[test]
 fn test_measure_text_fit_is_disabled_by_floats() {
-  let base_style = Style::default()
-    .with(StyleDeclaration::display(Display::Block))
-    .with(StyleDeclaration::width(Px(240.0)))
-    .with(StyleDeclaration::font_size(Px(20.0).into()))
-    .with(StyleDeclaration::line_height(LineHeight::Unitless(1.2)));
+  let base_style = inline_style("display: block; width: 240px; font-size: 20px; line-height: 1.2");
   let fit_style = base_style.clone().with(StyleDeclaration::text_fit(
     TextFit::builder()
       .mode(TextFitMode::Shrink)
@@ -812,16 +751,12 @@ fn test_measure_text_fit_is_disabled_by_floats() {
   let node = |style: Style| {
     Node::container([
       Node::image("assets/images/yeecord.png").with_style(
-        Style::default()
-          .with(StyleDeclaration::display(Display::Inline))
-          .with(StyleDeclaration::float(Float::Left))
-          .with(StyleDeclaration::width(Px(72.0)))
-          .with(StyleDeclaration::height(Px(72.0))),
+        inline_style("display: inline; float: left; width: 72px; height: 72px"),
       ),
       Node::text(
         "Takumi should wrap this sentence around the floated image for the first few lines before returning to the full measure width once the float ends.".to_string(),
       )
-      .with_style(Style::default().with(StyleDeclaration::display(Display::Inline))),
+      .with_style(inline_style("display: inline")),
     ])
     .with_style(style)
   };
@@ -834,12 +769,9 @@ fn test_measure_text_fit_is_disabled_by_floats() {
 
 #[test]
 fn test_measure_text_fit_scales_text_around_inline_atomic_content() {
-  let base_style = Style::default()
-    .with(StyleDeclaration::display(Display::Block))
-    .with(StyleDeclaration::width(Px(320.0)))
-    .with(StyleDeclaration::font_size(Px(34.0).into()))
-    .with(StyleDeclaration::line_height(LineHeight::Unitless(1.0)))
-    .with(StyleDeclaration::text_wrap_mode(TextWrapMode::NoWrap));
+  let base_style = inline_style(
+    "display: block; width: 320px; font-size: 34px; line-height: 1; text-wrap-mode: nowrap",
+  );
   let fit_style = base_style.clone().with(StyleDeclaration::text_fit(
     TextFit::builder()
       .mode(TextFitMode::Grow)
@@ -849,16 +781,11 @@ fn test_measure_text_fit_scales_text_around_inline_atomic_content() {
   ));
   let node = |style: Style| {
     Node::container([
-      Node::text("Ship ".to_string())
-        .with_style(Style::default().with(StyleDeclaration::display(Display::Inline))),
-      Node::image(("assets/images/yeecord.png", 64.0, 64.0)).with_style(
-        Style::default()
-          .with(StyleDeclaration::display(Display::InlineBlock))
-          .with(StyleDeclaration::width(Em(1.0)))
-          .with(StyleDeclaration::height(Em(1.0))),
-      ),
-      Node::text(" now".to_string())
-        .with_style(Style::default().with(StyleDeclaration::display(Display::Inline))),
+      Node::text("Ship ".to_string()).with_style(inline_style("display: inline")),
+      Node::image(("assets/images/yeecord.png", 64.0, 64.0)).with_style(inline_style(
+        "display: inline-block; width: 1em; height: 1em",
+      )),
+      Node::text(" now".to_string()).with_style(inline_style("display: inline")),
     ])
     .with_style(style)
   };
@@ -890,15 +817,9 @@ fn test_measure_text_fit_scales_text_around_inline_atomic_content() {
 
 #[test]
 fn test_measure_text_fit_applies_with_spacing_adjustments() {
-  let base_style = Style::default()
-    .with(StyleDeclaration::display(Display::Flex))
-    .with(StyleDeclaration::width(Px(320.0)))
-    .with(StyleDeclaration::font_size(Px(34.0).into()))
-    .with(StyleDeclaration::line_height(LineHeight::Unitless(1.0)))
-    .with(StyleDeclaration::text_wrap_mode(TextWrapMode::NoWrap))
-    .with(StyleDeclaration::white_space_collapse(
-      WhiteSpaceCollapse::PreserveBreaks,
-    ));
+  let base_style = inline_style(
+    "display: flex; width: 320px; font-size: 34px; line-height: 1; text-wrap-mode: nowrap; white-space-collapse: preserve-breaks",
+  );
   let cases = [
     base_style
       .clone()
@@ -913,15 +834,8 @@ fn test_measure_text_fit_applies_with_spacing_adjustments() {
       create_test_viewport(),
     );
     let fit = measure(
-      Node::text(text.clone()).with_style(
-        style.with(StyleDeclaration::text_fit(
-          TextFit::builder()
-            .mode(TextFitMode::Grow)
-            .target(TextFitTarget::PerLineAll)
-            .limit(Some(1.8))
-            .build(),
-        )),
-      ),
+      Node::text(text.clone())
+        .with_style(style.with(StyleDeclaration::text_fit(grow_per_line_all_text_fit()))),
       create_test_viewport(),
     );
 
@@ -934,13 +848,9 @@ fn test_measure_text_fit_applies_with_spacing_adjustments() {
 
 #[test]
 fn test_measure_text_fit_shrink_applies_with_letter_spacing() {
-  let base_style = Style::default()
-    .with(StyleDeclaration::display(Display::Block))
-    .with(StyleDeclaration::width(Px(320.0)))
-    .with(StyleDeclaration::font_size(Px(34.0).into()))
-    .with(StyleDeclaration::line_height(LineHeight::Unitless(1.0)))
-    .with(StyleDeclaration::text_wrap_mode(TextWrapMode::NoWrap))
-    .with(StyleDeclaration::letter_spacing(Px(4.0)));
+  let base_style = inline_style(
+    "display: block; width: 320px; font-size: 34px; line-height: 1; text-wrap-mode: nowrap; letter-spacing: 4px",
+  );
   let text = "This headline is intentionally much too wide".to_string();
 
   let no_fit = measure(
@@ -972,23 +882,15 @@ fn test_measure_text_fit_shrink_applies_with_letter_spacing() {
 fn test_measure_left_float_offsets_text_runs_until_float_bottom() {
   let node = Node::container([
     Node::image("assets/images/yeecord.png").with_style(
-      Style::default()
-        .with(StyleDeclaration::display(Display::Inline))
-        .with(StyleDeclaration::float(Float::Left))
-        .with(StyleDeclaration::width(Px(72.0)))
-        .with(StyleDeclaration::height(Px(72.0))),
+      inline_style("display: inline; float: left; width: 72px; height: 72px"),
     ),
     Node::text(
       "Takumi should wrap this sentence around the floated image for the first few lines before returning to the full measure width once the float ends.".to_string(),
     )
-    .with_style(Style::default().with(StyleDeclaration::display(Display::Inline))),
+    .with_style(inline_style("display: inline")),
   ])
   .with_style(
-    Style::default()
-      .with(StyleDeclaration::display(Display::Block))
-      .with(StyleDeclaration::width(Px(240.0)))
-      .with(StyleDeclaration::font_size(Px(20.0).into()))
-      .with(StyleDeclaration::line_height(LineHeight::Unitless(1.2))),
+    inline_style("display: block; width: 240px; font-size: 20px; line-height: 1.2"),
   );
 
   let result = measure(node, create_test_viewport());
@@ -1027,28 +929,18 @@ fn test_measure_left_float_offsets_text_runs_until_float_bottom() {
 fn test_measure_floated_inline_block_container_is_not_dropped() {
   let node = Node::container([
     Node::container([Node::text("Card".to_string()).with_style(
-      Style::default()
-        .with(StyleDeclaration::display(Display::Block))
-        .with(StyleDeclaration::font_size(Px(18.0).into())),
+      inline_style("display: block; font-size: 18px"),
     )])
     .with_style(
-      Style::default()
-        .with(StyleDeclaration::display(Display::InlineBlock))
-        .with(StyleDeclaration::float(Float::Left))
-        .with(StyleDeclaration::width(Px(96.0)))
-        .with(StyleDeclaration::height(Px(56.0))),
+      inline_style("display: inline-block; float: left; width: 96px; height: 56px"),
     ),
     Node::text(
       "Floated inline-block containers should remain in the inline formatting context instead of disappearing after blockification.".to_string(),
     )
-    .with_style(Style::default().with(StyleDeclaration::display(Display::Inline))),
+    .with_style(inline_style("display: inline")),
   ])
   .with_style(
-    Style::default()
-      .with(StyleDeclaration::display(Display::Block))
-      .with(StyleDeclaration::width(Px(260.0)))
-      .with(StyleDeclaration::font_size(Px(20.0).into()))
-      .with(StyleDeclaration::line_height(LineHeight::Unitless(1.2))),
+    inline_style("display: block; width: 260px; font-size: 20px; line-height: 1.2"),
   );
 
   let result = measure(node, create_test_viewport());
@@ -1069,34 +961,21 @@ fn test_measure_floated_inline_block_container_is_not_dropped() {
 #[test]
 fn test_measure_clear_left_moves_following_float_below_previous_left_float() {
   let node = Node::container([
-    Node::container([]).with_style(
-      Style::default()
-        .with(StyleDeclaration::display(Display::InlineBlock))
-        .with(StyleDeclaration::float(Float::Left))
-        .with(StyleDeclaration::width(Px(72.0)))
-        .with(StyleDeclaration::height(Px(72.0))),
-    ),
-    Node::container([]).with_style(
-      Style::default()
-        .with(StyleDeclaration::display(Display::InlineBlock))
-        .with(StyleDeclaration::float(Float::Left))
-        .with(StyleDeclaration::clear(Clear::Left))
-        .with(StyleDeclaration::width(Px(48.0)))
-        .with(StyleDeclaration::height(Px(48.0))),
-    ),
+    Node::container([]).with_style(inline_style(
+      "display: inline-block; float: left; width: 72px; height: 72px",
+    )),
+    Node::container([]).with_style(inline_style(
+      "display: inline-block; float: left; clear: left; width: 48px; height: 48px",
+    )),
     Node::text(
       "A cleared float should begin below the previous left float instead of sitting beside it."
         .to_string(),
     )
-    .with_style(Style::default().with(StyleDeclaration::display(Display::Inline))),
+    .with_style(inline_style("display: inline")),
   ])
-  .with_style(
-    Style::default()
-      .with(StyleDeclaration::display(Display::Block))
-      .with(StyleDeclaration::width(Px(240.0)))
-      .with(StyleDeclaration::font_size(Px(20.0).into()))
-      .with(StyleDeclaration::line_height(LineHeight::Unitless(1.2))),
-  );
+  .with_style(inline_style(
+    "display: block; width: 240px; font-size: 20px; line-height: 1.2",
+  ));
 
   let result = measure(node, create_test_viewport());
   let first_float = result
@@ -1124,39 +1003,24 @@ fn test_measure_float_too_wide_for_the_line_goes_below_it() {
   let node = Node::container([
     Node::container([])
       .with_style(
-        Style::default()
-          .with(StyleDeclaration::display(Display::InlineBlock))
-          .with(StyleDeclaration::float(Float::Left))
-          .with(StyleDeclaration::width(Px(80.0)))
-          .with(StyleDeclaration::height(Px(40.0))),
+        inline_style("display: inline-block; float: left; width: 80px; height: 40px"),
       ),
     Node::container([])
       .with_style(
-        Style::default()
-          .with(StyleDeclaration::display(Display::InlineBlock))
-          .with(StyleDeclaration::width(Px(100.0)))
-          .with(StyleDeclaration::height(Px(20.0))),
+        inline_style("display: inline-block; width: 100px; height: 20px"),
       ),
     Node::container([])
       .with_style(
-        Style::default()
-          .with(StyleDeclaration::display(Display::InlineBlock))
-          .with(StyleDeclaration::float(Float::Left))
-          .with(StyleDeclaration::width(Px(120.0)))
-          .with(StyleDeclaration::height(Px(40.0))),
+        inline_style("display: inline-block; float: left; width: 120px; height: 40px"),
       ),
     Node::text(
       "Text after the second float should move below it when the current line box height intersects that float."
         .to_string(),
     )
-    .with_style(Style::default().with(StyleDeclaration::display(Display::Inline))),
+    .with_style(inline_style("display: inline")),
   ])
   .with_style(
-    Style::default()
-      .with(StyleDeclaration::display(Display::Block))
-      .with(StyleDeclaration::width(Px(180.0)))
-      .with(StyleDeclaration::font_size(Px(20.0).into()))
-      .with(StyleDeclaration::line_height(LineHeight::Unitless(3.0))),
+    inline_style("display: block; width: 180px; font-size: 20px; line-height: 3"),
   );
 
   let result = measure(node, create_test_viewport());
@@ -1180,14 +1044,10 @@ fn test_measure_float_too_wide_for_the_line_goes_below_it() {
 #[test]
 fn test_measure_text_indent_first_line_only() {
   let node = Node::text("alpha\nbeta".to_string()).with_style(
-    Style::default()
-      .with(StyleDeclaration::display(Display::Flex))
-      .with(StyleDeclaration::width(Px(300.0)))
-      .with(StyleDeclaration::font_size(Px(20.0).into()))
-      .with(StyleDeclaration::white_space_collapse(
-        WhiteSpaceCollapse::PreserveBreaks,
-      ))
-      .with(StyleDeclaration::text_indent(TextIndent::new(Px(24.0)))),
+    inline_style(
+      "display: flex; width: 300px; font-size: 20px; white-space-collapse: preserve-breaks",
+    )
+    .with(StyleDeclaration::text_indent(TextIndent::new(Px(24.0)))),
   );
 
   let result = measure(node, create_test_viewport());
@@ -1201,16 +1061,12 @@ fn test_measure_text_indent_first_line_only() {
 #[test]
 fn test_measure_text_indent_each_line() {
   let node = Node::text("alpha\nbeta\ngamma".to_string()).with_style(
-    Style::default()
-      .with(StyleDeclaration::display(Display::Flex))
-      .with(StyleDeclaration::width(Px(300.0)))
-      .with(StyleDeclaration::font_size(Px(20.0).into()))
-      .with(StyleDeclaration::white_space_collapse(
-        WhiteSpaceCollapse::PreserveBreaks,
-      ))
-      .with(StyleDeclaration::text_indent(
-        TextIndent::new(Px(24.0)).with_each_line(true),
-      )),
+    inline_style(
+      "display: flex; width: 300px; font-size: 20px; white-space-collapse: preserve-breaks",
+    )
+    .with(StyleDeclaration::text_indent(
+      TextIndent::new(Px(24.0)).with_each_line(true),
+    )),
   );
 
   let result = measure(node, create_test_viewport());
@@ -1325,24 +1181,21 @@ fn test_measure_inline_atomic_containers_fixture() {
   };
 
   let node = Node::container([Node::container([
-    Node::text("before ".to_string())
-      .with_style(Style::default().with(StyleDeclaration::display(Display::Inline))),
+    Node::text("before ".to_string()).with_style(inline_style("display: inline")),
     atomic(
       Display::InlineBlock,
       Color([255, 0, 0, 100]),
       Color([180, 20, 20, 255]),
       "inline-block",
     ),
-    Node::text(" mid ".to_string())
-      .with_style(Style::default().with(StyleDeclaration::display(Display::Inline))),
+    Node::text(" mid ".to_string()).with_style(inline_style("display: inline")),
     atomic(
       Display::InlineFlex,
       Color([0, 255, 0, 100]),
       Color([20, 140, 20, 255]),
       "inline-flex",
     ),
-    Node::text(" end ".to_string())
-      .with_style(Style::default().with(StyleDeclaration::display(Display::Inline))),
+    Node::text(" end ".to_string()).with_style(inline_style("display: inline")),
     atomic(
       Display::InlineGrid,
       Color([0, 0, 255, 100]),
@@ -1360,16 +1213,13 @@ fn test_measure_inline_atomic_containers_fixture() {
       .border_color(Sides::from(ColorInput::from(Color([40, 40, 40, 255])))),
   )])
   .with_style(
-    Style::default()
-      .with(StyleDeclaration::display(Display::Flex))
-      .with(StyleDeclaration::width(Percentage(100.0)))
-      .with(StyleDeclaration::height(Percentage(100.0)))
-      .with(StyleDeclaration::align_items(AlignItems::Center))
-      .with(StyleDeclaration::justify_content(JustifyContent::Center))
-      .with(StyleDeclaration::background_color(ColorInput::from(
-        Color::white(),
-      )))
-      .white_space(WhiteSpace::pre()),
+    inline_style(
+      "display: flex; width: 100%; height: 100%; align-items: center; justify-content: center",
+    )
+    .with(StyleDeclaration::background_color(ColorInput::from(
+      Color::white(),
+    )))
+    .white_space(WhiteSpace::pre()),
   );
 
   let result = measure(node, create_test_viewport());
@@ -1419,11 +1269,7 @@ fn test_measure_auto_sized_replaced_element_without_a_natural_size_fills_its_con
     let node: Node = Node::container([Node::image(svg)
       .with_tag_name("svg")
       .with_style(Style::default().with(StyleDeclaration::display(display)))])
-    .with_style(
-      Style::default()
-        .with(StyleDeclaration::display(Display::Block))
-        .with(StyleDeclaration::width(Px(600.0))),
-    );
+    .with_style(inline_style("display: block; width: 600px"));
 
     let measured = measure(node, create_test_viewport());
     let image = &measured.children[0];
@@ -1436,9 +1282,7 @@ fn test_measure_auto_sized_replaced_element_without_a_natural_size_fills_its_con
 #[test]
 fn test_measure_text_node_centers_glyphs_with_explicit_line_height() {
   let node = Node::text("Line height 40px".to_string()).with_style(
-    Style::default()
-      .with(StyleDeclaration::display(Display::Flex))
-      .with(StyleDeclaration::font_size(Px(24.0).into()))
+    inline_style("display: flex; font-size: 24px")
       .with(StyleDeclaration::line_height(LineHeight::Length(Px(40.0)))),
   );
 
@@ -1461,12 +1305,9 @@ fn test_measure_text_node_centers_glyphs_with_explicit_line_height() {
 
 #[test]
 fn test_measure_text_node_respects_compact_line_height() {
-  let node = Node::text("Compact line height".to_string()).with_style(
-    Style::default()
-      .with(StyleDeclaration::display(Display::Flex))
-      .with(StyleDeclaration::font_size(Px(24.0).into()))
-      .with(StyleDeclaration::line_height(LineHeight::Unitless(0.5))),
-  );
+  let node = Node::text("Compact line height".to_string()).with_style(inline_style(
+    "display: flex; font-size: 24px; line-height: 0.5",
+  ));
 
   let result = measure(node, create_test_viewport());
   assert_eq!(result.children.len(), 1);
@@ -1485,25 +1326,15 @@ fn test_measure_text_node_respects_compact_line_height() {
 #[test]
 fn test_measure_inline_layout_keeps_compact_text_line_height_with_small_inline_box() {
   let children: Vec<Node> = vec![
-    Node::text("Compact".to_string())
-      .with_style(Style::default().with(StyleDeclaration::display(Display::Inline))),
-    Node::image("assets/images/yeecord.png").with_style(
-      Style::default()
-        .with(StyleDeclaration::display(Display::Inline))
-        .with(StyleDeclaration::width(Px(8.0)))
-        .with(StyleDeclaration::height(Px(8.0))),
-    ),
-    Node::text("line".to_string())
-      .with_style(Style::default().with(StyleDeclaration::display(Display::Inline))),
+    Node::text("Compact".to_string()).with_style(inline_style("display: inline")),
+    Node::image("assets/images/yeecord.png")
+      .with_style(inline_style("display: inline; width: 8px; height: 8px")),
+    Node::text("line".to_string()).with_style(inline_style("display: inline")),
   ];
 
-  let node: Node = Node::container(children).with_style(
-    Style::default()
-      .with(StyleDeclaration::display(Display::Block))
-      .with(StyleDeclaration::width(Px(400.0)))
-      .with(StyleDeclaration::font_size(Px(24.0).into()))
-      .with(StyleDeclaration::line_height(LineHeight::Unitless(0.5))),
-  );
+  let node: Node = Node::container(children).with_style(inline_style(
+    "display: block; width: 400px; font-size: 24px; line-height: 0.5",
+  ));
 
   let result = measure(node, create_test_viewport());
   assert_eq!(result.height, 14.0);
@@ -1517,27 +1348,18 @@ fn test_measure_inline_layout_keeps_compact_text_line_height_with_small_inline_b
 #[test]
 fn test_measure_inline_image_uses_replaced_baseline_fallback() {
   let node: Node = Node::container([
-    Node::text("Hello ".to_string())
-      .with_style(Style::default().with(StyleDeclaration::display(Display::Inline))),
+    Node::text("Hello ".to_string()).with_style(inline_style("display: inline")),
     Node::image("assets/images/yeecord.png").with_style(
-      Style::default()
-        .with(StyleDeclaration::display(Display::Inline))
-        .with(StyleDeclaration::box_sizing(BoxSizing::ContentBox))
-        .with(StyleDeclaration::width(Px(20.0)))
-        .with(StyleDeclaration::height(Px(20.0)))
+      inline_style("display: inline; box-sizing: content-box; width: 20px; height: 20px")
         .padding(Sides::from(Px(4.0)))
         .border_width(Sides::from(LineWidth::from(Px(2.0))))
         .border_style(Sides([BorderStyle::Solid; 4])),
     ),
-    Node::text("world".to_string())
-      .with_style(Style::default().with(StyleDeclaration::display(Display::Inline))),
+    Node::text("world".to_string()).with_style(inline_style("display: inline")),
   ])
-  .with_style(
-    Style::default()
-      .with(StyleDeclaration::display(Display::Block))
-      .with(StyleDeclaration::font_size(Px(20.0).into()))
-      .with(StyleDeclaration::line_height(LineHeight::Unitless(1.0))),
-  );
+  .with_style(inline_style(
+    "display: block; font-size: 20px; line-height: 1",
+  ));
 
   let result = measure(node, create_test_viewport());
   assert_eq!(result.children.len(), 1);
@@ -1566,7 +1388,7 @@ fn test_measure_inline_image_respects_box_sizing_with_border() {
 
   let build = |box_sizing| {
     Node::container([Node::image("assets/images/yeecord.png").with_style(image_style(box_sizing))])
-      .with_style(Style::default().with(StyleDeclaration::display(Display::Block)))
+      .with_style(inline_style("display: block"))
   };
 
   let content_box = measure(build(BoxSizing::ContentBox), create_test_viewport());
@@ -1587,13 +1409,10 @@ fn test_measure_inline_image_respects_box_sizing_with_border() {
 #[test]
 fn test_measure_inline_image_border_box_single_axis_preserves_aspect_ratio() {
   let node: Node = Node::container([Node::image("assets/images/yeecord.png").with_style(
-    Style::default()
-      .with(StyleDeclaration::display(Display::Inline))
-      .with(StyleDeclaration::box_sizing(BoxSizing::BorderBox))
-      .with(StyleDeclaration::width(Px(48.0)))
+    inline_style("display: inline; box-sizing: border-box; width: 48px")
       .padding_inline(SpacePair::from_single(Px(4.0))),
   )])
-  .with_style(Style::default().with(StyleDeclaration::display(Display::Block)));
+  .with_style(inline_style("display: block"));
 
   let result = measure(node, create_test_viewport());
   assert_eq!(result.children.len(), 1);
@@ -1605,14 +1424,9 @@ fn test_measure_inline_image_border_box_single_axis_preserves_aspect_ratio() {
 
 #[test]
 fn test_measure_text_node_keeps_first_line_when_height_is_smaller_than_line_height() {
-  let node = Node::text("Visible text".to_string()).with_style(
-    Style::default()
-      .with(StyleDeclaration::display(Display::Flex))
-      .with(StyleDeclaration::width(Px(200.0)))
-      .with(StyleDeclaration::height(Px(10.0)))
-      .with(StyleDeclaration::font_size(Px(16.0).into()))
-      .with(StyleDeclaration::line_height(Px(30.0).into())),
-  );
+  let node = Node::text("Visible text".to_string()).with_style(inline_style(
+    "display: flex; width: 200px; height: 10px; font-size: 16px; line-height: 30px",
+  ));
 
   let result = measure(node, create_test_viewport());
   let runs = measured_text_runs(&result);
@@ -1627,22 +1441,13 @@ fn test_measure_text_node_rem_font_size_matches_px_when_dpr_is_below_one() {
   let text = "Rem font size still applies".to_string();
 
   let rem_result = measure(
-    Node::text(text.clone()).with_style(
-      Style::default()
-        .with(StyleDeclaration::display(Display::Flex))
-        .with(StyleDeclaration::width(Px(400.0)))
-        .with(StyleDeclaration::font_size(Rem(1.0).into())),
-    ),
+    Node::text(text.clone())
+      .with_style(inline_style("display: flex; width: 400px; font-size: 1rem")),
     viewport,
   );
 
   let px_result = measure(
-    Node::text(text).with_style(
-      Style::default()
-        .with(StyleDeclaration::display(Display::Flex))
-        .with(StyleDeclaration::width(Px(400.0)))
-        .with(StyleDeclaration::font_size(Px(16.0).into())),
-    ),
+    Node::text(text).with_style(inline_style("display: flex; width: 400px; font-size: 16px")),
     viewport,
   );
 
@@ -1700,8 +1505,7 @@ fn test_measure_lh_resolves_against_explicit_line_height() {
         .with(StyleDeclaration::height(Lh(1.0))),
     )])
     .with_style(
-      Style::default()
-        .with(StyleDeclaration::display(Display::Flex))
+      inline_style("display: flex")
         .with(StyleDeclaration::line_height(LineHeight::Length(Px(60.0)))),
     ),
     viewport,
@@ -1729,8 +1533,7 @@ fn test_measure_rlh_resolves_against_the_document_root_line_height() {
         .with(StyleDeclaration::line_height(LineHeight::Length(Px(20.0)))),
     )])
     .with_style(
-      Style::default()
-        .with(StyleDeclaration::display(Display::Flex))
+      inline_style("display: flex")
         .with(StyleDeclaration::line_height(LineHeight::Length(Px(48.0)))),
     )
   }
@@ -1752,17 +1555,10 @@ fn test_measure_rem_resolves_against_the_document_root_font_size() {
   }
 
   fn tree() -> Node {
-    Node::container([Node::container([]).with_style(
-      Style::default()
-        .with(StyleDeclaration::display(Display::Flex))
-        .with(StyleDeclaration::width(Rem(1.0)))
-        .with(StyleDeclaration::height(Rem(1.0))),
-    )])
-    .with_style(
-      Style::default()
-        .with(StyleDeclaration::display(Display::Flex))
-        .with(StyleDeclaration::font_size(Px(22.0).into())),
-    )
+    Node::container([
+      Node::container([]).with_style(inline_style("display: flex; width: 1rem; height: 1rem"))
+    ])
+    .with_style(inline_style("display: flex; font-size: 22px"))
   }
 
   assert_close(measure_inner_width(tree()), 16.0);
@@ -1774,32 +1570,18 @@ fn test_measure_nested_em_font_size_inherits_correctly_from_rem_when_dpr_is_belo
   let viewport = create_measure_viewport_with_dpr(0.75);
 
   let rem_parent_result = measure(
-    Node::container([Node::text("Nested em".to_string()).with_style(
-      Style::default()
-        .with(StyleDeclaration::display(Display::Flex))
-        .with(StyleDeclaration::font_size(Em(2.0).into())),
-    )])
-    .with_style(
-      Style::default()
-        .with(StyleDeclaration::display(Display::Flex))
-        .with(StyleDeclaration::width(Px(400.0)))
-        .with(StyleDeclaration::font_size(Rem(1.0).into())),
-    ),
+    Node::container([
+      Node::text("Nested em".to_string()).with_style(inline_style("display: flex; font-size: 2em"))
+    ])
+    .with_style(inline_style("display: flex; width: 400px; font-size: 1rem")),
     viewport,
   );
 
   let px_parent_result = measure(
-    Node::container([Node::text("Nested em".to_string()).with_style(
-      Style::default()
-        .with(StyleDeclaration::display(Display::Flex))
-        .with(StyleDeclaration::font_size(Em(2.0).into())),
-    )])
-    .with_style(
-      Style::default()
-        .with(StyleDeclaration::display(Display::Flex))
-        .with(StyleDeclaration::width(Px(400.0)))
-        .with(StyleDeclaration::font_size(Px(16.0).into())),
-    ),
+    Node::container([
+      Node::text("Nested em".to_string()).with_style(inline_style("display: flex; font-size: 2em"))
+    ])
+    .with_style(inline_style("display: flex; width: 400px; font-size: 16px")),
     viewport,
   );
 
@@ -1825,18 +1607,11 @@ fn test_measure_svg_attr_size_in_absolute_flex_container() {
 
   let node: Node = Node::container([Node::container([Node::image(svg).with_tag_name("svg")])
     .with_style(
-      Style::default()
-        .with(StyleDeclaration::display(Display::Flex))
-        .with(StyleDeclaration::position(Position::Absolute))
+      inline_style("display: flex; position: absolute")
         .inset(Sides([Auto, Px(40.0), Px(40.0), Auto]))
         .with(StyleDeclaration::display(Display::Flex)),
     )])
-  .with_style(
-    Style::default()
-      .with(StyleDeclaration::display(Display::Flex))
-      .with(StyleDeclaration::width(Percentage(100.0)))
-      .with(StyleDeclaration::height(Percentage(100.0))),
-  );
+  .with_style(inline_style("display: flex; width: 100%; height: 100%"));
 
   let result = measure(node, create_test_viewport());
 
@@ -1865,9 +1640,7 @@ fn test_measure_svg_attr_size_in_absolute_flex_container_with_parent_padding() {
     Node::image((svg, 150.0, 46.0)).with_tag_name("svg")
   ])
   .with_style(
-    Style::default()
-      .with(StyleDeclaration::display(Display::Flex))
-      .with(StyleDeclaration::position(Position::Absolute))
+    inline_style("display: flex; position: absolute")
       .inset(Sides([Auto, Px(60.0), Px(60.0), Auto]))
       .with(StyleDeclaration::display(Display::Flex)),
   )])
@@ -1906,11 +1679,9 @@ fn test_measure_svg_attr_size_in_absolute_flex_container_with_parent_padding() {
 fn test_measure_svg_with_width_only_preserves_intrinsic_ratio() {
   let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><circle cx="64" cy="64" r="64" fill="#ffffff"/></svg>"##;
 
-  let node: Node = Node::container([Node::image(svg).with_tag_name("svg").with_style(
-    Style::default()
-      .with(StyleDeclaration::display(Display::Flex))
-      .with(StyleDeclaration::width(Px(96.0))),
-  )])
+  let node: Node = Node::container([Node::image(svg)
+    .with_tag_name("svg")
+    .with_style(inline_style("display: flex; width: 96px"))])
   .with_style(
     Style::default()
       .with(StyleDeclaration::display(Display::Flex))
@@ -1993,15 +1764,9 @@ fn test_measure_img_svg_attribute_sizing_cases() {
 // https://github.com/kane50613/takumi/issues/695
 #[test]
 fn test_grid_container_drops_whitespace_only_text_children() {
-  let row = || {
-    Node::container([Node::text("row".to_string())
-      .with_style(Style::default().with(StyleDeclaration::display(Display::Inline)))])
-  };
-  let grid_style = || {
-    Style::default()
-      .with(StyleDeclaration::display(Display::Grid))
-      .with(StyleDeclaration::width(Px(200.0)))
-  };
+  let row =
+    || Node::container([Node::text("row".to_string()).with_style(inline_style("display: inline"))]);
+  let grid_style = || inline_style("display: grid; width: 200px");
 
   let with_whitespace =
     Node::container([row(), Node::text("\n  \t".to_string()), row()]).with_style(grid_style());
@@ -2019,15 +1784,9 @@ fn test_grid_container_drops_whitespace_only_text_children() {
 // https://github.com/kane50613/takumi/issues/695
 #[test]
 fn test_flex_container_drops_whitespace_only_text_children() {
-  let row = || {
-    Node::container([Node::text("row".to_string())
-      .with_style(Style::default().with(StyleDeclaration::display(Display::Inline)))])
-  };
-  let flex_style = || {
-    Style::default()
-      .with(StyleDeclaration::display(Display::Flex))
-      .with(StyleDeclaration::width(Px(200.0)))
-  };
+  let row =
+    || Node::container([Node::text("row".to_string()).with_style(inline_style("display: inline"))]);
+  let flex_style = || inline_style("display: flex; width: 200px");
 
   let with_whitespace =
     Node::container([row(), Node::text("\n  \t".to_string()), row()]).with_style(flex_style());
@@ -2046,28 +1805,13 @@ fn test_flex_container_drops_whitespace_only_text_children() {
 #[test]
 fn test_block_container_drops_whitespace_between_absolute_and_in_flow_sibling() {
   let absolute_child = || {
-    Node::container([]).with_style(
-      Style::default()
-        .with(StyleDeclaration::display(Display::Block))
-        .with(StyleDeclaration::position(Position::Absolute))
-        .with(StyleDeclaration::width(Px(40.0)))
-        .with(StyleDeclaration::height(Px(40.0))),
-    )
+    Node::container([]).with_style(inline_style(
+      "display: block; position: absolute; width: 40px; height: 40px",
+    ))
   };
-  let in_flow_child = || {
-    Node::container([]).with_style(
-      Style::default()
-        .with(StyleDeclaration::display(Display::Block))
-        .with(StyleDeclaration::width(Px(100.0)))
-        .with(StyleDeclaration::height(Px(100.0))),
-    )
-  };
-  let block_style = || {
-    Style::default()
-      .with(StyleDeclaration::display(Display::Block))
-      .with(StyleDeclaration::position(Position::Relative))
-      .with(StyleDeclaration::width(Px(200.0)))
-  };
+  let in_flow_child =
+    || Node::container([]).with_style(inline_style("display: block; width: 100px; height: 100px"));
+  let block_style = || inline_style("display: block; position: relative; width: 200px");
 
   let with_whitespace = Node::container([
     absolute_child(),
@@ -2089,21 +1833,12 @@ fn test_block_container_drops_whitespace_between_absolute_and_in_flow_sibling() 
 #[test]
 fn test_block_container_drops_whitespace_between_absolute_only_siblings() {
   let absolute_child = || {
-    Node::container([]).with_style(
-      Style::default()
-        .with(StyleDeclaration::display(Display::Block))
-        .with(StyleDeclaration::position(Position::Absolute))
-        .with(StyleDeclaration::width(Px(40.0)))
-        .with(StyleDeclaration::height(Px(40.0))),
-    )
+    Node::container([]).with_style(inline_style(
+      "display: block; position: absolute; width: 40px; height: 40px",
+    ))
   };
-  let block_style = || {
-    Style::default()
-      .with(StyleDeclaration::display(Display::Block))
-      .with(StyleDeclaration::position(Position::Relative))
-      .with(StyleDeclaration::width(Px(200.0)))
-      .with(StyleDeclaration::height(Px(200.0)))
-  };
+  let block_style =
+    || inline_style("display: block; position: relative; width: 200px; height: 200px");
 
   let with_whitespace = Node::container([
     Node::text("\n  ".to_string()),
@@ -2132,22 +1867,13 @@ fn test_block_container_drops_whitespace_between_absolute_only_siblings() {
 #[test]
 fn test_block_container_preserves_pre_whitespace_next_to_absolute_sibling() {
   let abs = || {
-    Node::container([]).with_style(
-      Style::default()
-        .with(StyleDeclaration::display(Display::Block))
-        .with(StyleDeclaration::position(Position::Absolute))
-        .with(StyleDeclaration::width(Px(40.0)))
-        .with(StyleDeclaration::height(Px(40.0))),
-    )
+    Node::container([]).with_style(inline_style(
+      "display: block; position: absolute; width: 40px; height: 40px",
+    ))
   };
-  let parent = Node::container([Node::text("\n\n".to_string()), abs()]).with_style(
-    Style::default()
-      .with(StyleDeclaration::display(Display::Block))
-      .with(StyleDeclaration::white_space_collapse(
-        WhiteSpaceCollapse::Preserve,
-      ))
-      .with(StyleDeclaration::width(Px(200.0))),
-  );
+  let parent = Node::container([Node::text("\n\n".to_string()), abs()]).with_style(inline_style(
+    "display: block; white-space-collapse: preserve; width: 200px",
+  ));
 
   let result = measure(parent, create_test_viewport());
 
@@ -2163,11 +1889,8 @@ fn test_block_container_preserves_pre_whitespace_next_to_absolute_sibling() {
 
 #[test]
 fn test_block_container_drops_whitespace_only_child() {
-  let parent = Node::container([Node::text("\n  ".to_string())]).with_style(
-    Style::default()
-      .with(StyleDeclaration::display(Display::Block))
-      .with(StyleDeclaration::width(Px(200.0))),
-  );
+  let parent = Node::container([Node::text("\n  ".to_string())])
+    .with_style(inline_style("display: block; width: 200px"));
 
   let result = measure(parent, create_test_viewport());
 
@@ -2178,23 +1901,11 @@ fn test_block_container_drops_whitespace_only_child() {
 // https://github.com/kane50613/takumi/issues/711
 #[test]
 fn test_block_container_preserves_whitespace_between_inline_siblings() {
-  let inline_span = |label: &'static str| {
-    Node::text(label.to_string())
-      .with_style(Style::default().with(StyleDeclaration::display(Display::Inline)))
-  };
-  let block_child = || {
-    Node::container([]).with_style(
-      Style::default()
-        .with(StyleDeclaration::display(Display::Block))
-        .with(StyleDeclaration::width(Px(50.0)))
-        .with(StyleDeclaration::height(Px(50.0))),
-    )
-  };
-  let block_style = || {
-    Style::default()
-      .with(StyleDeclaration::display(Display::Block))
-      .with(StyleDeclaration::width(Px(400.0)))
-  };
+  let inline_span =
+    |label: &'static str| Node::text(label.to_string()).with_style(inline_style("display: inline"));
+  let block_child =
+    || Node::container([]).with_style(inline_style("display: block; width: 50px; height: 50px"));
+  let block_style = || inline_style("display: block; width: 400px");
 
   let with_space = Node::container([
     inline_span("a"),
@@ -2221,19 +1932,12 @@ fn test_block_container_preserves_whitespace_between_inline_siblings() {
 #[test]
 fn test_block_container_keeps_absolute_child_next_to_text() {
   let abs = || {
-    Node::container([]).with_style(
-      Style::default()
-        .with(StyleDeclaration::display(Display::Block))
-        .with(StyleDeclaration::position(Position::Absolute))
-        .with(StyleDeclaration::width(Px(40.0)))
-        .with(StyleDeclaration::height(Px(40.0))),
-    )
+    Node::container([]).with_style(inline_style(
+      "display: block; position: absolute; width: 40px; height: 40px",
+    ))
   };
-  let parent = Node::container([Node::text("hi".to_string()), abs()]).with_style(
-    Style::default()
-      .with(StyleDeclaration::display(Display::Block))
-      .with(StyleDeclaration::width(Px(200.0))),
-  );
+  let parent = Node::container([Node::text("hi".to_string()), abs()])
+    .with_style(inline_style("display: block; width: 200px"));
 
   let result = measure(parent, create_test_viewport());
 
@@ -2253,11 +1957,8 @@ fn test_block_container_keeps_absolute_child_next_to_text() {
 #[test]
 fn test_padded_flex_text_keeps_one_line() {
   let badge = |nowrap: bool| {
-    let mut style = Style::default()
-      .with(StyleDeclaration::display(Display::InlineFlex))
-      .with(StyleDeclaration::padding_left(Px(8.0)))
-      .with(StyleDeclaration::padding_right(Px(8.0)))
-      .with(StyleDeclaration::font_size(Px(20.0).into()));
+    let mut style =
+      inline_style("display: inline-flex; padding-left: 8px; padding-right: 8px; font-size: 20px");
 
     if nowrap {
       style = style.with(StyleDeclaration::text_wrap_mode(TextWrapMode::NoWrap));
@@ -2267,7 +1968,7 @@ fn test_padded_flex_text_keeps_one_line() {
       Node::container([Node::text("August 31".to_string())]).with_style(style),
       Node::text(" ok".to_string()),
     ])
-    .with_style(Style::default().with(StyleDeclaration::display(Display::Block)))
+    .with_style(inline_style("display: block"))
   };
   let wrapped = measure(badge(false), create_test_viewport());
   let nowrap = measure(badge(true), create_test_viewport());
@@ -2435,8 +2136,7 @@ fn test_inline_span_padding_reserves_advance() {
     Node::container([
       Node::text("Due ".to_string()),
       Node::container([Node::text("today".to_string())]).with_style(
-        Style::default()
-          .with(StyleDeclaration::display(Display::Inline))
+        inline_style("display: inline")
           .with(StyleDeclaration::padding_left(Px(padding)))
           .with(StyleDeclaration::padding_right(Px(padding)))
           .with(StyleDeclaration::background_color(ColorInput::from(Color(
@@ -2445,11 +2145,7 @@ fn test_inline_span_padding_reserves_advance() {
       ),
       Node::text(" ok".to_string()),
     ])
-    .with_style(
-      Style::default()
-        .with(StyleDeclaration::display(Display::Block))
-        .with(StyleDeclaration::font_size(Px(20.0).into())),
-    )
+    .with_style(inline_style("display: block; font-size: 20px"))
   };
   let plain = measure(paragraph(0.0), create_test_viewport());
   let padded = measure(paragraph(8.0), create_test_viewport());
@@ -2556,25 +2252,15 @@ fn test_measure_replaced_element_without_a_ratio_keeps_its_axes_independent() {
   let svg = r##"<svg xmlns="http://www.w3.org/2000/svg"></svg>"##;
   let cases = [
     (Style::default(), (300.0, 150.0)),
-    (
-      Style::default().with(StyleDeclaration::width(Px(600.0))),
-      (600.0, 150.0),
-    ),
-    (
-      Style::default().with(StyleDeclaration::height(Px(600.0))),
-      (300.0, 600.0),
-    ),
+    (inline_style("width: 600px"), (600.0, 150.0)),
+    (inline_style("height: 600px"), (300.0, 600.0)),
   ];
 
   for (style, expected) in cases {
     let node: Node = Node::container([Node::image(svg)
       .with_tag_name("svg")
       .with_style(style.with(StyleDeclaration::display(Display::Inline)))])
-    .with_style(
-      Style::default()
-        .with(StyleDeclaration::display(Display::Block))
-        .with(StyleDeclaration::width(Px(600.0))),
-    );
+    .with_style(inline_style("display: block; width: 600px"));
 
     let measured = measure(node, create_test_viewport());
     let image = &measured.children[0];
@@ -2728,16 +2414,12 @@ fn an_image_line_without_a_matching_family_keeps_the_default_font_strut() {
     ))
     .unwrap();
 
-  let node = Node::container([Node::image("assets/images/yeecord.png").with_style(
-    Style::default()
-      .with(StyleDeclaration::width(Px(40.0)))
-      .with(StyleDeclaration::height(Px(40.0))),
-  )])
-  .with_style(
-    Style::default()
-      .with(StyleDeclaration::display(Display::Block))
-      .with(StyleDeclaration::font_size(FontSize::Length(Px(14.0)))),
-  );
+  let node =
+    Node::container([Node::image("assets/images/yeecord.png")
+      .with_style(inline_style("width: 40px; height: 40px"))])
+    .with_style(
+      inline_style("display: block").with(StyleDeclaration::font_size(FontSize::Length(Px(14.0)))),
+    );
   let measured = takumi::measure(
     RenderOptions::builder()
       .viewport(create_test_viewport())

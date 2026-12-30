@@ -1,14 +1,11 @@
 //! Layout of an independent node tree: the main content or a header/footer band.
 
-use std::{collections::HashMap, rc::Rc, sync::Arc};
-
 use takumi_core::{
-  Fonts,
+  RenderOptions,
   context::BoxStyle,
   diagnostics::Warnings,
   geometry::{NodeId, Size},
   layout::{
-    inline::GraphemeImages,
     layout_view::LayoutView,
     node::{Node, NodeKind},
     omissions,
@@ -17,12 +14,8 @@ use takumi_core::{
     tree::{LayoutResults, RenderNode},
   },
   painter::OwnContent,
-  resources::{cache::Cache, image::ImageSource},
   scene::{Scene, SceneView},
-  style::{
-    ComputedStyle, Display, FontFamily, Lang, LengthUnit, Position, SizingContext, Style,
-    StyleSheet, ZIndex,
-  },
+  style::{Display, LengthUnit, Position, Style, ZIndex},
   viewport::Viewport,
 };
 
@@ -34,38 +27,15 @@ use crate::{
   pagination::MAX_PAGES,
 };
 
-/// Shared inputs for laying out an independent node tree: the main content or
-/// a header/footer band.
+/// What every tree of a document lays out with: the main content or a header/footer band.
 pub(crate) struct TreeInputs<'g> {
-  pub(crate) fonts: &'g Fonts,
-  pub(crate) stylesheet: Arc<StyleSheet>,
-  pub(crate) images: Rc<HashMap<Arc<str>, ImageSource>>,
-  pub(crate) grapheme_images: GraphemeImages,
-  pub(crate) cache: Cache,
-  pub(crate) font_families: Option<FontFamily>,
-  pub(crate) lang: Option<Lang>,
+  pub(crate) document: RenderOptions<'g>,
   pub(crate) warnings: &'g Warnings,
 }
 
 impl TreeInputs<'_> {
   pub(crate) fn context(&self, viewport: Viewport) -> BoxStyle {
-    BoxStyle::builder()
-      .warnings(self.warnings.clone())
-      .fonts(
-        self
-          .fonts
-          .snapshot_with_fallbacks(self.font_families.as_ref()),
-      )
-      .sizing(SizingContext::builder().viewport(viewport).build())
-      .images(self.images.clone())
-      .grapheme_images(self.grapheme_images.clone())
-      .cache(self.cache.clone())
-      .stylesheet(self.stylesheet.clone())
-      .style(Box::new(ComputedStyle::root(
-        self.lang,
-        self.font_families.clone(),
-      )))
-      .build()
+    self.document.root_style(viewport, self.warnings)
   }
 
   pub(crate) fn prepare(&self, node: Node, viewport: Viewport) -> Result<PreparedTree, PdfError> {

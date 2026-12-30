@@ -21,50 +21,13 @@ use crate::{
 };
 
 /// Fonts, images, caches, warnings and the clock shared by a document.
-pub struct RenderResources {
-  warnings: Warnings,
-  fonts: FontsSnapshot,
-  images: Rc<HashMap<Arc<str>, ImageSource>>,
-  grapheme_images: GraphemeImages,
-  cache: Cache,
-  stylesheet: Arc<StyleSheet>,
-  font_families: ExpandedFamilies,
-  font_fallback_map: FontFallbackMap,
-  inline_cache: InlineLayoutCache,
-
-  time_ms: u64,
-  /// What [`RenderResources::valid_until_ms`] returns.
-  valid_until_ms: Rc<Cell<u64>>,
-  draw_debug_border: bool,
-  dither_gradients: bool,
-}
-
-/// The root style and document resources collected by [`BoxStyle::builder`].
 #[derive(TypedBuilder)]
-#[builder(
-  builder_type(name = BoxStyleBuilder),
-  build_method(into = BoxStyle)
-)]
-pub struct BoxStyleInit {
+pub struct RenderResources {
   #[builder(default = Warnings::empty())]
   warnings: Warnings,
   fonts: FontsSnapshot,
-  sizing: SizingContext,
-  #[builder(default = AbsoluteColor::BLACK)]
-  current_color: AbsoluteColor,
-  #[builder(default, setter(into))]
-  style: Rc<ComputedStyle>,
-  #[builder(default = 0)]
-  time_ms: u64,
-  #[builder(default = false)]
-  draw_debug_border: bool,
-  #[builder(default = false)]
-  dither_gradients: bool,
-  #[builder(default = false)]
-  collapsed_borders: bool,
   #[builder(default)]
-  images: Rc<HashMap<Arc<str>, ImageSource>>,
-  /// The image `src` each grapheme cluster draws as.
+  images: Arc<HashMap<Arc<str>, ImageSource>>,
   #[builder(default)]
   grapheme_images: GraphemeImages,
   /// What the render keeps for the renders after it, [`Cache::shared`] unless it has its own.
@@ -72,12 +35,28 @@ pub struct BoxStyleInit {
   cache: Cache,
   #[builder(default)]
   stylesheet: Arc<StyleSheet>,
+  #[builder(default, setter(skip))]
+  font_families: ExpandedFamilies,
+  #[builder(default, setter(skip))]
+  font_fallback_map: FontFallbackMap,
+  #[builder(default, setter(skip))]
+  inline_cache: InlineLayoutCache,
+
+  #[builder(default)]
+  time_ms: u64,
+  /// What [`RenderResources::valid_until_ms`] returns.
+  #[builder(default = Rc::new(Cell::new(u64::MAX)), setter(skip))]
+  valid_until_ms: Rc<Cell<u64>>,
+  #[builder(default)]
+  draw_debug_border: bool,
+  #[builder(default)]
+  dither_gradients: bool,
 }
 
 /// `images` with each key also under the URL it names, which has no ASCII whitespace around it.
 fn keyed_by_url(
-  mut images: Rc<HashMap<Arc<str>, ImageSource>>,
-) -> Rc<HashMap<Arc<str>, ImageSource>> {
+  mut images: Arc<HashMap<Arc<str>, ImageSource>>,
+) -> Arc<HashMap<Arc<str>, ImageSource>> {
   let padded: Vec<_> = images
     .iter()
     .filter(|(src, _)| src.trim_ascii().len() != src.len())
@@ -85,7 +64,7 @@ fn keyed_by_url(
     .collect();
 
   if !padded.is_empty() {
-    let images = Rc::make_mut(&mut images);
+    let images = Arc::make_mut(&mut images);
 
     for (url, image) in padded {
       images.entry(url).or_insert(image);
@@ -93,48 +72,6 @@ fn keyed_by_url(
   }
 
   images
-}
-
-impl From<BoxStyleInit> for BoxStyle {
-  fn from(init: BoxStyleInit) -> Self {
-    Self {
-      resolved: Rc::new(ResolvedStyle {
-        resources: Rc::new(RenderResources {
-          warnings: init.warnings,
-          #[cfg(feature = "font-face")]
-          fonts: init.fonts.with_font_faces(
-            &init.stylesheet,
-            init.sizing.viewport,
-            init.cache.font_faces(),
-          ),
-          #[cfg(not(feature = "font-face"))]
-          fonts: init.fonts,
-          images: keyed_by_url(init.images),
-          grapheme_images: init.grapheme_images,
-          cache: init.cache,
-          stylesheet: init.stylesheet,
-          font_families: ExpandedFamilies::default(),
-          font_fallback_map: FontFallbackMap::default(),
-          inline_cache: InlineLayoutCache::default(),
-          time_ms: init.time_ms,
-          valid_until_ms: Rc::new(Cell::new(u64::MAX)),
-          draw_debug_border: init.draw_debug_border,
-          dither_gradients: init.dither_gradients,
-        }),
-        sizing: init.sizing,
-        current_color: init.current_color,
-        style: Rc::unwrap_or_clone(init.style),
-      }),
-      text_decorations: AppliedTextDecorations::default(),
-      collapsed_borders: init.collapsed_borders,
-      table_cell_style: None,
-      is_rule: false,
-      control: None,
-      image_density: 1.0,
-      #[cfg(feature = "svg")]
-      svg_element: false,
-    }
-  }
 }
 
 /// The result of resolving declarations under a parent, shared across cache hits.
@@ -180,13 +117,47 @@ pub struct BoxStyle {
   pub(crate) svg_element: bool,
 }
 
-/// A [`BoxStyleBuilder`] with nothing set yet.
-type UnsetBoxStyleBuilder = BoxStyleBuilder<((), (), (), (), (), (), (), (), (), (), (), (), ())>;
-
 impl BoxStyle {
-  /// Starts a root style; `fonts` and `sizing` are required.
-  pub fn builder() -> UnsetBoxStyleBuilder {
-    BoxStyleInit::builder()
+  /// The root style of a tree that reads `resources`, with the initial value of every property.
+  pub fn root(mut resources: RenderResources, sizing: SizingContext) -> Self {
+    resources.images = keyed_by_url(resources.images);
+    #[cfg(feature = "font-face")]
+    {
+      resources.fonts = resources.fonts.with_font_faces(
+        &resources.stylesheet,
+        sizing.viewport,
+        resources.cache.font_faces(),
+      );
+    }
+
+    Self {
+      resolved: Rc::new(ResolvedStyle {
+        resources: Rc::new(resources),
+        sizing,
+        current_color: AbsoluteColor::BLACK,
+        style: ComputedStyle::default(),
+      }),
+      text_decorations: AppliedTextDecorations::default(),
+      collapsed_borders: false,
+      table_cell_style: None,
+      is_rule: false,
+      control: None,
+      image_density: 1.0,
+      #[cfg(feature = "svg")]
+      svg_element: false,
+    }
+  }
+
+  /// This root with `style` for its properties.
+  pub fn with_style(mut self, style: ComputedStyle) -> Self {
+    Rc::make_mut(&mut self.resolved).style = style;
+    self
+  }
+
+  /// This root with `color` as its `currentColor`.
+  pub fn with_color(mut self, color: AbsoluteColor) -> Self {
+    Rc::make_mut(&mut self.resolved).current_color = color;
+    self
   }
 
   /// This context for drawing the content of an `svg` element, whose SVG inherits the box's `color`
@@ -395,14 +366,14 @@ impl BoxStyle {
 impl BoxStyle {
   /// A context with no registered fonts whose `color` is `current_color`.
   pub(crate) fn with_current_color(current_color: AbsoluteColor) -> Self {
-    Self::builder()
-      .fonts(Fonts::default().snapshot())
-      .sizing(
-        SizingContext::builder()
-          .viewport(Viewport::new((800, 600)))
-          .build(),
-      )
-      .current_color(current_color)
-      .build()
+    Self::root(
+      RenderResources::builder()
+        .fonts(Fonts::default().snapshot())
+        .build(),
+      SizingContext::builder()
+        .viewport(Viewport::new((800, 600)))
+        .build(),
+    )
+    .with_color(current_color)
   }
 }

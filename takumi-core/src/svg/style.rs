@@ -4,12 +4,12 @@ use std::{rc::Rc, sync::Arc};
 
 use super::{SvgDocument, SvgHost};
 use crate::{
-  context::BoxStyle,
+  context::{BoxStyle, RenderResources},
   geometry::Size,
   layout::node::Node,
   matching::{MatchRoot, NodeMatchedDeclarations, match_stylesheets_in_containers},
   resources::{cache::Cache, font::Fonts},
-  style::{AbsoluteColor, ComputedStyle, LonghandId, SizingContext},
+  style::{AbsoluteColor, LonghandId, SizingContext},
   viewport::Viewport,
 };
 use rustc_hash::FxHashMap;
@@ -61,34 +61,37 @@ impl<'a, 'doc: 'a> StyleResolver<'a, 'doc> {
           viewport.height.round() as u32,
         ));
         (
-          BoxStyle::builder()
-            .warnings(warnings.clone())
-            .fonts(
-              fonts
-                .cloned()
-                .unwrap_or_else(|| Fonts::default().snapshot()),
-            )
-            .sizing(track(SizingContext::builder().viewport(viewport).build()))
-            .current_color(current_color.unwrap_or(AbsoluteColor::BLACK))
-            .style(ComputedStyle::default())
-            .cache(cache.cloned().unwrap_or_else(Cache::shared))
-            .stylesheet(Arc::clone(&document.stylesheet))
-            .build(),
+          BoxStyle::root(
+            RenderResources::builder()
+              .warnings(warnings.clone())
+              .fonts(
+                fonts
+                  .cloned()
+                  .unwrap_or_else(|| Fonts::default().snapshot()),
+              )
+              .cache(cache.cloned().unwrap_or_else(Cache::shared))
+              .stylesheet(Arc::clone(&document.stylesheet))
+              .build(),
+            track(SizingContext::builder().viewport(viewport).build()),
+          )
+          .with_color(current_color.unwrap_or(AbsoluteColor::BLACK)),
           image.as_slice(),
           viewport,
           None,
         )
       }
       SvgHost::Inline(host) => {
-        let mut root = BoxStyle::builder()
-          .warnings(host.resources.warnings().clone())
-          .fonts(host.resources.fonts().clone())
-          .sizing(track(host.sizing.in_css_pixels()))
-          .current_color(host.current_color)
-          .style(host.style.clone())
-          .cache(host.resources.cache().clone())
-          .stylesheet(Arc::clone(host.resources.stylesheet()))
-          .build();
+        let mut root = BoxStyle::root(
+          RenderResources::builder()
+            .warnings(host.resources.warnings().clone())
+            .fonts(host.resources.fonts().clone())
+            .cache(host.resources.cache().clone())
+            .stylesheet(Arc::clone(host.resources.stylesheet()))
+            .build(),
+          track(host.sizing.in_css_pixels()),
+        )
+        .with_color(host.current_color)
+        .with_style(host.style.clone());
         root.share_clock(host);
         inline = [
           host.resources.stylesheet().as_ref(),
