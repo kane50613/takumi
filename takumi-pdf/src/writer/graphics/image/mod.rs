@@ -28,7 +28,7 @@ use crate::writer::{
   },
   serialize::{Cacheable, SerializeContext},
   stream::{Compressor, deflate_encode},
-  util::{SipHashable, stable_hash128},
+  util::cache_key,
 };
 
 /// The number of bits per color component.
@@ -142,7 +142,7 @@ impl Image {
   }
 
   fn png(data: Data, orientation: Orientation, interpolate: bool) -> Result<Image, String> {
-    let hash = data.as_ref().sip_hash();
+    let hash = cache_key(&data.as_ref());
     let metadata = png_metadata(data.as_ref(), orientation)?;
 
     Ok(Self(Arc::new(ImageRepr {
@@ -155,7 +155,7 @@ impl Image {
 
   /// Create a new bitmap image from a `.jpg` file.
   pub fn from_jpeg(data: Data, interpolate: bool) -> Result<Image, String> {
-    let hash = data.as_ref().sip_hash();
+    let hash = cache_key(&data.as_ref());
     let (metadata, invert_cmyk) = jpeg_metadata(data.as_ref())?;
 
     Ok(Self(Arc::new(ImageRepr {
@@ -173,7 +173,7 @@ impl Image {
   /// Create a new bitmap image from a `.webp` file, or the parse error when its header does not
   /// read.
   pub fn from_webp(data: Data, interpolate: bool) -> Result<Image, String> {
-    let hash = data.as_ref().sip_hash();
+    let hash = cache_key(&data.as_ref());
     let metadata = webp_metadata(data.as_ref())?;
 
     Ok(Self(Arc::new(ImageRepr {
@@ -220,7 +220,7 @@ impl Image {
       .iter()
       .any(|&value| value != 255)
       .then(|| deflate_encode(alpha));
-    let hash = stable_hash128(&(width, height, &color_channel, &alpha_channel));
+    let hash = cache_key(&(width, height, &color_channel, &alpha_channel));
     let metadata = ImageMetadata {
       size: (width, height),
       orientation: Orientation::default(),
@@ -281,7 +281,7 @@ impl Cacheable for Image {
       .filter(|ic| {
         sc.serialize_settings()
           .pdf_version()
-          .supports_icc(ic.metadata())
+          .supports_icc(ic.version)
       })
       .map(|ic| sc.register_cacheable(ICCBasedColorSpace(ic)));
 
@@ -405,7 +405,7 @@ fn png_metadata(data: &[u8], orientation: Orientation) -> Result<ImageMetadata, 
     color_space,
     icc: reader
       .icc_profile()
-      .and_then(|profile| get_icc_profile_type(&profile, color_space)),
+      .and_then(|profile| ICCProfile::new(&profile, color_space)),
   })
 }
 
@@ -491,7 +491,7 @@ fn jpeg_metadata(data: &[u8]) -> Result<(ImageMetadata, bool), String> {
       color_space,
       icc: header
         .icc_profile
-        .and_then(|profile| get_icc_profile_type(&profile, color_space)),
+        .and_then(|profile| ICCProfile::new(&profile, color_space)),
     },
     color_space == ColorSpace::Cmyk,
   ))
@@ -503,7 +503,7 @@ fn webp_metadata(data: &[u8]) -> Result<ImageMetadata, String> {
   let color_space = ColorSpace::Rgb;
   let icc = decoder
     .icc_profile
-    .and_then(|d| get_icc_profile_type(d, color_space));
+    .and_then(|d| ICCProfile::new(d, color_space));
 
   Ok(ImageMetadata {
     orientation: Orientation::read(data),
@@ -550,10 +550,6 @@ impl Repr {
       bits_per_component,
     })
   }
-}
-
-fn get_icc_profile_type(data: &[u8], color_space: ColorSpace) -> Option<ICCProfile> {
-  ICCProfile::new(data, color_space.components())
 }
 
 #[cfg(test)]

@@ -1,5 +1,6 @@
 use std::{
   collections::{BTreeMap, BTreeSet},
+  hash::Hash,
   io::Write,
   num::NonZeroU16,
 };
@@ -29,8 +30,8 @@ use crate::writer::{
   output::Output,
   page::{Page, PageSettings},
   stream::Compressor,
-  text::{Font, FontContainer, FontId},
-  util::SipHashable,
+  text::{Font, FontContainer},
+  util::cache_key,
 };
 
 pub(super) const COMPACT: Settings = Settings { pretty: false };
@@ -312,12 +313,8 @@ impl SerializeContext<'_> {
     reference
   }
 
-  fn register_cached<T: SipHashable>(
-    &mut self,
-    item: T,
-    mut func: impl FnMut(&mut Self, T, Ref),
-  ) -> Ref {
-    let hash = item.sip_hash();
+  fn register_cached<T: Hash>(&mut self, item: T, mut func: impl FnMut(&mut Self, T, Ref)) -> Ref {
+    let hash = cache_key(&item);
     if let Some(_ref) = self.cached_mappings.get(&hash) {
       *_ref
     } else {
@@ -376,12 +373,7 @@ impl SerializeContext<'_> {
         .output_condition(TextStr("sRGB"))
         .registry_name(TextStr(""))
         .info(TextStr(
-          format!(
-            "sRGB v{}.{}",
-            icc_profile.metadata().major,
-            icc_profile.metadata().minor
-          )
-          .as_str(),
+          format!("sRGB v{}.{}", icc_profile.version.0, icc_profile.version.1).as_str(),
         ));
       oi.finish();
       self.output.object(chunk);
@@ -571,7 +563,7 @@ impl SerializeContext<'_> {
 pub(crate) struct GlobalObjects {
   /// The fonts in the order the document first uses them, each at its number in `font_ids`.
   fonts: Vec<FontContainer>,
-  font_ids: Interner<FontId>,
+  font_ids: Interner<u128>,
   /// All XYZ destinations used in the document. The reason we need to store them
   /// separately is that we can only serialize them in the very end, once all pages
   /// have been written, so that we know the Ref of the page they belong to.
@@ -590,6 +582,6 @@ pub(crate) struct GlobalObjects {
   pub(crate) custom_heading_roles: BTreeSet<NonZeroU16>,
 }
 
-pub(crate) trait Cacheable: SipHashable {
+pub(crate) trait Cacheable: Hash {
   fn serialize(self, sc: &mut SerializeContext, root_ref: Ref);
 }

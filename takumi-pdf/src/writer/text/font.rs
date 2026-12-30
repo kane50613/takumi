@@ -1,6 +1,5 @@
 use std::{
-  fmt::{Debug, Formatter},
-  hash::{Hash, Hasher},
+  hash::Hash,
   sync::{
     Arc, OnceLock,
     atomic::{AtomicU32, Ordering},
@@ -17,25 +16,22 @@ use skrifa::{
 use takumi_core::{geometry::Rect, style::number};
 use yoke::{Yoke, Yokeable};
 
-use crate::writer::{Data, num::FiniteF32, text::GlyphId, util::Prehashed};
+use crate::writer::{Data, num::FiniteF32, text::GlyphId, util::cache_key};
 
-/// An OpenType font. Can be a TrueType, OpenType font or a TrueType collection.
-/// It holds a reference to the underlying data as well as some basic information
-/// about the font.
-///
-/// Cloning and hashing this type is cheap.
-#[derive(Clone, Hash, Eq, PartialEq)]
-pub struct Font(Arc<Prehashed<Repr>>);
+/// An OpenType font at the variation coordinates it is embedded at, cheap to clone.
+#[derive(Clone)]
+pub struct Font(Arc<Repr>);
 
-#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
-pub struct FontId(u128);
 impl Font {
-  pub(crate) fn id(&self) -> FontId {
-    FontId(self.0.fingerprint())
+  /// The key of what tells the font from another, see [`FontInfo`].
+  pub(crate) fn id(&self) -> u128 {
+    self.0.id
   }
+
   pub fn new_variable(data: Data, index: u32, variation_coords: &[(Tag, f32)]) -> Option<Self> {
     let font_info = FontInfo::new(data.as_ref(), index, variation_coords)?;
 
+    let id = cache_key(&font_info);
     let yoke_data = YokeData { data, font_info };
 
     let font_ref_yoke = Yoke::<FontRefYoke<'static>, Box<YokeData>>::try_attach_to_cart(
@@ -52,11 +48,12 @@ impl Font {
     )
     .ok()?;
 
-    Some(Font(Arc::new(Prehashed::new(Repr {
+    Some(Font(Arc::new(Repr {
+      id,
       font_ref_yoke,
       advance_widths: AdvanceWidths::default(),
       codepoints: OnceLock::new(),
-    }))))
+    })))
   }
 
   pub(crate) fn postscript_name(&self) -> Option<&str> {
@@ -170,12 +167,6 @@ impl Tag {
   }
 }
 
-impl Debug for Font {
-  fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-    write!(f, "Font {{..}}")
-  }
-}
-
 struct YokeData {
   data: Data,
   font_info: FontInfo,
@@ -189,7 +180,7 @@ struct YokeData {
 /// information, such as the font name and the checksum, and has this instead.
 /// This is much faster, and since we also include the checksum, the odds of two
 /// different fonts ending up with the same hash is pretty much zero.
-#[derive(Debug, Hash, Eq, PartialEq)]
+#[derive(Hash)]
 pub(crate) struct FontInfo {
   index: u32,
   checksum: u32,
@@ -212,6 +203,7 @@ pub(crate) struct FontInfo {
 }
 
 struct Repr {
+  id: u128,
   font_ref_yoke: Yoke<FontRefYoke<'static>, Box<YokeData>>,
   /// Each glyph's advance once read: a variable font recomputes it from its variation store on
   /// every read, and a document reads the same few glyphs again and again.
@@ -255,17 +247,6 @@ impl AdvanceWidths {
       Self::MISSING => None,
       bits => Some(f32::from_bits(bits)),
     }
-  }
-}
-
-impl Hash for Repr {
-  fn hash<H: Hasher>(&self, state: &mut H) {
-    // We assume that if the font info is distinct, the font itself is distinct as well. This
-    // doesn't have to be the case: while the font does have a checksum, it's "only" a
-    // u32. The proper way would be to hash the whole font data, but this is just too expensive.
-    // However, the odds of the checksum AND all font metrics (including font name) being the same
-    // with the font being different is diminishingly low.
-    self.font_ref_yoke.backing_cart().font_info.hash(state);
   }
 }
 

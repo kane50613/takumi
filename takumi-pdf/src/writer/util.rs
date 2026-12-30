@@ -1,9 +1,6 @@
 use std::{
-  any::TypeId,
-  fmt,
-  fmt::Debug,
+  any::type_name,
   hash::{Hash, Hasher},
-  ops::Deref,
 };
 
 use pdf_writer::Name;
@@ -104,110 +101,9 @@ pub(crate) fn calculate_stroke_bbox(stroke: &Stroke, path: &Path) -> Option<Rect
   Some(bounds)
 }
 
-pub(crate) struct Prehashed<T: ?Sized> {
-  hash: u128,
-  value: T,
-}
-
-impl<T: Hash + 'static> Prehashed<T> {
-  #[inline]
-  pub(crate) fn fingerprint(&self) -> u128 {
-    self.hash
-  }
-  pub fn new(value: T) -> Self {
-    let hash = value.sip_hash();
-    Self { hash, value }
-  }
-}
-
-impl<T: Hash + ?Sized + 'static> Eq for Prehashed<T> {}
-
-impl<T: Hash + ?Sized + 'static> PartialEq for Prehashed<T> {
-  #[inline]
-  fn eq(&self, other: &Self) -> bool {
-    self.hash == other.hash
-  }
-}
-
-impl<T: ?Sized> Deref for Prehashed<T> {
-  type Target = T;
-
-  #[inline]
-  fn deref(&self) -> &Self::Target {
-    &self.value
-  }
-}
-
-impl<T: Debug> Debug for Prehashed<T> {
-  fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-    self.value.fmt(f)
-  }
-}
-
-impl<T: Hash + ?Sized + 'static> Hash for Prehashed<T> {
-  #[inline]
-  fn hash<H: Hasher>(&self, state: &mut H) {
-    state.write_u128(self.hash);
-  }
-}
-
-/// Extra methods for [`[T]`](slice).
-pub(crate) trait SliceExt<T> {
-  /// Split a slice into consecutive runs with the same key and yield for
-  /// each such run the key and the slice of elements with that key.
-  fn group_by_key<K, F>(&self, f: F) -> GroupByKey<'_, T, F>
-  where
-    F: FnMut(&T) -> K,
-    K: PartialEq;
-}
-
-impl<T> SliceExt<T> for [T] {
-  fn group_by_key<K, F>(&self, f: F) -> GroupByKey<'_, T, F> {
-    GroupByKey { slice: self, f }
-  }
-}
-
-/// This struct is created by [`SliceExt::group_by_key`].
-pub(crate) struct GroupByKey<'a, T, F> {
-  slice: &'a [T],
-  f: F,
-}
-
-impl<'a, T, K, F> Iterator for GroupByKey<'a, T, F>
-where
-  F: FnMut(&T) -> K,
-  K: PartialEq,
-{
-  type Item = (K, &'a [T]);
-
-  fn next(&mut self) -> Option<Self::Item> {
-    let mut iter = self.slice.iter();
-    let key = (self.f)(iter.next()?);
-    let count = 1 + iter.take_while(|t| (self.f)(t) == key).count();
-    let (head, tail) = self.slice.split_at(count);
-    self.slice = tail;
-    Some((key, head))
-  }
-}
-
-pub(crate) trait SipHashable {
-  fn sip_hash(&self) -> u128;
-}
-
-impl<T> SipHashable for T
-where
-  T: Hash + ?Sized + 'static,
-{
-  fn sip_hash(&self) -> u128 {
-    typed_hash::<Self>(self)
-  }
-}
-
-pub(crate) fn typed_hash<T: ?Sized + 'static>(value: &(impl Hash + ?Sized)) -> u128 {
-  let mut state = SipHasher13::new();
-  TypeId::of::<T>().hash(&mut state);
-  value.hash(&mut state);
-  state.finish128().as_u128()
+/// The key an object is cached under. Two types never share one, whatever they hold.
+pub(crate) fn cache_key<T: Hash>(value: &T) -> u128 {
+  stable_hash128(&(type_name::<T>(), value))
 }
 
 /// The hash of `value` as 32 hex digits.

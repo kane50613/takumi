@@ -1,9 +1,7 @@
 use std::sync::LazyLock;
 use xmp_writer::XmpWriter;
 
-#[cfg(feature = "images")]
-use crate::writer::graphics::icc::ICCMetadata;
-use crate::writer::graphics::icc::ICCProfile;
+use crate::writer::{color::ColorSpace, icc::ICCProfile};
 
 /// The version of a PDF document.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Default)]
@@ -32,13 +30,13 @@ impl PdfVersion {
   }
 
   #[cfg(feature = "images")]
-  pub(crate) fn supports_icc(&self, metadata: &ICCMetadata) -> bool {
+  pub(crate) fn supports_icc(self, version: (u8, u8)) -> bool {
     let max_version = match self {
       PdfVersion::Pdf17 => (4, 2),
       PdfVersion::Pdf20 => (4, 3),
     };
 
-    (metadata.major, metadata.minor) <= max_version
+    version <= max_version
   }
 
   /// Whether the version itself supports the `/AF` key.
@@ -56,15 +54,21 @@ impl PdfVersion {
   clippy::unwrap_used,
   reason = "the bundled profile parses, as a test checks"
 )]
-pub(crate) static SRGB_ICC: LazyLock<ICCProfile> =
-  LazyLock::new(|| ICCProfile::new(include_bytes!("../../../icc/sRGB-v4.icc"), 3).unwrap());
+pub(crate) static SRGB_ICC: LazyLock<ICCProfile> = LazyLock::new(|| {
+  ICCProfile::new(include_bytes!("../../../icc/sRGB-v4.icc"), ColorSpace::Rgb).unwrap()
+});
 /// The bundled ICC v4 profile for sGray.
 #[expect(
   clippy::unwrap_used,
   reason = "the bundled profile parses, as a test checks"
 )]
-pub(crate) static GREY_ICC: LazyLock<ICCProfile> =
-  LazyLock::new(|| ICCProfile::new(include_bytes!("../../../icc/sGrey-v4.icc"), 1).unwrap());
+pub(crate) static GREY_ICC: LazyLock<ICCProfile> = LazyLock::new(|| {
+  ICCProfile::new(
+    include_bytes!("../../../icc/sGrey-v4.icc"),
+    ColorSpace::Gray,
+  )
+  .unwrap()
+});
 
 #[cfg(test)]
 mod bundled_profile_tests {
@@ -82,17 +86,12 @@ mod bundled_profile_tests {
 #[cfg(all(test, feature = "images"))]
 mod tests {
   use super::PdfVersion;
-  use crate::writer::graphics::icc::ICCMetadata;
-
-  fn icc_metadata(major: u8, minor: u8) -> ICCMetadata {
-    ICCMetadata { major, minor }
-  }
 
   #[test]
   fn icc_max_version_per_pdf_version() {
-    assert!(PdfVersion::Pdf17.supports_icc(&icc_metadata(4, 2)));
-    assert!(!PdfVersion::Pdf17.supports_icc(&icc_metadata(4, 3)));
-    assert!(PdfVersion::Pdf20.supports_icc(&icc_metadata(4, 3)));
-    assert!(!PdfVersion::Pdf20.supports_icc(&icc_metadata(4, 4)));
+    assert!(PdfVersion::Pdf17.supports_icc((4, 2)));
+    assert!(!PdfVersion::Pdf17.supports_icc((4, 3)));
+    assert!(PdfVersion::Pdf20.supports_icc((4, 3)));
+    assert!(!PdfVersion::Pdf20.supports_icc((4, 4)));
   }
 }

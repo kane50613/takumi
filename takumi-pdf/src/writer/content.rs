@@ -479,8 +479,12 @@ impl ContentBuilder {
         let tile = TilingPattern {
           stream,
           transform: matrix * pattern.transform,
-          width: pattern.width,
-          height: pattern.height,
+          tile: Rect {
+            left: 0.0,
+            top: 0.0,
+            right: pattern.width,
+            bottom: pattern.height,
+          },
         };
         let name = self
           .rd_builder
