@@ -44,20 +44,26 @@ impl TextDecorationLines {
 
 impl<'i> FromCss<'i> for TextDecorationLines {
   fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
-    let first_ident = input.expect_ident()?;
+    let token = input.next()?;
+    let Token::Ident(ident) = token else {
+      return Err(unexpected_token!(token));
+    };
 
-    if first_ident.eq_ignore_ascii_case("none") {
+    if ident.eq_ignore_ascii_case("none") {
       return Ok(Self::empty());
     }
 
-    let Some(mut lines) = Self::from_keyword(first_ident) else {
-      return Err(unexpected_token!(&Token::Ident(first_ident.clone())));
+    let Some(mut lines) = Self::from_keyword(ident) else {
+      return Err(unexpected_token!(token));
     };
 
     while let Ok(line) = input.try_parse(|input| {
-      let ident = input.expect_ident()?;
+      let token = input.next()?;
+      let Token::Ident(ident) = token else {
+        return Err(unexpected_token!(token));
+      };
 
-      Self::from_keyword(ident).ok_or_else(|| unexpected_token!(&Token::Ident(ident.clone())))
+      Self::from_keyword(ident).ok_or_else(|| unexpected_token!(token))
     }) {
       lines |= line;
     }
@@ -330,10 +336,8 @@ fn decoration_color(resolved: &ResolvedStyle) -> AbsoluteColor {
   let text = &style.misc_inherited1_data;
   let strokes = text
     .webkit_text_stroke_width
-    .clone()
-    .unwrap_or_default()
-    .used_px(resolved.zoom(), resolved.font_size())
-    > 0.0;
+    .as_ref()
+    .is_some_and(|width| width.used_px(resolved.zoom(), resolved.font_size()) > 0.0);
 
   if strokes
     && let Some(stroke) = text.webkit_text_stroke_color.as_ref().filter(|stroke| {

@@ -284,10 +284,7 @@ pub(crate) fn adjust_control(context: &mut BoxStyle, control: Control) {
     *width = LineWidth::Length(Length::zero());
   }
 
-  let corner = match control.part {
-    ControlPart::Radio { .. } => Length::Percentage(50.0),
-    _ => Length::zero(),
-  };
+  let is_radio = matches!(control.part, ControlPart::Radio { .. });
   let surround = context.style_mut().surround_data_mut();
 
   for radius in [
@@ -296,7 +293,11 @@ pub(crate) fn adjust_control(context: &mut BoxStyle, control: Control) {
     &mut surround.border_bottom_right_radius,
     &mut surround.border_bottom_left_radius,
   ] {
-    *radius = SpacePair::from_single(corner.clone());
+    *radius = SpacePair::from_single(if is_radio {
+      Length::Percentage(50.0)
+    } else {
+      Length::zero()
+    });
   }
 }
 

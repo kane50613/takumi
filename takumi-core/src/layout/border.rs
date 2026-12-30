@@ -132,10 +132,10 @@ impl BorderProperties {
 
     Sides(
       [
-        style.surround_data.border_top_left_radius.clone(),
-        style.surround_data.border_top_right_radius.clone(),
-        style.surround_data.border_bottom_right_radius.clone(),
-        style.surround_data.border_bottom_left_radius.clone(),
+        &style.surround_data.border_top_left_radius,
+        &style.surround_data.border_top_right_radius,
+        &style.surround_data.border_bottom_right_radius,
+        &style.surround_data.border_bottom_left_radius,
       ]
       .map(|radius| radius.used_px(context.zoom(), border_box.width, border_box.height)),
     )

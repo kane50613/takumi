@@ -171,9 +171,7 @@ impl LayoutResults {
 
     while layout.next_page()? {}
 
-    let sizes = layout.sizes().clone();
-
-    Ok((layout.into_results(), sizes))
+    Ok(layout.into_results())
   }
 
   /// Computed layout of a node.

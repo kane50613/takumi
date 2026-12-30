@@ -315,17 +315,17 @@ fn src_end(input: &mut Parser) -> Result<(), ()> {
 /// string that may also name a `-variations` format.
 fn is_supported_format(input: &mut Parser) -> bool {
   let (format, is_string) = match input.next() {
-    Ok(Token::Ident(format)) => (format.clone(), false),
-    Ok(Token::QuotedString(format)) => (format.clone(), true),
+    Ok(Token::Ident(format)) => (format, false),
+    Ok(Token::QuotedString(format)) => (format, true),
     _ => return false,
   };
+  let is_supported = match_ignore_ascii_case! { format,
+    "collection" | "opentype" | "truetype" | "woff" | "woff2" => true,
+    "woff-variations" | "truetype-variations" | "opentype-variations" | "woff2-variations" => is_string,
+    _ => false,
+  };
 
-  input.is_exhausted()
-    && match_ignore_ascii_case! { &format,
-      "collection" | "opentype" | "truetype" | "woff" | "woff2" => true,
-      "woff-variations" | "truetype-variations" | "opentype-variations" | "woff2-variations" => is_string,
-      _ => false,
-    }
+  is_supported && input.is_exhausted()
 }
 
 /// Blink's `IsSupportedKeywordTech` with its experimental technologies off.

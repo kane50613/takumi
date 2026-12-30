@@ -46,9 +46,9 @@ impl Size {
   }
 
   /// The length this value carries, if it is one.
-  pub fn as_length(&self) -> Option<Length> {
+  pub fn as_length(&self) -> Option<&Length> {
     match self {
-      Self::Length(length) => Some(length.clone()),
+      Self::Length(length) => Some(length),
       _ => None,
     }
   }

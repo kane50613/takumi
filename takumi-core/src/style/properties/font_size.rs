@@ -1,4 +1,4 @@
-use std::fmt;
+use std::{borrow::Cow, fmt};
 
 use crate::style::{
   ComputedValue, FromCss, InterpolationContext, Length, ParseResult, SizingContext, ToCss,
@@ -86,7 +86,7 @@ impl_css_enum! {
   }
   {
     fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
-      Self::Length(at.between(&from.to_length(at.sizing), &to.to_length(at.sizing)))
+      Self::Length(at.between(&*from.to_length(at.sizing), &*to.to_length(at.sizing)))
     }
   }
 }
@@ -105,12 +105,12 @@ impl FontSize {
   }
 
   /// The length this size animates as; `larger`/`smaller` scale `1em`.
-  fn to_length(&self, sizing: &SizingContext) -> Length {
+  fn to_length(&self, sizing: &SizingContext) -> Cow<'_, Length> {
     match self {
-      Self::Keyword(keyword) => keyword.to_length(sizing.viewport.font_size),
-      Self::Length(length) => length.clone(),
-      Self::Larger => Length::Em(RELATIVE_SIZE_RATIO),
-      Self::Smaller => Length::Em(1.0 / RELATIVE_SIZE_RATIO),
+      Self::Keyword(keyword) => Cow::Owned(keyword.to_length(sizing.viewport.font_size)),
+      Self::Length(length) => Cow::Borrowed(length),
+      Self::Larger => Cow::Owned(Length::Em(RELATIVE_SIZE_RATIO)),
+      Self::Smaller => Cow::Owned(Length::Em(1.0 / RELATIVE_SIZE_RATIO)),
     }
   }
 }

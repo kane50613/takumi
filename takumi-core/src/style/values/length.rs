@@ -8,8 +8,8 @@ use crate::{
   layout::layout_style::LayoutLength,
   layout_unit::LayoutUnit,
   style::{
-    CalculationValue, ComputedValue, FromCss, MathExpr, ParseMode, ParseResult, SizingContext,
-    ToCss, UnitBasis, ValueError, ValueParser, discrete, is_math_function, lerp, parse_length,
+    CalculationValue, ComputedValue, FromCss, MathExpr, MathFunction, ParseMode, ParseResult,
+    SizingContext, ToCss, UnitBasis, ValueError, ValueParser, discrete, lerp, parse_length,
     unexpected_token,
     values::{
       calculation::{CalculationNode, PixelsAndPercent},
@@ -360,10 +360,8 @@ impl<'i> FromCss<'i> for Length {
         "auto" => Ok(Self::Auto),
         _ => Err(unexpected_token!(token)),
       },
-      Token::Function(function) if is_math_function(function) => {
-        let function = function.clone();
-
-        parse_length(&function, input)
+      Token::Function(name) if let Some(function) = MathFunction::from_name(name) => {
+        parse_length(function, input)
       }
       Token::Dimension { value, unit, .. } => Unit::from_dimension(unit)
         .and_then(|unit| Self::from_literal(*value, unit))
