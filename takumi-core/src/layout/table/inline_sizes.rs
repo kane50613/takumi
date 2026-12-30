@@ -8,7 +8,7 @@ use crate::{
   geometry::NodeId,
   layout::{
     constraint_space::{CacheSlot, ConstraintSpace},
-    length_utils::{LengthResolver, inline_size_from_aspect_ratio},
+    length_utils::LengthResolver,
     min_max_sizes::{MinMaxSizes, MinMaxSizesResult, SizeType},
     table::{
       TableLayoutAlgorithm,
@@ -268,15 +268,10 @@ impl TableLayoutAlgorithm<'_, '_> {
     let resolver = LengthResolver::new(self.frame.space, style);
 
     resolver.inline_size_for_fragment_ignoring_fixed(&mut |size_type| {
-      if let (Some(aspect_ratio), SizeType::Content) = (style.aspect_ratio, size_type)
-        && let Some(block_size) = resolver.block_size_for_fragment(None, None, None)
+      if let (Some(aspect_ratio), SizeType::Content) = (resolver.aspect_ratio(), size_type)
+        && let Some(block_size) = resolver.block_size_for_fragment(None, None)
       {
-        let inline_size = inline_size_from_aspect_ratio(
-          resolver.border_padding,
-          aspect_ratio,
-          style.box_sizing_for_aspect_ratio(),
-          block_size,
-        );
+        let inline_size = aspect_ratio.inline_size(block_size);
 
         return MinMaxSizesResult::new(MinMaxSizes::both(inline_size), false);
       }

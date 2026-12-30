@@ -13,13 +13,13 @@ use std::{
 };
 
 use crate::pixmap::{Pixmap, PixmapMut, PixmapRef};
-pub(crate) use blit::{blit_paint_source_translation, composite_layer, placement_overlap};
+pub(crate) use blit::{composite_layer, placement_overlap};
 pub(crate) use composite::{Fill, Paint};
 pub(crate) use gradient::{GradientRows, GradientTile};
 use mask::MaskStackEntry;
 pub(crate) use mask::{
-  CanvasViewport, MaskView, NodeMask, PlacedMask, alpha_mask, attenuate_alpha_by_mask, cull_bounds,
-  intersect_alpha_masks, render_aliased_mask, render_mask, render_rect_mask, union_alpha_masks,
+  CanvasViewport, MaskView, NodeMask, PlacedMask, alpha_mask, clip_alpha, cull_bounds,
+  render_aliased_mask, render_mask, render_rect_mask, union_alpha_masks,
 };
 pub(crate) use paint_source::{PaddedTile, PaintSource};
 use takumi_core::{
@@ -36,6 +36,7 @@ use takumi_core::{
 use crate::{
   Bitmap, BorderProperties, Placement, Result,
   error::Error,
+  int_rect::IntRect,
   mul_div_255,
   pixel_budget::PixelBudget,
   source_over::scale_premultiplied_pixel,
@@ -136,6 +137,7 @@ thread_local! {
 
 /// A canvas that can be used to draw images onto.
 pub(crate) struct Canvas {
+  pub(crate) transform: Affine,
   image: Pixmap,
   origin: Point<i32>,
   constraint_mask_stack: Vec<MaskStackEntry>,
@@ -169,6 +171,7 @@ impl Canvas {
     Some(Self {
       image,
       origin: Point { x: 0, y: 0 },
+      transform: Affine::IDENTITY,
       constraint_mask_stack: Vec::new(),
       cache,
       budget: PixelBudget::default(),
@@ -443,6 +446,24 @@ impl Canvas {
         algorithm,
       },
       mode,
+    );
+  }
+
+  pub(crate) fn blit_tile(
+    &mut self,
+    source: PaintSource<'_>,
+    at: Affine,
+    part: IntRect,
+    mode: BlendMode,
+  ) {
+    let at = self.localize_transform(at);
+    let mut target = self.target();
+    source.blit(
+      &mut target.pixmap,
+      Point::new(at.x as i32, at.y as i32),
+      mode,
+      target.clip,
+      Some(part),
     );
   }
 

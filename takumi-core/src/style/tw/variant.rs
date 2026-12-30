@@ -332,7 +332,13 @@ impl Variant {
       };
       return supports(&query, depth % 2 == 1, rank);
     }
-    if let Some((rank, pseudo_class)) = selector_pattern(token) {
+
+    let (selector, mut modifier) =
+      split_top_level(token, b'/').map_or((token, None), |(selector, name)| (selector, Some(name)));
+
+    if let Some((rank, pseudo_class)) = selector_pattern(selector, &mut modifier, 0)
+      && modifier.is_none()
+    {
       return Some(Self::Structural { pseudo_class, rank });
     }
     Breakpoint::parse(token).map(Self::Breakpoint)
@@ -347,111 +353,89 @@ fn supports(query: &str, negative: bool, rank: u8) -> Option<Variant> {
   })
 }
 
-/// Expand compounds from the innermost selector out. A group or peer marker can appear
-/// in either attribute, including on a node built without HTML.
-fn selector_pattern(token: &str) -> Option<(u8, String)> {
-  let (mut token, modifier) =
-    split_top_level(token, b'/').map_or((token, None), |(v, m)| (v, Some(m)));
-  let mut wrappers = Vec::new();
-  while let Some((root, rest)) = token.split_once('-')
-    && let Some((rank, template)) = variant(root)
-    && let Some(template) = template.strip_prefix('~')
+/// The selector of `token` with `&` for the element, and where it sorts. A compound such as `not-` or
+/// `group-` wraps the variant after it, past [`MAX_COMPOUNDS`] of them none. The marker of a `group-`
+/// or `peer-` has the name in `modifier`, the innermost one's, and stands in either attribute.
+fn selector_pattern(
+  token: &str,
+  modifier: &mut Option<&str>,
+  compounds: usize,
+) -> Option<(u8, String)> {
+  if let Some((root, rest)) = token.split_once('-')
+    && let Some((rank, pattern)) = variant(root)
+    && let Some(pattern) = pattern.strip_prefix('~')
   {
-    wrappers.push((root, rank, template));
-    token = rest;
-  }
-  let (mut rank, mut selector) = if let Some(value) = extract_arbitrary_value(token) {
-    if wrappers.is_empty() || value.is_empty() || value.starts_with('@') {
+    if compounds == MAX_COMPOUNDS {
       return None;
     }
-    (
-      0,
-      if value.contains('&') || value.starts_with(['>', '~', '+']) {
-        value.into_owned()
-      } else {
-        format!("&:is({value})")
-      },
-    )
-  } else if let Some((rank, pattern)) = variant(token) {
-    if pattern.starts_with('@') || pattern.contains("::") || pattern.contains('{') {
+
+    let (_, inner) = selector_pattern(rest, modifier, compounds + 1)?;
+
+    if !pattern.contains("{marker}") {
+      let inner = match inner.strip_prefix('&') {
+        Some(compound) => compound.to_owned(),
+        None => inner.replace('&', "*"),
+      };
+
+      return Some((rank, pattern.replace("{}", &inner)));
+    }
+
+    let marker = match modifier.take() {
+      Some(name) if is_ident(name) => format!("{root}/{name}"),
+      Some(_) => return None,
+      None => root.to_owned(),
+    };
+    let marker = format!(":where([class~=\"{marker}\"],[tw~=\"{marker}\"])");
+
+    return (inner.matches('&').count() == 1).then(|| {
+      (
+        rank,
+        pattern.replace("{marker}", &inner.replace('&', &marker)),
+      )
+    });
+  }
+
+  if let Some(value) = extract_arbitrary_value(token) {
+    return (compounds > 0 && !value.is_empty() && !value.starts_with('@')).then(|| {
+      let is_relative = value.contains('&') || value.starts_with(['>', '~', '+']);
+
+      (
+        0,
+        if is_relative {
+          value.into_owned()
+        } else {
+          format!("&:is({value})")
+        },
+      )
+    });
+  }
+  if let Some((rank, pattern)) = variant(token) {
+    return (!pattern.starts_with('@') && !pattern.contains("::") && !pattern.contains('{'))
+      .then(|| (rank, pattern.to_owned()));
+  }
+
+  token.rmatch_indices('-').find_map(|(at, _)| {
+    let (rank, pattern) = variant(&token[..at])?;
+    let raw = &token[at + 1..];
+    let (bracket, named) = pattern.split_once('\t').unwrap_or((pattern, pattern));
+
+    if !pattern.contains("{}") || pattern.starts_with(['@', '~']) {
       return None;
     }
-    (rank, pattern.to_owned())
-  } else {
-    token.match_indices('-').rev().find_map(|(at, _)| {
-      let (rank, pattern) = variant(&token[..at])?;
-      if !pattern.contains("{}") || pattern.starts_with(['@', '~']) {
-        return None;
-      }
-      let raw = &token[at + 1..];
-      let (bracket, named) = pattern.split_once('\t').unwrap_or((pattern, pattern));
-      let value = extract_arbitrary_value(raw);
-      let template = if value.is_some() { bracket } else { named };
-      if value.is_none() && template.contains("nth-") && raw.parse::<u32>().ok()?.to_string() != raw
-      {
-        return None;
-      }
-      if raw.is_empty() || (value.is_none() && !is_ident(raw)) {
-        return None;
-      }
-      let value = value.unwrap_or_else(|| raw.into());
-      let value = if template.contains('[') {
-        attribute_value(&value)
-      } else {
-        value.into_owned()
-      };
-      Some((rank, template.replace("{}", &value)))
-    })?
-  };
-  let mut modifier = modifier;
-  let mut suffix = String::new();
-  let mut prefix: Vec<&str> = Vec::new();
-  for (root, order, pattern) in wrappers.into_iter().rev() {
-    rank = order;
-    if pattern.contains("{marker}") {
-      let marker = match modifier.take() {
-        Some(name) if is_ident(name) => format!("{root}/{name}"),
-        Some(_) => return None,
-        None => root.to_owned(),
-      };
-      let marker = format!(":where([class~=\"{marker}\"],[tw~=\"{marker}\"])");
-      let nested = format!(
-        "{}{}{}",
-        prefix.drain(..).rev().collect::<String>(),
-        selector,
-        suffix
-      );
-      if nested.matches('&').count() != 1 {
-        return None;
-      }
-      selector = pattern.replace("{marker}", &nested.replace('&', &marker));
-      suffix.clear();
-    } else {
-      let (start, end) = pattern.split_once("{}")?;
-      if let Some(last) = prefix.last_mut() {
-        *last = last.strip_prefix('&').unwrap_or(*last);
-      } else if let Some(rest) = selector.strip_prefix('&') {
-        selector = rest.to_owned();
-      } else {
-        selector = selector.replace('&', "*");
-      }
-      prefix.push(start);
-      suffix.push_str(end);
-    }
-  }
-  if modifier.is_some() {
-    return None;
-  }
-  Some((
-    rank,
-    format!(
-      "{}{}{}",
-      prefix.into_iter().rev().collect::<String>(),
-      selector,
-      suffix
-    ),
-  ))
+
+    let pattern = match extract_arbitrary_value(raw) {
+      Some(value) if bracket.contains('[') => bracket.replace("{}", &attribute_value(&value)),
+      Some(value) => bracket.replace("{}", &value),
+      None if named.contains("nth-") && raw.parse::<u32>().ok()?.to_string() != raw => return None,
+      None => named.replace("{}", is_ident(raw).then_some(raw)?),
+    };
+
+    Some((rank, pattern))
+  })
 }
+
+/// How many compounds [`selector_pattern`] follows.
+const MAX_COMPOUNDS: usize = 16;
 
 fn attribute_value(value: &str) -> String {
   let Some((name, raw)) = value.split_once('=') else {
@@ -787,7 +771,7 @@ mod tests {
   }
 
   #[test]
-  fn a_long_not_chain_nests_without_recursing() {
+  fn a_not_nests_and_a_long_chain_of_them_is_no_variant() {
     assert_eq!(
       pseudo_class("not-not-first").as_deref(),
       Some(":not(:not(:first-child))")
@@ -798,10 +782,8 @@ mod tests {
     );
 
     let chain = format!("{}first", "not-".repeat(200_000));
-    let selector = pseudo_class(&chain).unwrap_or_default();
 
-    assert!(selector.starts_with(":not(:not("));
-    let _ = condition(&selector);
+    assert_eq!(pseudo_class(&chain), None);
   }
 
   #[test]
