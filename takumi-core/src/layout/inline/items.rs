@@ -70,9 +70,7 @@ impl InlineDecoration<'_> {
 
   pub(super) fn radii(&self, width: f32, height: f32) -> [(f32, f32); 4] {
     self.corners().map(|corner| {
-      let radius = corner
-        .clone()
-        .used_px(self.owner.context.zoom(), width, height);
+      let radius = corner.used_px(self.owner.context.zoom(), width, height);
       (radius.x, radius.y)
     })
   }

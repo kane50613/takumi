@@ -127,8 +127,8 @@ impl Image {
   }
 }
 
-struct FilterResult {
-  name: String,
+struct FilterResult<'a> {
+  name: &'a str,
   image: Image,
 }
 
@@ -143,7 +143,7 @@ struct Run<'a> {
   /// The layer and its alpha, kept until the last primitive that reads them.
   source_graphic: Option<Image>,
   source_alpha: Option<Image>,
-  results: Vec<FilterResult>,
+  results: Vec<FilterResult<'a>>,
   /// The primitives after the one running.
   later: &'a [Primitive],
   room: LayerRoom<'a>,
@@ -213,7 +213,7 @@ fn run(filter: &SvgFilter, transform: Affine, source: Pixmap, room: LayerRoom) -
     let image = run.primitive(primitive)?;
 
     run.results.push(FilterResult {
-      name: primitive.result.clone(),
+      name: &primitive.result,
       image,
     });
 
@@ -328,7 +328,7 @@ impl Run<'_> {
             .kind
             .inputs()
             .iter()
-            .any(|input| input.names(&result.name))
+            .any(|input| input.names(result.name))
         })
     });
   }
@@ -595,7 +595,7 @@ impl Run<'_> {
         .results
         .iter()
         .rev()
-        .find(|result| result.name == *name)
+        .find(|result| result.name == name)
         .map(|result| result.image.clone()),
     }?;
 

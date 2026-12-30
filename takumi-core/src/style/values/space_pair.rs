@@ -81,7 +81,7 @@ type BorderRadiusPair = SpacePair<Length>;
 
 impl BorderRadiusPair {
   /// Resolves both radii to non-negative pixels against the border box.
-  pub fn used_px(self, zoom: f32, width: f32, height: f32) -> SpacePair<f32> {
+  pub fn used_px(&self, zoom: f32, width: f32, height: f32) -> SpacePair<f32> {
     SpacePair::from_pair(
       self.x.used_px(zoom, width).max(0.0),
       self.y.used_px(zoom, height).max(0.0),

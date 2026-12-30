@@ -1,4 +1,4 @@
-use std::{array, fmt};
+use std::{array, borrow::Cow, fmt};
 
 use crate::style::{
   ColorInput, ComputedValue, CssExpectedMessage, FromCss, InterpolationContext, Length,
@@ -85,6 +85,13 @@ impl<'i> FromCss<'i> for LineWidth {
 }
 
 impl LineWidth {
+  fn length(&self) -> Cow<'_, Length> {
+    match self {
+      Self::Keyword(keyword) => Cow::Owned(Length::from(*keyword)),
+      Self::Length(length) => Cow::Borrowed(length),
+    }
+  }
+
   /// The used width in device pixels, snapped as a border width.
   pub(crate) fn to_used_px(&self, zoom: f32) -> f32 {
     match self {
@@ -99,7 +106,7 @@ impl ComputedValue for LineWidth {
   impl_length_variant!(make_computed);
 
   fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
-    Self::Length(at.between(&Length::from(from.clone()), &Length::from(to.clone())))
+    Self::Length(at.between(&*from.length(), &*to.length()))
   }
 }
 

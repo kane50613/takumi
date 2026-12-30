@@ -348,9 +348,10 @@ impl LayoutStyle {
       align_items: style.box_data.align_items,
       flex_grow: style.misc1_data.flex_grow.map_or(0.0, |grow| grow.0),
       flex_shrink: style.misc2_data.flex_shrink.map_or(1.0, |shrink| shrink.0),
-      flex_basis: match style.misc1_data.flex_basis.clone().unwrap_or_default() {
-        FlexBasis::Content => LayoutLength::MaxContent,
-        FlexBasis::Size(size) => LayoutLength::from_size(&size, zoom),
+      flex_basis: match &style.misc1_data.flex_basis {
+        Some(FlexBasis::Content) => LayoutLength::MaxContent,
+        Some(FlexBasis::Size(size)) => LayoutLength::from_size(size, zoom),
+        None => LayoutLength::Auto,
       },
       row_gap: gap(&style.misc3_data.row_gap),
       column_gap: gap(&style.misc1_data.column_gap),

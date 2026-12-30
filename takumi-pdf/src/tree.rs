@@ -178,8 +178,7 @@ impl PagedContent {
 
     while layout.next_page()? {}
 
-    let sizes = layout.sizes().clone();
-    let results = layout.into_results();
+    let (results, sizes) = layout.into_results();
 
     Ok(Self {
       boxes,

@@ -432,45 +432,39 @@ impl StyleSheet {
     }
 
     let mut layers = LayerTree::default();
-    let mut layer_ids = HashMap::<&LayerPath, usize>::new();
-    let used_layers = rules.iter().filter_map(|rule| rule.layer.as_ref());
-    #[cfg(feature = "font-face")]
-    let used_layers = used_layers.chain(font_faces.iter().filter_map(|rule| rule.layer.as_ref()));
-    #[cfg(feature = "fragmentation")]
-    let used_layers = used_layers.chain(page_rules.iter().filter_map(|rule| rule.layer.as_ref()));
 
-    for layer_name in declared_layers.iter().chain(used_layers) {
-      if !layer_ids.contains_key(layer_name) {
-        layer_ids.insert(layer_name, layers.insert(layer_name));
-      }
+    for path in &declared_layers {
+      layers.insert(path);
     }
-    let orders = layers.orders();
-    let layer_order: HashMap<LayerPath, usize> = layer_ids
-      .into_iter()
-      .map(|(layer_name, layer)| (layer_name.clone(), orders[layer]))
-      .collect();
+
+    let mut place = |path: &Option<LayerPath>| path.as_ref().map(|path| layers.insert(path));
 
     for rule in &mut rules {
-      rule.layer_order = rule
-        .layer
-        .as_ref()
-        .and_then(|layer_name| layer_order.get(layer_name).copied());
+      rule.layer_order = place(&rule.layer);
     }
-
     #[cfg(feature = "font-face")]
     for font_face in &mut font_faces {
-      font_face.layer_order = font_face
-        .layer
-        .as_ref()
-        .and_then(|layer_name| layer_order.get(layer_name).copied());
+      font_face.layer_order = place(&font_face.layer);
     }
-
     #[cfg(feature = "fragmentation")]
     for page_rule in &mut page_rules {
-      page_rule.layer_order = page_rule
-        .layer
-        .as_ref()
-        .and_then(|layer_name| layer_order.get(layer_name).copied());
+      page_rule.layer_order = place(&page_rule.layer);
+    }
+
+    // Every layer is known now, which numbers them.
+    let orders = layers.orders();
+    let number = |layer: &mut Option<usize>| *layer = layer.map(|layer| orders[layer]);
+
+    for rule in &mut rules {
+      number(&mut rule.layer_order);
+    }
+    #[cfg(feature = "font-face")]
+    for font_face in &mut font_faces {
+      number(&mut font_face.layer_order);
+    }
+    #[cfg(feature = "fragmentation")]
+    for page_rule in &mut page_rules {
+      number(&mut page_rule.layer_order);
     }
 
     rules.retain(|rule| {
@@ -489,7 +483,7 @@ impl StyleSheet {
       font_faces,
       #[cfg(feature = "fragmentation")]
       page_rules,
-      layer_count: layer_order.len(),
+      layer_count: orders.len() - 1,
       ignored: IgnoredDeclaration::unique(&ignored).into(),
       warnings: warnings.take(),
       source_bytes,

@@ -1,7 +1,7 @@
 //! Approximate stand-in for the fallback half of Blink's `FontCache`, searching registered fonts; see #2001.
 //! Unlike Blink, system fallback also picks pending faces, as if they had every codepoint of their `unicode-range`.
 
-use std::{cell::RefCell, collections::hash_map::Entry, rc::Rc};
+use std::{cell::RefCell, rc::Rc};
 
 use rustc_hash::FxHashMap;
 
@@ -47,16 +47,16 @@ impl FontCache {
     };
     let preferred = font_fallback_priority.is_emoji();
 
-    match self.fallbacks.borrow_mut().entry((hint, preferred)) {
-      Entry::Occupied(entry) => entry.get().clone(),
-      Entry::Vacant(entry) => entry
-        .insert(
-          with_glyph(preferred)
-            .or_else(|| with_glyph(!preferred))
-            .cloned(),
-        )
-        .clone(),
-    }
+    self
+      .fallbacks
+      .borrow_mut()
+      .entry((hint, preferred))
+      .or_insert_with(|| {
+        with_glyph(preferred)
+          .or_else(|| with_glyph(!preferred))
+          .cloned()
+      })
+      .clone()
   }
 
   /// The pending face [`Self::fallback_font_for_character`] would pick for `hint`, unless a loaded one comes first.

@@ -387,7 +387,7 @@ impl NeedsCollector {
       );
     }
 
-    let (_, mut walked) = self
+    let (list, mut walked) = self
       .walked
       .remove(&Rc::as_ptr(list))
       .unwrap_or_else(|| (Rc::clone(list), WalkedCharacters::default()));
@@ -414,7 +414,7 @@ impl NeedsCollector {
           }
         }
 
-        self.reach(&mut walked, list, character, priority);
+        self.reach(&mut walked, &list, character, priority);
       }
 
       // Synthesized caps shape the other case, which can fall back to another face, so request both.
@@ -427,16 +427,14 @@ impl NeedsCollector {
           .chars()
           .chain(case_map.to_lower(run).chars())
         {
-          self.reach(&mut walked, list, mapped, priority);
+          self.reach(&mut walked, &list, mapped, priority);
         }
       }
 
       start = end;
     }
 
-    self
-      .walked
-      .insert(Rc::as_ptr(list), (Rc::clone(list), walked));
+    self.walked.insert(Rc::as_ptr(&list), (list, walked));
   }
 
   /// Adds the face `list` reaches for `character` at `priority`, or the character when it reaches

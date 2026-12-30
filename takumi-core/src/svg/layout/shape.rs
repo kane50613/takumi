@@ -92,14 +92,14 @@ impl SvgLayout<'_> {
   /// `rx` and `ry` in user units, where a radius that is missing takes the other.
   fn radii(&self, styled: &Styled, scope: &Scope) -> (f32, f32) {
     let geometry = &styled.style().svg_geometry_data;
-    let radius = |length: Length, axis| {
+    let radius = |length: &Length, axis| {
       // A `calc()` below zero clamps to zero, as the properties are non-negative.
-      (!matches!(length, Length::Auto)).then(|| self.px(styled, scope, &length, axis).max(0.0))
+      (!matches!(length, Length::Auto)).then(|| self.px(styled, scope, length, axis).max(0.0))
     };
 
     match (
-      radius(geometry.rx.clone(), LengthAxis::X),
-      radius(geometry.ry.clone(), LengthAxis::Y),
+      radius(&geometry.rx, LengthAxis::X),
+      radius(&geometry.ry, LengthAxis::Y),
     ) {
       (None, None) => (0.0, 0.0),
       (Some(rx), None) => (rx, rx),

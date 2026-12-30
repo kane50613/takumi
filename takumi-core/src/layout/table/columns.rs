@@ -29,10 +29,10 @@ pub(super) enum TableLength {
 }
 
 impl TableLength {
-  pub(super) fn of(length: Option<Length>, zoom: f32) -> Self {
+  pub(super) fn of(length: Option<&Length>, zoom: f32) -> Self {
     match length {
       None | Some(Length::Auto) => Self::Other,
-      Some(Length::Percentage(percent)) => Self::Percent(percent),
+      Some(Length::Percentage(percent)) => Self::Percent(*percent),
       Some(length) => match length.to_layout_length(zoom) {
         LayoutLength::Fixed(px) => Self::Fixed(LayoutUnit::from_float(px)),
         LayoutLength::Percent(fraction) => Self::Percent(fraction * 100.0),

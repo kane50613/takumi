@@ -609,10 +609,10 @@ impl LayoutBox {
     let style = &self.context.style;
 
     Rect {
-      top: style.box_data.border_top_width.clone(),
-      right: style.box_data.border_right_width.clone(),
-      bottom: style.box_data.border_bottom_width.clone(),
-      left: style.box_data.border_left_width.clone(),
+      top: &style.box_data.border_top_width,
+      right: &style.box_data.border_right_width,
+      bottom: &style.box_data.border_bottom_width,
+      left: &style.box_data.border_left_width,
     }
     .map(|width| width.to_used_px(self.context.zoom()))
   }
@@ -626,35 +626,35 @@ impl LayoutBox {
 
   /// The sides Blink's `MayHavePadding` finds a padding on.
   pub(in crate::layout) fn may_have_padding(&self) -> Rect<bool> {
-    self.padding().map(|length| length.may_be_nonzero())
+    self.padding().map(Length::may_be_nonzero)
   }
 
   /// The sides Blink's `MayHaveMargin` finds a margin on.
   pub(in crate::layout) fn may_have_margin(&self) -> Rect<bool> {
-    self.margin().map(|length| length.may_be_nonzero())
+    self.margin().map(Length::may_be_nonzero)
   }
 
   /// The specified padding.
-  fn padding(&self) -> Rect<Length> {
+  fn padding(&self) -> Rect<&Length> {
     let style = &self.context.style;
 
     Rect {
-      top: style.box_data.padding_top.clone(),
-      right: style.box_data.padding_right.clone(),
-      bottom: style.box_data.padding_bottom.clone(),
-      left: style.box_data.padding_left.clone(),
+      top: &style.box_data.padding_top,
+      right: &style.box_data.padding_right,
+      bottom: &style.box_data.padding_bottom,
+      left: &style.box_data.padding_left,
     }
   }
 
   /// The specified margins.
-  pub(super) fn margin(&self) -> Rect<Length> {
+  pub(super) fn margin(&self) -> Rect<&Length> {
     let style = &self.context.style;
 
     Rect {
-      top: style.box_data.margin_top.clone(),
-      right: style.box_data.margin_right.clone(),
-      bottom: style.box_data.margin_bottom.clone(),
-      left: style.box_data.margin_left.clone(),
+      top: &style.box_data.margin_top,
+      right: &style.box_data.margin_right,
+      bottom: &style.box_data.margin_bottom,
+      left: &style.box_data.margin_left,
     }
   }
 

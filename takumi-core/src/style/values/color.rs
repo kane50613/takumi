@@ -17,7 +17,9 @@ use cssparser::{
 
 use super::{
   absolute_color::AbsoluteColor,
-  color_function::{RelativeColorValue, interpolation_space_from_name, parse_color_function},
+  color_function::{
+    ColorFunction, RelativeColorValue, interpolation_space_from_name, parse_color_function,
+  },
   color_space::{ColorSpace, HueDirection},
 };
 
@@ -831,14 +833,17 @@ impl<'i> FromCss<'i> for ColorInput {
         .map(|(r, g, b, a)| Color([r, g, b, (a * 255.0).round() as u8]).into())
         .map_err(|_| unexpected_token!(token)),
       Token::Function(ref name) => {
-        let name = name.clone();
-
-        match_ignore_ascii_case! { &*name,
+        match_ignore_ascii_case! { name,
           "light-dark" => parse_nested_block(input, LightDarkValuePair::from_css)
             .map(|pair| ColorInput::LightDark(Arc::new(pair))),
           "color-mix" => parse_nested_block(input, ColorMixValue::from_css)
             .map(|color_mix| ColorInput::ColorMix(Arc::new(color_mix))),
-          _ => parse_nested_block(input, |input| parse_color_function(input, &name)),
+          _ => {
+            let function =
+              ColorFunction::from_name(name).ok_or_else(|| unexpected_token!(token))?;
+
+            parse_nested_block(input, |input| parse_color_function(input, function))
+          },
         }
       }
       _ => Err(unexpected_token!(token)),

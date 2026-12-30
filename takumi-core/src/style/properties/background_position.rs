@@ -62,7 +62,7 @@ impl PositionComponent {
   }
 
   /// Where this component lands in `available` space, `auto` centring.
-  pub fn resolve(self, context: &ResolvedStyle, available: f32) -> f32 {
+  pub fn resolve(&self, context: &ResolvedStyle, available: f32) -> f32 {
     match self.as_length() {
       Length::Auto => available * 0.5,
       length => length.used_px(context.zoom(), available),
