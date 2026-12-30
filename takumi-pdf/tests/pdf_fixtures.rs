@@ -2865,6 +2865,27 @@ fn text_shadow_stays_on_its_line_page() {
   );
 }
 
+#[test]
+fn repeated_text_shadows_share_their_silhouette() {
+  let pdf = draw_one(
+    "repeated-text-shadows",
+    r##"<div style="padding: 22px; font-size: 28px; text-shadow: -8px 4px 3px #e33, 0 -6px 5px #3a3, 8px 4px 3px #36f">Echo</div>"##,
+    (140, 85),
+  );
+  let pages = page_streams(&pdf);
+  let masks: Vec<_> = pages[0]
+    .split(|b| *b == b'\n')
+    .filter_map(|line| {
+      let end = find(line, b" gs")?;
+      line[..end].rsplit(|b| *b == b'/').next()
+    })
+    .collect();
+
+  assert_eq!(masks.len(), 3);
+  assert_eq!(masks[0], masks[2]);
+  assert_ne!(masks[0], masks[1]);
+}
+
 /// A blurred `text-shadow` fades the underline's shadow through the same bands as the glyphs'.
 #[test]
 fn text_decoration_shadow() {
