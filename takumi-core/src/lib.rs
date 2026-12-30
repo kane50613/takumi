@@ -62,6 +62,7 @@ pub mod geometry;
 mod gradient;
 #[cfg(feature = "html")]
 pub mod html;
+mod input;
 /// `@keyframes` rules and animation timing.
 pub mod keyframes;
 pub(crate) mod layout_unit;

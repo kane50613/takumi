@@ -9,12 +9,15 @@ use serde::{
 
 use crate::{
   diagnostics::Warnings,
+  input::{Nesting, Optional},
   layout::node::{
     ImageData, ImageSourceInput, MAXIMUM_DOM_TREE_DEPTH, Names, Node, NodeKind, NodeMetadata,
     RgbaImage, Tag, TextData, sorted_attributes,
   },
   style::{Lang, ParsedValues, Style, StyleEntries},
 };
+
+const NODE_NESTING: Nesting = Nesting::new("nodes", MAXIMUM_DOM_TREE_DEPTH);
 
 impl<'de> Deserialize<'de> for Node {
   fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
@@ -30,7 +33,7 @@ impl Node {
   ) -> Result<Self, D::Error> {
     NodeSeed {
       reads_metadata: true,
-      depth: 0,
+      nesting: NODE_NESTING,
       tree: &mut TreeInput::new(warnings),
     }
     .deserialize(deserializer)
@@ -86,7 +89,7 @@ impl<'de> Deserialize<'de> for NodeKind {
       deserializer
         .deserialize_map(NodeSeed {
           reads_metadata: false,
-          depth: 0,
+          nesting: NODE_NESTING,
           tree: &mut TreeInput::new(warnings),
         })
         .map(|(_, kind)| kind)
@@ -125,10 +128,10 @@ impl<'de> DeserializeSeed<'de> for &mut TreeInput<'_> {
   }
 }
 
-/// A node `depth` levels below the root, refused past [`MAXIMUM_DOM_TREE_DEPTH`].
+/// The state shared by node fields and inherited by each child.
 struct NodeSeed<'n, 'w> {
   reads_metadata: bool,
-  depth: usize,
+  nesting: Nesting,
   tree: &'n mut TreeInput<'w>,
 }
 
@@ -136,46 +139,9 @@ impl<'de> DeserializeSeed<'de> for NodeSeed<'_, '_> {
   type Value = Node;
 
   fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Node, D::Error> {
-    if self.depth >= MAXIMUM_DOM_TREE_DEPTH {
-      return Err(Error::custom(format_args!(
-        "nodes nest deeper than {MAXIMUM_DOM_TREE_DEPTH} levels"
-      )));
-    }
-
     deserializer
       .deserialize_map(self)
       .map(|(metadata, kind)| Node { metadata, kind })
-  }
-}
-
-/// Read a nullable field with the same seed as its non-null value.
-struct Optional<S>(S);
-
-impl<'de, S: DeserializeSeed<'de>> DeserializeSeed<'de> for Optional<S> {
-  type Value = Option<S::Value>;
-
-  fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
-    deserializer.deserialize_option(self)
-  }
-}
-
-impl<'de, S: DeserializeSeed<'de>> Visitor<'de> for Optional<S> {
-  type Value = Option<S::Value>;
-
-  fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-    formatter.write_str("an optional node field")
-  }
-
-  fn visit_none<E: Error>(self) -> Result<Self::Value, E> {
-    Ok(None)
-  }
-
-  fn visit_unit<E: Error>(self) -> Result<Self::Value, E> {
-    Ok(None)
-  }
-
-  fn visit_some<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
-    self.0.deserialize(deserializer).map(Some)
   }
 }
 
@@ -197,10 +163,10 @@ impl<'de> Visitor<'de> for Children<'_, '_> {
   }
 
   fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
-    let NodeSeed { depth, tree, .. } = self.0;
+    let NodeSeed { nesting, tree, .. } = self.0;
     let mut children = Vec::new();
     while let Some(child) = seq.next_element_seed(NodeSeed {
-      depth,
+      nesting,
       tree,
       reads_metadata: true,
     })? {
@@ -312,6 +278,7 @@ impl<'de> Visitor<'de> for NodeSeed<'_, '_> {
   }
 
   fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+    let nesting = self.nesting.descend().map_err(Error::custom)?;
     let mut metadata = NodeMetadata::default();
     let mut node_type = None;
     let mut children = None;
@@ -330,7 +297,7 @@ impl<'de> Visitor<'de> for NodeSeed<'_, '_> {
         NodeField::Children if owns(NodeType::Container) => {
           children = map.next_value_seed(Optional(Children(NodeSeed {
             reads_metadata: true,
-            depth: self.depth + 1,
+            nesting,
             tree: &mut *self.tree,
           })))?;
         }
