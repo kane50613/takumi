@@ -266,11 +266,15 @@ impl Deflate {
       length: best.max(MIN_MATCH - 1),
       distance: 0,
     };
-    // Four bytes that a longer match than `length` has to have.
-    let tail = |bytes: &[u8], length: usize| {
-      bytes[length + 1 - MIN_MATCH..]
+    // The last bytes that a longer match than `length` has to have, eight once it has as many. Fewer
+    // other strings share eight.
+    let tail = |bytes: &[u8], length: usize| match (length + 1).checked_sub(8) {
+      Some(start) => bytes[start..]
+        .first_chunk()
+        .map(|&end| u64::from_le_bytes(end)),
+      None => bytes[length + 1 - MIN_MATCH..]
         .first_chunk::<MIN_MATCH>()
-        .copied()
+        .map(|&end| u32::from_le_bytes(end).into()),
     };
     let mut wanted = if found.length < input.len() {
       tail(input, found.length)
