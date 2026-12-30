@@ -313,7 +313,9 @@ jobs:
   build-and-test-napi:
     if: ${{ !contains(fromJSON(needs.docs-changed.outputs.skip), 'build-and-test-napi') }}
     needs: [build-helpers, docs-changed]
-    strategy:
+    env:
+      QUICK_BUILD: ${{ github.event_name == 'pull_request' && 'bun run build:quick --target x86_64-unknown-linux-gnu.2.17 -x' || '' }}
+    strategy: &linux-napi
       matrix:
         settings:
           # The `.2.17` suffix is the glibc version zig links the gnu targets against.
@@ -323,7 +325,7 @@ jobs:
 
     name: Build @takumi-rs/core for ${{ matrix.settings.target }}
     runs-on: ${{ matrix.settings.host }}
-    permissions:
+    permissions: &napi-permissions
       contents: read
       # To read the base branch's binary.
       actions: read
@@ -391,7 +393,7 @@ jobs:
           # a static and a relocation per panic site. A panic inside a destructor aborts, so that no
           # call needs cleanup code for the drops around it.
           RUSTFLAGS: -Zunstable-options -Zlocation-detail=none -Zpanic-in-drop=abort
-        run: ${{ matrix.settings.build }} -- --locked && bun build:js
+        run: ${{ env.QUICK_BUILD || matrix.settings.build }} -- --locked && bun build:js
 
       - name: Build JavaScript against the base binding
         if: steps.bindings.outputs.cache-hit == 'true'
@@ -399,7 +401,7 @@ jobs:
         run: bun build:js
 
       - name: Report binary size
-        if: matrix.settings.target == 'x86_64-unknown-linux-gnu'
+        if: matrix.settings.target == 'x86_64-unknown-linux-gnu' && (github.event_name != 'pull_request' || github.job == 'size-napi')
         working-directory: takumi-napi
         env:
           GH_TOKEN: ${{ github.token }}
@@ -410,6 +412,7 @@ jobs:
         run: ../.github/scripts/report-binary-size.sh "@takumi-rs/core for Linux x64" core.linux-x64-gnu.node bindings-x86_64-unknown-linux-gnu
 
       - name: Upload artifact
+        if: github.job != 'size-napi'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: bindings-${{ matrix.settings.target }}
@@ -439,6 +442,15 @@ jobs:
         with:
           key: bindings-${{ github.job }}-${{ github.sha }}
           path: *binding-files
+
+  size-napi:
+    name: Check release binding size
+    if: ${{ !contains(fromJSON(needs.docs-changed.outputs.skip), 'size-napi') }}
+    needs: [build-helpers, docs-changed]
+    strategy: *linux-napi
+    runs-on: ubuntu-latest
+    permissions: *napi-permissions
+    steps: *napi-steps
 
   # The targets nothing else in the pipeline reads; they take longer than every other job
   # put together, so only the release branches build them, right before they publish.
@@ -1643,6 +1655,7 @@ jobs:
         test-pdf-bundlers,
         check-packaging,
         build-and-test-napi,
+        size-napi,
         test-wasm,
         build-pdf-wasm,
         build-paint-wasm,

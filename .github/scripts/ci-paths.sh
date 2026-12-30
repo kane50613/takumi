@@ -32,6 +32,9 @@ if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
 fi
 
 skip=()
+if [[ "$GITHUB_EVENT_NAME" != pull_request || "$rust" == false ]]; then
+  skip+=(size-napi)
+fi
 if [[ "$rust" == false ]]; then
   skip+=(clippy check-crates test-rust test-wpt)
 fi
