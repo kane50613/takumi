@@ -10,6 +10,10 @@ use super::{
 const CACHE_BITS: u32 = u8::BITS;
 const CACHE_BASE: usize = LEVELS + 24;
 pub(super) const SYMBOLS: usize = CACHE_BASE + (1 << CACHE_BITS);
+/// Where the symbols of distances start among those of all codes.
+const DISTANCES: usize = SYMBOLS + 3 * LEVELS;
+/// The symbols of all five codes.
+const HISTOGRAM: usize = DISTANCES + 40;
 
 /// The longest run one length stands for.
 pub(super) const MAX_RUN: usize = 4096;
@@ -48,13 +52,13 @@ pub(super) enum Token {
 /// Frequencies of green, red, blue, alpha and distance symbols.
 #[derive(Clone)]
 pub(super) struct Histogram {
-  pub(super) counts: [u32; SYMBOLS + 3 * LEVELS + 40],
+  pub(super) counts: [u32; HISTOGRAM],
 }
 
 impl Histogram {
   pub(super) fn new() -> Self {
     Self {
-      counts: [0; SYMBOLS + 3 * LEVELS + 40],
+      counts: [0; HISTOGRAM],
     }
   }
 
@@ -71,6 +75,12 @@ impl Histogram {
         self.counts[LEVELS + run_symbol(usize::from(length)).0] += 1;
         self.counts[SYMBOLS + 3 * LEVELS + run_symbol(distance as usize).0] += 1;
       }
+    }
+  }
+
+  fn add_counts(&mut self, counts: &[(u16, u32)]) {
+    for &(symbol, count) in counts {
+      self.counts[usize::from(symbol)] += count;
     }
   }
 
@@ -206,108 +216,212 @@ pub(super) struct Groups {
   pub(super) cost: f64,
 }
 
-/// Splits blocks by their estimated bits per pixel while the saved bits pay for the map.
-#[optimize(speed)]
-pub(super) fn groups(tokens: &[Token], width: usize, height: usize, block: usize) -> Groups {
-  const MAX_GROUPS: usize = 8;
-  const ROUNDS: usize = 3;
-  let stride = width.div_ceil(block);
-  let mut map = vec![[0, 0, 0, 255]; stride * height.div_ceil(block)];
-  let block_of = |at: usize| at / width / block * stride + at % width / block;
-  let tally = |map: &[Pixel], count: usize| {
-    let mut histograms = vec![Histogram::new(); count];
+/// The most groups a picture is split into.
+const MAX_GROUPS: usize = 8;
+
+/// How often each symbol comes in each square, which is all that grouping asks of the tokens.
+pub(super) struct Squares {
+  /// The symbols of a histogram that come at all, square by square.
+  counts: Vec<(u16, u32)>,
+  /// Where the symbols of each square end.
+  ends: Vec<usize>,
+  /// Squares in a row.
+  stride: usize,
+  /// The side of a square.
+  block: usize,
+}
+
+impl Squares {
+  #[optimize(speed)]
+  pub(super) fn new(tokens: &[Token], width: usize, block: usize) -> Self {
+    let mut squares = Self {
+      counts: Vec::new(),
+      ends: Vec::new(),
+      stride: width.div_ceil(block),
+      block,
+    };
+    let mut row = vec![Histogram::new(); squares.stride];
+    let mut bottom = width * block;
     let mut at = 0;
 
     for &token in tokens {
-      histograms[usize::from(map[block_of(at)][1])].add(token);
+      while at >= bottom {
+        squares.finish(&mut row);
+        bottom += width * block;
+      }
+      row[at % width / block].add(token);
       at += token.length();
     }
-    histograms
-  };
-  // What each block takes with the codes of each group.
-  let costs = |histograms: &[Histogram]| {
-    let prices: Vec<_> = histograms.iter().map(Prices::new).collect();
-    let mut costs = vec![[0_u32; MAX_GROUPS]; stride * height.div_ceil(block)];
-    let mut at = 0;
-
-    for &token in tokens {
-      for (cost, prices) in costs[block_of(at)].iter_mut().zip(&prices) {
-        *cost += prices.token(token);
-      }
-      at += token.length();
+    while bottom < at + width * block {
+      squares.finish(&mut row);
+      bottom += width * block;
     }
-    costs
-  };
-  let mut histograms = tally(&map, 1);
-  let mut best = histograms[0].bits();
-
-  while map.len() > 1 && histograms.len() < MAX_GROUPS {
-    let mut sums = [(0_u64, 0_u64); MAX_GROUPS];
-    let own = costs(&histograms);
-
-    for (pixel, cost) in map.iter().zip(&own) {
-      let group = usize::from(pixel[1]);
-
-      sums[group].0 += u64::from(cost[group]);
-      sums[group].1 += 1;
-    }
-
-    let mut split = map.clone();
-
-    for (pixel, cost) in split.iter_mut().zip(&own) {
-      let group = usize::from(pixel[1]);
-      let (sum, count) = sums[group];
-
-      pixel[1] = 2 * pixel[1] + u8::from(u64::from(cost[group]) * count > sum);
-    }
-
-    let count = histograms.len() * 2;
-
-    // Each block then moves to the group whose codes suit it best.
-    for _ in 0..ROUNDS {
-      let costs = costs(&tally(&split, count));
-
-      for (pixel, cost) in split.iter_mut().zip(costs) {
-        let group = usize::from(pixel[1]);
-
-        pixel[1] = (0..count)
-          .min_by_key(|&other| (cost[other], other != group))
-          .unwrap_or(group) as u8;
-      }
-    }
-
-    let trial = tally(&split, count);
-    let mut written = Bits::new(Vec::new());
-
-    written.picture(&split, stride);
-
-    let estimate = trial.iter().map(Histogram::bits).sum::<f64>() + written.len() as f64;
-
-    if estimate >= best {
-      break;
-    }
-
-    best = estimate;
-    histograms = trial;
-    map = split;
+    squares
   }
 
-  // VP8L infers the number of tables from the largest index in the map.
-  let last = map.iter().map(|pixel| pixel[1]).max().unwrap_or(0);
+  /// The same picture in squares `times` as wide and high.
+  #[optimize(speed)]
+  pub(super) fn joined(&self, times: usize) -> Self {
+    let mut squares = Self {
+      counts: Vec::new(),
+      ends: Vec::new(),
+      stride: self.stride.div_ceil(times),
+      block: self.block * times,
+    };
+    let mut row = vec![Histogram::new(); squares.stride];
 
-  histograms.truncate(usize::from(last) + 1);
-  Groups {
-    map,
-    histograms,
-    block,
-    cost: best,
+    for (index, counts) in self.iter().enumerate() {
+      if index > 0 && index % (self.stride * times) == 0 {
+        squares.finish(&mut row);
+      }
+      row[index % self.stride / times].add_counts(counts);
+    }
+    squares.finish(&mut row);
+    squares
+  }
+
+  /// Ends a row of squares, and empties its histograms.
+  #[optimize(speed)]
+  fn finish(&mut self, row: &mut [Histogram]) {
+    for histogram in row {
+      for (start, counts) in (0..)
+        .step_by(8)
+        .zip(histogram.counts.as_chunks_mut::<8>().0)
+      {
+        if *counts == [0; 8] {
+          continue;
+        }
+        self
+          .counts
+          .extend((start..).zip(*counts).filter(|&(_, count)| count > 0));
+        *counts = [0; 8];
+      }
+      self.ends.push(self.counts.len());
+    }
+  }
+
+  fn iter(&self) -> impl Iterator<Item = &[(u16, u32)]> {
+    let mut start = 0;
+
+    self.ends.iter().map(move |&end| {
+      let counts = &self.counts[start..end];
+
+      start = end;
+      counts
+    })
+  }
+
+  /// The histogram of each group of `map`.
+  fn tally(&self, map: &[Pixel], count: usize) -> Vec<Histogram> {
+    let mut histograms = vec![Histogram::new(); count];
+
+    for (counts, pixel) in self.iter().zip(map) {
+      histograms[usize::from(pixel[1])].add_counts(counts);
+    }
+    histograms
+  }
+
+  /// What each square takes with the codes of each group.
+  #[optimize(speed)]
+  fn costs(&self, histograms: &[Histogram]) -> Vec<[u32; MAX_GROUPS]> {
+    let mut prices = vec![[0; MAX_GROUPS]; HISTOGRAM];
+
+    for (group, histogram) in histograms.iter().enumerate() {
+      for (symbol, price) in Prices::new(histogram).with_extra_bits().enumerate() {
+        prices[symbol][group] = price;
+      }
+    }
+
+    self
+      .iter()
+      .map(|counts| {
+        let mut costs = [0; MAX_GROUPS];
+
+        for &(symbol, count) in counts {
+          for (cost, price) in costs.iter_mut().zip(&prices[usize::from(symbol)]) {
+            *cost += price * count;
+          }
+        }
+        costs
+      })
+      .collect()
+  }
+
+  /// Splits the squares by their estimated bits per token while the saved bits pay for the map.
+  pub(super) fn groups(&self) -> Groups {
+    const ROUNDS: usize = 3;
+
+    let mut map = vec![[0, 0, 0, 255]; self.ends.len()];
+    let mut histograms = self.tally(&map, 1);
+    let mut best = histograms[0].bits();
+
+    while map.len() > 1 && histograms.len() < MAX_GROUPS {
+      let mut sums = [(0_u64, 0_u64); MAX_GROUPS];
+      let own = self.costs(&histograms);
+
+      for (pixel, cost) in map.iter().zip(&own) {
+        let group = usize::from(pixel[1]);
+
+        sums[group].0 += u64::from(cost[group]);
+        sums[group].1 += 1;
+      }
+
+      let mut split = map.clone();
+
+      for (pixel, cost) in split.iter_mut().zip(&own) {
+        let group = usize::from(pixel[1]);
+        let (sum, count) = sums[group];
+
+        pixel[1] = 2 * pixel[1] + u8::from(u64::from(cost[group]) * count > sum);
+      }
+
+      let count = histograms.len() * 2;
+
+      // Each square then moves to the group whose codes suit it best.
+      for _ in 0..ROUNDS {
+        let costs = self.costs(&self.tally(&split, count));
+
+        for (pixel, cost) in split.iter_mut().zip(costs) {
+          let group = usize::from(pixel[1]);
+
+          pixel[1] = (0..count)
+            .min_by_key(|&other| (cost[other], other != group))
+            .unwrap_or(group) as u8;
+        }
+      }
+
+      let trial = self.tally(&split, count);
+      let mut written = Bits::new(Vec::new());
+
+      written.picture(&split, self.stride);
+
+      let estimate = trial.iter().map(Histogram::bits).sum::<f64>() + written.len() as f64;
+
+      if estimate >= best {
+        break;
+      }
+
+      best = estimate;
+      histograms = trial;
+      map = split;
+    }
+
+    // VP8L infers the number of tables from the largest index in the map.
+    let last = map.iter().map(|pixel| pixel[1]).max().unwrap_or(0);
+
+    histograms.truncate(usize::from(last) + 1);
+    Groups {
+      map,
+      histograms,
+      block: self.block,
+      cost: best,
+    }
   }
 }
 
 /// A picture as literals, references to recent colors and copies.
 pub(super) struct Tokens {
   pub(super) tokens: Vec<Token>,
-  pub(super) pixels: usize,
   /// As a power of two, or 0 for no cache.
   pub(super) cache_bits: u32,
 }
@@ -377,7 +491,6 @@ impl Tokens {
 
     Self {
       tokens,
-      pixels: pixels.len(),
       cache_bits: 0,
     }
   }
@@ -405,7 +518,6 @@ impl Tokens {
 
     Self {
       tokens,
-      pixels: pixels.len(),
       cache_bits: 0,
     }
   }
@@ -427,7 +539,10 @@ impl Tokens {
       })
       .collect();
 
-    Self { tokens, ..*self }
+    Self {
+      tokens,
+      cache_bits: self.cache_bits,
+    }
   }
 
   pub(super) fn histogram(&self) -> Histogram {
@@ -615,15 +730,15 @@ impl Tokens {
       bits.write(self.cache_bits, 4);
     }
 
-    let height = self.pixels.div_ceil(width);
     let Groups {
       map,
       histograms,
       block,
       ..
     } = if THOROUGH && is_main {
-      let fine = groups(&self.tokens, width, height, BLOCK);
-      let wide = groups(&self.tokens, width, height, WIDE_BLOCK);
+      let squares = Squares::new(&self.tokens, width, BLOCK);
+      let fine = squares.groups();
+      let wide = squares.joined(WIDE_BLOCK / BLOCK).groups();
 
       if wide.cost < fine.cost { wide } else { fine }
     } else {
@@ -706,7 +821,7 @@ pub(super) const LONG: usize = 32;
 
 /// What each symbol takes in sixteenths of a bit, by how often it came.
 pub(super) struct Prices {
-  pub(super) symbols: [u32; SYMBOLS + 3 * LEVELS + 40],
+  pub(super) symbols: [u32; HISTOGRAM],
   pub(super) lengths: [u32; LONG + 1],
 }
 
@@ -714,15 +829,21 @@ impl Prices {
   pub(super) const BIT: f32 = 16.0;
 
   pub(super) fn new(histogram: &Histogram) -> Self {
-    let mut symbols = [0; SYMBOLS + 3 * LEVELS + 40];
+    let mut symbols = [0; HISTOGRAM];
     let mut prices = symbols.iter_mut();
 
     for channel in histogram.channels() {
       let total = channel.iter().sum::<u32>().max(1) as f32;
+      let price = |count: f32| ((total / count).log2() * Self::BIT) as u32;
+      // A symbol that never came would lengthen the codes of the others.
+      let unused = price(0.5);
 
-      for (&count, price) in channel.iter().zip(&mut prices) {
-        // A symbol that never came would lengthen the codes of the others.
-        *price = ((total / (count as f32).max(0.5)).log2() * Self::BIT) as u32;
+      for (&count, out) in channel.iter().zip(&mut prices) {
+        *out = if count == 0 {
+          unused
+        } else {
+          price(count as f32)
+        };
       }
     }
 
@@ -735,6 +856,19 @@ impl Prices {
       prices.lengths[length] = prices.length(length);
     }
     prices
+  }
+
+  /// What each symbol takes with the bits that follow it.
+  fn with_extra_bits(&self) -> impl Iterator<Item = u32> {
+    self.symbols.iter().enumerate().map(|(symbol, price)| {
+      let extra = match symbol {
+        LEVELS..CACHE_BASE => extra_bits(symbol - LEVELS),
+        DISTANCES.. => extra_bits(symbol - DISTANCES),
+        _ => 0,
+      };
+
+      price + extra * Self::BIT as u32
+    })
   }
 
   pub(super) fn run(&self, first: usize, number: usize) -> u32 {
