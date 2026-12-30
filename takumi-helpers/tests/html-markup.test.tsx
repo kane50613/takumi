@@ -75,6 +75,12 @@ describe("fromHtml", () => {
     expect((node as { src: string }).src).toBe("/image?href=photo.png&w=200&h=200");
   });
 
+  test("decodes the HTML5 names for ASCII characters in a URL", () => {
+    const { node } = fromHtml('<img src="/a&sol;b&period;png&quest;c&equals;1&amp;sol;">');
+
+    expect(node).toMatchObject({ src: "/a/b.png?c=1&sol;" });
+  });
+
   test("does not resolve Object.prototype members as entities", () => {
     const { node } = fromHtml("<div>&constructor; &hasOwnProperty;</div>");
 
