@@ -11,6 +11,11 @@ use crate::style::{
 /// An ordered list of [`GridTemplateComponent`] values.
 pub type GridTemplateComponents = Vec<GridTemplateComponent>;
 
+/// The bytes a list of line names holds.
+pub(crate) fn line_names_bytes(names: &[String]) -> usize {
+  size_of_val(names) + names.iter().map(String::len).sum::<usize>()
+}
+
 /// Parses a `[name1 name2 ...]` line-name block's body; caller consumes the opening bracket.
 pub(crate) fn parse_line_names<'i>(input: &mut Parser<'i>) -> ParseResult<'i, Vec<String>> {
   parse_nested_block(input, |i| {
@@ -49,6 +54,22 @@ impl ComputedValue for GridTemplateComponent {
         }
       }
       _ => {}
+    }
+  }
+
+  fn list_bytes(&self) -> usize {
+    match self {
+      Self::LineNames(names) => line_names_bytes(names),
+      Self::Repeat(_, tracks) => tracks.list_bytes(),
+      Self::NameRepeat(_, names) => {
+        size_of_val(names.as_slice())
+          + names
+            .iter()
+            .map(|names| line_names_bytes(names))
+            .sum::<usize>()
+      }
+      Self::Single(size) => size.list_bytes(),
+      Self::Subgrid => 0,
     }
   }
 }

@@ -17,7 +17,15 @@ pub enum BlockEllipsis {
   String(String),
 }
 
-impl ComputedValue for BlockEllipsis {}
+impl ComputedValue for BlockEllipsis {
+  fn list_bytes(&self) -> usize {
+    match self {
+      Self::String(text) => text.len(),
+      Self::None | Self::Auto => 0,
+    }
+  }
+}
+
 impl<'i> FromCss<'i> for BlockEllipsis {
   fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     if input

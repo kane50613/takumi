@@ -48,6 +48,10 @@ impl ComputedValue for TextIndent {
     self.amount.make_computed(sizing);
   }
 
+  fn list_bytes(&self) -> usize {
+    self.amount.list_bytes()
+  }
+
   fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
     Self {
       amount: at.between(&from.amount, &to.amount),

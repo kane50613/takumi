@@ -303,6 +303,10 @@ macro_rules! define_style {
         impl $group_ty {
           /// Whether this group's fields inherit.
           const INHERITED: bool = define_style!(@inherited $($inherit)?);
+
+          fn list_bytes(&self) -> usize {
+            0 $(+ self.$longhand.list_bytes())*
+          }
         }
       )*
 
@@ -347,6 +351,15 @@ macro_rules! define_style {
             Rc::make_mut(&mut self.$group).deref_mut()
           }
         )*
+
+        /// The bytes of the lists it has a copy of, those in the groups `parent` does not share.
+        pub(crate) fn copied_list_bytes(&self, parent: &Self) -> usize {
+          0 $(+ if Rc::ptr_eq(&self.$group, &parent.$group) {
+            0
+          } else {
+            self.$group.list_bytes()
+          })*
+        }
 
         /// `property`'s value, `None` for a logical-axis longhand, which has no field of its own.
         pub(in crate::style) fn value(&self, property: LonghandId) -> Option<&AnyValue> {

@@ -93,6 +93,13 @@ impl ComputedValue for LineHeight {
       *length = Length::Px(sizing.to_css(length.to_px(sizing, sizing.font_size).max(0.0)));
     }
   }
+
+  fn list_bytes(&self) -> usize {
+    match self {
+      Self::Length(length) => length.list_bytes(),
+      Self::Normal | Self::Unitless(_) => 0,
+    }
+  }
 }
 
 impl ToCss for LineHeight {

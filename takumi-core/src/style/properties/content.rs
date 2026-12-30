@@ -136,6 +136,23 @@ impl ComputedValue for ContentValue {
       }
     }
   }
+
+  fn list_bytes(&self) -> usize {
+    match self {
+      Self::Items(items) => {
+        size_of_val(items.as_ref())
+          + items
+            .iter()
+            .map(|item| match item {
+              ContentItem::Image(image) => size_of::<BackgroundImage>() + image.list_bytes(),
+              ContentItem::Alternative(items) => size_of_val(items.as_ref()),
+              ContentItem::Text(_) | ContentItem::Attr(_) | ContentItem::Counter(_) => 0,
+            })
+            .sum::<usize>()
+      }
+      Self::Normal | Self::None => 0,
+    }
+  }
 }
 
 // `content-normal` is Tailwind's `align-content: normal`, so only `none` names a content.

@@ -51,6 +51,10 @@ impl ComputedValue for RadialGradient {
     self.center.make_computed(sizing);
     self.stops.make_computed(sizing);
   }
+
+  fn list_bytes(&self) -> usize {
+    self.size.list_bytes() + self.center.list_bytes() + self.stops.list_bytes()
+  }
 }
 
 impl_css_enum! {
@@ -115,6 +119,13 @@ impl ComputedValue for RadialSize {
     if let Self::Explicit { radius_x, radius_y } = self {
       radius_x.make_computed(sizing);
       radius_y.make_computed(sizing);
+    }
+  }
+
+  fn list_bytes(&self) -> usize {
+    match self {
+      Self::Explicit { radius_x, radius_y } => radius_x.list_bytes() + radius_y.list_bytes(),
+      Self::ClosestSide | Self::FarthestSide | Self::ClosestCorner | Self::FarthestCorner => 0,
     }
   }
 }

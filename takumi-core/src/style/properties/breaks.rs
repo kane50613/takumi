@@ -166,7 +166,11 @@ impl PageName {
   }
 }
 
-impl ComputedValue for PageName {}
+impl ComputedValue for PageName {
+  fn list_bytes(&self) -> usize {
+    0
+  }
+}
 
 impl<'i> FromCss<'i> for PageName {
   fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {

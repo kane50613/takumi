@@ -40,6 +40,13 @@ impl ComputedValue for Transform {
     }
   }
 
+  fn list_bytes(&self) -> usize {
+    match self {
+      Self::Translate(x, y) => x.list_bytes() + y.list_bytes(),
+      Self::Scale(..) | Self::Rotate(_) | Self::Skew(..) | Self::Matrix(_) => 0,
+    }
+  }
+
   fn list_interpolation_strategy() -> ListInterpolationStrategy {
     ListInterpolationStrategy::PadToLongestWithNeutral
   }
@@ -581,6 +588,10 @@ impl Transforms {
 impl ComputedValue for Transforms {
   fn make_computed(&mut self, sizing: &SizingContext) {
     self.0.make_computed(sizing);
+  }
+
+  fn list_bytes(&self) -> usize {
+    self.0.list_bytes()
   }
 
   fn missing_value() -> Option<Self> {

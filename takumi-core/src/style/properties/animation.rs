@@ -76,6 +76,10 @@ impl ComputedValue for AnimationTime {
       *self = Self::Milliseconds(self.milliseconds(sizing));
     }
   }
+
+  fn list_bytes(&self) -> usize {
+    0
+  }
 }
 
 /// Blink's `ConsumeTime`, which takes a time only with its unit.
@@ -105,7 +109,11 @@ pub(crate) type AnimationName = Option<String>;
 /// Parsed values for `animation-name`.
 pub(crate) type AnimationNames = Box<[AnimationName]>;
 
-impl ComputedValue for AnimationNames {}
+impl ComputedValue for AnimationNames {
+  fn list_bytes(&self) -> usize {
+    size_of_val(self.as_ref()) + self.iter().flatten().map(String::len).sum::<usize>()
+  }
+}
 
 impl_comma_list_from_css!(
   AnimationNames,

@@ -69,6 +69,13 @@ impl ComputedValue for GridLength {
       unit.make_computed(sizing);
     }
   }
+
+  fn list_bytes(&self) -> usize {
+    match self {
+      Self::Unit(length) => length.list_bytes(),
+      Self::Fr(_) | Self::MinContent | Self::MaxContent => 0,
+    }
+  }
 }
 
 impl ToCss for GridLength {
