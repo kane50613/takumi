@@ -302,7 +302,8 @@ impl BoxStyle {
 
 impl RenderResources {
   /// A picture or a run spends its commands each time it paints, even on a cache hit.
-  pub(crate) fn paint(&self, commands: u64) -> bool {
+  #[doc(hidden)]
+  pub fn paint(&self, commands: u64) -> bool {
     if let Err(limit) = self.commands.spend(commands) {
       limit.warn(&self.warnings, "paint commands in a document");
       return false;

@@ -602,7 +602,19 @@ impl PropertySink for ChunkWriter<'_, '_, '_, '_> {
         .window
         .narrow(origin.y + top, origin.y + bottom);
     }
-    if let Some(path) = shape_path(shape, origin).or_else(|| empty_path(origin)) {
+    // A path clip is written out in full for every box, so each time counts as painting it. Past
+    // the allowance the clip keeps no area, which leaves the content out.
+    let paid = match shape {
+      FillShape::Path { commands, .. } => {
+        let resources = &self.emitter.scene.boxes.root().context.resources;
+
+        resources.paint(commands.len() as u64)
+      }
+      _ => true,
+    };
+    let path = paid.then(|| shape_path(shape, origin)).flatten();
+
+    if let Some(path) = path.or_else(|| empty_path(origin)) {
       self.surface.push_clip_path(&path, &shape.rule());
       pushed += 1;
     }
