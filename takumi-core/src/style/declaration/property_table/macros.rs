@@ -411,6 +411,8 @@ macro_rules! define_style {
         }
 
         /// [`Self::value`] to change in place, `None` in a group another style shares.
+        // Inlined, it copies its caller's work into an arm for each property.
+        #[inline(never)]
         pub(in crate::style) fn owned_value_mut(
           &mut self,
           property: LonghandId,
@@ -434,7 +436,7 @@ macro_rules! define_style {
 
       /// A single specified declaration stored in a declaration block.
       #[allow(private_interfaces)]
-      #[derive(Debug, Clone, PartialEq)]
+      #[derive(Debug, Clone)]
       #[non_exhaustive]
       pub enum StyleDeclaration {
         $($(

@@ -80,6 +80,21 @@ enum SegmentType {
   Cubic,
 }
 
+impl Path {
+  /// How long the contours are together, measured finely enough to space dashes by.
+  pub(crate) fn length(&self) -> f32 {
+    const RESOLUTION: f32 = 16.0;
+
+    let mut measures = ContourMeasures::new(self, RESOLUTION);
+    let mut length = 0.0;
+
+    while let Some(contour) = measures.next() {
+      length += contour.length;
+    }
+    length
+  }
+}
+
 /// `SkContourMeasure::Segment`: where a piece of the contour ends along it.
 #[derive(Copy, Clone)]
 struct Segment {

@@ -123,8 +123,8 @@ impl RadialGradient {
     Size { width, height }: Size<f32>,
     sizing: &SizingContext,
   ) -> (Point<f32>, Size<f32>) {
-    let cx = Length::from(self.center.0.x.clone()).to_px(sizing, width);
-    let cy = Length::from(self.center.0.y.clone()).to_px(sizing, height);
+    let cx = self.center.0.x.as_length().to_px(sizing, width);
+    let cy = self.center.0.y.as_length().to_px(sizing, height);
     let dx_left = cx.abs();
     let dx_right = (width - cx).abs();
     let dy_top = cy.abs();
