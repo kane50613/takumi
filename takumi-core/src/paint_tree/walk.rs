@@ -350,7 +350,7 @@ impl<'s> Walker<'s> {
       lines: &lines,
       transform,
       frame,
-      baselines: &baselines,
+      baselines,
     };
     let mut fragments = Vec::new();
 
@@ -491,10 +491,7 @@ impl<'s> Walker<'s> {
           x: origin.x,
           y: origin.y,
           width: run.advance,
-          line: baselines
-            .iter()
-            .position(|baseline| (baseline - run.baseline).abs() < 0.01)
-            .unwrap_or_default(),
+          line: baselines.partition_point(|baseline| run.baseline - baseline >= 0.01),
           ascent: run.metrics.ascent,
           descent: run.metrics.descent,
           font: self.fonts.intern(context.resources.fonts(), run),
