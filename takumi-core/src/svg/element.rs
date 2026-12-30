@@ -136,12 +136,16 @@ impl SvgElementKind {
     )
   }
 
-  pub(crate) fn is_gradient(self) -> bool {
-    matches!(self, Self::LinearGradient | Self::RadialGradient)
+  /// Whether a `use` or a `switch` may pick the element.
+  pub(crate) fn is_instantiable(self) -> bool {
+    !matches!(
+      self,
+      Self::Unknown | Self::Style | Self::ForeignObject | Self::CharacterData
+    )
   }
 
-  pub(crate) fn is_paint_server(self) -> bool {
-    self.is_gradient() || self == Self::Pattern
+  pub(crate) fn is_gradient(self) -> bool {
+    matches!(self, Self::LinearGradient | Self::RadialGradient)
   }
 
   /// Whether `svg.css` clips the element's overflow.
