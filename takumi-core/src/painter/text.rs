@@ -16,7 +16,7 @@ use crate::{
       DecorationLine, FragmentBackground, ImageGlyph, InlineBackgroundFragment, TextFragment,
     },
     list_marker::{DisclosureOrientation, SymbolMarker, SymbolShape},
-    tree::RenderNode,
+    tree::{BoxId, BoxRef},
   },
   shadow::SizedShadow,
   style::{Affine, BackgroundClip, Color, SpacePair},
@@ -82,7 +82,7 @@ pub trait GlyphDevice: PaintDevice {
 /// one line, or a box's over its border box.
 pub struct StripBackground<'a> {
   /// The span or box.
-  pub node: &'a RenderNode,
+  pub node: BoxRef<'a>,
   /// The context it paints under, which holds the sizing and transform the box paints with.
   pub context: &'a BoxStyle,
   /// Its background.
@@ -220,13 +220,13 @@ impl PaintedInline<'_> {
 
 impl InlineLines<'_> {
   /// The items whose nearest enclosing layer is the one being painted.
-  pub(crate) fn in_layer(mut self, block: &RenderNode, layer: Option<usize>) -> Self {
+  pub(crate) fn in_layer(mut self, block: BoxRef<'_>, layer: Option<BoxId>) -> Self {
     self
       .runs
       .retain(|run| block.inline_layer(run.owner) == layer);
     self
       .background_fragments
-      .retain(|fragment| block.inline_layer(fragment.owner().order) == layer);
+      .retain(|fragment| block.inline_layer(fragment.owner().id) == layer);
     self
   }
 
@@ -414,9 +414,9 @@ impl<'c> FragmentBackground<'c> {
   ) -> StripBackground<'c> {
     StripBackground {
       node: self.node,
-      context: &self.node.context,
+      context: &self.node.get().context,
       background: BoxBackground::new(
-        &self.node.context,
+        &self.node.get().context,
         self.strip,
         fragment.border,
         frame.layout.location + self.strip_origin,
@@ -468,8 +468,8 @@ impl TextFragment<'_> {
     self.line_box == fragment.line_box
       && self
         .block
-        .inline_ancestors(self.owner)
-        .any(|node| node.order == fragment.owner().order)
+        .inline_ancestors_up(self.owner)
+        .any(|node| node == fragment.owner())
   }
 }
 

@@ -7,7 +7,7 @@ use takumi_core::{
   layout::{
     node::Node,
     page_sizes::{PageSizer, PageSizes},
-    tree::RenderNode,
+    tree::Boxes,
   },
   page_stream::{PageStream, Settle, Settled},
   scene::PageWindows,
@@ -38,17 +38,17 @@ pub(crate) fn reads_layout(node: &Node) -> bool {
   has_page_counters(node) || has_target_counters(node) || has_internal_links(node)
 }
 
-/// Lays `root` out a page at a time and calls `visit` with the stream and each page once `settle`
+/// Lays `boxes` out a page at a time and calls `visit` with the stream and each page once `settle`
 /// says it is settled. `markers` is [`PageWindows::with_markers`]'s. Returns the pages the layout
 /// came to.
 pub(crate) fn walk_pages(
-  root: &RenderNode,
+  boxes: &Boxes,
   sizer: PageSizer,
   settle: Settle<'_>,
   markers: bool,
   mut visit: impl FnMut(&mut PageStream<'_>, usize) -> Result<(), PdfError>,
 ) -> Result<PageSizes, PdfError> {
-  let mut stream = PageStream::new(root, sizer, MAX_PAGES).with_markers(markers);
+  let mut stream = PageStream::new(boxes, sizer, MAX_PAGES).with_markers(markers);
 
   loop {
     let Settled { pages, laid } = stream.advance(settle)?;
@@ -64,7 +64,7 @@ pub(crate) fn walk_pages(
 
 /// The content tree of a frame, which lays out across pages as many times as the document needs.
 pub(crate) struct Prepared {
-  pub(crate) root: RenderNode,
+  pub(crate) boxes: Boxes,
   /// The `fixed` boxes taken out of the root, which repeat on every page.
   pub(crate) repeated: RepeatedBoxes,
   /// Whether the tree holds an anchor or a heading, which its pages are summarized for.
@@ -78,10 +78,10 @@ impl Prepared {
     frames: &PageFrames,
   ) -> Result<Self, PdfError> {
     let reads_summary = has_summary_targets(&node);
-    let (root, repeated) = inputs.prepare_root(node, frames)?;
+    let (boxes, repeated) = inputs.prepare_root(node, frames)?;
 
     Ok(Self {
-      root,
+      boxes,
       repeated,
       reads_summary,
     })
@@ -195,15 +195,15 @@ impl CountingPass {
     let extents = collect == Collect::Extents;
     let mut summary = (collect != Collect::Nothing).then(|| PageSummary::new(extents));
     let sizes = walk_pages(
-      &content.root,
+      &content.boxes,
       frames.page_sizer(),
       settle,
       false,
       |stream, index| {
         if let Some(summary) = &mut summary {
           summary.absorb(PageSummary::of_page(
-            &content.root,
-            stream.view(),
+            &content.boxes,
+            stream.results(),
             stream.sizes(),
             &stream.pages_of(index),
             extents,
@@ -334,7 +334,7 @@ impl Paginated {
     let mut windows = PageWindows::default().with_markers(true);
 
     windows.refresh(
-      &content.root,
+      &content.boxes,
       content.layout(),
       &content.sizes,
       content.sizes.len(),
@@ -351,7 +351,7 @@ impl Paginated {
     let content = &self.content;
 
     PageSummary::of_pages(
-      &content.root,
+      &content.boxes,
       content.layout(),
       &content.sizes,
       &self.windows,
@@ -468,11 +468,11 @@ mod tests {
 
   /// The summary of the scene of every page of `node`, which the pages' summaries replace.
   fn whole_scene_summary(node: Node, inputs: &TreeInputs<'_>, frames: &PageFrames) -> PageSummary {
-    let (root, _) = inputs
+    let (boxes, _) = inputs
       .prepare_root(node, frames)
       .expect("the tree prepares");
     let paged =
-      PagedScene::lay_out(root, frames.page_sizer(), MAX_PAGES, true).expect("the pages lay out");
+      PagedScene::lay_out(boxes, frames.page_sizer(), MAX_PAGES, true).expect("the pages lay out");
 
     let scene = paged.into_scene();
 

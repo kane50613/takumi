@@ -7,7 +7,7 @@ use crate::{
   form_control::{InputType, has_attribute, text_content},
   layout::{
     node::{HtmlTag, Node, html_integer::parse_non_negative_integer},
-    tree::{NodeOrigin, RenderNode},
+    tree::{LayoutBox, NodeOrigin},
   },
   layout_unit::LayoutUnit,
   matching::MatchedDeclarationsView,
@@ -155,7 +155,7 @@ impl TextControl {
   /// The box `host` lays out its value in, after Blink's
   /// `TextControlInnerEditorElement::CustomStyleForLayoutObject`. Approximate: the editor clips
   /// where Blink's scrolls with its scrollbars hidden, which paints the same.
-  pub(crate) fn inner_editor(self, host: &BoxStyle, node: &Node) -> RenderNode {
+  pub(crate) fn inner_editor(self, host: &BoxStyle, node: &Node) -> LayoutBox {
     let (mut style, sizing, current_color) =
       host.resolve_pseudo_style(&MatchedDeclarationsView::default());
 
@@ -209,11 +209,10 @@ impl TextControl {
     } else {
       Node::text(value)
     };
-    let mut editor = RenderNode::new(
+    let mut editor = LayoutBox::new(
       context,
       NodeOrigin::Pseudo,
       Some(editor_node.with_tag_name("div")),
-      None,
     );
 
     editor.text_control = Some(TextControlBox::InnerEditor(self));
@@ -370,7 +369,7 @@ mod tests {
         .with_attributes([("size".into(), "7".into())].into())]),
       &format!("input {{ font-family: '{family}'; font-size: {FONT_SIZE}px }}"),
     );
-    let host = &root.children.as_deref().unwrap()[0];
+    let host = root.root().child(0);
     let Some(TextControlBox::Host(control)) = host.text_control else {
       panic!("not a text control host");
     };

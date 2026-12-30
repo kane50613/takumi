@@ -25,14 +25,14 @@ use crate::layout::{
   },
 };
 use crate::{
-  geometry::{NodeId, Point},
+  geometry::Point,
   layout::{
     constraint_space::{CacheSlot, ConstraintSpace},
     fragmentation_layout_input::{ChildBreakToken, FragmentationLayoutInput},
     layout_result::{LayoutResult, LayoutStatus, OutOfFlowCandidate, PlacedChild},
     layout_style::LayoutStyle,
     logical_rect::LogicalBoxStrut,
-    tree::LayoutTree,
+    tree::{BoxId, LayoutTree},
   },
   layout_unit::LayoutUnit,
 };
@@ -46,7 +46,7 @@ type ChildEntries = Zip<Range<usize>, Repeat<ChildBreakToken>>;
 /// One layout of one box in one space.
 pub(crate) struct LayoutFrame<'t, 'r> {
   pub(crate) tree: &'t mut LayoutTree<'r>,
-  pub(crate) node: NodeId,
+  pub(crate) node: BoxId,
   pub(crate) space: &'t ConstraintSpace,
   pub(crate) style: &'r LayoutStyle,
   #[cfg_attr(not(feature = "fragmentation"), allow(dead_code))]
@@ -61,7 +61,7 @@ pub(crate) struct LayoutFrame<'t, 'r> {
 impl<'t, 'r> LayoutFrame<'t, 'r> {
   pub(crate) fn new(
     tree: &'t mut LayoutTree<'r>,
-    node: NodeId,
+    node: BoxId,
     space: &'t ConstraintSpace,
     input: &'t FragmentationLayoutInput,
   ) -> Self {
@@ -89,7 +89,7 @@ impl<'t, 'r> LayoutFrame<'t, 'r> {
   /// it, as Blink's `RelayoutAndBreakEarlier` and `RelayoutWithoutFragmentation` do.
   pub(crate) fn lay_out(
     tree: &mut LayoutTree<'r>,
-    node: NodeId,
+    node: BoxId,
     space: &ConstraintSpace,
     input: &FragmentationLayoutInput,
     mut attempt: impl FnMut(LayoutFrame<'_, 'r>) -> LayoutResult,
@@ -140,7 +140,7 @@ impl<'t, 'r> LayoutFrame<'t, 'r> {
   /// Blink's `AddResult`: takes in `node` laid out as `result`, resumed at `token`, at `location`.
   pub(crate) fn place(
     &mut self,
-    node: NodeId,
+    node: BoxId,
     token: &ChildBreakToken,
     location: Point<LayoutUnit>,
     result: Rc<LayoutResult>,
@@ -158,7 +158,7 @@ impl<'t, 'r> LayoutFrame<'t, 'r> {
   /// breaking does not see.
   pub(crate) fn place_moved(
     &mut self,
-    node: NodeId,
+    node: BoxId,
     token: &ChildBreakToken,
     location: Point<LayoutUnit>,
     relative_offset: Point<LayoutUnit>,
@@ -337,7 +337,7 @@ impl LayoutFrame<'_, '_> {
   }
 
   /// Blink's `BlockChildIterator` over the box's in-flow `children`.
-  pub(crate) fn entries<T>(&self, children: &[T], node: impl Fn(&T) -> NodeId) -> ChildEntries {
+  pub(crate) fn entries<T>(&self, children: &[T], node: impl Fn(&T) -> BoxId) -> ChildEntries {
     let token = self
       .tree
       .without_out_of_flow_tokens(self.input.break_token.as_ref());
@@ -364,7 +364,7 @@ impl LayoutFrame<'_, '_> {
 
   /// Whether the breakpoint to honor is the one before `child`, or before the next line as `None`,
   /// which breaks there.
-  pub(crate) fn breaks_early_before(&mut self, child: impl Into<Option<NodeId>>) -> bool {
+  pub(crate) fn breaks_early_before(&mut self, child: impl Into<Option<BoxId>>) -> bool {
     let child = child.into();
     let is_target = self
       .input
@@ -381,7 +381,7 @@ impl LayoutFrame<'_, '_> {
   }
 
   /// Whether `child` may break inside here.
-  pub(crate) fn is_breakable(&self, child: NodeId) -> bool {
+  pub(crate) fn is_breakable(&self, child: BoxId) -> bool {
     self.space.has_block_fragmentation() && !self.tree.is_monolithic(child)
   }
 
@@ -389,7 +389,7 @@ impl LayoutFrame<'_, '_> {
   /// the box.
   pub(crate) fn set_up_child_space(
     &self,
-    child: impl Into<Option<NodeId>>,
+    child: impl Into<Option<BoxId>>,
     offset: LayoutUnit,
     space: &mut ConstraintSpace,
   ) {
@@ -411,7 +411,7 @@ impl LayoutFrame<'_, '_> {
   /// Lays `child` out where it resumes, at the breakpoint inside it if the box has one to honor.
   pub(crate) fn lay_out_child(
     &mut self,
-    child: NodeId,
+    child: BoxId,
     space: &ConstraintSpace,
     token: &ChildBreakToken,
   ) -> Rc<LayoutResult> {
@@ -425,7 +425,7 @@ impl LayoutFrame<'_, '_> {
   /// whether the box broke before it.
   pub(crate) fn break_before_child_if_needed(
     &mut self,
-    child: NodeId,
+    child: BoxId,
     result: &LayoutResult,
     offset: LayoutUnit,
     has_container_separation: bool,
@@ -437,7 +437,7 @@ impl LayoutFrame<'_, '_> {
   /// breakpoint before it.
   pub(crate) fn break_before_child(
     &mut self,
-    child: NodeId,
+    child: BoxId,
     result: &LayoutResult,
     offset: LayoutUnit,
     has_container_separation: bool,
@@ -537,7 +537,7 @@ impl LayoutFrame<'_, '_> {
     None
   }
 
-  pub(crate) fn entries<T>(&self, children: &[T], _: impl Fn(&T) -> NodeId) -> ChildEntries {
+  pub(crate) fn entries<T>(&self, children: &[T], _: impl Fn(&T) -> BoxId) -> ChildEntries {
     (0..children.len()).zip(repeat(()))
   }
 
@@ -553,17 +553,17 @@ impl LayoutFrame<'_, '_> {
     false
   }
 
-  pub(crate) fn breaks_early_before(&mut self, _: NodeId) -> bool {
+  pub(crate) fn breaks_early_before(&mut self, _: BoxId) -> bool {
     false
   }
 
-  pub(crate) fn is_breakable(&self, _: NodeId) -> bool {
+  pub(crate) fn is_breakable(&self, _: BoxId) -> bool {
     false
   }
 
   pub(crate) fn set_up_child_space(
     &self,
-    _: impl Into<Option<NodeId>>,
+    _: impl Into<Option<BoxId>>,
     _: LayoutUnit,
     _: &mut ConstraintSpace,
   ) {
@@ -571,7 +571,7 @@ impl LayoutFrame<'_, '_> {
 
   pub(crate) fn lay_out_child(
     &mut self,
-    child: NodeId,
+    child: BoxId,
     space: &ConstraintSpace,
     (): &ChildBreakToken,
   ) -> Rc<LayoutResult> {
@@ -580,7 +580,7 @@ impl LayoutFrame<'_, '_> {
 
   pub(crate) fn break_before_child_if_needed(
     &mut self,
-    _: NodeId,
+    _: BoxId,
     _: &LayoutResult,
     _: LayoutUnit,
     _: bool,

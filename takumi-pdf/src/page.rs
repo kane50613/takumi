@@ -9,7 +9,7 @@ use takumi_core::{
     node::Node,
     page_container::{PageContainer, PageContainers, PageFragment},
     page_sizes::{PageBox, PageSizer, PageSizes},
-    tree::RenderNode,
+    tree::Boxes,
   },
   page_stream::Settle,
   scene::{SceneRef, SceneView},
@@ -212,7 +212,7 @@ pub(crate) struct PagePlan {
   pub(crate) selection: PageSelection,
   /// Whether destinations name tag-tree structure elements.
   pub(crate) structural: bool,
-  pub(crate) root: RenderNode,
+  pub(crate) boxes: Boxes,
   pub(crate) summary: PageSummary,
   pub(crate) sizes: PageSizes,
 }
@@ -290,7 +290,7 @@ struct PageBoxSource {
 /// What the passes that solved the frame left of the content.
 enum Content {
   /// No pass was needed, so its pages draw as they lay out.
-  Stream(Box<Prepared>),
+  Stream(Prepared),
   /// The passes that settled the frame and the counters.
   Counted(Counted),
 }
@@ -335,9 +335,14 @@ impl PageDrawing<'_, '_, '_> {
 
     match content {
       Content::Stream(content) => self.stream(solved, content, None, selection, structural, settle),
-      Content::Counted(Counted::Pages { content, counts }) => {
-        self.stream(solved, content, Some(counts), selection, structural, settle)
-      }
+      Content::Counted(Counted::Pages { content, counts }) => self.stream(
+        solved,
+        *content,
+        Some(counts),
+        selection,
+        structural,
+        settle,
+      ),
       Content::Counted(Counted::Laid(paginated)) => {
         let selection = selection.with_pages(paginated.content.sizes.len())?;
 
@@ -378,7 +383,7 @@ impl PageDrawing<'_, '_, '_> {
           bands,
           page_boxes,
         },
-        Content::Stream(Box::new(content)),
+        Content::Stream(content),
       ));
     }
 
@@ -430,7 +435,7 @@ impl PageDrawing<'_, '_, '_> {
   fn stream(
     &mut self,
     solved: Solved,
-    content: Box<Prepared>,
+    content: Prepared,
     counts: Option<Counts>,
     mut selection: PageSelection,
     structural: bool,
@@ -442,10 +447,10 @@ impl PageDrawing<'_, '_, '_> {
       page_boxes,
     } = solved;
     let Prepared {
-      root,
+      boxes,
       repeated,
       reads_summary,
-    } = *content;
+    } = content;
     let mut composer = PageComposer::new(self, &frames, &bands, &repeated, page_boxes);
     let mut summary = PageSummary::new(false);
     let counted_pages = counts.as_ref().map(|counts| counts.sizes.len());
@@ -456,7 +461,7 @@ impl PageDrawing<'_, '_, '_> {
 
     let markers = self.state.rects.is_some();
     let sizes = walk_pages(
-      &root,
+      &boxes,
       frames.page_sizer(),
       settle,
       markers,
@@ -472,8 +477,8 @@ impl PageDrawing<'_, '_, '_> {
           collect_from_window = kept && stream.pages_reaching(index) == pages;
           if !collect_from_window {
             summary.absorb(PageSummary::of_page(
-              &root,
-              stream.view(),
+              &boxes,
+              stream.results(),
               stream.sizes(),
               &pages,
               false,
@@ -514,7 +519,7 @@ impl PageDrawing<'_, '_, '_> {
       frames,
       selection,
       structural,
-      root,
+      boxes,
       summary: summary.finished(),
       sizes,
     })
@@ -539,12 +544,12 @@ impl PageDrawing<'_, '_, '_> {
       repeated,
       ..
     } = *paginated;
-    let (root, results, sizes) = content.into_parts();
+    let (boxes, results, sizes) = content.into_parts();
     let plan = PagePlan {
       frames,
       selection,
       structural,
-      root,
+      boxes,
       summary,
       sizes,
     };
@@ -555,8 +560,8 @@ impl PageDrawing<'_, '_, '_> {
         continue;
       }
       let scene = SceneRef::window(
-        &plan.root,
-        results.view(),
+        &plan.boxes,
+        &results,
         &plan.sizes,
         &windows.pages_reaching(&plan.sizes, slice.index),
         true,
@@ -651,7 +656,7 @@ impl<'c, 'g> PageComposer<'c, 'g> {
     let size = fragment.size.map(|length| length.ceil() as u32);
 
     let viewport = Viewport::new((size.width, size.height)).with_media_target(MediaTarget::Print);
-    let tree = PreparedTree::lay_out(fragment.root, viewport)?;
+    let tree = PreparedTree::lay_out(fragment.boxes, viewport)?;
 
     ContentWindow {
       clip: (0.0, 0.0, frame.size.width, frame.size.height),

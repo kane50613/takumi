@@ -202,8 +202,7 @@ impl LayoutCache {
 mod tests {
   use super::*;
   use crate::{
-    geometry::NodeId,
-    layout::{block_break_token::BlockBreakToken, logical_rect::LogicalSize},
+    layout::{block_break_token::BlockBreakToken, logical_rect::LogicalSize, tree::BoxId},
     style::Direction,
   };
 
@@ -213,7 +212,7 @@ mod tests {
       break_token: Some(Rc::new(BlockBreakToken {
         consumed_block_size: LayoutUnit::from_int(consumed_block_size),
         is_break_before: false,
-        ..BlockBreakToken::break_before(NodeId::ROOT, false)
+        ..BlockBreakToken::break_before(BoxId::ROOT, false)
       })),
       early_break: None,
     }

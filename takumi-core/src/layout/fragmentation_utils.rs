@@ -6,7 +6,6 @@
 use std::{ops::Range, rc::Rc, vec::IntoIter};
 
 use crate::{
-  geometry::NodeId,
   layout::{
     block_break_token::BlockBreakToken,
     box_fragment_builder::BoxFragmentBuilder,
@@ -19,6 +18,7 @@ use crate::{
     layout_style::LayoutStyle,
     length_utils::LengthResolver,
     logical_rect::LogicalBoxStrut,
+    tree::BoxId,
   },
   layout_unit::LayoutUnit,
   style::{BoxDecorationBreak, BreakBetween, BreakInside, PageName},
@@ -225,7 +225,7 @@ pub(crate) fn block_size_for_fragmentation(result: &LayoutResult) -> LayoutUnit 
 }
 
 /// Blink's `EnterEarlyBreakInChild`: the breakpoint inside `child` that `early_break` names.
-fn enter_early_break_in_child(child: NodeId, early_break: &EarlyBreak) -> Option<Rc<EarlyBreak>> {
+fn enter_early_break_in_child(child: BoxId, early_break: &EarlyBreak) -> Option<Rc<EarlyBreak>> {
   match &early_break.target {
     EarlyBreakTarget::Block {
       node,
@@ -239,7 +239,7 @@ fn enter_early_break_in_child(child: NodeId, early_break: &EarlyBreak) -> Option
 pub(crate) fn is_early_break_target(
   early_break: &EarlyBreak,
   builder: &BoxFragmentBuilder,
-  child: Option<NodeId>,
+  child: Option<BoxId>,
 ) -> bool {
   match (&early_break.target, child) {
     // A line, or a row of a flex container.
@@ -332,13 +332,13 @@ pub(crate) struct BlockChildIterator {
 impl BlockChildIterator {
   pub(crate) fn new<T>(
     children: &[T],
-    node: impl Fn(&T) -> NodeId,
+    node: impl Fn(&T) -> BoxId,
     break_token: Option<&BlockBreakToken>,
   ) -> Self {
-    let index = |id: NodeId| {
+    let index = |id: BoxId| {
       // Sections and rows follow tree order. Children reordered by CSS may not.
       children
-        .binary_search_by_key(&usize::from(id), |child| usize::from(node(child)))
+        .binary_search_by_key(&id, &node)
         .ok()
         .or_else(|| children.iter().position(|child| node(child) == id))
     };
@@ -378,7 +378,7 @@ impl Iterator for BlockChildIterator {
 /// Blink's `GetFragmentationLayoutInputForChild`: `child` resumed at `token`, with the breakpoint
 /// inside it that `early_break` names.
 pub(crate) fn fragmentation_layout_input_for_child(
-  child: NodeId,
+  child: BoxId,
   token: Option<Rc<BlockBreakToken>>,
   early_break: Option<&EarlyBreak>,
 ) -> FragmentationLayoutInput {
@@ -461,7 +461,7 @@ pub(crate) fn setup_space_for_fragmentation(
 pub(crate) fn break_before_child_if_needed(
   space: &ConstraintSpace,
   builder: &mut BoxFragmentBuilder,
-  child: (NodeId, &LayoutStyle),
+  child: (BoxId, &LayoutStyle),
   result: &LayoutResult,
   fragmentainer_block_offset: LayoutUnit,
   has_container_separation: bool,
@@ -513,7 +513,7 @@ pub(crate) fn break_before_child_if_needed(
 pub(crate) fn break_before_child(
   space: &ConstraintSpace,
   builder: &mut BoxFragmentBuilder,
-  child: Option<(NodeId, &LayoutStyle)>,
+  child: Option<(BoxId, &LayoutStyle)>,
   result: Option<&LayoutResult>,
   appeal: BreakAppeal,
   is_forced_break: bool,
@@ -534,7 +534,7 @@ pub(crate) fn break_before_child(
 pub(crate) fn move_past_breakpoint(
   space: &ConstraintSpace,
   builder: &mut BoxFragmentBuilder,
-  child: Option<(NodeId, &LayoutStyle)>,
+  child: Option<(BoxId, &LayoutStyle)>,
   result: &LayoutResult,
   fragmentainer_block_offset: LayoutUnit,
   appeal_before: BreakAppeal,
@@ -605,7 +605,7 @@ pub(crate) fn move_past_breakpoint(
 /// `fragmentainer_block_offset` on a page `fragmentainer_block_size` tall with `min_break_appeal`.
 pub(crate) fn move_past_breakpoint_without_builder(
   (fragmentainer_block_size, min_break_appeal): (LayoutUnit, BreakAppeal),
-  (child, child_style): (NodeId, &LayoutStyle),
+  (child, child_style): (BoxId, &LayoutStyle),
   result: &LayoutResult,
   fragmentainer_block_offset: LayoutUnit,
   appeal_before: BreakAppeal,
@@ -638,7 +638,7 @@ pub(crate) fn move_past_breakpoint_without_builder(
 fn update_early_break_at_block_child(
   space: &ConstraintSpace,
   builder: &mut BoxFragmentBuilder,
-  (child, child_style): (NodeId, &LayoutStyle),
+  (child, child_style): (BoxId, &LayoutStyle),
   result: &LayoutResult,
   appeal_before: BreakAppeal,
 ) {
@@ -681,7 +681,7 @@ fn update_early_break_at_block_child(
 pub(crate) fn attempt_soft_break(
   space: &ConstraintSpace,
   builder: &mut BoxFragmentBuilder,
-  child: Option<(NodeId, &LayoutStyle)>,
+  child: Option<(BoxId, &LayoutStyle)>,
   result: Option<&LayoutResult>,
   appeal_before: BreakAppeal,
 ) -> bool {

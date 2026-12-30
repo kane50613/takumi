@@ -4,21 +4,19 @@
 use rustc_hash::FxHashMap;
 
 use crate::{
-  geometry::{NodeId, Size},
+  geometry::Size,
   layout::{
-    layout_view::LayoutView,
     page_sizes::PageSizer,
     paged_layout::PagedLayout,
-    tree::{LayoutResults, RenderNode},
+    tree::{BoxId, Boxes, LayoutResults},
   },
   paint_chunk::PaintChunk,
-  scene::{FragmentChildren, PageWindows, PagedScene, SceneBounds, SceneRef, StackingContextNode},
+  scene::{PageWindows, PagedScene, SceneBounds, SceneRef, StackingContextNode},
 };
 
 /// What `view` answers for every box, as text, with the pages up to `page_count` to ask about.
-fn answers(view: LayoutView<'_>, page_count: usize) -> Vec<String> {
+fn answers(boxes: &Boxes, view: &LayoutResults, page_count: usize) -> Vec<String> {
   view
-    .results()
     .ids()
     .map(|node| {
       let fragment_count = view.fragment_containers(node).count();
@@ -38,21 +36,17 @@ fn answers(view: LayoutView<'_>, page_count: usize) -> Vec<String> {
         view.is_hidden_for_paint(node),
         view.is_line_clamp_clipped_float(node),
       );
-      for child in view.box_children(node).expect("children") {
-        answer += &format!(
-          " ({} {:?} {:?})",
-          child.render_index, child.node_id, child.hoisted_cb
-        );
+      for child in view.children_of(boxes.get(node)) {
+        answer += &format!(" ({:?} {:?})", child.id, view.hoisted_cb(child.id));
       }
       for container in 0..=page_count {
         answer += &format!(
           " {:?} {:?}",
           view.fragments_in(node, container).collect::<Vec<_>>(),
           view
-            .ordered_children_in(node, container)
-            .expect("children")
+            .children_in(boxes.get(node), container)
             .iter()
-            .map(|child| child.node_id)
+            .map(|child| child.id)
             .collect::<Vec<_>>()
         );
       }
@@ -67,8 +61,8 @@ fn snapshot(results: &LayoutResults) -> Vec<String> {
     .map(|node| {
       format!(
         "{:?} {:?}",
-        results.fragments(node).expect("fragments"),
-        results.box_children(node).expect("children")
+        results.fragments(node),
+        results.hoisted_cb(node)
       )
     })
     .collect()
@@ -76,16 +70,16 @@ fn snapshot(results: &LayoutResults) -> Vec<String> {
 
 /// Lays `root` out a page at a time and to the end, and checks that they agree and that each page
 /// paints from its window.
-pub(crate) fn check(root: &RenderNode, page_size: Size<f32>) {
+pub(crate) fn check(root: &Boxes, page_size: Size<f32>) {
   check_pages(root, page_size, true);
 }
 
 /// [`check`] for a document whose pages paint from their windows only once every page is laid out.
-pub(crate) fn check_when_finished(root: &RenderNode, page_size: Size<f32>) {
+pub(crate) fn check_when_finished(root: &Boxes, page_size: Size<f32>) {
   check_pages(root, page_size, false);
 }
 
-fn check_pages(root: &RenderNode, page_size: Size<f32>, streams: bool) {
+fn check_pages(root: &Boxes, page_size: Size<f32>, streams: bool) {
   let (expected, sizes) =
     LayoutResults::compute_pages(root, PageSizer::uniform(page_size), usize::MAX)
       .expect("pages lay out");
@@ -102,9 +96,9 @@ fn check_pages(root: &RenderNode, page_size: Size<f32>, streams: bool) {
       "a page that was final stays final"
     );
     finalized = (0..finalized_pages)
-      .map(|page| layout.view().fragment_in(NodeId::ROOT, page))
+      .map(|page| layout.results().fragment_in(BoxId::ROOT, page))
       .collect();
-    assert_child_links(layout.view());
+    assert_child_links(root, layout.results());
   }
 
   assert!(layout.is_finished());
@@ -113,24 +107,24 @@ fn check_pages(root: &RenderNode, page_size: Size<f32>, streams: bool) {
   assert_hoisting(&layout);
   assert_windows(root, page_size, streams);
 
-  let live = answers(layout.view(), expected_pages);
+  let live = answers(root, layout.results(), expected_pages);
   let results = layout.into_results();
 
   assert_eq!(snapshot(&results), snapshot(&expected));
   assert_eq!(
     live,
-    answers(results.view(), expected_pages),
+    answers(root, &results, expected_pages),
     "the live view and the finished results agree"
   );
   for (page, fragment) in finalized.into_iter().enumerate() {
-    assert_eq!(fragment, results.view().fragment_in(NodeId::ROOT, page));
+    assert_eq!(fragment, results.fragment_in(BoxId::ROOT, page));
   }
 }
 
 /// Checks that the children each fragment of a broken box links are those a scan of every child
 /// finds there.
-fn assert_child_links(view: LayoutView<'_>) {
-  for node in view.results().ids() {
+fn assert_child_links(boxes: &Boxes, view: &LayoutResults) {
+  for node in view.ids() {
     let fragments: Vec<usize> = view
       .fragment_containers(node)
       .map(|(index, _)| index)
@@ -140,12 +134,19 @@ fn assert_child_links(view: LayoutView<'_>) {
       continue;
     }
 
-    let scanned = FragmentChildren::of(view, view.box_children(node).expect("children"));
-
     for fragment in fragments {
-      assert_eq!(
-        view.linked_children(node, fragment),
-        Some(scanned.in_fragment(fragment)),
+      let held: Vec<_> = view
+        .children_of(boxes.get(node))
+        .filter(|child| {
+          view.hoisted_cb(child.id).is_some()
+            || view
+              .fragment_containers(child.id)
+              .any(|(_, container)| container == fragment)
+        })
+        .collect();
+
+      assert!(
+        view.children_in(boxes.get(node), fragment).to_vec() == held,
         "the links of {node:?}'s fragment {fragment}"
       );
     }
@@ -156,7 +157,7 @@ fn assert_child_links(view: LayoutView<'_>) {
 /// last node in layout order whose hoisted children hold it, unless that is the box's parent.
 fn assert_hoisting(layout: &PagedLayout<'_>) {
   let tree = layout.tree();
-  let view = layout.view();
+  let view = layout.results();
   let mut containing_blocks = FxHashMap::default();
 
   for node in tree.results.ids() {
@@ -168,13 +169,13 @@ fn assert_hoisting(layout: &PagedLayout<'_>) {
   for node in tree.results.ids() {
     let index = usize::from(node);
 
-    for child in view.box_children(node).expect("children") {
+    for child in view.children_of(tree.layout_box(node)) {
       assert_eq!(
-        child.hoisted_cb,
+        view.hoisted_cb(child.id),
         containing_blocks
-          .get(&usize::from(child.node_id))
+          .get(&usize::from(child.id))
           .filter(|&&container| container != index)
-          .map(|&container| NodeId::new(container)),
+          .map(|&container| BoxId::new(container)),
       );
     }
   }
@@ -214,7 +215,7 @@ fn page_chunks(
 }
 
 /// Compares each window's chunks and fragment layouts with the scene of every page.
-fn assert_windows(root: &RenderNode, page_size: Size<f32>, streams: bool) {
+fn assert_windows(root: &Boxes, page_size: Size<f32>, streams: bool) {
   let whole = PagedScene::lay_out(
     root.clone(),
     PageSizer::uniform(page_size),
@@ -233,7 +234,7 @@ fn assert_windows(root: &RenderNode, page_size: Size<f32>, streams: bool) {
     windows
       .refresh(
         root,
-        layout.view(),
+        layout.results(),
         layout.sizes(),
         layout.finalized_pages(),
       )
@@ -249,8 +250,8 @@ fn assert_windows(root: &RenderNode, page_size: Size<f32>, streams: bool) {
 
     for page in emitted..ready {
       let pages = windows.pages_reaching(layout.sizes(), page);
-      let window =
-        SceneRef::window(root, layout.view(), layout.sizes(), &pages, true).expect("window builds");
+      let window = SceneRef::window(root, layout.results(), layout.sizes(), &pages, true)
+        .expect("window builds");
       let expected = page_chunks(&whole.contexts, page, page_size.height);
 
       let actual = page_chunks(&window.contexts, page, page_size.height);
@@ -264,7 +265,7 @@ fn assert_windows(root: &RenderNode, page_size: Size<f32>, streams: bool) {
             .expect("window layout"),
           whole_chunk
             .node
-            .layout(whole.results.view())
+            .layout(&whole.results)
             .expect("whole layout"),
           "fragment on page {page}"
         );

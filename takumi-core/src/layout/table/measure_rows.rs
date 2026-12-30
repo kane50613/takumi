@@ -13,6 +13,7 @@ use crate::{
     table::{
       TableLayoutAlgorithm,
       columns::{ColumnLocation, TableLength, span_inline_size},
+      parts::TableSectionKind,
       rows::{
         CellBlockConstraint, CellMeasure, Row, RowBaselineTabulator, Rows, RowspanCell, Section,
         distribute_rowspan_cell_to_rows, distribute_table_block_size_to_sections,
@@ -36,7 +37,7 @@ impl TableLayoutAlgorithm<'_, '_> {
     let (mut rows, total_min_block_size) = match self.resumed() {
       Some(resumed) => (Rc::clone(&resumed.rows), resumed.total_table_min_block_size),
       None => {
-        let structure = Rc::clone(&self.structure);
+        let structure = self.structure;
         let mut rows = Rows::default();
         let mut total_min_block_size = LayoutUnit::ZERO;
 
@@ -136,7 +137,7 @@ impl TableLayoutAlgorithm<'_, '_> {
     column_locations: &[ColumnLocation],
     rows: &mut Rows,
   ) {
-    let section_node = self.frame.tree.render_node(section.node);
+    let section_node = self.frame.tree.layout_box(section.node);
     let section_style = &section_node.context.style;
     let is_section_collapsed = section_style.inherited_data.visibility == Visibility::Collapse;
     let start_row = rows.rows.len();
@@ -182,7 +183,7 @@ impl TableLayoutAlgorithm<'_, '_> {
       block_size: section_block_size,
       percent: section_length.percent(),
       is_constrained: !matches!(section_length, TableLength::Other),
-      is_tbody: section.is_tbody,
+      is_tbody: section.kind == TableSectionKind::Body,
     };
 
     if let Some(fixed) = section_length.fixed()
@@ -218,7 +219,7 @@ impl TableLayoutAlgorithm<'_, '_> {
     for cell in &row.cells {
       let effective_rowspan = cell.rowspan.min(rows_left_in_section).max(1);
       let has_effective_rowspan = effective_rowspan > 1;
-      let render_node = self.frame.tree.render_node(cell.node);
+      let render_node = self.frame.tree.layout_box(cell.node);
       let style = &render_node.context.style;
       let sizing = &render_node.context.sizing;
       let alignment = BlockContentAlignment::for_table_cell(style);
@@ -282,7 +283,7 @@ impl TableLayoutAlgorithm<'_, '_> {
       }
     }
 
-    let row_node = self.frame.tree.render_node(row.node);
+    let row_node = self.frame.tree.layout_box(row.node);
     let row_height = TableLength::of(
       row_node.context.style.box_data.height.as_length(),
       &row_node.context.sizing,

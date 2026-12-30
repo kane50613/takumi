@@ -8,7 +8,6 @@ use std::{
 };
 
 use crate::{
-  geometry::NodeId,
   layout::{
     block_break_token::BlockBreakToken,
     break_appeal::BreakAppeal,
@@ -32,6 +31,7 @@ use crate::{
     layout_result::{LayoutResult, LayoutStatus},
     layout_style::LayoutStyle,
     logical_rect::LogicalOffset,
+    tree::BoxId,
   },
   layout_unit::LayoutUnit,
   style::{BoxDecorationBreak, BreakBetween},
@@ -54,7 +54,7 @@ pub(crate) struct FlexBreakTokenData {
   lines: Vec<PagedLine>,
   /// The joined break values between each row, or before and after every column.
   row_breaks: Vec<BreakBetween>,
-  out_of_flow: Vec<NodeId>,
+  out_of_flow: Vec<BoxId>,
   intrinsic_block_size: LayoutUnit,
   break_before_row: BreakBeforeRow,
   /// The gap between lines, with the space `align-content` puts there.
@@ -82,7 +82,7 @@ impl PagedLine {
 
 #[derive(Debug, Clone, PartialEq)]
 struct PagedItem {
-  node: NodeId,
+  node: BoxId,
   /// The border box's offset in the container laid out in one piece.
   offset: LogicalOffset,
   position: ItemPosition,
@@ -263,7 +263,7 @@ struct Page {
 impl FlexLayoutAlgorithm<'_, '_> {
   /// Takes over what the last page left: the out-of-flow children to place, and the intrinsic block
   /// size.
-  pub(super) fn resume(&mut self) -> Option<(Vec<NodeId>, LayoutUnit)> {
+  pub(super) fn resume(&mut self) -> Option<(Vec<BoxId>, LayoutUnit)> {
     let BreakTokenAlgorithmData::Flex(data) = self.frame.resumed_data()? else {
       return None;
     };
@@ -324,7 +324,7 @@ impl FlexLayoutAlgorithm<'_, '_> {
 
   /// Hands the break values of the first and last row to the container, and what is left to the
   /// next page.
-  pub(super) fn end_page(&mut self, out_of_flow: Vec<NodeId>, intrinsic_block_size: LayoutUnit) {
+  pub(super) fn end_page(&mut self, out_of_flow: Vec<BoxId>, intrinsic_block_size: LayoutUnit) {
     let builder = &mut self.frame.builder;
 
     if self.frame.space.should_propagate_child_break_values()
@@ -553,7 +553,7 @@ impl FlexLayoutAlgorithm<'_, '_> {
       && !self
         .frame
         .tree
-        .render_node(node)
+        .layout_box(node)
         .has_descendant_that_depends_on_percentage_block_size()
     {
       self.grow_row(line, block_end, is_at_block_end, page);
@@ -696,7 +696,7 @@ impl FlexLayoutAlgorithm<'_, '_> {
     let tree = &self.frame.tree;
 
     if tree
-      .render_node(item.node)
+      .layout_box(item.node)
       .has_descendant_that_depends_on_percentage_block_size()
     {
       return false;
@@ -796,7 +796,7 @@ impl FlexLayoutAlgorithm<'_, '_> {
     &mut self,
     line: usize,
     offset: LayoutUnit,
-    child: NodeId,
+    child: BoxId,
     page: &mut Page,
   ) -> Result<bool, LayoutStatus> {
     let space = self.frame.space;

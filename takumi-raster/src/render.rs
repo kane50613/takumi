@@ -1,11 +1,13 @@
-use takumi_core::diagnostics::{Warning, Warnings};
-use takumi_core::scene::Scene;
 pub use takumi_core::{
   DitheringAlgorithm, RenderOptions,
   layout::{
     measure::{MeasuredNode, MeasuredTextRun},
     needs::RenderNeeds,
   },
+};
+use takumi_core::{
+  diagnostics::{Warning, Warnings},
+  scene::Scene,
 };
 #[cfg(feature = "pages")]
 use takumi_core::{
@@ -35,10 +37,10 @@ pub struct SequentialScene<'g> {
 /// Measures the layout of a node.
 pub fn measure(options: RenderOptions<'_>, warnings: &Warnings) -> Result<MeasuredNode> {
   let viewport = options.viewport;
-  let root = options.into_render_tree(warnings);
-  let layout_results = LayoutResults::compute_document(&root, viewport.into());
+  let boxes = options.into_render_tree(warnings);
+  let layout_results = LayoutResults::compute_document(&boxes, viewport.into());
 
-  MeasuredNode::of(&root, &layout_results)
+  Ok(MeasuredNode::of(&boxes, &layout_results))
 }
 
 /// The characters of a node's text that no registered font it can use draws, each once. They
@@ -71,7 +73,7 @@ pub fn render_scene(scene: &Scene) -> Result<Bitmap> {
     return Err(Error::InvalidViewport);
   }
 
-  let mut canvas = Canvas::try_new(size, scene.root.context.resources.cache().clone())
+  let mut canvas = Canvas::try_new(size, scene.boxes.root().context.resources.cache().clone())
     .ok_or(Error::InvalidViewport)?;
 
   paint_scene(scene, &mut canvas)?;
@@ -116,11 +118,11 @@ pub(crate) fn render_pages_settling<'g>(
   settle: Settle<'_>,
   mut page: impl FnMut(Bitmap) -> Result<()>,
 ) -> Result<()> {
-  let root = options.into_render_tree(warnings);
+  let boxes = options.into_render_tree(warnings);
 
-  omissions::report(&root);
+  omissions::report(&boxes);
 
-  let mut stream = PageStream::new(&root, pages, max_pages);
+  let mut stream = PageStream::new(&boxes, pages, max_pages);
 
   loop {
     let Settled { pages, laid } = stream.advance(settle)?;
@@ -130,9 +132,12 @@ pub(crate) fn render_pages_settling<'g>(
       let size = sizes.size(index).map(|length| length.round() as u32);
       let origin = sizes.origin(index).map(|length| length.round() as i32);
       let scene = stream.window(index)?;
-      let mut canvas = Canvas::try_new(size, scene.view().root.context.resources.cache().clone())
-        .ok_or(Error::InvalidViewport)?
-        .with_origin(origin);
+      let mut canvas = Canvas::try_new(
+        size,
+        scene.view().boxes.root().context.resources.cache().clone(),
+      )
+      .ok_or(Error::InvalidViewport)?
+      .with_origin(origin);
 
       ScenePaint::new(scene.view()).paint(&mut canvas)?;
       page(canvas.into_inner()?)?;
@@ -206,7 +211,7 @@ impl Sample {
 
     Ok(Self {
       image: render_scene(&scene)?,
-      valid_until_ms: scene.root.context.resources.valid_until_ms(),
+      valid_until_ms: scene.boxes.root().context.resources.valid_until_ms(),
     })
   }
 

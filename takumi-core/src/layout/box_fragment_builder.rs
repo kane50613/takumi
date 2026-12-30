@@ -7,7 +7,7 @@
 use std::{mem::take, rc::Rc};
 
 use crate::{
-  geometry::{NodeId, Point},
+  geometry::Point,
   layout::{
     block_break_token::BlockBreakToken,
     break_appeal::BreakAppeal,
@@ -23,6 +23,7 @@ use crate::{
     layout_result::{BreakInfo, LayoutResult, LayoutStatus, StaticPosition},
     layout_style::LayoutStyle,
     logical_rect::LogicalBoxStrut,
+    tree::BoxId,
   },
   layout_unit::LayoutUnit,
   style::{BoxDecorationBreak, BreakBetween, BreakInside, Overflow, PageName},
@@ -204,7 +205,7 @@ impl BoxFragmentBuilder {
   /// Blink's `AddBreakBeforeChild`, for an inflow block child or, as `None`, the inline content.
   pub(crate) fn add_break_before_child(
     &mut self,
-    child: Option<NodeId>,
+    child: Option<BoxId>,
     appeal: BreakAppeal,
     is_forced_break: bool,
   ) {
@@ -213,16 +214,11 @@ impl BoxFragmentBuilder {
   }
 
   /// Blink's `AddBreakBeforeChild` for a float or out-of-flow box a forced break pushes.
-  pub(crate) fn add_break_before_float_or_out_of_flow(&mut self, child: NodeId) {
+  pub(crate) fn add_break_before_float_or_out_of_flow(&mut self, child: BoxId) {
     self.add_break_before(Some(child), BreakAppeal::Perfect, true);
   }
 
-  fn add_break_before(
-    &mut self,
-    child: Option<NodeId>,
-    appeal: BreakAppeal,
-    is_forced_break: bool,
-  ) {
+  fn add_break_before(&mut self, child: Option<BoxId>, appeal: BreakAppeal, is_forced_break: bool) {
     if is_forced_break {
       self.has_forced_break = true;
     } else {
@@ -270,7 +266,7 @@ impl BoxFragmentBuilder {
 
   /// Blink's `AddBreakToken`: a break before `node`, which the next fragment resumes at, with no
   /// break of its own here.
-  pub(crate) fn add_break_token_before(&mut self, node: NodeId) {
+  pub(crate) fn add_break_token_before(&mut self, node: BoxId) {
     self
       .child_break_tokens
       .push(BreakToken::Block(Rc::new(BlockBreakToken::break_before(
@@ -463,7 +459,7 @@ impl BoxFragmentBuilder {
   /// of this fragment: it breaks before the box.
   pub(crate) fn breaks_before_out_of_flow(
     &mut self,
-    node: NodeId,
+    node: BoxId,
     offset: Point<LayoutUnit>,
   ) -> bool {
     if !self.has_block_fragmentation() {
@@ -484,7 +480,7 @@ impl BoxFragmentBuilder {
   }
 
   /// Holds the out-of-flow box `node` back to this box's last fragment with a break before it.
-  pub(crate) fn holds_out_of_flow(&mut self, node: NodeId, mut static_position: StaticPosition) {
+  pub(crate) fn holds_out_of_flow(&mut self, node: BoxId, mut static_position: StaticPosition) {
     static_position.offset.y += self.previously_consumed_block_size();
     self
       .out_of_flow_break_tokens
@@ -599,7 +595,7 @@ impl BoxFragmentBuilder {
   }
 
   /// Blink's `BlockBreakToken::Create`: where `node` resumes, once [`Self::should_break`].
-  pub(crate) fn create_break_token(&mut self, node: NodeId) -> BlockBreakToken {
+  pub(crate) fn create_break_token(&mut self, node: BoxId) -> BlockBreakToken {
     let breaks_for_out_of_flow_alone = self.breaks_for_out_of_flow_alone();
 
     if let Some(inline_break_token) = self.last_inline_break_token.take() {
@@ -734,7 +730,7 @@ impl BoxFragmentBuilder {
 
   /// What `node`'s layout result tells its container about breaking: the break token where it
   /// resumes, once it breaks.
-  pub(crate) fn finish_break_info(&mut self, node: NodeId) -> BreakInfo {
+  pub(crate) fn finish_break_info(&mut self, node: BoxId) -> BreakInfo {
     if !self.has_block_fragmentation() {
       return BreakInfo {
         initial_break_before: self

@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 
 use crate::{
-  geometry::{AvailableSpace, NodeId, Size},
+  geometry::{AvailableSpace, Size},
   layout::{
     bfc_rect::BfcOffset,
     block::{
@@ -30,7 +30,7 @@ use crate::{
     length_utils::margins_for,
     line_clamp_data::LineClampData,
     logical_rect::LogicalOffset,
-    tree::RenderNode,
+    tree::{BoxId, BoxRef},
   },
   layout_unit::LayoutUnit,
   style::{Direction, TextFitMode, TextFitTarget, TextWrapStyle},
@@ -106,7 +106,7 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
     &mut self,
     items_data: &'a InlineNodeData<'r>,
   ) -> Result<Vec<LineBoxFragment<'a, 'r>>, LayoutStatus> {
-    let node = InlineNode::new(self.frame.tree.render_node(self.frame.node));
+    let node = InlineNode::new(self.frame.tree.layout_box(self.frame.node));
     let scale = self.measure_paragraph_scale(node, items_data)?;
     let mut inline_child = InlineChild::new(node, items_data, Some(scale));
 
@@ -288,7 +288,7 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
       &mut offset.block_offset,
     );
     let float_offset =
-      self.list_marker_intruded_float_offset(self.frame.tree.render_node(marker), block_offset);
+      self.list_marker_intruded_float_offset(self.frame.tree.layout_box(marker), block_offset);
 
     self.place_list_marker(marker, marker_result, float_offset, block_offset);
     Ok(())
@@ -319,12 +319,12 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
 
   fn place_list_marker(
     &mut self,
-    marker: NodeId,
+    marker: BoxId,
     result: Rc<LayoutResult>,
     float_offset: LayoutUnit,
     block_offset: LayoutUnit,
   ) {
-    let node = self.frame.tree.render_node(marker);
+    let node = self.frame.tree.layout_box(marker);
     let inline_offset =
       UnpositionedListMarker { node }.inline_offset(result.size.inline_size) + float_offset;
 
@@ -340,7 +340,7 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
   /// `block_offset` push it in from the item's content edge.
   fn list_marker_intruded_float_offset(
     &self,
-    marker: &RenderNode,
+    marker: BoxRef<'_>,
     block_offset: LayoutUnit,
   ) -> LayoutUnit {
     let Some(bfc_block_offset) = self.bfc_block_offset else {
@@ -367,7 +367,7 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
   /// Blink's `PropagateBaselineFromBlockChild` for a child laid out as `result` at `block_offset`.
   pub(super) fn add_baselines_of(
     &mut self,
-    child: NodeId,
+    child: BoxId,
     data: &ChildData<'r>,
     result: &LayoutResult,
     block_offset: LayoutUnit,

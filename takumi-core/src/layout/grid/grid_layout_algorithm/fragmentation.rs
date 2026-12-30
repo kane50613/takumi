@@ -9,7 +9,7 @@ use std::{mem::take, rc::Rc};
 
 use super::{ForRows, GridBaselineAccumulator, GridLayoutAlgorithm, GridLayoutState, PlacedChild};
 use crate::{
-  geometry::{NodeId, Point},
+  geometry::Point,
   layout::{
     break_token::BreakToken,
     break_token_algorithm_data::BreakTokenAlgorithmData,
@@ -23,6 +23,7 @@ use crate::{
     grid::{grid_item::GridItemData, grid_track_collection::TrackSpanProperties},
     layout_result::{LayoutResult, LayoutStatus},
     logical_rect::LogicalOffset,
+    tree::BoxId,
   },
   layout_unit::LayoutUnit,
   style::{BoxDecorationBreak, BreakBetween},
@@ -42,7 +43,7 @@ struct GridItemPlacementData {
 #[derive(Clone, PartialEq)]
 pub(crate) struct GridBreakTokenData {
   grid_state: GridLayoutState,
-  out_of_flow_children: Vec<NodeId>,
+  out_of_flow_children: Vec<BoxId>,
   intrinsic_block_size: LayoutUnit,
   /// Blink's `offset_in_stitched_container`: where the next page starts in the grid.
   offset_in_stitched_container: LayoutUnit,
@@ -75,7 +76,7 @@ impl GridFragmentation {
 /// What laying the items out on a page found: Blink's `PlaceItems` lambda.
 #[derive(Default)]
 struct GridPage {
-  placed: Vec<(NodeId, Rc<LayoutResult>, LogicalOffset, Point<LayoutUnit>)>,
+  placed: Vec<(BoxId, Rc<LayoutResult>, LogicalOffset, Point<LayoutUnit>)>,
   baselines: GridBaselineAccumulator,
   max_row_expansion: LayoutUnit,
   max_item_block_end: LayoutUnit,
@@ -124,9 +125,7 @@ impl GridLayoutAlgorithm<'_, '_> {
 
   /// The grid an earlier page laid out, which this one resumes from: its items and tracks, the
   /// out-of-flow children it left, and its intrinsic block size.
-  pub(super) fn resumed_grid_state(
-    &mut self,
-  ) -> Option<(GridLayoutState, Vec<NodeId>, LayoutUnit)> {
+  pub(super) fn resumed_grid_state(&mut self) -> Option<(GridLayoutState, Vec<BoxId>, LayoutUnit)> {
     if !self.is_resuming() {
       return None;
     }
@@ -197,7 +196,7 @@ impl GridLayoutAlgorithm<'_, '_> {
 
     let has_descendant_that_depends_on_percentage_block_size = self
       .tree
-      .render_node(item.node)
+      .layout_box(item.node)
       .has_descendant_that_depends_on_percentage_block_size();
 
     self
@@ -645,7 +644,7 @@ impl GridLayoutAlgorithm<'_, '_> {
     &mut self,
     grid_state: GridLayoutState,
     intrinsic_block_size: LayoutUnit,
-    out_of_flow_children: Vec<NodeId>,
+    out_of_flow_children: Vec<BoxId>,
   ) {
     self.builder.break_token_data =
       Some(BreakTokenAlgorithmData::Grid(Rc::new(GridBreakTokenData {

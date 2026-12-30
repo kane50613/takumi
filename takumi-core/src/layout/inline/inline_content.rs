@@ -18,7 +18,9 @@ use super::{
 use crate::{
   geometry::{AvailableSpace, ComputedLayout, Point, Size},
   layout::{
-    layout_result::LayoutResult as BoxLayoutResult, logical_rect::LogicalOffset, tree::RenderNode,
+    layout_result::LayoutResult as BoxLayoutResult,
+    logical_rect::LogicalOffset,
+    tree::{BoxId, BoxRef},
   },
   layout_unit::LayoutUnit,
   style::Direction,
@@ -43,7 +45,7 @@ impl InlineGeometry<'_> {
 
 /// A box an inline formatting context's lines place.
 pub(crate) struct InlineContentBox<'c> {
-  pub(crate) node: &'c RenderNode,
+  pub(crate) node: BoxRef<'c>,
   /// The border box's offset in the content box.
   pub(crate) offset: Point<f32>,
   /// The layout its line gave a block-in-inline or a float.
@@ -52,7 +54,7 @@ pub(crate) struct InlineContentBox<'c> {
 
 impl<'c> InlineContentBox<'c> {
   fn new(
-    node: &'c RenderNode,
+    node: BoxRef<'c>,
     (line_offset, block_offset): (LayoutUnit, LayoutUnit),
     line_result: Option<Rc<BoxLayoutResult>>,
   ) -> Self {
@@ -73,14 +75,14 @@ pub(crate) struct InlineContent<'c> {
   pub(crate) fragment_items: Option<FragmentItems>,
 }
 
-impl RenderNode {
+impl<'c> BoxRef<'c> {
   /// Its inline content, laid out to `lines` in `layout`'s content box, with fragment items to
   /// paint when `paints`.
-  pub(crate) fn inline_content<'c>(
-    &'c self,
+  pub(crate) fn inline_content(
+    self,
     (items_data, lines): (&InlineNodeData<'c>, &[LineBoxFragment<'_, 'c>]),
     layout: ComputedLayout,
-    containers: &[&RenderNode],
+    containers: &[BoxRef<'c>],
     paints: bool,
     atomic_inline: &mut BoxAtomicInline<'_, 'c>,
   ) -> InlineContent<'c> {
@@ -98,15 +100,15 @@ impl RenderNode {
   }
 
   /// Where `lines` put this node's boxes, and each of `containers`' padding box, its own `None`.
-  fn inline_geometry<'c>(
-    &'c self,
+  fn inline_geometry(
+    self,
     items_data: &InlineNodeData<'c>,
     lines: &[LineBoxFragment<'_, 'c>],
     layout: ComputedLayout,
-    containers: &[&RenderNode],
+    containers: &[BoxRef<'c>],
     atomic_inline: &mut BoxAtomicInline<'_, 'c>,
   ) -> InlineGeometry<'c> {
-    let mut placed: FxHashMap<usize, StaticPosition> = FxHashMap::default();
+    let mut placed: FxHashMap<BoxId, StaticPosition> = FxHashMap::default();
     let mut inline_content_boxes = Vec::new();
 
     for line in lines {
@@ -114,9 +116,9 @@ impl RenderNode {
         .line_box_bfc_block_offset
         .unwrap_or(line.static_bfc_block_offset);
       let line_left = line.bfc_line_offset;
-      let mut place = |node: &RenderNode, offset: LogicalOffset, direction: Direction| {
+      let mut place = |node: BoxRef<'_>, offset: LogicalOffset, direction: Direction| {
         placed.insert(
-          node.order,
+          node.id,
           StaticPosition {
             point: Point {
               x: (line_left + offset.inline_offset).to_float(),
@@ -133,14 +135,14 @@ impl RenderNode {
           container_direction,
         } = &child.content
         {
-          place(node, child.offset, *container_direction);
+          place(*node, child.offset, *container_direction);
         }
 
         let shown = !child.is_hidden;
         let inline_content_box = match &child.content {
           LineContent::AtomicInline { node, .. } if shown && node.participates_as_inline_box() => {
             Some(InlineContentBox::new(
-              node,
+              *node,
               (
                 line_left + child.offset.inline_offset,
                 line_top + child.offset.block_offset,
@@ -152,7 +154,7 @@ impl RenderNode {
             node,
             positioned_float,
           } if shown => Some(InlineContentBox::new(
-            node,
+            *node,
             (
               positioned_float.bfc_offset.line_offset,
               positioned_float.bfc_offset.block_offset,
@@ -160,7 +162,7 @@ impl RenderNode {
             Some(Rc::clone(&positioned_float.layout_result)),
           )),
           LineContent::BlockInInline { node, result, .. } if shown => Some(InlineContentBox::new(
-            node,
+            *node,
             (
               line_left + child.offset.inline_offset,
               line_top + child.offset.block_offset,
@@ -193,15 +195,12 @@ impl RenderNode {
     }
 
     let positions = self
-      .inline_out_of_flow()
+      .layout_children()
       .iter()
-      .map(|out_of_flow| placed.get(&out_of_flow.node.order).copied())
+      .map(|out_of_flow| placed.get(out_of_flow).copied())
       .collect();
 
-    let spans = if containers
-      .iter()
-      .all(|container| container.order == self.order)
-    {
+    let spans = if containers.iter().all(|&container| container == self) {
       Vec::new()
     } else {
       let fragments = line_span_fragments(lines, layout);
@@ -210,10 +209,10 @@ impl RenderNode {
     };
     let containing_blocks = containers
       .iter()
-      .map(|container| {
+      .map(|&container| {
         spans
           .iter()
-          .find(|span| span.owner.order == container.order)
+          .find(|span| span.owner == container)
           .map(|span| span.padding_box)
       })
       .collect();
