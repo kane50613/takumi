@@ -1,3 +1,4 @@
+import { rewriteForCompression } from "./wasm-order";
 import { $ } from "bun";
 
 const BINARYEN_VERSION = "134";
@@ -9,9 +10,26 @@ const BINARYEN_RELEASE = "version_134.a";
 const [wasmFile, ...extraFlags] = process.argv.slice(2);
 
 if (!wasmFile) {
-  throw new Error("usage: bun scripts/wasm-opt.mts <file.wasm> [wasm-opt flags...]");
+  throw new Error("usage: bun scripts/wasm-opt.mts <file.wasm> [--build] [wasm-opt flags...]");
 }
 
+const build = extraFlags[0] === "--build";
+if (build) {
+  extraFlags.shift();
+  // RUSTFLAGS overrides the target's SIMD setting. The LLVM flag turns a
+  // copy of a known length into one `memory.copy` instead of a run of loads and stores.
+  const flags = [
+    process.env.RUSTFLAGS,
+    "-Ctarget-feature=+simd128",
+    "-Cllvm-args=-max-store-memcpy=1",
+  ];
+  await $`wasm-pack build --no-pack --release --out-dir pkg --target web -- --locked --config ../scripts/wasm-release.toml`.env(
+    {
+      ...process.env,
+      RUSTFLAGS: flags.filter(Boolean).join(" "),
+    },
+  );
+}
 const optimize = [
   "-Oz",
   "--converge",
@@ -35,8 +53,18 @@ if (!version.stdout.toString().includes(`version ${BINARYEN_VERSION}`)) {
 // CI sets this to keep a copy with function names for `twiggy`.
 const namesFile = process.env.WASM_NAMES_OUT;
 
-if (namesFile) {
+if (namesFile && !build) {
   await $`wasm-opt ${optimize} -g ${wasmFile} -o ${namesFile}`;
 }
+const debug = namesFile && build ? ["-g"] : strip;
+await $`wasm-opt ${optimize} ${debug} ${wasmFile} -o ${wasmFile}`;
 
-await $`wasm-opt ${optimize} ${strip} ${wasmFile} -o ${wasmFile}`;
+if (build) {
+  const result = rewriteForCompression(await Bun.file(wasmFile).bytes());
+  await Bun.write(wasmFile, result.output);
+  if (namesFile) {
+    await Bun.write(namesFile, result.named());
+  }
+  // Binaryen validates on input. Keep its output out of the shipped module.
+  await $`wasm-opt ${wasmFile} --all-features --quiet`;
+}
