@@ -52,7 +52,7 @@ impl<'a> PaintSource<'a> {
 
   pub(crate) fn fill(self, pixmap: &mut Pixmap, left: u32, top: u32) {
     let width = pixmap.width();
-    let rows = self.rows(left, width);
+    let mut rows = self.rows(left, width);
     for (y, row) in pixmap
       .pixels_mut()
       .chunks_exact_mut(width as usize)
@@ -170,7 +170,7 @@ pub(crate) enum RowSource<'a> {
 
 impl RowSource<'_> {
   /// Fills `dst` with source row `y`, one pixel per destination column.
-  pub(crate) fn fill(&self, y: u32, dst: &mut [[u8; 4]]) {
+  pub(crate) fn fill(&mut self, y: u32, dst: &mut [[u8; 4]]) {
     match self {
       Self::Copy { source, x_start } => {
         let start = y as usize * source.width() as usize + *x_start as usize;
@@ -181,7 +181,7 @@ impl RowSource<'_> {
       Self::Gradient(rows) => rows.fill(y, 0, dst),
       Self::Sampled { source, x_start } => {
         for (i, pixel) in dst.iter_mut().enumerate() {
-          *pixel = source.get_pixel(x_start + i as u32, y);
+          *pixel = source.get_pixel(*x_start + i as u32, y);
         }
       }
     }

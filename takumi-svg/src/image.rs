@@ -88,7 +88,7 @@ pub(crate) fn emit_image(
 }
 
 fn intrinsic_size(source: &ImageSource, context: &ResolvedStyle) -> Option<(f32, f32)> {
-  let (width, height) = source.size(&context.sizing);
+  let (width, height) = source.size(context.zoom());
   (width > 0.0 && height > 0.0).then_some((width, height))
 }
 
@@ -162,7 +162,7 @@ impl Drawing {
     let key = ImageKey::Src {
       src: Arc::clone(src),
       current_color: (svg && context.is_svg_element())
-        .then_some(context.current_color.to_rgba8().0),
+        .then_some(context.current_color().to_rgba8().0),
       viewport: svg.then(|| [viewport.width.to_bits(), viewport.height.to_bits()]),
     };
     let href = doc.image_href(&key, || loaded_data_url(source, context, viewport))?;

@@ -454,7 +454,7 @@ impl ScoreParameters {
   /// hyphenates more and has no line penalty.
   fn new(line_widths: LineWidths, is_balanced: bool, block: &ResolvedStyle) -> Self {
     let available_width = line_widths.default_width.clamp_negative_to_zero();
-    let area = available_width.to_float() * block.sizing.font_size;
+    let area = available_width.to_float() * block.font_size();
     let is_justified = block.style.inherited_data.text_align == TextAlign::Justify;
 
     Self {

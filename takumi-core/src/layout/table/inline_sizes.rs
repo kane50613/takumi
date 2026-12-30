@@ -152,7 +152,7 @@ impl TableLayoutAlgorithm<'_, '_> {
 
     CellInlineConstraint::of(
       &render_node.context.style,
-      &render_node.context.sizing,
+      render_node.context.zoom(),
       self.is_fixed_layout,
       border_padding,
       || {

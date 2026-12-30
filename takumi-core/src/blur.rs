@@ -55,7 +55,8 @@ pub fn image_filter_sigma(sigma: f32) -> f32 {
 const MAX_IMAGE_FILTER_SIGMA: f32 = 532.0;
 
 /// Blurs an alpha mask in place, as [`blur_rgba_axes`] does.
-#[inline]
+// Inlined into another crate, it brings a second copy of the blur along.
+#[inline(never)]
 pub fn blur_alpha(alpha: &mut [u8], width: usize, height: usize, sigma: f32) {
   blur_alpha_axes(alpha, width, height, Point { x: sigma, y: sigma });
 }

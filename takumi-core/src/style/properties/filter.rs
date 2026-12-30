@@ -117,15 +117,16 @@ impl Filter {
 
   /// How far the filter spreads its layer's ink, in local px, none for a reference filter, whose
   /// region resolves against the box it filters.
-  pub fn reach(&self, sizing: &SizingContext) -> Option<f32> {
+  #[cfg(feature = "fragmentation")]
+  pub(crate) fn reach(&self, zoom: f32) -> Option<f32> {
     let blur = |radius: f32| BlurType::Filter.extent(radius);
     let reach = match self {
-      Filter::Blur(radius) => blur(radius.to_px(sizing, 0.0)),
+      Filter::Blur(radius) => blur(radius.used_px(zoom, 0.0)),
       Filter::DropShadow(shadow) => {
-        let x = shadow.offset_x.to_px(sizing, 0.0);
-        let y = shadow.offset_y.to_px(sizing, 0.0);
+        let x = shadow.offset_x.used_px(zoom, 0.0);
+        let y = shadow.offset_y.used_px(zoom, 0.0);
 
-        x.abs().max(y.abs()) + blur(shadow.blur_radius.to_px(sizing, 0.0))
+        x.abs().max(y.abs()) + blur(shadow.blur_radius.used_px(zoom, 0.0))
       }
       #[cfg(feature = "svg")]
       Filter::Reference(_) => return None,
@@ -141,7 +142,7 @@ impl Filter {
   }
 }
 
-/// Which way [`Filter::map_bounds`] maps, Skia's `SkImageFilter::MapDirection`.
+/// Which way [`Filter::map_bounds_at`] maps, Skia's `SkImageFilter::MapDirection`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MapDirection {
   /// From the pixels a filter reads to the ones it writes.
@@ -156,10 +157,10 @@ impl Filter {
   /// content's reference box is at `reference_box`. A blur spreads as far as takumi's reaches,
   /// past cc's three deviations.
   /// <https://source.chromium.org/chromium/chromium/src/+/main:cc/paint/filter_operation.cc>
-  pub fn map_bounds(
+  pub fn map_bounds_at(
     &self,
     bounds: SceneBounds,
-    sizing: &SizingContext,
+    zoom: f32,
     scale: Point<f32>,
     reference_box: SceneBounds,
     direction: MapDirection,
@@ -182,16 +183,16 @@ impl Filter {
     };
 
     match self {
-      Filter::Blur(radius) => outset(spread(radius.to_px(sizing, 0.0)), (0.0, 0.0)),
+      Filter::Blur(radius) => outset(spread(radius.used_px(zoom, 0.0)), (0.0, 0.0)),
       Filter::DropShadow(shadow) => {
-        let dx = shadow.offset_x.to_px(sizing, 0.0) * scale.x;
-        let dy = shadow.offset_y.to_px(sizing, 0.0) * scale.y;
+        let dx = shadow.offset_x.used_px(zoom, 0.0) * scale.x;
+        let dy = shadow.offset_y.used_px(zoom, 0.0) * scale.y;
         let offset = match direction {
           MapDirection::Forward => (dx, dy),
           MapDirection::Reverse => (-dx, -dy),
         };
 
-        outset(spread(shadow.blur_radius.to_px(sizing, 0.0)), offset).union(bounds)
+        outset(spread(shadow.blur_radius.used_px(zoom, 0.0)), offset).union(bounds)
       }
       #[cfg(feature = "svg-raster")]
       Filter::Reference(reference) => reference.map_bounds(bounds, reference_box, direction),
@@ -209,10 +210,10 @@ impl Filter {
 /// in order forward and in reverse order back, with `bounds`, which is also the content's
 /// reference box, and the result in the space `transform` maps the element's local px to.
 /// <https://source.chromium.org/chromium/chromium/src/+/main:cc/paint/filter_operations.cc>
-pub fn expand_filter_bounds(
+pub fn expand_filter_bounds_at(
   filters: &[Filter],
   bounds: SceneBounds,
-  sizing: &SizingContext,
+  zoom: f32,
   transform: Affine,
 ) -> SceneBounds {
   in_filter_layer(
@@ -222,7 +223,7 @@ pub fn expand_filter_bounds(
     transform,
     |layer, reference_box, scale| {
       let map = |direction| {
-        map_filter_bounds_in_layer(filters, layer, sizing, scale, reference_box, direction)
+        map_filter_bounds_in_layer_at(filters, layer, zoom, scale, reference_box, direction)
       };
 
       map(MapDirection::Forward).union(map(MapDirection::Reverse))
@@ -234,11 +235,11 @@ pub fn expand_filter_bounds(
 /// `bounds`, or those they read to fill them, for content whose reference box is
 /// `reference_box`, both in the space `transform` maps local px to.
 /// <https://source.chromium.org/chromium/chromium/src/+/main:cc/paint/filter_operations.cc>
-pub fn map_filter_bounds(
+pub fn map_filter_bounds_at(
   filters: &[Filter],
   bounds: SceneBounds,
   reference_box: SceneBounds,
-  sizing: &SizingContext,
+  zoom: f32,
   transform: Affine,
   direction: MapDirection,
 ) -> SceneBounds {
@@ -248,7 +249,7 @@ pub fn map_filter_bounds(
     reference_box,
     transform,
     |layer, reference_box, scale| {
-      map_filter_bounds_in_layer(filters, layer, sizing, scale, reference_box, direction)
+      map_filter_bounds_in_layer_at(filters, layer, zoom, scale, reference_box, direction)
     },
   )
 }
@@ -284,16 +285,16 @@ fn in_filter_layer(
 /// `filters` mapped over `bounds` in a layer drawn at `scale`, its content's reference box at
 /// `reference_box`, in order forward or in reverse order back: cc's `FilterOperations::MapRect`
 /// or `MapRectReverse` in the render surface's own space.
-pub fn map_filter_bounds_in_layer(
+pub fn map_filter_bounds_in_layer_at(
   filters: &[Filter],
   bounds: SceneBounds,
-  sizing: &SizingContext,
+  zoom: f32,
   scale: Point<f32>,
   reference_box: SceneBounds,
   direction: MapDirection,
 ) -> SceneBounds {
   let map =
-    |bounds, filter: &Filter| filter.map_bounds(bounds, sizing, scale, reference_box, direction);
+    |bounds, filter: &Filter| filter.map_bounds_at(bounds, zoom, scale, reference_box, direction);
 
   match direction {
     MapDirection::Forward => filters.iter().fold(bounds, map),
@@ -378,14 +379,11 @@ fn parse_amount<'i>(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Percenta
   }
 
   let start = input.state();
-  let token = input.next()?.clone();
-
-  input.reset(&start);
-
   let amount = PercentageNumber::from_css(input)?;
 
   if amount.0 < 0.0 {
-    return Err(unexpected_token!(PercentageNumber, &token));
+    input.reset(&start);
+    return Err(unexpected_token!(PercentageNumber, input.next()?));
   }
 
   Ok(amount)
@@ -451,20 +449,7 @@ mod tests {
   use std::f32::consts::FRAC_1_SQRT_2;
 
   use super::*;
-  use crate::{
-    style::{ColorInput, FromCssStr, Length::Px},
-    viewport::Viewport,
-  };
-
-  fn sizing() -> SizingContext {
-    SizingContext::builder()
-      .viewport(Viewport::new((200, 100)))
-      .font_size(16.0)
-      .line_height(0.0)
-      .ch(16.0 / 2.0)
-      .ex(16.0 / 2.0)
-      .build()
-  }
+  use crate::style::{ColorInput, FromCssStr, Length::Px};
 
   fn rect(left: i32, top: i32, right: i32, bottom: i32) -> SceneBounds {
     SceneBounds {
@@ -478,9 +463,9 @@ mod tests {
   const UNSCALED: Point<f32> = Point { x: 1.0, y: 1.0 };
 
   fn map(css: &str, scale: Point<f32>, direction: MapDirection) -> SceneBounds {
-    Filter::from_css_str(css).unwrap().map_bounds(
+    Filter::from_css_str(css).unwrap().map_bounds_at(
       rect(0, 0, 100, 50),
-      &sizing(),
+      1.0,
       scale,
       rect(0, 0, 100, 50),
       direction,
@@ -541,7 +526,7 @@ mod tests {
     let blur = Filters::from_css_str("blur(10px)").unwrap();
 
     assert_eq!(
-      expand_filter_bounds(&blur, rect(0, 0, 100, 50), &sizing(), quarter_turn),
+      expand_filter_bounds_at(&blur, rect(0, 0, 100, 50), 1.0, quarter_turn),
       rect(-51, -51, 151, 101)
     );
   }
@@ -565,7 +550,7 @@ mod tests {
     let filters = Filters::from_css_str("drop-shadow(10px 5px 2px red) grayscale(1)").unwrap();
 
     assert_eq!(
-      expand_filter_bounds(&filters, rect(0, 0, 100, 50), &sizing(), Affine::IDENTITY),
+      expand_filter_bounds_at(&filters, rect(0, 0, 100, 50), 1.0, Affine::IDENTITY),
       rect(-21, -16, 121, 66)
     );
   }
@@ -585,7 +570,7 @@ mod tests {
     };
 
     assert_eq!(
-      expand_filter_bounds(&filters, rect(0, 0, 100, 100), &sizing(), turned),
+      expand_filter_bounds_at(&filters, rect(0, 0, 100, 100), 1.0, turned),
       rect(0, 0, 100, 100)
     );
   }

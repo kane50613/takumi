@@ -21,12 +21,7 @@ use crate::{
       layout::{Baselines, FlexLayoutAlgorithm},
     },
     fragmentation_layout_input::ChildBreakToken,
-    fragmentation_utils::{
-      attempt_soft_break, break_before_child, child_break_values,
-      fragmentation_layout_input_for_child, is_avoid_break_value, is_break_inside,
-      is_breakable_at_start_of_resumed_container, is_early_break_target, is_forced_break_value,
-      join_fragmentainer_break_values,
-    },
+    fragmentation_utils::{fragmentation_layout_input_for_child, is_break_inside},
     frame::LayoutFrame,
     layout_result::{LayoutResult, LayoutStatus},
     layout_style::LayoutStyle,
@@ -102,7 +97,7 @@ impl FlexBreakTokenData {
     is_column: bool,
     line_count: usize,
   ) {
-    if space.should_propagate_child_break_values() {
+    if space.should_propagate_child_break_values {
       self.row_breaks = vec![BreakBetween::Auto; if is_column { 2 } else { line_count + 1 }];
     }
   }
@@ -115,14 +110,14 @@ impl FlexBreakTokenData {
     (line, is_first, is_last): (usize, bool, bool),
     (style, result): (&LayoutStyle, &LayoutResult),
   ) {
-    if !space.should_propagate_child_break_values() {
+    if !space.should_propagate_child_break_values {
       return;
     }
 
-    let (before, after) = child_break_values(style, result);
+    let (before, after) = result.break_info.joined_break_values(style);
     let index = if is_column { 0 } else { line };
     let mut join = |index: usize, value| {
-      self.row_breaks[index] = join_fragmentainer_break_values(self.row_breaks[index], value);
+      self.row_breaks[index] = self.row_breaks[index].join(value);
     };
 
     if !is_column || is_first {
@@ -327,17 +322,17 @@ impl FlexLayoutAlgorithm<'_, '_> {
   pub(super) fn end_page(&mut self, out_of_flow: Vec<BoxId>, intrinsic_block_size: LayoutUnit) {
     let builder = &mut self.frame.builder;
 
-    if self.frame.space.should_propagate_child_break_values()
+    if self.frame.space.should_propagate_child_break_values
       && let (Some(&first), Some(&last)) =
         (self.pages.row_breaks.first(), self.pages.row_breaks.last())
     {
-      builder.initial_break_before = Some(first);
-      builder.previous_break_after = last;
+      builder.info.initial_break_before = Some(first);
+      builder.info.final_break_after = last;
     }
     if self.frame.space.has_block_fragmentation() {
       self.pages.out_of_flow = out_of_flow;
       self.pages.intrinsic_block_size = intrinsic_block_size;
-      builder.break_token_data = Some(BreakTokenAlgorithmData::Flex(Rc::new(take(
+      builder.token.algorithm_data = Some(BreakTokenAlgorithmData::Flex(Rc::new(take(
         &mut self.pages,
       ))));
     }
@@ -419,7 +414,7 @@ impl FlexLayoutAlgorithm<'_, '_> {
         .into_iter()
         .map(|line| line.early_break.filter(|_| line.needs_earlier_break))
         .collect();
-      self.frame.builder.early_break = self
+      self.frame.builder.info.early_break = self
         .next_relayout
         .column_early_breaks
         .iter()
@@ -453,8 +448,8 @@ impl FlexLayoutAlgorithm<'_, '_> {
   fn swap_column(&mut self, column: &mut LineOnPage) {
     let builder = &mut self.frame.builder;
 
-    swap(&mut builder.early_break, &mut column.early_break);
-    swap(&mut builder.previous_break_after, &mut column.break_after);
+    swap(&mut builder.info.early_break, &mut column.early_break);
+    swap(&mut builder.info.final_break_after, &mut column.break_after);
   }
 
   /// Lays one item out on `page`, with the entry after it, and whether to go on.
@@ -472,8 +467,11 @@ impl FlexLayoutAlgorithm<'_, '_> {
     let starts_row = !is_column
       && item == 0
       && token.is_none_or(|token| token.is_break_before && page.resumes_row);
-    let paged_item = self.pages.lines[line].items[item].clone();
-    let node = paged_item.node;
+    let PagedItem {
+      node,
+      offset: LogicalOffset { inline_offset, .. },
+      ..
+    } = self.pages.lines[line].items[item];
     let style = self.frame.tree.layout_style(node);
     let (mut offset, mut row_offset) = self.offset_on_page(entry, starts_row, page);
 
@@ -485,7 +483,11 @@ impl FlexLayoutAlgorithm<'_, '_> {
       if !is_column {
         self.frame.builder.line_count = line;
       }
-      if is_early_break_target(early_break, &self.frame.builder, Some(node)) {
+      if self
+        .frame
+        .builder
+        .is_early_break_target(early_break, Some(node))
+      {
         if matches!(early_break.target, EarlyBreakTarget::Line(_)) {
           self.pages.break_before_row = BreakBeforeRow::AtStart;
         }
@@ -503,7 +505,7 @@ impl FlexLayoutAlgorithm<'_, '_> {
       self.move_next_line(line, row_growth[line]);
     }
 
-    let result = self.lay_out_item_on_page(entry, &paged_item, offset, page);
+    let result = self.lay_out_item_on_page(entry, offset, page);
 
     if page.early_break.is_none() && self.frame.space.has_block_fragmentation() {
       if starts_row && self.break_before_row_if_needed(line, row_offset, node, page)? {
@@ -568,7 +570,7 @@ impl FlexLayoutAlgorithm<'_, '_> {
     self.place(
       node,
       &entry.token,
-      LogicalOffset::new(paged_item.offset.inline_offset, offset),
+      LogicalOffset::new(inline_offset, offset),
       result,
     );
 
@@ -650,11 +652,11 @@ impl FlexLayoutAlgorithm<'_, '_> {
   fn lay_out_item_on_page(
     &mut self,
     entry: &Entry,
-    item: &PagedItem,
     offset: LayoutUnit,
     page: &Page,
   ) -> Rc<LayoutResult> {
     let line = &self.pages.lines[entry.line];
+    let item = &line.items[entry.item];
     let mut cross_size = line.cross_size;
 
     if !self.is_column
@@ -799,28 +801,15 @@ impl FlexLayoutAlgorithm<'_, '_> {
     child: BoxId,
     page: &mut Page,
   ) -> Result<bool, LayoutStatus> {
-    let space = self.frame.space;
     let builder = &mut self.frame.builder;
     let child = Some((child, self.frame.tree.layout_style(child)));
     let break_between = self.pages.row_breaks.get(line).copied().unwrap_or_default();
     let has_container_separation = page.has_finished_line;
 
-    if has_container_separation && is_forced_break_value(space, break_between) {
-      break_before_child(space, builder, child, None, BreakAppeal::Perfect, true);
+    if has_container_separation && builder.forces_break(break_between) {
+      builder.break_before_child(child, None, BreakAppeal::Perfect, true);
     } else {
-      let is_breakable_at_start = is_breakable_at_start_of_resumed_container(space, builder, true);
-      let mut appeal = if has_container_separation {
-        BreakAppeal::Perfect
-      } else if is_breakable_at_start {
-        space.min_break_appeal()
-      } else {
-        BreakAppeal::LastResort
-      };
-
-      if appeal != BreakAppeal::LastResort && is_avoid_break_value(space, break_between) {
-        appeal = appeal.min(BreakAppeal::ViolatingBreakAvoid);
-      }
-
+      let appeal = builder.appeal_of_break_between(break_between, has_container_separation, true);
       // Blink's `MovePastRowBreakPoint`.
       let row_size = self.pages.lines[line].cross_size;
       let fits = builder.fragmentainer_capacity(true).is_none_or(|capacity| {
@@ -832,19 +821,15 @@ impl FlexLayoutAlgorithm<'_, '_> {
 
       if fits {
         if builder.has_block_fragmentation()
-          && (has_container_separation || is_breakable_at_start)
-          && builder
-            .early_break_appeal()
-            .is_none_or(|early_appeal| appeal >= early_appeal)
+          && (has_container_separation || builder.is_breakable_at_start(true))
+          && !builder.has_better_early_break(appeal)
         {
-          builder.early_break = Some(Rc::new(EarlyBreak::line(line, appeal)));
+          builder.keep_early_break(EarlyBreak::line(line, appeal));
         }
         self.pages.break_before_row = BreakBeforeRow::None;
         return Ok(false);
       }
-      if !attempt_soft_break(space, builder, child, None, appeal) {
-        return Err(LayoutStatus::NeedsEarlierBreak);
-      }
+      builder.attempt_soft_break(child, None, appeal)?;
     }
 
     if let Some(previous) = line.checked_sub(1) {

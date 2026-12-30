@@ -1,12 +1,11 @@
 use std::{
   fmt,
-  sync::{
-    Arc,
-    atomic::{AtomicU64, Ordering},
-  },
+  hash::{Hash, Hasher},
+  sync::Arc,
 };
 
 use cssparser::{ParseError as CssParseError, Parser, serialize_string};
+use xxhash_rust::xxh3::Xxh3Default;
 
 use crate::style::{
   ComputedValue, FromCss, ParseResult, ToCss, ValueParser, is_reserved_custom_ident,
@@ -70,8 +69,8 @@ impl GenericFamilyType {
 /// Multi value fallback is supported.
 #[derive(Debug, Clone)]
 pub struct FontFamily {
-  /// Unique to the stack it was built as, and shared by every clone of it.
-  id: u64,
+  /// The tokens hashed in order, so cache keys hash one word instead of every name.
+  digest: u64,
   tokens: Arc<[FontFamilyToken]>,
   /// Whether an element's default style set it, not the author.
   is_preset: bool,
@@ -79,7 +78,7 @@ pub struct FontFamily {
 
 impl PartialEq for FontFamily {
   fn eq(&self, other: &Self) -> bool {
-    self.is_preset == other.is_preset && self.tokens == other.tokens
+    self.is_preset == other.is_preset && self.names_same(other)
   }
 }
 
@@ -90,7 +89,7 @@ impl Default for FontFamily {
 }
 
 /// One entry in a font-family fallback list.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Hash)]
 pub(crate) enum FontFamilyToken {
   /// A named family.
   Owned(String),
@@ -113,11 +112,13 @@ impl FontFamily {
   }
 
   fn new(tokens: impl Into<Arc<[FontFamilyToken]>>) -> Self {
-    static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+    let tokens = tokens.into();
+    let mut hasher = Xxh3Default::new();
 
+    tokens.hash(&mut hasher);
     Self {
-      id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
-      tokens: tokens.into(),
+      digest: hasher.finish(),
+      tokens,
       is_preset: false,
     }
   }
@@ -132,9 +133,15 @@ impl FontFamily {
     self.is_preset = true;
   }
 
-  /// Names the stack it was built as, which every clone of it shares.
-  pub(crate) fn id(&self) -> u64 {
-    self.id
+  /// The hash of the families in declaration order, whoever set them.
+  pub(crate) fn digest(&self) -> u64 {
+    self.digest
+  }
+
+  /// Whether `other` lists the same families, whoever set either.
+  pub(crate) fn names_same(&self, other: &Self) -> bool {
+    self.digest == other.digest
+      && (Arc::ptr_eq(&self.tokens, &other.tokens) || self.tokens == other.tokens)
   }
 
   /// The families, in declaration order.

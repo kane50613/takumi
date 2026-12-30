@@ -1,4 +1,4 @@
-use std::{array, fmt};
+use std::{array, borrow::Cow, fmt};
 
 use crate::style::{
   ColorInput, ComputedValue, CssExpectedMessage, FromCss, InterpolationContext, Length,
@@ -85,11 +85,18 @@ impl<'i> FromCss<'i> for LineWidth {
 }
 
 impl LineWidth {
-  /// The used width in device pixels, snapped as a border width.
-  pub(crate) fn to_used_px(&self, sizing: &SizingContext) -> f32 {
+  fn length(&self) -> Cow<'_, Length> {
     match self {
-      Self::Keyword(keyword) => Length::from(*keyword).to_border_px(sizing, 0.0),
-      Self::Length(length) => length.to_border_px(sizing, 0.0),
+      Self::Keyword(keyword) => Cow::Owned(Length::from(*keyword)),
+      Self::Length(length) => Cow::Borrowed(length),
+    }
+  }
+
+  /// The used width in device pixels, snapped as a border width.
+  pub(crate) fn to_used_px(&self, zoom: f32) -> f32 {
+    match self {
+      Self::Keyword(keyword) => Length::from(*keyword).to_border_px(zoom, 0.0),
+      Self::Length(length) => length.to_border_px(zoom, 0.0),
     }
   }
 }
@@ -99,7 +106,7 @@ impl ComputedValue for LineWidth {
   impl_length_variant!(make_computed);
 
   fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
-    Self::Length(at.between(&Length::from(from.clone()), &Length::from(to.clone())))
+    Self::Length(at.between(&*from.length(), &*to.length()))
   }
 }
 
@@ -229,17 +236,10 @@ impl BorderStyle {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::{
-    style::{Color, FromCssStr},
-    viewport::Viewport,
-  };
+  use crate::style::{Color, FromCssStr};
 
   fn used_px(css: &str, dpr: f32) -> f32 {
-    let sizing = SizingContext::builder()
-      .viewport(Viewport::new((100, Some(100))).with_device_pixel_ratio(dpr))
-      .build();
-
-    LineWidth::from_css_str(css).unwrap().to_used_px(&sizing)
+    LineWidth::from_css_str(css).unwrap().to_used_px(dpr)
   }
 
   #[test]

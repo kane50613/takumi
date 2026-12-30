@@ -101,7 +101,7 @@ impl BoxPainter<'_> {
       .style
       .background_data
       .background_color
-      .resolve(self.context.current_color)
+      .resolve(self.context.current_color())
       .is_opaque()
     {
       border_box.outset(-1.0)

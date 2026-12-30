@@ -43,13 +43,16 @@ impl<'i> FromCss<'i> for BackgroundSize {
       return Ok(BackgroundSize::Explicit { width, height });
     }
 
-    let ident = input.expect_ident()?;
+    let token = input.next()?;
+    let Token::Ident(ident) = token else {
+      return Err(unexpected_token!(token));
+    };
 
     match_ignore_ascii_case! {
-      &ident,
+      ident,
       "cover" => Ok(BackgroundSize::Cover),
       "contain" => Ok(BackgroundSize::Contain),
-      _ => Err(unexpected_token!(&Token::Ident(ident.clone()))),
+      _ => Err(unexpected_token!(token)),
     }
   }
 

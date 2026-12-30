@@ -113,7 +113,7 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
     self.layout_inline_child(&mut inline_child)?;
     #[cfg(feature = "fragmentation")]
     {
-      self.frame.builder.has_unpositioned_list_marker = inline_child.list_marker.is_some();
+      self.frame.builder.token.has_unpositioned_list_marker = inline_child.list_marker.is_some();
     }
     Ok(inline_child.lines)
   }
@@ -339,7 +339,7 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
   /// Blink's `ComputeIntrudedFloatOffset`: how far the floats beside an outside marker at
   /// `block_offset` push it in from the item's content edge.
   fn list_marker_intruded_float_offset(
-    &self,
+    &mut self,
     marker: BoxRef<'_>,
     block_offset: LayoutUnit,
   ) -> LayoutUnit {

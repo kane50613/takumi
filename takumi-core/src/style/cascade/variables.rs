@@ -479,9 +479,9 @@ pub(crate) fn resolve_declared_custom_properties(
     return [false; 2];
   }
 
-  let specified: Vec<(String, Option<String>)> = declared
+  let specified: Vec<(&String, Option<String>)> = declared
     .iter()
-    .map(|name| (name.clone(), properties.get(name).map(str::to_owned)))
+    .map(|name| (name, properties.get(name).map(str::to_owned)))
     .collect();
   let (resolved, font_cycles, cycle_names) = {
     let mut resolver = Resolver::new(properties, Some(&parent.custom_properties));
@@ -508,22 +508,22 @@ pub(crate) fn resolve_declared_custom_properties(
 
   // The first pass computed every value without `var()`, and a computed value need not parse
   // again, so only one with `var()` or dropped in a cycle is enforced again.
-  let pending: Vec<String> = specified
+  let pending: Vec<&String> = specified
     .iter()
     .filter(|(name, value)| {
       cycle_names.contains(name) || value.as_deref().is_some_and(contains_var_references)
     })
-    .map(|(name, _)| name.clone())
+    .map(|&(name, _)| name)
     .collect();
 
-  properties.enforce_syntax(&pending, &parent.custom_properties);
+  properties.enforce_syntax(pending.iter().copied(), &parent.custom_properties);
   if registered_in_cycle {
-    let mut others: Vec<String> = specified
+    let mut others: Vec<&String> = specified
       .into_iter()
       .filter(|(name, _)| !cycle_names.contains(name))
       .map(|(name, value)| {
         if let Some(value) = value {
-          properties.set(name.clone(), value);
+          properties.set(name, value);
         }
         name
       })
@@ -537,9 +537,9 @@ pub(crate) fn resolve_declared_custom_properties(
         .collect()
     };
 
-    set_resolved(properties, &others, resolved, &[]);
+    set_resolved(properties, others.iter().copied(), resolved, &[]);
     others.retain(|name| pending.contains(name));
-    properties.enforce_syntax(&others, &parent.custom_properties);
+    properties.enforce_syntax(others, &parent.custom_properties);
   }
   font_cycles
 }
@@ -547,15 +547,15 @@ pub(crate) fn resolve_declared_custom_properties(
 /// Sets each of `names` to its `resolved` value, removing one that has none: one that reads
 /// `var()` or is among `cycle_names`. A value without `var()` reads nothing, so one too deep to
 /// walk stays as specified.
-fn set_resolved(
+fn set_resolved<'a>(
   properties: &mut CustomProperties,
-  names: &[String],
+  names: impl IntoIterator<Item = &'a String>,
   resolved: Vec<Option<String>>,
   cycle_names: &[String],
 ) {
-  for (name, value) in names.iter().zip(resolved) {
+  for (name, value) in names.into_iter().zip(resolved) {
     match value {
-      Some(value) => properties.set(name.clone(), value),
+      Some(value) => properties.set(name, value),
       None
         if cycle_names.contains(name)
           || properties.get(name).is_some_and(contains_var_references) =>

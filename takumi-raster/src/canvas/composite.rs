@@ -72,7 +72,7 @@ impl<'a> Fill<'a> {
     let mut buffer = Vec::new();
     let mut merged = Vec::new();
     let mode = self.mode;
-    let rows = match paint {
+    let mut rows = match paint {
       Paint::Solid(color)
       | Paint::Tile(PaintSource::Color(color, _), _)
       | Paint::Image(PaintSource::Color(color, _), _) => {
@@ -143,11 +143,11 @@ impl<'a> Fill<'a> {
         } else {
           bounds.left as f32
         } + 0.5;
-        let scaled = ScaledRows::new(source, transform, sampling.algorithm, bilerp, x, width);
+        let mut scaled = ScaledRows::new(source, transform, sampling.algorithm, bilerp, x, width);
         buffer.resize(width, [0; 4]);
         return self.walk(target, bounds, |y, row| {
           let y = if local { y - self.placement.top } else { y } as f32 + 0.5;
-          if let Some(scaled) = &scaled {
+          if let Some(scaled) = &mut scaled {
             scaled.fill(y, &mut buffer);
           } else {
             let start = transform.transform_point(x, y);

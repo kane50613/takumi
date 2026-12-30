@@ -41,7 +41,7 @@ use crate::{
   },
 };
 #[cfg(feature = "svg")]
-use crate::{geometry::Size, resources::image::SvgPicture, svg::HostReads};
+use crate::{geometry::Size, resources::image::SvgPicture, style::HostReads};
 
 /// What renders keep across renders: decoded images and the rasters drawn from them, parsed
 /// stylesheets and Tailwind classes, glyphs and their masks, the faces of `@font-face` rules, and

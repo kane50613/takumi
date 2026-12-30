@@ -15,7 +15,7 @@ use crate::{
   style::{
     AlignItems, AspectRatio, BaselineSource, BoxSizing, CalculationValue, ComputedStyle, Contain,
     ContainerType, Direction, Display, FlexBasis, FlexDirection, FlexWrap, Gap, JustifyContent,
-    Length, MaxSize, Overflow, Position, Size as SizeValue, SizingContext, TextAlign,
+    Length, MaxSize, Overflow, Position, Size as SizeValue, TextAlign,
   },
 };
 
@@ -39,9 +39,9 @@ pub(crate) enum LayoutLength {
 
 impl LayoutLength {
   /// A `width` or `height`.
-  pub(crate) fn from_size(size: &SizeValue, sizing: &SizingContext) -> Self {
+  pub(crate) fn from_size(size: &SizeValue, zoom: f32) -> Self {
     match size {
-      SizeValue::Length(length) => length.to_layout_length(sizing),
+      SizeValue::Length(length) => length.to_layout_length(zoom),
       SizeValue::MinContent => Self::MinContent,
       SizeValue::MaxContent => Self::MaxContent,
       SizeValue::FitContent => Self::FitContent,
@@ -50,10 +50,10 @@ impl LayoutLength {
   }
 
   /// A `max-width` or `max-height`, `none` as `auto`.
-  fn from_max_size(size: &MaxSize, sizing: &SizingContext) -> Self {
+  fn from_max_size(size: &MaxSize, zoom: f32) -> Self {
     match size {
       MaxSize::None => Self::Auto,
-      MaxSize::Length(length) => length.to_layout_length(sizing),
+      MaxSize::Length(length) => length.to_layout_length(zoom),
     }
   }
 
@@ -271,12 +271,8 @@ impl LayoutStyle {
   }
 
   /// `style`'s box model, resolved against `sizing`.
-  pub(crate) fn from_computed(
-    style: &ComputedStyle,
-    sizing: &SizingContext,
-    is_replaced: bool,
-  ) -> Self {
-    let length = |length: &Length| length.to_layout_length(sizing);
+  pub(crate) fn from_computed(style: &ComputedStyle, zoom: f32, is_replaced: bool) -> Self {
+    let length = |length: &Length| length.to_layout_length(zoom);
     let gap = |gap: &Gap| match gap {
       Gap::Normal => LayoutLength::Fixed(0.0),
       Gap::Length(gap) => length(gap),
@@ -295,16 +291,16 @@ impl LayoutStyle {
         left: length(&style.surround_data.left),
       },
       size: Size {
-        width: LayoutLength::from_size(&box_data.width, sizing),
-        height: LayoutLength::from_size(&box_data.height, sizing),
+        width: LayoutLength::from_size(&box_data.width, zoom),
+        height: LayoutLength::from_size(&box_data.height, zoom),
       },
       min_size: Size {
-        width: LayoutLength::from_size(&box_data.min_width, sizing),
-        height: LayoutLength::from_size(&box_data.min_height, sizing),
+        width: LayoutLength::from_size(&box_data.min_width, zoom),
+        height: LayoutLength::from_size(&box_data.min_height, zoom),
       },
       max_size: Size {
-        width: LayoutLength::from_max_size(&box_data.max_width, sizing),
-        height: LayoutLength::from_max_size(&box_data.max_height, sizing),
+        width: LayoutLength::from_max_size(&box_data.max_width, zoom),
+        height: LayoutLength::from_max_size(&box_data.max_height, zoom),
       },
       aspect_ratio: style.surround_data.aspect_ratio.into(),
       aspect_ratio_auto: matches!(style.surround_data.aspect_ratio, AspectRatio::AutoRatio(_)),
@@ -324,10 +320,10 @@ impl LayoutStyle {
       },
       // Used widths are already zeroed for non-rendered styles in `make_computed`.
       border: Rect {
-        top: box_data.border_top_width.to_used_px(sizing),
-        right: box_data.border_right_width.to_used_px(sizing),
-        bottom: box_data.border_bottom_width.to_used_px(sizing),
-        left: box_data.border_left_width.to_used_px(sizing),
+        top: box_data.border_top_width.to_used_px(zoom),
+        right: box_data.border_right_width.to_used_px(zoom),
+        bottom: box_data.border_bottom_width.to_used_px(zoom),
+        left: box_data.border_left_width.to_used_px(zoom),
       },
       overflow: Point {
         x: overflow.x,
@@ -352,9 +348,10 @@ impl LayoutStyle {
       align_items: style.box_data.align_items,
       flex_grow: style.misc1_data.flex_grow.map_or(0.0, |grow| grow.0),
       flex_shrink: style.misc2_data.flex_shrink.map_or(1.0, |shrink| shrink.0),
-      flex_basis: match style.misc1_data.flex_basis.clone().unwrap_or_default() {
-        FlexBasis::Content => LayoutLength::MaxContent,
-        FlexBasis::Size(size) => LayoutLength::from_size(&size, sizing),
+      flex_basis: match &style.misc1_data.flex_basis {
+        Some(FlexBasis::Content) => LayoutLength::MaxContent,
+        Some(FlexBasis::Size(size)) => LayoutLength::from_size(size, zoom),
+        None => LayoutLength::Auto,
       },
       row_gap: gap(&style.misc3_data.row_gap),
       column_gap: gap(&style.misc1_data.column_gap),
@@ -367,7 +364,7 @@ impl LayoutStyle {
         .base_data
         .display
         .is_grid()
-        .then(|| Rc::new(GridStyle::of(style, sizing))),
+        .then(|| Rc::new(GridStyle::of(style, zoom))),
       #[cfg(feature = "fragmentation")]
       breaks: BreakStyle {
         break_before: style.misc_data.break_before,

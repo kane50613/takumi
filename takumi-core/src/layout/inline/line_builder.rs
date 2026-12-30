@@ -673,7 +673,7 @@ impl<'s, 'a, 'c> LineBuilder<'s, 'a, 'c> {
       VerticalAlign::Length(length) => {
         let line_height = state.aligned_line_height(length.has_percentage());
 
-        -length.value_for(&state.style.sizing, line_height)
+        -length.value_for(state.style.zoom(), line_height)
       }
       VerticalAlign::Keyword(keyword) => {
         // `top` and `bottom` wait for the line, or for the nearest box that does the same.

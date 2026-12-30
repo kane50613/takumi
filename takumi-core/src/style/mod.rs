@@ -1,5 +1,6 @@
 mod cascade;
 mod declaration;
+mod deprecated;
 mod lang;
 pub(crate) mod properties;
 pub(crate) mod rules;
@@ -8,6 +9,7 @@ pub(crate) mod values;
 
 pub use cascade::*;
 pub use declaration::*;
+pub use deprecated::*;
 pub use lang::*;
 pub use properties::*;
 #[cfg(feature = "fragmentation")]
