@@ -1,4 +1,4 @@
-use super::{BYTE_TO_FLOAT, DiffuseLighting, LightSource, SpecularLighting};
+use super::{BYTE_TO_FLOAT, LightSource};
 use crate::blend::unorm_to_byte;
 use takumi_core::{geometry::Rect, style::Color};
 
@@ -15,7 +15,8 @@ pub(super) struct Lighting {
   depth: f32,
 }
 
-enum Material {
+/// How the surface throws light back.
+pub(super) enum Material {
   Diffuse,
   Specular { shininess: f32 },
 }
@@ -33,43 +34,16 @@ enum Light {
   },
 }
 
-/// The lighting of this primitive, with its light already in the layer's pixels.
-pub(super) fn diffuse_lighting(
-  diffuse: &DiffuseLighting,
-  light: LightSource,
-  color: Color,
-  depth: f32,
-) -> Lighting {
-  Lighting::new(
-    Material::Diffuse,
-    light,
-    color,
-    diffuse.diffuse_constant,
-    diffuse.surface_scale * depth,
-  )
-}
-
-/// The lighting of this primitive, with its light already in the layer's pixels.
-pub(super) fn specular_lighting(
-  specular: &SpecularLighting,
-  light: LightSource,
-  color: Color,
-  depth: f32,
-) -> Lighting {
-  Lighting::new(
-    Material::Specular {
-      shininess: specular.specular_exponent,
-    },
-    light,
-    color,
-    specular.specular_constant,
-    specular.surface_scale * depth,
-  )
-}
-
 impl Lighting {
-  /// Blink's `FELighting::CreateImageFilter`, which hands the light to Skia.
-  fn new(material: Material, light: LightSource, color: Color, k: f32, depth: f32) -> Self {
+  /// Blink's `FELighting::CreateImageFilter`, which hands the light to Skia. The light is already
+  /// in the layer's pixels.
+  pub(super) fn new(
+    material: Material,
+    light: LightSource,
+    color: Color,
+    constant: f32,
+    depth: f32,
+  ) -> Self {
     let light = match light {
       LightSource::Distant { azimuth, elevation } => {
         let (azimuth, elevation) = (azimuth.to_radians(), elevation.to_radians());
@@ -100,7 +74,7 @@ impl Lighting {
       }
     };
     let Color([red, green, blue, _]) = color;
-    let scale = k * BYTE_TO_FLOAT;
+    let scale = constant * BYTE_TO_FLOAT;
 
     Self {
       material,
@@ -111,6 +85,7 @@ impl Lighting {
   }
 
   /// Lights `window` from `source`'s alpha, as Skia's `sk_normal` and `sk_lighting` do.
+  #[optimize(speed)]
   pub(super) fn apply(
     &self,
     source: &[[u8; 4]],
