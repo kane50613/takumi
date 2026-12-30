@@ -61,6 +61,11 @@ impl LayoutLength {
     *self == Self::Auto
   }
 
+  /// The length, `auto_length` for `auto`.
+  pub(crate) fn or_auto<'l>(&'l self, auto_length: &'l Self) -> &'l Self {
+    if self.is_auto() { auto_length } else { self }
+  }
+
   /// Blink's `HasPercent`.
   pub(crate) fn has_percent(&self) -> bool {
     match self {
@@ -381,6 +386,15 @@ impl LayoutStyle {
     }
 
     BoxSizing::ContentBox
+  }
+
+  /// `height`, `min-height` and `max-height`.
+  pub(crate) fn block_lengths(&self) -> [&LayoutLength; 3] {
+    [
+      &self.size.height,
+      &self.min_size.height,
+      &self.max_size.height,
+    ]
   }
 
   pub(crate) fn is_out_of_flow(&self) -> bool {
