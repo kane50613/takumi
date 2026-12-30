@@ -10,7 +10,7 @@ use crate::{
       ExactFontMetrics, FontBlob, FontUnderline, PrimaryFontMetrics, RunFace, RunSynthesis,
       cap_height, em_box_descent, zero_inline_size,
     },
-    glyph::{GlyphTable, ResolvedOutlineGlyph},
+    glyph::{ColorBudget, GlyphTable, ResolvedOutlineGlyph},
   },
   style::{Affine, Color},
 };
@@ -230,13 +230,19 @@ impl TextFragment<'_> {
     self.line_scale.transform(base)
   }
 
-  /// Resolves a COLR glyph to color and path layers for vector emission.
+  /// Resolves a COLR glyph to color and path layers for vector emission, none once `budget` is
+  /// spent.
   pub fn resolve_color_layers<'g>(
     &self,
     outline: &'g ResolvedOutlineGlyph,
     foreground: Color,
+    budget: &ColorBudget,
   ) -> Vec<(Color, &'g [PathCommand])> {
-    let Some(layers) = outline.color_layers() else {
+    let Some(layers) = outline.color_layers().filter(|layers| {
+      budget
+        .spend(layers.iter().map(|layer| layer.paths.len()).sum())
+        .is_some()
+    }) else {
       return Vec::new();
     };
     let font = FontRef::from_index(self.font_data(), self.font_index).ok();
@@ -245,12 +251,7 @@ impl TextFragment<'_> {
 
     layers
       .iter()
-      .filter_map(|layer| {
-        Some((
-          layer.color(palette.as_ref(), foreground)?,
-          layer.paths.as_slice(),
-        ))
-      })
+      .filter_map(|layer| Some((layer.color(palette.as_ref(), foreground)?, &*layer.paths)))
       .collect()
   }
 }

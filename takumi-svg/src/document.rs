@@ -7,7 +7,7 @@ use takumi_core::{
   geometry::PathCommand,
   painter::{FillShape, StrokeStyle},
   path_data::{Num, NumBuf, path_data, quantize_path, write_path_data},
-  resources::glyph::ResolvedOutlineGlyph,
+  resources::glyph::{ColorBudget, ResolvedOutlineGlyph},
   style::{Affine, FillRule, LineJoin, ToCss},
 };
 
@@ -61,6 +61,7 @@ pub(crate) struct SvgDocument {
   image_ids: FxHashMap<ImageKey, u32>,
   /// Interned silhouette filters by flood color.
   pub(crate) silhouette_filters: FxHashMap<Rgba, String>,
+  pub(crate) color_budget: ColorBudget,
   /// The root viewport in root user space.
   viewport: Frame,
 }
@@ -82,6 +83,7 @@ impl SvgDocument {
       image_defs: Vec::new(),
       image_ids: FxHashMap::default(),
       silhouette_filters: FxHashMap::default(),
+      color_budget: ColorBudget::default(),
       viewport: Frame::new(0.0, 0.0, width, height),
     };
 

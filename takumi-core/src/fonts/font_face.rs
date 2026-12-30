@@ -7,9 +7,11 @@ use std::{
 };
 
 use harfrust::{Feature, Tag, font::Variation};
+use rustc_hash::FxHashSet;
 use skrifa::raw::FileRef;
 
 use super::{
+  face_set::fold_family_name,
   selection::{BOLD, Capabilities, FontSelection, ITALIC, Range},
   typeface::{ITAL, OPSZ, SLNT, Typeface, WDTH, WGHT},
 };
@@ -173,17 +175,14 @@ impl FontFace {
     descriptors: &FontFaceDescriptors,
     typeface: impl Fn(u32) -> Option<Arc<Typeface>>,
   ) -> Vec<Self> {
-    let count = FileRef::new((**data).as_ref()).map_or(0, |file| file.fonts().count());
-
-    (0..count)
-      .filter_map(|index| u32::try_from(index).ok())
+    face_indices((**data).as_ref())
       .filter_map(|index| {
         let typeface =
           typeface(index).or_else(|| Typeface::new(Arc::clone(data), id, index).map(Arc::new))?;
         let family = descriptors
           .family
           .clone()
-          .or_else(|| typeface.family_name().map(Arc::from))
+          .or_else(|| typeface.family().map(|family| Arc::clone(&family.name)))
           .filter(|family| !family.is_empty())?;
 
         Some(Self::new(
@@ -202,6 +201,19 @@ impl FontFace {
       FaceSource::Loaded(typeface) => Some(typeface),
       FaceSource::Pending(_) => None,
     }
+  }
+
+  /// The key its family looks up under.
+  pub(crate) fn family_key(&self) -> Arc<str> {
+    let own = match self.descriptors.family {
+      Some(_) => None,
+      None => self.typeface().and_then(|typeface| typeface.family()),
+    };
+
+    own.map_or_else(
+      || fold_family_name(&self.family).into(),
+      |family| Arc::clone(&family.key),
+    )
   }
 
   /// The codepoints the face may serve.
@@ -315,6 +327,29 @@ impl FontFace {
         && !typeface.is_italic(),
     }
   }
+}
+
+/// The index of each face of the font file `data`, the first index of a face its collection lists
+/// at several.
+fn face_indices(data: &[u8]) -> impl Iterator<Item = u32> + '_ {
+  /// Where a `ttcf` header's list of 4-byte offsets starts.
+  const OFFSETS: usize = 12;
+
+  let count = FileRef::new(data).map_or(0, |file| file.fonts().count());
+  let offsets = data.starts_with(b"ttcf").then(|| &data[OFFSETS..]);
+  let mut seen = FxHashSet::default();
+
+  (0..count)
+    .filter(move |index| {
+      offsets.is_none_or(|offsets| {
+        offsets
+          .as_chunks::<4>()
+          .0
+          .get(*index)
+          .is_some_and(|offset| seen.insert(*offset))
+      })
+    })
+    .filter_map(|index| u32::try_from(index).ok())
 }
 
 #[cfg(test)]
@@ -480,5 +515,16 @@ mod tests {
     }];
 
     assert_eq!(axis(&inter, &selection, OPSZ), Some(18.0));
+  }
+
+  #[test]
+  fn a_face_its_collection_lists_twice_counts_once() {
+    let (data, _) = Typeface::read_asset("../assets/fonts/geist/GeistDuo.ttc");
+    let mut bytes = (*data).as_ref().to_vec();
+
+    assert_eq!(face_indices(&bytes).collect::<Vec<_>>(), [0, 1]);
+
+    bytes.copy_within(12..16, 16);
+    assert_eq!(face_indices(&bytes).collect::<Vec<_>>(), [0]);
   }
 }

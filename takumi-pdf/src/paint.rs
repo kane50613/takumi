@@ -43,19 +43,10 @@ pub(crate) fn empty_path(origin: Point<f32>) -> Option<Path> {
 
 /// `commands` as a path translated by `origin`.
 pub(crate) fn pdf_path(commands: &[PathCommand], origin: Point<f32>) -> Option<Path> {
-  let Point { x, y } = origin;
   let mut builder = PathBuilder::new();
 
   for command in commands {
-    match command {
-      PathCommand::MoveTo(p) => builder.move_to(p.x + x, p.y + y),
-      PathCommand::LineTo(p) => builder.line_to(p.x + x, p.y + y),
-      PathCommand::QuadTo(c, p) => builder.quad_to(c.x + x, c.y + y, p.x + x, p.y + y),
-      PathCommand::CubicTo(c1, c2, p) => {
-        builder.cubic_to(c1.x + x, c1.y + y, c2.x + x, c2.y + y, p.x + x, p.y + y);
-      }
-      PathCommand::Close => builder.close(),
-    }
+    builder.push(command.map_points(|point| point + origin));
   }
   builder.finish()
 }

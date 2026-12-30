@@ -1,8 +1,8 @@
 //! Resolves a shaped glyph to a bitmap or an outline, COLR layers included.
 
-use std::sync::Arc;
+use std::{cell::Cell, sync::Arc};
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use skrifa::{
   GlyphId,
   bitmap::{BitmapData, BitmapGlyph, BitmapStrikes, Origin},
@@ -141,7 +141,7 @@ pub enum ResolvedOutlineGlyph {
   },
   /// Multi-layer color outline (COLR).
   Color {
-    /// Combined outline path commands.
+    /// The commands of every distinct outline among the layers.
     paths: Vec<Command>,
     /// Per-layer colored outlines.
     layers: Vec<ResolvedColorLayer>,
@@ -155,8 +155,8 @@ pub enum ResolvedOutlineGlyph {
 /// One palette-colored layer of a color glyph.
 #[derive(Clone)]
 pub struct ResolvedColorLayer {
-  /// Outline path commands for this layer.
-  pub paths: Vec<Command>,
+  /// Outline path commands for this layer, shared by the layers that draw the same glyph.
+  pub paths: Arc<[Command]>,
   /// Hash of `paths` alone, which keys the layer's mask in the glyph cache.
   pub cache_signature: u64,
   /// Index into the font's color palette.
@@ -245,8 +245,8 @@ impl ResolvedGlyph {
           paths.capacity() * size_of::<Command>()
         }
         Self::Outline(ResolvedOutlineGlyph::Color { paths, layers, .. }) => {
-          let layer_commands: usize = layers.iter().map(|layer| layer.paths.capacity()).sum();
-          (paths.capacity() + layer_commands) * size_of::<Command>()
+          // `paths` repeats each outline the layers share once.
+          2 * paths.capacity() * size_of::<Command>()
             + layers.capacity() * size_of::<ResolvedColorLayer>()
         }
       }
@@ -410,26 +410,93 @@ impl OutlinePen for GlyphOutlinePen {
   }
 }
 
-struct ColorLayerCollector<'a, 'g> {
-  outline_glyphs: &'g OutlineGlyphCollection<'a>,
-  size: Size,
-  location: LocationRef<'a>,
-  layers: Vec<ResolvedColorLayer>,
+/// The path commands and color stops that color glyphs may still draw, none once they asked for
+/// more. takumi's own limit, since a layer or a clip of a few bytes can name an outline of any size.
+pub struct ColorBudget(Cell<Option<usize>>);
+
+impl Default for ColorBudget {
+  /// What one document may draw. All of Noto Color Emoji's COLRv1 font draws 9,700,000.
+  fn default() -> Self {
+    Self::new(1 << 24)
+  }
 }
 
-impl<'a, 'g> ColorLayerCollector<'a, 'g> {
-  fn new(
-    outline_glyphs: &'g OutlineGlyphCollection<'a>,
+impl ColorBudget {
+  fn new(commands: usize) -> Self {
+    Self(Cell::new(Some(commands)))
+  }
+
+  /// What one glyph may draw. The largest glyph of Noto Color Emoji's COLRv1 font draws 205,639.
+  fn glyph() -> Self {
+    Self::new(1 << 20)
+  }
+
+  /// Takes `commands`. Once they do not fit, nothing after them does.
+  pub(crate) fn spend(&self, commands: usize) -> Option<()> {
+    let left = self.0.get().and_then(|left| left.checked_sub(commands));
+
+    self.0.set(left);
+    left.map(|_| ())
+  }
+
+  /// Takes what `glyph` drew of its own budget.
+  pub(crate) fn spend_glyph(&self, glyph: &Self) -> Option<()> {
+    self.spend(Self::glyph().0.get()? - glyph.0.get()?)
+  }
+}
+
+/// The outlines a color glyph's layers and clips draw, each read once however many name it.
+pub(crate) struct ColorOutlines<'a> {
+  glyphs: OutlineGlyphCollection<'a>,
+  size: Size,
+  location: LocationRef<'a>,
+  drawn: FxHashMap<GlyphId, Option<Arc<[Command]>>>,
+  pub(crate) budget: ColorBudget,
+}
+
+impl<'a> ColorOutlines<'a> {
+  /// What a layer or a clip costs apart from its commands.
+  const LAYER: usize = 16;
+
+  pub(crate) fn new(
+    glyphs: OutlineGlyphCollection<'a>,
     size: Size,
     location: LocationRef<'a>,
   ) -> Self {
     Self {
-      outline_glyphs,
+      glyphs,
       size,
       location,
-      layers: Vec::new(),
+      drawn: FxHashMap::default(),
+      budget: ColorBudget::glyph(),
     }
   }
+
+  /// Takes a layer of `commands`. Once one does not fit, nothing after it does.
+  pub(crate) fn spend(&self, commands: usize) -> Option<()> {
+    self.budget.spend(commands.saturating_add(Self::LAYER))
+  }
+
+  /// The outline of `glyph` drawn once more, with the y-axis pointing down.
+  pub(crate) fn draw(&mut self, glyph: GlyphId) -> Option<Arc<[Command]>> {
+    self.budget.0.get()?;
+
+    let paths = self
+      .drawn
+      .entry(glyph)
+      .or_insert_with(|| {
+        resolve_outline_commands(&self.glyphs, glyph, self.size, self.location).map(Arc::from)
+      })
+      .clone()?;
+
+    self.spend(paths.len())?;
+    Some(paths)
+  }
+}
+
+struct ColorLayerCollector<'a> {
+  outlines: ColorOutlines<'a>,
+  layers: Vec<ResolvedColorLayer>,
 }
 
 pub(crate) struct GlyphResolveContext<'a> {
@@ -471,17 +538,24 @@ impl<'a> GlyphResolveContext<'a> {
     let color_glyph = self
       .color_glyphs
       .get_with_format(glyph_id, ColorGlyphFormat::ColrV0)?;
-    let mut collector = ColorLayerCollector::new(&self.outline_glyphs, self.size, self.location);
+    let mut collector = ColorLayerCollector {
+      outlines: ColorOutlines::new(self.outline_glyphs.clone(), self.size, self.location),
+      layers: Vec::new(),
+    };
     color_glyph.paint(self.location, &mut collector).ok()?;
+    collector.outlines.budget.0.get()?;
     let color_layers = collector.layers;
     if color_layers.is_empty() {
       return None;
     }
 
-    let mut paths = Vec::new();
-    for layer in &color_layers {
-      paths.extend(layer.paths.iter().copied());
-    }
+    let mut seen = FxHashSet::default();
+    let outlines: Vec<&[Command]> = color_layers
+      .iter()
+      .filter(|layer| seen.insert(layer.paths.as_ptr()))
+      .map(|layer| &*layer.paths)
+      .collect();
+    let paths = outlines.concat();
     let cache_signature = Command::digest(&paths);
 
     Some(ResolvedOutlineGlyph::Color {
@@ -510,7 +584,7 @@ impl<'a> GlyphResolveContext<'a> {
 }
 
 /// Records COLR v0 solid layers, skipping transforms, clips, and non-solid brushes.
-impl ColorPainter for ColorLayerCollector<'_, '_> {
+impl ColorPainter for ColorLayerCollector<'_> {
   fn push_transform(&mut self, _transform: Transform) {}
 
   fn pop_transform(&mut self) {}
@@ -537,9 +611,7 @@ impl ColorPainter for ColorLayerCollector<'_, '_> {
       return;
     };
 
-    let Some(paths) =
-      resolve_outline_commands(self.outline_glyphs, glyph_id, self.size, self.location)
-    else {
+    let Some(paths) = self.outlines.draw(glyph_id) else {
       return;
     };
 
