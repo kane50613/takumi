@@ -8,7 +8,7 @@
   },
   "workspaces": {
     ".": {
-      "entry": [".github/scripts/*.cjs"]
+      "entry": [".github/scripts/*.{cjs,mjs}"]
     },
     "docs": {
       "entry": [
