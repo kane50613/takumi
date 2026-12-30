@@ -98,6 +98,25 @@ impl<'r> LayoutTree<'r> {
     result
   }
 
+  /// The height a flex or grid item takes when neither its size nor its limits need its children.
+  pub(super) fn definite_item_block_size(
+    &mut self,
+    node: BoxId,
+    space: &ConstraintSpace,
+  ) -> Option<LayoutUnit> {
+    let style = self.layout_style(node);
+    if !matches!(self.algorithm(node), Algorithm::Grid | Algorithm::Flex)
+      || style.block_limits_depend_on_content()
+    {
+      return None;
+    }
+    let resolver = LengthResolver::new(space, style);
+    let inline = style
+      .aspect_ratio
+      .map(|_| resolver.inline_size_for_fragment(&mut |ty| self.min_max_sizes(node, space, ty)));
+    resolver.initial_block_size_for_fragment(None, inline)
+  }
+
   /// A measure of `node` that gives the box the border box `space` lays it out at, which serves a
   /// layout whose fragments nothing places, as Blink's `CachedLayoutResult` serves a first layout
   /// from the measures.
@@ -408,11 +427,11 @@ impl<'r> LayoutTree<'r> {
     let mut result = match algorithm {
       Algorithm::Flex => {
         FlexLayoutAlgorithm::new(LayoutFrame::new(self, node, space, &input), true)
-          .compute_min_max_sizes()
+          .compute_min_max_sizes(size_type == SizeType::MinIntrinsic)
       }
       Algorithm::Grid => {
         GridLayoutAlgorithm::new(LayoutFrame::new(self, node, space, &input), None)
-          .compute_min_max_sizes()
+          .compute_min_max_sizes(size_type == SizeType::MinIntrinsic)
       }
       Algorithm::Table => TableLayoutAlgorithm::new(LayoutFrame::new(self, node, space, &input))
         .map(TableLayoutAlgorithm::compute_min_max_sizes)

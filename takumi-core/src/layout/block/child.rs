@@ -153,6 +153,7 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
     space.percentage_resolution_inline_size = self.percentage_size.inline_size;
     space.percentage_resolution_block_size = self.percentage_size.block_size;
     space.cache_slot = self.frame.space.cache_slot;
+    space.skip_measure_baselines = self.frame.space.skip_measure_baselines;
 
     let tree = &self.frame.tree;
     let is_table = child.is_some_and(|child| tree.is_table(child));

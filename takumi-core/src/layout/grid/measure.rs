@@ -316,10 +316,16 @@ impl<'r> GridLayoutAlgorithm<'_, 'r> {
           space.is_fixed_inline_size = true;
         }
 
-        let result = self.frame.tree.layout(node, &space);
-
-        size = result.size.block_size;
-        shift = shim(item.baseline(axis, direction, &result));
+        if shared_baseline.is_none()
+          && let Some(height) = self.frame.tree.definite_item_block_size(node, &space)
+        {
+          size = height;
+        } else {
+          space.skip_measure_baselines = shared_baseline.is_none();
+          let result = self.frame.tree.layout(node, &space);
+          size = result.size.block_size;
+          shift = shim(item.baseline(axis, direction, &result));
+        }
       }
     }
 
@@ -485,6 +491,10 @@ impl<'r> GridLayoutAlgorithm<'_, 'r> {
         let style = self.frame.style;
 
         intrinsic_block_size = self.intrinsic_block_size(rows);
+        // The second track pass positions the items. The grid keeps the first pass's height.
+        if self.measures_size_only() {
+          return intrinsic_block_size;
+        }
         if self.available.rows.size.is_none()
           || (style.aspect_ratio.is_some()
             && style.overflow.y.is_clip_or_visible()
