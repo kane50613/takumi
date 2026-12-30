@@ -297,7 +297,7 @@ pub(crate) struct InlineLayoutAlgorithm<'s, 'a, 'c> {
   node: InlineNode<'c>,
   items_data: &'a InlineNodeData<'c>,
   constraint_space: &'s ConstraintSpace,
-  break_token: Option<InlineBreakToken>,
+  break_token: Option<&'s InlineBreakToken>,
   context: &'s mut InlineChildLayoutContext<'c>,
   atomic_inline: &'s mut dyn AtomicInlineLayout<'c>,
   container_builder: LineBoxFragment<'a, 'c>,
@@ -311,7 +311,7 @@ impl<'s, 'a, 'c> InlineLayoutAlgorithm<'s, 'a, 'c> {
     node: InlineNode<'c>,
     items_data: &'a InlineNodeData<'c>,
     constraint_space: &'s ConstraintSpace,
-    break_token: Option<InlineBreakToken>,
+    break_token: Option<&'s InlineBreakToken>,
     context: &'s mut InlineChildLayoutContext<'c>,
     atomic_inline: &'s mut dyn AtomicInlineLayout<'c>,
   ) -> Self {
@@ -370,7 +370,7 @@ impl<'s, 'a, 'c> InlineLayoutAlgorithm<'s, 'a, 'c> {
     let line_break_strategy = LineBreakStrategy::new(
       self.context,
       self.node.block.context.style.inherited_data.text_wrap_style,
-      self.break_token.as_ref(),
+      self.break_token,
     );
     let mut line_box = Vec::new();
     let mut line_block_size = LayoutUnit::ZERO;
@@ -422,7 +422,7 @@ impl<'s, 'a, 'c> InlineLayoutAlgorithm<'s, 'a, 'c> {
           LineBreakerMode::Content,
           space,
           line_opportunity,
-          self.break_token.clone(),
+          self.break_token,
           &mut *self.atomic_inline,
         );
 
@@ -618,7 +618,7 @@ impl<'s, 'a, 'c> InlineLayoutAlgorithm<'s, 'a, 'c> {
     let break_token = if strategy.initiate_balancing {
       None
     } else {
-      self.break_token.as_ref()
+      self.break_token
     };
     let Some(score_context) = self.context.score_line_break_context.as_mut() else {
       if strategy.initiate_balancing {
@@ -639,7 +639,7 @@ impl<'s, 'a, 'c> InlineLayoutAlgorithm<'s, 'a, 'c> {
         LineBreakerMode::Content,
         self.constraint_space,
         LineLayoutOpportunity::default(),
-        break_token.cloned(),
+        break_token,
         &mut *self.atomic_inline,
       );
 

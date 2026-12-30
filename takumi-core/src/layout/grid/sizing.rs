@@ -10,9 +10,9 @@ use super::{
   tracks::{GridSet, GridTracks, TrackProperties},
 };
 use crate::{
-  layout::content_alignment::{ContentAlignment, ContentDistribution, ContentPosition},
   layout_unit::LayoutUnit,
   sort_key::{sort_by, sort_by_key},
+  style::JustifyContent,
 };
 
 /// Blink's `GridItemContributionType`, in the order the sets grow by them.
@@ -288,7 +288,7 @@ pub(super) struct TrackSizing {
   pub(super) available: Option<LayoutUnit>,
   pub(super) min_available: LayoutUnit,
   pub(super) constraint: SizingConstraint,
-  pub(super) alignment: ContentAlignment,
+  pub(super) alignment: JustifyContent,
 }
 
 impl TrackSizing {
@@ -480,11 +480,10 @@ impl TrackSizing {
 
   /// Blink's `StretchAutoTracks`.
   fn stretch_auto_tracks(&self, tracks: &mut GridTracks) {
-    let stretches = match self.alignment.distribution {
-      ContentDistribution::Stretch => true,
-      ContentDistribution::Default => self.alignment.position == ContentPosition::Normal,
-      _ => false,
-    };
+    let stretches = matches!(
+      self.alignment,
+      JustifyContent::Normal | JustifyContent::Stretch
+    );
     let growing: Vec<_> = (0..tracks.sets.len())
       .filter(|&index| {
         let size = &tracks.sets[index].size;
@@ -579,7 +578,7 @@ impl TrackSizing {
 /// `tracks` in `available` space.
 pub(super) fn align_tracks(
   tracks: &GridTracks,
-  alignment: ContentAlignment,
+  alignment: JustifyContent,
   available: Option<LayoutUnit>,
 ) -> (LayoutUnit, LayoutUnit) {
   let Some(available) = available else {
@@ -588,27 +587,22 @@ pub(super) fn align_tracks(
   let mut free_space = available - tracks.total_size();
   let count = tracks.track_count as i32;
 
-  if alignment.is_safe() {
+  let zero = LayoutUnit::ZERO;
+  let (value, is_safe) = alignment.split_overflow();
+
+  if is_safe == Some(true) {
     free_space = free_space.clamp_negative_to_zero();
   }
 
-  let (start, between) = match alignment.distribution {
-    ContentDistribution::Stretch | ContentDistribution::Default => (
-      match alignment.position {
-        ContentPosition::Center => free_space / 2,
-        ContentPosition::End | ContentPosition::FlowEnd => free_space,
-        ContentPosition::Start | ContentPosition::FlowStart | ContentPosition::Normal => {
-          LayoutUnit::ZERO
-        }
-      },
-      LayoutUnit::ZERO,
-    ),
-    _ if free_space < LayoutUnit::ZERO => (LayoutUnit::ZERO, LayoutUnit::ZERO),
-    ContentDistribution::SpaceBetween if count < 2 => (LayoutUnit::ZERO, LayoutUnit::ZERO),
-    ContentDistribution::SpaceBetween => (LayoutUnit::ZERO, free_space / (count - 1)),
-    ContentDistribution::SpaceAround if count < 1 => (free_space / 2, LayoutUnit::ZERO),
-    ContentDistribution::SpaceAround => (free_space / count / 2, free_space / count),
-    ContentDistribution::SpaceEvenly => (free_space / (count + 1), free_space / (count + 1)),
+  let (start, between) = match value {
+    JustifyContent::Center => (free_space / 2, zero),
+    JustifyContent::End | JustifyContent::FlexEnd | JustifyContent::FlowEnd => (free_space, zero),
+    _ if free_space < zero => (zero, zero),
+    JustifyContent::SpaceBetween if count > 1 => (zero, free_space / (count - 1)),
+    JustifyContent::SpaceAround if count < 1 => (free_space / 2, zero),
+    JustifyContent::SpaceAround => (free_space / count / 2, free_space / count),
+    JustifyContent::SpaceEvenly => (free_space / (count + 1), free_space / (count + 1)),
+    _ => (zero, zero),
   };
 
   (start, tracks.gutter + between)

@@ -8,6 +8,7 @@
 #[cfg(not(feature = "fragmentation"))]
 use std::{
   iter::{Repeat, Zip, repeat},
+  marker::PhantomData,
   ops::Range,
 };
 use std::{mem::take, rc::Rc};
@@ -37,9 +38,9 @@ use crate::{
 
 /// The children a fragment lays out, by index, with the tokens they resume at.
 #[cfg(feature = "fragmentation")]
-type ChildEntries = BlockChildIterator;
+type ChildEntries<'t> = BlockChildIterator<'t>;
 #[cfg(not(feature = "fragmentation"))]
-type ChildEntries = Zip<Range<usize>, Repeat<ChildBreakToken>>;
+type ChildEntries<'t> = Zip<Range<usize>, Repeat<ChildBreakToken<'t>>>;
 
 /// One layout of one box in one space.
 pub(crate) struct LayoutFrame<'t, 'r> {
@@ -48,12 +49,12 @@ pub(crate) struct LayoutFrame<'t, 'r> {
   pub(crate) space: &'t ConstraintSpace,
   pub(crate) style: &'r LayoutStyle,
   #[cfg_attr(not(feature = "fragmentation"), allow(dead_code))]
-  pub(crate) input: &'t FragmentationLayoutInput,
+  pub(crate) input: &'t FragmentationLayoutInput<'t>,
   pub(crate) children: Vec<PlacedChild>,
   /// The out-of-flow boxes found so far, for this box or one around it to lay out.
   pub(crate) out_of_flow: Vec<OutOfFlowCandidate>,
   #[cfg(feature = "fragmentation")]
-  pub(crate) builder: BoxFragmentBuilder,
+  pub(crate) builder: BoxFragmentBuilder<'t>,
 }
 
 impl<'t, 'r> LayoutFrame<'t, 'r> {
@@ -61,13 +62,13 @@ impl<'t, 'r> LayoutFrame<'t, 'r> {
     tree: &'t mut LayoutTree<'r>,
     node: BoxId,
     space: &'t ConstraintSpace,
-    input: &'t FragmentationLayoutInput,
+    input: &'t FragmentationLayoutInput<'t>,
   ) -> Self {
     let style = tree.layout_style(node);
 
     Self {
       #[cfg(feature = "fragmentation")]
-      builder: BoxFragmentBuilder::new(node, space, style, input.break_token.clone()),
+      builder: BoxFragmentBuilder::new(node, space, style, input.break_token),
       tree,
       node,
       space,
@@ -84,7 +85,7 @@ impl<'t, 'r> LayoutFrame<'t, 'r> {
     tree: &mut LayoutTree<'r>,
     node: BoxId,
     space: &ConstraintSpace,
-    input: &FragmentationLayoutInput,
+    input: &FragmentationLayoutInput<'_>,
     mut attempt: impl FnMut(LayoutFrame<'_, 'r>) -> LayoutResult,
   ) -> LayoutResult {
     let result = attempt(LayoutFrame::new(tree, node, space, input));
@@ -93,24 +94,25 @@ impl<'t, 'r> LayoutFrame<'t, 'r> {
     if result.status != LayoutStatus::Success {
       let mut result = result;
       let mut unfragmented = None;
-      let mut input = input.clone();
+      // What an attempt left to honor instead of the breakpoint of `input`.
+      let mut early_break = None;
 
       loop {
         match (result.status, result.break_info.early_break.take()) {
-          (LayoutStatus::NeedsEarlierBreak, Some(early_break)) => {
-            input.early_break = Some(early_break);
+          (LayoutStatus::NeedsEarlierBreak, Some(found)) => {
+            early_break = Some(Some(found));
           }
           (LayoutStatus::DisableFragmentation, _) => {
             unfragmented = Some(space.without_fragmentation());
-            input.early_break = None;
+            early_break = Some(None);
           }
           (
             LayoutStatus::NeedsRelayoutWithRowCrossSizeChanges
             | LayoutStatus::NeedsRelayoutAsLastTableBox,
             _,
           ) => {}
-          (_, early_break) => {
-            result.break_info.early_break = early_break;
+          (_, found) => {
+            result.break_info.early_break = found;
             return result;
           }
         }
@@ -118,7 +120,12 @@ impl<'t, 'r> LayoutFrame<'t, 'r> {
           tree,
           node,
           unfragmented.as_ref().unwrap_or(space),
-          &input,
+          &FragmentationLayoutInput {
+            early_break: early_break
+              .as_ref()
+              .map_or(input.early_break, Option::as_deref),
+            ..*input
+          },
         ));
       }
     }
@@ -134,7 +141,7 @@ impl<'t, 'r> LayoutFrame<'t, 'r> {
   pub(crate) fn place(
     &mut self,
     node: BoxId,
-    token: &ChildBreakToken,
+    token: ChildBreakToken<'_>,
     location: Point<LayoutUnit>,
     result: Rc<LayoutResult>,
   ) {
@@ -152,7 +159,7 @@ impl<'t, 'r> LayoutFrame<'t, 'r> {
   pub(crate) fn place_moved(
     &mut self,
     node: BoxId,
-    token: &ChildBreakToken,
+    token: ChildBreakToken<'_>,
     location: Point<LayoutUnit>,
     relative_offset: Point<LayoutUnit>,
     result: Rc<LayoutResult>,
@@ -243,7 +250,7 @@ impl<'t, 'r> LayoutFrame<'t, 'r> {
 
 /// How the box breaks over pages.
 #[cfg(feature = "fragmentation")]
-impl LayoutFrame<'_, '_> {
+impl<'t> LayoutFrame<'t, '_> {
   /// Starts the fragment of a box `inline_size` wide: whether it leaves its block-start border and
   /// padding out.
   pub(crate) fn begin(&mut self, border_padding: LogicalBoxStrut, inline_size: LayoutUnit) -> bool {
@@ -261,7 +268,7 @@ impl LayoutFrame<'_, '_> {
 
   /// Whether an earlier fragment of the box broke inside it.
   pub(crate) fn is_resuming(&self) -> bool {
-    is_break_inside(self.input.break_token.as_deref())
+    is_break_inside(self.input.break_token.map(Rc::as_ref))
   }
 
   /// Whether the box goes on in a later fragment.
@@ -274,12 +281,11 @@ impl LayoutFrame<'_, '_> {
     self
       .input
       .break_token
-      .as_deref()
       .is_none_or(|token| !is_break_inside(Some(token)) || token.has_unpositioned_list_marker)
   }
 
   pub(crate) fn fragment_index(&self) -> usize {
-    Self::child_fragment_index(&self.input.break_token)
+    Self::child_fragment_index(self.input.break_token)
   }
 
   pub(crate) fn previously_consumed_block_size(&self) -> LayoutUnit {
@@ -322,36 +328,36 @@ impl LayoutFrame<'_, '_> {
   }
 
   /// What the algorithm kept in an earlier fragment for this one.
-  pub(crate) fn resumed_data(&self) -> Option<&BreakTokenAlgorithmData> {
-    let token = self.input.break_token.as_deref()?;
+  pub(crate) fn resumed_data(&self) -> Option<&'t BreakTokenAlgorithmData> {
+    let token = self.input.break_token?;
 
     is_break_inside(Some(token)).then_some(token.algorithm_data.as_ref()?)
   }
 
   /// Blink's `BlockChildIterator` over the box's in-flow `children`.
-  pub(crate) fn entries<T>(&self, children: &[T], node: impl Fn(&T) -> BoxId) -> ChildEntries {
-    let token = self
-      .tree
-      .without_out_of_flow_tokens(self.input.break_token.as_ref());
-
-    BlockChildIterator::new(children, node, token.as_deref())
+  pub(crate) fn entries<T>(&self, children: &[T], node: impl Fn(&T) -> BoxId) -> ChildEntries<'t> {
+    BlockChildIterator::new(
+      children,
+      node,
+      self.input.break_token.map(Rc::as_ref),
+      |child| !self.tree.layout_style(child).is_out_of_flow(),
+    )
   }
 
-  pub(crate) fn child_fragment_index(token: &ChildBreakToken) -> usize {
-    fragment_index(token.as_deref())
+  pub(crate) fn child_fragment_index(token: ChildBreakToken<'_>) -> usize {
+    fragment_index(token.map(Rc::as_ref))
   }
 
   /// The block size a child resumed at `token` took on earlier pages, none for one that starts.
-  pub(crate) fn consumed_by_child(token: &ChildBreakToken) -> Option<LayoutUnit> {
+  pub(crate) fn consumed_by_child(token: ChildBreakToken<'_>) -> Option<LayoutUnit> {
     token
-      .as_deref()
       .filter(|token| is_break_inside(Some(token)))
       .map(|token| token.consumed_block_size)
   }
 
   /// Whether a child resumed at `token` ended on an earlier page and only overflows into this one.
-  pub(crate) fn is_child_at_block_end(token: &ChildBreakToken) -> bool {
-    token.as_deref().is_some_and(|token| token.is_at_block_end)
+  pub(crate) fn is_child_at_block_end(token: ChildBreakToken<'_>) -> bool {
+    token.is_some_and(|token| token.is_at_block_end)
   }
 
   /// Whether the breakpoint to honor is the one before `child`, or before the next line as `None`,
@@ -361,7 +367,6 @@ impl LayoutFrame<'_, '_> {
     let is_target = self
       .input
       .early_break
-      .as_deref()
       .is_some_and(|early_break| self.builder.is_early_break_target(early_break, child));
 
     if is_target {
@@ -400,10 +405,9 @@ impl LayoutFrame<'_, '_> {
     &mut self,
     child: BoxId,
     space: &ConstraintSpace,
-    token: &ChildBreakToken,
+    token: ChildBreakToken<'_>,
   ) -> Rc<LayoutResult> {
-    let input =
-      fragmentation_layout_input_for_child(child, token.clone(), self.input.early_break.as_deref());
+    let input = fragmentation_layout_input_for_child(child, token, self.input.early_break);
 
     self.tree.layout_fragment(child, space, &input)
   }
@@ -471,7 +475,7 @@ impl LayoutFrame<'_, '_> {
 
 /// The same frame where nothing breaks.
 #[cfg(not(feature = "fragmentation"))]
-impl LayoutFrame<'_, '_> {
+impl<'t> LayoutFrame<'t, '_> {
   pub(crate) fn begin(&mut self, _: LogicalBoxStrut, _: LayoutUnit) -> bool {
     false
   }
@@ -516,19 +520,19 @@ impl LayoutFrame<'_, '_> {
     None
   }
 
-  pub(crate) fn entries<T>(&self, children: &[T], _: impl Fn(&T) -> BoxId) -> ChildEntries {
-    (0..children.len()).zip(repeat(()))
+  pub(crate) fn entries<T>(&self, children: &[T], _: impl Fn(&T) -> BoxId) -> ChildEntries<'t> {
+    (0..children.len()).zip(repeat(PhantomData))
   }
 
-  pub(crate) fn child_fragment_index((): &ChildBreakToken) -> usize {
+  pub(crate) fn child_fragment_index(_: ChildBreakToken<'_>) -> usize {
     0
   }
 
-  pub(crate) fn consumed_by_child((): &ChildBreakToken) -> Option<LayoutUnit> {
+  pub(crate) fn consumed_by_child(_: ChildBreakToken<'_>) -> Option<LayoutUnit> {
     None
   }
 
-  pub(crate) fn is_child_at_block_end((): &ChildBreakToken) -> bool {
+  pub(crate) fn is_child_at_block_end(_: ChildBreakToken<'_>) -> bool {
     false
   }
 
@@ -552,7 +556,7 @@ impl LayoutFrame<'_, '_> {
     &mut self,
     child: BoxId,
     space: &ConstraintSpace,
-    (): &ChildBreakToken,
+    _: ChildBreakToken<'_>,
   ) -> Rc<LayoutResult> {
     self.tree.layout(child, space)
   }

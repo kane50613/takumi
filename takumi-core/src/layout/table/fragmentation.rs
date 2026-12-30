@@ -37,11 +37,11 @@ pub(super) struct RepeatedSections {
 }
 
 #[cfg(feature = "fragmentation")]
-impl TableLayoutAlgorithm<'_, '_> {
+impl<'t> TableLayoutAlgorithm<'t, '_> {
   /// What the table's last fragment left for this one.
-  pub(super) fn resumed(&self) -> Option<Rc<TableBreakTokenData>> {
+  pub(super) fn resumed(&self) -> Option<&'t TableBreakTokenData> {
     match self.frame.resumed_data()? {
-      BreakTokenAlgorithmData::Table(data) => Some(Rc::clone(data)),
+      BreakTokenAlgorithmData::Table(data) => Some(data),
       _ => None,
     }
   }
@@ -57,7 +57,7 @@ impl TableLayoutAlgorithm<'_, '_> {
 
   /// The monolithic overflow an earlier page pushed into this one.
   pub(super) fn monolithic_overflow(&self) -> LayoutUnit {
-    let token = self.frame.input.break_token.as_deref();
+    let token = self.frame.input.break_token.map(Rc::as_ref);
 
     token.map_or(LayoutUnit::ZERO, |token| token.monolithic_overflow)
   }
@@ -68,7 +68,7 @@ impl TableLayoutAlgorithm<'_, '_> {
   /// starts on the table box's first page.
   pub(super) fn repeated_sections(
     &self,
-    entries: &[(usize, ChildBreakToken)],
+    entries: &[(usize, ChildBreakToken<'_>)],
     data: &TableConstraintSpaceData,
     has_entered_table_box: bool,
   ) -> RepeatedSections {
@@ -85,7 +85,7 @@ impl TableLayoutAlgorithm<'_, '_> {
         continue;
       };
 
-      if !(is_header || self.structure.is_footer(child)) || is_break_inside(token.as_deref()) {
+      if !(is_header || self.structure.is_footer(child)) || is_break_inside(token.map(Rc::as_ref)) {
         continue;
       }
 
@@ -94,7 +94,7 @@ impl TableLayoutAlgorithm<'_, '_> {
       let starts_repeating =
         !has_entered_table_box && block_size <= max_block_size && break_inside.avoids_page_break();
 
-      if !starts_repeating && !Self::is_repeated(token) {
+      if !starts_repeating && !Self::is_repeated(*token) {
         continue;
       }
       if is_header {
@@ -127,7 +127,7 @@ impl TableLayoutAlgorithm<'_, '_> {
     &mut self,
     section: BoxId,
     space: &mut ConstraintSpace,
-    token: &ChildBreakToken,
+    token: ChildBreakToken<'_>,
     may_repeat_again: bool,
   ) -> Rc<LayoutResult> {
     space.should_repeat = may_repeat_again;
@@ -135,11 +135,11 @@ impl TableLayoutAlgorithm<'_, '_> {
     self
       .frame
       .tree
-      .lay_out_repeatable_root(section, space, token.as_deref())
+      .lay_out_repeatable_root(section, space, token.map(Rc::as_ref))
   }
 
-  pub(super) fn is_repeated(token: &ChildBreakToken) -> bool {
-    token.as_deref().is_some_and(|token| token.is_repeated)
+  pub(super) fn is_repeated(token: ChildBreakToken<'_>) -> bool {
+    token.is_some_and(|token| token.is_repeated)
   }
 
   /// Whether a layout that ended with `status` found that the table box ends in its fragment.
@@ -152,7 +152,7 @@ impl TableLayoutAlgorithm<'_, '_> {
   pub(super) fn finish_children(
     &mut self,
     data: &Rc<TableConstraintSpaceData>,
-    mut entries: &[(usize, ChildBreakToken)],
+    mut entries: &[(usize, ChildBreakToken<'_>)],
     pending_footer: Option<(Point<LayoutUnit>, LayoutUnit)>,
     has_entered_non_repeated_section: bool,
   ) -> bool {
@@ -209,7 +209,7 @@ impl TableLayoutAlgorithm<'_, '_> {
   fn add_pending_repeated_footer(
     &mut self,
     data: &Rc<TableConstraintSpaceData>,
-    entries: &[(usize, ChildBreakToken)],
+    entries: &[(usize, ChildBreakToken<'_>)],
     mut location: Point<LayoutUnit>,
     footer_block_size: LayoutUnit,
     has_entered_non_repeated_section: bool,
@@ -230,18 +230,18 @@ impl TableLayoutAlgorithm<'_, '_> {
       }
 
       let mut space = data.space(self.frame.space, TablePart::Section(section));
-      let result = self.lay_out_repeated_section(node, &mut space, token, true);
+      let result = self.lay_out_repeated_section(node, &mut space, *token, true);
       let builder = &mut self.frame.builder;
       let child = Some((node, self.frame.tree.layout_style(node)));
       let appeal = BreakAppeal::LastResort;
-      let fits = token.as_deref().is_some_and(|token| !token.is_break_before)
+      let fits = token.is_some_and(|token| !token.is_break_before)
         // The builder stays as the sections left it.
         || builder
           .clone()
           .move_past_breakpoint(child, &result, location.y, appeal);
 
       if fits {
-        self.frame.place(node, token, location, result);
+        self.frame.place(node, *token, location, result);
       } else {
         builder.break_before_child(child, Some(&result), appeal, false);
       }
@@ -260,8 +260,8 @@ impl TableLayoutAlgorithm<'_, '_> {
 
 /// A table that never breaks repeats nothing.
 #[cfg(not(feature = "fragmentation"))]
-impl TableLayoutAlgorithm<'_, '_> {
-  pub(super) fn resumed(&self) -> Option<Rc<TableBreakTokenData>> {
+impl<'t> TableLayoutAlgorithm<'t, '_> {
+  pub(super) fn resumed(&self) -> Option<&'t TableBreakTokenData> {
     None
   }
 
@@ -279,7 +279,7 @@ impl TableLayoutAlgorithm<'_, '_> {
 
   pub(super) fn repeated_sections(
     &self,
-    _: &[(usize, ChildBreakToken)],
+    _: &[(usize, ChildBreakToken<'_>)],
     _: &TableConstraintSpaceData,
     _: bool,
   ) -> RepeatedSections {
@@ -292,13 +292,13 @@ impl TableLayoutAlgorithm<'_, '_> {
     &mut self,
     section: BoxId,
     space: &mut ConstraintSpace,
-    (): &ChildBreakToken,
+    _: ChildBreakToken<'_>,
     _: bool,
   ) -> Rc<LayoutResult> {
     self.frame.tree.layout(section, space)
   }
 
-  pub(super) fn is_repeated((): &ChildBreakToken) -> bool {
+  pub(super) fn is_repeated(_: ChildBreakToken<'_>) -> bool {
     false
   }
 
@@ -309,7 +309,7 @@ impl TableLayoutAlgorithm<'_, '_> {
   pub(super) fn finish_children(
     &mut self,
     _: &Rc<TableConstraintSpaceData>,
-    entries: &[(usize, ChildBreakToken)],
+    entries: &[(usize, ChildBreakToken<'_>)],
     _: Option<(Point<LayoutUnit>, LayoutUnit)>,
     _: bool,
   ) -> bool {

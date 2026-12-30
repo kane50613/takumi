@@ -11,40 +11,25 @@ use super::{
   tracks::{GridTracks, TrackProperties},
 };
 use crate::{
-  layout::{constraint_space::AutoSizeBehavior, layout_style::LayoutStyle, tree::BoxId},
+  layout::{
+    alignment::{Alignment, Edge},
+    constraint_space::AutoSizeBehavior,
+    layout_style::LayoutStyle,
+    tree::BoxId,
+  },
   layout_unit::LayoutUnit,
   style::AlignItems,
 };
 
-/// Blink's `AxisEdge`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum AxisEdge {
-  Start,
-  Center,
-  End,
-  FirstBaseline,
-}
-
-impl AxisEdge {
-  /// Where a box `free_space` smaller than its container sits in it.
-  pub(super) fn offset(self, free_space: LayoutUnit) -> LayoutUnit {
-    match self {
-      Self::Start | Self::FirstBaseline => LayoutUnit::ZERO,
-      Self::Center => free_space / 2,
-      Self::End => free_space,
-    }
-  }
-}
-
 /// How an item aligns in one axis, from Blink's `AxisEdgeFromItemPosition`.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct Alignment {
-  pub(super) edge: AxisEdge,
-  pub(super) auto_behavior: AutoSizeBehavior,
-  pub(super) is_overflow_safe: bool,
+pub(super) struct ItemAlignment {
+  pub(super) alignment: Alignment,
+  is_baseline: bool,
+  auto_behavior: AutoSizeBehavior,
 }
 
-impl Alignment {
+impl ItemAlignment {
   /// A box styled `style` in the grid styled `grid`.
   pub(super) fn new(
     axis: Axis,
@@ -56,9 +41,9 @@ impl Alignment {
     // A subgridded axis stretches to its area from the start.
     if is_subgridded {
       return Self {
-        edge: AxisEdge::Start,
+        alignment: Alignment::safe(Edge::Start),
+        is_baseline: false,
         auto_behavior: AutoSizeBehavior::StretchImplicit,
-        is_overflow_safe: true,
       };
     }
 
@@ -84,49 +69,31 @@ impl Alignment {
 
     if !style.is_out_of_flow() {
       let edge = match (margins.0.is_auto(), margins.1.is_auto()) {
-        (true, true) => Some(AxisEdge::Center),
-        (true, false) => Some(AxisEdge::End),
-        (false, true) => Some(AxisEdge::Start),
+        (true, true) => Some(Edge::Center),
+        (true, false) => Some(Edge::End),
+        (false, true) => Some(Edge::Start),
         (false, false) => None,
       };
 
       if let Some(edge) = edge {
         return Self {
-          edge,
+          alignment: Alignment::safe(edge),
+          is_baseline: false,
           auto_behavior: AutoSizeBehavior::FitContent,
-          is_overflow_safe: true,
         };
       }
     }
 
     // An item's own block axis is its grid's. Its inline axis may run the other way.
-    let flips = axis == Axis::Columns && style.direction != grid.direction;
-    let (edge, is_overflow_safe) = match value {
-      AlignItems::Normal | AlignItems::Stretch | AlignItems::Start | AlignItems::FlexStart => {
-        (AxisEdge::Start, false)
-      }
-      AlignItems::SafeStart | AlignItems::SafeFlexStart => (AxisEdge::Start, true),
-      AlignItems::End | AlignItems::FlexEnd => (AxisEdge::End, false),
-      AlignItems::SafeEnd | AlignItems::SafeFlexEnd => (AxisEdge::End, true),
-      AlignItems::Center => (AxisEdge::Center, false),
-      AlignItems::SafeCenter => (AxisEdge::Center, true),
-      AlignItems::Baseline => (AxisEdge::FirstBaseline, false),
-      AlignItems::SelfStart if !flips => (AxisEdge::Start, false),
-      AlignItems::SelfEnd if flips => (AxisEdge::Start, false),
-      AlignItems::SelfStart | AlignItems::SelfEnd => (AxisEdge::End, false),
-      AlignItems::SafeSelfStart if !flips => (AxisEdge::Start, true),
-      AlignItems::SafeSelfEnd if flips => (AxisEdge::Start, true),
-      AlignItems::SafeSelfStart | AlignItems::SafeSelfEnd => (AxisEdge::End, true),
-    };
-
+    let is_flipped = axis == Axis::Columns && style.direction != grid.direction;
     Self {
-      edge,
+      alignment: value.alignment(is_flipped),
+      is_baseline: value == AlignItems::Baseline,
       auto_behavior: match value {
         AlignItems::Stretch => AutoSizeBehavior::StretchExplicit,
         AlignItems::Normal if !is_replaced => AutoSizeBehavior::StretchImplicit,
         _ => AutoSizeBehavior::FitContent,
       },
-      is_overflow_safe,
     }
   }
 }
@@ -147,7 +114,7 @@ pub(super) fn subgridded_axes(style: &LayoutStyle, is_replaced: bool) -> Axes<bo
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct ItemAxis {
   pub(super) span: GridSpan,
-  alignment: Alignment,
+  alignment: ItemAlignment,
   /// Whether the item asks for its baseline and cannot take part in aligning it.
   falls_back: bool,
   pub(super) is_subgridded: bool,
@@ -162,17 +129,9 @@ pub(super) struct ItemAxis {
 }
 
 impl ItemAxis {
-  /// The edge a baseline-aligned item falls back to is the start, which overflows safely.
-  pub(super) fn edge(&self) -> AxisEdge {
-    if self.falls_back {
-      AxisEdge::Start
-    } else {
-      self.alignment.edge
-    }
-  }
-
-  pub(super) fn is_overflow_safe(&self) -> bool {
-    self.falls_back || self.alignment.is_overflow_safe
+  /// How far into `free_space` the item sits, unless it aligns its baseline.
+  pub(super) fn offset(&self, free_space: LayoutUnit) -> LayoutUnit {
+    self.alignment.alignment.offset(free_space)
   }
 
   pub(super) fn auto_behavior(&self) -> AutoSizeBehavior {
@@ -180,11 +139,11 @@ impl ItemAxis {
   }
 
   pub(super) fn asks_for_baseline(&self) -> bool {
-    self.alignment.edge == AxisEdge::FirstBaseline
+    self.alignment.is_baseline
   }
 
   pub(super) fn aligns_baseline(&self) -> bool {
-    self.edge() == AxisEdge::FirstBaseline
+    self.alignment.is_baseline && !self.falls_back
   }
 
   pub(super) fn spans(&self, tracks: TrackProperties) -> bool {
@@ -252,7 +211,7 @@ impl GridItem {
       node,
       axes: Axes::of(|axis| ItemAxis {
         span: GridSpan::default(),
-        alignment: Alignment::new(axis, style, grid, is_replaced, subgridded[axis]),
+        alignment: ItemAlignment::new(axis, style, grid, is_replaced, subgridded[axis]),
         falls_back: false,
         is_subgridded: subgridded[axis],
         // A subgrid acts as if it were empty in the axes it subgrids, its items sizing the tracks.

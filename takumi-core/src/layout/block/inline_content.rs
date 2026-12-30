@@ -91,7 +91,7 @@ impl<'a, 'r> InlineChild<'a, 'r> {
       self.node,
       self.items_data,
       space,
-      self.break_token.clone(),
+      self.break_token.as_ref(),
       &mut self.context,
       atomic_inline,
     )
@@ -330,7 +330,7 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
 
     self.place(
       marker,
-      &ChildBreakToken::default(),
+      ChildBreakToken::default(),
       result,
       LogicalOffset::new(inline_offset, block_offset),
     );
@@ -368,7 +368,7 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
   pub(super) fn add_baselines_of(
     &mut self,
     child: BoxId,
-    data: &ChildData<'r>,
+    data: &ChildData<'_, 'r>,
     result: &LayoutResult,
     block_offset: LayoutUnit,
   ) {

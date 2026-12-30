@@ -11,7 +11,7 @@ use crate::{
     early_break::EarlyBreak,
     fragmentation_layout_input::ChildBreakToken,
     fragmentation_utils::{adjust_margins_for_fragmentation, is_break_inside},
-    inline::inline_layout_algorithm::LineBoxFragment,
+    inline::{inline_break_token::InlineBreakToken, inline_layout_algorithm::LineBoxFragment},
     layout_result::{LayoutResult, LayoutStatus},
     logical_rect::LogicalBoxStrut,
     margin_strut::MarginStrut,
@@ -35,7 +35,7 @@ pub(super) struct BreaksBetween {
 impl<'r> BlockLayoutAlgorithm<'_, 'r> {
   /// The part of Blink's `Layout` that sets the margins up for a resumed fragment.
   pub(super) fn start_page(&mut self) {
-    let Some(token) = self.frame.input.break_token.as_deref() else {
+    let Some(token) = self.frame.input.break_token else {
       return;
     };
 
@@ -89,11 +89,11 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
   /// monolithic overflow pushes it down.
   pub(super) fn resume_margins(
     &self,
-    token: &ChildBreakToken,
+    token: ChildBreakToken<'_>,
     margins: &mut LogicalBoxStrut,
     margin_strut: &mut MarginStrut,
   ) -> LayoutUnit {
-    let Some(token) = token.as_deref() else {
+    let Some(token) = token else {
       return LayoutUnit::ZERO;
     };
 
@@ -116,12 +116,16 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
       .frame
       .input
       .break_token
-      .as_deref()
       .map_or(LayoutUnit::ZERO, |token| token.monolithic_overflow)
   }
 
   /// What Blink's `FragmentBuilder::PropagateFromFragment` reads off a line.
-  pub(super) fn add_line(&mut self, line: &LineBoxFragment<'_, 'r>, block_offset: LayoutUnit) {
+  pub(super) fn add_line(
+    &mut self,
+    line: &LineBoxFragment<'_, 'r>,
+    break_token: &Option<InlineBreakToken>,
+    block_offset: LayoutUnit,
+  ) {
     if !self.frame.space.has_block_fragmentation() {
       return;
     }
@@ -144,13 +148,13 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
       self
         .frame
         .builder
-        .add_line(line.break_token.clone(), line.is_empty_line_box);
+        .add_line(break_token.clone(), line.is_empty_line_box);
     }
   }
 
   /// Where a resumed box's lines start, or `false` when they ended on an earlier page.
   pub(super) fn resume_lines(&self, inline_child: &mut InlineChild<'_, 'r>) -> bool {
-    let Some(token) = self.frame.input.break_token.as_deref() else {
+    let Some(token) = self.frame.input.break_token else {
       return true;
     };
 
@@ -196,7 +200,7 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
   /// where it is one.
   pub(super) fn breaks_before_inflow(
     &mut self,
-    data: &ChildData<'r>,
+    data: &ChildData<'_, 'r>,
     result: &LayoutResult,
     line: Option<&LineBoxFragment<'_, 'r>>,
     bfc_block_offset: Option<LayoutUnit>,
@@ -231,7 +235,7 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
   /// out as `result` at `bfc_block_offset`.
   pub(super) fn breaks_before(
     &mut self,
-    data: &ChildData<'r>,
+    data: &ChildData<'_, 'r>,
     result: &LayoutResult,
     bfc_block_offset: LayoutUnit,
     is_separated_by_floats: bool,

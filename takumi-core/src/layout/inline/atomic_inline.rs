@@ -120,7 +120,7 @@ impl<'r> AtomicInlineLayout<'r> for BoxAtomicInline<'_, 'r> {
 
   fn layout_float(
     &mut self,
-    render_node: BoxRef<'r>,
+    render_node: BoxRef<'_>,
     space: &ConstraintSpace,
     input: &FragmentationLayoutInput,
   ) -> Rc<BoxLayoutResult> {
@@ -130,12 +130,14 @@ impl<'r> AtomicInlineLayout<'r> for BoxAtomicInline<'_, 'r> {
   }
 
   #[cfg(feature = "fragmentation")]
-  fn setup_float_for_fragmentation(
+  fn setup_float_for_fragmentation<'f>(
     &mut self,
-    unpositioned_float: &mut UnpositionedFloat<'r>,
+    unpositioned_float: &mut UnpositionedFloat<'f>,
     space: &ConstraintSpace,
-    input: &FragmentationLayoutInput,
-  ) {
+    input: &FragmentationLayoutInput<'f>,
+  ) where
+    'r: 'f,
+  {
     let Some(block_fragmentation) = space.block_fragmentation else {
       return;
     };
@@ -144,7 +146,7 @@ impl<'r> AtomicInlineLayout<'r> for BoxAtomicInline<'_, 'r> {
     unpositioned_float.fragmentation = Some(FloatFragmentation {
       node,
       style: self.tree.layout_style(node),
-      break_token: input.break_token.clone(),
+      break_token: input.break_token,
       fragmentainer_block_size: block_fragmentation.fragmentainer_block_size,
       fragmentainer_offset_at_bfc: block_fragmentation.fragmentainer_offset
         - space.expected_bfc_block_offset(),

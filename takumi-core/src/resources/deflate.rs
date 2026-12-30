@@ -32,7 +32,8 @@ pub const ZLIB_HEADER: [u8; 2] = [0x78, 0x9C];
 pub struct Search {
   /// A match of this length makes the search for a better one after it four times shorter.
   pub good: usize,
-  /// A match of this length is taken without looking for a better one after it.
+  /// A match of this length is taken without looking for a better one after it, unless a run starts
+  /// there. Four, the shortest match, never looks.
   pub lazy: usize,
   /// A match of this length ends the search.
   pub nice: usize,
@@ -124,12 +125,8 @@ impl Deflate {
     self.out.align();
 
     // Far enough from the positions of this stream that none of them is in the window.
-    self.base = self.position(self.input.len());
-    if self.base > u32::MAX / 2 {
-      self.head.fill(0);
-      self.base = 1;
-    }
-    self.start = self.base;
+    self.start = self.position(self.input.len());
+    self.advance(self.input.len());
     self.input.clear();
     self.at = 0;
     self.block_start = Some(0);
@@ -140,13 +137,28 @@ impl Deflate {
     self.base + at as u32
   }
 
+  /// Moves the position of `input[0]` on by `by`, and all positions back before they overflow.
+  fn advance(&mut self, by: usize) {
+    self.base += by as u32;
+    if self.base > u32::MAX / 2 {
+      // Whole windows, so that each position keeps its place in `previous`.
+      let back = (self.base - 1) / WINDOW as u32 * WINDOW as u32;
+
+      for position in self.head.iter_mut().chain(self.previous.iter_mut()) {
+        *position = position.saturating_sub(back);
+      }
+      self.base -= back;
+      self.start = self.start.saturating_sub(back).max(1);
+    }
+  }
+
   /// Drops what is behind the window, once it is worth the move.
   fn slide(&mut self) {
     let gone = self.at.saturating_sub(WINDOW + 1);
 
     if gone > 2 * WINDOW {
       self.input.drain(..gone);
-      self.base += gone as u32;
+      self.advance(gone);
       self.at -= gone;
       self.block_start = self.block_start.and_then(|start| start.checked_sub(gone));
     }
@@ -198,7 +210,14 @@ impl Deflate {
         continue;
       };
 
-      if held.length < self.search.lazy {
+      let starts_run = candidate == self.position(at) - 1;
+      let lazy = if starts_run && self.search.lazy > MIN_MATCH {
+        MAX_MATCH
+      } else {
+        self.search.lazy
+      };
+
+      if held.length < lazy {
         let found = self.longest(at, candidate, held.length);
 
         if found.length > held.length {
@@ -944,6 +963,24 @@ mod tests {
       let adler = adler32_combine(adler32(1, first), adler32(1, second), second.len() as u64);
       assert_eq!(adler, adler32(1, &data));
       assert!(inflated(&body, adler) == data, "round {round}");
+    }
+  }
+
+  #[test]
+  fn positions_that_start_over_change_nothing() {
+    let data = sample(&mut 0x1234_5678_9ABC_DEF1, 400_000);
+
+    for search in SEARCHES {
+      let mut fresh = Deflate::new(search);
+      let mut old = Deflate::new(search);
+
+      old.base = u32::MAX / 2 - 200_000;
+      old.start = old.base;
+      for deflate in [&mut fresh, &mut old] {
+        deflate.push(&data);
+      }
+      assert!(old.base <= WINDOW as u32 + data.len() as u32);
+      assert!(old.finish(true) == fresh.finish(true));
     }
   }
 
