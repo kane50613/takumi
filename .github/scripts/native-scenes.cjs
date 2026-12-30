@@ -3,87 +3,87 @@ const box = (style, children = []) => ({
   style: { width: "100%", height: "100%", ...style },
   children,
 });
-const text = (s, style = {}) => ({
+const text = (content, style = {}) => ({
   type: "text",
-  text: s,
+  text: content,
   style: { fontSize: 48, ...style },
 });
+// A document draws many lines of text but rarely uses every gradient direction.
+const weights = { graphics: 1, text: 3, layout: 3, documents: 3 };
 const cases = {};
-const add = (k, node, format = "raw") => {
-  cases[`${k} ${format}`] = [node, { width: 1200, height: 630, format }];
+const add = (name, node, format = "raw", weight = weights.graphics) => {
+  cases[`${name} ${format}`] = [node, { width: 1200, height: 630, format }, weight];
 };
-const C = "#dbf4ff, #fff1f1",
-  T = "rgba(0,124,240,.6), rgba(255,0,128,.2)",
-  M = "red, yellow 20%, lime 45%, blue 70%, red";
-const repeating = {
-  two: "#dbf4ff, #a0c0ff 40px",
-  alpha: "rgba(0,124,240,.6), rgba(255,0,128,.2) 40px",
-  many: "red, yellow 8px, lime 18px, blue 28px, red 40px",
-  hard: "#dbf4ff 0 20px, #a0c0ff 20px 40px",
-};
-for (const [n, c] of Object.entries({
-  two: C,
-  alpha: T,
-  many: M,
-  hard: "red 50%, blue 50%",
-  oklch: null,
-})) {
-  for (const d of [
-    "to bottom",
-    "to top",
-    "to right",
-    "to left",
-    "to bottom right",
-    "30deg",
-    "135deg",
-    "200deg",
-  ]) {
+const twoStops = "#dbf4ff, #fff1f1";
+const translucent = "rgba(0,124,240,.6), rgba(255,0,128,.2)";
+const manyStops = "red, yellow 20%, lime 45%, blue 70%, red";
+const directions = [
+  "to bottom",
+  "to top",
+  "to right",
+  "to left",
+  "to bottom right",
+  "30deg",
+  "135deg",
+  "200deg",
+];
+const shapes = [
+  "radial-gradient(circle",
+  "radial-gradient(ellipse at top left",
+  "radial-gradient(closest-side",
+  "conic-gradient(from 0deg",
+  "conic-gradient(from 45deg at 30% 70%",
+];
+const repeatingShapes = [
+  "repeating-linear-gradient(to bottom",
+  "repeating-linear-gradient(45deg",
+  "repeating-radial-gradient(circle",
+];
+const palettes = [
+  ["two", twoStops, "#dbf4ff, #a0c0ff 40px"],
+  ["alpha", translucent, "rgba(0,124,240,.6), rgba(255,0,128,.2) 40px"],
+  ["many", manyStops, "red, yellow 8px, lime 18px, blue 28px, red 40px"],
+  ["hard", "red 50%, blue 50%", "#dbf4ff 0 20px, #a0c0ff 20px 40px"],
+  ["oklch", twoStops],
+];
+for (const [name, stops, repeatedStops] of palettes) {
+  const space = name === "oklch" ? " in oklch" : "";
+  for (const direction of directions) {
     add(
-      `linear ${d} ${n}`,
-      box({
-        backgroundImage: `linear-gradient(${d}${c ? "" : " in oklch"}, ${c ?? C})`,
-      }),
+      `linear ${direction} ${name}`,
+      box({ backgroundImage: `linear-gradient(${direction}${space}, ${stops})` }),
     );
   }
-  for (const f of [
-    "radial-gradient(circle",
-    "radial-gradient(ellipse at top left",
-    "radial-gradient(closest-side",
-    "conic-gradient(from 0deg",
-    "conic-gradient(from 45deg at 30% 70%",
-    "repeating-linear-gradient(to bottom",
-    "repeating-linear-gradient(45deg",
-    "repeating-radial-gradient(circle",
-  ]) {
-    if (c) {
-      add(
-        `${f} ${n}`,
-        box({
-          backgroundImage: `${f}, ${f.startsWith("repeating") ? repeating[n] : c})`,
-        }),
-      );
+  if (repeatedStops) {
+    for (const [variants, colors] of [
+      [shapes, stops],
+      [repeatingShapes, repeatedStops],
+    ]) {
+      for (const shape of variants) {
+        add(`${shape} ${name}`, box({ backgroundImage: `${shape}, ${colors})` }));
+      }
     }
   }
 }
-for (const s of ["40px 40px", "33.3% 25%", "1px 100%", "100% 1px"]) {
-  for (const d of ["to bottom", "to right"]) {
+for (const size of ["40px 40px", "33.3% 25%", "1px 100%", "100% 1px"]) {
+  for (const direction of ["to bottom", "to right"]) {
     add(
-      `tiled ${s} ${d}`,
+      `tiled ${size} ${direction}`,
       box({
-        backgroundImage: `linear-gradient(${d}, ${C})`,
-        backgroundSize: s,
+        backgroundImage: `linear-gradient(${direction}, ${twoStops})`,
+        backgroundSize: size,
       }),
     );
   }
 }
-const G = { backgroundImage: `linear-gradient(to bottom, ${C})` },
-  inner = (s) => box({ padding: 60, backgroundColor: "#fff" }, [box(s)]);
-for (const [k, s] of Object.entries({
+const vertical = { backgroundImage: `linear-gradient(to bottom, ${twoStops})` },
+  inner = (style) => box({ padding: 60, backgroundColor: "#fff" }, [box(style)]);
+for (const [name, style] of Object.entries({
   solid: { backgroundColor: "#246" },
   translucent: { backgroundColor: "#2468" },
-  radius: { ...G, borderRadius: 40 },
-  "radius one corner": { ...G, borderTopLeftRadius: 200 },
-  "radius ellipse": { ...G, borderRadius: "50%" },
+  radius: { ...vertical, borderRadius: 40 },
+  "radius one corner": { ...vertical, borderTopLeftRadius: 200 },
+  "radius ellipse": { ...vertical, borderRadius: "50%" },
   border: { border: "8px solid #345" },
   "border dashed": { border: "8px dashed #345" },
   "border dotted": { border: "8px dotted #345" },
@@ -103,31 +103,31 @@ for (const [k, s] of Object.entries({
     borderRadius: 40,
     boxShadow: "0 0 80px 10px rgba(0,0,0,.4)",
   },
-  opacity: { ...G, opacity: 0.5 },
-  rotate: { ...G, transform: "rotate(10deg)" },
-  "rotate 90": { ...G, transform: "rotate(90deg)" },
-  scale: { ...G, transform: "scale(.7)" },
-  skew: { ...G, transform: "skewX(12deg)" },
-  flip: { ...G, transform: "scaleX(-1)" },
-  "clip circle": { ...G, clipPath: "circle(40%)" },
-  "clip polygon": { ...G, clipPath: "polygon(50% 0, 100% 100%, 0 80%)" },
-  "clip inset": { ...G, clipPath: "inset(10% 20%)" },
+  opacity: { ...vertical, opacity: 0.5 },
+  rotate: { ...vertical, transform: "rotate(10deg)" },
+  "rotate 90": { ...vertical, transform: "rotate(90deg)" },
+  scale: { ...vertical, transform: "scale(.7)" },
+  skew: { ...vertical, transform: "skewX(12deg)" },
+  flip: { ...vertical, transform: "scaleX(-1)" },
+  "clip circle": { ...vertical, clipPath: "circle(40%)" },
+  "clip polygon": { ...vertical, clipPath: "polygon(50% 0, 100% 100%, 0 80%)" },
+  "clip inset": { ...vertical, clipPath: "inset(10% 20%)" },
   "mask down": {
-    ...G,
+    ...vertical,
     maskImage: "linear-gradient(to bottom, black, transparent)",
   },
   "mask right": {
-    ...G,
+    ...vertical,
     maskImage: "linear-gradient(to right, black, transparent)",
   },
   "mask radial": {
-    ...G,
+    ...vertical,
     maskImage: "radial-gradient(circle, black, transparent)",
   },
 })) {
-  add(`box ${k}`, inner(s));
+  add(`box ${name}`, inner(style));
 }
-for (const f of [
+for (const filter of [
   "blur(2px)",
   "blur(20px)",
   "grayscale(1)",
@@ -140,41 +140,26 @@ for (const f of [
   "opacity(.5)",
   "drop-shadow(0 8px 12px #0008)",
 ]) {
-  add(`filter ${f}`, inner({ ...G, filter: f }));
+  add(`filter ${filter}`, inner({ ...vertical, filter }));
   add(
-    `backdrop ${f}`,
-    box({ backgroundImage: `linear-gradient(45deg, ${M})`, padding: 80 }, [
-      box({ backdropFilter: f, backgroundColor: "#fff3" }),
+    `backdrop ${filter}`,
+    box({ backgroundImage: `linear-gradient(45deg, ${manyStops})`, padding: 80 }, [
+      box({ backdropFilter: filter, backgroundColor: "#fff3" }),
     ]),
   );
 }
-for (const m of [
-  "multiply",
-  "screen",
-  "overlay",
-  "darken",
-  "lighten",
-  "color-dodge",
-  "color-burn",
-  "hard-light",
-  "soft-light",
-  "difference",
-  "exclusion",
-  "hue",
-  "saturation",
-  "color",
-  "luminosity",
-  "plus-lighter",
-]) {
+const blendModes =
+  "multiply screen overlay darken lighten color-dodge color-burn hard-light soft-light difference exclusion hue saturation color luminosity plus-lighter";
+for (const mode of blendModes.split(" ")) {
   add(
-    `blend ${m}`,
-    box({ backgroundImage: `linear-gradient(45deg, ${M})` }, [
-      box({ backgroundColor: "#48c8", mixBlendMode: m }),
+    `blend ${mode}`,
+    box({ backgroundImage: `linear-gradient(45deg, ${manyStops})` }, [
+      box({ backgroundColor: "#48c8", mixBlendMode: mode }),
     ]),
   );
 }
-const L = "Sphinx of black quartz, judge my vow. ".repeat(24);
-for (const [k, s] of Object.entries({
+const paragraph = "Sphinx of black quartz, judge my vow. ".repeat(24);
+for (const [name, style] of Object.entries({
   plain: {},
   small: { fontSize: 14 },
   large: { fontSize: 160 },
@@ -188,7 +173,7 @@ for (const [k, s] of Object.entries({
   ellipsis: { lineClamp: 3, textOverflow: "ellipsis" },
   balance: { textWrap: "balance" },
   "clip down": {
-    ...G,
+    ...vertical,
     backgroundImage: "linear-gradient(to bottom, red, blue)",
     backgroundClip: "text",
     color: "transparent",
@@ -200,50 +185,57 @@ for (const [k, s] of Object.entries({
   },
   rotated: { transform: "rotate(8deg)" },
 })) {
-  add(`text ${k}`, box({ backgroundColor: "#fff" }, [text(L, s)]));
+  add(
+    `text ${name}`,
+    box({ backgroundColor: "#fff" }, [text(paragraph, style)]),
+    "raw",
+    weights.text,
+  );
 }
-for (const [n, s] of Object.entries({
+for (const [name, style] of Object.entries({
   grid: { display: "grid", gridTemplateColumns: "repeat(12, 1fr)", gap: 4 },
   flex: { display: "flex", flexWrap: "wrap", gap: 4 },
   block: { display: "block" },
 })) {
   add(
-    `layout ${n}`,
+    `layout ${name}`,
     box(
-      s,
-      Array.from({ length: 240 }, (_, i) => ({
+      style,
+      Array.from({ length: 240 }, (_, index) => ({
         type: "container",
         style: {
           width: 80,
           height: 24,
-          backgroundColor: `hsl(${i * 7}, 60%, 60%)`,
+          backgroundColor: `hsl(${index * 7}, 60%, 60%)`,
         },
-        children: [text(String(i), { fontSize: 12 })],
+        children: [text(String(index), { fontSize: 12 })],
       })),
     ),
+    "raw",
+    weights.layout,
   );
 }
 // what each encoder sees: flat, smooth in each direction, text, noise-like
-const E = {
+const encoderScenes = {
   flat: box({ backgroundColor: "#246" }),
-  down: box(G),
-  right: box({ backgroundImage: `linear-gradient(to right, ${C})` }),
-  diagonal: box({ backgroundImage: `linear-gradient(135deg, ${M})` }),
-  radial: box({ backgroundImage: `radial-gradient(circle, ${M})` }),
-  text: box({ backgroundColor: "#fff" }, [text(L)]),
+  down: box(vertical),
+  right: box({ backgroundImage: `linear-gradient(to right, ${twoStops})` }),
+  diagonal: box({ backgroundImage: `linear-gradient(135deg, ${manyStops})` }),
+  radial: box({ backgroundImage: `radial-gradient(circle, ${manyStops})` }),
+  text: box({ backgroundColor: "#fff" }, [text(paragraph)]),
   "text on gradient": box({ backgroundImage: "linear-gradient(to bottom right, #f48120, #000)" }, [
-    text(L, { color: "#fff" }),
+    text(paragraph, { color: "#fff" }),
   ]),
   alpha: box({}, [
     box({
-      backgroundImage: `linear-gradient(to bottom, ${T})`,
+      backgroundImage: `linear-gradient(to bottom, ${translucent})`,
       borderRadius: 80,
     }),
   ]),
 };
-for (const [k, n] of Object.entries(E)) {
-  for (const f of ["png", "webp", "jpeg"]) {
-    add(`encode ${k}`, n, f);
+for (const [name, node] of Object.entries(encoderScenes)) {
+  for (const format of ["png", "webp", "jpeg"]) {
+    add(`encode ${name}`, node, format);
   }
 }
-module.exports = cases;
+module.exports = { cases, weights };

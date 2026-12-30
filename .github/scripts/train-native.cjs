@@ -1,5 +1,5 @@
 const { createHash } = require("node:crypto");
-const scenes = require("./native-scenes.cjs");
+const { cases, weights } = require("./native-scenes.cjs");
 const { readFileSync } = require("node:fs");
 // node train-native.cjs <binding> [reference]: renders the training scenes, and fails when a reference
 // binding draws any of them differently.
@@ -8,15 +8,21 @@ if (!binding) {
   throw new Error("Pass the native binding path as the first argument.");
 }
 
-async function draw(path) {
+async function draw(path, pass = 0) {
   const { Renderer } = require(path);
   const renderer = new Renderer();
   const outputs = [];
-  for (const [node, options] of Object.values(scenes)) {
+  for (const [node, options, weight] of Object.values(cases)) {
+    if (pass >= weight) {
+      continue;
+    }
     const bytes = await renderer.render(node, options);
     if (reference) {
       outputs.push(createHash("sha256").update(bytes).digest());
     }
+  }
+  if (pass >= weights.documents) {
+    return outputs;
   }
   await renderer.registerFont(readFileSync("assets/fonts/geist/Geist[wght].woff2"));
 
@@ -39,9 +45,14 @@ async function draw(path) {
       },
     ],
   };
-  outputs.push(await renderer.render(card, { ...size, format: "png" }));
-  outputs.push(await renderer.render(card, { ...size, format: "webp" }));
+  for (const format of ["png", "webp"]) {
+    outputs.push(await renderer.render(card, { ...size, format }));
+  }
   outputs.push(await renderer.renderSvg(card, size));
+  const title = { type: "text", tw: "text-3xl", text: "Hello" };
+  outputs.push(await renderer.renderSvg(title, { width: 600, height: 315 }));
+  const grid = `<div style="display:grid;grid-template-columns:repeat(20,1fr);gap:2px;font-size:10px">${"<div>12</div>".repeat(1500)}</div>`;
+  outputs.push(await renderer.render(grid, { width: 1200, height: 1600, format: "raw" }));
 
   const list = {
     type: "container",
@@ -59,6 +70,14 @@ async function draw(path) {
 
   const invoice = readFileSync("takumi-pdf/fixtures/invoice.html", "utf8");
   const text = "Revenue grew across all segments. ".repeat(100);
+  outputs.push(
+    await renderer.render(`<p>${text}</p>`, {
+      width: 1200,
+      height: 1600,
+      format: "jpeg",
+      quality: 75,
+    }),
+  );
   const table = `<table>${"<tr><td>Revenue</td><td>320</td></tr>".repeat(120)}</table>`;
   const pictures = [
     { type: "png", path: "assets/images/yeecord.png" },
@@ -94,6 +113,9 @@ async function draw(path) {
 async function main() {
   const outputs = await draw(binding);
   if (!reference) {
+    for (let pass = 1; pass < Math.max(...Object.values(weights)); pass++) {
+      await draw(binding, pass);
+    }
     return;
   }
   const expected = await draw(reference);

@@ -1,0 +1,2412 @@
+{
+  "analytics": {
+    "type": "container",
+    "children": [
+      {
+        "type": "container",
+        "children": [
+          {
+            "type": "container",
+            "children": [
+              {
+                "type": "text",
+                "text": "Overview",
+                "tagName": "span",
+                "style": {
+                  "fontSize": "28px",
+                  "fontWeight": 700,
+                  "color": "#111827",
+                  "marginBottom": "4px"
+                }
+              },
+              {
+                "type": "text",
+                "text": "Performance metrics for the last 30 days.",
+                "tagName": "span",
+                "style": {
+                  "fontSize": "16px",
+                  "color": "#6b7280"
+                }
+              }
+            ],
+            "tagName": "div",
+            "preset": {
+              "display": "block"
+            },
+            "style": {
+              "display": "flex",
+              "flexDirection": "column"
+            }
+          }
+        ],
+        "tagName": "div",
+        "preset": {
+          "display": "block"
+        },
+        "style": {
+          "display": "flex",
+          "justifyContent": "space-between",
+          "marginBottom": "20px"
+        }
+      },
+      {
+        "type": "container",
+        "children": [
+          {
+            "type": "container",
+            "children": [
+              {
+                "type": "text",
+                "text": "Total Revenue",
+                "tagName": "span",
+                "style": {
+                  "fontSize": "14px",
+                  "color": "#6b7280",
+                  "marginBottom": "8px"
+                }
+              },
+              {
+                "type": "text",
+                "text": "$45,231.89",
+                "tagName": "span",
+                "style": {
+                  "fontSize": "24px",
+                  "fontWeight": 700,
+                  "color": "#111827",
+                  "marginBottom": "8px"
+                }
+              },
+              {
+                "type": "container",
+                "children": [
+                  {
+                    "type": "text",
+                    "text": "+20.1%",
+                    "tagName": "span",
+                    "style": {
+                      "fontSize": "14px",
+                      "fontWeight": 600,
+                      "color": "#059669"
+                    }
+                  },
+                  {
+                    "type": "text",
+                    "text": "from last month",
+                    "tagName": "span",
+                    "style": {
+                      "fontSize": "12px",
+                      "color": "#9ca3af"
+                    }
+                  }
+                ],
+                "tagName": "div",
+                "preset": {
+                  "display": "block"
+                },
+                "style": {
+                  "display": "flex",
+                  "alignItems": "center",
+                  "gap": "4px",
+                  "flexWrap": "wrap"
+                }
+              }
+            ],
+            "tagName": "div",
+            "preset": {
+              "display": "block"
+            },
+            "style": {
+              "display": "flex",
+              "flexDirection": "column",
+              "flex": 1,
+              "backgroundColor": "#ffffff",
+              "padding": "16px",
+              "borderRadius": "12px",
+              "border": "1px solid #e5e7eb",
+              "boxShadow": "0 1px 3px rgba(0,0,0,0.1)"
+            }
+          },
+          {
+            "type": "container",
+            "children": [
+              {
+                "type": "text",
+                "text": "Active Users",
+                "tagName": "span",
+                "style": {
+                  "fontSize": "14px",
+                  "color": "#6b7280",
+                  "marginBottom": "8px"
+                }
+              },
+              {
+                "type": "text",
+                "text": "2,350",
+                "tagName": "span",
+                "style": {
+                  "fontSize": "24px",
+                  "fontWeight": 700,
+                  "color": "#111827",
+                  "marginBottom": "8px"
+                }
+              },
+              {
+                "type": "container",
+                "children": [
+                  {
+                    "type": "text",
+                    "text": "+15.5%",
+                    "tagName": "span",
+                    "style": {
+                      "fontSize": "14px",
+                      "fontWeight": 600,
+                      "color": "#059669"
+                    }
+                  },
+                  {
+                    "type": "text",
+                    "text": "from last month",
+                    "tagName": "span",
+                    "style": {
+                      "fontSize": "12px",
+                      "color": "#9ca3af"
+                    }
+                  }
+                ],
+                "tagName": "div",
+                "preset": {
+                  "display": "block"
+                },
+                "style": {
+                  "display": "flex",
+                  "alignItems": "center",
+                  "gap": "4px",
+                  "flexWrap": "wrap"
+                }
+              }
+            ],
+            "tagName": "div",
+            "preset": {
+              "display": "block"
+            },
+            "style": {
+              "display": "flex",
+              "flexDirection": "column",
+              "flex": 1,
+              "backgroundColor": "#ffffff",
+              "padding": "16px",
+              "borderRadius": "12px",
+              "border": "1px solid #e5e7eb",
+              "boxShadow": "0 1px 3px rgba(0,0,0,0.1)"
+            }
+          },
+          {
+            "type": "container",
+            "children": [
+              {
+                "type": "text",
+                "text": "Bounce Rate",
+                "tagName": "span",
+                "style": {
+                  "fontSize": "14px",
+                  "color": "#6b7280",
+                  "marginBottom": "8px"
+                }
+              },
+              {
+                "type": "text",
+                "text": "42.3%",
+                "tagName": "span",
+                "style": {
+                  "fontSize": "24px",
+                  "fontWeight": 700,
+                  "color": "#111827",
+                  "marginBottom": "8px"
+                }
+              },
+              {
+                "type": "container",
+                "children": [
+                  {
+                    "type": "text",
+                    "text": "-2.4%",
+                    "tagName": "span",
+                    "style": {
+                      "fontSize": "14px",
+                      "fontWeight": 600,
+                      "color": "#059669"
+                    }
+                  },
+                  {
+                    "type": "text",
+                    "text": "from last month",
+                    "tagName": "span",
+                    "style": {
+                      "fontSize": "12px",
+                      "color": "#9ca3af"
+                    }
+                  }
+                ],
+                "tagName": "div",
+                "preset": {
+                  "display": "block"
+                },
+                "style": {
+                  "display": "flex",
+                  "alignItems": "center",
+                  "gap": "4px",
+                  "flexWrap": "wrap"
+                }
+              }
+            ],
+            "tagName": "div",
+            "preset": {
+              "display": "block"
+            },
+            "style": {
+              "display": "flex",
+              "flexDirection": "column",
+              "flex": 1,
+              "backgroundColor": "#ffffff",
+              "padding": "16px",
+              "borderRadius": "12px",
+              "border": "1px solid #e5e7eb",
+              "boxShadow": "0 1px 3px rgba(0,0,0,0.1)"
+            }
+          },
+          {
+            "type": "container",
+            "children": [
+              {
+                "type": "text",
+                "text": "Server Load",
+                "tagName": "span",
+                "style": {
+                  "fontSize": "14px",
+                  "color": "#6b7280",
+                  "marginBottom": "8px"
+                }
+              },
+              {
+                "type": "text",
+                "text": "85%",
+                "tagName": "span",
+                "style": {
+                  "fontSize": "24px",
+                  "fontWeight": 700,
+                  "color": "#111827",
+                  "marginBottom": "8px"
+                }
+              },
+              {
+                "type": "container",
+                "children": [
+                  {
+                    "type": "text",
+                    "text": "+12.2%",
+                    "tagName": "span",
+                    "style": {
+                      "fontSize": "14px",
+                      "fontWeight": 600,
+                      "color": "#dc2626"
+                    }
+                  },
+                  {
+                    "type": "text",
+                    "text": "from last month",
+                    "tagName": "span",
+                    "style": {
+                      "fontSize": "12px",
+                      "color": "#9ca3af"
+                    }
+                  }
+                ],
+                "tagName": "div",
+                "preset": {
+                  "display": "block"
+                },
+                "style": {
+                  "display": "flex",
+                  "alignItems": "center",
+                  "gap": "4px",
+                  "flexWrap": "wrap"
+                }
+              }
+            ],
+            "tagName": "div",
+            "preset": {
+              "display": "block"
+            },
+            "style": {
+              "display": "flex",
+              "flexDirection": "column",
+              "flex": 1,
+              "backgroundColor": "#ffffff",
+              "padding": "16px",
+              "borderRadius": "12px",
+              "border": "1px solid #e5e7eb",
+              "boxShadow": "0 1px 3px rgba(0,0,0,0.1)"
+            }
+          }
+        ],
+        "tagName": "div",
+        "preset": {
+          "display": "block"
+        },
+        "style": {
+          "display": "flex",
+          "gap": "16px",
+          "marginBottom": "24px"
+        }
+      },
+      {
+        "type": "container",
+        "children": [
+          {
+            "type": "text",
+            "text": "Audience Growth",
+            "tagName": "span",
+            "style": {
+              "fontSize": "18px",
+              "fontWeight": 700,
+              "color": "#111827",
+              "marginBottom": "16px"
+            }
+          },
+          {
+            "type": "container",
+            "children": [
+              {
+                "type": "container",
+                "children": [],
+                "tagName": "div",
+                "preset": {
+                  "display": "block"
+                },
+                "style": {
+                  "display": "flex",
+                  "flex": 1,
+                  "height": "29.960604696534574%",
+                  "backgroundColor": "#3b82f6",
+                  "borderTopLeftRadius": "6px",
+                  "borderTopRightRadius": "6px",
+                  "opacity": 0.9927696691360325
+                }
+              },
+              {
+                "type": "container",
+                "children": [],
+                "tagName": "div",
+                "preset": {
+                  "display": "block"
+                },
+                "style": {
+                  "display": "flex",
+                  "flex": 1,
+                  "height": "47.99433923719672%",
+                  "backgroundColor": "#3b82f6",
+                  "borderTopLeftRadius": "6px",
+                  "borderTopRightRadius": "6px",
+                  "opacity": 0.8175454228650779
+                }
+              },
+              {
+                "type": "container",
+                "children": [],
+                "tagName": "div",
+                "preset": {
+                  "display": "block"
+                },
+                "style": {
+                  "display": "flex",
+                  "flex": 1,
+                  "height": "69.41350405833523%",
+                  "backgroundColor": "#3b82f6",
+                  "borderTopLeftRadius": "6px",
+                  "borderTopRightRadius": "6px",
+                  "opacity": 0.8233874236233533
+                }
+              },
+              {
+                "type": "container",
+                "children": [],
+                "tagName": "div",
+                "preset": {
+                  "display": "block"
+                },
+                "style": {
+                  "display": "flex",
+                  "flex": 1,
+                  "height": "68.02187943028633%",
+                  "backgroundColor": "#3b82f6",
+                  "borderTopLeftRadius": "6px",
+                  "borderTopRightRadius": "6px",
+                  "opacity": 0.8918897810392082
+                }
+              },
+              {
+                "type": "container",
+                "children": [],
+                "tagName": "div",
+                "preset": {
+                  "display": "block"
+                },
+                "style": {
+                  "display": "flex",
+                  "flex": 1,
+                  "height": "82.69622447950073%",
+                  "backgroundColor": "#3b82f6",
+                  "borderTopLeftRadius": "6px",
+                  "borderTopRightRadius": "6px",
+                  "opacity": 0.9566305521409959
+                }
+              },
+              {
+                "type": "container",
+                "children": [],
+                "tagName": "div",
+                "preset": {
+                  "display": "block"
+                },
+                "style": {
+                  "display": "flex",
+                  "flex": 1,
+                  "height": "63.25560259626705%",
+                  "backgroundColor": "#3b82f6",
+                  "borderTopLeftRadius": "6px",
+                  "borderTopRightRadius": "6px",
+                  "opacity": 0.8659370672889054
+                }
+              },
+              {
+                "type": "container",
+                "children": [],
+                "tagName": "div",
+                "preset": {
+                  "display": "block"
+                },
+                "style": {
+                  "display": "flex",
+                  "flex": 1,
+                  "height": "28.352367157846558%",
+                  "backgroundColor": "#3b82f6",
+                  "borderTopLeftRadius": "6px",
+                  "borderTopRightRadius": "6px",
+                  "opacity": 0.887631125561893
+                }
+              },
+              {
+                "type": "container",
+                "children": [],
+                "tagName": "div",
+                "preset": {
+                  "display": "block"
+                },
+                "style": {
+                  "display": "flex",
+                  "flex": 1,
+                  "height": "26.108323920869836%",
+                  "backgroundColor": "#3b82f6",
+                  "borderTopLeftRadius": "6px",
+                  "borderTopRightRadius": "6px",
+                  "opacity": 0.8718939248938113
+                }
+              },
+              {
+                "type": "container",
+                "children": [],
+                "tagName": "div",
+                "preset": {
+                  "display": "block"
+                },
+                "style": {
+                  "display": "flex",
+                  "flex": 1,
+                  "height": "17.855600983568046%",
+                  "backgroundColor": "#3b82f6",
+                  "borderTopLeftRadius": "6px",
+                  "borderTopRightRadius": "6px",
+                  "opacity": 0.9829890604596585
+                }
+              },
+              {
+                "type": "container",
+                "children": [],
+                "tagName": "div",
+                "preset": {
+                  "display": "block"
+                },
+                "style": {
+                  "display": "flex",
+                  "flex": 1,
+                  "height": "0%",
+                  "backgroundColor": "#3b82f6",
+                  "borderTopLeftRadius": "6px",
+                  "borderTopRightRadius": "6px",
+                  "opacity": 0.8640439923852683
+                }
+              },
+              {
+                "type": "container",
+                "children": [],
+                "tagName": "div",
+                "preset": {
+                  "display": "block"
+                },
+                "style": {
+                  "display": "flex",
+                  "flex": 1,
+                  "height": "5.076054544013914%",
+                  "backgroundColor": "#3b82f6",
+                  "borderTopLeftRadius": "6px",
+                  "borderTopRightRadius": "6px",
+                  "opacity": 0.8769589045550674
+                }
+              },
+              {
+                "type": "container",
+                "children": [],
+                "tagName": "div",
+                "preset": {
+                  "display": "block"
+                },
+                "style": {
+                  "display": "flex",
+                  "flex": 1,
+                  "height": "20.73944213023385%",
+                  "backgroundColor": "#3b82f6",
+                  "borderTopLeftRadius": "6px",
+                  "borderTopRightRadius": "6px",
+                  "opacity": 0.9266623769421131
+                }
+              },
+              {
+                "type": "container",
+                "children": [],
+                "tagName": "div",
+                "preset": {
+                  "display": "block"
+                },
+                "style": {
+                  "display": "flex",
+                  "flex": 1,
+                  "height": "28.576143372245753%",
+                  "backgroundColor": "#3b82f6",
+                  "borderTopLeftRadius": "6px",
+                  "borderTopRightRadius": "6px",
+                  "opacity": 0.8275211042724551
+                }
+              },
+              {
+                "type": "container",
+                "children": [],
+                "tagName": "div",
+                "preset": {
+                  "display": "block"
+                },
+                "style": {
+                  "display": "flex",
+                  "flex": 1,
+                  "height": "34.266504911268854%",
+                  "backgroundColor": "#3b82f6",
+                  "borderTopLeftRadius": "6px",
+                  "borderTopRightRadius": "6px",
+                  "opacity": 0.9591699945274741
+                }
+              },
+              {
+                "type": "container",
+                "children": [],
+                "tagName": "div",
+                "preset": {
+                  "display": "block"
+                },
+                "style": {
+                  "display": "flex",
+                  "flex": 1,
+                  "height": "74.04020533112319%",
+                  "backgroundColor": "#3b82f6",
+                  "borderTopLeftRadius": "6px",
+                  "borderTopRightRadius": "6px",
+                  "opacity": 0.9634088487364352
+                }
+              },
+              {
+                "type": "container",
+                "children": [],
+                "tagName": "div",
+                "preset": {
+                  "display": "block"
+                },
+                "style": {
+                  "display": "flex",
+                  "flex": 1,
+                  "height": "63.29112268887705%",
+                  "backgroundColor": "#3b82f6",
+                  "borderTopLeftRadius": "6px",
+                  "borderTopRightRadius": "6px",
+                  "opacity": 0.8430460416246206
+                }
+              },
+              {
+                "type": "container",
+                "children": [],
+                "tagName": "div",
+                "preset": {
+                  "display": "block"
+                },
+                "style": {
+                  "display": "flex",
+                  "flex": 1,
+                  "height": "81.11867567547901%",
+                  "backgroundColor": "#3b82f6",
+                  "borderTopLeftRadius": "6px",
+                  "borderTopRightRadius": "6px",
+                  "opacity": 0.9627118953503668
+                }
+              },
+              {
+                "type": "container",
+                "children": [],
+                "tagName": "div",
+                "preset": {
+                  "display": "block"
+                },
+                "style": {
+                  "display": "flex",
+                  "flex": 1,
+                  "height": "63.99062694977373%",
+                  "backgroundColor": "#3b82f6",
+                  "borderTopLeftRadius": "6px",
+                  "borderTopRightRadius": "6px",
+                  "opacity": 0.895081446133554
+                }
+              },
+              {
+                "type": "container",
+                "children": [],
+                "tagName": "div",
+                "preset": {
+                  "display": "block"
+                },
+                "style": {
+                  "display": "flex",
+                  "flex": 1,
+                  "height": "38.46485358141739%",
+                  "backgroundColor": "#3b82f6",
+                  "borderTopLeftRadius": "6px",
+                  "borderTopRightRadius": "6px",
+                  "opacity": 0.9559578225482256
+                }
+              },
+              {
+                "type": "container",
+                "children": [],
+                "tagName": "div",
+                "preset": {
+                  "display": "block"
+                },
+                "style": {
+                  "display": "flex",
+                  "flex": 1,
+                  "height": "42.30590534264941%",
+                  "backgroundColor": "#3b82f6",
+                  "borderTopLeftRadius": "6px",
+                  "borderTopRightRadius": "6px",
+                  "opacity": 0.8844680212903768
+                }
+              },
+              {
+                "type": "container",
+                "children": [],
+                "tagName": "div",
+                "preset": {
+                  "display": "block"
+                },
+                "style": {
+                  "display": "flex",
+                  "flex": 1,
+                  "height": "12.98425643375672%",
+                  "backgroundColor": "#3b82f6",
+                  "borderTopLeftRadius": "6px",
+                  "borderTopRightRadius": "6px",
+                  "opacity": 0.874407083215192
+                }
+              },
+              {
+                "type": "container",
+                "children": [],
+                "tagName": "div",
+                "preset": {
+                  "display": "block"
+                },
+                "style": {
+                  "display": "flex",
+                  "flex": 1,
+                  "height": "11.435919983701886%",
+                  "backgroundColor": "#3b82f6",
+                  "borderTopLeftRadius": "6px",
+                  "borderTopRightRadius": "6px",
+                  "opacity": 0.9540349997580052
+                }
+              },
+              {
+                "type": "container",
+                "children": [],
+                "tagName": "div",
+                "preset": {
+                  "display": "block"
+                },
+                "style": {
+                  "display": "flex",
+                  "flex": 1,
+                  "height": "0%",
+                  "backgroundColor": "#3b82f6",
+                  "borderTopLeftRadius": "6px",
+                  "borderTopRightRadius": "6px",
+                  "opacity": 0.8900474847294391
+                }
+              },
+              {
+                "type": "container",
+                "children": [],
+                "tagName": "div",
+                "preset": {
+                  "display": "block"
+                },
+                "style": {
+                  "display": "flex",
+                  "flex": 1,
+                  "height": "0%",
+                  "backgroundColor": "#3b82f6",
+                  "borderTopLeftRadius": "6px",
+                  "borderTopRightRadius": "6px",
+                  "opacity": 0.9277410390321166
+                }
+              }
+            ],
+            "tagName": "div",
+            "preset": {
+              "display": "block"
+            },
+            "style": {
+              "display": "flex",
+              "flex": 1,
+              "alignItems": "flex-end",
+              "gap": "12px",
+              "height": "100%"
+            }
+          }
+        ],
+        "tagName": "div",
+        "preset": {
+          "display": "block"
+        },
+        "style": {
+          "display": "flex",
+          "flex": 1,
+          "backgroundColor": "#ffffff",
+          "borderRadius": "12px",
+          "border": "1px solid #e5e7eb",
+          "padding": "20px",
+          "flexDirection": "column"
+        }
+      }
+    ],
+    "tagName": "div",
+    "preset": {
+      "display": "block"
+    },
+    "style": {
+      "display": "flex",
+      "flexDirection": "column",
+      "width": "100%",
+      "height": "100%",
+      "backgroundColor": "#f9fafb",
+      "padding": "24px",
+      "fontFamily": "'Geist', sans-serif"
+    }
+  },
+  "docs": {
+    "type": "container",
+    "children": [
+      {
+        "type": "container",
+        "children": [
+          {
+            "type": "container",
+            "children": [
+              {
+                "type": "text",
+                "text": "Image Bench",
+                "tagName": "span",
+                "style": {
+                  "fontSize": 48,
+                  "fontWeight": 700,
+                  "lineHeight": 1.1,
+                  "letterSpacing": "-0.04em",
+                  "color": "white"
+                }
+              },
+              {
+                "type": "text",
+                "text": "Image Bench is a site for showcasing different image rendering tools.",
+                "tagName": "span",
+                "style": {
+                  "fontSize": 32,
+                  "color": "#c2c2c2",
+                  "fontWeight": 400,
+                  "lineHeight": 1.4,
+                  "maxWidth": "95%",
+                  "letterSpacing": "-0.01em",
+                  "lineClamp": 2,
+                  "textOverflow": "ellipsis",
+                  "overflow": "hidden"
+                }
+              }
+            ],
+            "tagName": "div",
+            "preset": {
+              "display": "block"
+            },
+            "style": {
+              "display": "flex",
+              "flexDirection": "column",
+              "gap": "32px",
+              "marginBottom": "40px",
+              "textWrap": "pretty"
+            }
+          },
+          {
+            "type": "container",
+            "children": [
+              {
+                "type": "image",
+                "src": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 128 128\" width=\"40\" height=\"40\"><defs><linearGradient id=\"a\" gradientUnits=\"userSpaceOnUse\" x1=\"59.7\" y1=\"8.6\" x2=\"59.7\" y2=\"128\"><stop offset=\"0\" stop-color=\"#ffa944\"></stop><stop offset=\"1\" stop-color=\"#f30\"></stop></linearGradient><linearGradient id=\"b\" gradientUnits=\"userSpaceOnUse\" x1=\"90.7\" y1=\"0\" x2=\"90.7\" y2=\"73.7\"><stop offset=\"0\" stop-color=\"#ff3535\"></stop><stop offset=\"1\" stop-color=\"#d71d36\"></stop></linearGradient></defs><path fill=\"url(#a)\" d=\"M114.3 14.1c1.1.9 3.2 2.7 4.2 4.5s.9 3.5.8 4.8-.4 2.3-2 4.3c-1.7 2-4.7 5-12.8 13.7-8.1 8.8-21.4 23.4-35.3 38.4s-28.6 30.5-36.4 38.7-8.8 8.8-10 9.2-2.5.4-4.1 0-3.5-1.2-6.5-3.8-7.1-6.9-9.4-10S.1 108.8.1 107c0-1.7.4-3.4 5.3-8.6s14.3-13.9 30.5-28.9c16.1-14.9 39-36.1 51-47.2s13.2-12 14.7-12.7 3.2-1.1 4.8-.9 2.8 1 3.9 1.9a32 32 0 0 1 2.5 2.1l.4.5z\"></path><path fill=\"url(#b)\" d=\"M79 .5C65.3 3.1 46.9 23.4 56.8 36.3c3.3 4.3 5.1 6.7 9.3 9.7 10.2 7.3 39.1 31 53.1 26.9 12-3.5 9.4-16.9 5.6-25.8-1.3-3-25.7-52.8-45.8-46.6\"></path></svg>",
+                "width": 40,
+                "height": 40,
+                "tagName": "svg",
+                "attributes": {
+                  "xmlns": "http://www.w3.org/2000/svg",
+                  "viewBox": "0 0 128 128",
+                  "width": "40",
+                  "height": "40"
+                }
+              },
+              {
+                "type": "text",
+                "text": "image-bench.kane.tw",
+                "tagName": "span",
+                "style": {
+                  "fontSize": 24,
+                  "fontWeight": 700,
+                  "letterSpacing": "-0.02em",
+                  "color": "white",
+                  "opacity": 0.9
+                }
+              },
+              {
+                "type": "container",
+                "children": [],
+                "tagName": "div",
+                "preset": {
+                  "display": "block"
+                },
+                "style": {
+                  "flexGrow": 1
+                }
+              },
+              {
+                "type": "container",
+                "children": [],
+                "tagName": "div",
+                "preset": {
+                  "display": "block"
+                },
+                "style": {
+                  "height": 4,
+                  "width": 40,
+                  "backgroundColor": "#00689c",
+                  "borderRadius": 2
+                }
+              },
+              {
+                "type": "text",
+                "text": "Documentation",
+                "tagName": "span",
+                "style": {
+                  "fontSize": 16,
+                  "fontWeight": 700,
+                  "textTransform": "uppercase",
+                  "letterSpacing": "0.2em",
+                  "color": "#ffffff",
+                  "opacity": 0.8
+                }
+              }
+            ],
+            "tagName": "div",
+            "preset": {
+              "display": "block"
+            },
+            "style": {
+              "display": "flex",
+              "alignItems": "center",
+              "gap": "12px"
+            }
+          }
+        ],
+        "tagName": "div",
+        "preset": {
+          "display": "block"
+        },
+        "style": {
+          "display": "flex",
+          "flexDirection": "column",
+          "width": "100%",
+          "height": "100%",
+          "padding": "60px",
+          "position": "relative",
+          "justifyContent": "space-between"
+        }
+      }
+    ],
+    "tagName": "div",
+    "preset": {
+      "display": "block"
+    },
+    "style": {
+      "width": "100%",
+      "height": "100%",
+      "backgroundColor": "#050505",
+      "position": "relative",
+      "display": "flex",
+      "flexDirection": "column",
+      "overflow": "hidden",
+      "color": "white",
+      "backgroundImage": "linear-gradient(to bottom right, #00689c, transparent)"
+    }
+  },
+  "ecommerce": {
+    "type": "container",
+    "children": [
+      {
+        "type": "container",
+        "children": [
+          {
+            "type": "text",
+            "text": "TechStore",
+            "tagName": "span",
+            "style": {
+              "fontSize": "24px",
+              "fontWeight": 700,
+              "color": "#111"
+            }
+          },
+          {
+            "type": "container",
+            "children": [
+              {
+                "type": "text",
+                "text": "Categories",
+                "tagName": "span",
+                "style": {
+                  "fontSize": "16px",
+                  "color": "#4b5563"
+                }
+              },
+              {
+                "type": "text",
+                "text": "Deals",
+                "tagName": "span",
+                "style": {
+                  "fontSize": "16px",
+                  "color": "#4b5563"
+                }
+              },
+              {
+                "type": "text",
+                "text": "Cart (3)",
+                "tagName": "span",
+                "style": {
+                  "fontSize": "16px",
+                  "color": "#4b5563"
+                }
+              }
+            ],
+            "tagName": "div",
+            "preset": {
+              "display": "block"
+            },
+            "style": {
+              "display": "flex",
+              "gap": "16px"
+            }
+          }
+        ],
+        "tagName": "div",
+        "preset": {
+          "display": "block"
+        },
+        "style": {
+          "display": "flex",
+          "justifyContent": "space-between",
+          "alignItems": "center",
+          "marginBottom": "16px",
+          "backgroundColor": "#ffffff",
+          "padding": "16px 24px",
+          "borderRadius": "12px",
+          "boxShadow": "0 2px 4px rgba(0,0,0,0.05)"
+        }
+      },
+      {
+        "type": "container",
+        "children": [
+          {
+            "type": "container",
+            "children": [
+              {
+                "type": "container",
+                "children": [],
+                "tagName": "div",
+                "preset": {
+                  "display": "block"
+                },
+                "style": {
+                  "display": "flex",
+                  "width": "100%",
+                  "height": "160px",
+                  "backgroundColor": "#f87171",
+                  "borderRadius": "8px",
+                  "marginBottom": "16px"
+                }
+              },
+              {
+                "type": "container",
+                "children": [
+                  {
+                    "type": "text",
+                    "text": "Wireless Headphones",
+                    "tagName": "span",
+                    "style": {
+                      "fontSize": "18px",
+                      "fontWeight": 700,
+                      "color": "#1f2937",
+                      "marginBottom": "6px"
+                    }
+                  },
+                  {
+                    "type": "container",
+                    "children": [
+                      {
+                        "type": "text",
+                        "text": "$299.00",
+                        "tagName": "span",
+                        "style": {
+                          "fontSize": "16px",
+                          "color": "#059669",
+                          "fontWeight": 700
+                        }
+                      },
+                      {
+                        "type": "text",
+                        "text": "⭐ 4.8",
+                        "tagName": "span",
+                        "style": {
+                          "fontSize": "14px",
+                          "color": "#6b7280",
+                          "whiteSpace": "pre"
+                        }
+                      }
+                    ],
+                    "tagName": "div",
+                    "preset": {
+                      "display": "block"
+                    },
+                    "style": {
+                      "display": "flex",
+                      "justifyContent": "space-between",
+                      "alignItems": "center"
+                    }
+                  }
+                ],
+                "tagName": "div",
+                "preset": {
+                  "display": "block"
+                },
+                "style": {
+                  "display": "flex",
+                  "flexDirection": "column"
+                }
+              }
+            ],
+            "tagName": "div",
+            "preset": {
+              "display": "block"
+            },
+            "style": {
+              "display": "flex",
+              "flexDirection": "column",
+              "width": "48%",
+              "backgroundColor": "#ffffff",
+              "borderRadius": "12px",
+              "padding": "16px",
+              "boxShadow": "0 2px 4px rgba(0,0,0,0.05)"
+            }
+          },
+          {
+            "type": "container",
+            "children": [
+              {
+                "type": "container",
+                "children": [],
+                "tagName": "div",
+                "preset": {
+                  "display": "block"
+                },
+                "style": {
+                  "display": "flex",
+                  "width": "100%",
+                  "height": "160px",
+                  "backgroundColor": "#60a5fa",
+                  "borderRadius": "8px",
+                  "marginBottom": "16px"
+                }
+              },
+              {
+                "type": "container",
+                "children": [
+                  {
+                    "type": "text",
+                    "text": "Smart Fitness Watch",
+                    "tagName": "span",
+                    "style": {
+                      "fontSize": "18px",
+                      "fontWeight": 700,
+                      "color": "#1f2937",
+                      "marginBottom": "6px"
+                    }
+                  },
+                  {
+                    "type": "container",
+                    "children": [
+                      {
+                        "type": "text",
+                        "text": "$199.50",
+                        "tagName": "span",
+                        "style": {
+                          "fontSize": "16px",
+                          "color": "#059669",
+                          "fontWeight": 700
+                        }
+                      },
+                      {
+                        "type": "text",
+                        "text": "⭐ 4.5",
+                        "tagName": "span",
+                        "style": {
+                          "fontSize": "14px",
+                          "color": "#6b7280",
+                          "whiteSpace": "pre"
+                        }
+                      }
+                    ],
+                    "tagName": "div",
+                    "preset": {
+                      "display": "block"
+                    },
+                    "style": {
+                      "display": "flex",
+                      "justifyContent": "space-between",
+                      "alignItems": "center"
+                    }
+                  }
+                ],
+                "tagName": "div",
+                "preset": {
+                  "display": "block"
+                },
+                "style": {
+                  "display": "flex",
+                  "flexDirection": "column"
+                }
+              }
+            ],
+            "tagName": "div",
+            "preset": {
+              "display": "block"
+            },
+            "style": {
+              "display": "flex",
+              "flexDirection": "column",
+              "width": "48%",
+              "backgroundColor": "#ffffff",
+              "borderRadius": "12px",
+              "padding": "16px",
+              "boxShadow": "0 2px 4px rgba(0,0,0,0.05)"
+            }
+          },
+          {
+            "type": "container",
+            "children": [
+              {
+                "type": "container",
+                "children": [],
+                "tagName": "div",
+                "preset": {
+                  "display": "block"
+                },
+                "style": {
+                  "display": "flex",
+                  "width": "100%",
+                  "height": "160px",
+                  "backgroundColor": "#34d399",
+                  "borderRadius": "8px",
+                  "marginBottom": "16px"
+                }
+              },
+              {
+                "type": "container",
+                "children": [
+                  {
+                    "type": "text",
+                    "text": "Mechanical Keyboard",
+                    "tagName": "span",
+                    "style": {
+                      "fontSize": "18px",
+                      "fontWeight": 700,
+                      "color": "#1f2937",
+                      "marginBottom": "6px"
+                    }
+                  },
+                  {
+                    "type": "container",
+                    "children": [
+                      {
+                        "type": "text",
+                        "text": "$149.99",
+                        "tagName": "span",
+                        "style": {
+                          "fontSize": "16px",
+                          "color": "#059669",
+                          "fontWeight": 700
+                        }
+                      },
+                      {
+                        "type": "text",
+                        "text": "⭐ 4.9",
+                        "tagName": "span",
+                        "style": {
+                          "fontSize": "14px",
+                          "color": "#6b7280",
+                          "whiteSpace": "pre"
+                        }
+                      }
+                    ],
+                    "tagName": "div",
+                    "preset": {
+                      "display": "block"
+                    },
+                    "style": {
+                      "display": "flex",
+                      "justifyContent": "space-between",
+                      "alignItems": "center"
+                    }
+                  }
+                ],
+                "tagName": "div",
+                "preset": {
+                  "display": "block"
+                },
+                "style": {
+                  "display": "flex",
+                  "flexDirection": "column"
+                }
+              }
+            ],
+            "tagName": "div",
+            "preset": {
+              "display": "block"
+            },
+            "style": {
+              "display": "flex",
+              "flexDirection": "column",
+              "width": "48%",
+              "backgroundColor": "#ffffff",
+              "borderRadius": "12px",
+              "padding": "16px",
+              "boxShadow": "0 2px 4px rgba(0,0,0,0.05)"
+            }
+          },
+          {
+            "type": "container",
+            "children": [
+              {
+                "type": "container",
+                "children": [],
+                "tagName": "div",
+                "preset": {
+                  "display": "block"
+                },
+                "style": {
+                  "display": "flex",
+                  "width": "100%",
+                  "height": "160px",
+                  "backgroundColor": "#a78bfa",
+                  "borderRadius": "8px",
+                  "marginBottom": "16px"
+                }
+              },
+              {
+                "type": "container",
+                "children": [
+                  {
+                    "type": "text",
+                    "text": "Ultra HD Monitor",
+                    "tagName": "span",
+                    "style": {
+                      "fontSize": "18px",
+                      "fontWeight": 700,
+                      "color": "#1f2937",
+                      "marginBottom": "6px"
+                    }
+                  },
+                  {
+                    "type": "container",
+                    "children": [
+                      {
+                        "type": "text",
+                        "text": "$499.00",
+                        "tagName": "span",
+                        "style": {
+                          "fontSize": "16px",
+                          "color": "#059669",
+                          "fontWeight": 700
+                        }
+                      },
+                      {
+                        "type": "text",
+                        "text": "⭐ 4.7",
+                        "tagName": "span",
+                        "style": {
+                          "fontSize": "14px",
+                          "color": "#6b7280",
+                          "whiteSpace": "pre"
+                        }
+                      }
+                    ],
+                    "tagName": "div",
+                    "preset": {
+                      "display": "block"
+                    },
+                    "style": {
+                      "display": "flex",
+                      "justifyContent": "space-between",
+                      "alignItems": "center"
+                    }
+                  }
+                ],
+                "tagName": "div",
+                "preset": {
+                  "display": "block"
+                },
+                "style": {
+                  "display": "flex",
+                  "flexDirection": "column"
+                }
+              }
+            ],
+            "tagName": "div",
+            "preset": {
+              "display": "block"
+            },
+            "style": {
+              "display": "flex",
+              "flexDirection": "column",
+              "width": "48%",
+              "backgroundColor": "#ffffff",
+              "borderRadius": "12px",
+              "padding": "16px",
+              "boxShadow": "0 2px 4px rgba(0,0,0,0.05)"
+            }
+          }
+        ],
+        "tagName": "div",
+        "preset": {
+          "display": "block"
+        },
+        "style": {
+          "display": "flex",
+          "flexWrap": "wrap",
+          "rowGap": "16px",
+          "justifyContent": "space-between",
+          "flex": 1
+        }
+      }
+    ],
+    "tagName": "div",
+    "preset": {
+      "display": "block"
+    },
+    "style": {
+      "display": "flex",
+      "flexDirection": "column",
+      "width": "100%",
+      "height": "100%",
+      "backgroundColor": "#f3f4f6",
+      "padding": "24px",
+      "fontFamily": "'Geist', sans-serif"
+    }
+  },
+  "gradients": {
+    "type": "container",
+    "children": [
+      {
+        "type": "text",
+        "text": "Develop",
+        "tagName": "div",
+        "preset": {
+          "display": "block"
+        },
+        "style": {
+          "backgroundImage": "linear-gradient(90deg, rgb(0, 124, 240), rgb(0, 223, 216))",
+          "backgroundClip": "text",
+          "color": "transparent"
+        }
+      },
+      {
+        "type": "text",
+        "text": "Preview",
+        "tagName": "div",
+        "preset": {
+          "display": "block"
+        },
+        "style": {
+          "backgroundImage": "linear-gradient(90deg, rgb(121, 40, 202), rgb(255, 0, 128))",
+          "backgroundClip": "text",
+          "color": "transparent"
+        }
+      },
+      {
+        "type": "text",
+        "text": "Ship",
+        "tagName": "div",
+        "preset": {
+          "display": "block"
+        },
+        "style": {
+          "backgroundImage": "linear-gradient(90deg, rgb(255, 77, 77), rgb(249, 203, 40))",
+          "backgroundClip": "text",
+          "color": "transparent"
+        }
+      }
+    ],
+    "tagName": "div",
+    "preset": {
+      "display": "block"
+    },
+    "style": {
+      "display": "flex",
+      "height": "100%",
+      "width": "100%",
+      "alignItems": "center",
+      "justifyContent": "center",
+      "flexDirection": "column",
+      "backgroundImage": "linear-gradient(to bottom, #dbf4ff, #fff1f1)",
+      "fontSize": 60,
+      "letterSpacing": -2,
+      "fontWeight": 700,
+      "textAlign": "center"
+    }
+  },
+  "hello-world": {
+    "type": "container",
+    "children": [
+      {
+        "type": "image",
+        "src": "<svg width=\"75\" viewBox=\"0 0 75 65\" fill=\"white\" style=\"margin:0 75px\" xmlns=\"http://www.w3.org/2000/svg\"><path d=\"M37.59.25l36.95 64H.64l36.95-64z\"></path></svg>",
+        "tagName": "svg",
+        "attributes": {
+          "width": "75",
+          "viewBox": "0 0 75 65",
+          "fill": "white"
+        },
+        "style": {
+          "margin": "0 75px"
+        }
+      },
+      {
+        "type": "text",
+        "text": "Hello, World",
+        "tagName": "div",
+        "preset": {
+          "display": "block"
+        },
+        "style": {
+          "marginTop": 40
+        }
+      }
+    ],
+    "tagName": "div",
+    "preset": {
+      "display": "block"
+    },
+    "style": {
+      "height": "100%",
+      "width": "100%",
+      "display": "flex",
+      "flexDirection": "column",
+      "alignItems": "center",
+      "justifyContent": "center",
+      "backgroundColor": "black",
+      "fontSize": 32,
+      "fontWeight": 600,
+      "color": "white"
+    }
+  },
+  "rauchg": {
+    "type": "container",
+    "children": [
+      {
+        "type": "container",
+        "children": [
+          {
+            "type": "container",
+            "children": [],
+            "tagName": "span",
+            "style": {
+              "width": 24,
+              "height": 24,
+              "backgroundColor": "black"
+            }
+          },
+          {
+            "type": "text",
+            "text": "rauchg.com",
+            "tagName": "span",
+            "style": {
+              "marginLeft": 8,
+              "fontSize": 20
+            }
+          }
+        ],
+        "tagName": "div",
+        "preset": {
+          "display": "block"
+        },
+        "style": {
+          "left": 42,
+          "top": 42,
+          "position": "absolute",
+          "display": "flex",
+          "alignItems": "center"
+        }
+      },
+      {
+        "type": "text",
+        "text": "Making the Web. Faster.",
+        "tagName": "div",
+        "preset": {
+          "display": "block"
+        },
+        "style": {
+          "display": "flex",
+          "flexWrap": "wrap",
+          "justifyContent": "center",
+          "padding": "20px 50px",
+          "margin": "0 42px",
+          "fontSize": 40,
+          "width": "auto",
+          "maxWidth": 550,
+          "textAlign": "center",
+          "backgroundColor": "black",
+          "color": "white",
+          "lineHeight": 1.4
+        }
+      }
+    ],
+    "tagName": "div",
+    "preset": {
+      "display": "block"
+    },
+    "style": {
+      "display": "flex",
+      "height": "100%",
+      "width": "100%",
+      "alignItems": "center",
+      "justifyContent": "center",
+      "letterSpacing": "-.02em",
+      "fontWeight": 700,
+      "backgroundColor": "white"
+    }
+  },
+  "social": {
+    "type": "container",
+    "children": [
+      {
+        "type": "container",
+        "children": [
+          {
+            "type": "container",
+            "children": [
+              {
+                "type": "container",
+                "children": [
+                  {
+                    "type": "container",
+                    "children": [],
+                    "tagName": "div",
+                    "preset": {
+                      "display": "block"
+                    },
+                    "style": {
+                      "width": "56px",
+                      "height": "56px",
+                      "borderRadius": "28px",
+                      "backgroundColor": "hsl(200, 70%, 50%)",
+                      "marginRight": "16px"
+                    }
+                  },
+                  {
+                    "type": "container",
+                    "children": [
+                      {
+                        "type": "text",
+                        "text": "Sarah Jenkins",
+                        "tagName": "span",
+                        "style": {
+                          "fontSize": "20px",
+                          "fontWeight": 700,
+                          "color": "#ffffff"
+                        }
+                      },
+                      {
+                        "type": "text",
+                        "text": "@sjenkins · 2h",
+                        "tagName": "span",
+                        "style": {
+                          "fontSize": "18px",
+                          "color": "#8899a6"
+                        }
+                      }
+                    ],
+                    "tagName": "div",
+                    "preset": {
+                      "display": "block"
+                    },
+                    "style": {
+                      "display": "flex",
+                      "flexDirection": "column"
+                    }
+                  }
+                ],
+                "tagName": "div",
+                "preset": {
+                  "display": "block"
+                },
+                "style": {
+                  "display": "flex",
+                  "alignItems": "center",
+                  "marginBottom": "16px"
+                }
+              },
+              {
+                "type": "text",
+                "text": "Just deployed our new rendering pipeline! The performance gains are absolutely incredible. Seeing a 40% reduction in TTFB across all endpoints. 🚀🔥",
+                "tagName": "span",
+                "style": {
+                  "fontSize": "22px",
+                  "color": "#ffffff",
+                  "lineHeight": "1.5",
+                  "marginBottom": "20px",
+                  "whiteSpace": "pre-wrap"
+                }
+              },
+              {
+                "type": "container",
+                "children": [
+                  {
+                    "type": "container",
+                    "children": [
+                      {
+                        "type": "text",
+                        "text": "💬"
+                      },
+                      {
+                        "type": "text",
+                        "text": "34",
+                        "tagName": "span",
+                        "style": {
+                          "fontSize": "18px"
+                        }
+                      }
+                    ],
+                    "tagName": "div",
+                    "preset": {
+                      "display": "block"
+                    },
+                    "style": {
+                      "display": "flex",
+                      "alignItems": "center",
+                      "gap": "8px"
+                    }
+                  },
+                  {
+                    "type": "container",
+                    "children": [
+                      {
+                        "type": "text",
+                        "text": "🔁"
+                      },
+                      {
+                        "type": "text",
+                        "text": "0",
+                        "tagName": "span",
+                        "style": {
+                          "fontSize": "18px"
+                        }
+                      }
+                    ],
+                    "tagName": "div",
+                    "preset": {
+                      "display": "block"
+                    },
+                    "style": {
+                      "display": "flex",
+                      "alignItems": "center",
+                      "gap": "8px"
+                    }
+                  },
+                  {
+                    "type": "container",
+                    "children": [
+                      {
+                        "type": "text",
+                        "text": "❤️"
+                      },
+                      {
+                        "type": "text",
+                        "text": "1.2K",
+                        "tagName": "span",
+                        "style": {
+                          "fontSize": "18px"
+                        }
+                      }
+                    ],
+                    "tagName": "div",
+                    "preset": {
+                      "display": "block"
+                    },
+                    "style": {
+                      "display": "flex",
+                      "alignItems": "center",
+                      "gap": "8px"
+                    }
+                  }
+                ],
+                "tagName": "div",
+                "preset": {
+                  "display": "block"
+                },
+                "style": {
+                  "display": "flex",
+                  "gap": 24,
+                  "color": "#8899a6"
+                }
+              }
+            ],
+            "tagName": "div",
+            "preset": {
+              "display": "block"
+            },
+            "style": {
+              "display": "flex",
+              "flexDirection": "column",
+              "backgroundColor": "#192734",
+              "borderRadius": "16px",
+              "padding": "24px",
+              "border": "1px solid #38444d"
+            }
+          },
+          {
+            "type": "container",
+            "children": [
+              {
+                "type": "container",
+                "children": [
+                  {
+                    "type": "container",
+                    "children": [],
+                    "tagName": "div",
+                    "preset": {
+                      "display": "block"
+                    },
+                    "style": {
+                      "width": "56px",
+                      "height": "56px",
+                      "borderRadius": "28px",
+                      "backgroundColor": "hsl(260, 70%, 50%)",
+                      "marginRight": "16px"
+                    }
+                  },
+                  {
+                    "type": "container",
+                    "children": [
+                      {
+                        "type": "text",
+                        "text": "Mike Chen",
+                        "tagName": "span",
+                        "style": {
+                          "fontSize": "20px",
+                          "fontWeight": 700,
+                          "color": "#ffffff"
+                        }
+                      },
+                      {
+                        "type": "text",
+                        "text": "@mike_codes · 4h",
+                        "tagName": "span",
+                        "style": {
+                          "fontSize": "18px",
+                          "color": "#8899a6"
+                        }
+                      }
+                    ],
+                    "tagName": "div",
+                    "preset": {
+                      "display": "block"
+                    },
+                    "style": {
+                      "display": "flex",
+                      "flexDirection": "column"
+                    }
+                  }
+                ],
+                "tagName": "div",
+                "preset": {
+                  "display": "block"
+                },
+                "style": {
+                  "display": "flex",
+                  "alignItems": "center",
+                  "marginBottom": "16px"
+                }
+              },
+              {
+                "type": "container",
+                "children": [
+                  {
+                    "type": "text",
+                    "text": "Is anyone else obsessed with how clean the Satori APIs are? Moving our open graph image generation to Edge has been a game changer for our latency."
+                  }
+                ],
+                "tagName": "span",
+                "style": {
+                  "fontSize": "22px",
+                  "color": "#ffffff",
+                  "lineHeight": "1.5",
+                  "marginBottom": "20px",
+                  "whiteSpace": "pre-wrap"
+                }
+              },
+              {
+                "type": "container",
+                "children": [
+                  {
+                    "type": "container",
+                    "children": [
+                      {
+                        "type": "text",
+                        "text": "💬"
+                      },
+                      {
+                        "type": "text",
+                        "text": "12",
+                        "tagName": "span",
+                        "style": {
+                          "fontSize": "18px"
+                        }
+                      }
+                    ],
+                    "tagName": "div",
+                    "preset": {
+                      "display": "block"
+                    },
+                    "style": {
+                      "display": "flex",
+                      "alignItems": "center",
+                      "gap": "8px"
+                    }
+                  },
+                  {
+                    "type": "container",
+                    "children": [
+                      {
+                        "type": "text",
+                        "text": "🔁"
+                      },
+                      {
+                        "type": "text",
+                        "text": "214",
+                        "tagName": "span",
+                        "style": {
+                          "fontSize": "18px"
+                        }
+                      }
+                    ],
+                    "tagName": "div",
+                    "preset": {
+                      "display": "block"
+                    },
+                    "style": {
+                      "display": "flex",
+                      "alignItems": "center",
+                      "gap": "8px"
+                    }
+                  },
+                  {
+                    "type": "container",
+                    "children": [
+                      {
+                        "type": "text",
+                        "text": "❤️"
+                      },
+                      {
+                        "type": "text",
+                        "text": "856",
+                        "tagName": "span",
+                        "style": {
+                          "fontSize": "18px"
+                        }
+                      }
+                    ],
+                    "tagName": "div",
+                    "preset": {
+                      "display": "block"
+                    },
+                    "style": {
+                      "display": "flex",
+                      "alignItems": "center",
+                      "gap": "8px"
+                    }
+                  }
+                ],
+                "tagName": "div",
+                "preset": {
+                  "display": "block"
+                },
+                "style": {
+                  "display": "flex",
+                  "gap": 24,
+                  "color": "#8899a6"
+                }
+              }
+            ],
+            "tagName": "div",
+            "preset": {
+              "display": "block"
+            },
+            "style": {
+              "display": "flex",
+              "flexDirection": "column",
+              "backgroundColor": "#192734",
+              "borderRadius": "16px",
+              "padding": "24px",
+              "border": "1px solid #38444d"
+            }
+          },
+          {
+            "type": "container",
+            "children": [
+              {
+                "type": "container",
+                "children": [
+                  {
+                    "type": "container",
+                    "children": [],
+                    "tagName": "div",
+                    "preset": {
+                      "display": "block"
+                    },
+                    "style": {
+                      "width": "56px",
+                      "height": "56px",
+                      "borderRadius": "28px",
+                      "backgroundColor": "hsl(320, 70%, 50%)",
+                      "marginRight": "16px"
+                    }
+                  },
+                  {
+                    "type": "container",
+                    "children": [
+                      {
+                        "type": "text",
+                        "text": "Design Daily",
+                        "tagName": "span",
+                        "style": {
+                          "fontSize": "20px",
+                          "fontWeight": 700,
+                          "color": "#ffffff"
+                        }
+                      },
+                      {
+                        "type": "text",
+                        "text": "@designdaily · 7h",
+                        "tagName": "span",
+                        "style": {
+                          "fontSize": "18px",
+                          "color": "#8899a6"
+                        }
+                      }
+                    ],
+                    "tagName": "div",
+                    "preset": {
+                      "display": "block"
+                    },
+                    "style": {
+                      "display": "flex",
+                      "flexDirection": "column"
+                    }
+                  }
+                ],
+                "tagName": "div",
+                "preset": {
+                  "display": "block"
+                },
+                "style": {
+                  "display": "flex",
+                  "alignItems": "center",
+                  "marginBottom": "16px"
+                }
+              },
+              {
+                "type": "container",
+                "children": [
+                  {
+                    "type": "text",
+                    "text": "Remember to check your contrast ratios! Accessibility isn't an afterthought, it's a fundamental part of good software design."
+                  }
+                ],
+                "tagName": "span",
+                "style": {
+                  "fontSize": "22px",
+                  "color": "#ffffff",
+                  "lineHeight": "1.5",
+                  "marginBottom": "20px",
+                  "whiteSpace": "pre-wrap"
+                }
+              },
+              {
+                "type": "container",
+                "children": [
+                  {
+                    "type": "container",
+                    "children": [
+                      {
+                        "type": "text",
+                        "text": "💬"
+                      },
+                      {
+                        "type": "text",
+                        "text": "128",
+                        "tagName": "span",
+                        "style": {
+                          "fontSize": "18px"
+                        }
+                      }
+                    ],
+                    "tagName": "div",
+                    "preset": {
+                      "display": "block"
+                    },
+                    "style": {
+                      "display": "flex",
+                      "alignItems": "center",
+                      "gap": "8px"
+                    }
+                  },
+                  {
+                    "type": "container",
+                    "children": [
+                      {
+                        "type": "text",
+                        "text": "🔁"
+                      },
+                      {
+                        "type": "text",
+                        "text": "1",
+                        "tagName": "span",
+                        "style": {
+                          "fontSize": "18px"
+                        }
+                      }
+                    ],
+                    "tagName": "div",
+                    "preset": {
+                      "display": "block"
+                    },
+                    "style": {
+                      "display": "flex",
+                      "alignItems": "center",
+                      "gap": "8px"
+                    }
+                  },
+                  {
+                    "type": "container",
+                    "children": [
+                      {
+                        "type": "text",
+                        "text": "❤️"
+                      },
+                      {
+                        "type": "text",
+                        "text": "4.5K",
+                        "tagName": "span",
+                        "style": {
+                          "fontSize": "18px"
+                        }
+                      }
+                    ],
+                    "tagName": "div",
+                    "preset": {
+                      "display": "block"
+                    },
+                    "style": {
+                      "display": "flex",
+                      "alignItems": "center",
+                      "gap": "8px"
+                    }
+                  }
+                ],
+                "tagName": "div",
+                "preset": {
+                  "display": "block"
+                },
+                "style": {
+                  "display": "flex",
+                  "gap": 24,
+                  "color": "#8899a6"
+                }
+              }
+            ],
+            "tagName": "div",
+            "preset": {
+              "display": "block"
+            },
+            "style": {
+              "display": "flex",
+              "flexDirection": "column",
+              "backgroundColor": "#192734",
+              "borderRadius": "16px",
+              "padding": "24px",
+              "border": "1px solid #38444d"
+            }
+          }
+        ],
+        "tagName": "div",
+        "preset": {
+          "display": "block"
+        },
+        "style": {
+          "display": "flex",
+          "flexDirection": "column",
+          "gap": "24px",
+          "flex": 1
+        }
+      }
+    ],
+    "tagName": "div",
+    "preset": {
+      "display": "block"
+    },
+    "style": {
+      "display": "flex",
+      "flexDirection": "column",
+      "width": "100%",
+      "height": "100%",
+      "backgroundColor": "#15202b",
+      "padding": "40px",
+      "fontFamily": "'Geist', sans-serif"
+    }
+  },
+  "tailwind": {
+    "type": "container",
+    "children": [
+      {
+        "type": "container",
+        "children": [
+          {
+            "type": "container",
+            "children": [
+              {
+                "type": "container",
+                "children": [
+                  {
+                    "type": "text",
+                    "text": "Ready to dive in?",
+                    "tagName": "span"
+                  },
+                  {
+                    "type": "text",
+                    "text": "Start your free trial today.",
+                    "tw": "text-indigo-600",
+                    "tagName": "span"
+                  }
+                ],
+                "tw": "flex flex-col text-3xl sm:text-4xl font-bold tracking-tight text-gray-900 text-left",
+                "tagName": "h2",
+                "preset": {
+                  "fontSize": "1.5em",
+                  "marginTop": "0.83em",
+                  "marginBottom": "0.83em",
+                  "marginLeft": 0,
+                  "marginRight": 0,
+                  "fontWeight": "bold",
+                  "display": "block"
+                }
+              },
+              {
+                "type": "container",
+                "children": [
+                  {
+                    "type": "container",
+                    "children": [
+                      {
+                        "type": "text",
+                        "text": "Get started",
+                        "tw": "flex items-center justify-center rounded-md border border-transparent bg-indigo-600 px-5 py-3 text-base text-white",
+                        "tagName": "a",
+                        "attributes": {
+                          "href": "https://tailwindcss.com/docs/installation"
+                        }
+                      }
+                    ],
+                    "tw": "flex rounded-md shadow",
+                    "tagName": "div",
+                    "preset": {
+                      "display": "block"
+                    }
+                  },
+                  {
+                    "type": "container",
+                    "children": [
+                      {
+                        "type": "text",
+                        "text": "Learn more",
+                        "tw": "flex items-center justify-center rounded-md border border-transparent bg-white px-5 py-3 text-base text-indigo-600",
+                        "tagName": "a",
+                        "attributes": {
+                          "href": "https://tailwindcss.com/docs/installation"
+                        }
+                      }
+                    ],
+                    "tw": "ml-3 flex rounded-md shadow",
+                    "tagName": "div",
+                    "preset": {
+                      "display": "block"
+                    }
+                  }
+                ],
+                "tw": "mt-8 flex md:mt-0",
+                "tagName": "div",
+                "preset": {
+                  "display": "block"
+                }
+              }
+            ],
+            "tw": "flex flex-col md:flex-row w-full py-12 px-4 md:items-center justify-between p-8",
+            "tagName": "div",
+            "preset": {
+              "display": "block"
+            }
+          }
+        ],
+        "tw": "bg-gray-50 flex w-full",
+        "tagName": "div",
+        "preset": {
+          "display": "block"
+        }
+      }
+    ],
+    "tw": "flex flex-col w-full h-full items-center justify-center bg-white",
+    "tagName": "div",
+    "preset": {
+      "display": "block"
+    }
+  },
+  "vercel": {
+    "type": "container",
+    "children": [
+      {
+        "type": "container",
+        "children": [
+          {
+            "type": "image",
+            "src": "<svg height=\"80\" viewBox=\"0 0 75 65\" fill=\"black\" style=\"margin:0 75px\" xmlns=\"http://www.w3.org/2000/svg\"><path d=\"M37.59.25l36.95 64H.64l36.95-64z\"></path></svg>",
+            "height": 80,
+            "tagName": "svg",
+            "attributes": {
+              "height": "80",
+              "viewBox": "0 0 75 65",
+              "fill": "black"
+            },
+            "style": {
+              "margin": "0 75px"
+            }
+          }
+        ],
+        "tagName": "div",
+        "preset": {
+          "display": "block"
+        },
+        "style": {
+          "display": "flex",
+          "alignItems": "center",
+          "justifyContent": "center"
+        }
+      },
+      {
+        "type": "container",
+        "children": [
+          {
+            "type": "text",
+            "text": "Vercel Edge Network",
+            "tagName": "b",
+            "preset": {
+              "fontWeight": "bolder"
+            }
+          }
+        ],
+        "tagName": "div",
+        "preset": {
+          "display": "block"
+        },
+        "style": {
+          "display": "flex",
+          "fontSize": 40,
+          "fontStyle": "normal",
+          "color": "black",
+          "marginTop": 30,
+          "lineHeight": 1.8,
+          "whiteSpace": "pre-wrap"
+        }
+      }
+    ],
+    "tagName": "div",
+    "preset": {
+      "display": "block"
+    },
+    "style": {
+      "height": "100%",
+      "width": "100%",
+      "display": "flex",
+      "textAlign": "center",
+      "alignItems": "center",
+      "justifyContent": "center",
+      "flexDirection": "column",
+      "flexWrap": "nowrap",
+      "backgroundColor": "white",
+      "backgroundImage": "radial-gradient(circle at 25px 25px, lightgray 2%, transparent 0%), radial-gradient(circle at 75px 75px, lightgray 2%, transparent 0%)",
+      "backgroundSize": "100px 100px"
+    }
+  }
+}
