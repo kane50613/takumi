@@ -10,6 +10,7 @@ use crate::layout::{
   block_break_token::BlockBreakToken,
   break_appeal::BreakAppeal,
   constraint_space::BlockFragmentation,
+  fragmentation_layout_input::ChildBreakToken,
   fragmentation_utils::{adjust_margins_for_fragmentation, is_break_inside, stays_on_page},
   inline::{inline_break_token::InlineBreakToken, inline_item_text_index::InlineItemTextIndex},
   layout_style::LayoutStyle,
@@ -89,7 +90,7 @@ pub(crate) struct FloatFragmentation<'c> {
   pub(crate) node: BoxId,
   pub(crate) style: &'c LayoutStyle,
   /// Where the float resumes after a break inside it on an earlier page.
-  pub(crate) break_token: Option<Rc<BlockBreakToken>>,
+  pub(crate) break_token: ChildBreakToken<'c>,
   /// The page's block size for its container's children.
   pub(crate) fragmentainer_block_size: LayoutUnit,
   /// Blink's `FragmentainerOffsetAtBfc`: the page offset of the block formatting context's
@@ -103,12 +104,12 @@ pub(crate) struct FloatFragmentation<'c> {
 impl<'c> UnpositionedFloat<'c> {
   /// A float `node` of a line laid out in `space`, from `origin_bfc_block_offset`, resumed as
   /// `input` says.
-  pub(crate) fn in_line(
+  pub(crate) fn in_line<'n: 'c>(
     node: BoxRef<'c>,
     space: &ConstraintSpace,
     origin_bfc_block_offset: LayoutUnit,
-    input: &FragmentationLayoutInput,
-    atomic_inline: &mut dyn AtomicInlineLayout<'c>,
+    input: &FragmentationLayoutInput<'c>,
+    atomic_inline: &mut dyn AtomicInlineLayout<'n>,
   ) -> Self {
     let mut unpositioned_float = Self::new(
       node,
@@ -410,7 +411,7 @@ fn position_fragmented_float<'c>(
   );
 
   adjust_margins_for_fragmentation(
-    fragmentation.break_token.as_deref(),
+    fragmentation.break_token.map(Rc::as_ref),
     true,
     &mut fragment_margins,
   );
@@ -488,7 +489,7 @@ fn position_fragmented_float<'c>(
     let overflows_page_end = is_at_block_end
       && fragmentainer_block_offset + layout_result.size.block_size + margins.line_under
         > fragmentation.fragmentainer_block_size
-      && !is_break_inside(fragmentation.break_token.as_deref());
+      && !is_break_inside(fragmentation.break_token.map(Rc::as_ref));
 
     needs_break_before = !stays_on_page(
       (
@@ -507,7 +508,7 @@ fn position_fragmented_float<'c>(
     float_margin_bfc_offset(unpositioned_float, &opportunity, &layout_result, margins);
 
   if !needs_break_before
-    && !is_break_inside(fragmentation.break_token.as_deref())
+    && !is_break_inside(fragmentation.break_token.map(Rc::as_ref))
     && exclusion_space.needs_break_before_float(unpositioned_float.clear_type())
   {
     needs_break_before = true;

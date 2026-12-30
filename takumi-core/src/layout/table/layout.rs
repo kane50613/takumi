@@ -223,7 +223,7 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
       .iter()
       .filter(|(_, child)| !matches!(child, TableChild::Section(_)))
       .map(|&(node, _)| {
-        self.lay_out_caption(node, table_inline_size, &ChildBreakToken::default(), None)
+        self.lay_out_caption(node, table_inline_size, ChildBreakToken::default(), None)
       })
       .collect()
   }
@@ -234,7 +234,7 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
     &mut self,
     node: BoxId,
     table_inline_size: LayoutUnit,
-    token: &ChildBreakToken,
+    token: ChildBreakToken<'_>,
     block_offset: Option<LayoutUnit>,
   ) -> CaptionResult {
     let style = self.frame.tree.layout_style(node);
@@ -249,7 +249,7 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
         ..LogicalBoxStrut::default()
       };
 
-      adjust_margins_for_fragmentation(token.as_deref(), false, &mut logical);
+      adjust_margins_for_fragmentation(token.map(Rc::as_ref), false, &mut logical);
       (margins.top, margins.bottom) = (logical.block_start, logical.block_end);
     }
 
@@ -304,16 +304,11 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
     let is_fragmented = self.frame.involved_in_block_fragmentation();
     let space_left = self.frame.fragmentainer_space_left();
     let resumed = self.resumed();
-    let had_entered_table_box = resumed
-      .as_deref()
-      .is_some_and(|resumed| resumed.has_entered_table_box);
-    let mut is_past_table_box = resumed
-      .as_deref()
-      .is_some_and(|resumed| resumed.is_past_table_box);
-    let mut consumed_table_box_block_size =
-      resumed.as_deref().map_or(LayoutUnit::ZERO, |resumed| {
-        resumed.consumed_table_box_block_size
-      });
+    let had_entered_table_box = resumed.is_some_and(|resumed| resumed.has_entered_table_box);
+    let mut is_past_table_box = resumed.is_some_and(|resumed| resumed.is_past_table_box);
+    let mut consumed_table_box_block_size = resumed.map_or(LayoutUnit::ZERO, |resumed| {
+      resumed.consumed_table_box_block_size
+    });
     // The block-start border is in an earlier fragment, unless a cloned box repeats it.
     let mut includes_block_start =
       !had_entered_table_box || (self.clones_box_decorations() && !is_past_table_box);
@@ -335,7 +330,7 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
 
     minimal_grid_block_size -= consumed_table_box_block_size;
 
-    let entries: Vec<(usize, ChildBreakToken)> = self
+    let entries: Vec<(usize, ChildBreakToken<'_>)> = self
       .frame
       .entries(&structure.children, |&(node, _)| node)
       .collect();
@@ -404,7 +399,7 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
           let may_repeat_again =
             !self.is_known_to_be_last_table_box && (is_header || repeated.header);
 
-          result = self.lay_out_repeated_section(node, &mut space, token, may_repeat_again);
+          result = self.lay_out_repeated_section(node, &mut space, *token, may_repeat_again);
         } else {
           offset += spacing_before;
           // A repeated header takes no part in breaking, so the content after it starts the page as
@@ -416,14 +411,14 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
             &mut space,
             repeated_header_block_size + repeated_footer_block_size,
           );
-          result = self.frame.lay_out_child(node, &space, token);
+          result = self.frame.lay_out_child(node, &space, *token);
         }
         inline_offset = border_padding.left + self.spacing.0;
         spacing_after_last_section = block_spacing;
         if structure.sections[section_index].rows.is_empty() {
           // An empty section takes no border spacing before it.
           offset = offset_for_childless_section;
-        } else if LayoutFrame::is_child_at_block_end(token) {
+        } else if LayoutFrame::is_child_at_block_end(*token) {
           spacing_after_last_section = LayoutUnit::ZERO;
         }
       } else {
@@ -445,7 +440,7 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
         // The captions laid out to size the grid serve, unless pages break them.
         let relaid;
         let caption = if is_fragmented {
-          relaid = self.lay_out_caption(node, table_inline_size, token, Some(offset));
+          relaid = self.lay_out_caption(node, table_inline_size, *token, Some(offset));
           &relaid
         } else if let Some(caption) = captions.iter().find(|caption| caption.node == node) {
           caption
@@ -458,7 +453,7 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
         result = Rc::clone(&caption.result);
       }
 
-      if !(is_repeated && Self::is_repeated(token))
+      if !(is_repeated && Self::is_repeated(*token))
         && self.frame.break_before_child_if_needed(
           node,
           &result,
@@ -500,7 +495,7 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
       } else {
         is_past_table_box |= child == TableChild::BottomCaption;
       }
-      self.frame.place(node, token, location, result);
+      self.frame.place(node, *token, location, result);
       has_container_separation |= !is_repeated;
       if self.frame.has_inflow_child_break_inside() {
         broke_inside = true;

@@ -398,7 +398,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
       baselines.add(item, &result, offset.block_offset);
       self.frame.place_moved(
         item.node,
-        &Default::default(),
+        Default::default(),
         offset.to_physical(
           direction,
           self.inline_size.unwrap_or_default(),

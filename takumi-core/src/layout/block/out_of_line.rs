@@ -29,13 +29,13 @@ impl BlockLayoutAlgorithm<'_, '_> {
     &mut self,
     child: BoxId,
     style: &LayoutStyle,
-    token: &ChildBreakToken,
+    token: ChildBreakToken<'_>,
   ) {
     // A break the content before forces goes before the box, which takes its static position on
     // the next page. The frame resumes one that broke otherwise.
     #[cfg(feature = "fragmentation")]
     if self.forces_break_before_out_of_line(child)
-      || token.as_ref().is_some_and(|token| !token.is_forced_break)
+      || token.is_some_and(|token| !token.is_forced_break)
     {
       return;
     }
@@ -109,7 +109,7 @@ impl BlockLayoutAlgorithm<'_, '_> {
   }
 
   /// Blink's `HandleFloat`.
-  pub(super) fn handle_float(&mut self, child: BoxId, token: &ChildBreakToken) {
+  pub(super) fn handle_float(&mut self, child: BoxId, token: ChildBreakToken<'_>) {
     #[cfg(feature = "fragmentation")]
     if self.forces_break_before_out_of_line(child) {
       return;
@@ -146,7 +146,7 @@ impl BlockLayoutAlgorithm<'_, '_> {
       float.fragmentation = Some(FloatFragmentation {
         node: child,
         style: self.frame.tree.layout_style(child),
-        break_token: token.clone(),
+        break_token: token,
         fragmentainer_block_size: self
           .frame
           .builder

@@ -9,7 +9,7 @@ use std::rc::Rc;
 use crate::{
   layout::{
     constraint_space::{CacheSlot, ConstraintSpace},
-    fragmentation_layout_input::{ChildBreakToken, FragmentationLayoutInput},
+    fragmentation_layout_input::{FragmentationLayoutInput, KeptBreakToken},
     grid::GridSubtree,
     layout_result::LayoutResult,
     min_max_sizes::{MinMaxSizesResult, SizeType},
@@ -29,7 +29,7 @@ pub(crate) struct LayoutCache {
 
 #[derive(Default)]
 struct CacheEntries {
-  layout: Option<(ConstraintSpace, ChildBreakToken, Rc<LayoutResult>)>,
+  layout: Option<(ConstraintSpace, KeptBreakToken, Rc<LayoutResult>)>,
   measures: Vec<(ConstraintSpace, Rc<LayoutResult>)>,
   min_max_sizes: Vec<((MinMaxKey, SizeType), MinMaxSizesResult)>,
 }
@@ -100,7 +100,7 @@ impl LayoutCache {
     }
     if space.cache_slot == CacheSlot::Layout {
       self.entries.get_or_insert_default().layout =
-        Some((space.clone(), input.child_break_token(), Rc::clone(result)));
+        Some((space.clone(), input.kept_break_token(), Rc::clone(result)));
       return;
     }
     if !input.is_fresh() {
@@ -207,13 +207,16 @@ mod tests {
   };
 
   /// A layout resumed after the first fragment, which took `consumed_block_size`.
-  fn resumed_after(consumed_block_size: i32) -> FragmentationLayoutInput {
+  fn resumed_after(consumed_block_size: i32) -> Rc<BlockBreakToken> {
+    Rc::new(BlockBreakToken {
+      consumed_block_size: LayoutUnit::from_int(consumed_block_size),
+      ..BlockBreakToken::new(BoxId::ROOT)
+    })
+  }
+
+  fn resuming(token: &Rc<BlockBreakToken>) -> FragmentationLayoutInput<'_> {
     FragmentationLayoutInput {
-      break_token: Some(Rc::new(BlockBreakToken {
-        consumed_block_size: LayoutUnit::from_int(consumed_block_size),
-        is_break_before: false,
-        ..BlockBreakToken::break_before(BoxId::ROOT, false)
-      })),
+      break_token: Some(token),
       early_break: None,
     }
   }
@@ -227,19 +230,19 @@ mod tests {
     let mut cache = LayoutCache::default();
 
     cache.store(&space, &fresh, &first);
-    cache.store(&space, &resumed_after(200), &second);
+    cache.store(&space, &resuming(&resumed_after(200)), &second);
 
     assert!(
       cache
-        .get(&space, &resumed_after(200))
+        .get(&space, &resuming(&resumed_after(200)))
         .is_some_and(|result| Rc::ptr_eq(&result, &second))
     );
     // A fragment resumed elsewhere lays out anew.
-    assert!(cache.get(&space, &resumed_after(150)).is_none());
+    assert!(cache.get(&space, &resuming(&resumed_after(150))).is_none());
 
     // Replacing a candidate leaves the parent's previous selection intact.
     cache.store(&space, &fresh, &first);
     assert_eq!(Rc::strong_count(&second), 1);
-    assert!(cache.get(&space, &resumed_after(200)).is_none());
+    assert!(cache.get(&space, &resuming(&resumed_after(200))).is_none());
   }
 }

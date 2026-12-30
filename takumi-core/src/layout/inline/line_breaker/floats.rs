@@ -122,7 +122,7 @@ impl<'a, 'c> LineBreaker<'a, '_, 'c> {
   /// Blink's `ShouldPushFloatAfterLine`: whether the float goes below this line.
   fn should_push_float_after_line(
     &mut self,
-    unpositioned_float: &mut UnpositionedFloat<'c>,
+    unpositioned_float: &mut UnpositionedFloat<'_>,
     input: &FragmentationLayoutInput,
   ) -> bool {
     // A float resumed after a break goes where its line starts.

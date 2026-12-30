@@ -7,13 +7,15 @@
 //!
 //! Follows Blink under the notice in LICENSE-CHROMIUM.
 
+#[cfg(not(feature = "fragmentation"))]
+use std::marker::PhantomData;
 use std::{mem::take, rc::Rc};
 
 #[cfg(feature = "fragmentation")]
 use crate::layout::{
   block_break_token::BlockBreakToken, box_fragment_builder::BoxFragmentBuilder,
   break_token::BreakToken, constraint_space::BlockFragmentation,
-  fragmentation_utils::is_break_inside,
+  fragmentation_layout_input::ChildBreakToken, fragmentation_utils::is_break_inside,
 };
 use crate::{
   geometry::{Point, Rect, Size},
@@ -101,7 +103,7 @@ pub(crate) enum StitchedSize {
 }
 
 /// Blink's `OutOfFlowLayoutPart` for the fragment `fragment_index` of the box `container`.
-pub(crate) struct OutOfFlowLayoutPart<'b> {
+pub(crate) struct OutOfFlowLayoutPart<'b, 't> {
   container: BoxId,
   fragment_index: usize,
   claims: ContainingBlockClaims,
@@ -111,12 +113,14 @@ pub(crate) struct OutOfFlowLayoutPart<'b> {
   previously_consumed_block_size: LayoutUnit,
   /// The container's fragment builder when its boxes break across its fragments.
   #[cfg(feature = "fragmentation")]
-  builder: Option<&'b mut BoxFragmentBuilder>,
+  builder: Option<&'b mut BoxFragmentBuilder<'t>>,
+  #[cfg(not(feature = "fragmentation"))]
+  builder: PhantomData<&'t ()>,
   #[cfg(feature = "fragmentation")]
   stitched_size: StitchedSize,
 }
 
-impl<'b> OutOfFlowLayoutPart<'b> {
+impl<'b, 't> OutOfFlowLayoutPart<'b, 't> {
   pub(crate) fn new(
     (container, fragment_index): (BoxId, usize),
     claims: ContainingBlockClaims,
@@ -132,6 +136,8 @@ impl<'b> OutOfFlowLayoutPart<'b> {
       previously_consumed_block_size: LayoutUnit::ZERO,
       #[cfg(feature = "fragmentation")]
       builder: None,
+      #[cfg(not(feature = "fragmentation"))]
+      builder: PhantomData,
       #[cfg(feature = "fragmentation")]
       stitched_size: StitchedSize::Growing,
     }
@@ -141,7 +147,7 @@ impl<'b> OutOfFlowLayoutPart<'b> {
   #[cfg(feature = "fragmentation")]
   pub(crate) fn in_fragments(
     self,
-    builder: &'b mut BoxFragmentBuilder,
+    builder: &'b mut BoxFragmentBuilder<'t>,
     stitched_size: StitchedSize,
   ) -> Self {
     Self {
@@ -158,7 +164,7 @@ impl<'b> OutOfFlowLayoutPart<'b> {
     let container_token = self
       .builder
       .as_deref()
-      .and_then(|builder| builder.previous());
+      .and_then(BoxFragmentBuilder::previous);
     let monolithic_overflow =
       container_token.map_or(LayoutUnit::ZERO, |token| token.monolithic_overflow);
     let fragmentation = self.space.block_fragmentation;
@@ -384,7 +390,7 @@ impl<'r> LayoutTree<'r> {
   #[cfg_attr(not(feature = "fragmentation"), allow(unused_mut))]
   pub(crate) fn lay_out_out_of_flow(
     &mut self,
-    mut part: OutOfFlowLayoutPart<'_>,
+    mut part: OutOfFlowLayoutPart<'_, '_>,
     mut candidates: Vec<OutOfFlowCandidate>,
     mut parent: Option<&mut LayoutResult>,
   ) -> Vec<OutOfFlowCandidate> {
@@ -485,7 +491,7 @@ impl<'r> LayoutTree<'r> {
     result: &mut LayoutResult,
     space: &ConstraintSpace,
     candidates: Vec<OutOfFlowCandidate>,
-    #[cfg(feature = "fragmentation")] builder: &mut BoxFragmentBuilder,
+    #[cfg(feature = "fragmentation")] builder: &mut BoxFragmentBuilder<'_>,
   ) -> Vec<OutOfFlowCandidate> {
     if candidates.is_empty() {
       return candidates;
@@ -530,7 +536,7 @@ impl<'r> LayoutTree<'r> {
   #[cfg(feature = "fragmentation")]
   pub(crate) fn resumed_out_of_flow(
     &self,
-    builder: &BoxFragmentBuilder,
+    builder: &BoxFragmentBuilder<'_>,
   ) -> Vec<OutOfFlowCandidate> {
     builder
       .previous_break_token
@@ -550,29 +556,20 @@ impl<'r> LayoutTree<'r> {
       .collect()
   }
 
-  /// `token` without the break tokens of its out-of-flow children, which flex, grid and table
-  /// iterators would take for in-flow ones.
+  /// The in-flow children `token` resumes, for flex and grid, which place the out-of-flow ones on
+  /// their own.
   #[cfg(feature = "fragmentation")]
-  pub(crate) fn without_out_of_flow_tokens(
+  pub(crate) fn in_flow_break_tokens<'t>(
     &self,
-    token: Option<&Rc<BlockBreakToken>>,
-  ) -> Option<Rc<BlockBreakToken>> {
-    let token = token?;
-    let is_out_of_flow = |child: &BreakToken| matches!(child, BreakToken::Block(child) if self.layout_style(child.node).is_out_of_flow());
-
-    if !token.child_break_tokens.iter().any(is_out_of_flow) {
-      return Some(Rc::clone(token));
-    }
-
-    Some(Rc::new(BlockBreakToken {
-      child_break_tokens: token
-        .child_break_tokens
-        .iter()
-        .filter(|child| !is_out_of_flow(child))
-        .cloned()
-        .collect(),
-      ..(**token).clone()
-    }))
+    token: ChildBreakToken<'t>,
+  ) -> impl Iterator<Item = &'t Rc<BlockBreakToken>> {
+    token
+      .into_iter()
+      .flat_map(|token| &token.child_break_tokens)
+      .filter_map(|child| match child {
+        BreakToken::Block(child) if !self.layout_style(child.node).is_out_of_flow() => Some(child),
+        _ => None,
+      })
   }
 
   /// Blink's `CalculateOffset` and `GenerateFragment` for a box laid out without fragments.
@@ -601,7 +598,7 @@ impl<'r> LayoutTree<'r> {
     &mut self,
     candidate: &OutOfFlowCandidate,
     containing_block: ContainingBlock,
-    part: &OutOfFlowLayoutPart<'_>,
+    part: &OutOfFlowLayoutPart<'_, '_>,
   ) -> OutOfFlowOffset {
     let node = candidate.node;
     let style = self.layout_style(node);
@@ -769,7 +766,7 @@ impl<'r> LayoutTree<'r> {
     &mut self,
     candidate: &OutOfFlowCandidate,
     offset_info: OutOfFlowOffset,
-    part: &OutOfFlowLayoutPart<'_>,
+    part: &OutOfFlowLayoutPart<'_, '_>,
   ) -> Rc<LayoutResult> {
     if let Some(result) = offset_info.initial_layout_result {
       return result;
