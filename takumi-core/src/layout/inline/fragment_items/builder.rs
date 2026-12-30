@@ -561,6 +561,9 @@ fn named_spans<'c>(
   items_data: &InlineNodeData<'c>,
   block: BoxRef<'_>,
 ) -> FxHashMap<BoxId, (&'c str, Option<BoxId>)> {
+  if items_data.items.plain().is_some() {
+    return FxHashMap::default();
+  }
   items_data
     .items
     .iter()

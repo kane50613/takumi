@@ -7,11 +7,13 @@
 use std::{cmp::Reverse, collections::BinaryHeap, rc::Rc};
 
 use rustc_hash::FxHashMap;
+use smallvec::SmallVec;
+#[cfg(test)]
+use std::cell::Cell;
 
 use super::{
   Axes, Axis, GridStyle,
   lines::{GridArea, GridLineResolver, GridSpan},
-  style::GRID_MAX_TRACKS,
 };
 use crate::{layout::layout_style::LayoutStyle, sort_key::sort_by_key};
 
@@ -38,89 +40,129 @@ impl PlacedItem {
   }
 }
 
-/// Free runs of minor tracks under the items crossing the current major span.
+/// Disjoint, sorted minor runs. A contiguous projection needs no allocation.
 #[derive(Default)]
-struct Tracks {
-  covers: usize,
-  prefix: usize,
-  suffix: usize,
-  longest: usize,
-  halves: Option<Box<[Tracks; 2]>>,
+struct Runs(SmallVec<[Position; 1]>);
+
+impl Runs {
+  fn cover(&mut self, (mut start, mut end): Position) {
+    let first = self.0.partition_point(|&(_, b)| b < start);
+    let mut last = first;
+    while let Some(&(a, b)) = self.0.get(last) {
+      #[cfg(test)]
+      WORK.update(|x| x + 1);
+      if a > end {
+        break;
+      }
+      start = start.min(a);
+      end = end.max(b);
+      last += 1;
+    }
+    if first == last {
+      #[cfg(test)]
+      WORK.update(|x| x + self.0.len() - first);
+      self.0.insert(first, (start, end));
+    } else {
+      self.0[first] = (start, end);
+      if last > first + 1 {
+        #[cfg(test)]
+        WORK.update(|x| x + self.0.len() - last);
+        self.0.drain(first + 1..last);
+      }
+    }
+  }
+}
+/// A query spanning the whole band sees every item touching it. A partial
+/// query sees items covering the band plus the matching descendants.
+#[derive(Default)]
+struct Band {
+  any: Runs,
+  all: Runs,
 }
 
-impl Tracks {
-  fn free(len: usize) -> Self {
+#[cfg(test)]
+thread_local! {static WORK: Cell<usize> = const { Cell::new(0) };}
+
+struct Bands {
+  lines: Vec<usize>,
+  multi: bool,
+  nodes: Vec<Band>,
+  path: Vec<(usize, bool)>,
+}
+impl Bands {
+  fn open(mut lines: Vec<usize>, multi: bool) -> Self {
+    lines.sort_unstable();
+    lines.dedup();
+    let n = if lines.is_empty() {
+      0
+    } else {
+      (lines.len() - 1).next_power_of_two()
+    };
     Self {
-      prefix: len,
-      suffix: len,
-      longest: len,
-      ..Self::default()
+      lines,
+      multi,
+      nodes: (0..2 * n).map(|_| Band::default()).collect(),
+      path: Vec::new(),
     }
   }
-
-  fn cover(&mut self, len: usize, start: usize, end: usize, add: bool) {
-    let mid = len / 2;
-    if start == 0 && end == len {
-      if add {
-        self.covers += 1;
-      } else {
-        self.covers -= 1;
-      }
-    } else {
-      let [left, right] = self
-        .halves
-        .get_or_insert_with(|| Box::new([Self::free(mid), Self::free(len - mid)]))
-        .as_mut();
-      if start < mid {
-        left.cover(mid, start, end.min(mid), add);
-      }
-      if end > mid {
-        right.cover(len - mid, start.saturating_sub(mid), end - mid, add);
-      }
+  fn select(&mut self, (start, end): Position) {
+    if self.nodes.is_empty() {
+      return;
     }
-    if self.covers != 0 {
-      self.prefix = 0;
-      self.suffix = 0;
-      self.longest = 0;
-    } else if let Some([left, right]) = self.halves.as_deref() {
-      self.prefix = if left.prefix == mid {
-        mid + right.prefix
-      } else {
-        left.prefix
-      };
-      self.suffix = if right.suffix == len - mid {
-        len - mid + left.suffix
-      } else {
-        right.suffix
-      };
-      self.longest = left
-        .longest
-        .max(right.longest)
-        .max(left.suffix + right.prefix);
-    } else {
-      *self = Self::free(len);
+    self.path.clear();
+    self.visit(1, 0, self.nodes.len() / 2, start, end);
+  }
+  fn visit(&mut self, i: usize, lo: usize, hi: usize, start: usize, end: usize) {
+    let full = start <= self.lines[lo] && self.lines.get(hi).is_some_and(|&x| x <= end);
+    self.path.push((i, full));
+    if full {
+      return;
+    }
+    let mid = (lo + hi) / 2;
+    if self.lines.get(mid).is_none_or(|&x| start < x) {
+      self.visit(i * 2, lo, mid, start, end);
+    }
+    if self.lines.get(mid).is_some_and(|&x| x < end) {
+      self.visit(i * 2 + 1, mid, hi, start, end);
     }
   }
-
-  fn first_fit(&self, len: usize, from: usize, span: usize) -> Option<usize> {
-    if self.longest < span || from + span > len {
-      return None;
+  fn cover(&mut self, cols: Position) {
+    for &(i, full) in &self.path {
+      #[cfg(test)]
+      WORK.update(|x| x + 1);
+      // A one-track query only reads the projection at its leaf.
+      if self.multi || i >= self.nodes.len() / 2 {
+        self.nodes[i].any.cover(cols);
+      }
+      if full && i < self.nodes.len() / 2 {
+        self.nodes[i].all.cover(cols);
+      }
     }
-    if from + span <= self.prefix {
-      return Some(from);
+  }
+  fn first_fit(&self, mut from: usize, size: usize) -> usize {
+    let mut queue = BinaryHeap::new();
+    for &(i, full) in &self.path {
+      let node = &self.nodes[i];
+      let runs = if full { &node.any } else { &node.all };
+      let next = runs.0.partition_point(|&(_, end)| end <= from);
+      if let Some(&(start, _)) = runs.0.get(next) {
+        queue.push(Reverse((start, i, full, next)));
+      }
     }
-    let [left, right] = self.halves.as_deref()?;
-    let mid = len / 2;
-    if let Some(line) = left.first_fit(mid, from, span) {
-      return Some(line);
+    while let Some(Reverse((start, i, full, next))) = queue.pop() {
+      #[cfg(test)]
+      WORK.update(|x| x + 1);
+      if start >= from + size {
+        break;
+      }
+      let node = &self.nodes[i];
+      let runs = if full { &node.any } else { &node.all };
+      from = from.max(runs.0[next].1);
+      if let Some(&(start, _)) = runs.0.get(next + 1) {
+        queue.push(Reverse((start, i, full, next + 1)));
+      }
     }
-    let line = from.max(mid - left.suffix);
-    if line + span <= mid + right.prefix {
-      return Some(line);
-    }
-    right
-      .first_fit(len - mid, from.saturating_sub(mid), span)
-      .map(|line| mid + line)
+    from
   }
 }
 
@@ -238,16 +280,17 @@ impl Placer {
     self.clamp_minor_end();
 
     if !locked.is_empty() || !open.is_empty() {
-      self.ordered = (0..self.placed.len()).collect();
-      sort_by_key(&mut self.ordered, |&index| self.placed[index].start);
-      if !locked.is_empty()
-        && self.data.lines.has_standalone_axis(minor)
-        && locked
-          .iter()
-          .all(|&index| self.data.areas[index][major].size() == 1)
-      {
-        self.place_by_line(&mut locked, !open.is_empty());
-      } else {
+      // Open placement and subgrid overflow follow Blink's cursor, which can
+      // skip a free major line when it jumps to the end of an overlapping item.
+      let standalone = self.data.lines.has_standalone_axis(minor);
+      if standalone && !locked.is_empty() {
+        self.place_by_line(&locked, !open.is_empty());
+      }
+      if !open.is_empty() || !standalone {
+        self.ordered = (0..self.placed.len()).collect();
+        sort_by_key(&mut self.ordered, |&i| self.placed[i].start);
+      }
+      if !standalone {
         self.place_locked(&locked);
       }
       // Auto-placement places the remaining items against the clamped positions.
@@ -303,70 +346,55 @@ impl Placer {
     }
   }
 
-  /// Single-track items on different major lines are independent. Within a line,
-  /// source order decides which item gets the first gap.
-  fn place_by_line(&mut self, items: &mut [usize], has_open: bool) {
+  fn place_by_line(&mut self, items: &[usize], has_open: bool) {
     let (major, minor) = (self.major, self.minor);
-    sort_by_key(items, |&index| self.data.areas[index][major].start);
-    let width = items.iter().fold(self.minor_end, |width, &index| {
-      (width + self.data.areas[index][minor].size()).min(GRID_MAX_TRACKS)
-    });
-    let mut tracks = Tracks::free(width);
-    let mut active = BinaryHeap::new();
-    let mut next = 0;
-    let mut from = 0;
-    for (i, &index) in items.iter().enumerate() {
-      let line = self.data.areas[index][major].start_line();
-      while let Some(&Reverse((end, start, stop))) = active.peek() {
-        if end > line {
-          break;
-        }
-        active.pop();
-        tracks.cover(width, start, stop, false);
+    // With one track per item, the sparse cursor already excludes every
+    // earlier placement on the only line it can affect.
+    let multi = items.iter().any(|&i| self.data.areas[i][major].size() > 1);
+    let shared = !self.is_sparse || multi;
+    let mut lines = Vec::with_capacity(2 * (items.len() + self.placed.len()));
+    for p in &self.placed {
+      lines.extend([p.start.0, p.end.0]);
+    }
+    if shared || !self.placed.is_empty() {
+      for &i in items {
+        let row = self.data.areas[i][major];
+        lines.extend([row.start_line(), row.end_line()]);
       }
-      while let Some(&index) = self.ordered.get(next) {
-        let item = self.placed[index];
-        if item.start.0 > line {
-          break;
-        }
-        next += 1;
-        if item.end.0 > line {
-          tracks.cover(width, item.start.1, item.end.1, true);
-          active.push(Reverse((item.end.0, item.start.1, item.end.1)));
-        }
+    }
+    let mut bands = Bands::open(lines, multi);
+    for p in &self.placed {
+      bands.select((p.start.0, p.end.0));
+      bands.cover((p.start.1, p.end.1));
+    }
+    let mut cursors = FxHashMap::default();
+    let mut selected = None;
+    for &i in items {
+      let row = self.data.areas[i][major];
+      let rows = (row.start_line(), row.end_line());
+      if selected != Some(rows) {
+        bands.select(rows);
+        selected = Some(rows);
       }
-
-      let span = &mut self.data.areas[index][minor];
-      let size = span.size();
-      let start = tracks.first_fit(width, from, size).unwrap_or(width);
-      *span = GridSpan::from_start(start, size);
+      let span = &mut self.data.areas[i][minor];
+      let from = cursors.get(&rows.0).copied().unwrap_or(0);
+      let line = bands.first_fit(from, span.size());
+      *span = GridSpan::from_start(line, span.size());
       let end = span.end_line();
       self.minor_end = self.minor_end.max(end);
+      if self.is_sparse {
+        cursors.insert(rows.0, end);
+      }
+      if shared {
+        bands.cover((span.start_line(), end));
+      }
       if has_open {
         self.placed.push(PlacedItem {
-          start: (line, span.start_line()),
-          end: (line + 1, end),
+          start: (rows.0, span.start_line()),
+          end: (rows.1, end),
         });
       }
-      let start = span.start_line();
-      if items
-        .get(i + 1)
-        .is_none_or(|&next| self.data.areas[next][major].start_line() != line)
-      {
-        from = 0;
-      } else if self.is_sparse {
-        from = end;
-      } else {
-        tracks.cover(width, start, end, true);
-        active.push(Reverse((line + 1, start, end)));
-      }
     }
-    if !has_open {
-      return;
-    }
-    self.ordered.clear();
-    self.ordered.extend(0..self.placed.len());
-    sort_by_key(&mut self.ordered, |&index| self.placed[index].start);
   }
 
   /// Blink's `PlaceGridItemsLockedToMajorAxis`.
@@ -573,6 +601,74 @@ mod tests {
     for (area, row) in data.areas[n as usize..].iter().zip((1..=2 * n).rev()) {
       let column = if row < n { 0 } else { n };
       assert_eq!(area[Axis::Columns], GridSpan::definite(column, column + 1));
+    }
+  }
+
+  #[test]
+  fn dense_items_share_the_first_free_column_across_both_rows() {
+    let style = Rc::new(GridStyle {
+      is_dense: true,
+      ..GridStyle::default()
+    });
+    let lines = Rc::new(GridLineResolver::new(
+      style.clone(),
+      Direction::default(),
+      Axes::default(),
+      None,
+    ));
+    let items: Vec<_> = (0..8000)
+      .map(|i| LayoutStyle {
+        grid_row_start: line(1 + i % 4),
+        grid_row_end: GridPosition::Span {
+          span: 2,
+          name: None,
+        },
+        ..LayoutStyle::default()
+      })
+      .collect();
+    let refs: Vec<_> = items.iter().collect();
+    let data = place_items(&style, lines, &refs);
+    for (i, area) in data.areas.iter().enumerate() {
+      let column = i / 4 * 2 + i % 2;
+      assert_eq!(area[Axis::Columns], GridSpan::from_start(column, 1));
+    }
+  }
+
+  #[test]
+  fn interleaved_spans_visit_each_run_once() {
+    for random in [false, true] {
+      let mut previous = 0;
+      for n in [512usize, 1024, 2048] {
+        let mut seed = 88172645463325252u64;
+        let mut next = || {
+          seed ^= seed << 13;
+          seed ^= seed >> 7;
+          seed ^= seed << 17;
+          seed as usize
+        };
+        let rows: Vec<_> = (0..n)
+          .map(|i| {
+            let (start, len) = if random {
+              (next() % n, 1 + next() % (n / 2))
+            } else if i < n / 2 {
+              (n - 2 * i, 3 * n / 4)
+            } else {
+              (2 * (n - i) + 1, 1)
+            };
+            (start, start + len)
+          })
+          .collect();
+        let mut bands = super::Bands::open(rows.iter().flat_map(|&(a, b)| [a, b]).collect(), true);
+        super::WORK.set(0);
+        for span in rows {
+          bands.select(span);
+          let col = bands.first_fit(0, 1);
+          bands.cover((col, col + 1));
+        }
+        let work = super::WORK.get();
+        assert!(previous == 0 || work <= 5 * previous);
+        previous = work;
+      }
     }
   }
 }

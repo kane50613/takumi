@@ -8,6 +8,10 @@ use std::{
 
 use crate::cpu::dispatch;
 
+mod zlib;
+#[doc(hidden)]
+pub use zlib::compress_segmented;
+
 /// How far back a match reaches.
 pub const WINDOW: usize = 1 << 15;
 

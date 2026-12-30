@@ -117,6 +117,10 @@ impl CIDFont {
     new_id
   }
 
+  pub(super) fn width(&self, cid: Cid) -> f32 {
+    self.widths[usize::from(cid)]
+  }
+
   /// Records the width of `cid`, if it has just been assigned.
   fn add_width(&mut self, cid: Cid, glyph_id: GlyphId) {
     if cid as usize >= self.widths.len() {

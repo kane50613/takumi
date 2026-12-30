@@ -442,7 +442,16 @@ impl SerializeContext<'_> {
     let mut chunk = std::mem::take(&mut self.shared);
     if let Some(root) = tag_tree {
       let mut sub_chunk = ObjectStream::default();
+      let entries = struct_parents
+        .iter()
+        .map(|parent| match parent {
+          StructParentElement::Page(_, count) => *count as usize,
+          StructParentElement::Annotation(_) => 1,
+        })
+        .sum::<usize>();
+      chunk.reserve(entries);
       let mut parent_tree_map = FxHashMap::default();
+      parent_tree_map.reserve(entries);
       let mut id_tree_map = BTreeMap::new();
       let struct_tree_root_ref = self.new_ref();
 

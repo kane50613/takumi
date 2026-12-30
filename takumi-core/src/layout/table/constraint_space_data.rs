@@ -15,8 +15,11 @@ use crate::{
     frame::LayoutFrame,
     layout_result::LayoutResult,
     table::{
-      columns::ColumnLocation, row_layout_algorithm::lay_out_row, rows::Rows,
-      section_layout_algorithm::lay_out_section, structure::TableStructure,
+      columns::ColumnLocation,
+      row_layout_algorithm::lay_out_row,
+      rows::{RowSums, Rows},
+      section_layout_algorithm::lay_out_section,
+      structure::TableStructure,
     },
     tree::LayoutTree,
   },
@@ -32,6 +35,7 @@ pub(crate) struct TableConstraintSpaceData {
   pub(super) layout_id: u64,
   pub(super) structure: Rc<TableStructure>,
   pub(super) rows: Rc<Rows>,
+  pub(super) row_sums: RowSums,
   pub(super) column_locations: Vec<ColumnLocation>,
   /// The inline size of every section and row.
   pub(super) inline_size: LayoutUnit,

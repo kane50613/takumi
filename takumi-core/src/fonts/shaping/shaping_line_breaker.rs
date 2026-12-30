@@ -1,6 +1,6 @@
 //! Blink's [`ShapingLineBreaker`](https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/platform/fonts/shaping/shaping_line_breaker.cc).
 
-use std::{ops::Range, rc::Rc};
+use std::{cell::RefCell, ops::Range, rc::Rc};
 
 use super::shape_result::ShapeResult;
 use crate::{
@@ -77,6 +77,8 @@ pub(crate) struct ShapingLineBreaker<'a> {
   pub(crate) reshape_end_at_space: bool,
   /// Whether an overflowing line is of no use.
   pub(crate) no_result_if_overflow: bool,
+  /// The last start of a line shaped again, which the next try of the line asks for again.
+  pub(crate) line_start: &'a RefCell<Option<ShapeResult>>,
 }
 
 impl ShapingLineBreaker<'_> {
@@ -120,7 +122,20 @@ impl ShapingLineBreaker<'_> {
       return (start, None);
     }
 
-    (first_safe, Some((self.shape)(start, first_safe.min(end))))
+    (
+      first_safe,
+      Some(self.shape_line_start(start..first_safe.min(end))),
+    )
+  }
+
+  /// The glyphs of `range`, which a line starts with.
+  fn shape_line_start(&self, range: Range<usize>) -> ShapeResult {
+    let mut known = self.line_start.borrow_mut();
+
+    match &*known {
+      Some(shape) if shape.range == range => shape.clone(),
+      _ => known.insert((self.shape)(range.start, range.end)).clone(),
+    }
   }
 
   /// The offset `count` characters after `offset`, or the end of the shape.
@@ -195,13 +210,17 @@ impl ShapingLineBreaker<'_> {
     } else {
       first_safe
     };
-    let is_far = first_safe.saturating_sub(expected_end) > MAX_RESHAPED_CHARACTERS
-      && first_safe > self.after_characters(expected_end, MAX_RESHAPED_CHARACTERS);
-    let line_start = (first_safe != start && !is_far).then(|| (self.shape)(start, first_safe));
+    let distance = first_safe.saturating_sub(expected_end);
+    // A character takes 1 to 4 bytes, so most distances need no count.
+    let is_far = distance > MAX_RESHAPED_CHARACTERS
+      && (distance > 4 * MAX_RESHAPED_CHARACTERS
+        || first_safe > self.after_characters(expected_end, MAX_RESHAPED_CHARACTERS));
+    let line_start =
+      (first_safe != start && !is_far).then(|| self.shape_line_start(start..first_safe));
     let new_width = if is_far {
       // The first glyphs shaped again, and from where the break no longer shows, those of the text.
       let settled = self.after_characters(expected_end, SHAPING_CONTEXT);
-      let reshaped = (self.shape)(start, self.after_characters(settled, SHAPING_CONTEXT));
+      let reshaped = self.shape_line_start(start..self.after_characters(settled, SHAPING_CONTEXT));
 
       (start + 1..=settled)
         .rev()
@@ -420,7 +439,7 @@ mod tests {
       font::Font,
       shaping::{
         harfbuzz_shaper::HarfBuzzShaper,
-        testing::{geist, geist_mono},
+        testing::{geist, geist_mono, pair_state},
       },
     },
     resources::font::Fonts,
@@ -474,6 +493,7 @@ mod tests {
         wrapped_line_start: None,
         reshape_end_at_space: true,
         no_result_if_overflow: false,
+        line_start: &RefCell::default(),
       }
       .shape_line(start, available_space)
       .unwrap();
@@ -601,6 +621,7 @@ mod tests {
         wrapped_line_start: (start > 0).then_some(start),
         reshape_end_at_space: true,
         no_result_if_overflow: false,
+        line_start: &RefCell::default(),
       }
       .shape_line(start, available_space)
       .unwrap();
@@ -614,6 +635,84 @@ mod tests {
     }
 
     assert!(shaped.get() < 64 * text.len(), "{}", shaped.get());
+  }
+
+  /// A line tried with less room, as for a hyphen, does not shape its start again.
+  #[test]
+  fn tries_of_a_line_share_its_start() {
+    let text = "AV".repeat(300);
+    let (_fonts, fixture) = Fixture::new(&text);
+    let break_iterator = iterator(&text, LineBreakType::BreakCharacter);
+    let shaped = Cell::new(0);
+    let line_start = RefCell::default();
+    let mut start = 0;
+
+    while start < text.len() {
+      let breaker = ShapingLineBreaker {
+        result: &fixture.result,
+        break_iterator: &break_iterator,
+        shape: &|start, end| {
+          shaped.set(shaped.get() + end - start);
+          fixture.shape(start, end)
+        },
+        wrapped_line_start: (start > 0).then_some(start),
+        reshape_end_at_space: true,
+        no_result_if_overflow: false,
+        line_start: &line_start,
+      };
+
+      breaker.shape_line(start, LayoutUnit::from_int(1));
+      start = breaker.shape_line(start, LayoutUnit::ZERO).unwrap().end;
+    }
+
+    // Half the square of the text, and the lines themselves.
+    assert!(
+      shaped.get() < text.len() * (text.len() / 2 + 8),
+      "{}",
+      shaped.get()
+    );
+  }
+
+  /// A font may take letters two by two, so that a break changes a glyph thousands of letters on
+  /// and none before it. The width of a line counts that glyph too, as in Blink.
+  #[test]
+  fn a_line_counts_what_its_break_changes_far_on() {
+    for count in [100, 101, 1_000, 1_001, 4_000, 4_001] {
+      let text = format!("{}T", "n".repeat(count));
+      let (_fonts, fixture) = Fixture::with_font(&text, pair_state());
+      let result = &fixture.result;
+      let break_iterator = iterator(&text, LineBreakType::BreakCharacter);
+
+      assert_eq!(result.next_safe_to_break(1), text.len());
+
+      for start in [1, 2, count / 2, count / 2 + 1] {
+        for width in (1..60).step_by(7) {
+          let available_space = LayoutUnit::from_int(width);
+          let line = ShapingLineBreaker {
+            result,
+            break_iterator: &break_iterator,
+            shape: &|start, end| fixture.shape(start, end),
+            wrapped_line_start: Some(start),
+            reshape_end_at_space: true,
+            no_result_if_overflow: false,
+            line_start: &RefCell::default(),
+          }
+          .shape_line(start, available_space)
+          .unwrap();
+          let start_position = result.position(start);
+          let rest = fixture.shape(start, text.len());
+          let narrowing = result.snapped_width() - start_position - rest.snapped_width();
+          let space = (available_space + narrowing).clamp_negative_to_zero();
+          let fitting = result.offset_at(start_position + space);
+
+          assert_eq!(
+            line.end,
+            fitting.clamp(start + 1, text.len()),
+            "{count} {start} {width}"
+          );
+        }
+      }
+    }
   }
 
   #[test]
@@ -675,6 +774,7 @@ mod tests {
         wrapped_line_start: None,
         reshape_end_at_space: true,
         no_result_if_overflow: false,
+        line_start: &RefCell::default(),
       };
       let mut next = Vec::new();
 

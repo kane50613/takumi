@@ -16,7 +16,7 @@ use crate::{
       parts::TableSectionKind,
       rows::{
         CellBlockConstraint, CellMeasure, Row, RowBaselineTabulator, Rows, RowspanCell, Section,
-        distribute_rowspan_cell_to_rows, distribute_table_block_size_to_sections,
+        distribute_rowspan_cells_to_rows, distribute_table_block_size_to_sections,
       },
       structure::{CellPart, RowPart, SectionPart},
     },
@@ -166,9 +166,7 @@ impl TableLayoutAlgorithm<'_, '_> {
     }
 
     sort_by(&mut rowspan_cells, RowspanCell::distribution_order);
-    for cell in &rowspan_cells {
-      distribute_rowspan_cell_to_rows(cell, self.spacing.1, &mut rows.rows);
-    }
+    distribute_rowspan_cells_to_rows(&rowspan_cells, self.spacing.1, &mut rows.rows);
 
     let mut section_block_size = rows.rows[start_row..]
       .iter()

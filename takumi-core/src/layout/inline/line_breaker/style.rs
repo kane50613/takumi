@@ -58,7 +58,25 @@ impl<'c> LineBreaker<'_, '_, 'c> {
 
     let breaks_anywhere = rules.line_break == LineBreak::Anywhere
       || (self.break_anywhere_if_overflow && self.override_break_anywhere);
-    let options = BreakOptions {
+    let options = BreakOptions::for_style(style, breaks_anywhere);
+
+    if self.break_iterator.options != options {
+      self.break_iterator = self.items_data.break_iterator(options);
+    }
+  }
+}
+
+impl BreakOptions {
+  pub(in crate::layout::inline) fn for_style(
+    style: &crate::style::ComputedStyle,
+    breaks_anywhere: bool,
+  ) -> Self {
+    let rules = &style.misc_inherited_data;
+    let break_spaces = style
+      .inherited_data
+      .white_space_collapse
+      .should_break_spaces();
+    BreakOptions {
       break_type: match rules.word_break {
         _ if breaks_anywhere => LineBreakType::BreakCharacter,
         WordBreak::Normal | WordBreak::BreakWord => LineBreakType::Normal,
@@ -77,10 +95,6 @@ impl<'c> LineBreaker<'_, '_, 'c> {
         LineBreak::Strict => LineBreakStrictness::Strict,
       },
       disable_soft_hyphen: rules.hyphens == Hyphens::None,
-    };
-
-    if self.break_iterator.options != options {
-      self.break_iterator = self.items_data.break_iterator(options);
     }
   }
 }

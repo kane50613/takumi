@@ -16,8 +16,8 @@ use super::{
   leading_floats::{LeadingFloat, LeadingFloats},
   line_breaker::{AtomicInlineLayout, LineBreaker, LineBreakerMode},
   line_builder::{LineBuilder, PlacedLine},
-  line_info::LineInfo,
-  line_item::{LineContent, PlacedItem, apply_relative_positions},
+  line_info::{LineInfo, text_align},
+  line_item::{LineContent, LineText, PlacedItem, apply_relative_positions},
   line_truncator::truncate_line,
   line_widths::LineWidths,
   score_line_breaker::{ScoreLineBreakContext, find_break_points},
@@ -350,7 +350,9 @@ impl<'s, 'a, 'c> InlineLayoutAlgorithm<'s, 'a, 'c> {
     self.context.parallel_flow_break_tokens.clear();
 
     // The layout opportunities count the floats ahead of any content.
-    self.position_leading_floats(&mut initial_exclusion_space, &mut leading_floats);
+    if self.items_data.items.plain().is_none() {
+      self.position_leading_floats(&mut initial_exclusion_space, &mut leading_floats);
+    }
 
     let mut bfc_block_offset = space
       .forced_bfc_block_offset
@@ -361,6 +363,65 @@ impl<'s, 'a, 'c> InlineLayoutAlgorithm<'s, 'a, 'c> {
       is_pushed_by_floats = true;
     }
 
+    let unbroken = if self.break_token.is_none() && !space.line_clamp_data.is_line_clamp_context() {
+      self.node.unbroken_line(self.items_data)
+    } else {
+      None
+    };
+    let fitting_line = |available| {
+      let line = unbroken?;
+      let width = line.width.clamp_negative_to_zero();
+      (width <= available).then_some((line, width))
+    };
+    if space.exclusion_space.is_none()
+      && self.adjoining_object_types.is_empty()
+      && self.context.score_line_break_context.is_none()
+      && self.items_data.base_direction == TextDirection::Ltr
+      && space.direction == TextDirection::Ltr
+      && let Some((measured, width)) = fitting_line(space.inline_size())
+    {
+      let style = &self.node.block.get().context;
+      let align = text_align(&style.style, true);
+      if align != TextAlign::Justify {
+        let (item, object, shape_result, bidi_level) =
+          if let Some((object, shape)) = self.items_data.items.plain() {
+            (None, Some(*object), Some(Rc::clone(shape)), 0)
+          } else {
+            let item = &self.items_data.items[0];
+            (
+              Some(item),
+              item.layout_object,
+              item.shape_result.clone(),
+              item.bidi_level(),
+            )
+          };
+        let line = &mut self.container_builder;
+        line.metrics = measured.metrics;
+        line.block_size = line.line_height();
+        line.bfc_block_offset = Some(bfc_block_offset);
+        line.line_box_bfc_block_offset = Some(bfc_block_offset);
+        line.bfc_line_offset = space.bfc_offset.line_offset
+          + align.line_offset_for_text_align(space.direction, space.inline_size() - width);
+        line.is_pushed_by_floats = is_pushed_by_floats;
+        line.inline_size = width;
+        line.items.push(PlacedItem {
+          offset: LogicalOffset::new(LayoutUnit::ZERO, measured.top + measured.metrics.ascent),
+          inline_size: width,
+          bidi_level,
+          ..PlacedItem::new(LineContent::Text(LineText {
+            item,
+            object,
+            shape_result,
+            text_fit_scale: None,
+            range: 0..self.items_data.text_content.len(),
+            generated: None,
+            line_height: measured.height,
+          }))
+        });
+        self.context.item_index = 1;
+        return self.container_builder;
+      }
+    }
     let opportunities = initial_exclusion_space.all_layout_opportunities(
       BfcOffset::new(space.bfc_offset.line_offset, bfc_block_offset),
       space.inline_size(),
@@ -405,16 +466,10 @@ impl<'s, 'a, 'c> InlineLayoutAlgorithm<'s, 'a, 'c> {
         );
       }
 
-      let unbroken_line = if self.break_token.is_some()
-        || line_break_strategy.needs_to_prepare()
-        || self.apply_text_fit
+      let mut line_info = if !line_break_strategy.needs_to_prepare()
+        && let Some((_, width)) = fitting_line(line_opportunity.available_inline_size())
       {
-        None
-      } else {
-        self.unbroken_line(&line_opportunity)
-      };
-      let mut line_info = if let Some(line) = unbroken_line {
-        line
+        self.measured_line_info(&line_opportunity, width)
       } else {
         let mut line_breaker = LineBreaker::new(
           self.node,
@@ -682,18 +737,12 @@ impl<'s, 'a, 'c> InlineLayoutAlgorithm<'s, 'a, 'c> {
   }
 
   /// The line of the box's only text item when it fits `opportunity` unbroken.
-  fn unbroken_line(&self, opportunity: &LineLayoutOpportunity) -> Option<LineInfo<'a, 'c>> {
-    let shape = self.node.unbroken_text(self.items_data)?;
-    let width = shape.snapped_width().clamp_negative_to_zero();
+  fn measured_line_info(
+    &self,
+    opportunity: &LineLayoutOpportunity,
+    width: LayoutUnit,
+  ) -> LineInfo<'a, 'c> {
     let available = opportunity.available_inline_size();
-    if width > available
-      || self
-        .constraint_space
-        .line_clamp_data
-        .is_line_clamp_context()
-    {
-      return None;
-    }
     let item = &self.items_data.items[0];
     let mut line = LineInfo::new(
       self.items_data,
@@ -703,7 +752,7 @@ impl<'s, 'a, 'c> InlineLayoutAlgorithm<'s, 'a, 'c> {
     );
     line.results.push(InlineItemResult {
       inline_size: width,
-      shape_result: Some(Rc::clone(shape)),
+      shape_result: item.shape_result.clone(),
       should_create_line_box: true,
       ..InlineItemResult::new(item, 0..item.end_offset())
     });
@@ -712,7 +761,7 @@ impl<'s, 'a, 'c> InlineLayoutAlgorithm<'s, 'a, 'c> {
     line.bfc_offset = BfcOffset::new(opportunity.line_left_offset, opportunity.bfc_block_offset);
     line.set_width(available, width);
     line.update_text_align();
-    Some(line)
+    line
   }
 
   /// Opens the boxes the line starts inside, unless the line before left them open.

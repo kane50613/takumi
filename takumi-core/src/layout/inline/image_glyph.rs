@@ -59,6 +59,9 @@ impl<K: Into<Arc<str>>, V: Into<Arc<str>>> FromIterator<(K, V)> for GraphemeImag
 }
 
 impl GraphemeImages {
+  pub(super) fn is_empty(&self) -> bool {
+    self.0.is_empty()
+  }
   pub(crate) fn get(&self, cluster: &str) -> Option<&Arc<str>> {
     self.0.get(cluster)
   }
