@@ -20,8 +20,8 @@ Coverage:
 - Text covers glyph outlines, decorations, text-shadow, and `-webkit-text-stroke`.
 - Bitmap and emoji glyphs, images.
 - Clip-path, `mask-image`, overflow, opacity, and blend modes.
-- Filter and backdrop-filter (`<filter>` chains; the backdrop is the scene
-  replayed up to the element).
+- Filter and backdrop-filter (`<filter>` chains; the backdrop is what the
+  scene drew before the element, written once and drawn again by `<use>`).
 - Affine transforms.
 
 <!-- cargo-rdme end -->
