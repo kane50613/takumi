@@ -464,7 +464,7 @@ impl DecoratedLeaves {
       child
         .text()
         .and_then(|text| text.object)
-        .is_some_and(|object| !object.context().text_decorations.as_slice().is_empty())
+        .is_some_and(|object| !object.context().text_decorations.is_empty())
     });
 
     if !decorated {

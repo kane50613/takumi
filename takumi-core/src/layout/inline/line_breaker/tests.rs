@@ -491,6 +491,17 @@ fn float_narrows_its_line() {
   assert_eq!(texts(break_lines(tree.root(), 60.0)), ["123", "456 789"]);
 }
 
+#[test]
+fn a_long_hyphenate_character_is_shaped_once() {
+  let css = format!(
+    ".container {{ hyphenate-character: \"{}\" }}",
+    "A".repeat(4096)
+  );
+  let tree = render_tree([Node::text("A\u{ad}".repeat(4096) + "A")], &css);
+
+  assert_eq!(break_lines(tree.root(), 10.0).len(), 4097);
+}
+
 /// A tab beside a float reaches the container's next tab stop, 48px from its edge, not the
 /// line's.
 #[test]

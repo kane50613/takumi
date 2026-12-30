@@ -1,5 +1,7 @@
 //! Text decoration lines and where skip-ink cuts them.
 
+use rustc_hash::FxHashMap;
+
 use crate::{
   context::BoxStyle,
   geometry::{ComputedLayout, Point},
@@ -145,6 +147,21 @@ pub(crate) struct DecoratedLeaves(pub(crate) Vec<DecoratedLeaf>);
 impl DecoratedLeaves {
   /// The insets of each decoration of each leaf.
   pub(crate) fn insets(&self) -> Vec<Vec<DecorationInset>> {
+    let sliced = self.0.iter().any(|leaf| {
+      leaf.decorations.as_slice().iter().any(|applied| {
+        applied.box_decoration_break == BoxDecorationBreak::Slice && !applied.inset.is_zero()
+      })
+    });
+    // Blink's `ComputeDecoratedRunMetrics` for every leaf at once.
+    let (before, after) = if sliced {
+      (
+        self.run_widths(0..self.0.len()),
+        self.run_widths((0..self.0.len()).rev()),
+      )
+    } else {
+      Default::default()
+    };
+
     self
       .0
       .iter()
@@ -155,14 +172,20 @@ impl DecoratedLeaves {
         }
 
         (0..leaf.decorations.as_slice().len())
-          .map(|decoration| self.inset(index, decoration))
+          .map(|decoration| self.inset(index, decoration, (&before, &after)))
           .collect()
       })
       .collect()
   }
 
-  /// Blink's `ResolveDecorationInsets` for the decoration at `decoration` of the leaf at `index`.
-  fn inset(&self, index: usize, decoration: usize) -> DecorationInset {
+  /// Blink's `ResolveDecorationInsets` for the decoration at `decoration` of the leaf at `index`,
+  /// with the widths of the decorated runs on both sides of each leaf.
+  fn inset(
+    &self,
+    index: usize,
+    decoration: usize,
+    (before, after): (&[Vec<LayoutUnit>], &[Vec<LayoutUnit>]),
+  ) -> DecorationInset {
     let leaf = &self.0[index];
     let applied = leaf.decorations.as_slice()[decoration];
     let (start, end) = match applied.inset {
@@ -176,7 +199,7 @@ impl DecoratedLeaves {
       SizedTextDecorationInset::Edges(start, end) => (start, end),
     };
     let (start, end) = if applied.box_decoration_break == BoxDecorationBreak::Slice {
-      let (before, after) = self.run_metrics(index, decoration, &applied);
+      let (before, after) = (before[index][decoration], after[index][decoration]);
       let total = (before + leaf.width + after).to_float();
 
       (
@@ -209,30 +232,46 @@ impl DecoratedLeaves {
     DecorationInset::Edges { left, right }
   }
 
-  /// Blink's `ComputeDecoratedRunMetrics`: the widths of the decorated run before and after the
-  /// leaf at `index`, and at least of its box's other fragments before and after it.
-  fn run_metrics(
-    &self,
-    index: usize,
-    decoration: usize,
-    applied: &AppliedTextDecoration,
-  ) -> (LayoutUnit, LayoutUnit) {
-    let continues = |leaf: &&DecoratedLeaf| leaf.continues(decoration, applied);
-    let before = total_width(self.0[..index].iter().rev().take_while(continues));
-    let after = total_width(self.0[index + 1..].iter().take_while(continues));
-    let object = self.0[index].object;
-    let in_node = |leaves: &[DecoratedLeaf]| {
-      total_width(
-        leaves
-          .iter()
-          .filter(|leaf| object.is_some() && leaf.object == object),
-      )
-    };
+  /// For each decoration of each leaf, the width of its decorated run among the leaves `order`
+  /// visits before it, and at least of its box's other fragments among them.
+  fn run_widths(&self, order: impl Iterator<Item = usize>) -> Vec<Vec<LayoutUnit>> {
+    let mut widths = vec![Vec::new(); self.0.len()];
+    let mut boxes: FxHashMap<BoxId, LayoutUnit> = FxHashMap::default();
+    let mut previous: Option<&DecoratedLeaf> = None;
+    // The decorated run up to the previous leaf, for each of its decorations.
+    let mut runs = Vec::new();
 
-    (
-      before.max(in_node(&self.0[..index])),
-      after.max(in_node(&self.0[index + 1..])),
-    )
+    for index in order {
+      let leaf = &self.0[index];
+      let in_box = leaf
+        .object
+        .and_then(|object| boxes.get(&object).copied())
+        .unwrap_or_default();
+
+      runs = leaf
+        .decorations
+        .as_slice()
+        .iter()
+        .enumerate()
+        .map(|(decoration, applied)| {
+          previous
+            .filter(|previous| previous.continues(decoration, applied))
+            .map_or(LayoutUnit::ZERO, |previous| {
+              runs[decoration] + previous.width
+            })
+        })
+        .collect::<Vec<_>>();
+      widths[index] = runs.iter().map(|&run| run.max(in_box)).collect();
+      previous = Some(leaf);
+
+      if let Some(object) = leaf.object {
+        let width = boxes.entry(object).or_default();
+
+        *width += leaf.width;
+      }
+    }
+
+    widths
   }
 
   /// Blink's `HasSameDecorationAtIndexOnLine` for the text leaf at `index`, when it is on `line`.
@@ -255,11 +294,6 @@ impl DecoratedLeaf {
   fn continues(&self, decoration: usize, applied: &AppliedTextDecoration) -> bool {
     self.text && self.decorations.as_slice().get(decoration) == Some(applied)
   }
-}
-
-/// The summed width of `leaves`, in `LayoutUnit` as Blink's `ComputeDecoratedRunMetrics` sums it.
-fn total_width<'a>(leaves: impl Iterator<Item = &'a DecoratedLeaf>) -> LayoutUnit {
-  leaves.fold(LayoutUnit::ZERO, |sum, leaf| sum + leaf.width)
 }
 
 /// Blink's `ResolveInsetForFragment`: what of an inset is left past `preceding` of the run.
@@ -726,6 +760,31 @@ mod tests {
         }],
       ]
     );
+  }
+
+  #[test]
+  fn a_long_sliced_run_sums_its_widths_once() {
+    let decoration = underline(
+      TextDecorationInset::Edges(Length::Px(1.0), Length::Px(1.0)),
+      BoxDecorationBreak::Slice,
+    );
+    let leaves = DecoratedLeaves(
+      (0..20_000)
+        .map(|line| {
+          let mut leaf = leaf(line, 4.0, None);
+
+          leaf.decorations = repeat_n(decoration, 32).collect();
+          leaf.object = Some(BoxId::ROOT);
+          leaf
+        })
+        .collect(),
+    );
+    let insets = leaves.insets();
+    let edges = |left, right| vec![DecorationInset::Edges { left, right }; 32];
+
+    assert_eq!(insets[0], edges(1.0, 0.0));
+    assert_eq!(insets[1], edges(0.0, 0.0));
+    assert_eq!(insets[19_999], edges(0.0, 1.0));
   }
 
   /// A cloned run insets each line's fragment against its own length.

@@ -43,6 +43,9 @@ fn text_intercepts(paths: &[PathCommand], top: f32, bottom: f32) -> Spans {
   merge(spans)
 }
 
+/// How many x-ranges pile up before the first merge.
+const UNMERGED: usize = 4096;
+
 /// Chromium's `kDecorationClipMaxDilation`.
 const MAX_DILATION: f32 = 13.0;
 
@@ -64,6 +67,7 @@ pub(crate) fn skip_ink_ranges<'g>(
     return ranges;
   }
   let dilation = thickness.min(MAX_DILATION);
+  let mut merged = 0;
 
   for (origin, outline) in glyphs {
     let band_top = top + MIN_INTERSECTION - origin.y;
@@ -75,6 +79,12 @@ pub(crate) fn skip_ink_ranges<'g>(
         .into_iter()
         .map(|(low, high)| (origin.x + low - dilation, origin.x + high + dilation)),
     );
+
+    // Merging each time they double bounds what piles up, and a few need no merge before the end.
+    if ranges.len() > (2 * merged).max(UNMERGED) {
+      ranges = merge(ranges);
+      merged = ranges.len();
+    }
   }
 
   merge(ranges)
@@ -524,6 +534,26 @@ mod tests {
     assert_eq!(
       text_intercepts(&paths, -1.0, 1.0).as_slice(),
       [(0.0, 3.0), (7.0, 10.0)]
+    );
+  }
+
+  #[test]
+  fn overlapping_glyphs_leave_the_gap_before_the_next_glyph() {
+    let glyph = outline(rect(0.0, -10.0, 2.0, 10.0), 1);
+    let ranges = skip_ink_ranges(
+      Cache::default().intercepts(),
+      [3.0, 6.0, 12.0]
+        .into_iter()
+        .map(|x| (point(x, 0.0), &glyph)),
+      -2.0,
+      2.0,
+      1.0,
+    );
+
+    assert_eq!(ranges.as_slice(), [(2.0, 9.0), (11.0, 15.0)]);
+    assert_eq!(
+      remaining_spans(0.0, 18.0, &ranges).as_slice(),
+      [(0.0, 2.0), (9.0, 11.0), (15.0, 18.0)]
     );
   }
 }

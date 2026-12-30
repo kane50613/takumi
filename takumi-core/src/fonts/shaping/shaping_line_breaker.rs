@@ -11,6 +11,15 @@ use crate::{
   },
 };
 
+/// How many characters past a line the first safe break may be for the line to shape up to it, as
+/// Blink does however far that is. In an unbroken run of more characters without a safe break, a
+/// line may break at another place than Blink's.
+const MAX_RESHAPED_CHARACTERS: usize = 4096;
+
+/// How many characters around an offset shaping reads to place the glyph there, as many as
+/// HarfBuzz's `HB_MAX_CONTEXT_LENGTH` lets a rule match.
+const SHAPING_CONTEXT: usize = 64;
+
 /// Blink's `ShapingLineBreaker::Result` and the line it describes.
 #[derive(Debug)]
 pub(crate) struct ShapedLine {
@@ -114,6 +123,17 @@ impl ShapingLineBreaker<'_> {
     (first_safe, Some((self.shape)(start, first_safe.min(end))))
   }
 
+  /// The offset `count` characters after `offset`, or the end of the shape.
+  fn after_characters(&self, offset: usize, count: usize) -> usize {
+    let text = &self.break_iterator.text()[..self.result.range.end];
+    let offset = text.ceil_char_boundary(offset);
+
+    text[offset..]
+      .char_indices()
+      .nth(count)
+      .map_or(text.len(), |(index, _)| offset + index)
+  }
+
   /// Blink's `ConcatShapeResults`: the reshaped start, the glyphs between the edges, and the
   /// reshaped end.
   fn concat(
@@ -159,16 +179,45 @@ impl ShapingLineBreaker<'_> {
     }
 
     let start_position = result.position(start);
-    let (first_safe, mut line_start) = self.reshape_start(start, range_end);
+    let first_safe = if self.wrapped_line_start == Some(start) {
+      result.next_safe_to_break(start)
+    } else {
+      start
+    };
 
-    if let Some(reshaped) = &line_start {
+    debug_assert!(first_safe <= range_end);
+
+    // Where the line ends unless shaping its start again moves it, asked for only when it matters.
+    let expected_end = if first_safe - start > MAX_RESHAPED_CHARACTERS {
+      result
+        .offset_at(start_position + available_space)
+        .max(start)
+    } else {
+      first_safe
+    };
+    let is_far = first_safe.saturating_sub(expected_end) > MAX_RESHAPED_CHARACTERS
+      && first_safe > self.after_characters(expected_end, MAX_RESHAPED_CHARACTERS);
+    let line_start = (first_safe != start && !is_far).then(|| (self.shape)(start, first_safe));
+    let new_width = if is_far {
+      // The first glyphs shaped again, and from where the break no longer shows, those of the text.
+      let settled = self.after_characters(expected_end, SHAPING_CONTEXT);
+      let reshaped = (self.shape)(start, self.after_characters(settled, SHAPING_CONTEXT));
+
+      (start + 1..=settled)
+        .rev()
+        .find_map(|offset| reshaped.snapped_width_with_rest(result, offset, first_safe))
+    } else {
+      line_start.as_ref().map(ShapeResult::snapped_width)
+    };
+
+    if let Some(new_width) = new_width {
       let old_width = result.position(first_safe) - start_position;
 
-      available_space =
-        (available_space + (old_width - reshaped.snapped_width())).clamp_negative_to_zero();
+      available_space = (available_space + (old_width - new_width)).clamp_negative_to_zero();
     }
 
     let shape_to_end = |line_start: Option<ShapeResult>, is_overflow| {
+      let line_start = line_start.or_else(|| self.reshape_start(start, range_end).1);
       let middle = if line_start.is_some() {
         first_safe
       } else {
@@ -205,6 +254,10 @@ impl ShapingLineBreaker<'_> {
       opportunity = self.previous_break_opportunity(candidate_break, start);
 
       if opportunity.offset <= start {
+        if self.no_result_if_overflow {
+          return None;
+        }
+
         is_overflow = true;
         opportunity = next_opportunity();
       }
@@ -222,13 +275,13 @@ impl ShapingLineBreaker<'_> {
         if previous.offset > start {
           opportunity = previous;
         } else {
+          if self.no_result_if_overflow {
+            return None;
+          }
+
           is_overflow = true;
         }
       }
-    }
-
-    if is_overflow && self.no_result_if_overflow {
-      return None;
     }
 
     if !breaks_after_every_space
@@ -271,6 +324,7 @@ impl ShapingLineBreaker<'_> {
       return Some(ShapedLine::new((self.shape)(start, end), end, is_overflow));
     }
 
+    let mut line_start = line_start.or_else(|| self.reshape_start(start, range_end).1);
     let mut last_safe;
     let mut line_end = None;
 
@@ -358,6 +412,8 @@ impl ShapingLineBreaker<'_> {
 
 #[cfg(test)]
 mod tests {
+  use std::cell::Cell;
+
   use super::*;
   use crate::{
     fonts::{
@@ -519,6 +575,45 @@ mod tests {
 
     assert_eq!(offset, 29);
     assert!(midpoint >= line.snapped_width());
+  }
+
+  /// A text kerned all along has no safe break, and each line shapes only what is near it.
+  #[test]
+  fn lines_of_a_text_without_safe_breaks_shape_little_of_it() {
+    let text = "AV".repeat(16_384);
+    let (_fonts, fixture) = Fixture::new(&text);
+
+    assert_eq!(fixture.result.next_safe_to_break(1), text.len());
+
+    let break_iterator = iterator(&text, LineBreakType::BreakCharacter);
+    let available_space = LayoutUnit::from_int(128);
+    let shaped = Cell::new(0);
+    let mut start = 0;
+
+    while start < text.len() {
+      let line = ShapingLineBreaker {
+        result: &fixture.result,
+        break_iterator: &break_iterator,
+        shape: &|start, end| {
+          shaped.set(shaped.get() + end - start);
+          fixture.shape(start, end)
+        },
+        wrapped_line_start: (start > 0).then_some(start),
+        reshape_end_at_space: true,
+        no_result_if_overflow: false,
+      }
+      .shape_line(start, available_space)
+      .unwrap();
+
+      assert!(line.end > start);
+      assert!(line.view.snapped_width() <= available_space);
+      if line.end < text.len() {
+        assert!(fixture.shape(start, line.end + 1).snapped_width() > available_space);
+      }
+      start = line.end;
+    }
+
+    assert!(shaped.get() < 64 * text.len(), "{}", shaped.get());
   }
 
   #[test]

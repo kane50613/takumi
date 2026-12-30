@@ -10,7 +10,7 @@ use icu_properties::{PropertyNamesShort, props::Script};
 use skrifa::MetadataProvider;
 
 use super::{
-  case_mapping_harfbuzz_buffer_filler::CaseMapIntend,
+  case_mapping_harfbuzz_buffer_filler::{CaseMapIntend, CaseMappedTexts},
   run_segmenter::{RunSegmenter, RunSegmenterRange},
   shape_result::ShapeResult,
 };
@@ -82,6 +82,7 @@ struct RangeContext<'a> {
   end: usize,
   buffer: Buffer,
   reshape_queue: VecDeque<ReshapeQueueItem>,
+  case_mapped: CaseMappedTexts,
 }
 
 impl<'a> RangeContext<'a> {
@@ -95,6 +96,7 @@ impl<'a> RangeContext<'a> {
       end,
       buffer: Buffer::new(),
       reshape_queue: VecDeque::new(),
+      case_mapped: CaseMappedTexts::default(),
     }
   }
 
@@ -551,6 +553,7 @@ impl<'t> HarfBuzzShaper<'t> {
 
       case_map_intend.fill_buffer(
         &mut range_data.buffer,
+        &range_data.case_mapped,
         language.map(Language::as_str),
         self.text,
         shape_start,
@@ -812,6 +815,22 @@ mod tests {
         font.typeface.is_color
       })
       .collect()
+  }
+
+  #[test]
+  fn alternating_cases_are_case_mapped_once() {
+    let mut fonts = Fonts::default();
+
+    register(&mut fonts, GEIST, "Geist");
+
+    let font = caps_font(
+      &fonts,
+      "Geist",
+      FontVariantCaps::SmallCaps,
+      FontSynthesic::Auto,
+    );
+
+    assert_eq!(caps_runs(&font, &"aB".repeat(16_384)).len(), 32_768);
   }
 
   #[test]

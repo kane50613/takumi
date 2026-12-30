@@ -1,13 +1,15 @@
 //! Blink's [`InlineNodeData`](https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/core/layout/inline/inline_node_data.h),
 //! with `InlineItemsData` folded in.
 
-use std::{cell::RefCell, ops::Range, rc::Rc};
+use std::{cell::RefCell, ops::Range, ptr, rc::Rc};
 
+use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 
 use super::{
   inline_break_token::BreakTokenStyle,
   inline_item::{InlineItem, InlineItemType, InlineItems, LayoutObject},
+  inline_item_result::HyphenResult,
   inline_item_segment::InlineItemSegments,
   inline_node::InlineNode,
 };
@@ -71,6 +73,8 @@ pub(crate) struct InlineNodeData<'c> {
   pub(crate) items: InlineItems<'c>,
   /// The runs of `text_content`, when it has more than one.
   pub(crate) segments: Option<InlineItemSegments>,
+  /// The hyphen of each box a line has hyphenated, which its later lines share.
+  pub(crate) hyphens: RefCell<FxHashMap<*const BoxStyle, HyphenResult>>,
   /// The shape of the tabs that a line resumed last, and the index of their item.
   pub(crate) resumed_tabs: RefCell<Option<(usize, Rc<ShapeResult>)>>,
   pub(crate) has_non_orc_16bit: bool,
@@ -98,6 +102,16 @@ impl<'c> InlineNodeData<'c> {
     let index = paragraphs.partition_point(|&(start, _)| start <= offset);
 
     index.checked_sub(1).map(|index| paragraphs[index].1)
+  }
+
+  /// The hyphen that ends a line of the box `context` styles.
+  pub(crate) fn hyphen(&self, context: &BoxStyle) -> HyphenResult {
+    self
+      .hyphens
+      .borrow_mut()
+      .entry(ptr::from_ref(context))
+      .or_insert_with(|| HyphenResult::new(context))
+      .clone()
   }
 
   /// Resolves the direction of each paragraph after the first.
