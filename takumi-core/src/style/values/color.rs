@@ -27,7 +27,8 @@ use crate::{
   resources::image_buffer::premultiply_pixel,
   style::{
     ComputedValue, FromCss, ParseResult, SizingContext, ToCss, ValueParser, impl_css_enum,
-    parse_nested_block, unexpected_token, values::math::interpolate_number,
+    parse_nested_block, unexpected_token,
+    values::{math::interpolate_number, traits::unshared_bytes},
   },
   viewport::ColorScheme,
 };
@@ -223,7 +224,17 @@ impl ComputedValue for ColorInput {
   }
 
   fn list_bytes(&self) -> usize {
-    0
+    match self {
+      ColorInput::LightDark(pair) => unshared_bytes(pair, |pair| {
+        pair.first.list_bytes() + pair.second.list_bytes()
+      }),
+      ColorInput::ColorMix(mix) => unshared_bytes(mix, ColorMixValue::list_bytes),
+      ColorInput::RelativeColor(color) => unshared_bytes(color, RelativeColorValue::list_bytes),
+      ColorInput::CurrentColor
+      | ColorInput::Value(_)
+      | ColorInput::Named(_)
+      | ColorInput::System(_) => 0,
+    }
   }
 
   /// Blink's `CSSColorInterpolationType`: an unresolved colour function blends as
@@ -895,6 +906,22 @@ mod tests {
 
   const RED: Color = Color([255, 0, 0, 255]);
   const BLUE: Color = Color([0, 0, 255, 255]);
+
+  #[test]
+  fn an_unresolved_color_counts_the_tree_it_does_not_share() {
+    let mix = "color-mix(in srgb, currentColor, red)";
+    let single = computed(mix).unwrap();
+    let nested = computed(&format!("color-mix(in srgb, {mix}, {mix})")).unwrap();
+    let bytes = single.list_bytes();
+
+    assert_eq!(bytes, size_of::<ColorMixValue>());
+    assert_eq!(nested.list_bytes(), 3 * bytes);
+    assert_eq!(computed("red").unwrap().list_bytes(), 0);
+
+    let shared = single.clone();
+
+    assert_eq!(shared.list_bytes(), 0);
+  }
 
   fn in_scheme(color_scheme: ColorScheme) -> SizingContext {
     sizing().with_color_scheme(color_scheme)

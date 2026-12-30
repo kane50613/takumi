@@ -375,6 +375,15 @@ impl InterpolationContext<'_> {
   }
 }
 
+/// The bytes `value` points to and `inner` counts in it, none when another value shares it.
+pub(crate) fn unshared_bytes<T: ?Sized>(value: &Arc<T>, inner: impl FnOnce(&T) -> usize) -> usize {
+  if Arc::strong_count(value) == 1 {
+    size_of_val(&**value) + inner(value)
+  } else {
+    0
+  }
+}
+
 /// A value a computed style holds. Without methods of its own it computes to itself and animates
 /// discretely.
 pub(crate) trait ComputedValue: Sized + Clone {
