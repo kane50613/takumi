@@ -471,18 +471,15 @@ impl<'r> LayoutTree<'r> {
     self.layout_box(node).layout_style()
   }
 
-  /// The inline spans containing any of `boxes`, each once, in the order `boxes` first meets them.
+  /// The inline spans containing any of `boxes`, each once, by ID.
   pub(crate) fn inline_containers_of(&self, boxes: &[BoxId]) -> Vec<BoxRef<'r>> {
-    let mut containers: Vec<BoxRef<'r>> = Vec::new();
+    let mut containers: Vec<BoxRef<'r>> = boxes
+      .iter()
+      .filter_map(|&child| self.layout_box(child).inline_container())
+      .collect();
 
-    for &child in boxes {
-      if let Some(container) = self.layout_box(child).inline_container()
-        && !containers.contains(&container)
-      {
-        containers.push(container);
-      }
-    }
-
+    containers.sort_unstable_by_key(|container| container.id);
+    containers.dedup();
     containers
   }
 

@@ -11,6 +11,8 @@ mod replaced;
 mod shadow;
 mod snapped_box;
 mod table;
+#[cfg(test)]
+pub(crate) use table::COLUMN_BACKGROUND_SECTION_VISITS;
 mod text;
 mod text_clip;
 

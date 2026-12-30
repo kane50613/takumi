@@ -174,7 +174,7 @@ impl<'a> TableDecorations<'a> {
             ),
             node.has_layer() || row_node.has_layer(),
             |_| true,
-            &mut cells,
+            |_, cell| cells.push(cell),
           )?;
         }
 
@@ -196,7 +196,7 @@ impl<'a> TableDecorations<'a> {
           (Point::ZERO, paint.paint_offset),
           section_has_layer || node.has_layer(),
           |_| true,
-          &mut cells,
+          |_, cell| cells.push(cell),
         )?;
         Self::Part {
           cells: part_backgrounds(
@@ -248,7 +248,7 @@ fn collect_cells(
   (offset, row_origin): (Point<f32>, Point<f32>),
   parent_has_layer: bool,
   includes: impl Fn(BoxId) -> bool,
-  cells: &mut Vec<CellBackground>,
+  mut push: impl FnMut(BoxId, CellBackground),
 ) -> Result<()> {
   for cell_node in results.children_of(row) {
     if results.is_hidden_for_paint(cell_node.id) || !includes(cell_node.id) {
@@ -269,16 +269,19 @@ fn collect_cells(
       size: layout.size,
     };
 
-    cells.push(CellBackground {
-      cell: cell_node
-        .background_clip(
-          area,
-          || cell_node.paint_layout(row_origin, layout),
-          parent_has_layer,
-        )
-        .unwrap_or(area),
-      area,
-    });
+    push(
+      cell_node.id,
+      CellBackground {
+        cell: cell_node
+          .background_clip(
+            area,
+            || cell_node.paint_layout(row_origin, layout),
+            parent_has_layer,
+          )
+          .unwrap_or(area),
+        area,
+      },
+    );
   }
 
   Ok(())
@@ -294,6 +297,8 @@ fn column_backgrounds<'a>(
 ) -> Result<Vec<ColumnBackground<'a>>> {
   let table_fragment_index = paint.fragment_index;
   let mut backgrounds = Vec::new();
+  // Each column's backgrounds, its own and its group's.
+  let mut covering: Vec<Vec<usize>> = Vec::new();
   let (columns_origin, columns_size) = fragment.columns_rect;
 
   for geometry in &fragment.columns {
@@ -318,53 +323,85 @@ fn column_backgrounds<'a>(
         height: columns_size.height,
       },
     };
-    let mut cells = Vec::new();
+    let end = geometry.start_column + geometry.span;
 
-    for section_node in results.children_of(table) {
-      if !fragment.sections.contains(&section_node.id) {
-        continue;
-      }
-      let Some(section_fragment) = results.fragment_in(section_node.id, table_fragment_index)
-      else {
-        continue;
-      };
-      let section_layout = results.fragment_layout(section_node.id, section_fragment)?;
-      let origin = section_node
-        .paint_layout(paint.paint_offset, section_layout)
-        .location;
-
-      for row_node in results.children_in(section_node, section_fragment, |_| section_fragment) {
-        let Some(row_fragment) = results.fragment_in(row_node.id, section_fragment) else {
-          continue;
-        };
-        let row_layout = results.fragment_layout(row_node.id, row_fragment)?;
-
-        collect_cells(
-          row_node,
-          results,
-          row_fragment,
-          (
-            section_layout.location + row_layout.location,
-            row_node.paint_layout(origin, row_layout).location,
-          ),
-          section_node.has_layer() || row_node.has_layer(),
-          |cell| {
-            table.table_cell_column(cell).is_some_and(|index| {
-              index >= geometry.start_column && index < geometry.start_column + geometry.span
-            })
-          },
-          &mut cells,
-        )?;
-      }
+    if covering.len() < end {
+      covering.resize_with(end, Vec::new);
     }
-
-    backgrounds.push(ColumnBackground {
-      node: column,
-      cells: cells.into_iter().map(|cell| cell.under(area)).collect(),
-    });
+    for covered in &mut covering[geometry.start_column..end] {
+      covered.push(backgrounds.len());
+    }
+    backgrounds.push((
+      area,
+      ColumnBackground {
+        node: column,
+        cells: Vec::new(),
+      },
+    ));
   }
 
-  Ok(backgrounds)
+  if backgrounds.is_empty() {
+    return Ok(Vec::new());
+  }
+
+  let covering_of = |cell| {
+    table
+      .table_cell_column(cell)
+      .and_then(|index| covering.get(index))
+      .filter(|covered| !covered.is_empty())
+  };
+  let mut cells = Vec::new();
+
+  for section_node in results.children_of(table) {
+    if !fragment.sections.contains(&section_node.id) {
+      continue;
+    }
+    let Some(section_fragment) = results.fragment_in(section_node.id, table_fragment_index) else {
+      continue;
+    };
+    #[cfg(test)]
+    COLUMN_BACKGROUND_SECTION_VISITS.set(COLUMN_BACKGROUND_SECTION_VISITS.get() + 1);
+
+    let section_layout = results.fragment_layout(section_node.id, section_fragment)?;
+    let origin = section_node
+      .paint_layout(paint.paint_offset, section_layout)
+      .location;
+
+    for row_node in results.children_in(section_node, section_fragment, |_| section_fragment) {
+      let Some(row_fragment) = results.fragment_in(row_node.id, section_fragment) else {
+        continue;
+      };
+      let row_layout = results.fragment_layout(row_node.id, row_fragment)?;
+
+      collect_cells(
+        row_node,
+        results,
+        row_fragment,
+        (
+          section_layout.location + row_layout.location,
+          row_node.paint_layout(origin, row_layout).location,
+        ),
+        section_node.has_layer() || row_node.has_layer(),
+        |cell| covering_of(cell).is_some(),
+        |cell, background| cells.push((cell, background)),
+      )?;
+    }
+  }
+
+  for (cell, background) in cells {
+    for &index in covering_of(cell).into_iter().flatten() {
+      let (area, column) = &mut backgrounds[index];
+
+      column.cells.push(background.under(*area));
+    }
+  }
+
+  Ok(backgrounds.into_iter().map(|(_, column)| column).collect())
+}
+
+#[cfg(test)]
+thread_local! {
+  pub(crate) static COLUMN_BACKGROUND_SECTION_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 impl LayoutBox {

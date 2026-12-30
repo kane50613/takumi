@@ -456,7 +456,7 @@ impl LayoutResults {
     }
   }
 
-  fn content(&self, node: BoxId, index: usize) -> Option<&FragmentContent> {
+  pub(crate) fn content(&self, node: BoxId, index: usize) -> Option<&FragmentContent> {
     self.node(node).fragments.get(index)?.content.as_ref()
   }
 }

@@ -487,8 +487,12 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
 
     let space = self.frame.space;
     let [first_baseline, last_baseline] = baselines.finish(&grid.geometry.data);
+    // Only the out-of-flow boxes a grid contains read its tracks later.
+    let claims =
+      ContainingBlockClaims::of(&self.frame.tree.layout_box(self.frame.node).context.style);
+    let is_read_later = claims.absolute || claims.fixed || self.frame.node == BoxId::ROOT;
     let mut result = LayoutResult {
-      content: Some(FragmentContent::Grid(Rc::clone(&grid.geometry))),
+      content: is_read_later.then(|| FragmentContent::Grid(Rc::clone(&grid.geometry))),
       intrinsic_block_size,
       bfc_line_offset: space.bfc_offset.line_offset,
       bfc_block_offset: Some(space.bfc_offset.block_offset),

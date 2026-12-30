@@ -871,7 +871,9 @@ impl<'r> LayoutTree<'r> {
         .layout_box(child)
         .inline_container()
         .and_then(|container| {
-          let index = containers.iter().position(|&known| known == container)?;
+          let index = containers
+            .binary_search_by_key(&container.id, |known| known.id)
+            .ok()?;
 
           Some((container, geometry.containing_block(index, layout)))
         });

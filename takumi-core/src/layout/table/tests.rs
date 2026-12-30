@@ -8,7 +8,9 @@ use crate::{
     node::Node,
     tree::{BoxId, BoxRef, Boxes, LayoutResults},
   },
+  painter::{COLUMN_BACKGROUND_SECTION_VISITS, TableDecorations},
   resources::font::Fonts,
+  scene::Scene,
   style::{SizingContext, StyleSheet},
   viewport::Viewport,
 };
@@ -27,8 +29,7 @@ const STYLESHEET: &str = r"
   .block { display: block }
 ";
 
-/// Each box with an id, `root` laid out 400px wide, its displays from [`STYLESHEET`] and `css`.
-fn boxes(root: Node, css: &str) -> BTreeMap<String, Placed> {
+fn table_boxes(root: Node, css: &str) -> Boxes {
   let stylesheet = StyleSheet::parse(&format!("{STYLESHEET}{css}")).expect("stylesheet parses");
   let mut fonts = Fonts::default();
 
@@ -43,7 +44,12 @@ fn boxes(root: Node, css: &str) -> BTreeMap<String, Placed> {
       .build(),
   );
 
-  let root = Boxes::from_node(&context, root);
+  Boxes::from_node(&context, root)
+}
+
+/// Each box with an id, laid out 400px wide.
+fn boxes(root: Node, css: &str) -> BTreeMap<String, Placed> {
+  let root = table_boxes(root, css);
   let results = LayoutResults::compute(
     &root,
     Size {
@@ -615,4 +621,96 @@ fn a_table_height_grows_its_rows() {
 #[test]
 fn a_table_of_columns_alone_lays_out() {
   check(table([part("col", [])]), "", "table.width=0");
+}
+
+#[test]
+fn columns_and_their_group_paint_into_cells_in_both_sections() {
+  let two_cells = || row([part("td", []), part("td", [])]);
+  let root = table([
+    part(
+      "colgroup",
+      [part("col first", []).with_id("first"), part("col", [])],
+    )
+    .with_id("group"),
+    part("thead", [two_cells()]),
+    part("tbody", [two_cells()]),
+  ]);
+  let css = "
+    .td { width: 20px; height: 10px }
+    .colgroup { background: blue }
+    .first { background: red }
+  ";
+  let scene =
+    Scene::lay_out(table_boxes(root, css), Viewport::default(), false).expect("table lays out");
+  let mut backgrounds = BTreeMap::new();
+
+  scene.view().for_each_paint(|paint| {
+    if let TableDecorations::Table { columns, .. } =
+      TableDecorations::of(&scene.boxes, &scene.results, paint).expect("table decorations")
+    {
+      for column in columns {
+        let id = column
+          .node
+          .node
+          .as_ref()
+          .and_then(|node| node.id())
+          .expect("column id");
+        let cells: Vec<_> = column
+          .cells
+          .iter()
+          .map(|background| {
+            let cell = background.cell;
+            (
+              cell.offset.x,
+              cell.offset.y,
+              cell.size.width,
+              cell.size.height,
+            )
+          })
+          .collect();
+        backgrounds.insert(id.to_owned(), cells);
+      }
+    }
+  });
+
+  assert_eq!(
+    backgrounds["first"],
+    [(0.0, 0.0, 20.0, 10.0), (0.0, 10.0, 20.0, 10.0)]
+  );
+  assert_eq!(
+    backgrounds["group"],
+    [
+      (0.0, 0.0, 20.0, 10.0),
+      (20.0, 0.0, 20.0, 10.0),
+      (0.0, 10.0, 20.0, 10.0),
+      (20.0, 10.0, 20.0, 10.0)
+    ]
+  );
+}
+
+#[test]
+fn column_backgrounds_visit_each_row_group_once() {
+  const COLUMNS: usize = 20;
+  const GROUPS: usize = 50;
+
+  let columns = part("colgroup", (0..COLUMNS).map(|_| part("col painted", [])));
+  let groups = (0..GROUPS).map(|_| part("tbody", [row((0..COLUMNS).map(|_| part("td", [])))]));
+  let root = table(std::iter::once(columns).chain(groups));
+  let css = ".td { width: 20px; height: 10px } .painted { background: red }";
+  let scene =
+    Scene::lay_out(table_boxes(root, css), Viewport::default(), false).expect("table lays out");
+
+  COLUMN_BACKGROUND_SECTION_VISITS.set(0);
+  scene.view().for_each_paint(|paint| {
+    if paint.node_id == BoxId::ROOT {
+      let TableDecorations::Table { columns, .. } =
+        TableDecorations::of(&scene.boxes, &scene.results, paint).expect("table decorations")
+      else {
+        panic!("expected table decorations");
+      };
+      assert_eq!(columns.len(), COLUMNS);
+      assert!(columns.iter().all(|column| column.cells.len() == GROUPS));
+    }
+  });
+  assert_eq!(COLUMN_BACKGROUND_SECTION_VISITS.replace(0), GROUPS);
 }

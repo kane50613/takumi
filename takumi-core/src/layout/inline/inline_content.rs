@@ -208,14 +208,17 @@ impl<'c> BoxRef<'c> {
 
       containing_blocks(&fragments, self.context.style.inherited_data.direction)
     };
+    let mut padding_boxes: FxHashMap<BoxId, PaddingBox> = FxHashMap::default();
+
+    for span in spans {
+      padding_boxes
+        .entry(span.owner.id)
+        .or_insert(span.padding_box);
+    }
+
     let containing_blocks = containers
       .iter()
-      .map(|&container| {
-        spans
-          .iter()
-          .find(|span| span.owner == container)
-          .map(|span| span.padding_box)
-      })
+      .map(|container| padding_boxes.get(&container.id).copied())
       .collect();
 
     InlineGeometry {
