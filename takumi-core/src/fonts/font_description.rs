@@ -2,16 +2,11 @@
 
 use std::str::FromStr;
 
-use harfrust::{Feature, Language, Tag, font::Variation};
-use rustc_hash::FxHashSet;
+use harfrust::{Feature, Language, Tag};
 
-use super::font_selection_types::FontSelectionRequest;
-use crate::{
-  sort_key::sort_by_key,
-  style::{
-    ComputedStyle, FontFamily, FontLanguageOverride, FontOpticalSizing, FontSynthesic,
-    FontVariantCaps, Length,
-  },
+use super::selection::FontSelection;
+use crate::style::{
+  ComputedStyle, FontFamily, FontLanguageOverride, FontSynthesic, FontVariantCaps, Length,
 };
 
 /// The style a font is matched and shaped with.
@@ -66,7 +61,7 @@ impl FontDescription {
     Self {
       fallback: FontFallbackKey {
         family: computed.inherited_data.font_family.clone(),
-        selection: computed.font_selection_description(font_size, zoom),
+        selection: computed.font_selection(font_size, zoom),
         computed_size: font_size,
         specified_size: font_size,
       },
@@ -103,7 +98,7 @@ pub(crate) struct FontFallbackKey {
   /// The `font-family` list.
   pub(crate) family: FontFamily,
   /// What font matching reads of the style, apart from the families.
-  pub(crate) selection: FontSelectionDescription,
+  pub(crate) selection: FontSelection,
   /// Blink's `ComputedSize`.
   pub(crate) computed_size: f32,
   /// Blink's `SpecifiedSize`.
@@ -118,70 +113,4 @@ impl PartialEq for FontFallbackKey {
       && self.computed_size == other.computed_size
       && self.specified_size == other.specified_size
   }
-}
-
-/// What font matching reads of Blink's `FontDescription`, apart from the families.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct FontSelectionDescription {
-  /// Blink's `GetFontSelectionRequest`.
-  pub(crate) font_selection_request: FontSelectionRequest,
-  /// Whether `font-style` is the `italic` keyword, Blink's `StyleSyntax::kItalicKeyword`.
-  pub(crate) is_italic_keyword: bool,
-  /// Blink's `SyntheticBoldAllowed`.
-  pub(crate) synthetic_bold_allowed: bool,
-  /// Blink's `SyntheticItalicAllowed`.
-  pub(crate) synthetic_italic_allowed: bool,
-  /// Blink's `IsSyntheticBold`.
-  pub(crate) is_synthetic_bold: bool,
-  /// Blink's `IsSyntheticItalic`.
-  pub(crate) is_synthetic_italic: bool,
-  /// Blink's `EffectiveFontSize`.
-  pub(crate) effective_font_size: f32,
-  /// Blink's `AdjustedSpecifiedSize`, which an automatic `opsz` takes.
-  pub(crate) adjusted_specified_size: f32,
-  /// Blink's `FontOpticalSizing`.
-  pub(crate) font_optical_sizing: FontOpticalSizing,
-  /// Blink's `VariationSettings`.
-  pub(crate) variation_settings: Vec<Variation>,
-}
-
-impl FontSelectionDescription {
-  /// Blink's `MergeFontVariationSettingsWithDescriptor`: the descriptor's axes the description
-  /// leaves unset join its own, ordered by tag.
-  pub(crate) fn merge_font_variation_settings_with_descriptor(&mut self, descriptor: &[Variation]) {
-    let own: FxHashSet<_> = self
-      .variation_settings
-      .iter()
-      .map(|axis| axis.tag)
-      .collect();
-
-    self
-      .variation_settings
-      .extend(descriptor.iter().filter(|axis| !own.contains(&axis.tag)));
-    sort_by_key(&mut self.variation_settings, |axis| {
-      u32::from_be_bytes(axis.tag.to_be_bytes())
-    });
-  }
-
-  /// A 16px description of `request` that allows synthesis and leaves `opsz` alone.
-  #[cfg(test)]
-  pub(crate) fn for_request(font_selection_request: FontSelectionRequest) -> Self {
-    Self {
-      font_selection_request,
-      is_italic_keyword: false,
-      synthetic_bold_allowed: true,
-      synthetic_italic_allowed: true,
-      is_synthetic_bold: false,
-      is_synthetic_italic: false,
-      effective_font_size: 16.0,
-      adjusted_specified_size: 16.0,
-      font_optical_sizing: FontOpticalSizing::None,
-      variation_settings: Vec::new(),
-    }
-  }
-}
-
-/// Orders variation settings by tag, as Blink's `FontVariationAxis` compares.
-pub(crate) fn sort_by_tag(settings: &mut [Variation]) {
-  sort_by_key(settings, |axis| u32::from_be_bytes(axis.tag.to_be_bytes()));
 }

@@ -8,9 +8,9 @@ use serde::Serialize;
 use crate::{
   context::BoxStyle,
   fonts::{
+    face_set::fold_family_name,
     font::Font,
     font_face::PendingSource,
-    font_face_cache::fold_family_name,
     font_fallback_list::{FontFallbackList, ReachedFace},
     font_fallback_priority::FontFallbackPriority,
     symbols_iterator::SymbolsIterator,
@@ -378,11 +378,11 @@ impl NeedsCollector {
 
     if self.checked.insert((Rc::as_ptr(list), is_preset)) {
       let key = &font.description.fallback;
-      let missing = fonts.missing_requested_families(key, is_preset);
+      let missing = fonts.missing_requested_families(&key.family, is_preset);
 
       self.needs.unresolved_families.extend(
         missing
-          .chain(fonts.missing_fallback_families(&key.selection))
+          .chain(fonts.missing_fallback_families())
           .map(str::to_owned),
       );
     }
