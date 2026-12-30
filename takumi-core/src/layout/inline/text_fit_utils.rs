@@ -148,6 +148,31 @@ impl<'a, 'c> FitShaper<'a, 'c> {
 
     (shape_result, size_without_spacing)
   }
+
+  /// The width text shapes to without its fixed spacing, which paint-time scaling must not scale.
+  /// `None` for text without any.
+  fn width_without_fixed_spacing(
+    &mut self,
+    item: &InlineItem<'_>,
+    start_offset: usize,
+    end_offset: usize,
+  ) -> Option<LayoutUnit> {
+    let font = item.layout_object?.context().inline_font();
+
+    has_fixed_spacing(&font.description).then(|| {
+      self
+        .shape(
+          item,
+          start_offset,
+          end_offset,
+          &font,
+          &percentage_spacing_description(&font.description),
+        )
+        .0
+        .snapped_width()
+        .clamp_negative_to_zero()
+    })
+  }
 }
 
 /// Blink's `HasFixedSpacing`: a nonzero length `letter-spacing` or `word-spacing`.
@@ -291,31 +316,19 @@ impl<'c> InlineNode<'c> {
       let mut did_reshape = false;
 
       for (item, text, inline_size) in line_texts(line) {
-        if item.is_forced_line_break() {
+        if item.is_forced_line_break() || item.layout_object.is_none() {
           continue;
         }
-
-        let Some(object) = item.layout_object else {
-          continue;
-        };
-        let font = object.context().inline_font();
 
         // Generated text, such as a hyphen, takes no spacing.
-        if text.generated.is_none() && has_fixed_spacing(&font.description) {
-          let (nospacing_shape, _) = fit_shaper.shape(
-            item,
-            text.range.start,
-            text.range.end,
-            &font,
-            &percentage_spacing_description(&font.description),
-          );
-
-          did_reshape = true;
-          flexible_total_size += nospacing_shape.snapped_width().clamp_negative_to_zero();
+        let unspaced = if text.generated.is_none() {
+          fit_shaper.width_without_fixed_spacing(item, text.range.start, text.range.end)
         } else {
-          flexible_total_size += inline_size;
-        }
+          None
+        };
 
+        did_reshape |= unspaced.is_some();
+        flexible_total_size += unspaced.unwrap_or(inline_size);
         flexible_total_size_including_letter_spacing += inline_size;
       }
 
@@ -419,27 +432,17 @@ impl<'l, 'a, 'c> LineFitter<'l, 'a, 'c> {
         continue;
       }
 
-      let Some(object) = item.item.layout_object else {
+      if item.item.layout_object.is_none() {
         continue;
-      };
-      let font = object.context().inline_font();
-
-      if has_fixed_spacing(&font.description) {
-        let (nospacing_shape, _) = self.fit_shaper.shape(
-          item.item,
-          item.start_offset(),
-          item.end_offset(),
-          &font,
-          &percentage_spacing_description(&font.description),
-        );
-        let size =
-          nospacing_shape.snapped_width().clamp_negative_to_zero() + item.hyphen_inline_size();
-
-        flexible_total_size += size;
-        static_total_size += item.inline_size - size;
-      } else {
-        flexible_total_size += item.inline_size;
       }
+
+      let size = self
+        .fit_shaper
+        .width_without_fixed_spacing(item.item, item.start_offset(), item.end_offset())
+        .map_or(item.inline_size, |width| width + item.hyphen_inline_size());
+
+      flexible_total_size += size;
+      static_total_size += item.inline_size - size;
     }
 
     if flexible_total_size <= LayoutUnit::ZERO {
