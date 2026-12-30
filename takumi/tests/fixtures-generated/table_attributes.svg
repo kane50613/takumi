@@ -3,8 +3,8 @@
   <rect x="60" y="8" width="300" height="96" fill="#0f0f0f"/>
   <rect x="60" y="8" width="300" height="1" fill="#a8a8a8"/>
   <rect x="60" y="103" width="300" height="1" fill="#545454"/>
-  <path d="M359 9v95h1v-96Z" fill="#545454"/>
-  <path d="M60 8v96l1-1v-95Z" fill="#a8a8a8"/>
+  <path d="M360 8l-1 1v95h1Z" fill="#545454"/>
+  <path d="M60 104l1-1v-95h-1Z" fill="#a8a8a8"/>
   <clipPath id="cp0">
     <path d="M65 13H157.109V61H65Z"/>
   </clipPath>
@@ -25,31 +25,31 @@
   </g>
   <rect x="65" y="13" width="92" height="1" fill="#545454"/>
   <rect x="65" y="60" width="92" height="1" fill="#a8a8a8"/>
-  <path d="M156 14v47h1v-48Z" fill="#a8a8a8"/>
-  <path d="M65 13v48l1-1v-47Z" fill="#545454"/>
+  <path d="M157 13l-1 1v47h1Z" fill="#a8a8a8"/>
+  <path d="M65 61l1-1v-47h-1Z" fill="#545454"/>
   <rect x="161" y="13" width="114" height="1" fill="#545454"/>
   <rect x="161" y="60" width="114" height="1" fill="#a8a8a8"/>
-  <path d="M274 14v47h1v-48Z" fill="#a8a8a8"/>
-  <path d="M161 13v48l1-1v-47Z" fill="#545454"/>
+  <path d="M275 13l-1 1v47h1Z" fill="#a8a8a8"/>
+  <path d="M161 61l1-1v-47h-1Z" fill="#545454"/>
   <rect x="279" y="13" width="76" height="1" fill="#545454"/>
   <rect x="279" y="60" width="76" height="1" fill="#a8a8a8"/>
-  <path d="M354 14v47h1v-48Z" fill="#a8a8a8"/>
-  <path d="M279 13v48l1-1v-47Z" fill="#545454"/>
+  <path d="M355 13l-1 1v47h1Z" fill="#a8a8a8"/>
+  <path d="M279 61l1-1v-47h-1Z" fill="#545454"/>
   <rect x="65" y="65" width="92" height="1" fill="#545454"/>
   <rect x="65" y="98" width="92" height="1" fill="#a8a8a8"/>
-  <path d="M156 66v33h1v-34Z" fill="#a8a8a8"/>
-  <path d="M65 65v34l1-1v-33Z" fill="#545454"/>
+  <path d="M157 65l-1 1v33h1Z" fill="#a8a8a8"/>
+  <path d="M65 99l1-1v-33h-1Z" fill="#545454"/>
   <rect x="88" y="74" width="60" height="16" fill="#6366f1"/>
   <rect x="161" y="65" width="114" height="1" fill="#545454"/>
   <rect x="161" y="98" width="114" height="1" fill="#a8a8a8"/>
-  <path d="M274 66v33h1v-34Z" fill="#a8a8a8"/>
-  <path d="M161 65v34l1-1v-33Z" fill="#545454"/>
+  <path d="M275 65l-1 1v33h1Z" fill="#a8a8a8"/>
+  <path d="M161 99l1-1v-33h-1Z" fill="#545454"/>
   <rect x="188" y="74" width="60" height="16" fill="#6366f1"/>
   <rect x="279" y="65" width="76" height="34" fill="#86efac"/>
   <rect x="279" y="65" width="76" height="1" fill="#545454"/>
   <rect x="279" y="98" width="76" height="1" fill="#a8a8a8"/>
-  <path d="M354 66v33h1v-34Z" fill="#a8a8a8"/>
-  <path d="M279 65v34l1-1v-33Z" fill="#545454"/>
+  <path d="M355 65l-1 1v33h1Z" fill="#a8a8a8"/>
+  <path d="M279 99l1-1v-33h-1Z" fill="#545454"/>
   <rect x="110" y="104" width="200" height="24" fill="#0c0f0d"/>
   <rect x="8" y="128" width="181" height="80" fill="#f5d0fe"/>
   <clipPath id="cp3">
@@ -60,8 +60,8 @@
   </g>
   <rect x="310" y="128" width="102" height="4" fill="#a8a8a8"/>
   <rect x="310" y="156" width="102" height="4" fill="#545454"/>
-  <path d="M408 132v28h4v-32Z" fill="#545454"/>
-  <path d="M310 128v32l4-4v-28Z" fill="#a8a8a8"/>
+  <path d="M412 128l-4 4v28h4Z" fill="#545454"/>
+  <path d="M310 160l4-4v-28h-4Z" fill="#a8a8a8"/>
   <clipPath id="cp4">
     <path d="M316 134H406V154H316Z"/>
   </clipPath>
@@ -70,8 +70,8 @@
   </g>
   <rect x="316" y="134" width="90" height="1" fill="#545454"/>
   <rect x="316" y="153" width="90" height="1" fill="#a8a8a8"/>
-  <path d="M405 135v19h1v-20Z" fill="#a8a8a8"/>
-  <path d="M316 134v20l1-1v-19Z" fill="#545454"/>
+  <path d="M406 134l-1 1v19h1Z" fill="#a8a8a8"/>
+  <path d="M316 154l1-1v-19h-1Z" fill="#545454"/>
   <g fill="#000">
     <use href="#g0" x="346.25" y="149"/>
     <use href="#g1" x="355.15" y="149"/>

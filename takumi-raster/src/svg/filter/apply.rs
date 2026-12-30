@@ -4,7 +4,7 @@
 //! Running the primitives of a filter on a layer. The structure is resvg's `filter/mod.rs`, with
 //! Blink's `FilterEffect` in `filter_effect.cc` as the model for what each primitive reads.
 
-use std::{f32::consts::SQRT_2, rc::Rc};
+use std::{f32::consts::SQRT_2, ops::Range, rc::Rc};
 
 use crate::{
   blend::unorm_to_byte,
@@ -14,10 +14,9 @@ use crate::{
 };
 
 use super::{
-  ColorSpace, CompositeOperator, ConvolveMatrix, DisplacementMap, DropShadow, Input, Kind,
-  LightSource, MorphologyOperator, Primitive, SpotLight, SvgFilter, Turbulence, composite,
-  convolve_matrix, displacement_map,
-  lighting::{self, Lighting},
+  ColorSpace, CompositeOperator, DropShadow, Input, Kind, LightSource, Primitive, SpotLight,
+  SvgFilter, composite, convolve_matrix, displacement_map,
+  lighting::{Lighting, Material},
   morphology, turbulence,
 };
 use takumi_core::{
@@ -28,16 +27,12 @@ use takumi_core::{
     image::{ImageError, MAX_RASTER_PIXELS, within_raster_pixel_budget},
     image_buffer::premultiply_pixel,
   },
-  style::{
-    Affine, BlendMode, Color,
-    math::{div_255, mul_div_255},
-  },
+  style::{Affine, BlendMode, Color, math::mul_div_255},
 };
 
 use crate::{
   canvas::{PaintSource, alpha_mask},
   pixel_budget::{PixelBudget, area},
-  source_over::scale_premultiplied_pixel,
   svg::drawing::{LayerRoom, draw as draw_svg},
 };
 
@@ -88,49 +83,28 @@ impl Image {
 
   /// The image with its filters run over every pixel.
   fn resolved(self) -> Self {
-    let (width, height) = (self.pixmap.width() as usize, self.pixmap.height() as usize);
+    let whole = whole(self.pixmap.size());
 
-    self.resolved_within(Rect {
-      left: 0,
-      right: width,
-      top: 0,
-      bottom: height,
-    })
+    self.resolved_within(whole)
   }
 
   /// The image with its filters run over the pixels of `window`, leaving the rest as they were.
   fn resolved_within(mut self, window: Rect<usize>) -> Self {
-    if self.filters.is_empty() {
-      return self;
-    }
-
     let filters = std::mem::take(&mut self.filters);
-    let region = self.region;
-    let color_space = self.color_space;
-    let mut pixmap = Rc::unwrap_or_clone(self.pixmap);
-    let width = pixmap.width() as usize;
 
-    for line in
-      pixmap.pixels_mut()[window.top * width..window.bottom * width].chunks_exact_mut(width)
-    {
-      filters.apply(&mut line[window.left..window.right]);
-    }
+    if !filters.is_empty() {
+      let mut pixmap = Rc::unwrap_or_clone(self.pixmap);
 
-    Self {
-      pixmap: Rc::new(pixmap),
-      region,
-      color_space,
-      filters: ColorFilters::default(),
+      for line in rows_within(&mut pixmap, window) {
+        filters.apply(line);
+      }
+      self.pixmap = Rc::new(pixmap);
     }
+    self
   }
 
   fn view(&self) -> PixmapRef<'_> {
     Pixmap::as_ref(&self.pixmap)
-  }
-
-  /// A transparent pixmap as large as the image.
-  fn blank_like(&self) -> Option<Pixmap> {
-    Pixmap::new(self.pixmap.size())
   }
 
   /// The image with its colors black, as `SourceAlpha` is.
@@ -161,9 +135,9 @@ struct FilterResult {
 /// What running a filter keeps between its primitives.
 struct Run<'a> {
   transform: Affine,
-  /// The layer's pixels, which every input and result covers. A primitive reads its inputs past
-  /// the filter region, as Blink leaves `SourceGraphic` uncropped, and crops what it writes.
-  region: IntRect,
+  /// The layer's size, which every input and result has. A primitive reads its inputs past the
+  /// filter region, as Blink leaves `SourceGraphic` uncropped, and crops what it writes.
+  size: Size<u32>,
   /// The whole filter region in the pixels of the layer.
   filter_bounds: IntRect,
   /// The layer and its alpha, kept until the last primitive that reads them.
@@ -178,24 +152,17 @@ struct Run<'a> {
 /// Applies the filter to a layer, which `transform` maps the user space of the filter onto. A
 /// filter that cannot run clears the layer, and one past the budget fails the whole render.
 pub(crate) fn apply(filter: &SvgFilter, transform: Affine, layer: &mut Pixmap, room: LayerRoom) {
-  let width = layer.width();
-  let height = layer.height();
-
   if room.spend(area(layer.size())).is_none() {
     return;
   }
 
-  let Some(blank) = Pixmap::new(Size::new(width, height)) else {
+  let Some(blank) = Pixmap::new(layer.size()) else {
     return;
   };
   let source = std::mem::replace(layer, blank);
 
-  if let Some((image, region)) = run(filter, transform, source, room) {
-    if region == IntRect::from_size(0, 0, width, height) {
-      *layer = image.take();
-    } else {
-      draw(layer, image.view(), region.left, region.top, Layer::OVER);
-    }
+  if let Some(image) = run(filter, transform, source, room) {
+    *layer = image.take();
   }
 }
 
@@ -213,14 +180,9 @@ fn passes(kind: &Kind) -> u64 {
   }
 }
 
-/// The output of the primitives on the layer, in sRGB, and the part of the layer it covers.
-fn run(
-  filter: &SvgFilter,
-  transform: Affine,
-  source: Pixmap,
-  room: LayerRoom,
-) -> Option<(Image, IntRect)> {
-  let region = IntRect::from_size(0, 0, source.width(), source.height());
+/// The output of the primitives on the layer, in sRGB.
+fn run(filter: &SvgFilter, transform: Affine, source: Pixmap, room: LayerRoom) -> Option<Image> {
+  let size = source.size();
   let filter_bounds = filter
     .region
     .transformed(transform)
@@ -234,7 +196,7 @@ fn run(
     .then(|| graphic.alpha());
   let mut run = Run {
     transform,
-    region,
+    size,
     filter_bounds,
     source_graphic: Some(graphic),
     source_alpha: alpha,
@@ -246,7 +208,7 @@ fn run(
   for (index, primitive) in filter.primitives.iter().enumerate() {
     run.later = &filter.primitives[index + 1..];
 
-    room.spend(area(region.size()) * passes(&primitive.kind))?;
+    room.spend(area(size) * passes(&primitive.kind))?;
 
     let image = run.primitive(primitive)?;
 
@@ -262,9 +224,7 @@ fn run(
     }
   }
 
-  let image = run.results.pop()?.image;
-
-  Some((image.into_color_space(ColorSpace::Srgb), region))
+  Some(run.results.pop()?.image.into_color_space(ColorSpace::Srgb))
 }
 
 /// Applies the filter to a premultiplied RGBA layer in place, the reference box its user space
@@ -323,16 +283,13 @@ impl Run<'_> {
       Some(crop) => {
         let image = self.apply_kind(primitive, subregion)?;
 
-        if self.region == crop {
+        if IntRect::from_size(0, 0, self.size.width, self.size.height) == crop {
           image
         } else {
           let color_space = image.color_space;
           let mut pixmap = image.take();
 
-          clear_outside(
-            &mut pixmap,
-            crop.translated(-self.region.left, -self.region.top),
-          );
+          clear_outside(&mut pixmap, self.window(crop));
           Image::new(pixmap, color_space)
         }
       }
@@ -380,6 +337,8 @@ impl Run<'_> {
     let space = primitive.color_space;
     // The part of the result that the subregion keeps, which is all that pointwise primitives run on.
     let window = self.window(subregion);
+    let width = self.size.width as usize;
+    let scale = self.transform.row_scales();
     let deferred = matches!(
       primitive.kind,
       Kind::ColorMatrix { .. } | Kind::ComponentTransfer { .. }
@@ -406,31 +365,29 @@ impl Run<'_> {
     }
 
     let mut next = || inputs.next();
-
-    match &primitive.kind {
+    let pixmap = match &primitive.kind {
       // `FEBlend` in `fe_blend.cc`.
       Kind::Blend { mode, .. } => {
         let top = next()?.into_color_space(space);
         let mut pixmap = next()?.into_color_space(space).take();
 
-        draw(&mut pixmap, top.view(), 0, 0, Layer::Blend(*mode));
-        Some(Image::new(pixmap, space))
+        draw(&mut pixmap, top.view(), Point::ZERO, *mode);
+        pixmap
       }
       // `FEDropShadow` in `fe_drop_shadow.cc`.
-      Kind::DropShadow(shadow) => self.drop_shadow(shadow, next()?, space),
+      Kind::DropShadow(shadow) => {
+        self.drop_shadow(shadow, next()?.into_color_space(space), space)?
+      }
       // `FEFlood` in `fe_flood.cc`.
       Kind::Flood { color, opacity } => {
         let Color([red, green, blue, _]) = *color;
         let mut pixmap = self.blank()?;
-        let width = pixmap.width() as usize;
         let flood = premultiply_pixel([red, green, blue, unorm_to_byte(*opacity)]);
 
-        for row in
-          pixmap.pixels_mut()[window.top * width..window.bottom * width].chunks_exact_mut(width)
-        {
-          row[window.left..window.right].fill(flood);
+        for line in rows_within(&mut pixmap, window) {
+          line.fill(flood);
         }
-        Some(Image::new(pixmap, ColorSpace::Srgb))
+        return Some(Image::new(pixmap, ColorSpace::Srgb));
       }
       // `FEGaussianBlur` in `fe_gaussian_blur.cc`, blurred as CSS `blur()` is.
       Kind::GaussianBlur {
@@ -447,8 +404,13 @@ impl Run<'_> {
 
         let mut pixmap = input.into_color_space(space).take();
 
-        blur(&mut pixmap, sigma);
-        Some(Image::new(pixmap, space))
+        blur_rgba_axes(
+          pixmap.pixels_mut(),
+          self.size.width as usize,
+          self.size.height as usize,
+          sigma,
+        );
+        pixmap
       }
       // `FEOffset` in `fe_offset.cc`.
       Kind::Offset { dx, dy, .. } => {
@@ -461,14 +423,8 @@ impl Run<'_> {
 
         let mut pixmap = self.blank()?;
 
-        draw(
-          &mut pixmap,
-          input.view(),
-          offset.x as i32,
-          offset.y as i32,
-          Layer::OVER,
-        );
-        Some(Image::new(pixmap, input.color_space))
+        draw(&mut pixmap, input.view(), offset, BlendMode::Normal);
+        return Some(Image::new(pixmap, input.color_space));
       }
       // `FEComposite` in `fe_composite.cc`.
       Kind::Composite { operator, .. } => {
@@ -484,87 +440,151 @@ impl Run<'_> {
             bottom.pixmap.pixels(),
             pixmap.pixels_mut(),
           );
-          return Some(Image::new(pixmap, space));
+          pixmap
+        } else {
+          let mut pixmap = bottom.take();
+
+          if *operator == CompositeOperator::Over {
+            draw(&mut pixmap, top.view(), Point::ZERO, BlendMode::Normal);
+          } else {
+            composite::porter_duff(*operator, top.pixmap.pixels(), pixmap.pixels_mut());
+          }
+          pixmap
         }
-
-        let mut pixmap = bottom.take();
-        let blend = match operator {
-          CompositeOperator::In => Layer::PorterDuff(PorterDuff::In),
-          CompositeOperator::Out => Layer::PorterDuff(PorterDuff::Out),
-          CompositeOperator::Atop => Layer::PorterDuff(PorterDuff::Atop),
-          CompositeOperator::Xor => Layer::PorterDuff(PorterDuff::Xor),
-          CompositeOperator::Over | CompositeOperator::Arithmetic { .. } => Layer::OVER,
-        };
-
-        draw(&mut pixmap, top.view(), 0, 0, blend);
-        Some(Image::new(pixmap, space))
       }
       // `FEMerge` in `fe_merge.cc`.
       Kind::Merge { .. } => {
         let mut pixmap = self.blank()?;
 
         for input in primitive.kind.inputs() {
-          let input = self.input(input)?.resolved().into_color_space(space);
+          let input = self.input(input)?.into_color_space(space);
 
-          draw(&mut pixmap, input.view(), 0, 0, Layer::OVER);
+          draw(&mut pixmap, input.view(), Point::ZERO, BlendMode::Normal);
         }
-        Some(Image::new(pixmap, space))
+        pixmap
       }
-      Kind::Tile { .. } => self.tile(next()?),
+      Kind::Tile { .. } => return self.tile(next()?),
       // `SVGFEImage` in `core/svg/graphics/filters/svg_fe_image.cc`.
       Kind::Image(ops) => {
         let mut pixmap = self.blank()?;
-        let Point { x: sx, y: sy } = self.transform.row_scales();
 
         draw_svg(
           ops,
           Affine {
-            a: sx,
+            a: scale.x,
             b: 0.0,
             c: 0.0,
-            d: sy,
-            x: (subregion.left - self.region.left) as f32,
-            y: (subregion.top - self.region.top) as f32,
+            d: scale.y,
+            x: subregion.left as f32,
+            y: subregion.top as f32,
           },
           &mut pixmap.as_mut(),
           self.room,
         );
-        Some(Image::new(pixmap, ColorSpace::Srgb))
+        return Some(Image::new(pixmap, ColorSpace::Srgb));
       }
       // `FEComponentTransfer` in `fe_component_transfer.cc`.
       Kind::ComponentTransfer { tables, .. } => {
-        Some(self.color_filter(next()?, space, window, ColorFilter::Table(tables.clone())))
+        let filter = ColorFilter::Table(tables.clone());
+
+        return Some(self.color_filter(next()?.in_color_space(space), window, filter));
       }
       // `FEColorMatrix` in `fe_color_matrix.cc`, which CSS filter functions build as well.
       Kind::ColorMatrix { chain, .. } => {
-        Some(self.color_filter(next()?, space, window, ColorFilter::Matrix(chain.clone())))
+        let filter = ColorFilter::Matrix(chain.clone());
+
+        return Some(self.color_filter(next()?.in_color_space(space), window, filter));
       }
-      Kind::ConvolveMatrix(fe) => self.convolve_matrix(fe, next()?, space, window),
+      Kind::ConvolveMatrix(fe) => {
+        let input = next()?.into_color_space(space);
+        let mut pixmap = self.blank()?;
+
+        convolve_matrix::apply(
+          fe,
+          input.pixmap.pixels(),
+          width,
+          window,
+          pixmap.pixels_mut(),
+        );
+        pixmap
+      }
       Kind::Morphology {
         operator,
         radius_x,
         radius_y,
         ..
-      } => self.morphology(*operator, (*radius_x, *radius_y), next()?, space),
-      Kind::DisplacementMap(fe) => self.displacement_map(fe, next()?, next()?, space, window),
-      Kind::Turbulence(fe) => self.turbulence(fe, primitive.subregion, window, space),
-      Kind::DiffuseLighting(fe) => self.lighting(
-        &|light, color, depth| lighting::diffuse_lighting(fe, light, color, depth),
-        fe.light_source,
-        fe.lighting_color,
-        next()?,
-        space,
-        subregion,
-      ),
-      Kind::SpecularLighting(fe) => self.lighting(
-        &|light, color, depth| lighting::specular_lighting(fe, light, color, depth),
-        fe.light_source,
-        fe.lighting_color,
-        next()?,
-        space,
-        subregion,
-      ),
-    }
+      } => {
+        let mut pixmap = next()?.into_color_space(space).take();
+        let radius = self.scaled(*radius_x, *radius_y);
+
+        morphology::apply(*operator, radius.x, radius.y, pixmap.pixels_mut(), width);
+        pixmap
+      }
+      Kind::DisplacementMap(fe) => {
+        let source = next()?.into_color_space(space);
+        let map = next()?.into_color_space(space);
+        let mut pixmap = self.blank()?;
+
+        displacement_map::apply(
+          fe,
+          [scale.x, scale.y],
+          width,
+          window,
+          source.pixmap.pixels(),
+          map.pixmap.pixels(),
+          pixmap.pixels_mut(),
+        );
+        pixmap
+      }
+      Kind::Turbulence(fe) => {
+        let mut pixmap = self.blank()?;
+        let canvas = turbulence::Canvas {
+          offset: (self.transform.x, self.transform.y),
+          scale: (scale.x, scale.y),
+        };
+        let tile = primitive.subregion;
+
+        if !approx_eq(scale.x, 0.0) && !approx_eq(scale.y, 0.0) {
+          turbulence::apply(
+            fe,
+            &canvas,
+            (tile.width(), tile.height()),
+            pixmap.pixels_mut(),
+            width,
+            window,
+          );
+        }
+        pixmap
+      }
+      Kind::DiffuseLighting(fe) => {
+        let (light, depth) = self.light_source(fe.light_source);
+        let lighting = Lighting::new(
+          Material::Diffuse,
+          light,
+          convert_color(space, fe.lighting_color),
+          fe.diffuse_constant,
+          fe.surface_scale * depth,
+        );
+
+        self.light(&lighting, &next()?, subregion)?
+      }
+      Kind::SpecularLighting(fe) => {
+        let (light, depth) = self.light_source(fe.light_source);
+        let lighting = Lighting::new(
+          Material::Specular {
+            shininess: fe.specular_exponent,
+          },
+          light,
+          convert_color(space, fe.lighting_color),
+          fe.specular_constant,
+          fe.surface_scale * depth,
+        );
+
+        self.light(&lighting, &next()?, subregion)?
+      }
+    };
+
+    Some(Image::new(pixmap, space))
   }
 
   fn input(&self, input: &Input) -> Option<Image> {
@@ -580,41 +600,34 @@ impl Run<'_> {
     }?;
 
     debug_assert_eq!(
-      (image.pixmap.width(), image.pixmap.height()),
-      (self.region.width(), self.region.height()),
-      "an input is as large as the filter region"
+      image.pixmap.size(),
+      self.size,
+      "an input is as large as the layer"
     );
 
     Some(image)
   }
 
-  /// A pointwise primitive, deferred on `input` when its `subregion` covers the region.
-  fn color_filter(
-    &self,
-    input: Image,
-    space: ColorSpace,
-    window: Rect<usize>,
-    filter: ColorFilter,
-  ) -> Image {
-    let whole = self.window(self.region);
+  /// A pointwise primitive, deferred on `input` when its `window` covers the layer.
+  fn color_filter(&self, input: Image, window: Rect<usize>, filter: ColorFilter) -> Image {
     let input = if input.filters.is_full() {
       input.resolved()
     } else {
       input
     };
-    let image = input.in_color_space(space).with_filter(filter);
+    let image = input.with_filter(filter);
 
-    if window == whole {
+    if window == whole(self.size) {
       image
     } else {
       image.resolved_within(window)
     }
   }
 
+  /// The pixels of the layer that `subregion` covers.
   fn window(&self, subregion: IntRect) -> Rect<usize> {
-    let (width, height) = (self.region.width() as i32, self.region.height() as i32);
-    let column = |x: i32| (x - self.region.left).clamp(0, width) as usize;
-    let row = |y: i32| (y - self.region.top).clamp(0, height) as usize;
+    let column = |x: i32| x.clamp(0, self.size.width as i32) as usize;
+    let row = |y: i32| y.clamp(0, self.size.height as i32) as usize;
 
     Rect {
       left: column(subregion.left),
@@ -624,9 +637,9 @@ impl Run<'_> {
     }
   }
 
-  /// A transparent pixmap of the filter region.
+  /// A transparent pixmap as large as the layer.
   fn blank(&self) -> Option<Pixmap> {
-    Pixmap::new(self.region.size())
+    Pixmap::new(self.size)
   }
 
   /// The lengths along the axes of the filter's user space as lengths of the layer.
@@ -639,43 +652,38 @@ impl Run<'_> {
     }
   }
 
-  fn drop_shadow(&self, shadow: &DropShadow, input: Image, space: ColorSpace) -> Option<Image> {
-    let offset = self.scaled(shadow.dx, shadow.dy);
-    let sigma = self.scaled(shadow.std_dev_x, shadow.std_dev_y);
-    let input = input.into_color_space(space);
+  /// `input`, already in `space`, over its shadow.
+  fn drop_shadow(&self, shadow: &DropShadow, input: Image, space: ColorSpace) -> Option<Pixmap> {
     let mut alpha = alpha_mask(input.pixmap.data());
+
     blur_alpha_axes(
       &mut alpha,
-      input.pixmap.width() as usize,
-      input.pixmap.height() as usize,
-      sigma,
+      self.size.width as usize,
+      self.size.height as usize,
+      self.scaled(shadow.std_dev_x, shadow.std_dev_y),
     );
-    let mut shadow_pixmap = input.blank_like()?;
 
+    let mut silhouette = self.blank()?;
     let Color([red, green, blue, _]) = shadow.color;
     let opacity = unorm_to_byte(shadow.opacity);
 
-    for (pixel, coverage) in shadow_pixmap.pixels_mut().iter_mut().zip(alpha) {
+    for (pixel, coverage) in silhouette.pixels_mut().iter_mut().zip(alpha) {
       *pixel = premultiply_pixel([red, green, blue, mul_div_255(coverage, opacity)]);
     }
 
     // The shadow color is defined in sRGB, so only a linearRGB interpolation space needs a
     // conversion.
-    let shadow_pixmap = Image::new(shadow_pixmap, ColorSpace::Srgb)
-      .into_color_space(space)
-      .take();
-
+    let silhouette = Image::new(silhouette, ColorSpace::Srgb).into_color_space(space);
     let mut pixmap = self.blank()?;
 
     draw(
       &mut pixmap,
-      shadow_pixmap.as_ref(),
-      offset.x as i32,
-      offset.y as i32,
-      Layer::OVER,
+      silhouette.view(),
+      self.scaled(shadow.dx, shadow.dy),
+      BlendMode::Normal,
     );
-    draw(&mut pixmap, input.view(), 0, 0, Layer::OVER);
-    Some(Image::new(pixmap, space))
+    draw(&mut pixmap, input.view(), Point::ZERO, BlendMode::Normal);
+    Some(pixmap)
   }
 
   /// Blink's `FETile` in `fe_tile.cc`, as Skia's `SkImageFilters::Tile` crops the input to its
@@ -683,36 +691,40 @@ impl Run<'_> {
   /// filter region. The layer holds the tile, which `SvgFilter::source_bounds` reads whole, so
   /// only a layer the max texture size cuts reads past it, and takes the nearest pixel there.
   fn tile(&self, input: Image) -> Option<Image> {
-    let local = |rect: IntRect| Rect {
-      left: i64::from(rect.left) - i64::from(self.region.left),
-      right: i64::from(rect.right) - i64::from(self.region.left),
-      top: i64::from(rect.top) - i64::from(self.region.top),
-      bottom: i64::from(rect.bottom) - i64::from(self.region.top),
-    };
-    let tile = local(input.region);
-    let filter = local(self.filter_bounds);
+    let IntRect {
+      left,
+      top,
+      right,
+      bottom,
+    } = input.region;
+    let filter = self.filter_bounds;
     let mut pixmap = self.blank()?;
-    let width = i64::from(pixmap.width());
-    let source_width = i64::from(input.pixmap.width());
-    let source_height = i64::from(input.pixmap.height());
-    let tile_width = tile.right - tile.left;
-    let tile_height = tile.bottom - tile.top;
+    let [width, height] = [self.size.width, self.size.height].map(|side| side as usize);
+    // Where a tile starting at `start` and `length` long repeats the pixel at `position` from.
+    let repeated = |position: usize, start: i32, end: i32, size: usize, bounds: Range<i32>| {
+      let start = i64::from(start);
+      let source = start + (position as i64 - start).rem_euclid(i64::from(end) - start);
 
-    if tile_width > 0 && tile_height > 0 && source_width > 0 && source_height > 0 {
+      (i64::from(bounds.start)..i64::from(bounds.end))
+        .contains(&source)
+        .then(|| source.clamp(0, size as i64 - 1) as usize)
+    };
+
+    if left < right && top < bottom {
       let source = input.pixmap.pixels();
+      let columns: Vec<_> = (0..width)
+        .map(|x| repeated(x, left, right, width, filter.left..filter.right))
+        .collect();
 
-      for (index, pixel) in pixmap.pixels_mut().iter_mut().enumerate() {
-        let index = index as i64;
-        let column = tile.left + (index % width - tile.left).rem_euclid(tile_width);
-        let row = tile.top + (index / width - tile.top).rem_euclid(tile_height);
-        let inside_filter = (filter.left..filter.right).contains(&column)
-          && (filter.top..filter.bottom).contains(&row);
+      for (y, line) in pixmap.pixels_mut().chunks_exact_mut(width).enumerate() {
+        let Some(row) = repeated(y, top, bottom, height, filter.top..filter.bottom) else {
+          continue;
+        };
 
-        if inside_filter {
-          let column = column.clamp(0, source_width - 1);
-          let row = row.clamp(0, source_height - 1);
-
-          *pixel = source[(row * source_width + column) as usize];
+        for (pixel, column) in line.iter_mut().zip(&columns) {
+          if let Some(column) = column {
+            *pixel = source[row * width + column];
+          }
         }
       }
     }
@@ -720,169 +732,49 @@ impl Run<'_> {
     Some(Image::new(pixmap, input.color_space))
   }
 
-  #[optimize(speed)]
-  fn convolve_matrix(
-    &self,
-    fe: &ConvolveMatrix,
-    input: Image,
-    space: ColorSpace,
-    window: Rect<usize>,
-  ) -> Option<Image> {
-    let input = input.into_color_space(space);
-    let mut pixmap = input.blank_like()?;
-    let width = pixmap.width() as usize;
-
-    convolve_matrix::apply(
-      fe,
-      input.pixmap.pixels(),
-      width,
-      window,
-      pixmap.pixels_mut(),
-    );
-    Some(Image::new(pixmap, space))
-  }
-
-  fn morphology(
-    &self,
-    operator: MorphologyOperator,
-    radius: (f32, f32),
-    input: Image,
-    space: ColorSpace,
-  ) -> Option<Image> {
-    let mut pixmap = input.into_color_space(space).take();
-    let radius = self.scaled(radius.0, radius.1);
-    let width = pixmap.width() as usize;
-
-    morphology::apply(operator, radius.x, radius.y, pixmap.pixels_mut(), width);
-    Some(Image::new(pixmap, space))
-  }
-
-  fn displacement_map(
-    &self,
-    fe: &DisplacementMap,
-    source: Image,
-    map: Image,
-    space: ColorSpace,
-    window: Rect<usize>,
-  ) -> Option<Image> {
-    let source = source.into_color_space(space);
-    let map = map.into_color_space(space);
-    let mut pixmap = source.blank_like()?;
-    let Point { x: sx, y: sy } = self.transform.row_scales();
-
-    displacement_map::apply(
-      fe,
-      [sx, sy],
-      pixmap.width() as usize,
-      window,
-      source.pixmap.pixels(),
-      map.pixmap.pixels(),
-      pixmap.pixels_mut(),
-    );
-    Some(Image::new(pixmap, space))
-  }
-
-  fn turbulence(
-    &self,
-    fe: &Turbulence,
-    tile: Rect<f32>,
-    window: Rect<usize>,
-    space: ColorSpace,
-  ) -> Option<Image> {
-    let mut pixmap = self.blank()?;
-    let Point { x: sx, y: sy } = self.transform.row_scales();
-
-    if approx_eq(sx, 0.0) || approx_eq(sy, 0.0) {
-      return Some(Image::new(pixmap, space));
-    }
-
-    let canvas = turbulence::Canvas {
-      offset: (
-        self.transform.x - self.region.left as f32,
-        self.transform.y - self.region.top as f32,
-      ),
-      scale: (sx, sy),
-    };
-    let width = pixmap.width() as usize;
-
-    turbulence::apply(
-      fe,
-      &canvas,
-      (tile.width(), tile.height()),
-      pixmap.pixels_mut(),
-      width,
-      window,
-    );
-    Some(Image::new(pixmap, space))
-  }
-
   /// Lights `input`, clamping its samples to the edges Skia's `SkLightingImageFilter` picks: the
   /// window's edge where the input ends there, and one pixel past the window elsewhere.
-  #[optimize(speed)]
-  fn lighting(
-    &self,
-    lighting: &dyn Fn(LightSource, Color, f32) -> Lighting,
-    light: LightSource,
-    lighting_color: Color,
-    input: Image,
-    space: ColorSpace,
-    subregion: IntRect,
-  ) -> Option<Image> {
-    let mut pixmap = input.blank_like()?;
-    let width = pixmap.width() as usize;
-    let window = self.window(subregion);
-    let local = |rect: IntRect| Rect {
-      left: (rect.left - self.region.left) as isize,
-      right: (rect.right - self.region.left) as isize,
-      top: (rect.top - self.region.top) as isize,
-      bottom: (rect.bottom - self.region.top) as isize,
-    };
-    let (input_rect, output) = (local(input.region), local(subregion));
-    let edge = |input: isize, output: isize, outset: isize| {
-      if input == output { output } else { outset }
+  fn light(&self, lighting: &Lighting, input: &Image, output: IntRect) -> Option<Pixmap> {
+    let mut pixmap = self.blank()?;
+    let edge = |input: i32, output: i32, outset: i32| {
+      (if input == output {
+        output
+      } else {
+        output + outset
+      }) as isize
     };
     let edges = Rect {
-      left: edge(input_rect.left, output.left, output.left - 1),
-      right: edge(input_rect.right, output.right, output.right + 1),
-      top: edge(input_rect.top, output.top, output.top - 1),
-      bottom: edge(input_rect.bottom, output.bottom, output.bottom + 1),
+      left: edge(input.region.left, output.left, -1),
+      right: edge(input.region.right, output.right, 1),
+      top: edge(input.region.top, output.top, -1),
+      bottom: edge(input.region.bottom, output.bottom, 1),
     };
-    let (light, depth) = self.light_source(light);
 
-    lighting(light, convert_color(space, lighting_color), depth).apply(
+    lighting.apply(
       input.pixmap.pixels(),
-      width,
-      window,
+      self.size.width as usize,
+      self.window(output),
       edges,
       pixmap.pixels_mut(),
     );
-    Some(Image::new(pixmap, space))
+    Some(pixmap)
   }
 
-  /// The light source in the pixels of the filter region, and how far a unit of depth reaches
-  /// there.
+  /// The light source in the pixels of the layer, and how far a unit of depth reaches there.
   fn light_source(&self, source: LightSource) -> (LightSource, f32) {
-    let to_region = |x: f32, y: f32| {
-      let (x, y) = self.transform.transform_point(x, y);
-
-      (x - self.region.left as f32, y - self.region.top as f32)
-    };
-    let Point {
-      x: scale_x,
-      y: scale_y,
-    } = self.transform.row_scales();
-    let depth = scale_x.hypot(scale_y) / SQRT_2;
-
+    let to_layer = |x: f32, y: f32| self.transform.transform_point(x, y);
+    let scale = self.transform.row_scales();
+    let depth = scale.x.hypot(scale.y) / SQRT_2;
     let light = match source {
       LightSource::Distant { .. } => source,
       LightSource::Point { x, y, z } => {
-        let (x, y) = to_region(x, y);
+        let (x, y) = to_layer(x, y);
 
         LightSource::Point { x, y, z: z * depth }
       }
       LightSource::Spot(light) => {
-        let (x, y) = to_region(light.x, light.y);
-        let (points_at_x, points_at_y) = to_region(light.points_at_x, light.points_at_y);
+        let (x, y) = to_layer(light.x, light.y);
+        let (points_at_x, points_at_y) = to_layer(light.points_at_x, light.points_at_y);
 
         LightSource::Spot(SpotLight {
           x,
@@ -900,96 +792,47 @@ impl Run<'_> {
   }
 }
 
-/// How [`draw`] joins a source to the target below it: a blend mode, or one of the Porter-Duff
-/// operators of `feComposite`.
-#[derive(Clone, Copy)]
-enum Layer {
-  Blend(BlendMode),
-  PorterDuff(PorterDuff),
+/// Draws `source` onto `target` in `mode`, moved by the whole pixels of `offset`.
+#[inline(never)]
+fn draw(target: &mut Pixmap, source: PixmapRef, offset: Point<f32>, mode: BlendMode) {
+  PaintSource::Pixmap(source).blit(
+    &mut target.as_mut(),
+    offset.map(|offset| offset as i32),
+    mode,
+    None,
+    None,
+  );
 }
 
-/// The `feComposite` operators no blend mode covers.
-#[derive(Clone, Copy)]
-enum PorterDuff {
-  In,
-  Out,
-  Atop,
-  Xor,
-}
-
-impl Layer {
-  const OVER: Self = Self::Blend(BlendMode::Normal);
-}
-
-/// Draws `source` onto `target` with its top-left corner at `x`, `y`, joined as `layer` has it.
-/// The Porter-Duff operators follow Skia's 8-bit `srcin`, `srcout`, `srcatop`, and `xor` stages.
-fn draw(target: &mut Pixmap, source: PixmapRef, x: i32, y: i32, layer: Layer) {
-  let operator = match layer {
-    Layer::Blend(mode) => {
-      PaintSource::Pixmap(source).blit(&mut target.as_mut(), Point::new(x, y), mode, None, None);
-      return;
-    }
-    Layer::PorterDuff(operator) => operator,
-  };
-
-  let target_width = target.width() as i32;
-  let source_width = source.width() as i32;
-  let source_height = source.height() as i32;
-  let left = x.max(0);
-  let right = (x + source_width).min(target_width);
-  let top = y.max(0);
-  let bottom = (y + source_height).min(target.height() as i32);
-  let target_pixels = target.pixels_mut();
-  let source_pixels = source.pixels();
-
-  for row in top..bottom {
-    for column in left..right {
-      let destination = &mut target_pixels[(row * target_width + column) as usize];
-      let source = source_pixels[((row - y) * source_width + column - x) as usize];
-      let source_alpha = source[3];
-      let destination_alpha = destination[3];
-
-      *destination = match operator {
-        PorterDuff::In => scale_premultiplied_pixel(source, destination_alpha),
-        PorterDuff::Out => scale_premultiplied_pixel(source, 255 - destination_alpha),
-        PorterDuff::Atop => std::array::from_fn(|lane| {
-          div_255(
-            u16::from(source[lane]) * u16::from(destination_alpha)
-              + u16::from(destination[lane]) * u16::from(255 - source_alpha),
-          )
-        }),
-        PorterDuff::Xor => std::array::from_fn(|lane| {
-          div_255(
-            u16::from(source[lane]) * u16::from(255 - destination_alpha)
-              + u16::from(destination[lane]) * u16::from(255 - source_alpha),
-          )
-        }),
-      };
-    }
+/// The window over all of a pixmap of `size`.
+fn whole(size: Size<u32>) -> Rect<usize> {
+  Rect {
+    left: 0,
+    right: size.width as usize,
+    top: 0,
+    bottom: size.height as usize,
   }
 }
 
-/// Blurs premultiplied pixels by a sigma for each axis.
-fn blur(pixmap: &mut Pixmap, sigma: Point<f32>) {
-  let (width, height) = (pixmap.width() as usize, pixmap.height() as usize);
+/// The part of each row of `pixmap` inside `window`.
+fn rows_within(pixmap: &mut Pixmap, window: Rect<usize>) -> impl Iterator<Item = &mut [[u8; 4]]> {
+  let width = pixmap.width() as usize;
 
-  blur_rgba_axes(pixmap.pixels_mut(), width, height, sigma);
+  pixmap.pixels_mut()[window.top * width..window.bottom * width]
+    .chunks_exact_mut(width)
+    .map(move |line| &mut line[window.left..window.right])
 }
 
 /// Clears the pixels outside `keep`.
-fn clear_outside(pixmap: &mut Pixmap, keep: IntRect) {
-  let (width, height) = (pixmap.width() as usize, pixmap.height() as usize);
-  let column = |x: i32| x.clamp(0, width as i32) as usize;
-  let row = |y: i32| y.clamp(0, height as i32) as usize;
-  let (left, right) = (column(keep.left), column(keep.right));
-  let (top, bottom) = (row(keep.top), row(keep.bottom));
+fn clear_outside(pixmap: &mut Pixmap, keep: Rect<usize>) {
+  let width = pixmap.width() as usize;
   let pixels = pixmap.pixels_mut();
 
-  pixels[..top * width].fill([0; 4]);
-  pixels[bottom * width..].fill([0; 4]);
-  for line in pixels[top * width..bottom * width].chunks_exact_mut(width) {
-    line[..left].fill([0; 4]);
-    line[right..].fill([0; 4]);
+  pixels[..keep.top * width].fill([0; 4]);
+  pixels[keep.bottom * width..].fill([0; 4]);
+  for line in pixels[keep.top * width..keep.bottom * width].chunks_exact_mut(width) {
+    line[..keep.left].fill([0; 4]);
+    line[keep.right..].fill([0; 4]);
   }
 }
 
