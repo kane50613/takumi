@@ -415,56 +415,61 @@ mod tests {
     })
   }
 
-  /// `resource` registered under `key` as a render's `fonts` list registers it, its lease dropped
-  /// at once.
-  fn register(
-    fonts: &mut Fonts,
-    registrations: &mut FontRegistrations,
-    cache: &Cache,
-    key: &str,
-    resource: FontResource<'static>,
-  ) {
-    admit(
-      fonts,
-      registrations,
-      cache,
-      key,
-      resource,
-      Retention::Evictable,
-    );
+  /// The fonts a renderer holds, the files behind them and who asked for each.
+  #[derive(Default)]
+  struct Registry {
+    fonts: Fonts,
+    registrations: FontRegistrations,
+    cache: Cache,
   }
 
-  /// `resource` registered under `key` as `registerFont` registers it.
-  fn pin(
-    fonts: &mut Fonts,
-    registrations: &mut FontRegistrations,
-    cache: &Cache,
-    key: &str,
-    resource: FontResource<'static>,
-  ) {
-    admit(
-      fonts,
-      registrations,
-      cache,
-      key,
-      resource,
-      Retention::Pinned,
-    );
-  }
+  impl Registry {
+    fn new(cache: Cache) -> Self {
+      Self {
+        cache,
+        ..Default::default()
+      }
+    }
 
-  /// `resource` registered under `key`, kept as `retention` says, its lease dropped at once.
-  fn admit(
-    fonts: &mut Fonts,
-    registrations: &mut FontRegistrations,
-    cache: &Cache,
-    key: &str,
-    resource: FontResource<'static>,
-    retention: Retention,
-  ) {
-    let registered = load_resource(fonts, resource).unwrap();
+    /// `resource` registered under `key` as a render's `fonts` list registers it, its lease
+    /// dropped at once.
+    fn register(&mut self, key: &str, resource: FontResource<'static>) {
+      drop(self.admit(key, resource, Retention::Evictable));
+      self.release();
+    }
 
-    drop(registrations.admit(fonts, cache, Some(key), registered, retention));
-    registrations.release(fonts, &cache.fonts().take_evicted());
+    /// `resource` registered under `key` as `registerFont` registers it.
+    fn pin(&mut self, key: &str, resource: FontResource<'static>) {
+      drop(self.admit(key, resource, Retention::Pinned));
+      self.release();
+    }
+
+    /// `resource` registered under `key`, kept as `retention` says, with its lease.
+    fn admit(
+      &mut self,
+      key: &str,
+      resource: FontResource<'static>,
+      retention: Retention,
+    ) -> FontLease {
+      let registered = load_resource(&mut self.fonts, resource).unwrap();
+
+      self
+        .registrations
+        .admit(
+          &mut self.fonts,
+          &self.cache,
+          Some(key),
+          registered,
+          retention,
+        )
+        .1
+    }
+
+    fn release(&mut self) {
+      let evicted = self.cache.fonts().take_evicted();
+
+      self.registrations.release(&mut self.fonts, &evicted);
+    }
   }
 
   /// Whether `fonts` has the faces `bytes` adds to `family`.
@@ -499,30 +504,24 @@ mod tests {
   #[test]
   fn one_family_fed_new_files_stays_within_the_budget() {
     let file = geist(0).len() as u64;
-    let cache = CacheOptions::builder().max_bytes(4 * file).build();
-    let mut fonts = Fonts::default();
-    let mut registrations = FontRegistrations::default();
+    let mut registry = Registry::new(CacheOptions::builder().max_bytes(4 * file).build());
 
     for tail in 0..64 {
-      register(
-        &mut fonts,
-        &mut registrations,
-        &cache,
-        &format!("key {tail}"),
-        named("Inter", geist(tail)),
-      );
+      registry.register(&format!("key {tail}"), named("Inter", geist(tail)));
     }
 
-    let held = registrations.by_key.len();
+    let held = registry.registrations.by_key.len();
     let keys: Vec<String> = (0..64).map(|tail| format!("key {tail}")).collect();
-    let listing = registrations.listing(&Arc::new(fonts), &keys);
+    let listing = registry
+      .registrations
+      .listing(&Arc::new(registry.fonts), &keys);
     let listed = (0..64)
       .filter(|&tail| has(&listing, "Inter", geist(tail)))
       .count();
 
-    assert!(cache.stats().fonts.current <= 4 * file);
+    assert!(registry.cache.stats().fonts.current <= 4 * file);
     assert!((1..=4).contains(&held), "{held}");
-    assert!(registrations.families("key 63").is_some());
+    assert!(registry.registrations.families("key 63").is_some());
     assert_eq!(
       listed, held,
       "a render listing each key sees only the files held"
@@ -531,219 +530,124 @@ mod tests {
 
   #[test]
   fn the_same_bytes_under_two_keys_count_once() {
-    let cache = Cache::default();
-    let mut fonts = Fonts::default();
-    let mut registrations = FontRegistrations::default();
+    let mut registry = Registry::default();
 
-    register(
-      &mut fonts,
-      &mut registrations,
-      &cache,
-      "a",
-      named("A", geist(0)),
-    );
-    register(
-      &mut fonts,
-      &mut registrations,
-      &cache,
-      "b",
-      named("B", geist(0)),
-    );
+    registry.register("a", named("A", geist(0)));
+    registry.register("b", named("B", geist(0)));
 
-    assert_eq!(cache.stats().fonts.current, geist(0).len() as u64);
+    assert_eq!(registry.cache.stats().fonts.current, geist(0).len() as u64);
   }
 
   #[test]
   fn a_key_registered_again_releases_the_file_it_held() {
-    let cache = Cache::default();
-    let mut fonts = Fonts::default();
-    let mut registrations = FontRegistrations::default();
+    let mut registry = Registry::default();
 
-    pin(
-      &mut fonts,
-      &mut registrations,
-      &cache,
-      "k",
-      named("A", geist(0)),
-    );
-    pin(
-      &mut fonts,
-      &mut registrations,
-      &cache,
-      "k",
-      named("B", geist(1)),
-    );
+    registry.pin("k", named("A", geist(0)));
+    registry.pin("k", named("B", geist(1)));
 
-    assert_eq!(cache.stats().fonts.current, geist(1).len() as u64);
-    assert!(!fonts.unregister_family("A"));
-    assert!(fonts.unregister_family("B"));
+    assert_eq!(registry.cache.stats().fonts.current, geist(1).len() as u64);
+    assert!(!registry.fonts.unregister_family("A"));
+    assert!(registry.fonts.unregister_family("B"));
   }
 
   #[test]
   fn a_leased_file_stays_until_its_render_settles() {
-    let cache = CacheOptions::builder().fonts(ImageCacheMode::None).build();
     let mut leases = RenderLeases::default();
     let lease = leases.open();
-    let mut fonts = Fonts::default();
-    let mut registrations = FontRegistrations::default();
-    let registered = load_resource(&mut fonts, FontResource::new(geist(0))).unwrap();
-    let (_, held) = registrations.admit(
-      &mut fonts,
-      &cache,
-      Some("k"),
-      registered,
-      Retention::Evictable,
-    );
+    let mut registry = Registry::new(CacheOptions::builder().fonts(ImageCacheMode::None).build());
+    let held = registry.admit("k", FontResource::new(geist(0)), Retention::Evictable);
 
     leases.hold(Some(lease), held);
-    registrations.release(&mut fonts, &cache.fonts().take_evicted());
+    registry.release();
 
-    assert!(registrations.lease(&cache, "k").is_some());
+    assert!(registry.registrations.lease(&registry.cache, "k").is_some());
 
     drop(leases.close(lease));
-    registrations.release(&mut fonts, &cache.fonts().take_evicted());
+    registry.release();
 
-    assert!(registrations.families("k").is_none());
-    assert_eq!(cache.stats().fonts.current, 0);
+    assert!(registry.registrations.families("k").is_none());
+    assert_eq!(registry.cache.stats().fonts.current, 0);
   }
 
   #[test]
   fn forgetting_unleased_keys_skips_a_leased_file() {
-    let cache = Cache::default();
-    let mut fonts = Fonts::default();
-    let mut registrations = FontRegistrations::default();
+    let mut registry = Registry::default();
 
-    register(
-      &mut fonts,
-      &mut registrations,
-      &cache,
-      "free",
-      named("A", geist(0)),
-    );
+    registry.register("free", named("A", geist(0)));
 
-    let registered = load_resource(&mut fonts, FontResource::new(geist(1))).unwrap();
-    let (_, lease) = registrations.admit(
-      &mut fonts,
-      &cache,
-      Some("leased"),
-      registered,
-      Retention::Evictable,
-    );
+    let lease = registry.admit("leased", FontResource::new(geist(1)), Retention::Evictable);
     let keys = ["free", "leased", "absent"].map(String::from);
 
     assert_eq!(
-      registrations.forget_unleased(&mut fonts, &cache, &keys),
+      registry
+        .registrations
+        .forget_unleased(&mut registry.fonts, &registry.cache, &keys),
       ["free", "absent"]
     );
-    assert!(registrations.families("free").is_none());
-    assert!(!fonts.unregister_family("A"));
-    assert!(registrations.families("leased").is_some());
+    assert!(registry.registrations.families("free").is_none());
+    assert!(!registry.fonts.unregister_family("A"));
+    assert!(registry.registrations.families("leased").is_some());
 
     drop(lease);
 
     assert_eq!(
-      registrations.forget_unleased(&mut fonts, &cache, &keys[1..2]),
+      registry
+        .registrations
+        .forget_unleased(&mut registry.fonts, &registry.cache, &keys[1..2]),
       ["leased"]
     );
-    assert_eq!(cache.stats().fonts.current, 0);
+    assert_eq!(registry.cache.stats().fonts.current, 0);
   }
 
   #[test]
   fn a_pinned_registration_stays_past_the_budget() {
-    let cache = CacheOptions::builder().fonts(ImageCacheMode::None).build();
-    let mut fonts = Fonts::default();
-    let mut registrations = FontRegistrations::default();
+    let mut registry = Registry::new(CacheOptions::builder().fonts(ImageCacheMode::None).build());
 
-    register(
-      &mut fonts,
-      &mut registrations,
-      &cache,
-      "k",
-      named("A", geist(0)),
+    registry.register("k", named("A", geist(0)));
+
+    drop(registry.admit("pinned", FontResource::new(geist(1)), Retention::Pinned));
+    registry.release();
+
+    assert!(registry.registrations.families("k").is_none());
+    assert!(
+      registry
+        .registrations
+        .lease(&registry.cache, "pinned")
+        .is_some()
     );
 
-    let registered = load_resource(&mut fonts, FontResource::new(geist(1))).unwrap();
+    registry
+      .registrations
+      .forget_family(&registry.cache, "geist");
 
-    drop(registrations.admit(
-      &mut fonts,
-      &cache,
-      Some("pinned"),
-      registered,
-      Retention::Pinned,
-    ));
-    registrations.release(&mut fonts, &cache.fonts().take_evicted());
-
-    assert!(registrations.families("k").is_none());
-    assert!(registrations.lease(&cache, "pinned").is_some());
-
-    registrations.forget_family(&cache, "geist");
-
-    assert!(cache.fonts().lease(id(geist(1))).is_none());
+    assert!(registry.cache.fonts().lease(id(geist(1))).is_none());
   }
 
   #[test]
   fn a_replaced_key_removes_its_faces_while_another_key_holds_the_file() {
-    let cache = Cache::default();
-    let mut fonts = Fonts::default();
-    let mut registrations = FontRegistrations::default();
+    let mut registry = Registry::default();
 
-    pin(
-      &mut fonts,
-      &mut registrations,
-      &cache,
-      "a",
-      named("A", geist(0)),
-    );
-    pin(
-      &mut fonts,
-      &mut registrations,
-      &cache,
-      "b",
-      named("B", geist(0)),
-    );
-    pin(
-      &mut fonts,
-      &mut registrations,
-      &cache,
-      "a",
-      named("C", geist(1)),
-    );
+    registry.pin("a", named("A", geist(0)));
+    registry.pin("b", named("B", geist(0)));
+    registry.pin("a", named("C", geist(1)));
 
-    assert!(!fonts.clone().unregister_family("A"));
-    assert!(fonts.clone().unregister_family("B"));
-    assert!(cache.fonts().lease(id(geist(0))).is_some());
+    assert!(!registry.fonts.clone().unregister_family("A"));
+    assert!(registry.fonts.clone().unregister_family("B"));
+    assert!(registry.cache.fonts().lease(id(geist(0))).is_some());
   }
 
   #[test]
   fn a_listing_adds_its_own_fonts_beside_the_pinned_ones_and_no_other_render_s() {
-    let cache = Cache::default();
-    let mut fonts = Fonts::default();
-    let mut registrations = FontRegistrations::default();
+    let mut registry = Registry::default();
 
-    register(
-      &mut fonts,
-      &mut registrations,
-      &cache,
-      "regular",
-      named("Brand", geist(0)),
-    );
-    register(
-      &mut fonts,
-      &mut registrations,
-      &cache,
-      "bold",
-      named("Brand", geist(1)),
-    );
-    pin(
-      &mut fonts,
-      &mut registrations,
-      &cache,
-      "pinned",
-      named("Pinned", geist(2)),
-    );
+    registry.register("regular", named("Brand", geist(0)));
+    registry.register("bold", named("Brand", geist(1)));
+    registry.pin("pinned", named("Pinned", geist(2)));
 
-    let fonts = Arc::new(fonts);
-    let listing = registrations.listing(&fonts, &["regular".to_owned()]);
+    let fonts = Arc::new(registry.fonts);
+    let listing = registry
+      .registrations
+      .listing(&fonts, &["regular".to_owned()]);
 
     assert!(has(&listing, "Brand", geist(0)));
     assert!(!has(&listing, "Brand", geist(1)));
@@ -753,7 +657,7 @@ mod tests {
       "the registry holds no render's fonts"
     );
 
-    let unlisted = registrations.listing(&fonts, &[]);
+    let unlisted = registry.registrations.listing(&fonts, &[]);
 
     assert!(!has(&unlisted, "Brand", geist(0)));
     assert!(!has(&unlisted, "Brand", geist(1)));
@@ -762,41 +666,33 @@ mod tests {
 
   #[test]
   fn pinning_a_render_s_font_adds_it_to_the_registry() {
-    let cache = Cache::default();
-    let mut fonts = Fonts::default();
-    let mut registrations = FontRegistrations::default();
+    let mut registry = Registry::default();
 
-    register(
-      &mut fonts,
-      &mut registrations,
-      &cache,
-      "k",
-      named("Brand", geist(0)),
+    registry.register("k", named("Brand", geist(0)));
+
+    assert!(!has(&registry.fonts, "Brand", geist(0)));
+    assert!(
+      registry
+        .registrations
+        .pin(&mut registry.fonts, &registry.cache, "k")
+        .is_some()
     );
-
-    assert!(!has(&fonts, "Brand", geist(0)));
-    assert!(registrations.pin(&mut fonts, &cache, "k").is_some());
-    assert!(has(&fonts, "Brand", geist(0)));
+    assert!(has(&registry.fonts, "Brand", geist(0)));
   }
 
   #[test]
   fn unregistering_one_family_of_a_collection_keeps_the_other_held() {
     // Room for the collection and little more, so one more file would evict it unpinned.
-    let cache = CacheOptions::builder()
-      .max_bytes(duo().len() as u64 + 4096)
-      .build();
-    let mut fonts = Fonts::default();
-    let mut registrations = FontRegistrations::default();
-
-    pin(
-      &mut fonts,
-      &mut registrations,
-      &cache,
-      "duo",
-      FontResource::new(duo()),
+    let mut registry = Registry::new(
+      CacheOptions::builder()
+        .max_bytes(duo().len() as u64 + 4096)
+        .build(),
     );
 
-    let families: Vec<String> = registrations
+    registry.pin("duo", FontResource::new(duo()));
+
+    let families: Vec<String> = registry
+      .registrations
       .families("duo")
       .unwrap()
       .iter()
@@ -806,53 +702,39 @@ mod tests {
       panic!("{families:?}");
     };
 
-    registrations.forget_family(&cache, removed);
-    fonts.unregister_family(removed);
+    registry
+      .registrations
+      .forget_family(&registry.cache, removed);
+    registry.fonts.unregister_family(removed);
 
-    assert!(registrations.families("duo").is_none());
+    assert!(registry.registrations.families("duo").is_none());
 
-    register(
-      &mut fonts,
-      &mut registrations,
-      &cache,
-      "other",
-      named("Other", geist(0)),
-    );
+    registry.register("other", named("Other", geist(0)));
 
-    assert!(cache.fonts().lease(id(duo())).is_some());
-    assert!(fonts.clone().unregister_family(kept));
-    assert!(!fonts.clone().unregister_family(removed));
+    assert!(registry.cache.fonts().lease(id(duo())).is_some());
+    assert!(registry.fonts.clone().unregister_family(kept));
+    assert!(!registry.fonts.clone().unregister_family(removed));
 
-    pin(
-      &mut fonts,
-      &mut registrations,
-      &cache,
-      "duo",
-      FontResource::new(duo()),
-    );
+    registry.pin("duo", FontResource::new(duo()));
 
-    assert!(fonts.clone().unregister_family(removed));
+    assert!(registry.fonts.clone().unregister_family(removed));
   }
 
   #[test]
   fn unregistering_one_family_of_a_render_s_collection_forgets_the_collection() {
-    let cache = Cache::default();
-    let mut fonts = Fonts::default();
-    let mut registrations = FontRegistrations::default();
+    let mut registry = Registry::default();
 
-    register(
-      &mut fonts,
-      &mut registrations,
-      &cache,
-      "duo",
-      FontResource::new(duo()),
-    );
+    registry.register("duo", FontResource::new(duo()));
 
-    let removed = registrations.families("duo").unwrap()[0].name.clone();
+    let removed = registry.registrations.families("duo").unwrap()[0]
+      .name
+      .clone();
 
-    registrations.forget_family(&cache, &removed);
+    registry
+      .registrations
+      .forget_family(&registry.cache, &removed);
 
-    assert!(registrations.families("duo").is_none());
-    assert!(cache.fonts().lease(id(duo())).is_none());
+    assert!(registry.registrations.families("duo").is_none());
+    assert!(registry.cache.fonts().lease(id(duo())).is_none());
   }
 }
