@@ -7,8 +7,8 @@ use crate::{
   resources::image::MAX_RASTER_PIXELS,
 };
 
-/// One picture can repaint a full canvas through 32 layers of filters and patterns.
-pub const DRAWN_PIXELS: u64 = 32 * MAX_RASTER_PIXELS;
+/// One picture can draw 64 full canvases, including filter samples and offscreen layers.
+pub const DRAWN_PIXELS: u64 = 64 * MAX_RASTER_PIXELS;
 /// Over three hours at the highest frame rate a format plays back.
 pub const MAX_FRAMES: u64 = 1 << 20;
 /// Every character of Bitcount Prop Double Ink, the most among the color fonts of Google Fonts,
