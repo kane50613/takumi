@@ -32,9 +32,6 @@ zlib-rs.workspace = true
 workspace = true
 optional = true
 
-[dependencies.icu_normalizer]
-workspace = true
-
 [dependencies.smallvec]
 workspace = true
 features = ["union", "const_new", "write"]
