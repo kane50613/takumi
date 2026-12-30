@@ -21,6 +21,16 @@ use crate::{
   viewport::Viewport,
 };
 
+fn sizing(font_size: f32) -> SizingContext {
+  SizingContext::builder()
+    .viewport(Viewport::new((1200, 630)))
+    .font_size(font_size)
+    .line_height(0.0)
+    .ch(font_size / 2.0)
+    .ex(font_size / 2.0)
+    .build()
+}
+
 fn style_with(declarations: impl IntoIterator<Item = StyleDeclaration>) -> Style {
   let mut style = Style::default();
   for declaration in declarations {
@@ -90,6 +100,11 @@ fn inherited_style_from_pairs(
     style.append_block(parse_declarations(name, value));
   }
   style.inherit(parent)
+}
+
+/// The style the declarations `pairs` compute to under the initial one.
+fn computed(pairs: impl IntoIterator<Item = (&'static str, &'static str)>) -> ComputedStyle {
+  inherited_style_from_pairs(pairs, &ComputedStyle::default())
 }
 
 fn resolve_var(
@@ -379,15 +394,12 @@ fn feature_tags(style: &ComputedStyle, letter_spacing: bool) -> Vec<(String, u16
 
 #[test]
 fn font_variant_longhands_expand_to_features() {
-  let style = inherited_style_from_pairs(
-    [
-      ("font-variant-numeric", "tabular-nums ordinal"),
-      ("font-variant-caps", "all-small-caps"),
-      ("font-variant-east-asian", "traditional ruby"),
-      ("font-variant-position", "super"),
-    ],
-    &ComputedStyle::default(),
-  );
+  let style = computed([
+    ("font-variant-numeric", "tabular-nums ordinal"),
+    ("font-variant-caps", "all-small-caps"),
+    ("font-variant-east-asian", "traditional ruby"),
+    ("font-variant-position", "super"),
+  ]);
 
   assert_eq!(
     feature_tags(&style, false),
@@ -405,10 +417,7 @@ fn font_variant_longhands_expand_to_features() {
 
 #[test]
 fn font_variant_ligatures_none_disables_defaults() {
-  let style = inherited_style_from_pairs(
-    [("font-variant-ligatures", "none")],
-    &ComputedStyle::default(),
-  );
+  let style = computed([("font-variant-ligatures", "none")]);
 
   assert_eq!(
     feature_tags(&style, false),
@@ -424,13 +433,10 @@ fn font_variant_ligatures_none_disables_defaults() {
 
 #[test]
 fn letter_spacing_disables_ligatures_but_not_feature_settings() {
-  let style = inherited_style_from_pairs(
-    [
-      ("font-variant-ligatures", "common-ligatures contextual"),
-      ("font-feature-settings", "\"calt\" 1"),
-    ],
-    &ComputedStyle::default(),
-  );
+  let style = computed([
+    ("font-variant-ligatures", "common-ligatures contextual"),
+    ("font-feature-settings", "\"calt\" 1"),
+  ]);
 
   assert_eq!(
     feature_tags(&style, true),
@@ -447,25 +453,22 @@ fn letter_spacing_disables_ligatures_but_not_feature_settings() {
 
 #[test]
 fn font_kerning_expands_to_kern_feature() {
-  let auto = inherited_style_from_pairs([("font-kerning", "auto")], &ComputedStyle::default());
+  let auto = computed([("font-kerning", "auto")]);
   assert!(feature_tags(&auto, false).is_empty());
 
-  let normal = inherited_style_from_pairs([("font-kerning", "normal")], &ComputedStyle::default());
+  let normal = computed([("font-kerning", "normal")]);
   assert_eq!(feature_tags(&normal, false), vec![("kern".into(), 1)],);
 
-  let none = inherited_style_from_pairs([("font-kerning", "none")], &ComputedStyle::default());
+  let none = computed([("font-kerning", "none")]);
   assert_eq!(feature_tags(&none, false), vec![("kern".into(), 0)],);
 }
 
 #[test]
 fn font_feature_settings_override_font_kerning() {
-  let style = inherited_style_from_pairs(
-    [
-      ("font-kerning", "none"),
-      ("font-feature-settings", "\"kern\" 1"),
-    ],
-    &ComputedStyle::default(),
-  );
+  let style = computed([
+    ("font-kerning", "none"),
+    ("font-feature-settings", "\"kern\" 1"),
+  ]);
 
   assert_eq!(
     feature_tags(&style, false),
@@ -475,14 +478,11 @@ fn font_feature_settings_override_font_kerning() {
 
 #[test]
 fn font_variant_shorthand_distributes_and_settings_win() {
-  let style = inherited_style_from_pairs(
-    [
-      ("font-variant", "common-ligatures tabular-nums small-caps"),
-      // explicit feature-settings is appended last so it overrides the variant tag
-      ("font-feature-settings", "\"tnum\" 0"),
-    ],
-    &ComputedStyle::default(),
-  );
+  let style = computed([
+    ("font-variant", "common-ligatures tabular-nums small-caps"),
+    // explicit feature-settings is appended last so it overrides the variant tag
+    ("font-feature-settings", "\"tnum\" 0"),
+  ]);
 
   let tags = feature_tags(&style, false);
   assert_eq!(tags.first(), Some(&("liga".to_string(), 1)));
@@ -569,15 +569,7 @@ fn webkit_line_clamp_needs_a_vertical_webkit_box() {
 
     let mut computed = style.inherit(&ComputedStyle::default());
 
-    computed.make_all_computed(
-      &SizingContext::builder()
-        .viewport(Viewport::new((1200, 630)))
-        .font_size(16.0)
-        .line_height(0.0)
-        .ch(16.0 / 2.0)
-        .ex(16.0 / 2.0)
-        .build(),
-    );
+    computed.make_all_computed(&sizing(16.0));
     computed
   };
 
@@ -1041,13 +1033,12 @@ fn parse_style_declaration_expands_border_side_shorthands() {
 
 #[test]
 fn color_scheme_inherits_and_rejects_an_invalid_value() {
-  let parent = inherited_style_from_pairs([("color-scheme", "dark")], &ComputedStyle::default());
+  let parent = computed([("color-scheme", "dark")]);
   let child = inherited_style_from_pairs([], &parent);
 
   assert!(parse_declarations_is_err("color-scheme", "light 1px"));
   for important in ["dark !important", "light dark only !important"] {
-    let style =
-      inherited_style_from_pairs([("color-scheme", important)], &ComputedStyle::default());
+    let style = computed([("color-scheme", important)]);
 
     assert_eq!(
       style.inherited_data.color_scheme.to_css_string(),
@@ -1060,13 +1051,10 @@ fn color_scheme_inherits_and_rejects_an_invalid_value() {
 
 #[test]
 fn a_shorthand_takes_light_dark() {
-  let style = inherited_style_from_pairs(
-    [
-      ("--c", "light-dark(red, blue)"),
-      ("border", "1px solid var(--c)"),
-    ],
-    &ComputedStyle::default(),
-  );
+  let style = computed([
+    ("--c", "light-dark(red, blue)"),
+    ("border", "1px solid var(--c)"),
+  ]);
 
   assert_eq!(
     style.box_data.border_top_width,
@@ -1250,14 +1238,11 @@ fn test_creates_stacking_context_from_z_index_scope() {
 
 #[test]
 fn test_offset_properties_parse_from_css() {
-  let style = inherited_style_from_pairs(
-    [
-      ("offset-path", "path('M 0 0 L 100 0')"),
-      ("offset-distance", "25%"),
-      ("offset-rotate", "reverse 30deg"),
-    ],
-    &ComputedStyle::default(),
-  );
+  let style = computed([
+    ("offset-path", "path('M 0 0 L 100 0')"),
+    ("offset-distance", "25%"),
+    ("offset-rotate", "reverse 30deg"),
+  ]);
 
   assert!(matches!(
     style.misc3_data.offset_path,
@@ -1272,10 +1257,7 @@ fn test_offset_properties_parse_from_css() {
 
 #[test]
 fn test_offset_shorthand_expands() {
-  let style = inherited_style_from_pairs(
-    [("offset", "ray(45deg closest-side) 10px auto / 100% 0%")],
-    &ComputedStyle::default(),
-  );
+  let style = computed([("offset", "ray(45deg closest-side) 10px auto / 100% 0%")]);
 
   assert!(matches!(
     style.misc3_data.offset_path,
@@ -1295,13 +1277,7 @@ fn test_offset_shorthand_expands() {
 #[test]
 fn test_offset_path_moves_element_onto_path_and_creates_stacking_context() {
   let mut style = ComputedStyle::default();
-  let sizing = SizingContext::builder()
-    .viewport(Viewport::new((1200, 630)))
-    .font_size(16.0)
-    .line_height(0.0)
-    .ch(16.0 / 2.0)
-    .ex(16.0 / 2.0)
-    .build();
+  let sizing = sizing(16.0);
   let border_box = Size {
     width: 100.0,
     height: 40.0,
@@ -1375,13 +1351,7 @@ fn test_position_absolute_blockifies_inline_display() {
   ])
   .inherit(&ComputedStyle::default());
 
-  let sizing = SizingContext::builder()
-    .viewport(Viewport::new((1200, 630)))
-    .font_size(16.0)
-    .line_height(0.0)
-    .ch(16.0 / 2.0)
-    .ex(16.0 / 2.0)
-    .build();
+  let sizing = sizing(16.0);
 
   style.make_all_computed(&sizing);
 
@@ -1393,13 +1363,7 @@ fn test_outline_style_alone_keeps_the_initial_outline_width() {
   let mut style = style_with([StyleDeclaration::outline_style(BorderStyle::Solid)])
     .inherit(&ComputedStyle::default());
 
-  let sizing = SizingContext::builder()
-    .viewport(Viewport::new((1200, 630)))
-    .font_size(16.0)
-    .line_height(0.0)
-    .ch(16.0 / 2.0)
-    .ex(16.0 / 2.0)
-    .build();
+  let sizing = sizing(16.0);
 
   style.make_all_computed(&sizing);
 
@@ -1417,24 +1381,10 @@ fn test_inherited_em_text_lengths_are_computed_once() {
     StyleDeclaration::line_height(LineHeight::Length(Length::Em(1.5))),
   ])
   .inherit(&ComputedStyle::default());
-  parent.make_all_computed(
-    &SizingContext::builder()
-      .viewport(Viewport::new((1200, 630)))
-      .font_size(32.0)
-      .line_height(0.0)
-      .ch(32.0 / 2.0)
-      .ex(32.0 / 2.0)
-      .build(),
-  );
+  parent.make_all_computed(&sizing(32.0));
 
   let inherited_child = Style::default().inherit(&parent);
-  let inherited_child_sizing = SizingContext::builder()
-    .viewport(Viewport::new((1200, 630)))
-    .font_size(32.0)
-    .line_height(0.0)
-    .ch(32.0 / 2.0)
-    .ex(32.0 / 2.0)
-    .build();
+  let inherited_child_sizing = sizing(32.0);
   let inherited_font_size = inherited_child
     .inherited_data
     .font_size
@@ -1443,13 +1393,7 @@ fn test_inherited_em_text_lengths_are_computed_once() {
 
   let child_with_own_font_size =
     style_with([StyleDeclaration::font_size(Length::Px(10.0).into())]).inherit(&parent);
-  let child_sizing = SizingContext::builder()
-    .viewport(Viewport::new((1200, 630)))
-    .font_size(10.0)
-    .line_height(0.0)
-    .ch(10.0 / 2.0)
-    .ex(10.0 / 2.0)
-    .build();
+  let child_sizing = sizing(10.0);
 
   let inherited_letter_spacing = child_with_own_font_size
     .inherited_data
@@ -1465,52 +1409,103 @@ fn test_inherited_em_text_lengths_are_computed_once() {
 }
 
 #[test]
-fn test_var_resolves_local_custom_property() {
-  let style = inherited_style_from_pairs(
-    [("--size", "24px"), ("width", "var(--size)")],
-    &ComputedStyle::default(),
-  );
+fn a_width_takes_what_its_variables_substitute() {
+  type Pairs = &'static [(&'static str, &'static str)];
+  let cases: &[(Pairs, Length)] = &[
+    // `var()` resolves local custom property.
+    (
+      &[("--size", "24px"), ("width", "var(--size)")],
+      Length::Px(24.0),
+    ),
+    // `var()` uses fallback when missing.
+    (&[("width", "var(--missing, 18px)")], Length::Px(18.0)),
+    // `var()` resolves custom property declared later on same element.
+    (
+      &[("width", "var(--card-width)"), ("--card-width", "24px")],
+      Length::Px(24.0),
+    ),
+    // `var()` does not parse an unused invalid fallback.
+    (
+      &[("--ok", "10px"), ("width", "var(--ok, var(--missing))")],
+      Length::Px(10.0),
+    ),
+    // `var()` cycle members are invalid but dependent fallbacks resolve.
+    (
+      &[
+        ("--a", "var(--a, 10px)"),
+        ("--b", "var(--a, 30px)"),
+        ("width", "var(--b, 20px)"),
+      ],
+      Length::Px(30.0),
+    ),
+    // `var()` does not evaluate fallback references when primary is valid.
+    (
+      &[
+        ("--b", "10px"),
+        ("--a", "var(--b, var(--a))"),
+        ("width", "var(--a, 20px)"),
+      ],
+      Length::Px(10.0),
+    ),
+    // `var()` drops invalid declaration without fallback.
+    (&[("width", "var(--missing)")], Length::Auto),
+    // `var()` uses fallback for cycles.
+    (
+      &[
+        ("--a", "var(--b)"),
+        ("--b", "var(--a)"),
+        ("width", "var(--a, 14px)"),
+      ],
+      Length::Px(14.0),
+    ),
+    // `var()` rejects non custom property name.
+    (&[("width", "var(size, 18px)")], Length::Auto),
+    // A substituted value is syntax-checked as a whole, so `24px 10px` is invalid
+    // at computed-value time rather than a `24px` the trailing tokens follow.
+    //
+    // Ref: https://drafts.csswg.org/css-variables-1/#invalid-variables
+    (
+      &[("--size", "24px"), ("width", "var(--size) 10px")],
+      Length::Auto,
+    ),
+    // `var()` rejects missing separator in function.
+    (
+      &[("--size", "24px"), ("width", "var(--size 18px)")],
+      Length::Auto,
+    ),
+    // `var()` supports nested fallback chains.
+    (
+      &[
+        ("--backup", "22px"),
+        ("width", "var(--missing, var(--backup, 14px))"),
+      ],
+      Length::Px(22.0),
+    ),
+    // `var()` drops declaration when substitution stays invalid.
+    (&[("--size", "red"), ("width", "var(--size)")], Length::Auto),
+  ];
 
-  assert_eq!(style.box_data.width, Length::Px(24.0).into());
-}
+  for (pairs, width) in cases {
+    let style = computed(pairs.iter().copied());
 
-#[test]
-fn test_var_uses_fallback_when_missing() {
-  let style = inherited_style_from_pairs(
-    [("width", "var(--missing, 18px)")],
-    &ComputedStyle::default(),
-  );
-
-  assert_eq!(style.box_data.width, Length::Px(18.0).into());
+    assert_eq!(style.box_data.width, width.clone().into(), "{pairs:?}");
+  }
 }
 
 #[test]
 fn test_var_supports_nested_custom_properties() {
-  let style = inherited_style_from_pairs(
-    [
-      ("--space-base", "12px"),
-      ("--space", "var(--space-base)"),
-      ("padding-left", "var(--space)"),
-    ],
-    &ComputedStyle::default(),
-  );
+  let style = computed([
+    ("--space-base", "12px"),
+    ("--space", "var(--space-base)"),
+    ("padding-left", "var(--space)"),
+  ]);
 
   assert_eq!(style.box_data.padding_left, Length::Px(12.0));
 }
 
 #[test]
-fn test_var_resolves_custom_property_declared_later_on_same_element() {
-  let style = inherited_style_from_pairs(
-    [("width", "var(--card-width)"), ("--card-width", "24px")],
-    &ComputedStyle::default(),
-  );
-
-  assert_eq!(style.box_data.width, Length::Px(24.0).into());
-}
-
-#[test]
 fn text_fit_inherits_from_the_parent() {
-  let parent = inherited_style_from_pairs([("text-fit", "shrink")], &ComputedStyle::default());
+  let parent = computed([("text-fit", "shrink")]);
   let child = inherited_style_from_pairs([], &parent);
 
   assert_eq!(
@@ -1521,7 +1516,7 @@ fn text_fit_inherits_from_the_parent() {
 
 #[test]
 fn test_var_inherits_custom_properties_from_parent() {
-  let parent = inherited_style_from_pairs([("--card-width", "320px")], &ComputedStyle::default());
+  let parent = computed([("--card-width", "320px")]);
   let child = inherited_style_from_pairs([("width", "var(--card-width)")], &parent);
 
   assert_eq!(child.box_data.width, Length::Px(320.0).into());
@@ -1530,13 +1525,10 @@ fn test_var_inherits_custom_properties_from_parent() {
 /// Chromium computes custom properties on the declaring element before inheritance.
 #[test]
 fn test_var_alias_inherits_the_parent_computed_value() {
-  let root = inherited_style_from_pairs(
-    [
-      ("--background", "10px"),
-      ("--panel-width", "var(--background)"),
-    ],
-    &ComputedStyle::default(),
-  );
+  let root = computed([
+    ("--background", "10px"),
+    ("--panel-width", "var(--background)"),
+  ]);
   let dark = inherited_style_from_pairs([("--background", "20px")], &root);
   let child = inherited_style_from_pairs([("width", "var(--panel-width)")], &dark);
 
@@ -1544,135 +1536,26 @@ fn test_var_alias_inherits_the_parent_computed_value() {
 }
 
 #[test]
-fn test_var_does_not_parse_an_unused_invalid_fallback() {
-  let style = inherited_style_from_pairs(
-    [("--ok", "10px"), ("width", "var(--ok, var(--missing))")],
-    &ComputedStyle::default(),
-  );
-
-  assert_eq!(style.box_data.width, Length::Px(10.0).into());
-}
-
-#[test]
-fn test_var_cycle_members_are_invalid_but_dependent_fallbacks_resolve() {
-  let style = inherited_style_from_pairs(
-    [
-      ("--a", "var(--a, 10px)"),
-      ("--b", "var(--a, 30px)"),
-      ("width", "var(--b, 20px)"),
-    ],
-    &ComputedStyle::default(),
-  );
-
-  assert_eq!(style.box_data.width, Length::Px(30.0).into());
-}
-
-#[test]
-fn test_var_does_not_evaluate_fallback_references_when_primary_is_valid() {
-  let style = inherited_style_from_pairs(
-    [
-      ("--b", "10px"),
-      ("--a", "var(--b, var(--a))"),
-      ("width", "var(--a, 20px)"),
-    ],
-    &ComputedStyle::default(),
-  );
-
-  assert_eq!(style.box_data.width, Length::Px(10.0).into());
-}
-
-#[test]
 fn test_var_substitution_preserves_adjacent_token_boundaries() {
   let resolved = resolve_var("var(--n)px", [("--n", "10")]);
 
   assert_eq!(resolved.as_deref(), Some("10/**/px"));
-  let style = inherited_style_from_pairs(
-    [("--n", "10"), ("width", "var(--n)px")],
-    &ComputedStyle::default(),
-  );
+  let style = computed([("--n", "10"), ("width", "var(--n)px")]);
   assert_eq!(style.box_data.width, Length::Auto.into());
-}
-
-#[test]
-fn test_var_drops_invalid_declaration_without_fallback() {
-  let style = inherited_style_from_pairs([("width", "var(--missing)")], &ComputedStyle::default());
-
-  assert_eq!(style.box_data.width, Length::Auto.into());
-}
-
-#[test]
-fn test_var_uses_fallback_for_cycles() {
-  let style = inherited_style_from_pairs(
-    [
-      ("--a", "var(--b)"),
-      ("--b", "var(--a)"),
-      ("width", "var(--a, 14px)"),
-    ],
-    &ComputedStyle::default(),
-  );
-
-  assert_eq!(style.box_data.width, Length::Px(14.0).into());
 }
 
 #[test]
 fn test_var_resolves_inside_shorthand() {
-  let style = inherited_style_from_pairs(
-    [
-      ("--block", "6px"),
-      ("--inline", "10px"),
-      ("padding", "var(--block) var(--inline)"),
-    ],
-    &ComputedStyle::default(),
-  );
+  let style = computed([
+    ("--block", "6px"),
+    ("--inline", "10px"),
+    ("padding", "var(--block) var(--inline)"),
+  ]);
 
   assert_eq!(style.box_data.padding_top, Length::Px(6.0));
   assert_eq!(style.box_data.padding_right, Length::Px(10.0));
   assert_eq!(style.box_data.padding_bottom, Length::Px(6.0));
   assert_eq!(style.box_data.padding_left, Length::Px(10.0));
-}
-
-#[test]
-fn test_var_rejects_non_custom_property_name() {
-  let style = inherited_style_from_pairs([("width", "var(size, 18px)")], &ComputedStyle::default());
-
-  assert_eq!(style.box_data.width, Length::Auto.into());
-}
-
-/// A substituted value is syntax-checked as a whole, so `24px 10px` is invalid
-/// at computed-value time rather than a `24px` the trailing tokens follow.
-///
-/// Ref: https://drafts.csswg.org/css-variables-1/#invalid-variables
-#[test]
-fn test_var_rejects_trailing_tokens_after_substitution() {
-  let style = inherited_style_from_pairs(
-    [("--size", "24px"), ("width", "var(--size) 10px")],
-    &ComputedStyle::default(),
-  );
-
-  assert_eq!(style.box_data.width, Length::Auto.into());
-}
-
-#[test]
-fn test_var_rejects_missing_separator_in_function() {
-  let style = inherited_style_from_pairs(
-    [("--size", "24px"), ("width", "var(--size 18px)")],
-    &ComputedStyle::default(),
-  );
-
-  assert_eq!(style.box_data.width, Length::Auto.into());
-}
-
-#[test]
-fn test_var_supports_nested_fallback_chains() {
-  let style = inherited_style_from_pairs(
-    [
-      ("--backup", "22px"),
-      ("width", "var(--missing, var(--backup, 14px))"),
-    ],
-    &ComputedStyle::default(),
-  );
-
-  assert_eq!(style.box_data.width, Length::Px(22.0).into());
 }
 
 #[test]
@@ -1717,16 +1600,6 @@ fn test_var_gives_up_on_deeply_nested_blocks() {
 }
 
 #[test]
-fn test_var_drops_declaration_when_substitution_stays_invalid() {
-  let style = inherited_style_from_pairs(
-    [("--size", "red"), ("width", "var(--size)")],
-    &ComputedStyle::default(),
-  );
-
-  assert_eq!(style.box_data.width, Length::Auto.into());
-}
-
-#[test]
 fn test_property_mask_iter_yields_only_set_bits_in_order() {
   let mut mask = PropertyMask::new();
   mask.insert(LonghandId::Width);
@@ -1748,13 +1621,10 @@ fn test_property_mask_iter_yields_only_set_bits_in_order() {
 #[test]
 fn test_var_defers_when_property_parser_accepts_a_prefix() {
   // https://github.com/kane50613/takumi/issues/712
-  let style = inherited_style_from_pairs(
-    [
-      ("--onefifty", "150px"),
-      ("background-position", "0 var(--onefifty)"),
-    ],
-    &ComputedStyle::default(),
-  );
+  let style = computed([
+    ("--onefifty", "150px"),
+    ("background-position", "0 var(--onefifty)"),
+  ]);
 
   assert_eq!(
     style.background_data.background_position.as_ref(),
@@ -1768,17 +1638,8 @@ fn test_var_defers_when_property_parser_accepts_a_prefix() {
 
 #[test]
 fn test_border_radius_calc_infinity_parses_from_stylesheet_declaration() {
-  let style = inherited_style_from_pairs(
-    [("border-radius", "calc(infinity * 1px)")],
-    &ComputedStyle::default(),
-  );
-  let sizing = SizingContext::builder()
-    .viewport(Viewport::new((1200, 630)))
-    .font_size(16.0)
-    .line_height(0.0)
-    .ch(16.0 / 2.0)
-    .ex(16.0 / 2.0)
-    .build();
+  let style = computed([("border-radius", "calc(infinity * 1px)")]);
+  let sizing = sizing(16.0);
   let radius = style.surround_data.border_top_left_radius.x.to_px(
     &sizing,
     sizing.viewport.size.width.unwrap_or_default() as f32,
@@ -1794,19 +1655,13 @@ fn test_border_radius_calc_infinity_parses_from_stylesheet_declaration() {
 
 #[test]
 fn overflow_visible_paired_with_hidden_computes_to_hidden() {
-  let mixed = inherited_style_from_pairs(
-    [("overflow-x", "hidden"), ("overflow-y", "visible")],
-    &ComputedStyle::default(),
-  );
+  let mixed = computed([("overflow-x", "hidden"), ("overflow-y", "visible")]);
   assert_eq!(
     mixed.resolve_overflows(),
     SpacePair::from_pair(Overflow::Hidden, Overflow::Hidden)
   );
 
-  let mirrored = inherited_style_from_pairs(
-    [("overflow-x", "visible"), ("overflow-y", "hidden")],
-    &ComputedStyle::default(),
-  );
+  let mirrored = computed([("overflow-x", "visible"), ("overflow-y", "hidden")]);
   assert_eq!(
     mirrored.resolve_overflows(),
     SpacePair::from_pair(Overflow::Hidden, Overflow::Hidden)
@@ -1815,10 +1670,7 @@ fn overflow_visible_paired_with_hidden_computes_to_hidden() {
 
 #[test]
 fn overflow_visible_paired_with_clip_stays_mixed() {
-  let style = inherited_style_from_pairs(
-    [("overflow-x", "clip"), ("overflow-y", "visible")],
-    &ComputedStyle::default(),
-  );
+  let style = computed([("overflow-x", "clip"), ("overflow-y", "visible")]);
 
   assert_eq!(
     style.resolve_overflows(),
@@ -1828,7 +1680,7 @@ fn overflow_visible_paired_with_clip_stays_mixed() {
 
 #[test]
 fn paint_containment_clips_both_axes() {
-  let style = inherited_style_from_pairs([("contain", "paint")], &ComputedStyle::default());
+  let style = computed([("contain", "paint")]);
 
   assert_eq!(
     style.resolve_overflows(),
@@ -1838,10 +1690,7 @@ fn paint_containment_clips_both_axes() {
 
 #[test]
 fn paint_containment_keeps_hidden_axis() {
-  let style = inherited_style_from_pairs(
-    [("contain", "paint"), ("overflow-y", "hidden")],
-    &ComputedStyle::default(),
-  );
+  let style = computed([("contain", "paint"), ("overflow-y", "hidden")]);
 
   assert_eq!(
     style.resolve_overflows(),
@@ -1858,7 +1707,7 @@ fn identity_scale_and_translate_create_a_stacking_context() {
     ("translate", "0 0", true),
     ("scale", "none", false),
   ] {
-    let style = inherited_style_from_pairs([(name, css)], &ComputedStyle::default());
+    let style = computed([(name, css)]);
 
     assert_eq!(
       style.creates_stacking_context(false),
@@ -1876,7 +1725,7 @@ fn layout_containment_creates_a_stacking_context() {
     ("paint", true),
     ("content", true),
   ] {
-    let style = inherited_style_from_pairs([("contain", css)], &ComputedStyle::default());
+    let style = computed([("contain", css)]);
 
     assert_eq!(
       style.creates_stacking_context(false),
@@ -2003,10 +1852,7 @@ fn all_takes_only_a_css_wide_keyword() {
 
 #[test]
 fn all_unset_inherits_inherited_longhands_and_resets_the_rest() {
-  let parent = inherited_style_from_pairs(
-    [("color", "red"), ("direction", "rtl"), ("width", "10px")],
-    &ComputedStyle::default(),
-  );
+  let parent = computed([("color", "red"), ("direction", "rtl"), ("width", "10px")]);
   let style = inherited_style_from_pairs([("margin-top", "5px"), ("all", "unset")], &parent);
 
   assert_eq!(style.inherited_data.color, parent.inherited_data.color);
@@ -2023,10 +1869,7 @@ fn all_unset_inherits_inherited_longhands_and_resets_the_rest() {
 
 #[test]
 fn all_initial_resets_inherited_longhands_but_direction() {
-  let parent = inherited_style_from_pairs(
-    [("color", "red"), ("direction", "rtl")],
-    &ComputedStyle::default(),
-  );
+  let parent = computed([("color", "red"), ("direction", "rtl")]);
   let style = inherited_style_from_pairs([("all", "initial")], &parent);
 
   assert_eq!(
@@ -2038,7 +1881,7 @@ fn all_initial_resets_inherited_longhands_but_direction() {
 
 #[test]
 fn all_inherit_copies_non_inherited_longhands() {
-  let parent = inherited_style_from_pairs([("width", "10px")], &ComputedStyle::default());
+  let parent = computed([("width", "10px")]);
   let style = inherited_style_from_pairs([("all", "inherit"), ("height", "4px")], &parent);
 
   assert_eq!(style.box_data.width, parent.box_data.width);
@@ -2047,7 +1890,7 @@ fn all_inherit_copies_non_inherited_longhands() {
 
 #[test]
 fn a_var_that_substitutes_to_nothing_unsets_the_property() {
-  let parent = inherited_style_from_pairs([("color", "red")], &ComputedStyle::default());
+  let parent = computed([("color", "red")]);
   let style = inherited_style_from_pairs(
     [
       ("width", "10px"),
@@ -2073,7 +1916,7 @@ fn a_var_that_substitutes_to_nothing_unsets_the_property() {
 
 #[test]
 fn a_css_wide_keyword_a_var_substitutes_into_a_custom_property_applies() {
-  let parent = inherited_style_from_pairs([("--a", "red")], &ComputedStyle::default());
+  let parent = computed([("--a", "red")]);
 
   for (value, expected) in [
     ("var(--none, inherit)", Some("red")),
@@ -2088,7 +1931,7 @@ fn a_css_wide_keyword_a_var_substitutes_into_a_custom_property_applies() {
 
 #[test]
 fn a_property_reading_a_substituted_keyword_reads_what_it_resolves_to() {
-  let parent = inherited_style_from_pairs([("--a", "1"), ("--b", "2")], &ComputedStyle::default());
+  let parent = computed([("--a", "1"), ("--b", "2")]);
   let style = inherited_style_from_pairs(
     [
       ("--a", "var(--x, inherit)"),
@@ -2182,14 +2025,11 @@ fn spacing_takes_normal_as_zero_and_rejects_auto() {
 
 #[test]
 fn a_var_that_substitutes_to_an_invalid_value_unsets_the_property() {
-  let style = inherited_style_from_pairs(
-    [
-      ("--size", "red"),
-      ("width", "10px"),
-      ("width", "var(--size)"),
-    ],
-    &ComputedStyle::default(),
-  );
+  let style = computed([
+    ("--size", "red"),
+    ("width", "10px"),
+    ("width", "var(--size)"),
+  ]);
 
   assert_eq!(
     style.box_data.width,
@@ -2199,10 +2039,7 @@ fn a_var_that_substitutes_to_an_invalid_value_unsets_the_property() {
 
 #[test]
 fn a_var_fallback_still_applies() {
-  let style = inherited_style_from_pairs(
-    [("width", "10px"), ("width", "var(--missing, 6px)")],
-    &ComputedStyle::default(),
-  );
+  let style = computed([("width", "10px"), ("width", "var(--missing, 6px)")]);
 
   assert_eq!(style.box_data.width, Length::Px(6.0).into());
 }
@@ -2218,18 +2055,22 @@ fn vertical_align_resets_an_earlier_baseline_source() {
       .baseline_source
   };
 
-  assert_eq!(
-    baseline_source("baseline-source: first; vertical-align: baseline"),
-    BaselineSource::Auto
-  );
-  assert_eq!(
-    baseline_source("vertical-align: middle; baseline-source: last"),
-    BaselineSource::Last
-  );
-  assert_eq!(
-    baseline_source("baseline-source: last; vertical-align: inherit"),
-    BaselineSource::Auto
-  );
+  for (css, expected) in [
+    (
+      "baseline-source: first; vertical-align: baseline",
+      BaselineSource::Auto,
+    ),
+    (
+      "vertical-align: middle; baseline-source: last",
+      BaselineSource::Last,
+    ),
+    (
+      "baseline-source: last; vertical-align: inherit",
+      BaselineSource::Auto,
+    ),
+  ] {
+    assert_eq!(baseline_source(css), expected, "{css}");
+  }
 }
 
 #[test]
@@ -2265,7 +2106,7 @@ fn length_unit_returns_matching_lengths() {
 }
 
 fn svg_style(name: &'static str, value: &'static str) -> ComputedStyle {
-  inherited_style_from_pairs([(name, value)], &ComputedStyle::default())
+  computed([(name, value)])
 }
 
 #[test]
@@ -2515,23 +2356,27 @@ fn a_css_wide_keyword_is_one_only_as_the_whole_value() {
     declarations("font-family: revert-rule Display")[..],
     [StyleDeclaration::FontFamily(_)]
   ));
-  assert_eq!(declarations("width: revert-rule extra"), []);
-  assert_eq!(declarations("font-family: default"), []);
-  assert_eq!(declarations("font-family: serif inherit"), []);
-  assert_eq!(
-    declarations("width: revert-rule !important"),
-    [StyleDeclaration::CssWideKeyword(
-      LonghandId::Width,
-      CssWideKeyword::RevertRule
-    )]
-  );
-  assert_eq!(
-    declarations("font-family: inherit"),
-    [StyleDeclaration::CssWideKeyword(
-      LonghandId::FontFamily,
-      CssWideKeyword::Inherit
-    )]
-  );
+  for (css, expected) in [
+    ("width: revert-rule extra", &[][..]),
+    ("font-family: default", &[]),
+    ("font-family: serif inherit", &[]),
+    (
+      "width: revert-rule !important",
+      &[StyleDeclaration::CssWideKeyword(
+        LonghandId::Width,
+        CssWideKeyword::RevertRule,
+      )],
+    ),
+    (
+      "font-family: inherit",
+      &[StyleDeclaration::CssWideKeyword(
+        LonghandId::FontFamily,
+        CssWideKeyword::Inherit,
+      )],
+    ),
+  ] {
+    assert_eq!(declarations(css), expected, "{css}");
+  }
 }
 
 /// A math function computes into the range of the property it sets, as Chrome 158 computes
@@ -2542,13 +2387,7 @@ fn a_math_function_computes_into_its_property_range() {
     "width: calc(1px * -infinity); min-width: calc(-5px); padding-left: calc(10% - 100px); \
      padding-right: calc(-10%); border-left-width: calc(-5px); margin-left: calc(-5px)",
   );
-  let sizing = SizingContext::builder()
-    .viewport(Viewport::new((1200, 630)))
-    .font_size(16.0)
-    .line_height(0.0)
-    .ch(16.0 / 2.0)
-    .ex(16.0 / 2.0)
-    .build();
+  let sizing = sizing(16.0);
 
   style.make_all_computed(&sizing);
 
@@ -2635,7 +2474,7 @@ fn an_animation_duration_is_never_negative() {
     ("animation-duration", "calc(-1s)", (0.0, 0.0)),
     ("animation-delay", "calc(-1s)", (0.0, -1000.0)),
   ] {
-    let mut style = inherited_style_from_pairs([(name, value)], &ComputedStyle::default());
+    let mut style = computed([(name, value)]);
 
     style.make_all_computed(&sizing);
 
@@ -2657,8 +2496,7 @@ fn an_animation_duration_is_never_negative() {
 /// Blink maps Mtavruli back whether or not the text changed.
 #[test]
 fn uppercase_keeps_georgian_in_mkhedruli() {
-  let style =
-    inherited_style_from_pairs([("text-transform", "uppercase")], &ComputedStyle::default());
+  let style = computed([("text-transform", "uppercase")]);
 
   for (text, expected) in [
     ("\u{10D0}", "\u{10D0}"),
