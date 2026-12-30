@@ -5,17 +5,13 @@
 //! component from the neighbouring stops.
 
 use takumi_core::{
-  geometry::{Point, Size},
+  geometry::Point,
   math::clamp_to_finite,
-  paint::SpreadMethod,
-  style::{
-    Affine, Angle, ColorInterpolationMethod, ConicGradient, GradientStop as CssGradientStop,
-    HueDirection, LinearGradient, RadialGradient, ResolvedGradientItem,
-  },
+  paint::{GradientLine, ResolvedGradient, SpreadMethod},
+  style::{Affine, Angle, HueDirection},
 };
 
 use super::{Gradient, GradientShape, GradientStop, Interpolation};
-use crate::context::ResolvedStyle;
 
 /// A gradient's shader, or the solid color a degenerate one paints.
 type Built = Result<Gradient, Option<[u8; 4]>>;
@@ -36,167 +32,107 @@ struct CssStops {
 }
 
 impl Gradient {
-  /// `gradient` over a box of `size`, drawn under `transform` from the box to device pixels.
-  pub(crate) fn css_linear(
-    gradient: &LinearGradient,
-    size: Size<f32>,
-    transform: Affine,
-    context: &ResolvedStyle,
-  ) -> Built {
-    let (start, end) = gradient.end_points(size.width, size.height);
-    let spread = spread_method(gradient.repeating);
-    let interpolation = Interpolation::css(gradient.interpolation);
-    let css = CssStops::new(
-      &gradient.stops,
-      start.distance(end),
-      spread,
-      gradient.interpolation,
-      false,
-      context,
-    );
-    let (start, end) = match css.normalized {
-      Some(range) if range.spread => (start.lerp(end, range.first), start.lerp(end, range.last)),
-      _ => (start, end),
+  /// `gradient` drawn under `transform` from its tile to device pixels.
+  pub(crate) fn css(gradient: &ResolvedGradient, transform: Affine, dither: bool) -> Built {
+    let spread = if gradient.repeating {
+      SpreadMethod::Repeat
+    } else {
+      SpreadMethod::Pad
     };
+    let css = CssStops::new(gradient, spread);
+    let mut transform = transform;
+    let shape = match gradient.line {
+      GradientLine::Linear { start, end } => {
+        let (start, end) = match css.normalized {
+          Some(range) if range.spread => {
+            (start.lerp(end, range.first), start.lerp(end, range.last))
+          }
+          _ => (start, end),
+        };
 
-    Self::new(
-      GradientShape::Linear {
-        start: clamp_point_geometry(start),
-        end: clamp_point_geometry(end),
-      },
-      &css.stops,
-      spread,
-      interpolation,
-      transform,
-      context.resources.dither_gradients(),
-    )
-  }
+        GradientShape::Linear {
+          start: clamp_point_geometry(start),
+          end: clamp_point_geometry(end),
+        }
+      }
+      GradientLine::Radial { center, radii } => {
+        let radius = gradient.line.length();
+        // `AdjustGradientRadiiForOffsetRange`.
+        let (start_radius, end_radius) = match css.normalized {
+          Some(range) if range.spread || !gradient.repeating => {
+            let (mut start_radius, mut end_radius) = (
+              clamp_to_finite(radius * range.first),
+              clamp_to_finite(radius * range.last),
+            );
 
-  /// `gradient` over a box of `size`, drawn under `transform` from the box to device pixels.
-  pub(crate) fn css_radial(
-    gradient: &RadialGradient,
-    size: Size<f32>,
-    transform: Affine,
-    context: &ResolvedStyle,
-  ) -> Built {
-    let geometry = gradient.resolve_geometry(
-      size.width,
-      size.height,
-      &context.sizing,
-      context.current_color,
-    );
-    let center = Point::new(geometry.cx, geometry.cy);
-    let degenerate = geometry.radius_x == 0.0 || geometry.radius_y == 0.0;
-    let radius = if degenerate { 0.0 } else { geometry.radius_x };
-    let spread = spread_method(gradient.repeating);
-    let interpolation = Interpolation::css(gradient.interpolation);
-    let css = CssStops::new(
-      &gradient.stops,
-      radius,
-      spread,
-      gradient.interpolation,
-      !gradient.repeating,
-      context,
-    );
-    // `AdjustGradientRadiiForOffsetRange`.
-    let (start_radius, end_radius) = match css.normalized {
-      Some(range) if range.spread || !gradient.repeating => {
-        let (mut start_radius, mut end_radius) = (
-          clamp_to_finite(radius * range.first),
-          clamp_to_finite(radius * range.last),
-        );
+            // Repeating stops before the center shift out by whole periods, as the radii cannot be
+            // negative.
+            if start_radius < 0.0 {
+              let period = end_radius - start_radius;
+              let shift = period * (-start_radius / period).ceil();
 
-        // Repeating stops before the center shift out by whole periods, as the radii cannot be
-        // negative.
-        if start_radius < 0.0 {
-          let period = end_radius - start_radius;
-          let shift = period * (-start_radius / period).ceil();
+              start_radius += shift;
+              end_radius += shift;
+            }
 
-          start_radius += shift;
-          end_radius += shift;
+            (start_radius, end_radius)
+          }
+          _ => (0.0, radius),
+        };
+
+        // Blink's `RadialGradient::CreateShader` squashes the circle into the ellipse at the
+        // center.
+        if radius != 0.0 && radii.width != radii.height {
+          transform = transform
+            * Affine::translation(center.x, center.y)
+            * Affine::scale(1.0, radii.height / radii.width)
+            * Affine::translation(-center.x, -center.y);
         }
 
-        (start_radius, end_radius)
+        let center = clamp_point_geometry(center);
+
+        GradientShape::Conical {
+          start: center,
+          start_radius: clamp_float_geometry(start_radius).max(0.0),
+          end: center,
+          end_radius: clamp_float_geometry(end_radius).max(0.0),
+        }
       }
-      _ => (0.0, radius),
-    };
-    // Blink's `RadialGradient::CreateShader` squashes the circle into the ellipse at the center.
-    let transform = if degenerate || geometry.radius_x == geometry.radius_y {
-      transform
-    } else {
-      transform
-        * Affine::translation(center.x, center.y)
-        * Affine::scale(1.0, geometry.radius_y / geometry.radius_x)
-        * Affine::translation(-center.x, -center.y)
-    };
+      GradientLine::Conic { center, from } => {
+        // Blink's `ConicGradient::CreateShader` turns Skia's angles, which start on the x axis, to
+        // start on the y axis as CSS's do.
+        let rotation = from - 90.0;
 
-    let center = clamp_point_geometry(center);
+        if rotation != 0.0 {
+          transform = transform
+            * Affine::translation(center.x, center.y)
+            * Affine::rotation(Angle::new(rotation))
+            * Affine::translation(-center.x, -center.y);
+        }
 
-    Self::new(
-      GradientShape::Conical {
-        start: center,
-        start_radius: clamp_float_geometry(start_radius).max(0.0),
-        end: center,
-        end_radius: clamp_float_geometry(end_radius).max(0.0),
-      },
-      &css.stops,
-      spread,
-      interpolation,
-      transform,
-      context.resources.dither_gradients(),
-    )
-  }
+        let (start_angle, end_angle) = match css.normalized {
+          Some(range) if range.spread => (
+            clamp_to_finite(360.0 * range.first),
+            clamp_to_finite(360.0 * range.last),
+          ),
+          _ => (0.0, 360.0),
+        };
 
-  /// `gradient` over a box of `size`, drawn under `transform` from the box to device pixels.
-  pub(crate) fn css_conic(
-    gradient: &ConicGradient,
-    size: Size<f32>,
-    transform: Affine,
-    context: &ResolvedStyle,
-  ) -> Built {
-    const FULL_TURN: f32 = 360.0;
-
-    let (cx, cy) = gradient.resolve_center(size.width, size.height, &context.sizing);
-    let spread = spread_method(gradient.repeating);
-    let interpolation = Interpolation::css(gradient.interpolation);
-    let css = CssStops::new(
-      &gradient.stops,
-      FULL_TURN,
-      spread,
-      gradient.interpolation,
-      false,
-      context,
-    );
-    let (start_angle, end_angle) = match css.normalized {
-      Some(range) if range.spread => (
-        clamp_to_finite(FULL_TURN * range.first),
-        clamp_to_finite(FULL_TURN * range.last),
-      ),
-      _ => (0.0, FULL_TURN),
-    };
-    // Blink's `ConicGradient::CreateShader` turns Skia's angles, which start on the x axis, to start
-    // on the y axis as CSS's do.
-    let rotation = *gradient.from_angle - 90.0;
-    let transform = if rotation == 0.0 {
-      transform
-    } else {
-      transform
-        * Affine::translation(cx, cy)
-        * Affine::rotation(Angle::new(rotation))
-        * Affine::translation(-cx, -cy)
+        GradientShape::Sweep {
+          center,
+          start_angle,
+          end_angle,
+        }
+      }
     };
 
     Self::new(
-      GradientShape::Sweep {
-        center: Point::new(cx, cy),
-        start_angle,
-        end_angle,
-      },
+      shape,
       &css.stops,
       spread,
-      interpolation,
+      Interpolation::css(gradient.interpolation),
       transform,
-      context.resources.dither_gradients(),
+      dither,
     )
   }
 }
@@ -219,35 +155,11 @@ fn clamp_point_geometry(point: Point<f32>) -> Point<f32> {
   Point::new(clamp_float_geometry(point.x), clamp_float_geometry(point.y))
 }
 
-fn spread_method(repeating: bool) -> SpreadMethod {
-  if repeating {
-    SpreadMethod::Repeat
-  } else {
-    SpreadMethod::Pad
-  }
-}
-
 impl CssStops {
-  /// `stops` along a gradient line of `length`, as Blink's `AddStops` and then
-  /// `Gradient::FillSkiaStops` pass them to Skia. A non-repeating radial gradient's stops before
-  /// its center first move onto it, as `clamp_negative` moves them.
-  fn new(
-    stops: &[CssGradientStop],
-    length: f32,
-    spread: SpreadMethod,
-    interpolation: ColorInterpolationMethod,
-    clamp_negative: bool,
-    context: &ResolvedStyle,
-  ) -> Self {
-    let items =
-      ResolvedGradientItem::resolve(stops, length, &context.sizing, context.current_color);
-    let mut stops = ResolvedGradientItem::replace_hints(&items, interpolation);
-
-    if clamp_negative {
-      ResolvedGradientItem::clamp_negative_offsets(&mut stops, interpolation);
-    }
-
-    let mut offsets = stops.into_vec();
+  /// The stops of `gradient` as Blink's `AddStops` and then `Gradient::FillSkiaStops` pass them to
+  /// Skia.
+  fn new(gradient: &ResolvedGradient, spread: SpreadMethod) -> Self {
+    let mut offsets = gradient.stops.to_vec();
     let normalized = Self::normalize(&mut offsets, spread);
 
     // `Gradient::AddColorStop`.
@@ -256,7 +168,7 @@ impl CssStops {
     }
 
     // A longer hue would turn a whole revolution across a padded stop.
-    let pads = interpolation.hue_direction() != HueDirection::Longer;
+    let pads = gradient.interpolation.hue_direction() != HueDirection::Longer;
 
     if let (true, Some(&(first, color))) = (pads, offsets.first())
       && first > 0.0

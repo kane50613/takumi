@@ -75,11 +75,6 @@ impl ColorFilter {
   pub(crate) fn apply(&self, rgba: [u8; 4]) -> [u8; 4] {
     self.functions.apply_rgba8(rgba)
   }
-
-  /// Applies the filter to a color value.
-  pub(crate) fn apply_color(&self, color: Color) -> Color {
-    Color(self.apply(color.0))
-  }
 }
 
 #[cfg(test)]
