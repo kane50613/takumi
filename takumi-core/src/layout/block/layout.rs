@@ -1,6 +1,8 @@
 //! Lays a block container out: its start, the walk over its children, and its end.
 
 use std::mem::take;
+#[cfg(feature = "fragmentation")]
+use std::rc::Rc;
 
 #[cfg(feature = "fragmentation")]
 use crate::layout::{block::fragmentation::BreaksBetween, fragmentation_utils::BlockChildIterator};
@@ -286,7 +288,8 @@ impl<'t, 'r> BlockLayoutAlgorithm<'t, 'r> {
     let mut entries = BlockChildIterator::new(
       children,
       |&child| child,
-      self.frame.input.break_token.as_deref(),
+      self.frame.input.break_token.map(Rc::as_ref),
+      |_| true,
     );
     #[cfg(not(feature = "fragmentation"))]
     let mut entries = self.frame.entries(children, |&child| child);
@@ -300,11 +303,11 @@ impl<'t, 'r> BlockLayoutAlgorithm<'t, 'r> {
         continue;
       }
       if style.is_out_of_flow() {
-        self.handle_out_of_flow(child, style, &token);
+        self.handle_out_of_flow(child, style, token);
         continue;
       }
       if style.is_floating() {
-        self.handle_float(child, &token);
+        self.handle_float(child, token);
         continue;
       }
       #[cfg(feature = "fragmentation")]

@@ -257,7 +257,7 @@ impl<'r> PagedLayout<'r> {
   fn lay_out_root(&mut self, page: usize, name: PageName) -> Result<LaidRoot> {
     let page = self.page_space(page, name)?;
     let input = FragmentationLayoutInput {
-      break_token: self.break_token.clone(),
+      break_token: self.break_token.as_ref(),
       early_break: None,
     };
     let result = self.tree.layout_fragment(BoxId::ROOT, &page.space, &input);
