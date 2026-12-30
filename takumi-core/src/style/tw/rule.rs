@@ -5,12 +5,12 @@
 use crate::sort_key::sort_by_key;
 use std::{
   cmp::{Ordering, Reverse},
+  hash::{DefaultHasher, Hasher},
   sync::{Arc, LazyLock},
 };
 
 use selectors::parser::{Selector, SelectorList};
 use smallvec::SmallVec;
-use xxhash_rust::xxh3::xxh3_64;
 
 use super::{
   Breakpoint, BreakpointOverrides,
@@ -119,6 +119,15 @@ impl PartialOrd for NaturalName {
   }
 }
 
+/// The [`TwRule::id`] of the rules the class `source` compiles to. An id stands for one class
+/// name.
+pub(crate) fn class_id(source: &str) -> u64 {
+  let mut hasher = DefaultHasher::new();
+
+  hasher.write(source.as_bytes());
+  hasher.finish()
+}
+
 /// One utility's declarations, all `!important` or none, applying to the box or pseudo-element
 /// its variants name while they hold.
 #[derive(Debug, PartialEq)]
@@ -224,7 +233,7 @@ impl TwRule {
       variants.push_between_children()?;
     }
 
-    let id = xxh3_64(source.as_bytes());
+    let id = class_id(source);
     let order = TwOrder::new(source, &utility, variants.order());
 
     // Tailwind's `before:` and `after:` open each rule with `content: var(--tw-content)`, which

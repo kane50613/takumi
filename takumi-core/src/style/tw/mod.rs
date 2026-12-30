@@ -11,10 +11,9 @@ use std::{
   sync::{Arc, LazyLock, OnceLock},
 };
 
-pub(crate) use rule::{TwRule, TwSelector};
+pub(crate) use rule::{TwRule, TwSelector, class_id};
 use serde::{Deserialize, Deserializer, de::Error as DeError};
 pub(crate) use variant::{Breakpoint, BreakpointOverrides, waits_for_interaction};
-use xxhash_rust::xxh3::xxh3_64;
 
 use crate::{
   resources::cache::{Allocation, Pool, Weighed},
@@ -142,7 +141,7 @@ impl TailwindCache {
   /// classes is kept as a list of one, which the lists that share it read.
   pub(crate) fn compile(&self, source: &Arc<str>) -> Rules {
     let compiled = self
-      .get_or_insert_with(xxh3_64(source.as_bytes()), || {
+      .get_or_insert_with(class_id(source), || {
         let rules = if source.contains(char::is_whitespace) {
           source
             .split_whitespace()

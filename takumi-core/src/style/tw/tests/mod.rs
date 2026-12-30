@@ -860,11 +860,10 @@ fn gradient_stops_sort_as_their_tw_sort() {
     .into_iter()
     .map(|rule| rule.id)
     .collect::<Vec<_>>();
-  let id = |token: &str| xxhash_rust::xxh3::xxh3_64(token.as_bytes());
 
   assert_eq!(
     order,
-    vec![id("from-red-500"), id("via-blue-500"), id("to-green-500")]
+    ["from-red-500", "via-blue-500", "to-green-500"].map(class_id)
   );
 }
 
@@ -1103,9 +1102,8 @@ fn test_equal_utilities_sort_by_name_with_numbers_by_value() {
     .into_iter()
     .map(|rule| rule.id)
     .collect::<Vec<_>>();
-  let id = |token: &str| xxhash_rust::xxh3::xxh3_64(token.as_bytes());
 
-  assert_eq!(names, vec![id("p-2"), id("p-10"), id("p-px")]);
+  assert_eq!(names, ["p-2", "p-10", "p-px"].map(class_id));
 }
 
 /// A selector whose subject is the utility's class matches only the rule's owner, and one that

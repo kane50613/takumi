@@ -1,7 +1,5 @@
 //! What a render leaves out without failing, said once each.
 
-use xxhash_rust::xxh3::xxh3_64;
-
 use crate::{
   context::{BoxStyle, RenderResources},
   diagnostics::WarningKind,
@@ -10,7 +8,7 @@ use crate::{
     node::{ImageSourceInput, Node, NodeKind, is_image_reference},
     tree::{Boxes, LayoutBox},
   },
-  style::{IgnoredReason, StyleSheet, TwRule, waits_for_interaction},
+  style::{IgnoredReason, StyleSheet, TwRule, class_id, waits_for_interaction},
 };
 
 /// Classes that only name an element for other classes to select.
@@ -52,7 +50,7 @@ fn unknown_classes(tree_node: &LayoutBox) {
   let rules = tw.rules(Some(context.resources.cache().tailwind()));
 
   for (index, class) in tw.source().split_whitespace().enumerate() {
-    let id = xxh3_64(class.as_bytes());
+    let id = class_id(class);
 
     if rules
       .iter()

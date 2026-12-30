@@ -5,14 +5,13 @@ use std::{
   sync::Arc,
 };
 
-use xxhash_rust::xxh3::xxh3_64;
-
 use crate::{
   Fonts,
   context::{BoxStyle, RenderResources},
   layout::{node::Node, tree::Boxes},
   style::{
-    ComputedStyle, LonghandId, SizingContext, StyleSheet, TailwindValues, tw::cascade_order,
+    ComputedStyle, LonghandId, SizingContext, StyleSheet, TailwindValues,
+    tw::{cascade_order, class_id},
   },
   viewport::Viewport,
 };
@@ -120,10 +119,7 @@ fn utilities_match_tailwind() {
 fn utilities_sort_as_tailwind_sorts_them() {
   let dir = env::var("TW_ORACLE").expect("run scripts/tailwind-table.mts --oracle first");
   let theirs = fs::read_to_string(format!("{dir}/order.txt")).unwrap();
-  let names: HashMap<u64, &str> = theirs
-    .lines()
-    .map(|name| (xxh3_64(name.as_bytes()), name))
-    .collect();
+  let names: HashMap<u64, &str> = theirs.lines().map(|name| (class_id(name), name)).collect();
   let mut classes: Vec<&str> = theirs.lines().collect();
 
   // Any order but Tailwind's.
