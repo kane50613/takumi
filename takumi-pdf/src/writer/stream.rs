@@ -115,8 +115,11 @@ pub(super) struct Compressor {
 }
 
 impl Compressor {
+  /// Target size for a batch of pages or a segment of an object stream.
+  pub(super) const BATCH: usize = 1 << 16;
+
   /// About zlib's level 6 in time and size.
-  const SEARCH: Search = Search {
+  pub(super) const SEARCH: Search = Search {
     good: 4,
     lazy: 12,
     nice: 64,
@@ -162,9 +165,6 @@ pub(super) struct Waiting {
 impl Waiting {
   /// The undeflated bytes that wait at most, so a long document takes no more memory than a short one.
   const CAPACITY: usize = 1 << 20;
-  /// Waking a thread costs more than deflating a short page, so pages go out together. A document
-  /// smaller than this stays on its own thread.
-  const BATCH: usize = 1 << 16;
 
   pub(super) fn is_empty(&self) -> bool {
     self.objects.is_empty()
@@ -194,7 +194,7 @@ impl Waiting {
     self.batch_size += job.len;
     self.batch.push(job.clone());
     self.objects.push_back((header, Some(job)));
-    if self.batch_size >= Self::BATCH {
+    if self.batch_size >= Compressor::BATCH {
       self.batch_size = 0;
       let batch = take(&mut self.batch);
       let idle = self.idle.clone();

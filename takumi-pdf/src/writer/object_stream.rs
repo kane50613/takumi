@@ -2,6 +2,9 @@
 
 use std::fmt::NumBuffer;
 
+use super::stream::Compressor;
+use takumi_core::resources::deflate::compress_segmented;
+
 use pdf_writer::{Chunk, Filter, Finish, Name, Obj, Ref};
 
 use crate::writer::serialize::{COMPACT, SerializeContext};
@@ -24,7 +27,12 @@ impl Default for ObjectStream {
     }
   }
 }
+
 impl ObjectStream {
+  pub(super) fn reserve(&mut self, count: usize) {
+    self.offsets.reserve(count);
+  }
+
   pub(crate) fn indirect(&mut self, id: Ref) -> Obj<'_> {
     self.offsets.push(self.chunk.len());
     self.chunk.indirect(id)
@@ -53,6 +61,19 @@ impl ObjectStream {
     sc.output.objects(self.chunk, &self.offsets);
   }
 
+  fn compress(sc: &mut SerializeContext, data: &[u8]) -> Vec<u8> {
+    if data.len() <= Compressor::BATCH {
+      return sc.compressor().complete(data);
+    }
+    compress_segmented(
+      data.len(),
+      1,
+      Compressor::SEARCH,
+      data.len().div_ceil(Compressor::BATCH),
+      |range, out| out.extend_from_slice(&data[range]),
+    )
+  }
+
   pub(crate) fn write(self, children: Self, sc: &mut SerializeContext) {
     sc.register_limits(self.chunk.limits());
     sc.register_limits(children.chunk.limits());
@@ -61,7 +82,7 @@ impl ObjectStream {
     ordered.sort_unstable_by_key(|(id, _)| id.get());
     for batch in ordered.chunks(STREAM_CAPACITY) {
       let id = sc.new_ref();
-      let mut data = Vec::new();
+      let mut data = Vec::with_capacity(batch.len() * BODY_STEP);
       let mut size = 0usize;
       for (index, &(object, body)) in batch.iter().enumerate() {
         sc.output.xref.packed(object, id, index as u16);
@@ -73,13 +94,14 @@ impl ObjectStream {
       }
       const SPACES: [u8; BODY_STEP] = [b' '; BODY_STEP];
       let first = data.len();
-      let compressor = sc.compressor();
-      compressor.push(&data);
+
+      data.reserve(size);
       for &(_, body) in batch {
-        compressor.push(body);
-        compressor.push(&SPACES[body.len() % BODY_STEP..]);
+        data.extend_from_slice(body);
+        data.extend_from_slice(&SPACES[body.len() % BODY_STEP..]);
       }
-      let compressed = compressor.complete(&[]);
+
+      let compressed = Self::compress(sc, &data);
       let mut chunk = sc.new_chunk();
       let mut stream = chunk.stream(id, &[]);
       stream

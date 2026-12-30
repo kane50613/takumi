@@ -64,7 +64,7 @@ impl ContentBuilder {
         .map(|glyph| glyph.range.start)
         .is_sorted_by(|a, b| a >= b);
 
-    self.content.begin_text();
+    self.content.begin_run(ys - glyphs[0].y_offset * font_size);
     if reversed {
       self.content.begin_marked_content(Name(b"ReversedChars"));
     }
@@ -141,7 +141,9 @@ impl ContentBuilder {
     if reversed {
       self.content.end_marked_content();
     }
-    self.content.end_text();
+    self
+      .content
+      .end_run(ys - glyphs[glyphs.len() - 1].y_offset * font_size);
     self.end(shared);
   }
   fn show_glyphs(
@@ -200,9 +202,7 @@ impl ContentBuilder {
         adjustment -= step;
       }
       item.code.encode_into(encoded);
-      if let Some(width) = font.advance_width(glyph.id) {
-        adjustment -= width / font.units_per_em() * PDF_UNITS_PER_EM;
-      }
+      adjustment -= item.width / font.units_per_em() * PDF_UNITS_PER_EM;
       adjustment -= offset;
     }
     if !encoded.is_empty() {
@@ -223,7 +223,7 @@ fn closing_spacing(glyphs: &[Mapped], font: &Font, x: f32, size: f32) -> Option<
 
   for item in glyphs {
     let glyph = item.glyph;
-    let advance = font.advance_width(glyph.id).unwrap_or_default() / font.units_per_em();
+    let advance = item.width / font.units_per_em();
 
     last = x + glyph.x_offset * size + advance * size;
     furthest = furthest.max(last);
