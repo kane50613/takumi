@@ -5,6 +5,8 @@ use std::hash::{Hash, Hasher};
 
 use harfrust::font::Variation;
 
+use super::settings_list::SettingsList;
+
 /// The weight from which a face counts as bold, Blink's `kBoldThreshold`.
 pub(crate) const BOLD: f32 = 600.0;
 /// The slope of `italic` in degrees, Blink's `kItalicSlopeValue`.
@@ -133,7 +135,7 @@ pub(crate) struct FontSelection {
   /// The size an automatic `opsz` takes, none when `font-optical-sizing` turns it off.
   pub(crate) optical_size: Option<f32>,
   /// `font-variation-settings`.
-  pub(crate) variation_settings: Vec<Variation>,
+  pub(crate) variation_settings: SettingsList<Variation>,
 }
 
 impl FontSelection {
@@ -147,7 +149,7 @@ impl FontSelection {
       synthetic_bold_allowed: true,
       synthetic_italic_allowed: true,
       optical_size: None,
-      variation_settings: Vec::new(),
+      variation_settings: SettingsList::default(),
     }
   }
 
@@ -188,11 +190,14 @@ impl FontSelection {
     ]
   }
 
+  pub(crate) fn request(&self) -> [u32; 3] {
+    [self.weight, self.width, self.slope].map(f32::to_bits)
+  }
+
   /// Feeds `hasher` the request, which tells most selections apart.
   pub(crate) fn hash_request(&self, hasher: &mut impl Hasher) {
-    [self.weight, self.width, self.slope]
-      .map(f32::to_bits)
-      .hash(hasher);
+    self.request().hash(hasher);
+    self.variation_settings.hash(hasher);
   }
 }
 
@@ -288,6 +293,7 @@ mod tests {
   #[test]
   fn values_round_toward_zero_and_saturate() {
     assert_eq!(quarters(-0.3), -0.25);
+    assert_eq!(quarters(-0.0).to_bits(), 0.0_f32.to_bits());
     assert_eq!(quarters(1e9), 8191.75);
     assert_eq!(quarters(f32::NAN), 0.0);
   }

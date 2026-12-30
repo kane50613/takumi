@@ -3,7 +3,7 @@
 use std::{
   cell::RefCell,
   fmt::{self, Debug, Formatter},
-  hash::Hasher,
+  hash::{Hash, Hasher},
   rc::Rc,
 };
 
@@ -79,6 +79,8 @@ impl ShapeCache {
     hasher.write_usize(start);
     hasher.write_usize(end);
     hasher.write_u8(direction as u8);
+    description.features.hash(&mut hasher);
+    description.feature_setting_tags.hash(&mut hasher);
 
     let digest = hasher.finish();
 
@@ -116,5 +118,50 @@ impl Debug for ShapeCache {
     f.debug_struct("ShapeCache")
       .field("len", &self.entries.borrow().len())
       .finish()
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use std::iter;
+
+  use harfrust::{Feature, Tag};
+
+  use super::*;
+  use crate::fonts::{font::Font, shaping::testing::geist};
+
+  #[test]
+  fn fonts_that_differ_in_one_feature_each_keep_a_result() {
+    let (_, font) = geist();
+    let feature = |value| Feature::new(Tag::new(b"TEST"), value, ..);
+    let fonts: Vec<_> = (0..1_000)
+      .map(|value| {
+        let mut description = font.description.clone();
+
+        description.features = iter::repeat_n(feature(0), 2_000)
+          .chain([feature(value)])
+          .collect();
+        Font {
+          description,
+          fallback_list: Rc::clone(&font.fallback_list),
+        }
+      })
+      .collect();
+    let shape = |font: &Font| {
+      font.fallback_list.shape_cache.get_or_create(
+        "x",
+        0,
+        1,
+        TextDirection::Ltr,
+        &font.description,
+        || ShapeResult::new(0..1, TextDirection::Ltr),
+      )
+    };
+    let first: Vec<_> = fonts.iter().map(shape).collect();
+
+    for (font, result) in fonts.iter().zip(&first) {
+      assert!(Rc::ptr_eq(result, &shape(font)));
+    }
+    assert!(!Rc::ptr_eq(&first[0], &first[1]));
   }
 }

@@ -4,7 +4,7 @@ use std::str::FromStr;
 
 use harfrust::{Feature, Language, Tag};
 
-use super::selection::FontSelection;
+use super::{selection::FontSelection, settings_list::SettingsList};
 use crate::style::{
   ComputedStyle, FontFamily, FontLanguageOverride, FontSynthesic, FontVariantCaps, Length,
 };
@@ -15,9 +15,9 @@ pub(crate) struct FontDescription {
   /// The families, matching, and sizes its fallback list reads.
   pub(crate) fallback: FontFallbackKey,
   /// Blink's `FontFeatures`.
-  pub(crate) features: Vec<Feature>,
+  pub(crate) features: SettingsList<Feature>,
   /// The tags of Blink's `FeatureSettings`, which `font-feature-settings` sets.
-  pub(crate) feature_setting_tags: Vec<Tag>,
+  pub(crate) feature_setting_tags: SettingsList<Tag>,
   /// Blink's `LocaleOrDefault` as a HarfBuzz language.
   pub(crate) locale: Option<Language>,
   /// `font-language-override`, which Blink lacks.

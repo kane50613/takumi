@@ -41,23 +41,18 @@ fn order(fonts: &Fonts) -> Vec<String> {
     .collect()
 }
 
-fn regular() -> FontSelection {
-  FontSelection::new(400.0, 100.0, 0.0)
-}
-
 #[test]
 fn a_family_listed_again_resolves_once() {
   let (fonts, _) = with_system_geist("Geist");
   let families =
     ["Geist", "Missing", "geist", "GEIST"].map(|name| FontFamilyToken::Owned(name.to_owned()));
 
-  assert_eq!(fonts.font_group(&families, &regular()).len(), 1);
+  assert_eq!(fonts.font_group(&families).count(), 1);
 }
 
 /// The id of the data the first face `family` resolves to draws with.
 fn matched_id(fonts: &Fonts, family: FontFamilyToken) -> Option<ContentKey> {
-  let group = fonts.font_group(&[family], &regular());
-  let face = group.first()?.first()?;
+  let face = fonts.all_faces(&family).first()?;
 
   Some(face.typeface()?.id)
 }
@@ -737,8 +732,8 @@ fn system_fonts_fall_back_after_registered_families() {
   assert_eq!(order(&fonts), vec!["User Font".to_string()]);
 
   let ids: Vec<ContentKey> = fonts
-    .fallback_faces(&regular())
-    .iter()
+    .fallback_faces()
+    .flatten()
     .filter_map(|face| Some(face.typeface()?.id))
     .collect();
 

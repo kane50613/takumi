@@ -5,9 +5,10 @@ use std::{cell::RefCell, hash::Hasher, rc::Rc, sync::Arc};
 use rustc_hash::{FxHashMap, FxHasher};
 
 use super::{
-  font_description::FontFallbackKey, font_face::FontFace, font_face::PendingSource,
-  font_fallback_iterator::FontFallbackIterator, font_fallback_priority::FontFallbackPriority,
-  shaping::shape_cache::ShapeCache, simple_font_data::SimpleFontData,
+  face_set::matching_faces, font_description::FontFallbackKey, font_face::FontFace,
+  font_face::PendingSource, font_fallback_iterator::FontFallbackIterator,
+  font_fallback_priority::FontFallbackPriority, shaping::shape_cache::ShapeCache,
+  simple_font_data::SimpleFontData,
 };
 use crate::{
   resources::font::Fonts,
@@ -63,10 +64,22 @@ pub(crate) struct FontFallbackList {
 }
 
 impl FontFallbackList {
-  pub(crate) fn new(fonts: &Fonts, key: &FontFallbackKey) -> Self {
-    let listed = |(family, faces): (usize, Vec<&Arc<FontFace>>)| {
-      faces
-        .into_iter()
+  fn new(fonts: &Fonts, key: &FontFallbackKey, ranks: &mut FaceRanks) -> Self {
+    let mut listed = |(family, faces): (usize, &[Arc<FontFace>])| {
+      let ordered = match faces {
+        [] | [_] => faces,
+        _ => ranks
+          .entry((faces.as_ptr(), key.selection.request()))
+          .or_insert_with(|| {
+            matching_faces(faces, &key.selection)
+              .into_iter()
+              .cloned()
+              .collect()
+          })
+          .as_slice(),
+      };
+      ordered
+        .iter()
         .filter_map(|face| {
           let font = match face.typeface() {
             Some(typeface) => Some(Rc::new(SimpleFontData::new(face, typeface, key)?)),
@@ -84,13 +97,15 @@ impl FontFallbackList {
     let tokens = key.family.tokens();
     let serif = FontFamilyToken::Generic(GenericFamilyType::Serif);
     let mut faces: Vec<_> = fonts
-      .font_group(tokens, &key.selection)
-      .into_iter()
+      .font_group(tokens)
       .enumerate()
-      .flat_map(listed)
+      .flat_map(&mut listed)
       .collect();
-    let fallback = listed((0, fonts.fallback_faces(&key.selection)));
-    let standard = listed((tokens.len(), fonts.family_faces(&serif, &key.selection)));
+    let fallback = fonts
+      .fallback_faces()
+      .flat_map(|faces| listed((0, faces)))
+      .collect::<Vec<_>>();
+    let standard = listed((tokens.len(), fonts.all_faces(&serif)));
 
     // Without a serif family the first face text can fall back to stands for it.
     if standard.is_empty() {
@@ -304,12 +319,16 @@ impl FontFallbackList {
 /// The keys that share a digest, with their lists.
 type Bucket = Vec<(FontFallbackKey, Rc<FontFallbackList>)>;
 
+/// Each family is an immutable slice in the registry for the lifetime of this render.
+type FaceRanks = FxHashMap<(*const Arc<FontFace>, [u32; 3]), Vec<Arc<FontFace>>>;
+
 /// One fallback list per [`FontFallbackKey`], shared by every style that has it.
 #[derive(Default)]
 pub(crate) struct FontFallbackMap {
   /// The lists by a digest of their key, each bucket searched by equality, as the key's sizes
   /// are floats.
   lists: FxHashMap<u64, Bucket>,
+  ranks: FaceRanks,
 }
 
 impl FontFallbackMap {
@@ -326,9 +345,94 @@ impl FontFallbackMap {
       return Rc::clone(list);
     }
 
-    let list = Rc::new(FontFallbackList::new(fonts, key));
+    let list = Rc::new(FontFallbackList::new(fonts, key, &mut self.ranks));
 
     bucket.push((key.clone(), Rc::clone(&list)));
     list
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use std::iter;
+
+  use harfrust::{Tag, font::Variation};
+
+  use super::*;
+  use crate::fonts::shaping::testing::geist;
+  use crate::{
+    fonts::{font_face::FaceSource, selection::FontSelection},
+    resources::{
+      font::PendingFontFace,
+      unicode_range::{UnicodeRange, UnicodeRangeSet},
+    },
+    style::{FontFamily, FromCssStr},
+  };
+
+  #[test]
+  fn requests_that_differ_in_one_variation_each_keep_a_list() {
+    let (fonts, font) = geist();
+    let mut key = font.description.fallback;
+    let mut map = FontFallbackMap::default();
+    let setting = |value| Variation {
+      tag: Tag::new(b"TEST"),
+      value,
+    };
+
+    let mut lists = |value: u16| {
+      let shared = iter::repeat_n(setting(0.0), 2_000);
+
+      key.selection.variation_settings = shared.chain([setting(value.into())]).collect();
+      map.get(&fonts, &key)
+    };
+    let first: Vec<_> = (0..1_000).map(&mut lists).collect();
+
+    for (value, list) in (0..).zip(&first) {
+      assert!(Rc::ptr_eq(list, &lists(value)));
+    }
+    assert!(!Rc::ptr_eq(&first[0], &first[1]));
+  }
+
+  #[test]
+  fn sizes_share_the_order_of_a_family_split_by_range() {
+    let mut fonts = Fonts::default();
+    for id in 0..120 {
+      let start = 0x4e00 + id as u32 * 64;
+      let weight = if id % 2 == 0 { 400.0 } else { 700.0 };
+      fonts.register_pending(
+        PendingFontFace::new(id, "Han")
+          .weight(weight, weight)
+          .unicode_range(UnicodeRangeSet::from_iter([UnicodeRange::new(
+            start,
+            start + 63,
+          )])),
+      );
+    }
+    let mut map = FontFallbackMap::default();
+    for weight in [400.0, 700.0] {
+      for size in [12.0, 16.0, 24.0, 32.0] {
+        let mut selection = FontSelection::new(weight, 100.0, 0.0);
+        selection.optical_size = Some(size);
+        let key = FontFallbackKey {
+          family: FontFamily::from_css_str("Han").unwrap(),
+          selection,
+          computed_size: size,
+          specified_size: size,
+        };
+        let list = map.get(&fonts, &key);
+        let ids: Vec<_> = list
+          .faces
+          .iter()
+          .filter_map(|listed| match listed.face.source {
+            FaceSource::Pending(PendingSource::Listed(id)) => Some(id),
+            _ => None,
+          })
+          .collect();
+        let mut expected: Vec<_> = (0..120).rev().collect();
+        expected.sort_by_key(|id| (id % 2 == 0) != (weight == 400.0));
+        assert_eq!(ids, expected);
+      }
+    }
+    assert_eq!(map.ranks.len(), 2);
   }
 }
