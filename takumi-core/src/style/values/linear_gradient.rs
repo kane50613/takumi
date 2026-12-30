@@ -6,7 +6,6 @@ use std::{
 };
 
 use cssparser::{Parser, Token};
-use smallvec::SmallVec;
 use typed_builder::TypedBuilder;
 
 use super::gradient_utils::{parse_gradient_function, parse_gradient_stops, write_gradient_css};
@@ -14,9 +13,9 @@ use crate::style::values::math_functions::sin_cos_degrees;
 use crate::{
   geometry::Point,
   style::{
-    AbsoluteColor, Color, ColorInput, ColorInterpolationMethod, ComputedValue, FromCss, Length,
-    ParseResult, SizingContext, ToCss, ValueParser, impl_css_enum, is_math_function, lerp,
-    parse_angle, unexpected_token,
+    Color, ColorInput, ColorInterpolationMethod, ComputedValue, FromCss, Length, ParseResult,
+    SizingContext, ToCss, ValueParser, impl_css_enum, is_math_function, lerp, parse_angle,
+    unexpected_token,
   },
 };
 
@@ -44,51 +43,7 @@ impl ComputedValue for LinearGradient {
   }
 }
 
-/// Resolved geometry and stops shared by gradient renderers.
-pub struct LinearGradientGeometry {
-  /// Direction vector X component.
-  pub dir_x: f32,
-  /// Direction vector Y component.
-  pub dir_y: f32,
-  /// Full axis length in pixels.
-  pub axis_length: f32,
-  stops: SmallVec<[ResolvedGradientStop; 4]>,
-}
-
 impl LinearGradient {
-  fn direction_components(&self, width: f32, height: f32) -> (f32, f32) {
-    let angle = match self.direction {
-      LinearGradientDirection::Angle(angle) => angle,
-      LinearGradientDirection::Keyword(keyword_direction) => {
-        if let Some((dir_x, dir_y)) = keyword_direction.corner_direction(width, height) {
-          let magnitude = dir_x.hypot(dir_y);
-
-          if magnitude > f32::EPSILON {
-            return (dir_x / magnitude, dir_y / magnitude);
-          }
-        }
-
-        keyword_direction.to_angle()
-      }
-    };
-    let degrees = angle.normalized();
-
-    // Blink's `EndPointsFromAngle` takes the four axis angles exactly.
-    if degrees == 0.0 {
-      (0.0, -1.0)
-    } else if degrees == 90.0 {
-      (1.0, 0.0)
-    } else if degrees == 180.0 {
-      (0.0, 1.0)
-    } else if degrees == 270.0 {
-      (-1.0, 0.0)
-    } else {
-      let rad = degrees.to_radians();
-
-      (rad.sin(), -rad.cos())
-    }
-  }
-
   /// The gradient line's start and end in a `width` by `height` box, as Blink's
   /// `CSSLinearGradientValue::CreateGradient` places them.
   pub fn end_points(&self, width: f32, height: f32) -> (Point<f32>, Point<f32>) {
@@ -102,31 +57,6 @@ impl LinearGradient {
     };
 
     end_points_from_angle(angle, width, height)
-  }
-
-  /// Resolves the geometry and stops for a target viewport.
-  pub fn resolve_geometry(
-    &self,
-    width: f32,
-    height: f32,
-    sizing: &SizingContext,
-    current_color: AbsoluteColor,
-  ) -> LinearGradientGeometry {
-    let (dir_x, dir_y) = self.direction_components(width, height);
-    let axis_length = width * dir_x.abs() + height * dir_y.abs();
-
-    LinearGradientGeometry {
-      dir_x,
-      dir_y,
-      axis_length,
-      stops: ResolvedGradientStop::resolve(
-        &self.stops,
-        axis_length.max(1e-6),
-        sizing,
-        current_color,
-        self.interpolation,
-      ),
-    }
   }
 }
 
@@ -177,18 +107,6 @@ fn end_points_from_angle(degrees: f32, width: f32, height: f32) -> (Point<f32>, 
   )
 }
 
-impl LinearGradientGeometry {
-  /// Resolved stops in axis pixels.
-  pub fn stops(&self) -> &[ResolvedGradientStop] {
-    &self.stops
-  }
-
-  /// Mutable resolved stops for backend color filtering.
-  pub fn stops_mut(&mut self) -> &mut [ResolvedGradientStop] {
-    &mut self.stops
-  }
-}
-
 /// Represents a gradient stop position.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StopPosition(pub Length);
@@ -224,16 +142,6 @@ impl ComputedValue for GradientStop {
       GradientStop::Hint(hint) => hint.make_computed(sizing),
     }
   }
-}
-
-/// Represents a resolved gradient stop with a position.
-#[derive(Debug, Clone, PartialEq)]
-#[non_exhaustive]
-pub struct ResolvedGradientStop {
-  /// The color of the gradient stop.
-  pub color: Color,
-  /// The position of the gradient stop in pixels from the start of the axis.
-  pub position: f32,
 }
 
 /// A gradient's color stop or color hint at its offset along the gradient line, as a fraction of
@@ -799,8 +707,8 @@ mod tests {
       };
 
       assert_eq!(
-        gradient(angle).direction_components(40.0, 30.0),
-        gradient(normalized).direction_components(40.0, 30.0),
+        gradient(angle).end_points(40.0, 30.0),
+        gradient(normalized).end_points(40.0, 30.0),
         "{angle}deg"
       );
     }
@@ -1156,73 +1064,5 @@ mod tests {
     }
 
     assert!(StopPosition::from_css_str("0.25").is_err());
-  }
-
-  #[test]
-  fn resolve_stops_percentage_and_px_linear() {
-    let gradient = LinearGradient::builder()
-      .direction(LinearGradientDirection::Angle(Angle::new(0.0)))
-      .stops([
-        GradientStop::ColorHint {
-          color: Color::black().into(),
-          hint: Some(StopPosition(Length::Percentage(0.0))),
-        },
-        GradientStop::ColorHint {
-          color: Color::black().into(),
-          hint: Some(StopPosition(Length::Percentage(50.0))),
-        },
-        GradientStop::ColorHint {
-          color: Color::black().into(),
-          hint: Some(StopPosition(Length::Px(100.0))),
-        },
-      ])
-      .build();
-
-    let sizing = SizingContext::builder()
-      .viewport(Viewport::new((200, 100)))
-      .build();
-
-    let resolved = ResolvedGradientStop::resolve(
-      &gradient.stops,
-      sizing.viewport.size.width.unwrap_or_default() as f32,
-      &sizing,
-      Color::black().into(),
-      gradient.interpolation,
-    );
-    assert_eq!(resolved.len(), 3);
-    assert!((resolved[0].position - 0.0).abs() < 1e-3);
-    assert!((resolved[1].position - 100.0).abs() < 1e-3);
-    assert!((resolved[2].position - 100.0).abs() < 1e-3);
-  }
-
-  #[test]
-  fn resolve_stops_equal_positions_allowed_linear() {
-    let gradient = LinearGradient::builder()
-      .direction(LinearGradientDirection::Angle(Angle::new(0.0)))
-      .stops([
-        GradientStop::ColorHint {
-          color: Color::black().into(),
-          hint: Some(StopPosition(Length::Px(0.0))),
-        },
-        GradientStop::ColorHint {
-          color: Color::black().into(),
-          hint: Some(StopPosition(Length::Px(0.0))),
-        },
-      ])
-      .build();
-    let sizing = SizingContext::builder()
-      .viewport(Viewport::new((200, 100)))
-      .build();
-
-    let resolved = ResolvedGradientStop::resolve(
-      &gradient.stops,
-      sizing.viewport.size.width.unwrap_or_default() as f32,
-      &sizing,
-      Color::black().into(),
-      gradient.interpolation,
-    );
-    assert_eq!(resolved.len(), 2);
-    assert!((resolved[0].position - 0.0).abs() < 1e-3);
-    assert!((resolved[1].position - 0.0).abs() < 1e-3);
   }
 }

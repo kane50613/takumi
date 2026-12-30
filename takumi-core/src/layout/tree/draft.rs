@@ -156,61 +156,147 @@ impl BoxBuilder {
 
   /// The boxes in `root`, listed in document order.
   pub fn finish(self, root: DraftId) -> Boxes {
-    let mut drafts = self.drafts.into_iter().map(Some).collect::<Vec<_>>();
-
-    list(&mut drafts, root)
+    self.finish_apart(root, &[]).0
   }
 
   /// The boxes in `root`, and those in each of `others`, which are in none of the rest.
-  pub fn finish_apart(self, root: DraftId, others: &[DraftId]) -> (Boxes, Vec<Boxes>) {
-    let mut drafts = self.drafts.into_iter().map(Some).collect::<Vec<_>>();
-    let boxes = list(&mut drafts, root);
+  pub fn finish_apart(mut self, root: DraftId, others: &[DraftId]) -> (Boxes, Vec<Boxes>) {
+    // The drafts are sorted where they are, one list after another, as a second copy of a large
+    // document costs more than the rest of this.
+    let mut places = Places {
+      of: vec![None; self.drafts.len()],
+      len: 0,
+    };
+    let has_background = self.place(root, &mut places);
+    let apart: Vec<(usize, bool)> = others
+      .iter()
+      .map(|&other| (places.len as usize, self.place(other, &mut places)))
+      .collect();
+    let listed = places.len as usize;
 
-    (
-      boxes,
-      others
-        .iter()
-        .map(|&other| list(&mut drafts, other))
-        .collect(),
-    )
+    self.sort(places);
+    self.drafts.truncate(listed);
+
+    let mut others: Vec<Boxes> = apart
+      .into_iter()
+      .rev()
+      .map(|(start, has_background)| list(self.drafts.split_off(start), has_background))
+      .collect();
+
+    others.reverse();
+    (list(self.drafts, has_background), others)
+  }
+
+  /// Gives `root` and what it holds the next places in document order, with the background of the
+  /// canvas after them, and says whether there is one.
+  fn place(&mut self, root: DraftId, places: &mut Places) -> bool {
+    let start = places.len;
+    let mut canvas = None;
+    let mut pending = vec![(root, None, 0)];
+
+    while let Some((id, parent, position)) = pending.pop() {
+      let Some(place) = places.take(id) else {
+        continue;
+      };
+      let Draft {
+        layout_box,
+        children,
+        canvas_background,
+        ..
+      } = &mut self.drafts[id.0 as usize];
+      let id = BoxId::new((place - start) as usize);
+      let first = pending.len();
+
+      layout_box.parent = parent;
+      layout_box.position = position;
+      layout_box.end = place - start + 1;
+      if let Some(background) = *canvas_background {
+        canvas = Some((background, id));
+      }
+      pending.extend(
+        (0..)
+          .zip(children.iter())
+          .map(|(position, &child)| (child, Some(id), position)),
+      );
+      pending[first..].reverse();
+    }
+
+    let Some((background, owner)) = canvas else {
+      return false;
+    };
+    let Some(place) = places.take(background) else {
+      return false;
+    };
+    let layout_box = &mut self[background];
+
+    layout_box.parent = Some(owner);
+    layout_box.end = place - start + 1;
+    true
+  }
+
+  /// Moves each draft to its place, and those without one to the end.
+  fn sort(&mut self, Places { of, mut len }: Places) {
+    let mut places: Vec<usize> = of
+      .into_iter()
+      .map(|place| {
+        place.unwrap_or_else(|| {
+          len += 1;
+          len - 1
+        }) as usize
+      })
+      .collect();
+
+    for index in 0..places.len() {
+      while places[index] != index {
+        let place = places[index];
+
+        self.drafts.swap(index, place);
+        places.swap(index, place);
+      }
+    }
   }
 }
 
-/// Moves `root` and what it holds out of `drafts` into a list.
-fn list(drafts: &mut [Option<Draft>], root: DraftId) -> Boxes {
+/// Where each draft goes in the order of the finished lists.
+struct Places {
+  of: Vec<Option<u32>>,
+  len: u32,
+}
+
+impl Places {
+  /// The next place, for `id`, none when it has one.
+  fn take(&mut self, id: DraftId) -> Option<u32> {
+    let of = &mut self.of[id.0 as usize];
+
+    if of.is_some() {
+      return None;
+    }
+
+    let place = self.len;
+
+    *of = Some(place);
+    self.len += 1;
+    Some(place)
+  }
+}
+
+/// The list of `drafts`, which are in document order. The last is the background of the canvas
+/// when it `has_background`.
+fn list(drafts: Vec<Draft>, has_background: bool) -> Boxes {
+  let mut own_styles = Vec::with_capacity(drafts.len());
   let mut boxes = Boxes {
-    boxes: Vec::with_capacity(drafts.len()),
+    boxes: drafts
+      .into_iter()
+      .map(|draft| {
+        own_styles.push(draft.layout_style);
+        draft.layout_box
+      })
+      .collect(),
     layout_children: Vec::new(),
     layout_styles: Vec::new(),
     canvas_background: None,
   };
-  let mut own_styles = Vec::with_capacity(drafts.len());
-  let mut canvas = None;
-  let mut pending = vec![(root, None, 0)];
-
-  while let Some((id, parent, position)) = pending.pop() {
-    let Some(mut draft) = drafts[id.0 as usize].take() else {
-      continue;
-    };
-    let id = BoxId::new(boxes.boxes.len());
-
-    draft.layout_box.parent = parent;
-    draft.layout_box.position = position;
-    draft.layout_box.end = boxes.boxes.len() as u32 + 1;
-    let first = pending.len();
-
-    if let Some(background) = draft.canvas_background {
-      canvas = Some((background, id));
-    }
-    pending.extend(
-      (0..)
-        .zip(&draft.children)
-        .map(|(position, &child)| (child, Some(id), position)),
-    );
-    pending[first..].reverse();
-    boxes.boxes.push(draft.layout_box);
-    own_styles.push(draft.layout_style);
-  }
+  let background = has_background.then(|| boxes.boxes.pop()).flatten();
 
   for index in (1..boxes.boxes.len()).rev() {
     let end = boxes.boxes[index].end;
@@ -224,15 +310,9 @@ fn list(drafts: &mut [Option<Draft>], root: DraftId) -> Boxes {
   boxes.resolve_layout_styles(&own_styles);
   boxes.assign_layout_children();
 
-  if let Some((background, owner)) = canvas
-    && let Some(mut background) = drafts[background.0 as usize].take()
-  {
-    let id = boxes.boxes.len();
-
-    background.layout_box.parent = Some(owner);
-    background.layout_box.end = id as u32 + 1;
-    boxes.canvas_background = Some(BoxId::new(id));
-    boxes.boxes.push(background.layout_box);
+  if let Some(background) = background {
+    boxes.canvas_background = Some(BoxId::new(boxes.boxes.len()));
+    boxes.boxes.push(background);
   }
   boxes
 }

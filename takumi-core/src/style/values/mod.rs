@@ -42,8 +42,7 @@ pub use length::*;
 pub use linear_easing::LinearEasing;
 pub use linear_gradient::{
   Angle, GradientKeywordDirection, GradientStop, HorizontalKeyword, LinearGradient,
-  LinearGradientDirection, ResolvedGradientItem, ResolvedGradientStop, StopPosition,
-  VerticalKeyword,
+  LinearGradientDirection, ResolvedGradientItem, StopPosition, VerticalKeyword,
 };
 pub(crate) use math::lerp;
 pub use math_expression::MathExpr;

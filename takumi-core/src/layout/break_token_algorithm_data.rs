@@ -5,10 +5,7 @@
 use std::{fmt, rc::Rc};
 
 use crate::{
-  layout::{
-    flex::FlexBreakTokenData, grid::grid_layout_algorithm::GridBreakTokenData,
-    table::TableBreakTokenData,
-  },
+  layout::{flex::FlexBreakTokenData, grid::GridBreakTokenData, table::TableBreakTokenData},
   layout_unit::LayoutUnit,
 };
 

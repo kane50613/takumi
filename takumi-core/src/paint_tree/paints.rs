@@ -14,15 +14,11 @@ use crate::{
   filter::{ColorMatrix, ColorMatrixChain},
   geometry::{Point, Rect, Size},
   layout::{background_image_geometry::BackgroundLayer, node::resolve_image},
-  paint::SrgbStop,
+  paint::{EvenStops, GradientLine, ResolvedGradient, SpreadMethod},
   painter::{FillShape, UNBOUNDED},
   path_data::path_data,
   shadow::SizedShadow,
-  style::{
-    Affine, BackgroundImage, BlendMode, ColorInterpolationMethod, ConicGradient, FillRule, Filter,
-    ImageScalingAlgorithm, LinearGradient, RadialGradient, ResolvedGradientStop, ToCss,
-    values::gradient_utils::LutAxis,
-  },
+  style::{Affine, BackgroundImage, BlendMode, FillRule, Filter, ImageScalingAlgorithm, ToCss},
 };
 
 impl From<Rect<f32>> for PaintRect {
@@ -148,68 +144,24 @@ impl Shape {
   }
 }
 
-impl ColorStop {
-  fn of(stop: SrgbStop) -> Self {
-    Self {
-      offset: stop.offset,
-      color: stop.color.0,
-    }
-  }
-}
-
-/// How a gradient's stops lay over its line, after Blink's `NormalizeAndAddStops`.
-struct GradientStops {
-  stops: Vec<ColorStop>,
-  start: f32,
-  end: f32,
-  spread: Spread,
-}
-
-impl GradientStops {
-  /// `resolved` stops over a `line`, their colours sampled in `interpolation`, periods found as
-  /// [`LutAxis`] finds them.
-  fn of(
-    resolved: &[ResolvedGradientStop],
-    line: f32,
-    repeating: bool,
-    interpolation: ColorInterpolationMethod,
-  ) -> Option<Self> {
-    resolved.first()?;
-
-    let axis = LutAxis::new(repeating, resolved.iter().cloned().collect(), line);
-    let stops = compact(SrgbStop::sampled(&axis.stops, axis.length, interpolation));
-
-    let (start, end, spread) = if axis.repeating {
-      (
-        axis.repeat_start,
-        axis.repeat_start + axis.repeat_period,
-        Spread::Repeat,
-      )
+impl From<EvenStops> for (Vec<ColorStop>, Spread) {
+  fn from(even: EvenStops) -> Self {
+    let stops = even
+      .stops
+      .into_iter()
+      .map(|stop| ColorStop {
+        offset: stop.offset,
+        color: stop.color.0,
+      })
+      .collect();
+    let spread = if even.spread == SpreadMethod::Repeat {
+      Spread::Repeat
     } else {
-      (0.0, line, Spread::Pad)
+      Spread::Pad
     };
-    Some(Self {
-      stops,
-      start,
-      end,
-      spread,
-    })
+
+    (stops, spread)
   }
-}
-
-/// `stops` without the ones inside a run of the same colour, which change nothing.
-fn compact(stops: Vec<SrgbStop>) -> Vec<ColorStop> {
-  let kept = |index: usize| {
-    let color = stops[index].color;
-    let same = |other: Option<&SrgbStop>| other.is_some_and(|other| other.color == color);
-
-    !(index > 0 && same(stops.get(index - 1)) && same(stops.get(index + 1)))
-  };
-
-  (0..stops.len())
-    .filter(|&index| kept(index))
-    .map(|index| ColorStop::of(stops[index]))
-    .collect()
 }
 
 impl Paint {
@@ -218,9 +170,9 @@ impl Paint {
   fn tile(image: &BackgroundImage, width: f32, height: f32, context: &BoxStyle) -> Option<Self> {
     match image {
       BackgroundImage::None => None,
-      BackgroundImage::Linear(gradient) => Self::linear(gradient, width, height, context),
-      BackgroundImage::Radial(gradient) => Self::radial(gradient, width, height, context),
-      BackgroundImage::Conic(gradient) => Self::conic(gradient, width, height, context),
+      BackgroundImage::Linear(_) | BackgroundImage::Radial(_) | BackgroundImage::Conic(_) => {
+        Self::gradient(image, Size::new(width, height), context)
+      }
       BackgroundImage::Url(src) => {
         let (width, height) = resolve_image(src, &context.resources)
           .ok()?
@@ -238,99 +190,39 @@ impl Paint {
     }
   }
 
-  fn linear(
-    gradient: &LinearGradient,
-    width: f32,
-    height: f32,
-    context: &ResolvedStyle,
-  ) -> Option<Self> {
-    let geometry = gradient.resolve_geometry(width, height, &context.sizing, context.current_color);
-    let line = geometry.axis_length;
-    let half = line / 2.0;
-    let at = |t: f32| PaintPoint {
-      x: width / 2.0 + (t - half) * geometry.dir_x,
-      y: height / 2.0 + (t - half) * geometry.dir_y,
-    };
+  fn gradient(image: &BackgroundImage, size: Size<f32>, context: &ResolvedStyle) -> Option<Self> {
+    let gradient = ResolvedGradient::new(image, size, &context.sizing, context.current_color)?;
+    let even = gradient.even_stops();
+    let (from, to) = (even.start, even.end);
+    let (stops, spread) = even.into();
+    let point = |at: Point<f32>| PaintPoint { x: at.x, y: at.y };
 
-    let axis = GradientStops::of(
-      geometry.stops(),
-      line,
-      gradient.repeating,
-      gradient.interpolation,
-    )?;
-    Some(Self::LinearGradient {
-      start: at(axis.start),
-      end: at(axis.end),
-      stops: axis.stops,
-      spread: axis.spread,
-    })
-  }
+    Some(match gradient.line {
+      GradientLine::Linear { start, end } => Self::LinearGradient {
+        start: point(start.lerp(end, from)),
+        end: point(start.lerp(end, to)),
+        stops,
+        spread,
+      },
+      GradientLine::Radial { center, radii } => Self::RadialGradient {
+        center: point(center),
+        radius_x: radii.width.max(1e-6) * to,
+        radius_y: radii.height.max(1e-6) * to,
+        start: 0.0,
+        stops,
+        spread,
+      },
+      GradientLine::Conic { center, from: top } => {
+        let angle = |turn: f32| top.to_radians() - FRAC_PI_2 + turn * TAU;
 
-  fn radial(
-    gradient: &RadialGradient,
-    width: f32,
-    height: f32,
-    context: &ResolvedStyle,
-  ) -> Option<Self> {
-    let geometry = gradient.resolve_geometry(width, height, &context.sizing, context.current_color);
-    let scale = geometry.radius_scale.max(1e-6);
-    let [radius_x, radius_y] = [geometry.inv_radius_x, geometry.inv_radius_y].map(f32::recip);
-    let center = PaintPoint {
-      x: geometry.cx,
-      y: geometry.cy,
-    };
-
-    let axis = GradientStops::of(
-      geometry.stops(),
-      scale,
-      gradient.repeating,
-      gradient.interpolation,
-    )?;
-    // Move a negative inner radius out by whole periods.
-    let [inner, outer] = match axis.spread {
-      Spread::Pad => [0.0, 1.0],
-      Spread::Repeat => [axis.start, axis.end].map(|position| position / scale),
-    };
-    let span = outer - inner;
-    let shift = if inner < 0.0 {
-      span * (-inner / span).ceil()
-    } else {
-      0.0
-    };
-    let outer = outer + shift;
-    Some(Self::RadialGradient {
-      center,
-      radius_x: radius_x * outer,
-      radius_y: radius_y * outer,
-      start: (inner + shift) / outer,
-      stops: axis.stops,
-      spread: axis.spread,
-    })
-  }
-
-  fn conic(
-    gradient: &ConicGradient,
-    width: f32,
-    height: f32,
-    context: &ResolvedStyle,
-  ) -> Option<Self> {
-    let resolved = gradient.resolve_stops(&context.sizing, context.current_color);
-    let (x, y) = gradient.resolve_center(width, height, &context.sizing);
-    let center = PaintPoint { x, y };
-    let from = gradient.from_angle.normalized().to_radians() - FRAC_PI_2;
-
-    let axis = GradientStops::of(
-      &resolved,
-      TAU.to_degrees(),
-      gradient.repeating,
-      gradient.interpolation,
-    )?;
-    Some(Self::ConicGradient {
-      center,
-      start_angle: from + axis.start.to_radians(),
-      end_angle: from + axis.end.to_radians(),
-      stops: axis.stops,
-      spread: axis.spread,
+        Self::ConicGradient {
+          center: point(center),
+          start_angle: angle(from),
+          end_angle: angle(to),
+          stops,
+          spread,
+        }
+      }
     })
   }
 

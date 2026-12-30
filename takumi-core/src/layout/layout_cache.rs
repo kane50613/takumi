@@ -10,7 +10,7 @@ use crate::{
   layout::{
     constraint_space::{CacheSlot, ConstraintSpace},
     fragmentation_layout_input::{ChildBreakToken, FragmentationLayoutInput},
-    grid::grid_sizing_tree::GridLayoutSubtree,
+    grid::GridSubtree,
     layout_result::LayoutResult,
     min_max_sizes::{MinMaxSizesResult, SizeType},
     tree::push_tight,
@@ -41,7 +41,7 @@ pub(super) struct MinMaxKey {
   percentage_resolution_block_size: Option<LayoutUnit>,
   available_block_size: Option<LayoutUnit>,
   is_new_formatting_context: bool,
-  grid_layout_subtree: Option<GridLayoutSubtree>,
+  grid_layout_subtree: Option<Rc<GridSubtree>>,
 }
 
 impl MinMaxKey {
