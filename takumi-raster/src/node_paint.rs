@@ -1,7 +1,7 @@
 //! Raster box decorations, compositing [`takumi_core::layout::decoration`].
 
 mod background;
-use std::iter;
+use std::{iter, sync::Arc};
 
 use crate::{int_rect::IntRect, matrix::local_clip};
 pub(crate) use background::*;
@@ -184,7 +184,7 @@ pub(crate) fn within_shape(
   let clip = ClipNode {
     parent: None,
     transform,
-    kind: ClipKind::Shape(shape),
+    kind: ClipKind::Shape(Arc::new(shape)),
     owner: 0..0,
   };
   let Some(mask) = PlacedMask::of_clip(&clip, transform, canvas.viewport()) else {

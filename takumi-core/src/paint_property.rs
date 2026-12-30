@@ -8,7 +8,7 @@
 
 // The property rules follow Blink, under the notice in LICENSE-CHROMIUM.
 
-use std::{collections::HashMap, iter::successors};
+use std::{collections::HashMap, iter::successors, rc::Rc, sync::Arc};
 
 use crate::{
   context::{BoxStyle, ResolvedStyle},
@@ -16,7 +16,7 @@ use crate::{
   layout::tree::BoxId,
   painter::{BoxPainter, FillShape, UNBOUNDED},
   scene::SceneBounds,
-  style::{Affine, Filter},
+  style::{Affine, BasicShape, FillRule, Filter},
 };
 
 /// A clip in [`PropertyTrees`].
@@ -54,8 +54,10 @@ impl ClipNode {
   #[cfg(feature = "fragmentation")]
   pub(crate) fn clips_block_end(&self) -> bool {
     match &self.kind {
-      ClipKind::Shape(FillShape::Rect(size)) => size.height < 1.5 * UNBOUNDED,
-      ClipKind::Shape(_) => true,
+      ClipKind::Shape(shape) => match **shape {
+        FillShape::Rect(size) => size.height < 1.5 * UNBOUNDED,
+        _ => true,
+      },
       ClipKind::ClipPath(_) | ClipKind::PixelMovingFilter(_) => false,
     }
   }
@@ -65,11 +67,21 @@ impl ClipNode {
 #[derive(Debug, Clone)]
 pub enum ClipKind {
   /// Clips to a geometric shape.
-  Shape(FillShape),
+  Shape(Arc<FillShape>),
   /// Clips the element and its descendants to its clip-path.
-  ClipPath(FillShape),
+  ClipPath(Arc<FillShape>),
   /// Marks a pixel-moving filter boundary without applying a geometric clip.
   PixelMovingFilter(EffectId),
+}
+
+impl ClipKind {
+  /// The region it keeps, none for a filter boundary.
+  pub fn shape(&self) -> Option<&FillShape> {
+    match self {
+      Self::Shape(shape) | Self::ClipPath(shape) => Some(shape),
+      Self::PixelMovingFilter(_) => None,
+    }
+  }
 }
 
 /// A group composited as one, such as `opacity` or `filter`.
@@ -129,8 +141,8 @@ impl NodeProperties {
     transform: Affine,
     overflow_clip: Option<(FillShape, Point<f32>)>,
   ) -> Self {
-    let output_clip = BoxPainter::new(context, layout)
-      .clip_path()
+    let output_clip = trees
+      .clip_path(context, layout)
       .map(|shape| {
         trees.add_clip(ClipNode {
           parent: state.clip,
@@ -187,7 +199,7 @@ impl NodeProperties {
         trees.add_clip(ClipNode {
           parent: input_clip,
           transform: transform * Affine::translation(origin.x, origin.y),
-          kind: ClipKind::Shape(shape),
+          kind: ClipKind::Shape(Arc::new(shape)),
           owner: subtree.clone(),
         })
       })
@@ -237,10 +249,10 @@ impl LineClampFloatClip {
     let clip = trees.add_clip(ClipNode {
       parent: state.clip,
       transform: self.transform * Affine::translation(-UNBOUNDED, -UNBOUNDED),
-      kind: ClipKind::Shape(FillShape::Rect(Size {
+      kind: ClipKind::Shape(Arc::new(FillShape::Rect(Size {
         width: 2.0 * UNBOUNDED,
         height: UNBOUNDED + self.block_end,
-      })),
+      }))),
       owner: owner.clone(),
     });
 
@@ -268,9 +280,54 @@ pub struct PropertyTrees {
   effects: Vec<EffectNode>,
   /// The copy of each clip path under each other parent it was moved to.
   moved_paths: HashMap<(ClipId, Option<ClipId>), ClipId>,
+  /// The shape of each `clip-path`, by what it resolves from.
+  clip_paths: HashMap<ClipPathKey, Arc<FillShape>>,
+}
+
+/// What the shape of a `clip-path` resolves from, sizes and the zoom by their bits.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct ClipPathKey {
+  source: ClipPathSource,
+  rule: FillRule,
+  zoom: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum ClipPathSource {
+  /// The text of a `path()`, whose coordinates no box size changes.
+  Path(Box<str>),
+  /// The address of the style group that declares another shape, and the size of the box.
+  Shape(usize, [u32; 2]),
 }
 
 impl PropertyTrees {
+  /// The shape `context` clips a box of `layout` to, shared by the boxes that resolve it alike.
+  fn clip_path(&mut self, context: &BoxStyle, layout: ComputedLayout) -> Option<Arc<FillShape>> {
+    let style = &context.style;
+
+    let source = match style.misc1_data.clip_path.as_ref()? {
+      BasicShape::Path(shape) => ClipPathSource::Path(shape.path.clone()),
+      _ => ClipPathSource::Shape(
+        Rc::as_ptr(&style.misc1_data).addr(),
+        [layout.size.width, layout.size.height].map(f32::to_bits),
+      ),
+    };
+    let key = ClipPathKey {
+      source,
+      rule: style.misc_inherited_data.clip_rule,
+      zoom: context.zoom().to_bits(),
+    };
+
+    if let Some(shape) = self.clip_paths.get(&key) {
+      return Some(Arc::clone(shape));
+    }
+
+    let shape = Arc::new(BoxPainter::new(context, layout).clip_path()?);
+
+    self.clip_paths.insert(key, Arc::clone(&shape));
+    Some(shape)
+  }
+
   /// Adds a clip and returns it.
   pub(crate) fn add_clip(&mut self, clip: ClipNode) -> ClipId {
     self.clips.push(clip);
@@ -503,6 +560,24 @@ mod tests {
 
     assert!(first.is_some());
     assert_eq!(properties(&scene, &[0, 0, 1]).border_box.clip, first);
+  }
+
+  #[test]
+  fn boxes_of_one_style_and_size_share_the_shape_of_their_clip_path() {
+    let scene = scene(div("root", [div("shaped", []), div("shaped", [])]));
+    let shape = |child: usize| {
+      let clip = properties(&scene, &[child])
+        .border_box
+        .clip
+        .expect("a clip");
+
+      match &scene.properties.clip(clip).kind {
+        ClipKind::ClipPath(shape) => Arc::as_ptr(shape),
+        kind => panic!("{kind:?}"),
+      }
+    };
+
+    assert_eq!(shape(0), shape(1));
   }
 
   #[test]
