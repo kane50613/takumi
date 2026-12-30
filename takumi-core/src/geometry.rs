@@ -337,6 +337,21 @@ impl Rect<f32> {
     Self::from_ltrb(x, y, width + x, height + y)
   }
 
+  /// The smallest rect holding both.
+  pub(crate) fn union(&self, other: &Self) -> Self {
+    Self {
+      left: self.left.min(other.left),
+      right: self.right.max(other.right),
+      top: self.top.min(other.top),
+      bottom: self.bottom.max(other.bottom),
+    }
+  }
+
+  /// The distances between the edges.
+  pub(crate) fn size(&self) -> Size<f32> {
+    Size::new(self.width(), self.height())
+  }
+
   /// The distance between the left and right edges.
   pub fn width(&self) -> f32 {
     self.right - self.left
@@ -375,16 +390,6 @@ impl Rect<f32> {
   /// Whether the rect has both dimensions above zero.
   pub(crate) fn has_area(&self) -> bool {
     self.left < self.right && self.top < self.bottom
-  }
-
-  /// The smallest rect holding both.
-  pub(crate) fn union(&self, other: &Self) -> Self {
-    Self {
-      left: self.left.min(other.left),
-      right: self.right.max(other.right),
-      top: self.top.min(other.top),
-      bottom: self.bottom.max(other.bottom),
-    }
   }
 
   /// The rect both cover, none where they do not overlap.

@@ -9,7 +9,7 @@ use crate::{
     border::BorderProperties,
     tree::{BoxFlags, BoxRef, LayoutBox},
   },
-  style::{Color, Direction, Length, SpacePair},
+  style::{Direction, Sides, SpacePair},
 };
 
 impl LayoutBox {
@@ -46,7 +46,8 @@ pub(crate) struct InlineDecoration<'c> {
   pub(crate) owner: BoxRef<'c>,
   /// Whether the fragments paint, which a span kept only as a containing block does not.
   pub(crate) paints: bool,
-  pub(crate) color: Color,
+  /// Whether it has a background color or image.
+  pub(super) has_background: bool,
   pub(crate) padding: Rect<f32>,
   /// The border's widths, colours and styles; each fragment resolves its radii against its size.
   pub(crate) border: BorderProperties,
@@ -58,21 +59,23 @@ pub(crate) struct InlineDecoration<'c> {
 }
 
 impl InlineDecoration<'_> {
-  pub(super) fn corners(&self) -> [&SpacePair<Length>; 4] {
+  /// Blink's `ComputedStyle::HasBorderRadius`, which looks at the horizontal radii alone.
+  pub(super) fn has_border_radius(&self) -> bool {
     let style = &self.owner.context.style.surround_data;
+
     [
       &style.border_top_left_radius,
       &style.border_top_right_radius,
       &style.border_bottom_right_radius,
       &style.border_bottom_left_radius,
     ]
+    .iter()
+    .any(|corner| !corner.x.is_zero())
   }
 
-  pub(super) fn radii(&self, width: f32, height: f32) -> [(f32, f32); 4] {
-    self.corners().map(|corner| {
-      let radius = corner.used_px(self.owner.context.zoom(), width, height);
-      (radius.x, radius.y)
-    })
+  /// The corner radii of a fragment of `size`.
+  pub(super) fn radii(&self, size: Size<f32>) -> Sides<SpacePair<f32>> {
+    BorderProperties::resolve_radius_part(&self.owner.context, size)
   }
 
   /// How far the span's fragments and outline reach past its glyph boxes.
@@ -98,25 +101,25 @@ impl InlineDecoration<'_> {
 impl<'c> BoxRef<'c> {
   pub(super) fn inline_decoration(self, containing_block_width: f32) -> InlineDecoration<'c> {
     let style = &self.context.style;
+    let border = BorderProperties::from_context(&self.context, Size::ZERO, self.border_px());
+    let outline = InlineOutline::of(&self.context);
     let color = style
       .background_data
       .background_color
-      .resolve(self.context.current_color())
-      .to_rgba8();
-    let border = BorderProperties::from_context(&self.context, Size::ZERO, self.border_px());
-    let outline = InlineOutline::of(&self.context);
-    let has_images = style
-      .background_data
-      .background_image
-      .as_deref()
-      .is_some_and(|images| !images.is_empty());
-    let paints = style.is_visible()
-      && (color.0[3] != 0 || has_images || border.has_visible_sides() || outline.is_some());
+      .resolve(self.context.current_color());
+    let has_background = color.to_rgba8().0[3] != 0
+      || style
+        .background_data
+        .background_image
+        .as_deref()
+        .is_some_and(|images| !images.is_empty());
+    let paints =
+      style.is_visible() && (has_background || border.has_visible_sides() || outline.is_some());
 
     InlineDecoration {
       owner: self,
       paints,
-      color,
+      has_background,
       padding: self.padding_px(containing_block_width),
       border,
       outline,

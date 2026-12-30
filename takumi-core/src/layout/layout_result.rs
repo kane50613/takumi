@@ -6,13 +6,14 @@ use std::rc::Rc;
 use crate::{
   geometry::{ComputedLayout, Point, Rect, Size},
   layout::{
+    alignment::Edge,
     constraint_space::{AdjoiningObjectTypes, ConstraintSpace},
     exclusions::exclusion_space::ExclusionSpace,
     fragmentation_layout_input::FragmentationLayoutInput,
     grid::GridGeometry,
     inline::FragmentItems,
     layout_style::LayoutStyle,
-    logical_rect::{LogicalOffset, LogicalSize},
+    logical_rect::LogicalSize,
     margin_strut::MarginStrut,
     table::TableFragment,
     tree::BoxId,
@@ -55,125 +56,29 @@ pub(crate) enum LayoutStatus {
   NeedsRelayoutAsLastTableBox,
 }
 
-/// Blink's `LogicalStaticPosition::InlineEdge` and `BlockEdge`, and `InsetBias`: which edge of a box
-/// stays put in one axis.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) enum StaticEdge {
-  #[default]
-  Start,
-  Center,
-  End,
-}
-
-pub(crate) type InlineEdge = StaticEdge;
-pub(crate) type BlockEdge = StaticEdge;
-
-/// Blink's `PhysicalStaticPosition::HorizontalEdge`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) enum HorizontalEdge {
-  #[default]
-  Left,
-  Center,
-  Right,
-}
-
-/// Blink's `PhysicalStaticPosition::VerticalEdge`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) enum VerticalEdge {
-  #[default]
-  Top,
-  Center,
-  Bottom,
-}
-
-/// Blink's `LogicalStaticPosition::LogicalAlignmentDirection`: the direction `align-self` applies
-/// in, `justify-self` applying in the other.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) enum LogicalAlignmentDirection {
-  #[default]
-  Block,
-  Inline,
-}
-
 /// Blink's `LogicalStaticPosition`: where an out-of-flow box would sit in flow, and which edge of
-/// its margin box sits there.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct LogicalStaticPosition {
-  pub(crate) offset: LogicalOffset,
-  pub(crate) inline_edge: InlineEdge,
-  pub(crate) block_edge: BlockEdge,
-  pub(crate) align_self_direction: LogicalAlignmentDirection,
-}
-
-impl LogicalStaticPosition {
-  /// Blink's `ConvertToPhysical` in a box `inline_size` wide laid out in `direction`.
-  pub(crate) fn to_physical(self, direction: Direction, inline_size: LayoutUnit) -> StaticPosition {
-    let (x, horizontal_edge) = match (direction, self.inline_edge) {
-      (Direction::Ltr, InlineEdge::Start) => (self.offset.inline_offset, HorizontalEdge::Left),
-      (Direction::Ltr, InlineEdge::End) => (self.offset.inline_offset, HorizontalEdge::Right),
-      (Direction::Rtl, InlineEdge::Start) => (
-        inline_size - self.offset.inline_offset,
-        HorizontalEdge::Right,
-      ),
-      (Direction::Rtl, InlineEdge::End) => (
-        inline_size - self.offset.inline_offset,
-        HorizontalEdge::Left,
-      ),
-      (Direction::Ltr, InlineEdge::Center) => (self.offset.inline_offset, HorizontalEdge::Center),
-      (Direction::Rtl, InlineEdge::Center) => (
-        inline_size - self.offset.inline_offset,
-        HorizontalEdge::Center,
-      ),
-    };
-
-    StaticPosition {
-      offset: Point::new(x, self.offset.block_offset),
-      horizontal_edge,
-      vertical_edge: match self.block_edge {
-        BlockEdge::Start => VerticalEdge::Top,
-        BlockEdge::Center => VerticalEdge::Center,
-        BlockEdge::End => VerticalEdge::Bottom,
-      },
-      align_self_direction: self.align_self_direction,
-    }
-  }
-}
-
-/// Blink's `PhysicalStaticPosition`.
+/// its margin box sits there. Between layouts it runs from left to right, as Blink's
+/// `PhysicalStaticPosition` does.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub(crate) struct StaticPosition {
   pub(crate) offset: Point<LayoutUnit>,
-  pub(crate) horizontal_edge: HorizontalEdge,
-  pub(crate) vertical_edge: VerticalEdge,
-  pub(crate) align_self_direction: LogicalAlignmentDirection,
+  pub(crate) inline_edge: Edge,
+  pub(crate) block_edge: Edge,
+  /// Blink's `LogicalAlignmentDirection::kInline`: whether `align-self` applies in the inline
+  /// direction, and `justify-self` in the other.
+  pub(crate) swaps_alignments: bool,
 }
 
 impl StaticPosition {
-  /// Blink's `ConvertToLogical` for a box laid out in `direction` in a containing block
-  /// `inline_size` wide.
-  pub(crate) fn to_logical(
-    self,
-    direction: Direction,
-    inline_size: LayoutUnit,
-  ) -> LogicalStaticPosition {
-    let (inline_offset, inline_edge) = match (direction, self.horizontal_edge) {
-      (Direction::Ltr, HorizontalEdge::Left) => (self.offset.x, InlineEdge::Start),
-      (Direction::Ltr, HorizontalEdge::Right) => (self.offset.x, InlineEdge::End),
-      (Direction::Ltr, HorizontalEdge::Center) => (self.offset.x, InlineEdge::Center),
-      (Direction::Rtl, HorizontalEdge::Left) => (inline_size - self.offset.x, InlineEdge::End),
-      (Direction::Rtl, HorizontalEdge::Right) => (inline_size - self.offset.x, InlineEdge::Start),
-      (Direction::Rtl, HorizontalEdge::Center) => (inline_size - self.offset.x, InlineEdge::Center),
-    };
-
-    LogicalStaticPosition {
-      offset: LogicalOffset::new(inline_offset, self.offset.y),
-      inline_edge,
-      block_edge: match self.vertical_edge {
-        VerticalEdge::Top => BlockEdge::Start,
-        VerticalEdge::Center => BlockEdge::Center,
-        VerticalEdge::Bottom => BlockEdge::End,
+  /// From left to right in a box `inline_size` wide into `direction`, or back.
+  pub(crate) fn converted(self, direction: Direction, inline_size: LayoutUnit) -> Self {
+    match direction {
+      Direction::Ltr => self,
+      Direction::Rtl => Self {
+        offset: Point::new(inline_size - self.offset.x, self.offset.y),
+        inline_edge: self.inline_edge.mirrored(),
+        ..self
       },
-      align_self_direction: self.align_self_direction,
     }
   }
 }

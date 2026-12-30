@@ -1,13 +1,9 @@
 //! How free space is handed out along the axes of a flex container.
 
 use crate::{
-  layout::{
-    content_alignment::{ContentAlignment, ContentDistribution, ContentPosition},
-    flex::layout::FlexLayoutAlgorithm,
-    layout_style::LayoutStyle,
-  },
+  layout::{alignment::Edge, flex::layout::FlexLayoutAlgorithm, layout_style::LayoutStyle},
   layout_unit::LayoutUnit,
-  style::{AlignItems, Direction},
+  style::{AlignItems, Direction, JustifyContent},
 };
 
 /// Blink's `ItemPosition`, resolved for a flex item.
@@ -67,7 +63,28 @@ impl Shares {
   }
 }
 
-impl ContentAlignment {
+impl ItemPosition {
+  fn end_if(is_end: bool) -> Self {
+    if is_end {
+      Self::FlowEnd
+    } else {
+      Self::FlowStart
+    }
+  }
+
+  /// The edge of the line it puts a child at. `wrap-reverse` moves the start of `stretch` to the
+  /// end.
+  pub(super) fn edge(self, is_wrap_reverse: bool) -> Edge {
+    match self {
+      Self::Center => Edge::Center,
+      Self::Stretch => Edge::end_if(is_wrap_reverse),
+      Self::FlowEnd => Edge::End,
+      Self::FlowStart | Self::Baseline => Edge::Start,
+    }
+  }
+}
+
+impl JustifyContent {
   /// Blink's `InitialContentPositionOffset`: where the first of `count` items or lines starts.
   pub(super) fn initial_offset(
     self,
@@ -76,51 +93,34 @@ impl ContentAlignment {
     is_reverse: bool,
   ) -> LayoutUnit {
     let has_space = free_space > LayoutUnit::ZERO;
-    let flow_start = if is_reverse {
-      free_space
-    } else {
-      LayoutUnit::ZERO
-    };
+    let flow_start = Edge::end_if(is_reverse).offset(free_space);
+    let (value, is_safe) = self.split_overflow();
 
-    match self.distribution {
-      ContentDistribution::SpaceBetween if has_space && count > 1 => return LayoutUnit::ZERO,
-      ContentDistribution::SpaceBetween | ContentDistribution::Stretch => return flow_start,
-      ContentDistribution::SpaceAround if has_space && count > 0 => {
-        return free_space / (2 * count as i32);
-      }
-      ContentDistribution::SpaceEvenly if has_space && count > 0 => {
-        return free_space / (count as i32 + 1);
-      }
-      ContentDistribution::SpaceAround | ContentDistribution::SpaceEvenly => {
-        return (free_space / 2).clamp_negative_to_zero();
-      }
-      ContentDistribution::Default => {}
-    }
-    if !has_space && self.is_safe() {
-      return LayoutUnit::ZERO;
-    }
-
-    match self.position {
-      ContentPosition::Center => free_space / 2,
-      ContentPosition::Start => LayoutUnit::ZERO,
-      ContentPosition::End => free_space,
-      ContentPosition::FlowEnd => free_space - flow_start,
-      ContentPosition::FlowStart | ContentPosition::Normal => flow_start,
+    match value {
+      Self::SpaceBetween if has_space && count > 1 => LayoutUnit::ZERO,
+      Self::SpaceAround if has_space && count > 0 => free_space / (2 * count as i32),
+      Self::SpaceEvenly if has_space && count > 0 => free_space / (count as i32 + 1),
+      Self::SpaceAround | Self::SpaceEvenly => (free_space / 2).clamp_negative_to_zero(),
+      _ if !has_space && is_safe == Some(true) => LayoutUnit::ZERO,
+      Self::Center => free_space / 2,
+      Self::Start => LayoutUnit::ZERO,
+      Self::End => free_space,
+      Self::FlexEnd | Self::FlowEnd => free_space - flow_start,
+      _ => flow_start,
     }
   }
 
   /// Blink's `ContentDistributionSpace`: the space after each of `count` items or lines.
   pub(super) fn space_between(self, free_space: LayoutUnit, count: usize) -> Shares {
-    if free_space <= LayoutUnit::ZERO || count <= 1 {
-      return Shares::default();
-    }
+    let shares = match self {
+      _ if free_space <= LayoutUnit::ZERO || count <= 1 => return Shares::default(),
+      Self::SpaceBetween => count - 1,
+      Self::SpaceEvenly => count + 1,
+      Self::SpaceAround => count,
+      _ => return Shares::default(),
+    };
 
-    match self.distribution {
-      ContentDistribution::Default | ContentDistribution::Stretch => Shares::default(),
-      ContentDistribution::SpaceBetween => Shares::new(free_space, count - 1),
-      ContentDistribution::SpaceEvenly => Shares::new(free_space, count + 1),
-      ContentDistribution::SpaceAround => Shares::new(free_space, count),
-    }
+    Shares::new(free_space, shares)
   }
 }
 
@@ -172,28 +172,19 @@ impl FlexLayoutAlgorithm<'_, '_> {
 
   /// Blink's `ResolvedAlignSelf`, before the auto margins of an in-flow item.
   pub(super) fn item_position(&self, style: &LayoutStyle) -> ItemPosition {
-    let at_start = |is_start: bool| {
-      if is_start {
-        ItemPosition::FlowStart
-      } else {
-        ItemPosition::FlowEnd
-      }
-    };
     let is_reversed = self.is_wrap_reverse && !self.is_webkit_box;
     // The cross axis is the block axis of a row, and the inline axis of a column.
     let is_flipped = self.is_column && style.direction != self.frame.space.direction;
 
-    match self.align_self(style) {
-      AlignItems::Start | AlignItems::SafeStart => ItemPosition::FlowStart,
-      AlignItems::End | AlignItems::SafeEnd => ItemPosition::FlowEnd,
-      AlignItems::FlexStart | AlignItems::SafeFlexStart => at_start(!is_reversed),
-      AlignItems::FlexEnd | AlignItems::SafeFlexEnd => at_start(is_reversed),
-      AlignItems::Center | AlignItems::SafeCenter => ItemPosition::Center,
+    match self.align_self(style).split_overflow().0 {
+      AlignItems::Start => ItemPosition::FlowStart,
+      AlignItems::End => ItemPosition::FlowEnd,
+      AlignItems::FlexStart => ItemPosition::end_if(is_reversed),
+      AlignItems::FlexEnd => ItemPosition::end_if(!is_reversed),
+      AlignItems::Center => ItemPosition::Center,
       AlignItems::Baseline => ItemPosition::Baseline,
-      AlignItems::SelfStart | AlignItems::SafeSelfStart if !self.is_webkit_box => {
-        at_start(!is_flipped)
-      }
-      AlignItems::SelfEnd | AlignItems::SafeSelfEnd if !self.is_webkit_box => at_start(is_flipped),
+      AlignItems::SelfStart if !self.is_webkit_box => ItemPosition::end_if(is_flipped),
+      AlignItems::SelfEnd if !self.is_webkit_box => ItemPosition::end_if(!is_flipped),
       _ => ItemPosition::Stretch,
     }
   }
@@ -213,16 +204,6 @@ impl FlexLayoutAlgorithm<'_, '_> {
 
   /// Whether a child stays at the start of a line it overflows.
   pub(super) fn is_align_self_safe(&self, style: &LayoutStyle) -> bool {
-    !self.is_webkit_box
-      && matches!(
-        self.align_self(style),
-        AlignItems::SafeStart
-          | AlignItems::SafeEnd
-          | AlignItems::SafeFlexStart
-          | AlignItems::SafeFlexEnd
-          | AlignItems::SafeSelfStart
-          | AlignItems::SafeSelfEnd
-          | AlignItems::SafeCenter
-      )
+    !self.is_webkit_box && self.align_self(style).split_overflow().1 == Some(true)
   }
 }

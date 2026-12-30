@@ -4,6 +4,7 @@ use std::rc::Rc;
 
 use crate::{
   layout::{
+    alignment::{Alignment, Edge},
     bfc_rect::BfcOffset,
     block::{
       inline_content::InlineChild,
@@ -14,7 +15,7 @@ use crate::{
     fragmentation_layout_input::ChildBreakToken,
     frame::LayoutFrame,
     inline::inline_layout_algorithm::LineBoxFragment,
-    layout_result::{InlineEdge, LayoutResult, LayoutStatus},
+    layout_result::{LayoutResult, LayoutStatus},
     layout_style::LayoutStyle,
     length_utils::{LengthResolver, margins_for, resolve_inline_auto_margins},
     logical_rect::{LogicalBoxStrut, LogicalOffset},
@@ -743,28 +744,20 @@ fn justify_self_offset(
 ) -> LayoutUnit {
   let is_rtl = container_style.direction == Direction::Rtl;
   // `normal` alignment is safe; a stated one is unsafe unless it says otherwise.
-  let (edge, is_safe) = match style.justify_self {
-    AlignItems::Center => (InlineEdge::Center, false),
-    AlignItems::SafeCenter => (InlineEdge::Center, true),
-    AlignItems::End | AlignItems::FlexEnd => (InlineEdge::End, false),
-    AlignItems::SafeEnd | AlignItems::SafeFlexEnd => (InlineEdge::End, true),
-    AlignItems::Normal => match container_style.text_align {
-      TextAlign::WebkitCenter => (InlineEdge::Center, true),
-      TextAlign::WebkitLeft if is_rtl => (InlineEdge::End, true),
-      TextAlign::WebkitRight if !is_rtl => (InlineEdge::End, true),
-      _ => return LayoutUnit::ZERO,
-    },
-    _ => return LayoutUnit::ZERO,
-  };
-  let free_space = if is_safe {
-    free_space.clamp_negative_to_zero()
-  } else {
-    free_space
+  let alignment = match (style.justify_self, container_style.text_align) {
+    (AlignItems::Normal, TextAlign::WebkitCenter) => Alignment::safe(Edge::Center),
+    (AlignItems::Normal, TextAlign::WebkitLeft) => Alignment::safe(Edge::end_if(is_rtl)),
+    (AlignItems::Normal, TextAlign::WebkitRight) => Alignment::safe(Edge::end_if(!is_rtl)),
+    (justify_self, _) => justify_self_alignment(justify_self),
   };
 
-  match edge {
-    InlineEdge::Center => free_space / 2,
-    InlineEdge::End => free_space,
-    InlineEdge::Start => LayoutUnit::ZERO,
+  alignment.offset(free_space)
+}
+
+/// Where `justify-self` puts a block-level box, which `self-end` leaves at the start.
+pub(super) fn justify_self_alignment(justify_self: AlignItems) -> Alignment {
+  match justify_self {
+    AlignItems::SelfEnd | AlignItems::SafeSelfEnd => Alignment::default(),
+    _ => justify_self.alignment(false),
   }
 }

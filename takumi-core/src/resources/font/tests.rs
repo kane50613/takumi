@@ -1,13 +1,7 @@
 use std::{fs::File, io::Read, path::Path};
 
 use super::*;
-use crate::{
-  fonts::font_selection_types::{
-    FontSelectionRequest, NORMAL_SLOPE_VALUE, NORMAL_WEIGHT_VALUE, NORMAL_WIDTH_VALUE,
-  },
-  resources::unicode_range::UnicodeRange,
-  style::FromCssStr,
-};
+use crate::{resources::unicode_range::UnicodeRange, style::FromCssStr};
 
 fn read_font_asset(relative: &str) -> Vec<u8> {
   let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(relative);
@@ -36,18 +30,14 @@ fn resolved(source: FontSource<'_>) -> FontSource<'_> {
 fn order(fonts: &Fonts) -> Vec<String> {
   fonts
     .registry
-    .selector
+    .faces
     .fallback_families()
-    .map(ToString::to_string)
+    .map(|(name, _)| name.to_string())
     .collect()
 }
 
-fn regular() -> FontSelectionDescription {
-  FontSelectionDescription::for_request(FontSelectionRequest::new(
-    NORMAL_WEIGHT_VALUE,
-    NORMAL_WIDTH_VALUE,
-    NORMAL_SLOPE_VALUE,
-  ))
+fn regular() -> FontSelection {
+  FontSelection::new(400.0, 100.0, 0.0)
 }
 
 #[test]
@@ -62,9 +52,9 @@ fn a_family_listed_again_resolves_once() {
 /// The id of the data the first face `family` resolves to draws with.
 fn matched_id(fonts: &Fonts, family: FontFamilyToken) -> Option<u64> {
   let group = fonts.font_group(&[family], &regular());
-  let face = group.first()?.first()?.loaded()?;
+  let face = group.first()?.first()?;
 
-  Some(face.typeface.id)
+  Some(face.typeface()?.id)
 }
 
 /// Fonts whose one system font is the Latin Geist under `family`, and its data's id.
@@ -172,12 +162,12 @@ fn a_font_registered_under_two_families_shares_its_face() {
   register_named(&mut fonts, geist_bytes(), "Geist A");
   register_named(&mut fonts, geist_bytes(), "Geist B");
 
-  let faces: Vec<_> = fonts.registry.selector.font_faces().collect();
+  let faces: Vec<_> = fonts.registry.faces.faces().collect();
 
   assert_eq!(faces.len(), 2);
   assert!(Arc::ptr_eq(
-    faces[0].custom_platform_data().unwrap(),
-    faces[1].custom_platform_data().unwrap()
+    faces[0].typeface().unwrap(),
+    faces[1].typeface().unwrap()
   ));
 }
 
@@ -204,8 +194,8 @@ fn a_font_registered_at_two_weights_keeps_both_faces() {
 
   let weights: Vec<_> = fonts
     .registry
-    .selector
-    .font_faces()
+    .faces
+    .faces()
     .map(|face| face.descriptors.weight)
     .collect();
 
@@ -216,10 +206,10 @@ fn a_font_registered_at_two_weights_keeps_both_faces() {
 fn source_ids(fonts: &Fonts, family: &str) -> Vec<u64> {
   fonts
     .registry
-    .selector
-    .font_faces()
+    .faces
+    .faces()
     .filter(|face| &*face.family == family)
-    .map(|face| face.custom_platform_data().unwrap().id)
+    .map(|face| face.typeface().unwrap().id)
     .collect()
 }
 
@@ -320,7 +310,7 @@ fn fonts_loaded_from_the_same_bytes_share_their_decoded_faces() {
       }),
     )
     .unwrap();
-  let typeface = |font: &LoadedFont| Arc::clone(font.faces[0].custom_platform_data().unwrap());
+  let typeface = |font: &LoadedFont| Arc::clone(font.faces[0].typeface().unwrap());
 
   assert!(Arc::ptr_eq(&typeface(&regular), &typeface(&bold)));
 }
@@ -384,8 +374,8 @@ fn a_face_registered_again_takes_precedence_again() {
 
   let wghts: Vec<_> = fonts
     .registry
-    .selector
-    .font_faces()
+    .faces
+    .faces()
     .map(|face| face.descriptors.variation_settings[0].value)
     .collect();
 
@@ -410,9 +400,9 @@ fn a_font_registered_again_reuses_what_it_resolved_to() {
 
   let held = fonts
     .registry
-    .selector
-    .font_faces()
-    .find_map(|face| face.custom_platform_data())
+    .faces
+    .faces()
+    .find_map(|face| face.typeface())
     .map(|typeface| (*typeface.data).as_ref().as_ptr())
     .unwrap();
   let again = fonts.resolved(&named("B")).unwrap();
@@ -479,8 +469,8 @@ fn a_ranged_subset_registered_at_two_weights_keeps_both_faces() {
 
   let weights: Vec<_> = fonts
     .registry
-    .selector
-    .font_faces()
+    .faces
+    .faces()
     .map(|face| face.descriptors.weight)
     .collect();
 
@@ -650,9 +640,9 @@ fn ranged_subsets_join_one_family() {
   assert_eq!(
     fonts
       .registry
-      .selector
-      .font_faces()
-      .filter(|face| !face.ranges().is_entire_range())
+      .faces
+      .faces()
+      .filter(|face| !face.range().is_entire_range())
       .count(),
     2
   );
@@ -680,10 +670,9 @@ fn system_fonts_fall_back_after_registered_families() {
   assert_eq!(order(&fonts), vec!["User Font".to_string()]);
 
   let ids: Vec<u64> = fonts
-    .fallback_bucket(&regular())
+    .fallback_faces(&regular())
     .iter()
-    .filter_map(FaceData::loaded)
-    .map(|face| face.typeface.id)
+    .filter_map(|face| Some(face.typeface()?.id))
     .collect();
 
   assert_eq!(ids.len(), 2);
