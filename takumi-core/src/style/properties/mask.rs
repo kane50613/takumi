@@ -1,8 +1,8 @@
-use crate::{
-  layout::background_image_geometry::FillLayerType,
-  style::{
-    FromCss, ParseResult, ValueParser, impl_comma_list_from_css, impl_css_enum,
-    properties::{background::parse_layer, *},
+use crate::style::{
+  FromCss, ParseResult, ValueParser, impl_comma_list_from_css, impl_css_enum,
+  properties::{
+    background::{FillLayerType, parse_layer},
+    *,
   },
 };
 

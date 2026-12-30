@@ -294,19 +294,6 @@ impl BoxStrut {
     bottom: LayoutUnit::ZERO,
     left: LayoutUnit::ZERO,
   };
-
-  /// Whether every side is zero.
-  pub fn is_zero(self) -> bool {
-    self == Self::default()
-  }
-
-  /// The offset the top and left sides move a box's origin by.
-  pub fn offset(self) -> UnitOffset {
-    UnitOffset {
-      left: self.left,
-      top: self.top,
-    }
-  }
 }
 
 impl From<Rect<LayoutUnit>> for BoxStrut {
@@ -397,42 +384,11 @@ pub(crate) struct UnitSize {
 }
 
 impl UnitSize {
-  /// Blink's `FromSizeFFloor`.
-  pub(crate) fn from_size_floor(size: Size<f32>) -> Self {
-    Self {
-      width: LayoutUnit::from_float_floor(size.width),
-      height: LayoutUnit::from_float_floor(size.height),
-    }
-  }
-
-  /// Blink's `IsEmpty`: whether either side is zero.
-  pub fn is_empty(self) -> bool {
-    self.width == LayoutUnit::ZERO || self.height == LayoutUnit::ZERO
-  }
-
   /// The size with a negative side set to zero.
   pub(crate) fn clamp_negative_to_zero(self) -> Self {
     Self {
       width: self.width.clamp_negative_to_zero(),
       height: self.height.clamp_negative_to_zero(),
-    }
-  }
-
-  /// Blink's `FitToAspectRatio`: the size scaled on one side to `aspect_ratio`, growing to cover
-  /// or shrinking to fit.
-  pub(crate) fn fit_to_aspect_ratio(self, aspect_ratio: Self, grow: bool) -> Self {
-    let constrained_height = self.width.mul_div(aspect_ratio.height, aspect_ratio.width);
-
-    if (grow && constrained_height < self.height) || (!grow && constrained_height > self.height) {
-      return Self {
-        width: self.height.mul_div(aspect_ratio.width, aspect_ratio.height),
-        height: self.height,
-      };
-    }
-
-    Self {
-      width: self.width,
-      height: constrained_height,
     }
   }
 
@@ -521,11 +477,6 @@ impl UnitRect {
     self.y() + self.height()
   }
 
-  /// Whether the rectangle encloses no area.
-  pub fn is_empty(self) -> bool {
-    self.size.is_empty()
-  }
-
   /// Blink's `Expand`: the rectangle grown by `strut` on each side.
   pub fn expand(self, strut: BoxStrut) -> Self {
     Self {
@@ -582,34 +533,6 @@ impl UnitRect {
         height: LayoutUnit::from_int(snap_size_to_pixel(self.height(), self.y()).max(0)),
       },
     }
-  }
-
-  /// Blink's `Intersect`: the overlap with `other`, or an empty rectangle at the origin.
-  pub fn intersect(self, other: Self) -> Self {
-    let left = self.x().max(other.x());
-    let top = self.y().max(other.y());
-    let right = self.right().min(other.right());
-    let bottom = self.bottom().min(other.bottom());
-
-    if left >= right || top >= bottom {
-      return Self::default();
-    }
-
-    Self {
-      offset: UnitOffset { left, top },
-      size: UnitSize {
-        width: right - left,
-        height: bottom - top,
-      },
-    }
-  }
-
-  /// Whether `other` lies wholly inside.
-  pub fn contains(self, other: Self) -> bool {
-    self.x() <= other.x()
-      && self.y() <= other.y()
-      && self.right() >= other.right()
-      && self.bottom() >= other.bottom()
   }
 
   /// The rectangle in px.
