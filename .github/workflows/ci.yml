@@ -357,7 +357,8 @@ jobs:
           toolchain: nightly-2026-12-25
           targets: ${{ matrix.settings.target }}
           components: rust-src
-          cache: ${{ github.job == 'build-and-test-napi' }}
+          # The Intel Mac test waits for the whole matrix and then queues for its own runner.
+          cache: ${{ github.job == 'build-and-test-napi' || matrix.settings.target == 'x86_64-apple-darwin' }}
           build-std: true
 
       - name: Install cargo-zigbuild
