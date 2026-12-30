@@ -107,11 +107,12 @@ export function splitExtras<T extends SourceExtras>({
  */
 export type FallbackFontsLoader = (characters: string[]) => Awaitable<FontLoader[] | undefined>;
 
-/** What a render reads from a source before it lays it out: the images it draws, the ids of the listed fonts it loads, the `@font-face` files it loads, the loaded ones it draws with, and what no font provides. */
+/** What a render reads from a source before it lays it out: the images it draws, the ids of the listed fonts it loads, the `@font-face` files it loads, the `src` URLs each of their rules tries in order when it has several, the loaded ones it draws with, and what no font provides. */
 type SourceNeeds = {
   images: string[];
   fonts: number[];
   fontFiles?: string[];
+  fontFileSources?: string[][];
   loadedFontFiles?: string[];
   missingCharacters?: string[];
   fallbacks?: Fallback[];
@@ -298,13 +299,7 @@ function mayBeSvg({ data }: ImageSource): boolean {
 
 /** The `items` not `seen` yet, which join them. */
 function unseen<T>(items: T[] = [], seen: Set<T>): T[] {
-  const fresh = items.filter((item) => !seen.has(item));
-
-  for (const item of fresh) {
-    seen.add(item);
-  }
-
-  return fresh;
+  return items.filter((item) => !seen.has(item) && seen.add(item));
 }
 
 /** How {@link loadReached} loads what each read reaches. */
@@ -323,9 +318,9 @@ type Reach = FontLoad & {
  * reaches, until a read reaches nothing new. Returns the last read. The `@font-face` files and
  * optional fonts that fail join `reach.failed`, which each read moves on from.
  *
- * A file that fails moves its rule on to its next `src`, and a listed subset without a glyph its
- * `unicodeRange` claims moves the character on to the next family, as a browser does. The next read
- * reports either. Each URL and listed font loads at most once, so a font the renderer evicts to fit
+ * A file that fails moves its rule on to its next `src`, which loads at once, and a rule out of URLs
+ * or a listed subset without a glyph its `unicodeRange` claims moves the character on to the next
+ * family, as a browser does. The next read reports that one. Each URL and listed font loads at most once, so a font the renderer evicts to fit
  * another cannot loop the reads.
  */
 async function loadReached<TFamily extends RegisteredFamilyLike>(
@@ -335,14 +330,31 @@ async function loadReached<TFamily extends RegisteredFamilyLike>(
   reach: Reach,
 ): Promise<SourceNeeds | undefined> {
   const { tried, fetch, uncachedOf, signal, lease } = reach;
+  const failed = new Set<string | undefined>(reach.failed);
 
   for (;;) {
     const pending = fetch ? unseen(latest?.fontFiles, tried) : [];
     const loaded = fetch ? unseen(latest?.loadedFontFiles, tried) : [];
     const evicted = registry.leaseFontFiles([...pending, ...loaded], lease);
+    // The URLs of each rule, the one it waits on last.
+    const rules = (latest?.fontFileSources ?? []).map((urls) => [...urls].reverse());
 
-    if (fetch && evicted.length > 0) {
-      await registry.loadFontFiles(evicted, fetch, reach);
+    for (let missing = evicted; fetch && missing.length > 0;) {
+      for (const url of await registry.loadFontFiles(missing, fetch, reach)) {
+        failed.add(url);
+      }
+
+      signal?.throwIfAborted();
+
+      const next = rules.flatMap((urls) => {
+        while (failed.has(urls.at(-1))) {
+          urls.pop();
+        }
+
+        return urls.slice(-1);
+      });
+
+      missing = registry.leaseFontFiles(unseen(next, tried), lease);
     }
 
     signal?.throwIfAborted();

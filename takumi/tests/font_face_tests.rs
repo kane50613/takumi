@@ -376,3 +376,21 @@ fn cached_faces_release_the_last_forgotten_url() {
   assert!(fonts.forget_font_file("used.ttf"));
   assert!(held.upgrade().is_none());
 }
+
+#[test]
+fn needs_lists_the_urls_a_rule_moves_on_to() {
+  let css = "@font-face { font-family: Face;
+      src: url(a.woff2), local(Missing), url(b.woff2), local(geistmono-regular), url(c.woff2); }
+    @font-face { font-family: Face; src: url(digits.woff2); unicode-range: U+30-39; }";
+  let list = |urls: &[&str]| urls.iter().map(|&url| url.to_owned()).collect::<Vec<_>>();
+  let needs = read(&CONTEXT, css, "Face", "a1");
+
+  assert_eq!(needs.font_files, urls(["a.woff2", "digits.woff2"]));
+  assert_eq!(needs.font_file_sources, [list(&["a.woff2", "b.woff2"])]);
+
+  let fonts = CONTEXT.with_failed_font_files(&list(&["a.woff2"]));
+  let needs = read(&fonts, css, "Face", "a");
+
+  assert_eq!(needs.font_files, urls(["b.woff2"]));
+  assert!(needs.font_file_sources.is_empty());
+}

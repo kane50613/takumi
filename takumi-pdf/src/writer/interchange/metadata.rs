@@ -16,9 +16,17 @@ use crate::writer::{
 /// written by the validators, which own the packet's single schema bag.
 pub(crate) fn write_custom_properties<'n>(xmp: &mut XmpWriter<'n>, schemas: &'n [XmpSchema]) {
   for schema in schemas {
+    // Only a schema description writes the name. The packet compares its namespaces by name first,
+    // so the prefix stands in for it.
+    let namespace = Namespace::Custom(Box::new(CustomNamespace::new(
+      &schema.prefix,
+      &schema.prefix,
+      &schema.namespace,
+    )));
+
     for property in &schema.properties {
       xmp
-        .element(&property.name, custom_namespace(schema))
+        .element(&property.name, namespace.clone())
         .value(property.value.as_str());
     }
   }
@@ -223,5 +231,35 @@ fn xmp_date(date: PdfDate) -> xmp_writer::DateTime {
       hour,
       minute: minute as i8,
     }),
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::options::XmpProperty;
+
+  #[test]
+  fn schemas_of_one_namespace_declare_it_once() {
+    let schema = |name: &str, property: &str| XmpSchema {
+      name: name.into(),
+      prefix: "inv".into(),
+      namespace: "urn:invoice".into(),
+      properties: vec![XmpProperty {
+        name: property.into(),
+        value: "1".into(),
+        description: String::new(),
+      }],
+    };
+    let schemas = [schema("Invoice", "Number"), schema("Totals", "Sum")];
+    let mut xmp = XmpWriter::new();
+
+    write_custom_properties(&mut xmp, &schemas);
+
+    let packet = xmp.finish(None);
+
+    assert_eq!(packet.matches("xmlns:inv=").count(), 1);
+    assert!(packet.contains("<inv:Number>1</inv:Number>"));
+    assert!(packet.contains("<inv:Sum>1</inv:Sum>"));
   }
 }

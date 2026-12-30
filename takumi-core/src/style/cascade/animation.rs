@@ -1,10 +1,11 @@
 use rustc_hash::FxHashMap;
 use serde::Deserialize;
-use smallvec::{SmallVec, smallvec};
+use smallvec::SmallVec;
 use typed_builder::TypedBuilder;
 
 use crate::{
   Xxh3HashSet,
+  content_key::ContentKey,
   keyframes::deserialize_stage,
   sort_key::sort_by,
   style::{
@@ -529,34 +530,42 @@ impl KeyframesRule {
 
     let mut points: Vec<KeyframePoint> = Vec::with_capacity(offsets.len());
 
-    for (offset, index) in offsets {
-      let keyframe = &self.keyframes[index];
-      let timing_function = keyframe.timing_function();
-      let longhands = keyframe.longhands();
-      let mut matching = None;
+    for group in offsets.chunk_by(|a, b| (a.0 - b.0).abs() <= f32::EPSILON) {
+      let first = points.len();
+      // The point of each timing function at this offset, and the one each keyframe joined.
+      let mut timed = FxHashMap::default();
+      let mut taken: SmallVec<[usize; 1]> = SmallVec::new();
+      let mut declared = PropertyMask::new();
 
-      for point in points
-        .iter_mut()
-        .rev()
-        .take_while(|point| (point.offset - offset).abs() <= f32::EPSILON)
-      {
-        point.mask.difference(&longhands);
-        if matching.is_none() && point.timing_function == timing_function {
-          matching = Some(point);
+      for &(offset, index) in group {
+        let timing_function = self.keyframes[index].timing_function();
+        let point = if group.len() == 1 {
+          first
+        } else {
+          *timed
+            .entry(ContentKey::of_value(&timing_function))
+            .or_insert(points.len())
+        };
+
+        if point == points.len() {
+          points.push(KeyframePoint {
+            offset,
+            keyframes: SmallVec::new(),
+            mask: PropertyMask::new(),
+            timing_function,
+          });
         }
+        points[point].keyframes.push(index);
+        taken.push(point);
       }
 
-      match matching {
-        Some(point) => {
-          point.keyframes.push(index);
-          point.mask.union(&longhands);
-        }
-        None => points.push(KeyframePoint {
-          offset,
-          keyframes: smallvec![index],
-          mask: longhands,
-          timing_function,
-        }),
+      // From the last keyframe back, a longhand belongs to the first point it is met at.
+      for (&(_, index), &point) in group.iter().zip(&taken).rev() {
+        let mut longhands = self.keyframes[index].longhands();
+
+        longhands.difference(&declared);
+        declared.union(&longhands);
+        points[point].mask.union(&longhands);
       }
     }
     points
@@ -932,6 +941,23 @@ mod tests {
 
     assert_eq!(animated.svg_data.opacity.0, 0.5);
     assert_eq!(animated.misc3_data.rotate, Some(Angle::new(0.0)));
+  }
+
+  /// Each keyframe has its own timing function here, and the last one at an offset wins.
+  #[test]
+  fn many_keyframes_at_one_offset_take_the_last() {
+    let keyframes: String = (1..=20_000)
+      .map(|steps| {
+        format!("0% {{ opacity: 0.{steps:05}; animation-timing-function: steps({steps}) }}")
+      })
+      .collect();
+    let (style, stylesheet) = linear_animation(&format!(
+      "{keyframes} 0% {{ opacity: 0; animation-timing-function: steps(1, end) }} 0% {{ rotate: 0deg }} to {{ opacity: 1; rotate: 90deg }}"
+    ));
+    let animated = animate(style, &stylesheet, 500);
+
+    assert_eq!(animated.svg_data.opacity.0, 0.0);
+    assert_eq!(animated.misc3_data.rotate, Some(Angle::new(45.0)));
   }
 
   /// `style` with every animation it runs at `time` applied.

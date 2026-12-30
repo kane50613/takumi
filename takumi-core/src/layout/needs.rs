@@ -41,6 +41,10 @@ pub struct RenderNeeds {
   /// The `@font-face` `src` URLs font fallback would load, to hand to
   /// [`Fonts::load_font_file`](crate::Fonts::load_font_file).
   pub font_files: BTreeSet<String>,
+  /// The `src` URLs of each reached rule that has another to try, in order from the one in
+  /// `font_files`, so a host whose download fails can load the next without reading the tree again.
+  #[serde(skip_serializing_if = "Vec::is_empty")]
+  pub font_file_sources: Vec<Vec<String>>,
   /// The URLs of the loaded `@font-face` files font fallback draws from, which a host keeps loaded
   /// until the render runs.
   pub loaded_font_files: BTreeSet<String>,
@@ -61,6 +65,7 @@ impl Extend<RenderNeeds> for RenderNeeds {
       self.images.extend(read.images);
       self.faces.extend(read.faces);
       self.font_files.extend(read.font_files);
+      self.font_file_sources.extend(read.font_file_sources);
       self.loaded_font_files.extend(read.loaded_font_files);
       self.missing_characters.extend(read.missing_characters);
       self.fallbacks.extend(read.fallbacks);
@@ -149,8 +154,9 @@ struct NeedsCollector {
 #[derive(Default)]
 struct FontFiles {
   loaded: FxHashMap<*const str, Arc<str>>,
+  /// The URLs of each rule that waits on one, by their own address.
   #[cfg(feature = "font-face")]
-  pending: FxHashMap<*const str, Arc<str>>,
+  pending: FxHashMap<*const Arc<str>, Arc<[Arc<str>]>>,
 }
 
 /// The characters a fallback list has walked, each at a fallback priority.
@@ -274,10 +280,16 @@ impl Boxes {
       .loaded_font_files
       .extend(needs.files.loaded.into_values().map(|url| url.to_string()));
     #[cfg(feature = "font-face")]
-    needs
-      .needs
-      .font_files
-      .extend(needs.files.pending.into_values().map(|url| url.to_string()));
+    for urls in needs.files.pending.into_values() {
+      let urls: Vec<_> = urls.iter().map(ToString::to_string).collect();
+
+      needs.needs.font_files.extend(urls.first().cloned());
+
+      if urls.len() > 1 {
+        needs.needs.font_file_sources.push(urls);
+      }
+    }
+    needs.needs.font_file_sources.sort_unstable();
     keep_first(&mut needs.needs.unresolved_families, |family| {
       fold_family_name(family)
     });
@@ -475,8 +487,8 @@ impl NeedsCollector {
         self.needs.faces.insert(id);
       }
       #[cfg(feature = "font-face")]
-      Some(ReachedFace::Pending(PendingSource::Url(url))) => {
-        self.files.pending.entry(Arc::as_ptr(&url)).or_insert(url);
+      Some(ReachedFace::Pending(PendingSource::Urls(urls))) => {
+        self.files.pending.entry(urls.as_ptr()).or_insert(urls);
       }
       Some(ReachedFace::Loaded(url)) => self.files.insert_loaded(url),
       None if !is_invisible(character) && self.missing.insert(character) => {

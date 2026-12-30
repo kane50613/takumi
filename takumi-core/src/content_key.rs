@@ -83,8 +83,13 @@ impl ContentKey {
   pub fn of(bytes: &[u8]) -> Self {
     Self::hashed(match secret() {
       Some(secret) => xxh3_128_with_secret(bytes, secret),
-      None => xxh3_128(bytes),
+      None => return Self::without_secret(bytes),
     })
+  }
+
+  /// The key [`Self::of`] gave `bytes` while the host refused a secret.
+  pub(crate) fn without_secret(bytes: &[u8]) -> Self {
+    Self::hashed(xxh3_128(bytes))
   }
 
   /// The key of what `value` feeds a hasher.

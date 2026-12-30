@@ -302,6 +302,37 @@ describe("@font-face files", () => {
   });
 });
 
+describe("@font-face rules with several sources", () => {
+  const url = (name: string) => `https://fonts.test/${name}.woff2`;
+
+  test("reach the one that loads without another read for each that fails", async () => {
+    const { fonts, files } = fontBackend();
+    const requested: string[] = [];
+    const fetch = async (input: string | URL | Request) => {
+      requested.push(String(input));
+
+      return new Response(String(input) === url("good") ? bytes() : null, {
+        status: String(input) === url("good") ? 200 : 404,
+      });
+    };
+    const reads = mock(({ fontScope: { failed = [] } }: { fontScope: FontScope }) => ({
+      images: [],
+      fonts: [],
+      fontFiles: failed.length > 0 ? [] : [url("a"), url("b")],
+      fontFileSources: [
+        [url("a"), url("c"), url("good"), url("unused")],
+        [url("b"), url("a"), url("c"), url("good")],
+      ],
+    }));
+
+    await prepareSource(fonts, textNode("a"), {}, { images: { fetch } }, reads);
+
+    expect(requested).toEqual(["a", "b", "c", "good"].map(url));
+    expect([...files.keys()]).toEqual([url("good")]);
+    expect(reads).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe("@font-face files a prepared render loaded", () => {
   const url = "https://fonts.test/face.woff2";
   const prepare = async (
