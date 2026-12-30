@@ -7,13 +7,13 @@
 //! when the process exits. All parallel work runs through [`install`].
 
 use std::{
-  panic::{AssertUnwindSafe, catch_unwind},
   sync::{Arc, Mutex, MutexGuard, PoisonError},
   thread::{Builder, JoinHandle, yield_now},
 };
 
 use napi::{Env, Error, Result};
 use rayon::{ThreadPool, ThreadPoolBuilder};
+use takumi_bindings_common::panics;
 use takumi_core::layout::node::RENDER_STACK_SIZE;
 
 /// The pool and its workers' handles, joined once the pool is dropped.
@@ -79,22 +79,17 @@ fn pool() -> Option<Arc<Pool>> {
   shared.clone()
 }
 
-/// Runs `op` on the owned pool and returns a panic as an error, since N-API callbacks cannot unwind.
+/// Runs `op` on the owned pool, as [`caught`] does on this thread.
 pub(crate) fn install<R: Send>(op: impl FnOnce() -> Result<R> + Send) -> Result<R> {
-  let run = AssertUnwindSafe(|| match pool() {
+  caught(|| match pool() {
     Some(pool) => pool.pool.install(op),
     None => Err(Error::from_reason("Could not start render workers")),
-  });
-
-  catch_unwind(run).unwrap_or_else(|panic| {
-    let message = panic
-      .downcast_ref::<String>()
-      .map(String::as_str)
-      .or_else(|| panic.downcast_ref::<&str>().copied())
-      .unwrap_or("unknown cause");
-
-    Err(Error::from_reason(format!("panicked: {message}")))
   })
+}
+
+/// Runs `op` and returns a panic as an error, since N-API callbacks cannot unwind.
+pub(crate) fn caught<R>(op: impl FnOnce() -> Result<R>) -> Result<R> {
+  panics::caught(op).unwrap_or_else(|message| Err(Error::from_reason(message)))
 }
 
 /// Joins the pool's workers so none outlive the N-API environment, first waiting for any work
@@ -121,5 +116,7 @@ fn shutdown() {
 /// registering on every environment that builds a pool is what keeps a pool
 /// rebuilt by one environment from outliving another's teardown.
 pub(crate) fn register_cleanup(env: &Env) {
-  let _ = env.add_env_cleanup_hook((), |_| shutdown());
+  let _ = env.add_env_cleanup_hook((), |()| {
+    let _ = panics::caught(shutdown);
+  });
 }

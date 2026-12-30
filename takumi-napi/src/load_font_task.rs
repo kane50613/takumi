@@ -5,7 +5,7 @@ use napi::bindgen_prelude::*;
 use takumi_bindings_common::registrations::Retention;
 use takumi_core::resources::font::FontResource;
 
-use crate::{map_error, pool::install, renderer::RendererState};
+use crate::{map_error, renderer::RendererState, warning::Work};
 
 pub struct LoadFontTask {
   pub(crate) state: Arc<RendererState>,
@@ -16,18 +16,18 @@ pub struct LoadFontTask {
   pub(crate) lease: Option<u32>,
 }
 
-impl Task for LoadFontTask {
+impl Work for LoadFontTask {
   type Output = FontResource<'static>;
   type JsValue = Unknown<'static>;
 
   /// Decompresses the font off the JS thread, the costly part of loading it.
   fn compute(&mut self) -> Result<Self::Output> {
-    let resource = self
+    self
       .resource
       .take()
-      .ok_or_else(|| Error::from_reason("The font was already loaded"))?;
-
-    install(move || resource.into_resolved().map_err(map_error))
+      .ok_or_else(|| Error::from_reason("The font was already loaded"))?
+      .into_resolved()
+      .map_err(map_error)
   }
 
   /// Registers the font on the JS thread, where every font change runs, then unregisters the

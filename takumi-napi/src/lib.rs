@@ -57,7 +57,7 @@ use takumi_core::{
 /// otherwise. Glyphs share the renderer's `cache.maxBytes` with every other kind of data.
 ///
 /// @deprecated Use `new Renderer({ cache: { glyphs: "none" } })`.
-#[napi(js_name = "setGlyphCacheMaxBytes")]
+#[napi(catch_unwind, js_name = "setGlyphCacheMaxBytes")]
 pub fn set_glyph_cache_max_bytes(bytes: f64) {
   set_default_glyph_mode(bytes);
 }

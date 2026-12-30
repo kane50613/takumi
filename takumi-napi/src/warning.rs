@@ -6,7 +6,7 @@ use napi::{Env, bindgen_prelude::*, sys};
 use takumi_bindings_common::warning::{print, report};
 use takumi_core::diagnostics::{Warning, Warnings};
 
-use crate::pool::install;
+use crate::pool::{caught, install};
 
 /// A render run by the owning N-API task, with its own receiver.
 pub trait Work: Send {
@@ -22,7 +22,8 @@ pub trait Work: Send {
 
 type Receiver = FunctionRef<FnArgs<(String, String)>, ()>;
 
-/// Carries a render's warnings from the pool back to the JS thread.
+/// Runs a [`Work`] and carries its warnings from the pool back to the JS thread. It is the one
+/// [`Task`] here, so nothing a work does on either thread unwinds into Node.
 pub struct Reported<T> {
   task: T,
   receiver: Option<Receiver>,
@@ -84,13 +85,17 @@ impl<T: Work> Task for Reported<T> {
   }
 
   fn resolve(&mut self, env: Env, output: Self::Output) -> Result<Self::JsValue> {
-    self.flush(&env);
-    self.task.resolve(env, output)
+    caught(|| {
+      self.flush(&env);
+      self.task.resolve(env, output)
+    })
   }
 
   fn reject(&mut self, env: Env, error: Error) -> Result<Self::JsValue> {
-    self.flush(&env);
-    Err(error)
+    caught(|| {
+      self.flush(&env);
+      Err(error)
+    })
   }
 }
 

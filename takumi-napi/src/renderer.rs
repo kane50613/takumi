@@ -94,6 +94,7 @@ pub struct AnimationScene<'ctx> {
 impl Renderer {
   /// Creates a new Renderer instance.
   #[napi(
+    catch_unwind,
     constructor,
     ts_args_type = "options?: RendererOptions | undefined | null"
   )]
@@ -116,6 +117,7 @@ impl Renderer {
   /// Register font into the renderer, under `key` when its loader gives one, returning the
   /// families produced. It is never evicted.
   #[napi(
+    catch_unwind,
     js_name = "registerFont",
     ts_args_type = "fonts: Font, key?: string | null, signal?: AbortSignal",
     ts_return_type = "Promise<RegisteredFamily[]>"
@@ -126,13 +128,14 @@ impl Renderer {
     font: Object,
     key: Option<String>,
     signal: Option<AbortSignal>,
-  ) -> Result<AsyncTask<LoadFontTask>> {
+  ) -> Result<AsyncTask<Reported<LoadFontTask>>> {
     self.load_font(env, font, key, Retention::Pinned, None, signal)
   }
 
   /// Registers a font a render's `fonts` list loaded under `key`, its file leased to `lease` and
   /// evicted once no lease holds it and the cache needs the room.
   #[napi(
+    catch_unwind,
     js_name = "cacheFont",
     ts_args_type = "fonts: Font, key: string, lease?: number | null, signal?: AbortSignal",
     ts_return_type = "Promise<RegisteredFamily[]>"
@@ -144,19 +147,23 @@ impl Renderer {
     key: String,
     lease: Option<u32>,
     signal: Option<AbortSignal>,
-  ) -> Result<AsyncTask<LoadFontTask>> {
+  ) -> Result<AsyncTask<Reported<LoadFontTask>>> {
     self.load_font(env, font, Some(key), Retention::Evictable, lease, signal)
   }
 
   /// The key of a font's bytes in this process, by which it is found again in another buffer.
-  #[napi(js_name = "hashFont")]
+  #[napi(catch_unwind, js_name = "hashFont")]
   pub fn hash_font(&self, data: &[u8]) -> String {
     takumi_bindings_common::hash_font(data)
   }
 
   /// The families a registration under `key` added, while the renderer holds its file. Leases the
   /// file to `lease`, or with `pin` keeps it from eviction for good.
-  #[napi(js_name = "cachedFonts", ts_return_type = "RegisteredFamily[] | null")]
+  #[napi(
+    catch_unwind,
+    js_name = "cachedFonts",
+    ts_return_type = "RegisteredFamily[] | null"
+  )]
   pub fn cached_fonts(
     &self,
     env: Env,
@@ -174,6 +181,7 @@ impl Renderer {
   /// Loads the `@font-face` file `url` names, as `needs` reported it, leased to `lease` and evicted
   /// once no lease holds it and the cache needs the room.
   #[napi(
+    catch_unwind,
     js_name = "cacheFontFile",
     ts_args_type = "url: string, data: Uint8Array | ArrayBuffer, lease?: number | null, signal?: AbortSignal",
     ts_return_type = "Promise<void>"
@@ -185,34 +193,33 @@ impl Renderer {
     data: Object,
     lease: Option<u32>,
     signal: Option<AbortSignal>,
-  ) -> Result<AsyncTask<LoadFontFileTask>> {
-    Ok(AsyncTask::with_optional_signal(
-      LoadFontFileTask {
+  ) -> Result<AsyncTask<Reported<LoadFontFileTask>>> {
+    Reported::start(env, None, signal, |_| {
+      Ok(LoadFontFileTask {
         state: Arc::clone(&self.state),
         url,
         buffer: JsBytes::from_object(env, data)?,
         lease,
-      },
-      signal,
-    ))
+      })
+    })
   }
 
   /// Whether the renderer still holds the `@font-face` file `url`, leasing it to `lease` when it
   /// does.
-  #[napi(js_name = "cachedFontFile")]
+  #[napi(catch_unwind, js_name = "cachedFontFile")]
   pub fn cached_font_file(&self, url: String, lease: u32) -> bool {
     self.state.fonts.cached_font_file(&url, lease)
   }
 
   /// Opens a set of leases that keeps the font files a render uses from eviction until
   /// `releaseFonts`.
-  #[napi(js_name = "leaseFonts")]
+  #[napi(catch_unwind, js_name = "leaseFonts")]
   pub fn lease_fonts(&self) -> u32 {
     self.state.fonts.lease_fonts()
   }
 
   /// Releases the leases of the set `lease` names, evicting what no longer fits.
-  #[napi(js_name = "releaseFonts")]
+  #[napi(catch_unwind, js_name = "releaseFonts")]
   pub fn release_fonts(&self, lease: u32) {
     self.state.fonts.release_fonts(lease);
   }
@@ -220,7 +227,7 @@ impl Renderer {
   /// Forgets the fonts registered under `keys` whose files no render leases, as a font with
   /// `cache: "none"` asks once its render settles, returning those keys and the ones nothing is
   /// registered under.
-  #[napi(js_name = "dropFonts")]
+  #[napi(catch_unwind, js_name = "dropFonts")]
   pub fn drop_fonts(&self, keys: Vec<String>) -> Vec<String> {
     self.state.fonts.drop_fonts(&keys)
   }
@@ -233,42 +240,40 @@ impl Renderer {
     retention: Retention,
     lease: Option<u32>,
     signal: Option<AbortSignal>,
-  ) -> Result<AsyncTask<LoadFontTask>> {
-    let resource = read_font(env, font, &self.state.fonts.current())?;
-
-    Ok(AsyncTask::with_optional_signal(
-      LoadFontTask {
+  ) -> Result<AsyncTask<Reported<LoadFontTask>>> {
+    Reported::start(env, None, signal, |_| {
+      Ok(LoadFontTask {
         state: Arc::clone(&self.state),
-        resource: Some(resource),
+        resource: Some(read_font(env, font, &self.state.fonts.current())?),
         key,
         retention,
         lease,
-      },
-      signal,
-    ))
+      })
+    })
   }
 
   /// What the renderer's caches hold and how their lookups went since it was created.
-  #[napi(js_name = "cacheStats", ts_return_type = "CacheStats")]
+  #[napi(catch_unwind, js_name = "cacheStats", ts_return_type = "CacheStats")]
   pub fn cache_stats<'env>(&self, env: &'env Env) -> Result<Unknown<'env>> {
     env.to_js_value(&CacheStats::new(&self.state.cache))
   }
 
   /// Removes every face registered under `family`, each `unicodeRange` subset alike, returning
   /// whether it had any.
-  #[napi(js_name = "unregisterFont")]
+  #[napi(catch_unwind, js_name = "unregisterFont")]
   pub fn unregister_font(&self, family: String) -> bool {
     self.state.fonts.unregister_family(&family)
   }
 
   /// Removes every registered font, leaving the bundled fallback font.
-  #[napi(js_name = "clearFonts")]
+  #[napi(catch_unwind, js_name = "clearFonts")]
   pub fn clear_fonts(&self) -> Result<()> {
     self.state.fonts.reset().map_err(map_error)
   }
 
   /// Renders a node tree, or HTML, into an image buffer asynchronously.
   #[napi(
+    catch_unwind,
     ts_args_type = "source: Node | string | { json: string }, options?: RenderOptions, signal?: AbortSignal",
     ts_return_type = "Promise<Buffer<ArrayBuffer>>"
   )]
@@ -286,6 +291,7 @@ impl Renderer {
 
   /// Renders a node tree, or HTML, into an SVG document string asynchronously.
   #[napi(
+    catch_unwind,
     ts_args_type = "source: Node | string | { json: string }, options?: SvgRenderOptions, signal?: AbortSignal",
     ts_return_type = "Promise<string>"
   )]
@@ -303,6 +309,7 @@ impl Renderer {
 
   /// Measures a node tree, or HTML, and returns layout information asynchronously.
   #[napi(
+    catch_unwind,
     ts_args_type = "source: Node | string | { json: string }, options?: RenderOptions, signal?: AbortSignal",
     ts_return_type = "Promise<MeasuredNode>"
   )]
@@ -320,6 +327,7 @@ impl Renderer {
 
   /// Reads what a node tree, or HTML, needs fetched before it renders, asynchronously.
   #[napi(
+    catch_unwind,
     ts_args_type = "source: Node | string | { json: string }, options?: RenderOptions, fonts?: ListedFont[], signal?: AbortSignal",
     ts_return_type = "Promise<RenderNeeds>"
   )]
@@ -344,6 +352,7 @@ impl Renderer {
 
   /// Reads what every scene of an animation needs fetched before it renders, asynchronously.
   #[napi(
+    catch_unwind,
     js_name = "animationNeeds",
     ts_args_type = "options: RenderAnimationOptions, fonts?: ListedFont[], signal?: AbortSignal",
     ts_return_type = "Promise<RenderNeeds>"
@@ -367,6 +376,7 @@ impl Renderer {
 
   /// Renders a sequential scene animation into a buffer asynchronously.
   #[napi(
+    catch_unwind,
     ts_args_type = "options: RenderAnimationOptions, signal?: AbortSignal",
     ts_return_type = "Promise<Buffer<ArrayBuffer>>"
   )]
@@ -388,6 +398,7 @@ impl Renderer {
 
   /// Renders a document to PDF bytes, for `takumi-pdf`.
   #[napi(
+    catch_unwind,
     js_name = "renderPdf",
     ts_args_type = "source: Node | string | { json: string }, options?: PdfOptions, signal?: AbortSignal",
     ts_return_type = "Promise<Uint8Array<ArrayBuffer>>"
@@ -406,6 +417,7 @@ impl Renderer {
 
   /// Renders a document and reports its layout, for `takumi-pdf`.
   #[napi(
+    catch_unwind,
     js_name = "renderPdfWithLayout",
     ts_args_type = "source: Node | string | { json: string }, options?: PdfOptions, signal?: AbortSignal",
     ts_return_type = "Promise<PdfOutput>"
@@ -424,6 +436,7 @@ impl Renderer {
 
   /// Lays out a document's main tree as a PDF does and returns its size, for `takumi-pdf`.
   #[napi(
+    catch_unwind,
     js_name = "measurePdf",
     ts_args_type = "source: Node | string | { json: string }, options?: PdfOptions, signal?: AbortSignal",
     ts_return_type = "Promise<PdfMeasuredSize>"
@@ -442,6 +455,7 @@ impl Renderer {
 
   /// Reads what a PDF document and its bands need fetched, for `takumi-pdf`.
   #[napi(
+    catch_unwind,
     js_name = "pdfNeeds",
     ts_args_type = "source: Node | string | { json: string }, options?: PdfOptions, fonts?: ListedFont[], signal?: AbortSignal",
     ts_return_type = "Promise<RenderNeeds>"

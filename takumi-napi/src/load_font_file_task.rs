@@ -4,7 +4,7 @@ use napi::bindgen_prelude::*;
 
 use takumi_core::resources::font::FontSource;
 
-use crate::{JsBytes, map_error, pool::install, renderer::RendererState};
+use crate::{JsBytes, map_error, renderer::RendererState, warning::Work};
 
 /// Loads an `@font-face` file a render's `needs` reported.
 pub struct LoadFontFileTask {
@@ -15,15 +15,15 @@ pub struct LoadFontFileTask {
   pub(crate) lease: Option<u32>,
 }
 
-impl Task for LoadFontFileTask {
+impl Work for LoadFontFileTask {
   type Output = (FontSource<'static>, usize);
   type JsValue = ();
 
   /// Decompresses the file off the JS thread, the costly part of loading it.
   fn compute(&mut self) -> Result<Self::Output> {
-    let bytes = take(&mut self.buffer).into_vec();
-
-    install(move || FontSource::from(bytes).into_decoded().map_err(map_error))
+    FontSource::from(take(&mut self.buffer).into_vec())
+      .into_decoded()
+      .map_err(map_error)
   }
 
   /// Hands the file over on the JS thread, where every font change runs, then unregisters the
