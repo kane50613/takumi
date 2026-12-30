@@ -4,8 +4,8 @@
 use crate::{
   geometry::Point,
   layout::{
+    alignment::Alignment,
     constraint_space::ConstraintSpace,
-    content_alignment::BlockContentAlignment,
     frame::LayoutFrame,
     layout_result::{LayoutResult, PlacedChild},
     logical_rect::{LogicalBoxStrut, LogicalSize},
@@ -216,7 +216,7 @@ fn place_cells(
         first_baseline: result.first_baseline,
       },
       cell.borders.bottom + padding.bottom,
-      BlockContentAlignment::for_table_cell(&render_node.context.style),
+      Alignment::of_table_cell_content(&render_node.context.style).is_none(),
       has_content,
       has_rowspan,
       constraint.has_descendant_that_depends_on_percentage_block_size,

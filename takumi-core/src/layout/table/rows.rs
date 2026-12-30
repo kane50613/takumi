@@ -4,9 +4,7 @@
 
 use std::{cmp::Ordering, slice};
 
-use crate::{
-  layout::content_alignment::BlockContentAlignment, layout_unit::LayoutUnit, sort_key::sort_by_key,
-};
+use crate::{layout_unit::LayoutUnit, sort_key::sort_by_key};
 
 /// The rows, sections, and cells of one table layout, Blink's `TableTypes::Rows`, `Sections`, and
 /// `CellBlockConstraints`.
@@ -441,12 +439,12 @@ pub(super) struct RowBaselineTabulator {
 }
 
 impl RowBaselineTabulator {
-  /// A cell laid out as `cell` and aligned as `alignment`.
+  /// A cell laid out as `cell`.
   pub(super) fn process_cell(
     &mut self,
     cell: CellMeasure,
     block_end_border_padding: LayoutUnit,
-    alignment: BlockContentAlignment,
+    aligns_baseline: bool,
     has_descendants: bool,
     is_rowspanned: bool,
     depends_on_percentage: bool,
@@ -456,7 +454,7 @@ impl RowBaselineTabulator {
       first_baseline,
     } = cell;
 
-    if alignment == BlockContentAlignment::Baseline
+    if aligns_baseline
       && has_descendants
       && let Some(baseline) = first_baseline
     {

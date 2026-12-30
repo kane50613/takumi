@@ -228,19 +228,15 @@ impl FragmentItems {
     let outline_rects = InlineOutlineRect::collect(lines, block, layout);
     let outline_extents = outline_rects
       .iter()
-      .map(|rect| (rect.x, rect.y, rect.width, rect.height));
+      .map(|InlineOutlineRect { rect, .. }| (rect.top_left(), rect.size()));
 
     span_fragments.retain(|(decoration, _)| decoration.paints);
-    for (x, y, width, height) in span_fragments
+    for (origin, size) in span_fragments
       .iter()
-      .map(|(_, span)| (span.x, span.y, span.width, span.height))
+      .map(|(_, span)| (span.origin, span.size))
       .chain(outline_extents)
     {
-      InkBox::include(
-        &mut ink.content,
-        Point::new(x - content.x, y - content.y),
-        Size::new(width, height),
-      );
+      InkBox::include(&mut ink.content, origin - content, size);
     }
 
     items.outline_rects = outline_rects;
@@ -621,11 +617,7 @@ impl InlineLayerRect {
         let mut extent = None;
 
         for (_, fragment) in span {
-          InkBox::include(
-            &mut extent,
-            Point::new(fragment.x, fragment.y),
-            Size::new(fragment.width, fragment.height),
-          );
+          InkBox::include(&mut extent, fragment.origin, fragment.size);
         }
 
         let (origin, size) = extent?.rect();
@@ -682,10 +674,14 @@ pub(in crate::layout::inline) fn line_span_fragments<'c>(
         SpanFragment {
           id: fragment.node.id,
           line_index,
-          x: content.x + line_left + child.offset.inline_offset.to_float(),
-          y: content.y + line_top + child.offset.block_offset.to_float(),
-          width: fragment.size.inline_size.to_float(),
-          height: fragment.size.block_size.to_float(),
+          origin: Point::new(
+            content.x + line_left + child.offset.inline_offset.to_float(),
+            content.y + line_top + child.offset.block_offset.to_float(),
+          ),
+          size: Size::new(
+            fragment.size.inline_size.to_float(),
+            fragment.size.block_size.to_float(),
+          ),
           baseline: content.y + baseline,
           line_box: (line_top, line_top + line.block_size.to_float()),
           has_start,

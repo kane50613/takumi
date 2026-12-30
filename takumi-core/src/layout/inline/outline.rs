@@ -6,14 +6,14 @@ use std::{cmp::Reverse, collections::VecDeque, ops::Range};
 use rustc_hash::FxHashMap;
 
 use super::{
-  background::fitted_radii,
   inline_layout_algorithm::LineBoxFragment,
   line_item::{LineContent, PlacedItem},
 };
 use crate::{
   context::ResolvedStyle,
-  geometry::{ComputedLayout, PathBuilder, PathCommand, Point, Rect, Size},
+  geometry::{ComputedLayout, PathBuilder, PathCommand, Point, Rect},
   layout::{
+    border::BorderProperties,
     corner_shape::KAPPA,
     tree::{BoxId, BoxRef},
   },
@@ -79,14 +79,7 @@ impl InlineOutline {
 pub struct InlineOutlineRect {
   /// The element the rect belongs to, unique within its inline layout.
   pub(crate) owner: BoxId,
-  /// Left edge in border-box space.
-  pub(crate) x: f32,
-  /// Top edge in border-box space.
-  pub(crate) y: f32,
-  /// The rect's width.
-  pub(crate) width: f32,
-  /// The rect's height.
-  pub(crate) height: f32,
+  pub(crate) rect: Rect<f32>,
   /// The element's corner radii resolved against its fragment, wrapped edges included.
   pub(crate) radius: Sides<SpacePair<f32>>,
   /// Whether the element has corner radii, as Blink's `ComputedStyle::HasBorderRadius`.
@@ -111,11 +104,11 @@ pub(crate) struct OutlineOrder {
 }
 
 impl OutlineOrder {
-  /// The item at `index` on line `line`, holding `count` items with itself.
-  fn new(line: usize, index: usize, count: usize) -> Self {
+  /// The item at `index` on line `line`, holding `descendants` other items.
+  fn new(line: usize, index: usize, descendants: usize) -> Self {
     Self {
       line: line as u32,
-      end: (index + count.max(1)) as u32,
+      end: (index + 1 + descendants) as u32,
       start: Reverse(index as u32),
     }
   }
@@ -132,7 +125,7 @@ impl OutlineOrder {
           .enumerate()
           .filter_map(move |(index, child)| match &child.content {
             LineContent::BlockInInline { node, .. } => {
-              Some((node.id, Self::new(line_index, index, 1)))
+              Some((node.id, Self::new(line_index, index, 0)))
             }
             _ => None,
           })
@@ -271,9 +264,9 @@ impl InlineOutlineRect {
       sort_by_key(&mut inside, |(id, _)| *id);
       inside
     };
-    let mut first_fragments: FxHashMap<BoxId, (usize, usize)> = FxHashMap::default();
-    let mut paint_order: FxHashMap<BoxId, OutlineOrder> = FxHashMap::default();
-    let mut rects: FxHashMap<BoxId, Vec<Self>> = FxHashMap::default();
+    // Blink paints an element's outline from its first fragment.
+    let mut first_fragments: FxHashMap<BoxId, OutlineOrder> = FxHashMap::default();
+    let mut rects: Vec<Self> = Vec::new();
 
     // An empty line has no block offset, so its fragments add no rect of their own, but the first
     // fragment of a span may sit on one and add the boxes inside the span there.
@@ -295,54 +288,28 @@ impl InlineOutlineRect {
           .node
           .inline_decoration(layout.content_box_size().width);
 
-        let first_fragment = *first_fragments
+        let order = *first_fragments
           .entry(fragment.node.id)
-          .or_insert((line_index, child_index));
-
-        // Blink paints an element's outline from its first fragment.
-        if first_fragment == (line_index, child_index) {
-          paint_order.insert(
-            fragment.node.id,
-            OutlineOrder::new(line_index, child_index, fragment.descendants + 1),
-          );
-        }
-        let order = paint_order[&fragment.node.id];
+          .or_insert_with(|| OutlineOrder::new(line_index, child_index, fragment.descendants));
 
         let Some(outline) = decoration.outline.filter(|_| decoration.paints) else {
           continue;
         };
         let layer = block.inline_layer(fragment.node.id);
-        let rounded = decoration
-          .corners()
-          .iter()
-          .any(|corner| !corner.x.is_zero());
-        let rect = |x: f32, y: f32, width: f32, height: f32| {
-          let radii = decoration.radii(width, height);
-
-          Self {
-            owner: fragment.node.id,
-            x,
-            y,
-            width,
-            height,
-            radius: fitted_radii(radii, width, height),
-            rounded,
-            outline,
-            layer,
-            order,
+        let rounded = decoration.has_border_radius();
+        let outlined = |rect: Rect<f32>| Self {
+          owner: fragment.node.id,
+          rect,
+          radius: BorderProperties {
+            radius: decoration.radii(rect.size()),
+            ..BorderProperties::default()
           }
+          .scaled_corner_radii(rect.size()),
+          rounded,
+          outline,
+          layer,
+          order,
         };
-        let unit_rect = |unit: UnitRect| {
-          let Rect {
-            left,
-            top,
-            right,
-            bottom,
-          } = unit.to_rect();
-
-          rect(left, top, right - left, bottom - top)
-        };
-        let owned = rects.entry(fragment.node.id).or_default();
         let (width, height) = (
           fragment.size.inline_size.to_float(),
           fragment.size.block_size.to_float(),
@@ -352,12 +319,15 @@ impl InlineOutlineRect {
           && (width != 0.0 || height != 0.0)
           && !fragment.is_opaque
         {
-          owned.push(rect(
-            origin.x + child.offset.inline_offset.to_float(),
-            origin.y + child.offset.block_offset.to_float(),
-            width,
-            height,
-          ));
+          let left = origin.x + child.offset.inline_offset.to_float();
+          let top = origin.y + child.offset.block_offset.to_float();
+
+          rects.push(outlined(Rect {
+            left,
+            top,
+            right: left + width,
+            bottom: top + height,
+          }));
         }
 
         let end = child_index + 1 + fragment.descendants;
@@ -372,25 +342,24 @@ impl InlineOutlineRect {
           if let LineContent::InlineBox(nested) = &item.content {
             if nested.node.opens_inline() {
               let id = nested.node.id;
+              let order = OutlineOrder::new(line_index, index, nested.descendants);
 
-              if *first_fragments.entry(id).or_insert((line_index, index)) == (line_index, index) {
-                owned.extend(
+              if *first_fragments.entry(id).or_insert(order) == order {
+                rects.extend(
                   boxes_inside(id)
                     .into_iter()
-                    .map(|(_, inner)| unit_rect(inner)),
+                    .map(|(_, inner)| outlined(inner.to_rect())),
                 );
               }
             }
             index += nested.descendants + 1;
             continue;
           }
-          owned.extend(outline_box(line, item, content).map(unit_rect));
+          rects.extend(outline_box(line, item, content).map(|unit| outlined(unit.to_rect())));
           index += 1;
         }
       }
     }
-
-    let mut rects: Vec<Self> = rects.into_values().flatten().collect();
 
     sort_by(&mut rects, |a, b| {
       (a.layer, a.order).cmp(&(b.layer, b.order))
@@ -401,34 +370,23 @@ impl InlineOutlineRect {
   /// The pixel-snapped rect grown by `offset`, no further in than half its size, then by
   /// `outset`, as Blink's `ComputeRightAnglePath` grows it: left, top, right, bottom.
   pub(super) fn grown(self, offset: f32, outset: f32) -> [f32; 4] {
-    let [left, top, right, bottom] = self.pixel_snapped();
-    let horizontal = offset.max(-((right - left) / 2.0).trunc()) + outset;
-    let vertical = offset.max(-((bottom - top) / 2.0).trunc()) + outset;
+    let rect = self.pixel_snapped();
+    let grow = |size: f32| offset.max(-(size / 2.0).trunc()) + outset;
+    let Rect {
+      left,
+      top,
+      right,
+      bottom,
+    } = rect.outset(grow(rect.width()), grow(rect.height()));
 
-    [
-      left - horizontal,
-      top - vertical,
-      right + horizontal,
-      bottom + vertical,
-    ]
+    [left, top, right, bottom]
   }
 
-  /// The rect as Blink's `ToPixelSnappedRect` snaps it: left, top, right, bottom.
-  pub(crate) fn pixel_snapped(self) -> [f32; 4] {
-    let rect = UnitRect::nearest(
-      Point {
-        x: self.x,
-        y: self.y,
-      },
-      Size {
-        width: self.width,
-        height: self.height,
-      },
-    )
-    .pixel_snapped()
-    .to_rect();
-
-    [rect.left, rect.top, rect.right, rect.bottom]
+  /// The rect as Blink's `ToPixelSnappedRect` snaps it.
+  pub(crate) fn pixel_snapped(self) -> Rect<f32> {
+    UnitRect::nearest(self.rect.top_left(), self.rect.size())
+      .pixel_snapped()
+      .to_rect()
   }
 }
 
@@ -454,16 +412,11 @@ impl ElementOutlineRects {
   /// border.
   pub(crate) fn lone_rect(&self) -> Option<InlineOutlineRect> {
     let first = self.rects[0];
-    let united = self.rects.iter().map(|rect| rect.pixel_snapped()).reduce(
-      |[left, top, right, bottom], rect| {
-        [
-          left.min(rect[0]),
-          top.min(rect[1]),
-          right.max(rect[2]),
-          bottom.max(rect[3]),
-        ]
-      },
-    );
+    let united = self
+      .rects
+      .iter()
+      .map(|rect| rect.pixel_snapped())
+      .reduce(|united, rect| united.union(&rect));
 
     (united == Some(first.pixel_snapped())).then_some(first)
   }

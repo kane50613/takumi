@@ -382,13 +382,14 @@ impl<'s> Walker<'s> {
       frame,
       ..
     } = *inline;
-    let local = transform * Affine::translation(fragment.x, fragment.y);
+    let Point { x, y } = fragment.layout.location;
+    let local = transform * Affine::translation(x, y);
     let mut recorder = Recorder::new(local);
 
     // The fragment draws at the block's origin, so shift the frame to put it at its own.
     lines.paint_background(
       fragment,
-      BoxFrame::new(frame.layout, Point::new(-fragment.x, -fragment.y)),
+      BoxFrame::new(frame.layout, Point::new(-x, -y)),
       &mut recorder,
     );
 
@@ -398,16 +399,14 @@ impl<'s> Walker<'s> {
       return None;
     }
 
-    let size = Size {
-      width: fragment.width,
-      height: fragment.height,
+    let fragment_box = ComputedLayout {
+      location: Point::ZERO,
+      ..fragment.layout
     };
-    let fragment_box =
-      ComputedLayout::new(Point::ZERO, size, fragment.border.width, fragment.padding);
 
     let id = self.add(
-      Source::Box(fragment.owner(), Some(parent)),
-      size,
+      Source::Box(fragment.owner, Some(parent)),
+      fragment_box.size,
       local,
       NodeKind::plain_box(PaintRect::content(fragment_box), Vec::new()),
       drawables,
@@ -901,13 +900,13 @@ fn enclosing_fragment(
   fragment: &InlineBackgroundFragment<'_>,
   fragments: &[(&InlineBackgroundFragment<'_>, usize)],
 ) -> Option<usize> {
-  for node in block.inline_ancestors_up(fragment.owner().id) {
-    if node != fragment.owner()
+  for node in block.inline_ancestors_up(fragment.owner.id) {
+    if node != fragment.owner
       // A span broken by bidi has several fragments on one line, none inside another.
       && let Some(&(_, id)) = fragments
         .iter()
         .rev()
-        .find(|(outer, _)| outer.owner() == node && outer.line_box == fragment.line_box)
+        .find(|(outer, _)| outer.owner == node && outer.line_box == fragment.line_box)
     {
       return Some(id);
     }
