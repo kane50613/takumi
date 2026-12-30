@@ -72,6 +72,9 @@ impl<'r> LayoutTree<'r> {
     space: &ConstraintSpace,
     input: &FragmentationLayoutInput,
   ) -> Rc<LayoutResult> {
+    if !self.begin_layout_call() {
+      return Rc::new(LayoutResult::new(LogicalSize::default()));
+    }
     // Count the boxes layout actually enters, including anonymous table sections, rows and cells.
     #[cfg(target_family = "wasm")]
     if self.at_depth_limit() {
@@ -318,6 +321,9 @@ impl<'r> LayoutTree<'r> {
     space: &ConstraintSpace,
     size_type: SizeType,
   ) -> MinMaxSizesResult {
+    if !self.begin_layout_call() {
+      return MinMaxSizesResult::default();
+    }
     let key = (MinMaxKey::of(space), size_type);
 
     if let Some(sizes) = self.node_state_mut(node).cache.min_max_sizes(&key) {

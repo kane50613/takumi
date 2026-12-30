@@ -20,6 +20,7 @@ use crate::layout::{
 };
 
 use crate::{
+  budget::Budget,
   geometry::{AvailableSpace, Point, Size},
   layout::{
     constraint_space::CacheSlot,
@@ -54,6 +55,7 @@ pub struct LayoutTree<'r> {
   #[cfg(feature = "fragmentation")]
   pub(super) pending: PendingBoxes,
   boxes: &'r Boxes,
+  work: Budget,
   /// What layout keeps of each box.
   nodes: Vec<LayoutInput<'r>>,
   /// Each table's column constraints, measured on its first layout.
@@ -102,6 +104,9 @@ impl LayoutTree<'_> {
 
   /// Stamps what the page being laid out logs with `laid`, the pages laid out once it is.
   pub(crate) fn begin_page(&mut self, laid: usize) {
+    if laid > 1 {
+      self.work = Budget::layout(self.boxes.len());
+    }
     if let Some(releases) = &mut self.releases {
       releases.begin_page(laid);
     }
@@ -238,17 +243,29 @@ impl<'r> LayoutTree<'r> {
   #[cfg(target_family = "wasm")]
   pub(in crate::layout) const MAX_LAYOUT_DEPTH: usize = 256;
 
+  /// Each container query pass gets its own tree. Each page can lay out the same ancestors.
+  pub(in crate::layout) fn begin_layout_call(&mut self) -> bool {
+    if self.work.spend(1).is_err() {
+      self.results.work_exhausted = true;
+    }
+    !self.results.work_exhausted
+  }
+
   /// The boxes `boxes` lists, none laid out yet.
   pub fn new(boxes: &'r Boxes) -> Self {
     let len = boxes.len();
     let mut nodes = Vec::new();
-    let mut results = LayoutResults::default();
+    let mut results = LayoutResults {
+      work_exhausted: boxes.query_exhausted,
+      ..LayoutResults::default()
+    };
 
     nodes.resize_with(len, LayoutInput::default);
     results.nodes.resize_with(len, LayoutResultNode::default);
     Self {
       results,
       boxes,
+      work: Budget::layout(len),
       nodes,
       table_columns: FxHashMap::default(),
       running: Vec::new(),
