@@ -4,7 +4,7 @@
 use super::{fonts, html_fixture};
 
 use takumi_core::{
-  context::BoxStyle,
+  context::{BoxStyle, RenderResources},
   geometry::Size,
   layout::{node::Node, paged_layout::PagedLayout, tree::RenderNode},
   paint_chunk::PaintChunk,
@@ -21,10 +21,10 @@ fn document(name: &str, page_size: Size<f32>) -> RenderNode {
       .with(StyleDeclaration::width(Length::Percentage(100.0))),
   );
   let viewport = Viewport::new((page_size.width as u32, page_size.height as u32));
-  let context = BoxStyle::builder()
-    .fonts(fonts().snapshot())
-    .sizing(SizingContext::builder().viewport(viewport).build())
-    .build();
+  let context = BoxStyle::root(
+    RenderResources::builder().fonts(fonts().snapshot()).build(),
+    SizingContext::builder().viewport(viewport).build(),
+  );
 
   RenderNode::from_initial_containing_block(&context, root)
 }

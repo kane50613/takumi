@@ -194,21 +194,18 @@ test("a signal aborted while the fonts list resolves starts no image loader", as
 });
 
 describe("readSource and renderPrepared resource forwarding", () => {
-  test("fonts, images and fontFamilies reach resolveResources", async () => {
+  test("fonts and fontFamilies reach resolveResources", async () => {
     const { fonts } = fontBackend();
     const resolve = spyOn(fonts, "resolveResources");
     const font = rangedFont("Fam", [[0x41, 0x5a]]);
-    const images = [{ src: "a", data: bytes() }];
 
-    await render(fonts, { fonts: [font], images, fontFamilies: ["Explicit"] }, textNode("A"));
+    await render(fonts, { fonts: [font], fontFamilies: ["Explicit"] }, textNode("A"));
 
-    expect(resolve).toHaveBeenCalledWith(
-      [font],
-      [{ src: "a", data: bytes(), cache: undefined }],
-      ["Explicit"],
-      expect.any(Function),
-      { files: undefined, implicitFamilies: false },
-    );
+    expect(resolve.mock.calls[0]?.[0]).toMatchObject({
+      fonts: [font],
+      fontFamilies: ["Explicit"],
+      implicitFamilies: false,
+    });
   });
 
   test("fonts accepts a promise of the list", async () => {
@@ -218,10 +215,7 @@ describe("readSource and renderPrepared resource forwarding", () => {
 
     await render(fonts, { fonts: Promise.resolve([font]) }, textNode("A"));
 
-    expect(resolve).toHaveBeenCalledWith([font], [], undefined, expect.any(Function), {
-      files: undefined,
-      implicitFamilies: false,
-    });
+    expect(resolve.mock.calls[0]?.[0]).toMatchObject({ fonts: [font], implicitFamilies: false });
   });
 
   test("the characters the backend reads drive font subsetting", async () => {
@@ -231,10 +225,7 @@ describe("readSource and renderPrepared resource forwarding", () => {
 
     await render(fonts, { fonts: [font] }, textNode("0"));
 
-    expect(resolve).toHaveBeenCalledWith([], [], undefined, expect.any(Function), {
-      files: undefined,
-      implicitFamilies: false,
-    });
+    expect(resolve.mock.calls[0]?.[0]).toMatchObject({ fonts: [], implicitFamilies: false });
   });
 });
 
@@ -941,7 +932,7 @@ describe("the warnings of a prepare", () => {
 
     await prepareSource(fonts, textNode("a"), {}, { images }, reads);
 
-    expect(reads.mock.calls.map(([request]) => request.images)).toEqual([undefined]);
+    expect(reads.mock.calls.map(([request]) => request.images)).toEqual([[]]);
   });
 
   test("loadFallbackFonts loads a font under the key of one that failed", async () => {

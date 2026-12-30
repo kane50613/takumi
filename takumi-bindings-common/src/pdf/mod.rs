@@ -8,7 +8,7 @@ use std::iter::once;
 pub use options::PdfRenderOptions;
 use options::{PageOverrideInput, page_background};
 use takumi_core::{
-  Fonts,
+  Fonts, RenderOptions,
   diagnostics::Warnings,
   layout::{needs::RenderNeeds, node::Node},
   resources::cache::Cache,
@@ -16,8 +16,7 @@ use takumi_core::{
 };
 pub use takumi_pdf::{Band, MeasuredSize, RenderedPdf};
 use takumi_pdf::{
-  MeasureOptions, PageOverride, PageRange, PageRules, PdfOptions, PdfStandard, Tagging,
-  UncoveredText,
+  PageOptions, PageOverride, PageRange, PageRules, PdfOptions, PdfStandard, Tagging, UncoveredText,
 };
 
 use crate::{
@@ -96,18 +95,11 @@ impl<B> Document<B> {
     cache: &Cache,
     warnings: &Warnings,
   ) -> Result<PdfOptions<'f>, String> {
-    let options = self.options;
-    let (viewport, page) = options.geometry()?;
+    let mut options = self.options;
+    let (document, page) = page_document(self.node, &mut options, fonts, cache, warnings)?;
 
     Ok(PdfOptions {
-      viewport,
-      fonts,
-      node: self.node,
-      stylesheet: stylesheet(warnings, cache, options.css, Vec::new())
-        .map_err(|error| error.to_string())?,
-      images: decode_images(warnings, cache, &options.images.unwrap_or_default()),
-      grapheme_images: options.grapheme_images.unwrap_or_default(),
-      cache: cache.clone(),
+      document,
       page,
       page_ranges: options
         .page_ranges
@@ -116,8 +108,6 @@ impl<B> Document<B> {
       header: self.header,
       footer: self.footer,
       pages: self.pages,
-      font_families: options.font_families.map(FontFamily::from_names),
-      lang: parse_lang(options.lang.as_deref()).map_err(|error| error.to_string())?,
       metadata: options.metadata,
       producer: None,
       outline: options.outline.unwrap_or(false),
@@ -155,14 +145,14 @@ impl<B> Document<B> {
 
   /// The main tree's laid-out size in CSS px.
   pub fn measure(
-    self,
+    mut self,
     fonts: &Fonts,
     cache: &Cache,
     warnings: &Warnings,
   ) -> Result<MeasuredSize, String> {
-    let options = measure_options(self.node, self.options, fonts, cache, warnings)?;
+    let (document, page) = page_document(self.node, &mut self.options, fonts, cache, warnings)?;
 
-    takumi_pdf::measure(options, warnings).map_err(|error| error.to_string())
+    takumi_pdf::measure(document, page, warnings).map_err(|error| error.to_string())
   }
 
   /// The images the document and its bands look up, and the pending fonts their text loads.
@@ -185,52 +175,52 @@ impl<B> Document<B> {
       .flat_map(|rule| [rule.header, rule.footer])
       .flatten()
       .filter_map(Band::node);
-    let trees = self.header.into_iter().chain(self.footer).chain(bands);
-    let main = measure_options(self.node, self.options, fonts, cache, warnings)?;
-    let bands = trees
-      .map(|node| MeasureOptions {
-        node,
-        viewport: main.viewport,
-        fonts: main.fonts,
-        stylesheet: main.stylesheet.clone(),
-        images: main.images.clone(),
-        grapheme_images: main.grapheme_images.clone(),
-        cache: main.cache.clone(),
-        page: main.page,
-        font_families: main.font_families.clone(),
-        lang: main.lang,
-      })
-      .collect::<Vec<_>>();
+    let trees = once(self.node)
+      .chain(self.header)
+      .chain(self.footer)
+      .chain(bands);
+    let (document, page) =
+      page_document(Node::default(), &mut self.options, fonts, cache, warnings)?;
 
-    once(main)
-      .chain(bands)
-      .map(|options| takumi_pdf::needs(options, warnings))
-      .collect::<Result<RenderNeeds, _>>()
-      .map_err(|error| error.to_string())
+    Ok(
+      trees
+        .map(|node| {
+          let mut tree = document.clone();
+
+          tree.node = node;
+          takumi_pdf::needs(tree, page, warnings)
+        })
+        .collect(),
+    )
   }
 }
 
-/// What `node` lays out with when it is measured alone.
-fn measure_options<'g, B>(
+/// `node` under `options`, and the pages it goes on unless it renders at its viewport.
+fn page_document<'g, B>(
   node: Node,
-  options: PdfRenderOptions<B>,
+  options: &mut PdfRenderOptions<B>,
   fonts: &'g Fonts,
   cache: &Cache,
   warnings: &Warnings,
-) -> Result<MeasureOptions<'g>, String> {
+) -> Result<(RenderOptions<'g>, Option<PageOptions>), String> {
   let (viewport, page) = options.geometry()?;
+  let stylesheet = stylesheet(warnings, cache, options.css.take(), Vec::new())
+    .map_err(|error| error.to_string())?;
+  let document = RenderOptions::builder()
+    .viewport(viewport)
+    .fonts(fonts)
+    .node(node)
+    .stylesheet(stylesheet)
+    .images(decode_images(
+      warnings,
+      cache,
+      &options.images.take().unwrap_or_default(),
+    ))
+    .grapheme_images(options.grapheme_images.take().unwrap_or_default())
+    .cache(cache.clone())
+    .font_families(options.font_families.take().map(FontFamily::from_names))
+    .lang(parse_lang(options.lang.as_deref()).map_err(|error| error.to_string())?)
+    .build();
 
-  Ok(MeasureOptions {
-    viewport,
-    fonts,
-    node,
-    stylesheet: stylesheet(warnings, cache, options.css, Vec::new())
-      .map_err(|error| error.to_string())?,
-    images: decode_images(warnings, cache, &options.images.unwrap_or_default()),
-    grapheme_images: options.grapheme_images.unwrap_or_default(),
-    cache: cache.clone(),
-    page,
-    font_families: options.font_families.map(FontFamily::from_names),
-    lang: parse_lang(options.lang.as_deref()).map_err(|error| error.to_string())?,
-  })
+  Ok((document, page))
 }

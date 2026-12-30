@@ -1,16 +1,10 @@
 import {
-  callWithDispatcher,
-  enterContext,
+  expandElement,
   getElementChildren,
   type RenderEnv,
 } from "../../../takumi-helpers/src/jsx/dispatcher";
-import {
-  componentRenderer,
-  isReactForwardRef,
-  isReactMemo,
-  isValidElement,
-} from "../../../takumi-helpers/src/jsx/utils";
-import { isEscapedHtml, resolveEscapedHtml } from "../../../takumi-bindings-js/src/escaped-html";
+import { isFragmentLike, isValidElement } from "../../../takumi-helpers/src/jsx/utils";
+import { isEscapedHtml, resolveEscapedHtml } from "../../../takumi-helpers/src/jsx/escaped-html";
 
 function isIterable(value: object): value is Iterable<unknown> {
   return Symbol.iterator in value;
@@ -38,20 +32,16 @@ export async function markup(
     return value;
   }
 
-  const component = (children: unknown) => ({ type: "Component", props: { children } });
-  const entered = enterContext(value, env);
-  if (entered) {
-    return component(await markup(entered.children, { ...env, contexts: entered.contexts }));
+  // A fragment stays out of the way of the text beside it, so it leaves its children bare.
+  const expanded = isFragmentLike(value) ? undefined : expandElement(value, env);
+
+  if (expanded) {
+    const children = await markup(expanded.children, { ...env, contexts: expanded.contexts });
+
+    return { type: "Component", props: { children } };
   }
-  let type: unknown = value.type;
-  while (isReactMemo(type)) {
-    type = type.type;
-  }
-  const forward = isReactForwardRef(type) ? type : undefined;
-  const call = forward ? (props: unknown) => forward.render(props, null) : componentRenderer(type);
-  if (call) {
-    return component(await markup(await callWithDispatcher(call, value.props, env), env));
-  }
+
+  const { type } = value;
   const children = await markup(getElementChildren(value), env);
   return typeof type === "string"
     ? { type, props: { ...Object(value.props), children } }

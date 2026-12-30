@@ -6,7 +6,7 @@ use takumi::{
   prelude::{FontOverride, FontResource, Fonts, GenericFamily, Node, RenderOptions, Viewport},
   render,
 };
-use takumi_core::paint_tree::{PaintTreeOptions, paint_tree};
+use takumi_core::paint_tree::paint_tree;
 
 mod common;
 
@@ -99,7 +99,7 @@ fn bench_paint_tree(c: &mut Criterion) {
       |node| {
         black_box(
           paint_tree(
-            PaintTreeOptions::builder()
+            RenderOptions::builder()
               .viewport(Viewport::new((1200, 1600)))
               .node(node)
               .fonts(&fonts)

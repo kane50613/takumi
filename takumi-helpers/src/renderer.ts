@@ -5,6 +5,8 @@ import {
   LIST_MARKER_CHARACTERS,
   subsetFonts,
 } from "./fonts";
+import type { FetchOptions } from "./fetch";
+import type { JsonSource as SharedJsonSource } from "./node-source";
 import type { CacheMode } from "./types";
 import { unicodeRangeOf } from "./unicode-range";
 
@@ -13,7 +15,9 @@ export { fontFromUrl } from "./fonts";
 export { getEmojiUrl } from "./emoji-set";
 export { shownUrl } from "./fetch";
 export { defaultStore } from "./fetch/store";
-export { type JsonSource, toNativeSource } from "./node-source";
+export { type JsonSource as SharedJsonSource, toJsonSource, toNativeSource } from "./node-source";
+export { type EscapedHtml, isEscapedHtml, resolveEscapedHtml } from "./jsx/escaped-html";
+export { unicodeRangeOf } from "./unicode-range";
 
 /**
  * Shared wrapper primitives for the `@takumi-rs/core` (napi) and `@takumi-rs/wasm` renderer
@@ -93,47 +97,57 @@ export type ImageSource = {
  * A font family produced by `registerFont`. Only `name` is read here; backends keep the full type.
  *
  * @internal
- * @deprecated Will be removed in v3.
  */
-export type RegisteredFamilyLike = { name: string };
+export type SharedFamily = { name: string };
+
+/** How a render treats a font of its `fonts` list. */
+type FontPolicy = {
+  /**
+   * `"none"` lets the font go once the render that loaded it settles, though a render still uses
+   * one the renderer already holds. `registerFont` keeps a font whatever this says.
+   * @default "auto"
+   */
+  cache?: CacheMode;
+  /**
+   * Lets the render go on without the font when it fails to download or decode, as `@font-face`
+   * moves on past a failed `src`. `registerFont` rejects whatever this says.
+   * @default false
+   */
+  optional?: boolean;
+};
 
 /**
  * A font to register. Either a URL string (fetched on demand, with name/weight/style read from the
  * file), raw bytes, or a descriptor with a lazy `data()` loader.
- *
- * @internal
- * @deprecated Will be removed in v3.
  */
-export type FontLoader =
+export type SharedFontLoader =
   | string
-  | Font
-  | (Omit<FontDetails, "data"> & {
-      data: () => Promise<FontDetails["data"]> | FontDetails["data"];
-      /** @deprecated Use `unicodeRange`. */
-      ranges?: [number, number][];
-    } & ({ key: string } | { name: string }));
+  | ByteBuf
+  | (FontDetails & FontPolicy)
+  | (Omit<FontDetails, "data"> &
+      FontPolicy & {
+        data: () => Promise<FontDetails["data"]> | FontDetails["data"];
+        /** @deprecated Use `unicodeRange`. */
+        ranges?: [number, number][];
+      } & ({ key: string } | { name: string }));
 
 /**
  * @internal
- * @deprecated Will be removed in v3.
  */
-export type ImageLoader = Omit<ImageSource, "data"> & {
+export type SharedImageLoader = Omit<ImageSource, "data"> & {
   data: ImageSource["data"] | (() => ImageSource["data"] | Promise<ImageSource["data"]>);
 };
 
 /**
  * Images for a render: pre-fetched entries, or a group with a decode-cache default.
- *
- * @internal
- * @deprecated Will be removed in v3.
  */
-export type ImagesInput =
-  | ImageLoader[]
+export type SharedImagesInput =
+  | SharedImageLoader[]
   | {
       /** Pre-fetched entries, same as the array form. */
-      sources?: ImageLoader[];
+      sources?: SharedImageLoader[];
       /** Decode-cache default for every image this render; a source's own `cache` wins. */
-      cache?: NonNullable<ImageLoader["cache"]>;
+      cache?: NonNullable<SharedImageLoader["cache"]>;
     };
 
 /**
@@ -142,9 +156,8 @@ export type ImagesInput =
  * `lossless` takes precedence over `quality`. Omitting both encodes losslessly.
  *
  * @internal
- * @deprecated Will be removed in v3.
  */
-export type OutputFormatOptions =
+export type SharedOutputFormat =
   | { format?: "png" }
   | { format: "jpeg"; quality?: number }
   | { format: "webp"; quality?: number; lossless?: boolean }
@@ -156,9 +169,8 @@ export type OutputFormatOptions =
  * precedence over `quality`. Omitting both encodes losslessly.
  *
  * @internal
- * @deprecated Will be removed in v3.
  */
-export type AnimationOutputFormatOptions =
+export type SharedAnimationOutputFormat =
   | { format?: "webp"; quality?: number; lossless?: boolean }
   | { format: "apng" }
   | { format: "gif" };
@@ -170,9 +182,9 @@ export type AnimationOutputFormatOptions =
  * @deprecated Will be removed in v3.
  */
 export type RenderExtras = {
-  fonts?: FontLoader[] | Promise<FontLoader[]>;
+  fonts?: SharedFontLoader[] | Promise<SharedFontLoader[]>;
   signal?: AbortSignal;
-  images?: ImagesInput;
+  images?: SharedImagesInput;
 };
 
 /**
@@ -185,7 +197,7 @@ export type BackendRenderOptions<TInternal> = Omit<
   TInternal,
   "images" | "format" | "quality" | "lossless"
 > &
-  OutputFormatOptions &
+  SharedOutputFormat &
   RenderExtras;
 
 /**
@@ -198,7 +210,7 @@ export type BackendAnimationOptions<TInternal> = Omit<
   TInternal,
   "images" | "format" | "quality" | "lossless"
 > &
-  AnimationOutputFormatOptions &
+  SharedAnimationOutputFormat &
   RenderExtras;
 
 /**
@@ -209,7 +221,8 @@ export type BackendAnimationOptions<TInternal> = Omit<
  */
 export type BackendSvgOptions<TInternal> = Omit<TInternal, "images"> & RenderExtras;
 
-function isBuffer(data: unknown): data is ByteBuf {
+/** @internal */
+export function isBuffer(data: unknown): data is ByteBuf {
   return (
     data instanceof Uint8Array ||
     data instanceof ArrayBuffer ||
@@ -217,12 +230,19 @@ function isBuffer(data: unknown): data is ByteBuf {
   );
 }
 
-// The native binding copies bare ArrayBuffers but passes typed-array views zero-copy.
-function asView(data: ByteBuf): Uint8Array {
+/**
+ * The native binding copies bare ArrayBuffers but passes typed-array views zero-copy.
+ *
+ * @internal
+ */
+export function asView(data: ByteBuf): Uint8Array {
   return data instanceof ArrayBuffer ? new Uint8Array(data) : data;
 }
 
-function extractFontBuffer(font: Exclude<FontLoader, string>) {
+/** @internal */
+export function extractFontBuffer(
+  font: Exclude<SharedFontLoader, string>,
+): FontDetails["data"] | Promise<FontDetails["data"]> {
   if (isBuffer(font)) {
     return font;
   }
@@ -234,9 +254,19 @@ function extractFontBuffer(font: Exclude<FontLoader, string>) {
   return font.data();
 }
 
-const toLoader = (font: FontLoader) => (typeof font === "string" ? fontFromUrl(font) : font);
+/**
+ * `font` with a URL string turned into a loader that downloads it with `fetch`.
+ *
+ * @internal
+ */
+export const toLoader = (
+  font: SharedFontLoader,
+  fetch?: FetchOptions,
+): Exclude<SharedFontLoader, string> =>
+  typeof font === "string" ? fontFromUrl(font, fetch) : font;
 
-function createFontKey(font: Exclude<FontLoader, string>): string | ByteBuf {
+/** @internal */
+export function createFontKey(font: Exclude<SharedFontLoader, string>): string | ByteBuf {
   if (isBuffer(font)) {
     return font;
   }
@@ -252,8 +282,12 @@ function createFontKey(font: Exclude<FontLoader, string>): string | ByteBuf {
   return font.data;
 }
 
-/** The face descriptors `font` registers under, which a key must include to keep each face. */
-function faceKey(font: Exclude<FontLoader, string | ByteBuf>): string {
+/**
+ * The face descriptors `font` registers under, which a key must include to keep each face.
+ *
+ * @internal
+ */
+export function faceKey(font: Exclude<SharedFontLoader, string | ByteBuf>): string {
   const ranges = unicodeRangeOf(font)
     .map(([start, end]) => `${start}-${end}`)
     .join(",");
@@ -268,12 +302,11 @@ function faceKey(font: Exclude<FontLoader, string | ByteBuf>): string {
 }
 
 /**
- * Normalize an {@link ImagesInput} into concrete, deduped {@link ImageSource} entries.
+ * Normalize an {@link SharedImagesInput} into concrete, deduped {@link ImageSource} entries.
  *
  * @internal
- * @deprecated Will be removed in v3.
  */
-export async function resolveImageLoaders(images: ImagesInput): Promise<ImageSource[]> {
+export async function resolveSharedImages(images: SharedImagesInput): Promise<ImageSource[]> {
   const { sources = [], cache } = Array.isArray(images) ? { sources: images } : images;
   const bySrc = new Map(sources.map((image) => [image.src, image]));
 
@@ -286,6 +319,73 @@ export async function resolveImageLoaders(images: ImagesInput): Promise<ImageSou
   );
 }
 
+// The bindings re-export the `Shared` names under their public ones, so a mark there would reach the
+// users of `@takumi-rs/core`. Only the names of this entry carry it.
+
+/**
+ * {@link SharedJsonSource} under its 2.x name.
+ *
+ * @internal
+ * @deprecated Will be removed in v3.
+ */
+export type JsonSource = SharedJsonSource;
+
+/**
+ * {@link SharedFamily} under its 2.x name.
+ *
+ * @internal
+ * @deprecated Will be removed in v3.
+ */
+export type RegisteredFamilyLike = SharedFamily;
+
+/**
+ * {@link SharedFontLoader} under its 2.x name.
+ *
+ * @internal
+ * @deprecated Will be removed in v3.
+ */
+export type FontLoader = SharedFontLoader;
+
+/**
+ * {@link SharedImageLoader} under its 2.x name.
+ *
+ * @internal
+ * @deprecated Will be removed in v3.
+ */
+export type ImageLoader = SharedImageLoader;
+
+/**
+ * {@link SharedImagesInput} under its 2.x name.
+ *
+ * @internal
+ * @deprecated Will be removed in v3.
+ */
+export type ImagesInput = SharedImagesInput;
+
+/**
+ * {@link SharedOutputFormat} under its 2.x name.
+ *
+ * @internal
+ * @deprecated Will be removed in v3.
+ */
+export type OutputFormatOptions = SharedOutputFormat;
+
+/**
+ * {@link SharedAnimationOutputFormat} under its 2.x name.
+ *
+ * @internal
+ * @deprecated Will be removed in v3.
+ */
+export type AnimationOutputFormatOptions = SharedAnimationOutputFormat;
+
+/**
+ * {@link resolveSharedImages} under its 2.x name.
+ *
+ * @internal
+ * @deprecated Will be removed in v3.
+ */
+export const resolveImageLoaders: typeof resolveSharedImages = resolveSharedImages;
+
 /** How many times a render registers its fonts before it renders with whichever the backend still holds. */
 const REGISTER_ATTEMPTS = 3;
 
@@ -295,7 +395,7 @@ const REGISTER_ATTEMPTS = 3;
  * @internal
  * @deprecated Will be removed in v3.
  */
-export type FontBackend<TFamily extends RegisteredFamilyLike> = {
+export type FontBackend<TFamily extends SharedFamily> = {
   /** Registers a font under `key`; it is never released for space. */
   registerFont(font: Font, key: string): Awaitable<TFamily[]>;
   /** Registers a font a render's `fonts` list loaded under `key`, released for space past the budget. */
@@ -307,13 +407,13 @@ export type FontBackend<TFamily extends RegisteredFamilyLike> = {
 /**
  * Font registration shared by every backend: asks the backend whether it still holds a font before
  * loading it, loads a font once however many renders ask for it at the same time, and turns a set
- * of {@link FontLoader}s plus an {@link ImagesInput} into the `fontFamilies`/`images` the binding
+ * of {@link SharedFontLoader}s plus an {@link SharedImagesInput} into the `fontFamilies`/`images` the binding
  * expects. The backend keeps the fonts and releases them; this keeps no record of its own.
  *
  * @internal
  * @deprecated Will be removed in v3.
  */
-export class FontRegistry<TFamily extends RegisteredFamilyLike> {
+export class FontRegistry<TFamily extends SharedFamily> {
   private readonly loading = new Map<string, Promise<TFamily[]>>();
   /** A key for each buffer passed as a font, since the backend only takes string keys. */
   private readonly bufferKeys = new WeakMap<ByteBuf, string>();
@@ -325,7 +425,7 @@ export class FontRegistry<TFamily extends RegisteredFamilyLike> {
    * Registers one font unless the backend still holds it. A `pinned` font, as `registerFont`
    * registers, is never released for space.
    */
-  async register(font: FontLoader, pinned = true): Promise<TFamily[]> {
+  async register(font: SharedFontLoader, pinned = true): Promise<TFamily[]> {
     const loader = toLoader(font);
     const key = this.keyOf(loader);
     const held = this.backend.cachedFonts(key, pinned);
@@ -358,7 +458,7 @@ export class FontRegistry<TFamily extends RegisteredFamilyLike> {
     return load;
   }
 
-  private keyOf(loader: Exclude<FontLoader, string>) {
+  private keyOf(loader: Exclude<SharedFontLoader, string>) {
     const key = createFontKey(loader);
 
     if (typeof key === "string") {
@@ -390,13 +490,13 @@ export class FontRegistry<TFamily extends RegisteredFamilyLike> {
    * wins over the registered set.
    */
   async resolveResources<T>(
-    fonts: FontLoader[] | undefined,
-    images: ImagesInput | undefined,
+    fonts: SharedFontLoader[] | undefined,
+    images: SharedImagesInput | undefined,
     fontFamilies: string[] | undefined,
     use: (resources: { images?: ImageSource[]; fontFamilies?: string[] }) => Awaitable<T>,
   ): Promise<T> {
-    const resolvedImages = images ? await resolveImageLoaders(images) : undefined;
-    const loaders = fonts?.map(toLoader) ?? [];
+    const resolvedImages = images ? await resolveSharedImages(images) : undefined;
+    const loaders = fonts?.map((font) => toLoader(font)) ?? [];
 
     for (let attempt = 1; ; attempt++) {
       const families = await Promise.all(loaders.map((loader) => this.register(loader, false)));
@@ -440,7 +540,7 @@ export type ResolvedRenderOptions<TOptions> = Omit<
  */
 export async function withRenderInput<
   TOptions extends RenderExtras & { fontFamilies?: string[] },
-  TFamily extends RegisteredFamilyLike,
+  TFamily extends SharedFamily,
   TResult,
 >(
   registry: FontRegistry<TFamily>,

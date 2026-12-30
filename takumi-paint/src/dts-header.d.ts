@@ -9,6 +9,7 @@ import type {
   Node,
   RendererOptions,
 } from "@takumi-rs/helpers";
+import type { BoxNode, ImageNode, PaintNode, TextNode, TextRun } from "../src/tree";
 
 export type {
   CacheMode,
@@ -336,22 +337,7 @@ export type Glyph = {
   readonly cluster?: number;
 };
 
-export type RawTextRun = {
-  readonly text: string;
-  readonly element?: ElementInfo;
-  readonly x: number;
-  readonly y: number;
-  readonly width: number;
-  readonly line: number;
-  readonly ascent: number;
-  readonly descent: number;
-  readonly font: number;
-  readonly fontSize: number;
-  readonly lineHeight: number;
-  readonly letterSpacing: number;
-  readonly glyphs: readonly Glyph[];
-  readonly transform?: Matrix;
-};
+export type RawTextRun = Omit<TextRun, "font" | "outlines"> & { readonly font: number };
 
 export type RawFont = {
   readonly family?: string;
@@ -362,32 +348,25 @@ export type RawFont = {
   readonly faceIndex: number;
 };
 
-type RawNodeBase = {
+/** A node with the ones around it named by index, and its glyph runs too. */
+type RawNode<T extends PaintNode> = Omit<
+  T,
+  "children" | "drawables" | "effects" | "element" | "outline" | "parent" | "runs"
+> & {
   readonly id: number;
   readonly parent?: number;
   readonly element?: ElementInfo;
-  readonly transform: Matrix;
-  readonly width: number;
-  readonly height: number;
-  readonly bounds: Rect;
   readonly drawables: readonly RawDrawable[];
   readonly children: readonly number[];
 };
 
 export type RawPaintNode =
-  | (RawNodeBase & {
-      readonly type: "box";
-      readonly contentBox: Rect;
+  | (RawNode<BoxNode> & {
       readonly outline: readonly RawDrawable[];
       readonly effects?: RawEffects;
-      readonly overflowClip?: Shape;
     })
-  | (RawNodeBase & {
-      readonly type: "text";
-      readonly textAlign: "left" | "right" | "center" | "justify";
-      readonly runs: readonly RawTextRun[];
-    })
-  | (RawNodeBase & { readonly type: "image"; readonly image: ImageSource });
+  | (RawNode<TextNode> & { readonly runs: readonly RawTextRun[] })
+  | RawNode<ImageNode>;
 
 export type RawPaintStep =
   | { readonly type: "draw"; readonly node: number; readonly part: "drawables" | "outline" }

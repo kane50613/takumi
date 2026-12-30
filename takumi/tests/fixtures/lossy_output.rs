@@ -23,9 +23,8 @@ fn psnr(source: &[u8], decoded: &[u8]) -> f64 {
   10.0 * (255.0 * 255.0 / (squared / count as f64)).log10()
 }
 
-/// A photo under white text, encoded as lossy WebP at the default quality and read back.
 #[test]
-fn webp_lossy_output() {
+fn lossy_output() {
   let node = Node::container([
     Node::image(PHOTO).with_tw(
       "absolute inset-0 w-full h-full object-cover"
@@ -52,20 +51,20 @@ fn webp_lossy_output() {
       .build(),
   )
   .unwrap();
-  let mut encoded = Vec::new();
+  let quality = Quality::default();
 
-  write_image(
-    &image,
-    &mut encoded,
-    OutputFormat::WebP {
-      quality: Quality::default(),
-    },
-  )
-  .unwrap();
-  fs::write(generated_path("webp_lossy_output.webp"), &encoded).unwrap();
+  for (file, format) in [
+    ("jpeg_output.jpg", OutputFormat::Jpeg { quality }),
+    #[cfg(not(target_arch = "wasm32"))]
+    ("webp_lossy_output.webp", OutputFormat::WebP { quality }),
+  ] {
+    let mut encoded = Vec::new();
+    write_image(&image, &mut encoded, format).unwrap();
+    fs::write(generated_path(file), &encoded).unwrap();
 
-  let (width, height, decoded) = decode_rgba(&encoded);
-
-  assert_eq!((width, height), (image.width(), image.height()));
-  assert!(psnr(image.as_raw(), &decoded) > 35.0);
+    let (width, height, decoded) = decode_rgba(&encoded);
+    assert_eq!((width, height), (image.width(), image.height()), "{file}");
+    let ratio = psnr(image.as_raw(), &decoded);
+    assert!(ratio > 35.0, "{file}: {ratio} dB");
+  }
 }

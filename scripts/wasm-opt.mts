@@ -16,7 +16,8 @@ if (!wasmFile) {
 const build = extraFlags[0] === "--build";
 if (build) {
   extraFlags.shift();
-  // RUSTFLAGS overrides the target's SIMD setting. Leave short copies for wasm-copies.ts.
+  // RUSTFLAGS overrides the target's SIMD setting. The LLVM flag turns a
+  // copy of a known length into one `memory.copy` instead of a run of loads and stores.
   const flags = [
     process.env.RUSTFLAGS,
     "-Ctarget-feature=+simd128",

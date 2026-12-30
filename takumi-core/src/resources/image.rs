@@ -1195,6 +1195,8 @@ mod tests {
   use crate::{Fonts, viewport::Viewport};
 
   use super::*;
+  #[cfg(feature = "svg")]
+  use crate::context::RenderResources;
 
   /// `SvgSize` reads the root element only; the canvas of the laid out document and the intrinsic
   /// rules the backends used before must agree with it on every SVG in the repo.
@@ -1409,15 +1411,15 @@ mod tests {
   #[test]
   fn an_animation_drawn_twice_decodes_its_frame_once() {
     let apng = ImageSource::from_bytes(&encoded_apng(&[(0, 100), (1, 100)])).unwrap();
-    let host = BoxStyle::builder()
-      .fonts(Fonts::default().snapshot())
-      .sizing(
-        SizingContext::builder()
-          .viewport(Viewport::default())
-          .build(),
-      )
-      .cache(Cache::default())
-      .build();
+    let host = BoxStyle::root(
+      RenderResources::builder()
+        .fonts(Fonts::default().snapshot())
+        .cache(Cache::default())
+        .build(),
+      SizingContext::builder()
+        .viewport(Viewport::default())
+        .build(),
+    );
     let draw = |size, time_ms| match apng
       .render_for_layout(size, size, ImageScalingAlgorithm::Auto, time_ms, &host)
       .unwrap()
@@ -2008,14 +2010,14 @@ mod tests {
     let key = |svg: &str, fallbacks: &str| -> Result<Option<u64>, ImageError> {
       let source: SvgSource = svg.parse()?;
       let fallbacks = FontFamily::from_css_str(fallbacks).ok();
-      let host = BoxStyle::builder()
-        .fonts(fonts.snapshot_with_fallbacks(fallbacks.as_ref()))
-        .sizing(
-          SizingContext::builder()
-            .viewport(Viewport::new((4, 4)))
-            .build(),
-        )
-        .build();
+      let host = BoxStyle::root(
+        RenderResources::builder()
+          .fonts(fonts.snapshot_with_fallbacks(fallbacks.as_ref()))
+          .build(),
+        SizingContext::builder()
+          .viewport(Viewport::new((4, 4)))
+          .build(),
+      );
 
       Ok(
         source

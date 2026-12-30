@@ -114,12 +114,12 @@ impl GradientTile {
     mode: crate::style::BlendMode,
     clip: Option<MaskView<'_>>,
   ) {
-    super::blit::blit_paint_source_translation(
+    super::PaintSource::Gradient(self).blit(
       pixmap,
-      super::PaintSource::Gradient(self),
-      offset,
+      Point::new(offset.x as i32, offset.y as i32),
       mode,
       clip,
+      None,
     )
   }
 }
@@ -206,18 +206,18 @@ mod tests {
     style::{BlendMode, FromCssStr, ImageScalingAlgorithm, SizingContext},
     viewport::Viewport,
   };
-  use takumi_core::paint::SpreadMethod;
+  use takumi_core::{context::RenderResources, paint::SpreadMethod};
 
   fn context(size: Size<u32>, dither: bool) -> BoxStyle {
-    BoxStyle::builder()
-      .fonts(Fonts::default().snapshot())
-      .sizing(
-        SizingContext::builder()
-          .viewport(Viewport::new((size.width, size.height)))
-          .build(),
-      )
-      .dither_gradients(dither)
-      .build()
+    BoxStyle::root(
+      RenderResources::builder()
+        .fonts(Fonts::default().snapshot())
+        .dither_gradients(dither)
+        .build(),
+      SizingContext::builder()
+        .viewport(Viewport::new((size.width, size.height)))
+        .build(),
+    )
   }
 
   fn tile(css: &str, size: Size<u32>, dither: bool) -> GradientTile {
@@ -451,65 +451,53 @@ mod tests {
     assert!(css.iter().all(|&pixel| pixel == [128, 0, 128, 255]));
   }
 
-  /// Display P3 converts through skcms' curves and matrices, as Skia's `SkColorSpaceXformSteps`
-  /// does, which matches pixels Chrome paints for the dithered gradient.
+  /// Pixels Chrome paints for dithered gradients in other color spaces.
   #[test]
-  fn display_p3_converts_through_skcms() {
-    let css = tile_pixels(&tile(
-      "linear-gradient(to right in display-p3, rgb(200 30 60), rgb(20 120 230))",
-      Size::new(256, 1),
-      true,
-    ));
+  fn color_spaces_convert_as_chrome_does() {
+    type Pixels = &'static [(usize, [u8; 4])];
+    let cases: [(&str, Pixels); 3] = [
+      // Skcms' curves and matrices, as in Skia's `SkColorSpaceXformSteps`.
+      (
+        "display-p3, rgb(200 30 60), rgb(20 120 230)",
+        &[
+          (83, [153, 68, 118, 255]),
+          (102, [141, 74, 130, 255]),
+          (217, [65, 109, 205, 255]),
+          (226, [57, 111, 211, 255]),
+          (238, [45, 115, 218, 255]),
+        ],
+      ),
+      // LCH turns its hue with the raster pipeline's polynomial `sin_` and `cos_`.
+      (
+        "lch, rgb(200 30 60), rgb(20 120 230)",
+        &[
+          (3, [201, 29, 64, 255]),
+          (17, [204, 22, 76, 255]),
+          (30, [205, 17, 86, 255]),
+          (38, [205, 16, 94, 255]),
+        ],
+      ),
+      // Blink's `InterpolateColors` leaves gray's hue missing below
+      // `kAchromaticChromaThresholdLch`, so a hint toward gray keeps the red's hue.
+      (
+        "lch, rgb(200 30 60), 30%, gray",
+        &[
+          (20, [188, 65, 73, 255]),
+          (40, [180, 79, 81, 255]),
+          (60, [175, 87, 88, 255]),
+          (100, [164, 99, 98, 255]),
+          (150, [153, 111, 109, 255]),
+        ],
+      ),
+    ];
 
-    for (x, chrome) in [
-      (83, [153, 68, 118, 255]),
-      (102, [141, 74, 130, 255]),
-      (217, [65, 109, 205, 255]),
-      (226, [57, 111, 211, 255]),
-      (238, [45, 115, 218, 255]),
-    ] {
-      assert_eq!(css[x], chrome, "{x}");
-    }
-  }
+    for (arguments, pixels) in cases {
+      let css = format!("linear-gradient(to right in {arguments})");
+      let painted = tile_pixels(&tile(&css, Size::new(256, 1), true));
 
-  /// LCH turns its hue with the raster pipeline's polynomial `sin_` and `cos_`, which matches pixels
-  /// Chrome paints for the dithered gradient.
-  #[test]
-  fn lch_turns_hue_with_the_pipeline_sine() {
-    let css = tile_pixels(&tile(
-      "linear-gradient(to right in lch, rgb(200 30 60), rgb(20 120 230))",
-      Size::new(256, 1),
-      true,
-    ));
-
-    for (x, chrome) in [
-      (3, [201, 29, 64, 255]),
-      (17, [204, 22, 76, 255]),
-      (30, [205, 17, 86, 255]),
-      (38, [205, 16, 94, 255]),
-    ] {
-      assert_eq!(css[x], chrome, "{x}");
-    }
-  }
-
-  /// Blink's `InterpolateColors` leaves gray's hue missing below `kAchromaticChromaThresholdLch`, so
-  /// a hint toward gray keeps the red's hue, as Chrome paints it.
-  #[test]
-  fn a_hint_toward_gray_keeps_the_other_hue() {
-    let css = tile_pixels(&tile(
-      "linear-gradient(to right in lch, rgb(200 30 60), 30%, gray)",
-      Size::new(256, 1),
-      true,
-    ));
-
-    for (x, chrome) in [
-      (20, [188, 65, 73, 255]),
-      (40, [180, 79, 81, 255]),
-      (60, [175, 87, 88, 255]),
-      (100, [164, 99, 98, 255]),
-      (150, [153, 111, 109, 255]),
-    ] {
-      assert_eq!(css[x], chrome, "{x}");
+      for &(x, chrome) in pixels {
+        assert_eq!(painted[x], chrome, "{css} at {x}");
+      }
     }
   }
 

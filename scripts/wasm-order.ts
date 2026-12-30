@@ -1,4 +1,3 @@
-import { shareCopies } from "./wasm-copies";
 import { nameLocals } from "./wasm-locals";
 import { WasmModule, splitNames } from "./wasm-module";
 
@@ -118,21 +117,15 @@ export function rewriteForCompression(input: Uint8Array) {
     throw new Error("the module does not survive being read and written back");
   }
 
-  const count = module.bodies.length;
-  shareCopies(module);
-  if (module.bodies.length === count) {
-    throw new Error("no short memory copies were shared");
-  }
   const aligned = new WasmModule(module.write({ alignment: () => 0 }));
   const renamed = new WasmModule(aligned.write({ locals: nameLocals(aligned) }));
   const order = similarityOrder(renamed.shapes());
+  const same = (a: WasmModule, b: WasmModule) =>
+    a.bodies.every((body, i) => Buffer.compare(body, b.bodies[i] ?? new Uint8Array()) === 0);
+
   if (
-    aligned.bodies.every(
-      (body, i) => Buffer.compare(body, module.bodies[i] ?? new Uint8Array()) === 0,
-    ) ||
-    renamed.bodies.every(
-      (body, i) => Buffer.compare(body, aligned.bodies[i] ?? new Uint8Array()) === 0,
-    ) ||
+    same(aligned, module) ||
+    same(renamed, aligned) ||
     order.every((index, i) => index === i) ||
     new Set(order).size !== renamed.bodies.length
   ) {

@@ -74,6 +74,14 @@ export function componentRenderer(type: unknown): ((props: unknown) => ReactNode
     };
   }
 
+  if (isReactMemo(type)) {
+    return componentRenderer(type.type);
+  }
+
+  if (isReactForwardRef(type)) {
+    return (props) => type.render(props, null);
+  }
+
   return isFunctionComponent(type) ? type : undefined;
 }
 
@@ -105,7 +113,7 @@ function hasReactMarker(type: unknown, marker: symbol): type is { $$typeof: symb
   );
 }
 
-export function isReactForwardRef(type: unknown): type is ForwardRefComponent {
+function isReactForwardRef(type: unknown): type is ForwardRefComponent {
   return (
     hasReactMarker(type, REACT_FORWARD_REF_TYPE) &&
     "render" in type &&

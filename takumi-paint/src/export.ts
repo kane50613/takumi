@@ -4,7 +4,6 @@ import {
   type DocumentInput,
   type DocumentOptions,
   type JsonSource,
-  lazy,
   needsArgs,
   Prepared,
   type PrepareImagesInput,
@@ -29,17 +28,20 @@ import initWasm, {
   type RendererOptions,
   type SyncInitInput,
 } from "../pkg/takumi_paint_wasm";
-import { optionNames } from "./options";
-import { type PaintTree, PaintTreeView } from "./tree";
+import { names } from "./options";
+import { linkTree, type PaintTree } from "./tree";
 
-export type { FontLoader, ImagesInput, PrepareImagesInput } from "@takumi-rs/bindings-js";
-export type {
-  DefaultFallbacksOptions,
-  Fallback,
-  FallbackAsset,
-  FallbacksLoader,
+export {
+  type DefaultFallbacksOptions,
+  defaultFallbacks,
+  type Fallback,
+  type FallbackAsset,
+  type FallbacksLoader,
+  type FontLoader,
+  type ImagesInput,
+  Prepared,
+  type PrepareImagesInput,
 } from "@takumi-rs/bindings-js";
-export { defaultFallbacks, Prepared } from "@takumi-rs/bindings-js";
 export type {
   BlendMode,
   CacheMode,
@@ -139,7 +141,7 @@ export class Painter extends WasmRenderer<RegisteredFamily, PainterInternal> {
     node: NodeInput,
     options: WithPromisedFonts<PrepareOptions> = {},
   ): Promise<PreparedSource> {
-    warnUnknownOptions("prepare", options, optionNames);
+    warnUnknownOptions("prepare", options, names);
 
     return this.read(node, options, prepareSource);
   }
@@ -154,7 +156,7 @@ export class Painter extends WasmRenderer<RegisteredFamily, PainterInternal> {
     node: PreparedSource | NodeInput,
     options: WithPromisedFonts<PaintOptions> = {},
   ): Promise<PaintTree> {
-    warnUnknownOptions("paint", options, optionNames);
+    warnUnknownOptions("paint", options, names);
 
     const prepared = node instanceof Prepared ? node : await this.read(node, options, readSource);
     const { inner, fonts } = await this.ready();
@@ -165,7 +167,7 @@ export class Painter extends WasmRenderer<RegisteredFamily, PainterInternal> {
       (native, opts) => inner.paint(native, opts),
     );
 
-    return new PaintTreeView(painted.tree(), painted);
+    return linkTree(painted.tree(), painted);
   }
 
   private async read(
@@ -187,28 +189,10 @@ export class Painter extends WasmRenderer<RegisteredFamily, PainterInternal> {
   }
 }
 
-const shared = lazy(() => new Painter());
+const shared = new Painter();
 
-/** Prepares with a lazily created shared {@link Painter}. */
-export function prepare(
-  node: NodeInput,
-  options?: WithPromisedFonts<PrepareOptions>,
-): Promise<PreparedSource> {
-  return shared().prepare(node, options);
-}
+/** Prepares with a shared {@link Painter}. */
+export const prepare: Painter["prepare"] = shared.prepare.bind(shared);
 
-/** Paints with a lazily created shared {@link Painter}. */
-export function paint(
-  document: PreparedSource,
-  options?: Pick<PaintOptions, "signal" | "onWarning">,
-): Promise<PaintTree>;
-export function paint(
-  node: NodeInput,
-  options?: WithPromisedFonts<PaintOptions>,
-): Promise<PaintTree>;
-export function paint(
-  node: PreparedSource | NodeInput,
-  options?: WithPromisedFonts<PaintOptions>,
-): Promise<PaintTree> {
-  return node instanceof Prepared ? shared().paint(node, options) : shared().paint(node, options);
-}
+/** Paints with a shared {@link Painter}. */
+export const paint: Painter["paint"] = shared.paint.bind(shared);

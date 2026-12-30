@@ -5,7 +5,7 @@ use crate::{
   layout::{
     constraint_space::{CacheSlot, ConstraintSpace},
     floats_utils::{Clear, Float},
-    length_utils::{LengthResolver, child_available_size, child_percentage_size, margins_for},
+    length_utils::{LengthResolver, child_percentage_size, margins_for},
     logical_rect::AvailableLogicalSize,
     min_max_sizes::{MinMaxSizes, MinMaxSizesResult},
     tree::LayoutTree,
@@ -25,13 +25,11 @@ pub(crate) fn block_min_max_sizes(
   let resolver = LengthResolver::new(space, style);
   // Blink's intrinsic fragment geometry: an indefinite inline size, and the block size the style
   // gives without content.
-  let available_size = child_available_size(
-    AvailableLogicalSize {
-      inline_size: None,
-      block_size: resolver.initial_block_size_for_fragment(None, None),
-    },
-    resolver.border_padding,
-  );
+  let available_size = AvailableLogicalSize {
+    inline_size: None,
+    block_size: resolver.initial_block_size_for_fragment(None, None),
+  }
+  .shrink(resolver.border_padding);
   let percentage_size = child_percentage_size(space, tree.is_anonymous(node), available_size);
   let mut sizes = MinMaxSizes::default();
   let mut depends_on_block_constraints = false;
