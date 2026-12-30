@@ -1,12 +1,18 @@
 //! Blink's [`InlineNodeData`](https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/core/layout/inline/inline_node_data.h),
 //! with `InlineItemsData` folded in.
 
-use std::{cell::RefCell, ops::Range, ptr, rc::Rc};
+use std::{
+  cell::{OnceCell, RefCell},
+  ops::Range,
+  ptr,
+  rc::Rc,
+};
 
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 
 use super::{
+  inline_box_state::TextLineHeight,
   inline_break_token::BreakTokenStyle,
   inline_item::{InlineItem, InlineItemType, InlineItems, LayoutObject},
   inline_item_result::HyphenResult,
@@ -15,6 +21,7 @@ use super::{
 };
 use crate::{
   context::BoxStyle,
+  fonts::shaping::run_segmenter::RunSegmenterRange,
   fonts::{font_height::FontHeight, shaping::shape_result::ShapeResult},
   layout_unit::LayoutUnit,
   style::Direction as TextDirection,
@@ -29,38 +36,55 @@ use crate::{
 #[derive(Default)]
 pub(crate) struct InlineData<'c> {
   data: Option<Rc<InlineNodeData<'c>>>,
-  line: Option<(LayoutUnit, FontHeight)>,
+  measured: bool,
 }
 
 impl<'c> InlineData<'c> {
   /// Keep the measured line with the items that supplied its metrics until the cell is laid out.
   pub(crate) fn measure_line(&mut self, node: InlineNode<'c>) {
-    self.line = self
+    self.measured = self
       .data
       .as_deref()
-      .and_then(|data| node.unbroken_line(data));
+      .is_some_and(|data| node.unbroken_line(data).is_some());
+    if self.measured
+      && let Some(data) = self.data.as_deref()
+    {
+      data.breaks.borrow_mut().take();
+    }
   }
 
   /// The width and height of the text on one line, when it is all the box holds.
   pub(crate) fn unbroken_line(&self) -> Option<(LayoutUnit, FontHeight)> {
-    self.line
+    if !self.measured {
+      return None;
+    }
+    let line = self.data.as_ref()?.line.get()?;
+    Some((line.width, line.metrics))
   }
 
   /// A measured cell still needs its items until layout takes the line.
   #[cfg(feature = "fragmentation")]
   pub(crate) fn can_release(&self) -> bool {
-    self.data.is_some() && self.line.is_none()
+    self.data.is_some() && !self.measured
   }
 
   /// The prepared items of `node`, kept for its next layout.
   pub(crate) fn prepare(&mut self, node: InlineNode<'c>) -> Rc<InlineNodeData<'c>> {
-    self.line = None;
+    self.measured = false;
     Rc::clone(
       self
         .data
         .get_or_insert_with(|| Rc::new(node.prepare_layout())),
     )
   }
+}
+
+#[derive(Debug)]
+pub(super) struct TextLine {
+  pub(super) width: LayoutUnit,
+  pub(super) metrics: FontHeight,
+  pub(super) top: LayoutUnit,
+  pub(super) height: TextLineHeight,
 }
 
 /// The work that successive line breaking passes share for one set of inline items.
@@ -72,12 +96,74 @@ pub(super) struct LineBreakCache {
   pub(super) resumed_tabs: Option<(usize, Rc<ShapeResult>)>,
 }
 
+/// A run keeps its shape when a narrower layout needs the line breaker.
+#[derive(Debug)]
+pub(crate) enum Items<'c> {
+  Collected(InlineItems<'c>),
+  Text {
+    run: (LayoutObject<'c>, Rc<ShapeResult>),
+    wrapped: OnceCell<InlineItems<'c>>,
+  },
+}
+
+impl Default for Items<'_> {
+  fn default() -> Self {
+    Self::Collected(Vec::new())
+  }
+}
+
+impl<'c> From<InlineItems<'c>> for Items<'c> {
+  fn from(items: InlineItems<'c>) -> Self {
+    Self::Collected(items)
+  }
+}
+
+impl<'c> Items<'c> {
+  pub(super) fn plain(&self) -> Option<&(LayoutObject<'c>, Rc<ShapeResult>)> {
+    match self {
+      Self::Text { run, .. } => Some(run),
+      Self::Collected(_) => None,
+    }
+  }
+}
+
+impl<'c> std::ops::Deref for Items<'c> {
+  type Target = InlineItems<'c>;
+  fn deref(&self) -> &Self::Target {
+    match self {
+      Self::Collected(items) => items,
+      Self::Text {
+        run: (object, shape),
+        wrapped,
+      } => wrapped.get_or_init(|| {
+        let mut item = InlineItem::new(InlineItemType::Text, 0, shape.range.end, Some(*object));
+        item.shape_result = Some(Rc::clone(shape));
+        let range = RunSegmenterRange::latin(shape.range.end);
+        item.segment_data = Some((range.script, range.font_fallback_priority));
+        vec![item]
+      }),
+    }
+  }
+}
+
+impl std::ops::DerefMut for Items<'_> {
+  fn deref_mut(&mut self) -> &mut Self::Target {
+    match self {
+      Self::Collected(items) => items,
+      Self::Text { .. } => {
+        *self = Self::Collected(self.to_vec());
+        self.deref_mut()
+      }
+    }
+  }
+}
+
 /// Blink's `InlineNodeData`, without first-line items, SVG text, ruby, initial letters, or text
 /// emphasis.
 #[derive(Debug, Default)]
 pub(crate) struct InlineNodeData<'c> {
   pub(crate) text_content: String,
-  pub(crate) items: InlineItems<'c>,
+  pub(crate) items: Items<'c>,
   /// The runs of `text_content`, when it has more than one.
   pub(crate) segments: Option<InlineItemSegments>,
   pub(crate) has_non_orc_16bit: bool,
@@ -87,7 +173,8 @@ pub(crate) struct InlineNodeData<'c> {
   pub(crate) has_out_of_flow_positioned: bool,
   pub(crate) is_bisect_line_break_disabled: bool,
   pub(crate) is_score_line_break_disabled: bool,
-  pub(super) breaks: RefCell<LineBreakCache>,
+  pub(super) line: OnceCell<TextLine>,
+  pub(super) breaks: RefCell<Option<Box<LineBreakCache>>>,
   /// Where each paragraph after a line feed starts, and the direction its first strong character
   /// gives it, for `unicode-bidi: plaintext`.
   pub(crate) plaintext_paragraphs: Vec<(usize, TextDirection)>,
@@ -96,6 +183,12 @@ pub(crate) struct InlineNodeData<'c> {
 }
 
 impl<'c> InlineNodeData<'c> {
+  pub(super) fn breaks(&self) -> std::cell::RefMut<'_, LineBreakCache> {
+    std::cell::RefMut::map(self.breaks.borrow_mut(), |cache| {
+      cache.get_or_insert_with(Box::default).as_mut()
+    })
+  }
+
   /// The base direction `unicode-bidi: plaintext` gives the paragraph `offset` is in, or none in
   /// the first paragraph, whose direction the block's bidi paragraph resolved.
   pub(crate) fn plaintext_paragraph_direction(&self, offset: usize) -> Option<TextDirection> {
@@ -108,8 +201,7 @@ impl<'c> InlineNodeData<'c> {
   /// The hyphen that ends a line of the box `context` styles.
   pub(crate) fn hyphen(&self, context: &BoxStyle) -> HyphenResult {
     self
-      .breaks
-      .borrow_mut()
+      .breaks()
       .hyphens
       .entry(ptr::from_ref(context))
       .or_insert_with(|| HyphenResult::new(context))
@@ -155,7 +247,7 @@ impl<'c> InlineNodeData<'c> {
   /// An iterator over the soft wrap opportunities of `text_content` under `options`, computed
   /// once.
   pub(crate) fn break_iterator(&self, options: BreakOptions) -> LineBreakIterator<'_> {
-    let cache = &mut self.breaks.borrow_mut().opportunities;
+    let cache = &mut self.breaks().opportunities;
     let breakable = match cache.iter().find(|(key, _)| *key == options) {
       Some((_, breaks)) => Rc::clone(breaks),
       None => {
@@ -220,7 +312,29 @@ mod tests {
   use std::rc::Rc;
 
   use super::{InlineData, InlineNode};
-  use crate::layout::{inline::testing::render_tree, node::Node};
+  use crate::layout::{
+    inline::testing::{read_lines, render_tree},
+    node::Node,
+  };
+
+  #[test]
+  fn a_fitting_run_needs_no_item_and_wraps_with_the_same_shape() {
+    let block = render_tree([Node::text("Ledger total")], "");
+    read_lines(block.root(), 400.0, |data, lines| {
+      assert_eq!(lines.len(), 1);
+      assert!(data.items.plain().is_some());
+      assert!(matches!(&data.items, super::Items::Text {wrapped,..} if wrapped.get().is_none()));
+    });
+    read_lines(block.root(), 65.0, |data, lines| {
+      assert!(lines.len() > 1);
+      let (_, shape) = data.items.plain().unwrap();
+      let super::Items::Text { wrapped, .. } = &data.items else {
+        panic!()
+      };
+      let item = &wrapped.get().unwrap()[0];
+      assert!(Rc::ptr_eq(shape, item.shape_result.as_ref().unwrap()));
+    });
+  }
 
   #[test]
   fn a_measured_line_uses_the_collapsed_text() {
@@ -236,6 +350,19 @@ mod tests {
       node.unbroken_text(&measured).unwrap().snapped_width()
     );
     assert!(Rc::ptr_eq(&measured, &inline.prepare(node)));
+  }
+
+  #[test]
+  fn an_unshared_measured_line_keeps_the_collapsed_run() {
+    let block = render_tree([Node::text("Ledger   total")], "");
+    let node = InlineNode::new(block.root());
+    let mut inline = InlineData::default();
+    let shape = Rc::clone(node.unbroken_text(&inline.prepare(node)).unwrap());
+    inline.measure_line(node);
+    assert!(inline.unbroken_line().is_some());
+    let laid_out = inline.prepare(node);
+    assert_eq!(laid_out.text_content, "Ledger total");
+    assert!(Rc::ptr_eq(&shape, node.unbroken_text(&laid_out).unwrap()));
   }
 
   #[test]

@@ -1,6 +1,10 @@
 //! Blink's [`InlineNode::ComputeMinMaxSizes`](https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/core/layout/inline/inline_node.cc),
 //! without initial letters, ruby, SVG text, or `max-content-sizing`.
 
+use crate::{
+  style::{LineBreak, WordBreak},
+  text::line_break_iterator::BreakOptions,
+};
 use std::rc::Rc;
 
 use super::{
@@ -8,12 +12,12 @@ use super::{
   inline_item::{InlineItemType, LayoutObject},
   inline_item_result::LineBoxStrut,
   inline_node::InlineNode,
-  inline_node_data::InlineNodeData,
+  inline_node_data::{InlineNodeData, TextLine},
   line_breaker::{AtomicInlineLayout, LineBreaker, LineBreakerMode},
   line_info::is_hanging_space,
 };
 use crate::{
-  fonts::{font_height::FontHeight, shaping::shape_result::ShapeResult},
+  fonts::shaping::shape_result::ShapeResult,
   layout::{
     constraint_space::ConstraintSpace,
     exclusions::layout_opportunity::LineLayoutOpportunity,
@@ -32,18 +36,25 @@ impl<'c> InlineNode<'c> {
     self,
     data: &'a InlineNodeData<'c>,
   ) -> Option<&'a Rc<ShapeResult>> {
+    if self
+      .block
+      .context
+      .style
+      .misc_inherited1_data
+      .text_indent
+      .amount
+      .may_be_nonzero()
+    {
+      return None;
+    }
+    if let Some((_, shape)) = data.items.plain() {
+      return shape.is_start_safe_to_break().then_some(shape);
+    }
     let [item] = data.items.as_slice() else {
       return None;
     };
-    let context = &self.block.get().context;
     if item.item_type != InlineItemType::Text
       || !item.is_normal_text()
-      || context
-        .style
-        .misc_inherited1_data
-        .text_indent
-        .amount
-        .may_be_nonzero()
       || !item
         .style()?
         .inherited_data
@@ -61,17 +72,24 @@ impl<'c> InlineNode<'c> {
   }
 
   /// The width and metrics of the line the same text fills, when nothing resizes or clamps it.
-  pub(super) fn unbroken_line(self, data: &InlineNodeData<'c>) -> Option<(LayoutUnit, FontHeight)> {
+  pub(super) fn unbroken_line<'a>(self, data: &'a InlineNodeData<'c>) -> Option<&'a TextLine> {
     let shape = self.unbroken_text(data)?;
     if self.should_apply_text_fit(data) || self.block.context.style.line_clamp().is_some() {
       return None;
     }
-    let mut state = InlineBoxState::new(&self.block.get().context);
-    state.compute_text_metrics(None);
-    if state.include_used_fonts {
-      state.accumulate_used_fonts(shape.run_fonts(), 1.0);
-    }
-    Some((shape.snapped_width(), state.metrics))
+    Some(data.line.get_or_init(|| {
+      let mut state = InlineBoxState::new(&self.block.get().context);
+      state.compute_text_metrics(None);
+      if state.include_used_fonts {
+        state.accumulate_used_fonts(shape.run_fonts(), 1.0);
+      }
+      TextLine {
+        width: shape.snapped_width(),
+        metrics: state.metrics,
+        top: state.text_top,
+        height: state.text_line_height(),
+      }
+    }))
   }
 
   /// Blink's `ComputeMinMaxSizes`.
@@ -80,6 +98,30 @@ impl<'c> InlineNode<'c> {
     items_data: &InlineNodeData<'c>,
     atomic_inline: &mut dyn AtomicInlineLayout<'c>,
   ) -> MinMaxSizes {
+    if let Some(shape) = self.unbroken_text(items_data)
+      && let Some(style) = items_data.items.plain().map_or_else(
+        || items_data.items[0].style(),
+        |(object, _)| Some(object.style()),
+      )
+    {
+      let rules = &style.misc_inherited_data;
+      let end = items_data.text_content.len();
+      if !style.inherited_data.text_wrap_mode.should_wrap_line()
+        || (rules.line_break != LineBreak::Anywhere
+          && rules.word_break != WordBreak::BreakWord
+          && !rules.overflow_wrap.is_anywhere()
+          && items_data
+            .break_iterator(BreakOptions::for_style(style, false))
+            .next_break_opportunity(1, end)
+            == end)
+      {
+        let width = shape.snapped_width().clamp_negative_to_zero();
+        return MinMaxSizes {
+          min_size: width,
+          max_size: width,
+        };
+      }
+    }
     let min_size =
       self.compute_content_size(items_data, LineBreakerMode::MinContent, atomic_inline);
     let max_size = match self.unbroken_text(items_data) {

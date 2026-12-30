@@ -65,7 +65,7 @@ impl ShapeCache {
     end: usize,
     direction: TextDirection,
     description: &FontDescription,
-    shape: impl FnOnce() -> ShapeResult,
+    shape: &dyn Fn() -> ShapeResult,
   ) -> Rc<ShapeResult> {
     if text.len() > Self::MAX_TEXT_LENGTH_OF_ENTRIES * 3
       || text.encode_utf16().count() > Self::MAX_TEXT_LENGTH_OF_ENTRIES
@@ -154,7 +154,7 @@ mod tests {
         1,
         TextDirection::Ltr,
         &font.description,
-        || ShapeResult::new(0..1, TextDirection::Ltr),
+        &|| ShapeResult::new(0..1, TextDirection::Ltr),
       )
     };
     let first: Vec<_> = fonts.iter().map(shape).collect();

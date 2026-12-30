@@ -945,7 +945,7 @@ impl<'c> InlineItemsBuilder<'c> {
 
     InlineNodeData {
       text_content,
-      items: self.items,
+      items: self.items.into(),
       has_non_orc_16bit,
       is_bidi_enabled,
       has_floats: self.has_floats,

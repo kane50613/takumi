@@ -372,7 +372,7 @@ impl NeedsCollector {
       grapheme_images.get(cluster).is_some()
     });
 
-    for item in &data.items {
+    for item in data.items.iter() {
       if item.item_type != InlineItemType::Text {
         continue;
       }

@@ -16,6 +16,17 @@ pub(crate) struct RunSegmenterRange {
   pub(crate) font_fallback_priority: FontFallbackPriority,
 }
 
+impl RunSegmenterRange {
+  pub(crate) fn latin(end: usize) -> Self {
+    Self {
+      start: 0,
+      end,
+      script: Script::Latin,
+      font_fallback_priority: FontFallbackPriority::Text,
+    }
+  }
+}
+
 /// Blink's `RunSegmenter`.
 pub(crate) struct RunSegmenter<'a> {
   buffer_size: usize,
