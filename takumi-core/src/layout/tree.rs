@@ -243,6 +243,11 @@ impl<'r> LayoutTree<'r> {
   #[cfg(target_family = "wasm")]
   pub(in crate::layout) const MAX_LAYOUT_DEPTH: usize = 256;
 
+  #[cfg(all(test, feature = "html", feature = "fragmentation"))]
+  pub(in crate::layout) fn layout_calls(&self) -> u64 {
+    Budget::layout(self.boxes.len()).remaining().unwrap() - self.work.remaining().unwrap()
+  }
+
   /// Each container query pass gets its own tree. Each page can lay out the same ancestors.
   pub(in crate::layout) fn begin_layout_call(&mut self) -> bool {
     if self.work.spend(1).is_err() {
