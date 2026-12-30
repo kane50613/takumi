@@ -130,13 +130,12 @@ impl<'a, 'w> Page<'a, 'w> {
     let stream_ref = sc.new_ref();
     let mut chunk = sc.new_chunk();
 
-    let page_stream = sc.compress(&stream.content);
     let mut content = chunk.stream(stream_ref, &[]);
 
     content.filter(Filter::FlateDecode);
     content.finish();
 
-    sc.output.stream(chunk, &page_stream);
+    sc.deflated(chunk, stream.content);
     let root_ref = sc.register_page(self.page_settings.surface_size().height);
     let mut chunk = sc.new_chunk();
     let mut page = chunk.page(root_ref);

@@ -14,7 +14,6 @@ use super::{
   simple_font_data::SimpleFontData,
 };
 use crate::{
-  diagnostics::{WarningKind, Warnings},
   resources::font::Fonts,
   style::{FontFamilyToken, GenericFamilyType},
 };
@@ -77,10 +76,12 @@ pub(crate) struct FontFallbackList {
   has_pending_faces: bool,
   /// A preset and an explicit request can share the list. Only the latter should warn.
   pub(crate) missing_monospace: bool,
+  /// The first family the key names, when no loaded face has it.
+  pub(crate) missing_family: Option<String>,
 }
 
 impl FontFallbackList {
-  pub(crate) fn new(fonts: &Fonts, key: &FontFallbackKey, warnings: &Warnings) -> Self {
+  pub(crate) fn new(fonts: &Fonts, key: &FontFallbackKey) -> Self {
     let simple_font_data = |face: FontPlatformData| {
       SimpleFontData::new(face, key.computed_size, key.specified_size).map(Rc::new)
     };
@@ -126,7 +127,7 @@ impl FontFallbackList {
 
     font_list.extend(standard);
 
-    let list = Self {
+    let mut list = Self {
       font_list,
       font_cache,
       shape_cache: ShapeCache::default(),
@@ -140,26 +141,22 @@ impl FontFallbackList {
         && fonts
           .missing_requested_families(key, false)
           .any(|family| family == "monospace"),
+      missing_family: None,
     };
 
-    Self::report_missing_families(
-      warnings,
-      fonts,
-      key,
-      list.primary_simple_font_data().as_deref(),
-    );
+    list.missing_family =
+      Self::missing_family(fonts, key, list.primary_simple_font_data().as_deref());
 
     list
   }
 
-  /// Logs the families `key` names that no loaded face has: the first, the one the style asks
-  /// for, as a warning, and the rest at debug level with the family text falls back to.
-  fn report_missing_families(
-    warnings: &Warnings,
+  /// The first family `key` names, the one the style asks for, when no loaded face has it. Logs
+  /// the later ones that miss at debug level with the family text falls back to.
+  fn missing_family(
     fonts: &Fonts,
     key: &FontFallbackKey,
     primary: Option<&SimpleFontData>,
-  ) {
+  ) -> Option<String> {
     let missing: Vec<&str> = fonts.missing_families(key).collect();
     // Blink reads `-apple-system` and `BlinkMacSystemFont` as `system-ui`, a generic family.
     let asks_for_first = matches!(
@@ -170,20 +167,11 @@ impl FontFallbackList {
             .iter()
             .any(|alias| name.eq_ignore_ascii_case(alias))
     );
-    let later = if asks_for_first {
-      warnings.push_once(("family", missing[0]), || {
-        WarningKind::UnresolvedFontFamily {
-          family: missing[0].to_owned(),
-        }
-      });
-
-      &missing[1..]
-    } else {
-      &missing[..]
-    };
+    let (first, later) = missing.split_at(usize::from(asks_for_first));
+    let first = first.first().map(|&family| family.to_owned());
 
     if later.is_empty() || !log::log_enabled!(target: "takumi::font", log::Level::Debug) {
-      return;
+      return first;
     }
 
     let used = primary
@@ -200,6 +188,7 @@ impl FontFallbackList {
       "no face is loaded for font-family {}, so text uses {used}",
       later.join(", ")
     );
+    first
   }
 
   /// Whether the registry the list resolved from holds a pending face.

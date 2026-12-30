@@ -4,7 +4,7 @@ use xxhash_rust::xxh3::xxh3_64;
 
 use crate::{
   context::{BoxStyle, RenderResources},
-  diagnostics::{WarningKind, Warnings},
+  diagnostics::WarningKind,
   layout::{
     needs::for_each_style_image,
     node::{ImageSourceInput, Node, NodeKind, is_image_reference},
@@ -32,20 +32,16 @@ const INTERACTION_PREFIXES: [&str; 9] = [
 /// Reports omissions to the render that owns the tree.
 #[doc(hidden)]
 pub fn report(boxes: &Boxes) {
-  report_to(boxes, boxes.root().context.resources.warnings());
-}
-
-fn report_to(boxes: &Boxes, warnings: &Warnings) {
   for node in boxes.root().descendants() {
-    unknown_classes(&node, warnings);
-    missing_images(&node, warnings);
+    unknown_classes(&node);
+    missing_images(&node);
     if let Some(canvas) = node.canvas_background() {
-      missing_images(&canvas, warnings);
+      missing_images(&canvas);
     }
   }
 }
 
-fn unknown_classes(tree_node: &LayoutBox, warnings: &Warnings) {
+fn unknown_classes(tree_node: &LayoutBox) {
   let Some(node) = tree_node.node.as_ref() else {
     return;
   };
@@ -67,25 +63,31 @@ fn unknown_classes(tree_node: &LayoutBox, warnings: &Warnings) {
       continue;
     }
 
-    warnings.push_once(("class", class), || WarningKind::UnknownUtility {
-      tw: tw.source().clone(),
-      index,
-      tag: tag(node),
-    });
+    context
+      .resources
+      .warnings()
+      .push_once(("class", class), || WarningKind::UnknownUtility {
+        tw: tw.source().clone(),
+        index,
+        tag: tag(node),
+      });
   }
 }
 
 /// The images the box names that nothing provides, so they never draw.
-fn missing_images(tree_node: &LayoutBox, warnings: &Warnings) {
+fn missing_images(tree_node: &LayoutBox) {
   let context = &tree_node.context;
   let node = tree_node.node.as_ref();
   let missing = |src: &str, property| {
     if is_unprovided(src, &context.resources) {
-      warnings.push_once(("image", src), || WarningKind::MissingImage {
-        src: src.into(),
-        property,
-        tag: node.and_then(tag),
-      });
+      context
+        .resources
+        .warnings()
+        .push_once(("image", src), || WarningKind::MissingImage {
+          src: src.into(),
+          property,
+          tag: node.and_then(tag),
+        });
     }
   };
 
@@ -93,9 +95,12 @@ fn missing_images(tree_node: &LayoutBox, warnings: &Warnings) {
     && let ImageSourceInput::Url(src) = &image.src
   {
     if src.is_empty() {
-      warnings.push_once("empty src", || WarningKind::EmptyImageSource {
-        tag: node.and_then(tag),
-      });
+      context
+        .resources
+        .warnings()
+        .push_once("empty src", || WarningKind::EmptyImageSource {
+          tag: node.and_then(tag),
+        });
     } else {
       missing(src, None);
     }
@@ -204,11 +209,10 @@ pub(crate) fn element(tag: Option<&str>) -> String {
 mod tests {
   use std::str::FromStr;
 
-  use super::report_to;
+  use super::report;
   #[cfg(feature = "html")]
   use crate::html::{FromHtmlOptions, from_html};
   use crate::{
-    diagnostics::Warnings,
     fonts::shaping::testing::GEIST_MONO,
     layout::{
       inline::testing::{render_root, render_tree},
@@ -225,7 +229,13 @@ mod tests {
   }
 
   fn warnings(tree: &Boxes) -> Vec<String> {
-    let ((), warnings) = Warnings::collect(|warnings| report_to(tree, warnings));
+    let root = tree.root();
+    let warnings = root.context.resources.warnings();
+
+    warnings.take();
+    report(tree);
+
+    let warnings = warnings.take();
 
     warnings.iter().map(ToString::to_string).collect()
   }

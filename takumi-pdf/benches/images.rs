@@ -33,7 +33,6 @@ fn render_html(fonts: &Fonts, images: &HashMap<Arc<str>, ImageSource>, html: &st
         )
         .page(PageOptions::A4)
         .build(),
-      &takumi_core::diagnostics::Warnings::empty(),
     )
     .expect("render pdf"),
   );
