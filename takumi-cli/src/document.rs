@@ -8,10 +8,9 @@ use takumi::{
   parse_html,
   prelude::{
     FontSource, Fonts, FromHtmlOptions, ImageSource, ImageSourceInput, Lang, Node, NodeKind,
-    ParsedHtml, StyleSheet, Viewport,
+    ParsedHtml, RenderOptions, StyleSheet, Viewport,
   },
 };
-use takumi_core::paint_tree::PaintTreeOptions;
 use url::Url;
 
 use crate::{
@@ -38,13 +37,14 @@ pub(crate) struct Document {
 }
 
 impl Document {
-  pub(crate) fn paint_options<'a>(
+  /// The document as every output takes it.
+  pub(crate) fn render_options<'a>(
     &self,
     viewport: Viewport,
     fonts: &'a Fonts,
     images: Images,
-  ) -> PaintTreeOptions<'a> {
-    PaintTreeOptions::builder()
+  ) -> RenderOptions<'a> {
+    RenderOptions::builder()
       .viewport(viewport)
       .fonts(fonts)
       .node(self.node.clone())
@@ -153,7 +153,7 @@ impl Document {
     warnings: &mut Vec<String>,
   ) -> Result<(), Box<dyn Error>> {
     let needed = loop {
-      let needs = media.needs(self, fonts)?;
+      let needs = media.needs(self, fonts);
 
       if needs.font_files.is_empty() {
         break needs.images;
@@ -200,7 +200,7 @@ impl Document {
     listing: &mut Vec<String>,
   ) -> Result<(), Box<dyn Error>> {
     let mut fonts = fonts.clone();
-    let images = media.needs(self, &fonts)?.images;
+    let images = media.needs(self, &fonts).images;
 
     for written in &images {
       listing.push(self.listing_line("image", written, sandbox));
@@ -208,7 +208,7 @@ impl Document {
 
     // Marking every source failed reaches the next one, as a font that fails to load would.
     loop {
-      let font_files: Vec<String> = media.needs(self, &fonts)?.font_files.into_iter().collect();
+      let font_files: Vec<String> = media.needs(self, &fonts).font_files.into_iter().collect();
 
       if font_files.is_empty() {
         break;

@@ -22,10 +22,6 @@ path = "../takumi-raster"
 default-features = false
 optional = true
 
-[dependencies.takumi-svg]
-path = "../takumi-svg"
-optional = true
-
 [dependencies.takumi-pdf]
 path = "../takumi-pdf"
 optional = true
@@ -63,7 +59,7 @@ wasm = [
 # Reading a node tree from JSON text with `serde_json`, which a wasm binding leaves to `JSON.parse`.
 json = ["dep:serde_json"]
 # Options for the bindings that render images.
-raster = ["dep:takumi-raster", "dep:takumi-svg"]
+raster = ["dep:takumi-raster"]
 # Options and documents for the bindings that render PDFs.
 pdf = ["dep:takumi-pdf"]
 
