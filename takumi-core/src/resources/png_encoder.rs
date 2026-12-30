@@ -1,22 +1,24 @@
 //! PNG image data as takumi writes it, with scanlines filtered as the content calls for and
-//! deflated by zlib-rs a segment at a time.
+//! deflated a segment at a time.
 
 mod scanline;
 mod zlib;
 
 use std::io::{self, Write};
 
-use zlib_rs::crc32::crc32;
-
 pub use self::scanline::Pixels;
 use self::{scanline::Scanlines, zlib::compress_segmented};
-use crate::resources::{image_decoder::PNG_SIGNATURE, png_reader::ColorType};
+use crate::resources::{
+  deflate::{Search, crc32},
+  image_decoder::PNG_SIGNATURE,
+  png_reader::ColorType,
+};
 
-/// The zlib level, scanline filter, and segments an image's data deflates with, chosen once and
+/// The search for matches, scanline filter, and segments an image's data deflates with, chosen once and
 /// reused for every frame of an animation.
 #[derive(Clone, Copy)]
 pub struct PngEncoding {
-  level: u8,
+  search: Search,
   /// Whether each row takes the filter that suits it, in place of none.
   adaptive: bool,
   /// Segments the image data deflates in at once.
@@ -25,14 +27,34 @@ pub struct PngEncoding {
 
 /// Flat art deflates best unfiltered, where long runs repeat across rows.
 const FLAT_PNG: PngEncoding = PngEncoding {
-  level: 7,
+  search: Search {
+    good: 4,
+    lazy: 258,
+    nice: 258,
+    chain: 128,
+  },
   adaptive: false,
   segments: 1,
 };
 
-/// Photographs deflate best filtered, and level 3 already captures most of it.
+/// [`FLAT_PNG`] without its last percents, which take long to find in the sample of a photograph.
+const FLAT_SAMPLE: PngEncoding = PngEncoding {
+  search: Search {
+    lazy: 8,
+    chain: 32,
+    ..FLAT_PNG.search
+  },
+  ..FLAT_PNG
+};
+
+/// Photographs deflate best filtered, and a short search already captures most of it.
 const PHOTO_PNG: PngEncoding = PngEncoding {
-  level: 3,
+  search: Search {
+    good: 4,
+    lazy: 4,
+    nice: 16,
+    chain: 6,
+  },
   adaptive: true,
   segments: 1,
 };
@@ -55,18 +77,18 @@ impl PngEncoding {
     let Some(sample) = pixels.sample() else {
       return FLAT_PNG;
     };
-    let size = |encoding: Self| encoding.encode(sample).ok().map(|stream| stream.len());
+    let size = |encoding: Self| encoding.encode(sample).len();
     if sample.color_type() == ColorType::Indexed {
-      return size(FLAT_PNG).map_or(FLAT_PNG, |len| FLAT_PNG.with_segments(len));
+      return FLAT_PNG.with_segments(size(FLAT_PNG));
     }
     #[cfg(feature = "rayon")]
-    let lengths = rayon::join(|| size(FLAT_PNG), || size(PHOTO_PNG));
+    let (flat, photo) = rayon::join(|| size(FLAT_SAMPLE), || size(PHOTO_PNG));
     #[cfg(not(feature = "rayon"))]
-    let lengths = (size(FLAT_PNG), size(PHOTO_PNG));
-    match lengths {
-      (Some(flat), Some(photo)) if photo < flat => PHOTO_PNG.with_segments(photo),
-      (Some(flat), _) => FLAT_PNG.with_segments(flat),
-      _ => FLAT_PNG,
+    let (flat, photo) = (size(FLAT_SAMPLE), size(PHOTO_PNG));
+    if photo < flat {
+      PHOTO_PNG.with_segments(photo)
+    } else {
+      FLAT_PNG.with_segments(flat)
     }
   }
 
@@ -81,13 +103,13 @@ impl PngEncoding {
   /// The zlib stream `pixels` deflate to under this encoding, in its segments at once.
   #[inline]
   #[optimize(speed)]
-  pub fn encode(self, pixels: Pixels<'_>) -> io::Result<Vec<u8>> {
+  pub fn encode(self, pixels: Pixels<'_>) -> Vec<u8> {
     let scanlines = Scanlines::new(pixels, self.adaptive);
 
     compress_segmented(
       pixels.rows(),
       scanlines.len(),
-      u32::from(self.level),
+      self.search,
       self.segments,
       |rows, out| scanlines.append(rows, out),
     )
