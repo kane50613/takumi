@@ -29,9 +29,8 @@ pub(crate) fn emit_inline_content(
   };
   let painted = painted.map_err(font_error)?;
 
-  DocumentDevice::paint(doc, |device| {
-    painted.paint(frame.origin, device);
-  })
+  painted.paint(frame.origin, &mut DocumentDevice::new(doc));
+  Ok(())
 }
 
 /// The `-webkit-text-stroke` a run carries. A span may set it for itself, so it
@@ -70,7 +69,7 @@ pub(crate) fn emit_run_strokes(
   frame: BoxFrame,
   stroke: GlyphStroke,
   doc: &mut SvgDocument,
-) -> io::Result<()> {
+) {
   let mut uses: Vec<(u32, f32, f32)> = Vec::new();
 
   for (_, resolved, placed) in placed_glyphs(run, frame) {
@@ -81,7 +80,7 @@ pub(crate) fn emit_run_strokes(
     }
   }
 
-  doc.flush_glyph_uses(&mut uses, Rgba::TRANSPARENT, Some(stroke))
+  doc.flush_glyph_uses(&mut uses, Rgba::TRANSPARENT, Some(stroke));
 }
 
 /// Emits a run's glyphs. `color_override` (for shadows) recolors every glyph and
@@ -92,7 +91,7 @@ pub(crate) fn emit_run_glyphs(
   color_override: Option<Rgba>,
   stroke: Option<GlyphStroke>,
   doc: &mut SvgDocument,
-) -> io::Result<()> {
+) {
   let fill_color = run.style.color;
   let bold_join = run.style.parent.misc_inherited_data.stroke_linejoin;
 
@@ -117,16 +116,16 @@ pub(crate) fn emit_run_glyphs(
               if data.is_empty() {
                 continue;
               }
-              doc.flush_glyph_uses(&mut uses, fill, stroke)?;
+              doc.flush_glyph_uses(&mut uses, fill, stroke);
               let bold = GlyphStroke {
                 color: fill,
                 width: embolden,
                 join: bold_join,
               };
 
-              doc.glyph_path(&data, fill, Some(bold))?;
+              doc.glyph_path(&data, fill, Some(bold));
               if let Some(text_stroke) = stroke {
-                doc.glyph_path(&data, Rgba::TRANSPARENT, Some(text_stroke))?;
+                doc.glyph_path(&data, Rgba::TRANSPARENT, Some(text_stroke));
               }
             }
             None => {
@@ -136,14 +135,14 @@ pub(crate) fn emit_run_glyphs(
             }
           }
         } else {
-          doc.flush_glyph_uses(&mut uses, fill, stroke)?;
+          doc.flush_glyph_uses(&mut uses, fill, stroke);
           for (color, paths) in color_layers {
             if color.0[3] == 0 {
               continue;
             }
             let data = path_data(paths, placed);
             if !data.is_empty() {
-              doc.glyph_path(&data, Rgba(color.0), None)?;
+              doc.glyph_path(&data, Rgba(color.0), None);
             }
           }
         }
@@ -165,24 +164,23 @@ pub(crate) fn emit_run_glyphs(
         }) else {
           continue;
         };
-        doc.flush_glyph_uses(&mut uses, fill, stroke)?;
+        doc.flush_glyph_uses(&mut uses, fill, stroke);
         let (width, height) = (bitmap.image.width() as f32, bitmap.image.height() as f32);
         let bitmap_matrix = placed * bitmap.image_transform();
-        let silhouette = color_override
-          .map(|color| doc.silhouette_filter(color))
-          .transpose()?;
-        let group = doc.begin_group(bitmap_matrix, 1.0, None, silhouette.as_deref())?;
+        let silhouette = color_override.map(|color| doc.silhouette_filter(color));
+
+        doc.open_group(bitmap_matrix, 1.0, None, silhouette.as_deref());
         doc.image_use(
           &key,
           &href,
           (width, height),
           Frame::new(0.0, 0.0, width, height),
-        )?;
-        doc.end_group(group)?;
+        );
+        doc.close();
       }
     }
   }
-  doc.flush_glyph_uses(&mut uses, fill, stroke)
+  doc.flush_glyph_uses(&mut uses, fill, stroke);
 }
 
 fn font_error(error: FontError) -> io::Error {
