@@ -15,5 +15,6 @@ mod measure_tests;
 mod oversized_nodes;
 mod paint_tree_tests;
 mod pseudo_element_tests;
+mod render_options_tests;
 mod svg_render;
 mod svg_text_fonts;

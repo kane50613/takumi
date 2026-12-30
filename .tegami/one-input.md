@@ -25,7 +25,7 @@ A PDF takes the document in `PdfOptions::document`. `MeasureOptions` is gone, an
 
 A PDF with neither a page nor a viewport is now one page the size of its content, and `PdfError::MissingViewport` is gone.
 
-In `takumi`, read the fields of `RenderOptions` instead of calling a method of the same name.
+In `takumi`, `viewport()`, `node()`, `fonts()`, `stylesheet()`, `images()` and `grapheme_images()` of `RenderOptions` still work but are deprecated. Read the field of the same name.
 
 ```diff
 - let viewport = options.viewport();
