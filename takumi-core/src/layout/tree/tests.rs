@@ -147,7 +147,14 @@ fn a_container_read_stays_on_the_box_that_reads() {
 
   assert!(!tree.root().context.cascade_sizing().container_read.get());
   assert!(reader.context.cascade_sizing().container_read.get());
-  assert!(!reader.child(0).context.cascade_sizing().container_read.get());
+  assert!(
+    !reader
+      .child(0)
+      .context
+      .cascade_sizing()
+      .container_read
+      .get()
+  );
 }
 
 #[test]
