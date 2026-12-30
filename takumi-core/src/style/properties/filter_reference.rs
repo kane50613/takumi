@@ -8,6 +8,7 @@ use crate::{
     markup::parse,
   },
   resources::data_url::{DataUrl, DataUrlError},
+  svg::element::SvgElementKind,
 };
 #[cfg(feature = "svg-raster")]
 use crate::{
@@ -153,10 +154,9 @@ fn first_filter(root: NodeRef<'_>) -> Option<NodeRef<'_>> {
   None
 }
 
-/// `filter` as XML under the id [`FilterReference::ID`], with only the filter primitives under it,
-/// the elements whose names start with `fe`. The SVG backend writes this markup into its output
-/// as is, so names keep to XML name characters and text and values are escaped: nothing in it can
-/// close the filter or add an element such as `<script>`.
+/// `filter` as XML under the id [`FilterReference::ID`], with only the filter primitives under it
+/// and only the attributes [`FILTER_ATTRIBUTES`] names. The SVG backend writes this markup into its
+/// output as is, so text and values are escaped and stay inside the filter.
 fn filter_markup(filter: NodeRef<'_>) -> String {
   enum Step<'a> {
     Open(NodeRef<'a>),
@@ -165,7 +165,7 @@ fn filter_markup(filter: NodeRef<'_>) -> String {
 
   let mut out = format!(r#"<filter id="{}""#, FilterReference::ID);
 
-  write_attributes(&mut out, filter, true);
+  write_attributes(&mut out, filter);
   out.push('>');
 
   let mut steps = vec![Step::Close("filter")];
@@ -179,14 +179,14 @@ fn filter_markup(filter: NodeRef<'_>) -> String {
         NodeData::Element { .. } => {
           let Some(name) = node
             .svg_element_name()
-            .filter(|name| name.starts_with("fe") && is_xml_name(name))
+            .filter(|name| SvgElementKind::from_tag(name) == SvgElementKind::FilterPrimitive)
           else {
             continue;
           };
 
           out.push('<');
           out.push_str(name);
-          write_attributes(&mut out, node, false);
+          write_attributes(&mut out, node);
 
           if node.children().next().is_none() {
             out.push_str("/>");
@@ -210,41 +210,104 @@ fn filter_markup(filter: NodeRef<'_>) -> String {
   out
 }
 
-/// Writes the attributes of `element` with an XML name, its `id` left out when `skip_id` is set.
-fn write_attributes(out: &mut String, element: NodeRef<'_>, skip_id: bool) {
+/// The attributes a `filter` element and its primitives read, in Filter Effects Level 1.
+/// <https://drafts.fxtf.org/filter-effects/>
+const FILTER_ATTRIBUTES: [&str; 63] = [
+  "amplitude",
+  "azimuth",
+  "baseFrequency",
+  "bias",
+  "color",
+  "color-interpolation-filters",
+  "diffuseConstant",
+  "divisor",
+  "dx",
+  "dy",
+  "edgeMode",
+  "elevation",
+  "exponent",
+  "filterUnits",
+  "flood-color",
+  "flood-opacity",
+  "height",
+  "href",
+  "image-rendering",
+  "in",
+  "in2",
+  "intercept",
+  "k1",
+  "k2",
+  "k3",
+  "k4",
+  "kernelMatrix",
+  "kernelUnitLength",
+  "lighting-color",
+  "limitingConeAngle",
+  "mode",
+  "numOctaves",
+  "offset",
+  "operator",
+  "order",
+  "pointsAtX",
+  "pointsAtY",
+  "pointsAtZ",
+  "preserveAlpha",
+  "preserveAspectRatio",
+  "primitiveUnits",
+  "radius",
+  "result",
+  "scale",
+  "seed",
+  "slope",
+  "specularConstant",
+  "specularExponent",
+  "stdDeviation",
+  "stitchTiles",
+  "style",
+  "surfaceScale",
+  "tableValues",
+  "targetX",
+  "targetY",
+  "type",
+  "values",
+  "width",
+  "x",
+  "xChannelSelector",
+  "y",
+  "yChannelSelector",
+  "z",
+];
+
+/// Writes the attributes of `element` that [`FILTER_ATTRIBUTES`] names, an `xlink:href` as the
+/// `href` it stands for where the element has none.
+fn write_attributes(out: &mut String, element: NodeRef<'_>) {
   let NodeData::Element { attrs, .. } = element.data() else {
     return;
   };
 
   for attribute in attrs {
-    let prefix = match attribute.ns {
-      AttributeNamespace::None if skip_id && &*attribute.local == "id" => continue,
-      AttributeNamespace::None => "",
-      AttributeNamespace::Xlink => "xlink:",
-      AttributeNamespace::Xml => "xml:",
-      AttributeNamespace::Xmlns => continue,
+    let name = &*attribute.local;
+    let is_read = match attribute.ns {
+      AttributeNamespace::None => FILTER_ATTRIBUTES.contains(&name),
+      AttributeNamespace::Xlink => {
+        name == "href"
+          && !attrs
+            .iter()
+            .any(|other| other.ns == AttributeNamespace::None && &*other.local == "href")
+      }
+      AttributeNamespace::Xml | AttributeNamespace::Xmlns => false,
     };
 
-    if !is_xml_name(&attribute.local) {
+    if !is_read {
       continue;
     }
 
     out.push(' ');
-    out.push_str(prefix);
-    out.push_str(&attribute.local);
+    out.push_str(name);
     out.push_str("=\"");
     escape_into(out, &attribute.value, true);
     out.push('"');
   }
-}
-
-/// Whether `name` is a name XML reads back as one: ASCII letters, digits, `-`, `_`, and `.`,
-/// starting with a letter or `_`.
-fn is_xml_name(name: &str) -> bool {
-  name.starts_with(|character: char| character.is_ascii_alphabetic() || character == '_')
-    && name
-      .chars()
-      .all(|character| character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | '.'))
 }
 
 /// Appends `text` to `out` with the characters XML gives meaning escaped. In an `attribute` those
@@ -340,6 +403,19 @@ mod tests {
     assert_eq!(
       &*reference.markup,
       r#"<filter id="takumi-filter"><feFlood/></filter>"#
+    );
+  }
+
+  #[test]
+  fn keeps_only_the_attributes_a_filter_reads() {
+    let reference = FilterReference::from_markup(
+      r#"<filter class="a" onload="b" x="0"><feFlood id="c" data-name="d" onclick="e" flood-color="red"/><feImage xlink:href="f"/><feImage xlink:href="g" href="h"/></filter>"#,
+    )
+    .unwrap();
+
+    assert_eq!(
+      &*reference.markup,
+      r#"<filter id="takumi-filter" x="0"><feFlood flood-color="red"/><feImage href="f"/><feImage href="h"/></filter>"#
     );
   }
 
