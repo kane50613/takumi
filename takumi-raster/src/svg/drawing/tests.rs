@@ -500,3 +500,48 @@ fn svg_rasterization_rejects_oversized_target() {
 
   assert!(matches!(result, Err(ImageError::InvalidPixmapSize)));
 }
+
+#[test]
+fn a_target_named_twice_by_a_filter_is_drawn_once() {
+  // Each level's filter reads the level below through `g` and through `second`, which is `g`
+  // itself or `h`, a copy of it that is drawn on its own.
+  let graph = |levels: usize, second: &str| {
+    let filters: String = (1..=levels)
+      .map(|level| {
+        let below = level - 1;
+
+        format!(
+          r##"<filter id="f{level}"><feImage href="#g{below}" result="a"/><feImage href="#{second}{below}" result="b"/><feMerge><feMergeNode in="a"/><feMergeNode in="b"/></feMerge></filter><rect id="g{level}" width="4" height="4" filter="url(#f{level})"/><rect id="h{level}" width="4" height="4" filter="url(#f{level})"/>"##
+        )
+      })
+      .collect();
+
+    draw(
+      &format!(
+        r##"<defs><rect id="g0" width="4" height="4" fill="red"/><rect id="h0" width="4" height="4" fill="red"/>{filters}</defs><use href="#g{levels}"/>"##
+      ),
+      4,
+    )
+  };
+
+  assert_eq!(graph(3, "g").data(), graph(3, "h").data());
+  assert_ne!(graph(3, "g").data()[3], 0);
+  // Past the depth that draws anything, so only the time it takes tells the levels apart.
+  assert_eq!(graph(24, "g").data(), graph(8, "g").data());
+}
+
+#[test]
+fn a_shared_target_reads_the_same_in_either_color_space() {
+  let graph = |second: &str| {
+    draw(
+      &format!(
+        r##"<defs><rect id="g" width="4" height="4" fill="#c86432"/><rect id="h" width="4" height="4" fill="#c86432"/><filter id="f"><feImage href="#g" result="linear" color-interpolation-filters="linearRGB"/><feImage href="#{second}" result="srgb" color-interpolation-filters="sRGB"/><feComponentTransfer in="linear" result="a" color-interpolation-filters="linearRGB"><feFuncR type="linear" slope=".5"/></feComponentTransfer><feComponentTransfer in="srgb" result="b" color-interpolation-filters="sRGB"><feFuncG type="linear" slope=".5"/></feComponentTransfer><feComposite operator="arithmetic" k2=".5" k3=".5" in="a" in2="b"/></filter></defs><rect width="4" height="4" filter="url(#f)"/>"##
+      ),
+      4,
+    )
+  };
+
+  // `h` is a second element like `g`, which is drawn on its own.
+  assert_eq!(graph("g").data(), graph("h").data());
+  assert_ne!(graph("g").data()[3], 0);
+}

@@ -1,6 +1,9 @@
 //! An element's `filter` resolved to user space, after Blink's `SVGFilterBuilder`.
 
-use std::{collections::HashSet, sync::Arc};
+use std::{
+  collections::{HashMap, HashSet},
+  sync::Arc,
+};
 
 use super::{Bounds, Scope, Styled, SvgLayout, Units, image::Placement, paint_server::Inherited};
 use crate::{
@@ -287,6 +290,7 @@ impl SvgLayout<'_> {
     };
     let mut primitives: Vec<Primitive> = Vec::new();
     let mut names = HashSet::new();
+    let mut drawn = HashMap::new();
     let mut counter = 1;
 
     for child in self.document.element_children(filter) {
@@ -309,6 +313,13 @@ impl SvgLayout<'_> {
       let Some(kind) = self.primitive_kind(child, tag, scale, provisional, scope, &primitives)
       else {
         continue;
+      };
+      // Every `feImage` of an element draws the same, so they share its ops, which run once.
+      let kind = match (kind, self.href_target(child)) {
+        (Kind::Image(ops), Some(target)) => {
+          Kind::Image(Arc::clone(drawn.entry(target).or_insert(ops)))
+        }
+        (kind, _) => kind,
       };
       let default = default_subregion(tag, &kind, &primitives, region);
       let Some(subregion) = self.primitive_subregion(child, units, scope, bounding_box, default)
@@ -511,7 +522,7 @@ impl SvgLayout<'_> {
       "feImage" if !self.draw_filter_images => Self::dummy_primitive(),
       "feImage" => self
         .image_ops(fe, subregion, scope)
-        .map_or_else(Self::dummy_primitive, Kind::Image),
+        .map_or_else(Self::dummy_primitive, |ops| Kind::Image(Arc::new(ops))),
       "feComponentTransfer" => Kind::ComponentTransfer {
         input: input(self, "in"),
         tables: Box::new(
