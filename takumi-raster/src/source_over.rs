@@ -1,13 +1,12 @@
 //! Premultiplied 8-bit source-over and coverage scaling: one formula, the per-pixel and row forms
 //! of [`composite_premultiplied_over_row`], and the vectorized runs the canvas blits, each checked
 //! against a per-pixel reference in the tests. [`composite_scaled_color_over_run`] restates the
-//! formula in 16-bit lanes, so those tests are what keep it equal to the row form.
+//! formula for a single color, so those tests are what keep it equal to the row form.
 
 use std::array;
 
 use crate::{
   canvas::MASK_RUN, mul_div_255, resources::image_buffer::composite_premultiplied_over_row,
-  style::math::div_255,
 };
 
 /// `pixel` scaled by `alpha`, without a branch so a loop over pixels vectorizes.
@@ -58,37 +57,53 @@ pub(crate) fn composite_premultiplied_over_run(
   }
 }
 
+/// `byte` in every channel of a pixel, by shifts since SSE2 has no 32-bit multiplication.
+#[inline(always)]
+fn splat(byte: u8) -> [u8; 4] {
+  let word = u32::from(byte);
+
+  (word | word << 8 | word << 16 | word << 24).to_le_bytes()
+}
+
 /// `color` scaled by `mask` over a whole run, [`scale_premultiplied_pixel`] then
-/// [`composite_premultiplied_over_row`] one channel plane at a time in 16-bit lanes, which
-/// vectorizes.
+/// [`composite_premultiplied_over_row`]. `color` is premultiplied, so a clear source adds nothing.
 #[inline(always)]
 pub(crate) fn composite_scaled_color_over_run(
   dst: &mut [[u8; 4]; MASK_RUN],
   mask: &[u8; MASK_RUN],
   color: [u8; 4],
 ) {
-  let div = |v: u16| u16::from(div_255(v));
-  let below: [[u16; MASK_RUN]; 4] =
-    array::from_fn(|channel| array::from_fn(|pixel| u16::from(dst[pixel][channel])));
-  let source: [[u16; MASK_RUN]; 4] = array::from_fn(|channel| {
-    array::from_fn(|pixel| div(u16::from(color[channel]) * u16::from(mask[pixel])))
-  });
-  let out: [[u16; MASK_RUN]; 4] = array::from_fn(|channel| {
-    array::from_fn(|pixel| {
-      let alpha = source[3][pixel];
-      let below_alpha = below[3][pixel];
-      let over = (source[channel][pixel] + div(below[channel][pixel] * (255 - alpha))).min(255);
-      let keep = u16::from(alpha == 0).wrapping_neg();
-      let replace = u16::from(alpha != 0 && below_alpha == 0).wrapping_neg();
+  let mut source = [color; MASK_RUN];
 
-      (below[channel][pixel] & keep)
-        | (source[channel][pixel] & replace)
-        | (over & !(keep | replace))
-    })
-  });
+  for (channel, &alpha) in source
+    .as_flattened_mut()
+    .iter_mut()
+    .zip(mask.map(splat).as_flattened())
+  {
+    *channel = mul_div_255(*channel, alpha);
+  }
 
-  for (pixel, slot) in dst.iter_mut().enumerate() {
-    *slot = array::from_fn(|channel| out[channel][pixel] as u8);
+  let inverse = source.map(|[.., alpha]| splat(u8::MAX - alpha));
+
+  let mut below = *dst;
+
+  // A clear pixel can still hold color, which any source but a clear one replaces. Writing this to
+  // `dst` would stall the reads below on it.
+  for (below, &source) in below.iter_mut().zip(&source) {
+    let [word, source] = [*below, source].map(u32::from_le_bytes);
+    let replaced = word >> 24 == 0 && source >> 24 != 0;
+
+    *below = if replaced { 0 } else { word }.to_le_bytes();
+  }
+
+  for (((dst, &below), &source), &inverse) in dst
+    .as_flattened_mut()
+    .iter_mut()
+    .zip(below.as_flattened())
+    .zip(source.as_flattened())
+    .zip(inverse.as_flattened())
+  {
+    *dst = source.saturating_add(mul_div_255(below, inverse));
   }
 }
 
