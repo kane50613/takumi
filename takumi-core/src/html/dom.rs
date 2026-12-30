@@ -25,7 +25,7 @@ pub(crate) struct ElementName {
 }
 
 /// The namespace an attribute name carries, which serialization writes as its prefix.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum AttributeNamespace {
   None,
   Xlink,

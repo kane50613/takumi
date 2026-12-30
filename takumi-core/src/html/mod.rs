@@ -604,12 +604,16 @@ fn is_whitespace_only_text(node: &Node) -> bool {
 /// Apply the root-collapse rule shared with the JS `fromHtml`.
 fn collapse(mut nodes: Vec<Node>) -> Node {
   // Trim whitespace-only roots so a newline-wrapped single element stays one root.
-  while nodes.first().is_some_and(is_whitespace_only_text) {
-    nodes.remove(0);
-  }
   while nodes.last().is_some_and(is_whitespace_only_text) {
     nodes.pop();
   }
+
+  let leading = nodes
+    .iter()
+    .take_while(|node| is_whitespace_only_text(node))
+    .count();
+
+  nodes.drain(..leading);
 
   match nodes.len() {
     0 => Node::container([]),

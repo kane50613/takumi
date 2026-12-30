@@ -3,20 +3,52 @@
 
 use std::borrow::Cow;
 
+use rustc_hash::FxHashSet;
+
 use super::named_references::{self, LONGEST_NAME, LONGEST_UNTERMINATED_NAME};
 
-/// Decodes the character references in text content.
-pub(crate) fn decode(text: &str) -> Cow<'_, str> {
-  decode_in(text, false)
+/// The entities the DTD of an XML document declares, whose references stay as written.
+#[derive(Default)]
+pub(crate) struct Declared<'a>(FxHashSet<&'a str>);
+
+impl<'a> Declared<'a> {
+  /// Records a declaration outside comments and quoted values in the internal subset.
+  pub(crate) fn declare(&mut self, declaration: &'a str) {
+    if let Some(name) = declaration.split_ascii_whitespace().next() {
+      self.0.insert(name);
+    }
+  }
+
+  /// Whether `text`, what follows an `&`, refers to one of them.
+  fn names(&self, text: &str) -> bool {
+    if self.0.is_empty() {
+      return false;
+    }
+
+    let end = text
+      .find(|character: char| {
+        !(character.is_alphanumeric() || matches!(character, '-' | '_' | '.' | ':'))
+      })
+      .unwrap_or(text.len());
+
+    text
+      .split_at_checked(end)
+      .is_some_and(|(name, after)| after.starts_with(';') && self.0.contains(name))
+  }
+}
+
+/// Decodes the character references in text content, but for the `declared` entities.
+pub(crate) fn decode<'t>(text: &'t str, declared: &Declared<'_>) -> Cow<'t, str> {
+  decode_in(text, declared, false)
 }
 
 /// Decodes the character references in an attribute value, where an unterminated named reference
 /// followed by `=` or an alphanumeric stays as written.
-pub(crate) fn decode_attribute(value: &str) -> Cow<'_, str> {
-  decode_in(value, true)
+pub(crate) fn decode_attribute<'t>(value: &'t str, declared: &Declared<'_>) -> Cow<'t, str> {
+  decode_in(value, declared, true)
 }
 
-fn decode_in(text: &str, in_attribute: bool) -> Cow<'_, str> {
+fn decode_in<'t>(text: &'t str, declared: &Declared<'_>, in_attribute: bool) -> Cow<'t, str> {
   if !text.contains('&') {
     return Cow::Borrowed(text);
   }
@@ -32,6 +64,7 @@ fn decode_in(text: &str, in_attribute: bool) -> Cow<'_, str> {
         out.push(character);
         after
       }),
+      None if declared.names(after) => None,
       None => named(after, in_attribute).map(|(characters, after)| {
         out.push_str(characters);
         after
