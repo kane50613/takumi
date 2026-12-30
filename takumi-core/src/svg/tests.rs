@@ -29,15 +29,17 @@ fn painted(
 ) -> Option<(Vec<SvgOp>, HostReads)> {
   let document = SvgDocument::parse(markup, warnings).expect("an SVG document");
 
-  document.ops(
-    SvgHost::Image {
-      current_color: Some(current_color.into()),
-      fonts,
-      cache: None,
-      warnings,
-    },
-    document.declared_size(),
-  )
+  document
+    .ops(
+      SvgHost::Image {
+        current_color: Some(current_color.into()),
+        fonts,
+        cache: None,
+        warnings,
+      },
+      document.declared_size(),
+    )
+    .map(|(ops, reads, _)| (ops, reads))
 }
 
 fn document_ops(markup: &str, fonts: Option<&FontsSnapshot>) -> Vec<SvgOp> {

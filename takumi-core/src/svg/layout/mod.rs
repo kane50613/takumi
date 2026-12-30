@@ -36,6 +36,7 @@ use super::{
   style::StyleResolver,
 };
 use crate::{
+  budget::SVG_PAINTED,
   context::BoxStyle,
   geometry::{PathCommand, Rect, Size},
   input::Nesting,
@@ -215,7 +216,7 @@ impl<'a> SvgLayout<'a> {
 
   /// The ops of the document and what they read from the host, none when its root cannot be laid
   /// out and empty ops when it outgrows the budget.
-  pub(super) fn layout(mut self) -> Option<(Vec<SvgOp>, HostReads)> {
+  pub(super) fn layout(mut self) -> Option<(Vec<SvgOp>, HostReads, u64)> {
     let result = self.layout_root();
 
     self
@@ -225,14 +226,12 @@ impl<'a> SvgLayout<'a> {
 
     let reads = self.host_reads();
     // A document that outgrows the budget draws nothing.
-    let mut ops = if self.budget.exhausted() {
-      Vec::new()
-    } else {
-      self.ops
+    let Some(left) = self.budget.left_painted() else {
+      return Some((Vec::new(), reads, 0));
     };
 
-    bound_layers(&mut ops);
-    Some((ops, reads))
+    bound_layers(&mut self.ops);
+    Some((self.ops, reads, SVG_PAINTED - left as u64))
   }
 
   /// What the layout has read from the host so far, its styles' font metrics included.

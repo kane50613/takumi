@@ -313,7 +313,11 @@ impl InlineLines<'_> {
       };
       let scale = first.run.line_scale.scale;
 
+      let commands = batch.iter().map(PaintedRun::commands).sum::<u64>();
       for shadow in first.run.style.painted_text_shadows() {
+        if !first.run.node.context.resources.paint(commands) {
+          break;
+        }
         device.set_role(PaintRole::TextShadow);
 
         // Blink paints a scaled line's glyphs, shadows included, through `text-fit`'s scale, and
@@ -340,6 +344,9 @@ impl InlineLines<'_> {
     }
 
     for painted in runs {
+      if !painted.run.node.context.resources.paint(painted.commands()) {
+        break;
+      }
       painted.paint(GlyphFill::Text, frame, RunPass::Proper, device);
     }
   }
@@ -460,9 +467,16 @@ impl TextFragment<'_> {
 }
 
 impl PaintedRun<'_> {
+  fn commands(&self) -> u64 {
+    self.run.glyphs().len().max(1) as u64 + self.decorations.len() as u64
+  }
+
   /// Paints the run's glyphs and decorations into a `background-clip: text` mask, as Blink's
   /// `kTextClip` phase does: in black, without shadows or opacity.
   fn paint_mask(&self, frame: BoxFrame, device: &mut dyn GlyphDevice) {
+    if !self.run.node.context.resources.paint(self.commands()) {
+      return;
+    }
     if let Some(symbol_marker) = self.run.symbol_marker {
       return symbol_marker.paint(self.run, Color::black(), frame, device);
     }
