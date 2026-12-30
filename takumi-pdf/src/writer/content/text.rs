@@ -2,7 +2,7 @@ use super::{ContentBuilder, is_solid};
 use crate::glyph::PdfGlyph;
 use crate::writer::util::NameExt;
 use crate::writer::{
-  color::rgb,
+  color::Color,
   configure::ValidationError,
   geom::UNIT_RECT,
   graphics::paint::{Fill, Paint, Stroke},
@@ -27,7 +27,7 @@ impl ContentBuilder {
     sc: &mut SerializeContext,
     fill: Option<&Fill>,
     stroke: Option<&Stroke>,
-    context_color: rgb::Color,
+    context_color: Color,
     glyphs: &[PdfGlyph],
     font: &Font,
     text: &str,
@@ -168,7 +168,6 @@ impl ContentBuilder {
         self
           .validation_errors
           .insert(ValidationError::ContainsNotDefGlyph(
-            font.id(),
             text[g.range.start..g.range.end].to_string(),
           ));
       }

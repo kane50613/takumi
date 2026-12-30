@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use super::{
   Axes, Axis, GridPosition,
-  item::{Alignment, AxisEdge, subgridded_axes},
+  item::{ItemAlignment, subgridded_axes},
   lines::GridLineResolver,
   placement::GridPlacementData,
   subgrid::GridData,
@@ -14,7 +14,7 @@ use super::{
 use crate::{
   geometry::{Point, Size},
   layout::{
-    layout_result::{LogicalStaticPosition, StaticEdge},
+    layout_result::StaticPosition,
     layout_style::LayoutStyle,
     logical_rect::LogicalRect,
     out_of_flow::ContainingBlock,
@@ -93,24 +93,22 @@ pub(super) fn static_position(
   style: &LayoutStyle,
   grid: &LayoutStyle,
   is_replaced: bool,
-) -> LogicalStaticPosition {
+) -> StaticPosition {
   let subgridded = subgridded_axes(style, is_replaced);
-  let edges =
-    Axes::of(|axis| Alignment::new(axis, style, grid, is_replaced, subgridded[axis]).edge);
-  let edge = |edge| match edge {
-    AxisEdge::Start | AxisEdge::FirstBaseline => StaticEdge::Start,
-    AxisEdge::Center => StaticEdge::Center,
-    AxisEdge::End => StaticEdge::End,
-  };
-  let mut offset = area.offset;
+  let edges = Axes::of(|axis| {
+    ItemAlignment::new(axis, style, grid, is_replaced, subgridded[axis])
+      .alignment
+      .edge
+  });
 
-  offset.inline_offset += edges.columns.offset(area.size.inline_size);
-  offset.block_offset += edges.rows.offset(area.size.block_size);
-  LogicalStaticPosition {
-    offset,
-    inline_edge: edge(edges.columns),
-    block_edge: edge(edges.rows),
-    ..LogicalStaticPosition::default()
+  StaticPosition {
+    offset: Point::new(
+      area.offset.inline_offset + edges.columns.offset(area.size.inline_size),
+      area.offset.block_offset + edges.rows.offset(area.size.block_size),
+    ),
+    inline_edge: edges.columns,
+    block_edge: edges.rows,
+    ..StaticPosition::default()
   }
 }
 

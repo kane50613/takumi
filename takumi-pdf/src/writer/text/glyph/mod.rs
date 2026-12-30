@@ -1,7 +1,7 @@
 use skrifa::{MetadataProvider, raw::TableProvider};
 use takumi_core::style::Affine;
 
-use crate::writer::{color::rgb, surface::Surface, text::Font};
+use crate::writer::{color::Color, surface::Surface, text::Font};
 
 #[cfg(feature = "images")]
 pub(crate) mod bitmap;
@@ -30,7 +30,7 @@ impl GlyphId {
 /// Draw a color glyph to a surface.
 pub(crate) fn draw_color_glyph(
   font: &Font,
-  context_color: rgb::Color,
+  context_color: Color,
   glyph: GlyphId,
   base_transform: Affine,
   surface: &mut Surface,
@@ -83,7 +83,7 @@ pub(crate) fn should_outline(font: &Font, glyph: GlyphId) -> bool {
 /// Draw a color glyph or outline glyph to a surface.
 pub(crate) fn draw_glyph(
   font: &Font,
-  context_color: rgb::Color,
+  context_color: Color,
   glyph: GlyphId,
   base_transform: Affine,
   surface: &mut Surface,

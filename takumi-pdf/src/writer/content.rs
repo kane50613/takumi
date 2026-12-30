@@ -25,19 +25,18 @@ use crate::writer::{
   configure::ValidationError,
   geom::{UNIT_RECT, expand},
   graphics::{
-    color::Color,
+    color::{Color, ColorSpace},
     graphics_state::ExtGState,
     mask::Mask,
     paint::{Fill, PDF_MITER_LIMIT, Paint, Stroke, line_cap_style, line_join_style},
-    shading_function::{GradientPropertiesExt, ShadingFunction},
-    shading_pattern::ShadingPattern,
+    shading::{Shading, ShadingPattern},
     tiling_pattern::TilingPattern,
     xobject::XObject,
   },
   interchange::tagging::ContentTag,
   num::NormalizedF32,
   resource::{Resource, ResourceDictionaryBuilder, ResourceName},
-  serialize::{MaybeDeviceColorSpace, SerializeContext},
+  serialize::SerializeContext,
   stream::Stream,
   util::{NameExt, calculate_stroke_bbox},
 };
@@ -410,7 +409,7 @@ impl ContentBuilder {
     self.begin(sc, local, ExtGState::default(), false);
     self.invoke(sc.register_cacheable(image));
   }
-  pub(crate) fn draw_shading(&mut self, shading: ShadingFunction<'_>, sc: &mut SerializeContext) {
+  pub(crate) fn draw_shading(&mut self, shading: Shading<'_>, sc: &mut SerializeContext) {
     self.begin(sc, self.transform, ExtGState::default(), false);
     let name = self
       .rd_builder
@@ -444,10 +443,7 @@ impl ContentBuilder {
       shared,
     );
     if let Some(f) = fill {
-      let solid = match f.paint {
-        Paint::Color(c) => Some(c),
-        _ => None,
-      };
+      let solid = f.paint.as_color();
       if solid.is_none() || solid != self.written.fill {
         self.written.fill = solid;
         self.paint(sc, &f.paint, f.opacity, bounds, false);
@@ -468,7 +464,7 @@ impl ContentBuilder {
     stroke: bool,
   ) {
     let matrix = self.root_transform * self.transform;
-    let (properties, transform) = match paint {
+    let gradient = match paint {
       Paint::Color(c) => return self.solid(sc, *c, stroke),
       Paint::Pattern(pattern) => {
         let opaque;
@@ -483,32 +479,42 @@ impl ContentBuilder {
         let tile = TilingPattern {
           stream,
           transform: matrix * pattern.transform,
-          width: pattern.width,
-          height: pattern.height,
+          tile: Rect {
+            left: 0.0,
+            top: 0.0,
+            right: pattern.width,
+            bottom: pattern.height,
+          },
         };
         let name = self
           .rd_builder
           .register(Resource::Pattern, sc.register_cacheable(tile));
         return self.pattern(name, stroke);
       }
-      Paint::LinearGradient(g) => g.gradient_properties(bounds),
-      Paint::RadialGradient(g) => g.gradient_properties(bounds),
-      Paint::SweepGradient(g) => g.gradient_properties(bounds),
+      Paint::Gradient(gradient) => gradient,
     };
-    if let Some((color, _)) = properties.single_stop_color() {
-      return self.solid(sc, *color, stroke);
+
+    if let [stop] = gradient.stops.as_slice() {
+      return self.solid(sc, stop.color, stroke);
     }
-    let mask = Mask::new_from_shading(&properties, transform, bounds, sc);
+
+    let (shading, transform) = Shading::new(gradient, bounds);
+    let mask = gradient
+      .has_opacity()
+      .then(|| Mask::of_opacities(shading, &transform, bounds, sc));
     let pattern = ShadingPattern {
-      properties: &properties,
+      shading,
       transform: matrix * transform,
     };
     let name = self
       .rd_builder
       .register(Resource::Pattern, sc.register_cacheable(pattern));
+
     if let Some(mask) = mask {
       self.uses_mask = true;
+
       let mask = sc.register_cacheable(mask);
+
       self.parameters(
         sc,
         ExtGState {
@@ -530,36 +536,29 @@ impl ContentBuilder {
     }
   }
   fn solid(&mut self, sc: &mut SerializeContext, color: Color, stroke: bool) {
-    let cs = color.color_space(sc);
-    if let MaybeDeviceColorSpace::ColorSpace(id) = sc.register_colorspace(cs) {
-      let name = self.rd_builder.register(Resource::ColorSpace, id);
-      if stroke {
-        self.content.set_stroke_color_space(name.to_pdf_name());
-        self.content.set_stroke_color(color.to_pdf_color());
-      } else {
-        self.content.set_fill_color_space(name.to_pdf_name());
-        self.content.set_fill_color(color.to_pdf_color());
+    let components @ [r, g, b] = color.components();
+
+    match (sc.icc_space(ColorSpace::Rgb), stroke) {
+      (None, true) => {
+        self.content.set_stroke_rgb(r, g, b);
       }
-      return;
-    }
-    match color {
-      Color::Rgb(c) => {
-        let [r, g, b] = c.to_pdf_color();
-        if stroke {
-          self.content.set_stroke_rgb(r, g, b);
-        } else {
-          self.content.set_fill_rgb(r, g, b);
-        }
+      (None, false) => {
+        self.content.set_fill_rgb(r, g, b);
       }
-      Color::Luma(c) => {
+      (Some(space), stroke) => {
+        let name = self.rd_builder.register(Resource::ColorSpace, space);
+
         if stroke {
-          self.content.set_stroke_gray(c.to_pdf_color());
+          self.content.set_stroke_color_space(name.to_pdf_name());
+          self.content.set_stroke_color(components);
         } else {
-          self.content.set_fill_gray(c.to_pdf_color());
+          self.content.set_fill_color_space(name.to_pdf_name());
+          self.content.set_fill_color(components);
         }
       }
     }
   }
+
   fn outline(&mut self, stroke: &Stroke) {
     if stroke.outline.width != 1.0 {
       self.content.set_line_width(stroke.outline.width);

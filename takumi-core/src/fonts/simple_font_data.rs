@@ -1,4 +1,4 @@
-//! Blink's `SimpleFontData`, with `FontPlatformData` and `HarfBuzzFace` folded in.
+//! A face instanced for a style at one size.
 
 use std::{
   cell::OnceCell,
@@ -7,7 +7,10 @@ use std::{
   sync::Arc,
 };
 
-use harfrust::{Direction, Feature, Language, Script, ShapePlan, font::Font as ShapingFont};
+use harfrust::{
+  Direction, Feature, Language, Script, ShapePlan,
+  font::{Font as ShapingFont, Variation},
+};
 use skrifa::{
   FontRef, GlyphId, MetadataProvider,
   instance::{Location, Size},
@@ -17,8 +20,9 @@ use skrifa::{
 
 use crate::{
   fonts::{
-    font_custom_platform_data::FontPlatformData, font_description::FontDescription,
-    font_face::FontMetricsOverride,
+    font_description::{FontDescription, FontFallbackKey},
+    font_face::{FaceInstance, FontFace, FontMetricsOverride},
+    typeface::Typeface,
   },
   geometry::Rect,
   path::PathBuilder,
@@ -36,15 +40,19 @@ const SMALL_CAPS_FONT_SIZE_MULTIPLIER: f32 = 0.7;
 /// Blink's `FontPlatformData::SetupSkFont` asks for.
 const SYNTHETIC_ITALIC_SKEW: f32 = 14.036_243;
 
-/// Blink's `SimpleFontData`.
+/// A font text is measured, shaped, and drawn with.
 pub(crate) struct SimpleFontData {
-  pub(crate) face: FontPlatformData,
-  /// Blink's `FontPlatformData::size`.
+  pub(crate) face: Arc<FontFace>,
+  pub(crate) typeface: Arc<Typeface>,
+  instance: Rc<FaceInstance>,
+  /// Whether the face has no `unicode-range`, asked for every character.
+  covers_all: bool,
+  /// The metrics the face overrides, which synthesized small capitals leave alone.
+  metrics_override: FontMetricsOverride,
   pub(crate) size: f32,
-  /// The size `trak` reads, which Blink passes to `hb_font_set_ptem`.
+  /// The size `trak` reads.
   pub(crate) specified_size: f32,
   pub(crate) units_per_em: u16,
-  /// Blink's `SpaceGlyph`.
   pub(crate) space_glyph: u16,
   font_metrics: OnceCell<Option<PrimaryFontMetrics>>,
   shaping_font: OnceCell<Option<ShapingFont>>,
@@ -52,44 +60,25 @@ pub(crate) struct SimpleFontData {
 }
 
 impl SimpleFontData {
-  /// `face` at `size`, scaled by its `size-adjust`; none for a face that does not parse.
-  pub(crate) fn new(mut face: FontPlatformData, size: f32, specified_size: f32) -> Option<Self> {
-    let size = face
-      .size_adjust
-      .map_or(size, |size_adjust| size * size_adjust);
-    let font = face.typeface.font_ref()?;
-    let units_per_em = font.head().ok()?.units_per_em();
-    let space_glyph = font
-      .charmap()
-      .map(' ')
-      .map_or(0, |glyph| glyph.to_u32() as u16);
-    let axes = &face.typeface.axes;
-    // Preserve the order of first appearance while letting the last value win.
-    let variations = &mut face.variations;
-    variations.retain(|value| axes.iter().any(|axis| axis.tag == value.tag));
-    let mut used = 0;
-    for index in 0..variations.len() {
-      let value = variations[index];
-      if let Some(previous) = variations[..used].iter_mut().find(|v| v.tag == value.tag) {
-        *previous = value;
-      } else {
-        variations[used] = value;
-        used += 1;
-      }
-    }
-    variations.truncate(used);
-    variations.retain(|value| {
-      axes
-        .iter()
-        .find(|axis| axis.tag == value.tag)
-        .is_some_and(|axis| axis.default != value.value)
-    });
+  /// `face`, whose data is `typeface`, as `key` asks for it, scaled by its `size-adjust`; none for
+  /// data that does not parse.
+  pub(crate) fn new(
+    face: &Arc<FontFace>,
+    typeface: &Arc<Typeface>,
+    key: &FontFallbackKey,
+  ) -> Option<Self> {
+    let font = typeface.font_ref()?;
+    let space_glyph = font.charmap().map(' ').unwrap_or_default().to_u32() as u16;
 
     Some(Self {
-      face,
-      size,
-      specified_size,
-      units_per_em,
+      face: Arc::clone(face),
+      typeface: Arc::clone(typeface),
+      instance: Rc::new(face.instance(typeface, &key.selection)),
+      covers_all: face.range().is_entire_range(),
+      metrics_override: face.descriptors.metrics_override,
+      size: key.computed_size * face.descriptors.size_adjust.unwrap_or(1.0),
+      specified_size: key.specified_size,
+      units_per_em: font.head().ok()?.units_per_em(),
       space_glyph,
       font_metrics: OnceCell::new(),
       shaping_font: OnceCell::new(),
@@ -97,48 +86,47 @@ impl SimpleFontData {
     })
   }
 
-  /// Blink's `SmallCapsFontData`: this font at the size synthesized small capitals take.
+  /// This font at the size synthesized small capitals take. It scales the description's size, so
+  /// `size-adjust` does not carry over.
   pub(crate) fn small_caps_font_data(&self, font_description: &FontDescription) -> Rc<Self> {
-    Rc::clone(self.small_caps.get_or_init(|| {
-      Rc::new(self.create_scaled_font_data(font_description, SMALL_CAPS_FONT_SIZE_MULTIPLIER))
-    }))
-  }
-
-  /// Blink's `CreateScaledFontData`, which scales the description's size, so `size-adjust` does not
-  /// carry over, and makes plain font data, without the metrics the face overrides.
-  fn create_scaled_font_data(&self, font_description: &FontDescription, scale_factor: f32) -> Self {
-    Self {
-      face: FontPlatformData {
-        metrics_override: FontMetricsOverride::default(),
-        ..self.face.clone()
-      },
-      size: (font_description.fallback.computed_size * scale_factor).round(),
+    let scaled = || Self {
+      face: Arc::clone(&self.face),
+      typeface: Arc::clone(&self.typeface),
+      instance: Rc::clone(&self.instance),
+      covers_all: self.covers_all,
+      metrics_override: FontMetricsOverride::default(),
+      size: (font_description.fallback.computed_size * SMALL_CAPS_FONT_SIZE_MULTIPLIER).round(),
       specified_size: self.specified_size,
       units_per_em: self.units_per_em,
       space_glyph: self.space_glyph,
       font_metrics: OnceCell::new(),
       shaping_font: OnceCell::new(),
       small_caps: OnceCell::new(),
+    };
+
+    Rc::clone(self.small_caps.get_or_init(|| Rc::new(scaled())))
+  }
+
+  /// The synthetic bold and italic the font is drawn with. A color face takes neither.
+  pub(crate) fn synthesis(&self) -> RunSynthesis {
+    let synthesizes = !self.typeface.is_color;
+
+    RunSynthesis {
+      embolden: (synthesizes && self.instance.synthetic_bold)
+        .then(|| synthesis_embolden_strength(self.size)),
+      skew: (synthesizes && self.instance.synthetic_italic).then_some(-SYNTHETIC_ITALIC_SKEW),
     }
   }
 
-  /// The synthetic bold and italic Blink's `FontPlatformData::SetupSkFont` asks Skia for; a color
-  /// face takes neither.
-  pub(crate) fn synthesis(&self) -> RunSynthesis {
-    let synthesizes = !self.face.typeface.is_color;
-
-    RunSynthesis {
-      embolden: (synthesizes && self.face.synthetic_bold)
-        .then(|| synthesis_embolden_strength(self.size)),
-      skew: (synthesizes && self.face.synthetic_italic).then_some(-SYNTHETIC_ITALIC_SKEW),
-    }
+  /// The axes the font sets away from their default.
+  fn variations(&self) -> &[Variation] {
+    &self.instance.variations
   }
 
   /// The variation coordinates the face is instanced at, as user-space `(tag, value)` pairs.
   pub(crate) fn variation_settings(&self) -> impl Iterator<Item = ([u8; 4], f32)> {
     self
-      .face
-      .variations
+      .variations()
       .iter()
       .map(|variation| (variation.tag.to_be_bytes(), variation.value))
   }
@@ -147,8 +135,7 @@ impl SimpleFontData {
   fn location(&self, font: &FontRef<'_>) -> Location {
     font.axes().location(
       self
-        .face
-        .variations
+        .variations()
         .iter()
         .map(|variation| (variation.tag, variation.value)),
     )
@@ -219,21 +206,27 @@ impl SimpleFontData {
         &font,
         self.size,
         (&location).into(),
-        self.face.metrics_override,
+        self.metrics_override,
       ))
     })
   }
 
   /// The font the face reads from.
   pub(crate) fn font_ref(&self) -> Option<FontRef<'_>> {
-    self.face.typeface.font_ref()
+    self.typeface.font_ref()
+  }
+
+  /// Whether the face's `unicode-range` holds `codepoint`.
+  pub(crate) fn covers(&self, codepoint: u32) -> bool {
+    self.covers_all || self.face.range().contains(codepoint)
   }
 
   /// Whether the face maps `ch` to a glyph, within its `unicode-range`.
   pub(crate) fn has_glyph(&self, ch: char) -> bool {
-    self
-      .font_ref()
-      .is_some_and(|font| self.face.glyph(&font, ch).is_some())
+    self.covers(u32::from(ch))
+      && self
+        .font_ref()
+        .is_some_and(|font| font.charmap().map(ch).is_some())
   }
 
   /// The face at its variation coordinates, as harfrust shapes with it, read once.
@@ -241,14 +234,14 @@ impl SimpleFontData {
     self
       .shaping_font
       .get_or_init(|| {
-        let font = self.face.typeface.shaping_font()?;
+        let font = self.typeface.shaping_font()?;
 
-        Some(if self.face.variations.is_empty() {
+        Some(if self.variations().is_empty() {
           font.clone()
         } else {
           font
             .instance_builder()
-            .variations(self.face.variations.iter().copied())
+            .variations(self.variations().iter().copied())
             .build()
         })
       })
@@ -268,7 +261,6 @@ impl SimpleFontData {
 
     Some(
       self
-        .face
         .typeface
         .shape_plan(font, direction, script, language, features),
     )

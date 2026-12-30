@@ -6,7 +6,7 @@ use std::rc::Rc;
 use rustc_hash::FxHashMap;
 
 use super::{
-  FragmentItems, StaticPosition,
+  FragmentItems,
   atomic_inline::BoxAtomicInline,
   background::{PaddingBox, containing_blocks},
   fragment_items::line_span_fragments,
@@ -18,7 +18,8 @@ use super::{
 use crate::{
   geometry::{AvailableSpace, ComputedLayout, Point, Size},
   layout::{
-    layout_result::LayoutResult as BoxLayoutResult,
+    alignment::Edge,
+    layout_result::{LayoutResult as BoxLayoutResult, StaticPosition},
     logical_rect::LogicalOffset,
     tree::{BoxId, BoxRef},
   },
@@ -119,11 +120,12 @@ impl<'c> BoxRef<'c> {
         placed.insert(
           node.id,
           StaticPosition {
-            point: Point {
-              x: (line_left + offset.inline_offset).to_float(),
-              y: (line_top + offset.block_offset).to_float(),
-            },
-            from_end: direction == Direction::Rtl,
+            offset: Point::new(
+              line_left + offset.inline_offset,
+              line_top + offset.block_offset,
+            ),
+            inline_edge: Edge::end_if(direction == Direction::Rtl),
+            ..StaticPosition::default()
           },
         );
       };

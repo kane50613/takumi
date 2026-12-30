@@ -1,0 +1,295 @@
+//! A decoded font: its axes, its names, and the shaping tables every size of it shares.
+
+use std::{
+  fmt::{self, Debug, Formatter},
+  ops::RangeInclusive,
+  sync::{Arc, Mutex, OnceLock, PoisonError},
+};
+
+use harfrust::{
+  Direction, Feature, Language, Script, ShapePlan, ShapePlanKey, Tag,
+  font::{Blob, Font as ShapingFont},
+};
+use skrifa::{
+  FontRef, MetadataProvider,
+  attribute::{Attributes, Style},
+  raw::{TableProvider, tables::name::Encoding},
+  string::StringId,
+};
+
+use super::selection::{BOLD, Capabilities, ITALIC, Range};
+use crate::resources::font::{FontBlob, SharedBytes, has_color_table};
+
+/// The `unitsPerEm` range OTS accepts, as [`head.cc`](https://github.com/khaledhosny/ots/blob/main/src/head.cc) checks it.
+pub(crate) const UNITS_PER_EM_RANGE: RangeInclusive<u16> = 16..=16384;
+
+pub(crate) const ITAL: Tag = Tag::new(b"ital");
+pub(crate) const OPSZ: Tag = Tag::new(b"opsz");
+pub(crate) const SLNT: Tag = Tag::new(b"slnt");
+pub(crate) const WDTH: Tag = Tag::new(b"wdth");
+pub(crate) const WGHT: Tag = Tag::new(b"wght");
+
+/// Past this many shape plans a face starts over, since each `font-feature-settings` compiles its own.
+const MAX_SHAPE_PLANS: usize = 64;
+
+/// One `fvar` axis.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct VariationAxis {
+  pub(crate) tag: Tag,
+  pub(crate) minimum: f32,
+  pub(crate) default: f32,
+  pub(crate) maximum: f32,
+}
+
+/// A font file's face at one index.
+pub(crate) struct Typeface {
+  pub(crate) data: SharedBytes,
+  /// The id glyph caches key the bytes by.
+  pub(crate) id: u64,
+  /// The face's index in its collection.
+  pub(crate) index: u32,
+  pub(crate) axes: Vec<VariationAxis>,
+  /// The default instance's weight, width, and slope.
+  pub(crate) attributes: Attributes,
+  /// Whether the face has a color glyph table a browser accepts.
+  pub(crate) is_color: bool,
+  /// The default instance harfrust shapes with, built once, so every size, variation, and render
+  /// of the face shares its layout tables.
+  shaping_font: OnceLock<Option<ShapingFont>>,
+  shape_plans: Mutex<Vec<Arc<ShapePlan>>>,
+}
+
+impl Typeface {
+  /// The face at `index` of `data`, or none when it does not parse or its `unitsPerEm` falls
+  /// outside the range OTS accepts.
+  pub(crate) fn new(data: SharedBytes, id: u64, index: u32) -> Option<Self> {
+    let font = FontRef::from_index((*data).as_ref(), index).ok()?;
+
+    if !UNITS_PER_EM_RANGE.contains(&font.head().ok()?.units_per_em()) {
+      return None;
+    }
+
+    let axes = font
+      .axes()
+      .iter()
+      .map(|axis| VariationAxis {
+        tag: Tag::new(&axis.tag().to_be_bytes()),
+        minimum: axis.min_value(),
+        default: axis.default_value(),
+        maximum: axis.max_value(),
+      })
+      .collect();
+    let attributes = font.attributes();
+    let is_color = has_color_table(&font);
+
+    Some(Self {
+      data,
+      id,
+      index,
+      axes,
+      attributes,
+      is_color,
+      shaping_font: OnceLock::new(),
+      shape_plans: Mutex::default(),
+    })
+  }
+
+  /// The face's default instance as harfrust shapes with it; none when it does not parse.
+  pub(crate) fn shaping_font(&self) -> Option<&ShapingFont> {
+    self
+      .shaping_font
+      .get_or_init(|| ShapingFont::new(Blob::from(Arc::clone(&self.data)), self.index))
+      .as_ref()
+  }
+
+  /// The plan `font`, an instance of this face, shapes a segment of `script` with, compiled once
+  /// for every size and render, as HarfBuzz's `hb_shape_plan_create_cached` keeps plans on the face.
+  pub(crate) fn shape_plan(
+    &self,
+    font: &ShapingFont,
+    direction: Direction,
+    script: Script,
+    language: Option<&Language>,
+    features: &[Feature],
+  ) -> Arc<ShapePlan> {
+    let key = ShapePlanKey::new(font, Some(script), direction)
+      .language(language)
+      .features(features);
+    let mut plans = self
+      .shape_plans
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner);
+
+    if let Some(plan) = plans.iter().find(|plan| key.matches(plan)) {
+      return Arc::clone(plan);
+    }
+
+    if plans.len() >= MAX_SHAPE_PLANS {
+      plans.clear();
+    }
+
+    let plan = Arc::new(ShapePlan::new(
+      font,
+      direction,
+      Some(script),
+      language,
+      features,
+    ));
+
+    plans.push(Arc::clone(&plan));
+    plan
+  }
+
+  /// The sfnt bytes and the id glyph caches key them by.
+  pub(crate) fn blob(&self) -> FontBlob {
+    FontBlob::new(Arc::clone(&self.data), self.id)
+  }
+
+  pub(crate) fn font_ref(&self) -> Option<FontRef<'_>> {
+    FontRef::from_index((*self.data).as_ref(), self.index).ok()
+  }
+
+  /// The typographic family name, else the family name, each in
+  /// English when the face has it.
+  pub(crate) fn family_name(&self) -> Option<String> {
+    let font = self.font_ref()?;
+
+    [StringId::TYPOGRAPHIC_FAMILY_NAME, StringId::FAMILY_NAME]
+      .into_iter()
+      .find_map(|id| names(&font, id).min_by_key(|&(rank, _)| rank))
+      .map(|(_, name)| name)
+  }
+
+  /// Whether `name` is the face's full font name or PostScript name, as `local()` asks for
+  /// it, ignoring ASCII case.
+  #[cfg(feature = "font-face")]
+  pub(crate) fn has_unique_name(&self, name: &str) -> bool {
+    let Some(font) = self.font_ref() else {
+      return false;
+    };
+
+    [StringId::FULL_NAME, StringId::POSTSCRIPT_NAME]
+      .into_iter()
+      .flat_map(|id| names(&font, id))
+      .any(|(_, unique_name)| unique_name.eq_ignore_ascii_case(name))
+  }
+
+  pub(crate) fn is_bold(&self) -> bool {
+    self.attributes.weight.value() >= BOLD
+  }
+
+  pub(crate) fn is_italic(&self) -> bool {
+    self.attributes.style != Style::Normal
+  }
+
+  /// The values the axis `tag` spans, none without the axis or when its bounds are out of order.
+  pub(crate) fn axis_range(&self, tag: Tag) -> Option<Range> {
+    self
+      .axes
+      .iter()
+      .find(|axis| axis.tag == tag && axis.minimum <= axis.maximum)
+      .map(|axis| Range::new(axis.minimum, axis.maximum))
+  }
+
+  /// Whether the `ital` axis reaches italic.
+  pub(crate) fn has_italic_axis(&self) -> bool {
+    self
+      .axis_range(ITAL)
+      .is_some_and(|range| range.clamp(1.0) == 1.0)
+  }
+
+  /// What `auto` descriptors read from the face: the ranges of its `wght`, `wdth`, and `slnt`
+  /// axes, else the default instance's own values, with an `ital` axis reaching italic.
+  /// <https://drafts.csswg.org/css-fonts-4/#font-prop-desc>
+  pub(crate) fn capabilities(&self) -> Capabilities {
+    // `post` angles turn counter-clockwise, CSS oblique angles clockwise.
+    let mut slope = Range::single(match self.attributes.style {
+      Style::Normal => 0.0,
+      Style::Oblique(Some(angle)) if angle != 0.0 => -angle,
+      Style::Italic | Style::Oblique(_) => ITALIC,
+    });
+
+    if let Some(slant) = self.axis_range(SLNT) {
+      slope = slope.union(Range::new(-slant.maximum, -slant.minimum));
+    }
+
+    if self.has_italic_axis() {
+      slope = slope.union(Range::single(ITALIC));
+    }
+
+    Capabilities {
+      width: self
+        .axis_range(WDTH)
+        .unwrap_or_else(|| Range::single(self.attributes.stretch.percentage())),
+      slope,
+      weight: self
+        .axis_range(WGHT)
+        .unwrap_or_else(|| Range::single(self.attributes.weight.value())),
+    }
+  }
+
+  /// The decoded asset at `path`, from the crate root, and its id.
+  #[cfg(test)]
+  pub(crate) fn read_asset(path: &str) -> (SharedBytes, u64) {
+    use std::{fs::read, path::Path};
+
+    use crate::resources::font::FontSource;
+
+    let bytes = read(Path::new(env!("CARGO_MANIFEST_DIR")).join(path)).unwrap();
+
+    FontSource::from(bytes).into_sfnt_with_id().unwrap()
+  }
+
+  /// The faces of the asset at `path`, from the crate root.
+  #[cfg(test)]
+  pub(crate) fn from_asset(path: &str) -> Vec<Arc<Self>> {
+    use skrifa::raw::FileRef;
+
+    let (data, id) = Self::read_asset(path);
+    let count = FileRef::new((*data).as_ref()).unwrap().fonts().count();
+
+    (0..count as u32)
+      .map(|index| Arc::new(Self::new(Arc::clone(&data), id, index).unwrap()))
+      .collect()
+  }
+}
+
+impl Debug for Typeface {
+  fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+    f.debug_struct("Typeface")
+      .field("id", &self.id)
+      .field("index", &self.index)
+      .field("axes", &self.axes)
+      .field("attributes", &self.attributes)
+      .finish_non_exhaustive()
+  }
+}
+
+/// The names `font` gives for `id`, each ranked by its language: American English, English, none,
+/// and any other.
+fn names<'f>(font: &FontRef<'f>, id: StringId) -> impl Iterator<Item = (u8, String)> + use<'f> {
+  const MACINTOSH: u16 = 1;
+  const WINDOWS: u16 = 3;
+
+  font.name().into_iter().flat_map(move |table| {
+    let records = table.name_record().iter();
+
+    records
+      .filter(move |record| record.name_id() == id)
+      .filter_map(move |record| {
+        if Encoding::new(record.platform_id(), record.encoding_id()) == Encoding::Unknown {
+          return None;
+        }
+
+        let rank = match (record.platform_id(), record.language_id()) {
+          (MACINTOSH | WINDOWS, 0x0409) => 0,
+          (MACINTOSH | WINDOWS, 0) => 1,
+          (MACINTOSH | WINDOWS, _) => 3,
+          _ => 2,
+        };
+        let name = record.string(table.string_data()).ok()?;
+
+        Some((rank, name.chars().collect()))
+      })
+  })
+}

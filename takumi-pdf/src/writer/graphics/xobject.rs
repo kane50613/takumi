@@ -3,12 +3,12 @@ use takumi_core::geometry::Rect;
 
 use crate::writer::{
   geom::pdf_rect,
-  graphics::color::rgb,
+  graphics::color::ColorSpace,
   serialize::{Cacheable, SerializeContext},
   stream::Stream,
-  util::{SipHashable, typed_hash},
 };
 
+#[derive(Hash)]
 pub(crate) struct XObject<'a> {
   stream: &'a Stream,
   isolated: bool,
@@ -44,16 +44,6 @@ impl<'a> XObject<'a> {
   }
 }
 
-impl SipHashable for XObject<'_> {
-  fn sip_hash(&self) -> u128 {
-    typed_hash::<XObject<'static>>(&(
-      self.stream,
-      self.isolated,
-      self.transparency_group_color_space,
-      self.custom_bbox,
-    ))
-  }
-}
 impl Cacheable for XObject<'_> {
   fn serialize(self, sc: &mut SerializeContext, root_ref: Ref) {
     let mut chunk = sc.new_chunk();
@@ -63,21 +53,9 @@ impl Cacheable for XObject<'_> {
 
     let use_transparency_group = self.isolated || self.transparency_group_color_space;
 
-    let serialize_settings = sc.serialize_settings();
-
-    // "Ordinarily, the CS entry may be present only for isolated transparency groups (those
-    // for which I is true), and even then it is optional. However, this entry shall be present in
-    // the group attributes dictionary for any transparency group XObject that has no parent
-    // group or page from which to inherit."
-    //
-    // So while we don't technically always need to write it, let's just play it save
-    // and always add a group color space in case we have a transparency group.
-    let transparency_group_cs = if use_transparency_group {
-      Some(sc.register_colorspace(rgb::color_space(serialize_settings.no_device_cs()).into()))
-    } else {
-      None
-    };
-
+    let icc = use_transparency_group
+      .then(|| sc.icc_space(ColorSpace::Rgb))
+      .flatten();
     let x_object_stream = sc.compress(&self.stream.content);
     let mut x_object = chunk.form_xobject(root_ref, &[]);
     x_object.filter(Filter::FlateDecode);
@@ -96,10 +74,7 @@ impl Cacheable for XObject<'_> {
         transparency.isolated(self.isolated);
       }
 
-      if let Some(transparency_group_cs) = transparency_group_cs {
-        transparency_group_cs.write(transparency.insert(Name(b"CS")));
-      }
-
+      ColorSpace::Rgb.write(icc, transparency.insert(Name(b"CS")));
       transparency.finish();
       group.finish();
     }

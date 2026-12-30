@@ -20,7 +20,6 @@ use super::{
 use crate::{
   layout::{
     constraint_space::{CacheSlot, ConstraintSpace},
-    content_alignment::ContentAlignment,
     fragmentation_layout_input::FragmentationLayoutInput,
     frame::LayoutFrame,
     layout_result::{FragmentContent, LayoutResult, LayoutStatus, OutOfFlowCandidate},
@@ -36,7 +35,7 @@ use crate::{
     widget::default_checkable_size,
   },
   layout_unit::LayoutUnit,
-  style::{Direction, Position},
+  style::{Direction, JustifyContent, Position},
 };
 
 /// The content box the tracks of one axis fill.
@@ -190,11 +189,11 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
     self.frame.style.direction
   }
 
-  pub(super) fn alignment(&self, axis: Axis) -> ContentAlignment {
-    ContentAlignment::of(match axis {
+  pub(super) fn alignment(&self, axis: Axis) -> JustifyContent {
+    match axis {
       Axis::Columns => self.frame.style.justify_content,
       Axis::Rows => self.frame.style.align_content,
-    })
+    }
   }
 
   /// Blink's `CalculateGutterSize`: the gap in `axis`, a `normal` one that of the `parent` grid.
@@ -366,12 +365,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
             - item.baseline(axis, direction, &result);
         }
 
-        let mut free_space = available - size - axis.sum(margins);
-
-        if axis_item.is_overflow_safe() {
-          free_space = free_space.clamp_negative_to_zero();
-        }
-        axis.edges(margins).0 + axis_item.edge().offset(free_space)
+        axis.edges(margins).0 + axis_item.offset(available - size - axis.sum(margins))
       };
       let offset = area.offset
         + LogicalOffset::new(
@@ -398,7 +392,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
       baselines.add(item, &result, offset.block_offset);
       self.frame.place_moved(
         item.node,
-        &Default::default(),
+        Default::default(),
         offset.to_physical(
           direction,
           self.inline_size.unwrap_or_default(),
@@ -448,16 +442,16 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
       };
       let mut position = static_position(area, style, container, tree.is_replaced(node));
 
-      position.offset.block_offset -= consumed;
+      position.offset.y -= consumed;
 
       #[cfg(feature = "fragmentation")]
-      if self.starts_on_later_page(position.offset.block_offset) {
+      if self.starts_on_later_page(position.offset.y) {
         return true;
       }
 
       self.frame.out_of_flow.push(OutOfFlowCandidate::new(
         node,
-        position.to_physical(direction, inline_size),
+        position.converted(direction, inline_size),
       ));
       false
     });

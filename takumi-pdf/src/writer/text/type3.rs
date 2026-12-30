@@ -9,7 +9,7 @@ use takumi_core::style::Affine;
 
 use crate::interner::Interner;
 use crate::writer::{
-  color::rgb,
+  color::Color,
   geom::{UNIT_RECT, expand, pdf_rect},
   graphics::{paint::Fill, xobject::XObject},
   resource::{Resource, ResourceDictionaryBuilder, ResourceName},
@@ -28,11 +28,11 @@ pub(crate) struct ColoredGlyph {
   pub(crate) glyph_id: GlyphId,
   // Some formats like COLR and SVG allow drawing the same glyph
   // with a different context color, so we need to store that as well.
-  pub(crate) context_color: rgb::Color,
+  pub(crate) context_color: Color,
 }
 
 impl ColoredGlyph {
-  pub(crate) fn new(glyph_id: GlyphId, context_color: rgb::Color) -> ColoredGlyph {
+  pub(crate) fn new(glyph_id: GlyphId, context_color: Color) -> ColoredGlyph {
     Self {
       glyph_id,
       context_color,
@@ -230,7 +230,7 @@ fn write_font(
     let mut cmap = UnicodeCmap::new(CMAP_NAME, SYSTEM_INFO);
 
     for (g, text) in (0..=u8::MAX).zip(texts) {
-      write_cmap_entry(font, Some(text), sc, &mut cmap, g);
+      write_cmap_entry(text, sc, &mut cmap, g);
     }
 
     cmap
@@ -262,7 +262,7 @@ mod tests {
   #[test]
   fn type3_more_than_256_glyphs() {
     let mut colors = ColorGlyphs::default();
-    let glyph = |i| ColoredGlyph::new(GlyphId::new(i), rgb::Color::black());
+    let glyph = |i| ColoredGlyph::new(GlyphId::new(i), Color::default());
     for i in 2..258 {
       colors.insert(glyph(i), "x");
     }

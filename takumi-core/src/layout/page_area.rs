@@ -82,11 +82,12 @@ impl PageAreas {
       fragmentation.fragmentainer_offset = origin.y - page_start.y;
     }
 
+    let resumed = self.break_token.take();
     let mut builder = BoxFragmentBuilder::new(
       BoxId::ROOT,
       &space,
       tree.layout_style(BoxId::ROOT),
-      self.break_token.take(),
+      resumed.as_ref(),
     );
     let mut candidates = tree.resumed_out_of_flow(&builder);
 

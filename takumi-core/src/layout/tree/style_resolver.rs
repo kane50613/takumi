@@ -56,7 +56,7 @@ impl BoxStyle {
   ) -> Rc<FontFallbackList> {
     self.resources.font_fallback_list(&FontFallbackKey {
       family: style.inherited_data.font_family.clone(),
-      selection: style.font_selection_description(font_size, self.zoom()),
+      selection: style.font_selection(font_size, self.zoom()),
       computed_size: font_size,
       specified_size: font_size,
     })

@@ -18,17 +18,16 @@ use crate::writer::graphics::image::Image;
 #[cfg(all(feature = "svg", feature = "images"))]
 use crate::writer::graphics::xobject::{Form, XObject};
 use crate::writer::{
-  color::rgb,
   content::ContentBuilder,
   graphics::{
     blend::pdf_blend_mode,
+    color::Color,
     mask::Mask,
     paint::{Fill, Stroke},
-    shading_function::ShadingFunction,
+    shading::Shading,
   },
   interchange::tagging::{ContentTag, Identifier, PageTagIdentifier},
   num::NormalizedF32,
-  paint::Paint,
   serialize::SerializeContext,
   stream::Stream,
   text::{Font, draw_glyph},
@@ -157,7 +156,7 @@ impl<'a, 'w> Surface<'a, 'w> {
   fn outline_glyphs(
     &mut self,
     glyphs: &[PdfGlyph],
-    context_color: rgb::Color,
+    context_color: Color,
     start: Point<f32>,
     font: &Font,
     font_size: f32,
@@ -369,7 +368,7 @@ impl<'a, 'w> Surface<'a, 'w> {
   pub(crate) fn draw_form(&mut self, form: Form) {
     self.content.draw_form(self.sc, form);
   }
-  pub(crate) fn draw_shading(&mut self, shading: ShadingFunction<'_>) {
+  pub(crate) fn draw_shading(&mut self, shading: Shading<'_>) {
     self.content.draw_shading(shading, self.sc);
   }
 
@@ -387,12 +386,12 @@ impl<'a, 'w> Surface<'a, 'w> {
     self.content.draw_opacified(self.sc, opacity, stream)
   }
 
-  fn context_color(&self) -> rgb::Color {
+  fn context_color(&self) -> Color {
     self
       .fill
       .as_ref()
-      .and_then(|f| f.paint.as_rgb())
-      .or_else(|| self.stroke.as_ref().and_then(|s| s.paint.as_rgb()))
+      .and_then(|f| f.paint.as_color())
+      .or_else(|| self.stroke.as_ref().and_then(|s| s.paint.as_color()))
       .unwrap_or_default()
   }
 
@@ -401,15 +400,7 @@ impl<'a, 'w> Surface<'a, 'w> {
       return false;
     };
     // A soft mask for either paint would affect both operations.
-    let check_paint = |paint: &Paint| match paint {
-      Paint::Color(_) => false,
-      Paint::LinearGradient(l) => l.stops.iter().any(|s| s.opacity != NormalizedF32::ONE),
-      Paint::RadialGradient(r) => r.stops.iter().any(|s| s.opacity != NormalizedF32::ONE),
-      Paint::SweepGradient(r) => r.stops.iter().any(|s| s.opacity != NormalizedF32::ONE),
-      Paint::Pattern(_) => false,
-    };
-
-    stroke.opacity != NormalizedF32::ONE || check_paint(&stroke.paint) || check_paint(&fill.paint)
+    stroke.opacity != NormalizedF32::ONE || stroke.paint.has_opacity() || fill.paint.has_opacity()
   }
 }
 

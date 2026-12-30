@@ -53,7 +53,7 @@ fn break_lines_with_state(block: BoxRef<'_>, available_width: f32) -> BrokenLine
       LineBreakerMode::Content,
       &space,
       LineLayoutOpportunity::new(available_width),
-      break_token,
+      break_token.as_ref(),
       &mut atomic_inline,
     );
     let line_info = line_breaker.next_line();

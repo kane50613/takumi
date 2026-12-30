@@ -17,7 +17,6 @@ use super::{
 use crate::{
   fonts::{
     font::Font,
-    font_data_for_range_set::FontDataForRangeSet,
     font_fallback_iterator::{FontFallbackIterator, HintCharList},
     font_fallback_priority::FontFallbackPriority,
     open_type_caps_support::OpenTypeCapsSupport,
@@ -186,7 +185,7 @@ fn shape_range(
   language: Option<&Language>,
 ) -> Option<()> {
   // Text without marks asks for no outline, and only a face with a `unicode-range` hides glyphs.
-  let needs_funcs = !current_font.face.unicode_range.is_entire_range()
+  let needs_funcs = !current_font.face.range().is_entire_range()
     || buffer.glyph_infos().iter().any(|info| info.glyph_id > 0x7F);
   let shaper_font = ShaperFont::new(current_font.shaping_font()?)
     .with_font_funcs(needs_funcs.then_some(current_font as &dyn FontFuncs));
@@ -252,7 +251,6 @@ impl FontFuncs for SimpleFontData {
   fn nominal_glyph(&self, font: &ShaperFont, codepoint: u32) -> Option<GlyphId> {
     let glyph = |codepoint| {
       self
-        .face
         .covers(codepoint)
         .then(|| font.default_nominal_glyph(codepoint))
         .flatten()
@@ -268,7 +266,6 @@ impl FontFuncs for SimpleFontData {
 
   fn variation_glyph(&self, font: &ShaperFont, codepoint: u32, selector: u32) -> Option<GlyphId> {
     self
-      .face
       .covers(codepoint)
       .then(|| font.default_variation_glyph(codepoint, selector))
       .flatten()
@@ -310,15 +307,13 @@ fn is_unmatched_variation_sequence(font: &SimpleFontData, text: &str) -> bool {
   };
   let charmap = font_ref.charmap();
 
-  if charmap.map_variant(character, selector).is_some()
-    || font.face.glyph(&font_ref, character).is_none()
-  {
+  if charmap.map_variant(character, selector).is_some() || !font.has_glyph(character) {
     return false;
   }
 
   // Only the base character's glyph: it is unmatched unless its color fits the presentation
   // asked for, as Blink judges by `TypefaceHasAnySupportedColorTable`.
-  let is_color = font.face.typeface.is_color;
+  let is_color = font.typeface.is_color;
 
   match selector {
     VARIATION_SELECTOR_15 => is_color,
@@ -454,7 +449,7 @@ impl<'t> HarfBuzzShaper<'t> {
 
     let mut font_cycle_queued = false;
     let mut fallback_chars_hint = HintCharList::new();
-    let mut current_font_data_for_range_set = FontDataForRangeSet::default();
+    let mut current_font = None;
     let mut fallback_stage = FallbackFontStage::Intermediate;
     let mut ignore_variation_selectors = false;
 
@@ -479,9 +474,9 @@ impl<'t> HarfBuzzShaper<'t> {
           break;
         }
 
-        current_font_data_for_range_set = fallback_iterator.next(&fallback_chars_hint);
+        current_font = fallback_iterator.next(&fallback_chars_hint);
 
-        if current_font_data_for_range_set.font_data().is_none() && fallback_iterator.has_next() {
+        if current_font.is_none() && fallback_iterator.has_next() {
           range_data
             .reshape_queue
             .push_front(ReshapeQueueItem::NEXT_FONT);
@@ -490,7 +485,7 @@ impl<'t> HarfBuzzShaper<'t> {
         }
 
         // Blink's last resort font always exists; takumi may have no font that parses at all.
-        if current_font_data_for_range_set.font_data().is_none() {
+        if current_font.is_none() {
           range_data.reshape_queue.clear();
 
           break;
@@ -505,7 +500,7 @@ impl<'t> HarfBuzzShaper<'t> {
         fallback_stage = fallback_stage.change_stage_to_last();
       }
 
-      let Some(font_data) = current_font_data_for_range_set.font_data() else {
+      let Some(font_data) = current_font else {
         continue;
       };
       let mut caps_support = OpenTypeCapsSupport::default();
@@ -573,11 +568,12 @@ impl<'t> HarfBuzzShaper<'t> {
       // property leaves unset, before the rest.
       let resolved_features = adjusted_font
         .face
+        .descriptors
         .feature_settings
         .iter()
         .filter(|feature| !font.description.feature_setting_tags.contains(&feature.tag));
       let font_features: Cow<'_, [Feature]> =
-        if caps_features.is_empty() && adjusted_font.face.feature_settings.is_empty() {
+        if caps_features.is_empty() && adjusted_font.face.descriptors.feature_settings.is_empty() {
           Cow::Borrowed(&font.description.features)
         } else {
           resolved_features
@@ -813,7 +809,7 @@ mod tests {
       .into_iter()
       .map(|(_, glyphs, font, _)| {
         assert!(!glyphs.contains(&0));
-        font.face.typeface.is_color
+        font.typeface.is_color
       })
       .collect()
   }
@@ -937,10 +933,7 @@ mod tests {
 
   /// The family each run's font was registered under, as the font blob tells.
   fn run_fonts(result: &ShapeResult) -> Vec<u64> {
-    result
-      .run_fonts()
-      .map(|font| font.face.typeface.id)
-      .collect()
+    result.run_fonts().map(|font| font.typeface.id).collect()
   }
 
   #[test]

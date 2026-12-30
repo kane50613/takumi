@@ -16,8 +16,8 @@ use xxhash_rust::xxh3::Xxh3Default;
 use super::{FontError, FontRegistry, FontSource, Fonts, FontsSnapshot, SharedBytes};
 use crate::{
   fonts::{
-    font_custom_platform_data::{FontCustomPlatformData, UNITS_PER_EM_RANGE},
-    font_face::{FontFace, PendingSource},
+    font_face::{FaceSource, FontFace, PendingSource},
+    typeface::{Typeface, UNITS_PER_EM_RANGE},
   },
   resources::cache::{Allocation, Pool, Weighed},
   style::{
@@ -30,7 +30,7 @@ use crate::{
 /// An `@font-face` file the host has loaded, or failed to.
 #[derive(Clone)]
 pub(super) enum FontFile {
-  Loaded(Arc<FontCustomPlatformData>),
+  Loaded(Arc<Typeface>),
   Failed,
 }
 
@@ -77,7 +77,17 @@ impl Fonts {
         FontFile::Loaded(face) if face.id == id => Some(Arc::clone(face)),
         _ => None,
       })
-      .or_else(|| self.registry.selector.platform_data(&data, id, 0))
+      .or_else(|| {
+        // A registration of the same bytes shares its face and shaping tables.
+        self
+          .registry
+          .faces
+          .faces()
+          .filter_map(|face| face.typeface())
+          .find(|typeface| typeface.id == id && typeface.index == 0)
+          .cloned()
+      })
+      .or_else(|| Typeface::new(data, id, 0).map(Arc::new))
       .ok_or(FontError::UnsupportedFormat)?;
 
     Arc::make_mut(&mut self.font_files).insert(url.into(), FontFile::Loaded(face));
@@ -176,7 +186,7 @@ impl FontsSnapshot {
 
       for source in sources {
         if let Some(font_face) = source.font_face() {
-          registry.selector.add_css_connected(font_face);
+          registry.faces.add(Arc::new(font_face));
         }
       }
 
@@ -189,7 +199,7 @@ impl FontsSnapshot {
       registries
         .get_or_insert_with(key, || {
           let registry = build();
-          let bytes = key_bytes + size_of::<FontRegistry>() + registry.selector.heap_bytes();
+          let bytes = key_bytes + size_of::<FontRegistry>() + registry.faces.heap_bytes();
           Ok::<_, ()>(Weighed::new(registry, bytes))
         })
         .unwrap_or_else(|()| Arc::clone(base))
@@ -209,9 +219,9 @@ struct RuleSource<'r> {
 /// What a reached source draws with.
 enum SourceData<'r> {
   /// The file the host loaded for a `url()`.
-  File(&'r Arc<FontCustomPlatformData>),
+  File(&'r Arc<Typeface>),
   /// The system or registered face a `local()` names.
-  Local(&'r Arc<FontCustomPlatformData>),
+  Local(&'r Arc<Typeface>),
   /// A `url()` the host has not loaded yet.
   Pending(&'r Arc<str>),
 }
@@ -219,11 +229,11 @@ enum SourceData<'r> {
 impl FontRegistry {
   /// The face `local()` names, Blink's `LocalFontFaceSource` among takumi's stand-in for platform
   /// fonts: the system fonts, then the faces registered through [`crate::Fonts`].
-  fn local_face(&self, name: &str) -> Option<&Arc<FontCustomPlatformData>> {
+  fn local_face(&self, name: &str) -> Option<&Arc<Typeface>> {
     self
       .font_faces()
       .filter(|font_face| !font_face.css_connected)
-      .filter_map(|font_face| font_face.custom_platform_data())
+      .filter_map(|font_face| font_face.typeface())
       .find(|typeface| typeface.has_unique_name(name))
   }
 }
@@ -255,23 +265,22 @@ impl RuleSource<'_> {
     }
   }
 
-  /// Blink's `FontFace::Create` for the rule, drawing with the source's data or waiting on its
-  /// URL. Data that does not parse as a font makes no face.
+  /// The face the rule makes, drawing with the source's data or waiting on its URL.
   fn font_face(&self) -> Option<FontFace> {
-    let family = self.rule.descriptors.family.clone()?;
-    let descriptors = self.rule.descriptors.clone();
-    let platform_data = match self.data {
-      SourceData::File(typeface) | SourceData::Local(typeface) => Arc::clone(typeface),
-      SourceData::Pending(url) => {
-        return Some(FontFace::pending(
-          family,
-          descriptors,
-          PendingSource::Url(Arc::clone(url)),
-        ));
+    let source = match self.data {
+      SourceData::File(typeface) | SourceData::Local(typeface) => {
+        FaceSource::Loaded(Arc::clone(typeface))
       }
+      SourceData::Pending(url) => FaceSource::Pending(PendingSource::Url(Arc::clone(url))),
     };
+    let descriptors = self.rule.descriptors.clone();
 
-    Some(FontFace::new(family, descriptors, platform_data))
+    Some(FontFace::new(
+      descriptors.family.clone()?,
+      descriptors,
+      source,
+      true,
+    ))
   }
 }
 

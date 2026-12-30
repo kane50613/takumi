@@ -66,19 +66,21 @@ pub(crate) trait AtomicInlineLayout<'c> {
   /// as `input` says.
   fn layout_float(
     &mut self,
-    node: BoxRef<'c>,
+    node: BoxRef<'_>,
     space: &ConstraintSpace,
     input: &FragmentationLayoutInput,
   ) -> Rc<BoxLayoutResult>;
 
   /// Gives a float of a line laid out in `space` the pages it breaks across, resumed as `input`
   /// says. Nothing breaks by default.
-  fn setup_float_for_fragmentation(
+  fn setup_float_for_fragmentation<'f>(
     &mut self,
-    _unpositioned_float: &mut UnpositionedFloat<'c>,
+    _unpositioned_float: &mut UnpositionedFloat<'f>,
     _space: &ConstraintSpace,
-    _input: &FragmentationLayoutInput,
-  ) {
+    _input: &FragmentationLayoutInput<'f>,
+  ) where
+    'c: 'f,
+  {
   }
 
   /// The block-in-inline laid out in its line's `space`, resumed as `input` says, as Blink's
@@ -142,7 +144,7 @@ pub(crate) struct LineBreaker<'a, 'b, 'c> {
   mode: LineBreakerMode,
   pub(super) constraint_space: &'b ConstraintSpace,
   atomic_inline: &'b mut dyn AtomicInlineLayout<'c>,
-  break_token: Option<InlineBreakToken>,
+  break_token: Option<&'b InlineBreakToken>,
   /// The floats beside the line, with those it placed.
   pub(crate) exclusion_space: ExclusionSpace,
   /// The floats already placed ahead of the line's content.
@@ -190,15 +192,11 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
     mode: LineBreakerMode,
     constraint_space: &'b ConstraintSpace,
     line_opportunity: LineLayoutOpportunity,
-    break_token: Option<InlineBreakToken>,
+    break_token: Option<&'b InlineBreakToken>,
     atomic_inline: &'b mut dyn AtomicInlineLayout<'c>,
   ) -> Self {
-    let current = break_token
-      .as_ref()
-      .map_or_else(InlineItemTextIndex::default, |token| token.start);
-    let current_style = break_token
-      .as_ref()
-      .map_or(BreakTokenStyle::Block, |token| token.style);
+    let current = break_token.map_or_else(InlineItemTextIndex::default, |token| token.start);
+    let current_style = break_token.map_or(BreakTokenStyle::Block, |token| token.style);
     let mut line_breaker = Self {
       node,
       items_data,
@@ -224,12 +222,8 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
       applied_text_indent: LayoutUnit::ZERO,
       cloned_edges: ClonedEdges::default(),
       has_list_marker: false,
-      is_first_formatted_line: break_token
-        .as_ref()
-        .is_none_or(|token| !token.is_past_first_formatted_line),
-      is_forced_break: break_token
-        .as_ref()
-        .is_some_and(|token| token.is_forced_break),
+      is_first_formatted_line: break_token.is_none_or(|token| !token.is_past_first_formatted_line),
+      is_forced_break: break_token.is_some_and(|token| token.is_forced_break),
       previous_line_had_forced_break: false,
       #[cfg(feature = "fragmentation")]
       resume_block_in_inline_in_same_flow: false,
@@ -394,7 +388,6 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
       // Past the line the break token resumed at, this is past the first formatted line.
       if self
         .break_token
-        .as_ref()
         .is_none_or(|break_token| self.current != break_token.start)
       {
         self.is_first_formatted_line = false;
@@ -433,7 +426,6 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
     if self.cloned_edges.count != 0
       || self
         .break_token
-        .as_ref()
         .is_some_and(|break_token| break_token.has_cloned_box_decorations)
     {
       self.recalc_cloned_edges();

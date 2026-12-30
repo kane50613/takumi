@@ -6,6 +6,7 @@ use skrifa::{
   instance::LocationRef,
 };
 use takumi_core::{
+  geometry::Point,
   paint::SpreadMethod,
   path::Path,
   resources::color_glyph::{ColorGlyph, ColorInstruction, ColorPaint, ColorRef, ColorStop},
@@ -13,10 +14,10 @@ use takumi_core::{
 };
 
 use crate::writer::{
-  color::rgb,
+  color::Color,
   mask::Mask,
   num::NormalizedF32,
-  paint::{Fill, LinearGradient, RadialGradient, Stop, SweepGradient},
+  paint::{Fill, Gradient, GradientLine, Paint, Stop},
   surface::Surface,
 };
 
@@ -26,7 +27,7 @@ pub(crate) fn draw(
   font: &FontRef<'_>,
   location: LocationRef<'_>,
   glyph: GlyphId,
-  foreground: rgb::Color,
+  foreground: Color,
   surface: &mut Surface,
 ) -> Option<()> {
   let color_glyph = ColorGlyph::record(font, location, glyph)?;
@@ -62,7 +63,7 @@ enum Instruction {
 /// What a glyph's palette indices resolve to.
 struct Colors<'a> {
   palette: Option<ColorPalette<'a>>,
-  foreground: rgb::Color,
+  foreground: Color,
 }
 
 impl Colors<'_> {
@@ -91,7 +92,7 @@ impl Colors<'_> {
       .collect()
   }
 
-  fn color(&self, color: ColorRef) -> Option<(rgb::Color, NormalizedF32)> {
+  fn color(&self, color: ColorRef) -> Option<(Color, NormalizedF32)> {
     if color.is_foreground() {
       return Some((self.foreground, NormalizedF32::new(color.alpha)?));
     }
@@ -103,7 +104,7 @@ impl Colors<'_> {
       .get(usize::from(color.palette_index))?;
 
     Some((
-      rgb::Color::new(record.red, record.green, record.blue),
+      Color([record.red, record.green, record.blue]),
       NormalizedF32::new(color.alpha * f32::from(record.alpha) / 255.0)?,
     ))
   }
@@ -116,7 +117,7 @@ impl Colors<'_> {
 
         Some(Stop {
           offset: NormalizedF32::new(stop.offset)?,
-          color: color.into(),
+          color,
           opacity,
         })
       })
@@ -124,31 +125,29 @@ impl Colors<'_> {
   }
 
   fn fill(&self, paint: ColorPaint) -> Option<Fill> {
-    let (paint, opacity) = match paint {
+    let (line, stops, spread, transform) = match paint {
       ColorPaint::Solid(color) => {
         let (color, opacity) = self.color(color)?;
 
-        (color.into(), opacity)
+        return Some(Fill {
+          paint: Paint::Color(color),
+          opacity,
+          rule: FillRule::default(),
+        });
       }
       ColorPaint::Linear {
-        p0,
-        p1,
+        p0: start,
+        p1: end,
         stops,
         extend,
         transform,
       } => (
-        LinearGradient {
-          x1: p0.x,
-          y1: p0.y,
-          x2: p1.x,
-          y2: p1.y,
-          stops: self.stops(stops)?,
-          spread_method: spread_method(extend),
-          transform,
-        }
-        .into(),
-        NormalizedF32::ONE,
+        GradientLine::Linear { start, end },
+        stops,
+        spread_method(extend),
+        transform,
       ),
+      // PDF radial shadings cannot repeat.
       ColorPaint::Radial {
         c0,
         r0,
@@ -158,20 +157,16 @@ impl Colors<'_> {
         extend: _,
         transform,
       } => (
-        RadialGradient {
-          fx: c0.x,
-          fy: c0.y,
-          fr: r0,
-          cx: c1.x,
-          cy: c1.y,
-          cr: r1,
-          stops: self.stops(stops)?,
-          transform,
-        }
-        .into(),
-        NormalizedF32::ONE,
+        GradientLine::Radial {
+          focal: c0,
+          focal_radius: r0,
+          center: c1,
+          radius: r1,
+        },
+        stops,
+        SpreadMethod::Pad,
+        transform,
       ),
-      // The writer's sweep gradients turn the other way than COLR's, so the y-axis flips.
       ColorPaint::Sweep {
         center,
         start_angle,
@@ -180,23 +175,25 @@ impl Colors<'_> {
         extend,
         transform,
       } => (
-        SweepGradient {
-          cx: center.x,
-          cy: -center.y,
-          start_angle,
-          end_angle,
-          stops: self.stops(stops)?,
-          spread_method: spread_method(extend),
-          transform: transform * Affine::scale(1.0, -1.0),
-        }
-        .into(),
-        NormalizedF32::ONE,
+        GradientLine::Sweep {
+          center: Point::new(center.x, -center.y),
+          angles: [start_angle, end_angle],
+        },
+        stops,
+        spread_method(extend),
+        // The writer's sweep gradients turn the other way than COLR's, so the y-axis flips.
+        transform * Affine::scale(1.0, -1.0),
       ),
     };
 
     Some(Fill {
-      paint,
-      opacity,
+      paint: Paint::Gradient(Gradient {
+        line,
+        spread,
+        transform,
+        stops: self.stops(stops)?,
+      }),
+      opacity: NormalizedF32::ONE,
       rule: FillRule::default(),
     })
   }
