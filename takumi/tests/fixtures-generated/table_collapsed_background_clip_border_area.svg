@@ -5,15 +5,15 @@
       <path shape-rendering="crispEdges" d="M116 94l-8-10h-60l-12 10Z"/>
     </clipPath>
     <g clip-path="url(#cp1)">
-      <rect x="36" y="84" width="80" height="3" fill="#000"/>
       <rect x="36" y="91" width="80" height="3" fill="#000"/>
+      <rect x="36" y="84" width="80" height="3" fill="#000"/>
     </g>
     <clipPath id="cp2">
-      <path shape-rendering="crispEdges" d="M116 34h-8v50.1l8 10Z"/>
+      <path shape-rendering="crispEdges" d="M116 94.1l-8-10v-50.1h8Z"/>
     </clipPath>
     <g clip-path="url(#cp2)">
-      <rect x="108" y="34" width="3" height="60" fill="#000"/>
       <rect x="113" y="34" width="3" height="60" fill="#000"/>
+      <rect x="108" y="34" width="3" height="60" fill="#000"/>
     </g>
     <clipPath id="cp3">
       <path shape-rendering="crispEdges" d="M36 94.1l12-10v-50.1h-12Z"/>

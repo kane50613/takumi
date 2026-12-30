@@ -5,7 +5,7 @@
 //! Lines snap to whole pixels of the border box, which is Blink's transform-node space since
 //! layout places every box on whole pixels.
 
-use super::{FillShape, PaintDevice, StrokeStyle, border::StyledLine};
+use super::{FillShape, PaintDevice, StrokeStyle, box_side::StyledLine};
 use crate::{
   geometry::{PathCommand, Point, Rect, Size},
   layout::{
