@@ -1,4 +1,4 @@
-import { describe, expect, mock, test } from "bun:test";
+import { describe, expect, mock, spyOn, test } from "bun:test";
 import { defaultStore, MemoryStore } from "../src/fetch/store";
 import { fetchImages } from "../src/fetch/images";
 import { fontFromUrl } from "../src/fonts";
@@ -31,17 +31,55 @@ describe("MemoryStore", () => {
 });
 
 describe("a render's downloads", () => {
-  test("fetch a file once for all its fragments", async () => {
-    const fetch = mock(async (_url: string) => ok("icons"));
-    const urls = ["https://example.com/i.svg#home", "https://example.com/i.svg#search"];
-    const allowUrl = mock((_url: string) => true);
-    const images = await fetchImages({ urls, fetch, allowUrl });
+  const urls = [
+    "https://example.com/i.svg#blocked",
+    "https://example.com/i.svg#home",
+    "https://example.com/i.svg#search",
+  ];
+  const allowed = urls.slice(1);
+  const allowUrl = (url: string) => !url.endsWith("#blocked");
 
-    expect(images.map(({ src, data }) => [src, text(data)])).toEqual(
-      urls.map((url) => [url, "icons"]),
+  test("fetch a file once for all its fragments with the built-in fetch", async () => {
+    const fetch = spyOn(globalThis, "fetch").mockImplementation(
+      Object.assign(async () => ok("icons"), { preconnect: () => {} }),
     );
-    expect(fetch.mock.calls.map(([url]) => url)).toEqual(["https://example.com/i.svg"]);
-    expect(allowUrl.mock.calls).toEqual([["https://example.com/i.svg"]]);
+
+    try {
+      const images = await fetchImages({ urls, allowUrl, throwOnError: false });
+
+      expect(images.map(({ src, data }) => [src, text(data)])).toEqual(
+        allowed.map((url) => [url, "icons"]),
+      );
+      expect(fetch).toHaveBeenCalledTimes(1);
+    } finally {
+      fetch.mockRestore();
+    }
+  });
+
+  test("give a custom fetch, allowUrl and fetchCache each URL as written", async () => {
+    const fetch = mock(async (url: string) => ok(url));
+    const asked = mock(allowUrl);
+    const fetchCache = new Map<string, Promise<ArrayBuffer>>();
+
+    for (const options of [{}, { fetchCache }]) {
+      fetch.mockClear();
+      asked.mockClear();
+
+      const images = await fetchImages({
+        urls,
+        fetch,
+        allowUrl: asked,
+        throwOnError: false,
+        ...options,
+      });
+
+      expect(images.map(({ src, data }) => [src, text(data)])).toEqual(
+        allowed.map((url) => [url, url]),
+      );
+      expect(fetch.mock.calls.map(([url]) => url)).toEqual(allowed);
+      expect([...new Set(asked.mock.calls.map(([url]) => url))]).toEqual(urls);
+    }
+    expect([...fetchCache.keys()]).toEqual(allowed);
   });
 });
 

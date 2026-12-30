@@ -34,9 +34,9 @@ export function stripAsciiWhitespace(url: string): string {
   return url.slice(start, end);
 }
 
-/** A remote `url` without its fragment, which no request sends. */
+/** `url` without its fragment, which no request sends. */
 function withoutFragment(url: string): string {
-  return isRemoteUrl(url) ? url.replace(/#.*$/s, "") : url;
+  return url.replace(/#.*$/s, "");
 }
 
 /** The URL each download a `fetchCache` keeps came from after redirects. */
@@ -219,19 +219,26 @@ function startFetches<T extends { src: string }>({
       !registered.has(stripAsciiWhitespace(url)) && (fetch !== undefined || isRemoteUrl(url)),
   );
   const fetchOptions: FetchOptions = { fetch, timeout, signal, maxBytes, allowUrl };
+  /** The downloads of the built-in `fetch` by URL without fragment, one for all of a file's fragments. */
   const downloads = new Map<string, Promise<ArrayBuffer>>();
-  const download = (url: string): Promise<ArrayBuffer> => {
-    const started = downloads.get(url);
-
-    if (started) {
-      return started;
+  const download = async (src: string): Promise<ArrayBuffer> => {
+    if (fetchCache) {
+      return fetchCached(src, fetchOptions, fetchCache);
     }
 
-    const data = fetchCache
-      ? fetchCached(url, fetchOptions, fetchCache)
-      : fetchBytes(url, { ...fetchOptions, store: storeFor(url, { store, fetch }) });
+    const start = () =>
+      fetchBytes(src, { ...fetchOptions, store: storeFor(src, { store, fetch }) });
 
-    downloads.set(url, data);
+    if (fetch) {
+      return start();
+    }
+
+    assertAllowed(src, allowUrl);
+
+    const file = withoutFragment(src);
+    const data = downloads.get(file) ?? start();
+
+    downloads.set(file, data);
 
     return data;
   };
@@ -240,7 +247,7 @@ function startFetches<T extends { src: string }>({
     provided: [...provided.values()],
     tasks: missing.map((src) => ({
       src,
-      fetched: download(withoutFragment(src)).then((data) => ({ src, data })),
+      fetched: download(src).then((data) => ({ src, data })),
     })),
   };
 }

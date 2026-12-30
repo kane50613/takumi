@@ -1,5 +1,5 @@
 import { Glob } from "bun";
-import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 
@@ -19,8 +19,34 @@ export function run(command: string[], cwd: string): void {
   }
 }
 
+/**
+ * Packs the built `packages`, each at its directory in the repository, into the fixture at `root` and
+ * installs them there with its other dependencies.
+ */
+export function installPacked(root: string, packages: Record<string, string>): void {
+  const repo = join(root, "..", "..");
+  const packs = join(root, ".packs");
+
+  rmSync(packs, { recursive: true, force: true });
+  rmSync(join(root, "node_modules"), { recursive: true, force: true });
+  rmSync(join(root, "bun.lock"), { force: true });
+  mkdirSync(packs);
+
+  for (const [name, directory] of Object.entries(packages)) {
+    run(
+      ["bun", "pm", "pack", "--quiet", "--filename", join(packs, `${name}.tgz`)],
+      join(repo, directory),
+    );
+  }
+
+  const platformPackage = packPlatformPackage(repo, packs);
+
+  run(["bun", "install"], root);
+  run(["bun", "add", "--no-save", platformPackage], root);
+}
+
 /** Packs the local `.node` of `takumi-napi` as the per-platform package the published `@takumi-rs/core` loads it from. */
-export function packPlatformPackage(repo: string, packs: string): string {
+function packPlatformPackage(repo: string, packs: string): string {
   const [binary] = [...new Glob("core.*.node").scanSync(join(repo, "takumi-napi"))];
 
   if (!binary) {

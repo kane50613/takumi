@@ -270,6 +270,9 @@ impl Debug for Typeface {
 fn names<'f>(font: &FontRef<'f>, id: StringId) -> impl Iterator<Item = (u8, String)> + use<'f> {
   const MACINTOSH: u16 = 1;
   const WINDOWS: u16 = 3;
+  /// The first language id that counts the tags of a version 1 table.
+  /// <https://learn.microsoft.com/en-us/typography/opentype/spec/name#naming-table-version-1>
+  const FIRST_TAG: u16 = 0x8000;
 
   font.name().into_iter().flat_map(move |table| {
     let records = table.name_record().iter();
@@ -284,6 +287,20 @@ fn names<'f>(font: &FontRef<'f>, id: StringId) -> impl Iterator<Item = (u8, Stri
         let rank = match (record.platform_id(), record.language_id()) {
           (MACINTOSH | WINDOWS, 0x0409) => 0,
           (MACINTOSH | WINDOWS, 0) => 1,
+          (_, language @ FIRST_TAG..) => {
+            let tag = table
+              .lang_tag_record()
+              .and_then(|tags| tags.get(usize::from(language - FIRST_TAG)))
+              .and_then(|tag| tag.lang_tag(table.string_data()).ok())
+              .map(|tag| tag.to_string());
+
+            match tag.as_deref() {
+              Some("en-US") => 0,
+              Some("en") => 1,
+              None => 2,
+              Some(_) => 3,
+            }
+          }
           (MACINTOSH | WINDOWS, _) => 3,
           _ => 2,
         };
@@ -292,4 +309,65 @@ fn names<'f>(font: &FontRef<'f>, id: StringId) -> impl Iterator<Item = (u8, Stri
         Some((rank, name.chars().collect()))
       })
   })
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  /// A font of one `name` table of version 1, with a family name for each language `tag`.
+  fn tagged_font(names: &[(&str, &str)]) -> Vec<u8> {
+    let count = names.len() as u16;
+    let (mut records, mut tags, mut strings) = (Vec::new(), Vec::new(), Vec::new());
+    let mut store = |text: &str| {
+      let offset = strings.len() as u16;
+
+      strings.extend(text.encode_utf16().flat_map(u16::to_be_bytes));
+      [strings.len() as u16 - offset, offset]
+    };
+
+    for (index, (tag, name)) in (0..).zip(names) {
+      records.extend([3, 1, 0x8000 + index, 1]);
+      records.extend(store(name));
+      tags.extend(store(tag));
+    }
+
+    let table = [1, count, 8 + 16 * count]
+      .into_iter()
+      .chain(records)
+      .chain([count])
+      .chain(tags)
+      .flat_map(u16::to_be_bytes)
+      .chain(strings)
+      .collect::<Vec<_>>();
+    let mut font = Vec::from(*b"\0\x01\0\0\0\x01\0\0\0\0\0\0name\0\0\0\0\0\0\0\x1c");
+
+    font.extend((table.len() as u32).to_be_bytes());
+    font.extend(table);
+    font
+  }
+
+  #[test]
+  fn a_family_name_marked_english_by_its_tag_comes_first() {
+    let family = |names: &[(&str, &str)]| {
+      let font = tagged_font(names);
+
+      self::names(&FontRef::new(&font).unwrap(), StringId::FAMILY_NAME)
+        .min_by_key(|&(rank, _)| rank)
+        .map(|(_, name)| name)
+    };
+
+    assert_eq!(
+      family(&[("zh-TW", "宋體"), ("en", "Song"), ("en-US", "Song US")]).as_deref(),
+      Some("Song US")
+    );
+    assert_eq!(
+      family(&[("zh-TW", "宋體"), ("en", "Song")]).as_deref(),
+      Some("Song")
+    );
+    assert_eq!(
+      family(&[("zh-TW", "宋體"), ("ja", "宋体")]).as_deref(),
+      Some("宋體")
+    );
+  }
 }
