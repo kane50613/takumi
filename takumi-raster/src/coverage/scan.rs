@@ -192,7 +192,8 @@ impl Target {
   /// `blit_trapezoid_row`.
   #[inline]
   fn trapezoid(&mut self, y: i32, mut left: Side, mut right: Side, full_alpha: u8, shared: bool) {
-    if left.upper > right.upper {
+    let y = y - self.origin.1;
+    if !(0..self.size.height).contains(&y) || left.upper > right.upper {
       return;
     }
     // Edges only cross here through precision loss, so a coarse intersection is enough.
@@ -204,6 +205,13 @@ impl Target {
       return;
     }
 
+    if self.origin.0 != 0 {
+      let offset = int_to_fixed(self.origin.0);
+      left.upper -= offset;
+      left.lower -= offset;
+      right.upper -= offset;
+      right.lower -= offset;
+    }
     let (left, right) = (left.rightward(), right.rightward());
     let join_left = ceil_to_fixed(left.lower);
     let join_right = floor_to_fixed(right.upper);

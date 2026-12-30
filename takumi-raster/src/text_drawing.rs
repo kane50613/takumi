@@ -9,12 +9,13 @@ use takumi_core::{
 };
 
 use crate::{
-  Canvas, CanvasViewport, Result, SamplingOptions, SizedFontStyle, Style, checked_area, coverage,
-  cull_bounds,
+  Canvas, CanvasViewport, MaskRegion, Result, SamplingOptions, SizedFontStyle, Style, checked_area,
+  coverage, cull_bounds,
+  matrix::resolution_scale,
   mipmap::glyph_level,
   pixel_budget::{PixelBudget, area},
   pixmap::{Pixmap, PixmapRef},
-  render_mask,
+  placement_overlap, render_mask,
   resources::{
     glyph::{ResolvedBitmapGlyph, ResolvedColorLayer, ResolvedGlyph, ResolvedOutlineGlyph},
     glyph_cache::GlyphCache,
@@ -84,6 +85,48 @@ impl GlyphBucket {
     hasher.key()
   }
 
+  fn render_stroke(
+    self,
+    paths: &[PathCommand],
+    stroke: &Stroke,
+    viewport: &GlyphViewport,
+  ) -> Option<MaskRegion<Arc<Vec<u8>>>> {
+    let transform = self.mask_transform;
+    let path = PathCommand::build_path(paths)?
+      .stroke(stroke, resolution_scale(transform), None)?
+      .transform(transform)?;
+    let bounds = path.compute_tight_bounds()?;
+    let full = Placement::from_bounds(
+      bounds.left.floor() as i32,
+      bounds.top.floor() as i32,
+      bounds.right.ceil() as i32,
+      bounds.bottom.ceil() as i32,
+    )?;
+    checked_area(full.width, full.height, 1)?;
+    let placed = full.translate(self.offset.0, self.offset.1);
+    if !viewport.cull.overlaps(placed) {
+      return None;
+    }
+    let overlap = placement_overlap(placed, viewport.window)?;
+    let placement = overlap.placement;
+    let region = Placement {
+      left: overlap.lhs_offset.x as i32,
+      top: overlap.lhs_offset.y as i32,
+      ..placement
+    };
+    let local = path.transform(Affine::translation(-(full.left as f32), -(full.top as f32)))?;
+    let alpha = coverage::fill_path_region(
+      &local,
+      FillRule::NonZero,
+      Size::new(full.width, full.height),
+      region,
+    );
+    Some(MaskRegion {
+      coverage: CoverageMask { alpha, placement }.shared(),
+      extent: placed,
+    })
+  }
+
   fn render_mask(self, paths: &[PathCommand], stroke: Option<&Stroke>) -> CoverageMask {
     render_mask(
       paths,
@@ -106,19 +149,18 @@ fn split_subpixel(value: f32, steps: i64) -> (i32, f32) {
   )
 }
 
-/// Skia's `SkStrikeSpec::ShouldDrawAsPath`: a glyph whose em spans more than 256 device pixels
-/// along either axis draws as a path rather than a cached mask, to limit memory use.
-fn draws_as_path(font_size: f32, transform: Affine) -> bool {
+/// Skia's `SkStrikeSpec::ShouldDrawAsPath` limits the device-space em to 256 pixels
+/// along each axis. A stroke extends the em by half its width on either side.
+fn draws_as_path(span: f32, transform: Affine) -> bool {
   const MAX_SIZE_SQUARED: f32 = 256.0 * 256.0;
 
   let Affine { a, b, c, d, .. } = transform;
-  let em_squared = font_size * font_size;
+  let span_squared = span * span;
 
-  (a * a + b * b) * em_squared > MAX_SIZE_SQUARED || (c * c + d * d) * em_squared > MAX_SIZE_SQUARED
+  (a * a + b * b).max(c * c + d * d) * span_squared > MAX_SIZE_SQUARED
 }
 
-/// Paints `paths`, resolved at `font_size`, through [`glyph_mask`], falling back to a direct
-/// rasterization for a dashed stroke, which the cache does not key on. Returns where the mask went.
+/// Paints the same placed mask used for a glyph's shadow.
 fn draw_mask_with_cache(
   canvas: &mut Canvas,
   glyph_signature: ContentKey,
@@ -128,32 +170,16 @@ fn draw_mask_with_cache(
   stroke: Option<&Stroke>,
   color: Color,
 ) -> Placement {
-  let bucket = GlyphBucket::of(transform);
-
-  if stroke.is_some_and(|stroke| stroke.dash.is_some()) {
-    let mask = render_mask(
+  let mask = GlyphViewport::new(canvas.viewport(), 0.0)
+    .glyph_mask(
+      canvas.glyphs(),
+      glyph_signature,
       paths,
-      Some(bucket.snapped()),
-      stroke.cloned().map(Style::Stroke),
-      Some(canvas.viewport()),
-    );
-    canvas.paint_mask(
-      &mask.alpha,
-      mask.placement,
-      crate::canvas::Paint::Solid(color.premultiplied()),
-    );
-    return mask.placement;
-  }
-
-  let mask = glyph_mask(
-    canvas.glyphs(),
-    glyph_signature,
-    paths,
-    font_size,
-    transform,
-    stroke,
-    canvas.viewport(),
-  );
+      font_size,
+      transform,
+      stroke,
+    )
+    .coverage;
 
   canvas.paint_mask(
     &mask.alpha,
@@ -163,40 +189,79 @@ fn draw_mask_with_cache(
   mask.placement
 }
 
-/// The mask of `paths`, resolved at `font_size`, drawn under `transform` and placed where the
-/// canvas draws it: the glyph cache's, or for a glyph that [`draws_as_path`], one drawn within
-/// `cull` alone.
-pub(crate) fn glyph_mask(
-  glyphs: &GlyphCache,
-  glyph_signature: ContentKey,
-  paths: &[PathCommand],
-  font_size: f32,
-  transform: Affine,
-  stroke: Option<&Stroke>,
-  cull: CanvasViewport,
-) -> CoverageMask<Arc<Vec<u8>>> {
-  if draws_as_path(font_size, transform) {
-    let mask = render_mask(
+pub(crate) struct GlyphViewport {
+  /// Decides glyph visibility using the run's existing culling rules.
+  pub(crate) cull: CanvasViewport,
+  /// Stores the blur footprint even at negative coordinates, plus one pixel for coverage.
+  window: Placement,
+}
+
+impl GlyphViewport {
+  pub(crate) fn new(canvas: CanvasViewport, reach: f32) -> Self {
+    let cull = if reach == 0.0 {
+      canvas
+    } else {
+      canvas.inflate(reach, reach)
+    };
+    let window = canvas
+      .placement()
+      .inflate((reach.ceil() as i32).saturating_add(1))
+      .unwrap_or(canvas.placement());
+    Self {
+      cull,
+      window: CanvasViewport::covering(cull.bounds().union(CanvasViewport::from(window).bounds()))
+        .unwrap_or(cull)
+        .placement(),
+    }
+  }
+
+  /// A placed glyph mask. Only complete masks can be shared across canvas positions.
+  pub(crate) fn glyph_mask(
+    &self,
+    glyphs: &GlyphCache,
+    glyph_signature: ContentKey,
+    paths: &[PathCommand],
+    font_size: f32,
+    transform: Affine,
+    stroke: Option<&Stroke>,
+  ) -> MaskRegion<Arc<Vec<u8>>> {
+    let bucket = GlyphBucket::of(transform);
+    let span = font_size + stroke.map_or(0.0, |stroke| stroke.width);
+    let dashed = stroke.is_some_and(|stroke| stroke.dash.is_some());
+
+    // Dashes are not part of the cache key.
+    if !dashed && !draws_as_path(span, transform) {
+      let mask = glyphs.glyph_mask(bucket.mask_key(glyph_signature, stroke), || {
+        bucket.render_mask(paths, stroke)
+      });
+      return CoverageMask {
+        alpha: mask.alpha,
+        placement: mask.placement.translate(bucket.offset.0, bucket.offset.1),
+      }
+      .into();
+    }
+
+    // Only the em determines the scan grid. A wide stroke on a small glyph
+    // keeps the bucket's subpixel origin even when the mask cannot be cached.
+    let transform = if dashed {
+      bucket.snapped()
+    } else if let Some(stroke) = stroke
+      && !draws_as_path(font_size, transform)
+    {
+      return bucket
+        .render_stroke(paths, stroke, self)
+        .unwrap_or_default();
+    } else {
+      transform
+    };
+    render_mask(
       paths,
       Some(transform),
       stroke.cloned().map(Style::Stroke),
-      Some(cull),
-    );
-
-    return CoverageMask {
-      alpha: Arc::new(mask.alpha),
-      placement: mask.placement,
-    };
-  }
-
-  let bucket = GlyphBucket::of(transform);
-  let mask = glyphs.glyph_mask(bucket.mask_key(glyph_signature, stroke), || {
-    bucket.render_mask(paths, stroke)
-  });
-
-  CoverageMask {
-    alpha: mask.alpha,
-    placement: mask.placement.translate(bucket.offset.0, bucket.offset.1),
+      Some(self.cull),
+    )
+    .shared()
+    .into()
   }
 }
 
@@ -542,6 +607,7 @@ fn sampled_coverage(
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::style::LineCap;
   use takumi_core::geometry::Size;
 
   fn layer(rects: &[(f32, f32)]) -> ResolvedColorLayer {
@@ -631,15 +697,16 @@ mod tests {
       width: 16,
       height: 16,
     });
-    let mask = glyph_mask(
-      canvas.glyphs(),
-      PathCommand::digest(&paths),
-      &paths,
-      30_000.0,
-      Affine::IDENTITY,
-      None,
-      canvas.viewport(),
-    );
+    let mask = GlyphViewport::new(canvas.viewport(), 0.0)
+      .glyph_mask(
+        canvas.glyphs(),
+        PathCommand::digest(&paths),
+        &paths,
+        30_000.0,
+        Affine::IDENTITY,
+        None,
+      )
+      .coverage;
 
     assert!(
       GlyphBucket::of(Affine::IDENTITY)
@@ -649,6 +716,39 @@ mod tests {
     );
     assert!(mask.alpha.contains(&u8::MAX));
     assert!(canvas.viewport().overlaps(mask.placement));
+  }
+
+  #[test]
+  fn a_wide_stroke_on_a_small_glyph_rasterizes_only_near_the_canvas() {
+    let paths = [
+      PathCommand::MoveTo(Point::new(0.0, 0.0)),
+      PathCommand::LineTo(Point::new(10.0, 0.0)),
+    ];
+    let mut canvas = Canvas::new(Size::new(16, 16));
+    let stroke = Stroke {
+      width: 5000.0,
+      line_cap: LineCap::Round,
+      ..Stroke::default()
+    };
+
+    let placement = draw_mask_with_cache(
+      &mut canvas,
+      PathCommand::digest(&paths),
+      &paths,
+      16.0,
+      Affine::IDENTITY,
+      Some(&stroke),
+      Color::black(),
+    );
+    assert_eq!(Some(placement), canvas.viewport().placement().inflate(1));
+    assert!(
+      canvas
+        .into_inner()
+        .unwrap()
+        .pixels()
+        .iter()
+        .all(|pixel| pixel[3] == 255)
+    );
   }
 
   #[test]
