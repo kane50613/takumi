@@ -84,4 +84,4 @@ rev = "d493ee3fdfbe7704892c65c8452f826cc57fd44d"
 # and synthesized legacy Arabic lookups behind `arabic_fallback`, both off in takumi.
 [patch.crates-io.harfrust]
 git = "https://github.com/kane50613/harfrust"
-rev = "2492964295bd0607d17ec8153e3e445ff91748ba"
+rev = "83979c4868ff8de0057b4de182b8c0ff2ef396c6"
