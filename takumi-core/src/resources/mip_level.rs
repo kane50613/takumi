@@ -2,7 +2,7 @@
 //! `SkMipmapHQDownSampler::buildLevel`.
 //! <https://skia.googlesource.com/skia/+/refs/heads/main/src/core/SkMipmapHQDownSampler.cpp>
 
-use std::mem::{swap, take};
+use std::mem::swap;
 
 use crate::{geometry::Size, resources::image_buffer::ImageBuffer};
 
@@ -48,7 +48,15 @@ impl MipLevel {
 
   /// Takes the next row of the picture, premultiplied.
   pub fn push_row(&mut self, row: &[[u8; 4]]) {
-    push(&mut self.halvings, &mut self.pixels, row);
+    let mut pixels = row;
+
+    for halving in &mut self.halvings {
+      if !halving.push_row(pixels) {
+        return;
+      }
+      pixels = &halving.half;
+    }
+    self.pixels.extend_from_slice(pixels.as_flattened());
   }
 
   /// The level, `None` when rows are missing.
@@ -73,20 +81,6 @@ fn mip_level(scale_x: f32, scale_y: f32) -> u32 {
 
   // `sk_float_round2int`.
   (level + 0.5).floor() as u32
-}
-
-fn push(halvings: &mut [Halving], pixels: &mut Vec<u8>, row: &[[u8; 4]]) {
-  let Some((halving, rest)) = halvings.split_first_mut() else {
-    pixels.extend_from_slice(row.as_flattened());
-    return;
-  };
-
-  if halving.push_row(row) {
-    let half = take(&mut halving.half);
-
-    push(rest, pixels, &half);
-    halving.half = half;
-  }
 }
 
 /// One halving: size rounded down and at least 1. Along an axis an extent of 1 reads its one texel,
