@@ -594,7 +594,11 @@ impl PdfFlags {
     options.header = header;
     options.footer = footer;
 
-    crate::logger::report(|warnings| render_pdf(options, warnings)).map_err(|error| match error {
+    let warnings = options.document.warnings.clone();
+    let rendered = render_pdf(options);
+
+    crate::logger::print(&warnings);
+    rendered.map_err(|error| match error {
       PdfError::UncoveredCharacters(characters) => format!(
         "no font draws {characters}. Pass a font that does with `--font`, check the `font-family` of that text, or pass `--uncovered-text placeholder` to render without them."
       )

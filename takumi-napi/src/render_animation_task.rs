@@ -23,6 +23,7 @@ pub(crate) struct AnimationInput {
   pub(crate) fonts: Arc<Fonts>,
   /// The options, their scenes read into [`Self::scenes`].
   pub(crate) options: RenderAnimationOptions<IgnoredAny>,
+  warnings: Warnings,
 }
 
 impl AnimationInput {
@@ -57,14 +58,17 @@ impl AnimationInput {
       fonts: state.fonts.for_render(&options.font_scope),
       state,
       options,
+      warnings: warnings.clone(),
     })
   }
 
   /// Each scene's render options and how long it shows, its HTML parsed.
-  pub(crate) fn scenes(&mut self, warnings: &Warnings) -> Result<Animation<'_>> {
+  pub(crate) fn scenes(&mut self) -> Result<Animation<'_>> {
     let Some(scenes) = self.scenes.take() else {
       return Err(Error::from_reason("this render already used its scenes"));
     };
+    let warnings = &self.warnings;
+
     self.options.animation(
       &self.fonts,
       &self.state.cache,
@@ -82,8 +86,8 @@ impl Work for RenderAnimationTask {
   type Output = Vec<u8>;
   type JsValue = Buffer;
 
-  fn compute(&mut self, warnings: &Warnings) -> Result<Self::Output> {
-    self.0.scenes(warnings)?.encode(warnings).map_err(map_error)
+  fn compute(&mut self) -> Result<Self::Output> {
+    self.0.scenes()?.encode().map_err(map_error)
   }
 
   fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {

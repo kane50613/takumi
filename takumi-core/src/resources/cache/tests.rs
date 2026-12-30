@@ -6,6 +6,7 @@ use crate::geometry::{CoverageMask, Placement};
 use crate::{
   Fonts,
   context::{BoxStyle, RenderResources},
+  diagnostics::Warning,
   geometry::Size,
   resources::image::{SvgOp, SvgRaster, SvgRasterizer},
   style::{Affine, SizingContext},

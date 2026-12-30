@@ -337,6 +337,7 @@ impl Renderer {
         read_options(options)?,
         fonts.map(deserialize_with_tracing).transpose()?,
         Arc::clone(&self.state),
+        warnings,
       ))
     })
   }
@@ -459,6 +460,7 @@ impl Renderer {
         read_options(options)?,
         fonts.map(deserialize_with_tracing).transpose()?,
         Arc::clone(&self.state),
+        warnings,
       ))
     })
   }
@@ -476,6 +478,7 @@ impl Renderer {
       NodeSource::from_js(source, warnings)?,
       read_options(options)?,
       Arc::clone(&self.state),
+      warnings,
     ))
   }
 
@@ -489,6 +492,7 @@ impl Renderer {
       NodeSource::from_js(source, warnings)?,
       read_options(options)?,
       Arc::clone(&self.state),
+      warnings,
     ))
   }
 }

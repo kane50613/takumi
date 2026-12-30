@@ -5,7 +5,6 @@ use std::{
   cell::Cell,
   io::{self, ErrorKind, Write},
 };
-use takumi_core::diagnostics::Warnings;
 
 use takumi_core::{
   Fonts, RenderOptions,
@@ -39,7 +38,7 @@ fn parse(source: &str) -> Node {
 }
 
 fn draw(source: &str) -> RenderedPdf {
-  render_document(options(source, &fonts()), &Warnings::empty()).expect("the document renders")
+  render_document(options(source, &fonts())).expect("the document renders")
 }
 
 /// A page of lines for each of `sections`, each starting on a page of its own.
@@ -87,23 +86,18 @@ struct Rendered {
 fn render_drawing_as_settled(options: PdfOptions<'_>) -> Rendered {
   let laid_at_first_page = Cell::new(usize::MAX);
   let layouts = Cell::new(0);
-  let pdf = render_settling(
-    options,
-    true,
-    &|layout| {
-      let settled = layout.settled_pages();
+  let pdf = render_settling(options, true, &|layout| {
+    let settled = layout.settled_pages();
 
-      if layout.page_count() == 1 {
-        layouts.set(layouts.get() + 1);
-        laid_at_first_page.set(usize::MAX);
-      }
-      if settled > 0 {
-        laid_at_first_page.set(laid_at_first_page.get().min(layout.page_count()));
-      }
-      settled
-    },
-    &Warnings::empty(),
-  )
+    if layout.page_count() == 1 {
+      layouts.set(layouts.get() + 1);
+      laid_at_first_page.set(usize::MAX);
+    }
+    if settled > 0 {
+      laid_at_first_page.set(laid_at_first_page.get().min(layout.page_count()));
+    }
+    settled
+  })
   .expect("the document renders");
 
   assert_eq!(pdf.page_count, page_count(&pdf.bytes));
@@ -117,18 +111,13 @@ fn render_drawing_as_settled(options: PdfOptions<'_>) -> Rendered {
 
 /// The document with the layout run to its end before the first page is drawn.
 fn render_after_layout(options: PdfOptions<'_>) -> RenderedPdf {
-  render_settling(
-    options,
-    true,
-    &|layout: &PagedLayout<'_>| {
-      if layout.is_finished() {
-        layout.page_count()
-      } else {
-        0
-      }
-    },
-    &Warnings::empty(),
-  )
+  render_settling(options, true, &|layout: &PagedLayout<'_>| {
+    if layout.is_finished() {
+      layout.page_count()
+    } else {
+      0
+    }
+  })
   .expect("the document renders")
 }
 
@@ -147,7 +136,7 @@ fn assert_draws_like_after_layout(
   );
   assert_eq!(
     rendered.pdf,
-    render(configure(&fonts), &Warnings::empty()).expect("the document renders"),
+    render(configure(&fonts)).expect("the document renders"),
     "{name} draws differently through render"
   );
   rendered
@@ -537,18 +526,13 @@ fn an_absolute_box_found_on_a_later_page_holds_the_pages_of_its_containing_block
     options(&source, fonts)
   });
   let fonts = fonts();
-  let next_page_laid = render_settling(
-    options(&source, &fonts),
-    true,
-    &|layout| {
-      if layout.is_finished() {
-        layout.page_count()
-      } else {
-        layout.page_count() - 1
-      }
-    },
-    &Warnings::empty(),
-  )
+  let next_page_laid = render_settling(options(&source, &fonts), true, &|layout| {
+    if layout.is_finished() {
+      layout.page_count()
+    } else {
+      layout.page_count() - 1
+    }
+  })
   .expect("the document renders");
 
   assert!(rendered.pages > 3);
@@ -576,15 +560,10 @@ fn an_invalid_page_range_fails_before_any_page_is_laid_out() {
 
     options.page_ranges = Some(vec![range]);
 
-    let result = render_settling(
-      options,
-      true,
-      &|layout| {
-        asked.set(asked.get() + 1);
-        layout.settled_pages()
-      },
-      &Warnings::empty(),
-    );
+    let result = render_settling(options, true, &|layout| {
+      asked.set(asked.get() + 1);
+      layout.settled_pages()
+    });
 
     assert!(
       matches!(result, Err(PdfError::InvalidPageRange(_))),
@@ -600,7 +579,7 @@ fn named_boxes_use_output_pages_and_page_points() {
   let source = r#"<div><div id="first" style="height:40px"></div><div id="second" style="break-before:page;width:100px;height:40px;transform:translateX(8px)"></div></div>"#;
   let mut input = options(source, &fonts);
   input.page_ranges = Some(vec![PageRange::single(2)]);
-  let result = render_document(input, &Warnings::empty()).unwrap();
+  let result = render_document(input).unwrap();
   let [rect] = result.rects.as_slice() else {
     panic!("expected one fragment, got {:?}", result.rects);
   };
@@ -629,7 +608,7 @@ fn repeated_table_rows_and_split_elements_have_a_rect_on_each_page() {
   }
   assert_eq!(
     result.bytes,
-    render(options(&source, &fonts), &Warnings::empty()).expect("the document renders")
+    render(options(&source, &fonts)).expect("the document renders")
   );
 }
 
@@ -700,7 +679,7 @@ fn inline_rects_use_visual_positions_in_rtl_text() {
     .register(FontResource::new(arabic.as_slice()))
     .unwrap();
   let source = r#"<div dir="rtl" style="width:160px;font-family:Noto Sans Arabic"><span id="first">يلعب</span> <span id="second">الأطفال</span></div>"#;
-  let result = render_document(options(source, &fonts), &Warnings::empty()).unwrap();
+  let result = render_document(options(source, &fonts)).unwrap();
   let [first, second] = result.rects.as_slice() else {
     panic!("{:?}", result.rects);
   };
@@ -814,7 +793,7 @@ fn viewport_rects_include_fixed_boxes_and_html_headers_and_footers() {
   let mut viewport = options(source, &fonts);
   viewport.page = None;
   viewport.document.viewport = Viewport::new((320, 240));
-  let result = render_document(viewport, &Warnings::empty()).unwrap();
+  let result = render_document(viewport).unwrap();
   let mut ids: Vec<_> = result.rects.iter().map(|rect| rect.id.as_str()).collect();
   ids.sort_unstable();
   assert_eq!(ids, ["fixed", "foot", "head"]);
@@ -925,7 +904,6 @@ fn writes_pages_to_a_non_seekable_sink() {
       layout.settled_pages()
     },
     &mut sink,
-    &Warnings::empty(),
   )
   .unwrap();
   assert!(
@@ -934,7 +912,7 @@ fn writes_pages_to_a_non_seekable_sink() {
   );
   assert_eq!(
     sink.bytes,
-    render(options(&source, &fonts), &Warnings::empty()).expect("the document renders")
+    render(options(&source, &fonts)).expect("the document renders")
   );
   assert!(page_count(&sink.bytes) > 1);
 }
@@ -964,10 +942,6 @@ impl Write for ShortWriter<'_> {
 fn preserves_the_first_write_error() {
   let fonts = fonts();
   let mut bytes = [0; 64];
-  let result = render_to(
-    options("<p>One</p>", &fonts),
-    &mut bytes.as_mut_slice(),
-    &Warnings::empty(),
-  );
+  let result = render_to(options("<p>One</p>", &fonts), &mut bytes.as_mut_slice());
   assert!(matches!(result,Err(PdfError::Io(error)) if error.kind()==ErrorKind::WriteZero));
 }

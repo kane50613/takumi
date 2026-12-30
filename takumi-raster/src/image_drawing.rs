@@ -328,12 +328,7 @@ mod tests {
       .node(node)
       .build();
 
-    render(options, &takumi_core::diagnostics::Warnings::empty())
-      .unwrap()
-      .into_raw()
-      .as_chunks()
-      .0
-      .to_vec()
+    render(options).unwrap().into_raw().as_chunks().0.to_vec()
   }
 
   /// `pixmap` sampled bilinearly at each pixel centre of a `width` by `height` draw under
