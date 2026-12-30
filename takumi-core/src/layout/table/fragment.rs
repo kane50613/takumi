@@ -99,16 +99,24 @@ impl TableFragment {
       let mut builder = ColumnGeometries {
         geometries: Vec::new(),
         locations,
+        spacing: data.spacing.0,
       };
+      let column_count = locations.last().map_or(0, ColumnLocation::end);
 
-      visit_columns(table, &structure.columns, locations.len(), &mut builder);
+      visit_columns(table, &structure.columns, column_count, &mut builder);
       fragment.columns = builder.into_sorted();
     }
     if structure.borders.is_collapsed && !structure.borders.edges.is_empty() {
       fragment.column_edges = locations
         .iter()
-        .map(|location| location.offset)
-        .chain(locations.last().map(|last| last.offset + last.size))
+        .flat_map(|location| {
+          (0..=location.repeats).map(|index| location.offset_of(index, data.spacing.0))
+        })
+        .chain(
+          locations
+            .last()
+            .map(|last| last.offset_of(last.repeats, data.spacing.0) + last.size),
+        )
         .collect();
     }
     fragment
@@ -119,13 +127,14 @@ impl TableFragment {
 struct ColumnGeometries<'l> {
   geometries: Vec<ColumnGeometry>,
   locations: &'l [ColumnLocation],
+  spacing: LayoutUnit,
 }
 
 impl ColumnGeometries<'_> {
   fn geometry(&self, node: BoxId, start_column: usize, span: usize) -> Option<ColumnGeometry> {
     let end = (start_column + span).checked_sub(1)?;
-    let start = self.locations.get(start_column)?;
-    let last = self.locations.get(end)?;
+    let start = ColumnLocation::of(self.locations, start_column, self.spacing)?;
+    let last = ColumnLocation::of(self.locations, end, self.spacing)?;
 
     Some(ColumnGeometry {
       node,
