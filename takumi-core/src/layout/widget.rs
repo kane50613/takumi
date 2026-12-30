@@ -226,7 +226,7 @@ pub(crate) fn default_checkable_size(context: &BoxStyle) -> Option<LayoutUnit> {
     .filter(|control| {
       control.is_checkable() && context.style.misc3_data.appearance != Appearance::None
     })
-    .map(|_| LayoutUnit::from_float(context.sizing.to_device(CHECKABLE_SIZE)))
+    .map(|_| LayoutUnit::from_float(context.to_device(CHECKABLE_SIZE)))
 }
 
 /// Blink's `LayoutTheme::AdjustStyle` for a themed control: an atomic box, and for a checkbox or
@@ -284,10 +284,7 @@ pub(crate) fn adjust_control(context: &mut BoxStyle, control: Control) {
     *width = LineWidth::Length(Length::zero());
   }
 
-  let corner = match control.part {
-    ControlPart::Radio { .. } => Length::Percentage(50.0),
-    _ => Length::zero(),
-  };
+  let is_radio = matches!(control.part, ControlPart::Radio { .. });
   let surround = context.style_mut().surround_data_mut();
 
   for radius in [
@@ -296,7 +293,11 @@ pub(crate) fn adjust_control(context: &mut BoxStyle, control: Control) {
     &mut surround.border_bottom_right_radius,
     &mut surround.border_bottom_left_radius,
   ] {
-    *radius = SpacePair::from_single(corner.clone());
+    *radius = SpacePair::from_single(if is_radio {
+      Length::Percentage(50.0)
+    } else {
+      Length::zero()
+    });
   }
 }
 
@@ -401,12 +402,12 @@ pub(crate) fn adjust_menu_list_inner(inner: &mut BoxStyle, select: &ResolvedStyl
     return;
   }
 
-  let Some(metrics) = inner.primary_font_metrics(&inner.style, inner.sizing.font_size) else {
+  let Some(metrics) = inner.primary_font_metrics(&inner.style, inner.font_size()) else {
     return;
   };
   let height = metrics.font_height();
   let height = inner
-    .sizing
+    .cascade_sizing()
     .to_css((height.ascent + height.descent).to_float());
 
   inner.style_mut().inherited_data_mut().line_height = LineHeight::Length(Length::Px(height));

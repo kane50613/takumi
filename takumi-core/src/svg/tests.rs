@@ -1,6 +1,6 @@
 use std::fmt::Write as _;
 
-use super::{SvgDocument, SvgHost};
+use super::{HostReads, SvgDocument, SvgHost};
 use crate::{
   diagnostics::Warnings,
   fonts::shaping::testing::{GEIST, register},
@@ -20,27 +20,34 @@ fn svg(body: &str) -> String {
   )
 }
 
-fn ops(body: &str) -> Vec<SvgOp> {
-  let document = SvgDocument::parse(&svg(body), &Warnings::empty());
+/// What `markup` draws in an image with `current_color` and `fonts`, and what it reads of its host.
+fn painted(
+  markup: &str,
+  current_color: Color,
+  fonts: Option<&FontsSnapshot>,
+) -> Option<(Vec<SvgOp>, HostReads)> {
+  let warnings = Warnings::empty();
+  let document = SvgDocument::parse(markup, &warnings).expect("an SVG document");
 
-  assert!(document.is_ok(), "{document:?}");
+  document.ops(
+    SvgHost::Image {
+      current_color: Some(current_color.into()),
+      fonts,
+      cache: None,
+      warnings: &warnings,
+    },
+    document.declared_size(),
+  )
+}
 
-  document
-    .ok()
-    .and_then(|document| {
-      document
-        .ops(
-          SvgHost::Image {
-            current_color: Some(BLACK.into()),
-            fonts: None,
-            cache: None,
-            warnings: &Warnings::empty(),
-          },
-          document.declared_size(),
-        )
-        .map(|(ops, _)| ops)
-    })
+fn document_ops(markup: &str, fonts: Option<&FontsSnapshot>) -> Vec<SvgOp> {
+  painted(markup, BLACK, fonts)
+    .map(|(ops, _)| ops)
     .unwrap_or_default()
+}
+
+fn ops(body: &str) -> Vec<SvgOp> {
+  document_ops(&svg(body), None)
 }
 
 fn fill_color(fill: &SvgFill) -> Option<Color> {
@@ -99,27 +106,9 @@ fn a_presentation_attribute_beats_the_inherited_value() {
 
 #[test]
 fn the_host_color_is_what_current_color_is() {
-  let document = SvgDocument::parse(
-    &svg(r#"<rect width="10" height="10" fill="currentColor"/>"#),
-    &Warnings::empty(),
-  );
   let color = Color([10, 20, 30, 255]);
-  let ops = document
-    .ok()
-    .and_then(|document| {
-      document
-        .ops(
-          SvgHost::Image {
-            current_color: Some(color.into()),
-            fonts: None,
-            cache: None,
-            warnings: &Warnings::empty(),
-          },
-          document.declared_size(),
-        )
-        .map(|(ops, _)| ops)
-    })
-    .unwrap_or_default();
+  let markup = svg(r#"<rect width="10" height="10" fill="currentColor"/>"#);
+  let (ops, _) = painted(&markup, color, None).expect("the rect is drawn");
 
   assert_eq!(fills(&ops), [Some(color)]);
 }
@@ -130,23 +119,9 @@ fn a_colour_function_of_current_color_reads_the_host_color() {
     r#"<rect width="10" height="10" fill="color-mix(in srgb, currentColor, red)"/>"#,
     r#"<rect width="10" height="10" fill="none" stroke="rgb(from currentColor r g b)"/>"#,
   ] {
-    let reads = SvgDocument::parse(&svg(body), &Warnings::empty())
-      .ok()
-      .and_then(|document| {
-        document
-          .ops(
-            SvgHost::Image {
-              current_color: Some(Color([10, 20, 30, 255]).into()),
-              fonts: None,
-              cache: None,
-              warnings: &Warnings::empty(),
-            },
-            document.declared_size(),
-          )
-          .map(|(_, reads)| reads)
-      });
+    let (_, reads) = painted(&svg(body), BLACK, None).expect("the rect is drawn");
 
-    assert!(reads.is_some_and(|reads| reads.color), "{body}");
+    assert!(reads.color, "{body}");
   }
 }
 
@@ -179,66 +154,20 @@ fn an_instance_takes_the_rules_of_its_original_and_the_style_of_its_use() {
 }
 
 #[test]
-fn a_clip_path_that_clips_itself_ends() {
-  let ops = ops(
+fn a_clip_path_or_mask_that_reaches_itself_ends() {
+  for body in [
     r##"<clipPath id="c" clip-path="url(#c)"><rect width="10" height="10"/></clipPath>
         <rect width="20" height="20" clip-path="url(#c)"/>"##,
-  );
-
-  assert_eq!(draw_count(&ops), 1);
-}
-
-#[test]
-fn clip_paths_that_clip_each_other_end() {
-  let ops = ops(
     r##"<clipPath id="c" clip-path="url(#d)"><rect width="10" height="10"/></clipPath>
         <clipPath id="d" clip-path="url(#c)"><rect width="10" height="10"/></clipPath>
         <rect width="20" height="20" clip-path="url(#c)"/>"##,
-  );
-
-  assert_eq!(draw_count(&ops), 1);
-}
-
-#[test]
-fn a_mask_that_masks_itself_ends() {
-  let ops = ops(
     r##"<mask id="m" mask="url(#m)"><rect width="10" height="10" fill="white"/></mask>
         <rect width="20" height="20" mask="url(#m)"/>"##,
-  );
-
-  assert_eq!(draw_count(&ops), 1);
-}
-
-#[test]
-fn a_mask_whose_content_uses_it_ends() {
-  let ops = ops(
     r##"<mask id="m"><rect width="10" height="10" fill="white" mask="url(#m)"/></mask>
         <rect width="20" height="20" mask="url(#m)"/>"##,
-  );
-
-  assert_eq!(draw_count(&ops), 1);
-}
-
-#[test]
-fn a_use_bomb_lays_out_within_the_instance_budget() {
-  let mut body = String::from(r#"<defs><rect id="g0" width="1" height="1"/>"#);
-
-  for level in 1..=10 {
-    let _ = write!(body, r#"<g id="g{level}">"#);
-
-    for _ in 0..10 {
-      let _ = write!(body, r##"<use xlink:href="#g{}"/>"##, level - 1);
-    }
-
-    body.push_str("</g>");
+  ] {
+    assert_eq!(draw_count(&ops(body)), 1, "{body}");
   }
-
-  body.push_str(r##"</defs><use xlink:href="#g10"/>"##);
-
-  let drawn = draw_count(&ops(&body));
-
-  assert!(drawn > 0);
-  assert!(drawn <= 100_000, "{drawn}");
 }
 
 /// A document whose `use` elements each name the group before it, `fan_out` times, over `levels`
@@ -260,6 +189,19 @@ fn use_pyramid(defs: &str, leaf: &str, levels: usize, fan_out: usize) -> String 
   body
 }
 
+#[test]
+fn a_use_bomb_lays_out_within_the_instance_budget() {
+  let drawn = draw_count(&ops(&use_pyramid(
+    "",
+    r#"<rect width="1" height="1"/>"#,
+    10,
+    10,
+  )));
+
+  assert!(drawn > 0);
+  assert!(drawn <= 100_000, "{drawn}");
+}
+
 /// Runs `lay_out` on a thread with room for the deepest nesting a document may have.
 fn with_deep_stack<R: Send + 'static>(lay_out: impl FnOnce() -> R + Send + 'static) -> Option<R> {
   std::thread::Builder::new()
@@ -272,17 +214,7 @@ fn with_deep_stack<R: Send + 'static>(lay_out: impl FnOnce() -> R + Send + 'stat
 
 #[test]
 fn a_chain_of_five_thousand_uses_ends() {
-  let mut body = String::from(r#"<defs><rect id="g0" width="1" height="1"/>"#);
-
-  for hop in 1..=5000 {
-    let _ = write!(
-      body,
-      r##"<g id="g{hop}"><use xlink:href="#g{}"/></g>"##,
-      hop - 1
-    );
-  }
-
-  body.push_str(r##"</defs><use xlink:href="#g5000"/>"##);
+  let body = use_pyramid("", r#"<rect width="1" height="1"/>"#, 5000, 1);
 
   assert_eq!(with_deep_stack(move || draw_count(&ops(&body))), Some(0));
 }
@@ -378,19 +310,12 @@ fn an_image_used_ten_thousand_times_is_decoded_once() {
 fn deeply_nested_groups_do_not_overflow_the_stack() {
   let depth = 500;
   let body = format!(
-    "{}<rect width=\"10\" height=\"10\"/>{}",
+    r#"{}<rect width="10" height="10"/>{}"#,
     "<g>".repeat(depth),
     "</g>".repeat(depth)
   );
 
-  // A debug build spends several kilobytes of stack on each level, so the test thread gets more
-  // than the default.
-  let drawn = std::thread::Builder::new()
-    .stack_size(8 << 20)
-    .spawn(move || draw_count(&ops(&body)))
-    .map(|handle| handle.join().ok());
-
-  assert_eq!(drawn.ok().flatten(), Some(1));
+  assert_eq!(with_deep_stack(move || draw_count(&ops(&body))), Some(1));
 }
 
 fn filter_count(ops: &[SvgOp]) -> usize {
@@ -461,40 +386,24 @@ fn an_embedded_image_is_read_under_any_name_of_its_type() {
 }
 
 #[test]
-fn only_the_presentation_attributes_blink_maps_are_styled() {
-  let ops = SvgDocument::parse(
-    r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10" width="10" height="10" background-color="red"><rect width="5" height="5"/></svg>"#, &Warnings::empty())
-  .ok()
-  .and_then(|document| document.ops(SvgHost::Image {
-      current_color: Some(BLACK.into()),
-      fonts: None,
-      cache: None,warnings: &Warnings::empty(),
-    }, document.declared_size()).map(|(ops, _)| ops))
-  .unwrap_or_default();
+fn a_root_background_comes_from_its_style_alone() {
+  let root = |attributes: &str| {
+    let ops = document_ops(
+      &format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10" width="10" height="10" {attributes}><rect width="5" height="5"/></svg>"#
+      ),
+      None,
+    );
 
-  assert_eq!(fills(&ops), [Some(BLACK)]);
-}
+    fills(&ops)
+  };
 
-#[test]
-fn a_root_background_of_current_color_paints() {
-  let ops = SvgDocument::parse(
-    r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10" width="10" height="10" style="color: blue; background-color: color-mix(in srgb, currentColor, red)"><rect width="5" height="5"/></svg>"#, &Warnings::empty())
-  .ok()
-  .and_then(|document| {
-    document
-      .ops(
-        SvgHost::Image {
-          current_color: Some(BLACK.into()),
-          fonts: None,
-          cache: None,warnings: &Warnings::empty(),
-        },
-        document.declared_size(),
-      )
-      .map(|(ops, _)| ops)
-  })
-  .unwrap_or_default();
-
-  assert_eq!(fills(&ops), [Some(Color([128, 0, 128, 255])), Some(BLACK)]);
+  // Blink maps no such presentation attribute.
+  assert_eq!(root(r#"background-color="red""#), [Some(BLACK)]);
+  assert_eq!(
+    root(r#"style="color: blue; background-color: color-mix(in srgb, currentColor, red)""#),
+    [Some(Color([128, 0, 128, 255])), Some(BLACK)]
+  );
 }
 
 #[test]
@@ -640,22 +549,12 @@ fn text_ops(body: &str) -> Vec<SvgOp> {
     r#"<g font-family="Geist" font-size="20">{body}</g>"#
   ));
 
-  SvgDocument::parse(&markup, &Warnings::empty())
-    .ok()
-    .and_then(|document| {
-      document
-        .ops(
-          SvgHost::Image {
-            current_color: Some(BLACK.into()),
-            fonts: Some(&geist()),
-            cache: None,
-            warnings: &Warnings::empty(),
-          },
-          document.declared_size(),
-        )
-        .map(|(ops, _)| ops)
-    })
-    .unwrap_or_default()
+  document_ops(&markup, Some(&geist()))
+}
+
+/// The [`extent`] of the text in `body`.
+fn text_extent(body: &str) -> (f32, f32, f32, f32) {
+  extent(&text_ops(body)).expect("text is drawn")
 }
 
 /// The horizontal and vertical extent of what the ops draw, ignoring transforms.
@@ -686,27 +585,18 @@ fn extent(ops: &[SvgOp]) -> Option<(f32, f32, f32, f32)> {
   ))
 }
 
+/// Blink removed `tref`, and a hidden element hides the spans below it.
 #[test]
-fn text_draws_nothing_without_a_font() {
-  let markup = svg(r#"<text x="10" y="50">Hi</text>"#);
-  let ops = SvgDocument::parse(&markup, &Warnings::empty())
-    .ok()
-    .and_then(|document| {
-      document
-        .ops(
-          SvgHost::Image {
-            current_color: Some(BLACK.into()),
-            fonts: None,
-            cache: None,
-            warnings: &Warnings::empty(),
-          },
-          document.declared_size(),
-        )
-        .map(|(ops, _)| ops)
-    })
-    .unwrap_or_default();
+fn text_draws_nothing_without_a_font_or_when_hidden() {
+  assert!(ops(r#"<text x="10" y="50">Hi</text>"#).is_empty());
 
-  assert_eq!(draw_count(&ops), 0);
+  for body in [
+    r##"<defs><text id="t">Hi</text></defs><text x="10" y="50"><tref href="#t"/></text>"##,
+    r#"<text x="10" y="50"><tspan display="none">a<tspan display="inline">b</tspan></tspan></text>"#,
+    r#"<text x="10" y="50" display="none">Hi</text>"#,
+  ] {
+    assert_eq!(draw_count(&text_ops(body)), 0, "{body}");
+  }
 }
 
 #[test]
@@ -719,16 +609,9 @@ fn text_is_drawn_as_filled_glyph_outlines() {
 
 #[test]
 fn x_places_text_and_text_anchor_moves_it_back() {
-  let start = extent(&text_ops(r#"<text x="50" y="50">Hi</text>"#));
-  let middle = extent(&text_ops(
-    r#"<text x="50" y="50" text-anchor="middle">Hi</text>"#,
-  ));
-  let end = extent(&text_ops(
-    r#"<text x="50" y="50" text-anchor="end">Hi</text>"#,
-  ));
-  let (Some(start), Some(middle), Some(end)) = (start, middle, end) else {
-    panic!("text is drawn");
-  };
+  let start = text_extent(r#"<text x="50" y="50">Hi</text>"#);
+  let middle = text_extent(r#"<text x="50" y="50" text-anchor="middle">Hi</text>"#);
+  let end = text_extent(r#"<text x="50" y="50" text-anchor="end">Hi</text>"#);
 
   assert!(start.0 >= 50.0);
   assert!(middle.0 < 50.0 && middle.1 > 50.0);
@@ -737,13 +620,8 @@ fn x_places_text_and_text_anchor_moves_it_back() {
 
 #[test]
 fn dx_and_dy_shift_the_characters_that_follow() {
-  let plain = extent(&text_ops(r#"<text x="10" y="50">Hi</text>"#));
-  let shifted = extent(&text_ops(
-    r#"<text x="10" y="50"><tspan dx="7" dy="-5">Hi</tspan></text>"#,
-  ));
-  let (Some(plain), Some(shifted)) = (plain, shifted) else {
-    panic!("text is drawn");
-  };
+  let plain = text_extent(r#"<text x="10" y="50">Hi</text>"#);
+  let shifted = text_extent(r#"<text x="10" y="50"><tspan dx="7" dy="-5">Hi</tspan></text>"#);
 
   assert!((shifted.0 - plain.0 - 7.0).abs() < 0.01);
   assert!((shifted.2 - plain.2 + 5.0).abs() < 0.01);
@@ -751,23 +629,20 @@ fn dx_and_dy_shift_the_characters_that_follow() {
 
 #[test]
 fn white_space_collapses_as_xml_space_says() {
-  let collapsed = extent(&text_ops("<text x=\"0\" y=\"50\">a \n   b</text>"));
-  let single = extent(&text_ops(r#"<text x="0" y="50">a b</text>"#));
-  let preserved = extent(&text_ops(
-    "<text x=\"0\" y=\"50\" xml:space=\"preserve\">a   b</text>",
-  ));
+  let single = text_extent(r#"<text x="0" y="50">a b</text>"#);
 
-  assert_eq!(collapsed, single);
-  assert!(preserved.is_some_and(|preserved| preserved.1 > collapsed.map_or(0.0, |it| it.1)));
+  assert_eq!(text_extent("<text x='0' y='50'>a \n   b</text>"), single);
+  assert_eq!(
+    text_extent(r#"<text x="0" y="50" space="preserve">a   b</text>"#),
+    single
+  );
+  assert!(text_extent(r#"<text x="0" y="50" xml:space="preserve">a   b</text>"#).1 > single.1);
 }
 
 #[test]
 fn rotate_turns_the_characters() {
-  let upright = extent(&text_ops(r#"<text x="10" y="50">I</text>"#));
-  let turned = extent(&text_ops(r#"<text x="10" y="50" rotate="90">I</text>"#));
-  let (Some(upright), Some(turned)) = (upright, turned) else {
-    panic!("text is drawn");
-  };
+  let upright = text_extent(r#"<text x="10" y="50">I</text>"#);
+  let turned = text_extent(r#"<text x="10" y="50" rotate="90">I</text>"#);
 
   // A turned upright stroke is wider than tall.
   assert!(upright.3 - upright.2 > upright.1 - upright.0);
@@ -776,51 +651,34 @@ fn rotate_turns_the_characters() {
 
 #[test]
 fn a_text_path_sets_text_along_a_curve() {
-  let ops = text_ops(
+  let (_, _, top, bottom) = text_extent(
     r##"<defs><path id="p" d="M 10 80 Q 50 0 90 80"/></defs>
         <text><textPath href="#p">Curved text</textPath></text>"##,
   );
-  let (_, _, top, bottom) = extent(&ops).expect("text is drawn");
 
   assert!(bottom - top > 20.0);
 }
 
 #[test]
-fn a_text_path_along_a_line_places_text_where_plain_text_sits() {
-  let plain = extent(&text_ops(r#"<text x="0" y="80">X</text>"#)).expect("text is drawn");
-  let on_path = extent(&text_ops(
-    r##"<defs><path id="p" d="M0,80h100"/></defs><text><textPath href="#p">X</textPath></text>"##,
-  ))
-  .expect("text is drawn");
-
-  assert_eq!(on_path, plain);
-}
-
-#[test]
-fn a_tref_draws_nothing_as_blink_removed_it() {
-  let ops = text_ops(
-    r##"<defs><text id="t">Hi</text></defs><text x="10" y="50"><tref href="#t"/></text>"##,
-  );
-
-  assert_eq!(draw_count(&ops), 0);
-}
-
-#[test]
-fn a_hidden_tspan_hides_the_spans_below_it() {
-  let ops = text_ops(
-    r#"<text x="10" y="50"><tspan display="none">a<tspan display="inline">b</tspan></tspan></text>"#,
-  );
-
-  assert_eq!(draw_count(&ops), 0);
+fn a_straight_text_path_and_spans_of_one_font_place_text_where_plain_text_sits() {
+  for (plain, other) in [
+    (
+      r#"<text x="0" y="80">X</text>"#,
+      r##"<defs><path id="p" d="M0,80h100"/></defs><text><textPath href="#p">X</textPath></text>"##,
+    ),
+    (
+      r#"<text x="20" y="64">AVAV</text>"#,
+      r#"<text x="20" y="64"><tspan>AV</tspan><tspan>AV</tspan></text>"#,
+    ),
+  ] {
+    assert_eq!(text_extent(other), text_extent(plain), "{other}");
+  }
 }
 
 #[test]
 fn a_position_list_with_an_invalid_item_is_ignored() {
-  let valid = extent(&text_ops(r#"<text x="40" y="50">a</text>"#));
-  let invalid = extent(&text_ops(r#"<text x="40 foo" y="50">a</text>"#));
-
-  assert!(valid.is_some_and(|(left, ..)| left >= 40.0));
-  assert!(invalid.is_some_and(|(left, ..)| left < 40.0));
+  assert!(text_extent(r#"<text x="40" y="50">a</text>"#).0 >= 40.0);
+  assert!(text_extent(r#"<text x="40 foo" y="50">a</text>"#).0 < 40.0);
 }
 
 #[test]
@@ -851,44 +709,46 @@ fn text_decoration_adds_a_line() {
   assert_eq!(underlined, plain + 1);
 }
 
+/// What outgrows what a document may paint paints nothing.
 #[test]
-fn hidden_text_is_not_drawn() {
-  let ops = text_ops(r#"<text x="10" y="50" display="none">Hi</text>"#);
+fn a_document_past_a_text_budget_paints_nothing() {
+  let trefs = |characters: usize, trefs: usize| {
+    format!(
+      r##"<defs><text id="t">{}</text></defs><text x="0" y="50">{}</text>"##,
+      "a".repeat(characters),
+      r##"<tref href="#t"/>"##.repeat(trefs)
+    )
+  };
 
-  assert_eq!(draw_count(&ops), 0);
-}
+  for (name, body) in [
+    ("trefs", trefs(20_000, 100)),
+    ("trefs to a large text", trefs(100_000, 10_000)),
+    (
+      "text paths",
+      format!(
+        r##"<defs><path id="p" d="M 0 0 {}"/></defs><text>{}</text>"##,
+        "L 1 1 L 2 0 ".repeat(50_000),
+        r##"<textPath href="#p">a</textPath>"##.repeat(10_000)
+      ),
+    ),
+    (
+      "glyph outlines",
+      format!(r#"<text x="0" y="50">{}</text>"#, "g@%&amp;".repeat(25_000)),
+    ),
+    (
+      "tspans",
+      format!(
+        r##"<defs><text id="t" y="50">{}</text></defs>{}"##,
+        "<tspan/>".repeat(1000),
+        r##"<use href="#t"/>"##.repeat(1000)
+      ),
+    ),
+  ] {
+    let ops = text_ops(&body);
 
-#[test]
-fn a_tref_bomb_shapes_within_the_text_budget() {
-  let target = "a".repeat(20_000);
-  let trefs = r##"<tref href="#t"/>"##.repeat(100);
-  let ops = text_ops(&format!(
-    r##"<defs><text id="t">{target}</text></defs><text x="0" y="50">{trefs}</text>"##
-  ));
-
-  assert!(ops.is_empty());
-}
-
-#[test]
-fn ten_thousand_trefs_to_a_large_text_end_within_the_budget() {
-  let target = "a".repeat(100_000);
-  let trefs = r##"<tref href="#t"/>"##.repeat(10_000);
-  let ops = text_ops(&format!(
-    r##"<defs><text id="t">{target}</text></defs><text x="0" y="50">{trefs}</text>"##
-  ));
-
-  assert!(ops.is_empty());
-}
-
-#[test]
-fn ten_thousand_text_paths_to_a_huge_path_end_within_the_budget() {
-  let path = format!("M 0 0 {}", "L 1 1 L 2 0 ".repeat(50_000));
-  let text_paths = r##"<textPath href="#p">a</textPath>"##.repeat(10_000);
-  let ops = text_ops(&format!(
-    r##"<defs><path id="p" d="{path}"/></defs><text>{text_paths}</text>"##
-  ));
-
-  assert!(ops.is_empty());
+    assert_eq!(draw_count(&ops), 0, "{name}");
+    assert!(ops.is_empty() || name == "tspans", "{name}");
+  }
 }
 
 #[test]
@@ -912,17 +772,6 @@ fn text_on_a_path_of_huge_coordinates_ends() {
 }
 
 #[test]
-fn a_text_of_a_thousand_tspans_used_a_thousand_times_ends_within_the_instance_budget() {
-  let spans = "<tspan/>".repeat(1000);
-  let uses = r##"<use href="#t"/>"##.repeat(1000);
-  let ops = text_ops(&format!(
-    r##"<defs><text id="t" y="50">{spans}</text></defs>{uses}"##
-  ));
-
-  assert_eq!(draw_count(&ops), 0);
-}
-
-#[test]
 fn bitmap_glyphs_stop_at_the_image_byte_budget() {
   let mut fonts = Fonts::default();
 
@@ -936,22 +785,7 @@ fn bitmap_glyphs_stop_at_the_image_byte_budget() {
   let markup = svg(&format!(
     r#"<text font-family="Emoji" font-size="200" y="50">{emoji}</text>"#
   ));
-  let ops = SvgDocument::parse(&markup, &Warnings::empty())
-    .ok()
-    .and_then(|document| {
-      document
-        .ops(
-          SvgHost::Image {
-            current_color: Some(BLACK.into()),
-            fonts: Some(&fonts.snapshot()),
-            cache: None,
-            warnings: &Warnings::empty(),
-          },
-          document.declared_size(),
-        )
-        .map(|(ops, _)| ops)
-    })
-    .unwrap_or_default();
+  let ops = document_ops(&markup, Some(&fonts.snapshot()));
   let images = ops
     .iter()
     .filter(|op| matches!(op, SvgOp::Image { .. }))
@@ -960,55 +794,42 @@ fn bitmap_glyphs_stop_at_the_image_byte_budget() {
   assert!(images > 0 && images < 5_000, "{images}");
 }
 
+/// Each `textLength` range and each `textPath` costs its characters once, however they nest, and
+/// each character costs its position lists constant time.
 #[test]
-fn a_hundred_thousand_glyphs_paint_within_the_budget() {
-  let text = "g@%&amp;".repeat(25_000);
-  let ops = text_ops(&format!(r#"<text x="0" y="50">{text}</text>"#));
-
-  // Their outlines outgrow what a document may paint, so it paints nothing.
-  assert!(ops.is_empty());
-}
-
-#[test]
-fn nested_decorated_groups_around_nested_tspans_do_not_cost_quadratic_time() {
+fn deeply_nested_tspans_lay_out_in_linear_time() {
   let depth = 250;
-  let groups = r#"<g text-decoration="underline">"#.repeat(depth);
-  let spans = "<tspan>a".repeat(depth);
-  let body = format!(
-    r#"{groups}<text x="0" y="50">{spans}{}</text>{}"#,
-    "</tspan>".repeat(depth),
-    "</g>".repeat(depth),
-  );
-
-  assert!(with_deep_stack(move || draw_count(&text_ops(&body))).is_some());
-}
-
-/// Each `textLength` range and each `textPath` costs its characters once, however they nest.
-#[test]
-fn nested_text_lengths_over_long_text_lay_out_in_linear_time() {
-  let depth = 250;
-  let spans = r#"<tspan textLength="300">ab "#.repeat(depth);
   let text = "c".repeat(20_000);
-  let body = format!(
-    r#"<text x="0" y="50" textLength="400">{spans}{text}{}</text>"#,
-    "</tspan>".repeat(depth),
-  );
 
-  assert!(with_deep_stack(move || draw_count(&text_ops(&body))).is_some());
-}
+  for (group, attributes, span, text) in [
+    (r#"<g text-decoration="underline">"#, "", "<tspan>a", ""),
+    (
+      "<g>",
+      r#"textLength="400""#,
+      r#"<tspan textLength="300">ab "#,
+      text.as_str(),
+    ),
+    (
+      "<g>",
+      r#"dx="1 2 3" rotate="1 2""#,
+      r#"<tspan x="1 2" dx="1" dy="1" rotate="5">a"#,
+      text.as_str(),
+    ),
+  ] {
+    let groups = if attributes.is_empty() { depth } else { 0 };
+    let body = format!(
+      r#"{}<text x="0" y="50" {attributes}>{}{text}{}</text>{}"#,
+      group.repeat(groups),
+      span.repeat(depth),
+      "</tspan>".repeat(depth),
+      "</g>".repeat(groups),
+    );
 
-/// Each character costs its position lists constant time, however deep the elements nest.
-#[test]
-fn deeply_nested_position_lists_over_long_text_lay_out_in_linear_time() {
-  let depth = 250;
-  let spans = r#"<tspan x="1 2" dx="1" dy="1" rotate="5">a"#.repeat(depth);
-  let text = "c".repeat(20_000);
-  let body = format!(
-    r#"<text x="0" y="50" dx="1 2 3" rotate="1 2">{spans}{text}{}</text>"#,
-    "</tspan>".repeat(depth),
-  );
-
-  assert!(with_deep_stack(move || draw_count(&text_ops(&body))).is_some());
+    assert!(
+      with_deep_stack(move || draw_count(&text_ops(&body))).is_some(),
+      "{span}"
+    );
+  }
 }
 
 /// A `textLength` around another counts the inner one as one character, as headless Chrome
@@ -1033,17 +854,13 @@ fn a_text_length_around_another_spaces_the_inner_one_as_a_character() {
       mark(5, "f"),
     );
 
-    extent(&text_ops(&body)).map(|extent| extent.0)
+    text_extent(&body).0
   };
   let chrome_shifts = [0.0, 20.348, 40.679, 138.590, 216.153, 236.500];
 
   for (marked, expected) in chrome_shifts.into_iter().enumerate() {
-    let (Some(plain), Some(spaced)) = (
-      left("", "", marked),
-      left(r#"textLength="300""#, r#"textLength="100""#, marked),
-    ) else {
-      panic!("character {marked} is drawn");
-    };
+    let plain = left("", "", marked);
+    let spaced = left(r#"textLength="300""#, r#"textLength="100""#, marked);
 
     assert!(
       (spaced - plain - expected).abs() < 0.05,
@@ -1054,22 +871,11 @@ fn a_text_length_around_another_spaces_the_inner_one_as_a_character() {
 }
 
 #[test]
-fn a_plain_space_attribute_is_not_xml_space() {
-  let preserved = extent(&text_ops(
-    r#"<text x="0" y="50" space="preserve">a   b</text>"#,
-  ));
-  let collapsed = extent(&text_ops(r#"<text x="0" y="50">a b</text>"#));
-
-  assert_eq!(preserved, collapsed);
-}
-
-#[test]
 fn a_tspan_with_x_inside_a_text_path_stays_on_the_path() {
-  let ops = text_ops(
+  let (_, _, _, bottom) = text_extent(
     r##"<defs><path id="p" d="M 0 0 L 100 100"/></defs>
         <text><textPath href="#p"><tspan>a</tspan><tspan x="50">b</tspan></textPath></text>"##,
   );
-  let (_, _, _, bottom) = extent(&ops).expect("text is drawn");
 
   assert!(bottom > 30.0, "{bottom}");
 }
@@ -1077,20 +883,15 @@ fn a_tspan_with_x_inside_a_text_path_stays_on_the_path() {
 /// A hidden element makes no layout object, so its characters take no place in the lists.
 #[test]
 fn dx_skips_the_characters_of_a_hidden_span() {
-  let plain = extent(&text_ops(
-    r#"<text x="10" y="50">a<tspan display="none">b</tspan>cd</text>"#,
-  ));
-  let shifted = extent(&text_ops(
-    r#"<text x="10" y="50" dx="0 0 40">a<tspan display="none">b</tspan>cd</text>"#,
-  ));
-  let (Some(plain), Some(shifted)) = (plain, shifted) else {
-    panic!("text is drawn");
+  let right = |dx: &str| {
+    text_extent(&format!(
+      r#"<text x="10" y="50" {dx}>a<tspan display="none">b</tspan>cd</text>"#
+    ))
+    .1
   };
+  let shift = right(r#"dx="0 0 40""#) - right("");
 
-  assert!(
-    (shifted.1 - plain.1 - 40.0).abs() < 0.01,
-    "{plain:?} {shifted:?}"
-  );
+  assert!((shift - 40.0).abs() < 0.01, "{shift}");
 }
 
 /// Anchoring moves the chunk back onto the path, so no character leaves it.
@@ -1125,16 +926,6 @@ fn a_hundred_thousand_positions_and_a_long_dash_array_end_within_the_budget() {
   ));
 
   assert!(draw_count(&ops) <= 100_000);
-}
-
-#[test]
-fn spans_with_one_font_kern_across_their_boundary() {
-  let whole = extent(&text_ops(r#"<text x="20" y="64">AVAV</text>"#));
-  let split = extent(&text_ops(
-    r#"<text x="20" y="64"><tspan>AV</tspan><tspan>AV</tspan></text>"#,
-  ));
-
-  assert_eq!(whole, split);
 }
 
 /// The `opacity` of a `tspan`, a `textPath`, or an `a` groups what its characters paint, as Blink
@@ -1185,51 +976,33 @@ fn an_isolated_group_contains_its_blend_modes() {
 }
 
 #[test]
-fn an_isolated_group_carries_its_paint_bounds() {
-  let bounds =
-    ops(r#"<g style="isolation:isolate"><rect x="20" y="30" width="10" height="20"/></g>"#)
-      .into_iter()
-      .find_map(|op| match op {
-        SvgOp::PushIsolation { bounds } => bounds,
-        _ => None,
-      });
-
-  assert_eq!(
-    bounds,
-    Some(Rect {
-      left: 20.0,
-      top: 30.0,
-      right: 30.0,
-      bottom: 50.0,
-    })
-  );
-}
-
-#[test]
 fn effect_groups_carry_their_paint_bounds() {
-  let bounds = |body: &str| {
-    ops(body).into_iter().find_map(|op| match op {
-      SvgOp::PushBlend { bounds, .. } | SvgOp::PushOpacity { bounds, .. } => bounds,
+  for effect in [
+    r#"style="isolation:isolate""#,
+    r#"opacity="0.5""#,
+    r#"style="mix-blend-mode:multiply""#,
+  ] {
+    let ops = ops(&format!(
+      r#"<g {effect}><rect x="20" y="30" width="10" height="20"/></g>"#
+    ));
+    let bounds = ops.iter().find_map(|op| match op {
+      SvgOp::PushIsolation { bounds }
+      | SvgOp::PushBlend { bounds, .. }
+      | SvgOp::PushOpacity { bounds, .. } => *bounds,
       _ => None,
-    })
-  };
-  let rect = Some(Rect {
-    left: 20.0,
-    top: 30.0,
-    right: 30.0,
-    bottom: 50.0,
-  });
+    });
 
-  assert_eq!(
-    bounds(r#"<g opacity="0.5"><rect x="20" y="30" width="10" height="20"/></g>"#),
-    rect
-  );
-  assert_eq!(
-    bounds(
-      r#"<g style="mix-blend-mode:multiply"><rect x="20" y="30" width="10" height="20"/></g>"#
-    ),
-    rect
-  );
+    assert_eq!(
+      bounds,
+      Some(Rect {
+        left: 20.0,
+        top: 30.0,
+        right: 30.0,
+        bottom: 50.0,
+      }),
+      "{effect}"
+    );
+  }
 }
 
 #[test]
@@ -1254,25 +1027,8 @@ fn an_isolated_square_cap_stroke_carries_its_ink_bounds() {
 #[test]
 fn a_root_and_attributes_with_declared_prefixes_resolve() {
   let markup = r##"<s:svg xmlns:s="http://www.w3.org/2000/svg" xmlns:link="http://www.w3.org/1999/xlink" viewBox="0 0 40 20" width="160" height="80"><s:rect id="r" width="16" height="16" fill="red"/><s:use link:href="#r" x="20"/></s:svg>"##;
-  let document = SvgDocument::parse(markup, &Warnings::empty());
 
-  assert!(document.is_ok(), "{document:?}");
-
-  let document = document.unwrap();
-  let ops = document
-    .ops(
-      SvgHost::Image {
-        current_color: Some(BLACK.into()),
-        fonts: None,
-        cache: None,
-        warnings: &Warnings::empty(),
-      },
-      document.declared_size(),
-    )
-    .map(|(ops, _)| ops)
-    .unwrap_or_default();
-
-  assert_eq!(fills(&ops), [red(), red()]);
+  assert_eq!(fills(&document_ops(markup, None)), [red(), red()]);
 }
 
 /// Blink's `Element::ComputeInheritedLanguage` reads `xml:lang` before `lang`, in either order.

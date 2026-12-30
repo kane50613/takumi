@@ -108,7 +108,7 @@ fn check_pages(root: &Boxes, page_size: Size<f32>, streams: bool) {
   assert_windows(root, page_size, streams);
 
   let live = answers(root, layout.results(), expected_pages);
-  let results = layout.into_results();
+  let (results, _) = layout.into_results();
 
   assert_eq!(snapshot(&results), snapshot(&expected));
   assert_eq!(

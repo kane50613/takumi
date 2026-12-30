@@ -28,7 +28,7 @@ use crate::{
       inline_node_data::InlineNodeData,
       previous_character::PreviousCharacter,
     },
-    list_marker::width_of_symbol,
+    list_marker::SymbolMarker,
     node::{HtmlTag, Node, NodeKind},
     tree::{BoxFlags, BoxRef, LayoutBox, NodeOrigin},
   },
@@ -411,10 +411,10 @@ impl<'c> InlineNode<'c> {
 
       // A symbol marker paints as a shape, so spaces of its width stand in for its glyphs.
       if start_item.is_symbol_marker() {
-        let symbol_width = width_of_symbol(start_context).to_float();
+        let symbol_width = SymbolMarker::of(start_context).map_or(0.0, |symbol| symbol.width());
 
         items[index].shape_result = Some(Rc::new(ShapeResult::of_spaces(
-          font.primary_font(),
+          font.primary_font().cloned(),
           direction,
           start_offset..end_offset,
           text[start_offset..end_offset]

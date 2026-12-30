@@ -53,6 +53,9 @@ workspace = true
 [dependencies.icu_locale_core]
 workspace = true
 
+[dependencies.icu_normalizer]
+workspace = true
+
 [dependencies.icu_segmenter]
 workspace = true
 

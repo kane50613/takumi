@@ -13,3 +13,9 @@ pub(crate) enum BreakToken {
   /// The lines of an inline formatting context, which resume at this break.
   Inline(InlineBreakToken),
 }
+
+impl From<BlockBreakToken> for BreakToken {
+  fn from(token: BlockBreakToken) -> Self {
+    Self::Block(Rc::new(token))
+  }
+}

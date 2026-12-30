@@ -1,6 +1,6 @@
 //! The faces a style's text is drawn with, in the order a character tries them.
 
-use std::{cell::OnceCell, cell::RefCell, hash::Hasher, rc::Rc, sync::Arc};
+use std::{cell::RefCell, hash::Hasher, rc::Rc, sync::Arc};
 
 use rustc_hash::{FxHashMap, FxHasher};
 
@@ -52,8 +52,10 @@ pub(crate) struct FontFallbackList {
   /// The place in `fallback` of the loaded face for a character, by whether color comes first.
   answers: RefCell<FxHashMap<(char, bool), Option<usize>>>,
   pub(crate) shape_cache: ShapeCache,
-  primary_with_space: OnceCell<Option<Rc<SimpleFontData>>>,
-  primary_with_digit_zero: OnceCell<Option<Rc<SimpleFontData>>>,
+  /// The font metrics come from.
+  primary_with_space: Option<Rc<SimpleFontData>>,
+  /// The font `ch` measures.
+  primary_with_digit_zero: Option<Rc<SimpleFontData>>,
   /// A preset and an explicit request can share the list. Only the latter should warn.
   pub(crate) missing_monospace: bool,
   /// The first family the key names, when no loaded face has it.
@@ -111,8 +113,8 @@ impl FontFallbackList {
       fallback,
       answers: RefCell::default(),
       shape_cache: ShapeCache::default(),
-      primary_with_space: OnceCell::new(),
-      primary_with_digit_zero: OnceCell::new(),
+      primary_with_space: None,
+      primary_with_digit_zero: None,
       missing_monospace: tokens.contains(&FontFamilyToken::Generic(GenericFamilyType::Monospace))
         && fonts
           .missing_requested_families(&key.family, false)
@@ -120,8 +122,9 @@ impl FontFallbackList {
       missing_family: None,
     };
 
-    list.missing_family =
-      Self::missing_family(fonts, key, list.primary_simple_font_data().as_deref());
+    list.primary_with_space = list.primary_for(' ').cloned();
+    list.primary_with_digit_zero = list.primary_for('0').cloned();
+    list.missing_family = Self::missing_family(fonts, key, list.primary_with_space.as_deref());
 
     list
   }
@@ -221,19 +224,13 @@ impl FontFallbackList {
   }
 
   /// The font metrics come from.
-  pub(crate) fn primary_simple_font_data(&self) -> Option<Rc<SimpleFontData>> {
-    self
-      .primary_with_space
-      .get_or_init(|| self.primary_for(' ').cloned())
-      .clone()
+  pub(crate) fn primary_simple_font_data(&self) -> Option<&Rc<SimpleFontData>> {
+    self.primary_with_space.as_ref()
   }
 
   /// The font `ch` measures.
-  pub(crate) fn primary_simple_font_data_with_digit_zero(&self) -> Option<Rc<SimpleFontData>> {
-    self
-      .primary_with_digit_zero
-      .get_or_init(|| self.primary_for('0').cloned())
-      .clone()
+  pub(crate) fn primary_simple_font_data_with_digit_zero(&self) -> Option<&Rc<SimpleFontData>> {
+    self.primary_with_digit_zero.as_ref()
   }
 
   /// The font of the first family whose ranges hold `character`: the face that holds it, or while
@@ -307,19 +304,18 @@ type Bucket = Vec<(FontFallbackKey, Rc<FontFallbackList>)>;
 pub(crate) struct FontFallbackMap {
   /// The lists by a digest of their key, each bucket searched by equality, as the key's sizes
   /// are floats.
-  lists: RefCell<FxHashMap<u64, Bucket>>,
+  lists: FxHashMap<u64, Bucket>,
 }
 
 impl FontFallbackMap {
-  pub(crate) fn get(&self, fonts: &Fonts, key: &FontFallbackKey) -> Rc<FontFallbackList> {
+  pub(crate) fn get(&mut self, fonts: &Fonts, key: &FontFallbackKey) -> Rc<FontFallbackList> {
     let mut hasher = FxHasher::default();
 
-    key.family.hash_tokens(&mut hasher);
+    hasher.write_u64(key.family.digest());
     key.selection.hash_request(&mut hasher);
     hasher.write_u32(key.computed_size.to_bits());
 
-    let mut lists = self.lists.borrow_mut();
-    let bucket = lists.entry(hasher.finish()).or_default();
+    let bucket = self.lists.entry(hasher.finish()).or_default();
 
     if let Some((_, list)) = bucket.iter().find(|(cached, _)| cached == key) {
       return Rc::clone(list);

@@ -36,8 +36,8 @@ impl BoxFont {
   /// The font of the box `context` styles.
   pub(crate) fn of(context: &BoxStyle) -> Self {
     Self {
-      size: context.sizing.font_size,
-      metrics: context.primary_font_metrics(&context.style, context.sizing.font_size),
+      size: context.font_size(),
+      metrics: context.primary_font_metrics(&context.style, context.font_size()),
     }
   }
 }
@@ -637,8 +637,7 @@ mod tests {
   use super::*;
   use crate::{
     resources::font::{ExactFontMetrics, FontUnderline},
-    style::{Length, SizingContext, TextDecorationInset},
-    viewport::Viewport,
+    style::{Length, TextDecorationInset},
   };
 
   fn font(scale: f32) -> DecorationFont {
@@ -691,11 +690,7 @@ mod tests {
       thickness: SizedTextDecorationThickness::Auto,
       underline_offset: None,
       underline_position: TextUnderlinePosition::Auto,
-      inset: inset.sized(
-        &SizingContext::builder()
-          .viewport(Viewport::new((100, 100)))
-          .build(),
-      ),
+      inset: inset.sized(1.0),
       box_decoration_break,
     }
   }

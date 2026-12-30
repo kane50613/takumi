@@ -9,7 +9,7 @@ use crate::{
   geometry::{PathCommand, Point, Size},
   layout::{
     node::Node,
-    page_sizes::PageSizer,
+    page_sizes::{PageSizer, PageSizes},
     paged_layout::PagedLayout,
     paged_layout_oracles as oracles,
     tree::{BoxId, BoxRef, Boxes, LayoutResults, LayoutTree},
@@ -30,11 +30,35 @@ struct Placed {
   height: f32,
 }
 
+const STYLESHEET: &str = "
+  p {
+    display: block; margin: 0; font-family: Geist; font-size: 16px; line-height: 20px;
+    white-space: pre-line
+  }
+  .block { display: block } .inline { display: inline } .grid { display: grid }
+  .flex { display: flex } .column { display: flex; flex-direction: column }
+  .row { display: flex; flex-wrap: wrap } .full { width: 100% }
+  .table { display: table } .caption { display: table-caption }
+  .thead { display: table-header-group } .tbody { display: table-row-group }
+  .tfoot { display: table-footer-group } .tr { display: table-row } .td { display: table-cell }
+  .rel { position: relative } .absolute { position: absolute }
+  .float { float: left; width: 50px } .clear { clear: both }
+  .avoid { break-inside: avoid } .before { break-before: page } .after { break-after: page }
+  .hidden { overflow: hidden } .clip { overflow: clip }
+";
+
+/// The heights in px a class sets, as `h20` does.
+const HEIGHTS: [u32; 24] = [
+  0, 10, 20, 25, 40, 46, 50, 54, 60, 80, 100, 110, 120, 129, 140, 150, 161, 180, 240, 300, 400,
+  500, 600, 700,
+];
+
 fn render(root: Node, css: &str) -> Boxes {
-  let stylesheet = StyleSheet::parse(&format!(
-    ".block {{ display: block }} p {{ display: block; margin: 0; font-family: Geist; font-size: 16px; line-height: 20px; white-space: pre-line }} {css}"
-  ))
-  .expect("stylesheet parses");
+  let heights: String = HEIGHTS
+    .map(|height| format!(".h{height} {{ height: {height}px }} "))
+    .concat();
+  let stylesheet =
+    StyleSheet::parse(&format!("{STYLESHEET} {heights}{css}")).expect("stylesheet parses");
   let mut fonts = Fonts::default();
 
   register(&mut fonts, GEIST, "Geist");
@@ -57,10 +81,13 @@ fn pages(root: &Boxes, page_height: f32) -> (BTreeMap<String, Vec<Placed>>, usiz
   fn collect(
     node: BoxRef<'_>,
     node_id: BoxId,
-    containers: &[(usize, Point<f32>)],
+    parent: BoxId,
     results: &LayoutResults,
+    origins: &mut BTreeMap<BoxId, Vec<(usize, Point<f32>)>>,
     boxes: &mut BTreeMap<String, Vec<Placed>>,
   ) {
+    // The containing block that positioned the box holds its fragments, or else its parent.
+    let containers = &origins[&results.hoisted_cb(node_id).unwrap_or(parent)];
     let fragments: Vec<(usize, Point<f32>, f32)> = results
       .fragments(node_id)
       .iter()
@@ -89,43 +116,98 @@ fn pages(root: &Boxes, page_height: f32) -> (BTreeMap<String, Vec<Placed>>, usiz
       );
     }
 
-    let containers: Vec<(usize, Point<f32>)> = fragments
-      .iter()
-      .map(|&(page, origin, _)| (page, origin))
-      .collect();
+    origins.insert(
+      node_id,
+      fragments
+        .iter()
+        .map(|&(page, origin, _)| (page, origin))
+        .collect(),
+    );
 
     for child in results.children_of(node) {
-      collect(child, child.id, &containers, results, boxes);
+      collect(child, child.id, node_id, results, origins, boxes);
     }
   }
 
-  let page_size = Size {
-    width: 300.0,
-    height: page_height,
-  };
+  oracles::check(root, page_size(page_height));
 
-  oracles::check(root, page_size);
-
-  let (results, sizes) =
-    LayoutResults::compute_pages(root, PageSizer::uniform(page_size), usize::MAX)
-      .expect("pages lay out");
+  let (results, sizes) = compute(root, page_height);
   let page_count = sizes.len();
-  let containers: Vec<(usize, Point<f32>)> =
-    (0..page_count).map(|page| (page, Point::ZERO)).collect();
+  let pages = (0..page_count).map(|page| (page, Point::ZERO)).collect();
   let mut boxes = BTreeMap::new();
 
-  collect(root.root(), BoxId::ROOT, &containers, &results, &mut boxes);
+  collect(
+    root.root(),
+    BoxId::ROOT,
+    BoxId::ROOT,
+    &results,
+    &mut BTreeMap::from([(BoxId::ROOT, pages)]),
+    &mut boxes,
+  );
   (boxes, page_count)
 }
 
-fn block(id: &str, style: &str) -> Node {
-  Node::container(Vec::<Node>::new())
-    .with_class_name(format!("block {style}"))
-    .with_id(id)
+fn page_size(height: f32) -> Size<f32> {
+  Size {
+    width: 300.0,
+    height,
+  }
 }
 
-fn root(children: impl IntoIterator<Item = Node>) -> Node {
-  Node::container(children.into_iter().collect::<Vec<_>>()).with_class_name("block")
+/// Pages 300 wide and `height` tall.
+fn page(height: f32) -> PageSizer {
+  PageSizer::uniform(page_size(height))
+}
+
+/// `root` laid out on every [`page`] it needs.
+fn compute(root: &Boxes, page_height: f32) -> (LayoutResults, PageSizes) {
+  LayoutResults::compute_pages(root, page(page_height), usize::MAX).expect("pages lay out")
+}
+
+/// A box of `class` holding `children`.
+fn div(class: impl Into<Box<str>>, children: impl Into<Vec<Node>>) -> Node {
+  Node::container(children).with_class_name(class)
+}
+
+/// An empty block with an id, styled by the classes `style`.
+fn block(id: &str, style: &str) -> Node {
+  div(format!("block {style}"), []).with_id(id)
+}
+
+fn root(children: impl Into<Vec<Node>>) -> Node {
+  div("block", children)
+}
+
+/// Asserts `facts` of `root` on pages 300 wide and `page_height` tall: the number of `pages`, and
+/// each fragment of a box, `a=0:20+180,1:0+120` as its page, its top and its height there.
+#[track_caller]
+fn check(root: Node, css: &str, page_height: f32, facts: &str) {
+  let (boxes, page_count) = pages(&render(root, css), page_height);
+
+  for fact in facts.split_whitespace() {
+    let (id, expected) = fact.split_once('=').expect("a value");
+
+    if id == "pages" {
+      assert_eq!(page_count.to_string(), expected, "the number of pages");
+      continue;
+    }
+
+    let fragments: Vec<_> = expected
+      .split(',')
+      .map(|fragment| {
+        let (page, extent) = fragment.split_once(':').expect("a page");
+        let (top, height) = extent.split_once('+').expect("a height");
+
+        placed(
+          page.parse().expect("a page"),
+          top.parse().expect("a top"),
+          height.parse().expect("a height"),
+        )
+      })
+      .collect();
+
+    assert_eq!(boxes[id], fragments, "{fact}");
+  }
 }
 
 fn placed(page: usize, y: f32, height: f32) -> Placed {
@@ -138,205 +220,134 @@ fn placed(page: usize, y: f32, height: f32) -> Placed {
 
 #[test]
 fn a_block_that_reaches_past_the_page_end_continues_on_the_next() {
-  let tree = render(
+  check(
     root([block("a", "h100"), block("b", "h100"), block("c", "h100")]),
-    ".h100 { height: 100px }",
+    "",
+    250.0,
+    "pages=2 a=0:0+100 b=0:100+100 c=0:200+50,1:0+50",
   );
-  let (boxes, page_count) = pages(&tree, 250.0);
-
-  assert_eq!(page_count, 2);
-  assert_eq!(boxes["a"], [placed(0, 0.0, 100.0)]);
-  assert_eq!(boxes["b"], [placed(0, 100.0, 100.0)]);
-  assert_eq!(boxes["c"], [placed(0, 200.0, 50.0), placed(1, 0.0, 50.0)]);
 }
 
 #[test]
 fn break_inside_avoid_moves_a_block_to_the_next_page() {
-  let tree = render(
+  check(
     root([
       block("a", "h100"),
       block("b", "h100"),
       block("c", "h100 avoid"),
     ]),
-    ".h100 { height: 100px } .avoid { break-inside: avoid }",
+    "",
+    250.0,
+    "c=1:0+100",
   );
-  let (boxes, _) = pages(&tree, 250.0);
-
-  assert_eq!(boxes["c"], [placed(1, 0.0, 100.0)]);
 }
 
 #[test]
 fn an_absolute_box_past_the_page_leaves_its_avoiding_containing_block_on_the_page() {
-  let c = Node::container([block("abs", "abs")])
-    .with_class_name("block h50 avoid rel")
-    .with_id("c");
-  let tree = render(
+  let c = div("block h50 avoid rel", [block("abs", "abs")]).with_id("c");
+  check(
     root([block("a", "h100"), block("b", "h80"), c]),
-    ".h100 { height: 100px } .h80 { height: 80px } .h50 { height: 50px } \
-     .avoid { break-inside: avoid } .rel { position: relative } \
-     .abs { position: absolute; top: 80px; height: 0 }",
+    ".abs { position: absolute; top: 80px; height: 0 }",
+    250.0,
+    "pages=2 c=0:180+50,1:0+0 abs=1:10+0",
   );
-  let (boxes, page_count) = pages(&tree, 250.0);
-
-  assert_eq!(page_count, 2);
-  assert_eq!(boxes["c"], [placed(0, 180.0, 50.0), placed(1, 0.0, 0.0)]);
-  assert_eq!(boxes["abs"], [placed(1, 10.0, 0.0)]);
 }
 
 #[test]
 fn content_after_a_box_overflowing_the_root_page_starts_below_the_overflow() {
-  let item =
-    Node::container([block("gap", "m8-25"), block("tall", "h129")]).with_class_name("block m25");
-  let flex = Node::container([item])
-    .with_class_name("block flex")
-    .with_id("flex");
-  let tree = render(
+  let item = div("block m25", [block("gap", "m8-25"), block("tall", "h129")]);
+  let flex = div("block flex", [item]).with_id("flex");
+  check(
     root([flex, block("next", "h10")]),
-    ".flex { display: flex } .m25 { margin: 25px 0 } .m8-25 { margin: 8px 0 25px 0 } \
-     .h129 { height: 129px } .h10 { height: 10px }",
+    ".m25 { margin: 25px 0 } .m8-25 { margin: 8px 0 25px 0 }",
+    200.0,
+    "pages=2 flex=0:0+204 next=1:4+10",
   );
-  let (boxes, page_count) = pages(&tree, 200.0);
-
-  assert_eq!(page_count, 2);
-  assert_eq!(boxes["flex"], [placed(0, 0.0, 204.0)]);
-  assert_eq!(boxes["next"], [placed(1, 4.0, 10.0)]);
 }
 
 #[test]
 fn a_flex_container_whose_item_margin_overflows_the_page_moves_to_the_next() {
-  let item = Node::container([block("inner", "h161")])
-    .with_class_name("block mb")
-    .with_id("item");
-  let flex = Node::container([item])
-    .with_class_name("block flex")
-    .with_id("flex");
-  let tree = render(
+  let item = div("block mb", [block("inner", "h161")]).with_id("item");
+  let flex = div("block flex", [item]).with_id("flex");
+  check(
     root([block("a", "h25"), flex]),
-    ".flex { display: flex } .mb { margin-bottom: 25px } .h161 { height: 161px } \
-     .h25 { height: 25px }",
+    ".mb { margin-bottom: 25px }",
+    200.0,
+    "pages=2 flex=1:0+186 inner=1:0+161",
   );
-  let (boxes, page_count) = pages(&tree, 200.0);
-
-  assert_eq!(page_count, 2);
-  assert_eq!(boxes["flex"], [placed(1, 0.0, 186.0)]);
-  assert_eq!(boxes["inner"], [placed(1, 0.0, 161.0)]);
 }
 
 #[test]
-fn a_forced_break_after_a_flex_items_last_child_breaks_after_the_container() {
-  let item = Node::container([block("inner", "h10 forced-after")]).with_class_name("block");
-  let flex = Node::container([item])
-    .with_class_name("block flex")
-    .with_id("flex");
-  let tree = render(
-    root([flex, block("next", "h10")]),
-    ".flex { display: flex } .h10 { height: 10px } .forced-after { break-after: page }",
-  );
-  let (boxes, page_count) = pages(&tree, 200.0);
+fn a_forced_break_after_an_items_last_child_breaks_after_the_container() {
+  for container in ["flex", "grid"] {
+    let item = div("block", [block("inner", "h10 after")]);
 
-  assert_eq!(page_count, 2);
-  assert_eq!(boxes["next"], [placed(1, 0.0, 10.0)]);
+    check(
+      root([div(container, [item]), block("next", "h10")]),
+      "",
+      200.0,
+      "pages=2 next=1:0+10",
+    );
+  }
 }
 
 #[test]
 fn a_forced_break_before_a_flex_items_first_child_breaks_before_the_container() {
-  let item = Node::container([block("inner", "h10 forced-before")]).with_class_name("block");
-  let flex = Node::container([item])
-    .with_class_name("block flex")
-    .with_id("flex");
-  let tree = render(
+  let item = div("block", [block("inner", "h10 before")]);
+  let flex = div("block flex", [item]).with_id("flex");
+  check(
     root([block("first", "h10"), flex]),
-    ".flex { display: flex } .h10 { height: 10px } .forced-before { break-before: page }",
+    "",
+    200.0,
+    "pages=2 flex=1:0+10",
   );
-  let (boxes, page_count) = pages(&tree, 200.0);
-
-  assert_eq!(page_count, 2);
-  assert_eq!(boxes["flex"], [placed(1, 0.0, 10.0)]);
-}
-
-#[test]
-fn a_forced_break_after_a_grid_items_last_child_breaks_after_the_container() {
-  let item = Node::container([block("inner", "h10 forced-after")]).with_class_name("block");
-  let grid = Node::container([item])
-    .with_class_name("block grid")
-    .with_id("grid");
-  let tree = render(
-    root([grid, block("next", "h10")]),
-    ".grid { display: grid } .h10 { height: 10px } .forced-after { break-after: page }",
-  );
-  let (boxes, page_count) = pages(&tree, 200.0);
-
-  assert_eq!(page_count, 2);
-  assert_eq!(boxes["next"], [placed(1, 0.0, 10.0)]);
 }
 
 #[test]
 fn a_forced_break_after_a_table_row_in_a_flex_item_breaks_after_the_container() {
-  let row = Node::container([Node::container(Vec::<Node>::new()).with_class_name("cell")])
-    .with_class_name("row forced-after");
-  let table =
-    Node::container([Node::container([row]).with_class_name("body")]).with_class_name("table");
-  let flex = Node::container([table]).with_class_name("block flex");
-  let tree = render(
+  let row = div("tr after", [div("td h10", [])]);
+  let table = div("table", [div("tbody", [row])]);
+  let flex = div("block flex", [table]);
+  check(
     root([flex, block("next", "h10")]),
-    ".flex { display: flex } .table { display: table } .body { display: table-row-group } \
-     .row { display: table-row } .cell { display: table-cell; height: 10px } \
-     .h10 { height: 10px } .forced-after { break-after: page }",
+    "",
+    200.0,
+    "pages=2 next=1:0+10",
   );
-  let (boxes, page_count) = pages(&tree, 200.0);
-
-  assert_eq!(page_count, 2);
-  assert_eq!(boxes["next"], [placed(1, 0.0, 10.0)]);
 }
 
 #[test]
 fn a_floated_flex_item_is_an_item_that_breaks_after_as_any_other() {
-  let item = block("item", "h10 floated forced-after");
-  let flex = Node::container([item, block("second", "h10")]).with_class_name("block column");
-  let tree = render(
-    root([flex]),
-    ".column { display: flex; flex-direction: column } .h10 { height: 10px } \
-     .floated { float: left } .forced-after { break-after: page }",
-  );
-  let (boxes, page_count) = pages(&tree, 200.0);
-
-  assert_eq!(page_count, 2);
-  assert_eq!(boxes["second"], [placed(1, 0.0, 10.0)]);
+  let item = block("item", "h10 float after");
+  let flex = div("block column", [item, block("second", "h10")]);
+  check(root([flex]), "", 200.0, "pages=2 second=1:0+10");
 }
 
 #[test]
 fn a_forced_break_after_a_box_whose_absolute_child_runs_on_puts_the_next_float_on_the_next_page() {
-  let rel = Node::container([block("abs", "abs")])
-    .with_class_name("block rel forced-after")
-    .with_id("rel");
-  let tree = render(
-    root([block("a", "h110"), rel, block("next", "h10 float")]),
-    ".h110 { height: 110px } .h10 { height: 10px; width: 10px } .float { float: left } \
-     .rel { position: relative } .abs { position: absolute; top: 150px; height: 10px } \
-     .forced-after { break-after: page }",
-  );
-  let (boxes, page_count) = pages(&tree, 200.0);
+  let rel = div("block rel after", [block("abs", "h10 abs")]);
 
-  assert_eq!(page_count, 2);
-  assert_eq!(boxes["next"], [placed(1, 0.0, 10.0)]);
-  assert_eq!(boxes["abs"].last().map(|placed| placed.page), Some(1));
+  check(
+    root([block("a", "h110"), rel, block("next", "h10 float")]),
+    ".abs { position: absolute; top: 150px }",
+    200.0,
+    "pages=2 next=1:0+10 abs=1:60+10",
+  );
 }
 
 #[test]
 fn a_forced_break_after_a_box_whose_content_overflows_its_height_applies_after_the_overflow() {
-  let outer = Node::container([block("forced", "forced-after"), block("overflow", "h54")])
-    .with_class_name("block h46 forced-after")
-    .with_id("outer");
-  let tree = render(
+  let outer = div(
+    "block h46 after",
+    [block("forced", "after"), block("overflow", "h54")],
+  )
+  .with_id("outer");
+  check(
     root([outer, block("next", "h10 float")]),
-    ".h46 { height: 46px } .h54 { height: 54px } .h10 { height: 10px; width: 10px } \
-     .float { float: left } .forced-after { break-after: page }",
+    ".h10 { height: 10px; width: 10px }",
+    200.0,
+    "pages=3 overflow=1:0+54 next=2:0+10",
   );
-  let (boxes, page_count) = pages(&tree, 200.0);
-
-  assert_eq!(page_count, 3);
-  assert_eq!(boxes["overflow"], [placed(1, 0.0, 54.0)]);
-  assert_eq!(boxes["next"], [placed(2, 0.0, 10.0)]);
 }
 
 #[test]
@@ -346,19 +357,11 @@ fn a_forced_break_defers_shaping_until_the_next_page() {
       block("a", "h50"),
       Node::container([Node::text("next page")])
         .with_id("b")
-        .with_class_name("block forced"),
+        .with_class_name("block before"),
     ]),
-    ".h50 { height: 50px } .forced { break-before: page }",
+    "",
   );
-  let mut layout = PagedLayout::new(
-    &tree,
-    PageSizer::uniform(Size {
-      width: 300.0,
-      height: 250.0,
-    }),
-    usize::MAX,
-  )
-  .with_release();
+  let mut layout = PagedLayout::new(&tree, page(250.0), usize::MAX).with_release();
   assert!(layout.next_page().unwrap());
   let prepared = |layout: &PagedLayout<'_>| {
     let tree = layout.tree();
@@ -374,26 +377,22 @@ fn a_forced_break_defers_shaping_until_the_next_page() {
 
 #[test]
 fn break_before_page_starts_a_block_on_a_new_page() {
-  let tree = render(
-    root([block("a", "h50"), block("b", "h50 forced")]),
-    ".h50 { height: 50px } .forced { break-before: page }",
+  check(
+    root([block("a", "h50"), block("b", "h50 before")]),
+    "",
+    250.0,
+    "pages=2 a=0:0+50 b=1:0+50",
   );
-  let (boxes, page_count) = pages(&tree, 250.0);
-
-  assert_eq!(page_count, 2);
-  assert_eq!(boxes["a"], [placed(0, 0.0, 50.0)]);
-  assert_eq!(boxes["b"], [placed(1, 0.0, 50.0)]);
 }
 
 #[test]
 fn a_margin_after_an_unforced_break_is_truncated() {
-  let tree = render(
+  check(
     root([block("a", "h240"), block("b", "h50 spaced")]),
-    ".h240 { height: 240px } .h50 { height: 50px } .spaced { margin-top: 30px }",
+    ".spaced { margin-top: 30px }",
+    250.0,
+    "b=1:0+50",
   );
-  let (boxes, _) = pages(&tree, 250.0);
-
-  assert_eq!(boxes["b"], [placed(1, 0.0, 50.0)]);
 }
 
 #[test]
@@ -408,7 +407,7 @@ fn lines_split_between_pages_as_widows_ask() {
           .with_class_name(widows)
           .with_id("p"),
       ]),
-      ".h140 { height: 140px } .six { widows: 6 }",
+      ".six { widows: 6 }",
     )
   };
   let (boxes, _) = pages(&paragraph(""), 200.0);
@@ -431,18 +430,9 @@ fn each_fragment_of_a_paged_scene_paints_its_own_lines() {
         .with_tag_name("p")
         .with_id("p"),
     ]),
-    ".h140 { height: 140px }",
+    "",
   );
-  let paged = PagedScene::lay_out(
-    tree,
-    PageSizer::uniform(Size {
-      width: 300.0,
-      height: 200.0,
-    }),
-    usize::MAX,
-    false,
-  )
-  .expect("pages lay out");
+  let paged = PagedScene::lay_out(tree, page(200.0), usize::MAX, false).expect("pages lay out");
 
   assert_eq!(paged.page_count(), 2);
 
@@ -524,17 +514,14 @@ fn line_count(scene: &Scene, paint: &NodePaint) -> usize {
 /// Paged layout stops once the content needs more pages than its limit, in flow or out of it.
 #[test]
 fn paged_layout_stops_at_its_page_limit() {
-  let page = Size {
-    width: 300.0,
-    height: 200.0,
-  };
+  let page = page_size(200.0);
   let breaks = render(
     root([
       block("a", "h100"),
-      block("b", "h100 page"),
-      block("c", "h100 page"),
+      block("b", "h100 before"),
+      block("c", "h100 before"),
     ]),
-    ".h100 { height: 100px } .page { break-before: page }",
+    "",
   );
   let far = render(
     root([block("far", "far")]),
@@ -567,10 +554,7 @@ fn paged_layout_stops_at_its_page_limit() {
 /// A fractional page area rounds up to whole px, so each page starts on a whole px.
 #[test]
 fn a_fractional_page_area_rounds_up_to_whole_px() {
-  let breaks = render(
-    root([block("a", "h100"), block("b", "h100 page")]),
-    ".h100 { height: 100px } .page { break-before: page }",
-  );
+  let breaks = render(root([block("a", "h100"), block("b", "h100 before")]), "");
   let (_, sizes) = LayoutResults::compute_pages(
     &breaks,
     PageSizer::uniform(Size {
@@ -595,14 +579,8 @@ fn a_fractional_page_area_rounds_up_to_whole_px() {
 /// A page the sizer gives no area fails the layout, and a page not laid out yet reaches nothing.
 #[test]
 fn a_page_without_area_fails_and_an_unlaid_page_reaches_nothing() {
-  let page = Size {
-    width: 300.0,
-    height: 200.0,
-  };
-  let breaks = render(
-    root([block("a", "h100"), block("b", "h100 page")]),
-    ".h100 { height: 100px } .page { break-before: page }",
-  );
+  let page = page_size(200.0);
+  let breaks = render(root([block("a", "h100"), block("b", "h100 before")]), "");
   let sizer = PageSizer::new(move |index, _| {
     if index == 0 {
       page
@@ -651,25 +629,18 @@ fn a_page_without_area_fails_and_an_unlaid_page_reaches_nothing() {
 #[test]
 fn lines_that_ended_stay_on_their_page_in_a_stretched_box() {
   let tree = render(
-    root([Node::container([
-      block("tall", "h600"),
-      Node::container([Node::text("Beside")])
-        .with_tag_name("p")
-        .with_id("p"),
-    ])
-    .with_class_name("flex")]),
-    ".h600 { height: 600px; width: 100px } .flex { display: flex }",
+    root([div(
+      "flex",
+      [
+        block("tall", "h600"),
+        Node::container([Node::text("Beside")])
+          .with_tag_name("p")
+          .with_id("p"),
+      ],
+    )]),
+    ".h600 { height: 600px; width: 100px }",
   );
-  let paged = PagedScene::lay_out(
-    tree,
-    PageSizer::uniform(Size {
-      width: 300.0,
-      height: 200.0,
-    }),
-    usize::MAX,
-    false,
-  )
-  .expect("pages lay out");
+  let paged = PagedScene::lay_out(tree, page(200.0), usize::MAX, false).expect("pages lay out");
   let scene = &paged.into_scene();
 
   assert_eq!(
@@ -685,17 +656,9 @@ fn lines_that_ended_stay_on_their_page_in_a_stretched_box() {
 fn a_sliced_box_leaves_its_border_out_where_it_breaks() {
   let tree = render(
     root([block("a", "h100"), block("b", "framed")]),
-    ".h100 { height: 100px } .framed { height: 200px; border: 5px solid black; padding: 4px }",
+    ".framed { height: 200px; border: 5px solid black; padding: 4px }",
   );
-  let (results, sizes) = LayoutResults::compute_pages(
-    &tree,
-    PageSizer::uniform(Size {
-      width: 300.0,
-      height: 200.0,
-    }),
-    usize::MAX,
-  )
-  .expect("pages lay out");
+  let (results, sizes) = compute(&tree, 200.0);
   let page_count = sizes.len();
   let b = tree.root().child(1).id;
   let fragments = results.fragments(b);
@@ -721,25 +684,16 @@ fn a_sliced_box_leaves_its_border_out_where_it_breaks() {
 
 #[test]
 fn a_later_page_keeps_the_out_of_flow_boxes_an_earlier_one_positioned() {
-  let body = Node::container([
-    block("abs", "h20 abs"),
-    block("a", "h20"),
-    block("b", "h20 forced"),
-  ])
-  .with_class_name("block");
-  let tree = render(
-    root([body]),
-    ".h20 { height: 20px } .abs { position: absolute; top: 96px } .forced { break-before: page }",
+  let body = div(
+    "block",
+    [
+      block("abs", "h20 abs"),
+      block("a", "h20"),
+      block("b", "h20 before"),
+    ],
   );
-  let (results, sizes) = LayoutResults::compute_pages(
-    &tree,
-    PageSizer::uniform(Size {
-      width: 300.0,
-      height: 192.0,
-    }),
-    usize::MAX,
-  )
-  .expect("pages lay out");
+  let tree = render(root([body]), ".abs { position: absolute; top: 96px }");
+  let (results, sizes) = compute(&tree, 192.0);
   let page_count = sizes.len();
   let body = tree.root().child(0).id;
   let abs = tree.get(body).child(0).id;
@@ -751,83 +705,63 @@ fn a_later_page_keeps_the_out_of_flow_boxes_an_earlier_one_positioned() {
 
 #[test]
 fn an_absolute_box_among_lines_sits_on_the_page_of_its_line() {
-  let paragraph = Node::container([Node::text("1\n2\n3\n4\n5"), block("abs", "abs")])
-    .with_tag_name("p")
-    .with_class_name("rel")
-    .with_id("p");
-  let tree = render(
-    root([paragraph]),
-    ".rel { position: relative } .abs { position: absolute; width: 10px; height: 10px }",
-  );
-  let (boxes, _) = pages(&tree, 60.0);
+  let paragraph = div(
+    "rel",
+    [Node::text("1\n2\n3\n4\n5"), block("abs", "h10 abs")],
+  )
+  .with_tag_name("p");
 
-  assert_eq!(
-    boxes["abs"]
-      .iter()
-      .map(|placed| placed.page)
-      .collect::<Vec<_>>(),
-    [1]
+  check(
+    root([paragraph]),
+    ".abs { position: absolute; width: 10px }",
+    60.0,
+    "abs=1:40+10",
   );
 }
 
 /// A paragraph of a line and a `position: relative` span that holds the absolute box `abs`.
 fn paragraph_with_inline_containing_block(abs: Node) -> Node {
-  let span = Node::container([Node::text("a"), abs]).with_class_name("inline rel");
+  let span = div("inline rel", [Node::text("a"), abs]);
 
   root([Node::container([span]).with_tag_name("p").with_id("p")])
 }
 
-const INLINE_CONTAINING_BLOCK_CSS: &str = ".inline { display: inline } \
-  .rel { position: relative } .abs { position: absolute; width: 10px }";
-
 #[test]
 fn an_absolute_box_in_an_inline_box_taller_than_a_page_breaks_across_pages() {
-  let tree = render(
+  check(
     paragraph_with_inline_containing_block(block("abs", "abs")),
-    &format!("{INLINE_CONTAINING_BLOCK_CSS} .abs {{ top: 0; height: 300px }}"),
+    ".abs { position: absolute; width: 10px } .abs { top: 0; height: 300px }",
+    200.0,
+    "pages=2 abs=0:-1+201,1:0+99",
   );
-  let (boxes, page_count) = pages(&tree, 200.0);
-
-  assert_eq!(page_count, 2);
-  assert_eq!(boxes["abs"], [placed(0, -1.0, 201.0), placed(1, 0.0, 99.0)]);
 }
 
 #[test]
 fn an_absolute_box_in_an_inline_box_below_the_page_moves_to_the_next_page() {
-  let tree = render(
+  check(
     paragraph_with_inline_containing_block(block("abs", "abs")),
-    &format!("{INLINE_CONTAINING_BLOCK_CSS} .abs {{ top: 250px; height: 50px }}"),
+    ".abs { position: absolute; width: 10px } .abs { top: 250px; height: 50px }",
+    200.0,
+    "pages=2 abs=1:49+50",
   );
-  let (boxes, page_count) = pages(&tree, 200.0);
-
-  assert_eq!(page_count, 2);
-  assert_eq!(boxes["abs"], [placed(1, 49.0, 50.0)]);
 }
 
 /// A table of `rows`, each a row of one cell that holds `cell`.
 fn table(rows: impl IntoIterator<Item = (&'static str, Node)>) -> Node {
-  Node::container(
+  div(
+    "table",
     rows
       .into_iter()
-      .map(|(id, cell)| {
-        Node::container([Node::container([cell]).with_class_name("td")])
-          .with_class_name("tr")
-          .with_id(id)
-      })
+      .map(|(id, cell)| div("tr", [div("td", [cell])]).with_id(id))
       .collect::<Vec<_>>(),
   )
-  .with_class_name("table")
   .with_id("table")
 }
-
-const TABLE_CSS: &str = ".table { display: table; border-spacing: 0 } .tr { display: table-row } \
-  .td { display: table-cell; padding: 0 } .h60 { height: 60px } .h300 { height: 300px } \
-  .caption { display: table-caption; height: 40px }";
 
 #[test]
 fn a_table_row_breaks_inside_unless_it_avoids_it() {
   let rows = || ["r0", "r1", "r2", "r3", "r4"].map(|id| (id, block(&format!("{id}-cell"), "h60")));
-  let (boxes, page_count) = pages(&render(root([table(rows())]), TABLE_CSS), 200.0);
+  let (boxes, page_count) = pages(&render(root([table(rows())]), ""), 200.0);
 
   // The fourth row's cell content breaks, and the row with it.
   assert_eq!(page_count, 2);
@@ -838,10 +772,7 @@ fn a_table_row_breaks_inside_unless_it_avoids_it() {
   );
 
   let (boxes, _) = pages(
-    &render(
-      root([table(rows())]),
-      &format!("{TABLE_CSS} .tr {{ break-inside: avoid }}"),
-    ),
+    &render(root([table(rows())]), ".tr { break-inside: avoid }"),
     200.0,
   );
 
@@ -862,28 +793,22 @@ fn ten_rows() -> [(&'static str, Node); 10] {
 
 /// A table of [`ten_rows`].
 fn ten_row_table() -> Boxes {
-  render(root([table(ten_rows())]), TABLE_CSS)
+  render(root([table(ten_rows())]), "")
 }
 
 /// A table of [`ten_rows`], the only item of the flexbox `flexbox` in `direction`.
 fn ten_row_table_in_flexbox(direction: &str) -> Boxes {
-  let flexbox = Node::container([table(ten_rows())])
-    .with_class_name("flex")
-    .with_id("flexbox");
+  let flexbox = div("flex", [table(ten_rows())]).with_id("flexbox");
 
   render(
     root([flexbox]),
-    &format!("{TABLE_CSS} .flex {{ display: flex; flex-direction: {direction} }}"),
+    &format!(".flex {{ display: flex; flex-direction: {direction} }}"),
   )
 }
 
 /// `tree` laid out on pages 200 tall up to its second, freeing what the first kept on the way.
 fn second_page_after_release(tree: &Boxes) -> PagedLayout<'_> {
-  let page_size = Size {
-    width: 300.0,
-    height: 200.0,
-  };
-  let mut layout = PagedLayout::new(tree, PageSizer::uniform(page_size), usize::MAX).with_release();
+  let mut layout = PagedLayout::new(tree, page(200.0), usize::MAX).with_release();
 
   assert!(layout.next_page().expect("page lays out"));
   layout.release(1);
@@ -946,12 +871,7 @@ fn a_row_flex_items_finished_rows_keep_their_layouts_until_the_flexbox_ends() {
 #[test]
 fn a_tables_rows_still_to_come_drop_their_measures() {
   let tree = ten_row_table();
-  let page_size = Size {
-    width: 300.0,
-    height: 200.0,
-  };
-  let mut layout =
-    PagedLayout::new(&tree, PageSizer::uniform(page_size), usize::MAX).with_release();
+  let mut layout = PagedLayout::new(&tree, page(200.0), usize::MAX).with_release();
 
   assert!(layout.next_page().expect("page lays out"));
   layout.release(0);
@@ -972,27 +892,18 @@ fn a_tables_rows_still_to_come_drop_their_measures() {
 
 #[test]
 fn a_tall_cell_breaks_its_row_across_pages() {
-  let tree = render(
+  check(
     root([table([("row", block("content", "h300"))])]),
-    TABLE_CSS,
-  );
-  let (boxes, page_count) = pages(&tree, 200.0);
-
-  assert_eq!(page_count, 2);
-  assert_eq!(boxes["row"], [placed(0, 0.0, 200.0), placed(1, 0.0, 100.0)]);
-  assert_eq!(
-    boxes["content"],
-    [placed(0, 0.0, 200.0), placed(1, 0.0, 100.0)]
+    "",
+    200.0,
+    "pages=2 row=0:0+200,1:0+100 content=0:0+200,1:0+100",
   );
 }
 
 #[test]
 fn a_caption_keeps_the_rows_that_still_have_pages_to_come() {
-  let caption = Node::container([table(ten_rows())]).with_class_name("caption");
-  let tree = render(
-    root([Node::container([caption]).with_class_name("table")]),
-    &format!("{TABLE_CSS} .caption {{ height: auto }}"),
-  );
+  let caption = div("caption", [table(ten_rows())]);
+  let tree = render(root([div("table", [caption])]), "");
   let layout = second_page_after_release(&tree);
 
   assert!(is_released(&layout, "r0"));
@@ -1002,19 +913,16 @@ fn a_caption_keeps_the_rows_that_still_have_pages_to_come() {
 #[test]
 fn a_table_inside_a_caption_keeps_its_rows_when_the_page_width_changes() {
   let nested = table([("row", block("content", "tall"))]);
-  let caption = Node::container([nested]).with_class_name("caption");
+  let caption = div("caption", [nested]);
   let tree = render(
-    root([Node::container([caption]).with_class_name("table")]),
-    &format!(
-      "{TABLE_CSS} .table {{ width: 100% }} .caption {{ height: auto }} \
-      .tall {{ height: 100%; min-height: 300px }}"
-    ),
+    root([div("table", [caption])]),
+    ".table { width: 100% }.tall { height: 100%; min-height: 300px }",
   );
-  let page_size = |page: usize| Size {
+  let size_of = |page: usize| Size {
     width: 300.0 + page as f32,
     height: 100.0,
   };
-  let sizer = PageSizer::new(move |page, _| page_size(page));
+  let sizer = PageSizer::new(move |page, _| size_of(page));
   let mut layout = PagedLayout::new(&tree, sizer, usize::MAX);
 
   while layout.next_page().expect("page lays out") {}
@@ -1029,52 +937,33 @@ fn a_table_inside_a_caption_keeps_its_rows_when_the_page_width_changes() {
       .map(|fragment| (fragment.container_fragment_index, fragment.layout.size))
       .collect::<Vec<_>>();
 
-    assert_eq!(boxes, [0, 1, 2].map(|page| (page, page_size(page))));
+    assert_eq!(boxes, [0, 1, 2].map(|page| (page, size_of(page))));
   }
 }
 
 #[test]
 fn a_top_caption_comes_before_the_rows_it_breaks_with() {
-  let caption = Node::container(Vec::<Node>::new())
-    .with_class_name("caption")
-    .with_id("caption");
-  let rows = Node::container(
+  let caption = div("caption h40", []).with_id("caption");
+  let rows = div(
+    "tbody",
     ["r0", "r1", "r2"]
-      .map(|id| {
-        Node::container([
-          Node::container([block(&format!("{id}-cell"), "h60")]).with_class_name("td")
-        ])
-        .with_class_name("tr")
-        .with_id(id)
-      })
+      .map(|id| div("tr", [div("td", [block(&format!("{id}-cell"), "h60")])]).with_id(id))
       .to_vec(),
-  )
-  .with_class_name("tbody");
-  let tree = render(
-    root([Node::container([caption, rows])
-      .with_class_name("table")
-      .with_id("table")]),
-    &format!("{TABLE_CSS} .tbody {{ display: table-row-group }}"),
   );
-  let (boxes, _) = pages(&tree, 150.0);
-
-  assert_eq!(boxes["caption"], [placed(0, 0.0, 40.0)]);
-  assert_eq!(boxes["r0"], [placed(0, 40.0, 60.0)]);
-  assert_eq!(boxes["r1"], [placed(0, 100.0, 50.0), placed(1, 0.0, 10.0)]);
+  check(
+    root([div("table", [caption, rows]).with_id("table")]),
+    "",
+    150.0,
+    "caption=0:0+40 r0=0:40+60 r1=0:100+50,1:0+10",
+  );
 }
 
 /// A table with a header group of `header_class`, a body of five 60px rows that avoid breaking,
 /// and, with `footer_class`, a footer group.
 fn table_with_groups(header_class: &str, footer_class: Option<&str>) -> Node {
-  let group = |class: &str, id: &str, rows: Vec<Node>| {
-    Node::container(rows)
-      .with_class_name(class.to_owned())
-      .with_id(id)
-  };
+  let group = |class: &str, id: &str, rows: Vec<Node>| div(class.to_owned(), rows).with_id(id);
   let row = |id: String, height: &str| {
-    Node::container([Node::container([block(&format!("{id}-cell"), height)]).with_class_name("td")])
-      .with_class_name("tr")
-      .with_id(id.as_str())
+    div("tr", [div("td", [block(&format!("{id}-cell"), height)])]).with_id(id.as_str())
   };
   let mut sections = vec![
     group(
@@ -1098,28 +987,19 @@ fn table_with_groups(header_class: &str, footer_class: Option<&str>) -> Node {
       vec![row("f".into(), "h20")],
     ));
   }
-  Node::container(sections)
-    .with_class_name("table")
-    .with_id("table")
+  div("table", sections).with_id("table")
 }
 
-const GROUP_CSS: &str = ".thead { display: table-header-group } .tbody { display: table-row-group } \
-  .tfoot { display: table-footer-group } .tbody .tr { break-inside: avoid } .h20 { height: 20px } \
-  .h80 { height: 80px } .avoid { break-inside: avoid }";
+const GROUP_CSS: &str = ".tbody .tr { break-inside: avoid }";
 
 #[test]
 fn a_short_table_header_repeats_on_every_page() {
-  let tree = render(
+  check(
     root([table_with_groups("avoid", None)]),
-    &format!("{TABLE_CSS} {GROUP_CSS}"),
+    GROUP_CSS,
+    200.0,
+    "pages=2 thead=0:0+20,1:0+20 h=0:0+20,1:0+20 r2=0:140+60 r3=1:20+60",
   );
-  let (boxes, page_count) = pages(&tree, 200.0);
-
-  assert_eq!(page_count, 2);
-  assert_eq!(boxes["thead"], [placed(0, 0.0, 20.0), placed(1, 0.0, 20.0)]);
-  assert_eq!(boxes["h"], [placed(0, 0.0, 20.0), placed(1, 0.0, 20.0)]);
-  assert_eq!(boxes["r2"], [placed(0, 140.0, 60.0)]);
-  assert_eq!(boxes["r3"], [placed(1, 20.0, 60.0)]);
 }
 
 #[test]
@@ -1127,7 +1007,7 @@ fn a_table_header_repeats_only_when_it_avoids_breaks_and_is_short() {
   for header_class in ["", "avoid h80"] {
     let tree = render(
       root([table_with_groups(header_class, None)]),
-      &format!("{TABLE_CSS} {GROUP_CSS} .h80 .h20 {{ height: 80px }}"),
+      &format!("{GROUP_CSS} .h80 .h20 {{ height: 80px }}"),
     );
     let (boxes, _) = pages(&tree, 200.0);
 
@@ -1135,282 +1015,237 @@ fn a_table_header_repeats_only_when_it_avoids_breaks_and_is_short() {
   }
 }
 
+/// The header and footer take 40px of each page, so two rows fit on each, and the footer follows
+/// the last row on the page.
 #[test]
 fn a_short_table_footer_repeats_at_the_end_of_every_page() {
-  let tree = render(
+  check(
     root([table_with_groups("avoid", Some("avoid"))]),
-    &format!("{TABLE_CSS} {GROUP_CSS}"),
+    GROUP_CSS,
+    200.0,
+    "pages=3 r1=0:80+60 r2=1:20+60 r4=2:20+60 \
+     tfoot=0:140+20,1:140+20,2:80+20 f=0:140+20,1:140+20,2:80+20",
   );
-  let (boxes, page_count) = pages(&tree, 200.0);
-
-  // The header and footer take 40px of each page, so two rows fit on each, and the footer follows
-  // the last row on the page.
-  assert_eq!(page_count, 3);
-  assert_eq!(boxes["r1"], [placed(0, 80.0, 60.0)]);
-  assert_eq!(boxes["r2"], [placed(1, 20.0, 60.0)]);
-  assert_eq!(boxes["r4"], [placed(2, 20.0, 60.0)]);
-  assert_eq!(
-    boxes["tfoot"],
-    [
-      placed(0, 140.0, 20.0),
-      placed(1, 140.0, 20.0),
-      placed(2, 80.0, 20.0)
-    ]
-  );
-  assert_eq!(boxes["f"].len(), 3);
-}
-
-/// The fragments of the first child of `root`'s first child, laid out on pages 300 wide and
-/// `page_height` tall: their containers' fragment indices, block offsets, and block sizes, with
-/// the page count.
-fn nested_fragments(root: &Boxes, page_height: f32) -> (Vec<(usize, f32, f32)>, usize) {
-  let (results, sizes) = LayoutResults::compute_pages(
-    root,
-    PageSizer::uniform(Size {
-      width: 300.0,
-      height: page_height,
-    }),
-    usize::MAX,
-  )
-  .expect("pages lay out");
-  let page_count = sizes.len();
-  let child = root.root().child(0).child(0).id;
-  let fragments = results
-    .fragments(child)
-    .iter()
-    .map(|fragment| {
-      (
-        fragment.container_fragment_index,
-        fragment.layout.location.y,
-        fragment.layout.size.height,
-      )
-    })
-    .collect();
-
-  (fragments, page_count)
 }
 
 #[test]
 fn an_absolute_box_taller_than_a_page_breaks_across_pages() {
-  let container = Node::container([block("abs", "abs")]).with_class_name("block relative");
-  let tree = render(
-    root([container, block("a", "h300")]),
-    ".relative { position: relative } .abs { position: absolute; top: 0; height: 300px } \
-     .h300 { height: 300px }",
-  );
-  let (fragments, page_count) = nested_fragments(&tree, 200.0);
+  let container = div("block rel", [block("abs", "abs")]);
 
-  assert_eq!(page_count, 2);
   // The box breaks the containing block, whose second fragment holds the box's second.
-  assert_eq!(fragments, [(0, 0.0, 200.0), (1, 0.0, 100.0)]);
+  check(
+    root([container, block("a", "h300")]),
+    ".abs { position: absolute; top: 0; height: 300px }",
+    200.0,
+    "pages=2 abs=0:0+200,1:0+100",
+  );
 }
 
 #[test]
 fn an_absolute_box_at_the_bottom_waits_for_the_last_fragment_of_its_containing_block() {
-  let container =
-    Node::container([block("abs", "abs"), block("a", "h300")]).with_class_name("block relative");
-  let tree = render(
-    root([container]),
-    ".relative { position: relative } .abs { position: absolute; bottom: 0; height: 50px } \
-     .h300 { height: 300px }",
-  );
-  let (fragments, page_count) = nested_fragments(&tree, 200.0);
+  let container = div("block rel", [block("abs", "abs"), block("a", "h300")]);
 
-  assert_eq!(page_count, 2);
   // The box ends at the bottom of the whole containing block, on its second page.
-  assert_eq!(fragments, [(1, 50.0, 50.0)]);
+  check(
+    root([container]),
+    ".abs { position: absolute; bottom: 0; height: 50px }",
+    200.0,
+    "pages=2 abs=1:50+50",
+  );
 }
 
 #[test]
 fn an_absolute_box_as_tall_as_its_containing_block_covers_all_its_pages() {
-  let container =
-    Node::container([block("abs", "abs"), block("a", "h300")]).with_class_name("block relative");
-  let tree = render(
-    root([container]),
-    ".relative { position: relative } .abs { position: absolute; top: 0; height: 100% } \
-     .h300 { height: 300px }",
-  );
-  let (fragments, page_count) = nested_fragments(&tree, 200.0);
+  let container = div("block rel", [block("abs", "abs"), block("a", "h300")]);
 
-  assert_eq!(page_count, 2);
   // The box is one fragment, which the pages paint across both.
-  assert_eq!(fragments, [(1, -200.0, 300.0)]);
+  check(
+    root([container]),
+    ".abs { position: absolute; top: 0; height: 100% }",
+    200.0,
+    "pages=2 abs=1:-200+300",
+  );
 }
 
 #[test]
 fn an_absolute_box_past_the_last_page_adds_pages() {
-  let body = Node::container([block("abs", "abs")]).with_class_name("block");
-  let tree = render(
-    root([body]),
-    ".abs { position: absolute; top: 0; height: 500px }",
+  check(
+    root([div("block", [block("abs", "h500 absolute top")])]),
+    ".top { top: 0 }",
+    200.0,
+    "pages=3 abs=0:0+200,0:200+200,0:400+100",
   );
-  let (fragments, page_count) = nested_fragments(&tree, 200.0);
-
-  assert_eq!(page_count, 3);
-  assert_eq!(fragments.len(), 3);
 }
 
+/// Each page's root fragment holds one, and the last holds those of the pages past it. Blink's
+/// page area of the first page never sees a box that starts on the second.
 #[test]
-fn a_fixed_box_repeats_on_every_page() {
-  let body =
-    Node::container([block("fixed", "fixed"), block("a", "h500")]).with_class_name("block");
-  let tree = render(
-    root([body]),
-    ".fixed { position: fixed; top: 10px; height: 20px } .h500 { height: 500px }",
-  );
-  let (fragments, page_count) = nested_fragments(&tree, 200.0);
+fn a_fixed_box_repeats_on_every_page_from_its_first() {
+  let fixed = || block("fixed", "fixed");
+  let nested = div("block fixed", [block("inner", "inner")]).with_id("fixed");
 
-  assert_eq!(page_count, 3);
-  // Each page's root fragment holds one, at the same place on its page.
-  assert_eq!(
-    fragments,
-    [(0, 10.0, 20.0), (1, 10.0, 20.0), (2, 10.0, 20.0)]
-  );
+  for (children, facts) in [
+    (
+      vec![fixed(), block("a", "h500")],
+      "pages=3 fixed=0:10+20,1:10+20,2:10+20",
+    ),
+    (
+      vec![fixed(), block("a", "h300")],
+      "pages=2 fixed=0:10+20,1:10+20",
+    ),
+    (
+      vec![block("a", "h20 after"), fixed()],
+      "pages=2 fixed=1:10+20",
+    ),
+    (
+      vec![fixed(), block("abs", "h500 absolute top")],
+      "pages=3 fixed=0:10+20,0:210+20,0:410+20",
+    ),
+    (
+      vec![
+        fixed(),
+        block("a", "h300"),
+        block("abs", "h100 absolute far"),
+      ],
+      "pages=3 fixed=0:10+20,1:10+20,1:210+20",
+    ),
+    (
+      vec![nested, block("a", "h500")],
+      "pages=3 inner=0:50+7,1:50+7,2:50+7",
+    ),
+  ] {
+    check(
+      root([div("block", children)]),
+      ".fixed { position: fixed; top: 10px; height: 20px } .top { top: 0 } .far { top: 450px } \
+       .inner { position: fixed; top: 50px; height: 7px }",
+      200.0,
+      facts,
+    );
+  }
 }
 
 #[test]
 fn an_absolute_box_inside_a_clipping_box_adds_no_pages() {
-  let clip = Node::container([block("tall", "tall")]).with_class_name("block clip");
-  let body = Node::container([clip]).with_class_name("block");
-  let tree = render(
-    root([body]),
-    ".clip { position: absolute; overflow: clip; width: 10px; height: 10px } \
-     .tall { position: absolute; height: 700px }",
-  );
-  let (_, page_count) = nested_fragments(&tree, 200.0);
-
-  assert_eq!(page_count, 1);
+  for clip in ["block absolute", "table rel"] {
+    check(
+      root([div(
+        "block",
+        [div(
+          format!("{clip} small"),
+          [block("tall", "h700 absolute")],
+        )],
+      )]),
+      ".small { overflow: clip; width: 10px; height: 10px }",
+      200.0,
+      "pages=1",
+    );
+  }
 }
-
-const FLOAT_CSS: &str = ".float { float: left; width: 50px } .h20 { height: 20px } \
-  .h80 { height: 80px } .h150 { height: 150px } .h300 { height: 300px } \
-  .avoid { break-inside: avoid } .clear { clear: both } .m30 { margin-top: 30px } \
-  .after { break-after: page } .border { border-bottom: 10px solid }";
 
 #[test]
 fn a_resumed_float_drops_its_block_start_margin() {
-  let tree = render(root([block("float", "float h300 m30")]), FLOAT_CSS);
-  let (boxes, _) = pages(&tree, 200.0);
-
-  assert_eq!(
-    boxes["float"],
-    [placed(0, 30.0, 170.0), placed(1, 0.0, 130.0)]
+  check(
+    root([block("float", "float h300 m30")]),
+    ".m30 { margin-top: 30px }",
+    200.0,
+    "float=0:30+170,1:0+130",
   );
 }
 
 #[test]
 fn a_forced_break_before_an_absolute_box_moves_its_static_position_to_the_next_page() {
-  let wrap = Node::container([block("a", "h20 after"), block("abs", "abs")])
-    .with_class_name("block")
-    .with_id("wrap");
-  let tree = render(
+  let wrap = div("block", [block("a", "h20 after"), block("abs", "abs")]).with_id("wrap");
+  check(
     root([wrap]),
-    &format!("{FLOAT_CSS} .abs {{ position: absolute; width: 10px; height: 10px }}"),
+    ".abs { position: absolute; width: 10px; height: 10px }",
+    200.0,
+    "abs=1:0+10",
   );
-  let (boxes, _) = pages(&tree, 200.0);
-
-  assert_eq!(boxes["abs"], [placed(1, 0.0, 10.0)]);
 }
 
+/// The float breaks in a parallel flow, so the first fragment keeps its block-end border.
 #[test]
 fn a_forced_break_before_a_float_leaves_the_container_unbroken_by_inflow_content() {
-  let wrap = Node::container([block("a", "h20 after"), block("float", "float h20")])
-    .with_class_name("block border")
-    .with_id("wrap");
-  let tree = render(root([wrap]), FLOAT_CSS);
-  let (boxes, _) = pages(&tree, 200.0);
+  let wrap = div(
+    "block bordered",
+    [block("a", "h20 after"), block("float", "float h20")],
+  )
+  .with_id("wrap");
 
-  assert_eq!(boxes["float"], [placed(1, 0.0, 20.0)]);
-  // The float breaks in a parallel flow, so the first fragment keeps its block-end border.
-  assert_eq!(boxes["wrap"][0], placed(0, 0.0, 30.0));
+  check(
+    root([wrap]),
+    ".bordered { border-bottom: 10px solid }",
+    200.0,
+    "float=1:0+20 wrap=0:0+30,1:0+0",
+  );
 }
 
 #[test]
 fn a_float_taller_than_a_page_breaks_across_pages() {
-  let tree = render(root([block("float", "float h300")]), FLOAT_CSS);
-  let (boxes, page_count) = pages(&tree, 200.0);
-
-  assert_eq!(page_count, 2);
-  assert_eq!(
-    boxes["float"],
-    [placed(0, 0.0, 200.0), placed(1, 0.0, 100.0)]
+  check(
+    root([block("float", "float h300")]),
+    "",
+    200.0,
+    "pages=2 float=0:0+200,1:0+100",
   );
 }
 
 #[test]
 fn a_float_that_avoids_breaking_moves_to_the_next_page_alone() {
-  let tree = render(
+  // The float flows in parallel, so the block after it stays on the first page.
+  check(
     root([
       block("a", "h150"),
       block("float", "float h80 avoid"),
       block("b", "h20"),
     ]),
-    FLOAT_CSS,
+    "",
+    200.0,
+    "float=1:0+80 b=0:150+20",
   );
-  let (boxes, _) = pages(&tree, 200.0);
-
-  assert_eq!(boxes["float"], [placed(1, 0.0, 80.0)]);
-  // The float flows in parallel, so the block after it stays on the first page.
-  assert_eq!(boxes["b"], [placed(0, 150.0, 20.0)]);
 }
 
 #[test]
 fn a_block_that_clears_a_broken_float_follows_it_to_the_next_page() {
-  let tree = render(
+  check(
     root([block("float", "float h300"), block("c", "h20 clear")]),
-    FLOAT_CSS,
+    "",
+    200.0,
+    "c=1:100+20",
   );
-  let (boxes, _) = pages(&tree, 200.0);
-
-  assert_eq!(boxes["c"], [placed(1, 100.0, 20.0)]);
 }
 
-const BLOCK_IN_INLINE_CSS: &str = ".inline { display: inline } .h50 { height: 50px } \
-  .h300 { height: 300px }";
-
 fn paragraph_with_block_in_inline(block_in_inline: Node) -> Node {
-  let span =
-    Node::container([Node::text("a"), block_in_inline, Node::text("z")]).with_class_name("inline");
+  let span = div(
+    "inline",
+    [Node::text("a"), block_in_inline, Node::text("z")],
+  );
 
   root([Node::container([span]).with_tag_name("p").with_id("p")])
 }
 
 #[test]
 fn a_block_in_inline_breaks_inside_its_line() {
-  let tree = render(
-    paragraph_with_block_in_inline(block("block", "h300")),
-    BLOCK_IN_INLINE_CSS,
-  );
-  let (boxes, page_count) = pages(&tree, 200.0);
-
-  assert_eq!(page_count, 2);
-  assert_eq!(
-    boxes["block"],
-    [placed(0, 20.0, 180.0), placed(1, 0.0, 120.0)]
-  );
   // The line after the block follows it to the next page.
-  assert_eq!(boxes["p"], [placed(0, 0.0, 200.0), placed(1, 0.0, 140.0)]);
+  check(
+    paragraph_with_block_in_inline(block("block", "h300")),
+    "",
+    200.0,
+    "pages=2 block=0:20+180,1:0+120 p=0:0+200,1:0+140",
+  );
 }
 
+/// The line after the block stays on the first page.
 #[test]
 fn a_block_in_inline_whose_content_overflows_resumes_in_a_parallel_flow() {
-  let block_in_inline = Node::container([block("tall", "h300")])
-    .with_class_name("block h50")
-    .with_id("block");
-  let tree = render(
-    paragraph_with_block_in_inline(block_in_inline),
-    BLOCK_IN_INLINE_CSS,
-  );
-  let (boxes, page_count) = pages(&tree, 200.0);
+  let block_in_inline = div("block h50", [block("tall", "h300")]).with_id("block");
 
-  assert_eq!(page_count, 2);
-  assert_eq!(boxes["block"], [placed(0, 20.0, 50.0), placed(1, 0.0, 0.0)]);
-  assert_eq!(
-    boxes["tall"],
-    [placed(0, 20.0, 180.0), placed(1, 0.0, 120.0)]
+  check(
+    paragraph_with_block_in_inline(block_in_inline),
+    "",
+    200.0,
+    "pages=2 block=0:20+50,1:0+0 tall=0:20+180,1:0+120 p=0:0+90,1:0+0",
   );
-  // The line after the block stays on the first page.
-  assert_eq!(boxes["p"][0], placed(0, 0.0, 90.0));
 }
 
 #[test]
@@ -1418,307 +1253,107 @@ fn a_float_among_lines_breaks_across_pages() {
   let paragraph = Node::container([block("float", "float h300"), Node::text("a")])
     .with_tag_name("p")
     .with_id("p");
-  let tree = render(root([paragraph]), FLOAT_CSS);
-  let (boxes, page_count) = pages(&tree, 200.0);
-
-  assert_eq!(page_count, 2);
-  assert_eq!(
-    boxes["float"],
-    [placed(0, 0.0, 200.0), placed(1, 0.0, 100.0)]
+  check(
+    root([paragraph]),
+    "",
+    200.0,
+    "pages=2 float=0:0+200,1:0+100",
   );
 }
 
+/// The float flows in parallel, so the line beside it stays on the first page.
 #[test]
 fn a_float_among_lines_that_avoids_breaking_moves_to_the_next_page_alone() {
   let paragraph = Node::container([block("float", "float h80 avoid"), Node::text("x")])
     .with_tag_name("p")
     .with_id("p");
-  let tree = render(root([block("a", "h150"), paragraph]), FLOAT_CSS);
-  let (boxes, _) = pages(&tree, 200.0);
 
-  assert_eq!(boxes["float"], [placed(1, 0.0, 80.0)]);
-  // The float flows in parallel, so the line beside it stays on the first page.
-  assert_eq!(boxes["p"][0], placed(0, 150.0, 20.0));
+  check(
+    root([block("a", "h150"), paragraph]),
+    "",
+    200.0,
+    "float=1:0+80 p=0:150+20,1:0+0",
+  );
 }
 
 #[test]
 fn a_box_that_clones_its_decorations_grows_by_those_of_each_fragment() {
-  let tree = render(
+  // The 300px content and the padding of both fragments make 380px.
+  check(
     root([block("box", "clone")]),
     ".clone { box-decoration-break: clone; box-sizing: content-box; padding: 20px 0; height: 300px }",
+    200.0,
+    "box=0:0+200,1:0+180",
   );
-  let (boxes, _) = pages(&tree, 200.0);
-
-  // The 300px content and the padding of both fragments make 380px.
-  assert_eq!(boxes["box"], [placed(0, 0.0, 200.0), placed(1, 0.0, 180.0)]);
 }
 
+/// The page is that of the root's fragment that holds the box, the last one for a page past them.
 #[test]
-fn a_fixed_box_repeats_on_the_pages_an_absolute_box_adds() {
-  let body =
-    Node::container([block("fixed", "fixed"), block("abs", "abs")]).with_class_name("block");
-  let tree = render(
-    root([body]),
-    ".fixed { position: fixed; top: 10px; height: 20px } \
-     .abs { position: absolute; top: 0; height: 500px }",
-  );
-  let (fragments, page_count) = nested_fragments(&tree, 200.0);
-
-  assert_eq!(page_count, 3);
-  // The pages past the root's own fragment place it from that fragment.
-  assert_eq!(
-    fragments,
-    [(0, 10.0, 20.0), (0, 210.0, 20.0), (0, 410.0, 20.0)]
-  );
-}
-
-/// A body of the box `abs` laid out before `content`, on pages 300 wide and 200 tall.
-fn page_area_fragments(abs_css: &str, content: Node) -> (Vec<(usize, f32, f32)>, usize) {
-  let body = Node::container([block("abs", "abs"), content]).with_class_name("block");
-  let tree = render(
-    root([body]),
-    &format!(
-      ".abs {{ position: absolute; {abs_css} }} .h20 {{ height: 20px }} .h300 {{ height: 300px }}"
+fn an_initial_containing_block_box_sits_on_the_pages_it_reaches() {
+  for (css, content, facts) in [
+    ("top: 250px; height: 50px", "h300", "pages=2 abs=1:50+50"),
+    ("top: 850px; height: 50px", "h20", "pages=5 abs=0:850+50"),
+    (
+      "top: 0; height: 450px",
+      "h20",
+      "pages=3 abs=0:0+200,0:200+200,0:400+50",
     ),
-  );
-
-  nested_fragments(&tree, 200.0)
-}
-
-#[test]
-fn an_initial_containing_block_box_below_the_page_moves_to_the_page_it_is_on() {
-  let (fragments, page_count) = page_area_fragments("top: 250px; height: 50px", block("a", "h300"));
-
-  assert_eq!(page_count, 2);
-  // The root's second fragment is the page's, and holds the box 50px down.
-  assert_eq!(fragments, [(1, 50.0, 50.0)]);
-}
-
-#[test]
-fn an_initial_containing_block_box_past_the_root_adds_pages() {
-  let (fragments, page_count) = page_area_fragments("top: 850px; height: 50px", block("a", "h20"));
-
-  assert_eq!(page_count, 5);
-  // The root's only fragment holds the box below it, where the last page paints it.
-  assert_eq!(fragments, [(0, 850.0, 50.0)]);
-}
-
-#[test]
-fn an_initial_containing_block_box_taller_than_a_page_breaks_across_pages() {
-  let (fragments, page_count) = page_area_fragments("top: 0; height: 450px", block("a", "h20"));
-
-  assert_eq!(page_count, 3);
-  assert_eq!(
-    fragments,
-    [(0, 0.0, 200.0), (0, 200.0, 200.0), (0, 400.0, 50.0)]
-  );
-}
-
-#[test]
-fn an_initial_containing_block_box_taller_than_a_page_resumes_in_the_root_fragment_of_its_page() {
-  let (fragments, page_count) =
-    page_area_fragments("top: 150px; height: 300px", block("a", "h300"));
-
-  assert_eq!(page_count, 3);
-  // The third page is past the root's second, whose fragment holds the box's last.
-  assert_eq!(
-    fragments,
-    [(0, 150.0, 50.0), (1, 0.0, 200.0), (1, 200.0, 50.0)]
-  );
-}
-
-#[test]
-fn a_box_at_the_bottom_of_the_initial_containing_block_sits_at_the_bottom_of_the_first_page() {
-  let (fragments, page_count) = page_area_fragments("bottom: 0; height: 50px", block("a", "h300"));
-
-  assert_eq!(page_count, 2);
-  assert_eq!(fragments, [(0, 150.0, 50.0)]);
-}
-
-#[test]
-fn a_fixed_box_repeats_from_the_root_fragment_of_each_page() {
-  let body =
-    Node::container([block("fixed", "fixed"), block("a", "h300")]).with_class_name("block");
-  let tree = render(
-    root([body]),
-    ".fixed { position: fixed; top: 10px; height: 20px } .h300 { height: 300px } \
-     .abs { position: absolute; top: 450px; height: 100px }",
-  );
-  let (fragments, page_count) = nested_fragments(&tree, 200.0);
-
-  assert_eq!(page_count, 2);
-  assert_eq!(fragments, [(0, 10.0, 20.0), (1, 10.0, 20.0)]);
-}
-
-#[test]
-fn a_fixed_box_starting_on_a_later_page_repeats_from_that_page() {
-  let body =
-    Node::container([block("a", "h20 forced"), block("fixed", "fixed")]).with_class_name("block");
-  let tree = render(
-    root([body]),
-    ".fixed { position: fixed; top: 10px; height: 20px } .h20 { height: 20px } \
-     .forced { break-after: page } .abs { position: absolute; top: 450px; height: 10px }",
-  );
-  let (results, sizes) = LayoutResults::compute_pages(
-    &tree,
-    PageSizer::uniform(Size {
-      width: 300.0,
-      height: 200.0,
-    }),
-    usize::MAX,
-  )
-  .expect("pages lay out");
-  let page_count = sizes.len();
-  let body = tree.root().child(0).id;
-  let fixed = tree.get(body).child(1).id;
-
-  assert_eq!(page_count, 2);
-  // Blink's page area of the first page never sees a box that starts on the second.
-  assert_eq!(
-    results
-      .fragments(fixed)
-      .iter()
-      .map(|fragment| (
-        fragment.container_fragment_index,
-        fragment.layout.location.y
-      ))
-      .collect::<Vec<_>>(),
-    [(1, 10.0)]
-  );
-}
-
-#[test]
-fn a_fixed_box_repeats_on_the_pages_an_absolute_box_past_the_root_adds() {
-  let body = Node::container([
-    block("fixed", "fixed"),
-    block("a", "h300"),
-    block("abs", "abs"),
-  ])
-  .with_class_name("block");
-  let tree = render(
-    root([body]),
-    ".fixed { position: fixed; top: 10px; height: 20px } .h300 { height: 300px } \
-     .abs { position: absolute; top: 450px; height: 100px }",
-  );
-  let (fragments, page_count) = nested_fragments(&tree, 200.0);
-
-  assert_eq!(page_count, 3);
-  assert_eq!(
-    fragments,
-    [(0, 10.0, 20.0), (1, 10.0, 20.0), (1, 210.0, 20.0)]
-  );
-}
-
-#[test]
-fn a_fixed_box_inside_a_repeated_fixed_box_repeats_too() {
-  let outer = Node::container([block("inner", "inner")]).with_class_name("block fixed");
-  let body = Node::container([outer, block("a", "h500")]).with_class_name("block");
-  let tree = render(
-    root([body]),
-    ".fixed { position: fixed; top: 10px; height: 20px } \
-     .inner { position: fixed; top: 50px; height: 7px } .h500 { height: 500px }",
-  );
-  let (results, sizes) = LayoutResults::compute_pages(
-    &tree,
-    PageSizer::uniform(Size {
-      width: 300.0,
-      height: 200.0,
-    }),
-    usize::MAX,
-  )
-  .expect("pages lay out");
-  let page_count = sizes.len();
-  let inner_fragments = results
-    .ids()
-    .map(|node| results.fragments(node))
-    .find(|fragments| {
-      fragments
-        .first()
-        .is_some_and(|fragment| fragment.layout.size.height == 7.0)
-    })
-    .map_or(0, <[_]>::len);
-
-  assert_eq!(page_count, 3);
-  assert_eq!(inner_fragments, 3);
-}
-
-#[test]
-fn an_absolute_box_inside_a_clipping_table_adds_no_pages() {
-  let table = Node::container([block("tall", "tall")]).with_class_name("table clip");
-  let body = Node::container([table]).with_class_name("block");
-  let tree = render(
-    root([body]),
-    ".table { display: table; position: relative; overflow: clip; width: 10px; height: 10px } \
-     .tall { position: absolute; height: 700px }",
-  );
-  let (_, page_count) = nested_fragments(&tree, 200.0);
-
-  assert_eq!(page_count, 1);
+    (
+      "top: 150px; height: 300px",
+      "h300",
+      "pages=3 abs=0:150+50,1:0+200,1:200+50",
+    ),
+    ("bottom: 0; height: 50px", "h300", "pages=2 abs=0:150+50"),
+  ] {
+    check(
+      root([div(
+        "block",
+        [block("abs", "absolute"), block("a", content)],
+      )]),
+      &format!("#abs {{ {css} }}"),
+      200.0,
+      facts,
+    );
+  }
 }
 
 #[test]
 fn a_table_that_clones_its_decorations_leaves_them_out_of_its_rows() {
-  let tree = render(
-    root([table([("row", block("content", "h60"))]).with_class_name("table clone")]),
-    &format!(
-      "{TABLE_CSS} .clone {{ box-decoration-break: clone; box-sizing: content-box; padding: 20px 0; \
-       height: 300px }}"
-    ),
-  );
-  let (boxes, _) = pages(&tree, 200.0);
-
   // The row takes the 300px content box alone, and each fragment repeats the 40px padding.
-  assert_eq!(
-    boxes["row"],
-    [placed(0, 20.0, 160.0), placed(1, 20.0, 140.0)]
-  );
-  assert_eq!(
-    boxes["table"],
-    [placed(0, 0.0, 200.0), placed(1, 0.0, 180.0)]
+  check(
+    root([table([("row", block("content", "h60"))]).with_class_name("table clone")]),
+    ".clone { box-decoration-break: clone; box-sizing: content-box; padding: 20px 0; \
+       height: 300px }",
+    200.0,
+    "row=0:20+160,1:20+140 table=0:0+200,1:0+180",
   );
 }
 
-const FLEX_CSS: &str = ".column { display: flex; flex-direction: column } \
-  .row { display: flex; flex-wrap: wrap } .full { width: 100% } .h120 { height: 120px } \
-  .h150 { height: 150px } .h300 { height: 300px } .avoid { break-inside: avoid } \
-  .before { break-before: page }";
-
 fn flex(class: &str, items: impl IntoIterator<Item = Node>) -> Node {
-  Node::container(items.into_iter().collect::<Vec<_>>())
-    .with_class_name(class)
-    .with_id("flex")
+  div(class, items.into_iter().collect::<Vec<_>>()).with_id("flex")
 }
 
 #[test]
 fn a_column_flex_item_breaks_across_pages() {
-  let tree = render(
+  check(
     root([flex("column", [block("a", "h150"), block("b", "h150")])]),
-    FLEX_CSS,
-  );
-  let (boxes, page_count) = pages(&tree, 200.0);
-
-  assert_eq!(page_count, 2);
-  assert_eq!(boxes["a"], [placed(0, 0.0, 150.0)]);
-  assert_eq!(boxes["b"], [placed(0, 150.0, 50.0), placed(1, 0.0, 100.0)]);
-  assert_eq!(
-    boxes["flex"],
-    [placed(0, 0.0, 200.0), placed(1, 0.0, 100.0)]
+    "",
+    200.0,
+    "pages=2 a=0:0+150 b=0:150+50,1:0+100 flex=0:0+200,1:0+100",
   );
 }
 
 #[test]
 fn a_column_flex_item_after_a_forced_break_starts_the_next_page() {
-  let tree = render(
+  check(
     root([flex(
       "column",
       [block("a", "h120"), block("b", "h120 before")],
     )]),
-    FLEX_CSS,
+    "",
+    200.0,
+    "pages=2 b=1:0+120",
   );
-  let (boxes, page_count) = pages(&tree, 200.0);
-
-  assert_eq!(page_count, 2);
-  assert_eq!(boxes["b"], [placed(1, 0.0, 120.0)]);
 }
 
 #[test]
@@ -1726,7 +1361,7 @@ fn a_column_flex_gap_at_a_break_is_left_out_of_the_next_page() {
   let column = |items: Vec<Node>, gap: u32| {
     let tree = render(
       root([flex("column", items)]),
-      &format!("{FLEX_CSS} .h50 {{ height: 50px }} #flex {{ row-gap: {gap}px }}"),
+      &format!("#flex {{ row-gap: {gap}px }}"),
     );
 
     pages(&tree, 200.0).0
@@ -1760,7 +1395,7 @@ fn a_flex_row_gap_at_a_break_is_left_out_of_the_next_page() {
           block("b", &format!("full h120 {second}")),
         ],
       )]),
-      &format!("{FLEX_CSS} #flex {{ row-gap: {gap}px }}"),
+      &format!("#flex {{ row-gap: {gap}px }}"),
     );
 
     pages(&tree, 200.0).0
@@ -1772,81 +1407,59 @@ fn a_flex_row_gap_at_a_break_is_left_out_of_the_next_page() {
 
 #[test]
 fn a_flex_row_item_breaks_inside_where_the_page_ends() {
-  let tree = render(
+  check(
     root([flex(
       "row",
       [block("a", "full h120"), block("b", "full h120")],
     )]),
-    FLEX_CSS,
+    "",
+    200.0,
+    "pages=2 b=0:120+80,1:0+40",
   );
-  let (boxes, page_count) = pages(&tree, 200.0);
-
-  assert_eq!(page_count, 2);
-  assert_eq!(boxes["b"], [placed(0, 120.0, 80.0), placed(1, 0.0, 40.0)]);
 }
 
 #[test]
 fn a_flex_row_that_avoids_breaking_inside_moves_to_the_next_page() {
-  let tree = render(
+  check(
     root([flex(
       "row",
       [block("a", "full h120"), block("b", "full h120 avoid")],
     )]),
-    FLEX_CSS,
-  );
-  let (boxes, page_count) = pages(&tree, 200.0);
-
-  assert_eq!(page_count, 2);
-  assert_eq!(boxes["b"], [placed(1, 0.0, 120.0)]);
-  assert_eq!(
-    boxes["flex"],
-    [placed(0, 0.0, 200.0), placed(1, 0.0, 120.0)]
+    "",
+    200.0,
+    "pages=2 b=1:0+120 flex=0:0+200,1:0+120",
   );
 }
 
-const GRID_CSS: &str = ".grid { display: grid } .h150 { height: 150px } \
-  .avoid { break-inside: avoid } .before { break-before: page }";
-
 fn grid(items: impl IntoIterator<Item = Node>) -> Node {
-  Node::container(items.into_iter().collect::<Vec<_>>())
-    .with_class_name("grid")
-    .with_id("grid")
+  div("grid", items.into_iter().collect::<Vec<_>>()).with_id("grid")
 }
 
 #[test]
 fn a_grid_item_breaks_across_pages() {
-  let tree = render(
+  check(
     root([grid([block("a", "h150"), block("b", "h150")])]),
-    GRID_CSS,
-  );
-  let (boxes, page_count) = pages(&tree, 200.0);
-
-  assert_eq!(page_count, 2);
-  assert_eq!(boxes["a"], [placed(0, 0.0, 150.0)]);
-  assert_eq!(boxes["b"], [placed(0, 150.0, 50.0), placed(1, 0.0, 100.0)]);
-  assert_eq!(
-    boxes["grid"],
-    [placed(0, 0.0, 200.0), placed(1, 0.0, 100.0)]
+    "",
+    200.0,
+    "pages=2 a=0:0+150 b=0:150+50,1:0+100 grid=0:0+200,1:0+100",
   );
 }
 
 #[test]
 fn a_grid_row_that_avoids_breaking_inside_moves_to_the_next_page() {
-  let tree = render(
+  check(
     root([grid([block("a", "h150"), block("b", "h150 avoid")])]),
-    GRID_CSS,
+    "",
+    200.0,
+    "pages=2 b=1:0+150",
   );
-  let (boxes, page_count) = pages(&tree, 200.0);
-
-  assert_eq!(page_count, 2);
-  assert_eq!(boxes["b"], [placed(1, 0.0, 150.0)]);
 }
 
 #[test]
 fn a_grid_row_after_a_forced_break_starts_the_next_page() {
   let tree = render(
     root([grid([block("a", "h150"), block("b", "h150 before")])]),
-    GRID_CSS,
+    "",
   );
   // The break must also apply when both rows fit on the first page.
   for height in [200.0, 400.0] {
@@ -1865,7 +1478,7 @@ fn a_box_knows_whether_a_descendant_resolves_a_percentage_block_size_against_it(
       .has_descendant_that_depends_on_percentage_block_size()
   };
   let css = ".half { height: 50% } .fixed { height: 20px } .abs { position: absolute } \
-    .rel { position: relative; top: 10% } .inline { display: inline }";
+    .rel { position: relative; top: 10% }";
 
   assert!(depends(block("a", "half"), css));
   assert!(!depends(block("a", "fixed"), css));
@@ -1874,27 +1487,22 @@ fn a_box_knows_whether_a_descendant_resolves_a_percentage_block_size_against_it(
   // A relatively positioned box moves by a percentage of the block size.
   assert!(depends(block("a", "fixed rel"), css));
   // An inline box passes on its content's dependence.
-  assert!(depends(
-    Node::container([block("a", "half")]).with_class_name("inline"),
-    css
-  ));
+  assert!(depends(div("inline", [block("a", "half")]), css));
   // A box of a fixed size keeps its children's percentages to itself.
-  assert!(!depends(
-    Node::container([block("b", "half")]).with_class_name("block fixed"),
-    css
-  ));
+  assert!(!depends(div("block fixed", [block("b", "half")]), css));
 }
 
 #[test]
 fn a_flex_item_with_a_percentage_child_keeps_its_flexed_size_past_a_break() {
   let item = |first: &str| {
-    Node::container([block("first", first), block("second", "h180 before")])
-      .with_class_name("block grow")
-      .with_id("item")
+    div(
+      "block grow",
+      [block("first", first), block("second", "h180 before")],
+    )
+    .with_id("item")
   };
   let css = ".column { display: flex; flex-direction: column; height: 200px } \
-    .grow { flex: 1 1 0 } .h50 { height: 50px } .quarter { height: 25% } .h180 { height: 180px } \
-    .before { break-before: page }";
+    .grow { flex: 1 1 0 } .quarter { height: 25% }";
   let fragments = |first: &str| {
     let tree = render(root([flex("column", [item(first)])]), css);
 
@@ -1921,75 +1529,33 @@ fn a_flex_item_with_a_percentage_child_keeps_its_flexed_size_past_a_break() {
   );
 }
 
-const OUT_OF_FLOW_CSS: &str = ".relative { position: relative } \
-  .abs { position: absolute; top: 0; height: 300px } .h300 { height: 300px }";
-
 #[test]
-fn an_absolute_box_taller_than_a_page_breaks_across_the_pages_of_a_flex_container() {
-  let tree = render(
-    root([Node::container([block("abs", "abs"), block("a", "h300")])
-      .with_class_name("row relative")
-      .with_id("flex")]),
-    &format!("{FLEX_CSS} {OUT_OF_FLOW_CSS}"),
-  );
-  let (boxes, page_count) = pages(&tree, 200.0);
+fn an_absolute_box_taller_than_a_page_breaks_across_the_pages_of_its_container() {
+  let children = || [block("abs", "h300 absolute top"), block("a", "h300")];
 
-  assert_eq!(page_count, 2);
-  assert_eq!(
-    boxes["flex"],
-    [placed(0, 0.0, 200.0), placed(1, 0.0, 100.0)]
-  );
-  assert_eq!(boxes["abs"], [placed(0, 0.0, 200.0), placed(1, 0.0, 100.0)]);
-}
-
-#[test]
-fn an_absolute_box_taller_than_a_page_breaks_across_the_pages_of_a_grid() {
-  let tree = render(
-    root([Node::container([block("abs", "abs"), block("a", "h300")])
-      .with_class_name("grid relative")
-      .with_id("grid")]),
-    &format!("{GRID_CSS} {OUT_OF_FLOW_CSS}"),
-  );
-  let (boxes, page_count) = pages(&tree, 200.0);
-
-  assert_eq!(page_count, 2);
-  assert_eq!(
-    boxes["grid"],
-    [placed(0, 0.0, 200.0), placed(1, 0.0, 100.0)]
-  );
-  assert_eq!(boxes["abs"], [placed(0, 0.0, 200.0), placed(1, 0.0, 100.0)]);
-}
-
-#[test]
-fn an_absolute_box_taller_than_a_page_breaks_across_the_pages_of_a_table() {
-  let cell = Node::container([block("abs", "abs"), block("a", "h300")]).with_class_name("block");
-  let tree = render(
-    root([table([("row", cell)]).with_class_name("table relative")]),
-    &format!("{TABLE_CSS} {OUT_OF_FLOW_CSS}"),
-  );
-  let (boxes, page_count) = pages(&tree, 200.0);
-
-  assert_eq!(page_count, 2);
-  assert_eq!(
-    boxes["table"],
-    [placed(0, 0.0, 200.0), placed(1, 0.0, 100.0)]
-  );
-  assert_eq!(boxes["abs"], [placed(0, 0.0, 200.0), placed(1, 0.0, 100.0)]);
+  for container in [
+    div("row rel", children()).with_id("table"),
+    div("grid rel", children()).with_id("table"),
+    table([("row", div("block", children()))]).with_class_name("table rel"),
+  ] {
+    check(
+      root([container]),
+      ".top { top: 0 }",
+      200.0,
+      "pages=2 table=0:0+200,1:0+100 abs=0:0+200,1:0+100",
+    );
+  }
 }
 
 /// How many pages are final after each page of `root` is laid out on pages 300 wide.
 fn finalized_after_each_page(root: &Boxes, page_height: f32) -> Vec<usize> {
-  let page_size = Size {
-    width: 300.0,
-    height: page_height,
-  };
-  let mut layout = PagedLayout::new(root, PageSizer::uniform(page_size), usize::MAX);
+  let mut layout = PagedLayout::new(root, page(page_height), usize::MAX);
   let mut finalized = Vec::new();
 
   while layout.next_page().expect("page lays out") {
     finalized.push(layout.finalized_pages());
   }
-  oracles::check(root, page_size);
+  oracles::check(root, page_size(page_height));
   finalized
 }
 
@@ -1999,9 +1565,9 @@ fn a_held_box_keeps_the_pages_from_its_containing_block_open() {
   let tree = render(
     root([
       block("a", "h300"),
-      Node::container([block("held", "held")]).with_class_name("block rel"),
+      div("block rel", [block("held", "held")]),
     ]),
-    ".h300 { height: 300px } .rel { position: relative; height: 500px } \
+    ".rel { position: relative; height: 500px } \
      .held { position: absolute; bottom: 0; height: 10px }",
   );
 
@@ -2015,10 +1581,9 @@ fn an_absolute_box_found_on_a_later_page_keeps_its_containing_blocks_pages_open(
   let tree = render(
     root([
       block("before", "h100"),
-      Node::container([block("a", "h500"), block("late", "late")]).with_class_name("block rel"),
+      div("block rel", [block("a", "h500"), block("late", "late")]),
     ]),
-    ".h100 { height: 100px } .h500 { height: 500px } .rel { position: relative } \
-     .late { position: absolute; top: 10px; left: 0; width: 10px; height: 10px }",
+    ".late { position: absolute; top: 10px; left: 0; width: 10px; height: 10px }",
   );
 
   // The box is found on the third page and placed from the block's start on the first.
@@ -2030,7 +1595,7 @@ fn an_absolute_box_found_on_a_later_page_keeps_its_containing_blocks_pages_open(
 fn a_box_with_a_transform_keeps_every_page_open_until_it_is_laid_out() {
   let tree = render(
     root([block("a", "h500"), block("up", "up"), block("b", "h500")]),
-    ".h500 { height: 500px } .up { height: 10px; transform: translateY(-300px) }",
+    ".up { height: 10px; transform: translateY(-300px) }",
   );
 
   assert_eq!(finalized_after_each_page(&tree, 200.0), [0, 0, 3, 4, 5, 6]);
@@ -2040,22 +1605,10 @@ fn a_box_with_a_transform_keeps_every_page_open_until_it_is_laid_out() {
 #[test]
 fn an_absolute_box_found_on_a_later_page_keeps_every_page_open_until_then() {
   let tree = render(
-    root([
-      block("a", "h300"),
-      Node::container([block("late", "late")]).with_class_name("block"),
-    ]),
-    ".h300 { height: 300px } .late { position: absolute; top: 0; left: 0; width: 10px; height: 10px }",
+    root([block("a", "h300"), div("block", [block("late", "late")])]),
+    ".late { position: absolute; top: 0; left: 0; width: 10px; height: 10px }",
   );
-  let (results, sizes) = LayoutResults::compute_pages(
-    &tree,
-    PageSizer::uniform(Size {
-      width: 300.0,
-      height: 200.0,
-    }),
-    usize::MAX,
-  )
-  .expect("pages lay out");
-  let _ = sizes.len();
+  let (results, _) = compute(&tree, 200.0);
   // The box is the last in the tree, found on the second page and placed a page above it.
   let late = results.fragments(results.ids().next_back().expect("last box"));
 
@@ -2075,18 +1628,11 @@ fn a_box_painted_pages_away_paints_in_their_windows() {
       block("b", "h700"),
       block("down", "down"),
     ]),
-    ".h700 { height: 700px } \
-     .up { height: 50px; width: 20px; background: red; transform: translateY(-1100px) } \
+    ".up { height: 50px; width: 20px; background: red; transform: translateY(-1100px) } \
      .down { height: 50px; width: 20px; background: red; position: relative; top: -900px }",
   );
 
-  oracles::check_when_finished(
-    &tree,
-    Size {
-      width: 300.0,
-      height: 200.0,
-    },
-  );
+  oracles::check_when_finished(&tree, page_size(200.0));
 }
 
 /// A box a containing block holds back belongs to the fragment of its containing block that lays
@@ -2094,23 +1640,18 @@ fn a_box_painted_pages_away_paints_in_their_windows() {
 #[test]
 fn a_box_hoisted_past_its_parent_paints_in_the_window_of_its_containing_block() {
   let tree = render(
-    root([Node::container([
-      Node::container([block("held", "held"), block("late", "late")]).with_class_name("block"),
-      block("tail", "h700"),
-    ])
-    .with_class_name("block rel")]),
-    ".rel { position: relative } .h700 { height: 700px } \
-     .held { position: absolute; bottom: 0; width: 20px; height: 30px; background: red } \
+    root([div(
+      "block rel",
+      [
+        div("block", [block("held", "held"), block("late", "late")]),
+        block("tail", "h700"),
+      ],
+    )]),
+    ".held { position: absolute; bottom: 0; width: 20px; height: 30px; background: red } \
      .late { position: absolute; top: 450px; width: 20px; height: 30px; background: red }",
   );
 
-  oracles::check_when_finished(
-    &tree,
-    Size {
-      width: 300.0,
-      height: 200.0,
-    },
-  );
+  oracles::check_when_finished(&tree, page_size(200.0));
 }
 
 /// The root's last fragment stays open while page areas go on after it.
@@ -2118,7 +1659,7 @@ fn a_box_hoisted_past_its_parent_paints_in_the_window_of_its_containing_block() 
 fn the_roots_last_fragment_stays_open_while_page_areas_go_on() {
   let tree = render(
     root([block("a", "h50"), block("tall", "tall")]),
-    ".h50 { height: 50px } .tall { position: absolute; top: 500px; height: 1000px; width: 10px }",
+    ".tall { position: absolute; top: 500px; height: 1000px; width: 10px }",
   );
 
   assert_eq!(
@@ -2127,99 +1668,33 @@ fn the_roots_last_fragment_stays_open_while_page_areas_go_on() {
   );
 }
 
-const CLIPPED_OVERFLOW_CSS: &str = ".box { height: 100px } .h50 { height: 50px } .h150 { height: 150px } \
-  .h400 { height: 400px } .hidden { overflow: hidden } .clip { overflow: clip } \
-  .flex { display: flex } .grid { display: grid }";
-
-/// A 100px box on the first page, then a 100px box styled `class` holding a 400px child, on pages
-/// 100px tall.
-fn clipped_overflow_pages(class: &str) -> (BTreeMap<String, Vec<Placed>>, usize) {
-  let tree = render(
-    root([
-      block("first", "box"),
-      Node::container([block("inner", "h400")])
-        .with_class_name(format!("block box {class}"))
-        .with_id("clipper"),
-    ]),
-    CLIPPED_OVERFLOW_CSS,
-  );
-
-  pages(&tree, 100.0)
-}
-
 #[test]
-fn the_content_an_overflow_hidden_box_clips_adds_no_pages() {
-  let (boxes, page_count) = clipped_overflow_pages("hidden");
+fn only_the_overflow_nothing_clips_adds_pages() {
+  for (class, facts) in [
+    ("hidden", "pages=2 clipper=1:0+100 inner=1:0+400"),
+    ("clip", "pages=2 clipper=1:0+100 inner=1:0+400"),
+    ("flex hidden", "pages=2 clipper=1:0+100"),
+    ("grid hidden", "pages=2 clipper=1:0+100"),
+    ("", "pages=5 clipper=1:0+100,2:0+0,3:0+0,4:0+0"),
+  ] {
+    let clipper = div(format!("block h100 {class}"), [block("inner", "h400")]).with_id("clipper");
 
-  assert_eq!(page_count, 2);
-  assert_eq!(boxes["clipper"], [placed(1, 0.0, 100.0)]);
-  assert_eq!(boxes["inner"], [placed(1, 0.0, 400.0)]);
-}
-
-#[test]
-fn the_content_an_overflow_clip_box_clips_adds_no_pages() {
-  let (boxes, page_count) = clipped_overflow_pages("clip");
-
-  assert_eq!(page_count, 2);
-  assert_eq!(boxes["inner"], [placed(1, 0.0, 400.0)]);
-}
-
-#[test]
-fn content_overflowing_a_visible_box_continues_on_later_pages() {
-  let (boxes, page_count) = clipped_overflow_pages("");
-
-  assert_eq!(page_count, 5);
-  assert_eq!(
-    boxes["clipper"],
-    [
-      placed(1, 0.0, 100.0),
-      placed(2, 0.0, 0.0),
-      placed(3, 0.0, 0.0),
-      placed(4, 0.0, 0.0)
-    ]
-  );
+    check(root([block("first", "h100"), clipper]), "", 100.0, facts);
+  }
 }
 
 #[test]
 fn a_clipping_box_that_breaks_stops_breaking_on_the_page_it_ends() {
-  let tree = render(
+  check(
     root([
       block("first", "h50"),
-      Node::container([block("inner", "h400")])
-        .with_class_name("block h150 hidden")
-        .with_id("clipper"),
+      div("block h150 hidden", [block("inner", "h400")]).with_id("clipper"),
       block("after", "h50"),
     ]),
-    CLIPPED_OVERFLOW_CSS,
+    "",
+    100.0,
+    "pages=3 clipper=0:50+50,1:0+100 inner=0:50+50,1:0+350 after=2:0+50",
   );
-  let (boxes, page_count) = pages(&tree, 100.0);
-
-  assert_eq!(page_count, 3);
-  assert_eq!(
-    boxes["clipper"],
-    [placed(0, 50.0, 50.0), placed(1, 0.0, 100.0)]
-  );
-  assert_eq!(
-    boxes["inner"],
-    [placed(0, 50.0, 50.0), placed(1, 0.0, 350.0)]
-  );
-  assert_eq!(boxes["after"], [placed(2, 0.0, 50.0)]);
-}
-
-#[test]
-fn the_content_a_clipping_flex_container_clips_adds_no_pages() {
-  let (boxes, page_count) = clipped_overflow_pages("flex hidden");
-
-  assert_eq!(page_count, 2);
-  assert_eq!(boxes["clipper"], [placed(1, 0.0, 100.0)]);
-}
-
-#[test]
-fn the_content_a_clipping_grid_container_clips_adds_no_pages() {
-  let (boxes, page_count) = clipped_overflow_pages("grid hidden");
-
-  assert_eq!(page_count, 2);
-  assert_eq!(boxes["clipper"], [placed(1, 0.0, 100.0)]);
 }
 
 /// The block-axis extent, in the stacked pages, of the clip each fragment of the box with `id`
@@ -2254,7 +1729,7 @@ fn a_background_image_keeps_its_pages_open_until_it_ends() {
     ("red", [1, 2, 3, 4]),
   ] {
     let tree = render(
-      root([Node::container([block("child", "tall")]).with_class_name("block painted")]),
+      root([div("block painted", [block("child", "tall")])]),
       &format!(".painted {{ background: {background} }} .tall {{ height: 400px }}"),
     );
 
@@ -2298,12 +1773,15 @@ fn a_resumed_absolute_box_keeps_its_pages_open_until_it_ends() {
 #[test]
 fn a_block_in_inline_keeps_its_pages_open_until_it_ends() {
   let in_span = |background: &str| {
-    Node::container([block("painted", &format!("painted {background}"))]).with_class_name("inline")
+    div(
+      "inline",
+      [block("painted", &format!("painted {background}"))],
+    )
   };
 
   for (background, finalized) in [("gradient", [0, 0, 3]), ("red", [1, 2, 3])] {
     let tree = render(
-      root([Node::container([in_span(background)]).with_class_name("block")]),
+      root([div("block", [in_span(background)])]),
       BLOCK_IN_INLINE_BACKGROUND_CSS,
     );
 
@@ -2316,7 +1794,7 @@ fn a_block_in_inline_keeps_its_pages_open_until_it_ends() {
   for (background, finalized) in [("gradient", [0, 0, 3, 4, 5]), ("red", [1, 2, 3, 4, 5])] {
     let tree = render(
       root([
-        Node::container([in_span(background)]).with_class_name("block absolute"),
+        div("block absolute", [in_span(background)]),
         block("flow", "flow"),
       ]),
       BLOCK_IN_INLINE_BACKGROUND_CSS,
@@ -2330,8 +1808,7 @@ fn a_block_in_inline_keeps_its_pages_open_until_it_ends() {
   }
 }
 
-const BLOCK_IN_INLINE_BACKGROUND_CSS: &str = ".inline { display: inline } \
-  .painted { height: 300px } .gradient { background: linear-gradient(red, blue) } \
+const BLOCK_IN_INLINE_BACKGROUND_CSS: &str = ".painted { height: 300px } .gradient { background: linear-gradient(red, blue) } \
   .red { background: red } .absolute { position: absolute; top: 0; width: 100px } \
   .flow { height: 500px }";
 
@@ -2343,9 +1820,7 @@ fn a_stitched_clip_keeps_its_pages_open_until_it_ends() {
     ("clipping cloned", [0, 0, 0, 4]),
   ] {
     let tree = render(
-      root([
-        Node::container([block("child", "tall")]).with_class_name(format!("block {container}"))
-      ]),
+      root([div(format!("block {container}"), [block("child", "tall")])]),
       ".clipping { overflow: hidden } .cloned { box-decoration-break: clone } .rounded { border-radius: 50% } .tall { height: 400px }",
     );
 
@@ -2365,24 +1840,13 @@ fn a_broken_overflow_clip_spans_the_stitched_box() {
     ("translated", "clipping rounded"),
   ] {
     let tree = render(
-      root([Node::container([block("child", child)])
-        .with_class_name(format!("block {container}"))
-        .with_id("container")]),
+      root([div(format!("block {container}"), [block("child", child)]).with_id("container")]),
       ".clipping { height: 200px; overflow: hidden; position: relative }
        .rounded { border: 4px solid black; border-radius: 12px }
        .translated { height: 120px; transform: translateY(50px) }
        .positioned { position: absolute; width: 200px }",
     );
-    let paged = PagedScene::lay_out(
-      tree,
-      PageSizer::uniform(Size {
-        width: 300.0,
-        height: 100.0,
-      }),
-      usize::MAX,
-      false,
-    )
-    .expect("pages lay out");
+    let paged = PagedScene::lay_out(tree, page(100.0), usize::MAX, false).expect("pages lay out");
     let scene = &paged.into_scene();
     let inset = if container.contains("rounded") {
       4.0
@@ -2407,24 +1871,16 @@ fn a_broken_overflow_clip_spans_the_stitched_box() {
 fn a_change_of_page_name_breaks_and_sizes_the_page() {
   let tree = render(
     root([
-      Node::container([block("intro", "h50"), block("body", "h50")])
-        .with_class_name("block cover")
-        .with_id("cover"),
+      div("block cover", [block("intro", "h50"), block("body", "h50")]).with_id("cover"),
       block("plain", "h50"),
       block("wide-a", "h50 wide"),
       block("wide-b", "h50 wide"),
     ]),
-    ".h50 { height: 50px } .cover { page: cover } .wide { page: wide }",
+    ".cover { page: cover } .wide { page: wide }",
   );
 
   // The page laid out again under its name leaves the layout the streamed pages read whole.
-  oracles::check(
-    &tree,
-    Size {
-      width: 300.0,
-      height: 300.0,
-    },
-  );
+  oracles::check(&tree, page_size(300.0));
 
   let sizer = PageSizer::new(|_, name| match name.get() {
     Some("cover") => Size {
@@ -2454,20 +1910,8 @@ fn a_change_of_page_name_breaks_and_sizes_the_page() {
   assert_eq!(
     pages,
     [
-      (
-        Some("cover"),
-        Size {
-          width: 300.0,
-          height: 400.0
-        }
-      ),
-      (
-        None,
-        Size {
-          width: 300.0,
-          height: 300.0
-        }
-      ),
+      (Some("cover"), page_size(400.0)),
+      (None, page_size(300.0)),
       (
         Some("wide"),
         Size {
@@ -2483,22 +1927,19 @@ fn a_change_of_page_name_breaks_and_sizes_the_page() {
 /// A table row on a named page starts that page, and content of that name in its cell stays on it.
 #[test]
 fn a_named_table_row_starts_its_page_once() {
-  let row = |id: &str, content: Vec<Node>| {
-    Node::container([Node::container(content).with_class_name("cell")])
-      .with_class_name("row")
-      .with_id(id)
-  };
+  let row = |id: &str, content: Vec<Node>| div("tr", [div("td", content)]).with_id(id);
   let tree = render(
-    root([Node::container([
-      row("plain", vec![block("plain-content", "h50")]),
-      row(
-        "wide",
-        vec![block("wide-a", "h50"), block("wide-b", "h50 wide")],
-      ),
-    ])
-    .with_class_name("table")]),
-    ".table { display: table } .row { display: table-row } .cell { display: table-cell } \
-     .h50 { height: 50px } .wide, #wide { page: wide }",
+    root([div(
+      "table",
+      [
+        row("plain", vec![block("plain-content", "h50")]),
+        row(
+          "wide",
+          vec![block("wide-a", "h50"), block("wide-b", "h50 wide")],
+        ),
+      ],
+    )]),
+    "     .wide, #wide { page: wide }",
   );
   let sizer = PageSizer::new(|_, name| Size {
     width: if name.is_named() { 500.0 } else { 300.0 },
@@ -2516,14 +1957,12 @@ fn a_named_table_row_starts_its_page_once() {
 fn a_table_in_a_fitted_paragraph_breaks_as_any_other() {
   let boxes = |text_fit: &str| {
     let inline_box = Node::container([table(ten_rows())]);
-    let paragraph = Node::container([inline_box])
-      .with_class_name("block fitted")
-      .with_id("paragraph");
+    let paragraph = div("block fitted", [inline_box]).with_id("paragraph");
 
     pages(
       &render(
         root([paragraph]),
-        &format!("{TABLE_CSS} .fitted {{ text-fit: {text_fit} }}"),
+        &format!(".fitted {{ text-fit: {text_fit} }}"),
       ),
       200.0,
     )
@@ -2544,29 +1983,24 @@ fn monolithic_content_under_a_flex_item_frees_its_layouts() {
   ] {
     let rows = ["r0", "r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9"].map(|id| {
       let inner = block(&format!("{id}-inner"), "h60");
-      let monolithic = Node::container([inner]).with_class_name("inline-block");
+      let monolithic = div("inline-block", [inner]);
 
-      (id, Node::container([monolithic]).with_class_name("block"))
+      (id, div("block", [monolithic]))
     });
     let item = if wraps_table {
-      Node::container([table(rows)]).with_class_name("block")
+      div("block", [table(rows)])
     } else {
       table(rows)
     };
-    let flexbox = Node::container([item]).with_class_name("flex");
+    let flexbox = div("flex", [item]);
     let tree = render(
       root([flexbox, block("tail", "h300")]),
       &format!(
-        "{TABLE_CSS} .flex {{ display: flex; flex-direction: {direction} }} \
+        ".flex {{ display: flex; flex-direction: {direction} }} \
           .inline-block {{ display: inline-block; width: 100px }}"
       ),
     );
-    let page_size = Size {
-      width: 300.0,
-      height: 200.0,
-    };
-    let mut layout =
-      PagedLayout::new(&tree, PageSizer::uniform(page_size), usize::MAX).with_release();
+    let mut layout = PagedLayout::new(&tree, page(200.0), usize::MAX).with_release();
     let mut pages = 0;
 
     while layout.next_page().expect("page lays out") {
@@ -2591,13 +2025,13 @@ fn monolithic_content_under_a_flex_item_frees_its_layouts() {
 fn a_forced_break_before_a_first_row_reaches_the_flexbox_that_holds_its_table() {
   for direction in ["column", "row"] {
     let rows = ["r0", "r1"].map(|id| (id, block(&format!("{id}-cell"), "h60")));
-    let item = Node::container([table(rows)]).with_class_name("block");
-    let flexbox = Node::container([item]).with_class_name("flex");
+    let item = div("block", [table(rows)]);
+    let flexbox = div("flex", [item]);
     let (boxes, page_count) = pages(
       &render(
         root([block("intro", "h60"), flexbox]),
         &format!(
-          "{TABLE_CSS} .flex {{ display: flex; flex-direction: {direction} }} \
+          ".flex {{ display: flex; flex-direction: {direction} }} \
             #r0 {{ break-before: page }}"
         ),
       ),
@@ -2611,19 +2045,13 @@ fn a_forced_break_before_a_first_row_reaches_the_flexbox_that_holds_its_table() 
 
 /// Cards in a column, the first breaking with cloned decorations.
 fn cloned_cards(first: Node) -> BTreeMap<String, Vec<Placed>> {
-  let card = |id: &str, child: Node| {
-    Node::container([child])
-      .with_class_name("column card")
-      .with_id(id)
-  };
+  let card = |id: &str, child: Node| div("column card", [child]).with_id(id);
   let tree = render(
-    root([
-      Node::container([card("card1", first), card("card2", block("b", "h40"))])
-        .with_class_name("column"),
-    ]),
-    ".column { display: flex; flex-direction: column } .card { box-decoration-break: clone; padding: 20px } \
-     .h40 { height: 40px } .h60 { height: 60px } .h120 { height: 120px } .h300 { height: 300px } \
-     .avoid { break-inside: avoid }",
+    root([div(
+      "column",
+      [card("card1", first), card("card2", block("b", "h40"))],
+    )]),
+    ".card { box-decoration-break: clone; padding: 20px }",
   );
 
   pages(&tree, 200.0).0
@@ -2644,8 +2072,7 @@ fn an_item_after_a_cloned_item_that_broke_starts_below_its_last_fragment() {
 
 #[test]
 fn an_item_after_a_cloned_item_that_pushed_a_child_starts_below_its_last_fragment() {
-  let first =
-    Node::container([block("a", "h120"), block("avoid", "h60 avoid")]).with_class_name("block");
+  let first = div("block", [block("a", "h120"), block("avoid", "h60 avoid")]);
   let boxes = cloned_cards(first);
 
   assert_eq!(
@@ -2658,21 +2085,20 @@ fn an_item_after_a_cloned_item_that_pushed_a_child_starts_below_its_last_fragmen
 /// WPT `css-break/flexbox/single-line-column-flex-fragmentation-072.html` on pages.
 #[test]
 fn a_column_item_that_grew_pushes_later_items_down_while_its_overflow_continues() {
-  let overflowing = Node::container([block("tall", "h100")]).with_class_name("block h0");
-  let first = Node::container([
-    block("a", "h60 avoid"),
-    block("b", "h60 avoid"),
-    overflowing,
-  ])
-  .with_class_name("block")
+  let first = div(
+    "block",
+    [
+      block("a", "h60 avoid"),
+      block("b", "h60 avoid"),
+      div("block h0", [block("tall", "h100")]),
+    ],
+  )
   .with_id("first");
-  let tree = render(
-    root([Node::container([first, block("second", "h40")]).with_class_name("column")]),
-    ".column { display: flex; flex-direction: column } .h0 { height: 0 } .h40 { height: 40px } \
-     .h60 { height: 60px } .h100 { height: 100px } .avoid { break-inside: avoid }",
-  );
-  let (boxes, _) = pages(&tree, 100.0);
 
-  assert_eq!(boxes["first"][1], placed(1, 0.0, 60.0));
-  assert_eq!(boxes["second"], [placed(1, 60.0, 40.0)]);
+  check(
+    root([div("column", [first, block("second", "h40")])]),
+    "",
+    100.0,
+    "first=0:0+100,1:0+60,2:0+0 second=1:60+40",
+  );
 }

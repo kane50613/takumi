@@ -69,8 +69,13 @@ impl<K: Clone + Eq + Hash, V: Clone> HashTrie<K, V> {
     }
   }
 
-  pub(crate) fn insert(&mut self, key: K, value: V) {
-    let hash = hash(&key);
+  /// Sets the value of `key`, which is copied only when it is new.
+  pub(crate) fn insert<Q>(&mut self, key: &Q, value: V)
+  where
+    K: Borrow<Q>,
+    Q: Hash + Eq + ToOwned<Owned = K> + ?Sized,
+  {
+    let hash = hash(key);
 
     if insert(&mut self.root, hash, key, value, 0) {
       self.len += 1;
@@ -110,15 +115,20 @@ impl<K: Clone + Eq + Hash, V: Clone> HashTrie<K, V> {
 
 /// Inserts into the subtrie at `node`, copying the nodes another trie shares on the way, and
 /// returns whether `key` is new.
-fn insert<K: Clone + Eq, V: Clone>(
+fn insert<K, V, Q>(
   node: &mut Option<Arc<Node<K, V>>>,
   hash: u64,
-  key: K,
+  key: &Q,
   value: V,
   depth: u32,
-) -> bool {
+) -> bool
+where
+  K: Clone + Borrow<Q>,
+  V: Clone,
+  Q: Eq + ToOwned<Owned = K> + ?Sized,
+{
   let Some(node) = node else {
-    *node = Some(Arc::new(Node::Leaf(hash, vec![(key, value)])));
+    *node = Some(Arc::new(Node::Leaf(hash, vec![(key.to_owned(), value)])));
     return true;
   };
 
@@ -127,11 +137,11 @@ fn insert<K: Clone + Eq, V: Clone>(
   match node {
     Node::Branch(slots) => insert(&mut slots[slot(hash, depth)], hash, key, value, depth + 1),
     Node::Leaf(leaf_hash, entries) if *leaf_hash == hash => {
-      if let Some(entry) = entries.iter_mut().find(|(entry, _)| *entry == key) {
+      if let Some(entry) = entries.iter_mut().find(|(entry, _)| entry.borrow() == key) {
         entry.1 = value;
         return false;
       }
-      entries.push((key, value));
+      entries.push((key.to_owned(), value));
       true
     }
     // Another hash: the leaf moves a level down, under a branch both keys share.
@@ -213,13 +223,13 @@ mod tests {
     let mut trie = HashTrie::default();
 
     for index in 0..200 {
-      trie.insert(format!("--v{index}"), index.to_string());
+      trie.insert(&format!("--v{index}"), index.to_string());
     }
 
     let snapshot = trie.clone();
 
-    trie.insert("--v7".to_owned(), "changed".to_owned());
-    trie.insert("--new".to_owned(), "new".to_owned());
+    trie.insert("--v7", "changed".to_owned());
+    trie.insert("--new", "new".to_owned());
     assert_eq!(trie.remove("--v8"), Some("8".to_owned()));
     assert_eq!(trie.remove("--missing"), None);
 
@@ -239,10 +249,10 @@ mod tests {
     let mut right = HashTrie::default();
 
     for index in 0..50 {
-      left.insert(index, index * 2);
+      left.insert(&index, index * 2);
     }
     for index in (0..50).rev() {
-      right.insert(index, index * 2);
+      right.insert(&index, index * 2);
     }
     assert_eq!(left, right);
 

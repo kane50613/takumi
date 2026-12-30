@@ -13,8 +13,8 @@ use crate::style::values::math_functions::sin_cos_degrees;
 use crate::{
   geometry::Point,
   style::{
-    Color, ColorInput, ColorInterpolationMethod, ComputedValue, FromCss, Length, ParseResult,
-    SizingContext, ToCss, ValueParser, impl_css_enum, is_math_function, lerp, parse_angle,
+    Color, ColorInput, ColorInterpolationMethod, ComputedValue, FromCss, Length, MathFunction,
+    ParseResult, SizingContext, ToCss, ValueParser, impl_css_enum, lerp, parse_angle,
     unexpected_token,
   },
 };
@@ -464,10 +464,8 @@ impl<'i> FromCss<'i> for Angle {
     let token = input.next()?;
 
     match token {
-      Token::Function(function) if is_math_function(function) => {
-        let function = function.clone();
-
-        parse_angle(&function, input).map(Angle::new)
+      Token::Function(name) if let Some(function) = MathFunction::from_name(name) => {
+        parse_angle(function, input).map(Angle::new)
       }
       Token::Number { value, .. } => Ok(Angle::new(*value)),
       Token::Dimension { value, unit, .. } => match unit.as_ref() {
@@ -548,7 +546,7 @@ impl ToCss for LinearGradient {
 mod tests {
   use super::*;
   use crate::{
-    style::{ColorSpace, FromCssStr, HueDirection, values::gradient_utils::red_blue_stops},
+    style::{ColorSpace, FromCssStr, HueDirection},
     viewport::Viewport,
   };
   fn sizing() -> SizingContext {
@@ -561,20 +559,129 @@ mod tests {
       .build()
   }
 
+  fn toward(
+    horizontal: Option<HorizontalKeyword>,
+    vertical: Option<VerticalKeyword>,
+  ) -> GradientKeywordDirection {
+    GradientKeywordDirection {
+      horizontal,
+      vertical,
+    }
+  }
+
+  fn stop(color: impl Into<ColorInput>, percentage: Option<f32>) -> GradientStop {
+    GradientStop::ColorHint {
+      color: color.into(),
+      hint: percentage.map(|percentage| StopPosition(Length::Percentage(percentage))),
+    }
+  }
+
+  fn hint(percentage: f32) -> GradientStop {
+    GradientStop::Hint(StopPosition(Length::Percentage(percentage)))
+  }
+
   #[test]
   fn test_parse_linear_gradient() {
-    assert_eq!(
-      LinearGradient::from_css_str("linear-gradient(to top right, #ff0000, #0000ff)"),
-      Ok(LinearGradient {
-        repeating: false,
-        direction: LinearGradientDirection::Keyword(GradientKeywordDirection {
-          horizontal: Some(HorizontalKeyword::Right),
-          vertical: Some(VerticalKeyword::Top),
+    use LinearGradientDirection::Keyword;
+
+    const LEGACY: ColorInterpolationMethod = ColorInterpolationMethod::LEGACY;
+    let to_right = || Keyword(toward(Some(HorizontalKeyword::Right), None));
+    let specified = |color_space, hue_direction| ColorInterpolationMethod {
+      color_space,
+      hue_direction,
+      specified: true,
+    };
+    let [red, green, blue] = [0xff0000, 0x00ff00, 0x0000ff].map(Color::from_rgb);
+    let named = |name: &'static str, percentage| stop(ColorInput::named(name), percentage);
+    let ends = || vec![stop(red, None), stop(blue, None)];
+
+    for (arguments, direction, interpolation, stops) in [
+      (
+        "to top right, #ff0000, #0000ff",
+        Keyword(toward(
+          Some(HorizontalKeyword::Right),
+          Some(VerticalKeyword::Top),
+        )),
+        LEGACY,
+        ends(),
+      ),
+      (
+        "45deg, #ff0000, #0000ff",
+        LinearGradientDirection::Angle(Angle::new(45.0)),
+        LEGACY,
+        ends(),
+      ),
+      // The default direction is to the bottom.
+      (
+        "#ff0000, #0000ff",
+        LinearGradientDirection::default(),
+        LEGACY,
+        ends(),
+      ),
+      (
+        "in oklab, #ff0000, #0000ff",
+        LinearGradientDirection::default(),
+        specified(ColorSpace::Oklab, HueDirection::Shorter),
+        ends(),
+      ),
+      (
+        "to right in oklch longer hue, red, blue",
+        to_right(),
+        specified(ColorSpace::Oklch, HueDirection::Longer),
+        vec![named("red", None), named("blue", None)],
+      ),
+      (
+        "to right, #ff0000 0%, #0000ff 100%",
+        to_right(),
+        LEGACY,
+        vec![stop(red, Some(0.0)), stop(blue, Some(100.0))],
+      ),
+      (
+        "to right, red 10% 20%, blue",
+        to_right(),
+        LEGACY,
+        vec![
+          named("red", Some(10.0)),
+          named("red", Some(20.0)),
+          named("blue", None),
+        ],
+      ),
+      (
+        "to right, #ff0000, 50%, #0000ff",
+        to_right(),
+        LEGACY,
+        vec![stop(red, None), hint(50.0), stop(blue, None)],
+      ),
+      (
+        "to bottom, #ff0000",
+        Keyword(toward(None, Some(VerticalKeyword::Bottom))),
+        LEGACY,
+        vec![stop(red, None)],
+      ),
+      (
+        "45deg, #ff0000, 25%, #00ff00, 75%, #0000ff",
+        LinearGradientDirection::Angle(Angle::new(45.0)),
+        LEGACY,
+        vec![
+          stop(red, None),
+          hint(25.0),
+          stop(green, None),
+          hint(75.0),
+          stop(blue, None),
+        ],
+      ),
+    ] {
+      assert_eq!(
+        LinearGradient::from_css_str(&format!("linear-gradient({arguments})")),
+        Ok(LinearGradient {
+          repeating: false,
+          direction,
+          interpolation,
+          stops: stops.into(),
         }),
-        interpolation: ColorInterpolationMethod::LEGACY,
-        stops: red_blue_stops(None, None).into(),
-      })
-    )
+        "{arguments}"
+      );
+    }
   }
 
   #[test]
@@ -592,73 +699,30 @@ mod tests {
   }
 
   #[test]
-  fn test_parse_direction_keywords() {
+  fn direction_keywords_parse_and_turn_into_angles() {
     use HorizontalKeyword::{Left, Right};
     use VerticalKeyword::{Bottom, Top};
-    for (input, expected) in [
-      (
-        "to top",
-        GradientKeywordDirection {
-          horizontal: None,
-          vertical: Some(Top),
-        },
-      ),
-      (
-        "to right",
-        GradientKeywordDirection {
-          horizontal: Some(Right),
-          vertical: None,
-        },
-      ),
-      (
-        "to bottom",
-        GradientKeywordDirection {
-          horizontal: None,
-          vertical: Some(Bottom),
-        },
-      ),
-      (
-        "to left",
-        GradientKeywordDirection {
-          horizontal: Some(Left),
-          vertical: None,
-        },
-      ),
-      (
-        "to top right",
-        GradientKeywordDirection {
-          horizontal: Some(Right),
-          vertical: Some(Top),
-        },
-      ),
-      (
-        "to bottom left",
-        GradientKeywordDirection {
-          horizontal: Some(Left),
-          vertical: Some(Bottom),
-        },
-      ),
-      (
-        "to top left",
-        GradientKeywordDirection {
-          horizontal: Some(Left),
-          vertical: Some(Top),
-        },
-      ),
-      (
-        "to bottom right",
-        GradientKeywordDirection {
-          horizontal: Some(Right),
-          vertical: Some(Bottom),
-        },
-      ),
+
+    for (input, horizontal, vertical, angle) in [
+      ("to top", None, Some(Top), 0.0),
+      ("to right", Some(Right), None, 90.0),
+      ("to bottom", None, Some(Bottom), 180.0),
+      ("to left", Some(Left), None, 270.0),
+      ("to top right", Some(Right), Some(Top), 45.0),
+      ("to bottom left", Some(Left), Some(Bottom), 225.0),
+      ("to top left", Some(Left), Some(Top), -45.0),
+      ("to bottom right", Some(Right), Some(Bottom), 135.0),
     ] {
+      let direction = GradientKeywordDirection::from_css_str(input);
+
+      assert_eq!(direction, Ok(toward(horizontal, vertical)), "{input}");
       assert_eq!(
-        GradientKeywordDirection::from_css_str(input),
-        Ok(expected),
-        "input: {input}"
+        direction.map(GradientKeywordDirection::to_angle),
+        Ok(Angle::new(angle)),
+        "{input}"
       );
     }
+    assert_eq!(toward(None, None).to_angle(), Angle::new(180.0));
   }
 
   /// Blink's `CSSAngleInterpolationType` blends the specified degrees as a number.
@@ -715,36 +779,6 @@ mod tests {
   }
 
   #[test]
-  fn test_parse_linear_gradient_with_angle() {
-    assert_eq!(
-      LinearGradient::from_css_str("linear-gradient(45deg, #ff0000, #0000ff)"),
-      Ok(LinearGradient {
-        repeating: false,
-        direction: LinearGradientDirection::Angle(Angle::new(45.0)),
-        interpolation: ColorInterpolationMethod::LEGACY,
-        stops: red_blue_stops(None, None).into(),
-      })
-    )
-  }
-
-  #[test]
-  fn test_parse_linear_gradient_with_interpolation_color_space() {
-    assert_eq!(
-      LinearGradient::from_css_str("linear-gradient(in oklab, #ff0000, #0000ff)"),
-      Ok(LinearGradient {
-        repeating: false,
-        direction: LinearGradientDirection::default(),
-        interpolation: ColorInterpolationMethod {
-          color_space: ColorSpace::Oklab,
-          hue_direction: HueDirection::Shorter,
-          specified: true,
-        },
-        stops: red_blue_stops(None, None).into(),
-      })
-    );
-  }
-
-  #[test]
   fn relative_color_stops_interpolate_in_oklab() {
     let gradient =
       LinearGradient::from_css_str("linear-gradient(rgb(from red r g b), #0000ff)").unwrap();
@@ -764,268 +798,9 @@ mod tests {
   }
 
   #[test]
-  fn test_parse_linear_gradient_with_interpolation_hue_direction() {
-    assert_eq!(
-      LinearGradient::from_css_str("linear-gradient(to right in oklch longer hue, red, blue)"),
-      Ok(LinearGradient {
-        repeating: false,
-        direction: LinearGradientDirection::Keyword(GradientKeywordDirection {
-          horizontal: Some(HorizontalKeyword::Right),
-          vertical: None,
-        }),
-        interpolation: ColorInterpolationMethod {
-          color_space: ColorSpace::Oklch,
-          hue_direction: HueDirection::Longer,
-          specified: true,
-        },
-        stops: [
-          GradientStop::ColorHint {
-            color: ColorInput::named("red"),
-            hint: None,
-          },
-          GradientStop::ColorHint {
-            color: ColorInput::named("blue"),
-            hint: None,
-          },
-        ]
-        .into(),
-      })
-    );
-  }
-
-  #[test]
   fn test_parse_linear_gradient_rejects_multiple_directions() {
     assert!(LinearGradient::from_css_str("linear-gradient(to right 45deg, red, blue)").is_err());
     assert!(LinearGradient::from_css_str("linear-gradient(45deg to right, red, blue)").is_err());
-  }
-
-  #[test]
-  fn test_parse_linear_gradient_with_stops() {
-    assert_eq!(
-      LinearGradient::from_css_str("linear-gradient(to right, #ff0000 0%, #0000ff 100%)"),
-      Ok(LinearGradient {
-        repeating: false,
-        direction: LinearGradientDirection::Keyword(GradientKeywordDirection {
-          horizontal: Some(HorizontalKeyword::Right),
-          vertical: None,
-        }),
-        interpolation: ColorInterpolationMethod::LEGACY,
-        stops: red_blue_stops(
-          Some(StopPosition(Length::Percentage(0.0))),
-          Some(StopPosition(Length::Percentage(100.0))),
-        )
-        .into(),
-      })
-    );
-  }
-
-  #[test]
-  fn test_parse_linear_gradient_with_double_position_color_stop() {
-    assert_eq!(
-      LinearGradient::from_css_str("linear-gradient(to right, red 10% 20%, blue)"),
-      Ok(LinearGradient {
-        repeating: false,
-        direction: LinearGradientDirection::Keyword(GradientKeywordDirection {
-          horizontal: Some(HorizontalKeyword::Right),
-          vertical: None,
-        }),
-        interpolation: ColorInterpolationMethod::LEGACY,
-        stops: [
-          GradientStop::ColorHint {
-            color: ColorInput::named("red"),
-            hint: Some(StopPosition(Length::Percentage(10.0))),
-          },
-          GradientStop::ColorHint {
-            color: ColorInput::named("red"),
-            hint: Some(StopPosition(Length::Percentage(20.0))),
-          },
-          GradientStop::ColorHint {
-            color: ColorInput::named("blue"),
-            hint: None,
-          },
-        ]
-        .into(),
-      })
-    );
-  }
-
-  #[test]
-  fn test_parse_linear_gradient_with_hint() {
-    assert_eq!(
-      LinearGradient::from_css_str("linear-gradient(to right, #ff0000, 50%, #0000ff)"),
-      Ok(LinearGradient {
-        repeating: false,
-        direction: LinearGradientDirection::Keyword(GradientKeywordDirection {
-          horizontal: Some(HorizontalKeyword::Right),
-          vertical: None,
-        }),
-        interpolation: ColorInterpolationMethod::LEGACY,
-        stops: [
-          GradientStop::ColorHint {
-            color: ColorInput::Value(Color([255, 0, 0, 255]).into()),
-            hint: None,
-          },
-          GradientStop::Hint(StopPosition(Length::Percentage(50.0))),
-          GradientStop::ColorHint {
-            color: ColorInput::Value(Color([0, 0, 255, 255]).into()),
-            hint: None,
-          },
-        ]
-        .into(),
-      })
-    );
-  }
-
-  #[test]
-  fn test_parse_linear_gradient_single_color() {
-    assert_eq!(
-      LinearGradient::from_css_str("linear-gradient(to bottom, #ff0000)"),
-      Ok(LinearGradient {
-        repeating: false,
-        direction: LinearGradientDirection::Keyword(GradientKeywordDirection {
-          horizontal: None,
-          vertical: Some(VerticalKeyword::Bottom),
-        }),
-        interpolation: ColorInterpolationMethod::LEGACY,
-        stops: [GradientStop::ColorHint {
-          color: ColorInput::Value(Color([255, 0, 0, 255]).into()),
-          hint: None,
-        }]
-        .into(),
-      })
-    );
-  }
-
-  #[test]
-  fn test_parse_linear_gradient_default_angle() {
-    // Default angle is 180 degrees (to bottom)
-    assert_eq!(
-      LinearGradient::from_css_str("linear-gradient(#ff0000, #0000ff)"),
-      Ok(LinearGradient {
-        repeating: false,
-        direction: LinearGradientDirection::default(),
-        interpolation: ColorInterpolationMethod::LEGACY,
-        stops: [
-          GradientStop::ColorHint {
-            color: ColorInput::Value(Color::from_rgb(0xff0000).into()),
-            hint: None,
-          },
-          GradientStop::ColorHint {
-            color: ColorInput::Value(Color::from_rgb(0x0000ff).into()),
-            hint: None,
-          },
-        ]
-        .into(),
-      })
-    );
-  }
-
-  #[test]
-  fn test_keyword_direction_to_angle() {
-    assert_eq!(
-      GradientKeywordDirection {
-        horizontal: None,
-        vertical: None
-      }
-      .to_angle(),
-      Angle::new(180.0)
-    );
-
-    assert_eq!(
-      GradientKeywordDirection {
-        horizontal: Some(HorizontalKeyword::Left),
-        vertical: None
-      }
-      .to_angle(),
-      Angle::new(270.0) // "to left" = 270deg
-    );
-    assert_eq!(
-      GradientKeywordDirection {
-        horizontal: Some(HorizontalKeyword::Right),
-        vertical: None
-      }
-      .to_angle(),
-      Angle::new(90.0) // "to right" = 90deg
-    );
-
-    assert_eq!(
-      GradientKeywordDirection {
-        horizontal: None,
-        vertical: Some(VerticalKeyword::Top)
-      }
-      .to_angle(),
-      Angle::new(0.0)
-    );
-    assert_eq!(
-      GradientKeywordDirection {
-        horizontal: None,
-        vertical: Some(VerticalKeyword::Bottom)
-      }
-      .to_angle(),
-      Angle::new(180.0)
-    );
-
-    assert_eq!(
-      GradientKeywordDirection {
-        horizontal: Some(HorizontalKeyword::Left),
-        vertical: Some(VerticalKeyword::Top)
-      }
-      .to_angle(),
-      Angle::new(-45.0)
-    );
-    assert_eq!(
-      GradientKeywordDirection {
-        horizontal: Some(HorizontalKeyword::Right),
-        vertical: Some(VerticalKeyword::Top)
-      }
-      .to_angle(),
-      Angle::new(45.0)
-    );
-    assert_eq!(
-      GradientKeywordDirection {
-        horizontal: Some(HorizontalKeyword::Left),
-        vertical: Some(VerticalKeyword::Bottom)
-      }
-      .to_angle(),
-      Angle::new(225.0)
-    );
-    assert_eq!(
-      GradientKeywordDirection {
-        horizontal: Some(HorizontalKeyword::Right),
-        vertical: Some(VerticalKeyword::Bottom)
-      }
-      .to_angle(),
-      Angle::new(135.0)
-    );
-  }
-
-  #[test]
-  fn test_parse_linear_gradient_mixed_hints_and_colors() {
-    assert_eq!(
-      LinearGradient::from_css_str("linear-gradient(45deg, #ff0000, 25%, #00ff00, 75%, #0000ff)"),
-      Ok(LinearGradient {
-        repeating: false,
-        direction: LinearGradientDirection::Angle(Angle::new(45.0)),
-        interpolation: ColorInterpolationMethod::LEGACY,
-        stops: [
-          GradientStop::ColorHint {
-            color: Color([255, 0, 0, 255]).into(),
-            hint: None,
-          },
-          GradientStop::Hint(StopPosition(Length::Percentage(25.0))),
-          GradientStop::ColorHint {
-            color: Color([0, 255, 0, 255]).into(),
-            hint: None,
-          },
-          GradientStop::Hint(StopPosition(Length::Percentage(75.0))),
-          GradientStop::ColorHint {
-            color: Color([0, 0, 255, 255]).into(),
-            hint: None,
-          },
-        ]
-        .into(),
-      })
-    );
   }
 
   /// Blink's magic corners: the line through the center perpendicular to the gradient touches the

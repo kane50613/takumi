@@ -1464,6 +1464,17 @@ fn a_layer_orders_after_its_sublayers() {
   assert!(b < c);
 }
 
+/// The layers of the next sheet are numbered from this count, so it holds those that only a nested
+/// name implies.
+#[test]
+fn the_layer_count_holds_implied_layers() {
+  let sheet =
+    parse_stylesheet("@layer a.b.c { .x { width: 1px } } @layer d.e.f { .x { width: 2px } }");
+
+  assert_eq!(rule_layer_orders(&sheet), [Some(0), Some(3)]);
+  assert_eq!(sheet.layer_count, 6);
+}
+
 /// A layer path deeper than [`MAX_LAYER_DEPTH`] drops its rule, so a long dotted name or deeply
 /// nested blocks neither overflow the stack nor take quadratic time.
 #[test]

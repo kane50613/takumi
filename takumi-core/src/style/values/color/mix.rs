@@ -7,7 +7,7 @@ use crate::{
   style::{
     FromCss, MathExpr, ParseResult, ToCss, ValueParser, unexpected_token,
     values::{
-      math_expression::{ColorMathKind, is_math_function, numeric_value, parse_color_math},
+      math_expression::{ColorMathKind, MathFunction, numeric_value, parse_color_math},
       number::NumericLiteral,
     },
   },
@@ -150,28 +150,27 @@ fn parse_color_mix_percentage<'i>(input: &mut Parser<'i>) -> ParseResult<'i, Mix
   input.skip_whitespace();
 
   let start = input.position();
-  let token = input.next()?.clone();
 
-  match token {
-    Token::Percentage { .. } => {
-      let percent = numeric_value(input.slice_from(start));
-
-      if (0.0..=100.0).contains(&percent) {
-        Ok(MixPercentage::Literal(percent))
-      } else {
-        Err(input.new_error_for_next_token())
-      }
-    }
-    Token::Function(name) if is_math_function(&name) => {
-      let (expr, kind) = parse_color_math(&name, input, &[])?;
+  match input.next()? {
+    Token::Percentage { .. } => {}
+    Token::Function(name) if let Some(function) = MathFunction::from_name(name) => {
+      let (expr, kind) = parse_color_math(function, input, &[])?;
 
       if kind != ColorMathKind::Percent {
         return Err(input.new_error_for_next_token());
       }
 
-      Ok(MixPercentage::Math(expr))
+      return Ok(MixPercentage::Math(expr));
     }
-    _ => Err(unexpected_token!(ColorInput, &token)),
+    token => return Err(unexpected_token!(ColorInput, token)),
+  }
+
+  let percent = numeric_value(input.slice_from(start));
+
+  if (0.0..=100.0).contains(&percent) {
+    Ok(MixPercentage::Literal(percent))
+  } else {
+    Err(input.new_error_for_next_token())
   }
 }
 

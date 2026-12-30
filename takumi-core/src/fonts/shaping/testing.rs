@@ -1,9 +1,8 @@
 //! Fonts for shaping tests.
 
-use std::{fs::read, path::Path, rc::Rc};
+use std::{fs::read, path::Path};
 
 use crate::{
-  font_style::ExpandedFontFamily,
   fonts::{
     font::Font,
     font_description::{FontDescription, FontFallbackKey},
@@ -39,7 +38,7 @@ pub(crate) fn font(fonts: &Fonts, family: &str) -> Font {
     fonts,
     FontDescription {
       fallback: FontFallbackKey {
-        family: Rc::new(ExpandedFontFamily::expand(&family)),
+        family,
         selection: FontSelection::new(400.0, 100.0, 0.0),
         computed_size: 16.0,
         specified_size: 16.0,

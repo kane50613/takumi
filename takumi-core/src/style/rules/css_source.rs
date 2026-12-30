@@ -1,7 +1,10 @@
 //! The two shapes a caller can hand the `css` render option: stylesheet text,
 //! or a rule written as an object.
 
-use std::fmt::{self, Write};
+use std::{
+  borrow::Cow,
+  fmt::{self, Write},
+};
 
 use cssparser::{ParseError, Parser};
 use selectors::parser::{ParseRelative, SelectorList};
@@ -437,9 +440,9 @@ impl Declaration {
   }
 
   /// The CSS spelling of a property name written in camelCase.
-  fn css_name(&self) -> String {
+  fn css_name(&self) -> Cow<'_, str> {
     if self.name.starts_with("--") || self.name.contains('-') {
-      return self.name.clone();
+      return Cow::Borrowed(&self.name);
     }
 
     let mut css = String::with_capacity(self.name.len() + 4);
@@ -452,7 +455,7 @@ impl Declaration {
       }
     }
 
-    css
+    Cow::Owned(css)
   }
 }
 

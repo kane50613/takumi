@@ -7,7 +7,7 @@ use std::ops::{Add, Neg};
 use crate::layout_unit::LayoutUnit;
 
 /// Blink's `BfcOffset`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub(crate) struct BfcOffset {
   pub(crate) line_offset: LayoutUnit,
   pub(crate) block_offset: LayoutUnit,
@@ -42,7 +42,7 @@ impl Neg for BfcOffset {
 }
 
 /// Blink's `BfcRect`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub(crate) struct BfcRect {
   pub(crate) start_offset: BfcOffset,
   pub(crate) end_offset: BfcOffset,

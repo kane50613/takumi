@@ -37,6 +37,8 @@ const optimize = [
   // The stack grows down from 1 MiB with the data above it, so only a stack within 1 KiB of
   // overflowing reaches the low memory this lets binaryen assume is unused.
   "--low-memory-unused",
+  // A large function put into its only caller compresses worse than one beside its like.
+  "--one-caller-inline-max-function-size=0",
   ...extraFlags,
 ];
 const strip = ["--strip-debug", "--strip-dwarf", "--strip-producers", "--strip-target-features"];

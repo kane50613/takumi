@@ -31,7 +31,6 @@ use std::iter::once;
 #[cfg(feature = "svg")]
 use crate::resources::glyph::ResolvedGlyph;
 use crate::{
-  font_style::ExpandedFontFamily,
   fonts::{
     face_set::{FaceSet, fold_family_name, matching_faces},
     font_face::{FaceSource, FontFace, FontFaceDescriptors, PendingSource},
@@ -290,10 +289,10 @@ struct ResolvedSource {
 
 impl ResolvedSource {
   /// The bytes as a source when `bytes` resolve to them and a face holds them.
-  fn matching(&self, bytes: &[u8], digest: &OnceCell<u128>) -> Option<FontSource<'static>> {
+  fn matching(&self, bytes: &[u8], digest: &mut Option<u128>) -> Option<FontSource<'static>> {
     let data = self.data.upgrade()?;
     let is_same = match self.digest {
-      Some(resolved) => *digest.get_or_init(|| xxh3_128(bytes)) == resolved,
+      Some(resolved) => *digest.get_or_insert_with(|| xxh3_128(bytes)) == resolved,
       None => (*data).as_ref() == bytes,
     };
 
@@ -466,7 +465,7 @@ impl Fonts {
   /// Families requested before the first available face, excluding implicit presets.
   pub(crate) fn missing_requested_families<'k>(
     &self,
-    families: &'k ExpandedFontFamily,
+    families: &'k FontFamily,
     is_preset: bool,
   ) -> impl Iterator<Item = &'k str> + use<'_, 'k> {
     families
@@ -486,7 +485,7 @@ impl Fonts {
   /// resolve through the fallback families, so they never count.
   pub(crate) fn missing_families<'k>(
     &self,
-    families: &'k ExpandedFontFamily,
+    families: &'k FontFamily,
   ) -> impl Iterator<Item = &'k str> + use<'_, 'k> {
     families.tokens().iter().filter_map(|token| match token {
       FontFamilyToken::Owned(name) if self.registry.family(name).is_empty() => Some(name.as_str()),
@@ -599,13 +598,13 @@ impl Fonts {
   /// `font` resolved to the bytes a face from the same source holds, decoding nothing.
   pub fn resolved(&self, font: &FontResource<'_>) -> Option<FontResource<'static>> {
     let bytes = font.source.as_ref();
-    let digest = OnceCell::new();
+    let mut digest = None;
     let source = self
       .registry
       .resolved_sources
       .get(&bytes.len())?
       .iter()
-      .find_map(|resolved| resolved.matching(bytes, &digest))?;
+      .find_map(|resolved| resolved.matching(bytes, &mut digest))?;
 
     Some(FontResource {
       source,

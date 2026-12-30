@@ -15,7 +15,7 @@ use crate::{
     min_max_sizes::{MinMaxSizes, MinMaxSizesResult, SizeType},
   },
   layout_unit::LayoutUnit,
-  style::{BoxSizing, Direction, Overflow, SizingContext},
+  style::{BoxSizing, Direction, Overflow},
 };
 
 /// Blink's `LengthTypeInternal`.
@@ -57,10 +57,10 @@ pub(crate) struct NaturalSize {
 
 /// Blink's `ComputeDefaultNaturalSize`: 300 by 150 CSS pixels, in device pixels.
 /// <https://www.w3.org/TR/CSS22/visudet.html#inline-replaced-width>
-pub(crate) fn default_natural_size(sizing: &SizingContext) -> LogicalSize {
+pub(crate) fn default_natural_size(zoom: f32) -> LogicalSize {
   LogicalSize::new(
-    LayoutUnit::from_float(sizing.to_device(300.0)),
-    LayoutUnit::from_float(sizing.to_device(150.0)),
+    LayoutUnit::from_float(300.0 * zoom),
+    LayoutUnit::from_float(150.0 * zoom),
   )
 }
 

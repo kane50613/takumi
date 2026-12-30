@@ -1,44 +1,22 @@
-use std::{cell::RefCell, collections::VecDeque, rc::Rc};
+use std::{collections::VecDeque, rc::Rc};
 
 use super::{RunMetrics, TextFace};
-use crate::{
-  context::ResolvedStyle,
-  font_style::SizedFontStyle,
-  fonts::{font::Font, font_description::FontDescription, simple_font_data::SimpleFontData},
-};
+use crate::fonts::simple_font_data::SimpleFontData;
 
-/// The fonts and faces used most recently in this render.
+/// The faces used most recently in this render.
 #[derive(Default)]
 pub(crate) struct InlineLayoutCache {
-  faces: RefCell<VecDeque<Rc<TextFace>>>,
-  fonts: RefCell<VecDeque<Rc<Font>>>,
+  faces: VecDeque<Rc<TextFace>>,
 }
 
 impl InlineLayoutCache {
   /// The face runs of `font` with `metrics` draw in.
-  pub(super) fn share_face(&self, font: &SimpleFontData, metrics: RunMetrics) -> Rc<TextFace> {
+  pub(crate) fn share_face(&mut self, font: &SimpleFontData, metrics: RunMetrics) -> Rc<TextFace> {
     share(
-      &mut self.faces.borrow_mut(),
+      &mut self.faces,
       metrics,
       |face, metrics| face.draws(font, metrics),
       |metrics| TextFace::new(font, metrics),
-    )
-  }
-}
-
-impl ResolvedStyle {
-  /// Blink's `ComputedStyle::GetFont`. Equal descriptions in a render use the same fonts, apart
-  /// from a family a preset names, which no warning reports.
-  pub(crate) fn inline_font(&self) -> Rc<Font> {
-    let description = FontDescription::new(&SizedFontStyle::from_style(&self.style, self));
-    share(
-      &mut self.resources.inline_cache().fonts.borrow_mut(),
-      description,
-      |font, description| {
-        font.description == *description
-          && font.description.fallback.family.is_preset == description.fallback.family.is_preset
-      },
-      |description| self.resources.font(description),
     )
   }
 }

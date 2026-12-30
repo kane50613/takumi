@@ -1,4 +1,4 @@
-use crate::{geometry::Size, style::SizingContext};
+use crate::geometry::Size;
 
 /// Blink's `NaturalSizingInfo`, an image's natural dimensions per CSS Images 3 §5.3.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -22,10 +22,10 @@ impl IntrinsicSizing {
   }
 
   /// Scale the dimensions using the given sizing context.
-  pub fn scale(self, sizing: &SizingContext) -> Self {
+  pub fn scale(self, zoom: f32) -> Self {
     Self {
-      width: self.width.map(|w| sizing.to_device(w)),
-      height: self.height.map(|h| sizing.to_device(h)),
+      width: self.width.map(|w| w * zoom),
+      height: self.height.map(|h| h * zoom),
       aspect_ratio: self.aspect_ratio,
     }
   }

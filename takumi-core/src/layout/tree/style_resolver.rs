@@ -15,8 +15,8 @@ use crate::{
   matching::{MatchedDeclarationsView, NodeMatchedDeclarations},
   resources::font::PrimaryFontMetrics,
   style::{
-    AbsoluteColor, AnimationOrigin, CascadeOrigin, CascadeSource, ColorInput, ComputedStyle,
-    ComputedValue, ElementAnimations, FontUnits, Length, LineHeight, LonghandId, MatchResult,
+    AbsoluteColor, AnimationOrigin, CascadeOrigin, CascadeSource, ComputedStyle, ComputedValue,
+    ElementAnimations, FontUnits, HostReads, Length, LineHeight, LonghandId, MatchResult,
     MatchedStyle, MatchedStyleCache, MatchedStyleKey, PropertyMask, Registrations, SizingContext,
     StyleDeclaration,
   },
@@ -54,16 +54,9 @@ impl BoxStyle {
     style: &ComputedStyle,
     font_size: f32,
   ) -> Rc<FontFallbackList> {
-    let sizing = SizingContext {
-      font_size,
-      ..self.sizing.clone()
-    };
-
     self.resources.font_fallback_list(&FontFallbackKey {
-      family: self
-        .resources
-        .expand_font_family(&style.inherited_data.font_family),
-      selection: style.font_selection(&sizing),
+      family: style.inherited_data.font_family.clone(),
+      selection: style.font_selection(font_size, self.zoom()),
       computed_size: font_size,
       specified_size: font_size,
     })
@@ -157,7 +150,10 @@ impl BoxStyle {
       self.registered_inherited_style()
     };
 
-    if let Some(custom_properties) = style.custom_properties.with_computed_values(&self.sizing) {
+    if let Some(custom_properties) = style
+      .custom_properties
+      .with_computed_values(self.cascade_sizing())
+    {
       style.to_mut().custom_properties = custom_properties;
     }
     style
@@ -170,7 +166,7 @@ impl BoxStyle {
     let registrations = self
       .resources
       .stylesheet()
-      .active_registrations(self.sizing.viewport);
+      .active_registrations(self.cascade_sizing().viewport);
 
     registered_custom_property_parent_style(&self.style, &registrations)
   }
@@ -232,7 +228,7 @@ impl BoxStyle {
     // A context noting reads of the parent's colour resolves every style itself, so that a shared
     // style cannot skip the note.
     let mut cache = cache.filter(|_| {
-      !is_document_root && !layers.is_inline_unique && self.sizing.current_color_read.is_none()
+      !is_document_root && !layers.is_inline_unique && self.cascade_sizing().host_reads.is_none()
     });
     let key = cache
       .is_some()
@@ -251,7 +247,7 @@ impl BoxStyle {
     // A style an animation or a query container decided holds for this box alone.
     if let (Some(cache), Some(key)) = (&mut cache, key)
       && resolved.style.misc1_data.animation_name.is_empty()
-      && !resolved.sizing.container_read.get()
+      && !resolved.cascade_sizing().container_read.get()
     {
       cache.insert(
         key,
@@ -277,14 +273,14 @@ impl BoxStyle {
   ) -> (ResolvedStyle, bool) {
     // What reads the container through the parent's sizing while the child resolves is the
     // child's read.
-    let parent_read = self.sizing.container_read.take();
+    let parent_read = self.cascade_sizing().container_read.take();
 
     let directions = layers.direction.declarations();
     let declarations = Self::match_result(layers, &directions, matched);
     let inherited_parent = self.inherited_style();
     let (mut base, set) = declarations.cascade(&inherited_parent, is_document_root, None);
     let animations = declarations.may_animate().then(|| {
-      let base_sizing = self.child_sizing(&base, &self.sizing, is_document_root);
+      let base_sizing = self.child_sizing(&base, self.cascade_sizing(), is_document_root);
       // Blink computes an animation's times against the element's base style, and the animated
       // style keeps them, whatever font size it animates to.
       let times = base.misc1_data_mut();
@@ -308,7 +304,7 @@ impl BoxStyle {
       ),
       None => (base, set),
     };
-    let sizing = self.child_sizing(&style, &self.sizing, is_document_root);
+    let sizing = self.child_sizing(&style, self.cascade_sizing(), is_document_root);
 
     // `sizing` makes the element's own line height the `lh` basis, against which its specified
     // line height would resolve again.
@@ -319,23 +315,20 @@ impl BoxStyle {
         LineHeight::Length(Length::Px(sizing.to_css(sizing.line_height)));
     }
     style.make_computed(&sizing, &set);
-    if self.sizing.container_read.replace(parent_read) {
+    if self.cascade_sizing().container_read.replace(parent_read) {
       sizing.container_read.set(true);
     }
-    let current_color = style.inherited_data.color.resolve(self.current_color);
+    let current_color = style.inherited_data.color.resolve(self.current_color());
 
     // Blink's `Color::ApplyValue`: `currentColor` in a colour function of `color` is the parent's
     // colour, so the function resolves when `color` computes.
     if style.inherited_data.color.is_unresolved_color_function() {
-      self.sizing.note_current_color_read();
-      style.inherited_data_mut().color = ColorInput::Value(current_color);
+      self.cascade_sizing().note_host_reads(HostReads {
+        color: true,
+        fonts: false,
+      });
     }
-    let resolved = ResolvedStyle {
-      resources: Rc::clone(&self.resources),
-      style,
-      sizing,
-      current_color,
-    };
+    let resolved = ResolvedStyle::new(self, style, sizing, current_color);
 
     (resolved, declarations.inherits_explicitly())
   }
@@ -416,7 +409,7 @@ impl BoxStyle {
     style: &ComputedStyle,
     animations: &ElementAnimations<'_>,
   ) -> Vec<(String, String)> {
-    let sizing = self.child_sizing(style, &self.sizing, false);
+    let sizing = self.child_sizing(style, self.cascade_sizing(), false);
 
     animations.custom_properties(style, &sizing, self.child_current_color(style, &sizing))
   }
@@ -432,22 +425,27 @@ impl BoxStyle {
     phase: usize,
   ) {
     match phase {
-      0 => animations.apply(style, longhands, &self.sizing, self.current_color),
+      0 => animations.apply(
+        style,
+        longhands,
+        self.cascade_sizing(),
+        self.current_color(),
+      ),
       1 => {
         let sizing = self
-          .sizing
+          .cascade_sizing()
           .clone()
           .with_color_scheme(self.used_color_scheme(style));
 
-        animations.apply(style, longhands, &sizing, self.current_color);
+        animations.apply(style, longhands, &sizing, self.current_color());
       }
       _ => {
-        let sizing = self.child_sizing(style, &self.sizing, false);
+        let sizing = self.child_sizing(style, self.cascade_sizing(), false);
         let current_color = self.child_current_color(style, &sizing);
 
         animations.apply(style, longhands, &sizing, current_color);
         if sizing.container_read.get() {
-          self.sizing.container_read.set(true);
+          self.cascade_sizing().container_read.set(true);
         }
       }
     }
@@ -458,7 +456,7 @@ impl BoxStyle {
     style
       .inherited_data
       .color_scheme
-      .used(self.sizing.viewport.color_scheme)
+      .used(self.cascade_sizing().viewport.color_scheme)
   }
 
   /// The `currentColor` of a child with `style` resolving against `sizing`.
@@ -467,7 +465,7 @@ impl BoxStyle {
       .inherited_data
       .color
       .resolve_color_value(sizing.color_scheme)
-      .resolve(self.current_color)
+      .resolve(self.current_color())
   }
 
   /// The sizing a child with `style` resolves against. Its font size resolves in
@@ -480,7 +478,11 @@ impl BoxStyle {
   ) -> SizingContext {
     // Only the initial context has no root cap height yet. It has read no font, so the top node's
     // `cap` and `rcap` read the initial font here, before any length resolves.
-    let initial_cap = self.sizing.root_cap.is_none().then(|| self.initial_cap());
+    let initial_cap = self
+      .cascade_sizing()
+      .root_cap
+      .is_none()
+      .then(|| self.initial_cap());
     let initial_basis = initial_cap.map(|cap| SizingContext {
       cap,
       root_cap: Some(cap),
@@ -513,14 +515,14 @@ impl BoxStyle {
       LineHeight::Normal => metrics.map_or(font_size, PrimaryFontMetrics::line_spacing),
       _ => 0.0,
     };
-    let mut sizing = self.sizing.with_font_metrics(
+    let mut sizing = self.cascade_sizing().with_font_metrics(
       font_size,
       self
-        .sizing
+        .cascade_sizing()
         .root_font_size
         .or_else(|| is_document_root.then_some(font_size)),
-      self.sizing.line_height,
-      self.sizing.root_line_height,
+      self.cascade_sizing().line_height,
+      self.cascade_sizing().root_line_height,
       FontUnits { ch, ex, cap },
     );
     // A tree built in code has no `<html>` root, so `rcap` reads the initial font at the
@@ -546,7 +548,9 @@ impl BoxStyle {
 
   /// The cap height of the font the initial style selects at the viewport's font size.
   fn initial_cap(&self) -> f32 {
-    let font_size = self.sizing.to_device(self.sizing.viewport.font_size);
+    let font_size = self
+      .cascade_sizing()
+      .to_device(self.cascade_sizing().viewport.font_size);
 
     self
       .fallback_list(&ComputedStyle::default(), font_size)
@@ -640,7 +644,7 @@ impl PageContext {
       match_stylesheets_in_containers(
         (tree, root_kind),
         &[stylesheet],
-        parent_context.sizing.viewport,
+        parent_context.cascade_sizing().viewport,
         parent_context.resources.cache().tailwind(),
         None,
         parent_context.style.inherited_language(),

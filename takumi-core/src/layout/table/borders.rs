@@ -71,16 +71,16 @@ impl BorderSource {
       box_data.border_left_style,
     ];
     let widths = [
-      box_data.border_top_width.clone(),
-      box_data.border_right_width.clone(),
-      box_data.border_bottom_width.clone(),
-      box_data.border_left_width.clone(),
+      &box_data.border_top_width,
+      &box_data.border_right_width,
+      &box_data.border_bottom_width,
+      &box_data.border_left_width,
     ];
 
     Self {
       widths: [0, 1, 2, 3].map(|side| {
         if styles[side].is_rendered() {
-          LayoutUnit::from_float(widths[side].to_used_px(&context.sizing))
+          LayoutUnit::from_float(widths[side].to_used_px(context.zoom()))
         } else {
           LayoutUnit::ZERO
         }
@@ -92,7 +92,7 @@ impl BorderSource {
         &surround.border_bottom_color,
         &surround.border_left_color,
       ]
-      .map(|color| color.resolve(context.current_color)),
+      .map(|color| color.resolve(context.current_color())),
     }
   }
 
