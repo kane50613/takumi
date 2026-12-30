@@ -1,21 +1,16 @@
 use std::{array::from_fn, fmt};
 
 use cssparser::{Parser, Token};
-use smallvec::{SmallVec, smallvec};
+use smallvec::SmallVec;
 
 use crate::{
   math::{NEARLY_ZERO, clamp_to_finite, nearly_zero},
-  resources::image_buffer::demultiplied,
-  sort_key::sort_by,
   style::{
-    AbsoluteColor, Color, ColorInput, ColorInterpolationMethod, ColorSpace, FromCss, GradientStop,
-    Length, ParseResult, PositionValue, ResolvedGradientItem, ResolvedGradientStop, SizingContext,
-    StopPosition, ToCss, parse_nested_block, unexpected_token,
+    AbsoluteColor, ColorInput, ColorInterpolationMethod, FromCss, GradientStop, Length,
+    ParseResult, PositionValue, ResolvedGradientItem, SizingContext, StopPosition, ToCss,
+    parse_nested_block, unexpected_token,
   },
 };
-
-const MIN_GRADIENT_LUT_SIZE: usize = 2;
-const MAX_GRADIENT_LUT_SIZE: usize = 8193;
 
 /// [`red_blue_stops`] written as the keywords `red` and `blue`.
 #[cfg(test)]
@@ -42,11 +37,11 @@ pub(crate) fn red_blue_stops(
 ) -> [GradientStop; 2] {
   [
     GradientStop::ColorHint {
-      color: Color([255, 0, 0, 255]).into(),
+      color: crate::style::Color([255, 0, 0, 255]).into(),
       hint: red_hint,
     },
     GradientStop::ColorHint {
-      color: Color([0, 0, 255, 255]).into(),
+      color: crate::style::Color([0, 0, 255, 255]).into(),
       hint: blue_hint,
     },
   ]
@@ -201,448 +196,6 @@ pub(crate) fn write_gradient_css<W: fmt::Write>(
   }
 
   dest.write_char(')')
-}
-
-/// Interpolates two premultiplied colors directly in premultiplied RGBA space.
-fn interpolate_rgba_premultiplied(c1: [u8; 4], c2: [u8; 4], t: f32) -> [u8; 4] {
-  if t <= f32::EPSILON {
-    return c1;
-  }
-
-  if t >= 1.0 - f32::EPSILON {
-    return c2;
-  }
-
-  let mut result = [0u8; 4];
-
-  for i in 0..4 {
-    result[i] = (c1[i] as f32 * (1.0 - t) + c2[i] as f32 * t)
-      .round()
-      .clamp(0.0, 255.0) as u8;
-  }
-
-  [
-    result[0].min(result[3]),
-    result[1].min(result[3]),
-    result[2].min(result[3]),
-    result[3],
-  ]
-}
-
-#[inline(always)]
-fn position_to_sample_index(position: f32, axis_length: f32, lut_size: usize) -> usize {
-  if lut_size <= 1 || axis_length.abs() <= f32::EPSILON {
-    return 0;
-  }
-
-  let max_index = lut_size - 1;
-  ((position.clamp(0.0, axis_length) * max_index as f32 / axis_length).round() as usize)
-    .min(max_index)
-}
-
-fn assign_stop_sample_indices(
-  resolved_stops: &[ResolvedGradientStop],
-  axis_length: f32,
-  lut_size: usize,
-) -> Vec<usize> {
-  if resolved_stops.is_empty() || lut_size == 0 {
-    return Vec::new();
-  }
-
-  let stop_count = resolved_stops.len();
-  let max_index = lut_size - 1;
-  let mut indices = vec![0usize; stop_count];
-  let mut i = 0usize;
-
-  while i < stop_count {
-    let position = resolved_stops[i].position;
-    let preferred = position_to_sample_index(position, axis_length, lut_size);
-    let mut run_end = i + 1;
-    while run_end < stop_count
-      && (resolved_stops[run_end].position - position).abs() <= f32::EPSILON
-    {
-      run_end += 1;
-    }
-
-    let run_len = run_end - i;
-    let run_start_index = preferred.saturating_sub(run_len.saturating_sub(1));
-    for (offset, slot) in indices[i..run_end].iter_mut().enumerate() {
-      let logical_index = run_start_index.saturating_add(offset).min(max_index);
-      let stop_index = i + offset;
-      let lower_bound = stop_index.min(max_index);
-      let upper_bound = max_index.saturating_sub(stop_count - 1 - stop_index);
-      *slot = if lower_bound <= upper_bound {
-        logical_index.clamp(lower_bound, upper_bound)
-      } else {
-        // More stops than LUT slots: uniqueness is impossible; stay in range.
-        logical_index.min(max_index)
-      };
-    }
-
-    i = run_end;
-  }
-
-  for i in 1..stop_count {
-    indices[i] = indices[i]
-      .max(indices[i - 1].saturating_add(1))
-      .min(max_index);
-  }
-
-  for i in (0..stop_count.saturating_sub(1)).rev() {
-    indices[i] = indices[i].min(indices[i + 1].saturating_sub(1));
-  }
-
-  indices
-}
-
-#[inline(always)]
-fn interpolation_position(left_position: f32, right_position: f32, sample_position: f32) -> f32 {
-  let denominator = right_position - left_position;
-  if denominator.abs() < f32::EPSILON {
-    return 0.0;
-  }
-
-  ((sample_position - left_position) / denominator).clamp(0.0, 1.0)
-}
-
-/// Builds a premultiplied gradient LUT, sampling stops along the axis and snapping the stop
-/// positions onto exact entries.
-fn build_lut(
-  resolved_stops: &[ResolvedGradientStop],
-  axis_length: f32,
-  lut_size: usize,
-  interpolation: ColorInterpolationMethod,
-) -> Vec<[u8; 4]> {
-  if lut_size == 0 {
-    return Vec::new();
-  }
-
-  if resolved_stops.len() <= 1 {
-    let color = resolved_stops
-      .first()
-      .map(|s| s.color)
-      .unwrap_or(Color::transparent());
-
-    return vec![color.premultiplied()];
-  }
-
-  let mut left_index = 0usize;
-  let mut right_index = 1usize;
-  let sample_step = if lut_size <= 1 {
-    0.0
-  } else {
-    axis_length / (lut_size - 1) as f32
-  };
-
-  let mut write_sample = |sample_index: usize| -> [u8; 4] {
-    let position_px = sample_index as f32 * sample_step;
-
-    while right_index < resolved_stops.len() && resolved_stops[right_index].position <= position_px
-    {
-      left_index = right_index;
-      right_index += 1;
-    }
-
-    if right_index >= resolved_stops.len() {
-      return resolved_stops[left_index].color.premultiplied();
-    }
-
-    let left_stop = &resolved_stops[left_index];
-    let right_stop = &resolved_stops[right_index];
-    if left_stop.color == right_stop.color {
-      return left_stop.color.premultiplied();
-    }
-
-    let t = interpolation_position(left_stop.position, right_stop.position, position_px);
-    if interpolation.color_space == ColorSpace::Srgb {
-      return interpolate_rgba_premultiplied(
-        left_stop.color.premultiplied(),
-        right_stop.color.premultiplied(),
-        t,
-      );
-    }
-
-    Color::from_color4f(interpolation.mix(
-      left_stop.color.to_color4f(),
-      right_stop.color.to_color4f(),
-      t,
-    ))
-    .premultiplied()
-  };
-
-  let mut lut: Vec<[u8; 4]> = (0..lut_size).map(&mut write_sample).collect();
-  // A stop past either end of the axis shapes the samples but has no entry of its own.
-  let on_axis: Vec<ResolvedGradientStop> = resolved_stops
-    .iter()
-    .filter(|stop| (0.0..=axis_length).contains(&stop.position))
-    .cloned()
-    .collect();
-  let stop_indices = assign_stop_sample_indices(&on_axis, axis_length, lut.len());
-
-  for (stop, &sample_index) in on_axis.iter().zip(&stop_indices) {
-    lut[sample_index] = stop.color.premultiplied();
-  }
-
-  lut
-}
-
-/// Stops sampled from a gradient's colour LUT, enough that a consumer interpolating in sRGB
-/// matches another interpolation colour space such as Oklab.
-const SRGB_SAMPLED_STOPS: usize = 64;
-
-/// Gradient spread method.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum SpreadMethod {
-  /// Clamp to the edge stops.
-  Pad,
-  /// Mirror-repeat.
-  Reflect,
-  /// Repeat.
-  Repeat,
-}
-
-/// A gradient stop in straight sRGB, placed along the gradient from 0 to 1.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct SrgbStop {
-  /// Where the stop sits, from 0 to 1.
-  pub offset: f32,
-  /// The stop's colour.
-  pub color: Color,
-}
-
-impl SrgbStop {
-  /// `stops` placed by their position within `span` from `base`, clamped to 0..1.
-  pub fn spanned(stops: &[ResolvedGradientStop], base: f32, span: f32) -> Vec<Self> {
-    let span = span.max(1e-6);
-
-    stops
-      .iter()
-      .map(|stop| Self {
-        offset: ((stop.position - base) / span).clamp(0.0, 1.0),
-        color: stop.color,
-      })
-      .collect()
-  }
-
-  /// Evenly spaced samples of the gradient's colours along `axis_length`, baking
-  /// `interpolation` into stops a consumer can interpolate in sRGB. Hard stops stay exact.
-  pub fn sampled(
-    resolved: &[ResolvedGradientStop],
-    axis_length: f32,
-    interpolation: ColorInterpolationMethod,
-  ) -> Vec<Self> {
-    let lut = ColorLut::new(
-      resolved,
-      axis_length.max(1e-6),
-      SRGB_SAMPLED_STOPS,
-      interpolation,
-    );
-    let lut = lut.colors();
-
-    if lut.len() <= 1 {
-      return Self::spanned(resolved, 0.0, axis_length);
-    }
-
-    let span = axis_length.max(1e-6);
-    let cell = 1.0 / (lut.len() - 1) as f32;
-    // Hard stops: adjacent resolved stops with (near-)equal positions.
-    let hard_stops: Vec<(f32, Color, Color)> = resolved
-      .windows(2)
-      .filter(|pair| {
-        (pair[1].position - pair[0].position).abs() <= 1e-3
-          && (0.0..=span).contains(&pair[0].position)
-      })
-      .map(|pair| (pair[0].position / span, pair[0].color, pair[1].color))
-      .collect();
-    let mut stops: Vec<Self> = lut
-      .iter()
-      .enumerate()
-      .filter_map(|(index, &premultiplied)| {
-        let offset = index as f32 / (lut.len() - 1) as f32;
-        // Drop samples that straddle a hard stop; the injected pair covers it.
-        let straddles = hard_stops
-          .iter()
-          .any(|(boundary, ..)| (offset - boundary).abs() < cell);
-        (!straddles).then(|| Self {
-          offset,
-          color: Color(demultiplied(premultiplied)),
-        })
-      })
-      .collect();
-
-    for (boundary, before, after) in hard_stops {
-      stops.push(Self {
-        offset: boundary,
-        color: before,
-      });
-      stops.push(Self {
-        offset: boundary,
-        color: after,
-      });
-    }
-    sort_by(&mut stops, |a, b| a.offset.total_cmp(&b.offset));
-    stops
-  }
-}
-
-/// Precomputed premultiplied gradient samples.
-#[derive(Debug, Clone, Default)]
-pub struct ColorLut {
-  colors: Vec<[u8; 4]>,
-}
-
-impl ColorLut {
-  /// Samples `stops` along the axis into `size` entries, snapping stop positions onto exact
-  /// entries.
-  pub fn new(
-    stops: &[ResolvedGradientStop],
-    axis_length: f32,
-    size: usize,
-    interpolation: ColorInterpolationMethod,
-  ) -> Self {
-    Self {
-      colors: build_lut(stops, axis_length, size, interpolation),
-    }
-  }
-
-  /// The entries.
-  pub fn colors(&self) -> &[[u8; 4]] {
-    &self.colors
-  }
-
-  /// Number of entries.
-  pub fn len(&self) -> usize {
-    self.colors.len()
-  }
-
-  /// Whether the table has no entries.
-  pub fn is_empty(&self) -> bool {
-    self.colors.is_empty()
-  }
-
-  /// The entry at `index`.
-  #[inline(always)]
-  pub fn sample(&self, index: usize) -> [u8; 4] {
-    self.colors[index]
-  }
-}
-
-/// The stop run a LUT samples.
-pub(crate) struct LutAxis {
-  pub(crate) repeating: bool,
-  /// First resolved stop position, the repeating origin.
-  pub(crate) repeat_start: f32,
-  pub(crate) repeat_period: f32,
-  /// The length the LUT covers.
-  pub(crate) length: f32,
-  pub(crate) stops: SmallVec<[ResolvedGradientStop; 4]>,
-}
-
-impl LutAxis {
-  pub(crate) fn new(
-    repeating: bool,
-    stops: SmallVec<[ResolvedGradientStop; 4]>,
-    axis_length: f32,
-  ) -> Self {
-    if repeating && let (Some(first), Some(last)) = (stops.first(), stops.last()) {
-      let repeat_start = first.position;
-      let repeat_period = (last.position - first.position).max(0.0);
-      if repeat_period > 1e-6 {
-        let shifted = stops
-          .iter()
-          .map(|stop| ResolvedGradientStop {
-            color: stop.color,
-            position: stop.position - repeat_start,
-          })
-          .collect();
-        return Self {
-          repeating: true,
-          repeat_start,
-          repeat_period,
-          length: repeat_period,
-          stops: shifted,
-        };
-      }
-
-      // Coincident repeating stops make a solid image of the last stop's colour, as Blink's
-      // `NormalizeAndAddStops` has them.
-      return Self {
-        repeating: false,
-        repeat_start: 0.0,
-        repeat_period: 0.0,
-        length: axis_length,
-        stops: smallvec![ResolvedGradientStop {
-          color: last.color,
-          position: 0.0,
-        }],
-      };
-    }
-
-    Self {
-      repeating: false,
-      repeat_start: 0.0,
-      repeat_period: 0.0,
-      length: axis_length,
-      stops,
-    }
-  }
-
-  /// A LUT size that covers `visible_samples` and the tightest stop interval.
-  pub(crate) fn lut_size_covering(&self, visible_samples: usize) -> usize {
-    let visible_samples = visible_samples.max(MIN_GRADIENT_LUT_SIZE);
-
-    let min_interval = self
-      .stops
-      .windows(2)
-      .map(|stops| stops[1].position - stops[0].position)
-      .filter(|interval| *interval > f32::EPSILON)
-      .fold(f32::INFINITY, f32::min);
-
-    let segment_aware_size = if min_interval.is_finite() {
-      ((self.length / min_interval).ceil() as usize)
-        .saturating_add(self.stops.len())
-        .saturating_add(1)
-        .max(MIN_GRADIENT_LUT_SIZE)
-    } else {
-      self
-        .stops
-        .len()
-        .saturating_add(1)
-        .max(MIN_GRADIENT_LUT_SIZE)
-    };
-
-    let size = visible_samples
-      .max(segment_aware_size)
-      .max(self.stops.len().saturating_mul(2))
-      .max(MIN_GRADIENT_LUT_SIZE);
-    size.min(MAX_GRADIENT_LUT_SIZE)
-  }
-
-  pub(crate) fn lut(&self, size: usize, interpolation: ColorInterpolationMethod) -> ColorLut {
-    ColorLut::new(&self.stops, self.length, size, interpolation)
-  }
-}
-
-impl ResolvedGradientStop {
-  /// Resolves stop positions to pixels along the axis, filling unspecified ones, with each color
-  /// hint replaced as [`ResolvedGradientItem::replace_hints`] replaces it.
-  pub fn resolve(
-    stops: &[GradientStop],
-    axis_size_px: f32,
-    sizing: &SizingContext,
-    current_color: AbsoluteColor,
-    interpolation: ColorInterpolationMethod,
-  ) -> SmallVec<[Self; 4]> {
-    let items = ResolvedGradientItem::resolve(stops, axis_size_px, sizing, current_color);
-
-    ResolvedGradientItem::replace_hints(&items, interpolation)
-      .into_iter()
-      .map(|(offset, color)| ResolvedGradientStop {
-        color: Color::from_color4f(color),
-        position: offset * axis_size_px,
-      })
-      .collect()
-  }
 }
 
 impl StopPosition {
@@ -868,9 +421,32 @@ impl ResolvedGradientItem {
 mod tests {
   use super::*;
   use crate::{
-    style::{Color, FromCssStr, HueDirection, Length, LinearGradient, StopPosition},
+    style::{Color, FromCssStr, Length, LinearGradient, StopPosition},
     viewport::Viewport,
   };
+
+  #[derive(Debug, Clone, PartialEq)]
+  struct ResolvedStop {
+    color: Color,
+    position: f32,
+  }
+
+  fn resolve(
+    stops: &[GradientStop],
+    length: f32,
+    sizing: &SizingContext,
+    interpolation: ColorInterpolationMethod,
+  ) -> Vec<ResolvedStop> {
+    let items = ResolvedGradientItem::resolve(stops, length, sizing, Color::black().into());
+
+    ResolvedGradientItem::replace_hints(&items, interpolation)
+      .into_iter()
+      .map(|(offset, color)| ResolvedStop {
+        color: Color::from_color4f(color),
+        position: offset * length,
+      })
+      .collect()
+  }
 
   #[test]
   fn test_resolve_stops_along_axis() {
@@ -897,17 +473,16 @@ mod tests {
 
     assert!(width.is_some());
 
-    let resolved = ResolvedGradientStop::resolve(
+    let resolved = resolve(
       &stops,
       width.unwrap_or_default() as f32,
       &sizing,
-      Color::black().into(),
       ColorInterpolationMethod::LEGACY,
     );
 
     assert_eq!(
       resolved[0],
-      ResolvedGradientStop {
+      ResolvedStop {
         color: Color([255, 0, 0, 255]),
         position: 10.0,
       },
@@ -915,7 +490,7 @@ mod tests {
 
     assert_eq!(
       resolved[1],
-      ResolvedGradientStop {
+      ResolvedStop {
         color: Color([0, 255, 0, 255]),
         position: 20.0,
       },
@@ -923,7 +498,7 @@ mod tests {
 
     assert_eq!(
       resolved[2],
-      ResolvedGradientStop {
+      ResolvedStop {
         color: Color([0, 0, 255, 255]),
         position: 20.0,
       },
@@ -951,26 +526,25 @@ mod tests {
       .viewport(Viewport::new((40, 40)))
       .build();
 
-    let resolved = ResolvedGradientStop::resolve(
+    let resolved = resolve(
       &stops,
       sizing.viewport.size.width.unwrap_or_default() as f32,
       &sizing,
-      Color::black().into(),
       ColorInterpolationMethod::LEGACY,
     );
 
     assert_eq!(
       resolved.as_slice(),
       &[
-        ResolvedGradientStop {
+        ResolvedStop {
           color: Color([255, 0, 0, 255]),
           position: 0.0,
         },
-        ResolvedGradientStop {
+        ResolvedStop {
           color: Color([0, 255, 0, 255]),
           position: sizing.viewport.size.width.unwrap_or_default() as f32 / 2.0,
         },
-        ResolvedGradientStop {
+        ResolvedStop {
           color: Color([0, 0, 255, 255]),
           position: sizing.viewport.size.width.unwrap_or_default() as f32,
         },
@@ -978,19 +552,13 @@ mod tests {
     );
   }
 
-  fn resolve_on_100px(css: &str) -> SmallVec<[ResolvedGradientStop; 4]> {
+  fn resolve_on_100px(css: &str) -> Vec<ResolvedStop> {
     let gradient = LinearGradient::from_css_str(css).unwrap_or_else(|_| panic!("{css}"));
     let sizing = SizingContext::builder()
       .viewport(Viewport::new((100, 100)))
       .build();
 
-    ResolvedGradientStop::resolve(
-      &gradient.stops,
-      100.0,
-      &sizing,
-      Color::black().into(),
-      gradient.interpolation,
-    )
+    resolve(&gradient.stops, 100.0, &sizing, gradient.interpolation)
   }
 
   /// Blink mixes a hint's stops in sRGB unless the author wrote a method, even where modern colors
@@ -1027,7 +595,7 @@ mod tests {
     );
   }
 
-  fn grays(stops: &[ResolvedGradientStop]) -> Vec<(f32, u8)> {
+  fn grays(stops: &[ResolvedStop]) -> Vec<(f32, u8)> {
     stops
       .iter()
       .map(|stop| ((stop.position * 1000.0).round() / 1000.0, stop.color.0[0]))
@@ -1098,196 +666,5 @@ mod tests {
     assert_eq!(oklch.len(), 11);
     assert_eq!(srgb[3].color, Color([128, 0, 128, 255]));
     assert_ne!(oklch[3].color, srgb[3].color);
-  }
-
-  #[test]
-  fn test_adaptive_lut_size_grows_for_tight_stop_clusters() {
-    let resolved = [
-      ResolvedGradientStop {
-        color: Color([255, 0, 0, 255]),
-        position: 0.0,
-      },
-      ResolvedGradientStop {
-        color: Color([0, 255, 0, 255]),
-        position: 0.25,
-      },
-      ResolvedGradientStop {
-        color: Color([0, 0, 255, 255]),
-        position: 256.0,
-      },
-    ];
-
-    let size =
-      LutAxis::new(false, resolved.iter().cloned().collect(), 256.0).lut_size_covering(513);
-
-    assert!(size > 1025);
-    assert!(size <= MAX_GRADIENT_LUT_SIZE);
-  }
-
-  #[test]
-  fn test_build_color_lut_preserves_hard_stop_transition() {
-    let resolved = [
-      ResolvedGradientStop {
-        color: Color([255, 0, 0, 255]),
-        position: 0.0,
-      },
-      ResolvedGradientStop {
-        color: Color([255, 0, 0, 255]),
-        position: 8.0,
-      },
-      ResolvedGradientStop {
-        color: Color([0, 0, 255, 255]),
-        position: 8.0,
-      },
-      ResolvedGradientStop {
-        color: Color([0, 0, 255, 255]),
-        position: 16.0,
-      },
-    ];
-
-    let lut = ColorLut::new(
-      &resolved,
-      16.0,
-      17,
-      ColorInterpolationMethod {
-        color_space: ColorSpace::Srgb,
-        hue_direction: HueDirection::Shorter,
-        specified: true,
-      },
-    )
-    .colors()
-    .to_vec();
-
-    assert_eq!(lut[7], Color([255, 0, 0, 255]).premultiplied());
-    assert_eq!(lut[8], Color([0, 0, 255, 255]).premultiplied());
-  }
-
-  #[test]
-  fn test_build_color_lut_gives_distinct_samples_to_narrow_interval() {
-    let resolved = [
-      ResolvedGradientStop {
-        color: Color([255, 0, 0, 255]),
-        position: 0.0,
-      },
-      ResolvedGradientStop {
-        color: Color([0, 255, 0, 255]),
-        position: 0.05,
-      },
-      ResolvedGradientStop {
-        color: Color([0, 0, 255, 255]),
-        position: 32.0,
-      },
-    ];
-
-    let lut_size =
-      LutAxis::new(false, resolved.iter().cloned().collect(), 32.0).lut_size_covering(65);
-    let lut = ColorLut::new(
-      &resolved,
-      32.0,
-      lut_size,
-      ColorInterpolationMethod {
-        color_space: ColorSpace::Srgb,
-        hue_direction: HueDirection::Shorter,
-        specified: true,
-      },
-    )
-    .colors()
-    .to_vec();
-    let stop_indices = assign_stop_sample_indices(&resolved, 32.0, lut.len());
-
-    assert!(stop_indices[0] < stop_indices[1]);
-    assert_eq!(lut[stop_indices[0]], resolved[0].color.premultiplied());
-    assert_eq!(lut[stop_indices[1]], resolved[1].color.premultiplied());
-  }
-
-  #[test]
-  fn test_build_color_lut_remains_monotonic_for_even_spacing() {
-    let resolved = [
-      ResolvedGradientStop {
-        color: Color([0, 0, 0, 255]),
-        position: 0.0,
-      },
-      ResolvedGradientStop {
-        color: Color([255, 255, 255, 255]),
-        position: 10.0,
-      },
-    ];
-
-    let lut = ColorLut::new(
-      &resolved,
-      10.0,
-      33,
-      ColorInterpolationMethod {
-        color_space: ColorSpace::Srgb,
-        hue_direction: HueDirection::Shorter,
-        specified: true,
-      },
-    )
-    .colors()
-    .to_vec();
-
-    for pair in lut.windows(2) {
-      assert!(pair[0][0] <= pair[1][0]);
-      assert!(pair[0][1] <= pair[1][1]);
-      assert!(pair[0][2] <= pair[1][2]);
-      assert_eq!(pair[0][3], 255);
-      assert_eq!(pair[1][3], 255);
-    }
-  }
-
-  #[test]
-  fn a_stop_before_the_line_takes_no_sample() {
-    let stop = |color: u32, position: f32| ResolvedGradientStop {
-      color: Color::from_rgb(color),
-      position,
-    };
-    let resolved = [
-      stop(0xff0000, -100.0),
-      stop(0x0000ff, 0.0),
-      stop(0xffffff, 100.0),
-    ];
-    let sampled = SrgbStop::sampled(&resolved, 100.0, ColorInterpolationMethod::LEGACY);
-
-    assert_eq!(sampled[0].offset, 0.0);
-    assert_eq!(sampled[0].color, Color::from_rgb(0x0000ff));
-  }
-
-  fn evenly_spaced_stops(count: usize, axis_length: f32) -> Vec<ResolvedGradientStop> {
-    (0..count)
-      .map(|i| ResolvedGradientStop {
-        color: Color([255, 0, 0, 255]),
-        position: axis_length * i as f32 / (count - 1) as f32,
-      })
-      .collect()
-  }
-
-  #[test]
-  fn assign_stop_sample_indices_survives_more_stops_than_lut() {
-    let stops = evenly_spaced_stops(9000, 256.0);
-    let indices = assign_stop_sample_indices(&stops, 256.0, 8193);
-
-    assert_eq!(indices.len(), 9000);
-    assert!(indices.iter().all(|&idx| idx < 8193));
-  }
-
-  #[test]
-  fn stop_snapping_survives_more_stops_than_lut() {
-    let stops = evenly_spaced_stops(9000, 256.0);
-    let lut = ColorLut::new(&stops, 256.0, 8193, ColorInterpolationMethod::default())
-      .colors()
-      .to_vec();
-
-    assert_eq!(lut.len(), 8193);
-  }
-
-  #[test]
-  fn assign_stop_sample_indices_in_range_is_strictly_increasing() {
-    let stops = evenly_spaced_stops(5, 512.0);
-    let indices = assign_stop_sample_indices(&stops, 512.0, 512);
-
-    assert!(indices.iter().all(|&idx| idx < 512));
-    for pair in indices.windows(2) {
-      assert!(pair[0] < pair[1]);
-    }
   }
 }

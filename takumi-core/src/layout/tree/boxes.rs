@@ -285,10 +285,15 @@ impl<'r> BoxRef<'r> {
   }
 
   /// Every box it lays out, in document order: its children, or for an inline formatting context the
-  /// atomic and out-of-flow boxes in its inline content.
+  /// atomic and out-of-flow boxes in its inline content. Text or a span lays out none, the block
+  /// whose lines hold it does.
   pub(crate) fn laid_out_children(self) -> impl Iterator<Item = Self> {
     let mut next = self.subtree().start + 1;
-    let end = self.subtree().end;
+    let end = if self.flags.contains(BoxFlags::IN_LINES) {
+      next
+    } else {
+      self.subtree().end
+    };
 
     from_fn(move || {
       while next < end {

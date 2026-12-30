@@ -22,6 +22,9 @@ mod pixel_runs;
 /// PNG image data as takumi writes it, shared by `ImageBuffer::encode_png` and the raster backend.
 #[cfg(feature = "png")]
 pub mod png_encoder;
+/// PNG and APNG files as takumi reads them, for `ImageSource` and the PDF writer.
+#[cfg(feature = "png")]
+pub mod png_reader;
 #[cfg(feature = "svg-sizing")]
 pub(crate) mod svg_size;
 /// `@font-face` `unicode-range` coverage

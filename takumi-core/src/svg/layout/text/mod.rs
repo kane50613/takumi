@@ -8,7 +8,10 @@ use std::rc::Rc;
 
 use cssparser::Parser;
 
-use super::{Container, Fill, Scope, Stroke, Styled, SvgLayout};
+use super::{
+  Bounds, Scope, Styled, SvgLayout,
+  paint::{Fill, Stroke},
+};
 use crate::{
   context::BoxStyle,
   layout::{
@@ -65,23 +68,21 @@ fn owner(node: &LayoutBox) -> usize {
 }
 
 impl SvgLayout<'_> {
-  pub(super) fn convert_text(&mut self, text: &Styled, scope: &Scope, parent: &mut Container) {
+  pub(super) fn convert_text(&mut self, text: &Styled, scope: &Scope) -> Bounds {
     self.read(HostReads {
       fonts: true,
       color: false,
     });
     let mut spans = Vec::new();
     let mut builder = BoxBuilder::default();
-    let Some(root) = self.inline(text, scope, None, &mut spans, &mut builder) else {
-      return;
-    };
+    let root = self.inline(text, scope, None, &mut spans, &mut builder)?;
     let boxes = builder.finish(root);
     let root = boxes.root();
     let data = InlineNode::svg_text(root).prepare_layout();
     let mut line = position::Line::default();
-    if let Some(bounds) = line.layout(root, &data, &spans, scope.view_box, &mut self.budget) {
-      self.draw_text(&line.runs, &spans, bounds, parent);
-    }
+    let bounds = line.layout(root, &data, &spans, scope.view_box, &mut self.budget)?;
+
+    self.draw_text(&line.runs, &spans, bounds, scope)
   }
 
   fn inline(

@@ -124,7 +124,9 @@ impl BoxBuilder {
           continue;
         }
         for row in self.children(section).to_vec() {
-          for cell in self.children(row).to_vec() {
+          for index in 0..self.children(row).len() {
+            let cell = self.children(row)[index];
+
             self[cell].context.collapsed_borders = true;
           }
         }

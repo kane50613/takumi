@@ -1,101 +1,71 @@
 //! PNG stills, streamed downscaling, and APNG timelines.
 
-use std::io::Cursor;
-
-use png::{
-  BitDepth, BlendOp, ColorType, Decoder as PngRowDecoder, DecodingError, DisposeOp, FrameControl,
-  Reader as PngReader, Transformations,
-};
-use zlib_rs::crc32::crc32;
-
 use super::{
   DecodeError, DecodeFailure, DecodeResult, DecodeTarget, DetectedImageFormat, Dispose, FrameInfo,
-  ImageLimits, PNG_SIGNATURE, check_dimensions, covers_canvas, fit_to_target, png_chunks,
-  rgba_buffer,
+  ImageLimits, check_dimensions, covers_canvas, fit_to_target, rgba_buffer,
 };
 use crate::resources::{
   image_buffer::{ImageBuffer, premultiply_rgba_in_place},
   image_resampler::StreamResampler,
+  png_reader::{Chunks, Header, PngReader, frame_control},
 };
 
 /// Stream shrinking rows when possible. Interlaced rows require a full canvas.
 pub(crate) fn decode_png(bytes: &[u8], target: Option<DecodeTarget>) -> DecodeResult<ImageBuffer> {
-  let mut reader = png_reader(bytes)?;
-  let info = reader.info();
-  let size = (info.width, info.height);
-  let channels = output_channels(&reader).ok_or(DecodeError::InvalidBuffer)?;
-  if let Some(target) = target.filter(|t| !info.interlaced && t.shrinks(size.0, size.1)) {
+  let mut reader = open(bytes)?;
+  let header = reader.header;
+  let size = (header.width, header.height);
+  let has_alpha = reader.has_alpha();
+
+  if let Some(target) = target.filter(|t| !header.interlaced && t.shrinks(size.0, size.1)) {
+    let colors = reader.colors();
     let mut resampler = StreamResampler::new(size, (target.width, target.height), target.algorithm);
     let mut rgba = vec![0; size.0 as usize * 4];
-    while let Some(row) = reader.next_row().map_err(png_decode_error)? {
-      if channels == 4 {
-        rgba.copy_from_slice(row.data());
-      } else {
-        expand_gray_alpha(row.data(), &mut rgba);
-      }
-      premultiply_rgba_in_place(&mut rgba);
-      resampler.push_row(&rgba);
-    }
+
+    reader
+      .read_rows(&mut |row| {
+        colors.write_rgba(&header, row.samples, &mut rgba);
+        if has_alpha {
+          premultiply_rgba_in_place(&mut rgba);
+        }
+        resampler.push_row(&rgba);
+      })
+      .map_err(png_decode_error)?;
     return resampler.finish().ok_or(DecodeError::InvalidBuffer);
   }
-  let mut pixels = vec![
-    0;
-    reader
-      .output_buffer_size()
+
+  let pixels = reader.read_rgba().map_err(png_decode_error)?;
+  let buffer = if has_alpha {
+    rgba_buffer(pixels, size)?
+  } else {
+    ImageBuffer::from_premultiplied_rgba(pixels, size.0, size.1)
       .ok_or(DecodeError::InvalidBuffer)?
-  ];
-  reader.next_frame(&mut pixels).map_err(png_decode_error)?;
-  if channels == 2 {
-    let mut rgba = vec![0; pixels.len() * 2];
-    expand_gray_alpha(&pixels, &mut rgba);
-    pixels = rgba;
-  }
-  fit_to_target(rgba_buffer(pixels, size)?, target)
+  };
+
+  fit_to_target(buffer, target)
 }
 
 pub(super) fn png_dimensions(bytes: &[u8]) -> DecodeResult<(u32, u32)> {
-  let mut decoder = row_decoder(bytes);
-  let info = decoder.read_header_info().map_err(png_decode_error)?;
+  let (header, _) = Header::read(bytes).map_err(png_decode_error)?;
 
-  Ok((info.width, info.height))
+  Ok((header.width, header.height))
 }
 
-fn png_decode_error(error: DecodingError) -> DecodeError {
-  let cause = match error {
-    DecodingError::IoError(_) => DecodeFailure::Truncated,
-    DecodingError::LimitsExceeded => DecodeFailure::TooLarge,
-    _ => DecodeFailure::Malformed,
-  };
-
+fn png_decode_error(cause: DecodeFailure) -> DecodeError {
   DecodeError::format(DetectedImageFormat::Png, cause)
 }
 
-/// Writes gray-alpha pixels into `rgba` as RGBA, gray repeated in each color channel.
-fn expand_gray_alpha(gray_alpha: &[u8], rgba: &mut [u8]) {
-  for (rgba, &[gray, alpha]) in rgba
-    .as_chunks_mut::<4>()
-    .0
-    .iter_mut()
-    .zip(gray_alpha.as_chunks::<2>().0)
-  {
-    *rgba = [gray, gray, gray, alpha];
-  }
+/// A reader at the first image of a PNG whose canvas fits the decode budget.
+fn open(bytes: &[u8]) -> DecodeResult<PngReader<'_>> {
+  let reader = PngReader::new(bytes).map_err(png_decode_error)?;
+
+  check_dimensions(reader.header.width, reader.header.height)?;
+  Ok(reader)
 }
 
 /// Whether the PNG carries an `acTL` animation control chunk.
 pub(crate) fn is_apng(bytes: &[u8]) -> bool {
-  bytes.starts_with(&PNG_SIGNATURE) && png_chunks(bytes).any(|(id, ..)| &id == b"acTL")
-}
-
-/// The CRC a PNG chunk of type `id` holding `data` carries.
-fn chunk_crc(id: &[u8; 4], data: &[u8]) -> u32 {
-  crc32(crc32(0, id), data)
-}
-
-fn apng_dimensions(bytes: &[u8]) -> DecodeResult<(u32, u32)> {
-  let reader = png_reader(bytes)?;
-  let info = reader.info();
-  Ok((info.width, info.height))
+  Chunks::new(bytes).is_some_and(|mut chunks| chunks.any(|chunk| chunk.id == *b"acTL"))
 }
 
 /// Per-frame delays in milliseconds, in stream order, read from the `fcTL` chunks without decoding
@@ -104,218 +74,93 @@ pub(crate) fn apng_frame_infos(
   bytes: &[u8],
   limits: ImageLimits,
 ) -> DecodeResult<Box<[FrameInfo]>> {
-  let (width, height) = apng_dimensions(bytes)?;
-  let frame_limit = limits.frame_count(width, height)?;
+  let header = open(bytes)?.header;
+  let mut limit = limits.frame_count(header.width, header.height)?;
   let mut frames = Vec::new();
 
-  let mut declared_frames = usize::MAX;
+  for chunk in Chunks::new(bytes).into_iter().flatten() {
+    match &chunk.id {
+      // `PngReader` stops after the frames `acTL` declares.
+      b"acTL" => {
+        let declared = chunk
+          .data
+          .first_chunk()
+          .map_or(0, |count| u32::from_be_bytes(*count));
 
-  for (id, data, _) in png_chunks(bytes) {
-    if &id == b"acTL" {
-      // The png crate's reader stops after the frames `acTL` declares.
-      declared_frames = data.get(..4).map_or(0, |count| {
-        u32::from_be_bytes([count[0], count[1], count[2], count[3]]) as usize
-      });
-      continue;
-    }
-    if &id != b"fcTL" {
-      continue;
-    }
-    if frames.len() >= frame_limit.min(declared_frames) {
-      break;
-    }
-
-    let Some(control) = frame_control(data) else {
-      break;
-    };
-
-    frames.push(FrameInfo {
-      rect: (
-        control.x_offset,
-        control.y_offset,
-        control.width,
-        control.height,
-      ),
-      duration_ms: apng_delay_ms(control.delay_num, control.delay_den),
-      blends: control.blend_op == BlendOp::Over,
-      dispose: match control.dispose_op {
-        DisposeOp::None => Dispose::Keep,
-        DisposeOp::Background => Dispose::Background,
-        DisposeOp::Previous => Dispose::Previous,
+        limit = limit.min(declared as usize);
+      }
+      b"fcTL" if frames.len() < limit => match frame_control(chunk.data) {
+        Some(frame) => frames.push(frame),
+        None => break,
       },
-    });
+      b"fcTL" => break,
+      _ => {}
+    }
   }
 
   Ok(frames.into())
 }
 
-/// An `fcTL` chunk: sequence, width, height, x, y, delay numerator, delay denominator, dispose op,
-/// and blend op, or none when it is not exactly 26 bytes or names an op APNG does not define,
-/// which the png crate's reader rejects too.
-fn frame_control(data: &[u8]) -> Option<FrameControl> {
-  let control: &[u8; 26] = data.try_into().ok()?;
-  let read_32 = |offset: usize| {
-    u32::from_be_bytes([
-      control[offset],
-      control[offset + 1],
-      control[offset + 2],
-      control[offset + 3],
-    ])
-  };
+/// Whether frame `index` and every chunk before it, up to the next `fcTL`, are undamaged and in
+/// sequence, and each `fcTL` on the way has image data of its own.
+fn is_sound_up_to(bytes: &[u8], index: usize) -> bool {
+  let mut controls = 0_usize;
+  let mut awaits_data = false;
+  let mut sequence = 0_u32;
 
-  Some(FrameControl {
-    sequence_number: read_32(0),
-    width: read_32(4),
-    height: read_32(8),
-    x_offset: read_32(12),
-    y_offset: read_32(16),
-    delay_num: u16::from_be_bytes([control[20], control[21]]),
-    delay_den: u16::from_be_bytes([control[22], control[23]]),
-    dispose_op: DisposeOp::from_u8(control[24])?,
-    blend_op: BlendOp::from_u8(control[25])?,
-  })
-}
+  for chunk in Chunks::new(bytes).into_iter().flatten() {
+    let control = chunk.id == *b"fcTL";
 
-/// An `fcTL` delay fraction in milliseconds.
-fn apng_delay_ms(numerator: u16, denominator: u16) -> u32 {
-  let denominator = if denominator == 0 { 100 } else { denominator };
-  ((numerator as u64 * 1000) / denominator as u64).max(1) as u32
-}
-
-/// A row decoder expanding every pixel format to 8-bit samples with alpha.
-fn row_decoder(bytes: &[u8]) -> PngRowDecoder<Cursor<&[u8]>> {
-  let mut decoder = PngRowDecoder::new(Cursor::new(bytes));
-
-  decoder.set_transformations(
-    Transformations::EXPAND | Transformations::STRIP_16 | Transformations::ALPHA,
-  );
-  decoder
-}
-
-/// Samples per output pixel: 4 for RGBA, 2 for gray-alpha, `None` for anything else.
-fn output_channels(reader: &PngReader<Cursor<&[u8]>>) -> Option<usize> {
-  match reader.output_color_type() {
-    (ColorType::Rgba, BitDepth::Eight) => Some(4),
-    (ColorType::GrayscaleAlpha, BitDepth::Eight) => Some(2),
-    _ => None,
-  }
-}
-
-fn png_reader(bytes: &[u8]) -> DecodeResult<PngReader<Cursor<&[u8]>>> {
-  let reader = row_decoder(bytes).read_info().map_err(png_decode_error)?;
-  let info = reader.info();
-  check_dimensions(info.width, info.height)?;
-
-  Ok(reader)
-}
-
-/// Frame `index` of an APNG and its control, inflating no other frame: Blink's `PNGImageReader`
-/// likewise feeds a fresh decoder the frame's chunks as `IDAT`, behind an `IHDR` of its size.
-fn apng_subframe(
-  bytes: &[u8],
-  (canvas_width, canvas_height): (u32, u32),
-  index: usize,
-) -> Option<(FrameControl, Vec<u8>, usize)> {
-  let mut header = None;
-  let mut palette_chunks = Vec::new();
-  let mut seen_image_data = false;
-  let mut frames_seen = 0_usize;
-  let mut frame = None;
-  let mut image_data = Vec::new();
-
-  let mut next_sequence = 0_u32;
-
-  for (id, data, crc) in png_chunks(bytes) {
-    // A full replay rejects a damaged chunk or an APNG chunk out of sequence, so this path must
-    // too.
-    if crc != chunk_crc(&id, data) {
-      return None;
+    if !chunk.is_intact() || (control && awaits_data) {
+      return false;
     }
-    if matches!(&id, b"fcTL" | b"fdAT") {
-      if data.get(..4)? != next_sequence.to_be_bytes() {
-        return None;
+    if control || chunk.id == *b"fdAT" {
+      if !chunk.data.starts_with(&sequence.to_be_bytes()) {
+        return false;
       }
-      next_sequence += 1;
+      sequence += 1;
     }
-
-    match &id {
-      b"IHDR" => header = Some(data),
-      b"PLTE" | b"tRNS" if !seen_image_data => palette_chunks.push((id, data)),
-      b"fcTL" if frame.is_some() => break,
-      b"fcTL" => {
-        if frames_seen == index {
-          frame = Some(frame_control(data)?);
-        }
-        frames_seen += 1;
-      }
-      b"IDAT" => {
-        seen_image_data = true;
-        if frame.is_some() {
-          image_data.extend_from_slice(data);
-        }
-      }
-      b"fdAT" if frame.is_some() => image_data.extend_from_slice(data.get(4..)?),
-      b"IEND" => break,
-      _ => {}
+    controls += usize::from(control);
+    if controls > index + 1 || chunk.id == *b"IEND" {
+      break;
     }
+    awaits_data = control || (awaits_data && !matches!(&chunk.id, b"IDAT" | b"fdAT"));
   }
-
-  let frame = frame?;
-  let header = header.filter(|header| header.len() == 13)?;
-
-  if frame.width == 0
-    || frame.height == 0
-    || frame.x_offset.checked_add(frame.width)? > canvas_width
-    || frame.y_offset.checked_add(frame.height)? > canvas_height
-  {
-    return None;
-  }
-
-  let mut frame_header = [0; 13];
-  frame_header[..4].copy_from_slice(&frame.width.to_be_bytes());
-  frame_header[4..8].copy_from_slice(&frame.height.to_be_bytes());
-  frame_header[8..].copy_from_slice(&header[8..]);
-
-  let mut stream = PNG_SIGNATURE.to_vec();
-  for (id, data) in [(*b"IHDR", &frame_header[..])]
-    .into_iter()
-    .chain(palette_chunks)
-    .chain([(*b"IDAT", &image_data[..]), (*b"IEND", &[][..])])
-  {
-    stream.extend_from_slice(&u32::try_from(data.len()).ok()?.to_be_bytes());
-    stream.extend_from_slice(&id);
-    stream.extend_from_slice(data);
-    stream.extend_from_slice(&chunk_crc(&id, data).to_be_bytes());
-  }
-
-  let mut reader = row_decoder(&stream).read_info().ok()?;
-  let channels = output_channels(&reader)?;
-  let mut subframe = vec![0; reader.output_buffer_size()?];
-
-  reader.next_frame(&mut subframe).ok()?;
-  Some((frame, subframe, channels))
+  true
 }
 
-/// Decodes frame `index` alone, on a cleared canvas.
+/// Decodes frame `index` alone, on a cleared canvas, inflating no other frame.
 pub(crate) fn decode_apng_frame_alone(
   bytes: &[u8],
   index: usize,
   target: Option<DecodeTarget>,
 ) -> Option<ImageBuffer> {
-  let size = apng_dimensions(bytes).ok()?;
-  let (frame, pixels, channels) = apng_subframe(bytes, size, index)?;
-  if channels == 4
-    && frame.blend_op == BlendOp::Source
-    && covers_canvas(
-      (frame.x_offset, frame.y_offset, frame.width, frame.height),
-      size,
-    )
-  {
+  // A replay may stop at a damaged chunk, so a frame behind one is not decoded alone.
+  if !is_sound_up_to(bytes, index) {
+    return None;
+  }
+
+  let mut reader = open(bytes).ok()?;
+  let size = (reader.header.width, reader.header.height);
+  let mut left = index;
+
+  // A default image without a control is no frame.
+  while reader.frame.is_none() || left > 0 {
+    left -= usize::from(reader.frame.is_some());
+    reader.next_frame().ok()?;
+  }
+
+  let frame = reader.frame?;
+  let pixels = reader.read_rgba().ok()?;
+
+  if !frame.blends && covers_canvas(frame.rect, size) {
     return fit_to_target(rgba_buffer(pixels, size).ok()?, target).ok();
   }
+
   let mut canvas = Canvas::new(size);
-  canvas.draw(frame, &pixels, channels, true);
-  fit_to_target(rgba_buffer(canvas.pixels, size).ok()?, target).ok()
+
+  canvas.draw(frame, &pixels, true);
+  canvas.finish(target).ok()
 }
 
 /// Replay just far enough to display the requested frame. Earlier frames only
@@ -326,34 +171,32 @@ pub(crate) fn decode_apng_frame(
   index: usize,
   target: Option<DecodeTarget>,
 ) -> DecodeResult<Option<ImageBuffer>> {
-  let mut reader = png_reader(bytes)?;
-  let size = (reader.info().width, reader.info().height);
-  let channels = output_channels(&reader).ok_or(DecodeError::InvalidBuffer)?;
+  let mut reader = open(bytes)?;
+  let size = (reader.header.width, reader.header.height);
+
   if index >= limits.frame_count(size.0, size.1)? {
     return Ok(None);
   }
+
   let mut canvas = Canvas::new(size);
-  let mut pixels = Vec::new();
   let mut current = 0;
+
   // The default image may precede the first animation frame.
   for read in 0..=index + 1 {
-    if read > 0 && reader.next_frame_info().is_err() {
+    if read > 0 && reader.next_frame().is_err() {
       break;
     }
-    let Some(len) = reader.output_buffer_size() else {
-      break;
+
+    let pixels = match reader.read_rgba() {
+      Ok(pixels) => pixels,
+      Err(error) if read == 0 => return Err(png_decode_error(error)),
+      Err(_) => break,
     };
-    pixels.resize(len, 0);
-    if let Err(error) = reader.next_frame(&mut pixels) {
-      if read == 0 {
-        return Err(png_decode_error(error));
-      }
-      break;
-    }
-    if let Some(frame) = reader.info().frame_control {
-      canvas.draw(frame, &pixels, channels, current == index);
+
+    if let Some(frame) = reader.frame {
+      canvas.draw(frame, &pixels, current == index);
       if current == index {
-        return fit_to_target(rgba_buffer(canvas.pixels, size)?, target).map(Some);
+        return canvas.finish(target).map(Some);
       }
       current += 1;
     }
@@ -369,43 +212,37 @@ struct Canvas {
 impl Canvas {
   fn new(size: (u32, u32)) -> Self {
     Self {
-      pixels: vec![0; (size.0 * size.1 * 4) as usize],
+      pixels: vec![0; size.0 as usize * size.1 as usize * 4],
       size,
     }
   }
 
-  fn draw(&mut self, frame: FrameControl, pixels: &[u8], channels: usize, display: bool) {
-    if !display && frame.dispose_op == DisposeOp::Previous {
+  /// Draws a frame to `display`, or what it leaves behind for the frames after it.
+  fn draw(&mut self, frame: FrameInfo, pixels: &[u8], display: bool) {
+    if !display && frame.dispose == Dispose::Previous {
       return;
     }
-    let (width, height) = self.size;
-    let rows = frame.height.min(height.saturating_sub(frame.y_offset));
-    let columns = frame.width.min(width.saturating_sub(frame.x_offset)) as usize;
-    for row in 0..rows {
-      let start = ((frame.y_offset + row) * width + frame.x_offset) as usize * 4;
-      let target = &mut self.pixels[start..][..columns * 4];
-      if !display && frame.dispose_op == DisposeOp::Background {
+
+    let (x, y, width, _) = frame.rect;
+    let stride = self.size.0 as usize * 4;
+    let columns = width as usize * 4;
+    let start = y as usize * stride + x as usize * 4;
+
+    for (row, source) in pixels.chunks_exact(columns).enumerate() {
+      let target = &mut self.pixels[start + row * stride..][..columns];
+
+      if !display && frame.dispose == Dispose::Background {
         target.fill(0);
-        continue;
-      }
-      let offset = row as usize * frame.width as usize * channels;
-      let source = &pixels[offset..][..columns * channels];
-      match (channels, frame.blend_op) {
-        (4, BlendOp::Source) => target.copy_from_slice(source),
-        (4, BlendOp::Over) => blend_row_over(target.as_chunks_mut().0, source.as_chunks().0),
-        (_, BlendOp::Source) => expand_gray_alpha(source, target),
-        (_, BlendOp::Over) => {
-          for (target, &[gray, alpha]) in target
-            .as_chunks_mut()
-            .0
-            .iter_mut()
-            .zip(source.as_chunks().0)
-          {
-            blend_over(target, [gray, gray, gray, alpha]);
-          }
-        }
+      } else if frame.blends {
+        blend_row_over(target.as_chunks_mut().0, source.as_chunks().0);
+      } else {
+        target.copy_from_slice(source);
       }
     }
+  }
+
+  fn finish(self, target: Option<DecodeTarget>) -> DecodeResult<ImageBuffer> {
+    fit_to_target(rgba_buffer(self.pixels, self.size)?, target)
   }
 }
 
@@ -450,11 +287,15 @@ fn blend_over(target: &mut [u8; 4], source: [u8; 4]) {
 
 #[cfg(test)]
 mod tests {
-  use super::*;
-  use crate::resources::image_resampler::resample_premultiplied;
+  use png::{BitDepth, ColorType};
 
+  use super::*;
   use crate::{
-    resources::image_decoder::{decode_bitmap_scaled, decode_image},
+    resources::{
+      image_decoder::{PNG_SIGNATURE, decode_bitmap_scaled, decode_image},
+      image_resampler::resample_premultiplied,
+      png_reader::chunk_crc,
+    },
     style::ImageScalingAlgorithm,
   };
 
@@ -554,6 +395,21 @@ mod tests {
   }
 
   #[test]
+  fn opaque_rgb_rows_end_with_a_complete_pixel() {
+    for width in 1..=9 {
+      let bytes = encode((width, 2), ColorType::Rgb, |x, y| {
+        vec![x as u8, y as u8, 123]
+      });
+      let image = decode_image(&bytes).unwrap();
+      let expected: Vec<u8> = (0..2)
+        .flat_map(|y| (0..width).flat_map(move |x| [x as u8, y, 123, 255]))
+        .collect();
+
+      assert_eq!(image.data(), expected, "width {width}");
+    }
+  }
+
+  #[test]
   fn png_streaming_matches_full_decode_for_rgba() {
     let bytes = encode((40, 30), ColorType::Rgba, |x, y| {
       vec![(x * 6) as u8, (y * 8) as u8, ((x + y) * 3) as u8, 200]
@@ -578,8 +434,6 @@ mod tests {
     assert_streamed_matches_full(bytes, full.width() / 3, full.height() / 3);
   }
 
-  /// A paletted APNG whose default image sits outside the animation, so a frame needs the shared
-  /// `PLTE` and `tRNS` but none of the default image's data.
   /// A 4×4 paletted APNG with a separate default image and three frames.
   fn paletted_apng() -> Vec<u8> {
     let mut bytes = Vec::new();

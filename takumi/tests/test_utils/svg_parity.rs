@@ -31,12 +31,6 @@ const KNOWN_DIVERGENT: &[(&str, &str)] = &[
     "contrast(14) magnifies the gradient sampling differences between the svg \
      and raster into different halftone dots (80.6%, floor is 90%)",
   ),
-  (
-    "showcase_chrome_text",
-    "feSpecularLighting bevel: raster lights the rasterized layer's alpha, \
-     svg lights the vector glyph alpha; the rim highlight lands differently \
-     (88.2%, floor is 90%)",
-  ),
 ];
 
 /// Straight-alpha composite over white. Transparent pixels become white, so two
