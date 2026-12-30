@@ -288,9 +288,14 @@ impl Codes<'_> {
 
 impl Lzw {
   #[optimize(speed)]
-  pub(super) fn decode(&mut self, frame: &Frame) -> DecodeResult<&[u8]> {
+  pub(super) fn decode(&mut self, frame: &Frame, screen: (u32, u32)) -> DecodeResult<&[u8]> {
     let (_, _, width, height) = frame.info.rect;
-    let count = (width * height) as usize;
+    // Nothing past the last pixel the screen shows is decoded. A frame beside the screen still has
+    // to open with one.
+    let shown = frame
+      .rows(screen)
+      .map(|(source, _, columns)| source + columns);
+    let count = ((width * height) as usize).min(shown.max().unwrap_or(1));
     let exhausted = if frame.complete { Malformed } else { Truncated };
     let mut input = Codes {
       blocks: frame.blocks,

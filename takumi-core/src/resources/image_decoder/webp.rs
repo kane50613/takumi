@@ -1,16 +1,16 @@
 #[cfg(not(feature = "webp"))]
 use super::DetectedImageFormat;
-use super::{DecodeError, DecodeResult, DecodeTarget};
 #[cfg(feature = "webp")]
 use super::{
-  DecodeFailure, DetectedImageFormat, FrameInfo, ImageLimits, check_pixel_budget, fit_to_target,
-  rgba_buffer, webp_chunks,
+  Canvas, DecodeFailure, DetectedImageFormat, FrameInfo, FrameStream, ImageLimits,
+  check_pixel_budget, fit_to_target, rgba_buffer, webp_chunks,
 };
+use super::{DecodeError, DecodeResult, DecodeTarget};
 use crate::resources::image_buffer::ImageBuffer;
 #[cfg(feature = "webp")]
 use crate::resources::webp_reader::WebpReader;
 #[cfg(feature = "webp")]
-use std::sync::Arc;
+use std::mem::replace;
 
 #[cfg(feature = "webp")]
 fn open(bytes: &[u8]) -> DecodeResult<WebpReader<'_>> {
@@ -92,47 +92,58 @@ pub(crate) fn webp_frame_infos(
   Ok(reader.frame_infos().take(frame_limit).collect())
 }
 
-/// Decodes animated WebP frames in stream order, passing each frame past the first `skip` to
-/// `push`, up to `limit` pushed frames.
+/// The frames of an animated WebP.
 #[cfg(feature = "webp")]
-pub(crate) fn decode_webp_frames(
-  bytes: &[u8],
-  limits: ImageLimits,
-  skip: usize,
-  limit: Option<usize>,
-  target: Option<DecodeTarget>,
-  push: &mut dyn FnMut(Arc<ImageBuffer>),
-) -> DecodeResult<bool> {
-  let mut reader = open(bytes)?;
-  let (width, height) = reader.size();
-  let frame_limit = limits.webp().frame_count(width, height)?;
-  check_pixel_budget(width, height)?;
-  let target = target.filter(|target| target.shrinks(width, height));
+pub(crate) struct WebpFrames<'a> {
+  bytes: &'a [u8],
+  reader: WebpReader<'a>,
+  /// Frames the limits leave to read.
+  left: usize,
+  is_first: bool,
+}
 
-  let mut pushed = 0_usize;
+#[cfg(feature = "webp")]
+impl<'a> WebpFrames<'a> {
+  pub(crate) fn new(bytes: &'a [u8], limits: ImageLimits) -> DecodeResult<Self> {
+    let reader = open(bytes)?;
+    let (width, height) = reader.size();
+    let left = limits.webp().frame_count(width, height)?;
 
-  for index in 0..frame_limit {
-    if limit.is_some_and(|limit| pushed >= limit) {
-      return Ok(false);
-    }
+    check_pixel_budget(width, height)?;
+    Ok(Self {
+      bytes,
+      reader,
+      left,
+      is_first: true,
+    })
+  }
+}
 
-    let canvas = match reader.next_frame() {
-      Some(Ok(canvas)) => canvas,
-      Some(Err(failure)) if index == 0 => return Err(webp_error(classify(bytes, failure))),
-      _ => return Ok(true),
-    };
-
-    if index < skip {
-      continue;
-    }
-
-    push(Arc::new(webp_canvas_to_buffer(
-      canvas, width, height, target,
-    )?));
-    pushed += 1;
+#[cfg(feature = "webp")]
+impl FrameStream for WebpFrames<'_> {
+  fn size(&self) -> (u32, u32) {
+    self.reader.size()
   }
 
-  Ok(false)
+  fn skip(&mut self) {
+    self.left = self.left.saturating_sub(1);
+    self.is_first = false;
+    self.reader.skip_frame();
+  }
+
+  fn draw(&mut self, canvas: &mut Canvas, _: bool) -> DecodeResult<bool> {
+    let is_first = replace(&mut self.is_first, false);
+
+    if self.left == 0 {
+      return Ok(false);
+    }
+    self.left -= 1;
+    match self.reader.draw_next(canvas) {
+      Some(Ok(())) => Ok(true),
+      Some(Err(failure)) if is_first => Err(webp_error(classify(self.bytes, failure))),
+      _ => Ok(false),
+    }
+  }
 }
 
 /// Decodes a frame known to be independent of earlier frames.
@@ -168,20 +179,6 @@ fn webp_error(cause: impl Into<DecodeFailure>) -> DecodeError {
   DecodeError::format(DetectedImageFormat::WebP, cause)
 }
 
-/// One composited canvas as a premultiplied buffer, resampled to `target`.
-#[cfg(feature = "webp")]
-fn webp_canvas_to_buffer(
-  canvas: &[u8],
-  width: u32,
-  height: u32,
-  target: Option<DecodeTarget>,
-) -> DecodeResult<ImageBuffer> {
-  let buffer = ImageBuffer::from_rgba_bytes(canvas.to_vec(), width, height)
-    .ok_or(DecodeError::InvalidBuffer)?;
-
-  fit_to_target(buffer, target)
-}
-
 #[cfg(not(feature = "webp"))]
 pub(crate) fn webp_dimensions(bytes: &[u8]) -> DecodeResult<(u32, u32)> {
   DetectedImageFormat::WebP.header_dimensions(bytes)
@@ -198,7 +195,7 @@ mod tests {
   use crate::style::ImageScalingAlgorithm;
 
   use crate::resources::{
-    image_decoder::{decode_bitmap_scaled, decode_image},
+    image_decoder::{Replays, decode_bitmap_scaled, decode_image},
     image_resampler::resample_premultiplied,
     webp_writer::encode_webp_lossless,
   };
@@ -269,6 +266,10 @@ mod tests {
     bytes
   }
 
+  fn first_frame(bytes: &[u8]) -> DecodeResult<Option<ImageBuffer>> {
+    Replays::default().frame(WebpFrames::new(bytes, ImageLimits::default())?, 0, None)
+  }
+
   #[test]
   fn a_frame_alone_keeps_to_the_limits_and_its_claimed_size() {
     // The picture follows the 12-byte RIFF header.
@@ -284,16 +285,12 @@ mod tests {
     assert!(decode_webp_frame_alone(&fitting, tight, 0, None).is_none());
     assert!(webp_frame_infos(&fitting, tight).is_err());
     assert!(decode_webp_frame_alone(&larger, limits, 0, None).is_none());
-    assert!(decode_webp_frames(&larger, limits, 0, None, None, &mut |_| {}).is_err());
+    assert!(first_frame(&larger).is_err());
   }
 
   #[test]
   fn an_animation_cut_short_is_truncated() {
-    let failure = |bytes: &[u8]| {
-      decode_webp_frames(bytes, ImageLimits::default(), 0, None, None, &mut |_| {})
-        .err()
-        .and_then(|error| error.failure())
-    };
+    let failure = |bytes: &[u8]| first_frame(bytes).err().and_then(|error| error.failure());
 
     assert_eq!(
       failure(&animated_head(1000)),

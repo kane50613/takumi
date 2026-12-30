@@ -3,11 +3,12 @@
 use std::{
   any::{Any, TypeId},
   array,
+  collections::HashMap,
   convert::Infallible,
   hash::Hash,
   mem::{needs_drop, take},
   sync::{
-    Arc, LazyLock, Mutex, MutexGuard, PoisonError,
+    Arc, LazyLock, Mutex, MutexGuard, OnceLock, PoisonError,
     atomic::{AtomicBool, AtomicU64, Ordering},
   },
 };
@@ -278,6 +279,7 @@ impl Cache {
 
   /// The buffer an image with the cache key `source` draws at a size, `compute`d once across
   /// concurrent misses. A source with no key computes on every call.
+  #[cfg(any(feature = "svg-raster", all(test, feature = "png")))]
   pub(crate) fn sized(
     &self,
     source: Option<ContentKey>,
@@ -289,6 +291,20 @@ impl Cache {
     };
 
     self.0.pool.get_or_insert_with((source, sized), compute)
+  }
+
+  /// As [`Self::sized`] for a decode of image bytes, which every concurrent miss waits for. See
+  /// [`Pool::decode_once`] for what `decode` must not do.
+  pub(crate) fn decoded(
+    &self,
+    source: Option<ContentKey>,
+    sized: SizedKey,
+    decode: impl FnOnce() -> Result<Arc<ImageBuffer>, ImageError>,
+  ) -> Result<Arc<ImageBuffer>, ImageError> {
+    match source {
+      Some(source) => self.0.pool.decode_once((source, sized), decode),
+      None => decode(),
+    }
   }
 
   /// What a backend encodes from `image` under `variant`, anything else the encoding depends on,
@@ -453,7 +469,11 @@ pub(crate) struct Pool {
   /// The most bytes the pool and the fonts in use took after either grew.
   high: AtomicU64,
   lifecycle: PoolLifecycle,
+  /// The image decodes under way, which the later misses of their keys wait for.
+  decoding: Mutex<HashMap<(ContentKey, SizedKey), Arc<Decoding>>>,
 }
+
+type Decoding = OnceLock<Result<Arc<ImageBuffer>, ImageError>>;
 
 impl Pool {
   fn new(options: CacheOptions) -> Self {
@@ -465,7 +485,55 @@ impl Pool {
       held_fonts: AtomicU64::new(0),
       high: AtomicU64::new(0),
       lifecycle,
+      decoding: Mutex::default(),
     }
+  }
+
+  fn decoding(&self) -> MutexGuard<'_, HashMap<(ContentKey, SizedKey), Arc<Decoding>>> {
+    self.decoding.lock().unwrap_or_else(PoisonError::into_inner)
+  }
+
+  /// The image kept under `key`, else `decode`d by one miss while the other misses of `key` wait,
+  /// on rayon workers too, and take its error. This holds with nothing kept. `decode` must neither
+  /// hand work to a thread pool nor look anything up here, so that whoever runs it finishes without
+  /// those waiting. The lock of the `Replays` it may take is never held across a decode or a look-up
+  /// here, so no thread waits for a slot while it holds that lock.
+  fn decode_once(
+    &self,
+    key: (ContentKey, SizedKey),
+    decode: impl FnOnce() -> Result<Arc<ImageBuffer>, ImageError>,
+  ) -> Result<Arc<ImageBuffer>, ImageError> {
+    if let Some(image) = self.get::<Arc<ImageBuffer>>(key) {
+      return Ok(image);
+    }
+
+    let slot = Arc::clone(self.decoding().entry(key).or_default());
+    let result = slot.get_or_init(|| {
+      // A decode that ended after the lookup above left its image here.
+      let kept = self.store.get(&Arc::<ImageBuffer>::pool_key(key));
+
+      if let Some(image) = kept.and_then(|entry| Arc::<ImageBuffer>::from_entry(entry.value)) {
+        return Ok(image);
+      }
+
+      let image = decode()?;
+
+      self.insert(key, Arc::clone(&image));
+      Ok(image)
+    });
+    let result = result
+      .as_ref()
+      .map(Arc::clone)
+      .map_err(ImageError::duplicate);
+    let mut decoding = self.decoding();
+
+    if decoding
+      .get(&key)
+      .is_some_and(|current| Arc::ptr_eq(current, &slot))
+    {
+      decoding.remove(&key);
+    }
+    result
   }
 
   /// Records the bytes held after an entry was kept.

@@ -1,8 +1,10 @@
 //! PNG stills, streamed downscaling, and APNG timelines.
 
+use std::mem::replace;
+
 use super::{
-  DecodeError, DecodeFailure, DecodeResult, DecodeTarget, DetectedImageFormat, Dispose, FrameInfo,
-  ImageLimits, check_dimensions, covers_canvas, fit_to_target, rgba_buffer,
+  Canvas, DecodeError, DecodeFailure, DecodeResult, DecodeTarget, DetectedImageFormat, FrameInfo,
+  FrameStream, ImageLimits, check_dimensions, covers_canvas, fit_to_target, rgba_buffer,
 };
 use crate::geometry::Size;
 use crate::resources::{
@@ -185,93 +187,104 @@ pub(crate) fn decode_apng_frame_alone(
     return fit_to_target(rgba_buffer(pixels, size).ok()?, target).ok();
   }
 
-  let mut canvas = Canvas::new(size);
+  let mut canvas = Canvas::default();
 
-  canvas.draw(frame, &pixels, true);
-  canvas.finish(target).ok()
+  draw(&mut canvas, size, frame, &pixels, true);
+  fit_to_target(
+    rgba_buffer(canvas.pixels.into_flattened(), size).ok()?,
+    target,
+  )
+  .ok()
 }
 
-/// Replay just far enough to display the requested frame. Earlier frames only
-/// contribute the pixels remaining after disposal.
-pub(crate) fn decode_apng_frame(
-  bytes: &[u8],
-  limits: ImageLimits,
-  index: usize,
-  target: Option<DecodeTarget>,
-) -> DecodeResult<Option<ImageBuffer>> {
-  let mut reader = open(bytes)?;
-  let size = (reader.header.width, reader.header.height);
+/// The frames of an APNG. The default image may precede the first.
+pub(crate) struct ApngFrames<'a> {
+  reader: PngReader<'a>,
+  /// Frames the limits leave to read.
+  left: usize,
+  /// Whether the reader is at an image not passed yet, the first of the file.
+  is_first: bool,
+}
 
-  if index >= limits.frame_count(size.0, size.1)? {
-    return Ok(None);
+impl<'a> ApngFrames<'a> {
+  pub(crate) fn new(bytes: &'a [u8], limits: ImageLimits) -> DecodeResult<Self> {
+    let reader = open(bytes)?;
+    let left = limits.frame_count(reader.header.width, reader.header.height)?;
+
+    Ok(Self {
+      reader,
+      left,
+      is_first: true,
+    })
   }
 
-  let mut canvas = Canvas::new(size);
-  let mut current = 0;
+  /// Moves to the next image of the file, and returns whether it is the first.
+  fn advance(&mut self) -> Result<bool, DecodeFailure> {
+    let is_first = replace(&mut self.is_first, false);
 
-  // The default image may precede the first animation frame.
-  for read in 0..=index + 1 {
-    if read > 0 && reader.next_frame().is_err() {
-      break;
+    if !is_first {
+      self.reader.next_frame()?;
     }
+    Ok(is_first)
+  }
+}
 
-    let pixels = match reader.read_rgba() {
-      Ok(pixels) => pixels,
-      Err(error) if read == 0 => return Err(png_decode_error(error)),
-      Err(_) => break,
-    };
+impl FrameStream for ApngFrames<'_> {
+  fn size(&self) -> (u32, u32) {
+    (self.reader.header.width, self.reader.header.height)
+  }
 
-    if let Some(frame) = reader.frame {
-      canvas.draw(frame, &pixels, current == index);
-      if current == index {
-        return canvas.finish(target).map(Some);
+  fn skip(&mut self) {
+    self.left = self.left.saturating_sub(1);
+    if self.advance().is_ok() && self.reader.frame.is_none() {
+      // A frame that ends the stream ends it again when it is drawn.
+      let _ = self.advance();
+    }
+  }
+
+  fn draw(&mut self, canvas: &mut Canvas, shown: bool) -> DecodeResult<bool> {
+    let size = self.size();
+
+    if self.left == 0 {
+      return Ok(false);
+    }
+    self.left -= 1;
+    loop {
+      let Ok(is_first) = self.advance() else {
+        return Ok(false);
+      };
+      let pixels = match self.reader.read_rgba() {
+        Ok(pixels) => pixels,
+        Err(error) if is_first => return Err(png_decode_error(error)),
+        Err(_) => return Ok(false),
+      };
+
+      if let Some(frame) = self.reader.frame {
+        draw(canvas, size, frame, &pixels, shown);
+        return Ok(true);
       }
-      current += 1;
     }
   }
-  Ok(None)
 }
 
-struct Canvas {
-  pixels: Vec<u8>,
-  size: (u32, u32),
-}
+/// Draws a frame of straight-alpha `source` pixels.
+fn draw(canvas: &mut Canvas, size: (u32, u32), frame: FrameInfo, source: &[u8], shown: bool) {
+  let (x, y, width, _) = frame.rect;
+  let stride = size.0 as usize;
+  let columns = width as usize;
+  let start = y as usize * stride + x as usize;
 
-impl Canvas {
-  fn new(size: (u32, u32)) -> Self {
-    Self {
-      pixels: vec![0; size.0 as usize * size.1 as usize * 4],
-      size,
-    }
-  }
+  canvas.draw_frame(size, &frame, shown, |pixels| {
+    for (row, source) in source.as_chunks().0.chunks_exact(columns).enumerate() {
+      let target = &mut pixels[start + row * stride..][..columns];
 
-  /// Draws a frame to `display`, or what it leaves behind for the frames after it.
-  fn draw(&mut self, frame: FrameInfo, pixels: &[u8], display: bool) {
-    if !display && frame.dispose == Dispose::Previous {
-      return;
-    }
-
-    let (x, y, width, _) = frame.rect;
-    let stride = self.size.0 as usize * 4;
-    let columns = width as usize * 4;
-    let start = y as usize * stride + x as usize * 4;
-
-    for (row, source) in pixels.chunks_exact(columns).enumerate() {
-      let target = &mut self.pixels[start + row * stride..][..columns];
-
-      if !display && frame.dispose == Dispose::Background {
-        target.fill(0);
-      } else if frame.blends {
-        blend_row_over(target.as_chunks_mut().0, source.as_chunks().0);
+      if frame.blends {
+        blend_row_over(target, source);
       } else {
         target.copy_from_slice(source);
       }
     }
-  }
-
-  fn finish(self, target: Option<DecodeTarget>) -> DecodeResult<ImageBuffer> {
-    fit_to_target(rgba_buffer(self.pixels, self.size)?, target)
-  }
+  });
 }
 
 /// [`blend_over`] along a row, a run at a time where the source is all opaque or all transparent.
@@ -320,7 +333,7 @@ mod tests {
   use super::*;
   use crate::{
     resources::{
-      image_decoder::{PNG_SIGNATURE, decode_bitmap_scaled, decode_image},
+      image_decoder::{PNG_SIGNATURE, Replays, decode_bitmap_scaled, decode_image},
       image_resampler::resample_premultiplied,
       png_reader::chunk_crc,
     },
@@ -521,7 +534,8 @@ mod tests {
 
     for index in 0..3 {
       let alone = decode_apng_frame_alone(&bytes, index, None).expect("frame decodes alone");
-      let replayed = decode_apng_frame(&bytes, ImageLimits::default(), index, None).unwrap();
+      let stream = ApngFrames::new(&bytes, ImageLimits::default()).unwrap();
+      let replayed = Replays::default().frame(stream, index, None).unwrap();
       assert_eq!(alone.data(), replayed.expect("replayed frame").data());
     }
   }

@@ -49,27 +49,14 @@ impl DecodedImage {
       return Self::Empty;
     };
     let source = subset.size();
-    let Some((scale_x, scale_y)) = draw_scale(image_to_device) else {
-      return Self::Original;
-    };
-    // `SkScalarRoundToInt`.
-    let target = |extent: u32, scale: f32| ((extent as f32 * scale).abs() + 0.5).floor() as u32;
-    let target = Size::new(
-      target(source.width, scale_x),
-      target(source.height, scale_y),
-    );
-
-    if target.width == 0 || target.height == 0 {
+    let Some(size) = sampled_size(source, image_to_device, algorithm) else {
       return Self::Empty;
-    }
+    };
 
-    let level = decode_level(source, target);
-
-    if level == 0 || algorithm == ImageScalingAlgorithm::Pixelated {
+    if size == source {
       return Self::Original;
     }
 
-    let size = decode_size(source, level);
     let pixmap = if subset == image.bounds() {
       scale_pixels(image, size)
     } else {
@@ -108,6 +95,38 @@ impl DecodedImage {
       Self::Original | Self::Empty => Affine::IDENTITY,
     }
   }
+}
+
+/// The size cc decodes a `source`-sized image at for a draw under `image_to_device`: its own where
+/// the draw samples the image itself, none where the draw rounds to no pixels.
+pub(crate) fn sampled_size(
+  source: Size<u32>,
+  image_to_device: Affine,
+  algorithm: ImageScalingAlgorithm,
+) -> Option<Size<u32>> {
+  let Some((scale_x, scale_y)) = draw_scale(image_to_device) else {
+    return Some(source);
+  };
+  // `SkScalarRoundToInt`.
+  let target = |extent: u32, scale: f32| ((extent as f32 * scale).abs() + 0.5).floor() as u32;
+  let target = Size::new(
+    target(source.width, scale_x),
+    target(source.height, scale_y),
+  );
+
+  if target.width == 0 || target.height == 0 {
+    return None;
+  }
+
+  let level = decode_level(source, target);
+
+  Some(
+    if level == 0 || algorithm == ImageScalingAlgorithm::Pixelated {
+      source
+    } else {
+      decode_size(source, level)
+    },
+  )
 }
 
 /// cc's `ExtractScale` of `image_to_device`: its diagonal when it only scales and translates, else

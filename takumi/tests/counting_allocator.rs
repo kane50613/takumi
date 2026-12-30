@@ -9,11 +9,15 @@ pub(super) static LIVE_BYTES: AtomicIsize = AtomicIsize::new(0);
 /// The most [`LIVE_BYTES`] has been since a test last set it.
 pub(super) static PEAK_BYTES: AtomicIsize = AtomicIsize::new(0);
 
+/// Every byte allocated, freed ones too.
+pub(super) static TOTAL_BYTES: AtomicIsize = AtomicIsize::new(0);
+
 /// Counts `bytes` more as live, or fewer when negative.
 fn count(bytes: isize) {
   let live = LIVE_BYTES.fetch_add(bytes, Ordering::Relaxed) + bytes;
 
   PEAK_BYTES.fetch_max(live, Ordering::Relaxed);
+  TOTAL_BYTES.fetch_add(bytes.max(0), Ordering::Relaxed);
 }
 
 // SAFETY: every method forwards to `System` with the caller's arguments, only counting bytes.

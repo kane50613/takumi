@@ -5,7 +5,7 @@ use std::{mem, rc::Rc};
 
 use super::{Bounds, Scope, Styled, SvgLayout, view_box::PreserveAspectRatio};
 #[cfg(feature = "gif")]
-use crate::resources::image_decoder::{decode_gif_frame, gif_dimensions};
+use crate::resources::image_decoder::{GifFrames, Replays, gif_dimensions};
 use crate::{
   geometry::{Rect, Size},
   resources::{
@@ -234,7 +234,10 @@ impl SvgLayout<'_> {
       return None;
     }
 
-    let frame = decode_gif_frame(&data, limits, 0, None).ok().flatten();
+    let frame = GifFrames::new(&data, limits)
+      .and_then(|frames| Replays::default().frame(frames, 0, None))
+      .ok()
+      .flatten();
 
     Some((ImageContent::Bitmap(frame.map(SvgImageData::Bitmap)), size))
   }

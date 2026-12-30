@@ -1,17 +1,21 @@
 //! WebP images and animations, whose [container](https://developers.google.com/speed/webp/docs/riff_container)
 //! holds lossy or lossless pictures.
 
-mod canvas;
 mod lossless;
 pub(crate) mod lossy;
 mod scale;
 
 #[cfg(feature = "webp")]
+use std::mem::swap;
+
+#[cfg(feature = "webp")]
 use super::image_decoder::{Dispose, FrameInfo};
-use canvas::Canvas;
 use lossless::Pixel;
 
-use crate::resources::image_decoder::DecodeFailure::{self, Malformed, TooLarge, Truncated};
+use crate::resources::image_decoder::{
+  Canvas,
+  DecodeFailure::{self, Malformed, TooLarge, Truncated},
+};
 
 /// The most pixels a canvas has: 1 GiB of RGBA.
 const MAX_PIXELS: usize = 1 << 28;
@@ -237,6 +241,21 @@ impl<'a> WebpReader<'a> {
       }
       Err(failure) => Err(failure),
     })
+  }
+
+  /// Passes over the next frame, whose canvas the caller holds.
+  #[cfg(feature = "webp")]
+  pub(crate) fn skip_frame(&mut self) {
+    self.cursor.next();
+  }
+
+  /// Draws the next frame onto `canvas`, `None` after the last.
+  #[cfg(feature = "webp")]
+  pub(crate) fn draw_next(&mut self, canvas: &mut Canvas) -> Option<Result<(), DecodeFailure>> {
+    swap(&mut self.canvas, canvas);
+    let drawn = self.next_frame().map(|frame| frame.map(|_| ()));
+    swap(&mut self.canvas, canvas);
+    drawn
   }
 
   /// Reads the first frame as rows of RGBA.
