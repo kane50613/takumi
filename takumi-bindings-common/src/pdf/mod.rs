@@ -2,6 +2,8 @@
 
 mod metadata;
 mod options;
+#[cfg(feature = "wasm")]
+pub mod wasm;
 
 use std::iter::once;
 
