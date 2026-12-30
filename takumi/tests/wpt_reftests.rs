@@ -1280,16 +1280,10 @@ impl Runner {
         });
         let mut pages = Vec::new();
 
-        render_pages(
-          options(viewport),
-          sizer,
-          usize::MAX,
-          &takumi_core::diagnostics::Warnings::empty(),
-          |page| {
-            pages.push(page);
-            Ok(())
-          },
-        )
+        render_pages(options(viewport), sizer, usize::MAX, |page| {
+          pages.push(page);
+          Ok(())
+        })
         .map_err(|error| format!("render: {error}"))?;
 
         Ok((pages, laid.take()))

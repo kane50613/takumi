@@ -35,9 +35,9 @@ pub struct SequentialScene<'g> {
 }
 
 /// Measures the layout of a node.
-pub fn measure(options: RenderOptions<'_>, warnings: &Warnings) -> Result<MeasuredNode> {
+pub fn measure(options: RenderOptions<'_>) -> Result<MeasuredNode> {
   let viewport = options.viewport;
-  let boxes = options.into_render_tree(warnings);
+  let boxes = options.into_render_tree();
   let layout_results = LayoutResults::compute_document(&boxes, viewport.into());
 
   Ok(MeasuredNode::of(&boxes, &layout_results))
@@ -45,24 +45,24 @@ pub fn measure(options: RenderOptions<'_>, warnings: &Warnings) -> Result<Measur
 
 /// The characters of a node's text that no registered font it can use draws, each once. They
 /// render as the font's missing-glyph box.
-pub fn uncovered_characters(options: RenderOptions<'_>, warnings: &Warnings) -> Result<Vec<char>> {
+pub fn uncovered_characters(options: RenderOptions<'_>) -> Result<Vec<char>> {
   let viewport = options.viewport;
 
   Ok(
-    Scene::lay_out(options.into_render_tree(warnings), viewport, false)?
+    Scene::lay_out(options.into_render_tree(), viewport, false)?
       .view()
       .uncovered_characters(),
   )
 }
 
 /// What a node needs before it renders: the images it looks up by URL and the pending fonts its text loads.
-pub fn needs(options: RenderOptions<'_>, warnings: &Warnings) -> RenderNeeds {
-  options.into_render_tree(warnings).needs()
+pub fn needs(options: RenderOptions<'_>) -> RenderNeeds {
+  options.into_render_tree().needs()
 }
 
 /// Renders a node to an image.
-pub fn render(options: RenderOptions<'_>, warnings: &Warnings) -> Result<Bitmap> {
-  Ok(Sample::render(options, warnings)?.image)
+pub fn render(options: RenderOptions<'_>) -> Result<Bitmap> {
+  Ok(Sample::render(options)?.image)
 }
 
 /// Paints a laid-out scene to an image the size of `scene.size`.
@@ -95,17 +95,9 @@ pub fn render_pages<'g>(
   options: RenderOptions<'g>,
   pages: impl Into<PageSizer>,
   max_pages: usize,
-  warnings: &Warnings,
   page: impl FnMut(Bitmap) -> Result<()>,
 ) -> Result<()> {
-  render_pages_settling(
-    options,
-    pages.into(),
-    max_pages,
-    warnings,
-    SETTLED_PAGES,
-    page,
-  )
+  render_pages_settling(options, pages.into(), max_pages, SETTLED_PAGES, page)
 }
 
 /// [`render_pages`] with `settle` saying how many of the first pages are safe to hand over.
@@ -114,11 +106,10 @@ pub(crate) fn render_pages_settling<'g>(
   options: RenderOptions<'g>,
   pages: PageSizer,
   max_pages: usize,
-  warnings: &Warnings,
   settle: Settle<'_>,
   mut page: impl FnMut(Bitmap) -> Result<()>,
 ) -> Result<()> {
-  let boxes = options.into_render_tree(warnings);
+  let boxes = options.into_render_tree();
 
   omissions::report(&boxes);
 
@@ -201,9 +192,9 @@ pub(crate) struct Sample {
 }
 
 impl Sample {
-  fn render(options: RenderOptions<'_>, warnings: &Warnings) -> Result<Self> {
+  fn render(options: RenderOptions<'_>) -> Result<Self> {
     let viewport = options.viewport;
-    let root = options.into_render_tree(warnings);
+    let root = options.into_render_tree();
 
     omissions::report(&root);
 
@@ -266,7 +257,10 @@ pub(crate) fn render_span(
   let mut options = scenes[span.scene].options.clone();
 
   options.time_ms = span.local_time_ms;
-  Warnings::collect(|warnings| Sample::render(options, warnings))
+  // Frames render in parallel, so each collects its own and they join in order.
+  let warnings = Warnings::default();
+  options.warnings = warnings.clone();
+  (Sample::render(options), warnings.take())
 }
 
 /// The frames of `spans` in order, painting only where one can differ from the last painted.
@@ -536,7 +530,7 @@ mod tests {
 
       assert_eq!(
         frame.image.as_raw(),
-        render(options, &Warnings::empty()).unwrap().as_raw(),
+        render(options).unwrap().as_raw(),
         "frame {index}"
       );
     }
@@ -597,7 +591,7 @@ mod tests {
       .build();
 
     assert!(matches!(
-      render(options, &Warnings::empty()),
+      render(options),
       Err(crate::Error::InvalidViewport)
     ));
   }
@@ -612,7 +606,7 @@ mod tests {
       .build();
 
     assert!(matches!(
-      render(options, &Warnings::empty()),
+      render(options),
       Err(crate::Error::InvalidViewport)
     ));
   }
@@ -626,7 +620,7 @@ mod tests {
       .node(Node::container([]))
       .build();
 
-    let bitmap = render(options, &Warnings::empty()).unwrap();
+    let bitmap = render(options).unwrap();
     assert_eq!((bitmap.width(), bitmap.height()), (100, 100));
   }
 
@@ -819,7 +813,7 @@ mod tests {
       .time_ms(500)
       .build();
 
-    let layout = measure(options, &Warnings::empty()).unwrap();
+    let layout = measure(options).unwrap();
 
     assert_eq!(layout.width, 150.0);
   }
@@ -862,7 +856,7 @@ mod tests {
       .node(root)
       .build();
 
-    let layout = measure(options, &Warnings::empty()).unwrap();
+    let layout = measure(options).unwrap();
     let mid_node = &layout.children[0];
     let abs_node = &mid_node.children[0];
 
@@ -903,12 +897,12 @@ mod tests {
       .viewport(Viewport::new((256, 256)))
       .node(node.clone())
       .build();
-    let measured = measure(options.clone(), &Warnings::empty()).unwrap();
+    let measured = measure(options.clone()).unwrap();
     assert_eq!(measured.children.len(), 1);
     assert_eq!(measured.children[0].width, 128.0);
     assert_eq!(measured.children[0].height, 128.0);
 
-    let rendered = render(options, &Warnings::empty()).unwrap();
+    let rendered = render(options).unwrap();
 
     let top_left = rendered.get_pixel(10, 10);
     let bottom_right = rendered.get_pixel(220, 220);
