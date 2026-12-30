@@ -374,7 +374,7 @@ impl NeedsCollector {
   fn add_text(&mut self, context: &BoxStyle, font: &Font, text: &str) {
     let fonts = context.resources.fonts();
     let list = &font.fallback_list;
-    let is_preset = font.description.fallback.family.is_preset;
+    let is_preset = font.description.fallback.family.is_preset();
 
     if self.checked.insert((Rc::as_ptr(list), is_preset)) {
       let key = &font.description.fallback;

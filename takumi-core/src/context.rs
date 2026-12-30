@@ -1,4 +1,4 @@
-use std::{cell::Cell, collections::HashMap, ops::Deref, rc::Rc, sync::Arc};
+use std::{cell::RefCell, collections::HashMap, ops::Deref, rc::Rc, sync::Arc};
 
 use typed_builder::TypedBuilder;
 
@@ -7,16 +7,16 @@ use crate::{resources::font::Fonts, viewport::Viewport};
 
 use crate::{
   diagnostics::{WarningKind, Warnings},
-  font_style::ExpandedFamilies,
   fonts::{
     font::Font,
     font_description::{FontDescription, FontFallbackKey},
     font_fallback_list::FontFallbackList,
     font_fallback_map::FontFallbackMap,
+    simple_font_data::SimpleFontData,
   },
   form_control::Control,
   geometry::Size,
-  layout::inline::{GraphemeImages, InlineLayoutCache},
+  layout::inline::{GraphemeImages, InlineLayoutCache, RunMetrics, TextFace},
   resources::{cache::Cache, font::FontsSnapshot, image::ImageSource},
   style::{AbsoluteColor, AppliedTextDecorations, ComputedStyle, SizingContext, Style, StyleSheet},
 };
@@ -37,21 +37,34 @@ pub struct RenderResources {
   #[builder(default)]
   stylesheet: Arc<StyleSheet>,
   #[builder(default, setter(skip))]
-  font_families: ExpandedFamilies,
-  #[builder(default, setter(skip))]
-  font_fallback_map: FontFallbackMap,
-  #[builder(default, setter(skip))]
-  inline_cache: InlineLayoutCache,
-
+  progress: RefCell<RenderProgress>,
   #[builder(default)]
   time_ms: u64,
-  /// What [`RenderResources::valid_until_ms`] returns.
-  #[builder(default = Rc::new(Cell::new(u64::MAX)), setter(skip))]
-  valid_until_ms: Rc<Cell<u64>>,
+  /// The resources of the box an inline SVG draws in, whose time it reads.
+  #[builder(default, setter(skip))]
+  host: Option<Rc<RenderResources>>,
   #[builder(default)]
   draw_debug_border: bool,
   #[builder(default)]
   dither_gradients: bool,
+}
+
+/// What a render has worked out so far, for the boxes after it and for its caller.
+struct RenderProgress {
+  font_fallback_map: FontFallbackMap,
+  inline_cache: InlineLayoutCache,
+  /// What [`RenderResources::valid_until_ms`] returns.
+  valid_until_ms: u64,
+}
+
+impl Default for RenderProgress {
+  fn default() -> Self {
+    Self {
+      font_fallback_map: FontFallbackMap::default(),
+      inline_cache: InlineLayoutCache::default(),
+      valid_until_ms: u64::MAX,
+    }
+  }
 }
 
 /// `images` with each key also under the URL it names, which has no ASCII whitespace around it.
@@ -84,22 +97,47 @@ pub struct ResolvedStyle {
   pub style: ComputedStyle,
   /// What the cascade measured this style's lengths by, which its children inherit.
   sizing: SizingContext,
+  /// Its font, which most boxes share with their parent. A root's is `None` until a box asks.
+  font: Option<Rc<Font>>,
 }
 
 impl ResolvedStyle {
-  /// `style`, whose lengths `sizing` finished, with `current_color` as its computed `color`.
+  /// A child of `parent` with `style`, whose lengths `sizing` finished, and `current_color` as its
+  /// computed `color`.
   pub(crate) fn new(
-    resources: Rc<RenderResources>,
+    parent: &Self,
     mut style: ComputedStyle,
     sizing: SizingContext,
     current_color: AbsoluteColor,
   ) -> Self {
     style.set_current_color(current_color);
+
+    let description =
+      FontDescription::new(&style, sizing.font_size, sizing.viewport.effective_dpr());
+    let font = parent
+      .font
+      .as_ref()
+      .filter(|font| font.is_described_by(&description))
+      .cloned()
+      .unwrap_or_else(|| Rc::new(parent.resources.font(description)));
+
     Self {
-      resources,
+      resources: Rc::clone(&parent.resources),
       style,
       sizing,
+      font: Some(font),
     }
+  }
+
+  /// Blink's `ComputedStyle::GetFont`.
+  pub(crate) fn inline_font(&self) -> Rc<Font> {
+    self.font.clone().unwrap_or_else(|| {
+      Rc::new(self.resources.font(FontDescription::new(
+        &self.style,
+        self.font_size(),
+        self.zoom(),
+      )))
+    })
   }
 
   /// What the cascade resolves the lengths of this style's children and generated boxes by, and
@@ -203,6 +241,7 @@ impl BoxStyle {
         resources: Rc::new(resources),
         sizing,
         style: ComputedStyle::default(),
+        font: None,
       }),
       text_decorations: AppliedTextDecorations::default(),
       collapsed_borders: false,
@@ -248,8 +287,7 @@ impl BoxStyle {
   #[cfg(feature = "svg")]
   pub(crate) fn share_clock(&mut self, host: &Self) {
     if let Some(shared) = Rc::get_mut(&mut Rc::make_mut(&mut self.resolved).resources) {
-      shared.time_ms = host.resources.time_ms;
-      shared.valid_until_ms = Rc::clone(&host.resources.valid_until_ms);
+      shared.host = Some(Rc::clone(&host.resources));
     }
   }
 }
@@ -272,10 +310,14 @@ impl RenderResources {
 
   /// Samples the time, which holds the render until the time the sample says it changes.
   pub(crate) fn sample_time<T>(&self, sample: impl FnOnce(u64) -> (T, u64)) -> T {
-    let (value, until) = sample(self.time_ms);
-    let valid_until = &self.valid_until_ms;
+    if let Some(host) = &self.host {
+      return host.sample_time(sample);
+    }
 
-    valid_until.set(valid_until.get().min(until));
+    let (value, until) = sample(self.time_ms);
+    let mut progress = self.progress.borrow_mut();
+
+    progress.valid_until_ms = progress.valid_until_ms.min(until);
     value
   }
 
@@ -283,7 +325,7 @@ impl RenderResources {
   /// read [`Self::time_ms`], which holds for that time alone.
   #[doc(hidden)]
   pub fn valid_until_ms(&self) -> u64 {
-    self.valid_until_ms.get()
+    self.progress.borrow().valid_until_ms
   }
 
   /// Whether to draw debug borders.
@@ -315,12 +357,13 @@ impl RenderResources {
     &self.stylesheet
   }
 
-  pub(crate) fn inline_cache(&self) -> &InlineLayoutCache {
-    &self.inline_cache
-  }
-
-  pub(crate) fn font_families(&self) -> &ExpandedFamilies {
-    &self.font_families
+  /// The face runs of `font` with `metrics` draw in, shared with recent ones.
+  pub(crate) fn share_face(&self, font: &SimpleFontData, metrics: RunMetrics) -> Rc<TextFace> {
+    self
+      .progress
+      .borrow_mut()
+      .inline_cache
+      .share_face(font, metrics)
   }
 
   /// The font `description` names, its fallback list shared across the render.
@@ -333,8 +376,12 @@ impl RenderResources {
 
   /// Blink's `FontFallbackMap::Get`: the fallback list `key` names, shared across the render.
   pub(crate) fn font_fallback_list(&self, key: &FontFallbackKey) -> Rc<FontFallbackList> {
-    let list = self.font_fallback_map.get(&self.fonts, key);
-    let monospace = (list.missing_monospace && !key.family.is_preset).then_some("monospace");
+    let list = self
+      .progress
+      .borrow_mut()
+      .font_fallback_map
+      .get(&self.fonts, key);
+    let monospace = (list.missing_monospace && !key.family.is_preset()).then_some("monospace");
 
     for family in list.missing_family.as_deref().into_iter().chain(monospace) {
       self
@@ -356,6 +403,7 @@ impl BoxStyle {
         resources: Rc::clone(&parent.resources),
         sizing: parent.sizing.clone(),
         style: ComputedStyle::for_anonymous(&parent.style, &parent.sizing),
+        font: parent.font.clone(),
       }),
       text_decorations: parent.text_decorations.clone(),
       collapsed_borders: parent.collapsed_borders,

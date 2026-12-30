@@ -27,8 +27,15 @@ impl Font {
     }
   }
 
+  /// Whether it is the font of `description`, down to who set its families, which decides
+  /// whether a missing one gets a warning.
+  pub(crate) fn is_described_by(&self, description: &FontDescription) -> bool {
+    self.description == *description
+      && self.description.fallback.family.is_preset() == description.fallback.family.is_preset()
+  }
+
   /// Blink's `PrimaryFont`.
-  pub(crate) fn primary_font(&self) -> Option<Rc<SimpleFontData>> {
+  pub(crate) fn primary_font(&self) -> Option<&Rc<SimpleFontData>> {
     self.fallback_list.primary_simple_font_data()
   }
 
@@ -40,7 +47,7 @@ impl Font {
   }
 
   /// Blink's `PrimaryFontForTabSize`.
-  pub(crate) fn primary_font_for_tab_size(&self) -> Option<Rc<SimpleFontData>> {
+  pub(crate) fn primary_font_for_tab_size(&self) -> Option<&Rc<SimpleFontData>> {
     self.primary_font()
   }
 

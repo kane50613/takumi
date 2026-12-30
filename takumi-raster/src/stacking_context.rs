@@ -467,9 +467,10 @@ fn layer_placement(
 mod tests {
   use std::error::Error;
 
+  use super::paint_scene;
   use crate::{
-    Bitmap, Fonts, RenderOptions, canvas::LAYER_PIXELS, layout::node::Node, mul_div_255, render,
-    viewport::Viewport,
+    Bitmap, Canvas, Fonts, RenderOptions, geometry::Size, layout::node::Node, mul_div_255, render,
+    scene::Scene, viewport::Viewport,
   };
 
   type TestResult = Result<(), Box<dyn Error>>;
@@ -873,16 +874,24 @@ mod tests {
       r##""opacity": 0.5, "width": "9px", "height": "9px", "backgroundColor": "#ff0000""##,
       r##""filter": "blur(2px)", "width": "9px", "height": "9px", "backgroundColor": "#ff0000""##,
     ] {
-      LAYER_PIXELS.set(0);
-
-      let image = render_json(&format!(
+      let fonts = Fonts::default();
+      let node: Node = serde_json::from_str(&format!(
         r#"{{"type": "container", "style": {{"display": "flex", "width": "100%", "height": "100%"}}, "children": [
           {{"type": "container", "style": {{"position": "absolute", "left": "-50px", "top": "0px", {style}}}, "children": []}}
         ]}}"#
       ))?;
+      let viewport = Viewport::new((100, 100));
+      let options = RenderOptions::builder()
+        .viewport(viewport)
+        .node(node)
+        .fonts(&fonts)
+        .build();
+      let scene = Scene::lay_out(options.into_render_tree(), viewport, true)?;
+      let mut canvas = Canvas::new(Size::new(100, 100));
 
-      assert!(image.as_raw().iter().all(|&byte| byte == 0));
-      assert_eq!(LAYER_PIXELS.get(), 0, "{style}");
+      paint_scene(&scene, &mut canvas)?;
+      assert_eq!(canvas.layer_pixels, 0, "{style}");
+      assert!(canvas.into_inner()?.as_raw().iter().all(|&byte| byte == 0));
     }
     Ok(())
   }

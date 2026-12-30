@@ -31,8 +31,6 @@ use crate::style::{AbsoluteColor, ToCss};
 #[cfg(feature = "svg-raster")]
 use crate::svg::filter::SvgFilter;
 #[cfg(feature = "svg")]
-use crate::svg::{HostReads, SvgDocument, SvgHost};
-#[cfg(feature = "svg")]
 pub use crate::svg_vector::{
   SvgFill, SvgFilters, SvgGradient, SvgGradientStop, SvgImageData, SvgOp, SvgOpPaint,
   SvgRasterizer, SvgStrokeStyle,
@@ -53,6 +51,11 @@ use crate::{
 };
 #[cfg(feature = "svg-raster")]
 use crate::{geometry::Point, resources::cache::SizedKey};
+#[cfg(feature = "svg")]
+use crate::{
+  style::HostReads,
+  svg::{SvgDocument, SvgHost},
+};
 
 /// The most pixels an image, a canvas or a filter buffer may hold, 256 MiB at 4 bytes per pixel.
 pub const MAX_RASTER_PIXELS: u64 = 64 << 20;
