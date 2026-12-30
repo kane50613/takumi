@@ -12,7 +12,16 @@ pub struct TempDir(PathBuf);
 
 impl TempDir {
   pub fn new(name: &str) -> Self {
-    let path = env::temp_dir().join(format!("takumi-cli-{name}-{}", process::id()));
+    Self::inside(&env::temp_dir(), name)
+  }
+
+  /// A directory on the file system of the built `takumi`, which can be hard linked into it.
+  pub fn beside_takumi(name: &str) -> Self {
+    Self::inside(Path::new(env!("CARGO_TARGET_TMPDIR")), name)
+  }
+
+  fn inside(parent: &Path, name: &str) -> Self {
+    let path = parent.join(format!("takumi-cli-{name}-{}", process::id()));
 
     let _ = fs::remove_dir_all(&path);
     fs::create_dir_all(&path).unwrap();
