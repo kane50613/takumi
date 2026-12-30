@@ -89,6 +89,42 @@ impl<'g> RenderOptions<'g> {
     Self::builder().fonts(fonts).node(node).build()
   }
 
+  /// The viewport.
+  #[deprecated(note = "read the field `viewport`")]
+  pub fn viewport(&self) -> &Viewport {
+    &self.viewport
+  }
+
+  /// The root node.
+  #[deprecated(note = "read the field `node`")]
+  pub fn node(&self) -> &Node {
+    &self.node
+  }
+
+  /// The font context.
+  #[deprecated(note = "read the field `fonts`")]
+  pub fn fonts(&self) -> &'g Fonts {
+    self.fonts
+  }
+
+  /// The CSS applied before layout.
+  #[deprecated(note = "read the field `stylesheet`")]
+  pub fn stylesheet(&self) -> &Arc<StyleSheet> {
+    &self.stylesheet
+  }
+
+  /// The pre-decoded images by `src`.
+  #[deprecated(note = "read the field `images`")]
+  pub fn images(&self) -> &HashMap<Arc<str>, ImageSource> {
+    &self.images
+  }
+
+  /// The image `src` each grapheme cluster draws as.
+  #[deprecated(note = "read the field `grapheme_images`")]
+  pub fn grapheme_images(&self) -> &GraphemeImages {
+    &self.grapheme_images
+  }
+
   /// The style a tree laid out in `viewport` under these options inherits from.
   #[doc(hidden)]
   pub fn root_style(&self, viewport: Viewport) -> BoxStyle {
