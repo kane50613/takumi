@@ -7,18 +7,18 @@
   <path d="M102.5 36v40" fill="none" stroke="#e11d48" stroke-width="3" stroke-dasharray="6 2.5"/>
   <rect x="213" y="33" width="93" height="3" fill="#272d37"/>
   <rect x="213" y="36" width="93" height="3" fill="#a1bae0"/>
-  <rect x="213" y="73" width="93" height="3" fill="#272d37"/>
   <rect x="213" y="76" width="93" height="3" fill="#a1bae0"/>
+  <rect x="213" y="73" width="93" height="3" fill="#272d37"/>
   <clipPath id="cp0">
     <path d="M306 32.9l-6 6v40.1h6Z"/>
   </clipPath>
   <g clip-path="url(#cp0)">
     <clipPath id="cp1">
-      <path shape-rendering="crispEdges" d="M306 33h-6v40.1l6 6Z"/>
+      <path shape-rendering="crispEdges" d="M306 79.1l-6-6v-40.1h6Z"/>
     </clipPath>
     <g clip-path="url(#cp1)">
-      <rect x="300" y="33" width="3" height="46" fill="#272d37"/>
       <rect x="303" y="33" width="3" height="46" fill="#a1bae0"/>
+      <rect x="300" y="33" width="3" height="46" fill="#272d37"/>
     </g>
   </g>
   <clipPath id="cp2">
@@ -26,7 +26,7 @@
   </clipPath>
   <g clip-path="url(#cp2)">
     <clipPath id="cp3">
-      <path shape-rendering="crispEdges" d="M213 79h6v-40.1l-6-6Z"/>
+      <path shape-rendering="crispEdges" d="M213 32.9l6 6v40.1h-6Z"/>
     </clipPath>
     <g clip-path="url(#cp3)">
       <rect x="213" y="33" width="3" height="46" fill="#272d37"/>
@@ -38,11 +38,11 @@
   <rect x="437" y="37" width="133" height="40" fill="#f3e8ff"/>
   <rect x="437" y="37" width="133" height="2" fill="#9333ea"/>
   <rect x="437" y="73" width="133" height="4" fill="#9333ea"/>
-  <path d="M437 37v40l6-4v-34Z" fill="#eab308"/>
+  <path d="M437 77l6-4v-34l-6-2Z" fill="#eab308"/>
   <rect x="32" y="94" width="397" height="40" fill="#f3e8ff"/>
   <rect x="32" y="94" width="397" height="2" fill="#9333ea"/>
   <rect x="32" y="130" width="397" height="4" fill="#9333ea"/>
-  <path d="M423 96v34l6 4v-40Z" fill="#eab308"/>
+  <path d="M429 94l-6 2v34l6 4Z" fill="#eab308"/>
   <path d="M464.46 95h.08c15.72 0 28.46 8.06 28.46 18s-12.74 18-28.46 18h-.08c-15.72 0-28.46-8.06-28.46-18s12.74-18 28.46-18Z" fill="#dcfce7"/>
   <path d="M464.46 94h.08c16.27 0 29.46 8.51 29.46 19s-13.19 19-29.46 19h-.08c-16.27 0-29.46-8.51-29.46-19s13.19-19 29.46-19Zm0 2h.08c15.17 0 27.46 7.61 27.46 17s-12.29 17-27.46 17h-.08c-15.17 0-27.46-7.61-27.46-17s12.29-17 27.46-17Z" fill="#16a34a" fill-rule="evenodd"/>
   <g fill="#0f172a">

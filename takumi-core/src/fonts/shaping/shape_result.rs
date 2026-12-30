@@ -10,7 +10,7 @@ use super::shape_result_spacing::ShapeResultSpacing;
 use crate::{
   fonts::{font::Font, simple_font_data::SimpleFontData},
   geometry::Point,
-  layout_unit::{FixedPoint, InlineLayoutUnit, LayoutUnit, TextRunLayoutUnit},
+  layout_unit::{InlineLayoutUnit, LayoutUnit, TextRunLayoutUnit},
   style::{Direction as TextDirection, SizingContext, TabSize, TextJustify},
 };
 
@@ -192,7 +192,7 @@ impl ShapeResult {
         .is_none_or(|previous| previous != info.cluster && !info.unsafe_to_break());
 
       Glyph {
-        position: InlineLayoutUnit::from_raw_value(position.x_advance.into()),
+        position: TextRunLayoutUnit::from_raw_value(position.x_advance).into(),
         character: info.cluster,
         id: info.glyph_id as u16,
         is_safe_to_break_before,
@@ -300,7 +300,7 @@ impl ShapeResult {
       index -= 1;
     }
 
-    (run.origin + glyphs[index].position).to_ceil()
+    (run.origin + glyphs[index].position).ceil_to_layout()
   }
 
   /// [`Self::position`] for offsets asked for in order, without a search for each.
@@ -328,7 +328,7 @@ impl ShapeResult {
         }
       }
 
-      cluster.1.to_ceil()
+      cluster.1.ceil_to_layout()
     }
   }
 

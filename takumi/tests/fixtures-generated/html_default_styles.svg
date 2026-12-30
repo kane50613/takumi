@@ -2,8 +2,8 @@
   <rect x="0" y="0" width="640" height="300" fill="#fff"/>
   <rect x="16" y="48" width="170" height="1" fill="#9a9a9a"/>
   <rect x="16" y="49" width="170" height="1" fill="#eee"/>
-  <path d="M185 49v1h1v-2Z" fill="#eee"/>
-  <path d="M16 48v2l1-1v-1Z" fill="#9a9a9a"/>
+  <path d="M186 48l-1 1v1h1Z" fill="#eee"/>
+  <path d="M16 50l1-1v-1h-1Z" fill="#9a9a9a"/>
   <rect x="16" y="91" width="170" height="4" fill="#ff6347"/>
   <path d="M16 104h170v2h-170v-2Z" fill="#ff6347" fill-rule="evenodd"/>
   <g fill="#000">
