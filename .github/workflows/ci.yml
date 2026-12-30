@@ -164,6 +164,7 @@ jobs:
         uses: ./.github/actions/setup-rust
         with:
           binstall: cargo-llvm-cov
+          cache-key: ${{ matrix.suite }}
           cache: true
 
       # The WPT job runs the reftests. The cached target directory may still hold an old checkout.
@@ -246,7 +247,7 @@ jobs:
           TW_ORACLE: ${{ runner.temp }}/tailwind
         run: |
           bun scripts/tailwind-table.mts --check --oracle "$TW_ORACLE"
-          cargo test --locked --lib style::tw::tests::oracle -- --ignored
+          cargo test --locked ${{ matrix.packages }} --lib style::tw::tests::oracle -- --ignored
 
       - name: Format generated fixtures
         run: bun fmt --no-script takumi/tests/fixtures-generated takumi-cli/tests/fixtures-generated
@@ -957,12 +958,13 @@ jobs:
   test-templates:
     name: Test templates and Waku
     runs-on: ubuntu-slim
-    needs: [build-helpers, build-js, build-and-test-napi]
+    needs: [build-helpers, build-js, build-and-test-napi, build-wasm]
     steps:
       - *checkout-js
       - *setup-js
       - *js-helpers
       - *js-core
+      - *js-wasm
       - *js-dist
       - name: Install dependencies
         run: bun install --frozen-lockfile --filter ./takumi-js --filter ./docs --filter ./example/waku-ssr
@@ -992,7 +994,7 @@ jobs:
       - *js-wasm
       - *js-dist
       - name: Install dependencies
-        run: bun install --frozen-lockfile --filter ./takumi-js --filter ./example/cloudflare-workers
+        run: bun install --frozen-lockfile --filter ./takumi-js --filter ./docs --filter ./example/cloudflare-workers
 
       - name: Test cloudflare-workers example
         working-directory: example/cloudflare-workers

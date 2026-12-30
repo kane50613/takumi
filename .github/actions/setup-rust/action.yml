@@ -19,6 +19,9 @@ inputs:
     description: The job builds std from source with `-Zbuild-std`
     required: false
     default: "false"
+  cache-key:
+    description: Distinguish suites that compile different workspace packages
+    required: false
   cache:
     description: Keep compiled dependencies for pull requests
     required: false
@@ -41,6 +44,7 @@ runs:
       with:
         # Keep one generation per compiler. Cargo checks changed dependencies against the lockfile.
         prefix-key: rust-${{ steps.rust.outputs.cachekey }}
+        key: ${{ inputs.cache-key }}
         add-rust-environment-hash-key: false
         save-if: ${{ github.ref == 'refs/heads/master' }}
 
