@@ -34,7 +34,6 @@ encoding_rs = "0.8"
 clap_complete = "4.6"
 cssparser.workspace = true
 data-url.workspace = true
-indexmap.workspace = true
 log.workspace = true
 serde_json.workspace = true
 url = "2"

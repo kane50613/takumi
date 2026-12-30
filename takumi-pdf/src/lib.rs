@@ -161,6 +161,7 @@ mod gradient;
 mod image;
 mod inline;
 mod interactive;
+mod interner;
 #[cfg(test)]
 mod memory_tests;
 mod options;
