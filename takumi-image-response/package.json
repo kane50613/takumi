@@ -31,7 +31,7 @@
     }
   },
   "scripts": {
-    "build": "tsdown",
+    "build": "bun --bun tsdown --config-loader native",
     "prepublishOnly": "bun ../scripts/license.mts",
     "publish-lint": "attw --pack . && publint --strict .",
     "typecheck": "bun check"
@@ -41,8 +41,7 @@
   },
   "devDependencies": {
     "@types/bun": "catalog:",
-    "tsdown": "catalog:",
-    "unrun": "catalog:"
+    "tsdown": "catalog:"
   },
   "engines": {
     "node": ">=20.19"

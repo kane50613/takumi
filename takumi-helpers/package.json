@@ -91,7 +91,7 @@
     "provenance": true
   },
   "scripts": {
-    "build": "tsdown --config-loader unrun",
+    "build": "bun --bun tsdown --config-loader native",
     "prepublishOnly": "bun ../scripts/license.mts",
     "publish-lint": "attw --pack . && publint --strict .",
     "typecheck": "bun check"
@@ -106,8 +106,7 @@
     "react": "catalog:",
     "react-dom": "catalog:",
     "tsdown": "catalog:",
-    "ultrahtml": "^1.7.0",
-    "unrun": "catalog:"
+    "ultrahtml": "^1.7.0"
   },
   "peerDependencies": {
     "preact": "^10.0.0 || ^11.0.0",

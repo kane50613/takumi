@@ -1,6 +1,5 @@
 node_modules
-.wrangler
+.cloudflare
 .dev.vars*
 .env*
 dist
-worker-configuration.d.ts

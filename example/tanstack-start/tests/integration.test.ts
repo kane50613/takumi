@@ -1,9 +1,9 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-const DIST_SERVER_DIR = join(process.cwd(), "dist", "server");
+const WORKER_BUNDLE = join(import.meta.dir, "../.cloudflare/output/v1/workers/default/bundle");
 const BUILD_TIMEOUT_MS = 170_000;
 const STATIC_WASM_IMPORT_PATTERNS = ['from "@takumi-rs/wasm"', 'require("@takumi-rs/wasm")'];
 
@@ -31,9 +31,9 @@ describe("tanstack-start integration", () => {
   test("build emits workerd+wasm artifacts and keeps napi + static wasm imports out", () => {
     runBunBuild();
 
-    expect(existsSync(DIST_SERVER_DIR)).toBe(true);
+    expect(existsSync(WORKER_BUNDLE)).toBe(true);
 
-    const files = listFiles(DIST_SERVER_DIR).filter(
+    const files = listFiles(WORKER_BUNDLE).filter(
       (file) => file.endsWith(".js") || file.endsWith(".mjs"),
     );
     const allContent = files.map((file) => readFileSync(file, "utf8")).join("\n");

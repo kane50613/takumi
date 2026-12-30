@@ -1,32 +1,33 @@
-import { readdirSync } from "node:fs";
-import { join, relative } from "node:path";
-import { Miniflare } from "miniflare";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { Miniflare, type WorkerOptions } from "miniflare";
 
 const [directory, entry] = process.argv.slice(2);
+if (directory === undefined || entry === undefined) {
+  throw new Error("Usage: node workerd.ts <bundle directory> <entry module>");
+}
 
-/** Every module under `directory`, entry first, as Wrangler uploads a Worker it does not bundle. */
-function modules() {
-  const found = readdirSync(directory, { recursive: true, encoding: "utf8" })
-    .map((path) => relative(directory, join(directory, path)))
-    .flatMap((path) => {
-      if (/\.m?js$/.test(path)) {
-        return [{ type: "ESModule" as const, path }];
-      }
+const modules: NonNullable<WorkerOptions["config"]["manifest"]>["modules"] = {};
 
-      return path.endsWith(".wasm") ? [{ type: "CompiledWasm" as const, path }] : [];
-    });
-
-  return [
-    ...found.filter((module) => module.path === entry),
-    ...found.filter((module) => module.path !== entry),
-  ].map((module) => ({ ...module, path: join(directory, module.path) }));
+for (const path of readdirSync(directory, { recursive: true, encoding: "utf8" })) {
+  if (/\.m?js$/.test(path)) {
+    modules[path] = { type: "esm", contents: readFileSync(join(directory, path), "utf8") };
+  } else if (path.endsWith(".wasm")) {
+    modules[path] = { type: "wasm", contents: readFileSync(join(directory, path)) };
+  }
 }
 
 const miniflare = new Miniflare({
-  modules: modules(),
-  modulesRoot: directory,
-  compatibilityDate: "2025-10-30",
-  compatibilityFlags: ["nodejs_compat"],
+  workers: [
+    {
+      config: {
+        name: "e2e",
+        compatibilityDate: "2025-10-30",
+        compatibilityFlags: ["nodejs_compat"],
+        manifest: { mainModule: entry, modulesRoot: directory, modules },
+      },
+    },
+  ],
 });
 
 try {

@@ -66,7 +66,7 @@
   },
   "scripts": {
     "build": "napi build --release --no-const-enum --platform --esm --strip",
-    "build:js": "tsdown",
+    "build:js": "bun --bun tsdown --config-loader native",
     "prepublishOnly": "bun artifacts && bun ../scripts/license.mts && napi prepublish -t npm --no-gh-release",
     "artifacts": "napi create-npm-dirs && napi artifacts && napi version",
     "bench": "bun tests/bench/index.tsx",
@@ -84,8 +84,7 @@
     "lucide-react": "catalog:",
     "mitata": "^1.0.34",
     "react": "catalog:",
-    "tsdown": "catalog:",
-    "unrun": "catalog:"
+    "tsdown": "catalog:"
   },
   "peerDependencies": {
     "csstype": "*"
