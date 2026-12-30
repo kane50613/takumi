@@ -1,6 +1,6 @@
 //! Blink's [`InlineNode`](https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/core/layout/inline/inline_node.cc).
 
-use std::{ptr, rc::Rc};
+use std::{mem, ptr, rc::Rc};
 
 use icu_properties::props::Script;
 use smallvec::{SmallVec, smallvec};
@@ -304,7 +304,10 @@ impl<'c> InlineNode<'c> {
 
     let character_length = OBJECT_REPLACEMENT_CHARACTER.len_utf8();
     let mut out_of_flow_index = 0;
-    let mut item_index = 0;
+    let item_count = data.items.len();
+    let mut source = mem::replace(&mut data.items, Vec::with_capacity(item_count))
+      .into_iter()
+      .peekable();
     let mut start = 0;
 
     while start < text_length {
@@ -316,15 +319,17 @@ impl<'c> InlineNode<'c> {
         num_out_of_flow += 1;
       }
 
-      item_index = set_bidi_level(
+      set_bidi_level(
+        &mut source,
         &mut data.items,
-        item_index,
         end - out_of_flow_index * character_length,
         level,
         num_out_of_flow,
       );
       start = end;
     }
+
+    data.items.extend(source);
   }
 
   /// Blink's `SegmentScriptRuns`: the script and font fallback priority of each run, segmented as
@@ -757,6 +762,32 @@ mod tests {
         ]
       )
     );
+  }
+
+  #[test]
+  fn many_collapsed_boxes_look_back_once() {
+    let mut children = vec![span("a ")];
+
+    children.resize(40_000, span(" "));
+    children.push(span("b"));
+
+    let tree = render_tree(block(children), "");
+
+    assert_eq!(collect(tree.root()).0, "a b");
+  }
+
+  #[test]
+  fn many_bidi_runs_split_before_many_items() {
+    let text = "a\u{5d0}".repeat(80_000) + &"\n".repeat(80_000);
+    let tree = render_tree(block([span(&text)]), ".span { white-space: pre }");
+    let node = InlineNode::new(tree.root());
+    let mut data = node.collect_inlines();
+
+    node.segment_text(&mut data);
+
+    let texts = data.items.iter().filter(|item| item.item_type == Text);
+
+    assert_eq!(texts.count(), 160_000);
   }
 
   /// `capitalize` starts a word only after a word break, which the text before an inline box

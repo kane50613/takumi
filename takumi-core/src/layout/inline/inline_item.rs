@@ -2,7 +2,9 @@
 
 use std::{
   fmt::{self, Debug, Formatter},
+  iter::Peekable,
   rc::Rc,
+  vec,
 };
 
 use icu_properties::props::Script;
@@ -254,6 +256,22 @@ impl<'c> InlineItem<'c> {
     self.shape_result = None;
   }
 
+  /// Blink's `Split` at `offset`: returns the part before it and keeps the rest, both without a
+  /// shape result.
+  pub(crate) fn split_before(&mut self, offset: usize) -> Self {
+    debug_assert!(offset > self.start_offset);
+    debug_assert!(offset < self.end_offset);
+
+    self.shape_result = None;
+
+    let mut head = self.clone();
+
+    head.end_offset = offset;
+    self.start_offset = offset;
+
+    head
+  }
+
   /// Blink's `SetEndOffset`, dropping the shape result.
   pub(crate) fn set_end_offset(&mut self, end_offset: usize) {
     debug_assert!(end_offset >= self.start_offset);
@@ -308,22 +326,6 @@ impl<'c> InlineItem<'c> {
 /// Blink's `InlineItems`.
 pub(crate) type InlineItems<'c> = Vec<InlineItem<'c>>;
 
-/// Blink's `Split`: splits item `index` at `offset`, dropping its shape result.
-pub(crate) fn split(items: &mut InlineItems<'_>, index: usize, offset: usize) {
-  let source = &mut items[index];
-
-  debug_assert!(offset > source.start_offset);
-  debug_assert!(offset < source.end_offset);
-
-  source.shape_result = None;
-
-  let mut copy = source.clone();
-
-  source.end_offset = offset;
-  copy.start_offset = offset;
-  items.insert(index + 1, copy);
-}
-
 /// Blink's `SetSegmentData`: gives every text item `range`'s script and fallback priority.
 pub(crate) fn set_segment_data(range: &RunSegmenterRange, items: &mut InlineItems<'_>) {
   for item in items {
@@ -333,63 +335,50 @@ pub(crate) fn set_segment_data(range: &RunSegmenterRange, items: &mut InlineItem
   }
 }
 
-/// Blink's `SetBidiLevel`: gives items from `index` up to `end_offset` bidi `level`, splitting the
-/// item `end_offset` falls in. Returns the index of the next item.
-pub(crate) fn set_bidi_level(
-  items: &mut InlineItems<'_>,
-  mut index: usize,
+/// Blink's `SetBidiLevel`: moves the items of `source` up to `end_offset` to `items` with bidi
+/// `level`, splitting the item `end_offset` falls in.
+pub(crate) fn set_bidi_level<'c>(
+  source: &mut Peekable<vec::IntoIter<InlineItem<'c>>>,
+  items: &mut InlineItems<'c>,
   end_offset: usize,
   level: u8,
   mut num_out_of_flow: usize,
-) -> usize {
-  loop {
-    let item = &mut items[index];
-
+) {
+  let set = |item: &mut InlineItem<'c>, num_out_of_flow: &mut usize| {
     item.set_bidi_level(level);
 
-    if num_out_of_flow != 0 && item.is_floating_or_out_of_flow_positioned() {
-      num_out_of_flow -= 1;
+    if *num_out_of_flow != 0 && item.is_floating_or_out_of_flow_positioned() {
+      *num_out_of_flow -= 1;
+    }
+  };
+
+  while let Some(item) = source.peek_mut() {
+    set(item, &mut num_out_of_flow);
+
+    if item.end_offset > end_offset {
+      items.push(item.split_before(end_offset));
+
+      return;
     }
 
-    if item.end_offset >= end_offset {
+    let is_last = item.end_offset == end_offset;
+
+    items.extend(source.next());
+
+    if is_last {
       break;
     }
-
-    index += 1;
   }
-
-  if items[index].end_offset > end_offset {
-    split(items, index, end_offset);
-
-    return index + 1;
-  }
-
-  debug_assert_eq!(end_offset, items[index].end_offset);
 
   // Trailing empty close tags and out-of-flow boxes take the level of the item before.
-  index += 1;
-
-  while index < items.len() {
-    let item = &mut items[index];
-    let is_trailing =
-      item.length() == 0 && (item.item_type == InlineItemType::CloseTag || num_out_of_flow != 0);
-
-    if !is_trailing {
-      break;
-    }
-
-    item.set_bidi_level(level);
-
-    if num_out_of_flow != 0 && item.is_floating_or_out_of_flow_positioned() {
-      num_out_of_flow -= 1;
-    }
-
-    index += 1;
+  while let Some(mut item) = source.next_if(|item| {
+    item.length() == 0 && (item.item_type == InlineItemType::CloseTag || num_out_of_flow != 0)
+  }) {
+    set(&mut item, &mut num_out_of_flow);
+    items.push(item);
   }
 
   debug_assert_eq!(num_out_of_flow, 0);
-
-  index
 }
 
 /// Blink's `UpdateIndex`.

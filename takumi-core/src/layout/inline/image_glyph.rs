@@ -25,7 +25,7 @@ use crate::{
   fonts::{font::Font, shaping::shape_result::ShapeResult},
   geometry::{Point, Size},
   layout::{
-    inline::inline_item::{InlineItem, InlineItemType, InlineItems, split},
+    inline::inline_item::{InlineItem, InlineItemType, InlineItems},
     node::resolve_image,
   },
   resources::{
@@ -79,17 +79,45 @@ impl GraphemeImages {
       .filter(|(cluster, _)| mapped(&text[cluster.clone()]))
       .collect();
 
-    // From the last, so a split leaves the indices of the clusters before it.
-    for (Range { start, end }, mut index) in clusters.into_iter().rev() {
-      if end < items[index].end_offset() {
-        split(items, index, end);
-      }
-      if start > items[index].start_offset() {
-        split(items, index, start);
-        index += 1;
-      }
-      items[index].set_is_image_glyph();
+    if clusters.is_empty() {
+      return;
     }
+
+    let capacity = items.len() + 2 * clusters.len();
+    let mut source = mem::replace(items, Vec::with_capacity(capacity))
+      .into_iter()
+      .peekable();
+    let mut taken = 0;
+
+    for (Range { start, end }, index) in clusters {
+      items.extend(source.by_ref().take(index - taken));
+      taken = index;
+
+      let Some(item) = source.peek_mut() else {
+        break;
+      };
+
+      if start > item.start_offset() {
+        items.push(item.split_before(start));
+      }
+
+      let mut glyph = if end < item.end_offset() {
+        item.split_before(end)
+      } else {
+        taken += 1;
+
+        let Some(item) = source.next() else {
+          break;
+        };
+
+        item
+      };
+
+      glyph.set_is_image_glyph();
+      items.push(glyph);
+    }
+
+    items.extend(source);
   }
 }
 

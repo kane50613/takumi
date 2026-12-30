@@ -1,5 +1,7 @@
 //! Blink's [`CaseMappingHarfBuzzBufferFiller`](https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/platform/fonts/shaping/case_mapping_harfbuzz_buffer_filler.cc).
 
+use std::cell::OnceCell;
+
 use harfrust::Buffer;
 
 use crate::text::case_map::CaseMap;
@@ -13,43 +15,30 @@ pub(crate) enum CaseMapIntend {
   LowerCase,
 }
 
-impl CaseMapIntend {
-  /// Blink's `CaseMappingHarfBuzzBufferFiller`.
-  pub(crate) fn fill_buffer(
-    self,
-    buffer: &mut Buffer,
-    locale: Option<&str>,
-    text: &str,
-    start: usize,
-    end: usize,
-  ) {
-    let case_map = CaseMap::new(locale);
-    let case_mapped_text = match self {
-      Self::KeepSameCase => {
-        for (offset, character) in text[start..end].char_indices() {
-          buffer.push(u32::from(character), (start + offset) as u32);
-        }
+/// A text in each case its shaping has asked for, mapped once for all of its runs.
+#[derive(Default)]
+pub(crate) struct CaseMappedTexts {
+  upper: OnceCell<Option<CaseMappedText>>,
+  lower: OnceCell<Option<CaseMappedText>>,
+}
 
-        buffer.set_pre_context(&text[..start]);
-        buffer.set_post_context(&text[end..]);
+/// A whole text mapped to another case.
+struct CaseMappedText {
+  text: String,
+  /// For each character of `text`, the source byte it stands at and its own byte.
+  characters: Vec<(usize, usize)>,
+}
 
-        return;
-      }
-      Self::UpperCase => case_map.to_upper(text),
-      Self::LowerCase => case_map.to_lower(text),
-    };
-
-    // Blink maps the whole text, which keeps contextual mappings, when that keeps its UTF-16
-    // length, and each character alone otherwise.
-    if case_mapped_text.encode_utf16().count() != text.encode_utf16().count() {
-      self.fill_slow_case(buffer, &case_map, text, start, end);
-
-      return;
+impl CaseMappedText {
+  /// `mapped` against its `source`, or none when it does not keep the source's UTF-16 length.
+  /// Blink adds the mapped text at its source's UTF-16 offsets; a mapped character takes the
+  /// source character at its offset.
+  fn new(source: &str, mapped: String) -> Option<Self> {
+    if mapped.encode_utf16().count() != source.encode_utf16().count() {
+      return None;
     }
 
-    // Blink adds the mapped text at its source's UTF-16 offsets; a mapped character takes the
-    // source character at its offset.
-    let mut sources = text
+    let mut sources = source
       .char_indices()
       .scan(0, |utf16_offset, (byte, character)| {
         let source = (*utf16_offset, byte);
@@ -61,37 +50,98 @@ impl CaseMapIntend {
       .peekable();
     let mut source_byte = 0;
     let mut utf16_offset = 0;
-    let mut pre_context_end = None;
-    let mut post_context_start = case_mapped_text.len();
+    let characters = mapped
+      .char_indices()
+      .map(|(byte, character)| {
+        while let Some(&(source_utf16_offset, byte)) = sources.peek() {
+          if source_utf16_offset > utf16_offset {
+            break;
+          }
 
-    for (byte, character) in case_mapped_text.char_indices() {
-      while let Some(&(source_utf16_offset, byte)) = sources.peek() {
-        if source_utf16_offset > utf16_offset {
-          break;
+          source_byte = byte;
+          sources.next();
         }
 
-        source_byte = byte;
-        sources.next();
-      }
+        utf16_offset += character.len_utf16();
 
-      if source_byte >= end {
-        post_context_start = byte;
+        (source_byte, byte)
+      })
+      .collect();
 
-        break;
-      }
+    Some(Self {
+      text: mapped,
+      characters,
+    })
+  }
 
-      if source_byte >= start {
-        pre_context_end.get_or_insert(byte);
-        buffer.push(u32::from(character), source_byte as u32);
-      }
+  /// Adds the characters standing for the source's `start..end`, between their context.
+  fn fill_buffer(&self, buffer: &mut Buffer, start: usize, end: usize) {
+    let from = |offset| {
+      let index = self
+        .characters
+        .partition_point(|&(source, _)| source < offset);
 
-      utf16_offset += character.len_utf16();
+      let byte = self
+        .characters
+        .get(index)
+        .map_or(self.text.len(), |&(_, byte)| byte);
+
+      (index, byte)
+    };
+    let ((first, first_byte), (last, last_byte)) = (from(start), from(end));
+    let characters = self.text[first_byte..last_byte].chars();
+
+    for (character, &(source, _)) in characters.zip(&self.characters[first..last]) {
+      buffer.push(u32::from(character), source as u32);
     }
 
-    let pre_context_end = pre_context_end.unwrap_or(post_context_start);
+    buffer.set_pre_context(&self.text[..first_byte]);
+    buffer.set_post_context(&self.text[last_byte..]);
+  }
+}
 
-    buffer.set_pre_context(&case_mapped_text[..pre_context_end]);
-    buffer.set_post_context(&case_mapped_text[post_context_start..]);
+impl CaseMapIntend {
+  /// Blink's `CaseMappingHarfBuzzBufferFiller`, over `text` as `mapped` keeps it.
+  pub(crate) fn fill_buffer(
+    self,
+    buffer: &mut Buffer,
+    mapped: &CaseMappedTexts,
+    locale: Option<&str>,
+    text: &str,
+    start: usize,
+    end: usize,
+  ) {
+    let cell = match self {
+      Self::KeepSameCase => {
+        for (offset, character) in text[start..end].char_indices() {
+          buffer.push(u32::from(character), (start + offset) as u32);
+        }
+
+        buffer.set_pre_context(&text[..start]);
+        buffer.set_post_context(&text[end..]);
+
+        return;
+      }
+      Self::UpperCase => &mapped.upper,
+      Self::LowerCase => &mapped.lower,
+    };
+    let case_map = CaseMap::new(locale);
+    // Blink maps the whole text, which keeps contextual mappings, when that keeps its UTF-16
+    // length, and each character alone otherwise.
+    let mapped = cell.get_or_init(|| {
+      let mapped = if self == Self::UpperCase {
+        case_map.to_upper(text)
+      } else {
+        case_map.to_lower(text)
+      };
+
+      CaseMappedText::new(text, mapped.into())
+    });
+
+    match mapped {
+      Some(mapped) => mapped.fill_buffer(buffer, start, end),
+      None => self.fill_slow_case(buffer, &case_map, text, start, end),
+    }
   }
 
   /// Blink's `FillSlowCase`: each character's mapping at its cluster.

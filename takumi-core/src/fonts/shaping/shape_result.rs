@@ -1,7 +1,7 @@
 //! Blink's [`ShapeResult`](https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/platform/fonts/shaping/shape_result.cc)
 //! and `ShapeResultView`, as one type.
 
-use std::{iter::once, mem::replace, ops::Range, ptr, rc::Rc, slice};
+use std::{cell::OnceCell, iter::once, mem::replace, ops::Range, ptr, rc::Rc, slice};
 
 use harfrust::{GlyphInfo, GlyphPosition, Script};
 use smallvec::SmallVec;
@@ -34,6 +34,8 @@ struct RunGlyphs {
   glyphs: Vec<Glyph>,
   /// How far each glyph moves from its position, or nothing when none does.
   offsets: Vec<Point<f32>>,
+  /// The indices of the glyphs a line may break before, once asked for.
+  safe_to_break: OnceCell<Vec<u32>>,
 }
 
 /// Neighbouring glyphs of one font.
@@ -70,6 +72,7 @@ impl Run {
         script,
         glyphs,
         offsets,
+        safe_to_break: OnceCell::new(),
       }),
       range,
       origin: InlineLayoutUnit::ZERO,
@@ -97,6 +100,26 @@ impl Run {
 
   fn end(&self) -> InlineLayoutUnit {
     self.origin + self.shared.glyphs[self.range.end].position
+  }
+
+  /// The first glyph for `character` or later that a line may break before.
+  fn next_safe_glyph(&self, character: usize) -> Option<&Glyph> {
+    let shared = &self.shared;
+    let first = self.range.start + self.glyphs_before(character);
+
+    // Most lines start after a space, where a break is safe.
+    if self.range.contains(&first) && shared.glyphs[first].is_safe_to_break_before {
+      return Some(&shared.glyphs[first]);
+    }
+
+    let safe = shared.safe_to_break.get_or_init(|| {
+      (0..shared.glyphs.len() as u32)
+        .filter(|&index| shared.glyphs[index as usize].is_safe_to_break_before)
+        .collect()
+    });
+    let index = *safe.get(safe.partition_point(|&index| (index as usize) < first))? as usize;
+
+    self.range.contains(&index).then(|| &shared.glyphs[index])
   }
 
   /// How many glyphs are for characters before `character`.
@@ -372,12 +395,35 @@ impl ShapeResult {
     })
   }
 
+  /// The snapped width with the glyphs `whole` has from `offset` to `end` after the ones before
+  /// `offset` here, if a cluster starts there in both.
+  pub(crate) fn snapped_width_with_rest(
+    &self,
+    whole: &Self,
+    offset: usize,
+    end: usize,
+  ) -> Option<LayoutUnit> {
+    let end = whole
+      .cluster_position(end)
+      .unwrap_or_else(|| whole.end_position());
+    let width = self.cluster_position(offset)? + (end - whole.cluster_position(offset)?);
+
+    Some(LayoutUnit::from_float_ceil(width.to_float()))
+  }
+
+  /// Where the cluster that starts at `offset` is, if one does.
+  fn cluster_position(&self, offset: usize) -> Option<InlineLayoutUnit> {
+    let run = self.runs.get(self.run_at(offset))?;
+    let glyph = run.glyphs().get(run.glyphs_before(offset))?;
+
+    (glyph.character as usize == offset).then(|| run.origin + glyph.position)
+  }
+
   /// The first offset from `offset` on where a line may break without shaping again.
   pub(crate) fn next_safe_to_break(&self, offset: usize) -> usize {
     self.runs[self.run_at(offset)..]
       .iter()
-      .flat_map(|run| &run.glyphs()[run.glyphs_before(offset)..])
-      .find(|glyph| glyph.is_safe_to_break_before)
+      .find_map(|run| run.next_safe_glyph(offset))
       .map_or(self.range.end, |glyph| glyph.character as usize)
   }
 

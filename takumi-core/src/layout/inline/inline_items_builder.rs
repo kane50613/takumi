@@ -175,6 +175,9 @@ struct BidiContext<'c> {
 /// `text-combine-upright`, ruby, or initial letters.
 pub(crate) struct InlineItemsBuilder<'c> {
   items: InlineItems<'c>,
+  /// The last item of `items[..searched]` not opaque to white space collapsing.
+  last_to_collapse: Option<usize>,
+  searched: usize,
   text: String,
   boxes: Vec<BoxInfo<'c>>,
   bidi_context: Vec<BidiContext<'c>>,
@@ -189,6 +192,8 @@ impl<'c> InlineItemsBuilder<'c> {
   pub(crate) fn with_capacity(capacity: usize) -> Self {
     Self {
       items: InlineItems::with_capacity(capacity),
+      last_to_collapse: None,
+      searched: 0,
       text: String::new(),
       boxes: Vec::new(),
       bidi_context: Vec::new(),
@@ -218,11 +223,16 @@ impl<'c> InlineItemsBuilder<'c> {
   }
 
   /// Blink's `LastItemToCollapseWith`: the last item not opaque to white space collapsing.
-  fn last_item_to_collapse_with(&self) -> Option<usize> {
-    self
-      .items
+  fn last_item_to_collapse_with(&mut self) -> Option<usize> {
+    if let Some(index) = self.items[self.searched..]
       .iter()
       .rposition(|item| item.end_collapse_type != CollapseType::OpaqueToCollapsing)
+    {
+      self.last_to_collapse = Some(self.searched + index);
+    }
+
+    self.searched = self.items.len();
+    self.last_to_collapse
   }
 
   /// Blink's `AppendTextItem`.

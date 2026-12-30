@@ -1,4 +1,8 @@
-use std::{fmt, sync::Arc};
+use std::{
+  fmt,
+  iter::successors,
+  sync::{Arc, OnceLock},
+};
 
 use bitflags::bitflags;
 use cssparser::Token;
@@ -271,10 +275,34 @@ pub struct AppliedTextDecoration {
 
 /// The decorations a box's text paints, outermost decorating box first, as Blink's
 /// `AppliedTextDecorations`.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct AppliedTextDecorations(Option<Arc<[AppliedTextDecoration]>>);
+#[derive(Debug, Clone, Default)]
+pub struct AppliedTextDecorations(Option<Arc<Innermost>>);
+
+/// The innermost decoration, and the ones around it, which the boxes around share.
+#[derive(Debug)]
+struct Innermost {
+  outer: AppliedTextDecorations,
+  own: AppliedTextDecoration,
+  /// All of them as one list, made for the first box that paints them.
+  list: OnceLock<Box<[AppliedTextDecoration]>>,
+}
+
+impl PartialEq for AppliedTextDecorations {
+  fn eq(&self, other: &Self) -> bool {
+    self.as_slice() == other.as_slice()
+  }
+}
 
 impl AppliedTextDecorations {
+  /// These decorations with `own` inside them.
+  fn with(self, own: AppliedTextDecoration) -> Self {
+    Self(Some(Arc::new(Innermost {
+      outer: self,
+      own,
+      list: OnceLock::new(),
+    })))
+  }
+
   /// These decorations propagated into a child box, as Blink's `StyleAdjuster` does.
   pub(crate) fn for_child(&self, parent: &ComputedStyle, child: &ResolvedStyle) -> Self {
     let (style, zoom, font_size) = (&child.style, child.zoom(), child.font_size());
@@ -308,12 +336,22 @@ impl AppliedTextDecorations {
       box_decoration_break: style.box_data.box_decoration_break,
     };
 
-    inherited.as_slice().iter().copied().chain([own]).collect()
+    inherited.with(own)
   }
 
   /// The decorations, outermost first.
   pub fn as_slice(&self) -> &[AppliedTextDecoration] {
-    self.0.as_deref().unwrap_or_default()
+    let Some(innermost) = &self.0 else {
+      return &[];
+    };
+
+    innermost.list.get_or_init(|| {
+      let chain = successors(Some(innermost), |inner| inner.outer.0.as_ref());
+      let mut list: Vec<_> = chain.map(|inner| inner.own).collect();
+
+      list.reverse();
+      list.into()
+    })
   }
 
   /// Whether no decoration applies.
@@ -357,9 +395,7 @@ fn decoration_color(resolved: &ResolvedStyle) -> AbsoluteColor {
 
 impl FromIterator<AppliedTextDecoration> for AppliedTextDecorations {
   fn from_iter<I: IntoIterator<Item = AppliedTextDecoration>>(iter: I) -> Self {
-    let decorations: Arc<[AppliedTextDecoration]> = iter.into_iter().collect();
-
-    Self((!decorations.is_empty()).then_some(decorations))
+    iter.into_iter().fold(Self::default(), Self::with)
   }
 }
 
@@ -502,6 +538,30 @@ mod tests {
     context::BoxStyle,
     style::{Color, Style, StyleDeclarationBlock},
   };
+
+  #[test]
+  fn a_child_box_shares_the_decorations_around_it() {
+    let own = AppliedTextDecoration {
+      line: TextDecorationLines::UNDERLINE,
+      style: TextDecorationStyle::default(),
+      color: Color::black(),
+      thickness: SizedTextDecorationThickness::Auto,
+      underline_offset: None,
+      underline_position: TextUnderlinePosition::Auto,
+      inset: TextDecorationInset::default().sized(1.0),
+      box_decoration_break: BoxDecorationBreak::Slice,
+    };
+    let parent: AppliedTextDecorations = [own; 2].into_iter().collect();
+    let child = parent.clone().with(own);
+    let outer = child.0.as_ref().and_then(|inner| inner.outer.0.as_ref());
+
+    assert!(
+      outer
+        .zip(parent.0.as_ref())
+        .is_some_and(|(a, b)| Arc::ptr_eq(a, b))
+    );
+    assert_eq!(child.as_slice(), [own; 3]);
+  }
 
   /// A `currentColor` decoration takes the stroke colour of stroked text, else its fill colour, as
   /// Blink's `DecorationColorIncludingFallback` falls back, and `thin` strokes 1px wide.

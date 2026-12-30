@@ -353,7 +353,11 @@ impl LineBreakCandidates {
       if is_hyphenated {
         end_position += *hyphen_advance.get_or_insert_with(|| {
           let inline_size = result.hyphen.as_ref().map_or_else(
-            || HyphenResult::new(line_breaker.current_context()).inline_size(),
+            || {
+              let context = line_breaker.current_context();
+
+              line_breaker.items_data.hyphen(context).inline_size()
+            },
             HyphenResult::inline_size,
           );
 

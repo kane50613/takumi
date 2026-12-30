@@ -5,9 +5,8 @@ use std::rc::Rc;
 use icu_properties::{CodePointMapData, props::BidiClass};
 
 use super::{
-  HyphenResult, InlineItem, InlineItemResult, InlineItemType, LineBreakState, LineBreaker,
-  LineBreakerMode, ShapeResult, TextItemType, WhitespaceState, char_at, char_before,
-  is_breakable_space,
+  InlineItem, InlineItemResult, InlineItemType, LineBreakState, LineBreaker, LineBreakerMode,
+  ShapeResult, TextItemType, WhitespaceState, char_at, char_before, is_breakable_space,
 };
 use crate::{
   fonts::shaping::{
@@ -46,7 +45,7 @@ fn paints_end(item: &InlineItem<'_>) -> bool {
   item.layout_object.is_some_and(|object| {
     let node = object.node();
 
-    !node.context.text_decorations.as_slice().is_empty() || node.has_box_decoration_background()
+    !node.context.text_decorations.is_empty() || node.has_box_decoration_background()
   })
 }
 
@@ -345,7 +344,7 @@ impl<'a, 'c> LineBreaker<'a, '_, 'c> {
       result.hyphen = result
         .item
         .layout_object
-        .map(|object| HyphenResult::new(&object.node().context));
+        .map(|object| self.items_data.hyphen(&object.node().context));
     }
 
     self.hyphen_index = Some(index);
@@ -501,7 +500,7 @@ impl<'a, 'c> LineBreaker<'a, '_, 'c> {
           && let Some(object) = item.layout_object
         {
           width += *hyphen_inline_size
-            .get_or_insert_with(|| HyphenResult::new(&object.node().context).inline_size());
+            .get_or_insert_with(|| self.items_data.hyphen(&object.node().context).inline_size());
         }
 
         widest = widest.max(width);
