@@ -5,11 +5,12 @@ use std::{
   mem::{swap, take},
 };
 
-use zlib_rs::crc32::crc32;
-
-use crate::resources::image_decoder::{
-  DecodeFailure::{self, Malformed, TooLarge, Truncated},
-  Dispose, FrameInfo, PNG_SIGNATURE,
+use crate::resources::{
+  deflate::crc32,
+  image_decoder::{
+    DecodeFailure::{self, Malformed, TooLarge, Truncated},
+    Dispose, FrameInfo, PNG_SIGNATURE,
+  },
 };
 
 /// Longest row this reads, as libpng's callers cap a file that lies about its size.

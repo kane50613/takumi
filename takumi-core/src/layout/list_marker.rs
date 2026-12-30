@@ -3,7 +3,7 @@ use std::rc::Rc;
 use rustc_hash::FxHashMap;
 
 use crate::{
-  context::{BoxStyle, ResolvedStyle},
+  context::BoxStyle,
   form_control::has_attribute,
   geometry::{Point, Size},
   layout::{
@@ -141,13 +141,11 @@ pub(crate) fn inline_margins_for_outside(
     return (-marker_inline_size, LayoutUnit::ZERO);
   }
 
-  let Some(ascent) = primary_font_ascent(context) else {
+  let Some((ascent, symbol)) = primary_font_ascent(context).zip(SymbolMarker::of(context)) else {
     return (LayoutUnit::ZERO, LayoutUnit::ZERO);
   };
-  let offset = match style_type {
-    ListStyleType::DisclosureOpen | ListStyleType::DisclosureClosed => {
-      disclosure_symbol_size(context)
-    }
+  let offset = match symbol.shape {
+    SymbolShape::Disclosure(_) => LayoutUnit::from_float(symbol.side),
     _ => LayoutUnit::from_int(ascent * 2 / 3),
   };
   let gap = offset + LayoutUnit::from_float(MARKER_GAP_PX) + LayoutUnit::from_int(1);
@@ -160,25 +158,6 @@ fn primary_font_ascent(context: &BoxStyle) -> Option<i32> {
   context
     .primary_font_metrics(&context.style, context.font_size())
     .map(|metrics| metrics.ascent as i32)
-}
-
-/// Blink's `DisclosureSymbolSize`.
-fn disclosure_symbol_size(context: &ResolvedStyle) -> LayoutUnit {
-  LayoutUnit::from_float(context.font_size() * DISCLOSURE_SYMBOL_SIZE_EM)
-}
-
-/// Blink's `ListMarker::WidthOfSymbol`: the width a symbol marker, painted as a shape, takes.
-pub(crate) fn width_of_symbol(context: &BoxStyle) -> LayoutUnit {
-  let Some(ascent) = primary_font_ascent(context) else {
-    return LayoutUnit::ZERO;
-  };
-
-  match context.style.misc_inherited1_data.list_style_type {
-    ListStyleType::DisclosureOpen | ListStyleType::DisclosureClosed => {
-      disclosure_symbol_size(context)
-    }
-    _ => LayoutUnit::from_int((ascent * 2 / 3 + 1) / 2 + 2),
-  }
 }
 
 /// The shape Blink's `TextFragmentPainter::PaintSymbol` paints a symbol marker as.
@@ -233,23 +212,19 @@ impl SymbolMarker {
       _ => return None,
     };
     let ascent = primary_font_ascent(context)?;
-    let (offset, side) = match shape {
-      SymbolShape::Disclosure(_) => {
-        let side = disclosure_symbol_size(context).to_float();
+    let (offset, side) = if let SymbolShape::Disclosure(_) = shape {
+      // Blink's `DisclosureSymbolSize`.
+      let side = LayoutUnit::from_float(context.font_size() * DISCLOSURE_SYMBOL_SIZE_EM).to_float();
 
-        (Point { x: 0.0, y: -side }, side)
-      }
-      _ => {
-        let top = 3 * (ascent - ascent * 2 / 3) / 2;
+      (Point::new(0.0, -side), side)
+    } else {
+      let bullet = ascent * 2 / 3;
+      let top = 3 * (ascent - bullet) / 2;
 
-        (
-          Point {
-            x: 1.0,
-            y: (top - ascent) as f32,
-          },
-          ((ascent * 2 / 3 + 1) / 2) as f32,
-        )
-      }
+      (
+        Point::new(1.0, (top - ascent) as f32),
+        ((bullet + 1) / 2) as f32,
+      )
     };
 
     Some(Self {
@@ -257,6 +232,14 @@ impl SymbolMarker {
       offset,
       side,
     })
+  }
+
+  /// Blink's `ListMarker::WidthOfSymbol`: the width the marker takes on its line.
+  pub(crate) fn width(&self) -> f32 {
+    match self.shape {
+      SymbolShape::Disclosure(_) => self.side,
+      _ => self.side + 2.0,
+    }
   }
 }
 
@@ -346,27 +329,28 @@ impl ListItemOrdinals {
   /// Numbers the next item, `node` with `style`: Blink's `ListItemOrdinal::CalcValue`.
   pub(super) fn next_value(&mut self, node: &Node, style: &ComputedStyle) -> i32 {
     let directives = CounterDirectives::of(style, LIST_ITEM);
+    let step = if self.reversed { -1 } else { 1 };
     let value = if directives.has_set() {
       directives.combined_value()
     } else if let Some(explicit_value) = explicit_value(node) {
       explicit_value
     } else {
-      let value_step = if directives.has_increment() {
-        directives.combined_value()
-      } else if self.reversed {
-        -1
+      let base_value = self
+        .previous
+        .map(i64::from)
+        .or(
+          self
+            .initial_counter
+            .map(|counter| i64::from(counter) - step),
+        )
+        .unwrap_or_default();
+      let step = if directives.has_increment() {
+        i64::from(directives.combined_value())
       } else {
-        1
-      };
-      let base_value = match (self.previous, self.initial_counter) {
-        (Some(previous), _) => i64::from(previous),
-        (None, Some(initial_counter)) => {
-          i64::from(initial_counter) + if self.reversed { 1 } else { -1 }
-        }
-        (None, None) => 0,
+        step
       };
 
-      saturate(base_value + i64::from(value_step))
+      saturate(base_value + step)
     };
 
     self.previous = Some(value);
@@ -394,11 +378,11 @@ pub(super) fn is_list_owner(node: &Node, style: &ComputedStyle) -> bool {
 /// Whether the tree holds an `ol` with `reversed` and no `start`, which numbers its items from
 /// their count.
 pub(super) fn counts_list_items(root: &Node) -> bool {
-  root.subtree().any(|node| {
-    node.is_element(HtmlTag::Ol)
-      && has_attribute(node, "reversed")
-      && attribute_number(node, "start").is_none()
-  })
+  let counts = ListItemCounts::default();
+
+  root
+    .subtree()
+    .any(|node| ListItemOrdinals::new(node, 0, &counts).counts_items)
 }
 
 /// An `li`'s `value`, which `HTMLLIElement::ParseValue` gives its ordinal.

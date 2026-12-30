@@ -114,7 +114,7 @@ fn resolve_var(
   let mut properties = CustomProperties::default();
 
   for (name, value) in custom_properties {
-    properties.set(name.to_owned(), value.to_owned());
+    properties.set(name, value.to_owned());
   }
 
   resolve_var_references(specified_value, &properties)
@@ -1578,10 +1578,10 @@ fn test_var_resolves_inside_nested_blocks() {
 #[test]
 fn test_var_gives_up_on_exponential_fan_out() {
   let mut custom_properties = CustomProperties::default();
-  custom_properties.set("--l0".to_owned(), "x".to_owned());
+  custom_properties.set("--l0", "x".to_owned());
   for level in 1..=24 {
     custom_properties.set(
-      format!("--l{level}"),
+      &format!("--l{level}"),
       format!("var(--l{prev})var(--l{prev})", prev = level - 1),
     );
   }

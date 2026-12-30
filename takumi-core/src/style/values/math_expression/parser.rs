@@ -19,6 +19,13 @@ struct ExpressionParser<'a> {
   channels: &'a [&'static str],
 }
 
+/// What one token of an expression gives.
+enum Term {
+  Node(Node),
+  /// A number in this unit, which its text holds in full precision.
+  Literal(Unit),
+}
+
 /// Blink's parser `State`.
 #[derive(Clone, Copy, Default)]
 struct State {
@@ -27,24 +34,23 @@ struct State {
 }
 
 impl ExpressionParser<'_> {
-  /// Blink's `ParseMathFunction` of the function `name`, inside its block.
+  /// Blink's `ParseMathFunction` of `function`, inside its block.
   fn parse_function<'i>(
     self,
-    name: &str,
+    function: MathFunction,
     input: &mut Parser<'i>,
     mut state: State,
   ) -> ParseResult<'i, Node> {
     let invalid = CssParseError::unexpected_token;
 
-    if name.eq_ignore_ascii_case("calc") {
+    let Some(mut operator) = function.0 else {
       state.allow_clamp_none = false;
       let node = self.parse_value_expression(input, state)?;
       if !input.is_exhausted() {
         return Err(invalid());
       }
       return Ok(node);
-    }
-    let mut operator = Operator::function(name).ok_or_else(invalid)?;
+    };
     if let Operator::Step(Step::Round(rounding)) = &mut operator {
       *rounding = parse_rounding(input)?;
     }
@@ -188,17 +194,22 @@ impl ExpressionParser<'_> {
     skip_comments(input);
 
     let start = input.position();
-    let token = input.next_including_whitespace()?.clone();
-    let result = match token {
-      Token::ParenthesisBlock => self.parse_nested(input, state)?,
+    let term = match input.next_including_whitespace()? {
+      Token::ParenthesisBlock => Term::Node(self.parse_nested(input, state)?),
       Token::Function(name) if name.eq_ignore_ascii_case("calc") => {
-        self.parse_nested(input, state)?
+        Term::Node(self.parse_nested(input, state)?)
       }
-      Token::Function(name) if is_math_function(&name) => parse_nested_block(input, |input| {
-        input.skip_whitespace();
-        self.parse_function(&name, input, state)
-      })?,
-      token => self.parse_value(&token, input.slice_from(start), state)?,
+      Token::Function(name) if let Some(function) = MathFunction::from_name(name) => {
+        Term::Node(parse_nested_block(input, |input| {
+          input.skip_whitespace();
+          self.parse_function(function, input, state)
+        })?)
+      }
+      token => self.parse_value(token, state)?,
+    };
+    let result = match term {
+      Term::Node(node) => node,
+      Term::Literal(unit) => Node::literal(numeric_value(input.slice_from(start)), unit),
     };
 
     *whitespace_after = consume_whitespace(input);
@@ -223,18 +234,16 @@ impl ExpressionParser<'_> {
     Ok(result)
   }
 
-  /// Blink's `ParseValue`: a literal, a constant or a keyword, its number read from `text`.
-  fn parse_value<'i>(self, token: &Token<'i>, text: &str, state: State) -> ParseResult<'i, Node> {
+  /// Blink's `ParseValue`: a literal, a constant or a keyword.
+  fn parse_value<'i>(self, token: &Token<'i>, state: State) -> ParseResult<'i, Term> {
     let invalid = CssParseError::unexpected_token;
 
     match token {
       // Blink's tokenizer gives every number token `kNumber`, integers included.
-      Token::Number { .. } => Ok(Node::literal(numeric_value(text), Unit::Number)),
-      Token::Percentage { .. } if self.allow_percent => {
-        Ok(Node::literal(numeric_value(text), Unit::Percent))
-      }
+      Token::Number { .. } => Ok(Term::Literal(Unit::Number)),
+      Token::Percentage { .. } if self.allow_percent => Ok(Term::Literal(Unit::Percent)),
       Token::Dimension { unit, .. } => Unit::from_dimension(unit)
-        .map(|unit| Node::literal(numeric_value(text), unit))
+        .map(Term::Literal)
         .ok_or_else(invalid),
       Token::Ident(ident) => {
         let constant = match_ignore_ascii_case! { ident,
@@ -247,28 +256,28 @@ impl ExpressionParser<'_> {
         };
 
         if let Some(constant) = constant {
-          return Ok(Node::literal(constant, Unit::Number));
+          return Ok(Term::Node(Node::literal(constant, Unit::Number)));
         }
         if state.allow_clamp_none && ident.eq_ignore_ascii_case("none") {
-          return Ok(Node::Keyword(Keyword::None));
+          return Ok(Term::Node(Node::Keyword(Keyword::None)));
         }
 
         self
           .channels
           .iter()
           .position(|channel| ident.eq_ignore_ascii_case(channel))
-          .map(|index| Node::Keyword(Keyword::Channel(index, self.channels[index])))
+          .map(|index| Term::Node(Node::Keyword(Keyword::Channel(index, self.channels[index]))))
           .ok_or_else(invalid)
       }
       _ => Err(invalid()),
     }
   }
 
-  /// The math function `name` at the top level of a value, inside its block.
-  fn parse<'i>(self, name: &str, input: &mut Parser<'i>) -> ParseResult<'i, Node> {
+  /// `function` at the top level of a value, inside its block.
+  fn parse<'i>(self, function: MathFunction, input: &mut Parser<'i>) -> ParseResult<'i, Node> {
     parse_nested_block(input, |input| {
       input.skip_whitespace();
-      self.parse_function(name, input, State::default())
+      self.parse_function(function, input, State::default())
     })
   }
 }
@@ -349,9 +358,18 @@ pub(crate) fn numeric_value(text: &str) -> f64 {
   })
 }
 
-/// Whether `name` is a math function a value may open with.
-pub(crate) fn is_math_function(name: &str) -> bool {
-  name.eq_ignore_ascii_case("calc") || Operator::function(name).is_some()
+/// A math function a value may open with: `calc()`, or the one of an operator.
+#[derive(Clone, Copy)]
+pub(crate) struct MathFunction(Option<Operator>);
+
+impl MathFunction {
+  pub(crate) fn from_name(name: &str) -> Option<Self> {
+    if name.eq_ignore_ascii_case("calc") {
+      return Some(Self(None));
+    }
+
+    Operator::function(name).map(|operator| Self(Some(operator)))
+  }
 }
 
 /// The type a colour argument's math function computes to, among the
@@ -363,16 +381,16 @@ pub(crate) enum ColorMathKind {
   Angle,
 }
 
-/// The length the math function `name` reads from `input` in `mode`.
+/// The length `function` reads from `input` in `mode`.
 pub(crate) fn parse_length<'i>(
-  name: &str,
+  function: MathFunction,
   input: &mut ValueParser<'_, 'i>,
 ) -> ParseResult<'i, Length> {
   let node = ExpressionParser {
     allow_percent: true,
     channels: &[],
   }
-  .parse(name, input)?;
+  .parse(function, input)?;
 
   // Blink's `CanConsumeCalcValue`, which takes a number as user units in an SVG attribute.
   match node.category() {
@@ -386,10 +404,10 @@ pub(crate) fn parse_length<'i>(
   }
 }
 
-/// The value of `category` the math function `name` reads from `input`, computed while it
+/// The value of `category` `function` reads from `input`, computed while it
 /// parses in its canonical unit, a percentage as a fraction.
 fn parse_constant<'i>(
-  name: &str,
+  function: MathFunction,
   input: &mut Parser<'i>,
   category: Category,
 ) -> ParseResult<'i, f32> {
@@ -397,7 +415,7 @@ fn parse_constant<'i>(
     allow_percent: category == Category::Percent,
     channels: &[],
   }
-  .parse(name, input)?;
+  .parse(function, input)?;
 
   if node.category() != category {
     return Err(CssParseError::unexpected_token());
@@ -415,10 +433,10 @@ fn parse_constant<'i>(
   Ok(clamp_to_finite(value as f32))
 }
 
-/// The math function `name` of `category` read from `input`, its value computed where the
+/// `function` of `category` read from `input`, its value computed where the
 /// element's lengths are known, as the `CSSMathFunctionValue` Blink's consumers keep.
 pub(crate) fn parse_typed<'i>(
-  name: &str,
+  function: MathFunction,
   input: &mut Parser<'i>,
   category: Category,
 ) -> ParseResult<'i, MathExpr> {
@@ -426,7 +444,7 @@ pub(crate) fn parse_typed<'i>(
     allow_percent: category == Category::Percent,
     channels: &[],
   }
-  .parse(name, input)?;
+  .parse(function, input)?;
 
   if node.category() != category {
     return Err(CssParseError::unexpected_token());
@@ -435,41 +453,53 @@ pub(crate) fn parse_typed<'i>(
   Ok(MathExpr::new(node))
 }
 
-/// The `<time>` the math function `name` reads from `input`.
-pub(crate) fn parse_time<'i>(name: &str, input: &mut Parser<'i>) -> ParseResult<'i, MathExpr> {
-  parse_typed(name, input, Category::Time)
-}
-
-/// The `<resolution>` the math function `name` reads from `input`, which is never negative.
-/// <https://drafts.csswg.org/css-values-4/#resolution-value>
-pub(crate) fn parse_resolution<'i>(
-  name: &str,
+/// The `<time>` `function` reads from `input`.
+pub(crate) fn parse_time<'i>(
+  function: MathFunction,
   input: &mut Parser<'i>,
 ) -> ParseResult<'i, MathExpr> {
-  let mut expr = parse_typed(name, input, Category::Resolution)?;
+  parse_typed(function, input, Category::Time)
+}
+
+/// The `<resolution>` `function` reads from `input`, which is never negative.
+/// <https://drafts.csswg.org/css-values-4/#resolution-value>
+pub(crate) fn parse_resolution<'i>(
+  function: MathFunction,
+  input: &mut Parser<'i>,
+) -> ParseResult<'i, MathExpr> {
+  let mut expr = parse_typed(function, input, Category::Resolution)?;
   expr.set_range(ValueRange::NonNegative);
   Ok(expr)
 }
 
-/// The number the math function `name` reads from `input`.
-pub(crate) fn parse_number<'i>(name: &str, input: &mut Parser<'i>) -> ParseResult<'i, f32> {
-  parse_constant(name, input, Category::Number)
+/// The number `function` reads from `input`.
+pub(crate) fn parse_number<'i>(
+  function: MathFunction,
+  input: &mut Parser<'i>,
+) -> ParseResult<'i, f32> {
+  parse_constant(function, input, Category::Number)
 }
 
-/// The percentage, as a fraction, the math function `name` reads from `input`.
-pub(crate) fn parse_percentage<'i>(name: &str, input: &mut Parser<'i>) -> ParseResult<'i, f32> {
-  parse_constant(name, input, Category::Percent)
+/// The percentage, as a fraction, `function` reads from `input`.
+pub(crate) fn parse_percentage<'i>(
+  function: MathFunction,
+  input: &mut Parser<'i>,
+) -> ParseResult<'i, f32> {
+  parse_constant(function, input, Category::Percent)
 }
 
-/// The angle in degrees the math function `name` reads from `input`.
-pub(crate) fn parse_angle<'i>(name: &str, input: &mut Parser<'i>) -> ParseResult<'i, f32> {
-  parse_constant(name, input, Category::Angle)
+/// The angle in degrees `function` reads from `input`.
+pub(crate) fn parse_angle<'i>(
+  function: MathFunction,
+  input: &mut Parser<'i>,
+) -> ParseResult<'i, f32> {
+  parse_constant(function, input, Category::Angle)
 }
 
-/// The math function `name` of a colour argument, as Blink's `ParseMathFunction` reads it with a
+/// `function` of a colour argument, as Blink's `ParseMathFunction` reads it with a
 /// `CSSColorChannelMap` of the keywords `channels`, alpha last, and its type.
 pub(crate) fn parse_color_math<'i>(
-  name: &str,
+  function: MathFunction,
   input: &mut Parser<'i>,
   channels: &[&'static str],
 ) -> ParseResult<'i, (MathExpr, ColorMathKind)> {
@@ -477,7 +507,7 @@ pub(crate) fn parse_color_math<'i>(
     allow_percent: true,
     channels,
   }
-  .parse(name, input)?;
+  .parse(function, input)?;
   let kind = match node.category() {
     Category::Number => ColorMathKind::Number,
     Category::Angle => ColorMathKind::Angle,

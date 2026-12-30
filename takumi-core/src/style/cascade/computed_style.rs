@@ -359,7 +359,7 @@ impl ComputedStyle {
     }
     if let Some(path) = &self.misc3_data.offset_path
       && let Some((point, tangent)) = path.sample(
-        self.misc3_data.offset_distance.clone(),
+        &self.misc3_data.offset_distance,
         &self.misc3_data.offset_position,
         zoom,
         offset_path_box,

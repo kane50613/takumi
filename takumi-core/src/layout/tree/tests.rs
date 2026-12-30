@@ -352,9 +352,7 @@ fn a_registered_custom_property_inherits_as_its_last_rule_says() {
     let mut parent = ComputedStyle::default();
 
     if let Some(value) = value {
-      parent
-        .custom_properties
-        .set("--box-size".to_owned(), value.to_owned());
+      parent.custom_properties.set("--box-size", value.to_owned());
     }
 
     let stylesheet = StyleSheet::from(

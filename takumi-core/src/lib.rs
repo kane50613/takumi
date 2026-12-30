@@ -49,7 +49,7 @@ pub(crate) mod fonts;
 /// Box, text, and inset shadow resolution.
 pub mod shadow;
 /// Unicode facts about characters, after Blink.
-pub(crate) mod text;
+pub mod text;
 
 /// Error types.
 pub mod error;

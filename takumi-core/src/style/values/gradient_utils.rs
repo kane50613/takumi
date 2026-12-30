@@ -79,7 +79,10 @@ pub(crate) fn parse_gradient_function<'i, T: FromCss<'i>>(
   input: &mut Parser<'i>,
   [name, repeating_name]: [&str; 2],
 ) -> ParseResult<'i, bool> {
-  let function = input.expect_function()?;
+  let token = input.next()?;
+  let Token::Function(function) = token else {
+    return Err(unexpected_token!(T, token));
+  };
 
   if function.eq_ignore_ascii_case(name) {
     return Ok(false);
@@ -89,7 +92,7 @@ pub(crate) fn parse_gradient_function<'i, T: FromCss<'i>>(
     return Ok(true);
   }
 
-  Err(unexpected_token!(T, &Token::Function(function.clone())))
+  Err(unexpected_token!(T, token))
 }
 
 /// Appends `at <center>` to a gradient prelude unless the center is the default.
@@ -203,9 +206,9 @@ impl StopPosition {
   /// resolves it: a percentage as it is, and any other length divided by `length`, or 0 for a line
   /// of no length. Each first clamps to finite floats, as `ComputePercentage<float>` and
   /// `ComputeLength<float>` do.
-  fn offset(self, zoom: f32, length: f32) -> f32 {
-    match self.0 {
-      Length::Percentage(percentage) => clamp_to_finite(percentage) / 100.0,
+  fn offset(&self, zoom: f32, length: f32) -> f32 {
+    match &self.0 {
+      &Length::Percentage(percentage) => clamp_to_finite(percentage) / 100.0,
       position => {
         if length > 0.0 {
           clamp_to_finite(position.used_px_unclamped(zoom, length)) / length
@@ -250,7 +253,7 @@ impl ResolvedGradientItem {
             offset: 0.0,
             color: color.resolve(current_color).to_rgba8(),
           },
-          hint.clone(),
+          hint.as_ref(),
         ),
         GradientStop::Hint(hint) => {
           let follows_a_stop = matches!(resolved.last(), Some((Self::Stop { .. }, _)));
@@ -261,7 +264,7 @@ impl ResolvedGradientItem {
             continue;
           }
 
-          (Self::Hint(0.0), Some(hint.clone()))
+          (Self::Hint(0.0), Some(hint))
         }
       };
       let offset = match position {

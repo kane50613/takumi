@@ -300,7 +300,6 @@ fn paeth(left: u8, up: u8, upper_left: u8) -> u8 {
 #[cfg(test)]
 mod tests {
   use png::{ColorType, Filter};
-  use zlib_rs::{InflateConfig, ReturnCode, decompress_slice};
 
   use super::{Pixels, RowFilter, Scanlines};
 
@@ -370,12 +369,7 @@ mod tests {
       at += 12 + len;
     }
 
-    let channels = if keep_alpha { 4 } else { 3 };
-    let mut scanlines = vec![0; (width as usize * channels + 1) * height as usize];
-    let (inflated, code) = decompress_slice(&mut scanlines, &stream, InflateConfig::default());
-
-    assert!(matches!(code, ReturnCode::Ok));
-    inflated.to_vec()
+    fdeflate::decompress_to_vec(&stream).unwrap()
   }
 
   #[test]

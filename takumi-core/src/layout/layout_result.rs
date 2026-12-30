@@ -381,7 +381,7 @@ pub(crate) struct BreakInfo {
   /// Blink's `InitialBreakBefore`: the joined `break-before` of the first children.
   pub(crate) initial_break_before: Option<BreakBetween>,
   /// Blink's `FinalBreakAfter`: the joined `break-after` of the last children.
-  pub(crate) final_break_after: Option<BreakBetween>,
+  pub(crate) final_break_after: BreakBetween,
   /// Blink's `GetEarlyBreak`: the best breakpoint inside to go back to.
   pub(crate) early_break: Option<Rc<EarlyBreak>>,
   /// Blink's `BlockSizeForFragmentation`, none to take the border box.
@@ -413,7 +413,7 @@ impl Default for BreakInfo {
       break_appeal: BreakAppeal::Perfect,
       has_forced_break: false,
       initial_break_before: None,
-      final_break_after: None,
+      final_break_after: BreakBetween::Auto,
       early_break: None,
       block_size_for_fragmentation: None,
       is_block_size_for_fragmentation_clamped: false,

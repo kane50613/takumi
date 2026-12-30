@@ -450,6 +450,19 @@ impl Segment {
     [[p0, p01, p012, middle], [middle, p123, p23, p3]].map(|points| Self { points, ..*self })
   }
 
+  fn at(&self, t: f32) -> Point<f32> {
+    let [start, c1, c2, end] = self.points;
+    let u = 1.0 - t;
+
+    if self.is_line {
+      return start.lerp(end, t);
+    }
+    start.scale(u * u * u)
+      + c1.scale(3.0 * u * u * t)
+      + c2.scale(3.0 * u * t * t)
+      + end.scale(t * t * t)
+  }
+
   /// Where the increasing `measure` reaches zero: 0 when it starts at or above zero, 1 when it never
   /// does.
   fn crossing(&self, measure: impl Fn(Point<f32>) -> f32) -> f32 {
@@ -465,7 +478,7 @@ impl Segment {
     for _ in 0..32 {
       let middle = (low + high) / 2.0;
 
-      if measure(self.split(middle)[1].points[0]) >= 0.0 {
+      if measure(self.at(middle)) >= 0.0 {
         high = middle;
       } else {
         low = middle;

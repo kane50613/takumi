@@ -1,4 +1,4 @@
-use std::fmt;
+use std::{borrow::Cow, fmt};
 
 use crate::style::{
   ComputedValue, FromCss, InterpolationContext, Length, ParseResult, ToCss, impl_css_enum,
@@ -19,7 +19,7 @@ impl_css_enum! {
     fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
       match (from, to) {
         (Self::Normal, Self::Normal) => Self::Normal,
-        _ => Self::Length(at.between(&from.to_length(), &to.to_length())),
+        _ => Self::Length(at.between(&*from.to_length(), &*to.to_length())),
       }
     }
   }
@@ -33,10 +33,10 @@ impl From<Length> for Gap {
 
 impl Gap {
   /// The gap as a length, with `normal` as `0`.
-  fn to_length(&self) -> Length {
+  fn to_length(&self) -> Cow<'_, Length> {
     match self {
-      Self::Normal => Length::zero(),
-      Self::Length(length) => length.clone(),
+      Self::Normal => Cow::Owned(Length::zero()),
+      Self::Length(length) => Cow::Borrowed(length),
     }
   }
 }

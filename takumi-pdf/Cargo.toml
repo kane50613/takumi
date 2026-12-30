@@ -26,14 +26,10 @@ siphasher.workspace = true
 skrifa.workspace = true
 xmp-writer.workspace = true
 yoke.workspace = true
-zlib-rs.workspace = true
 
 [dependencies.rayon]
 workspace = true
 optional = true
-
-[dependencies.icu_normalizer]
-workspace = true
 
 [dependencies.smallvec]
 workspace = true

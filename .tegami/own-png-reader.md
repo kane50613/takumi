@@ -23,7 +23,7 @@ In `takumi-core`, `PngWriter` replaces `PngEncoding::write` and `png_encoder::wr
 - let mut writer = encoder.write_header()?;
 - PngEncoding::for_pixels(pixels).write(&mut writer, pixels, None)?;
 + let mut writer = PngWriter::new(&mut out, pixels)?;
-+ let data = PngEncoding::for_pixels(pixels).encode(pixels)?;
++ let data = PngEncoding::for_pixels(pixels).encode(pixels);
 + writer.image_data(&data, None)?;
 + writer.finish()?;
 ```

@@ -32,14 +32,6 @@ features = ["rc"]
 workspace = true
 optional = true
 
-[dependencies.libz-rs-sys]
-workspace = true
-optional = true
-
-[dependencies.zlib-rs]
-workspace = true
-optional = true
-
 [dependencies.rayon]
 workspace = true
 optional = true
@@ -51,6 +43,9 @@ workspace = true
 workspace = true
 
 [dependencies.icu_locale_core]
+workspace = true
+
+[dependencies.icu_normalizer]
 workspace = true
 
 [dependencies.icu_segmenter]
@@ -77,7 +72,7 @@ optional = true
 [features]
 default = ["woff2", "woff", "svg-raster", "image-decoding"]
 image-decoding = ["png", "jpeg", "webp", "gif"]
-png = ["dep:fdeflate", "dep:libz-rs-sys", "dep:zlib-rs"]
+png = ["dep:fdeflate"]
 jpeg = []
 webp-reader = []
 webp = ["webp-reader"]
