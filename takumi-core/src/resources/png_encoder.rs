@@ -29,7 +29,7 @@ pub struct PngEncoding {
 const FLAT_PNG: PngEncoding = PngEncoding {
   search: Search {
     good: 4,
-    lazy: 258,
+    lazy: 8,
     nice: 258,
     chain: 128,
   },
@@ -40,7 +40,6 @@ const FLAT_PNG: PngEncoding = PngEncoding {
 /// [`FLAT_PNG`] without its last percents, which take long to find in the sample of a photograph.
 const FLAT_SAMPLE: PngEncoding = PngEncoding {
   search: Search {
-    lazy: 8,
     chain: 32,
     ..FLAT_PNG.search
   },
