@@ -1,3 +1,461 @@
+## takumi@2.25.0
+
+### Look up inline boxes directly
+
+Layouts with images, floats or blocks inside a line can find each box from its position in the render tree. They no longer build a table of paths to every box on the line.
+
+### Resume wrapped text from its inline item
+
+When text wraps, layout now keeps the item that supplies the next line's style. It no longer builds a lookup table for the paragraph's styles.
+
+### Cards are written to PNG faster
+
+A 1200 × 630 card of text and flat colors now renders to PNG in about a quarter less time, and its file is about 2% smaller. A page that shows a photo takes about as long as before. The pixels are the same, but the bytes of a file can change.
+
+Takumi now reads and writes PNG with its own code instead of the `png` crate.
+
+### Migration
+
+In `takumi-core`, `PngWriter` replaces `PngEncoding::write` and `png_encoder::write_image_data`. `PngEncoding::encode` returns `Vec<u8>` instead of `io::Result<Vec<u8>>`, and `Pixels::color_type` returns `png_reader::ColorType`.
+
+```diff
+- let mut encoder = png::Encoder::new(&mut out, width, height);
+- encoder.set_color(pixels.color_type());
+- let mut writer = encoder.write_header()?;
+- PngEncoding::for_pixels(pixels).write(&mut writer, pixels, None)?;
++ let mut writer = PngWriter::new(&mut out, pixels)?;
++ let data = PngEncoding::for_pixels(pixels).encode(pixels);
++ writer.image_data(&data, None)?;
++ writer.finish()?;
+```
+
+### A shared cache stays closer to `maxBytes`
+
+The cache now counts the selectors, conditions and values of the stylesheets and Tailwind classes it keeps, and the spare room of its own index. Tailwind classes longer than 256 bytes are read again for each render instead of being kept.
+
+In Rust, the closure you pass to `Cache::encoded_image` returns only the encoded value, and its type and the variant's implement `HeapSize`.
+
+### Animated text strokes stop at zero width
+
+When an easing curve overshoots, Takumi now clamps negative `-webkit-text-stroke-width` values to `0px`.
+
+### An empty `src` in an HTML string gives a warning
+
+`<img src="">` in an HTML string used to leave out the image without a word. It now logs the warning a node tree already got: "left out the image of an `<img>`, since its `src` is empty." An `<img>` without a `src` stays silent.
+
+The selector `img[src]` now matches such an image too, as in a browser. Its size does not change.
+
+### Variable fonts use their own bold when `@font-face` names no weight
+
+A `@font-face` rule without `font-weight` now offers every weight of a variable font, as browsers do. Bold text used to be the regular weight with a thicker outline. The same holds for `font-stretch` and `font-style`.
+
+```html
+<style>
+  @font-face {
+    font-family: Inter;
+    src: url(inter-variable.woff2);
+  }
+</style>
+<h1 style="font-family: Inter; font-weight: 700">Invoice</h1>
+<!-- Before: the regular weight with a thicker outline -->
+<!-- After: Inter Bold -->
+```
+
+Lines set in a weight other than 400 can get wider or narrower. To keep one weight, write it in the rule, such as `font-weight: 400`.
+
+### Renderers count more of what they keep in memory
+
+A server rendering many different stylesheets, Tailwind classes or SVGs could use much more memory than `cacheStats()` reported. The cache now counts the parsed rules, indexes and drawing data it keeps. It can evict older entries sooner at the same `maxBytes` setting.
+
+Registered fonts and fonts in use no longer take space away from cached images and glyphs. `cacheStats()` still includes those fonts, so the total can exceed `maxBytes`. A single image can now use the full cache budget.
+
+### JPEG compression follows the detail in each block
+
+Takumi now leaves out faint detail that a busy block hides. The bytes of a JPEG at the same `quality` change, so compare decoded pixels when you test across versions.
+
+### Fonts leave memory after documents with `@font-face`
+
+A font you unregister, or that a render listed in `fonts`, no longer stays in the cache because an earlier document had an `@font-face` rule with `local()` or a `url()` that had not loaded.
+
+### A picture that draws too many pixels fails
+
+A render now ends with the error "The picture draws too many pixels" when the layers, patterns and filters of an SVG, or the CSS filters of a page, draw more than about 2.1 billion pixels. Such a picture used to keep the render running.
+
+CSS filters can run over a whole 1200 × 630 card about 2,800 times before that.
+
+### Long GIF, APNG and WebP animations render faster
+
+Rendering a video or an animation from a GIF, APNG or animated WebP with many frames no longer slows down as the image plays. Each frame is now drawn on top of the one before it, where every frame used to start over from the first. An animated image takes more of the cache's `maxBytes`, for the canvases kept between frames.
+
+### `plus-darker` blends translucent colors more precisely
+
+Translucent pixels drawn with `mix-blend-mode: plus-darker` or `background-blend-mode: plus-darker` can change by a few levels out of 255.
+
+### Size the list of inline items from the box contents
+
+Layout reserves room for the block’s text, marker and child boxes as it starts collecting inline items. Short table cells can keep their text for layout with less unused space.
+
+### GIF images load faster
+
+Pages with GIFs spend less time decoding images, especially animations with large areas of solid color. The `gif` and `weezl` crates are no longer dependencies.
+
+### SVG markers, nested clips and `context-fill` draw as in Chrome
+
+SVG files that use these features can now look different, both as images and inline:
+
+- Markers on a closed path turn halfway between its last and its first segment, and both the first and the last vertex get theirs.
+- A `clipPath` clipped by another one follows its own `clip-rule`.
+- `context-fill` and `context-stroke` place gradients correctly in nested `use` elements, in markers and in a `symbol`.
+- A `use` of a `symbol` applies its `x` and `y` before its `clip-path` and `filter`.
+- An element drawn by `feImage` no longer takes `context-fill` from the filtered element.
+
+### Documents render faster and take less memory
+
+Selector matching, counters, custom properties, grid placement, SVG filters and references, gradients, shape filling, outlines, PNG palettes, PDF output, blurs and image decoding now take less time or memory in many documents.
+
+### Measure text widths as lines break
+
+Layout now measures each line as it breaks. Only lines with floats need to keep their widths for a later pass.
+
+### Draw the same gradient in SVG and PDF as in an image
+
+A PDF ignored the color space of a gradient such as `linear-gradient(in oklab, red, blue)`, and an SVG ignored it for a repeating gradient. Both now mix colors in that space.
+
+In an ellipse such as `radial-gradient(50px 100px, red 25px, blue)`, a stop in pixels is now measured along the horizontal radius, as in an image and in Chrome.
+
+An SVG now writes the stops of a gradient itself instead of 64 samples, and adds stops only where a color or transparency curves. The hard edges of a conic gradient sit where they belong.
+
+`LinearGradient::resolve_geometry`, `RadialGradient::resolve_geometry` and `ResolvedGradientStop` are no longer in `takumi::prelude`. They described a gradient for the renderers and changed nothing in what you render. `LinearGradient::end_points` stays. `ConicGradient::resolve_center` and `ResolvedGradientItem::resolve` stay too, and take a `zoom` in place of the `SizingContext`.
+
+`takumi_core::paint` has one `ResolvedGradient` for every output. `ConicGradientTile`, `ColorLut`, `SrgbStop`, `LinearGradientGeometry`, `RadialGradientGeometry` and `ResolvedGradientStop` are gone.
+
+`image` is the `BackgroundImage` that holds the gradient, and `zoom` the number of device pixels per CSS px.
+
+```diff
+- let geometry = gradient.resolve_geometry(width, height, &sizing, current_color);
+- let stops = SrgbStop::sampled(geometry.stops(), geometry.axis_length, gradient.interpolation);
++ let gradient = ResolvedGradient::new(&image, size, zoom, current_color);
++ let stops = gradient.map(|gradient| gradient.even_stops());
+```
+
+### Use the requested animation time in SVG exports
+
+When you set `timeMs`, `renderSvg` embeds the frame an animated GIF, WebP or APNG shows at that time. It used to embed the first frame, or the whole file when the image was passed as bytes.
+
+An image node of raw RGBA pixels, which SVG exports left out, is drawn.
+
+### Warn when no font provides `monospace`
+
+Takumi warns when a font stack you wrote reaches `monospace` and no font provides it. A direct `@takumi-rs/core` or `@takumi-rs/wasm` render checks this only with `loadFallbacks` or `loadFallbackFonts`. Rust callers read the missing families from `RenderNeeds::unresolved_families`. The default style of elements such as `<code>` and `<pre>` does not warn. It also stops warning about missing named families after the first available family. For example, `'Geist Mono', Courier, monospace` produces no warnings when Geist Mono is available. Assign the keyword to a fixed-width font to clear the warning. Registering a font again with `generic` now assigns it too.
+
+```ts
+// Before
+const fonts = [{ data }];
+
+// After
+const fonts = [{ data, generic: "monospace" }];
+```
+
+### Describe a document once for every output
+
+`RenderOptions` now lives in `takumi-core`, and PNG, SVG, PDF and the paint tree all take it. Build it once and pass a clone to each output. Calls to `takumi::render`, `render_svg` and `measure` with a builder compile as before.
+
+### Migration
+
+A PDF takes the document in `PdfOptions::document`. `MeasureOptions` is gone, and `measure` and `needs` take the document and an optional page.
+
+```diff
+- render(PdfOptions::builder().fonts(&fonts).node(node).page(PageOptions::A4).build())?;
+- measure(MeasureOptions::builder().fonts(&fonts).node(node).page(PageOptions::A4).build())?;
++ let document = RenderOptions::new(&fonts, node);
++ render(PdfOptions::builder().document(document.clone()).page(PageOptions::A4).build())?;
++ measure(document, Some(PageOptions::A4))?;
+```
+
+A PDF with neither a page nor a viewport is now one page the size of its content, and `PdfError::MissingViewport` is gone.
+
+In `takumi`, `viewport()`, `node()`, `fonts()`, `stylesheet()`, `images()` and `grapheme_images()` of `RenderOptions` still work but are deprecated. Read the field of the same name.
+
+```diff
+- let viewport = options.viewport();
++ let viewport = &options.viewport;
+```
+
+In `takumi-core`, pass `RenderOptions` to `paint_tree` instead of `PaintTreeOptions`.
+
+### Reuse measurements after whitespace collapses
+
+Table cells can now use the width and height of the text that layout prepared, even when collapsing spaces changed the string. Text that needs another line still wraps to the available width.
+
+### Lossy WebP animations keep transparent pixels
+
+Native WebP animations now preserve each frame's alpha channel when you set `quality`.
+
+Native builds now read and write WebP with Takumi's own code instead of libwebp. A lossless file holds the same pixels as before. A lossy file at the same `quality` looks slightly different. The bytes of both change, so compare decoded pixels when you test across versions.
+
+In Rust, `AnimatedWebpOptions::speed` still exists, but the encoder ignores it.
+
+```rust
+let mut options = AnimatedWebpOptions::default();
+options.speed = Some(0);
+
+// Before
+// The encoder spent less time and wrote a larger file.
+
+// After
+// The file is the same at every speed.
+```
+
+### WebAssembly renderers keep a smaller cache by default
+
+The default `cache.maxBytes` drops from 128 MiB to 32 MiB per WebAssembly renderer. This leaves more memory for drawing on workers with limited memory. If you reuse many large images or fonts, the renderer may have to load them again sooner. Native renderers still default to 128 MiB. Your own `cache.maxBytes` setting still takes precedence.
+
+### JPEG files take about 30% less time than in 2.24.2
+
+A photo takes 30% less time to render to JPEG at quality 75, with files 2% smaller. In Rust, an application built for size now keeps the encoders at full speed.
+
+### A deeply nested `calc()` no longer overrides a valid width
+
+If a `calc()` expression without variables nests more than 75 levels deep, Takumi ignores the declaration and lists it in `ignoredDeclarations`. For example, a preceding `width: 10px` now stays at 10px instead of reverting to `auto`.
+
+### Draw a scene from one list of boxes
+
+If you draw scenes with `takumi-core`, a document's boxes are now in one `Boxes` list. `BoxRef` borrows a box and finds its parent, children and descendants. Each `NodePaint` carries its box, position and transform, so you can visit paints in any order.
+
+### Migration
+
+`RenderContext` is now `BoxStyle`, and its fonts, images and clock are in `RenderResources`. `Boxes` replaces `RenderNode`, and `LayoutResults` replaces `LayoutView`.
+
+```diff
+- let context = RenderContext::builder().fonts(fonts).sizing(sizing).build();
+- let scene = Scene::lay_out(RenderNode::from_node(&context, node), viewport, false)?;
++ let context = BoxStyle::root(RenderResources::builder().fonts(fonts).build(), sizing);
++ let scene = Scene::lay_out(Boxes::from_node(&context, node), viewport, false)?;
+  let view = scene.view();
+
+  view.for_each_paint(|paint| {
+-   let Some(node) = view.root.node_at_path(&paint.path) else {
+-     return;
+-   };
+-   let Ok(layout) = view.enter(paint) else {
++   let node = paint.resolve(view.boxes);
++   let Ok(layout) = paint.layout(view.results) else {
+      return;
+    };
+-   let content = OwnContent::of_paint(view.root, node, paint);
++   let content = OwnContent::of_paint(view, node, paint);
+    let style = content.font_style(&node.context);
+-   let origin = node.context.box_paint_offset(layout);
++   let origin = paint.paint_offset;
+
+    if let Some(Ok(text)) = content.lay_out_inline(&style, layout) {
+-     text.paint(&style, origin, device);
++     text.paint(origin, device);
+    }
+  });
+```
+
+`GlyphDevice` receives a `TextFragment`, which borrows its glyphs, box and style. `draw_glyph_run` no longer takes the style.
+
+```diff
+- fn draw_glyph_run(&mut self, run: &PositionedInlineRun, style: &SizedFontStyle, fill: GlyphFill, frame: BoxFrame) {
+-   let offset = run.glyph_offset(frame.layout);
+-   let color = run.glyph_run.brush.color;
++ fn draw_glyph_run(&mut self, run: &TextFragment<'_>, fill: GlyphFill, frame: BoxFrame) {
++   let offset = frame.layout.content_box_offset();
++   let color = run.style.color;
+
+-   for (glyph, bytes) in run.glyph_run.glyphs.iter().zip(&run.glyph_run.cluster_ranges) {
+-     let outline = run.resolved_glyphs.get(&glyph.id);
++   for (glyph, bytes) in run.glyphs().zip(run.clusters()) {
++     let outline = run.resolved_glyph(glyph.id);
+```
+
+A streamed page lends its scene, so read the page's size first. `PagedLayout::into_results` returns the sizes too.
+
+```diff
+- let scene = stream.window(index)?;
+  let size = stream.sizes().size(index);
++ let scene = stream.window(index)?;
+
+- let sizes = layout.sizes().clone();
+- let results = layout.into_results();
++ let (results, sizes) = layout.into_results();
+```
+
+| Before                              | After                                    |
+| ----------------------------------- | ---------------------------------------- |
+| `context.style.as_ref()`            | `&context.style`                         |
+| `context.transform`                 | `paint.transform`                        |
+| `context.fragment_index()`          | `paint.fragment_index`                   |
+| `context.box_id()`                  | `paint.node_id`, or `id` of a `BoxRef`   |
+| `resolve_image(url, &context)`      | `resolve_image(url, &context.resources)` |
+| `results.box_children(id)`          | `results.children_of(node)`              |
+| `results.hoisted_cb(parent, child)` | `results.hoisted_cb(child.id)`           |
+| `table.node_at_path(&column.path)`  | `column.node`                            |
+| `Scene::root`, `PageFragment::root` | `Scene::boxes`, `PageFragment::boxes`    |
+
+`resolve_inline_box` and `VisualInlineBox` are gone. An image or other replaced box inside a line has a paint of its own.
+
+### Very long dashed lines render faster
+
+A dashed line that runs far outside the picture now draws only the dashes near it. Takumi used to outline every dash first, up to a million of them.
+
+### Migration
+
+In `takumi-core`, `Path::stroke` takes a third argument, the part of the path's space that is visible. Pass `None` to outline every dash.
+
+```diff
+- path.stroke(&stroke, resolution_scale)
++ path.stroke(&stroke, resolution_scale, None)
+```
+
+### Keep text and links on the right PDF page
+
+A page break in a table could repeat text and its link on the next page. A floated `<input>` inside a block nested in an inline element could also lose its value at a page break. Both now appear once on the page where they belong.
+
+An ellipsis now uses the line’s text style, even when the first inline box is hidden. In `takumi-paint`, a hyphen added at a line break has no `cluster` because it has no character in the run’s source text.
+
+### Migration
+
+In `takumi-core`, replace the deprecated SVG aliases with the types shared by SVG and CSS.
+
+```diff
+- use takumi_core::resources::image::{SvgLineCap, SvgLineJoin, SvgSpreadMethod};
++ use takumi_core::style::{LineCap, LineJoin};
++ use takumi_core::paint::SpreadMethod;
+```
+
+### Even dithering behind text
+
+With `dithering: "ordered-bayer"`, the gradient behind an inline element now dithers on the same pixel grid as the rest of the picture, wherever the element sits. Without dithering, such a gradient can differ by one colour step at a few pixels.
+
+### Share fonts across text boxes
+
+Paragraphs and table cells that use the same font can reuse it across a render. Text with different spacing, language or font features still shapes separately.
+
+### Generated images sit in the line like any other image
+
+An image from `content: url()` lays out and paints as an `<img>` in the same place would.
+`takumi-core` no longer has `ReplacedInlineBox`, `VisualInlineBox`, `InlineBoxKind`, `MeasuredInlineBox` or `PaintedInline::inline_boxes`.
+
+Measuring a render no longer lists an absolutely positioned box among text a second time, with no size.
+
+### Wide dashed lines with round caps render faster
+
+A dashed line much wider than the picture no longer draws the detail of round caps that lie outside it.
+
+### Read finished layouts directly
+
+Painting an image and drawing a PDF page now read the same geometry that layout committed. Finishing a document no longer copies every box into a second output array.
+
+### `needs` reports the font URLs a document names
+
+When several URLs supplied the same font, `needs` could omit a newly loaded URL or keep reporting one you had removed. It now lists the loaded URL that each `@font-face` rule of the document uses, and leaves out other URLs that gave the same file. A document no longer keeps the file in memory after you forget its last URL and the renders using it finish.
+
+```rust
+// The document names original.ttf, and copy.ttf gave the same file.
+let urls = needs(options).loaded_font_files;
+// Before: ["copy.ttf", "original.ttf"]
+// After: ["original.ttf"]
+```
+
+### Keep text and positioned boxes with the layout that placed them
+
+When a container tries more than one width or page break, the selected layout now supplies its child positions, text and table geometry together. Repeated headers and fixed boxes reuse those results on later pages.
+
+### Keep one layout candidate per box
+
+When a box continues onto another page, its parent already holds the fragment it chose. Layout now keeps only the latest candidate for reuse. A box that resumes at a different break still lays out again.
+
+### Long tables render in about half the time
+
+A PDF of a table with 2,150 rows renders in 158 ms in WebAssembly, down from 298 ms, and its file is 11% smaller. In Node.js and Bun, where `takumi-pdf` now uses the native binding, it takes 67 ms. The same table with inline styles, drawn as an image, takes 110 ms instead of 214 ms.
+
+### Resolve computed lengths with a zoom
+
+A computed style holds only CSS px, percentages, and calculations of the two, so `Length::used_px(zoom, basis)` resolves one with the number of device pixels per CSS px. Functions that read computed values now take that `zoom` in place of a `SizingContext`. `ResolvedStyle` gives it as `zoom()`, next to `font_size()` and `current_color()`.
+
+`used_px` reads computed lengths only. The lengths in the `style` of a `ResolvedStyle` are computed. A length you build or parse yourself is not, and a unit such as `em` would read as zero there. Call `Length::to_px` for those, which takes a `SizingContext` as before.
+
+```rust
+// From a box's computed style
+let left = context.style.box_data.padding_left.used_px(context.zoom(), basis);
+
+// From a length of your own, such as `Length::Em(2.0)`
+let indent = length.to_px(&sizing, basis);
+```
+
+### Migration
+
+| Before                                          | After                                       |
+| ----------------------------------------------- | ------------------------------------------- |
+| `context.sizing.font_size`                      | `context.font_size()`                       |
+| `context.current_color`                         | `context.current_color()`                   |
+| `style.local_transform(width, height, &sizing)` | `context.local_transform(width, height)`    |
+| `source.size(&sizing)`                          | `source.size(zoom)`                         |
+| `intrinsic.scale(&sizing)`                      | `intrinsic.scale(zoom)`                     |
+| `conic.resolve_center(width, height, &sizing)`  | `conic.resolve_center(width, height, zoom)` |
+| `anchor.resolve(&sizing, width, height)`        | `anchor.resolve(zoom, width, height)`       |
+| `pair.to_px(&sizing, width, height)`            | `pair.used_px(zoom, width, height)`         |
+| `align.resolve(&sizing, line_height)`           | `align.resolve(zoom, line_height)`          |
+
+`Filter::reach` is gone. `Size::as_length` and `MaxSize::as_length` return `Option<&Length>`. `Filter::map_bounds`, `expand_filter_bounds`, `map_filter_bounds`, and `map_filter_bounds_in_layer` still take a `SizingContext`, but are deprecated for the functions with the same name and `_at`.
+
+### Reuse the text that measured a table cell
+
+When a table cell holds one unbroken line, layout can use the glyphs and font data from column measurement. This saves work on tables with many short cells.
+
+### Use less temporary memory when measuring text
+
+Takumi now reads the glyph runs it needs directly from shaped text. Short lines can be measured without allocating a list of runs and another list of their fonts.
+
+### Look up positioned boxes by their document order
+
+When a page may still receive content from a positioned box, Takumi now checks that box directly. It no longer scans each new layout node to find the one it was waiting for. Inline spans share their block's layout storage as before.
+
+### Keep table columns aligned with the rows on each page
+
+When a page break moves a row, Takumi uses the sections the table kept on that page to position its column backgrounds. The expected PDF and image output stays the same.
+
+### Set image decode limits per renderer
+
+Set `imageLimits` on a `Renderer`, `PdfRenderer`, or `Painter` to skip large images, shorten animations, or accept panoramas wider than 8,192 pixels. Single-frame GIFs follow the same limits as still PNGs and JPEGs. Rust callers can pass `ImageLimits` to `CacheOptions::builder().image_limits(...)`.
+
+```ts
+// Before
+const renderer = new Renderer();
+
+// After
+const renderer = new Renderer({
+  imageLimits: { maxDimension: 12000, maxPixels: 24_000_000, maxAnimationFrames: 30 },
+});
+```
+
+### The background of `<body>` covers the whole picture
+
+The background of `<html>` now covers the whole image. If `<html>` has no background, Takumi uses the background of `<body>` unless either element has CSS containment. It used to stop at the element's box, so a `<body>` with a margin, rounded corners, or little content left the rest of the image transparent.
+
+In a paged PDF it covers the area inside the margins of every page. A gradient or an image takes its size and position from the box of `<html>` and repeats from there.
+
+Node trees and JSX without `<html>` or `<body>` render as before.
+
+If you draw a scene with `takumi-core` yourself, handle the new `ChunkPart::Canvas`, which paints this background. `BoxPainter::of_canvas` prepares it.
+
+### An SVG image draws with the font its `@font-face` rule loaded
+
+An SVG image whose own `<style>` loads a font kept the picture of an earlier render when the same URL gave another font file later. The picture now depends on the files that `@font-face` rules read.
+
+### A shared cache finds entries by 128-bit keys
+
+A shared cache now finds images, stylesheets, fonts and glyphs by a longer key that each process makes for itself. For images and Tailwind classes it also compares the content it holds with the content you passed. Your output stays the same.
+
+`FontResource::id()` now differs from one process to the next, so do not store it. When an optional font passed as bytes fails to load, the warning gives its size instead of an internal key.
+
+### Share line breaks across layout passes
+
+Measuring and wrapping the same text now share one allocation for its break positions. Layout creates a shaper only when a line break requires new glyphs.
+
 ## takumi@2.24.2
 
 ### Every package ships its license

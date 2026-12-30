@@ -1,3 +1,311 @@
+## takumi-raster@0.12.0
+
+### Photos take less time to save as lossless WebP
+
+Native builds skip redundant searches when encoding photos. Cards with repeated patterns can also produce smaller files. The encoded bytes change, but the decoded pixels stay the same.
+
+### Cards are written to PNG faster
+
+A 1200 × 630 card of text and flat colors now renders to PNG in about a quarter less time, and its file is about 2% smaller. A page that shows a photo takes about as long as before. The pixels are the same, but the bytes of a file can change.
+
+Takumi now reads and writes PNG with its own code instead of the `png` crate.
+
+### Migration
+
+In `takumi-core`, `PngWriter` replaces `PngEncoding::write` and `png_encoder::write_image_data`. `PngEncoding::encode` returns `Vec<u8>` instead of `io::Result<Vec<u8>>`, and `Pixels::color_type` returns `png_reader::ColorType`.
+
+```diff
+- let mut encoder = png::Encoder::new(&mut out, width, height);
+- encoder.set_color(pixels.color_type());
+- let mut writer = encoder.write_header()?;
+- PngEncoding::for_pixels(pixels).write(&mut writer, pixels, None)?;
++ let mut writer = PngWriter::new(&mut out, pixels)?;
++ let data = PngEncoding::for_pixels(pixels).encode(pixels);
++ writer.image_data(&data, None)?;
++ writer.finish()?;
+```
+
+### Pages with progressive JPEGs render faster
+
+Pages with progressive JPEGs render faster, especially when a large photo appears as a thumbnail. Those thumbnails also use less memory.
+
+### Animated text strokes stop at zero width
+
+When an easing curve overshoots, Takumi now clamps negative `-webkit-text-stroke-width` values to `0px`.
+
+### Color fonts take less memory
+
+The layers of a color glyph share their shapes instead of keeping a copy each. A font collection that lists a font twice registers it once.
+
+A color glyph that needs more than 1,048,576 path commands, and any color glyph after a PDF or SVG has drawn 16,777,216 of them, is drawn without its color layers.
+
+### JPEG compression follows the detail in each block
+
+Takumi now leaves out faint detail that a busy block hides. The bytes of a JPEG at the same `quality` change, so compare decoded pixels when you test across versions.
+
+### A picture that draws too many pixels fails
+
+A render now ends with the error "The picture draws too many pixels" when the layers, patterns and filters of an SVG, or the CSS filters of a page, draw more than about 2.1 billion pixels. Such a picture used to keep the render running.
+
+CSS filters can run over a whole 1200 × 630 card about 2,800 times before that.
+
+### Emoji fonts take less memory
+
+Fonts that store their emoji as pictures, such as Noto Color Emoji, keep each emoji at the size it is drawn instead of its full size. An emoji whose picture is damaged still draws its outline, in a PDF now in the color of the text.
+
+### A nesting limit in WebAssembly, and `@supports not not`
+
+In WebAssembly a tree nested more than 192 levels deep now returns an error.
+
+`@supports not not (...)` is now invalid, as in browsers, so its rules no longer apply.
+
+### `plus-darker` blends translucent colors more precisely
+
+Translucent pixels drawn with `mix-blend-mode: plus-darker` or `background-blend-mode: plus-darker` can change by a few levels out of 255.
+
+### Lossless WebP files take less time to write
+
+Native builds now write a 1200 × 630 card as lossless WebP in about half the time that 2.24.2 took. The pixels stay the same and the bytes of the file change, so compare decoded pixels when you test across versions.
+
+### GIF images load faster
+
+Pages with GIFs spend less time decoding images, especially animations with large areas of solid color. The `gif` and `weezl` crates are no longer dependencies.
+
+### Collect warnings from one render with `onWarning`
+
+Pass `onWarning` to a render or `ImageResponse` to receive each warning as a `TakumiWarning` with a code and a message. Concurrent renders each get their own warnings. Omit the callback to keep using `console.warn`.
+
+```ts
+import { render, type TakumiWarning } from "takumi-js";
+
+const html = '<div style="colr: red">Hello</div>';
+
+// Before
+await render(html);
+
+// After
+const warnings: TakumiWarning[] = [];
+await render(html, { onWarning: (warning) => warnings.push(warning) });
+// warnings[0]?.code is "unsupported-css"
+```
+
+### Migration
+
+`RenderOptions::warnings` in the Rust backends holds the warnings of one document. The entry points keep their signatures. Clones of a `Warnings` share one list, so keep one before the render takes the options.
+
+```rust
+let warnings = options.document.warnings.clone();
+let pdf = takumi_pdf::render(options)?;
+for warning in warnings.take() {
+  eprintln!("{warning}");
+}
+```
+
+`render_animation`, `write_animation` and `parse_html` take a list as their last argument. A standalone `BoxStyle` owns a fresh list. Call `context.resources.warnings().take()` to read it or pass an existing list with `.warnings(warnings.clone())`.
+
+For an animated image, replace `frame_at_time_covering(time, width, height, scaling)` with `sample(time, width, height, scaling, None, warnings).0`. The second tuple item gives the time of the next frame.
+
+### Documents render faster and take less memory
+
+Selector matching, counters, custom properties, grid placement, SVG filters and references, gradients, shape filling, outlines, PNG palettes, PDF output, blurs and image decoding now take less time or memory in many documents.
+
+### Long wavy underlines render faster
+
+A wavy underline that reaches far past the page now costs about what its visible part costs.
+
+### Describe a document once for every output
+
+`RenderOptions` now lives in `takumi-core`, and PNG, SVG, PDF and the paint tree all take it. Build it once and pass a clone to each output. Calls to `takumi::render`, `render_svg` and `measure` with a builder compile as before.
+
+### Migration
+
+A PDF takes the document in `PdfOptions::document`. `MeasureOptions` is gone, and `measure` and `needs` take the document and an optional page.
+
+```diff
+- render(PdfOptions::builder().fonts(&fonts).node(node).page(PageOptions::A4).build())?;
+- measure(MeasureOptions::builder().fonts(&fonts).node(node).page(PageOptions::A4).build())?;
++ let document = RenderOptions::new(&fonts, node);
++ render(PdfOptions::builder().document(document.clone()).page(PageOptions::A4).build())?;
++ measure(document, Some(PageOptions::A4))?;
+```
+
+A PDF with neither a page nor a viewport is now one page the size of its content, and `PdfError::MissingViewport` is gone.
+
+In `takumi`, `viewport()`, `node()`, `fonts()`, `stylesheet()`, `images()` and `grapheme_images()` of `RenderOptions` still work but are deprecated. Read the field of the same name.
+
+```diff
+- let viewport = options.viewport();
++ let viewport = &options.viewport;
+```
+
+In `takumi-core`, pass `RenderOptions` to `paint_tree` instead of `PaintTreeOptions`.
+
+### Lossy WebP animations keep transparent pixels
+
+Native WebP animations now preserve each frame's alpha channel when you set `quality`.
+
+Native builds now read and write WebP with Takumi's own code instead of libwebp. A lossless file holds the same pixels as before. A lossy file at the same `quality` looks slightly different. The bytes of both change, so compare decoded pixels when you test across versions.
+
+In Rust, `AnimatedWebpOptions::speed` still exists, but the encoder ignores it.
+
+```rust
+let mut options = AnimatedWebpOptions::default();
+options.speed = Some(0);
+
+// Before
+// The encoder spent less time and wrote a larger file.
+
+// After
+// The file is the same at every speed.
+```
+
+### Still parts of an animation use less memory
+
+When a scene stands still, its frames now share one picture. Before, every frame held a copy of its own, and the encoder compared the copies pixel by pixel.
+
+### JPEG files take about 30% less time than in 2.24.2
+
+A photo takes 30% less time to render to JPEG at quality 75, with files 2% smaller. In Rust, an application built for size now keeps the encoders at full speed.
+
+### Draw a scene from one list of boxes
+
+If you draw scenes with `takumi-core`, a document's boxes are now in one `Boxes` list. `BoxRef` borrows a box and finds its parent, children and descendants. Each `NodePaint` carries its box, position and transform, so you can visit paints in any order.
+
+### Migration
+
+`RenderContext` is now `BoxStyle`, and its fonts, images and clock are in `RenderResources`. `Boxes` replaces `RenderNode`, and `LayoutResults` replaces `LayoutView`.
+
+```diff
+- let context = RenderContext::builder().fonts(fonts).sizing(sizing).build();
+- let scene = Scene::lay_out(RenderNode::from_node(&context, node), viewport, false)?;
++ let context = BoxStyle::root(RenderResources::builder().fonts(fonts).build(), sizing);
++ let scene = Scene::lay_out(Boxes::from_node(&context, node), viewport, false)?;
+  let view = scene.view();
+
+  view.for_each_paint(|paint| {
+-   let Some(node) = view.root.node_at_path(&paint.path) else {
+-     return;
+-   };
+-   let Ok(layout) = view.enter(paint) else {
++   let node = paint.resolve(view.boxes);
++   let Ok(layout) = paint.layout(view.results) else {
+      return;
+    };
+-   let content = OwnContent::of_paint(view.root, node, paint);
++   let content = OwnContent::of_paint(view, node, paint);
+    let style = content.font_style(&node.context);
+-   let origin = node.context.box_paint_offset(layout);
++   let origin = paint.paint_offset;
+
+    if let Some(Ok(text)) = content.lay_out_inline(&style, layout) {
+-     text.paint(&style, origin, device);
++     text.paint(origin, device);
+    }
+  });
+```
+
+`GlyphDevice` receives a `TextFragment`, which borrows its glyphs, box and style. `draw_glyph_run` no longer takes the style.
+
+```diff
+- fn draw_glyph_run(&mut self, run: &PositionedInlineRun, style: &SizedFontStyle, fill: GlyphFill, frame: BoxFrame) {
+-   let offset = run.glyph_offset(frame.layout);
+-   let color = run.glyph_run.brush.color;
++ fn draw_glyph_run(&mut self, run: &TextFragment<'_>, fill: GlyphFill, frame: BoxFrame) {
++   let offset = frame.layout.content_box_offset();
++   let color = run.style.color;
+
+-   for (glyph, bytes) in run.glyph_run.glyphs.iter().zip(&run.glyph_run.cluster_ranges) {
+-     let outline = run.resolved_glyphs.get(&glyph.id);
++   for (glyph, bytes) in run.glyphs().zip(run.clusters()) {
++     let outline = run.resolved_glyph(glyph.id);
+```
+
+A streamed page lends its scene, so read the page's size first. `PagedLayout::into_results` returns the sizes too.
+
+```diff
+- let scene = stream.window(index)?;
+  let size = stream.sizes().size(index);
++ let scene = stream.window(index)?;
+
+- let sizes = layout.sizes().clone();
+- let results = layout.into_results();
++ let (results, sizes) = layout.into_results();
+```
+
+| Before                              | After                                    |
+| ----------------------------------- | ---------------------------------------- |
+| `context.style.as_ref()`            | `&context.style`                         |
+| `context.transform`                 | `paint.transform`                        |
+| `context.fragment_index()`          | `paint.fragment_index`                   |
+| `context.box_id()`                  | `paint.node_id`, or `id` of a `BoxRef`   |
+| `resolve_image(url, &context)`      | `resolve_image(url, &context.resources)` |
+| `results.box_children(id)`          | `results.children_of(node)`              |
+| `results.hoisted_cb(parent, child)` | `results.hoisted_cb(child.id)`           |
+| `table.node_at_path(&column.path)`  | `column.node`                            |
+| `Scene::root`, `PageFragment::root` | `Scene::boxes`, `PageFragment::boxes`    |
+
+`resolve_inline_box` and `VisualInlineBox` are gone. An image or other replaced box inside a line has a paint of its own.
+
+### Very long dashed lines render faster
+
+A dashed line that runs far outside the picture now draws only the dashes near it. Takumi used to outline every dash first, up to a million of them.
+
+### Migration
+
+In `takumi-core`, `Path::stroke` takes a third argument, the part of the path's space that is visible. Pass `None` to outline every dash.
+
+```diff
+- path.stroke(&stroke, resolution_scale)
++ path.stroke(&stroke, resolution_scale, None)
+```
+
+### Animations are limited to 1,048,576 frames
+
+An animation of more than 1,048,576 frames now returns an error that names the count, and a long one starts to encode at once.
+
+### Even dithering behind text
+
+With `dithering: "ordered-bayer"`, the gradient behind an inline element now dithers on the same pixel grid as the rest of the picture, wherever the element sits. Without dithering, such a gradient can differ by one colour step at a few pixels.
+
+### Offscreen elements with opacity or filters render faster
+
+Rendering takes less time when elements with opacity, blend modes or filters fall entirely outside the image.
+
+### Generated images sit in the line like any other image
+
+An image from `content: url()` lays out and paints as an `<img>` in the same place would.
+`takumi-core` no longer has `ReplacedInlineBox`, `VisualInlineBox`, `InlineBoxKind`, `MeasuredInlineBox` or `PaintedInline::inline_boxes`.
+
+Measuring a render no longer lists an absolutely positioned box among text a second time, with no size.
+
+### Wide dashed lines with round caps render faster
+
+A dashed line much wider than the picture no longer draws the detail of round caps that lie outside it.
+
+### Shadows and soft edges draw faster
+
+Filling a shadow, a rounded corner or any other partly covered area with one color takes less time. The pixels do not change.
+
+### The background of `<body>` covers the whole picture
+
+The background of `<html>` now covers the whole image. If `<html>` has no background, Takumi uses the background of `<body>` unless either element has CSS containment. It used to stop at the element's box, so a `<body>` with a margin, rounded corners, or little content left the rest of the image transparent.
+
+In a paged PDF it covers the area inside the margins of every page. A gradient or an image takes its size and position from the box of `<html>` and repeats from there.
+
+Node trees and JSX without `<html>` or `<body>` render as before.
+
+If you draw a scene with `takumi-core` yourself, handle the new `ChunkPart::Canvas`, which paints this background. `BoxPainter::of_canvas` prepares it.
+
+### Less memory for line breaks and background images
+
+Takumi makes fewer allocations when it wraps text and draws tiled backgrounds. The rendered pixels stay the same.
+
+### A shared cache finds entries by 128-bit keys
+
+A shared cache now finds images, stylesheets, fonts and glyphs by a longer key that each process makes for itself. For images and Tailwind classes it also compares the content it holds with the content you passed. Your output stays the same.
+
+`FontResource::id()` now differs from one process to the next, so do not store it. When an optional font passed as bytes fails to load, the warning gives its size instead of an internal key.
+
 ## takumi-raster@0.11.2
 
 ### JPEG output is written up to ten times faster

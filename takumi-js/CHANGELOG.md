@@ -1,3 +1,219 @@
+## takumi-js@2.25.0
+
+### Many fonts register quickly
+
+Registering a font no longer copies the fonts a renderer already holds. Renders that list many fonts finish sooner and take less memory. A render that runs while a font is added keeps the fonts it started with.
+
+### Cards are written to PNG faster
+
+A 1200 × 630 card of text and flat colors now renders to PNG in about a quarter less time, and its file is about 2% smaller. A page that shows a photo takes about as long as before. The pixels are the same, but the bytes of a file can change.
+
+Takumi now reads and writes PNG with its own code instead of the `png` crate.
+
+### Migration
+
+In `takumi-core`, `PngWriter` replaces `PngEncoding::write` and `png_encoder::write_image_data`. `PngEncoding::encode` returns `Vec<u8>` instead of `io::Result<Vec<u8>>`, and `Pixels::color_type` returns `png_reader::ColorType`.
+
+```diff
+- let mut encoder = png::Encoder::new(&mut out, width, height);
+- encoder.set_color(pixels.color_type());
+- let mut writer = encoder.write_header()?;
+- PngEncoding::for_pixels(pixels).write(&mut writer, pixels, None)?;
++ let mut writer = PngWriter::new(&mut out, pixels)?;
++ let data = PngEncoding::for_pixels(pixels).encode(pixels);
++ writer.image_data(&data, None)?;
++ writer.finish()?;
+```
+
+### Variable fonts use their own bold when `@font-face` names no weight
+
+A `@font-face` rule without `font-weight` now offers every weight of a variable font, as browsers do. Bold text used to be the regular weight with a thicker outline. The same holds for `font-stretch` and `font-style`.
+
+```html
+<style>
+  @font-face {
+    font-family: Inter;
+    src: url(inter-variable.woff2);
+  }
+</style>
+<h1 style="font-family: Inter; font-weight: 700">Invoice</h1>
+<!-- Before: the regular weight with a thicker outline -->
+<!-- After: Inter Bold -->
+```
+
+Lines set in a weight other than 400 can get wider or narrower. To keep one weight, write it in the rule, such as `font-weight: 400`.
+
+### Renderers count more of what they keep in memory
+
+A server rendering many different stylesheets, Tailwind classes or SVGs could use much more memory than `cacheStats()` reported. The cache now counts the parsed rules, indexes and drawing data it keeps. It can evict older entries sooner at the same `maxBytes` setting.
+
+Registered fonts and fonts in use no longer take space away from cached images and glyphs. `cacheStats()` still includes those fonts, so the total can exceed `maxBytes`. A single image can now use the full cache budget.
+
+### `fromHtml` and HTML inside JSX read markup as a browser does
+
+`fromHtml()` and HTML strings inside JSX, such as Hono elements, now go through a parser of our own, which replaces the bundled `ultrahtml`.
+
+- Text around a comment stays together. `<p>NOT <!-- note -->READY</p>` could lose part of its text.
+- The contents of `<iframe>`, `<noscript>` and `<xmp>` stay text.
+- A `>` inside a quoted attribute no longer ends the tag.
+- Attribute names count in any letter case, so `<IMG SRC="…">` is an image.
+- A double quote inside an SVG attribute, as in `font-family='"Geist"'`, is written as `&quot;` in the image.
+- Long input parses faster.
+
+### A picture that draws too many pixels fails
+
+A render now ends with the error "The picture draws too many pixels" when the layers, patterns and filters of an SVG, or the CSS filters of a page, draw more than about 2.1 billion pixels. Such a picture used to keep the render running.
+
+CSS filters can run over a whole 1200 × 630 card about 2,800 times before that.
+
+### Long GIF, APNG and WebP animations render faster
+
+Rendering a video or an animation from a GIF, APNG or animated WebP with many frames no longer slows down as the image plays. Each frame is now drawn on top of the one before it, where every frame used to start over from the first. An animated image takes more of the cache's `maxBytes`, for the canvases kept between frames.
+
+### Native deployments no longer ship the WebAssembly file
+
+A Node.js or Bun server that renders with the native addon also carried `takumi_wasm_bg.wasm`. Bundlers and file tracers, such as the one Next.js and Vercel use, followed the fallback for WebContainers to it. A traced deployment is now 4 MB smaller. WebContainers find the file in `node_modules` when they need it.
+
+### Collect warnings from one render with `onWarning`
+
+Pass `onWarning` to a render or `ImageResponse` to receive each warning as a `TakumiWarning` with a code and a message. Concurrent renders each get their own warnings. Omit the callback to keep using `console.warn`.
+
+```ts
+import { render, type TakumiWarning } from "takumi-js";
+
+const html = '<div style="colr: red">Hello</div>';
+
+// Before
+await render(html);
+
+// After
+const warnings: TakumiWarning[] = [];
+await render(html, { onWarning: (warning) => warnings.push(warning) });
+// warnings[0]?.code is "unsupported-css"
+```
+
+### Migration
+
+`RenderOptions::warnings` in the Rust backends holds the warnings of one document. The entry points keep their signatures. Clones of a `Warnings` share one list, so keep one before the render takes the options.
+
+```rust
+let warnings = options.document.warnings.clone();
+let pdf = takumi_pdf::render(options)?;
+for warning in warnings.take() {
+  eprintln!("{warning}");
+}
+```
+
+`render_animation`, `write_animation` and `parse_html` take a list as their last argument. A standalone `BoxStyle` owns a fresh list. Call `context.resources.warnings().take()` to read it or pass an existing list with `.warnings(warnings.clone())`.
+
+For an animated image, replace `frame_at_time_covering(time, width, height, scaling)` with `sample(time, width, height, scaling, None, warnings).0`. The second tuple item gives the time of the next frame.
+
+### Documents render faster and take less memory
+
+Selector matching, counters, custom properties, grid placement, SVG filters and references, gradients, shape filling, outlines, PNG palettes, PDF output, blurs and image decoding now take less time or memory in many documents.
+
+### Warn when no font provides `monospace`
+
+Takumi warns when a font stack you wrote reaches `monospace` and no font provides it. A direct `@takumi-rs/core` or `@takumi-rs/wasm` render checks this only with `loadFallbacks` or `loadFallbackFonts`. Rust callers read the missing families from `RenderNeeds::unresolved_families`. The default style of elements such as `<code>` and `<pre>` does not warn. It also stops warning about missing named families after the first available family. For example, `'Geist Mono', Courier, monospace` produces no warnings when Geist Mono is available. Assign the keyword to a fixed-width font to clear the warning. Registering a font again with `generic` now assigns it too.
+
+```ts
+// Before
+const fonts = [{ data }];
+
+// After
+const fonts = [{ data, generic: "monospace" }];
+```
+
+### A refused redirect is reported under the URL you asked for
+
+When `allowUrl` refuses a redirect, or a redirect leads to an address that cannot be fetched, the error now names the URL the render asked for. Renders that wait for the same download share that error.
+
+### `prepareImages` and `googleFonts` read CSS in one pass
+
+- `prepareImages()` parses long style values faster. A closing bracket inside a quoted `url("…")` belongs to the address, and an address inside a comment is not fetched.
+- `googleFonts()` with a `baseUrl` resolves relative font addresses against the stylesheet, as a browser does, also when the stylesheet was reached through a redirect.
+- CSS escapes in an address are read, as in `url(my\ font.woff2)`.
+- `googleFonts()` reads the `src` of a face only from its `src` descriptor, and the family name as written, also with quotes or brackets in it.
+
+### WebAssembly renderers keep a smaller cache by default
+
+The default `cache.maxBytes` drops from 128 MiB to 32 MiB per WebAssembly renderer. This leaves more memory for drawing on workers with limited memory. If you reuse many large images or fonts, the renderer may have to load them again sooner. Native renderers still default to 128 MiB. Your own `cache.maxBytes` setting still takes precedence.
+
+### Renderers keep fewer copies of one-off documents
+
+When you render different documents from HTML or JSON strings in succession, the renderer now releases each parsed tree after drawing it. Preparing a document first still lets the next render use that tree. If you draw the same document repeatedly, the renderer keeps its parsed tree for reuse.
+
+### Raw `ImageResponse` sends `nosniff`
+
+`ImageResponse` with `format: "raw"` now sends `X-Content-Type-Options: nosniff`, unless you set that header yourself.
+
+### A cancelled `ImageResponse` stops its render
+
+When the client leaves before the image is ready, `ImageResponse` now aborts the downloads and the render. It used to finish the image, then print "Failed to render image" or call `onError`. `ready` still rejects.
+
+```tsx
+const response = new ImageResponse(<Card />, { onError: report });
+
+await response.body?.cancel();
+// Before: the render goes on, then `report` is called
+// After: the render stops, and `report` is not called
+```
+
+Images that differ only in the part after `#`, such as `icons.svg#home` and `icons.svg#search`, are now downloaded once per render. A `fetch` of your own still gets each URL as you wrote it.
+
+### Even dithering behind text
+
+With `dithering: "ordered-bayer"`, the gradient behind an inline element now dithers on the same pixel grid as the rest of the picture, wherever the element sits. Without dithering, such a gradient can differ by one colour step at a few pixels.
+
+### Animations with many scenes and images take less memory
+
+The scenes of an animation now share one list of images.
+
+### `needs` reports the font URLs a document names
+
+When several URLs supplied the same font, `needs` could omit a newly loaded URL or keep reporting one you had removed. It now lists the loaded URL that each `@font-face` rule of the document uses, and leaves out other URLs that gave the same file. A document no longer keeps the file in memory after you forget its last URL and the renders using it finish.
+
+```rust
+// The document names original.ttf, and copy.ttf gave the same file.
+let urls = needs(options).loaded_font_files;
+// Before: ["copy.ttf", "original.ttf"]
+// After: ["original.ttf"]
+```
+
+### A failed image stops the other downloads
+
+When a required image fails to download, the other downloads that only this render waits for are now cancelled.
+
+### Font downloads take only the documented `images` options
+
+Fonts and `@font-face` files download with the `fetch`, `timeout`, `maxBytes` and `allowUrl` of `images`. Other properties of that object stay out of the font request.
+
+### Set image decode limits per renderer
+
+Set `imageLimits` on a `Renderer`, `PdfRenderer`, or `Painter` to skip large images, shorten animations, or accept panoramas wider than 8,192 pixels. Single-frame GIFs follow the same limits as still PNGs and JPEGs. Rust callers can pass `ImageLimits` to `CacheOptions::builder().image_limits(...)`.
+
+```ts
+// Before
+const renderer = new Renderer();
+
+// After
+const renderer = new Renderer({
+  imageLimits: { maxDimension: 12000, maxPixels: 24_000_000, maxAnimationFrames: 30 },
+});
+```
+
+### Long lists take less time to prepare
+
+Documents with many different emoji, missing characters or font families, and a `<select multiple>` with many options, are prepared faster. Downloads that arrive in many small pieces use less memory. The resource cache now counts the bookkeeping of each small image towards its limit.
+
+### `googleFonts` drops repeats and limits the request URL
+
+`googleFonts()` now asks for each weight and family once, and throws an error when the request URL is longer than 8192 characters.
+
+### Fonts with `cache: "none"` leave every renderer
+
+A document can be prepared by one renderer and rendered by another. A font with `cache: "none"` stayed in the renderer that prepared it. Now both let it go once the render settles, and the next render that lists the font loads it with its own loader. A document that nobody renders lets its fonts go when it is garbage collected.
+
 ## takumi-js@2.24.2
 
 ### Every package ships its license

@@ -1,3 +1,888 @@
+## takumi-core@0.42.0
+
+### Look up inline boxes directly
+
+Layouts with images, floats or blocks inside a line can find each box from its position in the render tree. They no longer build a table of paths to every box on the line.
+
+### Many fonts register quickly
+
+Registering a font no longer copies the fonts a renderer already holds. Renders that list many fonts finish sooner and take less memory. A render that runs while a font is added keeps the fonts it started with.
+
+### Photos take less time to save as lossless WebP
+
+Native builds skip redundant searches when encoding photos. Cards with repeated patterns can also produce smaller files. The encoded bytes change, but the decoded pixels stay the same.
+
+### Resume wrapped text from its inline item
+
+When text wraps, layout now keeps the item that supplies the next line's style. It no longer builds a lookup table for the paragraph's styles.
+
+### Cards are written to PNG faster
+
+A 1200 × 630 card of text and flat colors now renders to PNG in about a quarter less time, and its file is about 2% smaller. A page that shows a photo takes about as long as before. The pixels are the same, but the bytes of a file can change.
+
+Takumi now reads and writes PNG with its own code instead of the `png` crate.
+
+### Migration
+
+In `takumi-core`, `PngWriter` replaces `PngEncoding::write` and `png_encoder::write_image_data`. `PngEncoding::encode` returns `Vec<u8>` instead of `io::Result<Vec<u8>>`, and `Pixels::color_type` returns `png_reader::ColorType`.
+
+```diff
+- let mut encoder = png::Encoder::new(&mut out, width, height);
+- encoder.set_color(pixels.color_type());
+- let mut writer = encoder.write_header()?;
+- PngEncoding::for_pixels(pixels).write(&mut writer, pixels, None)?;
++ let mut writer = PngWriter::new(&mut out, pixels)?;
++ let data = PngEncoding::for_pixels(pixels).encode(pixels);
++ writer.image_data(&data, None)?;
++ writer.finish()?;
+```
+
+### A shared cache stays closer to `maxBytes`
+
+The cache now counts the selectors, conditions and values of the stylesheets and Tailwind classes it keeps, and the spare room of its own index. Tailwind classes longer than 256 bytes are read again for each render instead of being kept.
+
+In Rust, the closure you pass to `Cache::encoded_image` returns only the encoded value, and its type and the variant's implement `HeapSize`.
+
+### HTML with many comments before its content parses faster
+
+White space between comments at the start of a source was removed one piece at a time, each moving all the rest. It is now removed at once.
+
+### Pages with progressive JPEGs render faster
+
+Pages with progressive JPEGs render faster, especially when a large photo appears as a thumbnail. Those thumbnails also use less memory.
+
+### Smaller WebAssembly files
+
+Browsers and edge functions download less:
+
+| Package           | Before, with Brotli | After    |
+| ----------------- | ------------------- | -------- |
+| `@takumi-rs/wasm` | 1,425 KB            | 1,184 KB |
+| `takumi-pdf`      | 1,531 KB            | 1,236 KB |
+| `takumi-paint`    | 1,078 KB            | 998 KB   |
+
+### Animated text strokes stop at zero width
+
+When an easing curve overshoots, Takumi now clamps negative `-webkit-text-stroke-width` values to `0px`.
+
+### An empty `src` in an HTML string gives a warning
+
+`<img src="">` in an HTML string used to leave out the image without a word. It now logs the warning a node tree already got: "left out the image of an `<img>`, since its `src` is empty." An `<img>` without a `src` stays silent.
+
+The selector `img[src]` now matches such an image too, as in a browser. Its size does not change.
+
+### HTML end tags parse faster
+
+The parser now keeps count of the open element names, so it reads end tags faster.
+
+### PDFs accept more fonts and use less memory
+
+These fonts now work in a PDF. Before, the render failed.
+
+- CFF fonts that use `div`, `dotsection` or arithmetic, or that draw an accented letter with `endchar`
+- Fonts whose `post` table names fewer glyphs than the font has
+- Fonts whose `hhea` table counts more or fewer advances than `hmtx` has
+- Fonts with a record in the `name` table that points outside it, which the PDF leaves out
+
+Interlaced grayscale and palette PNG images keep their bit depth in a PDF. They take less memory, and palette images make a smaller file.
+
+### Tailwind classes come from Tailwind's own compiler
+
+`tw` now reads its classes from tables that Tailwind 4.3.5 generates, so a class sets what Tailwind sets. These work for the first time:
+
+- `rounded-t`, `rounded-tl` and the other corners without a size, and `rounded-s-full`.
+- `border-bs-*`, `border-be-*`, `inset-s-*`, `inset-e-*`, `inset-bs-*` and `inset-be-*`.
+- `max-w-screen-lg`, `max-h-lh`, `mask-conic-*` and `bg-origin-content`.
+
+A few classes that Tailwind does not have, or reads another way, now follow Tailwind:
+
+| Class                                                  | Now                                                            |
+| ------------------------------------------------------ | -------------------------------------------------------------- |
+| `font-700`                                             | Ignored. Write `font-[700]` or `font-bold`.                    |
+| `flex-basis-4`                                         | Ignored. Write `basis-4`.                                      |
+| `basis-min`, `basis-max`, `basis-fit`, `basis-content` | Ignored. Write `basis-[min-content]`.                          |
+| `bg-round`, `bg-space`                                 | Ignored. Write `bg-repeat-round` or `bg-repeat-space`.         |
+| `aspect-2`                                             | Ignored. Write `aspect-2/1`.                                   |
+| `flex-1/2`                                             | Sets a basis of 50% and no longer a grow factor of 0.5.        |
+| `auto-cols-fr`, `auto-rows-fr`                         | `minmax(0, 1fr)`, so a track can be narrower than its content. |
+| `text-[center]`, `border-[solid]`                      | Ignored. Write `text-center` or `border-solid`.                |
+
+```tsx
+<div tw="flex">
+  <div tw="flex-1/2 font-700">…</div>
+</div>
+
+// Before
+// The child grew by half of the free space.
+
+// After: a basis of half the row, and the weight written as Tailwind has it
+<div tw="flex">
+  <div tw="flex-1/2 font-[700]">…</div>
+</div>
+```
+
+### Color fonts take less memory
+
+The layers of a color glyph share their shapes instead of keeping a copy each. A font collection that lists a font twice registers it once.
+
+A color glyph that needs more than 1,048,576 path commands, and any color glyph after a PDF or SVG has drawn 16,777,216 of them, is drawn without its color layers.
+
+### Variable fonts use their own bold when `@font-face` names no weight
+
+A `@font-face` rule without `font-weight` now offers every weight of a variable font, as browsers do. Bold text used to be the regular weight with a thicker outline. The same holds for `font-stretch` and `font-style`.
+
+```html
+<style>
+  @font-face {
+    font-family: Inter;
+    src: url(inter-variable.woff2);
+  }
+</style>
+<h1 style="font-family: Inter; font-weight: 700">Invoice</h1>
+<!-- Before: the regular weight with a thicker outline -->
+<!-- After: Inter Bold -->
+```
+
+Lines set in a weight other than 400 can get wider or narrower. To keep one weight, write it in the rule, such as `font-weight: 400`.
+
+### CSS rule objects can nest up to 75 levels
+
+The outermost rule counts as the first level. Each rule in `rules` and each keyframe in `steps` counts as one more. Deeper objects now return an error that names the limit.
+
+### Renderers count more of what they keep in memory
+
+A server rendering many different stylesheets, Tailwind classes or SVGs could use much more memory than `cacheStats()` reported. The cache now counts the parsed rules, indexes and drawing data it keeps. It can evict older entries sooner at the same `maxBytes` setting.
+
+Registered fonts and fonts in use no longer take space away from cached images and glyphs. `cacheStats()` still includes those fonts, so the total can exceed `maxBytes`. A single image can now use the full cache budget.
+
+### Blurs draw faster on CPUs with AVX2 or AVX-512
+
+Shadows and `filter: blur()` now use the wider vectors of the CPU they run on. The pixels do not change.
+
+### Fonts leave memory after documents with `@font-face`
+
+A font you unregister, or that a render listed in `fonts`, no longer stays in the cache because an earlier document had an `@font-face` rule with `local()` or a `url()` that had not loaded.
+
+### Animations with many keyframes render faster
+
+Rendering a still image from a long CSS animation now takes less time.
+
+### A picture that draws too many pixels fails
+
+A render now ends with the error "The picture draws too many pixels" when the layers, patterns and filters of an SVG, or the CSS filters of a page, draw more than about 2.1 billion pixels. Such a picture used to keep the render running.
+
+CSS filters can run over a whole 1200 × 630 card about 2,800 times before that.
+
+### Long GIF, APNG and WebP animations render faster
+
+Rendering a video or an animation from a GIF, APNG or animated WebP with many frames no longer slows down as the image plays. Each frame is now drawn on top of the one before it, where every frame used to start over from the first. An animated image takes more of the cache's `maxBytes`, for the canvases kept between frames.
+
+### A WebP image whose size disagrees with its canvas is refused in WebAssembly
+
+The WebAssembly packages drew a still WebP image at the wrong size when the file declared one canvas size and held a picture of another. They now report an error for it, as the native packages already did.
+
+### Long documents with `:has()` use less memory
+
+Takumi uses less memory when many elements match rules that contain `:has()`.
+
+### Emoji fonts take less memory
+
+Fonts that store their emoji as pictures, such as Noto Color Emoji, keep each emoji at the size it is drawn instead of its full size. An emoji whose picture is damaged still draws its outline, in a PDF now in the color of the text.
+
+### Subgrids with named lines lay out faster
+
+Grids with many named lines and subgrids now take less time and memory to lay out.
+
+### CSS rule objects are one `CssRule` type
+
+`takumi-core` now has one `CssRule` for every rule written as an object. It replaces `StyleRule`, `AnimationRule`, `AnimationStep`, `MediaRule`, `SupportsRule` and `LayerRule`. The objects you pass as `css` from JavaScript stay the same.
+
+A `CssRule` comes from deserializing a `CssSource`. It has no public constructor, and it does not tell its kind, selector or query. `StyleDeclarationBlock::has_important()` replaces the `importance` field and `DeclarationImportance`.
+
+### Migration
+
+```diff
+- let rule: StyleRule = serde_json::from_value(value)?;
++ let source: CssSource = serde_json::from_value(value)?;
+
+- !matches!(source, CssSource::Text(_))
++ matches!(source, CssSource::Rule(_))
+
+- !block.importance.is_empty()
++ block.has_important()
+```
+
+### Count the gradient stops an SVG paints
+
+An SVG image may paint 4,000,000 path commands, dashes and drawing steps before it draws nothing. The stops of a gradient now count too, once for each fill or stroke that paints with it.
+
+### Very long unbroken text can break at other places
+
+In a run of more than 4,096 characters without a safe place to break, lines can now break differently with some fonts. Long text of this kind also wraps faster.
+
+### Repeated font families take less time to resolve
+
+Documents that list the same family several times in `font-family` now lay out faster.
+
+### A nesting limit in WebAssembly, and `@supports not not`
+
+In WebAssembly a tree nested more than 192 levels deep now returns an error.
+
+`@supports not not (...)` is now invalid, as in browsers, so its rules no longer apply.
+
+### More Tailwind values in brackets work
+
+The CSS property now decides what a value in brackets means, as `border-[3px]` is a width and `border-[red]` a colour. These drew nothing before or drew the wrong thing:
+
+- `ring-[3]` is 3px wide, and so is `inset-ring-[3]`.
+- `drop-shadow-lg/50` draws the shadow at half its opacity.
+- `mask-l-from-[currentColor]` and its other sides take the text colour.
+
+A class with more than 16 `not-`, `group-`, `peer-`, `has-` or `in-` prefixes in one variant is ignored.
+
+`auto` is no longer a position in `background-position`, `mask-position`, `object-position` and `transform-origin`. The declaration is ignored, as in Chrome.
+
+```css
+/* Before: centred across */
+background-position: auto 50px;
+
+/* Write */
+background-position: center 50px;
+```
+
+### Size the list of inline items from the box contents
+
+Layout reserves room for the block’s text, marker and child boxes as it starts collecting inline items. Short table cells can keep their text for layout with less unused space.
+
+### Lossless WebP files take less time to write
+
+Native builds now write a 1200 × 630 card as lossless WebP in about half the time that 2.24.2 took. The pixels stay the same and the bytes of the file change, so compare decoded pixels when you test across versions.
+
+### GIF images load faster
+
+Pages with GIFs spend less time decoding images, especially animations with large areas of solid color. The `gif` and `weezl` crates are no longer dependencies.
+
+### Deeply nested CSS rules have a size limit
+
+A nested rule whose selector grows past 16,384 parts once every `&` is filled in now counts as invalid CSS. Stylesheets written by hand stay far below that.
+
+### Collect warnings from one render with `onWarning`
+
+Pass `onWarning` to a render or `ImageResponse` to receive each warning as a `TakumiWarning` with a code and a message. Concurrent renders each get their own warnings. Omit the callback to keep using `console.warn`.
+
+```ts
+import { render, type TakumiWarning } from "takumi-js";
+
+const html = '<div style="colr: red">Hello</div>';
+
+// Before
+await render(html);
+
+// After
+const warnings: TakumiWarning[] = [];
+await render(html, { onWarning: (warning) => warnings.push(warning) });
+// warnings[0]?.code is "unsupported-css"
+```
+
+### Migration
+
+`RenderOptions::warnings` in the Rust backends holds the warnings of one document. The entry points keep their signatures. Clones of a `Warnings` share one list, so keep one before the render takes the options.
+
+```rust
+let warnings = options.document.warnings.clone();
+let pdf = takumi_pdf::render(options)?;
+for warning in warnings.take() {
+  eprintln!("{warning}");
+}
+```
+
+`render_animation`, `write_animation` and `parse_html` take a list as their last argument. A standalone `BoxStyle` owns a fresh list. Call `context.resources.warnings().take()` to read it or pass an existing list with `.warnings(warnings.clone())`.
+
+For an animated image, replace `frame_at_time_covering(time, width, height, scaling)` with `sample(time, width, height, scaling, None, warnings).0`. The second tuple item gives the time of the next frame.
+
+### SVG markers, nested clips and `context-fill` draw as in Chrome
+
+SVG files that use these features can now look different, both as images and inline:
+
+- Markers on a closed path turn halfway between its last and its first segment, and both the first and the last vertex get theirs.
+- A `clipPath` clipped by another one follows its own `clip-rule`.
+- `context-fill` and `context-stroke` place gradients correctly in nested `use` elements, in markers and in a `symbol`.
+- A `use` of a `symbol` applies its `x` and `y` before its `clip-path` and `filter`.
+- An element drawn by `feImage` no longer takes `context-fill` from the filtered element.
+
+### Documents render faster and take less memory
+
+Selector matching, counters, custom properties, grid placement, SVG filters and references, gradients, shape filling, outlines, PNG palettes, PDF output, blurs and image decoding now take less time or memory in many documents.
+
+### Read the page count and element positions of a PDF
+
+`onLayout` runs once after a render with `pageCount` and `rects`. For each visible fragment of an element with an `id`, you get a rectangle in points from the top left of the page. A wrapped span has one rectangle per line. A block without width or height marks its position with a zero-size rectangle. Takumi omits the page bands you set with the `header` and `footer` options and any `position: fixed` boxes that repeat on every page. HTML `<header>` and `<footer>` elements have rectangles, as do fixed boxes in a `viewport` render. In Rust, `render_document` returns the bytes, `page_count` and `rects` together.
+
+```ts
+// Before
+const pdf = await render(invoice);
+
+// After
+const pdf = await render(invoice, {
+  onLayout({ pageCount, rects }) {
+    const total = rects.find((rect) => rect.id === "total");
+    console.log(pageCount, total?.page);
+  },
+});
+```
+
+### Generated `content` text is limited to 2 MiB
+
+All `content` values of a document can generate at most 2 MiB of text together, and what goes past that is left out with a warning.
+
+### The `all` property uses less memory
+
+Stylesheets that use `all: unset` or other CSS-wide keywords on `all` now take less memory to parse.
+
+### `Path::stroke` returns sooner for extremely wide strokes
+
+`Path::stroke` could take over a minute for a dashed curve with a width near the largest `f32`. It now stops splitting the curve at the same depth as [Skia](https://skia.googlesource.com/skia/+/refs/heads/main/src/core/SkStroke.cpp).
+
+### Selectors have a combinator limit
+
+A selector with more combinators than a tree may have levels (192 in WebAssembly, 512 elsewhere) is left out with a warning. The other selectors of its list still apply.
+
+### Measure text widths as lines break
+
+Layout now measures each line as it breaks. Only lines with floats need to keep their widths for a later pass.
+
+### Keep grid tracks and table borders with the fragment that uses them
+
+When a parent tries more than one grid size, absolutely positioned children now use the tracks and grid lines of the chosen size. Painting a table reads its borders from that same fragment and no longer copies them into a second table.
+
+### Every Tailwind class keeps its own rules
+
+Each class in a `tw` attribute gets the declarations it names.
+
+### Long wavy underlines render faster
+
+A wavy underline that reaches far past the page now costs about what its visible part costs.
+
+### Draw the same gradient in SVG and PDF as in an image
+
+A PDF ignored the color space of a gradient such as `linear-gradient(in oklab, red, blue)`, and an SVG ignored it for a repeating gradient. Both now mix colors in that space.
+
+In an ellipse such as `radial-gradient(50px 100px, red 25px, blue)`, a stop in pixels is now measured along the horizontal radius, as in an image and in Chrome.
+
+An SVG now writes the stops of a gradient itself instead of 64 samples, and adds stops only where a color or transparency curves. The hard edges of a conic gradient sit where they belong.
+
+`LinearGradient::resolve_geometry`, `RadialGradient::resolve_geometry` and `ResolvedGradientStop` are no longer in `takumi::prelude`. They described a gradient for the renderers and changed nothing in what you render. `LinearGradient::end_points` stays. `ConicGradient::resolve_center` and `ResolvedGradientItem::resolve` stay too, and take a `zoom` in place of the `SizingContext`.
+
+`takumi_core::paint` has one `ResolvedGradient` for every output. `ConicGradientTile`, `ColorLut`, `SrgbStop`, `LinearGradientGeometry`, `RadialGradientGeometry` and `ResolvedGradientStop` are gone.
+
+`image` is the `BackgroundImage` that holds the gradient, and `zoom` the number of device pixels per CSS px.
+
+```diff
+- let geometry = gradient.resolve_geometry(width, height, &sizing, current_color);
+- let stops = SrgbStop::sampled(geometry.stops(), geometry.axis_length, gradient.interpolation);
++ let gradient = ResolvedGradient::new(&image, size, zoom, current_color);
++ let stops = gradient.map(|gradient| gradient.even_stops());
+```
+
+### Warn when no font provides `monospace`
+
+Takumi warns when a font stack you wrote reaches `monospace` and no font provides it. A direct `@takumi-rs/core` or `@takumi-rs/wasm` render checks this only with `loadFallbacks` or `loadFallbackFonts`. Rust callers read the missing families from `RenderNeeds::unresolved_families`. The default style of elements such as `<code>` and `<pre>` does not warn. It also stops warning about missing named families after the first available family. For example, `'Geist Mono', Courier, monospace` produces no warnings when Geist Mono is available. Assign the keyword to a fixed-width font to clear the warning. Registering a font again with `generic` now assigns it too.
+
+```ts
+// Before
+const fonts = [{ data }];
+
+// After
+const fonts = [{ data, generic: "monospace" }];
+```
+
+### Describe a document once for every output
+
+`RenderOptions` now lives in `takumi-core`, and PNG, SVG, PDF and the paint tree all take it. Build it once and pass a clone to each output. Calls to `takumi::render`, `render_svg` and `measure` with a builder compile as before.
+
+### Migration
+
+A PDF takes the document in `PdfOptions::document`. `MeasureOptions` is gone, and `measure` and `needs` take the document and an optional page.
+
+```diff
+- render(PdfOptions::builder().fonts(&fonts).node(node).page(PageOptions::A4).build())?;
+- measure(MeasureOptions::builder().fonts(&fonts).node(node).page(PageOptions::A4).build())?;
++ let document = RenderOptions::new(&fonts, node);
++ render(PdfOptions::builder().document(document.clone()).page(PageOptions::A4).build())?;
++ measure(document, Some(PageOptions::A4))?;
+```
+
+A PDF with neither a page nor a viewport is now one page the size of its content, and `PdfError::MissingViewport` is gone.
+
+In `takumi`, `viewport()`, `node()`, `fonts()`, `stylesheet()`, `images()` and `grapheme_images()` of `RenderOptions` still work but are deprecated. Read the field of the same name.
+
+```diff
+- let viewport = options.viewport();
++ let viewport = &options.viewport;
+```
+
+In `takumi-core`, pass `RenderOptions` to `paint_tree` instead of `PaintTreeOptions`.
+
+### Reuse measurements after whitespace collapses
+
+Table cells can now use the width and height of the text that layout prepared, even when collapsing spaces changed the string. Text that needs another line still wraps to the available width.
+
+### Lossy WebP animations keep transparent pixels
+
+Native WebP animations now preserve each frame's alpha channel when you set `quality`.
+
+Native builds now read and write WebP with Takumi's own code instead of libwebp. A lossless file holds the same pixels as before. A lossy file at the same `quality` looks slightly different. The bytes of both change, so compare decoded pixels when you test across versions.
+
+In Rust, `AnimatedWebpOptions::speed` still exists, but the encoder ignores it.
+
+```rust
+let mut options = AnimatedWebpOptions::default();
+options.speed = Some(0);
+
+// Before
+// The encoder spent less time and wrote a larger file.
+
+// After
+// The file is the same at every speed.
+```
+
+### More grids and tables render
+
+Grids with very large track sizes, long lists of Tailwind variants and tables with empty percentage rows now render instead of returning an error.
+
+### Nested HTML lists keep the surrounding line spacing
+
+Lists inside another list no longer add a blank line above and below. Nested bullets change from discs to circles and then squares. Your CSS still controls margins and markers.
+
+```html
+<ol>
+  <li>
+    First
+    <ul>
+      <li>Detail</li>
+    </ul>
+  </li>
+</ol>
+<!-- Before: a disc and an extra 1em margin above the inner list. -->
+<!-- After: a circle and no extra margin. -->
+```
+
+### WebAssembly renderers keep a smaller cache by default
+
+The default `cache.maxBytes` drops from 128 MiB to 32 MiB per WebAssembly renderer. This leaves more memory for drawing on workers with limited memory. If you reuse many large images or fonts, the renderer may have to load them again sooner. Native renderers still default to 128 MiB. Your own `cache.maxBytes` setting still takes precedence.
+
+### JPEG files take about 30% less time than in 2.24.2
+
+A photo takes 30% less time to render to JPEG at quality 75, with files 2% smaller. In Rust, an application built for size now keeps the encoders at full speed.
+
+### A deeply nested `calc()` no longer overrides a valid width
+
+If a `calc()` expression without variables nests more than 75 levels deep, Takumi ignores the declaration and lists it in `ignoredDeclarations`. For example, a preceding `width: 10px` now stays at 10px instead of reverting to `auto`.
+
+### WOFF2 fonts need a standard Brotli window
+
+A WOFF2 font compressed with Brotli's large window extension now fails to load. The extension is not part of the Brotli format that WOFF2 uses.
+
+### Draw a scene from one list of boxes
+
+If you draw scenes with `takumi-core`, a document's boxes are now in one `Boxes` list. `BoxRef` borrows a box and finds its parent, children and descendants. Each `NodePaint` carries its box, position and transform, so you can visit paints in any order.
+
+### Migration
+
+`RenderContext` is now `BoxStyle`, and its fonts, images and clock are in `RenderResources`. `Boxes` replaces `RenderNode`, and `LayoutResults` replaces `LayoutView`.
+
+```diff
+- let context = RenderContext::builder().fonts(fonts).sizing(sizing).build();
+- let scene = Scene::lay_out(RenderNode::from_node(&context, node), viewport, false)?;
++ let context = BoxStyle::root(RenderResources::builder().fonts(fonts).build(), sizing);
++ let scene = Scene::lay_out(Boxes::from_node(&context, node), viewport, false)?;
+  let view = scene.view();
+
+  view.for_each_paint(|paint| {
+-   let Some(node) = view.root.node_at_path(&paint.path) else {
+-     return;
+-   };
+-   let Ok(layout) = view.enter(paint) else {
++   let node = paint.resolve(view.boxes);
++   let Ok(layout) = paint.layout(view.results) else {
+      return;
+    };
+-   let content = OwnContent::of_paint(view.root, node, paint);
++   let content = OwnContent::of_paint(view, node, paint);
+    let style = content.font_style(&node.context);
+-   let origin = node.context.box_paint_offset(layout);
++   let origin = paint.paint_offset;
+
+    if let Some(Ok(text)) = content.lay_out_inline(&style, layout) {
+-     text.paint(&style, origin, device);
++     text.paint(origin, device);
+    }
+  });
+```
+
+`GlyphDevice` receives a `TextFragment`, which borrows its glyphs, box and style. `draw_glyph_run` no longer takes the style.
+
+```diff
+- fn draw_glyph_run(&mut self, run: &PositionedInlineRun, style: &SizedFontStyle, fill: GlyphFill, frame: BoxFrame) {
+-   let offset = run.glyph_offset(frame.layout);
+-   let color = run.glyph_run.brush.color;
++ fn draw_glyph_run(&mut self, run: &TextFragment<'_>, fill: GlyphFill, frame: BoxFrame) {
++   let offset = frame.layout.content_box_offset();
++   let color = run.style.color;
+
+-   for (glyph, bytes) in run.glyph_run.glyphs.iter().zip(&run.glyph_run.cluster_ranges) {
+-     let outline = run.resolved_glyphs.get(&glyph.id);
++   for (glyph, bytes) in run.glyphs().zip(run.clusters()) {
++     let outline = run.resolved_glyph(glyph.id);
+```
+
+A streamed page lends its scene, so read the page's size first. `PagedLayout::into_results` returns the sizes too.
+
+```diff
+- let scene = stream.window(index)?;
+  let size = stream.sizes().size(index);
++ let scene = stream.window(index)?;
+
+- let sizes = layout.sizes().clone();
+- let results = layout.into_results();
++ let (results, sizes) = layout.into_results();
+```
+
+| Before                              | After                                    |
+| ----------------------------------- | ---------------------------------------- |
+| `context.style.as_ref()`            | `&context.style`                         |
+| `context.transform`                 | `paint.transform`                        |
+| `context.fragment_index()`          | `paint.fragment_index`                   |
+| `context.box_id()`                  | `paint.node_id`, or `id` of a `BoxRef`   |
+| `resolve_image(url, &context)`      | `resolve_image(url, &context.resources)` |
+| `results.box_children(id)`          | `results.children_of(node)`              |
+| `results.hoisted_cb(parent, child)` | `results.hoisted_cb(child.id)`           |
+| `table.node_at_path(&column.path)`  | `column.node`                            |
+| `Scene::root`, `PageFragment::root` | `Scene::boxes`, `PageFragment::boxes`    |
+
+`resolve_inline_box` and `VisualInlineBox` are gone. An image or other replaced box inside a line has a paint of its own.
+
+### Very long dashed lines render faster
+
+A dashed line that runs far outside the picture now draws only the dashes near it. Takumi used to outline every dash first, up to a million of them.
+
+### Migration
+
+In `takumi-core`, `Path::stroke` takes a third argument, the part of the path's space that is visible. Pass `None` to outline every dash.
+
+```diff
+- path.stroke(&stroke, resolution_scale)
++ path.stroke(&stroke, resolution_scale, None)
+```
+
+### Keep text and links on the right PDF page
+
+A page break in a table could repeat text and its link on the next page. A floated `<input>` inside a block nested in an inline element could also lose its value at a page break. Both now appear once on the page where they belong.
+
+An ellipsis now uses the line’s text style, even when the first inline box is hidden. In `takumi-paint`, a hyphen added at a line break has no `cluster` because it has no character in the run’s source text.
+
+### Migration
+
+In `takumi-core`, replace the deprecated SVG aliases with the types shared by SVG and CSS.
+
+```diff
+- use takumi_core::resources::image::{SvgLineCap, SvgLineJoin, SvgSpreadMethod};
++ use takumi_core::style::{LineCap, LineJoin};
++ use takumi_core::paint::SpreadMethod;
+```
+
+### Nested `@scope` rules match faster
+
+Pages that nest CSS scopes several levels deep now render faster.
+
+### Animations are limited to 1,048,576 frames
+
+An animation of more than 1,048,576 frames now returns an error that names the count, and a long one starts to encode at once.
+
+### A lower limit for nested tables in WebAssembly
+
+In WebAssembly, tables nested more than about 64 levels now return the "too deep" error, and other boxes keep the limit of 192 levels. Native renders use a stack of 16 MiB (`RENDER_STACK_SIZE`), and in Node.js a render returns an error when its render workers cannot start.
+
+### Repeated GIF, APNG and WebP animations render faster
+
+Drawing the same frame at the same size in several places now takes less time.
+
+### Wrapped tabs lay out faster
+
+Text with many tabs that wraps over several lines now lays out faster.
+
+### White space in SVG filter attributes survives
+
+`renderSvg` wrote a tab or a line break in an attribute of a referenced filter as it is, and an XML reader turned it into a space. The output now writes them as character references, so the names of filter results stay the same.
+
+### Share fonts across text boxes
+
+Paragraphs and table cells that use the same font can reuse it across a render. Text with different spacing, language or font features still shapes separately.
+
+### SVG stroke dashes count toward the painted command budget
+
+An SVG whose stroke dashes go over the budget for painted commands now stops drawing there.
+
+### Generated images sit in the line like any other image
+
+An image from `content: url()` lays out and paints as an `<img>` in the same place would.
+`takumi-core` no longer has `ReplacedInlineBox`, `VisualInlineBox`, `InlineBoxKind`, `MeasuredInlineBox` or `PaintedInline::inline_boxes`.
+
+Measuring a render no longer lists an absolutely positioned box among text a second time, with no size.
+
+### Wide dashed lines with round caps render faster
+
+A dashed line much wider than the picture no longer draws the detail of round caps that lie outside it.
+
+### Read finished layouts directly
+
+Painting an image and drawing a PDF page now read the same geometry that layout committed. Finishing a document no longer copies every box into a second output array.
+
+### Baseline-aligned subgrids render
+
+A baseline-aligned subgrid whose items span implicit tracks now renders instead of returning an error.
+
+### `needs` reports the font URLs a document names
+
+When several URLs supplied the same font, `needs` could omit a newly loaded URL or keep reporting one you had removed. It now lists the loaded URL that each `@font-face` rule of the document uses, and leaves out other URLs that gave the same file. A document no longer keeps the file in memory after you forget its last URL and the renders using it finish.
+
+```rust
+// The document names original.ttf, and copy.ttf gave the same file.
+let urls = needs(options).loaded_font_files;
+// Before: ["copy.ttf", "original.ttf"]
+// After: ["original.ttf"]
+```
+
+### Keep text and positioned boxes with the layout that placed them
+
+When a container tries more than one width or page break, the selected layout now supplies its child positions, text and table geometry together. Repeated headers and fixed boxes reuse those results on later pages.
+
+### Reading keyframes and node attributes can use less memory
+
+Rust callers can deserialize keyframes and node attributes with less memory when a deserializer overestimates their length.
+
+### JSX sends less data for repeated elements
+
+When the bindings send a node tree as JSON, each built-in preset travels as its tag name. A table with hundreds of cells sends `"td"` for each cell instead of repeating the same declarations. `fromJsx` still returns the declarations, and custom presets keep their values.
+
+### Keep one layout candidate per box
+
+When a box continues onto another page, its parent already holds the fragment it chose. Layout now keeps only the latest candidate for reuse. A box that resumes at a different break still lays out again.
+
+### Long tables render in about half the time
+
+A PDF of a table with 2,150 rows renders in 158 ms in WebAssembly, down from 298 ms, and its file is 11% smaller. In Node.js and Bun, where `takumi-pdf` now uses the native binding, it takes 67 ms. The same table with inline styles, drawn as an image, takes 110 ms instead of 214 ms.
+
+### Resolve computed lengths with a zoom
+
+A computed style holds only CSS px, percentages, and calculations of the two, so `Length::used_px(zoom, basis)` resolves one with the number of device pixels per CSS px. Functions that read computed values now take that `zoom` in place of a `SizingContext`. `ResolvedStyle` gives it as `zoom()`, next to `font_size()` and `current_color()`.
+
+`used_px` reads computed lengths only. The lengths in the `style` of a `ResolvedStyle` are computed. A length you build or parse yourself is not, and a unit such as `em` would read as zero there. Call `Length::to_px` for those, which takes a `SizingContext` as before.
+
+```rust
+// From a box's computed style
+let left = context.style.box_data.padding_left.used_px(context.zoom(), basis);
+
+// From a length of your own, such as `Length::Em(2.0)`
+let indent = length.to_px(&sizing, basis);
+```
+
+### Migration
+
+| Before                                          | After                                       |
+| ----------------------------------------------- | ------------------------------------------- |
+| `context.sizing.font_size`                      | `context.font_size()`                       |
+| `context.current_color`                         | `context.current_color()`                   |
+| `style.local_transform(width, height, &sizing)` | `context.local_transform(width, height)`    |
+| `source.size(&sizing)`                          | `source.size(zoom)`                         |
+| `intrinsic.scale(&sizing)`                      | `intrinsic.scale(zoom)`                     |
+| `conic.resolve_center(width, height, &sizing)`  | `conic.resolve_center(width, height, zoom)` |
+| `anchor.resolve(&sizing, width, height)`        | `anchor.resolve(zoom, width, height)`       |
+| `pair.to_px(&sizing, width, height)`            | `pair.used_px(zoom, width, height)`         |
+| `align.resolve(&sizing, line_height)`           | `align.resolve(zoom, line_height)`          |
+
+`Filter::reach` is gone. `Size::as_length` and `MaxSize::as_length` return `Option<&Length>`. `Filter::map_bounds`, `expand_filter_bounds`, `map_filter_bounds`, and `map_filter_bounds_in_layer` still take a `SizingContext`, but are deprecated for the functions with the same name and `_at`.
+
+### An entity that an SVG image declares keeps its own meaning
+
+An SVG image can declare an entity in its document type, such as `<!ENTITY sol "x">`. When HTML knows the same name, the renderer put in the character of HTML, also in the address of a font. Such a reference now stays as written.
+
+### Reuse the text that measured a table cell
+
+When a table cell holds one unbroken line, layout can use the glyphs and font data from column measurement. This saves work on tables with many short cells.
+
+### Use less temporary memory when measuring text
+
+Takumi now reads the glyph runs it needs directly from shaped text. Short lines can be measured without allocating a list of runs and another list of their fonts.
+
+### Look up positioned boxes by their document order
+
+When a page may still receive content from a positioned box, Takumi now checks that box directly. It no longer scans each new layout node to find the one it was waiting for. Inline spans share their block's layout storage as before.
+
+### Keep table columns aligned with the rows on each page
+
+When a page break moves a row, Takumi uses the sections the table kept on that page to position its column backgrounds. The expected PDF and image output stays the same.
+
+### Set image decode limits per renderer
+
+Set `imageLimits` on a `Renderer`, `PdfRenderer`, or `Painter` to skip large images, shorten animations, or accept panoramas wider than 8,192 pixels. Single-frame GIFs follow the same limits as still PNGs and JPEGs. Rust callers can pass `ImageLimits` to `CacheOptions::builder().image_limits(...)`.
+
+```ts
+// Before
+const renderer = new Renderer();
+
+// After
+const renderer = new Renderer({
+  imageLimits: { maxDimension: 12000, maxPixels: 24_000_000, maxAnimationFrames: 30 },
+});
+```
+
+### Long lists take less time to prepare
+
+Documents with many different emoji, missing characters or font families, and a `<select multiple>` with many options, are prepared faster. Downloads that arrive in many small pieces use less memory. The resource cache now counts the bookkeeping of each small image towards its limit.
+
+### WebP and GIF size limits cover every frame
+
+A WebP file that declares a width or height above 16,384 pixels now counts as too large. The format cannot hold a picture of that size. In a GIF, a frame larger than the picture itself now counts with all its pixels, so an animation made of such frames may end earlier.
+
+```ts
+// `wide.webp` declares 20,000 × 10 pixels.
+await render(<img src="wide.webp" />);
+
+// Before
+// The file is decoded.
+
+// After
+// image dimensions 20000x10 exceed the decode budget
+```
+
+### `:has(:scope …)` answers for its own `@scope` root
+
+Under an `@scope` rule with several roots, a `:has()` around `:scope` no longer reuses the answer of another root.
+
+### A document asks for the font URLs it names
+
+When two URLs gave the same font file, a document that names one of them was also reported to need the other. `prepare` then checked and fetched an address that is not in the document. It now asks for the URL in its own `@font-face` rule.
+
+### `display: contents` text wraps by its own `white-space`
+
+Text of a `display: contents` element now wraps by its own `white-space`.
+
+### An address in a `var()` fallback keeps its `/*`
+
+`var(--image, url(https://example.com/a.png/*b))` lost everything from `/*` on, because an unquoted address was read as if a comment began in it. The fallback is now read with the CSS tokenizer.
+
+### Shadows and outlines ignore percentages, as Chrome does
+
+`box-shadow`, `text-shadow`, `drop-shadow()` and `outline-offset` now ignore a declaration with a percentage or `auto`. Before, `box-shadow: 10% 10% red` drew a shadow at a tenth of the box. `StyleSheet::parse`, which refuses a sheet with an invalid declaration, returns an error for one.
+
+```css
+/* Before: drawn. After: ignored, as in Chrome. */
+box-shadow: 10% 10% red;
+
+/* A length works as before. */
+box-shadow: 12px 12px red;
+```
+
+### The first HTML document renders sooner
+
+The built-in styles of an HTML element are now read when a document first uses that element. A process used to read the styles of every element before its first render.
+
+### The background of `<body>` covers the whole picture
+
+The background of `<html>` now covers the whole image. If `<html>` has no background, Takumi uses the background of `<body>` unless either element has CSS containment. It used to stop at the element's box, so a `<body>` with a margin, rounded corners, or little content left the rest of the image transparent.
+
+In a paged PDF it covers the area inside the margins of every page. A gradient or an image takes its size and position from the box of `<html>` and repeats from there.
+
+Node trees and JSX without `<html>` or `<body>` render as before.
+
+If you draw a scene with `takumi-core` yourself, handle the new `ChunkPart::Canvas`, which paints this background. `BoxPainter::of_canvas` prepares it.
+
+### A reused SVG image warns once
+
+An SVG image that a page uses many times now gives each of its warnings once.
+
+### Less memory for line breaks and background images
+
+Takumi makes fewer allocations when it wraps text and draws tiled backgrounds. The rendered pixels stay the same.
+
+### SVG output keeps only the filter attributes that draw something
+
+For a `filter: url(data:image/svg+xml,…)`, `renderSvg` now writes the attributes that the filter reads. An `xlink:href` on `<feImage>` becomes `href`, which an XML reader accepts.
+
+### More Tailwind classes work
+
+These classes were ignored with a warning and now do what Tailwind does.
+
+- **Spacing between children:** `space-x-*`, `space-y-*`, `divide-x-*`, `divide-y-*`, `divide-dashed`, `divide-gray-200` and their `-reverse` forms.
+- **Position and alignment:** `z-*`, `order-*`, `start-*`, `end-*`, `float-*`, `clear-*`, `place-content-*`, `place-items-*`, `place-self-*`, and `-safe` alignments such as `items-center-safe`.
+- **Tables and page breaks:** `table`, `table-row`, `table-cell`, `table-fixed`, `border-collapse`, `border-separate`, `border-spacing-*`, `caption-*`, `break-before-*`, `break-after-*`, `break-inside-*` and `box-decoration-*`.
+- **Text:** `tabular-nums` and the other number styles, `indent-*`, `underline-offset-*`, `break-words`, `hyphens-*` and `max-w-prose`.
+- **Shape:** `skew-*`, `bg-gradient-to-*`, `border-s-*`, `border-e-*`, `rounded-s-*`, `rounded-ss-*` and the other corners by text direction, and negative `outline-offset-*`.
+- **Visibility:** `sr-only` and `not-sr-only`.
+
+In `tw`, `border-dashed` and the other border styles no longer draw a side that has no width. `border-b-2 border-dashed` draws the bottom only.
+
+`justify-*`, `items-*`, `self-*`, `content-*` and `justify-self-*` with `start` or `end` now follow a reversed container, as in Tailwind.
+
+```tsx
+<div tw="flex flex-row-reverse justify-start">…</div>
+
+// Before
+// The children sat on the left.
+
+// After
+// The children sit on the right, where the reversed row starts.
+```
+
+### An SVG image draws with the font its `@font-face` rule loaded
+
+An SVG image whose own `<style>` loads a font kept the picture of an earlier render when the same URL gave another font file later. The picture now depends on the files that `@font-face` rules read.
+
+### Tailwind variants can match attributes, children, and siblings
+
+In `tw`, use `*:` for direct children and `**:` for all descendants. The `aria-*`, `data-*`, and form variants read the attributes in your input. You can also match a parent with `has-*`, an ancestor with `in-*` or `group-*`, and an earlier sibling with `peer-*`.
+
+```tsx
+<div tw="group" data-state="open">
+  <span tw="group-data-[state=open]:text-blue-600">Open</span>
+</div>
+
+// Before
+// The label kept its inherited color.
+
+// After
+// The label is blue.
+```
+
+### Gradient lists of different lengths switch at the middle
+
+An animation between two `background-image` lists of different length that hold a gradient now switches from one to the other at the middle, as Chrome does. It used to blend them by repeating both lists.
+
+### Pages with JPEG photos render faster
+
+Baseline JPEGs, the kind most cameras and tools write, now decode faster. A page that shows a photo at 1920 × 1280 renders in about 20% less time in the native build. At full resolution, the decoded pixels are unchanged. Progressive JPEGs take about as long as before at full resolution.
+
+When a page displays a large JPEG at a small size, Takumi now decodes a smaller image before resizing it. This saves time and memory for both baseline and progressive JPEGs. Fine details in thumbnails may look slightly different.
+
+### HTML attributes parse faster
+
+Past the first few attributes of an element, the parser now looks a name up in a set.
+
+### A shared cache finds entries by 128-bit keys
+
+A shared cache now finds images, stylesheets, fonts and glyphs by a longer key that each process makes for itself. For images and Tailwind classes it also compares the content it holds with the content you passed. Your output stays the same.
+
+`FontResource::id()` now differs from one process to the next, so do not store it. When an optional font passed as bytes fails to load, the warning gives its size instead of an internal key.
+
+### Share line breaks across layout passes
+
+Measuring and wrapping the same text now share one allocation for its break positions. Layout creates a shaper only when a line break requires new glyphs.
+
+### Index children only for boxes that span pages
+
+A document with many short table rows now builds a child index only for the boxes that actually break or repeat. Both streamed and finished pages paint from that index.
+
 ## takumi-core@0.41.2
 
 ### `text-fit` works with soft hyphens and with tables across pages

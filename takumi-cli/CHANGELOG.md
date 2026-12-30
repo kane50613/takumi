@@ -1,3 +1,71 @@
+## takumi-cli@0.4.4
+
+### Animated text strokes stop at zero width
+
+When an easing curve overshoots, Takumi now clamps negative `-webkit-text-stroke-width` values to `0px`.
+
+### An empty `src` in an HTML string gives a warning
+
+`<img src="">` in an HTML string used to leave out the image without a word. It now logs the warning a node tree already got: "left out the image of an `<img>`, since its `src` is empty." An `<img>` without a `src` stays silent.
+
+The selector `img[src]` now matches such an image too, as in a browser. Its size does not change.
+
+### The CLI warns once about a sheet it cannot load
+
+A style sheet that several `@import` rules name gave a warning for each of them. It is now reported once, and a document with many such rules takes less memory.
+
+### The CLI decodes an image at the size it draws
+
+`takumi` decoded every image of a document at its full size before the render. It now decodes a bitmap when it is drawn and at that size, as the Node.js and WebAssembly packages do. A page with many large images takes less time and memory.
+
+### The CLI renders deeply nested documents on Windows
+
+`takumi` now renders on a thread with enough stack for a document nested to the limit. The main thread of a Windows program has 1 MiB, which held about 200 nested blocks.
+
+### A deeply nested `calc()` no longer overrides a valid width
+
+If a `calc()` expression without variables nests more than 75 levels deep, Takumi ignores the declaration and lists it in `ignoredDeclarations`. For example, a preceding `width: 10px` now stays at 10px instead of reverting to `auto`.
+
+### Write PDFs to a file or stream in Rust
+
+Use `takumi_pdf::render_to` to send a PDF to any `std::io::Write`. It sends each page as soon as it is finished. The pages look the same, but object numbers and file IDs can change.
+
+### Migration
+
+`render` still returns a `Vec<u8>`. To write to an open file, pass it directly. If you match on every `PdfError` variant, handle `PdfError::Io` for write failures.
+
+```diff
+- let bytes = takumi_pdf::render(options)?;
+- file.write_all(&bytes)?;
++ takumi_pdf::render_to(options, &mut file)?;
+```
+
+### Even dithering behind text
+
+With `dithering: "ordered-bayer"`, the gradient behind an inline element now dithers on the same pixel grid as the rest of the picture, wherever the element sits. Without dithering, such a gradient can differ by one colour step at a few pixels.
+
+### `..` after a symlink names the directory other programs name
+
+In a path such as `link/..`, `takumi` now follows the symlink before it steps up, as Unix does. Windows still steps up by name.
+
+### `--selector` keeps only the element it names
+
+`takumi image --selector` on an inline element with `position: relative` wrote the whole block around it. It now writes the box of the element.
+
+### Long PDFs render faster on machines with more than one core
+
+The native binding and the CLI now compress finished pages on other cores while the next pages are laid out. The file is the same byte for byte. Rust users can turn this on with the new `rayon` feature of `takumi-pdf`.
+
+### The background of `<body>` covers the whole picture
+
+The background of `<html>` now covers the whole image. If `<html>` has no background, Takumi uses the background of `<body>` unless either element has CSS containment. It used to stop at the element's box, so a `<body>` with a margin, rounded corners, or little content left the rest of the image transparent.
+
+In a paged PDF it covers the area inside the margins of every page. A gradient or an image takes its size and position from the box of `<html>` and repeats from there.
+
+Node trees and JSX without `<html>` or `<body>` render as before.
+
+If you draw a scene with `takumi-core` yourself, handle the new `ChunkPart::Canvas`, which paints this background. `BoxPainter::of_canvas` prepares it.
+
 ## takumi-cli@0.4.2
 
 ### The `--allow-read` hint can be pasted as it is
