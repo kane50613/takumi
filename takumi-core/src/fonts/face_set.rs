@@ -146,21 +146,6 @@ impl FaceSet {
 
     is_changed
   }
-
-  /// The heap a document's set takes. Registered faces are shared, so only the ones its rules made
-  /// count.
-  #[cfg(feature = "font-face")]
-  pub(crate) fn heap_bytes(&self) -> usize {
-    let families = self.families.iter().map(|family| {
-      size_of::<Family>() + family.key.len() + family.faces.capacity() * size_of::<Arc<FontFace>>()
-    });
-    let own = self
-      .faces()
-      .filter(|face| face.css_connected)
-      .map(|face| face.heap_bytes());
-
-    families.chain(own).sum()
-  }
 }
 
 /// The `faces` of a family that serve `selection`, the first to try first. Faces that cover the

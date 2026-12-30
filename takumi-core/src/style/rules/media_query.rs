@@ -209,7 +209,7 @@ pub struct MediaQueryList {
 }
 
 impl MediaQueryList {
-  pub(super) fn heap_bytes(&self) -> usize {
+  pub(crate) fn heap_bytes(&self) -> usize {
     size_of_val(&*self.queries)
       + 2 * size_of::<usize>()
       + self
@@ -806,6 +806,18 @@ impl ContainerQuery {
     Ok(Self(
       input.parse_comma_separated(ContainerCondition::parse)?,
     ))
+  }
+
+  pub(crate) fn heap_bytes(&self) -> usize {
+    let conditions = self.0.iter().map(|condition| {
+      condition.name.as_deref().map_or(0, str::len)
+        + condition
+          .condition
+          .as_ref()
+          .map_or(0, MediaCondition::heap_bytes)
+    });
+
+    self.0.allocated_bytes() + conditions.sum::<usize>()
   }
 
   pub(crate) fn conditions(&self) -> &[ContainerCondition] {

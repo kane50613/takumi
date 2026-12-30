@@ -15,7 +15,6 @@ use crate::{
     font_face::{FaceSource, FontFace, PendingSource},
     typeface::{Typeface, UNITS_PER_EM_RANGE},
   },
-  resources::cache::{Allocation, Pool, Weighed},
   style::{
     StyleSheet,
     rules::font_face_rule::{FontFaceRule, FontFaceSrc},
@@ -30,14 +29,10 @@ pub(super) enum FontFile {
   Failed,
 }
 
-/// Registries made from local or pending sources. Only the host's file list and active
-/// renders hold downloaded faces, so forgetting the last URL releases the file.
-pub(crate) type DocumentRegistries = Pool;
-
 /// What a document's faces are made of: the registry they extend, and each face's descriptors,
 /// the source it reaches as written, and the id of the file that source loaded.
-#[derive(Clone, PartialEq, Eq, Hash)]
-pub(crate) struct DocumentKey {
+#[derive(Hash)]
+struct DocumentKey {
   base: ContentKey,
   faces: Vec<(ContentKey, ContentKey, Option<ContentKey>)>,
 }
@@ -131,12 +126,7 @@ impl Fonts {
 impl FontsSnapshot {
   /// This snapshot with the faces of the `@font-face` rules in force at `viewport` added, in
   /// Blink's cascade order: by layer, unlayered rules last, then in source order.
-  pub(crate) fn with_font_faces(
-    self,
-    stylesheet: &StyleSheet,
-    viewport: Viewport,
-    registries: &DocumentRegistries,
-  ) -> Self {
+  pub(crate) fn with_font_faces(self, stylesheet: &StyleSheet, viewport: Viewport) -> Self {
     let mut rules: Vec<&FontFaceRule> = stylesheet
       .font_faces()
       .iter()
@@ -172,32 +162,18 @@ impl FontsSnapshot {
         })
         .collect(),
     };
-    let key_bytes = key.faces.allocated_bytes();
     let revision = ContentKey::of_value(&key);
-    let uses_file = sources.iter().any(|source| source.file_id().is_some());
-    let build = || {
-      let mut registry = (**base).clone();
+    let faces: Vec<_> = sources
+      .iter()
+      .filter_map(RuleSource::font_face)
+      .map(Arc::new)
+      .collect();
+    let mut registry = (**base).clone();
 
-      for source in sources {
-        if let Some(font_face) = source.font_face() {
-          registry.faces.add(Arc::new(font_face));
-        }
-      }
+    registry.faces.add_all(&faces);
+    registry.revision = revision;
 
-      registry.revision = revision;
-      Arc::new(registry)
-    };
-    let registry = if uses_file {
-      build()
-    } else {
-      registries
-        .get_or_insert_with(key, || {
-          let registry = build();
-          let bytes = key_bytes + size_of::<FontRegistry>() + registry.faces.heap_bytes();
-          Ok::<_, ()>(Weighed::new(registry, bytes))
-        })
-        .unwrap_or_else(|()| Arc::clone(base))
-    };
+    let registry = Arc::new(registry);
 
     Self(Fonts { registry, ..self.0 })
   }
@@ -299,6 +275,11 @@ mod tests {
   use std::{fs, path::Path, sync::Arc};
 
   use super::*;
+  use crate::{
+    context::{BoxStyle, RenderResources},
+    resources::{cache::CacheOptions, font::FontResource},
+    style::SizingContext,
+  };
 
   #[test]
   fn files_with_the_same_bytes_share_one_copy() {
@@ -322,5 +303,59 @@ mod tests {
     };
 
     assert!(Arc::ptr_eq(&data("a.ttf"), &data("b.ttf")));
+  }
+
+  /// A document whose rules reach a registered face, or wait for a file, keeps no font once the
+  /// host lets it go.
+  #[test]
+  fn a_cache_keeps_no_font_of_a_document_drawn_before() {
+    let mut bytes = fs::read(
+      Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../assets/fonts/geist/geist-latin-wght-300-800.ttf"),
+    )
+    .unwrap();
+
+    bytes.resize(1 << 20, 0);
+
+    let cache = CacheOptions::builder().max_bytes(64 << 10).build();
+
+    for src in ["local('Geist Regular')", "url(later.woff2)"] {
+      let data: SharedBytes = Arc::new(bytes.clone());
+      let held = Arc::downgrade(&data);
+      let mut fonts = Fonts::default();
+
+      fonts
+        .register(FontResource::new(FontSource::from_shared(data)))
+        .unwrap();
+
+      let resources = RenderResources::builder()
+        .fonts(fonts.snapshot())
+        .stylesheet(Arc::new(StyleSheet::parse_loosy(&format!(
+          "@font-face{{font-family:Alias;src:{src}}}"
+        ))))
+        .cache(cache.clone())
+        .build();
+      let style = BoxStyle::root(
+        resources,
+        SizingContext::builder()
+          .viewport(Viewport::new((100, 100)))
+          .build(),
+      );
+
+      assert_eq!(
+        style
+          .resources
+          .fonts()
+          .0
+          .registry
+          .faces
+          .family("Alias")
+          .len(),
+        1,
+        "{src}"
+      );
+      drop((style, fonts));
+      assert!(held.upgrade().is_none(), "{src}");
+    }
   }
 }

@@ -19,7 +19,7 @@ use crate::{
   diagnostics::{Warning, Warnings},
   error::StyleSheetParseError,
   matching::RuleIndex,
-  resources::cache::Allocation,
+  resources::cache::{ARC_COUNTS, Allocation, HeapSize},
   style::{
     BreakpointOverrides, ContainerQuery, FromCssStr, IgnoredDeclaration, KeyframesRule, Length,
     LonghandId, Registrations, Stamped, StyleDeclaration, StyleDeclarationBlock,
@@ -31,7 +31,7 @@ use crate::{
       preflight::PREFLIGHT_CSS,
       property_rule::PropertyRule,
       property_syntax::PropertySyntax,
-      selector::SelectorImpl,
+      selector::{SelectorImpl, selector_list_bytes},
     },
   },
   viewport::Viewport,
@@ -143,11 +143,11 @@ impl From<Vec<PropertyRule>> for StyleSheet {
   }
 }
 
-impl StyleSheet {
+impl HeapSize for StyleSheet {
   /// The bytes the parsed sheet and its index retain. The text of its names, strings and values is
   /// a part of the CSS it was read from, so that counts for all of it, and each list it was read
   /// into adds its own storage.
-  pub(crate) fn estimated_bytes(&self) -> usize {
+  fn heap_bytes(&self) -> usize {
     let Self {
       rules,
       rule_index,
@@ -158,17 +158,17 @@ impl StyleSheet {
       #[cfg(feature = "fragmentation")]
       page_rules,
       layer_count: _,
-      breakpoints: _,
+      breakpoints,
       ignored,
       warnings,
       source_bytes,
     } = self;
-    let mut bytes = size_of::<Self>()
-      + source_bytes
+    let mut bytes = source_bytes
       + size_of_val(rules.as_ref())
       + rule_index.estimated_bytes()
       + keyframes.allocated_bytes()
       + property_rules.allocated_bytes()
+      + breakpoints.capacity() * size_of::<(String, Length)>()
       + size_of_val(ignored.as_ref())
       + Warning::list_bytes(warnings);
 
@@ -176,10 +176,13 @@ impl StyleSheet {
       bytes += rule.normal_declarations.list_bytes()
         + rule.important_declarations.list_bytes()
         + gate_bytes(&rule.media_queries, rule.layer.as_ref())
-        + rule.container_queries.allocated_bytes();
-      for selector in rule.selectors.slice() {
-        bytes += size_of_val(selector.iter_raw_match_order().as_slice());
-      }
+        + rule.container_queries.allocated_bytes()
+        + rule
+          .container_queries
+          .iter()
+          .map(|query| ARC_COUNTS + size_of::<ContainerQuery>() + query.heap_bytes())
+          .sum::<usize>();
+      bytes += selector_list_bytes(rule.selectors.slice());
     }
     for rule in keyframes {
       bytes += rule.keyframes.allocated_bytes() + gate_bytes(&rule.media_queries, None);
@@ -198,6 +201,8 @@ impl StyleSheet {
       bytes += font_faces.allocated_bytes();
       for face in font_faces {
         bytes += face.sources.allocated_bytes()
+          + face.sources.len() * ARC_COUNTS
+          + face.descriptors.unicode_range.heap_bytes()
           + face.descriptors.variation_settings.allocated_bytes()
           + face.descriptors.feature_settings.allocated_bytes()
           + gate_bytes(&face.media_queries, face.layer.as_ref());
@@ -213,7 +218,9 @@ impl StyleSheet {
 
     bytes
   }
+}
 
+impl StyleSheet {
   /// Style rules in source order.
   pub(crate) fn rules(&self) -> &[StyleRule] {
     &self.rules

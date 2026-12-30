@@ -532,6 +532,15 @@ macro_rules! define_style {
       }
 
       impl StyleDeclaration {
+        /// Whether its value is of a type that can hold memory of its own.
+        pub(super) fn owns_heap(&self) -> bool {
+          match self {
+            $($(Self::[<$longhand:camel>](_) => needs_drop::<$longhand_ty>(),)*)*
+            $(Self::[<$transient:camel>](_) => needs_drop::<$transient_ty>(),)*
+            _ => false,
+          }
+        }
+
         /// Applies the property's range to math functions and rejects out-of-range literals.
         pub(super) fn restrict_to_range(&mut self) -> bool {
           match self {

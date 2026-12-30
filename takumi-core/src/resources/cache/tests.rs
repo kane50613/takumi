@@ -326,28 +326,25 @@ fn a_stylesheet_is_parsed_once() {
 fn an_image_is_encoded_once_for_its_pixels_and_variant() {
   let cache = Cache::default();
   let image = |pixel: u8| ImageBuffer::from_premultiplied_rgba(vec![pixel; 16], 2, 2).unwrap();
-  let encode = |label: &'static str| move || Some((label, 1));
+  let encode = |label: &'static str| move || Some(label);
 
   assert_eq!(
-    cache.encoded_image(&image(0), 0, encode("first")),
+    cache.encoded_image(&image(0), 0_u32, encode("first")),
     Some("first")
   );
   assert_eq!(
-    cache.encoded_image(&image(0), 0, || unreachable!()),
+    cache.encoded_image(&image(0), 0_u32, || unreachable!()),
     Some("first")
   );
   assert_eq!(
-    cache.encoded_image(&image(0), 1, encode("variant")),
+    cache.encoded_image(&image(0), 1_u32, encode("variant")),
     Some("variant")
   );
   assert_eq!(
-    cache.encoded_image(&image(1), 0, encode("pixels")),
+    cache.encoded_image(&image(1), 0_u32, encode("pixels")),
     Some("pixels")
   );
-  assert_eq!(
-    cache.encoded_image(&image(2), 0, || None::<(u8, usize)>),
-    None
-  );
+  assert_eq!(cache.encoded_image(&image(2), 0_u32, || None::<u8>), None);
 }
 
 /// A hit compares the source an entry still holds, so each source comes back as itself.
@@ -395,6 +392,12 @@ fn a_variant_hash_collision_encodes_anew() {
   #[derive(PartialEq, Eq)]
   struct Colliding(u8);
 
+  impl HeapSize for Colliding {
+    fn heap_bytes(&self) -> usize {
+      0
+    }
+  }
+
   impl Hash for Colliding {
     fn hash<H: Hasher>(&self, state: &mut H) {
       state.write_u8(0);
@@ -405,11 +408,11 @@ fn a_variant_hash_collision_encodes_anew() {
   let image = ImageBuffer::from_premultiplied_rgba(vec![0; 4], 1, 1).unwrap();
 
   assert_eq!(
-    cache.encoded_image(&image, Colliding(1), || Some(("one", 1))),
+    cache.encoded_image(&image, Colliding(1), || Some("one")),
     Some("one")
   );
   assert_eq!(
-    cache.encoded_image(&image, Colliding(2), || Some(("two", 1))),
+    cache.encoded_image(&image, Colliding(2), || Some("two")),
     Some("two")
   );
   assert_eq!(

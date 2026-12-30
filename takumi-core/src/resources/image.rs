@@ -20,6 +20,7 @@ use crate::content_key::ContentHasher;
 use crate::html::dom::NodeRef;
 #[cfg(any(feature = "svg-raster", doc))]
 use crate::resources::cache::Cache;
+use crate::resources::cache::{ARC_COUNTS, HeapSize};
 pub use crate::resources::image_decoder::{DecodeFailure, Orientation};
 #[cfg(all(feature = "svg-sizing", any(test, not(feature = "svg"))))]
 use crate::resources::svg_size::SvgSize;
@@ -196,11 +197,6 @@ impl SvgPicture {
       .rasterize(&self.ops, transform, width, height)
       .map(Arc::new)
       .ok_or(ImageError::TooManyPixels)
-  }
-
-  /// The bytes the picture retains, for cache budgeting.
-  pub(crate) fn estimated_bytes(&self) -> usize {
-    size_of::<Self>() + SvgOp::estimated_bytes(&self.ops) + Warning::list_bytes(&self.warnings)
   }
 
   /// The key of the source `source` laid out at `viewport` in `host`, from the host state `reads`
@@ -585,21 +581,31 @@ impl FromStr for SvgSource {
   }
 }
 
-impl ImageSource {
-  /// Approximate retained size in bytes, used for cache budgeting.
-  pub(crate) fn estimated_bytes(&self) -> usize {
+#[cfg(feature = "svg")]
+impl HeapSize for SvgPicture {
+  fn heap_bytes(&self) -> usize {
+    SvgOp::estimated_bytes(&self.ops) + Warning::list_bytes(&self.warnings)
+  }
+}
+
+impl HeapSize for ImageSource {
+  fn heap_bytes(&self) -> usize {
     match self {
-      Self::Bitmap(buffer) => buffer.data().len(),
+      Self::Bitmap(buffer) => buffer.heap_bytes(),
       #[cfg(any(feature = "png", feature = "gif", feature = "webp"))]
-      Self::Animated(animated) => animated.decoded_bytes(),
-      Self::Encoded(encoded) => encoded.bytes.len(),
+      Self::Animated(animated) => animated.heap_bytes(),
+      Self::Encoded(encoded) => ARC_COUNTS + size_of::<EncodedBitmap>() + encoded.bytes.len(),
       // Markup and the parsed document. Rasterized pixmaps are weighted
       // separately as their own sized entries.
       #[cfg(feature = "svg-sizing")]
-      Self::Svg(svg) => size_of::<SvgSource>() + svg.source.len() + svg.document_bytes(),
+      Self::Svg(svg) => {
+        ARC_COUNTS + size_of::<SvgSource>() + svg.source.len() + svg.document_bytes()
+      }
     }
   }
+}
 
+impl ImageSource {
   /// Whether it still holds `bytes` as what it was read from, which a decoded bitmap does not.
   pub(crate) fn is_read_from(&self, bytes: &[u8]) -> bool {
     match self {
@@ -1954,7 +1960,7 @@ mod tests {
             height: 4.0,
           },
         )
-        .estimated_bytes(),
+        .heap_bytes(),
     )
   }
 

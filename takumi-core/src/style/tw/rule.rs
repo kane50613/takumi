@@ -19,11 +19,12 @@ use super::{
   variant::{VariantOrder, Variants},
 };
 use crate::{
+  resources::cache::{Allocation, HeapSize},
   style::{
     ContentItem, ContentValue, LonghandId, StyleDeclaration, StyleDeclarationBlock,
     rules::{
       media_query::{ContainerQuery, MediaQueryList},
-      selector::{PseudoElement, SelectorImpl},
+      selector::{PseudoElement, SelectorImpl, selector_bytes, selector_list_bytes},
     },
   },
   viewport::Viewport,
@@ -148,6 +149,43 @@ pub(crate) struct TwRule {
   pub(crate) needs: Vec<String>,
   /// A digest of the utility's token, which names the rule among the ones a box matched.
   pub(crate) id: u64,
+}
+
+impl HeapSize for TwRule {
+  fn heap_bytes(&self) -> usize {
+    let Self {
+      declarations,
+      important: _,
+      breakpoint,
+      container,
+      media,
+      selector,
+      pseudo_element: _,
+      order,
+      needs,
+      id: _,
+    } = self;
+    let selector = match selector {
+      TwSelector::Class(selector) => selector.as_ref().map_or(0, selector_bytes),
+      TwSelector::Nested { list, owned: _ } => selector_list_bytes(list.slice()),
+    };
+
+    declarations.heap_bytes()
+      + breakpoint.allocated_bytes()
+      + container.allocated_bytes()
+      + container
+        .iter()
+        .map(ContainerQuery::heap_bytes)
+        .sum::<usize>()
+      + media.allocated_bytes()
+      + media.iter().map(MediaQueryList::heap_bytes).sum::<usize>()
+      + selector
+      + order.variants.heap_bytes()
+      + order.properties.allocated_bytes()
+      + order.name.0.len()
+      + needs.allocated_bytes()
+      + needs.iter().map(String::capacity).sum::<usize>()
+  }
 }
 
 impl TwRule {

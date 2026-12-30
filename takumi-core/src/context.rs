@@ -228,11 +228,9 @@ impl BoxStyle {
     resources.images = keyed_by_url(resources.images);
     #[cfg(feature = "font-face")]
     {
-      resources.fonts = resources.fonts.with_font_faces(
-        &resources.stylesheet,
-        sizing.viewport,
-        resources.cache.font_faces(),
-      );
+      resources.fonts = resources
+        .fonts
+        .with_font_faces(&resources.stylesheet, sizing.viewport);
     }
 
     Self {

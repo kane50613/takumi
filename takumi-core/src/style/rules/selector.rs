@@ -2,12 +2,61 @@ use std::{fmt, fmt::Write, ops::Deref, slice::from_ref};
 
 use cssparser::{ParseError, Parser, ToCss, serialize_identifier};
 use precomputed_hash::PrecomputedHash;
+use selectors::attr::ParsedAttrSelectorOperation;
 use selectors::parser::{
   Component, NonTSPseudoClass, ParseRelative, PseudoElement as PseudoElementTrait, Selector,
   SelectorImpl as SelectorImplTrait, SelectorList,
 };
 
 use crate::error::{StyleSheetParseError, StyleSheetParseErrorKind};
+
+/// What a selector's allocation holds in front of its components: a count of owners, its
+/// specificity and flags, and its length.
+const SELECTOR_HEADER: usize = 3 * size_of::<usize>();
+
+/// The bytes `selector` owns on the heap, those of the selectors in its functions included.
+pub(crate) fn selector_bytes(selector: &Selector<SelectorImpl>) -> usize {
+  let components = selector.iter_raw_match_order().as_slice();
+  let within = components.iter().map(|component| match component {
+    Component::Class(name) | Component::ID(name) => name.len(),
+    Component::LocalName(name) => name.name.len() + name.lower_name.len(),
+    Component::AttributeInNoNamespaceExists {
+      local_name,
+      local_name_lower,
+    } => local_name.len() + local_name_lower.len(),
+    Component::AttributeInNoNamespace {
+      local_name, value, ..
+    } => local_name.len() + value.len(),
+    Component::AttributeOther(attribute) => {
+      size_of_val(attribute.as_ref())
+        + attribute.local_name.len()
+        + attribute.local_name_lower.len()
+        + match &attribute.operation {
+          ParsedAttrSelectorOperation::Exists => 0,
+          ParsedAttrSelectorOperation::WithValue { value, .. } => value.len(),
+        }
+    }
+    Component::Negation(list) | Component::Is(list) | Component::Where(list) => {
+      selector_list_bytes(list.slice())
+    }
+    Component::NthOf(nth) => selector_list_bytes(nth.selectors()),
+    Component::Has(relative) => relative
+      .iter()
+      .map(|relative| size_of_val(relative) + selector_bytes(&relative.selector))
+      .sum(),
+    Component::Slotted(selector) | Component::Host(Some(selector)) => selector_bytes(selector),
+    Component::NonTSPseudoClass(PseudoClass::Lang(name) | PseudoClass::Dir(name)) => name.len(),
+    _ => 0,
+  });
+
+  SELECTOR_HEADER + size_of_val(components) + within.sum::<usize>()
+}
+
+/// [`selector_bytes`] of each of `selectors` with the list itself, which doubles as it grows and
+/// does not tell how much room it has left.
+pub(crate) fn selector_list_bytes(selectors: &[Selector<SelectorImpl>]) -> usize {
+  2 * size_of_val(selectors) + selectors.iter().map(selector_bytes).sum::<usize>()
+}
 
 /// An ASCII-case-insensitive CSS identifier.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]

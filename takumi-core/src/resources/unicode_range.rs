@@ -1,4 +1,7 @@
-use crate::sort_key::sort_by_key;
+use crate::{
+  resources::cache::{Allocation, HeapSize},
+  sort_key::sort_by_key,
+};
 
 /// An inclusive codepoint range from an `@font-face` `unicode-range`, as Blink's `UnicodeRange`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -22,6 +25,12 @@ impl UnicodeRange {
 /// codepoint.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub struct UnicodeRangeSet(Vec<UnicodeRange>);
+
+impl HeapSize for UnicodeRangeSet {
+  fn heap_bytes(&self) -> usize {
+    self.0.allocated_bytes()
+  }
+}
 
 impl FromIterator<UnicodeRange> for UnicodeRangeSet {
   fn from_iter<T: IntoIterator<Item = UnicodeRange>>(ranges: T) -> Self {

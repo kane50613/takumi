@@ -5,7 +5,7 @@ use std::{
   array,
   convert::Infallible,
   hash::Hash,
-  mem::take,
+  mem::{needs_drop, take},
   sync::{
     Arc, LazyLock, Mutex, MutexGuard, PoisonError,
     atomic::{AtomicBool, AtomicU64, Ordering},
@@ -23,14 +23,12 @@ use quick_cache::{
 };
 use typed_builder::TypedBuilder;
 
-#[cfg(feature = "font-face")]
-use crate::resources::font::{DocumentKey, DocumentRegistries, FontRegistry};
 use crate::{
   content_key::{ContentHasher, ContentKey},
   diagnostics::{WarningKind, Warnings},
   layout::intercept::{InterceptCache, InterceptKey, Spans},
   resources::{
-    glyph_cache::{self, CachedGlyph, GlyphCache, GlyphKey},
+    glyph_cache::{self, CachedGlyph, GlyphCache, GlyphKey, GlyphKind},
     held_fonts::{HeldFonts, IdleFont},
     image::{ImageCacheMode, ImageError, ImageLimits, ImageResult, ImageSource},
     image_buffer::ImageBuffer,
@@ -44,7 +42,7 @@ use crate::{
 use crate::{geometry::Size, resources::image::SvgPicture, style::HostReads};
 
 /// What renders keep across renders: decoded images and the rasters drawn from them, parsed
-/// stylesheets and Tailwind classes, glyphs and their masks, the faces of `@font-face` rules, and
+/// stylesheets and Tailwind classes, glyphs and their masks, and
 /// the font files a host holds. Only evictable entries share the budget. Clones share the same data.
 #[derive(Clone)]
 pub struct Cache(Arc<Caches>);
@@ -174,10 +172,7 @@ impl Cache {
       self.0.pool.get(key)
     } else {
       Some(self.0.pool.get_or_insert_with(key, || {
-        let source = ImageSource::read(bytes, self.image_limits(), Some(key), || Some(key))?;
-        let bytes = source.estimated_bytes();
-
-        Ok::<_, ImageError>(Weighed::new(source, bytes))
+        ImageSource::read(bytes, self.image_limits(), Some(key), || Some(key))
       })?)
     };
 
@@ -209,10 +204,9 @@ impl Cache {
       .0
       .pool
       .get_or_insert_with(hasher.key(), || {
-        let sheet = Arc::new(StyleSheet::parse_with_mode(sources, true).unwrap_or_default());
-        let bytes = sheet.estimated_bytes();
-
-        Ok::<_, Infallible>(Weighed::new(sheet, bytes))
+        Ok::<_, Infallible>(Arc::new(
+          StyleSheet::parse_with_mode(sources, true).unwrap_or_default(),
+        ))
       })
       .unwrap_or_else(|never| match never {})
   }
@@ -227,12 +221,7 @@ impl Cache {
     self
       .0
       .pool
-      .get_or_insert_with(key, || {
-        let picture = Arc::new(lay_out());
-        let bytes = picture.estimated_bytes();
-
-        Ok::<_, Infallible>(Weighed::new(picture, bytes))
-      })
+      .get_or_insert_with(key, || Ok::<_, Infallible>(Arc::new(lay_out())))
       .unwrap_or_else(|never| match never {})
   }
 
@@ -261,10 +250,10 @@ impl Cache {
     svg_element: bool,
     reads: HostReads,
   ) {
-    self.0.pool.insert(
-      host_reads_key(source, viewport, svg_element),
-      Weighed::new(reads, 0),
-    );
+    self
+      .0
+      .pool
+      .insert(host_reads_key(source, viewport, svg_element), reads);
   }
 
   /// The glyphs and masks the cache keeps.
@@ -278,11 +267,6 @@ impl Cache {
   }
 
   pub(crate) fn intercepts(&self) -> &InterceptCache {
-    &self.0.pool
-  }
-
-  #[cfg(feature = "font-face")]
-  pub(crate) fn font_faces(&self) -> &DocumentRegistries {
     &self.0.pool
   }
 
@@ -304,26 +288,21 @@ impl Cache {
       return compute();
     };
 
-    self.0.pool.get_or_insert_with((source, sized), || {
-      let buffer = compute()?;
-      let bytes = buffer.data().len() + size_of::<ImageBuffer>();
-
-      Ok(Weighed::new(buffer, bytes))
-    })
+    self.0.pool.get_or_insert_with((source, sized), compute)
   }
 
   /// What a backend encodes from `image` under `variant`, anything else the encoding depends on,
-  /// such as the stream a PDF embeds it as. It is `encode`d once across concurrent misses and
-  /// weighed by the bytes `encode` returns with it. A failed encoding is not kept.
+  /// such as the stream a PDF embeds it as. It is `encode`d once across concurrent misses. A failed
+  /// encoding is not kept.
   pub fn encoded_image<V, T>(
     &self,
     image: &ImageBuffer,
     variant: V,
-    encode: impl FnOnce() -> Option<(T, usize)>,
+    encode: impl FnOnce() -> Option<T>,
   ) -> Option<T>
   where
-    V: Hash + Eq + Send + Sync + 'static,
-    T: Clone + Send + Sync + 'static,
+    V: Hash + Eq + HeapSize + Send + Sync + 'static,
+    T: Clone + HeapSize + Send + Sync + 'static,
   {
     let key = (
       TypeId::of::<(V, T)>(),
@@ -336,29 +315,51 @@ impl Cache {
       .pool
       .get_or_insert_with(key, || {
         let encode = encode.take().ok_or(())?;
-        let (value, bytes) = encode().ok_or(())?;
+        let value = encode().ok_or(())?;
 
-        Ok::<_, ()>(Weighed::new(
-          EncodedImage(Arc::new((variant.take(), value))),
-          bytes + size_of::<(Option<V>, T)>(),
-        ))
+        Ok::<_, ()>(EncodedImage::new((variant.take(), value)))
       })
       .ok()?;
-    let (kept_variant, value) = encoded.0.downcast_ref::<(Option<V>, T)>()?;
+    let (kept_variant, value) = encoded.value.downcast_ref::<(Option<V>, T)>()?;
 
     // The key holds the variant only by its hash, so a hit under another variant encodes anew.
     if variant.is_none() || *kept_variant == variant {
       return Some(value.clone());
     }
 
-    encode.take()?().map(|(value, _)| value)
+    encode.take()?()
   }
 }
 
 /// What a backend encoded from an image and the variant it was encoded under, as
 /// [`Cache::encoded_image`] keeps it.
 #[derive(Clone)]
-pub(crate) struct EncodedImage(Arc<dyn Any + Send + Sync>);
+pub(crate) struct EncodedImage {
+  value: Arc<dyn Any + Send + Sync>,
+  /// What `value` holds, found while its type is known.
+  bytes: usize,
+}
+
+impl EncodedImage {
+  fn new<V, T>(kept: (Option<V>, T)) -> Self
+  where
+    V: HeapSize + Send + Sync + 'static,
+    T: HeapSize + Send + Sync + 'static,
+  {
+    let kept = Arc::new(kept);
+
+    Self {
+      bytes: kept.heap_bytes(),
+      value: kept,
+    }
+  }
+}
+
+impl HeapSize for EncodedImage {
+  fn heap_bytes(&self) -> usize {
+    self.bytes
+  }
+}
 
 /// The types a backend encoded an image into and keyed it by, and the key of the image's
 /// [`ImageBuffer::content_key`] with the encoding's variant.
@@ -409,7 +410,7 @@ pub(crate) enum Kind {
   Images,
   Glyphs,
   Fonts,
-  /// SVG pictures, stylesheets, Tailwind classes, decoration intercepts, and `@font-face` faces,
+  /// SVG pictures, stylesheets, Tailwind classes, and decoration intercepts,
   /// which are always kept.
   Other,
 }
@@ -534,12 +535,14 @@ impl Pool {
   }
 
   /// Keeps `value` under `key`.
-  pub(crate) fn insert<V: Kept>(&self, key: V::Key, value: Weighed<V>) {
+  pub(crate) fn insert<V: Kept>(&self, key: V::Key, value: V) {
     if !self.kept(V::KIND) {
       return;
     }
 
-    self.store.insert(V::pool_key(key), value.into_entry());
+    let entry = Weighed::entry(&key, value);
+
+    self.store.insert(V::pool_key(key), entry);
     self.kept_one();
   }
 
@@ -547,12 +550,13 @@ impl Pool {
   pub(crate) fn get_or_insert_with<V: Kept, E>(
     &self,
     key: V::Key,
-    compute: impl FnOnce() -> Result<Weighed<V>, E>,
+    compute: impl FnOnce() -> Result<V, E>,
   ) -> Result<V, E> {
     if !self.kept(V::KIND) {
-      return compute().map(|weighed| weighed.value);
+      return compute();
     }
 
+    let key_bytes = key.heap_bytes();
     let pool_key = V::pool_key(key);
     // A wasm module without threads has no concurrent miss to wait on, so it skips quick_cache's
     // placeholder and the thread parking that comes with it.
@@ -562,7 +566,7 @@ impl Pool {
     let found = match self.store.get_value_or_guard(&pool_key, guard_wait()) {
       GuardResult::Value(entry) => Ok(entry),
       GuardResult::Guard(guard) => Err(guard),
-      GuardResult::Timeout => return compute().map(|weighed| weighed.value),
+      GuardResult::Timeout => return compute(),
     };
 
     self.counts(V::KIND).looked_up(found.is_ok());
@@ -570,16 +574,16 @@ impl Pool {
     match found {
       Ok(entry) => match V::from_entry(entry.value) {
         Some(value) => Ok(value),
-        None => compute().map(|weighed| weighed.value),
+        None => compute(),
       },
       Err(slot) => {
-        let weighed = compute()?;
-        let value = weighed.value.clone();
+        let value = compute()?;
+        let entry = Weighed::entry_beside(key_bytes, value.clone());
 
         #[cfg(all(target_arch = "wasm32", not(target_feature = "atomics")))]
-        self.store.insert(slot, weighed.into_entry());
+        self.store.insert(slot, entry);
         #[cfg(not(all(target_arch = "wasm32", not(target_feature = "atomics"))))]
-        let _ = slot.insert(weighed.into_entry());
+        let _ = slot.insert(entry);
 
         self.kept_one();
         Ok(value)
@@ -618,7 +622,7 @@ impl Pool {
   /// Keeps the font `id` names, no longer in use, as long as the pool has room for it.
   pub(crate) fn keep_idle(&self, id: ContentKey, bytes: usize) {
     if self.kept(Kind::Fonts) {
-      self.insert(id, Weighed::new(IdleFont, bytes));
+      self.insert(id, IdleFont { bytes });
     } else {
       self.lifecycle.evicted(&PoolKey::Font(id));
     }
@@ -719,9 +723,9 @@ fn store(max_bytes: u64, lifecycle: &PoolLifecycle) -> PoolStore {
 }
 
 /// One kind of data the pool keeps, as a variant of its key and of its entry.
-pub(crate) trait Kept: Clone {
+pub(crate) trait Kept: Clone + HeapSize {
   /// What finds a value of this kind.
-  type Key;
+  type Key: HeapSize;
   /// The mode that covers values of this kind.
   const KIND: Kind;
 
@@ -789,8 +793,6 @@ kinds! {
   Tailwind(ContentKey) => CompiledClasses, Other;
   Glyph(GlyphKey) => CachedGlyph, Glyphs;
   Intercept(InterceptKey) => Spans, Other;
-  #[cfg(feature = "font-face")]
-  FontFaces(DocumentKey) => Arc<FontRegistry>, Other;
   Font(ContentKey) => IdleFont, Fonts;
 }
 
@@ -839,6 +841,87 @@ impl SizedKey {
   }
 }
 
+/// The bytes a value owns on the heap, which a [`Cache`] weighs every entry it keeps by. What
+/// others share, such as a registered font, is left to its owner.
+pub trait HeapSize {
+  /// The bytes the value owns on the heap, not counting those of the value itself.
+  fn heap_bytes(&self) -> usize;
+}
+
+/// Types that own nothing on the heap, which each one having nothing to drop proves.
+macro_rules! no_heap {
+  ($($type:ty),* $(,)?) => {
+    $(
+      impl HeapSize for $type {
+        fn heap_bytes(&self) -> usize {
+          const { assert!(!needs_drop::<$type>()) };
+          0
+        }
+      }
+    )*
+  };
+}
+
+no_heap!(
+  u8,
+  u32,
+  u64,
+  usize,
+  ContentKey,
+  &'static str,
+  SizedKey,
+  EncodedImageKey,
+  GlyphKind,
+  InterceptKey,
+);
+#[cfg(feature = "svg")]
+no_heap!(HostReadsKey, HostReads);
+
+impl<T: HeapSize> HeapSize for Arc<T> {
+  fn heap_bytes(&self) -> usize {
+    ARC_COUNTS + size_of::<T>() + T::heap_bytes(self)
+  }
+}
+
+impl HeapSize for Arc<[u8]> {
+  fn heap_bytes(&self) -> usize {
+    ARC_COUNTS + self.len()
+  }
+}
+
+impl HeapSize for Arc<str> {
+  fn heap_bytes(&self) -> usize {
+    ARC_COUNTS + self.len()
+  }
+}
+
+impl<T: HeapSize> HeapSize for Option<T> {
+  fn heap_bytes(&self) -> usize {
+    self.as_ref().map_or(0, T::heap_bytes)
+  }
+}
+
+impl<T: HeapSize> HeapSize for Vec<T> {
+  fn heap_bytes(&self) -> usize {
+    let owned = if needs_drop::<T>() {
+      self.iter().map(T::heap_bytes).sum()
+    } else {
+      0
+    };
+
+    self.allocated_bytes() + owned
+  }
+}
+
+impl<T: HeapSize, U: HeapSize> HeapSize for (T, U) {
+  fn heap_bytes(&self) -> usize {
+    self.0.heap_bytes() + self.1.heap_bytes()
+  }
+}
+
+/// The strong and weak counts in front of what an [`Arc`] holds.
+pub(crate) const ARC_COUNTS: usize = 2 * size_of::<usize>();
+
 /// The allocation behind a collection, excluding the storage of the collection itself.
 pub(crate) trait Allocation {
   fn allocated_bytes(&self) -> usize;
@@ -871,9 +954,10 @@ impl<T> Allocation for thin_vec::ThinVec<T> {
 }
 
 /// A resident slot in quick_cache's linked slab, including the two links, state and
-/// reference count, and the index the hash table keeps. Spare slots are not charged.
+/// reference count, and the index the hash table keeps. Both double as they grow, so each
+/// entry pays for a spare slot too.
 const ENTRY_OVERHEAD: usize =
-  size_of::<(PoolKey, Weighed<PoolEntry>, [u32; 2], u16, u8)>() + size_of::<u32>();
+  2 * (size_of::<(PoolKey, Weighed<PoolEntry>, [u32; 2], u16, u8)>() + size_of::<u32>());
 
 /// A cached value and its approximate retained size in bytes.
 #[derive(Clone)]
@@ -882,22 +966,29 @@ pub(crate) struct Weighed<T> {
   bytes: usize,
 }
 
-impl<T> Weighed<T> {
-  pub(crate) fn new(value: T, bytes: usize) -> Self {
-    Self { value, bytes }
+impl Weighed<PoolEntry> {
+  /// `value` as an entry under `key`, with what both own.
+  fn entry<V: Kept>(key: &V::Key, value: V) -> Self {
+    Self::entry_beside(key.heap_bytes(), value)
   }
-}
 
-impl<V: Kept> Weighed<V> {
-  fn into_entry(self) -> Weighed<PoolEntry> {
+  /// `value` as an entry under a key that owns `key_bytes`.
+  fn entry_beside<V: Kept>(key_bytes: usize, value: V) -> Self {
     // A font weighs exactly the file bytes the host holds.
-    let bytes = if V::KIND == Kind::Fonts {
-      self.bytes
+    let overhead = if V::KIND == Kind::Fonts {
+      0
     } else {
-      self.bytes.saturating_add(ENTRY_OVERHEAD)
+      ENTRY_OVERHEAD
     };
+    let bytes = value
+      .heap_bytes()
+      .saturating_add(key_bytes)
+      .saturating_add(overhead);
 
-    Weighed::new(self.value.into_entry(), bytes)
+    Self {
+      value: value.into_entry(),
+      bytes,
+    }
   }
 }
 

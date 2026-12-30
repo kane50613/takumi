@@ -11,7 +11,7 @@ use std::{
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::resources::cache::Pool;
+use crate::resources::cache::{HeapSize, Pool};
 
 /// The font files a host holds, each evicted on its own once no lease or pin keeps it. The cache
 /// never touches a registry. The host takes what was evicted with [`Self::take_evicted`] and
@@ -35,7 +35,16 @@ struct HeldFont {
 
 /// A font file nothing holds, which the pool may evict.
 #[derive(Clone)]
-pub(crate) struct IdleFont;
+pub(crate) struct IdleFont {
+  /// The size of the file the host holds.
+  pub(crate) bytes: usize,
+}
+
+impl HeapSize for IdleFont {
+  fn heap_bytes(&self) -> usize {
+    self.bytes
+  }
+}
 
 /// Keeps one held font from eviction until it drops.
 pub struct FontLease {

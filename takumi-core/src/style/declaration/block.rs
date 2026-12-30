@@ -77,6 +77,17 @@ impl ImportantBits {
   }
 }
 
+/// The length of the text, and of one separator each, a block's values with memory of their own were read from, which bounds
+/// that memory. How a value was written makes no two blocks differ.
+#[derive(Debug, Clone, Copy, Default)]
+struct ValueText(usize);
+
+impl PartialEq for ValueText {
+  fn eq(&self, _: &Self) -> bool {
+    true
+  }
+}
+
 /// Ordered specified declarations plus the set of important properties.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct StyleDeclarationBlock {
@@ -91,6 +102,7 @@ pub struct StyleDeclarationBlock {
   pub(crate) ignored: ThinVec<IgnoredDeclaration>,
   /// What to warn of when a style sheet's rule first matches, or a sheet takes its keyframe.
   pub(crate) warnings: ThinVec<Warning>,
+  value_text: ValueText,
 }
 
 /// A style object's value that did not parse.
@@ -102,13 +114,24 @@ pub(in crate::style) struct DroppedObjectValue {
 }
 
 impl StyleDeclarationBlock {
-  /// The storage of its lists, without the text in them.
+  /// The most a value holds on the heap for each byte of its text: `mask: 0,0,…`, whose layers of two
+  /// bytes take over 100 each and leave a list half empty. `takumi/tests/cache_weights.rs` tries every
+  /// kind of value against it.
+  pub(crate) const HEAP_PER_TEXT_BYTE: usize = 112;
+
+  /// Whether a value is of a type that can hold memory of its own.
+  pub(crate) fn owns_heap(&self) -> bool {
+    self.iter().any(StyleDeclaration::owns_heap)
+  }
+
+  /// The storage of its lists and at most what its values hold, without the text in them.
   pub(crate) fn list_bytes(&self) -> usize {
     self.declarations.allocated_bytes()
       + self.important.0.allocated_bytes()
       + self.element_state.allocated_bytes()
       + self.ignored.allocated_bytes()
       + Warning::list_bytes(&self.warnings)
+      + self.value_text.0 * Self::HEAP_PER_TEXT_BYTE
   }
 
   /// What the block retains outside itself.
@@ -311,6 +334,7 @@ impl StyleDeclarationBlock {
     }
 
     let mut normal = Self {
+      value_text: self.value_text,
       ignored: self.ignored,
       warnings: self.warnings,
       ..Self::default()
@@ -353,6 +377,7 @@ impl StyleDeclarationBlock {
 
   /// Appends another block's declarations and importance.
   pub(crate) fn append(&mut self, other: Self) {
+    self.value_text.0 += other.value_text.0;
     self.extend_element_state(other.element_state.iter().map(Box::as_ref));
     self
       .important
@@ -498,7 +523,15 @@ impl StyleDeclarationBlock {
 
     property
       .parse_declarations(name, &mut ParseMode::Css.parser(input))
-      .map(|declarations| Self::from_parsed_declarations(declarations, false))
+      .map(|declarations| {
+        let mut block = Self::from_parsed_declarations(declarations, false);
+
+        if block.owns_heap() {
+          block.value_text = ValueText(input.slice_from(start).len() + 1);
+        }
+
+        block
+      })
   }
 
   /// Parses a declaration list as a `style` attribute is read, dropping only the declarations that fail.

@@ -13,6 +13,7 @@ use std::{
 
 use pdf_writer::{Filter, Finish, Name, Ref, Str};
 use takumi_core::resources::{
+  cache::HeapSize,
   image::DecodeFailure,
   png_reader::{ColorType, Header, PngReader},
 };
@@ -119,6 +120,27 @@ impl Eq for ImageRepr {}
 /// This type is cheap to hash and clone, but expensive to create.
 #[derive(Debug, Hash, Eq, PartialEq, Clone)]
 pub struct Image(Arc<ImageRepr>);
+
+impl HeapSize for Image {
+  fn heap_bytes(&self) -> usize {
+    let held = match &self.0.inner {
+      Ok(repr) => {
+        let data = match repr {
+          Repr::Sampled(sampled) => {
+            sampled.color_channel.heap_bytes() + sampled.alpha_channel.heap_bytes()
+          }
+          Repr::Jpeg(jpeg) => jpeg.data.as_ref().len(),
+          Repr::Png(png, _) => png.len(),
+        };
+
+        data + repr.palette().map_or(0, <[u8]>::len)
+      }
+      Err(error) => error.capacity(),
+    };
+
+    2 * size_of::<usize>() + size_of::<ImageRepr>() + held
+  }
+}
 
 impl Image {
   /// Create a new bitmap image from a `.png` file.
@@ -227,22 +249,6 @@ impl Image {
       sip: hash,
       interpolate: false,
     }))
-  }
-
-  /// The bytes the encoded streams hold.
-  pub(crate) fn estimated_bytes(&self) -> usize {
-    let Ok(repr) = &self.0.inner else {
-      return 0;
-    };
-    let data = match repr {
-      Repr::Sampled(sampled) => {
-        sampled.color_channel.len() + sampled.alpha_channel.as_ref().map_or(0, Vec::len)
-      }
-      Repr::Jpeg(jpeg) => jpeg.data.as_ref().len(),
-      Repr::Png(png, _) => png.len(),
-    };
-
-    data + repr.palette().map_or(0, <[u8]>::len)
   }
 
   /// Return the size of the image.

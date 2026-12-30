@@ -1,13 +1,13 @@
 //! Backend-agnostic decoded-image storage.
 
-use crate::content_key::{ContentHasher, ContentKey};
 use std::{array, sync::OnceLock};
 
 #[cfg(feature = "png")]
 use crate::resources::png_encoder::{Pixels, PngEncoding, PngWriter};
 use crate::{
+  content_key::{ContentHasher, ContentKey},
   geometry::Size,
-  resources::{image_resampler::resample_premultiplied, mip_level::MipLevel},
+  resources::{cache::HeapSize, image_resampler::resample_premultiplied, mip_level::MipLevel},
   style::{ImageScalingAlgorithm, values::math::mul_div_255},
 };
 
@@ -21,6 +21,12 @@ pub struct ImageBuffer {
   opaque: OnceLock<bool>,
   /// [`Self::content_key`], found once.
   content_key: OnceLock<ContentKey>,
+}
+
+impl HeapSize for ImageBuffer {
+  fn heap_bytes(&self) -> usize {
+    self.data.heap_bytes()
+  }
 }
 
 impl ImageBuffer {
