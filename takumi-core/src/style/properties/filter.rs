@@ -120,12 +120,12 @@ impl Filter {
   pub fn reach(&self, sizing: &SizingContext) -> Option<f32> {
     let blur = |radius: f32| BlurType::Filter.extent(radius);
     let reach = match self {
-      Filter::Blur(radius) => blur(radius.to_px(sizing, 1.0)),
+      Filter::Blur(radius) => blur(radius.to_px(sizing, 0.0)),
       Filter::DropShadow(shadow) => {
-        let x = shadow.offset_x.to_px(sizing, 1.0);
-        let y = shadow.offset_y.to_px(sizing, 1.0);
+        let x = shadow.offset_x.to_px(sizing, 0.0);
+        let y = shadow.offset_y.to_px(sizing, 0.0);
 
-        x.abs().max(y.abs()) + blur(shadow.blur_radius.to_px(sizing, 1.0))
+        x.abs().max(y.abs()) + blur(shadow.blur_radius.to_px(sizing, 0.0))
       }
       #[cfg(feature = "svg")]
       Filter::Reference(_) => return None,
@@ -182,16 +182,16 @@ impl Filter {
     };
 
     match self {
-      Filter::Blur(radius) => outset(spread(radius.to_px(sizing, 1.0)), (0.0, 0.0)),
+      Filter::Blur(radius) => outset(spread(radius.to_px(sizing, 0.0)), (0.0, 0.0)),
       Filter::DropShadow(shadow) => {
-        let dx = shadow.offset_x.to_px(sizing, 1.0) * scale.x;
-        let dy = shadow.offset_y.to_px(sizing, 1.0) * scale.y;
+        let dx = shadow.offset_x.to_px(sizing, 0.0) * scale.x;
+        let dy = shadow.offset_y.to_px(sizing, 0.0) * scale.y;
         let offset = match direction {
           MapDirection::Forward => (dx, dy),
           MapDirection::Reverse => (-dx, -dy),
         };
 
-        outset(spread(shadow.blur_radius.to_px(sizing, 1.0)), offset).union(bounds)
+        outset(spread(shadow.blur_radius.to_px(sizing, 0.0)), offset).union(bounds)
       }
       #[cfg(feature = "svg-raster")]
       Filter::Reference(reference) => reference.map_bounds(bounds, reference_box, direction),

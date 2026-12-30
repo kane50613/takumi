@@ -1,0 +1,34 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>shadow_percentage_ignored</title>
+    <base href="../../../" />
+    <link rel="stylesheet" href="takumi/tests/shared.css" />
+    <style>
+      .page {
+        display: flex;
+        gap: 32px;
+        width: 100%;
+        height: 100%;
+        padding: 32px;
+        background: white;
+      }
+      .page > div {
+        width: 80px;
+        height: 80px;
+        background: steelblue;
+        box-shadow: 8px 8px gold;
+        font-size: 24px;
+      }
+    </style>
+  </head>
+  <body style="margin: 0; width: 512px; height: 144px">
+    <div class="page">
+      <div></div>
+      <div style="box-shadow: 10% 10% red"></div>
+      <div style="box-shadow: calc(10% + 4px) 0 red; text-shadow: 10% 10% red">text</div>
+      <div style="outline: 4px solid tomato; outline-offset: 4px; outline-offset: 10%"></div>
+    </div>
+  </body>
+</html>

@@ -438,8 +438,6 @@ impl Boxes {
   }
 
   /// Whether a length of a box in it resolved against a query container while the tree built.
-  /// Approximate: a `list-style-image` gradient resolves its container units only when painted, so
-  /// a tree that reads a container there alone builds once, and the gradient reads the viewport.
   pub(super) fn reads_query_container(&self) -> bool {
     self
       .root()
