@@ -229,6 +229,17 @@ test("letter landscape", async () => {
   expect(mediaBox(pdf)).toEqual([792, 612]);
 });
 
+test("page options skip references in unused fields", async () => {
+  const size = { width: 320, height: 400 };
+  const margin = { left: 4 };
+  const range = { from: 1 };
+  for (const option of [size, margin, range]) {
+    Object.assign(option, { source: option });
+  }
+  const pdf = await renderer.render(doc, { size, margin, pageRanges: [range], tagged: false });
+  expect(mediaBox(pdf)).toEqual([240, 300]);
+});
+
 test("accepts case-insensitive presets and per-side margins", async () => {
   const pdf = await renderer.render(doc, {
     size: "A4" as "a4",

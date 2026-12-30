@@ -1,7 +1,7 @@
 //! Deserialization of the render/measure option object, and the geometry and
 //! image resolution it drives.
 
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 use takumi_core::{
   layout::inline::GraphemeImages,
   style::{Color, CssSource, FromCssStr},
@@ -11,7 +11,10 @@ use takumi_pdf::{
   Attachment, PageMargin, PageMargins, PageOptions, PageRange, PdfMetadata, UncoveredText,
 };
 
-use super::metadata::{PdfaInput, TaggedInput};
+use super::{
+  choice::{Choice, Shape},
+  metadata::{PdfaInput, TaggedInput},
+};
 use crate::{FontScope, input::ImageSource, number};
 
 /// Explicit page or viewport dimensions in CSS px.
@@ -32,33 +35,63 @@ struct ViewportInput {
 }
 
 /// A page size: a preset name (`"a4"`, `"letter"`) or explicit dimensions.
-#[derive(Deserialize)]
-#[serde(untagged)]
 enum SizeInput {
   Named(String),
   Dimensions(Dimensions),
 }
 
+impl<'de> Deserialize<'de> for SizeInput {
+  fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+    deserializer.deserialize_any(Choice {
+      expected: "a page size name or dimensions with width and height",
+      scalar: Self::Named,
+      object: Self::Dimensions,
+      shape: Shape::Dimensions,
+    })
+  }
+}
+
 /// A page margin: one value for all sides, or per-side values (a side left out
 /// is `auto`).
-#[derive(Deserialize)]
-#[serde(untagged)]
 enum MarginInput {
   Uniform(SideInput),
-  Sides {
-    top: Option<SideInput>,
-    right: Option<SideInput>,
-    bottom: Option<SideInput>,
-    left: Option<SideInput>,
-  },
+  Sides(Sides),
+}
+
+impl<'de> Deserialize<'de> for MarginInput {
+  fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+    deserializer.deserialize_any(Choice {
+      expected: "a margin in px, `auto`, or an object with per-side margins",
+      scalar: Self::Uniform,
+      object: Self::Sides,
+      shape: Shape::Fields,
+    })
+  }
+}
+
+#[derive(Deserialize)]
+struct Sides {
+  top: Option<SideInput>,
+  right: Option<SideInput>,
+  bottom: Option<SideInput>,
+  left: Option<SideInput>,
 }
 
 /// One side: a length in px, or a keyword for a size the renderer works out.
-#[derive(Deserialize)]
-#[serde(untagged)]
 enum SideInput {
   Px(f32),
   Keyword(MarginKeyword),
+}
+
+impl<'de> Deserialize<'de> for SideInput {
+  fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+    deserializer.deserialize_any(Choice {
+      expected: "a margin in px or `auto`",
+      scalar: Self::Px,
+      object: Self::Keyword,
+      shape: Shape::Keyword,
+    })
+  }
 }
 
 /// A margin the renderer sizes itself.
@@ -126,12 +159,12 @@ fn resolve_page(
         left: side,
       };
     }
-    Some(MarginInput::Sides {
+    Some(MarginInput::Sides(Sides {
       top,
       right,
       bottom,
       left,
-    }) => {
+    })) => {
       page.margin = PageMargins {
         top: side_margin(top),
         right: side_margin(right),
@@ -144,21 +177,33 @@ fn resolve_page(
 }
 
 /// One entry of `pageRanges`: a 1-based page number, or an inclusive span.
-#[derive(Deserialize, Clone, Copy)]
-#[serde(untagged)]
 pub(super) enum PageRangeInput {
   Single(usize),
-  Span {
-    from: Option<usize>,
-    to: Option<usize>,
-  },
+  Span(Span),
+}
+
+impl<'de> Deserialize<'de> for PageRangeInput {
+  fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+    deserializer.deserialize_any(Choice {
+      expected: "a page number or a span with from or to",
+      scalar: Self::Single,
+      object: Self::Span,
+      shape: Shape::Fields,
+    })
+  }
+}
+
+#[derive(Deserialize)]
+pub(super) struct Span {
+  from: Option<usize>,
+  to: Option<usize>,
 }
 
 impl From<PageRangeInput> for PageRange {
   fn from(input: PageRangeInput) -> Self {
     match input {
       PageRangeInput::Single(page) => PageRange::single(page),
-      PageRangeInput::Span { from, to } => PageRange { from, to },
+      PageRangeInput::Span(Span { from, to }) => PageRange { from, to },
     }
   }
 }
@@ -292,6 +337,47 @@ impl<B> PdfRenderOptions<B> {
           self.margin.as_ref(),
         )?),
       )),
+    }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use serde_json::{from_value, json};
+
+  use super::PdfRenderOptions;
+
+  #[test]
+  fn pdf_option_shapes() {
+    for (field, accepted, rejected) in [
+      (
+        "size",
+        json!(["a4", {"width": 4.5, "height": 9}, [1, 2]]),
+        json!([true, 5, {"width": 1}, [1], [1, 2, 3], {"width": {}, "height": 2}]),
+      ),
+      (
+        "margin",
+        json!([0, -1.5, "auto", {}, {"left": null, "top": "auto", "right": 3}, {"bottom": {"auto": null}}]),
+        json!([false, "zero", [], {"top": false}, {"left": {"auto": null, "other": 0}}, {"right": []}]),
+      ),
+      (
+        "pageRanges",
+        json!([[1, {"to": 4}, {"from": 5}, {}, {"from": null, "to": 7}]]),
+        json!([1, [-1], [1.5], ["2"], [[1, 2]], [{"from": []}], [{"to": -2}]]),
+      ),
+      (
+        "tagged",
+        json!([true, false, "ua1", "ua2", {"ua1": null}]),
+        json!([1, "ua3", [], {}, {"ua2": true}, {"ua1": null, "ua2": null}]),
+      ),
+    ] {
+      for (values, valid) in [(accepted, true), (rejected, false)] {
+        for value in values.as_array().unwrap() {
+          let input = json!({(field): value});
+          let result = from_value::<PdfRenderOptions<()>>(input.clone());
+          assert_eq!(result.is_ok(), valid, "{input}: {:?}", result.err());
+        }
+      }
     }
   }
 }
