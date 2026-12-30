@@ -19,6 +19,16 @@ base_gz=""
 base_br=""
 missing=""
 
+# Downloads the base artifact, which now and then fails for no lasting reason.
+download() {
+  for wait in 5 20 0; do
+    rm -rf "$base"
+    gh run download "$run" -R "$GITHUB_REPOSITORY" -n "$artifact" -D "$base" && return
+    sleep "$wait"
+  done
+  return 1
+}
+
 if [ -n "${BASE_REF:-}" ]; then
   base="$RUNNER_TEMP/base-$artifact"
   run=$("$(dirname "$0")/base-run.sh" "$artifact") || {
@@ -28,7 +38,7 @@ if [ -n "${BASE_REF:-}" ]; then
 
   if [ -z "$run" ]; then
     echo "::warning::$label has no $BASE_REF build to compare with, so the size gate was not applied"
-  elif gh run download "$run" -R "$GITHUB_REPOSITORY" -n "$artifact" -D "$base" > /dev/null 2>&1 && [ -f "$base/$file" ]; then
+  elif download && [ -f "$base/$file" ]; then
     base_raw=$(wc -c < "$base/$file")
     base_gz=$(gzip -9 -c "$base/$file" | wc -c)
     base_br=$(brotli -q "${BROTLI_QUALITY:-11}" -c "$base/$file" | wc -c)
