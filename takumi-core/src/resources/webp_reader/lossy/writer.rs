@@ -550,20 +550,19 @@ impl Plane {
       let x = i % 4 * 4;
       let y = i / 4 * 4;
       let at = start + y * self.stride + x;
-      let edge = self.edge(at, Some([0; 4]));
       let residual = |plane: &Plane| -> [i32; 16] {
         array::from_fn(|j| {
           i32::from(source[(y + j / 4) * 16 + x + j % 4])
             - i32::from(plane.samples[at + j / 4 * plane.stride + j % 4])
         })
       };
-      self.predict_small_block(at, DC, &edge);
+      self.predict_block(at, 4, DC, [true; 2]);
       let flat = residual(self);
-      self.predict_edge(at, 4, GRADIENT);
+      self.predict_block(at, 4, GRADIENT, [true; 2]);
       let gradient = residual(self);
       let error = |v: &[i32; 16]| v.iter().map(|n| n.abs()).sum::<i32>();
       let values = if error(&flat) <= error(&gradient) {
-        self.predict_small_block(at, DC, &edge);
+        self.predict_block(at, 4, DC, [true; 2]);
         flat
       } else {
         mask |= 1 << i;

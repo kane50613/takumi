@@ -524,6 +524,16 @@ const GRADIENT: u8 = 1;
 const VERTICAL: u8 = 2;
 const HORIZONTAL: u8 = 3;
 
+/// A choice bit by bit. A zero leads to the entry at an even place, a one to the entry after it. The
+/// entry is the place to go on from, or the choice `n` as `!n`. Each pair has a probability.
+type Tree = [i8];
+
+const SEGMENTS: &Tree = &[2, 4, !0, !1, !2, !3];
+const LUMA_MODES: &Tree = &[2, 4, !0, !2, !3, !1];
+const CHROMA_MODES: &Tree = &[!0, 2, !2, 4, !3, !1];
+const SMALL_MODES: &Tree = &[
+  !0, 2, !1, 4, !2, 6, 8, 12, !3, 10, !5, !6, !4, 14, !7, 16, !8, !9,
+];
 /// The pixels a small block's mode averages, from the mode `VERTICAL` on. The low four bits give
 /// the first of them in [`Plane::edge`]. With 16 added, an entry averages two pixels, else three.
 const AVERAGES: [[u8; 16]; 8] = [
@@ -551,7 +561,7 @@ pub(super) fn read(
     return Err(Malformed);
   }
 
-  Frame::new(data, size)?.read(size, target)
+  Frame::new(data, size.0)?.read(size, target)
 }
 
 /// The size a `VP8 ` chunk starts with.
@@ -583,9 +593,8 @@ struct Bits<'a> {
   range: u32,
   /// The bits of `value` below the range's.
   count: i32,
-  /// Whether a zero already stands in for the byte after the end.
-  has_padding: bool,
-  is_past_end: bool,
+  /// The zeros that stand in for bytes after the end. The first is no fault.
+  padding: u32,
 }
 
 impl<'a> Bits<'a> {
@@ -595,27 +604,17 @@ impl<'a> Bits<'a> {
       value: 0,
       range: 254,
       count: -8,
-      has_padding: false,
-      is_past_end: false,
+      padding: 0,
     }
   }
 
   #[cold]
   #[inline(never)]
   fn last_byte(mut self) -> Self {
-    let byte = match self.input.split_first() {
-      Some((&byte, rest)) => {
-        self.input = rest;
-        byte
-      }
-      None => {
-        self.is_past_end = self.has_padding;
-        self.has_padding = true;
-        0
-      }
-    };
+    let byte = self.input.split_off_first().copied();
 
-    self.value = self.value << 8 | u64::from(byte);
+    self.padding += u32::from(byte.is_none());
+    self.value = self.value << 8 | u64::from(byte.unwrap_or(0));
     self.count += 8;
     self
   }
@@ -673,6 +672,19 @@ impl<'a> Bits<'a> {
     (magnitude ^ mask) - mask
   }
 
+  /// Follows `tree` to one of its choices.
+  #[cfg_attr(target_arch = "wasm32", inline(never))]
+  fn choose(&mut self, tree: &Tree, probabilities: &[u8]) -> usize {
+    let mut entry = 0;
+
+    while entry >= 0 {
+      let place = entry as usize;
+
+      entry = tree[place + usize::from(self.is_set(probabilities[place / 2]))];
+    }
+    !entry as usize
+  }
+
   fn flag(&mut self) -> bool {
     self.is_set(128)
   }
@@ -694,11 +706,7 @@ impl<'a> Bits<'a> {
 
   /// The error of reading past the end, if that happened.
   fn check(&self) -> Result<(), DecodeFailure> {
-    if self.is_past_end {
-      Err(Truncated)
-    } else {
-      Ok(())
-    }
+    (self.padding < 2).then_some(()).ok_or(Truncated)
   }
 }
 
@@ -709,15 +717,6 @@ struct Segment {
   filter_level: i32,
   /// The steps of the first and the other coefficients of luma, of luma's averages, and of chroma.
   steps: [[i32; 2]; 3],
-}
-
-/// What a large block needs after its pixels are read.
-#[derive(Clone, Copy, Default)]
-struct Unit {
-  segment: u8,
-  has_small_blocks: bool,
-  /// Whether any of its blocks changed what was predicted.
-  has_residue: bool,
 }
 
 /// A row of units and the overlap still needed by filtering and chroma interpolation.
@@ -731,22 +730,21 @@ struct Plane {
 struct Frame<'a> {
   bits: Bits<'a>,
   partitions: Vec<Bits<'a>>,
-  units: (usize, usize),
-  has_segments: bool,
-  updates_segments: bool,
   segments: [Segment; 4],
-  segment_probabilities: [u8; 3],
-  has_simple_filter: bool,
-  filter_level: i32,
-  sharpness: i32,
-  /// How far the filter's level moves for a key frame, and for one with small blocks.
-  filter_moves: [i32; 2],
-  probabilities: Box<Probabilities>,
+  /// The probabilities of a unit's segment, when the data gives one.
+  segment_probabilities: Option<[u8; 3]>,
+  /// How each segment is smoothed, and how where units have small blocks.
+  filters: [[Filter; 2]; 4],
+  is_smoothed: bool,
   by_place: Box<[Places; 4]>,
   /// The probability that a unit has coefficients, when some have none.
   skip_probability: Option<u8>,
   residue: Box<Residue>,
   planes: [Plane; 3],
+  /// The modes above each unit, and the flags [`read_residue`] keeps.
+  above: Vec<([u8; 4], [u8; 9])>,
+  /// What smooths each unit of the row read last.
+  edges: Vec<Option<Edges>>,
 }
 
 impl Segment {
@@ -764,9 +762,31 @@ impl Segment {
   }
 }
 
+/// The filter of the edges between blocks. One that reaches nothing smooths nothing.
+fn filter(level: i32, sharpness: i32, is_simple: bool) -> Filter {
+  let level = level.clamp(0, 63);
+  let inner = match sharpness {
+    0 => level,
+    _ => (level >> (1 + sharpness / 5)).min(9 - sharpness),
+  }
+  .max(1);
+
+  Filter {
+    is_simple,
+    outer: if level == 0 {
+      0
+    } else {
+      (level * 2 + inner) as u8
+    },
+    inner: inner as u8,
+    steep: u8::from(level >= 15) + u8::from(level >= 40),
+  }
+}
+
 impl<'a> Frame<'a> {
-  fn new(data: &'a [u8], (width, height): (usize, usize)) -> Result<Self, DecodeFailure> {
-    let units = (width.div_ceil(16), height.div_ceil(16));
+  /// Reads what comes before the units, in the order of the data.
+  #[cfg_attr(target_arch = "wasm32", optimize(size), inline(never))]
+  fn new(data: &'a [u8], width: usize) -> Result<Self, DecodeFailure> {
     let first_size = (u32::from_le_bytes([data[0], data[1], data[2], 0]) >> 5) as usize;
     let (first, rest) = data[10..].split_at_checked(first_size).ok_or(Truncated)?;
     let mut bits = Bits::new(first);
@@ -777,100 +797,73 @@ impl<'a> Frame<'a> {
     // Whether samples need clamping, which costs nothing to do always.
     bits.flag();
 
-    let mut frame = Self {
-      has_segments: bits.flag(),
-      bits,
-      partitions: Vec::new(),
-      units,
-      updates_segments: false,
-      segments: [Segment::default(); 4],
-      segment_probabilities: [255; 3],
-      has_simple_filter: false,
-      filter_level: 0,
-      sharpness: 0,
-      filter_moves: [0; 2],
-      probabilities: Box::new(DEFAULT_PROBABILITIES),
-      by_place: Box::new([[[[0; 11]; 3]; 17]; 4]),
-      skip_probability: None,
-      residue: Box::default(),
-      planes: [
-        Plane::new(units.0, 16),
-        Plane::new(units.0, 8),
-        Plane::new(units.0, 8),
-      ],
-    };
+    let mut segments = [Segment::default(); 4];
+    let mut segment_probabilities = None;
+    let mut is_relative = true;
 
-    frame.read_header(rest)?;
-    Ok(frame)
-  }
+    if bits.flag() {
+      let has_map = bits.flag();
 
-  #[cfg_attr(target_arch = "wasm32", optimize(size), inline(never))]
-  fn read_header(&mut self, rest: &'a [u8]) -> Result<(), DecodeFailure> {
-    let bits = &mut self.bits;
-    let mut has_absolute_segments = self.has_segments;
-
-    if self.has_segments {
-      self.updates_segments = bits.flag();
+      is_relative = false;
       if bits.flag() {
-        has_absolute_segments = bits.flag();
-        for segment in &mut self.segments {
+        is_relative = !bits.flag();
+        for segment in &mut segments {
           segment.quantizer = bits.signed(7);
         }
-        for segment in &mut self.segments {
+        for segment in &mut segments {
           segment.filter_level = bits.signed(6);
         }
       }
-      if self.updates_segments {
-        for probability in &mut self.segment_probabilities {
+      if has_map {
+        segment_probabilities = Some(array::from_fn(|_| {
           if bits.flag() {
-            *probability = bits.number(8) as u8;
+            bits.number(8) as u8
+          } else {
+            255
           }
-        }
+        }));
       }
     }
 
-    self.has_simple_filter = bits.flag();
-    self.filter_level = bits.number(6);
-    self.sharpness = bits.number(3);
-    if bits.flag() && bits.flag() {
-      let moves: [i32; 8] = array::from_fn(|_| bits.signed(6));
+    let is_simple = bits.flag();
+    let filter_level = bits.number(6);
+    let sharpness = bits.number(3);
+    let mut filter_moves = [0; 8];
 
-      self.filter_moves = [moves[0], moves[4]];
+    if bits.flag() && bits.flag() {
+      filter_moves = array::from_fn(|_| bits.signed(6));
     }
 
     let count = 1 << bits.number(2);
     let (sizes, mut rest) = rest.split_at_checked(3 * (count - 1)).ok_or(Truncated)?;
+    let mut partitions = Vec::with_capacity(count);
 
     for &[a, b, c] in sizes.as_chunks().0 {
       let size = u32::from_le_bytes([a, b, c, 0]) as usize;
       let (partition, after) = rest.split_at_checked(size).ok_or(Truncated)?;
 
-      self.partitions.push(Bits::new(partition));
+      partitions.push(Bits::new(partition));
       rest = after;
     }
-    self.partitions.push(Bits::new(rest));
+    partitions.push(Bits::new(rest));
 
-    let base = bits.number(7);
-    let moves: [i32; 5] = array::from_fn(|_| bits.signed(4));
+    let quantizer = bits.number(7);
+    let moves = array::from_fn(|_| bits.signed(4));
 
-    for segment in &mut self.segments {
-      if !has_absolute_segments {
-        segment.quantizer += base;
-        if self.has_segments {
-          segment.filter_level += self.filter_level;
-        }
+    for segment in &mut segments {
+      if is_relative {
+        segment.quantizer += quantizer;
+        segment.filter_level += filter_level;
       }
-      if !self.has_segments {
-        segment.filter_level = self.filter_level;
-      }
-
       segment.set_steps(moves);
     }
 
     // Whether later frames keep these probabilities.
     bits.flag();
-    for (probability, &update) in self
-      .probabilities
+
+    let mut probabilities = DEFAULT_PROBABILITIES;
+
+    for (probability, &update) in probabilities
       .as_flattened_mut()
       .as_flattened_mut()
       .as_flattened_mut()
@@ -886,201 +879,114 @@ impl<'a> Frame<'a> {
         *probability = bits.number(8) as u8;
       }
     }
-    if bits.flag() {
-      self.skip_probability = Some(bits.number(8) as u8);
-    }
-    for (places, bands) in self.by_place.iter_mut().zip(self.probabilities.iter()) {
-      *places = BANDS.map(|band| bands[usize::from(band)]);
-    }
-    bits.check()
+
+    let skip_probability = bits.flag().then(|| bits.number(8) as u8);
+    let across = width.div_ceil(16);
+
+    bits.check()?;
+    Ok(Self {
+      bits,
+      partitions,
+      segments,
+      segment_probabilities,
+      // The first move is for a key frame, the fifth for small blocks.
+      filters: segments.map(|segment| {
+        [0, filter_moves[4]].map(|by| {
+          filter(
+            segment.filter_level + filter_moves[0] + by,
+            sharpness,
+            is_simple,
+          )
+        })
+      }),
+      is_smoothed: filter_level != 0,
+      by_place: Box::new(probabilities.map(|bands| BANDS.map(|band| bands[usize::from(band)]))),
+      skip_probability,
+      residue: Box::default(),
+      planes: [16, 8, 8].map(|size| Plane::new(across, size)),
+      above: vec![([DC; 4], [0; 9]); across],
+      edges: vec![None; across],
+    })
   }
 
   /// Converts the rows no later edge can reach before reusing their plane storage.
   #[cfg_attr(target_arch = "wasm32", optimize(size), inline(never))]
   fn read(
-    &mut self,
+    mut self,
     (width, height): (usize, usize),
     target: Option<(usize, usize)>,
   ) -> Result<Vec<Pixel>, DecodeFailure> {
-    let (w, h) = target.unwrap_or((width, height));
+    let chroma_size = (width.div_ceil(2), height.div_ceil(2));
+    let sizes = [(width, height), chroma_size, chroma_size];
+    let (w, h) = target.unwrap_or(sizes[0]);
     let mut pixels = Vec::with_capacity(w * h);
-    if target.is_some() {
-      pixels.resize(w * h, [0; 4]);
-    }
-
-    let (chroma_width, chroma_height) = (width.div_ceil(2), height.div_ceil(2));
     let mut scalers = target.map(|target| {
-      [
-        (width, height),
-        (chroma_width, chroma_height),
-        (chroma_width, chroma_height),
-      ]
-      .map(|size| scale::Scaler::new(size, target))
+      pixels.resize(w * h, [0; 4]);
+      sizes.map(|size| scale::Scaler::new(size, target))
     });
-    let mut lines = [vec![0; chroma_width * 2], vec![0; chroma_width * 2]];
-    let mut sums = vec![0; chroma_width];
-
+    let mut lines = [vec![0; chroma_size.0 * 2], vec![0; chroma_size.0 * 2]];
+    let mut sums = vec![0; chroma_size.0];
     let mut written = 0;
-    let (across, down) = self.units;
-    let mut modes_above = vec![[DC; 4]; across];
-    let mut has_coefficients_above = vec![[0; 9]; across];
+    let down = height.div_ceil(16);
+
+    self.is_smoothed &= w >= width * 3 / 4 || h >= height * 3 / 4;
 
     // Prediction reads the preceding row unfiltered. Once the next row is
     // reconstructed its predecessor can be filtered, including the shared top edge.
-    let mut pending = vec![Unit::default(); across];
-    let mut row = vec![Unit::default(); across];
-    for y in 0..=down {
-      if y < down {
-        let partition = y % self.partitions.len();
-        let mut modes_left = [DC; 4];
-        let mut has_coefficients_left = [0; 9];
+    let mut pending = vec![None; self.edges.len()];
 
-        for x in 0..across {
-          let mut unit = Unit::default();
-          let mut modes = [DC; 16];
-          let bits = &mut self.bits;
-
-          if self.updates_segments {
-            let [first, low, high] = self.segment_probabilities;
-
-            unit.segment = if bits.is_set(first) {
-              2 + u8::from(bits.is_set(high))
-            } else {
-              u8::from(bits.is_set(low))
-            };
-          }
-
-          let is_empty = self
-            .skip_probability
-            .is_some_and(|probability| bits.is_set(probability));
-          let luma_mode = if !bits.is_set(145) {
-            unit.has_small_blocks = true;
-            for (index, mode) in modes.iter_mut().enumerate() {
-              let (above, left) = (&mut modes_above[x][index % 4], &mut modes_left[index / 4]);
-
-              *mode = read_mode(
-                bits,
-                &MODE_PROBABILITIES[usize::from(*above)][usize::from(*left)],
-              );
-              *above = *mode;
-              *left = *mode;
-            }
-            DC
-          } else {
-            let mode = read_unit_mode(bits, [156, 163, 128]);
-
-            modes_above[x] = [mode; 4];
-            modes_left = [mode; 4];
-            mode
-          };
-          let chroma_mode = if !bits.is_set(142) {
-            DC
-          } else if !bits.is_set(114) {
-            VERTICAL
-          } else if !bits.is_set(183) {
-            HORIZONTAL
-          } else {
-            GRADIENT
-          };
-
-          bits.check()?;
-
-          let around = (&mut has_coefficients_above[x], &mut has_coefficients_left);
-
-          if is_empty {
-            // The averages of luma stay as they are for a unit without them.
-            let kept = usize::from(unit.has_small_blocks);
-
-            around.0[kept..].fill(0);
-            around.1[kept..].fill(0);
-          } else {
-            let bits = &mut self.partitions[partition];
-            let steps = &self.segments[usize::from(unit.segment)].steps;
-
-            unit.has_residue = read_residue(
-              bits,
-              &self.by_place,
-              steps,
-              unit.has_small_blocks,
-              around,
-              &mut self.residue,
-            );
-            bits.check()?;
-          }
-
-          let [luma, chroma @ ..] = &mut self.planes;
-          let residue = &mut *self.residue;
-
-          if unit.has_small_blocks {
-            luma.read_small_blocks((x, y), across, &modes, residue);
-          } else {
-            luma.predict((x, y), 16, luma_mode);
-            luma.add_blocks((x, y), 4, residue, 0);
-          }
-          for (plane, first) in chroma.iter_mut().zip([16, 20]) {
-            plane.predict((x, y), 8, chroma_mode);
-            plane.add_blocks((x, y), 2, residue, first);
-          }
-          row[x] = unit;
-        }
+    for next in 0..=down {
+      mem::swap(&mut self.edges, &mut pending);
+      if next < down {
+        self.read_units(next)?;
       }
-      if y == 0 {
-        mem::swap(&mut row, &mut pending);
+
+      let Some(y) = next.checked_sub(1) else {
         continue;
-      }
-      let y = y - 1;
-      if self.filter_level != 0 && (w >= width * 3 / 4 || h >= height * 3 / 4) {
+      };
+
+      if self.is_smoothed {
         dispatch(
           #[inline(always)]
           || self.smooth(y, &pending),
         );
       }
-      mem::swap(&mut row, &mut pending);
 
       // The next edge can change three chroma samples. Interpolation needs one more.
-      let [luma, blue, red] = &self.planes;
-      let end = if y + 1 == down { height } else { y * 16 + 8 };
+      let end = if next == down { height } else { y * 16 + 8 };
 
-      for row_index in written..end {
+      for row in written..end {
         if let Some(scalers) = &mut scalers {
           for (channel, (scaler, plane)) in scalers.iter_mut().zip(&self.planes).enumerate() {
-            if channel != 0 && row_index % 2 != 0 {
-              continue;
+            let rows = 16 / plane.size;
+
+            if row % rows == 0 {
+              scaler.push(plane.row(row / rows, sizes[channel].0), |i, value| {
+                pixels[i][channel] = value;
+              });
             }
-            let (y, n) = if channel == 0 {
-              (row_index, width)
-            } else {
-              (row_index / 2, chroma_width)
-            };
-            scaler.push(&plane.samples[plane.at(0, y)..][..n], |i, value| {
-              pixels[i][channel] = value
-            });
           }
           continue;
         }
 
-        let near = row_index / 2;
-        let far = if row_index % 2 == 0 {
+        let near = row / 2;
+        let far = if row % 2 == 0 {
           near.saturating_sub(1)
         } else {
-          (near + 1).min(chroma_height - 1)
+          (near + 1).min(chroma_size.1 - 1)
         };
+        let [luma, chroma @ ..] = &self.planes;
 
-        for (line, plane) in lines.iter_mut().zip([blue, red]) {
-          let row = |y| &plane.samples[plane.at(0, y)..][..chroma_width];
+        for (line, plane) in lines.iter_mut().zip(chroma) {
+          let row = |y| plane.row(y, chroma_size.0);
 
           widen(row(near), row(far), &mut sums, line);
         }
-        convert(
-          &luma.samples[luma.at(0, row_index)..][..width],
-          &lines,
-          &mut pixels,
-        );
+        convert(luma.row(row, width), &lines, &mut pixels);
       }
-
       written = end;
 
-      if y + 1 < down {
+      if next < down {
         for plane in &mut self.planes {
           plane.advance();
         }
@@ -1095,38 +1001,64 @@ impl<'a> Frame<'a> {
     Ok(pixels)
   }
 
-  /// Smooths the current row, including its shared edge with the preceding row.
-  #[inline(always)]
-  fn smooth(&mut self, y: usize, units: &[Unit]) {
-    for (x, unit) in units.iter().enumerate() {
-      let segment = &self.segments[usize::from(unit.segment)];
-      let mut level = segment.filter_level + self.filter_moves[0];
+  /// Reads row `y` of the units into the planes, and what smooths them.
+  #[cfg_attr(target_arch = "wasm32", optimize(size), inline(never))]
+  fn read_units(&mut self, y: usize) -> Result<(), DecodeFailure> {
+    let partition = y % self.partitions.len();
+    let across = self.above.len();
+    let mut modes_left = [DC; 4];
+    let mut flags_left = [0; 9];
 
-      if unit.has_small_blocks {
-        level += self.filter_moves[1];
+    for (x, (modes_above, flags_above)) in self.above.iter_mut().enumerate() {
+      let bits = &mut self.bits;
+      let segment = self
+        .segment_probabilities
+        .map_or(0, |probabilities| bits.choose(SEGMENTS, &probabilities));
+      let is_empty = self
+        .skip_probability
+        .is_some_and(|probability| bits.is_set(probability));
+      let has_small_blocks = !bits.is_set(145);
+      let mut modes = [DC; 16];
+
+      if has_small_blocks {
+        for (index, mode) in modes.iter_mut().enumerate() {
+          let (above, left) = (&mut modes_above[index % 4], &mut modes_left[index / 4]);
+          let probabilities = &MODE_PROBABILITIES[usize::from(*above)][usize::from(*left)];
+
+          *mode = bits.choose(SMALL_MODES, probabilities) as u8;
+          (*above, *left) = (*mode, *mode);
+        }
+      } else {
+        modes = [bits.choose(LUMA_MODES, &[156, 163, 128]) as u8; 16];
+        (*modes_above, modes_left) = ([modes[0]; 4], [modes[0]; 4]);
       }
-      level = level.clamp(0, 63);
-      if level == 0 {
-        continue;
+
+      let chroma_mode = bits.choose(CHROMA_MODES, &[142, 114, 183]) as u8;
+
+      bits.check()?;
+      if is_empty {
+        // The averages of luma stay as they are for a unit without them.
+        let kept = usize::from(has_small_blocks);
+
+        flags_above[kept..].fill(0);
+        flags_left[kept..].fill(0);
+      } else {
+        let bits = &mut self.partitions[partition];
+
+        read_residue(
+          bits,
+          &self.by_place,
+          &self.segments[segment].steps,
+          has_small_blocks,
+          (flags_above, &mut flags_left),
+          &mut self.residue,
+        );
+        bits.check()?;
       }
 
-      let mut inner = level;
+      let block = self.filters[segment][usize::from(has_small_blocks)];
 
-      if self.sharpness > 0 {
-        inner = (inner >> if self.sharpness > 4 { 2 } else { 1 }).min(9 - self.sharpness);
-      }
-
-      let block = Filter {
-        is_simple: self.has_simple_filter,
-        outer: (level * 2 + inner.max(1)) as u8,
-        inner: inner.max(1) as u8,
-        steep: if level >= 40 {
-          2
-        } else {
-          u8::from(level >= 15)
-        },
-      };
-      let edges = Edges {
+      self.edges[x] = (block.outer > 0).then_some(Edges {
         unit: Filter {
           outer: block.outer + 4,
           ..block
@@ -1134,73 +1066,43 @@ impl<'a> Frame<'a> {
         block,
         has_left: x > 0,
         has_top: y > 0,
-        has_blocks: unit.has_small_blocks || unit.has_residue,
-      };
+        has_blocks: has_small_blocks || self.residue.set != 0,
+      });
 
+      let residue = &mut *self.residue;
       let [luma, chroma @ ..] = &mut self.planes;
-      smooth::luma(&edges, luma, luma.at(x * 16, y * 16));
-      if !self.has_simple_filter {
-        let start = chroma[0].at(x * 8, y * 8);
 
-        smooth::chroma(&edges, chroma, start);
+      if has_small_blocks {
+        luma.read_small_blocks((x, y), across, &modes, residue);
+      } else {
+        luma.predict((x, y), 16, modes[0]);
+        luma.add_blocks((x, y), 4, residue, 0);
+      }
+      for (plane, first) in chroma.iter_mut().zip([16, 20]) {
+        plane.predict((x, y), 8, chroma_mode);
+        plane.add_blocks((x, y), 2, residue, first);
       }
     }
+    Ok(())
   }
-}
 
-/// Reads the mode of a unit in one piece, past the first choice.
-#[cfg_attr(target_arch = "wasm32", optimize(size), inline(never))]
-fn read_unit_mode(bits: &mut Bits<'_>, [first, low, high]: [u8; 3]) -> u8 {
-  if bits.is_set(first) {
-    if bits.is_set(high) {
-      GRADIENT
-    } else {
-      HORIZONTAL
+  /// Smooths row `y` of the units, including its shared edge with the preceding row.
+  #[inline(always)]
+  fn smooth(&mut self, y: usize, units: &[Option<Edges>]) {
+    let [luma, chroma @ ..] = &mut self.planes;
+
+    for (x, edges) in units.iter().enumerate() {
+      let Some(edges) = edges else {
+        continue;
+      };
+
+      smooth::luma(edges, luma, luma.at(x * 16, y * 16));
+      if !edges.block.is_simple {
+        let start = chroma[0].at(x * 8, y * 8);
+
+        smooth::chroma(edges, chroma, start);
+      }
     }
-  } else if bits.is_set(low) {
-    VERTICAL
-  } else {
-    DC
-  }
-}
-
-/// Reads the mode of a small block.
-#[cfg_attr(target_arch = "wasm32", optimize(size), inline(never))]
-fn read_mode(bits: &mut Bits<'_>, probabilities: &[u8; 9]) -> u8 {
-  let [
-    first,
-    vertical,
-    gradient,
-    sides,
-    level,
-    right,
-    down,
-    far,
-    last,
-  ] = *probabilities;
-
-  if !bits.is_set(first) {
-    DC
-  } else if !bits.is_set(vertical) {
-    GRADIENT
-  } else if !bits.is_set(gradient) {
-    VERTICAL
-  } else if !bits.is_set(sides) {
-    if !bits.is_set(level) {
-      HORIZONTAL
-    } else if !bits.is_set(right) {
-      5
-    } else {
-      6
-    }
-  } else if !bits.is_set(down) {
-    4
-  } else if !bits.is_set(far) {
-    7
-  } else if !bits.is_set(last) {
-    8
-  } else {
-    9
   }
 }
 
@@ -1215,8 +1117,8 @@ fn read_residue(
   has_small_blocks: bool,
   (above, left): (&mut [u8; 9], &mut [u8; 9]),
   residue: &mut Residue,
-) -> bool {
-  let mut kind = 3;
+) {
+  let mut luma_kind = 3;
   let mut dc = [0_i16; 16];
 
   if !has_small_blocks {
@@ -1226,59 +1128,56 @@ fn read_residue(
     above[0] = u8::from(end != 0);
     left[0] = above[0];
     dc = block_averages(dc);
-    kind = 0;
+    luma_kind = 0;
   }
 
   // The blocks of luma, then those of each chroma.
-  for (first_block, first_flag, size) in [(0, 1, 4), (16, 5, 2), (20, 7, 2)] {
-    let (kind, steps) = if size == 4 {
-      (kind, steps[0])
-    } else {
-      (2, steps[2])
-    };
+  for (first_block, first_flag, size, kind, steps) in [
+    (0, 1, 4, luma_kind, steps[0]),
+    (16, 5, 2, 2, steps[2]),
+    (20, 7, 2, 2, steps[2]),
+  ] {
+    for index in 0..size * size {
+      let above = &mut above[first_flag + index % size];
+      let left = &mut left[first_flag + index / size];
+      let block = first_block + index;
+      let coefficients = &mut residue.blocks[block];
+      let first = usize::from(kind == 0);
 
-    for y in 0..size {
-      for x in 0..size {
-        let (above, left) = (&mut above[first_flag + x], &mut left[first_flag + y]);
-        let block = first_block + y * size + x;
-        let coefficients = &mut residue.blocks[block];
-        if kind == 0 {
-          coefficients[0] = dc[y * size + x];
-        }
-        let around = usize::from(*above + *left);
-        let end = read_coefficients(
-          bits,
-          &probabilities[kind],
-          around,
-          usize::from(kind == 0),
-          steps,
-          coefficients,
-        );
+      if kind == 0 {
+        coefficients[0] = dc[index];
+      }
 
-        *above = u8::from(end != 0);
-        *left = *above;
+      let around = usize::from(*above + *left);
+      let end = read_coefficients(
+        bits,
+        &probabilities[kind],
+        around,
+        first,
+        steps,
+        coefficients,
+      );
 
-        if end != 0 || coefficients[0] != 0 {
-          residue.set |= 1 << block;
-          residue.several |= u32::from(end > 1) << block;
-        }
+      *above = u8::from(end != 0);
+      *left = *above;
+      if end != 0 || coefficients[0] != 0 {
+        residue.set |= 1 << block;
+        residue.several |= u32::from(end > 1) << block;
       }
     }
   }
-  residue.set != 0
 }
 
 /// Reads a block's coefficients from `place` on, and returns their end, or zero for none.
 #[optimize(speed)]
 fn read_coefficients(
-  reader: &mut Bits<'_>,
+  bits: &mut Bits<'_>,
   probabilities: &Places,
   around: usize,
   mut place: usize,
   steps: [i32; 2],
   block: &mut [i16; 16],
 ) -> usize {
-  let bits = reader;
   let of = |place: usize, last: usize| &probabilities[place][last];
   let mut next = of(place, around);
   let first = place;
@@ -1362,11 +1261,12 @@ fn walsh(mut values: [i32; 16]) -> [i32; 16] {
   values
 }
 
-/// Turns a block's coefficients into the samples they add.
+/// Adds the samples a block's coefficients stand for, whatever their size.
 #[optimize(speed)]
-fn transform(block: &mut [i32; 16]) {
+fn add_scalar(samples: &mut [u8], stride: usize, block: &[i16; 16]) {
   let cosine = |value: i32| value + (value.wrapping_mul(20091) >> 16);
   let sine = |value: i32| value.wrapping_mul(35468) >> 16;
+  let mut block = block.map(i32::from);
 
   for (step, others, shift) in [(4, 1, 0), (1, 4, 3)] {
     let rounding = 1 << shift >> 1;
@@ -1382,6 +1282,11 @@ fn transform(block: &mut [i32; 16]) {
       block[start + 3 * step] = (sum - outer) >> shift;
     }
   }
+  for (row, residue) in samples.chunks_mut(stride).zip(block.as_chunks::<4>().0) {
+    for (sample, residue) in row.iter_mut().zip(residue) {
+      *sample = (i32::from(*sample) + residue).clamp(0, 255) as u8;
+    }
+  }
 }
 
 /// The averages of two neighbors of an edge from 16 on, and those of three before. Sixteen
@@ -1394,21 +1299,10 @@ fn averages(edge: &[u8; 16]) -> [u8; 32] {
   let up = |x: u128, y: u128| (x | y) - (((x ^ y) >> 1) & HALF);
   let outer = (a & c) + (((a ^ c) >> 1) & HALF);
   let mut averages = [0; 32];
-  let (three, two) = averages.split_at_mut(16);
 
-  three.copy_from_slice(&up(outer, b).to_le_bytes());
-  two.copy_from_slice(&up(a, b).to_le_bytes());
+  averages[..16].copy_from_slice(&up(outer, b).to_le_bytes());
+  averages[16..].copy_from_slice(&up(a, b).to_le_bytes());
   averages
-}
-
-/// Adds two sets of eight samples, each sum at most 255.
-#[inline(always)]
-fn add_saturating(a: u64, b: u64) -> u64 {
-  const HIGH: u64 = u64::from_le_bytes([0x80; 8]);
-  let sum = ((a & !HIGH) + (b & !HIGH)) ^ ((a ^ b) & HIGH);
-  let carries = ((a & b) | ((a | b) & !sum)) & HIGH;
-
-  sum | ((carries >> 7) * 0xFF)
 }
 
 impl Plane {
@@ -1434,6 +1328,11 @@ impl Plane {
     (y + self.size / 2 + 1 - self.top) * self.stride + x + 1
   }
 
+  /// The first `width` samples of row `y`.
+  fn row(&self, y: usize, width: usize) -> &[u8] {
+    &self.samples[self.at(0, y)..][..width]
+  }
+
   /// Retain the decoded row and the overlap for filtering and chroma interpolation.
   fn advance(&mut self) {
     self.samples.copy_within(self.size * self.stride.., 0);
@@ -1443,37 +1342,39 @@ impl Plane {
   /// Predicts a unit of `size` samples across and down from those around.
   #[inline(always)]
   fn predict(&mut self, (x, y): (usize, usize), size: usize, mode: u8) {
-    let start = self.at(x * size, y * size);
-    let stride = self.stride;
-
-    if mode == DC {
-      let above = (y > 0).then(|| (0..size).map(|index| start - stride + index));
-      let left = (x > 0).then(|| (0..size).map(|index| start - 1 + index * stride));
-      let count = size * (usize::from(y > 0) + usize::from(x > 0));
-      let sum: usize = above
-        .into_iter()
-        .flatten()
-        .chain(left.into_iter().flatten())
-        .map(|at| usize::from(self.samples[at]))
-        .sum();
-      let level = (sum + count / 2).checked_div(count).unwrap_or(128);
-
-      for y in 0..size {
-        self.samples[start + y * stride..][..size].fill(level as u8);
-      }
-      return;
-    }
-    self.predict_edge(start, size, mode);
+    self.predict_block(self.at(x * size, y * size), size, mode, [y > 0, x > 0]);
   }
 
   /// Predicts `size` samples across and down from the row above, the column to the left, or both.
+  /// An average leaves out a side that is not there.
+  #[cfg_attr(target_arch = "wasm32", optimize(speed), inline(never))]
   #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
-  fn predict_edge(&mut self, start: usize, size: usize, mode: u8) {
+  fn predict_block(&mut self, start: usize, size: usize, mode: u8, sides: [bool; 2]) {
+    let stride = self.stride;
     let (before, rows) = self.samples.split_at_mut(start - 1);
-    let above = &before[start - self.stride..][..size];
-    let corner = i32::from(before[start - self.stride - 1]);
+    let above = &before[start - stride..][..size];
+    let corner = i32::from(before[start - stride - 1]);
 
-    for row in rows.chunks_mut(self.stride).take(size) {
+    if mode == DC {
+      let mut sum = 0;
+
+      if sides[0] {
+        sum += above.iter().map(|&sample| u32::from(sample)).sum::<u32>();
+      }
+      if sides[1] {
+        sum += (0..size).map(|y| u32::from(rows[y * stride])).sum::<u32>();
+      }
+
+      let count = size as u32 * sides.map(u32::from).iter().sum::<u32>();
+      let level = (sum + count / 2).checked_div(count).unwrap_or(128);
+
+      for row in rows.chunks_mut(stride).take(size) {
+        row[1..=size].fill(level as u8);
+      }
+      return;
+    }
+
+    for row in rows.chunks_mut(stride).take(size) {
       let [left, row @ ..] = &mut row[..=size] else {
         continue;
       };
@@ -1516,12 +1417,12 @@ impl Plane {
       let (column, row) = (index % 4, index / 4);
       let start = start + (row * self.stride + column) * 4;
 
-      if mode == GRADIENT {
-        self.predict_edge(start, 4, mode);
+      if matches!(mode, DC | GRADIENT) {
+        self.predict_block(start, 4, mode, [true; 2]);
       } else {
         let edge = self.edge(start, (column == 3).then_some(beyond));
 
-        self.predict_small_block(start, mode, &edge);
+        self.predict_from(start, mode, &edge);
       }
       self.add(start, residue, index);
     }
@@ -1540,37 +1441,21 @@ impl Plane {
     edge[0] = edge[2];
     edge[1] = edge[2];
     edge[6..11].copy_from_slice(&self.samples[above - 1..above + 4]);
-    match beyond {
-      Some(beyond) => edge[11..15].copy_from_slice(&beyond),
-      None => edge[11..15].copy_from_slice(&self.samples[above + 4..above + 8]),
-    }
+    edge[11..15].copy_from_slice(match &beyond {
+      Some(beyond) => beyond,
+      None => &self.samples[above + 4..above + 8],
+    });
     edge[15] = edge[14];
     edge
   }
 
+  /// Predicts a small block from the averages of `edge` that `mode` chooses.
   #[cfg_attr(target_arch = "wasm32", optimize(speed), inline(never))]
-  fn predict_small_block(&mut self, start: usize, mode: u8, edge: &[u8; 16]) {
-    if mode == DC {
-      let sum: u32 = edge[2..6]
-        .iter()
-        .chain(&edge[7..11])
-        .map(|&v| u32::from(v))
-        .sum();
-
-      for y in 0..4 {
-        self.samples[start + y * self.stride..][..4].fill(((sum + 4) >> 3) as u8);
-      }
-      return;
-    }
-
+  fn predict_from(&mut self, start: usize, mode: u8, edge: &[u8; 16]) {
     let averages = averages(edge);
+    let chosen = &AVERAGES[usize::from(mode - VERTICAL)];
 
-    for (y, chosen) in AVERAGES[usize::from(mode - VERTICAL)]
-      .as_chunks::<4>()
-      .0
-      .iter()
-      .enumerate()
-    {
+    for (y, chosen) in chosen.as_chunks::<4>().0.iter().enumerate() {
       let row = chosen.map(|index| averages[usize::from(index & 31)]);
 
       self.samples[start + y * self.stride..][..4].copy_from_slice(&row);
@@ -1589,11 +1474,18 @@ impl Plane {
     let start = self.at(x * count * 4, y * count * 4);
 
     for index in 0..count * count {
-      self.add(
-        start + (index / count * self.stride + index % count) * 4,
-        residue,
-        first + index,
-      );
+      let start = start + (index / count * self.stride + index % count) * 4;
+
+      self.add(start, residue, first + index);
+    }
+  }
+
+  #[inline(always)]
+  fn add_block(&mut self, start: usize, block: &[i16; 16]) {
+    let samples = &mut self.samples[start..];
+
+    if !vector::add(samples, self.stride, block) {
+      add_scalar(samples, self.stride, block);
     }
   }
 
@@ -1605,66 +1497,24 @@ impl Plane {
     if residue.set & bit == 0 {
       return;
     }
-    residue.set &= !bit;
 
     let coefficients = &mut residue.blocks[block];
 
-    if residue.several & bit == 0 {
-      self.add_level(start, (i32::from(coefficients[0]) + 4) >> 3);
-      coefficients[0] = 0;
-      return;
-    }
-    residue.several &= !bit;
-    self.add_block(start, coefficients);
-    *coefficients = [0; 16];
-  }
+    if residue.several & bit != 0 {
+      self.add_block(start, coefficients);
+      *coefficients = [0; 16];
+    } else {
+      let level = (i32::from(mem::take(&mut coefficients[0])) + 4) >> 3;
+      let [up, down] = [level, -level].map(|by| by.clamp(0, 255) as u8);
 
-  #[inline(always)]
-  fn add_block(&mut self, start: usize, block: &[i16; 16]) {
-    #[cfg(any(
-      all(target_arch = "x86_64", target_feature = "sse2"),
-      all(target_arch = "aarch64", target_feature = "neon"),
-      all(target_arch = "wasm32", target_feature = "simd128")
-    ))]
-    if vector::add(&mut self.samples[start..], self.stride, block) {
-      return;
-    }
-    let mut values = block.map(i32::from);
-
-    transform(&mut values);
-    self.add_pixels(start, &values);
-  }
-
-  /// Adds one value to every sample of a block, two rows at once.
-  #[inline(always)]
-  fn add_level(&mut self, start: usize, level: i32) {
-    let each = u64::from_le_bytes([level.unsigned_abs().min(255) as u8; 8]);
-    // Taking a value away is adding it to the samples turned around.
-    let turn = if level < 0 { u64::MAX } else { 0 };
-    let stride = self.stride;
-
-    for start in [start, start + 2 * stride] {
-      let mut pair = [0; 8];
-      let (first, second) = pair.split_at_mut(4);
-
-      first.copy_from_slice(&self.samples[start..][..4]);
-      second.copy_from_slice(&self.samples[start + stride..][..4]);
-      let pair = (add_saturating(u64::from_le_bytes(pair) ^ turn, each) ^ turn).to_le_bytes();
-
-      self.samples[start..][..4].copy_from_slice(&pair[..4]);
-      self.samples[start + stride..][..4].copy_from_slice(&pair[4..]);
-    }
-  }
-
-  fn add_pixels(&mut self, start: usize, residue: &[i32; 16]) {
-    for (row, residue) in self.samples[start..]
-      .chunks_mut(self.stride)
-      .zip(residue.as_chunks::<4>().0)
-    {
-      if let Some(row) = row.first_chunk_mut::<4>() {
-        *row = array::from_fn(|x| (i32::from(row[x]) + residue[x]).clamp(0, 255) as u8);
+      for row in self.samples[start..].chunks_mut(self.stride).take(4) {
+        for sample in &mut row[..4] {
+          *sample = sample.saturating_add(up).saturating_sub(down);
+        }
       }
     }
+    residue.set &= !bit;
+    residue.several &= !bit;
   }
 }
 
@@ -1691,27 +1541,18 @@ fn widen(near: &[u8], far: &[u8], sums: &mut [u16], output: &mut [u8]) {
 #[optimize(speed)]
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 fn convert(luma: &[u8], [blue, red]: &[Vec<u8>; 2], pixels: &mut Vec<Pixel>) {
-  #[cfg(any(
-    all(target_arch = "x86_64", target_feature = "sse2"),
-    all(target_arch = "aarch64", target_feature = "neon"),
-    all(target_arch = "wasm32", target_feature = "simd128")
-  ))]
-  let (luma, blue, red) = {
-    let n = luma.len() / 16 * 16;
-    for ((l, b), r) in luma
-      .as_chunks::<16>()
-      .0
-      .iter()
-      .zip(blue.as_chunks::<16>().0)
-      .zip(red.as_chunks::<16>().0)
-    {
-      let mut output = [[0; 4]; 16];
-      vector::store(&mut output, l, b, r);
-      pixels.extend_from_slice(&output);
-    }
-    (&luma[n..], &blue[n..], &red[n..])
-  };
-  for ((&luma, &blue), &red) in luma.iter().zip(blue).zip(red) {
+  let (whole, rest) = luma.as_chunks::<16>();
+
+  for ((luma, blue), red) in whole.iter().zip(blue.as_chunks().0).zip(red.as_chunks().0) {
+    let mut output = [[0; 4]; 16];
+
+    vector::store(&mut output, luma, blue, red);
+    pixels.extend_from_slice(&output);
+  }
+
+  let done = luma.len() - rest.len();
+
+  for ((&luma, &blue), &red) in rest.iter().zip(&blue[done..]).zip(&red[done..]) {
     pixels.push(color(luma, blue, red));
   }
 }
@@ -1720,7 +1561,6 @@ fn convert(luma: &[u8], [blue, red]: &[Vec<u8>; 2], pixels: &mut Vec<Pixel>) {
 fn color(luma: u8, blue: u8, red: u8) -> Pixel {
   let scaled = |value: u8, by: i32| (i32::from(value) * by) >> 8;
   let channel = |value: i32| (value >> 6).clamp(0, 255) as u8;
-
   let luma = scaled(luma, 19077);
 
   [
@@ -1739,94 +1579,93 @@ struct Residue {
   set: u32,
   several: u32,
 }
-#[cfg(any(
-  all(target_arch = "x86_64", target_feature = "sse2"),
-  all(target_arch = "aarch64", target_feature = "neon"),
-  all(target_arch = "wasm32", target_feature = "simd128")
-))]
-#[cfg(test)]
-#[test]
-fn inverse_matches_scalar() {
-  let mut seed = 0x9e3779b9u32;
-  for case in 0..4096 {
-    let block = array::from_fn(|i| {
-      seed ^= seed << 13;
-      seed ^= seed >> 17;
-      seed ^= seed << 5;
-      match case {
-        0 => [2047, -2048][i % 2],
-        1 => 2047,
-        2 => -2048,
-        3 => 0,
-        4 => i16::MIN,
-        5 => i16::MAX,
-        _ => (seed as i16) >> 4,
-      }
-    });
-    let mut p = Plane::new(1, 16);
-    for (i, v) in p.samples.iter_mut().enumerate() {
-      *v = (i as u8).wrapping_add(seed as u8);
-    }
-    let mut expected = p.samples.clone();
-    let start = p.at(0, 0);
-    let mut values = block.map(i32::from);
-    transform(&mut values);
-    p.add_pixels(start, &values);
-    mem::swap(&mut p.samples, &mut expected);
-    p.add_block(start, &block);
-    assert_eq!(p.samples, expected, "case {case}");
-  }
-}
-#[cfg(test)]
-#[test]
-fn rgb_matches_scalar_with_padded_chroma() {
-  let luma: Vec<_> = (0..=255).collect();
-  let mut lines = [vec![0; 256], vec![0; 256]];
-  let mut pixels = Vec::new();
-  for blue in [0, 1, 63, 127, 128, 192, 254, 255] {
-    lines[0].fill(blue);
-    for red in 0..=255 {
-      lines[1].fill(red);
-      for n in [1, 15, 16, 17, 31, 32, 255, 256] {
-        pixels.clear();
-        convert(&luma[..n], &lines, &mut pixels);
-        for (i, pixel) in pixels[..n].iter().enumerate() {
-          assert_eq!(*pixel, color(i as u8, blue, red));
-        }
-      }
-    }
-  }
-}
 
 #[cfg(test)]
-#[test]
-fn range_decisions_match_the_normalized_interval() {
-  for range in 127..=255u32 {
-    for probability in 0..=255u8 {
-      let split = 1 + ((range * u32::from(probability)) >> 8);
-      for value in [0, split - 1, split, range] {
-        let mut bits = Bits::new(&[]);
-        bits.range = range;
-        bits.count = 55;
-        bits.value = (u64::from(value) << 55) | ((1 << 55) - 1);
-        let mut expected = bits.value;
-        let high = value >= split;
-        let mut width = if high {
-          expected -= u64::from(split) << 55;
-          range + 1 - split
-        } else {
-          split
-        };
-        let mut count = 55;
-        while width < 128 {
-          width *= 2;
-          count -= 1;
+mod tests {
+  use std::array;
+
+  use super::{Bits, Plane, add_scalar, color, convert, vector};
+
+  #[test]
+  fn inverse_matches_scalar() {
+    let mut seed = 0x9e3779b9u32;
+    for case in 0..4096 {
+      let block = array::from_fn(|i| {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        match case {
+          0 => [2047, -2048][i % 2],
+          1 => 2047,
+          2 => -2048,
+          3 => 0,
+          4 => i16::MIN,
+          5 => i16::MAX,
+          _ => (seed as i16) >> 4,
         }
-        assert_eq!(bits.read(probability), high);
-        assert_eq!(
-          (bits.range, bits.count, bits.value),
-          (width - 1, count, expected)
-        );
+      });
+      let mut p = Plane::new(1, 16);
+      for (i, v) in p.samples.iter_mut().enumerate() {
+        *v = (i as u8).wrapping_add(seed as u8);
+      }
+      let mut expected = p.samples.clone();
+      let start = p.at(0, 0);
+      if vector::add(&mut p.samples[start..], p.stride, &block) {
+        add_scalar(&mut expected[start..], p.stride, &block);
+      }
+      assert_eq!(p.samples, expected, "case {case}");
+    }
+  }
+
+  #[test]
+  fn rgb_matches_scalar_with_padded_chroma() {
+    let luma: Vec<_> = (0..=255).collect();
+    let mut lines = [vec![0; 256], vec![0; 256]];
+    let mut pixels = Vec::new();
+    for blue in [0, 1, 63, 127, 128, 192, 254, 255] {
+      lines[0].fill(blue);
+      for red in 0..=255 {
+        lines[1].fill(red);
+        for n in [1, 15, 16, 17, 31, 32, 255, 256] {
+          pixels.clear();
+          convert(&luma[..n], &lines, &mut pixels);
+          for (i, pixel) in pixels[..n].iter().enumerate() {
+            assert_eq!(*pixel, color(i as u8, blue, red));
+          }
+        }
+      }
+    }
+  }
+
+  #[test]
+  fn range_decisions_match_the_normalized_interval() {
+    for range in 127..=255u32 {
+      for probability in 0..=255u8 {
+        let split = 1 + ((range * u32::from(probability)) >> 8);
+        for value in [0, split - 1, split, range] {
+          let mut bits = Bits::new(&[]);
+          bits.range = range;
+          bits.count = 55;
+          bits.value = (u64::from(value) << 55) | ((1 << 55) - 1);
+          let mut expected = bits.value;
+          let high = value >= split;
+          let mut width = if high {
+            expected -= u64::from(split) << 55;
+            range + 1 - split
+          } else {
+            split
+          };
+          let mut count = 55;
+          while width < 128 {
+            width *= 2;
+            count -= 1;
+          }
+          assert_eq!(bits.read(probability), high);
+          assert_eq!(
+            (bits.range, bits.count, bits.value),
+            (width - 1, count, expected)
+          );
+        }
       }
     }
   }
