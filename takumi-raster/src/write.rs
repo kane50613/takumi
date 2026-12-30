@@ -426,7 +426,7 @@ pub fn write_image<T: Write>(
           .map_err(Error::encode)?;
       }
 
-      let image_data = png_image_data(PngEncoding::for_pixels(pixels), pixels)?;
+      let image_data = png_image_data(PngEncoding::for_pixels(pixels), pixels);
 
       writer
         .image_data(&image_data, None)
@@ -446,8 +446,8 @@ pub fn write_image<T: Write>(
 /// The PNG image data of `pixels`. It is not generic, so the scanline filters that inline into it
 /// are built with this crate, for speed, and not with the one that names the writer.
 #[inline(never)]
-fn png_image_data(encoding: PngEncoding, pixels: Pixels<'_>) -> Result<Vec<u8>> {
-  encoding.encode(pixels).map_err(Error::encode)
+fn png_image_data(encoding: PngEncoding, pixels: Pixels<'_>) -> Vec<u8> {
+  encoding.encode(pixels)
 }
 
 /// The error for an image with no pixels to write.
@@ -694,7 +694,7 @@ where
     let frame_pixels =
       Pixels::rgba(pixels.as_raw(), pixels.width() as usize).ok_or_else(empty_image)?;
 
-    let image_data = png_image_data(encoding, frame_pixels)?;
+    let image_data = png_image_data(encoding, frame_pixels);
 
     writer
       .image_data(&image_data, (written > 0).then_some(&mut sequence))

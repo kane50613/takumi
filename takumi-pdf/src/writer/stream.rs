@@ -2,13 +2,18 @@
 
 #[cfg(feature = "rayon")]
 use std::collections::VecDeque;
+use std::mem::replace;
+#[cfg(feature = "rayon")]
 use std::mem::take;
 #[cfg(feature = "rayon")]
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 use pdf_writer::Chunk;
-use takumi_core::{geometry::Rect, style::Affine};
-use zlib_rs::{Deflate, DeflateConfig, DeflateFlush, Status, compress_bound};
+use takumi_core::{
+  geometry::Rect,
+  resources::deflate::{Deflate, Search, ZLIB_HEADER, adler32},
+  style::Affine,
+};
 
 use crate::writer::{
   configure::ValidationError, content::ContentBuilder, resource::ResourceDictionary,
@@ -93,10 +98,7 @@ impl SerializeContext<'_> {
 
   pub(super) fn compressor(&mut self) -> &mut Compressor {
     match &mut self.compressor {
-      Some(state) => {
-        state.deflate.reset();
-        state
-      }
+      Some(state) => state,
       slot @ None => slot.insert(Compressor::new()),
     }
   }
@@ -106,51 +108,40 @@ pub(crate) fn deflate_encode(data: &[u8]) -> Vec<u8> {
   Compressor::new().complete(data)
 }
 
+/// Compresses one zlib stream after another.
 pub(super) struct Compressor {
   deflate: Deflate,
-  encoded: Vec<u8>,
+  adler: u32,
 }
 
 impl Compressor {
+  /// About zlib's level 6 in time and size.
+  const SEARCH: Search = Search {
+    good: 4,
+    lazy: 12,
+    nice: 64,
+    chain: 64,
+  };
+
   pub(super) fn new() -> Self {
     Self {
-      deflate: Deflate::new_with_config(DeflateConfig::new(6)),
-      encoded: Vec::new(),
+      deflate: Deflate::new(Self::SEARCH),
+      adler: 1,
     }
   }
 
   pub(super) fn push(&mut self, input: &[u8]) {
-    self.encode(input, DeflateFlush::NoFlush);
+    self.adler = adler32(self.adler, input);
+    self.deflate.push(input);
   }
 
   pub(super) fn complete(&mut self, tail: &[u8]) -> Vec<u8> {
-    self.encode(tail, DeflateFlush::Finish);
-    self.encoded.truncate(self.deflate.total_out() as usize);
-    take(&mut self.encoded)
-  }
+    self.push(tail);
 
-  fn encode(&mut self, mut input: &[u8], flush: DeflateFlush) {
-    let deflate = &mut self.deflate;
-    // Deflate writes straight into the returned allocation. Keep its spare
-    // output across rows until Finish, including when a row emits no bytes.
-    if self.encoded.is_empty() {
-      self
-        .encoded
-        .resize(compress_bound(input.len().min(32 * 1024)), 0);
-    }
-    loop {
-      let written = deflate.total_out() as usize;
-      if written == self.encoded.len() {
-        self.encoded.reserve(1);
-        self.encoded.resize(self.encoded.capacity(), 0);
-      }
-      let read = deflate.total_in();
-      let status = deflate.compress(input, &mut self.encoded[written..], flush);
-      input = &input[(deflate.total_in() - read) as usize..];
-      if !matches!(status, Ok(Status::Ok)) || (flush == DeflateFlush::NoFlush && input.is_empty()) {
-        break;
-      }
-    }
+    let body = self.deflate.finish(true);
+    let adler = replace(&mut self.adler, 1);
+
+    [&ZLIB_HEADER[..], &body, &adler.to_be_bytes()].concat()
   }
 }
 
@@ -260,7 +251,6 @@ impl Deflating {
     };
     let mut compressor = lock(idle).pop().unwrap_or_else(Compressor::new);
     let data = compressor.complete(&content);
-    compressor.deflate.reset();
     lock(idle).push(compressor);
     *lock(&self.state) = DeflatingState::Done(data);
     self.done.notify_one();
@@ -286,7 +276,6 @@ impl Deflating {
 #[cfg(all(test, feature = "rayon"))]
 mod tests {
   use pdf_writer::Ref;
-  use zlib_rs::{InflateConfig, decompress_slice};
 
   use super::*;
 
@@ -310,9 +299,7 @@ mod tests {
 
     for content in &contents {
       let data = waiting.next().and_then(|(_, data)| data).unwrap();
-      let mut inflated = vec![0; content.len()];
-      let (inflated, _) = decompress_slice(&mut inflated, &data, InflateConfig::default());
-      assert_eq!(inflated, content);
+      assert_eq!(&fdeflate::decompress_to_vec(&data).unwrap(), content);
     }
     assert!(matches!(waiting.next(), Some((_, None))));
     assert!(waiting.next().is_none());

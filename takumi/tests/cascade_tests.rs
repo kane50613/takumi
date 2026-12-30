@@ -6,6 +6,10 @@ use crate::test_utils::{
   block, create_test_viewport, measure_with_css, measure_with_stylesheets, render_node,
 };
 
+fn parse(html: &str) -> Node {
+  Node::from_html(html, FromHtmlOptions::default()).expect("parses")
+}
+
 /// A block carrying the `style` object a JS caller would send, so the value
 /// takes the deserializing path rather than the typed builder.
 fn styled_block(class: &str, style: serde_json::Value) -> Node {
@@ -19,10 +23,7 @@ fn important_wins_over_higher_specificity_normal() {
   let root = Node::container([block("box")]);
   let result = measure_with_css(
     root,
-    r#"
-      .box { width: 100px !important; }
-      div.box { width: 200px; }
-    "#,
+    ".box { width: 100px !important } div.box { width: 200px }",
   );
   assert_eq!(result.children[0].width, 100.0);
 }
@@ -43,14 +44,7 @@ fn important_shorthand_wins_over_higher_specificity_normal() {
 #[test]
 fn empty_rule_blocks_do_not_disturb_the_cascade() {
   let root = Node::container([block("box")]);
-  let result = measure_with_css(
-    root,
-    r#"
-      .box {}
-      .box { width: 120px; }
-      div.box {}
-    "#,
-  );
+  let result = measure_with_css(root, ".box {} .box { width: 120px } div.box {}");
   assert_eq!(result.children[0].width, 120.0);
 }
 
@@ -125,10 +119,7 @@ fn important_tw_beats_unlayered_author_rules() {
   ]);
   let result = measure_with_css(
     root,
-    r#"
-      .box { width: 100px; }
-      .shout { width: 100px !important; }
-    "#,
+    ".box { width: 100px } .shout { width: 100px !important }",
   );
 
   assert_eq!(result.children[0].width, 256.0);
@@ -346,11 +337,7 @@ fn important_custom_property_keeps_its_value() {
 fn important_custom_property_takes_part_in_the_cascade() {
   let beats_specificity = measure_with_css(
     Node::container([block("box extra")]),
-    r#"
-      .box { --w: 50px !important; }
-      .box.extra { --w: 100px; }
-      .box { width: var(--w); }
-    "#,
+    ".box { --w: 50px !important } .box.extra { --w: 100px } .box { width: var(--w) }",
   );
   assert_eq!(beats_specificity.children[0].width, 50.0);
 
@@ -440,10 +427,7 @@ fn an_author_tw_named_variable_still_inherits() {
   let root = Node::container([block("box")]);
   let result = measure_with_css(
     root,
-    r#"
-      :root { --tw-box-width: 160px; }
-      .box { width: var(--tw-box-width); }
-    "#,
+    ":root { --tw-box-width: 160px } .box { width: var(--tw-box-width) }",
   );
   assert_eq!(result.children[0].width, 160.0);
 }
@@ -476,10 +460,7 @@ fn element_state_does_not_claim_the_whole_subtree() {
     .with_tw(tw("translate-x-4"));
   let result = measure_with_css(
     root,
-    r#"
-      .mid { --tw-translate-x: 70px; }
-      .leaf { width: var(--tw-translate-x, 10px); }
-    "#,
+    ".mid { --tw-translate-x: 70px } .leaf { width: var(--tw-translate-x, 10px) }",
   );
   assert_eq!(result.children[0].children[0].width, 70.0);
 }
@@ -502,10 +483,7 @@ fn important_applied_state_stops_at_its_element() {
   let root = Node::container([block("leaf")]).with_class_name("hero");
   let result = measure_with_css(
     root,
-    r#"
-      .hero { @apply !translate-x-4; }
-      .leaf { width: var(--tw-translate-x, 80px); }
-    "#,
+    ".hero { @apply !translate-x-4 } .leaf { width: var(--tw-translate-x, 80px) }",
   );
   assert_eq!(result.children[0].width, 80.0);
 }
@@ -520,10 +498,7 @@ fn an_author_value_over_utility_state_stops_at_its_element() {
     .with_tw(tw("translate-x-4"));
   let result = measure_with_css(
     root,
-    r#"
-      .hero { --tw-translate-x: 55px; }
-      .leaf { width: var(--tw-translate-x, 80px); }
-    "#,
+    ".hero { --tw-translate-x: 55px } .leaf { width: var(--tw-translate-x, 80px) }",
   );
   assert_eq!(result.children[0].width, 80.0);
 }
@@ -565,10 +540,7 @@ fn structural_pseudo_classes_skip_text_nodes() {
   ]);
   let result = measure_with_css(
     root,
-    r#"
-      .probe:first-child { width: 100px; }
-      .probe:last-child { width: 200px; }
-    "#,
+    ".probe:first-child { width: 100px } .probe:last-child { width: 200px }",
   );
   let widths: Vec<f32> = result.children.iter().map(|child| child.width).collect();
 
@@ -579,13 +551,7 @@ fn structural_pseudo_classes_skip_text_nodes() {
 #[test]
 fn all_resets_what_earlier_rules_set() {
   let root = Node::container([block("box reset")]);
-  let result = measure_with_css(
-    root,
-    r#"
-      .box { width: 100px; }
-      .reset { all: initial; }
-    "#,
-  );
+  let result = measure_with_css(root, ".box { width: 100px } .reset { all: initial }");
 
   assert_eq!(result.children[0].width, result.width);
 }
@@ -593,13 +559,7 @@ fn all_resets_what_earlier_rules_set() {
 #[test]
 fn all_unset_in_a_where_rule_yields_to_every_other_rule() {
   let root = Node::container([block("box")]);
-  let result = measure_with_css(
-    root,
-    r#"
-      .box { width: 100px; }
-      :where(*) { all: unset; }
-    "#,
-  );
+  let result = measure_with_css(root, ".box { width: 100px } :where(*) { all: unset }");
 
   assert_eq!(result.children[0].width, 100.0);
 }
@@ -607,12 +567,7 @@ fn all_unset_in_a_where_rule_yields_to_every_other_rule() {
 #[test]
 fn a_var_that_substitutes_to_nothing_drops_the_earlier_value() {
   let root = Node::container([block("box")]);
-  let result = measure_with_css(
-    root,
-    r#"
-      .box { width: 100px; width: var(--missing); }
-    "#,
-  );
+  let result = measure_with_css(root, ".box { width: 100px; width: var(--missing) }");
 
   assert_eq!(result.children[0].width, result.width);
 }
@@ -688,13 +643,9 @@ fn a_filter_url_to_a_fragment_leaves_an_html_element_unfiltered() {
   use crate::test_utils::render_node;
 
   let page = |filter: &str| {
-    Node::from_html(
-      &format!(
-        r#"<div style="width:40px;height:40px;background-color:rgb(10,120,200);{filter}"></div>"#
-      ),
-      FromHtmlOptions::default(),
-    )
-    .expect("parses")
+    parse(&format!(
+      r#"<div style="width:40px;height:40px;background-color:rgb(10,120,200);{filter}"></div>"#
+    ))
   };
   let viewport = Viewport::new((60, 60));
   let plain = render_node(page(""), viewport);
@@ -849,7 +800,7 @@ fn an_animated_custom_property_leaves_the_animation_properties_alone() {
 #[test]
 fn the_root_font_size_breaks_a_cycle_with_a_registered_rem_length() {
   let root = |declarations: &str| {
-    let html = Node::from_html("<html></html>", FromHtmlOptions::default()).expect("parses");
+    let html = parse("<html></html>");
     let measured = measure_with_css(
       html,
       &format!(
@@ -893,21 +844,22 @@ fn font_size_breaks_a_cycle_with_a_font_relative_registered_length() {
     (measured.children[0].width, measured.children[0].height)
   };
 
-  assert_eq!(size("font-size: var(--x)"), (0.0, 10.0));
-  assert_eq!(size("font-size: calc(var(--x) + 1px)"), (0.0, 10.0));
-  assert_eq!(size("font-size: 30px"), (60.0, 30.0));
-  assert_eq!(size("font-size: var(--x) !important"), (0.0, 10.0));
-  assert_eq!(size("font-size: var(--x); font-size: 30px"), (60.0, 30.0));
-  assert_eq!(size("font-size: 30px; font-size: var(--x)"), (0.0, 10.0));
-  assert_eq!(
-    size("--alias: var(--x); font-size: var(--alias)"),
-    (0.0, 10.0)
-  );
-  assert_eq!(
-    size("--alias: var(--x); font-size: var(--x); width: var(--alias)"),
-    (0.0, 10.0)
-  );
-  assert_eq!(size("font-size: var(--prefix--x, 25px)"), (50.0, 25.0));
+  for (css, expected) in [
+    ("font-size: var(--x)", (0.0, 10.0)),
+    ("font-size: calc(var(--x) + 1px)", (0.0, 10.0)),
+    ("font-size: 30px", (60.0, 30.0)),
+    ("font-size: var(--x) !important", (0.0, 10.0)),
+    ("font-size: var(--x); font-size: 30px", (60.0, 30.0)),
+    ("font-size: 30px; font-size: var(--x)", (0.0, 10.0)),
+    ("--alias: var(--x); font-size: var(--alias)", (0.0, 10.0)),
+    (
+      "--alias: var(--x); font-size: var(--x); width: var(--alias)",
+      (0.0, 10.0),
+    ),
+    ("font-size: var(--prefix--x, 25px)", (50.0, 25.0)),
+  ] {
+    assert_eq!(size(css), expected, "{css}");
+  }
 }
 
 /// A font-relative unit inside a math function makes the same cycle as a bare one.
@@ -937,13 +889,9 @@ fn light_dark_follows_the_preferred_scheme_color_scheme_lists() {
   use crate::test_utils::render_node;
 
   let first_pixel = |color_scheme: &str, preferred: ColorScheme| {
-    let page = Node::from_html(
-      &format!(
-        r#"<div style="width:4px;height:4px;color-scheme:{color_scheme};background-color:light-dark(rgb(255,0,0),rgb(0,0,255))"></div>"#
-      ),
-      FromHtmlOptions::default(),
-    )
-    .expect("parses");
+    let page = parse(&format!(
+      r#"<div style="width:4px;height:4px;color-scheme:{color_scheme};background-color:light-dark(rgb(255,0,0),rgb(0,0,255))"></div>"#
+    ));
     let image = render_node(page, Viewport::new((4, 4)).with_color_scheme(preferred));
 
     image.as_raw()[..4].to_vec()
@@ -971,11 +919,9 @@ fn light_dark_follows_the_preferred_scheme_color_scheme_lists() {
 fn color_mix_of_current_color_in_color_mixes_the_parent_colour() {
   use crate::test_utils::render_node;
 
-  let page = Node::from_html(
+  let page = parse(
     r#"<div style="color:rgb(0,0,255)"><div style="color:color-mix(in srgb,currentColor,rgb(255,0,0))"><div style="width:4px;height:4px;background-color:currentColor"></div></div></div>"#,
-    FromHtmlOptions::default(),
-  )
-  .expect("parses");
+  );
   let image = render_node(page, Viewport::new((4, 4)));
 
   assert_eq!(image.as_raw()[..4], [128, 0, 128, 255]);
@@ -1146,22 +1092,26 @@ fn box_left(css: &str) -> f32 {
 /// first wherever it is declared, and a shorthand with `var()` as each longhand it sets.
 #[test]
 fn each_longhand_takes_its_last_declaration() {
-  assert_eq!(
-    box_left(".box { margin-left: 10px; margin-inline-start: 20px }"),
-    20.0
-  );
-  assert_eq!(
-    box_left(".box { margin-inline-start: 20px; margin-left: 10px }"),
-    10.0
-  );
-  assert_eq!(
-    box_left(".box { margin-left: 7px; margin-inline-end: 20px; direction: rtl }"),
-    20.0
-  );
-  assert_eq!(
-    box_left(".box { margin-inline-end: 20px; margin-left: 7px; direction: rtl }"),
-    7.0
-  );
+  for (css, expected) in [
+    (
+      ".box { margin-left: 10px; margin-inline-start: 20px }",
+      20.0,
+    ),
+    (
+      ".box { margin-inline-start: 20px; margin-left: 10px }",
+      10.0,
+    ),
+    (
+      ".box { margin-left: 7px; margin-inline-end: 20px; direction: rtl }",
+      20.0,
+    ),
+    (
+      ".box { margin-inline-end: 20px; margin-left: 7px; direction: rtl }",
+      7.0,
+    ),
+  ] {
+    assert_eq!(box_left(css), expected, "{css}");
+  }
 
   let font = |declarations: &str| {
     box_size(&format!(
@@ -1190,8 +1140,7 @@ fn a_registered_property_in_a_font_size_cycle_is_unset() {
 
 /// The width and top margin of `.box`, a parsed `<p>`, under `css`.
 fn paragraph(css: &str) -> (f32, f32) {
-  let node =
-    Node::from_html(r#"<p class="box">x</p>"#, FromHtmlOptions::default()).expect("parses");
+  let node = parse(r#"<p class="box">x</p>"#);
   let measured = measure_with_css(Node::container([node]), css);
 
   (
@@ -1204,21 +1153,22 @@ fn paragraph(css: &str) -> (f32, f32) {
 /// them, so `revert-layer` outside every layer reaches the layer's own rules.
 #[test]
 fn a_layer_outranks_its_sublayers() {
-  assert_eq!(
-    paragraph("@layer a { .box { width: 10px } } @layer a.b { .box { width: 20px } }").0,
-    10.0
-  );
-  assert_eq!(
-    paragraph(
-      "@layer a { .box { width: 10px } } @layer a.b { .box { width: 20px } } p.box { width: revert-layer }"
-    )
-    .0,
-    10.0
-  );
-  assert_eq!(
-    paragraph("@layer a { .box { width: revert-layer } } @layer a.b { .box { width: 20px } }").0,
-    20.0
-  );
+  for (css, expected) in [
+    (
+      "@layer a { .box { width: 10px } } @layer a.b { .box { width: 20px } }",
+      10.0,
+    ),
+    (
+      "@layer a { .box { width: 10px } } @layer a.b { .box { width: 20px } } p.box { width: revert-layer }",
+      10.0,
+    ),
+    (
+      "@layer a { .box { width: revert-layer } } @layer a.b { .box { width: 20px } }",
+      20.0,
+    ),
+  ] {
+    assert_eq!(paragraph(css).0, expected, "{css}");
+  }
 }
 
 /// `revert`, `revert-layer`, and `revert-rule` roll a property back to a weaker declaration, as
@@ -1233,95 +1183,76 @@ fn revert_keywords_roll_back_to_a_weaker_declaration() {
     .1,
     16.0
   );
-  // `revert-layer` reaches the layer below, whatever the importance: an important one skips the
-  // normal declarations of its own layer, as Blink's `ForLayerComparison` drops importance.
-  assert_eq!(
-    paragraph("@layer a { .box { width: 30px } } .box { width: 50px; width: revert-layer }").0,
-    30.0
-  );
-  assert_eq!(
-    paragraph(".box { width: 30px } p.box { width: revert-layer !important }").0,
-    1200.0
-  );
-  assert_eq!(
-    paragraph(
-      "@layer a { .box { width: 30px } } .box { width: 50px } p.box { width: revert-layer !important }"
-    )
-    .0,
-    30.0
-  );
-  // `revert-rule` reaches another rule, past its own earlier declarations of either importance.
-  assert_eq!(
-    paragraph(".box { width: 30px } p.box { width: 70px; width: revert-rule }").0,
-    30.0
-  );
-  assert_eq!(
-    paragraph(".box { width: 30px } p.box { width: 70px; width: revert-rule !important }").0,
-    30.0
-  );
-  // Leaving its own rule, an important `revert-rule` lets an animation of the property win.
-  assert_eq!(
-    paragraph(
+  for (css, expected) in [
+    // `revert-layer` reaches the layer below, whatever the importance: an important one skips the
+    // normal declarations of its own layer, as Blink's `ForLayerComparison` drops importance.
+    (
+      "@layer a { .box { width: 30px } } .box { width: 50px; width: revert-layer }",
+      30.0,
+    ),
+    (
+      ".box { width: 30px } p.box { width: revert-layer !important }",
+      1200.0,
+    ),
+    (
+      "@layer a { .box { width: 30px } } .box { width: 50px } p.box { width: revert-layer !important }",
+      30.0,
+    ),
+    // `revert-rule` reaches another rule, past its own earlier declarations of either importance.
+    (
+      ".box { width: 30px } p.box { width: 70px; width: revert-rule }",
+      30.0,
+    ),
+    (
+      ".box { width: 30px } p.box { width: 70px; width: revert-rule !important }",
+      30.0,
+    ),
+    // Leaving its own rule, an important `revert-rule` lets an animation of the property win.
+    (
       "@keyframes w { from, to { width: 100px } }
-       .box { width: 30px } p.box { width: revert-rule !important; animation: w 1s }"
-    )
-    .0,
-    100.0
-  );
-  assert_eq!(
-    paragraph(
+       .box { width: 30px } p.box { width: revert-rule !important; animation: w 1s }",
+      100.0,
+    ),
+    (
       "@keyframes w { from, to { width: 100px } }
-       .box { width: 30px } p.box { width: 40px !important; animation: w 1s }"
-    )
-    .0,
-    40.0
-  );
-  // Rolling back to another important declaration, it hides the animation as that one does.
-  assert_eq!(
-    paragraph(
+       .box { width: 30px } p.box { width: 40px !important; animation: w 1s }",
+      40.0,
+    ),
+    // Rolling back to another important declaration, it hides the animation as that one does.
+    (
       "@keyframes w { from, to { width: 100px } }
-       .box { width: 50px !important } p.box { width: revert-rule !important; animation: w 1s }"
-    )
-    .0,
-    50.0
-  );
-  // Without a weaker declaration, a revert keyword is `unset`.
-  assert_eq!(paragraph(".box { width: revert-layer }").0, 1200.0);
-  // A custom property rolls back too.
-  assert_eq!(
-    paragraph(
-      "@layer a { .box { --w: 40px } } .box { --w: 90px; --w: revert-layer; width: var(--w) }"
-    )
-    .0,
-    40.0
-  );
-  // So does one whose `var()` substitutes the keyword.
-  assert_eq!(
-    paragraph(
-      "@layer a { .box { --w: 40px } } .box { --w: var(--missing, revert-layer); width: var(--w) }"
-    )
-    .0,
-    40.0
-  );
-  // A registered one keeps the keyword past its syntax until it rolls back.
-  assert_eq!(
-    paragraph(
+       .box { width: 50px !important } p.box { width: revert-rule !important; animation: w 1s }",
+      50.0,
+    ),
+    // Without a weaker declaration, a revert keyword is `unset`.
+    (".box { width: revert-layer }", 1200.0),
+    // A custom property rolls back too.
+    (
+      "@layer a { .box { --w: 40px } } .box { --w: 90px; --w: revert-layer; width: var(--w) }",
+      40.0,
+    ),
+    // So does one whose `var()` substitutes the keyword.
+    (
+      "@layer a { .box { --w: 40px } } .box { --w: var(--missing, revert-layer); width: var(--w) }",
+      40.0,
+    ),
+    // A registered one keeps the keyword past its syntax until it rolls back.
+    (
       "@property --w { syntax: '<length>'; inherits: false; initial-value: 0px }
-       @layer a { .box { --w: 40px } } .box { --w: var(--missing, revert-layer); width: var(--w) }"
-    )
-    .0,
-    40.0
-  );
+       @layer a { .box { --w: 40px } } .box { --w: var(--missing, revert-layer); width: var(--w) }",
+      40.0,
+    ),
+  ] {
+    assert_eq!(paragraph(css).0, expected, "{css}");
+  }
 }
 
 /// The widths of `.card`, its `.a` paragraph, and the `.b` paragraph in its `.content` box, in
 /// `<section class="outer"><div class="card">…</div></section>` under `css`.
 fn card_widths(css: &str) -> [f32; 3] {
-  let node = Node::from_html(
+  let node = parse(
     r#"<section class="outer"><div class="card"><p class="a">x</p><div class="content"><p class="b">y</p></div></div></section>"#,
-    FromHtmlOptions::default(),
-  )
-  .expect("parses");
+  );
   let measured = measure_with_css(Node::container([node]), css);
   let card = &measured.children[0].children[0];
 
@@ -1349,29 +1280,29 @@ fn scope_rules_apply_between_their_root_and_limit() {
     card_widths("@scope (.card) { :scope { width: 100px } .card { width: 50px } }")[0],
     100.0
   );
-  // A closer root wins over a later rule, and any root over an unscoped rule.
-  assert_eq!(
-    card_widths("@scope (.card) { p { width: 20px } } @scope (.outer) { p { width: 10px } }")[1],
-    20.0
-  );
-  assert_eq!(
-    card_widths("@scope (.card) { p { width: 20px } } p { width: 50px }")[1],
-    20.0
-  );
-  // Specificity still comes first.
-  assert_eq!(
-    card_widths("@scope (.card) { p { width: 20px } } p.a { width: 50px }")[1],
-    50.0
-  );
+  for (css, expected) in [
+    // A closer root wins over a later rule, and any root over an unscoped rule.
+    (
+      "@scope (.card) { p { width: 20px } } @scope (.outer) { p { width: 10px } }",
+      20.0,
+    ),
+    (
+      "@scope (.card) { p { width: 20px } } p { width: 50px }",
+      20.0,
+    ),
+    // Specificity still comes first.
+    (
+      "@scope (.card) { p { width: 20px } } p.a { width: 50px }",
+      50.0,
+    ),
+  ] {
+    assert_eq!(card_widths(css)[1], expected, "{css}");
+  }
 }
 
 /// The size of `.box`, a parsed `<div>` holding text, under `css`.
 fn text_box_size(css: &str) -> (f32, f32) {
-  let node = Node::from_html(
-    r#"<div class="box">hello world</div>"#,
-    FromHtmlOptions::default(),
-  )
-  .expect("parses");
+  let node = parse(r#"<div class="box">hello world</div>"#);
   let measured = measure_with_css(Node::container([node]), css);
 
   (measured.children[0].width, measured.children[0].height)
@@ -1397,11 +1328,7 @@ fn container_type_contains_the_size_its_content_would_give() {
 
 /// The width of `.target` in a `.card` container under `css`.
 fn target_in_card(css: &str) -> f32 {
-  let node = Node::from_html(
-    r#"<div class="card"><p class="target">x</p></div>"#,
-    FromHtmlOptions::default(),
-  )
-  .expect("parses");
+  let node = parse(r#"<div class="card"><p class="target">x</p></div>"#);
   let measured = measure_with_css(Node::container([node]), css);
 
   measured.children[0].children[0].width
@@ -1430,54 +1357,44 @@ fn container_queries_read_the_nearest_matching_container() {
     target_in_card(&format!(".card {{ width: 300px }} {rule}")),
     300.0
   );
-  // A name picks the container.
-  assert_eq!(
-    target_in_card(
+  for (css, expected) in [
+    // A name picks the container.
+    (
       ".card { container: card / inline-size; width: 300px }
-       @container card (min-width: 200px) { .target { width: 50px } }"
+       @container card (min-width: 200px) { .target { width: 50px } }",
+      50.0,
     ),
-    50.0
-  );
-  assert_eq!(
-    target_in_card(
+    (
       ".card { container: card / inline-size; width: 300px }
-       @container other (min-width: 200px) { .target { width: 50px } }"
+       @container other (min-width: 200px) { .target { width: 50px } }",
+      300.0,
     ),
-    300.0
-  );
-  // The block axis needs `container-type: size`.
-  assert_eq!(
-    target_in_card(
+    // The block axis needs `container-type: size`.
+    (
       ".card { container-type: inline-size; width: 300px; height: 300px }
-       @container (min-height: 10px) { .target { width: 50px } }"
+       @container (min-height: 10px) { .target { width: 50px } }",
+      300.0,
     ),
-    300.0
-  );
-  assert_eq!(
-    target_in_card(
+    (
       ".card { container-type: size; width: 300px; height: 300px }
-       @container (min-height: 10px) and (inline-size > 200px) { .target { width: 50px } }"
+       @container (min-height: 10px) and (inline-size > 200px) { .target { width: 50px } }",
+      50.0,
     ),
-    50.0
-  );
-  // A media query cannot read `inline-size`.
-  assert_eq!(
-    target_in_card(
-      ".card { width: 300px } @media (min-inline-size: 1px) { .target { width: 50px } }"
+    // A media query cannot read `inline-size`.
+    (
+      ".card { width: 300px } @media (min-inline-size: 1px) { .target { width: 50px } }",
+      300.0,
     ),
-    300.0
-  );
+  ] {
+    assert_eq!(target_in_card(css), expected, "{css}");
+  }
 }
 
 /// A container whose size an outer container's query sets answers the queries inside it at that
 /// size, as Blink sizes it before styling what is inside.
 #[test]
 fn a_container_answers_at_the_size_an_outer_query_gives_it() {
-  let node = Node::from_html(
-    r#"<div class="outer"><div class="inner"><p class="target">x</p></div></div>"#,
-    FromHtmlOptions::default(),
-  )
-  .expect("parses");
+  let node = parse(r#"<div class="outer"><div class="inner"><p class="target">x</p></div></div>"#);
   let measured = measure_with_css(
     Node::container([node]),
     ".outer { container-type: inline-size; width: 400px }
@@ -1517,7 +1434,7 @@ fn nested_containers_settle_at_any_depth() {
   let html = (0..6).fold(r#"<p class="target">x</p>"#.to_owned(), |inner, _| {
     format!(r#"<div class="c">{inner}</div>"#)
   });
-  let node = Node::from_html(&html, FromHtmlOptions::default()).expect("parses");
+  let node = parse(&html);
   let measured = measure_with_css(
     Node::container([node]),
     ".c { container-type: inline-size; width: 100px }
@@ -1544,18 +1461,22 @@ fn container_and_scope_rules_nest_in_style_rules() {
     ),
     50.0
   );
-  assert_eq!(
-    card_widths(".card { @scope { p { width: 30px } } }"),
-    [1200.0, 30.0, 30.0]
-  );
-  assert_eq!(
-    card_widths(".card { @scope to (.content) { p { width: 30px } } }"),
-    [1200.0, 30.0, 1200.0]
-  );
-  assert_eq!(
-    card_widths(".outer { @scope (& > .card) { p { width: 30px } } }"),
-    [1200.0, 30.0, 30.0]
-  );
+  for (css, expected) in [
+    (
+      ".card { @scope { p { width: 30px } } }",
+      [1200.0, 30.0, 30.0],
+    ),
+    (
+      ".card { @scope to (.content) { p { width: 30px } } }",
+      [1200.0, 30.0, 1200.0],
+    ),
+    (
+      ".outer { @scope (& > .card) { p { width: 30px } } }",
+      [1200.0, 30.0, 30.0],
+    ),
+  ] {
+    assert_eq!(card_widths(css), expected, "{css}");
+  }
 }
 
 /// A nested `@scope` start is relative to the rule around it, as Blink's `StyleScope::Consume`
@@ -1733,8 +1654,7 @@ fn inherit_takes_a_registered_property_computed() {
 #[test]
 fn container_queries_ask_as_blink_evaluates_them() {
   let before = |css: &str| {
-    let node =
-      Node::from_html(r#"<div class="card"></div>"#, FromHtmlOptions::default()).expect("parses");
+    let node = parse(r#"<div class="card"></div>"#);
 
     measure_with_css(Node::container([node]), css).children[0].height
   };
@@ -1773,48 +1693,44 @@ fn container_queries_ask_as_blink_evaluates_them() {
 /// specificity under any root, and pseudo-elements make a scope's selectors invalid.
 #[test]
 fn scopes_follow_their_enclosing_limits_and_specificity() {
-  let node = Node::from_html(
+  let node = parse(
     r#"<div class="outer"><div class="inner"><div class="stop"><p class="target">x</p></div></div></div>"#,
-    FromHtmlOptions::default(),
-  )
-  .expect("parses");
+  );
   let measure = |css: &str| {
     let measured = measure_with_css(Node::container([node.clone()]), css);
 
     measured.children[0].children[0].children[0].children[0].width
   };
 
-  assert_eq!(
-    measure("@scope (.outer) to (.stop) { @scope (.inner) { p { width: 30px } } }"),
-    1200.0
-  );
-  assert_eq!(
-    measure("@scope (.outer) { @scope (.inner) { p { width: 30px } } }"),
-    30.0
-  );
-  // One rule matches `p` under the closer root and `.outer:scope p` under the farther one, and
-  // takes the higher specificity, which outranks `.target`.
-  assert_eq!(
-    measure(
-      "@scope (.outer, .inner) { .outer:scope p, p { width: 40px } } .target { width: 20px }"
+  for (css, expected) in [
+    (
+      "@scope (.outer) to (.stop) { @scope (.inner) { p { width: 30px } } }",
+      1200.0,
     ),
-    40.0
-  );
-  assert_eq!(
-    measure("@scope (.outer) to (.stop::before) { p { width: 30px } }"),
-    1200.0
-  );
+    (
+      "@scope (.outer) { @scope (.inner) { p { width: 30px } } }",
+      30.0,
+    ),
+    // One rule matches `p` under the closer root and `.outer:scope p` under the farther one, and
+    // takes the higher specificity, which outranks `.target`.
+    (
+      "@scope (.outer, .inner) { .outer:scope p, p { width: 40px } } .target { width: 20px }",
+      40.0,
+    ),
+    (
+      "@scope (.outer) to (.stop::before) { p { width: 30px } }",
+      1200.0,
+    ),
+  ] {
+    assert_eq!(measure(css), expected, "{css}");
+  }
 }
 
 /// A container unit in a query reads the queried container's own query container, as Blink's
 /// `CSSContainerValues` starts from the container's parent.
 #[test]
 fn a_container_unit_in_a_query_reads_the_outer_container() {
-  let node = Node::from_html(
-    r#"<div class="outer"><div class="inner"><p class="target">x</p></div></div>"#,
-    FromHtmlOptions::default(),
-  )
-  .expect("parses");
+  let node = parse(r#"<div class="outer"><div class="inner"><p class="target">x</p></div></div>"#);
   let measured = measure_with_css(
     Node::container([node]),
     ".outer { container-type: inline-size; width: 400px }
@@ -1829,11 +1745,9 @@ fn a_container_unit_in_a_query_reads_the_outer_container() {
 /// that contains it, as Blink's `FindSizeForContainerAxis` looks for each axis on its own.
 #[test]
 fn a_container_unit_in_a_query_reads_each_axis_on_its_own() {
-  let node = Node::from_html(
+  let node = parse(
     r#"<div class="outer"><div class="middle"><div class="inner"><p class="target">x</p></div></div></div>"#,
-    FromHtmlOptions::default(),
-  )
-  .expect("parses");
+  );
   let measured = measure_with_css(
     Node::container([node]),
     ".outer { container-type: size; width: 400px; height: 400px }
@@ -1852,11 +1766,9 @@ fn a_container_unit_in_a_query_reads_each_axis_on_its_own() {
 /// can find fewer containers than an earlier one while the sizes still settle.
 #[test]
 fn containers_settle_after_earlier_containers_vanish() {
-  let node = Node::from_html(
+  let node = parse(
     r#"<div class="outer"><div class="m1"><div class="m2"><div class="inner"><p class="target">x</p></div></div></div></div>"#,
-    FromHtmlOptions::default(),
-  )
-  .expect("parses");
+  );
   let measured = measure_with_css(
     Node::container([node]),
     ".outer { container-type: inline-size; width: 400px }
@@ -1898,11 +1810,7 @@ fn a_contained_grid_keeps_its_explicit_tracks() {
 /// `ComputeGridGeometry` reads the contained size in a subgrid too.
 #[test]
 fn a_contained_subgrid_sizes_its_block_without_its_items() {
-  let node = Node::from_html(
-    r#"<div class="grid"><div class="sub"><div class="child"></div></div></div>"#,
-    FromHtmlOptions::default(),
-  )
-  .expect("parses");
+  let node = parse(r#"<div class="grid"><div class="sub"><div class="child"></div></div></div>"#);
   let measured = measure_with_css(
     Node::container([node]),
     ".grid { display: grid; grid-template-columns: 200px; align-items: start }
@@ -1945,7 +1853,7 @@ fn a_query_container_keeps_its_children_margins() {
 #[test]
 fn attributes_held_in_fields_match_attribute_selectors() {
   let width = |html: &str, css: &str| {
-    let node = Node::from_html(html, FromHtmlOptions::default()).expect("parses");
+    let node = parse(html);
 
     measure_with_css(Node::container([node]), css).children[0].width
   };
@@ -1980,11 +1888,7 @@ fn attributes_held_in_fields_match_attribute_selectors() {
 #[test]
 fn lang_keeps_its_text_for_attribute_selectors() {
   for lang in ["EN_us", "", "x-foo"] {
-    let node = Node::from_html(
-      &format!(r#"<div lang="{lang}"></div>"#),
-      FromHtmlOptions::default(),
-    )
-    .expect("parses");
+    let node = parse(&format!(r#"<div lang="{lang}"></div>"#));
     let css = format!(r#"div[lang="{lang}"] {{ width: 30px }}"#);
 
     assert_eq!(
@@ -2002,7 +1906,7 @@ fn generated_content_reads_attributes_held_in_fields() {
       r#"<div {attribute}="{}"></div>"#,
       if attribute == "dir" { "rtl" } else { "en" }
     );
-    let node = Node::from_html(&html, FromHtmlOptions::default()).expect("parses");
+    let node = parse(&html);
     let css =
       format!("div {{ display: inline-block }} div::before {{ content: attr({attribute}) }}");
 
@@ -2018,7 +1922,7 @@ fn generated_content_reads_attributes_held_in_fields() {
 #[test]
 fn dir_sets_direction_from_the_attribute_or_the_text() {
   let first_child_x = |html: &str, css: &str| {
-    let node = Node::from_html(html, FromHtmlOptions::default()).expect("parses");
+    let node = parse(html);
 
     measure_with_css(Node::container([node]), css).children[0].children[0].transform[4]
   };
@@ -2050,7 +1954,7 @@ fn dir_sets_direction_from_the_attribute_or_the_text() {
 #[test]
 fn dir_pseudo_class_reads_auto_directionality() {
   let measure = |html: &str, css: &str| {
-    let node = Node::from_html(html, FromHtmlOptions::default()).expect("parses");
+    let node = parse(html);
 
     measure_with_css(Node::container([node]), css)
   };
@@ -2081,7 +1985,7 @@ fn dir_pseudo_class_reads_auto_directionality() {
 #[test]
 fn a_tel_input_is_ltr_and_dir_keeps_its_text() {
   let measure = |html: &str, css: &str| {
-    let node = Node::from_html(html, FromHtmlOptions::default()).expect("parses");
+    let node = parse(html);
 
     measure_with_css(Node::container([node]), css)
   };
@@ -2114,7 +2018,7 @@ fn a_tel_input_is_ltr_and_dir_keeps_its_text() {
 #[test]
 fn tailwind_container_variants_ask_their_container() {
   let child = |html: &str| {
-    let node = Node::from_html(html, FromHtmlOptions::default()).expect("parses");
+    let node = parse(html);
     let measured = measure_with_css(Node::container([node]), "");
     let child = &measured.children[0].children[0];
 
@@ -2137,13 +2041,9 @@ fn tailwind_container_variants_ask_their_container() {
   );
 
   let nested = |variant: &str| {
-    let node = Node::from_html(
-      &format!(
-        r#"<div tw="@container/side w-[500px]"><div tw="@container w-[200px]"><p tw="w-10 {variant}:w-20">x</p></div></div>"#
-      ),
-      FromHtmlOptions::default(),
-    )
-    .expect("parses");
+    let node = parse(&format!(
+      r#"<div tw="@container/side w-[500px]"><div tw="@container w-[200px]"><p tw="w-10 {variant}:w-20">x</p></div></div>"#
+    ));
 
     measure_with_css(Node::container([node]), "").children[0].children[0].children[0].width
   };
@@ -2174,7 +2074,7 @@ fn tailwind_container_variants_ask_their_container() {
 #[test]
 fn tailwind_arbitrary_variants_reach_past_the_element() {
   let widths = |html: &str| {
-    let node = Node::from_html(html, FromHtmlOptions::default()).expect("parses");
+    let node = parse(html);
     let root = measure_with_css(Node::container([node]), "");
 
     root.children[0]
@@ -2184,44 +2084,42 @@ fn tailwind_arbitrary_variants_reach_past_the_element() {
       .collect::<Vec<_>>()
   };
 
-  assert_eq!(
-    widths(r#"<div tw="w-60 [&_p]:w-20"><p>x</p><span tw="block w-10">y</span></div>"#),
-    [80.0, 40.0]
-  );
-  assert_eq!(
-    widths(r#"<div tw="w-60 [&>*]:w-20"><p>x</p><p tw="w-10">y</p></div>"#),
-    [80.0, 80.0]
-  );
-  assert_eq!(
-    widths(r#"<div tw="w-60 [&_p]:first:w-20 hover:[&_p]:w-30"><p>x</p><p>y</p></div>"#),
-    [80.0, 240.0]
-  );
-  // `.class p.x` outweighs `.class.x`, which Tailwind sorts after it.
-  assert_eq!(
-    widths(r#"<div tw="[&_p.x]:w-20"><p class="x" tw="[&.x]:w-10">x</p></div>"#),
-    [80.0]
-  );
-  assert_eq!(
-    widths(
-      r#"<div class="wide"><p tw="w-10 [.wide_&]:w-20">x</p><p tw="w-10 [.narrow_&]:w-20">y</p></div>"#
+  for (css, expected) in [
+    (
+      r#"<div tw="w-60 [&_p]:w-20"><p>x</p><span tw="block w-10">y</span></div>"#,
+      &[80.0, 40.0][..],
     ),
-    [80.0, 40.0]
-  );
-  assert_eq!(
-    widths(r#"<div><p tw="w-10 [p]:w-20">x</p><span tw="block w-10 [p]:w-20">y</span></div>"#),
-    [80.0, 40.0]
-  );
+    (
+      r#"<div tw="w-60 [&>*]:w-20"><p>x</p><p tw="w-10">y</p></div>"#,
+      &[80.0, 80.0],
+    ),
+    (
+      r#"<div tw="w-60 [&_p]:first:w-20 hover:[&_p]:w-30"><p>x</p><p>y</p></div>"#,
+      &[80.0, 240.0],
+    ),
+    // `.class p.x` outweighs `.class.x`, which Tailwind sorts after it.
+    (
+      r#"<div tw="[&_p.x]:w-20"><p class="x" tw="[&.x]:w-10">x</p></div>"#,
+      &[80.0],
+    ),
+    (
+      r#"<div class="wide"><p tw="w-10 [.wide_&]:w-20">x</p><p tw="w-10 [.narrow_&]:w-20">y</p></div>"#,
+      &[80.0, 40.0],
+    ),
+    (
+      r#"<div><p tw="w-10 [p]:w-20">x</p><span tw="block w-10 [p]:w-20">y</span></div>"#,
+      &[80.0, 40.0],
+    ),
+  ] {
+    assert_eq!(widths(css), expected, "{css}");
+  }
 }
 
 /// A reaching variant's `*` selects elements only, as in Chromium, so `[&>*]:hidden` leaves the
 /// element's own text.
 #[test]
 fn tailwind_reaching_variants_skip_text_nodes() {
-  let node = Node::from_html(
-    r#"<div tw="[&>*]:hidden">keep<b>hide</b></div>"#,
-    FromHtmlOptions::default(),
-  )
-  .expect("parses");
+  let node = parse(r#"<div tw="[&>*]:hidden">keep<b>hide</b></div>"#);
   let root = measure_with_css(Node::container([node]), "");
   let text: String = root.children[0]
     .runs
@@ -2237,29 +2135,23 @@ fn tailwind_reaching_variants_skip_text_nodes() {
 #[test]
 fn tailwind_direction_variants_read_dir() {
   let width = |html: &str| {
-    let node = Node::from_html(html, FromHtmlOptions::default()).expect("parses");
+    let node = parse(html);
 
     measure_with_css(Node::container([node]), "").children[0].children[0].width
   };
 
-  assert_eq!(
-    width(r#"<div dir="rtl"><p tw="w-10 rtl:w-20">x</p></div>"#),
-    80.0
-  );
-  assert_eq!(
-    width(r#"<div><p tw="w-10 rtl:w-20 ltr:w-30">x</p></div>"#),
-    120.0
-  );
-  assert_eq!(
-    width(r#"<div dir="rtl"><p dir="ltr" tw="w-10 rtl:w-20">x</p></div>"#),
-    80.0
-  );
+  for (css, expected) in [
+    (r#"<div dir="rtl"><p tw="w-10 rtl:w-20">x</p></div>"#, 80.0),
+    (r#"<div><p tw="w-10 rtl:w-20 ltr:w-30">x</p></div>"#, 120.0),
+    (
+      r#"<div dir="rtl"><p dir="ltr" tw="w-10 rtl:w-20">x</p></div>"#,
+      80.0,
+    ),
+  ] {
+    assert_eq!(width(css), expected, "{css}");
+  }
   // `:dir()` reads the directionality `dir="auto"` takes from the text.
-  let node = Node::from_html(
-    r#"<div dir="auto">مرحبا<p tw="w-10 rtl:w-20">x</p></div>"#,
-    FromHtmlOptions::default(),
-  )
-  .expect("parses");
+  let node = parse(r#"<div dir="auto">مرحبا<p tw="w-10 rtl:w-20">x</p></div>"#);
 
   assert_eq!(
     measure_with_css(Node::container([node]), "").children[0].children[1].width,
@@ -2271,11 +2163,9 @@ fn tailwind_direction_variants_read_dir() {
 /// without one, as Blink's `CSSToLengthConversionData::ContainerSizes` finds it.
 #[test]
 fn container_units_read_the_nearest_query_container() {
-  let node = Node::from_html(
+  let node = parse(
     r#"<div class="container"><div class="padded"><p class="target">x</p></div></div><div class="loose"><p class="free">x</p></div>"#,
-    FromHtmlOptions::default(),
-  )
-  .expect("parses");
+  );
   let measured = measure_with_css(
     Node::container([node]),
     ".container { container-type: inline-size; width: 400px }
@@ -2300,11 +2190,9 @@ fn container_units_read_the_nearest_query_container() {
 /// its own container, and its descendants inherit the pixels, as Blink computes the value once.
 #[test]
 fn an_inherited_container_unit_resolves_where_it_is_declared() {
-  let node = Node::from_html(
+  let node = parse(
     r#"<div class="container"><p class="line">x</p><p class="indent"><span class="mark"></span></p></div><p class="reference"><span class="mark"></span></p>"#,
-    FromHtmlOptions::default(),
-  )
-  .expect("parses");
+  );
   let measured = measure_with_css(
     Node::container([node]),
     ".container { container-type: inline-size; width: 400px; line-height: 10cqw; text-indent: 5cqw }
@@ -2328,11 +2216,7 @@ fn an_inherited_container_unit_resolves_where_it_is_declared() {
 #[test]
 fn a_universal_registered_property_without_a_value_is_guaranteed_invalid() {
   let width = |css: &str| {
-    let node = Node::from_html(
-      r#"<div class="p"><div class="c"><div class="d"></div></div></div>"#,
-      FromHtmlOptions::default(),
-    )
-    .expect("parses");
+    let node = parse(r#"<div class="p"><div class="c"><div class="d"></div></div></div>"#);
     let measured = measure_with_css(
       Node::container([node]),
       &format!(".c, .d {{ width: var(--x, 30px); height: 1px }} {css}"),
@@ -2342,33 +2226,29 @@ fn a_universal_registered_property_without_a_value_is_guaranteed_invalid() {
     (c.width, c.children[0].width)
   };
 
-  assert_eq!(
-    width("@property --x { syntax: '*'; inherits: true } .p { --x: 10px } .c { --x: initial }"),
-    (30.0, 30.0)
-  );
-  assert_eq!(
-    width(
-      "@property --x { syntax: '*'; inherits: true; initial-value: 10px } .c { --x: var(--missing) }"
+  for (css, expected) in [
+    (
+      "@property --x { syntax: '*'; inherits: true } .p { --x: 10px } .c { --x: initial }",
+      (30.0, 30.0),
     ),
-    (30.0, 30.0)
-  );
-  assert_eq!(
-    width(
-      "@property --x { syntax: '*'; inherits: true; initial-value: 10px } .c { --x: var(--y); --y: var(--x) }"
+    (
+      "@property --x { syntax: '*'; inherits: true; initial-value: 10px } .c { --x: var(--missing) }",
+      (30.0, 30.0),
     ),
-    (30.0, 30.0)
-  );
+    (
+      "@property --x { syntax: '*'; inherits: true; initial-value: 10px } .c { --x: var(--y); --y: var(--x) }",
+      (30.0, 30.0),
+    ),
+  ] {
+    assert_eq!(width(css), expected, "{css}");
+  }
 }
 
 /// A keyframe that mixes a container unit with another unit reads the container, so the tree
 /// builds again against it, as Blink interpolates the two computed lengths.
 #[test]
 fn an_animated_container_unit_reads_its_container() {
-  let node = Node::from_html(
-    r#"<div class="container"><div class="grow"></div></div>"#,
-    FromHtmlOptions::default(),
-  )
-  .expect("parses");
+  let node = parse(r#"<div class="container"><div class="grow"></div></div>"#);
   let measured = measure_with_css(
     Node::container([node]),
     "@keyframes grow { from { width: 10px } to { width: 50cqw } }
@@ -2383,11 +2263,9 @@ fn an_animated_container_unit_reads_its_container() {
 /// makes no size container, as Blink's `ContainerQueryEvaluator` keeps only the contained axes.
 #[test]
 fn a_box_without_size_containment_is_no_size_container() {
-  let node = Node::from_html(
+  let node = parse(
     r#"<div class="outer"><span class="inline"><b class="unit"></b></span><div class="table"><div class="cell"><i class="unit"></i><i class="queried"></i></div></div></div>"#,
-    FromHtmlOptions::default(),
-  )
-  .expect("parses");
+  );
   let measured = measure_with_css(
     Node::container([node]),
     ".outer { container-type: inline-size; width: 400px }
@@ -2575,7 +2453,7 @@ fn run_text(node: &MeasuredNode) -> String {
 }
 
 fn measured_html(html: &str) -> MeasuredNode {
-  let node = Node::from_html(html, FromHtmlOptions::default()).expect("parses");
+  let node = parse(html);
 
   measure_with_css(Node::container([node]), "body { margin: 0 }")
 }
@@ -2655,7 +2533,7 @@ fn subtly_different_siblings_keep_their_own_styles() {
       <div class="a" data-x="" style="width: 13px"></div>
       <div class="a"></div>
     </div>"#;
-  let node = Node::from_html(html, FromHtmlOptions::default()).expect("parses");
+  let node = parse(html);
   let measured = measure_with_css(Node::container([node]), css);
   let widths: Vec<f32> = measured.children[0]
     .children
@@ -2713,12 +2591,9 @@ fn deep_and_wide_cascades_stay_bounded_and_deterministic() {
 
   let html = r#"<div style="display: flex; gap: 4px"><div class="x" style="width: 30px; height: 30px"></div><div class="x" style="width: 40px; height: 30px; background: blue"></div></div>"#;
   let render = || {
-    crate::test_utils::render_node(
-      Node::from_html(html, FromHtmlOptions::default()).expect("parses"),
-      Viewport::new((120, 60)),
-    )
-    .as_raw()
-    .to_vec()
+    crate::test_utils::render_node(parse(html), Viewport::new((120, 60)))
+      .as_raw()
+      .to_vec()
   };
 
   assert_eq!(render(), render());
@@ -2729,7 +2604,7 @@ fn deep_and_wide_cascades_stay_bounded_and_deterministic() {
 #[test]
 fn a_reaching_utility_pseudo_element_takes_sheet_styles() {
   let html = r#"<div tw="[&_p]:before:content-['xxxx'] [&_p]:before:text-[40px]"><p style="margin: 0"></p></div>"#;
-  let node = Node::from_html(html, FromHtmlOptions::default()).expect("parses");
+  let node = parse(html);
   let stylesheet = StyleSheet::parse_loosy("p::before { color: rgb(255, 0, 0) }");
   let bitmap = takumi::render(
     RenderOptions::builder()
@@ -2785,7 +2660,7 @@ fn hostile_table_cell_attributes_lay_out_finitely() {
     let html = format!(
       r#"<table style="width: 300px"><tr><td width="{value}" height="{value}" nowrap="{value}" colspan="{value}" rowspan="{value}">a b c d</td><td width="{value}%">e</td></tr><tr><td colspan="99999" rowspan="99999">f</td></tr></table>"#
     );
-    let node = Node::from_html(&html, FromHtmlOptions::default()).expect("parses");
+    let node = parse(&html);
 
     crate::test_utils::render_node(Node::container([node.clone()]), Viewport::new((400, 300)));
     assert_finite(&measure_with_css(Node::container([node]), ""));
@@ -2797,7 +2672,7 @@ fn hostile_table_cell_attributes_lay_out_finitely() {
 #[test]
 fn a_drop_down_select_shows_its_selected_option() {
   let render = |html: &str| {
-    let node = Node::from_html(html, FromHtmlOptions::default()).expect("parses");
+    let node = parse(html);
 
     crate::test_utils::render_node(node, Viewport::new((300, 60)))
       .as_raw()
@@ -2909,13 +2784,9 @@ fn a_table_hr_shades_its_border_from_current_color() {
 
 /// The top border pixel of an `<hr>` with `style`, its color red, and `css`, inside a `parent` box.
 fn hr_border_pixel(parent: &str, style: &str, css: &str) -> Vec<u8> {
-  let node = Node::from_html(
-    &format!(
-      r#"<div style="{parent}; width: 20px; height: 20px"><hr style="margin: 0; width: 20px; height: 20px; color: rgb(200,0,0); {style}"></div>"#
-    ),
-    FromHtmlOptions::default(),
-  )
-  .expect("html should parse");
+  let node = parse(&format!(
+    r#"<div style="{parent}; width: 20px; height: 20px"><hr style="margin: 0; width: 20px; height: 20px; color: rgb(200,0,0); {style}"></div>"#
+  ));
   let image = takumi::render(
     RenderOptions::builder()
       .viewport(Viewport::new((20, 20)))
@@ -2960,8 +2831,7 @@ fn a_box_inheriting_an_hr_border_color_takes_current_color() {
 
 /// The height of a block around the parsed `html`.
 fn height_of_html(html: &str) -> f32 {
-  let node = Node::from_html(&format!("<div>{html}</div>"), FromHtmlOptions::default())
-    .expect("html should parse");
+  let node = parse(&format!("<div>{html}</div>"));
 
   measure_with_css(Node::container([node]), "").children[0].height
 }
@@ -3002,11 +2872,9 @@ fn revert_keeps_a_closed_dialog_hidden_and_shows_a_hidden_element() {
 #[test]
 fn a_reverted_border_color_stays_light_on_an_hr() {
   let pixels = |style: &str| {
-    let node = Node::from_html(
-      &format!(r#"<hr style="margin: 0; border-width: 4px; height: 20px; {style}">"#),
-      FromHtmlOptions::default(),
-    )
-    .expect("html should parse");
+    let node = parse(&format!(
+      r#"<hr style="margin: 0; border-width: 4px; height: 20px; {style}">"#
+    ));
 
     render_node(node, Viewport::new((20, 20))).as_raw().to_vec()
   };
@@ -3081,18 +2949,22 @@ fn nth_child_counts_the_siblings_its_selector_list_matches() {
       .collect::<Vec<_>>()
   };
 
-  assert_eq!(
-    widths(".i:nth-child(1 of .k) { width: 20px }"),
-    [10.0, 20.0, 10.0, 10.0]
-  );
-  assert_eq!(
-    widths(".i:nth-last-child(1 of .k) { width: 20px }"),
-    [10.0, 10.0, 10.0, 20.0]
-  );
-  assert_eq!(
-    widths(".i:nth-child(2n of .k) { width: 20px }"),
-    [10.0, 10.0, 10.0, 20.0]
-  );
+  for (css, expected) in [
+    (
+      ".i:nth-child(1 of .k) { width: 20px }",
+      [10.0, 20.0, 10.0, 10.0],
+    ),
+    (
+      ".i:nth-last-child(1 of .k) { width: 20px }",
+      [10.0, 10.0, 10.0, 20.0],
+    ),
+    (
+      ".i:nth-child(2n of .k) { width: 20px }",
+      [10.0, 10.0, 10.0, 20.0],
+    ),
+  ] {
+    assert_eq!(widths(css), expected, "{css}");
+  }
 }
 
 /// The widths of the `div`s in `body`, each its own `style`, under a 20px Geist root.
@@ -3149,11 +3021,7 @@ fn cap_falls_back_to_the_ascent_and_scales_with_the_font() {
 #[test]
 fn a_container_query_reads_cap_from_the_container_font() {
   let width = |query: &str| {
-    let node = Node::from_html(
-      r#"<div class="card"><p class="title">x</p></div>"#,
-      FromHtmlOptions::default(),
-    )
-    .expect("parses");
+    let node = parse(r#"<div class="card"><p class="title">x</p></div>"#);
     let css = format!(
       ".card {{ container-type: inline-size; width: 400px; font: 100px Geist }} .title {{ width: 10px; margin: 0 }} @container {query} {{ .title {{ width: 20px }} }}"
     );
@@ -3170,11 +3038,9 @@ fn a_container_query_reads_cap_from_the_container_font() {
 #[test]
 fn rcap_in_a_tree_without_a_root_reads_the_initial_font() {
   let width = |family: &str| {
-    let node = Node::from_html(
-      &format!(r#"<div style="font: 100px {family}; width: 10rcap; height: 1px"></div>"#),
-      FromHtmlOptions::default(),
-    )
-    .expect("parses");
+    let node = parse(&format!(
+      r#"<div style="font: 100px {family}; width: 10rcap; height: 1px"></div>"#
+    ));
 
     measure_with_css(Node::container([node]), "").children[0].width
   };
@@ -3191,11 +3057,9 @@ const INITIAL_RCAP: f32 = 11.359_375;
 #[test]
 fn a_top_node_resolves_font_size_and_line_height_against_the_initial_font() {
   let top = |style: &str| {
-    let node = Node::from_html(
-      &format!(r#"<div style="{style}"><div style="width: 10em; height: 1px"></div></div>"#),
-      FromHtmlOptions::default(),
-    )
-    .expect("parses");
+    let node = parse(&format!(
+      r#"<div style="{style}"><div style="width: 10em; height: 1px"></div></div>"#
+    ));
 
     measure_with_css(node, "")
   };
@@ -3223,11 +3087,9 @@ fn a_top_node_resolves_font_size_and_line_height_against_the_initial_font() {
 /// An SVG image sized in `cap` keeps a positive size, where no font is read.
 #[test]
 fn an_svg_image_sized_in_cap_keeps_a_size() {
-  let node = Node::from_html(
+  let node = parse(
     r#"<img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10cap' height='5cap'%3E%3C/svg%3E">"#,
-    FromHtmlOptions::default(),
-  )
-  .expect("parses");
+  );
   let root = measure_with_css(Node::container([node]), "");
 
   assert_eq!(
@@ -3264,7 +3126,7 @@ fn tailwind_attribute_and_compound_variants() {
       [40., 80.],
     ),
   ] {
-    let node = Node::from_html(html, FromHtmlOptions::default()).expect("parses");
+    let node = parse(html);
     let root = measure_with_css(Node::container([node]), "");
     let widths: Vec<_> = root.children[0]
       .children

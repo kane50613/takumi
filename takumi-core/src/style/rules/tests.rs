@@ -17,6 +17,44 @@ fn computed_style_from_declarations(declarations: &StyleDeclarationBlock) -> Com
   style.inherit(&ComputedStyle::default())
 }
 
+#[track_caller]
+fn assert_width(declarations: &StyleDeclarationBlock, px: f32) {
+  let style = computed_style_from_declarations(declarations);
+
+  assert_eq!(style.box_data.width, Length::Px(px).into());
+}
+
+#[track_caller]
+fn assert_height(declarations: &StyleDeclarationBlock, px: f32) {
+  let style = computed_style_from_declarations(declarations);
+
+  assert_eq!(style.box_data.height, Length::Px(px).into());
+}
+
+#[track_caller]
+fn assert_selectors(sheet: &StyleSheet, selectors: &[&str]) {
+  let rules: Vec<_> = sheet.rules.iter().map(selector_text).collect();
+
+  assert_eq!(rules, selectors);
+}
+
+#[track_caller]
+fn assert_layer(rule: &StyleRule, names: &[&str]) {
+  let names = names
+    .iter()
+    .map(|&name| LayerName::Named(name.to_owned()))
+    .collect();
+
+  assert_eq!(rule.layer, Some(names));
+}
+
+/// Whether the first media query of the first rule in `@media query` matches `viewport`.
+fn media_matches(query: &str, viewport: Viewport) -> bool {
+  let sheet = parse_stylesheet(&format!("@media {query} {{ .card {{ width: 100px; }} }}"));
+
+  sheet.rules[0].media_queries[0].matches(viewport)
+}
+
 fn selector_text(rule: &StyleRule) -> String {
   rule.selectors.to_css_string()
 }
@@ -33,14 +71,8 @@ fn parse_stylesheet_loosy(css: &str) -> StyleSheet {
 
 fn assert_lossy_parse_keeps_single_valid_rule(css: &str) {
   let sheet = parse_stylesheet_loosy(css);
-  assert_eq!(sheet.rules.len(), 1);
-  assert_eq!(selector_text(&sheet.rules[0]), ".card");
-  assert_eq!(
-    computed_style_from_declarations(&sheet.rules[0].normal_declarations)
-      .box_data
-      .width,
-    Length::Px(100.0).into()
-  );
+  assert_selectors(&sheet, &[".card"]);
+  assert_width(&sheet.rules[0].normal_declarations, 100.0);
 }
 
 #[test]
@@ -58,33 +90,18 @@ fn image_urls_cover_rules_and_keyframes() {
 
 #[test]
 fn test_parse_stylesheet() {
-  let css = r#"
-          .box {
-              width: 100px;
-              color: red;
-          }
-      "#;
+  let css = ".box { width: 100px; color: red }";
   let sheet = parse_stylesheet(css);
   assert_eq!(sheet.rules.len(), 1);
   let rule = &sheet.rules[0];
 
   assert_eq!(rule.selectors.slice().len(), 1);
-  assert_eq!(
-    computed_style_from_declarations(&rule.normal_declarations)
-      .box_data
-      .width,
-    Length::Px(100.0).into()
-  );
+  assert_width(&rule.normal_declarations, 100.0);
 }
 
 #[test]
 fn test_parse_stylesheet_compound_selectors_specificity() {
-  let sheet = parse_stylesheet(
-    r#"
-      div.box { width: 10px; }
-      #hero .label { height: 20px; }
-    "#,
-  );
+  let sheet = parse_stylesheet("div.box { width: 10px } #hero .label { height: 20px }");
   assert_eq!(sheet.rules.len(), 2);
   assert_eq!(sheet.rules[0].selectors.slice().len(), 1);
   assert_eq!(sheet.rules[1].selectors.slice().len(), 1);
@@ -97,86 +114,38 @@ fn test_parse_stylesheet_compound_selectors_specificity() {
 
 #[test]
 fn test_parse_stylesheet_multiple_rules() {
-  let sheet = parse_stylesheet(
-    r#"
-      .a { width: 10px; }
-      .b { height: 20px; }
-    "#,
-  );
+  let sheet = parse_stylesheet(".a { width: 10px } .b { height: 20px }");
 
   assert_eq!(sheet.rules.len(), 2);
-  assert_eq!(
-    computed_style_from_declarations(&sheet.rules[0].normal_declarations)
-      .box_data
-      .width,
-    Length::Px(10.0).into()
-  );
-  assert_eq!(
-    computed_style_from_declarations(&sheet.rules[1].normal_declarations)
-      .box_data
-      .height,
-    Length::Px(20.0).into()
-  );
+  assert_width(&sheet.rules[0].normal_declarations, 10.0);
+  assert_height(&sheet.rules[1].normal_declarations, 20.0);
 }
 
 #[test]
 fn test_parse_stylesheet_multiple_selectors_in_rule() {
-  let sheet = parse_stylesheet(
-    r#"
-      .a, .b { width: 12px; }
-    "#,
-  );
+  let sheet = parse_stylesheet(".a, .b { width: 12px }");
 
   assert_eq!(sheet.rules.len(), 1);
   assert_eq!(sheet.rules[0].selectors.slice().len(), 2);
-  assert_eq!(
-    computed_style_from_declarations(&sheet.rules[0].normal_declarations)
-      .box_data
-      .width,
-    Length::Px(12.0).into()
-  );
+  assert_width(&sheet.rules[0].normal_declarations, 12.0);
 }
 
 #[test]
 fn test_parse_stylesheet_universal_selector() {
-  let sheet = parse_stylesheet(
-    r#"
-      * { width: 100px; }
-    "#,
-  );
+  let sheet = parse_stylesheet("* { width: 100px }");
 
-  assert_eq!(sheet.rules.len(), 1);
-  assert_eq!(selector_text(&sheet.rules[0]), "*");
+  assert_selectors(&sheet, &["*"]);
   assert_eq!(sheet.rules[0].selectors.slice().len(), 1);
-  assert_eq!(
-    computed_style_from_declarations(&sheet.rules[0].normal_declarations)
-      .box_data
-      .width,
-    Length::Px(100.0).into()
-  );
+  assert_width(&sheet.rules[0].normal_declarations, 100.0);
 }
 
 #[test]
 fn test_parse_stylesheet_important_declaration() {
-  let sheet = parse_stylesheet(
-    r#"
-      .a { width: 10px !important; height: 20px; }
-    "#,
-  );
+  let sheet = parse_stylesheet(".a { width: 10px !important; height: 20px }");
 
   let rule = &sheet.rules[0];
-  assert_eq!(
-    computed_style_from_declarations(&rule.important_declarations)
-      .box_data
-      .width,
-    Length::Px(10.0).into()
-  );
-  assert_eq!(
-    computed_style_from_declarations(&rule.normal_declarations)
-      .box_data
-      .height,
-    Length::Px(20.0).into()
-  );
+  assert_width(&rule.important_declarations, 10.0);
+  assert_height(&rule.normal_declarations, 20.0);
 }
 
 #[test]
@@ -201,11 +170,7 @@ fn test_parse_stylesheet_important_after_multi_token_values() {
 
 #[test]
 fn test_parse_stylesheet_shorthand_clears_prior_longhand() {
-  let sheet = parse_stylesheet(
-    r#"
-      .a { padding-left: 4px; padding: 10px; }
-    "#,
-  );
+  let sheet = parse_stylesheet(".a { padding-left: 4px; padding: 10px }");
 
   let declarations = &sheet.rules[0].normal_declarations;
   assert_eq!(declarations.declarations.len(), 5);
@@ -233,11 +198,7 @@ fn test_parse_stylesheet_shorthand_clears_prior_longhand() {
 
 #[test]
 fn test_parse_stylesheet_webkit_alias_property() {
-  let sheet = parse_stylesheet(
-    r#"
-      .a { -webkit-text-fill-color: rgb(255, 0, 0); }
-    "#,
-  );
+  let sheet = parse_stylesheet(".a { -webkit-text-fill-color: rgb(255, 0, 0) }");
 
   let style = computed_style_from_declarations(&sheet.rules[0].normal_declarations);
   assert_eq!(
@@ -248,11 +209,8 @@ fn test_parse_stylesheet_webkit_alias_property() {
 
 #[test]
 fn test_parse_stylesheet_unknown_property_does_not_drop_supported_declarations() {
-  let sheet = parse_stylesheet(
-    r#"
-      .a { --local-token: 1; width: 14px; unsupported-prop: 2; height: 6px; }
-    "#,
-  );
+  let sheet =
+    parse_stylesheet(".a { --local-token: 1; width: 14px; unsupported-prop: 2; height: 6px }");
 
   let style = computed_style_from_declarations(&sheet.rules[0].normal_declarations);
   assert_eq!(style.box_data.width, Length::Px(14.0).into());
@@ -261,22 +219,14 @@ fn test_parse_stylesheet_unknown_property_does_not_drop_supported_declarations()
 
 #[test]
 fn test_attribute_selector_rule_is_preserved() {
-  let sheet = parse_stylesheet_loosy(
-    r#"
-      [data-kind="hero"] { width: 10px; }
-    "#,
-  );
+  let sheet = parse_stylesheet_loosy(r#"[data-kind="hero"] { width: 10px }"#);
 
   assert_eq!(sheet.rules.len(), 1);
 }
 
 #[test]
 fn test_parse_stylesheet_accepts_attribute_selector() {
-  let result = StyleSheet::parse(
-    r#"
-      [data-kind="hero"] { width: 10px; }
-    "#,
-  );
+  let result = StyleSheet::parse(r#"[data-kind="hero"] { width: 10px }"#);
 
   assert!(result.is_ok());
 }
@@ -284,17 +234,10 @@ fn test_parse_stylesheet_accepts_attribute_selector() {
 #[test]
 fn test_ignored_pseudo_selector_rule_is_kept_but_never_matches() {
   let sheet = parse_stylesheet_loosy(
-    r#"
-      .a:hover { width: 10px; }
-      .a, .a:hover { height: 20px; }
-      .a::before { color: red; }
-    "#,
+    ".a:hover { width: 10px } .a, .a:hover { height: 20px } .a::before { color: red }",
   );
 
-  assert_eq!(sheet.rules.len(), 3);
-  assert_eq!(selector_text(&sheet.rules[0]), ".a:hover");
-  assert_eq!(selector_text(&sheet.rules[1]), ".a, .a:hover");
-  assert_eq!(selector_text(&sheet.rules[2]), ".a::before");
+  assert_selectors(&sheet, &[".a:hover", ".a, .a:hover", ".a::before"]);
 }
 
 /// Stable Blink's `:lang()` takes one identifier and drops a rule with a list or a string.
@@ -308,34 +251,21 @@ fn test_lang_pseudo_class_takes_one_identifier() {
     "#,
   );
 
-  assert_eq!(sheet.rules.len(), 1);
-  assert_eq!(selector_text(&sheet.rules[0]), ".a:lang(zh-Hant)");
+  assert_selectors(&sheet, &[".a:lang(zh-Hant)"]);
 }
 
 #[test]
 fn test_is_and_where_selectors_are_accepted() {
-  let sheet = parse_stylesheet_loosy(
-    r#"
-      .a:where(.b) div { background: red; }
-      .a:is(.b, .c) { color: blue; }
-    "#,
-  );
+  let sheet =
+    parse_stylesheet_loosy(".a:where(.b) div { background: red } .a:is(.b, .c) { color: blue }");
 
-  assert_eq!(sheet.rules.len(), 2);
-  assert_eq!(selector_text(&sheet.rules[0]), ".a:where(.b) div");
-  assert_eq!(selector_text(&sheet.rules[1]), ".a:is(.b, .c)");
+  assert_selectors(&sheet, &[".a:where(.b) div", ".a:is(.b, .c)"]);
 }
 
 #[test]
 fn test_parse_keyframes_rule() {
   let sheet = parse_stylesheet(
-    r#"
-      @keyframes fade {
-        from { opacity: 0; }
-        50% { opacity: 0.5; }
-        to { opacity: 1; }
-      }
-    "#,
+    "@keyframes fade { from { opacity: 0 } 50% { opacity: 0.5 } to { opacity: 1 } }",
   );
 
   assert!(sheet.rules.is_empty());
@@ -440,18 +370,8 @@ fn test_parse_media_rule_with_viewport_features() {
 
   assert_eq!(sheet.rules.len(), 1);
   assert!(sheet.keyframes.is_empty());
-  assert!(
-    sheet.rules[0]
-      .media_queries
-      .first()
-      .is_some_and(|media| media.matches(Viewport::new((800, 600))))
-  );
-  assert!(
-    !sheet.rules[0]
-      .media_queries
-      .first()
-      .is_some_and(|media| media.matches(Viewport::new((500, 800))))
-  );
+  assert!(sheet.rules[0].media_queries[0].matches(Viewport::new((800, 600))));
+  assert!(!sheet.rules[0].media_queries[0].matches(Viewport::new((500, 800))));
 }
 
 #[test]
@@ -461,29 +381,19 @@ fn test_parse_media_rule_ignores_feature_name_case() {
     "(Min-Width: 600px)",
     "(WIDTH >= 600px)",
   ] {
-    let sheet = parse_stylesheet(&format!("@media {query} {{ .card {{ width: 100px; }} }}"));
-    let Some(media) = sheet.rules[0].media_queries.first() else {
-      unreachable!("expected media queries on parsed rule: {query}");
-    };
+    let media = |viewport| media_matches(query, viewport);
 
-    assert!(media.matches(Viewport::new((800, 600))), "{query}");
-    assert!(!media.matches(Viewport::new((400, 600))), "{query}");
+    assert!(media(Viewport::new((800, 600))), "{query}");
+    assert!(!media(Viewport::new((400, 600))), "{query}");
   }
 }
 
 #[test]
 fn test_parse_media_rule_with_comma_list() {
-  let sheet = parse_stylesheet(
-    r#"
-      @media (max-width: 480px), (min-width: 1024px) {
-        .card { width: 100px; }
-      }
-    "#,
-  );
+  let sheet =
+    parse_stylesheet("@media (max-width: 480px), (min-width: 1024px) { .card { width: 100px } }");
 
-  let Some(media) = sheet.rules[0].media_queries.first() else {
-    unreachable!("expected media queries on parsed rule");
-  };
+  let media = &sheet.rules[0].media_queries[0];
   assert!(media.matches(Viewport::new((400, 800))));
   assert!(media.matches(Viewport::new((1280, 800))));
   assert!(!media.matches(Viewport::new((800, 800))));
@@ -508,17 +418,11 @@ fn test_parse_media_rule_with_range_syntax() {
     ("(width >= calc(500px + 100px))", (600, 400), (599, 400)),
     ("(width)", (1, 400), (0, 400)),
   ] {
-    let sheet = parse_stylesheet(&format!("@media {query} {{ .card {{ width: 100px; }} }}"));
-    let Some(media) = sheet.rules[0].media_queries.first() else {
-      unreachable!("expected media queries on parsed rule: {query}");
-    };
+    let media = |viewport| media_matches(query, viewport);
 
+    assert!(media(Viewport::new(matching)), "{query} at {matching:?}");
     assert!(
-      media.matches(Viewport::new(matching)),
-      "{query} at {matching:?}"
-    );
-    assert!(
-      !media.matches(Viewport::new(non_matching)),
+      !media(Viewport::new(non_matching)),
       "{query} at {non_matching:?}"
     );
   }
@@ -558,13 +462,10 @@ fn test_parse_media_rule_with_resolution_and_aspect_ratio() {
     ("(resolution: 37.7952756dpcm)", dpr(1.0), dpr(2.0)),
     ("(resolution: 1dppx)", dpr(1.0), dpr(1.01)),
   ] {
-    let sheet = parse_stylesheet(&format!("@media {query} {{ .card {{ width: 100px; }} }}"));
-    let Some(media) = sheet.rules[0].media_queries.first() else {
-      unreachable!("expected media queries on parsed rule: {query}");
-    };
+    let media = |viewport| media_matches(query, viewport);
 
-    assert!(media.matches(matching), "{query} should match");
-    assert!(!media.matches(non_matching), "{query} should not match");
+    assert!(media(matching), "{query} should match");
+    assert!(!media(non_matching), "{query} should not match");
   }
 
   // Blink's `EvalResolution` rounds the device pixel ratio to two decimals too for a `dpcm`
@@ -665,17 +566,11 @@ fn test_parse_media_rule_with_resolution_and_aspect_ratio() {
     ("(1/1 < aspect-ratio <= 2/1)", (800, 400), (900, 400)),
     ("(aspect-ratio)", (800, 400), (0, 400)),
   ] {
-    let sheet = parse_stylesheet(&format!("@media {query} {{ .card {{ width: 100px; }} }}"));
-    let Some(media) = sheet.rules[0].media_queries.first() else {
-      unreachable!("expected media queries on parsed rule: {query}");
-    };
+    let media = |viewport| media_matches(query, viewport);
 
+    assert!(media(Viewport::new(matching)), "{query} at {matching:?}");
     assert!(
-      media.matches(Viewport::new(matching)),
-      "{query} at {matching:?}"
-    );
-    assert!(
-      !media.matches(Viewport::new(non_matching)),
+      !media(Viewport::new(non_matching)),
       "{query} at {non_matching:?}"
     );
   }
@@ -711,17 +606,11 @@ fn test_parse_media_rule_with_boolean_logic() {
       (400, 400),
     ),
   ] {
-    let sheet = parse_stylesheet(&format!("@media {query} {{ .card {{ width: 100px; }} }}"));
-    let Some(media) = sheet.rules[0].media_queries.first() else {
-      unreachable!("expected media queries on parsed rule: {query}");
-    };
+    let media = |viewport| media_matches(query, viewport);
 
+    assert!(media(Viewport::new(matching)), "{query} at {matching:?}");
     assert!(
-      media.matches(Viewport::new(matching)),
-      "{query} at {matching:?}"
-    );
-    assert!(
-      !media.matches(Viewport::new(non_matching)),
+      !media(Viewport::new(non_matching)),
       "{query} at {non_matching:?}"
     );
   }
@@ -732,9 +621,7 @@ fn test_parse_media_rule_rejects_a_bare_or_after_a_media_type() {
   let sheet = parse_stylesheet(
     "@media screen and (min-width: 600px) or (min-width: 1px) { .card { width: 100px; } }",
   );
-  let Some(media) = sheet.rules[0].media_queries.first() else {
-    unreachable!("expected media queries on parsed rule");
-  };
+  let media = &sheet.rules[0].media_queries[0];
 
   assert!(!media.matches(Viewport::new((800, 400))));
 }
@@ -753,9 +640,7 @@ fn test_parse_media_rule_with_media_types() {
     ("only screen", true, false),
   ] {
     let sheet = parse_stylesheet(&format!("@media {prelude} {{ .card {{ width: 100px; }} }}"));
-    let Some(media) = sheet.rules[0].media_queries.first() else {
-      unreachable!("expected media queries on parsed rule: {prelude}");
-    };
+    let media = &sheet.rules[0].media_queries[0];
 
     assert_eq!(media.matches(screen), matches_screen, "{prelude} on screen");
     assert_eq!(media.matches(print), matches_print, "{prelude} on print");
@@ -772,9 +657,7 @@ fn test_parse_media_rule_replaces_malformed_queries_with_not_all() {
     "braille",
   ] {
     let sheet = parse_stylesheet(&format!("@media {prelude} {{ .card {{ width: 100px; }} }}"));
-    let Some(media) = sheet.rules[0].media_queries.first() else {
-      unreachable!("expected media queries on parsed rule: {prelude}");
-    };
+    let media = &sheet.rules[0].media_queries[0];
 
     assert!(!media.matches(Viewport::new((800, 600))), "{prelude}");
   }
@@ -783,16 +666,10 @@ fn test_parse_media_rule_replaces_malformed_queries_with_not_all() {
 #[test]
 fn test_parse_media_rule_keeps_valid_queries_beside_malformed_ones() {
   let sheet = parse_stylesheet(
-    r#"
-      @media (unsupported-feature: 10px), (min-width: 600px) {
-        .card { width: 100px; }
-      }
-    "#,
+    "@media (unsupported-feature: 10px), (min-width: 600px) { .card { width: 100px } }",
   );
 
-  let Some(media) = sheet.rules[0].media_queries.first() else {
-    unreachable!("expected media queries on parsed rule");
-  };
+  let media = &sheet.rules[0].media_queries[0];
   assert!(media.matches(Viewport::new((800, 600))));
   assert!(!media.matches(Viewport::new((400, 600))));
 }
@@ -818,67 +695,36 @@ fn test_parse_media_rule_applies_to_keyframes_and_property_rules() {
 
   assert_eq!(sheet.keyframes.len(), 1);
   assert_eq!(sheet.property_rules.len(), 1);
-  assert!(
-    sheet.keyframes[0]
-      .media_queries
-      .first()
-      .is_some_and(|media| media.matches(Viewport::new((800, 600))))
-  );
-  assert!(
-    sheet.property_rules[0]
-      .media_queries
-      .first()
-      .is_some_and(|media| media.matches(Viewport::new((800, 600))))
-  );
+  assert!(sheet.keyframes[0].media_queries[0].matches(Viewport::new((800, 600))));
+  assert!(sheet.property_rules[0].media_queries[0].matches(Viewport::new((800, 600))));
 }
 
 #[test]
 fn test_parse_nested_rule_is_flattened() {
-  let sheet = parse_stylesheet(
-    r#"
-      .card {
-        width: 100px;
-        .title { height: 20px; }
-        & > .icon { width: 12px; }
-      }
-    "#,
-  );
+  let sheet =
+    parse_stylesheet(".card { width: 100px; .title { height: 20px } & > .icon { width: 12px } }");
 
-  assert_eq!(sheet.rules.len(), 3);
-  assert_eq!(selector_text(&sheet.rules[0]), ".card");
-  assert_eq!(selector_text(&sheet.rules[1]), ":is(.card) .title");
-  assert_eq!(selector_text(&sheet.rules[2]), ":is(.card) > .icon");
+  assert_selectors(
+    &sheet,
+    &[".card", ":is(.card) .title", ":is(.card) > .icon"],
+  );
 }
 
 #[test]
 fn test_parse_nested_rule_cross_product_for_selector_lists() {
-  let sheet = parse_stylesheet(
-    r#"
-      .card, .panel {
-        & .title, & .subtitle { width: 12px; }
-      }
-    "#,
-  );
+  let sheet = parse_stylesheet(".card, .panel { & .title, & .subtitle { width: 12px } }");
 
-  assert_eq!(sheet.rules.len(), 1);
-  assert_eq!(
-    selector_text(&sheet.rules[0]),
-    ":is(.card, .panel) .title, :is(.card, .panel) .subtitle"
+  assert_selectors(
+    &sheet,
+    &[":is(.card, .panel) .title, :is(.card, .panel) .subtitle"],
   );
 }
 
 #[test]
 fn test_parse_nested_rule_uses_is_wrapper_for_multi_parent_lists() {
-  let sheet = parse_stylesheet(
-    r#"
-      .card, .panel {
-        & + .item { width: 12px; }
-      }
-    "#,
-  );
+  let sheet = parse_stylesheet(".card, .panel { & + .item { width: 12px } }");
 
-  assert_eq!(sheet.rules.len(), 1);
-  assert_eq!(selector_text(&sheet.rules[0]), ":is(.card, .panel) + .item");
+  assert_selectors(&sheet, &[":is(.card, .panel) + .item"]);
 }
 
 #[test]
@@ -913,40 +759,18 @@ fn a_long_list_nests_in_a_long_list() {
 #[test]
 fn test_parse_nested_media_and_supports_rules() {
   let sheet = parse_stylesheet(
-    r#"
-      .card {
-        @media (min-width: 600px) {
-          @supports (display: grid) {
-            width: 100px;
-          }
-        }
-      }
-    "#,
+    ".card { @media (min-width: 600px) { @supports (display: grid) { width: 100px } } }",
   );
 
-  assert_eq!(sheet.rules.len(), 1);
-  assert_eq!(selector_text(&sheet.rules[0]), ".card");
+  assert_selectors(&sheet, &[".card"]);
   assert_eq!(sheet.rules[0].media_queries.len(), 1);
-  assert!(
-    sheet.rules[0]
-      .media_queries
-      .first()
-      .is_some_and(|media| media.matches(Viewport::new((800, 600))))
-  );
+  assert!(sheet.rules[0].media_queries[0].matches(Viewport::new((800, 600))));
 }
 
 #[test]
 fn test_parse_multiple_nested_media_queries_accumulate() {
   let sheet = parse_stylesheet(
-    r#"
-      .card {
-        @media (min-width: 600px) {
-          @media (orientation: landscape) {
-            width: 100px;
-          }
-        }
-      }
-    "#,
+    ".card { @media (min-width: 600px) { @media (orientation: landscape) { width: 100px } } }",
   );
 
   assert_eq!(sheet.rules.len(), 1);
@@ -970,14 +794,8 @@ fn test_parse_supports_rule_filters_unsupported_declarations() {
     "#,
   );
 
-  assert_eq!(sheet.rules.len(), 1);
-  assert_eq!(selector_text(&sheet.rules[0]), ".card");
-  assert_eq!(
-    computed_style_from_declarations(&sheet.rules[0].normal_declarations)
-      .box_data
-      .width,
-    Length::Px(100.0).into()
-  );
+  assert_selectors(&sheet, &[".card"]);
+  assert_width(&sheet.rules[0].normal_declarations, 100.0);
 }
 
 #[test]
@@ -994,9 +812,7 @@ fn test_parse_supports_not_and_or_conditions() {
     "#,
   );
 
-  assert_eq!(sheet.rules.len(), 2);
-  assert_eq!(selector_text(&sheet.rules[0]), ".grid");
-  assert_eq!(selector_text(&sheet.rules[1]), ".flex");
+  assert_selectors(&sheet, &[".grid", ".flex"]);
 }
 
 #[test]
@@ -1011,26 +827,14 @@ fn test_parse_supports_mixed_and_or_requires_parentheses() {
     "#,
   );
 
-  assert_eq!(sheet.rules.len(), 1);
-  assert_eq!(selector_text(&sheet.rules[0]), ".valid");
-  assert_eq!(
-    computed_style_from_declarations(&sheet.rules[0].normal_declarations)
-      .box_data
-      .height,
-    Length::Px(20.0).into()
-  );
+  assert_selectors(&sheet, &[".valid"]);
+  assert_height(&sheet.rules[0].normal_declarations, 20.0);
 }
 
 #[test]
 fn test_parse_property_rule() {
   let sheet = parse_stylesheet(
-    r#"
-      @property --box-size {
-        syntax: "<length>";
-        inherits: false;
-        initial-value: 10px;
-      }
-    "#,
+    r#"@property --box-size { syntax: "<length>"; inherits: false; initial-value: 10px }"#,
   );
 
   assert_eq!(sheet.property_rules.len(), 1);
@@ -1077,13 +881,7 @@ fn test_parse_property_rule_drops_important_descriptors() {
 #[test]
 fn test_parse_property_rule_descriptors_case_insensitively() {
   let sheet = parse_stylesheet(
-    r#"
-      @property --box-size {
-        SYNTAX: "<length>";
-        InHeRiTs: false;
-        INITIAL-VALUE: 10px;
-      }
-    "#,
+    r#"@property --box-size { SYNTAX: "<length>"; InHeRiTs: false; INITIAL-VALUE: 10px }"#,
   );
 
   assert_eq!(sheet.property_rules.len(), 1);
@@ -1098,14 +896,7 @@ fn test_parse_property_rule_descriptors_case_insensitively() {
 
 #[test]
 fn test_parse_property_rule_needs_an_initial_value_unless_universal() {
-  let sheet = parse_stylesheet(
-    r#"
-      @property --tw-rotate-x {
-        syntax: "*";
-        inherits: false;
-      }
-    "#,
-  );
+  let sheet = parse_stylesheet(r#"@property --tw-rotate-x { syntax: "*"; inherits: false }"#);
 
   assert_eq!(sheet.property_rules.len(), 1);
   assert_eq!(sheet.property_rules[0].name, "--tw-rotate-x");
@@ -1115,14 +906,7 @@ fn test_parse_property_rule_needs_an_initial_value_unless_universal() {
 
   // A typed syntax has nothing to fall back to without one, so the rule goes.
   let sheet = parse_stylesheet_loosy(
-    r#"
-      @property --box-size {
-        syntax: "<length>";
-        inherits: false;
-      }
-
-      .card { width: 100px; }
-    "#,
+    r#"@property --box-size { syntax: "<length>"; inherits: false } .card { width: 100px }"#,
   );
 
   assert!(sheet.property_rules.is_empty());
@@ -1191,22 +975,8 @@ fn test_lossy_parse_rejects_invalid_property_rules() {
 
       .card { width: 100px; }
     "#,
-    r#"
-      @property --box-size {
-        inherits: false;
-        initial-value: 10px;
-      }
-
-      .card { width: 100px; }
-    "#,
-    r#"
-      @property --accent {
-        syntax: "<color>";
-        initial-value: red;
-      }
-
-      .card { width: 100px; }
-    "#,
+    "@property --box-size { inherits: false; initial-value: 10px } .card { width: 100px }",
+    r#"@property --accent { syntax: "<color>"; initial-value: red } .card { width: 100px }"#,
     r#"
       @property --box-size {
         syntax: "<length>";
@@ -1220,27 +990,14 @@ fn test_lossy_parse_rejects_invalid_property_rules() {
     let sheet = parse_stylesheet_loosy(css);
 
     assert!(sheet.property_rules.is_empty());
-    assert_eq!(sheet.rules.len(), 1);
-    assert_eq!(selector_text(&sheet.rules[0]), ".card");
-    assert_eq!(
-      computed_style_from_declarations(&sheet.rules[0].normal_declarations)
-        .box_data
-        .width,
-      Length::Px(100.0).into()
-    );
+    assert_selectors(&sheet, &[".card"]);
+    assert_width(&sheet.rules[0].normal_declarations, 100.0);
   }
 }
 
 #[test]
 fn test_parse_stylesheet_returns_error_for_invalid_property_rule() {
-  let result = StyleSheet::parse(
-    r#"
-      @property --box-size {
-        inherits: false;
-        initial-value: 10px;
-      }
-    "#,
-  );
+  let result = StyleSheet::parse("@property --box-size { inherits: false; initial-value: 10px }");
 
   assert!(result.is_err());
 }
@@ -1291,115 +1048,42 @@ fn test_property_rule_keeps_a_viewport_initial_value() {
 #[test]
 fn test_parse_layer_rule_without_block() {
   let sheet = parse_stylesheet(
-    r#"
-      @layer theme, base, components, utilities;
-      @layer utilities {
-        .card { width: 100px; }
-      }
-    "#,
+    "@layer theme, base, components, utilities; @layer utilities { .card { width: 100px } }",
   );
 
-  assert_eq!(sheet.rules.len(), 1);
-  assert_eq!(selector_text(&sheet.rules[0]), ".card");
-  assert_eq!(
-    sheet.rules[0].layer.as_ref(),
-    Some(&vec![LayerName::Named("utilities".to_owned())])
-  );
+  assert_selectors(&sheet, &[".card"]);
+  assert_layer(&sheet.rules[0], &["utilities"]);
   assert_eq!(sheet.rules[0].layer_order, Some(3));
-  assert_eq!(
-    computed_style_from_declarations(&sheet.rules[0].normal_declarations)
-      .box_data
-      .width,
-    Length::Px(100.0).into()
-  );
+  assert_width(&sheet.rules[0].normal_declarations, 100.0);
 }
 
 #[test]
 fn test_parse_nested_layers_are_transparent() {
-  let sheet = parse_stylesheet(
-    r#"
-      @layer theme {
-        @layer components {
-          .card { width: 100px; }
-        }
-      }
-    "#,
-  );
+  let sheet = parse_stylesheet("@layer theme { @layer components { .card { width: 100px } } }");
 
-  assert_eq!(sheet.rules.len(), 1);
-  assert_eq!(selector_text(&sheet.rules[0]), ".card");
-  assert_eq!(
-    sheet.rules[0].layer.as_ref(),
-    Some(&vec![
-      LayerName::Named("theme".to_owned()),
-      LayerName::Named("components".to_owned()),
-    ])
-  );
-  assert_eq!(
-    computed_style_from_declarations(&sheet.rules[0].normal_declarations)
-      .box_data
-      .width,
-    Length::Px(100.0).into()
-  );
+  assert_selectors(&sheet, &[".card"]);
+  assert_layer(&sheet.rules[0], &["theme", "components"]);
+  assert_width(&sheet.rules[0].normal_declarations, 100.0);
 }
 
 #[test]
 fn test_parse_nested_layer_inside_style_rule_preserves_parent_selector() {
-  let sheet = parse_stylesheet(
-    r#"
-      .card {
-        @layer theme {
-          width: 100px;
-          .title { height: 20px; }
-        }
-      }
-    "#,
-  );
+  let sheet = parse_stylesheet(".card { @layer theme { width: 100px; .title { height: 20px } } }");
 
-  assert_eq!(sheet.rules.len(), 2);
-  assert_eq!(selector_text(&sheet.rules[0]), ".card");
-  assert_eq!(selector_text(&sheet.rules[1]), ":is(.card) .title");
-  assert_eq!(
-    sheet.rules[0].layer.as_ref(),
-    Some(&vec![LayerName::Named("theme".to_owned())])
-  );
-  assert_eq!(
-    sheet.rules[1].layer.as_ref(),
-    Some(&vec![LayerName::Named("theme".to_owned())])
-  );
-  assert_eq!(
-    computed_style_from_declarations(&sheet.rules[0].normal_declarations)
-      .box_data
-      .width,
-    Length::Px(100.0).into()
-  );
-  assert_eq!(
-    computed_style_from_declarations(&sheet.rules[1].normal_declarations)
-      .box_data
-      .height,
-    Length::Px(20.0).into()
-  );
+  assert_selectors(&sheet, &[".card", ":is(.card) .title"]);
+  assert_layer(&sheet.rules[0], &["theme"]);
+  assert_layer(&sheet.rules[1], &["theme"]);
+  assert_width(&sheet.rules[0].normal_declarations, 100.0);
+  assert_height(&sheet.rules[1].normal_declarations, 20.0);
 }
 
 #[test]
 fn test_parse_anonymous_nested_layer_has_distinct_order() {
-  let sheet = parse_stylesheet(
-    r#"
-      @layer theme {
-        .parent { width: 10px; }
-
-        @layer {
-          .child { width: 20px; }
-        }
-      }
-    "#,
-  );
+  let sheet =
+    parse_stylesheet("@layer theme { .parent { width: 10px } @layer { .child { width: 20px } } }");
 
   assert_eq!(sheet.rules.len(), 2);
-  assert_eq!(
-    sheet.rules[0].layer.as_ref(),
-    Some(&vec![LayerName::Named("theme".to_owned())])
-  );
+  assert_layer(&sheet.rules[0], &["theme"]);
   assert!(matches!(
     sheet.rules[1].layer.as_deref(),
     Some([LayerName::Named(theme), LayerName::Anonymous(_)]) if theme == "theme"
@@ -1507,10 +1191,7 @@ fn a_too_deep_layer_path_drops_its_rule() {
 fn test_parse_invalid_layer_name_drops_the_block() {
   for prelude in ["inherit", "\"quoted\"", "base.inherit"] {
     let sheet = parse_stylesheet_loosy(&format!(
-      r#"
-        @layer {prelude} {{ .card {{ width: 50px; }} }}
-        .card {{ width: 100px; }}
-      "#
+      "@layer {prelude} {{ .card {{ width: 50px }} }} .card {{ width: 100px }}"
     ));
 
     assert_eq!(sheet.rules.len(), 1);
@@ -1521,54 +1202,24 @@ fn test_parse_invalid_layer_name_drops_the_block() {
 #[test]
 fn test_parse_layer_block_rejects_multiple_names() {
   let sheet = parse_stylesheet_loosy(
-    r#"
-      @layer theme, components {
-        .invalid { width: 10px; }
-      }
-
-      .valid { height: 20px; }
-    "#,
+    "@layer theme, components { .invalid { width: 10px } } .valid { height: 20px }",
   );
 
-  assert_eq!(sheet.rules.len(), 1);
-  assert_eq!(selector_text(&sheet.rules[0]), ".valid");
+  assert_selectors(&sheet, &[".valid"]);
   assert_eq!(sheet.rules[0].layer, None);
-  assert_eq!(
-    computed_style_from_declarations(&sheet.rules[0].normal_declarations)
-      .box_data
-      .height,
-    Length::Px(20.0).into()
-  );
+  assert_height(&sheet.rules[0].normal_declarations, 20.0);
 }
 
 #[test]
 fn test_parse_nested_rules_preserves_source_order() {
-  let sheet = parse_stylesheet(
-    r#"
-      .card {
-        width: 100px;
-        & .title { color: red; }
-        height: 20px;
-      }
-    "#,
-  );
+  let sheet = parse_stylesheet(".card { width: 100px; & .title { color: red } height: 20px }");
 
   assert_eq!(sheet.rules.len(), 3);
   assert_eq!(selector_text(&sheet.rules[0]), ".card");
-  assert_eq!(
-    computed_style_from_declarations(&sheet.rules[0].normal_declarations)
-      .box_data
-      .width,
-    Length::Px(100.0).into()
-  );
+  assert_width(&sheet.rules[0].normal_declarations, 100.0);
   assert_eq!(selector_text(&sheet.rules[1]), ":is(.card) .title");
   assert_eq!(selector_text(&sheet.rules[2]), ".card");
-  assert_eq!(
-    computed_style_from_declarations(&sheet.rules[2].normal_declarations)
-      .box_data
-      .height,
-    Length::Px(20.0).into()
-  );
+  assert_height(&sheet.rules[2].normal_declarations, 20.0);
 }
 
 #[test]
@@ -1585,8 +1236,7 @@ fn test_nested_unsupported_supports_rule_is_discarded() {
     "#,
   );
 
-  assert_eq!(sheet.rules.len(), 1);
-  assert_eq!(selector_text(&sheet.rules[0]), ".card");
+  assert_selectors(&sheet, &[".card"]);
 
   let computed = computed_style_from_declarations(&sheet.rules[0].normal_declarations);
   assert_eq!(computed.box_data.width, Length::Px(100.0).into());
@@ -1596,26 +1246,13 @@ fn test_nested_unsupported_supports_rule_is_discarded() {
 #[test]
 fn test_nested_keyframes_rule_is_rejected() {
   let sheet = parse_stylesheet_loosy(
-    r#"
-      .card {
-        width: 100px;
-        @keyframes pulse {
-          from { opacity: 0; }
-          to { opacity: 1; }
-        }
-      }
-    "#,
+    ".card { width: 100px; @keyframes pulse { from { opacity: 0 } to { opacity: 1 } } }",
   );
 
   assert_eq!(sheet.rules.len(), 1);
   assert_eq!(sheet.keyframes.len(), 0);
   assert_eq!(selector_text(&sheet.rules[0]), ".card");
-  assert_eq!(
-    computed_style_from_declarations(&sheet.rules[0].normal_declarations)
-      .box_data
-      .width,
-    Length::Px(100.0).into()
-  );
+  assert_width(&sheet.rules[0].normal_declarations, 100.0);
 }
 
 #[test]
@@ -1636,24 +1273,13 @@ fn test_nested_property_rule_is_rejected() {
   assert_eq!(sheet.rules.len(), 1);
   assert!(sheet.property_rules.is_empty());
   assert_eq!(selector_text(&sheet.rules[0]), ".card");
-  assert_eq!(
-    computed_style_from_declarations(&sheet.rules[0].normal_declarations)
-      .box_data
-      .width,
-    Length::Px(100.0).into()
-  );
+  assert_width(&sheet.rules[0].normal_declarations, 100.0);
 }
 
 #[test]
 fn test_lossy_parse_rejects_unknown_rules_and_keeps_valid_siblings() {
   assert_lossy_parse_keeps_single_valid_rule(
-    r#"
-      @unknown something {
-        .card { width: 10px; }
-      }
-
-      .card { width: 100px; }
-    "#,
+    "@unknown something { .card { width: 10px } } .card { width: 100px }",
   );
 }
 
@@ -1683,8 +1309,7 @@ fn test_parse_skips_unknown_at_rules() {
 #[test]
 fn test_theme_block_reads_as_root_rule() {
   let sheet = parse_stylesheet("@theme { --color-brand: #ff0000; }");
-  assert_eq!(sheet.rules.len(), 1);
-  assert_eq!(selector_text(&sheet.rules[0]), ":root");
+  assert_selectors(&sheet, &[":root"]);
   assert_eq!(
     sheet.rules[0].normal_declarations.declarations.as_slice(),
     &[StyleDeclaration::CustomProperty(
@@ -1698,8 +1323,7 @@ fn test_theme_block_reads_as_root_rule() {
 #[test]
 fn test_theme_reference_still_emits_root() {
   let sheet = parse_stylesheet("@theme reference { --color-brand: #ff0000; }");
-  assert_eq!(sheet.rules.len(), 1);
-  assert_eq!(selector_text(&sheet.rules[0]), ":root");
+  assert_selectors(&sheet, &[":root"]);
 }
 
 /// A custom property swallows `!important` into its value, so only a
@@ -1721,11 +1345,7 @@ fn test_theme_compiler_modifiers_are_accepted() {
 #[test]
 fn test_theme_prefix_modifier_is_rejected() {
   assert_lossy_parse_keeps_single_valid_rule(
-    r#"
-      @theme prefix(tw) { --x: 1px; }
-
-      .card { width: 100px; }
-    "#,
+    "@theme prefix(tw) { --x: 1px } .card { width: 100px }",
   );
 }
 
@@ -1743,8 +1363,7 @@ fn test_keyframes_inside_theme() {
   );
   assert_eq!(sheet.keyframes.len(), 1);
   assert_eq!(sheet.keyframes[0].name, "wobble");
-  assert_eq!(sheet.rules.len(), 1);
-  assert_eq!(selector_text(&sheet.rules[0]), ":root");
+  assert_selectors(&sheet, &[":root"]);
 }
 
 #[test]

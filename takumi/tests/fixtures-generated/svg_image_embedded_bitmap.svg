@@ -51,7 +51,7 @@
   <g transform="matrix(1 0 0 1 1050 255)" clip-path="url(#cp4)">
     <g style="isolation:isolate">
       <g transform="matrix(60 0 0 60 0 0)">
-        <image x="0" y="0" width="2" height="2" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFklEQVR42mMQdc39f/jZr/8MIALEAQBdtArRCuIqhgAAAABJRU5ErkJggg==" image-rendering="pixelated"/>
+        <image x="0" y="0" width="2" height="2" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFklEQVR4nGMQdc39f/jZr/8MIALEAQBdtArRCD5isQAAAABJRU5ErkJggg==" image-rendering="pixelated"/>
       </g>
     </g>
   </g>
