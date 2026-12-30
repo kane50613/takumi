@@ -15,7 +15,7 @@ use crate::{
     flex::FlexLayoutAlgorithm,
     fragmentation_layout_input::FragmentationLayoutInput,
     frame::LayoutFrame,
-    grid::grid_layout_algorithm::GridLayoutAlgorithm,
+    grid::GridLayoutAlgorithm,
     inline::{
       InlineContent, atomic_inline::BoxAtomicInline, inline_layout_algorithm::LineBoxFragment,
       inline_node::InlineNode, inline_node_data::InlineNodeData,
@@ -238,7 +238,7 @@ impl<'r> LayoutTree<'r> {
       Algorithm::Hidden => LayoutResult::new(LogicalSize::default()),
       Algorithm::Table => TableLayoutAlgorithm::lay_out(self, node, space, input),
       Algorithm::Flex => FlexLayoutAlgorithm::lay_out(self, node, space, input),
-      Algorithm::Grid => GridLayoutAlgorithm::new(self, node, space, false, input).layout(),
+      Algorithm::Grid => GridLayoutAlgorithm::lay_out(self, node, space, input),
       Algorithm::Replaced => self.lay_out_replaced(node, space),
       Algorithm::Block => BlockLayoutAlgorithm::lay_out(self, node, space, input),
     }
@@ -402,7 +402,8 @@ impl<'r> LayoutTree<'r> {
           .compute_min_max_sizes()
       }
       Algorithm::Grid => {
-        GridLayoutAlgorithm::new(self, node, space, true, &input).compute_min_max_sizes()
+        GridLayoutAlgorithm::new(LayoutFrame::new(self, node, space, &input), None)
+          .compute_min_max_sizes()
       }
       Algorithm::Table => TableLayoutAlgorithm::new(LayoutFrame::new(self, node, space, &input))
         .map(TableLayoutAlgorithm::compute_min_max_sizes)

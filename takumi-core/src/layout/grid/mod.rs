@@ -1,13 +1,31 @@
-//! Blink's grid layout algorithm and the placement and track sizing it runs.
+//! Blink's [grid layout](https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/core/layout/grid/),
+//! in a horizontal writing mode, without `grid-lanes`, gap decorations, `reading-flow`, or
+//! `last baseline`. Whatever a grid has for its columns it has for its rows, so both live in an
+//! [`Axes`] and each step takes the [`Axis`] it works in.
+//!
+//! Follows Blink under the notice in LICENSE-CHROMIUM.
 
-pub(crate) mod grid_area;
-pub(crate) mod grid_data;
-pub(crate) mod grid_item;
-pub(crate) mod grid_layout_algorithm;
-pub(crate) mod grid_line_resolver;
-pub(crate) mod grid_placement;
-pub(crate) mod grid_sizing_tree;
-pub(crate) mod grid_style;
-pub(crate) mod grid_track_collection;
-pub(crate) mod grid_track_sizing_algorithm;
-pub(crate) mod layout_grid;
+mod axis;
+mod baselines;
+mod build;
+#[cfg(feature = "fragmentation")]
+mod fragmentation;
+mod geometry;
+mod item;
+mod layout;
+mod line_names;
+mod lines;
+mod measure;
+mod placement;
+mod sizing;
+mod style;
+mod subgrid;
+mod tracks;
+
+use axis::{Axes, Axis};
+#[cfg(feature = "fragmentation")]
+pub(crate) use fragmentation::GridBreakTokenData;
+pub(crate) use geometry::GridGeometry;
+pub(crate) use layout::GridLayoutAlgorithm;
+pub(crate) use style::{GridPosition, GridStyle};
+pub(crate) use subgrid::{GridCache, GridSubtree};

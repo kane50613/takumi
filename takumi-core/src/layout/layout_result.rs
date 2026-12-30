@@ -9,7 +9,7 @@ use crate::{
     constraint_space::{AdjoiningObjectTypes, ConstraintSpace},
     exclusions::exclusion_space::ExclusionSpace,
     fragmentation_layout_input::FragmentationLayoutInput,
-    grid::grid_layout_algorithm::GridGeometry,
+    grid::GridGeometry,
     inline::FragmentItems,
     layout_style::LayoutStyle,
     logical_rect::{LogicalOffset, LogicalSize},
