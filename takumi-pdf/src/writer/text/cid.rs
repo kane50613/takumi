@@ -260,6 +260,8 @@ impl CIDFont {
     )
     .ok_or_else(|| WriterError::Font("failed to subset font".to_string()))?;
 
+    let font_stream = sc.compress(&subsetted_data);
+
     let cff_name;
     let base_font_type0 = if is_cff {
       cff_name = format!("{base_font}-{IDENTITY_H}");
@@ -383,12 +385,13 @@ impl CIDFont {
     };
 
     let cmap_stream = cmap.finish();
+    let cmap_stream = sc.compress(&cmap_stream);
     let mut chunk = sc.new_chunk();
     let mut cmap = chunk.cmap(cmap_ref, &[]);
     cmap.filter(Filter::FlateDecode);
     cmap.writing_mode(WMode::Horizontal);
     cmap.finish();
-    sc.deflated(chunk, cmap_stream.into_vec());
+    sc.output.stream(chunk, &cmap_stream);
 
     let mut chunk = sc.new_chunk();
     let mut stream = chunk.stream(data_ref, &[]);
@@ -398,7 +401,7 @@ impl CIDFont {
     }
 
     stream.finish();
-    sc.deflated(chunk, subsetted_data);
+    sc.output.stream(chunk, &font_stream);
 
     Ok(())
   }
