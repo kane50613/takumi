@@ -442,6 +442,6 @@
   <path d="M1008 365h170v170h-170v-170Z" fill="#ffc400"/>
   <rect x="1003" y="360" width="180" height="10" fill="#dc2626"/>
   <rect x="1003" y="530" width="180" height="10" fill="#2563eb"/>
-  <path d="M1173 370v160l10 10v-180Z" fill="#16a34a"/>
-  <path d="M1003 360v180l10-10v-160Z" fill="#d946ef"/>
+  <path d="M1183 360l-10 10v160l10 10Z" fill="#16a34a"/>
+  <path d="M1003 540l10-10v-160l-10-10Z" fill="#d946ef"/>
 </svg>

@@ -11,7 +11,7 @@ use crate::{
     shape_result_spacing::{ExpansionSetup, ShapeResultSpacing},
     shape_result_view::ShapeResultView,
   },
-  layout_unit::{FixedPoint, InlineLayoutUnit, LayoutUnit, TextRunLayoutUnit},
+  layout_unit::{InlineLayoutUnit, LayoutUnit, TextRunLayoutUnit},
   style::{Direction as TextDirection, TextJustify},
   text::character::OBJECT_REPLACEMENT_CHARACTER,
 };
@@ -124,8 +124,8 @@ fn justify_results(
         spacing.compute_expansion_for(method, OBJECT_REPLACEMENT_CHARACTER);
 
       last_glyph_spacing = TextRunLayoutUnit::ZERO;
-      item_result.inline_size += (spacing_before + spacing_after).to::<LayoutUnit>();
-      item_result.spacing_before = spacing_before.to::<LayoutUnit>();
+      item_result.inline_size += (spacing_before + spacing_after).to_layout();
+      item_result.spacing_before = spacing_before.to_layout();
     }
   }
 
