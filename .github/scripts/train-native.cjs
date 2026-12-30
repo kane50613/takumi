@@ -10,7 +10,21 @@ async function draw(path) {
   const { Renderer } = require(path);
   const renderer = new Renderer();
   const outputs = [];
-  await renderer.registerFont(readFileSync("assets/fonts/geist/Geist[wght].woff2"));
+  for (const [node, format] of Object.values(require("./native-scenes.cjs"))) {
+    const bytes = await renderer.render(node, {
+      width: 1200,
+      height: 630,
+      format,
+    });
+    if (reference) {
+      outputs.push(
+        require("node:crypto").createHash("sha256").update(bytes).digest(),
+      );
+    }
+  }
+  await renderer.registerFont(
+    readFileSync("assets/fonts/geist/Geist[wght].woff2"),
+  );
 
   const size = { width: 1200, height: 630 };
   const card = {
@@ -42,12 +56,22 @@ async function draw(path) {
       type: "container",
       tw: "flex gap-2 rounded-xl bg-blue-100 p-2",
       children: [
-        { type: "text", tw: "text-lg font-bold text-blue-900", text: "Order " + index },
-        { type: "text", tw: "text-lg", text: "Estimated delivery time and tracking information" },
+        {
+          type: "text",
+          tw: "text-lg font-bold text-blue-900",
+          text: "Order " + index,
+        },
+        {
+          type: "text",
+          tw: "text-lg",
+          text: "Estimated delivery time and tracking information",
+        },
       ],
     })),
   };
-  outputs.push(await renderer.render(list, { width: 1200, height: 1800, format: "raw" }));
+  outputs.push(
+    await renderer.render(list, { width: 1200, height: 1800, format: "raw" }),
+  );
 
   const invoice = readFileSync("takumi-pdf/fixtures/invoice.html", "utf8");
   const text = "Revenue grew across all segments. ".repeat(100);
@@ -67,11 +91,17 @@ async function draw(path) {
     )
     .join("");
   outputs.push(
-    await renderer.render(`<div>${pictures}</div>`, { width: 1200, height: 1200, format: "raw" }),
+    await renderer.render(`<div>${pictures}</div>`, {
+      width: 1200,
+      height: 1200,
+      format: "raw",
+    }),
   );
   const article = `<div>${pictures}<p>${text}</p>${table}</div>`;
   for (const page of [invoice, article]) {
-    outputs.push(await renderer.render(page, { width: 1200, height: 2400, format: "raw" }));
+    outputs.push(
+      await renderer.render(page, { width: 1200, height: 2400, format: "raw" }),
+    );
     outputs.push(
       await renderer.renderPdf(page, {
         size: "A4",
@@ -93,7 +123,9 @@ async function main() {
     output.equals(expected[index]) ? [] : [index],
   );
   if (different.length > 0) {
-    throw new Error(`Scenes ${different.join(", ")} differ from the reference binding.`);
+    throw new Error(
+      `Scenes ${different.join(", ")} differ from the reference binding.`,
+    );
   }
 }
 
