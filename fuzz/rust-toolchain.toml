@@ -1,0 +1,5 @@
+# `cargo fuzz` needs a nightly, and its coverage reports need the LLVM tools.
+[toolchain]
+channel = "nightly-2026-12-25"
+profile = "minimal"
+components = ["llvm-tools"]
