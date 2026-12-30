@@ -14,6 +14,7 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
+  TWIGGY_VERSION: "0.8.0"
   CARGO_PROFILE_DEV_DEBUG: "0"
   MACOSX_DEPLOYMENT_TARGET: "10.13"
   # A Cloudflare Worker's uncompressed size limit, the one host limit a WASM build meets. Cloudflare
@@ -1212,7 +1213,6 @@ jobs:
           components: rust-src
           cache: true
           build-std: true
-          binstall: twiggy@0.8.0
 
       - name: Install wasm-pack
         if: steps.bindings.outputs.cache-hit != 'true'
@@ -1242,12 +1242,27 @@ jobs:
         working-directory: takumi-wasm
         run: bun build:js
 
+      # cargo-binstall falls back to compiling twiggy from source on every runner.
+      - &restore-twiggy
+        name: Restore twiggy
+        id: twiggy
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: &twiggy-cache
+          path: ~/.cargo/bin/twiggy
+          key: twiggy-${{ runner.os }}-${{ runner.arch }}-${{ env.TWIGGY_VERSION }}
+
       - &install-twiggy
         name: Install twiggy
-        if: steps.bindings.outputs.cache-hit == 'true'
+        if: steps.twiggy.outputs.cache-hit != 'true'
         uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
         with:
-          tool: twiggy@0.8.0
+          tool: twiggy@${{ env.TWIGGY_VERSION }}
+
+      - &save-twiggy
+        name: Save twiggy
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master' && github.job == 'build-wasm' && steps.twiggy.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: *twiggy-cache
 
       - name: Attribute wasm size to crates
         working-directory: takumi-wasm
@@ -1316,7 +1331,6 @@ jobs:
           components: rust-src
           cache: true
           build-std: true
-          binstall: twiggy@0.8.0
 
       - name: Install wasm-pack
         if: steps.bindings.outputs.cache-hit != 'true'
@@ -1352,7 +1366,9 @@ jobs:
         working-directory: takumi-pdf-js
         run: bun build:js
 
+      - *restore-twiggy
       - *install-twiggy
+      - *save-twiggy
 
       - name: Attribute wasm size to crates
         working-directory: takumi-pdf-js
