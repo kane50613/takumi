@@ -58,6 +58,8 @@ Raising only the ratio gives the layout less room. At `1200 × 630` and ratio `2
 import { render } from "takumi-js";
 
 const image = await render(<div tw="w-full h-full bg-linear-to-r from-slate-900 to-slate-700" />, {
+  width: 1200,
+  height: 630,
   dithering: "ordered-bayer", // [!code highlight]
 });
 ```

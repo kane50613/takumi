@@ -16,9 +16,9 @@ Takumi's packages share one layout engine, with text and inline layout ported fr
 ## Install
 
 ```bash
-npm install takumi-pdf @takumi-rs/helpers
+npm install takumi-pdf @takumi-rs/helpers react
 # or
-bun add takumi-pdf @takumi-rs/helpers
+bun add takumi-pdf @takumi-rs/helpers react
 ```
 
 ## Render a document
