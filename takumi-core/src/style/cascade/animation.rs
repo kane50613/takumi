@@ -679,28 +679,52 @@ mod tests {
     viewport::Viewport,
   };
 
+  fn styled(set: impl FnOnce(&mut ComputedStyle)) -> ComputedStyle {
+    let mut style = ComputedStyle::default();
+
+    set(&mut style);
+    style
+  }
+
+  /// The value `progress` of the way between `from` and `to`.
+  fn blend<T: ComputedValue>(from: &T, to: &T, progress: f32) -> T {
+    T::interpolated(from, to, progress, &sizing(), current_color().into())
+  }
+
+  /// Sets `property` of `style` to the value `progress` of the way between `from` and `to`.
+  fn apply(
+    style: &mut ComputedStyle,
+    from: &ComputedStyle,
+    to: &ComputedStyle,
+    property: LonghandId,
+    progress: f32,
+  ) {
+    style.apply_interpolated_properties(
+      from,
+      to,
+      &[property].into_iter().collect(),
+      progress,
+      &sizing(),
+      current_color().into(),
+    );
+  }
+
   #[test]
   fn stylesheet_animation_interpolates_corner_shape() {
     let stylesheet = StyleSheet::parse(
-      r#"
-      @keyframes morph {
-        from { corner-shape: squircle; }
-        to { corner-shape: bevel; }
-      }
-      "#,
+      "@keyframes morph { from { corner-shape: squircle } to { corner-shape: bevel } }",
     )
     .unwrap();
 
-    let style = ComputedStyle {
-      misc1_data: Rc::new(Stamped::new(StyleMisc1Data {
-        animation_name: AnimationNames::from_css_str("morph").unwrap(),
-        animation_duration: AnimationDurations::from_css_str("1000ms").unwrap(),
-        animation_timing_function: AnimationTimingFunctions::from_css_str("linear").unwrap(),
-        animation_fill_mode: AnimationFillModes::from_css_str("both").unwrap(),
-        ..Default::default()
-      })),
-      ..Default::default()
-    };
+    let style = styled(|style| {
+      style.misc1_data_mut().animation_name = AnimationNames::from_css_str("morph").unwrap();
+      style.misc1_data_mut().animation_duration =
+        AnimationDurations::from_css_str("1000ms").unwrap();
+      style.misc1_data_mut().animation_timing_function =
+        AnimationTimingFunctions::from_css_str("linear").unwrap();
+      style.misc1_data_mut().animation_fill_mode =
+        AnimationFillModes::from_css_str("both").unwrap();
+    });
 
     let at = |time: u64| {
       animate(style.clone(), &stylesheet, time)
@@ -750,16 +774,13 @@ mod tests {
   fn a_start_step_jumps_at_the_first_keyframe() {
     let stylesheet =
       StyleSheet::parse("@keyframes fade { from { opacity: 0 } to { opacity: 1 } }").unwrap();
-    let style = ComputedStyle {
-      misc1_data: Rc::new(Stamped::new(StyleMisc1Data {
-        animation_name: AnimationNames::from_css_str("fade").unwrap(),
-        animation_duration: AnimationDurations::from_css_str("1000ms").unwrap(),
-        animation_timing_function: AnimationTimingFunctions::from_css_str("steps(2, start)")
-          .unwrap(),
-        ..Default::default()
-      })),
-      ..Default::default()
-    };
+    let style = styled(|style| {
+      style.misc1_data_mut().animation_name = AnimationNames::from_css_str("fade").unwrap();
+      style.misc1_data_mut().animation_duration =
+        AnimationDurations::from_css_str("1000ms").unwrap();
+      style.misc1_data_mut().animation_timing_function =
+        AnimationTimingFunctions::from_css_str("steps(2, start)").unwrap();
+    });
     let animated = animate(style, &stylesheet, 0);
 
     assert_eq!(animated.svg_data.opacity.0, 0.5);
@@ -820,15 +841,13 @@ mod tests {
   /// A linear 1000ms animation of `keyframes` on a default style.
   fn linear_animation(keyframes: &str) -> (ComputedStyle, StyleSheet) {
     let stylesheet = StyleSheet::parse(&format!("@keyframes k {{ {keyframes} }}")).unwrap();
-    let style = ComputedStyle {
-      misc1_data: Rc::new(Stamped::new(StyleMisc1Data {
-        animation_name: AnimationNames::from_css_str("k").unwrap(),
-        animation_duration: AnimationDurations::from_css_str("1000ms").unwrap(),
-        animation_timing_function: AnimationTimingFunctions::from_css_str("linear").unwrap(),
-        ..Default::default()
-      })),
-      ..Default::default()
-    };
+    let style = styled(|style| {
+      style.misc1_data_mut().animation_name = AnimationNames::from_css_str("k").unwrap();
+      style.misc1_data_mut().animation_duration =
+        AnimationDurations::from_css_str("1000ms").unwrap();
+      style.misc1_data_mut().animation_timing_function =
+        AnimationTimingFunctions::from_css_str("linear").unwrap();
+    });
 
     (style, stylesheet)
   }
@@ -870,15 +889,13 @@ mod tests {
   /// Tailwind's theme.css `@keyframes spin { to { transform: rotate(360deg) } }`.
   #[test]
   fn tailwind_spin_turns_once_a_second() {
-    let style = ComputedStyle {
-      misc1_data: Rc::new(Stamped::new(StyleMisc1Data {
-        animation_name: AnimationNames::from_css_str("spin").unwrap(),
-        animation_duration: AnimationDurations::from_css_str("1000ms").unwrap(),
-        animation_timing_function: AnimationTimingFunctions::from_css_str("linear").unwrap(),
-        ..Default::default()
-      })),
-      ..Default::default()
-    };
+    let style = styled(|style| {
+      style.misc1_data_mut().animation_name = AnimationNames::from_css_str("spin").unwrap();
+      style.misc1_data_mut().animation_duration =
+        AnimationDurations::from_css_str("1000ms").unwrap();
+      style.misc1_data_mut().animation_timing_function =
+        AnimationTimingFunctions::from_css_str("linear").unwrap();
+    });
     let at = |time| {
       animate(style.clone(), &StyleSheet::default(), time)
         .svg_data
@@ -949,24 +966,17 @@ mod tests {
 
   #[test]
   fn animatable_default_flips_at_half_progress() {
-    let target = ComputedValue::interpolated(
-      &Dummy(3),
-      &Dummy(7),
-      0.25,
-      &sizing(),
-      current_color().into(),
-    );
+    let target = blend(&Dummy(3), &Dummy(7), 0.25);
     assert_eq!(target, Dummy(3));
 
-    let target =
-      ComputedValue::interpolated(&Dummy(3), &Dummy(7), 0.5, &sizing(), current_color().into());
+    let target = blend(&Dummy(3), &Dummy(7), 0.5);
     assert_eq!(target, Dummy(7));
   }
 
   #[test]
   fn animation_keyword_lists_remain_discrete() {
     fn interpolate<T: ComputedValue>(from: T, to: T, progress: f32) -> T {
-      ComputedValue::interpolated(&from, &to, progress, &sizing(), current_color().into())
+      blend(&from, &to, progress)
     }
 
     macro_rules! assert_discrete_list {
@@ -1015,7 +1025,7 @@ mod tests {
   fn blend_modes_repeat_to_lcm() {
     let from: BlendModes = Box::from([BlendMode::Normal, BlendMode::Multiply]);
     let to: BlendModes = Box::from([BlendMode::Screen, BlendMode::Overlay, BlendMode::Darken]);
-    let value = ComputedValue::interpolated(&from, &to, 0.5, &sizing(), current_color().into());
+    let value = blend(&from, &to, 0.5);
 
     assert_eq!(
       value.as_ref(),
@@ -1032,13 +1042,7 @@ mod tests {
 
   #[test]
   fn length_interpolates_continuously() {
-    let target = ComputedValue::interpolated(
-      &Length::Px(10.0),
-      &Length::Px(30.0),
-      0.25,
-      &sizing(),
-      current_color().into(),
-    );
+    let target = blend(&Length::Px(10.0), &Length::Px(30.0), 0.25);
     assert_eq!(target, Length::Px(15.0));
   }
 
@@ -1074,28 +1078,16 @@ mod tests {
 
   #[test]
   fn an_option_without_a_missing_value_flips_halfway() {
-    let target = ComputedValue::interpolated(
-      &Some(BorderStyle::Dashed),
-      &None,
-      0.25,
-      &sizing(),
-      current_color().into(),
-    );
+    let target = blend(&Some(BorderStyle::Dashed), &None, 0.25);
     assert_eq!(target, Some(BorderStyle::Dashed));
 
-    let target = ComputedValue::interpolated(
-      &Some(BorderStyle::Dashed),
-      &None,
-      0.75,
-      &sizing(),
-      current_color().into(),
-    );
+    let target = blend(&Some(BorderStyle::Dashed), &None, 0.75);
     assert_eq!(target, None);
   }
 
   #[test]
   fn background_position_interpolates_components() {
-    let target = ComputedValue::interpolated(
+    let target = blend(
       &PositionValue(SpacePair::from_pair(
         PositionComponent::KeywordX(PositionKeywordX::Left),
         PositionComponent::KeywordY(PositionKeywordY::Top),
@@ -1105,8 +1097,6 @@ mod tests {
         PositionComponent::KeywordY(PositionKeywordY::Bottom),
       )),
       0.5,
-      &sizing(),
-      current_color().into(),
     );
 
     assert_eq!(
@@ -1120,51 +1110,31 @@ mod tests {
 
   #[test]
   fn border_radius_interpolates_via_container_impls() {
-    let target = ComputedValue::interpolated(
-      &BorderRadius::from(4.0),
-      &BorderRadius::from(12.0),
-      0.5,
-      &sizing(),
-      current_color().into(),
-    );
+    let target = blend(&BorderRadius::from(4.0), &BorderRadius::from(12.0), 0.5);
 
     assert_eq!(target, BorderRadius::from(8.0));
   }
 
   #[test]
   fn percentage_number_interpolates() {
-    let target = ComputedValue::interpolated(
-      &PercentageNumber(0.2),
-      &PercentageNumber(0.6),
-      0.5,
-      &sizing(),
-      current_color().into(),
-    );
+    let target = blend(&PercentageNumber(0.2), &PercentageNumber(0.6), 0.5);
 
     assert!((target.0 - 0.4).abs() < f32::EPSILON);
   }
 
   #[test]
   fn option_angle_interpolates_inner_angle() {
-    let target = ComputedValue::interpolated(
-      &Some(Angle::new(0.0)),
-      &Some(Angle::new(90.0)),
-      0.5,
-      &sizing(),
-      current_color().into(),
-    );
+    let target = blend(&Some(Angle::new(0.0)), &Some(Angle::new(90.0)), 0.5);
 
     assert_eq!(target, Some(Angle::new(45.0)));
   }
 
   #[test]
   fn scale_interpolates_from_none_as_identity() {
-    let target = ComputedValue::interpolated(
+    let target = blend(
       &None,
       &Some(SpacePair::from_single(PercentageNumber(2.0))),
       0.5,
-      &sizing(),
-      current_color().into(),
     );
 
     assert_eq!(target, Some(SpacePair::from_single(PercentageNumber(1.5))));
@@ -1172,8 +1142,7 @@ mod tests {
 
   #[test]
   fn aspect_ratio_interpolates_the_logarithms_of_its_ratios() {
-    let halfway =
-      |from, to| ComputedValue::interpolated(&from, &to, 0.5, &sizing(), current_color().into());
+    let halfway = |from, to| blend(&from, &to, 0.5);
 
     assert_matches!(
       halfway(AspectRatio::Ratio(1.0), AspectRatio::Ratio(4.0)),
@@ -1187,12 +1156,10 @@ mod tests {
 
   #[test]
   fn font_stretch_interpolates_percentages() {
-    let target = ComputedValue::interpolated(
+    let target = blend(
       &FontStretch::from_percentage(0.75),
       &FontStretch::from_percentage(1.25),
       0.5,
-      &sizing(),
-      current_color().into(),
     );
 
     assert!((target.percentage() - 1.0).abs() < f32::EPSILON);
@@ -1200,25 +1167,17 @@ mod tests {
 
   #[test]
   fn font_weight_interpolates_numeric_values() {
-    let target = ComputedValue::interpolated(
-      &FontWeight::from(400.0),
-      &FontWeight::from(700.0),
-      0.5,
-      &sizing(),
-      current_color().into(),
-    );
+    let target = blend(&FontWeight::from(400.0), &FontWeight::from(700.0), 0.5);
 
     assert!((target.value() - 550.0).abs() < f32::EPSILON);
   }
 
   #[test]
   fn text_decoration_thickness_interpolates_lengths() {
-    let target = ComputedValue::interpolated(
+    let target = blend(
       &TextDecorationThickness::Length(Length::Px(2.0)),
       &TextDecorationThickness::Length(Length::Px(10.0)),
       0.25,
-      &sizing(),
-      current_color().into(),
     );
 
     assert_eq!(target, TextDecorationThickness::Length(Length::Px(4.0)));
@@ -1226,25 +1185,17 @@ mod tests {
 
   #[test]
   fn flex_grow_interpolates_numeric_values() {
-    let target = ComputedValue::interpolated(
-      &FlexGrow(1.0),
-      &FlexGrow(3.0),
-      0.5,
-      &sizing(),
-      current_color().into(),
-    );
+    let target = blend(&FlexGrow(1.0), &FlexGrow(3.0), 0.5);
 
     assert!((target.0 - 2.0).abs() < f32::EPSILON);
   }
 
   #[test]
   fn transform_translate_interpolates_lengths() {
-    let target = ComputedValue::interpolated(
+    let target = blend(
       &Transform::Translate(Length::Px(0.0), Length::Px(10.0)),
       &Transform::Translate(Length::Px(20.0), Length::Px(30.0)),
       0.5,
-      &sizing(),
-      current_color().into(),
     );
 
     assert_eq!(
@@ -1273,7 +1224,7 @@ mod tests {
 
   #[test]
   fn background_size_interpolates_explicit_lengths() {
-    let target = ComputedValue::interpolated(
+    let target = blend(
       &BackgroundSize::Explicit {
         width: Length::Px(10.0),
         height: Length::Px(20.0),
@@ -1283,8 +1234,6 @@ mod tests {
         height: Length::Px(60.0),
       },
       0.5,
-      &sizing(),
-      current_color().into(),
     );
 
     assert_eq!(
@@ -1298,7 +1247,7 @@ mod tests {
 
   #[test]
   fn box_shadow_interpolates_lengths_and_color() {
-    let target = ComputedValue::interpolated(
+    let target = blend(
       &BoxShadow {
         inset: false,
         offset_x: Length::Px(0.0),
@@ -1316,8 +1265,6 @@ mod tests {
         color: ColorInput::from(Color([200, 100, 50, 255])),
       },
       0.5,
-      &sizing(),
-      current_color().into(),
     );
 
     assert_eq!(
@@ -1335,7 +1282,7 @@ mod tests {
 
   #[test]
   fn text_shadow_interpolates_lengths_and_color() {
-    let target = ComputedValue::interpolated(
+    let target = blend(
       &TextShadow {
         offset_x: Length::Px(0.0),
         offset_y: Length::Px(10.0),
@@ -1349,8 +1296,6 @@ mod tests {
         color: ColorInput::from(Color([200, 100, 50, 255])),
       },
       0.5,
-      &sizing(),
-      current_color().into(),
     );
 
     assert_eq!(
@@ -1366,12 +1311,10 @@ mod tests {
 
   #[test]
   fn filter_blur_interpolates_lengths() {
-    let target = ComputedValue::interpolated(
+    let target = blend(
       &Filter::Blur(Length::Px(4.0)),
       &Filter::Blur(Length::Px(12.0)),
       0.5,
-      &sizing(),
-      current_color().into(),
     );
 
     assert_eq!(target, Filter::Blur(Length::Px(8.0)));
@@ -1514,12 +1457,10 @@ mod tests {
 
   #[test]
   fn vec_animates_pairwise() {
-    let values = ComputedValue::interpolated(
+    let values = blend(
       &vec![Length::Px(0.0), Length::Px(10.0)],
       &vec![Length::Px(20.0), Length::Px(30.0)],
       0.5,
-      &sizing(),
-      current_color().into(),
     );
 
     assert_eq!(values, vec![Length::Px(10.0), Length::Px(20.0)]);
@@ -1527,7 +1468,7 @@ mod tests {
 
   #[test]
   fn boxed_background_lists_animate_repeatable_lists_to_lcm_length() {
-    let values: Box<[BackgroundSize]> = ComputedValue::interpolated(
+    let values: Box<[BackgroundSize]> = blend(
       &[BackgroundSize::Explicit {
         width: Length::Px(10.0),
         height: Length::Px(20.0),
@@ -1545,8 +1486,6 @@ mod tests {
       ]
       .into(),
       0.5,
-      &sizing(),
-      current_color().into(),
     );
 
     assert_eq!(
@@ -1567,12 +1506,10 @@ mod tests {
 
   #[test]
   fn boxed_transform_lists_pad_to_longest_with_neutral_values() {
-    let values: Box<[Transform]> = ComputedValue::interpolated(
+    let values: Box<[Transform]> = blend(
       &[Transform::Scale(1.0, 1.0)].into(),
       &[Transform::Scale(2.0, 2.0), Transform::Scale(4.0, 4.0)].into(),
       0.5,
-      &sizing(),
-      current_color().into(),
     );
 
     assert_eq!(
@@ -1583,40 +1520,20 @@ mod tests {
 
   #[test]
   fn apply_interpolated_properties_only_updates_masked_fields() {
-    let mut base_style = ComputedStyle {
-      box_data: Rc::new(Stamped::new(StyleBoxData {
-        width: Length::Px(10.0).into(),
-        height: Length::Px(20.0).into(),
-        ..Default::default()
-      })),
-      ..ComputedStyle::default()
-    };
-    let from = ComputedStyle {
-      box_data: Rc::new(Stamped::new(StyleBoxData {
-        width: Length::Px(10.0).into(),
-        height: Length::Px(100.0).into(),
-        ..Default::default()
-      })),
-      ..ComputedStyle::default()
-    };
-    let to = ComputedStyle {
-      box_data: Rc::new(Stamped::new(StyleBoxData {
-        width: Length::Px(30.0).into(),
-        height: Length::Px(200.0).into(),
-        ..Default::default()
-      })),
-      ..ComputedStyle::default()
-    };
-    let animated_properties: PropertyMask = [LonghandId::Width].into_iter().collect();
+    let mut base_style = styled(|style| {
+      style.box_data_mut().width = Length::Px(10.0).into();
+      style.box_data_mut().height = Length::Px(20.0).into();
+    });
+    let from = styled(|style| {
+      style.box_data_mut().width = Length::Px(10.0).into();
+      style.box_data_mut().height = Length::Px(100.0).into();
+    });
+    let to = styled(|style| {
+      style.box_data_mut().width = Length::Px(30.0).into();
+      style.box_data_mut().height = Length::Px(200.0).into();
+    });
 
-    base_style.apply_interpolated_properties(
-      &from,
-      &to,
-      &animated_properties,
-      0.5,
-      &sizing(),
-      current_color().into(),
-    );
+    apply(&mut base_style, &from, &to, LonghandId::Width, 0.5);
 
     assert_eq!(base_style.box_data.width, Length::Px(20.0).into());
     assert_eq!(base_style.box_data.height, Length::Px(20.0).into());
@@ -1626,12 +1543,10 @@ mod tests {
   /// `calc(10% - 100px)` at a 200px basis takes part as -80px, and the result clamps at 0.
   #[test]
   fn a_non_negative_length_interpolates_unclamped_then_clamps() {
-    let padding = |padding_left: Length| ComputedStyle {
-      box_data: Rc::new(Stamped::new(StyleBoxData {
-        padding_left,
-        ..Default::default()
-      })),
-      ..ComputedStyle::default()
+    let padding = |padding_left: Length| {
+      styled(|style| {
+        style.box_data_mut().padding_left = padding_left;
+      })
     };
     let Some(Some(negative)) = Length::from_css_str("calc(10% - 100px)")
       .ok()
@@ -1639,18 +1554,10 @@ mod tests {
     else {
       panic!("calc(10% - 100px) did not parse");
     };
-    let animated_properties: PropertyMask = [LonghandId::PaddingLeft].into_iter().collect();
     let interpolated = |from: &ComputedStyle, to: &ComputedStyle, progress: f32| {
       let mut style = ComputedStyle::default();
 
-      style.apply_interpolated_properties(
-        from,
-        to,
-        &animated_properties,
-        progress,
-        &sizing(),
-        current_color().into(),
-      );
+      apply(&mut style, from, to, LonghandId::PaddingLeft, progress);
       style.box_data.padding_left.clone()
     };
 
@@ -1670,23 +1577,11 @@ mod tests {
   fn apply_interpolated_properties_interpolates_rotate_from_implicit_none() {
     let mut base_style = ComputedStyle::default();
     let from = ComputedStyle::default();
-    let to = ComputedStyle {
-      misc3_data: Rc::new(Stamped::new(StyleMisc3Data {
-        rotate: Some(Angle::new(45.0)),
-        ..Default::default()
-      })),
-      ..ComputedStyle::default()
-    };
-    let animated_properties: PropertyMask = [LonghandId::Rotate].into_iter().collect();
+    let to = styled(|style| {
+      style.misc3_data_mut().rotate = Some(Angle::new(45.0));
+    });
 
-    base_style.apply_interpolated_properties(
-      &from,
-      &to,
-      &animated_properties,
-      0.5,
-      &sizing(),
-      current_color().into(),
-    );
+    apply(&mut base_style, &from, &to, LonghandId::Rotate, 0.5);
 
     assert_eq!(base_style.misc3_data.rotate, Some(Angle::new(22.5)));
   }
@@ -1695,23 +1590,11 @@ mod tests {
   fn apply_interpolated_properties_interpolates_flex_grow_from_implicit_zero() {
     let mut base_style = ComputedStyle::default();
     let from = ComputedStyle::default();
-    let to = ComputedStyle {
-      misc1_data: Rc::new(Stamped::new(StyleMisc1Data {
-        flex_grow: Some(FlexGrow(4.0)),
-        ..Default::default()
-      })),
-      ..ComputedStyle::default()
-    };
-    let animated_properties: PropertyMask = [LonghandId::FlexGrow].into_iter().collect();
+    let to = styled(|style| {
+      style.misc1_data_mut().flex_grow = Some(FlexGrow(4.0));
+    });
 
-    base_style.apply_interpolated_properties(
-      &from,
-      &to,
-      &animated_properties,
-      0.5,
-      &sizing(),
-      current_color().into(),
-    );
+    apply(&mut base_style, &from, &to, LonghandId::FlexGrow, 0.5);
 
     assert_eq!(base_style.misc1_data.flex_grow, Some(FlexGrow(2.0)));
   }
@@ -1720,23 +1603,11 @@ mod tests {
   fn apply_interpolated_properties_interpolates_flex_shrink_from_implicit_one() {
     let mut base_style = ComputedStyle::default();
     let from = ComputedStyle::default();
-    let to = ComputedStyle {
-      misc2_data: Rc::new(Stamped::new(StyleMisc2Data {
-        flex_shrink: Some(FlexGrow(3.0)),
-        ..Default::default()
-      })),
-      ..ComputedStyle::default()
-    };
-    let animated_properties: PropertyMask = [LonghandId::FlexShrink].into_iter().collect();
+    let to = styled(|style| {
+      style.misc2_data_mut().flex_shrink = Some(FlexGrow(3.0));
+    });
 
-    base_style.apply_interpolated_properties(
-      &from,
-      &to,
-      &animated_properties,
-      0.5,
-      &sizing(),
-      current_color().into(),
-    );
+    apply(&mut base_style, &from, &to, LonghandId::FlexShrink, 0.5);
 
     assert_eq!(base_style.misc2_data.flex_shrink, Some(FlexGrow(2.0)));
   }
@@ -1745,24 +1616,17 @@ mod tests {
   fn apply_interpolated_properties_interpolates_text_stroke_width_from_implicit_zero() {
     let mut base_style = ComputedStyle::default();
     let from = ComputedStyle::default();
-    let to = ComputedStyle {
-      misc_inherited1_data: Rc::new(Stamped::new(StyleMiscInherited1Data {
-        webkit_text_stroke_width: Some(Length::Px(6.0)),
-        ..Default::default()
-      })),
-      ..ComputedStyle::default()
-    };
-    let animated_properties: PropertyMask =
-      [LonghandId::WebkitTextStrokeWidth].into_iter().collect();
+    let to = styled(|style| {
+      style.misc_inherited1_data_mut().webkit_text_stroke_width = Some(Length::Px(6.0));
+    });
 
     for (progress, expected) in [(0.5, 3.0), (-0.5, 0.0)] {
-      base_style.apply_interpolated_properties(
+      apply(
+        &mut base_style,
         &from,
         &to,
-        &animated_properties,
+        LonghandId::WebkitTextStrokeWidth,
         progress,
-        &sizing(),
-        current_color().into(),
       );
 
       assert_eq!(
@@ -1776,23 +1640,17 @@ mod tests {
   fn apply_interpolated_properties_interpolates_text_stroke_color_from_current_color() {
     let mut base_style = ComputedStyle::default();
     let from = ComputedStyle::default();
-    let to = ComputedStyle {
-      misc_inherited1_data: Rc::new(Stamped::new(StyleMiscInherited1Data {
-        webkit_text_stroke_color: Some(ColorInput::from(Color([110, 120, 130, 255]))),
-        ..Default::default()
-      })),
-      ..ComputedStyle::default()
-    };
-    let animated_properties: PropertyMask =
-      [LonghandId::WebkitTextStrokeColor].into_iter().collect();
+    let to = styled(|style| {
+      style.misc_inherited1_data_mut().webkit_text_stroke_color =
+        Some(ColorInput::from(Color([110, 120, 130, 255])));
+    });
 
-    base_style.apply_interpolated_properties(
+    apply(
+      &mut base_style,
       &from,
       &to,
-      &animated_properties,
+      LonghandId::WebkitTextStrokeColor,
       0.5,
-      &sizing(),
-      current_color().into(),
     );
 
     assert_eq!(
@@ -1804,33 +1662,21 @@ mod tests {
   #[test]
   fn apply_interpolated_properties_interpolates_text_fill_color_from_style_color() {
     let mut base_style = ComputedStyle::default();
-    let from = ComputedStyle {
-      inherited_data: Rc::new(Stamped::new(StyleInheritedData {
-        color: ColorInput::from(Color([20, 40, 60, 255])),
-        ..Default::default()
-      })),
-      ..ComputedStyle::default()
-    };
-    let to = ComputedStyle {
-      inherited_data: Rc::new(Stamped::new(StyleInheritedData {
-        color: ColorInput::from(Color([20, 40, 60, 255])),
-        ..Default::default()
-      })),
-      misc_inherited1_data: Rc::new(Stamped::new(StyleMiscInherited1Data {
-        webkit_text_fill_color: Some(ColorInput::from(Color([120, 140, 160, 255]))),
-        ..Default::default()
-      })),
-      ..ComputedStyle::default()
-    };
-    let animated_properties: PropertyMask = [LonghandId::WebkitTextFillColor].into_iter().collect();
+    let from = styled(|style| {
+      style.inherited_data_mut().color = ColorInput::from(Color([20, 40, 60, 255]));
+    });
+    let to = styled(|style| {
+      style.inherited_data_mut().color = ColorInput::from(Color([20, 40, 60, 255]));
+      style.misc_inherited1_data_mut().webkit_text_fill_color =
+        Some(ColorInput::from(Color([120, 140, 160, 255])));
+    });
 
-    base_style.apply_interpolated_properties(
+    apply(
+      &mut base_style,
       &from,
       &to,
-      &animated_properties,
+      LonghandId::WebkitTextFillColor,
       0.5,
-      &sizing(),
-      current_color().into(),
     );
 
     assert_eq!(
@@ -1852,12 +1698,12 @@ mod tests {
       hanging: true,
     };
 
-    let target = ComputedValue::interpolated(&from, &to, 0.25, &sizing(), current_color().into());
+    let target = blend(&from, &to, 0.25);
     assert_eq!(target.amount, Length::Px(15.0));
     assert!(!target.each_line);
     assert!(!target.hanging);
 
-    let target = ComputedValue::interpolated(&from, &to, 0.75, &sizing(), current_color().into());
+    let target = blend(&from, &to, 0.75);
     assert_eq!(target.amount, Length::Px(25.0));
     assert!(target.each_line);
     assert!(target.hanging);
