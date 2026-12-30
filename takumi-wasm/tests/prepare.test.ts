@@ -25,6 +25,19 @@ describe("prepare", () => {
     expect(await renderer.render(prepared)).toEqual(direct);
   });
 
+  test("renders a prepared document after its first renderer is freed", async () => {
+    const owner = new Renderer();
+    const data = () => Bun.file("../assets/fonts/geist/Geist[wght].woff2").arrayBuffer();
+    const prepared = await owner.prepare("<p>Hi</p>", {
+      width: 40,
+      height: 20,
+      fonts: [{ name: "Geist", key: "geist", cache: "none", data }],
+    });
+    owner.free();
+
+    expect((await renderer.render(prepared, { format: "raw" })).length).toBe(40 * 20 * 4);
+  });
+
   test("measures what it laid out", async () => {
     const prepared = await renderer.prepare("<p>hi</p>", { width: 40, height: 20 });
 

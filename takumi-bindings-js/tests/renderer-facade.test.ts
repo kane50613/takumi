@@ -1054,3 +1054,57 @@ describe("a render's warnings", () => {
     expect(warnings()).toEqual([message, message]);
   });
 });
+
+test('a font with cache: "none" leaves with a document nobody renders', async () => {
+  const { fonts, held } = fontBackend();
+  const prepare = async (key: string) => {
+    await prepareSource(
+      fonts,
+      textNode("a"),
+      {},
+      { fonts: [{ key, name: "Brand", cache: "none", data: async () => bytes() }] },
+      () => ({ images: [], fonts: [] }),
+    );
+  };
+
+  for (let index = 0; index < 20; index++) {
+    await prepare(`brand-${index}`);
+  }
+
+  for (let round = 0; round < 20 && held.size > 2; round++) {
+    Bun.gc(true);
+    await Bun.sleep(1);
+  }
+
+  // The collector may still see the last document on the stack.
+  expect(held.size).toBeLessThanOrEqual(2);
+});
+
+describe('a font with cache: "none" prepared by one renderer and rendered by another', () => {
+  test("leaves both once the render settles", async () => {
+    const owner = fontBackend();
+    const other = fontBackend();
+    const font: FontLoader = {
+      key: "brand",
+      name: "Brand",
+      cache: "none",
+      data: async () => bytes(),
+    };
+    const prepared = await prepareSource(
+      owner.fonts,
+      textNode("a"),
+      {},
+      { fonts: [font] },
+      () => ({ images: [], fonts: [] }),
+    );
+
+    expect(owner.held.has("brand")).toBe(true);
+
+    await renderPrepared(other.fonts, prepared, {}, () => {
+      expect(other.held.has("brand")).toBe(true);
+    });
+
+    expect(owner.held.has("brand")).toBe(false);
+    expect(other.held.has("brand")).toBe(false);
+  });
+});

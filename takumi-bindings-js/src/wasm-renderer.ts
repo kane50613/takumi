@@ -228,6 +228,7 @@ export class WasmRenderer<
   /** Releases the underlying wasm memory. */
   free(): void {
     this.freed = true;
+    this.bound?.fonts.dispose();
     this.bound?.inner.free?.();
     this.bound = undefined;
   }

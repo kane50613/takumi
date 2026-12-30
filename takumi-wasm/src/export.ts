@@ -74,6 +74,7 @@ export class Renderer extends ImageRenderer<Uint8Array<ArrayBuffer>, RendererInt
   }
   /** Releases the underlying wasm renderer's memory. */
   free(): void {
+    this.fonts.dispose();
     this.inner.free();
   }
 
