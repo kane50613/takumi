@@ -4,7 +4,7 @@
 
 use std::ops::Range;
 
-use takumi_core::geometry::{Rect, Size};
+use takumi_core::geometry::{Placement, Rect, Size};
 
 /// An integer rect, `SkIRect`.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -98,9 +98,10 @@ pub(super) const fn snap_alpha(alpha: u8) -> u8 {
   }
 }
 
-/// A `size` mask at the origin. Writes outside it are dropped.
+/// A window into the scan's coordinate system. Writes outside it are dropped.
 pub(super) struct Target {
   pub(super) mask: Vec<u8>,
+  pub(super) origin: (i32, i32),
   pub(super) size: Size<i32>,
   /// Whether the path is small enough for `MaskAdditiveBlitter`, which adds to the mask itself.
   /// Otherwise a row is summed first, and its snapped alphas replace what the mask holds.
@@ -113,8 +114,10 @@ pub(super) struct Target {
 }
 
 impl Target {
-  pub(super) fn new(size: Size<u32>) -> Self {
+  pub(super) fn new(region: Placement) -> Self {
+    let size = Size::new(region.width, region.height);
     Self {
+      origin: (region.left, region.top),
       mask: vec![0; size.width as usize * size.height as usize],
       size: size.map(|side| side as i32),
       small: true,
@@ -127,9 +130,9 @@ impl Target {
 
   /// Chooses how coverage adds up for a path with `bounds`, `MaskAdditiveBlitter::CanHandleRect`.
   pub(super) fn begin(&mut self, bounds: IntBounds) {
-    let right = bounds.right.clamp(0, self.size.width);
+    let right = (bounds.right - self.origin.0).clamp(0, self.size.width);
 
-    self.sides = (bounds.left.clamp(0, right), right);
+    self.sides = ((bounds.left - self.origin.0).clamp(0, right), right);
     let stride = (i64::from(bounds.width()) + 3) & !3;
 
     self.small = bounds.width() <= 32 && stride * i64::from(bounds.height()) <= 1024;
@@ -278,10 +281,12 @@ impl Target {
     write: fn(&mut Self, i32, i32, i32, u8),
     alpha: impl Fn(usize, usize) -> u8,
   ) {
+    let columns = columns.map(|(x, len)| (x - self.origin.0, len));
     for (row, (top, height)) in rows.into_iter().enumerate() {
       let write = if row == 1 { Self::store } else { write };
 
-      for y in top..top + height {
+      let top = top - self.origin.1;
+      for y in top.max(0)..(top + height).min(self.size.height) {
         for (column, (x, len)) in columns.into_iter().enumerate() {
           if len > 0 {
             write(self, x, y, len, alpha(column, row));

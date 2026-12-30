@@ -18,7 +18,7 @@ pub(crate) use composite::{Fill, Paint};
 pub(crate) use gradient::{GradientRows, GradientTile};
 use mask::MaskStackEntry;
 pub(crate) use mask::{
-  CanvasViewport, MaskView, NodeMask, PlacedMask, alpha_mask, clip_alpha, cull_bounds,
+  CanvasViewport, MaskRegion, MaskView, NodeMask, PlacedMask, alpha_mask, clip_alpha, cull_bounds,
   render_aliased_mask, render_mask, render_rect_mask, union_alpha_masks,
 };
 pub(crate) use paint_source::{PaddedTile, PaintSource};

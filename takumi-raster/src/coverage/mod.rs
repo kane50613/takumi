@@ -13,7 +13,7 @@ mod scan;
 mod segments;
 mod target;
 
-use crate::style::FillRule;
+use crate::{CanvasViewport, placement_overlap, style::FillRule};
 use takumi_core::{
   geometry::{CoverageMask, Placement, Rect, Size},
   path::Path,
@@ -58,7 +58,21 @@ const MAX_TILE: u32 = 8192 - 1;
 
 /// The coverage of `path` over a `size` mask at the origin, filled by `fill_rule`.
 pub(crate) fn fill_path(path: &Path, fill_rule: FillRule, size: Size<u32>) -> Vec<u8> {
-  tiled(path, size, &|path, size| {
+  fill_path_region(path, fill_rule, size, full(size))
+}
+
+fn full(size: Size<u32>) -> Placement {
+  CanvasViewport::local(size).placement()
+}
+
+/// Keep the original tile grid and scan bounds. Clipping edges before the scan changes their coverage.
+pub(crate) fn fill_path_region(
+  path: &Path,
+  fill_rule: FillRule,
+  size: Size<u32>,
+  region: Placement,
+) -> Vec<u8> {
+  tiled(path, size, region, |path, size, region| {
     let mask_bounds = IntBounds::of_size(size);
     let ir = IntBounds::round_out(path.bounds());
     let fits = |bounds: IntBounds| mask_bounds.contains(bounds);
@@ -78,7 +92,7 @@ pub(crate) fn fill_path(path: &Path, fill_rule: FillRule, size: Size<u32>) -> Ve
       mask_bounds
     };
     let clipped_ir = ir.intersect(clip);
-    let mut target = Target::new(size);
+    let mut target = Target::new(region);
 
     // A tile holds the bounds within `rect_overflows_short_shift`, so the scan never falls back
     // to an aliased fill.
@@ -93,7 +107,7 @@ pub(crate) fn fill_path(path: &Path, fill_rule: FillRule, size: Size<u32>) -> Ve
 /// The coverage of `path` over a `size` mask at the origin without anti-aliasing, as
 /// `SkScan::FillPath` fills it.
 pub(crate) fn fill_path_aliased(path: &Path, fill_rule: FillRule, size: Size<u32>) -> Vec<u8> {
-  tiled(path, size, &|path, size| {
+  tiled(path, size, full(size), |path, size, _| {
     let mut mask = vec![0; size.width as usize * size.height as usize];
 
     aliased::fill_path(path, fill_rule, IntBounds::of_size(size), &mut mask);
@@ -105,20 +119,31 @@ pub(crate) fn fill_path_aliased(path: &Path, fill_rule: FillRule, size: Size<u32
 /// The coverage `fill` gives `path` over a `size` mask, filled tile by tile, each at most
 /// [`MAX_TILE`] wide and tall with `path` translated to its origin, as `SkDrawTiler` draws into a
 /// large device. Approximate: Skia tiles the device from the draw's bounds, and this tiles the mask.
-fn tiled(path: &Path, size: Size<u32>, fill: &dyn Fn(&Path, Size<u32>) -> Vec<u8>) -> Vec<u8> {
+fn tiled(
+  path: &Path,
+  size: Size<u32>,
+  region: Placement,
+  fill: impl Fn(&Path, Size<u32>, Placement) -> Vec<u8>,
+) -> Vec<u8> {
   if size.width <= MAX_TILE && size.height <= MAX_TILE {
-    return fill(path, size);
+    return fill(path, size, region);
   }
 
-  let width = size.width as usize;
-  let mut mask = vec![0; width * size.height as usize];
+  let width = region.width as usize;
+  let mut mask = vec![0; width * region.height as usize];
 
-  for top in (0..size.height).step_by(MAX_TILE as usize) {
-    for left in (0..size.width).step_by(MAX_TILE as usize) {
+  let tile_start = |v: i32| v as u32 / MAX_TILE * MAX_TILE;
+  for top in (tile_start(region.top)..region.bottom() as u32).step_by(MAX_TILE as usize) {
+    for left in (tile_start(region.left)..region.right() as u32).step_by(MAX_TILE as usize) {
       let tile = Size {
         width: (size.width - left).min(MAX_TILE),
         height: (size.height - top).min(MAX_TILE),
       };
+      let Some(overlap) = placement_overlap(full(tile).translate(left as i32, top as i32), region)
+      else {
+        continue;
+      };
+      let window = overlap.placement.translate(-(left as i32), -(top as i32));
       let Some(local) = path
         .clone()
         .transform(Affine::translation(-(left as f32), -(top as f32)))
@@ -126,11 +151,11 @@ fn tiled(path: &Path, size: Size<u32>, fill: &dyn Fn(&Path, Size<u32>) -> Vec<u8
         continue;
       };
 
-      for (row, line) in fill(&local, tile)
-        .chunks_exact(tile.width as usize)
+      for (row, line) in fill(&local, tile, window)
+        .chunks_exact(window.width as usize)
         .enumerate()
       {
-        let start = (top as usize + row) * width + left as usize;
+        let start = (overlap.rhs_offset.y as usize + row) * width + overlap.rhs_offset.x as usize;
 
         mask[start..start + line.len()].copy_from_slice(line);
       }
@@ -148,7 +173,7 @@ pub(crate) fn fill_rect(rect: [f32; 4], size: Size<u32>) -> Option<Vec<u8>> {
     return None;
   }
 
-  let mut target = Target::new(size);
+  let mut target = Target::new(full(size));
 
   rect::fill_rect(rect, &mut target);
 

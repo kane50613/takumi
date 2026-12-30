@@ -442,13 +442,28 @@ pub(crate) fn clip_alpha(
   Some(dst)
 }
 
+/// Stored coverage and the full bounds that anchor blur downsampling.
+#[derive(Default)]
+pub(crate) struct MaskRegion<T = Vec<u8>> {
+  pub(crate) coverage: CoverageMask<T>,
+  pub(crate) extent: Placement,
+}
+
+impl<T> From<CoverageMask<T>> for MaskRegion<T> {
+  fn from(coverage: CoverageMask<T>) -> Self {
+    Self {
+      extent: coverage.placement,
+      coverage,
+    }
+  }
+}
+
 /// `masks` drawn over one another, in the placement they span together, or `None` when none
 /// covers anything.
-pub(crate) fn union_alpha_masks(masks: Vec<CoverageMask<Arc<Vec<u8>>>>) -> Option<CoverageMask> {
+pub(crate) fn union_alpha_masks(masks: Vec<MaskRegion<Arc<Vec<u8>>>>) -> Option<MaskRegion> {
   let mut masks = masks;
-  masks
-    .retain(|mask| !mask.alpha.is_empty() && mask.placement.width > 0 && mask.placement.height > 0);
-  let placement = masks.iter().map(|mask| mask.placement).reduce(|lhs, rhs| {
+  masks.retain(|mask| !mask.coverage.alpha.is_empty());
+  let union_bounds = |lhs: Placement, rhs: Placement| {
     Placement::from_bounds(
       lhs.left.min(rhs.left),
       lhs.top.min(rhs.top),
@@ -456,14 +471,22 @@ pub(crate) fn union_alpha_masks(masks: Vec<CoverageMask<Arc<Vec<u8>>>>) -> Optio
       lhs.bottom().max(rhs.bottom()),
     )
     .unwrap_or(lhs)
-  })?;
+  };
+  let placement = masks
+    .iter()
+    .map(|mask| mask.coverage.placement)
+    .reduce(union_bounds)?;
+  let extent = masks.iter().map(|mask| mask.extent).reduce(union_bounds)?;
 
   if masks.len() == 1 {
     let mask = masks.swap_remove(0);
 
-    return Some(CoverageMask {
-      alpha: Arc::unwrap_or_clone(mask.alpha),
-      placement: mask.placement,
+    return Some(MaskRegion {
+      coverage: CoverageMask {
+        alpha: Arc::unwrap_or_clone(mask.coverage.alpha),
+        placement,
+      },
+      extent,
     });
   }
 
@@ -471,12 +494,15 @@ pub(crate) fn union_alpha_masks(masks: Vec<CoverageMask<Arc<Vec<u8>>>>) -> Optio
     alpha: vec![0; placement.width as usize * placement.height as usize],
     placement,
   };
-  for mask in masks {
+  for MaskRegion { coverage: mask, .. } in masks {
     blend_mask(&mut union, &mask.alpha, mask.placement, |a, b| {
       a + mul_div_255(255 - a, b)
     });
   }
-  Some(union)
+  Some(MaskRegion {
+    coverage: union,
+    extent,
+  })
 }
 
 fn transformed_placement(size: Size<f32>, transform: Affine) -> Option<Placement> {

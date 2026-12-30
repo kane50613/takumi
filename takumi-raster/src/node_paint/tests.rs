@@ -1,13 +1,13 @@
 use takumi_core::{
-  geometry::{Point, Rect, Size},
+  geometry::{CoverageMask, PathCommand, Placement, Point, Rect, Size},
   layout::border::BorderProperties,
   painter::{BoxBorderPainter, FillShape, PaintDevice, StrokeStyle},
   path::Stroke,
   style::{AbsoluteColor, Affine, BorderStyle, Color, ImageScalingAlgorithm, Sides, SpacePair},
 };
 
-use super::CanvasDevice;
-use crate::{Bitmap, Canvas, style::LineCap};
+use super::{CanvasClip, CanvasDevice};
+use crate::{Bitmap, BlurType, Canvas, GlyphViewport, style::LineCap, union_alpha_masks};
 
 fn paint_border(border: BorderProperties, side: u32) -> Bitmap {
   let mut canvas = Canvas::new(Size::new(side, side));
@@ -187,4 +187,58 @@ fn solid_fallback_ignores_hidden_neighbor_widths() {
 fn oversized_solid_border_fills_without_panicking() {
   let image = paint_border(test_border(BorderStyle::Solid, 40.0), 20);
   assert!(image.get_pixel(10, 10)[3] > 0);
+}
+
+#[test]
+fn clipping_a_wide_stroke_anchors_the_blur_to_the_clip() {
+  let mut canvas = Canvas::new(Size::new(16, 16));
+  let radius = 8.0;
+  let paths = [
+    PathCommand::MoveTo(Point::new(0.0, 0.0)),
+    PathCommand::LineTo(Point::new(10.0, 0.0)),
+  ];
+  let stroke = Stroke {
+    width: 5000.0,
+    line_cap: LineCap::Round,
+    ..Stroke::default()
+  };
+  let viewport = GlyphViewport::new(canvas.viewport(), BlurType::Shadow.extent(radius));
+  let mask = viewport.glyph_mask(
+    canvas.glyphs(),
+    PathCommand::digest(&paths),
+    &paths,
+    16.0,
+    Affine::IDENTITY,
+    Some(&stroke),
+  );
+  let clip = CoverageMask {
+    alpha: vec![255; 9 * 8],
+    placement: Placement {
+      left: 3,
+      top: 5,
+      width: 9,
+      height: 8,
+    },
+  };
+  let mut device = CanvasDevice::new(&mut canvas, ImageScalingAlgorithm::Auto);
+  device.clips.push(CanvasClip {
+    coverage: clip.clone(),
+    out: false,
+    casts_shadow: true,
+  });
+  device.draw_blurred_coverage(
+    union_alpha_masks(vec![mask]).unwrap(),
+    radius,
+    Color::black(),
+  );
+  let mut expected = Canvas::new(Size::new(16, 16));
+  CanvasDevice::new(&mut expected, ImageScalingAlgorithm::Auto).draw_blurred_coverage(
+    clip,
+    radius,
+    Color::black(),
+  );
+  assert_eq!(
+    canvas.into_inner().unwrap().as_raw(),
+    expected.into_inner().unwrap().as_raw()
+  );
 }

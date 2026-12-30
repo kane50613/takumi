@@ -41,8 +41,9 @@ use super::{
 };
 
 use crate::{
-  BlurType, CanvasSubcanvas, Error, PlacedMask, Placement, Result, SamplingOptions, Style,
-  alpha_mask, bitmap_coverage, checked_area, clip_alpha, draw_bitmap_glyph, draw_glyph, glyph_mask,
+  BlurType, CanvasSubcanvas, Error, GlyphViewport, MaskRegion, PlacedMask, Placement, Result,
+  SamplingOptions, Style, alpha_mask, bitmap_coverage, checked_area, clip_alpha, draw_bitmap_glyph,
+  draw_glyph,
   layout::node::ImageData,
   placement_overlap, render_aliased_mask, render_mask, render_rect_mask,
   style::{Affine, BlendMode},
@@ -291,13 +292,19 @@ impl<'c> CanvasDevice<'c> {
 
   /// Limits `coverage` to the open clips that `casts_shadow` selects, or `None` when nothing is
   /// left.
-  fn clipped(&self, coverage: CoverageMask, casts_shadow: bool) -> Option<CoverageMask> {
+  fn clipped(&self, coverage: MaskRegion, casts_shadow: bool) -> Option<MaskRegion> {
     self
       .clips
       .iter()
       .filter(|clip| clip.casts_shadow == casts_shadow)
       .try_fold(coverage, |mask, clip| {
-        clip_alpha(mask, &clip.coverage, clip.out)
+        let coverage = clip_alpha(mask.coverage, &clip.coverage, clip.out)?;
+        let extent = if clip.out {
+          mask.extent
+        } else {
+          placement_overlap(mask.extent, clip.coverage.placement)?.placement
+        };
+        Some(MaskRegion { coverage, extent })
       })
   }
 
@@ -332,7 +339,7 @@ impl<'c> CanvasDevice<'c> {
 
   /// Paints `coverage` in `color`, limited to the open clips.
   fn draw_coverage(&mut self, coverage: CoverageMask, color: Color) {
-    if let Some(mask) = self.clipped(coverage, false) {
+    if let Some(MaskRegion { coverage: mask, .. }) = self.clipped(coverage.into(), false) {
       self.canvas.paint_mask(
         &mask.alpha,
         mask.placement,
@@ -367,8 +374,17 @@ impl<'c> CanvasDevice<'c> {
   }
 
   /// Paints `coverage` in `color`, blurred as a CSS shadow of `blur_radius` blurs.
-  fn draw_blurred_coverage(&mut self, coverage: CoverageMask, blur_radius: f32, color: Color) {
-    let Some(coverage) = self.clipped(coverage, true) else {
+  fn draw_blurred_coverage(
+    &mut self,
+    coverage: impl Into<MaskRegion>,
+    blur_radius: f32,
+    color: Color,
+  ) {
+    let Some(MaskRegion {
+      coverage,
+      extent: placement,
+    }) = self.clipped(coverage.into(), true)
+    else {
       return;
     };
 
@@ -379,7 +395,6 @@ impl<'c> CanvasDevice<'c> {
       return self.draw_coverage(coverage, color);
     }
 
-    let placement = coverage.placement;
     let padding = BlurType::Shadow.extent(blur_radius) as u32;
     let width = placement.width.saturating_add(padding * 2);
     let height = placement.height.saturating_add(padding * 2);
@@ -403,9 +418,9 @@ impl<'c> CanvasDevice<'c> {
       ..overlap.placement
     };
     let source = Placement {
-      left: padding as i32,
-      top: padding as i32,
-      ..placement
+      left: coverage.placement.left - padded.left,
+      top: coverage.placement.top - padded.top,
+      ..coverage.placement
     };
     let sigma = BlurType::Shadow.to_sigma(blur_radius);
     let blurred = blur_alpha_region(
@@ -507,7 +522,8 @@ impl<'c> CanvasDevice<'c> {
     if let Some(shadow) = self.shadow {
       // Skia's blur mask filter maps its sigma through the CTM (`SkMatrix::mapRadius`).
       let blur_radius = shadow.blur_radius * self.canvas.transform.uniform_scale();
-      let viewport = self.shadow_viewport(blur_radius);
+      let glyphs = GlyphViewport::new(self.canvas.viewport(), BlurType::Shadow.extent(blur_radius));
+      let viewport = glyphs.cull;
       let cast = self.canvas.transform * Affine::translation(shadow.offset_x, shadow.offset_y);
       let text_stroke = (stroke.0 > 0.0).then(|| Stroke {
         width: stroke.0,
@@ -525,14 +541,13 @@ impl<'c> CanvasDevice<'c> {
             let signature = outline.cache_signature();
 
             for stroke in iter::once(None).chain(text_stroke.as_ref().map(Some)) {
-              coverages.push(glyph_mask(
+              coverages.push(glyphs.glyph_mask(
                 self.canvas.glyphs(),
                 signature,
                 outline.paths(),
                 run.font_size,
                 transform,
                 stroke,
-                viewport,
               ));
             }
           }
@@ -546,14 +561,14 @@ impl<'c> CanvasDevice<'c> {
               &self.canvas.budget,
             )?;
 
-            coverages.extend(coverage.map(CoverageMask::shared));
+            coverages.extend(coverage.map(CoverageMask::shared).map(MaskRegion::from));
           }
           None => {}
         }
       }
 
       // The cached masks are uncropped, so one wholly outside would only widen the union.
-      coverages.retain(|mask| viewport.overlaps(mask.placement));
+      coverages.retain(|mask| viewport.overlaps(mask.extent));
 
       if let Some(coverage) = union_alpha_masks(coverages) {
         self.draw_blurred_coverage(coverage, blur_radius, shadow.color);
@@ -623,7 +638,7 @@ impl<'c> CanvasDevice<'c> {
     let coverage = self.coverage(shape, shape.rule().into(), transform);
 
     Some(VisibleFill {
-      coverage: self.clipped(coverage, false)?,
+      coverage: self.clipped(coverage.into(), false)?.coverage,
       canvas_to_box,
     })
   }
