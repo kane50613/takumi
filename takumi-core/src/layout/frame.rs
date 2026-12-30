@@ -18,10 +18,8 @@ use crate::layout::{
   break_appeal::BreakAppeal,
   break_token_algorithm_data::BreakTokenAlgorithmData,
   fragmentation_utils::{
-    BlockChildIterator, FragmentationChild, adjusted_margin_after_final_child_fragment,
-    break_before_child_if_needed, finish_fragmentation, fragment_index,
-    fragmentation_layout_input_for_child, is_break_inside, is_early_break_target,
-    setup_fragment_builder_for_fragmentation, setup_space_builder_for_fragmentation,
+    BlockChildIterator, FragmentationChild, fragment_index, fragmentation_layout_input_for_child,
+    is_break_inside,
   },
 };
 use crate::{
@@ -69,12 +67,7 @@ impl<'t, 'r> LayoutFrame<'t, 'r> {
 
     Self {
       #[cfg(feature = "fragmentation")]
-      builder: BoxFragmentBuilder::new(
-        space,
-        style,
-        LogicalBoxStrut::default(),
-        input.break_token.clone(),
-      ),
+      builder: BoxFragmentBuilder::new(node, space, style, input.break_token.clone()),
       tree,
       node,
       space,
@@ -189,7 +182,6 @@ impl<'t, 'r> LayoutFrame<'t, 'r> {
   fn take_in_breaks(&mut self, child: &PlacedChild) {
     #[cfg(feature = "fragmentation")]
     self.builder.add_result(
-      self.space,
       self.tree.layout_style(child.node),
       &child.result,
       child.location.y,
@@ -230,7 +222,7 @@ impl<'t, 'r> LayoutFrame<'t, 'r> {
     result.out_of_flow = take(&mut self.out_of_flow);
     #[cfg(feature = "fragmentation")]
     {
-      result.break_info = self.builder.finish_break_info(self.node);
+      result.break_info = self.builder.finish_break_info();
       self.builder.exclude_broken_sides(&mut result);
     }
     result
@@ -243,7 +235,7 @@ impl<'t, 'r> LayoutFrame<'t, 'r> {
 
     #[cfg(feature = "fragmentation")]
     {
-      result.break_info.early_break = self.builder.early_break.take();
+      result.break_info.early_break = self.builder.info.early_break.take();
     }
     result
   }
@@ -257,12 +249,7 @@ impl LayoutFrame<'_, '_> {
   pub(crate) fn begin(&mut self, border_padding: LogicalBoxStrut, inline_size: LayoutUnit) -> bool {
     self.builder.border_padding = border_padding;
 
-    let leaves_block_start_out = setup_fragment_builder_for_fragmentation(
-      self.space,
-      self.style,
-      inline_size,
-      &mut self.builder,
-    );
+    let leaves_block_start_out = self.builder.set_up(self.space, self.style, inline_size);
 
     self.out_of_flow = self.tree.resumed_out_of_flow(&self.builder);
     leaves_block_start_out
@@ -312,13 +299,18 @@ impl LayoutFrame<'_, '_> {
       .should_include_block_end_border_padding(self.space.is_new_formatting_context)
   }
 
-  /// Blink's `AdjustedMarginAfterFinalChildFragment` for a last child that ends at `block_offset`.
+  /// Blink's `AdjustedMarginAfterFinalChildFragment`: the block-end `margin` of a last child that
+  /// ends at `block_offset`, cut where the page ends.
   pub(crate) fn margin_after_last_child(
     &self,
     block_offset: LayoutUnit,
     margin: LayoutUnit,
   ) -> LayoutUnit {
-    adjusted_margin_after_final_child_fragment(self.space, &self.builder, block_offset, margin)
+    self
+      .fragmentainer_space_left()
+      .map_or(margin, |space_left| {
+        margin.min((space_left - block_offset).clamp_negative_to_zero())
+      })
   }
 
   /// The space left on the page for the box's children, none where nothing breaks.
@@ -370,7 +362,7 @@ impl LayoutFrame<'_, '_> {
       .input
       .early_break
       .as_deref()
-      .is_some_and(|early_break| is_early_break_target(early_break, &self.builder, child));
+      .is_some_and(|early_break| self.builder.is_early_break_target(early_break, child));
 
     if is_target {
       self
@@ -393,18 +385,13 @@ impl LayoutFrame<'_, '_> {
     offset: LayoutUnit,
     space: &mut ConstraintSpace,
   ) {
-    if self.space.has_block_fragmentation() {
-      setup_space_builder_for_fragmentation(
-        self.space,
-        &self.builder,
-        child
-          .into()
-          .map_or_else(FragmentationChild::default, |child| {
-            self.tree.fragmentation_child(child)
-          }),
-        offset,
-        space,
-      );
+    if let Some(fragmentation) = self.builder.fragmentation_for_child(offset) {
+      child
+        .into()
+        .map_or_else(FragmentationChild::default, |child| {
+          self.tree.fragmentation_child(child)
+        })
+        .set_up_space(self.space, fragmentation, space);
     }
   }
 
@@ -447,14 +434,10 @@ impl LayoutFrame<'_, '_> {
       return Ok(false);
     }
 
-    let fragmentainer_block_offset = self.builder.fragmentainer_offset(true) + offset;
-
-    break_before_child_if_needed(
-      self.space,
-      &mut self.builder,
+    self.builder.break_before_child_if_needed(
       (child, self.tree.layout_style(child)),
       result,
-      fragmentainer_block_offset,
+      offset,
       has_container_separation,
       is_row_item,
     )
@@ -466,7 +449,7 @@ impl LayoutFrame<'_, '_> {
 
   /// Records that no child is left for a later fragment.
   pub(crate) fn see_all_children(&mut self) {
-    self.builder.has_seen_all_children = true;
+    self.builder.token.has_seen_all_children = true;
   }
 
   /// Blink's `FinishFragmentation` for a box `block_size` tall across its fragments: the block size
@@ -480,13 +463,9 @@ impl LayoutFrame<'_, '_> {
       return Ok((block_size, intrinsic_block_size));
     }
 
-    self.builder.fragments_total_block_size = block_size;
-    self.builder.intrinsic_block_size = intrinsic_block_size;
-    finish_fragmentation(&mut self.builder)?;
-    Ok((
-      self.builder.fragment_block_size,
-      self.builder.intrinsic_block_size,
-    ))
+    self
+      .builder
+      .finish_fragmentation(block_size, intrinsic_block_size)
   }
 }
 

@@ -178,7 +178,7 @@ impl BlockLayoutAlgorithm<'_, '_> {
     // The layout goes on with this container, as the float establishes a parallel flow.
     #[cfg(feature = "fragmentation")]
     if positioned.is_pushed_to_next_page() {
-      self.frame.builder.add_break_token_before(child);
+      self.frame.builder.add_break_token_before(child, false);
       return;
     }
 

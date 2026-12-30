@@ -15,7 +15,7 @@ use crate::{
 };
 #[cfg(feature = "fragmentation")]
 use crate::{
-  layout::{fragmentation_utils::join_fragmentainer_break_values, tree::BoxId},
+  layout::{layout_style::BreakStyle, table::structure::RowPart, tree::BoxId},
   style::BreakBetween,
 };
 
@@ -140,7 +140,7 @@ fn measure_section(
   // propagates none from its content: the first row's break-before and the last row's break-after,
   // each joined with its cells'.
   #[cfg(feature = "fragmentation")]
-  if frame.space.should_propagate_child_break_values()
+  if frame.space.should_propagate_child_break_values
     && !frame.space.has_block_fragmentation()
     && !frame.style.applies_layout_containment()
     && let rows = &data.structure.sections[section_index].rows
@@ -148,18 +148,16 @@ fn measure_section(
   {
     let breaks = |node: BoxId| &frame.tree.layout_style(node).breaks;
 
-    result.break_info.initial_break_before = Some(join_fragmentainer_break_values(
-      first.cells.iter().fold(BreakBetween::Auto, |joined, cell| {
-        join_fragmentainer_break_values(joined, breaks(cell.node).break_before)
-      }),
-      breaks(first.node).break_before,
-    ));
-    result.break_info.final_break_after = Some(join_fragmentainer_break_values(
-      last.cells.iter().fold(BreakBetween::Auto, |joined, cell| {
-        join_fragmentainer_break_values(joined, breaks(cell.node).break_after)
-      }),
-      breaks(last.node).break_after,
-    ));
+    let join = |row: &RowPart, value: fn(&BreakStyle) -> BreakBetween| {
+      let cells = row.cells.iter().map(|cell| value(breaks(cell.node)));
+
+      cells
+        .fold(BreakBetween::Auto, BreakBetween::join)
+        .join(value(breaks(row.node)))
+    };
+
+    result.break_info.initial_break_before = Some(join(first, |breaks| breaks.break_before));
+    result.break_info.final_break_after = join(last, |breaks| breaks.break_after);
   }
   result
 }
