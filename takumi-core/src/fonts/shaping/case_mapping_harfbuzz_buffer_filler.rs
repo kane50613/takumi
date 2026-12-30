@@ -1,7 +1,5 @@
 //! Blink's [`CaseMappingHarfBuzzBufferFiller`](https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/platform/fonts/shaping/case_mapping_harfbuzz_buffer_filler.cc).
 
-use std::cell::OnceCell;
-
 use harfrust::Buffer;
 
 use crate::text::case_map::CaseMap;
@@ -18,8 +16,9 @@ pub(crate) enum CaseMapIntend {
 /// A text in each case its shaping has asked for, mapped once for all of its runs.
 #[derive(Default)]
 pub(crate) struct CaseMappedTexts {
-  upper: OnceCell<Option<CaseMappedText>>,
-  lower: OnceCell<Option<CaseMappedText>>,
+  // A cached None means that mapping changed the UTF-16 length.
+  upper: Option<Option<CaseMappedText>>,
+  lower: Option<Option<CaseMappedText>>,
 }
 
 /// A whole text mapped to another case.
@@ -105,13 +104,13 @@ impl CaseMapIntend {
   pub(crate) fn fill_buffer(
     self,
     buffer: &mut Buffer,
-    mapped: &CaseMappedTexts,
+    mapped: &mut CaseMappedTexts,
     locale: Option<&str>,
     text: &str,
     start: usize,
     end: usize,
   ) {
-    let cell = match self {
+    let mapping = match self {
       Self::KeepSameCase => {
         for (offset, character) in text[start..end].char_indices() {
           buffer.push(u32::from(character), (start + offset) as u32);
@@ -122,13 +121,13 @@ impl CaseMapIntend {
 
         return;
       }
-      Self::UpperCase => &mapped.upper,
-      Self::LowerCase => &mapped.lower,
+      Self::UpperCase => &mut mapped.upper,
+      Self::LowerCase => &mut mapped.lower,
     };
     let case_map = CaseMap::new(locale);
     // Blink maps the whole text, which keeps contextual mappings, when that keeps its UTF-16
     // length, and each character alone otherwise.
-    let mapped = cell.get_or_init(|| {
+    let mapped = mapping.get_or_insert_with(|| {
       let mapped = if self == Self::UpperCase {
         case_map.to_upper(text)
       } else {
