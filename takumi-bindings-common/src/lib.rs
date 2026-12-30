@@ -113,6 +113,20 @@ struct FontBook {
   leases: RenderLeases,
 }
 
+// Out of line, since every method that changes the store calls both.
+impl FontBook {
+  #[inline(never)]
+  fn copy(&self) -> (Fonts, FontRegistrations) {
+    (Fonts::clone(&self.fonts), self.registrations.clone())
+  }
+
+  #[inline(never)]
+  fn publish(&mut self, fonts: Fonts, registrations: FontRegistrations) {
+    self.fonts = Arc::new(fonts);
+    self.registrations = registrations;
+  }
+}
+
 impl FontStore {
   /// A store holding the embedded system fonts, whose font files `cache` holds.
   pub fn new(cache: Cache) -> Result<Self, FontError> {
@@ -240,12 +254,10 @@ impl FontStore {
     change: impl FnOnce(&mut Fonts, &mut FontRegistrations) -> Result<T, FontError>,
   ) -> Result<T, FontError> {
     let mut book = self.book();
-    let mut fonts = Fonts::clone(&book.fonts);
-    let mut registrations = book.registrations.clone();
+    let (mut fonts, mut registrations) = book.copy();
     let changed = change(&mut fonts, &mut registrations)?;
 
-    book.fonts = Arc::new(fonts);
-    book.registrations = registrations;
+    book.publish(fonts, registrations);
 
     Ok(changed)
   }

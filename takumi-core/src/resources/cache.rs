@@ -22,7 +22,7 @@ use quick_cache::{
   sync::{Cache as Store, DefaultLifecycle},
 };
 use typed_builder::TypedBuilder;
-use xxhash_rust::xxh3::{Xxh3Builder, Xxh3Default, xxh3_64};
+use xxhash_rust::xxh3::{Xxh3Default, Xxh3DefaultBuilder, xxh3_64};
 
 #[cfg(feature = "font-face")]
 use crate::resources::font::{DocumentKey, DocumentRegistries, FontRegistry};
@@ -329,7 +329,7 @@ impl Cache {
     let key = (
       TypeId::of::<(V, T)>(),
       image.content_hash(),
-      Xxh3Builder::new().hash_one(&variant),
+      Xxh3DefaultBuilder::new().hash_one(&variant),
     );
     let mut variant = Some(variant);
     let mut encode = Some(encode);
