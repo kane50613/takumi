@@ -6,6 +6,7 @@ use crate::{
   geometry::{AvailableSpace, ComputedLayout, Point, Size},
   layout::{
     node::Node,
+    table::rows::ROWSPAN_ROW_VISITS,
     tree::{BoxId, BoxRef, Boxes, LayoutResults},
   },
   painter::{COLUMN_BACKGROUND_SECTION_VISITS, TableDecorations},
@@ -713,4 +714,35 @@ fn column_backgrounds_visit_each_row_group_once() {
     }
   });
   assert_eq!(COLUMN_BACKGROUND_SECTION_VISITS.replace(0), GROUPS);
+}
+
+/// Cells whose rows are tall enough share one sum of them.
+#[test]
+fn spanning_cells_that_need_nothing_sum_each_row_once() {
+  const ROWS: usize = 200;
+  let spanning = (0..100).map(|index| td(&format!("s{index}"), "", &[("rowspan", "0")]));
+  let rows = std::iter::once(row(spanning)).chain((1..ROWS).map(|_| row([])));
+
+  ROWSPAN_ROW_VISITS.set(0);
+  boxes(table(rows), "");
+  // The table lays its rows out twice.
+  assert!(ROWSPAN_ROW_VISITS.replace(0) <= 2 * ROWS);
+}
+
+/// A cell that grows its rows leaves the sums above it, so the next one sums its own rows.
+#[test]
+fn spanning_cells_that_grow_their_rows_sum_their_own_rows() {
+  const CELLS: usize = 100;
+  let rows = (0..CELLS).flat_map(|index| {
+    let tall = td(&format!("t{index}"), "tall", &[("rowspan", "2")]);
+
+    [
+      row([tall, cell(&format!("a{index}"), "")]),
+      row([cell(&format!("b{index}"), "")]),
+    ]
+  });
+
+  ROWSPAN_ROW_VISITS.set(0);
+  boxes(table(rows), ".tall { height: 100px }");
+  assert!(ROWSPAN_ROW_VISITS.replace(0) <= 10 * CELLS);
 }
