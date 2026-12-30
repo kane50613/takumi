@@ -2925,3 +2925,43 @@ fn test_measure_balanced_rtl_hyphens_break_as_in_chrome() {
     assert_eq!(lines, expected, "{width}px");
   }
 }
+
+#[test]
+fn table_cells_align_to_the_first_line_in_nested_flex_items() {
+  let tall =
+    r#"<td style="padding:4px;vertical-align:baseline"><div style="height:33px"></div></td>"#;
+  let letters = r#"<td style="padding:4px;vertical-align:baseline;font-size:40px">Ag</td>"#;
+  let nested = r#"<div style="display:flex"><div style="display:flex">Takumi</div></div>"#;
+  let column = r#"<div style="display:flex;flex-direction:column"><div style="display:inline-flex">Takumi</div>x</div>"#;
+  let flex = column.replace("inline-flex", "flex");
+  let block = column.replace("inline-flex", "block");
+
+  // Row heights in Chrome with Geist at 16px.
+  for (first, second, anonymous, height) in [
+    (tall, column, true, 67.0),
+    (tall, column, false, 67.0),
+    (tall, flex.as_str(), false, 67.0),
+    (tall, block.as_str(), false, 67.0),
+    (tall, "<div><div>Takumi</div>x</div>", false, 67.0),
+    (
+      tall,
+      r#"<div style="display:flex">Takumi</div>"#,
+      false,
+      46.0,
+    ),
+    (tall, nested, false, 46.0),
+    (tall, "Takumi", false, 46.0),
+    (letters, nested, false, 64.0),
+    (letters, "Takumi", false, 64.0),
+  ] {
+    let cell = if anonymous {
+      second.to_owned()
+    } else {
+      format!(r#"<td style="padding:0;vertical-align:baseline">{second}</td>"#)
+    };
+    let html = format!(r#"<table style="font:16px Geist"><tr>{first}{cell}</tr></table>"#);
+    let node = Node::from_html(&html, FromHtmlOptions::default()).unwrap();
+    let result = measure(node, Viewport::new((160, 200)));
+    assert_eq!(result.height, height, "{html}");
+  }
+}

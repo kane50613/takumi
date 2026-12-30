@@ -302,6 +302,7 @@ impl<'r> FlexLayoutAlgorithm<'_, 'r> {
       CacheSlot::Measure
     };
     space.skip_measure_baselines = space.cache_slot == CacheSlot::Measure
+      && (sizes.line_cross.is_none() || parent.skip_measure_baselines)
       && position != ItemPosition::Baseline
       && !parent.should_propagate_child_break_values;
 
