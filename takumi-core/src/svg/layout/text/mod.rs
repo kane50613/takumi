@@ -74,7 +74,7 @@ impl SvgLayout<'_> {
   pub(super) fn convert_text(&mut self, text: &Styled, scope: &Scope) -> Bounds {
     self.read(HostReads {
       fonts: true,
-      color: false,
+      ..HostReads::default()
     });
     let mut spans = Vec::new();
     let mut builder = BoxBuilder::default();

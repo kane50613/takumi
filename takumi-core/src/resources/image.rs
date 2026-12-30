@@ -217,7 +217,14 @@ impl SvgPicture {
     }
 
     if reads.fonts {
-      host.resources.fonts().hash_selection(&mut hasher);
+      let fonts = host.resources.fonts();
+
+      fonts.hash_selection(&mut hasher);
+
+      #[cfg(feature = "font-face")]
+      if reads.font_files {
+        hasher.update(&fonts.font_files_digest().to_le_bytes());
+      }
     }
 
     hasher.digest()
@@ -396,7 +403,13 @@ impl SvgSource {
 
   /// Parses SVG markup, whose rasters a cache keeps under `key`.
   fn parse(src: &str, key: Option<u64>) -> Result<Self, ImageError> {
-    let (document, warnings) = Warnings::collect(|warnings| SvgDocument::parse(src, warnings));
+    let (document, mut warnings) = Warnings::collect(|warnings| SvgDocument::parse(src, warnings));
+    if !warnings.is_empty() {
+      let source = key.unwrap_or_else(|| xxh3_64(src.as_bytes()));
+      for (index, warning) in warnings.iter_mut().enumerate() {
+        warning.identify(source, index);
+      }
+    }
     Ok(Self {
       key,
       warnings,

@@ -47,6 +47,25 @@ fn needs_reports_the_files_the_text_reaches() {
 }
 
 #[test]
+fn needs_reports_the_url_a_rule_names_and_no_other_of_the_same_file() {
+  let bytes = fs::read(repo_base_path(MANROPE)).unwrap();
+  let mut fonts = CONTEXT.clone();
+
+  for url in ["one.woff2", "two.woff2"] {
+    fonts
+      .load_font_file(url, FontSource::from(bytes.clone()))
+      .unwrap();
+  }
+
+  let css = "@font-face { font-family: Face; src: url(two.woff2); }";
+
+  assert_eq!(
+    read(&fonts, css, "Face", "abc").loaded_font_files,
+    urls(["two.woff2"])
+  );
+}
+
+#[test]
 fn needs_reports_the_loaded_files_the_text_draws_with() {
   let css = format!(
     "@font-face {{ font-family: Face; src: url({MANROPE}); }}
@@ -91,7 +110,7 @@ fn loaded_fonts<const N: usize>(urls: [&str; N]) -> Fonts {
 }
 
 #[test]
-fn needs_keeps_every_url_for_repeated_uses_of_one_font_file() {
+fn needs_keeps_the_url_for_repeated_uses_of_one_font_file() {
   let bytes = fs::read(repo_base_path(MANROPE)).unwrap();
   let url = to_data_url("font/woff2", &bytes);
   let css = format!("@font-face {{ font-family: Face; src: url({url}); }}");
@@ -105,7 +124,7 @@ fn needs_keeps_every_url_for_repeated_uses_of_one_font_file() {
       .unwrap();
   }
 
-  let expected = urls([&url, MANROPE]);
+  let expected = urls([&url]);
 
   for text in ["abc", "xyz"] {
     assert_eq!(read(&fonts, &css, "Face", text).loaded_font_files, expected);

@@ -111,6 +111,8 @@ pub(crate) struct FontFace {
   pub(crate) source: FaceSource,
   /// Whether an `@font-face` rule made the face, rather than a registration.
   pub(crate) css_connected: bool,
+  /// The `@font-face` URL the host loaded its data from.
+  pub(crate) url: Option<Arc<str>>,
   /// What matching compares with a request.
   pub(crate) capabilities: Capabilities,
   explicit: DescriptorRanges,
@@ -153,6 +155,7 @@ impl FontFace {
       descriptors,
       source,
       css_connected,
+      url: None,
       capabilities: Capabilities {
         width: explicit.width.unwrap_or(auto.width),
         slope: explicit.slope.unwrap_or(auto.slope),

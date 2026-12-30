@@ -1,11 +1,12 @@
 //! A text SVG shared through the resource cache re-resolves fonts per
 //! snapshot instead of keeping the first snapshot's glyphs.
 
-use std::fs;
+use std::{collections::HashMap, fs};
 
-use takumi::prelude::*;
+use takumi::{needs, prelude::*};
 use takumi_core::{
   context::{BoxStyle, RenderResources},
+  diagnostics::Warnings,
   geometry::Size,
   resources::{
     cache::Cache,
@@ -78,6 +79,66 @@ fn shared_text_svg_follows_the_font_snapshot() {
 
   assert_ne!(with_geist, with_mono);
   assert_eq!(with_geist, raster(&source, &geist));
+}
+
+#[test]
+fn an_image_follows_the_file_its_font_face_loads() {
+  let cache = Cache::default();
+  let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="80"><style>@font-face{font-family:Own;src:url(own.woff2)}</style><text x="10" y="55" font-family="Own" font-size="48" fill="black">Hgo</text></svg>"#;
+  let source = decode(&cache, svg);
+  let with_file = |path: &str| {
+    let mut fonts = Fonts::default();
+
+    fonts
+      .load_font_file(
+        "own.woff2",
+        FontSource::from(fs::read(repo_base_path(path)).unwrap()),
+      )
+      .unwrap();
+
+    raster(&source, &fonts)
+  };
+
+  assert_ne!(
+    with_file(GEIST),
+    with_file("assets/fonts/geist/GeistMono[wght].woff2")
+  );
+}
+
+#[test]
+fn an_image_without_a_response_url_keeps_relative_font_addresses() {
+  let cache = Cache::default();
+  let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="80"><style>@font-face{font-family:Own;src:url(own.woff2)}</style><text x="10" y="55" font-family="Own" font-size="48" fill="black">Hgo</text></svg>"#;
+  let files = |src: &str| {
+    let image = cache
+      .decode_image_with_warnings(
+        svg.as_bytes(),
+        ImageCacheMode::Auto,
+        Some(src),
+        &Warnings::empty(),
+      )
+      .unwrap();
+    let node = Node::image(ImageData {
+      src: ImageSourceInput::Url(src.into()),
+      width: None,
+      height: None,
+    });
+
+    needs(
+      RenderOptions::builder()
+        .viewport(Viewport::new((200, 80)))
+        .node(node)
+        .fonts(&Fonts::default())
+        .images(HashMap::from([(src.into(), image)]))
+        .build(),
+    )
+    .font_files
+    .into_iter()
+    .collect::<Vec<_>>()
+  };
+
+  assert_eq!(files("https://one.test/a/b.svg"), ["own.woff2"]);
+  assert_eq!(files("b.svg"), ["own.woff2"]);
 }
 
 fn has_ink(rgba: &[u8]) -> bool {

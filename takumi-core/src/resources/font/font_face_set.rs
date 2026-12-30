@@ -9,7 +9,6 @@ use std::{
   sync::Arc,
 };
 
-use rustc_hash::FxHashMap;
 use skrifa::{FontRef, raw::TableProvider};
 use xxhash_rust::xxh3::Xxh3Default;
 
@@ -106,17 +105,26 @@ impl Fonts {
     true
   }
 
-  /// The URLs of the loaded `@font-face` files, by the id of their data.
-  pub(crate) fn loaded_font_files(&self) -> FxHashMap<u64, Vec<Arc<str>>> {
-    let mut files: FxHashMap<u64, Vec<Arc<str>>> = FxHashMap::default();
+  /// What `@font-face` rules find under each URL, in no order.
+  #[cfg(feature = "svg")]
+  pub(crate) fn font_files_digest(&self) -> u64 {
+    self
+      .font_files
+      .iter()
+      .map(|(url, file)| {
+        let id = match file {
+          FontFile::Loaded(face) => Some(face.id),
+          FontFile::Failed => None,
+        };
 
-    for (url, file) in self.font_files.iter() {
-      if let FontFile::Loaded(face) = file {
-        files.entry(face.id).or_default().push(Arc::clone(url));
-      }
-    }
+        digest(&(url, id))
+      })
+      .fold(0, u64::wrapping_add)
+  }
 
-    files
+  /// Whether the host loaded any `@font-face` file, or failed to.
+  pub(crate) fn has_font_files(&self) -> bool {
+    !self.font_files.is_empty()
   }
 
   /// These fonts with each of `urls` failed to load, as one document's downloads did. The revision
@@ -274,13 +282,15 @@ impl RuleSource<'_> {
       SourceData::Pending(url) => FaceSource::Pending(PendingSource::Url(Arc::clone(url))),
     };
     let descriptors = self.rule.descriptors.clone();
+    let url = match (&self.data, self.src) {
+      (SourceData::File(_), FontFaceSrc::Url(url)) => Some(Arc::clone(url)),
+      _ => None,
+    };
 
-    Some(FontFace::new(
-      descriptors.family.clone()?,
-      descriptors,
-      source,
-      true,
-    ))
+    let mut face = FontFace::new(descriptors.family.clone()?, descriptors, source, true);
+
+    face.url = url;
+    Some(face)
   }
 }
 

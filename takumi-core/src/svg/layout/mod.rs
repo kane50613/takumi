@@ -242,7 +242,7 @@ impl<'a> SvgLayout<'a> {
     {
       self.read(HostReads {
         color: true,
-        fonts: false,
+        ..HostReads::default()
       });
     }
 

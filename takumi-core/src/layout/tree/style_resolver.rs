@@ -325,7 +325,7 @@ impl BoxStyle {
     if style.inherited_data.color.is_unresolved_color_function() {
       self.cascade_sizing().note_host_reads(HostReads {
         color: true,
-        fonts: false,
+        ..HostReads::default()
       });
     }
     let resolved = ResolvedStyle::new(self, style, sizing, current_color);

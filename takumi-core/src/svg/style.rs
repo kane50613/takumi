@@ -56,6 +56,17 @@ impl<'a, 'doc: 'a> StyleResolver<'a, 'doc> {
           viewport.width.round() as u32,
           viewport.height.round() as u32,
         ));
+        let sizing = SizingContext::builder()
+          .viewport(viewport)
+          .build()
+          .noting_host_reads();
+
+        #[cfg(feature = "font-face")]
+        sizing.note_host_reads(HostReads {
+          font_files: !document.stylesheet.font_faces().is_empty(),
+          ..HostReads::default()
+        });
+
         (
           BoxStyle::root(
             RenderResources::builder()
@@ -68,10 +79,7 @@ impl<'a, 'doc: 'a> StyleResolver<'a, 'doc> {
               .cache(cache.cloned().unwrap_or_else(Cache::shared))
               .stylesheet(Arc::clone(&document.stylesheet))
               .build(),
-            SizingContext::builder()
-              .viewport(viewport)
-              .build()
-              .noting_host_reads(),
+            sizing,
           )
           .with_color(current_color.unwrap_or(AbsoluteColor::BLACK)),
           image.as_slice(),

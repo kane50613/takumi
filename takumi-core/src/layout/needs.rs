@@ -131,6 +131,10 @@ struct NeedsCollector {
   /// faces.
   walked: FxHashMap<*const FontFallbackList, (Rc<FontFallbackList>, WalkedCharacters)>,
   files: FontFiles,
+  /// The URLs of the SVG images whose text was read.
+  svg_urls: FxHashSet<Box<str>>,
+  /// Whether the host loaded any `@font-face` file, so a face may name one.
+  has_font_files: bool,
   /// The fallback lists whose families were checked, each by whether an element's default style
   /// named them.
   checked: FxHashSet<(*const FontFallbackList, bool)>,
@@ -140,11 +144,11 @@ struct NeedsCollector {
   fallback_graphemes: FxHashSet<String>,
 }
 
+/// The URLs of the `@font-face` files the walk reached, each by its address, which stays unique
+/// while the URL is kept here.
 #[derive(Default)]
 struct FontFiles {
-  /// Loaded URLs not yet reported in this walk, by font data id.
-  loaded: FxHashMap<u64, Vec<Arc<str>>>,
-  /// Keep each pending source alive so its address stays unique during the walk.
+  loaded: FxHashMap<*const str, Arc<str>>,
   #[cfg(feature = "font-face")]
   pending: FxHashMap<*const str, Arc<str>>,
 }
@@ -215,10 +219,7 @@ impl Boxes {
         ..RenderNeeds::default()
       },
       #[cfg(feature = "font-face")]
-      files: FontFiles {
-        loaded: root.context.resources.fonts().loaded_font_files(),
-        ..FontFiles::default()
-      },
+      has_font_files: root.context.resources.fonts().has_font_files(),
       ..NeedsCollector::default()
     };
 
@@ -242,7 +243,10 @@ impl Boxes {
           needs.needs.images.insert(url.to_owned());
         }
 
-        needs.add_svg_text(|| svg_image(&image.src, &node.context), &node.context);
+        match &image.src {
+          ImageSourceInput::Url(url) => needs.add_svg_url(url, &node.context),
+          other => needs.add_svg_text(other.resolve(&node.context).ok(), &node.context),
+        }
       }
 
       let creates_inline_context = node.should_create_inline_layout();
@@ -265,6 +269,10 @@ impl Boxes {
       stack[first..].reverse();
     }
 
+    needs
+      .needs
+      .loaded_font_files
+      .extend(needs.files.loaded.into_values().map(|url| url.to_string()));
     #[cfg(feature = "font-face")]
     needs
       .needs
@@ -286,26 +294,40 @@ impl NeedsCollector {
         self.needs.images.insert(url.to_owned());
       }
 
-      self.add_svg_text(|| svg_url(url, context), context);
+      self.add_svg_url(url, context);
     });
   }
 
   /// Adds the loaded `@font-face` file whose metrics size the box's font-relative lengths and lines,
   /// whether or not the box has text.
   fn add_primary_face(&mut self, context: &BoxStyle) {
-    if self.files.loaded.is_empty() {
-      return;
-    }
-
-    if let Some(id) = context.inline_font().fallback_list.primary_face() {
-      self.files.insert_loaded(&mut self.needs, id);
+    if self.has_font_files {
+      self
+        .files
+        .insert_loaded(context.inline_font().fallback_list.primary_face_url());
     }
   }
 
+  /// Adds the text of the SVG image at `url`, once however many boxes draw it: its font comes from
+  /// the image and the fonts of the render, never from the box.
+  fn add_svg_url(&mut self, url: &str, context: &BoxStyle) {
+    if self.svg_urls.contains(url) {
+      return;
+    }
+
+    let image = svg_url(url, context);
+
+    if image.is_some() {
+      self.svg_urls.insert(url.into());
+    }
+
+    self.add_svg_text(image, context);
+  }
+
   /// Adds the text an SVG image's `text` elements draw.
-  fn add_svg_text(&mut self, image: impl FnOnce() -> Option<ImageSource>, context: &BoxStyle) {
+  fn add_svg_text(&mut self, image: Option<ImageSource>, context: &BoxStyle) {
     #[cfg(feature = "svg")]
-    if let Some(ImageSource::Svg(svg)) = image() {
+    if let Some(ImageSource::Svg(svg)) = image {
       for (context, text) in svg.text_runs(context) {
         self.add_text(&context, &context.inline_font(), text);
       }
@@ -395,23 +417,21 @@ impl NeedsCollector {
     let mut start = 0;
     let synthesizes_caps = font.description.variant_caps != FontVariantCaps::Normal;
 
-    if let Some(id) = list.primary_face() {
-      self.files.insert_loaded(&mut self.needs, id);
-    }
+    self.files.insert_loaded(list.primary_face_url());
 
     while let Some((end, priority)) = symbols.consume() {
       let mut characters = text[start..end].chars().peekable();
 
       while let Some(character) = characters.next() {
-        if !self.files.loaded.is_empty()
+        if self.has_font_files
           && characters
             .peek()
             .copied()
             .is_some_and(is_variation_selector)
         {
-          for id in list.loaded_faces_for_sequence(character, priority) {
-            self.files.insert_loaded(&mut self.needs, id);
-          }
+          self
+            .files
+            .insert_loaded(list.face_urls_for_sequence(character, priority));
         }
 
         self.reach(&mut walked, &list, character, priority);
@@ -458,7 +478,7 @@ impl NeedsCollector {
       Some(ReachedFace::Pending(PendingSource::Url(url))) => {
         self.files.pending.entry(Arc::as_ptr(&url)).or_insert(url);
       }
-      Some(ReachedFace::Loaded(id)) => self.files.insert_loaded(&mut self.needs, id),
+      Some(ReachedFace::Loaded(url)) => self.files.insert_loaded(url),
       None if !is_invisible(character) && self.missing.insert(character) => {
         self.needs.missing_characters.push(character);
       }
@@ -468,11 +488,9 @@ impl NeedsCollector {
 }
 
 impl FontFiles {
-  fn insert_loaded(&mut self, needs: &mut RenderNeeds, id: u64) {
-    if let Some(urls) = self.loaded.remove(&id) {
-      for url in urls {
-        needs.loaded_font_files.insert(url.to_string());
-      }
+  fn insert_loaded(&mut self, urls: impl IntoIterator<Item = Arc<str>>) {
+    for url in urls {
+      self.loaded.entry(Arc::as_ptr(&url)).or_insert(url);
     }
   }
 }
@@ -545,14 +563,6 @@ fn svg_url(src: &str, context: &BoxStyle) -> Option<ImageSource> {
   (is_svg_like(src) || is_svg_uri)
     .then(|| resolve_image(src, &context.resources).ok())
     .flatten()
-}
-
-/// [`svg_url`] for an image element's source, which bytes or a loaded image can also give.
-fn svg_image(src: &ImageSourceInput, context: &BoxStyle) -> Option<ImageSource> {
-  match src {
-    ImageSourceInput::Url(url) => svg_url(url, context),
-    other => other.resolve(context).ok(),
-  }
 }
 
 #[cfg(test)]
@@ -1080,5 +1090,19 @@ mod tests {
 
     assert_eq!(shaped("Ж", chart(), css), "Ж");
     assert!(render_tree(chart(), css).needs().images.is_empty());
+  }
+
+  #[test]
+  fn reads_the_text_of_an_svg_many_boxes_draw() {
+    let texts: String = (1..=60)
+      .map(|size| format!("<text font-size='{size}'>Ж</text>"))
+      .collect();
+    let layers = vec!["var(--chart)"; 400].join(",");
+    let css = format!(
+      ".chart {{ --chart: url(\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'>{texts}</svg>\"); background-image: {layers} }}"
+    );
+    let charts = vec![Node::container([]).with_class_name("chart"); 64];
+
+    assert_eq!(shaped("ЖΩ", charts, &css), "Ж");
   }
 }

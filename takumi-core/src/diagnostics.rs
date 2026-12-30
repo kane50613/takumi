@@ -12,7 +12,7 @@ use std::{
 };
 
 use cssparser::serialize_string;
-use rustc_hash::{FxBuildHasher, FxHashSet};
+use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 
 use crate::layout::omissions::{element, excerpt, shortened};
 use crate::resources::cache::Allocation;
@@ -20,19 +20,21 @@ use crate::resources::cache::Allocation;
 /// Something a render could not draw as its source asks, and went on without. Its text is written
 /// when it is displayed. Clones are the same warning.
 #[derive(Debug, Clone)]
-pub struct Warning(Arc<Fact>, usize);
+pub struct Warning {
+  fact: Arc<Fact>,
+  /// What a render says once however often it finds it, none for a warning that counts each time.
+  subject: Option<u64>,
+}
 
 #[derive(Debug)]
 struct Fact {
   kind: WarningKind,
-  /// What a render says once however often it finds it, none for a warning that counts each time.
-  subject: Option<u64>,
   printed: AtomicBool,
 }
 
 /// What a [`Warning`] is about.
 #[doc(hidden)]
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Hash)]
 #[non_exhaustive]
 pub enum WarningKind {
   /// A class that did not resolve to a utility.
@@ -179,38 +181,44 @@ impl WarningKind {
 
 impl Warning {
   fn about(subject: Option<u64>, kind: WarningKind) -> Self {
-    Self(
-      Arc::new(Fact {
+    Self {
+      fact: Arc::new(Fact {
         kind,
-        subject,
         printed: AtomicBool::new(false),
       }),
-      0,
-    )
+      subject,
+    }
+  }
+
+  /// A parse warning belongs to its document even when a frame replays it later.
+  #[cfg(feature = "svg")]
+  pub(crate) fn identify(&mut self, source: impl Hash, index: usize) {
+    self.subject = Some(FxBuildHasher.hash_one(("svg", source, index)));
   }
 
   /// The warning's kind.
   pub fn code(&self) -> WarningCode {
-    self.0.kind.code()
+    self.fact.kind.code()
   }
 
   /// What the warning is about.
   #[doc(hidden)]
   pub fn kind(&self) -> &WarningKind {
-    &self.0.kind
+    &self.fact.kind
   }
 
   /// Marks it printed, true for the first caller, who prints it. A cached parse gives the same
   /// warnings to every render, and prints them once.
   #[doc(hidden)]
   pub fn claim_print(&self) -> bool {
-    !self.0.printed.swap(true, Ordering::Relaxed)
+    !self.fact.printed.swap(true, Ordering::Relaxed)
   }
 
   /// The collection owns its slots. Each warning also retains an Arc and its text.
   pub(crate) fn list_bytes(list: &(impl Allocation + Deref<Target = [Self]>)) -> usize {
     list.iter().fold(list.allocated_bytes(), |bytes, warning| {
-      bytes.saturating_add(2 * size_of::<usize>() + size_of::<Fact>() + warning.0.kind.text_bytes())
+      bytes
+        .saturating_add(2 * size_of::<usize>() + size_of::<Fact>() + warning.fact.kind.text_bytes())
     })
   }
 }
@@ -223,13 +231,13 @@ impl From<WarningKind> for Warning {
 
 impl PartialEq for Warning {
   fn eq(&self, other: &Self) -> bool {
-    self.0.kind == other.0.kind
+    self.fact.kind == other.fact.kind
   }
 }
 
 impl fmt::Display for Warning {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-    self.0.kind.fmt(f)
+    self.fact.kind.fmt(f)
   }
 }
 
@@ -351,7 +359,7 @@ impl Warnings {
   /// Hands all warnings collected so far to the logger, starting a fresh list.
   pub fn log(&self) {
     for warning in self.take() {
-      let target = warning.0.kind.log_target();
+      let target = warning.fact.kind.log_target();
       if log::log_enabled!(target: target, log::Level::Warn) && warning.claim_print() {
         log::warn!(target: target, "{warning}");
       }
@@ -387,23 +395,23 @@ impl Warnings {
     if positions.is_empty() {
       return;
     }
-    let mut collection = self.collection();
-    let list = &mut collection.list;
-    let start = list.len();
-    list.extend_from_within(positions);
-    for (index, warning) in list.iter_mut().enumerate().skip(start) {
-      warning.1 = index;
-    }
+    self.collection().list.extend_from_within(positions);
   }
 
-  /// Append cached warnings once per call. The list keeps their addresses live.
+  /// Append the warnings of a parse once per call, however often its source is parsed. One the parse
+  /// gives twice stays twice.
   pub fn replay<'w>(&self, warnings: impl IntoIterator<Item = &'w Warning>) {
     let mut collection = self.collection();
+    let mut occurrences = FxHashMap::<u64, usize>::default();
+
     for warning in warnings {
-      let id = warning
-        .0
-        .subject
-        .unwrap_or_else(|| FxBuildHasher.hash_one((Arc::as_ptr(&warning.0), warning.1)));
+      let id = warning.subject.unwrap_or_else(|| {
+        let kind = FxBuildHasher.hash_one(&warning.fact.kind);
+        let occurrence = occurrences.entry(kind).or_default();
+
+        *occurrence += 1;
+        FxBuildHasher.hash_one((kind, *occurrence))
+      });
       if collection.seen.insert(id) {
         collection.list.push(warning.clone());
       }
@@ -445,10 +453,29 @@ mod tests {
       });
 
       assert_eq!(warnings, parsed);
-      assert!(Arc::ptr_eq(&warnings[0].0, &parsed[0].0));
+      assert!(Arc::ptr_eq(&warnings[0].fact, &parsed[0].fact));
     }
     assert!(parsed.iter().all(Warning::claim_print));
     assert!(!parsed.iter().any(Warning::claim_print));
+  }
+
+  #[test]
+  fn a_source_parsed_again_gives_its_warnings_once() {
+    let parse = || {
+      Warnings::collect(|warnings| {
+        for frame in [1, 1, 2] {
+          warnings.push(decode_failure(frame));
+        }
+      })
+      .1
+    };
+    let ((), warnings) = Warnings::collect(|warnings| {
+      for _ in 0..3 {
+        warnings.replay(&parse());
+      }
+    });
+
+    assert_eq!(warnings, parse());
   }
 
   #[test]
