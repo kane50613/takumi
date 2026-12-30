@@ -1,6 +1,10 @@
 //! Images as one palette index per pixel, for PNG and GIF.
 
-use std::{mem, ops::Range};
+use std::{
+  collections::{BTreeMap, btree_map::Entry},
+  mem,
+  ops::Range,
+};
 
 use crate::Bitmap;
 
@@ -355,11 +359,15 @@ fn partition(cells: &mut [Cell], channel: usize, limit: f32) -> usize {
 /// Slots in a [`ColorTable`]: four per color, so a probe rarely runs past one.
 const SLOTS: usize = MAX_COLORS * 4;
 
+/// Maximum linear probes before switching the palette to ordered lookup.
+const MAX_PROBES: usize = 32;
+
 /// The index given to each color seen so far, by open addressing.
 struct ColorTable {
   keys: [u32; SLOTS],
   /// One past each slot's index; zero marks an empty slot.
   entries: [u16; SLOTS],
+  ordered: Option<BTreeMap<u32, u8>>,
 }
 
 impl Default for ColorTable {
@@ -367,6 +375,7 @@ impl Default for ColorTable {
     Self {
       keys: [0; SLOTS],
       entries: [0; SLOTS],
+      ordered: None,
     }
   }
 }
@@ -375,23 +384,67 @@ impl ColorTable {
   /// The index of `color`, appended to `colors` if new, or `None` once that would pass 256.
   fn index(&mut self, color: [u8; 4], colors: &mut Vec<[u8; 4]>) -> Option<u8> {
     let key = u32::from_ne_bytes(color);
-    let mut slot = (key.wrapping_mul(0x9E37_79B1) >> (32 - SLOTS.trailing_zeros())) as usize;
+    if let Some(ordered) = &mut self.ordered {
+      return Self::index_ordered(ordered, key, color, colors);
+    }
 
+    let first = Self::slot(key);
+    let mut slot = first;
     loop {
       match self.entries[slot] {
         0 => {
-          if colors.len() == MAX_COLORS {
-            return None;
+          if slot.wrapping_sub(first) % SLOTS >= MAX_PROBES {
+            return self.switch_to_ordered(key, color, colors);
           }
-          colors.push(color);
+          let index = Self::append(color, colors)?;
           self.keys[slot] = key;
-          self.entries[slot] = colors.len() as u16;
-          return Some((colors.len() - 1) as u8);
+          self.entries[slot] = u16::from(index) + 1;
+          return Some(index);
         }
         entry if self.keys[slot] == key => return Some((entry - 1) as u8),
         _ => slot = (slot + 1) % SLOTS,
       }
     }
+  }
+
+  #[cold]
+  fn switch_to_ordered(
+    &mut self,
+    key: u32,
+    color: [u8; 4],
+    colors: &mut Vec<[u8; 4]>,
+  ) -> Option<u8> {
+    let ordered = self.ordered.insert(
+      colors
+        .iter()
+        .enumerate()
+        .map(|(index, &color)| (u32::from_ne_bytes(color), index as u8))
+        .collect(),
+    );
+    Self::index_ordered(ordered, key, color, colors)
+  }
+
+  fn slot(key: u32) -> usize {
+    let mixed = key ^ (key >> 16);
+    (mixed.wrapping_mul(0x9E37_79B1) >> (32 - SLOTS.trailing_zeros())) as usize
+  }
+
+  fn index_ordered(
+    ordered: &mut BTreeMap<u32, u8>,
+    key: u32,
+    color: [u8; 4],
+    colors: &mut Vec<[u8; 4]>,
+  ) -> Option<u8> {
+    match ordered.entry(key) {
+      Entry::Occupied(entry) => Some(*entry.get()),
+      Entry::Vacant(entry) => Some(*entry.insert(Self::append(color, colors)?)),
+    }
+  }
+
+  fn append(color: [u8; 4], colors: &mut Vec<[u8; 4]>) -> Option<u8> {
+    let index = u8::try_from(colors.len()).ok()?;
+    colors.push(color);
+    Some(index)
   }
 }
 
@@ -399,7 +452,34 @@ impl ColorTable {
 mod tests {
   use crate::Bitmap;
 
-  use super::{CellTable, CellTotal, Palette};
+  use super::{CellTable, CellTotal, ColorTable, MAX_PROBES, Palette};
+
+  #[test]
+  fn colors_keep_their_insertion_indices() {
+    let mut table = ColorTable::default();
+    let mut colors = Vec::new();
+    let mut expected = Vec::new();
+
+    for key in 0u32.. {
+      if ColorTable::slot(key) != 0 {
+        continue;
+      }
+      let color = key.to_ne_bytes();
+      let index = expected.len() as u8;
+      expected.push(color);
+      assert_eq!(table.index(color, &mut colors), Some(index));
+
+      if expected.len() > MAX_PROBES {
+        break;
+      }
+    }
+
+    assert!(table.ordered.is_some());
+    for (index, &color) in expected.iter().enumerate().rev() {
+      assert_eq!(table.index(color, &mut colors), Some(index as u8));
+    }
+    assert_eq!(colors, expected);
+  }
 
   #[test]
   fn indices_map_back_to_every_pixel() {

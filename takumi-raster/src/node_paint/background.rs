@@ -26,18 +26,20 @@ pub(crate) fn draw_background(
   }
 
   let layers = || {
-    if isolated || background.clips_in_layer {
-      collect_background_layers(&background, visible, context, transform)
-    } else {
-      background_image_layers(&background, visible, context, transform)
-    }
+    background_layers(
+      &background,
+      visible,
+      context,
+      transform,
+      isolated || background.clips_in_layer,
+    )
   };
 
   match background.clip {
     BackgroundClipArea::BorderBox(border_radius) => {
       draw_border_box_layers(
         &background,
-        layers()?,
+        layers(),
         border_radius,
         isolated,
         context,
@@ -45,12 +47,12 @@ pub(crate) fn draw_background(
       )?;
     }
     BackgroundClipArea::Inner(clip) if isolated => {
-      draw_clipped_background(clip, background.offset, layers()?, context, canvas)?;
+      draw_clipped_background(clip, background.offset, layers(), context, canvas)?;
     }
     BackgroundClipArea::Inner(clip) => {
       let offset = background.offset;
       let frame_transform = canvas.transform * Affine::translation(offset.x, offset.y);
-      let layers = background_image_layers(&background, visible, context, transform)?;
+      let layers = background_layers(&background, visible, context, transform, false);
 
       within_shape(canvas, frame_transform, clip.into(), |canvas| {
         draw_frame_layers(layers, &background, frame_transform, context, canvas)
@@ -60,7 +62,7 @@ pub(crate) fn draw_background(
       let offset = background.offset;
       let into_frame = Affine::translation(-offset.x, -offset.y);
       let tile = rasterize_layers(
-        collect_background_layers(&background, visible, context, transform)?,
+        background_layers(&background, visible, context, transform, true),
         background.size.map(|size| size as u32),
         context,
         BorderProperties::default(),
@@ -104,7 +106,7 @@ pub(crate) fn draw_background(
 /// compositing them in one tile when `isolated`.
 pub(crate) fn draw_border_box_layers(
   background: &BoxBackground,
-  layers: TileLayers,
+  layers: impl Iterator<Item = Result<TileLayer>>,
   border_radius: BorderProperties,
   isolated: bool,
   context: &BoxStyle,
@@ -134,7 +136,8 @@ pub(crate) fn draw_border_box_layers(
   if border_radius.is_zero() {
     return draw_frame_layers(layers, background, frame_transform, context, canvas);
   }
-  if layers.is_empty() {
+  let mut layers = layers.peekable();
+  if layers.peek().is_none() {
     return Ok(());
   }
 
@@ -166,7 +169,7 @@ pub(crate) fn draw_border_box_layers(
 /// A layer whose copies cannot blit draws them as one pattern over the part of the frame the canvas
 /// shows, so their shared edges stay opaque.
 pub(crate) fn draw_frame_layers(
-  layers: TileLayers,
+  layers: impl Iterator<Item = Result<TileLayer>>,
   background: &BoxBackground<'_>,
   frame_transform: Affine,
   context: &BoxStyle,
@@ -180,7 +183,8 @@ pub(crate) fn draw_frame_layers(
     canvas.viewport(),
   );
 
-  for mut layer in layers {
+  for layer in layers {
+    let mut layer = layer?;
     if layer.blits(canvas.transform) {
       blit_background_tiles(&layer, border_box, canvas);
       continue;
@@ -193,7 +197,7 @@ pub(crate) fn draw_frame_layers(
 
     layer.blend_mode = BlendMode::Normal;
     if let Some(tile) = rasterize_layers(
-      vec![layer],
+      [Ok(layer)].into_iter(),
       visible.size(),
       context,
       BorderProperties::default(),
@@ -274,7 +278,7 @@ fn blit_background_tiles(layer: &TileLayer, border_box: Rect<f32>, canvas: &mut 
 fn draw_clipped_background(
   clip: ClipBox,
   offset: Point<f32>,
-  layers: TileLayers,
+  layers: impl Iterator<Item = Result<TileLayer>>,
   context: &BoxStyle,
   canvas: &mut Canvas,
 ) -> Result<()> {

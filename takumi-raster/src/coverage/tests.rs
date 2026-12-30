@@ -399,3 +399,11 @@ fn quad_whose_control_point_leaves_the_tile_is_clipped() {
   assert_eq!(mask[..500], [0; 500]);
   assert!(mask[1000..5000].iter().all(|&alpha| alpha > 0));
 }
+
+#[test]
+fn repeating_crossing_edges_covers_what_a_few_of_them_cover() {
+  let bowtie = [(0.0, 0.0), (2.0, 8.0), (0.0, 8.0), (2.0, 0.0)];
+  let repeated = |times| fill(&polygon(&bowtie.repeat(times)), FillRule::NonZero, 2, 8);
+
+  assert_eq!(repeated(1 << 16), repeated(8));
+}

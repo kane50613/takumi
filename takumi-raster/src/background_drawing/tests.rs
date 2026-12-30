@@ -16,6 +16,39 @@ use crate::{
 const BITMAP_URL: &str = "test://bitmap";
 
 #[test]
+fn a_failed_background_layer_stops_producing_tiles() {
+  use takumi_core::{context::RenderResources, style::SizingContext};
+
+  let context = BoxStyle::root(
+    RenderResources::builder()
+      .fonts(Fonts::default().snapshot())
+      .build(),
+    SizingContext::builder()
+      .viewport(Viewport::new((1, 1)))
+      .build(),
+  );
+  let size = Size::new(1, 1);
+  let color = TileLayer::whole(
+    BackgroundTile::Color([255, 0, 0, 255], size),
+    Point::ZERO,
+    BlendMode::Normal,
+  );
+  let layers = [Ok(color), Err(crate::Error::InvalidViewport)]
+    .into_iter()
+    .chain(std::iter::from_fn(|| panic!("tile requested after error")));
+
+  let result = rasterize_layers(
+    layers,
+    size,
+    &context,
+    BorderProperties::default(),
+    Affine::IDENTITY,
+  );
+
+  assert!(matches!(result, Err(crate::Error::InvalidViewport)));
+}
+
+#[test]
 fn a_device_origin_leaves_room_for_the_tile() {
   let near_the_end = Affine::translation(0.0, 2_147_483_520.0);
 

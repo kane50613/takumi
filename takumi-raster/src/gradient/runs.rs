@@ -31,14 +31,17 @@ impl ColorRuns {
   pub(super) fn new(gradient: &Gradient, most: u16) -> Option<Self> {
     let one = 1.0f32.to_bits();
     let interval = |t: f32| gradient.fill.intervals(&[t; LANES])[0];
+    let low = interval(0.0);
+    let high = interval(1.0);
+
+    // Arbitrary intervals after index zero have distinct, ordered starts.
+    if matches!(gradient.fill, Fill::Stops(_)) && high - low >= u32::from(most) {
+      return None;
+    }
+
     let mut starts = vec![0.0];
 
-    push_changes(
-      &interval,
-      (0, interval(0.0)),
-      (one, interval(1.0)),
-      &mut starts,
-    );
+    push_changes(&interval, (0, low), (one, high), &mut starts);
 
     let ends: Vec<u32> = starts[1..]
       .iter()

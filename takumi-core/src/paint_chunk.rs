@@ -341,6 +341,15 @@ impl<'t> ConversionContext<'t> {
     }
   }
 
+  /// Starts inside `effect`, already open on the device.
+  pub fn inside(trees: &'t PropertyTrees, effect: EffectId) -> Self {
+    Self {
+      clip: trees.effect(effect).output_clip,
+      effect: Some(effect),
+      ..Self::new(trees)
+    }
+  }
+
   /// Enters `state` on `sink`: its effect first, then its clip.
   pub fn switch_to(&mut self, state: PropertyState, sink: &mut dyn PropertySink) {
     self.switch_to_effect(state.effect, sink);

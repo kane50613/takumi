@@ -10,6 +10,30 @@ use crate::{int_rect::IntRect, style::FillRule};
 use super::*;
 
 #[test]
+fn nested_clips_only_keep_pixels_inside_the_canvas() {
+  let mut canvas = Canvas::new(Size::new(1, 1));
+  let clip = ClipNode {
+    parent: None,
+    transform: Affine::IDENTITY,
+    kind: ClipKind::Shape(FillShape::Rect(Size::new(4096.0, 4096.0))),
+    owner: 0..1,
+  };
+
+  for _ in 0..48 {
+    let mask = PlacedMask::of_clip(&clip, clip.transform, canvas.viewport()).unwrap();
+    assert_eq!(mask.mask.data(), &[255]);
+    canvas.push_mask(mask);
+  }
+  assert_eq!(canvas.constraint_mask_stack.len(), 48);
+  assert!(
+    canvas
+      .constraint_mask_stack
+      .iter()
+      .all(|entry| entry.mask.data() == [255])
+  );
+}
+
+#[test]
 fn a_stroke_under_a_transform_splits_its_caps_at_the_device_scale() {
   let paths = [
     PathCommand::MoveTo(Point::new(1.0, 1.0)),

@@ -33,7 +33,7 @@ impl GlyphDevice for CanvasDevice<'_> {
     let Some(window) = fill.source_window(box_to_strip, size) else {
       return;
     };
-    let tile = background_image_layers(
+    let layers = background_layers(
       &background.background,
       Rect {
         left: window.left as f32 - fraction.x,
@@ -43,19 +43,18 @@ impl GlyphDevice for CanvasDevice<'_> {
       },
       context,
       self.canvas.transform * Affine::translation(origin.x, origin.y),
+      false,
+    );
+    let tile = rasterize_layers(
+      layers,
+      Size::new(window.width, window.height),
+      context,
+      BorderProperties::default(),
+      Affine::translation(
+        fraction.x - window.left as f32,
+        fraction.y - window.top as f32,
+      ),
     )
-    .and_then(|layers| {
-      rasterize_layers(
-        layers,
-        Size::new(window.width, window.height),
-        context,
-        BorderProperties::default(),
-        Affine::translation(
-          fraction.x - window.left as f32,
-          fraction.y - window.top as f32,
-        ),
-      )
-    })
     .unwrap_or_else(|error| {
       self.error.get_or_insert(error);
       None

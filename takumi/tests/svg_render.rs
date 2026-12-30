@@ -188,6 +188,21 @@ fn a_filter_url_to_a_fragment_emits_no_filter() {
   assert_eq!(emit(page("")), emit(page("filter:url(#missing)")));
 }
 
+#[test]
+fn a_text_clipped_background_that_paints_nothing_emits_no_mask() {
+  let html = r#"<style>div { background-clip: text }</style><div><div><div>text</div></div></div>"#;
+  let svg = render(
+    SvgOptions::builder()
+      .node(Node::from_html(html, FromHtmlOptions::default()).expect("parses"))
+      .viewport(Viewport::new((60, 60)))
+      .fonts(&context())
+      .build(),
+  )
+  .expect("render svg");
+
+  assert!(!svg.contains("<mask"), "{svg}");
+}
+
 /// Twice the mask layers must cost at most twice the bytes.
 #[test]
 fn mask_composite_grows_linearly_with_layers() {
