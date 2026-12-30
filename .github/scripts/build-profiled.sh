@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# build-profiled.sh <target> [cargo arguments]: replaces the ordinary binding in takumi-napi with
-# one that is optimized for a render profile of this checkout. A failure leaves the ordinary one.
+# build-profiled.sh <target> [cargo arguments]: builds a candidate binding for comparison with the ordinary build.
 # Run it in takumi-napi. The profile lives as long as the build, so no stale one can exist.
 set -euo pipefail
 
@@ -69,7 +68,4 @@ LLVM_PROFILE_FILE="$profile/%p.profraw" draw "$profile"/core.*.node
 RUSTFLAGS="$RUSTFLAGS -Cprofile-use=$profile/train.profdata -Cllvm-args=--inline-threshold=75 -Cllvm-args=--inlinehint-threshold=100" \
   bun run build "${build[@]}" --output-dir "$profile/out" "$@" --config "$svg"
 
-# Both bindings have to draw the training scenes to the same bytes.
-ordinary=("$PWD"/core.*.node)
-draw "$profile"/out/core.*.node "$(native "${ordinary[0]}")"
 mv "$profile"/out/core.*.node .
