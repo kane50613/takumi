@@ -232,20 +232,6 @@ pub struct MeasuredInlineRun<'a> {
   pub link: Option<Arc<str>>,
 }
 
-/// A measured inline box's local bounding box, with text-fit line scaling applied to in-flow boxes'
-/// x position.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct MeasuredInlineBox {
-  /// Left edge, relative to the inline formatting context's origin.
-  pub x: f32,
-  /// Top edge, relative to the inline formatting context's origin.
-  pub y: f32,
-  /// Box width.
-  pub width: f32,
-  /// Box height.
-  pub height: f32,
-}
-
 pub(super) fn slice_text_at_char_boundaries(text: &str, byte_range: Range<usize>) -> &str {
   if byte_range.start >= byte_range.end || byte_range.start >= text.len() {
     return "";
