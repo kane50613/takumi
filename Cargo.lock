@@ -110,15 +110,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "arc-swap"
-version = "1.9.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "84a22b5d51209f6de83d37a0b33d320acb8da88823e42a94c075140708f032a5"
-dependencies = [
- "rustversion",
-]
-
-[[package]]
 name = "autocfg"
 version = "1.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -421,12 +412,6 @@ checksum = "634fddd2efdd9320b175eef51a91fa8c787e76f8f848024daf372cf4fd286392"
 dependencies = [
  "link-section",
 ]
-
-[[package]]
-name = "data-url"
-version = "0.3.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "be1e0bca6c3637f992fc1cc7cbc52a78c1ef6db076dbf1059c4323d6a2048376"
 
 [[package]]
 name = "derive_more"
@@ -895,12 +880,6 @@ dependencies = [
  "icu_normalizer",
  "icu_properties",
 ]
-
-[[package]]
-name = "imagesize"
-version = "0.15.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "65b27460c2c92b037f3f94c538ed9a3342f3fdf923606781629ccb35f82d042a"
 
 [[package]]
 name = "indexmap"
@@ -1484,16 +1463,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "serde_bytes"
-version = "0.11.19"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a5d440709e79d88e51ac01c4b72fc6cb7314017bb7da9eeff678aa94c10e3ea8"
-dependencies = [
- "serde",
- "serde_core",
-]
-
-[[package]]
 name = "serde_core"
 version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1656,7 +1625,6 @@ dependencies = [
  "js-sys",
  "serde",
  "serde-wasm-bindgen",
- "serde_bytes",
  "serde_json",
  "takumi-core",
  "takumi-pdf",
@@ -1672,7 +1640,6 @@ dependencies = [
  "clap",
  "clap_complete",
  "cssparser",
- "data-url",
  "encoding_rs",
  "libc",
  "log",
@@ -1690,14 +1657,12 @@ dependencies = [
  "bitflags",
  "brotli-decompressor",
  "cssparser",
- "data-url",
  "fdeflate",
  "harfrust",
  "icu_casemap",
  "icu_locale_core",
  "icu_properties",
  "icu_segmenter",
- "imagesize",
  "js-sys",
  "libz-rs-sys",
  "log",
@@ -1709,7 +1674,6 @@ dependencies = [
  "rustc-hash",
  "selectors",
  "serde",
- "serde_bytes",
  "serde_json",
  "skrifa",
  "smallvec",
@@ -1726,7 +1690,6 @@ dependencies = [
 name = "takumi-napi"
 version = "0.0.0"
 dependencies = [
- "arc-swap",
  "napi",
  "napi-build",
  "napi-derive",
@@ -1760,7 +1723,6 @@ dependencies = [
  "pdf-writer",
  "rustc-hash",
  "serde",
- "serde_bytes",
  "siphasher",
  "skrifa",
  "smallvec",

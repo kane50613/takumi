@@ -74,34 +74,34 @@ impl BoxBuilder {
     parent_context: &BoxStyle,
     image: BackgroundImage,
   ) -> DraftId {
-    // Cap image content to the parent pseudo's box so explicit `width` / `height`
-    // on the pseudo wins over intrinsic / default sizing.
-    let max_size = Size::all(LayoutLength::Percent(1.0));
     let mut context = BoxStyle::for_anonymous(parent_context);
-    let (node, size) = match image {
-      BackgroundImage::Url(url) => (Node::image(url), LayoutStyle::default().size),
+    let mut layout_style = LayoutStyle {
+      // Cap image content to the parent pseudo's box so explicit `width` / `height`
+      // on the pseudo wins over intrinsic / default sizing.
+      max_size: Size::all(LayoutLength::Percent(1.0)),
+      ..LayoutStyle::default()
+    };
+    // Blink's `LayoutImage` for generated content sits in the lines beside the text.
+    let (node, display) = match image {
+      BackgroundImage::Url(url) => (Node::image(url), Display::Inline),
       gradient => {
+        // css-images-3 §5.1 default object size when the parent is auto.
+        layout_style.size = Size {
+          width: LayoutLength::Fixed(300.0),
+          height: LayoutLength::Fixed(150.0),
+        };
         context.style_mut().background_data_mut().background_image =
           Some(BackgroundImages::from([gradient]));
-        (
-          Node::container([]),
-          // css-images-3 §5.1 default object size when the parent is auto.
-          Size {
-            width: LayoutLength::Fixed(300.0),
-            height: LayoutLength::Fixed(150.0),
-          },
-        )
+        (Node::container([]), Display::InlineBlock)
       }
     };
 
+    layout_style.display = display;
+    context.style_mut().base_data_mut().display = display;
     self.push_styled(
       LayoutBox::new(context, NodeOrigin::Anonymous, Some(node)),
       Vec::new(),
-      Rc::new(LayoutStyle {
-        size,
-        max_size,
-        ..LayoutStyle::default()
-      }),
+      Rc::new(layout_style),
     )
   }
 
@@ -147,18 +147,6 @@ impl BoxBuilder {
       self.pseudo_content_children(&Node::container([]), context, items.clone(), counters);
 
     counters.leave_page_object(&context.style, PageObject::MarginBox);
-
-    // The box is a block container, where generated images sit in the text's lines.
-    for &child in &children {
-      if self[child].anonymous_text_content.is_none() {
-        self[child].context.style_mut().base_data_mut().display = Display::Inline;
-
-        if let Some(style) = self.layout_style_mut(child) {
-          style.display = Display::Inline;
-        }
-      }
-    }
-
     children
   }
 

@@ -8,14 +8,8 @@ repository = "https://github.com/kane50613/takumi"
 readme = "README.md"
 rust-version = "1.101"
 
-# `serde_bytes` is used via `#[serde(with = "serde_bytes")]`, which cargo-machete can't see.
-[package.metadata.cargo-machete]
-ignored = ["serde_bytes"]
-
 [dependencies]
 log.workspace = true
-data-url.workspace = true
-serde_bytes.workspace = true
 thiserror.workspace = true
 typed-builder.workspace = true
 skrifa.workspace = true
@@ -33,10 +27,6 @@ rustc-hash.workspace = true
 [dependencies.serde]
 workspace = true
 features = ["rc"]
-
-[dependencies.imagesize]
-workspace = true
-features = ["png", "jpeg", "webp", "gif"]
 
 [dependencies.fdeflate]
 workspace = true
@@ -122,6 +112,11 @@ features = ["preserve_order"]
 [dev-dependencies]
 png.workspace = true
 serde_json.workspace = true
+
+# `BrotliDecompress`, which the WOFF2 tests take a file apart with.
+[dev-dependencies.brotli-decompressor]
+workspace = true
+features = ["std"]
 
 [dev-dependencies.unicode-bidi]
 workspace = true
