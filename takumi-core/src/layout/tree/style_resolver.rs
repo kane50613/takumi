@@ -16,8 +16,8 @@ use crate::{
   resources::font::PrimaryFontMetrics,
   style::{
     AbsoluteColor, AnimationOrigin, CascadeOrigin, CascadeSource, ComputedStyle, ComputedValue,
-    ElementAnimations, FontUnits, Length, LineHeight, LonghandId, MatchResult, MatchedStyle,
-    MatchedStyleCache, MatchedStyleKey, PropertyMask, Registrations, SizingContext,
+    ElementAnimations, FontUnits, HostReads, Length, LineHeight, LonghandId, MatchResult,
+    MatchedStyle, MatchedStyleCache, MatchedStyleKey, PropertyMask, Registrations, SizingContext,
     StyleDeclaration,
   },
   viewport::ColorScheme,
@@ -55,9 +55,7 @@ impl BoxStyle {
     font_size: f32,
   ) -> Rc<FontFallbackList> {
     self.resources.font_fallback_list(&FontFallbackKey {
-      family: self
-        .resources
-        .expand_font_family(&style.inherited_data.font_family),
+      family: style.inherited_data.font_family.clone(),
       selection: style.font_selection_description(font_size, self.zoom()),
       computed_size: font_size,
       specified_size: font_size,
@@ -230,9 +228,7 @@ impl BoxStyle {
     // A context noting reads of the parent's colour resolves every style itself, so that a shared
     // style cannot skip the note.
     let mut cache = cache.filter(|_| {
-      !is_document_root
-        && !layers.is_inline_unique
-        && self.cascade_sizing().current_color_read.is_none()
+      !is_document_root && !layers.is_inline_unique && self.cascade_sizing().host_reads.is_none()
     });
     let key = cache
       .is_some()
@@ -327,9 +323,12 @@ impl BoxStyle {
     // Blink's `Color::ApplyValue`: `currentColor` in a colour function of `color` is the parent's
     // colour, so the function resolves when `color` computes.
     if style.inherited_data.color.is_unresolved_color_function() {
-      self.cascade_sizing().note_current_color_read();
+      self.cascade_sizing().note_host_reads(HostReads {
+        color: true,
+        fonts: false,
+      });
     }
-    let resolved = ResolvedStyle::new(Rc::clone(&self.resources), style, sizing, current_color);
+    let resolved = ResolvedStyle::new(self, style, sizing, current_color);
 
     (resolved, declarations.inherits_explicitly())
   }

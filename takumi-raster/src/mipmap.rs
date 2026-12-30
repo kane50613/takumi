@@ -172,7 +172,7 @@ fn scale_pixels(image: PixmapRef<'_>, size: Size<u32>) -> Option<Pixmap> {
   let columns = (0..size.width)
     .map(|x| BilinearAxis::new((x as f32 + 0.5) * to_upper_x, upper.width(), bilerp))
     .collect();
-  let columns = BilinearColumns::new(upper, columns);
+  let mut columns = BilinearColumns::new(upper, columns);
   let mut scaled = Pixmap::new(size)?;
 
   for (y, row) in scaled

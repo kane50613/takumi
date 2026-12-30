@@ -165,12 +165,12 @@ impl ShapeResult {
     let font_data = font.primary_font_for_tab_size();
     let mut position = Some(position);
     let tabs = range.clone().map(|character| {
-      let width = font.tab_width(font_data.as_deref(), tab_size, zoom, position.take());
+      let width = font.tab_width(font_data.map(Rc::as_ref), tab_size, zoom, position.take());
 
       (character, width)
     });
 
-    Self::of_spaces(font_data.clone(), direction, range, tabs)
+    Self::of_spaces(font_data.cloned(), direction, range, tabs)
   }
 
   /// Adds the glyphs `font` shaped, in visual order as the shaper leaves them.

@@ -1,102 +1,18 @@
 use std::{
-  cell::RefCell,
   hash::{Hash, Hasher},
   mem::discriminant,
-  rc::Rc,
 };
 
-use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
-use xxhash_rust::xxh3::Xxh3Default;
 
 use crate::{
-  context::{RenderResources, ResolvedStyle},
+  context::ResolvedStyle,
   fonts::font::Font,
   layout_unit::LayoutUnit,
   resources::font::PrimaryFontMetrics,
   shadow::SizedShadow,
-  style::{
-    Color, ComputedStyle, FontFamily, FontFamilyToken, FontVariantCaps, LineHeight as CssLineHeight,
-  },
+  style::{Color, ComputedStyle, LineHeight as CssLineHeight},
 };
-
-/// A `font-family` stack as font matching walks it.
-#[derive(Clone)]
-pub(crate) struct ExpandedFontFamily {
-  tokens: Vec<FontFamilyToken>,
-  pub(crate) is_preset: bool,
-  /// The tokens hashed in order, so cache keys hash one word instead of every name.
-  digest: u64,
-}
-
-impl PartialEq for ExpandedFontFamily {
-  fn eq(&self, other: &Self) -> bool {
-    self.digest == other.digest && self.tokens == other.tokens
-  }
-}
-
-impl Default for ExpandedFontFamily {
-  fn default() -> Self {
-    Self::new(Vec::new())
-  }
-}
-
-impl ExpandedFontFamily {
-  pub(crate) fn new(tokens: Vec<FontFamilyToken>) -> Self {
-    let mut hasher = Xxh3Default::new();
-
-    for token in &tokens {
-      match token {
-        FontFamilyToken::Owned(name) => {
-          0_u8.hash(&mut hasher);
-          name.hash(&mut hasher);
-        }
-        FontFamilyToken::Generic(generic) => {
-          1_u8.hash(&mut hasher);
-          generic.hash(&mut hasher);
-        }
-      }
-    }
-
-    Self {
-      tokens,
-      is_preset: false,
-      digest: hasher.finish(),
-    }
-  }
-
-  /// Hashes the family list in order, names and generics alike.
-  pub(crate) fn hash_tokens(&self, hasher: &mut impl Hasher) {
-    hasher.write_u64(self.digest);
-  }
-
-  /// The families, in declaration order.
-  pub(crate) fn tokens(&self) -> &[FontFamilyToken] {
-    &self.tokens
-  }
-
-  pub(crate) fn expand(family: &FontFamily) -> Self {
-    Self {
-      is_preset: family.is_preset(),
-      ..Self::new(family.tokens().to_vec())
-    }
-  }
-}
-
-/// Each `font-family` stack a render expanded, by the id of the stack it came from.
-#[derive(Default)]
-pub(crate) struct ExpandedFamilies(RefCell<FxHashMap<u64, Rc<ExpandedFontFamily>>>);
-
-impl RenderResources {
-  pub(crate) fn expand_font_family(&self, family: &FontFamily) -> Rc<ExpandedFontFamily> {
-    let mut expanded = self.font_families().0.borrow_mut();
-    let expanded = expanded
-      .entry(family.id())
-      .or_insert_with(|| Rc::new(ExpandedFontFamily::expand(family)));
-
-    Rc::clone(expanded)
-  }
-}
 
 /// Sized font style with computed font size and line height.
 #[derive(Clone)]
@@ -104,13 +20,8 @@ impl RenderResources {
 pub struct SizedFontStyle<'s> {
   /// Computed style this is derived from.
   pub parent: &'s ComputedStyle,
-  pub(crate) font_family: Rc<ExpandedFontFamily>,
-  /// The `font-variant-caps` feature to shape with, which a synthesized caps run swaps.
-  pub(crate) caps: FontVariantCaps,
   /// Text stroke width in pixels.
   pub stroke_width: f32,
-  pub(crate) letter_spacing: f32,
-  pub(crate) word_spacing: f32,
   /// Resolved text shadows.
   pub text_shadow: SmallVec<[SizedShadow; 4]>,
   /// Resolved text fill.
@@ -236,19 +147,7 @@ impl<'s> SizedFontStyle<'s> {
       font_size: context.font_size(),
       zoom: context.zoom(),
       parent: style,
-      font_family: context
-        .resources
-        .expand_font_family(&style.inherited_data.font_family),
-      caps: style.inherited_data.font_variant_caps,
       stroke_width: stroke_width(context),
-      letter_spacing: style
-        .inherited_data
-        .letter_spacing
-        .used_px(context.zoom(), context.font_size()),
-      word_spacing: style
-        .inherited_data
-        .word_spacing
-        .used_px(context.zoom(), context.font_size()),
       text_shadow: resolved_text_shadows(context),
       color: style
         .misc_inherited1_data
@@ -266,44 +165,5 @@ impl<'s> SizedFontStyle<'s> {
         })
         .to_rgba8(),
     }
-  }
-}
-
-#[cfg(test)]
-mod tests {
-  use super::ExpandedFontFamily;
-  use crate::style::{FontFamily, FontFamilyToken, FromCssStr, GenericFamilyType};
-
-  #[test]
-  fn family_token_hashes_tell_a_generic_from_a_name() {
-    use std::hash::{DefaultHasher, Hasher};
-
-    let hash = |tokens: Vec<FontFamilyToken>| {
-      let mut hasher = DefaultHasher::new();
-      ExpandedFontFamily::new(tokens).hash_tokens(&mut hasher);
-      hasher.finish()
-    };
-
-    assert_ne!(
-      hash(vec![
-        FontFamilyToken::Generic(GenericFamilyType::SansSerif),
-        FontFamilyToken::Owned(String::new()),
-      ]),
-      hash(vec![FontFamilyToken::Owned("\u{1}".to_owned())])
-    );
-  }
-
-  #[test]
-  fn names_pass_through_unchanged() {
-    let family = FontFamily::from_css_str("Geist, serif").unwrap();
-    let expanded = ExpandedFontFamily::expand(&family);
-
-    assert_eq!(
-      expanded.tokens(),
-      [
-        FontFamilyToken::Owned("Geist".to_string()),
-        FontFamilyToken::Generic(GenericFamilyType::Serif),
-      ]
-    );
   }
 }

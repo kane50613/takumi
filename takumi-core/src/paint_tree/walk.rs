@@ -497,7 +497,11 @@ impl<'s> Walker<'s> {
           font: self.fonts.intern(context.resources.fonts(), run),
           font_size: run.font_size,
           line_height: run.metrics.line_height,
-          letter_spacing: style.letter_spacing,
+          letter_spacing: style
+            .parent
+            .inherited_data
+            .letter_spacing
+            .used_px(style.zoom, style.font_size),
           glyphs: run
             .glyphs()
             .zip(run.glyph_clusters())

@@ -8,6 +8,16 @@ use crate::{
   viewport::{ColorScheme, Viewport},
 };
 
+/// What a layout read from the box an SVG image draws in, which a drawing reused in another box
+/// must match.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct HostReads {
+  /// The box's `color`, which `currentColor` resolves to.
+  pub(crate) color: bool,
+  /// The registered fonts, which text draws with and `ch`, `ex`, `lh`, and `rlh` measure.
+  pub(crate) fonts: bool,
+}
+
 /// The sizing context used for length value resolving.
 #[derive(Clone, TypedBuilder)]
 pub struct SizingContext {
@@ -20,14 +30,9 @@ pub struct SizingContext {
   /// tell whether its result depends on one.
   #[builder(default, setter(skip))]
   pub(crate) container_read: Cell<bool>,
-  /// Set, for the layout that shares it, when a length resolves against the font metrics: `ch`,
-  /// `ex`, `lh`, or `rlh`.
+  /// What the SVG layout whose contexts share it has read from its host so far.
   #[builder(default, setter(skip))]
-  pub(crate) font_read: Option<Rc<Cell<bool>>>,
-  /// Set, for the layout that shares it, when a `color` that is a colour function of
-  /// `currentColor` resolves against the parent's colour.
-  #[builder(default, setter(skip))]
-  pub(crate) current_color_read: Option<Rc<Cell<bool>>>,
+  pub(crate) host_reads: Option<Rc<Cell<HostReads>>>,
   /// The font size in pixels.
   #[builder(default = viewport.to_device(viewport.font_size))]
   pub font_size: f32,
@@ -175,8 +180,7 @@ impl SizingContext {
         .container_size
         .map(|size| size.map(|size| self.to_css(size))),
       container_read: Cell::new(false),
-      font_read: self.font_read.clone(),
-      current_color_read: self.current_color_read.clone(),
+      host_reads: self.host_reads.clone(),
       font_size: self.to_css(self.font_size),
       root_font_size: self.root_font_size.map(|size| self.to_css(size)),
       line_height: self.to_css(self.line_height),
@@ -237,8 +241,7 @@ impl SizingContext {
       viewport,
       container_size: Size::NONE,
       container_read: Default::default(),
-      font_read: None,
-      current_color_read: None,
+      host_reads: None,
       font_size,
       root_font_size: None,
       line_height: font_size,
@@ -266,37 +269,32 @@ impl SizingContext {
       .unwrap_or(self.to_device(self.viewport.font_size))
   }
 
-  /// A copy whose lengths, and those of every context made from it, set `read` when they resolve
-  /// against the font metrics.
+  /// This context noting what it, and every context made from it, reads from an SVG's host.
   #[cfg(feature = "svg")]
-  pub(crate) fn noting_font_reads(&self, read: Rc<Cell<bool>>) -> Self {
+  pub(crate) fn noting_host_reads(self) -> Self {
     Self {
-      font_read: Some(read),
-      ..self.clone()
+      host_reads: Some(Rc::default()),
+      ..self
     }
   }
 
-  /// A copy whose `color`, and that of every context made from it, sets `read` when a colour
-  /// function in it resolves against the parent's colour.
-  #[cfg(feature = "svg")]
-  pub(crate) fn noting_current_color_reads(&self, read: Rc<Cell<bool>>) -> Self {
-    Self {
-      current_color_read: Some(read),
-      ..self.clone()
-    }
-  }
+  /// Notes that something resolved against the host, in a context that notes it.
+  pub(crate) fn note_host_reads(&self, reads: HostReads) {
+    if let Some(host_reads) = &self.host_reads {
+      let all = host_reads.get();
 
-  /// Notes that a `color` resolved against the parent's colour.
-  pub(crate) fn note_current_color_read(&self) {
-    if let Some(read) = &self.current_color_read {
-      read.set(true);
+      host_reads.set(HostReads {
+        color: all.color || reads.color,
+        fonts: all.fonts || reads.fonts,
+      });
     }
   }
 
   fn note_font_read(&self) {
-    if let Some(read) = &self.font_read {
-      read.set(true);
-    }
+    self.note_host_reads(HostReads {
+      fonts: true,
+      color: false,
+    });
   }
 
   /// Device-pixel basis for the `lh` unit.

@@ -1,6 +1,6 @@
 //! Blink's [`FontFallbackList`](https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/platform/fonts/font_fallback_list.cc), resolving every family up front; approximate, see #2001.
 
-use std::{cell::OnceCell, rc::Rc};
+use std::rc::Rc;
 
 use super::{
   font_cache::FontCache,
@@ -69,9 +69,9 @@ pub(crate) struct FontFallbackList {
   /// Blink's `PrimaryFont()->GetShapeCache()`.
   pub(crate) shape_cache: ShapeCache,
   /// Blink's `cached_primary_simple_font_data_with_space_`.
-  primary_with_space: OnceCell<Option<Rc<SimpleFontData>>>,
+  primary_with_space: Option<Rc<SimpleFontData>>,
   /// Blink's `cached_primary_simple_font_data_with_digit_zero_`.
-  primary_with_digit_zero: OnceCell<Option<Rc<SimpleFontData>>>,
+  primary_with_digit_zero: Option<Rc<SimpleFontData>>,
   /// Whether the registry the list resolved from holds a pending face.
   has_pending_faces: bool,
   /// A preset and an explicit request can share the list. Only the latter should warn.
@@ -131,8 +131,8 @@ impl FontFallbackList {
       font_list,
       font_cache,
       shape_cache: ShapeCache::default(),
-      primary_with_space: OnceCell::new(),
-      primary_with_digit_zero: OnceCell::new(),
+      primary_with_space: None,
+      primary_with_digit_zero: None,
       has_pending_faces: fonts.has_pending_faces(),
       missing_monospace: key
         .family
@@ -144,8 +144,9 @@ impl FontFallbackList {
       missing_family: None,
     };
 
-    list.missing_family =
-      Self::missing_family(fonts, key, list.primary_simple_font_data().as_deref());
+    list.primary_with_space = list.determine_primary_simple_font_data(' ');
+    list.primary_with_digit_zero = list.determine_primary_simple_font_data('0');
+    list.missing_family = Self::missing_family(fonts, key, list.primary_with_space.as_deref());
 
     list
   }
@@ -202,19 +203,13 @@ impl FontFallbackList {
   }
 
   /// Blink's `PrimarySimpleFontDataWithSpace`: the font metrics come from.
-  pub(crate) fn primary_simple_font_data(&self) -> Option<Rc<SimpleFontData>> {
-    self
-      .primary_with_space
-      .get_or_init(|| self.determine_primary_simple_font_data(' '))
-      .clone()
+  pub(crate) fn primary_simple_font_data(&self) -> Option<&Rc<SimpleFontData>> {
+    self.primary_with_space.as_ref()
   }
 
   /// Blink's `PrimarySimpleFontDataWithDigitZero`: the font `ch` measures.
-  pub(crate) fn primary_simple_font_data_with_digit_zero(&self) -> Option<Rc<SimpleFontData>> {
-    self
-      .primary_with_digit_zero
-      .get_or_init(|| self.determine_primary_simple_font_data('0'))
-      .clone()
+  pub(crate) fn primary_simple_font_data_with_digit_zero(&self) -> Option<&Rc<SimpleFontData>> {
+    self.primary_with_digit_zero.as_ref()
   }
 
   /// Blink's `DeterminePrimarySimpleFontDataCore`; approximate, the last resort where Blink takes a pending font's loading fallback.

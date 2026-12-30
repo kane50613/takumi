@@ -72,7 +72,7 @@ impl BlockLayoutAlgorithm<'_, '_> {
       position.offset.inline_offset += static_inline_offset(
         &self.frame.tree.layout_box(self.frame.node).context,
         origin,
-        &self.exclusion_space,
+        &mut self.exclusion_space,
         available,
       );
     } else {
@@ -195,7 +195,7 @@ impl BlockLayoutAlgorithm<'_, '_> {
 fn static_inline_offset(
   container: &ResolvedStyle,
   origin: BfcOffset,
-  exclusion_space: &ExclusionSpace,
+  exclusion_space: &mut ExclusionSpace,
   available: LayoutUnit,
 ) -> LayoutUnit {
   let style = &container.style;

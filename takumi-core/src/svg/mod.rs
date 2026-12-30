@@ -11,7 +11,7 @@ mod style;
 #[cfg(test)]
 mod tests;
 
-use std::{collections::HashMap, ops::BitOrAssign, sync::Arc};
+use std::{collections::HashMap, sync::Arc};
 
 use self::element::SvgElementKind;
 #[cfg(feature = "svg-raster")]
@@ -32,29 +32,13 @@ use crate::{
     svg_size::{SvgSize, SvgSizeError},
   },
   style::{
-    AbsoluteColor, Display, IntrinsicSizing, Lang, Style, StyleDeclarationBlock, StyleSheet,
+    AbsoluteColor, Display, HostReads, IntrinsicSizing, Lang, Style, StyleDeclarationBlock,
+    StyleSheet,
   },
 };
 
 const XLINK_NAMESPACE: &str = "http://www.w3.org/1999/xlink";
 const XML_NAMESPACE: &str = "http://www.w3.org/XML/1998/namespace";
-
-/// What a layout read from the box an SVG image draws in, which a drawing reused in another box
-/// must match.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct HostReads {
-  /// The box's `color`, which `currentColor` resolves to.
-  pub(crate) color: bool,
-  /// The registered fonts, which text draws with.
-  pub(crate) fonts: bool,
-}
-
-impl BitOrAssign for HostReads {
-  fn bitor_assign(&mut self, other: Self) {
-    self.color |= other.color;
-    self.fonts |= other.fonts;
-  }
-}
 
 /// The box an SVG document draws in, which its root element inherits from.
 #[derive(Clone, Copy)]

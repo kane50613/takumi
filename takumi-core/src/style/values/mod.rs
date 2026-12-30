@@ -55,7 +55,7 @@ pub use percentage_number::*;
 pub use radial_gradient::{RadialGradient, RadialShape, RadialSize};
 pub use sides::*;
 pub use sizing::SizingContext;
-pub(crate) use sizing::{FontUnits, UnitBasis};
+pub(crate) use sizing::{FontUnits, HostReads, UnitBasis};
 pub use space_pair::*;
 pub use traits::*;
 pub(crate) use traits::{declare_box_alignment_enum_impl, impl_comma_list_from_css, impl_css_enum};
