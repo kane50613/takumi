@@ -128,8 +128,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
    third_party/blink/renderer/core/layout/inline/inline_box_state.cc,
    third_party/blink/renderer/platform/geometry/path_builder.cc,
    third_party/blink/renderer/platform/graphics/compositing/paint_chunks_to_cc_layer.cc;
-   and `HarfBuzzRunGlyphData` in src/fonts/shaping/glyph_data.rs and
-   `GlyphDataRange` in src/fonts/shaping/glyph_data_range.rs, from
+   and `Glyph` in src/fonts/shaping/shape_result.rs, from
    third_party/blink/renderer/platform/fonts/shaping/glyph_data.h and
    third_party/blink/renderer/platform/fonts/shaping/glyph_data_range.cc;
    and `ScriptRunIterator` in src/fonts/script_run_iterator.rs,
@@ -143,7 +142,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
    third_party/blink/renderer/platform/fonts/shaping/run_segmenter.cc, and
    third_party/blink/renderer/platform/text/emoji_segmentation_category_inline_header.h;
    and `FontFallbackIterator` in src/fonts/font_fallback_iterator.rs and
-   `ShapeResultView` in src/fonts/shaping/shape_result_view.rs, from
+   `ShapeResult::slice` in src/fonts/shaping/shape_result.rs, from
    third_party/blink/renderer/platform/fonts/font_fallback_iterator.cc and
    third_party/blink/renderer/platform/fonts/shaping/shape_result_view.cc;
    and `ShapeResultSpacing` in src/fonts/shaping/shape_result_spacing.rs and
@@ -328,8 +327,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-5. `ShapeResult` in src/fonts/shaping/shape_result.rs, `ShapeResultRun` in
-   src/fonts/shaping/shape_result_run.rs, and `HarfBuzzShaper` in
+5. `ShapeResult` in src/fonts/shaping/shape_result.rs and `HarfBuzzShaper` in
    src/fonts/shaping/harfbuzz_shaper.rs, from
    third_party/blink/renderer/platform/fonts/shaping/shape_result.cc,
    third_party/blink/renderer/platform/fonts/shaping/shape_result.h,
