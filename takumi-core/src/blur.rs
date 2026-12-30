@@ -20,6 +20,9 @@ use crate::{
 /// Smallest sigma that blurs, Skia's `SkBlurEngine::IsEffectivelyIdentity`.
 pub const MIN_SIGMA: f32 = 0.03;
 
+/// The largest sigma the Gaussian pass handles without first halving an axis.
+pub const MAX_DIRECT_SIGMA: f32 = 2.0;
+
 /// How many pixels away a blur of `sigma` can carry a pixel's ink: an upper bound, linear so a
 /// transform's scale carries it, past the three deviations Chrome's blur reaches.
 pub(crate) fn reach(sigma: f32) -> f32 {
@@ -76,7 +79,19 @@ pub fn blur_alpha_region(
   region: Placement,
   sigma: Point<f32>,
 ) -> Vec<u8> {
-  let mut pixels = vec![[0u8; 1]; region.width as usize * region.height as usize];
+  blur_region(mask.as_chunks::<1>().0, mask_at, image, region, sigma)
+}
+
+/// The pixels of a blurred region, with the resampling grid anchored at the image origin.
+#[inline]
+pub fn blur_region<const N: usize>(
+  mask: &[[u8; N]],
+  mask_at: Placement,
+  image: Size<u32>,
+  region: Placement,
+  sigma: Point<f32>,
+) -> Vec<u8> {
+  let mut pixels = vec![[0u8; N]; region.width as usize * region.height as usize];
 
   if mask.len() != mask_at.width as usize * mask_at.height as usize {
     return pixels.into_flattened();
@@ -93,7 +108,7 @@ pub fn blur_alpha_region(
   // The image clips the mask, as it would once drawn into it, and no pixel past the blur's reach
   // of the region touches it.
   let footprint = intersect(image, [region[0].grow(x), region[1].grow(y)]);
-  let Some(source) = Image::new(mask.as_chunks::<1>().0, spans(mask_at)).within(footprint) else {
+  let Some(source) = Image::new(mask, spans(mask_at)).within(footprint) else {
     return pixels.into_flattened();
   };
   let blur = Blur::new(sigma, source.spans, intersect(region, image));
@@ -105,19 +120,19 @@ pub fn blur_alpha_region(
 /// A blur of an image too large to hold: it takes the image a band of rows at a time, keeps only
 /// what the bands are halved to, and gives any part of the result, the pixels [`blur_rgba_axes`]
 /// leaves there. The halvings pair the same pixels whatever the bands and parts are.
-pub struct BandedBlur {
+pub struct BandedBlur<const N: usize> {
   sigma: Point<f32>,
   image: [Span; 2],
   source: [Span; 2],
   /// The passes that halve the image before the rest blur it, at least one.
   halvings: Vec<Pass>,
   /// The image once halved.
-  halved: Vec<[u8; 4]>,
+  halved: Vec<[u8; N]>,
   /// How many rows of [`Self::halved`] a band holds.
   rows: usize,
 }
 
-impl BandedBlur {
+impl<const N: usize> BandedBlur<N> {
   /// The blur that fills `region` of an `image`, transparent outside `source`, each band about
   /// `band_rows` rows. None where nothing is halved, or nothing reaches the region.
   pub fn new(
@@ -152,7 +167,7 @@ impl BandedBlur {
       sigma,
       image,
       source,
-      halved: vec![[0; 4]; x.len() * y.len()],
+      halved: vec![[0; N]; x.len() * y.len()],
       rows: (band_rows as usize >> halvings.len()).max(1),
       halvings,
     })
@@ -196,12 +211,11 @@ impl BandedBlur {
   }
 
   /// Halves band `band` of [`Self::bands`] from `pixels`, which hold it at `pixels_at`.
-  pub fn read(&mut self, band: usize, pixels: &[u8], pixels_at: Placement) {
+  pub fn read(&mut self, band: usize, pixels: &[[u8; N]], pixels_at: Placement) {
     let Some(rows) = self.band_spans(band) else {
       return;
     };
-    let Some(source) =
-      Image::new(pixels.as_chunks::<4>().0, spans(pixels_at)).within([self.source[0], rows[0]])
+    let Some(source) = Image::new(pixels, spans(pixels_at)).within([self.source[0], rows[0]])
     else {
       return;
     };
@@ -232,7 +246,7 @@ impl BandedBlur {
   /// The pixels of `region`, transparent outside the image.
   pub fn region(&self, region: Placement) -> Vec<u8> {
     let region = spans(region);
-    let mut pixels = vec![[0u8; 4]; region[0].len() * region[1].len()];
+    let mut pixels = vec![[0u8; N]; region[0].len() * region[1].len()];
 
     if let (Blur::Decimated { passes, weights }, Some(halved)) = (
       Blur::new(self.sigma, self.source, intersect(region, self.image)),
@@ -976,7 +990,7 @@ impl Axis {
     let mut variance = sigma * sigma;
     let mut halvings = 0;
 
-    while variance > 4.0 {
+    while variance > f64::from(MAX_DIRECT_SIGMA).powi(2) {
       variance = (variance - 1.5) / 4.0;
       halvings += 1;
     }
@@ -1160,7 +1174,7 @@ mod tests {
           for (index, band) in blur.bands().into_iter().enumerate() {
             let band_pixels = place(&pixels, source, band);
 
-            blur.read(index, band_pixels.as_flattened(), band);
+            blur.read(index, &band_pixels, band);
           }
           assert!(
             blur.region(region) == place(expected.as_flattened(), whole, region).as_flattened(),

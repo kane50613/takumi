@@ -3,6 +3,6 @@
 mod drawing;
 mod filter;
 
-pub(crate) use filter::apply_to_layer;
+pub(crate) use filter::apply_reference;
 
 pub use drawing::SvgPixmapRasterizer;

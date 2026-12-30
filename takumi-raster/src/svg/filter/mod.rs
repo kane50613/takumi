@@ -12,7 +12,9 @@ mod lighting;
 mod morphology;
 mod turbulence;
 
-pub(crate) use apply::{apply, apply_to_layer};
+#[cfg(test)]
+use apply::apply_to_layer;
+pub(crate) use apply::{apply, apply_reference};
 
 #[cfg(test)]
 mod tests;

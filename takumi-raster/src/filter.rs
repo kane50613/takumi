@@ -2,12 +2,11 @@ use std::mem;
 
 use crate::{
   pixel_budget::{PixelBudget, area},
-  pixmap::{Pixmap, PixmapMut, PixmapRef},
+  pixmap::{Pixmap, PixmapMut},
 };
-#[cfg(feature = "svg")]
 use takumi_core::Error;
 use takumi_core::{
-  blur::{BandedBlur, blur_alpha_region, blur_rgba_axes},
+  blur::{BandedBlur, MAX_DIRECT_SIGMA, blur_region, blur_rgba_axes},
   filter::ColorMatrix,
   geometry::{CoverageMask, Point, Size},
   paint::SpreadMethod,
@@ -15,8 +14,6 @@ use takumi_core::{
   scene::SceneBounds,
 };
 
-#[cfg(feature = "svg")]
-use crate::svg::apply_to_layer;
 use crate::{
   BlurType, BorderProperties, Canvas, CanvasViewport, PaintSource, Placement, Result, SizedShadow,
   checked_area, clamp_to_max_texture_size,
@@ -26,7 +23,7 @@ use crate::{
   sampler::{ImageFilter, ImageShader},
   source_over::{composite_premultiplied_over, scale_premultiplied_pixel},
   style::{
-    Affine, BlendMode, Color, Filter, ImageScalingAlgorithm, Length, MapDirection,
+    Affine, BlendMode, Color, Filter, ImageScalingAlgorithm, MapDirection,
     map_filter_bounds_in_layer_at,
   },
 };
@@ -170,6 +167,7 @@ impl Backdrop {
   /// <https://source.chromium.org/chromium/chromium/src/+/main:components/viz/service/display/skia_renderer.cc>
   pub(crate) fn new(
     canvas: &Canvas,
+    whole: CanvasViewport,
     border: BorderProperties,
     layout_size: Size<f32>,
     transform: Affine,
@@ -223,10 +221,18 @@ impl Backdrop {
     else {
       return Ok(None);
     };
-    let desired = CanvasViewport::from(shown).bounds();
+    let part = CanvasViewport::from(shown).bounds();
     // Blink's `BackdropFilterReferenceBox`, the border box.
     let Some(reference_box) = SceneBounds::of_rect(layout_size, mask_transform) else {
       return Ok(None);
+    };
+    let banded = whole.placement() != canvas.viewport().placement();
+    let desired = if banded {
+      whole
+        .clamp_bounds(reference_box)
+        .map_or(part, |p| CanvasViewport::from(p).bounds())
+    } else {
+      part
     };
     let read = map_filter_bounds_in_layer_at(
       &filters,
@@ -239,24 +245,55 @@ impl Backdrop {
     let Some(layer) = CanvasViewport::covering(fit_to_max_texture_size(desired, read)) else {
       return Ok(None);
     };
-    let Some(upright) = SceneBounds::of_rect(layout_size, transform)
-      .and_then(|crop| read_through(canvas, to_layer, layer, crop))
-    else {
+    let Some(crop) = SceneBounds::of_rect(layout_size, transform) else {
       return Ok(None);
     };
-    let Some(filtered) = filter_image(
-      FilterImage {
-        pixmap: upright,
-        origin: layer.origin,
-      },
-      &filters,
-      context,
-      scale,
-      reference_box,
-      desired,
-      &canvas.budget,
-    )?
-    else {
+    let filtered = if banded {
+      // Mirror at the element's edges. The parent paints neighbouring rows for the
+      // blur, whose pixel grid stays relative to the complete backdrop.
+      let mut paint = |band: Placement| {
+        let viewport = CanvasViewport::from(band);
+        let pixmap =
+          read_through(canvas, to_layer, viewport, crop).ok_or(Error::InvalidViewport)?;
+        Ok(FilterImage {
+          pixmap,
+          origin: viewport.origin,
+        })
+      };
+      canvas
+        .budget
+        .spend(area(visible.size) * filters.len() as u64)?;
+      let Some(chain) = LayerFilters::new(
+        &filters,
+        context,
+        scale,
+        layer.placement(),
+        desired,
+        u32::MAX,
+        &mut paint,
+      )?
+      else {
+        return Ok(None);
+      };
+      chain.read(part, &mut paint)?
+    } else {
+      let Some(pixmap) = read_through(canvas, to_layer, layer, crop) else {
+        return Ok(None);
+      };
+      filter_image(
+        FilterImage {
+          pixmap,
+          origin: layer.origin,
+        },
+        &filters,
+        context,
+        scale,
+        reference_box,
+        desired,
+        &canvas.budget,
+      )?
+    };
+    let Some(filtered) = filtered else {
       return Ok(None);
     };
     let Some(image) = filtered.masked(&mask, shown) else {
@@ -317,40 +354,15 @@ impl Backdrop {
 pub(crate) const BAND_PIXELS: u32 = 1 << 22;
 
 /// A `blur()` over a layer read a band of rows at a time, of which only the halved pixels stay.
-pub(crate) struct LayerBlur {
-  blur: BandedBlur,
+struct LayerBlur {
+  blur: BandedBlur<4>,
   /// The pixels it blurs, the transparent ones around the layer included. The blur halves them in
   /// pairs from its corner.
   frame: CanvasViewport,
-  /// What colours the blurred pixels.
-  colors: ColorFilters,
 }
 
-/// Filters that hold one `blur()` among colour filters.
-pub(crate) struct LoneBlur<'f> {
-  pub(crate) before: &'f [Filter],
-  pub(crate) blur: &'f Filter,
-  pub(crate) radius: &'f Length,
-  pub(crate) after: &'f [Filter],
-}
-
-impl<'f> LoneBlur<'f> {
-  pub(crate) fn of(filters: &'f [Filter]) -> Option<Self> {
-    let at = filters.iter().position(|filter| !is_color_filter(filter))?;
-    let (before, rest) = filters.split_at(at);
-    let (blur, after) = rest.split_first()?;
-    let Filter::Blur(radius) = blur else {
-      return None;
-    };
-
-    after.iter().all(is_color_filter).then_some(Self {
-      before,
-      blur,
-      radius,
-      after,
-    })
-  }
-}
+mod bands;
+pub(crate) use bands::LayerFilters;
 
 /// Whether `filter` maps the colour of each pixel alone.
 pub(crate) fn is_color_filter(filter: &Filter) -> bool {
@@ -372,51 +384,44 @@ impl ColorFilters {
     }
     matrix.is_some()
   }
-
-  /// The colour filters among `filters`.
-  fn among(filters: &[Filter]) -> Self {
-    let mut colors = Self::default();
-
-    for filter in filters {
-      colors.push_filter(filter);
-    }
-    colors
-  }
 }
 
 impl LayerBlur {
-  /// The blur of what a layer at `source` holds of `frame`, toward `wanted`. None when it halves
-  /// nothing, as a narrow blur.
-  pub(crate) fn new(
-    frame: Placement,
-    source: Placement,
+  // A direct blur leaves the whole frame in place. The next shadow uses the first
+  // nontransparent pixel of that frame as its grid origin.
+  fn output(
+    frame: CanvasViewport,
     wanted: SceneBounds,
+    sigma: Point<f32>,
+  ) -> Option<CanvasViewport> {
+    if area(frame.size) > u64::from(BAND_PIXELS) && sigma.x.max(sigma.y) > MAX_DIRECT_SIGMA {
+      return frame
+        .clamp_bounds(sampled_bounds(wanted))
+        .map(CanvasViewport::from);
+    }
+    Some(frame)
+  }
+
+  fn new(
+    frame: CanvasViewport,
+    source: Placement,
+    output: CanvasViewport,
     sigma: Point<f32>,
     band_rows: u32,
   ) -> Option<Self> {
-    let frame = CanvasViewport::from(frame);
     let blur = BandedBlur::new(
       sigma,
       frame.size,
       frame.to_local(source),
-      frame.to_local(frame.clamp_bounds(sampled_bounds(wanted))?),
+      frame.to_local(output.placement()),
       band_rows,
     )?;
 
-    Some(Self {
-      blur,
-      frame,
-      colors: ColorFilters::default(),
-    })
-  }
-
-  /// Colours the blurred pixels by the colour filters among `filters`.
-  pub(crate) fn color(&mut self, filters: &[Filter]) {
-    self.colors = ColorFilters::among(filters);
+    Some(Self { blur, frame })
   }
 
   /// The bands of the layer it reads, top to bottom.
-  pub(crate) fn bands(&self) -> Vec<Placement> {
+  fn bands(&self) -> Vec<Placement> {
     let frame = self.frame.origin;
 
     self
@@ -428,21 +433,18 @@ impl LayerBlur {
   }
 
   /// Reads band `band` of [`Self::bands`] from `image`.
-  pub(crate) fn read(&mut self, band: usize, image: &FilterImage) {
+  fn read(&mut self, band: usize, image: &FilterImage) {
     let at = self.frame.to_local(image.placement());
 
-    self.blur.read(band, image.pixmap.data(), at);
+    self.blur.read(band, image.pixmap.as_ref().pixels(), at);
   }
 
-  /// The blurred layer toward `wanted`, or none where it draws nothing there.
-  pub(crate) fn toward(&self, wanted: SceneBounds) -> Option<FilterImage> {
-    let written = self.frame.clamp_bounds(sampled_bounds(wanted))?;
-    let mut pixmap = Pixmap::from_vec(
+  fn region(&self, written: Placement) -> Option<FilterImage> {
+    let pixmap = Pixmap::from_vec(
       self.blur.region(self.frame.to_local(written)),
       Size::new(written.width, written.height),
     )?;
 
-    apply_color_filters(&mut pixmap.as_mut(), &self.colors);
     Some(FilterImage {
       pixmap,
       origin: Point {
@@ -541,11 +543,6 @@ impl FilterImage {
     }
   }
 
-  /// Colours the image by the colour filters among `filters`.
-  pub(crate) fn color(&mut self, filters: &[Filter]) {
-    apply_color_filters(&mut self.pixmap.as_mut(), &ColorFilters::among(filters));
-  }
-
   /// Draws the image, whose space `to_canvas` places on `canvas`.
   pub(crate) fn draw(&self, canvas: &mut Canvas, to_canvas: Affine) {
     canvas.overlay_image(
@@ -579,24 +576,37 @@ impl FilterImage {
     })
   }
 
-  /// The image blurred within `frame`: all of it, or the part toward `wanted` when `frame` holds
-  /// more than a band.
-  fn blurred(self, frame: Placement, wanted: SceneBounds, sigma: Point<f32>) -> Option<Self> {
-    let wanted = if area(Size::new(frame.width, frame.height)) > u64::from(BAND_PIXELS) {
-      wanted
-    } else {
-      CanvasViewport::from(frame).bounds()
-    };
-
-    if let Some(mut blur) = LayerBlur::new(frame, self.placement(), wanted, sigma, u32::MAX) {
+  /// Blur on the frame's grid. Release the source after halving it, before
+  /// allocating the output, even when the caller requests only one band.
+  fn blurred(
+    self,
+    viewport: CanvasViewport,
+    output: CanvasViewport,
+    sigma: Point<f32>,
+  ) -> Option<Self> {
+    if let Some(mut blur) = LayerBlur::new(viewport, self.placement(), output, sigma, u32::MAX) {
       for band in 0..blur.bands().len() {
         blur.read(band, &self);
       }
       drop(self);
-      return blur.toward(wanted);
+      return blur.region(output.placement());
     }
 
-    let mut image = self.reframed(CanvasViewport::from(frame).bounds())?;
+    if output.placement() != viewport.placement() {
+      let bytes = blur_region(
+        self.pixmap.as_ref().pixels(),
+        viewport.to_local(self.placement()),
+        viewport.size,
+        viewport.to_local(output.placement()),
+        sigma,
+      );
+      return Some(Self {
+        pixmap: Pixmap::from_vec(bytes, output.size)?,
+        origin: output.origin,
+      });
+    }
+    let frame = viewport.placement();
+    let mut image = self.reframed(viewport.bounds())?;
 
     blur_rgba_axes(
       image.pixmap.data_mut().as_chunks_mut::<4>().0,
@@ -609,39 +619,72 @@ impl FilterImage {
 
   /// The image over the part of `bounds` it can keep, its own pixels where they overlap and
   /// transparent elsewhere, or none where `bounds` covers nothing.
-  fn reframed(&self, bounds: SceneBounds) -> Option<Self> {
-    let target = Self::frame(bounds)?;
-    let mut pixmap = Pixmap::new(Size::new(target.width, target.height))?;
+  pub(crate) fn reframed(self, bounds: SceneBounds) -> Option<Self> {
+    let target = CanvasViewport::from(Self::frame(bounds)?);
     let source = CanvasViewport::from(self.placement());
-
-    if let Some(overlap) = CanvasViewport::from(target).clamp_bounds(source.bounds()) {
-      let (from, to) = (
-        source.to_local(overlap),
-        CanvasViewport::from(target).to_local(overlap),
-      );
-      let source_width = self.pixmap.width() as usize;
-      let target_width = target.width as usize;
-      let width = overlap.width as usize;
-      let pixels = self.pixmap.as_ref().pixels();
-      let target_pixels = pixmap.pixels_mut();
-
-      for row in 0..overlap.height as usize {
-        let from_start = (from.top as usize + row) * source_width + from.left as usize;
-        let to_start = (to.top as usize + row) * target_width + to.left as usize;
-
-        target_pixels[to_start..to_start + width]
-          .copy_from_slice(&pixels[from_start..from_start + width]);
-      }
+    if source.placement() == target.placement() {
+      return Some(self);
     }
 
+    let mut data = self.pixmap.take();
+    let len = target.size.width as usize * target.size.height as usize * 4;
+    if let Some(overlap) = target.clamp_bounds(source.bounds()) {
+      let from = source.to_local(overlap);
+      let to = target.to_local(overlap);
+      let width = overlap.width as usize * 4;
+      let height = overlap.height as usize;
+      let start = |at: Placement, stride: u32, row: usize| {
+        ((at.top as usize + row) * stride as usize + at.left as usize) * 4
+      };
+
+      // Pack toward the front before changing stride. Expanding from the back then leaves
+      // every row in place until it has been read.
+      for row in 0..height {
+        let src = start(from, source.size.width, row);
+        data.copy_within(src..src + width, row * width);
+      }
+      data.resize(len, 0);
+      let mut end = len;
+      for row in (0..height).rev() {
+        let dst = start(to, target.size.width, row);
+        data.copy_within(row * width..(row + 1) * width, dst);
+        data[dst + width..end].fill(0);
+        end = dst;
+      }
+      data[..end].fill(0);
+    } else {
+      data.clear();
+      data.resize(len, 0);
+    }
     Some(Self {
-      pixmap,
-      origin: Point {
-        x: target.left,
-        y: target.top,
-      },
+      pixmap: Pixmap::from_vec(data, target.size)?,
+      origin: target.origin,
     })
   }
+}
+
+fn wanted_after(
+  filters: &[Filter],
+  desired: SceneBounds,
+  zoom: f32,
+  scale: Point<f32>,
+  reference_box: SceneBounds,
+) -> Vec<SceneBounds> {
+  // The pixels the filters after each one read to fill `desired`, mapped back once each, as a
+  // reference filter parses its markup to map.
+  let mut wanted_after = vec![desired; filters.len()];
+
+  for index in (0..filters.len().saturating_sub(1)).rev() {
+    wanted_after[index] = filters[index + 1].map_bounds_at(
+      wanted_after[index + 1],
+      zoom,
+      scale,
+      reference_box,
+      MapDirection::Reverse,
+    );
+  }
+
+  wanted_after
 }
 
 /// Runs `filters` over `image`, a layer drawn at `scale`, as Skia's `FilterResult` evaluates an
@@ -653,7 +696,7 @@ impl FilterImage {
 #[allow(clippy::too_many_arguments)]
 #[optimize(speed)]
 pub(crate) fn filter_image(
-  mut image: FilterImage,
+  image: FilterImage,
   filters: &[Filter],
   context: &ResolvedStyle,
   scale: Point<f32>,
@@ -661,121 +704,21 @@ pub(crate) fn filter_image(
   desired: SceneBounds,
   budget: &PixelBudget,
 ) -> Result<Option<FilterImage>> {
-  // A scale past `f32` spreads nothing it could bound.
-  let scale = scale.map(|axis| if axis.is_finite() { axis } else { 0.0 });
-  let mut color_filters = ColorFilters::default();
-  #[cfg(not(feature = "svg"))]
-  let _ = reference_box;
-
-  // The pixels the filters after each one read to fill `desired`, mapped back once each, as a
-  // reference filter parses its markup to map.
-  let mut wanted_after = vec![desired; filters.len()];
-
-  for index in (0..filters.len().saturating_sub(1)).rev() {
-    wanted_after[index] = filters[index + 1].map_bounds_at(
-      wanted_after[index + 1],
-      context.zoom(),
-      scale,
-      reference_box,
-      MapDirection::Reverse,
-    );
-  }
-
-  for (index, filter) in filters.iter().enumerate() {
-    budget.spend(area(image.pixmap.size()))?;
-
-    if color_filters.push_filter(filter) {
-      continue;
-    }
-    if matches!(filter, Filter::Url(_)) {
-      continue;
-    }
-
-    apply_color_filters(&mut image.pixmap.as_mut(), &mem::take(&mut color_filters));
-
-    let wanted = wanted_after[index];
-
-    match filter {
-      Filter::Blur(blur) => {
-        let radius = blur.used_px(context.zoom(), 1.0);
-        let zoom = context.zoom();
-        let Some(frame) = blur_frame(filter, image.bounds(), wanted, zoom, scale, reference_box)
-        else {
-          return Ok(None);
-        };
-
-        budget.spend(area(Size::new(frame.width, frame.height)))?;
-
-        let sigma = scale.map(|scale| BlurType::Filter.to_sigma(radius * scale));
-        let Some(next) = image.blurred(frame, wanted, sigma) else {
-          return Ok(None);
-        };
-
-        image = next;
-      }
-      Filter::DropShadow(drop_shadow) => {
-        let shadow = SizedShadow::from_text_shadow(drop_shadow, context);
-        let Some(mask) = ShadowMask::of(image.pixmap.as_ref(), &shadow, scale, budget)? else {
-          continue;
-        };
-        let written = mask
-          .bounds(image.origin)
-          .map_or(image.bounds(), |shadow| shadow.union(image.bounds()));
-        let Some(next) = CanvasViewport::covering(wanted)
-          .and_then(|wanted| wanted.clamp_bounds(written))
-          .and_then(|bounds| image.reframed(CanvasViewport::from(bounds).bounds()))
-        else {
-          return Ok(None);
-        };
-        let at = (
-          i64::from(image.origin.x) - i64::from(next.origin.x),
-          i64::from(image.origin.y) - i64::from(next.origin.y),
-        );
-
-        image = next;
-        budget.spend(area(image.pixmap.size()))?;
-        mask.composite_under(&mut image.pixmap.as_mut(), at, shadow.color);
-      }
-      #[cfg(feature = "svg")]
-      Filter::Reference(reference) => {
-        let Some(svg) = reference
-          .filter_with_cache(context.resources.cache(), reference_box)
-          .map_err(Error::ImageResolveError)?
-        else {
-          // An invalid filter reference hides the element.
-          return Ok(None);
-        };
-        // The image covers what the filter paints of `wanted` and the source it reads for it.
-        let Some(painted) = CanvasViewport::covering(wanted)
-          .and_then(|wanted| wanted.clamp_bounds(svg.region_in(reference_box)))
-          .map(|painted| CanvasViewport::from(painted).bounds())
-        else {
-          return Ok(None);
-        };
-        let read = svg
-          .source_bounds_in(painted, reference_box)
-          .map_or(painted, |read| read.union(painted));
-        let Some(next) = image.reframed(fit_to_max_texture_size(painted, read)) else {
-          return Ok(None);
-        };
-
-        image = next;
-
-        let (width, height) = (image.pixmap.width(), image.pixmap.height());
-        let at = (
-          reference_box.left - image.origin.x,
-          reference_box.top - image.origin.y,
-        );
-
-        apply_to_layer(&svg, image.pixmap.data_mut(), width, height, at, budget)?;
-      }
-      _ => {}
-    }
-  }
-
-  apply_color_filters(&mut image.pixmap.as_mut(), &color_filters);
-
-  Ok(Some(image))
+  let source = image.placement();
+  let mut resident = Some(image);
+  let result = LayerFilters::run(
+    filters,
+    context,
+    scale,
+    source,
+    desired,
+    reference_box,
+    bands::Input::Image {
+      image: &mut resident,
+      budget,
+    },
+  )?;
+  Ok(result.and(resident))
 }
 
 /// The silhouette `drop-shadow()` casts: its source's alpha scaled by the shadow color's, blurred
@@ -789,88 +732,6 @@ struct ShadowMask {
 }
 
 impl ShadowMask {
-  /// The shadow `source`, a layer drawn at `scale`, casts, or none where it casts nothing.
-  fn of(
-    source: PixmapRef<'_>,
-    shadow: &SizedShadow,
-    scale: Point<f32>,
-    budget: &PixelBudget,
-  ) -> Result<Option<Self>> {
-    let (source_width, source_height) = (source.width(), source.height());
-    let shadow_alpha = shadow.color.0[3];
-
-    if source_width == 0 || source_height == 0 || shadow_alpha == 0 {
-      return Ok(None);
-    }
-
-    let radius = Point {
-      x: shadow.blur_radius * scale.x,
-      y: shadow.blur_radius * scale.y,
-    };
-    // Each axis pads by its own blur, so a long blur along one axis leaves the other's narrow.
-    let padding = radius.map(|radius| padding_of(BlurType::Filter.extent(radius)) as u32);
-    // Wide enough that an offset past `i32` still lands, or misses, the layer exactly, and bounded
-    // so the edges it moves cannot overflow.
-    const MAX_OFFSET: i64 = 1 << 40;
-    let offset = |offset: f32| (offset.floor() as i64).clamp(-MAX_OFFSET, MAX_OFFSET);
-    let pixels = source.pixels();
-    let Some(bounds) = find_nonzero_bounds(pixels, source_width, source_height, |pixel| pixel[3])
-    else {
-      return Ok(None);
-    };
-    let width = bounds.width.saturating_add(padding.x.saturating_mul(2));
-    let height = bounds.height.saturating_add(padding.y.saturating_mul(2));
-    let Some(area) = checked_area(width, height, 1) else {
-      return Ok(None);
-    };
-
-    budget.spend(area as u64)?;
-
-    let mut alpha = Vec::with_capacity(bounds.width as usize * bounds.height as usize);
-    for row in pixels
-      .chunks_exact(source_width as usize)
-      .skip(bounds.top as usize)
-      .take(bounds.height as usize)
-    {
-      alpha.extend(
-        row[bounds.left as usize..bounds.right() as usize]
-          .iter()
-          .map(|pixel| mul_div_255(shadow_alpha, pixel[3])),
-      );
-    }
-    let alpha = if padding.x == 0 && padding.y == 0 {
-      alpha
-    } else {
-      let source = Placement {
-        left: padding.x as i32,
-        top: padding.y as i32,
-        width: bounds.width,
-        height: bounds.height,
-      };
-      let target = Placement {
-        left: 0,
-        top: 0,
-        width,
-        height,
-      };
-      blur_alpha_region(
-        &alpha,
-        source,
-        Size::new(width, height),
-        target,
-        radius.map(|r| BlurType::Filter.to_sigma(r)),
-      )
-    };
-
-    Ok(Some(Self {
-      alpha,
-      left: i64::from(bounds.left) + offset(shadow.offset_x * scale.x) - i64::from(padding.x),
-      top: i64::from(bounds.top) + offset(shadow.offset_y * scale.y) - i64::from(padding.y),
-      width,
-      height,
-    }))
-  }
-
   /// Draws the shadow in `color` under `target`'s pixels, its source's top-left corner at `at` in
   /// the target.
   fn composite_under(&self, target: &mut PixmapMut<'_>, at: (i64, i64), color: Color) {
@@ -903,35 +764,54 @@ impl ShadowMask {
       }
     }
   }
-
-  /// The pixels the shadow covers, its source's top-left corner at `origin`, or none past `i32`.
-  fn bounds(&self, origin: Point<i32>) -> Option<SceneBounds> {
-    let left = i32::try_from(i64::from(origin.x) + self.left).ok()?;
-    let top = i32::try_from(i64::from(origin.y) + self.top).ok()?;
-
-    Some(SceneBounds {
-      left,
-      top,
-      right: left.checked_add_unsigned(self.width)?,
-      bottom: top.checked_add_unsigned(self.height)?,
-    })
-  }
 }
 
 #[cfg(test)]
 mod tests {
-  use crate::Bitmap;
+  use crate::style::FromCssStr;
+  use takumi_core::blur::blur_alpha_region;
 
   use super::*;
   use crate::{
     Fonts, RenderOptions,
     layout::node::Node,
     render,
-    style::{Angle, Color, Length, PercentageNumber, SizingContext},
+    style::{Angle, Length, PercentageNumber, SizingContext},
     viewport::Viewport,
   };
 
   const UNSCALED: Point<f32> = Point { x: 1.0, y: 1.0 };
+
+  #[test]
+  fn reframing_reuses_the_layer_across_changes_of_stride() {
+    let pixels = (1..=12).flat_map(|v| [v; 4]).collect();
+    let image = FilterImage {
+      origin: Point::new(0, 0),
+      pixmap: Pixmap::from_vec(pixels, Size::new(4, 3)).unwrap(),
+    };
+    let buffer = image.pixmap.data().as_ptr();
+    let crop = image
+      .reframed(SceneBounds {
+        left: 1,
+        top: 1,
+        right: 4,
+        bottom: 3,
+      })
+      .unwrap();
+    let padded = crop
+      .reframed(SceneBounds {
+        left: 0,
+        top: 0,
+        right: 4,
+        bottom: 3,
+      })
+      .unwrap();
+    assert_eq!(buffer, padded.pixmap.data().as_ptr());
+    assert_eq!(
+      padded.pixmap.pixels(),
+      &[0, 0, 0, 0, 0, 6, 7, 8, 0, 10, 11, 12].map(|v| [v; 4])
+    );
+  }
 
   #[test]
   fn a_shadow_under_a_clear_pixel_is_premultiplied() {
@@ -1041,19 +921,20 @@ mod tests {
 
     pixmap.data_mut().fill(255);
 
-    let shadow = SizedShadow {
-      offset_x: 0.0,
-      offset_y: 0.0,
-      blur_radius: 100.0,
-      spread_radius: 0.0,
-      color: Color::black(),
+    let shadow = Filter::from_css_str("drop-shadow(0 0 100px black)").unwrap();
+    let image = FilterImage {
+      pixmap,
+      origin: Point::new(0, 0),
     };
-
+    let bounds = image.bounds();
     assert!(
-      ShadowMask::of(
-        pixmap.as_ref(),
-        &shadow,
+      filter_image(
+        image,
+        &[shadow],
+        &context(4),
         UNSCALED,
+        bounds,
+        bounds,
         &PixelBudget::new(10_000)
       )
       .is_err()
@@ -1182,23 +1063,8 @@ mod tests {
   }
 
   #[test]
-  fn drop_shadow_on_transparent_content_does_not_panic() -> Result<()> {
-    let image = Bitmap::new(16, 16);
-    let shadow = SizedShadow {
-      offset_x: 1.0,
-      offset_y: 1.0,
-      blur_radius: 1.0,
-      spread_radius: 0.0,
-      color: Color::black(),
-    };
-
-    ShadowMask::of(
-      PixmapRef::from_bytes(image.as_raw(), Size::new(16, 16)).unwrap(),
-      &shadow,
-      UNSCALED,
-      &PixelBudget::default(),
-    )?;
-
-    Ok(())
+  fn drop_shadow_on_transparent_content_does_not_panic() {
+    let shadow = Filter::from_css_str("drop-shadow(1px 1px 1px black)").unwrap();
+    assert_eq!(filtered([0; 4], &[shadow]), [0; 4]);
   }
 }
