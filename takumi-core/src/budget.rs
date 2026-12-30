@@ -52,6 +52,11 @@ impl Budget {
     Self(Cell::new(Some(limit)))
   }
 
+  /// One layout pass or one page. Each page can lay out the same ancestors.
+  pub fn layout(boxes: usize) -> Self {
+    Self::new(10_000 + 4_096 * boxes as u64)
+  }
+
   /// Debits `amount`. After the first failure even a zero-cost operation fails.
   #[must_use = "stop the work or report the exhausted allowance"]
   pub fn spend(&self, amount: u64) -> Result<(), Exhausted> {
