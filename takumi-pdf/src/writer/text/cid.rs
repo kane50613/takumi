@@ -18,7 +18,7 @@ use crate::{
     geom::{UNIT_RECT, pdf_rect},
     serialize::SerializeContext,
     text::{Font, GlyphId},
-    util::{SliceExt, stable_hash128},
+    util::stable_hash128,
   },
 };
 
@@ -33,64 +33,30 @@ pub(crate) const SYSTEM_INFO: SystemInfo = SystemInfo {
 
 pub(crate) type Cid = u16;
 
-/// A shared function for CID fonts and Type3 fonts to write the cmap entries.
-pub(crate) fn write_cmap_entry<G>(
-  font: &Font,
-  entry: Option<&String>,
+/// Maps the code `g` to the characters its glyph reads as, for CID and Type 3 fonts.
+pub(crate) fn write_cmap_entry<G: pdf_writer::types::GlyphId>(
+  text: &str,
   sc: &mut SerializeContext,
   cmap: &mut UnicodeCmap<G>,
   g: G,
-) where
-  G: pdf_writer::types::GlyphId + Into<u32> + Copy,
-{
-  match entry {
-    None => sc.register_validation_error(ValidationError::NoCodepointMapping(
-      font.id(),
-      GlyphId::new(g.into()),
-    )),
-    Some(text) => {
-      let mut invalid_code = None;
-      let mut private_unicode = None;
+) {
+  let last = |matches: fn(u32) -> bool| text.chars().rfind(|&c| matches(c.into()));
 
-      for c in text.chars() {
-        if matches!(c as u32, 0x0 | 0xFEFF | 0xFFFE) {
-          invalid_code = Some(c);
-        }
-
-        if matches!(c as u32, 0xE000..=0xF8FF | 0xF0000..=0xFFFFD | 0x100000..=0x10FFFD) {
-          private_unicode = Some(c);
-        }
-      }
-
-      match invalid_code {
-        Some(c) => sc.register_validation_error(ValidationError::InvalidCodepointMapping(
-          font.id(),
-          GlyphId::new(g.into()),
-          c,
-        )),
-        None if text.is_empty() => sc.register_validation_error(
-          ValidationError::NoCodepointMapping(font.id(), GlyphId::new(g.into())),
-        ),
-        _ => {}
-      }
-
-      if let Some(code) = private_unicode {
-        sc.register_validation_error(ValidationError::UnicodePrivateArea(
-          font.id(),
-          GlyphId::new(g.into()),
-          code,
-        ));
-      }
-
-      if !text.is_empty() {
-        cmap.pair_with_multiple(g, text.chars());
-      }
-    }
+  if let Some(c) = last(|c| matches!(c, 0x0 | 0xFEFF | 0xFFFE)) {
+    sc.register_validation_error(ValidationError::InvalidCodepointMapping(c));
+  }
+  if let Some(c) = last(|c| matches!(c, 0xE000..=0xF8FF | 0xF0000..=0xFFFFD | 0x100000..=0x10FFFD))
+  {
+    sc.register_validation_error(ValidationError::UnicodePrivateArea(c));
+  }
+  if text.is_empty() {
+    sc.register_validation_error(ValidationError::NoCodepointMapping);
+  } else {
+    cmap.pair_with_multiple(g, text.chars());
   }
 }
 
 /// A CID-keyed font.
-#[derive(Debug)]
 pub(crate) struct CIDFont {
   /// The _actual_ underlying OTF font of the CID-keyed font.
   font: Font,
@@ -248,7 +214,7 @@ impl CIDFont {
       .os2()
       .is_ok_and(|os2| os2.fs_type() & 0xF == 2)
     {
-      sc.register_validation_error(ValidationError::RestrictedLicense(self.font.id()));
+      sc.register_validation_error(ValidationError::RestrictedLicense);
     }
 
     let base_font = base_font_name(&self.font, &self.glyph_remapper.old_ids());
@@ -304,9 +270,9 @@ impl CIDFont {
 
     let mut first = 0;
     let mut width_writer = cid.widths();
-    for (w, group) in self.widths.group_by_key(|&w| w) {
+    for group in self.widths.chunk_by(PartialEq::eq) {
       let end = first + group.len();
-      let width = to_pdf_units(w);
+      let width = to_pdf_units(group[0]);
       if width != default_width {
         let last = end - 1;
         width_writer.same(first as u16, last as u16, width);
@@ -375,8 +341,8 @@ impl CIDFont {
       let first = u16::from(!matches!(self.cmap_entries.first(), Some(Some(_))));
 
       for g in first..count {
-        let entry = self.cmap_entries.get(g as usize).and_then(Option::as_ref);
-        write_cmap_entry(&self.font, entry, sc, &mut cmap, g);
+        let text = self.cmap_entries.get(g as usize).and_then(Option::as_deref);
+        write_cmap_entry(text.unwrap_or_default(), sc, &mut cmap, g);
       }
 
       cmap

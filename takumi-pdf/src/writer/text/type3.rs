@@ -230,7 +230,7 @@ fn write_font(
     let mut cmap = UnicodeCmap::new(CMAP_NAME, SYSTEM_INFO);
 
     for (g, text) in (0..=u8::MAX).zip(texts) {
-      write_cmap_entry(font, Some(text), sc, &mut cmap, g);
+      write_cmap_entry(text, sc, &mut cmap, g);
     }
 
     cmap

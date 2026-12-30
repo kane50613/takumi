@@ -15,7 +15,6 @@ use crate::{
   writer::{
     configure::PdfVersion,
     interchange::{embed::EmbedError, metadata::write_custom_schemas},
-    text::{FontId, GlyphId},
   },
 };
 
@@ -53,25 +52,25 @@ pub enum ValidationError {
   /// Can occur if a glyph could not be found in the font for a corresponding codepoint
   /// in the input text, or if it was explicitly mapped that way.
   ///
-  /// The second argument contains the text range of the glyph.
-  ContainsNotDefGlyph(FontId, String),
+  /// The argument is the text of the glyph.
+  ContainsNotDefGlyph(String),
   /// A glyph was mapped to no codepoint at all, which is forbidden by some
   /// standards.
-  NoCodepointMapping(FontId, GlyphId),
+  NoCodepointMapping,
   /// A glyph was mapped either to the codepoint 0x0, 0xFEFF or 0xFFFE, which
   /// is forbidden by some standards.
   ///
   /// Can occur if those codepoints appeared in the input text, or were
   /// explicitly mapped to that glyph.
-  InvalidCodepointMapping(FontId, GlyphId, char),
+  InvalidCodepointMapping(char),
   /// A glyph was mapped to a codepoint in the Unicode private use area, which is forbidden
   /// by some standards, like for example PDF/A-2a.
   // Note that the standard doesn't explicitly forbid it, but instead requires an ActualText
   // attribute to be present. But we just completely forbid it, for simplicity.
-  UnicodePrivateArea(FontId, GlyphId, char),
+  UnicodePrivateArea(char),
   /// A font has a license that requires explicit permission of the legal owner for embedding
   /// but the standard requires font programs to be legally embeddable for universal rendering.
-  RestrictedLicense(FontId),
+  RestrictedLicense,
   /// No document language was set via the metadata, even though it is required
   /// by the standard.
   NoDocumentLanguage,
@@ -232,7 +231,7 @@ impl Archival {
     match error {
       ValidationError::MissingCMYKProfile
       | ValidationError::ContainsNotDefGlyph(..)
-      | ValidationError::RestrictedLicense(_)
+      | ValidationError::RestrictedLicense
       | ValidationError::MissingDocumentDate
       | ValidationError::ImageInterpolation => true,
       ValidationError::NoDocumentTitle
@@ -248,7 +247,7 @@ impl Archival {
       | ValidationError::MissingAnnotationAltText
       | ValidationError::MissingTagging => accessible,
       ValidationError::UnicodePrivateArea(..) => accessible || four,
-      ValidationError::NoCodepointMapping(..) | ValidationError::InvalidCodepointMapping(..) => {
+      ValidationError::NoCodepointMapping | ValidationError::InvalidCodepointMapping(..) => {
         !matches!(self, Self::A2_B | Self::A3_B)
       }
       ValidationError::EmbeddedFile(EmbedError::Existence) => !three && self != Self::A4F,
@@ -319,9 +318,9 @@ impl Accessibility {
       // natural language. PDF/UA-1 only recommends it.
       ValidationError::NoDocumentLanguage => self == Self::UA2,
       ValidationError::ContainsNotDefGlyph(..)
-      | ValidationError::NoCodepointMapping(..)
+      | ValidationError::NoCodepointMapping
       | ValidationError::InvalidCodepointMapping(..)
-      | ValidationError::RestrictedLicense(_)
+      | ValidationError::RestrictedLicense
       | ValidationError::NoDocumentTitle
       | ValidationError::MissingAltText
       | ValidationError::MissingHeadingTitle

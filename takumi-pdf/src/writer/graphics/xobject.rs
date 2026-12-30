@@ -6,9 +6,9 @@ use crate::writer::{
   graphics::color::ColorSpace,
   serialize::{Cacheable, SerializeContext},
   stream::Stream,
-  util::{SipHashable, typed_hash},
 };
 
+#[derive(Hash)]
 pub(crate) struct XObject<'a> {
   stream: &'a Stream,
   isolated: bool,
@@ -44,16 +44,6 @@ impl<'a> XObject<'a> {
   }
 }
 
-impl SipHashable for XObject<'_> {
-  fn sip_hash(&self) -> u128 {
-    typed_hash::<XObject<'static>>(&(
-      self.stream,
-      self.isolated,
-      self.transparency_group_color_space,
-      self.custom_bbox,
-    ))
-  }
-}
 impl Cacheable for XObject<'_> {
   fn serialize(self, sc: &mut SerializeContext, root_ref: Ref) {
     let mut chunk = sc.new_chunk();

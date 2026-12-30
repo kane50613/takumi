@@ -23,11 +23,10 @@ use crate::writer::{
   },
   num::NormalizedF32,
   serialize::{Cacheable, SerializeContext},
-  util::{SipHashable, typed_hash},
 };
 
 /// A gradient of two stops or more as PDF draws it within some bounds.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Hash)]
 pub(crate) struct Shading<'a> {
   stops: &'a [Stop],
   geometry: Geometry,
@@ -245,12 +244,6 @@ impl<'a> Shading<'a> {
   }
 }
 
-impl SipHashable for Shading<'_> {
-  fn sip_hash(&self) -> u128 {
-    typed_hash::<Shading<'static>>(&(self.stops, self.geometry, self.opacities))
-  }
-}
-
 impl Cacheable for Shading<'_> {
   fn serialize(self, sc: &mut SerializeContext, root_ref: Ref) {
     if matches!(self.geometry, Geometry::Function { .. }) {
@@ -308,15 +301,10 @@ fn pdf_domain(domain: &Rect<f32>) -> [f32; 4] {
 }
 
 /// A shading as the paint of a fill or a stroke.
+#[derive(Hash)]
 pub(crate) struct ShadingPattern<'a> {
   pub(crate) shading: Shading<'a>,
   pub(crate) transform: Affine,
-}
-
-impl SipHashable for ShadingPattern<'_> {
-  fn sip_hash(&self) -> u128 {
-    typed_hash::<ShadingPattern<'static>>(&(self.shading.sip_hash(), self.transform))
-  }
 }
 
 impl Cacheable for ShadingPattern<'_> {
