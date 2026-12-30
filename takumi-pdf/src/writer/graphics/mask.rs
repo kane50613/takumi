@@ -12,6 +12,13 @@ use crate::writer::{
   stream::Stream,
 };
 
+/// A silhouette that can be filled repeatedly, in any color and at any offset.
+#[derive(Clone, Copy)]
+pub(crate) struct AlphaMask {
+  pub(crate) reference: Ref,
+  pub(crate) bounds: Rect<f32>,
+}
+
 /// A mask. Can be a luminance mask or an alpha mask.
 ///
 /// IMPORTANT: Note that you must only use a mask in the document that you created it with!

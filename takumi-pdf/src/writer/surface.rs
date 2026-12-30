@@ -8,7 +8,7 @@ use crate::glyph::PdfGlyph;
 use takumi_core::{
   geometry::{Point, Size},
   path::Path,
-  style::{Affine, BlendMode, FillRule},
+  style::{Affine, BlendMode, FillRule, MaskType},
 };
 
 #[cfg(feature = "images")]
@@ -20,7 +20,7 @@ use crate::writer::{
   graphics::{
     blend::pdf_blend_mode,
     color::Color,
-    mask::Mask,
+    mask::{AlphaMask, Mask},
     paint::{Fill, Stroke},
     shading::Shading,
   },
@@ -303,6 +303,19 @@ impl<'a, 'w> Surface<'a, 'w> {
   pub fn push_clip_path(&mut self, path: &Path, clip_rule: &FillRule) {
     self.push_instructions.push(PushInstruction::ClipPath);
     self.content.push_clip_path(path, clip_rule);
+  }
+
+  pub(crate) fn alpha_mask(&mut self, stream: Stream) -> AlphaMask {
+    AlphaMask {
+      bounds: stream.bbox,
+      reference: self
+        .sc
+        .register_cacheable(Mask::new(stream, MaskType::Alpha)),
+    }
+  }
+
+  pub(crate) fn fill_mask(&mut self, mask: AlphaMask, fill: &Fill) {
+    self.content.fill_mask(self.sc, mask, fill);
   }
 
   /// Push a new mask.

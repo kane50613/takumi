@@ -27,7 +27,7 @@ use crate::writer::{
   graphics::{
     color::{Color, ColorSpace},
     graphics_state::ExtGState,
-    mask::Mask,
+    mask::{AlphaMask, Mask},
     paint::{Fill, PDF_MITER_LIMIT, Paint, Stroke, line_cap_style, line_join_style},
     shading::{Shading, ShadingPattern},
     tiling_pattern::TilingPattern,
@@ -363,6 +363,29 @@ impl ContentBuilder {
     self.content.x_object(name.to_pdf_name());
     self.end(false);
   }
+
+  pub(crate) fn fill_mask(&mut self, sc: &mut SerializeContext, mask: AlphaMask, fill: &Fill) {
+    let bounds = mask.bounds;
+    self.uses_mask = true;
+    self.expand_bbox(bounds);
+    self.begin(
+      sc,
+      self.transform,
+      ExtGState {
+        mask: Some(mask.reference),
+        non_stroking_alpha: Some(fill.opacity),
+        ..Default::default()
+      },
+      false,
+    );
+    self.paint(sc, &fill.paint, fill.opacity, bounds, false);
+    self
+      .content
+      .rect(bounds.left, bounds.top, bounds.width(), bounds.height());
+    self.content.fill_nonzero();
+    self.end(false);
+  }
+
   pub(crate) fn draw_masked(&mut self, sc: &mut SerializeContext, mask: Mask, stream: Stream) {
     let state = ExtGState {
       mask: Some(sc.register_cacheable(mask)),
