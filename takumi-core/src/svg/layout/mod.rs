@@ -38,6 +38,7 @@ use super::{
 use crate::{
   context::BoxStyle,
   geometry::{PathCommand, Rect, Size},
+  input::Nesting,
   resources::{
     font::FontsSnapshot,
     image::{SvgFill, SvgGradientStop, SvgOp, SvgOpPaint},
@@ -149,7 +150,7 @@ pub(super) struct SvgLayout<'a> {
   /// `SVGSVGElement::ShouldSynthesizeViewBox` does for an `SVGImage`.
   synthesizes_view_box: bool,
   /// How many SVG images the one being laid out sits in.
-  image_depth: usize,
+  image_depth: Nesting,
   /// Whether only the [`Self::extent`] is asked for, which nothing inside an image reaches.
   measures: bool,
   /// How many more element instances may be laid out.
@@ -163,14 +164,14 @@ impl<'a> SvgLayout<'a> {
   /// A layout of `document` drawn in `host` at `viewport`, Blink's container size of an
   /// `SVGImage` or the content box of an inline `svg`, in device pixels.
   pub(super) fn new(document: &'a SvgDocument, host: SvgHost<'a>, viewport: Size<f32>) -> Self {
-    Self::nested(document, host, viewport, 0)
+    Self::nested(document, host, viewport, super::IMAGES)
   }
 
   fn nested(
     document: &'a SvgDocument,
     host: SvgHost<'a>,
     viewport: Size<f32>,
-    image_depth: usize,
+    image_depth: Nesting,
   ) -> Self {
     Self {
       document,
@@ -215,7 +216,12 @@ impl<'a> SvgLayout<'a> {
   /// The ops of the document and what they read from the host, none when its root cannot be laid
   /// out and empty ops when it outgrows the budget.
   pub(super) fn layout(mut self) -> Option<(Vec<SvgOp>, HostReads)> {
-    self.layout_root()?;
+    let result = self.layout_root();
+
+    self
+      .budget
+      .report(self.styles.root_context().resources.warnings());
+    result?;
 
     let reads = self.host_reads();
     // A document that outgrows the budget draws nothing.
@@ -368,7 +374,7 @@ impl<'a> SvgLayout<'a> {
   pub(super) fn canvas_size(
     document: &'a SvgDocument,
     host: SvgHost<'a>,
-    image_depth: usize,
+    image_depth: Nesting,
   ) -> Size<f32> {
     let declared = document.declared_size();
     let relative = |name| {
@@ -390,22 +396,30 @@ impl<'a> SvgLayout<'a> {
     let mut layout = Self::nested(document, host, declared, image_depth);
 
     layout.measures = true;
+    let result = layout.layout_root();
+
     layout
-      .layout_root()
+      .budget
+      .report(layout.styles.root_context().resources.warnings());
+    result
       .and(layout.extent)
       .filter(|bounds| bounds.right > 0.0 && bounds.bottom > 0.0)
       .map_or(declared, |bounds| Size::new(bounds.right, bounds.bottom))
   }
 
+  /// One level below `parent`, none with a warning past the depth it may nest to.
+  fn descend(&self, parent: Nesting) -> Option<Nesting> {
+    super::descend(parent, self.styles.root_context().resources.warnings())
+  }
+
   /// Runs `f` one level deeper, none past the depth a document may nest to.
   fn deeper<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> Option<R> {
-    if !self.budget.enter() {
-      return None;
-    }
+    let parent = self.budget.depth;
 
+    self.budget.depth = self.descend(parent)?;
     let result = f(self);
 
-    self.budget.leave();
+    self.budget.depth = parent;
     Some(result)
   }
 

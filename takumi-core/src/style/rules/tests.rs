@@ -744,6 +744,18 @@ fn nested_rules_stop_where_their_selector_grows_too_large() {
 
   assert!(nested(8).is_ok());
   assert!(nested(40).is_err());
+
+  // Each && repeats the parent without adding any combinators.
+  let css = format!(
+    ".a{{{}color:red{}}} .after {{ width: 2px }}",
+    "&&{".repeat(16),
+    "}".repeat(16)
+  );
+  let sheet = parse_stylesheet_loosy(&css);
+
+  assert_selectors(&sheet, &[".after"]);
+  assert_eq!(sheet.warnings().len(), 1);
+  assert!(sheet.warnings()[0].to_string().contains("nested selector"));
 }
 
 #[test]
