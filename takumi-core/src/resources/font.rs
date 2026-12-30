@@ -17,7 +17,7 @@ use std::hash::Hash;
 use harfrust::font::Variation;
 use rustc_hash::{FxHashMap, FxHashSet};
 use skrifa::{
-  FontRef, GlyphId, MetadataProvider,
+  FontRef, MetadataProvider,
   attribute::Style,
   instance::{LocationRef, Size},
   raw::types::{F2Dot14, Tag},
@@ -31,13 +31,12 @@ use std::iter::once;
 #[cfg(feature = "svg")]
 use crate::resources::glyph::ResolvedGlyph;
 use crate::{
+  font_style::ExpandedFontFamily,
   fonts::{
-    css_font_selector::CssFontSelector,
-    font_custom_platform_data::{FontCustomPlatformData, FontPlatformData},
-    font_description::{FontFallbackKey, FontSelectionDescription},
-    font_face::{FaceData, FontFace, FontFaceDescriptors, PendingSource},
-    font_face_cache::fold_family_name,
-    system_fonts::SystemFonts,
+    face_set::{FaceSet, fold_family_name, matching_faces},
+    font_face::{FaceSource, FontFace, FontFaceDescriptors, PendingSource},
+    selection::FontSelection,
+    typeface::Typeface,
   },
   resources::{
     glyph::{GlyphResolveContext, GlyphTable},
@@ -162,7 +161,7 @@ impl LoadedFont {
     let mut families: Vec<RegisteredFamily> = Vec::new();
 
     for font_face in &self.faces {
-      let Some(typeface) = font_face.custom_platform_data() else {
+      let Some(typeface) = font_face.typeface() else {
         continue;
       };
 
@@ -251,21 +250,6 @@ impl Debug for FontBlob {
   }
 }
 
-impl FontPlatformData {
-  /// Whether the face's `unicode-range` holds `codepoint`.
-  pub(crate) fn covers(&self, codepoint: u32) -> bool {
-    self.unicode_range.contains(codepoint)
-  }
-
-  /// The glyph `font`, the face's data, maps `character` to within its `unicode-range`.
-  pub(crate) fn glyph(&self, font: &FontRef, character: char) -> Option<GlyphId> {
-    self
-      .covers(u32::from(character))
-      .then(|| font.charmap().map(character))
-      .flatten()
-  }
-}
-
 /// The fonts a renderer draws with, Blink's `CSSFontSelector` over its `FontCache`, whose
 /// snapshots share one copy-on-write registry.
 #[derive(Clone, Default)]
@@ -282,9 +266,9 @@ pub struct Fonts {
 /// What registration builds, shared by a [`Fonts`] and every snapshot taken from it since.
 #[derive(Clone, Default)]
 pub(crate) struct FontRegistry {
-  selector: CssFontSelector,
+  faces: FaceSet,
   /// The fonts installed with the registry, which no registration changes.
-  system_fonts: Arc<SystemFonts>,
+  system_fonts: Arc<FaceSet>,
   /// A process-wide stamp of every change, which font-dependent caches key on.
   revision: u64,
   /// What fonts resolved to, by their byte length before resolving, while a face holds it.
@@ -292,7 +276,7 @@ pub(crate) struct FontRegistry {
   /// The decoded faces of every font loaded, while a face holds them, so fonts of the same bytes
   /// share them whether or not the registry holds the fonts, as Blink's `FontCache` shares font
   /// data among documents.
-  typefaces: Vec<Weak<FontCustomPlatformData>>,
+  typefaces: Vec<Weak<Typeface>>,
 }
 
 /// The sfnt bytes a font resolved to and their id, without keeping the bytes alive.
@@ -329,22 +313,13 @@ impl FontRegistry {
     self.revision = REVISION.fetch_add(1, Ordering::Relaxed);
   }
 
-  /// Blink's `CSSFontSelector::GetFontData`: the registered faces `family` resolves to, or the
-  /// system fonts of a named family no face is registered under.
-  fn get_font_data(
-    &self,
-    font_description: &FontSelectionDescription,
-    family: &str,
-    family_is_generic: bool,
-  ) -> Option<Vec<FaceData<FontPlatformData>>> {
-    if family_is_generic {
-      return self.selector.get_font_data(font_description, family, true);
+  /// The faces registered under `family`, or the system fonts of a family no face is registered
+  /// under.
+  fn family(&self, family: &str) -> &[Arc<FontFace>] {
+    match self.faces.family(family) {
+      [] => self.system_fonts.family(family),
+      faces => faces,
     }
-
-    self
-      .selector
-      .get_font_data(font_description, family, false)
-      .or_else(|| self.system_fonts.get_font_data(font_description, family))
   }
 
   /// Each usable face of `data` under `descriptors`, sharing the decoded faces of a font loaded
@@ -365,7 +340,7 @@ impl FontRegistry {
       .typefaces
       .retain(|typeface| typeface.strong_count() > 0);
 
-    for typeface in faces.iter().filter_map(|face| face.custom_platform_data()) {
+    for typeface in faces.iter().filter_map(|face| face.typeface()) {
       if self.typeface(typeface.id, typeface.index).is_none() {
         self.typefaces.push(Arc::downgrade(typeface));
       }
@@ -375,7 +350,7 @@ impl FontRegistry {
   }
 
   /// The decoded face at `index` of the data `id` names, while a face holds it.
-  fn typeface(&self, id: u64, index: u32) -> Option<Arc<FontCustomPlatformData>> {
+  fn typeface(&self, id: u64, index: u32) -> Option<Arc<Typeface>> {
     self
       .typefaces
       .iter()
@@ -386,16 +361,17 @@ impl FontRegistry {
   /// Adds `font`'s faces after every registered face.
   fn add(&mut self, font: &LoadedFont) {
     for font_face in &font.faces {
-      self.selector.add(font_face, font.generic_family);
+      if let Some(keyword) = font.generic_family {
+        self.faces.add_generic(keyword, &font_face.family);
+      }
+
+      self.faces.add(Arc::clone(font_face));
     }
   }
 
   /// Every face, the system fonts before the registered ones.
   fn font_faces(&self) -> impl Iterator<Item = &Arc<FontFace>> + '_ {
-    self
-      .system_fonts
-      .font_faces()
-      .chain(self.selector.font_faces())
+    self.system_fonts.faces().chain(self.faces.faces())
   }
 }
 
@@ -440,56 +416,63 @@ pub(crate) struct RunFace<'a> {
 }
 
 impl Fonts {
-  /// The faces, loaded or pending, that provide `family`.
+  /// Every face, loaded or pending, that `family` resolves to: its own, or the ones of the first
+  /// family registered for a generic keyword.
+  fn all_faces(&self, family: &FontFamilyToken) -> &[Arc<FontFace>] {
+    match family {
+      FontFamilyToken::Owned(name) => self.registry.family(name),
+      FontFamilyToken::Generic(generic) => {
+        let faces = &self.registry.faces;
+
+        faces
+          .generic_families(generic.keyword())
+          .next()
+          .map_or(&[], |family| faces.family(family))
+      }
+    }
+  }
+
+  /// The faces of `family` that serve `selection`, several when `unicode-range` splits it.
   pub(crate) fn family_faces(
     &self,
     family: &FontFamilyToken,
-    description: &FontSelectionDescription,
-  ) -> Option<Vec<FaceData<FontPlatformData>>> {
-    let (name, generic) = match family {
-      FontFamilyToken::Owned(name) => (name.as_str(), false),
-      FontFamilyToken::Generic(generic) => (generic.keyword(), true),
-    };
-    self.registry.get_font_data(description, name, generic)
+    selection: &FontSelection,
+  ) -> Vec<&Arc<FontFace>> {
+    matching_faces(self.all_faces(family), selection)
   }
 
-  /// The faces each of `families` resolves to, as Blink's `FontFallbackList` takes them: every
-  /// face of the family matching `description` best, several when `unicode-range` splits it. A
-  /// family listed again adds nothing, since the first already has every glyph it could give.
+  /// The faces each of `families` resolves to. A family listed again adds nothing, since the first
+  /// already has every glyph it could give.
   pub(crate) fn font_group(
     &self,
     families: &[FontFamilyToken],
-    description: &FontSelectionDescription,
-  ) -> Vec<Vec<FaceData<FontPlatformData>>> {
+    selection: &FontSelection,
+  ) -> Vec<Vec<&Arc<FontFace>>> {
     let mut seen = FxHashSet::default();
 
     families
       .iter()
       .filter(|family| {
-        if families.len() == 1 {
-          return true;
-        }
-
         seen.insert(match family {
           FontFamilyToken::Owned(name) => (false, Cow::Owned(fold_family_name(name))),
           FontFamilyToken::Generic(generic) => (true, Cow::Borrowed(generic.keyword())),
         })
       })
-      .filter_map(|family| self.family_faces(family, description))
+      .map(|family| self.family_faces(family, selection))
+      .filter(|faces| !faces.is_empty())
       .collect()
   }
 
   /// Families requested before the first available face, excluding implicit presets.
   pub(crate) fn missing_requested_families<'k>(
     &self,
-    key: &'k FontFallbackKey,
+    families: &'k ExpandedFontFamily,
     is_preset: bool,
   ) -> impl Iterator<Item = &'k str> + use<'_, 'k> {
-    key
-      .family
+    families
       .tokens()
       .iter()
-      .take_while(move |family| self.family_faces(family, &key.selection).is_none())
+      .take_while(|family| self.all_faces(family).is_empty())
       .filter_map(move |family| match family {
         FontFamilyToken::Owned(name) => Some(name.as_str()),
         FontFamilyToken::Generic(generic @ GenericFamilyType::Monospace) if !is_preset => {
@@ -499,56 +482,55 @@ impl Fonts {
       })
   }
 
-  /// The families `key` names that no face, loaded or pending, provides. Generic keywords resolve
-  /// through the fallback families, so they never count.
+  /// The named families of `families` that no face, loaded or pending, provides. Generic keywords
+  /// resolve through the fallback families, so they never count.
   pub(crate) fn missing_families<'k>(
     &self,
-    key: &'k FontFallbackKey,
+    families: &'k ExpandedFontFamily,
   ) -> impl Iterator<Item = &'k str> + use<'_, 'k> {
-    key.family.tokens().iter().filter_map(|token| match token {
-      FontFamilyToken::Owned(name) if !self.has_family(name, &key.selection) => Some(name.as_str()),
+    families.tokens().iter().filter_map(|token| match token {
+      FontFamilyToken::Owned(name) if self.registry.family(name).is_empty() => Some(name.as_str()),
       _ => None,
     })
   }
 
   /// The families the render falls back through, as its `fontFamilies` names them, that no face
   /// provides.
-  pub(crate) fn missing_fallback_families<'a>(
-    &'a self,
-    description: &'a FontSelectionDescription,
-  ) -> impl Iterator<Item = &'a str> + 'a {
+  pub(crate) fn missing_fallback_families(&self) -> impl Iterator<Item = &str> {
     self
       .fallback_families
       .iter()
       .flatten()
-      .filter(|family| !self.has_family(family, description))
+      .filter(|family| self.registry.family(family).is_empty())
       .map(|family| &**family)
   }
 
-  /// Whether a face, loaded or pending, provides `family`.
-  fn has_family(&self, family: &str, description: &FontSelectionDescription) -> bool {
-    self
-      .registry
-      .get_font_data(description, family, false)
-      .is_some()
-  }
-
-  /// The faces system font fallback picks from: the fallback families, then the system fonts, each
-  /// by its best match for `description`.
-  pub(crate) fn fallback_bucket(
-    &self,
-    description: &FontSelectionDescription,
-  ) -> Vec<FaceData<FontPlatformData>> {
-    let families: Vec<&Arc<str>> = match &self.fallback_families {
-      Some(families) => families.iter().collect(),
-      None => self.registry.selector.fallback_families().collect(),
+  /// The faces fallback picks from: the fallback families, then the system fonts, each by its best
+  /// match for `selection`.
+  pub(crate) fn fallback_faces(&self, selection: &FontSelection) -> Vec<&Arc<FontFace>> {
+    let families: Vec<&[Arc<FontFace>]> = match &self.fallback_families {
+      Some(families) => families
+        .iter()
+        .map(|family| self.registry.family(family))
+        .collect(),
+      None => self
+        .registry
+        .faces
+        .fallback_families()
+        .map(|(_, faces)| faces)
+        .collect(),
     };
 
     families
       .into_iter()
-      .filter_map(|family| self.registry.get_font_data(description, family, false))
-      .chain(self.registry.system_fonts.fallback(description))
-      .flatten()
+      .chain(
+        self
+          .registry
+          .system_fonts
+          .fallback_families()
+          .map(|(_, faces)| faces),
+      )
+      .flat_map(|faces| matching_faces(faces, selection))
       .collect()
   }
 
@@ -581,7 +563,7 @@ impl Fonts {
       .font_faces()
       .find(|face| {
         face
-          .custom_platform_data()
+          .typeface()
           .is_some_and(|typeface| typeface.id == font_id && typeface.index == index)
       })
       .map(|face| &*face.family)
@@ -598,9 +580,10 @@ impl Fonts {
           FontFamilyToken::Owned(name) => vec![Arc::from(name.as_str())],
           FontFamilyToken::Generic(generic) => self
             .registry
-            .selector
-            .family_names_from_settings(generic.keyword())
-            .to_vec(),
+            .faces
+            .generic_families(generic.keyword())
+            .cloned()
+            .collect(),
         })
         .collect()
     });
@@ -638,13 +621,15 @@ impl Fonts {
   pub fn with_system_fonts<'a>(
     fonts: impl IntoIterator<Item = FontResource<'a>>,
   ) -> Result<Self, FontError> {
-    let mut system_fonts = SystemFonts::default();
+    let mut system_fonts = FaceSet::default();
 
     for font in fonts {
       let descriptors = font.descriptors();
       let (data, id) = font.source.into_sfnt_with_id()?;
 
-      system_fonts.install(&data, id, &descriptors);
+      for font_face in FontFace::from_data(&data, id, &descriptors, |_| None) {
+        system_fonts.add(Arc::new(font_face));
+      }
     }
 
     let mut registry = FontRegistry {
@@ -758,23 +743,19 @@ impl Fonts {
     let registry = Arc::make_mut(&mut self.registry);
 
     registry.revise();
-    registry.selector.register_pending(
+    registry.faces.add(Arc::new(FontFace::new(
       face.family,
       face.descriptors,
-      PendingSource::Listed(face.id),
-    );
-  }
-
-  /// Whether a pending face is registered.
-  pub(crate) fn has_pending_faces(&self) -> bool {
-    self.registry.selector.has_pending_faces()
+      FaceSource::Pending(PendingSource::Listed(face.id)),
+      false,
+    )));
   }
 
   /// Removes every face of `family`, pending ones included; false when it has none.
   pub fn unregister_family(&mut self, family: &str) -> bool {
     let registry = Arc::make_mut(&mut self.registry);
 
-    if !registry.selector.unregister_family(family) {
+    if !registry.faces.remove(family, None) {
       return false;
     }
 
@@ -789,7 +770,7 @@ impl Fonts {
   pub fn unregister_source(&mut self, family: &str, source: &RegisteredSource) -> bool {
     let registry = Arc::make_mut(&mut self.registry);
 
-    if !registry.selector.unregister_source(family, source) {
+    if !registry.faces.remove(family, Some(source)) {
       return false;
     }
 

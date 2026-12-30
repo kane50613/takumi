@@ -236,8 +236,8 @@ impl Ink<'_, '_> {
     transform: Affine,
   ) -> Option<()> {
     let face = RunFace {
-      font_id: data.face.typeface.id,
-      font_index: data.face.typeface.index,
+      font_id: data.typeface.id,
+      font_index: data.typeface.index,
       font_size: data.size,
       normalized_coords: coords,
       synthesis: data.synthesis(),

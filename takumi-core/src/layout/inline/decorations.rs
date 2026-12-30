@@ -479,7 +479,7 @@ impl TextFragment<'_> {
   fn ink_outlines(&self, origin: Point<f32>) -> Vec<(Point<f32>, &ResolvedOutlineGlyph)> {
     let is_color = self
       .shaped_font()
-      .is_some_and(|font| font.face.typeface.is_color);
+      .is_some_and(|font| font.typeface.is_color);
 
     if is_color {
       return Vec::new();

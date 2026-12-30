@@ -8,10 +8,10 @@ notice that source carries.
    `FixedPoint`, `LayoutUnit`, `TextRunLayoutUnit`, and `InlineLayoutUnit` in
    src/layout_unit.rs, from
    third_party/blink/renderer/platform/geometry/layout_unit.h, and
-   `FontFace::get_font_selection_capabilities` in src/fonts/font_face.rs, from
+   `FontFace::new` in src/fonts/font_face.rs, from
    third_party/blink/renderer/core/css/font_face.cc, and
-   `FontCustomPlatformData` and `FontPlatformData` in
-   src/fonts/font_custom_platform_data.rs, from
+   `Typeface` in src/fonts/typeface.rs and `FontFace::instance` in
+   src/fonts/font_face.rs, from
    third_party/blink/renderer/platform/fonts/font_custom_platform_data.cc and
    third_party/blink/renderer/platform/fonts/font_platform_data.h.
 
@@ -51,16 +51,13 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 2. `AbsoluteColor`, with its `dark` and `light`, in
    src/style/values/absolute_color.rs, from
    third_party/blink/renderer/platform/graphics/color.cc, and
-   `FontDataForRangeSet` in src/fonts/font_data_for_range_set.rs, from
+   `ListedFace` in src/fonts/font_fallback_list.rs, from
    third_party/blink/renderer/platform/fonts/font_data_for_range_set.h, and
-   `FontData::font_data_for_character` in src/fonts/font_fallback_list.rs, from
+   `FontFallbackList::primary_for` in src/fonts/font_fallback_list.rs, from
    third_party/blink/renderer/platform/fonts/segmented_font_data.cc, and
    `SimpleFontData::small_caps_font_data` in src/fonts/simple_font_data.rs, from
    third_party/blink/renderer/platform/fonts/simple_font_data.cc, and
-   `FontFaceCache` in src/fonts/font_face_cache.rs, `CssSegmentedFontFace` in
-   src/fonts/css_segmented_font_face.rs, `FontFace::get_font_data` in
-   src/fonts/font_face.rs, and `CssFontSelector::get_font_data` in
-   src/fonts/css_font_selector.rs, from
+   `FaceSet` and `matching_faces` in src/fonts/face_set.rs, from
    third_party/blink/renderer/core/css/font_face_cache.cc,
    third_party/blink/renderer/core/css/css_segmented_font_face.cc,
    third_party/blink/renderer/core/css/css_font_face.cc, and
@@ -252,11 +249,8 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
    third_party/blink/renderer/core/css/style_color.cc,
    third_party/blink/renderer/core/animation/interpolable_color.cc, and
    third_party/blink/renderer/core/animation/css_color_interpolation_type.cc;
-   and `VariableFontSubType::probe_variable_font` in
-   src/fonts/font_custom_platform_data.rs and the tests in
-   src/fonts/font_selection_types.rs and src/fonts/font_face_cache.rs, from
-   third_party/blink/renderer/platform/fonts/opentype/font_format_check.cc,
-   third_party/blink/renderer/platform/fonts/font_selection_types_test.cc, and
+   and the tests in src/fonts/selection.rs, from
+   third_party/blink/renderer/platform/fonts/font_selection_types_test.cc and
    third_party/blink/renderer/core/css/font_face_cache_test.cc;
    and the color space conversions in src/style/values/color_space.rs, from
    ui/gfx/color_conversions.cc, and `TransferFunction::eval_exact` and
@@ -366,8 +360,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 6. `FontFallbackList` in src/fonts/font_fallback_list.rs, from
    third_party/blink/renderer/platform/fonts/font_fallback_list.cc, and
-   `FontSelectionDescription::merge_font_variation_settings_with_descriptor` in
-   src/fonts/font_description.rs, from
+   `FontDescription` in src/fonts/font_description.rs, from
    third_party/blink/renderer/platform/fonts/font_description.cc.
 
 Copyright (C) 2006 Apple Computer, Inc.  All rights reserved.
@@ -399,9 +392,7 @@ ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 
-7. `FontSelectionValue`, `FontSelectionRange`, `FontSelectionRequest`, and
-   `FontSelectionCapabilities` in src/fonts/font_selection_types.rs, and
-   `FontSelectionAlgorithm` in src/fonts/font_selection_algorithm.rs, from
+7. `Range`, `Capabilities`, and `FontSelection` in src/fonts/selection.rs, from
    third_party/blink/renderer/platform/fonts/font_selection_types.h,
    third_party/blink/renderer/platform/fonts/font_selection_types.cc, and
    third_party/blink/renderer/platform/fonts/font_selection_algorithm.cc.

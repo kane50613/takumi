@@ -6,10 +6,8 @@ use crate::{
   font_style::ExpandedFontFamily,
   fonts::{
     font::Font,
-    font_description::{FontDescription, FontFallbackKey, FontSelectionDescription},
-    font_selection_types::{
-      FontSelectionRequest, NORMAL_SLOPE_VALUE, NORMAL_WEIGHT_VALUE, NORMAL_WIDTH_VALUE,
-    },
+    font_description::{FontDescription, FontFallbackKey},
+    selection::FontSelection,
   },
   resources::font::{FontOverride, FontResource, Fonts},
   style::{FontFamily, FontLanguageOverride, FontSynthesic, FontVariantCaps, FromCssStr},
@@ -42,11 +40,7 @@ pub(crate) fn font(fonts: &Fonts, family: &str) -> Font {
     FontDescription {
       fallback: FontFallbackKey {
         family: Rc::new(ExpandedFontFamily::expand(&family)),
-        selection: FontSelectionDescription::for_request(FontSelectionRequest::new(
-          NORMAL_WEIGHT_VALUE,
-          NORMAL_WIDTH_VALUE,
-          NORMAL_SLOPE_VALUE,
-        )),
+        selection: FontSelection::new(400.0, 100.0, 0.0),
         computed_size: 16.0,
         specified_size: 16.0,
       },

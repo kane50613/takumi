@@ -63,7 +63,7 @@ impl BoxStyle {
       family: self
         .resources
         .expand_font_family(&style.inherited_data.font_family),
-      selection: style.font_selection_description(&sizing),
+      selection: style.font_selection(&sizing),
       computed_size: font_size,
       specified_size: font_size,
     })
