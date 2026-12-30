@@ -1043,6 +1043,11 @@ jobs:
       - name: Check exports with attw and publint
         run: bun publish-lint
 
+      # Each package's `engines` names the oldest Node.js version it runs on.
+      - name: Run the packages in the oldest Node.js they support
+        working-directory: e2e/node
+        run: bun run pack && bun run test
+
       # Bun runs TypeScript without checking it, and declaration builds fall back to `any`.
       - name: Type-check the packages
         run: bun run typecheck
