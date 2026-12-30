@@ -1195,6 +1195,12 @@ impl LineInfo<'_, '_> {
 
 #[cfg(test)]
 mod tests {
+  #[cfg(feature = "html")]
+  use crate::{
+    geometry::{AvailableSpace, Size},
+    html::{FromHtmlOptions, from_html},
+    layout::tree::LayoutResults,
+  };
   use crate::{
     layout::{
       inline::{
@@ -1444,5 +1450,16 @@ mod tests {
       layout_lines(block.root(), 66.0),
       ["\"aaa bbb\" 0@0+42", "\"ccc d\" 0@10+30"]
     );
+  }
+
+  /// Each positioned box finds its inline containing block among 20,000.
+  #[cfg(feature = "html")]
+  #[test]
+  fn many_inline_containing_blocks_are_found_without_a_search_of_all() {
+    let spans = r#"<span style="position:relative"><br style="position:absolute"></span>"#;
+    let html = format!("<div>{}</div>", spans.repeat(20_000));
+    let tree = render_tree([from_html(&html, FromHtmlOptions::default()).unwrap()], "");
+
+    LayoutResults::compute_document(&tree, Size::all(AvailableSpace::Definite(128.0)));
   }
 }

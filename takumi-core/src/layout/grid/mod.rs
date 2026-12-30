@@ -47,4 +47,20 @@ mod tests {
 
     LayoutResults::compute_document(&tree, Size::all(AvailableSpace::Definite(128.0)));
   }
+
+  #[test]
+  fn a_grid_that_contains_no_out_of_flow_box_keeps_no_tracks() {
+    let html =
+      r#"<div style="display:grid"></div><div style="display:grid;position:relative"></div>"#;
+    let tree = render_tree([from_html(html, FromHtmlOptions::default()).unwrap()], "");
+    let results =
+      LayoutResults::compute_document(&tree, Size::all(AvailableSpace::Definite(128.0)));
+    let root = tree.root().children().next().expect("the wrapper");
+    let kept: Vec<_> = root
+      .children()
+      .map(|grid| results.content(grid.id, 0).is_some())
+      .collect();
+
+    assert_eq!(kept, [false, true]);
+  }
 }

@@ -4,11 +4,13 @@
 //!
 //! Follows Blink under the notice in LICENSE-CHROMIUM.
 
-use std::{borrow::Cow, rc::Rc};
+use std::{borrow::Cow, cell::RefCell, ops::RangeInclusive, rc::Rc};
+
+use rustc_hash::FxHashMap;
 
 use super::{
   Axes, Axis, GridPosition, GridStyle,
-  line_names::LinePositions,
+  line_names::{LineIndex, LinePositions},
   style::{GRID_MAX_TRACKS, TemplateTracks},
 };
 use crate::{layout::layout_style::LayoutStyle, style::Direction};
@@ -103,43 +105,59 @@ impl NamedLineCollection<'_> {
     !self.is_standalone && self.auto_repeat_size != 0 && self.auto_repeat_total == 0
   }
 
-  fn contains(&self, mut line: usize) -> bool {
+  /// The lines of the explicit grid that carry the name.
+  fn lines(&self) -> LinePositions {
     let is_collapsed = self.has_collapsed_auto_repeat();
+    // A collapsed repeater counts the lines after it one higher, so the last line moves with it.
+    let end = self.last_line + usize::from(is_collapsed);
+    let (ip, size, total) = (
+      self.insertion_point,
+      self.auto_repeat_size,
+      self.auto_repeat_total,
+    );
+    let mut lines = LinePositions::default();
+    let own = |range: RangeInclusive<usize>, shift: &dyn Fn(usize) -> usize| {
+      self
+        .own
+        .as_deref()
+        .map(|own| own.clip(range, shift))
+        .unwrap_or_default()
+    };
 
-    // `line` counts the line after a collapsed repeater one higher, so the last line moves with it.
-    if line > self.last_line + usize::from(is_collapsed) {
-      return false;
-    }
-    if is_collapsed && line >= self.insertion_point {
-      line += 1;
-    }
-    if self.implicit == Some(line) {
-      return true;
-    }
+    if is_collapsed {
+      if let Some(last) = ip.checked_sub(1) {
+        lines.append(&own(0..=last.min(end), &|line| line));
+      }
+      lines.append(&own(ip + 1..=end + 1, &|line| line - 1));
+    } else if let Some(repetitions) = total.checked_div(size) {
+      if let Some(last) = ip.checked_sub(1) {
+        lines.append(&own(0..=last, &|line| line));
+      }
+      if total > 0 {
+        lines.append(&own(ip..=ip, &|line| line));
+        if let Some(auto) = self.auto_repeat {
+          for line in auto.clip(0..=size, |line| line).iter() {
+            // The repeated set's last line is the next repetition's first one.
+            let first = if line == 0 { ip } else { ip + line };
 
-    let own = |line| self.own.as_ref().is_some_and(|own| own.contains(line));
-    let auto = |line| self.auto_repeat.is_some_and(|auto| auto.contains(line));
-    let (size, total) = (self.auto_repeat_size, self.auto_repeat_total);
-
-    if size == 0 || is_collapsed || line < self.insertion_point {
-      return own(line);
-    }
-
-    let offset = line - self.insertion_point;
-
-    if offset > total {
-      // Blink subtracts `total - 1` in unsigned arithmetic, which wraps to `line + 1` when no
-      // repetition fits.
-      own(line + 1 - total)
-    } else if total == 0 {
-      false
-    } else if offset == 0 {
-      own(line) || auto(0)
-    } else if offset == total {
-      auto(size) || own(self.insertion_point + 1)
+            lines.push_run(first, size, repetitions);
+          }
+        }
+      }
+      // With no repetition, the line at the insertion point carries no name.
+      lines.append(&own(ip + 1 + usize::from(total == 0)..=end + 1, &|line| {
+        line + total - 1
+      }));
     } else {
-      auto(offset % size) || (offset.is_multiple_of(size) && auto(size))
+      lines.append(&own(0..=end, &|line| line));
     }
+    // No line stands for a collapsed repeater's own.
+    let implicit = self.implicit.filter(|&line| !is_collapsed || line != ip);
+
+    if let Some(line) = implicit {
+      lines.push_run(line - usize::from(is_collapsed && line > ip), 1, 1);
+    }
+    lines.clip(0..=end, |line| line)
   }
 
   fn first(&self) -> usize {
@@ -160,38 +178,38 @@ impl NamedLineCollection<'_> {
       None => explicit,
     }
   }
+}
 
+impl LineIndex {
   /// Blink's `LookAheadForNamedGridLine`: the `count`th line of the name from `start` on, every
   /// line past the `explicit` grid carrying it.
-  fn look_ahead(&self, start: i32, mut count: usize, explicit: usize) -> i32 {
-    let mut end = start.max(0) as usize;
+  fn look_ahead(&self, start: i32, count: usize, explicit: usize) -> i32 {
+    let start = start.max(0) as usize;
+    let before = self.rank(start);
 
-    if self.is_empty() {
-      return (end.max(explicit + 1) + count - 1) as i32;
-    }
-    while count > 0 {
-      if end > explicit || self.contains(end) {
-        count -= 1;
+    match self.select(before + count - 1) {
+      Some(line) if line <= explicit => line as i32,
+      _ => {
+        let found = self.rank(explicit + 1).saturating_sub(before);
+
+        (start.max(explicit + 1) + count - found - 1) as i32
       }
-      end += 1;
     }
-    end as i32 - 1
   }
 
   /// Blink's `LookBackForNamedGridLine`.
-  fn look_back(&self, end: i32, mut count: usize, explicit: usize) -> i32 {
-    let mut start = end.min(explicit as i32);
+  fn look_back(&self, end: i32, count: usize, explicit: usize) -> i32 {
+    let start = end.min(explicit as i32);
+    let Ok(start_line) = usize::try_from(start) else {
+      return start - count as i32 + 1;
+    };
+    // The lines counted down from `start`.
+    let found = self.rank(start_line + 1);
 
-    if self.is_empty() {
-      return start.min(-1) - count as i32 + 1;
+    match found.checked_sub(count).and_then(|rank| self.select(rank)) {
+      Some(line) => line as i32,
+      None => -((count - found) as i32),
     }
-    while count > 0 {
-      if start < 0 || self.contains(start as usize) {
-        count -= 1;
-      }
-      start -= 1;
-    }
-    start + 1
   }
 }
 
@@ -222,6 +240,7 @@ pub(super) struct GridLineResolver {
   direction: Direction,
   pub(super) auto_repetitions: Axes<usize>,
   parent: Option<ParentGrid>,
+  indices: RefCell<Axes<FxHashMap<String, Rc<LineIndex>>>>,
 }
 
 impl PartialEq for GridLineResolver {
@@ -253,6 +272,7 @@ impl GridLineResolver {
       direction,
       auto_repetitions,
       parent: parent.map(|(lines, area)| ParentGrid { lines, area }),
+      indices: RefCell::default(),
     }
   }
 
@@ -472,6 +492,18 @@ impl GridLineResolver {
     }
   }
 
+  /// The lines of [`Self::named_lines`], indexed once for all the items that count them.
+  fn line_index(&self, name: &str, axis: Axis) -> Rc<LineIndex> {
+    if let Some(index) = self.indices.borrow()[axis].get(name) {
+      return Rc::clone(index);
+    }
+
+    let index = Rc::new(LineIndex::new(&self.named_lines(name, axis).lines()));
+
+    self.indices.borrow_mut()[axis].insert(name.to_owned(), Rc::clone(&index));
+    index
+  }
+
   /// Blink's `ResolveGridPosition`: the line of a start or end `position` that names one.
   fn line(&self, position: &GridPosition, axis: Axis, is_start: bool) -> i32 {
     let explicit = self.explicit_track_count(axis);
@@ -481,7 +513,7 @@ impl GridLineResolver {
         integer,
         name: Some(name),
       } => {
-        let lines = self.named_lines(name, axis);
+        let lines = self.line_index(name, axis);
         let count = integer.unsigned_abs().max(1) as usize;
 
         if *integer >= 0 {
@@ -520,7 +552,7 @@ impl GridLineResolver {
     };
     let named = name.map(|name| {
       (
-        self.named_lines(name, axis),
+        self.line_index(name, axis),
         count.max(1) as usize,
         self.explicit_track_count(axis),
       )
@@ -594,13 +626,13 @@ impl GridLineResolver {
 mod tests {
   use std::borrow::Cow;
 
-  use super::{LinePositions, NamedLineCollection};
+  use super::{LineIndex, LinePositions, NamedLineCollection};
 
   #[test]
   fn line_after_an_auto_repeater_with_no_repetitions() {
     let mut named_lines = LinePositions::default();
 
-    named_lines.push_run(3, 1, 1);
+    named_lines.push_run(2, 1, 2);
 
     let collection = NamedLineCollection {
       own: Some(Cow::Borrowed(&named_lines)),
@@ -613,6 +645,35 @@ mod tests {
       is_standalone: true,
     };
 
-    assert!(collection.contains(2));
+    assert!(collection.lines().contains(2));
+    assert!(!collection.lines().contains(collection.insertion_point));
+  }
+
+  /// The count runs out 9,000 names into ten million lines, so the rest are implicit ones.
+  #[test]
+  fn a_far_named_line_is_found_without_a_walk_of_the_lines() {
+    let mut named_lines = LinePositions::default();
+
+    for line in 0..3000 {
+      named_lines.push_run(line * 3 + line % 2, 1, 1);
+    }
+
+    let collection = NamedLineCollection {
+      own: Some(Cow::Borrowed(&named_lines)),
+      auto_repeat: None,
+      implicit: None,
+      insertion_point: 0,
+      last_line: 10_000_000,
+      auto_repeat_total: 0,
+      auto_repeat_size: 0,
+      is_standalone: true,
+    };
+
+    let index = LineIndex::new(&collection.lines());
+
+    for _ in 0..10_000 {
+      assert_eq!(index.look_ahead(0, 10_000, 10_000_000), 10_007_000);
+      assert_eq!(index.look_back(10_000_000, 1, 10_000_000), 8998);
+    }
   }
 }
