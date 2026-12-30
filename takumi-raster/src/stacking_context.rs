@@ -14,10 +14,9 @@ use takumi_core::{
 };
 
 use crate::{
-  BAND_PIXELS, Backdrop, BlurType, BorderProperties, BoxStyle, Canvas, CanvasDevice,
-  CanvasSubcanvas, CanvasViewport, Error, FilterImage, LayerBlur, LoneBlur, NodeMask, PlacedMask,
-  Result, blur_frame, draw_background, draw_debug_border, draw_table_box_shell, filter_image,
-  is_color_filter,
+  BAND_PIXELS, Backdrop, BorderProperties, BoxStyle, Canvas, CanvasDevice, CanvasSubcanvas,
+  CanvasViewport, Error, FilterImage, LayerFilters, NodeMask, PlacedMask, Result, draw_background,
+  draw_debug_border, draw_table_box_shell, filter_image, is_color_filter,
   layout::tree::BoxRef,
   pixel_budget::{PixelBudget, area},
   sampled_bounds,
@@ -124,12 +123,17 @@ struct ScenePainter<'s, 'c> {
   error: Option<Error>,
 }
 
+struct BandSource {
+  chunks: Range<usize>,
+  reach: Point<i32>,
+}
+
 /// What the bands of a layer share, by effect and the first chunk in it.
 struct Bands {
   /// How many pixels a band holds.
   pixels: u32,
-  /// The wide blurs inside the layer, which every band draws its part of.
-  blurs: BTreeMap<(usize, usize), LayerBlur>,
+  /// The filter chains shared by all bands of the layer.
+  chains: BTreeMap<(usize, usize), (BandSource, LayerFilters)>,
   /// The filters inside the layer that the canvas's budget has paid for.
   spent: BTreeSet<(usize, usize)>,
 }
@@ -138,7 +142,7 @@ impl Bands {
   fn new(pixels: u32) -> Self {
     Self {
       pixels,
-      blurs: BTreeMap::new(),
+      chains: BTreeMap::new(),
       spent: BTreeSet::new(),
     }
   }
@@ -161,6 +165,13 @@ struct FilterLayer {
   /// What its parent shows of it.
   visible: SceneBounds,
   reference_box: Option<SceneBounds>,
+}
+
+fn can_band(filter: &Filter) -> bool {
+  matches!(
+    filter,
+    Filter::Blur(_) | Filter::DropShadow(_) | Filter::Url(_)
+  ) || is_color_filter(filter)
 }
 
 impl<'s> ScenePainter<'s, '_> {
@@ -186,9 +197,8 @@ impl<'s> ScenePainter<'s, '_> {
     self.viewport.placement() != self.canvas.viewport().placement()
   }
 
-  /// The chunks from the one it paints on that lie in the effect `id`, when each effect inside
-  /// draws a band of its layer from the same band of its content, or holds one blur.
-  fn chunks_to_band(&self, id: EffectId) -> Option<Range<usize>> {
+  /// The chunks inside an effect whose descendants can also be painted in bands.
+  fn chunks_to_band(&self, id: EffectId, space: Affine, width: u32) -> Option<BandSource> {
     let properties = self.scene.properties;
     let inside = |chunk: &PaintChunk<'_>| {
       let mut chain: Vec<EffectId> = successors(chunk.state().effect, |&effect| {
@@ -202,23 +212,56 @@ impl<'s> ScenePainter<'s, '_> {
     };
     let mut end = self.at;
     let mut checked = None;
+    let mut backdrops = BTreeSet::new();
+    let mut reach = Point::new(0i32, 0i32);
 
     while let Some(chain) = self.chunks.get(end).and_then(inside) {
       if checked != chain.first().copied() {
         for effect in &chain {
-          let style = &self.owners[effect.index()]?
-            .resolve(self.scene.boxes)
-            .get()
-            .context
-            .style;
+          let owner = self.owners[effect.index()]?;
+          let context = &owner.resolve(self.scene.boxes).get().context;
+          let style = &context.style;
           let bands = match properties.effect(*effect).kind {
             EffectKind::Filter => {
               let filters = &style.misc1_data.filter;
-
-              filters.iter().all(is_color_filter) || LoneBlur::of(filters).is_some()
+              let (scale, residual) = (space * owner.transform).decompose_layer();
+              filters.iter().all(can_band)
+                && (residual.is_translation()
+                  || filters.iter().all(is_color_filter)
+                  || LayerFilters::reduces(
+                    filters,
+                    context.zoom(),
+                    scale,
+                    self.bands.pixels / width,
+                  ))
             }
             EffectKind::Group => {
-              style.misc1_data.backdrop_filter.is_empty() && style.misc2_data.mask_image.is_none()
+              let backdrop = &style.misc1_data.backdrop_filter;
+              if !backdrop.is_empty() && backdrops.insert(effect.index()) {
+                let (scale, residual) = (space * owner.transform).decompose_layer();
+                if !residual.is_translation() || !backdrop.iter().all(can_band) {
+                  return None;
+                }
+                // Every earlier sibling may itself read a backdrop.
+                let origin = SceneBounds {
+                  left: 0,
+                  top: 0,
+                  right: 1,
+                  bottom: 1,
+                };
+                for filter in backdrop.iter().filter(|f| !f.is_drop_shadow()) {
+                  let read = filter.map_bounds_at(
+                    origin,
+                    context.zoom(),
+                    scale,
+                    origin,
+                    MapDirection::Reverse,
+                  );
+                  reach.x = reach.x.saturating_sub(read.left);
+                  reach.y = reach.y.saturating_sub(read.top);
+                }
+              }
+              true
             }
           };
 
@@ -230,13 +273,14 @@ impl<'s> ScenePainter<'s, '_> {
       }
       end += 1;
     }
-    Some(self.at..end)
+    Some(BandSource {
+      chunks: self.at..end,
+      reach,
+    })
   }
 
-  /// Draws the effect `id` when its filters hold one `blur()` among colour filters, and its layer,
-  /// `whole`, is larger than a band, or shows only `held` in the band the canvas holds. Returns
-  /// whether it did.
-  fn draw_blur(
+  /// Draws a filter chain in bands, keeping the reduced layers across requests from its parent.
+  fn draw_filters(
     &mut self,
     id: EffectId,
     render: &BoxStyle,
@@ -246,93 +290,67 @@ impl<'s> ScenePainter<'s, '_> {
   ) -> Result<bool> {
     let filters = &render.style.misc1_data.filter;
     let in_band = self.is_in_band();
+    let source = whole.placement;
+    let Some(rows) = self.bands.pixels.checked_div(source.width) else {
+      return Ok(false);
+    };
+    if (!in_band && area(Size::new(source.width, source.height)) <= u64::from(self.bands.pixels))
+      || !filters.iter().all(can_band)
+      || !filters
+        .iter()
+        .any(|f| matches!(f, Filter::Blur(_) | Filter::DropShadow(_)))
+    {
+      return Ok(false);
+    }
+    // A shadow consumes both alpha and foreground. Keep the source in one
+    // surface unless a blur can replace it with a reduced plane.
+    if !in_band && !LayerFilters::reduces(filters, render.zoom(), space.scale, rows) {
+      return Ok(false);
+    }
     let key = (id.index(), self.at);
-
-    if let Some(blur) = self.bands.blurs.get(&key) {
-      if let Some(image) = blur.toward(held.visible) {
-        image.draw(self.canvas, space.to_parent);
-      }
-      return Ok(true);
-    }
-
-    let pixels = |layer: Placement| area(Size::new(layer.width, layer.height));
-
-    if !in_band && pixels(whole.placement) <= u64::from(self.bands.pixels) {
-      return Ok(false);
-    }
-
-    let Some(LoneBlur {
-      before,
-      blur: filter,
-      radius,
-      after,
-    }) = LoneBlur::of(filters)
-    else {
-      return Ok(false);
-    };
-    let zoom = render.zoom();
-    let source = CanvasViewport::from(whole.placement).bounds();
-    let radius = radius.used_px(zoom, 1.0);
-    let scale = space.scale;
-    let sigma = scale.map(|scale| {
-      let scale = if scale.is_finite() { scale } else { 0.0 };
-
-      BlurType::Filter.to_sigma(radius * scale)
-    });
-    let Some(frame) = blur_frame(
-      filter,
-      source,
-      whole.visible,
-      zoom,
-      scale,
-      whole.reference_box.unwrap_or(source),
-    ) else {
-      return Ok(false);
-    };
-    let rows = self.bands.pixels / whole.placement.width;
-    // Every band around it paints what it shows of the blur, with the blur's reach, again. Once
-    // that is much more than the band, the blur stays until the bands are drawn, provided that it
-    // halves its layer to few pixels.
-    let stays = in_band
-      && (4.0 * BlurType::Filter.extent(sigma.y) > rows as f32
-        || (held.placement.height > 2 * rows && sigma.x.min(sigma.y) > 10.0));
-    // What a band shows is read at once, or each band inside it would split again.
-    let (layer, rows) = if in_band && !stays {
-      (held, u32::MAX)
+    let (chunks, chain) = if let Some(cached) = self.bands.chains.remove(&key) {
+      cached
     } else {
-      (whole, rows)
-    };
-    let Some(mut blur) = LayerBlur::new(frame, layer.placement, layer.visible, sigma, rows) else {
-      return Ok(false);
-    };
-    let Some(chunks) = self.chunks_to_band(id) else {
-      return Ok(false);
-    };
+      let Some(chunks) = self.chunks_to_band(id, space.from_device, source.width) else {
+        return Ok(false);
+      };
+      self.spend_in_band(id, whole, render)?;
 
-    if !in_band {
-      self.canvas.budget.spend(
-        pixels(whole.placement) * (before.len() as u64 + 1)
-          + pixels(frame) * (after.len() as u64 + 1),
-      )?;
-    }
-    blur.color(after);
-    for (index, band) in blur.bands().into_iter().enumerate() {
-      if band.height > 0 {
-        let from_device = space.from_device;
-        let mut image = self.paint_band(id, chunks.clone(), from_device, whole.placement, band)?;
-
-        image.color(before);
-        blur.read(index, &image);
-      }
-    }
-    if !in_band {
-      *self.bands = Bands::new(self.bands.pixels);
-    }
-    if let Some(image) = blur.toward(held.visible) {
+      let scale = space
+        .scale
+        .map(|axis| if axis.is_finite() { axis } else { 0.0 });
+      let Some(chain) = LayerFilters::new(
+        filters,
+        render,
+        scale,
+        source,
+        whole.visible,
+        rows,
+        &mut |band| self.paint_band(id, &chunks, space.from_device, source, band),
+      )?
+      else {
+        return Ok(true);
+      };
+      (chunks, chain)
+    };
+    // A rotated image is sampled relative to its origin. Keep that origin for
+    // outputs that fit in a band, including when the parent asks for a strip.
+    let requested = if !space.to_parent.is_translation()
+      && (!in_band || area(chain.output().size) <= u64::from(BAND_PIXELS))
+    {
+      chain.output().bounds()
+    } else {
+      sampled_bounds(held.visible)
+    };
+    if let Some(image) = chain.read(requested, &mut |band| {
+      self.paint_band(id, &chunks, space.from_device, source, band)
+    })? {
       image.draw(self.canvas, space.to_parent);
     }
-    if stays {
-      self.bands.blurs.insert(key, blur);
+    if in_band {
+      self.bands.chains.insert(key, (chunks, chain));
+    } else {
+      *self.bands = Bands::new(self.bands.pixels);
     }
     Ok(true)
   }
@@ -340,12 +358,12 @@ impl<'s> ScenePainter<'s, '_> {
   /// Takes from the canvas's budget what the filters of the effect `id` draw of its layer, once
   /// for all the bands that draw a part of it.
   fn spend_in_band(&mut self, id: EffectId, whole: &FilterLayer, render: &BoxStyle) -> Result<()> {
-    if self.is_in_band() && self.bands.spent.insert((id.index(), self.at)) {
+    if self.bands.spent.insert((id.index(), self.at)) {
       let layer = area(Size::new(whole.placement.width, whole.placement.height));
       let filters = &render.style.misc1_data.filter;
       let blurs = filters
         .iter()
-        .filter(|filter| matches!(filter, Filter::Blur(_)))
+        .filter(|f| matches!(f, Filter::Blur(_)))
         .count();
 
       self
@@ -360,12 +378,23 @@ impl<'s> ScenePainter<'s, '_> {
   fn paint_band(
     &mut self,
     id: EffectId,
-    chunks: Range<usize>,
+    source: &BandSource,
     space: Affine,
     placement: Placement,
     band: Placement,
   ) -> Result<FilterImage> {
-    let layer = self.canvas.begin_effect_subcanvas(band)?;
+    let chunks = source.chunks.clone();
+    let bounds = CanvasViewport::from(band).bounds();
+    let reach = source.reach;
+    let expanded = CanvasViewport::from(placement)
+      .clamp_bounds(SceneBounds {
+        left: bounds.left.saturating_sub(reach.x),
+        top: bounds.top.saturating_sub(reach.y),
+        right: bounds.right.saturating_add(reach.x),
+        bottom: bounds.bottom.saturating_add(reach.y),
+      })
+      .ok_or(Error::InvalidViewport)?;
+    let layer = self.canvas.begin_effect_subcanvas(expanded)?;
     let mut conversion = ConversionContext::inside(self.scene.properties, id);
     let mut painter = ScenePainter {
       scene: self.scene,
@@ -386,16 +415,15 @@ impl<'s> ScenePainter<'s, '_> {
     let error = painter.error;
     let pixmap = self.canvas.take_subcanvas(layer);
 
-    error.map_or(
-      Ok(FilterImage {
-        pixmap,
-        origin: Point {
-          x: band.left,
-          y: band.top,
-        },
-      }),
-      Err,
-    )
+    if let Some(error) = error {
+      return Err(error);
+    }
+    FilterImage {
+      pixmap,
+      origin: Point::new(expanded.left, expanded.top),
+    }
+    .reframed(bounds)
+    .ok_or(Error::InvalidViewport)
   }
 
   /// Draws one chunk under the clips and effects already entered.
@@ -575,8 +603,10 @@ impl<'s> ScenePainter<'s, '_> {
         to_parent,
       };
 
-      self.spend_in_band(id, &whole, render)?;
-      if self.draw_blur(id, render, filter_space, &whole, &held)? {
+      if self.is_in_band() {
+        self.spend_in_band(id, &whole, render)?;
+      }
+      if self.draw_filters(id, render, filter_space, &whole, &held)? {
         return Ok(OpenEffect::Hidden);
       }
 
@@ -611,7 +641,14 @@ impl<'s> ScenePainter<'s, '_> {
       None
     } else {
       let border = BorderProperties::from_context(render, layout.size, layout.border);
-      Backdrop::new(canvas, border, layout.size, transform, render)?
+      Backdrop::new(
+        canvas,
+        self.viewport,
+        border,
+        layout.size,
+        transform,
+        render,
+      )?
     };
     let masked = match NodeMask::of(render, layout, canvas)? {
       Some(NodeMask::Hidden) => return Ok(OpenEffect::Hidden),
@@ -1183,6 +1220,55 @@ mod tests {
       ("blur(8px)", "drop-shadow(9px 9px 4px red)", "blur(5px)", ""),
       ("none", "blur(9px)", "blur(30px)", ""),
       (
+        "blur(20px)",
+        "blur(5px)",
+        "none",
+        "backdrop-filter: blur(3px)",
+      ),
+      (
+        "blur(8px) blur(4px)",
+        "none",
+        "blur(9px)",
+        "backdrop-filter: blur(1px) brightness(.5) blur(4px)",
+      ),
+      (
+        "blur(20px)",
+        "blur(5px)",
+        "none",
+        "backdrop-filter: brightness(.5)",
+      ),
+      (
+        "blur(13px)",
+        "blur(5px) drop-shadow(-3px 6px 4px red)",
+        "none",
+        "transform: rotate(3deg)",
+      ),
+      ("blur(20px) blur(1px)", "blur(9px) blur(7px)", "none", ""),
+      (
+        "blur(1px) blur(20px)",
+        "blur(9px)",
+        "none",
+        "mask-image: linear-gradient(red, transparent)",
+      ),
+      (
+        "blur(13px) drop-shadow(5px 3px 4px red)",
+        "blur(9px)",
+        "none",
+        "overflow: hidden",
+      ),
+      (
+        "drop-shadow(-5px 3px 4px red) blur(13px)",
+        "blur(9px)",
+        "none",
+        "transform: rotate(11deg)",
+      ),
+      (
+        "blur(12px)",
+        "drop-shadow(-3px -9px 10px red)",
+        "blur(5px)",
+        "opacity: .6",
+      ),
+      (
         "blur(20px) saturate(180%)",
         "invert(1) blur(3px) opacity(0.5)",
         "grayscale(1)",
@@ -1200,6 +1286,7 @@ mod tests {
           "left: -30px; top: -20px; width: 170px; height: 190px; background-color: #a855f740; filter: {outer}"
         ),
         vec![
+          square(29, 24, "#ef9644b0")?,
           inner(first, more)?,
           inner(second, "left: 60px; opacity: 0.8")?,
         ],
@@ -1226,13 +1313,90 @@ mod tests {
           banded.as_raw() == whole.as_raw(),
           "{outer} {first} {second} {more} by {band_pixels}"
         );
-        if !first.starts_with("drop-shadow") {
-          assert!(
-            layer < whole_layer,
-            "{outer} {first} {second} {more} by {band_pixels}"
-          );
+        assert!(
+          layer < whole_layer,
+          "{outer} {first} {second} {more} by {band_pixels}"
+        );
+      }
+    }
+    Ok(())
+  }
+
+  #[test]
+  fn filtered_bands_keep_ink_outside_each_edge() -> TestResult {
+    let fonts = Fonts::default();
+    let style = |css: &str| {
+      css
+        .parse::<Style>()
+        .map_err(|error| format!("{css}: {error:?}"))
+    };
+    for turn in [0, 3] {
+      for dpr in [1, 2] {
+        for (left, top, dx, dy) in [
+          (-17, 20, 18, 0),
+          (65, 20, -18, 0),
+          (20, -17, 0, 18),
+          (20, 65, 0, -18),
+        ] {
+          for filters in [
+            format!("drop-shadow({dx}px {dy}px 4px red) blur(5px)"),
+            format!("blur(5px) drop-shadow({dx}px {dy}px 4px red)"),
+            "blur(6px) blur(3px)".to_string(),
+          ] {
+            let square = Node::container(vec![]).with_style(style(&format!(
+              "position: absolute; width: 16px; height: 16px; left: {}px; top: {}px; background: blue",
+              left + 32, top + 32,
+            ))?);
+            let layer = Node::container(vec![square]).with_style(style(&format!(
+              "position: absolute; left: -32px; top: -32px; width: 128px; height: 128px; \
+               overflow: hidden; transform: rotate({turn}deg); filter: {filters}"
+            ))?);
+            let root = Node::container(vec![layer])
+              .with_style(style("width: 64px; height: 64px; filter: blur(4px)")?);
+            let viewport = Viewport::new((64 * dpr, 64 * dpr)).with_device_pixel_ratio(dpr as f32);
+            let options = RenderOptions::builder()
+              .viewport(viewport)
+              .node(root)
+              .fonts(&fonts)
+              .build();
+            let scene = Scene::lay_out(options.into_render_tree(), viewport, true)?;
+            let draw = |pixels| -> Result<_, Box<dyn Error>> {
+              let mut canvas = Canvas::new(Size::new(64 * dpr, 64 * dpr));
+              ScenePaint::new(scene.view()).paint_in_bands(&mut canvas, pixels)?;
+              Ok(canvas.into_inner()?)
+            };
+            let whole = draw(u32::MAX)?;
+            let bands = draw(1_024)?;
+            assert!(whole.as_raw().as_chunks::<4>().0.iter().any(|p| p[3] > 0));
+            assert!(
+              whole.as_raw() == bands.as_raw(),
+              "{left},{top} {filters} dpr {dpr} rotate {turn}"
+            );
+          }
         }
       }
+    }
+    Ok(())
+  }
+
+  #[test]
+  fn multiple_shadows_read_the_source_once() -> TestResult {
+    let fonts = Fonts::default();
+    for count in [1, 4, 8] {
+      let shadows = "drop-shadow(1px 1px 4px #0f08) ".repeat(count);
+      let style = format!("position: absolute; left: -48px; top: -48px; width: 160px; height: 160px; background: red; filter: {shadows}")
+        .parse::<Style>().map_err(|error| format!("{error:?}"))?;
+      let viewport = Viewport::new((64, 64));
+      let options = RenderOptions::builder()
+        .viewport(viewport)
+        .node(Node::container(vec![]).with_style(style))
+        .fonts(&fonts)
+        .build();
+      let scene = Scene::lay_out(options.into_render_tree(), viewport, true)?;
+      let mut canvas = Canvas::new(Size::new(64, 64));
+      ScenePaint::new(scene.view()).paint_in_bands(&mut canvas, 1024)?;
+      assert!(canvas.largest_layer > 0);
+      assert_eq!(canvas.layer_pixels, canvas.largest_layer, "{count} shadows");
     }
     Ok(())
   }

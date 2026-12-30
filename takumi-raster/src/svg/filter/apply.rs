@@ -7,8 +7,11 @@
 use std::{collections::HashMap, f32::consts::SQRT_2, ops::Range, rc::Rc, sync::Arc};
 
 use crate::{
+  CanvasViewport, Error, FilterImage,
   blend::unorm_to_byte,
   color_filter::{ColorFilter, ColorFilters, convert_color},
+  context::ResolvedStyle,
+  fit_to_max_texture_size,
   int_rect::IntRect,
   pixmap::{Pixmap, PixmapRef},
 };
@@ -27,7 +30,8 @@ use takumi_core::{
     image::{ImageError, MAX_RASTER_PIXELS, within_raster_pixel_budget},
     image_buffer::premultiply_pixel,
   },
-  style::{Affine, BlendMode, Color, math::mul_div_255},
+  scene::SceneBounds,
+  style::{Affine, BlendMode, Color, FilterReference, math::mul_div_255},
 };
 
 use crate::{
@@ -297,6 +301,47 @@ fn plan(primitives: &[Primitive]) -> Option<Plan> {
     slots,
     output,
   })
+}
+
+/// Resolves an SVG filter in its reference box and paints the requested region of a whole layer.
+pub(crate) fn apply_reference(
+  image: FilterImage,
+  reference: &FilterReference,
+  context: &ResolvedStyle,
+  reference_box: SceneBounds,
+  wanted: SceneBounds,
+  budget: &PixelBudget,
+) -> crate::Result<Option<FilterImage>> {
+  let Some(svg) = reference
+    .filter_with_cache(context.resources.cache(), reference_box)
+    .map_err(Error::ImageResolveError)?
+  else {
+    // An invalid filter reference hides the element.
+    return Ok(None);
+  };
+  // The image covers what the filter paints of `wanted` and the source it reads for it.
+  let Some(painted) = CanvasViewport::covering(wanted)
+    .and_then(|wanted| wanted.clamp_bounds(svg.region_in(reference_box)))
+    .map(|painted| CanvasViewport::from(painted).bounds())
+  else {
+    return Ok(None);
+  };
+  let read = svg
+    .source_bounds_in(painted, reference_box)
+    .map_or(painted, |read| read.union(painted));
+  let Some(mut image) = image.reframed(fit_to_max_texture_size(painted, read)) else {
+    return Ok(None);
+  };
+
+  let (width, height) = (image.pixmap.width(), image.pixmap.height());
+  let at = (
+    reference_box.left - image.origin.x,
+    reference_box.top - image.origin.y,
+  );
+
+  apply_to_layer(&svg, image.pixmap.data_mut(), width, height, at, budget)?;
+
+  Ok(Some(image))
 }
 
 /// Applies the filter to a premultiplied RGBA layer in place, the reference box its user space
