@@ -48,10 +48,10 @@ const FURTHER: u32 = 1 << 7;
 /// The base of a code, and its extra bits.
 type Extra = (u32, u8);
 
-/// Decodes `input`, `None` when it is damaged or longer than `length` bytes.
-pub(super) fn decompress(input: &[u8], length: usize) -> Option<Vec<u8>> {
+/// Decodes `input` to the start of `out` and returns how long that is, `None` when it is damaged or
+/// longer than `out`.
+pub(super) fn decompress(input: &[u8], out: &mut [u8]) -> Option<usize> {
   let mut bits = Bits::new(input);
-  let mut out = vec![0; length];
   let mut at = 0;
   let mut recent = [16, 15, 11, 4];
   let commands = commands();
@@ -90,7 +90,7 @@ pub(super) fn decompress(input: &[u8], length: usize) -> Option<Vec<u8>> {
       let size = bits.take(4 * nibbles) as usize;
       let end = at + size + 1;
 
-      if nibbles > 4 && size >> (4 * (nibbles - 1)) == 0 || end > length {
+      if nibbles > 4 && size >> (4 * (nibbles - 1)) == 0 || end > out.len() {
         return None;
       }
       if !is_last && bits.take(1) == 1 {
@@ -121,9 +121,8 @@ pub(super) fn decompress(input: &[u8], length: usize) -> Option<Vec<u8>> {
     }
   }
 
-  out.truncate(at);
   // What is left of the last byte is zero.
-  (bits.take(bits.count % 8) == 0 && !bits.is_past_end()).then_some(out)
+  (bits.take(bits.count % 8) == 0 && !bits.is_past_end()).then_some(at)
 }
 
 /// The input as bits, lowest first, with zeros after its end.
@@ -283,7 +282,6 @@ impl Codes {
     for &length in lengths {
       ends[usize::from(length) + 1] += usize::from(length > 0);
     }
-    let longest = ends.iter().rposition(|count| *count > 0).unwrap_or(1) as u32 - 1;
     for length in 1..ends.len() {
       ends[length] += ends[length - 1];
     }
@@ -298,12 +296,12 @@ impl Codes {
       return;
     }
     self.entries.resize(start + (1 << root), 0);
-    // Codes count up from their first bit, which comes first in the stream.
+    // Codes count from their first bit, which comes first in the stream. Counted down from the end of
+    // the code space, the first one to need a further table is the longest in it.
     let mut code = 0_u32;
-    for (symbol, length) in sorted {
+    for (symbol, length) in sorted.into_iter().rev() {
+      code = code.wrapping_sub(1 << (32 - length));
       let place = code.reverse_bits() as usize;
-      // The last code overflows to 0.
-      code = code.wrapping_add(1 << (32 - length));
 
       if length <= root {
         for place in (place..1 << root).step_by(1 << length) {
@@ -311,13 +309,16 @@ impl Codes {
         }
         continue;
       }
-      let (first, further) = (start + place % (1 << root), longest - root);
+      let first = start + place % (1 << root);
       if self.entries[first] == 0 {
-        self.entries[first] = (self.entries.len() as u32) << 8 | FURTHER | further;
-        self.entries.resize(self.entries.len() + (1 << further), 0);
+        self.entries[first] = (self.entries.len() as u32) << 8 | FURTHER | (length - root);
+        self
+          .entries
+          .resize(self.entries.len() + (1 << (length - root)), 0);
       }
-      let table = (self.entries[first] >> 8) as usize;
-      for place in (place >> root..1 << further).step_by(1 << (length - root)) {
+      let (table, bits) = (self.entries[first] >> 8, self.entries[first] & 15);
+      let table = table as usize;
+      for place in (place >> root..1 << bits).step_by(1 << (length - root)) {
         self.entries[table + place] = symbol | (length - root);
       }
     }
@@ -803,41 +804,12 @@ fn write_word(out: &mut [u8], length: usize, id: usize) -> Option<usize> {
   Some(end)
 }
 
-/// The tables of a WOFF2 file, one after another.
-pub(super) struct Stream {
-  data: Vec<u8>,
-  at: usize,
-}
-
-impl Stream {
-  /// The stream `input` when it decodes to `length` bytes.
-  pub(super) fn new(input: &[u8], length: usize) -> Option<Self> {
-    decompress(input, length)
-      .filter(|data| data.len() == length)
-      .map(|data| Self { data, at: 0 })
-  }
-
-  /// Fills `out` with what comes next.
-  pub(super) fn fill(&mut self, out: &mut [u8]) -> Option<()> {
-    let start = self.at;
-
-    self.at += out.len();
-    out.copy_from_slice(self.data.get(start..self.at)?);
-    Some(())
-  }
-
-  /// Checks that nothing is left.
-  pub(super) fn finish(&mut self) -> Option<()> {
-    (self.at == self.data.len()).then_some(())
-  }
-}
-
 #[cfg(test)]
 mod tests {
   use std::fs;
 
-  use super::{Stream, decompress};
-  use crate::resources::font::woff2::{Woff2, stream};
+  use super::{Codes, LONGEST_CODE, ROOT};
+  use crate::resources::font::woff2::Woff2;
 
   const TEXT: &str = "The Time of the Download. This is not the Government, and THE HISTORY of International Development with Information about Management.\nСодержание и Правила — українська мова. 文章 中文 ";
   /// [`TEXT`] by the reference encoder at its highest quality, in words of the dictionary.
@@ -849,6 +821,14 @@ mod tests {
     110, 38, 61, 213, 35, 143, 133, 185, 165, 1, 110, 35, 163, 145, 195, 200, 207, 144, 94, 209,
     107, 112, 76, 113, 226, 203, 152, 3, 88, 143, 88, 116, 235, 17, 22, 169, 41, 227, 24,
   ];
+
+  fn decompress(input: &[u8], length: usize) -> Option<Vec<u8>> {
+    let mut out = vec![0; length];
+    let end = super::decompress(input, &mut out)?;
+
+    out.truncate(end);
+    Some(out)
+  }
 
   #[test]
   fn dictionary_words_are_transformed() {
@@ -920,6 +900,21 @@ mod tests {
   }
 
   #[test]
+  fn further_tables_are_as_long_as_their_codes_need() {
+    // 254 codes of 8 bits, then a prefix with two of 9, then one with a code of 9 and longer ones.
+    let mut lengths = vec![8; 254];
+    lengths.extend([9, 9, 9, 10, 11, 12, 13, 14, 15, 15]);
+    let mut codes = Codes::default();
+
+    codes.add(&lengths, ROOT);
+    assert_eq!(
+      codes.entries.len(),
+      (1 << ROOT) + 2 + (1 << (LONGEST_CODE as u32 - ROOT))
+    );
+    assert!(codes.entries.iter().all(|entry| *entry != 0));
+  }
+
+  #[test]
   fn fonts_decode_as_the_brotli_crate_decodes_them() {
     for font in [
       "geist/geist-latin-wght-300-800.woff2",
@@ -929,21 +924,15 @@ mod tests {
     ] {
       let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../assets/fonts/");
       let file = fs::read(format!("{path}{font}")).unwrap();
-      let compressed = Woff2::parse(&file).unwrap().compressed;
-      let length = Woff2::parse(&file).unwrap().stream_len();
-      let (mut ours, mut theirs) = (vec![0; length], vec![0; length]);
+      let woff2 = Woff2::parse(&file).unwrap();
+      let decoded = [Woff2::decode_at_once, Woff2::decode_by_table].map(|decode| {
+        let layout = woff2.layout(woff2.glyph_tables().unwrap());
+        let decoded = decode(&woff2, &layout).unwrap();
 
-      let mut stream = Stream::new(compressed, length).unwrap();
-      stream
-        .fill(&mut ours)
-        .and_then(|()| stream.finish())
-        .unwrap();
-      let mut stream = stream::Stream::new(compressed, length).unwrap();
-      stream
-        .fill(&mut theirs)
-        .and_then(|()| stream.finish())
-        .unwrap();
-      assert!(ours == theirs, "{font}");
+        woff2.finish(layout, decoded).unwrap()
+      });
+
+      assert!(decoded[0] == decoded[1], "{font}");
     }
   }
 }

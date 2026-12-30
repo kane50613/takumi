@@ -46,13 +46,12 @@ pub(super) struct Stream<'a> {
 }
 
 impl<'a> Stream<'a> {
-  /// The stream `input`, which takes no length, since it is decompressed table by table.
-  pub(super) fn new(input: &'a [u8], _: usize) -> Option<Self> {
-    Some(Self {
+  pub(super) fn new(input: &'a [u8]) -> Self {
+    Self {
       input,
       input_offset: 0,
       state: BrotliState::new_strict(Heap, Heap, Heap),
-    })
+    }
   }
 
   fn step(&mut self, out: &mut [u8], output_offset: &mut usize) -> BrotliResult {
@@ -103,7 +102,7 @@ mod tests {
   /// An empty stream with a 2^30 window, which only Brotli's large window extension has.
   #[test]
   fn a_window_brotli_does_not_have_is_refused() {
-    let mut stream = Stream::new(&[0x11, 0xde], 0).unwrap();
+    let mut stream = Stream::new(&[0x11, 0xde]);
 
     assert!(stream.finish().is_none());
   }
