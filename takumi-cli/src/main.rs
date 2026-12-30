@@ -15,9 +15,10 @@ mod shell;
 mod stylesheet;
 mod upgrade;
 
-use std::{error::Error, process::ExitCode};
+use std::{error::Error, process::ExitCode, thread};
 
 use clap::{CommandFactory, Parser, Subcommand};
+use takumi::prelude::RENDER_STACK_SIZE;
 
 use crate::{
   completions::CompletionsArgs,
@@ -65,7 +66,21 @@ enum Command {
   Completions(CompletionsArgs),
 }
 
+/// Runs the command on a thread with the stack a render needs. The main thread has 1 MiB on Windows.
 fn main() -> ExitCode {
+  match thread::Builder::new()
+    .stack_size(RENDER_STACK_SIZE)
+    .spawn(run)
+  {
+    Ok(command) => command.join().unwrap_or(ExitCode::FAILURE),
+    Err(error) => {
+      eprintln!("error: could not start the render thread: {error}");
+      ExitCode::FAILURE
+    }
+  }
+}
+
+fn run() -> ExitCode {
   let cli = Cli::parse();
 
   if let Err(error) = Logger::install(cli.log, cli.quiet) {
