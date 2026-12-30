@@ -1,21 +1,21 @@
 //! What a utility writes: the row of Tailwind's table its name finds, with the class's value and
 //! modifier put in.
 
-use std::{borrow::Cow, slice, sync::Arc};
+use std::{borrow::Cow, iter, slice, sync::Arc};
 
 use smallvec::SmallVec;
 
 use super::{
-  decode_arbitrary_value, is_ident,
+  decode_arbitrary_value,
   table::{self, UtilityRow, theme_variable},
-  value::{
-    LENGTH, Reading, Value, find_top_level, function, is_color_function, is_math, negated, segments,
-  },
+  value::{LENGTH, Reading, Value, find_top_level, negated, unquoted},
 };
-use crate::sort_key::sort_by_key;
-use crate::style::{
-  Color, DeferredDeclaration, FromCssStr, ParseMode, ParsedDeclarations, PropertyId,
-  StyleDeclaration, StyleDeclarationBlock, TwVarRef,
+use crate::{
+  sort_key::sort_by_key,
+  style::{
+    ColorInput, DeferredDeclaration, FromCssStr, ParseMode, ParsedDeclarations, PropertyId,
+    StyleDeclaration, StyleDeclarationBlock, TwVarRef,
+  },
 };
 
 /// The utilities whose colours a `--tw-*-color` variable replaces.
@@ -151,10 +151,6 @@ impl Utility {
   }
 
   fn read(token: &str, modifier: Option<Modifier<'_>>) -> Option<Self> {
-    if let Some(row) = table::utility(token).find(|row| row.values.is_empty()) {
-      return Self::literal(token, row, modifier);
-    }
-
     let (token, negative) = match token.strip_prefix('-') {
       Some(token) => (token, true),
       None => (token, false),
@@ -163,22 +159,28 @@ impl Utility {
       .ends_with([']', ')'])
       .then(|| token.find("-[").or_else(|| token.find("-(")))
       .flatten();
-
-    if let Some(dash) = bracket {
-      return Self::functional(&token[..dash], &token[dash + 1..], negative, modifier);
-    }
-
     // One the default theme has a value for goes before one only the document's theme could.
     let mut themed = None;
 
-    for (dash, _) in token.rmatch_indices('-') {
-      let utility = Self::functional(&token[..dash], &token[dash + 1..], negative, modifier);
+    for (length, mut rows) in table::utilities(&token[..bracket.unwrap_or(token.len())]) {
+      let Some(value) = token[length..].strip_prefix('-') else {
+        match rows.find(|row| row.values.is_empty() && !negative) {
+          Some(row) => return Self::literal(row, modifier),
+          None => continue,
+        }
+      };
+      let rows: SmallVec<[UtilityRow; 4]> = rows
+        .filter(|row| !row.values.is_empty())
+        .filter(|row| !negative || row.negates())
+        .collect();
 
-      match utility {
+      match Self::functional(&token[..length], &rows, value, negative, modifier) {
         Some(utility) if utility.needs.is_empty() => return Some(utility),
         Some(utility) => {
           themed.get_or_insert(utility);
         }
+        // What stands in brackets has one name before it.
+        None if bracket.is_some() => return None,
         None => {}
       }
     }
@@ -186,49 +188,28 @@ impl Utility {
   }
 
   /// A utility whose whole name has a row.
-  fn literal(token: &str, row: UtilityRow, modifier: Option<Modifier<'_>>) -> Option<Self> {
+  fn literal(row: UtilityRow, modifier: Option<Modifier<'_>>) -> Option<Self> {
     let mut utility = Self::from_row(row);
-    let shadow = Shadow::of(token);
 
-    if let Some(modifier) = modifier {
-      if let Some(shadow) = &shadow {
-        let alpha = modifier.alpha()?;
-
-        utility.declare(&format!("--tw-{}-alpha", shadow.root), &alpha, &[]);
-
-        for (name, css) in row.declarations() {
-          utility.declare(&name, &shadow.with_alpha(&css, &alpha), &[]);
-        }
-        return Some(utility);
-      }
-      return utility
+    match modifier {
+      Some(modifier) => utility
         .write_modified(row, "", &[], modifier)
-        .then_some(utility);
-    }
-
-    for (name, css) in row.declarations() {
-      match shadow
-        .as_ref()
-        .and_then(|shadow| shadow.themed(token, &name, &css))
-      {
-        Some(css) => utility.declare(&name, &css, &[]),
-        None => utility.declare(&name, &css, &[]),
+        .then_some(utility),
+      None => {
+        utility.write_with(row, "", &[]);
+        Some(utility)
       }
     }
-    Some(utility)
   }
 
-  /// The utility `root` with `value`.
+  /// The utility `root`, which `rows` write, with `value`.
   fn functional(
     root: &str,
+    rows: &[UtilityRow],
     value: &str,
     negative: bool,
     modifier: Option<Modifier<'_>>,
   ) -> Option<Self> {
-    let rows: SmallVec<[UtilityRow; 4]> = table::utility(root)
-      .filter(|row| !row.values.is_empty())
-      .filter(|row| !negative || row.negates())
-      .collect();
     let rows = || rows.iter().copied();
     let value = Value::parse(value)?;
 
@@ -245,17 +226,22 @@ impl Utility {
       return Some(utility);
     }
 
-    if let Value::Arbitrary { data_type, .. } = &value {
-      let kinds: SmallVec<[&str; 16]> = rows().flat_map(UtilityRow::kinds).collect();
-      let kind = value.arbitrary_kind(&kinds);
-      let row = rows().find(|row| row.kinds().any(|other| Some(other) == kind));
+    if let Value::Arbitrary { data_type, css } = &value {
+      let read = |row| Self::arbitrary(root, row, &value, negative, modifier);
+      let has = |wanted: &str| rows().find(|row| row.kinds().any(|kind| kind == wanted));
+      let row = match data_type {
+        Some(data_type) => has(data_type),
+        None if css.starts_with("var(") => None,
+        // A position reads what a size does, so the last row that takes the value has it.
+        None => rows().rev().find(|row| row.takes(&value)),
+      };
 
-      return match row {
-        Some(row) => Self::arbitrary(root, row, &value, negative, modifier),
+      return match row.or_else(|| has("*")) {
+        Some(row) => read(row),
         // Tailwind has no `justify-[start]`, but the property it sets takes the value.
-        None if data_type.is_none() && !negative => rows()
-          .filter(|row| row.sets_value())
-          .find_map(|row| Self::arbitrary(root, row, &value, negative, modifier)),
+        None if data_type.is_none() && !negative => {
+          rows().filter(|row| row.property().is_some()).find_map(read)
+        }
         None => None,
       };
     }
@@ -277,8 +263,12 @@ impl Utility {
             };
             let css = signed(css, negative);
             let mut utility = Self::from_row(row);
+            let is_written = match shadow_of(root, row) {
+              Some(shadow) => utility.write_shadow(shadow, row, &css, modifier),
+              None => utility.write_value(row, &css, &[], modifier),
+            };
 
-            if utility.write_value(row, &css, &[], modifier) && !utility.invalid {
+            if is_written && !utility.invalid {
               return Some(utility);
             }
           }
@@ -314,22 +304,15 @@ impl Utility {
     negative: bool,
     modifier: Option<Modifier<'_>>,
   ) -> Option<Self> {
-    let Value::Arbitrary { css, .. } = value else {
-      return None;
-    };
-    let css = row
-      .kinds()
-      .find_map(|kind| value.with_unit(kind.strip_prefix('#').filter(|unit| *unit != "%")?))
-      .unwrap_or_else(|| css.clone().into_owned());
-    let css = signed(css, negative);
+    let css = signed(row.bracketed(value)?, negative);
     let mut utility = Self::from_row(row);
 
-    if SHADOWS.contains(&root) && !row.is_color() {
-      utility.write_shadow(Shadow { root }, row, &css, modifier)?;
-      return Some(utility);
-    }
+    let is_written = match shadow_of(root, row) {
+      Some(shadow) => utility.write_shadow(shadow, row, &css, modifier),
+      None => utility.write_value(row, &css, &[], modifier),
+    };
 
-    (utility.write_value(row, &css, &[], modifier) && !utility.invalid).then_some(utility)
+    (is_written && !utility.invalid).then_some(utility)
   }
 
   fn from_row(row: UtilityRow) -> Self {
@@ -460,34 +443,47 @@ impl Utility {
     true
   }
 
-  /// Writes a shadow whose colours `--tw-*-color` replaces.
+  /// Writes the shadow `css`, or the one its theme variable holds, with colours `--tw-*-color`
+  /// replaces, and says whether it takes `modifier`.
   fn write_shadow(
     &mut self,
-    shadow: Shadow<'_>,
+    shadow: &str,
     row: UtilityRow,
     css: &str,
     modifier: Option<Modifier<'_>>,
-  ) -> Option<()> {
-    let alpha = match modifier {
-      Some(modifier) => Some(modifier.alpha()?),
-      None => None,
-    };
+  ) -> bool {
+    let alpha = modifier.and_then(Modifier::alpha);
 
+    if modifier.is_some() && alpha.is_none() {
+      return false;
+    }
     if let Some(alpha) = &alpha {
-      self.declare(&format!("--tw-{}-alpha", shadow.root), alpha, &[]);
+      self.declare(&format!("--tw-{shadow}-alpha"), alpha, &[]);
     }
 
-    let separator = if shadow.root == "drop-shadow" {
-      ") drop-shadow("
-    } else {
-      ", "
-    };
-    let layers: Vec<String> = segments(css, ',')
-      .map(|layer| shadow.recolored(layer.trim(), alpha.as_deref()))
-      .collect();
+    let variable = css
+      .strip_prefix("var(")
+      .and_then(|css| css.strip_suffix(')'));
+    let theme = variable.and_then(theme_variable);
+    let mut layers = recolored(shadow, theme.as_deref().unwrap_or(css), alpha.as_deref());
 
-    self.write_with(row, &layers.join(separator), &[]);
-    Some(())
+    if shadow == "drop-shadow" {
+      // The row has the brackets around the whole.
+      layers = vec![layers.join(") drop-shadow(")];
+    }
+
+    let mut value = layers.join(", ");
+
+    if shadow == "inset-shadow" {
+      // The row has the keyword the theme's have too.
+      value = value.trim_start_matches("inset ").to_owned();
+    }
+
+    if let (Some(variable), Some(_)) = (variable, theme) {
+      value = format!("var({variable}, {value})");
+    }
+    self.write_with(row, &value, &[]);
+    true
   }
 
   fn write_with(&mut self, row: UtilityRow, value: &str, themed: &[String]) {
@@ -518,7 +514,8 @@ impl Utility {
       return;
     }
 
-    let css = with_defaults(css);
+    let mut variables = Vec::new();
+    let css = with_defaults(css, &mut variables, 0);
 
     if property == PropertyId::Custom {
       // Another row may be the one the document defines, so an undefined value leaves no trace.
@@ -544,14 +541,18 @@ impl Utility {
       return;
     }
 
-    let mut variables: Vec<Box<str>> = themed.iter().map(|name| name.as_str().into()).collect();
     let default =
-      with_theme(&css, &mut variables).map(|css| self.parse_property(property, &css).into_vec());
+      with_theme(&css, &variables, 0).map(|css| self.parse_property(property, &css).into_vec());
     let deferred = DeferredDeclaration {
       property,
       specified_value: css.into_owned(),
     };
-    let declaration = if themed.is_empty() && default.is_none() {
+
+    if default.is_none() {
+      variables = themed.iter().map(|name| name.as_str().into()).collect();
+    }
+
+    let declaration = if variables.is_empty() {
       StyleDeclaration::Deferred(deferred)
     } else {
       StyleDeclaration::VarRef(Arc::new(TwVarRef {
@@ -614,11 +615,51 @@ impl UtilityRow {
       .then(|| signed(css.replace('_', " "), negative))
   }
 
-  /// Whether a property of CSS itself holds the value, so that parsing it tells whether it is one.
-  fn sets_value(self) -> bool {
+  /// The property of CSS itself that holds the value, if one does.
+  fn property(self) -> Option<&'static str> {
     self
       .texts()
-      .any(|text| !text.starts_with(['$', '=']) && text.ends_with(":{}"))
+      .filter_map(|text| text.strip_suffix(":{}"))
+      .find(|name| !name.starts_with('$'))
+  }
+
+  /// The CSS `value` has in brackets, a number with the unit the row gives one.
+  fn bracketed(self, value: &Value<'_>) -> Option<String> {
+    let Value::Arbitrary { css, .. } = value else {
+      return None;
+    };
+    let unit = self
+      .kinds()
+      .find_map(|kind| kind.strip_prefix('#').filter(|unit| *unit != "%"));
+
+    Some(
+      unit
+        .and_then(|unit| value.with_unit(unit))
+        .unwrap_or_else(|| css.clone().into_owned()),
+    )
+  }
+
+  /// Whether `value`, in brackets, is of the one type the row takes, which the property tells that
+  /// holds it, or `color` or `width` for a variable of Tailwind's own.
+  fn takes(self, value: &Value<'_>) -> bool {
+    let is_typed = self
+      .kinds()
+      .any(|kind| kind.len() > 1 && !kind.starts_with(['-', '#']));
+    let holder = self
+      .property()
+      .unwrap_or(if self.is_color() { "color" } else { "width" });
+    let mut variables = Vec::new();
+
+    is_typed
+      && self.bracketed(value).is_some_and(|css| {
+        let css = with_defaults(&css, &mut variables, 0);
+
+        with_theme(&css, &variables, 0).is_some_and(|css| {
+          PropertyId::from_kebab_case(holder)
+            .parse_text(&css, ParseMode::Css)
+            .is_ok()
+        })
+      })
   }
 
   fn negates(self) -> bool {
@@ -651,111 +692,58 @@ impl UtilityRow {
   }
 }
 
-/// One of [`SHADOWS`].
-struct Shadow<'c> {
-  root: &'c str,
+/// The one of [`SHADOWS`] that `row` of the utility `root` draws, and not colours.
+fn shadow_of(root: &str, row: UtilityRow) -> Option<&str> {
+  (SHADOWS.contains(&root) && !row.is_color()).then_some(root)
 }
 
-impl<'c> Shadow<'c> {
-  /// The shadow the utility `token` draws.
-  fn of(token: &'c str) -> Option<Self> {
-    SHADOWS
-      .into_iter()
-      .find(|root| {
-        token
-          .strip_prefix(root)
-          .is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
-      })
-      .map(|root| Self { root })
-  }
+/// The layers of `css`, each with a colour that `shadow`'s variable replaces, as Tailwind's
+/// [`replaceShadowColors`](https://github.com/tailwindlabs/tailwindcss/blob/main/packages/tailwindcss/src/utils/replace-shadow-colors.ts)
+/// writes them.
+fn recolored(shadow: &str, css: &str, alpha: Option<&str>) -> Vec<String> {
+  segments(css, ',')
+    .map(|layer| {
+      let mut parts: Vec<&str> = segments(layer.trim(), ' ').collect();
 
-  /// The declaration `name` of the theme's shadow `token`, its shape read from the variable of
-  /// that name where the document defines it.
-  fn themed(&self, token: &str, name: &str, css: &str) -> Option<String> {
-    let variable = format!("--{token}");
-
-    theme_variable(&variable)?;
-
-    let (open, close) = match (self.root, name) {
-      ("shadow", "--tw-shadow")
-      | ("inset-shadow", "--tw-inset-shadow")
-      | ("text-shadow", "text-shadow") => ("", ""),
-      ("drop-shadow", "--tw-drop-shadow-size") => ("drop-shadow(", ")"),
-      _ => return None,
-    };
-    let shape = css.strip_prefix(open)?.strip_suffix(close)?;
-
-    Some(format!("{open}var({variable}, {shape}){close}"))
-  }
-
-  /// `css` with `alpha` in each colour that `--tw-*-color` replaces.
-  fn with_alpha(&self, css: &str, alpha: &str) -> String {
-    let start = format!("var(--tw-{}-color, ", self.root);
-    let mut out = String::with_capacity(css.len());
-    let mut rest = css;
-
-    while let Some(at) = rest.find(&start) {
-      let (before, color) = rest.split_at(at + start.len());
-      let end = find_top_level(color, ')').unwrap_or(color.len());
-
-      out.push_str(before);
-      out.push_str(&faded(&color[..end], alpha));
-      rest = &color[end..];
-    }
-    out + rest
-  }
-
-  /// One layer with its colour replaceable, as Tailwind's [`replaceShadowColors`](https://github.com/tailwindlabs/tailwindcss/blob/main/packages/tailwindcss/src/utils/replace-shadow-colors.ts)
-  /// writes it.
-  fn recolored(&self, layer: &str, alpha: Option<&str>) -> String {
-    let parts: Vec<&str> = segments(layer, ' ')
-      .filter(|part| !part.is_empty())
-      .collect();
-    let is_keyword =
-      |part: &str| matches!(part, "inset" | "inherit" | "initial" | "revert" | "unset");
-    let is_length = |part: &str| {
-      let digits = part.strip_prefix('-').unwrap_or(part);
-
-      digits.starts_with(|character: char| character.is_ascii_digit() || character == '.')
-        || is_math(part)
-        || function(part) == Some("--spacing")
-    };
-    let is_color = |part: &str| {
-      part.starts_with('#')
-        || is_color_function(part)
-        || (is_ident(part) && Color::from_css_str(part).is_ok())
-    };
-    let replacement = |color: &str| {
-      let color = alpha.map_or_else(|| color.to_owned(), |alpha| faded(color, alpha));
-
-      format!("var(--tw-{}-color, {color})", self.root)
-    };
-    let known = parts.iter().position(|part| is_color(part));
-    let unknown: SmallVec<[usize; 2]> = (0..parts.len())
-      .filter(|&index| !is_keyword(parts[index]) && !is_length(parts[index]))
-      .collect();
-    let lengths = parts.iter().filter(|part| is_length(part)).count();
-    let color = match (known, unknown.as_slice()) {
-      (Some(index), _) => index,
-      _ if lengths < 2 => return layer.to_owned(),
-      (None, []) => return format!("{layer} {}", replacement("currentcolor")),
-      (None, [index]) => *index,
-      _ => return layer.to_owned(),
-    };
-    let mut out = String::with_capacity(layer.len() + 32);
-
-    for (index, part) in parts.iter().enumerate() {
-      if index > 0 {
-        out.push(' ');
+      if parts.len() < 2 {
+        return layer.to_owned();
       }
-      if index == color {
-        out.push_str(&replacement(part));
-      } else {
-        out.push_str(part);
-      }
-    }
-    out
-  }
+
+      let color = parts
+        .iter()
+        .position(|part| {
+          let is_length = part.starts_with(|first: char| first.is_ascii_digit() || first == '-');
+
+          !is_length && ColorInput::from_css_str(part).is_ok()
+        })
+        .or_else(|| parts.iter().position(|part| part.starts_with("var(")))
+        .unwrap_or_else(|| {
+          parts.push("currentcolor");
+          parts.len() - 1
+        });
+      let written = alpha.map_or_else(
+        || parts[color].to_owned(),
+        |alpha| faded(parts[color], alpha),
+      );
+      let written = format!("var(--tw-{shadow}-color, {written})");
+
+      parts[color] = &written;
+      parts.join(" ")
+    })
+    .collect()
+}
+
+/// `css` split at each `separator` outside brackets and quotes.
+fn segments(css: &str, separator: char) -> impl Iterator<Item = &str> {
+  let mut rest = Some(css);
+
+  iter::from_fn(move || {
+    let text = rest?;
+    let end = find_top_level(text, separator);
+
+    rest = end.map(|end| &text[end + 1..]);
+    Some(&text[..end.unwrap_or(text.len())])
+  })
 }
 
 /// `color` at `alpha` of its opacity, as Tailwind's opacity modifier compiles.
@@ -772,121 +760,98 @@ fn faded(color: &str, alpha: &str) -> String {
   }
 }
 
-/// `css` with the default theme's value as the fallback of each `var()` that reads one,
-/// and Tailwind's own functions written out.
-fn with_defaults(css: &str) -> Cow<'_, str> {
-  const VAR: &str = "var(";
-  const SPACING: &str = "--spacing(";
-  const ALPHA: &str = "--alpha(";
-
-  if !css.contains("var(--") && !css.contains(SPACING) && !css.contains(ALPHA) {
-    return Cow::Borrowed(css);
-  }
-
-  let mut out = String::with_capacity(css.len() + 32);
-  // What closes each open bracket, an `--alpha()` with its opacity still to come among them.
-  let mut open: Vec<Closing> = Vec::new();
-  let mut quote = None;
+/// `css` with the default theme's value as the fallback of each `var()` that reads one, whose names
+/// go to `variables`, and Tailwind's own functions written out. Past [`MAX_DEPTH`] functions inside
+/// each other it stays as it is.
+fn with_defaults<'c>(css: &'c str, variables: &mut Vec<Box<str>>, depth: usize) -> Cow<'c, str> {
+  let mut out = String::new();
   let mut rest = css;
 
-  loop {
-    let plain = rest
-      .bytes()
-      .position(|byte| {
-        matches!(
-          byte,
-          b'v' | b'-' | b'/' | b'\\' | b'"' | b'\'' | b'(' | b')' | b'[' | b']' | b'{' | b'}'
-        )
-      })
-      .unwrap_or(rest.len());
+  while depth < MAX_DEPTH
+    && let Some((at, function)) = find_function(rest)
+    && let inside = &rest[at + function.len()..]
+    && let Some(end) = find_top_level(inside, ')')
+  {
+    let arguments = with_defaults(inside[..end].trim(), variables, depth + 1);
 
-    out.push_str(&rest[..plain]);
-    rest = &rest[plain..];
+    out.push_str(&rest[..at]);
+    rest = &inside[end + 1..];
+    match function {
+      SPACING => {
+        let step = with_defaults("var(--spacing)", variables, depth + 1);
 
-    let Some(character) = rest.chars().next() else {
-      break;
-    };
+        out.extend(["calc(", &*step, " * ", &*arguments, ")"]);
+      }
+      ALPHA => {
+        let (color, alpha) = match find_top_level(&arguments, '/') {
+          Some(slash) => (arguments[..slash].trim(), arguments[slash + 1..].trim()),
+          None => (&*arguments, "100%"),
+        };
 
-    if quote.is_none() {
-      if let Some(inside) = rest.strip_prefix(VAR)
-        && inside.starts_with("--")
-      {
-        let end = inside.find([',', ')', ' ']).unwrap_or(inside.len());
-        let variable = &inside[..end];
+        out.push_str(&mixed(color, alpha));
+      }
+      _ => {
+        let has_fallback = arguments.contains(',');
+        let name = arguments.split(',').next().unwrap_or_default().trim();
+        let theme = theme_variable(name);
 
-        rest = inside[end..].trim_start();
-        out.push_str(VAR);
-        out.push_str(variable);
-        open.push(Closing::Bracket);
-        if let Some(default) = theme_variable(variable) {
-          if !rest.starts_with(',') {
-            out.push(',');
-            // The theme's own values, which nest once at the most.
-            out.push_str(&with_defaults(&default));
-          }
-        } else if !rest.starts_with(',')
-          && let Some(initial) = table::registered_variable(variable)
-          && !initial.is_empty()
-        {
-          out.push(',');
-          out.push_str(&initial);
+        if theme.is_some() {
+          variables.push(name.into());
         }
-        continue;
-      }
-      if let Some(inside) = rest.strip_prefix(SPACING) {
-        out.push_str("calc(");
-        out.push_str(&with_defaults("var(--spacing)"));
-        out.push_str(" * ");
-        open.push(Closing::Bracket);
-        rest = inside;
-        continue;
-      }
-      if let Some(inside) = rest.strip_prefix(ALPHA) {
-        out.push_str("color-mix(in oklab, ");
-        open.push(Closing::Alpha);
-        rest = inside.trim_start();
-        continue;
+        out.extend([VAR, &*arguments]);
+
+        let default = (!has_fallback)
+          .then(|| theme.or_else(|| table::registered_variable(name)))
+          .flatten()
+          .filter(|default| !default.is_empty());
+
+        if let Some(default) = default {
+          out.extend([",", &*with_defaults(&default, variables, depth + 1)]);
+        }
+        out.push(')');
       }
     }
-    rest = &rest[character.len_utf8()..];
-
-    match (quote, character) {
-      (_, '\\') => {
-        let escaped = rest.chars().next();
-
-        out.push(character);
-        out.extend(escaped);
-        rest = &rest[escaped.map_or(0, char::len_utf8)..];
-        continue;
-      }
-      (Some(closing), _) if character == closing => quote = None,
-      (Some(_), _) => {}
-      (None, '"' | '\'') => quote = Some(character),
-      (None, '(' | '[' | '{') => open.push(Closing::Bracket),
-      (None, ')' | ']' | '}') => match open.pop() {
-        Some(Closing::Alpha) => out.push_str(" 100%, transparent"),
-        Some(Closing::Mix) => out.push_str(", transparent"),
-        Some(Closing::Bracket) | None => {}
-      },
-      (None, '/') if open.last() == Some(&Closing::Alpha) => {
-        out.truncate(out.trim_end().len());
-        out.push(' ');
-        rest = rest.trim_start();
-        open.pop();
-        open.push(Closing::Mix);
-        continue;
-      }
-      (None, _) => {}
-    }
-    out.push(character);
   }
-  Cow::Owned(out)
+
+  if out.is_empty() {
+    css.into()
+  } else {
+    (out + rest).into()
+  }
 }
 
-/// What [`with_defaults`] wrote with the fallback in place of each `var()`, whose names go to
-/// `variables`, or `None` when one is no theme variable.
-fn with_theme(css: &str, variables: &mut Vec<Box<str>>) -> Option<String> {
-  if css.bytes().any(|byte| matches!(byte, b'"' | b'\'' | b'\\')) {
+/// Tailwind's `--spacing()` and `--alpha()`, and `var()`.
+const SPACING: &str = "--spacing(";
+const ALPHA: &str = "--alpha(";
+const VAR: &str = "var(";
+/// How many functions [`with_defaults`] follows inside each other.
+const MAX_DEPTH: usize = 32;
+
+/// Where the first function `with_defaults` writes out stands in `css`.
+fn find_function(css: &str) -> Option<(usize, &'static str)> {
+  if !css.as_bytes().contains(&b'(') {
+    return None;
+  }
+
+  unquoted(css)
+    .filter(|&(_, byte, _)| byte == b'(')
+    .find_map(|(at, ..)| {
+      let before = &css[..=at];
+      let function = [VAR, SPACING, ALPHA]
+        .into_iter()
+        .find(|function| before.ends_with(function))?;
+
+      Some((before.len() - function.len(), function))
+    })
+}
+
+/// What [`with_defaults`] wrote with the fallback in place of each `var()`, or `None` when one reads
+/// none of `variables`, those of the theme.
+fn with_theme(css: &str, variables: &[Box<str>], depth: usize) -> Option<String> {
+  if !css.contains("var(") {
+    return Some(css.to_owned());
+  }
+  if depth == MAX_DEPTH || css.bytes().any(|byte| matches!(byte, b'"' | b'\'' | b'\\')) {
     return None;
   }
 
@@ -899,24 +864,13 @@ fn with_theme(css: &str, variables: &mut Vec<Box<str>>) -> Option<String> {
     let (name, default) = inside[..end].split_once(',')?;
 
     if !variables.iter().any(|variable| **variable == *name) {
-      theme_variable(name)?;
-      variables.push(name.into());
+      return None;
     }
     out.push_str(before);
-    out.push_str(&with_theme(default, variables)?);
+    out.push_str(&with_theme(default, variables, depth + 1)?);
     rest = &inside[end + 1..];
   }
   Some(out + rest)
-}
-
-/// What the bracket that closes a function writes ahead of itself.
-#[derive(PartialEq)]
-enum Closing {
-  Bracket,
-  /// An `--alpha()` that has not named its opacity.
-  Alpha,
-  /// An `--alpha()` that has.
-  Mix,
 }
 
 #[cfg(test)]
@@ -932,7 +886,7 @@ mod tests {
     ] {
       let css = format!("{}1{}", open.repeat(100_000), close.repeat(100_000));
 
-      assert!(with_defaults(&css).len() >= css.len());
+      assert!(with_defaults(&css, &mut Vec::new(), 0).len() >= css.len());
     }
   }
 
@@ -951,7 +905,7 @@ mod tests {
       ),
       ("\"--spacing(4)\"", "\"--spacing(4)\""),
     ] {
-      assert_eq!(with_defaults(css), expected);
+      assert_eq!(with_defaults(css, &mut Vec::new(), 0), expected);
     }
   }
 }
