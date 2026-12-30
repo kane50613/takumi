@@ -12,6 +12,7 @@ members = [
   "takumi-bindings-common",
   "takumi-napi",
   "takumi-wasm",
+  "takumi-wasm/bindings",
   "example/rust",
 ]
 # cargo doesn't need this. tegami reads every Cargo.toml under a member, so
@@ -181,6 +182,9 @@ strip = "debuginfo"
 opt-level = 3
 
 [profile.release.package."takumi-bindings-common"]
+opt-level = "z"
+
+[profile.release.package."takumi-wasm-bindings"]
 opt-level = "z"
 
 [profile.bench]

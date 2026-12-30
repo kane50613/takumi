@@ -1,0 +1,41 @@
+[package]
+name = "takumi-wasm-bindings"
+publish = false
+edition = "2024"
+license = "MIT OR Apache-2.0"
+
+[lib]
+test = false
+
+[dependencies]
+serde-wasm-bindgen.workspace = true
+wasm-bindgen.workspace = true
+js-sys.workspace = true
+
+[dependencies.takumi-bindings-common]
+path = "../../takumi-bindings-common"
+features = ["wasm", "raster"]
+
+[dependencies.serde]
+workspace = true
+features = ["rc"]
+
+[dependencies.takumi-core]
+path = "../../takumi-core"
+default-features = false
+features = ["woff2", "svg-raster", "image-decoding", "host-text"]
+
+[dependencies.takumi-raster]
+path = "../../takumi-raster"
+default-features = false
+features = ["svg"]
+
+[dependencies.takumi-svg]
+path = "../../takumi-svg"
+
+[features]
+# `renderPdf` and its companions beside the image methods.
+pdf = ["takumi-bindings-common/pdf"]
+
+[lints]
+workspace = true
