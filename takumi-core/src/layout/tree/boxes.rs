@@ -310,17 +310,6 @@ impl<'r> BoxRef<'r> {
     &self.boxes.layout_styles[self.get().layout_style as usize]
   }
 
-  /// The style it lays out with, had its container sizes been those of `sizing`.
-  #[cfg(feature = "fragmentation")]
-  pub(crate) fn layout_style_for(self, sizing: &SizingContext) -> LayoutStyle {
-    let own = self
-      .flags
-      .contains(BoxFlags::OWN_LAYOUT_STYLE)
-      .then(|| self.layout_style());
-
-    self.layout_style_in(own, sizing)
-  }
-
   pub(in crate::layout) fn table(self) -> Option<&'r Rc<TableStructure>> {
     self.get().table.as_ref()
   }

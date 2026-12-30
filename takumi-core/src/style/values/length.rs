@@ -1,7 +1,7 @@
 use crate::style::InterpolationContext;
 use std::{fmt, ops::Neg};
 
-pub(crate) use crate::units::{
+use crate::units::{
   ONE_CM_IN_PX, ONE_IN_PX, ONE_MM_IN_PX, ONE_PC_IN_PX, ONE_PT_IN_PX, ONE_Q_IN_PX,
 };
 use crate::{
@@ -9,7 +9,7 @@ use crate::{
   layout_unit::LayoutUnit,
   style::{
     CalculationValue, ComputedValue, FromCss, MathExpr, ParseMode, ParseResult, SizingContext,
-    ToCss, ValueError, ValueParser, discrete, is_math_function, lerp, parse_length,
+    ToCss, UnitBasis, ValueError, ValueParser, discrete, is_math_function, lerp, parse_length,
     unexpected_token,
     values::{
       calculation::{CalculationNode, PixelsAndPercent},
@@ -235,7 +235,33 @@ define_units! {
   }
 }
 
+impl Unit {
+  /// The CSS px of one absolute unit other than `px`.
+  fn px(self) -> Option<f32> {
+    Some(match self {
+      Self::Cm => ONE_CM_IN_PX,
+      Self::Mm => ONE_MM_IN_PX,
+      Self::In => ONE_IN_PX,
+      Self::Q => ONE_Q_IN_PX,
+      Self::Pt => ONE_PT_IN_PX,
+      Self::Pc => ONE_PC_IN_PX,
+      _ => return None,
+    })
+  }
+}
+
 impl Length {
+  /// Blink's `ConsumeLength`: a `<length>`, which `auto` and a percentage are not.
+  pub(crate) fn parse_fixed<'i>(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
+    let length = Self::parse_length_percentage(input)?;
+
+    if length.has_percentage() {
+      return Err(ValueError::invalid("a percentage is invalid here"));
+    }
+
+    Ok(length)
+  }
+
   /// A length in Blink's `kNonNegative` range, as `ConsumeLengthOrPercent` consumes it.
   pub(crate) fn from_css_non_negative<'i>(
     input: &mut ValueParser<'_, 'i>,
@@ -406,80 +432,23 @@ impl Length {
   }
 
   fn to_px_pre_dpr(&self, sizing: &SizingContext, percentage_full_px: f32) -> f32 {
-    match *self {
-      Length::Auto => 0.0,
-      Length::Px(value) => value,
-      Length::Percentage(value) => (value / 100.0) * percentage_full_px,
-      Length::Rem(value) => value * sizing.rem_basis(),
-      Length::Em(value) => value * sizing.font_size,
-      Length::Lh(value) => value * sizing.lh_basis(),
-      Length::Rlh(value) => value * sizing.root_line_height_basis(),
-      Length::Ch(value) => value * sizing.ch_basis(),
-      Length::Ex(value) => value * sizing.ex_basis(),
-      Length::Cap(value) => value * sizing.cap_basis(),
-      Length::Rcap(value) => value * sizing.root_cap_basis(),
-      // A render has no retractable UA chrome, so Blink's small, large and dynamic viewports are
-      // one size, and horizontal-tb, the only writing mode takumi lays out, puts the inline axis
-      // across.
-      Length::Vh(value)
-      | Length::Vb(value)
-      | Length::Svh(value)
-      | Length::Svb(value)
-      | Length::Lvh(value)
-      | Length::Lvb(value)
-      | Length::Dvh(value)
-      | Length::Dvb(value) => value * sizing.viewport.unit_height() / 100.0,
-      Length::Vw(value)
-      | Length::Vi(value)
-      | Length::Svw(value)
-      | Length::Svi(value)
-      | Length::Lvw(value)
-      | Length::Lvi(value)
-      | Length::Dvw(value)
-      | Length::Dvi(value) => value * sizing.viewport.unit_width() / 100.0,
-      Length::CqH(value) | Length::CqB(value) => value * sizing.query_container_height() / 100.0,
-      Length::CqW(value) | Length::CqI(value) => value * sizing.query_container_width() / 100.0,
-      Length::CqMin(value) => {
-        value
-          * sizing
-            .query_container_width()
-            .min(sizing.query_container_height())
-          / 100.0
-      }
-      Length::CqMax(value) => {
-        value
-          * sizing
-            .query_container_width()
-            .max(sizing.query_container_height())
-          / 100.0
-      }
-      Length::VMin(value) | Length::SvMin(value) | Length::LvMin(value) | Length::DvMin(value) => {
-        value
-          * sizing
-            .viewport
-            .unit_width()
-            .min(sizing.viewport.unit_height())
-          / 100.0
-      }
-      Length::VMax(value) | Length::SvMax(value) | Length::LvMax(value) | Length::DvMax(value) => {
-        value
-          * sizing
-            .viewport
-            .unit_width()
-            .max(sizing.viewport.unit_height())
-          / 100.0
-      }
-      Length::Cm(value) => value * ONE_CM_IN_PX,
-      Length::Mm(value) => value * ONE_MM_IN_PX,
-      Length::In(value) => value * ONE_IN_PX,
-      Length::Q(value) => value * ONE_Q_IN_PX,
-      Length::Pt(value) => value * ONE_PT_IN_PX,
-      Length::Pc(value) => value * ONE_PC_IN_PX,
-      Length::Calculated(ref value) => value.evaluate_zoomed(
+    match self {
+      Self::Auto => 0.0,
+      Self::Px(value) => *value,
+      Self::Percentage(value) => (value / 100.0) * percentage_full_px,
+      Self::Calculated(value) => value.evaluate_zoomed(
         percentage_full_px,
         f64::from(sizing.viewport.effective_dpr()),
       ),
-      Length::Math(ref expr) => expr.to_px(sizing, percentage_full_px),
+      Self::Math(expr) => expr.to_px(sizing, percentage_full_px),
+      length => length.literal().map_or(0.0, |(value, unit)| {
+        match (unit.px(), sizing.unit_basis(unit)) {
+          (Some(px), _) => value * px,
+          (None, Some(UnitBasis::Whole(basis))) => value * basis,
+          (None, Some(UnitBasis::Hundredth(basis))) => value * basis / 100.0,
+          (None, None) => 0.0,
+        }
+      }),
     }
   }
 
@@ -503,55 +472,14 @@ impl Length {
 
   /// Resolves to a layout length, keeping percent and calc unresolved.
   pub(crate) fn to_layout_length(&self, sizing: &SizingContext) -> LayoutLength {
-    match *self {
-      Length::Math(ref expr) => expr.to_layout_length(sizing),
-      Length::Auto => LayoutLength::Auto,
-      Length::Percentage(value) => LayoutLength::Percent(clamp_px_for_integer_cast(value / 100.0)),
-      Length::Rem(_)
-      | Length::Em(_)
-      | Length::Lh(_)
-      | Length::Rlh(_)
-      | Length::Ch(_)
-      | Length::Ex(_)
-      | Length::Cap(_)
-      | Length::Rcap(_)
-      | Length::Vh(_)
-      | Length::Vw(_)
-      | Length::CqH(_)
-      | Length::CqW(_)
-      | Length::CqMin(_)
-      | Length::CqMax(_)
-      | Length::VMin(_)
-      | Length::VMax(_)
-      | Length::Vi(_)
-      | Length::Vb(_)
-      | Length::Svw(_)
-      | Length::Svh(_)
-      | Length::Svi(_)
-      | Length::Svb(_)
-      | Length::SvMin(_)
-      | Length::SvMax(_)
-      | Length::Lvw(_)
-      | Length::Lvh(_)
-      | Length::Lvi(_)
-      | Length::Lvb(_)
-      | Length::LvMin(_)
-      | Length::LvMax(_)
-      | Length::Dvw(_)
-      | Length::Dvh(_)
-      | Length::Dvi(_)
-      | Length::Dvb(_)
-      | Length::DvMin(_)
-      | Length::DvMax(_)
-      | Length::CqI(_)
-      | Length::CqB(_) => LayoutLength::Fixed(self.to_px_pre_dpr(sizing, 0.0)),
-      Length::Calculated(ref value) => {
+    match self {
+      Self::Math(expr) => expr.to_layout_length(sizing),
+      Self::Auto => LayoutLength::Auto,
+      Self::Percentage(value) => LayoutLength::Percent(clamp_px_for_integer_cast(value / 100.0)),
+      Self::Calculated(value) => {
         LayoutLength::Calculated(value.zoom(f64::from(sizing.viewport.effective_dpr())))
       }
-      _ => LayoutLength::Fixed(self.to_px(
-        sizing,
-        sizing.viewport.size.width.unwrap_or_default() as f32,
-      )),
+      length => LayoutLength::Fixed(length.to_px(sizing, 0.0)),
     }
   }
 
@@ -567,16 +495,17 @@ impl Length {
 
     // Only absolute units carry a device-pixel-ratio factor; relative units
     // already resolve against device-pixel bases.
-    match *self {
-      Length::Px(_)
-      | Length::Cm(_)
-      | Length::Mm(_)
-      | Length::In(_)
-      | Length::Q(_)
-      | Length::Pt(_)
-      | Length::Pc(_) => sizing.to_device(value),
-      _ => value,
+    if self.is_absolute() {
+      sizing.to_device(value)
+    } else {
+      value
     }
+  }
+
+  fn is_absolute(&self) -> bool {
+    self
+      .literal()
+      .is_some_and(|(_, unit)| unit == Unit::Px || unit.px().is_some())
   }
 
   /// Blink's `MinimumValueForLength`: this length in layout units against `maximum`, `auto` as
@@ -608,59 +537,29 @@ impl Length {
 }
 
 impl ComputedValue for Length {
+  /// Blink's `CSSToLengthConversionData`: `auto`, CSS px, a percentage, or a calculation of the two
+  /// is left, so the boxes that inherit the value inherit its pixels.
   fn make_computed(&mut self, sizing: &SizingContext) {
-    if let Self::Em(em) = *self {
-      *self = Self::Px(em * sizing.to_css(sizing.font_size));
-      return;
-    }
-
-    if let Self::Lh(lh) = *self {
-      *self = Self::Px(lh * sizing.to_css(sizing.lh_basis()));
-      return;
-    }
-
-    if let Self::Rlh(rlh) = *self {
-      *self = Self::Px(rlh * sizing.to_css(sizing.root_line_height_basis()));
-      return;
-    }
-
-    if let Self::Ch(ch) = *self {
-      *self = Self::Px(ch * sizing.to_css(sizing.ch_basis()));
-      return;
-    }
-
-    if let Self::Ex(ex) = *self {
-      *self = Self::Px(ex * sizing.to_css(sizing.ex_basis()));
-      return;
-    }
-
-    if let Self::Cap(cap) = *self {
-      *self = Self::Px(cap * sizing.to_css(sizing.cap_basis()));
-      return;
-    }
-
-    if let Self::Rcap(rcap) = *self {
-      *self = Self::Px(rcap * sizing.to_css(sizing.root_cap_basis()));
-      return;
-    }
-
-    // Blink's `CSSToLengthConversionData` resolves container units against the element's own
-    // container sizes, so the boxes that inherit the value inherit pixels.
-    if let Self::CqH(_)
-    | Self::CqW(_)
-    | Self::CqI(_)
-    | Self::CqB(_)
-    | Self::CqMin(_)
-    | Self::CqMax(_) = *self
-    {
-      *self = Self::Px(sizing.to_css(self.to_px_pre_dpr(sizing, 0.0)));
-      return;
-    }
-
-    // Blink's `CSSMathFunctionValue::ToCalcValue` resolves every unit but the percentage, so the
-    // boxes that inherit `calc(10% + 2em)` inherit `calc(10% + 40px)`.
     if let Self::Math(expr) = self {
       *self = expr.make_computed(sizing);
+      return;
+    }
+
+    let Some((value, unit)) = self.literal() else {
+      return;
+    };
+
+    if let Some(px) = unit.px() {
+      *self = Self::Px(value * px);
+      return;
+    }
+
+    match sizing.unit_basis(unit) {
+      Some(UnitBasis::Whole(basis)) => *self = Self::Px(value * sizing.to_css(basis)),
+      Some(UnitBasis::Hundredth(basis)) => {
+        *self = Self::Px(sizing.to_css(value * basis / 100.0));
+      }
+      None => {}
     }
   }
 

@@ -606,12 +606,7 @@ impl<'c> BoxPainter<'c> {
       return BoxShadows::default();
     };
     let resolve = |shadow: &BoxShadow| {
-      SizedShadow::from_box_shadow(
-        shadow,
-        &self.context.sizing,
-        self.context.current_color,
-        self.layout().size,
-      )
+      SizedShadow::from_box_shadow(shadow, &self.context.sizing, self.context.current_color)
     };
     let visible = |shadow: &SizedShadow| shadow.color.0[3] != 0 && !shadow.is_fully_obscured();
 

@@ -387,9 +387,9 @@ impl Sampling {
 }
 
 impl PaintFilter {
-  /// `filters` resolved for a box of `size`, neighbouring colour matrices folded into one where
+  /// `filters` resolved, neighbouring colour matrices folded into one where
   /// they compose exactly.
-  pub(super) fn chain(filters: &[Filter], size: Size<f32>, context: &ResolvedStyle) -> Vec<Self> {
+  pub(super) fn chain(filters: &[Filter], context: &ResolvedStyle) -> Vec<Self> {
     let mut resolved = Vec::with_capacity(filters.len());
     let mut matrices = ColorMatrixChain::default();
 
@@ -409,7 +409,7 @@ impl PaintFilter {
         },
         Filter::DropShadow(shadow) => {
           let shadow =
-            SizedShadow::from_text_shadow(shadow, &context.sizing, context.current_color, size);
+            SizedShadow::from_text_shadow(shadow, &context.sizing, context.current_color);
 
           Self::DropShadow {
             offset: PaintPoint {

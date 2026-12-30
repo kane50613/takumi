@@ -873,7 +873,7 @@ fn effects(painter: &BoxPainter<'_>, layout: ComputedLayout) -> Effects {
     opacity: style.svg_data.opacity.0,
     blend_mode: style.misc_data.mix_blend_mode.to_css_string(),
     isolation: style.misc_data.isolation == Isolation::Isolate,
-    filters: PaintFilter::chain(&style.misc1_data.filter, size, context),
+    filters: PaintFilter::chain(&style.misc1_data.filter, context),
     backdrop_clip: (!backdrop.is_empty()).then(|| {
       Shape::of(
         &BackgroundClipArea::BorderBox(*painter.border())
@@ -882,7 +882,7 @@ fn effects(painter: &BoxPainter<'_>, layout: ComputedLayout) -> Effects {
         Affine::IDENTITY,
       )
     }),
-    backdrop_filters: PaintFilter::chain(&backdrop, size, context),
+    backdrop_filters: PaintFilter::chain(&backdrop, context),
     clip: painter
       .clip_path()
       .map(|shape| Shape::of(&shape, Affine::IDENTITY)),
