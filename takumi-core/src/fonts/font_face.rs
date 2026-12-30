@@ -93,9 +93,10 @@ pub(crate) enum FaceSource {
 pub(crate) enum PendingSource {
   /// A face registered with [`crate::Fonts::register_pending`], by the id the caller gave it.
   Listed(usize),
-  /// An `@font-face` `src` URL.
+  /// The `src` URLs of an `@font-face` rule, the one it waits on first and then each it moves on to
+  /// when the one before fails.
   #[cfg(feature = "font-face")]
-  Url(Arc<str>),
+  Urls(Arc<[Arc<str>]>),
 }
 
 /// The ranges the descriptors of a face set, none for `auto`.

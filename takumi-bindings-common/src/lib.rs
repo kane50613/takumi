@@ -32,6 +32,8 @@
 ))]
 pub mod heap;
 pub mod input;
+#[cfg(all(feature = "wasm", target_arch = "wasm32", target_feature = "simd128"))]
+mod memcmp;
 pub mod number;
 #[cfg(feature = "raster")]
 pub mod options;

@@ -157,37 +157,40 @@ pub(crate) fn matching_faces<'f>(
   faces: &'f [Arc<FontFace>],
   selection: &FontSelection,
 ) -> Vec<&'f Arc<FontFace>> {
-  let group = |index: usize| {
-    faces[..index]
-      .iter()
-      .position(|other| other.capabilities == faces[index].capabilities)
-      .unwrap_or(index)
+  let Some(nearest) = faces
+    .iter()
+    .map(|face| &face.capabilities)
+    .min_by_key(|capabilities| selection.distance(capabilities))
+  else {
+    return Vec::new();
   };
-  let mut ranked: Vec<_> = (0..faces.len())
-    .map(|index| {
+  let group = |css_connected: bool| {
+    faces
+      .iter()
+      .rev()
+      .filter(move |face| face.css_connected == css_connected && face.capabilities == *nearest)
+  };
+  let group: Vec<_> = group(false).chain(group(true)).collect();
+
+  if group.iter().all(|face| face.range().is_entire_range()) {
+    return group;
+  }
+
+  let mut groups = FxHashMap::default();
+  let mut ranked: Vec<_> = faces
+    .iter()
+    .enumerate()
+    .map(|(index, face)| {
       (
-        selection.distance(&faces[index].capabilities),
-        group(index),
-        faces[index].css_connected,
+        selection.distance(&face.capabilities),
+        *groups.entry(face.capabilities.to_bits()).or_insert(index),
+        face.css_connected,
         Reverse(index),
       )
     })
     .collect();
 
   sort_by_key(&mut ranked, |rank| *rank);
-
-  let nearest = ranked
-    .iter()
-    .take_while(|rank| rank.1 == ranked[0].1)
-    .count();
-
-  if ranked[..nearest]
-    .iter()
-    .all(|rank| faces[rank.3.0].range().is_entire_range())
-  {
-    ranked.truncate(nearest);
-  }
-
   ranked
     .into_iter()
     .map(|(.., Reverse(index))| &faces[index])
@@ -363,5 +366,28 @@ mod tests {
       assert!(set.remove("geist", None));
       assert_eq!(Arc::strong_count(&data), 1);
     }
+  }
+
+  #[test]
+  fn a_family_of_many_groups_ranks_them_by_distance() {
+    let mut set = FaceSet::default();
+    let ids = 0..30_000;
+    let faces: Vec<_> = ids
+      .clone()
+      .map(|id| {
+        let (slope, weight) = (id / 3_996, id % 3_996);
+
+        Arc::new(ranged(
+          id,
+          "Many",
+          1.0 + weight as f32 / 4.0,
+          slope as f32,
+          latin(),
+        ))
+      })
+      .collect();
+
+    set.add_all(&faces);
+    assert_eq!(matched(&set, "Many", 1.0, 0.0), ids.collect::<Vec<_>>());
   }
 }

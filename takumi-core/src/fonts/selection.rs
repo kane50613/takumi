@@ -84,6 +84,25 @@ pub(crate) struct Capabilities {
 }
 
 impl Capabilities {
+  /// The bounds of each range, alike for equal capabilities.
+  pub(crate) fn to_bits(self) -> [u32; 6] {
+    let Self {
+      width,
+      slope,
+      weight,
+    } = self;
+
+    [
+      width.minimum,
+      width.maximum,
+      slope.minimum,
+      slope.maximum,
+      weight.minimum,
+      weight.maximum,
+    ]
+    .map(f32::to_bits)
+  }
+
   /// What a face without descriptors covers before its data loads.
   pub(crate) const NORMAL: Self = Self {
     width: Range {

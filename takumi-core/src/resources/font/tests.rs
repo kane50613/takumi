@@ -1,4 +1,9 @@
-use std::{fs::File, io::Read, path::Path};
+use std::{
+  fs::File,
+  io::Read,
+  path::Path,
+  sync::atomic::{AtomicUsize, Ordering},
+};
 
 use super::*;
 use crate::{resources::unicode_range::UnicodeRange, style::FromCssStr};
@@ -441,6 +446,64 @@ fn a_font_of_the_same_length_is_not_mistaken_for_another() {
   for bytes in [sfnt(), geist_bytes()] {
     assert!(fonts.resolved(&FontResource::new(bytes.clone())).is_some());
     assert!(fonts.resolved(&FontResource::new(altered(bytes))).is_none());
+  }
+}
+
+/// Finding out that a font is another one of the same length leaves the held bytes unread.
+#[test]
+fn a_font_of_the_same_length_is_told_apart_by_its_key() {
+  struct Counted(Vec<u8>, AtomicUsize);
+
+  impl AsRef<[u8]> for Counted {
+    fn as_ref(&self) -> &[u8] {
+      self.1.fetch_add(1, Ordering::Relaxed);
+      &self.0
+    }
+  }
+
+  let sfnt = read_font_asset("../assets/fonts/geist/geist-latin-wght-300-800.ttf");
+  let mut other = sfnt.clone();
+  let held = Arc::new(Counted(sfnt, AtomicUsize::new(0)));
+  let shared: Arc<dyn AsRef<[u8]> + Send + Sync> = Arc::clone(&held) as _;
+  let mut fonts = Fonts::default();
+
+  *other.last_mut().unwrap() ^= 1;
+  fonts
+    .register(
+      FontResource::new(FontSource::from_shared(shared))
+        .into_resolved()
+        .unwrap(),
+    )
+    .unwrap();
+
+  let reads = held.1.load(Ordering::Relaxed);
+
+  assert!(fonts.resolved(&FontResource::new(other)).is_none());
+  assert_eq!(held.1.load(Ordering::Relaxed), reads);
+}
+
+/// Cloudflare Workers refuse a secret outside a request, where a font is often registered.
+#[test]
+fn a_font_registered_before_the_secret_is_found_after_it() {
+  for bytes in [
+    read_font_asset("../assets/fonts/geist/geist-latin-wght-300-800.ttf"),
+    geist_bytes(),
+  ] {
+    let mut fonts = Fonts::default();
+
+    fonts
+      .register(FontResource::new(bytes.clone()).into_resolved().unwrap())
+      .unwrap();
+
+    let registry = Arc::make_mut(&mut fonts.registry);
+    let held = &mut registry.resolved_sources.get_mut(&bytes.len()).unwrap()[0];
+
+    held.source = ContentKey::without_secret(&bytes);
+
+    let id = held.id;
+    let found = fonts.resolved(&FontResource::new(bytes)).unwrap();
+
+    assert!(found.source.key() == Some(id));
   }
 }
 

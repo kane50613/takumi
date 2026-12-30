@@ -156,7 +156,7 @@ impl FontsSnapshot {
         .map(|source| {
           (
             ContentKey::of_value(&source.rule.descriptors),
-            ContentKey::of_value(source.src),
+            ContentKey::of_value(source.sources),
             source.file_id(),
           )
         })
@@ -165,7 +165,7 @@ impl FontsSnapshot {
     let revision = ContentKey::of_value(&key);
     let faces: Vec<_> = sources
       .iter()
-      .filter_map(RuleSource::font_face)
+      .filter_map(|source| source.font_face(base))
       .map(Arc::new)
       .collect();
     let mut registry = (**base).clone();
@@ -182,7 +182,8 @@ impl FontsSnapshot {
 /// A rule and the source Blink's `CSSFontFace::GetFontData` reaches: its first that has not failed.
 struct RuleSource<'r> {
   rule: &'r FontFaceRule,
-  src: &'r FontFaceSrc,
+  /// The rule's sources from the reached one on.
+  sources: &'r [FontFaceSrc],
   data: SourceData<'r>,
 }
 
@@ -193,7 +194,7 @@ enum SourceData<'r> {
   /// The system or registered face a `local()` names.
   Local(&'r Arc<Typeface>),
   /// A `url()` the host has not loaded yet.
-  Pending(&'r Arc<str>),
+  Pending,
 }
 
 impl FontRegistry {
@@ -211,17 +212,21 @@ impl FontRegistry {
 impl Fonts {
   /// The source `rule` reaches, none when every source has failed or names no face.
   fn source_of<'r>(&'r self, rule: &'r FontFaceRule) -> Option<RuleSource<'r>> {
-    rule.sources.iter().find_map(|src| {
+    rule.sources.iter().enumerate().find_map(|(index, src)| {
       let data = match src {
         FontFaceSrc::Url(url) => match self.font_files.get(url) {
           Some(FontFile::Loaded(face)) => SourceData::File(face),
           Some(FontFile::Failed) => return None,
-          None => SourceData::Pending(url),
+          None => SourceData::Pending,
         },
         FontFaceSrc::Local(name) => SourceData::Local(self.registry.local_face(name)?),
       };
 
-      Some(RuleSource { rule, src, data })
+      Some(RuleSource {
+        rule,
+        sources: &rule.sources[index..],
+        data,
+      })
     })
   }
 }
@@ -231,21 +236,35 @@ impl RuleSource<'_> {
   fn file_id(&self) -> Option<ContentKey> {
     match self.data {
       SourceData::File(face) => Some(face.id),
-      SourceData::Local(_) | SourceData::Pending(_) => None,
+      SourceData::Local(_) | SourceData::Pending => None,
     }
   }
 
-  /// The face the rule makes, drawing with the source's data or waiting on its URL.
-  fn font_face(&self) -> Option<FontFace> {
+  /// The URLs the rule tries from the reached source on, up to a `local()` that names a face of
+  /// `registry`.
+  fn urls(&self, registry: &FontRegistry) -> Arc<[Arc<str>]> {
+    self
+      .sources
+      .iter()
+      .map_while(|src| match src {
+        FontFaceSrc::Url(url) => Some(Some(Arc::clone(url))),
+        FontFaceSrc::Local(name) => registry.local_face(name).is_none().then_some(None),
+      })
+      .flatten()
+      .collect()
+  }
+
+  /// The face the rule makes, drawing with the source's data or waiting on its URLs.
+  fn font_face(&self, registry: &FontRegistry) -> Option<FontFace> {
     let source = match self.data {
       SourceData::File(typeface) | SourceData::Local(typeface) => {
         FaceSource::Loaded(Arc::clone(typeface))
       }
-      SourceData::Pending(url) => FaceSource::Pending(PendingSource::Url(Arc::clone(url))),
+      SourceData::Pending => FaceSource::Pending(PendingSource::Urls(self.urls(registry))),
     };
     let descriptors = self.rule.descriptors.clone();
-    let url = match (&self.data, self.src) {
-      (SourceData::File(_), FontFaceSrc::Url(url)) => Some(Arc::clone(url)),
+    let url = match (&self.data, self.sources) {
+      (SourceData::File(_), [FontFaceSrc::Url(url), ..]) => Some(Arc::clone(url)),
       _ => None,
     };
 
@@ -319,7 +338,11 @@ mod tests {
 
     let cache = CacheOptions::builder().max_bytes(64 << 10).build();
 
-    for src in ["local('Geist Regular')", "url(later.woff2)"] {
+    for src in [
+      "local('Geist Regular')",
+      "url(later.woff2)",
+      "url(later.woff2), url(last.woff2), local('Geist Regular')",
+    ] {
       let data: SharedBytes = Arc::new(bytes.clone());
       let held = Arc::downgrade(&data);
       let mut fonts = Fonts::default();

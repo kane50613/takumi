@@ -299,20 +299,16 @@ pub(crate) struct FontRegistry {
 struct ResolvedSource {
   data: Weak<dyn AsRef<[u8]> + Send + Sync>,
   id: ContentKey,
-  /// [`SourceOrigin::digest`] of the bytes resolved.
-  digest: Option<ContentKey>,
+  /// The key of the bytes resolved.
+  source: ContentKey,
 }
 
 impl ResolvedSource {
-  /// The bytes as a source when `bytes` resolve to them and a face holds them.
-  fn matching(&self, bytes: &[u8], digest: &mut Option<ContentKey>) -> Option<FontSource<'static>> {
+  /// The bytes the source of the key `source` resolved to, while a face holds them.
+  fn matching(&self, source: ContentKey) -> Option<FontSource<'static>> {
     let data = self.data.upgrade()?;
-    let is_same = match self.digest {
-      Some(resolved) => *digest.get_or_insert_with(|| ContentKey::of(bytes)) == resolved,
-      None => (*data).as_ref() == bytes,
-    };
 
-    is_same.then(|| FontSource::decoded(data, self.id))
+    (self.source == source).then(|| FontSource::decoded(data, self.id))
   }
 
   fn is_held(&self) -> bool {
@@ -609,13 +605,10 @@ impl Fonts {
   /// `font` resolved to the bytes a face from the same source holds, decoding nothing.
   pub fn resolved(&self, font: &FontResource<'_>) -> Option<FontResource<'static>> {
     let bytes = font.source.as_ref();
-    let mut digest = None;
-    let source = self
-      .registry
-      .resolved_sources
-      .get(&bytes.len())?
-      .iter()
-      .find_map(|resolved| resolved.matching(bytes, &mut digest))?;
+    let sources = self.registry.resolved_sources.get(&bytes.len())?;
+    let find = |key| sources.iter().find_map(|resolved| resolved.matching(key));
+    // A font registered before the host let the process draw its secret is under a key without one.
+    let source = find(ContentKey::of(bytes)).or_else(|| find(ContentKey::without_secret(bytes)))?;
 
     Some(FontResource {
       source,
@@ -697,7 +690,7 @@ impl Fonts {
         .push(ResolvedSource {
           data: Arc::downgrade(&data),
           id,
-          digest: origin.digest,
+          source: origin.digest.unwrap_or(id),
         });
     }
 
@@ -942,7 +935,7 @@ pub struct FontResource<'a> {
 #[derive(Debug)]
 struct SourceOrigin {
   len: usize,
-  /// The bytes' hash when decoding replaced them, `None` when the resolved bytes are the same.
+  /// The bytes' key when decoding replaced them, `None` when the resolved bytes are the same.
   digest: Option<ContentKey>,
 }
 

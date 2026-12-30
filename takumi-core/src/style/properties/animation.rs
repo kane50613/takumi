@@ -1,4 +1,8 @@
-use std::fmt;
+use std::{
+  fmt,
+  hash::{Hash, Hasher},
+  mem,
+};
 
 use cssparser::{
   BasicParseErrorKind, ParseError as CssParseError, Parser, Token, match_ignore_ascii_case,
@@ -143,8 +147,27 @@ pub enum AnimationTimingFunction {
 
 impl ComputedValue for AnimationTimingFunction {}
 
+impl Hash for AnimationTimingFunction {
+  fn hash<H: Hasher>(&self, state: &mut H) {
+    mem::discriminant(self).hash(state);
+
+    match *self {
+      Self::Steps(count, position) => (count, position).hash(state),
+      Self::CubicBezier(x1, y1, x2, y2) => [x1, y1, x2, y2].map(f32::to_bits).hash(state),
+      Self::LinearCurve(curve) => curve.hash(state),
+      Self::Linear
+      | Self::Ease
+      | Self::EaseIn
+      | Self::EaseOut
+      | Self::EaseInOut
+      | Self::StepStart
+      | Self::StepEnd => {}
+    }
+  }
+}
+
 /// Supported step positions for CSS stepped easing functions.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Hash)]
 #[non_exhaustive]
 pub enum StepPosition {
   /// Jumps at the start of each step interval.

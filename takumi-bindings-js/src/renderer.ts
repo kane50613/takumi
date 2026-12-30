@@ -387,8 +387,8 @@ export class FontRegistry<TFamily extends RegisteredFamilyLike> {
     return urls.filter((url) => !this.backend.cachedFontFile(url, lease));
   }
 
-  /** Fetches the `@font-face` files `urls` with `fetch` and loads each under `load`, adding the ones that fail to it. */
-  async loadFontFiles(urls: string[], fetch: FontFetch, load: FontLoad): Promise<void> {
+  /** Fetches the `@font-face` files `urls` with `fetch` and loads each under `load`, adding the ones that fail to it, which it also returns. */
+  async loadFontFiles(urls: string[], fetch: FontFetch, load: FontLoad): Promise<string[]> {
     const { images, failed } = await fetchImagesSettled({
       ...fetch,
       urls,
@@ -396,7 +396,7 @@ export class FontRegistry<TFamily extends RegisteredFamilyLike> {
     });
     const fetched = new Map(images.map(({ src, data }) => [src, data]));
     const errors = new Map(failed.map(({ src, error }) => [src, error]));
-    const failures = await Promise.all(
+    const settled = await Promise.all(
       urls.map(async (url): Promise<[string, unknown][]> => {
         const data = fetched.get(url);
 
@@ -414,10 +414,14 @@ export class FontRegistry<TFamily extends RegisteredFamilyLike> {
       }),
     );
 
-    for (const [url, error] of failures.flat()) {
+    const failures = settled.flat();
+
+    for (const [url, error] of failures) {
       load.failed.push(url);
       warnFontLoadFailed(url, error, load.onWarning);
     }
+
+    return failures.map(([url]) => url);
   }
 
   /**
