@@ -142,6 +142,9 @@ pub(crate) struct Canvas {
   /// The pixels of the layers it has taken.
   #[cfg(test)]
   pub(crate) layer_pixels: u64,
+  /// The pixels of the largest of them.
+  #[cfg(test)]
+  pub(crate) largest_layer: u64,
 }
 
 pub(crate) struct CanvasSubcanvas {
@@ -174,6 +177,8 @@ impl Canvas {
       budget: PixelBudget::default(),
       #[cfg(test)]
       layer_pixels: 0,
+      #[cfg(test)]
+      largest_layer: 0,
     })
   }
 
@@ -233,7 +238,10 @@ impl Canvas {
 
     #[cfg(test)]
     {
-      self.layer_pixels += u64::from(bounds.width) * u64::from(bounds.height);
+      let pixels = u64::from(bounds.width) * u64::from(bounds.height);
+
+      self.layer_pixels += pixels;
+      self.largest_layer = self.largest_layer.max(pixels);
     }
 
     if bounds == self.viewport().placement() {

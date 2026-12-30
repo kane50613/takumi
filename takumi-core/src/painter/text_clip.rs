@@ -56,6 +56,12 @@ impl<'s> TextClip<'s> {
     let context = self.context;
     let frame = BoxFrame::new(self.fragment.layout, origin);
     let background = BoxPainter::of_fragment(context, self.fragment).background();
+
+    // Nothing shows through the text, and the mask would draw all of the text below again.
+    if background.color.is_none() && background.layers.is_empty() {
+      return Ok(());
+    }
+
     let at = origin + background.offset;
     let clip = FillShape::Rect(background.size);
     let background = StripBackground {

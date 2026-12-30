@@ -36,8 +36,8 @@ use crate::{
 };
 
 use super::{
-  BorderProperties, BoxStyle, Canvas, CanvasViewport, PaintSource, TileLayer, TileLayers,
-  background_image_layers, collect_background_layers, draw_image, rasterize_layers,
+  BorderProperties, BoxStyle, Canvas, CanvasViewport, PaintSource, TileLayer, background_layers,
+  draw_image, rasterize_layers,
 };
 
 use crate::{

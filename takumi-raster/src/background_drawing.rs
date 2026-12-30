@@ -106,8 +106,6 @@ impl TileLayer {
   }
 }
 
-pub(crate) type TileLayers = Vec<TileLayer>;
-
 /// The whole pixel `value` lies on, within the float error of the sums that place a tile.
 fn whole_pixel(value: f32) -> Option<f32> {
   let rounded = value.round();
@@ -137,13 +135,16 @@ fn device_pixel(transform: Affine, size: Size<u32>) -> Option<Point<i32>> {
 }
 
 pub(crate) fn rasterize_layers(
-  layers: TileLayers,
+  mut layers: impl Iterator<Item = Result<TileLayer>>,
   size: Size<u32>,
   context: &BoxStyle,
   border: BorderProperties,
   transform: Affine,
 ) -> Result<Option<BackgroundTile>> {
-  if layers.is_empty() || size.width == 0 || size.height == 0 {
+  let Some(first) = layers.next().transpose()? else {
+    return Ok(None);
+  };
+  if size.width == 0 || size.height == 0 {
     return Ok(None);
   }
 
@@ -154,7 +155,8 @@ pub(crate) fn rasterize_layers(
     return Ok(None);
   };
 
-  for layer in layers {
+  for layer in [Ok(first)].into_iter().chain(layers) {
+    let layer = layer?;
     let dest_mask = layer.dest_mask(
       size,
       Point {
@@ -436,14 +438,13 @@ fn render_tile(
 
 /// Renders each layer's tile and places its copies over `paint`, a rectangle in border-box space,
 /// where they meet `visible`.
-pub(crate) fn tile_layers(
-  layers: &[BackgroundLayer<'_>],
+pub(crate) fn tile_layers<'a>(
+  layers: &'a [BackgroundLayer<'a>],
   paint: Rect<f32>,
   visible: Rect<f32>,
-  context: &BoxStyle,
+  context: &'a BoxStyle,
   transform: Affine,
-) -> Result<TileLayers> {
-  let mut resolved = Vec::with_capacity(layers.len());
+) -> impl Iterator<Item = Result<TileLayer>> + 'a {
   // Bilinear taps at the edge of `visible` read one pixel past it.
   let sampled = Rect {
     left: visible.left - 1.0,
@@ -452,64 +453,73 @@ pub(crate) fn tile_layers(
     bottom: visible.bottom + 1.0,
   };
 
-  for layer in layers {
-    let tiling = layer.tiling;
+  layers
+    .iter()
+    .filter_map(move |layer| tile_layer(layer, paint, sampled, context, transform).transpose())
+}
 
-    if !lands_on_pixels(&tiling) {
-      let Some(pixels) = visible_pixels(tiling.dest, sampled) else {
-        continue;
-      };
+fn tile_layer(
+  layer: &BackgroundLayer<'_>,
+  paint: Rect<f32>,
+  sampled: Rect<f32>,
+  context: &BoxStyle,
+  transform: Affine,
+) -> Result<Option<TileLayer>> {
+  let tiling = layer.tiling;
 
-      if let Some(pattern) = rasterize_pattern(layer.image, &tiling, pixels, context)? {
-        resolved.push(TileLayer::whole(
+  if !lands_on_pixels(&tiling) {
+    let Some(pixels) = visible_pixels(tiling.dest, sampled) else {
+      return Ok(None);
+    };
+
+    return Ok(
+      rasterize_pattern(layer.image, &tiling, pixels, context)?.map(|pattern| {
+        TileLayer::whole(
           BackgroundTile::Pixmap(pattern),
           Point {
             x: tiling.dest.left + pixels.left as f32,
             y: tiling.dest.top + pixels.top as f32,
           },
           layer.blend_mode,
-        ));
-      }
-      continue;
-    }
-
-    let lone = tiling.lone_origin();
-    // A tile drawn once shades on the device's pixels, and a repeated one on its own, as Skia's
-    // picture shader rasterizes it.
-    let origin = lone.and_then(|Point { x, y }| {
-      device_pixel(
-        transform * Affine::translation(x, y),
-        Size::new(tiling.tile.width as u32, tiling.tile.height as u32),
-      )
-    });
-    let Some(tile) = render_tile(
-      layer.image,
-      tiling.image_size,
-      tiling.tile.width as u32,
-      tiling.tile.height as u32,
-      origin.unwrap_or_default(),
-      context,
-    )?
-    else {
-      continue;
-    };
-    let tile = if lone.is_none() && tile.needs_sampling() {
-      tile.into_raster()
-    } else {
-      tile
-    };
-    let (xs, ys) = tiling.origins_within(sampled);
-
-    resolved.push(TileLayer {
-      tile,
-      xs,
-      ys,
-      dest: (!tiling.covers(paint)).then_some(tiling.dest),
-      blend_mode: layer.blend_mode,
-    });
+        )
+      }),
+    );
   }
 
-  Ok(resolved)
+  let lone = tiling.lone_origin();
+  // A tile drawn once shades on the device's pixels, and a repeated one on its own, as Skia's
+  // picture shader rasterizes it.
+  let origin = lone.and_then(|Point { x, y }| {
+    device_pixel(
+      transform * Affine::translation(x, y),
+      Size::new(tiling.tile.width as u32, tiling.tile.height as u32),
+    )
+  });
+  let Some(tile) = render_tile(
+    layer.image,
+    tiling.image_size,
+    tiling.tile.width as u32,
+    tiling.tile.height as u32,
+    origin.unwrap_or_default(),
+    context,
+  )?
+  else {
+    return Ok(None);
+  };
+  let tile = if lone.is_none() && tile.needs_sampling() {
+    tile.into_raster()
+  } else {
+    tile
+  };
+  let (xs, ys) = tiling.origins_within(sampled);
+
+  Ok(Some(TileLayer {
+    tile,
+    xs,
+    ys,
+    dest: (!tiling.covers(paint)).then_some(tiling.dest),
+    blend_mode: layer.blend_mode,
+  }))
 }
 
 /// The pixels of `dest`, counted on its own grid, that `paint` covers, as a shader filling `dest`
@@ -658,45 +668,28 @@ fn rasterize_pattern(
   Ok(Pixmap::from_vec(data, size))
 }
 
-/// The `background-image` layers only, rendered where they cover `visible`, a part of the border
-/// box.
-pub(crate) fn background_image_layers(
-  background: &BoxBackground<'_>,
+/// The layers that cover `visible`, drawn from bottom to top.
+pub(crate) fn background_layers<'a>(
+  background: &'a BoxBackground<'a>,
   visible: Rect<f32>,
-  context: &BoxStyle,
+  context: &'a BoxStyle,
   transform: Affine,
-) -> Result<TileLayers> {
-  tile_layers(
+  include_color: bool,
+) -> impl Iterator<Item = Result<TileLayer>> + 'a {
+  let color = background.color.filter(|_| include_color).map(|color| {
+    Ok(TileLayer::whole(
+      BackgroundTile::Color(color.premultiplied(), background.size.map(|v| v as u32)),
+      background.offset,
+      BlendMode::Normal,
+    ))
+  });
+  color.into_iter().chain(tile_layers(
     &background.layers,
     background.border_box(),
     visible,
     context,
     transform,
-  )
-}
-
-/// The `background-image` layers under a `background-color` layer, rendered where they cover
-/// `visible`.
-pub(crate) fn collect_background_layers(
-  background: &BoxBackground<'_>,
-  visible: Rect<f32>,
-  context: &BoxStyle,
-  transform: Affine,
-) -> Result<TileLayers> {
-  let mut layers = background_image_layers(background, visible, context, transform)?;
-
-  if let Some(color) = background.color {
-    layers.insert(
-      0,
-      TileLayer::whole(
-        BackgroundTile::Color(color.premultiplied(), background.size.map(|v| v as u32)),
-        background.offset,
-        BlendMode::Normal,
-      ),
-    );
-  }
-
-  Ok(layers)
+  ))
 }
 
 #[cfg(test)]

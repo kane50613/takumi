@@ -102,6 +102,154 @@ pub fn blur_alpha_region(
   pixels.into_flattened()
 }
 
+/// A blur of an image too large to hold: it takes the image a band of rows at a time, keeps only
+/// what the bands are halved to, and gives any part of the result, the pixels [`blur_rgba_axes`]
+/// leaves there. The halvings pair the same pixels whatever the bands and parts are.
+pub struct BandedBlur {
+  sigma: Point<f32>,
+  image: [Span; 2],
+  source: [Span; 2],
+  /// The passes that halve the image before the rest blur it, at least one.
+  halvings: Vec<Pass>,
+  /// The image once halved.
+  halved: Vec<[u8; 4]>,
+  /// How many rows of [`Self::halved`] a band holds.
+  rows: usize,
+}
+
+impl BandedBlur {
+  /// The blur that fills `region` of an `image`, transparent outside `source`, each band about
+  /// `band_rows` rows. None where nothing is halved, or nothing reaches the region.
+  pub fn new(
+    sigma: Point<f32>,
+    image: Size<u32>,
+    source: Placement,
+    region: Placement,
+    band_rows: u32,
+  ) -> Option<Self> {
+    let sigma = sigma.map(image_filter_sigma);
+    let image = spans(Placement {
+      left: 0,
+      top: 0,
+      width: image.width,
+      height: image.height,
+    });
+    let source = intersect(spans(source), image);
+    let Blur::Decimated { passes, .. } = Blur::new(sigma, source, intersect(spans(region), image))
+    else {
+      return None;
+    };
+    // A band reads past its ends about as many rows as it halves into one, so it holds eight times
+    // those.
+    let halvings: Vec<Pass> = passes
+      .into_iter()
+      .take_while(|pass| pass.ops.contains(&Op::Halve))
+      .take((band_rows / 8).max(2).ilog2() as usize)
+      .collect();
+    let [x, y] = halvings.last()?.spans;
+
+    Some(Self {
+      sigma,
+      image,
+      source,
+      halved: vec![[0; 4]; x.len() * y.len()],
+      rows: (band_rows as usize >> halvings.len()).max(1),
+      halvings,
+    })
+  }
+
+  /// The parts of the image to [`read`](Self::read), top to bottom.
+  pub fn bands(&self) -> Vec<Placement> {
+    let x = self.source[0];
+
+    (0..)
+      .map_while(|band| self.band_spans(band))
+      .map(|rows| Placement {
+        left: x.0 as i32,
+        top: rows[0].0 as i32,
+        width: x.len() as u32,
+        height: rows[0].len() as u32,
+      })
+      .collect()
+  }
+
+  /// The rows of band `band` at each level, the image's first, or none past the last band.
+  fn band_spans(&self, band: usize) -> Option<Vec<Span>> {
+    let halved = self.halvings.last()?.spans[1];
+    let start = halved.0 + (band * self.rows) as i64;
+    let mut rows = Span::new(start, start + self.rows as i64).intersect(halved);
+    let mut levels = vec![rows];
+
+    for (level, pass) in self.halvings.iter().enumerate().rev() {
+      let held = level
+        .checked_sub(1)
+        .map_or(self.source[1], |finer| self.halvings[finer].spans[1]);
+
+      if pass.ops[1] == Op::Halve {
+        rows = rows.doubled();
+      }
+      rows = rows.intersect(held);
+      levels.push(rows);
+    }
+    levels.reverse();
+    (start < halved.1).then_some(levels)
+  }
+
+  /// Halves band `band` of [`Self::bands`] from `pixels`, which hold it at `pixels_at`.
+  pub fn read(&mut self, band: usize, pixels: &[u8], pixels_at: Placement) {
+    let Some(rows) = self.band_spans(band) else {
+      return;
+    };
+    let Some(source) =
+      Image::new(pixels.as_chunks::<4>().0, spans(pixels_at)).within([self.source[0], rows[0]])
+    else {
+      return;
+    };
+    let passes: Vec<Pass> = self
+      .halvings
+      .iter()
+      .zip(&rows[1..])
+      .map(|(pass, &rows)| Pass {
+        ops: pass.ops,
+        spans: [pass.spans[0], rows],
+      })
+      .collect();
+    let (Some(&last), Some(held)) = (passes.last(), self.halvings.last()) else {
+      return;
+    };
+    let [x, y] = last.spans;
+    let row = |y: i64| (y - held.spans[1].0) as usize * x.len();
+
+    run_passes(
+      &passes,
+      [&[], &[]],
+      source,
+      &mut self.halved[row(y.0)..row(y.1)],
+      last.spans,
+    );
+  }
+
+  /// The pixels of `region`, transparent outside the image.
+  pub fn region(&self, region: Placement) -> Vec<u8> {
+    let region = spans(region);
+    let mut pixels = vec![[0u8; 4]; region[0].len() * region[1].len()];
+
+    if let (Blur::Decimated { passes, weights }, Some(halved)) = (
+      Blur::new(self.sigma, self.source, intersect(region, self.image)),
+      self.halvings.last(),
+    ) {
+      run_passes(
+        &passes[self.halvings.len()..],
+        weights.each_ref().map(Vec::as_slice),
+        Image::new(&self.halved, halved.spans),
+        &mut pixels,
+        region,
+      );
+    }
+    pixels.into_flattened()
+  }
+}
+
 /// Blurs `width` × `height` pixels of `N` channels in place with a sigma for each axis.
 #[inline(always)]
 fn blur_in_place<const N: usize>(
@@ -271,36 +419,48 @@ impl Blur {
       Self::Transparent => return target.fill([0; N]),
       Self::Decimated { passes, weights } => (passes, weights.each_ref().map(Vec::as_slice)),
     };
-    let Some((last, passes)) = passes.split_last() else {
-      return;
-    };
-    let mut current: Option<(Vec<[u8; N]>, [Span; 2])> = None;
-    // Only the image a pass reads and the one it writes are alive at a time, so the memory of the
-    // image before goes to the next one.
-    let mut spare = Vec::new();
 
-    for pass in passes {
-      let mut plane = mem::take(&mut spare);
+    run_passes(passes, weights, source, target, rect);
+  }
+}
 
-      plane.clear();
-      plane.resize(pass.spans[0].len() * pass.spans[1].len(), [0; N]);
+/// Runs `passes` over `source`, the last into `target`, the pixels of `rect`.
+fn run_passes<const N: usize>(
+  passes: &[Pass],
+  weights: [&[u16]; 2],
+  source: Image<'_, N>,
+  target: &mut [[u8; N]],
+  rect: [Span; 2],
+) {
+  let Some((last, passes)) = passes.split_last() else {
+    return;
+  };
+  let mut current: Option<(Vec<[u8; N]>, [Span; 2])> = None;
+  // Only the image a pass reads and the one it writes are alive at a time, so the memory of the
+  // image before goes to the next one.
+  let mut spare = Vec::new();
 
-      let input = current
-        .as_ref()
-        .map_or(source, |(pixels, spans)| Image::new(pixels, *spans));
+  for pass in passes {
+    let mut plane = mem::take(&mut spare);
 
-      pass.fill(input, weights, &mut plane, pass.spans);
-      if let Some((previous, _)) = current.replace((plane, pass.spans)) {
-        spare = previous;
-      }
-    }
+    plane.clear();
+    plane.resize(pass.spans[0].len() * pass.spans[1].len(), [0; N]);
 
     let input = current
       .as_ref()
       .map_or(source, |(pixels, spans)| Image::new(pixels, *spans));
 
-    last.fill(input, weights, target, rect);
+    pass.fill(input, weights, &mut plane, pass.spans);
+    if let Some((previous, _)) = current.replace((plane, pass.spans)) {
+      spare = previous;
+    }
   }
+
+  let input = current
+    .as_ref()
+    .map_or(source, |(pixels, spans)| Image::new(pixels, *spans));
+
+  last.fill(input, weights, target, rect);
 }
 
 /// One pass of a blur.
@@ -898,8 +1058,8 @@ impl Layout {
 #[cfg(test)]
 mod tests {
   use super::{
-    Axis, Image, Layout, Op, Placement, Point, Rows, Size, Span, blur_alpha, blur_alpha_region,
-    blur_rgba_axes, reach, spans,
+    Axis, BandedBlur, Image, Layout, Op, Placement, Point, Rows, Size, Span, blur_alpha,
+    blur_alpha_region, blur_rgba_axes, reach, spans,
   };
   #[cfg(target_arch = "x86_64")]
   use crate::cpu::at_each_level;
@@ -937,6 +1097,76 @@ mod tests {
         fresh().row(y, &mut expected);
         rows.row(y, &mut actual);
         assert_eq!(actual, expected, "{op:?} at {y}");
+      }
+    }
+  }
+
+  #[test]
+  fn an_image_blurs_the_same_in_bands_and_parts() {
+    let image = Size {
+      width: 211,
+      height: 307,
+    };
+    let source = Placement {
+      left: 13,
+      top: 29,
+      width: 150,
+      height: 230,
+    };
+    let pixels: Vec<u8> = (0..source.width * source.height)
+      .flat_map(|index| (index / 7).wrapping_mul(0x9e37_79b9).to_le_bytes())
+      .collect();
+    let whole = Placement {
+      left: 0,
+      top: 0,
+      width: image.width,
+      height: image.height,
+    };
+    let place = |pixels: &[u8], at: Placement, region: Placement| {
+      let mut target = vec![[0u8; 4]; region.width as usize * region.height as usize];
+
+      Image::new(pixels.as_chunks::<4>().0, spans(at)).copy_to(&mut target, spans(region));
+      target
+    };
+
+    for sigma in [
+      Point { x: 2.5, y: 2.5 },
+      Point { x: 9.0, y: 9.0 },
+      Point { x: 40.0, y: 6.0 },
+      Point { x: 0.0, y: 21.0 },
+      Point { x: 17.0, y: 0.0 },
+    ] {
+      let mut expected = place(&pixels, source, whole);
+
+      blur_rgba_axes(&mut expected, 211, 307, sigma);
+      for region in [
+        whole,
+        Placement {
+          left: 50,
+          top: 101,
+          width: 33,
+          height: 1,
+        },
+        Placement {
+          left: -9,
+          top: 200,
+          width: 100,
+          height: 150,
+        },
+      ] {
+        for band_rows in [1, 16, 50, 64, u32::MAX] {
+          let mut blur = BandedBlur::new(sigma, image, source, region, band_rows).expect("halves");
+
+          for (index, band) in blur.bands().into_iter().enumerate() {
+            let band_pixels = place(&pixels, source, band);
+
+            blur.read(index, band_pixels.as_flattened(), band);
+          }
+          assert!(
+            blur.region(region) == place(expected.as_flattened(), whole, region).as_flattened(),
+            "{sigma:?} in {region:?} by bands of {band_rows}"
+          );
+        }
       }
     }
   }

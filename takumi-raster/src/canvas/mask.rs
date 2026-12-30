@@ -9,7 +9,7 @@ use takumi_core::{
   },
   layout::background_image_geometry::BackgroundLayer,
   paint_property::{ClipKind, ClipNode},
-  painter::{BackgroundClipArea, BoxBackground},
+  painter::{BackgroundClipArea, BoxBackground, FillShape},
   resources::glyph_cache::GlyphCache,
   scene::SceneBounds,
 };
@@ -18,7 +18,7 @@ use xxhash_rust::xxh3::Xxh3Default;
 use crate::{
   BorderProperties, BoxStyle, Canvas, Placement, Result, Style,
   background_drawing::{BackgroundTile, TileLayer, tile_layers},
-  background_image_layers, checked_area, coverage, draw_border_box_layers,
+  background_layers, checked_area, coverage, draw_border_box_layers,
   matrix::{local_clip, map_rect, resolution_scale},
   mul_div_255,
   node_paint::{draw_frame_layers, visible_box, within_shape},
@@ -192,10 +192,16 @@ impl NodeMask {
       return Ok(Some(Self::Hidden));
     };
     let alpha = if mask.layers.iter().all(BackgroundLayer::is_plain_mask) {
-      let layers =
-        background_image_layers(&mask, visible_box(&mask, canvas), context, canvas.transform)?;
+      let mut layers = background_layers(
+        &mask,
+        visible_box(&mask, canvas),
+        context,
+        canvas.transform,
+        false,
+      )
+      .peekable();
 
-      if layers.is_empty() {
+      if layers.peek().is_none() {
         return Ok(Some(Self::Hidden));
       }
 
@@ -237,7 +243,7 @@ fn composite_layers(
       visible_box(mask, canvas),
       context,
       canvas.transform,
-    )?;
+    );
     let source = alpha_of(placement, canvas, |canvas| {
       let square = BorderProperties::default();
 
@@ -251,7 +257,7 @@ fn composite_layers(
           BlendMode::Normal,
         );
 
-        draw_frame_layers(vec![white], mask, transform, context, canvas)
+        draw_frame_layers([Ok(white)].into_iter(), mask, transform, context, canvas)
       })
     })?;
 
@@ -322,19 +328,63 @@ impl PlacedMask {
     };
     Pixmap::checked_size(viewport.size.width, viewport.size.height)?;
 
-    let coverage = render_mask(
-      &shape.to_commands(),
-      Some(transform),
-      Some(shape.rule().into()),
-      Some(viewport),
-    );
+    let rect = match shape {
+      FillShape::Rect(size) => Rect::from_xywh(0.0, 0.0, size.width, size.height),
+      FillShape::RoundedRect {
+        border,
+        size,
+        offset,
+      } if border.is_zero() => Rect::from_xywh(offset.x, offset.y, size.width, size.height),
+      _ => None,
+    };
+    let coverage = if let Some(rect) = rect.and_then(|rect| map_rect(transform, rect))
+      && [rect.left, rect.top, rect.right, rect.bottom]
+        .iter()
+        .all(|edge| edge.fract() == 0.0)
+    {
+      viewport
+        .clamp_bounds(SceneBounds::enclosing(
+          rect.left,
+          rect.top,
+          rect.right,
+          rect.bottom,
+        ))
+        .and_then(|placement| coverage::Shape::Rect(rect).mask(placement))
+    } else {
+      let coverage = render_mask(
+        &shape.to_commands(),
+        Some(transform),
+        Some(shape.rule().into()),
+        Some(viewport),
+      );
+      Self::crop_coverage(coverage, viewport)
+    };
 
-    // The mask is culled to the viewport, so its placement starts inside it.
-    match Self::of_coverage(coverage) {
+    match coverage.and_then(Self::of_coverage) {
       Some(mask) => Some(mask),
       // A clip that covers no pixel masks out everything.
       None => Some(Self::covering(viewport, Mask::new(Size::new(1, 1))?)),
     }
+  }
+
+  fn crop_coverage(coverage: CoverageMask, viewport: CanvasViewport) -> Option<CoverageMask> {
+    let full = CanvasViewport::from(coverage.placement);
+    let placement = viewport.clamp_bounds(full.bounds())?;
+    if coverage.placement == placement {
+      return Some(coverage);
+    }
+
+    let window = full.to_local(placement);
+    let alpha = coverage
+      .alpha
+      .chunks_exact(full.size.width as usize)
+      .skip(window.top as usize)
+      .take(window.height as usize)
+      .flat_map(|row| &row[window.left as usize..][..window.width as usize])
+      .copied()
+      .collect();
+
+    Some(CoverageMask { alpha, placement })
   }
 }
 

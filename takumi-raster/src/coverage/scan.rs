@@ -348,6 +348,54 @@ fn backward_insert_edge_based_on_x(edges: &mut [Edge], edge: usize) {
   }
 }
 
+/// How far an edge walks back before its row is sorted whole instead. Walking costs less for the
+/// few crossings of an ordinary shape.
+const MAX_WALK: usize = 32;
+
+/// `backward_insert_edge_based_on_x` where it walks at most [`MAX_WALK`] edges back, else false with
+/// the edge left in place.
+fn try_backward_insert(edges: &mut [Edge], edge: usize) -> bool {
+  let x = edges[edge].x;
+  let mut prev = edges[edge].prev as usize;
+
+  for _ in 0..MAX_WALK {
+    if edges[prev].prev == NONE || edges[prev].x <= x {
+      if edges[prev].next as usize != edge {
+        remove_edge(edges, edge);
+        insert_edge_after(edges, edge, prev);
+      }
+      return true;
+    }
+    prev = edges[prev].prev as usize;
+  }
+
+  false
+}
+
+/// Sorts the edges before `end` by x, edges of one x keeping their order, which is where
+/// `backward_insert_edge_based_on_x` for each of them would leave them.
+fn sort_edges_before(edges: &mut [Edge], head: usize, end: usize, order: &mut Vec<(Fixed, u32)>) {
+  order.clear();
+
+  let mut edge = edges[head].next;
+
+  while edge as usize != end {
+    order.push((edges[edge as usize].x, edge));
+    edge = edges[edge as usize].next;
+  }
+  order.sort_by_key(|&(x, _)| x);
+
+  let mut prev = head as u32;
+
+  for &(_, edge) in order.iter() {
+    edges[prev as usize].next = edge;
+    edges[edge as usize].prev = prev;
+    prev = edge;
+  }
+  edges[prev as usize].next = end as u32;
+  edges[end].prev = prev;
+}
+
 /// `backward_insert_start` in `SkScanPriv.h`.
 fn backward_insert_start(edges: &[Edge], mut prev: usize, x: Fixed) -> usize {
   while edges[prev].prev != NONE && edges[prev].x > x {
@@ -646,7 +694,12 @@ fn walk_edges(
     -1
   };
 
+  // With `skip_intersect` nothing reads the order within a row, so one with many crossings is
+  // sorted at its end: each of its edges would walk back past all the others.
+  let mut order = Vec::new();
+
   loop {
+    let mut unsorted = false;
     let mut winding = 0;
     let mut in_interval = false;
     let mut prev_x = edges[head].x;
@@ -734,7 +787,11 @@ fn walk_edges(
         let new_x = edges[current].x;
 
         if new_x < prev_x {
-          backward_insert_edge_based_on_x(edges, current);
+          if !skip_intersect {
+            backward_insert_edge_based_on_x(edges, current);
+          } else if !unsorted {
+            unsorted = !try_backward_insert(edges, current);
+          }
         } else {
           prev_x = new_x;
         }
@@ -744,6 +801,10 @@ fn walk_edges(
       }
 
       current = next;
+    }
+
+    if unsorted {
+      sort_edges_before(edges, head, current, &mut order);
     }
 
     // The right edge was culled away.

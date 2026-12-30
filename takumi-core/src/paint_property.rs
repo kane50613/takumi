@@ -8,7 +8,7 @@
 
 // The property rules follow Blink, under the notice in LICENSE-CHROMIUM.
 
-use std::iter::successors;
+use std::{collections::HashMap, iter::successors};
 
 use crate::{
   context::{BoxStyle, ResolvedStyle},
@@ -20,7 +20,7 @@ use crate::{
 };
 
 /// A clip in [`PropertyTrees`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ClipId(usize);
 
 /// An effect in [`PropertyTrees`].
@@ -266,6 +266,8 @@ pub(crate) struct ContainerContents {
 pub struct PropertyTrees {
   clips: Vec<ClipNode>,
   effects: Vec<EffectNode>,
+  /// The copy of each clip path under each other parent it was moved to.
+  moved_paths: HashMap<(ClipId, Option<ClipId>), ClipId>,
 }
 
 impl PropertyTrees {
@@ -345,13 +347,18 @@ impl PropertyTrees {
     let mut clip = container;
 
     for id in paths.into_iter().rev() {
-      if self.clip(id).parent == clip {
-        clip = Some(id);
+      clip = Some(if self.clip(id).parent == clip {
+        id
+      } else if let Some(&moved) = self.moved_paths.get(&(id, clip)) {
+        moved
       } else {
         let mut node = self.clip(id).clone();
         node.parent = clip;
-        clip = Some(self.add_clip(node));
-      }
+
+        let moved = self.add_clip(node);
+        self.moved_paths.insert((id, clip), moved);
+        moved
+      });
     }
 
     clip
@@ -418,6 +425,7 @@ mod tests {
     #color-filtered { filter: brightness(0.5); }
     #shaped-filter { clip-path: inset(5px); filter: blur(4px); }
     #absolute { position: absolute; }
+    #shaped { clip-path: inset(5px); }
   "#;
 
   /// Lays out `node` under [`STYLES`].
@@ -480,6 +488,21 @@ mod tests {
     assert!(clip.contents.clip.is_some());
     assert_eq!(clip.border_box.clip, None);
     assert_eq!(child.border_box.clip, clip.contents.clip);
+  }
+
+  #[test]
+  fn absolute_siblings_share_one_copy_of_the_clip_path() {
+    let scene = scene(div(
+      "positioned",
+      [div(
+        "clip",
+        [div("shaped", [div("absolute", []), div("absolute", [])])],
+      )],
+    ));
+    let first = properties(&scene, &[0, 0, 0]).border_box.clip;
+
+    assert!(first.is_some());
+    assert_eq!(properties(&scene, &[0, 0, 1]).border_box.clip, first);
   }
 
   #[test]

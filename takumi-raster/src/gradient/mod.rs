@@ -974,15 +974,19 @@ impl Fill {
         lanes(|lane| ((t[lane] * last as f32) as u32).min(last))
       }
       Self::Stops(intervals) => {
-        let mut index = [0u32; LANES];
+        let starts = &intervals.starts[1..];
+        const LINEAR_STOPS: usize = 16;
+        if starts.len() > LINEAR_STOPS {
+          return lanes(|lane| starts.partition_point(|&start| t[lane] >= start) as u32);
+        }
 
-        // Interval 0 holds the color before the first stop.
-        for &start in &intervals.starts[1..] {
-          for (index, &t) in index.iter_mut().zip(t) {
-            *index += u32::from(t >= start);
+        let mut indices = [0; LANES];
+        for &start in starts {
+          for (index, &sample) in indices.iter_mut().zip(t) {
+            *index += u32::from(sample >= start);
           }
         }
-        index
+        indices
       }
     }
   }
@@ -1132,6 +1136,49 @@ fn nearly_equal(a: f32, b: f32) -> bool {
 #[cfg(test)]
 pub(crate) mod tests {
   use super::*;
+
+  #[test]
+  fn arbitrary_stop_lookup_matches_the_lane_counts() {
+    let fill = Fill::new(Some(&[0.2, 0.5, 0.5, 0.8]), &[RED, BLUE, RED, LIME]);
+    let Fill::Stops(ref intervals) = fill else {
+      panic!("expected uneven stops");
+    };
+    let samples = [f32::NAN, -1.0, 0.2, 0.5f32.next_down(), 0.5, 0.8, 2.0];
+
+    for chunk in samples.chunks(LANES) {
+      let t = lanes(|lane| chunk[lane % chunk.len()]);
+      let expected = lanes(|lane| {
+        intervals.starts[1..]
+          .iter()
+          .filter(|&&start| t[lane] >= start)
+          .count() as u32
+      });
+      assert_eq!(fill.intervals(&t), expected);
+    }
+
+    let positions: Vec<_> = (0..40).map(|i| (i / 2) as f32 / 20.0).collect();
+    let colors: Vec<_> = [RED, BLUE]
+      .into_iter()
+      .cycle()
+      .take(positions.len())
+      .collect();
+    let fill = Fill::new(Some(&positions), &colors);
+    let Fill::Stops(ref intervals) = fill else {
+      panic!("expected uneven stops");
+    };
+    assert!(intervals.starts.len() > 17);
+
+    for chunk in samples.chunks(LANES) {
+      let t = lanes(|lane| chunk[lane % chunk.len()]);
+      let expected = lanes(|lane| {
+        intervals.starts[1..]
+          .iter()
+          .filter(|&&start| t[lane] >= start)
+          .count() as u32
+      });
+      assert_eq!(fill.intervals(&t), expected);
+    }
+  }
 
   const SVG: Interpolation = Interpolation::UNPREMULTIPLIED_SRGB;
 
