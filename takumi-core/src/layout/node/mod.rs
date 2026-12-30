@@ -27,6 +27,7 @@ use cssparser::match_ignore_ascii_case;
 use crate::{
   Xxh3HashSet,
   context::BoxStyle,
+  deserialize_bytes,
   form_control::Control,
   layout::{inline::InlineContentKind, length_utils::NaturalSize},
   resources::{
@@ -178,7 +179,7 @@ impl RgbaImage {
 struct RgbaImageData {
   width: u32,
   height: u32,
-  #[serde(with = "serde_bytes")]
+  #[serde(deserialize_with = "deserialize_bytes")]
   data: Vec<u8>,
   #[serde(default)]
   premultiplied: Option<bool>,

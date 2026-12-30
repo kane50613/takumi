@@ -22,7 +22,6 @@ indexmap.workspace = true
 pdf-writer.workspace = true
 rustc-hash.workspace = true
 serde.workspace = true
-serde_bytes.workspace = true
 siphasher.workspace = true
 skrifa.workspace = true
 xmp-writer.workspace = true

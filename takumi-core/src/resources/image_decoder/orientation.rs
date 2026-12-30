@@ -2,7 +2,7 @@
 //! natural size.
 
 use super::{
-  DecodeError, DecodeResult, DecodeTarget, DetectedImageFormat, detect_image_format,
+  DecodeError, DecodeResult, DecodeTarget, DetectedImageFormat, detect_image_format, jpeg_segments,
   next_png_chunk, webp_chunks,
 };
 use crate::{resources::image_buffer::ImageBuffer, style::Affine};
@@ -159,35 +159,9 @@ impl Orientation {
 
 /// The payload of the first `APP1` segment that holds EXIF data.
 fn jpeg_exif(bytes: &[u8]) -> Option<&[u8]> {
-  let mut rest = bytes.get(2..)?;
-
-  loop {
-    while rest.starts_with(&[0xFF, 0xFF]) {
-      rest = &rest[1..];
-    }
-
-    let &[0xFF, marker, ref after @ ..] = rest else {
-      return None;
-    };
-
-    rest = match marker {
-      // Start of scan or end of image: the headers are over.
-      0xDA | 0xD9 => return None,
-      0x01 | 0xD0..=0xD7 => after,
-      _ => {
-        let length = usize::from(u16::from_be_bytes(*after.first_chunk()?));
-        let payload = after.get(2..length)?;
-
-        if marker == 0xE1
-          && let Some(exif) = payload.strip_prefix(b"Exif\0\0")
-        {
-          return Some(exif);
-        }
-
-        &after[length..]
-      }
-    };
-  }
+  jpeg_segments(bytes)
+    .filter(|(marker, _)| *marker == 0xE1)
+    .find_map(|(_, payload)| payload.strip_prefix(b"Exif\0\0"))
 }
 
 /// The `eXIf` chunk, which counts only ahead of the pixels.

@@ -1,5 +1,5 @@
 #[cfg(not(feature = "webp"))]
-use super::header_dimensions;
+use super::DetectedImageFormat;
 use super::{DecodeError, DecodeResult, DecodeTarget};
 #[cfg(feature = "webp")]
 use super::{
@@ -184,7 +184,7 @@ fn webp_canvas_to_buffer(
 
 #[cfg(not(feature = "webp"))]
 pub(crate) fn webp_dimensions(bytes: &[u8]) -> DecodeResult<(u32, u32)> {
-  header_dimensions(bytes)
+  DetectedImageFormat::WebP.header_dimensions(bytes)
 }
 
 #[cfg(not(feature = "webp"))]
