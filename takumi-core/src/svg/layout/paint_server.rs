@@ -21,6 +21,36 @@ use crate::{
   },
 };
 
+/// What an element without it takes from the elements its `href` names.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum Inherited {
+  Attribute(&'static str),
+  /// The stops of a gradient, the tile of a pattern or the primitives of a filter.
+  Content,
+}
+
+impl Inherited {
+  /// Whether an element of the kind `source` hands it on to one of the kind `target`.
+  fn passes_between(self, source: SvgElementKind, target: SvgElementKind) -> bool {
+    match target {
+      SvgElementKind::LinearGradient | SvgElementKind::RadialGradient => match self {
+        Self::Content | Self::Attribute("gradientUnits" | "spreadMethod" | "gradientTransform") => {
+          source.is_gradient()
+        }
+        Self::Attribute("x1" | "y1" | "x2" | "y2") => {
+          source == target && target == SvgElementKind::LinearGradient
+        }
+        Self::Attribute("cx" | "cy" | "r" | "fx" | "fy" | "fr") => {
+          source == target && target == SvgElementKind::RadialGradient
+        }
+        Self::Attribute(_) => false,
+      },
+      SvgElementKind::Pattern | SvgElementKind::Filter => source == target,
+      _ => false,
+    }
+  }
+}
+
 /// A gradient or a pattern in its own units.
 pub(super) struct Server {
   units: Units,
@@ -179,7 +209,8 @@ impl SvgLayout<'_> {
     }
 
     let units = self.units(index, "gradientUnits", Units::ObjectBoundingBox);
-    let spread = match self.attribute(self.resolve_attr(index, "spreadMethod"), "spreadMethod") {
+    let spread_source = self.resolve_attr(index, "spreadMethod");
+    let spread = match self.attribute(spread_source, "spreadMethod") {
       Some("reflect") => SpreadMethod::Reflect,
       Some("repeat") => SpreadMethod::Repeat,
       _ => SpreadMethod::Pad,
@@ -190,7 +221,7 @@ impl SvgLayout<'_> {
       stops: stops.to_vec(),
     };
     let mut number =
-      |name: &str, default: Length| self.resolve_number(index, name, units, scope, default);
+      |name: &'static str, default: Length| self.resolve_number(index, name, units, scope, default);
     let paint = if kind == SvgElementKind::LinearGradient {
       SvgOpPaint::Linear {
         start: Point::new(number("x1", Length::zero()), number("y1", Length::zero())),
@@ -237,19 +268,18 @@ impl SvgLayout<'_> {
   }
 
   fn pattern(&mut self, index: usize, scope: &Scope) -> Option<Server> {
-    let source = self.pattern_with_children(index)?;
+    let source = self.href_source(index, Inherited::Content)?;
+    let view_box_source = self.resolve_attr(index, "viewBox");
+    let aspect_source = self.resolve_attr(index, "preserveAspectRatio");
     let view_box = self
-      .attribute(self.resolve_attr(index, "viewBox"), "viewBox")
+      .attribute(view_box_source, "viewBox")
       .and_then(ViewBox::parse)
-      .map(|view_box| {
-        let aspect = self.aspect_ratio(self.resolve_attr(index, "preserveAspectRatio"));
-
-        (view_box, aspect)
-      });
+      .map(|view_box| (view_box, self.aspect_ratio(aspect_source)));
     let units = self.units(index, "patternUnits", Units::ObjectBoundingBox);
     let content_units = self.units(index, "patternContentUnits", Units::UserSpaceOnUse);
     let transform = self.own_transform(index, scope);
-    let mut number = |name: &str| self.resolve_number(index, name, units, scope, Length::zero());
+    let mut number =
+      |name: &'static str| self.resolve_number(index, name, units, scope, Length::zero());
     let rect =
       Rect::positive_from_xywh(number("x"), number("y"), number("width"), number("height"))?;
     let context = self.styles.in_place(source);
@@ -279,97 +309,80 @@ impl SvgLayout<'_> {
     })
   }
 
-  /// The elements an `href` chain visits from the one at `index`, stopping before a cycle.
-  pub(super) fn href_chain(&self, index: usize) -> Vec<usize> {
-    let mut chain = vec![index];
-    let mut current = index;
+  /// The nearest element of the `href` chain that has `what`, from the one at `index` itself on.
+  /// None when the chain ends, comes back to where it was or meets an element that does not hand
+  /// `what` on first.
+  pub(super) fn href_source(&mut self, index: usize, what: Inherited) -> Option<usize> {
+    let kind = self.document.elements[index].kind;
+    let mut visited = Vec::new();
+    let mut next = Some(index);
+    let source = loop {
+      let Some(link) =
+        next.filter(|&link| what.passes_between(self.document.elements[link].kind, kind))
+      else {
+        break None;
+      };
 
-    while let Some(link) = self.href_target(current) {
-      if link == current || link == index || chain.contains(&link) {
-        break;
+      let target = self.href_target(link);
+
+      // Reading an attribute is as quick as looking up where the chain leads.
+      match what {
+        Inherited::Attribute(name) if self.has_attribute(link, name) => break Some(link),
+        Inherited::Attribute(_) if target.is_none() => break None,
+        _ => {}
       }
 
-      chain.push(link);
-      current = link;
+      if let Some(&source) = self.href_sources.get(&(link, what)) {
+        break source;
+      }
+
+      // What a chain that comes back here finds.
+      self.href_sources.insert((link, what), None);
+      visited.push(link);
+
+      if what == Inherited::Content && self.has_content(link) {
+        break Some(link);
+      }
+
+      next = target;
+    };
+
+    if source.is_some() {
+      for link in visited {
+        self.href_sources.insert((link, what), source);
+      }
     }
 
-    chain
+    source
   }
 
-  /// The gradient the `href` chain reaches that has stops, none when the chain meets a non-gradient.
-  fn gradient_with_stops(&self, index: usize) -> Option<usize> {
-    for link in self.href_chain(index) {
-      if !self.document.elements[link].kind.is_gradient() {
-        return None;
-      }
-
-      if self.has_child_of_kind(link, SvgElementKind::Stop) {
-        return Some(link);
-      }
+  /// Whether the element at `index` has content for the elements that name it.
+  fn has_content(&self, index: usize) -> bool {
+    match self.document.elements[index].kind {
+      SvgElementKind::Pattern => self.document.children(index).next().is_some(),
+      SvgElementKind::Filter => self.document.element_children(index).next().is_some(),
+      _ => self
+        .document
+        .children(index)
+        .any(|child| self.document.elements[child].kind == SvgElementKind::Stop),
     }
-
-    None
-  }
-
-  fn pattern_with_children(&self, index: usize) -> Option<usize> {
-    for link in self.href_chain(index) {
-      if self.document.elements[link].kind != SvgElementKind::Pattern {
-        return None;
-      }
-
-      if self.document.elements[link].end > link + 1 {
-        return Some(link);
-      }
-    }
-
-    None
-  }
-
-  fn has_child_of_kind(&self, index: usize, kind: SvgElementKind) -> bool {
-    self
-      .document
-      .children(index)
-      .any(|i| self.document.elements[i].kind == kind)
   }
 
   /// The element of the `href` chain that sets the attribute, or the element itself.
-  fn resolve_attr(&self, index: usize, name: &str) -> usize {
+  fn resolve_attr(&mut self, index: usize, name: &'static str) -> usize {
     if self.has_attribute(index, name) {
       return index;
     }
 
-    let kind = self.document.elements[index].kind;
-    let inheritable = |source: SvgElementKind| match kind {
-      SvgElementKind::LinearGradient => match name {
-        "x1" | "y1" | "x2" | "y2" => source == SvgElementKind::LinearGradient,
-        "gradientUnits" | "spreadMethod" | "gradientTransform" => source.is_gradient(),
-        _ => false,
-      },
-      SvgElementKind::RadialGradient => match name {
-        "cx" | "cy" | "r" | "fx" | "fy" | "fr" => source == SvgElementKind::RadialGradient,
-        "gradientUnits" | "spreadMethod" | "gradientTransform" => source.is_gradient(),
-        _ => false,
-      },
-      SvgElementKind::Pattern => source == SvgElementKind::Pattern,
-      SvgElementKind::Filter => source == SvgElementKind::Filter,
-      _ => false,
-    };
-
-    for link in self.href_chain(index) {
-      if !inheritable(self.document.elements[link].kind) {
-        break;
-      }
-
-      if self.has_attribute(link, name) {
-        return link;
-      }
-    }
-
-    index
+    self
+      .href_source(index, Inherited::Attribute(name))
+      .unwrap_or(index)
   }
 
-  pub(super) fn units(&self, index: usize, name: &str, default: Units) -> Units {
-    match self.attribute(self.resolve_attr(index, name), name) {
+  pub(super) fn units(&mut self, index: usize, name: &'static str, default: Units) -> Units {
+    let source = self.resolve_attr(index, name);
+
+    match self.attribute(source, name) {
       Some("userSpaceOnUse") => Units::UserSpaceOnUse,
       Some("objectBoundingBox") => Units::ObjectBoundingBox,
       _ => default,
@@ -387,7 +400,7 @@ impl SvgLayout<'_> {
   pub(super) fn resolve_number(
     &mut self,
     index: usize,
-    name: &str,
+    name: &'static str,
     units: Units,
     scope: &Scope,
     default: Length,
@@ -411,7 +424,7 @@ impl SvgLayout<'_> {
 
   /// The stops the gradient at `index` paints with, its own or those its `href` chain reaches.
   fn gradient_stops(&mut self, index: usize) -> Option<Rc<[SvgGradientStop]>> {
-    let holder = self.gradient_with_stops(index)?;
+    let holder = self.href_source(index, Inherited::Content)?;
 
     if let Some(stops) = self.gradient_stops.get(&holder) {
       return Some(stops.clone());

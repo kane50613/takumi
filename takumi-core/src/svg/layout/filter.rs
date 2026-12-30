@@ -2,7 +2,7 @@
 
 use std::{collections::HashSet, sync::Arc};
 
-use super::{Bounds, Scope, Styled, SvgLayout, Units, image::Placement};
+use super::{Bounds, Scope, Styled, SvgLayout, Units, image::Placement, paint_server::Inherited};
 use crate::{
   filter::{ColorMatrix, ColorMatrixChain, TransferFunction},
   geometry::{Rect, Size},
@@ -252,7 +252,7 @@ impl SvgLayout<'_> {
     scope: &Scope,
     bounding_box: Bounds,
   ) -> Option<Arc<SvgFilter>> {
-    let number = |layout: &mut Self, name: &str, percent: f32| {
+    let number = |layout: &mut Self, name: &'static str, percent: f32| {
       layout.resolve_number(link, name, units, scope, Length::Percentage(percent))
     };
     let mut region = Rect::positive_from_xywh(
@@ -266,26 +266,10 @@ impl SvgLayout<'_> {
       region = region.in_bounding_box(&bounding_box?)?;
     }
 
-    let source = self.filter_with_primitives(link)?;
+    let source = self.href_source(link, Inherited::Content)?;
     let primitives = self.primitives(source, primitive_units, scope, bounding_box, region);
 
     (!primitives.is_empty()).then(|| Arc::new(SvgFilter { region, primitives }))
-  }
-
-  /// The element of the `href` chain of the filter that has primitives, none when the chain meets
-  /// anything but a filter first.
-  fn filter_with_primitives(&self, link: usize) -> Option<usize> {
-    for element in self.href_chain(link) {
-      if self.document.elements[element].kind != SvgElementKind::Filter {
-        return None;
-      }
-
-      if self.document.element_children(element).next().is_some() {
-        return Some(element);
-      }
-    }
-
-    None
   }
 
   fn primitives(

@@ -104,6 +104,15 @@ pub(crate) struct SvgDocument {
 impl SvgDocument {
   /// Parses SVG markup, whose root must be an `svg` element.
   pub(crate) fn parse(markup: &str, warnings: &Warnings) -> Result<Self, ImageError> {
+    Self::parse_nested(markup, 0, warnings)
+  }
+
+  /// Parses the markup of an image that sits in `image_depth` SVG images.
+  fn parse_nested(
+    markup: &str,
+    image_depth: usize,
+    warnings: &Warnings,
+  ) -> Result<Self, ImageError> {
     let dom = parse_svg_image(markup);
     let root = dom
       .document()
@@ -111,18 +120,23 @@ impl SvgDocument {
       .find(|node| matches!(node.data(), NodeData::Element { .. }))
       .ok_or_else(|| ImageError::svg_parse(SvgSizeError::InvalidRoot))?;
 
-    Self::build(root, Markup::Image, warnings)
+    Self::build(root, Markup::Image, image_depth, warnings)
   }
 
   /// The document of an inline `svg` element, every attribute of it and of its descendants kept in
   /// their attribute maps.
   #[cfg(feature = "html-svg-nodes")]
   pub(crate) fn from_element(root: NodeRef<'_>, warnings: &Warnings) -> Result<Self, ImageError> {
-    Self::build(root, Markup::Inline, warnings)
+    Self::build(root, Markup::Inline, 0, warnings)
   }
 
   /// The document of the root element `root`, which must be an `svg` element.
-  fn build(root: NodeRef<'_>, markup: Markup, warnings: &Warnings) -> Result<Self, ImageError> {
+  fn build(
+    root: NodeRef<'_>,
+    markup: Markup,
+    image_depth: usize,
+    warnings: &Warnings,
+  ) -> Result<Self, ImageError> {
     if markup.element(root) != Some(("svg", true)) {
       return Err(ImageError::svg_parse(SvgSizeError::InvalidRoot));
     }
@@ -150,7 +164,8 @@ impl SvgDocument {
       size,
     };
 
-    document.canvas = layout::SvgLayout::canvas_size(&document, SvgHost::black(warnings));
+    document.canvas =
+      layout::SvgLayout::canvas_size(&document, SvgHost::black(warnings), image_depth);
 
     Ok(document)
   }

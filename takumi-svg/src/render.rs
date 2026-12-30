@@ -913,4 +913,40 @@ mod tests {
       assert!(svg.contains(&format!(r#"href="{url}""#)));
     }
   }
+
+  /// `count` boxes side by side, each filtering what is behind it.
+  fn backdrops(count: usize) -> String {
+    let fonts = Fonts::default();
+    let html = "<div style='position:absolute;width:8px;height:8px;background:white;backdrop-filter:invert(1)'></div>".repeat(count);
+    let node = takumi_core::html::from_html(&html, Default::default()).expect("parses");
+
+    render(
+      RenderOptions::builder()
+        .node(node)
+        .viewport(Viewport::new((8, 8)))
+        .fonts(&fonts)
+        .build(),
+    )
+    .expect("renders")
+  }
+
+  /// What lies behind a backdrop is written once and used by id, so every box adds the same.
+  #[test]
+  fn backdrops_share_what_lies_behind_them() {
+    let svg = backdrops(256);
+    let twice = backdrops(512);
+
+    assert_tags_close(&svg);
+    assert!(
+      twice.len() < svg.len() * 5 / 2,
+      "{} then {}",
+      svg.len(),
+      twice.len()
+    );
+    for used in svg.split("<use href=\"#").skip(1) {
+      let id = used.split('"').next().unwrap_or_default();
+
+      assert_eq!(svg.matches(&format!("id=\"{id}\"")).count(), 1, "{id}");
+    }
+  }
 }

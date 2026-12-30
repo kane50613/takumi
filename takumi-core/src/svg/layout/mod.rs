@@ -26,7 +26,7 @@ use self::{
   image::ImageContent,
   ops::{OpList, bound_layers, is_identity},
   paint::ContextPaints,
-  paint_server::Server,
+  paint_server::{Inherited, Server},
   view_box::PreserveAspectRatio,
 };
 use super::{
@@ -129,6 +129,8 @@ pub(super) struct SvgLayout<'a> {
   draw_filter_images: bool,
   /// The paint servers laid out, by element and the viewport their percentages resolved against.
   servers: FxHashMap<(usize, [u32; 4]), Rc<Server>>,
+  /// Which element of its `href` chain hands an element what it lacks, none where the chain has none.
+  href_sources: FxHashMap<(usize, Inherited), Option<usize>>,
   /// The stops of the gradients laid out so far, by the element that holds them.
   gradient_stops: FxHashMap<usize, Rc<[SvgGradientStop]>>,
   /// The images decoded so far by the element that names them.
@@ -148,6 +150,8 @@ pub(super) struct SvgLayout<'a> {
   synthesizes_view_box: bool,
   /// How many SVG images the one being laid out sits in.
   image_depth: usize,
+  /// Whether only the [`Self::extent`] is asked for, which nothing inside an image reaches.
+  measures: bool,
   /// How many more element instances may be laid out.
   budget: Budget,
   fonts: Option<&'a FontsSnapshot>,
@@ -188,12 +192,14 @@ impl<'a> SvgLayout<'a> {
       #[cfg(feature = "svg-raster")]
       draw_filter_images: true,
       servers: FxHashMap::default(),
+      href_sources: FxHashMap::default(),
       gradient_stops: FxHashMap::default(),
       images: FxHashMap::default(),
       text_paths: FxHashMap::default(),
       position_lists: FxHashMap::default(),
       active: Vec::new(),
       image_depth,
+      measures: false,
       budget: Budget::default(),
       fonts: host.fonts(),
       inherits_color: !matches!(
@@ -359,7 +365,11 @@ impl<'a> SvgLayout<'a> {
   }
 
   /// Only a relative dimension without a viewBox needs the bounds of the content.
-  pub(super) fn canvas_size(document: &'a SvgDocument, host: SvgHost<'a>) -> Size<f32> {
+  pub(super) fn canvas_size(
+    document: &'a SvgDocument,
+    host: SvgHost<'a>,
+    image_depth: usize,
+  ) -> Size<f32> {
     let declared = document.declared_size();
     let relative = |name| {
       document
@@ -377,8 +387,9 @@ impl<'a> SvgLayout<'a> {
     {
       return declared;
     }
-    let mut layout = Self::new(document, host, declared);
+    let mut layout = Self::nested(document, host, declared, image_depth);
 
+    layout.measures = true;
     layout
       .layout_root()
       .and(layout.extent)

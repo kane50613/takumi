@@ -4,7 +4,7 @@
 //! Running the primitives of a filter on a layer. The structure is resvg's `filter/mod.rs`, with
 //! Blink's `FilterEffect` in `filter_effect.cc` as the model for what each primitive reads.
 
-use std::{f32::consts::SQRT_2, ops::Range, rc::Rc};
+use std::{collections::HashMap, f32::consts::SQRT_2, ops::Range, rc::Rc};
 
 use crate::{
   blend::unorm_to_byte,
@@ -127,9 +127,14 @@ impl Image {
   }
 }
 
-struct FilterResult<'a> {
-  name: &'a str,
-  image: Image,
+const GRAPHIC: usize = 0;
+const ALPHA: usize = 1;
+const FIRST_RESULT: usize = 2;
+
+#[derive(Clone, Default)]
+struct Slot {
+  readers: usize,
+  image: Option<Image>,
 }
 
 /// What running a filter keeps between its primitives.
@@ -140,12 +145,8 @@ struct Run<'a> {
   size: Size<u32>,
   /// The whole filter region in the pixels of the layer.
   filter_bounds: IntRect,
-  /// The layer and its alpha, kept until the last primitive that reads them.
-  source_graphic: Option<Image>,
-  source_alpha: Option<Image>,
-  results: Vec<FilterResult<'a>>,
-  /// The primitives after the one running.
-  later: &'a [Primitive],
+  slots: Vec<Slot>,
+  live_bytes: u64,
   room: LayerRoom<'a>,
 }
 
@@ -187,44 +188,79 @@ fn run(filter: &SvgFilter, transform: Affine, source: Pixmap, room: LayerRoom) -
     .region
     .transformed(transform)
     .and_then(pixel_bounds)?;
-  let graphic = Image::new(source, ColorSpace::Srgb);
-
-  let alpha = filter
-    .primitives
-    .iter()
-    .any(|primitive| primitive.kind.inputs().contains(&&Input::SourceAlpha))
-    .then(|| graphic.alpha());
+  let output = filter.primitives.len().checked_sub(1)? + FIRST_RESULT;
+  let (inputs, slots) = plan(&filter.primitives, output);
   let mut run = Run {
     transform,
     size,
     filter_bounds,
-    source_graphic: Some(graphic),
-    source_alpha: alpha,
-    results: Vec::new(),
-    later: &filter.primitives,
+    slots,
+    live_bytes: 0,
     room,
   };
+  let graphic = Image::new(source, ColorSpace::Srgb);
+  if run.slots[ALPHA].readers != 0 {
+    run.store(ALPHA, graphic.alpha());
+  }
+  if run.slots[GRAPHIC].readers != 0 {
+    run.store(GRAPHIC, graphic);
+  } else {
+    drop(graphic);
+  }
 
-  for (index, primitive) in filter.primitives.iter().enumerate() {
-    run.later = &filter.primitives[index + 1..];
+  for (index, (primitive, inputs)) in filter.primitives.iter().zip(inputs).enumerate() {
+    let slot = index + FIRST_RESULT;
+    if run.slots[slot].readers == 0 {
+      continue;
+    }
 
     room.spend(area(size) * passes(&primitive.kind))?;
 
-    let image = run.primitive(primitive)?;
+    let image = run.primitive(primitive, &inputs)?;
+    run.store(slot, image);
 
-    run.results.push(FilterResult {
-      name: &primitive.result,
-      image,
-    });
-
-    run.release(true);
-
-    if run.live_bytes() > MAX_LIVE_BYTES {
+    if run.live_bytes > MAX_LIVE_BYTES {
       return None;
     }
   }
 
-  Some(run.results.pop()?.image.into_color_space(ColorSpace::Srgb))
+  Some(run.input(Some(output))?.into_color_space(ColorSpace::Srgb))
+}
+
+fn plan(primitives: &[Primitive], output: usize) -> (Vec<Vec<Option<usize>>>, Vec<Slot>) {
+  let mut names = HashMap::new();
+  let inputs: Vec<Vec<Option<usize>>> = primitives
+    .iter()
+    .enumerate()
+    .map(|(index, primitive)| {
+      let inputs = primitive
+        .kind
+        .inputs()
+        .into_iter()
+        .map(|input| match input {
+          Input::SourceGraphic => Some(GRAPHIC),
+          Input::SourceAlpha => Some(ALPHA),
+          Input::Reference(name) => names.get(name.as_str()).copied(),
+        })
+        .collect();
+
+      names.insert(primitive.result.as_str(), index + FIRST_RESULT);
+      inputs
+    })
+    .collect();
+
+  let mut slots = vec![Slot::default(); output + 1];
+  slots[output].readers = 1;
+
+  for (index, inputs) in inputs.iter().enumerate().rev() {
+    if slots[index + FIRST_RESULT].readers != 0 {
+      for &input in inputs.iter().flatten() {
+        slots[input].readers += 1;
+      }
+    }
+  }
+
+  (inputs, slots)
 }
 
 /// Applies the filter to a premultiplied RGBA layer in place, the reference box its user space
@@ -259,29 +295,22 @@ pub(crate) fn apply_to_layer(
 const MAX_LIVE_BYTES: u64 = MAX_RASTER_PIXELS * 4;
 
 impl Run<'_> {
-  /// The bytes of the pixmaps the run keeps.
-  fn live_bytes(&self) -> u64 {
-    self
-      .results
-      .iter()
-      .map(|result| &result.image)
-      .chain(&self.source_graphic)
-      .chain(&self.source_alpha)
-      .map(|image| image.pixmap.data().len() as u64)
-      .sum()
+  fn store(&mut self, slot: usize, image: Image) {
+    self.live_bytes += image.pixmap.data().len() as u64;
+    self.slots[slot].image = Some(image);
   }
 
   /// Runs one primitive over its subregion, cutting its result to the subregion within the filter
   /// region, Blink's `FilterEffect::GetCropRect`. A crop that covers nothing leaves a
   /// transparent result.
-  fn primitive(&mut self, primitive: &Primitive) -> Option<Image> {
+  fn primitive(&mut self, primitive: &Primitive, inputs: &[Option<usize>]) -> Option<Image> {
     let subregion = primitive
       .subregion
       .transformed(self.transform)
       .and_then(pixel_bounds)?;
     let mut image = match subregion.intersection(&self.filter_bounds) {
       Some(crop) => {
-        let image = self.apply_kind(primitive, subregion)?;
+        let image = self.apply_kind(primitive, subregion, inputs)?;
 
         if IntRect::from_size(0, 0, self.size.width, self.size.height) == crop {
           image
@@ -293,7 +322,12 @@ impl Run<'_> {
           Image::new(pixmap, color_space)
         }
       }
-      None => Image::new(self.blank()?, primitive.color_space),
+      None => {
+        for &input in inputs {
+          self.input(input);
+        }
+        Image::new(self.blank()?, primitive.color_space)
+      }
     };
 
     image.region = subregion;
@@ -301,39 +335,12 @@ impl Run<'_> {
     Some(image)
   }
 
-  /// Drops the results no later primitive reads, so a last reader takes its pixels without a copy.
-  fn release(&mut self, keep_last: bool) {
-    let last = self.results.len().saturating_sub(1);
-    let later = self.later;
-    let mut index = 0;
-    let read_later = |input: &Input| {
-      later
-        .iter()
-        .any(|primitive| primitive.kind.inputs().contains(&input))
-    };
-
-    if !read_later(&Input::SourceGraphic) {
-      self.source_graphic = None;
-    }
-    if !read_later(&Input::SourceAlpha) {
-      self.source_alpha = None;
-    }
-
-    self.results.retain(|result| {
-      index += 1;
-
-      (keep_last && index - 1 == last)
-        || later.iter().any(|primitive| {
-          primitive
-            .kind
-            .inputs()
-            .iter()
-            .any(|input| input.names(result.name))
-        })
-    });
-  }
-
-  fn apply_kind(&mut self, primitive: &Primitive, subregion: IntRect) -> Option<Image> {
+  fn apply_kind(
+    &mut self,
+    primitive: &Primitive,
+    subregion: IntRect,
+    inputs: &[Option<usize>],
+  ) -> Option<Image> {
     let space = primitive.color_space;
     // The part of the result that the subregion keeps, which is all that pointwise primitives run on.
     let window = self.window(subregion);
@@ -343,28 +350,19 @@ impl Run<'_> {
       primitive.kind,
       Kind::ColorMatrix { .. } | Kind::ComponentTransfer { .. }
     );
-    // A merge can name any number of inputs, so it reads one at a time from the kept results.
-    let merge = matches!(primitive.kind, Kind::Merge { .. });
-    let names = if merge {
+    let prepared = if matches!(primitive.kind, Kind::Merge { .. }) {
       Vec::new()
     } else {
-      primitive.kind.inputs()
+      inputs
+        .iter()
+        .map(|&slot| self.input(slot))
+        .collect::<Option<Vec<_>>>()?
     };
-    let mut inputs = names
+    let mut prepared = prepared
       .into_iter()
-      .map(|input| {
-        let image = self.input(input)?;
+      .map(|image| if deferred { image } else { image.resolved() });
 
-        Some(if deferred { image } else { image.resolved() })
-      })
-      .collect::<Option<Vec<_>>>()?
-      .into_iter();
-
-    if !merge {
-      self.release(false);
-    }
-
-    let mut next = || inputs.next();
+    let mut next = || prepared.next();
     let pixmap = match &primitive.kind {
       // `FEBlend` in `fe_blend.cc`.
       Kind::Blend { mode, .. } => {
@@ -452,13 +450,12 @@ impl Run<'_> {
           pixmap
         }
       }
-      // `FEMerge` in `fe_merge.cc`.
+      // `FEMerge` in `fe_merge.cc` reads each input in order.
       Kind::Merge { .. } => {
         let mut pixmap = self.blank()?;
 
-        for input in primitive.kind.inputs() {
-          let input = self.input(input)?.into_color_space(space);
-
+        for &slot in inputs {
+          let input = self.input(slot)?.into_color_space(space);
           draw(&mut pixmap, input.view(), Point::ZERO, BlendMode::Normal);
         }
         pixmap
@@ -587,25 +584,16 @@ impl Run<'_> {
     Some(Image::new(pixmap, space))
   }
 
-  fn input(&self, input: &Input) -> Option<Image> {
-    let image = match input {
-      Input::SourceGraphic => self.source_graphic.clone(),
-      Input::SourceAlpha => self.source_alpha.clone(),
-      Input::Reference(name) => self
-        .results
-        .iter()
-        .rev()
-        .find(|result| result.name == name)
-        .map(|result| result.image.clone()),
-    }?;
-
-    debug_assert_eq!(
-      image.pixmap.size(),
-      self.size,
-      "an input is as large as the layer"
-    );
-
-    Some(image)
+  fn input(&mut self, index: Option<usize>) -> Option<Image> {
+    let slot = &mut self.slots[index?];
+    slot.readers -= 1;
+    if slot.readers == 0 {
+      let image = slot.image.take()?;
+      self.live_bytes -= image.pixmap.data().len() as u64;
+      Some(image)
+    } else {
+      slot.image.clone()
+    }
   }
 
   /// A pointwise primitive, deferred on `input` when its `window` covers the layer.
@@ -855,6 +843,43 @@ fn pixel_bounds(bounds: Rect<f32>) -> Option<IntRect> {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn only_the_latest_matching_result_is_drawn() {
+    let size = Size::new(1, 1);
+    let region = Rect::from_xywh(0.0, 0.0, 1.0, 1.0).unwrap();
+    let flood = |color| Primitive {
+      subregion: region,
+      color_space: ColorSpace::Srgb,
+      result: String::from("flood"),
+      kind: Kind::Flood {
+        color: Color(color),
+        opacity: 1.0,
+      },
+    };
+    let merge = Primitive {
+      subregion: region,
+      color_space: ColorSpace::Srgb,
+      result: String::from("output"),
+      kind: Kind::Merge {
+        inputs: vec![Input::Reference(String::from("flood")); 2],
+      },
+    };
+    let filter = SvgFilter {
+      region,
+      primitives: vec![flood([0, 0, 255, 255]), flood([255, 0, 0, 255]), merge],
+    };
+    let budget = PixelBudget::new(3);
+    let output = run(
+      &filter,
+      Affine::IDENTITY,
+      Pixmap::new(size).unwrap(),
+      LayerRoom::new(&budget),
+    )
+    .unwrap();
+
+    assert_eq!(output.pixmap.pixels(), &[[255, 0, 0, 255]]);
+  }
 
   #[test]
   fn a_region_past_the_i32_range_keeps_the_pixels_it_covers() {

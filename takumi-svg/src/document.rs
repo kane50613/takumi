@@ -1,6 +1,6 @@
 //! The SVG text, written element by element.
 
-use std::{fmt::NumBuffer, mem, rc::Rc};
+use std::{fmt::NumBuffer, mem, ops::Range, rc::Rc};
 
 use rustc_hash::FxHashMap;
 use takumi_core::{
@@ -12,6 +12,9 @@ use takumi_core::{
 };
 
 use crate::{Frame, GlyphStroke, GradientStop, ImageKey, Rgba};
+
+/// What the ids of drawings that are used again start with.
+const DRAWING: &str = "bd";
 
 /// An attribute's value.
 #[derive(Clone, Copy)]
@@ -36,6 +39,8 @@ struct OpenElement {
   name: &'static str,
   /// What it maps its content onto the root by.
   transform: Affine,
+  /// Its start tag in the text, valid until the next write, since what is written can still move.
+  tag: Range<usize>,
 }
 
 /// An SVG document built incrementally: gradients and filters written where defined, glyph and
@@ -44,8 +49,9 @@ pub(crate) struct SvgDocument {
   pub(crate) out: String,
   /// The elements around what is written next, innermost last.
   open: Vec<OpenElement>,
-  /// The element whose start tag is being written.
+  /// The element whose start tag is being written, and where that starts.
   name: &'static str,
+  tag_start: usize,
   pub(crate) should_line_break: bool,
   next_id: u32,
   /// Interned glyph outlines in glyph space, emitted as `<defs>` by [`Self::finish`].
@@ -74,6 +80,7 @@ impl SvgDocument {
       out: String::with_capacity(4096),
       open: Vec::new(),
       name: "svg",
+      tag_start: 0,
       should_line_break: false,
       next_id: 0,
       glyph_defs: Vec::new(),
@@ -122,6 +129,7 @@ impl SvgDocument {
   pub(crate) fn start_tag(&mut self, name: &'static str) {
     self.line_break();
     self.name = name;
+    self.tag_start = self.out.len();
     self.out.push('<');
     self.out.push_str(name);
   }
@@ -137,6 +145,7 @@ impl SvgDocument {
     self.open.push(OpenElement {
       name: self.name,
       transform,
+      tag: self.tag_start..self.out.len(),
     });
     self.should_line_break = true;
   }
@@ -144,6 +153,66 @@ impl SvgDocument {
   pub(crate) fn finish_empty_tag(&mut self) {
     self.out.push_str("/>");
     self.should_line_break = true;
+  }
+
+  /// The start tags of the elements opened since the document was `depth` deep.
+  pub(crate) fn start_tags(&self, depth: usize) -> impl Iterator<Item = &str> {
+    self.open[depth..]
+      .iter()
+      .map(|element| &self.out[element.tag.clone()])
+  }
+
+  /// Where the content of the innermost element starts, or what is written next when nothing was
+  /// opened since the document was `depth` deep.
+  pub(crate) fn content_start(&self, depth: usize) -> usize {
+    self.open[depth..]
+      .last()
+      .map_or(self.out.len(), |element| element.tag.end)
+  }
+
+  /// Opens a `<g>` with the start tag `tag` of one written before.
+  pub(crate) fn open_again(&mut self, tag: &str) {
+    self.start_tag("g");
+    self.out.truncate(self.tag_start);
+    self.out.push_str(tag.strip_suffix('>').unwrap_or(tag));
+    self.finish_open_tag();
+  }
+
+  /// Writes what `draw` draws as a `<g>` that only [`Self::use_drawing`] shows, and returns its id.
+  pub(crate) fn define_drawing(&mut self, draw: impl FnOnce(&mut Self)) -> u32 {
+    let id = self.next_drawing_id();
+
+    self.open("defs", &[]);
+    self.open("g", &[("id", Value::Id(DRAWING, id))]);
+    draw(self);
+    self.close();
+    self.close();
+    id
+  }
+
+  /// Gives what `drawn` in the text holds an id, writing it to `text` in a `<g>` of its own.
+  pub(crate) fn name_drawing(&mut self, drawn: Range<usize>, text: &mut String) -> u32 {
+    let id = self.next_drawing_id();
+
+    text.push_str("\n<g id=\"");
+    text.push_str(DRAWING);
+    text.push_str(id.format_into(&mut NumBuffer::new()));
+    text.push_str("\">");
+    text.push_str(&self.out[drawn]);
+    text.push_str("\n</g>");
+    id
+  }
+
+  fn next_drawing_id(&mut self) -> u32 {
+    let id = self.next_id;
+
+    self.next_id += 1;
+    id
+  }
+
+  /// Draws the drawing `id` names once more.
+  pub(crate) fn use_drawing(&mut self, id: u32) {
+    self.empty("use", &[("href", Value::Id("#bd", id))]);
   }
 
   /// Opens a `name` element with `attributes`.

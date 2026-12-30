@@ -7,7 +7,7 @@ use crate::{
   geometry::{Point, Rect},
   resources::{
     font::{Fonts, FontsSnapshot},
-    image::{SvgFill, SvgOp, SvgOpPaint},
+    image::{SvgFill, SvgOp, SvgOpPaint, to_data_url},
   },
   style::Color,
 };
@@ -306,6 +306,25 @@ fn an_image_used_ten_thousand_times_is_decoded_once() {
   assert_eq!(images, 10_000);
 }
 
+/// An image without a size takes the one of the document it shows, which holds the next image.
+#[test]
+fn images_nested_without_sizes_are_measured_once_each() {
+  let mut markup = String::from("<svg><rect width='7' height='5'/></svg>");
+
+  for _ in 0..24 {
+    markup = format!(
+      "<svg><image href='{}'/><rect width='7' height='5'/></svg>",
+      to_data_url("image/svg+xml", markup.as_bytes())
+    );
+  }
+
+  let warnings = Warnings::empty();
+  let document = SvgDocument::parse(&markup, &warnings).expect("an SVG document");
+
+  assert_eq!(document.canvas_size(), (7.0, 5.0));
+  assert_eq!(draw_count(&document_ops(&markup, None)), 9);
+}
+
 #[test]
 fn deeply_nested_groups_do_not_overflow_the_stack() {
   let depth = 500;
@@ -343,6 +362,39 @@ fn a_filter_that_names_nothing_hides_the_element_and_none_leaves_it() {
 
   assert_eq!(draw_count(&missing), 0);
   assert_eq!((draw_count(&none), filter_count(&none)), (1, 0));
+}
+
+/// Every filter of a chain that comes back to its middle takes the primitive and the units its end
+/// sets, whichever the document draws with first.
+#[cfg(feature = "svg-raster")]
+#[test]
+fn a_chain_of_filters_hands_its_end_to_every_filter_in_it() {
+  let mut body = String::from(
+    r##"<filter id="f0" href="#f1"/><filter id="f3000" filterUnits="userSpaceOnUse" x="3" y="4" width="5" height="6" href="#f1500"><feFlood/></filter>"##,
+  );
+
+  for link in 1..3000 {
+    let _ = write!(body, r##"<filter id="f{link}" href="#f{}"/>"##, link + 1);
+  }
+  for link in (0..=3000).rev() {
+    let _ = write!(
+      body,
+      r##"<rect width="1" height="1" filter="url(#f{link})"/>"##
+    );
+  }
+
+  let regions: Vec<_> = ops(&body)
+    .into_iter()
+    .filter_map(|op| match op {
+      SvgOp::PushFilter(filters) => filters.region(),
+      _ => None,
+    })
+    .collect();
+
+  assert_eq!(regions.len(), 3001);
+  assert!(regions.iter().all(
+    |region| (region.left, region.top, region.width(), region.height()) == (3.0, 4.0, 5.0, 6.0)
+  ));
 }
 
 #[test]

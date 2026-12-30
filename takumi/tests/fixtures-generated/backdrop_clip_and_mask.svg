@@ -1,26 +1,28 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="600" height="320" viewBox="0 0 600 320">
+<g id="bd2">
   <linearGradient id="lg0" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="600" y2="0">
     <stop offset="0" stop-color="#ef4444"/>
     <stop offset="1" stop-color="#3b82f6"/>
   </linearGradient>
   <rect x="0" y="0" width="600" height="320" fill="url(#lg0)"/>
+</g>
   <clipPath id="cp1">
     <ellipse cx="300" cy="160" rx="137.674" ry="137.674"/>
   </clipPath>
   <g clip-path="url(#cp1)">
-    <clipPath id="cp2">
+    <clipPath id="cp3">
       <path d="M120 40h360v240h-360v-240Z"/>
     </clipPath>
-    <g clip-path="url(#cp2)">
-      <mask id="mk3" maskUnits="userSpaceOnUse" style="mask-type:alpha" x="0" y="0" width="600" height="320">
-        <linearGradient id="lg4" gradientUnits="userSpaceOnUse" x1="120" y1="40" x2="480" y2="40">
+    <g clip-path="url(#cp3)">
+      <mask id="mk4" maskUnits="userSpaceOnUse" style="mask-type:alpha" x="0" y="0" width="600" height="320">
+        <linearGradient id="lg5" gradientUnits="userSpaceOnUse" x1="120" y1="40" x2="480" y2="40">
           <stop offset="0" stop-color="#000"/>
           <stop offset="1" stop-color="#000" stop-opacity="0"/>
         </linearGradient>
-        <rect x="120" y="40" width="360" height="240" fill="url(#lg4)"/>
+        <rect x="120" y="40" width="360" height="240" fill="url(#lg5)"/>
       </mask>
-      <g mask="url(#mk3)">
-        <filter id="ft5" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB">
+      <g mask="url(#mk4)">
+        <filter id="ft6" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB">
           <feComponentTransfer in="SourceGraphic" result="f0">
             <feFuncR type="table" tableValues="1 0"/>
             <feFuncG type="table" tableValues="1 0"/>
@@ -30,20 +32,17 @@
             <feFuncA type="discrete" tableValues="1"/>
           </feComponentTransfer>
         </filter>
-        <g filter="url(#ft5)">
-          <clipPath id="cp6">
+        <g filter="url(#ft6)">
+          <clipPath id="cp7">
             <path d="M120 40h360v240h-360v-240Z"/>
           </clipPath>
-          <g clip-path="url(#cp6)">
-            <linearGradient id="lg7" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="600" y2="0">
-              <stop offset="0" stop-color="#ef4444"/>
-              <stop offset="1" stop-color="#3b82f6"/>
-            </linearGradient>
-            <rect x="0" y="0" width="600" height="320" fill="url(#lg7)"/>
+          <g clip-path="url(#cp7)">
+            <use href="#bd2"/>
           </g>
         </g>
       </g>
     </g>
+<g id="bd10">
     <mask id="mk8" maskUnits="userSpaceOnUse" style="mask-type:alpha" x="0" y="0" width="600" height="320">
       <linearGradient id="lg9" gradientUnits="userSpaceOnUse" x1="120" y1="40" x2="480" y2="40">
         <stop offset="0" stop-color="#000"/>
@@ -53,5 +52,19 @@
     </mask>
     <g mask="url(#mk8)">
     </g>
+</g>
+    <defs>
+      <g id="bd11">
+        <g clip-path="url(#cp1)">
+          <use href="#bd10"/>
+        </g>
+      </g>
+    </defs>
   </g>
+  <defs>
+    <g id="bd12">
+      <use href="#bd2"/>
+      <use href="#bd11"/>
+    </g>
+  </defs>
 </svg>
