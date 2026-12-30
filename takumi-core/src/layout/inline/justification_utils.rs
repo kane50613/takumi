@@ -7,10 +7,7 @@ use super::{
   inline_item::InlineItemType, inline_item_result::InlineItemResult, line_info::LineInfo,
 };
 use crate::{
-  fonts::shaping::{
-    shape_result_spacing::{ExpansionSetup, ShapeResultSpacing},
-    shape_result_view::ShapeResultView,
-  },
+  fonts::shaping::shape_result_spacing::{ExpansionSetup, ShapeResultSpacing},
   layout_unit::{FixedPoint, InlineLayoutUnit, LayoutUnit, TextRunLayoutUnit},
   style::{Direction as TextDirection, TextJustify},
   text::character::OBJECT_REPLACEMENT_CHARACTER,
@@ -41,10 +38,9 @@ fn setup_item_justification_opportunity(
   let method = text_justify(item_result);
 
   if let Some(shape_result) = &item_result.shape_result {
-    let start_index = shape_result.start_index() as usize;
-    let end_index = (shape_result.end_index() as usize).min(end_offset);
+    let end = shape_result.range.end.min(end_offset);
 
-    spacing_setup.count_opportunities(method, &text[start_index..end_index], base_direction);
+    spacing_setup.count_opportunities(method, &text[shape_result.range.start..end], base_direction);
   } else if item_result.item.item_type == InlineItemType::AtomicInline {
     spacing_setup.count_opportunity(method, OBJECT_REPLACEMENT_CHARACTER);
   }
@@ -110,15 +106,14 @@ fn justify_results(
 
     let method = text_justify(item_result);
 
-    if let Some(shape_result) = &item_result.shape_result {
-      let mut shape_result = shape_result.create_shape_result();
-      let text_start_offset = item_result.start_offset() as i32 - shape_result.start_index as i32;
+    if let Some(shape_result) = &mut item_result.shape_result {
+      let shape_result = Rc::make_mut(shape_result);
 
-      last_glyph_spacing = shape_result.apply_expansion(method, spacing, text_start_offset);
-      item_result.inline_size = shape_result.snapped_width() + item_result.hyphen_inline_size();
-      item_result.shape_result = Some(Rc::new(ShapeResultView::create_from_result(&Rc::new(
-        shape_result,
-      ))));
+      last_glyph_spacing = shape_result.apply_expansion(method, spacing);
+
+      let inline_size = shape_result.snapped_width();
+
+      item_result.inline_size = inline_size + item_result.hyphen_inline_size();
     } else if item_result.item.item_type == InlineItemType::AtomicInline {
       let (spacing_before, spacing_after) =
         spacing.compute_expansion_for(method, OBJECT_REPLACEMENT_CHARACTER);

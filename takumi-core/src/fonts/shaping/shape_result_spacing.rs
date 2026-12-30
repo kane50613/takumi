@@ -307,7 +307,7 @@ mod tests {
 
     assert!(spacing.set_spacing_from(2.0, 0.0));
 
-    result.apply_spacing(&mut spacing, 0);
+    result.apply_spacing(&mut spacing);
 
     assert_eq!(result.width(), width + 6.0);
     assert!(spacing.is_letter_spacing_applied);
@@ -322,7 +322,7 @@ mod tests {
     let mut spacing = ShapeResultSpacing::new(text, false);
 
     spacing.set_spacing_from(0.0, 5.0);
-    result.apply_spacing(&mut spacing, 0);
+    result.apply_spacing(&mut spacing);
 
     assert_eq!(result.width(), width + 5.0);
   }
@@ -342,7 +342,7 @@ mod tests {
     // The trailing space is no opportunity without trailing expansion.
     assert_eq!(spacing.expansion_opportunity_count, 2);
 
-    result.apply_expansion(TextJustify::Auto, &mut spacing, 0);
+    result.apply_expansion(TextJustify::Auto, &mut spacing);
 
     assert_eq!(result.width(), width + 10.0);
   }

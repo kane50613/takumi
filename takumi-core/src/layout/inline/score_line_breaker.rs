@@ -268,18 +268,9 @@ impl LineBreakCandidates {
       return;
     }
 
-    shape_result.ensure_position_data();
-
     // The item's positions, counted from the paragraph's start.
-    let sign = if shape_result.is_ltr() { 1.0 } else { -1.0 };
-    let visual_position = |offset: usize| {
-      sign
-        * shape_result
-          .cached_position_for_offset(offset as u32 - shape_result.start_index)
-          .to_float()
-    };
-    let base = self.position - visual_position(start);
-    let position = |offset: usize| base + visual_position(offset);
+    let base = self.position - shape_result.position(start).to_float();
+    let position = |offset: usize| base + shape_result.position(offset).to_float();
     let spaces = &text[start..end];
     let spaces = spaces.len() - spaces.trim_start_matches(is_breakable_space).len();
 
@@ -343,7 +334,7 @@ impl LineBreakCandidates {
       let word = text[start..next].trim_end_matches(is_breakable_space);
       let word_end = start + word.len();
       let safe_end = if can_break {
-        (shape_result.cached_previous_safe_to_break_offset(word_end as u32) as usize).max(start)
+        shape_result.previous_safe_to_break(word_end).max(start)
       } else {
         word_end
       };
@@ -366,7 +357,7 @@ impl LineBreakCandidates {
             HyphenResult::inline_size,
           );
 
-          sign * inline_size.to_float()
+          inline_size.to_float()
         });
       }
 

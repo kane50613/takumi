@@ -13,7 +13,6 @@ use crate::{
   fonts::shaping::{
     harfbuzz_shaper::HarfBuzzShaper,
     shape_result_spacing::ShapeResultSpacing,
-    shape_result_view::ShapeResultView,
     shaping_line_breaker::{ShapedLine, ShapingLineBreaker},
   },
   layout::inline::{inline_item::CollapseType, inline_node_data::InlineNodeData},
@@ -52,9 +51,9 @@ fn paints_end(item: &InlineItem<'_>) -> bool {
 }
 
 /// A cut of `item`'s shape, and the width it takes on the line.
-fn set_shape(result: &mut InlineItemResult<'_, '_>, view: ShapeResultView) {
-  result.inline_size = view.snapped_width().clamp_negative_to_zero();
-  result.shape_result = Some(Rc::new(view));
+fn set_shape(result: &mut InlineItemResult<'_, '_>, shape: ShapeResult) {
+  result.inline_size = shape.snapped_width().clamp_negative_to_zero();
+  result.shape_result = Some(Rc::new(shape));
 }
 
 /// Blink's `ShapeText`: shapes `start..end` of the item again, with its spacing.
@@ -63,13 +62,9 @@ pub(in crate::layout::inline) fn shape_text(
   item: &InlineItem<'_>,
   start: usize,
   end: usize,
-) -> Rc<ShapeResult> {
+) -> ShapeResult {
   let Some(object) = item.layout_object else {
-    return Rc::new(ShapeResult::new(
-      start as u32,
-      (end - start) as u32,
-      item.direction(),
-    ));
+    return ShapeResult::new(start..end, item.direction());
   };
   let text = &items_data.text_content;
   let shaper = HarfBuzzShaper::new(text);
@@ -96,10 +91,10 @@ pub(in crate::layout::inline) fn shape_text(
     font.description.letter_spacing,
     font.description.word_spacing,
   ) {
-    shape_result.apply_spacing(&mut spacing, 0);
+    shape_result.apply_spacing(&mut spacing);
   }
 
-  Rc::new(shape_result)
+  shape_result
 }
 
 impl<'a, 'c> LineBreaker<'a, '_, 'c> {
@@ -164,14 +159,7 @@ impl<'a, 'c> LineBreaker<'a, '_, 'c> {
     let index = self.line.results.len() - 1;
     let result = &mut self.line.results[index];
 
-    set_shape(
-      result,
-      ShapeResultView::create_from_result_range(
-        shape_result,
-        result.start_offset() as u32,
-        result.end_offset() as u32,
-      ),
-    );
+    set_shape(result, shape_result.slice(result.text_offset.clone()));
     self.position += result.inline_size;
     self.trailing_whitespace = WhitespaceState::Unknown;
     self.move_to_next_of(item);
@@ -415,11 +403,10 @@ impl<'a, 'c> LineBreaker<'a, '_, 'c> {
     else {
       return false;
     };
-    let view =
-      ShapeResultView::create_from_result_range(shape_result, start as u32, break_offset as u32);
+    let shape = shape_result.slice(start..break_offset);
     let result = &mut self.line.results[index];
 
-    set_shape(result, view);
+    set_shape(result, shape);
     result.text_offset.end = break_offset;
     result.can_break_after = true;
     true
@@ -463,6 +450,7 @@ impl<'a, 'c> LineBreaker<'a, '_, 'c> {
       .map(|style| style.inherited_data.white_space_collapse)
       .unwrap_or_default();
     let limit = (item_end + 1).min(text.len());
+    let mut position = shape_result.positions_in_order();
     let mut widest = LayoutUnit::ZERO;
     let mut hyphen_inline_size = None;
     let mut start = first;
@@ -498,15 +486,14 @@ impl<'a, 'c> LineBreaker<'a, '_, 'c> {
       };
 
       if word_end > start {
-        let is_whole = shape_result.is_ltr()
+        let is_whole = !shape_result.is_rtl()
           && shape_result.is_start_safe_to_break()
           && start == item.start_offset()
           && word_end == item_end;
         let mut width = if is_whole {
           shape_result.snapped_width()
         } else {
-          shape_result.ensure_position_data();
-          shape_result.cached_width(start as u32, word_end as u32)
+          -position(start) + position(word_end)
         };
 
         if can_break_after
@@ -556,35 +543,31 @@ impl<'a, 'c> LineBreaker<'a, '_, 'c> {
     true
   }
 
-  /// Blink's `TruncateLineEndResult`: `view` from `result`'s start to `end`, shaped again there
+  /// Blink's `TruncateLineEndResult`: `shape` from `result`'s start to `end`, shaped again there
   /// where it is not safe to break.
   fn cut_line_end(
     &self,
     result: &InlineItemResult<'a, 'c>,
-    view: &ShapeResultView,
+    shape: &ShapeResult,
     end: usize,
-  ) -> Rc<ShapeResultView> {
+  ) -> Rc<ShapeResult> {
     let start = result.start_offset();
     let last_safe = if self.line.needs_accurate_end_position() || paints_end(result.item) {
-      view.previous_safe_to_break_offset(end as u32) as usize
+      shape.previous_safe_to_break(end)
     } else {
       end
     };
 
     if last_safe == end || last_safe <= start {
-      return Rc::new(view.slice(start as u32, end as u32));
+      return Rc::new(shape.slice(start..end));
     }
 
-    Rc::new(
-      view
-        .slice(start as u32, last_safe as u32)
-        .join(ShapeResultView::create_from_result(&shape_text(
-          self.items_data,
-          result.item,
-          last_safe,
-          end,
-        ))),
-    )
+    Rc::new(shape.slice(start..last_safe).join(shape_text(
+      self.items_data,
+      result.item,
+      last_safe,
+      end,
+    )))
   }
 
   /// Blink's `HandleTrailingSpaces`: takes the spaces `item` goes on with, which trail the line.
@@ -652,20 +635,19 @@ impl<'a, 'c> LineBreaker<'a, '_, 'c> {
       result.can_break_after = can_break_after;
 
       let index = self.line.results.len() - 1;
-      let whole = ShapeResultView::create_from_result(shape_result);
-      let view = if start == item.start_offset() && end == item.end_offset() {
-        Rc::new(whole)
+      let shape = if start == item.start_offset() && end == item.end_offset() {
+        Rc::clone(shape_result)
       } else {
-        self.cut_line_end(&self.line.results[index], &whole, end)
+        self.cut_line_end(&self.line.results[index], shape_result, end)
       };
       let result = &mut self.line.results[index];
 
       if !hangs {
-        result.inline_size = view.snapped_width();
+        result.inline_size = shape.snapped_width();
         self.position += result.inline_size;
       }
 
-      result.shape_result = Some(view);
+      result.shape_result = Some(shape);
       self.current.text_offset = end;
       self.trailing_whitespace = WhitespaceState::Preserved;
     }
@@ -694,7 +676,7 @@ impl<'a, 'c> LineBreaker<'a, '_, 'c> {
 
   /// Blink's `ComputeTrailingCollapsibleSpace`: the result a trailing collapsible space ends, and
   /// its shape without the space, or none when nothing else is left.
-  fn trailing_collapsible_space(&mut self) -> Option<(usize, Option<Rc<ShapeResultView>>)> {
+  fn trailing_collapsible_space(&mut self) -> Option<(usize, Option<Rc<ShapeResult>>)> {
     if !matches!(
       self.trailing_whitespace,
       WhitespaceState::Unknown | WhitespaceState::Collapsible
@@ -843,9 +825,9 @@ impl<'a, 'c> LineBreaker<'a, '_, 'c> {
         spaces.text_offset.start = space_start;
         spaces.has_only_bidi_trailing_spaces = true;
         spaces.can_break_after = false;
-        spaces.shape_result = Some(Rc::new(view.slice(space_start as u32, view.end_index())));
+        spaces.shape_result = Some(Rc::new(view.slice(space_start..view.range.end)));
 
-        let content = view.slice(view.start_index(), space_start as u32);
+        let content = view.slice(view.range.start..space_start);
 
         result.text_offset.end = space_start;
         result.inline_size = content.snapped_width();
