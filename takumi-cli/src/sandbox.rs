@@ -15,8 +15,8 @@ use cap_std::{
   ambient_authority,
   fs::{Dir, OpenOptions},
 };
-use data_url::DataUrl;
-use url::Url;
+use takumi_core::resources::data_url::DataUrl;
+use url::{Position, Url};
 
 use crate::shell::Shell;
 
@@ -345,11 +345,9 @@ fn not_a_file() -> Failure {
 
 /// The bytes a `data:` URL holds.
 fn decode_data(url: &Url) -> Result<Vec<u8>, Failure> {
-  DataUrl::process(url.as_str())
-    .ok()
-    .and_then(|data| data.decode_to_vec().ok())
-    .map(|(bytes, _)| bytes)
-    .ok_or(Failure::InvalidData)
+  DataUrl::decode(&url[..Position::AfterQuery])
+    .map(|data| data.bytes)
+    .map_err(|_| Failure::InvalidData)
 }
 
 /// `path` made absolute against the working directory, with `.` and `..` resolved by name.

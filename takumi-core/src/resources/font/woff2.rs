@@ -8,7 +8,9 @@ mod glyf;
 
 use std::{mem, ops::Range};
 
-use brotli_decompressor::{BrotliDecompressStream, BrotliResult, BrotliState, StandardAlloc};
+use brotli_decompressor::{
+  Allocator, BrotliDecompressStream, BrotliResult, BrotliState, SliceWrapper, SliceWrapperMut,
+};
 use thiserror::Error;
 
 use super::sfnt;
@@ -861,11 +863,45 @@ fn checksum(data: &[u8]) -> u32 {
   })
 }
 
+/// The heap, as the brotli decoder asks for it.
+#[derive(Clone, Copy, Default)]
+struct Heap;
+
+struct HeapSlice<T>(Box<[T]>);
+
+impl<T> Default for HeapSlice<T> {
+  fn default() -> Self {
+    Self(Box::default())
+  }
+}
+
+impl<T> SliceWrapper<T> for HeapSlice<T> {
+  fn slice(&self) -> &[T] {
+    &self.0
+  }
+}
+
+impl<T> SliceWrapperMut<T> for HeapSlice<T> {
+  fn slice_mut(&mut self) -> &mut [T] {
+    &mut self.0
+  }
+}
+
+impl<T: Clone + Default> Allocator<T> for Heap {
+  type AllocatedMemory = HeapSlice<T>;
+
+  fn alloc_cell(&mut self, len: usize) -> HeapSlice<T> {
+    HeapSlice(vec![T::default(); len].into_boxed_slice())
+  }
+
+  fn free_cell(&mut self, _: HeapSlice<T>) {}
+}
+
 /// The brotli stream, decompressed into one destination slice at a time.
 struct Stream<'a> {
   input: &'a [u8],
   input_offset: usize,
-  state: BrotliState<StandardAlloc, StandardAlloc, StandardAlloc>,
+  state: BrotliState<Heap, Heap, Heap>,
 }
 
 impl<'a> Stream<'a> {
@@ -873,11 +909,7 @@ impl<'a> Stream<'a> {
     Self {
       input,
       input_offset: 0,
-      state: BrotliState::new_strict(
-        StandardAlloc::default(),
-        StandardAlloc::default(),
-        StandardAlloc::default(),
-      ),
+      state: BrotliState::new_strict(Heap, Heap, Heap),
     }
   }
 

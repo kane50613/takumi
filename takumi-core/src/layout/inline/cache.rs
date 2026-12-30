@@ -1,10 +1,10 @@
 use std::{cell::RefCell, collections::VecDeque, rc::Rc};
 
-use super::TextFace;
+use super::{RunMetrics, TextFace};
 use crate::{
   context::ResolvedStyle,
   font_style::SizedFontStyle,
-  fonts::{font::Font, font_description::FontDescription},
+  fonts::{font::Font, font_description::FontDescription, simple_font_data::SimpleFontData},
 };
 
 /// The fonts and faces used most recently in this render.
@@ -15,12 +15,13 @@ pub(crate) struct InlineLayoutCache {
 }
 
 impl InlineLayoutCache {
-  pub(crate) fn share_face(&self, face: TextFace) -> Rc<TextFace> {
+  /// The face runs of `font` with `metrics` draw in.
+  pub(super) fn share_face(&self, font: &SimpleFontData, metrics: RunMetrics) -> Rc<TextFace> {
     share(
       &mut self.faces.borrow_mut(),
-      face,
-      TextFace::same_face,
-      |face| face,
+      metrics,
+      |face, metrics| face.draws(font, metrics),
+      |metrics| TextFace::new(font, metrics),
     )
   }
 }

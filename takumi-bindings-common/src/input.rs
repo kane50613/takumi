@@ -8,13 +8,12 @@ use std::{
 #[cfg(feature = "wasm")]
 use js_sys::{ArrayBuffer, Reflect, Uint8Array};
 use serde::{Deserialize, Deserializer, de::Error as DeError};
-use serde_bytes::ByteBuf;
 #[cfg(feature = "wasm")]
 use serde_wasm_bindgen::{Error as JsError, from_value};
 #[cfg(feature = "json")]
 use takumi_core::layout::node::Node;
 use takumi_core::{
-  Cache, Fonts,
+  Cache, Fonts, deserialize_bytes,
   diagnostics::Warnings,
   resources::{
     font::{
@@ -205,7 +204,7 @@ impl FontOptions {
 /// Details for loading a custom font.
 pub struct FontDetails {
   /// The raw font bytes.
-  data: ByteBuf,
+  data: Vec<u8>,
   /// How to register the bytes.
   options: FontOptions,
 }
@@ -215,7 +214,7 @@ pub enum Font {
   /// Font loaded with detailed configuration.
   Object(FontDetails),
   /// Raw font bytes.
-  Buffer(ByteBuf),
+  Buffer(Vec<u8>),
 }
 
 #[cfg(feature = "wasm")]
@@ -223,7 +222,7 @@ impl Font {
   /// Reads a font input from JavaScript, copying its bytes into wasm memory once.
   pub fn from_js(value: JsValue) -> Result<Self, JsError> {
     if let Some(bytes) = js_bytes(&value) {
-      return Ok(Self::Buffer(ByteBuf::from(bytes)));
+      return Ok(Self::Buffer(bytes));
     }
 
     let data = Reflect::get(&value, &JsValue::from_str("data")).unwrap_or(JsValue::UNDEFINED);
@@ -231,7 +230,7 @@ impl Font {
       .ok_or_else(|| JsError::new("Expected font data as an ArrayBuffer or Uint8Array"))?;
 
     Ok(Self::Object(FontDetails {
-      data: ByteBuf::from(data),
+      data,
       options: from_value(value)?,
     }))
   }
@@ -272,7 +271,8 @@ pub struct ImageSource {
   /// The source URL of the image.
   src: Arc<str>,
   /// The raw image bytes.
-  data: ByteBuf,
+  #[serde(deserialize_with = "deserialize_bytes")]
+  data: Vec<u8>,
   /// Cache policy for the decoded image. Defaults to `"auto"`.
   cache: Option<ImageCacheMode>,
 }
@@ -299,10 +299,8 @@ pub struct RegisteredFont {
 /// Decodes a font input into faces that no registry holds yet.
 pub fn load_font(fonts: &mut Fonts, font: Font) -> Result<RegisteredFont, FontError> {
   match font {
-    Font::Buffer(buffer) => load_resource(fonts, FontResource::new(buffer.into_vec())),
-    Font::Object(details) => {
-      load_resource(fonts, details.options.resource(details.data.into_vec())?)
-    }
+    Font::Buffer(buffer) => load_resource(fonts, FontResource::new(buffer)),
+    Font::Object(details) => load_resource(fonts, details.options.resource(details.data)?),
   }
 }
 

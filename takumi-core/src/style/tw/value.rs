@@ -3,6 +3,7 @@
 use std::borrow::Cow;
 
 use super::{decode_arbitrary_value, is_ident_byte as is_ident, table::theme_variable};
+use crate::style::values::number;
 
 /// What a name stands for.
 pub(super) enum Reading {
@@ -147,8 +148,9 @@ fn number(text: &str) -> Option<f32> {
   text
     .bytes()
     .all(|byte| byte.is_ascii_digit() || byte == b'.')
-    .then(|| text.parse::<f32>().ok())
+    .then(|| number::parse(text))
     .flatten()
+    .map(|number| number as f32)
     .filter(|number| number.is_finite())
 }
 
