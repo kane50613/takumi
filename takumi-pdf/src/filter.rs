@@ -71,6 +71,11 @@ impl ColorFilter {
     (!functions.0.is_empty()).then_some(Self { functions })
   }
 
+  #[cfg(feature = "images")]
+  pub(crate) fn has_multiple_stages(&self) -> bool {
+    self.functions.0.len() > 1
+  }
+
   /// Applies every filter in order to an 8-bit colour.
   pub(crate) fn apply(&self, rgba: [u8; 4]) -> [u8; 4] {
     self.functions.apply_rgba8(rgba)

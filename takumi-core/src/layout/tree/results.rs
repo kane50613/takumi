@@ -94,8 +94,12 @@ impl<P: Copy> ContainingBlocks<P> {
 #[derive(Default)]
 pub struct LayoutResults {
   pub(in crate::layout) nodes: Vec<LayoutResultNode>,
-  /// The boxes each box positioned as their containing block.
-  pub(in crate::layout) hoisted_children: FxHashMap<BoxId, Vec<BoxId>>,
+  /// The boxes each fragment of a box positioned as their containing block, repeating when it was
+  /// laid out again.
+  pub(in crate::layout) hoisted_children: FxHashMap<(BoxId, usize), Vec<BoxId>>,
+  /// By box, the containing blocks other than it that positioned its children.
+  #[cfg(feature = "fragmentation")]
+  pub(in crate::layout) child_containers: FxHashMap<BoxId, SmallVec<[BoxId; 2]>>,
 }
 
 #[derive(Default)]
@@ -343,30 +347,56 @@ impl LayoutResults {
     self.node(node_id).hoisted_cb
   }
 
-  /// The boxes `node_id` positioned as their containing block, parent or not.
+  /// The boxes a fragment, as a box and its index, positioned as their containing block, parent or
+  /// not.
   #[cfg(feature = "fragmentation")]
-  pub(crate) fn hoisted_children(&self, node_id: BoxId) -> impl Iterator<Item = BoxId> + '_ {
+  pub(crate) fn hoisted_children(&self, container: (BoxId, usize)) -> &[BoxId] {
     self
       .hoisted_children
+      .get(&container)
+      .map_or(&[], Vec::as_slice)
+  }
+
+  /// The containing blocks other than `node_id` that positioned its children.
+  #[cfg(feature = "fragmentation")]
+  pub(crate) fn child_containers(&self, node_id: BoxId) -> &[BoxId] {
+    self
+      .child_containers
       .get(&node_id)
-      .into_iter()
-      .flatten()
-      .copied()
+      .map_or(&[], SmallVec::as_slice)
   }
 
   /// The children of `node` its fragment holds, in document order, or all of them when it has only
-  /// one fragment.
+  /// one fragment. The fragment `container_index` names of a containing block holds those it
+  /// positioned.
   pub(crate) fn children_in<'r>(
     &self,
     node: BoxRef<'r>,
     fragment_index: usize,
+    container_index: impl Fn(BoxId) -> usize,
   ) -> SmallVec<[BoxRef<'r>; 8]> {
     #[cfg(feature = "fragmentation")]
     if let Some(links) = &self.node(node.id).child_links {
-      let mut children: SmallVec<[BoxRef<'r>; 8]> = links
-        .placed_in(fragment_index)
+      let mut holders: SmallVec<[usize; 3]> = self
+        .child_containers(node.id)
         .iter()
-        .chain(links.hoisted())
+        .map(|&container| container_index(container))
+        .chain([fragment_index])
+        .collect();
+
+      holders.sort_unstable();
+      holders.dedup();
+
+      let mut children: SmallVec<[BoxRef<'r>; 8]> = holders
+        .into_iter()
+        .flat_map(|holder| links.placed_in(holder))
+        .filter(|&&child| {
+          let holder = self
+            .hoisted_cb(child)
+            .map_or(fragment_index, &container_index);
+
+          self.fragment_in(child, holder).is_some()
+        })
         .map(|&child| node.boxes().get(child))
         .collect();
 
@@ -375,7 +405,7 @@ impl LayoutResults {
       return children;
     }
     #[cfg(not(feature = "fragmentation"))]
-    let _ = fragment_index;
+    let _ = (fragment_index, container_index);
 
     self.children_of(node).collect()
   }
@@ -585,28 +615,22 @@ impl BoxFragment {
   }
 }
 
-/// A fragmented box's children, grouped by the fragment that holds them.
+/// A fragmented box's children, grouped by the index of the fragment that holds them: the box's
+/// own, or that of the containing block that positioned the child.
 #[cfg(feature = "fragmentation")]
 #[derive(Default)]
 pub(crate) struct ChildLinks {
   by_fragment: Vec<Vec<BoxId>>,
-  /// In any order and repeating.
-  hoisted: Vec<BoxId>,
 }
 
 #[cfg(feature = "fragmentation")]
 impl ChildLinks {
-  /// The children logged as placed in fragment `fragment_index`, in any order and repeating.
+  /// The children logged as placed in a fragment `fragment_index`, in any order and repeating.
   fn placed_in(&self, fragment_index: usize) -> &[BoxId] {
     self
       .by_fragment
       .get(fragment_index)
       .map_or(&[], Vec::as_slice)
-  }
-
-  /// The children logged as positioned by another box.
-  fn hoisted(&self) -> &[BoxId] {
-    &self.hoisted
   }
 
   pub(super) fn link(&mut self, fragment_index: usize, child: BoxId) {
@@ -619,9 +643,5 @@ impl ChildLinks {
     if placed.last() != Some(&child) {
       placed.push(child);
     }
-  }
-
-  pub(in crate::layout) fn link_hoisted(&mut self, child: BoxId) {
-    self.hoisted.push(child);
   }
 }

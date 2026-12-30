@@ -267,10 +267,6 @@ impl PageRange {
     }
     Ok(())
   }
-
-  fn contains(&self, page: usize) -> bool {
-    self.from.unwrap_or(1) <= page && page <= self.to.unwrap_or(usize::MAX)
-  }
 }
 
 impl Display for PageRange {
@@ -290,7 +286,7 @@ impl Display for PageRange {
 /// Which of the document's pages the render keeps, each mapped to its index in
 /// the output.
 pub(crate) struct PageSelection {
-  ranges: Option<Vec<PageRange>>,
+  ranges: Option<Vec<(usize, usize)>>,
   emitted: Vec<Option<usize>>,
   kept: usize,
 }
@@ -302,10 +298,33 @@ impl PageSelection {
       range.validate()?;
     }
     Ok(Self {
-      ranges: ranges.map(<[PageRange]>::to_vec),
+      ranges: ranges.map(Self::merge_ranges),
       emitted: Vec::new(),
       kept: 0,
     })
+  }
+
+  fn merge_ranges(ranges: &[PageRange]) -> Vec<(usize, usize)> {
+    let mut ranges: Vec<_> = ranges
+      .iter()
+      .map(|range| (range.from.unwrap_or(1), range.to.unwrap_or(usize::MAX)))
+      .collect();
+    ranges.sort_unstable();
+
+    let mut merged = 0;
+    for index in 0..ranges.len() {
+      let (from, to) = ranges[index];
+      if merged > 0 && from <= ranges[merged - 1].1.saturating_add(1) {
+        ranges[merged - 1].1 = ranges[merged - 1].1.max(to);
+      } else {
+        ranges[merged] = (from, to);
+        merged += 1;
+      }
+    }
+
+    ranges.truncate(merged);
+    ranges.reverse();
+    ranges
   }
 
   /// Resolves the ranges against the page count. Ranges that keep no page are an
@@ -326,10 +345,12 @@ impl PageSelection {
   /// Adds the next page of the document, and returns its index in the output when it is kept.
   pub(crate) fn push_page(&mut self) -> Option<usize> {
     let page = self.emitted.len() + 1;
-    let keeps = self
-      .ranges
-      .as_ref()
-      .is_none_or(|ranges| ranges.iter().any(|range| range.contains(page)));
+    let keeps = self.ranges.as_mut().is_none_or(|ranges| {
+      while ranges.last().is_some_and(|&(_, to)| to < page) {
+        ranges.pop();
+      }
+      ranges.last().is_some_and(|&(from, _)| from <= page)
+    });
     let emitted = keeps.then_some(self.kept);
 
     self.kept += usize::from(keeps);
@@ -801,5 +822,34 @@ mod tests {
       PdfError::TooManyPages(20_000).to_string(),
       "The content spans more than 20000 pages. Give it a height that resolves."
     );
+  }
+}
+
+#[cfg(test)]
+mod selection_tests {
+  use super::{PageRange, PageSelection};
+
+  #[test]
+  fn unsorted_overlapping_page_ranges_share_one_interval() {
+    let mut ranges = vec![PageRange::single(3); 1_000];
+    ranges.push(PageRange {
+      from: Some(5),
+      to: None,
+    });
+    ranges.push(PageRange {
+      from: Some(2),
+      to: Some(4),
+    });
+
+    let mut selection = PageSelection::new(Some(&ranges)).expect("valid ranges");
+    assert_eq!(
+      selection.ranges.as_deref(),
+      Some([(2, usize::MAX)].as_slice())
+    );
+    assert_eq!(selection.push_page(), None);
+    for index in 0..6 {
+      assert_eq!(selection.push_page(), Some(index));
+    }
+    assert!(selection.finish().is_ok());
   }
 }

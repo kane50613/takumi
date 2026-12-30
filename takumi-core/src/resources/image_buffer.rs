@@ -6,7 +6,10 @@ use xxhash_rust::xxh3::Xxh3Default;
 
 #[cfg(feature = "png")]
 use crate::resources::png_encoder::{Pixels, PngEncoding, PngWriter};
-use crate::style::values::math::mul_div_255;
+use crate::{
+  resources::image_resampler::resample_premultiplied,
+  style::{ImageScalingAlgorithm, values::math::mul_div_255},
+};
 
 /// A decoded image as premultiplied, row-major RGBA bytes.
 #[derive(Debug, Clone)]
@@ -21,6 +24,24 @@ pub struct ImageBuffer {
 }
 
 impl ImageBuffer {
+  /// Resamples the premultiplied pixels to the requested dimensions.
+  pub fn resample(
+    &self,
+    width: u32,
+    height: u32,
+    algorithm: ImageScalingAlgorithm,
+  ) -> Option<Self> {
+    if self.width() == 0 || self.height() == 0 || width == 0 || height == 0 {
+      return None;
+    }
+    resample_premultiplied(
+      self.data(),
+      (self.width(), self.height()),
+      (width, height),
+      algorithm,
+    )
+  }
+
   /// Wraps premultiplied RGBA bytes. Returns `None` if `data.len() != width * height * 4`.
   pub fn from_premultiplied_rgba(data: Vec<u8>, width: u32, height: u32) -> Option<Self> {
     (data.len() == rgba_len(width, height)?).then_some(Self {

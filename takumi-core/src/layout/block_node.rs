@@ -736,15 +736,20 @@ impl<'r> LayoutTree<'r> {
 
   /// Records that `container` laid out the out-of-flow `node` as its containing block.
   pub(crate) fn add_hoisted_child(&mut self, container: BoxId, node: BoxId, fragment: usize) {
-    if fragment != 0 {
-      return;
-    }
+    #[cfg(feature = "fragmentation")]
+    let container_index = self.output(node).fragments[fragment].container_fragment_index;
+    #[cfg(not(feature = "fragmentation"))]
+    let container_index = 0;
+
     self
       .results
       .hoisted_children
-      .entry(container)
+      .entry((container, container_index))
       .or_default()
       .push(node);
+    if fragment != 0 {
+      return;
+    }
     if let Some(parent) = self
       .layout_box(node)
       .layout_parent()
@@ -752,9 +757,14 @@ impl<'r> LayoutTree<'r> {
       && parent != container
     {
       self.results.node_mut(node).hoisted_cb = Some(container);
+
       #[cfg(feature = "fragmentation")]
-      if let Some(links) = &mut self.results.node_mut(parent).child_links {
-        links.link_hoisted(node);
+      {
+        let containers = self.results.child_containers.entry(parent).or_default();
+
+        if !containers.contains(&container) {
+          containers.push(container);
+        }
       }
     }
   }
@@ -956,7 +966,7 @@ mod tests {
 
     assert_ne!(text.result.size, wide.children[0].result.size);
     assert_ne!(positioned.location, wide.children[1].location);
-    assert!(tree.hoisted_children_of(BoxId::ROOT).is_empty());
+    assert!(tree.results.hoisted_children((BoxId::ROOT, 0)).is_empty());
     assert!(tree.output(text.node).fragments.is_empty());
     tree.place_child(BoxId::ROOT, 0, 0, Default::default(), &narrow);
     let fragment = &tree.output(text.node).fragments[0];
@@ -965,7 +975,10 @@ mod tests {
       fragment.content,
       Some(super::FragmentContent::Inline(_))
     ));
-    assert_eq!(tree.hoisted_children_of(BoxId::ROOT), [positioned.node]);
+    assert_eq!(
+      tree.results.hoisted_children((BoxId::ROOT, 0)),
+      [positioned.node]
+    );
     assert_eq!(
       tree.output(positioned.node).fragments[0].layout,
       positioned.result.computed_layout(positioned.location)
@@ -978,11 +991,12 @@ mod hoisting_tests {
   use crate::layout::{
     inline::testing::render_tree,
     node::Node,
-    tree::{BoxId, LayoutTree},
+    tree::{BoxFragment, BoxId, LayoutTree},
   };
 
   #[test]
-  fn hoisted_children_keep_first_insertion_order_without_duplicates() {
+  #[cfg(feature = "fragmentation")]
+  fn each_fragment_of_a_containing_block_lists_the_boxes_it_positioned_in_order() {
     let child = || Node::container([]).with_class_name("container");
     let root = render_tree([child(), child(), child()], "");
     let mut tree = LayoutTree::new(&root);
@@ -990,9 +1004,20 @@ mod hoisting_tests {
     let [a, b, c] = [1, 2, 3].map(BoxId::new);
 
     for (child, index) in [(b, 0), (a, 0), (b, 1), (c, 0), (a, 1), (c, 1)] {
+      let fragment = BoxFragment {
+        container_fragment_index: index,
+        ..BoxFragment::default()
+      };
+
+      tree.set_fragment(child, index, fragment);
       tree.add_hoisted_child(BoxId::ROOT, child, index);
     }
-    assert_eq!(tree.hoisted_children_of(BoxId::ROOT), [b, a, c]);
+    for index in 0..2 {
+      assert_eq!(
+        tree.results.hoisted_children((BoxId::ROOT, index)),
+        [b, a, c]
+      );
+    }
   }
 
   #[test]
@@ -1006,6 +1031,7 @@ mod hoisting_tests {
     );
     let mut tree = LayoutTree::new(&root);
     let child = BoxId::new(2);
+    tree.set_fragment(child, 0, BoxFragment::default());
     tree.add_hoisted_child(BoxId::ROOT, child, 0);
     assert_eq!(tree.output(child).hoisted_cb, Some(BoxId::ROOT));
   }

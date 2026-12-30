@@ -44,7 +44,7 @@ fn answers(boxes: &Boxes, view: &LayoutResults, page_count: usize) -> Vec<String
           " {:?} {:?}",
           view.fragments_in(node, container).collect::<Vec<_>>(),
           view
-            .children_in(boxes.get(node), container)
+            .children_in(boxes.get(node), container, |_| container)
             .iter()
             .map(|child| child.id)
             .collect::<Vec<_>>()
@@ -138,15 +138,17 @@ fn assert_child_links(boxes: &Boxes, view: &LayoutResults) {
       let held: Vec<_> = view
         .children_of(boxes.get(node))
         .filter(|child| {
-          view.hoisted_cb(child.id).is_some()
-            || view
-              .fragment_containers(child.id)
-              .any(|(_, container)| container == fragment)
+          view
+            .fragment_containers(child.id)
+            .any(|(_, container)| container == fragment)
         })
         .collect();
 
       assert!(
-        view.children_in(boxes.get(node), fragment).to_vec() == held,
+        view
+          .children_in(boxes.get(node), fragment, |_| fragment)
+          .to_vec()
+          == held,
         "the links of {node:?}'s fragment {fragment}"
       );
     }
@@ -160,10 +162,10 @@ fn assert_hoisting(layout: &PagedLayout<'_>) {
   let view = layout.results();
   let mut containing_blocks = FxHashMap::default();
 
-  for node in tree.results.ids() {
-    for &child in tree.hoisted_children_of(node) {
+  for (&(container, _), children) in &tree.results.hoisted_children {
+    for &child in children {
       let last = containing_blocks.entry(usize::from(child)).or_insert(0);
-      *last = (*last).max(usize::from(node));
+      *last = (*last).max(usize::from(container));
     }
   }
   for node in tree.results.ids() {

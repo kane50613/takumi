@@ -101,6 +101,33 @@ impl<T> PerPage<T> {
     })
   }
 
+  /// Each value mapped through `map` with the kind and name of its pages, or the first error `map`
+  /// returns.
+  pub(crate) fn try_map_pages<V, E>(
+    &self,
+    mut map: impl FnMut(PageKind, &PageName, &T) -> Result<V, E>,
+  ) -> Result<PerPage<V>, E> {
+    let entries = self
+      .entries
+      .iter()
+      .map(|(name, [first, left, right])| {
+        Ok((
+          name.clone(),
+          [
+            map(PageKind::First, name, first)?,
+            map(PageKind::Left, name, left)?,
+            map(PageKind::Right, name, right)?,
+          ],
+        ))
+      })
+      .collect::<Result<_, E>>()?;
+
+    Ok(PerPage {
+      direction: self.direction,
+      entries,
+    })
+  }
+
   /// [`Self::try_map_shared`] with a `map` that cannot fail.
   pub(crate) fn map_shared<K: PartialEq, U>(
     &self,

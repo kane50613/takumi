@@ -1,11 +1,9 @@
 use std::{
   hash::Hash,
-  sync::{
-    Arc, OnceLock,
-    atomic::{AtomicU32, Ordering},
-  },
+  sync::{Arc, Mutex, OnceLock},
 };
 
+use rustc_hash::FxHashMap;
 use skrifa::{
   Axis, FontRef, MetadataProvider, OutlineGlyphCollection,
   instance::{Location, LocationRef, NormalizedCoord, Size},
@@ -18,6 +16,8 @@ use yoke::{Yoke, Yokeable};
 
 use crate::writer::{Data, num::FiniteF32, text::GlyphId, util::cache_key};
 
+pub(crate) type Codepoints = Arc<OnceLock<Box<[u32]>>>;
+
 /// An OpenType font at the variation coordinates it is embedded at, cheap to clone.
 #[derive(Clone)]
 pub struct Font(Arc<Repr>);
@@ -28,12 +28,14 @@ impl Font {
     self.0.id
   }
 
-  /// The face `index` of `data`, whose bytes `data_id` names, at `variation_coords`.
-  pub fn new_variable(
+  /// The face `index` of `data`, whose bytes `data_id` names, at `variation_coords`. `codepoints` is
+  /// shared by the instances of one face.
+  pub(crate) fn new_variable(
     data: Data,
     data_id: u64,
     index: u32,
     variation_coords: &[(Tag, f32)],
+    codepoints: Codepoints,
   ) -> Option<Self> {
     let font_info = FontInfo::new(data.as_ref(), index, variation_coords)?;
 
@@ -57,8 +59,8 @@ impl Font {
     Some(Font(Arc::new(Repr {
       id,
       font_ref_yoke,
-      advance_widths: AdvanceWidths::default(),
-      codepoints: OnceLock::new(),
+      advance_widths: Mutex::default(),
+      codepoints,
     })))
   }
 
@@ -148,12 +150,13 @@ impl Font {
   }
 
   pub(crate) fn advance_width(&self, glyph_id: GlyphId) -> Option<f32> {
-    self
+    *self
       .0
       .advance_widths
-      .get_or_read(glyph_id.to_u32(), self.num_glyphs(), || {
-        self.glyph_metrics().advance_width(glyph_id.to_skrifa())
-      })
+      .lock()
+      .unwrap_or_else(|poisoned| poisoned.into_inner())
+      .entry(glyph_id)
+      .or_insert_with(|| self.glyph_metrics().advance_width(glyph_id.to_skrifa()))
   }
 }
 
@@ -203,47 +206,9 @@ struct Repr {
   font_ref_yoke: Yoke<FontRefYoke<'static>, Box<YokeData>>,
   /// Each glyph's advance once read: a variable font recomputes it from its variation store on
   /// every read, and a document reads the same few glyphs again and again.
-  advance_widths: AdvanceWidths,
+  advance_widths: Mutex<FxHashMap<GlyphId, Option<f32>>>,
   /// Each glyph's lowest `cmap` codepoint, by glyph id, with `u32::MAX` for an unmapped glyph.
-  codepoints: OnceLock<Box<[u32]>>,
-}
-
-/// Each glyph's advance once read, by glyph id: a variable font recomputes it from its variation
-/// store on every read, and a document reads the same few glyphs again and again.
-#[derive(Default)]
-struct AdvanceWidths(OnceLock<Box<[AtomicU32]>>);
-
-impl AdvanceWidths {
-  /// The bits of a glyph not read yet, a NaN no advance takes.
-  const UNREAD: u32 = u32::MAX;
-  /// The bits of a glyph without an advance, another NaN no advance takes.
-  const MISSING: u32 = u32::MAX - 1;
-
-  /// The advance of `glyph` among `glyphs`, reading it with `read` the first time.
-  fn get_or_read(
-    &self,
-    glyph: u32,
-    glyphs: u32,
-    read: impl FnOnce() -> Option<f32>,
-  ) -> Option<f32> {
-    let slots = self
-      .0
-      .get_or_init(|| (0..glyphs).map(|_| AtomicU32::new(Self::UNREAD)).collect());
-    let Some(slot) = slots.get(glyph as usize) else {
-      return read();
-    };
-
-    match slot.load(Ordering::Relaxed) {
-      Self::UNREAD => {
-        let width = read();
-
-        slot.store(width.map_or(Self::MISSING, f32::to_bits), Ordering::Relaxed);
-        width
-      }
-      Self::MISSING => None,
-      bits => Some(f32::from_bits(bits)),
-    }
-  }
+  codepoints: Codepoints,
 }
 
 impl FontInfo {
@@ -470,13 +435,15 @@ struct FontRefYoke<'a> {
 
 #[cfg(test)]
 mod tests {
-  use std::{fs, path::Path};
+  use std::{fs, path::Path, sync::Arc};
 
-  use skrifa::{FontRef, raw::types::Fixed};
+  use skrifa::{FontRef, MetadataProvider, raw::types::Fixed};
 
   use takumi_core::resources::font::FontSource;
 
-  use super::{Font, FontInfo, Tag, fixed_decimal, postscript_characters};
+  use super::{
+    Codepoints, Data, Font, FontInfo, GlyphId, Tag, fixed_decimal, postscript_characters,
+  };
 
   fn font(path: &str) -> Vec<u8> {
     fs::read(
@@ -567,6 +534,7 @@ mod tests {
         FontSource::hash(data),
         0,
         &[(Tag::new(b"wght"), 500.0)],
+        Codepoints::default(),
       )
       .expect("font")
       .id()
@@ -574,6 +542,43 @@ mod tests {
 
     assert_eq!(id(&first), id(&first));
     assert_ne!(id(&first), id(&second));
+  }
+
+  #[test]
+  fn advance_widths_cache_only_glyphs_used_in_the_pdf() {
+    let data = Data::from(archivo());
+    let data_id = FontSource::hash(data.as_ref());
+    let font = Font::new_variable(data, data_id, 0, &[], Codepoints::default()).expect("font");
+    let glyph = GlyphId::new(1);
+    assert!(font.advance_width(glyph).is_some());
+    assert_eq!(
+      font.advance_width(glyph),
+      font.glyph_metrics().advance_width(glyph.to_skrifa())
+    );
+    assert_eq!(font.0.advance_widths.lock().expect("width cache").len(), 1);
+  }
+
+  #[test]
+  fn variation_instances_use_the_same_reverse_cmap() {
+    let data = Data::from(archivo());
+    let data_id = FontSource::hash(data.as_ref());
+    let codepoints = Codepoints::default();
+    let regular =
+      Font::new_variable(data.clone(), data_id, 0, &[], codepoints.clone()).expect("font");
+    let bold = Font::new_variable(
+      data,
+      data_id,
+      0,
+      &[(Tag::new(b"wght"), 700.0)],
+      codepoints.clone(),
+    )
+    .expect("font");
+    let glyph = regular.font_ref().charmap().map('A').expect("A in font");
+    let glyph = GlyphId::new(glyph.to_u32());
+
+    assert_eq!(regular.codepoint(glyph), Some('A'));
+    assert_eq!(bold.codepoint(glyph), Some('A'));
+    assert!(Arc::ptr_eq(&regular.0.codepoints, &bold.0.codepoints));
   }
 
   #[test]

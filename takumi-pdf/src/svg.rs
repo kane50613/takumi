@@ -5,12 +5,12 @@ use std::sync::Arc;
 use takumi_core::{
   geometry::{Point, Size},
   resources::image::{SvgFill, SvgGradient, SvgImageData, SvgOp, SvgOpPaint, SvgStrokeStyle},
-  style::{Affine, Color, FillRule, MaskType},
+  style::{Affine, Color, FillRule, ImageScalingAlgorithm, MaskType},
 };
 
 use crate::{
   filter::{ColorFilter, filtered},
-  paint::{bitmap_image, draw_stream, normalized, pdf_path},
+  paint::{bitmap_image, draw_stream, filter_size, normalized, pdf_path, resized_bitmap},
   raster::embedded_image,
   writer::{
     color::Color as PdfColor,
@@ -85,7 +85,7 @@ impl<'a> SvgPainter<'a> {
           let Some(size) = Size::positive(*width, *height) else {
             continue;
           };
-          let Some(image) = self.image(data) else {
+          let Some(image) = self.image(data, surface.image_sample_size(size)) else {
             continue;
           };
 
@@ -96,14 +96,20 @@ impl<'a> SvgPainter<'a> {
   }
 
   /// An encoded bitmap embeds as it came, unless the filter recolors it or it does not embed.
-  fn image(&self, data: &SvgImageData) -> Option<PdfImage> {
+  fn image(&self, data: &SvgImageData, samples: (u32, u32)) -> Option<PdfImage> {
     if let (SvgImageData::Encoded(bytes), None) = (data, self.filter)
       && let Some(image) = embedded_image(bytes.clone().into())
     {
       return Some(image);
     }
 
-    Some(bitmap_image(&data.decode()?, self.filter))
+    let buffer = data.decode()?;
+    let (_, target) = filter_size((buffer.width(), buffer.height()), samples, self.filter);
+    let resized = resized_bitmap(&buffer, target, ImageScalingAlgorithm::Auto);
+    Some(bitmap_image(
+      resized.as_ref().unwrap_or(&buffer),
+      self.filter,
+    ))
   }
 
   fn fill(&self, fill: &SvgFill, surface: &mut Surface) -> Fill {

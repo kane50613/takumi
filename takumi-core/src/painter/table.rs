@@ -156,7 +156,7 @@ impl<'a> TableDecorations<'a> {
       Display::TableHeaderGroup | Display::TableRowGroup | Display::TableFooterGroup => {
         let mut cells = Vec::new();
 
-        for row_node in results.children_in(node, fragment_index) {
+        for row_node in results.children_in(node, fragment_index, |_| fragment_index) {
           let Some(row_fragment) = results.fragment_in(row_node.id, fragment_index) else {
             continue;
           };
@@ -333,7 +333,7 @@ fn column_backgrounds<'a>(
         .paint_layout(paint.paint_offset, section_layout)
         .location;
 
-      for row_node in results.children_in(section_node, section_fragment) {
+      for row_node in results.children_in(section_node, section_fragment, |_| section_fragment) {
         let Some(row_fragment) = results.fragment_in(row_node.id, section_fragment) else {
           continue;
         };
