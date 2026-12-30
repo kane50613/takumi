@@ -326,7 +326,6 @@
         "react": "catalog:",
         "react-dom": "catalog:",
         "tsdown": "catalog:",
-        "ultrahtml": "^1.7.0",
       },
       "peerDependencies": {
         "preact": "^10.0.0 || ^11.0.0",

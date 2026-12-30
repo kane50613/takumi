@@ -180,3 +180,67 @@ describe("fromJsx", () => {
     expect(stylesheets).toBe(css);
   });
 });
+
+describe("fromHtml markup", () => {
+  const src = (html: string) => {
+    const { node } = fromHtml(html);
+
+    return node.type === "image" ? node.src : undefined;
+  };
+
+  test("reads HTML attribute names without regard to ASCII case", () => {
+    expect(src('<IMG SRC="photo.jpg">')).toBe("photo.jpg");
+    expect(src('<IMG SRC="first.jpg" src="second.jpg">')).toBe("first.jpg");
+    expect(fromHtml('<p TITLE="sample" Ä="1">text</p>').node).toMatchObject({
+      attributes: { title: "sample", Ä: "1" },
+    });
+  });
+
+  test("ends a comment at --!>", () => {
+    expect(fromHtml("<!-- header --!><p>Title</p><!-- footer -->").node).toMatchObject({
+      text: "Title",
+    });
+  });
+
+  test("joins the text around a comment", () => {
+    expect(fromHtml("<p>NOT <!-- note -->READY</p>").node).toMatchObject({ text: "NOT READY" });
+  });
+
+  test("keeps the text of an iframe as written", () => {
+    expect(fromHtml("<div><iframe><b>a</b> &amp; b</iframe></div>").node).toMatchObject({
+      children: [{ type: "text", text: "<b>a</b> &amp; b" }],
+    });
+  });
+
+  test("writes double quotes in an SVG attribute as references", () => {
+    expect(src(`<svg><text font-family='"Geist", serif'>A</text></svg>`)).toBe(
+      '<svg><text font-family="&quot;Geist&quot;, serif">A</text></svg>',
+    );
+  });
+
+  test("keeps the case and the style sheet of an SVG", () => {
+    const svg =
+      '<svg viewBox="0 0 1 1"><style>g > path { fill: red }</style><linearGradient id="a" /></svg>';
+
+    expect(src(svg)).toBe(svg);
+  });
+
+  test("reads a `>` inside a quoted attribute", () => {
+    expect(fromHtml('<p title="a > b">c</p>').node).toMatchObject({
+      text: "c",
+      attributes: { title: "a > b" },
+    });
+  });
+
+  test("ends the open elements inside the one an end tag names", () => {
+    expect(fromHtml("<div><p><b>a</div>b").node).toMatchObject({
+      children: [{ type: "container" }, { type: "text", text: "b" }],
+    });
+  });
+
+  test("reads a long run of spaces in an attribute", () => {
+    const { node } = fromHtml(`<p style="color:${" ".repeat(100_000)}red">a</p>`);
+
+    expect(node).toMatchObject({ style: { color: "red" } });
+  });
+});
