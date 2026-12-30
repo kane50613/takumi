@@ -34,6 +34,7 @@ pub mod layout;
 
 /// Gaussian blur of pixels by decimation, as filtra runs it.
 pub mod blur;
+mod bytes;
 /// Render context threading style, sizing, and resources through layout.
 pub mod context;
 mod cpu;
@@ -104,6 +105,8 @@ pub mod paint {
 
 use std::collections::HashSet;
 
+#[doc(hidden)]
+pub use bytes::{BytesVisitor, deserialize_bytes};
 pub use error::{Error, Result};
 use xxhash_rust::xxh3::Xxh3DefaultBuilder;
 
