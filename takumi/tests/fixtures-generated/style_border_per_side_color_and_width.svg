@@ -3,6 +3,6 @@
   <rect x="420" y="205" width="360" height="220" fill="#fff"/>
   <rect x="420" y="205" width="360" height="12" fill="#ef4444"/>
   <rect x="420" y="389" width="360" height="36" fill="#3b82f6"/>
-  <path d="M756 217v172l24 36v-220Z" fill="#22c55e"/>
-  <path d="M420 205v220l48-36v-172Z" fill="#eab308"/>
+  <path d="M780 205l-24 12v172l24 36Z" fill="#22c55e"/>
+  <path d="M420 425l48-36v-172l-48-12Z" fill="#eab308"/>
 </svg>

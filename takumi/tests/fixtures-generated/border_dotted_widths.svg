@@ -42,7 +42,7 @@
   <path d="M337 503.5h228" fill="none" stroke="#0f172a" stroke-width="3" stroke-dasharray="3 3"/>
   <rect x="567" y="345" width="3" height="3" fill="#0f172a"/>
   <path d="M568.5 352v153" fill="none" stroke="#0f172a" stroke-width="3" stroke-dasharray="3 3"/>
-  <path d="M330 345v160l12-3v-154Z" fill="#2563eb"/>
+  <path d="M330 505l12-3v-154l-12-3Z" fill="#2563eb"/>
   <clipPath id="cp0">
     <path d="M654 345h192c13.25 0 24 10.75 24 24v112c0 13.25-10.75 24-24 24h-192c-13.25 0-24-10.75-24-24v-112c0-13.25 10.75-24 24-24Z"/>
   </clipPath>

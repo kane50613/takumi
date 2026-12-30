@@ -3,314 +3,287 @@
 
 // Ported from Blink, under the notice in LICENSE-CHROMIUM.
 
-use super::{FillShape, PaintDevice, border::StyledLine};
+use smallvec::SmallVec;
+
+use super::{FillShape, PaintDevice, StrokeStyle};
 use crate::{
-  geometry::{Point, Size},
+  geometry::{PathCommand, Point, Rect, Size},
   layout::border::BorderSide,
-  style::{AbsoluteColor, Affine, BorderStyle},
+  style::{AbsoluteColor, Affine, BorderStyle, Color, FillRule},
 };
 
-/// The rectangle one straight side fills, with the widths of the sides it mitres into.
+/// A rectangle seen from one of its sides, which runs clockwise from `(0, 0)` with the depth
+/// growing inward, so that one description of a top side serves all four.
 #[derive(Clone, Copy)]
-pub(super) struct BoxSideRect {
+pub(super) struct BoxSide {
   pub(super) side: BorderSide,
-  pub(super) x1: f32,
-  pub(super) y1: f32,
-  pub(super) x2: f32,
-  pub(super) y2: f32,
+  pub(super) rect: Rect<f32>,
 }
 
-impl BoxSideRect {
-  /// The rectangle's corners, clockwise from the top-left.
-  pub(super) fn corners(self) -> [Point<f32>; 4] {
-    [
-      Point {
-        x: self.x1,
-        y: self.y1,
-      },
-      Point {
-        x: self.x2,
-        y: self.y1,
-      },
-      Point {
-        x: self.x2,
-        y: self.y2,
-      },
-      Point {
-        x: self.x1,
-        y: self.y2,
-      },
-    ]
+impl BoxSide {
+  /// The side's length and the rectangle's depth.
+  pub(super) fn extent(self) -> [f32; 2] {
+    let (width, height) = (self.rect.width(), self.rect.height());
+
+    if self.side.is_vertical() {
+      [height, width]
+    } else {
+      [width, height]
+    }
   }
 
-  /// Paints the side in `style`, mitred into sides `adjacent` wide.
+  /// The point `along` the side and `depth` inward.
+  pub(super) fn point(self, along: f32, depth: f32) -> Point<f32> {
+    let Rect {
+      left,
+      top,
+      right,
+      bottom,
+    } = self.rect;
+
+    match self.side {
+      BorderSide::Top => Point::new(left + along, top + depth),
+      BorderSide::Right => Point::new(right - depth, top + along),
+      BorderSide::Bottom => Point::new(right - along, bottom - depth),
+      BorderSide::Left => Point::new(left + depth, bottom - along),
+    }
+  }
+
+  /// The part from `start` to `end` along the side and from `near` to `far` inward.
+  pub(super) fn part(self, [start, end]: [f32; 2], [near, far]: [f32; 2]) -> Self {
+    let (a, b) = (self.point(start, near), self.point(end, far));
+
+    Self {
+      side: self.side,
+      rect: Rect {
+        left: a.x.min(b.x),
+        top: a.y.min(b.y),
+        right: a.x.max(b.x),
+        bottom: a.y.max(b.y),
+      },
+    }
+  }
+
+  /// Paints the side in `style`, mitred into neighbours `miters` wide at its start and end.
   pub(super) fn paint(
     self,
     color: AbsoluteColor,
     style: BorderStyle,
-    adjacent: [i32; 2],
+    miters: [i32; 2],
     at: Affine,
     device: &mut dyn PaintDevice,
   ) {
-    let (thickness, length) = match self.side {
-      BorderSide::Top | BorderSide::Bottom => (self.y2 - self.y1, self.x2 - self.x1),
-      BorderSide::Left | BorderSide::Right => (self.x2 - self.x1, self.y2 - self.y1),
-    };
+    let [length, depth] = self.extent();
 
-    if length <= 0.0 || thickness <= 0.0 {
+    if length <= 0.0 || depth <= 0.0 {
       return;
     }
 
-    let thickness = thickness.round() as i32;
+    let thickness = depth.round() as i32;
     let style = style.effective(thickness as f32);
+    let [outer, inner] = self.side.shades(color, style);
+    let mut fill = |color: AbsoluteColor, depths: [f32; 2], cut: &dyn Fn(i32) -> [i32; 2]| {
+      self.fill(color, depths, miters.map(cut), at, device);
+    };
 
     match style {
       BorderStyle::Dotted | BorderStyle::Dashed => {
-        self.paint_pattern(color, style, thickness, at, device)
+        let middle = thickness as f32 / 2.0;
+        let (start, end) = (self.point(0.0, middle), self.point(length, middle));
+
+        StyledLine::box_side(start, end, thickness as f32, style, color.to_rgba8())
+          .paint(at, device);
       }
-      BorderStyle::Double => self.paint_double(color, thickness, adjacent, at, device),
+      BorderStyle::Double => {
+        let third = ((thickness + 1) / 3) as f32;
+
+        fill(color, [0.0, third], &|width| [0, (width + 1) / 3]);
+        fill(color, [depth - third, depth], &|width| {
+          [(width * 2 + 1) / 3, width]
+        });
+      }
       BorderStyle::Ridge | BorderStyle::Groove => {
-        self.paint_ridge_or_groove(color, style, adjacent, at, device)
+        // The top and left halves take the odd pixel.
+        let odd = i32::from(self.side.is_top_or_left());
+        let half = ((thickness + odd) / 2) as f32;
+
+        fill(outer, [0.0, half], &|width| [0, (width + odd) / 2]);
+        fill(inner, [half, depth], &|width| [(width + odd) / 2, width]);
       }
-      BorderStyle::Inset | BorderStyle::Outset => self.paint_solid(
-        color.inset_outset(self.side.darkened_by(style)),
-        adjacent,
-        at,
-        device,
-      ),
-      BorderStyle::Solid => self.paint_solid(color, adjacent, at, device),
+      BorderStyle::Solid | BorderStyle::Inset | BorderStyle::Outset => {
+        fill(outer, [0.0, depth], &|width| [0, width]);
+      }
       BorderStyle::None | BorderStyle::Hidden => {}
     }
   }
 
-  /// Blink's `DrawDashedOrDottedBoxSide`: the line through the middle of the rectangle.
-  fn paint_pattern(
+  /// Fills the side between two `depths`, cut off at its start and end by each pair of `cuts`, the
+  /// first at the nearer depth.
+  fn fill(
     self,
     color: AbsoluteColor,
-    style: BorderStyle,
-    thickness: i32,
+    [near, far]: [f32; 2],
+    cuts: [[i32; 2]; 2],
     at: Affine,
     device: &mut dyn PaintDevice,
   ) {
-    let half = thickness as f32 / 2.0;
-    let (start, end) = match self.side {
-      BorderSide::Top | BorderSide::Bottom => (
-        Point {
-          x: self.x1,
-          y: self.y1 + half,
-        },
-        Point {
-          x: self.x2,
-          y: self.y1 + half,
-        },
-      ),
-      BorderSide::Left | BorderSide::Right => (
-        Point {
-          x: self.x1 + half,
-          y: self.y1,
-        },
-        Point {
-          x: self.x1 + half,
-          y: self.y2,
-        },
-      ),
-    };
+    let [length, _] = self.extent();
+    let [start, end] = cuts.map(|cut| cut.map(|width| width as f32));
 
-    StyledLine::box_side(start, end, thickness as f32, style, color.to_rgba8()).paint(at, device);
-  }
+    if far <= near || length <= start[0] + end[0] {
+      return;
+    }
 
-  /// Blink's `DrawSolidBoxSide`.
-  fn paint_solid(
-    self,
-    color: AbsoluteColor,
-    [first, second]: [i32; 2],
-    at: Affine,
-    device: &mut dyn PaintDevice,
-  ) {
-    let Self {
-      side,
-      x1,
-      y1,
-      x2,
-      y2,
-    } = self;
+    let color = color.to_rgba8();
 
-    if first == 0 && second == 0 {
+    if cuts == [[0; 2]; 2] {
+      let rect = self.part([0.0, length], [near, far]).rect;
+
       device.fill_shape(
-        &FillShape::Rect(Size {
-          width: x2 - x1,
-          height: y2 - y1,
-        }),
-        color.to_rgba8(),
-        at * Affine::translation(x1, y1),
+        &FillShape::Rect(Size::new(rect.width(), rect.height())),
+        color,
+        at * Affine::translation(rect.left, rect.top),
       );
       return;
     }
 
-    let inward = |width: i32| width.max(0) as f32;
-    let outward = |width: i32| (-width).max(0) as f32;
-    let point = |x, y| Point { x, y };
-    let quad = match side {
-      BorderSide::Top => [
-        point(x1 + outward(first), y1),
-        point(x1 + inward(first), y2),
-        point(x2 - inward(second), y2),
-        point(x2 - outward(second), y1),
-      ],
-      BorderSide::Bottom => [
-        point(x1 + inward(first), y1),
-        point(x1 + outward(first), y2),
-        point(x2 - outward(second), y2),
-        point(x2 - inward(second), y1),
-      ],
-      BorderSide::Left => [
-        point(x1, y1 + outward(first)),
-        point(x1, y2 - outward(second)),
-        point(x2, y2 - inward(second)),
-        point(x2, y1 + inward(first)),
-      ],
-      BorderSide::Right => [
-        point(x1, y1 + inward(first)),
-        point(x1, y2 - inward(second)),
-        point(x2, y2 - outward(second)),
-        point(x2, y1 + outward(first)),
-      ],
-    };
+    let quad = [
+      self.point(start[0], near),
+      self.point(start[1], far),
+      self.point(length - end[1], far),
+      self.point(length - end[0], near),
+    ];
 
-    device.fill_shape(&FillShape::polygons([quad]), color.to_rgba8(), at);
+    device.fill_shape(&FillShape::polygons([quad]), color, at);
   }
+}
 
-  /// Blink's `DrawDoubleBoxSide`: two solid thirds, each mitred a third of the way in.
-  fn paint_double(
-    self,
-    color: AbsoluteColor,
-    thickness: i32,
-    [first, second]: [i32; 2],
-    at: Affine,
-    device: &mut dyn PaintDevice,
-  ) {
-    let third = ((thickness + 1) / 3) as f32;
-    let Self {
-      side,
-      x1,
-      y1,
-      x2,
-      y2,
-    } = self;
-    let rect = |x1, y1, x2, y2| Self {
-      side,
-      x1,
-      y1,
-      x2,
-      y2,
-    };
+/// A dashed or dotted line along one axis, after Blink's `DrawLineWithStyle`.
+pub(super) struct StyledLine {
+  line: FillShape,
+  stroke: StrokeStyle,
+  /// End dots filled on their own.
+  dots: SmallVec<[Rect<f32>; 2]>,
+}
 
-    if first == 0 && second == 0 {
-      let (outer, inner) = match side {
-        BorderSide::Top | BorderSide::Bottom => {
-          (rect(x1, y1, x2, y1 + third), rect(x1, y2 - third, x2, y2))
-        }
-        BorderSide::Left | BorderSide::Right => {
-          (rect(x1, y1, x1 + third, y2), rect(x2 - third, y1, x2, y2))
-        }
-      };
-
-      outer.paint_solid(color, [0, 0], at, device);
-      inner.paint_solid(color, [0, 0], at, device);
-      return;
-    }
-
-    let big_third = |width: i32| (if width > 0 { width + 1 } else { width - 1 }) / 3;
-    let adjacent = [big_third(first), big_third(second)];
-    let inset = |width: i32| ((width * 2 + 1) / 3).max(0) as f32;
-    let (near, far) = match side {
-      BorderSide::Top => (
-        rect(x1 + inset(-first), y1, x2 - inset(-second), y1 + third),
-        rect(x1 + inset(first), y2 - third, x2 - inset(second), y2),
-      ),
-      BorderSide::Left => (
-        rect(x1, y1 + inset(-first), x1 + third, y2 - inset(-second)),
-        rect(x2 - third, y1 + inset(first), x2, y2 - inset(second)),
-      ),
-      BorderSide::Bottom => (
-        rect(x1 + inset(first), y1, x2 - inset(second), y1 + third),
-        rect(x1 + inset(-first), y2 - third, x2 - inset(-second), y2),
-      ),
-      BorderSide::Right => (
-        rect(x1, y1 + inset(first), x1 + third, y2 - inset(second)),
-        rect(x2 - third, y1 + inset(-first), x2, y2 - inset(-second)),
-      ),
-    };
-
-    near.paint(color, BorderStyle::Solid, adjacent, at, device);
-    far.paint(color, BorderStyle::Solid, adjacent, at, device);
-  }
-
-  /// Blink's `DrawRidgeOrGrooveBoxSide`: an `inset` half and an `outset` half.
-  fn paint_ridge_or_groove(
-    self,
-    color: AbsoluteColor,
+impl StyledLine {
+  /// The line from `start` to `end` in `style`, `width` thick.
+  pub(super) fn new(
+    start: Point<f32>,
+    end: Point<f32>,
+    width: f32,
     style: BorderStyle,
-    [first, second]: [i32; 2],
-    at: Affine,
-    device: &mut dyn PaintDevice,
-  ) {
-    let (s1, s2) = if style == BorderStyle::Groove {
-      (BorderStyle::Inset, BorderStyle::Outset)
+    color: Color,
+  ) -> Self {
+    let length = start.distance(end);
+    let dash = style.dash_pattern(width, length, false);
+    let cap = if dash.is_some_and(|dash| dash.round_cap) {
+      (end - start).scale(width / 2.0 / length)
     } else {
-      (BorderStyle::Outset, BorderStyle::Inset)
+      Point::ZERO
     };
-    let big_half = |width: i32| (if width > 0 { width + 1 } else { width - 1 }) / 2;
-    let big_halves = [big_half(first), big_half(second)];
-    let halves = [first / 2, second / 2];
-    let half = |width: i32| (width.max(0) / 2) as f32;
-    let Self {
-      side,
-      x1,
-      y1,
-      x2,
-      y2,
-    } = self;
-    let rect = |x1, y1, x2, y2| Self {
-      side,
-      x1,
-      y1,
-      x2,
-      y2,
-    };
-    let middle = |from: f32, to: f32| from + (((to - from).round() as i32 + 1) / 2) as f32;
 
-    match side {
-      BorderSide::Top => {
-        let mid = middle(y1, y2);
-
-        rect(x1 + half(-first), y1, x2 - half(-second), mid)
-          .paint(color, s1, big_halves, at, device);
-        rect(x1 + half(first + 1), mid, x2 - half(second + 1), y2)
-          .paint(color, s2, halves, at, device);
-      }
-      BorderSide::Left => {
-        let mid = middle(x1, x2);
-
-        rect(x1, y1 + half(-first), mid, y2 - half(-second))
-          .paint(color, s1, big_halves, at, device);
-        rect(mid, y1 + half(first + 1), x2, y2 - half(second + 1))
-          .paint(color, s2, halves, at, device);
-      }
-      BorderSide::Bottom => {
-        let mid = middle(y1, y2);
-
-        rect(x1 + half(first), y1, x2 - half(second), mid).paint(color, s2, big_halves, at, device);
-        rect(x1 + half(-first + 1), mid, x2 - half(-second + 1), y2)
-          .paint(color, s1, halves, at, device);
-      }
-      BorderSide::Right => {
-        let mid = middle(x1, x2);
-
-        rect(x1, y1 + half(first), mid, y2 - half(second)).paint(color, s2, big_halves, at, device);
-        rect(mid, y1 + half(-first + 1), x2, y2 - half(-second + 1))
-          .paint(color, s1, halves, at, device);
-      }
+    Self {
+      line: line(start + cap, end - cap),
+      stroke: StrokeStyle::border(color, width, dash),
+      dots: SmallVec::new(),
     }
+  }
+
+  /// A box side between two points in either order, as Blink's `DrawLineWithStyle` draws it.
+  pub(super) fn box_side(
+    a: Point<f32>,
+    b: Point<f32>,
+    width: f32,
+    style: BorderStyle,
+    color: Color,
+  ) -> Self {
+    let (mut start, mut end) = if a.x > b.x || a.y > b.y {
+      (b, a)
+    } else {
+      (a, b)
+    };
+    let mut styled = Self::new(start, end, width, style, color);
+
+    if style != BorderStyle::Dotted {
+      return styled;
+    }
+
+    let dot = width.round();
+    let length = start.distance(end);
+    let (first, last) = end_dots(dot as i32, length.round() as i32);
+
+    if first.is_none() && last.is_none() {
+      return styled;
+    }
+
+    let along = if start.x == end.x {
+      Point::new(0.0, 1.0)
+    } else {
+      Point::new(1.0, 0.0)
+    };
+    let half = Point::new(along.y, along.x).scale(dot / 2.0);
+    let dot_between = |from: Point<f32>, to: Point<f32>| {
+      let (low, high) = (from - half, to + half);
+
+      Rect {
+        left: low.x,
+        top: low.y,
+        right: high.x,
+        bottom: high.y,
+      }
+    };
+
+    if let Some((growth, offset)) = first {
+      styled
+        .dots
+        .push(dot_between(start, start + along.scale(dot + growth)));
+      start = start + along.scale(2.0 * dot + offset);
+    }
+    if let Some(growth) = last {
+      styled
+        .dots
+        .push(dot_between(end - along.scale(dot + growth), end));
+      end = end - along.scale(dot + growth + 1.0);
+    }
+    styled.line = line(start, end);
+    styled
+  }
+
+  /// Fills the end dots and strokes the line under `at`.
+  pub(super) fn paint(&self, at: Affine, device: &mut dyn PaintDevice) {
+    for dot in &self.dots {
+      device.fill_shape(
+        &FillShape::Rect(Size::new(dot.width(), dot.height())),
+        self.stroke.color,
+        at * Affine::translation(dot.left, dot.top),
+      );
+    }
+    device.stroke_shape(&self.line, &self.stroke, at);
+  }
+}
+
+fn line(start: Point<f32>, end: Point<f32>) -> FillShape {
+  FillShape::Path {
+    commands: vec![PathCommand::MoveTo(start), PathCommand::LineTo(end)],
+    rule: FillRule::NonZero,
+  }
+}
+
+/// Blink's `EnforceDotsAtEndpoints` for a line `length` long of dots up to 3px wide: how far the
+/// start dot and the gap after it grow, and how far the end dot does, each where there is one.
+fn end_dots(dot: i32, length: i32) -> (Option<(f32, f32)>, Option<f32>) {
+  if !(1..=3).contains(&dot) {
+    return (None, None);
+  }
+
+  match (dot, length.rem_euclid(dot * 2)) {
+    (1, 0) => (Some((1.0, 1.0)), None),
+    (3, 0) => (Some((1.0, 1.0)), Some(1.0)),
+    (2, 0) | (3, 1) => (Some((0.0, -1.0)), Some(0.0)),
+    (2, 1) | (3, 2) => (Some((0.0, -1.0)), None),
+    (2, 3) | (3, 4) => (Some((0.0, 1.0)), None),
+    (3, 5) => (Some((0.0, 1.0)), Some(0.0)),
+    _ => (None, None),
   }
 }
