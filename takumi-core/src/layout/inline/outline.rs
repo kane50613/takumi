@@ -42,12 +42,12 @@ impl InlineOutline {
     let width = style
       .misc3_data
       .outline_width
-      .to_used_px(&context.sizing)
+      .to_used_px(context.zoom())
       .max(0.0);
     let color = style
       .misc3_data
       .outline_color
-      .resolve(context.current_color);
+      .resolve(context.current_color());
 
     (width > 0.0 && style.misc_data.outline_style.is_rendered() && !color.is_fully_transparent())
       .then(|| Self {
@@ -55,7 +55,7 @@ impl InlineOutline {
         offset: style
           .misc3_data
           .outline_offset
-          .to_border_px(&context.sizing, 0.0),
+          .to_border_px(context.zoom(), 0.0),
         color,
         style: style.misc_data.outline_style,
       })
@@ -193,9 +193,7 @@ fn outline_box(
   let (width, height) = (width.to_float(), height.to_float());
   let context = &node.context;
   let placed = Affine::translation(content.x + origin.x, content.y + origin.y)
-    * context
-      .style
-      .local_transform(width, height, &context.sizing);
+    * context.local_transform(width, height);
   let rect = Rect {
     left: 0.0,
     top: 0.0,

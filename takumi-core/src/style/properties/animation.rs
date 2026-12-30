@@ -7,8 +7,8 @@ use cssparser::{
 use typed_builder::TypedBuilder;
 
 use crate::style::{
-  ComputedValue, FromCss, LinearEasing, MathExpr, NonNegative, ParseResult, SizingContext, ToCss,
-  ValueParser, impl_comma_list_from_css, impl_css_enum, is_math_function, next_is_comma,
+  ComputedValue, FromCss, LinearEasing, MathExpr, MathFunction, NonNegative, ParseResult,
+  SizingContext, ToCss, ValueParser, impl_comma_list_from_css, impl_css_enum, next_is_comma,
   parse_nested_block, parse_time, unexpected_token,
   values::{math_expression::ValueRange, math_functions::clamp_to_f32, number::NumericLiteral},
 };
@@ -85,10 +85,8 @@ impl<'i> FromCss<'i> for AnimationTime {
         "s" => Ok(Self::Seconds(*value)),
         _ => Err(unexpected_token!(token)),
       },
-      Token::Function(name) if is_math_function(name) => {
-        let name = name.clone();
-
-        parse_time(&name, input).map(Self::Math)
+      Token::Function(name) if let Some(function) = MathFunction::from_name(name) => {
+        parse_time(function, input).map(Self::Math)
       }
       _ => Err(unexpected_token!(token)),
     }

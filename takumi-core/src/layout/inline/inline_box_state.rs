@@ -193,7 +193,7 @@ impl<'c> InlineBoxState<'c> {
   }
 
   fn scaled_font_size(&self) -> LayoutUnit {
-    let font_size = LayoutUnit::from_float_round(self.style.sizing.font_size);
+    let font_size = LayoutUnit::from_float_round(self.style.font_size());
 
     if self.text_fit_scale == 1.0 {
       return font_size;

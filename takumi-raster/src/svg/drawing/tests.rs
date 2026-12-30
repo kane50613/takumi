@@ -100,148 +100,110 @@ fn pattern_tiles_draw_a_bounded_number_of_pixels() {
   assert!(!draws_too_much(&filled(4), 100));
 }
 
-#[test]
-fn a_fill_past_the_i32_range_still_covers_the_target() {
-  let image = draw(
-    r#"<g opacity="0.5"><path d="M-3e9 -3e9 H3e9 V3e9 H-3e9 Z" fill="red"/></g>"#,
-    10,
-  );
-
-  assert_eq!(image.pixel(5, 5), [128, 0, 0, 128]);
-}
-
-/// An SVG in an `image` lays out at the image's rectangle, which its viewport units measure, as
-/// Blink's `SVGImagePainter::ComputeImageViewportSize` gives it.
-#[test]
-fn a_nested_svg_lays_out_at_its_image_rectangle() {
-  let image = draw(
-    r#"<image width="80" height="40" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'%3E%3Crect width='50vw' height='50vh' fill='red'/%3E%3C/svg%3E"/>"#,
-    100,
-  );
-
-  assert_eq!(image.pixel(38, 18), [255, 0, 0, 255]);
-  assert_eq!(image.pixel(42, 18), [0, 0, 0, 0]);
-  assert_eq!(image.pixel(38, 22), [0, 0, 0, 0]);
-}
-
-/// A non-scaling stroke keeps its width in the host's units under a transform that scales.
-#[test]
-fn a_non_scaling_stroke_ignores_the_scale_of_its_transform() {
-  let image = draw(
-    r#"<line x2="10" y1="5" y2="5" stroke="red" stroke-width="2" vector-effect="non-scaling-stroke" transform="scale(5)"/>"#,
-    100,
-  );
-
-  assert_eq!(image.pixel(20, 25), [255, 0, 0, 255]);
-  assert_eq!(image.pixel(20, 22), [0, 0, 0, 0]);
-}
-
-/// A non-scaling stroke is as wide on both axes under a transform that scales them apart.
-#[test]
-fn a_non_scaling_stroke_is_even_under_a_transform_that_scales_its_axes_apart() {
-  let image = draw(
-    r#"<line x1="2" x2="2" y2="10" stroke="red" stroke-width="4" vector-effect="non-scaling-stroke" transform="scale(10 1)"/>"#,
-    100,
-  );
-
-  assert_eq!(image.pixel(21, 5), [255, 0, 0, 255]);
-  assert_eq!(image.pixel(22, 5), [0, 0, 0, 0]);
-}
-
-/// A transform that scales far down still has an inverse a non-scaling stroke draws through.
-#[test]
-fn a_non_scaling_stroke_draws_under_a_tiny_scale() {
-  let image = draw(
-    r#"<line x2="100000" y1="10000" y2="10000" stroke="red" stroke-width="4" vector-effect="non-scaling-stroke" transform="scale(0.0003)"/>"#,
-    100,
-  );
-
-  assert_eq!(image.pixel(10, 3), [255, 0, 0, 255]);
-}
+/// A drawing of some size and its color at some pixels.
+type Case = (&'static str, u32, &'static [((u32, u32), [u8; 4])]);
 
 #[test]
-fn clip_and_opacity_apply_to_a_group() {
-  let image = draw(
-    r##"<defs><clipPath id="c"><rect width="4" height="8"/></clipPath></defs>
+fn drawings_paint_their_pixels() {
+  let cases: &[Case] = &[
+    // A fill past the i32 range still covers the target.
+    (
+      r#"<g opacity="0.5"><path d="M-3e9 -3e9 H3e9 V3e9 H-3e9 Z" fill="red"/></g>"#,
+      10,
+      &[((5, 5), [128, 0, 0, 128])],
+    ),
+    // An SVG in an `image` lays out at the image's rectangle, which its viewport units measure, as
+    // Blink's `SVGImagePainter::ComputeImageViewportSize` gives it.
+    (
+      r#"<image width="80" height="40" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'%3E%3Crect width='50vw' height='50vh' fill='red'/%3E%3C/svg%3E"/>"#,
+      100,
+      &[
+        ((38, 18), [255, 0, 0, 255]),
+        ((42, 18), [0, 0, 0, 0]),
+        ((38, 22), [0, 0, 0, 0]),
+      ],
+    ),
+    // A non-scaling stroke keeps its width in the host's units under a transform that scales.
+    (
+      r#"<line x2="10" y1="5" y2="5" stroke="red" stroke-width="2" vector-effect="non-scaling-stroke" transform="scale(5)"/>"#,
+      100,
+      &[((20, 25), [255, 0, 0, 255]), ((20, 22), [0, 0, 0, 0])],
+    ),
+    // A non-scaling stroke is as wide on both axes under a transform that scales them apart.
+    (
+      r#"<line x1="2" x2="2" y2="10" stroke="red" stroke-width="4" vector-effect="non-scaling-stroke" transform="scale(10 1)"/>"#,
+      100,
+      &[((21, 5), [255, 0, 0, 255]), ((22, 5), [0, 0, 0, 0])],
+    ),
+    // A transform that scales far down still has an inverse a non-scaling stroke draws through.
+    (
+      r#"<line x2="100000" y1="10000" y2="10000" stroke="red" stroke-width="4" vector-effect="non-scaling-stroke" transform="scale(0.0003)"/>"#,
+      100,
+      &[((10, 3), [255, 0, 0, 255])],
+    ),
+    // A clip and an opacity apply to a group.
+    (
+      r##"<defs><clipPath id="c"><rect width="4" height="8"/></clipPath></defs>
       <g opacity="0.5"><g opacity="0.5"><rect x="16" width="8" height="8"/></g></g>
       <g clip-path="url(#c)" opacity="0.5"><rect width="8" height="8" fill="#0000ff"/></g>"##,
-    8,
-  );
-
-  assert_eq!(image.pixel(6, 4), [0, 0, 0, 0]);
-  assert_eq!(image.pixel(2, 4), [0, 0, 128, 128]);
-}
-
-#[test]
-fn clip_applies_to_a_direct_group() {
-  let image = draw(
-    r##"<defs><clipPath id="c"><rect width="4" height="8"/></clipPath></defs>
+      8,
+      &[((6, 4), [0, 0, 0, 0]), ((2, 4), [0, 0, 128, 128])],
+    ),
+    // A clip alone applies to a group.
+    (
+      r##"<defs><clipPath id="c"><rect width="4" height="8"/></clipPath></defs>
       <g clip-path="url(#c)"><rect width="8" height="8" fill="#0000ff"/></g>"##,
-    8,
-  );
-
-  assert_eq!(image.pixel(6, 4), [0, 0, 0, 0]);
-  assert_eq!(image.pixel(2, 4), [0, 0, 255, 255]);
-}
-
-#[test]
-fn a_clipped_blend_uses_its_backdrop() {
-  let image = draw(
-    r##"<defs><clipPath id="c"><rect width="4" height="8"/></clipPath></defs>
+      8,
+      &[((6, 4), [0, 0, 0, 0]), ((2, 4), [0, 0, 255, 255])],
+    ),
+    // A clipped blend uses its backdrop.
+    (
+      r##"<defs><clipPath id="c"><rect width="4" height="8"/></clipPath></defs>
       <rect width="8" height="8" fill="#ff0000"/>
       <g clip-path="url(#c)"><rect width="8" height="8" fill="#0000ff" style="mix-blend-mode:multiply"/></g>"##,
-    8,
-  );
-
-  assert_eq!(image.pixel(2, 4), [0, 0, 0, 255]);
-  assert_eq!(image.pixel(6, 4), [255, 0, 0, 255]);
-}
-
-#[test]
-fn isolation_applies_to_a_solid_group() {
-  let image = draw(
-    r##"<g style="isolation:isolate"><rect x="2" y="3" width="4" height="2" fill="#0000ff"/></g>"##,
-    8,
-  );
-
-  assert_eq!(image.pixel(1, 4), [0, 0, 0, 0]);
-  assert_eq!(image.pixel(3, 4), [0, 0, 255, 255]);
-}
-
-#[test]
-fn luminance_mask_cuts_by_brightness() {
-  let image = draw(
-    r##"<defs><mask id="m"><rect width="4" height="8" fill="#fff"/><rect x="4" width="4" height="8" fill="#000"/></mask></defs>
+      8,
+      &[((2, 4), [0, 0, 0, 255]), ((6, 4), [255, 0, 0, 255])],
+    ),
+    // Isolation applies to a solid group.
+    (
+      r##"<g style="isolation:isolate"><rect x="2" y="3" width="4" height="2" fill="#0000ff"/></g>"##,
+      8,
+      &[((1, 4), [0, 0, 0, 0]), ((3, 4), [0, 0, 255, 255])],
+    ),
+    // A luminance mask cuts by brightness.
+    (
+      r##"<defs><mask id="m"><rect width="4" height="8" fill="#fff"/><rect x="4" width="4" height="8" fill="#000"/></mask></defs>
       <rect width="8" height="8" fill="#ff0000" mask="url(#m)"/>"##,
-    8,
-  );
-
-  assert_eq!(image.pixel(2, 4), [255, 0, 0, 255]);
-  assert_eq!(image.pixel(6, 4), [0, 0, 0, 0]);
-}
-
-#[test]
-fn pattern_fill_tiles_its_content() {
-  let image = draw(
-    r##"<defs><pattern id="p" width="4" height="4" patternUnits="userSpaceOnUse"><rect width="2" height="4" fill="#00ff00"/></pattern></defs>
+      8,
+      &[((2, 4), [255, 0, 0, 255]), ((6, 4), [0, 0, 0, 0])],
+    ),
+    // A pattern fill tiles its content.
+    (
+      r##"<defs><pattern id="p" width="4" height="4" patternUnits="userSpaceOnUse"><rect width="2" height="4" fill="#00ff00"/></pattern></defs>
       <rect width="8" height="8" fill="url(#p)"/>"##,
-    8,
-  );
-
-  assert_eq!(image.pixel(1, 1), [0, 255, 0, 255]);
-  assert_eq!(image.pixel(3, 1), [0, 0, 0, 0]);
-  assert_eq!(image.pixel(5, 1), [0, 255, 0, 255]);
-}
-
-#[test]
-fn pattern_tile_over_the_raster_budget_paints_nothing() {
-  let image = draw(
-    r##"<defs><pattern id="p" width="9000" height="9000" patternUnits="userSpaceOnUse"><rect width="9000" height="9000" fill="#00ff00"/></pattern></defs>
+      8,
+      &[
+        ((1, 1), [0, 255, 0, 255]),
+        ((3, 1), [0, 0, 0, 0]),
+        ((5, 1), [0, 255, 0, 255]),
+      ],
+    ),
+    // A pattern tile over the raster budget paints nothing.
+    (
+      r##"<defs><pattern id="p" width="9000" height="9000" patternUnits="userSpaceOnUse"><rect width="9000" height="9000" fill="#00ff00"/></pattern></defs>
       <rect width="8" height="8" fill="url(#p)"/>"##,
-    8,
-  );
+      8,
+      &[((4, 4), [0, 0, 0, 0])],
+    ),
+  ];
 
-  assert_eq!(image.pixel(4, 4), [0, 0, 0, 0]);
+  for &(body, size, pixels) in cases {
+    let image = draw(body, size);
+
+    for &((x, y), color) in pixels {
+      assert_eq!(image.pixel(x, y), color, "{body} at {x},{y}");
+    }
+  }
 }
 
 #[test]
@@ -462,50 +424,40 @@ fn rasterized(
   rasterized_at(image, size, size, host)
 }
 
-// A namespace-less root is accepted, so markup without `xmlns` is still
-// detected and rendered as SVG.
+/// A namespace-less root is accepted, so markup without `xmlns` is still detected as SVG.
+///
+/// `currentColor` resolves against the host color in an `svg` element, as an inline `svg` inherits
+/// `color`, and to black in an image, a document isolated from its host. The dependency on it is
+/// detected on decoded attribute values, and a `color` the SVG defines itself wins.
 #[test]
-fn svg_without_xmlns_renders() -> Result<(), ImageError> {
-  let svg = r##"<svg width="4" height="4"><rect width="4" height="4" fill="#ff0000"/></svg>"##;
-  let image = ImageSource::from_bytes(svg.as_bytes())?;
+fn an_svg_takes_the_host_color_only_in_an_svg_element() -> Result<(), ImageError> {
+  const RED: [u8; 4] = [255, 0, 0, 255];
+  let host = context(Color(RED));
 
-  assert!(matches!(image, ImageSource::Svg(_)));
-  let rendered = rasterized(&image, 4, &context(Color::black()))?;
-  assert_eq!(rendered.pixel(2, 2), [255, 0, 0, 255]);
-  Ok(())
-}
+  for (attributes, fill, in_element, in_image) in [
+    ("", "#ff0000", RED, RED),
+    (NS, "currentColor", RED, [0, 0, 0, 255]),
+    (NS, "current&#67;olor", RED, [0, 0, 0, 255]),
+    (
+      r##"color="#00ff00""##,
+      "currentColor",
+      [0, 255, 0, 255],
+      [0, 255, 0, 255],
+    ),
+  ] {
+    let svg = format!(
+      r#"<svg width="4" height="4" {attributes}><rect width="4" height="4" fill="{fill}"/></svg>"#
+    );
+    let image = ImageSource::from_bytes(svg.as_bytes())?;
 
-// `currentColor` resolves against the host color in an `svg` element, as an inline `svg`
-// inherits `color`, and to black in an image, a document isolated from its host.
-#[test]
-fn svg_current_color_resolves_to_host_color_only_in_an_svg_element() -> Result<(), ImageError> {
-  let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><rect x="0" y="0" width="4" height="4" fill="currentColor"/></svg>"#;
-  let image = ImageSource::from_bytes(svg.as_bytes())?;
-  let host = context(Color([255, 0, 0, 255]));
-  let render = |host: &BoxStyle| rasterized(&image, 4, host);
+    assert_eq!(
+      rasterized(&image, 4, &host.for_svg_element())?.pixel(2, 2),
+      in_element,
+      "{svg}"
+    );
+    assert_eq!(rasterized(&image, 4, &host)?.pixel(2, 2), in_image, "{svg}");
+  }
 
-  assert_eq!(
-    render(&host.for_svg_element())?.pixel(2, 2),
-    [255, 0, 0, 255]
-  );
-  assert_eq!(render(&host)?.pixel(2, 2), [0, 0, 0, 255]);
-  Ok(())
-}
-
-// The dependency on the host color is detected on decoded attribute values,
-// so an entity-encoded `currentColor` inherits too.
-#[test]
-fn svg_entity_encoded_current_color_resolves_to_host_color() -> Result<(), ImageError> {
-  let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><rect x="0" y="0" width="4" height="4" fill="current&#67;olor"/></svg>"#;
-  let image = ImageSource::from_bytes(svg.as_bytes())?;
-
-  let rendered = rasterized(
-    &image,
-    4,
-    &context(Color([255, 0, 0, 255])).for_svg_element(),
-  )?;
-
-  assert_eq!(rendered.pixel(2, 2), [255, 0, 0, 255]);
   Ok(())
 }
 
@@ -534,19 +486,6 @@ fn a_cached_raster_keeps_each_host_color() -> Result<(), ImageError> {
   draw(Color([255, 0, 0, 255]))?;
 
   assert_eq!(draw(Color([0, 0, 255, 255]))?.pixel(2, 2), [0, 0, 255, 255]);
-  Ok(())
-}
-
-// A `color` attribute on the root wins over the host color, so the host
-// never overrides what the SVG defines itself.
-#[test]
-fn svg_own_color_attribute_beats_host_color() -> Result<(), ImageError> {
-  let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4" color="#00ff00"><rect x="0" y="0" width="4" height="4" fill="currentColor"/></svg>"##;
-  let image = ImageSource::from_bytes(svg.as_bytes())?;
-
-  let rendered = rasterized(&image, 4, &context(Color([255, 0, 0, 255])))?;
-
-  assert_eq!(rendered.pixel(2, 2), [0, 255, 0, 255]);
   Ok(())
 }
 

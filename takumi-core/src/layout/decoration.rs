@@ -7,7 +7,7 @@ use crate::{
     border::BorderProperties,
     contoured_rect::{Corner, append_inset_contour, has_round_curvature},
   },
-  style::{ComputedStyle, Sides, SizingContext},
+  style::{ComputedStyle, Sides},
 };
 
 /// A rounded-rect clip region: its corner geometry (radii after any inset or
@@ -202,19 +202,19 @@ pub struct OutlineGeometry {
 }
 
 impl OutlineGeometry {
-  pub(crate) fn dimensions(style: &ComputedStyle, sizing: &SizingContext) -> Option<(f32, f32)> {
-    let width = style.misc3_data.outline_width.to_used_px(sizing).max(0.0);
+  pub(crate) fn dimensions(style: &ComputedStyle, zoom: f32) -> Option<(f32, f32)> {
+    let width = style.misc3_data.outline_width.to_used_px(zoom).max(0.0);
     if width <= 0.0 || !style.misc_data.outline_style.is_rendered() {
       return None;
     }
-    let offset = style.misc3_data.outline_offset.to_border_px(sizing, 0.0);
+    let offset = style.misc3_data.outline_offset.to_border_px(zoom, 0.0);
     Some((width, offset))
   }
 
   /// The outline a box paints, decided as Blink's ComputedStyle::HasOutline.
   pub(crate) fn painted(context: &BoxStyle, size: Size<f32>) -> Option<Self> {
     let style = &context.style;
-    let (width, offset) = Self::dimensions(style, &context.sizing)?;
+    let (width, offset) = Self::dimensions(style, context.zoom())?;
     Some(Self::ring(
       size,
       offset,
@@ -224,7 +224,7 @@ impl OutlineGeometry {
           [style
             .misc3_data
             .outline_color
-            .resolve(context.current_color); 4],
+            .resolve(context.current_color()); 4],
         )
         .into(),
         style: Sides([style.misc_data.outline_style; 4]).into(),

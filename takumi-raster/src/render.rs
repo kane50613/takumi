@@ -541,87 +541,58 @@ mod tests {
   }
 
   #[test]
-  fn resolve_scene_at_time_uses_cumulative_durations() {
+  fn resolve_scene_at_time_uses_cumulative_durations_and_clamps_to_the_last_scene() {
     let fonts = Fonts::default();
-    let scenes = vec![make_scene(&fonts, 100), make_scene(&fonts, 200)];
+    let scenes = [make_scene(&fonts, 100), make_scene(&fonts, 200)];
 
-    let scene = resolve_scene_at_time(&scenes, 50);
-    assert!(scene.is_some());
-    let local_time = scene.map_or(0, |(_, local_time)| local_time);
-    assert_eq!(local_time, 50);
+    for (time_ms, scene, local_time_ms) in [(50, 0, 50), (150, 1, 50), (500, 1, 199)] {
+      let (resolved, local) = resolve_scene_at_time(&scenes, time_ms).unwrap();
 
-    let scene = resolve_scene_at_time(&scenes, 150);
-    assert!(scene.is_some());
-    let local_time = scene.map_or(0, |(_, local_time)| local_time);
-    assert_eq!(local_time, 50);
+      assert!(std::ptr::eq(resolved, &scenes[scene]), "{time_ms}");
+      assert_eq!(local, local_time_ms, "{time_ms}");
+    }
   }
 
   #[test]
-  fn resolve_scene_at_time_clamps_to_last_scene() {
+  fn render_sequence_animation_uses_per_frame_integer_durations() {
     let fonts = Fonts::default();
-    let scenes = vec![make_scene(&fonts, 100), make_scene(&fonts, 200)];
 
-    let scene = resolve_scene_at_time(&scenes, 500);
-    assert!(scene.is_some());
-    let local_time = scene.map_or(0, |(_, local_time)| local_time);
-    assert_eq!(local_time, 199);
+    // The frames of 150ms sum up to it, and a timeline of no length has none.
+    for (duration_ms, durations) in [(0, &[][..]), (150, &[33, 33, 34, 33, 17])] {
+      let frames =
+        render_animation(&[make_scene(&fonts, duration_ms)], 30, &Warnings::empty()).unwrap();
+
+      assert_eq!(
+        frames
+          .iter()
+          .map(|frame| frame.duration_ms)
+          .collect::<Vec<_>>(),
+        durations
+      );
+    }
   }
 
   #[test]
-  fn render_sequence_animation_returns_no_frames_for_zero_duration_timelines() {
+  fn a_viewport_past_the_pixel_budget_errors() {
     let fonts = Fonts::default();
-    let scenes = vec![make_scene(&fonts, 0)];
+    let render_at = |size: (u32, u32)| {
+      render(
+        RenderOptions::builder()
+          .fonts(&fonts)
+          .viewport(Viewport::new(size))
+          .node(Node::container([]))
+          .build(),
+      )
+    };
 
-    let frames_result = render_animation(&scenes, 30, &Warnings::empty());
-    assert!(frames_result.is_ok());
-    let frames = frames_result.unwrap_or_default();
-
-    assert!(frames.is_empty());
-  }
-
-  #[test]
-  fn oversized_viewport_errors_instead_of_silent_1x1() {
-    let fonts = Fonts::default();
-    // A width whose row byte length (width * 4) overflows u32, so the backing
-    // pixmap cannot allocate.
-    let options = RenderOptions::builder()
-      .fonts(&fonts)
-      .viewport(Viewport::new((2_000_000_000, 1)))
-      .node(Node::container([]))
-      .build();
-
-    assert!(matches!(
-      render(options),
-      Err(crate::Error::InvalidViewport)
-    ));
-  }
-
-  #[test]
-  fn viewport_over_pixel_budget_errors_before_allocating() {
-    let fonts = Fonts::default();
-    let options = RenderOptions::builder()
-      .fonts(&fonts)
-      .viewport(Viewport::new((8193, 8192)))
-      .node(Node::container([]))
-      .build();
-
-    assert!(matches!(
-      render(options),
-      Err(crate::Error::InvalidViewport)
-    ));
-  }
-
-  #[test]
-  fn ordinary_viewport_still_renders() {
-    let fonts = Fonts::default();
-    let options = RenderOptions::builder()
-      .fonts(&fonts)
-      .viewport(Viewport::new((100, 100)))
-      .node(Node::container([]))
-      .build();
-
-    let bitmap = render(options).unwrap();
-    assert_eq!((bitmap.width(), bitmap.height()), (100, 100));
+    // The row byte length of the first, width * 4, overflows u32.
+    for size in [(2_000_000_000, 1), (8193, 8192)] {
+      assert!(matches!(
+        render_at(size),
+        Err(crate::Error::InvalidViewport)
+      ));
+    }
+    assert_eq!(render_at((100, 100)).unwrap().dimensions(), (100, 100));
   }
 
   #[test]
@@ -634,54 +605,38 @@ mod tests {
     };
 
     let fonts = Fonts::default();
-    let scenes = vec![make_scene(&fonts, 100), make_scene(&fonts, 100)];
-    let fps = 30;
-    let frames = render_animation(&scenes, fps, &Warnings::empty())?;
+    let scenes = [make_scene(&fonts, 100), make_scene(&fonts, 100)];
+    let frames = render_animation(&scenes, 30, &Warnings::empty())?;
+    let owned = || Cow::Owned(frames.clone());
+    let [mut gif, mut apng, mut webp] = [const { Vec::new() }; 3];
+
     assert!(!frames.is_empty());
+    write_animated_gif(owned(), &mut gif, AnimatedGifOptions::default())?;
+    write_animated_png(&frames, &mut apng, AnimatedPngOptions::default())?;
+    write_animated_webp(owned(), &mut webp, AnimatedWebpOptions::default())?;
 
-    let mut eager = Vec::new();
-    write_animated_gif(
-      Cow::Owned(frames.clone()),
-      &mut eager,
-      AnimatedGifOptions::default(),
-    )?;
-    let mut streamed = Vec::new();
-    write_animation(
-      &scenes,
-      fps,
-      AnimationFormat::Gif(AnimatedGifOptions::default()),
-      &mut streamed,
-      &Warnings::empty(),
-    )?;
-    assert_eq!(eager, streamed, "gif");
+    for (name, eager, format) in [
+      (
+        "gif",
+        gif,
+        AnimationFormat::Gif(AnimatedGifOptions::default()),
+      ),
+      (
+        "apng",
+        apng,
+        AnimationFormat::Apng(AnimatedPngOptions::default()),
+      ),
+      (
+        "webp",
+        webp,
+        AnimationFormat::WebP(AnimatedWebpOptions::default()),
+      ),
+    ] {
+      let mut streamed = Vec::new();
 
-    let mut eager = Vec::new();
-    write_animated_png(&frames, &mut eager, AnimatedPngOptions::default())?;
-    let mut streamed = Vec::new();
-    write_animation(
-      &scenes,
-      fps,
-      AnimationFormat::Apng(AnimatedPngOptions::default()),
-      &mut streamed,
-      &Warnings::empty(),
-    )?;
-    assert_eq!(eager, streamed, "apng");
-
-    let mut eager = Vec::new();
-    write_animated_webp(
-      Cow::Owned(frames.clone()),
-      &mut eager,
-      AnimatedWebpOptions::default(),
-    )?;
-    let mut streamed = Vec::new();
-    write_animation(
-      &scenes,
-      fps,
-      AnimationFormat::WebP(AnimatedWebpOptions::default()),
-      &mut streamed,
-      &Warnings::empty(),
-    )?;
-    assert_eq!(eager, streamed, "webp");
+      write_animation(&scenes, 30, format, &mut streamed, &Warnings::empty())?;
+      assert_eq!(eager, streamed, "{name}");
+    }
 
     Ok(())
   }
@@ -691,74 +646,26 @@ mod tests {
     use crate::{AnimatedGifOptions, AnimatedWebpOptions, AnimationFormat, Error, write_animation};
 
     let fonts = Fonts::default();
-    let scenes = vec![make_scene(&fonts, 100)];
+    let scenes = [make_scene(&fonts, 100)];
+    let webp = || AnimationFormat::WebP(AnimatedWebpOptions::default());
+    let gif = AnimationFormat::Gif(AnimatedGifOptions::default());
+
+    for (fps, format, cap) in [(91, webp(), 90), (51, gif, 50)] {
+      let mut sink = Vec::new();
+      let result = write_animation(&scenes, fps, format, &mut sink, &Warnings::empty());
+
+      assert!(matches!(
+        result,
+        Err(Error::AnimationFrameRateTooHigh { fps: rejected, max_fps })
+          if rejected == fps && max_fps == cap
+      ));
+      assert!(sink.is_empty(), "cap must reject before writing bytes");
+    }
 
     let mut sink = Vec::new();
-    let over_webp = write_animation(
-      &scenes,
-      91,
-      AnimationFormat::WebP(AnimatedWebpOptions::default()),
-      &mut sink,
-      &Warnings::empty(),
-    );
-    assert!(matches!(
-      over_webp,
-      Err(Error::AnimationFrameRateTooHigh {
-        fps: 91,
-        max_fps: 90
-      })
-    ));
-    assert!(sink.is_empty(), "cap must reject before writing bytes");
 
-    let mut sink = Vec::new();
-    let over_gif = write_animation(
-      &scenes,
-      51,
-      AnimationFormat::Gif(AnimatedGifOptions::default()),
-      &mut sink,
-      &Warnings::empty(),
-    );
-    assert!(matches!(
-      over_gif,
-      Err(Error::AnimationFrameRateTooHigh {
-        fps: 51,
-        max_fps: 50
-      })
-    ));
-
-    let mut sink = Vec::new();
-    let at_cap = write_animation(
-      &scenes,
-      90,
-      AnimationFormat::WebP(AnimatedWebpOptions::default()),
-      &mut sink,
-      &Warnings::empty(),
-    );
-    assert!(at_cap.is_ok());
+    write_animation(&scenes, 90, webp(), &mut sink, &Warnings::empty()).unwrap();
     assert!(!sink.is_empty());
-  }
-
-  #[test]
-  fn render_sequence_animation_uses_per_frame_integer_durations() {
-    let fonts = Fonts::default();
-    let scenes = vec![make_scene(&fonts, 150)];
-
-    let frames_result = render_animation(&scenes, 30, &Warnings::empty());
-    assert!(frames_result.is_ok());
-    let frames = frames_result.unwrap_or_default();
-    let durations = frames
-      .iter()
-      .map(|frame| frame.duration_ms)
-      .collect::<Vec<_>>();
-
-    assert_eq!(durations, vec![33, 33, 34, 33, 17]);
-    assert_eq!(
-      durations
-        .iter()
-        .map(|duration| u64::from(*duration))
-        .sum::<u64>(),
-      150
-    );
   }
 
   #[test]

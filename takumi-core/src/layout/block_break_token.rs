@@ -90,25 +90,15 @@ impl BlockBreakToken {
       })
   }
 
-  /// Blink's `CreateRepeated`: where `node` repeats after its fragment `sequence_number`.
-  pub(crate) fn repeated(node: BoxId, sequence_number: u32) -> Self {
-    Self {
-      sequence_number,
-      is_break_before: false,
-      is_repeated: true,
-      ..Self::break_before(node, false)
-    }
-  }
-
-  /// Blink's `CreateBreakBefore`: a break before `node`, which made no fragment yet.
-  pub(crate) fn break_before(node: BoxId, is_forced_break: bool) -> Self {
+  /// A break inside `node`, which made its first fragment.
+  pub(crate) fn new(node: BoxId) -> Self {
     Self {
       node,
       consumed_block_size: LayoutUnit::ZERO,
       sequence_number: 0,
       monolithic_overflow: LayoutUnit::ZERO,
-      is_break_before: true,
-      is_forced_break,
+      is_break_before: false,
+      is_forced_break: false,
       is_repeated: false,
       is_at_block_end: false,
       breaks_for_out_of_flow_alone: false,
@@ -121,23 +111,21 @@ impl BlockBreakToken {
     }
   }
 
-  /// A break before an out-of-flow box its containing block holds back, laid out from
-  /// `static_position`.
-  pub(crate) fn break_before_held_out_of_flow(
-    node: BoxId,
-    static_position: StaticPosition,
-  ) -> Self {
+  /// Blink's `CreateRepeated`: where `node` repeats after its fragment `sequence_number`.
+  pub(crate) fn repeated(node: BoxId, sequence_number: u32) -> Self {
     Self {
-      held_static_position: Some(static_position),
-      ..Self::break_before(node, false)
+      sequence_number,
+      is_repeated: true,
+      ..Self::new(node)
     }
   }
 
-  /// Blink's `CreateBreakBefore` for an out-of-flow box pushed past its containing block's fragment.
-  pub(crate) fn break_before_out_of_flow(node: BoxId, oof_start_offset: Point<LayoutUnit>) -> Self {
+  /// Blink's `CreateBreakBefore`: a break before `node`, which made no fragment yet.
+  pub(crate) fn break_before(node: BoxId, is_forced_break: bool) -> Self {
     Self {
-      oof_start_offset,
-      ..Self::break_before(node, false)
+      is_break_before: true,
+      is_forced_break,
+      ..Self::new(node)
     }
   }
 }
@@ -145,7 +133,6 @@ impl BlockBreakToken {
 #[cfg(test)]
 mod tests {
   use crate::layout::tree::BoxId;
-  use std::rc::Rc;
 
   use super::BlockBreakToken;
   use crate::{layout::break_token::BreakToken, layout_unit::LayoutUnit};
@@ -153,10 +140,7 @@ mod tests {
   fn token(node: usize, overflow: i32, children: Vec<BlockBreakToken>) -> BlockBreakToken {
     BlockBreakToken {
       monolithic_overflow: LayoutUnit::from_int(overflow),
-      child_break_tokens: children
-        .into_iter()
-        .map(|child| BreakToken::Block(Rc::new(child)))
-        .collect(),
+      child_break_tokens: children.into_iter().map(BreakToken::from).collect(),
       ..BlockBreakToken::break_before(BoxId::new(node), false)
     }
   }

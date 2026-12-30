@@ -8,7 +8,7 @@ use crate::{
   geometry::{LAYOUT_UNIT_EPSILON, Size},
   resources::cache::Allocation,
   style::{
-    ContainerName, FromCss, Length, MathExpr, SizingContext, is_math_function, parse_resolution,
+    ContainerName, FromCss, Length, MathExpr, MathFunction, SizingContext, parse_resolution,
     values::{
       math_expression::{Unit, numeric_value},
       math_functions::clamp_to_f32,
@@ -222,6 +222,11 @@ impl MediaQueryList {
 }
 
 impl MediaFeatureComparison {
+  /// Whether `axis` of a query target compares so with `length`.
+  fn matches_length(self, axis: Option<f32>, length: &Length, sizing: &SizingContext) -> bool {
+    axis.is_some_and(|axis| self.matches(axis, length.to_px(sizing, axis), LAYOUT_UNIT_EPSILON))
+  }
+
   fn parse<'i>(input: &mut Parser<'i>) -> Result<Self, ParseError<StyleSheetParseError>> {
     let token = input.next()?;
 
@@ -273,6 +278,15 @@ impl MediaFeatureComparison {
 }
 
 impl MediaFeatureValue {
+  /// The length a size feature takes, a number as px.
+  fn into_length(self) -> Option<Length> {
+    match self {
+      Self::Length(length) if is_media_length(&length) => Some(length),
+      Self::Number(number) => Some(Length::Px(number)),
+      _ => None,
+    }
+  }
+
   /// A `<resolution>`.
   fn parse_resolution<'i>(
     input: &mut Parser<'i>,
@@ -280,18 +294,22 @@ impl MediaFeatureValue {
     input.skip_whitespace();
 
     let start = input.position();
-    let token = input.next()?.clone();
-
-    match token {
-      Token::Dimension { ref unit, .. } => Unit::from_dimension(unit)
+    let unit = match input.next()? {
+      Token::Dimension { unit, .. } => Unit::from_dimension(unit)
         .filter(|unit| unit.is_resolution())
-        .map(|unit| MediaResolution::Literal(numeric_value(input.slice_from(start)), unit))
-        .ok_or_else(CssParseError::unexpected_token),
-      Token::Function(ref name) if is_math_function(name) => parse_resolution(name, input)
-        .map(MediaResolution::Math)
-        .map_err(ParseError::into),
-      _ => Err(CssParseError::unexpected_token()),
-    }
+        .ok_or_else(CssParseError::unexpected_token)?,
+      Token::Function(name) if let Some(function) = MathFunction::from_name(name) => {
+        return parse_resolution(function, input)
+          .map(MediaResolution::Math)
+          .map_err(ParseError::into);
+      }
+      _ => return Err(CssParseError::unexpected_token()),
+    };
+
+    Ok(MediaResolution::Literal(
+      numeric_value(input.slice_from(start)),
+      unit,
+    ))
   }
 
   fn parse<'i>(input: &mut Parser<'i>) -> Result<Self, ParseError<StyleSheetParseError>> {
@@ -347,17 +365,11 @@ impl MediaFeature {
   }
 
   fn new(name: &str, comparison: MediaFeatureComparison, value: MediaFeatureValue) -> Option<Self> {
-    let length = match &value {
-      MediaFeatureValue::Length(length) if is_media_length(length) => Some(length.clone()),
-      MediaFeatureValue::Number(number) => Some(Length::Px(*number)),
-      _ => None,
-    };
-
     match_ignore_ascii_case! { name,
-      "width" => Some(Self::Width(comparison, length?)),
-      "height" => Some(Self::Height(comparison, length?)),
-      "inline-size" => Some(Self::InlineSize(comparison, length?)),
-      "block-size" => Some(Self::BlockSize(comparison, length?)),
+      "width" => Some(Self::Width(comparison, value.into_length()?)),
+      "height" => Some(Self::Height(comparison, value.into_length()?)),
+      "inline-size" => Some(Self::InlineSize(comparison, value.into_length()?)),
+      "block-size" => Some(Self::BlockSize(comparison, value.into_length()?)),
       // Blink's `FeatureWithValidDensity` rejects a negative literal, and so a math function only
       // once it computes.
       "resolution" => match value {
@@ -486,18 +498,12 @@ impl MediaFeature {
 
   /// Whether it holds of a query target `size` across, the viewport's or a container's.
   fn matches(&self, viewport: Viewport, size: Size<Option<f32>>, sizing: &SizingContext) -> bool {
-    let length = |comparison: &MediaFeatureComparison, value: &Length, axis: Option<f32>| {
-      axis.is_some_and(|axis| {
-        comparison.matches(axis, value.to_px(sizing, axis), LAYOUT_UNIT_EPSILON)
-      })
-    };
-
     match self {
       Self::Width(comparison, value) | Self::InlineSize(comparison, value) => {
-        length(comparison, value, size.width)
+        comparison.matches_length(size.width, value, sizing)
       }
       Self::Height(comparison, value) | Self::BlockSize(comparison, value) => {
-        length(comparison, value, size.height)
+        comparison.matches_length(size.height, value, sizing)
       }
       Self::Resolution(comparison, resolution) => {
         resolution.matches(*comparison, viewport.effective_dpr(), sizing)
@@ -770,9 +776,9 @@ pub(crate) fn viewport_width_matches(viewport: Viewport, length: &Length, below:
     MediaFeatureComparison::Min
   };
 
-  MediaFeature::Width(comparison, length.clone()).matches(
-    viewport,
-    viewport_size(viewport),
+  comparison.matches_length(
+    viewport_size(viewport).width,
+    length,
     &SizingContext::for_media(viewport),
   )
 }

@@ -20,13 +20,7 @@ use crate::{
   style::EmptyCells,
 };
 #[cfg(feature = "fragmentation")]
-use crate::{
-  layout::{
-    break_token_algorithm_data::BreakTokenAlgorithmData,
-    fragmentation_utils::{child_break_values, join_fragmentainer_break_values},
-  },
-  style::BreakBetween,
-};
+use crate::{layout::break_token_algorithm_data::BreakTokenAlgorithmData, style::BreakBetween};
 
 /// Whether a cell over `colspan` columns from `column` shows nothing, as every column it spans is
 /// collapsed.
@@ -120,23 +114,24 @@ pub(super) fn lay_out_row(
       Err(status) => return frame.failed(status),
     };
     if frame.involved_in_block_fragmentation() {
-      frame.builder.break_token_data = Some(BreakTokenAlgorithmData::TableRow {
+      frame.builder.token.algorithm_data = Some(BreakTokenAlgorithmData::TableRow {
         previous_consumed_row_block_size: consumed + block_size,
       });
     }
     // Side by side, the cells join their break values instead of following one another.
-    if frame.space.should_propagate_child_break_values() {
+    if frame.space.should_propagate_child_break_values {
       let (mut before, mut after) = (BreakBetween::Auto, BreakBetween::Auto);
 
       for cell in &placed.cells {
+        let info = &cell.result.break_info;
         let (cell_before, cell_after) =
-          child_break_values(frame.tree.layout_style(cell.node), &cell.result);
+          info.joined_break_values(frame.tree.layout_style(cell.node));
 
-        before = join_fragmentainer_break_values(before, cell_before);
-        after = join_fragmentainer_break_values(after, cell_after);
+        before = before.join(cell_before);
+        after = after.join(cell_after);
       }
-      frame.builder.initial_break_before = Some(before);
-      frame.builder.previous_break_after = after;
+      frame.builder.info.initial_break_before = Some(before);
+      frame.builder.info.final_break_after = after;
     }
   }
   if frame.places_children() {

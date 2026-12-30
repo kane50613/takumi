@@ -128,7 +128,7 @@ pub(crate) fn draw_image(
   canvas: &mut Canvas,
   layout: Layout,
 ) -> Result<()> {
-  let (width, height) = image.size(&context.sizing);
+  let (width, height) = image.size(context.zoom());
   let replaced = BoxPainter::new(context, layout).replaced_content(Size { width, height });
   let content_offset = layout.content_box_offset();
   let (crop_origin, crop) = match replaced.clip {

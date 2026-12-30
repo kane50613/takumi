@@ -10,7 +10,7 @@ use crate::{
   path_data::PathData,
   style::{
     AbsoluteColor, Axis, BasicShape, BorderStyle, CircleShape, EllipseShape, FillRule,
-    ImageScalingAlgorithm, ShapeRadius, Sides, SizingContext, SpacePair,
+    ImageScalingAlgorithm, ShapeRadius, Sides, SpacePair,
   },
 };
 
@@ -19,7 +19,7 @@ const KAPPA: f32 = 0.552_284_8;
 
 impl BasicShape {
   /// Resolves the shape against a border box, in the box's own coordinates.
-  pub(crate) fn path_commands(&self, sizing: &SizingContext, size: Size<f32>) -> Vec<PathCommand> {
+  pub(crate) fn path_commands(&self, zoom: f32, size: Size<f32>) -> Vec<PathCommand> {
     let mut commands = Vec::new();
 
     match self {
@@ -27,8 +27,8 @@ impl BasicShape {
         let inset: Rect<f32> = shape
           .inset
           .map_axis(|value, axis| {
-            value.to_px(
-              sizing,
+            value.used_px(
+              zoom,
               match axis {
                 Axis::Horizontal => size.width,
                 Axis::Vertical => size.height,
@@ -46,8 +46,8 @@ impl BasicShape {
             .as_ref()
             .map(|radius| {
               Sides(radius.0.each_ref().map(|corner| SpacePair {
-                x: corner.to_px(sizing, size.width),
-                y: corner.to_px(sizing, size.height),
+                x: corner.used_px(zoom, size.width),
+                y: corner.used_px(zoom, size.height),
               }))
             })
             .unwrap_or_default(),
@@ -67,12 +67,12 @@ impl BasicShape {
         );
       }
       BasicShape::Circle(shape) => {
-        let (center, radius) = shape.resolve(sizing, size);
+        let (center, radius) = shape.resolve(zoom, size);
 
         push_ellipse(&mut commands, center, SpacePair::from_single(radius));
       }
       BasicShape::Ellipse(shape) => {
-        let (center, radius) = shape.resolve(sizing, size);
+        let (center, radius) = shape.resolve(zoom, size);
 
         push_ellipse(&mut commands, center, radius);
       }
@@ -82,13 +82,13 @@ impl BasicShape {
         };
 
         commands.move_to((
-          first.x.to_px(sizing, size.width),
-          first.y.to_px(sizing, size.height),
+          first.x.used_px(zoom, size.width),
+          first.y.used_px(zoom, size.height),
         ));
         for coordinate in rest {
           commands.line_to((
-            coordinate.x.to_px(sizing, size.width),
-            coordinate.y.to_px(sizing, size.height),
+            coordinate.x.used_px(zoom, size.width),
+            coordinate.y.used_px(zoom, size.height),
           ));
         }
         commands.close();
@@ -96,7 +96,7 @@ impl BasicShape {
       BasicShape::Url(_) => {}
       BasicShape::Path(shape) => {
         // path() coordinates are CSS px; scale them like the to_px shapes.
-        let scale = sizing.to_device(1.0);
+        let scale = zoom;
 
         commands.extend(scale_commands(
           PathData::parse(shape.path.as_ref()).0,
@@ -119,7 +119,7 @@ impl BasicShape {
   ) -> Option<FillShape> {
     match self {
       BasicShape::Circle(shape) => {
-        let (center, radius) = shape.resolve(&context.sizing, size);
+        let (center, radius) = shape.resolve(context.zoom(), size);
 
         return Some(FillShape::Ellipse {
           center,
@@ -127,7 +127,7 @@ impl BasicShape {
         });
       }
       BasicShape::Ellipse(shape) => {
-        let (center, radius) = shape.resolve(&context.sizing, size);
+        let (center, radius) = shape.resolve(context.zoom(), size);
 
         return Some(FillShape::Ellipse { center, radius });
       }
@@ -136,7 +136,7 @@ impl BasicShape {
     }
 
     Some(FillShape::Path {
-      commands: self.path_commands(&context.sizing, size),
+      commands: self.path_commands(context.zoom(), size),
       rule: self.fill_rule().unwrap_or(clip_rule),
     })
   }
@@ -147,14 +147,14 @@ impl CircleShape {
   /// [CSS Shapes](https://drafts.csswg.org/css-shapes-1/#funcdef-basic-shape-circle): a side
   /// keyword measures to the nearest or farthest of all four sides, and a percentage resolves
   /// against the box's diagonal over √2.
-  pub(crate) fn resolve(&self, sizing: &SizingContext, size: Size<f32>) -> (Point<f32>, f32) {
-    let center = self.position.to_point(sizing, size);
+  pub(crate) fn resolve(&self, zoom: f32, size: Size<f32>) -> (Point<f32>, f32) {
+    let center = self.position.to_point(zoom, size);
     let [left, right] = side_distances(center.x, size.width);
     let [top, bottom] = side_distances(center.y, size.height);
     let radius = match &self.radius {
       ShapeRadius::ClosestSide => left.min(right).min(top).min(bottom),
       ShapeRadius::FarthestSide => left.max(right).max(top).max(bottom),
-      ShapeRadius::Length(length) => length.to_px(sizing, size.width.hypot(size.height) / SQRT_2),
+      ShapeRadius::Length(length) => length.used_px(zoom, size.width.hypot(size.height) / SQRT_2),
     };
 
     (center, radius)
@@ -164,18 +164,14 @@ impl CircleShape {
 impl EllipseShape {
   /// The ellipse's centre and radii in a reference box of `size`, each radius measured along
   /// its own axis.
-  pub(crate) fn resolve(
-    &self,
-    sizing: &SizingContext,
-    size: Size<f32>,
-  ) -> (Point<f32>, SpacePair<f32>) {
-    let center = self.position.to_point(sizing, size);
+  pub(crate) fn resolve(&self, zoom: f32, size: Size<f32>) -> (Point<f32>, SpacePair<f32>) {
+    let center = self.position.to_point(zoom, size);
 
     (
       center,
       SpacePair {
-        x: resolve_radius(&self.radius_x, center.x, sizing, size.width),
-        y: resolve_radius(&self.radius_y, center.y, sizing, size.height),
+        x: resolve_radius(&self.radius_x, center.x, zoom, size.width),
+        y: resolve_radius(&self.radius_y, center.y, zoom, size.height),
       },
     )
   }
@@ -223,13 +219,13 @@ pub(crate) fn push_ellipse(
 }
 
 /// One radius of an ellipse centred at `center` on an axis `full` long.
-fn resolve_radius(radius: &ShapeRadius, center: f32, sizing: &SizingContext, full: f32) -> f32 {
+fn resolve_radius(radius: &ShapeRadius, center: f32, zoom: f32, full: f32) -> f32 {
   let [near, far] = side_distances(center, full);
 
   match radius {
     ShapeRadius::ClosestSide => near.min(far),
     ShapeRadius::FarthestSide => near.max(far),
-    ShapeRadius::Length(length) => length.to_px(sizing, full),
+    ShapeRadius::Length(length) => length.used_px(zoom, full),
   }
 }
 
@@ -288,22 +284,18 @@ mod tests {
 
   #[test]
   fn keyword_radii_measure_along_their_own_axis() {
-    let sizing = SizingContext::builder()
-      .viewport(Viewport::new((110, 110)))
-      .build();
-
     // A 110px axis with the center at 10px: the near side is 10 away, the far
     // side 100.
     assert_eq!(
-      resolve_radius(&ShapeRadius::ClosestSide, 10.0, &sizing, 110.0),
+      resolve_radius(&ShapeRadius::ClosestSide, 10.0, 1.0, 110.0),
       10.0
     );
     assert_eq!(
-      resolve_radius(&ShapeRadius::FarthestSide, 10.0, &sizing, 110.0),
+      resolve_radius(&ShapeRadius::FarthestSide, 10.0, 1.0, 110.0),
       100.0
     );
     assert_eq!(
-      resolve_radius(&ShapeRadius::Length(Length::Px(25.0)), 10.0, &sizing, 110.0),
+      resolve_radius(&ShapeRadius::Length(Length::Px(25.0)), 10.0, 1.0, 110.0),
       25.0
     );
   }

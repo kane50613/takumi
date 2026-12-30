@@ -396,7 +396,7 @@ pub(crate) fn drawn_source(
   context: &BoxStyle,
 ) -> Option<(ImageSource, (f32, f32))> {
   let source = image.src.resolve(context).ok()?;
-  let (width, height) = source.size(&context.sizing);
+  let (width, height) = source.size(context.zoom());
 
   (width > 0.0 && height > 0.0).then_some((source, (width, height)))
 }

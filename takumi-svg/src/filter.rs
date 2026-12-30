@@ -178,13 +178,12 @@ impl SvgDocument {
     context: &ResolvedStyle,
   ) {
     const RGB: &[&str] = &["feFuncR", "feFuncG", "feFuncB"];
-    let sizing = &context.sizing;
     let (input, result) = (("in", Raw(input)), ("result", Raw(result)));
     let linear = ("type", Raw("linear"));
 
     match filter {
       Filter::Blur(length) => {
-        let std_deviation = ("stdDeviation", Num(length.to_px(sizing, 1.0)));
+        let std_deviation = ("stdDeviation", Num(length.used_px(context.zoom(), 1.0)));
 
         self.empty("feGaussianBlur", &[input, std_deviation, result]);
       }
@@ -250,7 +249,7 @@ impl SvgDocument {
         }
       }
       Filter::DropShadow(shadow) => {
-        let shadow = SizedShadow::from_text_shadow(shadow, sizing, context.current_color);
+        let shadow = SizedShadow::from_text_shadow(shadow, context);
         let color = Rgba(shadow.color.0);
 
         self.empty(

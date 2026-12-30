@@ -14,72 +14,84 @@ use crate::{
     constraint_space::{BlockFragmentation, ConstraintSpace},
     early_break::{EarlyBreak, EarlyBreakTarget},
     fragmentation_layout_input::FragmentationLayoutInput,
-    layout_result::{LayoutResult, LayoutStatus},
+    layout_result::{BreakInfo, LayoutResult, LayoutStatus},
     layout_style::LayoutStyle,
     length_utils::LengthResolver,
     logical_rect::LogicalBoxStrut,
     tree::BoxId,
   },
   layout_unit::LayoutUnit,
-  style::{BoxDecorationBreak, BreakBetween, BreakInside, PageName},
+  style::{BoxDecorationBreak, BreakBetween, PageName},
 };
 
-/// Blink's `FragmentainerBreakPrecedence`.
-fn fragmentainer_break_precedence(value: BreakBetween) -> u8 {
-  match value {
-    BreakBetween::Auto => 0,
-    BreakBetween::AvoidColumn => 1,
-    BreakBetween::AvoidPage => 2,
-    BreakBetween::Avoid => 3,
-    BreakBetween::Column => 4,
-    BreakBetween::Page => 5,
-    BreakBetween::Left | BreakBetween::Right | BreakBetween::Recto | BreakBetween::Verso => 6,
+/// A block child a box may break before, or the next line as `None`.
+pub(crate) type BreakChild<'a> = Option<(BoxId, &'a LayoutStyle)>;
+
+impl BreakBetween {
+  /// Blink's `FragmentainerBreakPrecedence`.
+  fn precedence(self) -> u8 {
+    match self {
+      Self::Auto => 0,
+      Self::AvoidColumn => 1,
+      Self::AvoidPage => 2,
+      Self::Avoid => 3,
+      Self::Column => 4,
+      Self::Page => 5,
+      Self::Left | Self::Right | Self::Recto | Self::Verso => 6,
+    }
+  }
+
+  /// Blink's `JoinFragmentainerBreakValues`: the value that takes precedence, `other` on a tie.
+  pub(crate) fn join(self, other: Self) -> Self {
+    if other.precedence() >= self.precedence() {
+      other
+    } else {
+      self
+    }
   }
 }
 
-/// Blink's `JoinFragmentainerBreakValues`: the value that takes precedence, the second on a tie.
-pub(crate) fn join_fragmentainer_break_values(
-  first_value: BreakBetween,
-  second_value: BreakBetween,
-) -> BreakBetween {
-  if fragmentainer_break_precedence(second_value) >= fragmentainer_break_precedence(first_value) {
-    second_value
-  } else {
-    first_value
+impl BreakInfo {
+  /// The break values before and after a child of `style`, joined with those its content
+  /// propagated, for children that sit side by side.
+  pub(crate) fn joined_break_values(&self, style: &LayoutStyle) -> (BreakBetween, BreakBetween) {
+    (
+      style
+        .breaks
+        .break_before
+        .join(self.initial_break_before.unwrap_or_default()),
+      style.breaks.break_after.join(self.final_break_after),
+    )
+  }
+
+  /// Blink's `CalculateBreakAppealInside`.
+  pub(crate) fn appeal_inside(&self) -> BreakAppeal {
+    self.appeal_of_break_inside(
+      self.break_appeal,
+      self.avoids_break_inside && is_break_inside(self.break_token.as_deref()),
+    )
+  }
+
+  fn appeal_of_break_inside(&self, appeal: BreakAppeal, is_avoided: bool) -> BreakAppeal {
+    if self.has_forced_break {
+      BreakAppeal::Perfect
+    } else if is_avoided {
+      appeal.min(BreakAppeal::ViolatingBreakAvoid)
+    } else {
+      appeal
+    }
   }
 }
 
-/// The break values before and after a child of `style` laid out as `result`, joined with those its
-/// content propagated, for children that sit side by side.
-pub(crate) fn child_break_values(
-  style: &LayoutStyle,
-  result: &LayoutResult,
-) -> (BreakBetween, BreakBetween) {
-  (
-    join_fragmentainer_break_values(
-      style.breaks.break_before,
-      result.break_info.initial_break_before.unwrap_or_default(),
-    ),
-    join_fragmentainer_break_values(
-      style.breaks.break_after,
-      result.break_info.final_break_after.unwrap_or_default(),
-    ),
-  )
-}
-
-/// Blink's `IsForcedBreakValue`, for pages.
-pub(crate) fn is_forced_break_value(space: &ConstraintSpace, value: BreakBetween) -> bool {
-  space.has_block_fragmentation() && value.forces_page_break()
-}
-
-/// Blink's `IsAvoidBreakValue` for `break-before` and `break-after`, for pages.
-pub(crate) fn is_avoid_break_value(space: &ConstraintSpace, value: BreakBetween) -> bool {
-  space.has_block_fragmentation() && value.avoids_page_break()
-}
-
-/// Blink's `IsAvoidBreakValue` for `break-inside`, for pages.
-pub(crate) fn is_avoid_break_inside_value(space: &ConstraintSpace, value: BreakInside) -> bool {
-  space.has_block_fragmentation() && value.avoids_page_break()
+impl LayoutResult {
+  /// Blink's `BlockSizeForFragmentation`: how far the box reaches for breaking, its border box
+  /// where its layout gave none.
+  pub(crate) fn block_size_for_fragmentation(&self) -> LayoutUnit {
+    self
+      .break_info
+      .block_size_for_fragmentation
+      .unwrap_or(self.size.block_size)
+  }
 }
 
 /// Blink's `IsBreakInside`: the token resumes a box that made a fragment, rather than repeating
@@ -93,106 +105,6 @@ pub(crate) fn fragment_index(token: Option<&BlockBreakToken>) -> usize {
   match token {
     Some(token) if !token.is_break_before => token.sequence_number as usize + 1,
     _ => 0,
-  }
-}
-
-/// Blink's `CalculateBreakBetweenValue` for a block child of `child_style` laid out as `result`,
-/// or for a line as `None`.
-pub(crate) fn calculate_break_between_value(
-  child_style: Option<&LayoutStyle>,
-  result: &LayoutResult,
-  builder: &BoxFragmentBuilder,
-) -> BreakBetween {
-  let initial_break_before = result.break_info.initial_break_before.unwrap_or_default();
-  let Some(child_style) = child_style else {
-    return builder.joined_break_between_value(initial_break_before);
-  };
-
-  if result.status == LayoutStatus::Success && !result.break_info.is_first_for_node {
-    return BreakBetween::Auto;
-  }
-
-  let break_before = builder.joined_break_between_value(join_fragmentainer_break_values(
-    child_style.breaks.break_before,
-    initial_break_before,
-  ));
-
-  // A child on another named page than the one so far starts a new page.
-  if builder.has_block_fragmentation()
-    && result.status == LayoutStatus::Success
-    && !break_before.forces_page_break()
-    && builder.page_name_for_child_fragment(result, child_style) != builder.current_page_name()
-  {
-    return BreakBetween::Page;
-  }
-  break_before
-}
-
-/// Blink's `IsBreakableAtStartOfResumedContainer`.
-pub(crate) fn is_breakable_at_start_of_resumed_container(
-  space: &ConstraintSpace,
-  builder: &BoxFragmentBuilder,
-  is_first_for_node: bool,
-) -> bool {
-  space.min_break_appeal() != BreakAppeal::LastResort
-    && is_break_inside(builder.previous_break_token.as_deref())
-    && is_first_for_node
-}
-
-/// Blink's `CalculateBreakAppealBefore` for a block child of `child_style` laid out as `result`,
-/// or for a line as `None`.
-pub(crate) fn calculate_break_appeal_before(
-  space: &ConstraintSpace,
-  child_style: Option<&LayoutStyle>,
-  result: &LayoutResult,
-  builder: &BoxFragmentBuilder,
-  has_container_separation: bool,
-) -> BreakAppeal {
-  let breakable_at_start_of_container = result.status == LayoutStatus::Success
-    && is_breakable_at_start_of_resumed_container(
-      space,
-      builder,
-      result.break_info.is_first_for_node,
-    );
-  let break_between = calculate_break_between_value(child_style, result, builder);
-  let mut break_appeal = BreakAppeal::Perfect;
-
-  if !has_container_separation && result.status == LayoutStatus::Success {
-    if !breakable_at_start_of_container {
-      return BreakAppeal::LastResort;
-    }
-    break_appeal = space.min_break_appeal();
-  }
-  if is_avoid_break_value(space, break_between) {
-    break_appeal = break_appeal.min(BreakAppeal::ViolatingBreakAvoid);
-  }
-  break_appeal
-}
-
-/// Blink's `CalculateBreakAppealInside`, for a box whose `break-inside` is read off `result`.
-pub(crate) fn calculate_break_appeal_inside(
-  result: &LayoutResult,
-  hypothetical: Option<(BreakAppeal, &ConstraintSpace, BreakInside)>,
-) -> BreakAppeal {
-  if result.break_info.has_forced_break {
-    return BreakAppeal::Perfect;
-  }
-
-  let (appeal, avoids_break_inside) = match hypothetical {
-    Some((appeal, space, break_inside)) => {
-      (appeal, is_avoid_break_inside_value(space, break_inside))
-    }
-    None => (
-      result.break_info.break_appeal,
-      is_break_inside(result.break_info.break_token.as_deref())
-        && result.break_info.avoids_break_inside,
-    ),
-  };
-
-  if avoids_break_inside && appeal > BreakAppeal::ViolatingBreakAvoid {
-    BreakAppeal::ViolatingBreakAvoid
-  } else {
-    appeal
   }
 }
 
@@ -213,113 +125,6 @@ pub(crate) fn adjust_margins_for_fragmentation(
   if break_token.is_at_block_end {
     margins.block_end = LayoutUnit::ZERO;
   }
-}
-
-/// Blink's `BlockSizeForFragmentation`: how far a child reaches for breaking, its border box
-/// where its layout gave none.
-pub(crate) fn block_size_for_fragmentation(result: &LayoutResult) -> LayoutUnit {
-  result
-    .break_info
-    .block_size_for_fragmentation
-    .unwrap_or(result.size.block_size)
-}
-
-/// Blink's `EnterEarlyBreakInChild`: the breakpoint inside `child` that `early_break` names.
-fn enter_early_break_in_child(child: BoxId, early_break: &EarlyBreak) -> Option<Rc<EarlyBreak>> {
-  match &early_break.target {
-    EarlyBreakTarget::Block {
-      node,
-      break_inside: Some(break_inside),
-    } if *node == child => Some(Rc::clone(break_inside)),
-    _ => None,
-  }
-}
-
-/// Blink's `IsEarlyBreakTarget` for a block child, or for the next line as `None`.
-pub(crate) fn is_early_break_target(
-  early_break: &EarlyBreak,
-  builder: &BoxFragmentBuilder,
-  child: Option<BoxId>,
-) -> bool {
-  match (&early_break.target, child) {
-    // A line, or a row of a flex container.
-    (EarlyBreakTarget::Line(line_number), _) => *line_number == builder.line_count,
-    (EarlyBreakTarget::Block { node, .. }, Some(child)) => {
-      early_break.is_break_before() && *node == child
-    }
-    _ => false,
-  }
-}
-
-/// Blink's `SetupFragmentBuilderForFragmentation` for a box of `style` laid out `inline_size` wide
-/// in `space`: whether the fragment leaves its block-start border and padding out.
-pub(crate) fn setup_fragment_builder_for_fragmentation(
-  space: &ConstraintSpace,
-  style: &LayoutStyle,
-  inline_size: LayoutUnit,
-  builder: &mut BoxFragmentBuilder,
-) -> bool {
-  let previous_break_token = builder.previous_break_token.clone();
-
-  if !space.has_block_fragmentation() && previous_break_token.is_none() {
-    return false;
-  }
-
-  if let Some(token) = previous_break_token
-    .as_deref()
-    .filter(|token| !token.is_break_before)
-  {
-    builder.sequence_number = token.sequence_number + 1;
-    builder.is_first_for_node = false;
-  }
-
-  let space_left = builder.fragmentainer_space_left(false);
-  let clone_box_start_decorations = builder.should_clone_block_start_border_padding();
-  let mut clone_box_end_decorations = clone_box_start_decorations;
-
-  // Blink's `UpdateBorderPaddingForClonedBoxDecorations`.
-  if clone_box_start_decorations
-    && let Some(token) = previous_break_token
-      .as_deref()
-      .filter(|token| is_break_inside(Some(token)))
-  {
-    builder.cloned_decorations_fragment_count = token.sequence_number as i32 + 2;
-  }
-
-  if space.has_block_fragmentation() {
-    let mut requires_content_before_breaking = space.requires_content_before_breaking();
-    let mut resolver = LengthResolver::new(space, style);
-
-    resolver.border_padding = builder.border_padding_for_size(resolver.border_padding);
-
-    let max_block_size = resolver
-      .block_size_for_fragment(Some(LayoutUnit::MAX), Some(inline_size))
-      .unwrap_or(LayoutUnit::MAX);
-
-    if max_block_size != LayoutUnit::MAX
-      && max_block_size - builder.previously_consumed_block_size() <= space_left
-    {
-      builder.is_known_to_fit_in_fragmentainer = true;
-      clone_box_end_decorations = false;
-      // Blink's `MustStayInCurrentFragmentainer`.
-      if builder.is_first_for_node {
-        requires_content_before_breaking = true;
-      }
-    }
-    if clone_box_end_decorations {
-      builder.should_clone_box_end_decorations = true;
-      builder.should_prevent_break_before_block_end_decorations = true;
-    }
-    builder.requires_content_before_breaking = requires_content_before_breaking;
-  }
-
-  let leaves_block_start_out =
-    is_break_inside(previous_break_token.as_deref()) && !clone_box_start_decorations;
-
-  if leaves_block_start_out {
-    builder.border_padding.block_start = LayoutUnit::ZERO;
-  }
-  leaves_block_start_out
 }
 
 /// Blink's `BlockChildIterator`. Resume broken children first, then start the rest.
@@ -384,7 +189,10 @@ pub(crate) fn fragmentation_layout_input_for_child(
 ) -> FragmentationLayoutInput {
   FragmentationLayoutInput {
     break_token: token,
-    early_break: early_break.and_then(|early_break| enter_early_break_in_child(child, early_break)),
+    early_break: early_break.and_then(|early_break| match &early_break.target {
+      EarlyBreakTarget::Block { node, break_inside } if *node == child => break_inside.clone(),
+      _ => None,
+    }),
   }
 }
 
@@ -397,434 +205,465 @@ pub(crate) struct FragmentationChild<'a> {
   pub(crate) page_name: Option<&'a PageName>,
 }
 
-/// Blink's `SetupSpaceBuilderForFragmentation` for a child of the box `builder` builds in
-/// `parent_space`, `fragmentainer_offset_delta` past its children's fragmentainer offset.
-pub(crate) fn setup_space_builder_for_fragmentation(
-  parent_space: &ConstraintSpace,
-  builder: &BoxFragmentBuilder,
-  child: FragmentationChild<'_>,
-  fragmentainer_offset_delta: LayoutUnit,
-  child_space: &mut ConstraintSpace,
-) {
-  let Some(parent) = parent_space.block_fragmentation else {
-    return;
-  };
+impl FragmentationChild<'_> {
+  /// Blink's `SetupSpaceBuilderForFragmentation`: the child's `space` in a box laid out in
+  /// `parent`, breaking as `fragmentation` says.
+  pub(crate) fn set_up_space(
+    self,
+    parent: &ConstraintSpace,
+    fragmentation: BlockFragmentation,
+    space: &mut ConstraintSpace,
+  ) {
+    space.should_propagate_child_break_values = !self.is_monolithic;
+    if self.is_monolithic {
+      return;
+    }
 
-  setup_space_for_fragmentation(
-    parent_space,
-    child,
-    builder.fragmentainer_offset(true) + fragmentainer_offset_delta,
-    builder
-      .fragmentainer_capacity(true)
-      .unwrap_or(parent.fragmentainer_block_size),
-    builder.requires_content_before_breaking,
-    child_space,
-  );
-}
-
-/// Blink's `SetupSpaceBuilderForFragmentation` for a child of a box laid out in `parent_space`,
-/// `fragmentainer_offset` into a page `fragmentainer_block_size` tall.
-pub(crate) fn setup_space_for_fragmentation(
-  parent_space: &ConstraintSpace,
-  child: FragmentationChild<'_>,
-  fragmentainer_offset: LayoutUnit,
-  fragmentainer_block_size: LayoutUnit,
-  requires_content_before_breaking: bool,
-  child_space: &mut ConstraintSpace,
-) {
-  let Some(parent) = parent_space.block_fragmentation else {
-    return;
-  };
-
-  if child.is_monolithic {
-    child_space.should_propagate_child_break_values = false;
-    return;
+    space.block_fragmentation = Some(BlockFragmentation {
+      min_block_size_should_encompass_intrinsic_size: false,
+      ..fragmentation
+    });
+    space.page_name = self
+      .page_name
+      .filter(|name| name.is_named())
+      .unwrap_or(&parent.page_name)
+      .clone();
   }
-
-  child_space.should_propagate_child_break_values = true;
-  child_space.block_fragmentation = Some(BlockFragmentation {
-    fragmentainer_block_size,
-    fragmentainer_offset,
-    requires_content_before_breaking,
-    min_break_appeal: parent.min_break_appeal,
-    min_block_size_should_encompass_intrinsic_size: false,
-  });
-  child_space.page_name = child
-    .page_name
-    .filter(|name| name.is_named())
-    .unwrap_or(&parent_space.page_name)
-    .clone();
 }
 
-/// Blink's `BreakBeforeChildIfNeeded` for a block-level `child` laid out as `result` at
-/// `fragmentainer_block_offset`: whether the layout broke before it.
-pub(crate) fn break_before_child_if_needed(
-  space: &ConstraintSpace,
-  builder: &mut BoxFragmentBuilder,
+/// Whether `child`, laid out as `result`, stays where it is, `offset` into a page
+/// `fragmentainer_block_size` tall whose breaks take at least `min_break_appeal`.
+pub(crate) fn stays_on_page(
+  (fragmentainer_block_size, min_break_appeal): (LayoutUnit, BreakAppeal),
   child: (BoxId, &LayoutStyle),
   result: &LayoutResult,
-  fragmentainer_block_offset: LayoutUnit,
-  has_container_separation: bool,
-  is_row_item: bool,
-) -> Result<bool, LayoutStatus> {
-  if has_container_separation && !is_row_item {
-    let break_between = calculate_break_between_value(Some(child.1), result, builder);
-
-    if is_forced_break_value(space, break_between) {
-      break_before_child(
-        space,
-        builder,
-        Some(child),
-        Some(result),
-        BreakAppeal::Perfect,
-        true,
-      );
-      return Ok(true);
-    }
-  }
-
-  let appeal_before = calculate_break_appeal_before(
-    space,
-    Some(child.1),
-    result,
-    builder,
-    has_container_separation,
-  );
-
-  if move_past_breakpoint(
-    space,
-    builder,
-    Some(child),
-    result,
-    fragmentainer_block_offset,
-    appeal_before,
-    is_row_item,
-  ) {
-    return Ok(false);
-  }
-  if !attempt_soft_break(space, builder, Some(child), Some(result), appeal_before) {
-    return Err(LayoutStatus::NeedsEarlierBreak);
-  }
-  Ok(true)
-}
-
-/// Blink's `BreakBeforeChild`, for a block child or, as `None`, the next line, laid out as
-/// `result`, none for a flex row.
-pub(crate) fn break_before_child(
-  space: &ConstraintSpace,
-  builder: &mut BoxFragmentBuilder,
-  child: Option<(BoxId, &LayoutStyle)>,
-  result: Option<&LayoutResult>,
-  appeal: BreakAppeal,
-  is_forced_break: bool,
-) {
-  if space.should_propagate_child_break_values()
-    && !is_forced_break
-    && let Some((_, child_style)) = child
-    && let Some(result) = result
-  {
-    builder.propagate_child_break_values(result, child_style);
-  }
-
-  builder.add_break_before_child(child.map(|(node, _)| node), appeal, is_forced_break);
-}
-
-/// Blink's `MovePastBreakpoint`: whether a block child, or the next line as `None`, fits, or
-/// breaking before it is no better than going on.
-pub(crate) fn move_past_breakpoint(
-  space: &ConstraintSpace,
-  builder: &mut BoxFragmentBuilder,
-  child: Option<(BoxId, &LayoutStyle)>,
-  result: &LayoutResult,
-  fragmentainer_block_offset: LayoutUnit,
-  appeal_before: BreakAppeal,
-  is_row_item: bool,
-) -> bool {
-  if result.status != LayoutStatus::Success {
-    return false;
-  }
-  if child.is_some() && !result.break_info.is_first_for_node {
-    return true;
-  }
-
-  let Some(fragmentainer_block_size) = builder.fragmentainer_capacity(true) else {
-    return true;
-  };
-  let break_token = result.break_info.break_token.as_deref();
-  let space_left = fragmentainer_block_size - fragmentainer_block_offset;
-  // Breaking at the page start makes no progress.
-  let refuse_break_before = space_left >= fragmentainer_block_size
-    && !is_breakable_at_start_of_resumed_container(
-      space,
-      builder,
-      result.break_info.is_first_for_node,
-    );
-
-  if space_left < LayoutUnit::ZERO
-    || (space_left == LayoutUnit::ZERO
-      && is_break_inside(break_token)
-      && !break_token.is_some_and(|token| token.is_at_block_end))
-  {
-    return false;
-  }
-
-  let block_size = block_size_for_fragmentation(result);
-  let appeal_inside = calculate_break_appeal_inside(result, None);
-  let mut move_past = refuse_break_before;
-
-  if !move_past {
-    if block_size <= space_left {
-      if is_break_inside(break_token) || appeal_inside < BreakAppeal::Perfect {
-        // Breaking inside is better than before only where it is as good.
-        if appeal_inside >= appeal_before
-          && builder
-            .early_break_appeal()
-            .is_none_or(|early_appeal| appeal_inside >= early_appeal)
-        {
-          move_past = true;
-        }
-      } else {
-        move_past = true;
-      }
-    } else if appeal_before == BreakAppeal::LastResort && builder.requires_content_before_breaking {
-      builder.is_block_size_for_fragmentation_clamped = true;
-      move_past = true;
-    }
-  }
-
-  if move_past
-    && !is_row_item
-    && let Some(child) = child
-  {
-    update_early_break_at_block_child(space, builder, child, result, appeal_before);
-  }
-  move_past
-}
-
-/// Blink's `MovePastBreakpoint` with no builder to update, for `child` laid out as `result` at
-/// `fragmentainer_block_offset` on a page `fragmentainer_block_size` tall with `min_break_appeal`.
-pub(crate) fn move_past_breakpoint_without_builder(
-  (fragmentainer_block_size, min_break_appeal): (LayoutUnit, BreakAppeal),
-  (child, child_style): (BoxId, &LayoutStyle),
-  result: &LayoutResult,
-  fragmentainer_block_offset: LayoutUnit,
+  offset: LayoutUnit,
   appeal_before: BreakAppeal,
 ) -> bool {
-  let mut space = ConstraintSpace::new(None, child_style.direction);
+  let mut space = ConstraintSpace::new(None, child.1.direction);
 
   space.block_fragmentation = Some(BlockFragmentation {
     fragmentainer_block_size,
-    fragmentainer_offset: LayoutUnit::ZERO,
-    requires_content_before_breaking: false,
     min_break_appeal,
-    min_block_size_should_encompass_intrinsic_size: false,
+    ..BlockFragmentation::default()
   });
-
-  let mut builder = BoxFragmentBuilder::new(&space, child_style, LogicalBoxStrut::default(), None);
-
-  move_past_breakpoint(
-    &space,
-    &mut builder,
-    Some((child, child_style)),
+  BoxFragmentBuilder::new(child.0, &space, child.1, None).move_past_breakpoint(
+    Some(child),
     result,
-    fragmentainer_block_offset,
+    offset,
     appeal_before,
-    false,
   )
 }
 
-/// Blink's `UpdateEarlyBreakAtBlockChild`: the breakpoint before or inside `child` the layout may
-/// come back to.
-fn update_early_break_at_block_child(
-  space: &ConstraintSpace,
-  builder: &mut BoxFragmentBuilder,
-  (child, child_style): (BoxId, &LayoutStyle),
-  result: &LayoutResult,
-  appeal_before: BreakAppeal,
-) {
-  let mut appeal_inside = BreakAppeal::LastResort;
+/// Where the box breaks. A child's offset is in the box.
+impl BoxFragmentBuilder {
+  /// Blink's `SetupFragmentBuilderForFragmentation` for a box of `style` laid out `inline_size` wide
+  /// in `space`: whether the fragment leaves its block-start border and padding out.
+  pub(crate) fn set_up(
+    &mut self,
+    space: &ConstraintSpace,
+    style: &LayoutStyle,
+    inline_size: LayoutUnit,
+  ) -> bool {
+    if !self.involved_in_block_fragmentation() {
+      return false;
+    }
 
-  if let Some(breakpoint) = &result.break_info.early_break {
-    appeal_inside = calculate_break_appeal_inside(
-      result,
-      Some((
+    let is_resuming = is_break_inside(self.previous());
+
+    if let Some(sequence_number) = self.resumed().map(|token| token.sequence_number) {
+      self.token.sequence_number = sequence_number + 1;
+      self.info.is_first_for_node = false;
+    }
+
+    let clones_block_start = self.should_clone_block_start_border_padding();
+
+    // Blink's `UpdateBorderPaddingForClonedBoxDecorations`.
+    if clones_block_start && is_resuming {
+      self.cloned_decorations_fragment_count = self.token.sequence_number as i32 + 1;
+    }
+
+    if self.has_block_fragmentation() {
+      let mut resolver = LengthResolver::new(space, style);
+
+      resolver.border_padding = self.border_padding_for_size(resolver.border_padding);
+      self.is_known_to_fit_in_fragmentainer = resolver
+        .block_size_for_fragment(Some(LayoutUnit::MAX), Some(inline_size))
+        .is_some_and(|max_block_size| {
+          max_block_size != LayoutUnit::MAX
+            && max_block_size - self.previously_consumed_block_size()
+              <= self.fragmentainer_space_left(false)
+        });
+
+      if self.is_known_to_fit_in_fragmentainer {
+        // Blink's `MustStayInCurrentFragmentainer`.
+        self.requires_content_before_breaking |= self.info.is_first_for_node;
+      } else if clones_block_start {
+        self.should_clone_box_end_decorations = true;
+        self.should_prevent_break_before_block_end_decorations = true;
+      }
+    }
+
+    let leaves_block_start_out = is_resuming && !clones_block_start;
+
+    if leaves_block_start_out {
+      self.border_padding.block_start = LayoutUnit::ZERO;
+    }
+    leaves_block_start_out
+  }
+
+  /// How a child at `offset` breaks, none where nothing does.
+  pub(crate) fn fragmentation_for_child(&self, offset: LayoutUnit) -> Option<BlockFragmentation> {
+    Some(BlockFragmentation {
+      fragmentainer_block_size: self.fragmentainer_capacity(true)?,
+      fragmentainer_offset: self.fragmentainer_offset(true) + offset,
+      requires_content_before_breaking: self.requires_content_before_breaking,
+      ..self.block_fragmentation?
+    })
+  }
+
+  /// Blink's `IsForcedBreakValue`, for pages.
+  pub(crate) fn forces_break(&self, value: BreakBetween) -> bool {
+    self.has_block_fragmentation() && value.forces_page_break()
+  }
+
+  /// Whether the box may go back to a breakpoint better than one of `appeal`.
+  pub(crate) fn has_better_early_break(&self, appeal: BreakAppeal) -> bool {
+    self
+      .info
+      .early_break
+      .as_ref()
+      .is_some_and(|early_break| early_break.break_appeal > appeal)
+  }
+
+  /// Keeps `early_break` to go back to.
+  pub(crate) fn keep_early_break(&mut self, early_break: EarlyBreak) {
+    self.info.early_break = Some(Rc::new(early_break));
+  }
+
+  /// Blink's `IsEarlyBreakTarget` for a block child, or for the next line as `None`.
+  pub(crate) fn is_early_break_target(
+    &self,
+    early_break: &EarlyBreak,
+    child: Option<BoxId>,
+  ) -> bool {
+    match (&early_break.target, child) {
+      // A line, or a row of a flex container.
+      (EarlyBreakTarget::Line(line_number), _) => *line_number == self.line_count,
+      (EarlyBreakTarget::Block { node, .. }, Some(child)) => {
+        early_break.is_break_before() && *node == child
+      }
+      _ => false,
+    }
+  }
+
+  /// Blink's `CalculateBreakBetweenValue` for `child` laid out as `result`.
+  pub(crate) fn break_between(&self, child: BreakChild<'_>, result: &LayoutResult) -> BreakBetween {
+    let initial_break_before = result.break_info.initial_break_before.unwrap_or_default();
+    let Some((_, style)) = child else {
+      return self.joined_break_between_value(initial_break_before);
+    };
+    let is_laid_out = result.status == LayoutStatus::Success;
+
+    if is_laid_out && !result.break_info.is_first_for_node {
+      return BreakBetween::Auto;
+    }
+
+    let break_before =
+      self.joined_break_between_value(style.breaks.break_before.join(initial_break_before));
+
+    // A child on another named page than the one so far starts a new page.
+    if self.has_block_fragmentation()
+      && is_laid_out
+      && !break_before.forces_page_break()
+      && self.page_name_for_child_fragment(result, style) != self.current_page_name()
+    {
+      return BreakBetween::Page;
+    }
+    break_before
+  }
+
+  /// Blink's `IsBreakableAtStartOfResumedContainer`.
+  pub(crate) fn is_breakable_at_start(&self, is_first_for_node: bool) -> bool {
+    self.min_break_appeal() != BreakAppeal::LastResort
+      && is_break_inside(self.previous())
+      && is_first_for_node
+  }
+
+  /// How good a break of value `break_between` before a child is, `is_first_for_node` where the
+  /// child starts there.
+  pub(crate) fn appeal_of_break_between(
+    &self,
+    break_between: BreakBetween,
+    has_container_separation: bool,
+    is_first_for_node: bool,
+  ) -> BreakAppeal {
+    let appeal = if has_container_separation {
+      BreakAppeal::Perfect
+    } else if self.is_breakable_at_start(is_first_for_node) {
+      self.min_break_appeal()
+    } else {
+      return BreakAppeal::LastResort;
+    };
+
+    if self.has_block_fragmentation() && break_between.avoids_page_break() {
+      appeal.min(BreakAppeal::ViolatingBreakAvoid)
+    } else {
+      appeal
+    }
+  }
+
+  /// Blink's `CalculateBreakAppealBefore` for `child` laid out as `result`.
+  pub(crate) fn appeal_before(
+    &self,
+    child: BreakChild<'_>,
+    result: &LayoutResult,
+    has_container_separation: bool,
+  ) -> BreakAppeal {
+    self.appeal_of_break_between(
+      self.break_between(child, result),
+      has_container_separation || result.status != LayoutStatus::Success,
+      result.break_info.is_first_for_node,
+    )
+  }
+
+  /// Blink's `BreakBeforeChildIfNeeded` for a block-level `child` laid out as `result` at `offset`:
+  /// whether the layout broke before it. The row a child `is_row_item` of keeps the breakpoint
+  /// before it.
+  pub(crate) fn break_before_child_if_needed(
+    &mut self,
+    child: (BoxId, &LayoutStyle),
+    result: &LayoutResult,
+    offset: LayoutUnit,
+    has_container_separation: bool,
+    is_row_item: bool,
+  ) -> Result<bool, LayoutStatus> {
+    if has_container_separation
+      && !is_row_item
+      && self.forces_break(self.break_between(Some(child), result))
+    {
+      self.break_before_child(Some(child), Some(result), BreakAppeal::Perfect, true);
+      return Ok(true);
+    }
+
+    let appeal = self.appeal_before(Some(child), result, has_container_separation);
+
+    if self.move_past_breakpoint(Some(child), result, offset, appeal) {
+      if !is_row_item {
+        self.update_early_break(child, result, appeal);
+      }
+      return Ok(false);
+    }
+    self.attempt_soft_break(Some(child), Some(result), appeal)?;
+    Ok(true)
+  }
+
+  /// Blink's `BreakBeforeChild`, for `child` laid out as `result`, none for a flex row.
+  pub(crate) fn break_before_child(
+    &mut self,
+    child: BreakChild<'_>,
+    result: Option<&LayoutResult>,
+    appeal: BreakAppeal,
+    is_forced_break: bool,
+  ) {
+    if self.propagates_break_values
+      && !is_forced_break
+      && let (Some((_, style)), Some(result)) = (child, result)
+    {
+      self.propagate_child_break_values(result, style);
+    }
+    self.add_break_before_child(child.map(|(node, _)| node), appeal, is_forced_break);
+  }
+
+  /// Blink's `AttemptSoftBreak`: breaks before `child`, unless a breakpoint seen earlier is better.
+  pub(crate) fn attempt_soft_break(
+    &mut self,
+    child: BreakChild<'_>,
+    result: Option<&LayoutResult>,
+    appeal: BreakAppeal,
+  ) -> Result<(), LayoutStatus> {
+    if self.has_better_early_break(appeal) {
+      return Err(LayoutStatus::NeedsEarlierBreak);
+    }
+    self.break_before_child(child, result, appeal, false);
+    Ok(())
+  }
+
+  /// Blink's `MovePastBreakpoint`: whether `child` laid out as `result` at `offset` fits, or
+  /// breaking before it is no better than going on. A caller that goes on with a block child keeps
+  /// its breakpoints with [`Self::update_early_break`].
+  pub(crate) fn move_past_breakpoint(
+    &mut self,
+    child: BreakChild<'_>,
+    result: &LayoutResult,
+    offset: LayoutUnit,
+    appeal_before: BreakAppeal,
+  ) -> bool {
+    let info = &result.break_info;
+
+    if result.status != LayoutStatus::Success {
+      return false;
+    }
+    if child.is_some() && !info.is_first_for_node {
+      return true;
+    }
+
+    let Some(capacity) = self.fragmentainer_capacity(true) else {
+      return true;
+    };
+    let token = info.break_token.as_deref();
+    let breaks_inside = is_break_inside(token);
+    let space_left = capacity - (self.fragmentainer_offset(true) + offset);
+
+    if space_left < LayoutUnit::ZERO
+      || (space_left == LayoutUnit::ZERO
+        && breaks_inside
+        && !token.is_some_and(|token| token.is_at_block_end))
+    {
+      return false;
+    }
+    // Breaking at the page start makes no progress.
+    if space_left >= capacity && !self.is_breakable_at_start(info.is_first_for_node) {
+      return true;
+    }
+    if result.block_size_for_fragmentation() <= space_left {
+      let appeal_inside = info.appeal_inside();
+
+      // Breaking inside is better than before only where it is as good.
+      return (!breaks_inside && appeal_inside == BreakAppeal::Perfect)
+        || (appeal_inside >= appeal_before && !self.has_better_early_break(appeal_inside));
+    }
+
+    let must_stay =
+      appeal_before == BreakAppeal::LastResort && self.requires_content_before_breaking;
+
+    self.info.is_block_size_for_fragmentation_clamped |= must_stay;
+    must_stay
+  }
+
+  /// Blink's `UpdateEarlyBreakAtBlockChild`: keeps the breakpoint before or inside `child` the
+  /// layout may come back to.
+  pub(crate) fn update_early_break(
+    &mut self,
+    (child, style): (BoxId, &LayoutStyle),
+    result: &LayoutResult,
+    appeal_before: BreakAppeal,
+  ) {
+    let info = &result.break_info;
+
+    if !self.has_block_fragmentation() || !info.is_first_for_node {
+      return;
+    }
+
+    let mut appeal_inside = BreakAppeal::LastResort;
+
+    if let Some(breakpoint) = &info.early_break {
+      appeal_inside = info.appeal_of_break_inside(
         breakpoint.break_appeal,
-        space,
-        child_style.breaks.break_inside,
-      )),
-    );
-    if builder
-      .early_break_appeal()
-      .is_none_or(|early_appeal| early_appeal <= breakpoint.break_appeal)
-    {
-      builder.early_break = Some(Rc::new(EarlyBreak::block(
-        child,
-        appeal_inside,
-        Some(Rc::clone(breakpoint)),
-      )));
+        style.breaks.break_inside.avoids_page_break(),
+      );
+      if !self.has_better_early_break(breakpoint.break_appeal) {
+        self.keep_early_break(EarlyBreak::block(
+          child,
+          appeal_inside,
+          Some(Rc::clone(breakpoint)),
+        ));
+      }
+    }
+    if appeal_before > appeal_inside && !self.has_better_early_break(appeal_before) {
+      self.keep_early_break(EarlyBreak::block(child, appeal_before, None));
     }
   }
-  if appeal_before <= appeal_inside {
-    return;
-  }
-  if builder
-    .early_break_appeal()
-    .is_some_and(|early_appeal| early_appeal > appeal_before)
-  {
-    return;
-  }
-  builder.early_break = Some(Rc::new(EarlyBreak::block(child, appeal_before, None)));
-}
 
-/// Blink's `AttemptSoftBreak`: breaks before a block child, or the next line as `None`, unless a
-/// breakpoint seen earlier is better.
-pub(crate) fn attempt_soft_break(
-  space: &ConstraintSpace,
-  builder: &mut BoxFragmentBuilder,
-  child: Option<(BoxId, &LayoutStyle)>,
-  result: Option<&LayoutResult>,
-  appeal_before: BreakAppeal,
-) -> bool {
-  if builder
-    .early_break_appeal()
-    .is_some_and(|early_appeal| early_appeal > appeal_before)
-  {
-    return false;
-  }
+  /// Blink's `FinishFragmentation` for a box `block_size` tall across its fragments: the block size
+  /// and the intrinsic block size of this one.
+  pub(crate) fn finish_fragmentation(
+    &mut self,
+    block_size: LayoutUnit,
+    intrinsic_block_size: LayoutUnit,
+  ) -> Result<(LayoutUnit, LayoutUnit), LayoutStatus> {
+    self.fragments_total_block_size = block_size;
 
-  break_before_child(space, builder, child, result, appeal_before, false);
-  true
-}
-
-/// Blink's `AdjustedMarginAfterFinalChildFragment`: the last child's block-end margin, cut where
-/// the page ends.
-pub(crate) fn adjusted_margin_after_final_child_fragment(
-  space: &ConstraintSpace,
-  builder: &BoxFragmentBuilder,
-  block_offset: LayoutUnit,
-  block_end_margin: LayoutUnit,
-) -> LayoutUnit {
-  if !space.has_block_fragmentation() {
-    return block_end_margin;
-  }
-
-  let space_left = builder.fragmentainer_space_left(true) - block_offset;
-
-  block_end_margin.min(space_left.clamp_negative_to_zero())
-}
-
-/// Blink's `FinishFragmentation`.
-pub(crate) fn finish_fragmentation(builder: &mut BoxFragmentBuilder) -> Result<(), LayoutStatus> {
-  let previously_consumed_block_size = builder.previously_consumed_block_size();
-  let mut space_left = builder.fragmentainer_space_left(false);
-  let previous_break_token = builder.previous_break_token.clone();
-  let is_past_end = previous_break_token
-    .as_deref()
-    .is_some_and(|token| token.is_at_block_end);
-  let desired_block_size =
-    (builder.fragments_total_block_size - previously_consumed_block_size).clamp_negative_to_zero();
-  let desired_intrinsic_block_size = builder.intrinsic_block_size;
-  let mut final_block_size = desired_block_size;
-  let trailing_border_padding = builder.border_padding.block_end;
-  let mut subtractable_border_padding = LayoutUnit::ZERO;
-  let has_known_space = builder.has_block_fragmentation();
-
-  if !builder.should_prevent_break_before_block_end_decorations
-    && (desired_block_size > trailing_border_padding
-      || previous_break_token
-        .as_deref()
-        .is_some_and(|token| token.monolithic_overflow > LayoutUnit::ZERO))
-  {
+    let consumed_block_size = self.previously_consumed_block_size();
+    let is_past_end = self.is_past_block_end();
+    let earlier_overflow = self
+      .previous()
+      .map_or(LayoutUnit::ZERO, |token| token.monolithic_overflow);
+    let desired_block_size = (block_size - consumed_block_size).clamp_negative_to_zero();
+    let block_end = self.border_padding.block_end;
     // A last-resort breakpoint before the trailing border and padding, progress guaranteed.
-    subtractable_border_padding = trailing_border_padding;
-  }
-  if has_known_space {
-    // Tall unbreakable content inside lets the fragment take more space than is left.
-    space_left = space_left.max(desired_intrinsic_block_size - subtractable_border_padding);
-  }
-
-  if is_past_end {
-    final_block_size = LayoutUnit::ZERO;
-  } else if has_known_space && desired_block_size > space_left {
-    let modified_intrinsic_block_size =
-      space_left.max(desired_intrinsic_block_size - subtractable_border_padding);
-
-    builder.intrinsic_block_size = modified_intrinsic_block_size;
-    final_block_size =
-      (desired_block_size - subtractable_border_padding).min(modified_intrinsic_block_size);
-    if final_block_size < desired_block_size {
-      builder.did_break_self = true;
-    }
-  }
-
-  if previously_consumed_block_size > LayoutUnit::ZERO
-    && (builder.box_decoration_break == BoxDecorationBreak::Slice || is_past_end)
-  {
-    builder.includes_block_start = false;
-  }
-  if (builder.did_break_self && !builder.should_clone_box_end_decorations) || is_past_end {
-    builder.includes_block_end = false;
-  }
-  builder.consumed_block_size = previously_consumed_block_size + final_block_size;
-  builder.fragment_block_size = final_block_size;
-
-  if !has_known_space {
-    return Ok(());
-  }
-
-  let was_broken_by_child = builder.has_inflow_child_break_inside || builder.has_float_break;
-
-  if final_block_size == LayoutUnit::ZERO
-    && let Some(token) = previous_break_token
-      .as_deref()
-      .filter(|token| token.monolithic_overflow > LayoutUnit::ZERO)
-  {
-    // Steer clear of the monolithic overflow an earlier page left on the next one too.
-    let remaining_overflow =
-      token.monolithic_overflow - builder.fragmentainer_capacity(false).unwrap_or_default();
-
-    if remaining_overflow > LayoutUnit::ZERO {
-      builder.reserve_space_for_monolithic_overflow(remaining_overflow);
-    }
-  }
-
-  if builder.should_break_inside_for_content() {
-    if is_past_end {
-      builder.is_at_block_end = true;
-    } else if desired_block_size <= space_left
-      && (!was_broken_by_child || builder.is_known_to_fit_in_fragmentainer)
+    let breakable_block_end = if !self.should_prevent_break_before_block_end_decorations
+      && (desired_block_size > block_end || earlier_overflow > LayoutUnit::ZERO)
     {
-      if builder.has_non_visible_block_overflow {
+      block_end
+    } else {
+      LayoutUnit::ZERO
+    };
+    // Tall unbreakable content inside lets the fragment take more space than is left.
+    let space_left = self
+      .fragmentainer_space_left(false)
+      .max(intrinsic_block_size - breakable_block_end);
+    let overflows = self.has_block_fragmentation() && desired_block_size > space_left;
+    let mut sizes = (desired_block_size, intrinsic_block_size);
+
+    if is_past_end {
+      sizes.0 = LayoutUnit::ZERO;
+    } else if overflows {
+      sizes = (
+        (desired_block_size - breakable_block_end).min(space_left),
+        space_left,
+      );
+      self.did_break_self = true;
+    }
+
+    if consumed_block_size > LayoutUnit::ZERO
+      && (self.box_decoration_break == BoxDecorationBreak::Slice || is_past_end)
+    {
+      self.includes_block_start = false;
+    }
+    if (self.did_break_self && !self.should_clone_box_end_decorations) || is_past_end {
+      self.includes_block_end = false;
+    }
+    self.token.consumed_block_size = consumed_block_size + sizes.0;
+    self.fragment_block_size = sizes.0;
+
+    if !self.has_block_fragmentation() {
+      return Ok(sizes);
+    }
+    if sizes.0 == LayoutUnit::ZERO {
+      // Steer clear of the monolithic overflow an earlier page left on the next one too.
+      self.reserve_space_for_monolithic_overflow(
+        earlier_overflow - self.fragmentainer_capacity(false).unwrap_or_default(),
+      );
+    }
+
+    if self.should_break_inside_for_content() {
+      let was_broken_by_child = self.has_inflow_child_break_inside || self.has_float_break;
+      let ends_here = !overflows && (!was_broken_by_child || self.is_known_to_fit_in_fragmentainer);
+
+      if !is_past_end && ends_here && self.has_non_visible_block_overflow {
         return Err(LayoutStatus::DisableFragmentation);
       }
-      builder.is_at_block_end = true;
-    }
-
-    if builder.is_at_block_end {
-      builder.consumed_block_size =
-        previously_consumed_block_size + final_block_size.max(space_left);
-    } else if !builder.should_clone_box_end_decorations {
-      builder.includes_block_end = false;
-    }
-    return Ok(());
-  }
-
-  if desired_block_size > space_left {
-    if previously_consumed_block_size == LayoutUnit::ZERO
-      && space_left < builder.border_padding.block_start
-    {
-      // The block-start border and padding do not fit: breaking here is a last resort.
-      builder.clamp_break_appeal(BreakAppeal::LastResort);
-    }
-    if desired_block_size <= desired_intrinsic_block_size {
-      if builder.early_break.is_some() {
-        return Err(LayoutStatus::NeedsEarlierBreak);
+      if is_past_end || ends_here {
+        self.token.is_at_block_end = true;
+        self.token.consumed_block_size = consumed_block_size + sizes.0.max(space_left);
+      } else if !self.should_clone_box_end_decorations {
+        self.includes_block_end = false;
       }
-      builder.clamp_break_appeal(BreakAppeal::LastResort);
+    } else if overflows {
+      if desired_block_size <= intrinsic_block_size {
+        if self.info.early_break.is_some() {
+          return Err(LayoutStatus::NeedsEarlierBreak);
+        }
+        self.clamp_break_appeal(BreakAppeal::LastResort);
+      }
+      // The block-start border and padding do not fit: breaking here is a last resort.
+      if consumed_block_size == LayoutUnit::ZERO && space_left < self.border_padding.block_start {
+        self.clamp_break_appeal(BreakAppeal::LastResort);
+      }
+    } else {
+      self.token.is_at_block_end = true;
     }
-    return Ok(());
+    Ok(sizes)
   }
-
-  builder.is_at_block_end = true;
-  Ok(())
 }

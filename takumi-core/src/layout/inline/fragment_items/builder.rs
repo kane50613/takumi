@@ -350,7 +350,7 @@ impl FragmentItems {
         ..next
           .and_then(|next| spans.get(next))
           .map_or(text_end, |next| text_start + next.character as usize);
-      let face = context.resources.inline_cache().share_face(
+      let face = context.resources.share_face(
         font_data,
         RunMetrics::of(font_data, |metrics| text.line_height.of_run(metrics, scale)),
       );

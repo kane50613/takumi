@@ -67,7 +67,7 @@ impl LineWidths {
           };
 
           // Another font may make the line taller than the strut.
-          if shape_result.has_fallback_fonts(&primary_font) {
+          if shape_result.has_fallback_fonts(primary_font) {
             let object = item.layout_object?;
             let mut text_box = InlineBoxState::new(object.context());
 

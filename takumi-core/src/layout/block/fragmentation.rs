@@ -3,8 +3,6 @@
 //!
 //! [`LayoutFrame`]: crate::layout::frame::LayoutFrame
 
-use std::rc::Rc;
-
 use crate::{
   layout::{
     block::{child::ChildData, inline_content::InlineChild, layout::BlockLayoutAlgorithm},
@@ -12,10 +10,7 @@ use crate::{
     break_token::BreakToken,
     early_break::EarlyBreak,
     fragmentation_layout_input::ChildBreakToken,
-    fragmentation_utils::{
-      adjust_margins_for_fragmentation, attempt_soft_break, calculate_break_appeal_before,
-      calculate_break_between_value, is_break_inside, is_forced_break_value, move_past_breakpoint,
-    },
+    fragmentation_utils::{adjust_margins_for_fragmentation, is_break_inside},
     inline::inline_layout_algorithm::LineBoxFragment,
     layout_result::{LayoutResult, LayoutStatus},
     logical_rect::LogicalBoxStrut,
@@ -67,7 +62,7 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
   /// A forced break between siblings cannot be cancelled by the next child's descendants. A break
   /// propagated from them is known only after layout.
   pub(super) fn forces_break_before(&mut self, child: Option<BoxId>, value: BreakBetween) -> bool {
-    let forces = is_forced_break_value(self.frame.space, value);
+    let forces = self.frame.builder.forces_break(value);
 
     if forces {
       self
@@ -82,13 +77,10 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
   /// The forced break check of Blink's `HandleFloat` and `HandleOutOfFlowPositioned` for `child`.
   pub(super) fn forces_break_before_out_of_line(&mut self, child: BoxId) -> bool {
     let builder = &mut self.frame.builder;
-    let forces = is_forced_break_value(
-      self.frame.space,
-      builder.joined_break_between_value(BreakBetween::Auto),
-    );
+    let forces = builder.forces_break(builder.joined_break_between_value(BreakBetween::Auto));
 
     if forces {
-      builder.add_break_before_float_or_out_of_flow(child);
+      builder.add_break_token_before(child, true);
     }
     forces
   }
@@ -140,7 +132,7 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
       self
         .frame
         .builder
-        .propagate_result(self.frame.space, style, result, block_offset);
+        .propagate_result(style, result, block_offset);
     }
     // A line that resumes a block-in-inline in a parallel flow counts for neither `orphans` nor
     // `widows`, nor where the lines resume.
@@ -244,48 +236,38 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
     bfc_block_offset: LayoutUnit,
     is_separated_by_floats: bool,
   ) -> Result<bool, LayoutStatus> {
-    let space = self.frame.space;
-
-    if !space.has_block_fragmentation() {
+    if !self.frame.space.has_block_fragmentation() {
       return Ok(false);
     }
 
-    let style = data.node.map(|_| data.style);
-    let child = data.node.zip(style);
+    let child = data.node.map(|node| (node, data.style));
     let has_separation = self.breaks.has_opportunity || is_separated_by_floats;
 
     if has_separation {
-      let break_between = calculate_break_between_value(style, result, &self.frame.builder);
+      let break_between = self.frame.builder.break_between(child, result);
 
       if self.forces_break_before(data.node, break_between) {
         return Ok(true);
       }
     }
 
-    let mut appeal =
-      calculate_break_appeal_before(space, style, result, &self.frame.builder, has_separation);
+    let offset = bfc_block_offset - self.frame.space.expected_bfc_block_offset();
+    let builder = &mut self.frame.builder;
+    let mut appeal = builder.appeal_before(child, result, has_separation);
     // Blink's clearance check in `MovePastBreakpoint`: a child that clears a float a page broke
     // before or inside goes to the next page too.
-    let clears_broken_float = style.is_some_and(|style| {
+    let clears_broken_float = child.is_some_and(|(_, style)| {
       result.status == LayoutStatus::Success
         && result.break_info.is_first_for_node
         && self
           .exclusion_space
           .needs_clearance_past_fragmentainer(style.clear)
     });
-    let fragmentainer_offset = self.fragmentainer_offset_at_bfc() + bfc_block_offset;
 
-    if !clears_broken_float
-      && move_past_breakpoint(
-        space,
-        &mut self.frame.builder,
-        child,
-        result,
-        fragmentainer_offset,
-        appeal,
-        false,
-      )
-    {
+    if !clears_broken_float && builder.move_past_breakpoint(child, result, offset, appeal) {
+      if let Some(child) = child {
+        builder.update_early_break(child, result, appeal);
+      }
       return Ok(false);
     }
 
@@ -315,9 +297,10 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
       self.breaks.fit_all_lines = true;
     }
 
-    if !attempt_soft_break(space, &mut self.frame.builder, child, Some(result), appeal) {
-      return Err(LayoutStatus::NeedsEarlierBreak);
-    }
+    self
+      .frame
+      .builder
+      .attempt_soft_break(child, Some(result), appeal)?;
     self.fill_page();
     Ok(true)
   }
@@ -379,8 +362,10 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
           .max(line_count.min(orphans))
       };
 
-      self.frame.builder.early_break =
-        Some(Rc::new(EarlyBreak::line(line_number, BreakAppeal::Perfect)));
+      self
+        .frame
+        .builder
+        .keep_early_break(EarlyBreak::line(line_number, BreakAppeal::Perfect));
       return Err(LayoutStatus::NeedsEarlierBreak);
     }
     if line_count < 2 {
@@ -397,11 +382,11 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
       line_number = line_count - 1;
       appeal = BreakAppeal::ViolatingOrphansAndWidows;
     }
-    if builder
-      .early_break_appeal()
-      .is_none_or(|early_appeal| early_appeal <= appeal)
-    {
-      self.frame.builder.early_break = Some(Rc::new(EarlyBreak::line(line_number, appeal)));
+    if !builder.has_better_early_break(appeal) {
+      self
+        .frame
+        .builder
+        .keep_early_break(EarlyBreak::line(line_number, appeal));
     }
     Ok(())
   }

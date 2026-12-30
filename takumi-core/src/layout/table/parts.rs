@@ -1,6 +1,6 @@
 //! The table box tree: Blink's anonymous table wrappers, spans, and `TableGroupedChildren`.
 
-use std::mem::take;
+use std::{mem::take, rc::Rc};
 
 use crate::{
   context::{BoxStyle, ResolvedStyle},
@@ -219,13 +219,15 @@ impl BoxBuilder {
     display: Display,
     children: Vec<DraftId>,
   ) -> DraftId {
-    let mut style = ComputedStyle::from_parent(&parent.style);
+    let mut resolved = ResolvedStyle::clone(parent);
 
-    style.base_data_mut().display = display;
-    style.make_computed(&parent.sizing, &PropertyMask::new());
+    resolved.style = ComputedStyle::from_parent(&parent.style);
+    resolved.style.base_data_mut().display = display;
+    resolved
+      .style
+      .make_computed(parent.cascade_sizing(), &PropertyMask::new());
 
-    let mut context =
-      BoxStyle::from_parent(parent, style, parent.sizing.clone(), parent.current_color);
+    let mut context = BoxStyle::from_resolved(parent, Rc::new(resolved));
     let children = self.normalize_children(&mut context, children, false);
 
     self.push(

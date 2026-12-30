@@ -56,7 +56,7 @@ impl ReplacedPlacement {
       },
       None => content,
     };
-    let position = context.style.misc3_data.object_position.0.clone();
+    let position = &context.style.misc3_data.object_position.0;
 
     Self {
       size,
