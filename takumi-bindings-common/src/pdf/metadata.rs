@@ -1,14 +1,25 @@
 //! Document conformance options.
 
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 use takumi_pdf::{PdfStandard, Tagging};
 
+use super::choice::{Choice, Shape};
+
 /// `tagged` values accepted from JS.
-#[derive(Deserialize, Clone, Copy)]
-#[serde(untagged)]
 pub(super) enum TaggedInput {
   Enabled(bool),
   Accessibility(AccessibilityInput),
+}
+
+impl<'de> Deserialize<'de> for TaggedInput {
+  fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+    deserializer.deserialize_any(Choice {
+      expected: "a boolean, `ua1` or `ua2`",
+      scalar: Self::Enabled,
+      object: Self::Accessibility,
+      shape: Shape::Keyword,
+    })
+  }
 }
 
 /// The accessibility standard names accepted from JS.

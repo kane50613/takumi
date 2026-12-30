@@ -1,5 +1,6 @@
 //! The options and documents of the bindings that render PDFs.
 
+mod choice;
 mod metadata;
 mod options;
 #[cfg(feature = "wasm")]
