@@ -1,618 +1,477 @@
-// Vendored from subsetter 0.2.6 (https://github.com/typst/subsetter, MIT OR
-// Apache-2.0) with the `variable-fonts` feature made unconditional.
-
-//! Subsets TrueType, CFF, and CFF2 fonts for embedding as PDF CID fonts, instanced at the
-//! requested variation coordinates. The subset drops `cmap`, so the PDF supplies its own, and
-//! every glyph's new ID doubles as its CID.
-
-#![deny(unsafe_code)]
-#![deny(missing_docs)]
+//! Subsets a font for embedding in a PDF. A font with `glyf` or `CFF2` outlines comes out as a
+//! TrueType file at the given location, a font with `CFF` outlines as a bare CID-keyed `CFF`
+//! table. Neither has a `cmap`: a glyph's place in the subset is its CID.
 
 mod cff;
-mod cff2;
-mod glyf;
-mod head;
-mod hmtx;
-mod interjector;
-mod maxp;
-mod name;
-mod post;
-mod read;
-mod remapper;
-mod simple_glyph;
-mod write;
+mod outline;
 
-pub use crate::subsetter::remapper::GlyphRemapper;
-use crate::subsetter::{
-  Error::{MalformedFont, UnknownKind},
-  interjector::Interjector,
-  maxp::MaxpData,
-  read::{Readable, Reader},
-  write::{Writeable, Writer},
-};
-use std::{
-  array::TryFromSliceError,
-  borrow::Cow,
-  fmt::{self, Debug, Display, Formatter},
-  marker::PhantomData,
-  str::FromStr,
+use std::borrow::Cow;
+
+use rustc_hash::FxHashMap;
+use skrifa::{
+  FontRef, GlyphId, Tag,
+  instance::LocationRef,
+  raw::{
+    TableProvider,
+    tables::{
+      glyf::{CompositeGlyphFlags, Glyf},
+      loca::Loca,
+    },
+  },
 };
 
-/// Subsets the font to the glyphs `mapper` keeps, instanced at `variation_coordinates`. A CFF2
-/// font comes out as TrueType.
-pub fn subset(
-  data: &[u8],
-  index: u32,
-  variation_coordinates: &[(Tag, f32)],
-  mapper: GlyphRemapper,
-) -> Result<Vec<u8>> {
-  let context = prepare_context(data, index, variation_coordinates, mapper)?;
-
-  _subset(context)
+/// The glyphs a subset keeps, `.notdef` first.
+#[derive(Debug)]
+pub(crate) struct GlyphRemapper {
+  new_ids: FxHashMap<u16, u16>,
+  old_ids: Vec<u16>,
 }
 
-fn prepare_context<'a>(
-  data: &'a [u8],
-  index: u32,
-  variation_coordinates: &[(Tag, f32)],
-  mut gid_remapper: GlyphRemapper,
-) -> Result<Context<'a>> {
-  let face = parse(data, index)?;
-  let flavor = if face.table(Tag::GLYF).is_some() {
-    FontFlavor::TrueType
-  } else if face.table(Tag::CFF).is_some() {
-    FontFlavor::Cff
-  } else if face.table(Tag::CFF2).is_some() {
-    FontFlavor::Cff2
-  } else {
-    return Err(UnknownKind);
-  };
-
-  if flavor == FontFlavor::TrueType {
-    glyf::closure(&face, &mut gid_remapper)?;
+impl GlyphRemapper {
+  pub(crate) fn new() -> Self {
+    Self {
+      new_ids: FxHashMap::from_iter([(0, 0)]),
+      old_ids: vec![0],
+    }
   }
 
-  // For CFF, we _always_ want to do normal subsetting, since CFF cannot have variations.
-  // For TrueType, we prefer normal subsetting in case the requested variation coordinates
-  // resolve to the default location. If we do have variations, we use `skrifa` to instance.
-  // For CFF2, we _always_ use `skrifa` to instance.
-  let interjector = if flavor == FontFlavor::Cff {
-    Interjector::Dummy(PhantomData)
-  } else {
-    let interjector =
-      interjector::skrifa::SkrifaInterjector::new(data, index, variation_coordinates)
-        .ok_or(MalformedFont)?;
+  pub(crate) fn num_gids(&self) -> u16 {
+    u16::try_from(self.old_ids.len()).unwrap_or(u16::MAX)
+  }
 
-    if flavor == FontFlavor::TrueType && interjector.is_default_location() {
-      Interjector::Dummy(PhantomData)
+  pub(crate) fn get(&self, old: u16) -> Option<u16> {
+    self.new_ids.get(&old).copied()
+  }
+
+  pub(crate) fn remap(&mut self, old: u16) -> u16 {
+    if let Some(new) = self.get(old) {
+      return new;
+    }
+
+    let new = self.duplicate(old);
+    self.new_ids.insert(old, new);
+
+    new
+  }
+
+  /// Keeps the glyph a second time under an ID of its own.
+  pub(crate) fn duplicate(&mut self, old: u16) -> u16 {
+    let new = self.num_gids();
+    self.old_ids.push(old);
+
+    new
+  }
+
+  /// The original ID of each glyph in the subset.
+  pub(crate) fn old_ids(&self) -> &[u16] {
+    &self.old_ids
+  }
+}
+
+/// Subsets `font` to `glyphs`, or returns `None` if one of them cannot be read.
+pub(crate) fn subset(
+  font: &FontRef<'_>,
+  location: LocationRef<'_>,
+  mut glyphs: GlyphRemapper,
+) -> Option<Vec<u8>> {
+  let source = GlyphSource::new(font);
+
+  if let Some(source) = &source {
+    source.add_components(&mut glyphs);
+  } else if let Ok(cff) = font.cff() {
+    return cff::subset(&cff, &glyphs);
+  }
+
+  let copied = source.filter(|_| location.is_default());
+  let is_copied = copied.is_some();
+  let outlines = match copied {
+    Some(source) => source.copy(font, &glyphs)?,
+    None => outline::instance(font, location, &glyphs)?,
+  };
+
+  let table = |tag| Some(font.table_data(Tag::new(tag))?.as_bytes());
+  let (glyf, loca, is_long) = write_glyphs(&outlines.glyphs);
+  let (hmtx, long_metrics) = write_metrics(&outlines.metrics);
+
+  let mut head = table(b"head")?.to_vec();
+  head.get_mut(8..12)?.fill(0);
+  head
+    .get_mut(50..52)?
+    .copy_from_slice(&[0, u8::from(is_long)]);
+
+  let mut hhea = table(b"hhea")?.to_vec();
+  *hhea.last_chunk_mut()? = long_metrics.to_be_bytes();
+
+  let mut maxp = vec![0, 1, 0, 0];
+  maxp.extend(glyphs.num_gids().to_be_bytes());
+  maxp.extend_from_slice(&outlines.limits);
+
+  let mut tables: Vec<([u8; 4], Cow<'_, [u8]>)> = vec![
+    (*b"glyf", glyf.into()),
+    (*b"head", head.into()),
+    (*b"hhea", hhea.into()),
+    (*b"hmtx", hmtx.into()),
+    (*b"loca", loca.into()),
+    (*b"maxp", maxp.into()),
+  ];
+
+  if is_copied {
+    for tag in [b"cvt ", b"fpgm", b"prep"] {
+      tables.extend(table(tag).map(|data| (*tag, data.into())));
+    }
+  }
+
+  if let Some(name) = table(b"name") {
+    tables.push((*b"name", subset_names(name)?));
+  }
+
+  if let Some(post) = table(b"post") {
+    tables.push((*b"post", subset_glyph_names(post, &glyphs)?));
+  }
+
+  Some(write_font(tables))
+}
+
+/// What the subset holds for each glyph, in the order of the new IDs.
+struct Outlines<'a> {
+  glyphs: Vec<Cow<'a, [u8]>>,
+  /// Advance and left side bearing.
+  metrics: Vec<(u16, i16)>,
+  /// The `maxp` table after its glyph count.
+  limits: Cow<'a, [u8]>,
+}
+
+struct GlyphSource<'a> {
+  glyf: Glyf<'a>,
+  loca: Loca<'a>,
+}
+
+impl<'a> GlyphSource<'a> {
+  fn new(font: &FontRef<'a>) -> Option<Self> {
+    Some(Self {
+      glyf: font.glyf().ok()?,
+      loca: font.loca(None).ok()?,
+    })
+  }
+
+  fn glyph(&self, id: u16) -> Option<&'a [u8]> {
+    let start = self.loca.get_raw(id.into())? as usize;
+    let end = self.loca.get_raw(usize::from(id) + 1)? as usize;
+
+    self.glyf.offset_data().as_bytes().get(start..end)
+  }
+
+  /// Adds the glyphs that composite glyphs are made of.
+  fn add_components(&self, glyphs: &mut GlyphRemapper) {
+    let mut pending = glyphs.old_ids.clone();
+
+    while let Some(id) = pending.pop() {
+      glyphs.remap(id);
+
+      let Some(glyph) = self.glyph(id).filter(|glyph| is_composite(glyph)) else {
+        continue;
+      };
+
+      pending.extend(
+        components(glyph)
+          .0
+          .into_iter()
+          .filter_map(|at| read_u16(glyph, at))
+          .filter(|&component| glyphs.get(component).is_none()),
+      );
+    }
+  }
+
+  fn copy(&self, font: &FontRef<'a>, glyphs: &GlyphRemapper) -> Option<Outlines<'a>> {
+    let hmtx = font.hmtx().ok()?;
+    let mut outlines = Outlines {
+      glyphs: Vec::with_capacity(glyphs.old_ids.len()),
+      metrics: Vec::with_capacity(glyphs.old_ids.len()),
+      limits: font
+        .table_data(Tag::new(b"maxp"))?
+        .as_bytes()
+        .get(6..)?
+        .into(),
+    };
+
+    for &id in &glyphs.old_ids {
+      let glyph = self.glyph(id)?;
+
+      outlines.glyphs.push(if is_composite(glyph) {
+        remap_components(glyph, glyphs)?.into()
+      } else {
+        glyph.into()
+      });
+
+      let id = GlyphId::from(id);
+      outlines
+        .metrics
+        .push((hmtx.advance(id)?, hmtx.side_bearing(id)?));
+    }
+
+    Some(outlines)
+  }
+}
+
+fn is_composite(glyph: &[u8]) -> bool {
+  glyph.first().is_some_and(|&byte| byte & 0x80 != 0)
+}
+
+/// The places of the component IDs in a composite glyph, and the end of its data, which is `None`
+/// if the glyph is cut short.
+fn components(glyph: &[u8]) -> (Vec<usize>, Option<usize>) {
+  let mut places = Vec::new();
+  let mut at = 10;
+
+  while let Some(flags) = read_u16(glyph, at) {
+    let flags = CompositeGlyphFlags::from_bits_truncate(flags);
+    places.push(at + 2);
+
+    at += if flags.contains(CompositeGlyphFlags::ARG_1_AND_2_ARE_WORDS) {
+      8
     } else {
-      Interjector::Skrifa(interjector)
+      6
+    };
+    at += if flags.contains(CompositeGlyphFlags::WE_HAVE_A_SCALE) {
+      2
+    } else if flags.contains(CompositeGlyphFlags::WE_HAVE_AN_X_AND_Y_SCALE) {
+      4
+    } else if flags.contains(CompositeGlyphFlags::WE_HAVE_A_TWO_BY_TWO) {
+      8
+    } else {
+      0
+    };
+
+    if !flags.contains(CompositeGlyphFlags::MORE_COMPONENTS) {
+      let end = if flags.contains(CompositeGlyphFlags::WE_HAVE_INSTRUCTIONS) {
+        glyph.len()
+      } else {
+        at
+      };
+
+      return (places, (at <= glyph.len()).then_some(end));
+    }
+  }
+
+  (places, None)
+}
+
+fn remap_components(glyph: &[u8], glyphs: &GlyphRemapper) -> Option<Vec<u8>> {
+  let (places, end) = components(glyph);
+  let mut remapped = glyph.get(..end?)?.to_vec();
+
+  for at in places {
+    let new = glyphs.get(read_u16(glyph, at)?)?;
+    remapped
+      .get_mut(at..at + 2)?
+      .copy_from_slice(&new.to_be_bytes());
+  }
+
+  Some(remapped)
+}
+
+/// The `glyf` and `loca` tables, and whether `loca` has long offsets.
+fn write_glyphs(glyphs: &[Cow<'_, [u8]>]) -> (Vec<u8>, Vec<u8>, bool) {
+  let size: usize = glyphs
+    .iter()
+    .map(|glyph| glyph.len().next_multiple_of(2))
+    .sum();
+  let is_long = size > 2 * usize::from(u16::MAX);
+  let mut glyf = Vec::with_capacity(size);
+  let mut loca = Vec::with_capacity(4 * (glyphs.len() + 1));
+  let mut write_offset = |offset: usize| {
+    if is_long {
+      loca.extend((offset as u32).to_be_bytes());
+    } else {
+      loca.extend(((offset / 2) as u16).to_be_bytes());
     }
   };
 
-  Ok(Context {
-    face,
-    mapper: gid_remapper,
-    interjector,
-    custom_maxp_data: None,
-    custom_hmtx_data: None,
-    flavor,
-    tables: vec![],
-    long_loca: false,
+  write_offset(0);
+
+  for glyph in glyphs {
+    glyf.extend_from_slice(glyph);
+
+    if !is_long && glyf.len() % 2 != 0 {
+      glyf.push(0);
+    }
+
+    write_offset(glyf.len());
+  }
+
+  (glyf, loca, is_long)
+}
+
+/// The `hmtx` table and the number of advances in it. The last one stands for all that follow.
+fn write_metrics(metrics: &[(u16, i16)]) -> (Vec<u8>, u16) {
+  let repeated = metrics
+    .iter()
+    .rev()
+    .zip(metrics.iter().rev().skip(1))
+    .take_while(|(after, before)| after.0 == before.0)
+    .count();
+  let advances = metrics.len() - repeated;
+  let mut hmtx = Vec::with_capacity(4 * metrics.len());
+
+  for (index, (advance, bearing)) in metrics.iter().enumerate() {
+    if index < advances {
+      hmtx.extend(advance.to_be_bytes());
+    }
+
+    hmtx.extend(bearing.to_be_bytes());
+  }
+
+  (hmtx, advances as u16)
+}
+
+/// Keeps the Unicode names that tell where the font comes from and what its license is.
+fn subset_names(name: &[u8]) -> Option<Cow<'_, [u8]>> {
+  const RECORD_LEN: usize = 12;
+
+  if read_u16(name, 0)? != 0 {
+    return Some(name.into());
+  }
+
+  let count = usize::from(read_u16(name, 2)?);
+  let strings = name.get(usize::from(read_u16(name, 4)?)..)?;
+  let mut records = Vec::new();
+
+  for record in name.get(6..6 + count * RECORD_LEN)?.chunks(RECORD_LEN) {
+    let platform = read_u16(record, 0)?;
+    let is_unicode = platform == 0 || platform == 3 && matches!(read_u16(record, 2)?, 0 | 1 | 10);
+
+    if is_unicode && matches!(read_u16(record, 6)?, 0..=9 | 11..=14) {
+      records.push(record);
+    }
+  }
+
+  let mut subset = vec![0, 0];
+  subset.extend((records.len() as u16).to_be_bytes());
+  subset.extend(((6 + records.len() * RECORD_LEN) as u16).to_be_bytes());
+
+  let mut storage = Vec::new();
+  let mut offsets = FxHashMap::default();
+
+  for record in records {
+    let start = usize::from(read_u16(record, 10)?);
+    let string = strings.get(start..start + usize::from(read_u16(record, 8)?))?;
+    let offset = *offsets.entry(string).or_insert_with(|| {
+      let offset = storage.len() as u16;
+      storage.extend_from_slice(string);
+      offset
+    });
+
+    subset.extend_from_slice(&record[..10]);
+    subset.extend(offset.to_be_bytes());
+  }
+
+  subset.extend(storage);
+
+  Some(subset.into())
+}
+
+fn subset_glyph_names<'a>(post: &'a [u8], glyphs: &GlyphRemapper) -> Option<Cow<'a, [u8]>> {
+  const HEADER_LEN: usize = 32;
+  /// How many names every font shares and leaves out.
+  const STANDARD_NAMES: u16 = 258;
+
+  if post.first_chunk()? != &[0, 2, 0, 0] {
+    return Some(post.into());
+  }
+
+  let count = usize::from(read_u16(post, HEADER_LEN)?);
+  let (indexes, mut strings) = post.get(HEADER_LEN + 2..)?.split_at_checked(2 * count)?;
+  let mut names = Vec::new();
+
+  while let Some((&len, rest)) = strings.split_first()
+    && len != 0
+    && let Some((name, rest)) = rest.split_at_checked(len.into())
+  {
+    names.push(name);
+    strings = rest;
+  }
+
+  let mut subset = post[..HEADER_LEN].to_vec();
+  subset.extend(glyphs.num_gids().to_be_bytes());
+
+  let mut storage = Vec::new();
+  let mut next = STANDARD_NAMES;
+
+  for &id in &glyphs.old_ids {
+    let index = read_u16(indexes, 2 * usize::from(id))?;
+
+    let Some(custom) = index.checked_sub(STANDARD_NAMES) else {
+      subset.extend(index.to_be_bytes());
+      continue;
+    };
+
+    let name = names.get(usize::from(custom)).copied().unwrap_or_default();
+    subset.extend(next.to_be_bytes());
+    storage.push(name.len() as u8);
+    storage.extend_from_slice(name);
+    next = next.checked_add(1)?;
+  }
+
+  subset.extend(storage);
+
+  Some(subset.into())
+}
+
+fn write_font(mut tables: Vec<([u8; 4], Cow<'_, [u8]>)>) -> Vec<u8> {
+  tables.sort_unstable_by_key(|&(tag, _)| tag);
+
+  let count = tables.len() as u16;
+  let entry_selector = count.ilog2() as u16;
+  let search_range = 16 << entry_selector;
+  let mut offset = 12 + tables.len() * 16;
+  let mut checksum_adjustment = 0;
+  let mut font = vec![0, 1, 0, 0];
+
+  for field in [
+    count,
+    search_range,
+    entry_selector,
+    count * 16 - search_range,
+  ] {
+    font.extend(field.to_be_bytes());
+  }
+
+  for (tag, data) in &tables {
+    if tag == b"head" {
+      checksum_adjustment = offset + 8;
+    }
+
+    font.extend(tag);
+
+    for field in [checksum(data), offset as u32, data.len() as u32] {
+      font.extend(field.to_be_bytes());
+    }
+
+    offset += data.len().next_multiple_of(4);
+  }
+
+  for (_, data) in &tables {
+    font.extend_from_slice(data);
+    font.resize(font.len().next_multiple_of(4), 0);
+  }
+
+  let adjustment = 0xB1B0_AFBA_u32.wrapping_sub(checksum(&font));
+  font[checksum_adjustment..checksum_adjustment + 4].copy_from_slice(&adjustment.to_be_bytes());
+
+  font
+}
+
+/// The sum of the big-endian words in `data`, with the last one filled up with zeros.
+fn checksum(data: &[u8]) -> u32 {
+  let (words, rest) = data.as_chunks();
+  let mut last = [0; 4];
+  last[..rest.len()].copy_from_slice(rest);
+
+  words.iter().fold(u32::from_be_bytes(last), |sum, word| {
+    sum.wrapping_add(u32::from_be_bytes(*word))
   })
 }
 
-fn _subset(mut ctx: Context) -> Result<Vec<u8>> {
-  // See here for the required tables:
-  // https://learn.microsoft.com/en-us/typography/opentype/spec/otff#required-tables
-  // but some of those are not strictly needed according to the PDF specification.
-
-  // Of the above tables, we are not including the following ones:
-  // - CFF2: Since we don't support CFF2
-  // - VORG: PDF doesn't use that table.
-  // - CMAP: CID fonts in PDF define their own cmaps, so we don't need to include them in the font.
-  // - GASP: Not mandated by PDF specification, and ghostscript also seems to exclude them.
-  // - OS2: Not mandated by PDF specification, and ghostscript also seems to exclude them.
-
-  if ctx.flavor == FontFlavor::TrueType {
-    // LOCA will be handled by GLYF
-    ctx.process(Tag::GLYF)?;
-
-    // Only copy hinting tables if we don't interject because skrifa will
-    // discard hinting information.
-    // TODO: Add a test for this.
-    if !ctx.interjector.is_skrifa() {
-      ctx.process(Tag::CVT)?; // won't be subsetted.
-      ctx.process(Tag::FPGM)?; // won't be subsetted.
-      ctx.process(Tag::PREP)?; // won't be subsetted.
-    }
-  } else if ctx.flavor == FontFlavor::Cff {
-    ctx.process(Tag::CFF)?;
-  } else if ctx.flavor == FontFlavor::Cff2 {
-    ctx.process(Tag::CFF2)?;
-  }
-
-  // Required tables.
-  ctx.process(Tag::HEAD)?;
-  ctx.process(Tag::HMTX)?;
-  ctx.process(Tag::MAXP)?;
-  // NAME is also not strictly needed, and ghostscript removes it when subsetting.
-  // However, it contains copyright information which probably should not be removed...
-  // Even though it can free up a lot of space for some fonts.
-  ctx.process(Tag::NAME)?;
-  ctx.process(Tag::POST)?;
-
-  Ok(construct(ctx))
-}
-
-/// Parse a font face from OpenType data.
-fn parse(data: &[u8], index: u32) -> Result<Face<'_>> {
-  let mut r = Reader::new(data);
-  let mut kind = r.read::<FontKind>().ok_or(UnknownKind)?;
-
-  // Parse font collection header if necessary.
-  if kind == FontKind::Collection {
-    r = Reader::new_at(data, 12 + 4 * (index as usize));
-    let offset = r.read::<u32>().ok_or(MalformedFont)?;
-    let subdata = data.get(offset as usize..).ok_or(MalformedFont)?;
-    r = Reader::new(subdata);
-    kind = r.read::<FontKind>().ok_or(MalformedFont)?;
-
-    // Cannot have nested collection
-    if kind == FontKind::Collection {
-      return Err(MalformedFont);
-    }
-  }
-
-  // Read number of table records.
-  let count = r.read::<u16>().ok_or(MalformedFont)?;
-  r.read::<u16>().ok_or(MalformedFont)?;
-  r.read::<u16>().ok_or(MalformedFont)?;
-  r.read::<u16>().ok_or(MalformedFont)?;
-
-  // Read table records.
-  let mut records = vec![];
-  for _ in 0..count {
-    records.push(r.read::<TableRecord>().ok_or(MalformedFont)?);
-  }
-
-  // `Face::table` binary-searches by tag, but fonts in the wild violate the spec's requirement that
-  // the directory be sorted.
-  records.sort_by_key(|record| record.tag);
-
-  Ok(Face { data, records })
-}
-
-/// Construct a brand-new font.
-fn construct(mut ctx: Context) -> Vec<u8> {
-  ctx.tables.sort_unstable_by_key(|&(tag, _)| tag);
-
-  let mut w = Writer::new();
-  w.write(ctx.flavor);
-
-  // Write table directory.
-  let count = ctx.tables.len() as u16;
-  let entry_selector = (count as f32).log2().floor() as u16;
-  let search_range = 2u16.pow(u32::from(entry_selector)) * 16;
-  let range_shift = count * 16 - search_range;
-  w.write(count);
-  w.write(search_range);
-  w.write(entry_selector);
-  w.write(range_shift);
-
-  // This variable will hold the offset to the checksum adjustment field
-  // in the head table, which we'll have to write in the end (after
-  // checksumming the whole font).
-  let mut checksum_adjustment_offset = None;
-
-  // Write table records.
-  let mut offset = 12 + ctx.tables.len() * 16;
-  for (tag, data) in &mut ctx.tables {
-    if *tag == Tag::HEAD {
-      // Zero out checksum field in head table. The head table has already
-      // been subset and is guaranteed to have the necessary minimum size.
-      data.to_mut()[8..12].fill(0);
-      checksum_adjustment_offset = Some(offset + 8);
-    }
-
-    let len = data.len();
-    w.write(TableRecord {
-      tag: *tag,
-      checksum: checksum(data),
-      offset: offset as u32,
-      length: len as u32,
-    });
-
-    // Increase offset, plus padding zeros to align to 4 bytes.
-    offset += len;
-    while offset % 4 != 0 {
-      offset += 1;
-    }
-  }
-
-  // Write tables.
-  for (_, data) in &ctx.tables {
-    // Write data plus padding zeros to align to 4 bytes.
-    w.extend(data);
-    w.align(4);
-  }
-
-  // Write checksum adjustment field in head table.
-  let mut data = w.finish();
-  if let Some(i) = checksum_adjustment_offset {
-    let sum = checksum(&data);
-    let val = 0xB1B0AFBA_u32.wrapping_sub(sum);
-    data[i..i + 4].copy_from_slice(&val.to_be_bytes());
-  }
-
-  data
-}
-
-/// Calculate a checksum over the sliced data as a sum of u32s. If the data
-/// length is not a multiple of four, it is treated as if padded with zero to a
-/// length that is a multiple of four.
-fn checksum(data: &[u8]) -> u32 {
-  let mut sum = 0u32;
-  for chunk in data.chunks(4) {
-    let mut bytes = [0; 4];
-    bytes[..chunk.len()].copy_from_slice(chunk);
-    sum = sum.wrapping_add(u32::from_be_bytes(bytes));
-  }
-  sum
-}
-
-/// Subsetting context.
-struct Context<'a> {
-  /// Original face.
-  face: Face<'a>,
-  /// A map from old gids to new gids, and the reverse
-  mapper: GlyphRemapper,
-  /// The font flavor.
-  flavor: FontFlavor,
-  /// Subsetted tables.
-  tables: Vec<(Tag, Cow<'a, [u8]>)>,
-  /// An object that can _interject_ data during the subsetting process.
-  /// Normally, when subsetting CFF/TrueType fonts, we will simply read the corresponding
-  /// data from the old font and rewrite it to the new font, for example when writing the
-  /// `hmtx` table.
-  ///
-  /// However, in case we are subsetting with variation coordinates, we instead rely on skrifa
-  /// to apply the variation coordinates and interject that data during the subsetting process
-  /// instead of using the data from the old font.
-  interjector: Interjector<'a>,
-  /// Custom data that should be used for writing the `maxp` table. Only needed for CFF2,
-  /// where we need to synthesize a V1 table after converting.
-  pub(crate) custom_maxp_data: Option<MaxpData>,
-  pub(crate) custom_hmtx_data: Option<Vec<(u16, i16)>>,
-  /// Whether the long loca format was chosen.
-  long_loca: bool,
-}
-
-impl<'a> Context<'a> {
-  /// Expect a table.
-  fn expect_table(&self, tag: Tag) -> Option<&'a [u8]> {
-    self.face.table(tag)
-  }
-
-  /// Process a table.
-  fn process(&mut self, tag: Tag) -> Result<()> {
-    let data = match self.face.table(tag) {
-      Some(data) => data,
-      None => return Ok(()),
-    };
-
-    match tag {
-      Tag::GLYF => glyf::subset(self)?,
-      Tag::CFF => cff::subset(self)?,
-      Tag::CFF2 => cff2::subset(self)?,
-      Tag::HEAD => head::subset(self)?,
-      Tag::HMTX => hmtx::subset(self)?,
-      Tag::POST => post::subset(self)?,
-      Tag::MAXP => maxp::subset(self)?,
-      Tag::NAME => name::subset(self)?,
-      _ => self.push(tag, data),
-    }
-
-    Ok(())
-  }
-
-  /// Push a subsetted table.
-  fn push(&mut self, tag: Tag, table: impl Into<Cow<'a, [u8]>>) {
-    debug_assert!(
-      !self.tables.iter().any(|&(prev, _)| prev == tag),
-      "duplicate {tag} table"
-    );
-    self.tables.push((tag, table.into()));
-  }
-}
-
-/// A font face with OpenType tables.
-struct Face<'a> {
-  data: &'a [u8],
-  records: Vec<TableRecord>,
-}
-
-impl<'a> Face<'a> {
-  fn table(&self, tag: Tag) -> Option<&'a [u8]> {
-    let i = self
-      .records
-      .binary_search_by(|record| record.tag.cmp(&tag))
-      .ok()?;
-    let record = self.records.get(i)?;
-    let start = record.offset as usize;
-    let end = start.checked_add(record.length as usize)?;
-    self.data.get(start..end)
-  }
-}
-
-/// Whether the font is a font collection or a single font.
-#[derive(Debug, Copy, Clone, Eq, PartialEq)]
-enum FontKind {
-  /// A font collection.
-  Collection,
-  /// A single font.
-  Single,
-}
-
-impl Readable<'_> for FontKind {
-  const SIZE: usize = u32::SIZE;
-
-  fn read(r: &mut Reader) -> Option<Self> {
-    match r.read::<u32>()? {
-      // TrueType
-      0x00010000 | 0x74727565 => Some(FontKind::Single),
-      // CFF
-      0x4F54544F => Some(FontKind::Single),
-      0x74746366 => Some(FontKind::Collection),
-      _ => None,
-    }
-  }
-}
-
-#[derive(PartialEq, Eq, Debug, Copy, Clone)]
-/// The flavor of outlines used by the font.
-enum FontFlavor {
-  /// TrueType fonts using the `glyf` table.
-  TrueType,
-  /// CFF fonts using the `CFF` table.
-  Cff,
-  /// CFF2 fonts using the `CFF2` table.
-  Cff2,
-}
-
-impl Writeable for FontFlavor {
-  fn write(&self, w: &mut Writer) {
-    w.write::<u32>(match self {
-      // Important note: This is the magic for TrueType and not CFF2.
-      // However, CFF2 fonts will be converted to TrueType as part of the subsetting
-      // process, hence we write the same magic.
-      FontFlavor::TrueType | FontFlavor::Cff2 => 0x00010000,
-      FontFlavor::Cff => 0x4F54544F,
-    })
-  }
-}
-
-/// A 4-byte OpenType tag.
-#[derive(Copy, Clone, Eq, PartialEq, Ord, PartialOrd, Hash)]
-pub struct Tag([u8; 4]);
-
-impl Tag {
-  /// Create a new tag.
-  pub fn new(tag: &[u8; 4]) -> Self {
-    Self(*tag)
-  }
-
-  /// Return the value of the tag.
-  pub fn get(&self) -> &[u8; 4] {
-    &self.0
-  }
-}
-
-impl FromStr for Tag {
-  type Err = TryFromSliceError;
-
-  /// Tries to create a new tag from a string.
-  ///
-  /// Return `Err(_)` if the string is not 4 bytes in size.
-  fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
-    s.as_bytes().try_into().map(Self)
-  }
-}
-
-impl Tag {
-  // General tables.
-  const HEAD: Self = Self(*b"head");
-  const HHEA: Self = Self(*b"hhea");
-  const HMTX: Self = Self(*b"hmtx");
-  const MAXP: Self = Self(*b"maxp");
-  const NAME: Self = Self(*b"name");
-  const POST: Self = Self(*b"post");
-
-  // TrueType.
-  const GLYF: Self = Self(*b"glyf");
-  const LOCA: Self = Self(*b"loca");
-  const PREP: Self = Self(*b"prep");
-  const FPGM: Self = Self(*b"fpgm");
-  const CVT: Self = Self(*b"cvt ");
-
-  // CFF.
-  const CFF: Self = Self(*b"CFF ");
-  const CFF2: Self = Self(*b"CFF2");
-}
-
-impl Readable<'_> for Tag {
-  const SIZE: usize = 4;
-
-  fn read(r: &mut Reader) -> Option<Self> {
-    r.read::<[u8; 4]>().map(Self)
-  }
-}
-
-impl Writeable for Tag {
-  fn write(&self, w: &mut Writer) {
-    w.write::<[u8; 4]>(self.0)
-  }
-}
-
-impl Debug for Tag {
-  fn fmt(&self, f: &mut Formatter) -> fmt::Result {
-    write!(f, "Tag({self})")
-  }
-}
-
-impl Display for Tag {
-  fn fmt(&self, f: &mut Formatter) -> fmt::Result {
-    f.pad(std::str::from_utf8(&self.0).unwrap_or("..."))
-  }
-}
-
-/// Locates a table in the font file.
-#[derive(Debug, Copy, Clone, Eq, PartialEq)]
-struct TableRecord {
-  tag: Tag,
-  checksum: u32,
-  offset: u32,
-  length: u32,
-}
-
-impl Readable<'_> for TableRecord {
-  const SIZE: usize = Tag::SIZE + u32::SIZE + u32::SIZE + u32::SIZE;
-
-  fn read(r: &mut Reader) -> Option<Self> {
-    Some(TableRecord {
-      tag: r.read::<Tag>()?,
-      checksum: r.read::<u32>()?,
-      offset: r.read::<u32>()?,
-      length: r.read::<u32>()?,
-    })
-  }
-}
-
-impl Writeable for TableRecord {
-  fn write(&self, w: &mut Writer) {
-    w.write::<Tag>(self.tag);
-    w.write::<u32>(self.checksum);
-    w.write::<u32>(self.offset);
-    w.write::<u32>(self.length);
-  }
-}
-
-/// A signed 16-bit fixed-point number.
-struct F2Dot14(u16);
-
-impl Readable<'_> for F2Dot14 {
-  const SIZE: usize = u16::SIZE;
-
-  fn read(r: &mut Reader) -> Option<Self> {
-    r.read::<u16>().map(Self)
-  }
-}
-
-impl Writeable for F2Dot14 {
-  fn write(&self, w: &mut Writer) {
-    w.write::<u16>(self.0)
-  }
-}
-
-/// The result type for everything.
-type Result<T> = std::result::Result<T, Error>;
-
-/// Parsing failed because the font face is malformed.
-#[derive(Debug, Copy, Clone, Eq, PartialEq)]
-pub enum Error {
-  /// The file contains an unknown kind of font.
-  UnknownKind,
-  /// The font is malformed (or there is a bug in the font parsing logic).
-  MalformedFont,
-  /// The font relies on an unimplemented feature, and thus the subsetting
-  /// process couldn't be completed.
-  Unimplemented,
-  /// An unexpected error occurred when subsetting the font. Indicates that there
-  /// is a logical bug in the subsetter.
-  SubsetError,
-  /// An overflow occurred during the computation. Could be either an issue
-  /// with the font itself, or a bug in the subsetter logic.
-  OverflowError,
-  /// An error occurred while processing the CFF table.
-  CFFError,
-}
-
-impl Display for Error {
-  fn fmt(&self, f: &mut Formatter) -> fmt::Result {
-    match self {
-      Self::UnknownKind => f.write_str("unknown font kind"),
-      Self::MalformedFont => f.write_str("malformed font"),
-      Self::Unimplemented => f.write_str("unsupported feature in font"),
-      Self::SubsetError => f.write_str("subsetting of font failed"),
-      Self::OverflowError => f.write_str("overflow occurred"),
-      Self::CFFError => f.write_str("processing CFF table failed"),
-    }
-  }
-}
-
-impl std::error::Error for Error {}
-
-#[cfg(test)]
-mod tests {
-  use super::*;
-
-  #[test]
-  fn malformed_cff_returns_error() {
-    let mut font = Vec::new();
-    font.extend(0x4F54544Fu32.to_be_bytes());
-    font.extend(1u16.to_be_bytes());
-    font.extend(0u16.to_be_bytes());
-    font.extend(0u16.to_be_bytes());
-    font.extend(0u16.to_be_bytes());
-    font.extend(*b"CFF ");
-    font.extend(0u32.to_be_bytes());
-    font.extend(28u32.to_be_bytes());
-    font.extend(4u32.to_be_bytes());
-    font.extend([2, 0, 4, 4]);
-
-    let result = subset(&font, 0, &[], GlyphRemapper::new());
-
-    assert_eq!(result, Err(Error::CFFError));
-  }
-
-  #[test]
-  fn unsorted_table_directory_is_searchable() {
-    // `head` stored before `cmap`, against the spec's sort order.
-    let mut font = Vec::new();
-    font.extend(0x00010000u32.to_be_bytes());
-    font.extend(2u16.to_be_bytes());
-    font.extend(0u16.to_be_bytes());
-    font.extend(0u16.to_be_bytes());
-    font.extend(0u16.to_be_bytes());
-    font.extend(*b"head");
-    font.extend(0u32.to_be_bytes());
-    font.extend(44u32.to_be_bytes());
-    font.extend(4u32.to_be_bytes());
-    font.extend(*b"cmap");
-    font.extend(0u32.to_be_bytes());
-    font.extend(48u32.to_be_bytes());
-    font.extend(4u32.to_be_bytes());
-    font.extend([1, 2, 3, 4]);
-    font.extend([5, 6, 7, 8]);
-
-    let face = parse(&font, 0).unwrap();
-
-    assert_eq!(face.table(Tag::HEAD), Some([1, 2, 3, 4].as_slice()));
-    assert_eq!(face.table(Tag(*b"cmap")), Some([5, 6, 7, 8].as_slice()));
-  }
-
-  #[test]
-  fn table_record_with_invalid_bounds_returns_none() {
-    let face = Face {
-      data: &[],
-      records: vec![TableRecord {
-        tag: Tag::HEAD,
-        checksum: 0,
-        offset: u32::MAX,
-        length: u32::MAX,
-      }],
-    };
-
-    assert_eq!(face.table(Tag::HEAD), None);
-  }
+fn read_u16(data: &[u8], at: usize) -> Option<u16> {
+  Some(u16::from_be_bytes(*data.get(at..)?.first_chunk()?))
 }
