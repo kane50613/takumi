@@ -490,6 +490,8 @@ impl Length {
 /// pixels per CSS px.
 impl Length {
   /// This computed length in device pixels, `auto` as zero and a percentage of `basis`.
+  /// A length that is not computed, such as one in `em`, needs [`Self::to_px`]. It would read as zero
+  /// here, and panics in a debug build.
   #[inline]
   pub fn used_px(&self, zoom: f32, basis: f32) -> f32 {
     clamp_px_for_integer_cast(self.used_px_unclamped(zoom, basis))

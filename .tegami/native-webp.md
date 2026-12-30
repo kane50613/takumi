@@ -10,12 +10,13 @@ packages:
 
 Native WebP animations now preserve each frame's alpha channel when you set `quality`.
 
-Takumi now reads and writes WebP with its own code in native builds too, which makes `@takumi-rs/core` about 290 KB smaller. Lossless files are about a fifth smaller and hold the same pixels. Their bytes change, so compare decoded pixels when you test across versions. A lossy file at the same `quality` keeps more detail and is about 9% larger on photos. Lower `quality` a little if you need the earlier size.
+Native builds now read and write WebP with Takumi's own code instead of libwebp. A lossless file holds the same pixels as before. A lossy file at the same `quality` looks slightly different. The bytes of both change, so compare decoded pixels when you test across versions.
 
-Rust callers can still pass `AnimatedWebpOptions::speed`. The encoder now ignores it.
+In Rust, `AnimatedWebpOptions::speed` still exists, but the encoder ignores it.
 
 ```rust
-AnimatedWebpOptions { speed: Some(0), ..Default::default() }
+let mut options = AnimatedWebpOptions::default();
+options.speed = Some(0);
 
 // Before
 // The encoder spent less time and wrote a larger file.

@@ -18,7 +18,7 @@ In Next.js, add `takumi-pdf` to `serverExternalPackages`, so a standalone build 
 
 Where `@takumi-rs/core` does not load, `takumi-pdf` still renders with WebAssembly and warns once. Browsers, edge runtimes such as Cloudflare Workers, and Deno keep using WebAssembly.
 
-The native binary of `@takumi-rs/core` grows by about 1 MB compressed.
+The native binary of `@takumi-rs/core` now holds the PDF renderer too and is about 4% larger to download on Linux x64.
 
 `takumi-pdf` now also builds in a Next.js route with Turbopack, and with esbuild for Node.js. Both failed on the WebAssembly import before.
 
