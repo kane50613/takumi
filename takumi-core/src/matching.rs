@@ -1125,7 +1125,7 @@ mod tests {
 
   use super::{MatchRoot, ScopeRoots, StyleArena};
   use crate::{
-    context::BoxStyle,
+    context::{BoxStyle, RenderResources},
     layout::{node::Node, tree::RenderNode},
     matching::element::{StyleNode, lang_matches},
     resources::{cache::Cache, font::Fonts},
@@ -1134,15 +1134,15 @@ mod tests {
   };
 
   fn context(css: &str) -> BoxStyle {
-    BoxStyle::builder()
-      .fonts(Fonts::default().snapshot())
-      .sizing(
-        SizingContext::builder()
-          .viewport(Viewport::default())
-          .build(),
-      )
-      .stylesheet(Arc::new(StyleSheet::parse(css).expect("stylesheet parses")))
-      .build()
+    BoxStyle::root(
+      RenderResources::builder()
+        .fonts(Fonts::default().snapshot())
+        .stylesheet(Arc::new(StyleSheet::parse(css).expect("stylesheet parses")))
+        .build(),
+      SizingContext::builder()
+        .viewport(Viewport::default())
+        .build(),
+    )
   }
 
   #[test]

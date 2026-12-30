@@ -12,6 +12,7 @@ use super::{
 use crate::{
   BorderProperties, Placement,
   blend::*,
+  int_rect::IntRect,
   resources::image_buffer::composite_premultiplied_over_row,
   source_over::{composite_premultiplied_over_run, scale_premultiplied_pixel},
   style::{Affine, BlendMode},
@@ -197,27 +198,32 @@ fn blend_row(dst: &mut [[u8; 4]], row: &[[u8; 4]], mode: BlendMode) {
   }
 }
 
-#[optimize(speed)]
-pub(crate) fn blit_paint_source_translation(
-  pixmap: &mut PixmapMut<'_>,
-  source: PaintSource<'_>,
-  offset: Point<f32>,
-  mode: BlendMode,
-  combined_mask: Option<MaskView<'_>>,
-) {
-  let size = source.size();
-  Fill {
-    placement: Placement {
-      left: offset.x as i32,
-      top: offset.y as i32,
-      width: size.width,
-      height: size.height,
-    },
-    coverage: None,
-    clip: combined_mask,
-    mode,
+impl PaintSource<'_> {
+  pub(crate) fn blit(
+    self,
+    target: &mut PixmapMut<'_>,
+    offset: Point<i32>,
+    mode: BlendMode,
+    clip: Option<MaskView<'_>>,
+    part: Option<IntRect>,
+  ) {
+    let size = self.size();
+    Fill {
+      placement: Placement {
+        left: offset.x,
+        top: offset.y,
+        width: size.width,
+        height: size.height,
+      },
+      coverage: None,
+      clip,
+      mode,
+    }
+    .paint(
+      target,
+      Paint::Tile(self, part.filter(|area| area.size() != size)),
+    );
   }
-  .paint(pixmap, Paint::Tile(source));
 }
 
 /// Composites `layer` with its top left at `offset` in `mode`, at `opacity` and through `clip`, as
@@ -271,12 +277,16 @@ impl DrawTarget<'_> {
         width: size.width,
         height: size.height,
       };
-      let paint = if sampling.logical_to_source.is_identity() && size == source.size() {
-        Paint::Tile(source)
-      } else {
-        Paint::Image(source, sampling)
-      };
-      (placement, None, paint)
+      if sampling.logical_to_source.is_identity() && size == source.size() {
+        return source.blit(
+          &mut self.pixmap,
+          Point::new(placement.left, placement.top),
+          mode,
+          self.clip,
+          None,
+        );
+      }
+      (placement, None, Paint::Image(source, sampling))
     } else {
       let Some(inverse) = transform.skia_invert() else {
         return;

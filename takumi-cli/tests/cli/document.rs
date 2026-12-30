@@ -1,6 +1,6 @@
 //! Runs the `takumi` binary on HTML files that leave out `<html>` and `<body>`.
 
-use std::{env, fs, process::Command};
+use std::fs;
 
 use crate::common::TempDir;
 
@@ -15,11 +15,7 @@ fn a_file_without_html_and_body_still_matches_body_rules() {
   )
   .unwrap();
 
-  let output = Command::new(env!("CARGO_BIN_EXE_takumi"))
-    .args(["image", "--list-resources"])
-    .arg(dir.join("card.html"))
-    .output()
-    .expect("runs takumi");
+  let output = dir.takumi(&["image", "--list-resources", "card.html"]);
   let listing = String::from_utf8_lossy(&output.stdout);
 
   assert!(output.status.success());
@@ -50,15 +46,14 @@ fn a_page_and_its_header_keep_their_own_image_of_one_name() {
   fs::write(dir.join("page.html"), r#"<img src="logo.png">"#).unwrap();
   fs::write(dir.join("bands/header.html"), r#"<img src="logo.png">"#).unwrap();
 
-  let output = Command::new(env!("CARGO_BIN_EXE_takumi"))
-    .arg("pdf")
-    .arg(dir.join("page.html"))
-    .arg("--header")
-    .arg(dir.join("bands/header.html"))
-    .arg("-o")
-    .arg(dir.join("out.pdf"))
-    .output()
-    .expect("runs takumi");
+  let output = dir.takumi(&[
+    "pdf",
+    "page.html",
+    "--header",
+    "bands/header.html",
+    "-o",
+    "out.pdf",
+  ]);
   let messages = String::from_utf8_lossy(&output.stderr);
 
   assert!(output.status.success(), "{messages}");
@@ -81,13 +76,13 @@ fn a_header_finds_its_images_in_the_language_of_the_page() {
   )
   .unwrap();
 
-  let output = Command::new(env!("CARGO_BIN_EXE_takumi"))
-    .args(["pdf", "--list-resources"])
-    .arg(dir.join("page.html"))
-    .arg("--header")
-    .arg(dir.join("header.html"))
-    .output()
-    .expect("runs takumi");
+  let output = dir.takumi(&[
+    "pdf",
+    "--list-resources",
+    "page.html",
+    "--header",
+    "header.html",
+  ]);
   let listing = String::from_utf8_lossy(&output.stdout);
 
   assert!(listing.contains("logo.png"), "{listing}");
@@ -109,11 +104,7 @@ fn a_style_element_with_media_loads_its_imports() {
   )
   .unwrap();
 
-  let output = Command::new(env!("CARGO_BIN_EXE_takumi"))
-    .args(["image", "--list-resources"])
-    .arg(dir.join("card.html"))
-    .output()
-    .expect("runs takumi");
+  let output = dir.takumi(&["image", "--list-resources", "card.html"]);
   let listing = String::from_utf8_lossy(&output.stdout);
 
   assert!(output.status.success());
@@ -130,14 +121,7 @@ fn a_missing_font_source_falls_back_to_the_next_file() {
     include_bytes!("../../assets/Geist[wght].woff2"),
   )
   .unwrap();
-  let output = Command::new(env!("CARGO_BIN_EXE_takumi"))
-    .arg("image")
-    .arg(dir.join("page.html"))
-    .arg("-o")
-    .arg(dir.join("page.png"))
-    .args(["--log", "debug"])
-    .output()
-    .unwrap();
+  let output = dir.takumi(&["image", "page.html", "-o", "page.png", "--log", "debug"]);
   let log = String::from_utf8_lossy(&output.stderr);
   assert!(output.status.success(), "{log}");
   assert!(

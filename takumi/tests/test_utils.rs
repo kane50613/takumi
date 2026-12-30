@@ -17,11 +17,11 @@ use std::{
 };
 
 use rayon::iter::{IntoParallelIterator, ParallelIterator};
+use takumi::render_svg as svg_render;
 use takumi::{
   measure, prelude::*, render, write_animated_gif, write_animated_png, write_animated_webp,
   write_image,
 };
-use takumi::{prelude::SvgOptions, render_svg as svg_render};
 use takumi_core::resources::{
   cache::Cache, image::ImageSource, image_buffer::demultiply_pixel, webp_reader::WebpReader,
 };
@@ -238,7 +238,7 @@ pub fn run_fixture_test(node: Node, fixture_name: &str) {
     .fonts(&CONTEXT)
     .images(TEST_IMAGES.clone())
     .build();
-  let node_html = options.node().to_html();
+  let node_html = options.node.to_html();
 
   // `from_html` is a normalizing importer (presets, collapse, text folding), so
   // round-tripping is a fixpoint: re-serializing a parsed tree reproduces it.
@@ -258,7 +258,7 @@ pub fn run_fixture_test(node: Node, fixture_name: &str) {
     "from_html round-trip diverged for {fixture_name}",
   );
 
-  let html_content = if options.node().tag_name() == Some("html") {
+  let html_content = if options.node.tag_name() == Some("html") {
     format!("<!doctype html>\n{node_html}\n")
   } else {
     format!(
@@ -287,16 +287,7 @@ pub fn run_fixture_test(node: Node, fixture_name: &str) {
 /// Writes the raster golden and, when the SVG backend can draw the fixture, the
 /// vector one. The SVG backend does not cover every paint feature yet.
 pub fn write_goldens(options: RenderOptions<'_>, fixture_name: &str) -> Result<(), String> {
-  let svg = svg_render(
-    SvgOptions::builder()
-      .node(options.node().clone())
-      .viewport(*options.viewport())
-      .fonts(options.fonts())
-      .stylesheet(options.stylesheet().clone())
-      .images(options.images().clone())
-      .grapheme_images(options.grapheme_images().clone())
-      .build(),
-  );
+  let svg = svg_render(options.clone());
   if let Ok(svg) = &svg {
     fs::write(generated_path(&format!("{fixture_name}.svg")), svg)
       .map_err(|error| error.to_string())?;

@@ -50,8 +50,9 @@ mod text;
 
 use std::{borrow::Cow, fmt::NumBuffer, io, mem, rc::Rc, str, sync::Arc};
 
-pub use render::{SvgOptions, render};
+pub use render::render;
 use rustc_hash::FxHashMap;
+pub use takumi_core::RenderOptions as SvgOptions;
 use takumi_core::{
   context::{BoxStyle, ResolvedStyle},
   filter::ColorMatrix,

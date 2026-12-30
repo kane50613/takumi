@@ -22,8 +22,8 @@ pub mod image_cmyk_jpeg;
 pub mod image_glyphs;
 #[path = "fixtures/image_orientation.rs"]
 pub mod image_orientation;
-#[path = "fixtures/jpeg_output.rs"]
-pub mod jpeg_output;
+#[path = "fixtures/lossy_output.rs"]
+pub mod lossy_output;
 #[path = "fixtures/page_rules.rs"]
 pub mod page_rules;
 #[path = "fixtures/paint_bounds_ink_reach.rs"]
@@ -42,6 +42,3 @@ pub mod style_invalid_declaration;
 pub mod style_opacity;
 #[path = "fixtures/text.rs"]
 pub mod text;
-#[cfg(not(target_arch = "wasm32"))]
-#[path = "fixtures/webp_lossy_output.rs"]
-pub mod webp_lossy_output;
