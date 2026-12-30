@@ -27,7 +27,7 @@ use crate::{
   source_over::{composite_premultiplied_over, scale_premultiplied_pixel},
   style::{
     Affine, BlendMode, Color, Filter, ImageScalingAlgorithm, MapDirection,
-    map_filter_bounds_in_layer,
+    map_filter_bounds_in_layer_at,
   },
 };
 
@@ -228,10 +228,10 @@ impl Backdrop {
     let Some(reference_box) = SceneBounds::of_rect(layout_size, mask_transform) else {
       return Ok(None);
     };
-    let read = map_filter_bounds_in_layer(
+    let read = map_filter_bounds_in_layer_at(
       &filters,
       desired,
-      &context.sizing,
+      context.zoom(),
       scale,
       reference_box,
       MapDirection::Reverse,
@@ -446,9 +446,9 @@ pub(crate) fn filter_image(
   let mut wanted_after = vec![desired; filters.len()];
 
   for index in (0..filters.len().saturating_sub(1)).rev() {
-    wanted_after[index] = filters[index + 1].map_bounds(
+    wanted_after[index] = filters[index + 1].map_bounds_at(
       wanted_after[index + 1],
-      &context.sizing,
+      context.zoom(),
       scale,
       reference_box,
       MapDirection::Reverse,
@@ -476,18 +476,18 @@ pub(crate) fn filter_image(
 
     match filter {
       Filter::Blur(blur) => {
-        let radius = blur.to_px(&context.sizing, 1.0);
+        let radius = blur.used_px(context.zoom(), 1.0);
         // The blur fills what it writes toward `wanted` from what lies within its reach of it.
-        let reach = filter.map_bounds(
+        let reach = filter.map_bounds_at(
           wanted,
-          &context.sizing,
+          context.zoom(),
           scale,
           reference_box,
           MapDirection::Reverse,
         );
-        let written = filter.map_bounds(
+        let written = filter.map_bounds_at(
           image.bounds(),
-          &context.sizing,
+          context.zoom(),
           scale,
           reference_box,
           MapDirection::Forward,
@@ -516,8 +516,7 @@ pub(crate) fn filter_image(
         )?;
       }
       Filter::DropShadow(drop_shadow) => {
-        let shadow =
-          SizedShadow::from_text_shadow(drop_shadow, &context.sizing, context.current_color);
+        let shadow = SizedShadow::from_text_shadow(drop_shadow, context);
         let Some(mask) = ShadowMask::of(image.pixmap.as_ref(), &shadow, scale, budget)? else {
           continue;
         };

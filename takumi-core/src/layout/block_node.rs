@@ -492,7 +492,7 @@ impl<'r> LayoutTree<'r> {
       } else {
         style.aspect_ratio.or(natural.aspect_ratio)
       },
-      default_size: default_natural_size(&render_node.context.sizing),
+      default_size: default_natural_size(render_node.context.zoom()),
       ..natural
     }
   }

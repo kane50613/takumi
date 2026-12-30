@@ -14,9 +14,9 @@ mod text;
 mod view_box;
 mod viewport;
 
+use std::rc::Rc;
 #[cfg(feature = "svg-raster")]
 use std::sync::Arc;
-use std::{cell::Cell, rc::Rc};
 
 use cssparser::Parser;
 use rustc_hash::FxHashMap;
@@ -30,7 +30,7 @@ use self::{
   view_box::PreserveAspectRatio,
 };
 use super::{
-  HostReads, SvgDocument, SvgHost, Targets,
+  SvgDocument, SvgHost, Targets,
   element::SvgElementKind,
   length::{LengthAxis, SvgLengthContext},
   style::StyleResolver,
@@ -45,7 +45,7 @@ use crate::{
   },
   style::{
     Affine, BackgroundImage, BasicShape, BlendMode, Color, ColorInput, ComputedStyle, Display,
-    Isolation, Length, SizingContext, SvgResource,
+    HostReads, Isolation, Length, SizingContext, SvgResource,
   },
 };
 #[cfg(feature = "svg-raster")]
@@ -65,7 +65,7 @@ impl Styled {
   }
 
   fn sizing(&self) -> &SizingContext {
-    &self.context.sizing
+    self.context.cascade_sizing()
   }
 }
 
@@ -153,8 +153,6 @@ pub(super) struct SvgLayout<'a> {
   fonts: Option<&'a FontsSnapshot>,
   /// Whether the root inherits the host's `color`.
   inherits_color: bool,
-  /// What the layout has read from the host so far.
-  reads: Cell<HostReads>,
 }
 
 impl<'a> SvgLayout<'a> {
@@ -177,7 +175,7 @@ impl<'a> SvgLayout<'a> {
       synthesizes_view_box: matches!(host, SvgHost::Image { .. }),
       zoom: match host {
         SvgHost::Image { .. } => 1.0,
-        SvgHost::Inline(context) => context.sizing.viewport.effective_dpr(),
+        SvgHost::Inline(context) => context.zoom(),
       },
       ops: Vec::new(),
       extent: None,
@@ -205,7 +203,6 @@ impl<'a> SvgLayout<'a> {
           ..
         }
       ),
-      reads: Cell::default(),
     }
   }
 
@@ -228,20 +225,20 @@ impl<'a> SvgLayout<'a> {
 
   /// What the layout has read from the host so far, its styles' font metrics included.
   fn host_reads(&self) -> HostReads {
-    let mut reads = self.reads.get();
+    let reads = self.styles.host_reads();
 
-    reads.fonts |= self.styles.read_fonts();
-    reads.color |= self.inherits_color && self.styles.read_current_color();
-    reads
+    HostReads {
+      color: self.inherits_color && reads.color,
+      ..reads
+    }
   }
 
   /// `color` in the context of `styled`.
-  /// Approximate: a colour reading `currentColor` under an ancestor's own `color` counts as a read
-  /// of the host's.
+  /// Approximate: a colour reading a `currentColor` equal to the host's counts as a read of the
+  /// host's.
   fn resolve_color(&self, styled: &Styled, color: &ColorInput) -> Color {
-    if self.inherits_color
-      && color.reads_current_color()
-      && styled.style().inherited_data.color == ColorInput::CurrentColor
+    if color.reads_current_color()
+      && styled.context.current_color() == self.styles.root_context().current_color()
     {
       self.read(HostReads {
         color: true,
@@ -249,14 +246,15 @@ impl<'a> SvgLayout<'a> {
       });
     }
 
-    color.resolve(styled.context.current_color).to_rgba8()
+    color.resolve(styled.context.current_color()).to_rgba8()
   }
 
   fn read(&self, reads: HostReads) {
-    let mut all = self.reads.get();
-
-    all |= reads;
-    self.reads.set(all);
+    self
+      .styles
+      .root_context()
+      .cascade_sizing()
+      .note_host_reads(reads);
   }
 
   /// Draws the document as Blink's `LayoutSVGRoot` lays it out, none when its root has no size.
@@ -523,7 +521,7 @@ impl<'a> SvgLayout<'a> {
 
     Some(Affine::from_transforms(
       transforms.iter(),
-      styled.sizing(),
+      styled.context.zoom(),
       scope.view_box.width(),
       scope.view_box.height(),
     ))
@@ -537,7 +535,7 @@ impl<'a> SvgLayout<'a> {
       .filter(|transform| transform.is_renderable())
       .unwrap_or(Affine::IDENTITY);
     let (x, y) = styled.style().svg_data.transform_origin.to_point(
-      styled.sizing(),
+      styled.context.zoom(),
       scope.view_box.width(),
       scope.view_box.height(),
     );

@@ -12,7 +12,7 @@ use super::{
 use crate::{
   fonts::{font::Font, simple_font_data::SimpleFontData},
   layout_unit::{InlineLayoutUnit, LayoutUnit, TextRunLayoutUnit},
-  style::{Direction as TextDirection, SizingContext, TabSize, TextJustify},
+  style::{Direction as TextDirection, TabSize, TextJustify},
 };
 
 /// Blink's `ShapeResultCharacterData`.
@@ -97,7 +97,7 @@ impl ShapeResult {
     font: &Font,
     direction: TextDirection,
     tab_size: &TabSize,
-    sizing: &SizingContext,
+    zoom: f32,
     position: f32,
     start_index: u32,
     length: u32,
@@ -105,18 +105,16 @@ impl ShapeResult {
     debug_assert!(length > 0);
 
     let font_data = font.primary_font_for_tab_size();
-    let space_glyph = font_data
-      .as_ref()
-      .map_or(0, |font_data| font_data.space_glyph);
+    let space_glyph = font_data.map_or(0, |font_data| font_data.space_glyph);
     let hb_direction = match direction {
       TextDirection::Ltr => HbDirection::LeftToRight,
       TextDirection::Rtl => HbDirection::RightToLeft,
     };
     let mut result = Self::new(start_index, length, direction);
     let mut advance = TextRunLayoutUnit::from_float_round(font.tab_width(
-      font_data.as_deref(),
+      font_data.map(Rc::as_ref),
       tab_size,
-      sizing,
+      zoom,
       Some(position),
     ));
     let mut remaining = length;
@@ -125,7 +123,7 @@ impl ShapeResult {
     while remaining > 0 {
       let run_length = remaining.min(HarfBuzzRunGlyphData::MAX_GLYPHS);
       let mut run = ShapeResultRun::new(
-        font_data.clone(),
+        font_data.cloned(),
         hb_direction,
         HbScript::COMMON,
         run_start,
@@ -138,9 +136,9 @@ impl ShapeResult {
         // Tabs after the first take the whole tab width.
         if i == 1 {
           advance = TextRunLayoutUnit::from_float_round(font.tab_width(
-            font_data.as_deref(),
+            font_data.map(Rc::as_ref),
             tab_size,
-            sizing,
+            zoom,
             None,
           ));
         }
@@ -206,16 +204,14 @@ impl ShapeResult {
     debug_assert!(!text.is_empty());
 
     let font_data = font.primary_font();
-    let space_glyph = font_data
-      .as_ref()
-      .map_or(0, |font_data| font_data.space_glyph);
+    let space_glyph = font_data.map_or(0, |font_data| font_data.space_glyph);
     let hb_direction = match direction {
       TextDirection::Ltr => HbDirection::LeftToRight,
       TextDirection::Rtl => HbDirection::RightToLeft,
     };
     let mut result = Self::new(start_index, text.len() as u32, direction);
     let mut run = ShapeResultRun::new(
-      font_data,
+      font_data.cloned(),
       hb_direction,
       HbScript::COMMON,
       start_index,

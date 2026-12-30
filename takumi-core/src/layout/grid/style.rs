@@ -16,7 +16,7 @@ use crate::{
   style::{
     ComputedStyle, Gap, GridDirection, GridLength, GridPlacement, GridPlacementSpan,
     GridRepetitionCount, GridRepetitionKeyword, GridTemplateComponent,
-    GridTrackSize as StyleTrackSize, SizingContext,
+    GridTrackSize as StyleTrackSize,
   },
 };
 
@@ -34,10 +34,10 @@ impl TrackBreadth {
   pub(super) const AUTO: Self = Self::Length(LayoutLength::Auto);
   pub(super) const MAX_CONTENT: Self = Self::Length(LayoutLength::MaxContent);
 
-  fn of(length: &GridLength, sizing: &SizingContext) -> Self {
+  fn of(length: &GridLength, zoom: f32) -> Self {
     match length {
       GridLength::Fr(flex) => Self::Flex(*flex),
-      GridLength::Unit(length) => Self::Length(length.to_layout_length(sizing)),
+      GridLength::Unit(length) => Self::Length(length.to_layout_length(zoom)),
       GridLength::MinContent => Self::Length(LayoutLength::MinContent),
       GridLength::MaxContent => Self::MAX_CONTENT,
     }
@@ -104,21 +104,21 @@ impl TrackSize {
     fit_content: None,
   };
 
-  fn of(size: &StyleTrackSize, sizing: &SizingContext) -> Self {
+  fn of(size: &StyleTrackSize, zoom: f32) -> Self {
     let (min, max) = match size {
       StyleTrackSize::Fixed(length) => (length, length),
       StyleTrackSize::MinMax(sizes) => (&sizes.min, &sizes.max),
       StyleTrackSize::FitContent(length) => {
         return Self {
-          fit_content: Some(length.to_layout_length(sizing)),
+          fit_content: Some(length.to_layout_length(zoom)),
           ..Self::AUTO
         };
       }
     };
 
     Self {
-      min: TrackBreadth::of(min, sizing),
-      max: TrackBreadth::of(max, sizing),
+      min: TrackBreadth::of(min, zoom),
+      max: TrackBreadth::of(max, zoom),
       fit_content: None,
     }
   }
@@ -181,11 +181,11 @@ pub(super) struct TrackList {
 }
 
 impl TrackList {
-  fn auto_tracks(sizes: Option<&[StyleTrackSize]>, sizing: &SizingContext) -> Self {
+  fn auto_tracks(sizes: Option<&[StyleTrackSize]>, zoom: f32) -> Self {
     let sizes: Vec<_> = sizes
       .unwrap_or_default()
       .iter()
-      .map(|size| TrackSize::of(size, sizing))
+      .map(|size| TrackSize::of(size, zoom))
       .collect();
     let mut list = Self::default();
 
@@ -246,7 +246,7 @@ pub(super) struct TemplateTracks {
 
 impl TemplateTracks {
   /// Blink's `ConvertGridTrackList`.
-  fn of(components: Option<&[GridTemplateComponent]>, sizing: &SizingContext) -> Self {
+  fn of(components: Option<&[GridTemplateComponent]>, zoom: f32) -> Self {
     let mut list = Self::default();
     let mut line = 0;
 
@@ -268,7 +268,7 @@ impl TemplateTracks {
         GridTemplateComponent::Single(size) => {
           list
             .list
-            .add(Repeat::Count(1), 1, vec![TrackSize::of(size, sizing)]);
+            .add(Repeat::Count(1), 1, vec![TrackSize::of(size, zoom)]);
           line += 1;
         }
         GridTemplateComponent::Repeat(repetitions, tracks) => {
@@ -280,7 +280,7 @@ impl TemplateTracks {
             .enumerate();
           let sizes = tracks
             .iter()
-            .map(|track| TrackSize::of(&track.size, sizing))
+            .map(|track| TrackSize::of(&track.size, zoom))
             .collect();
 
           list.repeat(repetitions, tracks.len(), names, sizes, &mut line);
@@ -428,7 +428,7 @@ pub(crate) struct GridStyle {
 }
 
 impl GridStyle {
-  pub(crate) fn of(style: &ComputedStyle, sizing: &SizingContext) -> Self {
+  pub(crate) fn of(style: &ComputedStyle, zoom: f32) -> Self {
     let grid = &style.misc2_data;
 
     Self {
@@ -447,8 +447,8 @@ impl GridStyle {
         };
 
         AxisStyle {
-          template: TemplateTracks::of(template.as_deref(), sizing),
-          auto_tracks: TrackList::auto_tracks(auto_tracks.as_deref(), sizing),
+          template: TemplateTracks::of(template.as_deref(), zoom),
+          auto_tracks: TrackList::auto_tracks(auto_tracks.as_deref(), zoom),
           is_gap_normal: *gap == Gap::Normal,
         }
       }),

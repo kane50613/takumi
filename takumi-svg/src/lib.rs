@@ -1094,13 +1094,11 @@ impl SvgDocument {
     result: &str,
     context: &ResolvedStyle,
   ) {
-    let sizing = &context.sizing;
-
     match filter {
       Filter::Blur(length) => {
         self.start_tag("feGaussianBlur");
         self.attr_raw("in", input);
-        self.attr_num("stdDeviation", length.to_px(sizing, 1.0));
+        self.attr_num("stdDeviation", length.used_px(context.zoom(), 1.0));
         self.attr_raw("result", result);
         self.finish_empty_tag();
       }
@@ -1154,7 +1152,7 @@ impl SvgDocument {
         self.close_tag("feComponentTransfer");
       }
       Filter::DropShadow(shadow) => {
-        let resolved = SizedShadow::from_text_shadow(shadow, sizing, context.current_color);
+        let resolved = SizedShadow::from_text_shadow(shadow, context);
         let color = Rgba(resolved.color.0);
         self.start_tag("feGaussianBlur");
         self.attr_raw("in", "SourceAlpha");

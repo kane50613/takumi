@@ -1,6 +1,6 @@
 //! Style recalc for an SVG document, after Blink's `StyleResolver`.
 
-use std::{rc::Rc, sync::Arc};
+use std::{cell::Cell, rc::Rc, sync::Arc};
 
 use super::{SvgDocument, SvgHost};
 use crate::{
@@ -9,7 +9,7 @@ use crate::{
   layout::node::Node,
   matching::{MatchRoot, NodeMatchedDeclarations, match_stylesheets_in_containers},
   resources::{cache::Cache, font::Fonts},
-  style::{AbsoluteColor, LonghandId, SizingContext},
+  style::{AbsoluteColor, HostReads, LonghandId, SizingContext},
   viewport::Viewport,
 };
 use rustc_hash::FxHashMap;
@@ -43,10 +43,6 @@ impl<'a, 'doc: 'a> StyleResolver<'a, 'doc> {
   /// A resolver whose root inherits from `host`, laid out at `viewport`, which the viewport units
   /// of an image measure.
   pub(super) fn new(document: &'doc SvgDocument, host: SvgHost<'a>, viewport: Size<f32>) -> Self {
-    let track = |s: SizingContext| {
-      s.noting_font_reads(Rc::default())
-        .noting_current_color_reads(Rc::default())
-    };
     let image = [document.stylesheet.as_ref()];
     let inline;
     let (root_context, sheets, viewport, lang) = match host {
@@ -72,7 +68,10 @@ impl<'a, 'doc: 'a> StyleResolver<'a, 'doc> {
               .cache(cache.cloned().unwrap_or_else(Cache::shared))
               .stylesheet(Arc::clone(&document.stylesheet))
               .build(),
-            track(SizingContext::builder().viewport(viewport).build()),
+            SizingContext::builder()
+              .viewport(viewport)
+              .build()
+              .noting_host_reads(),
           )
           .with_color(current_color.unwrap_or(AbsoluteColor::BLACK)),
           image.as_slice(),
@@ -88,9 +87,8 @@ impl<'a, 'doc: 'a> StyleResolver<'a, 'doc> {
             .cache(host.resources.cache().clone())
             .stylesheet(Arc::clone(host.resources.stylesheet()))
             .build(),
-          track(host.sizing.in_css_pixels()),
+          host.cascade_sizing().in_css_pixels().noting_host_reads(),
         )
-        .with_color(host.current_color)
         .with_style(host.style.clone());
         root.share_clock(host);
         inline = [
@@ -100,7 +98,7 @@ impl<'a, 'doc: 'a> StyleResolver<'a, 'doc> {
         (
           root,
           inline.as_slice(),
-          host.sizing.viewport,
+          host.cascade_sizing().viewport,
           host.style.inherited_language(),
         )
       }
@@ -124,25 +122,16 @@ impl<'a, 'doc: 'a> StyleResolver<'a, 'doc> {
     }
   }
 
-  /// Whether a length of the document resolved against the host's font metrics.
-  pub(super) fn read_fonts(&self) -> bool {
+  /// What the document has read from the host so far, its `color` even where the root does not
+  /// inherit it.
+  pub(super) fn host_reads(&self) -> HostReads {
     self
       .root_context
-      .sizing
-      .font_read
-      .as_ref()
-      .is_some_and(|read| read.get())
-  }
-
-  /// Whether a `color` of the document resolved a colour function against its parent's colour,
-  /// which can be the host's.
-  pub(super) fn read_current_color(&self) -> bool {
-    self
-      .root_context
-      .sizing
-      .current_color_read
-      .as_ref()
-      .is_some_and(|read| read.get())
+      .cascade_sizing()
+      .host_reads
+      .as_deref()
+      .map(Cell::get)
+      .unwrap_or_default()
   }
 
   /// The context the root element inherits from.
