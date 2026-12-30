@@ -1,3 +1,99 @@
+## takumi-pdf@0.26.0
+
+### Elements that match the same rules share one list of them
+
+Such elements now take less memory. A render holds at most 33,554,432 rules across its different lists. Elements past that keep only their own styles, with a warning.
+
+### Image limits account for the work each filter does
+
+A raster image can now use 4,294,967,296 units of drawing work, twice the previous allowance. Backgrounds and offscreen layers count toward the total. SVG convolution and noise filters count their samples. CSS and SVG blurs count the pixels written at each resolution.
+
+A render that exceeds the allowance returns `TooManyPixels`. The largest output image still has 67,108,864 pixels.
+
+### Warnings for skipped selectors and SVG content
+
+A nested selector that is too large, and SVG content past one of the SVG limits, are still left out. Each now reports a warning.
+
+### Very large `line-height` values stay finite
+
+A `line-height` that works out too large is now held at the largest finite number, and one that is not a number becomes 0.
+
+### Floats that move across pages lay out faster
+
+PDF layout now does less work for the lines beside floats that moved to a later page.
+
+### An `inline-flex` box inside a flex item keeps its height
+
+A line that holds an `inline-flex` box with a flex child now sits on the baseline of that child's first line. In a flex item such a line was too tall. With 16px Geist it shrinks from 26px to 21px, the height it already has in a block. A table row with baseline-aligned cells can grow by 5px. PDF pages can break at other places.
+
+### PDFs reuse the shape of repeated text shadows
+
+Several shadows on the same text can share one mask when they have the same blur radius. Each shadow keeps its own color and position. The edges of overlapping shadows can look slightly different.
+
+### Clip paths count toward the paint limit in PDFs
+
+A PDF writes a `clip-path` path again for every element it clips, so each copy now counts toward the paint commands of the document. Past the limit the clipped content is left out and the render reports a warning.
+
+### The downloads of a render can hold 256 MiB together
+
+The images and `@font-face` files of one render now share a limit of 256 MiB, next to the limit of 32 MiB for each file. A render that goes past it rejects with an error that names the file. At most 16 files download at a time. When you set `images.maxBytes` above 256 MiB, all the files together can hold that much.
+
+### `allowUrl` receives the URL as it is requested
+
+`allowUrl` and a custom `fetch` now receive each URL the way `new URL(url).href` writes it. `https://example.com` gains its `/`, a default port is dropped, spaces become `%20`, and `..` segments are resolved. A relative path is normalized too and stays relative, so `img/../a.png` becomes `a.png`. If `allowUrl` or your `fetch` compares whole strings, write them in that form.
+
+A renderer now asks a render's `allowUrl` before it draws with a font it kept from an earlier render, as it already does for images. It asks about the URL the file came from after redirects.
+
+### Text in many inline layers paints faster
+
+Each inline layer now reads only its own text and backgrounds.
+
+### The lists in the styles of a document can take 256 MiB
+
+An element whose style differs from its parent's can have its own copy of lists such as `box-shadow`, `filter` or `grid-template-columns`. When the copies of a document take more than 256 MiB, the elements after that are drawn without styles, with a warning.
+
+### A render that needs too much layout work returns an error
+
+Each layout pass and each page may make 10,000 layout calls plus 4,096 for each box. A render that needs more now returns a layout error.
+
+### Table column spans take less work
+
+Table layout now keeps equal columns of a span together.
+
+### `SvgImageData::Encoded` holds an `EncodedBitmap`
+
+In the `takumi-core` crate, `SvgImageData::Encoded` now holds the format and size of an embedded picture together with its file. Read the file with `bytes()`.
+
+Before
+
+```rust
+if let SvgImageData::Encoded(bytes) = data {
+    read(bytes.as_slice());
+}
+```
+
+After
+
+```rust
+if let SvgImageData::Encoded(image) = data {
+    read(image.bytes());
+}
+```
+
+### Long documents warn when drawings reach a limit
+
+Text and SVG drawings share four million paint commands per document. Each use counts, even when the drawing comes from the cache. The renderer skips work that exceeds the limit and reports a warning.
+
+### `RenderNeeds` says whether another font file can follow
+
+In Rust, the new `RenderNeeds::more_font_files` field says whether a pending lookup can reach another file, including one from a later font family.
+
+### Boxes that share a path resolve it once
+
+Boxes of the same style and size share the shape of their `clip-path`, and boxes that move along the same `path()` with `offset-path` measure it once. This takes less time and memory.
+
+In `takumi-core`, `ClipKind::Shape` and `ClipKind::ClipPath` hold an `Arc<FillShape>`, and `ClipKind::shape` returns the region of either kind.
+
 ## takumi-pdf@0.25.0
 
 ### Detailed color fonts keep their colors

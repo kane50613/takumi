@@ -1,3 +1,31 @@
+## takumi-paint@0.11.0
+
+### Elements that match the same rules share one list of them
+
+Such elements now take less memory. A render holds at most 33,554,432 rules across its different lists. Elements past that keep only their own styles, with a warning.
+
+### Image limits account for the work each filter does
+
+A raster image can now use 4,294,967,296 units of drawing work, twice the previous allowance. Backgrounds and offscreen layers count toward the total. SVG convolution and noise filters count their samples. CSS and SVG blurs count the pixels written at each resolution.
+
+A render that exceeds the allowance returns `TooManyPixels`. The largest output image still has 67,108,864 pixels.
+
+### Warnings for skipped selectors and SVG content
+
+A nested selector that is too large, and SVG content past one of the SVG limits, are still left out. Each now reports a warning.
+
+### The lists in the styles of a document can take 256 MiB
+
+An element whose style differs from its parent's can have its own copy of lists such as `box-shadow`, `filter` or `grid-template-columns`. When the copies of a document take more than 256 MiB, the elements after that are drawn without styles, with a warning.
+
+### A render that needs too much layout work returns an error
+
+Each layout pass and each page may make 10,000 layout calls plus 4,096 for each box. A render that needs more now returns a layout error.
+
+### Long documents warn when drawings reach a limit
+
+Text and SVG drawings share four million paint commands per document. Each use counts, even when the drawing comes from the cache. The renderer skips work that exceeds the limit and reports a warning.
+
 ## takumi-paint@0.10.0
 
 ### WebAssembly starts faster in Node.js

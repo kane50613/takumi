@@ -1,3 +1,19 @@
+## @takumi-rs/helpers@2.26.0
+
+### `fromHtml` decodes every HTML name for an ASCII character
+
+`fromHtml` and `fromJsx` kept names such as `&sol;`, `&period;` and `&colon;` as written, so an image `src` with one asked for a different path than the same markup passed to a `Renderer`. They now decode them.
+
+### The downloads of a render can hold 256 MiB together
+
+The images and `@font-face` files of one render now share a limit of 256 MiB, next to the limit of 32 MiB for each file. A render that goes past it rejects with an error that names the file. At most 16 files download at a time. When you set `images.maxBytes` above 256 MiB, all the files together can hold that much.
+
+### `allowUrl` receives the URL as it is requested
+
+`allowUrl` and a custom `fetch` now receive each URL the way `new URL(url).href` writes it. `https://example.com` gains its `/`, a default port is dropped, spaces become `%20`, and `..` segments are resolved. A relative path is normalized too and stays relative, so `img/../a.png` becomes `a.png`. If `allowUrl` or your `fetch` compares whole strings, write them in that form.
+
+A renderer now asks a render's `allowUrl` before it draws with a font it kept from an earlier render, as it already does for images. It asks about the URL the file came from after redirects.
+
 ## @takumi-rs/helpers@2.25.0
 
 ### WebAssembly starts faster in Node.js
