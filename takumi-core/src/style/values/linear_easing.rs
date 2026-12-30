@@ -3,7 +3,10 @@
 
 use std::{
   fmt::{self, Write},
-  sync::{LazyLock, RwLock},
+  sync::{
+    LazyLock, RwLock,
+    atomic::{AtomicBool, Ordering},
+  },
 };
 
 use cssparser::{ParseError as CssParseError, Parser};
@@ -32,6 +35,9 @@ struct Point {
 // process that has interned `interner::MAX_TOTAL_PARTS` points rejects every new curve.
 static CURVES: LazyLock<RwLock<Interner<Box<[Point]>>>> = LazyLock::new(RwLock::default);
 
+/// Whether [`CURVES`] had no room for a curve.
+static REFUSED: AtomicBool = AtomicBool::new(false);
+
 impl LinearEasing {
   /// The curve the arguments of `linear()` in `input` name, its points canonicalized as
   /// css-easing-2 has it.
@@ -54,9 +60,24 @@ impl LinearEasing {
       .collect::<Vec<_>>()
       .join(",");
 
-    interner::intern(&CURVES, key, points.into(), parts)
-      .map(Self)
-      .ok_or_else(CssParseError::unexpected_token)
+    let curve = interner::intern(&CURVES, key, points.into(), parts);
+
+    if curve.is_none() {
+      REFUSED.store(true, Ordering::Relaxed);
+    }
+
+    curve.map(Self).ok_or_else(CssParseError::unexpected_token)
+  }
+
+  /// Why `value` may not have parsed besides its own text: a curve in it may be one the table has
+  /// no room for.
+  pub(crate) fn refusal(value: &str) -> &'static str {
+    if REFUSED.load(Ordering::Relaxed) && value.to_ascii_lowercase().contains("linear(") {
+      " This process has no room for new `linear()` curves until it restarts, since it keeps every \
+       curve it has read."
+    } else {
+      ""
+    }
   }
 
   /// The output progress at `progress`, extrapolated from the outermost points past either end.

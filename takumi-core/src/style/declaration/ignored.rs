@@ -9,7 +9,7 @@ use serde::{Serialize, Serializer};
 
 use crate::{
   diagnostics::{Warning, WarningKind},
-  style::{PropertyId, PropertyMask},
+  style::{LinearEasing, PropertyId, PropertyMask},
 };
 
 /// Why the style parser dropped a declaration.
@@ -199,9 +199,10 @@ impl DroppedValues {
 
         warnings.push(Warning::from(WarningKind::DroppedValue {
           message: format!(
-            "ignored `{shown}` at line {}, column {} of its style sheet or `style` attribute, since takumi cannot read the value. Check its spelling.",
+            "ignored `{shown}` at line {}, column {} of its style sheet or `style` attribute, since takumi cannot read the value. Check its spelling.{}",
             location.line + 1,
-            location.column
+            location.column,
+            LinearEasing::refusal(&declaration.value),
           ),
         }));
       }
