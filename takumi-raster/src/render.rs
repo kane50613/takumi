@@ -148,41 +148,90 @@ pub(crate) struct FrameSpan {
   duration_ms: u32,
 }
 
-/// The frame schedule for a timeline at a fixed frame rate: one [`FrameSpan`] per
-/// visible frame, dropping any that round to a zero-millisecond duration.
-pub(crate) fn frame_spans<'g>(scenes: &[SequentialScene<'g>], fps: u32) -> Vec<FrameSpan> {
-  if scenes.is_empty() || fps == 0 {
-    return Vec::new();
-  }
+/// The most frames a timeline has, over three hours at the highest rate a format plays back.
+const MAX_FRAMES: u64 = 1 << 20;
 
-  let total_duration_ms = total_sequence_duration(scenes);
-  if total_duration_ms == 0 {
-    return Vec::new();
-  }
+/// The frames that show some scenes one after the other at a fixed rate, each worked out when it is
+/// asked for.
+pub(crate) struct Timeline<'a, 'g> {
+  scenes: &'a [SequentialScene<'g>],
+  /// The time each scene ends at.
+  ends: Vec<u64>,
+  /// Above a frame for each millisecond the others would show for none.
+  fps: u32,
+  len: u32,
+}
 
-  let frame_count = total_duration_ms
-    .saturating_mul(u64::from(fps))
-    .div_ceil(1000);
-
-  (0..frame_count)
-    .filter_map(|frame_index| {
-      let start_ms = frame_index * 1000 / u64::from(fps);
-      let end_ms = ((frame_index + 1) * 1000 / u64::from(fps)).min(total_duration_ms);
-      let duration_ms = end_ms.saturating_sub(start_ms);
-      if duration_ms == 0 {
-        return None;
-      }
-
-      let (scene, local_time_ms) =
-        resolve_at_time(scenes.len(), |index| scenes[index].duration_ms, start_ms)?;
-
-      Some(FrameSpan {
-        scene,
-        local_time_ms,
-        duration_ms: duration_ms as u32,
+impl<'a, 'g> Timeline<'a, 'g> {
+  pub(crate) fn new(scenes: &'a [SequentialScene<'g>], fps: u32) -> Result<Self> {
+    let fps = fps.min(1000);
+    let ends: Vec<_> = scenes
+      .iter()
+      .scan(0, |end, scene| {
+        *end += u64::from(scene.duration_ms);
+        Some(*end)
       })
+      .collect();
+    let len = (ends.last().unwrap_or(&0) * u64::from(fps)).div_ceil(1000);
+
+    if len > MAX_FRAMES {
+      return Err(Error::TooManyAnimationFrames {
+        frames: len,
+        max: MAX_FRAMES,
+      });
+    }
+
+    Ok(Self {
+      scenes,
+      ends,
+      fps,
+      len: len as u32,
     })
-    .collect()
+  }
+
+  pub(crate) fn len(&self) -> u32 {
+    self.len
+  }
+
+  /// The frame at `index`, or `None` past the last.
+  pub(crate) fn span(&self, index: u32) -> Option<FrameSpan> {
+    if index >= self.len {
+      return None;
+    }
+
+    let start = |index: u32| u64::from(index) * 1000 / u64::from(self.fps);
+    let end = start(index + 1).min(*self.ends.last()?);
+    let (scene, local_time_ms) = self.at(start(index))?;
+
+    Some(FrameSpan {
+      scene,
+      local_time_ms,
+      duration_ms: (end - start(index)) as u32,
+    })
+  }
+
+  /// The scene shown at `time_ms` and the time into it, clamped to the last scene.
+  fn at(&self, time_ms: u64) -> Option<(usize, u64)> {
+    let time_ms = time_ms.min(self.ends.last()?.saturating_sub(1));
+    let scene = self
+      .ends
+      .partition_point(|&end| end <= time_ms)
+      .min(self.ends.len() - 1);
+    let start = scene.checked_sub(1).map_or(0, |before| self.ends[before]);
+
+    Some((scene, time_ms - start))
+  }
+
+  /// Renders the scene of `span` at its time.
+  pub(crate) fn render(&self, span: FrameSpan) -> (Result<Sample>, Vec<Warning>) {
+    let mut options = self.scenes[span.scene].options.clone();
+
+    options.time_ms = span.local_time_ms;
+    // Frames render in parallel, so each collects its own and they join in order.
+    let warnings = Warnings::default();
+    options.warnings = warnings.clone();
+    (Sample::render(options), warnings.take())
+  }
 }
 
 /// A painted scene and the time into it at which it can paint differently.
@@ -231,7 +280,7 @@ impl HeldSample {
     &mut self,
     span: FrameSpan,
     sample: Sample,
-    next: Option<&FrameSpan>,
+    next: Option<FrameSpan>,
   ) -> AnimationFrame {
     let holds = next
       .is_some_and(|next| next.scene == span.scene && next.local_time_ms < sample.valid_until_ms);
@@ -249,39 +298,25 @@ impl HeldSample {
   }
 }
 
-/// Renders the scene of the given [`FrameSpan`] at its time.
-pub(crate) fn render_span(
-  scenes: &[SequentialScene<'_>],
-  span: FrameSpan,
-) -> (Result<Sample>, Vec<Warning>) {
-  let mut options = scenes[span.scene].options.clone();
-
-  options.time_ms = span.local_time_ms;
-  // Frames render in parallel, so each collects its own and they join in order.
-  let warnings = Warnings::default();
-  options.warnings = warnings.clone();
-  (Sample::render(options), warnings.take())
-}
-
-/// The frames of `spans` in order, painting only where one can differ from the last painted.
+/// The frames of `timeline` in order, painting only where one can differ from the last painted.
 #[cfg_attr(target_arch = "wasm32", optimize(size))]
 pub(crate) fn sequential_frames<'a>(
-  scenes: &'a [SequentialScene<'_>],
-  spans: &'a [FrameSpan],
+  timeline: &'a Timeline<'a, '_>,
   warnings: &'a Warnings,
 ) -> impl Iterator<Item = Result<AnimationFrame>> + 'a {
   let mut held = HeldSample::default();
 
-  spans.iter().enumerate().map(move |(index, &span)| {
+  (0..timeline.len()).map_while(move |index| {
+    let span = timeline.span(index)?;
+
     if let Some(frame) = held.frame(span) {
-      return Ok(frame);
+      return Some(Ok(frame));
     }
 
-    let (sample, frame) = render_span(scenes, span);
+    let (sample, frame) = timeline.render(span);
     warnings.replay(&frame);
-    let sample = sample?;
 
-    Ok(held.keep(span, sample, spans.get(index + 1)))
+    Some(sample.map(|sample| held.keep(span, sample, timeline.span(index + 1))))
   })
 }
 
@@ -294,42 +329,7 @@ pub fn render_animation<'g>(
   fps: u32,
   warnings: &Warnings,
 ) -> Result<Vec<AnimationFrame>> {
-  sequential_frames(scenes, &frame_spans(scenes, fps), warnings).collect()
-}
-
-fn total_sequence_duration<'g>(scenes: &[SequentialScene<'g>]) -> u64 {
-  scenes
-    .iter()
-    .map(|scene| u64::from(scene.duration_ms))
-    .sum::<u64>()
-}
-
-/// The scene active at `time_ms` and the time into it, clamped to the last scene.
-fn resolve_at_time(
-  count: usize,
-  duration_ms: impl Fn(usize) -> u32,
-  time_ms: u64,
-) -> Option<(usize, u64)> {
-  if count == 0 {
-    return None;
-  }
-
-  let total_ms = (0..count)
-    .map(|index| u64::from(duration_ms(index)))
-    .sum::<u64>();
-  let clamped_time_ms = time_ms.min(total_ms.saturating_sub(1));
-  let mut elapsed_ms = 0_u64;
-
-  for index in 0..count {
-    let next_elapsed_ms = elapsed_ms + u64::from(duration_ms(index));
-    if clamped_time_ms < next_elapsed_ms {
-      return Some((index, clamped_time_ms - elapsed_ms));
-    }
-    elapsed_ms = next_elapsed_ms;
-  }
-
-  let last = count - 1;
-  Some((last, u64::from(duration_ms(last).saturating_sub(1))))
+  sequential_frames(&Timeline::new(scenes, fps)?, warnings).collect()
 }
 
 #[cfg(test)]
@@ -340,7 +340,7 @@ mod tests {
   use takumi_core::diagnostics::{Warning, Warnings};
 
   use super::{
-    RenderOptions, SequentialScene, frame_spans, render, render_animation, resolve_at_time,
+    MAX_FRAMES, RenderOptions, SequentialScene, Timeline, render, render_animation,
     sequential_frames,
   };
   use crate::{
@@ -359,7 +359,9 @@ mod tests {
     scenes: &'a [SequentialScene<'g>],
     time_ms: u64,
   ) -> Option<(&'a SequentialScene<'g>, u64)> {
-    resolve_at_time(scenes.len(), |index| scenes[index].duration_ms, time_ms)
+    Timeline::new(scenes, 0)
+      .unwrap()
+      .at(time_ms)
       .map(|(index, local_time_ms)| (&scenes[index], local_time_ms))
   }
 
@@ -377,10 +379,10 @@ mod tests {
   }
 
   fn animation_warnings(scenes: &[SequentialScene<'_>]) -> Vec<Warning> {
-    let spans = frame_spans(scenes, 20);
+    let timeline = Timeline::new(scenes, 20).unwrap();
 
     Warnings::collect(|warnings| {
-      for frame in sequential_frames(scenes, &spans, warnings) {
+      for frame in sequential_frames(&timeline, warnings) {
         frame.unwrap();
       }
     })
@@ -570,6 +572,53 @@ mod tests {
           .collect::<Vec<_>>(),
         durations
       );
+    }
+  }
+
+  /// Above a frame for each millisecond, the ones that would show for none are left out.
+  #[test]
+  fn a_frame_shows_for_a_millisecond_at_least() {
+    let fonts = Fonts::default();
+    let scenes = [
+      make_scene(&fonts, 3),
+      make_scene(&fonts, 0),
+      make_scene(&fonts, 2),
+    ];
+
+    for fps in [1000, 1500, u32::MAX] {
+      let timeline = Timeline::new(&scenes, fps).unwrap();
+      let spans: Vec<_> = (0..timeline.len())
+        .map(|index| timeline.span(index).unwrap())
+        .map(|span| (span.scene, span.local_time_ms, span.duration_ms))
+        .collect();
+
+      assert_eq!(
+        spans,
+        [(0, 0, 1), (0, 1, 1), (0, 2, 1), (2, 0, 1), (2, 1, 1)],
+        "{fps}"
+      );
+      assert!(timeline.span(timeline.len()).is_none());
+    }
+  }
+
+  #[test]
+  fn a_timeline_of_too_many_frames_errors() {
+    let fonts = Fonts::default();
+    let frames =
+      |scenes: &[SequentialScene], fps| Timeline::new(scenes, fps).map(|line| line.len());
+
+    assert_eq!(
+      frames(&[make_scene(&fonts, MAX_FRAMES as u32)], 1000).unwrap(),
+      MAX_FRAMES as u32
+    );
+    for scenes in [
+      vec![make_scene(&fonts, MAX_FRAMES as u32 + 1)],
+      vec![make_scene(&fonts, u32::MAX); 3],
+    ] {
+      assert!(matches!(
+        frames(&scenes, 1000),
+        Err(crate::Error::TooManyAnimationFrames { .. })
+      ));
     }
   }
 

@@ -142,6 +142,15 @@ pub enum Error {
     max_fps: u32,
   },
 
+  /// A timeline is longer than an animation can be at its frame rate.
+  #[error("An animation of {frames} frames exceeds the maximum of {max}")]
+  TooManyAnimationFrames {
+    /// The frames the timeline asks for.
+    frames: u64,
+    /// The most an animation has.
+    max: u64,
+  },
+
   /// Animated frames for a given format did not all share the same dimensions.
   #[error("Animation frames must share the same dimensions")]
   MixedAnimationFrameDimensions,

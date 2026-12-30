@@ -247,7 +247,11 @@ impl<S> RenderAnimationOptions<S> {
     read: impl Fn(T) -> Result<ParsedSource, E>,
     error: impl Fn(String) -> E,
   ) -> Result<Animation<'f>, E> {
-    let images = decode_images(warnings, cache, &self.images.take().unwrap_or_default());
+    let images = Arc::new(decode_images(
+      warnings,
+      cache,
+      &self.images.take().unwrap_or_default(),
+    ));
     let mut document = Vec::new();
     let nodes = scenes
       .into_iter()
@@ -278,7 +282,6 @@ impl<S> RenderAnimationOptions<S> {
           .draw_debug_border(self.draw_debug_border.unwrap_or_default())
           .font_families(font_families.clone())
           .lang(lang)
-          .images(images.clone())
           .grapheme_images(grapheme_images.clone())
           .cache(cache.clone())
           .stylesheet(Arc::clone(&sheet))
@@ -286,6 +289,7 @@ impl<S> RenderAnimationOptions<S> {
           .node(node)
           .build();
 
+        options.images = Arc::clone(&images);
         options.warnings = warnings.clone();
         (options, duration)
       })
@@ -388,10 +392,37 @@ impl<S> RenderAnimationOptions<S> {
 
 #[cfg(test)]
 mod tests {
-  use serde_json::from_str;
-  use takumi_core::viewport::ColorScheme;
+  use std::{convert::identity, sync::Arc};
 
-  use super::RenderOptions;
+  use serde::de::IgnoredAny;
+  use serde_json::from_str;
+  use takumi_core::{
+    Cache, Fonts, diagnostics::Warnings, layout::node::Node, viewport::ColorScheme,
+  };
+
+  use super::{RenderAnimationOptions, RenderOptions};
+
+  #[test]
+  fn scenes_share_the_images() {
+    let mut options: RenderAnimationOptions<IgnoredAny> =
+      from_str(r#"{"scenes":[],"width":1,"height":1,"fps":1}"#).unwrap();
+    let fonts = Fonts::default();
+    let animation = options
+      .animation(
+        &fonts,
+        &Cache::default(),
+        &Warnings::empty(),
+        [("a", 1), ("b", 1)],
+        |text| Ok((Node::text(text), Vec::new())),
+        identity,
+      )
+      .unwrap();
+    let [(first, _), (second, _)] = animation.frames.as_slice() else {
+      panic!("two scenes make two frames");
+    };
+
+    assert!(Arc::ptr_eq(&first.images, &second.images));
+  }
 
   #[test]
   fn color_scheme_reaches_the_viewport() {
