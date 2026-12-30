@@ -932,7 +932,7 @@ mod tests {
   }
 
   /// The family each run's font was registered under, as the font blob tells.
-  fn run_fonts(result: &ShapeResult) -> Vec<u64> {
+  fn run_fonts(result: &ShapeResult) -> Vec<crate::content_key::ContentKey> {
     result.run_fonts().map(|font| font.typeface.id).collect()
   }
 

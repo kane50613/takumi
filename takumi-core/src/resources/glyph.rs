@@ -23,6 +23,7 @@ use crate::resources::{
   image_decoder::{bitmap_dimensions, decode_png},
 };
 use crate::{
+  content_key::ContentKey,
   geometry::{PathCommand as Command, Placement, Point},
   resources::image_buffer::{ImageBuffer, rgba_len},
   style::{Affine, Color},
@@ -135,7 +136,7 @@ pub enum ResolvedOutlineGlyph {
     /// Synthetic bold amount, if any.
     embolden: Option<f32>,
     /// Hash identifying this outline for caching.
-    cache_signature: u64,
+    cache_signature: ContentKey,
     /// The ink box [`outline_ink`] reads from `paths` and `embolden`.
     ink: InkExtents,
   },
@@ -146,7 +147,7 @@ pub enum ResolvedOutlineGlyph {
     /// Per-layer colored outlines.
     layers: Vec<ResolvedColorLayer>,
     /// Hash identifying this outline for caching.
-    cache_signature: u64,
+    cache_signature: ContentKey,
     /// The ink box [`outline_ink`] reads from `paths`.
     ink: InkExtents,
   },
@@ -158,7 +159,7 @@ pub struct ResolvedColorLayer {
   /// Outline path commands for this layer, shared by the layers that draw the same glyph.
   pub paths: Arc<[Command]>,
   /// Hash of `paths` alone, which keys the layer's mask in the glyph cache.
-  pub cache_signature: u64,
+  pub cache_signature: ContentKey,
   /// Index into the font's color palette.
   pub palette_index: u16,
   /// Layer opacity, 0..=1.
@@ -207,7 +208,7 @@ impl ResolvedOutlineGlyph {
   }
 
   /// Hash identifying this resolved outline for caching.
-  pub fn cache_signature(&self) -> u64 {
+  pub fn cache_signature(&self) -> ContentKey {
     match self {
       Self::Plain {
         cache_signature, ..

@@ -54,7 +54,10 @@ use std::sync::Arc;
 
 pub use render::render;
 pub use takumi_core::RenderOptions as SvgOptions;
-use takumi_core::{geometry::Rect, painter::BoxFrame, path_data::edges_path_data, style::LineJoin};
+use takumi_core::{
+  content_key::ContentKey, geometry::Rect, painter::BoxFrame, path_data::edges_path_data,
+  style::LineJoin,
+};
 
 pub(crate) use document::SvgDocument;
 
@@ -164,11 +167,11 @@ pub(crate) enum ImageKey {
     current_color: Option<[u8; 4]>,
     viewport: Option<[u32; 2]>,
   },
-  /// A bitmap inside an SVG image, by a digest of its bytes or pixels.
-  SvgBitmap(u64),
+  /// A bitmap inside an SVG image, by the key of its bytes or pixels.
+  SvgBitmap(ContentKey),
   /// A bitmap glyph of face `index` in the font `font` at a size.
   BitmapGlyph {
-    font: u64,
+    font: ContentKey,
     index: u32,
     glyph: u32,
     size: u32,

@@ -16,6 +16,7 @@ use serde::{Deserialize, Deserializer, de::Error as DeError};
 pub(crate) use variant::{Breakpoint, BreakpointOverrides, waits_for_interaction};
 
 use crate::{
+  content_key::ContentKey,
   resources::cache::{Allocation, Pool, Weighed},
   sort_key::sort_by,
   style::*,
@@ -141,7 +142,7 @@ impl TailwindCache {
   /// classes is kept as a list of one, which the lists that share it read.
   pub(crate) fn compile(&self, source: &Arc<str>) -> Rules {
     let compiled = self
-      .get_or_insert_with(class_id(source), || {
+      .get_or_insert_with(ContentKey::of(source.as_bytes()), || {
         let rules = if source.contains(char::is_whitespace) {
           source
             .split_whitespace()

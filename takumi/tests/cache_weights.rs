@@ -5,7 +5,7 @@ use std::{
 
 use crate::{MEASURE_LOCK, counting_allocator::LIVE_BYTES, test_utils::CONTEXT};
 use takumi::{prelude::*, render};
-use takumi_core::resources::image_buffer::ImageBuffer;
+use takumi_core::{content_key::ContentKey, resources::image_buffer::ImageBuffer};
 
 /// Count what dropping the owners frees, excluding setup, temporary allocations and
 /// anything the renderer put in a process-wide cache.
@@ -153,7 +153,11 @@ fn charged_bytes_track_the_allocations_kept_by_the_cache() {
   measure(&["Font"], &|cache, i, extreme| {
     let bytes = if extreme { 1 << 20 } else { 32 << 10 };
     let data = vec![0u8; bytes];
-    drop(cache.fonts().keep(i as u64, bytes as u64));
+    drop(
+      cache
+        .fonts()
+        .keep(ContentKey::exact(i as u128), bytes as u64),
+    );
     data
   });
   let kinds = include_str!("../../takumi-core/src/resources/cache.rs")

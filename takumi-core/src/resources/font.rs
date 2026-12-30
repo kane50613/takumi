@@ -23,7 +23,6 @@ use skrifa::{
   raw::types::{F2Dot14, Tag},
 };
 use thiserror::Error;
-use xxhash_rust::xxh3::{Xxh3Default, xxh3_64, xxh3_128};
 
 #[cfg(feature = "svg")]
 use std::iter::once;
@@ -31,6 +30,7 @@ use std::iter::once;
 #[cfg(feature = "svg")]
 use crate::resources::glyph::ResolvedGlyph;
 use crate::{
+  content_key::{ContentHasher, ContentKey},
   fonts::{
     face_set::{FaceSet, fold_family_name, matching_faces},
     font_face::{FaceSource, FontFace, FontFaceDescriptors, PendingSource},
@@ -68,15 +68,15 @@ pub enum FontError {
 }
 
 fn glyph_cache_key_prefix(
-  font_id: u64,
+  font_id: ContentKey,
   font_index: u32,
   font_size: f32,
   coords: &[F2Dot14],
   embolden: Option<f32>,
   skew: Option<f32>,
-) -> u64 {
-  let mut h = Xxh3Default::new();
-  h.update(&font_id.to_le_bytes());
+) -> ContentKey {
+  let mut h = ContentHasher::new();
+  h.update(&font_id.to_bytes());
   h.update(&font_index.to_le_bytes());
   h.update(&font_size.to_le_bytes());
   for c in coords {
@@ -91,15 +91,15 @@ fn glyph_cache_key_prefix(
       None => h.update(&[0u8]),
     }
   }
-  h.digest()
+  h.key()
 }
 
-fn resolved_glyph_cache_key(prefix: u64, glyph_id: u32) -> u64 {
-  let mut key = [0; 12];
+fn resolved_glyph_cache_key(prefix: ContentKey, glyph_id: u32) -> ContentKey {
+  let mut key = [0; 20];
 
-  key[..8].copy_from_slice(&prefix.to_le_bytes());
-  key[8..].copy_from_slice(&glyph_id.to_le_bytes());
-  xxh3_64(&key)
+  key[..16].copy_from_slice(&prefix.to_bytes());
+  key[16..].copy_from_slice(&glyph_id.to_le_bytes());
+  ContentKey::of(&key)
 }
 
 /// A font family produced by [`Fonts::register`], with the faces it contains.
@@ -129,13 +129,13 @@ pub struct RegisteredFace {
 #[doc(hidden)]
 #[derive(Clone, Debug, PartialEq)]
 pub struct RegisteredSource {
-  pub(crate) id: u64,
+  pub(crate) id: ContentKey,
   pub(crate) descriptors: FontFaceDescriptors,
 }
 
 impl RegisteredSource {
   /// The id of the font file, [`FontResource::id`].
-  pub fn id(&self) -> u64 {
+  pub fn id(&self) -> ContentKey {
     self.id
   }
 }
@@ -149,9 +149,9 @@ pub struct LoadedFont {
   faces: Vec<Arc<FontFace>>,
   /// The generic keyword it lists its families under.
   generic_family: Option<&'static str>,
-  /// A hash of its file's id, its descriptors, and its generic keyword, which tell what adding it
+  /// The key of its file's id, its descriptors, and its generic keyword, which tell what adding it
   /// changes.
-  digest: u64,
+  digest: ContentKey,
 }
 
 impl LoadedFont {
@@ -229,11 +229,11 @@ pub(crate) fn has_color_table(font: &FontRef) -> bool {
 #[derive(Clone)]
 pub struct FontBlob {
   data: SharedBytes,
-  id: u64,
+  id: ContentKey,
 }
 
 impl FontBlob {
-  pub(crate) fn new(data: SharedBytes, id: u64) -> Self {
+  pub(crate) fn new(data: SharedBytes, id: ContentKey) -> Self {
     Self { data, id }
   }
 
@@ -248,7 +248,7 @@ impl FontBlob {
   }
 
   /// The id glyph caches key the bytes by.
-  pub fn id(&self) -> u64 {
+  pub fn id(&self) -> ContentKey {
     self.id
   }
 }
@@ -285,30 +285,30 @@ pub(crate) struct FontRegistry {
   /// The fonts installed with the registry, which no registration changes.
   system_fonts: Arc<FaceSet>,
   /// A process-wide stamp of every change, which font-dependent caches key on.
-  revision: u64,
+  revision: ContentKey,
   /// What fonts resolved to, by their byte length before resolving, while a face holds it.
   resolved_sources: FxHashMap<usize, Vec<ResolvedSource>>,
   /// The decoded faces of every font loaded, while a face holds them, so fonts of the same bytes
   /// share them whether or not the registry holds the fonts, as Blink's `FontCache` shares font
   /// data among documents.
-  typefaces: FxHashMap<(u64, u32), Weak<Typeface>>,
+  typefaces: FxHashMap<(ContentKey, u32), Weak<Typeface>>,
 }
 
 /// The sfnt bytes a font resolved to and their id, without keeping the bytes alive.
 #[derive(Clone)]
 struct ResolvedSource {
   data: Weak<dyn AsRef<[u8]> + Send + Sync>,
-  id: u64,
+  id: ContentKey,
   /// [`SourceOrigin::digest`] of the bytes resolved.
-  digest: Option<u128>,
+  digest: Option<ContentKey>,
 }
 
 impl ResolvedSource {
   /// The bytes as a source when `bytes` resolve to them and a face holds them.
-  fn matching(&self, bytes: &[u8], digest: &mut Option<u128>) -> Option<FontSource<'static>> {
+  fn matching(&self, bytes: &[u8], digest: &mut Option<ContentKey>) -> Option<FontSource<'static>> {
     let data = self.data.upgrade()?;
     let is_same = match self.digest {
-      Some(resolved) => *digest.get_or_insert_with(|| xxh3_128(bytes)) == resolved,
+      Some(resolved) => *digest.get_or_insert_with(|| ContentKey::of(bytes)) == resolved,
       None => (*data).as_ref() == bytes,
     };
 
@@ -325,7 +325,7 @@ impl FontRegistry {
   fn revise(&mut self) {
     static REVISION: AtomicU64 = AtomicU64::new(1);
 
-    self.revision = REVISION.fetch_add(1, Ordering::Relaxed);
+    self.revision = ContentKey::exact(REVISION.fetch_add(1, Ordering::Relaxed).into());
   }
 
   /// The faces registered under `family`, or the system fonts of a family no face is registered
@@ -342,7 +342,7 @@ impl FontRegistry {
   fn load_faces(
     &mut self,
     data: &SharedBytes,
-    id: u64,
+    id: ContentKey,
     descriptors: &FontFaceDescriptors,
   ) -> Vec<Arc<FontFace>> {
     let faces: Vec<Arc<FontFace>> =
@@ -366,7 +366,7 @@ impl FontRegistry {
   }
 
   /// The decoded face at `index` of the data `id` names, while a face holds it.
-  fn typeface(&self, id: u64, index: u32) -> Option<Arc<Typeface>> {
+  fn typeface(&self, id: ContentKey, index: u32) -> Option<Arc<Typeface>> {
     self.typefaces.get(&(id, index))?.upgrade()
   }
 
@@ -420,7 +420,7 @@ pub(crate) struct RunSynthesis {
 
 /// What resolving a run's glyphs reads from it: its face, size, instance, and synthesis.
 pub(crate) struct RunFace<'a> {
-  pub(crate) font_id: u64,
+  pub(crate) font_id: ContentKey,
   pub(crate) font_index: u32,
   pub(crate) font_size: f32,
   pub(crate) normalized_coords: &'a [F2Dot14],
@@ -548,8 +548,8 @@ impl Fonts {
 
   /// Feeds `hasher` what selecting a face reads: the registry's revision and the fallback families.
   #[cfg(feature = "svg")]
-  pub(crate) fn hash_selection(&self, hasher: &mut Xxh3Default) {
-    hasher.update(&self.registry.revision.to_le_bytes());
+  pub(crate) fn hash_selection(&self, hasher: &mut ContentHasher) {
+    hasher.update(&self.registry.revision.to_bytes());
 
     let Some(families) = &self.fallback_families else {
       return;
@@ -569,7 +569,7 @@ impl Fonts {
 
   /// The registered family name of a face, by the font blob id and collection index a
   /// shaped run reports.
-  pub(crate) fn face_family(&self, font_id: u64, index: u32) -> Option<&str> {
+  pub(crate) fn face_family(&self, font_id: ContentKey, index: u32) -> Option<&str> {
     self
       .registry
       .font_faces()
@@ -704,16 +704,16 @@ impl Fonts {
     }
 
     let generic_family = generic_family.map(|generic| generic.0.keyword());
-    let mut digest = Xxh3Default::new();
+    let mut digest = ContentHasher::new();
 
-    digest.update(&id.to_le_bytes());
+    digest.update(&id.to_bytes());
     descriptors.hash(&mut digest);
     digest.update(generic_family.unwrap_or_default().as_bytes());
 
     Ok(LoadedFont {
       faces,
       generic_family,
-      digest: digest.digest(),
+      digest: digest.key(),
     })
   }
 
@@ -740,16 +740,16 @@ impl Fonts {
     }
 
     let registry = Arc::make_mut(&mut fonts.registry);
-    let mut revision = Xxh3Default::new();
+    let mut revision = ContentHasher::new();
 
-    revision.update(&registry.revision.to_le_bytes());
+    revision.update(&registry.revision.to_bytes());
 
     for font in listed {
       registry.add(font);
-      revision.update(&font.digest.to_le_bytes());
+      revision.update(&font.digest.to_bytes());
     }
 
-    registry.revision = revision.digest();
+    registry.revision = revision.key();
 
     fonts
   }
@@ -945,7 +945,7 @@ pub struct FontResource<'a> {
 struct SourceOrigin {
   len: usize,
   /// The bytes' hash when decoding replaced them, `None` when the resolved bytes are the same.
-  digest: Option<u128>,
+  digest: Option<ContentKey>,
 }
 
 impl<'a> FontResource<'a> {
@@ -1020,8 +1020,8 @@ impl<'a> FontResource<'a> {
     self.source.as_ref().len()
   }
 
-  /// The id glyph caches key its bytes by, a hash of the decoded bytes, known once
-  /// [`Self::into_resolved`] or [`Fonts::resolved`] gave it.
+  /// An id of the decoded bytes in this process, known once [`Self::into_resolved`] or
+  /// [`Fonts::resolved`] gave it.
   pub fn id(&self) -> Option<u64> {
     self.source.id()
   }
@@ -1030,7 +1030,7 @@ impl<'a> FontResource<'a> {
   #[doc(hidden)]
   pub fn registered_source(&self) -> Option<RegisteredSource> {
     Some(RegisteredSource {
-      id: self.id()?,
+      id: self.source.key()?,
       descriptors: self.descriptors(),
     })
   }
@@ -1044,7 +1044,7 @@ impl<'a> FontResource<'a> {
     let bytes = self.source.as_ref();
     let origin = SourceOrigin {
       len: bytes.len(),
-      digest: matches!(bytes.get(..4), Some(b"wOFF" | b"wOF2")).then(|| xxh3_128(bytes)),
+      digest: matches!(bytes.get(..4), Some(b"wOFF" | b"wOF2")).then(|| ContentKey::of(bytes)),
     };
     let (data, id) = self.source.into_sfnt_with_id()?;
 

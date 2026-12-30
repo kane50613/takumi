@@ -5,9 +5,8 @@ use std::{
   sync::Arc,
 };
 
-use xxhash_rust::xxh3::Xxh3Default;
-
 use crate::{
+  content_key::{ContentHasher, ContentKey},
   layout_unit::LayoutUnit,
   path::{Path, PathBuilder as SkPathBuilder},
   style::Affine,
@@ -593,9 +592,9 @@ impl PathCommand {
     })
   }
 
-  /// A digest of `paths`, which the same commands always give.
-  pub fn digest(paths: &[Self]) -> u64 {
-    let mut hasher = Xxh3Default::new();
+  /// The key of `paths`, by which a cache finds what was made from the same commands.
+  pub fn digest(paths: &[Self]) -> ContentKey {
+    let mut hasher = ContentHasher::new();
 
     for command in paths {
       let verb: u8 = match command {
@@ -613,7 +612,7 @@ impl PathCommand {
         point
       });
     }
-    hasher.digest()
+    hasher.key()
   }
 
   /// The command with its points mapped through `transform`.

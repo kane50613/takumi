@@ -7,6 +7,7 @@ use std::sync::{
 };
 
 use crate::{
+  content_key::ContentKey,
   geometry::CoverageMask,
   resources::{
     cache::{Pool, Weighed},
@@ -48,14 +49,14 @@ pub(crate) enum CachedGlyph {
 }
 
 /// Which stage a slot holds. Part of the key rather than a bit folded into it,
-/// so a caller keeps its full 64 bits and the two stages cannot alias.
+/// so a caller keeps its full key and the two stages cannot alias.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum GlyphKind {
   Resolved,
   Mask,
 }
 
-pub(crate) type GlyphKey = (u64, GlyphKind);
+pub(crate) type GlyphKey = (ContentKey, GlyphKind);
 
 /// The glyphs and masks a [`Cache`](crate::Cache) keeps.
 #[doc(hidden)]
@@ -86,7 +87,7 @@ impl GlyphCache {
   /// The resolved outline or bitmap for `key`, resolved once across concurrent misses.
   pub(crate) fn resolved_glyph(
     &self,
-    key: u64,
+    key: ContentKey,
     resolve: impl Fn() -> Option<ResolvedGlyph>,
   ) -> Option<Arc<ResolvedGlyph>> {
     let cached = self.get_or_insert((key, GlyphKind::Resolved), || {
@@ -112,7 +113,7 @@ impl GlyphCache {
   /// The rasterized mask for `key`, rendered once across concurrent misses.
   pub fn glyph_mask(
     &self,
-    key: u64,
+    key: ContentKey,
     render: impl Fn() -> CoverageMask,
   ) -> CoverageMask<Arc<Vec<u8>>> {
     let cached = self.get_or_insert((key, GlyphKind::Mask), || {
@@ -135,16 +136,16 @@ mod tests {
   use super::*;
   use crate::{Cache, geometry::Placement, resources::glyph::ResolvedOutlineGlyph};
 
-  fn outline(cache_signature: u64) -> ResolvedGlyph {
+  fn outline(signature: u128) -> ResolvedGlyph {
     ResolvedGlyph::Outline(ResolvedOutlineGlyph::Plain {
       paths: Vec::new(),
       embolden: None,
-      cache_signature,
+      cache_signature: ContentKey::exact(signature),
       ink: None,
     })
   }
 
-  fn signature_of(glyph: &ResolvedGlyph) -> Option<u64> {
+  fn signature_of(glyph: &ResolvedGlyph) -> Option<ContentKey> {
     match glyph {
       ResolvedGlyph::Outline(outline) => Some(outline.cache_signature()),
       ResolvedGlyph::Bitmap(_) => None,
@@ -171,7 +172,7 @@ mod tests {
   fn the_two_kinds_do_not_alias_on_the_same_key() {
     let cache = cache();
     let cache = cache.glyphs();
-    let key = 0x5eed_1234_5678_9abc;
+    let key = ContentKey::exact(0x5eed_1234_5678_9abc);
 
     let cached = cache.glyph_mask(key, || mask(vec![7; 4]));
     let resolved = cache.resolved_glyph(key, || Some(outline(42))).unwrap();
@@ -179,7 +180,7 @@ mod tests {
     // Same raw key, disjoint entries: the mask must survive resolving, and each
     // side must get back its own kind.
     assert_eq!(*cached.alpha, vec![7; 4]);
-    assert_eq!(signature_of(&resolved), Some(42));
+    assert_eq!(signature_of(&resolved), Some(ContentKey::exact(42)));
     assert_eq!(
       *cache.glyph_mask(key, || mask(vec![0; 4])).alpha,
       vec![7; 4]
@@ -191,22 +192,26 @@ mod tests {
     let cache = cache();
     let cache = cache.glyphs();
     // Two keys that differ only in the top bit, which a key packed into a shifted
-    // u64 would have dropped.
-    let low = cache.resolved_glyph(0, || Some(outline(1))).unwrap();
-    let high = cache.resolved_glyph(1 << 63, || Some(outline(2))).unwrap();
+    // integer would have dropped.
+    let low = cache
+      .resolved_glyph(ContentKey::exact(0), || Some(outline(1)))
+      .unwrap();
+    let high = cache
+      .resolved_glyph(ContentKey::exact(1 << 127), || Some(outline(2)))
+      .unwrap();
 
-    assert_eq!(signature_of(&low), Some(1));
-    assert_eq!(signature_of(&high), Some(2));
+    assert_eq!(signature_of(&low), Some(ContentKey::exact(1)));
+    assert_eq!(signature_of(&high), Some(ContentKey::exact(2)));
   }
 
   #[test]
   fn a_failed_resolve_caches_nothing_and_retries() {
     let cache = cache();
     let cache = cache.glyphs();
-    let key = 0xfa11_0000_0000_0001;
+    let key = ContentKey::exact(0xfa11_0000_0000_0001);
 
     assert!(cache.resolved_glyph(key, || None).is_none());
     let resolved = cache.resolved_glyph(key, || Some(outline(7))).unwrap();
-    assert_eq!(signature_of(&resolved), Some(7));
+    assert_eq!(signature_of(&resolved), Some(ContentKey::exact(7)));
   }
 }

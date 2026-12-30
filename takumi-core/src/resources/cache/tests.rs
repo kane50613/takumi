@@ -1,7 +1,6 @@
 use std::{hash::Hasher, sync::Arc};
 
 use super::*;
-use crate::geometry::{CoverageMask, Placement};
 #[cfg(feature = "svg-raster")]
 use crate::{
   Fonts,
@@ -11,6 +10,10 @@ use crate::{
   resources::image::{SvgOp, SvgRaster, SvgRasterizer},
   style::{Affine, SizingContext},
   viewport::Viewport,
+};
+use crate::{
+  content_key::tests::with_one_key,
+  geometry::{CoverageMask, Placement},
 };
 
 /// PNG bytes that decode to a tiny bitmap.
@@ -24,9 +27,11 @@ fn sized(width: u32, height: u32) -> SizedKey {
 
 /// Keeps a `side`×`side` buffer for `source`, `width × height × 4` bytes.
 fn keep_buffer(cache: &Cache, source: u64, side: u32) {
-  let _ = cache.sized(Some(source), sized(side, side), || {
-    Ok(Arc::new(ImageBuffer::new(side, side).unwrap()))
-  });
+  let _ = cache.sized(
+    Some(ContentKey::exact(source.into())),
+    sized(side, side),
+    || Ok(Arc::new(ImageBuffer::new(side, side).unwrap())),
+  );
 }
 
 /// A miss on a rayon worker whose same-key computation sits below it on the stack computes its
@@ -44,7 +49,7 @@ fn a_worker_never_waits_on_a_key_below_it_on_its_stack() {
     let cache = Cache::default();
 
     pool.install(|| {
-      let _ = cache.sized(Some(1), sized(2, 2), || {
+      let _ = cache.sized(Some(ContentKey::exact(1)), sized(2, 2), || {
         rayon::scope(|scope| scope.spawn(|_| keep_buffer(&cache, 1, 2)));
         Ok(Arc::new(ImageBuffer::new(2, 2).unwrap()))
       });
@@ -76,10 +81,12 @@ fn keep_mask(cache: &Cache, seed: u64, bytes: usize) {
     height: 1,
   };
 
-  cache.glyphs().glyph_mask(seed, || CoverageMask {
-    alpha: vec![0; bytes - ENTRY_OVERHEAD],
-    placement,
-  });
+  cache
+    .glyphs()
+    .glyph_mask(ContentKey::exact(seed.into()), || CoverageMask {
+      alpha: vec![0; bytes - ENTRY_OVERHEAD],
+      placement,
+    });
 }
 
 /// What `cache` holds of the kinds no mode covers, such as stylesheets.
@@ -96,7 +103,7 @@ fn keeps_buffer(cache: &Cache, source: u64, side: u32) -> bool {
   cache
     .0
     .pool
-    .get::<Arc<ImageBuffer>>((source, sized(side, side)))
+    .get::<Arc<ImageBuffer>>((ContentKey::exact(source.into()), sized(side, side)))
     .is_some()
 }
 
@@ -343,6 +350,45 @@ fn an_image_is_encoded_once_for_its_pixels_and_variant() {
   );
 }
 
+/// A hit compares the source an entry still holds, so each source comes back as itself.
+#[test]
+fn each_source_comes_back_as_itself() {
+  let png = |side| ImageBuffer::new(side, side).unwrap().encode_png().unwrap();
+  let svg = |side: u32| {
+    format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="{side}" height="{side}"/>"#)
+      .into_bytes()
+  };
+  let images = [png(2), png(3), svg(4), svg(5)];
+  let classes = ["p-1", "p-2 m-2"].map(Arc::<str>::from);
+  let compiled = |cache: &Cache| {
+    classes
+      .each_ref()
+      .map(|source| cache.tailwind().compile(source))
+  };
+  let apart = compiled(&Cache::default());
+
+  with_one_key(|| {
+    let cache = Cache::default();
+
+    for mode in [
+      ImageCacheMode::Auto,
+      ImageCacheMode::None,
+      ImageCacheMode::Auto,
+    ] {
+      for (bytes, side) in images.iter().zip([2.0, 3.0, 4.0, 5.0]) {
+        let source = cache.decode_image(bytes, mode).unwrap();
+
+        assert_eq!(source.dimensions(), (side, side));
+      }
+    }
+
+    let cache = Cache::default();
+
+    assert_eq!(compiled(&cache), apart);
+    assert_eq!(compiled(&cache), apart);
+  });
+}
+
 /// Two variants that hash alike still encode apart, since a hit compares the variant itself.
 #[test]
 fn a_variant_hash_collision_encodes_anew() {
@@ -390,21 +436,21 @@ fn an_entry_can_fill_the_entire_budget() {
 #[test]
 fn pinned_and_leased_fonts_leave_the_budget_available_for_images() {
   let cache = CacheOptions::builder().max_bytes(2 << 20).build();
-  let lease = cache.fonts().keep(1, 64 << 20);
+  let lease = cache.fonts().keep(ContentKey::exact(1), 64 << 20);
 
-  drop(cache.fonts().keep(2, 64 << 20));
-  drop(cache.fonts().keep(3, 1 << 20));
-  assert!(cache.fonts().pin(3, true));
+  drop(cache.fonts().keep(ContentKey::exact(2), 64 << 20));
+  drop(cache.fonts().keep(ContentKey::exact(3), 1 << 20));
+  assert!(cache.fonts().pin(ContentKey::exact(3), true));
   keep_buffer(&cache, 1, 700);
 
   assert!(keeps_buffer(&cache, 1, 700));
-  assert!(cache.fonts().is_held(1));
+  assert!(cache.fonts().is_held(ContentKey::exact(1)));
   assert_eq!(cache.stats().fonts.current, 65 << 20);
 
   drop(lease);
 
   assert!(keeps_buffer(&cache, 1, 700));
-  assert_eq!(cache.fonts().take_evicted(), [1, 2]);
+  assert_eq!(cache.fonts().take_evicted(), [2, 1].map(ContentKey::exact));
   assert_eq!(cache.stats().fonts.current, 1 << 20);
 }
 

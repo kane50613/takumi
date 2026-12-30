@@ -2,11 +2,11 @@ use std::sync::Arc;
 
 use skrifa::color::ColorPalette;
 use takumi_core::{
+  content_key::{ContentHasher, ContentKey},
   geometry::{CoverageMask, PathCommand, Placement, Point, Rect, Size},
   paint::SpreadMethod,
   path::{Path, Stroke},
 };
-use xxhash_rust::xxh3::Xxh3Default;
 
 use crate::{
   Canvas, CanvasViewport, Result, SamplingOptions, SizedFontStyle, Style, checked_area, coverage,
@@ -63,10 +63,10 @@ impl GlyphBucket {
   }
 
   /// Identifies the mask by everything that changes its pixels: outline, transform, and stroke.
-  fn mask_key(self, glyph_signature: u64, stroke: Option<&Stroke>) -> u64 {
+  fn mask_key(self, glyph_signature: ContentKey, stroke: Option<&Stroke>) -> ContentKey {
     let Affine { a, b, c, d, x, y } = self.mask_transform;
-    let mut hasher = Xxh3Default::new();
-    hasher.update(&glyph_signature.to_le_bytes());
+    let mut hasher = ContentHasher::new();
+    hasher.update(&glyph_signature.to_bytes());
 
     for value in [a, b, c, d, x, y] {
       hasher.update(&value.to_bits().to_le_bytes());
@@ -80,7 +80,7 @@ impl GlyphBucket {
       None => hasher.update(&[0]),
     }
 
-    hasher.digest()
+    hasher.key()
   }
 
   fn render_mask(self, paths: &[PathCommand], stroke: Option<&Stroke>) -> CoverageMask {
@@ -120,7 +120,7 @@ fn draws_as_path(font_size: f32, transform: Affine) -> bool {
 /// rasterization for a dashed stroke, which the cache does not key on. Returns where the mask went.
 fn draw_mask_with_cache(
   canvas: &mut Canvas,
-  glyph_signature: u64,
+  glyph_signature: ContentKey,
   paths: &[PathCommand],
   font_size: f32,
   transform: Affine,
@@ -167,7 +167,7 @@ fn draw_mask_with_cache(
 /// `cull` alone.
 pub(crate) fn glyph_mask(
   glyphs: &GlyphCache,
-  glyph_signature: u64,
+  glyph_signature: ContentKey,
   paths: &[PathCommand],
   font_size: f32,
   transform: Affine,
@@ -206,7 +206,7 @@ struct GlyphPaintCtx<'a, 'b> {
   stroke: (f32, Color),
   transform: Affine,
   paths: &'b [PathCommand],
-  glyph_signature: u64,
+  glyph_signature: ContentKey,
   font_size: f32,
 }
 

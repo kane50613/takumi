@@ -3,7 +3,7 @@
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 use std::collections::hash_map::Entry;
-use takumi_core::{layout::inline::TextFragment, style::Lang};
+use takumi_core::{content_key::ContentKey, layout::inline::TextFragment, style::Lang};
 
 #[cfg(feature = "images")]
 use crate::paint::RasterizedImages;
@@ -21,7 +21,7 @@ use crate::{
 };
 
 /// Blob identity, collection index, and the variation coordinates the run was shaped at.
-type FontKey = (u64, u32, SmallVec<[([u8; 4], u32); 4]>);
+type FontKey = (ContentKey, u32, SmallVec<[([u8; 4], u32); 4]>);
 
 /// Writer fonts embedded so far, one per distinct instance.
 type FontMap = FxHashMap<FontKey, Font>;
@@ -29,7 +29,7 @@ type FontMap = FxHashMap<FontKey, Font>;
 /// What every page of one document shares while it is emitted.
 pub(crate) struct DocumentState {
   fonts: FontMap,
-  codepoints: FxHashMap<(u64, u32), Codepoints>,
+  codepoints: FxHashMap<(ContentKey, u32), Codepoints>,
   pub(crate) rects: Option<Vec<PageRect>>,
   /// Present when the document is tagged.
   pub(crate) tags: Option<TagCollector>,
@@ -43,7 +43,7 @@ pub(crate) struct DocumentState {
   pub(crate) images: RasterizedImages,
   /// How the document has drawn each SVG picture so far, by its key.
   #[cfg(all(feature = "svg", feature = "images"))]
-  pub(crate) pictures: FxHashMap<u64, PictureDraws>,
+  pub(crate) pictures: FxHashMap<ContentKey, PictureDraws>,
 }
 
 /// How a document has drawn one SVG picture. Approximate: Chromium's PDF output, through Skia's

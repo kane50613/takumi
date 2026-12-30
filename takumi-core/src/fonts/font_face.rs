@@ -1,6 +1,7 @@
 //! A face registered under a family, its `@font-face` descriptors, and the instance of it a style
 //! draws with.
 
+use crate::content_key::ContentKey;
 use std::{
   hash::{Hash, Hasher},
   sync::Arc,
@@ -171,7 +172,7 @@ impl FontFace {
   /// the decoded font `typeface` gives for an index.
   pub(crate) fn from_data(
     data: &SharedBytes,
-    id: u64,
+    id: ContentKey,
     descriptors: &FontFaceDescriptors,
     typeface: impl Fn(u32) -> Option<Arc<Typeface>>,
   ) -> Vec<Self> {

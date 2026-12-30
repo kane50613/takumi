@@ -11,7 +11,7 @@ use super::{
   font_fallback_priority::FontFallbackPriority,
   simple_font_data::SimpleFontData,
 };
-use crate::text::character::has_likely_script;
+use crate::{content_key::ContentKey, text::character::has_likely_script};
 
 /// The characters still without a glyph.
 pub(crate) type HintCharList = SmallVec<[char; 16]>;
@@ -39,7 +39,7 @@ pub(crate) struct FontFallbackIterator<'a> {
   stage: Stage,
   asked: FxHashSet<char>,
   /// The faces returned with their entire range, by font file and index.
-  returned: Vec<(u64, u32)>,
+  returned: Vec<(ContentKey, u32)>,
   first: Option<&'a Rc<SimpleFontData>>,
   /// The pending faces passed, in the order they were met.
   pending: Vec<&'a Arc<FontFace>>,

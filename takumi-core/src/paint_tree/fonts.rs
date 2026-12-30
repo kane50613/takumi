@@ -5,11 +5,11 @@ use rustc_hash::FxHashMap;
 use skrifa::{FontRef, MetadataProvider, attribute::Style};
 
 use super::document::{PaintFont, PaintVariation};
-use crate::{layout::inline::TextFace, resources::font::FontsSnapshot};
+use crate::{content_key::ContentKey, layout::inline::TextFace, resources::font::FontsSnapshot};
 
 #[derive(PartialEq, Eq, Hash)]
 struct FontKey {
-  font_id: u64,
+  font_id: ContentKey,
   index: u32,
   variations: Vec<([u8; 4], u32)>,
   synthetic_bold: Option<u32>,

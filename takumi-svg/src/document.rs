@@ -4,6 +4,7 @@ use std::{fmt::NumBuffer, mem, ops::Range, rc::Rc};
 
 use rustc_hash::FxHashMap;
 use takumi_core::{
+  content_key::ContentKey,
   geometry::{PathCommand, Size},
   painter::{FillShape, StrokeStyle},
   path_data::{Num, NumBuf, path_data, quantize_path, write_path_data},
@@ -59,7 +60,7 @@ pub(crate) struct SvgDocument {
   glyph_ids: FxHashMap<Rc<str>, u32>,
   /// Interned ids by outline and the linear part of its placement, so a repeated glyph skips
   /// formatting its path. `None` for an outline that draws nothing.
-  glyph_keys: FxHashMap<(u64, [u32; 4]), Option<u32>>,
+  glyph_keys: FxHashMap<(ContentKey, [u32; 4]), Option<u32>>,
   /// `data:` URLs by what they encode, `None` for an image that would not encode.
   image_hrefs: FxHashMap<ImageKey, Option<Rc<str>>>,
   /// Images drawn at their own pixel size, emitted as `<defs>` by [`Self::finish`].

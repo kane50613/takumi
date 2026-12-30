@@ -14,6 +14,7 @@ use crate::resources::{
   image::{ImageError, ImageLimits, within_raster_pixel_budget},
 };
 use crate::{
+  content_key::ContentKey,
   resources::{image_buffer::ImageBuffer, image_resampler::resample_premultiplied},
   style::ImageScalingAlgorithm,
 };
@@ -244,7 +245,7 @@ impl DecodeTarget {
   pub(super) fn cached(
     self,
     cache: Option<&Cache>,
-    key: Option<u64>,
+    key: Option<ContentKey>,
     index: usize,
     orientation: Orientation,
     decode: impl FnOnce(DecodeTarget) -> Result<ImageBuffer, ImageError>,
@@ -259,7 +260,7 @@ impl DecodeTarget {
     match cache {
       Some(cache) => cache.sized(
         key,
-        SizedKey::new(index as u64, self.width, self.height, self.algorithm),
+        SizedKey::new(index, self.width, self.height, self.algorithm),
         load,
       ),
       None => load(),

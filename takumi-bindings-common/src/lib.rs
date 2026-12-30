@@ -400,10 +400,10 @@ impl FontStore {
   }
 }
 
-/// A hash of a font's bytes, by which a renderer finds the font again in another buffer. It has the 53
-/// bits a JavaScript number holds.
-pub fn hash_font(data: &[u8]) -> f64 {
-  (FontSource::hash(data) >> 11) as f64
+/// The key of a font's bytes, by which a renderer finds the font again in another buffer while the
+/// process runs.
+pub fn hash_font(data: &[u8]) -> String {
+  FontSource::hash(data).to_text()
 }
 
 /// `error` as the JavaScript error a wasm binding throws.

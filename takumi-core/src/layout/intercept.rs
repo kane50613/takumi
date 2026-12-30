@@ -6,6 +6,7 @@ use std::ops::RangeInclusive;
 use smallvec::SmallVec;
 
 use crate::{
+  content_key::ContentKey,
   geometry::{PathCommand, Point},
   resources::{
     cache::{Pool, Weighed},
@@ -103,7 +104,7 @@ const NO_SKIP_INK_BLOCKS: &[RangeInclusive<u32>] = &[
 pub(crate) type InterceptCache = Pool;
 
 /// An outline's signature, and the bits of its band's top and bottom.
-pub(crate) type InterceptKey = (u64, u32, u32);
+pub(crate) type InterceptKey = (ContentKey, u32, u32);
 
 impl InterceptCache {
   /// The intercepts of `outline` between `top` and `bottom`.
@@ -329,17 +330,18 @@ mod tests {
   use super::{NO_SKIP_INK_BLOCKS, remaining_spans, skip_ink_ranges, skips_ink, text_intercepts};
   use crate::{
     Cache,
+    content_key::ContentKey,
     geometry::{PathCommand, Point},
     resources::glyph::{ResolvedOutlineGlyph, outline_ink},
     text::character::{CJK_IDEOGRAPH_OR_SYMBOL_RANGES, CJK_IDEOGRAPHS_OR_SYMBOLS},
   };
 
-  fn outline(paths: Vec<PathCommand>, signature: u64) -> ResolvedOutlineGlyph {
+  fn outline(paths: Vec<PathCommand>, signature: u128) -> ResolvedOutlineGlyph {
     ResolvedOutlineGlyph::Plain {
       ink: outline_ink(&paths, None),
       paths,
       embolden: None,
-      cache_signature: signature,
+      cache_signature: ContentKey::exact(signature),
     }
   }
 

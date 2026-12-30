@@ -10,6 +10,7 @@ use std::{collections::HashMap, mem::take, sync::Arc};
 
 use takumi_core::{
   Cache, Fonts,
+  content_key::ContentKey,
   resources::{
     font::{FontError, FontSource, LoadedFont, RegisteredFamily, RegisteredSource},
     held_fonts::FontLease,
@@ -34,7 +35,7 @@ struct Registration {
 
 impl Registration {
   /// The id of the font file it holds.
-  fn id(&self) -> u64 {
+  fn id(&self) -> ContentKey {
     self.source.id()
   }
 
@@ -67,7 +68,7 @@ pub struct FontRegistrations {
   /// Registrations no key finds: the ones `registerFont` made without a key, and what a pinned one
   /// keeps once `unregisterFont` removed another of its families.
   unkeyed: Vec<Registration>,
-  files: HashMap<String, u64>,
+  files: HashMap<String, ContentKey>,
 }
 
 impl FontRegistrations {
@@ -185,7 +186,7 @@ impl FontRegistrations {
     source: FontSource<'static>,
     bytes: u64,
   ) -> Result<FontLease, FontError> {
-    let id = source.id().ok_or(FontError::UnsupportedFormat)?;
+    let id = source.key().ok_or(FontError::UnsupportedFormat)?;
 
     fonts.load_font_file(url, source)?;
 
@@ -205,7 +206,7 @@ impl FontRegistrations {
 
   /// Forgets the registrations and files `evicted` names, unregistering the files from `fonts`. A
   /// pinned file is never evicted, so no registration `fonts` holds goes.
-  pub fn release(&mut self, fonts: &mut Fonts, evicted: &[u64]) {
+  pub fn release(&mut self, fonts: &mut Fonts, evicted: &[ContentKey]) {
     let is_evicted = |registration: &Registration| evicted.contains(&registration.id());
 
     self
@@ -318,7 +319,7 @@ impl FontRegistrations {
 
   /// Drops the file `id` names from `cache` once no registration or file holds it, or else pins it
   /// while a registration from `registerFont` holds it.
-  fn drop_unheld(&self, cache: &Cache, id: u64) {
+  fn drop_unheld(&self, cache: &Cache, id: ContentKey) {
     let held = self
       .registrations()
       .any(|registration| registration.id() == id)
@@ -490,12 +491,8 @@ mod tests {
       .unwrap()
   }
 
-  fn id(bytes: Vec<u8>) -> u64 {
-    FontResource::new(bytes)
-      .into_resolved()
-      .unwrap()
-      .id()
-      .unwrap()
+  fn id(bytes: Vec<u8>) -> ContentKey {
+    source(FontResource::new(bytes)).id()
   }
 
   #[test]

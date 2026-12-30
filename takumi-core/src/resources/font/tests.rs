@@ -50,7 +50,7 @@ fn a_family_listed_again_resolves_once() {
 }
 
 /// The id of the data the first face `family` resolves to draws with.
-fn matched_id(fonts: &Fonts, family: FontFamilyToken) -> Option<u64> {
+fn matched_id(fonts: &Fonts, family: FontFamilyToken) -> Option<ContentKey> {
   let group = fonts.font_group(&[family], &regular());
   let face = group.first()?.first()?;
 
@@ -58,7 +58,7 @@ fn matched_id(fonts: &Fonts, family: FontFamilyToken) -> Option<u64> {
 }
 
 /// Fonts whose one system font is the Latin Geist under `family`, and its data's id.
-fn with_system_geist(family: &str) -> (Fonts, u64) {
+fn with_system_geist(family: &str) -> (Fonts, ContentKey) {
   let bytes = read_font_asset("../assets/fonts/geist/geist-latin-wght-300-800.ttf");
   let (_, id) = FontSource::from(bytes.clone()).into_sfnt_with_id().unwrap();
   let fonts = Fonts::with_system_fonts([FontResource::new(bytes).override_info(FontOverride {
@@ -203,7 +203,7 @@ fn a_font_registered_at_two_weights_keeps_both_faces() {
 }
 
 /// The ids of the faces `family` registers, in order.
-fn source_ids(fonts: &Fonts, family: &str) -> Vec<u64> {
+fn source_ids(fonts: &Fonts, family: &str) -> Vec<ContentKey> {
   fonts
     .registry
     .faces
@@ -230,12 +230,13 @@ fn register_source(fonts: &mut Fonts, bytes: Vec<u8>, family: &str) -> Registere
 }
 
 /// The id of the font file `bytes` decode to.
-fn id(bytes: Vec<u8>) -> u64 {
+fn id(bytes: Vec<u8>) -> ContentKey {
   FontResource::new(bytes)
     .into_resolved()
     .unwrap()
-    .id()
+    .registered_source()
     .unwrap()
+    .id()
 }
 
 /// `bytes` decoded as a font of `family` that no registry holds.
@@ -497,6 +498,9 @@ fn static_bytes_keep_one_blob_id_without_reading_them() {
   // Same slice, same id, so a re-registered face keeps the glyphs it resolved.
   assert_eq!(id(TTF), id(TTF));
   assert_ne!(id(TTF), id(OTF));
+  let public_id = |bytes| resolved(FontSource::from_static(bytes)).id().unwrap();
+  assert_eq!(public_id(TTF), public_id(TTF));
+  assert_ne!(public_id(TTF), public_id(OTF));
 }
 
 #[test]
@@ -669,7 +673,7 @@ fn system_fonts_fall_back_after_registered_families() {
   // Installed first, but selected last: a system font never shadows caller fonts.
   assert_eq!(order(&fonts), vec!["User Font".to_string()]);
 
-  let ids: Vec<u64> = fonts
+  let ids: Vec<ContentKey> = fonts
     .fallback_faces(&regular())
     .iter()
     .filter_map(|face| Some(face.typeface()?.id))

@@ -4,7 +4,7 @@ use std::{
   any::{Any, TypeId},
   array,
   convert::Infallible,
-  hash::{BuildHasher, Hash},
+  hash::Hash,
   mem::take,
   sync::{
     Arc, LazyLock, Mutex, MutexGuard, PoisonError,
@@ -22,11 +22,11 @@ use quick_cache::{
   sync::{Cache as Store, DefaultLifecycle},
 };
 use typed_builder::TypedBuilder;
-use xxhash_rust::xxh3::{Xxh3Default, Xxh3DefaultBuilder, xxh3_64};
 
 #[cfg(feature = "font-face")]
 use crate::resources::font::{DocumentKey, DocumentRegistries, FontRegistry};
 use crate::{
+  content_key::{ContentHasher, ContentKey},
   diagnostics::{WarningKind, Warnings},
   layout::intercept::{InterceptCache, InterceptKey, Spans},
   resources::{
@@ -153,7 +153,7 @@ impl Cache {
     warnings: &Warnings,
   ) -> ImageResult {
     let source = self.image(bytes, mode).inspect_err(|error| {
-      warnings.push_once(("decode", src, xxh3_64(bytes)), || {
+      warnings.push_once(("decode", src, ContentKey::of(bytes)), || {
         WarningKind::ImageDecodeFailed {
           src: src.map(str::to_owned),
           frame: None,
@@ -169,21 +169,22 @@ impl Cache {
   }
 
   fn image(&self, bytes: &[u8], mode: ImageCacheMode) -> ImageResult {
-    let hash = xxh3_64(bytes);
+    let key = ContentKey::of(bytes);
+    let source = if matches!(mode, ImageCacheMode::None) {
+      self.0.pool.get(key)
+    } else {
+      Some(self.0.pool.get_or_insert_with(key, || {
+        let source = ImageSource::read(bytes, self.image_limits(), Some(key), || Some(key))?;
+        let bytes = source.estimated_bytes();
 
-    if matches!(mode, ImageCacheMode::None) {
-      return match self.0.pool.get(hash) {
-        Some(source) => Ok(source),
-        None => ImageSource::read(bytes, self.image_limits(), None, || None),
-      };
+        Ok::<_, ImageError>(Weighed::new(source, bytes))
+      })?)
+    };
+
+    match source {
+      Some(source) if source.is_read_from(bytes) => Ok(source),
+      _ => ImageSource::read(bytes, self.image_limits(), None, || None),
     }
-
-    self.0.pool.get_or_insert_with(hash, || {
-      let source = ImageSource::read(bytes, self.image_limits(), Some(hash), || Some(hash))?;
-      let bytes = source.estimated_bytes();
-
-      Ok(Weighed::new(source, bytes))
-    })
   }
 
   /// The stylesheet `sources` parse to, parsed once across renders that send the same CSS.
@@ -197,7 +198,7 @@ impl Cache {
   /// [`Self::parse_stylesheet`] without logging, since a render gives the sheet's warnings.
   #[doc(hidden)]
   pub fn stylesheet(&self, sources: Vec<String>) -> Arc<StyleSheet> {
-    let mut hasher = Xxh3Default::new();
+    let mut hasher = ContentHasher::new();
 
     for source in &sources {
       hasher.update(source.as_bytes());
@@ -207,7 +208,7 @@ impl Cache {
     self
       .0
       .pool
-      .get_or_insert_with(hasher.digest(), || {
+      .get_or_insert_with(hasher.key(), || {
         let sheet = Arc::new(StyleSheet::parse_with_mode(sources, true).unwrap_or_default());
         let bytes = sheet.estimated_bytes();
 
@@ -218,7 +219,11 @@ impl Cache {
 
   /// The picture kept under `key`, `lay_out` once across concurrent misses.
   #[cfg(feature = "svg")]
-  pub(crate) fn picture(&self, key: u64, lay_out: impl FnOnce() -> SvgPicture) -> Arc<SvgPicture> {
+  pub(crate) fn picture(
+    &self,
+    key: ContentKey,
+    lay_out: impl FnOnce() -> SvgPicture,
+  ) -> Arc<SvgPicture> {
     self
       .0
       .pool
@@ -236,7 +241,7 @@ impl Cache {
   #[cfg(feature = "svg")]
   pub(crate) fn host_reads(
     &self,
-    source: u64,
+    source: ContentKey,
     viewport: Size<f32>,
     svg_element: bool,
   ) -> Option<HostReads> {
@@ -251,7 +256,7 @@ impl Cache {
   #[cfg(feature = "svg")]
   pub(crate) fn keep_host_reads(
     &self,
-    source: u64,
+    source: ContentKey,
     viewport: Size<f32>,
     svg_element: bool,
     reads: HostReads,
@@ -291,7 +296,7 @@ impl Cache {
   /// concurrent misses. A source with no key computes on every call.
   pub(crate) fn sized(
     &self,
-    source: Option<u64>,
+    source: Option<ContentKey>,
     sized: SizedKey,
     compute: impl FnOnce() -> Result<Arc<ImageBuffer>, ImageError>,
   ) -> Result<Arc<ImageBuffer>, ImageError> {
@@ -322,8 +327,7 @@ impl Cache {
   {
     let key = (
       TypeId::of::<(V, T)>(),
-      image.content_hash(),
-      Xxh3DefaultBuilder::new().hash_one(&variant),
+      ContentKey::of_value(&(image.content_key(), &variant)),
     );
     let mut variant = Some(variant);
     let mut encode = Some(encode);
@@ -342,7 +346,7 @@ impl Cache {
       .ok()?;
     let (kept_variant, value) = encoded.0.downcast_ref::<(Option<V>, T)>()?;
 
-    // The key holds only a hash of the variant, so a hit under another variant encodes anew.
+    // The key holds the variant only by its hash, so a hit under another variant encodes anew.
     if variant.is_none() || *kept_variant == variant {
       return Some(value.clone());
     }
@@ -356,9 +360,9 @@ impl Cache {
 #[derive(Clone)]
 pub(crate) struct EncodedImage(Arc<dyn Any + Send + Sync>);
 
-/// The types a backend encoded an image into and keyed it by, the image's
-/// [`ImageBuffer::content_hash`], and a hash of the encoding's variant.
-type EncodedImageKey = (TypeId, u64, u64);
+/// The types a backend encoded an image into and keyed it by, and the key of the image's
+/// [`ImageBuffer::content_key`] with the encoding's variant.
+type EncodedImageKey = (TypeId, ContentKey);
 
 /// What a [`Cache`] holds of every kind together and of each kind, and how its lookups went since
 /// it was built. Estimates include pinned and leased fonts, so totals can exceed the budget.
@@ -585,7 +589,7 @@ impl Pool {
 }
 
 impl Pool {
-  pub(crate) fn has_idle(&self, id: u64) -> bool {
+  pub(crate) fn has_idle(&self, id: ContentKey) -> bool {
     self.store.peek(&PoolKey::Font(id)).is_some()
   }
 
@@ -605,14 +609,14 @@ impl Pool {
   }
 
   /// Takes the font `id` names out of the pool, returning its bytes.
-  pub(crate) fn take(&self, id: u64) -> Option<usize> {
+  pub(crate) fn take(&self, id: ContentKey) -> Option<usize> {
     let (_, entry) = self.store.remove(&PoolKey::Font(id))?;
 
     Some(entry.bytes)
   }
 
   /// Keeps the font `id` names, no longer in use, as long as the pool has room for it.
-  pub(crate) fn keep_idle(&self, id: u64, bytes: usize) {
+  pub(crate) fn keep_idle(&self, id: ContentKey, bytes: usize) {
     if self.kept(Kind::Fonts) {
       self.insert(id, Weighed::new(IdleFont, bytes));
     } else {
@@ -621,7 +625,7 @@ impl Pool {
   }
 
   /// The ids of the fonts evicted since the last call.
-  pub(crate) fn take_evicted(&self) -> Vec<u64> {
+  pub(crate) fn take_evicted(&self) -> Vec<ContentKey> {
     self.lifecycle.evicted_fonts.take()
   }
 }
@@ -641,22 +645,22 @@ struct PoolLifecycle {
 struct EvictedFonts {
   /// Whether `ids` holds any, so a host that finds none, as on most calls, takes no lock.
   any: AtomicBool,
-  ids: Mutex<Vec<u64>>,
+  ids: Mutex<Vec<ContentKey>>,
 }
 
 impl EvictedFonts {
-  fn lock(&self) -> MutexGuard<'_, Vec<u64>> {
+  fn lock(&self) -> MutexGuard<'_, Vec<ContentKey>> {
     self.ids.lock().unwrap_or_else(PoisonError::into_inner)
   }
 
-  fn push(&self, id: u64) {
+  fn push(&self, id: ContentKey) {
     let mut ids = self.lock();
 
     ids.push(id);
     self.any.store(true, Ordering::Release);
   }
 
-  fn take(&self) -> Vec<u64> {
+  fn take(&self) -> Vec<ContentKey> {
     if !self.any.load(Ordering::Acquire) {
       return Vec::new();
     }
@@ -774,29 +778,29 @@ macro_rules! kinds {
 }
 
 kinds! {
-  Image(u64) => ImageSource, Images;
-  SizedImage((u64, SizedKey)) => Arc<ImageBuffer>, Images;
+  Image(ContentKey) => ImageSource, Images;
+  SizedImage((ContentKey, SizedKey)) => Arc<ImageBuffer>, Images;
   EncodedImage(EncodedImageKey) => EncodedImage, Images;
   #[cfg(feature = "svg")]
-  Picture(u64) => Arc<SvgPicture>, Other;
+  Picture(ContentKey) => Arc<SvgPicture>, Other;
   #[cfg(feature = "svg")]
   HostReads(HostReadsKey) => HostReads, Other;
-  Stylesheet(u64) => Arc<StyleSheet>, Other;
-  Tailwind(u64) => CompiledClasses, Other;
+  Stylesheet(ContentKey) => Arc<StyleSheet>, Other;
+  Tailwind(ContentKey) => CompiledClasses, Other;
   Glyph(GlyphKey) => CachedGlyph, Glyphs;
   Intercept(InterceptKey) => Spans, Other;
   #[cfg(feature = "font-face")]
   FontFaces(DocumentKey) => Arc<FontRegistry>, Other;
-  Font(u64) => IdleFont, Fonts;
+  Font(ContentKey) => IdleFont, Fonts;
 }
 
 /// An SVG source, the bits of the width and height of a viewport it is laid out at, and whether it
 /// is the content of an `svg` element, which passes the host's `color` in.
 #[cfg(feature = "svg")]
-type HostReadsKey = (u64, u32, u32, bool);
+type HostReadsKey = (ContentKey, u32, u32, bool);
 
 #[cfg(feature = "svg")]
-fn host_reads_key(source: u64, viewport: Size<f32>, svg_element: bool) -> HostReadsKey {
+fn host_reads_key(source: ContentKey, viewport: Size<f32>, svg_element: bool) -> HostReadsKey {
   (
     source,
     viewport.width.to_bits(),
@@ -808,8 +812,8 @@ fn host_reads_key(source: u64, viewport: Size<f32>, svg_element: bool) -> HostRe
 /// How large an image draws: its buffer size and the filter it scales with.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct SizedKey {
-  /// A hash of whatever else the buffer depends on, such as an SVG raster's host.
-  variant: u64,
+  /// The frame of an animation, `0` for a still image.
+  frame: usize,
   width: u32,
   height: u32,
   algorithm: u8,
@@ -817,13 +821,13 @@ pub(crate) struct SizedKey {
 
 impl SizedKey {
   pub(crate) fn new(
-    variant: u64,
+    frame: usize,
     width: u32,
     height: u32,
     algorithm: ImageScalingAlgorithm,
   ) -> Self {
     Self {
-      variant,
+      frame,
       width,
       height,
       algorithm: match algorithm {
