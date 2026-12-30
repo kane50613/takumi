@@ -17,6 +17,7 @@ use crate::{
     logical_rect::{LogicalBoxStrut, LogicalSize},
     table::{
       TableBreakTokenData,
+      break_token_data::CaptionSizes,
       constraint_space_data::{TableConstraintSpaceData, TablePart},
       fragment::TableFragment,
       structure::{TableChild, TableStructure},
@@ -53,7 +54,6 @@ impl TableBoxExtent {
 
 /// A caption laid out at the table's inline size.
 struct CaptionResult {
-  node: BoxId,
   result: Rc<LayoutResult>,
   margins: BoxStrut,
 }
@@ -76,6 +76,7 @@ struct TableGeometry {
   table_inline_size: LayoutUnit,
   minimal_grid_block_size: LayoutUnit,
   total_table_min_block_size: LayoutUnit,
+  caption_sizes: CaptionSizes,
   captions: Vec<CaptionResult>,
 }
 
@@ -147,7 +148,14 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
     let columns = self.column_constraints();
     let undistributable =
       columns.undistributable_space(self.inline_border_padding(), self.spacing.0);
-    let min_caption = self.min_caption_inline_size();
+    let previous = self.resumed().map(|data| data.captions);
+    let percentage_inline = self.frame.space.percentage_resolution_inline_size;
+    let percentage_block = self.frame.space.percentage_resolution_block_size;
+    let min_caption = previous
+      .filter(|sizes| {
+        sizes.percentage_inline == percentage_inline && sizes.percentage_block == percentage_block
+      })
+      .map_or_else(|| self.min_caption_inline_size(), |sizes| sizes.min_inline);
     let table_inline_size = if self.frame.space.is_fixed_inline_size {
       self.frame.space.inline_size()
     } else {
@@ -191,10 +199,16 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
     } else {
       self.size_from_columns(&column_locations)
     };
-    let captions = self.lay_out_captions(table_inline_size);
-    let captions_block_size = captions.iter().fold(LayoutUnit::ZERO, |total, caption| {
-      total + caption.result.size.block_size + caption.margins.top + caption.margins.bottom
-    });
+    let (captions, captions_block_size) =
+      if let Some(sizes) = previous.filter(|sizes| sizes.table_inline == table_inline_size) {
+        (Vec::new(), sizes.block)
+      } else {
+        let captions = self.lay_out_captions(table_inline_size);
+        let block = captions.iter().fold(LayoutUnit::ZERO, |total, caption| {
+          total + caption.result.size.block_size + caption.margins.top + caption.margins.bottom
+        });
+        (captions, block)
+      };
     let (rows, minimal_grid_block_size, total_table_min_block_size) = self.compute_rows(
       inline_size_before_collapse - self.inline_border_padding(),
       &column_locations,
@@ -226,6 +240,13 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
       table_inline_size,
       minimal_grid_block_size,
       total_table_min_block_size,
+      caption_sizes: CaptionSizes {
+        percentage_inline,
+        percentage_block,
+        min_inline: min_caption,
+        table_inline: table_inline_size,
+        block: captions_block_size,
+      },
       captions,
     }
   }
@@ -283,6 +304,10 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
       space.cache_slot = CacheSlot::Measure;
     }
 
+    #[cfg(all(test, feature = "fragmentation"))]
+    if block_offset.is_none() {
+      self.frame.tree.caption_measures += 1;
+    }
     let result = self.frame.lay_out_child(node, &space, token);
     // Blink's `ResolveInlineAutoMargins`.
     let free = table_inline_size - result.size.inline_size - margins.left - margins.right;
@@ -297,11 +322,7 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
       (false, false) => {}
     }
 
-    CaptionResult {
-      node,
-      result,
-      margins,
-    }
+    CaptionResult { result, margins }
   }
 
   /// Blink's `TableLayoutAlgorithm::GenerateFragment`: the table's captions and sections stacked in
@@ -311,7 +332,7 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
     let table_inline_size = geometry.table_inline_size;
     let mut minimal_grid_block_size = geometry.minimal_grid_block_size;
     let total_table_min_block_size = geometry.total_table_min_block_size;
-    let captions = &geometry.captions;
+    let mut captions = geometry.captions.iter();
     let structure = self.structure;
     let border_padding = self.border_padding;
     let block_spacing = self.spacing.1;
@@ -344,10 +365,7 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
 
     minimal_grid_block_size -= consumed_table_box_block_size;
 
-    let entries: Vec<(usize, ChildBreakToken<'_>)> = self
-      .frame
-      .entries(&structure.children, |&(node, _)| node)
-      .collect();
+    let mut entries = self.frame.entries(&structure.children, |&(node, _)| node);
     let repeated = self.repeated_sections(&entries, data, had_entered_table_box);
     let repeated_footer_block_size = repeated.footer.unwrap_or(LayoutUnit::ZERO);
     let mut has_pending_repeated_footer = repeated.footer.is_some();
@@ -355,14 +373,12 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
     // Only content past a non-repeated section overflows a page monolithically.
     let mut has_entered_non_repeated_section = monolithic_overflow > LayoutUnit::ZERO;
     let mut repeated_header_block_size = LayoutUnit::ZERO;
-    let mut next_entry = 0;
 
-    while let Some((index, token)) = entries.get(next_entry) {
-      let (node, child) = structure.children[*index];
+    for (index, token) in entries.by_ref() {
+      let (node, child) = structure.children[index];
       let is_header = structure.is_header(child);
       let is_footer = structure.is_footer(child);
 
-      next_entry += 1;
       if self.frame.breaks_early_before(node) {
         broke_inside = true;
         has_pending_repeated_footer &= !is_footer;
@@ -413,7 +429,7 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
           let may_repeat_again =
             !self.is_known_to_be_last_table_box && (is_header || repeated.header);
 
-          result = self.lay_out_repeated_section(node, &mut space, *token, may_repeat_again);
+          result = self.lay_out_repeated_section(node, &mut space, token, may_repeat_again);
         } else {
           offset += spacing_before;
           // A repeated header takes no part in breaking, so the content after it starts the page as
@@ -425,14 +441,14 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
             &mut space,
             repeated_header_block_size + repeated_footer_block_size,
           );
-          result = self.frame.lay_out_child(node, &space, *token);
+          result = self.frame.lay_out_child(node, &space, token);
         }
         inline_offset = border_padding.left + self.spacing.0;
         spacing_after_last_section = block_spacing;
         if structure.sections[section_index].rows.is_empty() {
           // An empty section takes no border spacing before it.
           offset = offset_for_childless_section;
-        } else if LayoutFrame::is_child_at_block_end(*token) {
+        } else if LayoutFrame::is_child_at_block_end(token) {
           spacing_after_last_section = LayoutUnit::ZERO;
         }
       } else {
@@ -454,9 +470,9 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
         // The captions laid out to size the grid serve, unless pages break them.
         let relaid;
         let caption = if is_fragmented {
-          relaid = self.lay_out_caption(node, table_inline_size, *token, Some(offset));
+          relaid = self.lay_out_caption(node, table_inline_size, token, Some(offset));
           &relaid
-        } else if let Some(caption) = captions.iter().find(|caption| caption.node == node) {
+        } else if let Some(caption) = captions.next() {
           caption
         } else {
           continue;
@@ -467,7 +483,7 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
         result = Rc::clone(&caption.result);
       }
 
-      if !(is_repeated && Self::is_repeated(*token))
+      if !(is_repeated && Self::is_repeated(token))
         && self.frame.break_before_child_if_needed(
           node,
           &result,
@@ -509,7 +525,7 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
       } else {
         is_past_table_box |= child == TableChild::BottomCaption;
       }
-      self.frame.place(node, *token, location, result);
+      self.frame.place(node, token, location, result);
       has_container_separation |= !is_repeated;
       if self.frame.has_inflow_child_break_inside() {
         broke_inside = true;
@@ -530,7 +546,7 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
 
     if self.finish_children(
       data,
-      &entries[next_entry..],
+      entries,
       pending_footer,
       has_entered_non_repeated_section,
     ) {
@@ -602,6 +618,7 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
 
     self.keep_for_next_fragment(
       TableBreakTokenData {
+        captions: geometry.caption_sizes,
         rows: Rc::clone(&data.rows),
         total_table_min_block_size,
         consumed_table_box_block_size,

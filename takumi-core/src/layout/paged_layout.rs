@@ -51,18 +51,18 @@ pub struct PagedLayout<'r> {
   moves_boxes: bool,
   /// How far above their pages the boxes of the tree paint, as `PaintReach::back` bounds it.
   reach_back: Option<f32>,
-  /// The boxes no page has laid out yet that can paint on an earlier page.
-  pending: PendingBoxes,
 }
 
 impl<'r> PagedLayout<'r> {
   /// Starts laying `boxes` out on at most `max_pages` pages sized as `sizer` says.
   pub fn new(boxes: &'r Boxes, sizer: PageSizer, max_pages: usize) -> Self {
     let reach = PaintReach::of(boxes);
+    let mut tree = LayoutTree::new(boxes);
+    tree.pending = PendingBoxes::new(&reach);
 
     Self {
       boxes,
-      tree: LayoutTree::new(boxes),
+      tree,
       sizer,
       sizes: PageSizes::default(),
       max_pages,
@@ -74,7 +74,6 @@ impl<'r> PagedLayout<'r> {
       overflow_end: None,
       moves_boxes: moves_boxes(boxes),
       reach_back: reach.back,
-      pending: PendingBoxes::new(&reach),
     }
   }
 
@@ -299,7 +298,7 @@ impl<'r> PagedLayout<'r> {
     if self.is_finished {
       return self.page_count();
     }
-    if self.pending.pins_every_page() {
+    if self.tree.pending.pins_every_page() {
       return 0;
     }
 
@@ -350,7 +349,8 @@ impl<'r> PagedLayout<'r> {
     if token.is_break_before {
       return;
     }
-    if self.pending.is_containing_block(token.node) || self.paints_by_stitched_box(token.node) {
+    if self.tree.pending.is_containing_block(token.node) || self.paints_by_stitched_box(token.node)
+    {
       *pinned = (*pinned).min(self.start_page(chain));
     }
 
@@ -421,10 +421,10 @@ impl<'r> PagedLayout<'r> {
 
   fn update_pending(&mut self) {
     // A page area that goes on lays out its boxes in more fragments than the root's tokens show.
-    let open = (!self.page_areas.resumes() && self.pending.has_unbounded())
+    let open = (!self.page_areas.resumes() && self.tree.pending.has_unbounded())
       .then(|| open_nodes(self.break_token.as_deref()));
 
-    self.pending.update(&self.tree, open.as_ref());
+    self.tree.pending.update(&self.tree.results, open.as_ref());
   }
 
   fn start_page(&self, chain: &[BoxId]) -> usize {

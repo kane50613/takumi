@@ -38,9 +38,9 @@ use crate::{
 
 /// The children a fragment lays out, by index, with the tokens they resume at.
 #[cfg(feature = "fragmentation")]
-type ChildEntries<'t> = BlockChildIterator<'t>;
+pub(crate) type ChildEntries<'t> = BlockChildIterator<'t>;
 #[cfg(not(feature = "fragmentation"))]
-type ChildEntries<'t> = Zip<Range<usize>, Repeat<ChildBreakToken<'t>>>;
+pub(crate) type ChildEntries<'t> = Zip<Range<usize>, Repeat<ChildBreakToken<'t>>>;
 
 /// One layout of one box in one space.
 pub(crate) struct LayoutFrame<'t, 'r> {

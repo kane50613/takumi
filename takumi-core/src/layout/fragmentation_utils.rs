@@ -135,6 +135,24 @@ pub(crate) struct BlockChildIterator<'t> {
 }
 
 impl<'t> BlockChildIterator<'t> {
+  /// Remaining children in a contiguous group, including those resumed at a break.
+  pub(crate) fn in_range(
+    &self,
+    range: Range<usize>,
+  ) -> impl Iterator<Item = (usize, ChildBreakToken<'t>)> + '_ {
+    let fresh = self.fresh.start.max(range.start)..self.fresh.end.min(range.end);
+    self
+      .tokens
+      .as_slice()
+      .iter()
+      .filter_map(move |&(index, token)| {
+        index
+          .filter(|index| range.contains(index))
+          .map(|index| (index, Some(token)))
+      })
+      .chain(fresh.map(|index| (index, None)))
+  }
+
   pub(crate) fn new<T>(
     children: &[T],
     node: impl Fn(&T) -> BoxId,

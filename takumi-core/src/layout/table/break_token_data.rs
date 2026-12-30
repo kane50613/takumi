@@ -5,9 +5,20 @@ use std::rc::Rc;
 
 use crate::{layout::table::rows::Rows, layout_unit::LayoutUnit};
 
+/// Caption constraints and their combined height at the table's used width.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct CaptionSizes {
+  pub(super) percentage_inline: Option<LayoutUnit>,
+  pub(super) percentage_block: Option<LayoutUnit>,
+  pub(super) min_inline: LayoutUnit,
+  pub(super) table_inline: LayoutUnit,
+  pub(super) block: LayoutUnit,
+}
+
 /// What a table resumes from: the rows it computed once, and how far its table box got.
 #[derive(PartialEq)]
 pub(crate) struct TableBreakTokenData {
+  pub(super) captions: CaptionSizes,
   pub(super) rows: Rc<Rows>,
   /// The sections' block size before the table's own block size grew them.
   pub(super) total_table_min_block_size: LayoutUnit,

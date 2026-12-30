@@ -2132,3 +2132,33 @@ fn a_column_item_that_grew_pushes_later_items_down_while_its_overflow_continues(
     "first=0:0+100,1:0+60,2:0+0 second=1:60+40",
   );
 }
+
+#[test]
+fn a_table_measures_its_captions_once_across_pages() {
+  let captions = (0..40).map(|_| div("caption h20", [])).collect::<Vec<_>>();
+  let boxes = render(root([div("table", captions)]), "");
+  let mut layout = PagedLayout::new(&boxes, page(100.0), usize::MAX);
+  while layout.next_page().unwrap() {}
+  assert_eq!(layout.page_count(), 8);
+  assert_eq!(layout.tree().caption_measures, 40);
+}
+
+#[test]
+fn a_positioned_box_resolves_its_offset_only_when_found_and_when_it_starts() {
+  let mut children = (0..40)
+    .rev()
+    .map(|i| div(format!("absolute h10 item{i}"), []))
+    .collect::<Vec<_>>();
+  children.push(div("block spacer", []));
+  let positions: String = (0..40)
+    .map(|i| format!(".item{i} {{top:{}px}}", i * 100 + 5))
+    .collect();
+  let boxes = render(
+    root([div("block rel", children)]),
+    &format!("{positions}.spacer {{height:4000px}}"),
+  );
+  let mut layout = PagedLayout::new(&boxes, page(100.0), usize::MAX);
+  while layout.next_page().unwrap() {}
+  assert_eq!(layout.page_count(), 40);
+  assert_eq!(layout.tree().positioned_offsets, 79);
+}

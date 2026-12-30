@@ -91,6 +91,7 @@ impl PageAreas {
     );
     let mut candidates = tree.resumed_out_of_flow(&builder);
 
+    candidates = builder.resume_starts(candidates, true);
     candidates.extend(root_candidates);
     // A fixed box is laid out against the page it is found on instead.
     let claims = ContainingBlockClaims {
