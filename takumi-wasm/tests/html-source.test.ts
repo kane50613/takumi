@@ -47,6 +47,27 @@ describe("HTML sources", () => {
     );
   });
 
+  it("sizes query containers again after hiding a deep table", async () => {
+    const deep = '<div style="display:inline-table">'.repeat(65) + "x" + "</div>".repeat(65);
+    const css = `<style>
+      .container { container-type: inline-size }
+      .bar { height: 8px; background: red }
+      @container (min-width: 16px) {
+        .deep { display: none }
+        .bar { background: lime }
+      }
+    </style>`;
+    const hidden = `<div class="container"><div class="deep">${deep}</div></div>`;
+    const bar = '<div class="container"><div class="bar"></div></div>';
+    const draw = (html: string) =>
+      renderer.render(css + html, { width: 32, height: 32, format: "raw" });
+    const expected = await draw(bar);
+    expect(Array.from(expected.subarray(0, 4))).toEqual([0, 255, 0, 255]);
+    for (const html of [hidden + bar, bar + hidden]) {
+      expect(await draw(html)).toEqual(expected);
+    }
+  });
+
   const firstPixel = async (html: string, css: string[]) => {
     const raw = await renderer.render(html, { width: 4, height: 4, format: "raw", css });
 
