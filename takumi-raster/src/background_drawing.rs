@@ -161,6 +161,7 @@ pub(crate) fn rasterize_layers(
   if checked_area(size.width, size.height, 4).is_none() {
     return Ok(None);
   }
+  budget.spend(area(size))?;
   let Some(mut composed) = Pixmap::new(size) else {
     return Ok(None);
   };
