@@ -482,23 +482,6 @@ impl DetectedImageFormat {
   }
 }
 
-/// The dimensions a backend may use before decoding or embedding the original bytes.
-#[cfg(any(feature = "svg", all(test, feature = "png")))]
-pub(crate) fn bitmap_dimensions(
-  bytes: &[u8],
-  limits: ImageLimits,
-) -> Option<DecodeResult<(u32, u32)>> {
-  let format = detect_image_format(bytes)?;
-  if matches!(format, DetectedImageFormat::Gif) {
-    return None;
-  }
-  Some(
-    format
-      .dimensions(bytes, limits)
-      .map(|size| Orientation::read(bytes).orient(size)),
-  )
-}
-
 #[cfg(all(test, any(feature = "jpeg", feature = "png", feature = "webp")))]
 fn decode_bitmap_scaled(bytes: &[u8], target: DecodeTarget) -> DecodeResult<ImageBuffer> {
   let orientation = Orientation::read(bytes);
@@ -638,7 +621,7 @@ mod tests {
     ];
 
     assert!(matches!(
-      bitmap_dimensions(&png, ImageLimits::default()),
+      crate::resources::image::EncodedBitmap::in_svg(png.to_vec(), ImageLimits::default()),
       Some(Err(DecodeError::OverBudget(..)))
     ));
   }

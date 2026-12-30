@@ -531,6 +531,32 @@ pub struct EncodedBitmap {
 }
 
 impl EncodedBitmap {
+  /// An SVG image keeps the encoded file for vector outputs, including animated files
+  /// whose first frame is all the drawing uses.
+  #[cfg(any(feature = "svg", all(test, feature = "png")))]
+  pub(crate) fn in_svg(bytes: Vec<u8>, limits: ImageLimits) -> Option<Result<Self, DecodeError>> {
+    let format = detect_image_format(&bytes)?;
+    if matches!(format, DetectedImageFormat::Gif) {
+      return None;
+    }
+    Some(format.dimensions(&bytes, limits).map(|size| {
+      let orientation = Orientation::read(&bytes);
+
+      Self {
+        key: Some(ContentKey::of(&bytes)),
+        format,
+        orientation,
+        bytes: bytes.into_boxed_slice(),
+        size: orientation.orient(size),
+      }
+    }))
+  }
+
+  /// Identifies the original bytes, including orientation and animation metadata.
+  pub fn content_key(&self) -> ContentKey {
+    self.key.unwrap_or_else(|| ContentKey::of(self.bytes()))
+  }
+
   /// The bitmap dimensions in pixels, from the format header.
   pub fn dimensions(&self) -> (u32, u32) {
     self.size
@@ -1598,7 +1624,7 @@ mod tests {
       ] {
         let cache = CacheOptions::builder().image_limits(limits).build();
         assert!(cache.decode_image(&data, ImageCacheMode::Auto).is_err());
-        if let Some(size) = crate::resources::image_decoder::bitmap_dimensions(&data, limits) {
+        if let Some(size) = EncodedBitmap::in_svg(data.clone(), limits) {
           assert!(size.is_err());
         }
       }

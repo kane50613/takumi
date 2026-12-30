@@ -8,7 +8,9 @@ use crate::{
   geometry::{PathCommand, Point, Rect},
   paint::SpreadMethod,
   path::{Stroke, StrokeDash},
-  resources::{cache::Allocation, image_buffer::ImageBuffer, image_decoder::decode_image},
+  resources::{
+    cache::Allocation, image::EncodedBitmap, image_buffer::ImageBuffer, image_decoder::decode_image,
+  },
   style::{Affine, BlendMode, Color, ImageScalingAlgorithm, LineCap, LineJoin},
 };
 
@@ -119,7 +121,7 @@ impl SvgOp {
               })
           }
           Self::Image { data, .. } => match data {
-            SvgImageData::Encoded(bytes) => bytes.len(),
+            SvgImageData::Encoded(image) => size_of::<EncodedBitmap>() + image.bytes().len(),
             SvgImageData::Bitmap(buffer) => buffer.data().len(),
           },
           Self::PushFilter(filters) => filters.estimated_bytes(),
@@ -146,7 +148,7 @@ impl SvgOpPaint {
 #[derive(Debug, Clone)]
 pub enum SvgImageData {
   /// PNG, JPEG or WebP bytes, as the SVG carries them.
-  Encoded(Arc<Vec<u8>>),
+  Encoded(Arc<EncodedBitmap>),
   /// Decoded pixels, for a GIF's first frame or a bitmap glyph.
   Bitmap(ImageBuffer),
 }
@@ -155,7 +157,7 @@ impl SvgImageData {
   /// The decoded pixels, or `None` when the bytes do not decode.
   pub fn decode(&self) -> Option<ImageBuffer> {
     match self {
-      Self::Encoded(bytes) => decode_image(bytes).ok(),
+      Self::Encoded(image) => decode_image(image.bytes()).ok(),
       Self::Bitmap(buffer) => Some(buffer.clone()),
     }
   }

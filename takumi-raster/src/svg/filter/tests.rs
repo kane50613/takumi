@@ -99,7 +99,10 @@ fn lighting_a_layer_larger_than_the_filter_region_stays_in_bounds() {
       &filter,
       Affine::IDENTITY,
       &mut layer,
-      LayerRoom::new(&PixelBudget::default()),
+      LayerRoom::new(
+        &PixelBudget::default(),
+        &takumi_core::resources::cache::Cache::for_svg(),
+      ),
     );
   }
 }

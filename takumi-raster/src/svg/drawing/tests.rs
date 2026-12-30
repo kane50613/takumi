@@ -232,7 +232,8 @@ fn nested_filter_layer_stays_within_the_root_limit() {
   };
   let root = Pixmap::new(Size::new(10, 10)).unwrap();
   let budget = PixelBudget::default();
-  let root_target = Target::root(root, Affine::IDENTITY, LayerRoom::new(&budget)).unwrap();
+  let images = Cache::for_svg();
+  let root_target = Target::root(root, Affine::IDENTITY, LayerRoom::new(&budget, &images)).unwrap();
   let bounds = root_target.layer_bounds(None, Some(filters)).unwrap();
 
   assert_eq!(
@@ -245,7 +246,7 @@ fn nested_filter_layer_stays_within_the_root_limit() {
     transform: Affine::translation(20.0, 20.0),
     clip: None,
     limit: root_target.limit.checked_translated(20, 20).unwrap(),
-    room: LayerRoom::new(&budget),
+    room: LayerRoom::new(&budget, &images),
   };
 
   assert_eq!(
@@ -285,11 +286,12 @@ fn scopes_open_one_inside_the_other_without_a_limit() {
   ops.extend(vec![SvgOp::Pop; levels]);
 
   let budget = PixelBudget::default();
+  let images = Cache::for_svg();
   let drawn = super::draw(
     &ops,
     Affine::IDENTITY,
     Pixmap::new(Size::new(8, 8)).unwrap(),
-    LayerRoom::new(&budget),
+    LayerRoom::new(&budget, &images),
   )
   .unwrap();
 
@@ -301,7 +303,8 @@ fn scopes_open_one_inside_the_other_without_a_limit() {
 fn an_isolation_layer_covers_its_paint_bounds() {
   let pixmap = Pixmap::new(Size::new(100, 100)).unwrap();
   let budget = PixelBudget::default();
-  let target = Target::root(pixmap, Affine::IDENTITY, LayerRoom::new(&budget)).unwrap();
+  let images = Cache::for_svg();
+  let target = Target::root(pixmap, Affine::IDENTITY, LayerRoom::new(&budget, &images)).unwrap();
 
   assert_eq!(
     target.scope_bounds(Rect {

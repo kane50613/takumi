@@ -243,7 +243,7 @@ impl SvgDocument {
 /// The key of `data`'s bytes or pixels, which finds its one encoding.
 fn key_of(data: &SvgImageData) -> ContentKey {
   match data {
-    SvgImageData::Encoded(bytes) => ContentKey::of(bytes),
+    SvgImageData::Encoded(image) => image.content_key(),
     SvgImageData::Bitmap(buffer) => {
       ContentKey::of_value(&(buffer.width(), buffer.height(), buffer.data()))
     }
@@ -253,7 +253,7 @@ fn key_of(data: &SvgImageData) -> ContentKey {
 /// The `data:` URL of an image op's pixels.
 fn image_href(data: &SvgImageData) -> Option<String> {
   match data {
-    SvgImageData::Encoded(bytes) => Some(to_data_url(sniff_mime(bytes), bytes)),
+    SvgImageData::Encoded(image) => Some(to_data_url(sniff_mime(image.bytes()), image.bytes())),
     SvgImageData::Bitmap(buffer) => buffer
       .encode_png()
       .map(|png| to_data_url("image/png", &png)),
