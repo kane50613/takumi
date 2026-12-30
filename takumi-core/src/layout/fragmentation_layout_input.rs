@@ -48,7 +48,11 @@ impl FragmentationLayoutInput<'_> {
   /// Whether the layout resumes the box at `break_token`.
   pub(crate) fn resumes_at(&self, break_token: &KeptBreakToken) -> bool {
     #[cfg(feature = "fragmentation")]
-    return self.break_token == break_token.as_ref();
+    return match (self.break_token, break_token) {
+      (Some(left), Some(right)) => Rc::ptr_eq(left, right) || left == right,
+      (None, None) => true,
+      _ => false,
+    };
     #[cfg(not(feature = "fragmentation"))]
     {
       let () = break_token;

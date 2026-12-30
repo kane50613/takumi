@@ -8,6 +8,7 @@ use std::{
 
 use super::boxes::{BoxFlags, BoxId, BoxRef, Boxes, LayoutBox, NodeOrigin};
 use crate::{
+  budget::{Budget, GENERATED_TEXT_BYTES},
   geometry::{Rect, Size},
   layout::{
     layout_style::{LayoutLength, LayoutStyle},
@@ -31,11 +32,18 @@ struct Draft {
 }
 
 /// Makes boxes in any order, and lists them in document order once their places are known.
-#[derive(Default)]
 pub struct BoxBuilder {
   drafts: Vec<Draft>,
-  /// The bytes of text `content` has generated.
-  pub(super) generated_text: usize,
+  pub(super) generated_text: Budget,
+}
+
+impl Default for BoxBuilder {
+  fn default() -> Self {
+    Self {
+      drafts: Vec::new(),
+      generated_text: Budget::new(GENERATED_TEXT_BYTES),
+    }
+  }
 }
 
 impl Index<DraftId> for BoxBuilder {
@@ -287,6 +295,7 @@ impl Places {
 fn list(drafts: Vec<Draft>, has_background: bool) -> Boxes {
   let mut own_styles = Vec::with_capacity(drafts.len());
   let mut boxes = Boxes {
+    query_exhausted: false,
     boxes: drafts
       .into_iter()
       .map(|draft| {

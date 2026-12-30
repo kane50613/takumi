@@ -62,6 +62,7 @@ pub(crate) fn draw_background(
       let offset = background.offset;
       let into_frame = Affine::translation(-offset.x, -offset.y);
       let tile = rasterize_layers(
+        &device.canvas.budget,
         background_layers(&background, visible, context, transform, true),
         background.size.map(|size| size as u32),
         context,
@@ -117,6 +118,7 @@ pub(crate) fn draw_border_box_layers(
 
   if isolated {
     if let Some(tile) = rasterize_layers(
+      &canvas.budget,
       layers,
       background.size.map(|size| size as u32),
       context,
@@ -185,18 +187,19 @@ pub(crate) fn draw_frame_layers(
 
   for layer in layers {
     let mut layer = layer?;
-    if layer.blits(canvas.transform) {
-      blit_background_tiles(&layer, border_box, canvas);
-      continue;
-    }
-
     let Some(visible) = visible else {
       continue;
     };
+    if layer.blits(canvas.transform) {
+      canvas.budget.spend(layer.pixels(visible.size()))?;
+      blit_background_tiles(&layer, border_box, canvas);
+      continue;
+    }
     let blend_mode = layer.blend_mode;
 
     layer.blend_mode = BlendMode::Normal;
     if let Some(tile) = rasterize_layers(
+      &canvas.budget,
       [Ok(layer)].into_iter(),
       visible.size(),
       context,
@@ -297,6 +300,7 @@ fn draw_clipped_background(
   }
 
   if let Some(tile) = rasterize_layers(
+    &canvas.budget,
     layers,
     size.map(|size| size as u32),
     context,

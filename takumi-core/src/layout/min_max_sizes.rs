@@ -72,6 +72,8 @@ impl SubAssign<LayoutUnit> for MinMaxSizes {
 pub(crate) enum SizeType {
   Content,
   Intrinsic,
+  /// Only the automatic minimum is read. A grid can skip its max-content pass.
+  MinIntrinsic,
 }
 
 /// Blink's `MinMaxSizesResult`.

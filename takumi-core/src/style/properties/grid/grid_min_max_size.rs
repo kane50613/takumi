@@ -17,6 +17,10 @@ impl ComputedValue for GridMinMaxSize {
     self.min.make_computed(sizing);
     self.max.make_computed(sizing);
   }
+
+  fn list_bytes(&self) -> usize {
+    self.min.list_bytes() + self.max.list_bytes()
+  }
 }
 
 impl ToCss for GridMinMaxSize {

@@ -120,6 +120,13 @@ macro_rules! shadow {
         self.color.make_computed(sizing);
       }
 
+      fn list_bytes(&self) -> usize {
+        self.offset_x.list_bytes()
+          + self.offset_y.list_bytes()
+          + self.blur_radius.list_bytes()
+          $(+ self.$spread.list_bytes())?
+      }
+
       fn list_interpolation_strategy() -> ListInterpolationStrategy {
         ListInterpolationStrategy::PadToLongestWithNeutral
       }

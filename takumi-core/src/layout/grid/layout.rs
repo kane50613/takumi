@@ -265,6 +265,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
 
     space.is_new_formatting_context = true;
     space.cache_slot = if measures.is_some() {
+      space.should_propagate_child_break_values = false;
       CacheSlot::Measure
     } else {
       self.frame.space.cache_slot
@@ -343,10 +344,21 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
     }
   }
 
+  pub(super) fn measures_size_only(&self) -> bool {
+    let space = self.frame.space;
+    space.cache_slot == CacheSlot::Measure
+      && space.skip_measure_baselines
+      && !space.should_propagate_child_break_values
+      && !self.frame.involved_in_block_fragmentation()
+  }
+
   /// Blink's `PlaceGridItems`: lays each item out in its area. A grid that breaks keeps where they
   /// are for its pages instead of placing them.
   pub(super) fn place_items(&mut self, grid: &SizedGrid) -> GridBaselines {
     let mut baselines = GridBaselines::default();
+    if self.measures_size_only() {
+      return baselines;
+    }
     let data = &grid.geometry.data;
     let direction = self.direction();
 
@@ -513,7 +525,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
   }
 
   /// Blink's `ComputeMinMaxSizes`, those of a subgrid the columns its root grid sized.
-  pub(crate) fn compute_min_max_sizes(mut self) -> MinMaxSizesResult {
+  pub(crate) fn compute_min_max_sizes(mut self, minimum_only: bool) -> MinMaxSizesResult {
     let padding = self.border_padding.inline_sum();
 
     if let Some(subtree) = &self.frame.space.grid_layout_subtree {
@@ -533,7 +545,11 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
         .total_span_size()
         .unwrap_or_default()
     };
-    let max_size = measure(SizingConstraint::MaxContent);
+    let max_size = if minimum_only {
+      LayoutUnit::ZERO
+    } else {
+      measure(SizingConstraint::MaxContent)
+    };
     let min_size = measure(SizingConstraint::MinContent).max(LayoutUnit::ZERO);
     let sizes = MinMaxSizes {
       min_size,

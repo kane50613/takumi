@@ -1,7 +1,7 @@
 use std::{collections::BTreeSet, fs, sync::Arc};
 
 use takumi::{needs, prelude::*, render};
-use takumi_core::resources::image::to_data_url;
+use takumi_core::resources::{font::FontLoad, image::to_data_url};
 
 use crate::test_utils::{CONTEXT, repo_base_path};
 
@@ -393,4 +393,110 @@ fn needs_lists_the_urls_a_rule_moves_on_to() {
 
   assert_eq!(needs.font_files, urls(["b.woff2"]));
   assert!(needs.font_file_sources.is_empty());
+}
+
+#[test]
+fn failed_sources_advance_to_the_next_url_before_a_local_face() {
+  let css = "@font-face { font-family: Face;
+      src: url(a.woff2), local(Missing), url(b.woff2), local(geistmono-regular), url(c.woff2); }
+    @font-face { font-family: Face; src: url(digits.woff2); unicode-range: U+30-39; }";
+  let list = |urls: &[&str]| urls.iter().map(|&url| url.to_owned()).collect::<Vec<_>>();
+  let load = FontLoad::default();
+  let needs = read(&load.watch(&CONTEXT), css, "Face", "a1");
+
+  assert_eq!(needs.font_files, urls(["a.woff2", "digits.woff2"]));
+  assert_eq!(
+    load
+      .next(&CONTEXT, &list(&["a.woff2"]))
+      .collect::<BTreeSet<_>>(),
+    urls(["b.woff2", "digits.woff2"])
+  );
+
+  let fonts = CONTEXT.with_failed_font_files(&list(&["a.woff2"]));
+  let needs = read(&fonts, css, "Face", "a");
+
+  assert_eq!(needs.font_files, urls(["b.woff2"]));
+  assert_eq!(
+    load
+      .next(&fonts, &list(&["b.woff2"]))
+      .collect::<BTreeSet<_>>(),
+    urls(["digits.woff2"])
+  );
+}
+
+#[test]
+fn one_read_reaches_every_family_that_fails_or_lacks_the_character() {
+  let names: Vec<_> = (0..400).map(|i| format!("f{i}")).collect();
+  let css: String = names
+    .iter()
+    .map(|name| format!("@font-face {{font-family:{name};src:url({name}.ttf)}}"))
+    .collect();
+  let stack = names.join(",");
+  let bytes = fs::read(repo_base_path(MANROPE)).unwrap();
+  for period in [0, 1, 2] {
+    let mut fonts = CONTEXT.clone();
+    let load = FontLoad::default();
+    let mut pending = read(&load.watch(&fonts), &css, &stack, "漢").font_files;
+    for (index, name) in names.iter().enumerate() {
+      let url = format!("{name}.ttf");
+      assert_eq!(pending, urls([&url]));
+      pending = if period != 0 && index % period == 0 {
+        fonts
+          .load_font_file(url, FontSource::from(bytes.clone()))
+          .unwrap();
+        load.next(&fonts, &[]).collect()
+      } else {
+        load.next(&fonts, &[url]).collect()
+      };
+    }
+    assert!(pending.is_empty());
+  }
+}
+
+#[test]
+fn a_shared_failure_advances_each_rule_independently() {
+  let css = "@font-face {font-family:f;src:url(shared),url(a);unicode-range:U+61}
+           @font-face {font-family:f;src:url(shared),url(b);unicode-range:U+62}";
+  let load = FontLoad::default();
+  assert_eq!(
+    read(&load.watch(&CONTEXT), css, "f", "ab").font_files,
+    urls(["shared"])
+  );
+  assert_eq!(
+    load
+      .next(&CONTEXT, &["shared".into()])
+      .collect::<BTreeSet<_>>(),
+    urls(["a", "b"])
+  );
+}
+
+#[test]
+fn simultaneous_retries_keep_the_original_rule_order() {
+  let css = "@font-face {font-family:f;src:url(a),url(z);unicode-range:U+61}
+             @font-face {font-family:f;src:url(b),url(y);unicode-range:U+62}";
+  let load = FontLoad::default();
+  let needs = read(&load.watch(&CONTEXT), css, "f", "ab");
+  assert_eq!(needs.font_files, urls(["a", "b"]));
+  assert_eq!(
+    load
+      .next(&CONTEXT, &["a".into(), "b".into()])
+      .collect::<Vec<_>>(),
+    ["z", "y"]
+  );
+}
+
+#[test]
+fn a_retry_precedes_the_first_url_of_another_family() {
+  let css = "@font-face {font-family:f;src:url(a),url(z);unicode-range:U+61}
+             @font-face {font-family:f;src:url(b);unicode-range:U+62}
+             @font-face {font-family:g;src:url(c);unicode-range:U+62}";
+  let load = FontLoad::default();
+  let needs = read(&load.watch(&CONTEXT), css, "f,g", "ab");
+  assert_eq!(needs.font_files, urls(["a", "b"]));
+  assert_eq!(
+    load
+      .next(&CONTEXT, &["a".into(), "b".into()])
+      .collect::<Vec<_>>(),
+    ["z", "c"]
+  );
 }

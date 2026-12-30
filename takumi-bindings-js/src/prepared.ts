@@ -1,5 +1,10 @@
 import type { FetchOptions, ImageFetchCache, TakumiWarning } from "@takumi-rs/helpers";
-import { type FailedImage, fetchImages, fetchImagesSettled } from "@takumi-rs/helpers/renderer";
+import {
+  DownloadTotal,
+  type FailedImage,
+  fetchImages,
+  fetchImagesSettled,
+} from "@takumi-rs/helpers/renderer";
 import type { Fallback, FallbackAsset, FallbacksLoader } from "./fallbacks";
 import {
   type Awaitable,
@@ -107,12 +112,13 @@ export function splitExtras<T extends SourceExtras>({
  */
 export type FallbackFontsLoader = (characters: string[]) => Awaitable<FontLoader[] | undefined>;
 
-/** What a render reads from a source before it lays it out: the images it draws, the ids of the listed fonts it loads, the `@font-face` files it loads, the `src` URLs each of their rules tries in order when it has several, the loaded ones it draws with, and what no font provides. */
+/** What a render reads from a source before it lays it out: the images it draws, the ids of the listed fonts it loads, the `@font-face` files it loads, the loaded ones it draws with, and what no font provides. */
 type SourceNeeds = {
   images: string[];
   fonts: number[];
   fontFiles?: string[];
   fontFileSources?: string[][];
+  moreFontFiles?: boolean;
   loadedFontFiles?: string[];
   missingCharacters?: string[];
   fallbacks?: Fallback[];
@@ -191,6 +197,7 @@ type PreparedState<TSource, TLayout> = {
     failed: string[],
     signal: AbortSignal | undefined,
     onWarning: WarningOptions["onWarning"],
+    loading?: number,
   ) => Awaitable<SourceNeeds>;
 };
 
@@ -237,6 +244,7 @@ function withFonts<TFamily extends RegisteredFamilyLike, T>(
       implicitFamilies,
       holdFiles,
       onWarning,
+      allowUrl: fontFetch.allowUrl,
     },
     use,
   );
@@ -330,36 +338,25 @@ async function loadReached<TFamily extends RegisteredFamilyLike>(
   reach: Reach,
 ): Promise<SourceNeeds | undefined> {
   const { tried, fetch, uncachedOf, signal, lease } = reach;
-  const failed = new Set<string | undefined>(reach.failed);
 
   for (;;) {
     const pending = fetch ? unseen(latest?.fontFiles, tried) : [];
     const loaded = fetch ? unseen(latest?.loadedFontFiles, tried) : [];
-    const evicted = registry.leaseFontFiles([...pending, ...loaded], lease);
-    // The URLs of each rule, the one it waits on last.
-    const rules = (latest?.fontFileSources ?? []).map((urls) => [...urls].reverse());
-
+    const evicted = registry.leaseFontFiles([...pending, ...loaded], reach);
     for (let missing = evicted; fetch && missing.length > 0;) {
-      for (const url of await registry.loadFontFiles(missing, fetch, reach)) {
-        failed.add(url);
-      }
-
+      const failed = await registry.loadFontFiles(missing, fetch, reach);
       signal?.throwIfAborted();
-
-      const next = rules.flatMap((urls) => {
-        while (failed.has(urls.at(-1))) {
-          urls.pop();
-        }
-
-        return urls.slice(-1);
-      });
-
-      missing = registry.leaseFontFiles(unseen(next, tried), lease);
+      if (!latest?.moreFontFiles) {
+        break;
+      }
+      const next = registry.nextFontFiles(lease, failed);
+      missing = registry.leaseFontFiles(unseen(next, tried), reach);
     }
 
     signal?.throwIfAborted();
 
-    const loadedListed = await registry.cache(uncachedOf?.(latest) ?? [], reach);
+    const loaders = uncachedOf?.(latest);
+    const loadedListed = loaders?.length && (await registry.cache(loaders, reach));
 
     signal?.throwIfAborted();
 
@@ -397,14 +394,14 @@ function openState<TSource, TLayout>(
     fontFiles: [],
     failedFontFiles: [],
     fontFetch,
-    read: (failed, signal, onWarning) =>
+    read: (failed, signal, onWarning, loading) =>
       needs(
         {
           ...bindingWarnings(onWarning, "needs"),
           // A bare key makes the read reach the family after the font that failed.
           fonts: listed?.map((font) => (failed.includes(font.key) ? { key: font.key } : font)),
           fontFamilies,
-          fontScope: fontScope(keys, failed),
+          fontScope: fontScope(keys, failed, loading),
           // An SVG's text and `@font-face` files count. A bitmap changes no read.
           images: state.images.filter(mayBeSvg),
           graphemeImages: state.graphemeImages,
@@ -447,6 +444,7 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
     ? { sources: images }
     : images;
   const fetchOptions = { fetch, timeout, maxBytes, allowUrl };
+  const total = new DownloadTotal(maxBytes);
   const provided = await resolveImageLoaders({ sources, cache });
   const state: PreparedState<TSource, TLayout> = openState(
     source,
@@ -462,12 +460,13 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
   // Each read parses the whole source. Report the last pass, including one that fails.
   let pending: TakumiWarning[] = [];
   const receiver = onWarning && ((warning: TakumiWarning) => pending.push(warning));
+  let loading: number | undefined;
   const read = () => {
     pending = [];
-    return state.read(failed, signal, receiver);
+    return state.read(failed, signal, receiver, loading);
   };
   /** Reads with every font of `state.fonts` loaded, falling back through the families the render does. */
-  const readLoaded = () =>
+  const readLoaded = (lease?: number) =>
     withFonts(registry, state, extras, (resolved) => {
       failed.push(...resolved.failed);
       pending = [];
@@ -476,7 +475,7 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
         {
           ...bindingWarnings(receiver, "needs"),
           fontFamilies: resolved.fontFamilies,
-          fontScope: fontScope(resolved.listed, failed),
+          fontScope: fontScope(resolved.listed, failed, lease),
           images: state.images.filter(mayBeSvg),
           graphemeImages: state.graphemeImages,
         },
@@ -495,6 +494,7 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
       fetchCache,
       graphemeImages: new Set(Object.values(state.graphemeImages ?? {})),
       signal,
+      total,
     };
     const { images, failed } = throwOnError
       ? { images: await fetchImages(options), failed: [] }
@@ -548,9 +548,10 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
     first: SourceNeeds | undefined,
     lease: number,
   ): Promise<SourceNeeds | undefined> => {
-    const fetch = { ...state.fontFetch, signal };
+    const fetch = { ...state.fontFetch, signal, total };
     const reach = {
       lease,
+      allowUrl,
       failed,
       onWarning,
       tried,
@@ -623,22 +624,25 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
       state.implicitFamilies = !fonts && !fontFamilies;
 
       // The added families can reach `@font-face` files the earlier reads did not.
-      return loadReached(registry, await readLoaded(), readLoaded, reach);
+      const readAdded = () => readLoaded(lease);
+      return loadReached(registry, await readAdded(), readAdded, reach);
     });
   };
 
   try {
-    let first = fetchMissing ? await read() : undefined;
-
-    state.images = first ? await loadImages(first.images) : provided;
-
-    if (first ? state.images.some(mayBeSvg) : listed) {
-      first = await read();
-    }
-
-    // The fonts each read loads stay leased, so the next read sees them however small the cache.
     const coverage = await registry.dropOnFailure(fonts, () =>
-      registry.leased((lease) => loadFonts(first, lease)),
+      registry.leased(async (lease) => {
+        loading = lease;
+        let first = fetchMissing ? await read() : undefined;
+
+        state.images = first ? await loadImages(first.images) : provided;
+
+        if (first ? state.images.some(mayBeSvg) : listed) {
+          first = await read();
+        }
+
+        return loadFonts(first, lease);
+      }),
     );
 
     warnUndrawn(
@@ -694,12 +698,19 @@ export async function renderPrepared<
 
   signal?.throwIfAborted();
 
-  /** Leases the files the source draws with, loads the evicted ones again, and returns the ones that failed. */
+  /**
+   * Leases the files the source draws with, loads the evicted ones again, and returns the ones this
+   * render goes without: those that failed, and the kept ones it may not use.
+   */
   const holdFiles = async (lease: number) => {
-    const evicted = registry.leaseFontFiles(state.fontFiles, lease);
     const failed = [...state.failedFontFiles];
-    const fetch = { ...state.fontFetch, signal };
-    const load = { lease, failed, onWarning };
+    const fetch = {
+      ...state.fontFetch,
+      signal,
+      total: new DownloadTotal(state.fontFetch.maxBytes),
+    };
+    const load = { lease, failed, onWarning, allowUrl: fetch.allowUrl };
+    const evicted = registry.leaseFontFiles(state.fontFiles, load);
 
     if (evicted.length > 0) {
       await registry.loadFontFiles(evicted, fetch, load);
@@ -708,12 +719,17 @@ export async function renderPrepared<
     if (failed.length > state.failedFontFiles.length) {
       // Only another read reaches the next `src` of a rule whose file failed again.
       const tried = new Set([...state.fontFiles, ...failed]);
-      const read = () => state.read(failed, signal, onWarning);
+      const read = () => state.read(failed, signal, onWarning, lease);
 
       await loadReached(registry, await read(), read, { ...load, tried, fetch, signal });
     }
 
-    return failed.slice(state.failedFontFiles.length);
+    // A source that was never read, as a direct render's, names no files to check.
+    const refused = registry
+      .refusedFiles(fetch.allowUrl)
+      .filter((url) => !state.fontFiles.includes(url));
+
+    return [...failed.slice(state.failedFontFiles.length), ...refused];
   };
 
   try {

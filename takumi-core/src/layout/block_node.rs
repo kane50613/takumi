@@ -72,12 +72,15 @@ impl<'r> LayoutTree<'r> {
     space: &ConstraintSpace,
     input: &FragmentationLayoutInput,
   ) -> Rc<LayoutResult> {
+    if !self.begin_layout_call() {
+      return Rc::new(LayoutResult::new(LogicalSize::default()));
+    }
     // Count the boxes layout actually enters, including anonymous table sections, rows and cells.
     #[cfg(target_family = "wasm")]
     if self.at_depth_limit() {
       return Rc::new(LayoutResult::new(LogicalSize::default()));
     }
-    if let Some(result) = self.node_state(node).cache.get(space, input) {
+    if let Some(result) = self.node_state_mut(node).cache.get(space, input) {
       return result;
     }
     self.running.push(node);
@@ -96,6 +99,25 @@ impl<'r> LayoutTree<'r> {
       }
     }
     result
+  }
+
+  /// The height a flex or grid item takes when neither its size nor its limits need its children.
+  pub(super) fn definite_item_block_size(
+    &mut self,
+    node: BoxId,
+    space: &ConstraintSpace,
+  ) -> Option<LayoutUnit> {
+    let style = self.layout_style(node);
+    if !matches!(self.algorithm(node), Algorithm::Grid | Algorithm::Flex)
+      || style.block_limits_depend_on_content()
+    {
+      return None;
+    }
+    let resolver = LengthResolver::new(space, style);
+    let inline = style
+      .aspect_ratio
+      .map(|_| resolver.inline_size_for_fragment(&mut |ty| self.min_max_sizes(node, space, ty)));
+    resolver.initial_block_size_for_fragment(None, inline)
   }
 
   /// A measure of `node` that gives the box the border box `space` lays it out at, which serves a
@@ -299,9 +321,12 @@ impl<'r> LayoutTree<'r> {
     space: &ConstraintSpace,
     size_type: SizeType,
   ) -> MinMaxSizesResult {
+    if !self.begin_layout_call() {
+      return MinMaxSizesResult::default();
+    }
     let key = (MinMaxKey::of(space), size_type);
 
-    if let Some(sizes) = self.node_state(node).cache.min_max_sizes(&key) {
+    if let Some(sizes) = self.node_state_mut(node).cache.min_max_sizes(&key) {
       return sizes;
     }
 
@@ -408,11 +433,11 @@ impl<'r> LayoutTree<'r> {
     let mut result = match algorithm {
       Algorithm::Flex => {
         FlexLayoutAlgorithm::new(LayoutFrame::new(self, node, space, &input), true)
-          .compute_min_max_sizes()
+          .compute_min_max_sizes(size_type == SizeType::MinIntrinsic)
       }
       Algorithm::Grid => {
         GridLayoutAlgorithm::new(LayoutFrame::new(self, node, space, &input), None)
-          .compute_min_max_sizes()
+          .compute_min_max_sizes(size_type == SizeType::MinIntrinsic)
       }
       Algorithm::Table => TableLayoutAlgorithm::new(LayoutFrame::new(self, node, space, &input))
         .map(TableLayoutAlgorithm::compute_min_max_sizes)

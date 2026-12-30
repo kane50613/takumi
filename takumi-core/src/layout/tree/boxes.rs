@@ -25,6 +25,12 @@ use crate::{
   style::{Display, Float, Length, WhiteSpaceCollapse},
 };
 
+#[cfg(test)]
+thread_local! {
+  /// How often this thread asked a box whether it holds another.
+  pub(crate) static HOLDS_ASKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// A box's place in its [`Boxes`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct BoxId(u32);
@@ -156,6 +162,7 @@ pub struct LayoutBox {
 /// The boxes of a document, or of a part laid out alone, in document order.
 #[derive(Clone)]
 pub struct Boxes {
+  pub(super) query_exhausted: bool,
   pub(super) boxes: Vec<LayoutBox>,
   /// The children each box lays out, in layout order, one range per box.
   pub(super) layout_children: Vec<BoxId>,
@@ -340,6 +347,9 @@ impl<'r> BoxRef<'r> {
 
   /// Whether the box `id` is in it, and not the box itself.
   pub(crate) fn holds(self, id: BoxId) -> bool {
+    #[cfg(test)]
+    HOLDS_ASKED.set(HOLDS_ASKED.get() + 1);
+
     self.id != id && self.contains(id)
   }
 

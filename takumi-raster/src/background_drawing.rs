@@ -3,6 +3,7 @@ use std::sync::{Arc, OnceLock};
 use crate::{
   int_rect::IntRect,
   mipmap::DecodedImage,
+  pixel_budget::{PixelBudget, area},
   pixmap::{Mask, Pixmap, PixmapRef},
   style::FillRule,
 };
@@ -47,6 +48,14 @@ impl TileLayer {
       ys: [at.y].into(),
       dest: None,
     }
+  }
+
+  /// Non-overlapping copies can cover at most the part of the frame that is visible.
+  pub(crate) fn pixels(&self, visible: Size<u32>) -> u64 {
+    let (width, height) = self.tile.dimensions();
+    let columns = (u64::from(width) * self.xs.len() as u64).min(u64::from(visible.width));
+    let rows = (u64::from(height) * self.ys.len() as u64).min(u64::from(visible.height));
+    columns * rows
   }
 
   /// Whether every tile draws unclipped on whole pixels under `transform`, so it can blit without
@@ -135,6 +144,7 @@ fn device_pixel(transform: Affine, size: Size<u32>) -> Option<Point<i32>> {
 }
 
 pub(crate) fn rasterize_layers(
+  budget: &PixelBudget,
   mut layers: impl Iterator<Item = Result<TileLayer>>,
   size: Size<u32>,
   context: &BoxStyle,
@@ -157,6 +167,11 @@ pub(crate) fn rasterize_layers(
 
   for layer in [Ok(first)].into_iter().chain(layers) {
     let layer = layer?;
+    budget.spend(if layer.dest.is_some() {
+      area(size)
+    } else {
+      layer.pixels(size)
+    })?;
     let dest_mask = layer.dest_mask(
       size,
       Point {

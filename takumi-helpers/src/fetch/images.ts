@@ -1,9 +1,11 @@
 import {
-  assertAllowed,
+  allowedUrl,
   defaultMaxFetchBytes,
   fetchBody,
   type FetchOptions,
+  mayUse,
   namingUrl,
+  sourceUrlOf,
   withinLimit,
 } from "../fetch";
 import { isEmojiImageUrl } from "../emoji-set";
@@ -11,6 +13,7 @@ import type { FetchedImage, ImageFetchCache, PrepareImagesOptions } from "../ima
 import { fetchBytes } from "./bytes";
 import { FetchDeadline } from "./deadline";
 import { defaultStore, type MemoryStore } from "./store";
+import { DownloadTotal } from "./total";
 
 /** Whether `value` is an `http:` or `https:` URL, the only kind fetched without a custom `fetch`. */
 export function isRemoteUrl(value: string): boolean {
@@ -39,8 +42,6 @@ function withoutFragment(url: string): string {
   return url.replace(/#.*$/s, "");
 }
 
-/** The URL each download a `fetchCache` keeps came from after redirects. */
-const finalUrls = new WeakMap<Promise<ArrayBuffer>, string>();
 const pendingDownloads = new WeakMap<
   Promise<ArrayBuffer>,
   { controller: AbortController; readers: number }
@@ -52,12 +53,11 @@ const pendingDownloads = new WeakMap<
  * it refuses fetches again without dropping it.
  */
 async function fetchCached(
-  url: string,
-  options: FetchOptions,
+  written: string,
+  options: FetchOptions & { total: DownloadTotal },
   fetchCache: ImageFetchCache,
 ): Promise<ArrayBuffer> {
-  assertAllowed(url, options.allowUrl);
-
+  const url = allowedUrl(written, options.allowUrl);
   const maxBytes = options.maxBytes ?? defaultMaxFetchBytes;
   const deadline = new FetchDeadline(options);
   deadline.signal?.throwIfAborted();
@@ -67,10 +67,7 @@ async function fetchCached(
     const controller = new AbortController();
     const pending = { controller, readers: 0 };
     const started = fetchBody(url, { ...options, signal: controller.signal, timeout: 0 }, maxBytes)
-      .then((body) => {
-        finalUrls.set(started, body.url);
-        return body.bytes;
-      })
+      .then((body) => body.bytes)
       .catch((error: unknown) => {
         if (fetchCache.get(url) === started) {
           fetchCache.delete(url);
@@ -101,7 +98,7 @@ async function fetchCached(
     }
   }
 
-  if (options.allowUrl && !options.allowUrl(finalUrls.get(download) ?? url)) {
+  if (!mayUse(sourceUrlOf(data) ?? url, options.allowUrl)) {
     return fetchBytes(url, options);
   }
 
@@ -144,6 +141,8 @@ export type FetchImagesOptions<T extends { src: string } = FetchedImage> = Omit<
    * store for each `fetch` function, 32 MiB at most, and other images to none.
    */
   store?: MemoryStore | null;
+  /** The downloads of the render the images are for, only these images when left out. */
+  total?: DownloadTotal;
   /**
    * The `src` of the images drawn in place of glyphs. One that fails to fetch is left out without
    * rejecting the render, and its cluster falls back to the fonts.
@@ -241,6 +240,7 @@ function startFetches<T extends { src: string }>({
   signal,
   maxBytes,
   allowUrl,
+  total = new DownloadTotal(maxBytes),
 }: Omit<FetchImagesOptions<T>, "throwOnError">): {
   provided: T[];
   tasks: ImageFetch[];
@@ -251,7 +251,7 @@ function startFetches<T extends { src: string }>({
     (url) =>
       !registered.has(stripAsciiWhitespace(url)) && (fetch !== undefined || isRemoteUrl(url)),
   );
-  const fetchOptions: FetchOptions = { fetch, timeout, signal, maxBytes, allowUrl };
+  const fetchOptions = { fetch, timeout, signal, maxBytes, allowUrl, total };
   /** The downloads of the built-in `fetch` by URL without fragment, one for all of a file's fragments. */
   const downloads = new Map<string, Promise<ArrayBuffer>>();
   const download = async (src: string): Promise<ArrayBuffer> => {
@@ -266,9 +266,7 @@ function startFetches<T extends { src: string }>({
       return start();
     }
 
-    assertAllowed(src, allowUrl);
-
-    const file = withoutFragment(src);
+    const file = withoutFragment(allowedUrl(src, allowUrl));
     const data = downloads.get(file) ?? start();
 
     downloads.set(file, data);
@@ -280,7 +278,7 @@ function startFetches<T extends { src: string }>({
     provided: [...provided.values()],
     tasks: missing.map((src) => ({
       src,
-      fetched: download(src).then((data) => ({ src, data })),
+      fetched: total.run(() => download(src)).then((data) => ({ src, data })),
     })),
   };
 }

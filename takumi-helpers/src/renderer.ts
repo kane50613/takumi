@@ -11,10 +11,12 @@ import type { CacheMode } from "./types";
 import { unicodeRangeOf } from "./unicode-range";
 
 export { type FailedImage, fetchImages, fetchImagesSettled } from "./fetch/images";
+export { mayUse, sourceUrlOf } from "./fetch";
 export { fontFromUrl } from "./fonts";
 export { getEmojiUrl } from "./emoji-set";
 export { shownUrl } from "./fetch";
 export { defaultStore } from "./fetch/store";
+export { DownloadTotal } from "./fetch/total";
 export { type JsonSource as SharedJsonSource, toJsonSource, toNativeSource } from "./node-source";
 export { type EscapedHtml, isEscapedHtml, resolveEscapedHtml } from "./jsx/escaped-html";
 export { unicodeRangeOf } from "./unicode-range";

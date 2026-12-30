@@ -73,21 +73,27 @@ pub(crate) fn skip_ink_ranges<'g>(
     let band_top = top + MIN_INTERSECTION - origin.y;
     let band_bottom = bottom - MIN_INTERSECTION - origin.y;
 
-    ranges.extend(
+    append_ranges(
+      &mut ranges,
+      &mut merged,
       cache
         .intercepts(outline, band_top, band_bottom)
         .into_iter()
         .map(|(low, high)| (origin.x + low - dilation, origin.x + high + dilation)),
     );
-
-    // Merging each time they double bounds what piles up, and a few need no merge before the end.
-    if ranges.len() > (2 * merged).max(UNMERGED) {
-      ranges = merge(ranges);
-      merged = ranges.len();
-    }
   }
 
   merge(ranges)
+}
+
+/// Adds `new` to `ranges`, merging each time they double since the last merge, which bounds what
+/// piles up. A few need no merge before the end.
+fn append_ranges(ranges: &mut Spans, merged: &mut usize, new: impl Iterator<Item = (f32, f32)>) {
+  ranges.extend(new);
+  if ranges.len() > (2 * *merged).max(UNMERGED) {
+    *ranges = merge(std::mem::take(ranges));
+    *merged = ranges.len();
+  }
 }
 
 /// Blink's `Character::CanTextDecorationSkipInk`, under the notice in LICENSE-CHROMIUM.
@@ -337,7 +343,10 @@ fn flatten_cubic(
 
 #[cfg(test)]
 mod tests {
-  use super::{NO_SKIP_INK_BLOCKS, remaining_spans, skip_ink_ranges, skips_ink, text_intercepts};
+  use super::{
+    NO_SKIP_INK_BLOCKS, Spans, UNMERGED, append_ranges, remaining_spans, skip_ink_ranges,
+    skips_ink, text_intercepts,
+  };
   use crate::{
     Cache,
     content_key::ContentKey,
@@ -555,5 +564,17 @@ mod tests {
       remaining_spans(0.0, 18.0, &ranges).as_slice(),
       [(0.0, 2.0), (9.0, 11.0), (15.0, 18.0)]
     );
+  }
+
+  #[test]
+  fn overlapping_ink_ranges_stay_bounded_between_merges() {
+    let mut ranges = Spans::new();
+    let mut merged = 0;
+    for _ in 0..10_000 {
+      let limit = UNMERGED.max(2 * merged);
+      append_ranges(&mut ranges, &mut merged, [(0.0, 1.0); 10].into_iter());
+      assert!(ranges.len() <= limit);
+    }
+    assert_eq!(merged, 1);
   }
 }

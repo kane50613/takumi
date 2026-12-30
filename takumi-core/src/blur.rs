@@ -371,6 +371,21 @@ enum Blur {
   },
 }
 
+/// The pixels each pass writes, including the margins used to sample between levels.
+pub fn blur_pixels(size: Size<u32>, sigma: Point<f32>) -> u64 {
+  let rect = [size.width, size.height].map(|n| Span(0, i64::from(n)));
+  match Blur::new(sigma, rect, rect) {
+    Blur::Decimated { passes, .. } => passes
+      .iter()
+      .map(|pass| {
+        let [x, y] = pass.spans;
+        x.len() as u64 * y.len() as u64
+      })
+      .sum(),
+    Blur::Unchanged | Blur::Transparent => u64::from(size.width) * u64::from(size.height),
+  }
+}
+
 impl Blur {
   /// The blur of `source` into the pixels of `target`, with a sigma for each axis.
   fn new(sigma: Point<f32>, source: [Span; 2], target: [Span; 2]) -> Self {

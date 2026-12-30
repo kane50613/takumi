@@ -1,6 +1,9 @@
+use std::sync::Arc;
+
 use takumi_core::{
   Cache,
   layout::border::BorderProperties,
+  paint_property::ClipKind,
   path::{Stroke, StrokeDash},
   style::{Angle, LineCap, LineJoin, Sides, SpacePair},
 };
@@ -15,7 +18,7 @@ fn nested_clips_only_keep_pixels_inside_the_canvas() {
   let clip = ClipNode {
     parent: None,
     transform: Affine::IDENTITY,
-    kind: ClipKind::Shape(FillShape::Rect(Size::new(4096.0, 4096.0))),
+    kind: ClipKind::Shape(Arc::new(FillShape::Rect(Size::new(4096.0, 4096.0)))),
     owner: 0..1,
   };
 

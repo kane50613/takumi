@@ -67,6 +67,13 @@ impl ComputedValue for BackgroundSize {
     }
   }
 
+  fn list_bytes(&self) -> usize {
+    match self {
+      Self::Explicit { width, height } => width.list_bytes() + height.list_bytes(),
+      Self::Cover | Self::Contain => 0,
+    }
+  }
+
   fn list_interpolation_strategy() -> ListInterpolationStrategy {
     ListInterpolationStrategy::RepeatToLcm
   }

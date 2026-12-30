@@ -1,0 +1,227 @@
+---
+title: Render user content
+description: Set up a service that renders HTML, templates and images that other people supply.
+---
+
+Takumi can render what other people write, such as the cards of a card editor or the preview of an email. It reads a document as data and runs none of its scripts, and the limits below apply without any setup. This page adds what a service may want around them.
+
+A document that ends the process is a bug. Please [report it](https://github.com/kane50613/takumi/issues/new/choose), or send it privately as [SECURITY.md](https://github.com/kane50613/takumi/blob/master/SECURITY.md) describes.
+
+## What Takumi limits
+
+| What                                            | Limit                                                                                                                                                                                                   | Past the limit                                                                            |
+| :---------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | :---------------------------------------------------------------------------------------- |
+| Nesting and layout                              | 512 levels, or 192 in WebAssembly, where nested tables stop sooner. 10,000 layout steps a page, plus 4,096 for each box.                                                                                | The render rejects.                                                                       |
+| Pixels to draw                                  | A 64-megapixel canvas. Layers, backgrounds, masks and filters draw 4 gigapixels a picture, and a blur or a convolution counts its pixels more than once. Nested SVG layers hold 256 megapixels at once. | The render rejects.                                                                       |
+| Source image                                    | 8,192 pixels a side and 64 megapixels. See [decode limits](/docs/images#decode-limits).                                                                                                                 | The image is left out.                                                                    |
+| Download                                        | 32 MiB and 30 seconds a file, and 256 MiB a render, with 16 files at a time. See [fetch limits](/docs/images#fetch-limits).                                                                             | The render rejects, or leaves the image out with `throwOnError: false`.                   |
+| Paint commands                                  | 4 million a document for SVGs, text and PDF clip paths together, counted at every use. One SVG takes up to 4 million, and 256 KiB of text.                                                              | The rest is left out, or that SVG is drawn empty, with a warning.                         |
+| Expanded elements and embedded images in an SVG | 100,000 instances and 32 MiB of images                                                                                                                                                                  | The rest of them are left out, with a warning.                                            |
+| Color glyphs                                    | 1 million path commands a glyph, and 67 million for all of them in a PDF or an SVG you render.                                                                                                          | The glyph is drawn in the text color, with a warning.                                     |
+| Animation frames                                | 1,024 frames and 256 megapixels a source, set with `imageLimits`. 1 million frames in your own render.                                                                                                  | A source ends early, or is left out if its first frame is past. Your own render rejects.  |
+| CSS that expands                                | 2 MiB of generated `content`, 16,384 parts in a nested selector, and 256 MiB of copied style lists such as `box-shadow`                                                                                 | The text or rule is left out, or later elements are drawn without styles, with a warning. |
+
+## Choose which addresses load
+
+A document names its own images and fonts, and your server downloads them. Only `http` and `https` URLs are downloaded, so a file path reads nothing from your disk. `allowUrl` narrows that to the hosts you name:
+
+```ts
+const images = {
+  allowUrl: (url: string) => {
+    const host = URL.parse(url)?.hostname ?? "";
+
+    return host === "images.example.com" || host === "cdn.jsdelivr.net";
+  },
+};
+```
+
+Emoji come from `cdn.jsdelivr.net`. Keep it in the list, or your fonts draw them.
+
+If documents may name any host, pass a `fetch` of your own that refuses private addresses:
+
+```ts
+import { lookup } from "node:dns/promises";
+import { BlockList } from "node:net";
+
+const privateRanges = new BlockList();
+for (const range of [
+  "0.0.0.0/8",
+  "10.0.0.0/8",
+  "100.64.0.0/10",
+  "127.0.0.0/8",
+  "169.254.0.0/16",
+  "172.16.0.0/12",
+  "192.168.0.0/16",
+  "::/127",
+  "fc00::/7",
+  "fe80::/10",
+]) {
+  const [address = "", prefix] = range.split("/");
+  privateRanges.addSubnet(address, Number(prefix), address.includes(":") ? "ipv6" : "ipv4");
+}
+
+export async function publicFetch(url: string, init?: RequestInit): Promise<Response> {
+  const host = new URL(url).hostname.replace(/^\[|\]$/g, "");
+  for (const { address, family } of await lookup(host, { all: true })) {
+    if (privateRanges.check(address, family === 6 ? "ipv6" : "ipv4")) {
+      throw new Error(`${host} has a private address`);
+    }
+  }
+  return fetch(url, init);
+}
+```
+
+Pass it as `images.fetch`, together with an `allowUrl`, even one that returns `true`. Takumi then follows redirects itself and sends each step through both. The check and the request look the name up separately, so a firewall or an egress proxy is the place to enforce the rule for every connection.
+
+## Limit the whole render
+
+The limits above each cover one thing. To also cap the time and memory of a whole render, draw in a child process. One heavy document then costs one picture, while the server keeps answering. A `signal` alone can't do this, because [a native draw that's already running still finishes](/docs/performance#share-one-renderer-between-requests).
+
+This example runs on Node.js 22.18 or later and on Bun. The child process draws one document at a time:
+
+```ts title="render-worker.ts"
+import { writeFileSync } from "node:fs";
+import { render } from "takumi-js";
+
+// On Linux, make the kernel end this process first when memory runs out.
+if (process.platform === "linux") {
+  writeFileSync("/proc/self/oom_score_adj", "1000");
+}
+
+const hosts = new Set(["images.example.com", "cdn.jsdelivr.net"]);
+
+process.on("message", async (html: string) => {
+  try {
+    const png = await render(html, {
+      width: 1200,
+      height: 630,
+      images: {
+        allowUrl: (url) => hosts.has(URL.parse(url)?.hostname ?? ""),
+        timeout: 3000,
+        maxBytes: 4 * 1024 * 1024,
+      },
+    });
+    process.send?.({ png });
+  } catch (error) {
+    process.send?.({ error: String(error) });
+  }
+});
+
+process.on("disconnect", () => process.exit());
+```
+
+The server's side ends the process after the time limit, or when it stops by itself. That request gets an error, and the next one starts a new process:
+
+```ts title="render-process.ts"
+import { type ChildProcess, fork } from "node:child_process";
+
+type Reply = { png: Uint8Array } | { error: string };
+
+export function renderProcess(
+  file: URL,
+  timeLimit = 10_000,
+): (html: string) => Promise<Uint8Array> {
+  let child: ChildProcess | undefined;
+  let queue: Promise<unknown> = Promise.resolve();
+
+  function start(): ChildProcess {
+    const started = fork(file, { serialization: "advanced" });
+    const forget = () => {
+      if (child === started) {
+        child = undefined;
+      }
+    };
+    started.on("exit", forget);
+    started.on("error", forget);
+    return started;
+  }
+
+  function send(html: string): Promise<Uint8Array> {
+    const current = (child ??= start());
+
+    return new Promise((resolve, reject) => {
+      const done = () => {
+        clearTimeout(timer);
+        current.off("message", answered).off("exit", ended).off("error", failed);
+      };
+      const failed = (error: Error) => {
+        done();
+        child = undefined;
+        current.kill("SIGKILL");
+        reject(error);
+      };
+      const answered = (reply: Reply) => {
+        done();
+        if ("png" in reply) {
+          resolve(reply.png);
+        } else {
+          reject(new Error(reply.error));
+        }
+      };
+      const ended = () => failed(new Error("The render process ended"));
+      const timer = setTimeout(
+        () => failed(new Error(`The render took over ${timeLimit} ms`)),
+        timeLimit,
+      );
+
+      current.on("message", answered).on("exit", ended).on("error", failed);
+      current.send(html);
+    });
+  }
+
+  // One document at a time, so that ending the process costs one picture.
+  return (html) => {
+    const result = queue.then(() => send(html));
+    queue = result.catch(() => {});
+    return result;
+  };
+}
+```
+
+```ts title="server.ts"
+import { createServer } from "node:http";
+import { renderProcess } from "./render-process.ts";
+
+const draw = renderProcess(new URL("./render-worker.ts", import.meta.url));
+
+createServer(async (request, response) => {
+  let html = "";
+  for await (const chunk of request.setEncoding("utf8")) {
+    html += chunk;
+    if (html.length > 100_000) {
+      response.writeHead(413).end();
+      return;
+    }
+  }
+
+  try {
+    const png = await draw(html);
+    response.writeHead(200, { "content-type": "image/png" }).end(png);
+  } catch (error) {
+    console.error(error);
+    response.writeHead(422).end("This document could not be drawn.");
+  }
+}).listen(3000);
+```
+
+The 10 seconds cover starting the process, downloads and drawing, so keep them longer than the download `timeout`. Requests wait their turn, and the time in the queue doesn't count. To draw several at once, call `renderProcess` several times and share the requests among them. For templates, send the data instead of HTML and build the JSX in the worker.
+
+## After a render process or module stops
+
+The example replaces a worker process that ended. A WebAssembly module whose call trapped rejects later calls with `Takumi's WebAssembly instance failed`. Reload the page or start a new Web Worker. On Cloudflare Workers, the module loads again when the platform starts a new isolate.
+
+## Cap the memory
+
+Set the memory limit where you run the server:
+
+| Where      | Setting                        | Note                                                                                                                                                                               |
+| :--------- | :----------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Docker     | `--memory 1g`                  | The worker in the example asks Linux to end it before the server.                                                                                                                  |
+| systemd    | `MemoryMax=1G`                 | Add `OOMPolicy=continue`, or systemd stops the whole service.                                                                                                                      |
+| Kubernetes | `resources.limits.memory: 1Gi` | On cgroup v2, the whole container restarts, server included, unless the kubelet sets [`singleProcessOOMKill`](https://kubernetes.io/blog/2026/10/06/kubernetes-cgroups-v2-shift/). |
+
+## Cloudflare Workers
+
+The platform already limits [the memory and CPU time](https://developers.cloudflare.com/workers/platform/limits/) of your Worker, so there is no child process to add. A request past either limit gets error 1102, `Worker exceeded resource limits`.
+
+To reuse downloads and decoded images in a long-running process, see [Caching](/docs/caching).

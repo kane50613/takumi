@@ -17,6 +17,7 @@ export const fontBackend = (): {
     cachedFonts: Mock<(key: string, _pin: boolean, _lease?: number) => HeldFamily[] | undefined>;
     cacheFontFile: Mock<(url: string, _data: ArrayBuffer | Uint8Array, _lease: number) => void>;
     cachedFontFile: Mock<(url: string, _lease: number) => boolean>;
+    nextFontFiles: Mock<(lease: number, failed: string[]) => string[]>;
     leaseFonts: Mock<() => number>;
     releaseFonts: Mock<(lease: number) => void>;
     dropFonts: Mock<(keys: string[]) => string[]>;
@@ -43,6 +44,7 @@ export const fontBackend = (): {
       files.add(url);
     }),
     cachedFontFile: mock((url: string, _lease: number) => files.has(url)),
+    nextFontFiles: mock((_lease: number, _failed: string[]): string[] => []),
     leaseFonts: mock(() => {
       leases.add(++next);
 

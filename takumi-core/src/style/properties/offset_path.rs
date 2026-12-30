@@ -1,7 +1,8 @@
 use crate::style::InterpolationContext;
-use std::fmt;
+use std::{cell::RefCell, fmt, rc::Rc};
 
 use cssparser::Parser;
+use rustc_hash::FxHashMap;
 
 use crate::{
   geometry::{PathCommand, Point, Rect, Size},
@@ -135,6 +136,14 @@ impl ComputedValue for OffsetPath {
   fn make_computed(&mut self, sizing: &SizingContext) {
     if let OffsetPath::Shape(shape) = self {
       shape.make_computed(sizing);
+    }
+  }
+
+  fn list_bytes(&self) -> usize {
+    match self {
+      Self::Shape(shape) => shape.list_bytes(),
+      Self::Ray(ray) => ray.position.list_bytes(),
+      Self::CoordBox(_) => 0,
     }
   }
 }
@@ -399,21 +408,54 @@ impl<'i> FromCss<'i> for OffsetShorthand {
   const VALID_TOKENS: &'static [&'static str] = OffsetPath::VALID_TOKENS;
 }
 
-/// Blink's `ComputedStyle::CalculatePointAndTangentOnPath`: the point `distance` along `path` and
-/// the direction there, wrapping around a closed path and clamped to an open one. `scale` takes the
-/// path into the box.
-fn sample_path(path: &Path, scale: f32, distance: &Length, zoom: f32) -> (Point<f32>, f32) {
-  let measure = PathMeasure::new(path);
-  let length = measure.length();
-  let distance = distance.used_px_unclamped(zoom, length * scale) / scale;
-  let distance = if path.is_last_contour_closed() && length > 0.0 {
-    distance.rem_euclid(length)
-  } else {
-    distance.clamp(0.0, length)
-  };
-  let (point, tangent) = measure.point_and_tangent_at_length(distance);
+/// The `path()` values the boxes of a render move along, each parsed and measured once.
+#[derive(Default)]
+pub(crate) struct MotionPaths(RefCell<FxHashMap<Box<str>, Option<Rc<MotionPath>>>>);
 
-  (point.scale(scale), tangent)
+impl MotionPaths {
+  /// The path `data` spells, none when it draws nothing.
+  fn measured(&self, data: &str) -> Option<Rc<MotionPath>> {
+    if let Some(path) = self.0.borrow().get(data) {
+      return path.clone();
+    }
+
+    let path =
+      PathCommand::build_path(&PathData::parse(data).0).map(|path| Rc::new(MotionPath::new(&path)));
+
+    self.0.borrow_mut().insert(data.into(), path.clone());
+    path
+  }
+}
+
+/// A path measured to sample points along it.
+struct MotionPath {
+  measure: PathMeasure,
+  closed: bool,
+}
+
+impl MotionPath {
+  fn new(path: &Path) -> Self {
+    Self {
+      measure: PathMeasure::new(path),
+      closed: path.is_last_contour_closed(),
+    }
+  }
+
+  /// Blink's `ComputedStyle::CalculatePointAndTangentOnPath`: the point `distance` along the path
+  /// and the direction there, wrapping around a closed path and clamped to an open one. `scale`
+  /// takes the path into the box.
+  fn sample(&self, scale: f32, distance: &Length, zoom: f32) -> (Point<f32>, f32) {
+    let length = self.measure.length();
+    let distance = distance.used_px_unclamped(zoom, length * scale) / scale;
+    let distance = if self.closed && length > 0.0 {
+      distance.rem_euclid(length)
+    } else {
+      distance.clamp(0.0, length)
+    };
+    let (point, tangent) = self.measure.point_and_tangent_at_length(distance);
+
+    (point.scale(scale), tangent)
+  }
 }
 
 /// The ray's 100% length, resolved against the box (Blink `CalculateRayPathLength`).
@@ -505,33 +547,29 @@ impl OffsetPath {
     offset_position: &OffsetPosition,
     zoom: f32,
     border_box: Size<f32>,
+    paths: &MotionPaths,
   ) -> Option<(Point<f32>, f32)> {
     match self {
       OffsetPath::Ray(ray) => Some(sample_ray(ray, distance, offset_position, zoom, border_box)),
-      OffsetPath::Shape(BasicShape::Path(shape)) => Some(sample_path(
-        &PathCommand::build_path(&PathData::parse(&shape.path).0)?,
-        zoom,
-        distance,
-        zoom,
-      )),
-      OffsetPath::Shape(shape) => Some(sample_path(
-        &PathCommand::build_path(&shape.path_commands(zoom, border_box))?,
-        1.0,
-        distance,
-        zoom,
-      )),
+      OffsetPath::Shape(BasicShape::Path(shape)) => {
+        Some(paths.measured(&shape.path)?.sample(zoom, distance, zoom))
+      }
+      OffsetPath::Shape(shape) => {
+        let path = PathCommand::build_path(&shape.path_commands(zoom, border_box))?;
+
+        Some(MotionPath::new(&path).sample(1.0, distance, zoom))
+      }
       // Every coord box falls back to the available border box.
-      OffsetPath::CoordBox(_) => Some(sample_path(
-        &Path::from_rect(Rect::from_xywh(
+      OffsetPath::CoordBox(_) => {
+        let path = Path::from_rect(Rect::from_xywh(
           0.0,
           0.0,
           border_box.width,
           border_box.height,
-        )?),
-        1.0,
-        distance,
-        zoom,
-      )),
+        )?);
+
+        Some(MotionPath::new(&path).sample(1.0, distance, zoom))
+      }
     }
   }
 }
@@ -590,7 +628,13 @@ mod tests {
 
     OffsetPath::from_css_str(path)
       .unwrap()
-      .sample(&distance, &OffsetPosition::Normal, 1.0, size)
+      .sample(
+        &distance,
+        &OffsetPosition::Normal,
+        1.0,
+        size,
+        &MotionPaths::default(),
+      )
       .unwrap()
       .0
   }
@@ -667,6 +711,7 @@ mod tests {
         &OffsetPosition::Normal,
         1.0,
         size,
+        &MotionPaths::default(),
       )
       .unwrap();
 
@@ -689,6 +734,7 @@ mod tests {
         &OffsetPosition::Normal,
         1.0,
         size,
+        &MotionPaths::default(),
       )
       .unwrap();
     assert!((point.x - 100.0).abs() < 0.5, "x = {}", point.x);
@@ -708,6 +754,7 @@ mod tests {
         &OffsetPosition::Normal,
         2.0,
         size,
+        &MotionPaths::default(),
       )
       .unwrap();
 
@@ -725,7 +772,13 @@ mod tests {
 
     // Start at center (100, 100); 0deg points up, so distance moves -y.
     let (point, _) = path
-      .sample(&Length::Px(50.0), &OffsetPosition::Normal, 1.0, size)
+      .sample(
+        &Length::Px(50.0),
+        &OffsetPosition::Normal,
+        1.0,
+        size,
+        &MotionPaths::default(),
+      )
       .unwrap();
 
     assert!((point.x - 100.0).abs() < 0.5, "x = {}", point.x);
@@ -742,10 +795,27 @@ mod tests {
 
     // Start at (0,0); 90deg points right, so distance moves +x.
     let (point, _) = path
-      .sample(&Length::Px(30.0), &OffsetPosition::Normal, 1.0, size)
+      .sample(
+        &Length::Px(30.0),
+        &OffsetPosition::Normal,
+        1.0,
+        size,
+        &MotionPaths::default(),
+      )
       .unwrap();
 
     assert!((point.x - 30.0).abs() < 0.5, "x = {}", point.x);
     assert!(point.y.abs() < 0.5, "y = {}", point.y);
+  }
+
+  /// Boxes that name the same path measure it once.
+  #[test]
+  fn boxes_on_one_path_share_its_measure() {
+    let paths = MotionPaths::default();
+    let first = paths.measured("M0 0L10 0").unwrap();
+
+    assert!(Rc::ptr_eq(&first, &paths.measured("M0 0L10 0").unwrap()));
+    assert!(!Rc::ptr_eq(&first, &paths.measured("M0 0L20 0").unwrap()));
+    assert!(paths.measured("").is_none());
   }
 }

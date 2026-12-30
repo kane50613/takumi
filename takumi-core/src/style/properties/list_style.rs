@@ -56,6 +56,14 @@ impl ComputedValue for ListStyleImage {
       Arc::make_mut(image).make_computed(sizing);
     }
   }
+
+  fn list_bytes(&self) -> usize {
+    self
+      .0
+      .as_ref()
+      .filter(|image| Arc::strong_count(image) == 1)
+      .map_or(0, |image| size_of::<BackgroundImage>() + image.list_bytes())
+  }
 }
 
 impl<'i> FromCss<'i> for ListStyleImage {
@@ -227,7 +235,11 @@ impl ListStyleType {
   }
 }
 
-impl ComputedValue for ListStyleType {}
+impl ComputedValue for ListStyleType {
+  fn list_bytes(&self) -> usize {
+    0
+  }
+}
 
 const LIST_STYLE_TYPE_TOKENS: &[&str] = &[
   "none",

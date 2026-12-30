@@ -42,7 +42,11 @@ impl SvgResource {
   }
 }
 
-impl ComputedValue for SvgResource {}
+impl ComputedValue for SvgResource {
+  fn list_bytes(&self) -> usize {
+    0
+  }
+}
 
 impl<'i> FromCss<'i> for SvgResource {
   fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
@@ -91,6 +95,10 @@ impl ComputedValue for SvgPaint {
     if let SvgPaint::Color(color) | SvgPaint::Url(_, Some(color)) = self {
       color.make_computed(sizing);
     }
+  }
+
+  fn list_bytes(&self) -> usize {
+    0
   }
 
   fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
@@ -182,6 +190,10 @@ impl StrokeDasharray {
 impl ComputedValue for StrokeDasharray {
   fn make_computed(&mut self, sizing: &SizingContext) {
     self.0.make_computed(sizing);
+  }
+
+  fn list_bytes(&self) -> usize {
+    self.0.list_bytes()
   }
 
   /// Repeats both lists to their least common multiple, as Blink's `CSSLengthListInterpolationType`.
@@ -726,6 +738,10 @@ impl SvgPath {
 }
 
 impl ComputedValue for SvgPath {
+  fn list_bytes(&self) -> usize {
+    0
+  }
+
   /// Interpolates the absolute commands the path normalizes to, where Blink interpolates the
   /// authored segments, so arcs, which become cubics here, differ.
   fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {

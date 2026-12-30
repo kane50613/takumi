@@ -3,7 +3,7 @@
 use serde::Serialize;
 use takumi_core::{
   geometry::{Point, Rect, Size},
-  paint_property::{ClipId, ClipKind, PropertyTrees},
+  paint_property::{ClipId, PropertyTrees},
   painter::{FillShape, LineItem},
   scene::{NodePaint, SceneView},
 };
@@ -165,7 +165,7 @@ impl PageRects<'_> {
     while let Some(id) = clip {
       let node = properties.clip(id);
       clip = node.parent;
-      if let ClipKind::Shape(shape) | ClipKind::ClipPath(shape) = &node.kind {
+      if let Some(shape) = node.kind.shape() {
         rect = overlap(&rect, &shape_bounds(shape)?.transformed(node.transform)?)?;
         if node.transform.only_translation()
           && let Some((top, bottom)) = vertical_extent(shape)

@@ -22,7 +22,14 @@ pub enum GridPlacement {
   NamedSpan(u16, String),
 }
 
-impl ComputedValue for GridPlacement {}
+impl ComputedValue for GridPlacement {
+  fn list_bytes(&self) -> usize {
+    match self {
+      Self::Named(name) | Self::NamedLine(_, name) | Self::NamedSpan(_, name) => name.len(),
+      Self::Auto | Self::Span(_) | Self::Line(_) => 0,
+    }
+  }
+}
 
 impl Default for GridPlacement {
   fn default() -> Self {

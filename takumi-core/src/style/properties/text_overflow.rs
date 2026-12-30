@@ -17,7 +17,14 @@ pub enum TextOverflow {
   Custom(String),
 }
 
-impl ComputedValue for TextOverflow {}
+impl ComputedValue for TextOverflow {
+  fn list_bytes(&self) -> usize {
+    match self {
+      Self::Custom(text) => text.len(),
+      Self::Clip | Self::Ellipsis => 0,
+    }
+  }
+}
 
 impl<'i> FromCss<'i> for TextOverflow {
   fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {

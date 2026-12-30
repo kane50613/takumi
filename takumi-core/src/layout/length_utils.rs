@@ -313,7 +313,9 @@ impl<'a> LengthResolver<'a> {
     fit_content_mode: FitContentMode,
   ) -> Option<LayoutUnit> {
     let takes_max_size = match length {
-      LayoutLength::MinIntrinsic => return Some(min_max_sizes(SizeType::Intrinsic).sizes.min_size),
+      LayoutLength::MinIntrinsic => {
+        return Some(min_max_sizes(SizeType::MinIntrinsic).sizes.min_size);
+      }
       LayoutLength::FitContent => {
         if let Some(size) = self.stretch_size(Axis::Inline) {
           let sizes = min_max_sizes(SizeType::Content).sizes;
@@ -484,7 +486,7 @@ impl<'a> LengthResolver<'a> {
 
     // Tables can't shrink below their min-intrinsic size.
     if self.style.display.is_table() {
-      sizes.encompass(min_max_sizes(SizeType::Intrinsic).sizes.min_size);
+      sizes.encompass(min_max_sizes(SizeType::MinIntrinsic).sizes.min_size);
     }
 
     sizes.max_size = sizes.max_size.max(sizes.min_size);
@@ -581,7 +583,7 @@ impl<'a> LengthResolver<'a> {
       && length.is_content_or_intrinsic();
     let mut block_size = |size_type| match size_type {
       SizeType::Content => ratio_block_size.or(intrinsic_size),
-      SizeType::Intrinsic => intrinsic_size,
+      SizeType::Intrinsic | SizeType::MinIntrinsic => intrinsic_size,
     };
     let extent = self.resolve_main_block_length(length, &mut block_size)?;
     let mut min_max = self.min_max_block_sizes(

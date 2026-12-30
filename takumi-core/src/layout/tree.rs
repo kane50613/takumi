@@ -6,9 +6,9 @@ mod style_resolver;
 #[cfg(test)]
 mod tests;
 
-use std::rc::Rc;
 #[cfg(feature = "fragmentation")]
-use std::{mem::take, num::NonZeroUsize};
+use std::num::NonZeroUsize;
+use std::rc::Rc;
 
 use rustc_hash::FxHashMap;
 
@@ -20,6 +20,7 @@ use crate::layout::{
 };
 
 use crate::{
+  budget::Budget,
   geometry::{AvailableSpace, Point, Size},
   layout::{
     constraint_space::CacheSlot,
@@ -40,6 +41,8 @@ use crate::{
 };
 
 pub(crate) use boxes::BoxFlags;
+#[cfg(test)]
+pub(crate) use boxes::HOLDS_ASKED;
 pub use boxes::{BoxId, BoxRef, Boxes, LayoutBox, NodeOrigin};
 pub use draft::{BoxBuilder, DraftId};
 pub(in crate::layout) use results::LayoutResultNode;
@@ -54,6 +57,7 @@ pub struct LayoutTree<'r> {
   #[cfg(feature = "fragmentation")]
   pub(super) pending: PendingBoxes,
   boxes: &'r Boxes,
+  work: Budget,
   /// What layout keeps of each box.
   nodes: Vec<LayoutInput<'r>>,
   /// Each table's column constraints, measured on its first layout.
@@ -85,6 +89,8 @@ pub(crate) struct LayoutInput<'r> {
   pub(crate) cache: LayoutCache,
   /// What a grid keeps across its layouts, as Blink's `LayoutGrid`.
   pub(crate) layout_grid: Option<Box<GridCache>>,
+  #[cfg(feature = "fragmentation")]
+  measured: bool,
   /// The pages laid out when its last fragment was placed, none while it has fragments to come
   /// or when the layout does not release.
   #[cfg(feature = "fragmentation")]
@@ -100,6 +106,9 @@ impl LayoutTree<'_> {
 
   /// Stamps what the page being laid out logs with `laid`, the pages laid out once it is.
   pub(crate) fn begin_page(&mut self, laid: usize) {
+    if laid > 1 {
+      self.work = Budget::layout(self.boxes.len());
+    }
     if let Some(releases) = &mut self.releases {
       releases.begin_page(laid);
     }
@@ -169,12 +178,9 @@ impl LayoutTree<'_> {
 
   /// Drops the measures and inline items of the noted boxes that layout neither placed nor runs.
   fn release_unplaced(&mut self) {
-    let mut measured = take(&mut self.measured);
-
-    measured.sort_unstable();
-    measured.dedup();
-    for node in measured {
+    for node in self.measured.drain(..) {
       let state = &mut self.nodes[usize::from(node)];
+      state.measured = false;
 
       if !self.results.node(node).fragments.is_empty() || self.running.contains(&node) {
         continue;
@@ -189,11 +195,15 @@ impl LayoutTree<'_> {
   /// Notes that `node` measured or prepared its inline items.
   pub(crate) fn note_measured(&mut self, node: BoxId) {
     if self.releases.is_some() {
-      self.measured.push(node);
+      let state = self.node_state_mut(node);
+      if !state.measured {
+        state.measured = true;
+        self.measured.push(node);
+      }
     }
   }
 
-  /// Runs `release_unplaced` once a batch of boxes is noted, as one page can measure a whole table.
+  /// Runs `release_unplaced` once a batch of distinct boxes is noted, as one page can measure a whole table.
   pub(crate) fn release_unplaced_batch(&mut self) {
     const BATCH: usize = 4096;
 
@@ -235,17 +245,34 @@ impl<'r> LayoutTree<'r> {
   #[cfg(target_family = "wasm")]
   pub(in crate::layout) const MAX_LAYOUT_DEPTH: usize = 256;
 
+  #[cfg(all(test, feature = "html", feature = "fragmentation"))]
+  pub(in crate::layout) fn layout_calls(&self) -> u64 {
+    Budget::layout(self.boxes.len()).remaining().unwrap() - self.work.remaining().unwrap()
+  }
+
+  /// Each container query pass gets its own tree. Each page can lay out the same ancestors.
+  pub(in crate::layout) fn begin_layout_call(&mut self) -> bool {
+    if self.work.spend(1).is_err() {
+      self.results.work_exhausted = true;
+    }
+    !self.results.work_exhausted
+  }
+
   /// The boxes `boxes` lists, none laid out yet.
   pub fn new(boxes: &'r Boxes) -> Self {
     let len = boxes.len();
     let mut nodes = Vec::new();
-    let mut results = LayoutResults::default();
+    let mut results = LayoutResults {
+      work_exhausted: boxes.query_exhausted,
+      ..LayoutResults::default()
+    };
 
     nodes.resize_with(len, LayoutInput::default);
     results.nodes.resize_with(len, LayoutResultNode::default);
     Self {
       results,
       boxes,
+      work: Budget::layout(len),
       nodes,
       table_columns: FxHashMap::default(),
       running: Vec::new(),

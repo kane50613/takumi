@@ -29,7 +29,7 @@ pub(super) use text_path::TextPathShape;
 
 pub(in crate::svg::layout) struct PositionLists {
   axes: [Box<[Length]>; 4],
-  angles: Vec<f32>,
+  angles: Rc<[f32]>,
 }
 
 fn lengths(value: &str) -> Option<Box<[Length]>> {

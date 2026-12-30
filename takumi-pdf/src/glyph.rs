@@ -384,6 +384,18 @@ impl GlyphRun<'_> {
     }
   }
 
+  /// Separates the color glyphs, whose shadows use their alpha alone.
+  pub(crate) fn silhouettes<'r>(
+    &mut self,
+    run: &'r TextFragment<'_>,
+    surface: &Surface,
+  ) -> ColorGlyphs<'r> {
+    self
+      .glyphs
+      .retain(|glyph| !ColorGlyphs::contains(run, glyph.id));
+    ColorGlyphs::of(run, self.origin, &surface.sc.color_budget)
+  }
+
   /// Draws the run as a blurred shadow. Each band spreads the glyphs by stroking them, `spread`
   /// wider, inside a group of the band's opacity so the fill and stroke, and neighbouring glyphs,
   /// don't stack where they overlap.

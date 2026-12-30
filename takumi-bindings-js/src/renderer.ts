@@ -3,10 +3,13 @@ import {
   asView,
   createFontKey,
   defaultStore,
+  type DownloadTotal,
   extractFontBuffer,
   faceKey,
   fetchImagesSettled,
   isBuffer,
+  mayUse,
+  sourceUrlOf,
   type SharedFamily as RegisteredFamilyLike,
   type SharedFontLoader as FontLoader,
   toLoader,
@@ -40,6 +43,8 @@ export type Awaitable<T> = T | Promise<T>;
  * @internal
  */
 export type FontScope = {
+  /** The lease holding the font lookups for this read. */
+  loading?: number;
   /** The keys of the render's `fonts` list, in order, which scope it to the fonts it lists. */
   listed?: string[];
   /** The `@font-face` files and optional fonts that failed to load, which the render moves on from. */
@@ -52,8 +57,16 @@ export type FontScope = {
  *
  * @internal
  */
-export function fontScope(listed: string[] | undefined, failed: string[]): FontScope {
-  return { ...(listed ? { listed } : {}), ...(failed.length > 0 ? { failed } : {}) };
+export function fontScope(
+  listed: string[] | undefined,
+  failed: string[],
+  loading?: number,
+): FontScope {
+  return {
+    ...(loading === undefined ? {} : { loading }),
+    ...(listed ? { listed } : {}),
+    ...(failed.length > 0 ? { failed } : {}),
+  };
 }
 
 /**
@@ -78,6 +91,7 @@ export type FontBackend<TFamily extends RegisteredFamilyLike> = {
   cacheFontFile(url: string, data: Uint8Array, lease: number): Awaitable<void>;
   /** Whether the backend holds the `@font-face` file `url`, leasing it to `lease` when it does. */
   cachedFontFile(url: string, lease: number): boolean;
+  nextFontFiles(lease: number, failed: string[]): string[];
   /** Opens a set of leases, which keeps the files a render uses from eviction until `releaseFonts`. */
   leaseFonts(): number;
   /** Releases the leases `leaseFonts` opened, so the backend can evict their files. */
@@ -89,6 +103,8 @@ export type FontBackend<TFamily extends RegisteredFamilyLike> = {
 /** How {@link FontRegistry.resolveResources} loads and hands over fonts. */
 type ResolveOptions = WarningOptions & {
   fonts?: FontLoader[];
+  /** Which URLs the render may use fonts from. */
+  allowUrl?: FetchOptions["allowUrl"];
   /** The font stack, which wins over the families of `fonts`. */
   fontFamilies?: string[];
   /** The fonts join the renderer's registered fallback chain instead of naming the render's families. */
@@ -115,7 +131,7 @@ export type ResolvedResources = {
  *
  * @internal
  */
-export type FontFetch = FetchOptions & { fetchCache?: ImageFetchCache };
+export type FontFetch = FetchOptions & { fetchCache?: ImageFetchCache; total?: DownloadTotal };
 
 /**
  * How a render loads fonts: leased to `lease`, adding the key or URL of each optional font and
@@ -123,7 +139,11 @@ export type FontFetch = FetchOptions & { fetchCache?: ImageFetchCache };
  *
  * @internal
  */
-export type FontLoad = WarningOptions & { lease: number; failed: string[] };
+export type FontLoad = WarningOptions & {
+  lease: number;
+  failed: string[];
+  allowUrl?: FetchOptions["allowUrl"];
+};
 
 /**
  * The store a render's downloads go through. A caller's own `fetch` may send its credentials, so
@@ -138,9 +158,79 @@ export function downloadStore(
 }
 
 /**
+ * Where the downloaded fonts a backend keeps came from. A backend can hold a font before the call
+ * that hands it over settles, so its source counts from before that call.
+ */
+class FontSources {
+  private readonly kept = new Map<string, string>();
+  /** The sources being handed over, beside the kept one a backend may still hold. */
+  private readonly pending = new Map<string, string[]>();
+
+  /** Hands the font under `key` to a backend with `hand`, its bytes downloaded from `url`. */
+  async handOver<T>(key: string, url: string | undefined, hand: () => Awaitable<T>): Promise<T> {
+    if (url !== undefined) {
+      this.pending.set(key, [...(this.pending.get(key) ?? []), url]);
+    }
+
+    try {
+      const result = await hand();
+
+      if (url === undefined) {
+        this.kept.delete(key);
+      } else {
+        this.kept.set(key, url);
+      }
+
+      return result;
+    } finally {
+      this.settle(key, url);
+    }
+  }
+
+  private settle(key: string, url: string | undefined): void {
+    const urls = this.pending.get(key);
+
+    if (url === undefined || !urls) {
+      return;
+    }
+
+    urls.splice(urls.indexOf(url), 1);
+
+    if (urls.length === 0) {
+      this.pending.delete(key);
+    }
+  }
+
+  has(key: string): boolean {
+    return this.kept.has(key) || this.pending.has(key);
+  }
+
+  mayUse(key: string, allowUrl: FetchOptions["allowUrl"]): boolean {
+    return (
+      mayUse(this.kept.get(key), allowUrl) &&
+      (this.pending.get(key) ?? []).every((url) => mayUse(url, allowUrl))
+    );
+  }
+
+  /** The keys `allowUrl` refuses. */
+  refused(allowUrl: FetchOptions["allowUrl"]): string[] {
+    return [...new Set([...this.kept.keys(), ...this.pending.keys()])].filter(
+      (key) => !this.mayUse(key, allowUrl),
+    );
+  }
+
+  /** Forgets the kept source of `key`, whose font the backend no longer holds for it alone. */
+  forget(key: string): void {
+    this.kept.delete(key);
+  }
+}
+
+/**
  * Font registration shared by every backend: asks the backend whether it still holds a font before
  * loading it, loads a font once however many renders ask for it at the same time, and turns a set
- * of {@link FontLoader}s into the `fontFamilies` the binding expects. The backend keeps the fonts and evicts them; this keeps no record of its own.
+ * of {@link FontLoader}s into the `fontFamilies` the binding expects. The backend keeps the fonts and
+ * evicts them; this records only where the downloaded ones came from, and hands out none that a
+ * render's `allowUrl` refuses.
  * @internal
  */
 export class FontRegistry<TFamily extends RegisteredFamilyLike> {
@@ -153,6 +243,10 @@ export class FontRegistry<TFamily extends RegisteredFamilyLike> {
   private readonly unkept = new Set<string>();
   /** The leases `leased` holds open. */
   private readonly open = new Set<number>();
+  /** The URL each downloaded font the backend keeps came from, by its key. */
+  private readonly fontSources = new FontSources();
+  /** The same for `@font-face` files, by the URL their rule names. */
+  private readonly fileSources = new FontSources();
 
   constructor(private readonly backend: FontBackend<TFamily>) {}
 
@@ -160,14 +254,23 @@ export class FontRegistry<TFamily extends RegisteredFamilyLike> {
    * Registers one font unless the backend still holds it, its file leased to the render that
    * `lease` names. Without a lease, as `registerFont` registers, it is never evicted.
    */
-  async register(font: FontLoader, lease?: number): Promise<TFamily[]> {
+  async register(
+    font: FontLoader,
+    lease?: number,
+    allowUrl?: FetchOptions["allowUrl"],
+  ): Promise<TFamily[]> {
     const loader = toLoader(font);
     const key = this.keyOf(loader);
     const pinned = lease === undefined;
     const keeps = pinned || isBuffer(loader) || loader.cache !== "none";
-    const held = this.backend.cachedFonts(key, pinned, lease);
+    const held = this.held(key, pinned, lease, allowUrl);
 
     if (held) {
+      // `registerFont` puts the font in every render's reach.
+      if (pinned) {
+        this.fontSources.forget(key);
+      }
+
       if (keeps) {
         this.keep(key);
       }
@@ -179,7 +282,7 @@ export class FontRegistry<TFamily extends RegisteredFamilyLike> {
 
     if (pending) {
       // The render loading it leases its file until that render settles, after this continues.
-      return pending.then(() => this.register(loader, lease));
+      return pending.then(() => this.register(loader, lease, allowUrl));
     }
 
     const load = Promise.resolve(extractFontBuffer(loader))
@@ -187,9 +290,11 @@ export class FontRegistry<TFamily extends RegisteredFamilyLike> {
         const view = asView(data);
         const input = isBuffer(loader) ? view : { ...loader, data: view };
 
-        return lease === undefined
-          ? this.backend.registerFont(input, key)
-          : this.backend.cacheFont(input, key, lease);
+        return this.fontSources.handOver(key, pinned ? undefined : sourceUrlOf(data), () =>
+          lease === undefined
+            ? this.backend.registerFont(input, key)
+            : this.backend.cacheFont(input, key, lease),
+        );
       })
       .then((families) => {
         if (keeps) {
@@ -213,11 +318,26 @@ export class FontRegistry<TFamily extends RegisteredFamilyLike> {
     return load;
   }
 
+  /**
+   * The families of the font the backend holds under `key`, none when it holds none or `allowUrl`
+   * refuses where it came from. A render gets kept fonts only from here and {@link leaseFontFiles}.
+   */
+  private held(
+    key: string,
+    pin: boolean,
+    lease: number | undefined,
+    allowUrl: FetchOptions["allowUrl"],
+  ): TFamily[] | undefined {
+    const families = this.backend.cachedFonts(key, pin, lease);
+
+    return families && this.fontSources.mayUse(key, allowUrl) ? families : undefined;
+  }
+
   /** Loads each of `fonts` the backend does not hold under `load`, and returns whether any was loaded. */
   async cache(fonts: FontLoader[], load: FontLoad): Promise<boolean> {
     const loaders = fonts
       .map((font) => toLoader(font))
-      .filter((loader) => !this.backend.cachedFonts(this.keyOf(loader), false, load.lease));
+      .filter((loader) => !this.held(this.keyOf(loader), false, load.lease, load.allowUrl));
 
     await Promise.all(loaders.map((loader) => this.admit(loader, load)));
 
@@ -227,7 +347,7 @@ export class FontRegistry<TFamily extends RegisteredFamilyLike> {
   /** {@link register} for a render's `fonts` list, adding an optional font that fails to `load` instead of rejecting. */
   private async admit(loader: Exclude<FontLoader, string>, load: FontLoad): Promise<TFamily[]> {
     try {
-      return await this.register(loader, load.lease);
+      return await this.register(loader, load.lease, load.allowUrl);
     } catch (error) {
       if (isBuffer(loader) || !loader.optional) {
         throw error;
@@ -306,6 +426,7 @@ export class FontRegistry<TFamily extends RegisteredFamilyLike> {
     for (const key of this.backend.dropFonts([...this.unkept])) {
       this.transient.delete(key);
       this.unkept.delete(key);
+      this.fontSources.forget(key);
     }
   }
 
@@ -382,9 +503,25 @@ export class FontRegistry<TFamily extends RegisteredFamilyLike> {
     return assigned;
   }
 
-  /** Leases each of the `@font-face` files `urls` the backend still holds to `lease`, returning the others. */
-  leaseFontFiles(urls: string[], lease: number): string[] {
-    return urls.filter((url) => !this.backend.cachedFontFile(url, lease));
+  /**
+   * The kept `@font-face` files `allowUrl` refuses. A binding draws with every file it holds, so a
+   * render marks these as failed.
+   */
+  refusedFiles(allowUrl: FetchOptions["allowUrl"]): string[] {
+    return this.fileSources.refused(allowUrl);
+  }
+
+  /** Leases each of the `@font-face` files `urls` the render may use to it, returning the others. */
+  leaseFontFiles(urls: string[], load: Pick<FontLoad, "lease" | "allowUrl">): string[] {
+    return urls.filter(
+      (url) =>
+        !this.backend.cachedFontFile(url, load.lease) ||
+        !this.fileSources.mayUse(url, load.allowUrl),
+    );
+  }
+
+  nextFontFiles(lease: number, failed: string[]): string[] {
+    return this.backend.nextFontFiles(lease, failed);
   }
 
   /** Fetches the `@font-face` files `urls` with `fetch` and loads each under `load`, adding the ones that fail to it, which it also returns. */
@@ -405,7 +542,9 @@ export class FontRegistry<TFamily extends RegisteredFamilyLike> {
         }
 
         try {
-          await this.backend.cacheFontFile(url, asView(data), load.lease);
+          await this.fileSources.handOver(url, sourceUrlOf(data), () =>
+            this.backend.cacheFontFile(url, asView(data), load.lease),
+          );
 
           return [];
         } catch (error) {
@@ -429,11 +568,11 @@ export class FontRegistry<TFamily extends RegisteredFamilyLike> {
    * what `use` returns settles.
    */
   async resolveResources<T>(
-    { fonts, fontFamilies, implicitFamilies, holdFiles, onWarning }: ResolveOptions,
+    { fonts, fontFamilies, implicitFamilies, holdFiles, onWarning, allowUrl }: ResolveOptions,
     use: (resources: ResolvedResources) => Awaitable<T>,
   ): Promise<T> {
     return this.leased(async (lease) => {
-      const load: FontLoad = { lease, failed: [], onWarning };
+      const load: FontLoad = { lease, failed: [], onWarning, allowUrl };
       const loaders = fonts?.map((font) => toLoader(font)) ?? [];
       const families = await Promise.all(loaders.map((loader) => this.admit(loader, load)));
       const failed = [...load.failed, ...((await holdFiles?.(lease)) ?? [])];
@@ -444,7 +583,10 @@ export class FontRegistry<TFamily extends RegisteredFamilyLike> {
 
       return use({
         fontFamilies: fontFamilies ?? registered,
-        listed: loaders.map((loader) => this.keyOf(loader)),
+        // A failed font the backend holds for another render stays out of this one.
+        listed: loaders
+          .map((loader) => this.keyOf(loader))
+          .filter((key) => !load.failed.includes(key) || !this.fontSources.has(key)),
         failed,
       });
     });

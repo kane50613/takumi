@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { prepareSource, readSource, renderPrepared } from "../src/prepared";
 import type { ListedFont, PrepareExtras } from "../src/prepared";
-import type { FontLoader, FontScope } from "../src/renderer";
+import { type FontLoader, FontRegistry, type FontScope } from "../src/renderer";
 import { fontFromUrl, googleFonts, type Node } from "@takumi-rs/helpers";
 import { fontBackend } from "./font-backend";
 
@@ -304,9 +304,71 @@ describe("@font-face files", () => {
 
 describe("@font-face rules with several sources", () => {
   const url = (name: string) => `https://fonts.test/${name}.woff2`;
+  test("concurrent reads resume only their own downloads", async () => {
+    const { fonts, backend, leases } = fontBackend();
+    const owner = new Map<number, string>();
+    const fetch = async () => new Response(null, { status: 404 });
+    backend.nextFontFiles.mockImplementation((lease, failed) => {
+      const name = owner.get(lease);
+      if (!name) {
+        throw new Error("Unknown lease");
+      }
+      return failed.includes(url(name)) ? [url(name + "-next")] : [];
+    });
+    await Promise.all(
+      ["left", "right"].map(async (name) => {
+        const read = mock(({ fontScope: { loading, failed } }: { fontScope: FontScope }) => {
+          if (loading === undefined) {
+            throw new Error("Missing lease");
+          }
+          owner.set(loading, name);
+          return {
+            images: [],
+            fonts: [],
+            moreFontFiles: true,
+            fontFiles: failed ? [] : [url(name)],
+          };
+        });
+        const warnings: string[] = [];
+        await prepareSource(
+          fonts,
+          textNode(name),
+          {},
+          { images: { fetch }, onWarning: (warning) => warnings.push(warning.message) },
+          read,
+        );
+        expect(read).toHaveBeenCalledTimes(2);
+        expect(read.mock.calls[1]?.[0].fontScope.failed).toEqual([url(name), url(name + "-next")]);
+      }),
+    );
+    expect(owner.size).toBe(2);
+    expect(leases.size).toBe(0);
+  });
+
+  test("aborting a download releases the pending lookups", async () => {
+    const { fonts, backend, leases } = fontBackend();
+    const controller = new AbortController();
+    const fetch = async () => {
+      controller.abort();
+      return new Response(null, { status: 404 });
+    };
+    const read = () => ({ images: [], fonts: [], fontFiles: [url("abort")] });
+    await expect(
+      prepareSource(
+        fonts,
+        textNode("a"),
+        {},
+        { images: { fetch }, signal: controller.signal },
+        read,
+      ),
+    ).rejects.toThrow();
+    expect(backend.nextFontFiles).not.toHaveBeenCalled();
+    expect(leases.size).toBe(0);
+  });
 
   test("reach the one that loads without another read for each that fails", async () => {
-    const { fonts, files } = fontBackend();
+    const { fonts, files, backend } = fontBackend();
+    backend.nextFontFiles.mockReturnValueOnce([url("c")]).mockReturnValueOnce([url("good")]);
     const requested: string[] = [];
     const fetch = async (input: string | URL | Request) => {
       requested.push(String(input));
@@ -318,6 +380,7 @@ describe("@font-face rules with several sources", () => {
     const reads = mock(({ fontScope: { failed = [] } }: { fontScope: FontScope }) => ({
       images: [],
       fonts: [],
+      moreFontFiles: true,
       fontFiles: failed.length > 0 ? [] : [url("a"), url("b")],
       fontFileSources: [
         [url("a"), url("c"), url("good"), url("unused")],
@@ -352,6 +415,7 @@ describe("@font-face files a prepared render loaded", () => {
     const { fonts, backend, leases } = fontBackend();
     const fetch = mock(async () => new Response(bytes()));
     const prepared = await prepare(fonts, fetch);
+    expect(backend.nextFontFiles).not.toHaveBeenCalled();
     let leased: number[] = [];
 
     await renderPrepared(fonts, prepared, {}, () => {
@@ -1153,4 +1217,145 @@ test("a font request takes the download options of `images` and nothing else", a
   expect(fetch).toHaveBeenCalledTimes(1);
   expect(fetch.mock.calls[0]?.[1]?.method).toBeUndefined();
   expect(fetch.mock.calls[0]?.[1]?.body).toBeUndefined();
+});
+
+describe("a kept font and allowUrl", () => {
+  const address = "https://owner.invalid/private.ttf";
+  const node = textNode("a");
+  const refuse = () => false;
+
+  test("an @font-face file another render loaded is left out of a render that refuses it", async () => {
+    const { backend, fonts } = fontBackend();
+    const fetch = mock(async () => new Response(bytes()));
+    /** Reads a source that draws `address` until it fails, and returns the files that failed. */
+    const draw = async (allowUrl?: (url: string) => boolean) => {
+      let failed: string[] = [];
+
+      await prepareSource(fonts, node, {}, { images: { fetch, allowUrl } }, (request) => {
+        failed = request.fontScope?.failed ?? [];
+
+        const files = failed.includes(address) ? [] : [address];
+
+        return backend.cachedFontFile(address, 0)
+          ? { images: [], fonts: [], loadedFontFiles: files }
+          : { images: [], fonts: [], fontFiles: files };
+      });
+
+      return failed;
+    };
+
+    await draw();
+
+    expect(await draw(refuse)).toEqual([address]);
+    expect(await draw()).toEqual([]);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  test("a render that reads no files goes without the kept ones it refuses", async () => {
+    const { fonts } = fontBackend();
+    const fetch = mock(async () => new Response(bytes()));
+    const failedOf = async (allowUrl?: (url: string) => boolean) =>
+      renderPrepared(
+        fonts,
+        await readSource(fonts, node, {}, { images: { allowUrl } }, () => ({
+          images: [],
+          fonts: [],
+        })),
+        {},
+        (_source, options) => options.fontScope?.failed ?? [],
+      );
+
+    await prepareSource(fonts, node, {}, { images: { fetch } }, () => ({
+      images: [],
+      fonts: [],
+      fontFiles: [address],
+    }));
+
+    expect(await failedOf(refuse)).toEqual([address]);
+    expect(await failedOf()).toEqual([]);
+  });
+
+  test("a font listed by URL is refused to a render that may not fetch it", async () => {
+    const { fonts } = fontBackend();
+    const fetch = mock(async () => new Response(bytes()));
+    answerFetch(fetch);
+    const listing = (extras: PrepareExtras) => render(fonts, extras, node);
+    const url = "https://owner.invalid/listed.ttf";
+
+    await listing({ fonts: [url] });
+
+    await expect(listing({ fonts: [url], images: { allowUrl: refuse } })).rejects.toThrow(
+      "URL blocked by allowUrl policy",
+    );
+    await listing({ fonts: [url] });
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  test("a redirected font is judged by where it came from", async () => {
+    const { fonts } = fontBackend();
+    const entry = "https://allowed.invalid/entry.ttf";
+    const destination = "https://other.invalid/font.ttf";
+    const fetch = mock(async (url: string) =>
+      url === entry
+        ? new Response(null, { status: 302, headers: { location: destination } })
+        : new Response(bytes()),
+    );
+    const allowUrl = (url: string) => url === entry;
+    const load = { lease: 1, failed: [] as string[], allowUrl: () => true };
+
+    await fonts.loadFontFiles([entry], { fetch, allowUrl: () => true }, load);
+
+    expect(fonts.leaseFontFiles([entry], { lease: 1, allowUrl })).toEqual([entry]);
+    expect(fonts.leaseFontFiles([entry], load)).toEqual([]);
+  });
+
+  test.each(["font", "file"])(
+    "a %s the backend holds before its hand-over settles is already refused",
+    async (kind) => {
+      const { backend } = fontBackend();
+      const handedOver = Promise.withResolvers<void>();
+      const held = Promise.withResolvers<void>();
+      const fonts = new FontRegistry({
+        ...backend,
+        cacheFont: async (font, key, lease) => {
+          const families = backend.cacheFont(font, key, lease);
+
+          held.resolve();
+          await handedOver.promise;
+
+          return families;
+        },
+        cacheFontFile: async (url, data, lease) => {
+          backend.cacheFontFile(url, data, lease);
+          held.resolve();
+          await handedOver.promise;
+        },
+      });
+      const fetch = mock(async () => new Response(bytes()));
+      answerFetch(fetch);
+      const load = { lease: 1, failed: [] };
+      const loading =
+        kind === "font"
+          ? fonts.register(address, 1)
+          : fonts.loadFontFiles([address], { fetch }, load);
+
+      await held.promise;
+
+      if (kind === "font") {
+        const data = mock(() => bytes());
+
+        // The refused render loads the font itself instead of taking the held one.
+        const guest = fonts.cache([{ key: address, data }], { ...load, allowUrl: refuse });
+
+        handedOver.resolve();
+        expect(await guest).toBe(true);
+      } else {
+        expect(fonts.refusedFiles(refuse)).toEqual([address]);
+        expect(fonts.leaseFontFiles([address], { lease: 2, allowUrl: refuse })).toEqual([address]);
+      }
+
+      handedOver.resolve();
+      await loading;
+    },
+  );
 });

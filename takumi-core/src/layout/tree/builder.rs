@@ -23,7 +23,7 @@ use crate::{
     text_control::{TextControl, TextControlBox},
   },
   matching::{
-    MatchRoot, MatchedDeclarationsView, NodeMatchedDeclarations, QueryContainer, QueryContainers,
+    MatchRoot, MatchedDeclarations, MatchedDeclarationsView, QueryContainer, QueryContainers,
     QueryFont, match_stylesheets_in_containers,
   },
   style::{
@@ -36,10 +36,6 @@ use super::{
   BoxBuilder, Boxes, DraftId, LayoutBox, LayoutTree,
   boxes::{BoxFlags, NodeOrigin},
 };
-
-/// The most text the `content` of all pseudo-elements generates, as much as one `var()` may write.
-/// Each `attr()` and counter repeats text for a few bytes of CSS.
-const MAX_GENERATED_TEXT_BYTES: usize = 2 * 1024 * 1024;
 
 impl BoxBuilder {
   pub(in crate::layout) fn anonymous_text_item(
@@ -113,7 +109,7 @@ impl BoxBuilder {
   /// An element's own text, moved into a child so generated content can precede it or its
   /// content can align.
   fn generated_sibling_text(&mut self, parent_context: &BoxStyle, text: String) -> DraftId {
-    let resolved = parent_context.resolve_pseudo_style(&MatchedDeclarationsView::default());
+    let resolved = parent_context.resolve_pseudo_style(MatchedDeclarationsView::default());
     let context = BoxStyle::from_resolved(parent_context, Rc::new(resolved));
 
     self.text_item(context, text)
@@ -212,8 +208,7 @@ impl BoxBuilder {
     children
   }
 
-  /// Appends the text `item` generates, nothing for one that is not text or past
-  /// [`MAX_GENERATED_TEXT_BYTES`].
+  /// An oversized item leaves room for a shorter item after it.
   fn push_content_text(
     &mut self,
     text: &mut String,
@@ -238,8 +233,14 @@ impl BoxBuilder {
       ContentItem::Image(_) | ContentItem::Alternative(_) => return,
     };
 
-    if self.generated_text + generated.len() <= MAX_GENERATED_TEXT_BYTES {
-      self.generated_text += generated.len();
+    let bytes = generated.len() as u64;
+
+    if self
+      .generated_text
+      .remaining()
+      .is_ok_and(|left| bytes <= left)
+      && self.generated_text.spend(bytes).is_ok()
+    {
       text.push_str(generated);
     } else {
       pseudo_context
@@ -374,7 +375,10 @@ impl Boxes {
       if pass > 0 {
         tree = Self::build_in_containers(parent_context, node.clone(), root, containers.as_ref());
       }
-      let sizes = tree.query_containers();
+      let Some(sizes) = tree.query_containers() else {
+        tree.query_exhausted = true;
+        return tree;
+      };
 
       budget = budget.max(sizes.len());
       // A build past one per container settled nothing more; its tree stands.
@@ -464,7 +468,7 @@ impl Boxes {
   /// lays the tree out in too. Approximate: a PDF finds them in its first page area, so a later
   /// page kind of another content width reads the first one's container sizes, where Blink sizes
   /// each fragment's containers in its own page.
-  fn query_containers(&self) -> QueryContainers {
+  fn query_containers(&self) -> Option<QueryContainers> {
     let mut tree = LayoutTree::new(self);
     let viewport = self.root().context.cascade_sizing().viewport;
     let available_space = tree.initial_containing_block(viewport.into());
@@ -472,33 +476,38 @@ impl Boxes {
     tree.compute_layout(available_space);
 
     let results = tree.into_results();
+    if results.work_exhausted {
+      return None;
+    }
 
-    self
-      .root()
-      .descendants()
-      .filter_map(|node| {
-        let source_order = node.source_order()?;
-        let style = &node.context.style.misc_data;
+    Some(
+      self
+        .root()
+        .descendants()
+        .filter_map(|node| {
+          let source_order = node.source_order()?;
+          let style = &node.context.style.misc_data;
 
-        // An inline box in lines has no size to query.
-        if (style.container_type == ContainerType::Normal && style.container_name.0.is_empty())
-          || node.flags.contains(BoxFlags::IN_LINES)
-        {
-          return None;
-        }
+          // An inline box in lines has no size to query.
+          if (style.container_type == ContainerType::Normal && style.container_name.0.is_empty())
+            || node.flags.contains(BoxFlags::IN_LINES)
+          {
+            return None;
+          }
 
-        Some((
-          source_order,
-          QueryContainer {
-            // Blink's `ContainerQueryEvaluator::UpdateContainerSize` keeps the axes it contains.
-            container_type: node.layout_style().contained_container_type(),
-            name: style.container_name.clone(),
-            size: results.layout(node.id).content_box_size(),
-            font: QueryFont::of(node.context.cascade_sizing()),
-          },
-        ))
-      })
-      .collect()
+          Some((
+            source_order,
+            QueryContainer {
+              // Blink's `ContainerQueryEvaluator::UpdateContainerSize` keeps the axes it contains.
+              container_type: node.layout_style().contained_container_type(),
+              name: style.container_name.clone(),
+              size: results.layout(node.id).content_box_size(),
+              font: QueryFont::of(node.context.cascade_sizing()),
+            },
+          ))
+        })
+        .collect(),
+    )
   }
 }
 
@@ -580,7 +589,7 @@ impl BoxBuilder {
     &mut self,
     parent_context: &BoxStyle,
     root: Node,
-    matched_declarations: &[NodeMatchedDeclarations<'_>],
+    matched_declarations: &MatchedDeclarations<'_>,
     containers: Option<&QueryContainers>,
     root_blockifies_children: bool,
     list_item_counts: &mut ListItemCounts,
@@ -885,7 +894,7 @@ fn block_style(context: &ResolvedStyle) -> Rc<LayoutStyle> {
 /// counters in scope, and the item count of each list that numbers its items from it.
 struct TreeWalk<'a, 'm> {
   styles: MatchedStyleCache,
-  matched_declarations: &'a [NodeMatchedDeclarations<'m>],
+  matched_declarations: &'a MatchedDeclarations<'m>,
   containers: Option<&'a QueryContainers>,
   source_cursor: usize,
   counters: CountersAttachmentContext,
@@ -902,7 +911,7 @@ impl PendingPseudo {
   /// The pseudo-element `pseudo_matched` styles under `parent_context`, when it generates a box.
   pub(super) fn resolve(
     parent_context: &BoxStyle,
-    pseudo_matched: &MatchedDeclarationsView<'_>,
+    pseudo_matched: MatchedDeclarationsView<'_>,
   ) -> Option<Self> {
     let mut resolved = parent_context.resolve_pseudo_style(pseudo_matched);
 
@@ -1001,7 +1010,7 @@ impl PendingBox {
         *checked &= !walk
           .matched_declarations
           .get(source_order)
-          .is_some_and(|matched| matched.unchecked_radio);
+          .is_some_and(|matched| matched.unchecked_radio());
       }
       context.control = Some(control);
       adjust_control(&mut context, control);

@@ -123,6 +123,13 @@ impl ComputedValue for TextDecorationInset {
     }
   }
 
+  fn list_bytes(&self) -> usize {
+    match self {
+      Self::Edges(start, end) => start.list_bytes() + end.list_bytes(),
+      Self::Auto => 0,
+    }
+  }
+
   fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
     match (from, to) {
       (Self::Edges(from_start, from_end), Self::Edges(to_start, to_end)) => Self::Edges(

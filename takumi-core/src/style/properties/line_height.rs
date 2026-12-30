@@ -55,14 +55,19 @@ impl<'i> FromCss<'i> for LineHeight {
   const VALID_TOKENS: &'static [&'static str] = &["<number>", "<length>", "<percentage>"];
 }
 
+fn clamp_line_height(value: f32) -> f32 {
+  let value = if value.is_nan() { 0.0 } else { value };
+  value.clamp(0.0, f32::MAX)
+}
+
 impl LineHeight {
   /// Resolves to pixels, using `normal_basis` for `normal`, a negative calculation clamped to zero.
   pub fn to_px(&self, sizing: &SizingContext, normal_basis: f32) -> f32 {
-    match self {
+    clamp_line_height(match self {
       Self::Normal => normal_basis,
       Self::Unitless(value) => value * sizing.font_size,
-      Self::Length(length) => length.to_px(sizing, sizing.font_size).max(0.0),
-    }
+      Self::Length(length) => length.to_px(sizing, sizing.font_size),
+    })
   }
 }
 
@@ -89,8 +94,21 @@ impl ComputedValue for LineHeight {
   fn make_computed(&mut self, sizing: &SizingContext) {
     // Blink's `StyleBuilderConverter::ConvertLineHeight` computes a length, a percentage, or a
     // calculation to pixels against the element's own font size.
-    if let Self::Length(length) = self {
-      *length = Length::Px(sizing.to_css(length.to_px(sizing, sizing.font_size).max(0.0)));
+    match self {
+      Self::Normal => {}
+      Self::Unitless(value) => *value = clamp_line_height(*value),
+      Self::Length(length) => {
+        *length = Length::Px(clamp_line_height(
+          sizing.to_css(length.to_px(sizing, sizing.font_size)),
+        ));
+      }
+    }
+  }
+
+  fn list_bytes(&self) -> usize {
+    match self {
+      Self::Length(length) => length.list_bytes(),
+      Self::Normal | Self::Unitless(_) => 0,
     }
   }
 }
@@ -141,5 +159,17 @@ mod tests {
 
     line_height.make_computed(&sizing);
     assert_eq!(line_height, LineHeight::Length(Length::Px(24.0)));
+  }
+
+  #[test]
+  fn line_height_is_finite_when_computed_and_resolved() {
+    let mut sizing = SizingContext::for_media(Viewport::new((1, 1)));
+    sizing.font_size = 0.0;
+    let mut line_height = LineHeight::Unitless(f32::INFINITY);
+    assert_eq!(line_height.to_px(&sizing, 0.0), 0.0);
+    line_height.make_computed(&sizing);
+    assert_eq!(line_height, LineHeight::Unitless(f32::MAX));
+    sizing.font_size = 16.0;
+    assert_eq!(line_height.to_px(&sizing, 0.0), f32::MAX);
   }
 }

@@ -301,9 +301,13 @@ impl<'r> FlexLayoutAlgorithm<'_, 'r> {
     } else {
       CacheSlot::Measure
     };
+    if sizes.line_cross.is_none() && position != ItemPosition::Baseline {
+      space.should_propagate_child_break_values = false;
+    }
     space.skip_measure_baselines = space.cache_slot == CacheSlot::Measure
+      && (sizes.line_cross.is_none() || parent.skip_measure_baselines)
       && position != ItemPosition::Baseline
-      && !parent.should_propagate_child_break_values;
+      && !space.should_propagate_child_break_values;
 
     // Balancing into a minimum line count divides a definite cross size among the lines.
     if let Some(line_count) = self.balance_min_line_count {

@@ -314,7 +314,7 @@ impl<'s> ScenePainter<'s, '_> {
       let Some(chunks) = self.chunks_to_band(id, space.from_device, source.width) else {
         return Ok(false);
       };
-      self.spend_in_band(id, whole, render)?;
+      self.spend_in_band(id, whole, render, space.scale)?;
 
       let scale = space
         .scale
@@ -357,19 +357,20 @@ impl<'s> ScenePainter<'s, '_> {
 
   /// Takes from the canvas's budget what the filters of the effect `id` draw of its layer, once
   /// for all the bands that draw a part of it.
-  fn spend_in_band(&mut self, id: EffectId, whole: &FilterLayer, render: &BoxStyle) -> Result<()> {
+  fn spend_in_band(
+    &mut self,
+    id: EffectId,
+    whole: &FilterLayer,
+    render: &BoxStyle,
+    scale: Point<f32>,
+  ) -> Result<()> {
     if self.bands.spent.insert((id.index(), self.at)) {
-      let layer = area(Size::new(whole.placement.width, whole.placement.height));
+      let size = Size::new(whole.placement.width, whole.placement.height);
       let filters = &render.style.misc1_data.filter;
-      let blurs = filters
-        .iter()
-        .filter(|f| matches!(f, Filter::Blur(_)))
-        .count();
-
       self
         .canvas
         .budget
-        .spend(layer * (filters.len() + blurs) as u64)?;
+        .spend(LayerFilters::pixels(size, filters, render, scale))?;
     }
     Ok(())
   }
@@ -604,7 +605,7 @@ impl<'s> ScenePainter<'s, '_> {
       };
 
       if self.is_in_band() {
-        self.spend_in_band(id, &whole, render)?;
+        self.spend_in_band(id, &whole, render, scale)?;
       }
       if self.draw_filters(id, render, filter_space, &whole, &held)? {
         return Ok(OpenEffect::Hidden);

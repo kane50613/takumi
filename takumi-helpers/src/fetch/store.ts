@@ -1,4 +1,12 @@
-import { assertAllowed, fetchBody, type FetchLike, type FetchOptions, withinLimit } from "../fetch";
+import {
+  allowedUrl,
+  fetchBody,
+  type FetchLike,
+  type FetchOptions,
+  mayUse,
+  withinLimit,
+} from "../fetch";
+import type { DownloadTotal } from "./total";
 
 /** Bytes a store keeps for the URL they were requested at. */
 export type StoredDownload = {
@@ -91,18 +99,18 @@ export function defaultStore(fetch: FetchLike = globalThis.fetch): MemoryStore {
  * the URL the bytes came from, and a request it refuses fetches again without dropping it.
  */
 export async function fetchStored(
-  url: string,
-  options: FetchOptions & { init?: RequestInit },
+  written: string,
+  options: FetchOptions & { init?: RequestInit; total?: DownloadTotal },
   store: MemoryStore,
   maxBytes: number,
 ): Promise<StoredDownload> {
-  assertAllowed(url, options.allowUrl);
+  const url = allowedUrl(written, options.allowUrl);
 
   options.signal?.throwIfAborted();
 
   const stored = store.get(url);
 
-  if (stored && (!options.allowUrl || options.allowUrl(stored.url))) {
+  if (stored && mayUse(stored.url, options.allowUrl)) {
     withinLimit(stored.bytes, maxBytes, url);
 
     return stored;

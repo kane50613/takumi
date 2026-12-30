@@ -1,4 +1,4 @@
-use std::{borrow::Cow, error::Error, fmt, sync::Arc};
+use std::{borrow::Cow, error::Error, fmt, mem::needs_drop, sync::Arc};
 
 use cssparser::{
   BasicParseErrorKind, ParseError as CssParseError, ParseErrorKind, Parser,
@@ -381,6 +381,19 @@ pub(crate) trait ComputedValue: Sized + Clone {
   /// Makes a specified value absolute against `sizing`.
   fn make_computed(&mut self, _sizing: &SizingContext) {}
 
+  /// The bytes of the lists, strings and calculations each copy of the value has of its own, by
+  /// which a render limits what the copies take. A type that owns memory has to say, and leaves out
+  /// what an `Arc` shares.
+  fn list_bytes(&self) -> usize {
+    const {
+      assert!(
+        !needs_drop::<Self>(),
+        "a value with memory of its own counts it"
+      );
+    }
+    0
+  }
+
   fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
     discrete(from, to, at.progress)
   }
@@ -442,6 +455,10 @@ impl<T: ComputedValue> ComputedValue for Option<T> {
     }
   }
 
+  fn list_bytes(&self) -> usize {
+    self.as_ref().map_or(0, T::list_bytes)
+  }
+
   fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
     match (from, to) {
       (Some(start), Some(end)) => Some(at.between(start, end)),
@@ -465,6 +482,14 @@ macro_rules! impl_length_variant {
     fn make_computed(&mut self, sizing: &$crate::style::SizingContext) {
       if let Self::Length(length) = self {
         length.make_computed(sizing);
+      }
+    }
+
+    fn list_bytes(&self) -> usize {
+      if let Self::Length(length) = self {
+        length.list_bytes()
+      } else {
+        0
       }
     }
   };
@@ -495,6 +520,10 @@ macro_rules! impl_list_computed {
         for value in self.iter_mut() {
           value.make_computed(sizing);
         }
+      }
+
+      fn list_bytes(&self) -> usize {
+        size_of_val::<[T]>(self) + self.iter().map(T::list_bytes).sum::<usize>()
       }
 
       fn missing_value() -> Option<Self> {
@@ -774,6 +803,14 @@ macro_rules! impl_css_enum {
           $(Self::$variant => (),)*
           $(Self::$alt(value) => value.make_computed(sizing),)*
           Self::$field(value) => value.make_computed(sizing),
+        }
+      }
+
+      fn list_bytes(&self) -> usize {
+        match self {
+          $(Self::$variant => 0,)*
+          $(Self::$alt(value) => value.list_bytes(),)*
+          Self::$field(value) => value.list_bytes(),
         }
       }
 

@@ -61,6 +61,9 @@ impl<const DEFAULT: i32, const REVERSIBLE: bool> CounterChanges<DEFAULT, REVERSI
 impl<const DEFAULT: i32, const REVERSIBLE: bool> ComputedValue
   for CounterChanges<DEFAULT, REVERSIBLE>
 {
+  fn list_bytes(&self) -> usize {
+    size_of_val(self.0.as_ref())
+  }
 }
 
 impl<'i, const DEFAULT: i32, const REVERSIBLE: bool> FromCss<'i>
