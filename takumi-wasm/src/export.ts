@@ -60,7 +60,7 @@ export default init;
 
 export class Renderer extends ImageRenderer<Uint8Array<ArrayBuffer>, RendererInternal> {
   constructor(options?: RendererOptions) {
-    super(new RendererInternal(options));
+    super(new RendererInternal(options), wasm);
   }
   renderAsDataUrl(source: PreparedSource, options?: PreparedRenderOptions): Promise<string>;
   renderAsDataUrl(source: Node | string, options?: RenderOptions): Promise<string>;

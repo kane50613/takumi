@@ -101,7 +101,7 @@ export const binding = {
   isLoaded: (): boolean => (native ? Renderer !== undefined : wasm.isLoaded()),
   // `registerFont` passes no options, so the render after it reports the fallback.
   whenLoaded: async (options?: WarningOptions): Promise<unknown> => {
-    if (!native) {
+    if (!native || (Renderer === WasmPdfRenderer && wasm.failure)) {
       return wasm.whenLoaded();
     }
 
