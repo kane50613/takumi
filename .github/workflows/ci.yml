@@ -155,9 +155,22 @@ jobs:
           binstall: cargo-llvm-cov
           cache: true
 
-      # The WPT job runs the reftests. The cached target directory may still hold an old checkout.
+      # Run Cargo's test binaries in parallel, each in its package directory. WPT has its own job.
       - name: Run tests
-        run: cargo test --locked -- --skip wpt_reftests
+        shell: bash
+        run: |
+          cargo test --locked --no-run --message-format=json-render-diagnostics > "$RUNNER_TEMP/tests.jsonl"
+          jq -je '
+            select(.reason == "compiler-artifact" and .profile.test and .executable)
+            | .manifest_path, "\u0000", .executable, "\u0000"
+          ' "$RUNNER_TEMP/tests.jsonl" | xargs -0 -n 2 -P "$(nproc)" bash -ec '
+            cd "$(dirname "$1")"
+            echo "Running $2"
+            "$2" --skip wpt_reftests
+          ' test
+
+      - name: Run doctests
+        run: cargo test --locked --doc -- --skip wpt_reftests
 
       # The fixtures claim PDF/A and PDF/UA conformance in their metadata. Only
       # the reference validator can tell whether the claim holds.
