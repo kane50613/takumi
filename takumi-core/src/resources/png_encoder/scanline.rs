@@ -3,7 +3,7 @@
 
 use std::{mem::swap, ops::Range};
 
-use png::ColorType;
+use crate::resources::png_reader::ColorType;
 
 /// The pixels an image's PNG data holds, one or more whole rows of them.
 #[derive(Clone, Copy)]
@@ -42,6 +42,17 @@ impl<'a> Pixels<'a> {
   /// The color type written in the PNG header.
   pub fn color_type(self) -> ColorType {
     self.color
+  }
+
+  /// Pixels across and rows down.
+  pub(super) fn size(self) -> (usize, usize) {
+    let samples = if self.color == ColorType::Indexed {
+      1
+    } else {
+      4
+    };
+
+    (self.row_bytes / samples, self.rows())
   }
 
   /// Sample the original channels even when the output drops opaque alpha.
@@ -135,7 +146,7 @@ impl<'a> Scanlines<'a> {
       return;
     }
 
-    let bpp = self.pixels.color.samples();
+    let bpp = self.pixels.color.channels();
     let row_len = self.pixels.row_len();
     let mut previous = vec![0; row_len];
     let mut current = Vec::with_capacity(row_len);
