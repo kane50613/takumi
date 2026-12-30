@@ -57,7 +57,6 @@ features = ["paint-tree"]
 [dependencies.takumi-pdf]
 path = "../takumi-pdf"
 version = "0.23.3"
-features = ["rayon"]
 
 [lints]
 workspace = true
