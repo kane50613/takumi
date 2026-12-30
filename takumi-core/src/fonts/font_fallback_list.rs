@@ -1,55 +1,38 @@
-//! Blink's [`FontFallbackList`](https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/platform/fonts/font_fallback_list.cc), resolving every family up front; approximate, see #2001.
+//! The faces a style's text is drawn with, in the order a character tries them.
 
-use std::rc::Rc;
+use std::{cell::RefCell, hash::Hasher, rc::Rc, sync::Arc};
+
+use rustc_hash::{FxHashMap, FxHasher};
 
 use super::{
-  font_cache::FontCache,
-  font_custom_platform_data::FontPlatformData,
-  font_data_for_range_set::FontDataForRangeSet,
-  font_description::FontFallbackKey,
-  font_face::{FaceData, PendingSource},
-  font_fallback_iterator::FontFallbackIterator,
-  font_fallback_priority::FontFallbackPriority,
-  shaping::shape_cache::ShapeCache,
-  simple_font_data::SimpleFontData,
+  font_description::FontFallbackKey, font_face::FontFace, font_face::PendingSource,
+  font_fallback_iterator::FontFallbackIterator, font_fallback_priority::FontFallbackPriority,
+  shaping::shape_cache::ShapeCache, simple_font_data::SimpleFontData,
 };
 use crate::{
   resources::font::Fonts,
   style::{FontFamilyToken, GenericFamilyType},
 };
 
-/// Blink's `FontData`.
+/// A face in the list, at the list's size.
 #[derive(Debug)]
-pub(crate) enum FontData {
-  Simple(Rc<SimpleFontData>),
-  Segmented(Vec<FontDataForRangeSet>),
+pub(crate) struct ListedFace {
+  /// The place in `font-family` it comes from.
+  family: usize,
+  pub(crate) face: Arc<FontFace>,
+  /// The font it draws with, none while its source loads.
+  pub(crate) font: Option<Rc<SimpleFontData>>,
 }
 
-impl FontData {
-  /// Blink's `IsSegmented`.
-  pub(crate) fn is_segmented(&self) -> bool {
-    matches!(self, Self::Segmented(_))
+impl ListedFace {
+  /// Whether the face's `unicode-range` holds `character`.
+  pub(crate) fn contains(&self, character: char) -> bool {
+    self.face.range().contains(u32::from(character))
   }
 
-  /// Blink's `FontDataForCharacter`, none when the face is pending.
-  fn font_data_for_character(&self, character: char) -> Option<Rc<SimpleFontData>> {
-    match self {
-      Self::Simple(font_data) => Some(Rc::clone(font_data)),
-      Self::Segmented(faces) => faces
-        .iter()
-        .find(|face| face.contains(character))
-        .or(faces.first())
-        .and_then(FontDataForRangeSet::font_data)
-        .cloned(),
-    }
-  }
-
-  /// Blink's `SegmentedFontData::ContainsCharacter`.
-  fn contains_character(&self, character: char) -> bool {
-    match self {
-      Self::Simple(_) => true,
-      Self::Segmented(faces) => faces.iter().any(|face| face.contains(character)),
-    }
+  /// Whether the text decides if the face is worth a try.
+  pub(crate) fn needs_hint(&self) -> bool {
+    self.font.is_none() || !self.face.range().is_entire_range()
   }
 }
 
@@ -61,19 +44,18 @@ pub(crate) enum ReachedFace {
   Loaded(u64),
 }
 
-/// Blink's `FontFallbackList`.
+/// The faces `font-family` names, then every face the registry falls back to.
 #[derive(Debug)]
 pub(crate) struct FontFallbackList {
-  font_list: Vec<FontData>,
-  pub(crate) font_cache: FontCache,
-  /// Blink's `PrimaryFont()->GetShapeCache()`.
+  pub(crate) faces: Vec<ListedFace>,
+  fallback: Vec<ListedFace>,
+  /// The place in `fallback` of the loaded face for a character, by whether color comes first.
+  answers: RefCell<FxHashMap<(char, bool), Option<usize>>>,
   pub(crate) shape_cache: ShapeCache,
-  /// Blink's `cached_primary_simple_font_data_with_space_`.
+  /// The font metrics come from.
   primary_with_space: Option<Rc<SimpleFontData>>,
-  /// Blink's `cached_primary_simple_font_data_with_digit_zero_`.
+  /// The font `ch` measures.
   primary_with_digit_zero: Option<Rc<SimpleFontData>>,
-  /// Whether the registry the list resolved from holds a pending face.
-  has_pending_faces: bool,
   /// A preset and an explicit request can share the list. Only the latter should warn.
   pub(crate) missing_monospace: bool,
   /// The first family the key names, when no loaded face has it.
@@ -82,70 +64,66 @@ pub(crate) struct FontFallbackList {
 
 impl FontFallbackList {
   pub(crate) fn new(fonts: &Fonts, key: &FontFallbackKey) -> Self {
-    let simple_font_data = |face: FontPlatformData| {
-      SimpleFontData::new(face, key.computed_size, key.specified_size).map(Rc::new)
-    };
-    let font_data = |face: FaceData<FontPlatformData>| match face {
-      FaceData::Loaded(face) => simple_font_data(face).map(FaceData::Loaded),
-      FaceData::Pending(face) => Some(FaceData::Pending(face)),
-    };
-    let resolve = |faces: Vec<FaceData<FontPlatformData>>| {
-      if let [FaceData::Loaded(face)] = faces.as_slice()
-        && face.unicode_range.is_entire_range()
-      {
-        return simple_font_data(face.clone()).map(FontData::Simple);
-      }
-
-      let faces: Vec<FontDataForRangeSet> = faces
+    let listed = |(family, faces): (usize, Vec<&Arc<FontFace>>)| {
+      faces
         .into_iter()
-        .filter_map(font_data)
-        .map(FontDataForRangeSet::from_face_data)
-        .collect();
+        .filter_map(|face| {
+          let font = match face.typeface() {
+            Some(typeface) => Some(Rc::new(SimpleFontData::new(face, typeface, key)?)),
+            None => None,
+          };
 
-      (!faces.is_empty()).then_some(FontData::Segmented(faces))
+          Some(ListedFace {
+            family,
+            face: Arc::clone(face),
+            font,
+          })
+        })
+        .collect::<Vec<_>>()
     };
-    let mut font_list: Vec<FontData> = fonts
-      .font_group(key.family.tokens(), &key.selection)
+    let tokens = key.family.tokens();
+    let serif = FontFamilyToken::Generic(GenericFamilyType::Serif);
+    let mut faces: Vec<_> = fonts
+      .font_group(tokens, &key.selection)
       .into_iter()
-      .filter_map(resolve)
+      .enumerate()
+      .flat_map(listed)
       .collect();
-    let font_cache = FontCache::new(
-      fonts
-        .fallback_bucket(&key.selection)
-        .into_iter()
-        .filter_map(font_data)
-        .collect(),
-    );
-    let standard = fonts
-      .font_group(
-        &[FontFamilyToken::Generic(GenericFamilyType::Serif)],
-        &key.selection,
-      )
-      .into_iter()
-      .find_map(resolve)
-      .or_else(|| font_cache.last_resort_fallback_font().map(FontData::Simple));
+    let fallback = listed((0, fonts.fallback_faces(&key.selection)));
+    let standard = listed((tokens.len(), fonts.family_faces(&serif, &key.selection)));
 
-    font_list.extend(standard);
+    // Without a serif family the first face text can fall back to stands for it.
+    if standard.is_empty() {
+      faces.extend(
+        fallback
+          .iter()
+          .find(|face| face.font.is_some())
+          .map(|last_resort| ListedFace {
+            family: tokens.len(),
+            face: Arc::clone(&last_resort.face),
+            font: last_resort.font.clone(),
+          }),
+      );
+    } else {
+      faces.extend(standard);
+    }
 
     let mut list = Self {
-      font_list,
-      font_cache,
+      faces,
+      fallback,
+      answers: RefCell::default(),
       shape_cache: ShapeCache::default(),
       primary_with_space: None,
       primary_with_digit_zero: None,
-      has_pending_faces: fonts.has_pending_faces(),
-      missing_monospace: key
-        .family
-        .tokens()
-        .contains(&FontFamilyToken::Generic(GenericFamilyType::Monospace))
+      missing_monospace: tokens.contains(&FontFamilyToken::Generic(GenericFamilyType::Monospace))
         && fonts
-          .missing_requested_families(key, false)
+          .missing_requested_families(&key.family, false)
           .any(|family| family == "monospace"),
       missing_family: None,
     };
 
-    list.primary_with_space = list.determine_primary_simple_font_data(' ');
-    list.primary_with_digit_zero = list.determine_primary_simple_font_data('0');
+    list.primary_with_space = list.primary_for(' ').cloned();
+    list.primary_with_digit_zero = list.primary_for('0').cloned();
     list.missing_family = Self::missing_family(fonts, key, list.primary_with_space.as_deref());
 
     list
@@ -158,7 +136,7 @@ impl FontFallbackList {
     key: &FontFallbackKey,
     primary: Option<&SimpleFontData>,
   ) -> Option<String> {
-    let missing: Vec<&str> = fonts.missing_families(key).collect();
+    let missing: Vec<&str> = fonts.missing_families(&key.family).collect();
     // Blink reads `-apple-system` and `BlinkMacSystemFont` as `system-ui`, a generic family.
     let asks_for_first = matches!(
       key.family.tokens().first(),
@@ -177,7 +155,7 @@ impl FontFallbackList {
 
     let used = primary
       .and_then(|font_data| {
-        let typeface = &font_data.face.typeface;
+        let typeface = &font_data.typeface;
 
         fonts.face_family(typeface.id, typeface.index)
       })
@@ -192,56 +170,89 @@ impl FontFallbackList {
     first
   }
 
-  /// Whether the registry the list resolved from holds a pending face.
-  pub(crate) fn has_pending_faces(&self) -> bool {
-    self.has_pending_faces
+  /// The fallback face for `character`, color faces first when `prefers_color`. Pending faces count
+  /// as text faces with every codepoint of their `unicode-range` when `with_pending`.
+  fn find_fallback(
+    &self,
+    character: char,
+    prefers_color: bool,
+    with_pending: bool,
+  ) -> Option<usize> {
+    let find = |is_color: bool| {
+      self.fallback.iter().position(|face| match &face.font {
+        Some(font) => font.typeface.is_color == is_color && font.has_glyph(character),
+        None => with_pending && !is_color && face.contains(character),
+      })
+    };
+
+    find(prefers_color).or_else(|| find(!prefers_color))
   }
 
-  /// Blink's `FontDataAt`.
-  pub(crate) fn font_data_at(&self, realized_font_index: usize) -> Option<&FontData> {
-    self.font_list.get(realized_font_index)
+  /// The loaded face fallback picks for `character`.
+  pub(crate) fn fallback_font(
+    &self,
+    character: char,
+    prefers_color: bool,
+  ) -> Option<&Rc<SimpleFontData>> {
+    let index = *self
+      .answers
+      .borrow_mut()
+      .entry((character, prefers_color))
+      .or_insert_with(|| self.find_fallback(character, prefers_color, false));
+
+    self.fallback[index?].font.as_ref()
   }
 
-  /// Blink's `PrimarySimpleFontDataWithSpace`: the font metrics come from.
+  /// The pending face fallback would pick for `character`, unless a loaded one comes first.
+  pub(crate) fn pending_fallback(
+    &self,
+    character: char,
+    prefers_color: bool,
+  ) -> Option<&Arc<FontFace>> {
+    if self.fallback.iter().all(|face| face.font.is_some()) {
+      return None;
+    }
+
+    let face = &self.fallback[self.find_fallback(character, prefers_color, true)?];
+
+    face.font.is_none().then_some(&face.face)
+  }
+
+  /// The font drawn with when no other has a glyph.
+  pub(crate) fn last_resort(&self) -> Option<&Rc<SimpleFontData>> {
+    self.fallback.iter().find_map(|face| face.font.as_ref())
+  }
+
+  /// The font metrics come from.
   pub(crate) fn primary_simple_font_data(&self) -> Option<&Rc<SimpleFontData>> {
     self.primary_with_space.as_ref()
   }
 
-  /// Blink's `PrimarySimpleFontDataWithDigitZero`: the font `ch` measures.
+  /// The font `ch` measures.
   pub(crate) fn primary_simple_font_data_with_digit_zero(&self) -> Option<&Rc<SimpleFontData>> {
     self.primary_with_digit_zero.as_ref()
   }
 
-  /// Blink's `DeterminePrimarySimpleFontDataCore`; approximate, the last resort where Blink takes a pending font's loading fallback.
-  fn determine_primary_simple_font_data(&self, character: char) -> Option<Rc<SimpleFontData>> {
-    for font_data in &self.font_list {
-      if !font_data.contains_character(character) {
-        continue;
-      }
-
-      if let Some(font_data_for_character) = font_data.font_data_for_character(character) {
-        return Some(font_data_for_character);
-      }
-
-      if let FontData::Segmented(faces) = font_data
-        && let Some(range_font_data) = faces.iter().find_map(FontDataForRangeSet::font_data)
-      {
-        return Some(Rc::clone(range_font_data));
-      }
-    }
-
+  /// The font of the first family whose ranges hold `character`: the face that holds it, or while
+  /// that one loads, the family's first loaded face.
+  fn primary_for(&self, character: char) -> Option<&Rc<SimpleFontData>> {
     self
-      .font_list
-      .first()
-      .and_then(|font_data| font_data.font_data_for_character(character))
-      .or_else(|| self.font_cache.last_resort_fallback_font())
+      .faces
+      .chunk_by(|face, next| face.family == next.family)
+      .find_map(|family| {
+        let holding = family.iter().find(|face| face.contains(character))?;
+
+        holding
+          .font
+          .as_ref()
+          .or_else(|| family.iter().find_map(|face| face.font.as_ref()))
+      })
+      .or_else(|| self.last_resort())
   }
 
   /// The font file of the face whose metrics lay text out.
   pub(crate) fn primary_face(&self) -> Option<u64> {
-    self
-      .primary_simple_font_data()
-      .map(|font_data| font_data.face.typeface.id)
+    self.primary_simple_font_data().map(|font| font.typeface.id)
   }
 
   /// Every loaded face the list reaches for `character`, a superset of the one shaping picks when a
@@ -249,16 +260,13 @@ impl FontFallbackList {
   pub(crate) fn loaded_faces_for_sequence(
     &self,
     character: char,
-    font_fallback_priority: FontFallbackPriority,
+    priority: FontFallbackPriority,
   ) -> Vec<u64> {
-    let mut iterator = FontFallbackIterator::new(self, font_fallback_priority);
-    let hint_list = [character];
+    let mut iterator = FontFallbackIterator::new(self, priority);
     let mut faces = Vec::new();
 
     while iterator.has_next() {
-      if let Some(font_data) = iterator.next(&hint_list).font_data() {
-        faces.push(font_data.face.typeface.id);
-      }
+      faces.extend(iterator.next(&[character]).map(|font| font.typeface.id));
     }
 
     faces
@@ -268,26 +276,54 @@ impl FontFallbackList {
   pub(crate) fn face_for_character(
     &self,
     character: char,
-    font_fallback_priority: FontFallbackPriority,
+    priority: FontFallbackPriority,
   ) -> Option<ReachedFace> {
-    let mut iterator = FontFallbackIterator::new(self, font_fallback_priority);
-    let hint_list = [character];
+    let mut iterator = FontFallbackIterator::new(self, priority);
 
     while iterator.has_next() {
-      let font_data = iterator.next(&hint_list);
+      let font = iterator.next(&[character]);
 
-      if let Some(face) = iterator.tracked_loading_faces().next() {
-        return Some(ReachedFace::Pending(face.source.clone()));
+      if let Some(source) = iterator.first_pending() {
+        return Some(ReachedFace::Pending(source.clone()));
       }
 
-      if let Some(font_data) = font_data
-        .font_data()
-        .filter(|font_data| font_data.has_glyph(character))
-      {
-        return Some(ReachedFace::Loaded(font_data.face.typeface.id));
+      if let Some(font) = font.filter(|font| font.has_glyph(character)) {
+        return Some(ReachedFace::Loaded(font.typeface.id));
       }
     }
 
     None
+  }
+}
+
+/// The keys that share a digest, with their lists.
+type Bucket = Vec<(FontFallbackKey, Rc<FontFallbackList>)>;
+
+/// One fallback list per [`FontFallbackKey`], shared by every style that has it.
+#[derive(Default)]
+pub(crate) struct FontFallbackMap {
+  /// The lists by a digest of their key, each bucket searched by equality, as the key's sizes
+  /// are floats.
+  lists: FxHashMap<u64, Bucket>,
+}
+
+impl FontFallbackMap {
+  pub(crate) fn get(&mut self, fonts: &Fonts, key: &FontFallbackKey) -> Rc<FontFallbackList> {
+    let mut hasher = FxHasher::default();
+
+    hasher.write_u64(key.family.digest());
+    key.selection.hash_request(&mut hasher);
+    hasher.write_u32(key.computed_size.to_bits());
+
+    let bucket = self.lists.entry(hasher.finish()).or_default();
+
+    if let Some((_, list)) = bucket.iter().find(|(cached, _)| cached == key) {
+      return Rc::clone(list);
+    }
+
+    let list = Rc::new(FontFallbackList::new(fonts, key));
+
+    bucket.push((key.clone(), Rc::clone(&list)));
+    list
   }
 }

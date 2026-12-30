@@ -1,57 +1,34 @@
 //! Per-line fragments of inline spans, which paint their backgrounds and borders.
 
 use crate::{
-  geometry::{ComputedLayout, PathCommand, Point, Rect, Size},
+  geometry::{ComputedLayout, Point, Size},
   layout::{
     border::BorderProperties,
-    corner_shape::KAPPA,
     tree::{BoxId, BoxRef},
   },
-  style::{BackgroundClip, BoxDecorationBreak, Direction, Sides, SpacePair},
+  style::{BackgroundClip, BoxDecorationBreak, Direction, SpacePair},
 };
 
 use super::items::InlineDecoration;
 
-/// A resolved inline background fragment: one rounded rect a decorated span
-/// fills on one line, in border-box space, in paint order (outer spans first).
+/// One span's border box on one line, which paints its background and border.
 #[derive(Clone)]
 #[non_exhaustive]
 pub struct InlineBackgroundFragment<'c> {
-  /// Left edge.
-  pub x: f32,
-  /// Top edge.
-  pub y: f32,
-  /// Fragment width.
-  pub width: f32,
-  /// Fragment height.
-  pub height: f32,
-  /// The border, without the sides a line wraps at, its radii clamped to the fragment.
+  /// The span.
+  pub owner: BoxRef<'c>,
+  /// Its box in the border box of the block, without the sides a line wraps at.
+  pub layout: ComputedLayout,
+  /// The border, without the sides a line wraps at.
   pub border: BorderProperties,
-  /// The padding, without the sides a line wraps at.
-  pub padding: Rect<f32>,
   /// Baseline of the owning line in border-box space.
   pub baseline: f32,
   /// The top and bottom of the owning line box, below the content box's top.
   pub(crate) line_box: (f32, f32),
-  /// The span's background, when it paints one.
-  pub background: Option<FragmentBackground<'c>>,
-  owner: BoxRef<'c>,
-}
-
-/// The background of a span on one line: its color, and its `background-image` layers laid over
-/// the strip its fragments would make on one line, as Blink's
-/// `InlineBoxFragmentPainterBase::PaintRectForImageStrip` lays them.
-#[derive(Clone, Copy)]
-#[non_exhaustive]
-pub struct FragmentBackground<'c> {
-  /// The span.
-  pub node: BoxRef<'c>,
-  /// The strip's top-left, in border-box space.
-  pub strip_origin: Point<f32>,
-  /// The strip, which the layers lay out over.
-  pub strip: ComputedLayout,
-  /// The fragment, placed at `x` and `y`, which `background-clip` clips the layers to.
-  pub fragment: ComputedLayout,
+  /// The box the span's fragments would make on one line, which its background images lay over as
+  /// Blink's `InlineBoxFragmentPainterBase::PaintRectForImageStrip` has it. `None` for a span
+  /// without a background.
+  pub strip: Option<ComputedLayout>,
 }
 
 /// The background fragments of each span's line fragments, which come grouped by span in line
@@ -62,13 +39,13 @@ pub(super) fn resolve_span_fragments<'c>(
   let mut backgrounds = Vec::new();
 
   for span in fragments.chunk_by(|(_, a), (_, b)| a.id == b.id) {
-    let strip_width: f32 = span.iter().map(|(_, fragment)| fragment.width).sum();
+    let strip_width: f32 = span.iter().map(|(_, fragment)| fragment.size.width).sum();
     let mut before = 0.0;
 
     for (link, fragment) in span {
       let strip_offset = before;
 
-      before += fragment.width;
+      before += fragment.size.width;
       resolve_fragment(link, *fragment, strip_offset, strip_width, &mut backgrounds);
     }
   }
@@ -85,111 +62,67 @@ fn resolve_fragment<'c>(
   strip_width: f32,
   backgrounds: &mut Vec<InlineBackgroundFragment<'c>>,
 ) {
-  let SpanFragment {
-    x,
-    y,
-    width,
-    height,
-    baseline,
-    line_box,
-    has_start,
-    has_end,
-    ..
-  } = fragment;
+  let SpanFragment { origin, size, .. } = fragment;
 
-  if !decoration.paints {
+  if !decoration.paints || !size.has_area() {
     return;
   }
 
-  let mut border = decoration.border;
+  let mut border = BorderProperties {
+    radius: decoration.radii(size),
+    ..decoration.border
+  };
+  let mut padding = decoration.padding;
   // The start edge sits on the first line, the end edge on the last;
   // wrap-edge corners stay square, like `box-decoration-break: slice`.
-  let (has_left, has_right) = decoration.direction.inline_sides(has_start, has_end);
-  let radii = decoration.radii(width, height);
-  let [top_left, top_right, bottom_right, bottom_left] = radii;
-  let sliced = [
-    if has_left { top_left } else { (0.0, 0.0) },
-    if has_right { top_right } else { (0.0, 0.0) },
-    if has_right { bottom_right } else { (0.0, 0.0) },
-    if has_left { bottom_left } else { (0.0, 0.0) },
-  ];
-
-  border.radius = fitted_radii(sliced, width, height);
+  let (has_left, has_right) = decoration
+    .direction
+    .inline_sides(fragment.has_start, fragment.has_end);
 
   if !has_left {
     border.width.left = 0.0;
+    padding.left = 0.0;
+    border.radius.0[0] = SpacePair::default();
+    border.radius.0[3] = SpacePair::default();
   }
-
   if !has_right {
     border.width.right = 0.0;
+    padding.right = 0.0;
+    border.radius.0[1] = SpacePair::default();
+    border.radius.0[2] = SpacePair::default();
   }
-
-  if width <= 0.0 || height <= 0.0 {
-    return;
-  }
-
-  let side = |has: bool, width: f32| if has { width } else { 0.0 };
-  let padding = Rect {
-    left: side(has_left, decoration.padding.left),
-    right: side(has_right, decoration.padding.right),
-    ..decoration.padding
-  };
 
   let style = &decoration.owner.context.style;
-  let has_images = style
-    .background_data
-    .background_image
-    .as_deref()
-    .is_some_and(|images| !images.is_empty());
-  let background = (decoration.color.0[3] != 0
-    || has_images
+  let layout = ComputedLayout::new(origin, size, border.width, padding);
+  let strip = (decoration.has_background
     || style.background_data.background_clip == BackgroundClip::Text)
-    .then(|| {
-      let fragment = ComputedLayout::new(
-        Point { x, y },
-        Size { width, height },
-        border.width,
-        padding,
-      );
-      let (strip_x, strip) = match style.box_data.box_decoration_break {
-        BoxDecorationBreak::Clone => (x, fragment),
-        BoxDecorationBreak::Slice => (
-          match decoration.direction {
-            Direction::Rtl => x + width + strip_offset - strip_width,
-            _ => x - strip_offset,
+    .then(|| match style.box_data.box_decoration_break {
+      BoxDecorationBreak::Clone => layout,
+      BoxDecorationBreak::Slice => ComputedLayout::new(
+        Point {
+          x: match decoration.direction {
+            Direction::Rtl => origin.x + size.width + strip_offset - strip_width,
+            _ => origin.x - strip_offset,
           },
-          ComputedLayout::new(
-            Point::ZERO,
-            Size {
-              width: strip_width,
-              height,
-            },
-            decoration.border.width,
-            decoration.padding,
-          ),
-        ),
-      };
-
-      FragmentBackground {
-        node: decoration.owner,
-        strip_origin: Point { x: strip_x, y },
-        strip,
-        fragment,
-      }
+          y: origin.y,
+        },
+        Size {
+          width: strip_width,
+          height: size.height,
+        },
+        decoration.border.width,
+        decoration.padding,
+      ),
     });
 
-  if border.has_visible_sides() || background.is_some() {
+  if border.has_visible_sides() || strip.is_some() {
     backgrounds.push(InlineBackgroundFragment {
-      x,
-      y,
-      width,
-      height,
-      border,
-      padding,
-      baseline,
-      line_box,
-      background,
       owner: decoration.owner,
+      layout,
+      border,
+      baseline: fragment.baseline,
+      line_box: fragment.line_box,
+      strip,
     });
   }
 }
@@ -199,10 +132,8 @@ fn resolve_fragment<'c>(
 pub(super) struct SpanFragment {
   pub(super) id: BoxId,
   pub(super) line_index: usize,
-  pub(super) x: f32,
-  pub(super) y: f32,
-  pub(super) width: f32,
-  pub(super) height: f32,
+  pub(super) origin: Point<f32>,
+  pub(super) size: Size<f32>,
   pub(super) baseline: f32,
   pub(super) line_box: (f32, f32),
   /// Whether the span's start edge sits on this line, its first.
@@ -243,101 +174,6 @@ impl PaddingBox {
   }
 }
 
-/// `radii` shrunk by one uniform factor so adjacent corners never cross, as css-backgrounds-3's
-/// corner overlap rule asks.
-pub(super) fn fitted_radii(
-  radii: [(f32, f32); 4],
-  width: f32,
-  height: f32,
-) -> Sides<SpacePair<f32>> {
-  let [tl, tr, br, bl] = radii;
-  let factor = [
-    width / (tl.0 + tr.0),
-    width / (bl.0 + br.0),
-    height / (tl.1 + bl.1),
-    height / (tr.1 + br.1),
-  ]
-  .into_iter()
-  .filter(|f| f.is_finite())
-  .fold(1.0_f32, f32::min)
-  .max(0.0);
-
-  Sides(radii.map(|(rx, ry)| SpacePair::from_pair(rx * factor, ry * factor)))
-}
-
-impl<'c> InlineBackgroundFragment<'c> {
-  /// The span.
-  pub fn owner(&self) -> BoxRef<'c> {
-    self.owner
-  }
-
-  /// The rounded-rect contour the fragment fills, with quarter-ellipse corners.
-  pub fn path(&self) -> Vec<PathCommand> {
-    let InlineBackgroundFragment {
-      x,
-      y,
-      width,
-      height,
-      border,
-      ..
-    } = *self;
-    let point = |x, y| Point { x, y };
-    let [tl, tr, br, bl] = border.radius.0.map(|SpacePair { x: rx, y: ry }| {
-      if rx > 0.0 && ry > 0.0 {
-        (rx, ry)
-      } else {
-        (0.0, 0.0)
-      }
-    });
-    if [tl, tr, br, bl] == [(0.0, 0.0); 4] {
-      return vec![
-        PathCommand::MoveTo(point(x, y)),
-        PathCommand::LineTo(point(x + width, y)),
-        PathCommand::LineTo(point(x + width, y + height)),
-        PathCommand::LineTo(point(x, y + height)),
-        PathCommand::Close,
-      ];
-    }
-    let mut path = Vec::with_capacity(9);
-
-    path.push(PathCommand::MoveTo(point(x + tl.0, y)));
-    path.push(PathCommand::LineTo(point(x + width - tr.0, y)));
-    if tr.0 > 0.0 {
-      path.push(PathCommand::CubicTo(
-        point(x + width - tr.0 + tr.0 * KAPPA, y),
-        point(x + width, y + tr.1 - tr.1 * KAPPA),
-        point(x + width, y + tr.1),
-      ));
-    }
-    path.push(PathCommand::LineTo(point(x + width, y + height - br.1)));
-    if br.0 > 0.0 {
-      path.push(PathCommand::CubicTo(
-        point(x + width, y + height - br.1 + br.1 * KAPPA),
-        point(x + width - br.0 + br.0 * KAPPA, y + height),
-        point(x + width - br.0, y + height),
-      ));
-    }
-    path.push(PathCommand::LineTo(point(x + bl.0, y + height)));
-    if bl.0 > 0.0 {
-      path.push(PathCommand::CubicTo(
-        point(x + bl.0 - bl.0 * KAPPA, y + height),
-        point(x, y + height - bl.1 + bl.1 * KAPPA),
-        point(x, y + height - bl.1),
-      ));
-    }
-    path.push(PathCommand::LineTo(point(x, y + tl.1)));
-    if tl.0 > 0.0 {
-      path.push(PathCommand::CubicTo(
-        point(x, y + tl.1 - tl.1 * KAPPA),
-        point(x + tl.0 - tl.0 * KAPPA, y),
-        point(x + tl.0, y),
-      ));
-    }
-    path.push(PathCommand::Close);
-    path
-  }
-}
-
 /// The padding box each span bounds its out-of-flow boxes with, from its line fragments grouped
 /// by span in line order, after Blink's `OutOfFlowLayoutPart::AddInlineContainingBlockInfo`, in a
 /// `direction` formatting context.
@@ -362,12 +198,12 @@ pub(super) fn containing_blocks<'c>(
         (widths.left, widths.right)
       };
       let mut start = Point {
-        x: inline_start(first.x, first.width),
-        y: first.y + widths.top,
+        x: inline_start(first.origin.x, first.size.width),
+        y: first.origin.y + widths.top,
       };
       let mut end = Point {
-        x: inline_start(last.x, last.width) + last.width,
-        y: last.y + last.height - widths.bottom,
+        x: inline_start(last.origin.x, last.size.width) + last.size.width,
+        y: last.origin.y + last.size.height - widths.bottom,
       };
 
       if same_direction {

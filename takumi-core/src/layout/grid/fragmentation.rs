@@ -15,7 +15,6 @@ use super::{
 use crate::{
   geometry::Point,
   layout::{
-    break_token::BreakToken,
     break_token_algorithm_data::BreakTokenAlgorithmData,
     fragmentation_layout_input::ChildBreakToken,
     fragmentation_utils::stays_on_page,
@@ -59,8 +58,8 @@ pub(crate) struct GridBreakTokenData {
 
 /// The items laid out on a page, and what they ask of its rows.
 #[derive(Default)]
-struct Page {
-  placed: Vec<(usize, ChildBreakToken, LayoutUnit, Rc<LayoutResult>)>,
+struct Page<'t> {
+  placed: Vec<(usize, ChildBreakToken<'t>, LayoutUnit, Rc<LayoutResult>)>,
   baselines: GridBaselines,
   /// The row that grows, and by how much.
   growing_row: Option<(usize, LayoutUnit)>,
@@ -70,7 +69,7 @@ struct Page {
   has_subsequent_children: bool,
 }
 
-impl Page {
+impl Page<'_> {
   fn break_before(&mut self, row: usize) {
     self.breakpoint = Some(
       self
@@ -80,13 +79,13 @@ impl Page {
   }
 }
 
-impl GridLayoutAlgorithm<'_, '_> {
+impl<'t> GridLayoutAlgorithm<'t, '_> {
   /// The grid laid out in one piece, by this page or an earlier one, and the items of this page
   /// placed.
   pub(super) fn lay_out_page(&mut self) -> (SizedGrid, GridBaselines) {
     if let Some(BreakTokenAlgorithmData::Grid(data)) = self.frame.resumed_data() {
       let GridBreakTokenData { mut grid, pages } = data.as_ref().clone();
-      let is_at_block_end = LayoutFrame::is_child_at_block_end(&self.frame.input.break_token);
+      let is_at_block_end = LayoutFrame::is_child_at_block_end(self.frame.input.break_token);
 
       self.pages = pages;
       // A cloned fragment repeats the border and padding the grid laid out in one piece once.
@@ -231,7 +230,7 @@ impl GridLayoutAlgorithm<'_, '_> {
 
       self.frame.place_moved(
         grid.items.own()[index].node,
-        &token,
+        token,
         offset.to_physical(
           self.direction(),
           self.inline_size.unwrap_or_default(),
@@ -266,31 +265,23 @@ impl GridLayoutAlgorithm<'_, '_> {
     space_left: Option<LayoutUnit>,
     cloned_start: LayoutUnit,
     grown_row: Option<usize>,
-  ) -> Page {
+  ) -> Page<'t> {
     let mut page = Page::default();
     let start = self.pages.start;
     let capacity = self.capacity();
     let is_resuming = self.frame.is_resuming();
-    let own_token = self
+    let tokens: Vec<_> = self
       .frame
       .tree
-      .without_out_of_flow_tokens(self.frame.input.break_token.as_ref());
-    let mut tokens = own_token
-      .as_deref()
-      .map_or(&[][..], |token| &token.child_break_tokens)
-      .iter()
-      .peekable();
+      .in_flow_break_tokens(self.frame.input.break_token)
+      .collect();
+    let mut tokens = tokens.into_iter().peekable();
 
     for (index, (item, subtree)) in grid.items().enumerate() {
       let placement = self.pages.items[index];
       let row = item[Axis::Rows].sets.0;
-      let token: ChildBreakToken = tokens
-        .next_if(|token| matches!(token, BreakToken::Block(token) if token.node == item.node))
-        .and_then(|token| match token {
-          BreakToken::Block(token) => Some(Rc::clone(token)),
-          _ => None,
-        });
-      let consumed = LayoutFrame::consumed_by_child(&token);
+      let token: ChildBreakToken<'t> = tokens.next_if(|token| token.node == item.node);
+      let consumed = LayoutFrame::consumed_by_child(token);
       let offset = if consumed.is_some() {
         self.frame.builder.border_padding.block_start
       } else {
@@ -328,7 +319,7 @@ impl GridLayoutAlgorithm<'_, '_> {
         continue;
       }
 
-      let result = self.frame.lay_out_child(item.node, &item_space, &token);
+      let result = self.frame.lay_out_child(item.node, &item_space, token);
 
       page.baselines.add(item, &result, offset);
       page.placed.push((index, token, offset, Rc::clone(&result)));

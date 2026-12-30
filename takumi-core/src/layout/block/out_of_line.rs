@@ -5,21 +5,21 @@
 use crate::layout::floats_utils::FloatFragmentation;
 use crate::{
   context::ResolvedStyle,
+  geometry::Point,
   layout::{
     bfc_rect::BfcOffset,
-    block::layout::BlockLayoutAlgorithm,
+    block::{child::justify_self_alignment, layout::BlockLayoutAlgorithm},
     constraint_space::AdjoiningObjectTypes,
     exclusions::exclusion_space::ExclusionSpace,
     floats_utils::{Float, UnpositionedFloat, position_float},
     fragmentation_layout_input::ChildBreakToken,
     inline::line_info::text_align,
-    layout_result::{InlineEdge, LogicalStaticPosition, OutOfFlowCandidate},
+    layout_result::{OutOfFlowCandidate, StaticPosition},
     layout_style::LayoutStyle,
-    logical_rect::LogicalOffset,
     tree::BoxId,
   },
   layout_unit::LayoutUnit,
-  style::{AlignItems, Direction},
+  style::Direction,
 };
 
 impl BlockLayoutAlgorithm<'_, '_> {
@@ -29,27 +29,27 @@ impl BlockLayoutAlgorithm<'_, '_> {
     &mut self,
     child: BoxId,
     style: &LayoutStyle,
-    token: &ChildBreakToken,
+    token: ChildBreakToken<'_>,
   ) {
     // A break the content before forces goes before the box, which takes its static position on
     // the next page. The frame resumes one that broke otherwise.
     #[cfg(feature = "fragmentation")]
     if self.forces_break_before_out_of_line(child)
-      || token.as_ref().is_some_and(|token| !token.is_forced_break)
+      || token.is_some_and(|token| !token.is_forced_break)
     {
       return;
     }
 
     let space = self.frame.space;
     let available = self.available_inline_size();
-    let mut position = LogicalStaticPosition {
-      offset: LogicalOffset::new(self.border_padding.inline_start, self.previous.block_offset),
-      ..LogicalStaticPosition::default()
+    let mut position = StaticPosition {
+      offset: Point::new(self.border_padding.inline_start, self.previous.block_offset),
+      ..StaticPosition::default()
     };
 
     // The margin strut joins the static position only once the box is known not to collapse.
     if self.bfc_block_offset.is_some() {
-      position.offset.block_offset += self.previous.margin_strut.sum();
+      position.offset.y += self.previous.margin_strut.sum();
     }
 
     if self
@@ -66,10 +66,10 @@ impl BlockLayoutAlgorithm<'_, '_> {
 
       let origin = BfcOffset::new(
         self.content_line_offset(),
-        self.expected_bfc_block_offset() + position.offset.block_offset,
+        self.expected_bfc_block_offset() + position.offset.y,
       );
 
-      position.offset.inline_offset += static_inline_offset(
+      position.offset.x += static_inline_offset(
         &self.frame.tree.layout_box(self.frame.node).context,
         origin,
         &mut self.exclusion_space,
@@ -78,26 +78,17 @@ impl BlockLayoutAlgorithm<'_, '_> {
     } else {
       // The alignment container for a block-level out-of-flow box is a zero-thickness line in the
       // inline direction. https://drafts.csswg.org/css-position-3/#staticpos-rect
-      let (edge, offset) = match style.justify_self {
-        AlignItems::Center | AlignItems::SafeCenter => (InlineEdge::Center, available / 2),
-        AlignItems::End | AlignItems::SafeEnd | AlignItems::FlexEnd | AlignItems::SafeFlexEnd => {
-          (InlineEdge::End, available)
-        }
-        _ => (InlineEdge::Start, LayoutUnit::ZERO),
-      };
+      let edge = justify_self_alignment(style.justify_self).edge;
 
       position.inline_edge = edge;
-      position.offset.inline_offset += offset;
+      position.offset.x += edge.offset(available);
     }
 
     self.frame.out_of_flow.push(OutOfFlowCandidate {
       // The box stays on its page when the content before must.
       #[cfg(feature = "fragmentation")]
       requires_content_before_breaking: self.frame.builder.requires_content_before_breaking,
-      ..OutOfFlowCandidate::new(
-        child,
-        position.to_physical(space.direction, self.inline_size),
-      )
+      ..OutOfFlowCandidate::new(child, position.converted(space.direction, self.inline_size))
     });
   }
 
@@ -109,7 +100,7 @@ impl BlockLayoutAlgorithm<'_, '_> {
   }
 
   /// Blink's `HandleFloat`.
-  pub(super) fn handle_float(&mut self, child: BoxId, token: &ChildBreakToken) {
+  pub(super) fn handle_float(&mut self, child: BoxId, token: ChildBreakToken<'_>) {
     #[cfg(feature = "fragmentation")]
     if self.forces_break_before_out_of_line(child) {
       return;
@@ -146,7 +137,7 @@ impl BlockLayoutAlgorithm<'_, '_> {
       float.fragmentation = Some(FloatFragmentation {
         node: child,
         style: self.frame.tree.layout_style(child),
-        break_token: token.clone(),
+        break_token: token,
         fragmentainer_block_size: self
           .frame
           .builder

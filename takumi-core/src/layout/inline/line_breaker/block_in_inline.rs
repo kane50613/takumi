@@ -10,7 +10,7 @@ use super::{
 #[cfg(feature = "fragmentation")]
 use crate::layout::inline::inline_item::InlineItemType;
 use crate::layout::{
-  fragmentation_layout_input::{ChildBreakToken, FragmentationLayoutInput},
+  fragmentation_layout_input::{FragmentationLayoutInput, KeptBreakToken},
   layout_result::{LayoutResult as BoxLayoutResult, LayoutStatus},
 };
 
@@ -83,15 +83,14 @@ impl<'a, 'c> LineBreaker<'a, '_, 'c> {
 
 /// The block fragmentation of blocks-in-inline, which breaks them inside their line.
 #[cfg(feature = "fragmentation")]
-impl LineBreaker<'_, '_, '_> {
+impl<'b> LineBreaker<'_, 'b, '_> {
   /// Blink's `NextLine` for a break token in a parallel flow: the line resumes the float or the
   /// block-in-inline a page broke, and holds nothing else.
   pub(super) fn resumes_parallel_flow(&mut self) -> bool {
     let Some(block_break_token) = self
       .break_token
-      .as_ref()
       .filter(|break_token| break_token.is_in_parallel_block_flow)
-      .and_then(|break_token| break_token.block_break_token.clone())
+      .and_then(|break_token| break_token.block_break_token.as_ref())
     else {
       return false;
     };
@@ -114,12 +113,11 @@ impl LineBreaker<'_, '_, '_> {
 
   /// Blink's `FragmentationLayoutInput` for the block-in-inline the line starts at: where it
   /// resumes.
-  pub(super) fn block_in_inline_layout_input(&self) -> FragmentationLayoutInput {
+  pub(super) fn block_in_inline_layout_input(&self) -> FragmentationLayoutInput<'b> {
     FragmentationLayoutInput {
       break_token: self
         .break_token
-        .as_ref()
-        .and_then(|break_token| break_token.block_break_token.clone()),
+        .and_then(|break_token| break_token.block_break_token.as_ref()),
       early_break: None,
     }
   }
@@ -133,7 +131,6 @@ impl LineBreaker<'_, '_, '_> {
     if block_break_token.is_at_block_end
       || self
         .break_token
-        .as_ref()
         .is_some_and(|break_token| break_token.is_in_parallel_block_flow)
     {
       self
@@ -152,7 +149,7 @@ impl LineBreaker<'_, '_, '_> {
 
   /// The block-in-inline part of Blink's `CreateBreakToken`: where the line's block-in-inline
   /// resumes when it broke inside, none for a token when its layout did not succeed.
-  pub(super) fn block_in_inline_break_token_after(&self) -> Option<ChildBreakToken> {
+  pub(super) fn block_in_inline_break_token_after(&self) -> Option<KeptBreakToken> {
     if !self.resume_block_in_inline_in_same_flow {
       return Some(None);
     }
@@ -168,12 +165,12 @@ impl LineBreaker<'_, '_, '_> {
 
 /// The block fragmentation hooks without the `fragmentation` feature, where nothing breaks.
 #[cfg(not(feature = "fragmentation"))]
-impl LineBreaker<'_, '_, '_> {
+impl<'b> LineBreaker<'_, 'b, '_> {
   pub(super) fn resumes_parallel_flow(&mut self) -> bool {
     false
   }
 
-  pub(super) fn block_in_inline_layout_input(&self) -> FragmentationLayoutInput {
+  pub(super) fn block_in_inline_layout_input(&self) -> FragmentationLayoutInput<'b> {
     FragmentationLayoutInput::default()
   }
 
@@ -181,7 +178,7 @@ impl LineBreaker<'_, '_, '_> {
     true
   }
 
-  pub(super) fn block_in_inline_break_token_after(&self) -> Option<ChildBreakToken> {
+  pub(super) fn block_in_inline_break_token_after(&self) -> Option<KeptBreakToken> {
     Some(())
   }
 }

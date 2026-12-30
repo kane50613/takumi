@@ -4,6 +4,7 @@ use std::rc::Rc;
 
 use crate::{
   layout::{
+    alignment::{Alignment, Edge},
     bfc_rect::BfcOffset,
     block::{
       inline_content::InlineChild,
@@ -14,7 +15,7 @@ use crate::{
     fragmentation_layout_input::ChildBreakToken,
     frame::LayoutFrame,
     inline::inline_layout_algorithm::LineBoxFragment,
-    layout_result::{InlineEdge, LayoutResult, LayoutStatus},
+    layout_result::{LayoutResult, LayoutStatus},
     layout_style::LayoutStyle,
     length_utils::{LengthResolver, margins_for, resolve_inline_auto_margins},
     logical_rect::{LogicalBoxStrut, LogicalOffset},
@@ -34,13 +35,13 @@ pub(super) enum InflowChild<'i, 'a, 'r> {
 }
 
 /// Blink's `InflowChildData`, with the child.
-pub(super) struct ChildData<'r> {
+pub(super) struct ChildData<'t, 'r> {
   /// The block child, none for a line.
   pub(super) node: Option<BoxId>,
   /// The block child's style, or for a line the container's.
   pub(super) style: &'r LayoutStyle,
   /// Where the block child resumes.
-  pub(super) token: ChildBreakToken,
+  pub(super) token: ChildBreakToken<'t>,
   is_new_formatting_context: bool,
   pub(super) margins: LogicalBoxStrut,
   /// The margins before the child, with its own.
@@ -54,13 +55,13 @@ pub(super) struct ChildData<'r> {
 
 impl<'r> BlockLayoutAlgorithm<'_, 'r> {
   /// Blink's `ComputeChildData`.
-  fn child_data(
+  fn child_data<'c>(
     &mut self,
     node: Option<BoxId>,
     style: &'r LayoutStyle,
-    token: ChildBreakToken,
+    token: ChildBreakToken<'c>,
     is_new_formatting_context: bool,
-  ) -> ChildData<'r> {
+  ) -> ChildData<'c, 'r> {
     let direction = self.frame.space.direction;
     let (margins, line_offset) = match node {
       Some(node) => self.margins_of(node, style, is_new_formatting_context),
@@ -84,7 +85,7 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
     #[cfg(feature = "fragmentation")]
     {
       data.bfc_offset.block_offset +=
-        self.resume_margins(&data.token, &mut data.margins, &mut data.margin_strut);
+        self.resume_margins(data.token, &mut data.margins, &mut data.margin_strut);
     }
     data.margin_strut.append(data.margins.block_start);
     data
@@ -170,7 +171,7 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
   /// where that is known.
   fn child_space(
     &self,
-    data: &ChildData<'r>,
+    data: &ChildData<'_, 'r>,
     inline_size: LayoutUnit,
     bfc_block_offset: Option<LayoutUnit>,
   ) -> ConstraintSpace {
@@ -249,7 +250,7 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
     &mut self,
     child: BoxId,
     style: &'r LayoutStyle,
-    token: ChildBreakToken,
+    token: ChildBreakToken<'_>,
   ) -> Result<(), LayoutStatus> {
     let space = self.frame.space;
     let data = self.child_data(Some(child), style, token, true);
@@ -330,14 +331,14 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
   fn lay_out_beside_floats(
     &mut self,
     child: BoxId,
-    data: &ChildData<'r>,
+    data: &ChildData<'_, 'r>,
     block_offset: LayoutUnit,
     abort_if_cleared: bool,
   ) -> Option<(Rc<LayoutResult>, BfcOffset)> {
     let direction = self.frame.space.direction;
     let mut origin = BfcOffset::new(self.content_line_offset(), block_offset);
 
-    if LayoutFrame::consumed_by_child(&data.token).is_none() {
+    if LayoutFrame::consumed_by_child(data.token).is_none() {
       adjust_to_clearance(
         self.exclusion_space.clearance_offset(data.style.clear),
         &mut origin,
@@ -383,7 +384,7 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
       let margin_box_size = ((right - left).clamp_negative_to_zero() + data.margins.inline_sum())
         .clamp_negative_to_zero();
       let space = self.child_space(data, margin_box_size, Some(rect.block_start_offset()));
-      let result = self.frame.lay_out_child(child, &space, &data.token);
+      let result = self.frame.lay_out_child(child, &space, data.token);
       let inline_size = result.size.inline_size;
 
       last = Some((
@@ -427,7 +428,7 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
     &mut self,
     mut child: InflowChild<'_, '_, 'r>,
     style: &'r LayoutStyle,
-    token: ChildBreakToken,
+    token: ChildBreakToken<'_>,
   ) -> Result<(), LayoutStatus> {
     let parent = self.frame.space;
     let node = match child {
@@ -579,9 +580,9 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
           -data.bfc_offset.line_offset,
           offset.block_offset - line.static_bfc_block_offset - self.border_padding.block_start,
         ));
-        inline_child.break_token = line.break_token.clone();
+        inline_child.break_token = line.break_token.take();
         #[cfg(feature = "fragmentation")]
-        self.add_line(&line, offset.block_offset);
+        self.add_line(&line, &inline_child.break_token, offset.block_offset);
         inline_child.lines.push(line);
         self.move_past(&data, &result, offset.block_offset, end)
       }
@@ -597,11 +598,11 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
   fn lay_out_inflow<'a>(
     &mut self,
     child: &mut InflowChild<'_, 'a, 'r>,
-    data: &ChildData<'r>,
+    data: &ChildData<'_, 'r>,
     space: &ConstraintSpace,
   ) -> (Rc<LayoutResult>, Option<LineBoxFragment<'a, 'r>>) {
     match child {
-      InflowChild::Block(node) => (self.frame.lay_out_child(*node, space, &data.token), None),
+      InflowChild::Block(node) => (self.frame.lay_out_child(*node, space, data.token), None),
       InflowChild::Line(inline_child) => {
         let line = inline_child.lay_out_line(space, &mut self.atomic_inline());
 
@@ -630,14 +631,14 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
   fn place_block_child(
     &mut self,
     child: BoxId,
-    data: &ChildData<'r>,
+    data: &ChildData<'_, 'r>,
     result: &Rc<LayoutResult>,
     mut offset: LogicalOffset,
     end: (LayoutUnit, bool),
   ) -> Result<(), LayoutStatus> {
     self.place_list_marker_beside(result, &mut offset)?;
     self.add_baselines_of(child, data, result, offset.block_offset);
-    self.place(child, &data.token, Rc::clone(result), offset);
+    self.place(child, data.token, Rc::clone(result), offset);
     self.move_past(data, result, offset.block_offset, end)
   }
 
@@ -646,7 +647,7 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
   pub(super) fn place(
     &mut self,
     child: BoxId,
-    token: &ChildBreakToken,
+    token: ChildBreakToken<'_>,
     result: Rc<LayoutResult>,
     offset: LogicalOffset,
   ) {
@@ -670,7 +671,7 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
   /// collapsed past clearance or not.
   fn move_past(
     &mut self,
-    data: &ChildData<'r>,
+    data: &ChildData<'_, 'r>,
     result: &LayoutResult,
     block_offset: LayoutUnit,
     (bfc_block_offset, collapsed_past_clearance): (LayoutUnit, bool),
@@ -715,7 +716,7 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
     #[cfg(feature = "fragmentation")]
     {
       self.breaks.has_opportunity |= match data.node {
-        Some(_) => !LayoutFrame::is_child_at_block_end(&data.token),
+        Some(_) => !LayoutFrame::is_child_at_block_end(data.token),
         None => result.size.block_size != LayoutUnit::ZERO,
       };
     }
@@ -743,28 +744,20 @@ fn justify_self_offset(
 ) -> LayoutUnit {
   let is_rtl = container_style.direction == Direction::Rtl;
   // `normal` alignment is safe; a stated one is unsafe unless it says otherwise.
-  let (edge, is_safe) = match style.justify_self {
-    AlignItems::Center => (InlineEdge::Center, false),
-    AlignItems::SafeCenter => (InlineEdge::Center, true),
-    AlignItems::End | AlignItems::FlexEnd => (InlineEdge::End, false),
-    AlignItems::SafeEnd | AlignItems::SafeFlexEnd => (InlineEdge::End, true),
-    AlignItems::Normal => match container_style.text_align {
-      TextAlign::WebkitCenter => (InlineEdge::Center, true),
-      TextAlign::WebkitLeft if is_rtl => (InlineEdge::End, true),
-      TextAlign::WebkitRight if !is_rtl => (InlineEdge::End, true),
-      _ => return LayoutUnit::ZERO,
-    },
-    _ => return LayoutUnit::ZERO,
-  };
-  let free_space = if is_safe {
-    free_space.clamp_negative_to_zero()
-  } else {
-    free_space
+  let alignment = match (style.justify_self, container_style.text_align) {
+    (AlignItems::Normal, TextAlign::WebkitCenter) => Alignment::safe(Edge::Center),
+    (AlignItems::Normal, TextAlign::WebkitLeft) => Alignment::safe(Edge::end_if(is_rtl)),
+    (AlignItems::Normal, TextAlign::WebkitRight) => Alignment::safe(Edge::end_if(!is_rtl)),
+    (justify_self, _) => justify_self_alignment(justify_self),
   };
 
-  match edge {
-    InlineEdge::Center => free_space / 2,
-    InlineEdge::End => free_space,
-    InlineEdge::Start => LayoutUnit::ZERO,
+  alignment.offset(free_space)
+}
+
+/// Where `justify-self` puts a block-level box, which `self-end` leaves at the start.
+pub(super) fn justify_self_alignment(justify_self: AlignItems) -> Alignment {
+  match justify_self {
+    AlignItems::SelfEnd | AlignItems::SafeSelfEnd => Alignment::default(),
+    _ => justify_self.alignment(false),
   }
 }

@@ -6,8 +6,8 @@ use std::rc::Rc;
 
 use crate::{
   layout::{
+    alignment::Alignment,
     constraint_space::{CacheSlot, ConstraintSpace},
-    content_alignment::BlockContentAlignment,
     length_utils::LengthResolver,
     logical_rect::LogicalBoxStrut,
     table::{
@@ -222,7 +222,7 @@ impl TableLayoutAlgorithm<'_, '_> {
       let render_node = self.frame.tree.layout_box(cell.node);
       let style = &render_node.context.style;
       let zoom = render_node.context.zoom();
-      let alignment = BlockContentAlignment::for_table_cell(style);
+      let aligns_baseline = Alignment::of_table_cell_content(style).is_none();
       let inline_size = span_inline_size(column_locations, cell.column, cell.colspan);
       let measure = self.measure_cell(cell, inline_size, grid_inline_size);
       let height = TableLength::of(style.box_data.height.as_length(), zoom);
@@ -240,7 +240,7 @@ impl TableLayoutAlgorithm<'_, '_> {
       tabulator.process_cell(
         measure,
         cell.borders.bottom + padding.bottom,
-        alignment,
+        aligns_baseline,
         render_node.has_table_cell_content(),
         has_effective_rowspan,
         constraint.has_descendant_that_depends_on_percentage_block_size,

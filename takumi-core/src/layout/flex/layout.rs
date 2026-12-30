@@ -5,9 +5,10 @@ use std::{ops::Range, rc::Rc};
 #[cfg(feature = "fragmentation")]
 use crate::layout::flex::fragmentation::{FlexBreakTokenData, Relayout};
 use crate::{
+  geometry::Point,
   layout::{
+    alignment::Edge,
     constraint_space::{CacheSlot, ConstraintSpace},
-    content_alignment::{ContentAlignment, ContentDistribution, ContentPosition},
     flex::{
       alignment::{ItemPosition, Shares},
       item::{FlexItem, FlexItems, GivenSizes},
@@ -15,10 +16,7 @@ use crate::{
     },
     fragmentation_layout_input::{ChildBreakToken, FragmentationLayoutInput},
     frame::LayoutFrame,
-    layout_result::{
-      BlockEdge, InlineEdge, LayoutResult, LayoutStatus, LogicalAlignmentDirection,
-      LogicalStaticPosition, OutOfFlowCandidate,
-    },
+    layout_result::{LayoutResult, LayoutStatus, OutOfFlowCandidate, StaticPosition},
     length_utils::{LengthResolver, ReplacedSizeMode, child_percentage_size, margins_for},
     logical_rect::{AvailableLogicalSize, LogicalBoxStrut, LogicalOffset, LogicalSize},
     min_max_sizes::{MinMaxSizes, MinMaxSizesResult},
@@ -27,7 +25,7 @@ use crate::{
     widget::default_checkable_size,
   },
   layout_unit::LayoutUnit,
-  style::{Direction, FlexDirection, FlexWrap},
+  style::{Direction, FlexDirection, FlexWrap, JustifyContent},
 };
 
 /// Items that share a line.
@@ -64,24 +62,6 @@ impl Baselines {
     }
     if is_last_line {
       self.last = Some(block_offset + result.last_baseline.unwrap_or(block_size));
-    }
-  }
-}
-
-/// Which part of the container an out-of-flow child sits at in one axis.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum AxisEdge {
-  Start,
-  Center,
-  End,
-}
-
-impl AxisEdge {
-  fn offset(self, size: LayoutUnit) -> LayoutUnit {
-    match self {
-      Self::Start => LayoutUnit::ZERO,
-      Self::Center => size / 2,
-      Self::End => size,
     }
   }
 }
@@ -415,8 +395,8 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
 
     #[cfg(feature = "fragmentation")]
     let is_fragmented = self.frame.involved_in_block_fragmentation();
-    let align_content = ContentAlignment::of(self.frame.style.align_content);
-    let justify_content = ContentAlignment::of(self.frame.style.justify_content);
+    let align_content = self.frame.style.align_content;
+    let justify_content = self.frame.style.justify_content;
     let (main_start, cross_start) = if self.is_column {
       (
         self.border_padding.block_start,
@@ -448,9 +428,10 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
       cross_free_space = LayoutUnit::ZERO;
     } else if line_count > 0
       && cross_free_space >= LayoutUnit::ZERO
-      && (align_content.distribution == ContentDistribution::Stretch
-        || (align_content.position == ContentPosition::Normal
-          && align_content.distribution == ContentDistribution::Default))
+      && matches!(
+        align_content,
+        JustifyContent::Normal | JustifyContent::Stretch
+      )
     {
       let mut extra = Shares::new(cross_free_space, line_count);
 
@@ -567,21 +548,17 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
         } else {
           free
         };
-        let offset_in_line = match item.position {
-          ItemPosition::Center => free / 2,
-          ItemPosition::FlowEnd => free,
-          ItemPosition::Stretch if self.is_wrap_reverse => free,
-          ItemPosition::FlowStart | ItemPosition::Stretch => LayoutUnit::ZERO,
-          ItemPosition::Baseline => {
-            let delta = line.ascent.unwrap_or(LayoutUnit::MIN)
-              - self.ascent(item, size, result.first_baseline);
+        let offset_in_line = if item.position == ItemPosition::Baseline {
+          let delta =
+            line.ascent.unwrap_or(LayoutUnit::MIN) - self.ascent(item, size, result.first_baseline);
 
-            if self.is_wrap_reverse {
-              free - delta
-            } else {
-              delta
-            }
+          if self.is_wrap_reverse {
+            free - delta
+          } else {
+            delta
           }
+        } else {
+          item.position.edge(self.is_wrap_reverse).offset(free)
         };
 
         main_offset += margins.main_start;
@@ -609,7 +586,7 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
         self
           .baselines
           .add_item(&result, offset.block_offset, edge_lines);
-        self.place(item.node, &ChildBreakToken::default(), offset, result);
+        self.place(item.node, ChildBreakToken::default(), offset, result);
       }
       line_offset += line.cross_size + space_between_lines.next() + self.gap_between_lines;
     }
@@ -633,7 +610,7 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
   pub(super) fn place(
     &mut self,
     node: BoxId,
-    token: &ChildBreakToken,
+    token: ChildBreakToken<'_>,
     offset: LogicalOffset,
     result: Rc<LayoutResult>,
   ) {
@@ -673,68 +650,46 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
     (has_center, has_end): (bool, bool),
   ) -> Vec<BoxId> {
     let content_size = self.content_size();
-    let justify = ContentAlignment::of(self.frame.style.justify_content);
-    let is_spread = matches!(
-      justify.distribution,
-      ContentDistribution::SpaceAround | ContentDistribution::SpaceEvenly
-    );
     // Blink's `MainAxisStaticPositionEdge`.
-    let main_edge = match justify.position {
-      ContentPosition::FlowEnd if self.is_reverse => AxisEdge::Start,
-      ContentPosition::FlowEnd => AxisEdge::End,
-      ContentPosition::Center => AxisEdge::Center,
-      _ if is_spread => AxisEdge::Center,
-      ContentPosition::Start => AxisEdge::Start,
-      ContentPosition::End => AxisEdge::End,
-      _ if self.is_reverse => AxisEdge::End,
-      _ => AxisEdge::Start,
+    let main_edge = match self.frame.style.justify_content.split_overflow().0 {
+      JustifyContent::Center | JustifyContent::SpaceAround | JustifyContent::SpaceEvenly => {
+        Edge::Center
+      }
+      JustifyContent::Start => Edge::Start,
+      JustifyContent::End => Edge::End,
+      JustifyContent::FlexEnd | JustifyContent::FlowEnd => Edge::end_if(!self.is_reverse),
+      _ => Edge::end_if(self.is_reverse),
     };
     let consumed_block_size = self.frame.previously_consumed_block_size();
 
     children.retain(|&child| {
       let style = self.frame.tree.layout_style(child);
-      // Blink's `CrossAxisStaticPositionEdge`: `stretch` stays at the start, which `wrap-reverse`
-      // moves to the end.
-      let cross_edge = match self.item_position(style) {
-        ItemPosition::Stretch if self.is_wrap_reverse => AxisEdge::End,
-        ItemPosition::FlowEnd => AxisEdge::End,
-        ItemPosition::Center => AxisEdge::Center,
-        _ => AxisEdge::Start,
-      };
-      let (inline_edge, block_edge, align_self_direction) = if self.is_column {
-        (cross_edge, main_edge, LogicalAlignmentDirection::Inline)
+      // Blink's `CrossAxisStaticPositionEdge`.
+      let cross_edge = self.item_position(style).edge(self.is_wrap_reverse);
+      let (inline_edge, block_edge) = if self.is_column {
+        (cross_edge, main_edge)
       } else {
-        (main_edge, cross_edge, LogicalAlignmentDirection::Block)
+        (main_edge, cross_edge)
       };
 
-      if (block_edge == AxisEdge::Center && !has_center)
-        || (block_edge == AxisEdge::End && !has_end)
-      {
+      if (block_edge == Edge::Center && !has_center) || (block_edge == Edge::End && !has_end) {
         return true;
       }
 
-      let position = LogicalStaticPosition {
-        offset: LogicalOffset::new(
+      let position = StaticPosition {
+        offset: Point::new(
           self.border_padding.inline_start + inline_edge.offset(content_size.inline_size),
           self.border_padding.block_start + block_edge.offset(content_size.block_size)
             - consumed_block_size,
         ),
-        inline_edge: match inline_edge {
-          AxisEdge::Start => InlineEdge::Start,
-          AxisEdge::Center => InlineEdge::Center,
-          AxisEdge::End => InlineEdge::End,
-        },
-        block_edge: match block_edge {
-          AxisEdge::Start => BlockEdge::Start,
-          AxisEdge::Center => BlockEdge::Center,
-          AxisEdge::End => BlockEdge::End,
-        },
-        align_self_direction,
+        inline_edge,
+        block_edge,
+        swaps_alignments: self.is_column,
       };
 
       self.frame.out_of_flow.push(OutOfFlowCandidate::new(
         child,
-        position.to_physical(
+        position.converted(
           self.frame.space.direction,
           self.inline_size.unwrap_or_default(),
         ),

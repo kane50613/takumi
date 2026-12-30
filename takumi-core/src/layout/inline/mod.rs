@@ -1,7 +1,5 @@
 //! Inline layout, ported from Blink's `core/layout/inline`.
 
-use crate::geometry::Point;
-
 pub(crate) mod atomic_inline;
 mod background;
 mod cache;
@@ -43,7 +41,7 @@ pub(crate) mod text_fit_utils;
 pub(crate) mod unpositioned_list_marker;
 
 pub use self::{
-  background::{FragmentBackground, InlineBackgroundFragment},
+  background::InlineBackgroundFragment,
   decorations::DecorationLine,
   fragment_items::{FragmentItems, TextFragment, TextItem},
   image_glyph::{GraphemeImages, ImageGlyph},
@@ -57,12 +55,3 @@ pub(crate) use self::{
   outline::{ElementOutlineRects, OutlineOrder, RightAngleContour, RightAnglePath},
 };
 pub(crate) use cache::InlineLayoutCache;
-
-/// Where an out-of-flow box sits before insets move it.
-#[derive(Debug, Clone, Copy, Default)]
-pub(crate) struct StaticPosition {
-  /// The inline-start and block-start corner of its margin box.
-  pub(crate) point: Point<f32>,
-  /// Whether the inline start is the right edge, in a right-to-left paragraph.
-  pub(crate) from_end: bool,
-}

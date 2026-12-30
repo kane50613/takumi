@@ -8,7 +8,7 @@ use super::{
   inline_break_token::BreakTokenStyle,
   inline_item::{InlineItem, InlineItemType},
   inline_item_text_index::InlineItemTextIndex,
-  text_fit_scale::{TextFitBlockScale, TextFitScale},
+  text_fit_scale::TextFitScale,
 };
 use crate::{
   context::BoxStyle,
@@ -308,9 +308,9 @@ pub(crate) fn find_text_scale(
   line_items: &[InlineItemResult<'_, '_>],
   start_index: usize,
   initial_nesting_level: usize,
-) -> TextFitBlockScale {
+) -> TextFitScale {
   if !should_scale {
-    return TextFitBlockScale::default();
+    return TextFitScale::default();
   }
 
   let mut level = initial_nesting_level;
@@ -326,17 +326,11 @@ pub(crate) fn find_text_scale(
         level -= 1;
       }
       InlineItemType::Text if level == 0 => {
-        return item_result.text_fit_scale.as_ref().map_or_else(
-          TextFitBlockScale::default,
-          |text_fit_scale| TextFitBlockScale {
-            paint_scale: text_fit_scale.scale,
-            scaled_font: text_fit_scale.font.clone(),
-          },
-        );
+        return item_result.text_fit_scale.clone().unwrap_or_default();
       }
       _ => {}
     }
   }
 
-  TextFitBlockScale::default()
+  TextFitScale::default()
 }
