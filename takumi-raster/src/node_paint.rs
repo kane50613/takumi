@@ -1,6 +1,8 @@
 //! Raster box decorations, compositing [`takumi_core::layout::decoration`].
 
 mod background;
+use std::iter;
+
 use crate::int_rect::IntRect;
 pub(crate) use background::*;
 use skrifa::{FontRef, MetadataProvider};
@@ -55,20 +57,29 @@ pub(crate) fn draw_box_shell(
   text_clip: Option<&TextClip>,
   paints_border: bool,
 ) -> Result<()> {
+  draw_shell_around(painter, canvas, paints_border, |canvas| {
+    draw_background(painter, canvas, text_clip)
+  })
+}
+
+/// Paints the shadows and border of a box around the background that `background` paints.
+fn draw_shell_around(
+  painter: &BoxPainter<'_>,
+  canvas: &mut Canvas,
+  paints_border: bool,
+  background: impl FnOnce(&mut Canvas) -> Result<()>,
+) -> Result<()> {
   let context = painter.context();
   CanvasDevice::paint(canvas, context, |device| {
     painter.paint_normal_box_shadows(Point::ZERO, device);
   })?;
-  draw_background(painter, canvas, text_clip)?;
+  background(canvas)?;
   CanvasDevice::paint(canvas, context, |device| {
     painter.paint_inset_box_shadows(Point::ZERO, device);
-  })?;
-  if paints_border {
-    CanvasDevice::paint(canvas, context, |device| {
+    if paints_border {
       painter.paint_border(Point::ZERO, device);
-    })?;
-  }
-  Ok(())
+    }
+  })
 }
 
 /// Paints the own decorations of the box `painter` paints as its part in a table paints them.
@@ -90,7 +101,7 @@ pub(crate) fn draw_table_box_shell(
     TableDecorations::Cell {
       paints_border,
       clip: Some(clip),
-    } => within_cell(canvas, canvas.transform, clip, |canvas| {
+    } => within_cell(canvas, clip, |canvas| {
       draw_box_shell(painter, canvas, text_clip, paints_border)
     }),
     TableDecorations::Table {
@@ -115,17 +126,12 @@ pub(crate) fn draw_table_box_shell(
       }
       Ok(())
     }
-    TableDecorations::Part { cells } => {
-      CanvasDevice::paint(canvas, context, |device| {
-        painter.paint_normal_box_shadows(Point::ZERO, device);
-      })?;
+    TableDecorations::Part { cells } => draw_shell_around(painter, canvas, false, |canvas| {
       for background in cells {
         draw_cell_background(context, canvas, layout, background)?;
       }
-      CanvasDevice::paint(canvas, context, |device| {
-        painter.paint_inset_box_shadows(Point::ZERO, device);
-      })
-    }
+      Ok(())
+    }),
   }
 }
 
@@ -146,23 +152,22 @@ fn draw_cell_background(
     padding: Rect::default(),
   };
 
-  within_cell(canvas, canvas.transform, background.cell, |canvas| {
+  within_cell(canvas, background.cell, |canvas| {
     canvas.translated(at, |canvas| {
       draw_background(&BoxPainter::new(context, part_layout), canvas, None)
     })
   })
 }
 
-/// Runs `paint` with the canvas masked to `cell`, placed under `transform`.
+/// Runs `paint` with the canvas masked to `cell`.
 fn within_cell(
   canvas: &mut Canvas,
-  transform: Affine,
   cell: CellArea,
   paint: impl FnOnce(&mut Canvas) -> Result<()>,
 ) -> Result<()> {
   within_shape(
     canvas,
-    transform * Affine::translation(cell.offset.x, cell.offset.y),
+    canvas.transform * Affine::translation(cell.offset.x, cell.offset.y),
     FillShape::Rect(cell.size),
     paint,
   )
@@ -374,11 +379,7 @@ impl<'c> CanvasDevice<'c> {
       return self.draw_coverage(coverage, color);
     }
 
-    let CoverageMask {
-      alpha: mask,
-      placement,
-    } = coverage;
-
+    let placement = coverage.placement;
     let padding = BlurType::Shadow.extent(blur_radius) as u32;
     let width = placement.width.saturating_add(padding * 2);
     let height = placement.height.saturating_add(padding * 2);
@@ -408,7 +409,7 @@ impl<'c> CanvasDevice<'c> {
     };
     let sigma = BlurType::Shadow.to_sigma(blur_radius);
     let blurred = blur_alpha_region(
-      &mask,
+      &coverage.alpha,
       source,
       Size { width, height },
       region,
@@ -523,23 +524,14 @@ impl<'c> CanvasDevice<'c> {
           Some(ResolvedGlyph::Outline(outline)) => {
             let signature = outline.cache_signature();
 
-            coverages.push(glyph_mask(
-              self.canvas.glyphs(),
-              signature,
-              outline.paths(),
-              run.font_size,
-              transform,
-              None,
-              viewport,
-            ));
-            if let Some(text_stroke) = &text_stroke {
+            for stroke in iter::once(None).chain(text_stroke.as_ref().map(Some)) {
               coverages.push(glyph_mask(
                 self.canvas.glyphs(),
                 signature,
                 outline.paths(),
                 run.font_size,
                 transform,
-                Some(text_stroke),
+                stroke,
                 viewport,
               ));
             }
@@ -620,14 +612,9 @@ impl<'c> CanvasDevice<'c> {
   fn visible_fill(&self, shape: &FillShape, transform: Affine) -> Option<VisibleFill> {
     let canvas_to_box = self.canvas.transform.invert()?;
     let coverage = self.coverage(shape, shape.rule().into(), transform);
-    let CoverageMask {
-      alpha: mask,
-      placement,
-    } = self.clipped(coverage, false)?;
 
     Some(VisibleFill {
-      mask,
-      placement,
+      coverage: self.clipped(coverage, false)?,
       canvas_to_box,
     })
   }
@@ -642,8 +629,8 @@ impl<'c> CanvasDevice<'c> {
     algorithm: ImageScalingAlgorithm,
   ) {
     self.canvas.paint_mask(
-      &fill.mask,
-      fill.placement,
+      &fill.coverage.alpha,
+      fill.coverage.placement,
       crate::canvas::Paint::Image(
         source,
         SamplingOptions {
@@ -800,8 +787,7 @@ impl PaintDevice for CanvasDevice<'_> {
 
 /// The part of a fill the clips leave, with the canvas pixels it covers.
 struct VisibleFill {
-  mask: Vec<u8>,
-  placement: Placement,
+  coverage: CoverageMask,
   canvas_to_box: Affine,
 }
 
@@ -817,14 +803,14 @@ impl VisibleFill {
       return Placement::from_bounds(0, 0, size.width as i32, size.height as i32);
     }
 
-    let x = canvas_to_source.x;
-    let y = canvas_to_source.y;
+    let Affine { x, y, .. } = canvas_to_source;
+    let placement = self.coverage.placement;
 
     Placement::from_bounds(
-      ((self.placement.left as f32 + x).floor() as i32 - 1).max(0),
-      ((self.placement.top as f32 + y).floor() as i32 - 1).max(0),
-      ((self.placement.right() as f32 + x).ceil() as i32 + 1).min(size.width as i32),
-      ((self.placement.bottom() as f32 + y).ceil() as i32 + 1).min(size.height as i32),
+      ((placement.left as f32 + x).floor() as i32 - 1).max(0),
+      ((placement.top as f32 + y).floor() as i32 - 1).max(0),
+      ((placement.right() as f32 + x).ceil() as i32 + 1).min(size.width as i32),
+      ((placement.bottom() as f32 + y).ceil() as i32 + 1).min(size.height as i32),
     )
   }
 }
