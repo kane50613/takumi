@@ -1,7 +1,6 @@
 //! An inline formatting context's content once shaped and broken into lines, after Blink's
 //! `FragmentItems`: glyph runs, inline boxes and span fragments, with nothing left to shape or
-//! break. A run's glyphs sit in one flat array, eight bytes each for plain text, like the glyph
-//! data of Blink's `ShapeResult`.
+//! break. A run reads its glyphs from the shaping result its line took them from.
 
 mod builder;
 
@@ -18,7 +17,7 @@ use skrifa::FontRef;
 
 use super::{
   ImageGlyph,
-  background::{BackgroundItem, InlineBackgroundFragment},
+  background::{InlineBackgroundFragment, SpanFragment, resolve_span_fragments},
   decorations::DecorationPlacement,
   outline::{InlineOutlineRect, OutlineOrder},
   runs::{MeasuredInlineRun, PositionedGlyph, TextFace, slice_text_at_char_boundaries},
@@ -31,6 +30,10 @@ use crate::sort_key::sort_by;
 use crate::{
   context::RenderResources,
   font_style::SizedFontStyle,
+  fonts::{
+    shaping::shape_result_view::{FontSpan, ShapeResultView},
+    simple_font_data::SimpleFontData,
+  },
   geometry::{ComputedLayout, Point, Size},
   layout::{
     list_marker::SymbolMarker,
@@ -59,12 +62,12 @@ pub struct FragmentItems {
   /// How far its spans' decorations, shadows and strokes reach past the glyphs.
   pub(crate) span_ink_reach: f32,
   text_items: Vec<TextItem>,
-  glyphs: GlyphStore,
   outline_rects: Vec<InlineOutlineRect>,
   /// Each block-in-inline, with where the outline phase paints its outline among the
   /// outline rects' elements.
   block_in_inline_outlines: Vec<(BoxId, OutlineOrder)>,
-  backgrounds: Vec<BackgroundItem>,
+  /// The line fragments of the spans that paint, grouped by span in line order.
+  spans: Vec<SpanFragment>,
   layers: Vec<InlineLayerRect>,
   #[cfg(feature = "fragmentation")]
   named_rects: Vec<NamedRect>,
@@ -186,7 +189,13 @@ pub struct TextItem {
   pub advance: f32,
   /// Source bytes in the block's text.
   pub text_range: Range<usize>,
-  glyphs: RunGlyphs,
+  /// The shaping result it reads its glyphs from, and which of them are its.
+  shape_result: Rc<ShapeResultView>,
+  span: FontSpan,
+  /// Where the shaping result starts on the line.
+  shape_origin: f32,
+  /// Where the text the shaping result counts its characters in starts in the block's text.
+  text_start: usize,
   pub(crate) line_scale: LineScaleState,
   pub(crate) decoration_placement: DecorationPlacement,
   pub(crate) line_box: (f32, f32),
@@ -196,6 +205,56 @@ impl Deref for TextItem {
   type Target = TextFace;
   fn deref(&self) -> &TextFace {
     &self.face
+  }
+}
+
+impl TextItem {
+  /// Positioned glyphs in visual order.
+  pub fn glyphs(&self) -> impl ExactSizeIterator<Item = PositionedGlyph> {
+    let (x, y) = (self.shape_origin, self.baseline);
+
+    self
+      .shape_result
+      .span_glyphs(&self.span)
+      .map(move |glyph| PositionedGlyph {
+        id: u32::from(glyph.glyph),
+        x: x + (glyph.advance + glyph.offset.x),
+        y: y + glyph.offset.y,
+      })
+  }
+
+  /// Source bytes of each glyph in visual order.
+  pub fn clusters(&self) -> impl ExactSizeIterator<Item = Range<usize>> {
+    let text_start = self.text_start;
+    let end = self.text_range.end;
+    let is_rtl = self.shape_result.is_rtl();
+    let starts = self
+      .shape_result
+      .span_glyphs(&self.span)
+      .map(move |glyph| text_start + glyph.character as usize);
+    let mut after = starts.clone();
+    let mut cluster = end..end;
+
+    // A cluster ends where the next one in the text starts, and all its glyphs share its bytes.
+    starts.map(move |start| {
+      after.next();
+      if start != cluster.start {
+        let end = if is_rtl {
+          cluster.start
+        } else {
+          after.clone().find(|next| *next != start).unwrap_or(end)
+        };
+
+        cluster = start..end;
+      }
+
+      cluster.clone()
+    })
+  }
+
+  /// The font that shaped its glyphs.
+  pub(super) fn shaped_font(&self) -> Option<&SimpleFontData> {
+    self.shape_result.span_font(&self.span)
   }
 }
 
@@ -227,128 +286,9 @@ impl TextFragment<'_> {
     self.has_text_owner.then_some(self.node)
   }
 
-  /// Positioned glyphs in visual order.
-  pub fn glyphs(&self) -> impl ExactSizeIterator<Item = PositionedGlyph> {
-    self.items.glyphs.glyphs(&self.item.glyphs)
-  }
-
-  /// Source bytes of each glyph in visual order.
-  pub fn clusters(&self) -> impl ExactSizeIterator<Item = Range<usize>> {
-    self.items.glyphs.clusters(&self.item.glyphs)
-  }
-
   /// The glyph outline or bitmap resolved during layout.
   pub fn resolved_glyph(&self, id: u32) -> Option<&Arc<ResolvedGlyph>> {
     self.resolved.get(&id)?.as_ref()
-  }
-}
-
-/// The glyphs of every run of a [`FragmentItems`], in two encodings.
-#[derive(Default)]
-struct GlyphStore {
-  simple: Vec<SimpleGlyph>,
-  full: Vec<FullGlyph>,
-}
-
-/// Where a run's glyphs sit in its [`GlyphStore`].
-enum RunGlyphs {
-  /// One glyph per cluster on one baseline, its clusters adjoining in logical order, the first
-  /// starting at `cluster_start` and the last ending at `cluster_end`.
-  Simple {
-    glyphs: Range<u32>,
-    y: f32,
-    cluster_start: usize,
-    cluster_end: usize,
-  },
-  /// Glyphs with other offsets or cluster order.
-  Full { glyphs: Range<u32> },
-}
-
-impl RunGlyphs {
-  fn indices(&self) -> Range<u32> {
-    match self {
-      Self::Simple { glyphs, .. } | Self::Full { glyphs } => glyphs.start..glyphs.end,
-    }
-  }
-}
-
-/// A glyph of a [`RunGlyphs::Simple`] run.
-#[derive(Clone, Copy)]
-struct SimpleGlyph {
-  x: f32,
-  id: u16,
-  /// Where its cluster starts past the run's `cluster_start`, below [`SimpleGlyph::SKIPS_INK`].
-  cluster: u16,
-}
-
-impl SimpleGlyph {
-  /// The bit of `cluster` holding [`PositionedGlyph::skips_ink`].
-  const SKIPS_INK: u16 = 1 << 15;
-
-  /// `glyph`, its cluster starting `offset` past its run's, when it fits on the run's baseline `y`.
-  fn of(glyph: &PositionedGlyph, offset: usize, y: f32) -> Option<Self> {
-    let offset = u16::try_from(offset)
-      .ok()
-      .filter(|offset| offset & Self::SKIPS_INK == 0)?;
-    let skips_ink = if glyph.skips_ink { Self::SKIPS_INK } else { 0 };
-
-    (glyph.y.to_bits() == y.to_bits()).then_some(Self {
-      x: glyph.x,
-      id: u16::try_from(glyph.id).ok()?,
-      cluster: offset | skips_ink,
-    })
-  }
-
-  fn glyph(self, y: f32) -> PositionedGlyph {
-    PositionedGlyph {
-      id: u32::from(self.id),
-      x: self.x,
-      y,
-      skips_ink: self.cluster & Self::SKIPS_INK != 0,
-    }
-  }
-
-  fn cluster_offset(self) -> usize {
-    usize::from(self.cluster & !Self::SKIPS_INK)
-  }
-}
-
-/// A glyph of a [`RunGlyphs::Full`] run.
-#[derive(Clone, Copy)]
-struct FullGlyph {
-  glyph: PositionedGlyph,
-  cluster: (u32, u32),
-}
-
-impl GlyphStore {
-  fn glyphs(&self, run: &RunGlyphs) -> impl ExactSizeIterator<Item = PositionedGlyph> {
-    run.indices().map(move |i| match run {
-      RunGlyphs::Simple { y, .. } => self.simple[i as usize].glyph(*y),
-      RunGlyphs::Full { .. } => self.full[i as usize].glyph,
-    })
-  }
-
-  fn clusters(&self, run: &RunGlyphs) -> impl ExactSizeIterator<Item = Range<usize>> {
-    run.indices().map(move |i| match run {
-      RunGlyphs::Simple {
-        glyphs,
-        cluster_start,
-        cluster_end,
-        ..
-      } => {
-        let start = cluster_start + self.simple[i as usize].cluster_offset();
-        let end = if i + 1 == glyphs.end {
-          *cluster_end
-        } else {
-          cluster_start + self.simple[i as usize + 1].cluster_offset()
-        };
-        start..end
-      }
-      RunGlyphs::Full { .. } => {
-        let (start, end) = self.full[i as usize].cluster;
-        start as usize..end as usize
-      }
-    })
   }
 }
 
@@ -365,11 +305,9 @@ impl FragmentItems {
     self.text.shrink_to_fit();
     self.line_boxes.shrink_to_fit();
     self.text_items.shrink_to_fit();
-    self.glyphs.simple.shrink_to_fit();
-    self.glyphs.full.shrink_to_fit();
     self.outline_rects.shrink_to_fit();
     self.block_in_inline_outlines.shrink_to_fit();
-    self.backgrounds.shrink_to_fit();
+    self.spans.shrink_to_fit();
     self.layers.shrink_to_fit();
   }
 
@@ -380,23 +318,22 @@ impl FragmentItems {
     run: TextItem,
     mut ink: impl FnMut(&PositionedGlyph, &ResolvedGlyph),
   ) {
-    let glyphs = self.glyphs.glyphs(&run.glyphs);
     let mut table = run.glyph_table.borrow_mut();
 
-    if self
-      .glyphs
-      .glyphs(&run.glyphs)
-      .any(|glyph| !table.contains_key(&glyph.id))
-      && let Ok(font) = FontRef::from_index(run.font_data(), run.font_index)
-    {
-      resources.cache().glyphs().resolve_into(
-        &mut table,
-        run.run_face(),
-        font,
-        self.glyphs.glyphs(&run.glyphs).map(|glyph| glyph.id),
-      );
-    }
-    for glyph in glyphs {
+    let mut is_resolved = false;
+
+    for glyph in run.glyphs() {
+      if !is_resolved && !table.contains_key(&glyph.id) {
+        is_resolved = true;
+        if let Ok(font) = FontRef::from_index(run.font_data(), run.font_index) {
+          resources.cache().glyphs().resolve_into(
+            &mut table,
+            run.run_face(),
+            font,
+            run.glyphs().map(|glyph| glyph.id),
+          );
+        }
+      }
       if let Some(Some(resolved)) = table.get(&glyph.id) {
         ink(&glyph, resolved);
       }
@@ -409,10 +346,9 @@ impl FragmentItems {
   /// The characters shaped to `.notdef`, which no available font can draw.
   pub fn uncovered_characters(&self) -> impl Iterator<Item = char> + '_ {
     self.text_items.iter().flat_map(|item| {
-      self
-        .glyphs
-        .glyphs(&item.glyphs)
-        .zip(self.glyphs.clusters(&item.glyphs))
+      item
+        .glyphs()
+        .zip(item.clusters())
         .filter(|(glyph, _)| glyph.id == 0)
         .flat_map(|(_, cluster)| self.text.get(cluster).unwrap_or_default().chars())
     })
@@ -559,12 +495,19 @@ impl FragmentItems {
       })
   }
 
+  /// The backgrounds and borders of the spans of `block`, whose content these are.
   pub(crate) fn backgrounds<'c>(&self, block: BoxRef<'c>) -> Vec<InlineBackgroundFragment<'c>> {
-    self
-      .backgrounds
+    let fragments: Vec<_> = self
+      .spans
       .iter()
-      .map(|item| item.resolve(block.boxes().get(item.span)))
-      .collect()
+      .map(|span| {
+        let owner = block.boxes().get(span.id);
+
+        (owner.inline_decoration(self.content_box.width()), *span)
+      })
+      .collect();
+
+    resolve_span_fragments(&fragments)
   }
 }
 
@@ -653,15 +596,14 @@ mod tests {
       .fragment_items(BoxId::ROOT, 0)
       .expect("the root's lines");
 
-    let mut faces = Vec::new();
+    let face = &items.text_items[0].face;
 
-    for item in &items.text_items {
-      if !faces.iter().any(|&face| Rc::ptr_eq(face, &item.face)) {
-        assert!(!faces.iter().any(|face: &&Rc<_>| face.same_face(&item.face)));
-        faces.push(&item.face);
-      }
-    }
-    assert_eq!(faces.len(), 1);
+    assert!(
+      items
+        .text_items
+        .iter()
+        .all(|item| Rc::ptr_eq(face, &item.face))
+    );
     assert!(items.text_items.len() > 41);
   }
 }

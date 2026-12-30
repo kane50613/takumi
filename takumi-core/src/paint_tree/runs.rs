@@ -162,6 +162,7 @@ impl TextFragment<'_> {
     }
 
     clusters
+      .into_iter()
       .map(|cluster| {
         let offset = cluster.start.checked_sub(start)?;
 
