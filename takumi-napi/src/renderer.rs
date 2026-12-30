@@ -148,9 +148,9 @@ impl Renderer {
     self.load_font(env, font, Some(key), Retention::Evictable, lease, signal)
   }
 
-  /// A hash of a font's bytes, by which its key finds it again in another buffer.
+  /// The key of a font's bytes in this process, by which it is found again in another buffer.
   #[napi(js_name = "hashFont")]
-  pub fn hash_font(&self, data: &[u8]) -> f64 {
+  pub fn hash_font(&self, data: &[u8]) -> String {
     takumi_bindings_common::hash_font(data)
   }
 

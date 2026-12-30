@@ -1745,7 +1745,6 @@ dependencies = [
  "smallvec",
  "takumi-core",
  "typed-builder",
- "xxhash-rust",
 ]
 
 [[package]]
@@ -1754,7 +1753,6 @@ version = "0.6.2"
 dependencies = [
  "rustc-hash",
  "takumi-core",
- "xxhash-rust",
 ]
 
 [[package]]

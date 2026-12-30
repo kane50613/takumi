@@ -3,6 +3,7 @@ use std::{rc::Rc, slice, sync::Arc};
 
 use crate::pixmap::{Mask, Pixmap};
 use takumi_core::{
+  content_key::ContentHasher,
   geometry::{
     ComputedLayout as Layout, CoverageMask, PathCommand, Point, Rect, Size,
     transformed_rect_extents,
@@ -13,7 +14,6 @@ use takumi_core::{
   resources::glyph_cache::GlyphCache,
   scene::SceneBounds,
 };
-use xxhash_rust::xxh3::Xxh3Default;
 
 use crate::{
   BorderProperties, BoxStyle, Canvas, Placement, Result, Style,
@@ -604,10 +604,10 @@ pub(crate) fn render_cached_mask(
 
   let Affine { a, b, c, d, x, y } = transform;
 
-  let mut hasher = Xxh3Default::new();
+  let mut hasher = ContentHasher::new();
 
   hasher.update(b"filled-shape");
-  hasher.update(&PathCommand::digest(paths).to_le_bytes());
+  hasher.update(&PathCommand::digest(paths).to_bytes());
   for value in [a, b, c, d, x, y] {
     hasher.update(&value.to_bits().to_le_bytes());
   }
@@ -617,7 +617,7 @@ pub(crate) fn render_cached_mask(
   for value in [cull.size.width, cull.size.height] {
     hasher.update(&value.to_le_bytes());
   }
-  glyphs.glyph_mask(hasher.digest(), render)
+  glyphs.glyph_mask(hasher.key(), render)
 }
 
 /// `[left, top, right, bottom]` cut to `cull` once they cover too many pixels to rasterize whole,

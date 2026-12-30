@@ -13,10 +13,9 @@ use std::{str::from_utf8, sync::Arc};
 use serde::Deserialize;
 use thiserror::Error;
 use typed_builder::TypedBuilder;
-#[cfg(feature = "svg")]
-use xxhash_rust::xxh3::Xxh3Default;
-use xxhash_rust::xxh3::xxh3_64;
 
+#[cfg(feature = "svg")]
+use crate::content_key::ContentHasher;
 #[cfg(feature = "html-svg-nodes")]
 use crate::html::dom::NodeRef;
 #[cfg(any(feature = "svg-raster", doc))]
@@ -36,6 +35,7 @@ pub use crate::svg_vector::{
   SvgRasterizer, SvgStrokeStyle,
 };
 use crate::{
+  content_key::ContentKey,
   context::BoxStyle,
   resources::{
     data_url::DataUrl,
@@ -130,7 +130,7 @@ pub struct SvgSource {
   /// The key the cache keeps its pictures under, none for a source no cache holds and for an
   /// inline `svg`, which draws in the style of its box.
   #[cfg(feature = "svg")]
-  key: Option<u64>,
+  key: Option<ContentKey>,
 }
 
 /// An SVG laid out at one viewport in one host: its drawing ops, and the key every host that draws
@@ -141,7 +141,7 @@ pub struct SvgPicture {
   warnings: Vec<Warning>,
   reads: HostReads,
   ops: Vec<SvgOp>,
-  key: Option<u64>,
+  key: Option<ContentKey>,
 }
 
 #[cfg(feature = "svg")]
@@ -153,7 +153,7 @@ impl SvgPicture {
 
   /// The key every picture that draws the same ops shares, none for one laid out in the style of
   /// an inline `svg`'s box or from a source no cache holds.
-  pub fn key(&self) -> Option<u64> {
+  pub fn key(&self) -> Option<ContentKey> {
     self.key
   }
 
@@ -205,10 +205,15 @@ impl SvgPicture {
 
   /// The key of the source `source` laid out at `viewport` in `host`, from the host state `reads`
   /// names.
-  fn key_of(source: u64, viewport: Size<f32>, reads: HostReads, host: &BoxStyle) -> u64 {
-    let mut hasher = Xxh3Default::new();
+  fn key_of(
+    source: ContentKey,
+    viewport: Size<f32>,
+    reads: HostReads,
+    host: &BoxStyle,
+  ) -> ContentKey {
+    let mut hasher = ContentHasher::new();
 
-    hasher.update(&source.to_le_bytes());
+    hasher.update(&source.to_bytes());
     hasher.update(&viewport.width.to_bits().to_le_bytes());
     hasher.update(&viewport.height.to_bits().to_le_bytes());
 
@@ -223,11 +228,11 @@ impl SvgPicture {
 
       #[cfg(feature = "font-face")]
       if reads.font_files {
-        hasher.update(&fonts.font_files_digest().to_le_bytes());
+        hasher.update(&fonts.font_files_key().to_bytes());
       }
     }
 
-    hasher.digest()
+    hasher.key()
   }
 }
 
@@ -271,7 +276,7 @@ impl SvgSource {
 
 #[cfg(all(feature = "svg-sizing", not(feature = "svg")))]
 impl SvgSource {
-  fn parse(src: &str, _key: Option<u64>) -> Result<Self, ImageError> {
+  fn parse(src: &str, _key: Option<ContentKey>) -> Result<Self, ImageError> {
     Ok(SvgSource {
       source: Box::from(src),
       sizing: SvgSize::parse(src).map_err(ImageError::svg_parse)?,
@@ -402,10 +407,10 @@ impl SvgSource {
   }
 
   /// Parses SVG markup, whose rasters a cache keeps under `key`.
-  fn parse(src: &str, key: Option<u64>) -> Result<Self, ImageError> {
+  fn parse(src: &str, key: Option<ContentKey>) -> Result<Self, ImageError> {
     let (document, mut warnings) = Warnings::collect(|warnings| SvgDocument::parse(src, warnings));
     if !warnings.is_empty() {
-      let source = key.unwrap_or_else(|| xxh3_64(src.as_bytes()));
+      let source = key.unwrap_or_else(|| ContentKey::of(src.as_bytes()));
       for (index, warning) in warnings.iter_mut().enumerate() {
         warning.identify(source, index);
       }
@@ -438,12 +443,14 @@ impl SvgSource {
     host: &BoxStyle,
     rasterizer: &dyn SvgRasterizer,
   ) -> Result<Arc<ImageBuffer>, ImageError> {
-    let sized = SizedKey::new(raster.hash(), raster.width, raster.height, image_rendering);
+    let sized = SizedKey::new(0, raster.width, raster.height, image_rendering);
     let picture = self.picture(host, raster.viewport);
+    let key = picture.key().map(|picture| raster.key_of(picture));
 
-    host.resources.cache().sized(picture.key(), sized, || {
-      picture.rasterize(raster, rasterizer)
-    })
+    host
+      .resources
+      .cache()
+      .sized(key, sized, || picture.rasterize(raster, rasterizer))
   }
 }
 
@@ -490,21 +497,22 @@ impl SvgRaster {
     }
   }
 
-  /// What sets it apart from another raster of the same bitmap size.
-  fn hash(self) -> u64 {
-    xxh3_64(
-      &[
-        self.viewport.width,
-        self.viewport.height,
-        self.origin.x,
-        self.origin.y,
-        self.size.width,
-        self.size.height,
-      ]
-      .map(f32::to_bits)
-      .map(u32::to_le_bytes)
-      .concat(),
-    )
+  /// The key of what it takes from `picture`, whatever the bitmap's size.
+  fn key_of(self, picture: ContentKey) -> ContentKey {
+    let mut hasher = ContentHasher::new();
+
+    hasher.update(&picture.to_bytes());
+    for value in [
+      self.viewport.width,
+      self.viewport.height,
+      self.origin.x,
+      self.origin.y,
+      self.size.width,
+      self.size.height,
+    ] {
+      hasher.update(&value.to_bits().to_le_bytes());
+    }
+    hasher.key()
   }
 }
 
@@ -523,7 +531,7 @@ pub struct EncodedBitmap {
   orientation: Orientation,
   size: (u32, u32),
   /// The key the cache keeps its downscaled buffers under, none for a source no cache holds.
-  key: Option<u64>,
+  key: Option<ContentKey>,
 }
 
 impl EncodedBitmap {
@@ -570,7 +578,7 @@ impl FromStr for SvgSource {
   type Err = ImageError;
 
   fn from_str(src: &str) -> Result<Self, Self::Err> {
-    let svg = Self::parse(src, Some(xxh3_64(src.as_bytes())))?;
+    let svg = Self::parse(src, Some(ContentKey::of(src.as_bytes())))?;
     #[cfg(feature = "svg")]
     Warnings::logged(|warnings| warnings.replay(&svg.warnings));
     Ok(svg)
@@ -592,9 +600,23 @@ impl ImageSource {
     }
   }
 
+  /// Whether it still holds `bytes` as what it was read from, which a decoded bitmap does not.
+  pub(crate) fn is_read_from(&self, bytes: &[u8]) -> bool {
+    match self {
+      Self::Bitmap(_) => false,
+      #[cfg(any(feature = "png", feature = "gif", feature = "webp"))]
+      Self::Animated(animated) => animated.bytes() == bytes,
+      Self::Encoded(encoded) => *encoded.bytes == *bytes,
+      #[cfg(feature = "svg-sizing")]
+      Self::Svg(svg) => svg.source.as_bytes() == bytes,
+    }
+  }
+
   /// Loads an image from bytes, as an SVG document when they look like one.
   pub fn from_bytes(bytes: &[u8]) -> ImageResult {
-    let source = Self::read(bytes, ImageLimits::default(), None, || Some(xxh3_64(bytes)))?;
+    let source = Self::read(bytes, ImageLimits::default(), None, || {
+      Some(ContentKey::of(bytes))
+    })?;
     #[cfg(feature = "svg")]
     if let Self::Svg(svg) = &source {
       Warnings::logged(|warnings| warnings.replay(&svg.warnings));
@@ -607,8 +629,8 @@ impl ImageSource {
   pub(crate) fn read(
     bytes: &[u8],
     limits: ImageLimits,
-    key: Option<u64>,
-    source_key: impl FnOnce() -> Option<u64>,
+    key: Option<ContentKey>,
+    source_key: impl FnOnce() -> Option<ContentKey>,
   ) -> ImageResult {
     #[cfg(feature = "svg-sizing")]
     if let Ok(text) = from_utf8(bytes)
@@ -1815,7 +1837,7 @@ mod tests {
 
   /// The key of `svg`'s picture at 4 by 4 as the content of an `svg` element of `color`.
   #[cfg(feature = "svg")]
-  fn picture_key(svg: &str, color: Color) -> Option<u64> {
+  fn picture_key(svg: &str, color: Color) -> Option<ContentKey> {
     let source: SvgSource = svg.parse().ok()?;
 
     source
@@ -1869,7 +1891,7 @@ mod tests {
   #[test]
   fn a_picture_key_follows_the_fonts_its_layout_reads() -> Result<(), ImageError> {
     let fonts = Fonts::default();
-    let key = |svg: &str, fallbacks: &str| -> Result<Option<u64>, ImageError> {
+    let key = |svg: &str, fallbacks: &str| -> Result<Option<ContentKey>, ImageError> {
       let source: SvgSource = svg.parse()?;
       let fallbacks = FontFamily::from_css_str(fallbacks).ok();
       let host = BoxStyle::root(

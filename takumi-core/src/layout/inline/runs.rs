@@ -1,6 +1,7 @@
 //! Shaped glyph runs resolved for painting and measuring.
 
 use crate::{
+  content_key::ContentKey,
   fonts::simple_font_data::SimpleFontData,
   geometry::{ComputedLayout, PathCommand},
   layout::intercept::skips_ink,
@@ -161,7 +162,7 @@ impl TextFace {
   }
 
   /// Stable identifier of the backing font blob, usable as a cache key.
-  pub fn font_id(&self) -> u64 {
+  pub fn font_id(&self) -> ContentKey {
     self.font_data.id()
   }
 

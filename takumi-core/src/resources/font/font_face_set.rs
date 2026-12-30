@@ -4,16 +4,13 @@
 //! first usable source gives.
 
 use crate::sort_key::sort_by_key;
-use std::{
-  hash::{Hash, Hasher},
-  sync::Arc,
-};
+use std::sync::Arc;
 
 use skrifa::{FontRef, raw::TableProvider};
-use xxhash_rust::xxh3::Xxh3Default;
 
 use super::{FontError, FontRegistry, FontSource, Fonts, FontsSnapshot, SharedBytes};
 use crate::{
+  content_key::ContentKey,
   fonts::{
     font_face::{FaceSource, FontFace, PendingSource},
     typeface::{Typeface, UNITS_PER_EM_RANGE},
@@ -41,15 +38,8 @@ pub(crate) type DocumentRegistries = Pool;
 /// the source it reaches as written, and the id of the file that source loaded.
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub(crate) struct DocumentKey {
-  base: u64,
-  faces: Vec<(u64, u64, Option<u64>)>,
-}
-
-fn digest(value: &impl Hash) -> u64 {
-  let mut hasher = Xxh3Default::new();
-
-  value.hash(&mut hasher);
-  hasher.finish()
+  base: ContentKey,
+  faces: Vec<(ContentKey, ContentKey, Option<ContentKey>)>,
 }
 
 impl Fonts {
@@ -107,19 +97,15 @@ impl Fonts {
 
   /// What `@font-face` rules find under each URL, in no order.
   #[cfg(feature = "svg")]
-  pub(crate) fn font_files_digest(&self) -> u64 {
-    self
-      .font_files
-      .iter()
-      .map(|(url, file)| {
-        let id = match file {
-          FontFile::Loaded(face) => Some(face.id),
-          FontFile::Failed => None,
-        };
+  pub(crate) fn font_files_key(&self) -> ContentKey {
+    ContentKey::of_set(self.font_files.iter().map(|(url, file)| {
+      let id = match file {
+        FontFile::Loaded(face) => Some(face.id),
+        FontFile::Failed => None,
+      };
 
-        digest(&(url, id))
-      })
-      .fold(0, u64::wrapping_add)
+      ContentKey::of_value(&(url, id))
+    }))
   }
 
   /// Whether the host loaded any `@font-face` file, or failed to.
@@ -179,15 +165,15 @@ impl FontsSnapshot {
         .iter()
         .map(|source| {
           (
-            digest(&source.rule.descriptors),
-            digest(source.src),
+            ContentKey::of_value(&source.rule.descriptors),
+            ContentKey::of_value(source.src),
             source.file_id(),
           )
         })
         .collect(),
     };
     let key_bytes = key.faces.allocated_bytes();
-    let revision = digest(&key);
+    let revision = ContentKey::of_value(&key);
     let uses_file = sources.iter().any(|source| source.file_id().is_some());
     let build = || {
       let mut registry = (**base).clone();
@@ -266,7 +252,7 @@ impl Fonts {
 
 impl RuleSource<'_> {
   /// The id of the loaded file the source draws with, none for a face it shares or awaits.
-  fn file_id(&self) -> Option<u64> {
+  fn file_id(&self) -> Option<ContentKey> {
     match self.data {
       SourceData::File(face) => Some(face.id),
       SourceData::Local(_) | SourceData::Pending(_) => None,

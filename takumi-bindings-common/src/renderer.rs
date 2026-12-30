@@ -226,9 +226,9 @@ macro_rules! wasm_renderer {
           .register_value(font, Some(key), $crate::registrations::Retention::Evictable, lease)
       }
 
-      /// A hash of a font's bytes, by which its key finds it again in another buffer.
+      /// The key of a font's bytes in this process, by which it is found again in another buffer.
       #[wasm_bindgen(js_name = hashFont)]
-      pub fn hash_font(&self, data: &[u8]) -> f64 {
+      pub fn hash_font(&self, data: &[u8]) -> String {
         $crate::hash_font(data)
       }
 
@@ -314,7 +314,7 @@ mod tests {
   use std::sync::Arc;
 
   use super::*;
-  use takumi_core::geometry::CoverageMask;
+  use takumi_core::{content_key::ContentKey, geometry::CoverageMask};
 
   fn options(json: &str) -> RendererOptions {
     serde_json::from_str(json).unwrap()
@@ -379,10 +379,12 @@ mod tests {
     let json = r#"{ "cache": { "images": "none", "glyphs": "none" } }"#;
     let cache = options(json).cache();
 
-    cache.glyphs().glyph_mask(0, || CoverageMask {
-      alpha: vec![0; 64],
-      ..CoverageMask::default()
-    });
+    cache
+      .glyphs()
+      .glyph_mask(ContentKey::exact(0), || CoverageMask {
+        alpha: vec![0; 64],
+        ..CoverageMask::default()
+      });
 
     assert_eq!(cache.stats().glyphs.current, 0);
     assert!(keeps_stylesheets(json));
@@ -401,7 +403,7 @@ mod tests {
     let keeps_fonts = |json| {
       let cache = options(json).cache();
 
-      drop(cache.fonts().keep(1, 64));
+      drop(cache.fonts().keep(ContentKey::exact(1), 64));
       cache.stats().fonts.current > 0
     };
 

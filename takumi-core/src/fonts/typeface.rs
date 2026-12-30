@@ -1,5 +1,6 @@
 //! A decoded font: its axes, its names, and the shaping tables every size of it shares.
 
+use crate::content_key::ContentKey;
 use std::{
   fmt::{self, Debug, Formatter},
   ops::RangeInclusive,
@@ -58,7 +59,7 @@ pub(crate) struct FamilyName {
 pub(crate) struct Typeface {
   pub(crate) data: SharedBytes,
   /// The id glyph caches key the bytes by.
-  pub(crate) id: u64,
+  pub(crate) id: ContentKey,
   /// The face's index in its collection.
   pub(crate) index: u32,
   pub(crate) axes: Vec<VariationAxis>,
@@ -77,7 +78,7 @@ pub(crate) struct Typeface {
 impl Typeface {
   /// The face at `index` of `data`, or none when it does not parse or its `unitsPerEm` falls
   /// outside the range OTS accepts.
-  pub(crate) fn new(data: SharedBytes, id: u64, index: u32) -> Option<Self> {
+  pub(crate) fn new(data: SharedBytes, id: ContentKey, index: u32) -> Option<Self> {
     let font = FontRef::from_index((*data).as_ref(), index).ok()?;
 
     if !UNITS_PER_EM_RANGE.contains(&font.head().ok()?.units_per_em()) {
@@ -162,7 +163,7 @@ impl Typeface {
   }
 
   /// What tells the face apart from every other: its file's id and its index there.
-  pub(crate) fn key(&self) -> (u64, u32) {
+  pub(crate) fn key(&self) -> (ContentKey, u32) {
     (self.id, self.index)
   }
 
@@ -277,7 +278,7 @@ impl Typeface {
 
   /// The decoded asset at `path`, from the crate root, and its id.
   #[cfg(test)]
-  pub(crate) fn read_asset(path: &str) -> (SharedBytes, u64) {
+  pub(crate) fn read_asset(path: &str) -> (SharedBytes, ContentKey) {
     use std::{fs::read, path::Path};
 
     use crate::resources::font::FontSource;

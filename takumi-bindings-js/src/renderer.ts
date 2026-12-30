@@ -63,8 +63,8 @@ export function fontScope(listed: string[] | undefined, failed: string[]): FontS
  * @internal
  */
 export type FontBackend<TFamily extends RegisteredFamilyLike> = {
-  /** A hash of a font's bytes, which keys a font passed as bytes. */
-  hashFont(data: Uint8Array): number;
+  /** The key of a font's bytes in this process, which keys a font passed as bytes. */
+  hashFont(data: Uint8Array): string;
   /** Registers a font under `key`; it is never evicted. */
   registerFont(font: Font, key: string): Awaitable<TFamily[]>;
   /** Registers a font a render's `fonts` list loaded under `key`, its file leased to `lease`. */
@@ -233,10 +233,14 @@ export class FontRegistry<TFamily extends RegisteredFamilyLike> {
         throw error;
       }
 
-      const key = this.keyOf(loader);
+      const source = createFontKey(loader);
 
-      load.failed.push(key);
-      warnFontLoadFailed(key, error, load.onWarning);
+      load.failed.push(this.keyOf(loader));
+      warnFontLoadFailed(
+        typeof source === "string" ? source : `${source.byteLength} bytes`,
+        error,
+        load.onWarning,
+      );
 
       return [];
     }

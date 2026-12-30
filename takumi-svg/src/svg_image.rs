@@ -1,9 +1,8 @@
 //! An SVG image written as the vector ops takumi-core flattens it to, so its text draws in the
 //! fonts the render registered instead of whatever the viewer falls back to.
 
-use std::hash::{Hash, Hasher};
-
 use takumi_core::{
+  content_key::ContentKey,
   paint::SpreadMethod,
   path_data::path_data,
   resources::image::{
@@ -11,7 +10,6 @@ use takumi_core::{
   },
   style::{Affine, FillRule, ImageScalingAlgorithm, LineCap, LineJoin, ToCss},
 };
-use xxhash_rust::xxh3::Xxh3Default;
 
 use crate::{Frame, GradientStop, ImageKey, Rgba, SvgDocument, document::Value};
 
@@ -103,7 +101,7 @@ impl SvgDocument {
           height,
           rendering,
         } => {
-          let key = ImageKey::SvgBitmap(digest(data));
+          let key = ImageKey::SvgBitmap(key_of(data));
           let Some(href) = self.image_href(&key, || image_href(data)) else {
             continue;
           };
@@ -242,17 +240,14 @@ impl SvgDocument {
   }
 }
 
-/// A digest of `data`'s bytes or pixels, which keys its one encoding.
-fn digest(data: &SvgImageData) -> u64 {
-  let mut hasher = Xxh3Default::new();
-
+/// The key of `data`'s bytes or pixels, which finds its one encoding.
+fn key_of(data: &SvgImageData) -> ContentKey {
   match data {
-    SvgImageData::Encoded(bytes) => bytes.hash(&mut hasher),
+    SvgImageData::Encoded(bytes) => ContentKey::of(bytes),
     SvgImageData::Bitmap(buffer) => {
-      (buffer.width(), buffer.height(), buffer.data()).hash(&mut hasher)
+      ContentKey::of_value(&(buffer.width(), buffer.height(), buffer.data()))
     }
   }
-  hasher.finish()
 }
 
 /// The `data:` URL of an image op's pixels.

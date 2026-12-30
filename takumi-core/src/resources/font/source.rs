@@ -1,12 +1,11 @@
 //! A font file before registration. Only decoded bytes carry a glyph cache identity.
 
+use crate::content_key::ContentKey;
 use std::{
   borrow::Cow,
   fmt::{self, Debug, Formatter},
   sync::Arc,
 };
-
-use xxhash_rust::xxh3::{Xxh3Default, xxh3_64};
 
 #[cfg(feature = "woff")]
 use super::woff;
@@ -16,7 +15,7 @@ use super::{FontError, SharedBytes};
 
 enum Source<'a> {
   Inline(Cow<'a, [u8]>),
-  Shared(SharedBytes, Option<u64>),
+  Shared(SharedBytes, Option<ContentKey>),
   Static(&'static [u8]),
 }
 
@@ -65,15 +64,21 @@ impl FontSource<'_> {
     Ok((Self::decoded(data, id), len))
   }
 
-  /// The glyph cache identity of a decoded source.
+  /// An id of a decoded source's bytes in this process.
   pub fn id(&self) -> Option<u64> {
+    self.key().map(ContentKey::to_u64)
+  }
+
+  /// The key caches find a decoded source by.
+  #[doc(hidden)]
+  pub fn key(&self) -> Option<ContentKey> {
     match &self.0 {
       Source::Shared(_, id) => *id,
       _ => None,
     }
   }
 
-  pub(super) fn decoded(data: SharedBytes, id: u64) -> FontSource<'static> {
+  pub(super) fn decoded(data: SharedBytes, id: ContentKey) -> FontSource<'static> {
     FontSource(Source::Shared(data, Some(id)))
   }
 
@@ -88,19 +93,15 @@ impl FontSource<'_> {
   /// Shared by the bindings that identify a font file by content.
   #[doc(hidden)]
   #[inline(never)]
-  pub fn hash(bytes: &[u8]) -> u64 {
-    xxh3_64(bytes)
+  pub fn hash(bytes: &[u8]) -> ContentKey {
+    ContentKey::of(bytes)
   }
 
-  pub(crate) fn into_sfnt_with_id(self) -> Result<(SharedBytes, u64), FontError> {
+  pub(crate) fn into_sfnt_with_id(self) -> Result<(SharedBytes, ContentKey), FontError> {
     let id = match self.0 {
       Source::Shared(data, Some(id)) => return Ok((data, id)),
-      Source::Static(bytes) => {
-        let mut hash = Xxh3Default::new();
-        hash.update(&bytes.as_ptr().addr().to_le_bytes());
-        hash.update(&bytes.len().to_le_bytes());
-        Some(hash.digest())
-      }
+      // A static slice is told apart by where it lies.
+      Source::Static(bytes) => Some(ContentKey::of_value(&(bytes.as_ptr().addr(), bytes.len()))),
       _ => None,
     };
     let bytes = self.as_ref();

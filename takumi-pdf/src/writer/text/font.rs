@@ -11,7 +11,7 @@ use skrifa::{
   raw::{ReadError, TableProvider, types::Fixed},
   string::StringId,
 };
-use takumi_core::{geometry::Rect, style::number};
+use takumi_core::{content_key::ContentKey, geometry::Rect, style::number};
 use yoke::{Yoke, Yokeable};
 
 use crate::writer::{Data, num::FiniteF32, text::GlyphId, util::cache_key};
@@ -32,7 +32,7 @@ impl Font {
   /// shared by the instances of one face.
   pub(crate) fn new_variable(
     data: Data,
-    data_id: u64,
+    data_id: ContentKey,
     index: u32,
     variation_coords: &[(Tag, f32)],
     codepoints: Codepoints,

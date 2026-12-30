@@ -3,12 +3,13 @@
 //! own, so it stays out of the pool and its bytes count toward no limit. Once nothing holds it, the
 //! pool keeps it like anything else.
 
+use crate::content_key::ContentKey;
 use std::{
   collections::hash_map::{Entry, OccupiedEntry},
   sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::resources::cache::Pool;
 
@@ -21,7 +22,7 @@ pub struct HeldFonts {
   idle: Arc<Pool>,
 }
 
-type HeldById = FxHashMap<u64, HeldFont>;
+type HeldById = FxHashMap<ContentKey, HeldFont>;
 
 /// A font file a lease or a pin holds.
 struct HeldFont {
@@ -38,7 +39,7 @@ pub(crate) struct IdleFont;
 
 /// Keeps one held font from eviction until it drops.
 pub struct FontLease {
-  id: u64,
+  id: ContentKey,
   /// Taken only when the lease drops.
   lease: Option<Arc<()>>,
   fonts: HeldFonts,
@@ -71,7 +72,7 @@ impl HeldFonts {
   }
 
   /// The font `id` names, out of the pool for a lease or pin to hold; none once it was evicted.
-  fn hold<'h>(&self, held: &'h mut HeldById, id: u64) -> Option<&'h mut HeldFont> {
+  fn hold<'h>(&self, held: &'h mut HeldById, id: ContentKey) -> Option<&'h mut HeldFont> {
     match held.entry(id) {
       Entry::Occupied(font) => Some(font.into_mut()),
       Entry::Vacant(slot) => {
@@ -93,7 +94,7 @@ impl HeldFonts {
   }
 
   /// Hands `font` to the pool once no lease or pin holds it.
-  fn settle(&self, font: OccupiedEntry<'_, u64, HeldFont>) {
+  fn settle(&self, font: OccupiedEntry<'_, ContentKey, HeldFont>) {
     if font.get().pinned || Arc::strong_count(&font.get().leases) > 1 {
       return;
     }
@@ -104,7 +105,7 @@ impl HeldFonts {
     self.idle.keep_idle(id, bytes);
   }
 
-  fn leased(&self, id: u64, font: &HeldFont) -> FontLease {
+  fn leased(&self, id: ContentKey, font: &HeldFont) -> FontLease {
     FontLease {
       id,
       lease: Some(Arc::clone(&font.leases)),
@@ -114,7 +115,7 @@ impl HeldFonts {
 
   /// Holds the font file whose decoded bytes `id` names, `bytes` long, leased. A file the cache
   /// already holds, under any key, counts once.
-  pub fn keep(&self, id: u64, bytes: u64) -> FontLease {
+  pub fn keep(&self, id: ContentKey, bytes: u64) -> FontLease {
     let mut held = self.lock();
     let found = self.hold(&mut held, id).is_some();
 
@@ -128,7 +129,7 @@ impl HeldFonts {
   }
 
   /// A lease on the font `id` names, none once it was evicted.
-  pub fn lease(&self, id: u64) -> Option<FontLease> {
+  pub fn lease(&self, id: ContentKey) -> Option<FontLease> {
     let mut held = self.lock();
     let font = self.hold(&mut held, id);
 
@@ -138,13 +139,13 @@ impl HeldFonts {
   }
 
   /// Whether a lease or a pin keeps the font `id` names from eviction, which counts as no lookup.
-  pub fn is_held(&self, id: u64) -> bool {
+  pub fn is_held(&self, id: ContentKey) -> bool {
     self.lock().contains_key(&id)
   }
 
   /// Keeps the font `id` names from eviction, or lets it go, until [`Self::forget`]; false once it
   /// was evicted.
-  pub fn pin(&self, id: u64, pinned: bool) -> bool {
+  pub fn pin(&self, id: ContentKey, pinned: bool) -> bool {
     let mut held = self.lock();
 
     let Some(font) = self.hold(&mut held, id) else {
@@ -161,7 +162,7 @@ impl HeldFonts {
   }
 
   /// Drops the font `id` names, which counts as no eviction, as a host does when it unregisters it.
-  pub fn forget(&self, id: u64) {
+  pub fn forget(&self, id: ContentKey) {
     match self.lock().remove(&id) {
       Some(font) => self.idle.release(font.bytes),
       None => {
@@ -172,7 +173,7 @@ impl HeldFonts {
 
   /// The ids of the fonts evicted since the last call, other than ones kept again since, which the
   /// host unregisters.
-  pub fn take_evicted(&self) -> Vec<u64> {
+  pub fn take_evicted(&self) -> Vec<ContentKey> {
     let mut evicted = self.idle.take_evicted();
 
     if evicted.is_empty() {
@@ -180,10 +181,9 @@ impl HeldFonts {
     }
 
     let held = self.lock();
+    let mut seen = FxHashSet::default();
 
-    evicted.sort_unstable();
-    evicted.dedup();
-    evicted.retain(|id| !held.contains_key(id) && !self.idle.has_idle(*id));
+    evicted.retain(|id| seen.insert(*id) && !held.contains_key(id) && !self.idle.has_idle(*id));
 
     evicted
   }
@@ -191,6 +191,7 @@ impl HeldFonts {
 
 #[cfg(test)]
 mod tests {
+  use super::*;
   use crate::{
     Cache,
     resources::{cache::CacheOptions, image::ImageCacheMode},
@@ -198,8 +199,12 @@ mod tests {
 
   const FONT: u64 = 64 << 10;
 
+  fn font(id: u128) -> ContentKey {
+    ContentKey::exact(id)
+  }
+
   /// Whether `cache` holds the font `id` names, which counts as no lookup.
-  fn holds(cache: &Cache, id: u64) -> bool {
+  fn holds(cache: &Cache, id: ContentKey) -> bool {
     cache.fonts().is_held(id) || cache.fonts().idle.has_idle(id)
   }
 
@@ -219,8 +224,8 @@ mod tests {
   #[test]
   fn the_same_bytes_count_once() {
     let cache = cache(1 << 20, ImageCacheMode::Auto);
-    let first = cache.fonts().keep(1, FONT);
-    let second = cache.fonts().keep(1, FONT);
+    let first = cache.fonts().keep(font(1), FONT);
+    let second = cache.fonts().keep(font(1), FONT);
 
     drop((first, second));
 
@@ -233,20 +238,20 @@ mod tests {
   #[test]
   fn a_lease_keeps_a_font_until_it_drops_when_the_cache_keeps_none() {
     let cache = keeping_none();
-    let lease = cache.fonts().keep(1, FONT);
+    let lease = cache.fonts().keep(font(1), FONT);
 
-    assert!(holds(&cache, 1));
+    assert!(holds(&cache, font(1)));
     assert_eq!(cache.stats().fonts.current, FONT);
     assert!(cache.fonts().take_evicted().is_empty());
 
-    let again = cache.fonts().lease(1).unwrap();
+    let again = cache.fonts().lease(font(1)).unwrap();
 
     drop(lease);
-    assert!(holds(&cache, 1));
+    assert!(holds(&cache, font(1)));
     drop(again);
 
-    assert!(!holds(&cache, 1));
-    assert_eq!(cache.fonts().take_evicted(), [1]);
+    assert!(!holds(&cache, font(1)));
+    assert_eq!(cache.fonts().take_evicted(), [font(1)]);
     assert!(cache.fonts().take_evicted().is_empty());
     assert_eq!(cache.stats().fonts.evictions, 1);
   }
@@ -254,13 +259,13 @@ mod tests {
   #[test]
   fn a_lease_keeps_a_font_past_the_size_until_it_drops() {
     let cache = cache(0, ImageCacheMode::Auto);
-    let lease = cache.fonts().keep(1, FONT);
+    let lease = cache.fonts().keep(font(1), FONT);
 
-    assert!(holds(&cache, 1));
+    assert!(holds(&cache, font(1)));
     drop(lease);
 
-    assert!(!holds(&cache, 1));
-    assert_eq!(cache.fonts().take_evicted(), [1]);
+    assert!(!holds(&cache, font(1)));
+    assert_eq!(cache.fonts().take_evicted(), [font(1)]);
   }
 
   #[test]
@@ -268,86 +273,86 @@ mod tests {
     let cache = cache(3 * FONT, ImageCacheMode::Auto);
 
     for id in 0..8 {
-      drop(cache.fonts().keep(id, FONT));
-      drop(cache.fonts().lease(0));
+      drop(cache.fonts().keep(font(id), FONT));
+      drop(cache.fonts().lease(font(0)));
     }
 
     let mut evicted = cache.fonts().take_evicted();
 
-    evicted.sort_unstable();
+    evicted.sort_unstable_by_key(|id| id.to_bytes());
 
     assert!(cache.stats().fonts.current <= 3 * FONT);
-    assert!(holds(&cache, 0));
+    assert!(holds(&cache, font(0)));
     assert_eq!(evicted.len(), 5);
-    assert!(!evicted.contains(&0));
+    assert!(!evicted.contains(&font(0)));
   }
 
   #[test]
   fn a_font_is_held_while_leased_or_pinned() {
     let cache = cache(1 << 20, ImageCacheMode::Auto);
-    let lease = cache.fonts().keep(1, FONT);
+    let lease = cache.fonts().keep(font(1), FONT);
 
-    assert!(cache.fonts().is_held(1));
+    assert!(cache.fonts().is_held(font(1)));
     drop(lease);
-    assert!(!cache.fonts().is_held(1));
-    cache.fonts().pin(1, true);
-    assert!(cache.fonts().is_held(1));
-    assert!(!cache.fonts().is_held(2));
+    assert!(!cache.fonts().is_held(font(1)));
+    cache.fonts().pin(font(1), true);
+    assert!(cache.fonts().is_held(font(1)));
+    assert!(!cache.fonts().is_held(font(2)));
   }
 
   #[test]
   fn a_pinned_font_stays_until_it_is_let_go() {
     let cache = keeping_none();
 
-    let lease = cache.fonts().keep(2, FONT);
+    let lease = cache.fonts().keep(font(2), FONT);
 
-    cache.fonts().pin(2, true);
+    cache.fonts().pin(font(2), true);
     drop(lease);
-    drop(cache.fonts().keep(3, FONT));
+    drop(cache.fonts().keep(font(3), FONT));
 
-    assert!(holds(&cache, 2));
+    assert!(holds(&cache, font(2)));
 
-    cache.fonts().pin(2, false);
+    cache.fonts().pin(font(2), false);
 
-    assert!(!holds(&cache, 2));
+    assert!(!holds(&cache, font(2)));
   }
 
   #[test]
   fn a_lease_from_before_a_font_was_forgotten_lets_go_of_no_later_one() {
     let cache = keeping_none();
-    let old = cache.fonts().keep(1, FONT);
+    let old = cache.fonts().keep(font(1), FONT);
 
-    cache.fonts().forget(1);
+    cache.fonts().forget(font(1));
 
-    let new = cache.fonts().keep(1, FONT);
+    let new = cache.fonts().keep(font(1), FONT);
 
     drop(old);
-    assert!(holds(&cache, 1));
+    assert!(holds(&cache, font(1)));
     drop(new);
-    assert!(!holds(&cache, 1));
+    assert!(!holds(&cache, font(1)));
   }
 
   #[test]
   fn a_font_kept_again_is_not_reported_evicted() {
     let cache = keeping_none();
 
-    drop(cache.fonts().keep(1, FONT));
+    drop(cache.fonts().keep(font(1), FONT));
 
-    let lease = cache.fonts().keep(1, FONT);
+    let lease = cache.fonts().keep(font(1), FONT);
 
     assert!(cache.fonts().take_evicted().is_empty());
     drop(lease);
-    assert_eq!(cache.fonts().take_evicted(), [1]);
+    assert_eq!(cache.fonts().take_evicted(), [font(1)]);
   }
 
   #[test]
   fn a_forgotten_font_counts_as_no_eviction() {
     let cache = cache(1 << 20, ImageCacheMode::Auto);
 
-    drop(cache.fonts().keep(1, FONT));
-    cache.fonts().forget(1);
+    drop(cache.fonts().keep(font(1), FONT));
+    cache.fonts().forget(font(1));
 
-    assert!(!holds(&cache, 1));
+    assert!(!holds(&cache, font(1)));
     assert!(cache.fonts().take_evicted().is_empty());
     assert_eq!(cache.stats().fonts.evictions, 0);
   }

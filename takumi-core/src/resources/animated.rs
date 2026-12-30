@@ -23,6 +23,7 @@ use super::{
   image_decoder::{DecodeError, DecodeTarget, FrameInfo, Orientation, needs_previous_frame},
 };
 use crate::{
+  content_key::ContentKey,
   diagnostics::{WarningKind, Warnings},
   style::ImageScalingAlgorithm,
 };
@@ -151,7 +152,7 @@ struct AnimatedInner {
   height: u32,
   orientation: Orientation,
   /// The key a cache keeps the frames drawn from it under, none for a source no cache holds.
-  key: Option<u64>,
+  key: Option<ContentKey>,
   timing: OnceLock<AnimationTiming>,
 }
 
@@ -186,11 +187,16 @@ impl AnimationTiming {
 }
 
 impl AnimatedSource {
+  /// The file it decodes its frames from.
+  pub(crate) fn bytes(&self) -> &[u8] {
+    &self.inner.bytes
+  }
+
   pub(crate) fn from_bytes(
     format: AnimatedFormat,
     bytes: &[u8],
     limits: ImageLimits,
-    key: Option<u64>,
+    key: Option<ContentKey>,
   ) -> Result<Self, ImageError> {
     let (width, height) = format
       .validated_dimensions(bytes, limits)
