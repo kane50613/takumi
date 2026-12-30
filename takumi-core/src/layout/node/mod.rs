@@ -943,10 +943,8 @@ impl Node {
 
 #[cfg(test)]
 mod tests {
-  use std::{collections::BTreeSet, str::FromStr};
-
   use super::*;
-  use crate::style::{BackgroundImage, Style, StyleDeclaration, TailwindValues};
+  use crate::style::{BackgroundImage, Style, StyleDeclaration};
 
   #[test]
   fn sorted_attributes_keep_the_last_value_of_a_name() {
@@ -989,43 +987,26 @@ mod tests {
   }
 
   #[test]
-  fn image_source_input_deserializes_raw_rgba() {
-    let input: ImageSourceInput = serde_json::from_value(serde_json::json!({
-      "width": 2,
-      "height": 1,
-      "data": [255, 0, 0, 128, 0, 255, 0, 255],
-    }))
-    .unwrap();
+  fn image_source_input_premultiplies_raw_rgba_once() {
+    for (premultiplied, stored) in [(false, [50, 25, 0, 128]), (true, [100, 50, 0, 128])] {
+      let input: ImageSourceInput = serde_json::from_value(serde_json::json!({
+        "width": 2,
+        "height": 1,
+        "data": [100, 50, 0, 128, 0, 255, 0, 255],
+        "premultiplied": premultiplied,
+      }))
+      .unwrap();
+      let ImageSourceInput::Rgba(raw) = input else {
+        panic!("expected Rgba, got {input:?}");
+      };
+      let ImageSource::Bitmap(buffer) = &raw.source else {
+        panic!("expected bitmap source");
+      };
 
-    let ImageSourceInput::Rgba(raw) = input else {
-      panic!("expected Rgba, got {input:?}");
-    };
-    let ImageSource::Bitmap(buffer) = &raw.source else {
-      panic!("expected bitmap source");
-    };
-
-    assert_eq!((buffer.width(), buffer.height()), (2, 1));
-    assert_eq!(buffer.data(), [128, 0, 0, 128, 0, 255, 0, 255]);
-  }
-
-  #[test]
-  fn image_source_input_raw_rgba_premultiplied_skips_premultiply() {
-    let input: ImageSourceInput = serde_json::from_value(serde_json::json!({
-      "width": 1,
-      "height": 1,
-      "data": [100, 50, 0, 128],
-      "premultiplied": true,
-    }))
-    .unwrap();
-
-    let ImageSourceInput::Rgba(raw) = input else {
-      panic!("expected Rgba, got {input:?}");
-    };
-    let ImageSource::Bitmap(buffer) = &raw.source else {
-      panic!("expected bitmap source");
-    };
-
-    assert_eq!(buffer.data(), [100, 50, 0, 128]);
+      assert_eq!((buffer.width(), buffer.height()), (2, 1));
+      assert_eq!(buffer.data()[..4], stored);
+      assert_eq!(buffer.data()[4..], [0, 255, 0, 255]);
+    }
   }
 
   #[test]
@@ -1050,62 +1031,34 @@ mod tests {
   }
 
   #[test]
-  fn collect_style_fetch_tasks_collects_nested_background_image_urls() {
-    let background_url = "https://placehold.co/80x80/22c55e/white";
-    let node = Node::container([Node::container([]).with_style(Style::default().with(
-      StyleDeclaration::background_image(Some(
-        [BackgroundImage::Url(background_url.into())].into(),
-      )),
-    ))]);
-
-    assert_eq!(node.image_urls().collect::<Vec<_>>(), vec![background_url]);
-  }
-
-  #[test]
-  fn collect_style_fetch_tasks_collects_preset_and_tailwind_image_urls() {
-    let preset_url = "https://placehold.co/64x64/f97316/white";
-    let tailwind_url = "/bg.png";
-    let Ok(tw) = TailwindValues::from_str("bg-[url(/bg.png)]") else {
-      return;
+  fn image_urls_read_every_style_of_the_subtree() {
+    let background = |url: &str| {
+      Style::default().with(StyleDeclaration::background_image(Some(
+        [BackgroundImage::Url(url.into())].into(),
+      )))
     };
-    let node = Node::container([])
-      .with_preset(
-        Style::default().with(StyleDeclaration::background_image(Some(
-          [BackgroundImage::Url(preset_url.into())].into(),
-        ))),
-      )
-      .with_tw(tw);
+    let tw = |utilities: &str| Node::container([]).with_tw(utilities.parse().unwrap());
 
-    assert_eq!(
-      node.image_urls().collect::<BTreeSet<_>>(),
-      BTreeSet::from([tailwind_url, preset_url])
-    );
-  }
+    for (node, expected) in [
+      (
+        Node::container([Node::container([]).with_style(background("https://a.test/style"))]),
+        &["https://a.test/style"][..],
+      ),
+      (
+        tw("bg-[url(/bg.png)]").with_preset(background("https://a.test/preset")),
+        &["/bg.png", "https://a.test/preset"],
+      ),
+      (tw("mask-[url(/logo.svg)]"), &["/logo.svg"]),
+      (
+        tw("list-image-[url(/marker.svg)] before:content-[url(/icon.png)]"),
+        &["/icon.png", "/marker.svg"],
+      ),
+    ] {
+      let mut urls: Vec<_> = node.image_urls().collect();
 
-  #[test]
-  fn collect_style_fetch_tasks_collects_tailwind_mask_image_url() {
-    let mask_url = "/logo.svg";
-    let Ok(tw) = TailwindValues::from_str("mask-[url(/logo.svg)]") else {
-      return;
-    };
-    let node = Node::container([]).with_tw(tw);
-
-    assert_eq!(node.image_urls().collect::<Vec<_>>(), vec![mask_url]);
-  }
-
-  #[test]
-  fn collect_style_fetch_tasks_collects_tailwind_list_and_content_image_urls() {
-    let Ok(tw) =
-      TailwindValues::from_str("list-image-[url(/marker.svg)] before:content-[url(/icon.png)]")
-    else {
-      return;
-    };
-    let node = Node::container([]).with_tw(tw);
-
-    let mut urls = node.image_urls().collect::<Vec<_>>();
-
-    urls.sort_unstable();
-    assert_eq!(urls, vec!["/icon.png", "/marker.svg"]);
+      urls.sort_unstable();
+      assert_eq!(urls, expected);
+    }
   }
 }
 
@@ -1113,439 +1066,245 @@ mod tests {
 mod matching_tests {
   use std::collections::BTreeMap;
 
+  use super::{ImageSourceInput, NodeKind};
   use crate::{
     Cache,
     layout::node::Node,
-    matching::{MatchedDeclarationsView, match_stylesheets_view},
+    matching::{MatchedDeclarationsView, NodeMatchedDeclarations, match_stylesheets_view},
     style::{ComputedStyle, Length, Style, StyleSheet},
     viewport::Viewport,
   };
 
-  fn container_with_class(class_name: &str) -> Node {
+  fn element(class_name: &str) -> Node {
     Node::container([]).with_class_name(class_name)
   }
 
-  fn computed_style_from_matches(matches: &MatchedDeclarationsView<'_>) -> ComputedStyle {
-    let mut style = Style::default();
-    for declarations in matches.normal() {
-      for declaration in declarations.iter() {
-        style.push(declaration.clone(), false);
-      }
-    }
-    for declarations in matches.important() {
-      for declaration in declarations.iter() {
-        style.push(declaration.clone(), false);
-      }
-    }
-    style.inherit(&ComputedStyle::default())
-  }
+  /// The rules of `css` that match each element of `root`, in document order, for `read`.
+  fn matching<R>(
+    root: &Node,
+    css: &str,
+    read: impl FnOnce(&[NodeMatchedDeclarations<'_>]) -> R,
+  ) -> R {
+    let stylesheet = StyleSheet::parse(css).expect("stylesheet parses");
 
-  fn parse_stylesheet(css: &str) -> StyleSheet {
-    let result = StyleSheet::parse(css);
-    assert!(result.is_ok(), "expected stylesheet to parse: {result:?}");
-    result.unwrap_or_default()
-  }
-
-  fn parse_stylesheet_list<I, S>(stylesheets: I) -> StyleSheet
-  where
-    I: IntoIterator<Item = S>,
-    S: AsRef<str>,
-  {
-    let result = StyleSheet::parse_list(stylesheets);
-    assert!(
-      result.is_ok(),
-      "expected stylesheet list to parse: {result:?}"
-    );
-    result.unwrap_or_default()
-  }
-
-  #[test]
-  fn layered_rules_outrank_source_order() {
-    let root = container_with_class("card");
-    let stylesheet = parse_stylesheet(
-      r#"
-        @layer theme, base;
-        @layer base {
-          .card { width: 10px; }
-        }
-        @layer theme {
-          .card { width: 20px; }
-        }
-      "#,
-    );
-
-    let matched = match_stylesheets_view(
-      &root,
+    read(&match_stylesheets_view(
+      root,
       &[&stylesheet],
       Viewport::default(),
       Cache::default().tailwind(),
-    );
-    assert_eq!(matched.len(), 1);
-    assert_eq!(
-      computed_style_from_matches(matched[0].element())
-        .box_data
-        .width,
-      Length::Px(10.0).into()
-    );
+    ))
+  }
+
+  /// The width and height in px `matches` declares, zero for `auto`.
+  fn declared_size(matches: &MatchedDeclarationsView<'_>) -> [f32; 2] {
+    let mut style = Style::default();
+
+    for declarations in matches.normal().iter().chain(matches.important()) {
+      for declaration in declarations.iter() {
+        style.push(declaration.clone(), false);
+      }
+    }
+
+    let data = style.inherit(&ComputedStyle::default()).box_data;
+
+    [&data.width, &data.height].map(|length| match length.as_length() {
+      Some(Length::Px(px)) => px,
+      _ => 0.0,
+    })
+  }
+
+  /// The [`declared_size`] of each element of `root`, in document order.
+  fn sizes(root: &Node, stylesheet: &StyleSheet, viewport: Viewport) -> Vec<[f32; 2]> {
+    match_stylesheets_view(root, &[stylesheet], viewport, Cache::default().tailwind())
+      .iter()
+      .map(|matched| declared_size(matched.element()))
+      .collect()
+  }
+
+  /// An element tree, its stylesheets, and the [`sizes`] they declare.
+  type Case<'a> = (Node, &'a [&'a str], &'a [[f32; 2]]);
+
+  #[test]
+  fn the_cascade_orders_layers_importance_specificity_and_source() {
+    let card = || element("card");
+    let nested = || Node::container([element("title")]).with_class_name("card notice");
+    let siblings = || {
+      Node::container([
+        element("lead"),
+        element("title"),
+        element("spacer"),
+        element("title"),
+      ])
+      .with_class_name("container")
+    };
+    let attributes = || {
+      Node::container([element("card featured")
+        .with_id("hero")
+        .with_attributes(BTreeMap::from([
+          ("data-kind".into(), "promo".into()),
+          ("data-state".into(), "ready now".into()),
+        ]))])
+    };
+    let cases: &[Case] = &[
+      (
+        card(),
+        &[
+          "@layer theme, base; @layer base { .card { width: 10px } } @layer theme { .card { width: 20px } }",
+        ],
+        &[[10.0, 0.0]],
+      ),
+      (
+        card(),
+        &["@layer theme, base; .card { width: 5px !important } \
+           @layer base { .card { width: 10px !important } } \
+           @layer theme { .card { width: 20px !important } }"],
+        &[[20.0, 0.0]],
+      ),
+      (
+        card(),
+        &[".card { width: 10px } .card { width: 20px }"],
+        &[[20.0, 0.0]],
+      ),
+      // Layers keep their order across stylesheets.
+      (
+        card(),
+        &[
+          "@layer theme, base; @layer base { .card { width: 10px } }",
+          "@layer theme { .card { width: 20px } }",
+        ],
+        &[[10.0, 0.0]],
+      ),
+      // A nested selector has the specificity of its parent's whole list.
+      (
+        nested(),
+        &[".card, #panel { .title { width: 10px } } .notice .title { width: 20px }"],
+        &[[0.0, 0.0], [10.0, 0.0]],
+      ),
+      (
+        Node::default(),
+        &[":root, :host { width: 10px }"],
+        &[[10.0, 0.0]],
+      ),
+      (
+        siblings(),
+        &[
+          ".container .title { width: 20px } .lead + .title { width: 10px } .lead ~ .title { height: 30px }",
+        ],
+        &[
+          [0.0, 0.0],
+          [0.0, 0.0],
+          [10.0, 30.0],
+          [0.0, 0.0],
+          [20.0, 30.0],
+        ],
+      ),
+      (
+        attributes(),
+        &[
+          "[id='hero'] { width: 10px } [class~='featured'] { height: 20px } \
+           [data-kind='promo'] { width: 30px } [data-state~='ready'] { height: 40px }",
+        ],
+        &[[0.0, 0.0], [30.0, 40.0]],
+      ),
+    ];
+
+    for (root, css, expected) in cases {
+      let stylesheet = StyleSheet::parse_list(*css).expect("stylesheets parse");
+
+      assert_eq!(
+        sizes(root, &stylesheet, Viewport::default()),
+        *expected,
+        "{css:?}"
+      );
+    }
   }
 
   #[test]
   fn one_stylesheet_matches_media_queries_per_viewport() {
-    let root = container_with_class("card");
-    let stylesheet = parse_stylesheet(
-      r#"
-        .card { width: 10px; }
-        @media (min-width: 600px) {
-          .card { width: 20px; }
-        }
-      "#,
-    );
+    let stylesheet = StyleSheet::parse(
+      ".card { width: 10px } @media (min-width: 600px) { .card { width: 20px } }",
+    )
+    .expect("stylesheet parses");
 
     for (viewport, width) in [((400, 300), 10.0), ((800, 600), 20.0), ((400, 300), 10.0)] {
-      let matched = match_stylesheets_view(
-        &root,
-        &[&stylesheet],
-        Viewport::new(viewport),
-        Cache::default().tailwind(),
-      );
       assert_eq!(
-        computed_style_from_matches(matched[0].element())
-          .box_data
-          .width,
-        Length::Px(width).into()
+        sizes(&element("card"), &stylesheet, Viewport::new(viewport)),
+        [[width, 0.0]]
       );
     }
   }
 
   #[test]
-  fn nested_selector_uses_parent_list_specificity() {
-    let root = Node::container([container_with_class("title")]).with_class_name("card notice");
+  fn a_rule_of_mixed_importance_splits_its_declarations() {
+    matching(
+      &element("test"),
+      ".test { width: 10px; height: 20px !important }",
+      |matched| {
+        let element = matched[0].element();
 
-    let stylesheet = parse_stylesheet(
-      r#"
-        .card, #panel {
-          .title { width: 10px; }
-        }
-
-        .notice .title { width: 20px; }
-      "#,
+        assert_eq!(element.normal()[0].len(), 1);
+        assert!(!element.normal()[0].has_important());
+        assert_eq!(element.important()[0].len(), 1);
+        assert!(element.important()[0].has_important());
+      },
     );
-
-    let matched = match_stylesheets_view(
-      &root,
-      &[&stylesheet],
-      Viewport::default(),
-      Cache::default().tailwind(),
-    );
-    assert_eq!(matched.len(), 2);
-    assert_eq!(
-      computed_style_from_matches(matched[1].element())
-        .box_data
-        .width,
-      Length::Px(10.0).into()
-    );
-  }
-
-  #[test]
-  fn important_layered_rules_outrank_unlayered_important() {
-    let root = container_with_class("card");
-    let stylesheet = parse_stylesheet(
-      r#"
-        @layer theme, base;
-        .card { width: 5px !important; }
-        @layer base {
-          .card { width: 10px !important; }
-        }
-        @layer theme {
-          .card { width: 20px !important; }
-        }
-      "#,
-    );
-
-    let matched = match_stylesheets_view(
-      &root,
-      &[&stylesheet],
-      Viewport::default(),
-      Cache::default().tailwind(),
-    );
-    assert_eq!(matched.len(), 1);
-    assert_eq!(
-      computed_style_from_matches(matched[0].element())
-        .box_data
-        .width,
-      Length::Px(20.0).into()
-    );
-  }
-
-  #[test]
-  fn later_stylesheet_rules_outrank_earlier_stylesheets_on_ties() {
-    let root = container_with_class("card");
-    let stylesheet = parse_stylesheet(".card { width: 10px; } .card { width: 20px; }");
-
-    let matched = match_stylesheets_view(
-      &root,
-      &[&stylesheet],
-      Viewport::default(),
-      Cache::default().tailwind(),
-    );
-    assert_eq!(matched.len(), 1);
-    assert_eq!(
-      computed_style_from_matches(matched[0].element())
-        .box_data
-        .width,
-      Length::Px(20.0).into()
-    );
-  }
-
-  #[test]
-  fn parse_list_preserves_cross_stylesheet_layer_order() {
-    let root = container_with_class("card");
-    let stylesheet = parse_stylesheet_list([
-      r#"
-        @layer theme, base;
-        @layer base {
-          .card { width: 10px; }
-        }
-      "#,
-      r#"
-        @layer theme {
-          .card { width: 20px; }
-        }
-      "#,
-    ]);
-
-    let matched = match_stylesheets_view(
-      &root,
-      &[&stylesheet],
-      Viewport::default(),
-      Cache::default().tailwind(),
-    );
-    assert_eq!(matched.len(), 1);
-    assert_eq!(
-      computed_style_from_matches(matched[0].element())
-        .box_data
-        .width,
-      Length::Px(10.0).into()
-    );
-  }
-
-  #[test]
-  fn root_selector_list_with_host_keeps_matching_root() {
-    let root = Node::default();
-    let stylesheet = parse_stylesheet(
-      r#"
-        :root, :host {
-          width: 10px;
-        }
-      "#,
-    );
-
-    let matched = match_stylesheets_view(
-      &root,
-      &[&stylesheet],
-      Viewport::default(),
-      Cache::default().tailwind(),
-    );
-    assert_eq!(matched.len(), 1);
-    assert_eq!(
-      computed_style_from_matches(matched[0].element())
-        .box_data
-        .width,
-      Length::Px(10.0).into()
-    );
-  }
-
-  #[test]
-  fn sibling_combinators_only_match_the_correct_siblings() {
-    let root = Node::container([
-      container_with_class("lead"),
-      container_with_class("title"),
-      container_with_class("spacer"),
-      container_with_class("title"),
-    ])
-    .with_class_name("container");
-    let stylesheet = parse_stylesheet(
-      r#"
-        .container .title { width: 20px; }
-        .lead + .title { width: 10px; }
-        .lead ~ .title { height: 30px; }
-      "#,
-    );
-
-    let matched = match_stylesheets_view(
-      &root,
-      &[&stylesheet],
-      Viewport::default(),
-      Cache::default().tailwind(),
-    );
-    assert_eq!(matched.len(), 5);
-    assert_eq!(
-      computed_style_from_matches(matched[2].element())
-        .box_data
-        .width,
-      Length::Px(10.0).into()
-    );
-    assert_eq!(
-      computed_style_from_matches(matched[2].element())
-        .box_data
-        .height,
-      Length::Px(30.0).into()
-    );
-    assert_eq!(
-      computed_style_from_matches(matched[4].element())
-        .box_data
-        .width,
-      Length::Px(20.0).into()
-    );
-    assert_eq!(
-      computed_style_from_matches(matched[4].element())
-        .box_data
-        .height,
-      Length::Px(30.0).into()
-    );
-  }
-
-  #[test]
-  fn attribute_selectors_match_node_metadata_and_attributes() {
-    let root = Node::container([Node::container([])
-      .with_id("hero")
-      .with_class_name("card featured")
-      .with_attributes(BTreeMap::from([
-        (Box::<str>::from("data-kind"), Box::<str>::from("promo")),
-        (
-          Box::<str>::from("data-state"),
-          Box::<str>::from("ready now"),
-        ),
-      ]))]);
-    let stylesheet = parse_stylesheet(
-      r#"
-        [id="hero"] { width: 10px; }
-        [class~="featured"] { height: 20px; }
-        [data-kind="promo"] { width: 30px; }
-        [data-state~="ready"] { height: 40px; }
-      "#,
-    );
-
-    let matched = match_stylesheets_view(
-      &root,
-      &[&stylesheet],
-      Viewport::default(),
-      Cache::default().tailwind(),
-    );
-    assert_eq!(matched.len(), 2);
-    assert_eq!(
-      computed_style_from_matches(matched[1].element())
-        .box_data
-        .width,
-      Length::Px(30.0).into()
-    );
-    assert_eq!(
-      computed_style_from_matches(matched[1].element())
-        .box_data
-        .height,
-      Length::Px(40.0).into()
-    );
-  }
-
-  #[test]
-  fn test_repro_mixed_importance_bug() {
-    let stylesheet = parse_stylesheet(".test { width: 10px; height: 20px !important; }");
-    let root = Node::container([]).with_class_name("test");
-    let matched = match_stylesheets_view(
-      &root,
-      &[&stylesheet],
-      Viewport::default(),
-      Cache::default().tailwind(),
-    );
-
-    assert_eq!(matched[0].element().normal()[0].len(), 1);
-    assert!(!matched[0].element().normal()[0].has_important());
-
-    assert_eq!(matched[0].element().important()[0].len(), 1);
-    assert!(matched[0].element().important()[0].has_important());
   }
 
   #[test]
   fn empty_ignores_text_without_characters() {
-    let stylesheet = parse_stylesheet(".box:empty { width: 10px; }");
+    let boxed = |child: Node| Node::container([child]).with_class_name("box");
     let root = Node::container([
-      Node::container([Node::text("")]).with_class_name("box"),
-      Node::container([Node::text("x")]).with_class_name("box"),
-      Node::container([Node::container([])]).with_class_name("box"),
+      boxed(Node::text("")),
+      boxed(Node::text("x")),
+      boxed(Node::container([])),
     ]);
-    let matched = match_stylesheets_view(
-      &root,
-      &[&stylesheet],
-      Viewport::default(),
-      Cache::default().tailwind(),
-    );
-    let matches_empty = |index: usize| !matched[index].element().normal().is_empty();
 
-    assert!(matches_empty(1));
-    assert!(!matches_empty(3));
-    assert!(!matches_empty(5));
+    matching(&root, ".box:empty { width: 10px }", |matched| {
+      let matches_empty = |index: usize| !matched[index].element().normal().is_empty();
+
+      assert!(matches_empty(1));
+      assert!(!matches_empty(3));
+      assert!(!matches_empty(5));
+    });
   }
 
+  /// A replaced element and a pseudo-element nothing supports get no box beside the element's.
   #[test]
   fn pseudo_element_rules_land_in_before_after_buckets() {
-    let root = Node::container([]).with_class_name("card");
-    let stylesheet = parse_stylesheet(
-      r#"
-        .card::before { content: "x"; }
-        .card::after  { content: "y"; }
-        .card         { width: 10px; }
-      "#,
-    );
-
-    let matched = match_stylesheets_view(
-      &root,
-      &[&stylesheet],
-      Viewport::default(),
-      Cache::default().tailwind(),
-    );
-    assert_eq!(matched.len(), 1);
-
-    assert!(!matched[0].element().normal().is_empty());
-    assert!(matched[0].before().is_some());
-    assert!(matched[0].after().is_some());
-  }
-
-  #[test]
-  fn pseudo_element_rules_are_skipped_on_replaced_elements() {
-    let root = Node::image("data:image/png;base64,iVBOR").with_class_name("logo");
-    let stylesheet = parse_stylesheet(r#".logo::before { content: "x"; }"#);
-
-    let matched = match_stylesheets_view(
-      &root,
-      &[&stylesheet],
-      Viewport::default(),
-      Cache::default().tailwind(),
-    );
-    assert_eq!(matched.len(), 1);
-    assert!(matched[0].before().is_none());
-    assert!(matched[0].after().is_none());
-  }
-
-  #[test]
-  fn unsupported_pseudo_element_does_not_create_bucket() {
-    let root = Node::container([]).with_class_name("card");
-    let stylesheet = parse_stylesheet(r#".card::placeholder { color: red; }"#);
-
-    let matched = match_stylesheets_view(
-      &root,
-      &[&stylesheet],
-      Viewport::default(),
-      Cache::default().tailwind(),
-    );
-    assert_eq!(matched.len(), 1);
-    assert!(matched[0].before().is_none());
-    assert!(matched[0].after().is_none());
+    for (root, css, buckets) in [
+      (
+        element("card"),
+        ".card::before { content: 'x' } .card::after { content: 'y' } .card { width: 10px }",
+        [true, true, true],
+      ),
+      (
+        Node::image("data:image/png;base64,iVBOR").with_class_name("card"),
+        ".card::before { content: 'x' }",
+        [false, false, false],
+      ),
+      (
+        element("card"),
+        ".card::placeholder { color: red }",
+        [false, false, false],
+      ),
+    ] {
+      matching(&root, css, |matched| {
+        assert_eq!(matched.len(), 1);
+        assert_eq!(
+          [
+            !matched[0].element().normal().is_empty(),
+            matched[0].before().is_some(),
+            matched[0].after().is_some(),
+          ],
+          buckets,
+          "{css}"
+        );
+      });
+    }
   }
 
   #[test]
   fn link_and_image_urls_lose_surrounding_ascii_whitespace() {
-    use crate::layout::node::{ImageSourceInput, NodeKind};
-
     let link = Node::container([]).with_attributes(BTreeMap::from([(
       "href".into(),
       " \t\nhttps://example.com\r\n\x0C".into(),

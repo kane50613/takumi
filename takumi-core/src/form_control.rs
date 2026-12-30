@@ -426,12 +426,18 @@ fn trim_html_spaces(value: &str) -> &str {
   value.trim_matches(['\t', '\n', '\u{c}', '\r', ' '])
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "html"))]
 mod tests {
   use std::time::{Duration, Instant};
 
   use super::*;
-  use crate::{Cache, matching::match_stylesheets_view, style::StyleSheet, viewport::Viewport};
+  use crate::{
+    Cache,
+    html::{FromHtmlOptions, from_html},
+    matching::match_stylesheets_view,
+    style::StyleSheet,
+    viewport::Viewport,
+  };
 
   fn element(tag: &str, id: &str, attributes: &[(&str, &str)], children: Vec<Node>) -> Node {
     with_metadata(Node::container(children), tag, id, attributes)
@@ -479,6 +485,15 @@ mod tests {
       .collect()
   }
 
+  #[track_caller]
+  fn assert_matching(html: &str, expected: &[(&str, &[&str])]) {
+    let root = from_html(html, FromHtmlOptions::default()).unwrap();
+
+    for (selector, ids) in expected {
+      assert_eq!(matching_ids(&root, selector), *ids, "{selector}");
+    }
+  }
+
   fn part(tag: &str, attributes: &[(&str, &str)]) -> ControlPart {
     Control::of(&element(tag, "", attributes, vec![]), false)
       .unwrap()
@@ -487,24 +502,26 @@ mod tests {
 
   #[test]
   fn progress_clamps_its_value_to_max() {
-    let position = |attributes| part("progress", attributes);
-    let at = |position| ControlPart::Progress { position };
-
-    assert_eq!(position(&[]), at(None));
-    assert_eq!(position(&[("value", "0.25")]), at(Some(0.25)));
-    assert_eq!(position(&[("value", "7"), ("max", "10")]), at(Some(0.7)));
-    assert_eq!(position(&[("value", "3"), ("max", "-1")]), at(Some(1.0)));
-    assert_eq!(position(&[("value", "half")]), at(Some(0.0)));
-    assert_eq!(position(&[("value", "+0.5")]), at(Some(0.5)));
-    assert_eq!(position(&[("value", " .5 ")]), at(Some(0.5)));
-    assert_eq!(position(&[("value", "5e-1x")]), at(Some(0.5)));
-    assert_eq!(position(&[("value", "0.5e+")]), at(Some(0.5)));
-    assert_eq!(position(&[("value", "1e999")]), at(Some(0.0)));
-    assert_eq!(
-      position(&[("value", "5e39"), ("max", "1e40")]),
-      at(Some(0.5))
-    );
-    assert_eq!(position(&[("value", "+-1")]), at(Some(0.0)));
+    for (attributes, position) in [
+      (&[][..], None),
+      (&[("value", "0.25")], Some(0.25)),
+      (&[("value", "7"), ("max", "10")], Some(0.7)),
+      (&[("value", "3"), ("max", "-1")], Some(1.0)),
+      (&[("value", "half")], Some(0.0)),
+      (&[("value", "+0.5")], Some(0.5)),
+      (&[("value", " .5 ")], Some(0.5)),
+      (&[("value", "5e-1x")], Some(0.5)),
+      (&[("value", "0.5e+")], Some(0.5)),
+      (&[("value", "1e999")], Some(0.0)),
+      (&[("value", "5e39"), ("max", "1e40")], Some(0.5)),
+      (&[("value", "+-1")], Some(0.0)),
+    ] {
+      assert_eq!(
+        part("progress", attributes),
+        ControlPart::Progress { position },
+        "{attributes:?}"
+      );
+    }
   }
 
   #[test]
@@ -575,286 +592,131 @@ mod tests {
 
   #[test]
   fn disabled_reaches_through_fieldsets_but_not_their_first_legend() {
-    let root = element(
-      "form",
-      "form",
-      &[],
-      vec![
-        element("input", "plain", &[], vec![]),
-        element("input", "own", &[("disabled", "")], vec![]),
-        element(
-          "fieldset",
-          "fieldset",
-          &[("disabled", "")],
-          vec![
-            element(
-              "legend",
-              "legend",
-              &[],
-              vec![element("input", "in-legend", &[], vec![])],
-            ),
-            element(
-              "legend",
-              "second-legend",
-              &[],
-              vec![element("input", "in-second-legend", &[], vec![])],
-            ),
-            element(
-              "fieldset",
-              "nested",
-              &[],
-              vec![element("textarea", "deep", &[], vec![])],
-            ),
+    assert_matching(
+      r#"<form id="form">
+        <input id="plain"><input id="own" disabled>
+        <fieldset id="fieldset" disabled>
+          <legend id="legend"><input id="in-legend"></legend>
+          <legend id="second-legend"><input id="in-second-legend"></legend>
+          <fieldset id="nested"><textarea id="deep"></textarea></fieldset>
+        </fieldset>
+        <select id="select">
+          <optgroup id="group" disabled><option id="grouped">a</option></optgroup>
+          <option id="option">b</option>
+        </select>
+        <div id="div" disabled></div>
+      </form>"#,
+      &[
+        (
+          ":disabled",
+          &[
+            "own",
+            "fieldset",
+            "in-second-legend",
+            "nested",
+            "deep",
+            "group",
+            "grouped",
           ],
         ),
-        element(
-          "select",
-          "select",
-          &[],
-          vec![
-            element(
-              "optgroup",
-              "group",
-              &[("disabled", "")],
-              vec![text_element("option", "grouped", &[], "a")],
-            ),
-            text_element("option", "option", &[], "b"),
-          ],
-        ),
-        element("div", "div", &[("disabled", "")], vec![]),
+        (":enabled", &["plain", "in-legend", "select", "option"]),
       ],
-    );
-
-    assert_eq!(
-      matching_ids(&root, ":disabled"),
-      [
-        "own",
-        "fieldset",
-        "in-second-legend",
-        "nested",
-        "deep",
-        "group",
-        "grouped"
-      ]
-    );
-    assert_eq!(
-      matching_ids(&root, ":enabled"),
-      ["plain", "in-legend", "select", "option"]
     );
   }
 
   #[test]
   fn checked_follows_markup_checkedness_and_selectedness() {
-    let root = element(
-      "div",
-      "root",
-      &[],
-      vec![
-        element(
-          "input",
+    assert_matching(
+      r#"<div id="root">
+        <input id="box" type="checkbox" checked><input id="text" checked>
+        <input id="first-radio" type="radio" name="a" checked>
+        <input id="last-radio" type="RADIO" name="a" checked>
+        <form id="form"><input id="other-form-radio" type="radio" name="a" checked></form>
+        <select id="picked">
+          <option id="picked-1" selected>1</option><option id="picked-2" selected>2</option>
+        </select>
+        <select id="defaulted">
+          <option id="defaulted-1" disabled>1</option><option id="defaulted-2">2</option>
+        </select>
+        <select id="list" size="3"><option id="list-1">1</option></select>
+        <select id="multiple" multiple>
+          <option id="multiple-1" selected>1</option><option id="multiple-2" selected>2</option>
+        </select>
+      </div>"#,
+      &[(
+        ":checked",
+        &[
           "box",
-          &[("type", "checkbox"), ("checked", "")],
-          vec![],
-        ),
-        element("input", "text", &[("checked", "")], vec![]),
-        element(
-          "input",
-          "first-radio",
-          &[("type", "radio"), ("name", "a"), ("checked", "")],
-          vec![],
-        ),
-        element(
-          "input",
           "last-radio",
-          &[("type", "RADIO"), ("name", "a"), ("checked", "")],
-          vec![],
-        ),
-        element(
-          "form",
-          "form",
-          &[],
-          vec![element(
-            "input",
-            "other-form-radio",
-            &[("type", "radio"), ("name", "a"), ("checked", "")],
-            vec![],
-          )],
-        ),
-        element(
-          "select",
-          "picked",
-          &[],
-          vec![
-            text_element("option", "picked-1", &[("selected", "")], "1"),
-            text_element("option", "picked-2", &[("selected", "")], "2"),
-          ],
-        ),
-        element(
-          "select",
-          "defaulted",
-          &[],
-          vec![
-            text_element("option", "defaulted-1", &[("disabled", "")], "1"),
-            text_element("option", "defaulted-2", &[], "2"),
-          ],
-        ),
-        element(
-          "select",
-          "list",
-          &[("size", "3")],
-          vec![text_element("option", "list-1", &[], "1")],
-        ),
-        element(
-          "select",
-          "multiple",
-          &[("multiple", "")],
-          vec![
-            text_element("option", "multiple-1", &[("selected", "")], "1"),
-            text_element("option", "multiple-2", &[("selected", "")], "2"),
-          ],
-        ),
-      ],
-    );
-
-    assert_eq!(
-      matching_ids(&root, ":checked"),
-      [
-        "box",
-        "last-radio",
-        "other-form-radio",
-        "picked-2",
-        "defaulted-2",
-        "multiple-1",
-        "multiple-2",
-      ]
+          "other-form-radio",
+          "picked-2",
+          "defaulted-2",
+          "multiple-1",
+          "multiple-2",
+        ],
+      )],
     );
   }
 
   #[test]
   fn indeterminate_matches_unchecked_radio_groups_and_valueless_progress() {
-    let root = element(
-      "div",
-      "root",
-      &[],
-      vec![
-        element("input", "lone", &[("type", "radio"), ("name", "a")], vec![]),
-        element(
-          "input",
-          "grouped",
-          &[("type", "radio"), ("name", "b")],
-          vec![],
-        ),
-        element(
-          "input",
-          "checked",
-          &[("type", "radio"), ("name", "b"), ("checked", "")],
-          vec![],
-        ),
-        element("input", "box", &[("type", "checkbox")], vec![]),
-        element("progress", "bar", &[], vec![]),
-        element("progress", "valued", &[("value", "1")], vec![]),
-      ],
+    assert_matching(
+      r#"<div id="root">
+        <input id="lone" type="radio" name="a">
+        <input id="grouped" type="radio" name="b">
+        <input id="checked" type="radio" name="b" checked>
+        <input id="box" type="checkbox">
+        <progress id="bar"></progress><progress id="valued" value="1"></progress>
+      </div>"#,
+      &[(":indeterminate", &["lone", "bar"])],
     );
-
-    assert_eq!(matching_ids(&root, ":indeterminate"), ["lone", "bar"]);
   }
 
   #[test]
   fn placeholder_shown_needs_a_placeholder_and_an_empty_sanitized_value() {
-    let root = element(
-      "div",
-      "root",
-      &[],
-      vec![
-        element("input", "empty", &[("placeholder", "p")], vec![]),
-        element(
-          "input",
-          "filled",
-          &[("placeholder", "p"), ("value", "v")],
-          vec![],
-        ),
-        element(
-          "input",
-          "bad-number",
-          &[("type", "number"), ("placeholder", "p"), ("value", "x")],
-          vec![],
-        ),
-        element(
-          "input",
-          "date",
-          &[("type", "date"), ("placeholder", "p")],
-          vec![],
-        ),
-        element("input", "none", &[], vec![]),
-        element("textarea", "area", &[("placeholder", "p")], vec![]),
-        text_element("textarea", "full-area", &[("placeholder", "p")], "x"),
-      ],
-    );
-
-    assert_eq!(
-      matching_ids(&root, ":placeholder-shown"),
-      ["empty", "bad-number", "area"]
+    assert_matching(
+      r#"<div id="root">
+        <input id="empty" placeholder="p"><input id="filled" placeholder="p" value="v">
+        <input id="bad-number" type="number" placeholder="p" value="x">
+        <input id="date" type="date" placeholder="p"><input id="none">
+        <textarea id="area" placeholder="p"></textarea>
+        <textarea id="full-area" placeholder="p">x</textarea>
+      </div>"#,
+      &[(":placeholder-shown", &["empty", "bad-number", "area"])],
     );
   }
 
   #[test]
   fn read_write_matches_mutable_text_controls_and_editable_content() {
-    let root = element(
-      "div",
-      "root",
-      &[],
-      vec![
-        element("input", "text", &[], vec![]),
-        element("input", "readonly", &[("readonly", "")], vec![]),
-        element("input", "disabled", &[("disabled", "")], vec![]),
-        element("input", "box", &[("type", "checkbox")], vec![]),
-        element("textarea", "area", &[], vec![]),
-        element(
-          "div",
-          "editable",
-          &[("contenteditable", "")],
-          vec![
-            element("span", "inside", &[], vec![]),
-            element("span", "opted-out", &[("contenteditable", "false")], vec![]),
-          ],
-        ),
+    assert_matching(
+      r#"<div id="root">
+        <input id="text"><input id="readonly" readonly><input id="disabled" disabled>
+        <input id="box" type="checkbox"><textarea id="area"></textarea>
+        <div id="editable" contenteditable>
+          <span id="inside"></span><span id="opted-out" contenteditable="false"></span>
+        </div>
+      </div>"#,
+      &[
+        (":read-write", &["text", "area", "editable", "inside"]),
+        ("input:read-only", &["readonly", "disabled", "box"]),
       ],
-    );
-
-    assert_eq!(
-      matching_ids(&root, ":read-write"),
-      ["text", "area", "editable", "inside"]
-    );
-    assert_eq!(
-      matching_ids(&root, "input:read-only"),
-      ["readonly", "disabled", "box"]
     );
   }
 
   #[test]
   fn required_and_optional_apply_only_where_required_does() {
-    let root = element(
-      "div",
-      "root",
-      &[],
-      vec![
-        element("input", "required", &[("required", "")], vec![]),
-        element("input", "optional", &[], vec![]),
-        element(
-          "input",
-          "hidden",
-          &[("type", "hidden"), ("required", "")],
-          vec![],
-        ),
-        element("input", "range", &[("type", "range")], vec![]),
-        element("select", "select", &[("required", "")], vec![]),
-        element("textarea", "area", &[], vec![]),
-        element("div", "div", &[("required", "")], vec![]),
+    assert_matching(
+      r#"<div id="root">
+        <input id="required" required><input id="optional">
+        <input id="hidden" type="hidden" required><input id="range" type="range">
+        <select id="select" required></select><textarea id="area"></textarea>
+        <div id="div" required></div>
+      </div>"#,
+      &[
+        (":required", &["required", "select"]),
+        (":optional", &["optional", "area"]),
       ],
     );
-
-    assert_eq!(matching_ids(&root, ":required"), ["required", "select"]);
-    assert_eq!(matching_ids(&root, ":optional"), ["optional", "area"]);
   }
 
   /// Asserts that matching `selector` against `tree(16 * n)` costs about sixteen times as much as
