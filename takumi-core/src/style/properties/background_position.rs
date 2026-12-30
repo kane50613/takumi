@@ -102,6 +102,10 @@ impl ComputedValue for PositionValue {
     self.0.make_computed(sizing);
   }
 
+  fn list_bytes(&self) -> usize {
+    self.0.list_bytes()
+  }
+
   fn list_interpolation_strategy() -> ListInterpolationStrategy {
     ListInterpolationStrategy::RepeatToLcm
   }

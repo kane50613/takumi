@@ -17,9 +17,6 @@ use crate::{
   svg::{SvgDocument, SvgHost, length::LengthAxis},
 };
 
-/// How deep SVG images may nest in SVG images.
-const MAXIMUM_IMAGE_DEPTH: usize = 8;
-
 /// What an `image` refers to, decoded once.
 #[derive(Clone)]
 pub(super) enum ImageContent {
@@ -200,13 +197,9 @@ impl SvgLayout<'_> {
       }
       Source::Gif(data) => self.gif_content(data),
       Source::Svg(data) => {
-        if self.image_depth >= MAXIMUM_IMAGE_DEPTH {
-          return None;
-        }
-
         let document = SvgDocument::parse_nested(
           str::from_utf8(&data).ok()?,
-          self.image_depth + 1,
+          self.descend(self.image_depth)?,
           self.styles.root_context().resources.warnings(),
         )
         .ok()?;
@@ -254,7 +247,7 @@ impl SvgLayout<'_> {
       cache: Some(self.styles.root_context().resources.cache()),
       warnings: self.styles.root_context().resources.warnings(),
     };
-    let mut layout = SvgLayout::nested(document, host, size, self.image_depth + 1);
+    let mut layout = SvgLayout::nested(document, host, size, self.descend(self.image_depth)?);
 
     layout.budget = mem::take(&mut self.budget);
     layout.ops = mem::take(&mut self.ops);

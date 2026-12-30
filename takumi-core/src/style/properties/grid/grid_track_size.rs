@@ -74,6 +74,14 @@ impl ComputedValue for GridTrackSize {
       GridTrackSize::FitContent(length) => length.make_computed(sizing),
     }
   }
+
+  fn list_bytes(&self) -> usize {
+    match self {
+      Self::MinMax(size) => size.list_bytes(),
+      Self::Fixed(length) => length.list_bytes(),
+      Self::FitContent(length) => length.list_bytes(),
+    }
+  }
 }
 
 impl ToCss for GridTrackSize {

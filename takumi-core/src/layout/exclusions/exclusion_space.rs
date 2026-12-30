@@ -474,14 +474,28 @@ impl ExclusionSpace {
     }
   }
 
-  /// Blink's `SetHasBreakBeforeFloat`: a page broke before a float of `float_type`.
+  /// Blink's `SetHasBreakBeforeFloat`: a page that ends at `page_end` broke before a float of
+  /// `float_type`. An exclusion past everything on the page keeps later floats from starting above
+  /// it, one for all the floats of the type.
   #[cfg(feature = "fragmentation")]
-  pub(crate) fn set_has_break_before_float(&mut self, float_type: Float) {
-    match float_type {
-      Float::Left => self.float_breaks.before_left = true,
-      Float::Right => self.float_breaks.before_right = true,
-      Float::None => {}
+  pub(crate) fn break_before_float(&mut self, float_type: Float, page_end: LayoutUnit) {
+    let breaks_before = match float_type {
+      Float::Left => &mut self.float_breaks.before_left,
+      Float::Right => &mut self.float_breaks.before_right,
+      Float::None => return,
+    };
+
+    if *breaks_before {
+      return;
     }
+
+    let past_everything = BfcOffset::new(LayoutUnit::ZERO, page_end);
+
+    *breaks_before = true;
+    self.add(ExclusionArea::new(
+      BfcRect::new(past_everything, past_everything),
+      float_type,
+    ));
   }
 
   /// Blink's `SetHasBreakInsideFloat`: a page broke inside a float of `float_type`.
@@ -571,6 +585,8 @@ impl ExclusionSpace {
 mod tests {
   use crate::layout::floats_utils::Float;
 
+  #[cfg(feature = "fragmentation")]
+  use super::Clear;
   use super::ExclusionSpace;
   use crate::{
     layout::{
@@ -855,5 +871,21 @@ mod tests {
       all(&mut space, (0, 0), 100, TextDirection::Rtl),
       [((-20, 0), (-20, MAX)), ((0, 10), (100, MAX))]
     );
+  }
+
+  /// Every float after the first a page pushes to the next starts at the page's end too.
+  #[cfg(feature = "fragmentation")]
+  #[test]
+  fn a_page_break_before_many_floats_adds_one_exclusion_a_side() {
+    let mut space = ExclusionSpace::default();
+
+    for _ in 0..3 {
+      space.break_before_float(Float::Left, unit(100));
+      space.break_before_float(Float::Right, unit(100));
+    }
+
+    assert_eq!(space.exclusions.iter().count(), 2);
+    assert!(space.needs_break_before_float(Clear::None));
+    assert_eq!(space.last_float_block_start(), unit(100));
   }
 }

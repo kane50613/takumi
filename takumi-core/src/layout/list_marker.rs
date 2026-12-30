@@ -45,7 +45,7 @@ pub(super) fn list_marker(
   let style_type = &item_context.style.misc_inherited1_data.list_style_type;
   let image = available_marker_image(item_context);
   let has_image = image.is_some();
-  let mut resolved = item_context.resolve_pseudo_style(&MatchedDeclarationsView::default());
+  let mut resolved = item_context.resolve_pseudo_style(MatchedDeclarationsView::default());
   let font_size = resolved.cascade_sizing().to_css(resolved.font_size());
   let style = &mut resolved.style;
 

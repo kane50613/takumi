@@ -19,7 +19,7 @@ use crate::{
     layout_result::{LayoutResult, LayoutStatus, OutOfFlowCandidate, StaticPosition},
     length_utils::{LengthResolver, ReplacedSizeMode, child_percentage_size, margins_for},
     logical_rect::{AvailableLogicalSize, LogicalBoxStrut, LogicalOffset, LogicalSize},
-    min_max_sizes::{MinMaxSizes, MinMaxSizesResult},
+    min_max_sizes::{MinMaxSizes, MinMaxSizesResult, SizeType},
     relative_utils::compute_relative_offset,
     tree::{BoxId, LayoutTree},
     widget::default_checkable_size,
@@ -371,19 +371,10 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
       return self.available_size.inline_size;
     }
 
-    let style = self.frame.style;
-    let (min, max) = (&style.min_size.height, &style.max_size.height);
-    // The automatic minimum of an aspect ratio, or a content-based min or max block size, leaves
-    // the block size indefinite. https://github.com/w3c/csswg-drafts/issues/12123
-    let depends_on_content =
-      style.aspect_ratio.is_some() && style.overflow.y.is_clip_or_visible() && min.is_auto()
-        || min.is_content_or_intrinsic()
-        || max.is_content_or_intrinsic();
-
     self
       .available_size
       .block_size
-      .filter(|_| !depends_on_content)
+      .filter(|_| !self.frame.style.block_limits_depend_on_content())
   }
 
   /// Blink's `GiveItemsFinalPositionAndSize`: lays the items out where they sit in `lines`, or
@@ -784,8 +775,11 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
   }
 
   /// Blink's `ComputeMinMaxSizes`.
-  pub(crate) fn compute_min_max_sizes(mut self) -> MinMaxSizesResult {
+  pub(crate) fn compute_min_max_sizes(mut self, minimum_only: bool) -> MinMaxSizesResult {
     let (mut sizes, depends_on_block_constraints) = match (self.is_column, self.is_multi_line) {
+      (false, _) if minimum_only && self.balance_min_line_count.is_none() => self
+        .row_minimum()
+        .unwrap_or_else(|| self.row_min_max_sizes()),
       (false, _) => self.row_min_max_sizes(),
       (true, false) => self.column_min_max_sizes(),
       // Block constraints may change how many columns it has.
@@ -837,6 +831,46 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
         self.cross_size_of(&lines)
       },
     }
+  }
+
+  /// An item with a content basis contributes its own minimum regardless of its flex factors.
+  /// Without line balancing, the minimum needs neither flex bases nor max-content widths.
+  fn row_minimum(&mut self) -> Option<(MinMaxSizes, bool)> {
+    let children = self.shown_children();
+    if children.iter().any(|(node, style)| {
+      !style.flex_basis.is_auto()
+        || !style.size.width.is_auto()
+        || !style.min_size.width.is_auto()
+        || !style.max_size.width.is_auto()
+        || style.aspect_ratio.is_some()
+        || self.frame.tree.is_replaced(*node)
+    }) {
+      return None;
+    }
+    let mut minimum = LayoutUnit::ZERO;
+    let mut dependent = false;
+    let mut gap = LayoutUnit::ZERO;
+    for (child, style) in children {
+      if style.is_out_of_flow() {
+        continue;
+      }
+      let position = self.in_flow_position(style, self.auto_margins(style));
+      let space = self.space_for_contribution(style, position);
+      let result = self
+        .frame
+        .tree
+        .min_max_sizes(child, &space, SizeType::MinIntrinsic);
+      let width =
+        result.sizes.min_size + margins_for(style, None, self.frame.space.direction).inline_sum();
+      dependent |= result.depends_on_block_constraints;
+      minimum = if self.is_multi_line {
+        minimum.max(width)
+      } else {
+        minimum + gap + width
+      };
+      gap = self.gap_between_items;
+    }
+    Some((MinMaxSizes::both(minimum), dependent))
   }
 
   /// Blink's `ComputeMinMaxSizeOfRowContainer`.

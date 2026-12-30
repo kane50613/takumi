@@ -68,7 +68,11 @@ impl ContainerName {
   }
 }
 
-impl ComputedValue for ContainerName {}
+impl ComputedValue for ContainerName {
+  fn list_bytes(&self) -> usize {
+    size_of_val(self.0.as_ref()) + self.0.iter().map(|name| name.len()).sum::<usize>()
+  }
+}
 
 impl<'i> FromCss<'i> for ContainerName {
   const VALID_TOKENS: &'static [&'static str] = &["none", "<custom-ident>"];

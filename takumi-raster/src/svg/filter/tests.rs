@@ -66,14 +66,26 @@ fn a_primitive_spends_its_inputs_cells_and_octaves() {
   for (primitive, passes) in [
     ("<feOffset/>", 1),
     (merge.as_str(), 5),
-    (convolve.as_str(), 4),
-    (r#"<feTurbulence baseFrequency=".1" numOctaves="9"/>"#, 9),
+    (convolve.as_str(), 25),
+    (
+      r#"<feTurbulence baseFrequency=".1" numOctaves="9"/>"#,
+      9 * 4 * 4,
+    ),
+    (r#"<feTurbulence numOctaves="0"/>"#, 1),
+    (r#"<feGaussianBlur stdDeviation="2"/>"#, 1),
+    (r#"<feGaussianBlur stdDeviation="2 3"/>"#, 3),
   ] {
     let pixels = 16 * (1 + passes);
 
     assert!(runs_within(primitive, pixels), "{primitive}");
     assert!(!runs_within(primitive, pixels - 1), "{primitive}");
   }
+
+  // The coarsest reduction writes 3×3. Doubling back up reads a 5×5 margin.
+  let shadow = r#"<feDropShadow stdDeviation="8"/>"#;
+  let pixels = 16 + 16 + 9 + 25 + 16 + 16;
+  assert!(runs_within(shadow, pixels));
+  assert!(!runs_within(shadow, pixels - 1));
 }
 
 #[test]

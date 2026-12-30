@@ -18,12 +18,13 @@ use self::element::SvgElementKind;
 use self::filter::SvgFilter;
 use crate::{
   context::BoxStyle,
-  diagnostics::Warnings,
+  diagnostics::{WarningKind, Warnings},
   geometry::Size,
   html::{
     dom::{AttributeNamespace as Ns, NodeData, NodeRef},
     markup::{parse_svg_image, svg_attribute_case},
   },
+  input::Nesting,
   layout::node::{MAXIMUM_DOM_TREE_DEPTH, Names, Node, NodeKind},
   resources::{
     cache::{Allocation, Cache, HeapSize},
@@ -101,16 +102,30 @@ pub(crate) struct SvgDocument {
   has_color: bool,
 }
 
+/// Image references have a separate stack from the elements within each image.
+const IMAGES: Nesting = Nesting::new("SVG images", 8);
+
+fn descend(parent: Nesting, warnings: &Warnings) -> Option<Nesting> {
+  parent
+    .descend()
+    .inspect_err(|limit| {
+      warnings.push_once(limit.to_string(), || WarningKind::DroppedValue {
+        message: limit.to_string(),
+      });
+    })
+    .ok()
+}
+
 impl SvgDocument {
   /// Parses SVG markup, whose root must be an `svg` element.
   pub(crate) fn parse(markup: &str, warnings: &Warnings) -> Result<Self, ImageError> {
-    Self::parse_nested(markup, 0, warnings)
+    Self::parse_nested(markup, IMAGES, warnings)
   }
 
-  /// Parses the markup of an image that sits in `image_depth` SVG images.
+  /// Parses an image at its depth in the enclosing documents.
   fn parse_nested(
     markup: &str,
-    image_depth: usize,
+    image_depth: Nesting,
     warnings: &Warnings,
   ) -> Result<Self, ImageError> {
     let dom = parse_svg_image(markup);
@@ -127,14 +142,14 @@ impl SvgDocument {
   /// their attribute maps.
   #[cfg(feature = "html-svg-nodes")]
   pub(crate) fn from_element(root: NodeRef<'_>, warnings: &Warnings) -> Result<Self, ImageError> {
-    Self::build(root, Markup::Inline, 0, warnings)
+    Self::build(root, Markup::Inline, IMAGES, warnings)
   }
 
   /// The document of the root element `root`, which must be an `svg` element.
   fn build(
     root: NodeRef<'_>,
     markup: Markup,
-    image_depth: usize,
+    image_depth: Nesting,
     warnings: &Warnings,
   ) -> Result<Self, ImageError> {
     if markup.element(root) != Some(("svg", true)) {
@@ -149,7 +164,13 @@ impl SvgDocument {
       ids: HashMap::new(),
       names: Names::default(),
     };
-    let root_node = builder.element(root, "svg", true, None, 0);
+    let root_node = builder
+      .node(
+        root,
+        None,
+        Nesting::new("SVG elements", MAXIMUM_DOM_TREE_DEPTH),
+      )
+      .ok_or_else(|| ImageError::svg_parse(SvgSizeError::InvalidRoot))?;
     let stylesheet = StyleSheet::parse_with_mode(markup.sheets(root), true).unwrap_or_default();
 
     warnings.replay(stylesheet.warnings());
@@ -308,7 +329,7 @@ impl SvgDocument {
     &self,
     host: SvgHost<'_>,
     viewport: Size<f32>,
-  ) -> Option<(Vec<SvgOp>, HostReads)> {
+  ) -> Option<(Vec<SvgOp>, HostReads, u64)> {
     layout::SvgLayout::new(self, host, viewport).layout()
   }
 
@@ -420,10 +441,13 @@ struct TreeBuilder<'w> {
 impl TreeBuilder<'_> {
   /// The node for `markup` and its subtree, none for a comment or an instruction, or a subtree
   /// that nests too deep.
-  fn node<'a>(&mut self, markup: NodeRef<'a>, parent: Option<usize>, depth: usize) -> Option<Node> {
-    if depth >= MAXIMUM_DOM_TREE_DEPTH {
-      return None;
-    }
+  fn node<'a>(
+    &mut self,
+    markup: NodeRef<'a>,
+    parent: Option<usize>,
+    depth: Nesting,
+  ) -> Option<Node> {
+    let depth = descend(depth, self.warnings)?;
 
     if let Some((name, is_svg)) = self.markup.element(markup) {
       return Some(self.element(markup, name, is_svg, parent, depth));
@@ -455,7 +479,7 @@ impl TreeBuilder<'_> {
     name: &str,
     is_svg: bool,
     parent: Option<usize>,
-    depth: usize,
+    depth: Nesting,
   ) -> Node {
     let kind = if is_svg {
       SvgElementKind::from_tag(name)
@@ -550,7 +574,7 @@ impl TreeBuilder<'_> {
 
     let children = markup
       .children()
-      .filter_map(|child| self.node(child, Some(index), depth + 1))
+      .filter_map(|child| self.node(child, Some(index), depth))
       .collect();
 
     self.elements[index].end = self.elements.len();

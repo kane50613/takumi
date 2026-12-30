@@ -2865,6 +2865,27 @@ fn text_shadow_stays_on_its_line_page() {
   );
 }
 
+#[test]
+fn repeated_text_shadows_share_their_silhouette() {
+  let pdf = draw_one(
+    "repeated-text-shadows",
+    r##"<div style="padding: 22px; font-size: 28px; text-shadow: -8px 4px 3px #e33, 0 -6px 5px #3a3, 8px 4px 3px #36f">Echo</div>"##,
+    (140, 85),
+  );
+  let pages = page_streams(&pdf);
+  let masks: Vec<_> = pages[0]
+    .split(|b| *b == b'\n')
+    .filter_map(|line| {
+      let end = find(line, b" gs")?;
+      line[..end].rsplit(|b| *b == b'/').next()
+    })
+    .collect();
+
+  assert_eq!(masks.len(), 3);
+  assert_eq!(masks[0], masks[2]);
+  assert_ne!(masks[0], masks[1]);
+}
+
 /// A blurred `text-shadow` fades the underline's shadow through the same bands as the glyphs'.
 #[test]
 fn text_decoration_shadow() {
@@ -7670,6 +7691,49 @@ fn hostile_paged_backgrounds_render_bounded() {
     let pdf = render_pinned(paged(&fonts(), parse(source), sheet(400.0, 300.0, 0.0)));
 
     assert!(pdf.len() < 8 << 20, "{} bytes for {source}", pdf.len());
+  }
+}
+
+/// Every box writes its own copy of a clip path, so each copy counts toward the document's paint
+/// commands, and past the allowance the boxes are left out instead of drawn unclipped.
+#[test]
+fn clip_paths_count_toward_the_paint_commands() {
+  // A square, then a line back and forth: 100,000 commands with the move the lines start with.
+  let path = format!("M0 0H9V9H0Z{}", "L1 1L2 2".repeat(49_997));
+  let fonts = fonts();
+
+  for (boxes, over) in [(40, false), (41, true)] {
+    let css = format!(
+      r#"i {{ display: inline-block; width: 9px; height: 9px; background: red; clip-path: path("{path}") }}"#
+    );
+    let mut options: PdfOptions = RenderOptions::builder()
+      .fonts(&fonts)
+      .node(parse(&format!("<div>{}</div>", "<i></i>".repeat(boxes))))
+      .stylesheet(stylesheet(&css))
+      .viewport(Viewport::new((400, 100)))
+      .build()
+      .into();
+    pin_producer(&mut options);
+    let warnings = options.document.warnings.clone();
+    let pdf = render(options).expect("render pdf");
+    let content = content_streams(&pdf).concat();
+    let count = |clip: &[u8]| content.windows(clip.len()).filter(|at| *at == clip).count();
+
+    // Each box clips once, and only a paid box keeps its square.
+    assert_eq!(count(b"\nW\n"), boxes, "no clip is dropped");
+    assert_eq!(
+      count(b" l\nW\n"),
+      40,
+      "a box past the allowance has no area"
+    );
+    assert_eq!(
+      warnings
+        .take()
+        .iter()
+        .any(|warning| warning.to_string().contains("paint commands in a document")),
+      over
+    );
+    assert!(pdf.len() < 8 << 20, "{} bytes", pdf.len());
   }
 }
 

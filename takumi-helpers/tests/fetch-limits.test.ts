@@ -1,4 +1,7 @@
 import { describe, expect, mock, test } from "bun:test";
+import { fetchBody } from "../src/fetch";
+import { fetchImages, fetchImagesSettled } from "../src/fetch/images";
+import { DownloadTotal } from "../src/fetch/total";
 import { fontFromUrl } from "../src/fonts";
 import { prepareImages } from "../src/images";
 import { imageTree } from "./image-tree";
@@ -53,6 +56,67 @@ describe("fetch byte caps", () => {
     });
 
     expect(images.map((image) => new Uint8Array(image.data))).toEqual([payload]);
+  });
+});
+
+describe("the downloads of one render", () => {
+  const urls = Array.from({ length: 40 }, (_, index) => `https://example.com/${index}.png`);
+
+  test("stop once they hold 256 MiB together", async () => {
+    const chunk = new Uint8Array(8 * 1024 * 1024);
+    let cancelled = 0;
+    const fetchMock = () =>
+      Promise.resolve(
+        new Response(
+          new ReadableStream({
+            pull(controller) {
+              controller.enqueue(chunk);
+            },
+            cancel() {
+              cancelled++;
+            },
+          }),
+        ),
+      );
+    const total = new DownloadTotal();
+    const downloads = urls.map((url) =>
+      total.run(() => fetchBody(url, { fetch: fetchMock, total }, Number.POSITIVE_INFINITY)),
+    );
+    const settled = await Promise.allSettled(downloads);
+
+    expect(settled.map(({ status }) => status)).toEqual(urls.map(() => "rejected"));
+    expect(settled[0]).toMatchObject({
+      reason: {
+        message:
+          "Downloads of one render exceed 268435456 bytes fetching https://example.com/0.png",
+      },
+    });
+    expect(cancelled).toBe(urls.length);
+  });
+
+  test("run sixteen at a time", async () => {
+    let running = 0;
+    let most = 0;
+    const fetchMock = async () => {
+      most = Math.max(most, ++running);
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      running--;
+
+      return new Response(new Uint8Array(1));
+    };
+
+    expect(await fetchImages({ urls, fetch: fetchMock })).toHaveLength(urls.length);
+    expect(most).toBe(16);
+  });
+
+  test("give their places back when they fail", async () => {
+    const { images, failed } = await fetchImagesSettled({
+      urls,
+      fetch: () => Promise.reject(new RangeError("refused")),
+    });
+
+    expect(images).toEqual([]);
+    expect(failed).toHaveLength(urls.length);
   });
 });
 

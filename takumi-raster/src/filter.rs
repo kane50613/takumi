@@ -262,7 +262,7 @@ impl Backdrop {
       };
       canvas
         .budget
-        .spend(area(visible.size) * filters.len() as u64)?;
+        .spend(LayerFilters::pixels(visible.size, &filters, context, scale))?;
       let Some(chain) = LayerFilters::new(
         &filters,
         context,
@@ -913,6 +913,31 @@ mod tests {
     )
     .unwrap()
     .map_or([0; 4], |image| image.pixmap.as_ref().pixels()[0])
+  }
+
+  #[test]
+  fn bands_count_the_blur_passes_of_the_scaled_layer() {
+    let filters = [
+      Filter::from_css_str("blur(2px)").unwrap(),
+      Filter::from_css_str("drop-shadow(0 0 4px black)").unwrap(),
+    ];
+    let context = context(4);
+
+    let size = Size::new(16, 16);
+    // The halved plane includes a pixel of padding on either side.
+    let direct = 16 * 16;
+    let halved = 10 * 10 + 10 * 10 + direct;
+    assert_eq!(
+      LayerFilters::pixels(size, &filters, &context, UNSCALED),
+      2 * direct + direct + halved
+    );
+    let wide = Point::new(2.0, 1.0);
+    let horizontal = 10 * 16 + 10 * 16 + direct;
+    let twice = 10 * 10 + 6 * 10 + 8 * 10 + 10 * 10 + direct;
+    assert_eq!(
+      LayerFilters::pixels(size, &filters, &context, wide),
+      2 * direct + horizontal + twice
+    );
   }
 
   #[test]

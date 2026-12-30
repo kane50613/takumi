@@ -36,6 +36,10 @@ impl ComputedValue for ConicGradient {
     self.center.make_computed(sizing);
     self.stops.make_computed(sizing);
   }
+
+  fn list_bytes(&self) -> usize {
+    self.center.list_bytes() + self.stops.list_bytes()
+  }
 }
 
 impl ConicGradient {

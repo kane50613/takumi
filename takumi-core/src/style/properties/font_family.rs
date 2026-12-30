@@ -97,7 +97,11 @@ pub(crate) enum FontFamilyToken {
   Generic(GenericFamilyType),
 }
 
-impl ComputedValue for FontFamily {}
+impl ComputedValue for FontFamily {
+  fn list_bytes(&self) -> usize {
+    0
+  }
+}
 
 impl FontFamily {
   /// Named families ending in `sans-serif` as the last resort.

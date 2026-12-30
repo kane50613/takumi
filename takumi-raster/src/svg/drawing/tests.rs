@@ -93,15 +93,29 @@ fn nested_layers_hold_a_bounded_number_of_pixels() {
 
 #[test]
 fn pattern_tiles_draw_a_bounded_number_of_pixels() {
-  let filled = |rects: usize| {
-    format!(
-      r#"<pattern id="p" patternUnits="userSpaceOnUse" width="8000" height="8000"><path d="M0 0h1v1z"/></pattern>{}"#,
-      r#"<rect width="1" height="1" fill="url(#p)"/>"#.repeat(rects)
+  let source: SvgSource = format!(
+    r##"<svg {NS} width="2" height="1">
+      <pattern id="p" patternUnits="userSpaceOnUse" width="8" height="8"><path d="M0 0h1v1z"/></pattern>
+      <rect width="1" height="1" fill="url(#p)"/>
+      <rect x="1" width="1" height="1" fill="url(#p)"/>
+    </svg>"##
+  )
+  .parse()
+  .unwrap();
+  let picture = source.picture(&context(Color::black()), Size::new(2.0, 1.0));
+  let fits = |pixels| {
+    super::draw(
+      picture.ops(),
+      Affine::IDENTITY,
+      Pixmap::new(Size::new(2, 1)).unwrap(),
+      LayerRoom::new(&PixelBudget::new(pixels), &Cache::for_svg()),
     )
+    .is_some()
   };
 
-  assert!(draws_too_much(&filled(40), 100));
-  assert!(!draws_too_much(&filled(4), 100));
+  let pixels = 2 * 8 * 8;
+  assert!(fits(pixels));
+  assert!(!fits(pixels - 1));
 }
 
 /// A drawing of some size and its color at some pixels.

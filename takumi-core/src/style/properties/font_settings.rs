@@ -73,7 +73,11 @@ impl FontFeature {
   }
 }
 
-impl<T> ComputedValue for Arc<[FontSetting<T>]> {}
+impl<T> ComputedValue for Arc<[FontSetting<T>]> {
+  fn list_bytes(&self) -> usize {
+    0
+  }
+}
 
 trait SettingValue: Sized {
   fn parse<'i>(input: &mut Parser<'i>) -> ParseResult<'i, Self>;

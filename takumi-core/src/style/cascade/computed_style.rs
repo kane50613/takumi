@@ -1,7 +1,7 @@
 use std::{borrow::Cow, rc::Rc};
 
 use crate::{
-  context::ResolvedStyle,
+  context::BoxStyle,
   fonts::selection::FontSelection,
   geometry::{Point, Size as CoreSize},
   style::{
@@ -330,7 +330,7 @@ impl ComputedStyle {
     }
   }
 
-  /// [`ResolvedStyle::local_transform`] at `zoom`, an `offset-path` resolving against
+  /// [`BoxStyle::local_transform`] at `zoom`, an `offset-path` resolving against
   /// `offset_path_box`.
   fn local_transform(
     &self,
@@ -338,6 +338,7 @@ impl ComputedStyle {
     height: f32,
     zoom: f32,
     offset_path_box: CoreSize<f32>,
+    motion_paths: &MotionPaths,
   ) -> Affine {
     let (origin_x, origin_y) = self.svg_data.transform_origin.to_point(zoom, width, height);
     let mut local = Affine::translation(origin_x, origin_y);
@@ -360,6 +361,7 @@ impl ComputedStyle {
         &self.misc3_data.offset_position,
         zoom,
         offset_path_box,
+        motion_paths,
       )
     {
       local *= Affine::translation(point.x - origin_x, point.y - origin_y);
@@ -639,7 +641,7 @@ impl ComputedStyle {
     INITIAL_STYLE.with(|initial| self.copy_longhand(property, initial));
   }
 }
-impl ResolvedStyle {
+impl BoxStyle {
   /// The local transform of a box of `width` by `height`, in CSS Transforms 2 order around
   /// `transform-origin`.
   pub fn local_transform(&self, width: f32, height: f32) -> Affine {
@@ -648,6 +650,7 @@ impl ResolvedStyle {
       height,
       self.zoom(),
       self.offset_path_box(CoreSize { width, height }),
+      self.resources.motion_paths(),
     )
   }
 }

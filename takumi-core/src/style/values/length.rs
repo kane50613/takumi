@@ -579,6 +579,13 @@ impl ComputedValue for Length {
     }
   }
 
+  fn list_bytes(&self) -> usize {
+    match self {
+      Self::Calculated(value) => value.own_bytes(),
+      _ => 0,
+    }
+  }
+
   /// `translate: none`, which interpolates as no movement.
   fn missing_value() -> Option<Self> {
     Some(Self::zero())

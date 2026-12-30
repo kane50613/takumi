@@ -48,6 +48,10 @@ impl ComputedValue for ShapePosition {
   fn make_computed(&mut self, sizing: &SizingContext) {
     self.0.make_computed(sizing);
   }
+
+  fn list_bytes(&self) -> usize {
+    self.0.list_bytes()
+  }
 }
 
 impl ShapePosition {
@@ -81,6 +85,10 @@ impl ComputedValue for InsetShape {
     self.inset.make_computed(sizing);
     self.border_radius.make_computed(sizing);
   }
+
+  fn list_bytes(&self) -> usize {
+    self.inset.list_bytes() + self.border_radius.list_bytes()
+  }
 }
 
 /// Represents a circle() shape.
@@ -97,6 +105,10 @@ impl ComputedValue for CircleShape {
   fn make_computed(&mut self, sizing: &SizingContext) {
     self.radius.make_computed(sizing);
     self.position.make_computed(sizing);
+  }
+
+  fn list_bytes(&self) -> usize {
+    self.radius.list_bytes() + self.position.list_bytes()
   }
 }
 
@@ -118,6 +130,10 @@ impl ComputedValue for EllipseShape {
     self.radius_y.make_computed(sizing);
     self.position.make_computed(sizing);
   }
+
+  fn list_bytes(&self) -> usize {
+    self.radius_x.list_bytes() + self.radius_y.list_bytes() + self.position.list_bytes()
+  }
 }
 
 /// Represents a single coordinate pair in a polygon.
@@ -136,6 +152,10 @@ pub struct PolygonShape {
 impl ComputedValue for PolygonShape {
   fn make_computed(&mut self, sizing: &SizingContext) {
     self.coordinates.make_computed(sizing);
+  }
+
+  fn list_bytes(&self) -> usize {
+    self.coordinates.list_bytes()
   }
 }
 
@@ -366,7 +386,11 @@ impl ToCss for PathShape {
   }
 }
 
-impl ComputedValue for PathShape {}
+impl ComputedValue for PathShape {
+  fn list_bytes(&self) -> usize {
+    self.path.len()
+  }
+}
 
 #[cfg(test)]
 mod tests {

@@ -22,26 +22,28 @@ fn svg(body: &str) -> String {
 
 /// What `markup` draws in an image with `current_color` and `fonts`, and what it reads of its host.
 fn painted(
+  warnings: &Warnings,
   markup: &str,
   current_color: Color,
   fonts: Option<&FontsSnapshot>,
 ) -> Option<(Vec<SvgOp>, HostReads)> {
-  let warnings = Warnings::empty();
-  let document = SvgDocument::parse(markup, &warnings).expect("an SVG document");
+  let document = SvgDocument::parse(markup, warnings).expect("an SVG document");
 
-  document.ops(
-    SvgHost::Image {
-      current_color: Some(current_color.into()),
-      fonts,
-      cache: None,
-      warnings: &warnings,
-    },
-    document.declared_size(),
-  )
+  document
+    .ops(
+      SvgHost::Image {
+        current_color: Some(current_color.into()),
+        fonts,
+        cache: None,
+        warnings,
+      },
+      document.declared_size(),
+    )
+    .map(|(ops, reads, _)| (ops, reads))
 }
 
 fn document_ops(markup: &str, fonts: Option<&FontsSnapshot>) -> Vec<SvgOp> {
-  painted(markup, BLACK, fonts)
+  painted(&Warnings::empty(), markup, BLACK, fonts)
     .map(|(ops, _)| ops)
     .unwrap_or_default()
 }
@@ -108,7 +110,7 @@ fn a_presentation_attribute_beats_the_inherited_value() {
 fn the_host_color_is_what_current_color_is() {
   let color = Color([10, 20, 30, 255]);
   let markup = svg(r#"<rect width="10" height="10" fill="currentColor"/>"#);
-  let (ops, _) = painted(&markup, color, None).expect("the rect is drawn");
+  let (ops, _) = painted(&Warnings::empty(), &markup, color, None).expect("the rect is drawn");
 
   assert_eq!(fills(&ops), [Some(color)]);
 }
@@ -119,7 +121,8 @@ fn a_colour_function_of_current_color_reads_the_host_color() {
     r#"<rect width="10" height="10" fill="color-mix(in srgb, currentColor, red)"/>"#,
     r#"<rect width="10" height="10" fill="none" stroke="rgb(from currentColor r g b)"/>"#,
   ] {
-    let (_, reads) = painted(&svg(body), BLACK, None).expect("the rect is drawn");
+    let (_, reads) =
+      painted(&Warnings::empty(), &svg(body), BLACK, None).expect("the rect is drawn");
 
     assert!(reads.color, "{body}");
   }
@@ -231,10 +234,14 @@ fn a_mask_referenced_a_hundred_thousand_times_paints_within_the_budget() {
     3,
     47,
   );
-  let painted = ops(&body);
+  let warnings = Warnings::empty();
+  let (ops, _) = painted(&warnings, &svg(&body), BLACK, None).unwrap();
 
-  // The masks outgrow what a document may paint, so it paints nothing.
-  assert!(painted.is_empty());
+  assert!(ops.is_empty());
+  let warnings = warnings.take();
+
+  assert_eq!(warnings.len(), 1);
+  assert!(warnings[0].to_string().contains("SVG paint commands"));
 }
 
 #[test]
@@ -322,7 +329,13 @@ fn images_nested_without_sizes_are_measured_once_each() {
   let document = SvgDocument::parse(&markup, &warnings).expect("an SVG document");
 
   assert_eq!(document.canvas_size(), (7.0, 5.0));
-  assert_eq!(draw_count(&document_ops(&markup, None)), 9);
+  let (ops, _) = painted(&warnings, &markup, BLACK, None).unwrap();
+
+  assert_eq!(draw_count(&ops), 9);
+  let warnings = warnings.take();
+
+  assert_eq!(warnings.len(), 1);
+  assert!(warnings[0].to_string().contains("SVG images"));
 }
 
 #[test]
@@ -353,6 +366,19 @@ fn a_filter_url_or_a_filter_function_makes_a_filter_layer() {
   ] {
     assert_eq!(filter_count(&ops(body)), 1, "{body}");
   }
+}
+
+/// The box of a filter in units of it differs by shape, and the lists of its primitives do not.
+#[cfg(feature = "svg-raster")]
+#[test]
+fn a_long_list_of_a_filter_used_many_times_is_parsed_once() {
+  let values = "0 1 ".repeat(100_000);
+  let shapes = r##"<rect width="1" height="1" filter="url(#f)"/>"##.repeat(2_000);
+  let painted = ops(&format!(
+    r#"<filter id="f"><feComponentTransfer><feFuncR type="table" tableValues="{values}"/></feComponentTransfer></filter>{shapes}"#
+  ));
+
+  assert_eq!(filter_count(&painted), 2_000);
 }
 
 #[test]

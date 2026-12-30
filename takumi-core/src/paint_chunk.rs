@@ -556,6 +556,8 @@ impl HeightIndex {
 
 #[cfg(test)]
 mod tests {
+  use std::sync::Arc;
+
   use super::{ConversionContext, HeightIndex, PropertySink};
   use crate::{
     geometry::Size,
@@ -593,10 +595,10 @@ mod tests {
     trees.add_clip(ClipNode {
       parent,
       transform: Affine::IDENTITY,
-      kind: ClipKind::Shape(FillShape::Rect(Size {
+      kind: ClipKind::Shape(Arc::new(FillShape::Rect(Size {
         width: 1.0,
         height: 1.0,
-      })),
+      }))),
       owner: 0..1,
     })
   }

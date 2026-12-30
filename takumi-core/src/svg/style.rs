@@ -7,7 +7,7 @@ use crate::{
   context::{BoxStyle, RenderResources},
   geometry::Size,
   layout::node::Node,
-  matching::{MatchRoot, NodeMatchedDeclarations, match_stylesheets_in_containers},
+  matching::{MatchRoot, MatchedDeclarations, match_stylesheets_in_containers},
   resources::{cache::Cache, font::Fonts},
   style::{AbsoluteColor, HostReads, LonghandId, SizingContext},
   viewport::Viewport,
@@ -31,7 +31,7 @@ const ROOT_BOX_EFFECTS: [LonghandId; 8] = [
 pub(super) struct StyleResolver<'a, 'doc: 'a> {
   document: &'a SvgDocument,
   nodes: Vec<&'doc Node>,
-  matched: Vec<NodeMatchedDeclarations<'a>>,
+  matched: MatchedDeclarations<'a>,
   root_context: BoxStyle,
   /// Whether the document is an inline `svg`, whose root the box it is drawn in already paints.
   inline: bool,

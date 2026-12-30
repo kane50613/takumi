@@ -14,7 +14,7 @@ use crate::{
   layout::{
     inline::{DecorationLine, ImageGlyph, InlineBackgroundFragment, TextFragment},
     list_marker::{DisclosureOrientation, SymbolMarker, SymbolShape},
-    tree::{BoxId, BoxRef},
+    tree::BoxRef,
   },
   shadow::SizedShadow,
   style::{Affine, BackgroundClip, Color, SpacePair},
@@ -190,15 +190,23 @@ impl LineItem {
 }
 
 impl PaintedInline<'_> {
-  /// The runs and span backgrounds of the block at `layout` that `keep` accepts, as a page keeps
-  /// the items it shows.
-  pub(super) fn all_lines(&self, keep: impl Fn(LineItem) -> bool) -> InlineLines<'_> {
+  /// Every run of the block, whichever layer paints it.
+  pub(super) fn all_lines(&self) -> InlineLines<'_> {
+    self.lines_of(self.items.runs(self.node, self.layout.location), |_| true)
+  }
+
+  /// `runs` and the span backgrounds of the box that `keep` accepts, as a page keeps the items it
+  /// shows.
+  pub(super) fn lines_of<'a>(
+    &'a self,
+    runs: impl Iterator<Item = TextFragment<'a>>,
+    keep: impl Fn(LineItem) -> bool,
+  ) -> InlineLines<'a> {
     let layout = self.layout;
+
     InlineLines {
       cache: self.node.context.resources.cache(),
-      runs: self
-        .items
-        .runs(self.node, layout.location)
+      runs: runs
         .filter(|run| LineItem::of_run(run, layout).is_none_or(&keep))
         .collect(),
       background_fragments: self
@@ -217,17 +225,6 @@ impl PaintedInline<'_> {
 }
 
 impl InlineLines<'_> {
-  /// The items whose nearest enclosing layer is the one being painted.
-  pub(crate) fn in_layer(mut self, block: BoxRef<'_>, layer: Option<BoxId>) -> Self {
-    self
-      .runs
-      .retain(|run| block.inline_layer(run.owner) == layer);
-    self
-      .background_fragments
-      .retain(|fragment| block.inline_layer(fragment.owner.id) == layer);
-    self
-  }
-
   /// The runs on these lines, in visual order.
   pub fn runs(&self) -> &[TextFragment<'_>] {
     &self.runs
@@ -313,7 +310,11 @@ impl InlineLines<'_> {
       };
       let scale = first.run.line_scale.scale;
 
+      let commands = batch.iter().map(PaintedRun::commands).sum::<u64>();
       for shadow in first.run.style.painted_text_shadows() {
+        if !first.run.node.context.resources.paint(commands) {
+          break;
+        }
         device.set_role(PaintRole::TextShadow);
 
         // Blink paints a scaled line's glyphs, shadows included, through `text-fit`'s scale, and
@@ -340,6 +341,9 @@ impl InlineLines<'_> {
     }
 
     for painted in runs {
+      if !painted.run.node.context.resources.paint(painted.commands()) {
+        break;
+      }
       painted.paint(GlyphFill::Text, frame, RunPass::Proper, device);
     }
   }
@@ -460,9 +464,16 @@ impl TextFragment<'_> {
 }
 
 impl PaintedRun<'_> {
+  fn commands(&self) -> u64 {
+    self.run.glyphs().len().max(1) as u64 + self.decorations.len() as u64
+  }
+
   /// Paints the run's glyphs and decorations into a `background-clip: text` mask, as Blink's
   /// `kTextClip` phase does: in black, without shadows or opacity.
   fn paint_mask(&self, frame: BoxFrame, device: &mut dyn GlyphDevice) {
+    if !self.run.node.context.resources.paint(self.commands()) {
+      return;
+    }
     if let Some(symbol_marker) = self.run.symbol_marker {
       return symbol_marker.paint(self.run, Color::black(), frame, device);
     }

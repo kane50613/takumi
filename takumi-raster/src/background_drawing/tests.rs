@@ -38,6 +38,7 @@ fn a_failed_background_layer_stops_producing_tiles() {
     .chain(std::iter::from_fn(|| panic!("tile requested after error")));
 
   let result = rasterize_layers(
+    &PixelBudget::default(),
     layers,
     size,
     &context,
@@ -46,6 +47,21 @@ fn a_failed_background_layer_stops_producing_tiles() {
   );
 
   assert!(matches!(result, Err(crate::Error::InvalidViewport)));
+}
+
+#[test]
+fn a_repeated_background_spends_only_the_pixels_it_can_cover() {
+  let mut layer = TileLayer::whole(
+    BackgroundTile::Color([255; 4], Size::new(3, 2)),
+    Point::ZERO,
+    BlendMode::Normal,
+  );
+  let visible = Size::new(5, 4);
+  assert_eq!(layer.pixels(visible), 6);
+  layer.xs.push(3.0);
+  assert_eq!(layer.pixels(visible), 10);
+  layer.ys.push(2.0);
+  assert_eq!(layer.pixels(visible), 20);
 }
 
 #[test]

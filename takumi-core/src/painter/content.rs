@@ -54,13 +54,17 @@ impl PaintedInline<'_> {
 
   #[cfg(feature = "paint-tree")]
   /// The baseline of each line of the block, top first, which numbers its lines.
-  pub(crate) fn line_baselines(&self) -> Vec<f32> {
+  pub(crate) fn line_baselines(&self) -> &[f32] {
     self.items.run_baselines()
   }
 
   /// The lines whose items the box paints.
   pub fn lines(&self, keep: impl Fn(LineItem) -> bool) -> InlineLines<'_> {
-    self.all_lines(keep).in_layer(self.node, self.layer)
+    let runs = self
+      .items
+      .runs_in(self.node, self.layer, self.layout.location);
+
+    self.lines_of(runs, keep)
   }
 
   /// Paints what the box paints of the content, the box at `origin`.
@@ -205,8 +209,8 @@ impl<'n> OwnContent<'n> {
     let items = self.fragment_items(font_style)?;
     let (layer, origin) = self.layer_placement();
 
-    Some(items.validate_fonts().map(|()| PaintedInline {
-      backgrounds: items.backgrounds(node),
+    Some(items.validate_fonts(node, layer).map(|()| PaintedInline {
+      backgrounds: items.backgrounds_in(node, layer),
       node,
       items,
       layout: block_layout,

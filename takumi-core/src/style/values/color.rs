@@ -222,6 +222,10 @@ impl ComputedValue for ColorInput {
     }
   }
 
+  fn list_bytes(&self) -> usize {
+    0
+  }
+
   /// Blink's `CSSColorInterpolationType`: an unresolved colour function blends as
   /// `InterpolableStyleColor`, and any other colour as `InterpolableColor`.
   fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {

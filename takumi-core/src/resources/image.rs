@@ -137,8 +137,9 @@ pub struct SvgSource {
 /// An SVG laid out at one viewport in one host: its drawing ops, and the key every host that draws
 /// it the same shares.
 #[cfg(feature = "svg")]
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct SvgPicture {
+  commands: u64,
   warnings: Vec<Warning>,
   reads: HostReads,
   ops: Vec<SvgOp>,
@@ -296,7 +297,7 @@ impl SvgSource {
   /// Whether the layout at `viewport` in `host` reads the host's color, from the reads a cached
   /// picture recorded when the source has one, so a repeated image is not laid out again.
   fn reads_color(&self, host: &BoxStyle, viewport: Size<f32>) -> bool {
-    self.picture(host, viewport).reads.color
+    self.layout(host, viewport).reads.color
   }
 
   /// The markup with `color` as a root presentation attribute, unless the root sets one, which a
@@ -328,9 +329,22 @@ impl SvgSource {
   /// The SVG laid out at `viewport`, the size it is drawn at in device pixels, in the box `host`
   /// styles, from `host`'s cache when a box that draws it the same laid it out before.
   pub fn picture(&self, host: &BoxStyle, viewport: Size<f32>) -> Arc<SvgPicture> {
+    if !host.resources.paint(0) {
+      return Arc::default();
+    }
+    let picture = self.layout(host, viewport);
+
+    if host.resources.paint(picture.commands) {
+      picture
+    } else {
+      Arc::default()
+    }
+  }
+
+  fn layout(&self, host: &BoxStyle, viewport: Size<f32>) -> Arc<SvgPicture> {
     let cache = host.resources.cache();
     let lay_out = || {
-      let ((ops, reads), warnings) = Warnings::collect(|warnings| {
+      let ((ops, reads, commands), warnings) = Warnings::collect(|warnings| {
         self
           .document
           .ops(self.host(host, warnings), viewport)
@@ -340,6 +354,7 @@ impl SvgSource {
         .key
         .map(|source| SvgPicture::key_of(source, viewport, reads, host));
       SvgPicture {
+        commands,
         ops,
         reads,
         warnings,
@@ -1925,6 +1940,35 @@ mod tests {
         },
       )
       .key()
+  }
+
+  #[cfg(feature = "svg")]
+  #[test]
+  fn a_cached_svg_costs_its_commands_each_time_only_in_this_document() {
+    let source: SvgSource = r#"<svg width="4" height="4"><rect width="4" height="4"/></svg>"#
+      .parse()
+      .unwrap();
+    let host = || BoxStyle::with_current_color(Color([0, 0, 0, 255]).into());
+    let first = host();
+    let size = Size::new(4.0, 4.0);
+    let picture = source.layout(&first, size);
+    assert!(picture.commands > 1);
+    assert!(
+      first
+        .resources
+        .paint(crate::budget::SVG_PAINTED - picture.commands)
+    );
+    assert!(!source.picture(&first, size).ops().is_empty());
+    assert!(source.picture(&first, size).ops().is_empty());
+    assert!(source.picture(&first, size).ops().is_empty());
+    let warnings = first.resources.warnings().take();
+    assert_eq!(warnings.len(), 1);
+    assert!(
+      warnings[0]
+        .to_string()
+        .contains("paint commands in a document")
+    );
+    assert!(!source.picture(&host(), size).ops().is_empty());
   }
 
   // A picture is shared by hosts of other colors exactly when its layout reads no host color.

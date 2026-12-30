@@ -6,6 +6,7 @@ use typed_builder::TypedBuilder;
 use crate::{resources::font::Fonts, viewport::Viewport};
 
 use crate::{
+  budget::{Budget, STYLE_LIST_BYTES, SVG_PAINTED},
   diagnostics::{WarningKind, Warnings},
   fonts::{
     font::Font,
@@ -17,7 +18,10 @@ use crate::{
   geometry::Size,
   layout::inline::{GraphemeImages, InlineLayoutCache, RunMetrics, TextFace},
   resources::{cache::Cache, font::FontsSnapshot, image::ImageSource},
-  style::{AbsoluteColor, AppliedTextDecorations, ComputedStyle, SizingContext, Style, StyleSheet},
+  style::{
+    AbsoluteColor, AppliedTextDecorations, ComputedStyle, MotionPaths, SizingContext, Style,
+    StyleSheet,
+  },
 };
 
 /// Fonts, images, caches, warnings and the clock shared by a document.
@@ -25,6 +29,8 @@ use crate::{
 pub struct RenderResources {
   #[builder(default)]
   warnings: Warnings,
+  #[builder(default = Budget::new(SVG_PAINTED), setter(skip))]
+  commands: Budget,
   fonts: FontsSnapshot,
   #[builder(default)]
   images: Arc<HashMap<Arc<str>, ImageSource>>,
@@ -37,6 +43,11 @@ pub struct RenderResources {
   stylesheet: Arc<StyleSheet>,
   #[builder(default, setter(skip))]
   progress: RefCell<RenderProgress>,
+  #[builder(default, setter(skip))]
+  motion_paths: MotionPaths,
+  /// What the styles of the boxes may still copy of their lists.
+  #[builder(default = Budget::new(STYLE_LIST_BYTES), setter(skip))]
+  style_lists: Budget,
   #[builder(default)]
   time_ms: u64,
   /// The resources of the box an inline SVG draws in, whose time it reads.
@@ -290,6 +301,16 @@ impl BoxStyle {
 }
 
 impl RenderResources {
+  /// A picture or a run spends its commands each time it paints, even on a cache hit.
+  #[doc(hidden)]
+  pub fn paint(&self, commands: u64) -> bool {
+    if let Err(limit) = self.commands.spend(commands) {
+      limit.warn(&self.warnings, "paint commands in a document");
+      return false;
+    }
+    true
+  }
+
   /// The warnings of this call, shared by every box.
   pub fn warnings(&self) -> &Warnings {
     &self.warnings
@@ -342,6 +363,36 @@ impl RenderResources {
 
   pub(crate) fn grapheme_images(&self) -> &GraphemeImages {
     &self.grapheme_images
+  }
+
+  /// The paths its boxes move along.
+  pub(crate) fn motion_paths(&self) -> &MotionPaths {
+    &self.motion_paths
+  }
+
+  /// Charges the lists `style` does not share with `parent`, with a warning once those of a render
+  /// take too much.
+  pub(crate) fn charge_style_lists(&self, style: &ComputedStyle, parent: &ComputedStyle) {
+    let bytes = style.copied_list_bytes(parent);
+
+    if bytes > 0 && self.style_lists.spend(bytes as u64).is_err() {
+      self
+        .warnings
+        .push_once("style lists", || WarningKind::DroppedValue {
+          message: format!(
+            "left out the styles of the elements after the first {} MiB of lists, such as \
+             `box-shadow` or `background-image`, since each element whose style differs copies \
+             them.",
+            STYLE_LIST_BYTES >> 20
+          ),
+        });
+    }
+  }
+
+  /// Whether [`Self::charge_style_lists`] found too much, which leaves every later element without
+  /// a style of its own.
+  pub(crate) fn style_lists_spent(&self) -> bool {
+    self.style_lists.exhausted()
   }
 
   /// What the render keeps for the renders after it.
@@ -484,5 +535,91 @@ impl BoxStyle {
         .build(),
     )
     .with_color(current_color)
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use std::sync::Arc;
+
+  use crate::{
+    context::{BoxStyle, RenderResources},
+    diagnostics::Warnings,
+    layout::{node::Node, tree::Boxes},
+    resources::font::Fonts,
+    style::{SizingContext, StyleSheet},
+    viewport::Viewport,
+  };
+
+  const SHADOWS: &str = "i { box-shadow: 0 0 red, 0 0 red } .wide { flex-grow: 1 }";
+
+  fn context(warnings: Warnings) -> BoxStyle {
+    BoxStyle::root(
+      RenderResources::builder()
+        .warnings(warnings)
+        .fonts(Fonts::default().snapshot())
+        .stylesheet(Arc::new(StyleSheet::parse(SHADOWS).expect("parses")))
+        .build(),
+      SizingContext::builder()
+        .viewport(Viewport::default())
+        .build(),
+    )
+  }
+
+  fn elements() -> Node {
+    Node::container([
+      Node::container([]).with_tag_name("i"),
+      Node::container([]).with_tag_name("i"),
+    ])
+  }
+
+  #[test]
+  fn elements_that_share_a_style_are_charged_for_its_lists_once() {
+    let context = context(Warnings::empty());
+    let before = context.resources.style_lists.remaining().unwrap();
+    let tree = Boxes::from_node(&context, elements());
+    let shadows = &tree
+      .root()
+      .children()
+      .next()
+      .unwrap()
+      .context
+      .style
+      .misc1_data
+      .box_shadow;
+    let bytes = size_of_val(shadows.as_deref().unwrap()) as u64;
+
+    assert_eq!(
+      before - context.resources.style_lists.remaining().unwrap(),
+      bytes
+    );
+  }
+
+  #[test]
+  fn elements_past_the_allowance_for_lists_have_no_style_of_their_own() {
+    let (shadowed, warnings) = Warnings::collect(|warnings| {
+      let context = context(warnings.clone());
+
+      // Leaves less than the first element needs, which keeps its style.
+      let left = context.resources.style_lists.remaining().unwrap();
+      context.resources.style_lists.spend(left - 1).unwrap();
+
+      // The second shares the first one's style, and the third matches a rule more.
+      let root = Node::container(["", "", "wide"].map(|class_name| {
+        Node::container([])
+          .with_tag_name("i")
+          .with_class_name(class_name)
+      }));
+      let tree = Boxes::from_node(&context, root);
+
+      tree
+        .root()
+        .children()
+        .map(|child| child.context.style.misc1_data.box_shadow.is_some())
+        .collect::<Vec<_>>()
+    });
+
+    assert_eq!(shadowed, [true, true, false]);
+    assert_eq!(warnings.len(), 1);
   }
 }

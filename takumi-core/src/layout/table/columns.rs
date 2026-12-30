@@ -192,7 +192,8 @@ pub(super) struct ColspanCell {
   pub(super) span: usize,
 }
 
-/// One column's constraints, Blink's `TableTypes::Column`.
+/// The constraints of a column, Blink's `TableTypes::Column`, or of a run of equal ones. Every
+/// column a cell covers has an entry of its own, so the entry's index is its column.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct Column {
   pub(super) min_inline_size: Option<LayoutUnit>,
@@ -204,6 +205,8 @@ pub(super) struct Column {
   pub(super) is_table_fixed: bool,
   /// Whether no cell starts here, so the column takes no space of its own.
   pub(super) is_mergeable: bool,
+  /// How many further columns the entry stands for.
+  pub(super) repeats: usize,
 }
 
 impl Column {
@@ -244,7 +247,13 @@ impl Column {
       is_collapsed: style.inherited_data.visibility == Visibility::Collapse,
       is_table_fixed,
       is_mergeable,
+      repeats: 0,
     }
+  }
+
+  /// How many columns the entry stands for.
+  fn count(&self) -> i32 {
+    self.repeats as i32 + 1
   }
 
   /// Merges the cells that span only this column in, as Blink's `Column::Encompass`.
@@ -323,12 +332,45 @@ pub(super) fn span_inline_size(
   locations[end].offset + locations[end].size - locations[start].offset
 }
 
-/// Where a column lands, Blink's `TableColumnLocation`.
+/// Where a column lands, Blink's `TableColumnLocation`, or a run of equal columns.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct ColumnLocation {
   pub(crate) offset: LayoutUnit,
   pub(crate) size: LayoutUnit,
   pub(crate) is_collapsed: bool,
+  /// The column it starts at.
+  pub(crate) start: usize,
+  /// How many further columns follow it, each `size` wide.
+  pub(crate) repeats: usize,
+}
+
+impl ColumnLocation {
+  /// How many columns there are up to its last.
+  pub(super) fn end(&self) -> usize {
+    self.start + self.repeats + 1
+  }
+
+  /// The offset of the column `index` places into the run.
+  pub(super) fn offset_of(&self, index: usize, spacing: LayoutUnit) -> LayoutUnit {
+    if self.is_collapsed {
+      return self.offset;
+    }
+
+    self.offset + (self.size + spacing) * index as i32
+  }
+
+  /// Where `column` lands, on its own.
+  pub(super) fn of(locations: &[Self], column: usize, spacing: LayoutUnit) -> Option<Self> {
+    let run = locations.partition_point(|location| location.end() <= column);
+    let location = locations.get(run)?;
+
+    Some(Self {
+      offset: location.offset_of(column - location.start, spacing),
+      start: column,
+      repeats: 0,
+      ..*location
+    })
+  }
 }
 
 /// A table's `<col>` and `<colgroup>` boxes, walked as Blink's `VisitLayoutTableColumn`.
@@ -388,6 +430,29 @@ pub(super) fn visit_columns<V: ColumnVisitor>(
   }
 }
 
+/// Appends `count` columns like `column`, the last on its own: what a distribution cannot share out
+/// goes to the last column of its kind.
+fn push_run(columns: &mut Vec<Column>, column: Column, count: usize) {
+  if count > 1 {
+    columns.push(Column {
+      repeats: count - 2,
+      ..column
+    });
+  }
+  if count > 0 {
+    columns.push(Column {
+      repeats: 0,
+      ..column
+    });
+  }
+}
+
+/// `total` with `value` added `times` over. A column at a time, as one multiplication rounds
+/// differently.
+fn add_times(total: f32, value: f32, times: i32) -> f32 {
+  (0..times).fold(total, |total, _| total + value)
+}
+
 /// Blink's `ColumnConstraintsBuilder`: the constraints `<col>` and `<colgroup>` widths set.
 struct ColumnElementConstraints {
   columns: Vec<Column>,
@@ -409,7 +474,7 @@ impl ColumnVisitor for ColumnElementConstraints {
       self.is_fixed_layout,
     );
 
-    self.columns.extend(repeat_n(constraint, span));
+    push_run(&mut self.columns, constraint, span);
   }
 
   fn enter_group(&mut self, group: BoxRef<'_>, _start: usize) {
@@ -425,7 +490,7 @@ impl ColumnVisitor for ColumnElementConstraints {
     if let Some(group) = self.group.take()
       && !element.has_children()
     {
-      self.columns.extend(repeat_n(group, span));
+      push_run(&mut self.columns, group, span);
     }
   }
 }
@@ -460,11 +525,43 @@ impl ColumnConstraints {
   /// Blink's `ComputeMaximumNonMergeableColumnCount`: the columns up to the last one the
   /// `<col>` widths do not merge away.
   pub(super) fn maximum_non_mergeable_count(&self) -> usize {
-    self
-      .columns
-      .iter()
-      .rposition(|column| !column.is_mergeable)
-      .map_or(0, |last| last + 1)
+    let mut count = 0;
+    let mut non_mergeable = 0;
+
+    for column in &self.columns {
+      count += column.repeats + 1;
+      if !column.is_mergeable {
+        non_mergeable = count;
+      }
+    }
+    non_mergeable
+  }
+
+  fn column_count(&self) -> usize {
+    self.columns.iter().map(|column| column.repeats + 1).sum()
+  }
+
+  /// Gives each of the first `count` columns an entry of its own.
+  fn split_runs(&mut self, count: usize) {
+    let mut rest = std::mem::take(&mut self.columns).into_iter();
+    let mut columns = Vec::new();
+
+    while columns.len() < count
+      && let Some(column) = rest.next()
+    {
+      let single = Column {
+        repeats: 0,
+        ..column
+      };
+      let taken = (column.repeats + 1).min(count - columns.len());
+
+      columns.extend(repeat_n(single, taken));
+      if let Some(repeats) = column.repeats.checked_sub(taken) {
+        columns.push(Column { repeats, ..column });
+      }
+    }
+    columns.extend(rest);
+    self.columns = columns;
   }
 
   /// Blink's `ApplyCellConstraintsToColumnConstraints`.
@@ -475,19 +572,37 @@ impl ColumnConstraints {
     is_fixed_layout: bool,
     mut colspan_cells: Vec<ColspanCell>,
   ) {
-    if self.columns.len() < cells.len() {
-      self
-        .columns
-        .resize(cells.len(), Column::empty(is_fixed_layout));
-    } else if self.columns.len() > cells.len() {
-      // Trims mergeable columns off the end, as far as none when no cell holds any.
-      let mut len = self.columns.len();
+    let mut count = self.column_count();
 
-      while len > cells.len() && self.columns[len - 1].is_mergeable {
-        len -= 1;
+    if count < cells.len() {
+      push_run(
+        &mut self.columns,
+        Column::empty(is_fixed_layout),
+        cells.len() - count,
+      );
+    } else {
+      // Trims mergeable columns off the end, as far as none when no cell holds any.
+      while count > cells.len()
+        && let Some(last) = self.columns.last_mut()
+        && last.is_mergeable
+      {
+        let cut = (last.repeats + 1).min(count - cells.len());
+
+        count -= cut;
+        match last.repeats.checked_sub(cut) {
+          Some(repeats) => last.repeats = repeats,
+          None => {
+            self.columns.pop();
+          }
+        }
       }
-      self.columns.truncate(len);
     }
+    self.split_runs(
+      colspan_cells
+        .iter()
+        .map(|cell| cell.start_column + cell.span)
+        .fold(cells.len(), usize::max),
+    );
 
     for colspan in &colspan_cells {
       self.ensure_distributable_column_exists(colspan.start_column, colspan.span);
@@ -508,17 +623,44 @@ impl ColumnConstraints {
     // Auto tables leave each column no more than what earlier columns left of 100%, and fixed
     // tables scale every percentage down to fit 100%.
     let mut total_percent = 0.0;
+    let mut columns = Vec::with_capacity(self.columns.len());
 
-    for column in &mut self.columns {
-      if let Some(percent) = column.percent.as_mut() {
-        if !is_fixed_layout && *percent + total_percent > 100.0 {
-          *percent = 100.0 - total_percent;
-        }
-        total_percent += *percent;
-      }
+    for mut column in std::mem::take(&mut self.columns) {
       column.min_inline_size = Some(column.min());
       column.max_inline_size = Some(column.max());
+      let Some(percent) = column.percent else {
+        columns.push(column);
+        continue;
+      };
+      let count = column.count() as usize;
+      let mut fitting = 0;
+
+      while fitting < count && (is_fixed_layout || percent + total_percent <= 100.0) {
+        total_percent += percent;
+        fitting += 1;
+      }
+      if fitting == count {
+        columns.push(column);
+        continue;
+      }
+
+      // The first column past 100% takes what is left of it, and those after it what is then left.
+      let mut push = |percent, count| {
+        let column = Column {
+          percent: Some(percent),
+          ..column
+        };
+
+        push_run(&mut columns, column, count);
+      };
+      let remainder = 100.0 - total_percent;
+
+      total_percent += remainder;
+      push(percent, fitting);
+      push(remainder, 1);
+      push(100.0 - total_percent, count - fitting - 1);
     }
+    self.columns = columns;
     if is_fixed_layout && total_percent > 100.0 {
       for percent in self
         .columns
@@ -685,11 +827,12 @@ impl ColumnConstraints {
     inline_border_padding: LayoutUnit,
     inline_border_spacing: LayoutUnit,
   ) -> LayoutUnit {
-    let non_mergeable = self
+    let non_mergeable: usize = self
       .columns
       .iter()
       .filter(|column| !column.is_mergeable)
-      .count();
+      .map(|column| column.repeats + 1)
+      .sum();
     let spaces = 2 + non_mergeable.saturating_sub(1);
 
     inline_border_padding + inline_border_spacing * spaces as i32
@@ -711,11 +854,13 @@ impl ColumnConstraints {
     for column in &self.columns {
       if let Some(column_min) = column.min_inline_size {
         // In fixed layout, constrained cells minimum inline size is their maximum.
-        min += if is_fixed_layout && column.is_fixed() {
+        let column_min = if is_fixed_layout && column.is_fixed() {
           column.max()
         } else {
           column_min
         };
+
+        min += column_min * column.count();
         match column.percent.filter(|percent| *percent > 0.0) {
           Some(percent) => {
             if column.max() > LayoutUnit::ZERO {
@@ -726,14 +871,14 @@ impl ColumnConstraints {
               percent_max_size_estimate = percent_max_size_estimate.max(estimate);
             }
           }
-          None => non_percent_max_size_sum += column.max(),
+          None => non_percent_max_size_sum += column.max() * column.count(),
         }
       }
       if let Some(column_max) = column.max_inline_size {
-        max += column_max;
+        max += column_max * column.count();
       }
       if let Some(percent) = column.percent {
-        percent_sum += percent;
+        percent_sum = add_times(percent_sum, percent, column.count());
       }
     }
 
@@ -784,16 +929,18 @@ impl ColumnConstraints {
     let mut last = None;
 
     for column in &self.columns {
+      let count = column.count();
+
       if column.percent.is_some() {
-        percent_count += 1;
-        total_percent_size += column.resolve_percent_inline_size(target);
+        percent_count += count;
+        total_percent_size += column.resolve_percent_inline_size(target) * count;
       } else if treat_as_fixed(column) {
-        fixed_count += 1;
-        total_fixed_size += column.max();
+        fixed_count += count;
+        total_fixed_size += column.max() * count;
       } else if zero_constrained(column) {
-        zero_count += 1;
+        zero_count += count;
       } else {
-        auto_count += 1;
+        auto_count += count;
       }
     }
 
@@ -818,7 +965,7 @@ impl ColumnConstraints {
           Some(scale) => LayoutUnit::from_float(scale * column.max().to_float()),
           None => LayoutUnit::from_float(target.to_float() / fixed_count as f32),
         };
-        assigned += sizes[index];
+        assigned += sizes[index] * column.count();
       }
     }
     if assigned >= target {
@@ -847,13 +994,13 @@ impl ColumnConstraints {
           }
           None => LayoutUnit::from_float(room.to_float() / percent_count as f32),
         };
-        assigned += sizes[index];
+        assigned += sizes[index] * column.count();
       }
     }
 
     // Distributes to auto columns, and zero-width ones only if every column is.
     let distributing = target - assigned;
-    let distribute_zero = zero_count == self.columns.len();
+    let distribute_zero = zero_count as usize == self.column_count();
 
     for (index, column) in self.columns.iter().enumerate() {
       if column.percent.is_some() || treat_as_fixed(column) {
@@ -870,7 +1017,7 @@ impl ColumnConstraints {
       };
 
       sizes[index] = LayoutUnit::from_float(distributing.to_float() / count as f32);
-      assigned += sizes[index];
+      assigned += sizes[index] * column.count();
     }
 
     if let Some(last) = last {
@@ -889,11 +1036,16 @@ impl ColumnConstraints {
     let mut has_collapsed_columns = false;
     let mut is_first = true;
     let mut offset = inline_border_spacing;
+    let mut next_column = 0;
     let locations = self
       .columns
       .iter()
       .zip(sizes)
       .map(|(column, &size)| {
+        let start = next_column;
+        let repeats = column.repeats;
+
+        next_column += repeats + 1;
         has_collapsed_columns |= column.is_collapsed;
         if (column.is_mergeable && size == LayoutUnit::ZERO)
           || (shrink_collapsed && column.is_collapsed)
@@ -902,6 +1054,8 @@ impl ColumnConstraints {
             offset,
             size: LayoutUnit::ZERO,
             is_collapsed: true,
+            start,
+            repeats,
           };
         }
         if is_first {
@@ -913,9 +1067,11 @@ impl ColumnConstraints {
           offset,
           size,
           is_collapsed: false,
+          start,
+          repeats,
         };
 
-        offset += size;
+        offset += size + (size + inline_border_spacing) * repeats as i32;
         location
       })
       .collect();
@@ -951,33 +1107,34 @@ fn distribute_inline_size_auto(
 
   for column in columns.iter().filter(|column| !column.is_mergeable) {
     let (min, max) = (column.min(), column.max());
+    let count = column.count();
 
     if let Some(percent) = column.percent {
       let percent_size = column.resolve_percent_inline_size(target);
 
-      percent_count += 1;
-      total_percent += percent;
-      guess_sizes[0] += min;
-      guess_sizes[1] += percent_size;
-      guess_sizes[2] += percent_size;
-      guess_sizes[3] += percent_size;
-      guess_increases[1] += percent_size - min;
+      percent_count += count;
+      total_percent = add_times(total_percent, percent, count);
+      guess_sizes[0] += min * count;
+      guess_sizes[1] += percent_size * count;
+      guess_sizes[2] += percent_size * count;
+      guess_sizes[3] += percent_size * count;
+      guess_increases[1] += (percent_size - min) * count;
     } else if column.is_constrained {
-      fixed_count += 1;
-      total_fixed_max += max;
-      guess_sizes[0] += min;
-      guess_sizes[1] += min;
-      guess_sizes[2] += max;
-      guess_sizes[3] += max;
-      guess_increases[2] += max - min;
+      fixed_count += count;
+      total_fixed_max += max * count;
+      guess_sizes[0] += min * count;
+      guess_sizes[1] += min * count;
+      guess_sizes[2] += max * count;
+      guess_sizes[3] += max * count;
+      guess_increases[2] += (max - min) * count;
     } else {
-      auto_count += 1;
-      total_auto_max += max;
-      guess_sizes[0] += min;
-      guess_sizes[1] += min;
-      guess_sizes[2] += min;
-      guess_sizes[3] += max;
-      guess_increases[3] += max - min;
+      auto_count += count;
+      total_auto_max += max * count;
+      guess_sizes[0] += min * count;
+      guess_sizes[1] += min * count;
+      guess_sizes[2] += min * count;
+      guess_sizes[3] += max * count;
+      guess_increases[3] += (max - min) * count;
     }
   }
 
@@ -1022,7 +1179,7 @@ fn distribute_inline_size_auto(
           let delta = share(distributable, increase, guess_increases[1], percent_count);
 
           last = Some(index);
-          remaining_deficit -= delta;
+          remaining_deficit -= delta * column.count();
           column.min() + delta
         } else {
           column.min()
@@ -1048,7 +1205,7 @@ fn distribute_inline_size_auto(
           );
 
           last = Some(index);
-          remaining_deficit -= delta;
+          remaining_deficit -= delta * column.count();
           column.min() + delta
         } else {
           column.min()
@@ -1083,7 +1240,7 @@ fn distribute_inline_size_auto(
           );
 
           last = Some(index);
-          remaining_deficit -= delta;
+          remaining_deficit -= delta * column.count();
           column.min() + delta
         };
       }
@@ -1105,7 +1262,7 @@ fn distribute_inline_size_auto(
             let delta = share(distributable, column.max(), total_auto_max, auto_count);
 
             last = Some(index);
-            remaining_deficit -= delta;
+            remaining_deficit -= delta * column.count();
             column.max() + delta
           };
         }
@@ -1120,7 +1277,7 @@ fn distribute_inline_size_auto(
             let delta = share(distributable, column.max(), total_fixed_max, fixed_count);
 
             last = Some(index);
-            remaining_deficit -= delta;
+            remaining_deficit -= delta * column.count();
             column.max() + delta
           };
         }
@@ -1136,7 +1293,7 @@ fn distribute_inline_size_auto(
           };
 
           last = Some(index);
-          remaining_deficit -= delta;
+          remaining_deficit -= delta * column.count();
           sizes[index] = column.resolve_percent_inline_size(target) + delta;
         }
       } else {
@@ -1268,5 +1425,65 @@ mod tests {
       vec![px(2), px(12), px(14)]
     );
     assert!(locations[1].is_collapsed);
+  }
+
+  #[test]
+  fn runs_of_columns_distribute_as_their_columns_do() {
+    let constrained = |width| Column {
+      min_inline_size: Some(LayoutUnit::ZERO),
+      max_inline_size: Some(px(width)),
+      is_constrained: true,
+      ..Column::default()
+    };
+    let percent = |percent| Column {
+      min_inline_size: Some(px(1)),
+      max_inline_size: Some(px(2)),
+      percent: Some(percent),
+      ..Column::default()
+    };
+    // Percentages that are not exact in binary, past 100 together.
+    let elements = [
+      (constrained(0), 40),
+      (constrained(5), 30),
+      (percent(100.0 / 12.0), 12),
+      (percent(1.1), 90),
+      (percent(0.7), 50),
+      (Column::default(), 70),
+      (Column::empty(false), 20),
+    ];
+
+    for fixed in [false, true] {
+      let mut runs = ColumnConstraints::default();
+      let mut singles = ColumnConstraints::default();
+
+      for (column, count) in elements {
+        push_run(&mut runs.columns, column, count);
+        singles.columns.extend(repeat_n(column, count));
+      }
+      for table in [&mut runs, &mut singles] {
+        let cells = [cell(3, 9), None, cell(1, 4)];
+
+        table.apply_cell_constraints(&cells, px(1), fixed, Vec::new());
+      }
+
+      let space = singles.undistributable_space(px(0), px(1));
+
+      assert_eq!(runs.undistributable_space(px(0), px(1)), space);
+      assert_eq!(
+        runs.grid_inline_min_max(space, fixed, true),
+        singles.grid_inline_min_max(space, fixed, true)
+      );
+      for target in [0, 8, 300, 1000, 100_000].map(px) {
+        let locate = |table: &ColumnConstraints| {
+          let (locations, _) = table.locations(&table.sizes(target, fixed), px(1), false);
+
+          (0..table.column_count())
+            .map(|column| ColumnLocation::of(&locations, column, px(1)))
+            .collect::<Vec<_>>()
+        };
+
+        assert_eq!(locate(&runs), locate(&singles), "{fixed} {target:?}");
+      }
+    }
   }
 }

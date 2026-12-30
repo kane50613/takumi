@@ -205,6 +205,7 @@ impl<'r> PagedLayout<'r> {
       && self.overflow_end.is_none_or(|end| end <= page_end);
     self.update_pending();
 
+    self.tree.results.check_limits()?;
     Ok(true)
   }
 
@@ -260,7 +261,7 @@ impl<'r> PagedLayout<'r> {
       early_break: None,
     };
     let result = self.tree.layout_fragment(BoxId::ROOT, &page.space, &input);
-    self.tree.results.check_depth()?;
+    self.tree.results.check_limits()?;
 
     Ok(LaidRoot { page, result })
   }

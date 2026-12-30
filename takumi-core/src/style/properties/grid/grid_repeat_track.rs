@@ -2,7 +2,7 @@ use std::fmt;
 
 use cssparser::Parser;
 
-use super::{parse_line_names, write_space_separated};
+use super::{line_names_bytes, parse_line_names, write_space_separated};
 use crate::style::{
   ComputedValue, FromCss, GridTrackSize, ParseResult, SizingContext, ToCss, ValueParser,
 };
@@ -23,6 +23,12 @@ pub struct GridRepeatTrack {
 impl ComputedValue for GridRepeatTrack {
   fn make_computed(&mut self, sizing: &SizingContext) {
     self.size.make_computed(sizing);
+  }
+
+  fn list_bytes(&self) -> usize {
+    self.size.list_bytes()
+      + line_names_bytes(&self.names)
+      + self.end_names.as_deref().map_or(0, line_names_bytes)
   }
 }
 

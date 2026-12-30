@@ -14,9 +14,9 @@ mod text;
 mod view_box;
 mod viewport;
 
-use std::rc::Rc;
 #[cfg(feature = "svg-raster")]
 use std::sync::Arc;
+use std::{cell::RefCell, rc::Rc};
 
 use cssparser::Parser;
 use rustc_hash::FxHashMap;
@@ -36,8 +36,10 @@ use super::{
   style::StyleResolver,
 };
 use crate::{
+  budget::SVG_PAINTED,
   context::BoxStyle,
   geometry::{PathCommand, Rect, Size},
+  input::Nesting,
   resources::{
     font::FontsSnapshot,
     image::{SvgFill, SvgGradientStop, SvgOp, SvgOpPaint},
@@ -139,6 +141,8 @@ pub(super) struct SvgLayout<'a> {
   active: Vec<usize>,
   /// The outlines of the shapes `textPath` elements name, by the element.
   text_paths: FxHashMap<usize, Rc<text::TextPathShape>>,
+  /// The number lists of the attributes read so far, by the element and the attribute.
+  number_lists: RefCell<NumberLists>,
   /// The position and rotation lists of the elements in a `text`, by the element.
   position_lists: FxHashMap<usize, Rc<text::PositionLists>>,
   /// The size the root is laid out at.
@@ -149,7 +153,7 @@ pub(super) struct SvgLayout<'a> {
   /// `SVGSVGElement::ShouldSynthesizeViewBox` does for an `SVGImage`.
   synthesizes_view_box: bool,
   /// How many SVG images the one being laid out sits in.
-  image_depth: usize,
+  image_depth: Nesting,
   /// Whether only the [`Self::extent`] is asked for, which nothing inside an image reaches.
   measures: bool,
   /// How many more element instances may be laid out.
@@ -159,18 +163,21 @@ pub(super) struct SvgLayout<'a> {
   inherits_color: bool,
 }
 
+/// The numbers of each attribute read, by its element and name, none for a list that does not parse.
+type NumberLists = FxHashMap<(usize, &'static str), Option<Rc<[f32]>>>;
+
 impl<'a> SvgLayout<'a> {
   /// A layout of `document` drawn in `host` at `viewport`, Blink's container size of an
   /// `SVGImage` or the content box of an inline `svg`, in device pixels.
   pub(super) fn new(document: &'a SvgDocument, host: SvgHost<'a>, viewport: Size<f32>) -> Self {
-    Self::nested(document, host, viewport, 0)
+    Self::nested(document, host, viewport, super::IMAGES)
   }
 
   fn nested(
     document: &'a SvgDocument,
     host: SvgHost<'a>,
     viewport: Size<f32>,
-    image_depth: usize,
+    image_depth: Nesting,
   ) -> Self {
     Self {
       document,
@@ -196,6 +203,7 @@ impl<'a> SvgLayout<'a> {
       gradient_stops: FxHashMap::default(),
       images: FxHashMap::default(),
       text_paths: FxHashMap::default(),
+      number_lists: RefCell::default(),
       position_lists: FxHashMap::default(),
       active: Vec::new(),
       image_depth,
@@ -214,19 +222,22 @@ impl<'a> SvgLayout<'a> {
 
   /// The ops of the document and what they read from the host, none when its root cannot be laid
   /// out and empty ops when it outgrows the budget.
-  pub(super) fn layout(mut self) -> Option<(Vec<SvgOp>, HostReads)> {
-    self.layout_root()?;
+  pub(super) fn layout(mut self) -> Option<(Vec<SvgOp>, HostReads, u64)> {
+    let result = self.layout_root();
+
+    self
+      .budget
+      .report(self.styles.root_context().resources.warnings());
+    result?;
 
     let reads = self.host_reads();
     // A document that outgrows the budget draws nothing.
-    let mut ops = if self.budget.exhausted() {
-      Vec::new()
-    } else {
-      self.ops
+    let Some(left) = self.budget.left_painted() else {
+      return Some((Vec::new(), reads, 0));
     };
 
-    bound_layers(&mut ops);
-    Some((ops, reads))
+    bound_layers(&mut self.ops);
+    Some((self.ops, reads, SVG_PAINTED - left as u64))
   }
 
   /// What the layout has read from the host so far, its styles' font metrics included.
@@ -368,7 +379,7 @@ impl<'a> SvgLayout<'a> {
   pub(super) fn canvas_size(
     document: &'a SvgDocument,
     host: SvgHost<'a>,
-    image_depth: usize,
+    image_depth: Nesting,
   ) -> Size<f32> {
     let declared = document.declared_size();
     let relative = |name| {
@@ -390,22 +401,30 @@ impl<'a> SvgLayout<'a> {
     let mut layout = Self::nested(document, host, declared, image_depth);
 
     layout.measures = true;
+    let result = layout.layout_root();
+
     layout
-      .layout_root()
+      .budget
+      .report(layout.styles.root_context().resources.warnings());
+    result
       .and(layout.extent)
       .filter(|bounds| bounds.right > 0.0 && bounds.bottom > 0.0)
       .map_or(declared, |bounds| Size::new(bounds.right, bounds.bottom))
   }
 
+  /// One level below `parent`, none with a warning past the depth it may nest to.
+  fn descend(&self, parent: Nesting) -> Option<Nesting> {
+    super::descend(parent, self.styles.root_context().resources.warnings())
+  }
+
   /// Runs `f` one level deeper, none past the depth a document may nest to.
   fn deeper<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> Option<R> {
-    if !self.budget.enter() {
-      return None;
-    }
+    let parent = self.budget.depth;
 
+    self.budget.depth = self.descend(parent)?;
     let result = f(self);
 
-    self.budget.leave();
+    self.budget.depth = parent;
     Some(result)
   }
 
@@ -449,8 +468,23 @@ impl<'a> SvgLayout<'a> {
   }
 
   /// The numbers a list attribute holds, none unless every one parses, as Blink's
-  /// `SVGNumberList::SetValueAsString` clears the list on an error.
-  fn number_list(&self, index: usize, name: &str) -> Option<Vec<f32>> {
+  /// `SVGNumberList::SetValueAsString` clears the list on an error. However many elements reference
+  /// the one at `index`, its text is read once.
+  fn number_list(&self, index: usize, name: &'static str) -> Option<Rc<[f32]>> {
+    if let Some(list) = self.number_lists.borrow().get(&(index, name)) {
+      return list.clone();
+    }
+
+    let list = self.parse_number_list(index, name).map(Rc::from);
+
+    self
+      .number_lists
+      .borrow_mut()
+      .insert((index, name), list.clone());
+    list
+  }
+
+  fn parse_number_list(&self, index: usize, name: &str) -> Option<Vec<f32>> {
     let mut parser = Parser::new(self.attribute(index, name)?);
     let mut numbers = Vec::new();
 

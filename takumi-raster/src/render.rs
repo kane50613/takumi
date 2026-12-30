@@ -40,7 +40,7 @@ pub fn measure(options: RenderOptions<'_>) -> Result<MeasuredNode> {
   let viewport = options.viewport;
   let boxes = options.into_render_tree();
   let layout_results = LayoutResults::compute_document(&boxes, viewport.into());
-  layout_results.check_depth()?;
+  layout_results.check_limits()?;
 
   Ok(MeasuredNode::of(&boxes, &layout_results))
 }

@@ -848,7 +848,7 @@ impl Scene {
   /// Lays `boxes` out in `viewport` and builds its scene at the origin.
   pub fn lay_out(boxes: Boxes, viewport: Viewport, paint_bounds: bool) -> Result<Self> {
     let results = LayoutResults::compute_for_paint(&boxes, viewport.into());
-    results.check_depth()?;
+    results.check_limits()?;
     let container_size = Size::from(viewport.size);
     let size = container_size.zip_map(results.layout(BoxId::ROOT).size, Option::unwrap_or);
 
@@ -919,9 +919,11 @@ impl SceneView<'_> {
     let mut seen = FxHashSet::default();
 
     self.for_each_paint(|paint| {
+      // An inline layer paints a part of the block's lines, which the block's paint reads.
       let Some(items) = self
         .results
         .fragment_items(paint.node_id, paint.fragment_index)
+        .filter(|_| paint.inline_layer.is_none())
       else {
         return;
       };
@@ -1139,53 +1141,39 @@ fn inline_layer_visits<'a>(
     .collect()
 }
 
-/// `children`, a block's child visits in the order its visit pushes them, with each box inside one
-/// of `layers` moved into the innermost such layer's visit, and the layers among them.
+/// `children`, a block's child visits, with each box inside one of `layers` moved into the
+/// innermost such layer's visit, and the layers among them, in the order a visit pushes them.
 fn nest_in_layers<'a>(
   layers: Vec<StackingContextBuildVisit<'a>>,
   children: Vec<StackingContextBuildVisit<'a>>,
 ) -> Vec<StackingContextBuildVisit<'a>> {
-  let mut layers: Vec<Option<StackingContextBuildVisit<'a>>> =
-    layers.into_iter().map(Some).collect();
-  let innermost = |layers: &[Option<StackingContextBuildVisit<'a>>], id: BoxId| {
-    layers
-      .iter()
-      .enumerate()
-      .filter_map(|(index, layer)| {
-        let layer = layer.as_ref()?;
-
-        layer.current.holds(id).then_some((index, layer.current.id))
-      })
-      .max_by_key(|&(_, id)| id)
-      .map(|(index, _)| index)
+  let mut visits = children;
+  let mut outside = Vec::new();
+  // The layers that hold the next box in tree order, outermost first.
+  let mut open: Vec<StackingContextBuildVisit<'a>> = Vec::new();
+  let place = |visit, open: &mut [StackingContextBuildVisit<'a>], outside: &mut Vec<_>| match open
+    .last_mut()
+    .and_then(|layer| layer.inline_layer.as_mut())
+  {
+    Some(layer) => layer.inner.push(visit),
+    None => outside.push(visit),
   };
-  let nest = |layers: &mut [Option<StackingContextBuildVisit<'a>>],
-              visit: StackingContextBuildVisit<'a>| {
-    match innermost(layers, visit.current.id)
-      .and_then(|index| layers[index].as_mut()?.inline_layer.as_mut())
-    {
-      Some(layer) => {
-        layer.inner.push(visit);
-        None
-      }
-      None => Some(visit),
-    }
-  };
-  let mut outside: Vec<StackingContextBuildVisit<'a>> = children
-    .into_iter()
-    .filter_map(|child| nest(&mut layers, child))
-    .collect();
-  let mut by_depth: Vec<usize> = (0..layers.len()).collect();
 
-  sort_by_key(&mut by_depth, |&index| {
-    layers[index]
-      .as_ref()
-      .map_or(BoxId::ROOT, |layer| layer.current.id)
-  });
-  for index in by_depth.into_iter().rev() {
-    if let Some(layer) = layers[index].take() {
-      outside.extend(nest(&mut layers, layer));
+  visits.extend(layers);
+  // Stable, so a layer's own box comes before the layer, which does not hold it.
+  sort_by_key(&mut visits, |visit| visit.current.id);
+  for visit in visits {
+    while let Some(layer) = open.pop_if(|layer| !layer.current.holds(visit.current.id)) {
+      place(layer, &mut open, &mut outside);
     }
+    if visit.inline_layer.is_some() {
+      open.push(visit);
+    } else {
+      place(visit, &mut open, &mut outside);
+    }
+  }
+  while let Some(layer) = open.pop() {
+    place(layer, &mut open, &mut outside);
   }
 
   in_visit_order(outside)
@@ -1212,7 +1200,7 @@ mod tests {
     layout::{
       inline::testing::render_tree,
       node::Node,
-      tree::{BoxId, LayoutResults},
+      tree::{BoxId, HOLDS_ASKED, LayoutResults},
     },
     painter::OwnContent,
     style::Affine,
@@ -1319,6 +1307,49 @@ mod tests {
       }
     });
     assert_eq!(marker_offset, Some(Point { x: 10.5, y: 10.5 }));
+  }
+
+  #[test]
+  fn each_inline_layer_reads_only_its_own_runs() {
+    let spans: [Node; 64] =
+      std::array::from_fn(|_| Node::container([Node::text("a ")]).with_class_name("span"));
+    let root = render_tree(spans, ".span { display: inline; position: relative }");
+    let scene = Scene::lay_out(root, Viewport::new((200, 200)), false).expect("scene lays out");
+    let view = scene.view();
+    let read = std::cell::Cell::new(0);
+    let mut painted = 0;
+    view.for_each_paint(|paint| {
+      let node = paint.resolve(view.boxes);
+      let content = OwnContent::of_paint(view, node, paint);
+      let style = content.font_style(&node.context);
+      let layout = paint.layout(&scene.results).expect("paint layout");
+      if let Some(inline) = content.lay_out_inline(&style, layout) {
+        let inline = inline.expect("resolved runs");
+        let lines = inline.lines(|_| {
+          read.set(read.get() + 1);
+          true
+        });
+        painted += lines.runs().len();
+      }
+    });
+    assert_eq!((painted, read.get()), (64, 64));
+  }
+
+  #[test]
+  fn nesting_in_inline_layers_asks_each_box_a_few_times() {
+    let spans: [Node; 64] = std::array::from_fn(|_| {
+      Node::container([Node::container([]).with_class_name("atom")]).with_class_name("span")
+    });
+    let root = render_tree(
+      spans,
+      ".span { display: inline; position: relative } .atom { display: inline-block; width: 1px }",
+    );
+    HOLDS_ASKED.set(0);
+    Scene::lay_out(root, Viewport::new((200, 200)), false).expect("scene lays out");
+    let asked = HOLDS_ASKED.get();
+
+    // 64 layers and the 64 boxes in them.
+    assert!((64..=4 * 128).contains(&asked), "{asked}");
   }
 
   #[test]

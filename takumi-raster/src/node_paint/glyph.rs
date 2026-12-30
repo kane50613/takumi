@@ -46,6 +46,7 @@ impl GlyphDevice for CanvasDevice<'_> {
       false,
     );
     let tile = rasterize_layers(
+      &self.canvas.budget,
       layers,
       Size::new(window.width, window.height),
       context,

@@ -246,7 +246,7 @@ impl<'i> QualifiedRuleParser<'i> for NestedStyleRuleParser<'_> {
     input: &mut Parser<'i>,
   ) -> Result<Self::QualifiedRule, ParseError<Self::Error>> {
     let selectors = match self.parent_selectors {
-      Some(parent) => expand_nested_selector(&nested_selectors, parent)?,
+      Some(parent) => expand_nested_selector(&nested_selectors, parent, self.context.warnings)?,
       None => nested_selectors,
     };
 
@@ -694,7 +694,9 @@ impl NestingContext<'_> {
       AtRulePrelude::Scope(scope) => {
         let owner = scope.start.is_none().then_some(self.style_owner).flatten();
         let start = match (scope.start, parent) {
-          (Some(start), Some(parent)) => Some(expand_nested_selector(&start, parent)?),
+          (Some(start), Some(parent)) => {
+            Some(expand_nested_selector(&start, parent, self.warnings)?)
+          }
           (start, _) => start,
         };
         let check = |selectors| check_combinators(selectors, self.warnings);

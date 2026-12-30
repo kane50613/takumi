@@ -145,6 +145,8 @@ const image = await render(<img src="https://example.com/image.png" />, {
 | `signal`       | none               | Cancels the downloads.                                          |
 | `fetch`        | `globalThis.fetch` | Replaces `fetch`. Yours can resolve relative URLs.              |
 
+The images and `@font-face` files of one render can hold 256 MiB together, or `maxBytes` when that is more, and 16 download at a time.
+
 They also cover the fonts a render downloads by URL. `googleFonts` takes the same options.
 
 ### Retries

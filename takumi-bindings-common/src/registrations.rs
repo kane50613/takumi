@@ -12,7 +12,7 @@ use takumi_core::{
   Cache, Fonts,
   content_key::ContentKey,
   resources::{
-    font::{FontError, FontSource, LoadedFont, RegisteredFamily, RegisteredSource},
+    font::{FontError, FontLoad, FontSource, LoadedFont, RegisteredFamily, RegisteredSource},
     held_fonts::FontLease,
   },
 };
@@ -348,7 +348,7 @@ impl FontRegistrations {
 #[derive(Default)]
 pub(crate) struct RenderLeases {
   next: u32,
-  held: HashMap<u32, Vec<FontLease>>,
+  held: HashMap<u32, (Vec<FontLease>, FontLoad)>,
 }
 
 impl RenderLeases {
@@ -357,7 +357,7 @@ impl RenderLeases {
     let lease = self.next;
 
     self.next = self.next.wrapping_add(1);
-    self.held.insert(lease, Vec::new());
+    self.held.insert(lease, Default::default());
 
     lease
   }
@@ -368,13 +368,17 @@ impl RenderLeases {
       return;
     };
 
-    if let Some(held) = self.held.get_mut(&lease) {
+    if let Some((held, _)) = self.held.get_mut(&lease) {
       held.push(font);
     }
   }
 
+  pub(crate) fn loading(&self, lease: u32) -> Option<FontLoad> {
+    self.held.get(&lease).map(|(_, loading)| loading.clone())
+  }
+
   /// Takes the leases of the set `lease` names, which release once they drop.
-  pub(crate) fn close(&mut self, lease: u32) -> Option<Vec<FontLease>> {
+  pub(crate) fn close(&mut self, lease: u32) -> Option<(Vec<FontLease>, FontLoad)> {
     self.held.remove(&lease)
   }
 }

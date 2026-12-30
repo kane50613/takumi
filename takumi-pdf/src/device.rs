@@ -1,6 +1,8 @@
 //! The PDF surface as the device takumi-core's painters draw on.
 
-use std::mem::take;
+use std::{collections::hash_map::Entry, mem::take, ptr};
+
+use rustc_hash::FxHashMap;
 
 use takumi_core::{
   geometry::{PathCommand, Point, Rect, Size},
@@ -20,14 +22,12 @@ use takumi_core::{
 
 use crate::{
   emitter::Emitter,
-  glyph::{
-    ColorGlyphs, GlyphRun, background_stroke, push_oblique, readable, run_glyphs, synthetic_stroke,
-  },
+  glyph::{GlyphRun, background_stroke, push_oblique, readable, run_glyphs, synthetic_stroke},
   options::PT_PER_PX,
   paint::{draw_stream, fill_from_rgba, normalized, pdf_path, shape_path},
   shadow::Band,
   writer::{
-    mask::Mask,
+    mask::{AlphaMask, Mask},
     num::NormalizedF32,
     paint::{Fill, PDF_MITER_LIMIT, Paint, Stroke},
     surface::Surface,
@@ -55,6 +55,9 @@ pub(crate) struct PdfDevice<'e, 'x, 'a, 'pdf> {
   content: Option<BoxRef<'e>>,
   /// The shadow every draw becomes while one is open.
   shadow: Option<SizedShadow>,
+  /// One device paints one block at one origin. Its text items stay in place, and each
+  /// fixes its own stroke width and synthetic bold. Only the blur can change the silhouette.
+  silhouettes: FxHashMap<(usize, u32), AlphaMask>,
   /// While a `background-clip: text` mask draws, the fills each of its shapes and glyphs shows
   /// in place of its own paint.
   through: Option<&'e [GlyphBackground]>,
@@ -89,6 +92,7 @@ impl<'x> Emitter<'x> {
       text: None,
       content: None,
       shadow: None,
+      silhouettes: FxHashMap::default(),
       through: None,
     }
   }
@@ -514,6 +518,44 @@ impl PdfDevice<'_, '_, '_, '_> {
     fills: &[GlyphBackground],
     with_paint: bool,
   ) {
+    if let Some(shadow) = self.shadow
+      && with_paint
+      && shadow.blur_radius > 0.0
+      && run.style.text_shadow.len() > 1
+    {
+      let fill = fill_from_rgba(self.emitter.filtered(shadow.color), 1.0);
+      let spread = self.text_stroke(run, Some(shadow.color)).map_or_else(
+        || run.synthetic_bold.unwrap_or_default(),
+        |stroke| stroke.outline.width,
+      );
+      let key = (ptr::from_ref(&**run).addr(), shadow.blur_radius.to_bits());
+      let mask = match self.silhouettes.entry(key) {
+        Entry::Occupied(entry) => *entry.get(),
+        Entry::Vacant(entry) => {
+          let Some(mut glyphs) = self
+            .emitter
+            .glyph_run(run, self.text, frame, frame.origin.y)
+          else {
+            return;
+          };
+          let stream = draw_stream(self.surface, |surface| {
+            let oblique = push_oblique(run, glyphs.origin, surface);
+            let colors = glyphs.silhouettes(run, surface);
+            glyphs.draw_blurred(&colors, &shadow, [255; 4], spread, surface);
+            if oblique {
+              surface.pop();
+            }
+          });
+          *entry.insert(self.surface.alpha_mask(stream))
+        }
+      };
+      self
+        .surface
+        .push_transform(&Affine::translation(shadow.offset_x, shadow.offset_y));
+      self.surface.fill_mask(mask, &fill);
+      self.surface.pop();
+      return;
+    }
     let shifted = match self.shadow {
       Some(shadow) => frame.shifted(Point {
         x: shadow.offset_x,
@@ -538,12 +580,9 @@ impl PdfDevice<'_, '_, '_, '_> {
 
     match self.shadow {
       Some(shadow) => {
-        let colors = ColorGlyphs::of(run, glyphs.origin, &surface.sc.color_budget);
+        let colors = glyphs.silhouettes(run, surface);
         let stroke = text_stroke.or_else(|| synthetic_stroke(run, &paint));
 
-        glyphs
-          .glyphs
-          .retain(|glyph| !ColorGlyphs::contains(run, glyph.id));
         if with_paint && shadow.blur_radius > 0.0 {
           let spread = stroke.map_or(0.0, |stroke| stroke.outline.width);
 
@@ -859,6 +898,7 @@ impl GlyphDevice for PdfDevice<'_, '_, '_, '_> {
       text: self.text,
       content: self.content,
       shadow: self.shadow,
+      silhouettes: FxHashMap::default(),
       through: Some(&fills),
     };
 

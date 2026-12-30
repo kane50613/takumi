@@ -355,7 +355,7 @@ impl ChunkWriter<'_, '_, '_> {
 
 impl PropertySink for ChunkWriter<'_, '_, '_> {
   fn push_clip(&mut self, _id: ClipId, clip: &ClipNode) {
-    let (ClipKind::Shape(shape) | ClipKind::ClipPath(shape)) = &clip.kind else {
+    let Some(shape) = clip.kind.shape() else {
       return;
     };
     let relative = self.doc.transform().invert().unwrap_or(Affine::IDENTITY) * clip.transform;

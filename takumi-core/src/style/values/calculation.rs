@@ -341,6 +341,15 @@ impl CalculationNode {
     }
   }
 
+  fn heap_bytes(&self) -> usize {
+    match self {
+      Self::Operation(_, children) => {
+        size_of_val(children.as_slice()) + children.iter().map(Self::heap_bytes).sum::<usize>()
+      }
+      Self::Number(_) | Self::PixelsAndPercent(_) | Self::ColorChannel(..) => 0,
+    }
+  }
+
   // Typed arithmetic can retain an intermediate operation that Zoom folds after rounding its
   // operands. A simplified node cannot become foldable under zoom, which preserves its variant
   // and percentage.
@@ -471,6 +480,15 @@ impl CalculationValue {
       clamp_to_finite(self.node.evaluate(basis, factor, &[]))
     };
     self.range.clamp(result)
+  }
+
+  /// The bytes of its expression, none when another value shares it.
+  pub(crate) fn own_bytes(&self) -> usize {
+    if Arc::strong_count(&self.node) == 1 {
+      size_of::<CalculationNode>() + self.node.heap_bytes()
+    } else {
+      0
+    }
   }
 
   /// Blink's `HasPercent`.

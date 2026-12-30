@@ -64,6 +64,13 @@ macro_rules! css_functions {
           _ => {}
         }
       }
+
+      fn list_bytes(&self) -> usize {
+        match self {
+          $(Self::$variant(value) => value.list_bytes(),)+
+          _ => 0,
+        }
+      }
       $crate::style::css_functions!(@animate $($($variant => $neutral,)?)+);
     }
   };

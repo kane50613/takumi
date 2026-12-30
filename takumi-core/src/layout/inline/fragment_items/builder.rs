@@ -77,6 +77,9 @@ impl FragmentItems {
       ink: Ink::default(),
       span_ink_reach: 0.0,
       text_items: Vec::with_capacity(texts),
+      layered_runs: Vec::new(),
+      #[cfg(feature = "paint-tree")]
+      run_baselines: Default::default(),
       outline_rects: Vec::new(),
       block_in_inline_outlines: Vec::new(),
       spans: Vec::new(),
@@ -246,6 +249,14 @@ impl FragmentItems {
       items.span_ink_reach = items.span_ink_reach.max(decoration.reach());
       items.spans.push(span);
     }
+    sort_by_key(&mut items.spans, |span| block.inline_layer(span.id));
+    let layers: Vec<_> = items
+      .text_items
+      .iter()
+      .map(|item| block.inline_layer(item.owner))
+      .collect();
+    items.layered_runs = (0..layers.len()).collect();
+    sort_by_key(&mut items.layered_runs, |&index| layers[index]);
     items.ink = ink;
     items.shrink_to_fit();
     items

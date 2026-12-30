@@ -74,6 +74,10 @@ impl ComputedValue for BorderSpacing {
     self.0.make_computed(sizing);
   }
 
+  fn list_bytes(&self) -> usize {
+    self.0.list_bytes()
+  }
+
   fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
     Self(at.between(&from.0, &to.0))
   }
