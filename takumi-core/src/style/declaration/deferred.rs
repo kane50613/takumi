@@ -31,7 +31,7 @@ impl StyleDeclaration {
   /// The declarations it stands for once `var()` substitutes into it: a pending substitution its
   /// value, or `unset` on each longhand when it is invalid at computed-value time, and a utility
   /// reference its value, its fallback, or nothing. `all` stands for every longhand it sets.
-  pub(crate) fn substituted(self, custom_properties: &CustomProperties) -> ParsedDeclarations {
+  pub(crate) fn substituted(&self, custom_properties: &CustomProperties) -> ParsedDeclarations {
     match self {
       Self::Deferred(deferred) => deferred
         .substituted(custom_properties)
@@ -47,8 +47,8 @@ impl StyleDeclaration {
         }
         themed.default.iter().flatten().cloned().collect()
       }
-      Self::All(keyword) => PropertyId::All.expand_keyword(keyword),
-      declaration => smallvec![declaration],
+      Self::All(keyword) => PropertyId::All.expand_keyword(*keyword),
+      declaration => smallvec![declaration.clone()],
     }
   }
 }

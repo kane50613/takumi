@@ -43,8 +43,12 @@ pub(super) fn list_marker(
   let style_type = &item_context.style.misc_inherited1_data.list_style_type;
   let image = available_marker_image(item_context);
   let has_image = image.is_some();
-  let (mut style, sizing, current_color) =
-    item_context.resolve_pseudo_style(&MatchedDeclarationsView::default());
+  let ResolvedStyle {
+    mut style,
+    sizing,
+    current_color,
+    ..
+  } = item_context.resolve_pseudo_style(&MatchedDeclarationsView::default());
 
   match position {
     ListStylePosition::Outside => {

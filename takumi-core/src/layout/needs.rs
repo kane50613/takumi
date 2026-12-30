@@ -216,7 +216,8 @@ impl Boxes {
             .root()
             .descendants()
             .filter_map(|node| node.get().node.as_ref())
-            .flat_map(|node| node.metadata.ignored.iter()),
+            .filter_map(|node| node.metadata.style.as_ref())
+            .flat_map(|style| style.declarations.ignored.iter()),
         ),
     )
   }

@@ -4,7 +4,7 @@
 use super::{HtmlTag, Node, NodeKind};
 use crate::{
   form_control::InputType,
-  style::{Direction, FromCssStr, UnicodeBidi},
+  style::{Direction, FromCssStr, StyleDeclaration, UnicodeBidi},
   text::bidi_paragraph::BidiParagraph,
 };
 
@@ -82,9 +82,18 @@ pub(crate) struct DirectionStyle {
 }
 
 impl DirectionStyle {
-  /// Whether it declares nothing.
-  pub(crate) fn is_empty(&self) -> bool {
-    *self == Self::default()
+  /// What each field declares, in order.
+  pub(crate) fn declarations(self) -> [Option<StyleDeclaration>; 4] {
+    [
+      self
+        .isolate
+        .then(|| StyleDeclaration::unicode_bidi(UnicodeBidi::Isolate)),
+      self
+        .plaintext
+        .then(|| StyleDeclaration::unicode_bidi(UnicodeBidi::Plaintext)),
+      self.auto_unicode_bidi.map(StyleDeclaration::unicode_bidi),
+      self.direction.map(StyleDeclaration::direction),
+    ]
   }
 }
 
