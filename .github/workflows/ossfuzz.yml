@@ -1,0 +1,16 @@
+name: Scanner image
+on: { push: { branches: [trial/oss-fuzz] } }
+permissions: { contents: read }
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy: { fail-fast: false, matrix: { sanitizer: [address, coverage] } }
+    steps:
+      - run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/hostedtoolcache/CodeQL
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, path: t }
+      - run: git clone -q --depth 1 https://github.com/google/oss-fuzz && cp -R t/ossfuzz-draft oss-fuzz/projects/takumi && sed -i 's/TODO-GOOGLE-ACCOUNT/nobody@example.com/' oss-fuzz/projects/takumi/project.yaml && ls oss-fuzz/projects/takumi
+      - { working-directory: oss-fuzz, run: python3 infra/helper.py build_image --pull takumi }
+      - { working-directory: oss-fuzz, run: "python3 infra/helper.py build_fuzzers --sanitizer ${{ matrix.sanitizer }} takumi && ls -la build/out/takumi && python3 infra/helper.py check_build --sanitizer ${{ matrix.sanitizer }} takumi" }
+      - { if: matrix.sanitizer == 'address', working-directory: oss-fuzz, run: "for t in html font image coverage stroke; do echo \"== $t\"; python3 infra/helper.py run_fuzzer takumi $t -- -max_total_time=40 2>&1 | grep -E 'INITED|DONE|ERROR|SUMMARY|exec/s' | tail -4; done" }
