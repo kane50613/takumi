@@ -1,6 +1,6 @@
 //! Blink's [`ShapeResultView`](https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/platform/fonts/shaping/shape_result_view.cc).
 
-use std::{ops::Range, rc::Rc};
+use std::{ops::Range, ptr, rc::Rc, slice};
 
 use smallvec::SmallVec;
 
@@ -253,11 +253,6 @@ impl ShapeResultView {
     self.direction == TextDirection::Rtl
   }
 
-  /// Blink's `NumGlyphs`.
-  pub(crate) fn num_glyphs(&self) -> usize {
-    self.parts.iter().map(|part| part.glyphs.len()).sum()
-  }
-
   /// Each run's font. Taking the maximum ascent and descent needs no set of distinct fonts.
   pub(crate) fn run_fonts(&self) -> impl Iterator<Item = &SimpleFontData> {
     self
@@ -282,35 +277,147 @@ impl ShapeResultView {
   }
 
   /// Blink's `ForEachGlyph`.
-  pub(crate) fn for_each_glyph<'a>(
-    &'a self,
-    initial_advance: f32,
-    mut glyph_callback: impl FnMut(u32, u16, GlyphOffset, f32, Option<&'a SimpleFontData>),
-  ) -> f32 {
-    let mut total_advance = initial_advance;
+  #[cfg(any(feature = "svg", test))]
+  pub(crate) fn glyphs(&self) -> ViewGlyphs<'_> {
+    ViewGlyphs::new(&self.parts, InlineLayoutUnit::ZERO)
+  }
 
-    for part in &self.parts {
-      let run = part.run();
-      let mut advance = InlineLayoutUnit::from_float_round(total_advance);
-      let offsets = part.glyph_range().offsets();
+  /// The glyphs of `span`, which this view gave.
+  pub(crate) fn span_glyphs(&self, span: &FontSpan) -> ViewGlyphs<'_> {
+    ViewGlyphs::new(&self.parts[span.parts.clone()], span.pen)
+  }
 
-      for (index, glyph_data) in part.glyph_range().glyphs().iter().enumerate() {
-        glyph_callback(
-          u32::from(glyph_data.character_index) + run.start_index,
-          glyph_data.glyph,
-          offsets.get(index).copied().unwrap_or_default(),
-          advance.to_float(),
-          run.font_data.as_deref(),
-        );
-        advance += glyph_data.advance.into();
+  /// The font `span` draws in.
+  pub(crate) fn span_font(&self, span: &FontSpan) -> Option<&SimpleFontData> {
+    self.parts[span.parts.start].run().font_data.as_deref()
+  }
+
+  /// The glyphs beside each other that draw in one font, left to right.
+  pub(crate) fn font_spans(&self) -> SmallVec<[FontSpan; 1]> {
+    let mut spans: SmallVec<[FontSpan; 1]> = SmallVec::new();
+    let mut pen = InlineLayoutUnit::ZERO;
+
+    for (index, part) in self.parts.iter().enumerate() {
+      // A run's clusters follow the text one way, so its first character is at one of its ends.
+      let glyphs = part.glyph_range().glyphs();
+      let (Some(first), Some(last)) = (glyphs.first(), glyphs.last()) else {
+        continue;
+      };
+      let character =
+        part.run().start_index + u32::from(first.character_index.min(last.character_index));
+      let start = pen;
+
+      pen += InlineLayoutUnit::from_float_round(part.width);
+      match spans.last_mut() {
+        Some(span) if same_font(self.span_font(span), part.run().font_data.as_deref()) => {
+          span.parts.end = index + 1;
+          span.end = pen.to_float();
+          span.character = span.character.min(character);
+        }
+        _ => spans.push(FontSpan {
+          parts: index..index + 1,
+          pen: start,
+          start: start.to_float(),
+          end: pen.to_float(),
+          character,
+        }),
       }
-
-      total_advance = advance.to_float();
     }
 
-    total_advance
+    spans
   }
 }
+
+/// Whether two glyphs draw in the same font data.
+fn same_font(left: Option<&SimpleFontData>, right: Option<&SimpleFontData>) -> bool {
+  match (left, right) {
+    (Some(left), Some(right)) => ptr::eq(left, right),
+    (None, None) => true,
+    _ => false,
+  }
+}
+
+/// Glyphs of a [`ShapeResultView`] beside each other in one font.
+#[derive(Debug, Clone)]
+pub(crate) struct FontSpan {
+  parts: Range<usize>,
+  pen: InlineLayoutUnit,
+  /// The pen before its first glyph and after its last, from the view's start.
+  pub(crate) start: f32,
+  pub(crate) end: f32,
+  /// Its first character in the text.
+  pub(crate) character: u32,
+}
+
+/// A glyph of a [`ShapeResultView`].
+pub(crate) struct ViewGlyph {
+  /// The first character of its cluster in the text.
+  pub(crate) character: u32,
+  pub(crate) glyph: u16,
+  pub(crate) offset: GlyphOffset,
+  /// The pen before the glyph.
+  pub(crate) advance: f32,
+}
+
+/// The glyphs of some parts of a [`ShapeResultView`], left to right.
+#[derive(Clone)]
+pub(crate) struct ViewGlyphs<'a> {
+  parts: slice::Iter<'a, RunPart>,
+  start_index: u32,
+  glyphs: slice::Iter<'a, HarfBuzzRunGlyphData>,
+  /// Empty for a run whose glyphs all sit on the pen.
+  offsets: slice::Iter<'a, GlyphOffset>,
+  pen: InlineLayoutUnit,
+}
+
+impl<'a> ViewGlyphs<'a> {
+  fn new(parts: &'a [RunPart], pen: InlineLayoutUnit) -> Self {
+    Self {
+      parts: parts.iter(),
+      start_index: 0,
+      glyphs: [].iter(),
+      offsets: [].iter(),
+      pen,
+    }
+  }
+}
+
+impl Iterator for ViewGlyphs<'_> {
+  type Item = ViewGlyph;
+
+  #[inline]
+  fn next(&mut self) -> Option<Self::Item> {
+    loop {
+      if let Some(glyph) = self.glyphs.next() {
+        let advance = self.pen.to_float();
+
+        self.pen += glyph.advance.into();
+
+        return Some(ViewGlyph {
+          character: u32::from(glyph.character_index) + self.start_index,
+          glyph: glyph.glyph,
+          offset: self.offsets.next().copied().unwrap_or_default(),
+          advance,
+        });
+      }
+
+      let part = self.parts.next()?;
+
+      self.start_index = part.run().start_index;
+      self.glyphs = part.glyph_range().glyphs().iter();
+      self.offsets = part.glyph_range().offsets().iter();
+    }
+  }
+
+  fn size_hint(&self) -> (usize, Option<usize>) {
+    let parts = self.parts.clone().map(|part| part.glyphs.len());
+    let remaining = self.glyphs.len() + parts.sum::<usize>();
+
+    (remaining, Some(remaining))
+  }
+}
+
+impl ExactSizeIterator for ViewGlyphs<'_> {}
 
 #[cfg(test)]
 mod tests {
@@ -351,13 +458,10 @@ mod tests {
 
   /// Blink's `AddGlyphInfo` over every glyph.
   fn glyphs(view: &ShapeResultView) -> Vec<GlyphInfo> {
-    let mut glyphs = Vec::new();
-
-    view.for_each_glyph(0.0, |character_index, glyph, _, advance, _| {
-      glyphs.push((character_index, glyph, advance));
-    });
-
-    glyphs
+    view
+      .glyphs()
+      .map(|glyph| (glyph.character, glyph.glyph, glyph.advance))
+      .collect()
   }
 
   /// Blink's `CompareResultGlyphs`.
@@ -388,7 +492,7 @@ mod tests {
 
       assert_eq!(view.start_index(), start);
       assert_eq!(view.num_characters, end - start);
-      assert_eq!(view.num_glyphs(), (end - start) as usize);
+      assert_eq!(view.glyphs().len(), (end - start) as usize);
       assert_glyphs_match(&view_glyphs, &all, start as usize);
     }
   }
@@ -432,11 +536,11 @@ mod tests {
     let result = shape(&font, "12345678901234567890");
     let view1 = ShapeResultView::create_from_result_range(&result, 5, 20);
 
-    assert_eq!((view1.num_characters, view1.num_glyphs()), (15, 15));
+    assert_eq!((view1.num_characters, view1.glyphs().len()), (15, 15));
 
     let view2 = view1.slice(5, 19);
 
-    assert_eq!((view2.num_characters, view2.num_glyphs()), (14, 14));
+    assert_eq!((view2.num_characters, view2.glyphs().len()), (14, 14));
   }
 
   #[test]
@@ -475,14 +579,14 @@ mod tests {
       (first_word.start_index(), first_word.num_characters),
       (0, 8)
     );
-    assert_eq!((first_word.num_glyphs(), first_glyphs.len()), (4, 4));
+    assert_eq!((first_word.glyphs().len(), first_glyphs.len()), (4, 4));
     assert_glyphs_match(&first_glyphs, &reference, 0);
     assert_glyphs_match(&first_glyphs, &all, 3);
 
     let last_word = ShapeResultView::create_from_result_range(&result, 8, 13);
 
     assert_eq!((last_word.start_index(), last_word.num_characters), (8, 5));
-    assert_eq!((last_word.num_glyphs(), glyphs(&last_word).len()), (3, 3));
+    assert_eq!((last_word.glyphs().len(), glyphs(&last_word).len()), (3, 3));
   }
 
   #[test]
