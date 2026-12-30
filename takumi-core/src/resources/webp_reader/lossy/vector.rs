@@ -12,14 +12,16 @@ use std::arch::x86_64::*;
   all(target_arch = "aarch64", target_feature = "neon"),
   all(target_arch = "wasm32", target_feature = "simd128")
 )))]
-use std::array;
+use {super::color, std::array};
 
 #[cfg(any(
   all(target_arch = "x86_64", target_feature = "sse2"),
   all(target_arch = "aarch64", target_feature = "neon"),
   all(target_arch = "wasm32", target_feature = "simd128")
 ))]
-use {super::Pixel, std::mem::transmute};
+use std::mem::transmute;
+
+use super::Pixel;
 
 type Rows = [[u8; 16]; 8];
 
@@ -111,6 +113,27 @@ pub(super) fn transpose(rows: Rows) -> Rows {
   let [g, h] = halves(g, h);
   // SAFETY: The interleaved vectors have the same layout as the input rows.
   unsafe { transmute::<[_; 8], Rows>([a, b, e, f, c, d, g, h]) }
+}
+
+/// Whether it added the samples `block` stands for.
+#[cfg(not(any(
+  all(target_arch = "x86_64", target_feature = "sse2"),
+  all(target_arch = "aarch64", target_feature = "neon"),
+  all(target_arch = "wasm32", target_feature = "simd128")
+)))]
+#[inline]
+pub(super) fn add(_: &mut [u8], _: usize, _: &[i16; 16]) -> bool {
+  false
+}
+
+#[cfg(not(any(
+  all(target_arch = "x86_64", target_feature = "sse2"),
+  all(target_arch = "aarch64", target_feature = "neon"),
+  all(target_arch = "wasm32", target_feature = "simd128")
+)))]
+#[inline(always)]
+pub(super) fn store(p: &mut [Pixel; 16], l: &[u8; 16], b: &[u8; 16], r: &[u8; 16]) {
+  *p = array::from_fn(|i| color(l[i], b[i], r[i]));
 }
 
 // Each pass amplifies a coefficient by less than 3.85 plus at most two

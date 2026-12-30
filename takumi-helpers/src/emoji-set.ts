@@ -57,9 +57,7 @@ export function getEmojiUrl(icon: string, type: EmojiType): string {
 /** Whether `url` is a provider's emoji SVG, excluding URLs with `..` that resolve outside `base`. */
 export function isEmojiImageUrl(url: string): boolean {
   return (
-    URL.canParse(url) &&
-    new URL(url).href === url &&
-    Object.values(providers).some(({ base }) => url.startsWith(base))
+    Object.values(providers).some(({ base }) => url.startsWith(base)) && new URL(url).href === url
   );
 }
 

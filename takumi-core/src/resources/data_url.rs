@@ -40,9 +40,13 @@ impl DataUrl {
   pub fn decode(url: &str) -> Result<Self, DataUrlError> {
     let (header, body) = url
       .trim_matches(|character| character <= ' ')
+      .split_once(',')
+      .ok_or(DataUrlError::Malformed)?;
+    let header = header.replace(['\t', '\n', '\r'], "");
+    let header = header
       .split_at_checked("data:".len())
       .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("data:"))
-      .and_then(|(_, rest)| rest.split_once(','))
+      .map(|(_, rest)| rest)
       .ok_or(DataUrlError::Malformed)?;
     let (mime, encoding) = header
       .rsplit_once(';')
@@ -105,12 +109,19 @@ fn essence(mime: &str) -> String {
 
 /// The bytes of `text` with its escapes decoded, and without the tabs and newlines a URL drops.
 fn percent_decode(text: &[u8]) -> Cow<'_, [u8]> {
-  let next = |text: &[u8]| {
-    text
+  let dropped = |byte: u8| matches!(byte, b'\t' | b'\n' | b'\r');
+  let next = |text: &[u8]| text.iter().position(|&byte| byte == b'%' || dropped(byte));
+  let escaped = |after: &[u8]| {
+    let mut digits = after
       .iter()
-      .position(|byte| matches!(byte, b'%' | b'\t' | b'\n' | b'\r'))
+      .enumerate()
+      .filter(|&(_, &byte)| !dropped(byte))
+      .map(|(index, &byte)| Some((index, char::from(byte).to_digit(16)?)));
+    let (_, high) = digits.next()??;
+    let (last, low) = digits.next()??;
+
+    Some(((high << 4 | low) as u8, last + 1))
   };
-  let hex = |byte: u8| char::from(byte).to_digit(16);
   let Some(mut at) = next(text) else {
     return Cow::Borrowed(text);
   };
@@ -120,16 +131,13 @@ fn percent_decode(text: &[u8]) -> Cow<'_, [u8]> {
   loop {
     out.extend_from_slice(&rest[..at]);
     rest = match rest[at..] {
-      [b'%', high, low, ref after @ ..] if let (Some(high), Some(low)) = (hex(high), hex(low)) => {
-        out.push((high << 4 | low) as u8);
-        after
+      [b'%', ref after @ ..] => {
+        let (byte, read) = escaped(after).unwrap_or((b'%', 0));
+
+        out.push(byte);
+        &after[read..]
       }
-      [byte, ref after @ ..] => {
-        if byte == b'%' {
-          out.push(byte);
-        }
-        after
-      }
+      [_, ref after @ ..] => after,
       [] => break,
     };
     at = next(rest).unwrap_or(rest.len());
@@ -223,6 +231,11 @@ mod tests {
       plain(b"f")
     );
     assert_eq!(decode("data:base64,Zg=="), plain(b"Zg=="));
+    assert_eq!(
+      decode("da\nta:image/\tpng;ba\r\nse64,A\tA%\n3\t1A"),
+      Ok(("image/png".to_owned(), vec![0, 13, 64])),
+      "a tab or newline anywhere"
+    );
     assert_eq!(
       decode("data:image/png/x,a"),
       plain(b"a"),

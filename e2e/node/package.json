@@ -1,0 +1,22 @@
+{
+  "name": "takumi-node-e2e",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "pack": "bun pack.ts",
+    "test": "bun run.ts"
+  },
+  "dependencies": {
+    "@takumi-rs/image-response": "file:.packs/image-response.tgz",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "takumi-paint": "file:.packs/takumi-paint.tgz",
+    "takumi-pdf": "file:.packs/takumi-pdf.tgz"
+  },
+  "overrides": {
+    "@takumi-rs/core": "file:.packs/core.tgz",
+    "@takumi-rs/helpers": "file:.packs/helpers.tgz",
+    "@takumi-rs/wasm": "file:.packs/wasm.tgz",
+    "takumi-js": "file:.packs/takumi-js.tgz"
+  }
+}
