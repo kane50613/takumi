@@ -201,7 +201,12 @@ impl LayoutUnit {
   pub(crate) const fn add_epsilon(self) -> Self {
     Self(self.0.saturating_add(1))
   }
+  /// `self` times `m / d`, zero for a share of nothing.
   pub(crate) fn mul_div(self, m: Self, d: Self) -> Self {
+    if d.0 == 0 {
+      return Self::ZERO;
+    }
+
     Self(narrow(i64::from(self.0) * i64::from(m.0) / i64::from(d.0)))
   }
 }

@@ -250,11 +250,12 @@ fn find_fr_size(sets: &[GridSet], gutter: LayoutUnit, mut space: LayoutUnit) -> 
     return 0.0;
   }
 
-  sort_by(&mut flexible, |left, right| {
-    let left_ratio = left.base_size.raw_value() as f32 * right.flex_factor();
-    let right_ratio = right.base_size.raw_value() as f32 * left.flex_factor();
+  // Divides in `f64`, which gives one order for every flex factor. Blink multiplies crosswise in
+  // `f32`.
+  let ratio = |set: &GridSet| f64::from(set.base_size.raw_value()) / f64::from(set.flex_factor());
 
-    right_ratio.total_cmp(&left_ratio)
+  sort_by(&mut flexible, |left, right| {
+    ratio(right).total_cmp(&ratio(left))
   });
 
   let mut flexible = &flexible[..];

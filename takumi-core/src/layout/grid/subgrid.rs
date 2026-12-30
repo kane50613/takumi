@@ -56,6 +56,7 @@ pub(super) struct SizingGrid {
   /// Where the tree holds a subgrid as an item of its parent.
   pub(super) parent: Option<ItemPlace>,
   pub(super) data: GridData,
+  pub(super) placement: Rc<GridPlacementData>,
   /// The index after the last subgrid in this one.
   pub(super) end: usize,
 }
@@ -117,6 +118,7 @@ impl GridSizingTree {
           || data.rows.tracks.has_indefinite_set()
           || children.iter().any(|child| child.is_unresolved),
         data,
+        placement: Rc::clone(&self.grids[index].placement),
         children,
       }));
     }
@@ -130,6 +132,9 @@ impl GridSizingTree {
 #[derive(Debug, PartialEq)]
 pub(crate) struct GridSubtree {
   pub(super) data: GridData,
+  /// Where the grid's children lie in the lines of its tracks. The box keeps the placement of its
+  /// last layout, which another grid around it or none may have given other lines.
+  pub(super) placement: Rc<GridPlacementData>,
   /// The subgrids, in the order of the grid's items.
   pub(super) children: Vec<Rc<GridSubtree>>,
   /// Whether a set in it is still indefinite.

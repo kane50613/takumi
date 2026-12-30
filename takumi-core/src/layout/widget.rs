@@ -112,6 +112,9 @@ pub(crate) fn render_widgets(root: &mut Node) {
       render_details(node);
     } else if is_drop_down_select(node) {
       render_drop_down(node, in_disabled_fieldset);
+      // Only the inner box added here is shown, and it has no widget. Nothing under the options is
+      // set up, so a select nested there does not read their text again.
+      continue;
     } else {
       render_control(node, in_disabled_fieldset);
     }
@@ -417,5 +420,23 @@ fn children(node: &Node) -> &[Node] {
   match &node.kind {
     NodeKind::Container { children } => children,
     NodeKind::Text(_) | NodeKind::Image(_) => &[],
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn a_select_under_an_option_is_not_set_up() {
+    let option = |child| Node::container([child]).with_tag_name("option");
+    let select = |child| Node::container([option(child)]).with_tag_name("select");
+    let mut root = select(select(Node::text("deep")));
+
+    render_widgets(&mut root);
+
+    let nested = &children(&children(&root)[0])[0];
+    assert_eq!(children(&root).len(), 2);
+    assert_eq!(children(nested).len(), 1);
   }
 }

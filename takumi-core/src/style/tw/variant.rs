@@ -156,13 +156,16 @@ fn compare_breakpoints(a: &str, z: &str, ascending: bool) -> Ordering {
       .collect(),
   };
 
-  bucket(a)
-    .cmp(&bucket(z))
-    .then_with(|| match leading_number(a).partial_cmp(&leading_number(z)) {
+  bucket(a).cmp(&bucket(z)).then_with(|| {
+    let (left, right) = (leading_number(a), leading_number(z));
+
+    // Tailwind compares by text when either has no number, which contradicts itself among three.
+    match left.partial_cmp(&right) {
       Some(order) if ascending => order,
       Some(order) => order.reverse(),
-      None => a.cmp(z),
-    })
+      None => left.is_nan().cmp(&right.is_nan()).then_with(|| a.cmp(z)),
+    }
+  })
 }
 
 /// JavaScript's `parseFloat`: the number `text` starts with, `NaN` without one.
@@ -721,8 +724,23 @@ fn split_top_level(token: &str, separator: u8) -> Option<(&str, &str)> {
 
 #[cfg(test)]
 mod tests {
-  use super::{Breakpoint, Variant, Variants, condition, split_variant};
+  use std::cmp::Ordering;
+
+  use super::{Breakpoint, Variant, Variants, compare_breakpoints, condition, split_variant};
   use crate::{style::rules::selector::PseudoElement, viewport::Viewport};
+
+  /// Widths without a number sort after those with one, whatever their text.
+  #[test]
+  fn widths_sort_in_one_order() {
+    let ordered = [".2/**/", ".5/**/", "/**/0"];
+
+    for (index, left) in ordered.iter().enumerate() {
+      for right in &ordered[index + 1..] {
+        assert_eq!(compare_breakpoints(left, right, true), Ordering::Less);
+        assert_eq!(compare_breakpoints(right, left, true), Ordering::Greater);
+      }
+    }
+  }
 
   fn pseudo_class(token: &str) -> Option<String> {
     match Variant::parse(token)? {
