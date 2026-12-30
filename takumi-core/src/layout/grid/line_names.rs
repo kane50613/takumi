@@ -1,6 +1,6 @@
 //! The lines a name stands for.
 
-use std::{cmp::Reverse, collections::HashMap, ops::RangeInclusive};
+use std::{collections::HashMap, ops::RangeInclusive};
 
 use xxhash_rust::xxh3::Xxh3DefaultBuilder;
 
@@ -96,81 +96,6 @@ impl LinePositions {
       .flat_map(|run| (0..run.count).map(move |index| run.low + index * run.stride))
   }
 
-  /// The `count`th distinct line from `from` on, or how many of the count the lines don't hold.
-  ///
-  /// Runs of one stride hold the same lines in each stride, so it counts those strides at once and
-  /// costs the runs, not the lines.
-  pub(super) fn nth_from(&self, from: usize, mut count: usize) -> Result<usize, usize> {
-    let mut pending: Vec<_> = self
-      .runs
-      .iter()
-      .filter(|run| run.high() >= from)
-      .copied()
-      .collect();
-
-    pending.sort_unstable_by_key(|run| Reverse(run.low));
-
-    let mut active: Vec<LineRun> = Vec::new();
-    let mut residues = Vec::new();
-    let mut line = from;
-
-    loop {
-      while let Some(run) = pending.pop_if(|run| run.low <= line) {
-        active.push(run);
-      }
-      active.retain(|run| run.high() >= line);
-
-      let upcoming = pending.last().map(|run| run.low);
-      let Some(stride) = active.first().map(|run| run.stride) else {
-        let Some(low) = upcoming else {
-          return Err(count);
-        };
-
-        line = low;
-        continue;
-      };
-      // Up to here the active runs stay the same.
-      let boundary = active
-        .iter()
-        .map(|run| run.high() + 1)
-        .chain(upcoming)
-        .min()
-        .unwrap_or(line);
-      let strides = (boundary - line) / stride;
-
-      if strides > 1 && count > active.len() && active.iter().all(|run| run.stride == stride) {
-        residues.clear();
-        residues.extend(active.iter().map(|run| run.low % stride));
-        residues.sort_unstable();
-        residues.dedup();
-
-        let skipped = strides.min((count - 1) / residues.len());
-
-        line += skipped * stride;
-        count -= skipped * residues.len();
-      }
-
-      match active.iter().map(|run| run.next(line)).min() {
-        Some(next) if next < boundary => {
-          count -= 1;
-          if count == 0 {
-            return Ok(next);
-          }
-          line = next + 1;
-        }
-        _ => line = boundary,
-      }
-    }
-  }
-
-  /// How many distinct lines there are from `from` on.
-  fn count_from(&self, from: usize) -> usize {
-    match self.nth_from(from, usize::MAX) {
-      Ok(_) => usize::MAX,
-      Err(left) => usize::MAX - left,
-    }
-  }
-
   /// Adds `count` lines from `first` up, `stride` apart.
   pub(super) fn push_run(&mut self, first: usize, stride: usize, count: usize) {
     if count == 0 {
@@ -233,61 +158,130 @@ impl LinePositions {
 /// lands in.
 #[derive(Debug)]
 pub(super) struct LineIndex {
-  /// The runs whose ranges overlap, by first line, with their last line and the lines before them.
-  groups: Vec<(LinePositions, usize, usize)>,
-  total: usize,
+  runs: Vec<LineRun>,
+  groups: Vec<Group>,
+}
+
+/// Overlapping runs occupy one slice and share the count up through their last line.
+#[derive(Debug)]
+struct Group {
+  runs: std::ops::Range<usize>,
+  high: usize,
+  through: usize,
 }
 
 impl LineIndex {
-  pub(super) fn new(lines: &LinePositions) -> Self {
-    let mut runs = lines.runs.clone();
+  pub(super) fn new(lines: LinePositions) -> Self {
+    let mut runs = lines.runs;
 
     runs.sort_unstable_by_key(|run| run.low);
+    let mut groups = Vec::new();
+    let mut start = 0;
+    let mut through = 0;
 
-    let mut groups: Vec<(LinePositions, usize, usize)> = Vec::new();
+    while let Some(first) = runs.get(start) {
+      let mut high = first.high();
+      let mut end = start + 1;
 
-    for run in runs {
-      match groups.last_mut() {
-        Some((group, high, _)) if run.low <= *high => {
-          group.runs.push(run);
-          *high = run.high().max(*high);
-        }
-        _ => {
-          let group = LinePositions {
-            runs: vec![run],
-            descending: false,
-          };
-
-          groups.push((group, run.high(), 0));
-        }
+      while let Some(run) = runs.get(end).filter(|run| run.low <= high) {
+        high = high.max(run.high());
+        end += 1;
       }
+      through += count_from(&runs[start..end], 0);
+      groups.push(Group {
+        runs: start..end,
+        high,
+        through,
+      });
+      start = end;
     }
-
-    let mut total = 0;
-
-    for (group, _, before) in &mut groups {
-      *before = total;
-      total += group.count_from(0);
-    }
-    Self { groups, total }
+    Self { runs, groups }
   }
 
   /// How many lines come before `line`.
   pub(super) fn rank(&self, line: usize) -> usize {
-    let next = self.groups.partition_point(|&(_, high, _)| high < line);
+    let next = self.groups.partition_point(|group| group.high < line);
 
     match self.groups.get(next) {
-      Some((group, _, before)) => before + group.count_from(0) - group.count_from(line),
-      None => self.total,
+      Some(group) => group.through - count_from(&self.runs[group.runs.clone()], line),
+      None => self.groups.last().map_or(0, |group| group.through),
     }
   }
 
   /// The line `rank` lines come before.
   pub(super) fn select(&self, rank: usize) -> Option<usize> {
-    let next = self.groups.partition_point(|&(.., before)| before <= rank);
-    let (group, _, before) = self.groups.get(next.checked_sub(1)?)?;
+    let next = self.groups.partition_point(|group| group.through <= rank);
+    let group = self.groups.get(next)?;
+    let before = next.checked_sub(1).map_or(0, |i| self.groups[i].through);
 
-    group.nth_from(0, rank - before + 1).ok()
+    nth_from(&self.runs[group.runs.clone()], 0, rank - before + 1).ok()
+  }
+}
+
+/// The `count`th distinct line from `from` on, or how many of the count the lines don't hold.
+///
+/// Runs of one stride hold the same lines in each stride, so it counts those strides at once and
+/// costs the runs, not the lines.
+fn nth_from(runs: &[LineRun], from: usize, mut count: usize) -> Result<usize, usize> {
+  let mut pending = runs.iter().peekable();
+  let mut active: Vec<LineRun> = Vec::new();
+  let mut residues = Vec::new();
+  let mut line = from;
+
+  loop {
+    while let Some(&run) = pending.next_if(|run| run.low <= line) {
+      active.push(run);
+    }
+    active.retain(|run| run.high() >= line);
+
+    let upcoming = pending.peek().map(|run| run.low);
+    let Some(stride) = active.first().map(|run| run.stride) else {
+      let Some(low) = upcoming else {
+        return Err(count);
+      };
+
+      line = low;
+      continue;
+    };
+    // Up to here the active runs stay the same.
+    let boundary = active
+      .iter()
+      .map(|run| run.high() + 1)
+      .chain(upcoming)
+      .min()
+      .unwrap_or(line);
+    let strides = (boundary - line) / stride;
+
+    if strides > 1 && count > active.len() && active.iter().all(|run| run.stride == stride) {
+      residues.clear();
+      residues.extend(active.iter().map(|run| run.low % stride));
+      residues.sort_unstable();
+      residues.dedup();
+
+      let skipped = strides.min((count - 1) / residues.len());
+
+      line += skipped * stride;
+      count -= skipped * residues.len();
+    }
+
+    match active.iter().map(|run| run.next(line)).min() {
+      Some(next) if next < boundary => {
+        count -= 1;
+        if count == 0 {
+          return Ok(next);
+        }
+        line = next + 1;
+      }
+      _ => line = boundary,
+    }
+  }
+}
+
+/// How many distinct lines there are from `from` on.
+fn count_from(runs: &[LineRun], from: usize) -> usize {
+  match nth_from(runs, from, usize::MAX) {
+    Ok(_) => usize::MAX,
+    Err(left) => usize::MAX - left,
   }
 }
 
@@ -297,11 +291,14 @@ mod tests {
 
   use xxhash_rust::xxh3::Xxh3DefaultBuilder;
 
-  use super::{LineIndex, LinePositions};
+  use super::{LineIndex, LinePositions, nth_from};
 
   impl LinePositions {
     pub(crate) fn contains(&self, line: usize) -> bool {
-      self.nth_from(line, 1) == Ok(line)
+      self
+        .runs
+        .iter()
+        .any(|run| run.high() >= line && run.next(line) == line)
     }
   }
 
@@ -399,7 +396,7 @@ mod tests {
     lines.sort_unstable();
     lines.dedup();
 
-    let index = LineIndex::new(&positions);
+    let index = LineIndex::new(positions);
 
     for from in 0..220 {
       let rest: Vec<_> = lines.iter().filter(|&&line| line >= from).collect();
@@ -410,7 +407,11 @@ mod tests {
           .map(|&&line| line)
           .ok_or_else(|| count - rest.len());
 
-        assert_eq!(positions.nth_from(from, count), expected, "{from} {count}");
+        assert_eq!(
+          nth_from(&index.runs, from, count),
+          expected,
+          "{from} {count}"
+        );
         assert_eq!(
           index.select(index.rank(from) + count - 1),
           expected.ok(),
