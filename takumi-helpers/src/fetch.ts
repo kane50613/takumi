@@ -457,7 +457,8 @@ export async function readBodyLimited(
       }
       total?.add(value.byteLength);
     } catch (error) {
-      await reader.cancel().catch(() => {});
+      // Cancelling stays pending while a clone of the body is open.
+      void reader.cancel().catch(() => {});
       throw error;
     }
     if (length > bytes.length) {

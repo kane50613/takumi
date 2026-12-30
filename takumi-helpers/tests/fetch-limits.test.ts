@@ -17,6 +17,20 @@ const streamOf = (...chunks: Uint8Array[]): ReadableStream<Uint8Array> =>
   });
 
 describe("fetch byte caps", () => {
+  test("rejects past a limit while a clone of the body is unread", async () => {
+    let clone: Response | undefined;
+    const fetchMock = async () => {
+      const response = new Response(streamOf(new Uint8Array(4), new Uint8Array(4)));
+      clone = response.clone();
+      return response;
+    };
+
+    await expect(fetchBody("https://example.com/a", { fetch: fetchMock }, 6)).rejects.toThrow(
+      "exceeds 6 bytes",
+    );
+    expect(clone?.bodyUsed).toBe(false);
+  });
+
   test("rejects an oversized content-length before reading the body", async () => {
     const fetchMock = mock(() =>
       Promise.resolve(new Response(new Uint8Array(8), { headers: { "content-length": "1000" } })),
