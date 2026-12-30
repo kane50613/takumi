@@ -52,6 +52,14 @@ write_image(&image, &mut png, OutputFormat::Png)?;
 - `render_svg` writes vector SVG. It needs the `svg-backend` feature.
 - `from_html` parses HTML into a node tree. It needs the `from-html` feature.
 
+## Stack size
+
+Layout and paint recurse once per level of the tree, and a tree can nest 512 levels. Call the
+render functions on a thread with a stack of [`RENDER_STACK_SIZE`](prelude::RENDER_STACK_SIZE),
+set by [`std::thread::Builder::stack_size`] or by the option of your thread pool or async
+runtime. The 2 MiB that Rust and Tokio give a thread by default hold about 450 nested blocks or
+150 nested inline tables, and a deeper tree ends the process.
+
 ## Feature flags
 
 - `raster-backend` (default) enables the raster rendering backend.
