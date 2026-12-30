@@ -253,10 +253,7 @@ mod tests {
   use serde_json::from_value;
 
   use super::{deserialize_keyframes, deserialize_optional_keyframes};
-  use crate::{
-    diagnostics::Warnings,
-    style::{KeyframesRule, StyleSheet},
-  };
+  use crate::style::{KeyframesRule, StyleSheet};
 
   /// A list or map that states more entries than memory holds and has none.
   struct Overstated;
@@ -326,9 +323,11 @@ mod tests {
     for keyframes in [serde_json::json!({ "fade": stages }), listed] {
       let KeyframesDocument { keyframes } =
         from_value(serde_json::json!({ "keyframes": keyframes })).unwrap();
-      let ((), warnings) = Warnings::collect(|warnings| {
-        StyleSheet::default().extend_keyframes_with_warnings(keyframes, warnings);
-      });
+      let mut sheet = StyleSheet::default();
+
+      sheet.extend_keyframes(keyframes);
+
+      let warnings = sheet.warnings();
 
       assert_eq!(warnings.len(), 1);
       assert!(warnings[0].to_string().contains("notacolor"));

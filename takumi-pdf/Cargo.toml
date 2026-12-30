@@ -14,6 +14,8 @@ images = ["takumi-core/webp-reader"]
 svg = ["takumi-core/svg"]
 # `@font-face` rules, whose files `needs` reports and `Fonts::load_font_file` takes.
 font-face = ["takumi-core/font-face"]
+# Deflates pages on other threads while later pages are laid out.
+rayon = ["dep:rayon", "takumi-core/rayon"]
 
 [dependencies]
 typed-builder.workspace = true
@@ -25,6 +27,10 @@ skrifa.workspace = true
 xmp-writer.workspace = true
 yoke.workspace = true
 zlib-rs.workspace = true
+
+[dependencies.rayon]
+workspace = true
+optional = true
 
 [dependencies.icu_normalizer]
 workspace = true

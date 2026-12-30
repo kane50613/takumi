@@ -2,8 +2,8 @@
   <rect x="12" y="12" width="52" height="33" fill="#efefef"/>
   <rect x="12" y="12" width="52" height="2" fill="#cacaca"/>
   <rect x="12" y="43" width="52" height="2" fill="#212121"/>
-  <path d="M62 14v31h2v-33Z" fill="#212121"/>
-  <path d="M12 12v33l2-2v-31Z" fill="#cacaca"/>
+  <path d="M64 12l-2 2v31h2Z" fill="#212121"/>
+  <path d="M12 45l2-2v-31h-2Z" fill="#cacaca"/>
   <g fill="#000">
     <use href="#g0" x="20" y="33"/>
     <use href="#g1" x="28.7" y="33"/>
@@ -16,8 +16,8 @@
   <rect x="12" y="57" width="35" height="40" fill="#efefef"/>
   <rect x="12" y="57" width="35" height="2" fill="#cacaca"/>
   <rect x="12" y="95" width="35" height="2" fill="#212121"/>
-  <path d="M45 59v38h2v-40Z" fill="#212121"/>
-  <path d="M12 57v40l2-2v-38Z" fill="#cacaca"/>
+  <path d="M47 57l-2 2v38h2Z" fill="#212121"/>
+  <path d="M12 97l2-2v-38h-2Z" fill="#cacaca"/>
   <g fill="#000">
     <use href="#g7" x="20" y="81.5"/>
     <use href="#g3" x="27.34" y="81.5"/>
@@ -28,8 +28,8 @@
   <g opacity=".302">
     <rect x="12" y="109" width="59" height="2" fill="#cacaca"/>
     <rect x="12" y="140" width="59" height="2" fill="#212121"/>
-    <path d="M69 111v31h2v-33Z" fill="#212121"/>
-    <path d="M12 109v33l2-2v-31Z" fill="#cacaca"/>
+    <path d="M71 109l-2 2v31h2Z" fill="#212121"/>
+    <path d="M12 142l2-2v-31h-2Z" fill="#cacaca"/>
   </g>
   <g fill="#101010" fill-opacity=".302">
     <use href="#g0" x="20" y="130"/>

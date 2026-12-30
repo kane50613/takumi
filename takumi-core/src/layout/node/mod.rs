@@ -239,31 +239,37 @@ pub struct ImageData {
   pub height: Option<f32>,
 }
 
+impl From<ImageSourceInput> for ImageData {
+  fn from(src: ImageSourceInput) -> Self {
+    Self {
+      src,
+      width: None,
+      height: None,
+    }
+  }
+}
+
 impl From<&str> for ImageData {
   fn from(src: &str) -> Self {
-    Self::from((src, None, None))
+    Self::from(Arc::<str>::from(src))
   }
 }
 
 impl From<String> for ImageData {
   fn from(src: String) -> Self {
-    Self::from((src, None, None))
+    Self::from(Arc::<str>::from(src))
   }
 }
 
 impl From<Arc<str>> for ImageData {
   fn from(src: Arc<str>) -> Self {
-    Self::from((src, None, None))
+    ImageSourceInput::from_src(src).into()
   }
 }
 
 impl From<Vec<u8>> for ImageData {
   fn from(data: Vec<u8>) -> Self {
-    Self {
-      src: ImageSourceInput::Buffer(data),
-      width: None,
-      height: None,
-    }
+    ImageSourceInput::Buffer(data).into()
   }
 }
 
@@ -275,11 +281,7 @@ impl From<&[u8]> for ImageData {
 
 impl From<ImageSource> for ImageData {
   fn from(source: ImageSource) -> Self {
-    Self {
-      src: ImageSourceInput::Loaded(source),
-      width: None,
-      height: None,
-    }
+    ImageSourceInput::Loaded(source).into()
   }
 }
 
@@ -289,60 +291,24 @@ impl From<ImageBuffer> for ImageData {
   }
 }
 
-impl From<(&str, u32, u32)> for ImageData {
-  fn from((src, width, height): (&str, u32, u32)) -> Self {
+impl<S: Into<Arc<str>>> From<(S, u32, u32)> for ImageData {
+  fn from((src, width, height): (S, u32, u32)) -> Self {
     Self::from((src, width as f32, height as f32))
   }
 }
 
-impl From<(String, u32, u32)> for ImageData {
-  fn from((src, width, height): (String, u32, u32)) -> Self {
-    Self::from((src, width as f32, height as f32))
-  }
-}
-
-impl From<(Arc<str>, u32, u32)> for ImageData {
-  fn from((src, width, height): (Arc<str>, u32, u32)) -> Self {
-    Self::from((src, width as f32, height as f32))
-  }
-}
-
-impl From<(&str, f32, f32)> for ImageData {
-  fn from((src, width, height): (&str, f32, f32)) -> Self {
+impl<S: Into<Arc<str>>> From<(S, f32, f32)> for ImageData {
+  fn from((src, width, height): (S, f32, f32)) -> Self {
     Self::from((src, Some(width), Some(height)))
   }
 }
 
-impl From<(String, f32, f32)> for ImageData {
-  fn from((src, width, height): (String, f32, f32)) -> Self {
-    Self::from((src, Some(width), Some(height)))
-  }
-}
-
-impl From<(Arc<str>, f32, f32)> for ImageData {
-  fn from((src, width, height): (Arc<str>, f32, f32)) -> Self {
-    Self::from((src, Some(width), Some(height)))
-  }
-}
-
-impl From<(&str, Option<f32>, Option<f32>)> for ImageData {
-  fn from((src, width, height): (&str, Option<f32>, Option<f32>)) -> Self {
-    Self::from((Arc::from(src), width, height))
-  }
-}
-
-impl From<(String, Option<f32>, Option<f32>)> for ImageData {
-  fn from((src, width, height): (String, Option<f32>, Option<f32>)) -> Self {
-    Self::from((Arc::from(src), width, height))
-  }
-}
-
-impl From<(Arc<str>, Option<f32>, Option<f32>)> for ImageData {
-  fn from((src, width, height): (Arc<str>, Option<f32>, Option<f32>)) -> Self {
+impl<S: Into<Arc<str>>> From<(S, Option<f32>, Option<f32>)> for ImageData {
+  fn from((src, width, height): (S, Option<f32>, Option<f32>)) -> Self {
     Self {
-      src: ImageSourceInput::from_src(src),
       width,
       height,
+      ..Self::from(src.into())
     }
   }
 }
@@ -596,126 +562,102 @@ impl Node {
       NodeKind::Container { .. } => "div",
     });
 
-    let escape_attr = |s: &str| s.replace('&', "&amp;").replace('"', "&quot;");
+    let escape = |text: &str| text.replace('&', "&amp;").replace('"', "&quot;");
+    let metadata = &self.metadata;
+    let mut html = format!("<{tag}");
+    let mut attribute = |name: &str, value: &str| {
+      html.extend([" ", name, "=\"", &escape(value), "\""]);
+    };
+    let has_lang = metadata
+      .attributes
+      .iter()
+      .flatten()
+      .any(|(name, _)| &**name == "lang");
+    let lang = metadata.lang.as_ref().filter(|_| !has_lang);
 
-    let mut attrs = Vec::new();
-    if let Some(id) = &self.metadata.id {
-      attrs.push(format!("id=\"{}\"", escape_attr(id)));
+    for (name, value) in [
+      ("id", metadata.id.as_deref()),
+      ("class", metadata.class_name.as_deref()),
+      ("dir", metadata.dir.map(Direction::as_str)),
+      ("lang", lang.map(Lang::as_str)),
+    ] {
+      if let Some(value) = value {
+        attribute(name, value);
+      }
     }
-    if let Some(class_name) = &self.metadata.class_name {
-      attrs.push(format!("class=\"{}\"", escape_attr(class_name)));
+
+    let (src, width, height) = match &self.kind {
+      NodeKind::Image(image) => (Some(&image.src), image.width, image.height),
+      _ => (None, None, None),
+    };
+
+    for (name, value) in metadata.attributes.iter().flatten() {
+      // An image's own width and height win over an attribute of the same name.
+      let is_image_size = match &**name {
+        "width" => width.is_some(),
+        "height" => height.is_some(),
+        _ => false,
+      };
+
+      if !is_image_size {
+        attribute(name, value);
+      }
     }
-    if let Some(dir) = self.metadata.dir {
-      attrs.push(format!("dir=\"{}\"", dir.as_str()));
+    if let Some(ImageSourceInput::Url(url)) = src {
+      attribute("src", url);
     }
-    if let Some(lang) = &self.metadata.lang
-      && !self
-        .metadata
-        .attributes
-        .iter()
-        .flatten()
-        .any(|(name, _)| name.as_ref() == "lang")
+    for (name, size) in [("width", width), ("height", height)] {
+      if let Some(size) = size {
+        // Adding zero writes a negative zero as `0`.
+        attribute(name, &(size + 0.0).to_string());
+      }
+    }
+
+    // Each property once, where the inline style overwrites the preset.
+    let mut declarations: Vec<String> = Vec::new();
+    for declaration in [&metadata.preset, &metadata.style]
+      .into_iter()
+      .flatten()
+      .flat_map(|style| style.declarations.iter())
     {
-      attrs.push(format!("lang=\"{}\"", escape_attr(lang.as_str())));
-    }
-    let image = match &self.kind {
-      NodeKind::Image(image) => Some(image),
-      _ => None,
-    };
+      let mut css = String::new();
 
-    if let Some(attributes) = &self.metadata.attributes {
-      for (k, v) in attributes.iter() {
-        // An image's own width and height win over an attribute of the same name.
-        let is_image_size = image.is_some_and(|image| match k.as_ref() {
-          "width" => image.width.is_some(),
-          "height" => image.height.is_some(),
-          _ => false,
-        });
+      if declaration.to_css(&mut css).is_err() || css.is_empty() {
+        continue;
+      }
 
-        if !is_image_size {
-          attrs.push(format!("{}=\"{}\"", k, escape_attr(v)));
-        }
+      let property = |css: &str| css.split(':').next().map(str::to_owned);
+
+      match declarations
+        .iter_mut()
+        .find(|kept| property(kept) == property(&css))
+      {
+        Some(kept) => *kept = css,
+        None => declarations.push(css),
       }
     }
-
-    if let Some(image) = image {
-      if let ImageSourceInput::Url(url) = &image.src {
-        attrs.push(format!("src=\"{}\"", escape_attr(url)));
-      }
-      // Adding zero writes a negative zero as `0`.
-      if let Some(width) = image.width {
-        attrs.push(format!("width=\"{}\"", width + 0.0));
-      }
-      if let Some(height) = image.height {
-        attrs.push(format!("height=\"{}\"", height + 0.0));
-      }
+    if !declarations.is_empty() {
+      attribute("style", &declarations.join(" "));
     }
-
-    // Each entry is (prefix_len, css_string) where css_string[..prefix_len] is the property name.
-    // Inline overwrites preset for the same property — no extra key allocation needed.
-    let mut inline_styles: Vec<(usize, String)> = Vec::new();
-    let mut push_decl = |decl: &StyleDeclaration| {
-      let mut buf = String::new();
-      if decl.to_css(&mut buf).is_ok() && !buf.is_empty() {
-        let prop_len = buf.find(':').unwrap_or(buf.len());
-        if let Some(pos) = inline_styles
-          .iter()
-          .position(|(len, s)| s.get(..*len) == buf.get(..prop_len))
-        {
-          inline_styles[pos].1 = buf;
-        } else {
-          inline_styles.push((prop_len, buf));
-        }
-      }
-    };
-    if let Some(preset) = &self.metadata.preset {
-      for decl in preset.declarations.iter() {
-        push_decl(decl);
-      }
-    }
-    if let Some(style) = &self.metadata.style {
-      for decl in style.declarations.iter() {
-        push_decl(decl);
-      }
-    }
-
-    if !inline_styles.is_empty() {
-      let joined = inline_styles
-        .iter()
-        .map(|(_, css)| css.as_str())
-        .collect::<Vec<_>>()
-        .join(" ");
-      attrs.push(format!("style=\"{}\"", escape_attr(&joined)));
-    }
-
-    let attrs_str = if attrs.is_empty() {
-      "".to_string()
-    } else {
-      format!(" {}", attrs.join(" "))
-    };
 
     match &self.kind {
+      NodeKind::Image(_) => return html + " />",
       NodeKind::Text(text) => {
-        let escaped = text
-          .text
-          .replace('&', "&amp;")
-          .replace('<', "&lt;")
-          .replace('>', "&gt;")
-          .replace('"', "&quot;")
-          .replace('\'', "&#x27;");
-        format!("<{}{}>{}</{}>", tag, attrs_str, escaped, tag)
-      }
-      NodeKind::Image(_) => {
-        format!("<{}{} />", tag, attrs_str)
+        html.push('>');
+        html.push_str(
+          &escape(&text.text)
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+            .replace('\'', "&#x27;"),
+        );
       }
       NodeKind::Container { children } => {
-        let mut children_html = String::new();
-        for child in children {
-          children_html.push_str(&child.to_html());
-        }
-        format!("<{}{}>{}</{}>", tag, attrs_str, children_html, tag)
+        html.push('>');
+        html.extend(children.iter().map(Node::to_html));
       }
     }
+    html.extend(["</", tag, ">"]);
+    html
   }
 
   /// A `th` preset's `text-align: center` as Blink's `-internal-center`, which gives way to a
@@ -786,51 +728,7 @@ impl Node {
   pub(crate) fn natural_size(&self, context: &BoxStyle) -> NaturalSize {
     match &self.kind {
       NodeKind::Image(image) => image.natural_size(context),
-      NodeKind::Container { .. } | NodeKind::Text(_) => NaturalSize::default(),
-    }
-  }
-
-  /// Collects resource URLs referenced by this node tree.
-  fn metadata_image_urls<'a>(&'a self, urls: &mut Xxh3HashSet<&'a str>) {
-    if self.is_element(HtmlTag::Img) || self.is_element(HtmlTag::Source) {
-      urls.extend(self.srcset_urls());
-    }
-
-    match &self.kind {
-      NodeKind::Container { children } => {
-        for child in children {
-          child.metadata_image_urls(urls);
-        }
-      }
-      NodeKind::Image(image) => {
-        if let Some(url) = image.url() {
-          urls.insert(url);
-        }
-      }
-      NodeKind::Text(_) => {}
-    }
-  }
-
-  /// Collects resource URLs referenced by this node tree's styles.
-  fn style_image_urls<'a>(&'a self, urls: &mut Xxh3HashSet<&'a str>) {
-    if let Some(preset) = self.metadata.preset.as_ref() {
-      urls.extend(preset.image_urls());
-    }
-
-    if let Some(author_tw) = self.metadata.tw.as_ref() {
-      urls.extend(author_tw.image_urls(Viewport::default(), &Default::default()));
-    }
-
-    if let Some(inline) = self.metadata.style.as_ref() {
-      urls.extend(inline.image_urls());
-    }
-
-    let Some(children) = self.children() else {
-      return;
-    };
-
-    for child in children {
-      child.style_image_urls(urls);
+      _ => NaturalSize::default(),
     }
   }
 
@@ -838,8 +736,23 @@ impl Node {
   /// [`RenderNeeds::images`](crate::layout::needs::RenderNeeds::images) lists those one render draws.
   pub fn image_urls(&self) -> impl Iterator<Item = &str> {
     let mut urls = Xxh3HashSet::default();
-    self.metadata_image_urls(&mut urls);
-    self.style_image_urls(&mut urls);
+
+    for node in self.subtree() {
+      let metadata = &node.metadata;
+
+      if matches!(node.html_tag(), Some(HtmlTag::Img | HtmlTag::Source)) {
+        urls.extend(node.srcset_urls());
+      }
+      if let NodeKind::Image(image) = &node.kind {
+        urls.extend(image.url());
+      }
+      for style in [&metadata.preset, &metadata.style].into_iter().flatten() {
+        urls.extend(style.image_urls());
+      }
+      if let Some(tw) = &metadata.tw {
+        urls.extend(tw.image_urls(Viewport::default(), &Default::default()));
+      }
+    }
 
     urls.into_iter()
   }
@@ -1118,7 +1031,7 @@ mod tests {
   }
 
   #[test]
-  fn style_image_urls_reads_every_style_of_the_subtree() {
+  fn image_urls_read_every_style_of_the_subtree() {
     let background = |url: &str| {
       Style::default().with(StyleDeclaration::background_image(Some(
         [BackgroundImage::Url(url.into())].into(),
@@ -1141,11 +1054,7 @@ mod tests {
         &["/icon.png", "/marker.svg"],
       ),
     ] {
-      let mut urls = Xxh3HashSet::default();
-
-      node.style_image_urls(&mut urls);
-
-      let mut urls: Vec<_> = urls.into_iter().collect();
+      let mut urls: Vec<_> = node.image_urls().collect();
 
       urls.sort_unstable();
       assert_eq!(urls, expected);

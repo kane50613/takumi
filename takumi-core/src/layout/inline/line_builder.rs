@@ -20,7 +20,7 @@ use crate::{
   context::BoxStyle,
   fonts::{
     font_height::{FontHeight, calculate_leading_space},
-    shaping::shape_result_view::ShapeResultView,
+    shaping::shape_result::ShapeResult,
   },
   layout::{
     constraint_space::ConstraintSpace,
@@ -320,7 +320,7 @@ impl<'s, 'a, 'c> LineBuilder<'s, 'a, 'c> {
     item: &'a InlineItem<'c>,
     item_result: &InlineItemResult<'a, 'c>,
     inline_size: LayoutUnit,
-    generated: Option<(Rc<ShapeResultView>, String)>,
+    generated: Option<(Rc<ShapeResult>, String)>,
   ) {
     let base_level = self.line_info.base_direction.bidi_level();
     let bidi_level = if generated.is_none() && item_result.has_only_bidi_trailing_spaces {
@@ -330,7 +330,7 @@ impl<'s, 'a, 'c> LineBuilder<'s, 'a, 'c> {
     };
     let (shape_result, range, generated) = match generated {
       Some((shape_result, text)) => {
-        let range = shape_result.start_index() as usize..shape_result.end_index() as usize;
+        let range = shape_result.range.clone();
 
         (Some(shape_result), range, Some(text))
       }
@@ -446,7 +446,7 @@ impl<'s, 'a, 'c> LineBuilder<'s, 'a, 'c> {
         inline_size *= scale;
       }
 
-      let shape_result = Rc::new(ShapeResultView::create_from_result(&hyphen.shape_result));
+      let shape_result = Rc::clone(&hyphen.shape_result);
 
       self.add_text(
         item,

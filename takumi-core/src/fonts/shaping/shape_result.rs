@@ -1,1264 +1,887 @@
-//! Blink's [`ShapeResult`](https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/platform/fonts/shaping/shape_result.cc).
+//! Blink's [`ShapeResult`](https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/platform/fonts/shaping/shape_result.cc)
+//! and `ShapeResultView`, as one type.
 
-use std::{cell::OnceCell, rc::Rc};
+use std::{iter::once, mem::replace, ops::Range, ptr, rc::Rc, slice};
 
-use harfrust::{Buffer, Direction as HbDirection, GlyphInfo, Script as HbScript};
+use harfrust::{GlyphInfo, GlyphPosition, Script};
+use smallvec::SmallVec;
 
-use super::{
-  glyph_data::{GlyphOffset, HarfBuzzRunGlyphData, SafeToBreak},
-  shape_result_run::{AdjustMidCluster, BreakGlyphsOption, GlyphIndexResult, ShapeResultRun},
-  shape_result_spacing::ShapeResultSpacing,
-};
+use super::shape_result_spacing::ShapeResultSpacing;
 use crate::{
   fonts::{font::Font, simple_font_data::SimpleFontData},
-  layout_unit::{FixedPoint, InlineLayoutUnit, LayoutUnit, TextRunLayoutUnit},
+  geometry::Point,
+  layout_unit::{InlineLayoutUnit, LayoutUnit, TextRunLayoutUnit},
   style::{Direction as TextDirection, SizingContext, TabSize, TextJustify},
 };
 
-/// Blink's `ShapeResultCharacterData`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-struct ShapeResultCharacterData {
-  pub(crate) x_position: LayoutUnit,
-  pub(crate) is_cluster_base: bool,
-  pub(crate) safe_to_break_before: bool,
+/// A glyph, and the character it is for.
+#[derive(Debug, Clone, Copy, Default)]
+struct Glyph {
+  /// The advances of the glyphs before it in its run, in logical order.
+  position: InlineLayoutUnit,
+  /// Where its cluster starts in the text.
+  character: u32,
+  id: u16,
+  /// Whether a line may break before it without shaping again.
+  is_safe_to_break_before: bool,
 }
 
-impl ShapeResultCharacterData {
-  /// Blink's `SetCachedData`.
-  fn set_cached_data(
-    &mut self,
-    x_position: LayoutUnit,
-    is_cluster_base: bool,
-    safe_to_break_before: bool,
-  ) {
-    self.x_position = x_position;
-    self.is_cluster_base = is_cluster_base;
-    self.safe_to_break_before = safe_to_break_before;
+/// Glyphs in logical order, then one with the position they end at.
+#[derive(Debug)]
+struct RunGlyphs {
+  font: Option<Rc<SimpleFontData>>,
+  script: Script,
+  glyphs: Vec<Glyph>,
+  /// How far each glyph moves from its position, or nothing when none does.
+  offsets: Vec<Point<f32>>,
+}
+
+/// Neighbouring glyphs of one font.
+#[derive(Debug, Clone)]
+struct Run {
+  shared: Rc<RunGlyphs>,
+  range: Range<usize>,
+  /// What a glyph's position in the run adds to for its position in the shape.
+  origin: InlineLayoutUnit,
+}
+
+impl Run {
+  /// A run of `glyphs`, each with its advance for its position.
+  fn new(
+    font: Option<Rc<SimpleFontData>>,
+    script: Script,
+    mut glyphs: Vec<Glyph>,
+    offsets: Vec<Point<f32>>,
+  ) -> Self {
+    let range = 0..glyphs.len();
+    let mut position = InlineLayoutUnit::ZERO;
+
+    glyphs.push(Glyph::default());
+
+    for glyph in &mut glyphs {
+      let advance = replace(&mut glyph.position, position);
+
+      position += advance;
+    }
+
+    Self {
+      shared: Rc::new(RunGlyphs {
+        font,
+        script,
+        glyphs,
+        offsets,
+      }),
+      range,
+      origin: InlineLayoutUnit::ZERO,
+    }
+  }
+
+  fn glyphs(&self) -> &[Glyph] {
+    &self.shared.glyphs[self.range.clone()]
+  }
+
+  /// The glyphs, each with its advance for its position.
+  fn advances(&self) -> Vec<Glyph> {
+    self.shared.glyphs[self.range.start..=self.range.end]
+      .windows(2)
+      .map(|pair| Glyph {
+        position: pair[1].position - pair[0].position,
+        ..pair[0]
+      })
+      .collect()
+  }
+
+  fn first_character(&self) -> u32 {
+    self.glyphs()[0].character
+  }
+
+  fn end(&self) -> InlineLayoutUnit {
+    self.origin + self.shared.glyphs[self.range.end].position
+  }
+
+  /// How many glyphs are for characters before `character`.
+  fn glyphs_before(&self, character: usize) -> usize {
+    self
+      .glyphs()
+      .partition_point(|glyph| (glyph.character as usize) < character)
   }
 }
 
-/// Blink's `ShapeResult::ShapeRange`.
-pub(crate) struct ShapeRange<'a> {
-  pub(crate) start: u32,
-  pub(crate) end: u32,
-  pub(crate) target: &'a mut ShapeResult,
+/// The indices below `length` from left to right.
+fn visual_order(length: usize, is_rtl: bool) -> impl Iterator<Item = usize> {
+  (0..length).map(move |index| if is_rtl { length - 1 - index } else { index })
 }
 
-/// Blink's `ShapeResult`.
+/// A shaped range of a text. A slice shares its glyphs.
 #[derive(Debug, Clone)]
 pub(crate) struct ShapeResult {
-  /// Positions and the width summed from the same fixed-point advances. Before a
-  /// line needs positions, its width is the sum of the runs' floating-point widths.
-  position_data: OnceCell<(Box<[ShapeResultCharacterData]>, f32)>,
-  /// Runs in visual order.
-  pub(crate) runs: Vec<ShapeResultRun>,
-  run_width: f32,
-  pub(crate) start_index: u32,
-  pub(crate) num_characters: u32,
+  pub(crate) range: Range<usize>,
   pub(crate) direction: TextDirection,
-  pub(crate) has_vertical_offsets: bool,
-  is_applied_spacing: bool,
+  /// In logical order, none empty.
+  runs: SmallVec<[Run; 1]>,
 }
 
 impl ShapeResult {
-  pub(crate) fn new(start_index: u32, num_characters: u32, direction: TextDirection) -> Self {
+  pub(crate) fn new(range: Range<usize>, direction: TextDirection) -> Self {
     Self {
-      position_data: OnceCell::new(),
-      runs: Vec::new(),
-      run_width: 0.0,
-      start_index,
-      num_characters,
+      range,
       direction,
-      has_vertical_offsets: false,
-      is_applied_spacing: false,
+      runs: SmallVec::new(),
     }
   }
 
-  /// A result made of `runs`, for `ShapeResultView::create_shape_result`.
-  pub(super) fn from_runs(
-    start_index: u32,
-    num_characters: u32,
+  /// Space glyphs, each with the offset of its character and its width.
+  pub(crate) fn of_spaces(
+    font: Option<Rc<SimpleFontData>>,
     direction: TextDirection,
-    runs: Vec<ShapeResultRun>,
-    width: f32,
-    has_vertical_offsets: bool,
+    range: Range<usize>,
+    spaces: impl IntoIterator<Item = (usize, f32)>,
   ) -> Self {
-    Self {
-      runs,
-      run_width: width,
-      has_vertical_offsets,
-      ..Self::new(start_index, num_characters, direction)
-    }
+    let id = font.as_ref().map_or(0, |font| font.space_glyph);
+    let glyphs = spaces
+      .into_iter()
+      .map(|(character, width)| Glyph {
+        position: TextRunLayoutUnit::from_float_round(width).into(),
+        character: character as u32,
+        id,
+        is_safe_to_break_before: true,
+      })
+      .collect();
+    let mut result = Self::new(range, direction);
+
+    result.insert(Run::new(font, Script::COMMON, glyphs, Vec::new()));
+    result
   }
 
-  /// Blink's `CreateForTabulationCharacters`: space glyphs to each tab stop, the first reaching
-  /// the stop after `position`.
-  pub(crate) fn create_for_tabulation_characters(
+  /// Tabs up to the tab stops after `position`.
+  pub(crate) fn of_tabs(
     font: &Font,
     direction: TextDirection,
     tab_size: &TabSize,
     sizing: &SizingContext,
     position: f32,
-    start_index: u32,
-    length: u32,
+    range: Range<usize>,
   ) -> Self {
-    debug_assert!(length > 0);
-
     let font_data = font.primary_font_for_tab_size();
-    let space_glyph = font_data
-      .as_ref()
-      .map_or(0, |font_data| font_data.space_glyph);
-    let hb_direction = match direction {
-      TextDirection::Ltr => HbDirection::LeftToRight,
-      TextDirection::Rtl => HbDirection::RightToLeft,
-    };
-    let mut result = Self::new(start_index, length, direction);
-    let mut advance = TextRunLayoutUnit::from_float_round(font.tab_width(
-      font_data.as_deref(),
-      tab_size,
-      sizing,
-      Some(position),
-    ));
-    let mut remaining = length;
-    let mut run_start = start_index;
+    let mut position = Some(position);
+    let tabs = range.clone().map(|character| {
+      let width = font.tab_width(font_data.as_deref(), tab_size, sizing, position.take());
 
-    while remaining > 0 {
-      let run_length = remaining.min(HarfBuzzRunGlyphData::MAX_GLYPHS);
-      let mut run = ShapeResultRun::new(
-        font_data.clone(),
-        hb_direction,
-        HbScript::COMMON,
-        run_start,
-        run_length,
-        run_length,
-      );
-      let mut run_width = InlineLayoutUnit::ZERO;
+      (character, width)
+    });
 
-      for (i, glyph) in run.glyph_data.glyphs_mut().iter_mut().enumerate() {
-        // Tabs after the first take the whole tab width.
-        if i == 1 {
-          advance = TextRunLayoutUnit::from_float_round(font.tab_width(
-            font_data.as_deref(),
-            tab_size,
-            sizing,
-            None,
-          ));
-        }
-
-        let index = match direction {
-          TextDirection::Ltr => i as u32,
-          TextDirection::Rtl => remaining - 1 - i as u32,
-        };
-
-        *glyph = HarfBuzzRunGlyphData::new(space_glyph, index, SafeToBreak::Safe, advance);
-        run_width += advance.into();
-      }
-
-      run.width = run_width.to_float();
-      result.run_width += run.width;
-      result.runs.push(run);
-      remaining -= run_length;
-      run_start += run_length;
-    }
-
-    result
+    Self::of_spaces(font_data.clone(), direction, range, tabs)
   }
 
-  /// Blink's `CreateForSpaces`: space glyphs `width` wide in all, one per character of `text`
-  /// where Blink has one per UTF-16 code unit.
-  pub(crate) fn create_for_spaces(
-    font: &Font,
-    direction: TextDirection,
-    start_index: u32,
-    text: &str,
-    width: f32,
-  ) -> Self {
-    let offsets = text
-      .char_indices()
-      .map(|(offset, _)| offset as u32)
+  /// Adds the glyphs `font` shaped, in visual order as the shaper leaves them.
+  pub(crate) fn insert_shaped(
+    &mut self,
+    font: &Rc<SimpleFontData>,
+    script: Script,
+    infos: &[GlyphInfo],
+    positions: &[GlyphPosition],
+  ) {
+    let mut previous = None;
+    // One more for the end of the run.
+    let mut glyphs = Vec::with_capacity(infos.len() + 1);
+
+    glyphs.extend(visual_order(infos.len(), self.is_rtl()).map(|index| {
+      let (info, position) = (&infos[index], &positions[index]);
+      let is_safe_to_break_before = previous
+        .replace(info.cluster)
+        .is_none_or(|previous| previous != info.cluster && !info.unsafe_to_break());
+
+      Glyph {
+        position: TextRunLayoutUnit::from_raw_value(position.x_advance).into(),
+        character: info.cluster,
+        id: info.glyph_id as u16,
+        is_safe_to_break_before,
+      }
+    }));
+
+    let has_offsets = positions
+      .iter()
+      .any(|position| (position.x_offset, position.y_offset) != (0, 0));
+    let offsets = visual_order(if has_offsets { infos.len() } else { 0 }, self.is_rtl())
+      .map(|index| {
+        let position = &positions[index];
+
+        Point::new(
+          position.x_offset as f32 / 65536.0,
+          -position.y_offset as f32 / 65536.0,
+        )
+      })
       .collect();
 
-    Self::create_for_space_glyphs(font, direction, start_index, text, width, offsets)
+    self.insert(Run::new(Some(Rc::clone(font)), script, glyphs, offsets));
   }
 
-  /// One space glyph `width` wide standing for the whole of `text`, a single typographic character
-  /// that letter spacing follows once.
-  pub(crate) fn create_for_cluster(
-    font: &Font,
-    direction: TextDirection,
-    start_index: u32,
-    text: &str,
-    width: f32,
-  ) -> Self {
-    Self::create_for_space_glyphs(font, direction, start_index, text, width, vec![0])
-  }
-
-  /// Space glyphs `width` wide in all, the first carrying the width, one starting at each of
-  /// `offsets` into `text`.
-  fn create_for_space_glyphs(
-    font: &Font,
-    direction: TextDirection,
-    start_index: u32,
-    text: &str,
-    width: f32,
-    offsets: Vec<u32>,
-  ) -> Self {
-    debug_assert!(!text.is_empty());
-
-    let font_data = font.primary_font();
-    let space_glyph = font_data
-      .as_ref()
-      .map_or(0, |font_data| font_data.space_glyph);
-    let hb_direction = match direction {
-      TextDirection::Ltr => HbDirection::LeftToRight,
-      TextDirection::Rtl => HbDirection::RightToLeft,
-    };
-    let mut result = Self::new(start_index, text.len() as u32, direction);
-    let mut run = ShapeResultRun::new(
-      font_data,
-      hb_direction,
-      HbScript::COMMON,
-      start_index,
-      offsets.len() as u32,
-      text.len() as u32,
-    );
-    let mut glyph_width = TextRunLayoutUnit::from_float_round(width);
-
-    for (i, glyph) in run.glyph_data.glyphs_mut().iter_mut().enumerate() {
-      let index = match direction {
-        TextDirection::Ltr => offsets[i],
-        TextDirection::Rtl => offsets[offsets.len() - 1 - i],
-      };
-
-      *glyph = HarfBuzzRunGlyphData::new(space_glyph, index, SafeToBreak::Safe, glyph_width);
-      glyph_width = TextRunLayoutUnit::ZERO;
+  fn insert(&mut self, run: Run) {
+    if run.range.is_empty() {
+      return;
     }
 
-    run.width = width;
-    result.run_width = width;
-    result.runs.push(run);
-    result
+    let character = run.first_character();
+    let index = self
+      .runs
+      .partition_point(|run| run.first_character() < character);
+
+    self.runs.insert(index, run);
+    self.place_runs(index);
   }
 
-  /// Blink's `CreateEmpty`.
-  pub(crate) fn create_empty(other: &Self) -> Self {
-    Self::new(0, 0, other.direction)
+  /// Sets where the runs from `index` on start.
+  fn place_runs(&mut self, index: usize) {
+    let (placed, runs) = self.runs.split_at_mut(index);
+    let mut position = placed.last().map_or(InlineLayoutUnit::ZERO, Run::end);
+
+    for run in runs {
+      run.origin = position - run.glyphs()[0].position;
+      position = run.end();
+    }
+  }
+
+  fn end_position(&self) -> InlineLayoutUnit {
+    self.runs.last().map_or(InlineLayoutUnit::ZERO, Run::end)
   }
 
   pub(crate) fn width(&self) -> f32 {
-    self
-      .position_data
-      .get()
-      .map_or(self.run_width, |data| data.1)
+    self.end_position().to_float()
   }
 
-  /// Blink's `SnappedWidth`.
+  /// The width in whole layout units.
   pub(crate) fn snapped_width(&self) -> LayoutUnit {
     LayoutUnit::from_float_ceil(self.width())
-  }
-
-  #[cfg(test)]
-  /// Blink's `NumGlyphs`.
-  pub(crate) fn num_glyphs(&self) -> u32 {
-    self.runs.iter().map(ShapeResultRun::num_glyphs).sum()
-  }
-
-  /// The fonts used by the runs of this result, in visual order.
-  pub(crate) fn run_fonts(&self) -> impl Iterator<Item = &SimpleFontData> {
-    self.runs.iter().filter_map(|run| run.font_data.as_deref())
-  }
-
-  /// Blink's `HasFallbackFonts`.
-  pub(crate) fn has_fallback_fonts(&self, primary_font: &Rc<SimpleFontData>) -> bool {
-    self.runs.iter().any(|run| {
-      run
-        .font_data
-        .as_ref()
-        .is_none_or(|font| !Rc::ptr_eq(font, primary_font))
-    })
-  }
-
-  pub(crate) fn end_index(&self) -> u32 {
-    self.start_index + self.num_characters
-  }
-
-  pub(crate) fn is_ltr(&self) -> bool {
-    self.direction == TextDirection::Ltr
   }
 
   pub(crate) fn is_rtl(&self) -> bool {
     self.direction == TextDirection::Rtl
   }
 
-  /// Blink's `IsStartSafeToBreak`.
-  pub(crate) fn is_start_safe_to_break(&self) -> bool {
-    let run = if self.is_ltr() {
-      self.runs.first()
-    } else {
-      self.runs.last()
-    };
-    let Some(run) = run else {
-      return false;
-    };
-    let glyph = if self.is_ltr() {
-      run.glyph_data.glyphs().first()
-    } else {
-      run.glyph_data.glyphs().last()
-    };
+  /// Each run's font.
+  pub(crate) fn run_fonts(&self) -> impl Iterator<Item = &SimpleFontData> {
+    self
+      .runs
+      .iter()
+      .filter_map(|run| run.shared.font.as_deref())
+  }
 
-    glyph.is_some_and(|glyph| {
-      glyph.is_safe_to_break_before()
-        && self.start_index == run.start_index + u32::from(glyph.character_index)
+  pub(crate) fn has_fallback_fonts(&self, primary_font: &SimpleFontData) -> bool {
+    self.runs.iter().any(|run| {
+      run
+        .shared
+        .font
+        .as_deref()
+        .is_none_or(|font| !ptr::eq(font, primary_font))
     })
   }
 
-  /// Blink's `NextSafeToBreakOffset`.
-  pub(crate) fn next_safe_to_break_offset(&self, index: u32) -> u32 {
-    for (position, run) in self.runs.iter().enumerate() {
-      let run_start = run.start_index;
-
-      if index >= run_start {
-        let offset = index - run_start;
-
-        if offset < run.num_characters {
-          return run.next_safe_to_break_offset(offset) + run_start;
-        }
-
-        if self.is_rtl() {
-          if position == 0 {
-            return run_start + run.num_characters;
-          }
-
-          return self.runs[position - 1].start_index;
-        }
-      } else if self.is_ltr() {
-        return run_start;
-      }
-    }
-
-    self.end_index()
+  /// The run holding `offset`, or the nearest one.
+  fn run_at(&self, offset: usize) -> usize {
+    self
+      .runs
+      .partition_point(|run| run.first_character() as usize <= offset)
+      .saturating_sub(1)
   }
 
-  /// Blink's `PreviousSafeToBreakOffset`.
-  pub(crate) fn previous_safe_to_break_offset(&self, index: u32) -> u32 {
-    for (position, run) in self.runs.iter().enumerate().rev() {
-      let run_start = run.start_index;
-
-      if index >= run_start {
-        let offset = index - run_start;
-
-        if offset <= run.num_characters {
-          return run.previous_safe_to_break_offset(offset) + run_start;
-        }
-
-        if self.is_ltr() {
-          return run_start + run.num_characters;
-        }
-      } else if self.is_rtl() {
-        if position == self.runs.len() - 1 {
-          return run.start_index;
-        }
-
-        let previous_run = &self.runs[position + 1];
-
-        return previous_run.start_index + previous_run.num_characters;
-      }
+  /// How far the cluster holding `offset` starts from the start of the text.
+  pub(crate) fn position(&self, offset: usize) -> LayoutUnit {
+    if offset >= self.range.end {
+      return self.snapped_width();
     }
 
-    self.start_index
-  }
-
-  /// Blink's `OffsetForPosition` with a `GlyphIndexResult`.
-  fn offset_for_position_result(
-    &self,
-    target_x: f32,
-    break_glyphs: BreakGlyphsOption,
-  ) -> GlyphIndexResult {
-    let mut result = GlyphIndexResult::default();
-
-    if target_x <= 0.0 {
-      if self.is_rtl() {
-        result.left_character_index = self.num_characters;
-        result.right_character_index = self.num_characters;
-      }
-
-      return result;
-    }
-
-    let mut characters_so_far = if self.is_rtl() {
-      self.num_characters
-    } else {
-      0
+    let Some(run) = self.runs.get(self.run_at(offset)) else {
+      return LayoutUnit::ZERO;
     };
-    let mut current_x = 0.0;
+    let glyphs = run.glyphs();
+    let mut index = run.glyphs_before(offset + 1).saturating_sub(1);
 
-    for run in &self.runs {
-      if self.is_rtl() {
-        characters_so_far -= run.num_characters;
-      }
-
-      let offset_for_run = target_x - current_x;
-
-      if offset_for_run >= 0.0 && offset_for_run < run.width {
-        result = run.character_index_for_x_position(offset_for_run, break_glyphs);
-        result.left_character_index += characters_so_far;
-        result.right_character_index += characters_so_far;
-        result.origin_x += current_x;
-
-        return result;
-      }
-
-      if self.is_ltr() {
-        characters_so_far += run.num_characters;
-      }
-
-      current_x += run.width;
+    while index > 0 && glyphs[index - 1].character == glyphs[index].character {
+      index -= 1;
     }
 
-    if self.is_rtl() {
-      result.left_character_index = 0;
-      result.right_character_index = 0;
-    } else {
-      result.left_character_index += characters_so_far;
-      result.right_character_index += characters_so_far;
+    (run.origin + glyphs[index].position).ceil_to_layout()
+  }
+
+  /// [`Self::position`] for offsets asked for in order, without a search for each.
+  pub(crate) fn positions_in_order(&self) -> impl FnMut(usize) -> LayoutUnit {
+    let mut glyphs = self
+      .runs
+      .iter()
+      .flat_map(|run| {
+        run
+          .glyphs()
+          .iter()
+          .map(|glyph| (glyph.character as usize, run.origin + glyph.position))
+      })
+      .peekable();
+    let mut cluster = (usize::MAX, InlineLayoutUnit::ZERO);
+
+    move |offset| {
+      if offset >= self.range.end {
+        return self.snapped_width();
+      }
+
+      while let Some(glyph) = glyphs.next_if(|glyph| glyph.0 <= offset) {
+        if glyph.0 != cluster.0 {
+          cluster = glyph;
+        }
+      }
+
+      cluster.1.ceil_to_layout()
+    }
+  }
+
+  /// The last offset with a position up to `position`.
+  pub(crate) fn offset_at(&self, position: LayoutUnit) -> usize {
+    if position <= LayoutUnit::ZERO {
+      return self.range.start;
+    }
+
+    if position.to_float() >= self.width() {
+      return self.range.end;
+    }
+
+    let position = InlineLayoutUnit::from(position);
+    let index = self
+      .runs
+      .partition_point(|run| run.origin + run.glyphs()[0].position <= position)
+      .saturating_sub(1);
+    let run = &self.runs[index];
+    let glyphs = run.glyphs();
+    let next = glyphs
+      .partition_point(|glyph| run.origin + glyph.position <= position)
+      .max(1);
+    let character = glyphs[next - 1].character;
+
+    glyphs[next..]
+      .iter()
+      .map(|glyph| glyph.character)
+      .chain(self.runs.get(index + 1).map(Run::first_character))
+      .find(|&next| next > character)
+      .map_or(self.range.end, |next| next as usize)
+      - 1
+  }
+
+  /// Whether a line may start with the shape without shaping again.
+  pub(crate) fn is_start_safe_to_break(&self) -> bool {
+    self.runs.first().is_some_and(|run| {
+      let glyph = &run.glyphs()[0];
+
+      glyph.is_safe_to_break_before && glyph.character as usize == self.range.start
+    })
+  }
+
+  /// The first offset from `offset` on where a line may break without shaping again.
+  pub(crate) fn next_safe_to_break(&self, offset: usize) -> usize {
+    self.runs[self.run_at(offset)..]
+      .iter()
+      .flat_map(|run| &run.glyphs()[run.glyphs_before(offset)..])
+      .find(|glyph| glyph.is_safe_to_break_before)
+      .map_or(self.range.end, |glyph| glyph.character as usize)
+  }
+
+  /// The last offset up to `offset` where a line may break without shaping again.
+  pub(crate) fn previous_safe_to_break(&self, offset: usize) -> usize {
+    if offset >= self.range.end {
+      return self.range.end;
+    }
+
+    self
+      .runs
+      .iter()
+      .take(self.run_at(offset) + 1)
+      .rev()
+      .flat_map(|run| run.glyphs()[..run.glyphs_before(offset + 1)].iter().rev())
+      .find(|glyph| glyph.is_safe_to_break_before)
+      .map_or(self.range.start, |glyph| glyph.character as usize)
+  }
+
+  /// The clusters that start in `range` of the text.
+  pub(crate) fn slice(&self, range: Range<usize>) -> Self {
+    let start = range.start.clamp(self.range.start, self.range.end);
+    let end = range.end.clamp(start, self.range.end);
+    let mut result = Self::new(start..end, self.direction);
+
+    for run in &self.runs[self.run_at(start)..] {
+      if run.first_character() as usize >= end {
+        break;
+      }
+
+      let first = run.range.start;
+
+      result.insert(Run {
+        shared: Rc::clone(&run.shared),
+        range: first + run.glyphs_before(start)..first + run.glyphs_before(end),
+        origin: InlineLayoutUnit::ZERO,
+      });
     }
 
     result
   }
 
-  /// Blink's `OffsetToFit`.
-  pub(crate) fn offset_to_fit(&self, x: f32, line_direction: TextDirection) -> u32 {
-    let result = self.offset_for_position_result(x, false);
+  /// The shape followed by `next`, which starts where it ends.
+  pub(crate) fn join(mut self, next: Self) -> Self {
+    debug_assert_eq!(self.range.end, next.range.start);
 
-    if line_direction == TextDirection::Ltr {
-      return result.left_character_index;
-    }
+    let index = self.runs.len();
 
-    if x == result.origin_x {
-      return result.left_character_index;
-    }
-
-    result.right_character_index
+    self.range.end = next.range.end;
+    self.runs.extend(next.runs);
+    self.place_runs(index);
+    self
   }
 
-  /// Blink's `PositionForOffset`.
-  pub(crate) fn position_for_offset(
-    &self,
-    absolute_offset: u32,
-    adjust_mid_cluster: AdjustMidCluster,
-  ) -> f32 {
-    let mut x = 0.0;
-    let mut offset = absolute_offset;
+  /// Where each cluster starts in the text, and how far from its start.
+  pub(crate) fn clusters(&self) -> impl Iterator<Item = (usize, f32)> {
+    self.runs.iter().flat_map(|run| {
+      run
+        .glyphs()
+        .chunk_by(|a, b| a.character == b.character)
+        .map(|cluster| {
+          let position = run.origin + cluster[0].position;
 
-    if self.is_rtl() && offset < self.num_characters {
-      offset = self.num_characters - offset - 1;
+          (cluster[0].character as usize, position.to_float())
+        })
+    })
+  }
+
+  /// Where to cut the shape so that whole clusters fill up to `space`, from the side a line of
+  /// `line_direction` starts on.
+  pub(crate) fn offset_to_fit(&self, space: f32, line_direction: TextDirection) -> usize {
+    let mut boundaries = self.clusters().chain(once((self.range.end, self.width())));
+
+    if self.direction == line_direction {
+      boundaries
+        .take_while(|&(_, position)| position <= space)
+        .last()
+        .map_or(self.range.start, |(offset, _)| offset)
+    } else {
+      boundaries
+        .find(|&(_, position)| position >= self.width() - space)
+        .map_or(self.range.end, |(offset, _)| offset)
     }
+  }
 
-    for run in &self.runs {
-      debug_assert_eq!(self.is_rtl(), run.is_rtl());
+  /// Every glyph, left to right.
+  #[cfg(test)]
+  pub(crate) fn glyphs(&self) -> ShapedGlyphs<'_> {
+    self.glyphs_of(0..self.runs.len())
+  }
 
-      if offset < run.num_characters {
-        return run.x_position_for_visual_offset(offset, adjust_mid_cluster) + x;
+  /// The glyphs of `span`, which this shape gave.
+  pub(crate) fn span_glyphs(&self, span: &FontSpan) -> ShapedGlyphs<'_> {
+    self.glyphs_of(span.runs.clone())
+  }
+
+  fn glyphs_of(&self, runs: Range<usize>) -> ShapedGlyphs<'_> {
+    ShapedGlyphs {
+      runs: self.runs[runs].iter(),
+      run: None,
+      glyphs: 0..0,
+      rtl_width: self.is_rtl().then(|| self.end_position()),
+    }
+  }
+
+  /// The font `span` draws in.
+  pub(crate) fn span_font(&self, span: &FontSpan) -> Option<&SimpleFontData> {
+    self.runs[span.runs.start].shared.font.as_deref()
+  }
+
+  /// The glyphs beside each other that draw in one font, left to right.
+  pub(crate) fn font_spans(&self) -> SmallVec<[FontSpan; 1]> {
+    let mut spans: SmallVec<[FontSpan; 1]> = SmallVec::new();
+    let is_rtl = self.is_rtl();
+    let width = self.end_position();
+
+    for index in visual_order(self.runs.len(), is_rtl) {
+      let run = &self.runs[index];
+      let (start, end) = (run.origin + run.glyphs()[0].position, run.end());
+      let (start, end) = if is_rtl {
+        (width - end, width - start)
+      } else {
+        (start, end)
+      };
+      let character = run.first_character();
+      let font = run.shared.font.as_ref().map(Rc::as_ptr);
+
+      match spans.last_mut() {
+        Some(span) if self.span_font(span).map(ptr::from_ref) == font => {
+          span.runs = span.runs.start.min(index)..span.runs.end.max(index + 1);
+          span.end = end.to_float();
+          span.character = span.character.min(character);
+        }
+        _ => spans.push(FontSpan {
+          runs: index..index + 1,
+          start: start.to_float(),
+          end: end.to_float(),
+          character,
+        }),
       }
-
-      offset -= run.num_characters;
-      x += run.width;
     }
 
-    if absolute_offset == self.num_characters {
-      return if self.is_rtl() { 0.0 } else { self.width() };
-    }
-
-    0.0
+    spans
   }
 
-  /// Blink's `ApplySpacing`.
-  pub(crate) fn apply_spacing(
-    &mut self,
-    spacing: &mut ShapeResultSpacing<'_>,
-    text_start_offset: i32,
-  ) {
-    debug_assert!(!self.is_applied_spacing);
+  /// Adds `letter-spacing` and `word-spacing`.
+  pub(crate) fn apply_spacing(&mut self, spacing: &mut ShapeResultSpacing<'_>) {
+    self.space_clusters(|character, script| {
+      let after = spacing.compute_spacing(character, is_cursive_script(script));
 
-    self.is_applied_spacing = true;
-    self.apply_spacing_or_expansion(spacing, None, text_start_offset);
+      (TextRunLayoutUnit::ZERO, after)
+    });
   }
 
-  /// Blink's `ApplyExpansion`, returning the expansion after the last glyph.
+  /// Spreads the expansion of `spacing`, and returns what follows the last glyph.
   pub(crate) fn apply_expansion(
     &mut self,
     method: TextJustify,
     spacing: &mut ShapeResultSpacing<'_>,
-    text_start_offset: i32,
   ) -> TextRunLayoutUnit {
-    debug_assert!(!self.is_applied_spacing);
+    let mut last = TextRunLayoutUnit::ZERO;
 
-    self.is_applied_spacing = true;
-    self.apply_spacing_or_expansion(spacing, Some(method), text_start_offset)
+    self.space_clusters(|character, _| {
+      let (before, after) = spacing.compute_expansion(method, character);
+
+      last = after;
+      (before, after)
+    });
+    last
   }
 
-  /// Blink's `ApplySpacingOrExpansion`.
-  fn apply_spacing_or_expansion(
+  /// Adds what `spacing` gives before and after each cluster, asked for from left to right.
+  fn space_clusters(
     &mut self,
-    spacing: &mut ShapeResultSpacing<'_>,
-    method: Option<TextJustify>,
-    text_start_offset: i32,
-  ) -> TextRunLayoutUnit {
-    let mut total_advance = 0.0;
-    let mut spacing_after = TextRunLayoutUnit::ZERO;
+    mut spacing: impl FnMut(usize, Script) -> (TextRunLayoutUnit, TextRunLayoutUnit),
+  ) {
+    let is_rtl = self.is_rtl();
 
-    for run in &mut self.runs {
-      let run_start_index = (i64::from(run.start_index) + i64::from(text_start_offset)) as usize;
-      let is_cursive_script = is_cursive_script(run.script);
-      let num_glyphs = run.glyph_data.size();
-      let mut total_advance_for_run = InlineLayoutUnit::ZERO;
+    for index in visual_order(self.runs.len(), is_rtl) {
+      let run = &mut self.runs[index];
+      let mut glyphs = run.advances();
+      let mut offsets = run
+        .shared
+        .offsets
+        .get(run.range.clone())
+        .map_or_else(Vec::new, <[_]>::to_vec);
+      let mut order = visual_order(glyphs.len(), is_rtl).peekable();
 
-      for i in 0..num_glyphs {
-        let glyphs = run.glyph_data.glyphs_mut();
+      while let Some(index) = order.next() {
+        let character = glyphs[index].character;
 
-        // Only at a grapheme cluster boundary.
-        if i + 1 < num_glyphs && glyphs[i].character_index == glyphs[i + 1].character_index {
-          total_advance_for_run += glyphs[i].advance.into();
-
+        if order
+          .peek()
+          .is_some_and(|&next| glyphs[next].character == character)
+        {
           continue;
         }
 
-        let index = run_start_index + usize::from(glyphs[i].character_index);
-        let mut spacing_before = TextRunLayoutUnit::ZERO;
+        let (before, after) = spacing(character as usize, run.shared.script);
 
-        if let Some(method) = method {
-          (spacing_before, spacing_after) = spacing.compute_expansion(method, index);
-        } else {
-          spacing_after = spacing.compute_spacing(index, is_cursive_script);
-        }
+        glyphs[index].position += (before + after).into();
 
-        glyphs[i].advance += spacing_before + spacing_after;
-        total_advance_for_run += glyphs[i].advance.into();
-
-        if spacing_before != TextRunLayoutUnit::ZERO {
-          run
-            .glyph_data
-            .add_offset_width_at(i, spacing_before.to_float());
+        if before != TextRunLayoutUnit::ZERO {
+          offsets.resize(glyphs.len(), Point::default());
+          offsets[index].x += before.to_float();
         }
       }
 
-      run.width = total_advance_for_run.to_float();
-      total_advance += run.width;
+      *run = Run::new(run.shared.font.clone(), run.shared.script, glyphs, offsets);
     }
 
-    self.run_width = total_advance;
-    self.position_data.take();
-
-    spacing_after
-  }
-
-  /// Blink's `EnsurePositionData`.
-  pub(crate) fn ensure_position_data(&self) {
-    self.character_positions();
-  }
-
-  fn character_positions(&self) -> &[ShapeResultCharacterData] {
-    &self
-      .position_data
-      .get_or_init(|| self.compute_position_data())
-      .0
-  }
-
-  /// Blink's `ComputePositionData`.
-  fn compute_position_data(&self) -> (Box<[ShapeResultCharacterData]>, f32) {
-    let is_rtl = self.is_rtl();
-    let mut character_position =
-      vec![ShapeResultCharacterData::default(); self.num_characters as usize].into_boxed_slice();
-    let num_characters = self.num_characters;
-    let mut next_character_index = 0;
-    let mut total_advance = InlineLayoutUnit::ZERO;
-    let mut last_x_position = LayoutUnit::ZERO;
-
-    for run in &self.runs {
-      debug_assert_eq!(self.is_rtl(), run.is_rtl());
-
-      for glyph_data in run.glyph_data.glyphs() {
-        debug_assert!(run.start_index >= self.start_index);
-
-        let logical_index =
-          run.start_index + u32::from(glyph_data.character_index) - self.start_index;
-
-        debug_assert!(logical_index < num_characters);
-
-        let character_index = if is_rtl {
-          num_characters - logical_index - 1
-        } else {
-          logical_index
-        };
-
-        assert!(character_index < num_characters);
-
-        if next_character_index <= character_index {
-          if next_character_index < character_index {
-            let x_position = if is_rtl {
-              total_advance.to_ceil::<LayoutUnit>()
-            } else {
-              last_x_position
-            };
-
-            for data in
-              &mut character_position[next_character_index as usize..character_index as usize]
-            {
-              data.set_cached_data(x_position, false, false);
-            }
-          }
-
-          last_x_position = total_advance.to_ceil::<LayoutUnit>();
-          character_position[character_index as usize].set_cached_data(
-            last_x_position,
-            true,
-            glyph_data.is_safe_to_break_before(),
-          );
-        }
-
-        total_advance += glyph_data.advance.into();
-        next_character_index = character_index + 1;
-      }
-    }
-
-    if next_character_index < num_characters {
-      let x_position = if is_rtl {
-        total_advance.to_ceil::<LayoutUnit>()
-      } else {
-        last_x_position
-      };
-
-      for data in &mut character_position[next_character_index as usize..] {
-        data.set_cached_data(x_position, false, false);
-      }
-    }
-
-    (character_position, total_advance.to_float())
-  }
-
-  /// Blink's `CachedOffsetForPosition`.
-  pub(crate) fn cached_offset_for_position(&self, x: LayoutUnit) -> u32 {
-    let character_position = self.character_positions();
-
-    debug_assert!(!character_position.is_empty());
-
-    let rtl = self.is_rtl();
-    let length = self.num_characters;
-
-    if x <= LayoutUnit::ZERO {
-      return if rtl { length } else { 0 };
-    }
-
-    if x.to_float() >= self.width() {
-      return if rtl { 0 } else { length };
-    }
-
-    let mut low: i64 = 0;
-    let mut high: i64 = i64::from(length) - 1;
-
-    while low <= high {
-      let midpoint = low + (high - low) / 2;
-      let x_position = character_position[midpoint as usize].x_position;
-
-      if x_position <= x
-        && (midpoint + 1 == i64::from(length)
-          || character_position[midpoint as usize + 1].x_position > x)
-      {
-        if !rtl {
-          return midpoint as u32;
-        }
-
-        return if x_position == x {
-          length - midpoint as u32
-        } else {
-          length - midpoint as u32 - 1
-        };
-      }
-
-      if x < x_position {
-        high = midpoint - 1;
-      } else {
-        low = midpoint + 1;
-      }
-    }
-
-    0
-  }
-
-  /// Blink's `CachedPositionForOffset`.
-  pub(crate) fn cached_position_for_offset(&self, offset: u32) -> LayoutUnit {
-    let character_position = self.character_positions();
-
-    debug_assert!(offset <= self.num_characters);
-    debug_assert!(!character_position.is_empty());
-
-    let length = self.num_characters;
-
-    if !self.is_rtl() {
-      if offset < length {
-        return character_position[offset as usize].x_position;
-      }
-    } else {
-      if offset >= length {
-        return LayoutUnit::ZERO;
-      }
-
-      for visual_offset in (length - offset - 1)..length {
-        if character_position[visual_offset as usize].is_cluster_base {
-          return if visual_offset + 1 < length {
-            character_position[visual_offset as usize + 1].x_position
-          } else {
-            LayoutUnit::from_float_ceil(self.width())
-          };
-        }
-      }
-    }
-
-    LayoutUnit::from_float_ceil(self.width())
-  }
-
-  /// Blink's `CachedWidth`.
-  pub(crate) fn cached_width(&self, start_offset: u32, end_offset: u32) -> LayoutUnit {
-    let start_position = self.cached_position_for_offset(start_offset - self.start_index);
-    let end_position = self.cached_position_for_offset(end_offset - self.start_index);
-
-    if self.is_ltr() {
-      end_position - start_position
-    } else {
-      start_position - end_position
-    }
-  }
-
-  /// Blink's `CachedNextSafeToBreakOffset`.
-  pub(crate) fn cached_next_safe_to_break_offset(&self, offset: u32) -> u32 {
-    if self.is_rtl() {
-      return self.next_safe_to_break_offset(offset);
-    }
-
-    let character_position = self.character_positions();
-
-    debug_assert!(!character_position.is_empty());
-    debug_assert!(self.start_index <= offset);
-
-    let adjusted_offset = offset - self.start_index;
-    let length = self.num_characters;
-
-    debug_assert!(adjusted_offset < length);
-
-    (adjusted_offset..length)
-      .find(|&i| character_position[i as usize].safe_to_break_before)
-      .map_or(self.start_index + length, |i| self.start_index + i)
-  }
-
-  /// Blink's `CachedPreviousSafeToBreakOffset`.
-  pub(crate) fn cached_previous_safe_to_break_offset(&self, offset: u32) -> u32 {
-    if self.is_rtl() {
-      return self.previous_safe_to_break_offset(offset);
-    }
-
-    let character_position = self.character_positions();
-
-    debug_assert!(!character_position.is_empty());
-    debug_assert!(self.start_index <= offset);
-
-    let adjusted_offset = offset - self.start_index;
-    let length = self.num_characters;
-
-    debug_assert!(adjusted_offset <= length);
-
-    if adjusted_offset >= length {
-      return self.start_index + length;
-    }
-
-    (0..=adjusted_offset)
-      .rev()
-      .find(|&i| character_position[i as usize].safe_to_break_before)
-      .map_or(self.start_index, |i| self.start_index + i)
-  }
-
-  /// Blink's `ReorderRtlRuns`.
-  fn reorder_rtl_runs(&mut self, run_size_before: usize) {
-    debug_assert!(self.is_rtl());
-    debug_assert!(self.runs.len() > run_size_before);
-
-    self.runs.rotate_left(run_size_before);
-  }
-
-  /// Blink's `CopyRanges`.
-  pub(crate) fn copy_ranges(&self, ranges: &mut [ShapeRange<'_>]) {
-    debug_assert!(!ranges.is_empty());
-
-    let mut run_index = 0;
-
-    if self.is_rtl() {
-      for range in ranges.iter_mut().rev() {
-        debug_assert!(range.end >= range.start);
-
-        run_index = self.copy_range_internal(run_index, range.start, range.end, range.target);
-      }
-
-      return;
-    }
-
-    for range in ranges.iter_mut() {
-      debug_assert!(range.end >= range.start);
-
-      run_index = self.copy_range_internal(run_index, range.start, range.end, range.target);
-    }
-  }
-
-  /// Blink's `CopyRangeInternal`.
-  fn copy_range_internal(
-    &self,
-    mut run_index: usize,
-    start_offset: u32,
-    end_offset: u32,
-    target: &mut Self,
-  ) -> usize {
-    target.is_applied_spacing |= self.is_applied_spacing;
-
-    let index_diff: i64 = if target.num_characters == 0 {
-      target.start_index = start_offset;
-      0
-    } else {
-      i64::from(target.end_index()) - i64::from(start_offset.max(self.start_index))
-    };
-
-    target.position_data.take();
-    target.num_characters += end_offset.min(self.end_index()) - start_offset.max(self.start_index);
-
-    let target_run_size_before = target.runs.len();
-    let mut should_merge = !target.runs.is_empty();
-    let mut has_glyphs = false;
-
-    while run_index < self.runs.len() {
-      let run = &self.runs[run_index];
-      let run_start = run.start_index;
-      let run_end = run_start + run.num_characters;
-
-      if start_offset < run_end && end_offset > run_start {
-        let start = start_offset.saturating_sub(run_start);
-        let end = end_offset.min(run_end) - run_start;
-
-        debug_assert!(end > start);
-
-        if let Some(mut sub_run) = run.create_sub_run(start, end) {
-          sub_run.start_index = (i64::from(sub_run.start_index) + index_diff) as u32;
-          target.run_width += sub_run.width;
-          has_glyphs |= sub_run.glyph_data.size() > 0;
-
-          let last = target.runs.last_mut().filter(|_| should_merge);
-
-          match last.and_then(|last| Some((last.merge_if_possible(&sub_run)?, last))) {
-            Some((merged, last)) => *last = merged,
-            None => target.runs.push(sub_run),
-          }
-        }
-
-        should_merge = false;
-
-        if (self.is_ltr() && end_offset <= run_end) || (self.is_rtl() && start_offset >= run_start)
-        {
-          break;
-        }
-      }
-
-      run_index += 1;
-    }
-
-    if !has_glyphs {
-      return run_index;
-    }
-
-    debug_assert_eq!(self.is_rtl(), target.is_rtl());
-
-    if self.is_rtl() && target.runs.len() != target_run_size_before {
-      target.reorder_rtl_runs(target_run_size_before);
-    }
-
-    target.has_vertical_offsets |= self.has_vertical_offsets;
-
-    run_index
-  }
-
-  /// Blink's `InsertRun` for glyphs `start_glyph.
-  pub(crate) fn insert_run_from_buffer(
-    &mut self,
-    mut run: ShapeResultRun,
-    start_glyph: usize,
-    num_glyphs: usize,
-    buffer: &Buffer,
-  ) -> (usize, u32) {
-    debug_assert!(num_glyphs > 0);
-
-    let (num_glyphs, num_glyphs_removed) =
-      run.limit_num_glyphs(start_glyph, num_glyphs, run.is_ltr(), buffer.glyph_infos());
-    let next_start_glyph = start_glyph + run.num_glyphs() as usize + num_glyphs_removed;
-
-    self.compute_glyph_positions(&mut run, start_glyph, num_glyphs, buffer);
-    self.run_width += run.width;
-    self.position_data.take();
-
-    let num_characters = run.num_characters;
-
-    self.insert_run(run);
-
-    (next_start_glyph, num_characters)
-  }
-
-  /// Blink's `ComputeGlyphPositions` for a horizontal run.
-  fn compute_glyph_positions(
-    &mut self,
-    run: &mut ShapeResultRun,
-    start_glyph: usize,
-    num_glyphs: usize,
-    buffer: &Buffer,
-  ) {
-    let start_cluster = run.start_index;
-    let glyph_infos = &buffer.glyph_infos()[start_glyph..start_glyph + num_glyphs];
-    let glyph_positions = &buffer.glyph_positions()[start_glyph..start_glyph + num_glyphs];
-    let mut total_advance = InlineLayoutUnit::ZERO;
-    let mut has_vertical_offsets = false;
-
-    for (i, (glyph, position)) in glyph_infos.iter().zip(glyph_positions).enumerate() {
-      let advance = harfbuzz_position_to_text_layout_unit(position.x_advance);
-
-      debug_assert!(glyph.cluster >= start_cluster);
-
-      let character_index = glyph.cluster - start_cluster;
-
-      debug_assert!(character_index < run.num_characters);
-
-      run.glyph_data.glyphs_mut()[i] = HarfBuzzRunGlyphData::new(
-        glyph.glyph_id as u16,
-        character_index,
-        safe_to_break_before(glyph_infos, i, self.direction),
-        advance,
-      );
-
-      if position.x_offset != 0 || position.y_offset != 0 {
-        has_vertical_offsets |= position.y_offset != 0;
-        run.glyph_data.set_offset_at(
-          i,
-          GlyphOffset::new(
-            harfbuzz_position_to_float(position.x_offset),
-            -harfbuzz_position_to_float(position.y_offset),
-          ),
-        );
-      }
-
-      total_advance += advance.into();
-    }
-
-    run.width = total_advance.clamp_negative_to_zero().to_float();
-    self.has_vertical_offsets |= has_vertical_offsets;
-  }
-
-  /// Blink's `InsertRun` for a run already filled.
-  fn insert_run(&mut self, run: ShapeResultRun) {
-    let position = if run.is_ltr() {
-      self
-        .runs
-        .partition_point(|existing| existing.start_index < run.start_index)
-    } else {
-      self
-        .runs
-        .partition_point(|existing| existing.start_index > run.start_index)
-    };
-
-    self.runs.insert(position, run);
+    self.place_runs(0);
   }
 }
 
+/// Glyphs of a [`ShapeResult`] beside each other in one font.
+#[derive(Debug, Clone)]
+pub(crate) struct FontSpan {
+  runs: Range<usize>,
+  /// The pen before its first glyph and after its last, from the shape's left.
+  pub(crate) start: f32,
+  pub(crate) end: f32,
+  /// Its first character in the text.
+  pub(crate) character: u32,
+}
+
+/// A glyph of a [`ShapeResult`], placed.
+pub(crate) struct ShapedGlyph {
+  /// The first character of its cluster in the text.
+  pub(crate) character: u32,
+  pub(crate) glyph: u16,
+  pub(crate) offset: Point<f32>,
+  /// The pen before the glyph.
+  pub(crate) advance: f32,
+}
+
+/// The glyphs of some runs of a [`ShapeResult`], left to right.
+#[derive(Clone)]
+pub(crate) struct ShapedGlyphs<'a> {
+  runs: slice::Iter<'a, Run>,
+  run: Option<&'a Run>,
+  /// What is left of `run`.
+  glyphs: Range<usize>,
+  /// The width of a right-to-left shape, whose glyphs come last to first.
+  rtl_width: Option<InlineLayoutUnit>,
+}
+
+impl Iterator for ShapedGlyphs<'_> {
+  type Item = ShapedGlyph;
+
+  #[inline]
+  fn next(&mut self) -> Option<Self::Item> {
+    loop {
+      let index = match self.rtl_width {
+        Some(_) => self.glyphs.next_back(),
+        None => self.glyphs.next(),
+      };
+
+      if let (Some(index), Some(run)) = (index, self.run) {
+        let glyph = &run.shared.glyphs[index];
+        let pen = match self.rtl_width {
+          Some(width) => width - (run.origin + run.shared.glyphs[index + 1].position),
+          None => run.origin + glyph.position,
+        };
+
+        return Some(ShapedGlyph {
+          character: glyph.character,
+          glyph: glyph.id,
+          offset: run.shared.offsets.get(index).copied().unwrap_or_default(),
+          advance: pen.to_float(),
+        });
+      }
+
+      let run = match self.rtl_width {
+        Some(_) => self.runs.next_back(),
+        None => self.runs.next(),
+      }?;
+
+      self.glyphs = run.range.clone();
+      self.run = Some(run);
+    }
+  }
+
+  fn size_hint(&self) -> (usize, Option<usize>) {
+    let runs = self.runs.clone().map(|run| run.range.len());
+    let remaining = self.glyphs.len() + runs.sum::<usize>();
+
+    (remaining, Some(remaining))
+  }
+}
+
+impl ExactSizeIterator for ShapedGlyphs<'_> {}
+
 /// Blink's `IsCursiveScript` for a run's script: scripts without gaps between letters.
-fn is_cursive_script(script: HbScript) -> bool {
+fn is_cursive_script(script: Script) -> bool {
   [
-    HbScript::ARABIC,
-    HbScript::HANIFI_ROHINGYA,
-    HbScript::MANDAIC,
-    HbScript::MONGOLIAN,
-    HbScript::NKO,
-    HbScript::PHAGS_PA,
-    HbScript::SYRIAC,
+    Script::ARABIC,
+    Script::HANIFI_ROHINGYA,
+    Script::MANDAIC,
+    Script::MONGOLIAN,
+    Script::NKO,
+    Script::PHAGS_PA,
+    Script::SYRIAC,
   ]
   .contains(&script)
 }
 
-/// Blink's `HarfBuzzPositionToFloat`.
-fn harfbuzz_position_to_float(value: i32) -> f32 {
-  value as f32 / 65536.0
-}
+#[cfg(test)]
+impl ShapeResult {
+  /// Each run's characters, glyph ids, font and script.
+  pub(crate) fn test_runs(&self) -> Vec<(Range<usize>, Vec<u16>, &SimpleFontData, Script)> {
+    let ends = self.runs[1.min(self.runs.len())..]
+      .iter()
+      .map(|run| run.first_character() as usize)
+      .chain(once(self.range.end));
 
-/// Blink's `HarfBuzzPositionToTextLayoutUnit`.
-fn harfbuzz_position_to_text_layout_unit(value: i32) -> TextRunLayoutUnit {
-  TextRunLayoutUnit::from_fixed(16, i128::from(value))
-}
-
-/// Blink's `SafeToBreakBefore`.
-fn safe_to_break_before(
-  glyph_infos: &[GlyphInfo],
-  i: usize,
-  direction: TextDirection,
-) -> SafeToBreak {
-  let pair_start = if direction == TextDirection::Ltr {
-    i.wrapping_sub(1)
-  } else {
-    i
-  };
-
-  if pair_start >= glyph_infos.len() - 1 {
-    return SafeToBreak::Safe;
-  }
-
-  let pair = &glyph_infos[pair_start..pair_start + 2];
-
-  if pair[0].cluster == pair[1].cluster {
-    return SafeToBreak::Unsafe;
-  }
-
-  let glyph = if direction == TextDirection::Ltr {
-    pair[1]
-  } else {
-    pair[0]
-  };
-
-  if glyph.unsafe_to_break() {
-    SafeToBreak::Unsafe
-  } else {
-    SafeToBreak::Safe
+    self
+      .runs
+      .iter()
+      .zip(ends)
+      .map(|(run, end)| {
+        (
+          run.first_character() as usize..end,
+          run.glyphs().iter().map(|glyph| glyph.id).collect(),
+          run.shared.font.as_deref().unwrap(),
+          run.shared.script,
+        )
+      })
+      .collect()
   }
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::{
+    fonts::shaping::{
+      harfbuzz_shaper::HarfBuzzShaper,
+      testing::{GEIST, NOTO_SANS_TC, font, geist, register},
+    },
+    resources::font::Fonts,
+  };
 
-  /// Blink's `InsertConstantAdvanceRun`.
-  fn insert_constant_advance_run(
-    result: &mut ShapeResult,
-    start_index: u32,
-    num_characters: u32,
-    advance: TextRunLayoutUnit,
-  ) {
-    let direction = result.direction;
-    let run = result.insert_run_for_testing(start_index, num_characters, direction, &[]);
+  const SCHEHERAZADE: &str = "../assets/fonts/sil/scheherazade-new-v17-arabic-regular.woff2";
+  /// Hebrew with points, between Latin punctuation.
+  const HEBREW: &str = "(\u{5E9}\u{5B0}\u{5C1}\u{5DB}\u{5B8}\u{5D1}\u{5B0}\u{5DA}\u{5B8} \
+    \u{5DE}\u{5B5}\u{5D7}\u{5B2}\u{5D3}\u{5B7}\u{5E8}, \u{5D6}\u{5F3}:\u{5DB}\u{5F4}\u{5D7})";
 
-    for glyph in run.glyph_data.glyphs_mut() {
-      glyph.advance = advance;
-      glyph.set_safe_to_break_before(SafeToBreak::Safe);
-    }
-
-    run.width =
-      InlineLayoutUnit::from_raw_value(i64::from(advance.raw_value()) * i64::from(num_characters))
-        .to_float();
-  }
-
-  fn all_safe(num_characters: u16) -> Vec<u16> {
-    (0..num_characters).collect()
-  }
-
-  impl ShapeResult {
-    /// Blink's `CharacterData`.
-    fn character_data(&self, offset: u32) -> ShapeResultCharacterData {
-      debug_assert!(offset >= self.start_index);
-      debug_assert!(offset < self.end_index());
-
-      let character_position = self.character_positions();
-
-      debug_assert!(!character_position.is_empty());
-
-      character_position[(offset - self.start_index) as usize]
-    }
-
-    /// Blink's `InsertRunForTesting`.
-    fn insert_run_for_testing(
-      &mut self,
-      start_index: u32,
-      num_characters: u32,
-      direction: TextDirection,
-      safe_break_offsets: &[u16],
-    ) -> &mut ShapeResultRun {
-      let hb_direction = if direction == TextDirection::Ltr {
-        HbDirection::LeftToRight
-      } else {
-        HbDirection::RightToLeft
-      };
-      let mut run = ShapeResultRun::new(
-        None,
-        hb_direction,
-        HbScript::COMMON,
-        start_index,
-        num_characters,
-        num_characters,
-      );
-
-      for (i, glyph) in run.glyph_data.glyphs_mut().iter_mut().enumerate() {
-        *glyph =
-          HarfBuzzRunGlyphData::new(0, i as u32, SafeToBreak::Unsafe, TextRunLayoutUnit::ZERO);
-      }
-
-      for &offset in safe_break_offsets {
-        run.glyph_data.glyphs_mut()[usize::from(offset)]
-          .set_safe_to_break_before(SafeToBreak::Safe);
-      }
-
-      if self.is_rtl() {
-        run.glyph_data.reverse();
-      }
-
-      self.insert_run(run);
-
-      let position = self
-        .runs
-        .iter()
-        .position(|run| run.start_index == start_index);
-
-      &mut self.runs[position.unwrap_or_default()]
-    }
-  }
-
-  #[test]
-  fn unsafe_breaks_prevent_position_compaction() {
-    let mut result = ShapeResult::new(0, 4, TextDirection::Ltr);
-
-    result.insert_run_for_testing(0, 4, TextDirection::Ltr, &[0, 2]);
-    result.ensure_position_data();
-
-    assert_eq!(result.cached_next_safe_to_break_offset(1), 2);
-    assert_eq!(result.cached_previous_safe_to_break_offset(1), 0);
-
-    let mut result = ShapeResult::new(0, 4, TextDirection::Ltr);
-
-    result.insert_run_for_testing(0, 4, TextDirection::Ltr, &[1, 2, 3]);
-    result.ensure_position_data();
-
-    assert_eq!(result.cached_next_safe_to_break_offset(0), 1);
-  }
-
-  #[test]
-  fn compact_position_data_rebuilds_full_table() {
-    let mut result = ShapeResult::new(0, 8, TextDirection::Ltr);
-
-    result.insert_run_for_testing(0, 8, TextDirection::Ltr, &all_safe(8));
-    result.ensure_position_data();
-
-    assert_eq!(result.character_positions().len(), 8);
-
-    for offset in 0..8 {
-      let data = result.character_data(offset);
-
-      assert_eq!(data.x_position, LayoutUnit::ZERO);
-      assert!(data.is_cluster_base);
-      assert!(data.safe_to_break_before);
-    }
-  }
-
-  #[test]
-  fn compact_runs_force_full_position_data() {
-    let mut result = ShapeResult::new(0, 16, TextDirection::Ltr);
-
-    insert_constant_advance_run(&mut result, 0, 16, TextRunLayoutUnit::from_int(10));
-    result.ensure_position_data();
-
-    assert_eq!(result.character_positions().len(), 16);
-
-    for offset in 0..16 {
-      let data = result.character_data(offset);
-
-      assert_eq!(data.x_position, LayoutUnit::from_int(offset as i32 * 10));
-      assert!(data.is_cluster_base);
-      assert!(data.safe_to_break_before);
-    }
-  }
-
-  #[test]
-  fn the_width_follows_the_cached_positions() {
-    let mut result = two_runs(TextDirection::Ltr);
-    result.run_width = 80.25;
-    assert_eq!(result.width(), 80.25);
-    result.ensure_position_data();
-    assert_eq!(result.width(), 80.0);
-    assert_eq!(result.snapped_width(), LayoutUnit::from_int(80));
-  }
-
-  /// Two runs of four characters, ten pixels each.
-  fn two_runs(direction: TextDirection) -> ShapeResult {
-    let mut result = ShapeResult::new(0, 8, direction);
-
-    insert_constant_advance_run(&mut result, 0, 4, TextRunLayoutUnit::from_int(10));
-    insert_constant_advance_run(&mut result, 4, 4, TextRunLayoutUnit::from_int(10));
-    result.run_width = 80.0;
-
-    result
-  }
-
-  fn run_ranges(result: &ShapeResult) -> Vec<(u32, u32)> {
-    result
-      .runs
+  /// Clusters `advances` wide, one byte each. The breaks at `unsafe_offsets` are not safe.
+  fn clusters(direction: TextDirection, advances: &[f32], unsafe_offsets: &[usize]) -> ShapeResult {
+    let mut result = ShapeResult::new(0..advances.len(), direction);
+    let glyphs = advances
       .iter()
-      .map(|run| (run.start_index, run.num_characters))
+      .enumerate()
+      .map(|(character, &advance)| Glyph {
+        position: InlineLayoutUnit::from_float(advance),
+        character: character as u32,
+        id: 0,
+        is_safe_to_break_before: !unsafe_offsets.contains(&character),
+      })
+      .collect();
+
+    result.insert(Run::new(None, Script::COMMON, glyphs, Vec::new()));
+    result
+  }
+
+  /// Each glyph's character, id and position, from left to right.
+  fn glyphs(shape: &ShapeResult) -> Vec<(u32, u16, f32)> {
+    shape
+      .glyphs()
+      .map(|glyph| (glyph.character, glyph.glyph, glyph.advance))
       .collect()
   }
 
   #[test]
-  fn copy_ranges_fill_each_target() {
-    let result = two_runs(TextDirection::Rtl);
-    let mut first = ShapeResult::new(0, 0, TextDirection::Rtl);
-    let mut second = ShapeResult::new(0, 0, TextDirection::Rtl);
+  fn positions_and_offsets_agree() {
+    for direction in [TextDirection::Ltr, TextDirection::Rtl] {
+      let first = clusters(direction, &[10.0; 8], &[]).slice(0..4);
+      let shape = first.join(clusters(direction, &[10.0; 8], &[]).slice(4..8));
 
-    result.copy_ranges(&mut [
-      ShapeRange {
-        start: 0,
-        end: 3,
-        target: &mut first,
-      },
-      ShapeRange {
-        start: 3,
-        end: 8,
-        target: &mut second,
-      },
-    ]);
+      assert_eq!(shape.position(5), LayoutUnit::from_int(50));
+      assert_eq!(shape.position(8), LayoutUnit::from_int(80));
 
-    assert_eq!(run_ranges(&first), [(0, 3)]);
-    assert_eq!(run_ranges(&second), [(4, 4), (3, 1)]);
+      let mut in_order = shape.positions_in_order();
+
+      for offset in [0, 0, 3, 5, 8] {
+        assert_eq!(in_order(offset), shape.position(offset));
+      }
+
+      assert_eq!(shape.offset_at(LayoutUnit::from_int(45)), 4);
+      assert_eq!(shape.offset_at(LayoutUnit::from_int(50)), 5);
+      assert_eq!(shape.offset_at(LayoutUnit::from_int(80)), 8);
+      assert_eq!(shape.slice(2..6).width(), 40.0);
+      assert_eq!(shape.slice(9..12).width(), 0.0);
+    }
   }
 
   #[test]
-  fn positions_and_offsets_agree_in_ltr() {
-    let result = two_runs(TextDirection::Ltr);
+  fn a_line_fits_whole_clusters_from_its_start() {
+    use TextDirection::{Ltr, Rtl};
 
-    assert_eq!(
-      result.position_for_offset(3, AdjustMidCluster::ToStart),
-      30.0
-    );
-    assert_eq!(
-      result.position_for_offset(8, AdjustMidCluster::ToStart),
-      80.0
-    );
+    for (direction, line, space, offset) in [
+      (Ltr, Ltr, 45.0, 2),
+      (Ltr, Ltr, 100.0, 4),
+      (Ltr, Ltr, -1.0, 0),
+      (Rtl, Rtl, 45.0, 2),
+      (Ltr, Rtl, 45.0, 3),
+      (Rtl, Ltr, 70.0, 2),
+      (Rtl, Ltr, -1.0, 4),
+    ] {
+      let shape = clusters(direction, &[10.0, 20.0, 30.0, 40.0], &[]);
 
-    result.ensure_position_data();
-
-    assert_eq!(
-      result.cached_offset_for_position(LayoutUnit::from_int(45)),
-      4
-    );
-    assert_eq!(
-      result.cached_position_for_offset(5),
-      LayoutUnit::from_int(50)
-    );
-    assert_eq!(result.cached_width(2, 6), LayoutUnit::from_int(40));
+      assert_eq!(
+        shape.offset_to_fit(space, line),
+        offset,
+        "{direction:?} {line:?} {space}"
+      );
+    }
   }
 
   #[test]
-  fn previous_safe_to_break_offset_crosses_runs() {
-    let mut result = ShapeResult::new(0, 8, TextDirection::Ltr);
+  fn safe_breaks_cross_runs() {
+    let shape = clusters(TextDirection::Ltr, &[1.0; 8], &[1, 2, 3, 5, 7]);
+    let shape = shape.slice(0..4).join(shape.slice(4..8));
 
-    result.insert_run_for_testing(0, 4, TextDirection::Ltr, &[0]);
-    result.insert_run_for_testing(4, 4, TextDirection::Ltr, &[2]);
+    assert_eq!(shape.next_safe_to_break(1), 4);
+    assert_eq!(shape.next_safe_to_break(7), 8);
+    assert_eq!(shape.previous_safe_to_break(3), 0);
+    assert_eq!(shape.previous_safe_to_break(5), 4);
+    assert_eq!(shape.previous_safe_to_break(8), 8);
+    assert!(shape.is_start_safe_to_break());
+    assert!(!shape.slice(1..8).is_start_safe_to_break());
+  }
 
-    assert_eq!(result.previous_safe_to_break_offset(5), 4);
-    assert_eq!(result.previous_safe_to_break_offset(7), 6);
-    assert_eq!(result.next_safe_to_break_offset(1), 4);
-    assert_eq!(result.next_safe_to_break_offset(5), 6);
+  /// A slice keeps the glyphs of its characters and the distances between them.
+  #[test]
+  fn slices_keep_their_glyphs() {
+    let mut fonts = Fonts::default();
+
+    register(&mut fonts, SCHEHERAZADE, "Scheherazade");
+    register(&mut fonts, GEIST, "Geist");
+    register(&mut fonts, NOTO_SANS_TC, "Noto Sans TC");
+
+    let font = font(&fonts, "Geist, Scheherazade, 'Noto Sans TC'");
+    let arabic = "\u{639}\u{631}\u{628}\u{649} \u{646}\u{635}";
+
+    for (text, direction, ranges) in [
+      (
+        "Test run with multiple words and breaking opportunities.",
+        TextDirection::Ltr,
+        [0..22, 14..41, 33..56],
+      ),
+      (arabic, TextDirection::Rtl, [0..8, 8..13, 9..13]),
+      (HEBREW, TextDirection::Rtl, [0..1, 1..17, 17..HEBREW.len()]),
+      (
+        "with \u{5B57}\u{4F53} and \u{672C}\u{66F8}.",
+        TextDirection::Ltr,
+        [0..8, 5..12, 8..23],
+      ),
+    ] {
+      let whole = HarfBuzzShaper::new(text).shape_all(&font, direction);
+      let all = glyphs(&whole);
+
+      for range in ranges {
+        let slice = whole.slice(range.clone());
+        let part = glyphs(&slice);
+        let first = all
+          .iter()
+          .position(|glyph| range.contains(&(glyph.0 as usize)))
+          .unwrap();
+
+        assert_eq!(slice.range, range);
+        assert_eq!(part.len(), slice.glyphs().len());
+
+        for (glyph, expected) in part.iter().zip(&all[first..]) {
+          assert_eq!((glyph.0, glyph.1), (expected.0, expected.1));
+          assert!((glyph.2 - (expected.2 - all[first].2)).abs() < 1e-3);
+        }
+
+        let joined = whole
+          .slice(0..range.start)
+          .join(slice)
+          .join(whole.slice(range.end..text.len()));
+
+        assert_eq!(glyphs(&joined), all);
+        assert_eq!(joined.width(), whole.width());
+      }
+    }
+  }
+
+  /// A long text takes one run, however far its characters are from its start.
+  #[test]
+  fn a_long_text_is_one_run() {
+    let (_fonts, font) = geist();
+    let text = "X".repeat(70_000);
+
+    for direction in [TextDirection::Ltr, TextDirection::Rtl] {
+      let shape = HarfBuzzShaper::new(&text).shape_all(&font, direction);
+
+      assert_eq!((shape.runs.len(), shape.glyphs().len()), (1, text.len()));
+      assert_eq!(
+        shape.position(69_999),
+        shape.slice(0..69_999).snapped_width()
+      );
+    }
   }
 }

@@ -1,7 +1,7 @@
 //! Blink's [`ShapeResultSpacing`](https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/platform/fonts/shaping/shape_result_spacing.cc).
 
 use crate::{
-  layout_unit::{FixedPoint, InlineLayoutUnit, TextRunLayoutUnit},
+  layout_unit::{InlineLayoutUnit, TextRunLayoutUnit},
   style::{Direction as TextDirection, TextJustify},
   text::{
     character::{NO_BREAK_SPACE, char_at, treat_as_space, treat_as_zero_width_space},
@@ -108,7 +108,7 @@ impl<'a> ShapeResultSpacing<'a> {
     self.expansion_opportunity_count -= 1;
 
     if self.expansion_opportunity_count == 0 {
-      let remaining = self.expansion.to::<TextRunLayoutUnit>();
+      let remaining = self.expansion.to_run();
 
       self.expansion = InlineLayoutUnit::ZERO;
 
@@ -257,7 +257,7 @@ impl Drop for ExpansionSetup<'_, '_> {
 
     if spacing.expansion_opportunity_count != 0 {
       spacing.expansion_per_opportunity =
-        (spacing.expansion / spacing.expansion_opportunity_count as i32).to::<TextRunLayoutUnit>();
+        (spacing.expansion / spacing.expansion_opportunity_count as i32).to_run();
     }
 
     spacing.has_spacing |= spacing.has_expansion();
@@ -307,7 +307,7 @@ mod tests {
 
     assert!(spacing.set_spacing_from(2.0, 0.0));
 
-    result.apply_spacing(&mut spacing, 0);
+    result.apply_spacing(&mut spacing);
 
     assert_eq!(result.width(), width + 6.0);
     assert!(spacing.is_letter_spacing_applied);
@@ -322,7 +322,7 @@ mod tests {
     let mut spacing = ShapeResultSpacing::new(text, false);
 
     spacing.set_spacing_from(0.0, 5.0);
-    result.apply_spacing(&mut spacing, 0);
+    result.apply_spacing(&mut spacing);
 
     assert_eq!(result.width(), width + 5.0);
   }
@@ -342,7 +342,7 @@ mod tests {
     // The trailing space is no opportunity without trailing expansion.
     assert_eq!(spacing.expansion_opportunity_count, 2);
 
-    result.apply_expansion(TextJustify::Auto, &mut spacing, 0);
+    result.apply_expansion(TextJustify::Auto, &mut spacing);
 
     assert_eq!(result.width(), width + 10.0);
   }

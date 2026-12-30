@@ -1,6 +1,6 @@
 //! Takumi's warnings, printed with `console.warn` on the JS thread.
 
-use std::{mem::take, ptr};
+use std::ptr;
 
 use napi::{Env, bindgen_prelude::*, sys};
 use takumi_bindings_common::warning::{print, report};
@@ -15,7 +15,7 @@ pub trait Work: Send {
   /// The JavaScript result.
   type JsValue: ToNapiValue + TypeName;
   /// Compute on the worker.
-  fn compute(&mut self, warnings: &Warnings) -> Result<Self::Output>;
+  fn compute(&mut self) -> Result<Self::Output>;
   /// Convert on the calling thread.
   fn resolve(&mut self, env: Env, output: Self::Output) -> Result<Self::JsValue>;
 }
@@ -26,7 +26,8 @@ type Receiver = FunctionRef<FnArgs<(String, String)>, ()>;
 pub struct Reported<T> {
   task: T,
   receiver: Option<Receiver>,
-  warnings: Vec<Warning>,
+  /// The list the task holds too.
+  warnings: Warnings,
 }
 
 fn deliver(env: &Env, receiver: Option<&Receiver>, warnings: Vec<Warning>) {
@@ -54,22 +55,23 @@ impl<T: Work> Reported<T> {
       Some(options) => options.get_named_property("reportWarning")?,
       None => None,
     };
-    let (task, warnings) = Warnings::collect(read);
+    let warnings = Warnings::default();
+    let task = read(&warnings);
 
-    deliver(&env, receiver.as_ref(), warnings);
+    deliver(&env, receiver.as_ref(), warnings.take());
     let task = task?;
     Ok(AsyncTask::with_optional_signal(
       Self {
         task,
         receiver,
-        warnings: Vec::new(),
+        warnings,
       },
       signal,
     ))
   }
 
   fn flush(&mut self, env: &Env) {
-    deliver(env, self.receiver.as_ref(), take(&mut self.warnings));
+    deliver(env, self.receiver.as_ref(), self.warnings.take());
   }
 }
 
@@ -78,12 +80,7 @@ impl<T: Work> Task for Reported<T> {
   type JsValue = T::JsValue;
 
   fn compute(&mut self) -> Result<Self::Output> {
-    install(|| {
-      let (result, warnings) = Warnings::collect(|warnings| self.task.compute(warnings));
-
-      self.warnings = warnings;
-      result
-    })
+    install(|| self.task.compute())
   }
 
   fn resolve(&mut self, env: Env, output: Self::Output) -> Result<Self::JsValue> {

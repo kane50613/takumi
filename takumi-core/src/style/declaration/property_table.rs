@@ -78,6 +78,28 @@ macro_rules! expand_shorthand {
   };
 }
 
+impl PartialEq for StyleDeclaration {
+  fn eq(&self, other: &Self) -> bool {
+    match (self, other) {
+      (Self::CustomProperty(name, value), Self::CustomProperty(other_name, other)) => {
+        name == other_name && value == other
+      }
+      (Self::Deferred(deferred), Self::Deferred(other)) => deferred == other,
+      (Self::VarRef(var_ref), Self::VarRef(other)) => var_ref == other,
+      (Self::CssWideKeyword(longhand, keyword), Self::CssWideKeyword(other_longhand, other)) => {
+        longhand == other_longhand && keyword == other
+      }
+      (Self::All(keyword), Self::All(other)) => keyword == other,
+      _ => self
+        .value()
+        .zip(other.value())
+        .is_some_and(|(value, other_value)| {
+          self.longhand_id() == other.longhand_id() && value.equals(other_value)
+        }),
+    }
+  }
+}
+
 #[macro_use]
 mod macros;
 

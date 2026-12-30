@@ -12,7 +12,7 @@ use crate::{
     shaping::{
       harfbuzz_shaper::HarfBuzzShaper,
       run_segmenter::{RunSegmenter, RunSegmenterRange},
-      shape_result::{ShapeRange, ShapeResult},
+      shape_result::ShapeResult,
       shape_result_spacing::ShapeResultSpacing,
     },
   },
@@ -413,12 +413,18 @@ impl<'c> InlineNode<'c> {
       if start_item.is_symbol_marker() {
         let symbol_width = width_of_symbol(start_context).to_float();
 
-        items[index].shape_result = Some(Rc::new(ShapeResult::create_for_spaces(
-          &font,
+        items[index].shape_result = Some(Rc::new(ShapeResult::of_spaces(
+          font.primary_font(),
           direction,
-          start_offset as u32,
-          &text[start_offset..end_offset],
-          symbol_width,
+          start_offset..end_offset,
+          text[start_offset..end_offset]
+            .char_indices()
+            .map(|(offset, _)| {
+              (
+                start_offset + offset,
+                if offset == 0 { symbol_width } else { 0.0 },
+              )
+            }),
         )));
         index += 1;
 
@@ -497,7 +503,7 @@ impl<'c> InlineNode<'c> {
         font.description.letter_spacing,
         font.description.word_spacing,
       ) {
-        Rc::make_mut(&mut shape_result).apply_spacing(&mut spacing, 0);
+        Rc::make_mut(&mut shape_result).apply_spacing(&mut spacing);
       }
 
       if end_offset == start_item.end_offset() {
@@ -509,28 +515,12 @@ impl<'c> InlineNode<'c> {
 
       // Not a line break, so not split where safe to break: the parts must look unbroken. A
       // ligature's glyph stays with the item holding its first character.
-      let text_items: Vec<usize> = (index..end_index)
-        .filter(|&i| items[i].item_type == InlineItemType::Text && items[i].length() > 0)
-        .collect();
-      let mut item_results: Vec<ShapeResult> = text_items
-        .iter()
-        .map(|_| ShapeResult::create_empty(&shape_result))
-        .collect();
-      let mut ranges: Vec<ShapeRange<'_>> = text_items
-        .iter()
-        .zip(&mut item_results)
-        .map(|(&i, target)| ShapeRange {
-          start: items[i].start_offset() as u32,
-          end: items[i].end_offset() as u32,
-          target,
-        })
-        .collect();
+      for item in &mut items[index..end_index] {
+        if item.item_type == InlineItemType::Text && item.length() > 0 {
+          let range = item.start_offset()..item.end_offset();
 
-      shape_result.copy_ranges(&mut ranges);
-      drop(ranges);
-
-      for (i, item_result) in text_items.into_iter().zip(item_results) {
-        items[i].shape_result = Some(Rc::new(item_result));
+          item.shape_result = Some(Rc::new(shape_result.slice(range)));
+        }
       }
 
       index = end_index;
@@ -1373,8 +1363,7 @@ mod tests {
       .map(|item| {
         let shape_result = item.shape_result.as_ref().expect("a shaped text item");
 
-        assert_eq!(shape_result.start_index as usize, item.start_offset());
-        assert_eq!(shape_result.end_index() as usize, item.end_offset());
+        assert_eq!(shape_result.range, item.start_offset()..item.end_offset());
 
         shape_result.width()
       })

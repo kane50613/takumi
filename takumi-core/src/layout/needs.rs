@@ -1,16 +1,14 @@
 //! What a render tree needs from outside before it renders, read from the styled tree.
 
-use std::{collections::BTreeSet, rc::Rc, sync::Arc};
+use std::{collections::BTreeSet, hash::Hash, rc::Rc, sync::Arc};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde::Serialize;
 
 use crate::{
   context::BoxStyle,
-  font_style::SizedFontStyle,
   fonts::{
     font::Font,
-    font_description::FontDescription,
     font_face::PendingSource,
     font_face_cache::fold_family_name,
     font_fallback_list::{FontFallbackList, ReachedFace},
@@ -59,46 +57,31 @@ pub struct RenderNeeds {
 
 impl Extend<RenderNeeds> for RenderNeeds {
   fn extend<I: IntoIterator<Item = RenderNeeds>>(&mut self, reads: I) {
-    let mut characters: FxHashSet<_> = self.missing_characters.iter().copied().collect();
-    let mut fallbacks: FxHashSet<_> = self.fallbacks.iter().cloned().collect();
-    let mut declarations: FxHashSet<_> = self.ignored_declarations.iter().cloned().collect();
-    let mut families: FxHashSet<_> = self
-      .unresolved_families
-      .iter()
-      .map(|family| fold_family_name(family))
-      .collect();
-
     for read in reads {
       self.images.extend(read.images);
       self.faces.extend(read.faces);
       self.font_files.extend(read.font_files);
       self.loaded_font_files.extend(read.loaded_font_files);
-
-      for character in read.missing_characters {
-        if characters.insert(character) {
-          self.missing_characters.push(character);
-        }
-      }
-
-      for fallback in read.fallbacks {
-        if fallbacks.insert(fallback.clone()) {
-          self.fallbacks.push(fallback);
-        }
-      }
-
-      for declaration in read.ignored_declarations {
-        if declarations.insert(declaration.clone()) {
-          self.ignored_declarations.push(declaration);
-        }
-      }
-
-      for family in read.unresolved_families {
-        if families.insert(fold_family_name(&family)) {
-          self.unresolved_families.push(family);
-        }
-      }
+      self.missing_characters.extend(read.missing_characters);
+      self.fallbacks.extend(read.fallbacks);
+      self.ignored_declarations.extend(read.ignored_declarations);
+      self.unresolved_families.extend(read.unresolved_families);
     }
+
+    keep_first(&mut self.missing_characters, |character| *character);
+    keep_first(&mut self.fallbacks, Fallback::clone);
+    keep_first(&mut self.ignored_declarations, IgnoredDeclaration::clone);
+    keep_first(&mut self.unresolved_families, |family| {
+      fold_family_name(family)
+    });
   }
+}
+
+/// Drops each item of `list` whose `key` one before it has.
+fn keep_first<T, K: Eq + Hash>(list: &mut Vec<T>, key: impl Fn(&T) -> K) {
+  let mut seen = FxHashSet::default();
+
+  list.retain(|item| seen.insert(key(item)));
 }
 
 /// A grapheme no face draws, by the presentation font fallback gives it.
@@ -155,8 +138,6 @@ struct NeedsCollector {
   missing: FxHashSet<char>,
   /// The graphemes `needs.fallbacks` holds.
   fallback_graphemes: FxHashSet<String>,
-  /// The families `needs.unresolved_families` holds, folded as family matching folds them.
-  unresolved: FxHashSet<String>,
 }
 
 #[derive(Default)]
@@ -289,6 +270,9 @@ impl Boxes {
       .needs
       .font_files
       .extend(needs.files.pending.into_values().map(|url| url.to_string()));
+    keep_first(&mut needs.needs.unresolved_families, |family| {
+      fold_family_name(family)
+    });
 
     needs.needs
   }
@@ -313,14 +297,7 @@ impl NeedsCollector {
       return;
     }
 
-    let font = context
-      .resources
-      .font(FontDescription::new(&SizedFontStyle::from_style(
-        &context.style,
-        context,
-      )));
-
-    if let Some(id) = font.fallback_list.primary_face() {
+    if let Some(id) = context.inline_font().fallback_list.primary_face() {
       self.files.insert_loaded(&mut self.needs, id);
     }
   }
@@ -330,14 +307,7 @@ impl NeedsCollector {
     #[cfg(feature = "svg")]
     if let Some(ImageSource::Svg(svg)) = image() {
       for (context, text) in svg.text_runs(context) {
-        let font = context
-          .resources
-          .font(FontDescription::new(&SizedFontStyle::from_style(
-            &context.style,
-            &context,
-          )));
-
-        self.add_text(&context, &font, text);
+        self.add_text(&context, &context.inline_font(), text);
       }
     }
     #[cfg(not(feature = "svg"))]
@@ -410,17 +380,17 @@ impl NeedsCollector {
       let key = &font.description.fallback;
       let missing = fonts.missing_requested_families(key, is_preset);
 
-      for family in missing.chain(fonts.missing_fallback_families(&key.selection)) {
-        if self.unresolved.insert(fold_family_name(family)) {
-          self.needs.unresolved_families.push(family.to_owned());
-        }
-      }
+      self.needs.unresolved_families.extend(
+        missing
+          .chain(fonts.missing_fallback_families(&key.selection))
+          .map(str::to_owned),
+      );
     }
 
-    let (_, walked) = self
+    let (_, mut walked) = self
       .walked
-      .entry(Rc::as_ptr(list))
-      .or_insert_with(|| (Rc::clone(list), WalkedCharacters::default()));
+      .remove(&Rc::as_ptr(list))
+      .unwrap_or_else(|| (Rc::clone(list), WalkedCharacters::default()));
     let mut symbols = SymbolsIterator::new(text);
     let mut start = 0;
     let synthesizes_caps = font.description.variant_caps != FontVariantCaps::Normal;
@@ -444,15 +414,7 @@ impl NeedsCollector {
           }
         }
 
-        reach(
-          &mut self.needs,
-          &mut self.files,
-          &mut self.missing,
-          walked,
-          list,
-          character,
-          priority,
-        );
+        self.reach(&mut walked, list, character, priority);
       }
 
       // Synthesized caps shape the other case, which can fall back to another face, so request both.
@@ -465,53 +427,45 @@ impl NeedsCollector {
           .chars()
           .chain(case_map.to_lower(run).chars())
         {
-          reach(
-            &mut self.needs,
-            &mut self.files,
-            &mut self.missing,
-            walked,
-            list,
-            mapped,
-            priority,
-          );
+          self.reach(&mut walked, list, mapped, priority);
         }
       }
 
       start = end;
     }
-  }
-}
 
-/// Adds the face `list` reaches for `character` at `priority` to `needs`, or the character to
-/// `needs.missing_characters` and `missing` when it reaches none, once per `walked` pair.
-fn reach(
-  needs: &mut RenderNeeds,
-  files: &mut FontFiles,
-  missing: &mut FxHashSet<char>,
-  walked: &mut WalkedCharacters,
-  list: &FontFallbackList,
-  character: char,
-  priority: FontFallbackPriority,
-) {
-  if !walked.insert(character, priority) {
-    return;
+    self
+      .walked
+      .insert(Rc::as_ptr(list), (Rc::clone(list), walked));
   }
 
-  match list.face_for_character(character, priority) {
-    Some(ReachedFace::Pending(PendingSource::Listed(id))) => {
-      needs.faces.insert(id);
+  /// Adds the face `list` reaches for `character` at `priority`, or the character when it reaches
+  /// none, once per `walked` pair.
+  fn reach(
+    &mut self,
+    walked: &mut WalkedCharacters,
+    list: &FontFallbackList,
+    character: char,
+    priority: FontFallbackPriority,
+  ) {
+    if !walked.insert(character, priority) {
+      return;
     }
-    #[cfg(feature = "font-face")]
-    Some(ReachedFace::Pending(PendingSource::Url(url))) => {
-      files.pending.entry(Arc::as_ptr(&url)).or_insert(url);
+
+    match list.face_for_character(character, priority) {
+      Some(ReachedFace::Pending(PendingSource::Listed(id))) => {
+        self.needs.faces.insert(id);
+      }
+      #[cfg(feature = "font-face")]
+      Some(ReachedFace::Pending(PendingSource::Url(url))) => {
+        self.files.pending.entry(Arc::as_ptr(&url)).or_insert(url);
+      }
+      Some(ReachedFace::Loaded(id)) => self.files.insert_loaded(&mut self.needs, id),
+      None if !is_invisible(character) && self.missing.insert(character) => {
+        self.needs.missing_characters.push(character);
+      }
+      None => {}
     }
-    Some(ReachedFace::Loaded(id)) => {
-      files.insert_loaded(needs, id);
-    }
-    None if !is_invisible(character) && missing.insert(character) => {
-      needs.missing_characters.push(character);
-    }
-    None => {}
   }
 }
 
@@ -586,16 +540,14 @@ fn svg_url(src: &str, context: &BoxStyle) -> Option<ImageSource> {
     return context.resources.images().get(src).cloned();
   }
 
-  let svg_data_uri = src
-    .get(..DATA_SVG_PREFIX.len())
-    .is_some_and(|prefix| prefix.eq_ignore_ascii_case(DATA_SVG_PREFIX));
+  let is_svg_uri = src
+    .get(.."data:image/svg+xml".len())
+    .is_some_and(|prefix| prefix.eq_ignore_ascii_case("data:image/svg+xml"));
 
-  (is_svg_like(src) || svg_data_uri)
+  (is_svg_like(src) || is_svg_uri)
     .then(|| resolve_image(src, &context.resources).ok())
     .flatten()
 }
-
-const DATA_SVG_PREFIX: &str = "data:image/svg+xml";
 
 /// [`svg_url`] for an image element's source, which bytes or a loaded image can also give.
 fn svg_image(src: &ImageSourceInput, context: &BoxStyle) -> Option<ImageSource> {
