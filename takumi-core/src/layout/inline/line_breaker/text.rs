@@ -242,6 +242,7 @@ impl<'a, 'c> LineBreaker<'a, '_, 'c> {
       reshape_end_at_space: self.line.needs_accurate_end_position() || paints_end(item),
       // Under `break-word` an overflowing item breaks the line again.
       no_result_if_overflow: self.break_anywhere_if_overflow && !self.override_break_anywhere,
+      line_start: &self.line_start,
     })
   }
 

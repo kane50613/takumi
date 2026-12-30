@@ -18,6 +18,7 @@ pub(crate) const GEIST_MONO: &str = "../assets/fonts/geist/GeistMono[wght].woff2
 pub(crate) const NOTO_SANS_TC: &str =
   "../assets/fonts/noto-sans/NotoSansTC-VariableFont_wght.woff2";
 pub(crate) const TWEMOJI: &str = "../assets/fonts/twemoji/TwemojiMozilla-colr.woff2";
+const PAIR_STATE: &str = "../assets/fonts/pair-state-test/PairState.ttf";
 
 /// Registers the font at `path`, from the crate root, as `family_name`.
 pub(crate) fn register(fonts: &mut Fonts, path: &str, family_name: &str) {
@@ -76,6 +77,18 @@ pub(crate) fn geist_mono() -> (Fonts, Font) {
   register(&mut fonts, GEIST_MONO, "Geist Mono");
 
   let font = font(&fonts, "'Geist Mono'");
+
+  (fonts, font)
+}
+
+/// A font that kerns `T` after `n`, and whose kerning takes letters two by two: each pair has a
+/// second value, of zero.
+pub(crate) fn pair_state() -> (Fonts, Font) {
+  let mut fonts = Fonts::default();
+
+  register(&mut fonts, PAIR_STATE, "Pair State");
+
+  let font = font(&fonts, "'Pair State'");
 
   (fonts, font)
 }
