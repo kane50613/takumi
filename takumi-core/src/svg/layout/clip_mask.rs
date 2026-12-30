@@ -30,7 +30,7 @@ impl SvgLayout<'_> {
     let key = (link, scope.view_box.to_bits());
 
     if let Some(layers) = self.resources.get(&key) {
-      self.budget.spend_painted(layers.weight);
+      self.budget.spend_painted(layers.weight)?;
       return Some(Rc::clone(layers));
     }
 
@@ -90,7 +90,7 @@ impl SvgLayout<'_> {
       ..*scope
     };
     let mut content =
-      self.list(|layout| layout.convert_children(link, &styled.context, &content_scope));
+      self.list(|layout| layout.convert_children(link, &styled.context, &content_scope))?;
 
     // A clip path without children is invalid.
     content.bounds?;
@@ -180,7 +180,7 @@ impl SvgLayout<'_> {
 
       layout.pop(opened + 1);
       bounds
-    });
+    })?;
 
     // A mask without content is invalid.
     mask.bounds?;

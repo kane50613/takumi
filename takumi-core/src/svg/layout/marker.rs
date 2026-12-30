@@ -119,7 +119,7 @@ impl SvgLayout<'_> {
     let mut bounds = None;
 
     for vertex in vertices {
-      if !self.budget.spend_instance() {
+      if self.budget.spend_instance().is_none() {
         break;
       }
 

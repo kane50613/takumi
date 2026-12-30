@@ -214,9 +214,7 @@ impl SvgLayout<'_> {
       _ => bounds,
     };
 
-    if !self.budget.spend_painted(server.weight()) {
-      return None;
-    }
+    self.budget.spend_painted(server.weight())?;
 
     let placed = server.placed(object_box)?;
 
@@ -266,9 +264,7 @@ impl SvgLayout<'_> {
     let lengths = lengths.lengths();
 
     // Blink caps nothing, so the pattern costs the document as much as it paints.
-    if !self.budget.spend_painted(lengths.len()) {
-      return None;
-    }
+    self.budget.spend_painted(lengths.len())?;
 
     let mut list: Vec<f32> = lengths
       .iter()

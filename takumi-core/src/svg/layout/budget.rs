@@ -20,7 +20,7 @@ pub(super) struct Budget {
   image_bytes: usize,
   text_bytes: usize,
   depth: usize,
-  /// Whether an op found no budget left, after which the document draws nothing.
+  /// Whether something found too little left to paint, after which the document draws nothing.
   exhausted: bool,
 }
 
@@ -38,44 +38,48 @@ impl Default for Budget {
 }
 
 impl Budget {
-  /// Takes one element instance, false once they are spent.
-  pub(super) fn spend_instance(&mut self) -> bool {
-    !self.exhausted && Self::spend(&mut self.instances, 1)
+  /// Takes one element instance, none once they are spent.
+  #[must_use]
+  pub(super) fn spend_instance(&mut self) -> Option<()> {
+    if self.exhausted {
+      return None;
+    }
+
+    Self::spend(&mut self.instances, 1)
   }
 
-  /// Takes the `weight` of one op, false from the first op that finds too little left.
-  pub(super) fn spend_op(&mut self, weight: usize) -> bool {
-    self.exhausted |= !Self::spend(&mut self.painted, weight);
-    !self.exhausted
+  /// Takes `amount` of painted ops and path commands, none from the first amount that finds too
+  /// little left.
+  #[must_use]
+  pub(super) fn spend_painted(&mut self, amount: usize) -> Option<()> {
+    let spent = self.left_painted()?.checked_sub(amount);
+
+    self.exhausted = spent.is_none();
+    self.painted = spent?;
+    Some(())
   }
 
   pub(super) fn exhausted(&self) -> bool {
     self.exhausted
   }
 
-  /// What is left of the painted ops and path commands.
-  pub(super) fn painted(&self) -> usize {
-    self.painted
+  /// What is left of the painted ops and path commands, none once an amount found too little.
+  pub(super) fn left_painted(&self) -> Option<usize> {
+    (!self.exhausted).then_some(self.painted)
   }
 
-  /// Takes `amount` of painted ops and path commands, false once they are spent.
-  pub(super) fn spend_painted(&mut self, amount: usize) -> bool {
-    Self::spend(&mut self.painted, amount)
-  }
-
-  /// Takes `bytes` of image payload, false once they are spent.
-  pub(super) fn spend_image_bytes(&mut self, bytes: usize) -> bool {
+  /// Takes `bytes` of image payload, none once they are spent.
+  #[must_use]
+  pub(super) fn spend_image_bytes(&mut self, bytes: usize) -> Option<()> {
     Self::spend(&mut self.image_bytes, bytes)
   }
 
-  /// Takes `bytes` of text to shape, false once they are spent, which leaves nothing to paint.
-  pub(super) fn spend_text_bytes(&mut self, bytes: usize) -> bool {
+  /// Takes `bytes` of text to shape, none once they are spent, which leaves nothing to paint.
+  #[must_use]
+  pub(super) fn spend_text_bytes(&mut self, bytes: usize) -> Option<()> {
     let spent = Self::spend(&mut self.text_bytes, bytes);
 
-    if !spent {
-      self.painted = 0;
-    }
-
+    self.exhausted |= spent.is_none();
     spent
   }
 
@@ -94,16 +98,10 @@ impl Budget {
     self.depth = self.depth.saturating_sub(1);
   }
 
-  fn spend(remaining: &mut usize, amount: usize) -> bool {
-    match remaining.checked_sub(amount) {
-      Some(left) => {
-        *remaining = left;
-        true
-      }
-      None => {
-        *remaining = 0;
-        false
-      }
-    }
+  fn spend(remaining: &mut usize, amount: usize) -> Option<()> {
+    let left = remaining.checked_sub(amount);
+
+    *remaining = left.unwrap_or(0);
+    left.map(|_| ())
   }
 }

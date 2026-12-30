@@ -20,7 +20,7 @@ pub(super) struct OpList {
 impl SvgLayout<'_> {
   /// Appends an op, charging the budget for it and the path it carries.
   pub(super) fn push(&mut self, op: SvgOp) {
-    if self.budget.spend_op(weight(&op)) {
+    if self.budget.spend_painted(weight(&op)).is_some() {
       self.ops.push(op);
     }
   }
@@ -51,22 +51,25 @@ impl SvgLayout<'_> {
     }
   }
 
-  /// What `write` writes as a list of its own: a mask, a clip, a pattern tile.
-  pub(super) fn list(&mut self, write: impl FnOnce(&mut Self) -> Bounds) -> OpList {
+  /// What `write` writes as a list of its own: a mask, a clip, a pattern tile. None once the budget
+  /// is spent.
+  pub(super) fn list(&mut self, write: impl FnOnce(&mut Self) -> Bounds) -> Option<OpList> {
+    let painted = self.budget.left_painted()?;
     let outer = mem::take(&mut self.ops);
     let extent = self.extent;
-    let painted = self.budget.painted();
     let bounds = write(self);
     let mut ops = mem::replace(&mut self.ops, outer);
 
     self.extent = extent;
-    bound_layers(&mut ops);
 
-    OpList {
+    let weight = painted - self.budget.left_painted()?;
+
+    bound_layers(&mut ops);
+    Some(OpList {
       ops,
       bounds,
-      weight: painted - self.budget.painted(),
-    }
+      weight,
+    })
   }
 }
 
