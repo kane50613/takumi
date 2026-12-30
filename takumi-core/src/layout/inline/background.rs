@@ -56,9 +56,9 @@ pub struct FragmentBackground<'c> {
 
 /// The background fragments of each span's line fragments, which come grouped by span in line
 /// order.
-pub(super) fn resolve_span_fragments(
-  fragments: &[(InlineDecoration<'_>, SpanFragment)],
-) -> Vec<BackgroundItem> {
+pub(super) fn resolve_span_fragments<'c>(
+  fragments: &[(InlineDecoration<'c>, SpanFragment)],
+) -> Vec<InlineBackgroundFragment<'c>> {
   let mut backgrounds = Vec::new();
 
   for span in fragments.chunk_by(|(_, a), (_, b)| a.id == b.id) {
@@ -78,15 +78,14 @@ pub(super) fn resolve_span_fragments(
 
 /// Resolves `fragment`, `strip_offset` along its span's strip of `strip_width`, into its
 /// background fragment.
-fn resolve_fragment(
-  decoration: &InlineDecoration<'_>,
+fn resolve_fragment<'c>(
+  decoration: &InlineDecoration<'c>,
   fragment: SpanFragment,
   strip_offset: f32,
   strip_width: f32,
-  backgrounds: &mut Vec<BackgroundItem>,
+  backgrounds: &mut Vec<InlineBackgroundFragment<'c>>,
 ) {
   let SpanFragment {
-    id,
     x,
     y,
     width,
@@ -171,11 +170,16 @@ fn resolve_fragment(
         ),
       };
 
-      (Point { x: strip_x, y }, strip, fragment)
+      FragmentBackground {
+        node: decoration.owner,
+        strip_origin: Point { x: strip_x, y },
+        strip,
+        fragment,
+      }
     });
 
   if border.has_visible_sides() || background.is_some() {
-    backgrounds.push(BackgroundItem {
+    backgrounds.push(InlineBackgroundFragment {
       x,
       y,
       width,
@@ -185,48 +189,8 @@ fn resolve_fragment(
       baseline,
       line_box,
       background,
-      span: id,
+      owner: decoration.owner,
     });
-  }
-}
-
-/// An [`InlineBackgroundFragment`] naming its owner by tree order.
-pub(super) struct BackgroundItem {
-  pub(super) x: f32,
-  pub(super) y: f32,
-  pub(super) width: f32,
-  pub(super) height: f32,
-  border: BorderProperties,
-  padding: Rect<f32>,
-  baseline: f32,
-  line_box: (f32, f32),
-  /// The strip's origin, the strip, and the fragment of the span's background.
-  background: Option<(Point<f32>, ComputedLayout, ComputedLayout)>,
-  pub(super) span: BoxId,
-}
-
-impl BackgroundItem {
-  /// The fragment of the box that painted it.
-  pub(super) fn resolve<'c>(&self, owner: BoxRef<'c>) -> InlineBackgroundFragment<'c> {
-    InlineBackgroundFragment {
-      x: self.x,
-      y: self.y,
-      width: self.width,
-      height: self.height,
-      border: self.border,
-      padding: self.padding,
-      baseline: self.baseline,
-      line_box: self.line_box,
-      background: self
-        .background
-        .map(|(strip_origin, strip, fragment)| FragmentBackground {
-          node: owner,
-          strip_origin,
-          strip,
-          fragment,
-        }),
-      owner,
-    }
   }
 }
 

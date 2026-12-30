@@ -9,7 +9,8 @@ use crate::resources::image_decoder::{decode_gif_frame, gif_dimensions};
 use crate::{
   geometry::{Rect, Size},
   resources::{
-    image::{DecodedDataUri, SvgImageData, SvgOp, decode_data_uri},
+    data_url::DataUrl,
+    image::{SvgImageData, SvgOp},
     image_decoder::{DetectedImageFormat, bitmap_dimensions, detect_image_format},
   },
   style::{Affine, ImageScalingAlgorithm, Length, Size as SizeValue, Visibility},
@@ -170,7 +171,7 @@ impl SvgLayout<'_> {
       return None;
     }
 
-    let DecodedDataUri { mime, bytes: data } = decode_data_uri(href).ok()?;
+    let DataUrl { mime, bytes: data } = DataUrl::decode(href).ok()?;
     let source = match mime.as_str() {
       "image/jpg" | "image/jpeg" | "image/pjpeg" | "image/png" | "image/x-png" | "image/apng"
       | "image/webp" => Source::Bitmap(data),

@@ -17,12 +17,9 @@ font-face = ["takumi-core/font-face"]
 
 [dependencies]
 typed-builder.workspace = true
-bumpalo.workspace = true
-indexmap.workspace = true
 pdf-writer.workspace = true
 rustc-hash.workspace = true
 serde.workspace = true
-serde_bytes.workspace = true
 siphasher.workspace = true
 skrifa.workspace = true
 xmp-writer.workspace = true
