@@ -1,6 +1,6 @@
 [package]
 name = "takumi-raster"
-version = "0.14.0"
+version = "0.14.1"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 description = "Raster painting backend for takumi."
@@ -15,7 +15,7 @@ skrifa.workspace = true
 
 [dependencies.takumi-core]
 path = "../takumi-core"
-version = "0.44.0"
+version = "0.44.1"
 default-features = false
 features = ["png", "webp-reader"]
 

@@ -1,311 +1,171 @@
 core:changelogs:
-  - content: "---\npackages:\n  \"@takumi-rs/helpers\":\n    type: patch\n  takumi-js:\n    type: patch\n---\n\n# `fromHtml` decodes every HTML name for an ASCII character\n\n`fromHtml` and `fromJsx` kept names such as `&sol;`, `&period;` and `&colon;` as written, so an image `src` with one asked for a different path than the same markup passed to a `Renderer`. They now decode them.\n"
-    filename: from-html-ascii-entities.md
+  - content: "---\npackages:\n  takumi-core:\n    type: patch\n  takumi:\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n  takumi-pdf:\n    type: patch\n---\n\n# Large tables with collapsed borders take less memory\n\nA large table with `border-collapse: collapse` now stores only the parts of its border grid that it uses.\n"
+    filename: collapsed-borders.md
     v: 0.0.0
-  - content: "---\npackages:\n  \"@takumi-rs/helpers\":\n    type: minor\n  takumi-js:\n    type: minor\n  takumi-pdf:\n    type: minor\n  \"@takumi-rs/core\":\n    type: minor\n  \"@takumi-rs/wasm\":\n    type: minor\n---\n\n# The downloads of a render can hold 256 MiB together\n\nThe images and `@font-face` files of one render now share a limit of 256 MiB, next to the limit of 32 MiB for each file. A render that goes past it rejects with an error that names the file. At most 16 files download at a time. When you set `images.maxBytes` above 256 MiB, all the files together can hold that much.\n"
-    filename: download-total.md
+  - content: "---\npackages:\n  takumi-core:\n    type: patch\n  takumi:\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n  takumi-pdf:\n    type: patch\n---\n\n# Grid items that span many fixed rows or columns are placed faster\n\nA grid with thousands of items at fixed rows or columns now takes much less time to place them.\n"
+    filename: grid-spans.md
     v: 0.0.0
-  - content: "---\npackages:\n  \"@takumi-rs/helpers\":\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n  takumi-js:\n    type: patch\n  takumi-pdf:\n    type: patch\n---\n\n# `allowUrl` receives the URL as it is requested\n\n`allowUrl` and a custom `fetch` now receive each URL the way `new URL(url).href` writes it. `https://example.com` gains its `/`, a default port is dropped, spaces become `%20`, and `..` segments are resolved. A relative path is normalized too and stays relative, so `img/../a.png` becomes `a.png`. If `allowUrl` or your `fetch` compares whole strings, write them in that form.\n\nA renderer now asks a render's `allowUrl` before it draws with a font it kept from an earlier render, as it already does for images. It asks about the URL the file came from after redirects.\n"
-    filename: normalized-request-urls.md
+  - content: "---\npackages:\n  takumi-core:\n    type: patch\n  takumi:\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n  takumi-pdf:\n    type: patch\n---\n\n# Tables with short text in each cell render faster\n\nLarge tables take less time to render when the text in each cell fits on one line. Column widths still account for every row.\n"
+    filename: single-line.md
     v: 0.0.0
-  - content: "---\npackages:\n  takumi-core:\n    type: minor\n  takumi-raster:\n    type: minor\n  takumi-svg:\n    type: minor\n  takumi-pdf:\n    type: minor\n  takumi:\n    type: minor\n  takumi-paint:\n    type: minor\n  \"@takumi-rs/core\":\n    type: minor\n  \"@takumi-rs/wasm\":\n    type: minor\n---\n\n# Elements that match the same rules share one list of them\n\nSuch elements now take less memory. A render holds at most 33,554,432 rules across its different lists. Elements past that keep only their own styles, with a warning.\n"
-    filename: matched-rule-lists.md
+  - content: "---\npackages:\n  takumi-core:\n    type: patch\n  takumi:\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n  takumi-pdf:\n    type: patch\n---\n\n# Long unbroken text in narrow columns takes less time\n\nText with thousands of letters and no space now shapes the start of each line once, also where it holds soft hyphens.\n"
+    filename: line-starts.md
     v: 0.0.0
-  - content: "---\npackages:\n  takumi-core:\n    type: minor\n  takumi-raster:\n    type: minor\n  takumi-svg:\n    type: minor\n  takumi-pdf:\n    type: minor\n  takumi:\n    type: minor\n  takumi-paint:\n    type: minor\n---\n\n# Image limits account for the work each filter does\n\nA raster image can now use 4,294,967,296 units of drawing work, twice the previous allowance. Backgrounds and offscreen layers count toward the total. SVG convolution and noise filters count their samples. CSS and SVG blurs count the pixels written at each resolution.\n\nA render that exceeds the allowance returns `TooManyPixels`. The largest output image still has 67,108,864 pixels.\n"
-    filename: filter-work.md
+  - content: "---\npackages:\n  takumi-core:\n    type: patch\n  takumi:\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n  takumi-pdf:\n    type: patch\n---\n\n# Many CSS counters take less time and memory\n\nElements that change the same counters now share one list of the changes.\n"
+    filename: counters.md
     v: 0.0.0
-  - content: "---\npackages:\n  takumi-core:\n    type: minor\n  takumi-raster:\n    type: minor\n  takumi-svg:\n    type: minor\n  takumi-pdf:\n    type: minor\n  takumi:\n    type: minor\n  takumi-paint:\n    type: minor\n---\n\n# Warnings for skipped selectors and SVG content\n\nA nested selector that is too large, and SVG content past one of the SVG limits, are still left out. Each now reports a warning.\n"
-    filename: css-svg-limits.md
+  - content: "---\npackages:\n  takumi-core:\n    type: patch\n  takumi:\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n  takumi-pdf:\n    type: patch\n---\n\n# Table cells that span thousands of rows take less work\n\nTable layout no longer adds up the rows again for each cell that spans them.\n"
+    filename: row-spans.md
     v: 0.0.0
-  - content: "---\npackages:\n  takumi-core:\n    type: minor\n  takumi-raster:\n    type: minor\n  takumi-svg:\n    type: minor\n  takumi-pdf:\n    type: minor\n  takumi:\n    type: minor\n  takumi-paint:\n    type: minor\n  \"@takumi-rs/core\":\n    type: minor\n  \"@takumi-rs/wasm\":\n    type: minor\n---\n\n# The lists in the styles of a document can take 256 MiB\n\nAn element whose style differs from its parent's can have its own copy of lists such as `box-shadow`, `filter` or `grid-template-columns`. When the copies of a document take more than 256 MiB, the elements after that are drawn without styles, with a warning.\n"
-    filename: style-list-limit.md
-    v: 0.0.0
-  - content: "---\npackages:\n  takumi-core:\n    type: minor\n  takumi-raster:\n    type: minor\n  takumi-svg:\n    type: minor\n  takumi-pdf:\n    type: minor\n  takumi:\n    type: minor\n  takumi-paint:\n    type: minor\n---\n\n# A render that needs too much layout work returns an error\n\nEach layout pass and each page may make 10,000 layout calls plus 4,096 for each box. A render that needs more now returns a layout error.\n"
-    filename: layout-work-limit.md
-    v: 0.0.0
-  - content: "---\npackages:\n  takumi-core:\n    type: minor\n  takumi-raster:\n    type: minor\n  takumi-svg:\n    type: minor\n  takumi-pdf:\n    type: minor\n  takumi:\n    type: minor\n  takumi-paint:\n    type: minor\n---\n\n# Long documents warn when drawings reach a limit\n\nText and SVG drawings share four million paint commands per document. Each use counts, even when the drawing comes from the cache. The renderer skips work that exceeds the limit and reports a warning.\n"
-    filename: painted-commands.md
-    v: 0.0.0
-  - content: "---\npackages:\n  takumi-core:\n    type: patch\n  takumi:\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n  takumi-pdf:\n    type: patch\n---\n\n# Very large `line-height` values stay finite\n\nA `line-height` that works out too large is now held at the largest finite number, and one that is not a number becomes 0.\n"
-    filename: line-height-numbers.md
-    v: 0.0.0
-  - content: "---\npackages:\n  takumi-core:\n    type: patch\n  takumi-pdf:\n    type: patch\n---\n\n# Floats that move across pages lay out faster\n\nPDF layout now does less work for the lines beside floats that moved to a later page.\n"
-    filename: floats-across-pages.md
-    v: 0.0.0
-  - content: "---\npackages:\n  takumi-core:\n    type: minor\n  takumi-raster:\n    type: minor\n  takumi-svg:\n    type: minor\n  takumi-pdf:\n    type: minor\n  takumi:\n    type: minor\n---\n\n# An `inline-flex` box inside a flex item keeps its height\n\nA line that holds an `inline-flex` box with a flex child now sits on the baseline of that child's first line. In a flex item such a line was too tall. With 16px Geist it shrinks from 26px to 21px, the height it already has in a block. A table row with baseline-aligned cells can grow by 5px. PDF pages can break at other places.\n"
-    filename: flex-baselines.md
-    v: 0.0.0
-  - content: "---\npackages:\n  takumi-pdf:\n    type: minor\n---\n\n# PDFs reuse the shape of repeated text shadows\n\nSeveral shadows on the same text can share one mask when they have the same blur radius. Each shadow keeps its own color and position. The edges of overlapping shadows can look slightly different.\n"
-    filename: repeated-shadows.md
-    v: 0.0.0
-  - content: "---\npackages:\n  takumi-core:\n    type: patch\n  takumi-pdf:\n    type: patch\n---\n\n# Clip paths count toward the paint limit in PDFs\n\nA PDF writes a `clip-path` path again for every element it clips, so each copy now counts toward the paint commands of the document. Past the limit the clipped content is left out and the render reports a warning.\n"
-    filename: clip-path-commands.md
-    v: 0.0.0
-  - content: "---\npackages:\n  takumi-core:\n    type: patch\n  takumi:\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n  takumi-pdf:\n    type: patch\n---\n\n# Text in many inline layers paints faster\n\nEach inline layer now reads only its own text and backgrounds.\n"
-    filename: inline-layers.md
-    v: 0.0.0
-  - content: "---\npackages:\n  takumi-core:\n    type: patch\n  takumi-pdf:\n    type: patch\n  takumi:\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n---\n\n# Table column spans take less work\n\nTable layout now keeps equal columns of a span together.\n"
-    filename: column-spans.md
-    v: 0.0.0
-  - content: "---\npackages:\n  takumi-core:\n    type: minor\n  takumi-raster:\n    type: minor\n  takumi-svg:\n    type: minor\n  takumi-pdf:\n    type: minor\n---\n\n# `SvgImageData::Encoded` holds an `EncodedBitmap`\n\nIn the `takumi-core` crate, `SvgImageData::Encoded` now holds the format and size of an embedded picture together with its file. Read the file with `bytes()`.\n\nBefore\n\n```rust\nif let SvgImageData::Encoded(bytes) = data {\n    read(bytes.as_slice());\n}\n```\n\nAfter\n\n```rust\nif let SvgImageData::Encoded(image) = data {\n    read(image.bytes());\n}\n```\n"
-    filename: svg-encoded-bitmap.md
-    v: 0.0.0
-  - content: "---\npackages:\n  takumi-core:\n    type: minor\n  takumi-raster:\n    type: minor\n  takumi-svg:\n    type: minor\n  takumi-pdf:\n    type: minor\n  takumi:\n    type: minor\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n---\n\n# `RenderNeeds` says whether another font file can follow\n\nIn Rust, the new `RenderNeeds::more_font_files` field says whether a pending lookup can reach another file, including one from a later font family.\n"
-    filename: pending-font-files.md
-    v: 0.0.0
-  - content: "---\npackages:\n  takumi-core:\n    type: minor\n  takumi-raster:\n    type: minor\n  takumi-svg:\n    type: minor\n  takumi-pdf:\n    type: minor\n  takumi:\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n---\n\n# Boxes that share a path resolve it once\n\nBoxes of the same style and size share the shape of their `clip-path`, and boxes that move along the same `path()` with `offset-path` measure it once. This takes less time and memory.\n\nIn `takumi-core`, `ClipKind::Shape` and `ClipKind::ClipPath` hold an `Arc<FillShape>`, and `ClipKind::shape` returns the region of either kind.\n"
-    filename: shared-path-shapes.md
-    v: 0.0.0
-  - content: "---\npackages:\n  takumi-core:\n    type: patch\n  takumi:\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n---\n\n# A refused `linear()` curve says when a restart helps\n\nA process keeps every `linear()` easing curve it reads, up to 1,048,576 points in all, and ignores new curves after that. The warning about the ignored declaration now says so.\n"
-    filename: linear-curves-full.md
-    v: 0.0.0
-  - content: "---\npackages:\n  takumi-core:\n    type: patch\n  takumi:\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n---\n\n# PNG files are written faster\n\nWriting a PNG takes less time, and the file size stays the same.\n"
-    filename: deflate-tail.md
-    v: 0.0.0
-  - content: "---\npackages:\n  takumi-core:\n    type: patch\n  takumi:\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n---\n\n# An SVG filter reads its number lists once\n\nA long `tableValues` or `values` list of a filter is no longer parsed again for every shape that uses the filter.\n"
-    filename: filter-number-lists.md
-    v: 0.0.0
-  - content: "---\npackages:\n  takumi-core:\n    type: patch\n---\n\n# Flex and grid layouts take less work\n\nFlex and grid layout now measure only the sizes that are used and reuse more of their results.\n"
-    filename: layout-less-work.md
+  - content: "---\npackages:\n  takumi-core:\n    type: patch\n  takumi-pdf:\n    type: patch\n---\n\n# Long tagged PDFs take less time to write\n\nWith the `rayon` feature enabled, the tags and other objects of a long PDF are now compressed on several threads. Without it, and in WebAssembly, they still use one. Text that continues on the same line shares one text object, which makes tables slightly smaller.\n\nA PDF shows the same pages, text and tags as before, but its bytes differ from those of earlier versions. Update any stored checksums of rendered PDFs.\n"
+    filename: pdf-text-objects.md
     v: 0.0.0
 core:packages:
   - id: npm:takumi-workspace
     updated: false
-  - changelogIds:
-      - from-html-ascii-entities.md
-      - download-total.md
-      - normalized-request-urls.md
-    id: npm:takumi-js
+  - id: npm:takumi-js
+    updated: true
+  - id: npm:@takumi-rs/helpers
     updated: true
   - changelogIds:
-      - matched-rule-lists.md
-      - filter-work.md
-      - css-svg-limits.md
-      - style-list-limit.md
-      - layout-work-limit.md
-      - painted-commands.md
-    id: npm:takumi-paint
-    updated: true
-  - id: npm:@takumi-rs/image-response
-    updated: true
-  - changelogIds:
-      - matched-rule-lists.md
-      - filter-work.md
-      - css-svg-limits.md
-      - line-height-numbers.md
-      - floats-across-pages.md
-      - flex-baselines.md
-      - repeated-shadows.md
-      - clip-path-commands.md
-      - download-total.md
-      - normalized-request-urls.md
-      - inline-layers.md
-      - style-list-limit.md
-      - layout-work-limit.md
-      - column-spans.md
-      - svg-encoded-bitmap.md
-      - painted-commands.md
-      - pending-font-files.md
-      - shared-path-shapes.md
-    id: npm:takumi-pdf
-    updated: true
-  - changelogIds:
-      - from-html-ascii-entities.md
-      - download-total.md
-      - normalized-request-urls.md
-    id: npm:@takumi-rs/helpers
-    updated: true
-  - changelogIds:
-      - matched-rule-lists.md
-      - linear-curves-full.md
-      - deflate-tail.md
-      - line-height-numbers.md
-      - download-total.md
-      - normalized-request-urls.md
-      - inline-layers.md
-      - style-list-limit.md
-      - filter-number-lists.md
-      - column-spans.md
-      - pending-font-files.md
-      - shared-path-shapes.md
+      - collapsed-borders.md
+      - grid-spans.md
+      - single-line.md
+      - line-starts.md
+      - counters.md
+      - row-spans.md
     id: npm:@takumi-rs/core
+    updated: true
+  - id: npm:takumi-paint
     updated: true
   - id: npm:docs
     updated: false
   - changelogIds:
-      - matched-rule-lists.md
-      - linear-curves-full.md
-      - deflate-tail.md
-      - line-height-numbers.md
-      - download-total.md
-      - normalized-request-urls.md
-      - inline-layers.md
-      - style-list-limit.md
-      - filter-number-lists.md
-      - column-spans.md
-      - pending-font-files.md
-      - shared-path-shapes.md
-    id: npm:@takumi-rs/wasm
+      - collapsed-borders.md
+      - grid-spans.md
+      - single-line.md
+      - line-starts.md
+      - pdf-text-objects.md
+      - counters.md
+      - row-spans.md
+    id: npm:takumi-pdf
     updated: true
   - id: npm:@takumi-rs/bindings-js
     updated: true
-  - id: npm:@takumi-rs/cli
+  - id: npm:@takumi-rs/image-response
     updated: true
+  - changelogIds:
+      - collapsed-borders.md
+      - grid-spans.md
+      - single-line.md
+      - line-starts.md
+      - counters.md
+      - row-spans.md
+    id: npm:@takumi-rs/wasm
+    updated: true
+  - id: npm:example-liquid-glass
+    updated: false
   - id: npm:example-svelte
-    updated: false
-  - id: npm:example-cloudflare-workers
-    updated: false
-  - id: npm:ffmpeg-keyframe-animation
-    updated: false
-  - id: npm:example-nextjs
-    updated: false
-  - id: npm:example-twitter-images
-    updated: false
-  - id: npm:example-css-library-integration
     updated: false
   - id: npm:waku-ssr
     updated: false
-  - id: npm:example-satori-html
-    updated: false
   - id: npm:example-e-invoice
     updated: false
-  - id: npm:example-tanstack-start
+  - id: npm:example-css-library-integration
     updated: false
-  - id: npm:ffplay
+  - id: npm:example-nextjs
     updated: false
   - id: npm:example-generate-invoice
     updated: false
-  - id: npm:example-liquid-glass
+  - id: npm:ffplay
     updated: false
-  - id: npm:@takumi-rs/cli-win32-x64
+  - id: npm:example-tanstack-start
+    updated: false
+  - id: npm:example-twitter-images
+    updated: false
+  - id: npm:example-satori-html
+    updated: false
+  - id: npm:ffmpeg-keyframe-animation
+    updated: false
+  - id: npm:example-cloudflare-workers
+    updated: false
+  - id: npm:@takumi-rs/cli
     updated: true
   - id: npm:@takumi-rs/cli-linux-arm64
     updated: true
-  - id: npm:@takumi-rs/cli-darwin-x64
+  - id: npm:@takumi-rs/cli-linux-x64
     updated: true
   - id: npm:@takumi-rs/cli-win32-arm64
     updated: true
-  - id: npm:@takumi-rs/cli-linux-x64
+  - id: npm:@takumi-rs/cli-win32-x64
     updated: true
   - id: npm:@takumi-rs/cli-darwin-arm64
+    updated: true
+  - id: npm:@takumi-rs/cli-darwin-x64
+    updated: true
+  - id: cargo:takumi-raster
+    updated: true
+  - id: cargo:takumi-svg
+    updated: true
+  - changelogIds:
+      - collapsed-borders.md
+      - grid-spans.md
+      - single-line.md
+      - line-starts.md
+      - pdf-text-objects.md
+      - counters.md
+      - row-spans.md
+    id: cargo:takumi-pdf
+    updated: true
+  - changelogIds:
+      - collapsed-borders.md
+      - grid-spans.md
+      - single-line.md
+      - line-starts.md
+      - pdf-text-objects.md
+      - counters.md
+      - row-spans.md
+    id: cargo:takumi-core
     updated: true
   - id: cargo:takumi-cli
     updated: true
   - changelogIds:
-      - matched-rule-lists.md
-      - filter-work.md
-      - css-svg-limits.md
-      - flex-baselines.md
-      - style-list-limit.md
-      - layout-work-limit.md
-      - svg-encoded-bitmap.md
-      - painted-commands.md
-      - pending-font-files.md
-      - shared-path-shapes.md
-    id: cargo:takumi-raster
-    updated: true
-  - changelogIds:
-      - matched-rule-lists.md
-      - linear-curves-full.md
-      - filter-work.md
-      - css-svg-limits.md
-      - deflate-tail.md
-      - line-height-numbers.md
-      - flex-baselines.md
-      - inline-layers.md
-      - style-list-limit.md
-      - filter-number-lists.md
-      - layout-work-limit.md
-      - column-spans.md
-      - painted-commands.md
-      - pending-font-files.md
-      - shared-path-shapes.md
+      - collapsed-borders.md
+      - grid-spans.md
+      - single-line.md
+      - line-starts.md
+      - counters.md
+      - row-spans.md
     id: cargo:takumi
-    updated: true
-  - changelogIds:
-      - matched-rule-lists.md
-      - linear-curves-full.md
-      - filter-work.md
-      - css-svg-limits.md
-      - deflate-tail.md
-      - line-height-numbers.md
-      - floats-across-pages.md
-      - flex-baselines.md
-      - clip-path-commands.md
-      - inline-layers.md
-      - style-list-limit.md
-      - filter-number-lists.md
-      - layout-work-limit.md
-      - column-spans.md
-      - svg-encoded-bitmap.md
-      - painted-commands.md
-      - pending-font-files.md
-      - layout-less-work.md
-      - shared-path-shapes.md
-    id: cargo:takumi-core
-    updated: true
-  - changelogIds:
-      - matched-rule-lists.md
-      - filter-work.md
-      - css-svg-limits.md
-      - line-height-numbers.md
-      - floats-across-pages.md
-      - flex-baselines.md
-      - repeated-shadows.md
-      - clip-path-commands.md
-      - download-total.md
-      - normalized-request-urls.md
-      - inline-layers.md
-      - style-list-limit.md
-      - layout-work-limit.md
-      - column-spans.md
-      - svg-encoded-bitmap.md
-      - painted-commands.md
-      - pending-font-files.md
-      - shared-path-shapes.md
-    id: cargo:takumi-pdf
-    updated: true
-  - changelogIds:
-      - matched-rule-lists.md
-      - filter-work.md
-      - css-svg-limits.md
-      - flex-baselines.md
-      - style-list-limit.md
-      - layout-work-limit.md
-      - svg-encoded-bitmap.md
-      - painted-commands.md
-      - pending-font-files.md
-      - shared-path-shapes.md
-    id: cargo:takumi-svg
     updated: true
 npm:packages:
   - id: npm:takumi-workspace
   - id: npm:takumi-js
-  - id: npm:takumi-paint
-  - id: npm:@takumi-rs/image-response
-  - id: npm:takumi-pdf
   - id: npm:@takumi-rs/helpers
   - id: npm:@takumi-rs/core
+  - id: npm:takumi-paint
   - id: npm:docs
-  - id: npm:@takumi-rs/wasm
+  - id: npm:takumi-pdf
   - id: npm:@takumi-rs/bindings-js
-  - id: npm:@takumi-rs/cli
-  - id: npm:example-svelte
-  - id: npm:example-cloudflare-workers
-  - id: npm:ffmpeg-keyframe-animation
-  - id: npm:example-nextjs
-  - id: npm:example-twitter-images
-  - id: npm:example-css-library-integration
-  - id: npm:waku-ssr
-  - id: npm:example-satori-html
-  - id: npm:example-e-invoice
-  - id: npm:example-tanstack-start
-  - id: npm:ffplay
-  - id: npm:example-generate-invoice
+  - id: npm:@takumi-rs/image-response
+  - id: npm:@takumi-rs/wasm
   - id: npm:example-liquid-glass
-  - id: npm:@takumi-rs/cli-win32-x64
+  - id: npm:example-svelte
+  - id: npm:waku-ssr
+  - id: npm:example-e-invoice
+  - id: npm:example-css-library-integration
+  - id: npm:example-nextjs
+  - id: npm:example-generate-invoice
+  - id: npm:ffplay
+  - id: npm:example-tanstack-start
+  - id: npm:example-twitter-images
+  - id: npm:example-satori-html
+  - id: npm:ffmpeg-keyframe-animation
+  - id: npm:example-cloudflare-workers
+  - id: npm:@takumi-rs/cli
   - id: npm:@takumi-rs/cli-linux-arm64
-  - id: npm:@takumi-rs/cli-darwin-x64
-  - id: npm:@takumi-rs/cli-win32-arm64
   - id: npm:@takumi-rs/cli-linux-x64
+  - id: npm:@takumi-rs/cli-win32-arm64
+  - id: npm:@takumi-rs/cli-win32-x64
   - id: npm:@takumi-rs/cli-darwin-arm64
+  - id: npm:@takumi-rs/cli-darwin-x64
