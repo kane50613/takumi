@@ -247,7 +247,7 @@ mod tests {
     style::{LineCap, LineJoin},
   };
 
-  use crate::writer::{graphics::color::luma, num::NormalizedF32};
+  use crate::writer::{graphics::paint::Paint, num::NormalizedF32};
 
   use super::*;
 
@@ -259,7 +259,7 @@ mod tests {
     builder.line_to(100.0, 0.0);
 
     let path = builder.finish().unwrap();
-    let mut stroke = Stroke::solid(luma::Color::black().into(), NormalizedF32::ONE, 1.0);
+    let mut stroke = Stroke::solid(Paint::Color(Default::default()), NormalizedF32::ONE, 1.0);
 
     stroke.outline.dash = StrokeDash::new(vec![5.0, 95.0], 0.0);
 
@@ -277,7 +277,7 @@ mod tests {
     builder.line_to(0.0, 10.0);
 
     let path = builder.finish().unwrap();
-    let mut stroke = Stroke::solid(luma::Color::black().into(), NormalizedF32::ONE, 10.0);
+    let mut stroke = Stroke::solid(Paint::Color(Default::default()), NormalizedF32::ONE, 10.0);
 
     stroke.outline.line_cap = LineCap::Square;
     stroke.outline.line_join = LineJoin::Bevel;

@@ -7,10 +7,7 @@ use takumi_core::{
 };
 
 use crate::writer::{
-  graphics::{
-    shading_function::{GradientProperties, ShadingFunction},
-    xobject::XObject,
-  },
+  graphics::{shading::Shading, xobject::XObject},
   serialize::{Cacheable, SerializeContext},
   stream::Stream,
 };
@@ -44,42 +41,24 @@ impl Mask {
     }
   }
 
-  /// Create a new mask for a shading to encode the opacity channels.
-  pub(crate) fn new_from_shading(
-    gradient_properties: &GradientProperties,
-    shading_transform: Affine,
-    bbox: Rect<f32>,
-    serializer_context: &mut SerializeContext,
-  ) -> Option<Self> {
-    match gradient_properties {
-      GradientProperties::RadialAxialGradient(rag) => {
-        if rag.stops.iter().all(|s| s.opacity.get() == 1.0) {
-          return None;
-        }
-      }
-      GradientProperties::PostScriptGradient(psg) => {
-        if psg.stops.iter().all(|s| s.opacity.get() == 1.0) {
-          return None;
-        }
-      }
-    }
-
-    let shading_function = ShadingFunction {
-      properties: gradient_properties,
-      use_opacities: true,
-    };
-
-    let shading_stream = Stream::draw(serializer_context, |surface| {
-      surface.push_transform(&shading_transform);
-      surface.draw_shading(shading_function);
+  /// The mask that gives what is drawn in `bounds` the opacities of `shading`.
+  pub(crate) fn of_opacities(
+    shading: Shading<'_>,
+    transform: &Affine,
+    bounds: Rect<f32>,
+    sc: &mut SerializeContext,
+  ) -> Self {
+    let stream = Stream::draw(sc, |surface| {
+      surface.push_transform(transform);
+      surface.draw_shading(shading.of_opacities());
       surface.pop();
     });
 
-    Some(Self {
-      stream: shading_stream,
+    Self {
+      stream,
       mask_type: MaskType::Luminance,
-      custom_bbox: Some(bbox),
-    })
+      custom_bbox: Some(bounds),
+    }
   }
 }
 

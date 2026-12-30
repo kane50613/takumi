@@ -4,83 +4,55 @@ use std::sync::Arc;
 
 use pdf_writer::types::{LineCapStyle, LineJoinStyle};
 use takumi_core::{
+  geometry::Point,
   paint::SpreadMethod,
   path::Stroke as PathStroke,
   style::{Affine, FillRule, LineCap, LineJoin},
 };
 
-use crate::writer::{
-  graphics::color::{Color, luma, rgb},
-  num::NormalizedF32,
-  stream::Stream,
-};
+use crate::writer::{graphics::color::Color, num::NormalizedF32, stream::Stream};
 
-/// A linear gradient.
+/// A gradient, with its line and stops in the space `transform` maps from.
 #[derive(Debug, Clone)]
-pub struct LinearGradient {
-  /// The x coordinate of the first point.
-  pub x1: f32,
-  /// The y coordinate of the first point.
-  pub y1: f32,
-  /// The x coordinate of the second point.
-  pub x2: f32,
-  /// The y coordinate of the second point.
-  pub y2: f32,
-  /// A transform that should be applied to the linear gradient.
+pub struct Gradient {
+  /// Where the stops lie.
+  pub line: GradientLine,
+  /// What goes on past the ends of the line. A radial gradient always pads.
+  pub spread: SpreadMethod,
+  /// From the space of the line to that of the paint.
   pub transform: Affine,
-  /// The spread method of the linear gradient.
-  pub spread_method: SpreadMethod,
-  /// The color stops of the linear gradient.
-  ///
-  /// Note that all stops need to be in the same color space.
+  /// The colors along the line.
   pub stops: Vec<Stop>,
 }
 
-/// A radial gradient.
-#[derive(Debug, Clone)]
-pub struct RadialGradient {
-  /// The x coordinate of the start circle.
-  pub fx: f32,
-  /// The y coordinate of the start circle.
-  pub fy: f32,
-  /// The radius of the start circle.
-  pub fr: f32,
-  /// The x coordinate of the end circle.
-  pub cx: f32,
-  /// The y coordinate of the end circle.
-  pub cy: f32,
-  /// The radius of the end circle.
-  pub cr: f32,
-  /// A transform that should be applied to the radial gradient.
-  pub transform: Affine,
-
-  /// The color stops of the radial gradient.
-  ///
-  /// Note that all stops need to be in the same color space.
-  pub stops: Vec<Stop>,
-}
-
-/// A sweep gradient.
-///
-/// Angles start from the right and go counter-clockwise with increasing values.
-#[derive(Debug, Clone)]
-pub struct SweepGradient {
-  /// The x coordinate of the center.
-  pub cx: f32,
-  /// The y coordinate of the center.
-  pub cy: f32,
-  /// The start angle.
-  pub start_angle: f32,
-  /// The end angle.
-  pub end_angle: f32,
-  /// A transform that should be applied to the sweep gradient.
-  pub transform: Affine,
-  /// The spread method of the sweep gradient.
-  pub spread_method: SpreadMethod,
-  /// The color stops of the sweep gradient.
-  ///
-  /// Note that all stops need to be in the same color space.
-  pub stops: Vec<Stop>,
+/// Where the stops of a [`Gradient`] lie.
+#[derive(Debug, Clone, Copy)]
+pub enum GradientLine {
+  /// Along a line.
+  Linear {
+    /// Where the first stop lies.
+    start: Point<f32>,
+    /// Where the last stop lies.
+    end: Point<f32>,
+  },
+  /// From one circle to another.
+  Radial {
+    /// The center of the first circle.
+    focal: Point<f32>,
+    /// The radius of the first circle.
+    focal_radius: f32,
+    /// The center of the last circle.
+    center: Point<f32>,
+    /// The radius of the last circle.
+    radius: f32,
+  },
+  /// Around a point, counter-clockwise from the right.
+  Sweep {
+    /// The point.
+    center: Point<f32>,
+    /// The degrees of the first and the last stop.
+    angles: [f32; 2],
+  },
 }
 
 /// A pattern.
@@ -99,63 +71,37 @@ pub struct Pattern {
   pub height: f32,
 }
 
+/// What a fill or a stroke is drawn in.
 #[derive(Debug, Clone)]
 pub enum Paint {
+  /// One color.
   Color(Color),
-  LinearGradient(LinearGradient),
-  RadialGradient(RadialGradient),
-  SweepGradient(SweepGradient),
+  /// A gradient.
+  Gradient(Gradient),
+  /// A tile that repeats.
   Pattern(Arc<Pattern>),
 }
 
 impl Paint {
-  pub(crate) fn as_rgb(&self) -> Option<rgb::Color> {
+  pub(crate) fn as_color(&self) -> Option<Color> {
     match self {
-      Paint::Color(c) => Some(c.as_rgb()),
-      _ => None,
+      Self::Color(color) => Some(*color),
+      Self::Gradient(_) | Self::Pattern(_) => None,
     }
   }
-}
 
-impl From<rgb::Color> for Paint {
-  fn from(value: rgb::Color) -> Self {
-    Paint::Color(value.into())
+  /// Whether the stops of a gradient let through what is below.
+  pub(crate) fn has_opacity(&self) -> bool {
+    matches!(self, Self::Gradient(gradient) if gradient.has_opacity())
   }
 }
 
-impl From<luma::Color> for Paint {
-  fn from(value: luma::Color) -> Self {
-    Paint::Color(value.into())
-  }
-}
-
-impl From<Color> for Paint {
-  fn from(value: Color) -> Self {
-    Paint::Color(value)
-  }
-}
-
-impl From<LinearGradient> for Paint {
-  fn from(value: LinearGradient) -> Self {
-    Paint::LinearGradient(value)
-  }
-}
-
-impl From<RadialGradient> for Paint {
-  fn from(value: RadialGradient) -> Self {
-    Paint::RadialGradient(value)
-  }
-}
-
-impl From<SweepGradient> for Paint {
-  fn from(value: SweepGradient) -> Self {
-    Paint::SweepGradient(value)
-  }
-}
-
-impl From<Pattern> for Paint {
-  fn from(value: Pattern) -> Self {
-    Paint::Pattern(Arc::new(value))
+impl Gradient {
+  pub(crate) fn has_opacity(&self) -> bool {
+    self
+      .stops
+      .iter()
+      .any(|stop| stop.opacity != NormalizedF32::ONE)
   }
 }
 
@@ -168,6 +114,13 @@ pub struct Stop {
   pub color: Color,
   /// The opacity of the stop.
   pub opacity: NormalizedF32,
+}
+
+impl Stop {
+  /// The same color at `offset`.
+  pub(crate) fn at(self, offset: NormalizedF32) -> Self {
+    Self { offset, ..self }
+  }
 }
 
 /// The PDF line cap a stroke's cap writes as.
@@ -231,7 +184,7 @@ pub struct Fill {
 impl Default for Fill {
   fn default() -> Self {
     Fill {
-      paint: luma::Color::black().into(),
+      paint: Paint::Color(Color::default()),
       opacity: NormalizedF32::ONE,
       rule: FillRule::default(),
     }

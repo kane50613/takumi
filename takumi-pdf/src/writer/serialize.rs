@@ -5,7 +5,7 @@ use std::{
 };
 
 use pdf_writer::{
-  Chunk, Content, Finish, Limits, Name, Obj, Ref, Settings, Str, TextStr,
+  Chunk, Content, Finish, Limits, Name, Ref, Settings, Str, TextStr,
   types::{StructRole, StructRole2},
   writers::{Namespace, OutputIntent, StructTreeRoot},
 };
@@ -14,16 +14,12 @@ use rustc_hash::FxHashMap;
 use crate::PdfError;
 use crate::interner::Interner;
 use crate::writer::{
-  color::{CieBasedColorSpace, DeviceColorSpace},
   configure::{
     Configuration, PdfVersion, ValidationError, Validators,
     version::{GREY_ICC, SRGB_ICC},
   },
   error::{WriterError, WriterResult},
-  graphics::{
-    color::{ColorSpace, DEVICE_CMYK, DEVICE_GRAY, DEVICE_RGB},
-    icc::ICCBasedColorSpace,
-  },
+  graphics::{color::ColorSpace, icc::ICCBasedColorSpace},
   interactive::destination::XyzDestination,
   interchange::{
     outline::Outline,
@@ -34,7 +30,7 @@ use crate::writer::{
   page::{Page, PageSettings},
   stream::Compressor,
   text::{Font, FontContainer, FontId},
-  util::{NameExt, SipHashable},
+  util::SipHashable,
 };
 
 pub(super) const COMPACT: Settings = Settings { pretty: false };
@@ -92,25 +88,6 @@ enum StructParentElement {
   /// The index of the page where the annotation is present, as well as the index of the
   /// annotation within that one page.
   Annotation(AnnotationIdentifier),
-}
-
-#[derive(Debug)]
-pub(crate) enum MaybeDeviceColorSpace {
-  DeviceRgb,
-  DeviceGray,
-  DeviceCMYK,
-  ColorSpace(Ref),
-}
-
-impl MaybeDeviceColorSpace {
-  pub(crate) fn write(self, target: Obj<'_>) {
-    match self {
-      Self::DeviceRgb => target.primitive(DEVICE_RGB.to_pdf_name()),
-      Self::DeviceGray => target.primitive(DEVICE_GRAY.to_pdf_name()),
-      Self::DeviceCMYK => target.primitive(DEVICE_CMYK.to_pdf_name()),
-      Self::ColorSpace(cs) => target.primitive(cs),
-    }
-  }
 }
 
 /// One document owns object numbers, resources and the destination for its bytes.
@@ -366,18 +343,17 @@ impl SerializeContext<'_> {
     })
   }
 
-  pub(crate) fn register_colorspace(&mut self, cs: ColorSpace) -> MaybeDeviceColorSpace {
-    match cs {
-      ColorSpace::CieBased(CieBasedColorSpace::Srgb) => {
-        MaybeDeviceColorSpace::ColorSpace(self.register_cacheable(ICCBasedColorSpace(&SRGB_ICC)))
-      }
-      ColorSpace::CieBased(CieBasedColorSpace::Luma) => {
-        MaybeDeviceColorSpace::ColorSpace(self.register_cacheable(ICCBasedColorSpace(&GREY_ICC)))
-      }
-      ColorSpace::Device(DeviceColorSpace::Gray) => MaybeDeviceColorSpace::DeviceGray,
-      ColorSpace::Device(DeviceColorSpace::Rgb) => MaybeDeviceColorSpace::DeviceRgb,
-      ColorSpace::Device(DeviceColorSpace::Cmyk) => MaybeDeviceColorSpace::DeviceCMYK,
-    }
+  /// The profile `space` is written as where the standard forbids the device's own colors, `None`
+  /// where it does not. No profile is bundled for CMYK.
+  pub(crate) fn icc_space(&mut self, space: ColorSpace) -> Option<Ref> {
+    let profile = match space {
+      _ if !self.serialize_settings.no_device_cs() => return None,
+      ColorSpace::Rgb => &SRGB_ICC,
+      ColorSpace::Gray => &GREY_ICC,
+      ColorSpace::Cmyk => return None,
+    };
+
+    Some(self.register_cacheable(ICCBasedColorSpace(profile)))
   }
 }
 
