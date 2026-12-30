@@ -16,7 +16,7 @@ use crate::{
       parts::TableSectionKind,
       rows::{
         CellBlockConstraint, CellMeasure, Row, RowBaselineTabulator, Rows, RowspanCell, Section,
-        distribute_rowspan_cell_to_rows, distribute_table_block_size_to_sections,
+        distribute_rowspan_cells_to_rows, distribute_table_block_size_to_sections,
       },
       structure::{CellPart, RowPart, SectionPart},
     },
@@ -66,7 +66,7 @@ impl TableLayoutAlgorithm<'_, '_> {
       let distributable = (table_block_size - border_padding.block_sum()).clamp_negative_to_zero();
 
       if distributable > total_min_block_size {
-        let rows = Rc::make_mut(&mut rows);
+        let rows = Rows::make_mut(&mut rows);
 
         distribute_table_block_size_to_sections(
           self.spacing.1,
@@ -80,7 +80,7 @@ impl TableLayoutAlgorithm<'_, '_> {
     let row_count = rows.rows.len();
 
     if rows.has_collapsed_rows {
-      let rows = Rc::make_mut(&mut rows);
+      let rows = Rows::make_mut(&mut rows);
 
       for row in rows.rows.iter_mut().filter(|row| row.is_collapsed) {
         // Collapsed rows take no block size and shrink the table's minimum.
@@ -166,9 +166,7 @@ impl TableLayoutAlgorithm<'_, '_> {
     }
 
     sort_by(&mut rowspan_cells, RowspanCell::distribution_order);
-    for cell in &rowspan_cells {
-      distribute_rowspan_cell_to_rows(cell, self.spacing.1, &mut rows.rows);
-    }
+    distribute_rowspan_cells_to_rows(&rowspan_cells, self.spacing.1, &mut rows.rows);
 
     let mut section_block_size = rows.rows[start_row..]
       .iter()
