@@ -81,7 +81,7 @@ mod tests {
       ],
       ".spaced { display: inline; letter-spacing: 2px; }",
     );
-    let children = block.children.as_deref().unwrap();
+    let children: Vec<_> = block.root().children().collect();
     let first = children[0].context.inline_font();
     let spaced = children[1].context.inline_font();
     let last = children[2].context.inline_font();

@@ -1,17 +1,18 @@
 //! Layout of an independent node tree: the main content or a header/footer band.
 
+use std::mem::take;
+
 use takumi_core::{
   RenderOptions,
   context::BoxStyle,
   diagnostics::Warnings,
-  geometry::{NodeId, Size},
+  geometry::Size,
   layout::{
-    layout_view::LayoutView,
     node::{Node, NodeKind},
     omissions,
     page_sizes::{PageSizer, PageSizes},
     paged_layout::PagedLayout,
-    tree::{LayoutResults, RenderNode},
+    tree::{BoxBuilder, Boxes, LayoutResults},
   },
   painter::OwnContent,
   scene::{Scene, SceneView},
@@ -40,10 +41,10 @@ impl TreeInputs<'_> {
 
   pub(crate) fn prepare(&self, node: Node, viewport: Viewport) -> Result<PreparedTree, PdfError> {
     let node = fill_root(node, viewport);
-    let root = RenderNode::from_initial_containing_block(&self.context(viewport), node);
+    let boxes = Boxes::from_initial_containing_block(&self.context(viewport), node);
 
-    omissions::report(&root);
-    PreparedTree::lay_out(root, viewport)
+    omissions::report(&boxes);
+    PreparedTree::lay_out(boxes, viewport)
   }
 
   /// Lays out a band template with the given counter values.
@@ -69,9 +70,9 @@ impl TreeInputs<'_> {
     node: Node,
     frames: &PageFrames,
   ) -> Result<(PagedContent, RepeatedBoxes), PdfError> {
-    let (root, repeated) = self.prepare_root(node, frames)?;
+    let (boxes, repeated) = self.prepare_root(node, frames)?;
 
-    Ok((PagedContent::lay_out(root, frames.page_sizer())?, repeated))
+    Ok((PagedContent::lay_out(boxes, frames.page_sizer())?, repeated))
   }
 
   /// The content tree to lay out across pages, and the `fixed` subtrees taken out of it. Those
@@ -80,17 +81,17 @@ impl TreeInputs<'_> {
     &self,
     node: Node,
     frames: &PageFrames,
-  ) -> Result<(RenderNode, RepeatedBoxes), PdfError> {
+  ) -> Result<(Boxes, RepeatedBoxes), PdfError> {
     let viewport = frames.first().column();
     let node = fill_root(node, viewport);
     // A repeated box holding a counter lays out again per page, from the subtree
     // its preorder position names in the tree it was taken from.
     let source = has_page_counters(&node).then(|| node.clone());
-    let mut root = RenderNode::from_initial_containing_block(&self.context(viewport), node);
+    let boxes = Boxes::from_initial_containing_block(&self.context(viewport), node);
 
-    omissions::report(&root);
+    omissions::report(&boxes);
 
-    let fixed = take_repeating_fixed(&mut root);
+    let (boxes, fixed) = take_repeating_fixed(boxes);
     let repeated = frames.try_map_shared(
       |frame| frame.page_area,
       |frame| {
@@ -101,7 +102,7 @@ impl TreeInputs<'_> {
           .map(|(node, parent)| {
             let template = source
               .as_ref()
-              .zip(node.source_order())
+              .zip(node.root().source_order())
               .and_then(|(source, index)| Some((index, node_in_source_order(source, index)?)))
               .filter(|(_, template)| has_page_counters(template))
               .map(|(source_order, template)| FixedTemplate {
@@ -118,7 +119,7 @@ impl TreeInputs<'_> {
       },
     )?;
 
-    Ok((root, repeated))
+    Ok((boxes, repeated))
   }
 }
 
@@ -138,9 +139,9 @@ pub(crate) struct PreparedTree {
 }
 
 impl PreparedTree {
-  pub(crate) fn lay_out(root: RenderNode, viewport: Viewport) -> Result<Self, PdfError> {
+  pub(crate) fn lay_out(boxes: Boxes, viewport: Viewport) -> Result<Self, PdfError> {
     Ok(Self {
-      scene: Scene::lay_out(root, viewport, true)?,
+      scene: Scene::lay_out(boxes, viewport, true)?,
     })
   }
 
@@ -149,25 +150,17 @@ impl PreparedTree {
     let results = &self.scene.results;
 
     results
-      .box_children(NodeId::ROOT)
-      .ok()
-      .and_then(|children| children.first())
-      .and_then(|child| results.layout(child.node_id).ok())
-      .map_or(self.scene.size, |layout| layout.size)
+      .children_of(self.scene.boxes.root())
+      .next()
+      .map_or(self.scene.size, |child| results.layout(child.id).size)
   }
 
   /// Whether a repeated box paints under the content, which is what a negative
   /// `z-index` asks for.
   pub(crate) fn paints_below(&self) -> bool {
-    self
-      .scene
-      .root
-      .children
-      .as_deref()
-      .and_then(<[RenderNode]>::first)
-      .is_some_and(
-        |child| matches!(child.context.style.box_data.z_index, ZIndex::Integer(index) if index < 0),
-      )
+    self.scene.boxes.root().children().next().is_some_and(
+      |child| matches!(child.context.style.box_data.z_index, ZIndex::Integer(index) if index < 0),
+    )
   }
 
   pub(crate) fn view(&self) -> SceneView<'_> {
@@ -176,14 +169,14 @@ impl PreparedTree {
 }
 
 pub(crate) struct PagedContent {
-  pub(crate) root: RenderNode,
+  pub(crate) boxes: Boxes,
   results: LayoutResults,
   pub(crate) sizes: PageSizes,
 }
 
 impl PagedContent {
-  pub(crate) fn lay_out(root: RenderNode, sizer: PageSizer) -> Result<Self, PdfError> {
-    let mut layout = PagedLayout::new(&root, sizer, MAX_PAGES);
+  pub(crate) fn lay_out(boxes: Boxes, sizer: PageSizer) -> Result<Self, PdfError> {
+    let mut layout = PagedLayout::new(&boxes, sizer, MAX_PAGES);
 
     while layout.next_page()? {}
 
@@ -191,18 +184,18 @@ impl PagedContent {
     let results = layout.into_results();
 
     Ok(Self {
-      root,
+      boxes,
       results,
       sizes,
     })
   }
 
-  pub(crate) fn layout(&self) -> LayoutView<'_> {
-    self.results.view()
+  pub(crate) fn layout(&self) -> &LayoutResults {
+    &self.results
   }
 
-  pub(crate) fn into_parts(self) -> (RenderNode, LayoutResults, PageSizes) {
-    (self.root, self.results, self.sizes)
+  pub(crate) fn into_parts(self) -> (Boxes, LayoutResults, PageSizes) {
+    (self.boxes, self.results, self.sizes)
   }
 }
 
@@ -242,38 +235,57 @@ fn node_in_source_order(node: &Node, index: usize) -> Option<&Node> {
 // Blink keeps the box's hypothetical static position instead
 // (`out_of_flow_layout_part.cc`), which needs the offset the box had in the
 // flow it was taken out of.
-/// Removes the `fixed` boxes the initial containing block holds. A box that
-/// establishes a containing block of its own keeps its `fixed` descendants,
+/// Takes out the `fixed` boxes the initial containing block holds, each with the context of the box
+/// it was in. A box that establishes a containing block of its own keeps its `fixed` descendants,
 /// which stay in the flow and paginate with it.
-fn take_repeating_fixed(node: &mut RenderNode) -> Vec<(RenderNode, BoxStyle)> {
-  let Some(children) = node.children.take() else {
-    return Vec::new();
-  };
+fn take_repeating_fixed(boxes: Boxes) -> (Boxes, Vec<(Boxes, BoxStyle)>) {
+  let mut builder = BoxBuilder::default();
+  let root = builder.reopen(boxes);
+  let mut fixed = Vec::new();
+  let mut parents = Vec::new();
+  let mut pending = vec![(root, root)];
 
-  let mut repeating = Vec::new();
-  let mut kept = Vec::with_capacity(children.len());
+  while let Some((parent, id)) = pending.pop() {
+    let style = &builder[id].context.style;
 
-  for mut child in children.into_vec() {
-    if child.context.style.base_data.position == Position::Fixed {
-      repeating.push((child, node.context.clone()));
-      continue;
+    if id != root && style.base_data.position == Position::Fixed {
+      fixed.push(id);
+      parents.push(parent);
+    } else if id == root || !style.contains_fixed_descendants() {
+      pending.extend(builder.children(id).iter().rev().map(|&child| (id, child)));
     }
-    if !child.context.style.contains_fixed_descendants() {
-      repeating.append(&mut take_repeating_fixed(&mut child));
-    }
-    kept.push(child);
   }
-  node.children = Some(kept.into_boxed_slice());
-  repeating
+
+  let contexts: Vec<BoxStyle> = parents
+    .iter()
+    .map(|&parent| builder[parent].context.clone())
+    .collect();
+
+  parents.dedup();
+  for parent in parents {
+    let mut children = take(builder.children_mut(parent));
+
+    children.retain(|&child| builder[child].context.style.base_data.position != Position::Fixed);
+    *builder.children_mut(parent) = children;
+  }
+
+  let (boxes, fixed) = builder.finish_apart(root, &fixed);
+
+  (boxes, fixed.into_iter().zip(contexts).collect())
 }
 
 /// The page area a repeated box positions against, as a layout root ignores its own insets.
-pub(crate) fn page_root(context: &BoxStyle, child: RenderNode) -> RenderNode {
+pub(crate) fn page_root(context: &BoxStyle, child: Boxes) -> Boxes {
   let area = Node::container([]).with_style(
     Style::default()
       .display(Display::Block)
       .width(100.0.percent())
       .height(100.0.percent()),
   );
-  RenderNode::from_node(context, area).with_children(Box::new([child]))
+  let mut builder = BoxBuilder::default();
+  let area = builder.reopen(Boxes::from_node(context, area));
+  let child = builder.reopen(child);
+
+  builder.children_mut(area).push(child);
+  builder.finish(area)
 }

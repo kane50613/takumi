@@ -267,7 +267,7 @@ impl SvgDocument {
             .map(|(_, value)| value.len())
             .sum::<usize>();
       }
-      for style in [&metadata.style, &metadata.presentation]
+      for style in [metadata.style.as_deref(), metadata.presentation.as_deref()]
         .into_iter()
         .flatten()
       {

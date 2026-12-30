@@ -40,12 +40,12 @@
         </g>
       </g>
       <g transform="matrix(4 0 0 4 480 72)">
-        <g transform="matrix(.063 0 0 .063 -120 -18)">
-          <linearGradient id="lg3" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="1" y2="0" gradientTransform="matrix(320 0 0 320 1760 128)">
+        <g transform="matrix(.25 0 0 .25 -120 -18)">
+          <linearGradient id="lg3" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="1" y2="0" gradientTransform="matrix(80 0 0 80 440 32)">
             <stop offset="0" stop-color="#2563eb"/>
             <stop offset="1" stop-color="#dc2626"/>
           </linearGradient>
-          <path d="M2080 288c0 88.37-71.63 160-160 160s-160-71.63-160-160 71.63-160 160-160 160 71.63 160 160Z" fill="none" stroke="url(#lg3)" stroke-width="3"/>
+          <path d="M520 72c0 22.09-17.91 40-40 40s-40-17.91-40-40 17.91-40 40-40 40 17.91 40 40Z" fill="none" stroke="url(#lg3)" stroke-width="3"/>
         </g>
       </g>
     </g>

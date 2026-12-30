@@ -9,8 +9,8 @@ use thin_vec::ThinVec;
 
 use crate::style::{
   BackgroundImage, ContentItem, ContentValue, CssInput, DeclarationOrigin, IgnoredDeclaration,
-  IgnoredReason, LonghandId, ParseMode, ParseResult, ParsedDeclarations, ParsedValues, PropertyId,
-  PropertyMask, Style, StyleDeclaration, drop_shows, rules::parser::StyleDeclarationParser,
+  IgnoredReason, LonghandId, ParseMode, ParseResult, ParsedDeclarations, PropertyId, PropertyMask,
+  RejectedValue, Style, StyleDeclaration, drop_shows, rules::parser::StyleDeclarationParser,
   skip_to_bang, split_important,
 };
 
@@ -168,7 +168,7 @@ impl StyleDeclarationBlock {
     &mut self,
     key: Cow<'_, str>,
     css_input: CssInput<'_>,
-    values: Option<&ParsedValues>,
+    mut parse: impl FnMut(PropertyId, &CssInput<'_>) -> Result<ParsedDeclarations, RejectedValue>,
   ) -> Option<DroppedObjectValue> {
     if matches!(css_input, CssInput::Nothing) {
       return None;
@@ -198,12 +198,7 @@ impl StyleDeclarationBlock {
     } else {
       // An invalid value drops only its declaration, as CSS 2.2 4.2 rules for illegal values:
       // https://www.w3.org/TR/CSS22/syndata.html#parsing-errors
-      let parsed = match values {
-        Some(values) => values.parse(property, &css_input),
-        None => property.parse_input(&css_input),
-      };
-
-      match parsed {
+      match parse(property, &css_input) {
         Ok(declarations) => {
           self.append_parsed_declarations(declarations, important);
         }
@@ -347,6 +342,15 @@ impl StyleDeclarationBlock {
     (normal, important)
   }
 
+  /// The declarations that are `!important`, or those that are not.
+  pub(crate) fn with_importance(&self, important: bool) -> impl Iterator<Item = &StyleDeclaration> {
+    self
+      .iter()
+      .enumerate()
+      .filter(move |&(index, _)| self.important.get(index) == important)
+      .map(|(_, declaration)| declaration)
+  }
+
   /// Appends another block's declarations and importance.
   pub(crate) fn append(&mut self, other: Self) {
     self.extend_element_state(other.element_state.iter().map(Box::as_ref));
@@ -358,28 +362,9 @@ impl StyleDeclarationBlock {
     self.warnings.extend(other.warnings);
   }
 
-  /// Copies a shared preset straight into the cascade, including custom preset importance.
-  pub(crate) fn append_shared(&mut self, other: &Self) {
-    self.extend_element_state(other.element_state.iter().map(Box::as_ref));
-    self
-      .important
-      .append(self.declarations.len(), &other.important);
-    self.declarations.extend(other.declarations.iter().cloned());
-    self.ignored.extend(other.ignored.iter().cloned());
-    self.warnings.extend(other.warnings.iter().cloned());
-  }
-
   /// Iterates over the declarations in source order.
   pub fn iter(&self) -> std::slice::Iter<'_, StyleDeclaration> {
     self.declarations.iter()
-  }
-
-  /// Whether a declaration may copy a non-inherited value from the parent.
-  pub(crate) fn inherits_explicitly(&self) -> bool {
-    self
-      .declarations
-      .iter()
-      .any(StyleDeclaration::inherits_explicitly)
   }
 
   /// Whether a declaration sets `longhand`.

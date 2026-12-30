@@ -1,9 +1,9 @@
 //! Blink's [`StyleResolver`](https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/core/css/resolver/style_resolver.h):
 //! the style an element computes under its parent.
 
-use std::{borrow::Cow, rc::Rc, sync::Arc};
-
-use smallvec::SmallVec;
+#[cfg(feature = "fragmentation")]
+use std::sync::Arc;
+use std::{borrow::Cow, rc::Rc};
 
 use crate::{
   context::{BoxStyle, ResolvedStyle},
@@ -16,9 +16,9 @@ use crate::{
   resources::font::PrimaryFontMetrics,
   style::{
     AbsoluteColor, AnimationOrigin, CascadeOrigin, CascadeSource, ColorInput, ComputedStyle,
-    ComputedValue, ElementAnimations, FontUnits, LangAttribute, Length, LineHeight, LonghandId,
-    MatchedStyleCache, MatchedStyleKey, PropertyMask, Registrations, SizingContext,
-    Style as NodeStyle, StyleDeclaration, StyleDeclarationBlock, UnicodeBidi,
+    ComputedValue, ElementAnimations, FontUnits, Length, LineHeight, LonghandId, MatchResult,
+    MatchedStyle, MatchedStyleCache, MatchedStyleKey, PropertyMask, Registrations, SizingContext,
+    StyleDeclaration,
   },
   viewport::ColorScheme,
 };
@@ -26,11 +26,8 @@ use crate::{
 use crate::{
   layout::node::NodeKind,
   matching::{MatchRoot, match_stylesheets_in_containers},
-  style::{Display, rules::page_rule::PageContext},
+  style::{Display, Style as NodeStyle, StyleDeclarationBlock, rules::page_rule::PageContext},
 };
-
-/// Where each of an element's declarations cascades from, in cascade order.
-type CascadeSources = SmallVec<[CascadeSource; 16]>;
 
 pub(super) fn registered_custom_property_parent_style<'a>(
   parent_style: &'a ComputedStyle,
@@ -85,117 +82,65 @@ impl BoxStyle {
       .font_metrics()
   }
 
-  /// A child's cascaded style and its element-owned important declarations.
-  fn cascade(
-    &self,
-    node_layers: NodeStyleLayers,
-    matched_declarations: &MatchedDeclarationsView<'_>,
-  ) -> (NodeStyle, CascadeSources) {
-    let mut style = NodeStyle::default();
-    let mut sources = CascadeSources::new();
-    let mut source = |style: &NodeStyle, origin: CascadeOrigin, layer: usize, rule: usize| {
-      sources.resize(
-        style.declarations.declarations.len(),
-        CascadeSource {
-          origin,
-          layer,
-          rule,
-        },
-      );
-    };
+  /// What applies to a child with `layers` that matched `matched`, in cascade order.
+  fn match_result<'a>(
+    layers: &'a NodeStyleLayers,
+    directions: &'a [Option<StyleDeclaration>; 4],
+    matched: &'a MatchedDeclarationsView<'_>,
+  ) -> MatchResult<'a> {
     // A matched rule keeps one identity across its normal and important blocks, after the
     // identities of the blocks that are no stylesheet's rule.
     const STYLE_ATTRIBUTE: usize = 4;
 
-    let direction = node_layers.direction;
+    let source = |origin, layer, rule| CascadeSource {
+      origin,
+      layer,
+      rule,
+    };
+    let [isolate, plaintext, auto, direction] = directions;
+    let mut result = MatchResult::new(layers.lang.as_ref());
 
     // html.css's bidi rules, around the preset so `bdo`'s override wins.
     // <https://html.spec.whatwg.org/multipage/rendering.html#bidi-rendering>
-    if direction.isolate {
-      style.push(StyleDeclaration::unicode_bidi(UnicodeBidi::Isolate), false);
-      source(&style, CascadeOrigin::UserAgent, 0, 0);
+    result.extend(isolate, source(CascadeOrigin::UserAgent, 0, 0));
+    if let Some(preset) = &layers.preset {
+      result.extend_block(&preset.declarations, source(CascadeOrigin::UserAgent, 0, 1));
     }
-
-    if let Some(preset) = node_layers.preset {
-      match Arc::try_unwrap(preset) {
-        Ok(preset) if !direction.isolate => style = preset,
-        Ok(preset) => style.append_block(preset.declarations),
-        Err(preset) => style.declarations.append_shared(&preset.declarations),
-      }
-      for declaration in &mut style.declarations.declarations {
-        if let StyleDeclaration::FontFamily(family) = declaration {
-          family.mark_preset();
-        }
-      }
-      source(&style, CascadeOrigin::UserAgent, 0, 1);
-    }
-
-    if direction.plaintext {
-      style.push(
-        StyleDeclaration::unicode_bidi(UnicodeBidi::Plaintext),
-        false,
-      );
-      source(&style, CascadeOrigin::UserAgent, 0, 2);
-    }
+    result.extend(plaintext, source(CascadeOrigin::UserAgent, 0, 2));
 
     // Blink's `StyleResolver::MatchPresentationalHints`, `dir` among them.
-    if let Some(unicode_bidi) = direction.auto_unicode_bidi {
-      style.push(StyleDeclaration::unicode_bidi(unicode_bidi), false);
+    let hint = source(CascadeOrigin::PresentationalHint, 0, 3);
+
+    result.extend(auto, hint);
+    if let Some(presentation) = &layers.presentation {
+      result.extend_block(&presentation.declarations, hint);
     }
+    result.extend(direction, hint);
 
-    if let Some(presentation) = node_layers.presentation {
-      style.append_block(presentation.declarations);
+    // An element's own declarations outrank selector-based ones at the same importance.
+    let inline = layers.inline.as_deref().map(|inline| &inline.declarations);
+
+    if let Some(inline) = inline {
+      result.take_element_state(inline);
     }
-
-    if let Some(dir) = direction.direction {
-      style.push(StyleDeclaration::direction(dir), false);
+    for (origin, important, blocks) in [
+      (CascadeOrigin::Author, false, matched.normal()),
+      (CascadeOrigin::AuthorImportant, true, matched.important()),
+    ] {
+      for block in blocks {
+        result.extend_block(
+          block,
+          source(origin, block.layer, STYLE_ATTRIBUTE + 1 + block.position),
+        );
+      }
+      if let Some(inline) = inline {
+        result.extend(
+          inline.with_importance(important),
+          source(origin, usize::MAX, STYLE_ATTRIBUTE),
+        );
+      }
     }
-
-    source(&style, CascadeOrigin::PresentationalHint, 0, 3);
-
-    for declarations in matched_declarations.normal() {
-      style.merge_matched_block(declarations);
-      source(
-        &style,
-        CascadeOrigin::Author,
-        declarations.layer,
-        STYLE_ATTRIBUTE + 1 + declarations.position,
-      );
-    }
-
-    // An element's own declarations outrank selector-based ones at the same
-    // importance.
-    let (inline_normal, inline_important) = node_layers
-      .inline
-      .map(|inline| StyleDeclarationBlock::from(*inline).split_importance())
-      .unzip();
-
-    if let Some(inline_normal) = inline_normal {
-      style.append_block(inline_normal);
-      source(&style, CascadeOrigin::Author, usize::MAX, STYLE_ATTRIBUTE);
-    }
-
-    for declarations in matched_declarations.important() {
-      style.merge_matched_block(declarations);
-      source(
-        &style,
-        CascadeOrigin::AuthorImportant,
-        declarations.layer,
-        STYLE_ATTRIBUTE + 1 + declarations.position,
-      );
-    }
-
-    if let Some(inline_important) = inline_important {
-      style.append_block(inline_important);
-      source(
-        &style,
-        CascadeOrigin::AuthorImportant,
-        usize::MAX,
-        STYLE_ATTRIBUTE,
-      );
-    }
-
-    (style, sources)
+    result
   }
 
   /// This style as a child inherits it, with the stylesheet's registered custom properties.
@@ -235,25 +180,27 @@ impl BoxStyle {
   #[cfg(feature = "fragmentation")]
   pub(crate) fn for_page_box(&self, declarations: StyleDeclarationBlock) -> Self {
     let layers = NodeStyleLayers {
-      inline: Some(Box::new(NodeStyle::from(declarations))),
+      inline: Some(Arc::new(NodeStyle::from(declarations))),
       ..NodeStyleLayers::default()
     };
-    let (style, sizing, current_color) =
-      self.resolve_uncached_child_style(layers, &MatchedDeclarationsView::default(), false);
+    let (resolved, _) =
+      self.resolve_uncached_child_style(&layers, &MatchedDeclarationsView::default(), false);
 
-    Self::from_parent(self, style, sizing, current_color)
+    Self::from_resolved(self, Rc::new(resolved))
   }
 
   /// Resolves a generated box's style and sizing from its matched declarations.
   pub(in crate::layout) fn resolve_pseudo_style(
     &self,
     pseudo_matched: &MatchedDeclarationsView<'_>,
-  ) -> (ComputedStyle, SizingContext, AbsoluteColor) {
-    self.resolve_uncached_child_style(NodeStyleLayers::default(), pseudo_matched, false)
+  ) -> ResolvedStyle {
+    self
+      .resolve_uncached_child_style(&NodeStyleLayers::default(), pseudo_matched, false)
+      .0
   }
 
   /// Resolves a child's style and sizing from its matched declarations, sharing the style a box
-  /// with the same preset resolved to from the same declarations under an equal parent.
+  /// with the same declarations resolved to under an equal parent.
   pub(crate) fn resolve_child_style(
     &self,
     node: &mut Node,
@@ -284,80 +231,59 @@ impl BoxStyle {
 
     // A context noting reads of the parent's colour resolves every style itself, so that a shared
     // style cannot skip the note.
-    let key = (cache.is_some()
-      && layers.is_preset_only()
-      && !is_document_root
-      && self.sizing.current_color_read.is_none())
-    .then(|| {
-      MatchedStyleKey::new(
-        matched,
-        layers.direction.isolate,
-        &self.sizing,
-        self.current_color,
-      )
+    let mut cache = cache.filter(|_| {
+      !is_document_root && !layers.is_inline_unique && self.sizing.current_color_read.is_none()
     });
+    let key = cache
+      .is_some()
+      .then(|| MatchedStyleKey::new(matched, &layers, self));
 
-    if let (Some(cache), Some(key)) = (cache.as_deref(), &key)
-      && let Some(resolved) = cache.get(key, self, layers.preset.as_deref())
+    if let (Some(cache), Some(key)) = (&cache, &key)
+      && let Some(resolved) = cache.get(key, self, &layers)
     {
       return resolved;
     }
 
-    let preset = key.as_ref().and(layers.preset.clone());
-    let (style, sizing, current_color) =
-      self.resolve_uncached_child_style(layers, matched, is_document_root);
-    let resolved = Rc::new(ResolvedStyle {
-      resources: Rc::clone(&self.resources),
-      style,
-      sizing,
-      current_color,
-    });
+    let (resolved, inherits_explicitly) =
+      self.resolve_uncached_child_style(&layers, matched, is_document_root);
+    let resolved = Rc::new(resolved);
 
     // A style an animation or a query container decided holds for this box alone.
-    if let (Some(cache), Some(key)) = (cache, key)
+    if let (Some(cache), Some(key)) = (&mut cache, key)
       && resolved.style.misc1_data.animation_name.is_empty()
       && !resolved.sizing.container_read.get()
     {
-      let inherits_explicitly = matched.inherits_explicitly()
-        || preset
-          .as_ref()
-          .is_some_and(|preset| preset.declarations.inherits_explicitly());
-
       cache.insert(
         key,
-        Rc::clone(&self.resolved),
-        preset,
-        inherits_explicitly,
-        Rc::clone(&resolved),
+        MatchedStyle {
+          parent: Rc::clone(&self.resolved),
+          layers,
+          inherits_explicitly,
+          resolved: Rc::clone(&resolved),
+        },
       );
     }
 
     resolved
   }
 
-  /// Resolves a child's style and sizing from its style layers and matched declarations.
+  /// Resolves a child's style and sizing from its style layers and matched declarations, and
+  /// whether a declaration may copy a non-inherited value from this style.
   fn resolve_uncached_child_style(
     &self,
-    layers: NodeStyleLayers,
+    layers: &NodeStyleLayers,
     matched: &MatchedDeclarationsView<'_>,
     is_document_root: bool,
-  ) -> (ComputedStyle, SizingContext, AbsoluteColor) {
-    let lang = layers.lang.clone();
+  ) -> (ResolvedStyle, bool) {
     // What reads the container through the parent's sizing while the child resolves is the
     // child's read.
     let parent_read = self.sizing.container_read.take();
 
-    let (declarations, sources) = self.cascade(layers, matched);
+    let directions = layers.direction.declarations();
+    let declarations = Self::match_result(layers, &directions, matched);
     let inherited_parent = self.inherited_style();
-    let animating = declarations.may_animate().then(|| declarations.clone());
-    let mut base = declarations.inherit_element(
-      &inherited_parent,
-      lang.as_ref(),
-      is_document_root,
-      &sources,
-      None,
-    );
-    let animations = animating.and_then(|declarations| {
+    let (mut base, set) = declarations.cascade(&inherited_parent, is_document_root, None);
+    let animations = declarations.may_animate().then(|| {
       let base_sizing = self.child_sizing(&base, &self.sizing, is_document_root);
       // Blink computes an animation's times against the element's base style, and the animated
       // style keeps them, whatever font size it animates to.
@@ -371,18 +297,16 @@ impl BoxStyle {
         self.resources.time_ms(),
         &base_sizing,
       )
-      .map(|animations| (declarations, animations))
     });
-    let mut style = match animations {
-      Some((declarations, animations)) => self.animated_style(
-        declarations,
-        &sources,
+    let (mut style, set) = match animations.flatten() {
+      Some(animations) => self.animated_style(
+        &declarations,
         base,
         &animations,
         &inherited_parent,
-        (lang.as_ref(), is_document_root),
+        is_document_root,
       ),
-      None => base,
+      None => (base, set),
     };
     let sizing = self.child_sizing(&style, &self.sizing, is_document_root);
 
@@ -394,7 +318,7 @@ impl BoxStyle {
       style.inherited_data_mut().line_height =
         LineHeight::Length(Length::Px(sizing.to_css(sizing.line_height)));
     }
-    style.make_computed(&sizing);
+    style.make_computed(&sizing, &set);
     if self.sizing.container_read.replace(parent_read) {
       sizing.container_read.set(true);
     }
@@ -406,31 +330,37 @@ impl BoxStyle {
       self.sizing.note_current_color_read();
       style.inherited_data_mut().color = ColorInput::Value(current_color);
     }
-    (style, sizing, current_color)
+    let resolved = ResolvedStyle {
+      resources: Rc::clone(&self.resources),
+      style,
+      sizing,
+      current_color,
+    };
+
+    (resolved, declarations.inherits_explicitly())
   }
 
-  /// The style `declarations` cascade to with `animations`, as Blink's `ApplyAnimatedStyle`
+  /// The style `declarations` cascade to, and the longhands they set, with `animations`, as Blink's `ApplyAnimatedStyle`
   /// cascades an element again with its animations once `base`, its style without them, decided
   /// them. The animation longhands keep their values in `base`, as Blink's `kNotAnimation` filter
   /// keeps them.
   fn animated_style(
     &self,
-    declarations: NodeStyle,
-    sources: &[CascadeSource],
+    declarations: &MatchResult<'_>,
     base: ComputedStyle,
     animations: &ElementAnimations<'_>,
     inherited_parent: &ComputedStyle,
-    (lang, is_document_root): (Option<&LangAttribute>, bool),
-  ) -> ComputedStyle {
+    is_document_root: bool,
+  ) -> (ComputedStyle, PropertyMask) {
     // The cascade decides which animated longhands an important declaration hides; the preview
     // that samples the custom properties leaves out the ones any does.
     let longhands = animations.longhands();
     let mut previewed = longhands;
 
-    previewed.difference(&declarations.important_longhands(sources));
+    previewed.difference(&declarations.important_longhands());
 
     let preview = self.previewed_style(&base, animations, &previewed);
-    let cascade = |declarations: NodeStyle, custom_properties| {
+    let cascade = |custom_properties| {
       let origin = AnimatedStyle {
         context: self,
         animations,
@@ -438,19 +368,12 @@ impl BoxStyle {
         custom_properties,
       };
 
-      declarations.inherit_element(
-        inherited_parent,
-        lang,
-        is_document_root,
-        sources,
-        Some(&origin),
-      )
+      declarations.cascade(inherited_parent, is_document_root, Some(&origin))
     };
     let sampled = self.sampled_custom_properties(&preview, animations);
-    let mut style = if sampled.is_empty() {
-      cascade(declarations, sampled)
-    } else {
-      let style = cascade(declarations.clone(), sampled.clone());
+    let (mut style, mut set) = cascade(sampled.clone());
+
+    if !sampled.is_empty() {
       // A registered value reads the font size, colour scheme, and colour the cascade ends with,
       // which a longhand reading an animated custom property through `var()` still changes, as
       // Blink applies the custom properties an element's other longhands read after them. It
@@ -461,15 +384,13 @@ impl BoxStyle {
 
       let resampled = self.sampled_custom_properties(&reference, animations);
 
-      if resampled == sampled {
-        style
-      } else {
-        cascade(declarations, resampled)
+      if resampled != sampled {
+        (style, set) = cascade(resampled);
       }
-    };
+    }
 
     style.copy_longhands(&LonghandId::animation(), &base);
-    style
+    (style, set)
   }
 
   /// `base` once its high-priority `longhands` animate, so a keyframed `light-dark()` resolves in
@@ -482,7 +403,7 @@ impl BoxStyle {
   ) -> ComputedStyle {
     let mut style = base.clone();
 
-    for (phase, mut group) in LonghandId::high_priority().into_iter().enumerate() {
+    for (phase, mut group) in LonghandId::HIGH_PRIORITY.into_iter().enumerate() {
       group.intersect(longhands);
       self.apply_animations(animations, &mut style, &group, phase);
     }

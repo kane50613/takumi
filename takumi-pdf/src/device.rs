@@ -7,7 +7,7 @@ use takumi_core::{
   layout::{
     border::BorderProperties,
     inline::{ImageGlyph, TextFragment},
-    tree::RenderNode,
+    tree::BoxRef,
   },
   painter::{
     BoxBorderPainter, BoxFrame, FillShape, GlyphDevice, GlyphFill, LayerBounds, LineItem,
@@ -49,7 +49,7 @@ pub(crate) struct PdfDevice<'e, 'x, 'a, 'pdf> {
   /// The text the glyphs carry, unless they only draw a mask.
   text: Option<&'e str>,
   /// Where the glyphs come from, unless they only draw a mask.
-  content: Option<&'e RenderNode>,
+  content: Option<BoxRef<'e>>,
   /// The shadow every draw becomes while one is open.
   shadow: Option<SizedShadow>,
   /// While a `background-clip: text` mask draws, the fills each of its shapes and glyphs shows
@@ -156,7 +156,7 @@ impl<'x> Emitter<'x> {
 
 impl<'e> PdfDevice<'e, '_, '_, '_> {
   /// The device for the runs of `node`, whose glyphs carry `text`. The caller tags them.
-  pub(crate) fn with_text(self, node: &'e RenderNode, text: &'e str) -> Self {
+  pub(crate) fn with_text(self, node: BoxRef<'e>, text: &'e str) -> Self {
     Self {
       artifact: false,
       text: Some(text),
@@ -474,7 +474,7 @@ impl PdfDevice<'_, '_, '_, '_> {
     let alternative = self.content.zip(
       run
         .text_node()
-        .and_then(|node| node.alternative_text.as_ref()),
+        .and_then(|node| node.get().alternative_text.as_ref()),
     );
     let Some((owner, alternative)) = alternative.filter(|_| self.emitter.tagged) else {
       return draw(self);

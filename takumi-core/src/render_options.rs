@@ -7,7 +7,7 @@ use crate::{
   Cache, Fonts,
   context::{BoxStyle, RenderResources},
   diagnostics::Warnings,
-  layout::{inline::GraphemeImages, node::Node, tree::RenderNode},
+  layout::{inline::GraphemeImages, node::Node, tree::Boxes},
   resources::image::ImageSource,
   style::{ComputedStyle, FontFamily, Lang, SizingContext, StyleSheet},
   viewport::Viewport,
@@ -112,7 +112,7 @@ impl<'g> RenderOptions<'g> {
 
   /// The styled tree of the node.
   #[doc(hidden)]
-  pub fn into_render_tree(self, warnings: &Warnings) -> RenderNode {
-    RenderNode::from_node(&self.root_style(self.viewport, warnings), self.node)
+  pub fn into_render_tree(self, warnings: &Warnings) -> Boxes {
+    Boxes::from_node(&self.root_style(self.viewport, warnings), self.node)
   }
 }

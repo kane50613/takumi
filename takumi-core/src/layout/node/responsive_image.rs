@@ -380,7 +380,7 @@ mod tests {
     Fonts,
     context::{BoxStyle, RenderResources},
     geometry::Size,
-    layout::{node::Node, replaced::ReplacedPlacement, tree::RenderNode},
+    layout::{node::Node, replaced::ReplacedPlacement, tree::Boxes},
     style::{ObjectFit, SizingContext},
     viewport::Viewport,
   };
@@ -641,7 +641,7 @@ mod tests {
       SizingContext::builder().viewport(viewport).build(),
     );
 
-    RenderNode::from_node(&context, node).needs().images
+    Boxes::from_node(&context, node).needs().images
   }
 
   #[test]

@@ -194,7 +194,7 @@ use takumi_core::{
   RenderOptions,
   diagnostics::Warnings,
   geometry::Point,
-  layout::{needs::RenderNeeds, tree::RenderNode},
+  layout::{needs::RenderNeeds, tree::Boxes},
   page_stream::{SETTLED_PAGES, Settle},
   style::{Color, Lang, page_rule::PageContext},
   viewport::{MediaTarget, Viewport},
@@ -253,7 +253,7 @@ pub fn measure(
 }
 
 /// What a node tree needs fetched before it renders, with page counter hooks filled, laid out as
-/// [`measure`] does. See [`RenderNode::needs`].
+/// [`measure`] does. See [`Boxes::needs`].
 pub fn needs(
   mut document: RenderOptions<'_>,
   page: Option<PageOptions>,
@@ -263,7 +263,7 @@ pub fn needs(
   let viewport = measured_viewport(&document, page);
 
   substitute_counter_characters(&mut node);
-  RenderNode::from_initial_containing_block(
+  Boxes::from_initial_containing_block(
     &document.root_style(viewport, warnings),
     fill_root(node, viewport),
   )
@@ -409,7 +409,7 @@ fn write_settling(
   }
   if let Some(collector) = &mut state.tags {
     pdf.set_tag_tree(collector.build_tree(
-      rendered.root(),
+      rendered.boxes().root(),
       state.lang.as_ref().map(Lang::as_str),
       &rendered.summary().destination_targets(),
     ));
@@ -471,10 +471,10 @@ struct SinglePage {
 }
 
 impl Rendered {
-  fn root(&self) -> &RenderNode {
+  fn boxes(&self) -> &Boxes {
     match self {
-      Self::Paged(plan) => &plan.root,
-      Self::Single(page) => &page.content.scene.root,
+      Self::Paged(plan) => &plan.boxes,
+      Self::Single(page) => &page.content.scene.boxes,
     }
   }
 

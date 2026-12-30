@@ -53,28 +53,34 @@ impl ComputedStyle {
     }
   }
 
-  /// Normalize inheritable text-related values to computed values for this node.
-  pub(crate) fn make_computed(&mut self, sizing: &SizingContext) {
+  /// Makes the longhands a cascade `set` absolute, and adjusts the values that depend on others.
+  /// Every other value came from the parent or the initial style, which are computed.
+  pub(crate) fn make_computed(&mut self, sizing: &SizingContext, set: &PropertyMask) {
     #[cfg(debug_assertions)]
     let expected = {
       let mut style = self.unshared();
 
-      style.resolve_computed(sizing);
+      style.resolve_computed(sizing, &LonghandId::ALL.into_iter().collect());
       style
     };
 
     self.share_computed_initial_groups();
-    self.resolve_computed(sizing);
+    self.resolve_computed(sizing, set);
     #[cfg(debug_assertions)]
     debug_assert!(
       *self == expected,
-      "a shared style group resolved differently"
+      "a longhand the cascade did not set resolved differently"
     );
   }
 
-  /// [`Self::make_computed`] on the groups this style owns alone, writing a shared group only
-  /// when its value changes.
-  pub(in crate::style) fn resolve_computed(&mut self, sizing: &SizingContext) {
+  /// [`Self::make_computed`] after a cascade that set every longhand.
+  #[cfg(test)]
+  pub(crate) fn make_all_computed(&mut self, sizing: &SizingContext) {
+    self.make_computed(sizing, &LonghandId::ALL.into_iter().collect());
+  }
+
+  /// [`Self::make_computed`], writing a shared group only when its value changes.
+  fn resolve_computed(&mut self, sizing: &SizingContext, set: &PropertyMask) {
     // `font-size` computed value is already resolved in `sizing.font_size`.
     // Keep it as css-px in style to avoid re-resolving descendant inheritance.
     let font_size = FontSize::Length(Length::Px(sizing.to_css(sizing.font_size)));
@@ -83,7 +89,12 @@ impl ComputedStyle {
       self.inherited_data_mut().font_size = font_size;
     }
 
-    self.make_computed_values(sizing);
+    // A group still shared holds the values of the parent or the initial style.
+    for longhand in set.iter() {
+      if let Some(value) = self.owned_value_mut(longhand) {
+        value.compute(sizing);
+      }
+    }
 
     // A `none` or `hidden` border is zero wide when used. `outline-width` keeps its value, as Blink's.
     macro_rules! resolve_border_widths {
@@ -549,16 +560,32 @@ impl ComputedStyle {
 }
 
 thread_local! {
-  /// Every longhand at its initial value, which `initial` and `unset` copy from.
-  pub(in crate::style) static INITIAL_STYLE: ComputedStyle = ComputedStyle::default();
-  /// Every longhand at its initial value made computed, which a box that sets nothing in a
-  /// group shares.
-  pub(in crate::style) static COMPUTED_INITIAL_STYLE: ComputedStyle = {
+  /// Every longhand at its initial value made computed, which `initial` and `unset` copy from.
+  pub(in crate::style) static INITIAL_STYLE: ComputedStyle = {
     let mut style = ComputedStyle::default();
+    let sizing = initial_sizing();
 
-    style.resolve_computed(&SizingContext::builder().viewport(Viewport::new((0, 0))).build());
+    for longhand in LonghandId::ALL {
+      if let Some(value) = style.value_mut(longhand) {
+        value.compute(&sizing);
+      }
+    }
     style
   };
+  /// [`INITIAL_STYLE`] as a box that sets nothing in a group shares it, with borders of no width as
+  /// they have no style.
+  pub(in crate::style) static COMPUTED_INITIAL_STYLE: ComputedStyle = {
+    let mut style = INITIAL_STYLE.with(ComputedStyle::clone);
+
+    style.resolve_computed(&initial_sizing(), &PropertyMask::new());
+    style
+  };
+}
+
+fn initial_sizing() -> SizingContext {
+  SizingContext::builder()
+    .viewport(Viewport::new((0, 0)))
+    .build()
 }
 
 /// `group`, or the parent's or the initial one when it holds the same values.

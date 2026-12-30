@@ -1,24 +1,21 @@
 //! How far above its page a box can paint, bounded from the render tree before any page is laid out.
 
 use crate::{
+  context::BoxStyle,
   font_style::{resolved_text_shadows, stroke_width},
-  geometry::{NodeId, Size},
+  geometry::Rect,
   layout::{
     layout_style::{LayoutLength, LayoutStyle},
     out_of_flow::{ContainingBlockClaims, depends_on_containing_block_block_size},
-    tree::RenderNode,
+    tree::{BoxId, BoxRef, Boxes},
   },
   scene::{box_ink_reach, has_inline_paint_content, text_shadow_reach},
-  style::{Display, Position, SizingContext},
+  style::{Display, Position},
 };
 
 /// How many font sizes above its line a glyph's ink is taken to reach, which a font would have to
 /// exceed to paint a line past it.
 const GLYPH_REACH_EMS: f32 = 4.0;
-
-/// The container size a probe resolves container-relative lengths against, different between the
-/// two probes.
-const PROBE_SIZES: [f32; 2] = [0.0, 1024.0];
 
 /// How far above its page a box can paint, and which boxes the styles leave to the layout.
 pub(crate) struct PaintReach {
@@ -27,43 +24,43 @@ pub(crate) struct PaintReach {
   pub(crate) back: Option<f32>,
   /// The boxes, each by the block laying out its inline content, whose paint no bound covers. The
   /// layout bounds them once it has laid them out.
-  pub(crate) unbounded: Vec<NodeId>,
+  pub(crate) unbounded: Vec<BoxId>,
   /// The absolute boxes, and the fixed boxes a transformed or filtered box contains.
   pub(crate) positioned: Vec<PositionedBox>,
 }
 
 /// An out-of-flow box and the box that positions it.
 pub(crate) struct PositionedBox {
-  pub(crate) id: NodeId,
+  pub(crate) id: BoxId,
   /// The block that lays out the containing block, none for the initial containing block.
-  pub(crate) containing_block: Option<NodeId>,
+  pub(crate) containing_block: Option<BoxId>,
 }
 
 struct Frame<'n> {
-  node: &'n RenderNode,
+  node: BoxRef<'n>,
   /// The sum of offsets and filter reaches down to the parent.
   offset: f32,
   /// The block that lays out the inline content the parent belongs to.
-  block: NodeId,
+  block: BoxId,
   /// The block of the nearest ancestor that contains absolute boxes.
-  absolute_container: Option<NodeId>,
+  absolute_container: Option<BoxId>,
   /// The block of the nearest ancestor that contains fixed boxes.
-  fixed_container: Option<NodeId>,
+  fixed_container: Option<BoxId>,
   /// Whether a fixed box or a repeated table group holds it, so a page it is on repeats it.
   repeats: bool,
 }
 
 impl PaintReach {
-  pub(crate) fn of(root: &RenderNode) -> Self {
+  pub(crate) fn of(boxes: &Boxes) -> Self {
     let mut margins = 0.0_f32;
     let mut chain = 0.0_f32;
     let mut is_bounded = true;
     let mut unbounded = Vec::new();
     let mut positioned = Vec::new();
     let mut stack = vec![Frame {
-      node: root,
+      node: boxes.root(),
       offset: 0.0,
-      block: NodeId::ROOT,
+      block: BoxId::ROOT,
       absolute_container: None,
       fixed_container: None,
       repeats: false,
@@ -79,12 +76,11 @@ impl PaintReach {
         continue;
       }
 
-      let probes = Probes::of(node);
-      let styles = probes.styles(node);
+      let layout_style = node.layout_style();
       let block = if node.is_inline_span() {
         frame.block
       } else {
-        root.id_of(node)
+        node.id
       };
       let repeats = frame.repeats
         || position == Position::Fixed
@@ -93,14 +89,14 @@ impl PaintReach {
           Display::TableHeaderGroup | Display::TableFooterGroup
         );
 
-      match negative_margins(&styles) {
+      match negative_margins(layout_style) {
         Some(pulled) => margins += pulled,
         None => is_bounded = false,
       }
 
-      let displacement = displacement(&styles);
-      let filter = probes.filter(node);
-      let ink = probes.ink(node, &styles);
+      let displacement = displacement(layout_style);
+      let filter = filter_reach(node);
+      let ink = ink_reach(node);
       let is_placed_by_layout =
         style.has_transform_related_property() || displacement.is_none() || filter.is_none();
       let offset = match (displacement, filter) {
@@ -126,13 +122,13 @@ impl PaintReach {
 
       match position {
         Position::Absolute => positioned.push(PositionedBox {
-          id: root.id_of(node),
+          id: node.id,
           containing_block: frame.absolute_container,
         }),
         Position::Fixed => {
           if let Some(containing_block) = frame.fixed_container {
             positioned.push(PositionedBox {
-              id: root.id_of(node),
+              id: node.id,
               containing_block: Some(containing_block),
             });
           }
@@ -151,7 +147,7 @@ impl PaintReach {
         frame.fixed_container
       };
 
-      stack.extend(node.children.iter().flatten().map(|child| Frame {
+      stack.extend(node.children().map(|child| Frame {
         node: child,
         offset,
         block,
@@ -169,190 +165,120 @@ impl PaintReach {
   }
 }
 
-/// The two container sizes against which a box resolves its lengths.
-struct Probes([SizingContext; 2]);
-impl Probes {
-  fn of(node: &RenderNode) -> Self {
-    Self(PROBE_SIZES.map(|size| {
-      let mut sizing = node.context.sizing.clone();
-      sizing.set_container_size(Some(size), Some(size));
-      sizing
-    }))
-  }
-  fn styles(&self, node: &RenderNode) -> [LayoutStyle; 2] {
-    self
-      .0
-      .each_ref()
-      .map(|sizing| node.layout_box_style(sizing))
-  }
-  fn filter(&self, node: &RenderNode) -> Option<f32> {
-    let reach = |sizing: &SizingContext| {
-      node
-        .context
-        .style
-        .misc1_data
-        .filter
-        .iter()
-        .map(|filter| filter.reach(sizing))
-        .sum::<Option<f32>>()
-    };
-    same(reach(&self.0[0])?, reach(&self.0[1])?)
-  }
-
-  /// How far the box's own ink reaches past its border box, none when it depends on the container.
-  fn ink(&self, node: &RenderNode, styles: &[LayoutStyle; 2]) -> Option<f32> {
-    let [first, second] = &self.0;
-    let sizes = PROBE_SIZES.map(|size| Size {
-      width: size,
-      height: size,
-    });
-    let mut ink = same(
-      box_ink_reach(&node.context, first, sizes[0]),
-      box_ink_reach(&node.context, second, sizes[1]),
-    )?;
-
-    if styles[0].display == Display::Inline {
-      let edge = |style: &LayoutStyle| {
-        let padding = &style.padding;
-
-        [
-          padding.top.clone(),
-          padding.right.clone(),
-          padding.bottom.clone(),
-          padding.left.clone(),
-        ]
-        .into_iter()
-        .map(|length| match length {
-          LayoutLength::Auto => Some(0.0),
-          LayoutLength::Fixed(px) => Some(px.max(0.0)),
-          _ => None,
-        })
-        .chain(
-          [
-            style.border.top,
-            style.border.right,
-            style.border.bottom,
-            style.border.left,
-          ]
-          .map(Some),
-        )
-        .try_fold(0.0_f32, |edge, side| Some(edge.max(side?)))
-      };
-
-      ink += same(edge(&styles[0])?, edge(&styles[1])?)?;
-    }
-    if has_inline_paint_content(node) {
-      let text = |sizing: &SizingContext| {
-        let style = &node.context.style;
-        let shadows = resolved_text_shadows(style, sizing, node.context.current_color);
-        GLYPH_REACH_EMS * sizing.font_size
-          + text_shadow_reach(&shadows, stroke_width(style, sizing))
-      };
-
-      ink += same(text(first), text(second))?;
-    }
-    Some(ink)
-  }
+/// How far the box's filters reach, none when one names an element.
+fn filter_reach(node: BoxRef<'_>) -> Option<f32> {
+  node
+    .context
+    .style
+    .misc1_data
+    .filter
+    .iter()
+    .map(|filter| filter.reach(&node.context.sizing))
+    .sum()
 }
 
-fn same(first: f32, second: f32) -> Option<f32> {
-  (first == second).then_some(first)
+/// How far the box's own ink reaches past its border box, none when its padding depends on its
+/// container.
+fn ink_reach(node: BoxRef<'_>) -> Option<f32> {
+  let layout_style = node.layout_style();
+  let mut ink = box_ink_reach(&node.context);
+
+  if layout_style.display == Display::Inline {
+    let Rect {
+      top,
+      right,
+      bottom,
+      left,
+    } = &layout_style.padding;
+    let border = &layout_style.border;
+    let mut edge = [border.top, border.right, border.bottom, border.left]
+      .into_iter()
+      .fold(0.0, f32::max);
+
+    for padding in [top, right, bottom, left] {
+      edge = fixed(padding)?.max(edge);
+    }
+    ink += edge;
+  }
+  if has_inline_paint_content(node) {
+    let BoxStyle { resolved, .. } = &node.context;
+    let (style, sizing) = (&resolved.style, &resolved.sizing);
+    let shadows = resolved_text_shadows(style, sizing, resolved.current_color);
+
+    ink +=
+      GLYPH_REACH_EMS * sizing.font_size + text_shadow_reach(&shadows, stroke_width(style, sizing));
+  }
+  Some(ink)
 }
 
-/// `length` in px when both probes resolve it to the same fixed length or `auto`, as zero.
-fn fixed(styles: &[LayoutStyle; 2], length: impl Fn(&LayoutStyle) -> &LayoutLength) -> Option<f32> {
-  match (length(&styles[0]), length(&styles[1])) {
-    (LayoutLength::Auto, LayoutLength::Auto) => Some(0.0),
-    (LayoutLength::Fixed(first), LayoutLength::Fixed(second)) => same(*first, *second),
+/// `length` in px, `auto` as zero and none when it depends on the container.
+fn fixed(length: &LayoutLength) -> Option<f32> {
+  match length {
+    LayoutLength::Auto => Some(0.0),
+    LayoutLength::Fixed(px) => Some(*px),
     _ => None,
   }
 }
 
-fn negative_margins(styles: &[LayoutStyle; 2]) -> Option<f32> {
-  let sides: [fn(&LayoutStyle) -> &LayoutLength; 4] = [
-    |style| &style.margin.top,
-    |style| &style.margin.right,
-    |style| &style.margin.bottom,
-    |style| &style.margin.left,
-  ];
-  let mut pulled = 0.0;
+fn negative_margins(style: &LayoutStyle) -> Option<f32> {
+  let Rect {
+    top,
+    right,
+    bottom,
+    left,
+  } = &style.margin;
 
-  for side in sides {
-    // A percentage of a positive width is never negative.
-    pulled += match (side(&styles[0]), side(&styles[1])) {
-      (LayoutLength::Percent(first), LayoutLength::Percent(second))
-        if *first >= 0.0 && *second >= 0.0 =>
-      {
-        0.0
-      }
-      _ => (-fixed(styles, side)?).max(0.0),
-    };
-  }
-  Some(pulled)
+  [top, right, bottom, left]
+    .into_iter()
+    .map(|margin| match margin {
+      // A percentage of a positive width is never negative.
+      LayoutLength::Percent(percent) if *percent >= 0.0 => Some(0.0),
+      margin => Some((-fixed(margin)?).max(0.0)),
+    })
+    .sum()
 }
 
 /// How far the box's own offset moves it up from where the flow puts it, none for an absolute box
 /// that depends on its containing block's block size, see [`held_displacement`], and for a fixed one.
-fn displacement(styles: &[LayoutStyle; 2]) -> Option<f32> {
-  let style = &styles[0];
-
+fn displacement(style: &LayoutStyle) -> Option<f32> {
   match style.position {
     Position::Static | Position::Sticky => Some(0.0),
-    Position::Relative => Some(
-      fixed(styles, |style| &style.inset.top)?.abs()
-        + fixed(styles, |style| &style.inset.bottom)?.abs(),
-    ),
+    Position::Relative => Some(fixed(&style.inset.top)?.abs() + fixed(&style.inset.bottom)?.abs()),
     Position::Absolute | Position::Fixed => {
       if depends_on_containing_block_block_size(style) {
-        return (style.position == Position::Absolute).then(|| held_displacement(styles));
+        return (style.position == Position::Absolute).then(|| held_displacement(style));
       }
 
-      Some((-fixed(styles, |style| &style.inset.top)?).max(0.0))
+      Some((-fixed(&style.inset.top)?).max(0.0))
     }
   }
 }
 
 /// How far above its containing block an absolute box can start. Approximate: auto sizes count as zero.
-fn held_displacement(styles: &[LayoutStyle; 2]) -> f32 {
-  let style = &styles[0];
-  let px = |length: &dyn Fn(&LayoutStyle) -> &LayoutLength| {
-    styles
-      .iter()
-      .map(|style| match length(style) {
-        LayoutLength::Fixed(px) => *px,
-        LayoutLength::Calculated(value) => {
-          value.pixels_and_percent().map_or(0.0, |value| value.pixels)
-        }
-        _ => 0.0,
-      })
-      .fold(0.0_f32, |most, px| most.max(px.abs()))
+fn held_displacement(style: &LayoutStyle) -> f32 {
+  let px = |length: &LayoutLength| match length {
+    LayoutLength::Fixed(px) => *px,
+    LayoutLength::Calculated(value) => value.pixels_and_percent().map_or(0.0, |value| value.pixels),
+    _ => 0.0,
   };
 
   if !style.inset.top.is_auto() {
-    return styles
-      .iter()
-      .map(|style| match &style.inset.top {
-        LayoutLength::Fixed(px) => (-px).max(0.0),
-        LayoutLength::Calculated(value) => value
-          .pixels_and_percent()
-          .map_or(0.0, |value| (-value.pixels).max(0.0)),
-        _ => 0.0,
-      })
-      .fold(0.0, f32::max);
+    return (-px(&style.inset.top)).max(0.0);
   }
   if style.inset.bottom.is_auto() {
     return 0.0;
   }
 
-  let border = |style: &LayoutStyle| style.border.top + style.border.bottom;
-
-  px(&|style| &style.inset.bottom)
-    + px(&|style| &style.size.height).max(px(&|style| &style.min_size.height))
-    + px(&|style| &style.margin.top)
-    + px(&|style| &style.margin.bottom)
-    + px(&|style| &style.padding.top)
-    + px(&|style| &style.padding.bottom)
-    + styles.iter().map(border).fold(0.0, f32::max)
+  px(&style.inset.bottom).abs()
+    + px(&style.size.height)
+      .abs()
+      .max(px(&style.min_size.height).abs())
+    + px(&style.margin.top).abs()
+    + px(&style.margin.bottom).abs()
+    + px(&style.padding.top).abs()
+    + px(&style.padding.bottom).abs()
+    + style.border.top
+    + style.border.bottom
 }
 
 #[cfg(test)]
@@ -362,7 +288,7 @@ mod tests {
   use super::PaintReach;
   use crate::{
     context::{BoxStyle, RenderResources},
-    layout::{node::Node, tree::RenderNode},
+    layout::{node::Node, tree::Boxes},
     resources::font::Fonts,
     style::{SizingContext, StyleSheet},
     viewport::Viewport,
@@ -388,7 +314,7 @@ mod tests {
     ])
     .with_class_name("block");
 
-    PaintReach::of(&RenderNode::from_node(&context, root))
+    PaintReach::of(&Boxes::from_node(&context, root))
   }
 
   #[test]
@@ -410,7 +336,6 @@ mod tests {
     for css in [
       "transform: translateY(-300px)",
       "position: relative; top: 10%",
-      "box-shadow: 0 10% 0 0 red",
     ] {
       let reach = reach_of(css);
 

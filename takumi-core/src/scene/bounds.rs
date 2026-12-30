@@ -8,13 +8,13 @@ use crate::{
   layout::{
     decoration::OutlineGeometry,
     inline::{FragmentItems, InkBox, OutlineOrder},
-    tree::RenderNode,
+    tree::{BoxId, BoxRef, Boxes},
   },
   paint_chunk::PaintChunk,
   paint_property::{EffectKind, PropertyTrees},
   painter::OwnContent,
   shadow::SizedShadow,
-  style::{Affine, BlurType, SizingContext, expand_filter_bounds},
+  style::{Affine, BlurType, expand_filter_bounds},
 };
 
 /// Device-space integer bounds of a node or stacking context's paint output.
@@ -79,7 +79,7 @@ impl SceneBounds {
 /// Bounds each effect of `properties` by what paints under it, nested effects grown by their
 /// owners' filters first.
 pub(super) fn set_effect_bounds(
-  root: &RenderNode,
+  boxes: &Boxes,
   contexts: &[StackingContextNode],
   properties: &mut PropertyTrees,
 ) {
@@ -106,8 +106,8 @@ pub(super) fn set_effect_bounds(
   for &id in ids.iter().rev() {
     let (union, unknown) = bounds[id.index()];
     let grown = if properties.effect(id).kind == EffectKind::Filter {
-      match owners[id.index()].and_then(|owner| Some((owner, owner.resolve(root)?))) {
-        Some((owner, node)) => filter_bounds(union, &node.context, owner.transform),
+      match owners[id.index()] {
+        Some(owner) => filter_bounds(union, &owner.resolve(boxes).get().context, owner.transform),
         None => union,
       }
     } else {
@@ -149,24 +149,19 @@ pub(super) fn filter_bounds(
 }
 
 /// How far box shadows and the outline reach past the border box, in local px.
-pub(crate) fn box_ink_reach(
-  context: &ResolvedStyle,
-  sizing: &SizingContext,
-  size: Size<f32>,
-) -> f32 {
+pub(crate) fn box_ink_reach(context: &ResolvedStyle) -> f32 {
   let shadows = context.style.misc1_data.box_shadow.iter().flatten();
   let shadow_reach = shadows
     .filter(|shadow| !shadow.inset)
     .map(|shadow| {
       shadow_reach(&SizedShadow::from_box_shadow(
         shadow,
-        sizing,
+        &context.sizing,
         context.current_color,
-        size,
       ))
     })
     .fold(0.0_f32, f32::max);
-  let outline_reach = OutlineGeometry::dimensions(&context.style, sizing, size)
+  let outline_reach = OutlineGeometry::dimensions(&context.style, &context.sizing)
     .map_or(0.0, |(width, offset)| (width + offset).max(0.0));
 
   shadow_reach.max(outline_reach)
@@ -232,7 +227,7 @@ fn box_visual_rect(
 }
 
 pub(super) fn compute_node_paint_bounds(
-  node: &RenderNode,
+  node: BoxRef<'_>,
   items: Option<&FragmentItems>,
   layout: ComputedLayout,
   transform: Affine,
@@ -240,7 +235,7 @@ pub(super) fn compute_node_paint_bounds(
 ) -> Option<SceneBounds> {
   let mut bounds = box_visual_rect(
     layout.size,
-    box_ink_reach(&node.context, &node.context.sizing, layout.size),
+    box_ink_reach(&node.context),
     paint_offset,
     transform,
   );
@@ -275,16 +270,16 @@ pub(super) fn compute_node_paint_bounds(
   )
 }
 
-pub(crate) fn has_inline_paint_content(node: &RenderNode) -> bool {
+pub(crate) fn has_inline_paint_content(node: BoxRef<'_>) -> bool {
   matches!(OwnContent::of(node), OwnContent::Inline(..))
 }
 
 /// The outlines of this block or the inline layer it contains.
 pub(super) fn inline_outlines(
-  node: &RenderNode,
+  node: BoxRef<'_>,
   items: Option<&FragmentItems>,
-  span: Option<usize>,
-) -> Option<Vec<(usize, OutlineOrder)>> {
+  span: Option<BoxId>,
+) -> Option<Vec<(BoxId, OutlineOrder)>> {
   let items = items?;
   items.outline_rects_in(span).first()?;
 
@@ -295,7 +290,7 @@ pub(super) fn inline_outlines(
     block_in_inlines
       .iter()
       .copied()
-      .filter(|(id, _)| node.subtree().contains(id))
+      .filter(|&(id, _)| node.contains(id))
       .collect(),
   )
 }

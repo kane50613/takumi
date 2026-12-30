@@ -8,13 +8,16 @@ use std::rc::Rc;
 
 use cssparser::Parser;
 
-use super::{Container, Fill, Scope, Stroke, Styled, SvgLayout};
+use super::{
+  Bounds, Scope, Styled, SvgLayout,
+  paint::{Fill, Stroke},
+};
 use crate::{
   context::BoxStyle,
   layout::{
     inline::inline_node::InlineNode,
     node::{Node, NodeKind},
-    tree::{NodeOrigin, RenderNode},
+    tree::{BoxBuilder, BoxFlags, DraftId, LayoutBox, NodeOrigin},
   },
   style::{Display, Float, FromCss, Length, ParseMode, Position, TextDecorationLines, Visibility},
   svg::{HostReads, element::SvgElementKind as Tag, length::LengthAxis},
@@ -57,7 +60,7 @@ struct Span {
   lines: [Option<usize>; 3],
 }
 
-fn owner(node: &RenderNode) -> usize {
+fn owner(node: &LayoutBox) -> usize {
   match node.origin {
     NodeOrigin::Authored { source_order } => source_order,
     _ => 0,
@@ -65,20 +68,21 @@ fn owner(node: &RenderNode) -> usize {
 }
 
 impl SvgLayout<'_> {
-  pub(super) fn convert_text(&mut self, text: &Styled, scope: &Scope, parent: &mut Container) {
+  pub(super) fn convert_text(&mut self, text: &Styled, scope: &Scope) -> Bounds {
     self.read(HostReads {
       fonts: true,
       color: false,
     });
     let mut spans = Vec::new();
-    let Some(root) = self.inline(text, scope, None, &mut spans) else {
-      return;
-    };
-    let data = InlineNode::svg_text(&root).prepare_layout();
+    let mut builder = BoxBuilder::default();
+    let root = self.inline(text, scope, None, &mut spans, &mut builder)?;
+    let boxes = builder.finish(root);
+    let root = boxes.root();
+    let data = InlineNode::svg_text(root).prepare_layout();
     let mut line = position::Line::default();
-    if let Some(bounds) = line.layout(&root, &data, &spans, scope.view_box, &mut self.budget) {
-      self.draw_text(&line.runs, &spans, bounds, parent);
-    }
+    let bounds = line.layout(root, &data, &spans, scope.view_box, &mut self.budget)?;
+
+    self.draw_text(&line.runs, &spans, bounds, scope)
   }
 
   fn inline(
@@ -87,7 +91,8 @@ impl SvgLayout<'_> {
     scope: &Scope,
     parent: Option<usize>,
     spans: &mut Vec<Span>,
-  ) -> Option<RenderNode> {
+    builder: &mut BoxBuilder,
+  ) -> Option<DraftId> {
     let index = node.index;
     let style = node.style();
     let id = spans.len();
@@ -163,14 +168,10 @@ impl SvgLayout<'_> {
             && self.budget.spend_text_bytes(data.text.len())
           {
             let text = Node::text(data.text.replace(['\t', '\r', '\n'], " "));
-            let mut run = RenderNode::new(
-              BoxStyle::for_anonymous(&node.context),
-              origin,
-              Some(text),
-              None,
-            );
-            run.is_text_run = true;
-            children.push(run);
+            let mut run =
+              LayoutBox::new(BoxStyle::for_anonymous(&node.context), origin, Some(text));
+            run.flags |= BoxFlags::TEXT_RUN;
+            children.push(builder.push(run, Vec::new()));
           }
           continue;
         }
@@ -184,7 +185,8 @@ impl SvgLayout<'_> {
       }
       let child = self.styled(i, &node.context);
       if self.is_visible_element(&child, scope) {
-        children.push(self.deeper(|layout| layout.inline(&child, scope, Some(id), spans))??);
+        children
+          .push(self.deeper(|layout| layout.inline(&child, scope, Some(id), spans, builder))??);
       }
     }
     let mut context = node.context.clone();
@@ -199,9 +201,11 @@ impl SvgLayout<'_> {
         base.float = Float::None;
       }
     }
-    let mut result = RenderNode::new(context, origin, None, Some(children.into()));
-    result.force_inline_layout = parent.is_none();
-    Some(result)
+    let mut result = LayoutBox::new(context, origin, None);
+    if parent.is_none() {
+      result.flags |= BoxFlags::FORCES_INLINE_LAYOUT;
+    }
+    Some(builder.push(result, children))
   }
 
   fn baseline_path(&mut self, node: &Styled, scope: &Scope) -> Option<(Rc<TextPathShape>, f32)> {

@@ -4,17 +4,18 @@
 use std::rc::Rc;
 
 use crate::{
-  geometry::{ComputedLayout, NodeId, Point, Rect, Size},
+  geometry::{ComputedLayout, Point, Rect, Size},
   layout::{
     constraint_space::{AdjoiningObjectTypes, ConstraintSpace},
     exclusions::exclusion_space::ExclusionSpace,
     fragmentation_layout_input::FragmentationLayoutInput,
-    grid::grid_layout_algorithm::GridGeometry,
+    grid::GridGeometry,
     inline::FragmentItems,
     layout_style::LayoutStyle,
     logical_rect::{LogicalOffset, LogicalSize},
     margin_strut::MarginStrut,
     table::TableFragment,
+    tree::BoxId,
   },
   layout_unit::LayoutUnit,
   style::{BaselineSource, Direction},
@@ -181,7 +182,7 @@ impl StaticPosition {
 /// block, its static position in the border box of the box it reached.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct OutOfFlowCandidate {
-  pub(crate) node: NodeId,
+  pub(crate) node: BoxId,
   pub(crate) static_position: StaticPosition,
   /// Blink's `OofPositionedNode::BreakToken`: where the box resumes in a later fragment of its
   /// containing block.
@@ -194,7 +195,7 @@ pub(crate) struct OutOfFlowCandidate {
 
 impl OutOfFlowCandidate {
   /// The candidate whose static position is `static_position`, on its way to its containing block.
-  pub(crate) fn new(node: NodeId, static_position: StaticPosition) -> Self {
+  pub(crate) fn new(node: BoxId, static_position: StaticPosition) -> Self {
     Self {
       node,
       static_position,
@@ -209,7 +210,7 @@ impl OutOfFlowCandidate {
   /// none after a forced break.
   #[cfg(feature = "fragmentation")]
   pub(crate) fn resuming(
-    node: NodeId,
+    node: BoxId,
     token: &Rc<BlockBreakToken>,
     previously_consumed_block_size: LayoutUnit,
     requires_content_before_breaking: bool,
@@ -279,7 +280,7 @@ impl OutOfFlowCandidate {
 /// The child selected by its container, with its offset in the container's border box.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct PlacedChild {
-  pub(crate) node: NodeId,
+  pub(crate) node: BoxId,
   pub(crate) fragment_index: usize,
   pub(crate) location: Point<LayoutUnit>,
   pub(crate) result: Rc<LayoutResult>,
@@ -340,7 +341,7 @@ pub(crate) struct LayoutResult {
   pub(crate) lines_until_clamp: Option<i32>,
   /// Blink's `LineClampAfterLayoutObject`: the lineless box a `line-clamp: auto` container clamps
   /// right after.
-  pub(crate) line_clamp_after_layout_object: Option<NodeId>,
+  pub(crate) line_clamp_after_layout_object: Option<BoxId>,
   pub(crate) end_margin_strut: MarginStrut,
   /// The floats of the block formatting context after the box.
   pub(crate) exclusion_space: Option<Rc<ExclusionSpace>>,

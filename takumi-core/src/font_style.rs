@@ -12,7 +12,6 @@ use xxhash_rust::xxh3::Xxh3Default;
 use crate::{
   context::{RenderResources, ResolvedStyle},
   fonts::font::Font,
-  geometry::Size,
   layout_unit::LayoutUnit,
   resources::font::PrimaryFontMetrics,
   shadow::SizedShadow,
@@ -155,14 +154,7 @@ pub(crate) fn resolved_text_shadows(
     .map_or_else(SmallVec::new, |shadows| {
       shadows
         .iter()
-        .map(|shadow| {
-          SizedShadow::from_text_shadow(
-            shadow,
-            sizing,
-            current_color,
-            Size::new(sizing.font_size, sizing.font_size),
-          )
-        })
+        .map(|shadow| SizedShadow::from_text_shadow(shadow, sizing, current_color))
         .collect()
     })
 }

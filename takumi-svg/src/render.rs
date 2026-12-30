@@ -2,10 +2,10 @@
 
 use std::{io, slice};
 
-use takumi_core::diagnostics::Warnings;
 use takumi_core::{
   RenderOptions,
   context::BoxStyle,
+  diagnostics::Warnings,
   error::Result,
   geometry::{ComputedLayout, Point, Rect, Size},
   layout::{
@@ -14,7 +14,7 @@ use takumi_core::{
     inline::{ImageGlyph, TextFragment},
     inline_box::ReplacedInlineBox,
     omissions,
-    tree::RenderNode,
+    tree::BoxRef,
   },
   paint_chunk::OutlineRange,
   paint_property::EffectKind,
@@ -43,11 +43,11 @@ use crate::{
 pub fn render(options: RenderOptions<'_>, warnings: &Warnings) -> Result<String> {
   let viewport = options.viewport;
 
-  let root = options.into_render_tree(warnings);
+  let boxes = options.into_render_tree(warnings);
 
-  omissions::report(&root);
+  omissions::report(&boxes);
 
-  let scene = Scene::lay_out(root, viewport, true)?;
+  let scene = Scene::lay_out(boxes, viewport, true)?;
   let mut doc = SvgDocument::new(scene.size.width, scene.size.height)?;
 
   SceneEmitter { scene: &scene }.emit(&mut doc)?;
@@ -57,17 +57,17 @@ pub fn render(options: RenderOptions<'_>, warnings: &Warnings) -> Result<String>
 
 /// A render node laid out at its [`BoxFrame`].
 pub(crate) struct PlacedBox<'n> {
-  pub node: &'n RenderNode,
+  pub node: BoxRef<'n>,
   pub frame: BoxFrame,
   painter: BoxPainter<'n>,
 }
 
 impl<'n> PlacedBox<'n> {
-  pub(crate) fn new(node: &'n RenderNode, frame: BoxFrame) -> Self {
+  pub(crate) fn new(node: BoxRef<'n>, frame: BoxFrame) -> Self {
     Self {
       node,
       frame,
-      painter: BoxPainter::new(&node.context, frame.layout),
+      painter: BoxPainter::new(&node.get().context, frame.layout),
     }
   }
 
@@ -432,12 +432,7 @@ impl EffectGroups {
       return Ok(Self(groups));
     }
 
-    let filter_refs = doc.filter(
-      &style.misc1_data.filter,
-      context,
-      placed.frame.layout.size,
-      false,
-    )?;
+    let filter_refs = doc.filter(&style.misc1_data.filter, context, false)?;
 
     groups.extend(doc.begin_filter_wrappers(&filter_refs)?);
 

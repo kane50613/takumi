@@ -567,7 +567,7 @@ fn webkit_line_clamp_needs_a_vertical_webkit_box() {
 
     let mut computed = style.inherit(&ComputedStyle::default());
 
-    computed.make_computed(
+    computed.make_all_computed(
       &SizingContext::builder()
         .viewport(Viewport::new((1200, 630)))
         .font_size(16.0)
@@ -1374,7 +1374,7 @@ fn test_position_absolute_blockifies_inline_display() {
     .ex(16.0 / 2.0)
     .build();
 
-  style.make_computed(&sizing);
+  style.make_all_computed(&sizing);
 
   assert_eq!(style.base_data.display, Display::Block);
 }
@@ -1392,7 +1392,7 @@ fn test_outline_style_alone_keeps_the_initial_outline_width() {
     .ex(16.0 / 2.0)
     .build();
 
-  style.make_computed(&sizing);
+  style.make_all_computed(&sizing);
 
   assert_ne!(
     style.misc3_data.outline_width,
@@ -1408,7 +1408,7 @@ fn test_inherited_em_text_lengths_are_computed_once() {
     StyleDeclaration::line_height(LineHeight::Length(Length::Em(1.5))),
   ])
   .inherit(&ComputedStyle::default());
-  parent.make_computed(
+  parent.make_all_computed(
     &SizingContext::builder()
       .viewport(Viewport::new((1200, 630)))
       .font_size(32.0)
@@ -2541,7 +2541,7 @@ fn a_math_function_computes_into_its_property_range() {
     .ex(16.0 / 2.0)
     .build();
 
-  style.make_computed(&sizing);
+  style.make_all_computed(&sizing);
 
   assert_eq!(style.box_data.width, SizeValue::Length(Length::Px(0.0)));
   assert_eq!(style.box_data.min_width, SizeValue::Length(Length::Px(0.0)));
@@ -2628,7 +2628,7 @@ fn an_animation_duration_is_never_negative() {
   ] {
     let mut style = inherited_style_from_pairs([(name, value)], &ComputedStyle::default());
 
-    style.make_computed(&sizing);
+    style.make_all_computed(&sizing);
 
     let animation = &style.misc1_data;
     let first =

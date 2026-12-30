@@ -38,6 +38,7 @@ pub(crate) struct CascadeSource {
 
 impl CascadeSource {
   /// An author rule's declaration, where nothing says where it cascades from.
+  #[cfg(test)]
   pub(in crate::style) const AUTHOR: Self = Self {
     origin: CascadeOrigin::Author,
     layer: 0,

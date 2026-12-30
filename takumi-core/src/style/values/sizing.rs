@@ -4,6 +4,7 @@ use typed_builder::TypedBuilder;
 
 use crate::{
   geometry::Size,
+  style::values::length::Unit,
   viewport::{ColorScheme, Viewport},
 };
 
@@ -71,7 +72,72 @@ pub(crate) struct FontUnits {
   pub(crate) cap: f32,
 }
 
+/// What a relative length unit is measured by, in device px.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum UnitBasis {
+  /// One unit is this long.
+  Whole(f32),
+  /// One unit is a hundredth of this.
+  Hundredth(f32),
+}
+
 impl SizingContext {
+  /// What the relative `unit` is measured by, `None` for any other unit.
+  pub(crate) fn unit_basis(&self, unit: Unit) -> Option<UnitBasis> {
+    use UnitBasis::{Hundredth, Whole};
+
+    let viewport_width = || self.viewport.unit_width();
+    let viewport_height = || self.viewport.unit_height();
+
+    // A render has no retractable UA chrome, so Blink's small, large and dynamic viewports are one
+    // size, and horizontal-tb, the only writing mode takumi lays out, puts the inline axis across.
+    Some(match unit {
+      Unit::Em => Whole(self.font_size),
+      Unit::Rem => Whole(self.rem_basis()),
+      Unit::Ex => Whole(self.ex_basis()),
+      Unit::Cap => Whole(self.cap_basis()),
+      Unit::Rcap => Whole(self.root_cap_basis()),
+      Unit::Ch => Whole(self.ch_basis()),
+      Unit::Lh => Whole(self.lh_basis()),
+      Unit::Rlh => Whole(self.root_line_height_basis()),
+      Unit::Vw
+      | Unit::Vi
+      | Unit::Svw
+      | Unit::Svi
+      | Unit::Lvw
+      | Unit::Lvi
+      | Unit::Dvw
+      | Unit::Dvi => Hundredth(viewport_width()),
+      Unit::Vh
+      | Unit::Vb
+      | Unit::Svh
+      | Unit::Svb
+      | Unit::Lvh
+      | Unit::Lvb
+      | Unit::Dvh
+      | Unit::Dvb => Hundredth(viewport_height()),
+      Unit::Vmin | Unit::Svmin | Unit::Lvmin | Unit::Dvmin => {
+        Hundredth(viewport_width().min(viewport_height()))
+      }
+      Unit::Vmax | Unit::Svmax | Unit::Lvmax | Unit::Dvmax => {
+        Hundredth(viewport_width().max(viewport_height()))
+      }
+      Unit::Cqw | Unit::Cqi => Hundredth(self.query_container_width()),
+      Unit::Cqh | Unit::Cqb => Hundredth(self.query_container_height()),
+      Unit::Cqmin => Hundredth(
+        self
+          .query_container_width()
+          .min(self.query_container_height()),
+      ),
+      Unit::Cqmax => Hundredth(
+        self
+          .query_container_width()
+          .max(self.query_container_height()),
+      ),
+      _ => return None,
+    })
+  }
+
   /// Converts an author-space CSS-pixel value into device pixels via
   /// [`crate::viewport::Viewport::to_device`], the single dpr boundary.
   #[inline]

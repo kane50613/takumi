@@ -10,7 +10,7 @@ use crate::{
   layout::{
     inline::{FragmentItems, InlineBackgroundFragment, VisualInlineBox},
     node::{ImageData, NodeKind},
-    tree::RenderNode,
+    tree::{BoxId, BoxRef},
   },
   paint_chunk::OutlineRange,
   resources::font::FontError,
@@ -21,12 +21,12 @@ use crate::{
 /// block's own, or an inline layer's.
 pub struct PaintedInline<'c> {
   pub(super) backgrounds: Vec<InlineBackgroundFragment<'c>>,
-  pub(crate) node: &'c RenderNode,
+  pub(crate) node: BoxRef<'c>,
   pub(super) items: &'c FragmentItems,
   /// The block's layout, which the content lays out in.
   pub(crate) layout: ComputedLayout,
   /// The inline layer the box paints, none for the block itself.
-  layer: Option<usize>,
+  layer: Option<BoxId>,
   /// Where the block's border box sits in the box that paints the content.
   origin: Point<f32>,
 }
@@ -82,10 +82,10 @@ impl PaintedInline<'_> {
 #[derive(Clone, Copy)]
 pub enum OwnContent<'n> {
   /// Lines of inline content: the node's inline formatting context, or a text node's own text.
-  Inline(&'n RenderNode, Option<&'n FragmentItems>),
+  Inline(BoxRef<'n>, Option<&'n FragmentItems>),
   /// The part of the inline content of the block `0` a `display: inline` element painting as a
   /// layer of its own paints.
-  InlineLayer(&'n RenderNode, InlineLayer, Option<&'n FragmentItems>),
+  InlineLayer(BoxRef<'n>, InlineLayer, Option<&'n FragmentItems>),
   /// A replaced image.
   Image(&'n ImageData),
   /// Nothing, including a box whose text an anonymous child box lays out.
@@ -94,17 +94,17 @@ pub enum OwnContent<'n> {
 
 impl<'n> OwnContent<'n> {
   /// What `node` paints inside its box.
-  pub fn of(node: &'n RenderNode) -> Self {
+  pub fn of(node: BoxRef<'n>) -> Self {
     Self::of_fragment(node, None)
   }
 
   /// The box's own content with the lines of the selected fragment.
-  pub(crate) fn of_fragment(node: &'n RenderNode, items: Option<&'n FragmentItems>) -> Self {
+  pub(crate) fn of_fragment(node: BoxRef<'n>, items: Option<&'n FragmentItems>) -> Self {
     if node.should_create_inline_layout() {
       return Self::Inline(node, items);
     }
 
-    match node.node.as_ref().map(|input| &input.kind) {
+    match node.get().node.as_ref().map(|input| &input.kind) {
       Some(NodeKind::Text(_) | NodeKind::Image(_)) if node.has_anonymous_text_item_child() => {
         Self::None
       }
@@ -115,7 +115,7 @@ impl<'n> OwnContent<'n> {
   }
 
   /// The content of the fragment selected for this paint.
-  pub fn of_paint(scene: SceneView<'n>, node: &'n RenderNode, paint: &NodePaint) -> Self {
+  pub fn of_paint(scene: SceneView<'n>, node: BoxRef<'n>, paint: &NodePaint) -> Self {
     let items = scene
       .results
       .fragment_items(paint.node_id, paint.fragment_index);
@@ -123,10 +123,7 @@ impl<'n> OwnContent<'n> {
       return Self::of_fragment(node, items);
     };
 
-    scene
-      .root
-      .box_at(layer.block_order)
-      .map_or(Self::None, |block| Self::InlineLayer(block, layer, items))
+    Self::InlineLayer(scene.boxes.get(paint.node_id), layer, items)
   }
 
   /// The style its inline content lays out in: the node's, its context being `context`, or the
@@ -136,7 +133,7 @@ impl<'n> OwnContent<'n> {
     'n: 'c,
   {
     let context = match *self {
-      Self::InlineLayer(block, ..) => &block.context,
+      Self::InlineLayer(block, ..) => &block.get().context,
       _ => context,
     };
 
@@ -172,7 +169,7 @@ impl<'n> OwnContent<'n> {
 
   /// The span whose layer it paints, none for the block's own content, and where the block's
   /// border box sits in the box that paints it.
-  pub(crate) fn layer_placement(&self) -> (Option<usize>, Point<f32>) {
+  pub(crate) fn layer_placement(&self) -> (Option<BoxId>, Point<f32>) {
     match self {
       Self::InlineLayer(_, layer, _) => (
         Some(layer.span),
@@ -196,7 +193,7 @@ impl<'n> OwnContent<'n> {
   }
 
   /// The block whose inline content it paints, and the block's layout given the box's `layout`.
-  fn block(&self, layout: ComputedLayout) -> Option<(&'n RenderNode, ComputedLayout)> {
+  fn block(&self, layout: ComputedLayout) -> Option<(BoxRef<'n>, ComputedLayout)> {
     match *self {
       Self::Inline(node, _) => Some((node, layout)),
       Self::InlineLayer(block, layer, _) => Some((block, layer.block)),

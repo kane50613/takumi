@@ -1,5 +1,3 @@
-use std::rc::Rc;
-
 use rustc_hash::FxHashMap;
 
 use crate::{
@@ -10,13 +8,13 @@ use crate::{
     counters::{CounterDirectives, LIST_ITEM, saturate},
     layout_style::LayoutLength,
     node::{HtmlTag, Node, html_integer::parse_integer, resolve_image},
-    tree::{NodeOrigin, RenderNode},
+    tree::{BoxBuilder, BoxFlags, DraftId, LayoutBox, NodeOrigin},
   },
   layout_unit::LayoutUnit,
   matching::MatchedDeclarationsView,
   style::{
-    BackgroundImage, ComputedStyle, ComputedValue, Direction, Display, Length, ListStylePosition,
-    ListStyleType, TextWrapMode, WhiteSpaceCollapse,
+    BackgroundImage, ComputedStyle, Direction, Display, Length, ListStylePosition, ListStyleType,
+    TextWrapMode, WhiteSpaceCollapse,
   },
 };
 
@@ -35,14 +33,22 @@ const DISCLOSURE_SYMBOL_SIZE_EM: f32 = 0.66;
 
 /// The marker box of a `display: list-item` box, per css-lists-3 §3: Blink's
 /// `LayoutOutsideListMarker`, an atomic inline, or `LayoutInsideListMarker`, an inline box.
-pub(super) fn list_marker(item_context: &BoxStyle, ordinal: i32) -> Option<RenderNode> {
+pub(super) fn list_marker(
+  builder: &mut BoxBuilder,
+  item_context: &BoxStyle,
+  ordinal: i32,
+) -> Option<DraftId> {
   let direction = item_context.style.inherited_data.direction;
   let position = item_context.style.inherited_data.list_style_position;
   let style_type = &item_context.style.misc_inherited1_data.list_style_type;
   let image = available_marker_image(item_context);
   let has_image = image.is_some();
-  let (mut style, sizing, current_color) =
-    item_context.resolve_pseudo_style(&MatchedDeclarationsView::default());
+  let ResolvedStyle {
+    mut style,
+    sizing,
+    current_color,
+    ..
+  } = item_context.resolve_pseudo_style(&MatchedDeclarationsView::default());
 
   match position {
     ListStylePosition::Outside => {
@@ -55,7 +61,8 @@ pub(super) fn list_marker(item_context: &BoxStyle, ordinal: i32) -> Option<Rende
       style.base_data_mut().display = Display::InlineBlock;
     }
     ListStylePosition::Inside => {
-      let (margin_start, margin_end) = inline_margins_for_inside(has_image, style_type);
+      let (margin_start, margin_end) =
+        inline_margins_for_inside(has_image, style_type, sizing.to_css(sizing.font_size));
       let box_data = style.box_data_mut();
       let (start, end) =
         direction.inline_sides(&mut box_data.margin_left, &mut box_data.margin_right);
@@ -75,41 +82,46 @@ pub(super) fn list_marker(item_context: &BoxStyle, ordinal: i32) -> Option<Rende
   }
 
   let content = match image {
-    Some(image) => marker_image(&context, image),
+    Some(image) => marker_image(builder, &context, image),
     None => {
       let text = style_type.marker_text(ordinal, direction)?;
 
       if style_type.is_symbolic() {
-        RenderNode::anonymous_text_item(&context, text.trim_end().to_owned())
+        builder.anonymous_text_item(&context, text.trim_end().to_owned())
       } else {
-        RenderNode::anonymous_text_item(&context, text)
+        builder.anonymous_text_item(&context, text)
       }
     }
   };
-  let mut marker = RenderNode::new(
-    context,
-    NodeOrigin::Marker,
-    Some(Node::container([])),
-    Some(Box::new([content])),
-  );
+  let mut marker = LayoutBox::new(context, NodeOrigin::Marker, Some(Node::container([])));
 
   // Blink's `LayoutOutsideListMarker` lays its content out in lines, an image marker's too.
-  marker.force_inline_layout = position == ListStylePosition::Outside;
+  if position == ListStylePosition::Outside {
+    marker.flags |= BoxFlags::FORCES_INLINE_LAYOUT;
+  }
 
-  Some(marker)
+  Some(builder.push(marker, vec![content]))
 }
 
 /// Blink's `InlineMarginsForInside`: the marker box's inline-start and inline-end margins.
-fn inline_margins_for_inside(has_image: bool, style_type: &ListStyleType) -> (Length, Length) {
+fn inline_margins_for_inside(
+  has_image: bool,
+  style_type: &ListStyleType,
+  font_size: f32,
+) -> (Length, Length) {
   if has_image {
     return (Length::zero(), Length::Px(MARKER_GAP_PX));
   }
 
   match style_type {
-    ListStyleType::DisclosureOpen | ListStyleType::DisclosureClosed => {
-      (Length::zero(), Length::Em(INSIDE_DISCLOSURE_GAP_EM))
-    }
-    _ if style_type.is_symbolic() => (Length::Px(-1.0), Length::Em(INSIDE_SYMBOL_GAP_EM)),
+    ListStyleType::DisclosureOpen | ListStyleType::DisclosureClosed => (
+      Length::zero(),
+      Length::Px(INSIDE_DISCLOSURE_GAP_EM * font_size),
+    ),
+    _ if style_type.is_symbolic() => (
+      Length::Px(-1.0),
+      Length::Px(INSIDE_SYMBOL_GAP_EM * font_size),
+    ),
     _ => (Length::zero(), Length::zero()),
   }
 }
@@ -267,15 +279,11 @@ fn available_marker_image(item_context: &BoxStyle) -> Option<BackgroundImage> {
 }
 
 /// A marker image at its natural size.
-fn marker_image(context: &BoxStyle, mut image: BackgroundImage) -> RenderNode {
-  // Inheriting the image shares it, so its lengths resolve here rather than
-  // once per node that inherited it.
-  image.make_computed(&context.sizing);
+fn marker_image(builder: &mut BoxBuilder, context: &BoxStyle, image: BackgroundImage) -> DraftId {
+  let item = builder.anonymous_image_item(context, image);
 
-  let mut item = RenderNode::anonymous_image_item(context, image);
-
-  if let Some(layout_style) = &mut item.layout_style_override {
-    Rc::make_mut(layout_style).max_size = Size::all(LayoutLength::Auto);
+  if let Some(layout_style) = builder.layout_style_mut(item) {
+    layout_style.max_size = Size::all(LayoutLength::Auto);
   }
 
   item
@@ -415,10 +423,10 @@ mod tests {
     context::{BoxStyle, RenderResources},
     layout::{
       node::{Node, NodeKind},
-      tree::{NodeOrigin, RenderNode},
+      tree::{BoxRef, Boxes, NodeOrigin},
     },
     resources::font::Fonts,
-    style::{SizingContext, StyleSheet},
+    style::{SizingContext, StyleSheet, ToCss},
     viewport::Viewport,
   };
 
@@ -429,7 +437,7 @@ mod tests {
       .collect()
   }
 
-  fn render_tree(root: Node, css: &str) -> RenderNode {
+  fn render_tree(root: Node, css: &str) -> Boxes {
     let stylesheet = StyleSheet::parse(css).expect("stylesheet parses");
     let fonts = Fonts::default();
     let context = BoxStyle::root(
@@ -442,13 +450,13 @@ mod tests {
         .build(),
     );
 
-    RenderNode::from_node(&context, root)
+    Boxes::from_node(&context, root)
   }
 
-  fn text_runs(node: &RenderNode) -> Vec<String> {
+  fn text_runs(node: BoxRef<'_>) -> Vec<String> {
     let mut collected: Vec<String> = node.anonymous_text_content.clone().into_iter().collect();
 
-    for child in node.children.iter().flat_map(|children| children.iter()) {
+    for child in node.children() {
       collected.extend(text_runs(child));
     }
 
@@ -456,28 +464,28 @@ mod tests {
   }
 
   /// Every marker in the tree, in document order.
-  fn collect_markers(node: &RenderNode, collected: &mut Vec<String>) {
+  fn collect_markers(node: BoxRef<'_>, collected: &mut Vec<String>) {
     if node.origin == NodeOrigin::Marker {
       collected.extend(text_runs(node));
       return;
     }
 
-    for child in node.children.iter().flat_map(|children| children.iter()) {
+    for child in node.children() {
       collect_markers(child, collected);
     }
   }
 
   fn markers(root: Node, css: &str) -> Vec<String> {
     let mut collected = Vec::new();
-    collect_markers(&render_tree(root, css), &mut collected);
+    collect_markers(render_tree(root, css).root(), &mut collected);
     collected
   }
 
-  fn first_child(node: &RenderNode) -> &RenderNode {
-    &node.children.as_deref().expect("children")[0]
+  fn first_child(node: BoxRef<'_>) -> BoxRef<'_> {
+    node.child(0)
   }
 
-  fn marker_of(node: &RenderNode) -> &RenderNode {
+  fn marker_of(node: BoxRef<'_>) -> BoxRef<'_> {
     node.marker().expect("marker")
   }
 
@@ -486,6 +494,24 @@ mod tests {
   }
 
   const LIST_CSS: &str = ".list { list-style-type: decimal } .item { display: list-item }";
+
+  #[test]
+  fn a_marker_image_inherits_the_lengths_of_the_box_that_sets_it() {
+    let css = ".list { font-size: 10px; list-style-image: linear-gradient(red 1em, blue 2rem) } \
+               .item { display: list-item; font-size: 40px }";
+    let tree = render_tree(
+      Node::container([item([Node::text("one")])]).with_class_name("list"),
+      css,
+    );
+    let image = first_child(tree.root())
+      .context
+      .style
+      .misc_inherited1_data
+      .list_style_image
+      .to_css_string();
+
+    assert!(image.contains("10px") && image.contains("32px"), "{image}");
+  }
 
   /// A 1x1 PNG, so the marker image resolves without a registered resource.
   const PIXEL_DATA_URI: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
@@ -659,14 +685,10 @@ mod tests {
     let css = format!("{LIST_CSS} .block {{ display: block }}");
 
     let tree = render_tree(list, &css);
-    let item = first_child(&tree);
+    let item = first_child(tree.root());
 
     assert_eq!(text_runs(marker_of(item)), ["1. "]);
-    assert!(
-      first_child(&item.children.as_deref().expect("children")[1])
-        .marker()
-        .is_none()
-    );
+    assert!(first_child(item.child(1)).marker().is_none());
   }
 
   /// A container item's marker reads the item's container sizes, as its `::before` does: Blink's
@@ -681,7 +703,7 @@ mod tests {
     let tree = render_tree(list, &css);
 
     assert_eq!(
-      marker_of(first_child(&tree))
+      marker_of(first_child(tree.root()))
         .context
         .sizing
         .container_size
@@ -706,7 +728,7 @@ mod tests {
       Node::container([Node::text("line 1").with_class_name("item")]).with_class_name("list");
 
     let tree = render_tree(list, LIST_CSS);
-    let item = first_child(&tree);
+    let item = first_child(tree.root());
 
     assert_eq!(text_runs(marker_of(item)), ["1. "]);
     assert!(
@@ -718,7 +740,7 @@ mod tests {
     );
   }
 
-  fn block_only_item(css: &str) -> RenderNode {
+  fn block_only_item(css: &str) -> Boxes {
     let list = Node::container([item([
       Node::container([Node::text("hello")]).with_class_name("block")
     ])])
@@ -732,7 +754,7 @@ mod tests {
   #[test]
   fn a_block_only_item_keeps_its_outside_marker() {
     let tree = block_only_item(&format!("{LIST_CSS} .block {{ display: block }}"));
-    let item = first_child(&tree);
+    let item = first_child(tree.root());
 
     assert_eq!(text_runs(marker_of(item)), ["1. "]);
   }
@@ -744,7 +766,7 @@ mod tests {
     let tree = block_only_item(&format!(
       "{LIST_CSS} .block {{ display: block }} .item {{ list-style-position: inside }}"
     ));
-    let item = first_child(&tree);
+    let item = first_child(tree.root());
 
     assert!(
       item.marker().is_none(),
@@ -773,7 +795,7 @@ mod tests {
     let css = css.as_str();
 
     let tree = render_tree(list, css);
-    let marker_image = first_child(marker_of(first_child(&tree)));
+    let marker_image = first_child(marker_of(first_child(tree.root())));
 
     assert!(marker_image.anonymous_text_content.is_none());
     assert!(matches!(

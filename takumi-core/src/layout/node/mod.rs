@@ -17,7 +17,6 @@ pub(crate) use tag::{HtmlTag, Tag};
 use std::{collections::BTreeMap, mem::take, sync::Arc};
 
 use serde::Deserialize;
-use thin_vec::ThinVec;
 
 pub(crate) use self::image::is_image_reference;
 pub use self::image::resolve_image;
@@ -35,8 +34,8 @@ use crate::{
     image_buffer::ImageBuffer,
   },
   style::{
-    Direction, IgnoredDeclaration, Lang, LangAttribute, LonghandId, Style, StyleDeclaration,
-    TailwindValues, TextAlign, ToCss, TwRule, tw::TailwindCache,
+    Direction, Lang, LangAttribute, LonghandId, Style, StyleDeclaration, TailwindValues, TextAlign,
+    ToCss, TwRule, tw::TailwindCache,
   },
   viewport::Viewport,
 };
@@ -105,10 +104,8 @@ pub(crate) struct NodeMetadata {
   pub presentation: Option<Box<Style>>,
   /// The control the element is, which [`render_widgets`](crate::layout::widget) reads off it.
   pub control: Option<Control>,
-  /// The styling properties for this node.
-  pub style: Option<Box<Style>>,
-  /// The declarations parsing dropped from `style`, kept after the cascade takes it.
-  pub ignored: ThinVec<IgnoredDeclaration>,
+  /// The styling properties for this node, shared with each node read with the same ones.
+  pub style: Option<Arc<Style>>,
   /// The tailwind properties for this node.
   pub tw: Option<TailwindValues>,
   /// The text direction for this node.
@@ -491,7 +488,6 @@ impl Node {
       presentation,
       control: _,
       style,
-      ignored: _,
       tw,
       dir: _,
       lang: _,
@@ -580,7 +576,7 @@ impl Node {
 
   /// Sets the inline style and returns the updated node.
   pub fn with_style(mut self, style: Style) -> Self {
-    self.metadata.style = Some(Box::new(style));
+    self.metadata.style = Some(Arc::new(style));
     self
   }
 
@@ -761,16 +757,15 @@ impl Node {
     self.push_element_presentation(&mut presentation);
     self.push_table_presentation(&mut presentation);
 
-    let mut inline = self.metadata.style.take();
-
-    if let Some(inline) = &mut inline {
-      self.metadata.ignored = take(&mut inline.declarations.ignored);
-    }
-
     NodeStyleLayers {
       preset,
       presentation,
-      inline,
+      is_inline_unique: self
+        .metadata
+        .style
+        .as_ref()
+        .is_some_and(|style| Arc::strong_count(style) == 1),
+      inline: self.metadata.style.clone(),
       direction: self.direction_style(),
       lang: self
         .attribute("lang")
@@ -909,27 +904,12 @@ pub(crate) struct NodeStyleLayers {
   /// Presentation attributes, which author rules outrank.
   pub(crate) presentation: Option<Box<Style>>,
   /// Inline style attached directly to the element.
-  pub(crate) inline: Option<Box<Style>>,
+  pub(crate) inline: Option<Arc<Style>>,
+  /// Whether no other node holds `inline`, so that no other box can resolve to the same style.
+  pub(crate) is_inline_unique: bool,
   pub(crate) direction: DirectionStyle,
   /// The element's `lang` attribute.
   pub(crate) lang: Option<LangAttribute>,
-}
-
-impl NodeStyleLayers {
-  /// Whether nothing but the preset and its tag's bidi isolation style the element beyond its
-  /// matched rules.
-  pub(crate) fn is_preset_only(&self) -> bool {
-    self.presentation.is_none()
-      && self.inline.is_none()
-      // A valid `dir` also sets `direction`, so `isolate` alone comes from the tag, which
-      // `MatchedStyleKey` holds.
-      && DirectionStyle {
-        isolate: false,
-        ..self.direction
-      }
-      .is_empty()
-      && self.lang.is_none()
-  }
 }
 
 /// Selector-matching queries read by [`crate::matching`].

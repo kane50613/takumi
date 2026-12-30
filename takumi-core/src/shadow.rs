@@ -1,7 +1,4 @@
-use crate::{
-  geometry::Size,
-  style::{AbsoluteColor, BoxShadow, Color, SizingContext, TextShadow},
-};
+use crate::style::{AbsoluteColor, BoxShadow, Color, SizingContext, TextShadow};
 
 /// Represents a resolved box shadow with all its properties.
 #[derive(Clone, Copy, PartialEq)]
@@ -24,13 +21,12 @@ impl SizedShadow {
     shadow: &BoxShadow,
     sizing: &SizingContext,
     current_color: AbsoluteColor,
-    size: Size<f32>,
   ) -> Self {
     Self {
-      offset_x: shadow.offset_x.to_px(sizing, size.width),
-      offset_y: shadow.offset_y.to_px(sizing, size.height),
-      blur_radius: shadow.blur_radius.to_px(sizing, 1.0),
-      spread_radius: shadow.spread_radius.to_px(sizing, 1.0),
+      offset_x: shadow.offset_x.to_px(sizing, 0.0),
+      offset_y: shadow.offset_y.to_px(sizing, 0.0),
+      blur_radius: shadow.blur_radius.to_px(sizing, 0.0),
+      spread_radius: shadow.spread_radius.to_px(sizing, 0.0),
       color: shadow.color.resolve(current_color).to_rgba8(),
     }
   }
@@ -40,12 +36,11 @@ impl SizedShadow {
     shadow: &TextShadow,
     sizing: &SizingContext,
     current_color: AbsoluteColor,
-    size: Size<f32>,
   ) -> Self {
     Self {
-      offset_x: shadow.offset_x.to_px(sizing, size.width),
-      offset_y: shadow.offset_y.to_px(sizing, size.height),
-      blur_radius: shadow.blur_radius.to_px(sizing, 1.0),
+      offset_x: shadow.offset_x.to_px(sizing, 0.0),
+      offset_y: shadow.offset_y.to_px(sizing, 0.0),
+      blur_radius: shadow.blur_radius.to_px(sizing, 0.0),
       // Text shadows do not support spread radius; set to 0.
       spread_radius: 0.0,
       color: shadow.color.resolve(current_color).to_rgba8(),

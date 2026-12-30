@@ -637,7 +637,7 @@ impl<'a> KeyframeStyles<'a> {
         });
 
       for declaration in declarations {
-        for declaration in declaration.clone().substituted(&style.custom_properties) {
+        for declaration in declaration.substituted(&style.custom_properties) {
           declaration.apply(&mut style, None);
         }
       }

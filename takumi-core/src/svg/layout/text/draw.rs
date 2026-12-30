@@ -1,29 +1,37 @@
 //! Paint directly from CSS shape views. Only ordinary adjacent outlines can share a path.
-use std::{ptr, rc::Rc};
+use std::ptr;
 
 use skrifa::{MetadataProvider, raw::types::F2Dot14};
 
-use super::{Container, Fill, LINES, Span, Stroke, SvgLayout, owner, position::Run};
+use super::{Bounds, LINES, Scope, Span, SvgLayout, owner, position::Run};
 use crate::{
   fonts::simple_font_data::SimpleFontData,
   geometry::{PathCommand, Rect},
   layout::inline::decorations::{DecoratingBox, DecorationFont},
-  resources::{cache::Cache, font::RunFace, glyph::ResolvedGlyph, image::SvgImageData},
+  resources::{
+    cache::Cache,
+    font::RunFace,
+    glyph::ResolvedGlyph,
+    image::{SvgFill, SvgImageData, SvgOp, SvgOpPaint, SvgStrokeStyle},
+  },
   style::{
     Affine, Color, ImageScalingAlgorithm, LineCap, LineJoin, SizedTextDecorationThickness,
     TextDecorationLines, TextUnderlinePosition,
   },
-  svg::layout::{
-    budget::Budget,
-    object::{LayoutObject, Paint, Picture, PictureContent, Shape},
-  },
+  svg::layout::joined,
 };
 
-struct Ink<'a> {
-  parent: &'a mut Container,
+/// The fill and stroke of a span on the text's bounds.
+type Paints = (Option<SvgFill>, Option<SvgStrokeStyle>);
+
+struct Ink<'a, 'l> {
+  layout: &'a mut SvgLayout<'l>,
+  scope: &'a Scope<'a>,
   span: &'a Span,
-  budget: &'a mut Budget,
-  bounds: Rect<f32>,
+  paints: &'a Paints,
+  /// The bounds of the text, which every part of it paints in.
+  text: Rect<f32>,
+  drawn: Bounds,
   outlines: Vec<PathCommand>,
 }
 
@@ -32,44 +40,71 @@ impl SvgLayout<'_> {
     &mut self,
     runs: &[Run<'_>],
     spans: &[Span],
-    bounds: Rect<f32>,
-    parent: &mut Container,
-  ) {
-    let cache = self.styles.root_context().resources.cache();
+    text: Rect<f32>,
+    scope: &Scope,
+  ) -> Bounds {
+    let cache = self.styles.root_context().resources.cache().clone();
     let mut fonts = Vec::new();
-    for group in runs.chunk_by(|a, b| owner(a.node) == owner(b.node)) {
-      let span = &spans[owner(group[0].node)];
+    let mut drawn = None;
+    let paints: Vec<Paints> = spans
+      .iter()
+      .map(|span| {
+        let fill = span.fill.as_ref();
+        let stroke = span.stroke.as_ref();
+
+        (
+          fill.and_then(|fill| self.place_fill(fill, text, scope.to_canvas)),
+          stroke.and_then(|stroke| self.place_stroke(stroke, text, scope.to_canvas)),
+        )
+      })
+      .collect();
+
+    for group in runs.chunk_by(|a, b| owner(&a.node) == owner(&b.node)) {
+      let id = owner(&group[0].node);
+      let span = &spans[id];
+
       if span.opacity <= 0. {
         continue;
       }
-      let first = parent.children.len();
+
+      if span.opacity < 1. {
+        self.push(SvgOp::PushOpacity {
+          opacity: span.opacity,
+          bounds: None,
+        });
+      }
+
       let mut ink = Ink {
-        parent,
+        layout: self,
+        scope,
         span,
-        budget: &mut self.budget,
-        bounds,
+        paints: &paints[id],
+        text,
+        drawn: None,
         outlines: Vec::new(),
       };
-      let complete = ink.paint(group, spans, cache, &mut fonts).is_some();
-      if span.opacity < 1. && parent.children.len() > first {
-        let mut layer = Container::new(parent.abs_transform);
-        layer.opacity = span.opacity;
-        layer.children = parent.children.split_off(first);
-        layer.finish();
-        parent.push_group(layer);
+      let complete = ink.paint(group, &paints, &cache, &mut fonts).is_some();
+
+      drawn = joined(drawn, ink.drawn);
+
+      if span.opacity < 1. {
+        self.pop(1);
       }
+
       if !complete {
         break;
       }
     }
+
+    drawn
   }
 }
 
-impl Ink<'_> {
+impl Ink<'_, '_> {
   fn paint<'a>(
     &mut self,
     runs: &'a [Run<'_>],
-    spans: &[Span],
+    paints: &[Paints],
     cache: &Cache,
     fonts: &mut Vec<(&'a SimpleFontData, Vec<F2Dot14>)>,
   ) -> Option<()> {
@@ -123,13 +158,9 @@ impl Ink<'_> {
         }
       }
       if let Some(outline) = PathCommand::normalize(&path) {
-        let style = &spans[owner];
-        self.layer(
-          &outline.commands,
-          style.fill.clone(),
-          style.stroke.clone(),
-          false,
-        )?;
+        let (fill, stroke) = paints[owner].clone();
+
+        self.layer(&outline.commands, fill, stroke, false)?;
       }
     }
     Some(())
@@ -138,8 +169,8 @@ impl Ink<'_> {
   fn emit(
     &mut self,
     path: &[PathCommand],
-    fill: Option<Fill>,
-    stroke: Option<Stroke>,
+    fill: Option<SvgFill>,
+    stroke: Option<SvgStrokeStyle>,
     stroke_first: bool,
   ) {
     if fill.is_none() && stroke.is_none() {
@@ -148,44 +179,55 @@ impl Ink<'_> {
     let Some(outline) = PathCommand::normalize(path) else {
       return;
     };
-    let mut shape = Shape {
-      commands: outline.commands,
-      bounds: self.bounds,
-      visible: self.span.visible,
+    self.drawn = joined(self.drawn, Some(self.text));
+    self.layout.reach(self.text, self.scope);
+    if !self.span.visible {
+      return;
+    }
+    let (first, second) = if stroke_first && fill.is_some() && stroke.is_some() {
+      ((None, stroke), Some((fill, None)))
+    } else {
+      ((fill, stroke), None)
+    };
+    let draw = |path, (fill, stroke)| SvgOp::Draw {
+      path,
       fill,
       stroke,
-      stroke_first,
       anti_alias: true,
-      abs_transform: self.parent.abs_transform,
-      rectangle: false,
+      rect: false,
     };
-    shape.settle_paints(None);
-    self
-      .parent
-      .children
-      .push(LayoutObject::Shape(Box::new(shape)));
+
+    if let Some(second) = second {
+      self.layout.push(draw(outline.commands.clone(), first));
+      self.layout.push(draw(outline.commands, second));
+    } else {
+      self.layout.push(draw(outline.commands, first));
+    }
   }
 
   fn layer(
     &mut self,
     path: &[PathCommand],
-    fill: Option<Fill>,
-    stroke: Option<Stroke>,
+    fill: Option<SvgFill>,
+    stroke: Option<SvgStrokeStyle>,
     first: bool,
   ) -> Option<()> {
-    self.budget.spend_painted(path.len()).then_some(())?;
+    self.layout.budget.spend_painted(path.len()).then_some(())?;
     self.emit(path, fill, stroke, first);
     Some(())
   }
 
   fn flush(&mut self) {
     let path = std::mem::take(&mut self.outlines);
-    self.emit(
-      &path,
-      self.span.glyph_fill(),
-      self.span.stroke.clone(),
-      self.span.stroke_first,
-    );
+    let stroke = self.paints.1.clone();
+    self.emit(&path, self.glyph_fill(), stroke, self.span.stroke_first);
+  }
+
+  fn glyph_fill(&self) -> Option<SvgFill> {
+    self.paints.0.as_ref().map(|fill| SvgFill {
+      evenodd: false,
+      ..fill.clone()
+    })
   }
 
   fn glyph(
@@ -210,38 +252,53 @@ impl Ink<'_> {
       return Some(());
     };
     let span = self.span;
+    let (fill, stroke_style) = self.paints;
     let ResolvedGlyph::Outline(outline) = glyph.as_ref() else {
       self.flush();
       if let ResolvedGlyph::Bitmap(bitmap) = glyph.as_ref()
-        && let Some(fill) = &span.fill
+        && let Some(fill) = fill
       {
         let image = &bitmap.image;
-        self.budget.spend_painted(1).then_some(())?;
+        self.layout.budget.spend_painted(1).then_some(())?;
         self
+          .layout
           .budget
           .spend_image_bytes(image.data().len())
           .then_some(())?;
-        let placement = transform * bitmap.image_transform();
-        let mut group = Container::new(self.parent.abs_transform * placement);
-        group.transform = placement;
-        group.opacity = fill.opacity;
-        group.children.push(LayoutObject::Picture(Box::new(Picture {
-          content: PictureContent::Bitmap(Some(Rc::new(SvgImageData::Bitmap(image.clone())))),
-          width: image.width() as f32,
-          height: image.height() as f32,
-          visible: span.visible,
-          rendering: ImageScalingAlgorithm::Auto,
-        })));
-        group.finish();
-        self.parent.push_group(group);
+        let (width, height) = (image.width() as f32, image.height() as f32);
+        let layer = self.layout.layer(
+          transform * bitmap.image_transform(),
+          None,
+          self.scope,
+          |layout, _| {
+            if span.visible {
+              let fades = fill.opacity < 1.;
+              if fades {
+                layout.push(SvgOp::PushOpacity {
+                  opacity: fill.opacity,
+                  bounds: None,
+                });
+              }
+              layout.push(SvgOp::Image {
+                data: SvgImageData::Bitmap(image.clone()),
+                width,
+                height,
+                rendering: ImageScalingAlgorithm::Auto,
+              });
+              layout.pop(usize::from(fades));
+            }
+            Rect::from_xywh(0., 0., width, height)
+          },
+        );
+        self.drawn = joined(self.drawn, layer);
       }
       return Some(());
     };
     let bold = outline
       .embolden()
       .filter(|w| *w > 0.)
-      .zip(span.fill.as_ref())
-      .map(|(width, fill)| Stroke {
+      .zip(fill.as_ref())
+      .map(|(width, fill)| SvgStrokeStyle {
         paint: fill.paint.clone(),
         opacity: fill.opacity,
         width,
@@ -249,32 +306,29 @@ impl Ink<'_> {
         cap: LineCap::Butt,
         join: LineJoin::Miter,
         dash: None,
-        context: fill.context,
-        user_space: None,
       });
     let mut layers = Vec::new();
     if let Some(colors) = outline.color_layers()
-      && let Some(fill) = span.glyph_fill()
+      && let Some(fill) = self.glyph_fill()
     {
       let palettes = font.color_palettes();
       let palette = palettes.get(0);
       let alpha = (fill.opacity * 255.).round() as u8;
       let foreground = match fill.paint {
-        Paint::Color(Color([r, g, b, _])) => Color([r, g, b, alpha]),
+        SvgOpPaint::Color(Color([r, g, b, _])) => Color([r, g, b, alpha]),
         _ => Color([0, 0, 0, alpha]),
       };
       for layer in colors {
         let ink = if layer.is_foreground() {
-          Fill {
+          SvgFill {
             opacity: (fill.opacity * layer.alpha).clamp(0., 1.),
             ..fill.clone()
           }
         } else if let Some(Color([r, g, b, a])) = layer.color(palette.as_ref(), foreground) {
-          Fill {
-            paint: Paint::Color(Color([r, g, b, 255])),
+          SvgFill {
+            paint: SvgOpPaint::Color(Color([r, g, b, 255])),
             opacity: f32::from(a) / 255.,
             evenodd: false,
-            context: None,
           }
         } else {
           continue;
@@ -284,6 +338,7 @@ impl Ink<'_> {
     }
     if layers.is_empty() && bold.is_none() {
       self
+        .layout
         .budget
         .spend_painted(outline.paths().len())
         .then_some(())?;
@@ -293,7 +348,7 @@ impl Ink<'_> {
     self.flush();
     let path = place(outline.paths(), transform).collect::<Vec<_>>();
     let first = span.stroke_first;
-    let stroke = |before| span.stroke.as_ref().filter(|_| before == first).cloned();
+    let stroke = |before| stroke_style.as_ref().filter(|_| before == first).cloned();
     self.layer(&path, None, stroke(true), first)?;
     for (fill, commands) in layers {
       let color = place(commands, transform).collect::<Vec<_>>();
@@ -301,20 +356,11 @@ impl Ink<'_> {
     }
     self.layer(
       &path,
-      bold.as_ref().and_then(|_| span.glyph_fill()),
+      bold.as_ref().and_then(|_| self.glyph_fill()),
       bold,
       first,
     )?;
     self.layer(&path, None, stroke(false), first)
-  }
-}
-
-impl Span {
-  fn glyph_fill(&self) -> Option<Fill> {
-    self.fill.as_ref().map(|f| Fill {
-      evenodd: false,
-      ..f.clone()
-    })
   }
 }
 

@@ -17,7 +17,7 @@ use crate::layout::{
   fragmentation_utils::{is_break_inside, setup_space_for_fragmentation},
 };
 use crate::{
-  geometry::{NodeId, Point, Rect, Size},
+  geometry::{Point, Rect, Size},
   layout::{
     constraint_space::{AutoSizeBehavior, CacheSlot, ConstraintSpace},
     layout_result::{
@@ -26,7 +26,7 @@ use crate::{
     },
     layout_style::{LayoutLength, LayoutStyle},
     length_utils::{LengthResolver, ReplacedSizeMode},
-    tree::LayoutTree,
+    tree::{BoxId, LayoutTree},
   },
   layout_unit::LayoutUnit,
   style::{AlignItems, ComputedStyle, Direction, Overflow, Position},
@@ -103,7 +103,7 @@ pub(crate) enum StitchedSize {
 
 /// Blink's `OutOfFlowLayoutPart` for the fragment `fragment_index` of the box `container`.
 pub(crate) struct OutOfFlowLayoutPart<'b> {
-  container: NodeId,
+  container: BoxId,
   fragment_index: usize,
   claims: ContainingBlockClaims,
   containing_block: ContainingBlock,
@@ -119,7 +119,7 @@ pub(crate) struct OutOfFlowLayoutPart<'b> {
 
 impl<'b> OutOfFlowLayoutPart<'b> {
   pub(crate) fn new(
-    (container, fragment_index): (NodeId, usize),
+    (container, fragment_index): (BoxId, usize),
     claims: ContainingBlockClaims,
     containing_block: ContainingBlock,
     space: &'b ConstraintSpace,
@@ -429,7 +429,6 @@ impl<'r> LayoutTree<'r> {
         let containing_block = match content {
           Some(FragmentContent::Grid(grid)) => self.grid_area(
             grid,
-            part.container,
             candidate.node,
             part.containing_block,
             part.previously_consumed_block_size,
@@ -482,7 +481,7 @@ impl<'r> LayoutTree<'r> {
   /// Blink's `HandleOofsAndSpecialDescendants`: returns the candidates the box `node` does not claim.
   pub(crate) fn lay_out_container_out_of_flow(
     &mut self,
-    (node, fragment_index): (NodeId, usize),
+    (node, fragment_index): (BoxId, usize),
     style: &LayoutStyle,
     result: &mut LayoutResult,
     space: &ConstraintSpace,
@@ -501,7 +500,7 @@ impl<'r> LayoutTree<'r> {
     let block_size = size.block_size;
     let part = OutOfFlowLayoutPart::new(
       (node, fragment_index),
-      self.claims(node),
+      ContainingBlockClaims::of(&self.layout_box(node).context.style),
       ContainingBlock::padding_box(
         Size {
           width: size.inline_size,
@@ -585,7 +584,7 @@ impl<'r> LayoutTree<'r> {
     space: &ConstraintSpace,
   ) -> (Point<LayoutUnit>, Rc<LayoutResult>) {
     let part = OutOfFlowLayoutPart::new(
-      (NodeId::ROOT, 0),
+      (BoxId::ROOT, 0),
       ContainingBlockClaims::ALL,
       containing_block,
       space,
@@ -728,7 +727,7 @@ impl<'r> LayoutTree<'r> {
   /// containing block `space`.
   fn out_of_flow_inline_size(
     &mut self,
-    node: NodeId,
+    node: BoxId,
     space: &ConstraintSpace,
     inline_auto_behavior: AutoSizeBehavior,
   ) -> LayoutUnit {

@@ -15,7 +15,7 @@ use crate::{
     font::Font,
     shaping::{harfbuzz_shaper::HarfBuzzShaper, shape_result_view::ShapeResultView},
   },
-  layout::{logical_rect::LogicalOffset, tree::RenderNode},
+  layout::{logical_rect::LogicalOffset, tree::BoxRef},
   layout_unit::LayoutUnit,
   resources::font::PrimaryFontMetrics,
   style::{BlockEllipsis, ComputedStyle, Direction as TextDirection, TextOverflow},
@@ -62,7 +62,7 @@ fn suppress_line_breaks(text: &str) -> String {
 /// Cuts the line's text so that an ellipsis fits after it, and adds the ellipsis. Returns the
 /// line's new width.
 pub(crate) fn truncate_line<'c>(
-  block: &'c RenderNode,
+  block: BoxRef<'c>,
   line_info: &LineInfo<'_, 'c>,
   is_line_clamp: bool,
   line_height: TextLineHeight,
@@ -288,7 +288,7 @@ mod tests {
   use crate::layout::{
     inline::testing::{read_lines, render_tree},
     node::Node,
-    tree::RenderNode,
+    tree::BoxRef,
   };
 
   const ELLIPSIS: &str =
@@ -296,7 +296,7 @@ mod tests {
 
   /// The visible items of the line at `line_index`: each text, or ellipsis, with its inline
   /// offset and size.
-  fn line_items(block: &RenderNode, available_width: f32, line_index: usize) -> Vec<String> {
+  fn line_items(block: BoxRef<'_>, available_width: f32, line_index: usize) -> Vec<String> {
     read_lines(block, available_width, |data, lines| {
       lines[line_index]
         .items
@@ -316,7 +316,7 @@ mod tests {
     })
   }
 
-  fn visible_items(block: &RenderNode, available_width: f32) -> Vec<String> {
+  fn visible_items(block: BoxRef<'_>, available_width: f32) -> Vec<String> {
     line_items(block, available_width, 0)
   }
 
@@ -329,9 +329,9 @@ mod tests {
       ".container { line-clamp: 2 }",
     );
 
-    assert_eq!(line_items(&block, 42.0, 0), ["aaa bbb@0+42"]);
+    assert_eq!(line_items(block.root(), 42.0, 0), ["aaa bbb@0+42"]);
     assert_eq!(
-      line_items(&block, 42.0, 1),
+      line_items(block.root(), 42.0, 1),
       ["ccc dd@0+36", "\u{2026}@36+6"]
     );
   }
@@ -343,7 +343,7 @@ mod tests {
       [Node::text("aaa bbb ccc ddd eee")],
       ".container { line-clamp: 2 }",
     );
-    let hidden = read_lines(&block, 42.0, |_, lines| {
+    let hidden = read_lines(block.root(), 42.0, |_, lines| {
       lines
         .iter()
         .map(|line| line.is_hidden_due_to_layout)
@@ -358,7 +358,7 @@ mod tests {
   fn line_clamp_leaves_a_last_line_whole() {
     let block = render_tree([Node::text("aaa bbb ccc")], ".container { line-clamp: 2 }");
 
-    assert_eq!(line_items(&block, 42.0, 1), ["ccc@0+18"]);
+    assert_eq!(line_items(block.root(), 42.0, 1), ["ccc@0+18"]);
   }
 
   /// A balanced paragraph still ellipsizes its clamp line; these two lines score a tie, which keeps
@@ -370,9 +370,9 @@ mod tests {
       ".container { line-clamp: 2; text-wrap: balance }",
     );
 
-    assert_eq!(line_items(&block, 66.0, 0), ["aaa bbb ccc@0+66"]);
+    assert_eq!(line_items(block.root(), 66.0, 0), ["aaa bbb ccc@0+66"]);
     assert_eq!(
-      line_items(&block, 66.0, 1),
+      line_items(block.root(), 66.0, 1),
       ["ddd eee ff@0+60", "\u{2026}@60+6"]
     );
   }
@@ -385,14 +385,20 @@ mod tests {
       ".container { line-clamp: 2 \" >\" }",
     );
 
-    assert_eq!(line_items(&block, 42.0, 1), ["ccc d@0+30", " >@30+12"]);
+    assert_eq!(
+      line_items(block.root(), 42.0, 1),
+      ["ccc d@0+30", " >@30+12"]
+    );
   }
 
   #[test]
   fn an_overflowing_line_ends_in_an_ellipsis() {
     let block = render_tree([Node::text("abcdefghij")], ELLIPSIS);
 
-    assert_eq!(visible_items(&block, 36.0), ["abcde@0+30", "\u{2026}@30+6"]);
+    assert_eq!(
+      visible_items(block.root(), 36.0),
+      ["abcde@0+30", "\u{2026}@30+6"]
+    );
   }
 
   /// An RTL line overflows to the left, where its ellipsis goes; LTR text in it keeps its end.
@@ -404,7 +410,7 @@ mod tests {
     );
 
     assert_eq!(
-      visible_items(&block, 36.0),
+      visible_items(block.root(), 36.0),
       ["fghij@30+30", "\u{2026}@24+6"]
     );
   }
@@ -414,7 +420,10 @@ mod tests {
   fn the_first_character_stays() {
     let block = render_tree([Node::text("\u{E9}bc")], ELLIPSIS);
 
-    assert_eq!(visible_items(&block, 6.0), ["\u{E9}@0+6", "\u{2026}@6+6"]);
+    assert_eq!(
+      visible_items(block.root(), 6.0),
+      ["\u{E9}@0+6", "\u{2026}@6+6"]
+    );
   }
 
   #[test]
@@ -424,14 +433,14 @@ mod tests {
       ".container { direction: rtl; line-clamp: 2; hyphenate-character: '-' }",
     );
 
-    assert_eq!(line_items(&block, 7.0, 1), ["-@6+6", "\u{2026}@0+6"]);
+    assert_eq!(line_items(block.root(), 7.0, 1), ["-@6+6", "\u{2026}@0+6"]);
   }
 
   #[test]
   fn a_line_that_fits_keeps_its_text() {
     let block = render_tree([Node::text("abc")], ELLIPSIS);
 
-    assert_eq!(visible_items(&block, 36.0), ["abc@0+18"]);
+    assert_eq!(visible_items(block.root(), 36.0), ["abc@0+18"]);
   }
 
   #[test]

@@ -1,16 +1,15 @@
 use std::{f32::consts::SQRT_2, fmt};
 
 use cssparser::{Parser, Token, match_ignore_ascii_case};
-use smallvec::SmallVec;
 use typed_builder::TypedBuilder;
 
 use super::gradient_utils::{
   parse_gradient_function, parse_gradient_stops, push_center_clause, write_gradient_css,
 };
+use crate::geometry::{Point, Size};
 use crate::style::{
-  AbsoluteColor, ColorInterpolationMethod, ComputedValue, FromCss, GradientStop, Length,
-  ParseResult, PositionValue, ResolvedGradientStop, SizingContext, StopPosition, ToCss,
-  ValueParser, impl_css_enum, unexpected_token,
+  ColorInterpolationMethod, ComputedValue, FromCss, GradientStop, Length, ParseResult,
+  PositionValue, SizingContext, StopPosition, ToCss, ValueParser, impl_css_enum, unexpected_token,
 };
 
 /// The radii of the ellipse through `corner`, as Blink's `EllipseRadius`.
@@ -117,34 +116,13 @@ impl ComputedValue for RadialSize {
   }
 }
 
-/// Resolved geometry and stops shared by gradient renderers.
-pub struct RadialGradientGeometry {
-  /// Center X coordinate in pixels.
-  pub cx: f32,
-  /// Center Y coordinate in pixels.
-  pub cy: f32,
-  /// Horizontal radius in pixels.
-  pub radius_x: f32,
-  /// Vertical radius in pixels.
-  pub radius_y: f32,
-  /// Reciprocal horizontal radius for sampling.
-  pub inv_radius_x: f32,
-  /// Reciprocal vertical radius for sampling.
-  pub inv_radius_y: f32,
-  /// Axis length in pixels.
-  pub radius_scale: f32,
-  stops: SmallVec<[ResolvedGradientStop; 4]>,
-}
-
 impl RadialGradient {
-  /// Resolves the geometry and stops for a target viewport.
-  pub fn resolve_geometry(
+  /// The center and the radii in a box of `size`.
+  pub(crate) fn ellipse(
     &self,
-    width: f32,
-    height: f32,
+    Size { width, height }: Size<f32>,
     sizing: &SizingContext,
-    current_color: AbsoluteColor,
-  ) -> RadialGradientGeometry {
+  ) -> (Point<f32>, Size<f32>) {
     let cx = Length::from(self.center.0.x.clone()).to_px(sizing, width);
     let cy = Length::from(self.center.0.y.clone()).to_px(sizing, height);
     let dx_left = cx.abs();
@@ -200,36 +178,8 @@ impl RadialGradient {
         (radius, radius)
       }
     };
-    let radius_scale = radius_x.max(radius_y);
 
-    RadialGradientGeometry {
-      cx,
-      cy,
-      radius_x,
-      radius_y,
-      inv_radius_x: radius_x.max(1e-6).recip(),
-      inv_radius_y: radius_y.max(1e-6).recip(),
-      radius_scale,
-      stops: ResolvedGradientStop::resolve(
-        &self.stops,
-        radius_scale.max(1e-6),
-        sizing,
-        current_color,
-        self.interpolation,
-      ),
-    }
-  }
-}
-
-impl RadialGradientGeometry {
-  /// Resolved stops in radius pixels.
-  pub fn stops(&self) -> &[ResolvedGradientStop] {
-    &self.stops
-  }
-
-  /// Mutable resolved stops for backend color filtering.
-  pub fn stops_mut(&mut self) -> &mut [ResolvedGradientStop] {
-    &mut self.stops
+    (Point::new(cx, cy), Size::new(radius_x, radius_y))
   }
 }
 
@@ -593,13 +543,13 @@ mod tests {
     let sizing = SizingContext::builder()
       .viewport(Viewport::new((100, 100)))
       .build();
-    let geometry = gradient.resolve_geometry(100.0, 100.0, &sizing, Color::black().into());
+    let (_, radii) = gradient.ellipse(Size::new(100.0, 100.0), &sizing);
 
     // Closest corner (20, 20) with the closest-side aspect ratio 20/20 = 1:
     // the ellipse through the corner is the circle of radius 20 * sqrt(2).
     let expected = 20.0 * 2.0_f32.sqrt();
-    assert!((geometry.inv_radius_x - expected.recip()).abs() < 1e-3);
-    assert!((geometry.inv_radius_y - expected.recip()).abs() < 1e-3);
+    assert!((radii.width - expected).abs() < 1e-3);
+    assert!((radii.height - expected).abs() < 1e-3);
   }
 
   #[test]
@@ -625,13 +575,13 @@ mod tests {
     let sizing = SizingContext::builder()
       .viewport(Viewport::new((100, 100)))
       .build();
-    let geometry = gradient.resolve_geometry(100.0, 100.0, &sizing, Color::black().into());
+    let (_, radii) = gradient.ellipse(Size::new(100.0, 100.0), &sizing);
 
     // Center (-50, 50): closest corner offset (50, 50), side aspect 50/50 = 1
     // (Blink RadiusToSide takes absolute distances): rx = ry = 50 * sqrt(2).
     let r = 50.0 * 2.0_f32.sqrt();
-    assert!((geometry.inv_radius_x - r.recip()).abs() < 1e-6);
-    assert!((geometry.inv_radius_y - r.recip()).abs() < 1e-6);
+    assert!((radii.width - r).abs() < 1e-3);
+    assert!((radii.height - r).abs() < 1e-3);
   }
 
   #[test]
@@ -656,18 +606,18 @@ mod tests {
     let sizing = SizingContext::builder()
       .viewport(Viewport::new((1200, 630)))
       .build();
-    let geometry = gradient.resolve_geometry(1200.0, 630.0, &sizing, Color::black().into());
+    let (_, radii) = gradient.ellipse(Size::new(1200.0, 630.0), &sizing);
 
     // Farthest corner offset (600, 630), farthest-side aspect 600/630
     // (Blink `EllipseRadius`): rx = sqrt(600^2 + 630^2 * (600/630)^2) = 600 * sqrt(2).
     let rx = 600.0 * 2.0_f32.sqrt();
     let ry = rx * 630.0 / 600.0;
-    assert!((geometry.inv_radius_x - rx.recip()).abs() < 1e-6);
-    assert!((geometry.inv_radius_y - ry.recip()).abs() < 1e-6);
+    assert!((radii.width - rx).abs() < 1e-3);
+    assert!((radii.height - ry).abs() < 1e-3);
 
     // The corner sits on the ellipse: normalized distance 1.
-    let dx = 600.0 * geometry.inv_radius_x;
-    let dy = 630.0 * geometry.inv_radius_y;
+    let dx = 600.0 / radii.width;
+    let dy = 630.0 / radii.height;
     assert!(((dx * dx + dy * dy).sqrt() - 1.0_f32).abs() < 1e-3);
   }
 }

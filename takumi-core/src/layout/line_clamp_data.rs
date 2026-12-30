@@ -3,8 +3,7 @@
 use std::rc::Rc;
 
 use crate::{
-  geometry::NodeId,
-  layout::{margin_strut::MarginStrut, min_max_sizes::MinMaxSizes},
+  layout::{margin_strut::MarginStrut, min_max_sizes::MinMaxSizes, tree::BoxId},
   layout_unit::LayoutUnit,
 };
 
@@ -47,7 +46,7 @@ pub(crate) struct LineClampData {
   /// The block offset in the formatting context the container clamps at, when measuring.
   pub(crate) clamp_bfc_offset: LayoutUnit,
   /// The lineless box the container clamps right after.
-  pub(crate) clamp_after_layout_object: Option<NodeId>,
+  pub(crate) clamp_after_layout_object: Option<BoxId>,
 }
 
 impl LineClampData {

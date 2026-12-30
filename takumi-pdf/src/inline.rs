@@ -2,7 +2,7 @@
 
 use takumi_core::{
   geometry::ComputedLayout as Layout,
-  layout::tree::RenderNode,
+  layout::tree::BoxRef,
   painter::{OwnContent, PaintedInline},
 };
 
@@ -11,7 +11,7 @@ use crate::options::PdfError;
 /// Lays out `content`, the text the box of `node` at `layout` paints, and visits it. `None` when the
 /// box lays out no runs.
 pub(crate) fn visit_inline_layout<R>(
-  (node, content): (&RenderNode, OwnContent<'_>),
+  (node, content): (BoxRef<'_>, OwnContent<'_>),
   layout: Layout,
   visit: impl FnOnce(&PaintedInline<'_>) -> R,
 ) -> Result<Option<R>, PdfError> {

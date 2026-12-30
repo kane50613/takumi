@@ -10,7 +10,7 @@ use crate::{
   layout::{
     constraint_space::{CacheSlot, ConstraintSpace},
     fragmentation_layout_input::{ChildBreakToken, FragmentationLayoutInput},
-    grid::grid_sizing_tree::GridLayoutSubtree,
+    grid::GridSubtree,
     layout_result::LayoutResult,
     min_max_sizes::{MinMaxSizesResult, SizeType},
     tree::push_tight,
@@ -41,7 +41,7 @@ pub(super) struct MinMaxKey {
   percentage_resolution_block_size: Option<LayoutUnit>,
   available_block_size: Option<LayoutUnit>,
   is_new_formatting_context: bool,
-  grid_layout_subtree: Option<GridLayoutSubtree>,
+  grid_layout_subtree: Option<Rc<GridSubtree>>,
 }
 
 impl MinMaxKey {
@@ -202,8 +202,7 @@ impl LayoutCache {
 mod tests {
   use super::*;
   use crate::{
-    geometry::NodeId,
-    layout::{block_break_token::BlockBreakToken, logical_rect::LogicalSize},
+    layout::{block_break_token::BlockBreakToken, logical_rect::LogicalSize, tree::BoxId},
     style::Direction,
   };
 
@@ -213,7 +212,7 @@ mod tests {
       break_token: Some(Rc::new(BlockBreakToken {
         consumed_block_size: LayoutUnit::from_int(consumed_block_size),
         is_break_before: false,
-        ..BlockBreakToken::break_before(NodeId::ROOT, false)
+        ..BlockBreakToken::break_before(BoxId::ROOT, false)
       })),
       early_break: None,
     }

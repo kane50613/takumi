@@ -10,26 +10,16 @@ use crate::style::{
 };
 
 /// Parses a `<length>` rejecting percentages, which are invalid for shadow blur/spread radii.
-fn parse_non_percentage_length<'i>(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Length> {
-  let length = Length::from_css_in(input)?;
-  if matches!(length, Length::Percentage(_)) {
-    return Err(CssParseError::from_basic_kind(
-      BasicParseErrorKind::QualifiedRuleInvalid,
-    ));
-  }
-  Ok(length)
-}
-
 /// The offsets and the blur radius of Blink's `ParseSingleShadow`, the blur absent when it is not
 /// a non-negative length.
 fn parse_offsets_blur<'i>(
   input: &mut ValueParser<'_, 'i>,
 ) -> ParseResult<'i, (Length, Length, Option<Length>)> {
-  let horizontal = Length::from_css_in(input)?;
-  let vertical = Length::from_css_in(input)?;
+  let horizontal = Length::parse_fixed(input)?;
+  let vertical = Length::parse_fixed(input)?;
   let blur = input
     .try_value(|input| {
-      parse_non_percentage_length(input)?
+      Length::parse_fixed(input)?
         .non_negative()
         .ok_or_else(|| ValueError::invalid("a negative blur radius is invalid"))
     })
@@ -96,7 +86,7 @@ macro_rules! shadow {
           {
             $(
               if value.2.is_some() {
-                $spread = input.try_value(parse_non_percentage_length)
+                $spread = input.try_value(Length::parse_fixed)
                   .unwrap_or(Length::zero());
               }
             )?
@@ -432,5 +422,25 @@ mod text_tests {
         .into()
       )
     );
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use crate::style::{BoxShadow, FromCssStr, TextShadow};
+
+  #[test]
+  fn a_shadow_takes_no_percentage_and_no_auto() {
+    for source in [
+      "10% 1px red",
+      "1px 10% red",
+      "calc(10% + 1px) 1px",
+      "auto 1px",
+      "1px auto",
+    ] {
+      assert!(BoxShadow::from_css_str(source).is_err(), "{source}");
+      assert!(TextShadow::from_css_str(source).is_err(), "{source}");
+    }
+    assert!(BoxShadow::from_css_str("1em 2vw 3px 4px red").is_ok());
   }
 }

@@ -1,4 +1,4 @@
-use std::{fmt, mem::take, sync::Arc};
+use std::{fmt, sync::Arc};
 
 use serde::{
   Deserialize, Deserializer,
@@ -13,7 +13,7 @@ use crate::{
     ImageData, ImageSourceInput, MAXIMUM_DOM_TREE_DEPTH, Names, Node, NodeKind, NodeMetadata,
     RgbaImage, Tag, TextData, sorted_attributes,
   },
-  style::{Lang, ParsedValues, Style, StyleSeed},
+  style::{Lang, ParsedValues, Style, StyleEntries},
 };
 
 impl<'de> Deserialize<'de> for Node {
@@ -113,6 +113,18 @@ impl<'w> TreeInput<'w> {
   }
 }
 
+/// Reads a style object, reporting what it drops.
+impl<'de> DeserializeSeed<'de> for &mut TreeInput<'_> {
+  type Value = Arc<Style>;
+
+  fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
+    let style = self.values.style(StyleEntries::deserialize(deserializer)?);
+
+    self.warnings.replay(&style.declarations.warnings);
+    Ok(style)
+  }
+}
+
 /// A node `depth` levels below the root, refused past [`MAXIMUM_DOM_TREE_DEPTH`].
 struct NodeSeed<'n, 'w> {
   reads_metadata: bool,
@@ -198,16 +210,7 @@ impl<'de> Visitor<'de> for Children<'_, '_> {
   }
 }
 
-impl TreeInput<'_> {
-  fn style(&self, mut style: Style) -> Style {
-    self
-      .warnings
-      .replay(&take(&mut style.declarations.warnings));
-    style
-  }
-}
-
-struct PresetSeed<'n, 'w>(&'n TreeInput<'w>);
+struct PresetSeed<'n, 'w>(&'n mut TreeInput<'w>);
 
 impl<'de> DeserializeSeed<'de> for PresetSeed<'_, '_> {
   type Value = Option<Arc<Style>>;
@@ -241,8 +244,10 @@ impl<'de> Visitor<'de> for PresetSeed<'_, '_> {
   }
 
   fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
-    let style = StyleSeed(Some(&self.0.values)).visit_map(map)?;
-    Ok(Some(Arc::new(self.0.style(style))))
+    self
+      .0
+      .deserialize(MapAccessDeserializer::new(map))
+      .map(Some)
   }
 }
 
@@ -350,9 +355,7 @@ impl<'de> Visitor<'de> for NodeSeed<'_, '_> {
           metadata.preset = map.next_value_seed(PresetSeed(self.tree))?;
         }
         NodeField::Style => {
-          metadata.style = map
-            .next_value_seed(Optional(StyleSeed(Some(&self.tree.values))))?
-            .map(|style| Box::new(self.tree.style(style)));
+          metadata.style = map.next_value_seed(Optional(&mut *self.tree))?;
         }
         NodeField::Tw => metadata.tw = map.next_value()?,
         NodeField::Dir => metadata.dir = map.next_value()?,
@@ -397,7 +400,7 @@ impl<'de> Visitor<'de> for NodeSeed<'_, '_> {
 
 #[cfg(test)]
 mod tests {
-  use std::thread;
+  use std::{sync::Arc, thread};
 
   use serde_json::{from_str, from_value, json};
 
@@ -448,9 +451,31 @@ mod tests {
     for (child, style) in children.iter().zip(styles) {
       assert_eq!(
         child.metadata.style,
-        Some(Box::new(from_value::<Style>(style).unwrap()))
+        Some(Arc::new(from_value::<Style>(style).unwrap()))
       );
     }
+  }
+
+  #[test]
+  fn equal_style_objects_share_one_style() {
+    let text = |style| json!({ "type": "text", "text": "a", "style": style });
+    let node: Node = from_value(json!({
+      "type": "container",
+      "children": [
+        text(json!({ "fontSize": 13, "color": "red" })),
+        text(json!({ "fontSize": 13, "color": "red" })),
+        text(json!({ "fontSize": "13", "color": "red" })),
+      ],
+    }))
+    .unwrap();
+    let NodeKind::Container { children } = &node.kind else {
+      panic!("expected a container");
+    };
+    let [first, equal, other] =
+      [0, 1, 2].map(|index| children[index].metadata.style.as_ref().unwrap());
+
+    assert!(Arc::ptr_eq(first, equal));
+    assert!(!Arc::ptr_eq(first, other));
   }
 
   #[test]

@@ -1,6 +1,6 @@
 use takumi_core::{
   geometry::{ComputedLayout as Layout, Point},
-  layout::tree::RenderNode,
+  layout::tree::BoxRef,
   paint_chunk::OutlineRange,
 };
 
@@ -29,7 +29,7 @@ impl Canvas {
 
   pub(crate) fn draw_own_content(
     &mut self,
-    node: &RenderNode,
+    node: BoxRef<'_>,
     content: OwnContent<'_>,
     layout: Layout,
   ) -> Result<()> {

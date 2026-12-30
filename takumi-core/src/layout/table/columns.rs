@@ -5,7 +5,10 @@
 use std::iter::repeat_n;
 
 use crate::{
-  layout::{layout_style::LayoutLength, table::parts::TableGroupedChildren, tree::RenderNode},
+  layout::{
+    layout_style::LayoutLength,
+    tree::{BoxId, BoxRef},
+  },
   layout_unit::LayoutUnit,
   sort_key::sort_by_key,
   style::{BoxSizing, ComputedStyle, Display, Length, SizingContext, Visibility},
@@ -331,75 +334,57 @@ pub(crate) struct ColumnLocation {
 /// A table's `<col>` and `<colgroup>` boxes, walked as Blink's `VisitLayoutTableColumn`.
 pub(super) trait ColumnVisitor {
   /// A `<col>` at `path` from the table, starting at `start_column` and spanning `span`.
-  fn visit_column(
-    &mut self,
-    column: &RenderNode,
-    path: [usize; 2],
-    start_column: usize,
-    span: usize,
-  );
+  fn visit_column(&mut self, column: BoxRef<'_>, start_column: usize, span: usize);
 
-  fn enter_group(&mut self, _group: &RenderNode, _start_column: usize) {}
+  fn enter_group(&mut self, _group: BoxRef<'_>, _start_column: usize) {}
 
-  /// The `<colgroup>` at `index` among the table's children, done.
-  fn leave_group(
-    &mut self,
-    group: &RenderNode,
-    index: usize,
-    start_column: usize,
-    span: usize,
-    has_children: bool,
-  );
+  /// The `<colgroup>` `group`, done.
+  fn leave_group(&mut self, group: BoxRef<'_>, start_column: usize, span: usize);
 }
 
 pub(super) fn visit_columns<V: ColumnVisitor>(
-  table: &RenderNode,
-  grouped: &TableGroupedChildren,
+  table: BoxRef<'_>,
+  columns: &[BoxId],
   table_column_count: usize,
   visitor: &mut V,
 ) {
-  let children = table.children.as_deref().unwrap_or_default();
   let mut current = 0;
 
-  for &index in &grouped.columns {
+  for &column in columns {
     if current >= table_column_count {
       break;
     }
-    let Some(column) = children.get(index) else {
-      continue;
-    };
-    let visit_column =
-      |visitor: &mut V, column: &RenderNode, path: [usize; 2], current: &mut usize| {
-        let span = column
-          .table_column_span()
-          .min(table_column_count - *current);
+    let column = table.boxes().get(column);
+    let visit_column = |visitor: &mut V, column: BoxRef<'_>, current: &mut usize| {
+      let span = column
+        .table_column_span()
+        .min(table_column_count - *current);
 
-        visitor.visit_column(column, path, *current, span);
-        *current += span;
-        span
-      };
+      visitor.visit_column(column, *current, span);
+      *current += span;
+      span
+    };
 
     if column.context.style.base_data.display == Display::TableColumn {
-      visit_column(visitor, column, [index, usize::MAX], &mut current);
+      visit_column(visitor, column, &mut current);
       continue;
     }
 
     visitor.enter_group(column, current);
     let start = current;
-    let cols = column.children.as_deref().unwrap_or_default();
     let mut span = 0;
 
-    for (child_index, col) in cols.iter().enumerate() {
-      span += visit_column(visitor, col, [index, child_index], &mut current);
+    for col in column.children() {
+      span += visit_column(visitor, col, &mut current);
       if current >= table_column_count {
         break;
       }
     }
-    if cols.is_empty() {
+    if !column.has_children() {
       span = column.table_column_span().min(table_column_count - current);
       current += span;
     }
-    visitor.leave_group(column, index, start, span, !cols.is_empty());
+    visitor.leave_group(column, start, span);
   }
 }
 
@@ -412,7 +397,7 @@ struct ColumnElementConstraints<'s> {
 }
 
 impl ColumnVisitor for ColumnElementConstraints<'_> {
-  fn visit_column(&mut self, column: &RenderNode, _path: [usize; 2], _start: usize, span: usize) {
+  fn visit_column(&mut self, column: BoxRef<'_>, __start: usize, span: usize) {
     let default_inline_size = self
       .group
       .filter(|_| !self.is_fixed_layout)
@@ -427,7 +412,7 @@ impl ColumnVisitor for ColumnElementConstraints<'_> {
     self.columns.extend(repeat_n(constraint, span));
   }
 
-  fn enter_group(&mut self, group: &RenderNode, _start: usize) {
+  fn enter_group(&mut self, group: BoxRef<'_>, _start: usize) {
     self.group = Some(Column::of(
       &group.context.style,
       self.sizing,
@@ -436,16 +421,9 @@ impl ColumnVisitor for ColumnElementConstraints<'_> {
     ));
   }
 
-  fn leave_group(
-    &mut self,
-    _group: &RenderNode,
-    _index: usize,
-    _start: usize,
-    span: usize,
-    has_children: bool,
-  ) {
+  fn leave_group(&mut self, element: BoxRef<'_>, _start: usize, span: usize) {
     if let Some(group) = self.group.take()
-      && !has_children
+      && !element.has_children()
     {
       self.columns.extend(repeat_n(group, span));
     }
@@ -462,8 +440,8 @@ impl ColumnConstraints {
   /// The constraints the table's `<col>` and `<colgroup>` boxes set, Blink's
   /// `ComputeColumnElementConstraints`.
   pub(super) fn of_column_elements(
-    table: &RenderNode,
-    grouped: &TableGroupedChildren,
+    table: BoxRef<'_>,
+    elements: &[BoxId],
     is_fixed_layout: bool,
   ) -> Self {
     let mut builder = ColumnElementConstraints {
@@ -473,7 +451,7 @@ impl ColumnConstraints {
       group: None,
     };
 
-    visit_columns(table, grouped, usize::MAX, &mut builder);
+    visit_columns(table, elements, usize::MAX, &mut builder);
     Self {
       columns: builder.columns,
     }

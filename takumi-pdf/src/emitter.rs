@@ -7,7 +7,7 @@ use takumi_core::layout::node::NodeKind;
 use takumi_core::{
   diagnostics::WarningKind,
   geometry::Point,
-  layout::tree::{NodeOrigin, RenderNode},
+  layout::tree::{BoxRef, NodeOrigin},
   paint_chunk::{ChunkPart, ConversionContext, PropertySink},
   paint_property::{ClipId, ClipKind, ClipNode, EffectId, EffectKind, EffectNode},
   painter::{
@@ -69,7 +69,7 @@ impl<'a> Emitter<'a> {
 impl Emitter<'_> {
   /// `node`'s filter chain as colors, warning about what is left out and keeping the first
   /// filter that stops the render.
-  fn composed_filter(&mut self, node: &RenderNode) -> Option<ColorFilter> {
+  fn composed_filter(&mut self, node: BoxRef<'_>) -> Option<ColorFilter> {
     let filters = &node.context.style.misc1_data.filter;
 
     for filter in omitted_filters(filters, &node.context.sizing) {
@@ -84,7 +84,7 @@ impl Emitter<'_> {
   }
 
   /// Warns that `filter` is left out, once for the document.
-  fn warn_omitted_filter(&self, filter: String, node: &RenderNode) {
+  fn warn_omitted_filter(&self, filter: String, node: BoxRef<'_>) {
     node
       .context
       .resources
@@ -116,8 +116,8 @@ impl Emitter<'_> {
   }
 
   /// The marked-content tag a node's own content opens.
-  fn content_tag<'t>(&self, node: &'t RenderNode) -> ContentTag<'t> {
-    match node.context.style.lang.as_ref().map(Lang::as_str) {
+  fn content_tag<'t>(&self, node: BoxRef<'t>) -> ContentTag<'t> {
+    match node.get().context.style.lang.as_ref().map(Lang::as_str) {
       Some(lang) if Some(lang) != self.document.lang.as_ref().map(Lang::as_str) => {
         ContentTag::Span(lang)
       }
@@ -162,7 +162,7 @@ impl Emitter<'_> {
   }
 
   /// Pushes the box's mask, returning how many states went on.
-  fn push_mask(&mut self, node: &RenderNode, frame: BoxFrame, surface: &mut Surface) -> usize {
+  fn push_mask(&mut self, node: BoxRef<'_>, frame: BoxFrame, surface: &mut Surface) -> usize {
     if let Some(mask) = self.mask(node, frame, surface) {
       surface.push_mask(mask);
       1
@@ -174,7 +174,7 @@ impl Emitter<'_> {
   /// Paints the shadows, backgrounds, and borders of the box `painter` paints, in CSS order.
   fn emit_decorations(
     &mut self,
-    node: &RenderNode,
+    node: BoxRef<'_>,
     painter: &BoxPainter<'_>,
     frame: BoxFrame,
     text_clip: Option<&TextClip>,
@@ -237,7 +237,7 @@ impl Emitter<'_> {
   /// `paints_border` of the box `painter` paints.
   fn emit_box(
     &mut self,
-    node: &RenderNode,
+    node: BoxRef<'_>,
     painter: &BoxPainter<'_>,
     frame: BoxFrame,
     text_clip: Option<&TextClip>,
@@ -262,7 +262,7 @@ impl Emitter<'_> {
   /// Emits the box's own content inside its structure tag when tagging is on.
   fn emit_tagged_content(
     &mut self,
-    node: &RenderNode,
+    node: BoxRef<'_>,
     content: &OwnContent<'_>,
     paint: &NodePaint,
     frame: BoxFrame,
@@ -323,7 +323,7 @@ impl Emitter<'_> {
 
   fn emit_own_content(
     &mut self,
-    node: &RenderNode,
+    node: BoxRef<'_>,
     content: &OwnContent<'_>,
     frame: BoxFrame,
     surface: &mut Surface,
@@ -344,7 +344,7 @@ impl Emitter<'_> {
   /// Draws a text-bearing box's runs and the replaced boxes among them.
   fn emit_node_text(
     &mut self,
-    (node, content): (&RenderNode, OwnContent<'_>),
+    (node, content): (BoxRef<'_>, OwnContent<'_>),
     frame: BoxFrame,
     surface: &mut Surface,
   ) -> Result<(), PdfError> {
@@ -362,7 +362,7 @@ impl Emitter<'_> {
   /// painting them at `frame`.
   fn draw_runs(
     &mut self,
-    node: &RenderNode,
+    node: BoxRef<'_>,
     painted: &PaintedInline<'_>,
     frame: BoxFrame,
     surface: &mut Surface,
@@ -379,7 +379,7 @@ impl Emitter<'_> {
   /// Paints the inline layout's replaced boxes.
   fn emit_inline_boxes(
     &mut self,
-    owner: &RenderNode,
+    owner: BoxRef<'_>,
     painted: &PaintedInline<'_>,
     frame: BoxFrame,
     surface: &mut Surface,
@@ -456,7 +456,7 @@ impl Emitter<'_> {
   #[cfg(feature = "images")]
   fn emit_inline_replaced(
     &mut self,
-    node: &RenderNode,
+    node: BoxRef<'_>,
     frame: BoxFrame,
     tagged: bool,
     surface: &mut Surface,
@@ -487,7 +487,7 @@ impl Emitter<'_> {
   }
 
   /// Opens the marked-content region for a box or a decorative image.
-  pub(crate) fn start_tagged_node(&mut self, node: &RenderNode, surface: &mut Surface) {
+  pub(crate) fn start_tagged_node(&mut self, node: BoxRef<'_>, surface: &mut Surface) {
     // An image in `content` is one box of it, and another may have read the alternative.
     let reads_nothing = match &node.alternative_text {
       Some(alternative) if is_image(node) => {
@@ -505,28 +505,19 @@ impl Emitter<'_> {
       return;
     }
     if node.origin == NodeOrigin::Marker {
-      let mut parent = None;
-      let mut item = None;
-      for ancestor in self
-        .scene
-        .root
-        .box_path(node.order)
-        .take_while(|ancestor| ancestor.order != node.order)
-      {
-        parent = Some(ancestor);
-        if ancestor.context.style.base_data.display == Display::ListItem {
-          item = parent;
-        }
-      }
-      if let Some(owner) = item.or(parent) {
+      let item = node
+        .ancestors()
+        .find(|ancestor| ancestor.context.style.base_data.display == Display::ListItem);
+
+      if let Some(owner) = item.or(node.parent()) {
         if let Some(tags) = self.tags() {
-          tags.record_label(owner.order, identifier);
+          tags.record_label(owner.id, identifier);
         }
         return;
       }
     }
     if let Some(tags) = self.tags() {
-      tags.record(node.order, identifier);
+      tags.record(node.id, identifier);
     }
   }
 }
@@ -556,12 +547,8 @@ struct ChunkWriter<'w, 'a, 's, 'pdf> {
 
 impl<'a> ChunkWriter<'_, 'a, '_, '_> {
   /// The box `paint` names and its offset, pushing a transform when needed; returns how many.
-  fn place(
-    &mut self,
-    node: Option<&'a RenderNode>,
-    paint: &NodePaint,
-  ) -> Option<(&'a RenderNode, BoxFrame, usize)> {
-    let node = node?;
+  fn place(&mut self, paint: &NodePaint) -> Option<(BoxRef<'a>, BoxFrame, usize)> {
+    let node = paint.resolve(self.emitter.scene.boxes);
     let layout = paint.layout(self.emitter.scene.results).ok()?;
     let relative = self.current.invert().unwrap_or(Affine::IDENTITY) * paint.transform;
 
@@ -606,7 +593,7 @@ impl<'a> ChunkWriter<'_, 'a, '_, '_> {
       return;
     }
 
-    let Some((node, frame, pushed)) = self.place(resolved.node, chunk.node) else {
+    let Some((node, frame, pushed)) = self.place(chunk.node) else {
       return;
     };
     let outer_frame = self.emitter.window.frame;
@@ -617,7 +604,7 @@ impl<'a> ChunkWriter<'_, 'a, '_, '_> {
     let surface = &mut *self.surface;
     let result = match chunk.part {
       ChunkPart::Canvas => {
-        if let Some(canvas) = node.canvas_background.as_deref()
+        if let Some(canvas) = node.canvas_background()
           && let Some(painter) = BoxPainter::of_canvas(chunk.node, node)
         {
           emitter.emit_background(canvas, &painter, frame, surface);
@@ -627,9 +614,9 @@ impl<'a> ChunkWriter<'_, 'a, '_, '_> {
       ChunkPart::Decorations => {
         let scene = emitter.scene;
 
-        TextClip::of(scene.root, scene.results, chunk.node, &node.context)
+        TextClip::of(scene.boxes, scene.results, chunk.node, &node.context)
           .and_then(|text_clip| {
-            let table = TableDecorations::of(scene.root, scene.results, chunk.node)?;
+            let table = TableDecorations::of(scene.boxes, scene.results, chunk.node)?;
             let painter = BoxPainter::of(scene.results, chunk.node, &node.context)?;
 
             emitter.emit_decorations(node, &painter, frame, text_clip.as_ref(), table, surface);
@@ -637,7 +624,7 @@ impl<'a> ChunkWriter<'_, 'a, '_, '_> {
           })
           .map_err(PdfError::from)
       }
-      ChunkPart::CollapsedBorders if node.paints_collapsed_borders() => {
+      ChunkPart::CollapsedBorders => {
         // The window maps onto the table only while no transform was pushed for it.
         let visible = (pushed == 0)
           .then_some(emitter.window.y)
@@ -645,6 +632,7 @@ impl<'a> ChunkWriter<'_, 'a, '_, '_> {
           .map(|(top, bottom)| (top - frame.origin.y, bottom - frame.origin.y));
 
         paint_collapsed_borders(
+          node,
           emitter.scene.results,
           chunk.node,
           frame.translation(),
@@ -653,7 +641,6 @@ impl<'a> ChunkWriter<'_, 'a, '_, '_> {
         )
         .map_err(PdfError::from)
       }
-      ChunkPart::CollapsedBorders => Ok(()),
       ChunkPart::Content => {
         emitter.emit_tagged_content(node, &resolved.content, chunk.node, frame, surface)
       }
@@ -749,12 +736,13 @@ impl PropertySink for ChunkWriter<'_, '_, '_, '_> {
 
   fn begin_effect(&mut self, id: EffectId, effect: &EffectNode) {
     let owner = self.owners[id.index()];
-    let node = owner.and_then(|owner| owner.resolve(self.emitter.scene.root));
 
     if effect.kind != EffectKind::Group
-      && let Some(node) = node
+      && let Some(owner) = owner
     {
-      let filter = self.emitter.composed_filter(node);
+      let filter = self
+        .emitter
+        .composed_filter(owner.resolve(self.emitter.scene.boxes));
       let outer = replace(&mut self.emitter.color_filter, filter);
 
       return self.entries.push(Entered::Filter(outer));
@@ -762,10 +750,12 @@ impl PropertySink for ChunkWriter<'_, '_, '_, '_> {
     let (current, window) = (self.current, self.emitter.window);
     let mut pushed = 0;
 
-    if let (Some(owner), Some(node)) = (owner, node) {
+    if let Some(owner) = owner {
+      let node = owner.resolve(self.emitter.scene.boxes);
+
       pushed += push_compositing(&node.context.style, self.surface);
 
-      if let Some((_, frame, transformed)) = self.place(Some(node), owner) {
+      if let Some((_, frame, transformed)) = self.place(owner) {
         if transformed > 0 {
           self.current = owner.transform;
         }
@@ -821,7 +811,7 @@ fn push_compositing(style: &ComputedStyle, surface: &mut Surface) -> usize {
 /// Whether the image of a node draws, so that one which is not loaded leaves the alternative text to
 /// the next.
 #[cfg(feature = "images")]
-fn image_draws(node: &RenderNode) -> bool {
+fn image_draws(node: BoxRef<'_>) -> bool {
   if let Some(NodeKind::Image(image)) = node.node.as_ref().map(|source| &source.kind) {
     return drawn_source(image, &node.image_context(&node.context)).is_some();
   }
@@ -830,12 +820,12 @@ fn image_draws(node: &RenderNode) -> bool {
 }
 
 #[cfg(not(feature = "images"))]
-fn image_draws(_node: &RenderNode) -> bool {
+fn image_draws(_node: BoxRef<'_>) -> bool {
   true
 }
 
 /// Whether the node is an image explicitly marked decorative by an empty alternate text, so its
 /// content is emitted as an artifact instead of a `Figure` element.
-fn decorative_image(node: &RenderNode) -> bool {
+fn decorative_image(node: BoxRef<'_>) -> bool {
   image_alt(node) == Some("")
 }

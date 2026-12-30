@@ -1,22 +1,20 @@
 //! The boxes of a render tree that no page has laid out yet and whose paint an earlier page can
 //! still receive.
 
+use crate::layout::tree::BoxId;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::{
-  geometry::NodeId,
-  layout::{paint_reach::PaintReach, tree::LayoutTree},
-};
+use crate::layout::{paint_reach::PaintReach, tree::LayoutTree};
 
 /// What a paged layout has yet to reach, as [`PaintReach`] lists it before any page is laid out.
 pub(crate) struct PendingBoxes {
   /// The boxes no bound covers, until they and what they hold are laid out.
-  unbounded: FxHashSet<NodeId>,
+  unbounded: FxHashSet<BoxId>,
   /// The out-of-flow boxes no page has laid out, each painting from its containing block's first
   /// page.
-  positioned: FxHashMap<NodeId, Option<NodeId>>,
+  positioned: FxHashMap<BoxId, Option<BoxId>>,
   /// The blocks that contain a box of [`Self::positioned`].
-  containing_blocks: FxHashSet<NodeId>,
+  containing_blocks: FxHashSet<BoxId>,
   /// Whether a pending box paints from the first page.
   pins_every_page: bool,
 }
@@ -43,7 +41,7 @@ impl PendingBoxes {
   }
 
   /// Whether the block `id` contains a pending out-of-flow box.
-  pub(crate) fn is_containing_block(&self, id: NodeId) -> bool {
+  pub(crate) fn is_containing_block(&self, id: BoxId) -> bool {
     self.containing_blocks.contains(&id)
   }
 
@@ -53,12 +51,12 @@ impl PendingBoxes {
 
   /// Drops the boxes `tree` has laid out, an unbounded one once it is not in `open`, the boxes with
   /// fragments still to come.
-  pub(crate) fn update(&mut self, tree: &LayoutTree<'_>, open: Option<&FxHashSet<NodeId>>) {
+  pub(crate) fn update(&mut self, tree: &LayoutTree<'_>, open: Option<&FxHashSet<BoxId>>) {
     if self.unbounded.is_empty() && self.positioned.is_empty() {
       return;
     }
 
-    let view = tree.view();
+    let view = &tree.results;
     self.positioned.retain(|&node, _| !view.is_laid_out(node));
     if let Some(open) = open {
       self

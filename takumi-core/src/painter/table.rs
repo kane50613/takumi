@@ -3,14 +3,14 @@
 //! Follows Blink under the notice in LICENSE-CHROMIUM.
 
 use super::{PaintDevice, PaintRole, box_side::BoxSideRect};
+use crate::layout::tree::LayoutResults;
 use crate::{
   Result,
-  geometry::{ComputedLayout, NodeId, Point, Rect, Size},
+  geometry::{ComputedLayout, Point, Rect, Size},
   layout::{
     border::BorderSide,
-    layout_view::LayoutView,
     table::{TableBorders, TableFragment, style_rank},
-    tree::{RenderNode, StitchedFragment},
+    tree::{BoxId, BoxRef, Boxes, LayoutBox, StitchedFragment},
   },
   layout_unit::LayoutUnit,
   scene::NodePaint,
@@ -67,7 +67,7 @@ impl CellBackground {
 /// A column's or column group's background and the cells it paints into.
 pub struct ColumnBackground<'a> {
   /// The column or group that paints the background.
-  pub node: &'a RenderNode,
+  pub node: BoxRef<'a>,
   /// The cells under it, relative to the table.
   pub cells: Vec<CellBackground>,
 }
@@ -104,15 +104,13 @@ pub enum TableDecorations<'a> {
 
 impl<'a> TableDecorations<'a> {
   /// How the box `paint` paints its decorations.
-  pub fn of(root: &'a RenderNode, results: LayoutView<'_>, paint: &NodePaint) -> Result<Self> {
+  pub fn of(boxes: &'a Boxes, results: &LayoutResults, paint: &NodePaint) -> Result<Self> {
     let NodePaint {
       node_id,
       fragment_index,
       ..
     } = *paint;
-    let Some(node) = paint.resolve(root) else {
-      return Ok(Self::None);
-    };
+    let node = paint.resolve(boxes);
 
     Ok(match node.context.style.base_data.display {
       Display::Table | Display::InlineTable => {
@@ -158,19 +156,15 @@ impl<'a> TableDecorations<'a> {
       Display::TableHeaderGroup | Display::TableRowGroup | Display::TableFooterGroup => {
         let mut cells = Vec::new();
 
-        for row in results.ordered_children_in(node_id, fragment_index)? {
-          let Some(row_fragment) = results.fragment_in(row.node_id, fragment_index) else {
+        for row_node in results.children_in(node, fragment_index) {
+          let Some(row_fragment) = results.fragment_in(row_node.id, fragment_index) else {
             continue;
           };
-          let row_layout = results.fragment_layout(row.node_id, row_fragment)?;
-          let Some(row_node) = child(node, row.render_index) else {
-            continue;
-          };
+          let row_layout = results.fragment_layout(row_node.id, row_fragment)?;
 
           collect_cells(
             row_node,
             results,
-            row.node_id,
             row_fragment,
             (
               row_layout.location,
@@ -193,16 +187,11 @@ impl<'a> TableDecorations<'a> {
       }
       Display::TableRow => {
         let mut cells = Vec::new();
-        let section_has_layer = root
-          .box_path(node.order)
-          .take_while(|ancestor| ancestor.order != node.order)
-          .last()
-          .is_some_and(RenderNode::has_layer);
+        let section_has_layer = node.parent().is_some_and(|section| section.has_layer());
 
         collect_cells(
           node,
           results,
-          node_id,
           fragment_index,
           (Point::ZERO, paint.paint_offset),
           section_has_layer || node.has_layer(),
@@ -217,13 +206,10 @@ impl<'a> TableDecorations<'a> {
         }
       }
       Display::TableCell => {
-        let ancestor_has_layer = root
-          .box_path(node.order)
-          .take_while(|ancestor| ancestor.order != node.order)
-          .fold([false, false], |[_, last], ancestor| {
-            [last, ancestor.has_layer()]
-          })
-          .contains(&true);
+        let ancestor_has_layer = node
+          .ancestors()
+          .take(2)
+          .any(|ancestor| ancestor.has_layer());
         let layout = paint.layout(results)?;
 
         Self::Cell {
@@ -253,40 +239,31 @@ fn part_backgrounds(size: Size<f32>, cells: Vec<CellBackground>) -> Vec<CellBack
   cells.into_iter().map(|cell| cell.under(part)).collect()
 }
 
-fn child(node: &RenderNode, index: usize) -> Option<&RenderNode> {
-  node.children.as_deref()?.get(index)
-}
-
 /// The visible cells of `row`'s fragment `row_fragment_index` that `includes`, at `offset`.
 #[allow(clippy::too_many_arguments)]
 fn collect_cells(
-  row: &RenderNode,
-  results: LayoutView<'_>,
-  row_id: NodeId,
+  row: BoxRef<'_>,
+  results: &LayoutResults,
   row_fragment_index: usize,
   (offset, row_origin): (Point<f32>, Point<f32>),
   parent_has_layer: bool,
-  includes: impl Fn(NodeId) -> bool,
+  includes: impl Fn(BoxId) -> bool,
   cells: &mut Vec<CellBackground>,
 ) -> Result<()> {
-  for cell in results.box_children(row_id)? {
-    if results.is_hidden_for_paint(cell.node_id) || !includes(cell.node_id) {
+  for cell_node in results.children_of(row) {
+    if results.is_hidden_for_paint(cell_node.id) || !includes(cell_node.id) {
       continue;
     }
-    let Some(cell_node) = child(row, cell.render_index) else {
-      continue;
-    };
-
     if cell_node.context.style.base_data.display != Display::TableCell
       || !cell_node.context.style.is_visible()
     {
       continue;
     }
 
-    let Some(cell_fragment) = results.fragment_in(cell.node_id, row_fragment_index) else {
+    let Some(cell_fragment) = results.fragment_in(cell_node.id, row_fragment_index) else {
       continue;
     };
-    let layout = results.fragment_layout(cell.node_id, cell_fragment)?;
+    let layout = results.fragment_layout(cell_node.id, cell_fragment)?;
     let area = CellArea {
       offset: offset + layout.location,
       size: layout.size,
@@ -310,26 +287,17 @@ fn collect_cells(
 /// Blink's `TablePainter::PaintBoxDecorationBackground` for `<col>` and `<colgroup>`: each one with
 /// a background, over the union of the table's sections, into the cells in its columns.
 fn column_backgrounds<'a>(
-  table: &'a RenderNode,
+  table: BoxRef<'a>,
   paint: &NodePaint,
-  results: LayoutView<'_>,
+  results: &LayoutResults,
   fragment: &TableFragment,
 ) -> Result<Vec<ColumnBackground<'a>>> {
-  let table_id = paint.node_id;
   let table_fragment_index = paint.fragment_index;
   let mut backgrounds = Vec::new();
   let (columns_origin, columns_size) = fragment.columns_rect;
 
   for geometry in &fragment.columns {
-    let Some(column) = child(table, geometry.path[0]).and_then(|group| {
-      if geometry.path[1] == usize::MAX {
-        Some(group)
-      } else {
-        child(group, geometry.path[1])
-      }
-    }) else {
-      continue;
-    };
+    let column = table.boxes().get(geometry.node);
 
     if !column.has_background() {
       continue;
@@ -352,35 +320,28 @@ fn column_backgrounds<'a>(
     };
     let mut cells = Vec::new();
 
-    for section in results.box_children(table_id)? {
-      if !fragment.sections.contains(&section.node_id) {
+    for section_node in results.children_of(table) {
+      if !fragment.sections.contains(&section_node.id) {
         continue;
       }
-      let Some(section_node) = child(table, section.render_index) else {
-        continue;
-      };
-      let Some(section_fragment) = results.fragment_in(section.node_id, table_fragment_index)
+      let Some(section_fragment) = results.fragment_in(section_node.id, table_fragment_index)
       else {
         continue;
       };
-      let section_layout = results.fragment_layout(section.node_id, section_fragment)?;
+      let section_layout = results.fragment_layout(section_node.id, section_fragment)?;
       let origin = section_node
         .paint_layout(paint.paint_offset, section_layout)
         .location;
 
-      for row in results.ordered_children_in(section.node_id, section_fragment)? {
-        let Some(row_node) = child(section_node, row.render_index) else {
+      for row_node in results.children_in(section_node, section_fragment) {
+        let Some(row_fragment) = results.fragment_in(row_node.id, section_fragment) else {
           continue;
         };
-        let Some(row_fragment) = results.fragment_in(row.node_id, section_fragment) else {
-          continue;
-        };
-        let row_layout = results.fragment_layout(row.node_id, row_fragment)?;
+        let row_layout = results.fragment_layout(row_node.id, row_fragment)?;
 
         collect_cells(
           row_node,
           results,
-          row.node_id,
           row_fragment,
           (
             section_layout.location + row_layout.location,
@@ -388,7 +349,7 @@ fn column_backgrounds<'a>(
           ),
           section_node.has_layer() || row_node.has_layer(),
           |cell| {
-            fragment.cell_column(cell).is_some_and(|index| {
+            table.table_cell_column(cell).is_some_and(|index| {
               index >= geometry.start_column && index < geometry.start_column + geometry.span
             })
           },
@@ -406,13 +367,7 @@ fn column_backgrounds<'a>(
   Ok(backgrounds)
 }
 
-impl RenderNode {
-  /// Whether the table paints its collapsed borders, which an anonymous table does too unless
-  /// hidden.
-  pub fn paints_collapsed_borders(&self) -> bool {
-    self.context.style.is_visible()
-  }
-
+impl LayoutBox {
   /// Whether the box paints in a layer of its own, as Blink's `LayoutObject::HasLayer`.
   fn has_layer(&self) -> bool {
     let style = &self.context.style;
@@ -677,9 +632,11 @@ impl EdgeJoints {
   }
 }
 
-/// Blink's `TablePainter::PaintCollapsedBorders`, only the rows near `visible` painting.
+/// Blink's `TablePainter::PaintCollapsedBorders`, only the rows near `visible` painting. An
+/// anonymous table paints them too unless hidden.
 pub fn paint_collapsed_borders(
-  results: LayoutView<'_>,
+  table: BoxRef<'_>,
+  results: &LayoutResults,
   paint: &NodePaint,
   transform: Affine,
   visible: Option<(f32, f32)>,
@@ -694,12 +651,12 @@ pub fn paint_collapsed_borders(
   let Some(fragment) = results.table_fragment(node_id, fragment_index) else {
     return Ok(());
   };
-  let Some(borders) = fragment.borders.as_ref() else {
+  let Some(borders) = table
+    .table_borders()
+    .filter(|borders| borders.edges_per_row != 0 && table.context.style.is_visible())
+  else {
     return Ok(());
   };
-  if borders.edges_per_row == 0 {
-    return Ok(());
-  }
 
   device.set_role(PaintRole::Border);
 
@@ -707,10 +664,7 @@ pub fn paint_collapsed_borders(
   // The last row each section painted, so the next does not paint its inline edges again.
   let mut previous_painted_row = None;
 
-  for &(section_index, start_row, ref row_offsets) in &fragment.section_row_offsets {
-    let Some(&section) = fragment.sections.get(section_index) else {
-      continue;
-    };
+  for &(section, start_row, ref row_offsets) in &fragment.section_row_offsets {
     let Some(section_fragment) = results.fragment_in(section, fragment_index) else {
       continue;
     };

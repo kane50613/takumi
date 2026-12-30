@@ -8,7 +8,7 @@ use takumi_core::{
   geometry::Point,
   layout::{
     node::{Node, NodeKind},
-    tree::RenderNode,
+    tree::Boxes,
   },
   viewport::Viewport,
 };
@@ -148,7 +148,7 @@ impl FixedTemplate {
     let mut node = self.node.clone();
 
     substitute_page_counters(&mut node, page, pages);
-    let child = RenderNode::from_node(&self.parent, node);
+    let child = Boxes::from_node(&self.parent, node);
 
     PreparedTree::lay_out(page_root(page_context, child), page_area)
   }
