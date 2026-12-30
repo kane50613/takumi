@@ -63,17 +63,8 @@ impl Font {
     self.font_info().postscript_name.as_deref()
   }
 
-  /// Return the index of the font.
-  pub(crate) fn index(&self) -> u32 {
-    self.font_info().index
-  }
-
   pub(crate) fn font_info(&self) -> &FontInfo {
     &self.0.font_ref_yoke.backing_cart().font_info
-  }
-
-  pub(crate) fn variation_coordinates(&self) -> &[(Tag, FiniteF32)] {
-    &self.font_info().var_coords
   }
 
   pub(crate) fn cap_height(&self) -> Option<f32> {
@@ -131,10 +122,6 @@ impl Font {
 
   pub(crate) fn outline_glyphs(&self) -> &OutlineGlyphCollection<'_> {
     &self.0.font_ref_yoke.get().outline_glyphs
-  }
-
-  pub(crate) fn font_data(&self) -> &[u8] {
-    self.0.font_ref_yoke.backing_cart().data.as_ref()
   }
 
   /// The lowest codepoint the font's `cmap` maps to `glyph_id`.
@@ -207,9 +194,6 @@ pub(crate) struct FontInfo {
   index: u32,
   checksum: u32,
   data_len: usize,
-  // `location` is derived from `var_coords`, but we need to store `var_coords` it explicitly
-  // so we can later pass it to the subsetter.
-  var_coords: Vec<(Tag, FiniteF32)>,
   location: Location,
   units_per_em: u16,
   global_bbox: Rect<f32>,
@@ -352,10 +336,6 @@ impl FontInfo {
       index,
       data_len,
       checksum,
-      var_coords: var_coords
-        .iter()
-        .map(|v| (v.0, FiniteF32::new(v.1).unwrap_or_default()))
-        .collect(),
       location,
       num_glyphs,
       units_per_em,
