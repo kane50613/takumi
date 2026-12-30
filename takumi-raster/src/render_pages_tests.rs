@@ -26,7 +26,6 @@ use takumi_core::{
 
 use crate::{
   Bitmap, Canvas, Error, RenderOptions, Result,
-  layout::tree::RenderNode,
   render::{render_pages, render_pages_settling},
   stacking_context::ScenePaint,
 };
@@ -73,9 +72,8 @@ fn options<'f>(
 }
 
 /// The pages of the document laid out and painted whole, as `render_pages` once did.
-fn whole_document(mut options: RenderOptions<'_>, page_size: Size<f32>) -> Result<Vec<Bitmap>> {
-  let render_context = options.take_render_context(&Warnings::empty());
-  let root = RenderNode::from_node(&render_context, options.node);
+fn whole_document(options: RenderOptions<'_>, page_size: Size<f32>) -> Result<Vec<Bitmap>> {
+  let root = options.into_render_tree(&Warnings::empty());
   let paged = PagedScene::lay_out(root, PageSizer::uniform(page_size), usize::MAX, true)?;
   let page_count = paged.page_count();
   let sizes = PageSizes::uniform(page_size, page_count);
@@ -468,9 +466,8 @@ fn a_released_page_cannot_be_painted_again() {
   let fonts = fonts();
   let node = parse(&format!("<div>{}</div>", pages_of_blocks(6)));
   let stylesheet = Arc::new(StyleSheet::default());
-  let mut options = options(&fonts, &node, &stylesheet, PAGE_SIZE);
-  let render_context = options.take_render_context(&Warnings::empty());
-  let root = RenderNode::from_node(&render_context, options.node);
+  let options = options(&fonts, &node, &stylesheet, PAGE_SIZE);
+  let root = options.into_render_tree(&Warnings::empty());
   let mut stream = PageStream::new(&root, PageSizer::uniform(PAGE_SIZE), usize::MAX);
   let mut drawn = 0;
 

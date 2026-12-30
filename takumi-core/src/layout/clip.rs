@@ -251,7 +251,7 @@ fn scale_commands(commands: Vec<PathCommand>, scale: f32) -> Vec<PathCommand> {
 mod tests {
   use super::resolve_radius;
   use crate::{
-    context::BoxStyle,
+    context::{BoxStyle, RenderResources},
     geometry::Size,
     resources::font::Fonts,
     style::{BasicShape, FillRule, FromCssStr, Length, ShapeRadius, SizingContext},
@@ -263,10 +263,12 @@ mod tests {
     let sizing = SizingContext::builder()
       .viewport(Viewport::new((100, 100)))
       .build();
-    let context = BoxStyle::builder()
-      .fonts(Fonts::default().snapshot())
-      .sizing(sizing)
-      .build();
+    let context = BoxStyle::root(
+      RenderResources::builder()
+        .fonts(Fonts::default().snapshot())
+        .build(),
+      sizing,
+    );
     let shape = BasicShape::from_css_str("url(#clip)").ok();
 
     assert!(shape.is_some());

@@ -8,7 +8,7 @@ use takumi_core::diagnostics::Warnings;
 use takumi::prelude::*;
 use takumi_core::paint_tree::{
   DrawPart, Drawable, NodeKind, Paint, PaintDocument, PaintFilter, PaintNode, PaintStep, PaintTree,
-  PaintTreeOptions, Role, Shape, Spread, TextRun, paint_tree,
+  Role, Shape, Spread, TextRun, paint_tree,
 };
 
 use crate::test_utils::{CONTEXT, TEST_IMAGES, format_generated, render_node};
@@ -71,7 +71,7 @@ fn build_with(node: Node, css: &str) -> PaintDocument {
 
 fn paint_with(node: Node, css: &str) -> PaintTree {
   paint_tree(
-    PaintTreeOptions::builder()
+    RenderOptions::builder()
       .viewport(Viewport::new((600, 400)))
       .node(node)
       .fonts(&CONTEXT)
@@ -574,7 +574,7 @@ fn an_ellipsis_takes_the_lines_line_height() {
 fn unpainted_root_still_leaves_a_root_box() {
   for class_name in ["card fade-out", "card flatten"] {
     let document = paint_tree(
-      PaintTreeOptions::builder()
+      RenderOptions::builder()
         .viewport(Viewport::new((200, 100)))
         .node(Node::container([Node::text("hidden")]).with_class_name(class_name))
         .fonts(&CONTEXT)
@@ -606,7 +606,7 @@ fn unpainted_root_still_leaves_a_root_box() {
 #[test]
 fn a_hairline_repeating_gradient_keeps_one_period_repeating() {
   let document = paint_tree(
-    PaintTreeOptions::builder()
+    RenderOptions::builder()
       .viewport(Viewport::new((1000, 100)))
       .node(Node::container([]).with_class_name("stripes"))
       .fonts(&CONTEXT)
@@ -727,7 +727,7 @@ fn an_inline_span_with_a_background_and_border_gets_a_box_per_line() {
      .s { background: #eaf0f9; border: 1px solid #7fa6d9; padding: 0 2px }";
   let document = |lead: Node, text: &str| {
     paint_tree(
-      PaintTreeOptions::builder()
+      RenderOptions::builder()
         .viewport(Viewport::new((300, 300)))
         .node(
           Node::container([
@@ -1016,7 +1016,7 @@ fn a_conic_gradient_from_a_huge_angle_spans_a_full_turn() {
 #[test]
 fn image_glyph_records_its_src_as_an_image() {
   let document = paint_tree(
-    PaintTreeOptions::builder()
+    RenderOptions::builder()
       .viewport(Viewport::new((600, 400)))
       .node(Node::container([Node::text("a😀b")]).with_class_name("card"))
       .fonts(&CONTEXT)

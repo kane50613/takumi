@@ -1,19 +1,18 @@
 //! End-to-end SVG rendering: run takumi-core layout, walk the tree, emit SVG.
 
-use std::{collections::HashMap, io, rc::Rc, slice, sync::Arc};
+use std::{io, slice};
 
 use takumi_core::diagnostics::Warnings;
 use takumi_core::{
-  Fonts,
+  RenderOptions,
   context::BoxStyle,
   error::Result,
   geometry::{ComputedLayout, Point, Rect, Size},
   layout::{
     background_image_geometry::BackgroundLayer,
     border::BorderProperties,
-    inline::{GraphemeImages, ImageGlyph, TextFragment},
+    inline::{ImageGlyph, TextFragment},
     inline_box::ReplacedInlineBox,
-    node::Node,
     omissions,
     tree::RenderNode,
   },
@@ -26,16 +25,10 @@ use takumi_core::{
     TableDecorations, TextClip, UNBOUNDED,
   },
   path_data::{edges_path_data, path_data},
-  resources::{cache::Cache, image::ImageSource},
   scene::Scene,
   shadow::SizedShadow,
-  style::{
-    Affine, BackgroundImage, BlendMode, Color, ComputedStyle, FillRule, FontFamily, Isolation,
-    Lang, PaintPhase, SizingContext, StyleSheet, ToCss,
-  },
-  viewport::Viewport,
+  style::{Affine, BackgroundImage, BlendMode, Color, FillRule, Isolation, PaintPhase, ToCss},
 };
-use typed_builder::TypedBuilder;
 
 use crate::{
   Frame, GlyphStroke, GroupToken, Rgba, SvgDocument,
@@ -46,62 +39,11 @@ use crate::{
   text::{emit_inline_content, emit_run_glyphs, emit_run_strokes, run_stroke},
 };
 
-/// Inputs for [`render`], built with [`SvgOptions::builder`].
-#[derive(TypedBuilder)]
-pub struct SvgOptions<'g> {
-  /// The viewport to render in.
-  pub(crate) viewport: Viewport,
-  /// The font context.
-  pub(crate) fonts: &'g Fonts,
-  /// The root node to render.
-  pub(crate) node: Node,
-  /// Resources fetched externally, keyed by URL.
-  #[builder(default)]
-  pub(crate) images: HashMap<Arc<str>, ImageSource>,
-  /// The image `src` each grapheme cluster draws as.
-  #[builder(default)]
-  pub(crate) grapheme_images: GraphemeImages,
-  /// What the render keeps for the renders after it, [`Cache::shared`] unless it has its own.
-  #[builder(default = Cache::shared())]
-  pub(crate) cache: Cache,
-  /// CSS stylesheets to apply before layout.
-  #[builder(default)]
-  pub(crate) stylesheet: Arc<StyleSheet>,
-  /// Global animation time in milliseconds.
-  #[builder(default = 0)]
-  pub(crate) time_ms: u64,
-  /// Per-render font fallback chain (family names in order).
-  #[builder(default)]
-  pub(crate) font_families: Option<FontFamily>,
-  /// Default BCP-47 language tag applied to the root, inherited by nodes without their own `lang`.
-  #[builder(default)]
-  pub(crate) lang: Option<Lang>,
-}
-
 /// Renders a node tree to a vector SVG string.
-pub fn render(options: SvgOptions<'_>, warnings: &Warnings) -> Result<String> {
+pub fn render(options: RenderOptions<'_>, warnings: &Warnings) -> Result<String> {
   let viewport = options.viewport;
 
-  let context = BoxStyle::builder()
-    .warnings(warnings.clone())
-    .fonts(
-      options
-        .fonts
-        .snapshot_with_fallbacks(options.font_families.as_ref()),
-    )
-    .sizing(SizingContext::builder().viewport(viewport).build())
-    .images(Rc::new(options.images))
-    .grapheme_images(options.grapheme_images)
-    .cache(options.cache)
-    .stylesheet(options.stylesheet)
-    .time_ms(options.time_ms)
-    .style(Box::new(ComputedStyle::root(
-      options.lang,
-      options.font_families,
-    )))
-    .build();
-
-  let root = RenderNode::from_node(&context, options.node);
+  let root = options.into_render_tree(warnings);
 
   omissions::report(&root);
 
@@ -1056,9 +998,11 @@ fn within_cell(
 #[cfg(test)]
 mod tests {
   use takumi_core::{
-    layout::node::{ImageData, ImageSourceInput},
+    Fonts,
+    layout::node::{ImageData, ImageSourceInput, Node},
     resources::image::to_data_url,
     style::{Color, ColorInput, Style, StyleDeclaration},
+    viewport::Viewport,
   };
 
   use super::*;
@@ -1109,7 +1053,7 @@ mod tests {
     );
     let node = takumi_core::html::from_html(&html, Default::default()).expect("parses");
     let svg = render(
-      SvgOptions::builder()
+      RenderOptions::builder()
         .node(node)
         .viewport(Viewport::new((300, 200)))
         .fonts(&fonts)
@@ -1130,7 +1074,7 @@ mod tests {
   fn renders_svg_wrapper_at_viewport_size() {
     let fonts = Fonts::default();
     let svg = render(
-      SvgOptions::builder()
+      RenderOptions::builder()
         .node(Node::container([]))
         .viewport(Viewport::new((120, 80)))
         .fonts(&fonts)
@@ -1161,7 +1105,7 @@ mod tests {
     ]))));
     let fonts = Fonts::default();
     let svg = render(
-      SvgOptions::builder()
+      RenderOptions::builder()
         .node(Node::container([image]).with_style(blue))
         .viewport(Viewport::new((32, 32)))
         .fonts(&fonts)
@@ -1187,7 +1131,7 @@ mod tests {
     });
     let fonts = Fonts::default();
     let svg = render(
-      SvgOptions::builder()
+      RenderOptions::builder()
         .node(Node::container([image]))
         .viewport(Viewport::new((8, 8)))
         .fonts(&fonts)
@@ -1217,7 +1161,7 @@ mod tests {
     let fonts = Fonts::default();
     let render_both = |first: Node, second: Node| {
       render(
-        SvgOptions::builder()
+        RenderOptions::builder()
           .node(Node::container([first, second]).with_style(red.clone()))
           .viewport(Viewport::new((16, 8)))
           .fonts(&fonts)

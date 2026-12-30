@@ -1,5 +1,5 @@
 use takumi::{from_html, needs, prelude::*};
-use takumi_core::paint_tree::{PaintTreeOptions, paint_tree};
+use takumi_core::paint_tree::paint_tree;
 
 use crate::test_utils::CONTEXT;
 
@@ -180,7 +180,7 @@ fn the_paint_tree_lists_what_was_ignored() {
   )
   .unwrap();
   let tree = paint_tree(
-    PaintTreeOptions::builder()
+    RenderOptions::builder()
       .viewport(Viewport::new((200, 100)))
       .node(node)
       .fonts(&CONTEXT)

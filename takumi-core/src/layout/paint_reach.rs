@@ -361,7 +361,7 @@ mod tests {
 
   use super::PaintReach;
   use crate::{
-    context::BoxStyle,
+    context::{BoxStyle, RenderResources},
     layout::{node::Node, tree::RenderNode},
     resources::font::Fonts,
     style::{SizingContext, StyleSheet},
@@ -373,15 +373,15 @@ mod tests {
       ".block {{ display: block; height: 50px }} .child {{ {css} }}"
     ))
     .expect("stylesheet parses");
-    let context = BoxStyle::builder()
-      .fonts(Fonts::default().snapshot())
-      .sizing(
-        SizingContext::builder()
-          .viewport(Viewport::default())
-          .build(),
-      )
-      .stylesheet(Arc::new(stylesheet))
-      .build();
+    let context = BoxStyle::root(
+      RenderResources::builder()
+        .fonts(Fonts::default().snapshot())
+        .stylesheet(Arc::new(stylesheet))
+        .build(),
+      SizingContext::builder()
+        .viewport(Viewport::default())
+        .build(),
+    );
     let root = Node::container([
       Node::container(Vec::<Node>::new()).with_class_name("block"),
       Node::container(Vec::<Node>::new()).with_class_name("block child"),
