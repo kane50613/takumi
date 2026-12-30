@@ -8,7 +8,7 @@ use cssparser::Parser;
 use crate::{
   layout::node::{HtmlTag, ImageSourceInput, Node, NodeKind, image::size_attribute},
   resources::image_decoder::decodes_mime,
-  style::{FromCss, Length, MediaQueryList, SizingContext},
+  style::{FromCss, Length, MediaQueryList, SizingContext, values::number},
   viewport::Viewport,
 };
 
@@ -319,9 +319,8 @@ fn parse_density(value: &str) -> Option<f32> {
     return None;
   }
 
-  value
-    .parse::<f32>()
-    .ok()
+  number::parse(value)
+    .map(|density| density as f32)
     .filter(|density| density.is_finite() && *density >= 0.0)
 }
 

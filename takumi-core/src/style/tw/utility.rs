@@ -14,7 +14,7 @@ use crate::{
   sort_key::sort_by_key,
   style::{
     ColorInput, DeferredDeclaration, FromCssStr, ParseMode, ParsedDeclarations, PropertyId,
-    StyleDeclaration, StyleDeclarationBlock, TwVarRef,
+    StyleDeclaration, StyleDeclarationBlock, TwVarRef, values::number,
   },
 };
 
@@ -73,9 +73,9 @@ impl<'c> Modifier<'c> {
       };
     };
 
-    Some(match css.parse::<f64>() {
-      Ok(alpha) => format!("{}%", alpha * 100.0),
-      Err(_) => css.into_owned(),
+    Some(match number::parse(&css) {
+      Some(alpha) => format!("{}%", alpha * 100.0),
+      None => css.into_owned(),
     })
   }
 

@@ -2,7 +2,6 @@
 
 use std::{borrow::Cow, ops::Range};
 
-use indexmap::IndexSet;
 use takumi_core::{
   geometry::{PathCommand, Point},
   layout::inline::TextFragment,
@@ -15,6 +14,7 @@ use takumi_core::{
 #[cfg(feature = "images")]
 use crate::image::draw_blurred_silhouettes;
 use crate::{
+  interner::Interner,
   options::{PdfError, UncoveredText},
   paint::{fill_from_rgba, normalized, pdf_path},
   shadow::Band,
@@ -112,7 +112,7 @@ pub(crate) struct Uncovered {
   /// The standard that forbids [`UncoveredText::Placeholder`], if one applies.
   forbidden_by: Option<&'static str>,
   /// In the order the render met them.
-  characters: IndexSet<char>,
+  characters: Interner<char>,
 }
 
 impl Uncovered {
@@ -120,7 +120,7 @@ impl Uncovered {
     Self {
       policy,
       forbidden_by,
-      characters: IndexSet::new(),
+      characters: Interner::default(),
     }
   }
 
@@ -136,11 +136,12 @@ impl Uncovered {
   }
 
   pub(crate) fn into_error(self) -> Option<PdfError> {
-    if self.characters.is_empty() {
+    if self.characters.values().is_empty() {
       return None;
     }
     let named = self
       .characters
+      .values()
       .iter()
       .map(|&character| format!("{character} (U+{:04X})", character as u32))
       .collect::<Vec<_>>()

@@ -19,7 +19,7 @@ pub(crate) mod linear_gradient;
 pub mod math;
 pub(crate) mod math_expression;
 pub(crate) mod math_functions;
-pub(crate) mod number;
+pub mod number;
 pub(crate) mod parse;
 mod percentage_number;
 pub(crate) mod radial_gradient;
