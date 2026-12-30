@@ -116,7 +116,7 @@ impl TextFace {
   }
 
   pub(super) fn new(font: &SimpleFontData, metrics: RunMetrics) -> Self {
-    let typeface = &font.face.typeface;
+    let typeface = &font.typeface;
     let RunSynthesis { embolden, skew } = font.synthesis();
 
     Self {
@@ -134,7 +134,7 @@ impl TextFace {
 
   /// Whether runs of `font` with `metrics` draw in it.
   pub(super) fn draws(&self, font: &SimpleFontData, metrics: &RunMetrics) -> bool {
-    let typeface = &font.face.typeface;
+    let typeface = &font.typeface;
     let RunSynthesis { embolden, skew } = font.synthesis();
 
     self.font_id() == typeface.id

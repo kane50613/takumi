@@ -10,8 +10,7 @@ use crate::{
   fonts::{
     font::Font,
     font_description::{FontDescription, FontFallbackKey},
-    font_fallback_list::FontFallbackList,
-    font_fallback_map::FontFallbackMap,
+    font_fallback_list::{FontFallbackList, FontFallbackMap},
     simple_font_data::SimpleFontData,
   },
   form_control::Control,
