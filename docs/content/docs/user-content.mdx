@@ -185,19 +185,22 @@ import { renderProcess } from "./render-process.ts";
 const draw = renderProcess(new URL("./render-worker.ts", import.meta.url));
 
 createServer(async (request, response) => {
-  let html = "";
-  for await (const chunk of request.setEncoding("utf8")) {
-    html += chunk;
-    if (html.length > 100_000) {
-      response.writeHead(413).end();
-      return;
-    }
-  }
-
   try {
+    let html = "";
+    for await (const chunk of request.setEncoding("utf8")) {
+      html += chunk;
+      if (html.length > 100_000) {
+        response.writeHead(413).end();
+        return;
+      }
+    }
+
     const png = await draw(html);
     response.writeHead(200, { "content-type": "image/png" }).end(png);
   } catch (error) {
+    if (request.destroyed && !request.complete) {
+      return;
+    }
     console.error(error);
     response.writeHead(422).end("This document could not be drawn.");
   }
