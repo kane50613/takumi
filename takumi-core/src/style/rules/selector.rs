@@ -8,7 +8,11 @@ use selectors::parser::{
   SelectorImpl as SelectorImplTrait, SelectorList,
 };
 
-use crate::error::{StyleSheetParseError, StyleSheetParseErrorKind};
+use crate::{
+  diagnostics::{WarningKind, Warnings},
+  error::{StyleSheetParseError, StyleSheetParseErrorKind},
+  layout::node::MAXIMUM_DOM_TREE_DEPTH,
+};
 
 /// What a selector's allocation holds in front of its components: a count of owners, its
 /// specificity and flags, and its length.
@@ -373,6 +377,68 @@ impl<'i> selectors::Parser<'i> for TakumiSelectorParser {
     while arguments.next_including_whitespace_and_comments().is_ok() {}
     Ok(PseudoElement::Other(Ident::from(name)))
   }
+}
+
+/// Parses the whole list before applying the matching limit to individual selectors.
+pub(super) fn parse_selectors<'i>(
+  input: &mut Parser<'i>,
+  relative: ParseRelative,
+) -> Result<SelectorList<SelectorImpl>, ParseError<StyleSheetParseError>> {
+  SelectorList::parse(&TakumiSelectorParser, input, relative)
+}
+
+/// Every combinator counts, also a step to a sibling on the same level.
+pub(super) fn check_combinators(
+  selectors: SelectorList<SelectorImpl>,
+  warnings: &Warnings,
+) -> Result<SelectorList<SelectorImpl>, ParseError<StyleSheetParseError>> {
+  let fits =
+    |selector: &Selector<SelectorImpl>| count_combinators(selector) <= MAXIMUM_DOM_TREE_DEPTH;
+  let list = selectors.slice();
+  let Some(first) = list.iter().position(|selector| !fits(selector)) else {
+    return Ok(selectors);
+  };
+
+  let message = format!("Skipped a selector with more than {MAXIMUM_DOM_TREE_DEPTH} combinators.");
+  warnings.push(WarningKind::UnsupportedValue { message });
+  let mut kept = list[..first].to_vec();
+  kept.extend(
+    list[first + 1..]
+      .iter()
+      .filter(|selector| fits(selector))
+      .cloned(),
+  );
+  if kept.is_empty() {
+    return Err(ParseError::custom(
+      StyleSheetParseErrorKind::InvalidStyleSheet("selector exceeds the matching limit".to_owned()),
+    ));
+  }
+  Ok(SelectorList::from_iter(kept.into_iter()))
+}
+
+/// The combinators `selector` holds, those inside its `:is()`, `:where()`, `:not()`, `:has()`, and
+/// `:nth-child(of)` included, along its deepest branch.
+pub(crate) fn count_combinators(selector: &Selector<SelectorImpl>) -> usize {
+  let nested = |selectors: &[Selector<SelectorImpl>]| {
+    selectors.iter().map(count_combinators).max().unwrap_or(0)
+  };
+
+  selector
+    .iter_raw_match_order()
+    .map(|component| match component {
+      Component::Combinator(_) => 1,
+      Component::Is(list) | Component::Where(list) | Component::Negation(list) => {
+        nested(list.slice())
+      }
+      Component::NthOf(nth) => nested(nth.selectors()),
+      Component::Has(relatives) => relatives
+        .iter()
+        .map(|relative| count_combinators(&relative.selector))
+        .max()
+        .unwrap_or(0),
+      _ => 0,
+    })
+    .sum()
 }
 
 /// The most simple selectors and combinators one selector of a nested rule has once expanded.

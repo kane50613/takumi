@@ -2,4 +2,4 @@
 MACOSX_DEPLOYMENT_TARGET = "10.13"
 
 [target.wasm32-unknown-unknown]
-rustflags = ["-C", "target-feature=+simd128"]
+rustflags = ["-C", "target-feature=+simd128", "-C", "link-arg=-zstack-size=4194304"]

@@ -544,9 +544,7 @@ impl Run<'_> {
       Kind::Tile { .. } => return self.tile(next()?),
       // `SVGFEImage` in `core/svg/graphics/filters/svg_fe_image.cc`.
       Kind::Image(ops) => {
-        let mut pixmap = self.blank()?;
-
-        draw_svg(
+        let pixmap = draw_svg(
           ops,
           Affine {
             a: scale.x,
@@ -556,9 +554,10 @@ impl Run<'_> {
             x: subregion.left as f32,
             y: subregion.top as f32,
           },
-          &mut pixmap.as_mut(),
+          self.blank()?,
           self.room,
-        );
+        )?;
+
         return Some(Image::new(pixmap, ColorSpace::Srgb));
       }
       // `FEComponentTransfer` in `fe_component_transfer.cc`.

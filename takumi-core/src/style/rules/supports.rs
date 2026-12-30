@@ -41,7 +41,7 @@ fn parse_supports_not<'i>(
     .try_parse(|input| input.expect_ident_matching("not"))
     .is_ok()
   {
-    return Ok(!parse_supports_not(input)?);
+    return Ok(!parse_supports_in_parens(input)?);
   }
 
   parse_supports_in_parens(input)

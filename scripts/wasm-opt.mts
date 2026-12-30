@@ -18,9 +18,11 @@ if (build) {
   extraFlags.shift();
   // RUSTFLAGS overrides the target's SIMD setting. The LLVM flag turns a
   // copy of a known length into one `memory.copy` instead of a run of loads and stores.
+  // The stack holds a tree of the deepest nesting `MAXIMUM_DOM_TREE_DEPTH` allows.
   const flags = [
     process.env.RUSTFLAGS,
     "-Ctarget-feature=+simd128",
+    "-Clink-arg=-zstack-size=4194304",
     "-Cllvm-args=-max-store-memcpy=1",
   ];
   await $`wasm-pack build --no-pack --release --out-dir pkg --target web -- --locked --config ../scripts/wasm-release.toml`.env(
@@ -34,7 +36,7 @@ const optimize = [
   "-Oz",
   "--converge",
   "--code-folding",
-  // The stack grows down from 1 MiB with the data above it, so only a stack within 1 KiB of
+  // The stack grows down from 4 MiB with the data above it, so only a stack within 1 KiB of
   // overflowing reaches the low memory this lets binaryen assume is unused.
   "--low-memory-unused",
   // A large function put into its only caller compresses worse than one beside its like.

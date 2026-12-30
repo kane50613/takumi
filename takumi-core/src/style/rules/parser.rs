@@ -30,7 +30,8 @@ use crate::{
       preflight::tailwind_entry_preflight,
       property_rule::{PropertyRule, parse_property_rule},
       selector::{
-        SelectorImpl, TakumiSelectorParser, expand_nested_selector, scope_root_selectors,
+        SelectorImpl, TakumiSelectorParser, check_combinators, expand_nested_selector,
+        parse_selectors, scope_root_selectors,
       },
       stylesheet::{STYLE_OWNER_RULE, Scope, StyleRule},
       supports::parse_supports_condition,
@@ -235,7 +236,7 @@ impl<'i> QualifiedRuleParser<'i> for NestedStyleRuleParser<'_> {
       ParseRelative::ForNesting
     };
 
-    SelectorList::parse(&TakumiSelectorParser, input, relative)
+    parse_selectors(input, relative)
   }
 
   fn parse_block(
@@ -564,6 +565,7 @@ impl NestingContext<'_> {
     selectors: SelectorList<SelectorImpl>,
     input: &mut Parser<'i>,
   ) -> Result<StyleSheetFragment, ParseError<StyleSheetParseError>> {
+    let selectors = check_combinators(selectors, self.warnings)?;
     self.parse_nested_body(&selectors, input, true)
   }
 
@@ -695,9 +697,10 @@ impl NestingContext<'_> {
           (Some(start), Some(parent)) => Some(expand_nested_selector(&start, parent)?),
           (start, _) => start,
         };
+        let check = |selectors| check_combinators(selectors, self.warnings);
         let scope = Arc::new(Scope {
-          start,
-          end: scope.end,
+          start: start.map(check).transpose()?,
+          end: scope.end.map(check).transpose()?,
           owner,
           parent: self.scope.cloned(),
         });
@@ -957,7 +960,7 @@ impl<'i> QualifiedRuleParser<'i> for NestingContext<'_> {
     &mut self,
     input: &mut Parser<'i>,
   ) -> Result<Self::Prelude, ParseError<Self::Error>> {
-    SelectorList::parse(&TakumiSelectorParser, input, self.relative())
+    parse_selectors(input, self.relative())
   }
 
   fn parse_block(

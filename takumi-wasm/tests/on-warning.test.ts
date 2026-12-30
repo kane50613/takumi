@@ -10,6 +10,19 @@ testWarnings((source, options) => renderer.render(source, { ...size, ...options 
 
 testRasterWarnings<PreparedSource>(renderer);
 
+test("reports a selector over the matching limit and applies the rest of the list", async () => {
+  const messages: string[] = [];
+  const pixels = await renderer.render('<div class="title"></div>', {
+    ...size,
+    format: "raw",
+    css: [`.title, ${"li + ".repeat(193)}li { background: red; width: 24px; height: 24px }`],
+    onWarning: ({ message }) => messages.push(message),
+  });
+
+  expect(messages.filter((message) => message.includes("combinators"))).toHaveLength(1);
+  expect(pixels.subarray(0, 4)).toEqual(new Uint8Array([255, 0, 0, 255]));
+});
+
 test("a wasm trap during a read leaves no receiver for the next call", async () => {
   // (module (func (export "trap") unreachable))
   const module = new WebAssembly.Module(
