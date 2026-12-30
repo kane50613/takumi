@@ -350,14 +350,35 @@ fn decode_data(url: &Url) -> Result<Vec<u8>, Failure> {
     .map_err(|_| Failure::InvalidData)
 }
 
-/// `path` made absolute against the working directory, with `.` and `..` resolved by name.
+/// `path` made absolute against the working directory, without `.` and `..`.
 pub(crate) fn absolute_path(path: &Path) -> io::Result<PathBuf> {
-  lexical(&path::absolute(path)?).ok_or_else(|| {
+  lexical(&resolve_parents(&path::absolute(path)?)?).ok_or_else(|| {
     io::Error::new(
       io::ErrorKind::InvalidInput,
       "names another machine or a device, which takumi does not read",
     )
   })
+}
+
+/// `path` with everything up to its last `..` resolved as Unix does, which follows a symlink before
+/// it steps to the parent. Windows steps up by name, as [`lexical`] does.
+fn resolve_parents(path: &Path) -> io::Result<PathBuf> {
+  let components: Vec<_> = path.components().collect();
+  let last_parent = components
+    .iter()
+    .rposition(|component| *component == Component::ParentDir);
+
+  match last_parent {
+    Some(last) if cfg!(unix) => {
+      let (parents, rest) = components.split_at(last + 1);
+      let mut resolved = fs::canonicalize(parents.iter().collect::<PathBuf>())?;
+
+      resolved.extend(rest);
+
+      Ok(resolved)
+    }
+    _ => Ok(path.to_path_buf()),
+  }
 }
 
 /// `path` with `.` and `..` resolved by name alone, none when it names another machine or a
@@ -502,6 +523,25 @@ mod tests {
   }
 
   #[cfg(unix)]
+  #[cfg(unix)]
+  #[test]
+  fn a_parent_of_a_symlink_is_the_parent_of_its_target() {
+    let root = temp_dir("symlink-parent");
+    let leaf = root.join("site/deep/leaf");
+    let link = root.join("site/link");
+
+    fs::create_dir_all(&leaf).unwrap();
+    fs::remove_file(&link).ok();
+    std::os::unix::fs::symlink("deep/leaf", &link).unwrap();
+
+    assert_eq!(
+      absolute_path(&link.join("../../note.html")).unwrap(),
+      fs::canonicalize(root.join("site"))
+        .unwrap()
+        .join("note.html")
+    );
+  }
+
   #[test]
   fn a_symlink_granted_inside_another_grant_reads_through_its_own_grant() {
     let outer = temp_dir("nested-grant-outer");
