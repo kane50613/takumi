@@ -18,10 +18,10 @@ use crate::layout::{
 use crate::{
   geometry::{Point, Rect, Size},
   layout::{
+    alignment::{Alignment, Edge},
     constraint_space::{AutoSizeBehavior, CacheSlot, ConstraintSpace},
     layout_result::{
-      FragmentContent, LayoutResult, LogicalAlignmentDirection, OutOfFlowCandidate, PlacedChild,
-      StaticEdge, StaticPosition,
+      FragmentContent, LayoutResult, OutOfFlowCandidate, PlacedChild, StaticPosition,
     },
     layout_style::{LayoutLength, LayoutStyle},
     length_utils::{LengthResolver, ReplacedSizeMode},
@@ -188,27 +188,6 @@ struct OutOfFlowOffset {
   initial_layout_result: Option<Rc<LayoutResult>>,
 }
 
-/// Blink's `GetAlignmentInsetBias` for `justify-self` or `align-self`, and whether it is `safe`.
-fn inset_bias(alignment: AlignItems) -> (StaticEdge, bool) {
-  match alignment {
-    AlignItems::Normal
-    | AlignItems::Start
-    | AlignItems::FlexStart
-    | AlignItems::SelfStart
-    | AlignItems::Baseline
-    | AlignItems::Stretch => (StaticEdge::Start, false),
-    AlignItems::Center => (StaticEdge::Center, false),
-    AlignItems::End | AlignItems::FlexEnd | AlignItems::SelfEnd => (StaticEdge::End, false),
-    AlignItems::SafeStart | AlignItems::SafeFlexStart | AlignItems::SafeSelfStart => {
-      (StaticEdge::Start, true)
-    }
-    AlignItems::SafeCenter => (StaticEdge::Center, true),
-    AlignItems::SafeEnd | AlignItems::SafeFlexEnd | AlignItems::SafeSelfEnd => {
-      (StaticEdge::End, true)
-    }
-  }
-}
-
 fn resolve_unless_auto(length: &LayoutLength, basis: LayoutUnit) -> Option<LayoutUnit> {
   (!length.is_auto()).then(|| length.resolve_or_zero(Some(basis)))
 }
@@ -220,10 +199,8 @@ struct Imcb {
   end: LayoutUnit,
   has_auto_inset: bool,
   alignment: AlignItems,
-  /// Which edge stays put as the box takes less or more than the space.
-  bias: StaticEdge,
-  /// Whether a box that overflows stays at the start edge.
-  is_safe: bool,
+  /// Blink's `InsetBias`: which edge stays put as the box takes less or more than the space.
+  bias: Alignment,
 }
 
 impl Imcb {
@@ -232,7 +209,7 @@ impl Imcb {
   fn new(
     available_size: LayoutUnit,
     (inset_start, inset_end): (&LayoutLength, &LayoutLength),
-    (static_offset, static_edge): (LayoutUnit, StaticEdge),
+    (static_offset, static_edge): (LayoutUnit, Edge),
     (alignment, static_alignment): (AlignItems, AlignItems),
     is_table: bool,
   ) -> Self {
@@ -241,22 +218,27 @@ impl Imcb {
       resolve_unless_auto(inset_start, available_size),
       resolve_unless_auto(inset_end, available_size),
     );
-    let (start, end, (bias, is_safe)) = match insets {
-      (Some(start), Some(end)) => (start, end, inset_bias(alignment)),
-      (Some(start), None) => (start, zero, (StaticEdge::Start, false)),
-      (None, Some(end)) => (zero, end, (StaticEdge::End, false)),
+    let (start, end, bias) = match insets {
+      (Some(start), Some(end)) => (start, end, alignment.alignment(false)),
+      (Some(start), None) => (start, zero, Alignment::default()),
+      (None, Some(end)) => (zero, end, AlignItems::End.alignment(false)),
       (None, None) => {
         let (start, end) = match static_edge {
-          StaticEdge::Start => (static_offset, zero),
-          StaticEdge::Center => {
+          Edge::Start => (static_offset, zero),
+          Edge::Center => {
             let half_size = static_offset.min(static_end);
 
             (static_offset - half_size, static_end - half_size)
           }
-          StaticEdge::End => (zero, static_end),
+          Edge::End => (zero, static_end),
         };
 
-        (start, end, (static_edge, inset_bias(static_alignment).1))
+        let bias = Alignment {
+          edge: static_edge,
+          ..static_alignment.alignment(false)
+        };
+
+        (start, end, bias)
       }
     };
     let has_auto_inset = insets.0.is_none() || insets.1.is_none();
@@ -267,12 +249,11 @@ impl Imcb {
       has_auto_inset,
       alignment,
       bias,
-      is_safe,
     };
     let resize_bias = if has_auto_inset {
-      bias
+      bias.edge
     } else {
-      StaticEdge::Start
+      Edge::Start
     };
 
     if imcb.size() < zero {
@@ -290,11 +271,11 @@ impl Imcb {
   }
 
   /// Blink's `ResizeIMCBInOneAxis`: moves the edges in by `amount`, all but the one `bias` holds.
-  fn resize(&mut self, bias: StaticEdge, amount: LayoutUnit) {
+  fn resize(&mut self, bias: Edge, amount: LayoutUnit) {
     match bias {
-      StaticEdge::Start => self.end += amount,
-      StaticEdge::End => self.start += amount,
-      StaticEdge::Center => {
+      Edge::Start => self.end += amount,
+      Edge::End => self.start += amount,
+      Edge::Center => {
         self.start += amount / 2;
         self.end += amount / 2;
       }
@@ -333,10 +314,10 @@ impl Imcb {
           (None, None) => free_space / 2,
         };
     }
-    if free_space >= zero || !self.is_safe {
+    if free_space >= zero || !self.bias.is_safe {
       let (imcb_start, imcb_end) = (self.start, self.end);
 
-      self.resize(self.bias, free_space);
+      self.resize(self.bias.edge, free_space);
       // The default overflow alignment shifts the box back inside the containing block.
       if free_space < zero && !self.has_auto_inset && self.alignment != AlignItems::Normal {
         self.start += (self.end - imcb_end.min(zero)).min(zero);
@@ -612,30 +593,25 @@ impl<'r> LayoutTree<'r> {
       offset: candidate.static_position.offset - containing_block.origin,
       ..candidate.static_position
     }
-    .to_logical(direction, width);
+    .converted(direction, width);
     let alignments = (style.justify_self, style.align_self);
     let (justify, align) = alignments;
-    let (static_justify, static_align) = match static_position.align_self_direction {
-      LogicalAlignmentDirection::Block => alignments,
-      LogicalAlignmentDirection::Inline => (align, justify),
+    let (static_justify, static_align) = if static_position.swaps_alignments {
+      (align, justify)
+    } else {
+      alignments
     };
     let inline_imcb = Imcb::new(
       width,
       direction.inline_sides(&style.inset.left, &style.inset.right),
-      (
-        static_position.offset.inline_offset,
-        static_position.inline_edge,
-      ),
+      (static_position.offset.x, static_position.inline_edge),
       (justify, static_justify),
       is_table,
     );
     let block_imcb = Imcb::new(
       height,
       (&style.inset.top, &style.inset.bottom),
-      (
-        static_position.offset.block_offset,
-        static_position.block_edge,
-      ),
+      (static_position.offset.y, static_position.block_edge),
       (align, static_align),
       is_table,
     );

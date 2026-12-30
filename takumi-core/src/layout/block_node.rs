@@ -9,9 +9,9 @@ use crate::{
   form_control::is_drop_down_select,
   geometry::{AvailableSpace, ComputedLayout, Point, Size},
   layout::{
+    alignment::Alignment,
     block::{BlockLayoutAlgorithm, block_min_max_sizes},
     constraint_space::{AutoSizeBehavior, CacheSlot, ConstraintSpace},
-    content_alignment::BlockContentAlignment,
     flex::FlexLayoutAlgorithm,
     fragmentation_layout_input::FragmentationLayoutInput,
     frame::LayoutFrame,
@@ -22,8 +22,7 @@ use crate::{
     },
     layout_cache::MinMaxKey,
     layout_result::{
-      FragmentContent, HorizontalEdge, LayoutResult, LayoutStatus, OutOfFlowCandidate, PlacedChild,
-      StaticPosition, VerticalEdge,
+      FragmentContent, LayoutResult, LayoutStatus, OutOfFlowCandidate, PlacedChild, StaticPosition,
     },
     layout_style::LayoutLength,
     length_utils::{LengthResolver, NaturalSize, ReplacedSizeMode, default_natural_size},
@@ -217,8 +216,7 @@ impl<'r> LayoutTree<'r> {
     );
 
     !space.is_table_cell
-      || BlockContentAlignment::for_table_cell(&render_node.context.style)
-        != BlockContentAlignment::Baseline
+      || Alignment::of_table_cell_content(&render_node.context.style).is_some()
       || baseline == cached_baseline
       || (cached_baseline.is_none() && baseline.is_some() && baseline == result.first_baseline)
   }
@@ -846,23 +844,17 @@ impl<'r> LayoutTree<'r> {
     for (&child, &position) in boxes.iter().zip(&geometry.out_of_flow) {
       // A box on the lines of another fragment is that fragment's to place; one on no line goes
       // where the content starts.
-      let Some(position) = position.or(holds_every_line.then(Default::default)) else {
+      let Some(position) = position.or(holds_every_line.then(StaticPosition::default)) else {
         continue;
       };
       let candidate = OutOfFlowCandidate::new(
         child,
         StaticPosition {
           offset: Point::new(
-            LayoutUnit::from_float(content.x + position.point.x),
-            LayoutUnit::from_float(content.y + position.point.y),
+            LayoutUnit::from_float(content.x + position.offset.x.to_float()),
+            LayoutUnit::from_float(content.y + position.offset.y.to_float()),
           ),
-          horizontal_edge: if position.from_end {
-            HorizontalEdge::Right
-          } else {
-            HorizontalEdge::Left
-          },
-          vertical_edge: VerticalEdge::Top,
-          ..StaticPosition::default()
+          ..position
         },
       );
       let container = self
