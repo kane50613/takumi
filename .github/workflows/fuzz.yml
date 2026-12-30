@@ -24,7 +24,7 @@ concurrency:
 
 jobs:
   check:
-    name: Check fuzz targets
+    name: Build fuzz targets
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -34,11 +34,10 @@ jobs:
       - name: Setup Rust
         uses: ./.github/actions/setup-rust
         with:
-          # The toolchain the wasm builds pin, since `cargo fuzz` needs a nightly.
-          toolchain: nightly-2026-12-25
           binstall: cargo-fuzz
           cache: true
 
-      # The binstalled `cargo fuzz` defaults to musl, whose static libc AddressSanitizer refuses.
-      - name: Check
-        run: cargo fuzz check --fuzz-dir fuzz --target x86_64-unknown-linux-gnu
+      - name: Build as OSS-Fuzz does
+        run: |
+          mkdir "$RUNNER_TEMP/out"
+          OUT="$RUNNER_TEMP/out" fuzz/oss-fuzz.sh
