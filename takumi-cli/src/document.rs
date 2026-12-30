@@ -6,10 +6,11 @@ use std::{collections::HashMap, error::Error, path::PathBuf, sync::Arc};
 use takumi::{
   parse_html,
   prelude::{
-    FontSource, Fonts, FromHtmlOptions, ImageSource, ImageSourceInput, Lang, Node, NodeKind,
-    ParsedHtml, RenderOptions, StyleSheet, Viewport,
+    FontSource, Fonts, FromHtmlOptions, ImageCacheMode, ImageSource, ImageSourceInput, Lang, Node,
+    NodeKind, ParsedHtml, RenderOptions, StyleSheet, Viewport,
   },
 };
+use takumi_core::Cache;
 use url::Url;
 
 use crate::{
@@ -318,7 +319,8 @@ impl ImageCache {
         let Some(bytes) = read_or_skip(&url, sandbox, warnings)? else {
           return Ok(());
         };
-        let image = match ImageSource::from_bytes(&bytes) {
+        // Kept encoded, so a bitmap decodes at the size it is drawn.
+        let image = match Cache::shared().decode_image(&bytes, ImageCacheMode::Auto) {
           Ok(image) => image,
           Err(error) => {
             warnings.push(format!("{url} could not be decoded: {error}"));

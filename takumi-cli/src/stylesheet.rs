@@ -1,7 +1,7 @@
 //! Loads the CSS a document links: each sheet's relative `url()`s resolved against the sheet
 //! itself, and its `@import` rules replaced by the sheets they import.
 
-use std::fmt::Write;
+use std::{collections::HashSet, fmt::Write};
 
 use cssparser::{
   Delimiter, EncodingSupport, ParseError, Parser, ToCss, Token, serialize_string,
@@ -32,6 +32,8 @@ pub(crate) struct LoadReport {
 pub(crate) struct StyleSheetLoader<'s> {
   sandbox: &'s mut Sandbox,
   report: LoadReport,
+  /// The addresses `report` already names as skipped, since sheets may import one again and again.
+  skipped: HashSet<Url>,
   /// Whether a read that [fails the render](ResourceError::fails_render) fails the load, rather
   /// than being skipped and reported as `--list-resources` wants.
   strict: bool,
@@ -43,6 +45,7 @@ impl<'s> StyleSheetLoader<'s> {
     Self {
       sandbox,
       report: LoadReport::default(),
+      skipped: HashSet::new(),
       strict: true,
     }
   }
@@ -75,6 +78,13 @@ impl<'s> StyleSheetLoader<'s> {
     self.rewrite_nested(css, base, UTF_8, &mut Vec::new())
   }
 
+  /// Reports a sheet that does not load, once for its address.
+  fn skip(&mut self, error: ResourceError) {
+    if self.skipped.insert(error.url.clone()) {
+      self.report.skipped.push(error);
+    }
+  }
+
   /// Loads the sheet at `url`, decoded in `environment` when it declares no encoding, as the
   /// encoding of the document or sheet that refers to it.
   fn load_nested(
@@ -93,7 +103,7 @@ impl<'s> StyleSheetLoader<'s> {
     }
 
     if importing.len() >= MAX_IMPORT_DEPTH {
-      self.report.skipped.push(ResourceError {
+      self.skip(ResourceError {
         url: url.clone(),
         reason: Failure::ImportTooDeep,
       });
@@ -104,7 +114,7 @@ impl<'s> StyleSheetLoader<'s> {
       Ok(bytes) => bytes,
       Err(error) if self.strict && error.fails_render() => return Err(error),
       Err(error) => {
-        self.report.skipped.push(error);
+        self.skip(error);
         return Ok(None);
       }
     };

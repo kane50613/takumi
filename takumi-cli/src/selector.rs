@@ -88,9 +88,15 @@ impl ElementSelector {
 
   /// The part of `bitmap` the first matching element in `document` covers, or why there is none.
   pub(crate) fn crop(&self, document: &PaintDocument, bitmap: &Bitmap) -> Result<Bitmap, String> {
-    let Some(path) = document
-      .nodes
-      .iter()
+    // Every element with a box has a node of its own beside its text, whose bounds are those of the
+    // block it is laid out in.
+    let boxes = || {
+      document
+        .nodes
+        .iter()
+        .filter(|node| !matches!(node.kind, NodeKind::Text { .. }))
+    };
+    let Some(path) = boxes()
       .filter_map(|node| node.element.as_ref())
       .filter(|element| self.matches(element))
       .map(|element| &element.path)
@@ -104,9 +110,7 @@ impl ElementSelector {
         format!("no element matches `--selector {self}`.")
       });
     };
-    let (left, top, right, bottom) = document
-      .nodes
-      .iter()
+    let (left, top, right, bottom) = boxes()
       .filter(|node| {
         node
           .element
