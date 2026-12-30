@@ -2,7 +2,7 @@ FROM rust:1-bookworm
 
 # Bun installs, builds and tests the JavaScript packages. Node.js is what most users run them in.
 COPY --from=oven/bun:1.5-debian /usr/local/bin/bun /usr/local/bin/
-COPY --from=node:24-bookworm-slim /usr/local/bin/node /usr/local/bin/
+COPY --from=node:26-bookworm-slim /usr/local/bin/node /usr/local/bin/
 
 # An optimized build that keeps overflow checks and debug assertions, with line numbers in backtraces.
 ENV DEBIAN_FRONTEND=noninteractive \
