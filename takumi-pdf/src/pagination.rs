@@ -368,7 +368,6 @@ impl Paginated {
 mod tests {
   use takumi_core::{
     Fonts, RenderOptions,
-    diagnostics::Warnings,
     html::{FromHtmlOptions, from_html},
     scene::PagedScene,
   };
@@ -380,13 +379,12 @@ mod tests {
     test_support::{fixture, fonts, per_kind, uniform_pages},
   };
 
-  fn tree_inputs<'g>(fonts: &'g Fonts, warnings: &'g Warnings) -> TreeInputs<'g> {
+  fn tree_inputs<'g>(fonts: &'g Fonts) -> TreeInputs<'g> {
     TreeInputs {
       document: RenderOptions::builder()
         .fonts(fonts)
         .node(Node::default())
         .build(),
-      warnings,
     }
   }
 
@@ -483,8 +481,7 @@ mod tests {
   #[test]
   fn page_summaries_add_up_to_the_summary_of_the_whole_scene() {
     let fonts = fonts();
-    let warnings = Warnings::empty();
-    let inputs = tree_inputs(&fonts, &warnings);
+    let inputs = tree_inputs(&fonts);
     let mut documents = synthetic_documents();
 
     for name in [
@@ -543,8 +540,7 @@ mod tests {
   #[test]
   fn first_left_and_right_frames_size_their_own_pages() {
     let fonts = fonts();
-    let warnings = Warnings::empty();
-    let inputs = tree_inputs(&fonts, &warnings);
+    let inputs = tree_inputs(&fonts);
     let frame = |height| {
       PageFrame::resolve(
         &PageOptions {

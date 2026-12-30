@@ -42,7 +42,6 @@ fn main() -> Result<(), Box<dyn Error>> {
       )
       .page(PageOptions::A4)
       .build(),
-    &warnings,
   )?;
 
   fs::write("invoice.pdf", pdf)?;

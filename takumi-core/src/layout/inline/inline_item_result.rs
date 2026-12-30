@@ -15,10 +15,7 @@ use crate::{
   fonts::{
     font::Font,
     font_height::FontHeight,
-    shaping::{
-      harfbuzz_shaper::HarfBuzzShaper, shape_result::ShapeResult,
-      shape_result_view::ShapeResultView,
-    },
+    shaping::{harfbuzz_shaper::HarfBuzzShaper, shape_result::ShapeResult},
   },
   geometry::Rect,
   layout::{
@@ -188,7 +185,7 @@ pub(crate) struct InlineItemResult<'a, 'c> {
   pub(crate) style: BreakTokenStyle,
   pub(crate) inline_size: LayoutUnit,
   pub(crate) spacing_before: LayoutUnit,
-  pub(crate) shape_result: Option<Rc<ShapeResultView>>,
+  pub(crate) shape_result: Option<Rc<ShapeResult>>,
   pub(crate) hyphen: Option<HyphenResult>,
   pub(crate) text_fit_scale: Option<TextFitScale>,
   pub(crate) layout_result: Option<LayoutResult>,

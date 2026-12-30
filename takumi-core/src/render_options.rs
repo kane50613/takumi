@@ -78,6 +78,9 @@ pub struct RenderOptions<'g> {
   /// their own `lang`. Drives locale-aware shaping and line-breaking.
   #[builder(default)]
   pub lang: Option<Lang>,
+  /// What the render warns of. Clones of the options share the list.
+  #[builder(default, setter(skip))]
+  pub warnings: Warnings,
 }
 
 impl<'g> RenderOptions<'g> {
@@ -88,10 +91,11 @@ impl<'g> RenderOptions<'g> {
 
   /// The style a tree laid out in `viewport` under these options inherits from.
   #[doc(hidden)]
-  pub fn root_style(&self, viewport: Viewport, warnings: &Warnings) -> BoxStyle {
+  pub fn root_style(&self, viewport: Viewport) -> BoxStyle {
+    self.warnings.replay(self.stylesheet.warnings());
     BoxStyle::root(
       RenderResources::builder()
-        .warnings(warnings.clone())
+        .warnings(self.warnings.clone())
         .fonts(
           self
             .fonts
@@ -112,7 +116,7 @@ impl<'g> RenderOptions<'g> {
 
   /// The styled tree of the node.
   #[doc(hidden)]
-  pub fn into_render_tree(self, warnings: &Warnings) -> Boxes {
-    Boxes::from_node(&self.root_style(self.viewport, warnings), self.node)
+  pub fn into_render_tree(self) -> Boxes {
+    Boxes::from_node(&self.root_style(self.viewport), self.node)
   }
 }

@@ -111,9 +111,7 @@ fn render_background(
     .images(HashMap::from([(Arc::from(BITMAP_URL), source)]))
     .build();
 
-  render(options, &takumi_core::diagnostics::Warnings::empty())
-    .expect("render background")
-    .into_raw()
+  render(options).expect("render background").into_raw()
 }
 
 /// A background drawn at the source's own size is a copy of the source, so every
@@ -148,7 +146,7 @@ fn render_gradient(css: &str, viewport: (u32, u32)) -> Vec<[u8; 4]> {
     .node(node)
     .build();
 
-  render(options, &takumi_core::diagnostics::Warnings::empty())
+  render(options)
     .expect("render gradient")
     .into_raw()
     .as_chunks()
@@ -277,9 +275,7 @@ fn an_opaque_gradient_mask_larger_than_a_raster_keeps_the_box() {
     .viewport(Viewport::new((64, 64)))
     .node(node)
     .build();
-  let pixels = render(options, &takumi_core::diagnostics::Warnings::empty())
-    .expect("render masked box")
-    .into_raw();
+  let pixels = render(options).expect("render masked box").into_raw();
 
   assert!(
     pixels
@@ -327,7 +323,7 @@ fn a_blended_background_starts_inside_the_padding() {
     .viewport(Viewport::new((8, 4)))
     .node(node)
     .build();
-  let image = render(options, &takumi_core::diagnostics::Warnings::empty()).unwrap();
+  let image = render(options).unwrap();
   let pixels = image.into_raw();
   assert_eq!(pixels.len(), 8 * 4 * 4);
   for row in pixels.as_chunks::<32>().0 {

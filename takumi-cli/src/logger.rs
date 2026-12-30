@@ -13,7 +13,10 @@ use std::{
 };
 
 use log::{Level, LevelFilter, Log, Metadata, Record, SetLoggerError};
-use takumi_core::diagnostics::{WarningKind, Warnings};
+use takumi_core::{
+  RenderOptions,
+  diagnostics::{WarningKind, Warnings},
+};
 
 /// The prefix of every target takumi logs under, which the stage name follows.
 const TARGET_PREFIX: &str = "takumi::";
@@ -101,18 +104,28 @@ impl Logger {
   }
 }
 
-/// Report the warnings of one backend call. The loader handles missing files,
-/// and listing resources probes fonts that have yet to load.
-pub(crate) fn report<T>(call: impl FnOnce(&Warnings) -> T) -> T {
-  let (result, warnings) = Warnings::collect(call);
-  for warning in warnings {
+/// Runs one backend call and reports what it warned of.
+pub(crate) fn report<'g, T>(
+  options: RenderOptions<'g>,
+  call: impl FnOnce(RenderOptions<'g>) -> T,
+) -> T {
+  let warnings = options.warnings.clone();
+  let result = call(options);
+
+  print(&warnings);
+  result
+}
+
+/// Reports `warnings`. The loader handles missing files, and listing resources probes fonts that
+/// have yet to load.
+pub(crate) fn print(warnings: &Warnings) {
+  for warning in warnings.take() {
     match warning.kind() {
       WarningKind::MissingImage { .. } => continue,
       WarningKind::UnresolvedFontFamily { .. } if LISTING.load(Ordering::Relaxed) => continue,
       _ => log::warn!(target: "takumi::render", "{warning}"),
     }
   }
-  result
 }
 
 impl Log for Logger {

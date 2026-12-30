@@ -782,7 +782,6 @@ mod tests {
         .node(node)
         .fonts(&fonts)
         .build(),
-      &takumi_core::diagnostics::Warnings::empty(),
     )
     .unwrap();
   }
