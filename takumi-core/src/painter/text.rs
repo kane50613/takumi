@@ -14,7 +14,7 @@ use crate::{
   layout::{
     inline::{DecorationLine, ImageGlyph, InlineBackgroundFragment, TextFragment},
     list_marker::{DisclosureOrientation, SymbolMarker, SymbolShape},
-    tree::{BoxId, BoxRef},
+    tree::BoxRef,
   },
   shadow::SizedShadow,
   style::{Affine, BackgroundClip, Color, SpacePair},
@@ -190,15 +190,23 @@ impl LineItem {
 }
 
 impl PaintedInline<'_> {
-  /// The runs and span backgrounds of the block at `layout` that `keep` accepts, as a page keeps
-  /// the items it shows.
-  pub(super) fn all_lines(&self, keep: impl Fn(LineItem) -> bool) -> InlineLines<'_> {
+  /// Every run of the block, whichever layer paints it.
+  pub(super) fn all_lines(&self) -> InlineLines<'_> {
+    self.lines_of(self.items.runs(self.node, self.layout.location), |_| true)
+  }
+
+  /// `runs` and the span backgrounds of the box that `keep` accepts, as a page keeps the items it
+  /// shows.
+  pub(super) fn lines_of<'a>(
+    &'a self,
+    runs: impl Iterator<Item = TextFragment<'a>>,
+    keep: impl Fn(LineItem) -> bool,
+  ) -> InlineLines<'a> {
     let layout = self.layout;
+
     InlineLines {
       cache: self.node.context.resources.cache(),
-      runs: self
-        .items
-        .runs(self.node, layout.location)
+      runs: runs
         .filter(|run| LineItem::of_run(run, layout).is_none_or(&keep))
         .collect(),
       background_fragments: self
@@ -217,17 +225,6 @@ impl PaintedInline<'_> {
 }
 
 impl InlineLines<'_> {
-  /// The items whose nearest enclosing layer is the one being painted.
-  pub(crate) fn in_layer(mut self, block: BoxRef<'_>, layer: Option<BoxId>) -> Self {
-    self
-      .runs
-      .retain(|run| block.inline_layer(run.owner) == layer);
-    self
-      .background_fragments
-      .retain(|fragment| block.inline_layer(fragment.owner.id) == layer);
-    self
-  }
-
   /// The runs on these lines, in visual order.
   pub fn runs(&self) -> &[TextFragment<'_>] {
     &self.runs

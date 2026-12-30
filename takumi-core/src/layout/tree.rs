@@ -41,6 +41,8 @@ use crate::{
 };
 
 pub(crate) use boxes::BoxFlags;
+#[cfg(test)]
+pub(crate) use boxes::HOLDS_ASKED;
 pub use boxes::{BoxId, BoxRef, Boxes, LayoutBox, NodeOrigin};
 pub use draft::{BoxBuilder, DraftId};
 pub(in crate::layout) use results::LayoutResultNode;

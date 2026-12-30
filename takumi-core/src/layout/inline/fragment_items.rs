@@ -6,6 +6,8 @@ mod builder;
 
 pub(super) use builder::line_span_fragments;
 
+#[cfg(feature = "paint-tree")]
+use std::cell::OnceCell;
 use std::{
   cell::Ref,
   ops::{Deref, Range},
@@ -62,11 +64,18 @@ pub struct FragmentItems {
   /// How far its spans' decorations, shadows and strokes reach past the glyphs.
   pub(crate) span_ink_reach: f32,
   text_items: Vec<TextItem>,
+  /// The indices of `text_items`, grouped by the span whose layer paints each, the block's own
+  /// first, and in item order within a group.
+  layered_runs: Vec<usize>,
+  /// The baseline of each line its runs sit on, filled when first read.
+  #[cfg(feature = "paint-tree")]
+  run_baselines: OnceCell<Vec<f32>>,
   outline_rects: Vec<InlineOutlineRect>,
   /// Each block-in-inline, with where the outline phase paints its outline among the
   /// outline rects' elements.
   block_in_inline_outlines: Vec<(BoxId, OutlineOrder)>,
-  /// The line fragments of the spans that paint, grouped by span in line order.
+  /// The line fragments of the spans that paint, grouped by the span whose layer paints them,
+  /// the block's own first, then by span in line order.
   spans: Vec<SpanFragment>,
   layers: Vec<InlineLayerRect>,
   #[cfg(feature = "fragmentation")]
@@ -305,6 +314,7 @@ impl FragmentItems {
     self.text.shrink_to_fit();
     self.line_boxes.shrink_to_fit();
     self.text_items.shrink_to_fit();
+    self.layered_runs.shrink_to_fit();
     self.outline_rects.shrink_to_fit();
     self.block_in_inline_outlines.shrink_to_fit();
     self.spans.shrink_to_fit();
@@ -367,26 +377,21 @@ impl FragmentItems {
 
   #[cfg(feature = "paint-tree")]
   /// The baseline of each line its runs sit on, top first, below the content box's top.
-  pub(crate) fn run_baselines(&self) -> Vec<f32> {
-    let mut baselines: Vec<f32> = self.text_items.iter().map(|item| item.baseline).collect();
+  pub(crate) fn run_baselines(&self) -> &[f32] {
+    self.run_baselines.get_or_init(|| {
+      let mut baselines: Vec<f32> = self.text_items.iter().map(|item| item.baseline).collect();
 
-    sort_by(&mut baselines, f32::total_cmp);
-    baselines.dedup_by(|a, b| (*a - *b).abs() < 0.01);
-    baselines
+      sort_by(&mut baselines, f32::total_cmp);
+      baselines.dedup_by(|a, b| (*a - *b).abs() < 0.01);
+      baselines
+    })
   }
 
   /// The outline rects of the outlined elements on these lines whose outlines the layer of the
   /// span `layer` paints, or the block for `None`, grouped by element in the order Blink paints
   /// them.
   pub(crate) fn outline_rects_in(&self, layer: Option<BoxId>) -> &[InlineOutlineRect] {
-    let start = self
-      .outline_rects
-      .partition_point(|rect| rect.layer < layer);
-    let end = self
-      .outline_rects
-      .partition_point(|rect| rect.layer <= layer);
-
-    &self.outline_rects[start..end]
+    layer_group(&self.outline_rects, layer, |rect| rect.layer)
   }
 
   /// Each block-in-inline on these lines, with where Blink's outline phase paints its outline
@@ -407,10 +412,9 @@ impl FragmentItems {
     content: &OwnContent<'_>,
   ) -> impl Iterator<Item = (&str, Point<f32>, Size<f32>, LineItem)> {
     let (layer, offset) = content.layer_placement();
-    let start = self.named_rects.partition_point(|rect| rect.layer < layer);
-    self.named_rects[start..]
+
+    layer_group(&self.named_rects, layer, |rect| rect.layer)
       .iter()
-      .take_while(move |rect| rect.layer == layer)
       .map(move |rect| {
         (
           rect.id.as_ref(),
@@ -462,47 +466,82 @@ impl FragmentItems {
     runs
   }
 
-  pub(crate) fn validate_fonts(&self) -> Result<(), FontError> {
-    for item in &self.text_items {
+  /// The indices of the runs of `block`, whose content these are, that the layer of the span
+  /// `layer` paints, or the block for `None`.
+  fn runs_of_layer(&self, block: BoxRef<'_>, layer: Option<BoxId>) -> &[usize] {
+    layer_group(&self.layered_runs, layer, |&index| {
+      block.inline_layer(self.text_items[index].owner)
+    })
+  }
+
+  /// Fails when a run `layer` paints has a font that cannot be read.
+  pub(crate) fn validate_fonts(
+    &self,
+    block: BoxRef<'_>,
+    layer: Option<BoxId>,
+  ) -> Result<(), FontError> {
+    for &index in self.runs_of_layer(block, layer) {
+      let item = &self.text_items[index];
+
       FontRef::from_index(item.font_data(), item.font_index)
         .map_err(|_| FontError::InvalidFontIndex)?;
     }
     Ok(())
   }
 
+  /// Every run of `block`, whose content these are.
   pub(crate) fn runs<'a>(
     &'a self,
     block: BoxRef<'a>,
     paint_offset: Point<f32>,
   ) -> impl Iterator<Item = TextFragment<'a>> {
-    self
-      .text_items
-      .iter()
-      .enumerate()
-      .map(move |(index, item)| {
-        #[cfg(not(feature = "paint-tree"))]
-        let _ = index;
-        let node = block.boxes().get(item.owner);
-        let context = &node.get().context;
-
-        TextFragment {
-          node,
-          block,
-          style: SizedFontStyle::from_style(&context.style, context),
-          item,
-          items: self,
-          resolved: item.glyph_table.borrow(),
-          paint_offset,
-          #[cfg(feature = "paint-tree")]
-          index,
-        }
-      })
+    (0..self.text_items.len()).map(move |index| self.run(index, block, paint_offset))
   }
 
-  /// The backgrounds and borders of the spans of `block`, whose content these are.
-  pub(crate) fn backgrounds<'c>(&self, block: BoxRef<'c>) -> Vec<InlineBackgroundFragment<'c>> {
-    let fragments: Vec<_> = self
-      .spans
+  /// The runs of `block` that the layer of the span `layer` paints, or the block for `None`.
+  pub(crate) fn runs_in<'a>(
+    &'a self,
+    block: BoxRef<'a>,
+    layer: Option<BoxId>,
+    paint_offset: Point<f32>,
+  ) -> impl Iterator<Item = TextFragment<'a>> {
+    self
+      .runs_of_layer(block, layer)
+      .iter()
+      .map(move |&index| self.run(index, block, paint_offset))
+  }
+
+  fn run<'a>(
+    &'a self,
+    index: usize,
+    block: BoxRef<'a>,
+    paint_offset: Point<f32>,
+  ) -> TextFragment<'a> {
+    let item = &self.text_items[index];
+    let node = block.boxes().get(item.owner);
+    let context = &node.get().context;
+
+    TextFragment {
+      node,
+      block,
+      style: SizedFontStyle::from_style(&context.style, context),
+      item,
+      items: self,
+      resolved: item.glyph_table.borrow(),
+      paint_offset,
+      #[cfg(feature = "paint-tree")]
+      index,
+    }
+  }
+
+  /// The backgrounds and borders of the spans of `block`, whose content these are, that the layer
+  /// of the span `layer` paints, or the block for `None`.
+  pub(crate) fn backgrounds_in<'c>(
+    &self,
+    block: BoxRef<'c>,
+    layer: Option<BoxId>,
+  ) -> Vec<InlineBackgroundFragment<'c>> {
+    let fragments: Vec<_> = layer_group(&self.spans, layer, |span| block.inline_layer(span.id))
       .iter()
       .map(|span| {
         let owner = block.boxes().get(span.id);
@@ -513,6 +552,14 @@ impl FragmentItems {
 
     resolve_span_fragments(&fragments)
   }
+}
+
+/// The items of `layer` in `items`, which come grouped by the layer `of` reads, in layer order.
+fn layer_group<T>(items: &[T], layer: Option<BoxId>, of: impl Fn(&T) -> Option<BoxId>) -> &[T] {
+  let start = items.partition_point(|item| of(item) < layer);
+  let end = start + items[start..].partition_point(|item| of(item) == layer);
+
+  &items[start..end]
 }
 
 #[cfg(test)]
