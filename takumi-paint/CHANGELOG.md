@@ -1,3 +1,177 @@
+## takumi-paint@0.10.0
+
+### WebAssembly starts faster in Node.js
+
+`takumi-pdf` and `takumi-paint` no longer load Node.js's HTTP client to start their WebAssembly module, and `@takumi-rs/helpers` builds its `Intl.Segmenter` on first use.
+
+### Smaller WebAssembly files
+
+Browsers and edge functions download less:
+
+| Package           | Before, with Brotli | After    |
+| ----------------- | ------------------- | -------- |
+| `@takumi-rs/wasm` | 1,425 KB            | 1,184 KB |
+| `takumi-pdf`      | 1,531 KB            | 1,236 KB |
+| `takumi-paint`    | 1,078 KB            | 998 KB   |
+
+### Animated text strokes stop at zero width
+
+When an easing curve overshoots, Takumi now clamps negative `-webkit-text-stroke-width` values to `0px`.
+
+### An empty `src` in an HTML string gives a warning
+
+`<img src="">` in an HTML string used to leave out the image without a word. It now logs the warning a node tree already got: "left out the image of an `<img>`, since its `src` is empty." An `<img>` without a `src` stays silent.
+
+The selector `img[src]` now matches such an image too, as in a browser. Its size does not change.
+
+### CSS rule objects can nest up to 75 levels
+
+The outermost rule counts as the first level. Each rule in `rules` and each keyframe in `steps` counts as one more. Deeper objects now return an error that names the limit.
+
+### The first picture in a Node.js process is ready sooner
+
+Importing a renderer opens fewer files, and a font passed as bytes takes less time in the first render that uses it.
+
+When you pass bytes or a compiled `WebAssembly.Module` to `@takumi-rs/wasm`, `init()` no longer loads Node.js's HTTP client. With either input, you can call `initSync()` while `init()` is pending. Renderers you create after `initSync()` keep working when `init()` finishes.
+
+### Collect warnings from one render with `onWarning`
+
+Pass `onWarning` to a render or `ImageResponse` to receive each warning as a `TakumiWarning` with a code and a message. Concurrent renders each get their own warnings. Omit the callback to keep using `console.warn`.
+
+```ts
+import { render, type TakumiWarning } from "takumi-js";
+
+const html = '<div style="colr: red">Hello</div>';
+
+// Before
+await render(html);
+
+// After
+const warnings: TakumiWarning[] = [];
+await render(html, { onWarning: (warning) => warnings.push(warning) });
+// warnings[0]?.code is "unsupported-css"
+```
+
+### Migration
+
+`RenderOptions::warnings` in the Rust backends holds the warnings of one document. The entry points keep their signatures. Clones of a `Warnings` share one list, so keep one before the render takes the options.
+
+```rust
+let warnings = options.document.warnings.clone();
+let pdf = takumi_pdf::render(options)?;
+for warning in warnings.take() {
+  eprintln!("{warning}");
+}
+```
+
+`render_animation`, `write_animation` and `parse_html` take a list as their last argument. A standalone `BoxStyle` owns a fresh list. Call `context.resources.warnings().take()` to read it or pass an existing list with `.warnings(warnings.clone())`.
+
+For an animated image, replace `frame_at_time_covering(time, width, height, scaling)` with `sample(time, width, height, scaling, None, warnings).0`. The second tuple item gives the time of the next frame.
+
+### WebAssembly renderers stop after a trap
+
+If a WebAssembly call traps, the first call reports the original error. Later calls on that instance explain how to start again. Reload the page to load the module again. On Cloudflare Workers, the module loads again when the platform starts a new isolate. A new renderer in the same module still shares the failed instance.
+
+Ordinary errors, such as an invalid font, leave the renderer ready for the next call.
+
+### Use the same JSX and font options for PDF and paint
+
+Pass a promise for your font list directly to `fonts`. The `jsx` option also applies to PDF headers, footers, and page overrides. Pass `signal` to cancel `paint()` or `measure()` even after preparing a document. To download images from `graphemeImages` or `loadFallbacks`, use `prepare()`.
+
+```ts
+// Before
+await render(invoice, { fonts: await fonts });
+
+// After
+const options = { fonts, jsx: { tailwindClassesProperty: "classes" } };
+await render(invoice, options);
+await paint(invoice, options);
+```
+
+### Warn when no font provides `monospace`
+
+Takumi warns when a font stack you wrote reaches `monospace` and no font provides it. A direct `@takumi-rs/core` or `@takumi-rs/wasm` render checks this only with `loadFallbacks` or `loadFallbackFonts`. Rust callers read the missing families from `RenderNeeds::unresolved_families`. The default style of elements such as `<code>` and `<pre>` does not warn. It also stops warning about missing named families after the first available family. For example, `'Geist Mono', Courier, monospace` produces no warnings when Geist Mono is available. Assign the keyword to a fixed-width font to clear the warning. Registering a font again with `generic` now assigns it too.
+
+```ts
+// Before
+const fonts = [{ data }];
+
+// After
+const fonts = [{ data, generic: "monospace" }];
+```
+
+### A refused redirect is reported under the URL you asked for
+
+When `allowUrl` refuses a redirect, or a redirect leads to an address that cannot be fetched, the error now names the URL the render asked for. Renders that wait for the same download share that error.
+
+### WebAssembly renderers keep a smaller cache by default
+
+The default `cache.maxBytes` drops from 128 MiB to 32 MiB per WebAssembly renderer. This leaves more memory for drawing on workers with limited memory. If you reuse many large images or fonts, the renderer may have to load them again sooner. Native renderers still default to 128 MiB. Your own `cache.maxBytes` setting still takes precedence.
+
+### A deeply nested `calc()` no longer overrides a valid width
+
+If a `calc()` expression without variables nests more than 75 levels deep, Takumi ignores the declaration and lists it in `ignoredDeclarations`. For example, a preceding `width: 10px` now stays at 10px instead of reverting to `auto`.
+
+### Renderers keep fewer copies of one-off documents
+
+When you render different documents from HTML or JSON strings in succession, the renderer now releases each parsed tree after drawing it. Preparing a document first still lets the next render use that tree. If you draw the same document repeatedly, the renderer keeps its parsed tree for reuse.
+
+### Keep text and links on the right PDF page
+
+A page break in a table could repeat text and its link on the next page. A floated `<input>` inside a block nested in an inline element could also lose its value at a page break. Both now appear once on the page where they belong.
+
+An ellipsis now uses the line’s text style, even when the first inline box is hidden. In `takumi-paint`, a hyphen added at a line break has no `cluster` because it has no character in the run’s source text.
+
+### Migration
+
+In `takumi-core`, replace the deprecated SVG aliases with the types shared by SVG and CSS.
+
+```diff
+- use takumi_core::resources::image::{SvgLineCap, SvgLineJoin, SvgSpreadMethod};
++ use takumi_core::style::{LineCap, LineJoin};
++ use takumi_core::paint::SpreadMethod;
+```
+
+### A lower limit for nested tables in WebAssembly
+
+In WebAssembly, tables nested more than about 64 levels now return the "too deep" error, and other boxes keep the limit of 192 levels. Native renders use a stack of 16 MiB (`RENDER_STACK_SIZE`), and in Node.js a render returns an error when its render workers cannot start.
+
+### JSX sends less data for repeated elements
+
+When the bindings send a node tree as JSON, each built-in preset travels as its tag name. A table with hundreds of cells sends `"td"` for each cell instead of repeating the same declarations. `fromJsx` still returns the declarations, and custom presets keep their values.
+
+### Font downloads take only the documented `images` options
+
+Fonts and `@font-face` files download with the `fetch`, `timeout`, `maxBytes` and `allowUrl` of `images`. Other properties of that object stay out of the font request.
+
+### Set image decode limits per renderer
+
+Set `imageLimits` on a `Renderer`, `PdfRenderer`, or `Painter` to skip large images, shorten animations, or accept panoramas wider than 8,192 pixels. Single-frame GIFs follow the same limits as still PNGs and JPEGs. Rust callers can pass `ImageLimits` to `CacheOptions::builder().image_limits(...)`.
+
+```ts
+// Before
+const renderer = new Renderer();
+
+// After
+const renderer = new Renderer({
+  imageLimits: { maxDimension: 12000, maxPixels: 24_000_000, maxAnimationFrames: 30 },
+});
+```
+
+### The background of `<body>` covers the whole picture
+
+The background of `<html>` now covers the whole image. If `<html>` has no background, Takumi uses the background of `<body>` unless either element has CSS containment. It used to stop at the element's box, so a `<body>` with a margin, rounded corners, or little content left the rest of the image transparent.
+
+In a paged PDF it covers the area inside the margins of every page. A gradient or an image takes its size and position from the box of `<html>` and repeats from there.
+
+Node trees and JSX without `<html>` or `<body>` render as before.
+
+If you draw a scene with `takumi-core` yourself, handle the new `ChunkPart::Canvas`, which paints this background. `BoxPainter::of_canvas` prepares it.
+
+### Fonts with `cache: "none"` leave every renderer
+
+A document can be prepared by one renderer and rendered by another. A font with `cache: "none"` stayed in the renderer that prepared it. Now both let it go once the render settles, and the next render that lists the font loads it with its own loader. A document that nobody renders lets its fonts go when it is garbage collected.
+
 ## takumi-paint@0.9.3
 
 ### Keep Next.js routes small

@@ -1,3 +1,243 @@
+## takumi-svg@0.7.0
+
+### Animated text strokes stop at zero width
+
+When an easing curve overshoots, Takumi now clamps negative `-webkit-text-stroke-width` values to `0px`.
+
+### Color fonts take less memory
+
+The layers of a color glyph share their shapes instead of keeping a copy each. A font collection that lists a font twice registers it once.
+
+A color glyph that needs more than 1,048,576 path commands, and any color glyph after a PDF or SVG has drawn 16,777,216 of them, is drawn without its color layers.
+
+### Variable fonts use their own bold when `@font-face` names no weight
+
+A `@font-face` rule without `font-weight` now offers every weight of a variable font, as browsers do. Bold text used to be the regular weight with a thicker outline. The same holds for `font-stretch` and `font-style`.
+
+```html
+<style>
+  @font-face {
+    font-family: Inter;
+    src: url(inter-variable.woff2);
+  }
+</style>
+<h1 style="font-family: Inter; font-weight: 700">Invoice</h1>
+<!-- Before: the regular weight with a thicker outline -->
+<!-- After: Inter Bold -->
+```
+
+Lines set in a weight other than 400 can get wider or narrower. To keep one weight, write it in the rule, such as `font-weight: 400`.
+
+### Emoji fonts take less memory
+
+Fonts that store their emoji as pictures, such as Noto Color Emoji, keep each emoji at the size it is drawn instead of its full size. An emoji whose picture is damaged still draws its outline, in a PDF now in the color of the text.
+
+### Collect warnings from one render with `onWarning`
+
+Pass `onWarning` to a render or `ImageResponse` to receive each warning as a `TakumiWarning` with a code and a message. Concurrent renders each get their own warnings. Omit the callback to keep using `console.warn`.
+
+```ts
+import { render, type TakumiWarning } from "takumi-js";
+
+const html = '<div style="colr: red">Hello</div>';
+
+// Before
+await render(html);
+
+// After
+const warnings: TakumiWarning[] = [];
+await render(html, { onWarning: (warning) => warnings.push(warning) });
+// warnings[0]?.code is "unsupported-css"
+```
+
+### Migration
+
+`RenderOptions::warnings` in the Rust backends holds the warnings of one document. The entry points keep their signatures. Clones of a `Warnings` share one list, so keep one before the render takes the options.
+
+```rust
+let warnings = options.document.warnings.clone();
+let pdf = takumi_pdf::render(options)?;
+for warning in warnings.take() {
+  eprintln!("{warning}");
+}
+```
+
+`render_animation`, `write_animation` and `parse_html` take a list as their last argument. A standalone `BoxStyle` owns a fresh list. Call `context.resources.warnings().take()` to read it or pass an existing list with `.warnings(warnings.clone())`.
+
+For an animated image, replace `frame_at_time_covering(time, width, height, scaling)` with `sample(time, width, height, scaling, None, warnings).0`. The second tuple item gives the time of the next frame.
+
+### Documents render faster and take less memory
+
+Selector matching, counters, custom properties, grid placement, SVG filters and references, gradients, shape filling, outlines, PNG palettes, PDF output, blurs and image decoding now take less time or memory in many documents.
+
+### Long wavy underlines render faster
+
+A wavy underline that reaches far past the page now costs about what its visible part costs.
+
+### Draw the same gradient in SVG and PDF as in an image
+
+A PDF ignored the color space of a gradient such as `linear-gradient(in oklab, red, blue)`, and an SVG ignored it for a repeating gradient. Both now mix colors in that space.
+
+In an ellipse such as `radial-gradient(50px 100px, red 25px, blue)`, a stop in pixels is now measured along the horizontal radius, as in an image and in Chrome.
+
+An SVG now writes the stops of a gradient itself instead of 64 samples, and adds stops only where a color or transparency curves. The hard edges of a conic gradient sit where they belong.
+
+`LinearGradient::resolve_geometry`, `RadialGradient::resolve_geometry` and `ResolvedGradientStop` are no longer in `takumi::prelude`. They described a gradient for the renderers and changed nothing in what you render. `LinearGradient::end_points` stays. `ConicGradient::resolve_center` and `ResolvedGradientItem::resolve` stay too, and take a `zoom` in place of the `SizingContext`.
+
+`takumi_core::paint` has one `ResolvedGradient` for every output. `ConicGradientTile`, `ColorLut`, `SrgbStop`, `LinearGradientGeometry`, `RadialGradientGeometry` and `ResolvedGradientStop` are gone.
+
+`image` is the `BackgroundImage` that holds the gradient, and `zoom` the number of device pixels per CSS px.
+
+```diff
+- let geometry = gradient.resolve_geometry(width, height, &sizing, current_color);
+- let stops = SrgbStop::sampled(geometry.stops(), geometry.axis_length, gradient.interpolation);
++ let gradient = ResolvedGradient::new(&image, size, zoom, current_color);
++ let stops = gradient.map(|gradient| gradient.even_stops());
+```
+
+### Use the requested animation time in SVG exports
+
+When you set `timeMs`, `renderSvg` embeds the frame an animated GIF, WebP or APNG shows at that time. It used to embed the first frame, or the whole file when the image was passed as bytes.
+
+An image node of raw RGBA pixels, which SVG exports left out, is drawn.
+
+### Describe a document once for every output
+
+`RenderOptions` now lives in `takumi-core`, and PNG, SVG, PDF and the paint tree all take it. Build it once and pass a clone to each output. Calls to `takumi::render`, `render_svg` and `measure` with a builder compile as before.
+
+### Migration
+
+A PDF takes the document in `PdfOptions::document`. `MeasureOptions` is gone, and `measure` and `needs` take the document and an optional page.
+
+```diff
+- render(PdfOptions::builder().fonts(&fonts).node(node).page(PageOptions::A4).build())?;
+- measure(MeasureOptions::builder().fonts(&fonts).node(node).page(PageOptions::A4).build())?;
++ let document = RenderOptions::new(&fonts, node);
++ render(PdfOptions::builder().document(document.clone()).page(PageOptions::A4).build())?;
++ measure(document, Some(PageOptions::A4))?;
+```
+
+A PDF with neither a page nor a viewport is now one page the size of its content, and `PdfError::MissingViewport` is gone.
+
+In `takumi`, `viewport()`, `node()`, `fonts()`, `stylesheet()`, `images()` and `grapheme_images()` of `RenderOptions` still work but are deprecated. Read the field of the same name.
+
+```diff
+- let viewport = options.viewport();
++ let viewport = &options.viewport;
+```
+
+In `takumi-core`, pass `RenderOptions` to `paint_tree` instead of `PaintTreeOptions`.
+
+### Draw a scene from one list of boxes
+
+If you draw scenes with `takumi-core`, a document's boxes are now in one `Boxes` list. `BoxRef` borrows a box and finds its parent, children and descendants. Each `NodePaint` carries its box, position and transform, so you can visit paints in any order.
+
+### Migration
+
+`RenderContext` is now `BoxStyle`, and its fonts, images and clock are in `RenderResources`. `Boxes` replaces `RenderNode`, and `LayoutResults` replaces `LayoutView`.
+
+```diff
+- let context = RenderContext::builder().fonts(fonts).sizing(sizing).build();
+- let scene = Scene::lay_out(RenderNode::from_node(&context, node), viewport, false)?;
++ let context = BoxStyle::root(RenderResources::builder().fonts(fonts).build(), sizing);
++ let scene = Scene::lay_out(Boxes::from_node(&context, node), viewport, false)?;
+  let view = scene.view();
+
+  view.for_each_paint(|paint| {
+-   let Some(node) = view.root.node_at_path(&paint.path) else {
+-     return;
+-   };
+-   let Ok(layout) = view.enter(paint) else {
++   let node = paint.resolve(view.boxes);
++   let Ok(layout) = paint.layout(view.results) else {
+      return;
+    };
+-   let content = OwnContent::of_paint(view.root, node, paint);
++   let content = OwnContent::of_paint(view, node, paint);
+    let style = content.font_style(&node.context);
+-   let origin = node.context.box_paint_offset(layout);
++   let origin = paint.paint_offset;
+
+    if let Some(Ok(text)) = content.lay_out_inline(&style, layout) {
+-     text.paint(&style, origin, device);
++     text.paint(origin, device);
+    }
+  });
+```
+
+`GlyphDevice` receives a `TextFragment`, which borrows its glyphs, box and style. `draw_glyph_run` no longer takes the style.
+
+```diff
+- fn draw_glyph_run(&mut self, run: &PositionedInlineRun, style: &SizedFontStyle, fill: GlyphFill, frame: BoxFrame) {
+-   let offset = run.glyph_offset(frame.layout);
+-   let color = run.glyph_run.brush.color;
++ fn draw_glyph_run(&mut self, run: &TextFragment<'_>, fill: GlyphFill, frame: BoxFrame) {
++   let offset = frame.layout.content_box_offset();
++   let color = run.style.color;
+
+-   for (glyph, bytes) in run.glyph_run.glyphs.iter().zip(&run.glyph_run.cluster_ranges) {
+-     let outline = run.resolved_glyphs.get(&glyph.id);
++   for (glyph, bytes) in run.glyphs().zip(run.clusters()) {
++     let outline = run.resolved_glyph(glyph.id);
+```
+
+A streamed page lends its scene, so read the page's size first. `PagedLayout::into_results` returns the sizes too.
+
+```diff
+- let scene = stream.window(index)?;
+  let size = stream.sizes().size(index);
++ let scene = stream.window(index)?;
+
+- let sizes = layout.sizes().clone();
+- let results = layout.into_results();
++ let (results, sizes) = layout.into_results();
+```
+
+| Before                              | After                                    |
+| ----------------------------------- | ---------------------------------------- |
+| `context.style.as_ref()`            | `&context.style`                         |
+| `context.transform`                 | `paint.transform`                        |
+| `context.fragment_index()`          | `paint.fragment_index`                   |
+| `context.box_id()`                  | `paint.node_id`, or `id` of a `BoxRef`   |
+| `resolve_image(url, &context)`      | `resolve_image(url, &context.resources)` |
+| `results.box_children(id)`          | `results.children_of(node)`              |
+| `results.hoisted_cb(parent, child)` | `results.hoisted_cb(child.id)`           |
+| `table.node_at_path(&column.path)`  | `column.node`                            |
+| `Scene::root`, `PageFragment::root` | `Scene::boxes`, `PageFragment::boxes`    |
+
+`resolve_inline_box` and `VisualInlineBox` are gone. An image or other replaced box inside a line has a paint of its own.
+
+### White space in SVG filter attributes survives
+
+`renderSvg` wrote a tab or a line break in an attribute of a referenced filter as it is, and an XML reader turned it into a space. The output now writes them as character references, so the names of filter results stay the same.
+
+### Generated images sit in the line like any other image
+
+An image from `content: url()` lays out and paints as an `<img>` in the same place would.
+`takumi-core` no longer has `ReplacedInlineBox`, `VisualInlineBox`, `InlineBoxKind`, `MeasuredInlineBox` or `PaintedInline::inline_boxes`.
+
+Measuring a render no longer lists an absolutely positioned box among text a second time, with no size.
+
+### The background of `<body>` covers the whole picture
+
+The background of `<html>` now covers the whole image. If `<html>` has no background, Takumi uses the background of `<body>` unless either element has CSS containment. It used to stop at the element's box, so a `<body>` with a margin, rounded corners, or little content left the rest of the image transparent.
+
+In a paged PDF it covers the area inside the margins of every page. A gradient or an image takes its size and position from the box of `<html>` and repeats from there.
+
+Node trees and JSX without `<html>` or `<body>` render as before.
+
+If you draw a scene with `takumi-core` yourself, handle the new `ChunkPart::Canvas`, which paints this background. `BoxPainter::of_canvas` prepares it.
+
+### SVG output keeps only the filter attributes that draw something
+
+For a `filter: url(data:image/svg+xml,…)`, `renderSvg` now writes the attributes that the filter reads. An `xlink:href` on `<feImage>` becomes `href`, which an XML reader accepts.
+
+### A shared cache finds entries by 128-bit keys
+
+A shared cache now finds images, stylesheets, fonts and glyphs by a longer key that each process makes for itself. For images and Tailwind classes it also compares the content it holds with the content you passed. Your output stays the same.
+
+`FontResource::id()` now differs from one process to the next, so do not store it. When an optional font passed as bytes fails to load, the warning gives its size instead of an internal key.
+
 ## takumi-svg@0.6.2
 
 ### Every package ships its license

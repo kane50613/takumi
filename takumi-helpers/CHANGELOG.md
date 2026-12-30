@@ -1,3 +1,127 @@
+## @takumi-rs/helpers@2.25.0
+
+### WebAssembly starts faster in Node.js
+
+`takumi-pdf` and `takumi-paint` no longer load Node.js's HTTP client to start their WebAssembly module, and `@takumi-rs/helpers` builds its `Intl.Segmenter` on first use.
+
+### `fromHtml` and HTML inside JSX read markup as a browser does
+
+`fromHtml()` and HTML strings inside JSX, such as Hono elements, now go through a parser of our own, which replaces the bundled `ultrahtml`.
+
+- Text around a comment stays together. `<p>NOT <!-- note -->READY</p>` could lose part of its text.
+- The contents of `<iframe>`, `<noscript>` and `<xmp>` stay text.
+- A `>` inside a quoted attribute no longer ends the tag.
+- Attribute names count in any letter case, so `<IMG SRC="…">` is an image.
+- A double quote inside an SVG attribute, as in `font-family='"Geist"'`, is written as `&quot;` in the image.
+- Long input parses faster.
+
+### The first picture in a Node.js process is ready sooner
+
+Importing a renderer opens fewer files, and a font passed as bytes takes less time in the first render that uses it.
+
+When you pass bytes or a compiled `WebAssembly.Module` to `@takumi-rs/wasm`, `init()` no longer loads Node.js's HTTP client. With either input, you can call `initSync()` while `init()` is pending. Renderers you create after `initSync()` keep working when `init()` finishes.
+
+### Collect warnings from one render with `onWarning`
+
+Pass `onWarning` to a render or `ImageResponse` to receive each warning as a `TakumiWarning` with a code and a message. Concurrent renders each get their own warnings. Omit the callback to keep using `console.warn`.
+
+```ts
+import { render, type TakumiWarning } from "takumi-js";
+
+const html = '<div style="colr: red">Hello</div>';
+
+// Before
+await render(html);
+
+// After
+const warnings: TakumiWarning[] = [];
+await render(html, { onWarning: (warning) => warnings.push(warning) });
+// warnings[0]?.code is "unsupported-css"
+```
+
+### Migration
+
+`RenderOptions::warnings` in the Rust backends holds the warnings of one document. The entry points keep their signatures. Clones of a `Warnings` share one list, so keep one before the render takes the options.
+
+```rust
+let warnings = options.document.warnings.clone();
+let pdf = takumi_pdf::render(options)?;
+for warning in warnings.take() {
+  eprintln!("{warning}");
+}
+```
+
+`render_animation`, `write_animation` and `parse_html` take a list as their last argument. A standalone `BoxStyle` owns a fresh list. Call `context.resources.warnings().take()` to read it or pass an existing list with `.warnings(warnings.clone())`.
+
+For an animated image, replace `frame_at_time_covering(time, width, height, scaling)` with `sample(time, width, height, scaling, None, warnings).0`. The second tuple item gives the time of the next frame.
+
+### A refused redirect is reported under the URL you asked for
+
+When `allowUrl` refuses a redirect, or a redirect leads to an address that cannot be fetched, the error now names the URL the render asked for. Renders that wait for the same download share that error.
+
+### `prepareImages` and `googleFonts` read CSS in one pass
+
+- `prepareImages()` parses long style values faster. A closing bracket inside a quoted `url("…")` belongs to the address, and an address inside a comment is not fetched.
+- `googleFonts()` with a `baseUrl` resolves relative font addresses against the stylesheet, as a browser does, also when the stylesheet was reached through a redirect.
+- CSS escapes in an address are read, as in `url(my\ font.woff2)`.
+- `googleFonts()` reads the `src` of a face only from its `src` descriptor, and the family name as written, also with quotes or brackets in it.
+
+### Failed image downloads close their connection
+
+When a server answers an image request with an error status, the connection is now released at once.
+
+### WebAssembly renderers keep a smaller cache by default
+
+The default `cache.maxBytes` drops from 128 MiB to 32 MiB per WebAssembly renderer. This leaves more memory for drawing on workers with limited memory. If you reuse many large images or fonts, the renderer may have to load them again sooner. Native renderers still default to 128 MiB. Your own `cache.maxBytes` setting still takes precedence.
+
+### A cancelled `ImageResponse` stops its render
+
+When the client leaves before the image is ready, `ImageResponse` now aborts the downloads and the render. It used to finish the image, then print "Failed to render image" or call `onError`. `ready` still rejects.
+
+```tsx
+const response = new ImageResponse(<Card />, { onError: report });
+
+await response.body?.cancel();
+// Before: the render goes on, then `report` is called
+// After: the render stops, and `report` is not called
+```
+
+Images that differ only in the part after `#`, such as `icons.svg#home` and `icons.svg#search`, are now downloaded once per render. A `fetch` of your own still gets each URL as you wrote it.
+
+### Fetch images and fonts in every Node.js 18
+
+Fetching an image or a font failed in Node.js 18.0 to 18.16, although `@takumi-rs/helpers` and `@takumi-rs/core` support Node.js 18. Both now work from 18.0 on.
+
+### JSX sends less data for repeated elements
+
+When the bindings send a node tree as JSON, each built-in preset travels as its tag name. A table with hundreds of cells sends `"td"` for each cell instead of repeating the same declarations. `fromJsx` still returns the declarations, and custom presets keep their values.
+
+### A failed image stops the other downloads
+
+When a required image fails to download, the other downloads that only this render waits for are now cancelled.
+
+### Set image decode limits per renderer
+
+Set `imageLimits` on a `Renderer`, `PdfRenderer`, or `Painter` to skip large images, shorten animations, or accept panoramas wider than 8,192 pixels. Single-frame GIFs follow the same limits as still PNGs and JPEGs. Rust callers can pass `ImageLimits` to `CacheOptions::builder().image_limits(...)`.
+
+```ts
+// Before
+const renderer = new Renderer();
+
+// After
+const renderer = new Renderer({
+  imageLimits: { maxDimension: 12000, maxPixels: 24_000_000, maxAnimationFrames: 30 },
+});
+```
+
+### Long lists take less time to prepare
+
+Documents with many different emoji, missing characters or font families, and a `<select multiple>` with many options, are prepared faster. Downloads that arrive in many small pieces use less memory. The resource cache now counts the bookkeeping of each small image towards its limit.
+
+### `googleFonts` drops repeats and limits the request URL
+
+`googleFonts()` now asks for each weight and family once, and throws an error when the request URL is longer than 8192 characters.
+
 ## @takumi-rs/helpers@2.24.2
 
 ### Every package ships its license
