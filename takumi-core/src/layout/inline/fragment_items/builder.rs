@@ -7,22 +7,19 @@ use super::{LineItem, NamedRect};
 use crate::layout::inline::{inline_box_state::scaled_font_height, inline_item::InlineItemType};
 #[cfg(feature = "fragmentation")]
 use std::collections::BTreeMap;
-use std::{cell::RefCell, ops::Range, ptr, rc::Rc};
+use std::{ops::Range, rc::Rc};
 
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 
-use super::{
-  ContentBox, FragmentItems, FullGlyph, GlyphStore, Ink, InkBox, InlineLayerRect, RunGlyphs,
-  SimpleGlyph, TextItem,
-};
+use super::{ContentBox, FragmentItems, Ink, InkBox, InlineLayerRect, TextItem};
 use crate::{
   font_style::SizedFontStyle,
-  fonts::{font::Font, simple_font_data::SimpleFontData},
+  fonts::font::Font,
   geometry::{ComputedLayout, Point, Size},
   layout::{
     inline::{
-      background::{SpanFragment, resolve_span_fragments},
+      background::SpanFragment,
       decorations::{
         BoxFont, DecoratedLeaf, DecoratedLeaves, DecorationInset, DecorationPlacement,
       },
@@ -32,8 +29,8 @@ use crate::{
       inline_node_data::InlineNodeData,
       items::InlineDecoration,
       line_item::{LineContent, LineText, PlacedItem},
-      outline::{InlineOutlineRect, OutlineBox, OutlineOrder},
-      runs::{PositionedGlyph, RunMetrics, TextFace, glyph_skips_ink},
+      outline::{InlineOutlineRect, OutlineOrder},
+      runs::{PositionedGlyph, RunMetrics},
       text_fit::LineScaleState,
     },
     list_marker::SymbolMarker,
@@ -41,7 +38,7 @@ use crate::{
   },
   resources::glyph::ResolvedGlyph,
   scene::text_ink_reach,
-  sort_key::{sort_by_key, sort_order},
+  sort_key::sort_by_key,
   style::{Affine, Direction},
 };
 
@@ -54,88 +51,6 @@ struct TextLine<'l> {
   line_box: (f32, f32),
   root_font: BoxFont,
   span_baselines: &'l FxHashMap<BoxId, f32>,
-}
-
-/// A glyph of a text item, in the order Blink's `ForEachGlyph` visits them.
-struct ItemGlyph<'a> {
-  cluster: Range<usize>,
-  glyph: u16,
-  /// The glyph's origin past the item's start, its offset included.
-  x: f32,
-  y: f32,
-  /// The pen position before the glyph, past the item's start.
-  advance: f32,
-  font_data: Option<&'a SimpleFontData>,
-}
-
-impl GlyphStore {
-  /// Encodes a nonempty group directly from the shaping result.
-  fn push(
-    &mut self,
-    group: &[ItemGlyph<'_>],
-    position: impl Fn(&ItemGlyph<'_>) -> PositionedGlyph,
-  ) -> RunGlyphs {
-    let first = &group[0];
-    let cluster_start = first.cluster.start;
-    let y = position(first).y;
-    let adjoining = group.windows(2).all(|pair| {
-      pair[0].cluster.end == pair[1].cluster.start && pair[0].cluster.start < pair[1].cluster.start
-    });
-    if adjoining {
-      let start = self.simple.len();
-      self.simple.reserve(group.len());
-      for glyph in group {
-        let Some(encoded) =
-          SimpleGlyph::of(&position(glyph), glyph.cluster.start - cluster_start, y)
-        else {
-          self.simple.truncate(start);
-          break;
-        };
-        self.simple.push(encoded);
-      }
-      if self.simple.len() > start {
-        return RunGlyphs::Simple {
-          glyphs: start as u32..self.simple.len() as u32,
-          y,
-          cluster_start,
-          cluster_end: group[group.len() - 1].cluster.end,
-        };
-      }
-    }
-    let start = self.full.len() as u32;
-    self.full.extend(group.iter().map(|glyph| FullGlyph {
-      glyph: position(glyph),
-      cluster: (glyph.cluster.start as u32, glyph.cluster.end as u32),
-    }));
-    RunGlyphs::Full {
-      glyphs: start..self.full.len() as u32,
-    }
-  }
-}
-
-impl ItemGlyph<'_> {
-  /// Blink's `ClusterStarts::Finish` in logical order, including nonadjacent repeated starts.
-  fn finish_clusters(glyphs: &mut [Self], text_end: usize) {
-    let order = sort_order(glyphs.len(), &|left, right| {
-      glyphs[left].cluster.start.cmp(&glyphs[right].cluster.start)
-    });
-    let mut end = text_end;
-    let mut next = None;
-
-    for offset in (0..glyphs.len()).rev() {
-      let index = order.get(offset).copied().unwrap_or(offset);
-      let cluster = &mut glyphs[index].cluster;
-
-      if let Some(start) = next
-        && start != cluster.start
-      {
-        end = start;
-      }
-
-      cluster.end = end;
-      next = Some(cluster.start);
-    }
-  }
 }
 
 impl FragmentItems {
@@ -162,10 +77,9 @@ impl FragmentItems {
       ink: Ink::default(),
       span_ink_reach: 0.0,
       text_items: Vec::with_capacity(texts),
-      glyphs: GlyphStore::default(),
       outline_rects: Vec::new(),
       block_in_inline_outlines: Vec::new(),
-      backgrounds: Vec::new(),
+      spans: Vec::new(),
       layers: Vec::new(),
       #[cfg(feature = "fragmentation")]
       named_rects: Vec::new(),
@@ -177,7 +91,6 @@ impl FragmentItems {
     let mut ink = Ink::default();
     let content = layout.content_box_offset();
     let root_font = BoxFont::of(context);
-    let mut outline_boxes = Vec::new();
     let insets = DecoratedLeaves::insets_of_lines(lines);
 
     for (line_index, line) in lines.iter().enumerate() {
@@ -240,44 +153,6 @@ impl FragmentItems {
         }
 
         match &child.content {
-          LineContent::AtomicInline {
-            node,
-            layout_result,
-          } => {
-            let (paint_offset, paint_block_size) = layout_result.paint_block_extent();
-
-            outline_boxes.extend(OutlineBox::new(
-              (line_index, child_index),
-              *node,
-              content
-                + Point {
-                  x: origin.x,
-                  y: origin.y - paint_offset.to_float(),
-                },
-              Size::new(
-                layout_result.inline_size.to_float(),
-                paint_block_size.to_float(),
-              ),
-            ));
-          }
-          LineContent::Float {
-            node,
-            positioned_float,
-          } => {
-            let offset = positioned_float.bfc_offset;
-            let size = positioned_float.layout_result.size;
-
-            outline_boxes.extend(OutlineBox::new(
-              (line_index, child_index),
-              *node,
-              content
-                + Point {
-                  x: offset.line_offset.to_float(),
-                  y: offset.block_offset.to_float(),
-                },
-              Size::new(size.inline_size.to_float(), size.block_size.to_float()),
-            ));
-          }
           LineContent::InlineBox(fragment) => {
             if fragment.is_opaque || !fragment.node.opens_inline() {
               continue;
@@ -318,7 +193,9 @@ impl FragmentItems {
               );
             }
           }
-          LineContent::BlockInInline { .. }
+          LineContent::AtomicInline { .. }
+          | LineContent::BlockInInline { .. }
+          | LineContent::Float { .. }
           | LineContent::UnpositionedFloat { .. }
           | LineContent::OutOfFlow { .. }
           | LineContent::BidiControl => {}
@@ -326,7 +203,7 @@ impl FragmentItems {
       }
     }
 
-    let span_fragments = line_span_fragments(lines, layout);
+    let mut span_fragments = line_span_fragments(lines, layout);
 
     items.layers = InlineLayerRect::of(&span_fragments);
     #[cfg(feature = "fragmentation")]
@@ -348,22 +225,15 @@ impl FragmentItems {
       }
     }
 
-    let backgrounds = resolve_span_fragments(&span_fragments);
-    let outline_rects = InlineOutlineRect::collect(lines, block, layout, &outline_boxes);
+    let outline_rects = InlineOutlineRect::collect(lines, block, layout);
     let outline_extents = outline_rects
       .iter()
       .map(|rect| (rect.x, rect.y, rect.width, rect.height));
 
-    for (x, y, width, height) in backgrounds
+    span_fragments.retain(|(decoration, _)| decoration.paints);
+    for (x, y, width, height) in span_fragments
       .iter()
-      .map(|background| {
-        (
-          background.x,
-          background.y,
-          background.width,
-          background.height,
-        )
-      })
+      .map(|(_, span)| (span.x, span.y, span.width, span.height))
       .chain(outline_extents)
     {
       InkBox::include(
@@ -373,12 +243,12 @@ impl FragmentItems {
       );
     }
 
-    items.backgrounds = backgrounds;
     items.outline_rects = outline_rects;
     items.block_in_inline_outlines = OutlineOrder::of_block_in_inlines(lines);
 
-    for (decoration, _) in &span_fragments {
+    for (decoration, span) in span_fragments {
       items.span_ink_reach = items.span_ink_reach.max(decoration.reach());
+      items.spans.push(span);
     }
     items.ink = ink;
     items.shrink_to_fit();
@@ -446,106 +316,44 @@ impl FragmentItems {
       .then(|| ImageGlyph::of(text.slice(&self.text), object.context()))
       .flatten()
       .map(Rc::new);
-    let index_offset = match &text.generated {
+    let text_start = match &text.generated {
       // An ellipsis or hyphen counts its offsets from its own start, and takes the text's end.
       Some(generated) => {
-        let start = self.text.len() as u32;
+        let start = self.text.len();
 
         self.text.push_str(generated);
         start
       }
       None => 0,
     };
-    let mut glyphs: SmallVec<[ItemGlyph<'_>; 32]> =
-      SmallVec::with_capacity(shape_result.num_glyphs());
-    let total_advance =
-      shape_result.for_each_glyph(0.0, |character_index, glyph, offset, advance, font_data| {
-        let start = (character_index + index_offset) as usize;
-
-        glyphs.push(ItemGlyph {
-          cluster: start..start,
-          glyph,
-          x: advance + offset.x,
-          y: offset.y,
-          advance,
-          font_data,
-        });
-      });
     let text_end = if text.generated.is_some() {
       self.text.len()
     } else {
       text.range.end
     };
-    ItemGlyph::finish_clusters(&mut glyphs, text_end);
+    let spans = shape_result.font_spans();
+    let total_advance = spans.last().map_or(0.0, |span| span.end);
 
-    let mut group_start = 0;
-
-    while group_start < glyphs.len() {
-      let font_data = glyphs[group_start].font_data;
-      let group_end = glyphs[group_start..]
-        .iter()
-        .position(|glyph| !same_font(glyph.font_data, font_data))
-        .map_or(glyphs.len(), |length| group_start + length);
-      let group = &glyphs[group_start..group_end];
-      let start_x = group[0].advance;
-      let end_x = glyphs
-        .get(group_end)
-        .map_or(total_advance, |next| next.advance);
-
-      let (first, last) = fragment_ends(
-        group_start..group_end,
-        glyphs.len(),
-        start_x..end_x,
-        total_advance,
-      );
-
-      group_start = group_end;
-
-      let Some(font_data) = font_data else {
+    for (index, span) in spans.iter().enumerate() {
+      let (start_x, end_x) = (span.start, span.end);
+      let (first, last) =
+        fragment_ends(index..index + 1, spans.len(), start_x..end_x, total_advance);
+      let Some(font_data) = shape_result.span_font(span) else {
         continue;
       };
-      let face = &font_data.face;
-      let is_color = face.typeface.is_color;
-      let text_range = group
-        .iter()
-        .map(|glyph| glyph.cluster.start)
-        .min()
-        .unwrap_or(0)
-        ..group
-          .iter()
-          .map(|glyph| glyph.cluster.end)
-          .max()
-          .unwrap_or(0);
-      let positioned = |glyph: &ItemGlyph<'_>| PositionedGlyph {
-        id: u32::from(glyph.glyph),
-        x: origin.x + glyph.x,
-        y: baseline + glyph.y,
-        skips_ink: !is_color && glyph_skips_ink(&self.text, glyph.cluster.clone()),
+      let next = if shape_result.is_rtl() {
+        index.checked_sub(1)
+      } else {
+        Some(index + 1)
       };
-      let stored = self.glyphs.push(group, positioned);
-      let metrics = font_data.font_metrics();
-      let synthesis = font_data.synthesis();
-      let face = context.resources.inline_cache().share_face(TextFace {
-        metrics: RunMetrics {
-          ascent: metrics.map_or(0.0, |metrics| metrics.exact.ascent),
-          descent: metrics.map_or(0.0, |metrics| metrics.exact.descent),
-          line_height: text.line_height.of_run(metrics, scale),
-          underline_offset: metrics
-            .and_then(|metrics| metrics.underline)
-            .map_or(0.0, |underline| -underline.position),
-          underline_size: metrics
-            .and_then(|metrics| metrics.underline)
-            .map_or(0.0, |underline| underline.thickness),
-        },
-        font_size: font_data.size,
-        font_index: face.typeface.index,
-        variations: font_data.variation_settings(),
-        synthetic_bold: synthesis.embolden,
-        synthetic_skew: synthesis.skew,
-        normalized_coords: font_data.normalized_coords(),
-        font_data: face.typeface.blob(),
-        glyph_table: RefCell::default(),
-      });
+      let text_range = text_start + span.character as usize
+        ..next
+          .and_then(|next| spans.get(next))
+          .map_or(text_end, |next| text_start + next.character as usize);
+      let face = context.resources.inline_cache().share_face(
+        font_data,
+        RunMetrics::of(font_data, |metrics| text.line_height.of_run(metrics, scale)),
+      );
       let line_scale = LineScaleState {
         scale,
         layout_origin: Point {
@@ -568,7 +376,10 @@ impl FragmentItems {
         owner: node.id,
         symbol_marker,
         image_glyph: image_glyph.clone(),
-        glyphs: stored,
+        shape_result: Rc::clone(shape_result),
+        span: span.clone(),
+        shape_origin: origin.x,
+        text_start,
         offset: origin.x + start_x,
         baseline,
         advance: end_x - start_x,
@@ -737,15 +548,6 @@ fn include_glyph_ink(
   );
 }
 
-/// Whether two glyphs draw in the same font data.
-fn same_font(left: Option<&SimpleFontData>, right: Option<&SimpleFontData>) -> bool {
-  match (left, right) {
-    (Some(left), Some(right)) => ptr::eq(left, right),
-    (None, None) => true,
-    _ => false,
-  }
-}
-
 /// The visible spans of `block` with an `id`, by order, and the layer that paints each one.
 #[cfg(feature = "fragmentation")]
 fn named_spans<'c>(
@@ -899,53 +701,24 @@ pub(in crate::layout::inline) fn line_span_fragments<'c>(
   fragments
 }
 
-/// Whether the glyphs in `group`, spanning `span` of a fragment's `total_advance`, hold its
+/// Whether the font spans in `group`, spanning `span` of a fragment's `total_advance`, hold its
 /// line-left and line-right ends. A zero-advance group at an end paints no decoration, so the
 /// group beside it holds that end too.
 fn fragment_ends(
   group: Range<usize>,
-  glyph_count: usize,
+  span_count: usize,
   span: Range<f32>,
   total_advance: f32,
 ) -> (bool, bool) {
   (
     group.start == 0 || span.start <= 0.0,
-    group.end == glyph_count || span.end >= total_advance,
+    group.end == span_count || span.end >= total_advance,
   )
 }
 
 #[cfg(test)]
 mod tests {
-  use super::{ItemGlyph, fragment_ends};
-
-  #[test]
-  fn clusters_end_at_the_next_logical_start_in_any_glyph_order() {
-    for starts in [
-      &[][..],
-      &[0, 2, 2, 4, 6],
-      &[6, 4, 4, 2, 0],
-      &[6, 4, 6, 0, 0, 2, 6, 4, 2, 0],
-    ] {
-      let mut glyphs: Vec<_> = starts
-        .iter()
-        .map(|&start| ItemGlyph {
-          cluster: start..start,
-          glyph: 1,
-          x: 0.0,
-          y: 0.0,
-          advance: 0.0,
-          font_data: None,
-        })
-        .collect();
-
-      ItemGlyph::finish_clusters(&mut glyphs, 9);
-      for (glyph, &start) in glyphs.iter().zip(starts) {
-        let end = if start == 6 { 9 } else { start + 2 };
-
-        assert_eq!(glyph.cluster, start..end);
-      }
-    }
-  }
+  use super::fragment_ends;
 
   #[test]
   fn a_group_before_a_trailing_zero_advance_group_holds_the_end() {
