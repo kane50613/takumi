@@ -14,7 +14,7 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
-  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  CARGO_PROFILE_DEV_DEBUG: "0"
   MACOSX_DEPLOYMENT_TARGET: "10.13"
   # A Cloudflare Worker's uncompressed size limit, the one host limit a WASM build meets. Cloudflare
   # dropped its compressed limits: https://developers.cloudflare.com/changelog/post/2026-09-04-increased-worker-size-limit/
@@ -68,7 +68,7 @@ jobs:
         with:
           components: clippy
           targets: wasm32-unknown-unknown
-          stage: test
+          cache: true
 
       - name: Run Clippy
         run: cargo clippy --locked --all-targets --all-features -- -D warnings
@@ -106,7 +106,7 @@ jobs:
         with:
           binstall: cargo-audit,cargo-deny,cargo-rdme@1.5.1,cargo-machete
           components: rustfmt
-          stage: test
+          cache: true
 
       - name: Check formatting
         run: cargo fmt --all -- --check
@@ -153,7 +153,7 @@ jobs:
         uses: ./.github/actions/setup-rust
         with:
           binstall: cargo-llvm-cov
-          stage: test
+          cache: true
 
       # The WPT job runs the reftests. The cached target directory may still hold an old checkout.
       - name: Run tests
@@ -357,7 +357,8 @@ jobs:
           toolchain: nightly-2026-12-25
           targets: ${{ matrix.settings.target }}
           components: rust-src
-          stage: build
+          # The Intel Mac test waits for the whole matrix and then queues for its own runner.
+          cache: ${{ github.job == 'build-and-test-napi' || matrix.settings.target == 'x86_64-apple-darwin' }}
           build-std: true
 
       - name: Install cargo-zigbuild
@@ -429,7 +430,7 @@ jobs:
 
       - &save-bindings
         name: Save bindings for pull requests
-        if: github.event_name == 'push' && github.job != 'build-napi-platforms'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master' && github.job != 'build-napi-platforms'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           key: bindings-${{ github.job }}-${{ github.sha }}
@@ -535,7 +536,6 @@ jobs:
           toolchain: nightly-2026-12-25
           targets: ${{ matrix.settings.target }}
           components: rust-src,llvm-tools
-          stage: build
 
       - name: Install cargo-zigbuild
         if: contains(matrix.settings.target, 'linux')
@@ -712,7 +712,6 @@ jobs:
         uses: ./.github/actions/setup-rust
         with:
           targets: ${{ matrix.settings.target }}
-          stage: cli
 
       - name: Setup Bun
         uses: ./.github/actions/setup-bun
@@ -807,7 +806,7 @@ jobs:
       - name: Setup Rust
         uses: ./.github/actions/setup-rust
         with:
-          stage: wpt
+          cache: true
 
       # The checkout is pinned to one revision and directory list, both in the script. It stays
       # out of target/, which the Rust cache saves too.
@@ -1234,7 +1233,7 @@ jobs:
           toolchain: nightly-2026-12-25
           targets: wasm32-unknown-unknown
           components: rust-src
-          stage: build
+          cache: true
           build-std: true
           binstall: twiggy@0.8.0
 
@@ -1338,7 +1337,7 @@ jobs:
           toolchain: nightly-2026-12-25
           targets: wasm32-unknown-unknown
           components: rust-src
-          stage: build
+          cache: true
           build-std: true
           binstall: twiggy@0.8.0
 
@@ -1483,7 +1482,7 @@ jobs:
           toolchain: nightly-2026-12-25
           targets: wasm32-unknown-unknown
           components: rust-src
-          stage: build
+          cache: true
           build-std: true
 
       - name: Install wasm-pack
@@ -1723,8 +1722,6 @@ jobs:
 
       - name: Setup Rust
         uses: ./.github/actions/setup-rust
-        with:
-          stage: release
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -1762,8 +1759,6 @@ jobs:
 
       - name: Setup Rust
         uses: ./.github/actions/setup-rust
-        with:
-          stage: release
 
       - name: Download helpers artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
