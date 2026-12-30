@@ -132,6 +132,36 @@ fn concurrent_misses_on_workers_share_one_decode() {
   }
 }
 
+#[test]
+fn an_uncached_result_is_only_for_the_callers_already_waiting() {
+  for mode in [ImageCacheMode::Auto, ImageCacheMode::None] {
+    let cache = CacheOptions::builder()
+      .images(mode)
+      .max_bytes(u64::MAX)
+      .build();
+    let key = Some(ContentKey::exact(73));
+
+    assert!(
+      cache
+        .decoded(key, sized(2, 2), || Err(ImageError::InvalidAnimation))
+        .is_err()
+    );
+    assert_eq!(cache.stats().images.current, 0);
+    let first = cache
+      .decoded(key, sized(2, 2), || {
+        Ok(Arc::new(ImageBuffer::new(2, 2).unwrap()))
+      })
+      .unwrap();
+    let second = cache
+      .decoded(key, sized(2, 2), || {
+        Ok(Arc::new(ImageBuffer::new(2, 2).unwrap()))
+      })
+      .unwrap();
+
+    assert_eq!(Arc::ptr_eq(&first, &second), mode == ImageCacheMode::Auto);
+  }
+}
+
 /// A decode does not wait for that of another image.
 #[cfg(feature = "rayon")]
 #[test]
