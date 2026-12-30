@@ -17,6 +17,7 @@ A computed style holds only CSS px, percentages, and calculations of the two, so
 | `style.local_transform(width, height, &sizing)` | `context.local_transform(width, height)` |
 | `source.size(&sizing)` | `source.size(zoom)` |
 | `intrinsic.scale(&sizing)` | `intrinsic.scale(zoom)` |
+| `conic.resolve_center(width, height, &sizing)` | `conic.resolve_center(width, height, zoom)` |
 | `anchor.resolve(&sizing, width, height)` | `anchor.resolve(zoom, width, height)` |
 | `pair.to_px(&sizing, width, height)` | `pair.used_px(zoom, width, height)` |
 | `align.resolve(&sizing, line_height)` | `align.resolve(zoom, line_height)` |
