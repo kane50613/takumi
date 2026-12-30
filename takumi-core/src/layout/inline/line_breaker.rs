@@ -466,6 +466,15 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
 
     if !self.resumes_parallel_flow() {
       self.break_line();
+
+      // A line takes at least one item, so every line moves past where it started.
+      if self.line.results.is_empty()
+        && self.current == self.line.start
+        && let Some(item) = self.items().get(self.current.item_index)
+      {
+        self.handle_empty_text(item);
+      }
+
       self.finish_line();
     }
 
@@ -664,19 +673,35 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
 
   /// The tabs of `item`, up to the next tab stops. Those come from the block's font, as Blink's
   /// `InlineNode::FontForTab`, and count from the container's edge, not from the floats beside the
-  /// line.
+  /// line. Only the first tab depends on where the line stands, so the lines that resume the item
+  /// after it share one shape.
   fn shape_tabs(&self, item: &InlineItem<'_>) -> Rc<ShapeResult> {
+    let is_resumed = self.current.text_offset > item.start_offset();
+    let mut resumed_tabs = self.items_data.resumed_tabs.borrow_mut();
+
+    if is_resumed
+      && let Some((index, shape_result)) = &*resumed_tabs
+      && *index == item.index
+    {
+      return Rc::clone(shape_result);
+    }
+
     let block = &self.node.block.get().context;
     let style = item.style().unwrap_or(&block.style);
 
-    Rc::new(ShapeResult::of_tabs(
+    let shape_result = Rc::new(ShapeResult::of_tabs(
       &block.inline_font(),
       item.direction(),
       &style.misc_inherited1_data.tab_size,
       block.zoom(),
       (self.end_position() + self.float_offset()).to_float(),
       item.start_offset()..item.end_offset(),
-    ))
+    ));
+
+    if is_resumed {
+      *resumed_tabs = Some((item.index, Rc::clone(&shape_result)));
+    }
+    shape_result
   }
 
   /// Blink's `HandleBidiControlItem`: entering characters act as open tags, popping ones as close

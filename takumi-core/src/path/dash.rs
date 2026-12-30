@@ -171,6 +171,31 @@ impl Path {
     Some(builder.finish())
   }
 
+  /// How many dashes [`Self::dash`] cuts the path into, or a period more for each contour. None at
+  /// all past the dash limit, which leaves the path whole. The limit itself estimates by length, so
+  /// it misses the intervals a contour passes without getting anywhere.
+  #[cfg(feature = "svg")]
+  pub(crate) fn count_dashes(&self, dash: &StrokeDash) -> usize {
+    let per_period = (dash.intervals.len() / 2) as f32;
+    let mut contours = ContourMeasures::new(self, 1.0);
+    let mut estimate = 0.0;
+    let mut periods = 0.0;
+
+    while let Some(contour) = contours.next() {
+      let length = contour.length / dash.interval_length;
+
+      estimate += length * per_period;
+      periods += length.ceil() + 1.0;
+    }
+
+    // The contours measure a little longer or shorter at another scale.
+    if estimate > MAX_DASH_COUNT * 1.1 {
+      return 0;
+    }
+
+    (periods * per_period) as usize
+  }
+
   /// `cull_path` without a cull rect: a lone line of no length with its end moved out by
   /// `adjust_zero_length_line`, so its caps draw.
   fn bump_zero_length_line(&self) -> Option<Path> {

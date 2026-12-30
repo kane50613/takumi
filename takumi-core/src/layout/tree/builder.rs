@@ -1159,6 +1159,12 @@ impl PendingBox {
         .insert(0, builder.generated_sibling_text(&self.context, text));
     }
 
+    for &child in &self.rendered_children {
+      if builder[child].flags.contains(BoxFlags::TEXT_RUN) {
+        builder[child].flags |= BoxFlags::OPENS_INLINE;
+      }
+    }
+
     self.rendered_children
   }
 

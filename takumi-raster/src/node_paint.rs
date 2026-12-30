@@ -3,7 +3,7 @@
 mod background;
 use std::iter;
 
-use crate::int_rect::IntRect;
+use crate::{int_rect::IntRect, matrix::local_clip};
 pub(crate) use background::*;
 use skrifa::{FontRef, MetadataProvider};
 use takumi_core::{
@@ -663,6 +663,27 @@ fn shape_coverage(
 impl PaintDevice for CanvasDevice<'_> {
   fn transform(&self) -> Affine {
     self.canvas.transform
+  }
+
+  fn visible_area(&self, transform: Affine) -> Option<Rect<f32>> {
+    let (viewport, transform) = match self.shadow {
+      Some(shadow) => (
+        self.shadow_viewport(shadow.blur_radius),
+        Affine::translation(shadow.offset_x, shadow.offset_y) * transform,
+      ),
+      None => (self.canvas.viewport(), transform),
+    };
+    let bounds = viewport.bounds();
+
+    local_clip(
+      self.canvas.transform * transform,
+      Rect {
+        left: bounds.left as f32,
+        top: bounds.top as f32,
+        right: bounds.right as f32,
+        bottom: bounds.bottom as f32,
+      },
+    )
   }
 
   fn fill_shape(&mut self, shape: &FillShape, color: Color, transform: Affine) {

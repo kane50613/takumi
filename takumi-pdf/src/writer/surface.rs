@@ -5,10 +5,8 @@
 //! operations such as applying linear transformations, showing text or images and drawing paths.
 
 use crate::glyph::PdfGlyph;
-#[cfg(feature = "images")]
-use takumi_core::geometry::Size;
 use takumi_core::{
-  geometry::Point,
+  geometry::{Point, Size},
   path::Path,
   style::{Affine, BlendMode, FillRule},
 };
@@ -240,6 +238,11 @@ impl<'a, 'w> Surface<'a, 'w> {
     if split {
       self.outline_glyphs(glyphs, context_color, start, font, font_size);
     }
+  }
+
+  /// The size of the page being drawn, in points.
+  pub(crate) fn page_size(&self) -> Size<f32> {
+    self.sc.page_size
   }
 
   /// The current transformation matrix composed through every open group.

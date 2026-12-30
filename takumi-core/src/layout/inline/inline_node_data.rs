@@ -13,7 +13,7 @@ use super::{
 };
 use crate::{
   context::BoxStyle,
-  fonts::font_height::FontHeight,
+  fonts::{font_height::FontHeight, shaping::shape_result::ShapeResult},
   layout_unit::LayoutUnit,
   style::Direction as TextDirection,
   text::{
@@ -71,6 +71,8 @@ pub(crate) struct InlineNodeData<'c> {
   pub(crate) items: InlineItems<'c>,
   /// The runs of `text_content`, when it has more than one.
   pub(crate) segments: Option<InlineItemSegments>,
+  /// The shape of the tabs that a line resumed last, and the index of their item.
+  pub(crate) resumed_tabs: RefCell<Option<(usize, Rc<ShapeResult>)>>,
   pub(crate) has_non_orc_16bit: bool,
   pub(crate) is_bidi_enabled: bool,
   pub(crate) base_direction: TextDirection,

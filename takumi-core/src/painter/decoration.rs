@@ -37,33 +37,56 @@ impl Wave {
     self.control_point_distance / (2.0 * 3.0_f32.sqrt())
   }
 
-  /// The centerline from one wavelength before `start` to one past `start + width`.
-  fn centerline(&self, start: Point<f32>, width: f32) -> Vec<PathCommand> {
-    let end = start.x + width + self.wavelength;
-    let half = self.wavelength / 2.0;
-    let mut x = start.x - self.wavelength;
-    let mut commands = vec![PathCommand::MoveTo(Point { x, y: start.y })];
+  /// The centerline of a wave from `start` over `width`, a wavelength longer at each end, or of the
+  /// whole waves of it that `visible` holds: Blink fills the line with a tile of one wave, so its
+  /// length costs nothing. Waves too short to swing on an output `scale` times as large are left
+  /// straight.
+  fn centerline(
+    &self,
+    start: Point<f32>,
+    width: f32,
+    visible: &Rect<f32>,
+    scale: f32,
+  ) -> Vec<PathCommand> {
+    let hidden = visible.left - start.x;
+    let first = if hidden > 0.0 {
+      visible.left - hidden % self.wavelength
+    } else {
+      start.x
+    };
+    let last = (start.x + width).min(visible.right);
 
-    while x < end {
-      commands.push(PathCommand::CubicTo(
-        Point {
-          x: x + half,
-          y: start.y + self.control_point_distance,
-        },
-        Point {
-          x: x + half,
-          y: start.y - self.control_point_distance,
-        },
-        Point {
-          x: x + self.wavelength,
-          y: start.y,
-        },
-      ));
-      x += self.wavelength;
+    if first >= last {
+      return Vec::new();
     }
+
+    let half = self.wavelength / 2.0;
+    let left = first - self.wavelength;
+    let right = last + self.wavelength;
+    let mut commands = vec![PathCommand::MoveTo(Point::new(left, start.y))];
+
+    if self.wavelength * scale < SHORTEST_WAVE {
+      commands.push(PathCommand::LineTo(Point::new(right, start.y)));
+      return commands;
+    }
+
+    let waves = ((right - left) / self.wavelength).ceil() as usize;
+
+    commands.extend((0..waves).map(|wave| {
+      let x = left + wave as f32 * self.wavelength;
+
+      PathCommand::CubicTo(
+        Point::new(x + half, start.y + self.control_point_distance),
+        Point::new(x + half, start.y - self.control_point_distance),
+        Point::new(x + self.wavelength, start.y),
+      )
+    }));
     commands
   }
 }
+
+/// The wavelength in output pixels below which a wave swings less than a fiftieth of one.
+const SHORTEST_WAVE: f32 = 1.0 / 16.0;
 
 /// Where Blink's `DrawLineAsStroke` draws a dashed or dotted line.
 struct DashedLine {
@@ -134,18 +157,27 @@ impl DecorationLine {
         }
       }
       TextDecorationStyle::Wavy => {
-        let wave = Wave::of(self.thickness);
+        let Some(visible) = device.visible_area(self.transform) else {
+          return;
+        };
+        let commands = Wave::of(self.thickness).centerline(
+          Point {
+            x: self.origin.x,
+            y: self.origin.y + self.wavy_offset() + 0.5,
+          },
+          self.width,
+          &visible,
+          Point::new(self.output.a, self.output.b).length(),
+        );
+
+        if commands.is_empty() {
+          return;
+        }
 
         self.clip(&pieces, bounds.top, bounds.bottom, device, |device| {
           device.stroke_shape(
             &FillShape::Path {
-              commands: wave.centerline(
-                Point {
-                  x: self.origin.x,
-                  y: self.origin.y + self.wavy_offset() + 0.5,
-                },
-                self.width,
-              ),
+              commands,
               rule: FillRule::NonZero,
             },
             &StrokeStyle {
@@ -326,5 +358,43 @@ impl DecorationLine {
       TextDecorationLines::LINE_THROUGH => 0.0,
       _ => offset,
     }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::Wave;
+  use crate::geometry::{PathCommand, Point, Rect};
+
+  const PAGE: Rect<f32> = Rect {
+    left: 0.0,
+    top: 0.0,
+    right: 100.0,
+    bottom: 100.0,
+  };
+
+  fn centerline(x: f32, width: f32, scale: f32) -> Vec<PathCommand> {
+    Wave::of(1.0).centerline(Point::new(x, 5.0), width, &PAGE, scale)
+  }
+
+  /// Wherever a line starts, its waves lie on the page as if all of them were drawn.
+  #[test]
+  fn a_line_draws_the_waves_that_show() {
+    let wavelength = Wave::of(1.0).wavelength;
+    let on_page = centerline(0.0, 200.0, 1.0);
+
+    assert!(on_page.len() < 30);
+    assert_eq!(centerline(-1000.0 * wavelength, 1e9, 1.0), on_page);
+    assert!(centerline(-1e30, 2e30, 1.0).len() <= on_page.len() + 1);
+    assert!(centerline(200.0, 1e30, 1.0).is_empty());
+    assert!(centerline(-200.0, 100.0, 1.0).is_empty());
+  }
+
+  #[test]
+  fn waves_too_short_to_see_draw_as_a_line() {
+    assert!(matches!(
+      centerline(0.0, 200.0, 1e-6)[..],
+      [PathCommand::MoveTo(_), PathCommand::LineTo(_)]
+    ));
   }
 }

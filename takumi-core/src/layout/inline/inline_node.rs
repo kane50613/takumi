@@ -643,10 +643,10 @@ impl LayoutBox {
   fn is_dom_text(&self) -> bool {
     // A `<br>` is Blink's `LayoutBR`, a text, whatever styles it. Generated text has no node,
     // and opens a box of its own for the style it carries.
-    self
-      .node
-      .as_ref()
-      .is_some_and(|node| node.is_br() || self.flags.contains(BoxFlags::TEXT_RUN))
+    self.node.as_ref().is_some_and(|node| {
+      node.is_br()
+        || (self.flags.contains(BoxFlags::TEXT_RUN) && !self.flags.contains(BoxFlags::OPENS_INLINE))
+    })
   }
 
   /// Blink's `LayoutWordBreak`, which `HTMLWBRElement` creates whatever styles it.

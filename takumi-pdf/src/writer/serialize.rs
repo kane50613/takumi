@@ -11,6 +11,7 @@ use pdf_writer::{
   writers::{Namespace, OutputIntent, StructTreeRoot},
 };
 use rustc_hash::FxHashMap;
+use takumi_core::geometry::Size;
 use takumi_core::resources::glyph::ColorBudget;
 
 use crate::PdfError;
@@ -105,6 +106,8 @@ pub(crate) struct SerializeContext<'w> {
   pub(crate) color_budget: ColorBudget,
   /// All global objects, such as PDF fonts, that are populated over time.
   pub(crate) global_objects: GlobalObjects,
+  /// The size of the page being drawn, in points.
+  pub(crate) page_size: Size<f32>,
   /// Information for each page written so far, index by the page index.
   page_infos: Vec<PageInfo>,
   /// Keep track of object hashes and their corresponding reference. This is used for
@@ -146,6 +149,7 @@ impl<'w> SerializeContext<'w> {
       global_objects: GlobalObjects::default(),
       cur_ref,
       page_tree_ref,
+      page_size: Size::ZERO,
       page_infos: vec![],
 
       tag_refs: BTreeMap::new(),
@@ -156,6 +160,8 @@ impl<'w> SerializeContext<'w> {
 
   pub(crate) fn start_page_with(&mut self, settings: PageSettings) -> Page<'_, 'w> {
     let index = self.page_count();
+
+    self.page_size = settings.surface_size();
     Page::new(self, index, settings)
   }
 

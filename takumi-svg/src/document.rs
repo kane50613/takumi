@@ -4,7 +4,7 @@ use std::{fmt::NumBuffer, mem, rc::Rc};
 
 use rustc_hash::FxHashMap;
 use takumi_core::{
-  geometry::PathCommand,
+  geometry::{PathCommand, Size},
   painter::{FillShape, StrokeStyle},
   path_data::{Num, NumBuf, path_data, quantize_path, write_path_data},
   resources::glyph::{ColorBudget, ResolvedOutlineGlyph},
@@ -681,6 +681,11 @@ impl SvgDocument {
     if !is_lone {
       self.close();
     }
+  }
+
+  /// The size of the root viewport.
+  pub(crate) fn page(&self) -> Size<f32> {
+    Size::new(self.viewport.w, self.viewport.h)
   }
 
   /// The viewport grown by a blur's reach, as Chromium's `ShadowData::RectOutsets` bounds it.

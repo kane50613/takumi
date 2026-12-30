@@ -5,6 +5,7 @@ use std::mem;
 use super::{Bounds, SvgLayout, joined};
 use crate::{
   geometry::{PathCommand, Rect},
+  path::StrokeDash,
   resources::image::{SvgImageData, SvgOp, SvgOpPaint, SvgStrokeStyle},
   style::{Affine, LineCap},
 };
@@ -81,6 +82,22 @@ pub(super) fn clip_op(path: Vec<PathCommand>, evenodd: bool) -> SvgOp {
   }
 }
 
+/// What a dash costs next to a command of the path: rasterizing one took up to 560 bytes, a stroked
+/// line about 300.
+const DASH_WEIGHT: usize = 2;
+
+/// What the dashes of `stroke` cost along `path`, each an outline of its own.
+fn dash_weight(path: &[PathCommand], stroke: &SvgStrokeStyle) -> usize {
+  let Some((dashes, offset)) = &stroke.dash else {
+    return 0;
+  };
+  let count = StrokeDash::new(dashes.clone(), *offset)
+    .zip(PathCommand::build_path(path))
+    .map_or(0, |(dash, path)| path.count_dashes(&dash));
+
+  dashes.len() + count.saturating_mul(DASH_WEIGHT)
+}
+
 pub(super) fn weight(op: &SvgOp) -> usize {
   let stops = |paint: &SvgOpPaint| match paint {
     SvgOpPaint::Linear { gradient, .. } | SvgOpPaint::Radial { gradient, .. } => {
@@ -96,9 +113,9 @@ pub(super) fn weight(op: &SvgOp) -> usize {
     } => {
       path.len()
         + fill.as_ref().map_or(0, |fill| stops(&fill.paint))
-        + stroke.as_ref().map_or(0, |stroke| {
-          stops(&stroke.paint) + stroke.dash.as_ref().map_or(0, |(dashes, _)| dashes.len())
-        })
+        + stroke
+          .as_ref()
+          .map_or(0, |stroke| stops(&stroke.paint) + dash_weight(path, stroke))
     }
     SvgOp::Image {
       data: SvgImageData::Bitmap(buffer),

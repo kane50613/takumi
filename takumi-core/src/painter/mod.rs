@@ -370,6 +370,9 @@ pub trait PaintDevice {
   /// Maps the space draws are placed in onto the output's pixels.
   fn transform(&self) -> Affine;
 
+  /// The part of `transform`'s space that a draw can show in, `None` where nothing shows.
+  fn visible_area(&self, transform: Affine) -> Option<Rect<f32>>;
+
   /// Fills `shape` under `transform`, with a single colour.
   fn fill_shape(&mut self, shape: &FillShape, color: Color, transform: Affine);
 
@@ -414,6 +417,15 @@ pub trait PaintDevice {
   /// Fills `shape` moved by `shadow`'s offset, in its colour, blurred by a Gaussian whose standard
   /// deviation is half its blur radius, as a CSS shadow blurs.
   fn fill_shadow(&mut self, shape: &ShadowShape, shadow: &SizedShadow, transform: Affine);
+}
+
+/// The part of `transform`'s space that lands on a page of `page` pixels, or near enough for a filter
+/// to move it there: twice its longer side around it. `None` where `transform` has no inverse.
+pub fn page_area(page: Size<f32>, transform: Affine) -> Option<Rect<f32>> {
+  let reach = 2.0 * page.width.max(page.height);
+
+  Rect::from_ltrb(-reach, -reach, page.width + reach, page.height + reach)?
+    .transformed(transform.skia_invert()?)
 }
 
 /// How to stroke a shape.
