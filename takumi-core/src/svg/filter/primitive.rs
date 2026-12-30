@@ -1,5 +1,7 @@
 //! An SVG document's filters as Blink's `FilterEffect` graph, resolved to user space.
 
+use std::sync::Arc;
+
 use crate::{
   filter::ColorMatrixChain,
   geometry::Rect,
@@ -318,7 +320,7 @@ pub enum Kind {
     std_dev_y: f32,
   },
   /// An image or an element, drawn as the ops of its content.
-  Image(Vec<SvgOp>),
+  Image(Arc<Vec<SvgOp>>),
   /// `feMerge`.
   Merge {
     /// The layers, bottom first.

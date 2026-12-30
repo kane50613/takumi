@@ -4,7 +4,7 @@
 //! Running the primitives of a filter on a layer. The structure is resvg's `filter/mod.rs`, with
 //! Blink's `FilterEffect` in `filter_effect.cc` as the model for what each primitive reads.
 
-use std::{collections::HashMap, f32::consts::SQRT_2, ops::Range, rc::Rc};
+use std::{collections::HashMap, f32::consts::SQRT_2, ops::Range, rc::Rc, sync::Arc};
 
 use crate::{
   blend::unorm_to_byte,
@@ -188,8 +188,11 @@ fn run(filter: &SvgFilter, transform: Affine, source: Pixmap, room: LayerRoom) -
     .region
     .transformed(transform)
     .and_then(pixel_bounds)?;
-  let output = filter.primitives.len().checked_sub(1)? + FIRST_RESULT;
-  let (inputs, slots) = plan(&filter.primitives, output);
+  let Plan {
+    inputs,
+    slots,
+    output,
+  } = plan(&filter.primitives)?;
   let mut run = Run {
     transform,
     size,
@@ -227,8 +230,22 @@ fn run(filter: &SvgFilter, transform: Affine, source: Pixmap, room: LayerRoom) -
   Some(run.input(Some(output))?.into_color_space(ColorSpace::Srgb))
 }
 
-fn plan(primitives: &[Primitive], output: usize) -> (Vec<Vec<Option<usize>>>, Vec<Slot>) {
+/// Which results the primitives of a filter read.
+struct Plan {
+  /// The slots each primitive reads.
+  inputs: Vec<Vec<Option<usize>>>,
+  /// Each slot's readers.
+  slots: Vec<Slot>,
+  /// The slot of the filter's output.
+  output: usize,
+}
+
+/// The plan of `primitives`, none without one.
+fn plan(primitives: &[Primitive]) -> Option<Plan> {
   let mut names = HashMap::new();
+  // An `feImage` that draws what an earlier one drew reads that result, and is not run.
+  let mut images = HashMap::new();
+  let mut output = None;
   let inputs: Vec<Vec<Option<usize>>> = primitives
     .iter()
     .enumerate()
@@ -244,12 +261,27 @@ fn plan(primitives: &[Primitive], output: usize) -> (Vec<Vec<Option<usize>>>, Ve
         })
         .collect();
 
-      names.insert(primitive.result.as_str(), index + FIRST_RESULT);
+      let slot = match &primitive.kind {
+        Kind::Image(ops) => {
+          let region = primitive.subregion;
+          let key = (
+            Arc::as_ptr(ops),
+            [region.left, region.top, region.right, region.bottom].map(f32::to_bits),
+          );
+
+          *images.entry(key).or_insert(index + FIRST_RESULT)
+        }
+        _ => index + FIRST_RESULT,
+      };
+
+      names.insert(primitive.result.as_str(), slot);
+      output = Some(slot);
       inputs
     })
     .collect();
 
-  let mut slots = vec![Slot::default(); output + 1];
+  let output = output?;
+  let mut slots = vec![Slot::default(); primitives.len() + FIRST_RESULT];
   slots[output].readers = 1;
 
   for (index, inputs) in inputs.iter().enumerate().rev() {
@@ -260,7 +292,11 @@ fn plan(primitives: &[Primitive], output: usize) -> (Vec<Vec<Option<usize>>>, Ve
     }
   }
 
-  (inputs, slots)
+  Some(Plan {
+    inputs,
+    slots,
+    output,
+  })
 }
 
 /// Applies the filter to a premultiplied RGBA layer in place, the reference box its user space
