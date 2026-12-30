@@ -1,3 +1,57 @@
+## @takumi-rs/core@2.26.0
+
+### Elements that match the same rules share one list of them
+
+Such elements now take less memory. A render holds at most 33,554,432 rules across its different lists. Elements past that keep only their own styles, with a warning.
+
+### A refused `linear()` curve says when a restart helps
+
+A process keeps every `linear()` easing curve it reads, up to 1,048,576 points in all, and ignores new curves after that. The warning about the ignored declaration now says so.
+
+### PNG files are written faster
+
+Writing a PNG takes less time, and the file size stays the same.
+
+### Very large `line-height` values stay finite
+
+A `line-height` that works out too large is now held at the largest finite number, and one that is not a number becomes 0.
+
+### The downloads of a render can hold 256 MiB together
+
+The images and `@font-face` files of one render now share a limit of 256 MiB, next to the limit of 32 MiB for each file. A render that goes past it rejects with an error that names the file. At most 16 files download at a time. When you set `images.maxBytes` above 256 MiB, all the files together can hold that much.
+
+### `allowUrl` receives the URL as it is requested
+
+`allowUrl` and a custom `fetch` now receive each URL the way `new URL(url).href` writes it. `https://example.com` gains its `/`, a default port is dropped, spaces become `%20`, and `..` segments are resolved. A relative path is normalized too and stays relative, so `img/../a.png` becomes `a.png`. If `allowUrl` or your `fetch` compares whole strings, write them in that form.
+
+A renderer now asks a render's `allowUrl` before it draws with a font it kept from an earlier render, as it already does for images. It asks about the URL the file came from after redirects.
+
+### Text in many inline layers paints faster
+
+Each inline layer now reads only its own text and backgrounds.
+
+### The lists in the styles of a document can take 256 MiB
+
+An element whose style differs from its parent's can have its own copy of lists such as `box-shadow`, `filter` or `grid-template-columns`. When the copies of a document take more than 256 MiB, the elements after that are drawn without styles, with a warning.
+
+### An SVG filter reads its number lists once
+
+A long `tableValues` or `values` list of a filter is no longer parsed again for every shape that uses the filter.
+
+### Table column spans take less work
+
+Table layout now keeps equal columns of a span together.
+
+### `RenderNeeds` says whether another font file can follow
+
+In Rust, the new `RenderNeeds::more_font_files` field says whether a pending lookup can reach another file, including one from a later font family.
+
+### Boxes that share a path resolve it once
+
+Boxes of the same style and size share the shape of their `clip-path`, and boxes that move along the same `path()` with `offset-path` measure it once. This takes less time and memory.
+
+In `takumi-core`, `ClipKind::Shape` and `ClipKind::ClipPath` hold an `Arc<FillShape>`, and `ClipKind::shape` returns the region of either kind.
+
 ## @takumi-rs/core@2.25.0
 
 ### Many fonts register quickly
