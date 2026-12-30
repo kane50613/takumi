@@ -29,7 +29,7 @@ import initWasm, {
   type SyncInitInput,
 } from "../pkg/takumi_paint_wasm";
 import { names } from "./options";
-import { type PaintTree, PaintTreeView } from "./tree";
+import { linkTree, type PaintTree } from "./tree";
 
 export {
   type DefaultFallbacksOptions,
@@ -167,7 +167,7 @@ export class Painter extends WasmRenderer<RegisteredFamily, PainterInternal> {
       (native, opts) => inner.paint(native, opts),
     );
 
-    return new PaintTreeView(painted.tree(), painted);
+    return linkTree(painted.tree(), painted);
   }
 
   private async read(
