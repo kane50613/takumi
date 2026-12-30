@@ -11,8 +11,8 @@ use cssparser::{Parser, Token, match_ignore_ascii_case, serialize_identifier, se
 
 use crate::style::{
   AbsoluteColor, AnimationTime, BackgroundImage, ColorInput, ComputedValue, FromCss, Length,
-  SizingContext, ToCss, Transform, Transforms, contains_token, contains_var_references,
-  is_math_function, is_reserved_custom_ident, lerp, parse_resolution,
+  MathFunction, SizingContext, ToCss, Transform, Transforms, contains_token,
+  contains_var_references, is_reserved_custom_ident, lerp, parse_resolution,
   values::{
     calculation::{CalculationNode, PixelsAndPercent},
     math::interpolate_number,
@@ -364,17 +364,17 @@ impl DataType {
         input.skip_whitespace();
 
         let literal_start = input.position();
-        let token = input.next().ok()?.clone();
-        let literal = numeric_value(input.slice_from(literal_start));
+        let token = input.next().ok()?;
+        let literal = |input: &Parser<'_>| numeric_value(input.slice_from(literal_start));
 
         match (self, token) {
-          (_, Token::Function(name)) if is_math_function(&name) => {
+          (_, Token::Function(name)) if let Some(function) = MathFunction::from_name(name) => {
             let category = match self {
               Self::Percentage => Category::Percent,
               Self::Angle => Category::Angle,
               _ => Category::Number,
             };
-            let expr = parse_typed(&name, input, category).ok()?;
+            let expr = parse_typed(function, input, category).ok()?;
 
             // Blink's `ComputeRegisteredPropertyValue`. Without an element, a function that reads
             // its lengths stays as specified.
@@ -389,25 +389,25 @@ impl DataType {
               },
             ))
           }
-          (Self::Number, Token::Number { .. }) => Some(Item::Number(literal)),
+          (Self::Number, Token::Number { .. }) => Some(Item::Number(literal(input))),
           (
             Self::Integer,
             Token::Number {
               int_value: Some(_), ..
             },
-          ) => Some(Item::Integer(literal)),
-          (Self::Percentage, Token::Percentage { .. }) => Some(Item::Percentage(literal)),
+          ) => Some(Item::Integer(literal(input))),
+          (Self::Percentage, Token::Percentage { .. }) => Some(Item::Percentage(literal(input))),
           // Not `Angle`, which wraps to a turn and takes a unitless number.
           (Self::Angle, Token::Dimension { unit, .. }) => {
-            let degrees = match_ignore_ascii_case! { &unit,
-              "deg" => literal,
-              "grad" => literal * 0.9,
-              "rad" => literal.to_degrees(),
-              "turn" => literal * 360.0,
+            let to_degrees: fn(f64) -> f64 = match_ignore_ascii_case! { unit,
+              "deg" => |value| value,
+              "grad" => |value| value * 0.9,
+              "rad" => f64::to_degrees,
+              "turn" => |value| value * 360.0,
               _ => return None,
             };
 
-            Some(Item::Angle(clamp_angle(degrees)))
+            Some(Item::Angle(clamp_angle(to_degrees(literal(input)))))
           }
           _ => None,
         }
@@ -424,10 +424,10 @@ impl DataType {
             .map_or_else(|| specified(input), Item::Time),
         ),
       },
-      Self::Resolution => match input.next().ok()?.clone() {
-        Token::Dimension { value, unit, .. } if value >= 0.0 => {
-          let dppx = match_ignore_ascii_case! { &unit,
-            "dppx" | "x" => value,
+      Self::Resolution => match input.next().ok()? {
+        Token::Dimension { value, unit, .. } if *value >= 0.0 => {
+          let dppx = match_ignore_ascii_case! { unit,
+            "dppx" | "x" => *value,
             "dpi" => value / 96.0,
             "dpcm" => value * 2.54 / 96.0,
             _ => return None,
@@ -435,8 +435,8 @@ impl DataType {
 
           Some(Item::Resolution(f64::from(dppx)))
         }
-        Token::Function(name) if is_math_function(&name) => {
-          let expr = parse_resolution(&name, input).ok()?;
+        Token::Function(name) if let Some(function) = MathFunction::from_name(name) => {
+          let expr = parse_resolution(function, input).ok()?;
 
           Some(
             expr
@@ -467,16 +467,16 @@ impl DataType {
       }
       Self::Url => {
         let url = match input.next().ok()? {
-          Token::UnquotedUrl(url) => url.clone(),
+          Token::UnquotedUrl(url) => quoted(url),
           Token::Function(name) if name.eq_ignore_ascii_case("url") => input
             .parse_nested_block(|input| {
-              Ok::<_, cssparser::ParseError<()>>(input.expect_string()?.clone())
+              Ok::<_, cssparser::ParseError<()>>(quoted(input.expect_string()?))
             })
             .ok()?,
           _ => return None,
         };
 
-        Some(Item::Specified(format!("url({})", quoted(&url))))
+        Some(Item::Specified(format!("url({url})")))
       }
       Self::TransformFunction | Self::TransformList => {
         if input

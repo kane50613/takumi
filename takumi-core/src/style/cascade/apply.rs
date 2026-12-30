@@ -1,4 +1,4 @@
-use std::{borrow::Cow, slice};
+use std::borrow::Cow;
 
 use crate::Xxh3HashSet;
 use smallvec::{SmallVec, smallvec};
@@ -57,7 +57,7 @@ pub(in crate::style) fn declare_custom_properties(
 
     style
       .custom_properties
-      .declare(name.to_owned(), value, Some(&parent.custom_properties));
+      .declare(name, value, Some(&parent.custom_properties));
   }
   declared.reverse();
   declared
@@ -618,13 +618,9 @@ impl StyleDeclaration {
       Self::CustomProperty(name, value) => {
         let parent = parent.map(|parent| &parent.custom_properties);
 
-        style
-          .custom_properties
-          .declare(name.clone(), value.clone(), parent);
+        style.custom_properties.declare(name, value.clone(), parent);
         if let Some(parent) = parent {
-          style
-            .custom_properties
-            .enforce_syntax(slice::from_ref(name), parent);
+          style.custom_properties.enforce_syntax([name], parent);
         }
       }
       Self::Deferred(..) | Self::VarRef(..) | Self::All(..) => {

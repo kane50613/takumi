@@ -93,13 +93,15 @@ impl Default for PageContext {
 impl PageContext {
   /// [`Self::new`] for the root element whose context is `root`.
   pub(crate) fn of_root_context(root: BoxStyle) -> Self {
+    let context = Self::new(
+      root.style.inherited_data.direction,
+      root.cascade_sizing().clone(),
+      root.style.custom_properties.inherited(),
+    );
+
     Self {
-      root: Some(root.clone()),
-      ..Self::new(
-        root.style.inherited_data.direction,
-        root.cascade_sizing().clone(),
-        root.style.custom_properties.inherited(),
-      )
+      root: Some(root),
+      ..context
     }
   }
 
@@ -200,9 +202,9 @@ impl PageSelector {
       .try_parse(|input| input.expect_ident().map(|name| PageName::named(name)))
       .unwrap_or_default();
     let pseudo_class = if input.try_parse(Parser::expect_colon).is_ok() {
-      let ident = input.expect_ident().ok()?.clone();
+      let ident = input.expect_ident().ok()?;
 
-      Some(match_ignore_ascii_case! { &ident,
+      Some(match_ignore_ascii_case! { ident,
         "first" => PagePseudoClass::First,
         "left" => PagePseudoClass::Left,
         "right" => PagePseudoClass::Right,
@@ -942,7 +944,7 @@ mod tests {
     let mut properties = CustomProperties::default();
 
     for (name, value) in custom_properties {
-      properties.set((*name).to_owned(), (*value).to_owned());
+      properties.set(name, (*value).to_owned());
     }
 
     PageContext::new(
@@ -1193,6 +1195,19 @@ mod tests {
     assert_eq!(
       top("@page :first { margin: 1mm } @page :right { margin: 2mm }"),
       Some(Length::Mm(1.0))
+    );
+  }
+
+  /// A dotted name makes a layer of each of its parts, and rules outside every layer win over all.
+  #[test]
+  fn an_unlayered_rule_wins_over_dotted_layers() {
+    let top = |css| winners(css, PageKind::First).margin.top;
+
+    assert_eq!(
+      top(
+        "@page { margin: 2mm } @layer a.b { @page { margin: 1mm } } @layer c.d { @page { margin: 3mm } }"
+      ),
+      Some(Length::Mm(2.0))
     );
   }
 

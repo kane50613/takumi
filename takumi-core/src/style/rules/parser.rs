@@ -843,12 +843,10 @@ pub(super) fn parse_at_rule_prelude<'i>(
   }
 
   if name.eq_ignore_ascii_case("import") {
-    let target = match input.next()? {
-      Token::QuotedString(value) => value.clone(),
-      _ => return Err(ParseError::unexpected_token()),
+    let Token::QuotedString(target) = input.next()? else {
+      return Err(ParseError::unexpected_token());
     };
-
-    let Some(preflight) = tailwind_entry_preflight(&target) else {
+    let Some(preflight) = tailwind_entry_preflight(target) else {
       return Err(ParseError::from_basic_kind(
         BasicParseErrorKind::AtRuleInvalid,
       ));
@@ -885,8 +883,8 @@ pub(super) fn parse_at_rule_prelude<'i>(
 
   if name.eq_ignore_ascii_case("theme") {
     while !input.is_exhausted() {
-      let modifier = input.expect_ident()?.clone();
-      match_ignore_ascii_case! {&modifier,
+      let modifier = input.expect_ident()?;
+      match_ignore_ascii_case! {modifier,
         "reference" | "default" | "static" | "inline" => {},
         _ => return Err(ParseError::unexpected_token()),
       }

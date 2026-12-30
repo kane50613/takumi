@@ -126,15 +126,13 @@ impl Node {
       }
     }
     if let Some(width) = self.table_border() {
-      let width_value = LineWidth::Length(Length::Px(width as f32));
-
       for declaration in [
         StyleDeclaration::border_top_width,
         StyleDeclaration::border_right_width,
         StyleDeclaration::border_bottom_width,
         StyleDeclaration::border_left_width,
       ] {
-        push(declaration(width_value.clone()));
+        push(declaration(LineWidth::Length(Length::Px(width as f32))));
       }
       if width > 0 {
         push_border_styles(&mut push, BorderStyle::Outset);
@@ -149,15 +147,13 @@ impl Node {
     let mut push = |declaration| style.push(declaration, false);
 
     if self.table_border().is_some_and(|width| width > 0) {
-      let width = LineWidth::Length(Length::Px(1.0));
-
       for declaration in [
         StyleDeclaration::border_top_width,
         StyleDeclaration::border_right_width,
         StyleDeclaration::border_bottom_width,
         StyleDeclaration::border_left_width,
       ] {
-        push(declaration(width.clone()));
+        push(declaration(LineWidth::Length(Length::Px(1.0))));
       }
       push_border_styles(&mut push, BorderStyle::Inset);
     }
@@ -168,7 +164,6 @@ impl Node {
       let padding = parse_integer(value)
         .unwrap_or(0)
         .clamp(0, i32::from(u16::MAX));
-      let padding = Length::Px(padding as f32);
 
       for declaration in [
         StyleDeclaration::padding_top,
@@ -176,7 +171,7 @@ impl Node {
         StyleDeclaration::padding_bottom,
         StyleDeclaration::padding_left,
       ] {
-        push(declaration(padding.clone()));
+        push(declaration(Length::Px(padding as f32)));
       }
     }
 

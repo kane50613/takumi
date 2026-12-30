@@ -47,7 +47,7 @@ pub use linear_gradient::{
 pub(crate) use math::lerp;
 pub use math_expression::MathExpr;
 pub(crate) use math_expression::{
-  is_math_function, parse_angle, parse_length, parse_number, parse_percentage, parse_resolution,
+  MathFunction, parse_angle, parse_length, parse_number, parse_percentage, parse_resolution,
   parse_time,
 };
 pub(crate) use parse::*;
