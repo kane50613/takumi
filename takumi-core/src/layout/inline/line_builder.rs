@@ -14,7 +14,7 @@ use super::{
   inline_item_result::{HyphenResult, InlineItemResult, LineBoxStrut, find_text_scale},
   line_info::LineInfo,
   line_item::{InlineBoxFragment, LineContent, LineText, PlacedItem},
-  text_fit_scale::TextFitBlockScale,
+  text_fit_scale::TextFitScale,
 };
 use crate::{
   context::BoxStyle,
@@ -195,9 +195,9 @@ impl<'s, 'a, 'c> LineBuilder<'s, 'a, 'c> {
 
   fn start_line(&mut self) {
     let style = self.line_info.line_style;
-    let scale = TextFitBlockScale {
-      paint_scale: self.line_info.text_fit_scale,
-      scaled_font: None,
+    let scale = TextFitScale {
+      scale: self.line_info.text_fit_scale,
+      font: None,
     };
     let is_first_line = self.open.is_empty();
 
@@ -224,7 +224,7 @@ impl<'s, 'a, 'c> LineBuilder<'s, 'a, 'c> {
   }
 
   /// Starts the part of an open box that is on this line.
-  fn enter_box(&mut self, index: usize, scale: &TextFitBlockScale, has_visible_start: bool) {
+  fn enter_box(&mut self, index: usize, scale: &TextFitScale, has_visible_start: bool) {
     let parent = index
       .checked_sub(1)
       .and_then(|parent| self.open[parent].line_box);
@@ -283,7 +283,7 @@ impl<'s, 'a, 'c> LineBuilder<'s, 'a, 'c> {
     &mut self,
     item: &InlineItem<'c>,
     item_result: &InlineItemResult<'a, 'c>,
-    scale: &TextFitBlockScale,
+    scale: &TextFitScale,
   ) {
     let Some(object) = item.layout_object else {
       return;
@@ -470,7 +470,7 @@ impl<'s, 'a, 'c> LineBuilder<'s, 'a, 'c> {
 
     let index = self.open.len() - 1;
 
-    self.enter_box(index, &TextFitBlockScale::default(), false);
+    self.enter_box(index, &TextFitScale::default(), false);
 
     if let Some(layout_result) = item_result.layout_result {
       let margins = &item_result.margins;

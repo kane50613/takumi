@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use super::{inline_item_result::LineBoxStrut, text_fit_scale::TextFitBlockScale};
+use super::{inline_item_result::LineBoxStrut, text_fit_scale::TextFitScale};
 use crate::{
   context::{BoxStyle, ResolvedStyle},
   font_style::BoxLineHeight,
@@ -133,11 +133,11 @@ impl<'c> InlineBoxState<'c> {
   }
 
   /// Takes the metrics of its first font and line height.
-  pub(crate) fn compute_text_metrics(&mut self, scale: Option<&TextFitBlockScale>) {
+  pub(crate) fn compute_text_metrics(&mut self, scale: Option<&TextFitScale>) {
     let base_font = scale
-      .and_then(|scale| scale.scaled_font.as_deref())
+      .and_then(|scale| scale.font.as_deref())
       .unwrap_or(&self.font);
-    let paint_scale = scale.map_or(1.0, |scale| scale.paint_scale);
+    let paint_scale = scale.map_or(1.0, |scale| scale.scale);
 
     self.text_metrics = scaled_font_height(base_font, paint_scale);
     self.text_top = -self.text_metrics.ascent;
@@ -170,9 +170,9 @@ impl<'c> InlineBoxState<'c> {
   }
 
   /// Where its own box starts above the baseline, and its height, both with border and padding.
-  pub(super) fn block_extent(&self, scale: &TextFitBlockScale) -> (LayoutUnit, LayoutUnit) {
-    let font = scale.scaled_font.as_deref().unwrap_or(&self.font);
-    let height = scaled_font_height(font, scale.paint_scale);
+  pub(super) fn block_extent(&self, scale: &TextFitScale) -> (LayoutUnit, LayoutUnit) {
+    let font = scale.font.as_deref().unwrap_or(&self.font);
+    let height = scaled_font_height(font, scale.scale);
     let over = self.borders.line_over + self.padding.line_over;
 
     (
