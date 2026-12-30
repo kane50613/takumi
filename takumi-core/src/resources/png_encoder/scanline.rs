@@ -259,7 +259,8 @@ fn filter_row(
     .zip(previous.chunks(SCORE_BLOCK));
 
   for ((((out, value), left), up), upper_left) in blocks {
-    let mut block_cost = 0;
+    // At most 128 a byte, so a block's sum fits 16 bits.
+    let mut block_cost = 0_u16;
 
     for ((((out, &value), &left), &up), &upper_left) in
       out.iter_mut().zip(value).zip(left).zip(up).zip(upper_left)
@@ -276,8 +277,8 @@ fn filter_row(
 }
 
 /// A filtered byte's distance from zero, read as signed.
-fn magnitude(byte: u8) -> u32 {
-  u32::from((byte as i8).unsigned_abs())
+fn magnitude(byte: u8) -> u16 {
+  u16::from((byte as i8).unsigned_abs())
 }
 
 /// The Paeth predictor: whichever of `left`, `up` and `upper_left` lies nearest their gradient.
@@ -301,7 +302,7 @@ mod tests {
   use png::{ColorType, Filter};
   use zlib_rs::{InflateConfig, ReturnCode, decompress_slice};
 
-  use super::{Pixels, Scanlines};
+  use super::{Pixels, RowFilter, Scanlines};
 
   #[test]
   fn pixels_need_a_whole_row() {
@@ -394,6 +395,14 @@ mod tests {
         assert!(ours == png_crate_scanlines(&rgba, width, 23, keep_alpha));
       }
     }
+  }
+
+  #[test]
+  fn blocks_of_the_largest_scores_add_up() {
+    let (above, row) = ([0; 1024], [128; 1024]);
+    let score = RowFilter::Up.apply(4, &above, &row, &mut [0; 1024], u64::MAX);
+
+    assert_eq!(score, Some(128 * 1024));
   }
 
   #[test]
