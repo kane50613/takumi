@@ -7,20 +7,22 @@ use std::sync::{
 };
 
 #[cfg(feature = "png")]
-use super::image_decoder::{apng_frame_infos, decode_apng_frame, decode_apng_frame_alone, is_apng};
+use super::image_decoder::{ApngFrames, apng_frame_infos, decode_apng_frame_alone, is_apng};
 #[cfg(feature = "gif")]
 use super::image_decoder::{
-  decode_gif_frame, decode_gif_frame_alone, gif_first_frame_size, gif_frame_infos, is_gif,
+  GifFrames, decode_gif_frame_alone, gif_first_frame_size, gif_frame_infos, is_gif,
 };
 #[cfg(feature = "webp")]
 use super::image_decoder::{
-  decode_webp_frame_alone, decode_webp_frames, is_animated_webp, webp_frame_infos,
+  WebpFrames, decode_webp_frame_alone, is_animated_webp, webp_frame_infos,
 };
 use super::{
   cache::{ARC_COUNTS, Cache, HeapSize},
   image::{ImageError, ImageLimits},
   image_buffer::ImageBuffer,
-  image_decoder::{DecodeError, DecodeTarget, FrameInfo, Orientation, needs_previous_frame},
+  image_decoder::{
+    DecodeError, DecodeTarget, FrameInfo, Orientation, Replays, needs_previous_frame,
+  },
 };
 use crate::{
   content_key::ContentKey,
@@ -77,33 +79,28 @@ impl AnimatedFormat {
     }
     Ok(
       self
-        .frame(bytes, 0, None, limits)?
+        .frame(bytes, 0, None, limits, &Replays::default())?
         .map(|frame| (frame.width(), frame.height())),
     )
   }
 
-  /// Frame `index` resampled to `target`, replaying the frames before it, or `None` when the
-  /// stream ends first.
+  /// Frame `index` resampled to `target`, going on from the frames `replays` drew before it, or
+  /// `None` when the stream ends first.
   pub(crate) fn frame(
     self,
     bytes: &[u8],
     index: usize,
     target: Option<DecodeTarget>,
     limits: ImageLimits,
+    replays: &Replays,
   ) -> Result<Option<ImageBuffer>, DecodeError> {
     match self {
       #[cfg(feature = "gif")]
-      Self::Gif => decode_gif_frame(bytes, limits, index, target),
+      Self::Gif => replays.frame(GifFrames::new(bytes, limits)?, index, target),
       #[cfg(feature = "png")]
-      Self::Apng => decode_apng_frame(bytes, limits, index, target),
+      Self::Apng => replays.frame(ApngFrames::new(bytes, limits)?, index, target),
       #[cfg(feature = "webp")]
-      Self::WebP => {
-        let mut frame = None;
-        decode_webp_frames(bytes, limits, index, Some(1), target, &mut |decoded| {
-          frame = Some(decoded)
-        })?;
-        Ok(frame.map(Arc::unwrap_or_clone))
-      }
+      Self::WebP => replays.frame(WebpFrames::new(bytes, limits)?, index, target),
     }
   }
 
@@ -154,6 +151,7 @@ struct AnimatedInner {
   /// The key a cache keeps the frames drawn from it under, none for a source no cache holds.
   key: Option<ContentKey>,
   timing: OnceLock<AnimationTiming>,
+  replays: Replays,
 }
 
 /// Per-frame metadata for the whole animation, read once without pixels.
@@ -215,6 +213,7 @@ impl AnimatedSource {
         orientation: Orientation::read(bytes),
         key,
         timing: OnceLock::new(),
+        replays: Replays::default(),
       }),
     })
   }
@@ -284,27 +283,31 @@ impl AnimatedSource {
     let (index, until) = self.timing().frame_at(time_ms);
     let target = DecodeTarget::covering(self.dimensions(), (width, height), algorithm);
     let frame = |index| {
-      target.cached(
-        cache,
-        self.inner.key,
-        index,
-        self.inner.orientation,
-        |stored| {
-          self
-            .decode_frame(index, stored)
-            .unwrap_or_else(|error| {
-              warnings.push_once(("frame", self.inner.id, Some(index)), || {
-                WarningKind::ImageDecodeFailed {
-                  src: None,
-                  frame: Some(index),
-                  error: error.to_string(),
-                }
-              });
-              None
-            })
-            .ok_or(ImageError::InvalidAnimation)
-        },
-      )
+      target
+        .cached(
+          cache,
+          self.inner.key,
+          index,
+          self.inner.orientation,
+          |stored| {
+            self
+              .decode_frame(index, stored)
+              .map_err(ImageError::decode)?
+              .ok_or(ImageError::InvalidAnimation)
+          },
+        )
+        // Outside the decode, which renders that waited for another's did not run.
+        .inspect_err(|error| {
+          if let ImageError::DecodeError(source) = error {
+            warnings.push_once(("frame", self.inner.id, Some(index)), || {
+              WarningKind::ImageDecodeFailed {
+                src: None,
+                frame: Some(index),
+                error: source.to_string(),
+              }
+            });
+          }
+        })
     };
     let image = frame(index).or_else(|_| frame(0)).unwrap_or_else(|_| {
       warnings.push_once(("frame", self.inner.id, None::<usize>), || {
@@ -337,16 +340,31 @@ impl AnimatedSource {
     }
 
     // A decoder can stop at the last intact frame even when the timeline lists more.
-    self
-      .inner
-      .format
-      .frame(&self.inner.bytes, index, Some(target), self.inner.limits)
+    self.inner.format.frame(
+      &self.inner.bytes,
+      index,
+      Some(target),
+      self.inner.limits,
+      &self.inner.replays,
+    )
   }
 }
 
 impl HeapSize for AnimatedSource {
-  /// A cache weighs the frames it keeps on their own.
+  /// Counts the canvases its replays can come to keep. A cache weighs the frames it keeps on their
+  /// own.
   fn heap_bytes(&self) -> usize {
-    ARC_COUNTS + size_of::<AnimatedInner>() + self.inner.bytes.len()
+    let frames = &self.timing().frames;
+    let canvases = if frames.len() > 1 {
+      Replays::CANVASES
+    } else {
+      0
+    };
+
+    ARC_COUNTS
+      + size_of::<AnimatedInner>()
+      + self.inner.bytes.len()
+      + size_of_val(&**frames)
+      + canvases * self.inner.width as usize * self.inner.height as usize * 4
   }
 }

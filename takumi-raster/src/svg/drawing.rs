@@ -1,12 +1,12 @@
 //! Draws flattened SVG ops onto a pixmap. A layer covers its supplied paint bounds, or a
 //! filter layer's region when it has none.
 
-use std::{mem::replace, slice::Iter};
+use std::{collections::HashMap, marker::PhantomData, mem::replace, ptr, rc::Rc, slice::Iter};
 
 use crate::{
   int_rect::IntRect,
   matrix::{local_clip, map_rect, resolution_scale},
-  mipmap::DecodedImage,
+  mipmap::{DecodedImage, sampled_size},
   pixmap::{Mask, Pixmap, PixmapRef},
   style::FillRule,
 };
@@ -73,6 +73,36 @@ impl<'a> LayerRoom<'a> {
 
     self.spend(area(size))?;
     Some(Self { pixels, ..self })
+  }
+}
+
+/// The encoded bitmaps of one drawing, its pattern tiles and masks included, so that the uses of
+/// a bitmap decode and scale it once. A bitmap is told apart by where its bytes are, which its uses
+/// share, so a look-up does not read them.
+#[derive(Default)]
+struct Bitmaps<'o> {
+  /// The size each decodes to, none where it does not.
+  sizes: HashMap<*const [u8], Option<Size<u32>>>,
+  /// The pixels sampled, by the bytes and the size they are at.
+  pixels: HashMap<(*const [u8], u32, u32), Rc<ImageBuffer>>,
+  /// How many pixels `pixels` holds.
+  held: u64,
+  /// The bytes the keys point at, borrowed so that no other bytes come to lie there.
+  ops: PhantomData<&'o [u8]>,
+}
+
+impl<'o> Bitmaps<'o> {
+  /// Keeps `pixels`, of `size`, while the drawing holds no more than one picture may have. A mip
+  /// level is at most a quarter of its bitmap, so what is left out is mostly drawn near full size.
+  fn keep(&mut self, bytes: &'o [u8], size: Size<u32>, pixels: &Rc<ImageBuffer>) {
+    let held = self.held + area(size);
+
+    if held <= MAX_RASTER_PIXELS {
+      self.held = held;
+      self
+        .pixels
+        .insert((bytes, size.width, size.height), Rc::clone(pixels));
+    }
   }
 }
 
@@ -162,7 +192,7 @@ impl<'a> Target<'a> {
 
   /// Draws `ops`, none when they ask for too much. The open scopes are a list, since clips that
   /// chain below nested groups open one inside the other thousands deep.
-  fn run(mut self, ops: &'a [SvgOp]) -> Option<Pixmap> {
+  fn run(mut self, ops: &'a [SvgOp], bitmaps: &mut Bitmaps<'a>) -> Option<Pixmap> {
     let mut ops = ops.iter();
     let mut scopes = Vec::new();
 
@@ -208,7 +238,14 @@ impl<'a> Target<'a> {
           anti_alias,
           rect,
         } => {
-          self.draw_path(path, fill.as_ref(), stroke.as_ref(), *anti_alias, *rect);
+          self.draw_path(
+            path,
+            fill.as_ref(),
+            stroke.as_ref(),
+            *anti_alias,
+            *rect,
+            bitmaps,
+          );
           continue;
         }
         SvgOp::Image {
@@ -217,7 +254,7 @@ impl<'a> Target<'a> {
           height,
           rendering,
         } => {
-          self.draw_image(data, *width, *height, *rendering);
+          self.draw_image(data, *width, *height, *rendering, bitmaps);
           continue;
         }
         SvgOp::PushOpacity { opacity, bounds } => Some((
@@ -238,7 +275,7 @@ impl<'a> Target<'a> {
         SvgOp::PushMask {
           ops: mask_ops,
           luminance,
-        } => self.mask(mask_ops, *luminance).map(|mask| {
+        } => self.mask(mask_ops, *luminance, bitmaps).map(|mask| {
           (
             Composite {
               mask: Some(mask),
@@ -387,15 +424,16 @@ impl<'a> Target<'a> {
 
   /// The mask `ops` draw, which cuts the layer it is pushed with: their alpha, or the luminance of
   /// their unpremultiplied color times their alpha, rounded up.
-  fn mask(&self, ops: &[SvgOp], luminance: bool) -> Option<Mask> {
+  fn mask(&self, ops: &'a [SvgOp], luminance: bool, bitmaps: &mut Bitmaps<'a>) -> Option<Mask> {
     let width = self.pixmap.width();
     let height = self.pixmap.height();
     let room = self.room.nested(self.pixmap.size())?;
-    let drawn = draw(
+    let drawn = draw_with(
       ops,
       self.transform,
       Pixmap::new(Size::new(width, height))?,
       room,
+      bitmaps,
     )?;
 
     let coverage = drawn
@@ -437,10 +475,11 @@ impl<'a> Target<'a> {
   fn draw_path(
     &mut self,
     commands: &[PathCommand],
-    fill: Option<&SvgFill>,
-    stroke: Option<&SvgStrokeStyle>,
+    fill: Option<&'a SvgFill>,
+    stroke: Option<&'a SvgStrokeStyle>,
     anti_alias: bool,
     rect: bool,
+    bitmaps: &mut Bitmaps<'a>,
   ) {
     let Some(path) = PathCommand::build_path(commands) else {
       return;
@@ -458,6 +497,7 @@ impl<'a> Target<'a> {
           self.transform,
           self.room,
           &mut tile,
+          bitmaps,
         ) {
           if stroke.is_none() {
             return self.fill(path, rule, &shader, anti_alias, rect);
@@ -488,6 +528,7 @@ impl<'a> Target<'a> {
         self.transform,
         self.room,
         &mut tile,
+        bitmaps,
       ) {
         self.fill(outline, FillRule::NonZero, &shader, anti_alias, false);
       }
@@ -547,49 +588,101 @@ impl<'a> Target<'a> {
 
   fn draw_image(
     &mut self,
-    data: &SvgImageData,
+    data: &'a SvgImageData,
     width: f32,
     height: f32,
     rendering: ImageScalingAlgorithm,
+    bitmaps: &mut Bitmaps<'a>,
   ) {
+    let bytes = match data {
+      SvgImageData::Encoded(bytes) => Some(bytes.as_slice()),
+      SvgImageData::Bitmap(_) => None,
+    };
+
     // Bytes that do not decode cost their reading.
-    if let SvgImageData::Encoded(bytes) = data
+    if let Some(bytes) = bytes
       && self.room.spend(bytes.len() as u64).is_none()
     {
       return;
     }
 
-    let Some(buffer) = data.decode() else {
-      return;
-    };
     let Some(rect) = Rect::from_xywh(0.0, 0.0, width, height) else {
       return;
     };
-    let Ok(image) = PixmapRef::try_from(&buffer) else {
+    let mut decoded = None;
+    let known = bytes.and_then(|bytes| bitmaps.sizes.get(&ptr::from_ref(bytes)).copied());
+    let size = match known {
+      Some(size) => size,
+      None => {
+        decoded = data.decode();
+
+        let size = decoded
+          .as_ref()
+          .and_then(|buffer| PixmapRef::try_from(buffer).ok())
+          .map(PixmapRef::size);
+
+        if let Some(bytes) = bytes {
+          bitmaps.sizes.insert(bytes, size);
+        }
+        size
+      }
+    };
+    let Some(size) = size else {
       return;
     };
 
-    if self.room.spend(area(image.size())).is_none() {
+    if self.room.spend(area(size)).is_none() {
       return;
     }
 
     let transform = self.transform;
-    let to_device = |pixmap: PixmapRef<'_>| {
-      transform
-        * Affine::scale(
-          width / pixmap.width() as f32,
-          height / pixmap.height() as f32,
-        )
+    let to_device = |size: Size<u32>| {
+      transform * Affine::scale(width / size.width as f32, height / size.height as f32)
     };
-    // Blink paints an SVG `<image>` through `GraphicsContext::DrawImage`, which cc decodes as it
-    // decodes an HTML image.
-    let decoded = DecodedImage::new(image, image.bounds(), to_device(image), rendering);
-    let Some(source) = decoded.pixmap(image) else {
+    let Some(sampled) = sampled_size(size, to_device(size), rendering) else {
+      return;
+    };
+    let kept = bytes.and_then(|bytes| {
+      bitmaps
+        .pixels
+        .get(&(ptr::from_ref(bytes), sampled.width, sampled.height))
+    });
+    let pixels = match kept {
+      Some(pixels) => Rc::clone(pixels),
+      None => {
+        let Some(buffer) = decoded.or_else(|| data.decode()) else {
+          return;
+        };
+        let Ok(image) = PixmapRef::try_from(&buffer) else {
+          return;
+        };
+        // Blink paints an SVG `<image>` through `GraphicsContext::DrawImage`, which cc decodes as
+        // it decodes an HTML image.
+        let pixels = match DecodedImage::new(image, image.bounds(), to_device(size), rendering) {
+          DecodedImage::Original => Some(buffer),
+          DecodedImage::MipLevel { pixmap, .. } => {
+            let (width, height) = (pixmap.width(), pixmap.height());
+
+            ImageBuffer::from_premultiplied_rgba(pixmap.take(), width, height)
+          }
+          DecodedImage::Empty => None,
+        };
+        let Some(pixels) = pixels.map(Rc::new) else {
+          return;
+        };
+
+        if let Some(bytes) = bytes {
+          bitmaps.keep(bytes, sampled, &pixels);
+        }
+        pixels
+      }
+    };
+    let Ok(source) = PixmapRef::try_from(&*pixels) else {
       return;
     };
     let Some(image) = ImageShader::new(
       source,
-      to_device(source),
+      to_device(source.size()),
       rect.transformed(transform),
       SpreadMethod::Pad,
       if rendering == ImageScalingAlgorithm::Pixelated {
@@ -614,12 +707,13 @@ impl<'a> Target<'a> {
 
 /// The shader `paint` at `opacity` draws with under `transform`, rasterizing a pattern's tile into
 /// `tile` at `transform`'s scale. `None` where it paints nothing.
-fn shader_of<'t>(
-  paint: &SvgOpPaint,
+fn shader_of<'t, 'o>(
+  paint: &'o SvgOpPaint,
   opacity: f32,
   transform: Affine,
-  room: LayerRoom,
+  room: LayerRoom<'o>,
   tile: &'t mut Option<Pixmap>,
+  bitmaps: &mut Bitmaps<'o>,
 ) -> Option<Shader<'t>> {
   let gradient = |shape, gradient: &SvgGradient| match Gradient::new(
     shape,
@@ -686,11 +780,12 @@ fn shader_of<'t>(
 
       let size = Size::new(tile_width, tile_height);
       let room = room.nested(size)?;
-      let tile = tile.insert(draw(
+      let tile = tile.insert(draw_with(
         ops,
         Affine::scale(scale_x, scale_y),
         Pixmap::new(size)?,
         room,
+        bitmaps,
       )?);
       let tile_to_device =
         transform * pattern_transform * Affine::scale(1.0 / scale_x, 1.0 / scale_y);
@@ -748,7 +843,18 @@ pub(super) fn draw(
   pixmap: Pixmap,
   room: LayerRoom,
 ) -> Option<Pixmap> {
-  Target::root(pixmap, transform, room)?.run(ops)
+  draw_with(ops, transform, pixmap, room, &mut Bitmaps::default())
+}
+
+/// [`draw`] as part of the drawing that holds `bitmaps`.
+fn draw_with<'a>(
+  ops: &'a [SvgOp],
+  transform: Affine,
+  pixmap: Pixmap,
+  room: LayerRoom<'a>,
+  bitmaps: &mut Bitmaps<'a>,
+) -> Option<Pixmap> {
+  Target::root(pixmap, transform, room)?.run(ops, bitmaps)
 }
 
 fn copy_from_layer(source: &Pixmap, target: &mut Pixmap, bounds: IntRect) {

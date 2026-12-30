@@ -2,10 +2,12 @@
 
 mod reader;
 
+use std::mem::replace;
+
 use self::reader::{Frame, Lzw, Reader};
 use super::{
-  DecodeError, DecodeFailure, DecodeResult, DecodeTarget, DetectedImageFormat, Dispose, FrameInfo,
-  ImageLimits, detect_image_format, fit_to_target,
+  Canvas, DecodeError, DecodeFailure, DecodeResult, DecodeTarget, DetectedImageFormat, Dispose,
+  FrameInfo, FrameStream, ImageLimits, detect_image_format, fit_to_target,
 };
 use crate::resources::image_buffer::ImageBuffer;
 
@@ -22,7 +24,7 @@ pub(crate) fn gif_first_frame_size(
   let Some(frame) = reader.next()? else {
     return Ok(None);
   };
-  Lzw::default().decode(&frame)?;
+  Lzw::default().decode(&frame, reader.size)?;
   Ok(Some(reader.size))
 }
 
@@ -68,7 +70,7 @@ impl Frame<'_> {
   }
 
   #[optimize(speed)]
-  fn draw(&self, canvas: &mut [u8], size: (u32, u32), indices: &[u8]) {
+  fn draw(&self, pixels: &mut [[u8; 4]], size: (u32, u32), indices: &[u8]) {
     // An index outside the table is opaque black unless it is the transparent index.
     let mut colors = [[0, 0, 0, 255]; 256];
     for (color, &[r, g, b]) in colors.iter_mut().zip(self.palette.as_chunks().0) {
@@ -77,7 +79,6 @@ impl Frame<'_> {
     if let Some(index) = self.transparent {
       colors[usize::from(index)] = [0; 4];
     }
-    let pixels = canvas.as_chunks_mut::<4>().0;
     for (source, destination, len) in self.rows(size) {
       let target = &mut pixels[destination..][..len];
       let row = &indices[source..][..len];
@@ -93,56 +94,61 @@ impl Frame<'_> {
       }
     }
   }
+}
 
-  fn clear(&self, canvas: &mut [u8], size: (u32, u32)) {
-    for (_, start, len) in self.rows(size) {
-      canvas[start * 4..][..len * 4].fill(0);
-    }
+/// The frames of a GIF, whose pixels are opaque or clear and so premultiplied as they are.
+pub(crate) struct GifFrames<'a> {
+  reader: Reader<'a>,
+  lzw: Lzw,
+  is_first: bool,
+}
+
+impl<'a> GifFrames<'a> {
+  pub(crate) fn new(bytes: &'a [u8], limits: ImageLimits) -> DecodeResult<Self> {
+    Ok(Self {
+      reader: Reader::new(bytes, limits)?,
+      lzw: Lzw::default(),
+      is_first: true,
+    })
   }
 }
 
-/// Replay earlier frames only for their contribution after disposal.
-pub(crate) fn decode_gif_frame(
-  bytes: &[u8],
-  limits: ImageLimits,
-  index: usize,
-  target: Option<DecodeTarget>,
-) -> DecodeResult<Option<ImageBuffer>> {
-  let mut reader = Reader::new(bytes, limits)?;
-  let mut lzw = Lzw::default();
-  let mut canvas = vec![0; (reader.size.0 * reader.size.1 * 4) as usize];
-  for current in 0..=index {
-    let frame = match reader.next() {
+impl FrameStream for GifFrames<'_> {
+  fn size(&self) -> (u32, u32) {
+    self.reader.size
+  }
+
+  fn skip(&mut self) {
+    self.is_first = false;
+    // A frame that ends the stream ends it again when it is drawn.
+    let _ = self.reader.next();
+  }
+
+  fn draw(&mut self, canvas: &mut Canvas, shown: bool) -> DecodeResult<bool> {
+    let is_first = replace(&mut self.is_first, false);
+    let size = self.reader.size;
+    let frame = match self.reader.next() {
       Ok(Some(frame)) => frame,
-      Err(error) if current == 0 => return Err(error),
-      _ => return Ok(None),
+      Err(error) if is_first => return Err(error),
+      _ => return Ok(false),
     };
-    let indices = match lzw.decode(&frame) {
+    let indices = match self.lzw.decode(&frame, size) {
       Ok(indices) => indices,
-      Err(error) if current == 0 => return Err(error),
-      Err(_) => return Ok(None),
+      Err(error) if is_first => return Err(error),
+      Err(_) => return Ok(false),
     };
-    if current == index {
-      frame.draw(&mut canvas, reader.size, indices);
-      return finish(canvas, reader.size, target).map(Some);
-    }
-    match frame.info.dispose {
-      Dispose::Keep => frame.draw(&mut canvas, reader.size, indices),
-      Dispose::Background => frame.clear(&mut canvas, reader.size),
-      Dispose::Previous => {}
-    }
-  }
-  Ok(None)
-}
 
-fn finish(
-  canvas: Vec<u8>,
-  (width, height): (u32, u32),
-  target: Option<DecodeTarget>,
-) -> DecodeResult<ImageBuffer> {
-  let buffer = ImageBuffer::from_premultiplied_rgba(canvas, width, height)
-    .ok_or(DecodeError::InvalidBuffer)?;
-  fit_to_target(buffer, target)
+    canvas.draw_frame(size, &frame.info, shown, |pixels| {
+      frame.draw(pixels, size, indices);
+    });
+    Ok(true)
+  }
+
+  fn picture(&self, pixels: Vec<u8>) -> DecodeResult<ImageBuffer> {
+    let (width, height) = self.reader.size;
+
+    ImageBuffer::from_premultiplied_rgba(pixels, width, height).ok_or(DecodeError::InvalidBuffer)
+  }
 }
 
 pub(crate) fn decode_gif_frame_alone(
@@ -151,23 +157,33 @@ pub(crate) fn decode_gif_frame_alone(
   index: usize,
   target: Option<DecodeTarget>,
 ) -> Option<ImageBuffer> {
-  let mut reader = Reader::new(bytes, limits).ok()?;
+  let mut stream = GifFrames::new(bytes, limits).ok()?;
   for _ in 0..index {
-    reader.next_info().ok()??;
+    stream.reader.next_info().ok()??;
   }
-  let frame = reader.next().ok()??;
-  let mut canvas = vec![0; (reader.size.0 * reader.size.1 * 4) as usize];
-  frame.draw(
-    &mut canvas,
-    reader.size,
-    Lzw::default().decode(&frame).ok()?,
-  );
-  finish(canvas, reader.size, target).ok()
+  let mut canvas = Canvas::default();
+  if !stream.draw(&mut canvas, true).ok()? {
+    return None;
+  }
+  fit_to_target(stream.picture(canvas.pixels.into_flattened()).ok()?, target).ok()
 }
 
 #[cfg(test)]
 mod tests {
+  use std::thread;
+
   use super::*;
+  use crate::resources::image_decoder::Replays;
+
+  /// Frame `index` drawn from the first on.
+  fn decode_gif_frame(
+    bytes: &[u8],
+    limits: ImageLimits,
+    index: usize,
+    target: Option<DecodeTarget>,
+  ) -> DecodeResult<Option<ImageBuffer>> {
+    Replays::default().frame(GifFrames::new(bytes, limits)?, index, target)
+  }
 
   #[test]
   fn frames_starting_outside_the_canvas_clear_nothing() {
@@ -209,6 +225,17 @@ mod tests {
         .len(),
       4
     );
+  }
+
+  #[test]
+  fn a_frame_past_the_screen_is_decoded_only_to_the_last_shown_pixel() {
+    let bytes = assert_matches_reference(4, 4, &[solid(12, (1, 1), [255; 4], Dispose::Keep, 1)]);
+    let mut reader = Reader::new(&bytes, ImageLimits::default()).unwrap();
+    let frame = reader.next().unwrap().unwrap();
+    let mut lzw = Lzw::default();
+    let indices = lzw.decode(&frame, reader.size).unwrap();
+
+    assert_eq!(indices.len(), 2 * 12 + 3);
   }
 
   #[test]
@@ -550,6 +577,77 @@ mod tests {
         interlaced,
       ],
     );
+  }
+
+  /// Random patches on a canvas they can lie partly or wholly outside of.
+  fn random_patches(seed: u64) -> (u16, u16, Vec<Patch>) {
+    let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+    let mut below = |limit: u64| {
+      state ^= state << 13;
+      state ^= state >> 7;
+      state ^= state << 17;
+      (state >> 20) % limit
+    };
+    let (width, height) = (1 + below(12) as u16, 1 + below(12) as u16);
+    let patches = (0..2 + below(40))
+      .map(|_| {
+        let interlaced = below(4) == 0;
+        let (w, h) = (
+          1 + below(8) as u16,
+          if interlaced { 8 } else { 1 + below(8) as u16 },
+        );
+        let at = (below(12) as u16, below(12) as u16);
+        let colors = [0, 1, 2].map(|_| [below(256) as u8, below(256) as u8, below(256) as u8, 255]);
+        let pixels = (0..w * h)
+          .flat_map(|_| match below(4) {
+            3 => [0; 4],
+            color => colors[color as usize],
+          })
+          .collect();
+        let dispose = [Dispose::Keep, Dispose::Background, Dispose::Previous][below(3) as usize];
+        let mut patch = test_frame(w, h, at, pixels, dispose, 1);
+
+        patch.interlaced = interlaced;
+        patch
+      })
+      .collect();
+
+    (width, height, patches)
+  }
+
+  #[test]
+  fn a_shared_replay_shows_the_reference_frames_in_any_order() {
+    for seed in 1..=20 {
+      let (width, height, patches) = random_patches(seed);
+      let bytes = encode_test_gif(width, height, &patches);
+      let reference = reference_frames(width, height, &patches);
+      let count = reference.len();
+      let replays = Replays::default();
+      let check = |index: usize| {
+        let stream = GifFrames::new(&bytes, ImageLimits::default()).unwrap();
+        let frame = replays.frame(stream, index, None).unwrap().unwrap();
+
+        assert_eq!(
+          frame.data(),
+          reference[index].0,
+          "seed {seed}, frame {index}"
+        );
+      };
+      let scattered = |index: usize| (index * 7919 + 3) % count;
+
+      (0..count).for_each(check);
+      (0..count).rev().for_each(check);
+      (0..count).map(scattered).for_each(check);
+      thread::scope(|scope| {
+        for thread in 0..8 {
+          scope.spawn(move || match thread % 3 {
+            0 => (0..count).for_each(check),
+            1 => (0..count).rev().for_each(check),
+            _ => (0..count).map(scattered).for_each(check),
+          });
+        }
+      });
+    }
   }
 
   /// Pillow writes the transparent index one past the color table.

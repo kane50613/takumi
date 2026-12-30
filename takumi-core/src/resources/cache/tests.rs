@@ -64,6 +64,110 @@ fn a_worker_never_waits_on_a_key_below_it_on_its_stack() {
   );
 }
 
+/// Runs `run` on a pool of `threads` and fails instead of hanging.
+#[cfg(feature = "rayon")]
+fn on_pool(threads: usize, run: impl FnOnce() + Send + 'static) {
+  let (done, finished) = std::sync::mpsc::channel();
+  let worker = std::thread::spawn(move || {
+    rayon::ThreadPoolBuilder::new()
+      .num_threads(threads)
+      .build()
+      .unwrap()
+      .install(run);
+    let _ = done.send(());
+  });
+  let waited = finished.recv_timeout(std::time::Duration::from_secs(30));
+
+  assert!(
+    waited != Err(std::sync::mpsc::RecvTimeoutError::Timeout),
+    "a decode waits for itself"
+  );
+  worker.join().unwrap();
+}
+
+/// Frames drawn at once decode their image once, also where nothing is kept, and all take the error
+/// of a decode that fails, which the next miss runs again.
+#[cfg(feature = "rayon")]
+#[test]
+fn concurrent_misses_on_workers_share_one_decode() {
+  use std::sync::atomic::{AtomicUsize, Ordering};
+
+  use rayon::prelude::*;
+
+  for threads in [1, 2] {
+    for max_bytes in [0, CacheOptions::DEFAULT_MAX_BYTES] {
+      for fails in [false, true] {
+        on_pool(threads, move || {
+          let cache: Cache = CacheOptions::builder().max_bytes(max_bytes).build();
+          let decodes = AtomicUsize::new(0);
+          let draw = || {
+            cache.decoded(Some(ContentKey::exact(1)), sized(2, 2), || {
+              decodes.fetch_add(1, Ordering::Relaxed);
+              // Long enough for every worker to miss while this one decodes.
+              std::thread::sleep(std::time::Duration::from_millis(200));
+              if fails {
+                return Err(ImageError::InvalidAnimation);
+              }
+              Ok(Arc::new(ImageBuffer::new(2, 2).unwrap()))
+            })
+          };
+          let drawn: Vec<_> = (0..threads).into_par_iter().map(|_| draw()).collect();
+
+          assert!(drawn.iter().all(|image| image.is_err() == fails));
+
+          // On one worker the calls follow each other, so only a kept image spares a decode.
+          if threads > 1 {
+            assert_eq!(decodes.load(Ordering::Relaxed), 1);
+          }
+
+          let before = decodes.load(Ordering::Relaxed);
+
+          if fails {
+            assert!(draw().is_err());
+            assert_eq!(decodes.load(Ordering::Relaxed), before + 1);
+          }
+        });
+      }
+    }
+  }
+}
+
+/// A decode does not wait for that of another image.
+#[cfg(feature = "rayon")]
+#[test]
+fn decodes_of_two_images_run_beside_each_other() {
+  on_pool(2, || {
+    let cache = Cache::default();
+    let (started, other) = std::sync::mpsc::channel();
+    let (finish, finished) = std::sync::mpsc::channel();
+    let decode = |key, run: Box<dyn FnOnce() + Send + '_>| {
+      let _ = cache.decoded(Some(ContentKey::exact(key)), sized(2, 2), || {
+        run();
+        Ok(Arc::new(ImageBuffer::new(2, 2).unwrap()))
+      });
+    };
+
+    let decode = &decode;
+
+    rayon::join(
+      move || {
+        decode(
+          1,
+          Box::new(move || {
+            started.send(()).unwrap();
+            finished.recv().unwrap();
+          }),
+        )
+      },
+      move || {
+        other.recv().unwrap();
+        decode(2, Box::new(|| {}));
+        finish.send(()).unwrap();
+      },
+    );
+  });
+}
+
 /// A sheet large enough to compete with images for the pool.
 fn keep_sheet(cache: &Cache, seed: u64) -> Arc<StyleSheet> {
   let source = (0..128)

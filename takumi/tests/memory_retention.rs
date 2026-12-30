@@ -6,7 +6,7 @@ mod cache_weights;
 mod counting_allocator;
 mod test_utils;
 
-use counting_allocator::{LIVE_BYTES, PEAK_BYTES};
+use counting_allocator::{LIVE_BYTES, PEAK_BYTES, TOTAL_BYTES};
 
 use std::{
   collections::HashMap,
@@ -21,7 +21,7 @@ use takumi::{
 };
 use takumi_core::{
   geometry::Size,
-  resources::{cache::Cache, image_buffer::ImageBuffer},
+  resources::{cache::Cache, image::to_data_url, image_buffer::ImageBuffer},
 };
 use test_utils::{CONTEXT, create_test_viewport};
 
@@ -62,6 +62,41 @@ fn subgrids_share_the_line_names_of_their_parent() {
   assert!(
     named - plain < 4 << 20,
     "named lines take {named} bytes where plain ones take {plain}"
+  );
+}
+
+#[test]
+fn the_uses_of_bitmaps_in_an_svg_decode_each_once() {
+  let _guard = MEASURE_LOCK.lock().unwrap();
+  let photo = |shade: u8| {
+    let png = ImageBuffer::from_rgba_bytes(vec![shade; 512 * 512 * 4], 512, 512)
+      .unwrap()
+      .encode_png()
+      .unwrap();
+
+    to_data_url("image/png", &png)
+  };
+  let (a, b) = (photo(64), photo(128));
+  let allocated = |turns: usize| {
+    let svg = format!(
+      r##"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><defs><image id="a" href="{a}" width="8" height="8"/><image id="b" href="{b}" width="8" height="8"/></defs>{}</svg>"##,
+      r##"<use href="#a"/><use href="#b"/>"##.repeat(turns)
+    );
+    let options = RenderOptions::builder()
+      .viewport(Viewport::new((8, 8)))
+      .node(Node::image(svg.as_str()))
+      .fonts(&CONTEXT)
+      .build();
+    let before = TOTAL_BYTES.load(Ordering::Relaxed);
+
+    render(options).unwrap();
+    TOTAL_BYTES.load(Ordering::Relaxed) - before
+  };
+  let (once, eight) = (allocated(1), allocated(8));
+
+  assert!(
+    eight - once < 2 << 20,
+    "one use of each allocates {once} bytes, eight turns {eight}"
   );
 }
 

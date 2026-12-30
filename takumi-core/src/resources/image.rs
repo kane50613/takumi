@@ -1012,6 +1012,27 @@ impl ImageError {
     Self::DecodeError(Box::new(err))
   }
 
+  /// The same error again, for another caller of the decode that failed. A wrapped error keeps its
+  /// message and, for a decode error, its [`Self::decode_failure`].
+  pub(crate) fn duplicate(&self) -> Self {
+    match self {
+      Self::DecodeError(source) => match source.downcast_ref::<DecodeError>() {
+        Some(error) => Self::decode(error.clone()),
+        None => Self::DecodeError(source.to_string().into()),
+      },
+      Self::InvalidDataUriFormat => Self::InvalidDataUriFormat,
+      Self::MalformedDataUri => Self::MalformedDataUri,
+      #[cfg(feature = "svg-sizing")]
+      Self::SvgParseError(source) => Self::SvgParseError(source.to_string().into()),
+      Self::SvgParseNotSupported => Self::SvgParseNotSupported,
+      Self::Unknown => Self::Unknown,
+      Self::InvalidPixmapSize => Self::InvalidPixmapSize,
+      Self::TooManyPixels => Self::TooManyPixels,
+      Self::MismatchedBufferSize => Self::MismatchedBufferSize,
+      Self::InvalidAnimation => Self::InvalidAnimation,
+    }
+  }
+
   /// Why the image bytes failed to decode, when this is a decode error.
   pub fn decode_failure(&self) -> Option<DecodeFailure> {
     match self {
@@ -1173,10 +1194,10 @@ mod tests {
   use crate::resources::animated::AnimatedFormat;
   #[cfg(any(feature = "png", feature = "gif"))]
   use crate::resources::cache::CacheOptions;
-  #[cfg(any(feature = "png", feature = "webp"))]
-  use crate::resources::image_decoder::DecodeTarget;
   #[cfg(feature = "gif")]
   use crate::resources::image_decoder::gif_frame_infos;
+  #[cfg(any(feature = "png", feature = "webp"))]
+  use crate::resources::image_decoder::{DecodeTarget, Replays};
   #[cfg(feature = "webp")]
   use crate::resources::webp_writer::encode_webp_lossless;
   use crate::style::Color;
@@ -1594,7 +1615,12 @@ mod tests {
         assert_eq!(source.frame_at_time(100).data()[..4], FRAME_COLORS[1]);
         assert_eq!(source.frame_at_time(200).data()[..4], FRAME_COLORS[0]);
         let format = AnimatedFormat::detect(&data).unwrap();
-        assert!(format.frame(&data, 2, None, limits).unwrap().is_none());
+        assert!(
+          format
+            .frame(&data, 2, None, limits, &Replays::default())
+            .unwrap()
+            .is_none()
+        );
       }
     }
   }
@@ -1620,7 +1646,13 @@ mod tests {
           .unwrap_or_else(|| panic!("{format} frame {index} should seek"));
 
         let replayed = animated_format
-          .frame(&bytes, index, None, ImageLimits::default())
+          .frame(
+            &bytes,
+            index,
+            None,
+            ImageLimits::default(),
+            &Replays::default(),
+          )
           .expect("replay decodes")
           .expect("replayed frame");
 
@@ -1647,7 +1679,7 @@ mod tests {
     bytes[canvas..canvas + 6].copy_from_slice(&[0xFF, 0x3F, 0, 0xFF, 0x3F, 0]);
 
     let error = AnimatedFormat::WebP
-      .frame(&bytes, 0, None, ImageLimits::default())
+      .frame(&bytes, 0, None, ImageLimits::default(), &Replays::default())
       .unwrap_err();
 
     assert!(
@@ -1696,6 +1728,17 @@ mod tests {
         )
         .is_none()
     );
+  }
+
+  #[cfg(feature = "gif")]
+  #[test]
+  fn an_animation_weighs_the_canvases_it_can_keep() {
+    let bytes = encoded_gif(&[(0, 100), (1, 100), (2, 100)]);
+    let still = encoded_gif(&[(0, 100)]);
+    let canvases = Replays::CANVASES * 4 * 4 * 4;
+
+    assert!(animated(&bytes).heap_bytes() >= bytes.len() + canvases);
+    assert!(animated(&still).heap_bytes() < still.len() + canvases + 512);
   }
 
   /// A full-canvas first frame and subframes that clear to the background, as most transparent

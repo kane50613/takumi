@@ -19,6 +19,8 @@ use crate::{
   style::ImageScalingAlgorithm,
 };
 
+#[cfg(any(feature = "png", feature = "gif", feature = "webp-reader"))]
+mod canvas;
 #[cfg(any(feature = "png", feature = "gif", feature = "webp"))]
 mod frames;
 #[cfg(feature = "gif")]
@@ -28,8 +30,12 @@ mod jpeg;
 mod orientation;
 #[cfg(feature = "png")]
 mod png;
+#[cfg(any(feature = "png", feature = "gif", feature = "webp"))]
+mod replay;
 mod webp;
 
+#[cfg(any(feature = "png", feature = "gif", feature = "webp-reader"))]
+pub(crate) use self::canvas::Canvas;
 #[cfg(feature = "png")]
 pub(crate) use self::frames::covers_canvas;
 #[cfg(any(feature = "png", feature = "gif", feature = "webp"))]
@@ -38,14 +44,16 @@ pub(crate) use self::frames::{Dispose, FrameInfo, needs_previous_frame};
 pub(crate) use self::gif::gif_dimensions;
 #[cfg(feature = "gif")]
 pub(crate) use self::gif::{
-  decode_gif_frame, decode_gif_frame_alone, gif_first_frame_size, gif_frame_infos, is_gif,
+  GifFrames, decode_gif_frame_alone, gif_first_frame_size, gif_frame_infos, is_gif,
 };
 pub use self::orientation::Orientation;
 #[cfg(feature = "png")]
-pub(crate) use self::png::{apng_frame_infos, decode_apng_frame, decode_apng_frame_alone, is_apng};
+pub(crate) use self::png::{ApngFrames, apng_frame_infos, decode_apng_frame_alone, is_apng};
+#[cfg(any(feature = "png", feature = "gif", feature = "webp"))]
+pub(crate) use self::replay::{FrameStream, Replays};
 #[cfg(feature = "webp")]
 pub(crate) use self::webp::{
-  decode_webp_frame_alone, decode_webp_frames, is_animated_webp, webp_frame_infos,
+  WebpFrames, decode_webp_frame_alone, is_animated_webp, webp_frame_infos,
 };
 #[cfg(feature = "png")]
 pub(crate) use png::{decode_png, decode_png_level};
@@ -54,7 +62,7 @@ use webp::webp_dimensions;
 pub(super) const PNG_SIGNATURE: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10];
 
 /// Why decoding image bytes failed.
-#[derive(Debug, Error)]
+#[derive(Debug, Clone, Error)]
 pub(crate) enum DecodeError {
   /// The format's decoder rejected the bytes.
   #[error("{format} decoding failed: {cause}")]
@@ -258,7 +266,7 @@ impl DecodeTarget {
         .map_err(ImageError::decode)
     };
     match cache {
-      Some(cache) => cache.sized(
+      Some(cache) => cache.decoded(
         key,
         SizedKey::new(index, self.width, self.height, self.algorithm),
         load,
