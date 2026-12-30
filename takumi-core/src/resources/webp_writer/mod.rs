@@ -8,10 +8,10 @@ mod tokens;
 mod transforms;
 
 use code::Bits;
-use tokens::Tokens;
+use tokens::{Histogram, Token, Tokens};
 use transforms::{
-  Palette, block_modes, color_factors, green_explains, is_smooth, subtract_colors, subtract_green,
-  subtract_predictions,
+  Palette, block_modes, color_factors, difference, green_explains, less_green, select,
+  subtract_colors, subtract_green, subtract_predictions,
 };
 
 type Pixel = [u8; 4];
@@ -65,13 +65,12 @@ pub fn encode_webp_lossless(
 
   let Trial {
     mut bits,
-    pixels,
     width,
     tokens,
-  } = Trial::best(&bits, &pixels, width)?;
+  } = Trial::best(bits, pixels, width);
 
   bits.write(0, 1);
-  tokens.refined(&pixels, width).write(&mut bits, width, true);
+  tokens.write(&mut bits, width, true);
   Some(seal(bits))
 }
 
@@ -91,26 +90,81 @@ enum Way {
 }
 
 impl Way {
-  /// Whether every pixel stays on its own, only with its color under another name.
-  fn renames(self, palette: Option<&Palette>) -> bool {
-    match self {
-      Self::Plain | Self::LessGreen => true,
-      Self::Palette => palette.is_some_and(|palette| palette.packing() == 0),
-      Self::Above | Self::Blocks => false,
+  /// The way of those that only give colors other names that takes the fewest bits, and whether
+  /// predictors may take fewer. `copies` has the tokens of the plain pixels, whose copies stay. A
+  /// sample of the literals stands for all.
+  #[optimize(speed)]
+  fn renaming(
+    copies: &Tokens,
+    pixels: &[Pixel],
+    width: usize,
+    palette: Option<&Palette>,
+  ) -> (Self, bool) {
+    /// About how many literals are looked at.
+    const SAMPLE: usize = 1 << 16;
+    /// Residuals repeat less than pixels do, so they lose copies that this does not count.
+    const WORTH: f64 = 0.9;
+
+    let mut copied = Histogram::new();
+    let mut literals = Vec::new();
+    let mut at = 0;
+
+    for &token in &copies.tokens {
+      if let Token::Literal(_) = token {
+        literals.push(at);
+      } else {
+        copied.add(token);
+      }
+      at += token.length();
     }
+
+    let mut ways = [(); 5].map(|()| copied.clone());
+    let step = literals.len().div_ceil(SAMPLE).max(1);
+
+    for &at in literals.iter().step_by(step) {
+      let pixel = pixels[at];
+      let index = palette.map_or(0, |palette| palette.index(pixel)) as u8;
+      let near = |back| at.checked_sub(back).map_or([0, 0, 0, 255], |at| pixels[at]);
+      let residual = difference(pixel, select(near(1), near(width), near(width + 1)));
+
+      for (way, value) in ways.iter_mut().zip([
+        pixel,
+        less_green(pixel),
+        [0, index, 0, 255],
+        residual,
+        less_green(residual),
+      ]) {
+        way.add_times(Token::Literal(value), step as u32);
+      }
+    }
+
+    let [plain, less_green, indices, residuals, less_green_residuals] = ways.map(|way| way.bits());
+    let predicts = residuals.min(less_green_residuals) < plain.min(less_green) * WORTH;
+    let (best, way) = if less_green < plain {
+      (less_green, Self::LessGreen)
+    } else {
+      (plain, Self::Plain)
+    };
+
+    if let Some(palette) = palette {
+      let mut colors = Bits::new(Vec::new());
+
+      palette.write(&mut colors);
+      if indices + (colors.len() as f64) < best {
+        return (Self::Palette, predicts);
+      }
+    }
+    (way, predicts)
   }
 
-  /// `copies` has the tokens of the pixels as they are. They also fit ways that only rename colors.
   fn apply(
     self,
     mut bits: Bits,
     palette: Option<&Palette>,
-    pixels: &[Pixel],
+    mut pixels: Vec<Pixel>,
     mut width: usize,
-    copies: Option<&Tokens>,
+    copies: Option<Tokens>,
   ) -> Trial {
-    let mut pixels = pixels.to_vec();
-
     match self {
       Self::Palette => {
         if let Some(palette) = palette {
@@ -147,14 +201,13 @@ impl Way {
     }
 
     let mut tokens = match copies {
-      Some(copies) if self.renames(palette) => copies.renamed(&pixels),
-      _ => Tokens::new(&pixels, width),
+      Some(copies) => copies.renamed(&pixels),
+      None => Tokens::new(&pixels, width),
     };
 
     tokens.cache(&pixels, width);
     Trial {
       bits,
-      pixels,
       width,
       tokens,
     }
@@ -164,47 +217,48 @@ impl Way {
 /// A picture after its transforms, which `bits` holds.
 struct Trial {
   bits: Bits,
-  pixels: Vec<Pixel>,
   width: usize,
   tokens: Tokens,
 }
 
 impl Trial {
-  /// Codes the picture in every way and keeps the one that takes the fewest bits.
-  fn best(bits: &Bits, pixels: &[Pixel], width: usize) -> Option<Self> {
-    const SMALL: usize = 1 << 16;
-
+  fn best(bits: Bits, pixels: Vec<Pixel>, width: usize) -> Self {
     if !THOROUGH {
-      return Some(Way::Above.apply(bits.clone(), None, pixels, width, None));
+      return Way::Above.apply(bits, None, pixels, width, None);
     }
 
-    let palette = Palette::new(pixels);
+    let palette = Palette::new(&pixels);
+    let palette = palette.as_ref();
 
-    // Bytes that hold several pixels win over every other way, save in a small picture.
-    if pixels.len() > SMALL
-      && palette
-        .as_ref()
-        .is_some_and(|palette| palette.packing() > 0)
-    {
-      return Some(Way::Palette.apply(bits.clone(), palette.as_ref(), pixels, width, None));
+    // Bytes that hold several pixels win over every other way.
+    if palette.is_some_and(|palette| palette.packing() > 0) {
+      return Way::Palette.apply(bits, palette, pixels, width, None);
     }
 
-    let copies = Tokens::new(pixels, width);
-    let predicted: &[_] = if is_smooth(pixels, width) {
-      &[Way::Above, Way::Blocks]
+    let copies = Tokens::new(&pixels, width);
+    let (way, predicts) = Way::renaming(&copies, &pixels, width, palette);
+    let renamed = way.apply(bits.clone(), palette, pixels.clone(), width, Some(copies));
+
+    if !predicts {
+      return renamed;
+    }
+
+    let above = Way::Above.apply(bits.clone(), None, pixels.clone(), width, None);
+    let (least, cost) = (renamed.cost(), above.cost());
+    let (best, least) = if cost < least {
+      (above, cost)
     } else {
-      &[]
+      (renamed, least)
     };
 
-    [Way::Plain, Way::LessGreen]
-      .iter()
-      .chain(predicted)
-      .copied()
-      .chain(palette.as_ref().map(|_| Way::Palette))
-      .map(|way| way.apply(bits.clone(), palette.as_ref(), pixels, width, Some(&copies)))
-      .map(|trial| (trial.cost(), trial))
-      .min_by(|a, b| a.0.total_cmp(&b.0))
-      .map(|(_, trial)| trial)
+    // Predictors for each block seldom save more than this over one for the whole picture.
+    if cost > least * 1.2 {
+      return best;
+    }
+
+    let blocks = Way::Blocks.apply(bits, None, pixels, width, None);
+
+    if blocks.cost() < least { blocks } else { best }
   }
 
   /// The bits this takes, by estimate.
@@ -239,7 +293,7 @@ pub(crate) fn alpha_stream(rgba: &[Pixel], width: usize) -> Vec<u8> {
   bits.write(0, 1);
   let mut tokens = Tokens::new(&pixels, width);
   tokens.cache(&pixels, width);
-  tokens.refined(&pixels, width).write(&mut bits, width, true);
+  tokens.write(&mut bits, width, true);
   bits.finish()
 }
 

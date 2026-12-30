@@ -12,7 +12,6 @@ const MAX_DISTANCE: usize = (1 << 20) - 120;
 
 /// The earlier strings starting with the same pixels, newest first.
 pub(super) struct Matches {
-  pub(super) depth: usize,
   /// The newest string of each key, and the one before each string, both counted from 1.
   pub(super) newest: Vec<u32>,
   pub(super) earlier: Vec<u32>,
@@ -30,12 +29,9 @@ impl Matches {
   pub(super) const RUN: usize = 256;
   /// How many earlier strings are compared with one.
   pub(super) const DEPTH: usize = 4;
-  /// And how many once the prices are known.
-  pub(super) const THOROUGH: usize = 12;
 
-  pub(super) fn new(length: usize, depth: usize) -> Self {
+  pub(super) fn new(length: usize) -> Self {
     Self {
-      depth,
       newest: vec![0; length.next_power_of_two().min(Self::MAX_KEYS)],
       earlier: vec![0; length],
       run: 0..0,
@@ -74,9 +70,6 @@ impl Matches {
     self.newest[key] = at as u32 + 1;
   }
 
-  /// The neighbors tried before the earlier strings.
-  pub(super) const NEIGHBORS: usize = 4;
-
   /// The distances worth comparing, the neighbors first.
   #[inline(always)]
   pub(super) fn offsets(
@@ -94,7 +87,7 @@ impl Matches {
         next = self.earlier[previous] as usize;
         Some(at - previous)
       })
-      .take(self.depth),
+      .take(Self::DEPTH),
     )
   }
 

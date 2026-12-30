@@ -3,7 +3,7 @@
 use std::array;
 
 use super::{BLOCK, LEVELS, Pixel, THOROUGH, code::Bits, tokens::color_hash};
-use crate::resources::pixel_runs::equal;
+use crate::cpu::dispatch;
 
 /// At most 256 colors, each found by a hash of its channels.
 pub(super) struct Palette {
@@ -66,6 +66,11 @@ impl Palette {
     slot
   }
 
+  /// The number of a color that the palette holds.
+  pub(super) fn index(&self, pixel: Pixel) -> u16 {
+    self.slots[self.slot(pixel)] - 1
+  }
+
   /// How many pixels share one byte, as a power of two.
   pub(super) fn packing(&self) -> u32 {
     match self.colors.len() {
@@ -81,7 +86,7 @@ impl Palette {
   pub(super) fn indices(&self, pixels: &[Pixel], width: usize) -> Vec<Pixel> {
     let packing = self.packing();
     let mut last = pixels[0];
-    let mut index = self.slots[self.slot(last)] - 1;
+    let mut index = self.index(last);
     let mut output =
       Vec::with_capacity(pixels.len().div_ceil(width) * width.div_ceil(1 << packing));
 
@@ -92,7 +97,7 @@ impl Palette {
         for (at, &pixel) in group.iter().enumerate() {
           if pixel != last {
             last = pixel;
-            index = self.slots[self.slot(pixel)] - 1;
+            index = self.index(pixel);
           }
 
           byte |= index << (at << (3 - packing));
@@ -172,42 +177,20 @@ pub(super) fn green_explains(residuals: &[Pixel]) -> bool {
 pub(super) fn subtract_green(pixels: &mut [Pixel], bits: &mut Bits) {
   bits.write(0b101, 3);
 
-  for [red, green, blue, _] in pixels {
-    *red = red.wrapping_sub(*green);
-    *blue = blue.wrapping_sub(*green);
+  for pixel in pixels {
+    *pixel = less_green(*pixel);
   }
 }
 
-/// Whether most colors change in small steps, by a sample of the rows. Predictors pay only there.
-#[optimize(speed)]
-pub(super) fn is_smooth(pixels: &[Pixel], width: usize) -> bool {
-  const ROW_STEP: usize = 4;
-  /// The greatest step of a channel in a gradient.
-  const STEP: u8 = 4;
-  /// Text over a gradient hides much of it.
-  const SHARE: usize = 4;
-  let (mut small, mut large) = (0_usize, 0_usize);
-
-  for start in (width..pixels.len()).step_by(width * ROW_STEP) {
-    for at in start + 1..start + width {
-      let pixel = pixels[at];
-      let (left, above) = (pixels[at - 1], pixels[at - width]);
-
-      if pixel == left || pixel == above {
-        continue;
-      }
-
-      let near = |other: Pixel| pixel.iter().zip(other).all(|(&a, b)| a.abs_diff(b) <= STEP);
-
-      if near(left) || near(above) {
-        small += 1;
-      } else {
-        large += 1;
-      }
-    }
-  }
-
-  small * SHARE >= large
+/// A pixel with red and blue as differences from green.
+#[inline(always)]
+pub(super) fn less_green([red, green, blue, alpha]: Pixel) -> Pixel {
+  [
+    red.wrapping_sub(green),
+    green,
+    blue.wrapping_sub(green),
+    alpha,
+  ]
 }
 
 /// About the bits of a level that is most often near 0.
@@ -422,6 +405,7 @@ pub(super) fn subtract_predictions(pixels: &mut [Pixel], width: usize, modes: &[
 }
 
 /// The mean rounded down, per the lossless format.
+#[inline(always)]
 pub(super) fn average(left: u8, above: u8) -> u8 {
   ((u16::from(left) + u16::from(above)) / 2) as u8
 }
@@ -453,80 +437,128 @@ pub(super) fn predict(mode: u8, left: Pixel, top: Pixel, right: Pixel, corner: P
 }
 
 /// Extrapolates the change from the upper left to both neighbors.
+#[inline(always)]
 pub(super) fn gradient(left: u8, above: u8, corner: u8) -> u8 {
   (i16::from(left) + i16::from(above) - i16::from(corner)).clamp(0, 255) as u8
 }
 
-/// Scores the predictors of each block by the sizes of a sample of their residuals.
-#[optimize(speed)]
+/// The predictor of each block by the sizes of a sample of its residuals.
 pub(super) fn block_modes(pixels: &[Pixel], width: usize) -> Vec<Pixel> {
-  const SAMPLE_STEP: usize = 2;
-  const SAMPLE_MASK: u32 = u32::MAX / ((1 << SAMPLE_STEP) - 1);
+  // Pictures that were JPEG files change with the rows of their 8 by 8 blocks, so a sample in step
+  // with those would see only some of them.
+  const ROW_STEP: usize = 3;
   const MODES: [u8; 13] = [1, 2, 7, 11, 12, 3, 4, 13, 5, 6, 8, 9, 10];
 
   let height = pixels.len() / width;
-  let mut modes = Vec::new();
+  let mut modes: Vec<Pixel> = Vec::new();
 
   for top in (0..height).step_by(BLOCK) {
     for start in (0..width).step_by(BLOCK) {
-      let mut scores = [0_u32; MODES.len()];
+      let from = start.max(1);
+      let end = (start + BLOCK).min(width);
+      let rows = (top.max(1)..(top + BLOCK).min(height)).step_by(ROW_STEP);
+      let repeats = |back: usize| {
+        rows.clone().all(|row| {
+          let (from, end) = (row * width + from, row * width + end);
 
-      for row in (top.max(1)..(top + BLOCK).min(height)).step_by(SAMPLE_STEP) {
-        let first = start + (row / SAMPLE_STEP) % SAMPLE_STEP;
+          pixels[from..end] == pixels[from - back..end - back]
+        })
+      };
 
-        let from = first.max(1);
-        let end = (start + BLOCK).min(width);
-        let index = row * width + from;
-        let mut changed = if from < end {
-          let (left, above) = equal(pixels, index, width);
-          !(left & above) & (u32::MAX >> (BLOCK - (end - from))) & SAMPLE_MASK
-        } else {
-          0
-        };
+      // No predictor does better than one that is right about every pixel.
+      let mode = match (repeats(1), repeats(width)) {
+        // The map takes least when it repeats too.
+        (true, true) if start > 0 => modes[modes.len() - 1][1],
+        (true, true) if top > 0 => modes[modes.len() - width.div_ceil(BLOCK)][1],
+        (true, _) => 1,
+        (false, true) => 2,
+        (false, false) => {
+          let scores = dispatch(
+            #[inline(always)]
+            || {
+              let mut scores = [0_u32; MODES.len()];
 
-        while changed != 0 {
-          let index = index + changed.trailing_zeros() as usize;
-          changed &= changed - 1;
+              for row in rows.clone() {
+                // The picture's last column has no upper right neighbor in the row above, but the
+                // first pixel of its own row comes next in memory, which is what the format takes.
+                let near =
+                  |back: usize| &pixels[row * width + from - back..row * width + end - back];
+                let around = [near(1), near(width), near(width - 1), near(width + 1)];
 
-          let pixel = pixels[index];
-          let left = pixels[index - 1];
-          let above = pixels[index - width];
-          let corner = pixels[index - width - 1];
-          let upper_right = pixels[index - width + 1];
+                for (score, mode) in scores.iter_mut().zip(MODES) {
+                  *score += size_of_row(mode, near(0), around);
+                }
+              }
+              scores
+            },
+          );
 
-          for (score, mode) in scores.iter_mut().zip(MODES) {
-            let estimate = predict(mode, left, above, upper_right, corner);
-
-            *score += difference(pixel, estimate)
-              .map(size_of_level)
-              .iter()
-              .sum::<u32>();
-          }
+          (0..scores.len())
+            .min_by_key(|&mode| scores[mode])
+            .map_or(1, |best| MODES[best])
         }
-      }
+      };
 
-      if scores == [0; MODES.len()] {
-        let previous = if start == 0 { width.div_ceil(BLOCK) } else { 1 };
-        modes.push(if modes.is_empty() {
-          [0, 1, 0, 255]
-        } else {
-          modes[modes.len() - previous]
-        });
-        continue;
-      }
-
-      let best = (0..scores.len())
-        .min_by_key(|&mode| scores[mode])
-        .unwrap_or_default();
-
-      modes.push([0, MODES[best], 0, 255]);
+      modes.push([0, mode, 0, 255]);
     }
   }
 
   modes
 }
 
+/// About the bits of the residuals of at most [`BLOCK`] pixels, from the pixels to the left, above,
+/// above to the right and above to the left of each.
+#[inline(always)]
+fn size_of_row(mode: u8, here: &[Pixel], around: [&[Pixel]; 4]) -> u32 {
+  /// A match on the mode outside of the loop lets each loop take vectors.
+  #[inline(always)]
+  fn sum(mode: u8, here: &[Pixel], [left, top, right, corner]: [&[Pixel]; 4]) -> u32 {
+    let mut sizes = [[0_u8; 4]; BLOCK];
+    let count = here.len().min(BLOCK);
+    let (here, left, top) = (&here[..count], &left[..count], &top[..count]);
+    let (right, corner) = (&right[..count], &corner[..count]);
+
+    for (at, size) in sizes[..count].iter_mut().enumerate() {
+      let residual = difference(
+        here[at],
+        predict(mode, left[at], top[at], right[at], corner[at]),
+      );
+
+      *size = residual.map(|level| {
+        let level = (level as i8).unsigned_abs();
+
+        [1, 2, 4, 8, 16, 32, 64, 128]
+          .map(|least| u8::from(level >= least))
+          .iter()
+          .sum()
+      });
+    }
+    sizes
+      .as_flattened()
+      .iter()
+      .map(|&size| u32::from(size))
+      .sum()
+  }
+
+  match mode {
+    1 => sum(1, here, around),
+    2 => sum(2, here, around),
+    3 => sum(3, here, around),
+    4 => sum(4, here, around),
+    5 => sum(5, here, around),
+    6 => sum(6, here, around),
+    7 => sum(7, here, around),
+    8 => sum(8, here, around),
+    9 => sum(9, here, around),
+    10 => sum(10, here, around),
+    11 => sum(11, here, around),
+    12 => sum(12, here, around),
+    _ => sum(13, here, around),
+  }
+}
+
 /// Chooses the closer neighbor in the format’s Manhattan distance.
+#[inline(always)]
 pub(super) fn select(left: Pixel, above: Pixel, corner: Pixel) -> Pixel {
   let delta = (0..4)
     .map(|channel| {
