@@ -660,7 +660,7 @@ impl PageContainers {
     page_count: Option<usize>,
   ) -> PageContainer {
     let context = Self::page_context(&self.root, styles, &base, "");
-    let style = LayoutStyle::from_computed(&context.style, &context.sizing, false);
+    let style = LayoutStyle::from_computed(&context.style, context.zoom(), false);
     let (page_box, border_box_size) = Self::resolve_page_box_geometry(&style, base);
 
     self.counters.page_count = page_count.map(|count| count as i32);
@@ -765,7 +765,7 @@ impl PageContainers {
   /// sets.
   pub fn page_box(root: &BoxStyle, styles: &PageStyles, base: PageBox) -> PageBox {
     let context = Self::page_context(root, styles, &base, "");
-    let style = LayoutStyle::from_computed(&context.style, &context.sizing, false);
+    let style = LayoutStyle::from_computed(&context.style, context.zoom(), false);
 
     Self::resolve_page_box_geometry(&style, base).0
   }
@@ -875,7 +875,7 @@ impl PageContainers {
           );
 
         let area = page_box.margin_area(*kind);
-        let style = LayoutStyle::from_computed(&context.style, &context.sizing, false);
+        let style = LayoutStyle::from_computed(&context.style, context.zoom(), false);
         let align_content = match context.style.base_data.vertical_align {
           VerticalAlign::Keyword(VerticalAlignKeyword::Middle) => JustifyContent::Center,
           VerticalAlign::Keyword(VerticalAlignKeyword::Bottom) => JustifyContent::End,

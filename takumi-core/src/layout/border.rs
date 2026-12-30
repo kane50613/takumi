@@ -103,7 +103,7 @@ impl BorderProperties {
         style.surround_data.border_bottom_right_radius.clone(),
         style.surround_data.border_bottom_left_radius.clone(),
       ]
-      .map(|radius| radius.to_px(&context.sizing, border_box.width, border_box.height)),
+      .map(|radius| radius.used_px(context.zoom(), border_box.width, border_box.height)),
     )
   }
 
@@ -649,7 +649,7 @@ impl BorderStyle {
     if context.is_rule && is_shaded && !display.is_table() && !display.is_table_part() {
       return Color([238, 238, 238, 255]).into();
     }
-    context.current_color
+    context.current_color()
   }
 
   /// Returns a dash interval and round-cap flag for this style. A dotted line up to 3px wide

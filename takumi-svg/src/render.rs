@@ -82,9 +82,7 @@ impl<'n> PlacedBox<'n> {
     let context = &self.node.context;
     let Point { x, y } = self.frame.origin;
     let size = self.frame.layout.size;
-    let local = context
-      .style
-      .local_transform(size.width, size.height, &context.sizing);
+    let local = context.local_transform(size.width, size.height);
 
     if local.is_identity() {
       return None;

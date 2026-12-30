@@ -14,7 +14,7 @@ use crate::{
   paint_property::{EffectKind, PropertyTrees},
   painter::OwnContent,
   shadow::SizedShadow,
-  style::{Affine, BlurType, expand_filter_bounds},
+  style::{Affine, BlurType, expand_filter_bounds_at},
 };
 
 /// Device-space integer bounds of a node or stacking context's paint output.
@@ -145,7 +145,7 @@ pub(super) fn filter_bounds(
 ) -> Option<SceneBounds> {
   let filters = &context.style.misc1_data.filter;
 
-  bounds.map(|bounds| expand_filter_bounds(filters, bounds, &context.sizing, transform))
+  bounds.map(|bounds| expand_filter_bounds_at(filters, bounds, context.zoom(), transform))
 }
 
 /// How far box shadows and the outline reach past the border box, in local px.
@@ -153,15 +153,9 @@ pub(crate) fn box_ink_reach(context: &ResolvedStyle) -> f32 {
   let shadows = context.style.misc1_data.box_shadow.iter().flatten();
   let shadow_reach = shadows
     .filter(|shadow| !shadow.inset)
-    .map(|shadow| {
-      shadow_reach(&SizedShadow::from_box_shadow(
-        shadow,
-        &context.sizing,
-        context.current_color,
-      ))
-    })
+    .map(|shadow| shadow_reach(&SizedShadow::from_box_shadow(shadow, context)))
     .fold(0.0_f32, f32::max);
-  let outline_reach = OutlineGeometry::dimensions(&context.style, &context.sizing)
+  let outline_reach = OutlineGeometry::dimensions(&context.style, context.zoom())
     .map_or(0.0, |(width, offset)| (width + offset).max(0.0));
 
   shadow_reach.max(outline_reach)
@@ -244,7 +238,7 @@ pub(super) fn compute_node_paint_bounds(
   }
 
   let font_style = SizedFontStyle::from_style(&node.context.style, &node.context);
-  if font_style.sizing.font_size == 0.0 {
+  if font_style.font_size == 0.0 {
     return bounds;
   }
 

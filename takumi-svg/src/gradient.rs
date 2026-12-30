@@ -141,7 +141,8 @@ impl<'a, 'd> LayerEmitter<'a, 'd> {
   fn gradient(&mut self, image: &BackgroundImage, rect: Frame) -> io::Result<()> {
     let context = self.context;
     let size = Size::new(rect.w, rect.h);
-    let Some(gradient) = ResolvedGradient::new(image, size, &context.sizing, context.current_color)
+    let Some(gradient) =
+      ResolvedGradient::new(image, size, context.zoom(), context.current_color())
     else {
       return Ok(());
     };

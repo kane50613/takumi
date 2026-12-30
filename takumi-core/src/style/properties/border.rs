@@ -86,10 +86,10 @@ impl<'i> FromCss<'i> for LineWidth {
 
 impl LineWidth {
   /// The used width in device pixels, snapped as a border width.
-  pub(crate) fn to_used_px(&self, sizing: &SizingContext) -> f32 {
+  pub(crate) fn to_used_px(&self, zoom: f32) -> f32 {
     match self {
-      Self::Keyword(keyword) => Length::from(*keyword).to_border_px(sizing, 0.0),
-      Self::Length(length) => length.to_border_px(sizing, 0.0),
+      Self::Keyword(keyword) => Length::from(*keyword).to_border_px(zoom, 0.0),
+      Self::Length(length) => length.to_border_px(zoom, 0.0),
     }
   }
 }
@@ -229,17 +229,10 @@ impl BorderStyle {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::{
-    style::{Color, FromCssStr},
-    viewport::Viewport,
-  };
+  use crate::style::{Color, FromCssStr};
 
   fn used_px(css: &str, dpr: f32) -> f32 {
-    let sizing = SizingContext::builder()
-      .viewport(Viewport::new((100, Some(100))).with_device_pixel_ratio(dpr))
-      .build();
-
-    LineWidth::from_css_str(css).unwrap().to_used_px(&sizing)
+    LineWidth::from_css_str(css).unwrap().to_used_px(dpr)
   }
 
   #[test]

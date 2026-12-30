@@ -140,7 +140,7 @@ impl Ink<'_, '_> {
         let Some(m) = run.metrics else {
           continue;
         };
-        let font = DecorationFont::new(m, run.node.context.sizing.font_size);
+        let font = DecorationFont::new(m, run.node.context.font_size());
         let h = font.thickness(SizedTextDecorationThickness::Auto);
         let (x, y) = run.origin;
         let y = y

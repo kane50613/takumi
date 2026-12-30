@@ -1,6 +1,8 @@
 //! Blink's text controls: an `<input>` text field lays out around an inner editor, which holds
 //! its value, as Blink's `TextControlInnerEditorElement` does in the element's shadow tree.
 
+use std::rc::Rc;
+
 use crate::{
   context::{BoxStyle, ResolvedStyle},
   font_style::BoxLineHeight,
@@ -156,21 +158,18 @@ impl TextControl {
   /// `TextControlInnerEditorElement::CustomStyleForLayoutObject`. Approximate: the editor clips
   /// where Blink's scrolls with its scrollbars hidden, which paints the same.
   pub(crate) fn inner_editor(self, host: &BoxStyle, node: &Node) -> LayoutBox {
-    let ResolvedStyle {
-      mut style,
-      sizing,
-      current_color,
-      ..
-    } = host.resolve_pseudo_style(&MatchedDeclarationsView::default());
+    let mut resolved = host.resolve_pseudo_style(&MatchedDeclarationsView::default());
+    let font_size = resolved.font_size();
+    let style = &mut resolved.style;
 
     style.base_data_mut().display = Display::Block;
     if let Self::SingleLine { .. } = self {
       let host_line_height = computed_line_height(host).to_float().trunc();
-      let removes_line_height = sizing.font_size >= host_line_height
+      let removes_line_height = font_size >= host_line_height
         || match &host.style.box_data.height {
           Size::Length(length) if length.has_percentage() => true,
           Size::Length(Length::Auto | Length::Calculated(_)) => false,
-          Size::Length(length) => length.to_px(&host.sizing, 0.0) > host_line_height,
+          Size::Length(length) => length.used_px(host.zoom(), 0.0) > host_line_height,
           _ => false,
         };
 
@@ -205,7 +204,7 @@ impl TextControl {
       inherited.white_space_collapse = WhiteSpaceCollapse::Preserve;
     }
 
-    let context = BoxStyle::from_parent(host, style, sizing, current_color);
+    let context = BoxStyle::from_resolved(host, Rc::new(resolved));
     let value = self.value(node);
     // Blink's inner editor is a `<div>` holding the value as its text.
     let editor_node = if value.is_empty() {
@@ -309,13 +308,13 @@ pub(crate) fn baseline_for_empty_line(
 }
 
 fn primary_font_metrics(context: &BoxStyle) -> Option<PrimaryFontMetrics> {
-  context.primary_font_metrics(&context.style, context.sizing.font_size)
+  context.primary_font_metrics(&context.style, context.font_size())
 }
 
 /// Blink's `ComputedLineHeightAsFixed` of `context`.
 fn computed_line_height(context: &BoxStyle) -> LayoutUnit {
   BoxLineHeight::of(&context.style, context)
-    .computed_with_metrics(primary_font_metrics(context), context.sizing.font_size)
+    .computed_with_metrics(primary_font_metrics(context), context.font_size())
 }
 
 /// Blink's `layout_text_control::HasValidAvgCharWidth`.
@@ -343,7 +342,7 @@ fn avg_char_width(context: &BoxStyle, metrics: Option<PrimaryFontMetrics>) -> f3
       metrics.avg_char_width.max(metrics.avg_char_width.round())
     }
     Some(metrics) => metrics.zero_width,
-    None => context.sizing.font_size / 2.0,
+    None => context.font_size() / 2.0,
   }
 }
 

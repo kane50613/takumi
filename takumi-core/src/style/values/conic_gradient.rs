@@ -68,10 +68,10 @@ impl ConicGradient {
   const FUNCTION_NAMES: [&'static str; 2] = ["conic-gradient", "repeating-conic-gradient"];
 
   /// The centre in a `width` × `height` box.
-  pub fn resolve_center(&self, width: f32, height: f32, sizing: &SizingContext) -> (f32, f32) {
+  pub fn resolve_center(&self, width: f32, height: f32, zoom: f32) -> (f32, f32) {
     (
-      Length::from(self.center.0.x.clone()).to_px(sizing, width),
-      Length::from(self.center.0.y.clone()).to_px(sizing, height),
+      Length::from(self.center.0.x.clone()).used_px(zoom, width),
+      Length::from(self.center.0.y.clone()).used_px(zoom, height),
     )
   }
 }

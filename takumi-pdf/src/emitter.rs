@@ -72,7 +72,7 @@ impl Emitter<'_> {
   fn composed_filter(&mut self, node: BoxRef<'_>) -> Option<ColorFilter> {
     let filters = &node.context.style.misc1_data.filter;
 
-    for filter in omitted_filters(filters, &node.context.sizing) {
+    for filter in omitted_filters(filters, node.context.zoom()) {
       self.warn_omitted_filter(filter, node);
     }
 

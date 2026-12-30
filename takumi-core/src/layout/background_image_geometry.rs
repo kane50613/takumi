@@ -20,7 +20,7 @@ use crate::{
     AbsoluteColor, BackgroundClip, BackgroundImage, BackgroundOrigin, BackgroundRepeat,
     BackgroundRepeatStyle, BackgroundSize, BlendMode, BorderCollapse, BorderStyle,
     BoxDecorationBreak, CompositeOperator, ComputedStyle, IntrinsicSizing, Length, MaskBox,
-    PositionComponent, PositionValue, SizingContext, repeated_list_value,
+    PositionComponent, PositionValue, repeated_list_value,
   },
 };
 
@@ -152,7 +152,7 @@ impl<'s> FillLayers<'s> {
           &layer,
           paint_context,
           paint_context.border_box,
-          &context.sizing,
+          context.zoom(),
         );
 
         Some(BackgroundLayer {
@@ -299,7 +299,7 @@ impl LayerImage {
     };
 
     Self {
-      natural: natural.scale(&context.sizing),
+      natural: natural.scale(context.zoom()),
       bitmap_size,
     }
   }
@@ -589,7 +589,7 @@ impl BackgroundImageGeometry {
     fill_layer: &FillLayer,
     paint_context: &BoxBackgroundPaintContext,
     paint_rect: UnitRect,
-    sizing: &SizingContext,
+    zoom: f32,
   ) -> Self {
     let mut geometry = Self {
       unsnapped_dest_rect: paint_rect,
@@ -612,7 +612,7 @@ impl BackgroundImageGeometry {
       fill_layer,
       unsnapped_positioning_area.size,
       snapped_positioning_area.size,
-      sizing,
+      zoom,
     );
     geometry.calculate_repeat_and_position(
       fill_layer,
@@ -621,7 +621,7 @@ impl BackgroundImageGeometry {
       snapped_positioning_area.size,
       unsnapped_box_offset,
       snapped_box_offset,
-      sizing,
+      zoom,
     );
 
     geometry.unsnapped_dest_rect = geometry.unsnapped_dest_rect.intersect(paint_rect);
@@ -792,7 +792,7 @@ impl BackgroundImageGeometry {
     fill_layer: &FillLayer,
     unsnapped_positioning_area_size: UnitSize,
     snapped_positioning_area_size: UnitSize,
-    sizing: &SizingContext,
+    zoom: f32,
   ) {
     let image = &fill_layer.image;
     let sizing_info = image.natural;
@@ -814,10 +814,10 @@ impl BackgroundImageGeometry {
         self.tile_size = positioning_area_size;
 
         if *layer_width != Length::Auto {
-          self.tile_size.width = layer_width.value_for(sizing, positioning_area_size.width);
+          self.tile_size.width = layer_width.value_for(zoom, positioning_area_size.width);
         }
         if *layer_height != Length::Auto {
-          self.tile_size.height = layer_height.value_for(sizing, positioning_area_size.height);
+          self.tile_size.height = layer_height.value_for(zoom, positioning_area_size.height);
         }
 
         match (*layer_width == Length::Auto, *layer_height == Length::Auto) {
@@ -886,20 +886,20 @@ impl BackgroundImageGeometry {
     snapped_positioning_area_size: UnitSize,
     unsnapped_box_offset: UnitOffset,
     snapped_box_offset: UnitOffset,
-    sizing: &SizingContext,
+    zoom: f32,
   ) {
     let BackgroundRepeat(mut background_repeat_x, mut background_repeat_y) = fill_layer.repeat;
     let (size_width, size_height) = fill_layer.size_length();
     let resolve_x = |available_width: LayoutUnit| {
       fill_layer
         .position_x()
-        .minimum_value_for(sizing, available_width)
+        .minimum_value_for(zoom, available_width)
         - offset_in_background.left
     };
     let resolve_y = |available_height: LayoutUnit| {
       fill_layer
         .position_y()
-        .minimum_value_for(sizing, available_height)
+        .minimum_value_for(zoom, available_height)
         - offset_in_background.top
     };
 
@@ -1321,10 +1321,7 @@ fn axis_origin(phase: f32, step: f32, index: i64) -> f32 {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::{
-    style::{BackgroundRepeats, BackgroundSizes, FromCssStr, PositionValues},
-    viewport::Viewport,
-  };
+  use crate::style::{BackgroundRepeats, BackgroundSizes, FromCssStr, PositionValues};
 
   fn layer(size: &str, position: &str, repeat: &str, natural: IntrinsicSizing) -> FillLayer {
     FillLayer {
@@ -1358,14 +1355,7 @@ mod tests {
     fill_layer: &FillLayer,
     paint_context: &BoxBackgroundPaintContext,
   ) -> BackgroundImageGeometry {
-    BackgroundImageGeometry::calculate(
-      fill_layer,
-      paint_context,
-      paint_context.border_box,
-      &SizingContext::builder()
-        .viewport(Viewport::new((1200, 630)))
-        .build(),
-    )
+    BackgroundImageGeometry::calculate(fill_layer, paint_context, paint_context.border_box, 1.0)
   }
 
   /// The block-axis tile origins of `fill_layer` on the last fragment, 100px tall, of a box 300px

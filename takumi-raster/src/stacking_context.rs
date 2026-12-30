@@ -12,8 +12,8 @@ use crate::{
   draw_table_box_shell, filter_image,
   layout::tree::BoxRef,
   style::{
-    Affine, BlendMode, Filter, ImageScalingAlgorithm, MapDirection, map_filter_bounds,
-    map_filter_bounds_in_layer,
+    Affine, BlendMode, Filter, ImageScalingAlgorithm, MapDirection, map_filter_bounds_at,
+    map_filter_bounds_in_layer_at,
   },
 };
 
@@ -245,10 +245,10 @@ impl<'s> ScenePainter<'s, '_> {
         };
         let reference_box = content.and_then(|bounds| bounds.mapped(inverse));
         let source = reference_box.unwrap_or(visible);
-        let read = map_filter_bounds_in_layer(
+        let read = map_filter_bounds_in_layer_at(
           &style.misc1_data.filter,
           visible,
-          &render.sizing,
+          render.zoom(),
           scale,
           source,
           MapDirection::Reverse,
@@ -451,11 +451,11 @@ fn layer_placement(
   render: &BoxStyle,
   transform: Affine,
 ) -> Option<Placement> {
-  let read = map_filter_bounds(
+  let read = map_filter_bounds_at(
     &render.style.misc1_data.filter,
     viewport.bounds(),
     content,
-    &render.sizing,
+    render.zoom(),
     transform,
     MapDirection::Reverse,
   );

@@ -15,6 +15,7 @@ use crate::{
     font_fallback_map::FontFallbackMap,
   },
   form_control::Control,
+  geometry::Size,
   layout::inline::{GraphemeImages, InlineLayoutCache},
   resources::{cache::Cache, font::FontsSnapshot, image::ImageSource},
   style::{AbsoluteColor, AppliedTextDecorations, ComputedStyle, SizingContext, Style, StyleSheet},
@@ -81,10 +82,77 @@ pub struct ResolvedStyle {
   pub resources: Rc<RenderResources>,
   /// The inherited and cascaded properties.
   pub style: ComputedStyle,
-  /// The bases for resolving lengths in this style.
-  pub sizing: SizingContext,
-  /// The computed value of currentColor.
-  pub current_color: AbsoluteColor,
+  /// What the cascade measured this style's lengths by, which its children inherit.
+  sizing: SizingContext,
+}
+
+impl ResolvedStyle {
+  /// `style`, whose lengths `sizing` finished, with `current_color` as its computed `color`.
+  pub(crate) fn new(
+    resources: Rc<RenderResources>,
+    mut style: ComputedStyle,
+    sizing: SizingContext,
+    current_color: AbsoluteColor,
+  ) -> Self {
+    style.set_current_color(current_color);
+    Self {
+      resources,
+      style,
+      sizing,
+    }
+  }
+
+  /// What the cascade resolves the lengths of this style's children and generated boxes by, and
+  /// SVG those of its attributes. Layout and paint read computed lengths and [`Self::zoom`].
+  pub(crate) fn cascade_sizing(&self) -> &SizingContext {
+    &self.sizing
+  }
+
+  /// Device pixels per CSS px, Blink's `EffectiveZoom`.
+  #[inline]
+  pub fn zoom(&self) -> f32 {
+    self.sizing.viewport.effective_dpr()
+  }
+
+  /// The computed font size in device pixels.
+  #[inline]
+  pub fn font_size(&self) -> f32 {
+    self.sizing.font_size
+  }
+
+  /// CSS px in device pixels.
+  #[inline]
+  pub(crate) fn to_device(&self, css_px: f32) -> f32 {
+    css_px * self.zoom()
+  }
+
+  /// The computed `color`, which `currentColor` stands for.
+  #[inline]
+  pub fn current_color(&self) -> AbsoluteColor {
+    self
+      .style
+      .inherited_data
+      .color
+      .resolve(AbsoluteColor::BLACK)
+  }
+
+  /// The box `offset-path` resolves against, for a box of `size`. Approximate: the query container
+  /// or the viewport stands for Blink's `GetReferenceBox`.
+  pub(crate) fn offset_path_box(&self, size: Size<f32>) -> Size<f32> {
+    let container = self.sizing.container_size;
+    let viewport = self.sizing.viewport.size;
+    let side = |container: Option<f32>, viewport: Option<u32>, side| {
+      container
+        .filter(|length| *length > 0.0)
+        .or(viewport.map(|length| length as f32))
+        .unwrap_or(side)
+    };
+
+    Size {
+      width: side(container.width, viewport.width, size.width),
+      height: side(container.height, viewport.height, size.height),
+    }
+  }
 }
 
 impl Deref for BoxStyle {
@@ -134,7 +202,6 @@ impl BoxStyle {
       resolved: Rc::new(ResolvedStyle {
         resources: Rc::new(resources),
         sizing,
-        current_color: AbsoluteColor::BLACK,
         style: ComputedStyle::default(),
       }),
       text_decorations: AppliedTextDecorations::default(),
@@ -156,7 +223,7 @@ impl BoxStyle {
 
   /// This root with `color` as its `currentColor`.
   pub fn with_color(mut self, color: AbsoluteColor) -> Self {
-    Rc::make_mut(&mut self.resolved).current_color = color;
+    self.style_mut().set_current_color(color);
     self
   }
 
@@ -286,7 +353,6 @@ impl BoxStyle {
       resolved: Rc::new(ResolvedStyle {
         resources: Rc::clone(&parent.resources),
         sizing: parent.sizing.clone(),
-        current_color: parent.current_color,
         style: ComputedStyle::for_anonymous(&parent.style, &parent.sizing),
       }),
       text_decorations: parent.text_decorations.clone(),
@@ -300,31 +366,9 @@ impl BoxStyle {
     }
   }
 
-  pub(crate) fn from_parent(
-    parent: &Self,
-    style: ComputedStyle,
-    sizing: SizingContext,
-    current_color: AbsoluteColor,
-  ) -> Self {
-    Self::from_resolved(
-      parent,
-      Rc::new(ResolvedStyle {
-        resources: Rc::clone(&parent.resources),
-        style,
-        sizing,
-        current_color,
-      }),
-    )
-  }
-
   pub(crate) fn from_resolved(parent: &Self, resolved: Rc<ResolvedStyle>) -> Self {
     Self {
-      text_decorations: parent.text_decorations.for_child(
-        &parent.style,
-        &resolved.style,
-        &resolved.sizing,
-        resolved.current_color,
-      ),
+      text_decorations: parent.text_decorations.for_child(&parent.style, &resolved),
       resolved,
       collapsed_borders: false,
       table_cell_style: parent.table_cell_style.clone(),
@@ -334,6 +378,11 @@ impl BoxStyle {
       #[cfg(feature = "svg")]
       svg_element: false,
     }
+  }
+
+  /// Measures the container units of its children by `size`.
+  pub(crate) fn set_container_size(&mut self, size: Size<Option<f32>>) {
+    Rc::make_mut(&mut self.resolved).sizing.container_size = size;
   }
 
   /// The style to change in place, copied first when another box shares it.
@@ -348,7 +397,7 @@ impl BoxStyle {
         .style
         .background_data
         .background_color
-        .resolve(self.current_color)
+        .resolve(self.current_color())
         .is_fully_transparent()
   }
 

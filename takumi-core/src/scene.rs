@@ -119,7 +119,9 @@ impl LayoutBox {
     mut layout: ComputedLayout,
   ) -> ComputedLayout {
     let style = &self.context.style;
-    let local = style.local_transform(layout.size.width, layout.size.height, &self.context.sizing);
+    let local = self
+      .context
+      .local_transform(layout.size.width, layout.size.height);
     layout.location = style.paint_offset_after_translation(parent + layout.location, local);
     layout
   }
@@ -373,11 +375,9 @@ fn build_layers(
     let local_transform = if layer.is_some() {
       Affine::IDENTITY
     } else {
-      current.context.style.local_transform(
-        layout.size.width,
-        layout.size.height,
-        &current.context.sizing,
-      )
+      current
+        .context
+        .local_transform(layout.size.width, layout.size.height)
     };
     let mut current_transform = visit.base.transform;
     current_transform *= Affine::translation(layout.location.x, layout.location.y);

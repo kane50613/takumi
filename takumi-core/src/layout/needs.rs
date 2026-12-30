@@ -555,7 +555,7 @@ pub(crate) fn for_each_style_image(context: &BoxStyle, mut visit: impl FnMut(&'s
     let Some(rule) = find_keyframes(
       context.resources.stylesheet(),
       name,
-      context.sizing.viewport,
+      context.cascade_sizing().viewport,
     ) else {
       continue;
     };

@@ -37,7 +37,7 @@ impl ImageData {
     };
     let intrinsic_sizing = image_source.intrinsic_sizing();
     let to_device =
-      |size: f32| LayoutUnit::from_float(context.sizing.to_device(size / context.image_density));
+      |size: f32| LayoutUnit::from_float(context.to_device(size / context.image_density));
 
     NaturalSize {
       inline_size: intrinsic_sizing.width.map(to_device),

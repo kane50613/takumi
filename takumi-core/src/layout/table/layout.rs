@@ -104,12 +104,12 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
     let spacing = if inherited.border_collapse == BorderCollapse::Collapse {
       (LayoutUnit::ZERO, LayoutUnit::ZERO)
     } else {
-      let sizing = &render_node.context.sizing;
+      let zoom = render_node.context.zoom();
       let spacing = &inherited.border_spacing.0;
 
       (
-        LayoutUnit::from_float(spacing.x.to_px(sizing, 0.0)),
-        LayoutUnit::from_float(spacing.y.to_px(sizing, 0.0)),
+        LayoutUnit::from_float(spacing.x.used_px(zoom, 0.0)),
+        LayoutUnit::from_float(spacing.y.used_px(zoom, 0.0)),
       )
     };
 

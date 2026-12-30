@@ -219,5 +219,5 @@ fn static_inline_offset(
   offset
     + text_indent
       .amount
-      .minimum_value_for(&container.sizing, available)
+      .minimum_value_for(container.zoom(), available)
 }

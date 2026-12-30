@@ -8,10 +8,7 @@ use super::{
 };
 #[cfg(test)]
 use crate::{diagnostics::Warnings, resources::font::Fonts};
-use crate::{
-  resources::font::PrimaryFontMetrics,
-  style::{SizingContext, TabSize},
-};
+use crate::{resources::font::PrimaryFontMetrics, style::TabSize};
 
 /// A font as shaping takes it.
 pub(crate) struct Font {
@@ -58,7 +55,7 @@ impl Font {
     &self,
     font_data: Option<&SimpleFontData>,
     tab_size: &TabSize,
-    sizing: &SizingContext,
+    zoom: f32,
     position: Option<f32>,
   ) -> f32 {
     let letter_spacing = self.description.letter_spacing;
@@ -66,8 +63,8 @@ impl Font {
       return letter_spacing;
     };
     let space_width = font_data.space_width();
-    let base_tab_width = tab_size.to_px(
-      sizing,
+    let base_tab_width = tab_size.used_px(
+      zoom,
       space_width + letter_spacing + self.description.word_spacing,
     );
 

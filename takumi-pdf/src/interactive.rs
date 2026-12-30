@@ -263,8 +263,7 @@ impl PageSummary {
         .then(|| {
           node
             .context
-            .style
-            .local_transform(size.width, size.height, &node.context.sizing)
+            .local_transform(size.width, size.height)
             .invert()
         })
         .flatten()

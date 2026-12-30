@@ -415,7 +415,7 @@ impl LayoutBox {
 
     !background
       .background_color
-      .resolve(self.context.current_color)
+      .resolve(self.context.current_color())
       .is_fully_transparent()
       || background.background_image.is_some()
   }

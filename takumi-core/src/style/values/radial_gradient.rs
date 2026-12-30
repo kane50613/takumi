@@ -121,10 +121,10 @@ impl RadialGradient {
   pub(crate) fn ellipse(
     &self,
     Size { width, height }: Size<f32>,
-    sizing: &SizingContext,
+    zoom: f32,
   ) -> (Point<f32>, Size<f32>) {
-    let cx = Length::from(self.center.0.x.clone()).to_px(sizing, width);
-    let cy = Length::from(self.center.0.y.clone()).to_px(sizing, height);
+    let cx = Length::from(self.center.0.x.clone()).used_px(zoom, width);
+    let cy = Length::from(self.center.0.y.clone()).used_px(zoom, height);
     let dx_left = cx.abs();
     let dx_right = (width - cx).abs();
     let dy_top = cy.abs();
@@ -138,8 +138,8 @@ impl RadialGradient {
     .map(|(dx, dy)| (dx * dx + dy * dy).sqrt());
     let (radius_x, radius_y) = match (self.shape, &self.size) {
       (shape, RadialSize::Explicit { radius_x, radius_y }) => {
-        let radius_x = radius_x.to_px(sizing, width).max(0.0);
-        let radius_y = radius_y.to_px(sizing, height).max(0.0);
+        let radius_x = radius_x.used_px(zoom, width).max(0.0);
+        let radius_y = radius_y.used_px(zoom, height).max(0.0);
 
         match shape {
           RadialShape::Circle => {
@@ -296,13 +296,10 @@ impl ToCss for RadialGradient {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::{
-    style::{
-      Color, ColorInput, ColorSpace, FromCssStr, HueDirection, Length, PositionComponent,
-      PositionKeywordX, PositionKeywordY, PositionValue, SpacePair, StopPosition,
-      values::gradient_utils::red_blue_stops,
-    },
-    viewport::Viewport,
+  use crate::style::{
+    Color, ColorInput, ColorSpace, FromCssStr, HueDirection, Length, PositionComponent,
+    PositionKeywordX, PositionKeywordY, PositionValue, SpacePair, StopPosition,
+    values::gradient_utils::red_blue_stops,
   };
   #[test]
   fn test_parse_radial_gradient_basic() {
@@ -540,10 +537,7 @@ mod tests {
       ])
       .build();
 
-    let sizing = SizingContext::builder()
-      .viewport(Viewport::new((100, 100)))
-      .build();
-    let (_, radii) = gradient.ellipse(Size::new(100.0, 100.0), &sizing);
+    let (_, radii) = gradient.ellipse(Size::new(100.0, 100.0), 1.0);
 
     // Closest corner (20, 20) with the closest-side aspect ratio 20/20 = 1:
     // the ellipse through the corner is the circle of radius 20 * sqrt(2).
@@ -572,10 +566,7 @@ mod tests {
       ])
       .build();
 
-    let sizing = SizingContext::builder()
-      .viewport(Viewport::new((100, 100)))
-      .build();
-    let (_, radii) = gradient.ellipse(Size::new(100.0, 100.0), &sizing);
+    let (_, radii) = gradient.ellipse(Size::new(100.0, 100.0), 1.0);
 
     // Center (-50, 50): closest corner offset (50, 50), side aspect 50/50 = 1
     // (Blink RadiusToSide takes absolute distances): rx = ry = 50 * sqrt(2).
@@ -603,10 +594,7 @@ mod tests {
       ])
       .build();
 
-    let sizing = SizingContext::builder()
-      .viewport(Viewport::new((1200, 630)))
-      .build();
-    let (_, radii) = gradient.ellipse(Size::new(1200.0, 630.0), &sizing);
+    let (_, radii) = gradient.ellipse(Size::new(1200.0, 630.0), 1.0);
 
     // Farthest corner offset (600, 630), farthest-side aspect 600/630
     // (Blink `EllipseRadius`): rx = sqrt(600^2 + 630^2 * (600/630)^2) = 600 * sqrt(2).

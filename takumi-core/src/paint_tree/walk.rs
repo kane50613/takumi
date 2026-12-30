@@ -272,7 +272,7 @@ impl<'s> Walker<'s> {
       .src
       .resolve(context)
       .ok()
-      .map(|source| source.size(&context.sizing))
+      .map(|source| source.size(context.zoom()))
       .filter(|(width, height)| *width > 0.0 && *height > 0.0);
     let painter = BoxPainter::new(context, layout);
     let content_rect = PaintRect::sized(Point::ZERO, content);
@@ -357,11 +357,9 @@ impl<'s> Walker<'s> {
       },
     ) in painted.replaced_boxes()
     {
-      let local = node.context.style.local_transform(
-        layout.size.width,
-        layout.size.height,
-        &node.context.sizing,
-      );
+      let local = node
+        .context
+        .local_transform(layout.size.width, layout.size.height);
       let placed = transform * Affine::translation(offset.x, offset.y) * local;
       let id = self.record_box(node, (layout, false), placed, None, &TableDecorations::None)?;
       let (group, clip, outline) = match &self.nodes[id].kind {

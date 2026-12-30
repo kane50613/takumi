@@ -12,7 +12,7 @@ use super::{
 use crate::{
   fonts::{font::Font, simple_font_data::SimpleFontData},
   layout_unit::{FixedPoint, InlineLayoutUnit, LayoutUnit, TextRunLayoutUnit},
-  style::{Direction as TextDirection, SizingContext, TabSize, TextJustify},
+  style::{Direction as TextDirection, TabSize, TextJustify},
 };
 
 /// Blink's `ShapeResultCharacterData`.
@@ -97,7 +97,7 @@ impl ShapeResult {
     font: &Font,
     direction: TextDirection,
     tab_size: &TabSize,
-    sizing: &SizingContext,
+    zoom: f32,
     position: f32,
     start_index: u32,
     length: u32,
@@ -116,7 +116,7 @@ impl ShapeResult {
     let mut advance = TextRunLayoutUnit::from_float_round(font.tab_width(
       font_data.as_deref(),
       tab_size,
-      sizing,
+      zoom,
       Some(position),
     ));
     let mut remaining = length;
@@ -140,7 +140,7 @@ impl ShapeResult {
           advance = TextRunLayoutUnit::from_float_round(font.tab_width(
             font_data.as_deref(),
             tab_size,
-            sizing,
+            zoom,
             None,
           ));
         }

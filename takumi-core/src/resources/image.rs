@@ -43,7 +43,7 @@ use crate::{
     image_buffer::ImageBuffer,
     image_decoder::{DecodeError, DecodeTarget, DetectedImageFormat, detect_image_format},
   },
-  style::{ImageScalingAlgorithm, IntrinsicSizing, SizingContext},
+  style::{ImageScalingAlgorithm, IntrinsicSizing},
 };
 #[cfg(feature = "svg")]
 use crate::{
@@ -209,7 +209,7 @@ impl SvgPicture {
     hasher.update(&viewport.height.to_bits().to_le_bytes());
 
     if reads.color {
-      host.current_color.key().hash(&mut hasher);
+      host.current_color().key().hash(&mut hasher);
     }
 
     if reads.fonts {
@@ -278,7 +278,7 @@ impl SvgSource {
       return Cow::Borrowed(&self.source);
     }
 
-    self.with_color_attribute(&host.current_color)
+    self.with_color_attribute(&host.current_color())
   }
 
   /// Whether the layout at `viewport` in `host` reads the host's color, from the reads a cached
@@ -359,7 +359,7 @@ impl SvgSource {
       SvgHost::Inline(host)
     } else {
       SvgHost::Image {
-        current_color: host.svg_element.then_some(host.current_color),
+        current_color: host.svg_element.then_some(host.current_color()),
         fonts: Some(host.resources.fonts()),
         cache: Some(host.resources.cache()),
         warnings,
@@ -768,10 +768,10 @@ impl ImageSource {
   }
 
   /// Get the image size in device pixels for the current sizing context.
-  pub fn size(&self, sizing: &SizingContext) -> (f32, f32) {
+  pub fn size(&self, zoom: f32) -> (f32, f32) {
     let (width, height) = self.dimensions();
 
-    (sizing.to_device(width), sizing.to_device(height))
+    (width * zoom, height * zoom)
   }
 
   /// Intrinsic sizing for `background-size`/`mask-size` (§5.3). Bitmaps and GIFs
@@ -1190,7 +1190,7 @@ mod tests {
   use crate::resources::webp_writer::encode_webp_lossless;
   use crate::style::Color;
   #[cfg(feature = "svg")]
-  use crate::style::{ColorSpace, FontFamily, FromCssStr};
+  use crate::style::{ColorSpace, FontFamily, FromCssStr, SizingContext};
   #[cfg(any(feature = "svg", feature = "png"))]
   use crate::{Fonts, viewport::Viewport};
 

@@ -65,7 +65,7 @@ impl PositionComponent {
   pub fn resolve(self, context: &ResolvedStyle, available: f32) -> f32 {
     match self.as_length() {
       Length::Auto => available * 0.5,
-      length => length.to_px(&context.sizing, available),
+      length => length.used_px(context.zoom(), available),
     }
   }
 }
@@ -126,10 +126,10 @@ impl PositionValue {
   }
 
   /// Resolves the position to a pixel point within the border box.
-  pub(crate) fn to_point(&self, sizing: &SizingContext, width: f32, height: f32) -> (f32, f32) {
+  pub(crate) fn to_point(&self, zoom: f32, width: f32, height: f32) -> (f32, f32) {
     (
-      self.0.x.as_length().to_px(sizing, width),
-      self.0.y.as_length().to_px(sizing, height),
+      self.0.x.as_length().used_px(zoom, width),
+      self.0.y.as_length().used_px(zoom, height),
     )
   }
 }
