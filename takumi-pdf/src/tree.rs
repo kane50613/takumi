@@ -5,7 +5,6 @@ use std::mem::take;
 use takumi_core::{
   RenderOptions,
   context::BoxStyle,
-  diagnostics::Warnings,
   geometry::Size,
   layout::{
     node::{Node, NodeKind},
@@ -31,12 +30,11 @@ use crate::{
 /// What every tree of a document lays out with: the main content or a header/footer band.
 pub(crate) struct TreeInputs<'g> {
   pub(crate) document: RenderOptions<'g>,
-  pub(crate) warnings: &'g Warnings,
 }
 
 impl TreeInputs<'_> {
   pub(crate) fn context(&self, viewport: Viewport) -> BoxStyle {
-    self.document.root_style(viewport, self.warnings)
+    self.document.root_style(viewport)
   }
 
   pub(crate) fn prepare(&self, node: Node, viewport: Viewport) -> Result<PreparedTree, PdfError> {
@@ -180,8 +178,7 @@ impl PagedContent {
 
     while layout.next_page()? {}
 
-    let sizes = layout.sizes().clone();
-    let results = layout.into_results();
+    let (results, sizes) = layout.into_results();
 
     Ok(Self {
       boxes,

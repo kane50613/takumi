@@ -23,7 +23,7 @@ fn a_filled_row_mixes_each_column_alone() {
     let columns: Vec<BilinearAxis> = (0..width)
       .map(|index| BilinearAxis::new(index as f32 * step + 0.1 * case as f32, 97, Bilerp::Lowp))
       .collect();
-    let filler = BilinearColumns::new(pixmap.as_ref(), columns.clone());
+    let mut filler = BilinearColumns::new(pixmap.as_ref(), columns.clone());
 
     for sample_y in sample_ys {
       let row = BilinearAxis::new(sample_y + case as f32 * 0.3, 61, Bilerp::Lowp);
@@ -73,7 +73,7 @@ fn shifted_rows_match_the_per_pixel_sampler() {
     (72.0, 50.0, 0.5),
   ] {
     let transform = Affine::translation(shift_x, shift_y);
-    let rows = ScaledRows::new(
+    let mut rows = ScaledRows::new(
       source,
       transform,
       ImageScalingAlgorithm::Auto,
@@ -115,7 +115,7 @@ fn scaled_rows_match_the_per_pixel_sampler() {
     let transform = Affine::translation(1.25, -0.5) * Affine::scale(scale_x, scale_y);
     let width = 25;
     let source = pixmap.as_ref().into();
-    let rows = ScaledRows::new(
+    let mut rows = ScaledRows::new(
       source,
       transform,
       ImageScalingAlgorithm::Auto,

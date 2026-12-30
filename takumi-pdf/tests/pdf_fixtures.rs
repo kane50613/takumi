@@ -15,7 +15,6 @@ use std::{
   sync::Arc,
 };
 use support::{FONTS, fonts};
-use takumi_core::diagnostics::Warnings;
 
 use fdeflate::decompress_to_vec;
 use takumi_core::{
@@ -169,7 +168,7 @@ fn draw_inventory(html: &str, tagging: Tagging) -> Vec<u8> {
 }
 
 fn draw(options: PdfOptions<'_>) -> Vec<u8> {
-  render(options, &Warnings::empty()).expect("render the document")
+  render(options).expect("render the document")
 }
 
 /// `node` on one page of `size`.
@@ -719,7 +718,7 @@ fn page_ranges_selecting_no_page_reject_the_render() {
     to: None,
   }]);
   assert!(matches!(
-    render(options, &Warnings::empty()),
+    render(options),
     Err(PdfError::PageRangesOutOfBounds(1))
   ));
 }
@@ -1601,7 +1600,6 @@ fn a_fractional_column_paints_the_lines_layout_reserved() {
       .fonts(&fonts)
       .build(),
     None,
-    &Warnings::empty(),
   )
   .expect("measure the doc");
   let reserved = (size.height / 16.5).round() as usize;
@@ -1744,7 +1742,6 @@ fn target_counter_in_a_band_drops_its_placeholder() {
         .page(sheet(320.0, 240.0, 24.0))
         .footer(parse(&footer))
         .build(),
-      &Warnings::empty(),
     )
   };
   let fonts = fonts();
@@ -3948,7 +3945,6 @@ fn invalid_xmp_schema_rejects() {
       )
       .metadata(metadata)
       .build(),
-    &Warnings::empty(),
   );
 
   assert!(matches!(result, Err(PdfError::InvalidXmpSchema(prefix)) if prefix == "1fx bad"));
@@ -3967,12 +3963,7 @@ fn uncovered_character_stops_the_render() {
     );
     fonts
   };
-  let render_with = |content: &str| {
-    render(
-      single(&latin_only, text(content, 16.0), (200, 100)),
-      &Warnings::empty(),
-    )
-  };
+  let render_with = |content: &str| render(single(&latin_only, text(content, 16.0), (200, 100)));
 
   assert!(render_with("covered").is_ok());
   assert!(
@@ -3996,7 +3987,6 @@ fn uncovered_character_renders_under_an_uncovered_text_policy() {
         )
         .uncovered_text(policy)
         .build(),
-      &Warnings::empty(),
     )
   };
 
@@ -4104,7 +4094,6 @@ fn a_forbidden_placeholder_names_the_standard() {
         .standard(standard)
         .tagged(tagged)
         .build(),
-      &Warnings::empty(),
     )
   };
 
@@ -4134,8 +4123,7 @@ fn a_forbidden_placeholder_names_the_standard() {
         )
         .uncovered_text(UncoveredText::Blank)
         .standard(PdfStandard::A2b)
-        .build(),
-      &Warnings::empty()
+        .build()
     )
     .is_ok(),
     "the blank policy should satisfy PDF/A-2b"
@@ -4260,7 +4248,6 @@ fn attachments() {
       .page(PageOptions::A4)
       .attachments(vec![attachment(), attachment()])
       .build(),
-    &Warnings::empty(),
   );
 
   assert!(matches!(duplicate, Err(PdfError::DuplicateAttachment(name)) if name == "factur-x.xml"));
@@ -4274,7 +4261,6 @@ fn attachments() {
         ..attachment()
       }])
       .build(),
-    &Warnings::empty(),
   );
 
   assert!(matches!(invalid_mime, Err(PdfError::InvalidMimeType(mime)) if mime == "not-a-mime"));
@@ -4290,7 +4276,6 @@ fn attachments() {
       .metadata(metadata())
       .attachments(vec![attachment()])
       .build(),
-    &Warnings::empty(),
   );
 
   assert!(
@@ -4316,7 +4301,6 @@ fn attachments() {
         .metadata(metadata())
         .attachments(vec![stripped])
         .build(),
-      &Warnings::empty(),
     );
 
     assert!(
@@ -4332,7 +4316,6 @@ fn attachments() {
       .standard(PdfStandard::A3b)
       .attachments(vec![attachment()])
       .build(),
-    &Warnings::empty(),
   );
 
   assert!(
@@ -4719,7 +4702,6 @@ fn a_nonconforming_document_names_each_rule_it_breaks() {
       .page(PageOptions::A4)
       .tagged(Tagging::Ua1)
       .build(),
-    &Warnings::empty(),
   );
   let message = result.expect_err("breaks PDF/UA-1").to_string();
 
@@ -5003,7 +4985,6 @@ fn a_link_on_a_table_row_or_row_group_joins_the_structure_tree() {
           .standard(standard)
           .metadata(titled("Rows", midnight(2026, 11, 2)))
           .build(),
-        &Warnings::empty(),
       )
       .unwrap_or_else(|error| panic!("a link on <{tag}> failed to render: {error}"));
       let haystack = inflated_text(&pdf);
@@ -5123,7 +5104,6 @@ fn tagged_ua2_needs_lang() {
       .tagged(Tagging::Ua2)
       .metadata(titled("No language", midnight(2026, 8, 8)))
       .build(),
-    &Warnings::empty(),
   )
   .expect_err("a document without a language cannot claim PDF/UA-2");
 
@@ -5413,12 +5393,8 @@ fn measure_band_at_page_width() {
       Page <span class="pageNumber"></span> of <span class="totalPages"></span>
     </div>"#,
   );
-  let size = measure(
-    RenderOptions::new(&fonts, band),
-    Some(PageOptions::A4),
-    &Warnings::empty(),
-  )
-  .expect("measure band");
+  let size =
+    measure(RenderOptions::new(&fonts, band), Some(PageOptions::A4)).expect("measure band");
 
   assert_eq!(size.width, PageOptions::A4.width.floor());
   assert!(size.height >= 12.0, "band height {}", size.height);
@@ -5431,12 +5407,8 @@ fn measure_reports_content_width() {
   let fonts = fonts();
   let node =
     || parse(r#"<div style="border: 1px solid #000; width: 100px; height: 100px;">A</div>"#);
-  let at_page = measure(
-    RenderOptions::new(&fonts, node()),
-    Some(PageOptions::A4),
-    &Warnings::empty(),
-  )
-  .expect("measure at page");
+  let at_page =
+    measure(RenderOptions::new(&fonts, node()), Some(PageOptions::A4)).expect("measure at page");
 
   assert_eq!((at_page.width, at_page.height), (100.0, 100.0));
 
@@ -5447,7 +5419,6 @@ fn measure_reports_content_width() {
       .fonts(&fonts)
       .build(),
     None,
-    &Warnings::empty(),
   )
   .expect("measure at viewport");
 
@@ -5470,7 +5441,6 @@ fn measure_blockifies_the_root_node() {
       .fonts(&fonts())
       .build(),
     None,
-    &Warnings::empty(),
   )
   .expect("measure the inline root");
 
@@ -5489,7 +5459,6 @@ fn measure_encloses_a_float_in_the_root_node() {
       .fonts(&fonts())
       .build(),
     None,
-    &Warnings::empty(),
   )
   .expect("measure the floating content");
 
@@ -5512,7 +5481,6 @@ fn measure_viewport_and_missing_viewport() {
       .fonts(&fonts)
       .build(),
     None,
-    &Warnings::empty(),
   )
   .expect("measure at viewport");
   let wide = measure(
@@ -5522,13 +5490,12 @@ fn measure_viewport_and_missing_viewport() {
       .fonts(&fonts)
       .build(),
     None,
-    &Warnings::empty(),
   )
   .expect("measure at wide viewport");
 
   assert!(narrow.height > wide.height);
-  let unbounded = measure(RenderOptions::new(&fonts, node()), None, &Warnings::empty())
-    .expect("measure at the size of the content");
+  let unbounded =
+    measure(RenderOptions::new(&fonts, node()), None).expect("measure at the size of the content");
 
   assert!(unbounded.width > narrow.width);
 }
@@ -5986,7 +5953,6 @@ fn counter_style_needs_a_covering_font() {
         .footer(parse(footer))
         .page(sheet(400.0, 300.0, 24.0))
         .build(),
-      &Warnings::empty(),
     )
   };
   let latin = {
@@ -6312,7 +6278,9 @@ fn render_filtered(filter: &str) -> (Vec<u8>, Vec<String>) {
   let fonts = fonts();
   let mut options = single(&fonts, parse(&doc), (80, 80));
   pin_producer(&mut options);
-  let (pdf, warnings) = Warnings::collect(|warnings| render(options, warnings));
+  let warnings = options.document.warnings.clone();
+  let pdf = render(options);
+  let warnings = warnings.take();
   (
     pdf.expect("render pdf"),
     warnings.iter().map(ToString::to_string).collect(),
@@ -6371,17 +6339,14 @@ fn an_undecodable_image_stops_the_render() {
     .decode_image(&bytes, ImageCacheMode::Auto)
     .expect("the png header still parses");
   let doc = r#"<img src="broken" style="filter: grayscale(1); width: 32px; height: 32px;" />"#;
-  let error = render(
-    PdfOptions::from(
-      RenderOptions::builder()
-        .node(parse(doc))
-        .viewport(Viewport::new((48, 48)))
-        .images(HashMap::from([("broken".into(), source)]))
-        .fonts(&fonts())
-        .build(),
-    ),
-    &Warnings::empty(),
-  )
+  let error = render(PdfOptions::from(
+    RenderOptions::builder()
+      .node(parse(doc))
+      .viewport(Viewport::new((48, 48)))
+      .images(HashMap::from([("broken".into(), source)]))
+      .fonts(&fonts())
+      .build(),
+  ))
   .expect_err("a broken image should stop the render");
 
   assert!(
@@ -6882,7 +6847,6 @@ fn a_table_taller_than_one_grid_keeps_every_row() {
       .fonts(&fonts)
       .build(),
     None,
-    &Warnings::empty(),
   )
   .expect("measure table");
 
@@ -7445,7 +7409,7 @@ fn text_shows_per_page(pdf: &[u8]) -> Vec<Vec<Vec<u8>>> {
 fn png_claiming_billions_of_pixels_renders_without_it() {
   let fonts = fonts();
   let html = r#"<img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAsoupuPTgCCAYAAADzTCL+AAAACElEQVR4nAMAAAAAAUgGidIAAAAASUVORK5CYII=">"#;
-  let pdf = render(single(&fonts, parse(html), (200, 200)), &Warnings::empty());
+  let pdf = render(single(&fonts, parse(html), (200, 200)));
 
   assert!(pdf.is_ok(), "{:?}", pdf.err());
 }

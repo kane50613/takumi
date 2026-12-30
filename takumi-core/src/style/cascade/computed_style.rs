@@ -1,6 +1,7 @@
 use std::{borrow::Cow, rc::Rc};
 
 use crate::{
+  context::ResolvedStyle,
   fonts::{
     font_description::FontSelectionDescription,
     font_selection_types::{FontSelectionRequest, FontSelectionValue},
@@ -323,18 +324,31 @@ impl ComputedStyle {
     self.misc_data.contain != Contain::NONE || self.contains_style()
   }
 
-  /// The local transform, in CSS Transforms 2 order around `transform-origin`.
-  pub fn local_transform(&self, width: f32, height: f32, sizing: &SizingContext) -> Affine {
-    let (origin_x, origin_y) = self
-      .svg_data
-      .transform_origin
-      .to_point(sizing, width, height);
+  /// Makes `color` the computed `color`, leaving a shared group shared when it already is.
+  pub(crate) fn set_current_color(&mut self, color: AbsoluteColor) {
+    let color = ColorInput::Value(color);
+
+    if self.inherited_data.color != color {
+      self.inherited_data_mut().color = color;
+    }
+  }
+
+  /// [`ResolvedStyle::local_transform`] at `zoom`, an `offset-path` resolving against
+  /// `offset_path_box`.
+  fn local_transform(
+    &self,
+    width: f32,
+    height: f32,
+    zoom: f32,
+    offset_path_box: CoreSize<f32>,
+  ) -> Affine {
+    let (origin_x, origin_y) = self.svg_data.transform_origin.to_point(zoom, width, height);
     let mut local = Affine::translation(origin_x, origin_y);
 
     if let Some(translate) = &self.misc4_data.translate {
       local *= Affine::translation(
-        translate.x.to_px(sizing, width),
-        translate.y.to_px(sizing, height),
+        translate.x.used_px(zoom, width),
+        translate.y.used_px(zoom, height),
       );
     }
     if let Some(rotate) = self.misc3_data.rotate {
@@ -343,40 +357,23 @@ impl ComputedStyle {
     if let Some(scale) = self.misc3_data.scale {
       local *= Affine::scale(scale.x.0, scale.y.0);
     }
-    // Approximate: `offset-path` resolves against the query container for Blink's `GetReferenceBox`.
-    let reference_width = sizing
-      .container_size
-      .width
-      .filter(|width| *width > 0.0)
-      .or_else(|| sizing.viewport.size.width.map(|width| width as f32))
-      .unwrap_or(width);
-    let reference_height = sizing
-      .container_size
-      .height
-      .filter(|height| *height > 0.0)
-      .or_else(|| sizing.viewport.size.height.map(|height| height as f32))
-      .unwrap_or(height);
     if let Some(path) = &self.misc3_data.offset_path
       && let Some((point, tangent)) = path.sample(
-        self.misc3_data.offset_distance.clone(),
+        &self.misc3_data.offset_distance,
         &self.misc3_data.offset_position,
-        sizing,
-        CoreSize {
-          width: reference_width,
-          height: reference_height,
-        },
+        zoom,
+        offset_path_box,
       )
     {
       local *= Affine::translation(point.x - origin_x, point.y - origin_y);
       local *= Affine::rotation(self.misc3_data.offset_rotate.resolve(tangent));
-      if let Some((anchor_x, anchor_y)) =
-        self.misc3_data.offset_anchor.resolve(sizing, width, height)
+      if let Some((anchor_x, anchor_y)) = self.misc3_data.offset_anchor.resolve(zoom, width, height)
       {
         local *= Affine::translation(origin_x - anchor_x, origin_y - anchor_y);
       }
     }
     if let Some(node_transform) = &self.svg_data.transform {
-      local *= Affine::from_transforms(node_transform.iter(), sizing, width, height);
+      local *= Affine::from_transforms(node_transform.iter(), zoom, width, height);
     }
     local *= Affine::translation(-origin_x, -origin_y);
     local
@@ -473,13 +470,14 @@ impl ComputedStyle {
   /// The decoration thickness resolved to pixels or `from-font`.
   pub(crate) fn resolved_text_decoration_thickness(
     &self,
-    sizing: &SizingContext,
+    zoom: f32,
+    font_size: f32,
   ) -> SizedTextDecorationThickness {
     match &self.misc3_data.text_decoration_thickness {
       TextDecorationThickness::Length(Length::Auto) => SizedTextDecorationThickness::Auto,
       TextDecorationThickness::FromFont => SizedTextDecorationThickness::FromFont,
       TextDecorationThickness::Length(thickness) => {
-        SizedTextDecorationThickness::Value(thickness.to_px(sizing, sizing.font_size))
+        SizedTextDecorationThickness::Value(thickness.used_px(zoom, font_size))
       }
     }
   }
@@ -489,10 +487,11 @@ impl ComputedStyle {
     (self.misc_data.r#continue == Continue::Collapse).then_some(self.misc3_data.max_lines)
   }
 
-  /// What font matching reads of this style at `sizing`'s font size, apart from the families.
+  /// What font matching reads of this style at `font_size` device pixels, apart from the families.
   pub(crate) fn font_selection_description(
     &self,
-    sizing: &SizingContext,
+    font_size: f32,
+    zoom: f32,
   ) -> FontSelectionDescription {
     let inherited = &self.inherited_data;
 
@@ -507,8 +506,8 @@ impl ComputedStyle {
       synthetic_italic_allowed: inherited.font_synthesis_style.is_allowed(),
       is_synthetic_bold: false,
       is_synthetic_italic: false,
-      effective_font_size: sizing.font_size,
-      adjusted_specified_size: sizing.to_css(sizing.font_size),
+      effective_font_size: font_size,
+      adjusted_specified_size: font_size / zoom,
       font_optical_sizing: inherited.font_optical_sizing,
       variation_settings: inherited
         .font_variation_settings
@@ -648,5 +647,17 @@ impl ComputedStyle {
   #[cfg(feature = "svg")]
   pub(crate) fn reset_longhand(&mut self, property: LonghandId) {
     INITIAL_STYLE.with(|initial| self.copy_longhand(property, initial));
+  }
+}
+impl ResolvedStyle {
+  /// The local transform of a box of `width` by `height`, in CSS Transforms 2 order around
+  /// `transform-origin`.
+  pub fn local_transform(&self, width: f32, height: f32) -> Affine {
+    self.style.local_transform(
+      width,
+      height,
+      self.zoom(),
+      self.offset_path_box(CoreSize { width, height }),
+    )
   }
 }

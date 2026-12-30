@@ -22,7 +22,7 @@ use crate::{
     widget::default_checkable_size,
   },
   painter::OwnContent,
-  style::{Display, Float, Length, SizingContext, WhiteSpaceCollapse},
+  style::{Display, Float, Length, WhiteSpaceCollapse},
 };
 
 /// A box's place in its [`Boxes`].
@@ -421,17 +421,13 @@ impl LayoutBox {
 
   /// The style it lays out with, its lengths resolved against `sizing`: `own` when it has one,
   /// otherwise its computed style.
-  pub(super) fn layout_style_in(
-    &self,
-    own: Option<&LayoutStyle>,
-    sizing: &SizingContext,
-  ) -> LayoutStyle {
+  pub(super) fn layout_style_in(&self, own: Option<&LayoutStyle>, zoom: f32) -> LayoutStyle {
     let mut style = match own {
       Some(style) => LayoutStyle {
         is_replaced: self.is_replaced(),
         ..style.clone()
       },
-      None => LayoutStyle::from_computed(&self.context.style, sizing, self.is_replaced()),
+      None => LayoutStyle::from_computed(&self.context.style, zoom, self.is_replaced()),
     };
 
     style.ignores_overflow_for_inline_block_baseline =
@@ -603,7 +599,7 @@ impl LayoutBox {
       // Blink's `MinimumValueForLength`.
       .map(|length| {
         length
-          .to_px(&self.context.sizing, containing_block_width)
+          .used_px(self.context.zoom(), containing_block_width)
           .max(0.0)
       })
   }
@@ -613,56 +609,52 @@ impl LayoutBox {
     let style = &self.context.style;
 
     Rect {
-      top: style.box_data.border_top_width.clone(),
-      right: style.box_data.border_right_width.clone(),
-      bottom: style.box_data.border_bottom_width.clone(),
-      left: style.box_data.border_left_width.clone(),
+      top: &style.box_data.border_top_width,
+      right: &style.box_data.border_right_width,
+      bottom: &style.box_data.border_bottom_width,
+      left: &style.box_data.border_left_width,
     }
-    .map(|width| width.to_used_px(&self.context.sizing))
+    .map(|width| width.to_used_px(self.context.zoom()))
   }
 
   /// The margins, their percentages of `containing_block_width`.
   pub(in crate::layout) fn margin_px(&self, containing_block_width: f32) -> Rect<f32> {
     self
       .margin()
-      .map(|length| length.to_px(&self.context.sizing, containing_block_width))
+      .map(|length| length.used_px(self.context.zoom(), containing_block_width))
   }
 
   /// The sides Blink's `MayHavePadding` finds a padding on.
   pub(in crate::layout) fn may_have_padding(&self) -> Rect<bool> {
-    self
-      .padding()
-      .map(|length| length.may_be_nonzero(&self.context.sizing))
+    self.padding().map(Length::may_be_nonzero)
   }
 
   /// The sides Blink's `MayHaveMargin` finds a margin on.
   pub(in crate::layout) fn may_have_margin(&self) -> Rect<bool> {
-    self
-      .margin()
-      .map(|length| length.may_be_nonzero(&self.context.sizing))
+    self.margin().map(Length::may_be_nonzero)
   }
 
   /// The specified padding.
-  fn padding(&self) -> Rect<Length> {
+  fn padding(&self) -> Rect<&Length> {
     let style = &self.context.style;
 
     Rect {
-      top: style.box_data.padding_top.clone(),
-      right: style.box_data.padding_right.clone(),
-      bottom: style.box_data.padding_bottom.clone(),
-      left: style.box_data.padding_left.clone(),
+      top: &style.box_data.padding_top,
+      right: &style.box_data.padding_right,
+      bottom: &style.box_data.padding_bottom,
+      left: &style.box_data.padding_left,
     }
   }
 
   /// The specified margins.
-  pub(super) fn margin(&self) -> Rect<Length> {
+  pub(super) fn margin(&self) -> Rect<&Length> {
     let style = &self.context.style;
 
     Rect {
-      top: style.box_data.margin_top.clone(),
-      right: style.box_data.margin_right.clone(),
-      bottom: style.box_data.margin_bottom.clone(),
-      left: style.box_data.margin_left.clone(),
+      top: &style.box_data.margin_top,
+      right: &style.box_data.margin_right,
+      bottom: &style.box_data.margin_bottom,
+      left: &style.box_data.margin_left,
     }
   }
 

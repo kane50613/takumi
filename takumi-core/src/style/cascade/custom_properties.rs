@@ -46,8 +46,8 @@ impl CustomProperties {
     self.get(name).is_some()
   }
 
-  pub(crate) fn set(&mut self, name: String, value: String) {
-    self.values_of_mut(&name).insert(name, Some(value));
+  pub(crate) fn set(&mut self, name: &str, value: String) {
+    self.values_of_mut(name).insert(name, Some(value));
   }
 
   /// Whether `name`'s value stops at this element instead of reaching its children.
@@ -74,14 +74,14 @@ impl CustomProperties {
   /// Sets `name` as a declaration specifies it. A CSS-wide keyword resolves here, as the cascade
   /// resolves it for a custom property.
   /// <https://drafts.csswg.org/css-variables-1/#defining-variables>
-  pub(crate) fn declare(&mut self, name: String, value: String, parent: Option<&Self>) {
+  pub(crate) fn declare(&mut self, name: &str, value: String, parent: Option<&Self>) {
     let Ok(keyword) = CssWideKeyword::from_css_str(&value) else {
       return self.set(name, value);
     };
 
-    match self.keyword_value(&name, keyword, parent) {
+    match self.keyword_value(name, keyword, parent) {
       Some(value) => self.set(name, value),
-      None => self.remove(&name),
+      None => self.remove(name),
     }
   }
 
@@ -114,7 +114,7 @@ impl CustomProperties {
   /// `SetVariableData` stores none.
   pub(crate) fn remove(&mut self, name: &str) {
     if self.registration(name).is_some() {
-      self.values_of_mut(name).insert(name.to_owned(), None);
+      self.values_of_mut(name).insert(name, None);
     } else if self.own(name).is_some() {
       self.values_of_mut(name).remove(name);
     }
@@ -161,7 +161,7 @@ impl CustomProperties {
       if computed_value != value {
         computed
           .get_or_insert_with(|| self.clone())
-          .set(rule.name.clone(), computed_value);
+          .set(&rule.name, computed_value);
       }
     }
     computed
@@ -169,7 +169,11 @@ impl CustomProperties {
 
   /// Computes each `declared` value its registered syntax takes and makes the rest invalid.
   /// <https://drafts.csswg.org/css-variables-1/#invalid-at-computed-value-time>
-  pub(crate) fn enforce_syntax(&mut self, declared: &[String], parent: &Self) {
+  pub(crate) fn enforce_syntax<'a>(
+    &mut self,
+    declared: impl IntoIterator<Item = &'a String>,
+    parent: &Self,
+  ) {
     let registrations = Arc::clone(&self.registrations);
 
     for name in declared {
@@ -186,7 +190,7 @@ impl CustomProperties {
         continue;
       }
       if let Some(computed) = value.and_then(|value| rule.syntax.compute(value, None)) {
-        self.set(name.clone(), computed);
+        self.set(name, computed);
         continue;
       }
       if rule.syntax == PropertySyntax::Universal {
@@ -200,7 +204,7 @@ impl CustomProperties {
         .flatten()
         .or(rule.initial_value.as_deref())
       {
-        Some(value) => self.set(name.clone(), value.to_owned()),
+        Some(value) => self.set(name, value.to_owned()),
         None => self.remove(name),
       }
     }
@@ -216,7 +220,7 @@ impl CustomProperties {
 
     Arc::make_mut(&mut self.element_state).insert(name.to_owned());
     if let Some(value) = inherited {
-      self.values_of_mut(name).insert(name.to_owned(), value);
+      self.values_of_mut(name).insert(name, value);
     }
   }
 

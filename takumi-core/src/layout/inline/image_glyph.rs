@@ -228,11 +228,12 @@ pub(crate) fn shape(
 
   let glyph = ImageGlyph::of(&text[start..end], item.layout_object?.context())?;
 
-  Some(ShapeResult::create_for_cluster(
-    font,
+  let width = glyph.advance(font.description.fallback.computed_size);
+
+  Some(ShapeResult::of_spaces(
+    font.primary_font().cloned(),
     item.direction(),
-    start as u32,
-    &text[start..end],
-    glyph.advance(font.description.fallback.computed_size),
+    start..end,
+    [(start, width)],
   ))
 }

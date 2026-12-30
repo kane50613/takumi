@@ -27,7 +27,7 @@ use xxhash_rust::xxh3::{Xxh3Default, Xxh3DefaultBuilder, xxh3_64};
 #[cfg(feature = "font-face")]
 use crate::resources::font::{DocumentKey, DocumentRegistries, FontRegistry};
 use crate::{
-  diagnostics::{Warning, WarningKind, Warnings},
+  diagnostics::{WarningKind, Warnings},
   layout::intercept::{InterceptCache, InterceptKey, Spans},
   resources::{
     glyph_cache::{self, CachedGlyph, GlyphCache, GlyphKey},
@@ -41,7 +41,7 @@ use crate::{
   },
 };
 #[cfg(feature = "svg")]
-use crate::{geometry::Size, resources::image::SvgPicture, svg::HostReads};
+use crate::{geometry::Size, resources::image::SvgPicture, style::HostReads};
 
 /// What renders keep across renders: decoded images and the rasters drawn from them, parsed
 /// stylesheets and Tailwind classes, glyphs and their masks, the faces of `@font-face` rules, and
@@ -188,15 +188,15 @@ impl Cache {
 
   /// The stylesheet `sources` parse to, parsed once across renders that send the same CSS.
   pub fn parse_stylesheet(&self, sources: Vec<String>) -> Arc<StyleSheet> {
-    Warnings::logged(|warnings| self.parse_stylesheet_with_warnings(sources, warnings))
+    let sheet = self.stylesheet(sources);
+
+    sheet.log_warnings();
+    sheet
   }
 
-  /// Parse or reuse a sheet and replay its diagnostics into this call.
-  pub fn parse_stylesheet_with_warnings(
-    &self,
-    sources: Vec<String>,
-    output: &Warnings,
-  ) -> Arc<StyleSheet> {
+  /// [`Self::parse_stylesheet`] without logging, since a render gives the sheet's warnings.
+  #[doc(hidden)]
+  pub fn stylesheet(&self, sources: Vec<String>) -> Arc<StyleSheet> {
     let mut hasher = Xxh3Default::new();
 
     for source in &sources {
@@ -204,22 +204,16 @@ impl Cache {
       hasher.update(&(source.len() as u64).to_le_bytes());
     }
 
-    let (sheet, warnings) = self
+    self
       .0
       .pool
       .get_or_insert_with(hasher.digest(), || {
-        let parsed = Warnings::collect(|warnings| {
-          Arc::new(StyleSheet::parse_with_warnings(sources, warnings))
-        });
-        let bytes = parsed
-          .0
-          .estimated_bytes()
-          .saturating_add(Warning::list_bytes(&parsed.1));
-        Ok::<_, Infallible>(Weighed::new(parsed, bytes))
+        let sheet = Arc::new(StyleSheet::parse_with_mode(sources, true).unwrap_or_default());
+        let bytes = sheet.estimated_bytes();
+
+        Ok::<_, Infallible>(Weighed::new(sheet, bytes))
       })
-      .unwrap_or_else(|never| match never {});
-    output.replay(&warnings);
-    sheet
+      .unwrap_or_else(|never| match never {})
   }
 
   /// The picture kept under `key`, `lay_out` once across concurrent misses.
@@ -787,7 +781,7 @@ kinds! {
   Picture(u64) => Arc<SvgPicture>, Other;
   #[cfg(feature = "svg")]
   HostReads(HostReadsKey) => HostReads, Other;
-  Stylesheet(u64) => (Arc<StyleSheet>, Vec<Warning>), Other;
+  Stylesheet(u64) => Arc<StyleSheet>, Other;
   Tailwind(u64) => CompiledClasses, Other;
   Glyph(GlyphKey) => CachedGlyph, Glyphs;
   Intercept(InterceptKey) => Spans, Other;

@@ -5,7 +5,7 @@ use std::ops::Range;
 use super::{Span, owner};
 use crate::{
   context::BoxStyle,
-  fonts::{font_baseline::FontBaseline as Baseline, shaping::shape_result_view::ShapeResultView},
+  fonts::{font_baseline::FontBaseline as Baseline, shaping::shape_result::ShapeResult},
   geometry::Rect,
   layout::{
     inline::{inline_item::InlineItemType, inline_node_data::InlineNodeData},
@@ -31,7 +31,7 @@ pub(super) struct Line<'a> {
 
 pub(super) struct Run<'a> {
   pub(super) node: BoxRef<'a>,
-  pub(super) shape: ShapeResultView,
+  pub(super) shape: ShapeResult,
   pub(super) metrics: Option<Metrics>,
   pub(super) transform: Affine,
   pub(super) origin: (f32, f32),
@@ -70,7 +70,7 @@ struct BoxMetrics {
 impl BoxMetrics {
   fn new(context: &BoxStyle, parent: Option<&Self>, root: Option<Baseline>) -> Self {
     let style = &context.style;
-    let font = context.primary_font_metrics(style, context.sizing.font_size);
+    let font = context.primary_font_metrics(style, context.font_size());
     let dominant = style.svg_inherited_data.dominant_baseline;
     let baseline = match dominant {
       Dominant::NoChange => parent.map_or(Baseline::Alphabetic, |p| p.baseline),
@@ -96,7 +96,7 @@ impl BoxMetrics {
     };
     let height = font.map_or(0., Metrics::float_height);
     let delta = match &style.svg_misc_data.baseline_shift {
-      BaselineShift::Length(v) => -v.to_px(&context.sizing, context.sizing.font_size),
+      BaselineShift::Length(v) => -v.used_px(context.zoom(), context.font_size()),
       BaselineShift::Super => -height / 2.,
       BaselineShift::Sub => height / 2.,
     };
@@ -160,7 +160,7 @@ impl Cursor<'_> {
           } else {
             LengthAxis::Y
           };
-          values[n] = Some(units.resolve(v, direction, &list.context.sizing));
+          values[n] = Some(units.resolve(v, direction, list.context.cascade_sizing()));
           local_x |= list.inside && n == 0;
           break;
         }
@@ -292,7 +292,7 @@ impl<'a> Line<'a> {
           };
           let metrics = &boxes.last()?.1;
           let start = item.start_offset();
-          let end = shape.end_index() as usize;
+          let end = shape.range.end;
           let mut split = false;
           for _ in data.text_content[start..end].chars() {
             let i = self.places.len();
@@ -303,14 +303,7 @@ impl<'a> Line<'a> {
           // A position inside a ligature takes effect at the next glyph boundary.
           let mut clusters = Vec::new();
           if split {
-            clusters.extend(
-              ShapeResultView::create_from_result(shape)
-                .glyphs()
-                .map(|glyph| glyph.character as usize),
-            );
-            if shape.is_rtl() {
-              clusters.reverse();
-            }
+            clusters.extend(shape.clusters().map(|(offset, _)| offset));
           }
           let mut bytes = start;
           let mut from = first;
@@ -329,7 +322,7 @@ impl<'a> Line<'a> {
             if !cut || from == at {
               continue;
             }
-            let view = ShapeResultView::create_from_result_range(shape, bytes as u32, limit as u32);
+            let view = shape.slice(bytes..limit);
             let ascent = metrics
               .font
               .map_or(0., |m| m.float_ascent(metrics.baseline));
@@ -337,7 +330,7 @@ impl<'a> Line<'a> {
             for (n, p) in self.places[from..at].iter_mut().enumerate() {
               p.run = self.runs.len();
               p.middle = n > 0;
-              p.width = view.width;
+              p.width = view.width();
               p.y += y;
             }
             levels.push(item.bidi_level());
@@ -370,7 +363,7 @@ impl<'a> Line<'a> {
           *x -= offset;
         }
       }
-      offset += run.shape.width;
+      offset += run.shape.width();
     };
     if data.is_bidi_enabled {
       for (order, i) in BidiParagraph::indices_in_visual_order(&levels)

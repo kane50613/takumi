@@ -1,8 +1,6 @@
 use cssparser::ToCss;
 
 use super::{layer::*, preflight::*, stylesheet::*};
-#[cfg(feature = "fragmentation")]
-use crate::diagnostics::Warnings;
 use crate::{
   style::{
     Color, ColorInput, ComputedStyle, Length, Style, StyleDeclaration, StyleDeclarationBlock,
@@ -1466,6 +1464,17 @@ fn a_layer_orders_after_its_sublayers() {
   assert!(b < c);
 }
 
+/// The layers of the next sheet are numbered from this count, so it holds those that only a nested
+/// name implies.
+#[test]
+fn the_layer_count_holds_implied_layers() {
+  let sheet =
+    parse_stylesheet("@layer a.b.c { .x { width: 1px } } @layer d.e.f { .x { width: 2px } }");
+
+  assert_eq!(rule_layer_orders(&sheet), [Some(0), Some(3)]);
+  assert_eq!(sheet.layer_count, 6);
+}
+
 /// A layer path deeper than [`MAX_LAYER_DEPTH`] drops its rule, so a long dotted name or deeply
 /// nested blocks neither overflow the stack nor take quadratic time.
 #[test]
@@ -1943,9 +1952,11 @@ fn test_theme_inside_media_is_gated() {
 #[test]
 fn a_page_rule_warns_of_the_values_it_drops() {
   let css = "@page { color: notacolor; @top-center { width: notawidth } }";
-  let (_, warnings) =
-    Warnings::collect(|warnings| StyleSheet::parse_with_warnings([css], warnings));
-  let texts: Vec<_> = warnings.iter().map(ToString::to_string).collect();
+  let texts: Vec<_> = parse_stylesheet(css)
+    .warnings()
+    .iter()
+    .map(ToString::to_string)
+    .collect();
 
   assert_eq!(texts.len(), 2, "{texts:?}");
   assert!(

@@ -314,7 +314,7 @@ impl Boxes {
 
   pub(super) fn build(parent_context: &BoxStyle, mut node: Node, root: MatchRoot) -> Self {
     render_widgets(&mut node);
-    select_image_sources(&mut node, parent_context.sizing.viewport);
+    select_image_sources(&mut node, parent_context.cascade_sizing().viewport);
 
     if !parent_context.resources.stylesheet().may_query_containers()
       && !node.may_query_containers(parent_context.resources.cache().tailwind())
@@ -370,7 +370,7 @@ impl Boxes {
     let matched_styles = match_stylesheets_in_containers(
       (&node, root),
       &[parent_context.resources.stylesheet()],
-      parent_context.sizing.viewport,
+      parent_context.cascade_sizing().viewport,
       parent_context.resources.cache().tailwind(),
       containers,
       parent_context.style.inherited_language(),
@@ -430,7 +430,7 @@ impl Boxes {
     self
       .root()
       .descendants()
-      .any(|node| node.context.sizing.container_read.get())
+      .any(|node| node.context.cascade_sizing().container_read.get())
   }
 
   /// The query containers among its boxes, sized by laying it out in its viewport, which a renderer
@@ -439,7 +439,7 @@ impl Boxes {
   /// each fragment's containers in its own page.
   fn query_containers(&self) -> QueryContainers {
     let mut tree = LayoutTree::new(self);
-    let viewport = self.root().context.sizing.viewport;
+    let viewport = self.root().context.cascade_sizing().viewport;
     let available_space = tree.initial_containing_block(viewport.into());
 
     tree.compute_layout(available_space);
@@ -467,7 +467,7 @@ impl Boxes {
             container_type: node.layout_style().contained_container_type(),
             name: style.container_name.clone(),
             size: results.layout(node.id).content_box_size(),
-            font: QueryFont::of(&node.context.sizing),
+            font: QueryFont::of(node.context.cascade_sizing()),
           },
         ))
       })
@@ -993,9 +993,8 @@ impl PendingBox {
       .map(|container| {
         let mut container_context = context.clone();
 
-        Rc::make_mut(&mut container_context.resolved)
-          .sizing
-          .container_size = container.size_within(context.sizing.container_size);
+        container_context
+          .set_container_size(container.size_within(context.cascade_sizing().container_size));
         container_context
       });
     let display = context.style.base_data.display;

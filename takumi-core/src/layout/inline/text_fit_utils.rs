@@ -23,7 +23,7 @@ use crate::{
     font_description::FontDescription,
     shaping::{
       harfbuzz_shaper::HarfBuzzShaper, shape_result::ShapeResult,
-      shape_result_spacing::ShapeResultSpacing, shape_result_view::ShapeResultView,
+      shape_result_spacing::ShapeResultSpacing,
     },
   },
   layout_unit::LayoutUnit,
@@ -143,7 +143,7 @@ impl<'a, 'c> FitShaper<'a, 'c> {
       spacing_description.letter_spacing,
       spacing_description.word_spacing,
     ) {
-      shape_result.apply_spacing(&mut self.spacing, 0);
+      shape_result.apply_spacing(&mut self.spacing);
     }
 
     (shape_result, size_without_spacing)
@@ -525,9 +525,7 @@ impl<'l, 'a, 'c> LineFitter<'l, 'a, 'c> {
         item.hyphen = Some(hyphen);
       }
 
-      item.shape_result = Some(Rc::new(ShapeResultView::create_from_result(&Rc::new(
-        shape_result,
-      ))));
+      item.shape_result = Some(Rc::new(shape_result));
       item.text_fit_scale = Some(TextFitScale {
         scale: 1.0,
         font: Some(scaled_font),

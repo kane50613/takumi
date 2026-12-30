@@ -42,31 +42,27 @@ impl<'i> FromCss<'i> for Contain {
     let mut flags = Self::NONE;
 
     loop {
-      let token = input.next()?.clone();
-      let Token::Ident(ident) = &token else {
-        return Err(unexpected_token!(&token));
+      let token = input.next()?;
+      let Token::Ident(ident) = token else {
+        return Err(unexpected_token!(token));
       };
 
-      let added = match_ignore_ascii_case! {ident,
-        // The single-keyword values stand alone.
-        "none" | "content" => {
-          if flags != Self::NONE || !input.is_exhausted() {
-            return Err(unexpected_token!(&token));
-          }
-
-          return Ok(match_ignore_ascii_case! {ident,
-            "content" => Self::CONTENT,
-            _ => Self::NONE,
-          });
-        },
-        "layout" => Self::LAYOUT,
-        "style" => Self::STYLE,
-        "paint" => Self::PAINT,
-        _ => return Err(unexpected_token!(&token)),
+      // The single-keyword values stand alone.
+      let (added, stands_alone) = match_ignore_ascii_case! {ident,
+        "none" => (Self::NONE, true),
+        "content" => (Self::CONTENT, true),
+        "layout" => (Self::LAYOUT, false),
+        "style" => (Self::STYLE, false),
+        "paint" => (Self::PAINT, false),
+        _ => return Err(unexpected_token!(token)),
       };
 
-      if flags.contains(added) {
-        return Err(unexpected_token!(&token));
+      if stands_alone && flags == Self::NONE {
+        input.expect_exhausted()?;
+        return Ok(added);
+      }
+      if stands_alone || flags.contains(added) {
+        return Err(unexpected_token!(token));
       }
 
       flags = Self(flags.0 | added.0);

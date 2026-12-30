@@ -13,7 +13,7 @@ use super::{
 use crate::{
   fonts::{
     font::Font,
-    shaping::{harfbuzz_shaper::HarfBuzzShaper, shape_result_view::ShapeResultView},
+    shaping::{harfbuzz_shaper::HarfBuzzShaper, shape_result::ShapeResult},
   },
   layout::{logical_rect::LogicalOffset, tree::BoxRef},
   layout_unit::LayoutUnit,
@@ -153,7 +153,7 @@ pub(crate) fn truncate_line<'c>(
       ..PlacedItem::new(LineContent::Text(LineText {
         item: None,
         object: Some(LayoutObject::Box(block)),
-        range: shape_result.start_index() as usize..shape_result.end_index() as usize,
+        range: shape_result.range.clone(),
         shape_result: Some(shape_result),
         text_fit_scale: (scale != 1.0).then_some(TextFitScale { scale, font: None }),
         generated: Some(text[range].to_owned()),
@@ -191,14 +191,11 @@ fn shape_ellipsis(
   text: &str,
   font: &Rc<Font>,
   direction: TextDirection,
-) -> Vec<(Range<usize>, Rc<ShapeResultView>)> {
+) -> Vec<(Range<usize>, Rc<ShapeResult>)> {
   let shape = |range: Range<usize>, direction| {
     let shape_result = HarfBuzzShaper::new(&text[range.clone()]).shape_all(font, direction);
 
-    (
-      range,
-      Rc::new(ShapeResultView::create_from_result(&Rc::new(shape_result))),
-    )
+    (range, Rc::new(shape_result))
   };
   let bidi = maybe_bidi_rtl(text)
     .then(|| BidiParagraph::new(text, Some(direction)))
@@ -229,17 +226,13 @@ fn truncate_item(
   let LineContent::Text(text) = &mut item.content else {
     return is_first;
   };
-  let Some(view) = &text.shape_result else {
+  let Some(shape_result) = &text.shape_result else {
     return is_first;
   };
-  let shape_result = view.create_shape_result();
   let length = text.range.len();
   let scale = text.scale();
-  let position = match direction {
-    TextDirection::Ltr => space.to_float() / scale,
-    TextDirection::Rtl => shape_result.width() - space.to_float() / scale,
-  };
-  let mut fitting = shape_result.offset_to_fit(position, direction) as usize;
+  let mut fitting =
+    shape_result.offset_to_fit(space.to_float() / scale, direction) - shape_result.range.start;
 
   debug_assert!(fitting <= length);
 
@@ -265,11 +258,7 @@ fn truncate_item(
     text.range.start = middle;
   }
 
-  let shape_result = Rc::new(ShapeResultView::create_from_result_range(
-    &Rc::new(shape_result),
-    text.range.start as u32,
-    text.range.end as u32,
-  ));
+  let shape_result = Rc::new(shape_result.slice(text.range.clone()));
   let inline_size = LayoutUnit::from_float(shape_result.snapped_width().to_float() * scale);
 
   text.shape_result = Some(shape_result);

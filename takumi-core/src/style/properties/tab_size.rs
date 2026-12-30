@@ -3,8 +3,8 @@ use std::fmt;
 use cssparser::Parser;
 
 use crate::style::{
-  ComputedValue, FromCss, InterpolationContext, Length, NonNegative, ParseResult, SizingContext,
-  ToCss, ValueError, ValueParser, discrete, impl_length_variant, lerp,
+  ComputedValue, FromCss, InterpolationContext, Length, NonNegative, ParseResult, ToCss,
+  ValueError, ValueParser, discrete, impl_length_variant, lerp,
 };
 
 /// `tab-size`, as Blink's `TabSize`: tab stops a number of space advances, or a length, apart.
@@ -31,10 +31,10 @@ impl From<f32> for TabSize {
 
 impl TabSize {
   /// Blink's `TabSize::GetPixelSize`: the distance between tab stops, in device pixels.
-  pub(crate) fn to_px(&self, sizing: &SizingContext, space_advance: f32) -> f32 {
+  pub(crate) fn used_px(&self, zoom: f32, space_advance: f32) -> f32 {
     match *self {
       Self::Spaces(spaces) => spaces.max(0.0) * space_advance,
-      Self::Length(ref length) => length.to_px(sizing, 0.0).max(0.0),
+      Self::Length(ref length) => length.used_px(zoom, 0.0).max(0.0),
     }
   }
 }
@@ -84,22 +84,7 @@ impl ToCss for TabSize {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::{style::FromCssStr, viewport::Viewport};
-
-  fn sizing() -> SizingContext {
-    SizingContext::builder()
-      .viewport(Viewport {
-        size: (200, 100).into(),
-        font_size: 16.0,
-        device_pixel_ratio: 2.0,
-        media_target: Default::default(),
-        unit_reference: None,
-        color_scheme: Default::default(),
-      })
-      .font_size(10.0)
-      .line_height(0.0)
-      .build()
-  }
+  use crate::style::FromCssStr;
 
   #[test]
   fn test_parse_tab_size() {
@@ -129,11 +114,9 @@ mod tests {
   }
 
   #[test]
-  fn test_tab_size_to_px() {
-    let sizing = sizing();
-
-    assert_eq!(TabSize::Spaces(2.5).to_px(&sizing, 10.0), 25.0);
-    assert_eq!(TabSize::from(f32::NAN).to_px(&sizing, 1.0), 0.0);
-    assert_eq!(TabSize::Length(Length::Px(40.0)).to_px(&sizing, 10.0), 80.0);
+  fn test_tab_size_used_px() {
+    assert_eq!(TabSize::Spaces(2.5).used_px(2.0, 10.0), 25.0);
+    assert_eq!(TabSize::from(f32::NAN).used_px(2.0, 1.0), 0.0);
+    assert_eq!(TabSize::Length(Length::Px(40.0)).used_px(2.0, 10.0), 80.0);
   }
 }

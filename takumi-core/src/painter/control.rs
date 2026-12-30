@@ -42,7 +42,7 @@ impl BoxPainter<'_> {
           && background.background_image.is_none()
           && background
             .background_color
-            .resolve(self.context.current_color)
+            .resolve(self.context.current_color())
             .is_fully_transparent()))
   }
 
@@ -155,7 +155,7 @@ impl BoxPainter<'_> {
     let accent = match &self.context.style.misc_inherited_data.accent_color {
       AccentColor::Auto => ACCENT,
       AccentColor::Color(color) => {
-        over_canvas(color.resolve(self.context.current_color).to_rgba8())
+        over_canvas(color.resolve(self.context.current_color()).to_rgba8())
       }
     };
     // Blink picks the color scheme by the accent color only where the control paints it.
@@ -187,7 +187,7 @@ impl BoxPainter<'_> {
     at: Affine,
     device: &mut dyn PaintDevice,
   ) -> bool {
-    let tiny = side <= self.context.sizing.to_device(2.0);
+    let tiny = side <= self.context.to_device(2.0);
 
     if tiny {
       let color = if checked {
@@ -219,14 +219,14 @@ impl BoxPainter<'_> {
   ) {
     let side = size.width.min(size.height);
     let at = at * Affine::translation((size.width - side) / 2.0, (size.height - side) / 2.0);
-    let radius = self.context.sizing.to_device(2.0);
+    let radius = self.context.to_device(2.0);
 
     if self.paint_tiny_box(checked, side, palette, at, device) {
       return;
     }
 
     if !checked {
-      let line = self.context.sizing.to_device(1.0);
+      let line = self.context.to_device(1.0);
 
       device.fill_shape(
         &rounded(0.0, 0.0, side, side, radius),
@@ -276,7 +276,7 @@ impl BoxPainter<'_> {
       return;
     }
 
-    let line = self.context.sizing.to_device(1.0);
+    let line = self.context.to_device(1.0);
     let circle = |radius: f32| FillShape::Ellipse {
       center: Point {
         x: side / 2.0,
@@ -312,7 +312,7 @@ impl BoxPainter<'_> {
     let thickness = size.height / 2.0;
     let top = (size.height - thickness) / 2.0;
     let radius = thickness / 2.0;
-    let line = self.context.sizing.to_device(1.0);
+    let line = self.context.to_device(1.0);
     let track = rounded(0.0, top, size.width, thickness, radius);
 
     device.fill_shape(&track, palette.track, at);
@@ -370,7 +370,7 @@ impl BoxPainter<'_> {
   ) {
     let thickness = size.height / 2.0;
     let top = (size.height - thickness) / 2.0;
-    let line = self.context.sizing.to_device(1.0);
+    let line = self.context.to_device(1.0);
     let inner = Size {
       width: size.width - 2.0 * line,
       height: thickness - 2.0 * line,

@@ -17,9 +17,9 @@ crate::style::impl_css_enum! {
 
 impl MaxSize {
   /// The maximum as a [`Length`], or `None` for `none`.
-  pub(crate) fn as_length(&self) -> Option<Length> {
+  pub(crate) fn as_length(&self) -> Option<&Length> {
     match self {
-      Self::Length(length) => Some(length.clone()),
+      Self::Length(length) => Some(length),
       Self::None => None,
     }
   }

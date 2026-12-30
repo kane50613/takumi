@@ -35,10 +35,13 @@ impl GridTemplate {
         }
       }
 
-      let text = input.expect_string()?.clone();
+      let token = input.next()?;
+      let Token::QuotedString(text) = token else {
+        return Err(unexpected_token!(token));
+      };
 
-      if !areas.push_row(&text) {
-        return Err(unexpected_token!(&Token::QuotedString(text)));
+      if !areas.push_row(text) {
+        return Err(unexpected_token!(token));
       }
       rows.push(GridTemplateComponent::Single(
         input

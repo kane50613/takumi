@@ -7,11 +7,8 @@ use super::{
   simple_font_data::SimpleFontData,
 };
 #[cfg(test)]
-use crate::{diagnostics::Warnings, resources::font::Fonts};
-use crate::{
-  resources::font::PrimaryFontMetrics,
-  style::{SizingContext, TabSize},
-};
+use crate::resources::font::Fonts;
+use crate::{resources::font::PrimaryFontMetrics, style::TabSize};
 
 /// A font as shaping takes it.
 pub(crate) struct Font {
@@ -22,11 +19,7 @@ pub(crate) struct Font {
 impl Font {
   #[cfg(test)]
   pub(crate) fn new(fonts: &Fonts, description: FontDescription) -> Self {
-    let fallback_list = Rc::new(FontFallbackList::new(
-      fonts,
-      &description.fallback,
-      &Warnings::empty(),
-    ));
+    let fallback_list = Rc::new(FontFallbackList::new(fonts, &description.fallback));
 
     Self {
       description,
@@ -34,8 +27,15 @@ impl Font {
     }
   }
 
+  /// Whether it is the font of `description`, down to who set its families, which decides
+  /// whether a missing one gets a warning.
+  pub(crate) fn is_described_by(&self, description: &FontDescription) -> bool {
+    self.description == *description
+      && self.description.fallback.family.is_preset() == description.fallback.family.is_preset()
+  }
+
   /// Blink's `PrimaryFont`.
-  pub(crate) fn primary_font(&self) -> Option<Rc<SimpleFontData>> {
+  pub(crate) fn primary_font(&self) -> Option<&Rc<SimpleFontData>> {
     self.fallback_list.primary_simple_font_data()
   }
 
@@ -47,7 +47,7 @@ impl Font {
   }
 
   /// Blink's `PrimaryFontForTabSize`.
-  pub(crate) fn primary_font_for_tab_size(&self) -> Option<Rc<SimpleFontData>> {
+  pub(crate) fn primary_font_for_tab_size(&self) -> Option<&Rc<SimpleFontData>> {
     self.primary_font()
   }
 
@@ -58,7 +58,7 @@ impl Font {
     &self,
     font_data: Option<&SimpleFontData>,
     tab_size: &TabSize,
-    sizing: &SizingContext,
+    zoom: f32,
     position: Option<f32>,
   ) -> f32 {
     let letter_spacing = self.description.letter_spacing;
@@ -66,8 +66,8 @@ impl Font {
       return letter_spacing;
     };
     let space_width = font_data.space_width();
-    let base_tab_width = tab_size.to_px(
-      sizing,
+    let base_tab_width = tab_size.used_px(
+      zoom,
       space_width + letter_spacing + self.description.word_spacing,
     );
 

@@ -1,7 +1,7 @@
 //! Reading an image at sample points, as Skia's `SkImageShader` does: the bilinear and nearest
 //! samplers the canvas and the shaders share.
 
-use std::{array, cell::RefCell};
+use std::array;
 
 use takumi_core::{
   geometry::{Point, Rect},
@@ -79,7 +79,7 @@ struct BilinearRow<'p> {
 pub(crate) struct BilinearColumns<'a> {
   source: PixmapRef<'a>,
   columns: Vec<BilinearAxis>,
-  lerped: RefCell<LerpedRows>,
+  lerped: LerpedRows,
 }
 
 /// The last two source rows lerped across the columns by [`BilinearAxis::lerp_x`], each by its
@@ -93,13 +93,13 @@ impl<'a> BilinearColumns<'a> {
     Self {
       source,
       columns,
-      lerped: RefCell::default(),
+      lerped: LerpedRows::default(),
     }
   }
 
   /// [`BilinearAxis::mix`] of each column at source rows `row` into `out`.
   #[optimize(speed)]
-  pub(crate) fn fill(&self, row: BilinearAxis, out: &mut [[u8; 4]]) {
+  pub(crate) fn fill(&mut self, row: BilinearAxis, out: &mut [[u8; 4]]) {
     if !row.lowp {
       let rows = row.rows(self.source);
 
@@ -109,7 +109,7 @@ impl<'a> BilinearColumns<'a> {
       return;
     }
 
-    let mut lerped = self.lerped.borrow_mut();
+    let lerped = &mut self.lerped;
     let top = lerped.slot(self.source, &self.columns, row.floor, row.ceil);
     let bottom = lerped.slot(self.source, &self.columns, row.ceil, row.floor);
     let [top, bottom] = [top, bottom].map(|slot| &lerped.0[slot].1);
@@ -354,17 +354,17 @@ impl<'a> ScaledRows<'a> {
   }
 
   #[optimize(speed)]
-  pub(crate) fn fill(&self, y: f32, out: &mut [[u8; 4]]) {
+  pub(crate) fn fill(&mut self, y: f32, out: &mut [[u8; 4]]) {
     let (_, sample_y) = self.transform.transform_point(self.x_start, y);
 
-    match &self.columns {
+    match &mut self.columns {
       ScaledColumns::Shift { start } => {
         let row = BilinearAxis::new(sample_y, self.source.height(), self.bilerp);
         let stride = self.source.width() as usize;
         let source = self.source.pixels();
 
         if row.on_texel() {
-          out.copy_from_slice(&source[row.floor * stride + start..][..out.len()]);
+          out.copy_from_slice(&source[row.floor * stride + *start..][..out.len()]);
           return;
         }
 
@@ -372,7 +372,7 @@ impl<'a> ScaledRows<'a> {
 
         for (index, dst) in out.iter_mut().enumerate() {
           *dst =
-            BilinearAxis::new((start + index) as f32 + 0.5, stride as u32, self.bilerp).mix(rows);
+            BilinearAxis::new((*start + index) as f32 + 0.5, stride as u32, self.bilerp).mix(rows);
         }
       }
       ScaledColumns::Bilinear(columns) => {
@@ -508,7 +508,7 @@ impl<'a> BilinearRows<'a> {
   }
 
   #[optimize(speed)]
-  pub(crate) fn fill(&self, y: u32, dst: &mut [[u8; 4]]) {
+  pub(crate) fn fill(&mut self, y: u32, dst: &mut [[u8; 4]]) {
     let source_height = self.columns.source.height();
 
     self.columns.fill(

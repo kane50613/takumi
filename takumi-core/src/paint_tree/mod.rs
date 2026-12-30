@@ -15,7 +15,6 @@ pub use self::document::*;
 use self::outlines::Outlines;
 use crate::{
   RenderOptions,
-  diagnostics::Warnings,
   error::Result,
   geometry::Size,
   layout::{needs::RenderNeeds, omissions},
@@ -43,14 +42,14 @@ impl PaintTree {
 }
 
 /// What `options.node` needs fetched before it paints; see [`Boxes::needs`].
-pub fn paint_tree_needs(options: RenderOptions<'_>, warnings: &Warnings) -> RenderNeeds {
-  options.into_render_tree(warnings).needs()
+pub fn paint_tree_needs(options: RenderOptions<'_>) -> RenderNeeds {
+  options.into_render_tree().needs()
 }
 
 /// Lays out `options.node` and records what painting it would draw.
-pub fn paint_tree(options: RenderOptions<'_>, warnings: &Warnings) -> Result<PaintTree> {
+pub fn paint_tree(options: RenderOptions<'_>) -> Result<PaintTree> {
   let viewport = options.viewport;
-  let boxes = options.into_render_tree(warnings);
+  let boxes = options.into_render_tree();
 
   omissions::report(&boxes);
 

@@ -339,7 +339,7 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
   /// Blink's `ComputeIntrudedFloatOffset`: how far the floats beside an outside marker at
   /// `block_offset` push it in from the item's content edge.
   fn list_marker_intruded_float_offset(
-    &self,
+    &mut self,
     marker: BoxRef<'_>,
     block_offset: LayoutUnit,
   ) -> LayoutUnit {
