@@ -7,7 +7,6 @@ use crate::{
   viewport::Viewport,
 };
 use rustc_hash::FxHashMap;
-use selectors::Element;
 use std::{borrow::Borrow, iter::successors};
 
 /// A query container as a layout left it: its `container-type`, its names, the size of its content
@@ -125,7 +124,7 @@ fn container_query_holds(
 
   query.conditions().iter().any(|condition| {
     let reads_block_axis = condition.reads_block_axis();
-    let found = successors(start, Element::parent_element).find_map(|ancestor| {
+    let found = successors(start, ArenaElement::parent_element).find_map(|ancestor| {
       containers
         .get(&ancestor.index)
         .filter(|container| {
@@ -150,7 +149,7 @@ fn container_query_holds(
       // `CSSContainerValues` starts from the container's parent and `FindSizeForContainerAxis`
       // looks for each axis on its own.
       let outer_size = |axis: fn(Size<Option<f32>>) -> Option<f32>| {
-        successors(element.parent_element(), Element::parent_element).find_map(|ancestor| {
+        successors(element.parent_element(), ArenaElement::parent_element).find_map(|ancestor| {
           containers
             .get(&ancestor.index)
             .and_then(|outer| axis(outer.contained_size()))

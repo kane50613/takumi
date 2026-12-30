@@ -2,18 +2,19 @@
 
 mod container;
 mod element;
+mod matcher;
 
 use container::container_queries_hold;
 pub(crate) use container::{QueryContainer, QueryContainers, QueryFont};
 
 use element::{ArenaElement, StyleArena, StyleNode, text_of};
+use matcher::Matcher;
 use std::{collections::HashMap, ops::Deref, ptr, rc::Rc, sync::Arc};
 
 use rustc_hash::FxHashMap;
 use selectors::{
-  Element, OpaqueElement,
   bloom::BloomFilter,
-  matching::*,
+  matching::{QuirksMode, selector_may_match},
   parser::{AncestorHashes, Combinator, Component, Selector, SelectorList},
 };
 use smallvec::SmallVec;
@@ -415,10 +416,6 @@ impl RuleIndex {
   }
 }
 
-/// After this many elements the caches of `:has()` start over, since they keep a bloom filter of
-/// 4 KB for each element one is asked of, and only its descendants and later siblings ask again.
-const RELATIVE_SELECTOR_CACHE_ELEMENTS: usize = 512;
-
 /// A stylesheet among those a tree matches, with where its rules and named layers sit among them.
 struct SheetPlacement<'a> {
   sheet: &'a StyleSheet,
@@ -518,19 +515,11 @@ pub(crate) fn match_stylesheets_in_containers<'a>(
 
   let mut candidates = Vec::new();
 
-  let mut element_caches = SelectorCaches::default();
-  let mut pseudo_caches = SelectorCaches::default();
+  let mut matcher = Matcher::new(&arena);
   let mut scope_roots = ScopeRoots::default();
 
   // In preorder, one counting filter along the ancestor chain stands in for a filter per node.
   for (i, matched) in per_node.iter_mut().enumerate() {
-    if i % RELATIVE_SELECTOR_CACHE_ELEMENTS == 0 {
-      for caches in [&mut element_caches, &mut pseudo_caches] {
-        caches.relative_selector = Default::default();
-        caches.relative_selector_filter_map = Default::default();
-      }
-    }
-
     while ancestor_stack.last().copied() != arena.nodes[i].parent {
       let Some(left) = ancestor_stack.pop() else {
         break;
@@ -555,23 +544,6 @@ pub(crate) fn match_stylesheets_in_containers<'a>(
           .tw_rules(tailwind)
           .any(|rule| rule.sets_pseudo_content()));
 
-    let mut element_ctx = MatchingContext::new(
-      MatchingMode::Normal,
-      Some(&ancestor_bloom_filter),
-      &mut element_caches,
-      QuirksMode::NoQuirks,
-      NeedsSelectorFlags::No,
-      MatchingForInvalidation::No,
-    );
-    let mut pseudo_ctx = MatchingContext::new(
-      MatchingMode::ForStatelessPseudoElement,
-      Some(&ancestor_bloom_filter),
-      &mut pseudo_caches,
-      QuirksMode::NoQuirks,
-      NeedsSelectorFlags::No,
-      MatchingForInvalidation::No,
-    );
-
     for placement in &placements {
       let rule_index = placement.sheet.rule_index();
 
@@ -595,7 +567,7 @@ pub(crate) fn match_stylesheets_in_containers<'a>(
         }
 
         let roots = match &rule.scope {
-          Some(scope) => scope_roots.of(scope, element, &mut element_ctx),
+          Some(scope) => scope_roots.of(scope, element, &mut matcher),
           None => SmallVec::from_slice(&[(None, u32::MAX)]),
         };
 
@@ -604,36 +576,20 @@ pub(crate) fn match_stylesheets_in_containers<'a>(
         let mut best: [Option<(u32, u32)>; 3] = [None; 3];
 
         for (root, proximity) in roots {
-          element_ctx.scope_element = root;
-          pseudo_ctx.scope_element = root;
-
-          for (selector_index, selector) in rule.selectors.slice().iter().enumerate() {
+          for (selector, hashes) in rule.selectors.slice().iter().zip(ancestor_hashes) {
             let Some(target) = selector_target(selector) else {
               continue;
             };
-            if !matches_pseudo && target != SelectorTarget::Element {
-              continue;
-            }
-            let (holds, ctx) = if target == SelectorTarget::Element {
-              (element_holds, &mut element_ctx)
+            let holds = if target == SelectorTarget::Element {
+              element_holds
             } else {
-              (pseudo_holds, &mut pseudo_ctx)
+              pseudo_holds
             };
 
-            if !holds {
-              continue;
-            }
-            if early_reject_by_local_name(selector, 0, element) {
-              continue;
-            }
-
-            if matches_selector(
-              selector,
-              0,
-              Some(&ancestor_hashes[selector_index]),
-              element,
-              ctx,
-            ) {
+            if holds
+              && selector_may_match(hashes, &ancestor_bloom_filter)
+              && matcher.within(root, |matcher| matcher.matches(selector, element))
+            {
               let slot = &mut best[target as usize];
               let matched = (selector.specificity(), proximity);
 
@@ -646,8 +602,6 @@ pub(crate) fn match_stylesheets_in_containers<'a>(
             }
           }
         }
-        element_ctx.scope_element = None;
-        pseudo_ctx.scope_element = None;
 
         for (best, bucket) in best.into_iter().zip(node_rules.iter_mut()) {
           record_matches(
@@ -697,21 +651,16 @@ pub(crate) fn match_stylesheets_in_containers<'a>(
         _ if !applies => None,
         TwSelector::Class(condition) => condition
           .as_ref()
-          .is_none_or(|condition| matches_selector(condition, 0, None, element, &mut element_ctx))
+          .is_none_or(|condition| matcher.matches(condition, element))
           .then(|| rule.specificity(None)),
         TwSelector::Nested { list, .. } => list
           .slice()
           .iter()
           .enumerate()
           .filter(|&(index, selector)| {
-            !early_reject_by_local_name(selector, 0, element)
-              && matches_selector(
-                selector,
-                0,
-                ancestor_hashes.map(|hashes: &[AncestorHashes]| &hashes[index]),
-                element,
-                &mut element_ctx,
-              )
+            ancestor_hashes.is_none_or(|hashes: &[AncestorHashes]| {
+              selector_may_match(&hashes[index], &ancestor_bloom_filter)
+            }) && matcher.matches(selector, element)
           })
           .map(|(_, selector)| rule.specificity(Some(selector)))
           .max(),
@@ -762,7 +711,8 @@ struct ScopeFrame {
 /// An element a scope is rooted at.
 #[derive(Clone)]
 struct ScopeRoot {
-  element: OpaqueElement,
+  /// Its place in the arena.
+  index: usize,
   /// How many ancestors the root has.
   depth: usize,
   /// The depths of the enclosing scope's roots it is a root under, outermost first. Empty without
@@ -792,13 +742,13 @@ impl ScopeRoots {
   ///
   /// Approximate: a sheet no element holds, such as one a caller passes in, roots at the tree's
   /// root, where Blink's `ImplicitScopeTrigger` roots nothing for a sheet without an owner node.
-  fn of(
+  fn of<'a>(
     &mut self,
-    scope: &Scope,
-    element: ArenaElement<'_>,
-    ctx: &mut MatchingContext<'_, SelectorImpl>,
-  ) -> SmallVec<[(Option<OpaqueElement>, u32); 2]> {
-    self.reach(scope, element, ctx);
+    scope: &'a Scope,
+    element: ArenaElement<'a>,
+    matcher: &mut Matcher<'a>,
+  ) -> SmallVec<[(Option<usize>, u32); 2]> {
+    self.reach(scope, element, matcher);
 
     let Some((frame, ancestors)) = self
       .chains
@@ -812,22 +762,17 @@ impl ScopeRoots {
       .roots
       .iter()
       .rev()
-      .map(|root| (Some(root.element), (ancestors.len() - root.depth) as u32))
+      .map(|root| (Some(root.index), (ancestors.len() - root.depth) as u32))
       .collect()
   }
 
   /// Leaves the chains of `scope` and the scopes around it ending at `element`.
-  fn reach(
-    &mut self,
-    scope: &Scope,
-    element: ArenaElement<'_>,
-    ctx: &mut MatchingContext<'_, SelectorImpl>,
-  ) {
+  fn reach<'a>(&mut self, scope: &'a Scope, element: ArenaElement<'a>, matcher: &mut Matcher<'a>) {
     let mut chain = self
       .chains
       .remove(&ptr::from_ref(scope))
       .unwrap_or_default();
-    let mut missing: SmallVec<[ArenaElement<'_>; 8]> = SmallVec::new();
+    let mut missing: SmallVec<[ArenaElement<'a>; 8]> = SmallVec::new();
     let mut current = Some(element);
 
     // An ancestor comes before what it holds in tree order, so a frame past `current` is on another
@@ -851,10 +796,10 @@ impl ScopeRoots {
 
     for element in missing.into_iter().rev() {
       if let Some(parent) = &scope.parent {
-        self.reach(parent, element, ctx);
+        self.reach(parent, element, matcher);
       }
 
-      let frame = self.enter(scope, element, chain.last(), chain.len(), ctx);
+      let frame = self.enter(scope, element, chain.last(), chain.len(), matcher);
 
       chain.push(frame);
     }
@@ -863,26 +808,26 @@ impl ScopeRoots {
 
   /// What `scope` holds at `element`, `depth` generations below the tree's root, from what it holds
   /// at the element's parent.
-  fn enter(
+  fn enter<'a>(
     &mut self,
-    scope: &Scope,
-    element: ArenaElement<'_>,
+    scope: &'a Scope,
+    element: ArenaElement<'a>,
     parent: Option<&ScopeFrame>,
     depth: usize,
-    ctx: &mut MatchingContext<'_, SelectorImpl>,
+    matcher: &mut Matcher<'a>,
   ) -> ScopeFrame {
     #[cfg(test)]
     let mut steps = 0;
-    let mut matches = |selectors: &SelectorList<SelectorImpl>, root: Option<OpaqueElement>| {
+    let mut matches = |selectors: &'a SelectorList<SelectorImpl>, root: Option<usize>| {
       #[cfg(test)]
       {
         steps += 1;
       }
-      ctx.nest_for_scope(root, |ctx| {
+      matcher.within(root, |matcher| {
         selectors
           .slice()
           .iter()
-          .any(|selector| matches_selector(selector, 0, None, element, ctx))
+          .any(|selector| matcher.matches(selector, element))
       })
     };
     let enclosing = scope
@@ -895,8 +840,8 @@ impl ScopeRoots {
       None => depth == 0,
     };
     let is_root =
-      |matches: &mut dyn FnMut(&SelectorList<SelectorImpl>, Option<OpaqueElement>) -> bool,
-       outer: Option<OpaqueElement>| match &scope.start {
+      |matches: &mut dyn FnMut(&'a SelectorList<SelectorImpl>, Option<usize>) -> bool,
+       outer: Option<usize>| match &scope.start {
         Some(start) => matches(start, outer),
         None => is_owner(element),
       };
@@ -906,7 +851,7 @@ impl ScopeRoots {
         let outer: SmallVec<[usize; 8]> = enclosing
           .roots
           .iter()
-          .filter(|outer| is_root(&mut matches, Some(outer.element)))
+          .filter(|outer| is_root(&mut matches, Some(outer.index)))
           .map(|outer| outer.depth)
           .collect();
 
@@ -914,7 +859,7 @@ impl ScopeRoots {
       }
     }
     .map(|outer| ScopeRoot {
-      element: element.opaque(),
+      index: element.index,
       depth,
       outer,
     });
@@ -928,7 +873,7 @@ impl ScopeRoots {
         scope
           .end
           .as_ref()
-          .is_none_or(|end| !matches(end, Some(root.element)))
+          .is_none_or(|end| !matches(end, Some(root.index)))
       })
       .collect();
 
@@ -1113,12 +1058,7 @@ struct ReachingTwRule<'a> {
 mod tests {
   use std::{collections::BTreeMap, sync::Arc};
 
-  use selectors::matching::{
-    MatchingContext, MatchingForInvalidation, MatchingMode, NeedsSelectorFlags, QuirksMode,
-    SelectorCaches,
-  };
-
-  use super::{MatchRoot, ScopeRoots, StyleArena};
+  use super::{MatchRoot, Matcher, ScopeRoots, StyleArena};
   use crate::{
     context::{BoxStyle, RenderResources},
     layout::{node::Node, tree::Boxes},
@@ -1304,22 +1244,14 @@ mod tests {
 
     let cache = Cache::default();
     let arena = StyleArena::new(&root, None, MatchRoot::Element, cache.tailwind());
-    let mut caches = SelectorCaches::default();
-    let mut ctx = MatchingContext::new(
-      MatchingMode::Normal,
-      None,
-      &mut caches,
-      QuirksMode::NoQuirks,
-      NeedsSelectorFlags::No,
-      MatchingForInvalidation::No,
-    );
+    let mut matcher = Matcher::new(&arena);
     let mut scope_roots = ScopeRoots::default();
     let scope = sheet.rules()[0].scope.as_deref().expect("a scope");
 
     for index in 0..depth {
       let element = arena.element(index);
 
-      let roots = scope_roots.of(scope, element, &mut ctx);
+      let roots = scope_roots.of(scope, element, &mut matcher);
 
       // Each nested start matches descendants of the enclosing root.
       assert_eq!(roots.len(), index.saturating_sub(2));
@@ -1381,5 +1313,21 @@ mod tests {
       leaves_left(&many("input:placeholder-shown"), 1, vec![input]),
       1
     );
+  }
+  // Trying every way to divide the ancestors among the rules takes minutes here.
+  #[test]
+  fn nested_rules_look_for_an_ancestor_that_is_missing_at_once() {
+    let rules = |outer: &str| {
+      let levels = 8;
+      format!(
+        "{outer} {{ {} & p {{ display: none }} {}",
+        "& * { ".repeat(levels),
+        "}".repeat(levels + 1)
+      )
+    };
+    let paragraph = || vec![Node::container([]).with_tag_name("p")];
+
+    assert_eq!(leaves_left(&rules("[data-ready]"), 60, paragraph()), 1);
+    assert_eq!(leaves_left(&rules(":root"), 60, paragraph()), 0);
   }
 }
