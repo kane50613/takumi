@@ -3,7 +3,6 @@ use std::{
   fs::{create_dir_all, write},
   sync::Arc,
 };
-use takumi_core::diagnostics::Warnings;
 
 use takumi::prelude::*;
 use takumi_core::paint_tree::{
@@ -78,7 +77,6 @@ fn paint_with(node: Node, css: &str) -> PaintTree {
       .images(TEST_IMAGES.clone())
       .stylesheet(StyleSheet::parse_loosy(css).into())
       .build(),
-    &Warnings::empty(),
   )
   .unwrap()
 }
@@ -585,7 +583,6 @@ fn unpainted_root_still_leaves_a_root_box() {
           .into(),
         )
         .build(),
-      &Warnings::empty(),
     )
     .unwrap()
     .document;
@@ -616,7 +613,7 @@ fn a_hairline_repeating_gradient_keeps_one_period_repeating() {
         )
         .into(),
       )
-      .build(), &Warnings::empty())
+      .build())
   .unwrap()
   .document;
 
@@ -740,7 +737,6 @@ fn an_inline_span_with_a_background_and_border_gets_a_box_per_line() {
         .images(TEST_IMAGES.clone())
         .stylesheet(StyleSheet::parse_loosy(css).into())
         .build(),
-      &Warnings::empty(),
     )
     .unwrap()
     .document
@@ -1028,7 +1024,6 @@ fn image_glyph_records_its_src_as_an_image() {
       )
       .stylesheet(StyleSheet::parse_loosy(CSS).into())
       .build(),
-    &Warnings::empty(),
   )
   .unwrap()
   .document;

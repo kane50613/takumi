@@ -14,6 +14,11 @@ use pdf_writer::Finish;
 use pdf_writer::{Name, Ref, Str, TextStr, types::TextRenderingMode};
 use takumi_core::geometry::{Point, Rect};
 use takumi_core::style::Affine;
+
+/// Glyphs sit within a twentieth of a thousandth of an em. What rounding leaves goes to the next
+/// glyph, so it never adds up.
+const STEPS_PER_UNIT: f32 = 10.0;
+
 impl ContentBuilder {
   #[allow(clippy::too_many_arguments)]
   pub(crate) fn draw_glyphs(
@@ -178,29 +183,26 @@ impl ContentBuilder {
       self.content.show(Str(encoded));
       return;
     }
-    let pdf_upem = if glyphs[0].code.slot() == FontSlot::Cid {
-      PDF_UNITS_PER_EM
-    } else {
-      font.units_per_em()
-    };
+    // In thousandths of an em, as `TJ` counts.
     let mut adjustment = 0.0;
     let mut positioned = self.content.show_positioned();
     let mut items = positioned.items();
     for item in glyphs {
       let glyph = item.glyph;
-      let offset = glyph.x_offset * pdf_upem;
+      let offset = glyph.x_offset * PDF_UNITS_PER_EM;
       adjustment += offset;
-      if adjustment.abs() > 0.001 {
+      let step = (adjustment * STEPS_PER_UNIT).round() / STEPS_PER_UNIT;
+      if step != 0.0 {
         if !encoded.is_empty() {
           items.show(Str(encoded));
           encoded.clear();
         }
-        items.adjust(-(adjustment / pdf_upem * PDF_UNITS_PER_EM));
-        adjustment = 0.0;
+        items.adjust(-step);
+        adjustment -= step;
       }
       item.code.encode_into(encoded);
       if let Some(width) = font.advance_width(glyph.id) {
-        adjustment -= (width / font.units_per_em()) * pdf_upem;
+        adjustment -= width / font.units_per_em() * PDF_UNITS_PER_EM;
       }
       adjustment -= offset;
     }

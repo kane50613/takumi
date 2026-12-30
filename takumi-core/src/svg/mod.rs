@@ -152,11 +152,12 @@ impl SvgDocument {
       names: Names::default(),
     };
     let root_node = builder.element(root, "svg", true, None, 0);
+    let stylesheet = StyleSheet::parse_with_mode(markup.sheets(root), true).unwrap_or_default();
+
+    warnings.replay(stylesheet.warnings());
+
     let mut document = Self {
-      stylesheet: Arc::new(StyleSheet::parse_with_warnings(
-        markup.sheets(root),
-        warnings,
-      )),
+      stylesheet: Arc::new(stylesheet),
       has_color: markup.attribute(root, "color").is_some(),
       root: root_node,
       elements: builder.elements,

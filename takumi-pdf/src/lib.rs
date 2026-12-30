@@ -58,7 +58,6 @@
 //!       )
 //!       .page(PageOptions::A4)
 //!       .build(),
-//!     &warnings,
 //!   )?;
 //!
 //!   fs::write("invoice.pdf", pdf)?;
@@ -192,7 +191,6 @@ mod writer;
 
 use takumi_core::{
   RenderOptions,
-  diagnostics::Warnings,
   geometry::Point,
   layout::{needs::RenderNeeds, tree::Boxes},
   page_stream::{SETTLED_PAGES, Settle},
@@ -238,11 +236,10 @@ use crate::{
 pub fn measure(
   mut document: RenderOptions<'_>,
   page: Option<PageOptions>,
-  warnings: &Warnings,
 ) -> Result<MeasuredSize, PdfError> {
   let node = take(&mut document.node);
   let viewport = measured_viewport(&document, page);
-  let inputs = TreeInputs { document, warnings };
+  let inputs = TreeInputs { document };
   let tree = match page {
     Some(_) => inputs.prepare_band(&node, 999, 999, viewport)?,
     None => inputs.prepare(node, viewport)?,
@@ -254,20 +251,13 @@ pub fn measure(
 
 /// What a node tree needs fetched before it renders, with page counter hooks filled, laid out as
 /// [`measure`] does. See [`Boxes::needs`].
-pub fn needs(
-  mut document: RenderOptions<'_>,
-  page: Option<PageOptions>,
-  warnings: &Warnings,
-) -> RenderNeeds {
+pub fn needs(mut document: RenderOptions<'_>, page: Option<PageOptions>) -> RenderNeeds {
   let mut node = take(&mut document.node);
   let viewport = measured_viewport(&document, page);
 
   substitute_counter_characters(&mut node);
-  Boxes::from_initial_containing_block(
-    &document.root_style(viewport, warnings),
-    fill_root(node, viewport),
-  )
-  .needs()
+  Boxes::from_initial_containing_block(&document.root_style(viewport), fill_root(node, viewport))
+    .needs()
 }
 
 /// The viewport a tree is measured in: a band's on `page`, else the document's own.
@@ -284,20 +274,17 @@ fn measured_viewport(document: &RenderOptions<'_>, page: Option<PageOptions>) ->
 
 /// Renders a node tree to a PDF: single-page at the viewport size, or paged
 /// when [`PdfOptions::page`] is set.
-pub fn render(options: PdfOptions<'_>, warnings: &Warnings) -> Result<Vec<u8>, PdfError> {
+pub fn render(options: PdfOptions<'_>) -> Result<Vec<u8>, PdfError> {
   let mut bytes = Vec::new();
-  render_to(options, &mut bytes, warnings)?;
+  render_to(options, &mut bytes)?;
   Ok(bytes)
 }
 
 /// [`render`] into a writer. Each page is written as soon as no later page paints on it, so discard
-/// what was written when this fails.
-pub fn render_to(
-  options: PdfOptions<'_>,
-  writer: &mut dyn Write,
-  warnings: &Warnings,
-) -> Result<(), PdfError> {
-  write_settling(options, false, SETTLED_PAGES, writer, warnings)?;
+/// what was written when this fails. With the `rayon` feature, pages after the first also wait
+/// until they are compressed, up to 1 MiB of them.
+pub fn render_to(options: PdfOptions<'_>, writer: &mut dyn Write) -> Result<(), PdfError> {
+  write_settling(options, false, SETTLED_PAGES, writer)?;
   Ok(())
 }
 
@@ -314,11 +301,8 @@ pub struct RenderedPdf {
 }
 
 /// Renders a PDF and reports its layout.
-pub fn render_document(
-  options: PdfOptions<'_>,
-  warnings: &Warnings,
-) -> Result<RenderedPdf, PdfError> {
-  render_settling(options, true, SETTLED_PAGES, warnings)
+pub fn render_document(options: PdfOptions<'_>) -> Result<RenderedPdf, PdfError> {
+  render_settling(options, true, SETTLED_PAGES)
 }
 
 /// [`render`] with `settle`, given the layout, saying how many of the first pages of a document
@@ -327,10 +311,9 @@ fn render_settling(
   options: PdfOptions<'_>,
   collect_rects: bool,
   settle: Settle<'_>,
-  warnings: &Warnings,
 ) -> Result<RenderedPdf, PdfError> {
   let mut bytes = Vec::new();
-  let (page_count, rects) = write_settling(options, collect_rects, settle, &mut bytes, warnings)?;
+  let (page_count, rects) = write_settling(options, collect_rects, settle, &mut bytes)?;
   Ok(RenderedPdf {
     bytes,
     page_count,
@@ -344,7 +327,6 @@ fn write_settling(
   collect_rects: bool,
   settle: Settle<'_>,
   writer: &mut dyn Write,
-  warnings: &Warnings,
 ) -> Result<(usize, Vec<PageRect>), PdfError> {
   let attachments = take(&mut options.attachments);
   let mut pdf = open_document(&mut options, attachments, writer)?;
@@ -353,7 +335,6 @@ fn write_settling(
   let node = take(&mut options.document.node);
   let inputs = TreeInputs {
     document: options.document,
-    warnings,
   };
   let uncovered = Uncovered::new(
     options.uncovered_text,

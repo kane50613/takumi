@@ -1721,6 +1721,7 @@ dependencies = [
  "criterion",
  "fdeflate",
  "pdf-writer",
+ "rayon",
  "rustc-hash",
  "serde",
  "siphasher",
