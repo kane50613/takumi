@@ -6,7 +6,9 @@ use super::{
   whole_pixel_translation,
 };
 use crate::{
-  Placement, mul_div_255,
+  Placement,
+  int_rect::IntRect,
+  mul_div_255,
   pixmap::{PixmapMut, PixmapRef},
   resources::image_buffer::premultiplied_or_transparent,
   sampler::{Bilerp, ScaledRows, interpolate},
@@ -26,7 +28,7 @@ pub(crate) enum Paint<'a> {
   Shader(&'a Shader<'a>),
   Image(PaintSource<'a>, SamplingOptions),
   Layer(PixmapRef<'a>, u8),
-  Tile(PaintSource<'a>),
+  Tile(PaintSource<'a>, Option<IntRect>),
 }
 
 #[derive(Clone, Copy)]
@@ -49,7 +51,17 @@ impl<'a> Fill<'a> {
   #[optimize(speed)]
   pub(crate) fn paint(self, target: &mut PixmapMut<'_>, paint: Paint<'_>) {
     let p = self.placement;
-    let Some(bounds) = p.clamp_to(target.size()) else {
+    let area = match &paint {
+      Paint::Tile(_, Some(part)) => Placement {
+        left: part.left,
+        top: part.top,
+        width: part.width(),
+        height: part.height(),
+      }
+      .translate(p.left, p.top),
+      _ => p,
+    };
+    let Some(bounds) = area.clamp_to(target.size()) else {
       return;
     };
     if self.coverage.is_some_and(<[u8]>::is_empty) {
@@ -62,7 +74,7 @@ impl<'a> Fill<'a> {
     let mode = self.mode;
     let rows = match paint {
       Paint::Solid(color)
-      | Paint::Tile(PaintSource::Color(color, _))
+      | Paint::Tile(PaintSource::Color(color, _), _)
       | Paint::Image(PaintSource::Color(color, _), _) => {
         if color[3] == 0 {
           return;
@@ -75,7 +87,7 @@ impl<'a> Fill<'a> {
       Paint::Layer(image, alpha) => {
         return self.copy(target, bounds, image, -p.left, -p.top, alpha);
       }
-      Paint::Tile(PaintSource::Pixmap(image)) => {
+      Paint::Tile(PaintSource::Pixmap(image), _) => {
         return self.copy(target, bounds, image, -p.left, -p.top, 255);
       }
       #[cfg(feature = "svg")]
@@ -86,10 +98,12 @@ impl<'a> Fill<'a> {
       Paint::Shader(shader) => {
         return self.shader(target, bounds, shader, Point::new(p.left, p.top));
       }
-      Paint::Tile(PaintSource::Gradient(tile)) if mode == BlendMode::Normal => {
+      Paint::Tile(PaintSource::Gradient(tile), None) if mode == BlendMode::Normal => {
         return self.shader(target, bounds, &tile.shader, tile.origin);
       }
-      Paint::Tile(source) => source.rows((bounds.left - self.placement.left) as u32, bounds.width),
+      Paint::Tile(source, _) => {
+        source.rows((bounds.left - self.placement.left) as u32, bounds.width)
+      }
       Paint::Image(source, sampling) => {
         let transform = sampling.logical_to_source;
         if mode == BlendMode::Normal

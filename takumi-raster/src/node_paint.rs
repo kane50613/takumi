@@ -1,10 +1,11 @@
 //! Raster box decorations, compositing [`takumi_core::layout::decoration`].
 
 mod background;
-use crate::{int_rect::IntRect, pixmap::Pixmap};
+use crate::int_rect::IntRect;
 pub(crate) use background::*;
 use skrifa::{FontRef, MetadataProvider};
 use takumi_core::{
+  blur::blur_alpha_region,
   geometry::{ComputedLayout as Layout, CoverageMask, PathCommand, Point, Rect, Size},
   layout::{
     decoration::ClipBox,
@@ -39,53 +40,26 @@ use super::{
 
 use crate::{
   BlurType, CanvasSubcanvas, Error, PlacedMask, Placement, Result, SamplingOptions, Style,
-  alpha_mask, attenuate_alpha_by_mask, bitmap_coverage, blur_alpha_region_bytes, checked_area,
-  draw_bitmap_glyph, draw_glyph, glyph_mask, intersect_alpha_masks,
+  alpha_mask, bitmap_coverage, checked_area, clip_alpha, draw_bitmap_glyph, draw_glyph, glyph_mask,
   layout::node::ImageData,
   placement_overlap, render_aliased_mask, render_mask, render_rect_mask,
   style::{Affine, BlendMode},
   union_alpha_masks,
 };
 
-#[derive(Clone, Copy)]
-pub(crate) struct RasterContext<'a> {
-  pub(crate) render: &'a BoxStyle,
-  pub(crate) transform: Affine,
-}
-
-impl RasterContext<'_> {
-  pub(crate) fn algorithm(self) -> ImageScalingAlgorithm {
-    self.render.style.misc_inherited_data.image_rendering
-  }
-
-  pub(crate) fn draw_outline(self, layout: Layout, canvas: &mut Canvas) -> Result<()> {
-    let Some(outline) = BoxPainter::new(self.render, layout).pending_outline(Point::ZERO) else {
-      return Ok(());
-    };
-    CanvasDevice::paint(canvas, self, |device| outline.paint(device))
-  }
-
-  pub(crate) fn translated(self, at: Point<f32>) -> Self {
-    Self {
-      transform: self.transform * Affine::translation(at.x, at.y),
-      ..self
-    }
-  }
-}
-
 /// Paints the own decorations of the box `painter` paints, bottom to top: outset shadows,
 /// background, through `text_clip` when it has one, inset shadows, and border when `paints_border`.
 pub(crate) fn draw_box_shell(
   painter: &BoxPainter<'_>,
-  context: RasterContext<'_>,
   canvas: &mut Canvas,
   text_clip: Option<&TextClip>,
   paints_border: bool,
 ) -> Result<()> {
+  let context = painter.context();
   CanvasDevice::paint(canvas, context, |device| {
     painter.paint_normal_box_shadows(Point::ZERO, device);
   })?;
-  draw_background(painter, context, canvas, text_clip)?;
+  draw_background(painter, canvas, text_clip)?;
   CanvasDevice::paint(canvas, context, |device| {
     painter.paint_inset_box_shadows(Point::ZERO, device);
   })?;
@@ -100,24 +74,24 @@ pub(crate) fn draw_box_shell(
 /// Paints the own decorations of the box `painter` paints as its part in a table paints them.
 pub(crate) fn draw_table_box_shell(
   painter: &BoxPainter<'_>,
-  context: RasterContext<'_>,
   canvas: &mut Canvas,
   text_clip: Option<&TextClip>,
   table: TableDecorations,
 ) -> Result<()> {
+  let context = painter.context();
   let layout = painter.layout();
 
   match table {
-    TableDecorations::None => draw_box_shell(painter, context, canvas, text_clip, true),
+    TableDecorations::None => draw_box_shell(painter, canvas, text_clip, true),
     TableDecorations::Cell {
       paints_border,
       clip: None,
-    } => draw_box_shell(painter, context, canvas, text_clip, paints_border),
+    } => draw_box_shell(painter, canvas, text_clip, paints_border),
     TableDecorations::Cell {
       paints_border,
       clip: Some(clip),
-    } => within_cell(canvas, context.transform, clip, |canvas| {
-      draw_box_shell(painter, context, canvas, text_clip, paints_border)
+    } => within_cell(canvas, canvas.transform, clip, |canvas| {
+      draw_box_shell(painter, canvas, text_clip, paints_border)
     }),
     TableDecorations::Table {
       grid,
@@ -125,25 +99,18 @@ pub(crate) fn draw_table_box_shell(
       paints_border,
       columns,
     } => {
-      draw_box_shell(
-        &BoxPainter::of_fragment(context.render, grid),
-        context.translated(grid_offset),
-        canvas,
-        text_clip,
-        paints_border,
-      )?;
+      canvas.translated(grid_offset, |canvas| {
+        draw_box_shell(
+          &BoxPainter::of_fragment(context, grid),
+          canvas,
+          text_clip,
+          paints_border,
+        )
+      })?;
 
       for column in columns {
         for background in column.cells {
-          draw_cell_background(
-            RasterContext {
-              render: &column.node.context,
-              ..context
-            },
-            canvas,
-            layout,
-            background,
-          )?;
+          draw_cell_background(&column.node.context, canvas, layout, background)?;
         }
       }
       Ok(())
@@ -165,7 +132,7 @@ pub(crate) fn draw_table_box_shell(
 /// Draws the background of `context`, a table part, over `background.area` inside its cell, both
 /// placed relative to the box painting it.
 fn draw_cell_background(
-  context: RasterContext<'_>,
+  context: &BoxStyle,
   canvas: &mut Canvas,
   layout: Layout,
   background: CellBackground,
@@ -179,13 +146,10 @@ fn draw_cell_background(
     padding: Rect::default(),
   };
 
-  within_cell(canvas, context.transform, background.cell, |canvas| {
-    draw_background(
-      &BoxPainter::new(context.render, part_layout),
-      context.translated(at),
-      canvas,
-      None,
-    )
+  within_cell(canvas, canvas.transform, background.cell, |canvas| {
+    canvas.translated(at, |canvas| {
+      draw_background(&BoxPainter::new(context, part_layout), canvas, None)
+    })
   })
 }
 
@@ -231,7 +195,6 @@ pub(crate) fn within_shape(
 /// The canvas as a [`PaintDevice`].
 pub(crate) struct CanvasDevice<'c> {
   pub(crate) canvas: &'c mut Canvas,
-  pub(crate) transform: Affine,
   pub(crate) algorithm: ImageScalingAlgorithm,
   /// Each open clip.
   pub(crate) clips: Vec<CanvasClip>,
@@ -253,14 +216,9 @@ pub(crate) struct CanvasClip {
 }
 
 impl<'c> CanvasDevice<'c> {
-  pub(crate) fn new(
-    canvas: &'c mut Canvas,
-    transform: Affine,
-    algorithm: ImageScalingAlgorithm,
-  ) -> Self {
+  pub(crate) fn new(canvas: &'c mut Canvas, algorithm: ImageScalingAlgorithm) -> Self {
     Self {
       canvas,
-      transform,
       algorithm,
       clips: Vec::new(),
       layers: Vec::new(),
@@ -271,7 +229,7 @@ impl<'c> CanvasDevice<'c> {
 
   /// Whether a solid tile paints a `size` rectangle under `transform` as its coverage would.
   fn tiles_whole_pixels(&self, size: Size<f32>, transform: Affine) -> bool {
-    let transform = self.transform * transform;
+    let transform = self.canvas.transform * transform;
 
     size.width.fract() == 0.0
       && size.height.fract() == 0.0
@@ -280,8 +238,8 @@ impl<'c> CanvasDevice<'c> {
   }
 
   /// The canvas as a device for the box `context` paints.
-  pub(crate) fn of(canvas: &'c mut Canvas, context: RasterContext<'_>) -> Self {
-    Self::new(canvas, context.transform, context.algorithm())
+  pub(crate) fn of(canvas: &'c mut Canvas, context: &BoxStyle) -> Self {
+    Self::new(canvas, context.style.misc_inherited_data.image_rendering)
   }
 
   /// Surfaces the first error a draw hit.
@@ -293,7 +251,7 @@ impl<'c> CanvasDevice<'c> {
   /// draw hit.
   pub(crate) fn paint(
     canvas: &'c mut Canvas,
-    context: RasterContext<'_>,
+    context: &BoxStyle,
     paint: impl FnOnce(&mut Self),
   ) -> Result<()> {
     let mut device = Self::of(canvas, context);
@@ -304,7 +262,7 @@ impl<'c> CanvasDevice<'c> {
 
   /// Rasterizes `shape` under `transform`, culled to the canvas.
   fn coverage(&self, shape: &FillShape, style: Style, transform: Affine) -> CoverageMask {
-    let device = self.transform * transform;
+    let device = self.canvas.transform * transform;
 
     if let FillShape::Rect(size) = shape
       && style.stroke().is_none()
@@ -333,24 +291,8 @@ impl<'c> CanvasDevice<'c> {
       .clips
       .iter()
       .filter(|clip| clip.casts_shadow == casts_shadow)
-      .try_fold(coverage, |mut mask, clip| {
-        if clip.out {
-          attenuate_alpha_by_mask(
-            &mut mask.alpha,
-            mask.placement,
-            &clip.coverage.alpha,
-            clip.coverage.placement,
-          );
-
-          return Some(mask);
-        }
-
-        intersect_alpha_masks(
-          &mask.alpha,
-          mask.placement,
-          &clip.coverage.alpha,
-          clip.coverage.placement,
-        )
+      .try_fold(coverage, |mask, clip| {
+        clip_alpha(mask, &clip.coverage, clip.out)
       })
   }
 
@@ -363,7 +305,7 @@ impl<'c> CanvasDevice<'c> {
     let coverage = if aliased {
       render_aliased_mask(
         &shape.to_commands(),
-        self.transform * transform,
+        self.canvas.transform * transform,
         shape.rule().into(),
         self.canvas.viewport(),
       )
@@ -404,9 +346,9 @@ impl<'c> CanvasDevice<'c> {
   ) {
     // Skia's blur mask filter maps its sigma through the CTM (`SkMatrix::mapRadius`). A `text-fit`
     // scale on the run comes from the painter, which scales the shadow it passes.
-    let blur_radius = shadow.blur_radius * self.transform.uniform_scale();
+    let blur_radius = shadow.blur_radius * self.canvas.transform.uniform_scale();
     let device =
-      self.transform * (Affine::translation(shadow.offset_x, shadow.offset_y) * transform);
+      self.canvas.transform * (Affine::translation(shadow.offset_x, shadow.offset_y) * transform);
     let coverage = cover(device, self.shadow_viewport(blur_radius));
 
     self.draw_blurred_coverage(coverage, blur_radius, shadow.color);
@@ -464,13 +406,13 @@ impl<'c> CanvasDevice<'c> {
       top: padding as i32,
       ..placement
     };
-    let blurred = blur_alpha_region_bytes(
+    let sigma = BlurType::Shadow.to_sigma(blur_radius);
+    let blurred = blur_alpha_region(
       &mask,
       source,
       Size { width, height },
       region,
-      blur_radius,
-      BlurType::Shadow,
+      Point::new(sigma, sigma),
     );
 
     self.draw_coverage(
@@ -500,7 +442,9 @@ impl<'c> CanvasDevice<'c> {
     let viewport = self.canvas.viewport();
 
     bounds
-      .and_then(|bounds| SceneBounds::of_rect(bounds.size, self.transform * bounds.transform))
+      .and_then(|bounds| {
+        SceneBounds::of_rect(bounds.size, self.canvas.transform * bounds.transform)
+      })
       .and_then(|bounds| viewport.clamp_bounds(bounds))
       .unwrap_or_else(|| viewport.placement())
   }
@@ -561,9 +505,9 @@ impl<'c> CanvasDevice<'c> {
     // Approximate: one shadow per run, where Blink's `DropShadowPaintFilter` covers a fragment.
     if let Some(shadow) = self.shadow {
       // Skia's blur mask filter maps its sigma through the CTM (`SkMatrix::mapRadius`).
-      let blur_radius = shadow.blur_radius * self.transform.uniform_scale();
+      let blur_radius = shadow.blur_radius * self.canvas.transform.uniform_scale();
       let viewport = self.shadow_viewport(blur_radius);
-      let cast = self.transform * Affine::translation(shadow.offset_x, shadow.offset_y);
+      let cast = self.canvas.transform * Affine::translation(shadow.offset_x, shadow.offset_y);
       let text_stroke = (stroke.0 > 0.0).then(|| Stroke {
         width: stroke.0,
         line_join: run.style.parent.misc_inherited_data.stroke_linejoin,
@@ -618,7 +562,7 @@ impl<'c> CanvasDevice<'c> {
       return Ok(());
     }
 
-    let transform = self.transform * local;
+    let transform = self.canvas.transform * local;
     let font = FontRef::from_index(run.font_data(), run.font_index)
       .map_err(|_| FontError::InvalidFontIndex)?;
     let palettes = font.color_palettes();
@@ -674,7 +618,7 @@ impl<'c> CanvasDevice<'c> {
   /// The coverage of `shape` under `transform` that the clips leave, and the canvas pixels it
   /// covers, or none when nothing of it shows.
   fn visible_fill(&self, shape: &FillShape, transform: Affine) -> Option<VisibleFill> {
-    let canvas_to_box = self.transform.invert()?;
+    let canvas_to_box = self.canvas.transform.invert()?;
     let coverage = self.coverage(shape, shape.rule().into(), transform);
     let CoverageMask {
       alpha: mask,
@@ -731,7 +675,7 @@ fn shape_coverage(
 
 impl PaintDevice for CanvasDevice<'_> {
   fn transform(&self) -> Affine {
-    self.transform
+    self.canvas.transform
   }
 
   fn fill_shape(&mut self, shape: &FillShape, color: Color, transform: Affine) {
@@ -768,7 +712,7 @@ impl PaintDevice for CanvasDevice<'_> {
     self.canvas.overlay_image(
       PaintSource::Color(color.premultiplied(), size.map(|v| v as u32)),
       border,
-      self.transform * transform * Affine::translation(offset.x, offset.y),
+      self.canvas.transform * transform * Affine::translation(offset.x, offset.y),
       self.algorithm,
       BlendMode::Normal,
     );
@@ -888,11 +832,11 @@ impl VisibleFill {
 mod glyph;
 pub(crate) fn draw_image_node_content(
   image: &ImageData,
-  context: RasterContext<'_>,
+  context: &BoxStyle,
   canvas: &mut Canvas,
   layout: Layout,
 ) -> Result<()> {
-  let Ok(image_source) = image.src.resolve(context.render) else {
+  let Ok(image_source) = image.src.resolve(context) else {
     return Ok(());
   };
 

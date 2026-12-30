@@ -571,7 +571,6 @@ impl PdfFlags {
     tagged: Tagging,
   ) -> Result<Vec<u8>, Box<dyn Error>> {
     let metadata = self.metadata(&mut document);
-    let lang = document.lang;
     let attachments = self
       .attachments
       .into_iter()
@@ -579,17 +578,14 @@ impl PdfFlags {
       .collect::<Result<Vec<_>, _>>()?;
     let [header, footer] = bands.map(|band| band.map(|document| document.node));
     let mut options = PdfOptions::builder()
-      .fonts(&fonts)
-      .node(document.node)
-      .stylesheet(document.stylesheet)
-      .images(images)
+      .document(document.render_options(Viewport::default(), &fonts, images))
       .page(PageOptions::A4)
       .build();
 
     options.page_ranges = self.pages.map(|ranges| ranges.0);
     options.background_color = self.background;
     options.metadata = metadata;
-    options.lang = lang;
+    options.document.lang = document.lang;
     options.standard = standard;
     options.tagged = tagged;
     options.attachments = attachments;

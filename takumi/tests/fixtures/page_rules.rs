@@ -2,7 +2,7 @@ use std::{fs::File, sync::Arc};
 
 use takumi::{prelude::*, unstable::raster::render_pages, write_image};
 use takumi_core::{
-  context::BoxStyle,
+  context::{BoxStyle, RenderResources},
   geometry::Size,
   layout::page_sizes::{PageBox, PageRules},
   style::{SizingContext, page_rule::PageContext},
@@ -39,15 +39,15 @@ fn page_rules() {
       .stylesheet(Arc::clone(&stylesheet))
       .build()
   };
-  let context = BoxStyle::builder()
-    .fonts(CONTEXT.snapshot())
-    .sizing(
-      SizingContext::builder()
-        .viewport(Viewport::new((200, 200)))
-        .build(),
-    )
-    .stylesheet(Arc::clone(&stylesheet))
-    .build();
+  let context = BoxStyle::root(
+    RenderResources::builder()
+      .fonts(CONTEXT.snapshot())
+      .stylesheet(Arc::clone(&stylesheet))
+      .build(),
+    SizingContext::builder()
+      .viewport(Viewport::new((200, 200)))
+      .build(),
+  );
   let rules = PageRules::new(
     Arc::clone(&stylesheet),
     PageBox {
@@ -104,15 +104,15 @@ fn page_rules_viewport_units() {
       .stylesheet(Arc::clone(&stylesheet))
       .build()
   };
-  let context = BoxStyle::builder()
-    .fonts(CONTEXT.snapshot())
-    .sizing(
-      SizingContext::builder()
-        .viewport(Viewport::new((200, 200)))
-        .build(),
-    )
-    .stylesheet(Arc::clone(&stylesheet))
-    .build();
+  let context = BoxStyle::root(
+    RenderResources::builder()
+      .fonts(CONTEXT.snapshot())
+      .stylesheet(Arc::clone(&stylesheet))
+      .build(),
+    SizingContext::builder()
+      .viewport(Viewport::new((200, 200)))
+      .build(),
+  );
   let rules = PageRules::new(
     Arc::clone(&stylesheet),
     PageBox {

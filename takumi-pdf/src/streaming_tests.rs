@@ -8,7 +8,7 @@ use std::{
 use takumi_core::diagnostics::Warnings;
 
 use takumi_core::{
-  Fonts,
+  Fonts, RenderOptions,
   html::{FromHtmlOptions, from_html},
   layout::paged_layout::PagedLayout,
   resources::font::FontResource,
@@ -28,10 +28,12 @@ const PAGE: PageOptions = PageOptions {
 
 fn options<'f>(source: &str, fonts: &'f Fonts) -> PdfOptions<'f> {
   PdfOptions::builder()
-    .node(from_html(source, FromHtmlOptions::default()).expect("parse the document"))
+    .document(RenderOptions::new(
+      fonts,
+      from_html(source, FromHtmlOptions::default()).expect("parse the document"),
+    ))
     .page(PAGE)
     .producer("takumi-pdf test".to_string())
-    .fonts(fonts)
     .build()
 }
 
@@ -840,7 +842,7 @@ fn viewport_rects_include_fixed_boxes_and_html_headers_and_footers() {
   let source = r#"<div><header id="head">A</header><footer id="foot">B</footer><div id="fixed" style="position:fixed;top:0">C</div></div>"#;
   let mut viewport = options(source, &fonts);
   viewport.page = None;
-  viewport.viewport = Some(Viewport::new((320, 240)));
+  viewport.document.viewport = Viewport::new((320, 240));
   let result = render_document(viewport, &Warnings::empty()).unwrap();
   let mut ids: Vec<_> = result.rects.iter().map(|rect| rect.id.as_str()).collect();
   ids.sort_unstable();

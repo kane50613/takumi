@@ -44,7 +44,7 @@ use takumi::{
   write_image,
 };
 use takumi_core::{
-  context::BoxStyle,
+  context::{BoxStyle, RenderResources},
   geometry::{Point, Rect, Size},
   layout::{
     page_container::{PageContainers, PageFragment},
@@ -1234,16 +1234,16 @@ impl Runner {
         .build()
     };
     let (bitmaps, page_boxes) = if print {
-      let context = BoxStyle::builder()
-        .fonts(self.fonts.snapshot())
-        .sizing(
-          SizingContext::builder()
-            .viewport(Viewport::print_page(PRINT_PAGE_SIZE))
-            .build(),
-        )
-        .images(Rc::new(images.clone()))
-        .stylesheet(Arc::clone(&stylesheet))
-        .build();
+      let context = BoxStyle::root(
+        RenderResources::builder()
+          .fonts(self.fonts.snapshot())
+          .images(Arc::new(images.clone()))
+          .stylesheet(Arc::clone(&stylesheet))
+          .build(),
+        SizingContext::builder()
+          .viewport(Viewport::print_page(PRINT_PAGE_SIZE))
+          .build(),
+      );
       let root = PageContext::from_root(&context, &node);
       let rules = Rc::new(PageRules::new(
         Arc::clone(&stylesheet),
