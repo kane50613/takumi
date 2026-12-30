@@ -168,7 +168,6 @@ impl ContentBuilder {
         self
           .validation_errors
           .insert(ValidationError::ContainsNotDefGlyph(
-            font.id(),
             text[g.range.start..g.range.end].to_string(),
           ));
       }

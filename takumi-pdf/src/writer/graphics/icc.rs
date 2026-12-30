@@ -1,24 +1,28 @@
-//! Using ICC profiles.
+//! ICC profiles.
+
+use std::hash::{Hash, Hasher};
 
 use pdf_writer::{Filter, Finish, Name, Ref};
 
 use crate::writer::{
+  color::ColorSpace,
   serialize::{Cacheable, SerializeContext},
   stream::deflate_encode,
-  util::{Prehashed, SipHashable, typed_hash},
+  util::cache_key,
 };
 
-/// An ICC profile.
-pub(crate) struct ICCProfile(Prehashed<Repr>);
-impl ICCProfile {
-  /// Create a new ICC profile.
-  ///
-  /// Returns `None` if the metadata of the profile couldn't be read or if the
-  /// number of channels of the underlying data does not correspond to the one
-  /// indicated in the constant parameter.
-  pub fn new(data: &[u8], expected: u8) -> Option<Self> {
-    let metadata = ICCMetadata::from_data(data)?;
+/// An ICC profile for the colors of `space`.
+pub(crate) struct ICCProfile {
+  key: u128,
+  space: ColorSpace,
+  /// The major and minor version it is written in.
+  pub(crate) version: (u8, u8),
+  deflated: Vec<u8>,
+}
 
+impl ICCProfile {
+  /// The profile `data` holds, `None` when it does not read or is for another number of channels.
+  pub(crate) fn new(data: &[u8], space: ColorSpace) -> Option<Self> {
     let channels = match data.get(16..20)? {
       b"GRAY" | b"1CLR" => 1,
       b"CMYK" | b"4CLR" => 4,
@@ -26,79 +30,51 @@ impl ICCProfile {
       | b"CMY " | b"3CLR" => 3,
       _ => return None,
     };
-    if channels != expected {
-      return None;
-    }
 
-    Some(Self(Prehashed::new(Repr {
-      channels,
-      data: deflate_encode(data),
-      metadata,
-    })))
-  }
-
-  pub(crate) fn metadata(&self) -> &ICCMetadata {
-    &self.0.metadata
+    (channels == space.components()).then(|| Self {
+      key: cache_key(&data),
+      space,
+      version: (data[8], data[9] >> 4),
+      deflated: deflate_encode(data),
+    })
   }
 }
 
-impl SipHashable for &ICCProfile {
-  fn sip_hash(&self) -> u128 {
-    self.0.fingerprint()
+impl Hash for ICCProfile {
+  fn hash<H: Hasher>(&self, state: &mut H) {
+    self.key.hash(state);
   }
 }
+
 impl Cacheable for &ICCProfile {
   fn serialize(self, sc: &mut SerializeContext, root_ref: Ref) {
+    let channels = self.space.components();
     let mut chunk = sc.new_chunk();
-    let icc_stream = &self.0.data;
+    let mut profile = chunk.icc_profile(root_ref, &[]);
 
-    let mut icc_profile = chunk.icc_profile(root_ref, &[]);
-    icc_profile
-      .n(self.0.channels as i32)
-      .range([0.0, 1.0].repeat(self.0.channels as usize));
-    icc_profile.filter(Filter::FlateDecode);
-    icc_profile.finish();
-    sc.output.stream(chunk, icc_stream);
+    profile
+      .n(i32::from(channels))
+      .range([0.0, 1.0].repeat(usize::from(channels)));
+    profile.filter(Filter::FlateDecode);
+    profile.finish();
+    sc.output.stream(chunk, &self.deflated);
   }
 }
 
+/// The color space a profile describes.
+#[derive(Hash)]
 pub(crate) struct ICCBasedColorSpace<'a>(pub(crate) &'a ICCProfile);
-impl SipHashable for ICCBasedColorSpace<'_> {
-  fn sip_hash(&self) -> u128 {
-    typed_hash::<ICCBasedColorSpace<'static>>(&self.0.0)
-  }
-}
+
 impl Cacheable for ICCBasedColorSpace<'_> {
   fn serialize(self, sc: &mut SerializeContext, root_ref: Ref) {
-    let icc_ref = sc.register_cacheable(self.0);
-
+    let profile = sc.register_cacheable(self.0);
     let mut chunk = sc.new_chunk();
 
-    let mut array = chunk.indirect(root_ref).array();
-    array.item(Name(b"ICCBased"));
-    array.item(icc_ref);
-    array.finish();
+    chunk
+      .indirect(root_ref)
+      .array()
+      .item(Name(b"ICCBased"))
+      .item(profile);
     sc.output.object(chunk);
   }
-}
-
-#[derive(Clone, Hash, Debug, Eq, PartialEq)]
-pub(crate) struct ICCMetadata {
-  pub(crate) major: u8,
-  pub(crate) minor: u8,
-}
-
-impl ICCMetadata {
-  pub(crate) fn from_data(data: &[u8]) -> Option<Self> {
-    let major = *data.get(8)?;
-    let minor = *data.get(9)? >> 4;
-    Some(Self { major, minor })
-  }
-}
-
-#[derive(Clone, Hash, Debug)]
-struct Repr {
-  channels: u8,
-  data: Vec<u8>,
-  metadata: ICCMetadata,
 }
