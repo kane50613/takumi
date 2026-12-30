@@ -7,10 +7,10 @@ use crate::layout::{block::fragmentation::BreaksBetween, fragmentation_utils::Bl
 use crate::{
   geometry::Point,
   layout::{
+    alignment::Alignment,
     bfc_rect::BfcOffset,
     block::{child::InflowChild, line_clamp::BlockLineClamp},
     constraint_space::{AdjoiningObjectTypes, BaselineAlgorithmType, ConstraintSpace},
-    content_alignment::BlockContentAlignment,
     exclusions::exclusion_space::ExclusionSpace,
     floats_utils::Clear,
     fragmentation_layout_input::FragmentationLayoutInput,
@@ -539,7 +539,7 @@ impl<'t, 'r> BlockLayoutAlgorithm<'t, 'r> {
       // Nor does a fragment before the block end.
       LayoutUnit::ZERO
     } else {
-      BlockContentAlignment::for_block(self.frame.style.align_content).offset(free_space)
+      Alignment::of_block_content(self.frame.style.align_content).offset(free_space)
     };
 
     if offset == LayoutUnit::ZERO {
@@ -618,9 +618,8 @@ impl<'t, 'r> BlockLayoutAlgorithm<'t, 'r> {
   /// The alignment part of Blink's `FinalizeTableCellLayout`.
   fn table_cell_content_offset(&mut self, block_size: LayoutUnit) -> LayoutUnit {
     let render_node = self.frame.tree.layout_box(self.frame.node);
-    let alignment = BlockContentAlignment::for_table_cell(&render_node.context.style);
 
-    if alignment != BlockContentAlignment::Baseline {
+    if let Some(alignment) = Alignment::of_table_cell_content(&render_node.context.style) {
       return alignment.offset(block_size - self.intrinsic_block_size);
     }
     if self.first_baseline.is_none() || self.frame.style.applies_layout_containment() {
