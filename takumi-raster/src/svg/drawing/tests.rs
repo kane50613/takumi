@@ -6,7 +6,7 @@ use takumi_core::{geometry::Rect, style::Affine};
 use super::{LayerRoom, PixelBudget, SvgPixmapRasterizer, Target};
 use takumi_core::{
   Fonts,
-  context::BoxStyle,
+  context::{BoxStyle, RenderResources},
   geometry::Size,
   resources::{
     cache::Cache,
@@ -21,15 +21,15 @@ const NS: &str = r#"xmlns="http://www.w3.org/2000/svg""#;
 const XLINK: &str = r#"xmlns:xlink="http://www.w3.org/1999/xlink""#;
 
 fn context(current_color: Color) -> BoxStyle {
-  BoxStyle::builder()
-    .fonts(Fonts::default().snapshot())
-    .sizing(
-      SizingContext::builder()
-        .viewport(Viewport::new((800, 600)))
-        .build(),
-    )
-    .current_color(current_color.into())
-    .build()
+  BoxStyle::root(
+    RenderResources::builder()
+      .fonts(Fonts::default().snapshot())
+      .build(),
+    SizingContext::builder()
+      .viewport(Viewport::new((800, 600)))
+      .build(),
+  )
+  .with_color(current_color.into())
 }
 
 fn rasterize(svg: &str, size: u32, current_color: Color) -> Arc<ImageBuffer> {
@@ -516,17 +516,17 @@ fn a_cached_raster_keeps_each_host_color() -> Result<(), ImageError> {
   let cache = Cache::default();
   let image = cache.decode_image(svg, ImageCacheMode::Auto)?;
   let draw = |color: Color| {
-    let host = BoxStyle::builder()
-      .fonts(Fonts::default().snapshot())
-      .sizing(
-        SizingContext::builder()
-          .viewport(Viewport::new((4, 4)))
-          .build(),
-      )
-      .current_color(color.into())
-      .cache(cache.clone())
-      .build()
-      .for_svg_element();
+    let host = BoxStyle::root(
+      RenderResources::builder()
+        .fonts(Fonts::default().snapshot())
+        .cache(cache.clone())
+        .build(),
+      SizingContext::builder()
+        .viewport(Viewport::new((4, 4)))
+        .build(),
+    )
+    .with_color(color.into())
+    .for_svg_element();
 
     rasterized(&image, 4, &host)
   };

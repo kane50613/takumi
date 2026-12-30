@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use takumi_core::paint_tree::{
   DrawPart, Drawable, Effects, ElementInfo, NodeKind, Paint, PaintDocument, PaintNode, PaintRect,
-  PaintStep, PaintTreeOptions, Rgba, Role, Shape, TextRun, UnpaintedReason, paint_tree,
+  PaintStep, Rgba, Role, Shape, TextRun, UnpaintedReason, paint_tree,
 };
 
 use crate::{
@@ -88,16 +88,7 @@ impl PaintArgs {
          ..
        }| {
         let tree = crate::logger::report(|warnings| {
-          paint_tree(
-            PaintTreeOptions::builder()
-              .viewport(viewport)
-              .node(document.node)
-              .fonts(&fonts)
-              .images(images)
-              .stylesheet(document.stylesheet)
-              .build(),
-            warnings,
-          )
+          paint_tree(document.render_options(viewport, &fonts, images), warnings)
         })?;
         Ok(
           match format {

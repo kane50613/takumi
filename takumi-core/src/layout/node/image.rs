@@ -187,7 +187,11 @@ mod tests {
   use super::resolve_image;
   #[cfg(any(feature = "svg", feature = "png"))]
   use crate::{
-    Fonts, context::BoxStyle, resources::cache::Cache, style::SizingContext, viewport::Viewport,
+    Fonts,
+    context::{BoxStyle, RenderResources},
+    resources::cache::Cache,
+    style::SizingContext,
+    viewport::Viewport,
   };
   use crate::{
     layout::node::{ImageData, ImageSourceInput},
@@ -197,15 +201,15 @@ mod tests {
   /// A context with an empty cache.
   #[cfg(any(feature = "svg", feature = "png"))]
   fn context() -> BoxStyle {
-    BoxStyle::builder()
-      .fonts(Fonts::default().snapshot())
-      .sizing(
-        SizingContext::builder()
-          .viewport(Viewport::new((1200, 630)))
-          .build(),
-      )
-      .cache(Cache::default())
-      .build()
+    BoxStyle::root(
+      RenderResources::builder()
+        .fonts(Fonts::default().snapshot())
+        .cache(Cache::default())
+        .build(),
+      SizingContext::builder()
+        .viewport(Viewport::new((1200, 630)))
+        .build(),
+    )
   }
 
   #[cfg(feature = "svg")]
@@ -262,20 +266,20 @@ mod tests {
   #[cfg(feature = "svg")]
   #[test]
   fn an_image_key_with_whitespace_around_it_matches_with_and_without_it() {
-    use std::{collections::HashMap, rc::Rc};
+    use std::{collections::HashMap, sync::Arc};
 
     let svg = "<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'/>";
     let source = resolve_image(svg, &context().resources).unwrap();
-    let context = BoxStyle::builder()
-      .fonts(Fonts::default().snapshot())
-      .sizing(
-        SizingContext::builder()
-          .viewport(Viewport::new((1200, 630)))
-          .build(),
-      )
-      .cache(Cache::default())
-      .images(Rc::new(HashMap::from([(" a.svg\n".into(), source)])))
-      .build();
+    let context = BoxStyle::root(
+      RenderResources::builder()
+        .fonts(Fonts::default().snapshot())
+        .cache(Cache::default())
+        .images(Arc::new(HashMap::from([(" a.svg\n".into(), source)])))
+        .build(),
+      SizingContext::builder()
+        .viewport(Viewport::new((1200, 630)))
+        .build(),
+    );
 
     assert!(resolve_image("a.svg", &context.resources).is_ok());
     assert!(resolve_image(" a.svg\n", &context.resources).is_ok());

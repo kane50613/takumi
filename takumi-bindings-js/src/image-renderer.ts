@@ -6,6 +6,7 @@ import type {
 } from "./image";
 import type { RegisteredFamily, MeasuredNode } from "./image";
 import { type JsonSource, toNativeSource } from "./node-source";
+import { documentNames, type OptionNames, optionNames } from "./options";
 import {
   Prepared,
   type PrepareExtras,
@@ -27,7 +28,7 @@ import {
   FontRegistry,
 } from "./renderer";
 import type { WasmBinding } from "./wasm-renderer";
-import { withWarnings } from "./warning";
+import { warnUnknownOptions } from "./warning";
 
 type Source = Node | string;
 type Native = Source | JsonSource;
@@ -73,6 +74,49 @@ type Backend<Bytes> = WasmBinding<RegisteredFamily> & {
   measure: Draw<MeasuredNode>;
   renderAnimation(options: Animation, signal?: AbortSignal): Awaitable<Bytes>;
 };
+
+const layout = {
+  ...documentNames,
+  colorScheme: true,
+  height: true,
+  keyframes: true,
+  loadFallbackFonts: true,
+  stylesheets: true,
+  width: true,
+} as const;
+const pixels = {
+  ...layout,
+  devicePixelRatio: true,
+  drawDebugBorder: true,
+  format: true,
+  lossless: true,
+  quality: true,
+} as const;
+const render = optionNames<RenderOptions>()({ ...pixels, dithering: true, timeMs: true });
+
+/** The names each call of an image renderer takes. */
+export const backendNames: {
+  render: OptionNames<RenderOptions>;
+  renderAsDataUrl: OptionNames<RenderOptions>;
+  measure: OptionNames<RenderOptions>;
+  renderSvg: OptionNames<SvgRenderOptions>;
+  renderAnimation: OptionNames<RenderAnimationOptions>;
+} = {
+  render,
+  renderAsDataUrl: render,
+  measure: render,
+  renderSvg: optionNames<SvgRenderOptions>()({ ...layout, timeMs: true }),
+  renderAnimation: optionNames<RenderAnimationOptions>()({ ...pixels, fps: true, scenes: true }),
+};
+
+/** Check options before the renderer splits them between preparation and drawing. */
+function withWarnings<T extends WarningOptions>(options: T, caller: keyof typeof backendNames): T {
+  if (options.onWarning) {
+    warnUnknownOptions(caller, options, backendNames[caller]);
+  }
+
+  return options;
+}
 
 export class ImageRenderer<Bytes, B extends Backend<Bytes>> {
   private readonly fonts: FontRegistry<RegisteredFamily>;

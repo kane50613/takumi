@@ -412,7 +412,7 @@ mod tests {
   use std::{collections::BTreeMap, sync::Arc};
 
   use crate::{
-    context::BoxStyle,
+    context::{BoxStyle, RenderResources},
     layout::{
       node::{Node, NodeKind},
       tree::{NodeOrigin, RenderNode},
@@ -432,15 +432,15 @@ mod tests {
   fn render_tree(root: Node, css: &str) -> RenderNode {
     let stylesheet = StyleSheet::parse(css).expect("stylesheet parses");
     let fonts = Fonts::default();
-    let context = BoxStyle::builder()
-      .fonts(fonts.snapshot())
-      .sizing(
-        SizingContext::builder()
-          .viewport(Viewport::default())
-          .build(),
-      )
-      .stylesheet(Arc::new(stylesheet))
-      .build();
+    let context = BoxStyle::root(
+      RenderResources::builder()
+        .fonts(fonts.snapshot())
+        .stylesheet(Arc::new(stylesheet))
+        .build(),
+      SizingContext::builder()
+        .viewport(Viewport::default())
+        .build(),
+    );
 
     RenderNode::from_node(&context, root)
   }
