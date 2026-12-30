@@ -121,8 +121,19 @@ function withWarnings<T extends WarningOptions>(options: T, caller: keyof typeof
 export class ImageRenderer<Bytes, B extends Backend<Bytes>> {
   protected readonly fonts: FontRegistry<RegisteredFamily>;
 
-  constructor(protected readonly inner: B) {
+  constructor(
+    protected readonly inner: B,
+    private readonly module?: { readonly failure: Error | undefined },
+  ) {
     this.fonts = new FontRegistry(inner);
+  }
+
+  private failure(options: PrepareExtras): Error | undefined {
+    const failure = this.module?.failure;
+    if (failure && options.fonts instanceof Promise) {
+      options.fonts.catch(() => {});
+    }
+    return failure;
   }
 
   /** Loads the fonts and images the source needs for this layout. */
@@ -135,6 +146,10 @@ export class ImageRenderer<Bytes, B extends Backend<Bytes>> {
     options: PrepareOptions | RenderOptions | SvgRenderOptions,
     collect: typeof prepareSource,
   ): Promise<PreparedSource> {
+    const failure = this.failure(options);
+    if (failure) {
+      return Promise.reject(failure);
+    }
     const { extras, layout } = splitExtras(options);
     const native = toNativeSource(source);
     return collect(this.fonts, native, layout, extras, (request, signal) =>
@@ -207,6 +222,10 @@ export class ImageRenderer<Bytes, B extends Backend<Bytes>> {
     options: PrepareAnimationOptions | RenderAnimationOptions,
     collect: typeof prepareSource,
   ): Promise<PreparedAnimation> {
+    const failure = this.failure(options);
+    if (failure) {
+      return Promise.reject(failure);
+    }
     const {
       extras,
       layout: { scenes, ...layout },

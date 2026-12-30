@@ -1,5 +1,6 @@
 import type { TakumiWarning, WarningOptions } from "@takumi-rs/helpers";
 import { type FailedImage, shownUrl, warn } from "@takumi-rs/helpers/renderer";
+import { rethrowWasmTrap } from "./wasm-instance";
 export type { TakumiWarning, WarningOptions } from "@takumi-rs/helpers";
 export { warn };
 
@@ -113,6 +114,7 @@ export function warnFontLoadFailed(
   error: unknown,
   onWarning?: WarningOptions["onWarning"],
 ): void {
+  rethrowWasmTrap(error);
   warn(
     onWarning,
     "font-load-failed",

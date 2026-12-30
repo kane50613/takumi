@@ -1,5 +1,7 @@
+import { runInNewContext } from "node:vm";
 import { describe, expect, mock, test } from "bun:test";
 import type { FontLoader } from "../src/renderer";
+import { guardWasm } from "../src/wasm-instance";
 import { fontBackend } from "./font-backend";
 
 /** The `fontFamilies` a render with `loaders` passes on. */
@@ -9,6 +11,33 @@ const families = (fonts: ReturnType<typeof fontBackend>["fonts"], loaders: FontL
 const font = (name: string) => ({ name, data: mock(() => new Uint8Array([1, 2, 3])) });
 
 describe("FontRegistry", () => {
+  test("optional fonts and @font-face keep a trap from the font cache", async () => {
+    const { backend, fonts } = fontBackend();
+    const trap: unknown = runInNewContext('new RangeError("Maximum call stack size exceeded")');
+    expect(trap).not.toBeInstanceOf(RangeError);
+    const fail = () => {
+      const { call } = guardWasm({
+        call() {
+          throw trap;
+        },
+      });
+      if (typeof call === "function") {
+        call();
+      }
+      throw new Error("expected a trap");
+    };
+    backend.cacheFont.mockImplementation(fail);
+    backend.cacheFontFile.mockImplementation(fail);
+    await expect(families(fonts, [{ ...font("Inter"), optional: true }])).rejects.toBe(trap);
+    await expect(
+      fonts.loadFontFiles(
+        ["https://example.org/font.ttf"],
+        { fetch: async () => new Response(new Uint8Array([1, 2, 3])) },
+        { lease: 1, failed: [] },
+      ),
+    ).rejects.toBe(trap);
+  });
+
   test("loads a font the backend holds only once", async () => {
     const { backend, fonts } = fontBackend();
     const inter = font("Inter");

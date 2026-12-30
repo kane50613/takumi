@@ -1,7 +1,9 @@
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { defineConfig, type UserConfig } from "tsdown";
+import { wasmInstance } from "../scripts/wasm-instance";
 
 const config: UserConfig = defineConfig({
+  plugins: [wasmInstance],
   entry: {
     binding: "src/binding.ts",
     export: "src/export.ts",

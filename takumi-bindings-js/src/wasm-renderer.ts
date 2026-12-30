@@ -4,6 +4,7 @@ import {
   FontRegistry,
   type RegisteredFamilyLike,
 } from "./renderer";
+import { wasmFailure } from "./wasm-instance";
 import type { SourceExtras } from "./prepared";
 import type { CacheStats, CssInput, WarningOptions } from "@takumi-rs/helpers";
 
@@ -79,12 +80,16 @@ export class WasmModule<TInit, TSync, TOutput> {
     private readonly defaultSource?: () => Promise<TInit> | undefined,
   ) {}
 
+  get failure(): Error | undefined {
+    return wasmFailure(this.output);
+  }
+
   /** Starts loading the module from `source`, unless a load is under way or done. */
   init(source?: WasmSource<TInit>): Promise<TOutput> {
     ignoreRejection(source);
 
     if (this.output !== undefined) {
-      return Promise.resolve(this.output);
+      return this.whenLoaded();
     }
 
     if (!this.loading || this.failed) {
@@ -108,6 +113,10 @@ export class WasmModule<TInit, TSync, TOutput> {
   /** Loads the module from its bytes or a compiled `WebAssembly.Module`. */
   initSync(source: { module: TSync } | TSync, duringLoad: "throw" | "allow" = "throw"): TOutput {
     if (this.output !== undefined) {
+      const failure = this.failure;
+      if (failure) {
+        throw failure;
+      }
       return this.output;
     }
 
@@ -130,7 +139,11 @@ export class WasmModule<TInit, TSync, TOutput> {
   }
 
   /** Settles once the module has loaded, and rejects when nothing has started loading it. */
-  whenLoaded(): Promise<unknown> {
+  whenLoaded(): Promise<TOutput> {
+    const failure = this.failure;
+    if (failure) {
+      return Promise.reject(failure);
+    }
     return this.loading ?? Promise.reject(new Error("Call init() before rendering"));
   }
 }
