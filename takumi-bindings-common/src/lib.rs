@@ -37,6 +37,7 @@ mod memcmp;
 pub mod number;
 #[cfg(feature = "raster")]
 pub mod options;
+pub mod panics;
 #[cfg(feature = "pdf")]
 pub mod pdf;
 pub mod registrations;

@@ -330,7 +330,9 @@ fn face_indices(data: &[u8]) -> impl Iterator<Item = u32> + '_ {
   const OFFSETS: usize = 12;
 
   let count = FileRef::new(data).map_or(0, |file| file.fonts().count());
-  let offsets = data.starts_with(b"ttcf").then(|| &data[OFFSETS..]);
+  let offsets = data
+    .starts_with(b"ttcf")
+    .then(|| data.get(OFFSETS..).unwrap_or_default());
   let mut seen = FxHashSet::default();
 
   (0..count)
@@ -522,5 +524,15 @@ mod tests {
 
     bytes.copy_within(12..16, 16);
     assert_eq!(face_indices(&bytes).collect::<Vec<_>>(), [0]);
+  }
+
+  #[test]
+  fn an_incomplete_collection_has_no_faces() {
+    let (data, _) = Typeface::read_asset("../assets/fonts/geist/GeistDuo.ttc");
+    let header = &(*data).as_ref()[..12];
+
+    for length in 0..=header.len() {
+      assert_eq!(face_indices(&header[..length]).count(), 0);
+    }
   }
 }

@@ -168,9 +168,9 @@ impl ImageBuffer {
     Some(writer.finish())
   }
 
-  /// Level `level` of the image's mipmap, the image itself for 0.
+  /// Level `level` of the image's mipmap, the image itself for 0 or when it has no pixels.
   pub(crate) fn into_mip_level(self, level: u32) -> Option<Self> {
-    if level == 0 {
+    if level == 0 || self.data.is_empty() {
       return Some(self);
     }
 
@@ -337,9 +337,7 @@ pub(crate) fn premultiply_rgba_in_place(raw: &mut [u8]) {
 
 #[cfg(test)]
 mod tests {
-  #[cfg(target_pointer_width = "32")]
-  use super::ImageBuffer;
-  use super::{demultiplied, demultiply_pixel, has_opaque_alpha};
+  use super::{ImageBuffer, demultiplied, demultiply_pixel, has_opaque_alpha};
 
   #[cfg(target_pointer_width = "32")]
   #[test]
@@ -434,5 +432,15 @@ mod tests {
     assert!(has_opaque_alpha(&raw));
     let raw = flatten(&[pixel(255, 255, 255, 0); 8]);
     assert!(!has_opaque_alpha(&raw));
+  }
+
+  #[test]
+  fn an_image_without_pixels_is_each_of_its_mip_levels() {
+    for (width, height) in [(0, 0), (0, 9), (9, 0)] {
+      let image = ImageBuffer::from_rgba_bytes(Vec::new(), width, height).unwrap();
+      let level = image.into_mip_level(2).unwrap();
+
+      assert_eq!((level.width(), level.height()), (width, height));
+    }
   }
 }
