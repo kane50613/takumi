@@ -5,7 +5,7 @@ use super::{
   Category, Keyword, Length, Lengths, MathExpr, Node, Operator, Rounding, Step, Trigonometric,
   Unit, ValueRange, arithmetic::simplify_sum_or_product, clamp_to_finite,
 };
-use crate::style::{ParseMode, ParseResult, ValueParser, parse_nested_block};
+use crate::style::{ParseMode, ParseResult, ValueParser, parse_nested_block, values::number};
 
 /// Blink's `kMaxExpressionDepth`, from css_math_expression_node.h.
 const MAX_DEPTH: u32 = 100;
@@ -344,29 +344,7 @@ fn parse_rounding<'i>(input: &mut Parser<'i>) -> ParseResult<'i, Rounding> {
 /// reads it at, clamped to the float range as `CSSParserToken` clamps it.
 /// <https://drafts.csswg.org/css-syntax-3/#consume-number>
 pub(crate) fn numeric_value(text: &str) -> f64 {
-  let bytes = text.as_bytes();
-  let digits_from = |start: usize| {
-    start
-      + bytes[start..]
-        .iter()
-        .take_while(|byte| byte.is_ascii_digit())
-        .count()
-  };
-  let mut end = digits_from(usize::from(matches!(bytes.first(), Some(b'+' | b'-'))));
-
-  if bytes.get(end) == Some(&b'.') && bytes.get(end + 1).is_some_and(u8::is_ascii_digit) {
-    end = digits_from(end + 1);
-  }
-
-  if matches!(bytes.get(end), Some(b'e' | b'E')) {
-    let exponent = end + 1 + usize::from(matches!(bytes.get(end + 1), Some(b'+' | b'-')));
-
-    if bytes.get(exponent).is_some_and(u8::is_ascii_digit) {
-      end = digits_from(exponent);
-    }
-  }
-
-  text[..end].parse::<f64>().map_or(f64::NAN, |value| {
+  number::read(text.as_bytes()).map_or(f64::NAN, |(value, _)| {
     value.clamp(-f64::from(f32::MAX), f64::from(f32::MAX))
   })
 }

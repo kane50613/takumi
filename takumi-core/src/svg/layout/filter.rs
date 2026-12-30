@@ -7,7 +7,9 @@ use crate::{
   filter::{ColorMatrix, ColorMatrixChain, TransferFunction},
   geometry::{Rect, Size},
   resources::image::SvgOp,
-  style::{Affine, Angle, BlendMode, Color, ColorInterpolation, Filter, FromCssStr, Length},
+  style::{
+    Affine, Angle, BlendMode, Color, ColorInterpolation, Filter, FromCssStr, Length, values::number,
+  },
   svg::{
     element::SvgElementKind,
     filter::{
@@ -599,7 +601,7 @@ impl SvgLayout<'_> {
       .or_else(|| {
         default
           .split_ascii_whitespace()
-          .map(|number| number.parse().ok())
+          .map(|number| number::parse(number).map(|number| number as f32))
           .collect()
       })
       .unwrap_or_default();

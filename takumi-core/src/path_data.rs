@@ -7,7 +7,7 @@ use std::{
 
 use crate::{
   geometry::{PathCommand, Point, Rect},
-  style::Affine,
+  style::{Affine, values::number},
 };
 
 /// Numbers a single path command serializes (a cubic carries three coordinate
@@ -490,56 +490,20 @@ impl<'a> Scanner<'a> {
     }
   }
 
-  fn skip_digits(&mut self) {
-    while self.peek().is_some_and(|byte| byte.is_ascii_digit()) {
-      self.position += 1;
-    }
-  }
-
   /// A number, where `e` not followed by `m` or `x` starts an exponent.
   fn number(&mut self) -> Option<f64> {
     self.skip_spaces();
 
-    let start = self.position;
-    let mut byte = self.peek()?;
+    let (number, length) = number::read(self.bytes.get(self.position..)?)?;
 
-    if matches!(byte, b'+' | b'-') {
-      self.position += 1;
-      byte = self.peek()?;
+    self.position += length;
+
+    // An exponent without digits, unless it is the unit `em` or `ex`.
+    if matches!(self.peek(), Some(b'e' | b'E'))
+      && !matches!(self.bytes.get(self.position + 1), Some(b'm' | b'x'))
+    {
+      return None;
     }
-
-    match byte {
-      b'0'..=b'9' => self.skip_digits(),
-      b'.' => {}
-      _ => return None,
-    }
-
-    if self.peek() == Some(b'.') {
-      self.position += 1;
-      self.skip_digits();
-    }
-
-    if matches!(self.peek(), Some(b'e' | b'E')) {
-      let next = *self.bytes.get(self.position + 1)?;
-
-      if next != b'm' && next != b'x' {
-        self.position += 1;
-
-        match self.peek()? {
-          b'+' | b'-' => {
-            self.position += 1;
-            self.skip_digits();
-          }
-          b'0'..=b'9' => self.skip_digits(),
-          _ => return None,
-        }
-      }
-    }
-
-    let number = str::from_utf8(self.bytes.get(start..self.position)?)
-      .ok()?
-      .parse::<f64>()
-      .ok()?;
 
     (number as f32).is_finite().then_some(number)
   }
