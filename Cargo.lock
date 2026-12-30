@@ -1661,6 +1661,7 @@ dependencies = [
  "harfrust",
  "icu_casemap",
  "icu_locale_core",
+ "icu_normalizer",
  "icu_properties",
  "icu_segmenter",
  "js-sys",
@@ -1719,7 +1720,6 @@ version = "0.23.3"
 dependencies = [
  "criterion",
  "fdeflate",
- "icu_normalizer",
  "pdf-writer",
  "rustc-hash",
  "serde",

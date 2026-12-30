@@ -26,9 +26,6 @@ xmp-writer.workspace = true
 yoke.workspace = true
 zlib-rs.workspace = true
 
-[dependencies.icu_normalizer]
-workspace = true
-
 [dependencies.smallvec]
 workspace = true
 features = ["union", "const_new", "write"]
