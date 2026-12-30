@@ -1258,37 +1258,31 @@ mod tests {
   #[cfg(feature = "svg")]
   #[test]
   fn svg_intrinsic_distinguishes_viewbox_from_dimensions() {
-    fn intrinsic(svg: String) -> IntrinsicSizing {
-      let Ok(source) = svg.parse::<SvgSource>() else {
-        unreachable!("valid svg");
-      };
-      source.intrinsic_sizing()
+    for (attributes, width, height, ratio) in [
+      (r#"viewBox="0 0 128 128""#, None, None, 1.0),
+      (
+        r#"width="102" height="38""#,
+        Some(102.0),
+        Some(38.0),
+        102.0 / 38.0,
+      ),
+      // Percentages are not intrinsic; the ratio comes from the viewBox.
+      (
+        r#"width="100%" height="100%" viewBox="0 0 16 8""#,
+        None,
+        None,
+        2.0,
+      ),
+    ] {
+      let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" {attributes}/>"#);
+      let sizing = svg.parse::<SvgSource>().unwrap().intrinsic_sizing();
+
+      assert_eq!(
+        (sizing.width, sizing.height, sizing.ratio()),
+        (width, height, Some(ratio)),
+        "{attributes}"
+      );
     }
-    let ns = r#"xmlns="http://www.w3.org/2000/svg""#;
-
-    // viewBox only: aspect ratio, no intrinsic dimensions.
-    let only = intrinsic(format!(r#"<svg {ns} viewBox="0 0 128 128"/>"#));
-    assert_eq!(
-      (only.width, only.height, only.ratio()),
-      (None, None, Some(1.0))
-    );
-
-    // Absolute width/height: intrinsic dimensions.
-    let sized = intrinsic(format!(r#"<svg {ns} width="102" height="38"/>"#));
-    let ratio = Some(102.0 / 38.0);
-    assert_eq!(
-      (sized.width, sized.height, sized.ratio()),
-      (Some(102.0), Some(38.0), ratio)
-    );
-
-    // Percentage width/height are not intrinsic; the ratio comes from the viewBox.
-    let percentage = intrinsic(format!(
-      r#"<svg {ns} width="100%" height="100%" viewBox="0 0 16 8"/>"#
-    ));
-    assert_eq!(
-      (percentage.width, percentage.height, percentage.ratio()),
-      (None, None, Some(2.0))
-    );
   }
 
   #[cfg(feature = "png")]
@@ -1312,49 +1306,89 @@ mod tests {
     bytes
   }
 
+  /// An APNG of 4x4 with `frames` frames, whose data `write` writes.
   #[cfg(feature = "png")]
-  /// One 4x4 solid frame per `(color index, delay ms)` pair, as an APNG.
-  fn encoded_apng(frames: &[(usize, u32)]) -> Vec<u8> {
-    use png::{BitDepth, ColorType, Encoder};
-
+  fn apng(frames: u32, write: impl FnOnce(&mut png::Writer<&mut Vec<u8>>)) -> Vec<u8> {
     let mut bytes = Vec::new();
-    let mut encoder = Encoder::new(&mut bytes, 4, 4);
-    encoder.set_color(ColorType::Rgba);
-    encoder.set_depth(BitDepth::Eight);
-    encoder.set_animated(frames.len() as u32, 0).unwrap();
+    let mut encoder = png::Encoder::new(&mut bytes, 4, 4);
+
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder.set_animated(frames, 0).unwrap();
+    encoder.set_frame_delay(100, 1000).unwrap();
 
     let mut writer = encoder.write_header().unwrap();
-    for &(color, delay_ms) in frames {
-      writer
-        .set_frame_delay(delay_ms.try_into().unwrap(), 1000)
-        .unwrap();
-      writer
-        .write_image_data(&FRAME_COLORS[color].repeat(16))
-        .unwrap();
-    }
-    writer.finish().unwrap();
 
+    write(&mut writer);
+    writer.finish().unwrap();
     bytes
   }
 
+  /// One 4x4 solid frame per `(color index, delay ms)` pair, as an APNG.
   #[cfg(feature = "png")]
-  fn apng_source(frames: &[(usize, u32)]) -> AnimatedSource {
-    let Ok(ImageSource::Animated(animated)) = ImageSource::from_bytes(&encoded_apng(frames)) else {
-      unreachable!("valid apng");
+  fn encoded_apng(frames: &[(usize, u32)]) -> Vec<u8> {
+    apng(frames.len() as u32, |writer| {
+      for &(color, delay_ms) in frames {
+        writer
+          .set_frame_delay(delay_ms.try_into().unwrap(), 1000)
+          .unwrap();
+        writer
+          .write_image_data(&FRAME_COLORS[color].repeat(16))
+          .unwrap();
+      }
+    })
+  }
+
+  /// One 4x4 solid frame per `(color index, delay ms)` pair, in each animated format.
+  #[cfg(feature = "png")]
+  fn encoded_animations(frames: &[(usize, u32)]) -> Vec<(&'static str, Vec<u8>)> {
+    vec![
+      ("apng", encoded_apng(frames)),
+      #[cfg(feature = "gif")]
+      ("gif", encoded_gif(frames)),
+      #[cfg(feature = "webp")]
+      ("webp", encoded_animated_webp(frames)),
+    ]
+  }
+
+  #[cfg(any(feature = "png", feature = "gif"))]
+  fn animated(bytes: &[u8]) -> AnimatedSource {
+    let Ok(ImageSource::Animated(source)) = ImageSource::from_bytes(bytes) else {
+      panic!("expected an animation");
     };
-    animated
+    source
+  }
+
+  /// The frame `source` shows at `time_ms`, drawn `size` by `size`.
+  #[cfg(any(feature = "png", feature = "gif"))]
+  fn drawn(source: &AnimatedSource, time_ms: u64, size: u32) -> Arc<ImageBuffer> {
+    source
+      .sample(
+        time_ms,
+        size,
+        size,
+        ImageScalingAlgorithm::Auto,
+        None,
+        &crate::diagnostics::Warnings::empty(),
+      )
+      .0
   }
 
   #[cfg(feature = "png")]
   #[test]
-  fn apng_walks_its_frame_timeline() {
-    let apng = apng_source(&[(0, 100), (1, 100), (2, 100)]);
+  fn an_animation_walks_its_frame_timeline() {
+    for (format, bytes) in encoded_animations(&[(0, 100), (1, 100), (2, 100)]) {
+      let source = animated(&bytes);
 
-    assert_eq!(apng.dimensions(), (4, 4));
-    assert_eq!(apng.frame_at_time(0).pixel(2, 2), FRAME_COLORS[0]);
-    assert_eq!(apng.frame_at_time(150).pixel(2, 2), FRAME_COLORS[1]);
-    assert_eq!(apng.frame_at_time(250).pixel(2, 2), FRAME_COLORS[2]);
-    assert_eq!(apng.frame_at_time(350).pixel(2, 2), FRAME_COLORS[0]);
+      assert_eq!(source.dimensions(), (4, 4), "{format}");
+      for (time_ms, frame) in [(0, 0), (150, 1), (250, 2), (350, 0)] {
+        assert_eq!(
+          source.frame_at_time(time_ms).pixel(2, 2),
+          FRAME_COLORS[frame],
+          "{format} at {time_ms}"
+        );
+      }
+    }
   }
 
   #[cfg(feature = "png")]
@@ -1385,94 +1419,74 @@ mod tests {
 
   #[cfg(feature = "png")]
   #[test]
-  fn apng_frames_cover_the_draw_box() {
-    let apng = apng_source(&[(0, 100), (1, 100)]);
-    let smaller = apng
-      .sample(
-        150,
-        2,
-        2,
-        ImageScalingAlgorithm::Auto,
-        None,
-        &crate::diagnostics::Warnings::empty(),
-      )
-      .0;
+  fn a_frame_decodes_at_its_draw_size() {
+    for (format, bytes) in encoded_animations(&[(0, 100), (1, 100), (2, 100)]) {
+      let source = animated(&bytes);
 
-    assert_eq!((smaller.width(), smaller.height()), (2, 2));
-    assert_eq!(smaller.pixel(1, 1), FRAME_COLORS[1]);
+      for (time_ms, frame) in [(0, 0), (150, 1)] {
+        for size in [1, 2, 4] {
+          let drawn = drawn(&source, time_ms, size);
+
+          assert_eq!((drawn.width(), drawn.height()), (size, size), "{format}");
+          assert_eq!(
+            drawn.pixel(size - 1, size - 1),
+            FRAME_COLORS[frame],
+            "{format}"
+          );
+        }
+      }
+    }
   }
 
   #[cfg(feature = "png")]
   #[test]
-  fn apng_composites_a_blended_subframe() {
-    use png::{BitDepth, BlendOp, ColorType, DisposeOp, Encoder};
+  fn a_blended_subframe_composites_and_does_not_stand_alone() {
+    let source = animated(&apng(2, |writer| {
+      writer.set_dispose_op(png::DisposeOp::None).unwrap();
+      writer
+        .write_image_data(&FRAME_COLORS[0].repeat(16))
+        .unwrap();
+      writer.set_frame_dimension(2, 2).unwrap();
+      writer.set_blend_op(png::BlendOp::Over).unwrap();
+      writer
+        .write_image_data(&HALF_TRANSPARENT_BLUE.repeat(4))
+        .unwrap();
+    }));
 
-    let mut bytes = Vec::new();
-    let mut encoder = Encoder::new(&mut bytes, 4, 4);
-    encoder.set_color(ColorType::Rgba);
-    encoder.set_depth(BitDepth::Eight);
-    encoder.set_animated(2, 0).unwrap();
-
-    let mut writer = encoder.write_header().unwrap();
-    writer.set_frame_delay(100, 1000).unwrap();
-    writer.set_dispose_op(DisposeOp::None).unwrap();
-    writer
-      .write_image_data(&FRAME_COLORS[0].repeat(16))
-      .unwrap();
-
-    writer.set_frame_delay(100, 1000).unwrap();
-    writer.set_frame_dimension(2, 2).unwrap();
-    writer.set_frame_position(0, 0).unwrap();
-    writer.set_blend_op(BlendOp::Over).unwrap();
-    writer
-      .write_image_data(&HALF_TRANSPARENT_BLUE.repeat(4))
-      .unwrap();
-    writer.finish().unwrap();
-
-    let Ok(ImageSource::Animated(apng)) = ImageSource::from_bytes(&bytes) else {
-      unreachable!("valid apng");
-    };
-
-    assert_eq!(apng.frame_at_time(150).pixel(0, 0), [127, 0, 128, 255]);
-    assert_eq!(apng.frame_at_time(150).pixel(3, 3), FRAME_COLORS[0]);
+    assert_eq!(source.frame_at_time(150).pixel(0, 0), [127, 0, 128, 255]);
+    assert_eq!(source.frame_at_time(150).pixel(3, 3), FRAME_COLORS[0]);
+    assert!(!source.stands_alone(1));
   }
 
   #[cfg(feature = "png")]
   #[test]
   fn apng_disposal_only_changes_later_frames() {
-    use png::{BitDepth, ColorType, DisposeOp, Encoder};
+    use png::DisposeOp;
 
-    let mut bytes = Vec::new();
-    let mut encoder = Encoder::new(&mut bytes, 4, 4);
-    encoder.set_color(ColorType::Rgba);
-    encoder.set_depth(BitDepth::Eight);
-    encoder.set_animated(4, 0).unwrap();
-    let mut writer = encoder.write_header().unwrap();
-    writer.set_frame_delay(100, 1000).unwrap();
-    writer
-      .write_image_data(&FRAME_COLORS[0].repeat(16))
-      .unwrap();
-    writer.set_frame_dimension(1, 1).unwrap();
-    for (column, disposal) in [DisposeOp::Previous, DisposeOp::Background, DisposeOp::None]
-      .into_iter()
-      .enumerate()
-    {
-      writer.set_frame_position(column as u32, 0).unwrap();
-      writer.set_dispose_op(disposal).unwrap();
-      writer.write_image_data(&FRAME_COLORS[1]).unwrap();
-    }
-    writer.finish().unwrap();
+    let source = animated(&apng(4, |writer| {
+      writer
+        .write_image_data(&FRAME_COLORS[0].repeat(16))
+        .unwrap();
+      writer.set_frame_dimension(1, 1).unwrap();
+      for (column, disposal) in [DisposeOp::Previous, DisposeOp::Background, DisposeOp::None]
+        .into_iter()
+        .enumerate()
+      {
+        writer.set_frame_position(column as u32, 0).unwrap();
+        writer.set_dispose_op(disposal).unwrap();
+        writer.write_image_data(&FRAME_COLORS[1]).unwrap();
+      }
+    }));
 
-    let ImageSource::Animated(source) = ImageSource::from_bytes(&bytes).unwrap() else {
-      panic!("expected APNG");
-    };
     assert_eq!(source.frame_at_time(150).pixel(0, 0), FRAME_COLORS[1]);
     assert_eq!(source.frame_at_time(250).pixel(1, 0), FRAME_COLORS[1]);
+
     let last = source.frame_at_time(350);
-    assert_eq!(last.pixel(0, 0), FRAME_COLORS[0]);
-    assert_eq!(last.pixel(1, 0), [0; 4]);
-    assert_eq!(last.pixel(2, 0), FRAME_COLORS[1]);
-    assert_eq!(last.pixel(3, 0), FRAME_COLORS[0]);
+
+    assert_eq!(
+      [0, 1, 2, 3].map(|x| last.pixel(x, 0)),
+      [FRAME_COLORS[0], [0; 4], FRAME_COLORS[1], FRAME_COLORS[0]]
+    );
   }
 
   #[cfg(feature = "png")]
@@ -1502,9 +1516,7 @@ mod tests {
       .unwrap();
     writer.finish().unwrap();
 
-    let Ok(ImageSource::Animated(apng)) = ImageSource::from_bytes(&bytes) else {
-      unreachable!("valid apng");
-    };
+    let apng = animated(&bytes);
 
     assert_eq!(apng.frame_at_time(0).pixel(2, 2), FRAME_COLORS[0]);
     assert_eq!(apng.frame_at_time(150).pixel(2, 2), FRAME_COLORS[1]);
@@ -1515,13 +1527,7 @@ mod tests {
   #[test]
   fn animation_limits_cover_first_frame_timing_and_replay() {
     let frames = &[(0, 100), (1, 100), (2, 100)];
-    for data in [
-      encoded_apng(frames),
-      #[cfg(feature = "gif")]
-      encoded_gif(frames),
-      #[cfg(feature = "webp")]
-      encoded_animated_webp(frames),
-    ] {
+    for (_, data) in encoded_animations(frames) {
       for limits in [
         ImageLimits::builder().max_dimension(3).build(),
         ImageLimits::builder().max_pixels(15).build(),
@@ -1555,21 +1561,7 @@ mod tests {
   #[cfg(feature = "png")]
   #[test]
   fn seeking_a_frame_matches_replaying_to_it() {
-    let sources: Vec<(&str, Vec<u8>)> = vec![
-      #[cfg(feature = "gif")]
-      ("gif", encoded_gif(&[(0, 100), (1, 100), (2, 100)])),
-      ("apng", encoded_apng(&[(0, 100), (1, 100), (2, 100)])),
-      #[cfg(feature = "webp")]
-      (
-        "webp",
-        encoded_animated_webp(&[(0, 100), (1, 100), (2, 100)]),
-      ),
-    ];
-
-    for (format, bytes) in sources {
-      let Ok(ImageSource::Animated(_)) = ImageSource::from_bytes(&bytes) else {
-        unreachable!("valid {format}");
-      };
+    for (format, bytes) in encoded_animations(&[(0, 100), (1, 100), (2, 100)]) {
       let animated_format = AnimatedFormat::detect(&bytes).unwrap();
 
       for index in 1..3 {
@@ -1665,46 +1657,12 @@ mod tests {
     );
   }
 
-  #[cfg(feature = "png")]
-  #[test]
-  fn a_dependent_frame_declines_to_seek() {
-    use png::{BitDepth, BlendOp, ColorType, Encoder};
-
-    let mut bytes = Vec::new();
-    let mut encoder = Encoder::new(&mut bytes, 4, 4);
-    encoder.set_color(ColorType::Rgba);
-    encoder.set_depth(BitDepth::Eight);
-    encoder.set_animated(2, 0).unwrap();
-
-    let mut writer = encoder.write_header().unwrap();
-    writer.set_frame_delay(100, 1000).unwrap();
-    writer
-      .write_image_data(&FRAME_COLORS[0].repeat(16))
-      .unwrap();
-    writer.set_frame_delay(100, 1000).unwrap();
-    writer.set_frame_dimension(2, 2).unwrap();
-    writer.set_frame_position(0, 0).unwrap();
-    writer.set_blend_op(BlendOp::Over).unwrap();
-    writer.write_image_data(&FRAME_COLORS[1].repeat(4)).unwrap();
-    writer.finish().unwrap();
-
-    let Ok(ImageSource::Animated(apng)) = ImageSource::from_bytes(&bytes) else {
-      unreachable!("valid apng");
-    };
-
-    assert!(!apng.stands_alone(1));
-  }
-
   /// A full-canvas first frame and subframes that clear to the background, as most transparent
   /// GIFs are.
   #[cfg(feature = "gif")]
   #[test]
   fn a_frame_after_a_background_dispose_stands_alone() {
-    let bytes = encoded_gif(&[(0, 100), (1, 100), (2, 100)]);
-
-    let Ok(ImageSource::Animated(gif)) = ImageSource::from_bytes(&bytes) else {
-      unreachable!("valid gif");
-    };
+    let gif = animated(&encoded_gif(&[(0, 100), (1, 100), (2, 100)]));
 
     assert!(gif.stands_alone(2));
     assert_eq!(gif.frame_at_time(250).pixel(2, 2), FRAME_COLORS[2]);
@@ -1770,55 +1728,6 @@ mod tests {
   }
 
   #[cfg(feature = "webp")]
-  fn animated_webp_source(frames: &[(usize, u32)]) -> AnimatedSource {
-    let Ok(ImageSource::Animated(animated)) =
-      ImageSource::from_bytes(&encoded_animated_webp(frames))
-    else {
-      unreachable!("valid animated webp");
-    };
-    animated
-  }
-
-  #[cfg(feature = "gif")]
-  fn gif_source(frames: &[(usize, u32)]) -> AnimatedSource {
-    let Ok(ImageSource::Animated(animated)) = ImageSource::from_bytes(&encoded_gif(frames)) else {
-      unreachable!("valid gif");
-    };
-    animated
-  }
-
-  #[cfg(feature = "webp")]
-  #[test]
-  fn animated_webp_walks_its_frame_timeline() {
-    let webp = animated_webp_source(&[(0, 100), (1, 100), (2, 100)]);
-
-    assert_eq!(webp.dimensions(), (4, 4));
-    assert_eq!(webp.frame_at_time(0).pixel(2, 2), FRAME_COLORS[0]);
-    assert_eq!(webp.frame_at_time(150).pixel(2, 2), FRAME_COLORS[1]);
-    assert_eq!(webp.frame_at_time(250).pixel(2, 2), FRAME_COLORS[2]);
-    assert_eq!(webp.frame_at_time(350).pixel(2, 2), FRAME_COLORS[0]);
-  }
-
-  #[cfg(feature = "webp")]
-  #[test]
-  fn animated_webp_frames_cover_the_draw_box() {
-    let webp = animated_webp_source(&[(0, 100), (1, 100)]);
-    let smaller = webp
-      .sample(
-        150,
-        2,
-        2,
-        ImageScalingAlgorithm::Auto,
-        None,
-        &crate::diagnostics::Warnings::empty(),
-      )
-      .0;
-
-    assert_eq!((smaller.width(), smaller.height()), (2, 2));
-    assert_eq!(smaller.pixel(1, 1), FRAME_COLORS[1]);
-  }
-
-  #[cfg(feature = "webp")]
   #[test]
   fn animated_webp_decodes_as_a_still_first_frame() {
     let bytes = encoded_animated_webp(&[(0, 100), (1, 100)]);
@@ -1838,18 +1747,19 @@ mod tests {
 
   #[test]
   fn sniffs_common_formats() {
-    assert_eq!(
-      sniff_mime(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]),
-      "image/png"
-    );
-    assert_eq!(sniff_mime(&[0xFF, 0xD8, 0xFF, 0xE0]), "image/jpeg");
-    assert_eq!(sniff_mime(b"GIF89a"), "image/gif");
-    assert_eq!(sniff_mime(br#"<svg xmlns="...">"#), "image/svg+xml");
-    assert_eq!(sniff_mime(b"\0\0"), "application/octet-stream");
-    assert_eq!(
-      sniff_mime(br#"<?xml version="1.0"?><rss/>"#),
-      "application/octet-stream"
-    );
+    for (bytes, mime) in [
+      (&b"\x89PNG\r\n\x1a\n"[..], "image/png"),
+      (b"\xFF\xD8\xFF\xE0", "image/jpeg"),
+      (b"GIF89a", "image/gif"),
+      (br#"<svg xmlns="...">"#, "image/svg+xml"),
+      (b"\0\0", "application/octet-stream"),
+      (
+        br#"<?xml version="1.0"?><rss/>"#,
+        "application/octet-stream",
+      ),
+    ] {
+      assert_eq!(sniff_mime(bytes), mime);
+    }
   }
 
   #[test]
@@ -2073,20 +1983,10 @@ mod tests {
   #[cfg(feature = "svg")]
   #[test]
   fn svg_embedded_source_injects_the_host_color_it_reads() -> Result<(), ImageError> {
-    let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><rect width="4" height="4" fill="currentColor"/></svg>"#;
-    let source: SvgSource = svg.parse()?;
+    const RED: Option<&str> = Some(r#"<svg color="rgb(255, 0, 0)""#);
+    const READS: &str = r#"<rect width="4" height="4" fill="currentColor"/>"#;
     let image = BoxStyle::with_current_color(Color([255, 0, 0, 255]).into());
     let red = image.for_svg_element();
-    let small = Size::new(4.0, 4.0);
-
-    let injected = source.embedded_source(&red, small);
-    assert!(injected.starts_with(r#"<svg color="rgb(255, 0, 0)""#));
-    // An image reads nothing of its host.
-    assert!(matches!(
-      source.embedded_source(&image, small),
-      Cow::Borrowed(_)
-    ));
-
     // A host color outside sRGB keeps its full value, which a `color-mix()` in the document reads.
     let wide_gamut = BoxStyle::with_current_color(AbsoluteColor::from_color_space(
       ColorSpace::Srgb,
@@ -2094,53 +1994,51 @@ mod tests {
       Some(1.0),
     ))
     .for_svg_element();
+    let media = r#"<style>rect { fill: red } @media (min-width: 8px) { rect { fill: currentColor } }</style><rect width="4" height="4"/>"#;
 
-    assert!(
-      source
-        .embedded_source(&wide_gamut, small)
-        .starts_with(r#"<svg color="color(srgb 2 0 0)""#)
-    );
+    for (host, attributes, body, size, injected) in [
+      (&red, "", READS, 4.0, RED),
+      // An image reads nothing of its host.
+      (&image, "", READS, 4.0, None),
+      (
+        &wide_gamut,
+        "",
+        READS,
+        4.0,
+        Some(r#"<svg color="color(srgb 2 0 0)""#),
+      ),
+      // A stylesheet that escapes the keyword still takes the host color.
+      (
+        &red,
+        "",
+        r#"<style>rect { fill: currentcol\6f r }</style><rect width="4" height="4"/>"#,
+        4.0,
+        RED,
+      ),
+      (&red, r##" color="#00ff00""##, READS, 4.0, None),
+      // A document that reads no color keeps its markup, so `svg[color]` still does not match.
+      (
+        &red,
+        "",
+        r#"<style>svg[color] rect { fill: blue }</style><rect width="4" height="4" fill="red"/>"#,
+        4.0,
+        None,
+      ),
+      // A media query reads the viewport the image is drawn at, not its own canvas.
+      (&red, "", media, 4.0, None),
+      (&red, "", media, 16.0, RED),
+    ] {
+      let svg = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"{attributes}>{body}</svg>"#
+      );
+      let source: SvgSource = svg.parse()?;
+      let embedded = source.embedded_source(host, Size::new(size, size));
 
-    // A stylesheet that escapes the keyword still takes the host color.
-    let escaped = r#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><style>rect { fill: currentcol\6f r }</style><rect width="4" height="4"/></svg>"#;
-    let source: SvgSource = escaped.parse()?;
-
-    assert!(
-      source
-        .embedded_source(&red, small)
-        .starts_with(r#"<svg color="rgb(255, 0, 0)""#)
-    );
-
-    let own = r##"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4" color="#00ff00"><rect width="4" height="4" fill="currentColor"/></svg>"##;
-    let source: SvgSource = own.parse()?;
-
-    assert!(matches!(
-      source.embedded_source(&red, small),
-      Cow::Borrowed(_)
-    ));
-
-    // A document that reads no color keeps its markup, so `svg[color]` still does not match.
-    let selected = r#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><style>svg[color] rect { fill: blue }</style><rect width="4" height="4" fill="red"/></svg>"#;
-    let source: SvgSource = selected.parse()?;
-
-    assert!(matches!(
-      source.embedded_source(&red, small),
-      Cow::Borrowed(_)
-    ));
-
-    // A media query reads the viewport the image is drawn at, not its own canvas.
-    let wide = r#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><style>rect { fill: red } @media (min-width: 8px) { rect { fill: currentColor } }</style><rect width="4" height="4"/></svg>"#;
-    let source: SvgSource = wide.parse()?;
-
-    assert!(matches!(
-      source.embedded_source(&red, small),
-      Cow::Borrowed(_)
-    ));
-    assert!(
-      source
-        .embedded_source(&red, Size::new(16.0, 16.0))
-        .starts_with(r#"<svg color="rgb(255, 0, 0)""#)
-    );
+      match injected {
+        Some(start) => assert!(embedded.starts_with(start), "{embedded}"),
+        None => assert_matches!(embedded, Cow::Borrowed(_), "{svg}"),
+      }
+    }
     Ok(())
   }
 
@@ -2157,55 +2055,25 @@ mod tests {
   }
 
   #[test]
-  fn bitmap_renders_sampled() -> Result<(), ImageError> {
-    let bitmap = [[12, 34, 56, 200], [78, 90, 12, 255], [0; 4], [0; 4]].concat();
-    let buffer = ImageBuffer::from_rgba_bytes(bitmap, 2, 2).unwrap();
-    let image = ImageSource::from(buffer);
-
-    let rendered = image.render_for_layout(
-      2,
-      2,
-      ImageScalingAlgorithm::Auto,
-      0,
-      &BoxStyle::with_current_color(Color::black().into()),
-    )?;
-
-    assert!(matches!(rendered, RenderedImage::Sampled { .. }));
-    Ok(())
-  }
-
-  #[test]
-  fn bitmap_render_for_layout_keeps_sampling_parameters() -> Result<(), ImageError> {
-    let bitmap = [
-      [255, 0, 0, 255],
-      [0, 255, 0, 255],
-      [0, 0, 255, 255],
-      [255, 255, 255, 255],
-    ]
-    .concat();
-    let buffer = ImageBuffer::from_rgba_bytes(bitmap, 2, 2).unwrap();
-    let image = ImageSource::from(buffer);
-
-    let rendered = image.render_for_layout(
+  fn a_bitmap_draws_sampled_with_its_parameters() -> Result<(), ImageError> {
+    let buffer = ImageBuffer::from_rgba_bytes([12, 34, 56, 200].repeat(4), 2, 2).unwrap();
+    let rendered = ImageSource::from(buffer).render_for_layout(
       4,
       4,
       ImageScalingAlgorithm::Pixelated,
       0,
       &BoxStyle::with_current_color(Color::black().into()),
     )?;
-    let RenderedImage::Sampled {
-      width,
-      height,
-      algorithm: algo,
-      ..
-    } = rendered
-    else {
-      return Ok(());
-    };
 
-    assert_eq!(width, 4);
-    assert_eq!(height, 4);
-    assert_matches!(algo, ImageScalingAlgorithm::Pixelated);
+    assert_matches!(
+      rendered,
+      RenderedImage::Sampled {
+        width: 4,
+        height: 4,
+        algorithm: ImageScalingAlgorithm::Pixelated,
+        ..
+      }
+    );
     Ok(())
   }
 
@@ -2282,94 +2150,32 @@ mod tests {
     }
   }
 
+  /// A frame without a delay shows for 1ms.
   #[cfg(feature = "gif")]
   #[test]
   fn gif_source_frame_selection_follows_frame_durations() {
-    let gif = gif_source(&[(0, 10), (1, 20), (2, 30)]);
-    let samples = [
-      (0, 0),
-      (9, 0),
-      (10, 1),
-      (29, 1),
-      (30, 2),
-      (59, 2),
-      (60, 0),
-      (75, 1),
-    ];
+    for (frames, samples) in [
+      (
+        &[(0, 10), (1, 20), (2, 30)][..],
+        &[
+          (0, 0),
+          (9, 0),
+          (10, 1),
+          (29, 1),
+          (30, 2),
+          (59, 2),
+          (60, 0),
+          (75, 1),
+        ][..],
+      ),
+      (&[(0, 0), (1, 0)], &[(0, 0), (1, 1), (2, 0)]),
+    ] {
+      let gif = animated(&encoded_gif(frames));
 
-    for (time_ms, frame) in samples {
-      assert_eq!(gif.frame_at_time(time_ms).pixel(2, 2), FRAME_COLORS[frame]);
+      for &(time_ms, frame) in samples {
+        assert_eq!(gif.frame_at_time(time_ms).pixel(2, 2), FRAME_COLORS[frame]);
+      }
     }
-  }
-
-  #[cfg(feature = "gif")]
-  #[test]
-  fn gif_source_zero_delay_clamps_to_one_ms() {
-    let gif = gif_source(&[(0, 0), (1, 0)]);
-
-    assert_eq!(gif.frame_at_time(0).pixel(2, 2), FRAME_COLORS[0]);
-    assert_eq!(gif.frame_at_time(1).pixel(2, 2), FRAME_COLORS[1]);
-    assert_eq!(gif.frame_at_time(2).pixel(2, 2), FRAME_COLORS[0]);
-  }
-
-  #[cfg(feature = "gif")]
-  #[test]
-  fn gif_later_frame_decodes_at_draw_size() {
-    let gif = gif_source(&[(0, 10), (1, 10), (2, 10)]);
-
-    let scaled = gif
-      .sample(
-        15,
-        2,
-        2,
-        ImageScalingAlgorithm::Auto,
-        None,
-        &crate::diagnostics::Warnings::empty(),
-      )
-      .0;
-    assert_eq!((scaled.width(), scaled.height()), (2, 2));
-
-    let smaller = gif
-      .sample(
-        15,
-        1,
-        1,
-        ImageScalingAlgorithm::Auto,
-        None,
-        &crate::diagnostics::Warnings::empty(),
-      )
-      .0;
-    assert_eq!((smaller.width(), smaller.height()), (1, 1));
-
-    let larger = gif
-      .sample(
-        15,
-        4,
-        4,
-        ImageScalingAlgorithm::Auto,
-        None,
-        &crate::diagnostics::Warnings::empty(),
-      )
-      .0;
-    assert_eq!((larger.width(), larger.height()), (4, 4));
-  }
-
-  #[cfg(feature = "gif")]
-  #[test]
-  fn first_frame_covers_the_draw_box() {
-    let gif = gif_source(&[(0, 10), (1, 10)]);
-
-    let first = gif
-      .sample(
-        0,
-        2,
-        2,
-        ImageScalingAlgorithm::Auto,
-        None,
-        &crate::diagnostics::Warnings::empty(),
-      )
-      .0;
-    assert_eq!((first.width(), first.height()), (2, 2));
   }
 
   #[cfg(feature = "gif")]
@@ -2377,29 +2183,8 @@ mod tests {
   fn gif_scaled_frame_matches_resized_native() {
     use crate::resources::image_resampler::resample_premultiplied;
 
-    let source = gif_source(&[(0, 10), (1, 10)]);
-    let (width, height) = source.dimensions();
-    let native = source
-      .sample(
-        15,
-        width,
-        height,
-        ImageScalingAlgorithm::Auto,
-        None,
-        &crate::diagnostics::Warnings::empty(),
-      )
-      .0;
-    let scaled = gif_source(&[(0, 10), (1, 10)])
-      .sample(
-        15,
-        2,
-        2,
-        ImageScalingAlgorithm::Auto,
-        None,
-        &crate::diagnostics::Warnings::empty(),
-      )
-      .0;
-
+    let gif = || animated(&encoded_gif(&[(0, 10), (1, 10)]));
+    let native = drawn(&gif(), 15, 4);
     let expected = resample_premultiplied(
       native.data(),
       (native.width(), native.height()),
@@ -2407,13 +2192,7 @@ mod tests {
       ImageScalingAlgorithm::Auto,
     )
     .unwrap();
-    assert_eq!(scaled.data(), expected.data());
-  }
 
-  #[cfg(feature = "gif")]
-  #[test]
-  fn gif_dimensions_come_from_header() {
-    let gif = gif_source(&[(0, 10), (1, 10)]);
-    assert_eq!(gif.dimensions(), (4, 4));
+    assert_eq!(drawn(&gif(), 15, 2).data(), expected.data());
   }
 }
