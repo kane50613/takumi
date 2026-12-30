@@ -1641,7 +1641,6 @@ dependencies = [
  "clap_complete",
  "cssparser",
  "encoding_rs",
- "indexmap",
  "libc",
  "log",
  "serde_json",
@@ -1718,11 +1717,9 @@ dependencies = [
 name = "takumi-pdf"
 version = "0.23.3"
 dependencies = [
- "bumpalo",
  "criterion",
  "fdeflate",
  "icu_normalizer",
- "indexmap",
  "pdf-writer",
  "rustc-hash",
  "serde",
