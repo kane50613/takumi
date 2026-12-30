@@ -6,9 +6,9 @@ mod style_resolver;
 #[cfg(test)]
 mod tests;
 
-use std::rc::Rc;
 #[cfg(feature = "fragmentation")]
-use std::{mem::take, num::NonZeroUsize};
+use std::num::NonZeroUsize;
+use std::rc::Rc;
 
 use rustc_hash::FxHashMap;
 
@@ -85,6 +85,8 @@ pub(crate) struct LayoutInput<'r> {
   pub(crate) cache: LayoutCache,
   /// What a grid keeps across its layouts, as Blink's `LayoutGrid`.
   pub(crate) layout_grid: Option<Box<GridCache>>,
+  #[cfg(feature = "fragmentation")]
+  measured: bool,
   /// The pages laid out when its last fragment was placed, none while it has fragments to come
   /// or when the layout does not release.
   #[cfg(feature = "fragmentation")]
@@ -169,12 +171,9 @@ impl LayoutTree<'_> {
 
   /// Drops the measures and inline items of the noted boxes that layout neither placed nor runs.
   fn release_unplaced(&mut self) {
-    let mut measured = take(&mut self.measured);
-
-    measured.sort_unstable();
-    measured.dedup();
-    for node in measured {
+    for node in self.measured.drain(..) {
       let state = &mut self.nodes[usize::from(node)];
+      state.measured = false;
 
       if !self.results.node(node).fragments.is_empty() || self.running.contains(&node) {
         continue;
@@ -189,11 +188,15 @@ impl LayoutTree<'_> {
   /// Notes that `node` measured or prepared its inline items.
   pub(crate) fn note_measured(&mut self, node: BoxId) {
     if self.releases.is_some() {
-      self.measured.push(node);
+      let state = self.node_state_mut(node);
+      if !state.measured {
+        state.measured = true;
+        self.measured.push(node);
+      }
     }
   }
 
-  /// Runs `release_unplaced` once a batch of boxes is noted, as one page can measure a whole table.
+  /// Runs `release_unplaced` once a batch of distinct boxes is noted, as one page can measure a whole table.
   pub(crate) fn release_unplaced_batch(&mut self) {
     const BATCH: usize = 4096;
 

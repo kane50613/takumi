@@ -77,7 +77,7 @@ impl<'r> LayoutTree<'r> {
     if self.at_depth_limit() {
       return Rc::new(LayoutResult::new(LogicalSize::default()));
     }
-    if let Some(result) = self.node_state(node).cache.get(space, input) {
+    if let Some(result) = self.node_state_mut(node).cache.get(space, input) {
       return result;
     }
     self.running.push(node);
@@ -320,7 +320,7 @@ impl<'r> LayoutTree<'r> {
   ) -> MinMaxSizesResult {
     let key = (MinMaxKey::of(space), size_type);
 
-    if let Some(sizes) = self.node_state(node).cache.min_max_sizes(&key) {
+    if let Some(sizes) = self.node_state_mut(node).cache.min_max_sizes(&key) {
       return sizes;
     }
 

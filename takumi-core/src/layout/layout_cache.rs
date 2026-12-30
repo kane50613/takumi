@@ -6,6 +6,8 @@
 
 use std::rc::Rc;
 
+use smallvec::SmallVec;
+
 use crate::{
   layout::{
     constraint_space::{CacheSlot, ConstraintSpace},
@@ -29,8 +31,8 @@ pub(crate) struct LayoutCache {
 
 #[derive(Default)]
 struct CacheEntries {
-  layout: Option<(ConstraintSpace, KeptBreakToken, Rc<LayoutResult>)>,
-  measures: Vec<(ConstraintSpace, Rc<LayoutResult>)>,
+  resume: KeptBreakToken,
+  candidates: SmallVec<[(ConstraintSpace, Rc<LayoutResult>); 1]>,
   min_max_sizes: Vec<((MinMaxKey, SizeType), MinMaxSizesResult)>,
 }
 
@@ -57,13 +59,16 @@ impl MinMaxKey {
 }
 
 impl LayoutCache {
-  const MEASURES: usize = 8;
+  // Each list keeps eight entries, least recently used first.
+  const CAPACITY: usize = 8;
 
-  /// The layout for `space` resumed as `input` says: the last layout of that fragment from the
-  /// same break token, which serves a measure too, or a measure of a fresh layout.
+  /// A full layout can answer a measure. Only a full layout has children ready for paint.
+  /// Sizes, percentages, offsets, floats and fragmentation must agree before reusing the
+  /// fragment, including its baselines, overflow, exclusions and outgoing break token.
+  /// Warnings and the depth flag belong to this tree and survive a cache hit.
   #[inline(never)]
   pub(super) fn get(
-    &self,
+    &mut self,
     space: &ConstraintSpace,
     input: &FragmentationLayoutInput,
   ) -> Option<Rc<LayoutResult>> {
@@ -72,22 +77,17 @@ impl LayoutCache {
     if !input.is_cacheable() {
       return None;
     }
-    let entries = self.entries.as_deref()?;
-    if let Some((cached, break_token, result)) = &entries.layout
-      && input.resumes_at(break_token)
-      && cached.lays_out_like(space)
-    {
-      return Some(Rc::clone(result));
-    }
-    if space.cache_slot == CacheSlot::Layout || !input.is_fresh() {
-      return None;
-    }
-
-    entries
-      .measures
+    let entries = self.entries.as_deref_mut()?;
+    let same_fragment = input.resumes_at(&entries.resume);
+    let candidates = &mut entries.candidates;
+    let index = candidates
       .iter()
-      .find(|(cached, _)| cached == space)
-      .map(|(_, result)| Rc::clone(result))
+      .rposition(|(cached, _)| match cached.cache_slot {
+        CacheSlot::Layout => same_fragment && cached.lays_out_like(space),
+        CacheSlot::Measure => input.is_fresh() && cached == space,
+      })?;
+    candidates[index..].rotate_left(1);
+    Some(Rc::clone(&candidates.last()?.1))
   }
 
   #[inline(never)]
@@ -100,21 +100,20 @@ impl LayoutCache {
     if !input.is_cacheable() {
       return;
     }
-    if space.cache_slot == CacheSlot::Layout {
-      self.entries.get_or_insert_default().layout =
-        Some((space.clone(), input.kept_break_token(), Rc::clone(result)));
+    if space.cache_slot == CacheSlot::Measure && !input.is_fresh() {
       return;
     }
-    if !input.is_fresh() {
-      return;
+    let entries = self.entries.get_or_insert_default();
+    let candidates = &mut entries.candidates;
+    // A new fragment replaces all layouts of the previous one. Measures always start afresh.
+    if space.cache_slot == CacheSlot::Layout && !input.resumes_at(&entries.resume) {
+      candidates.retain(|(cached, _)| cached.cache_slot == CacheSlot::Measure);
+      entries.resume = input.kept_break_token();
     }
-
-    let measures = &mut self.entries.get_or_insert_default().measures;
-
-    if measures.len() == Self::MEASURES {
-      measures.remove(0);
+    if candidates.len() == Self::CAPACITY {
+      candidates.remove(0);
     }
-    push_tight(measures, (space.clone(), Rc::clone(result)));
+    candidates.push((space.clone(), Rc::clone(result)));
   }
 
   /// The measures kept from a space that differs from `space` only in its sizes, the latest first.
@@ -126,7 +125,7 @@ impl LayoutCache {
       .entries
       .as_deref()
       .into_iter()
-      .flat_map(|entries| entries.measures.iter().rev())
+      .flat_map(|entries| entries.candidates.iter().rev())
       .filter(|(cached, _)| cached.differs_only_in_size(space))
       .cloned()
       .collect()
@@ -137,26 +136,24 @@ impl LayoutCache {
     key: (MinMaxKey, SizeType),
     sizes: MinMaxSizesResult,
   ) {
-    push_tight(
-      &mut self.entries.get_or_insert_default().min_max_sizes,
-      (key, sizes),
-    );
+    let entries = &mut self.entries.get_or_insert_default().min_max_sizes;
+    if entries.len() == Self::CAPACITY {
+      entries.remove(0);
+    }
+    push_tight(entries, (key, sizes));
   }
 
-  pub(super) fn min_max_sizes(&self, key: &(MinMaxKey, SizeType)) -> Option<MinMaxSizesResult> {
+  pub(super) fn min_max_sizes(&mut self, key: &(MinMaxKey, SizeType)) -> Option<MinMaxSizesResult> {
     #[cfg(all(feature = "fragmentation", debug_assertions))]
     debug_assert!(
       !self.released,
       "the intrinsic sizes of a box were read after it ended and they were released"
     );
 
-    self
-      .entries
-      .as_deref()?
-      .min_max_sizes
-      .iter()
-      .find(|(cached, _)| cached == key)
-      .map(|&(_, sizes)| sizes)
+    let entries = &mut self.entries.as_deref_mut()?.min_max_sizes;
+    let index = entries.iter().rposition(|(cached, _)| cached == key)?;
+    entries[index..].rotate_left(1);
+    Some(entries.last()?.1)
   }
 }
 
@@ -170,10 +167,12 @@ impl LayoutCache {
   /// Whether the box keeps a measure.
   #[cfg(test)]
   pub(crate) fn has_measures(&self) -> bool {
-    self
-      .entries
-      .as_deref()
-      .is_some_and(|entries| !entries.measures.is_empty())
+    self.entries.as_deref().is_some_and(|entries| {
+      entries
+        .candidates
+        .iter()
+        .any(|(space, _)| space.cache_slot == CacheSlot::Measure)
+    })
   }
 
   /// Drops the measures and intrinsic sizes, which the box computes again when asked.
@@ -182,10 +181,13 @@ impl LayoutCache {
       return;
     };
 
-    if entries.layout.is_none() {
+    entries
+      .candidates
+      .retain(|(space, _)| space.cache_slot == CacheSlot::Layout);
+    if entries.candidates.is_empty() {
       self.entries = None;
     } else {
-      entries.measures = Vec::new();
+      entries.candidates.shrink_to_fit();
       entries.min_max_sizes = Vec::new();
     }
   }
