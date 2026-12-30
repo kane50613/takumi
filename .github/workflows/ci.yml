@@ -51,6 +51,8 @@ jobs:
         run: bun docs/scripts/translations.ts
 
   clippy:
+    if: ${{ !contains(fromJSON(needs.docs-changed.outputs.skip), 'clippy') }}
+    needs: docs-changed
     name: Clippy
     runs-on: ubuntu-latest
 
@@ -91,6 +93,8 @@ jobs:
         run: cargo clippy --locked -p takumi-pdf --all-targets --no-default-features --features images -- -D warnings
 
   check-crates:
+    if: ${{ !contains(fromJSON(needs.docs-changed.outputs.skip), 'check-crates') }}
+    needs: docs-changed
     name: Check crates
     runs-on: ubuntu-latest
 
@@ -137,6 +141,8 @@ jobs:
         run: cargo publish --locked --dry-run --workspace
 
   test-rust:
+    if: ${{ !contains(fromJSON(needs.docs-changed.outputs.skip), 'test-rust') }}
+    needs: docs-changed
     name: Rust Test
     runs-on: ubuntu-latest
 
@@ -302,7 +308,7 @@ jobs:
           if-no-files-found: error
 
   build-and-test-napi:
-    needs: build-helpers
+    needs: [build-helpers, docs-changed]
     strategy:
       matrix:
         settings:
@@ -328,7 +334,24 @@ jobs:
       - name: Setup Bun
         uses: ./.github/actions/setup-bun
 
+      # A release always builds from source. Only a PR with unchanged Rust inputs can reuse its base.
+      - &restore-bindings
+        name: Restore the base bindings
+        id: bindings
+        if: github.event_name == 'pull_request' && needs.docs-changed.outputs.rust == 'false'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: bindings-${{ github.job }}-${{ github.event.pull_request.base.sha }}
+          path: &binding-files |
+            takumi-napi/core.*.node
+            takumi-napi/index.js
+            takumi-napi/index.d.ts
+            takumi-wasm/pkg
+            takumi-pdf-js/pkg
+            takumi-paint/pkg
+
       - name: Setup Rust
+        if: steps.bindings.outputs.cache-hit != 'true'
         uses: ./.github/actions/setup-rust
         with:
           toolchain: nightly-2026-12-25
@@ -338,7 +361,7 @@ jobs:
           build-std: true
 
       - name: Install cargo-zigbuild
-        if: ${{ contains(matrix.settings.build, ' -x') }}
+        if: steps.bindings.outputs.cache-hit != 'true' && contains(matrix.settings.build, ' -x')
         run: pip install cargo-zigbuild==0.24.1 ziglang==0.17.1
 
       - name: Download helpers artifact
@@ -351,6 +374,7 @@ jobs:
         run: bun install --frozen-lockfile --filter ./takumi-napi
 
       - name: Build
+        if: steps.bindings.outputs.cache-hit != 'true'
         working-directory: takumi-napi
         env: &napi-env
           CARGO_UNSTABLE_BUILD_STD: std
@@ -363,6 +387,11 @@ jobs:
           # call needs cleanup code for the drops around it.
           RUSTFLAGS: -Zunstable-options -Zlocation-detail=none -Zpanic-in-drop=abort
         run: ${{ matrix.settings.build }} -- --locked && bun build:js
+
+      - name: Build JavaScript against the base binding
+        if: steps.bindings.outputs.cache-hit == 'true'
+        working-directory: takumi-napi
+        run: bun build:js
 
       - name: Report binary size
         if: matrix.settings.target == 'x86_64-unknown-linux-gnu'
@@ -398,11 +427,19 @@ jobs:
           docker run --rm -v $PWD:/workspace -w /workspace/takumi-napi \
             oven/bun:alpine bun test
 
+      - &save-bindings
+        name: Save bindings for pull requests
+        if: github.event_name == 'push' && github.job != 'build-napi-platforms'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: bindings-${{ github.job }}-${{ github.sha }}
+          path: *binding-files
+
   # The targets nothing else in the pipeline reads; they take longer than every other job
   # put together, so only the release branches build them, right before they publish.
   build-napi-platforms:
     if: github.event_name != 'pull_request'
-    needs: build-helpers
+    needs: [build-helpers, docs-changed]
     strategy:
       fail-fast: false
       matrix:
@@ -756,6 +793,8 @@ jobs:
 
   # Outside Pass Test: the suite takes over 20 minutes, so it reports without blocking a merge.
   test-wpt:
+    if: ${{ !contains(fromJSON(needs.docs-changed.outputs.skip), 'test-wpt') }}
+    needs: docs-changed
     name: WPT reftests
     runs-on: ubuntu-latest
 
@@ -828,9 +867,10 @@ jobs:
           if-no-files-found: ignore
 
   test-js:
+    if: ${{ !contains(fromJSON(needs.docs-changed.outputs.skip), 'test-js') }}
     name: Test takumi-js
     runs-on: ubuntu-slim
-    needs: [build-helpers, build-js, build-and-test-napi, build-wasm]
+    needs: [build-helpers, build-js, build-and-test-napi, build-wasm, docs-changed]
     steps:
       - &checkout-js
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -927,9 +967,10 @@ jobs:
         run: bun run test
 
   test-bundlers:
+    if: ${{ !contains(fromJSON(needs.docs-changed.outputs.skip), 'test-bundlers') }}
     name: Test takumi-js through real bundlers
     runs-on: ubuntu-latest
-    needs: [build-helpers, build-js, build-and-test-napi, build-wasm]
+    needs: [build-helpers, build-js, build-and-test-napi, build-wasm, docs-changed]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -980,9 +1021,10 @@ jobs:
         run: bun run test
 
   test-pdf-bundlers:
+    if: ${{ !contains(fromJSON(needs.docs-changed.outputs.skip), 'test-pdf-bundlers') }}
     name: Test takumi-pdf through real frameworks
     runs-on: ubuntu-latest
-    needs: [build-helpers, build-and-test-napi, build-pdf-wasm]
+    needs: [build-helpers, build-and-test-napi, build-pdf-wasm, docs-changed]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1064,10 +1106,12 @@ jobs:
           if-no-files-found: error
 
   check-packaging:
+    if: ${{ !contains(fromJSON(needs.docs-changed.outputs.skip), 'check-packaging') }}
     name: Check packaging (attw + publint + types)
     runs-on: ubuntu-latest
     needs:
       [
+        docs-changed,
         build-helpers,
         build-js,
         build-and-test-napi,
@@ -1163,6 +1207,7 @@ jobs:
         run: bun run typecheck:published
 
   build-wasm:
+    needs: docs-changed
     name: Build @takumi-rs/wasm
     runs-on: ubuntu-latest
     permissions:
@@ -1179,7 +1224,10 @@ jobs:
       - name: Setup Bun
         uses: ./.github/actions/setup-bun
 
+      - *restore-bindings
+
       - name: Setup Rust
+        if: steps.bindings.outputs.cache-hit != 'true'
         uses: ./.github/actions/setup-rust
         with:
           # pinned to match build-and-test-napi (see comment there)
@@ -1191,15 +1239,18 @@ jobs:
           binstall: twiggy@0.8.0
 
       - name: Install wasm-pack
+        if: steps.bindings.outputs.cache-hit != 'true'
         uses: ./.github/actions/setup-wasm-pack
 
       - name: Install binaryen
+        if: steps.bindings.outputs.cache-hit != 'true'
         uses: ./.github/actions/setup-binaryen
 
       - name: Install dependencies
         run: bun install --frozen-lockfile --filter ./takumi-wasm
 
       - name: Build WASM
+        if: steps.bindings.outputs.cache-hit != 'true'
         working-directory: takumi-wasm
         env:
           CARGO_UNSTABLE_BUILD_STD: std,panic_abort
@@ -1209,6 +1260,18 @@ jobs:
           RUSTFLAGS: -Zunstable-options -Zfmt-debug=none -Zmir-opt-level=1 -Cpanic=immediate-abort -Ctarget-feature=+simd128
           WASM_NAMES_OUT: pkg/takumi_wasm_names.wasm
         run: bun run build
+
+      - name: Build JavaScript against the base binding
+        if: steps.bindings.outputs.cache-hit == 'true'
+        working-directory: takumi-wasm
+        run: bun build:js
+
+      - &install-twiggy
+        name: Install twiggy
+        if: steps.bindings.outputs.cache-hit == 'true'
+        uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
+        with:
+          tool: twiggy@0.8.0
 
       - name: Attribute wasm size to crates
         working-directory: takumi-wasm
@@ -1245,10 +1308,12 @@ jobs:
             takumi-wasm/dist
           if-no-files-found: error
 
+      - *save-bindings
+
   build-pdf-wasm:
     name: Build takumi-pdf
     runs-on: ubuntu-latest
-    needs: build-helpers
+    needs: [build-helpers, docs-changed]
     permissions:
       contents: read
       # To read the base branch's takumi-pdf artifact.
@@ -1263,7 +1328,10 @@ jobs:
       - name: Setup Bun
         uses: ./.github/actions/setup-bun
 
+      - *restore-bindings
+
       - name: Setup Rust
+        if: steps.bindings.outputs.cache-hit != 'true'
         uses: ./.github/actions/setup-rust
         with:
           # pinned to match build-and-test-napi (see comment there)
@@ -1275,9 +1343,11 @@ jobs:
           binstall: twiggy@0.8.0
 
       - name: Install wasm-pack
+        if: steps.bindings.outputs.cache-hit != 'true'
         uses: ./.github/actions/setup-wasm-pack
 
       - name: Install binaryen
+        if: steps.bindings.outputs.cache-hit != 'true'
         uses: ./.github/actions/setup-binaryen
 
       - name: Download helpers artifact
@@ -1290,6 +1360,7 @@ jobs:
         run: bun install --frozen-lockfile --filter ./takumi-pdf-js
 
       - name: Build takumi-pdf
+        if: steps.bindings.outputs.cache-hit != 'true'
         working-directory: takumi-pdf-js
         env:
           CARGO_UNSTABLE_BUILD_STD: std,panic_abort
@@ -1299,6 +1370,13 @@ jobs:
           RUSTFLAGS: -Zunstable-options -Zfmt-debug=none -Zmir-opt-level=1 -Cpanic=immediate-abort -Ctarget-feature=+simd128
           WASM_NAMES_OUT: pkg/takumi_pdf_wasm_names.wasm
         run: bun run build
+
+      - name: Build JavaScript against the base binding
+        if: steps.bindings.outputs.cache-hit == 'true'
+        working-directory: takumi-pdf-js
+        run: bun build:js
+
+      - *install-twiggy
 
       - name: Attribute wasm size to crates
         working-directory: takumi-pdf-js
@@ -1340,11 +1418,14 @@ jobs:
             takumi-pdf-js/dist
           if-no-files-found: error
 
+      - *save-bindings
+
   # The build-pdf-wasm job tests takumi-pdf on WebAssembly, with no native binary to load.
   test-pdf-native:
+    if: ${{ !contains(fromJSON(needs.docs-changed.outputs.skip), 'test-pdf-native') }}
     name: Test takumi-pdf on the native binding
     runs-on: ubuntu-latest
-    needs: [build-and-test-napi, build-pdf-wasm]
+    needs: [build-and-test-napi, build-pdf-wasm, docs-changed]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1383,7 +1464,7 @@ jobs:
   build-paint-wasm:
     name: Build takumi-paint
     runs-on: ubuntu-latest
-    needs: build-helpers
+    needs: [build-helpers, docs-changed]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1392,7 +1473,10 @@ jobs:
       - name: Setup Bun
         uses: ./.github/actions/setup-bun
 
+      - *restore-bindings
+
       - name: Setup Rust
+        if: steps.bindings.outputs.cache-hit != 'true'
         uses: ./.github/actions/setup-rust
         with:
           # pinned to match build-and-test-napi (see comment there)
@@ -1403,9 +1487,11 @@ jobs:
           build-std: true
 
       - name: Install wasm-pack
+        if: steps.bindings.outputs.cache-hit != 'true'
         uses: ./.github/actions/setup-wasm-pack
 
       - name: Install binaryen
+        if: steps.bindings.outputs.cache-hit != 'true'
         uses: ./.github/actions/setup-binaryen
 
       - name: Download helpers artifact
@@ -1418,6 +1504,7 @@ jobs:
         run: bun install --frozen-lockfile --filter ./takumi-paint
 
       - name: Build takumi-paint
+        if: steps.bindings.outputs.cache-hit != 'true'
         working-directory: takumi-paint
         env:
           CARGO_UNSTABLE_BUILD_STD: std,panic_abort
@@ -1426,6 +1513,11 @@ jobs:
           # +simd128 must be repeated here or the published wasm loses SIMD
           RUSTFLAGS: -Zunstable-options -Zfmt-debug=none -Zmir-opt-level=1 -Cpanic=immediate-abort -Ctarget-feature=+simd128
         run: bun run build
+
+      - name: Build JavaScript against the base binding
+        if: steps.bindings.outputs.cache-hit == 'true'
+        working-directory: takumi-paint
+        run: bun build:js
 
       - name: Test takumi-paint
         working-directory: takumi-paint
@@ -1443,9 +1535,12 @@ jobs:
             takumi-paint/dist
           if-no-files-found: error
 
+      - *save-bindings
+
   test-wasm:
+    if: ${{ !contains(fromJSON(needs.docs-changed.outputs.skip), 'test-wasm') }}
     name: Test @takumi-rs/wasm for ${{ matrix.settings.target }}
-    needs: [build-wasm, build-helpers]
+    needs: [build-wasm, build-helpers, docs-changed]
     strategy:
       fail-fast: false
       # The wasm bundle is the same bytes everywhere, so a pull request only
@@ -1499,7 +1594,9 @@ jobs:
     name: Publish PR preview packages
     runs-on: ubuntu-slim
     needs: pass-test
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    if: >-
+      !cancelled() && needs.pass-test.result == 'success'
+      && (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1574,7 +1671,11 @@ jobs:
     if: always()
     needs:
       [
+        docs-changed,
         lint-and-format,
+        build-helpers,
+        build-js,
+        build-wasm,
         clippy,
         check-crates,
         test-rust,
@@ -1593,11 +1694,17 @@ jobs:
       ]
     steps:
       - name: Verify all checks passed
-        if: >-
-          contains(needs.*.result, 'failure')
-          || contains(needs.*.result, 'cancelled')
-          || contains(needs.*.result, 'skipped')
-        run: exit 1
+        env:
+          JOBS: ${{ toJSON(needs) }}
+        run: |
+          jq -e '
+            (."docs-changed".outputs.skip | fromjson) as $skip
+            | to_entries | all(
+                .key as $job
+                | .value.result == "success"
+                  or (.value.result == "skipped" and ($skip | index($job) != null))
+              )
+          ' <<< "$JOBS"
 
   version-pr:
     name: Version PR
@@ -1789,30 +1896,34 @@ jobs:
           fi
 
   docs-changed:
-    name: Docs changed
+    name: Classify changes
     runs-on: ubuntu-slim
     permissions:
       contents: read
       pull-requests: read
     outputs:
       docs: ${{ steps.filter.outputs.docs }}
+      rust: ${{ steps.filter.outputs.rust }}
+      skip: ${{ steps.filter.outputs.skip }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
 
-      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+      - name: Select checks
         id: filter
-        with:
-          filters: |
-            docs:
-              - "docs/**"
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: bash .github/scripts/ci-paths.sh >> "$GITHUB_OUTPUT"
 
   deploy-docs:
     name: Deploy docs
     runs-on: ubuntu-slim
     needs: [pass-test, docs-changed]
-    if: github.ref == 'refs/heads/master' || (github.event_name == 'pull_request' && needs.docs-changed.outputs.docs == 'true')
+    if: >-
+      !cancelled() && needs.pass-test.result == 'success'
+      && (github.ref == 'refs/heads/master' || (github.event_name == 'pull_request' && needs.docs-changed.outputs.docs == 'true'))
     permissions:
       contents: read
       pull-requests: write
