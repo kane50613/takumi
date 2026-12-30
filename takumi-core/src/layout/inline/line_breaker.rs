@@ -677,14 +677,13 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
     let block = &self.node.block.get().context;
     let style = item.style().unwrap_or(&block.style);
 
-    Rc::new(ShapeResult::create_for_tabulation_characters(
+    Rc::new(ShapeResult::of_tabs(
       &block.inline_font(),
       item.direction(),
       &style.misc_inherited1_data.tab_size,
       &block.sizing,
       (self.end_position() + self.float_offset()).to_float(),
-      item.start_offset() as u32,
-      item.length() as u32,
+      item.start_offset()..item.end_offset(),
     ))
   }
 

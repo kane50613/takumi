@@ -281,7 +281,8 @@ pub fn render(options: PdfOptions<'_>) -> Result<Vec<u8>, PdfError> {
 }
 
 /// [`render`] into a writer. Each page is written as soon as no later page paints on it, so discard
-/// what was written when this fails.
+/// what was written when this fails. With the `rayon` feature, pages after the first also wait
+/// until they are compressed, up to 1 MiB of them.
 pub fn render_to(options: PdfOptions<'_>, writer: &mut dyn Write) -> Result<(), PdfError> {
   write_settling(options, false, SETTLED_PAGES, writer)?;
   Ok(())

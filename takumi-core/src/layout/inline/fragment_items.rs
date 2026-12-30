@@ -31,7 +31,7 @@ use crate::{
   context::RenderResources,
   font_style::SizedFontStyle,
   fonts::{
-    shaping::shape_result_view::{FontSpan, ShapeResultView},
+    shaping::shape_result::{FontSpan, ShapeResult},
     simple_font_data::SimpleFontData,
   },
   geometry::{ComputedLayout, Point, Size},
@@ -190,7 +190,7 @@ pub struct TextItem {
   /// Source bytes in the block's text.
   pub text_range: Range<usize>,
   /// The shaping result it reads its glyphs from, and which of them are its.
-  shape_result: Rc<ShapeResultView>,
+  shape_result: Rc<ShapeResult>,
   span: FontSpan,
   /// Where the shaping result starts on the line.
   shape_origin: f32,

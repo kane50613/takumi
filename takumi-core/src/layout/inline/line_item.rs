@@ -10,7 +10,7 @@ use super::{
   text_fit_scale::TextFitScale,
 };
 use crate::{
-  fonts::shaping::shape_result_view::ShapeResultView,
+  fonts::shaping::shape_result::ShapeResult,
   layout::{
     constraint_space::ConstraintSpace,
     floats_utils::PositionedFloat,
@@ -28,7 +28,7 @@ pub(crate) struct LineText<'a, 'c> {
   /// The item the text comes from, or `None` for an ellipsis.
   pub(crate) item: Option<&'a InlineItem<'c>>,
   pub(crate) object: Option<LayoutObject<'c>>,
-  pub(crate) shape_result: Option<Rc<ShapeResultView>>,
+  pub(crate) shape_result: Option<Rc<ShapeResult>>,
   pub(crate) text_fit_scale: Option<TextFitScale>,
   /// The range in `generated`, or in the paragraph's text.
   pub(crate) range: Range<usize>,
