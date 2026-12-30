@@ -3,34 +3,23 @@
 //! scan lines is a set of trapezoids whose exact pixel coverage is computed from the edges'
 //! slopes, so no supersampling is involved.
 
-use crate::style::FillRule;
 use smallvec::SmallVec;
 use takumi_core::{geometry::Rect, path::Path};
 
+use crate::style::FillRule;
+
 use super::{
-  blitter::{
-    Additive, AlphaSum, Coverage, IntBounds, MaskBlitter, RunBlitter, round_out, safely_add_alpha,
-  },
+  convexity::is_convex,
   edge::{
-    ACCURACY, Curve, Edge, FIXED_ONE, Fixed, MAX_S32, MIN_S32, ceil_to_fixed, ceil_to_int,
-    fixed_mul, floor_to_fixed, floor_to_int, int_to_fixed, left_shift, round_to_int,
+    ACCURACY, Edge, FIXED_ONE, Fixed, MAX_S32, MIN_S32, ceil_to_fixed, ceil_to_int, fixed_mul,
+    floor_to_fixed, floor_to_int, int_to_fixed, left_shift, round_to_int,
   },
-  edge_builder::{build_edges, is_convex},
-  edge_clipper::EdgeClipper,
+  segments::{Clip, segments},
+  target::{IntBounds, Target, snap_alpha},
 };
 
 /// The `nullptr` of the index-linked edge list.
 const NONE: u32 = u32::MAX;
-
-/// `Sk32_sat_add`.
-fn sat_add(a: i32, b: i32) -> i32 {
-  (i64::from(a) + i64::from(b)).clamp(i64::from(MIN_S32), i64::from(MAX_S32)) as i32
-}
-
-/// `Sk32_sat_sub`.
-fn sat_sub(a: i32, b: i32) -> i32 {
-  (i64::from(a) - i64::from(b)).clamp(i64::from(MIN_S32), i64::from(MAX_S32)) as i32
-}
 
 /// `trapezoid_to_alpha`: the alpha of a trapezoid of height 1.
 const fn trapezoid_to_alpha(l1: Fixed, l2: Fixed) -> u8 {
@@ -39,14 +28,7 @@ const fn trapezoid_to_alpha(l1: Fixed, l2: Fixed) -> u8 {
 
 /// `partial_triangle_to_alpha`: the alpha of the right triangle `(a, a * b)`.
 const fn partial_triangle_to_alpha(a: Fixed, b: Fixed) -> u8 {
-  let area = (a >> 11) * (a >> 11) * (b >> 11);
-
-  ((area >> 8) & 0xFF) as u8
-}
-
-/// `get_partial_alpha(SkAlpha, SkFixed)`.
-const fn partial_alpha_fixed(alpha: u8, partial_height: Fixed) -> u8 {
-  round_to_int(alpha as i32 * partial_height) as u8
+  (((a >> 11) * (a >> 11) * (b >> 11)) >> 8) as u8
 }
 
 /// `get_partial_alpha(SkAlpha, SkAlpha)`.
@@ -56,381 +38,280 @@ const fn partial_alpha(alpha: u8, full_alpha: u8) -> u8 {
 
 /// `fixed_to_alpha`.
 const fn fixed_to_alpha(value: Fixed) -> u8 {
-  partial_alpha_fixed(0xFF, value)
+  round_to_int(0xFF * value) as u8
 }
 
 /// `approximate_intersection`: a coarse x where `(l1, y)-(r1, y + 1)` crosses `(l2, y)-(r2, y + 1)`.
 fn approximate_intersection(l1: Fixed, r1: Fixed, l2: Fixed, r2: Fixed) -> Fixed {
-  let (l1, r1) = if l1 > r1 { (r1, l1) } else { (l1, r1) };
-  let (l2, r2) = if l2 > r2 { (r2, l2) } else { (l2, r2) };
-
-  (l1.max(l2) + r1.min(r2)) / 2
+  (l1.min(r1).max(l2.min(r2)) + l1.max(r1).min(l2.max(r2))) / 2
 }
 
-/// `compute_alpha_above_line`, for `l < SK_Fixed1`.
-fn compute_alpha_above_line(alphas: &mut [u8], l: Fixed, r: Fixed, dy: Fixed, full_alpha: u8) {
-  let count = ceil_to_int(r);
-
-  if count == 0 {
-    return;
-  }
-  if count == 1 {
-    alphas[0] = partial_alpha((((count << 17) - l - r) >> 9) as u8, full_alpha);
-    return;
-  }
-
-  let count = count as usize;
-  let first = FIXED_ONE - l;
-  let last = r - (((count - 1) as i32) << 16);
-  let first_height = fixed_mul(first, dy);
-
-  alphas[0] = (fixed_mul(first, first_height) >> 9) as u8;
-
-  let mut alpha16 = sat_add(first_height, dy >> 1);
-
-  for alpha in &mut alphas[1..count - 1] {
-    *alpha = (alpha16 >> 8) as u8;
-    alpha16 = sat_add(alpha16, dy);
-  }
-  alphas[count - 1] = full_alpha.wrapping_sub(partial_triangle_to_alpha(last, dy));
+/// One side of a strip: its x at the top and bottom of the row, and `fDY` of its edge.
+#[derive(Clone, Copy)]
+struct Side {
+  upper: Fixed,
+  lower: Fixed,
+  dy: Fixed,
 }
 
-/// `compute_alpha_below_line`, for `l < SK_Fixed1`.
-fn compute_alpha_below_line(alphas: &mut [u8], l: Fixed, r: Fixed, dy: Fixed, full_alpha: u8) {
-  let count = ceil_to_int(r);
-
-  if count == 0 {
-    return;
-  }
-  if count == 1 {
-    alphas[0] = partial_alpha(trapezoid_to_alpha(l, r), full_alpha);
-    return;
-  }
-
-  let count = count as usize;
-  let first = FIXED_ONE - l;
-  let last = r - (((count - 1) as i32) << 16);
-  let last_height = fixed_mul(last, dy);
-
-  alphas[count - 1] = (fixed_mul(last, last_height) >> 9) as u8;
-
-  let mut alpha16 = sat_add(last_height, dy >> 1);
-
-  for alpha in alphas[1..count - 1].iter_mut().rev() {
-    *alpha = ((alpha16 >> 8) & 0xFF) as u8;
-    alpha16 = sat_add(alpha16, dy);
-  }
-  alphas[0] = full_alpha.wrapping_sub(partial_triangle_to_alpha(first, dy));
-}
-
-/// The blitters a scan writes through: the additive one and the mask behind it.
-struct Target<'a> {
-  additive: Additive,
-  coverage: &'a mut Coverage,
-}
-
-impl Target<'_> {
-  /// `MaskAdditiveBlitter::getRow` when the additive blitter is a mask.
-  fn mask_row(&self, y: i32) -> Option<isize> {
-    match &self.additive {
-      Additive::Mask(mask) => Some(mask.row(y)),
-      Additive::Runs(_) => None,
+impl Side {
+  const fn upright(x: Fixed) -> Self {
+    Self {
+      upper: x,
+      lower: x,
+      dy: 0,
     }
   }
 
-  /// Applies `update` to pixel `x` of a mask row, which only a mask blitter hands out.
-  fn mask_update(&mut self, row: isize, x: i32, update: impl FnOnce(&mut u8)) {
-    if let Additive::Mask(mask) = &mut self.additive {
-      update(mask.at(row, x));
+  fn rightward(self) -> Self {
+    Self {
+      upper: self.upper.min(self.lower),
+      lower: self.upper.max(self.lower),
+      dy: self.dy,
     }
   }
 
-  fn blit_anti_h(&mut self, x: i32, y: i32, alpha: u8) {
-    self.additive.blit_anti_h(self.coverage, x, y, alpha);
-  }
+  /// Takes what lies beyond the side off the pixels it crosses, `compute_alpha_below_line` for a
+  /// left side at the start of `alphas` and `compute_alpha_above_line` for a right one at its end.
+  #[inline]
+  fn cut(self, alphas: &mut [u8], full_alpha: u8, is_right: bool) {
+    let start = floor_to_fixed(self.upper);
+    let count = ceil_to_int(self.lower - start) as usize;
+    let first = FIXED_ONE - (self.upper - start);
+    let last = self.lower - start - int_to_fixed(count as i32 - 1);
+    // The extent within the pixel that loses most, and within the one that loses least.
+    let (near, far) = if is_right {
+      (last, first)
+    } else {
+      (first, last)
+    };
+    let len = alphas.len();
+    let mut lose = |index: usize, alpha: u8| {
+      let index = if is_right { len - 1 - index } else { index };
 
-  fn blit_anti_h_len(&mut self, x: i32, y: i32, width: i32, alpha: u8) {
-    self
-      .additive
-      .blit_anti_h_len(self.coverage, x, y, width, alpha);
-  }
+      alphas[index] = alphas[index].saturating_sub(alpha);
+    };
 
-  fn flush_if_y_changed(&mut self, y: Fixed, next_y: Fixed) {
-    self.additive.flush_if_y_changed(self.coverage, y, next_y);
+    match count {
+      0 => return,
+      1 => {
+        let alpha = trapezoid_to_alpha(FIXED_ONE - near, far);
+
+        return lose(0, partial_alpha(alpha, full_alpha));
+      }
+      2 => lose(1, partial_triangle_to_alpha(far, self.dy)),
+      _ => {
+        let height = fixed_mul(far, self.dy);
+        let mut alpha = height.saturating_add(self.dy >> 1);
+
+        lose(count - 1, (fixed_mul(far, height) >> 9) as u8);
+        for index in (1..count - 1).rev() {
+          lose(index, (alpha >> 8) as u8);
+          alpha = alpha.saturating_add(self.dy);
+        }
+      }
+    }
+    lose(
+      0,
+      full_alpha.wrapping_sub(partial_triangle_to_alpha(near, self.dy)),
+    );
+  }
+}
+
+impl Target {
+  /// `blit_aaa_trapezoid_row`. `shared` tells that another strip may cover the same pixels of a
+  /// whole row, so that the coverage must add up.
+  fn slanted(&mut self, y: i32, left: Side, right: Side, full_alpha: u8, shared: bool) {
+    let x = floor_to_int(left.upper);
+    let len = ceil_to_int(right.lower) - x;
+
+    if len == 1 {
+      let alpha = trapezoid_to_alpha(right.upper - left.upper, right.lower - left.lower);
+
+      return self.single(x, y, alpha, full_alpha, shared);
+    }
+
+    let mut alphas: SmallVec<[u8; 32]> = SmallVec::from_elem(full_alpha, len.max(0) as usize);
+
+    left.cut(&mut alphas, full_alpha, false);
+    right.cut(&mut alphas, full_alpha, true);
+    if full_alpha == 0xFF && !shared && !self.small {
+      self.store_each(x, y, &alphas);
+    } else {
+      self.add_each(x, y, &alphas);
+    }
   }
 
   /// `blit_single_alpha`.
-  fn single_alpha(
-    &mut self,
-    y: i32,
-    x: i32,
-    alpha: u8,
-    full_alpha: u8,
-    mask_row: Option<isize>,
-    no_real: bool,
-  ) {
-    let direct = full_alpha == 0xFF && !no_real;
-
-    match mask_row {
-      Some(row) if direct => self.mask_update(row, x, |pixel| *pixel = alpha),
-      Some(row) => self.mask_update(row, x, |pixel| {
-        safely_add_alpha(pixel, partial_alpha(alpha, full_alpha))
-      }),
-      None if direct => self.coverage.blit_v(x, y, 1, alpha),
-      None => self.blit_anti_h(x, y, partial_alpha(alpha, full_alpha)),
-    }
-  }
-
-  /// `blit_two_alphas`.
-  #[allow(clippy::too_many_arguments)]
-  fn two_alphas(
-    &mut self,
-    y: i32,
-    x: i32,
-    a1: u8,
-    a2: u8,
-    full_alpha: u8,
-    mask_row: Option<isize>,
-    no_real: bool,
-  ) {
-    match mask_row {
-      Some(row) => {
-        self.mask_update(row, x, |pixel| safely_add_alpha(pixel, a1));
-        self.mask_update(row, x + 1, |pixel| safely_add_alpha(pixel, a2));
-      }
-      None if full_alpha == 0xFF && !no_real => self.coverage.blit_anti_h(x, y, &[a1, a2]),
-      None => {
-        self.blit_anti_h(x, y, a1);
-        self.blit_anti_h(x + 1, y, a2);
-      }
-    }
-  }
-
-  /// `blit_full_alpha`.
-  fn full_alpha(
-    &mut self,
-    y: i32,
-    x: i32,
-    len: i32,
-    full_alpha: u8,
-    mask_row: Option<isize>,
-    no_real: bool,
-  ) {
-    match mask_row {
-      Some(row) => {
-        for offset in 0..len {
-          self.mask_update(row, x + offset, |pixel| safely_add_alpha(pixel, full_alpha));
-        }
-      }
-      None if full_alpha == 0xFF && !no_real => self.coverage.blit_h(x, y, len),
-      None => self.blit_anti_h_len(x, y, len, full_alpha),
-    }
-  }
-
-  /// `blit_aaa_trapezoid_row`.
-  #[allow(clippy::too_many_arguments)]
-  fn aaa_trapezoid_row(
-    &mut self,
-    y: i32,
-    ul: Fixed,
-    ur: Fixed,
-    ll: Fixed,
-    lr: Fixed,
-    l_dy: Fixed,
-    r_dy: Fixed,
-    full_alpha: u8,
-    mask_row: Option<isize>,
-    no_real: bool,
-  ) {
-    let left = floor_to_int(ul);
-    let len = ceil_to_int(lr) - left;
-
-    if len == 1 {
-      let alpha = trapezoid_to_alpha(ur - ul, lr - ll);
-
-      self.single_alpha(y, left, alpha, full_alpha, mask_row, no_real);
-      return;
-    }
-
-    let len = len.max(0) as usize;
-    let mut alphas: SmallVec<[u8; 32]> = SmallVec::from_elem(full_alpha, len);
-    let mut temp: SmallVec<[u8; 32]> = SmallVec::from_elem(0, len + 1);
-    let subtract = |alphas: &mut [u8], index: usize, value: u8| {
-      alphas[index] = alphas[index].saturating_sub(value);
-    };
-
-    let upper_left = floor_to_int(ul);
-    let lower_left = ceil_to_int(ll);
-
-    if upper_left + 2 == lower_left {
-      let first = int_to_fixed(upper_left) + FIXED_ONE - ul;
-      let second = ll - ul - first;
-
-      subtract(
-        &mut alphas,
-        0,
-        full_alpha.wrapping_sub(partial_triangle_to_alpha(first, l_dy)),
-      );
-      subtract(&mut alphas, 1, partial_triangle_to_alpha(second, l_dy));
+  #[inline]
+  fn single(&mut self, x: i32, y: i32, alpha: u8, full_alpha: u8, shared: bool) {
+    if full_alpha == 0xFF && !shared {
+      self.pixel(x, y, alpha, true);
     } else {
-      let offset = (upper_left - left) as usize;
-
-      compute_alpha_below_line(
-        &mut temp[offset..],
-        ul - int_to_fixed(upper_left),
-        ll - int_to_fixed(upper_left),
-        l_dy,
-        full_alpha,
-      );
-      for index in upper_left..lower_left {
-        let index = (index - left) as usize;
-
-        subtract(&mut alphas, index, temp[index]);
-      }
+      self.pixel(x, y, partial_alpha(alpha, full_alpha), false);
     }
+  }
 
-    let upper_right = floor_to_int(ur);
-    let lower_right = ceil_to_int(lr);
+  /// The part of a trapezoid between a slanted side and the whole pixels that start or end at
+  /// `join`.
+  #[inline]
+  fn beside(&mut self, y: i32, side: Side, join: Fixed, full_alpha: u8, shared: bool) {
+    let is_right = side.upper >= join;
+    let start = floor_to_fixed(side.upper);
+    let x = floor_to_int(start);
 
-    if upper_right + 2 == lower_right {
-      let first = int_to_fixed(upper_right) + FIXED_ONE - ur;
-      let second = lr - ur - first;
+    match ceil_to_int(side.lower - start) {
+      1 => {
+        let alpha = trapezoid_to_alpha((join - side.upper).abs(), (join - side.lower).abs());
 
-      subtract(&mut alphas, len - 2, partial_triangle_to_alpha(first, r_dy));
-      subtract(
-        &mut alphas,
-        len - 1,
-        full_alpha.wrapping_sub(partial_triangle_to_alpha(second, r_dy)),
-      );
-    } else {
-      let offset = (upper_right - left) as usize;
-
-      compute_alpha_above_line(
-        &mut temp[offset..],
-        ur - int_to_fixed(upper_right),
-        lr - int_to_fixed(upper_right),
-        r_dy,
-        full_alpha,
-      );
-      for index in upper_right..lower_right {
-        let index = (index - left) as usize;
-
-        subtract(&mut alphas, index, temp[index]);
+        self.single(x, y, alpha, full_alpha, shared);
       }
-    }
+      2 => {
+        let first = partial_triangle_to_alpha(start + FIXED_ONE - side.upper, side.dy);
+        let last = partial_triangle_to_alpha(side.lower - start - FIXED_ONE, side.dy);
+        // `blit_two_alphas`, whose alphas wrap where rounding passes a partial row's.
+        let (first, last) = if is_right {
+          (full_alpha.wrapping_sub(first), last)
+        } else {
+          (first, full_alpha.wrapping_sub(last))
+        };
+        let replace = full_alpha == 0xFF && !shared && !self.small;
 
-    match mask_row {
-      Some(row) => {
-        for (offset, alpha) in alphas.iter().enumerate() {
-          self.mask_update(row, left + offset as i32, |pixel| {
-            safely_add_alpha(pixel, *alpha)
-          });
-        }
+        self.pixel(x, y, first, replace);
+        self.pixel(x + 1, y, last, replace);
       }
-      None if full_alpha == 0xFF && !no_real => self.coverage.blit_anti_h(left, y, &alphas),
-      None => self
-        .additive
-        .blit_anti_h_alphas(self.coverage, left, y, &alphas),
+      _ => {
+        let join = Side::upright(join);
+        let (left, right) = if is_right { (join, side) } else { (side, join) };
+
+        self.slanted(y, left, right, full_alpha, shared);
+      }
     }
   }
 
   /// `blit_trapezoid_row`.
-  #[allow(clippy::too_many_arguments)]
-  fn trapezoid_row(
-    &mut self,
-    y: i32,
-    mut ul: Fixed,
-    mut ur: Fixed,
-    mut ll: Fixed,
-    mut lr: Fixed,
-    l_dy: Fixed,
-    r_dy: Fixed,
-    full_alpha: u8,
-    mask_row: Option<isize>,
-    no_real: bool,
-  ) {
-    if ul > ur {
+  #[inline]
+  fn trapezoid(&mut self, y: i32, mut left: Side, mut right: Side, full_alpha: u8, shared: bool) {
+    if left.upper > right.upper {
       return;
     }
-
     // Edges only cross here through precision loss, so a coarse intersection is enough.
-    if ll > lr {
-      ll = approximate_intersection(ul, ll, ur, lr);
-      lr = ll;
+    if left.lower > right.lower {
+      left.lower = approximate_intersection(left.upper, left.lower, right.upper, right.lower);
+      right.lower = left.lower;
     }
-
-    if ul == ur && ll == lr {
+    if left.upper == right.upper && left.lower == right.lower {
       return;
     }
 
-    if ul > ll {
-      (ul, ll) = (ll, ul);
-    }
-    if ur > lr {
-      (ur, lr) = (lr, ur);
-    }
-
-    let join_left = ceil_to_fixed(ll);
-    let join_right = floor_to_fixed(ur);
+    let (left, right) = (left.rightward(), right.rightward());
+    let join_left = ceil_to_fixed(left.lower);
+    let join_right = floor_to_fixed(right.upper);
 
     if join_left > join_right {
-      self.aaa_trapezoid_row(y, ul, ur, ll, lr, l_dy, r_dy, full_alpha, mask_row, no_real);
+      return self.slanted(y, left, right, full_alpha, shared);
+    }
+    if left.upper < join_left {
+      self.beside(y, left, join_left, full_alpha, shared);
+    }
+    if join_left < join_right {
+      let (x, len) = (
+        floor_to_int(join_left),
+        floor_to_int(join_right - join_left),
+      );
+
+      if full_alpha == 0xFF && !shared && !self.small {
+        self.store(x, y, len, 0xFF);
+      } else {
+        self.add(x, y, len, full_alpha);
+      }
+    }
+    if right.lower > join_right {
+      self.beside(y, right, join_right, full_alpha, shared);
+    }
+  }
+
+  /// `blitFatAntiRect` for a rect at least three pixels wide.
+  fn fat_rect(&mut self, rect: Rect<f32>) {
+    let bounds = IntBounds::round_out(rect);
+    let height = bounds.height();
+
+    if height == 0 {
       return;
     }
 
-    if ul < join_left {
-      match ceil_to_int(join_left - ul) {
-        1 => {
-          let alpha = trapezoid_to_alpha(join_left - ul, join_left - ll);
+    let widths = [
+      bounds.left as f32 + 1.0 - rect.left,
+      1.0,
+      rect.right - (bounds.right as f32 - 1.0),
+    ];
+    let heights = [
+      if height == 1 {
+        rect.bottom - rect.top
+      } else {
+        bounds.top as f32 + 1.0 - rect.top
+      },
+      1.0,
+      rect.bottom - (bounds.bottom as f32 - 1.0),
+    ];
 
-          self.single_alpha(y, ul >> 16, alpha, full_alpha, mask_row, no_real);
-        }
-        2 => {
-          let first = join_left - FIXED_ONE - ul;
-          let second = ll - ul - first;
-          let a1 = partial_triangle_to_alpha(first, l_dy);
-          let a2 = full_alpha.wrapping_sub(partial_triangle_to_alpha(second, l_dy));
+    self.grid(
+      [
+        (bounds.left, 1),
+        (bounds.left + 1, bounds.width() - 2),
+        (bounds.right - 1, 1),
+      ],
+      [
+        (bounds.top, 1),
+        (bounds.top + 1, height - 2),
+        (bounds.bottom - 1, (height - 1).min(1)),
+      ],
+      Self::store,
+      |column, row| snap_alpha((widths[column] * heights[row] * 255.0) as u8),
+    );
+  }
 
-          self.two_alphas(y, ul >> 16, a1, a2, full_alpha, mask_row, no_real);
-        }
-        _ => self.aaa_trapezoid_row(
-          y, ul, join_left, ll, join_left, l_dy, MAX_S32, full_alpha, mask_row, no_real,
-        ),
-      }
+  /// The part of a convex walk between two vertical edges.
+  fn upright(&mut self, left: Fixed, right: Fixed, top: Fixed, bottom: Fixed) {
+    let (first, last) = (ceil_to_int(left), floor_to_int(right));
+    let (full_top, full_bottom) = (ceil_to_int(top), floor_to_int(bottom));
+    let mut heights = [
+      int_to_fixed(full_top) - top,
+      FIXED_ONE,
+      bottom - int_to_fixed(full_bottom),
+    ];
+
+    if full_top > full_bottom {
+      heights[0] -= FIXED_ONE - heights[2];
+      heights[2] = 0;
     }
 
-    // `SkAAClip` needs left-to-right blits, so `[ul, joinLeft]` goes before `[joinLeft, joinRite]`.
-    if join_left < join_right {
-      self.full_alpha(
-        y,
-        floor_to_int(join_left),
-        floor_to_int(join_right - join_left),
-        full_alpha,
-        mask_row,
-        no_real,
-      );
-    }
+    // Both edges may lie in one pixel column.
+    let widths = if last >= first {
+      [
+        int_to_fixed(first) - left,
+        FIXED_ONE,
+        right - int_to_fixed(last),
+      ]
+    } else {
+      [(right - left).max(0), 0, 0]
+    };
+    let partial = |extent: Fixed| i32::from(extent > 0);
 
-    if lr > join_right {
-      match ceil_to_int(lr - join_right) {
-        1 => {
-          let alpha = trapezoid_to_alpha(ur - join_right, lr - join_right);
-
-          self.single_alpha(y, join_right >> 16, alpha, full_alpha, mask_row, no_real);
-        }
-        2 => {
-          let first = join_right + FIXED_ONE - ur;
-          let second = lr - ur - first;
-          let a1 = full_alpha.wrapping_sub(partial_triangle_to_alpha(first, r_dy));
-          let a2 = partial_triangle_to_alpha(second, r_dy);
-
-          self.two_alphas(y, join_right >> 16, a1, a2, full_alpha, mask_row, no_real);
-        }
-        _ => self.aaa_trapezoid_row(
-          y, join_right, ur, join_right, lr, MAX_S32, r_dy, full_alpha, mask_row, no_real,
-        ),
-      }
-    }
+    self.grid(
+      [
+        (first - 1, partial(widths[0])),
+        (first, last - first),
+        (last, partial(widths[2])),
+      ],
+      [
+        (full_top - 1, partial(heights[0])),
+        (full_top, full_bottom - full_top),
+        (full_bottom, partial(heights[2])),
+      ],
+      Self::add,
+      |column, row| fixed_to_alpha(fixed_mul(heights[row], widths[column])),
+    );
   }
 }
 
@@ -478,20 +359,19 @@ fn backward_insert_start(edges: &[Edge], mut prev: usize, x: Fixed) -> usize {
 
 /// `is_smooth_enough(thisEdge, nextEdge, stop_y)`.
 fn is_edge_smooth(this: &Edge, next: &Edge) -> bool {
-  match (this.curve_count.signum(), this.curve) {
-    (-1, Curve::Cubic(cubic)) => {
-      let dd_shift = this.curve_shift as u32;
+  match &this.curve {
+    Some(curve) if curve.segments > 0 => {
+      let (step, change) = (curve.first, curve.second);
+      let slow = |step: Fixed, change: Fixed| step.abs() >> 1 >= change.abs() >> curve.change_shift;
 
-      cubic.cdx.abs() >> 1 >= cubic.cddx.abs() >> dd_shift
-        && cubic.cdy.abs() >> 1 >= cubic.cddy.abs() >> dd_shift
-        && (cubic.cdy - (cubic.cddy >> dd_shift)) >> cubic.to_fixed_shift >= FIXED_ONE
+      slow(step.x, change.x)
+        && slow(step.y, change.y)
+        && (step.y - (change.y >> curve.change_shift)) >> curve.step_shift >= FIXED_ONE
     }
-    (1, Curve::Quad(quad)) => {
-      quad.qdx.abs() >> 1 >= quad.qddx.abs()
-        && quad.qdy.abs() >> 1 >= quad.qddy.abs()
-        && (quad.qdy - quad.qddy) >> this.curve_shift >= FIXED_ONE
+    _ => {
+      next.dx.saturating_sub(this.dx).unsigned_abs() <= FIXED_ONE as u32
+        && next.lower_y - next.upper_y >= FIXED_ONE
     }
-    _ => sat_sub(next.dx, this.dx).abs() <= FIXED_ONE && next.lower_y - next.upper_y >= FIXED_ONE,
   }
 }
 
@@ -530,17 +410,16 @@ fn are_edges_smooth(
   is_edge_smooth(left, &edges[current]) && is_edge_smooth(right, &edges[next])
 }
 
+/// What a walk is cut to.
+struct Limits {
+  top: i32,
+  bottom: i32,
+  left: Fixed,
+  right: Fixed,
+}
+
 /// `aaa_walk_convex_edges`.
-#[allow(clippy::too_many_arguments)]
-fn walk_convex_edges(
-  edges: &mut [Edge],
-  head: usize,
-  target: &mut Target,
-  stop_y: i32,
-  left_bound: Fixed,
-  right_bound: Fixed,
-  is_using_mask: bool,
-) {
+fn walk_convex_edges(edges: &mut [Edge], head: usize, target: &mut Target, limits: &Limits) {
   let mut left_edge = edges[head].next as usize;
   let mut right_edge = edges[left_edge].next as usize;
   let mut current = edges[right_edge].next as usize;
@@ -552,7 +431,7 @@ fn walk_convex_edges(
     for side in [&mut left_edge, &mut right_edge] {
       while edges[*side].lower_y <= y {
         if !edges[*side].update() {
-          if floor_to_int(edges[current].upper_y) >= stop_y {
+          if floor_to_int(edges[current].upper_y) >= limits.bottom {
             return;
           }
           *side = current;
@@ -561,248 +440,77 @@ fn walk_convex_edges(
       }
     }
 
-    if floor_to_int(y) >= stop_y {
+    if floor_to_int(y) >= limits.bottom {
       return;
     }
 
     edges[left_edge].go_y(y);
     edges[right_edge].go_y(y);
 
-    let left_x = edges[left_edge].x;
-    let right_x = edges[right_edge].x;
+    let order = |edge: &Edge| (edge.x, edge.dx);
 
-    if left_x > right_x || (left_x == right_x && edges[left_edge].dx > edges[right_edge].dx) {
+    if order(&edges[left_edge]) > order(&edges[right_edge]) {
       (left_edge, right_edge) = (right_edge, left_edge);
     }
 
-    let mut local_bottom = edges[left_edge].lower_y.min(edges[right_edge].lower_y);
+    let mut bottom = edges[left_edge].lower_y.min(edges[right_edge].lower_y);
 
-    if are_edges_smooth(edges, left_edge, right_edge, current, stop_y) {
-      local_bottom = ceil_to_fixed(local_bottom);
+    if are_edges_smooth(edges, left_edge, right_edge, current, limits.bottom) {
+      bottom = ceil_to_fixed(bottom);
     }
-    local_bottom = local_bottom.min(int_to_fixed(stop_y));
+    bottom = bottom.min(int_to_fixed(limits.bottom));
 
-    let mut left = left_bound.max(edges[left_edge].x);
-    let d_left = edges[left_edge].dx;
-    let mut right = right_bound.min(edges[right_edge].x);
-    let d_right = edges[right_edge].dx;
+    let (left_dx, right_dx) = (edges[left_edge].dx, edges[right_edge].dx);
+    let mut left = edges[left_edge].x.max(limits.left);
+    let mut right = edges[right_edge].x.min(limits.right);
 
-    if d_left | d_right == 0 {
-      let full_left = ceil_to_int(left);
-      let full_right = floor_to_int(right);
-      let partial_left = int_to_fixed(full_left) - left;
-      let partial_right = right - int_to_fixed(full_right);
-      let full_top = ceil_to_int(y);
-      let full_bottom = floor_to_int(local_bottom);
-      let mut partial_top = int_to_fixed(full_top) - y;
-      let mut partial_bottom = local_bottom - int_to_fixed(full_bottom);
-
-      if full_top > full_bottom {
-        partial_top -= FIXED_ONE - partial_bottom;
-        partial_bottom = 0;
-      }
-
-      if full_right >= full_left {
-        if partial_top > 0 {
-          if partial_left > 0 {
-            target.blit_anti_h(
-              full_left - 1,
-              full_top - 1,
-              fixed_to_alpha(fixed_mul(partial_top, partial_left)),
-            );
-          }
-          target.blit_anti_h_len(
-            full_left,
-            full_top - 1,
-            full_right - full_left,
-            fixed_to_alpha(partial_top),
-          );
-          if partial_right > 0 {
-            target.blit_anti_h(
-              full_right,
-              full_top - 1,
-              fixed_to_alpha(fixed_mul(partial_top, partial_right)),
-            );
-          }
-          target.flush_if_y_changed(y, y + partial_top);
-        }
-
-        // An empty rect is skipped for `SkAAClip` (chromium:662800).
-        if full_bottom > full_top
-          && (full_right > full_left
-            || fixed_to_alpha(partial_left) > 0
-            || fixed_to_alpha(partial_right) > 0)
-        {
-          target.additive.real_blit_anti_rect(
-            target.coverage,
-            full_left - 1,
-            full_top,
-            full_right - full_left,
-            full_bottom - full_top,
-            fixed_to_alpha(partial_left),
-            fixed_to_alpha(partial_right),
-          );
-        }
-
-        if partial_bottom > 0 {
-          if partial_left > 0 {
-            target.blit_anti_h(
-              full_left - 1,
-              full_bottom,
-              fixed_to_alpha(fixed_mul(partial_bottom, partial_left)),
-            );
-          }
-          target.blit_anti_h_len(
-            full_left,
-            full_bottom,
-            full_right - full_left,
-            fixed_to_alpha(partial_bottom),
-          );
-          if partial_right > 0 {
-            target.blit_anti_h(
-              full_right,
-              full_bottom,
-              fixed_to_alpha(fixed_mul(partial_bottom, partial_right)),
-            );
-          }
-        }
-      } else {
-        // Both edges lie in one pixel column, unless both were clipped to the same bound.
-        let width = right - left;
-
-        if width > 0 {
-          if partial_top > 0 {
-            target.blit_anti_h_len(
-              full_left - 1,
-              full_top - 1,
-              1,
-              fixed_to_alpha(fixed_mul(partial_top, width)),
-            );
-            target.flush_if_y_changed(y, y + partial_top);
-          }
-          if full_bottom > full_top {
-            target.additive.real_blit_v(
-              target.coverage,
-              full_left - 1,
-              full_top,
-              full_bottom - full_top,
-              fixed_to_alpha(width),
-            );
-          }
-          if partial_bottom > 0 {
-            target.blit_anti_h_len(
-              full_left - 1,
-              full_bottom,
-              1,
-              fixed_to_alpha(fixed_mul(partial_bottom, width)),
-            );
-          }
-        }
-      }
-
-      y = local_bottom;
+    if left_dx | right_dx == 0 {
+      target.upright(left, right, y, bottom);
     } else {
       // x snaps to 1/16 pixel, which avoids tiny triangles and precision edge cases.
-      const SNAP_DIGIT: Fixed = FIXED_ONE >> 4;
-      const SNAP_HALF: Fixed = SNAP_DIGIT >> 1;
-      const SNAP_MASK: Fixed = -1 ^ (SNAP_DIGIT - 1);
+      const SNAP: Fixed = FIXED_ONE >> 4;
+      const HALF: Fixed = SNAP >> 1;
 
-      left += SNAP_HALF;
-      right += SNAP_HALF;
+      let side = |upper: Fixed, lower: Fixed, edge: usize| Side {
+        upper: upper & !(SNAP - 1),
+        lower: lower & !(SNAP - 1),
+        dy: edges[edge].dy,
+      };
 
-      let mut count = ceil_to_int(local_bottom) - floor_to_int(y);
-      let mut mask_row = is_using_mask.then(|| target.mask_row(y >> 16)).flatten();
-      let left_dy = edges[left_edge].dy;
-      let right_dy = edges[right_edge].dy;
+      left += HALF;
+      right += HALF;
+      loop {
+        let next_y = ceil_to_fixed(y + 1).min(bottom);
+        let dy = next_y - y;
+        let mut next_left = left + fixed_mul(left_dx, dy);
+        let mut next_right = right + fixed_mul(right_dx, dy);
 
-      if count > 1 {
-        if y & !(FIXED_ONE - 1) != y {
-          count -= 1;
-
-          let next_y = ceil_to_fixed(y + 1);
-          let dy = next_y - y;
-          let next_left = left + fixed_mul(d_left, dy);
-          let next_right = right + fixed_mul(d_right, dy);
-
-          target.trapezoid_row(
-            y >> 16,
-            left & SNAP_MASK,
-            right & SNAP_MASK,
-            next_left & SNAP_MASK,
-            next_right & SNAP_MASK,
-            left_dy,
-            right_dy,
-            partial_alpha_fixed(0xFF, dy),
-            mask_row,
-            false,
-          );
-          target.flush_if_y_changed(y, next_y);
-          left = next_left;
-          right = next_right;
-          y = next_y;
+        // Jumping smoothly to an integer y can take the last x out of bounds.
+        if next_y == bottom {
+          next_left = next_left.max(limits.left + HALF);
+          next_right = next_right.min(limits.right + HALF);
         }
-
-        while count > 1 {
-          count -= 1;
-          if is_using_mask {
-            mask_row = target.mask_row(y >> 16);
-          }
-
-          let next_y = y + FIXED_ONE;
-          let next_left = left + d_left;
-          let next_right = right + d_right;
-
-          target.trapezoid_row(
-            y >> 16,
-            left & SNAP_MASK,
-            right & SNAP_MASK,
-            next_left & SNAP_MASK,
-            next_right & SNAP_MASK,
-            left_dy,
-            right_dy,
-            0xFF,
-            mask_row,
-            false,
-          );
-          target.flush_if_y_changed(y, next_y);
-          left = next_left;
-          right = next_right;
-          y = next_y;
+        target.trapezoid(
+          floor_to_int(y),
+          side(left, next_left, left_edge),
+          side(right, next_right, right_edge),
+          fixed_to_alpha(dy),
+          false,
+        );
+        (left, right, y) = (next_left, next_right, next_y);
+        if y == bottom {
+          break;
         }
       }
-
-      if is_using_mask {
-        mask_row = target.mask_row(y >> 16);
-      }
-
-      let dy = local_bottom - y;
-      // Jumping smoothly to an integer y can take the last x out of bounds, so it is pulled
-      // back, allowing for the half snap subtracted below.
-      let next_left = (left + fixed_mul(d_left, dy)).max(left_bound + SNAP_HALF);
-      let next_right = (right + fixed_mul(d_right, dy)).min(right_bound + SNAP_HALF);
-
-      target.trapezoid_row(
-        y >> 16,
-        left & SNAP_MASK,
-        right & SNAP_MASK,
-        next_left & SNAP_MASK,
-        next_right & SNAP_MASK,
-        left_dy,
-        right_dy,
-        partial_alpha_fixed(0xFF, dy),
-        mask_row,
-        false,
-      );
-      target.flush_if_y_changed(y, local_bottom);
-      left = next_left - SNAP_HALF;
-      right = next_right - SNAP_HALF;
-      y = local_bottom;
+      left -= HALF;
+      right -= HALF;
     }
+    y = bottom;
 
-    edges[left_edge].x = left;
-    edges[right_edge].x = right;
-    edges[left_edge].y = y;
-    edges[right_edge].y = y;
+    for (edge, x) in [(left_edge, left), (right_edge, right)] {
+      edges[edge].x = x;
+      edges[edge].y = y;
+    }
   }
 }
 
@@ -903,34 +611,24 @@ fn edges_too_close(edges: &[Edge], prev: u32, next: u32, lower_y: Fixed) -> bool
   next.upper_y < lower_y && prev.x.wrapping_add(FIXED_ONE) >= next.x.wrapping_sub(next.dx.abs())
 }
 
-/// `edges_too_close(prevRite, ul, ll)`, for when the previous right edge has ended.
-const fn right_edge_too_close(prev_right: i32, ul: Fixed, ll: Fixed) -> bool {
-  prev_right > floor_to_int(ul) || prev_right > floor_to_int(ll)
-}
-
 /// `aaa_walk_edges` for non-inverse fills, without `SkAAClip`'s forced run blitting.
-#[allow(clippy::too_many_arguments)]
 fn walk_edges(
   edges: &mut [Edge],
   head: usize,
   tail: usize,
   fill_rule: FillRule,
   target: &mut Target,
-  start_y: i32,
-  stop_y: i32,
-  left_clip: Fixed,
-  right_clip: Fixed,
-  is_using_mask: bool,
+  limits: &Limits,
   skip_intersect: bool,
 ) {
-  edges[head].x = left_clip;
-  edges[head].upper_x = left_clip;
-  edges[tail].x = right_clip;
-  edges[tail].upper_x = right_clip;
+  edges[head].x = limits.left;
+  edges[head].upper_x = limits.left;
+  edges[tail].x = limits.right;
+  edges[tail].upper_x = limits.right;
 
   let mut y = edges[edges[head].next as usize]
     .upper_y
-    .max(int_to_fixed(start_y));
+    .max(int_to_fixed(limits.top));
   let mut next_next_y = MAX_S32;
 
   let mut edge = edges[head].next as usize;
@@ -955,9 +653,9 @@ fn walk_edges(
     let mut next_y = next_next_y.min(ceil_to_fixed(y + 1));
     let mut current = edges[head].next as usize;
     let mut left_edge = head;
-    let mut left = left_clip;
+    let mut left = limits.left;
     let mut left_dy = 0;
-    let mut prev_right = floor_to_int(left_clip);
+    let mut prev_right = floor_to_int(limits.left);
 
     next_next_y = MAX_S32;
 
@@ -971,9 +669,6 @@ fn walk_edges(
     }
 
     let full_alpha = fixed_to_alpha(next_y - y);
-    let mask_row = is_using_mask
-      .then(|| target.mask_row(floor_to_int(y)))
-      .flatten();
 
     while edges[current].upper_y <= y {
       winding += i32::from(edges[current].winding);
@@ -990,29 +685,32 @@ fn walk_edges(
 
         edges[current].go_y_shift(next_y, y_shift);
 
-        let next_left = left_clip.max(edges[left_edge].x);
-        let right = right_clip.min(right);
-        let next_right = right_clip.min(edges[current].x);
+        let next_left = limits.left.max(edges[left_edge].x);
+        let right = limits.right.min(right);
+        let next_right = limits.right.min(edges[current].x);
         let too_close = full_alpha == 0xFF
-          && (right_edge_too_close(prev_right, left, edges[left_edge].x)
+          && (prev_right > floor_to_int(left.min(edges[left_edge].x))
             || edges_too_close(edges, current as u32, edges[current].next, next_y));
 
-        target.trapezoid_row(
-          y >> 16,
-          left,
-          right,
-          next_left,
-          next_right,
-          left_dy,
-          edges[current].dy,
+        target.trapezoid(
+          floor_to_int(y),
+          Side {
+            upper: left,
+            lower: next_left,
+            dy: left_dy,
+          },
+          Side {
+            upper: right,
+            lower: next_right,
+            dy: edges[current].dy,
+          },
           full_alpha,
-          mask_row,
           too_close,
         );
         prev_right = ceil_to_int(right.max(edges[current].x));
       } else {
         if is_left {
-          left = edges[current].x.max(left_clip);
+          left = edges[current].x.max(limits.left);
           left_dy = edges[current].dy;
           left_edge = current;
         }
@@ -1021,7 +719,7 @@ fn walk_edges(
 
       let next = edges[current].next as usize;
 
-      while edges[current].lower_y <= next_y && edges[current].curve_count != 0 {
+      while edges[current].lower_y <= next_y && edges[current].can_step() {
         edges[current].keep_continuous();
         if !edges[current].update() {
           break;
@@ -1053,22 +751,21 @@ fn walk_edges(
       let too_close = full_alpha == 0xFF
         && edges_too_close(edges, edges[left_edge].prev, left_edge as u32, next_y);
 
-      target.trapezoid_row(
-        y >> 16,
-        left,
-        right_clip,
-        left_clip.max(edges[left_edge].x),
-        right_clip,
-        left_dy,
-        0,
+      target.trapezoid(
+        floor_to_int(y),
+        Side {
+          upper: left,
+          lower: edges[left_edge].x.max(limits.left),
+          dy: left_dy,
+        },
+        Side::upright(limits.right),
         full_alpha,
-        mask_row,
         too_close,
       );
     }
 
     y = next_y;
-    if y >= int_to_fixed(stop_y) {
+    if y >= int_to_fixed(limits.bottom) {
       break;
     }
 
@@ -1082,140 +779,111 @@ pub(super) fn fill_path(
   fill_rule: FillRule,
   ir: IntBounds,
   clip: IntBounds,
-  coverage: &mut Coverage,
-) {
-  let convex = is_convex(path);
-
-  let additive = if MaskBlitter::can_handle(ir) {
-    // `try_blit_fat_anti_rect`.
-    if let Some(rect) = path.rect_contour().map(|contour| contour.rect) {
-      let Some(rect) = Rect::from_ltrb(
-        rect.left.max(clip.left as f32),
-        rect.top.max(clip.top as f32),
-        rect.right.min(clip.right as f32),
-        rect.bottom.min(clip.bottom as f32),
-      ) else {
-        return;
-      };
-
-      if round_out(rect).width() >= 3 {
-        coverage.blit_fat_anti_rect(rect);
-        return;
-      }
-    }
-
-    Additive::Mask(MaskBlitter::new(ir))
-  } else {
-    // A convex fill never sums alphas above 255, so it skips `SafeRLEAdditiveBlitter`'s clamp.
-    let sum = if convex {
-      AlphaSum::Wrap
-    } else {
-      AlphaSum::Saturate
-    };
-
-    Additive::Runs(RunBlitter::new(ir.intersect(clip), sum))
-  };
-
-  let is_using_mask = matches!(additive, Additive::Mask(_));
-  let mut target = Target { additive, coverage };
-
-  fill_edges(
-    path,
-    fill_rule,
-    ir,
-    clip,
-    convex,
-    is_using_mask,
-    &mut target,
-  );
-  target.additive.finish(target.coverage);
-}
-
-/// `aaa_fill_path`, clipping the edges to `clip` when the path bounds `ir` leave it.
-fn fill_edges(
-  path: &Path,
-  fill_rule: FillRule,
-  ir: IntBounds,
-  clip: IntBounds,
-  convex: bool,
-  is_using_mask: bool,
   target: &mut Target,
 ) {
-  let contained = clip.contains(ir);
-  let clipper = if contained {
-    None
-  } else {
-    // A convex path needs both edges even past the clip's right side.
-    clip.to_rect().map(|rect| EdgeClipper::new(rect, !convex))
-  };
-  let mut edges: Vec<Edge> = build_edges(path, clipper.as_ref());
+  target.begin(ir);
+  // `try_blit_fat_anti_rect`.
+  if target.small
+    && let Some(contour) = path.rect_contour()
+    && let Some(clip) = clip.to_rect()
+  {
+    let rect = contour.rect;
+    let Some(rect) = Rect::from_ltrb(
+      rect.left.max(clip.left),
+      rect.top.max(clip.top),
+      rect.right.min(clip.right),
+      rect.bottom.min(clip.bottom),
+    ) else {
+      return;
+    };
+
+    if IntBounds::round_out(rect).width() >= 3 {
+      return target.fat_rect(rect);
+    }
+  }
+
+  let convex = is_convex(path);
+  // A convex path needs both edges even past the clip's right side.
+  let cut = (!clip.contains(ir))
+    .then(|| clip.to_rect())
+    .flatten()
+    .map(|rect| Clip {
+      rect,
+      can_cull_to_the_right: !convex,
+    });
+  let mut edges = build_edges(path, cut);
   let count = edges.len();
-  let start_y = ir.top.max(clip.top);
-  let stop_y = ir.bottom.min(clip.bottom);
 
   if count == 0 {
     return;
   }
 
-  edges.sort_unstable_by(|a, b| {
-    a.upper_y
-      .cmp(&b.upper_y)
-      .then(a.x.cmp(&b.x))
-      .then(a.dx.cmp(&b.dx))
-  });
+  edges.sort_unstable_by_key(|edge| (edge.upper_y, edge.x, edge.dx));
 
   let head = count;
-  let tail = count + 1;
 
   edges.push(Edge::sentinel(MIN_S32, MIN_S32));
   edges.push(Edge::sentinel(MAX_S32, MAX_S32));
+  for index in 0..=count {
+    let after = if index == 0 { head } else { index - 1 };
+    let next = if index == count { count + 1 } else { index };
 
-  for (index, edge) in (0u32..).zip(&mut edges[..count]) {
-    edge.prev = index.checked_sub(1).unwrap_or(head as u32);
-    edge.next = if index as usize + 1 == count {
-      tail as u32
-    } else {
-      index + 1
-    };
+    edges[after].next = next as u32;
+    edges[next].prev = after as u32;
   }
-  edges[head].next = 0;
-  edges[tail].prev = count as u32 - 1;
 
-  let mut left_bound = int_to_fixed(clip.left);
-  let mut right_bound = int_to_fixed(clip.right);
-
-  if is_using_mask {
-    // The mask holds only the path bounds, so edge drift must not leave them.
-    left_bound = left_bound.max(int_to_fixed(ir.left));
-    right_bound = right_bound.min(int_to_fixed(ir.right));
-  }
+  let clipped = ir.intersect(clip);
+  // A small path keeps to its bounds, which edge drift must not leave.
+  let sides = if target.small { clipped } else { clip };
+  let limits = Limits {
+    top: clipped.top,
+    bottom: clipped.bottom,
+    left: int_to_fixed(sides.left),
+    right: int_to_fixed(sides.right),
+  };
 
   if convex && count >= 2 {
-    walk_convex_edges(
-      &mut edges,
-      head,
-      target,
-      stop_y,
-      left_bound,
-      right_bound,
-      is_using_mask,
-    );
+    walk_convex_edges(&mut edges, head, target, &limits);
   } else {
     // Many points already give enough fractional scan lines, so intersections are skipped.
-    let skip_intersect = path.points().len() > ((stop_y - start_y) * 2) as usize;
+    let skip_intersect = path.points().len() > (clipped.height() * 2) as usize;
 
     walk_edges(
       &mut edges,
       head,
-      tail,
+      count + 1,
       fill_rule,
       target,
-      start_y,
-      stop_y,
-      left_bound,
-      right_bound,
-      is_using_mask,
+      &limits,
       skip_intersect,
     );
   }
+  target.flush();
+}
+
+/// `SkEdgeBuilder::buildEdges`, merging vertical lines with the edge before them.
+pub(super) fn build_edges(path: &Path, clip: Option<Clip>) -> Vec<Edge> {
+  let mut edges: Vec<Edge> = Vec::with_capacity(path.points().len());
+
+  segments(path, clip, &mut |points| {
+    let [start, end] = *points else {
+      return edges.extend(Edge::curve(points));
+    };
+    let Some(edge) = Edge::line(start, end) else {
+      return;
+    };
+
+    match edges
+      .last_mut()
+      .and_then(|last| edge.combine_vertical(last))
+    {
+      Some(true) => {}
+      Some(false) => {
+        edges.pop();
+      }
+      None => edges.push(edge),
+    }
+  });
+
+  edges
 }
