@@ -37,7 +37,8 @@ impl GradientTile<'_> {
   /// soft mask.
   pub(crate) fn paint(&self, image: &BackgroundImage) -> Option<(Paint, Option<Path>)> {
     let context = self.context;
-    let gradient = ResolvedGradient::new(image, self.size, &context.sizing, context.current_color)?;
+    let gradient =
+      ResolvedGradient::new(image, self.size, context.zoom(), context.current_color())?;
 
     match gradient.line {
       GradientLine::Linear { start, end } => self.linear(&gradient, self.at + start, self.at + end),

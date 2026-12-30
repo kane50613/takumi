@@ -52,10 +52,10 @@ impl ComputedValue for ShapePosition {
 
 impl ShapePosition {
   /// Resolves the position to a point within `size`.
-  pub(crate) fn to_point(&self, sizing: &SizingContext, size: Size<f32>) -> Point<f32> {
+  pub(crate) fn to_point(&self, zoom: f32, size: Size<f32>) -> Point<f32> {
     Point {
-      x: self.0.x.to_px(sizing, size.width),
-      y: self.0.y.to_px(sizing, size.height),
+      x: self.0.x.used_px(zoom, size.width),
+      y: self.0.y.used_px(zoom, size.height),
     }
   }
 }

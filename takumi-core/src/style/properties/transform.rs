@@ -465,7 +465,7 @@ impl Affine {
   /// The transforms composed left to right into an [`Affine`].
   pub(crate) fn from_transforms<'a, I: Iterator<Item = &'a Transform>>(
     transforms: I,
-    sizing: &SizingContext,
+    zoom: f32,
     width: f32,
     height: f32,
   ) -> Affine {
@@ -474,8 +474,8 @@ impl Affine {
     for transform in transforms {
       instance *= match *transform {
         Transform::Translate(ref x_length, ref y_length) => Affine::translation(
-          x_length.to_px(sizing, width),
-          y_length.to_px(sizing, height),
+          x_length.used_px(zoom, width),
+          y_length.used_px(zoom, height),
         ),
         Transform::Scale(x_scale, y_scale) => Affine::scale(x_scale, y_scale),
         Transform::Rotate(angle) => Affine::rotation(angle),
@@ -804,8 +804,6 @@ impl<'i> FromCss<'i> for Transform {
 mod tests {
   use super::*;
   use crate::style::FromCssStr;
-  #[cfg(feature = "svg")]
-  use crate::viewport::Viewport;
 
   /// A skew steep enough that the residual's determinant falls under `invert`'s cutoff still
   /// inverts through the whole transform, which `invert` accepts.
@@ -889,12 +887,9 @@ mod tests {
 
   #[cfg(feature = "svg")]
   fn svg_matrix(text: &str) -> Option<[f32; 6]> {
-    let sizing = SizingContext::builder()
-      .viewport(Viewport::new((100, Some(100))))
-      .build();
     let transforms = Transforms::from_svg_attribute(text)?;
 
-    Some(Affine::from_transforms(transforms.iter(), &sizing, 0.0, 0.0).to_cols_array())
+    Some(Affine::from_transforms(transforms.iter(), 1.0, 0.0, 0.0).to_cols_array())
   }
 
   #[cfg(feature = "svg")]

@@ -70,7 +70,7 @@ struct BoxMetrics {
 impl BoxMetrics {
   fn new(context: &BoxStyle, parent: Option<&Self>, root: Option<Baseline>) -> Self {
     let style = &context.style;
-    let font = context.primary_font_metrics(style, context.sizing.font_size);
+    let font = context.primary_font_metrics(style, context.font_size());
     let dominant = style.svg_inherited_data.dominant_baseline;
     let baseline = match dominant {
       Dominant::NoChange => parent.map_or(Baseline::Alphabetic, |p| p.baseline),
@@ -96,7 +96,7 @@ impl BoxMetrics {
     };
     let height = font.map_or(0., Metrics::float_height);
     let delta = match &style.svg_misc_data.baseline_shift {
-      BaselineShift::Length(v) => -v.to_px(&context.sizing, context.sizing.font_size),
+      BaselineShift::Length(v) => -v.used_px(context.zoom(), context.font_size()),
       BaselineShift::Super => -height / 2.,
       BaselineShift::Sub => height / 2.,
     };
@@ -160,7 +160,7 @@ impl Cursor<'_> {
           } else {
             LengthAxis::Y
           };
-          values[n] = Some(units.resolve(v, direction, &list.context.sizing));
+          values[n] = Some(units.resolve(v, direction, list.context.cascade_sizing()));
           local_x |= list.inside && n == 0;
           break;
         }

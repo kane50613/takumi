@@ -11,7 +11,7 @@ use crate::{
   fonts::{font::Font, simple_font_data::SimpleFontData},
   geometry::Point,
   layout_unit::{InlineLayoutUnit, LayoutUnit, TextRunLayoutUnit},
-  style::{Direction as TextDirection, SizingContext, TabSize, TextJustify},
+  style::{Direction as TextDirection, TabSize, TextJustify},
 };
 
 /// A glyph, and the character it is for.
@@ -158,14 +158,14 @@ impl ShapeResult {
     font: &Font,
     direction: TextDirection,
     tab_size: &TabSize,
-    sizing: &SizingContext,
+    zoom: f32,
     position: f32,
     range: Range<usize>,
   ) -> Self {
     let font_data = font.primary_font_for_tab_size();
     let mut position = Some(position);
     let tabs = range.clone().map(|character| {
-      let width = font.tab_width(font_data.as_deref(), tab_size, sizing, position.take());
+      let width = font.tab_width(font_data.as_deref(), tab_size, zoom, position.take());
 
       (character, width)
     });

@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use rustc_hash::FxHashMap;
 
 use crate::{
@@ -43,12 +45,9 @@ pub(super) fn list_marker(
   let style_type = &item_context.style.misc_inherited1_data.list_style_type;
   let image = available_marker_image(item_context);
   let has_image = image.is_some();
-  let ResolvedStyle {
-    mut style,
-    sizing,
-    current_color,
-    ..
-  } = item_context.resolve_pseudo_style(&MatchedDeclarationsView::default());
+  let mut resolved = item_context.resolve_pseudo_style(&MatchedDeclarationsView::default());
+  let font_size = resolved.cascade_sizing().to_css(resolved.font_size());
+  let style = &mut resolved.style;
 
   match position {
     ListStylePosition::Outside => {
@@ -61,8 +60,7 @@ pub(super) fn list_marker(
       style.base_data_mut().display = Display::InlineBlock;
     }
     ListStylePosition::Inside => {
-      let (margin_start, margin_end) =
-        inline_margins_for_inside(has_image, style_type, sizing.to_css(sizing.font_size));
+      let (margin_start, margin_end) = inline_margins_for_inside(has_image, style_type, font_size);
       let box_data = style.box_data_mut();
       let (start, end) =
         direction.inline_sides(&mut box_data.margin_left, &mut box_data.margin_right);
@@ -73,7 +71,7 @@ pub(super) fn list_marker(
     }
   }
 
-  let mut context = BoxStyle::from_parent(item_context, style, sizing, current_color);
+  let mut context = BoxStyle::from_resolved(item_context, Rc::new(resolved));
 
   if position == ListStylePosition::Inside {
     context
@@ -160,13 +158,13 @@ pub(crate) fn inline_margins_for_outside(
 /// Blink's `FontMetrics::Ascent` of the primary font, in whole px.
 fn primary_font_ascent(context: &BoxStyle) -> Option<i32> {
   context
-    .primary_font_metrics(&context.style, context.sizing.font_size)
+    .primary_font_metrics(&context.style, context.font_size())
     .map(|metrics| metrics.ascent as i32)
 }
 
 /// Blink's `DisclosureSymbolSize`.
 fn disclosure_symbol_size(context: &ResolvedStyle) -> LayoutUnit {
-  LayoutUnit::from_float(context.sizing.font_size * DISCLOSURE_SYMBOL_SIZE_EM)
+  LayoutUnit::from_float(context.font_size() * DISCLOSURE_SYMBOL_SIZE_EM)
 }
 
 /// Blink's `ListMarker::WidthOfSymbol`: the width a symbol marker, painted as a shape, takes.
@@ -705,7 +703,7 @@ mod tests {
     assert_eq!(
       marker_of(first_child(tree.root()))
         .context
-        .sizing
+        .cascade_sizing()
         .container_size
         .width,
       Some(400.0)

@@ -142,7 +142,7 @@ impl<'n> OwnContent<'n> {
     node.should_create_inline_layout()
       || matches!(
         node.node.as_ref().map(|input| &input.kind),
-        Some(NodeKind::Text(_)) if font_style.sizing.font_size != 0.0
+        Some(NodeKind::Text(_)) if font_style.font_size != 0.0
       )
   }
 

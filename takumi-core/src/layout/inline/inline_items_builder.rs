@@ -76,7 +76,7 @@ impl<'c> BoxInfo<'c> {
     let style = &node.get().context.style;
     let text_metrics = node
       .context
-      .primary_font_metrics(style, node.context.sizing.font_size)
+      .primary_font_metrics(style, node.context.font_size())
       .map(|metrics| (metrics.ascent, metrics.descent));
 
     Self {
@@ -150,7 +150,7 @@ impl LayoutBox {
     !style
       .background_data
       .background_color
-      .resolve(self.context.current_color)
+      .resolve(self.context.current_color())
       .is_fully_transparent()
       || style.has_background_image()
       || self.has_visible_border()

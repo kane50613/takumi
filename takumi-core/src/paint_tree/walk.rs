@@ -271,7 +271,7 @@ impl<'s> Walker<'s> {
       .src
       .resolve(context)
       .ok()
-      .map(|source| source.size(&context.sizing))
+      .map(|source| source.size(context.zoom()))
       .filter(|(width, height)| *width > 0.0 && *height > 0.0);
     let painter = BoxPainter::new(context, layout);
     let content_rect = PaintRect::sized(Point::ZERO, content);
