@@ -41,8 +41,9 @@ export function installPacked(root: string, packages: Record<string, string>): v
 
   const platformPackage = packPlatformPackage(repo, packs);
 
-  run(["bun", "install"], root);
-  run(["bun", "add", "--no-save", platformPackage], root);
+  const config = join(repo, "bunfig.toml");
+  run(["bun", "install", `--config=${config}`], root);
+  run(["bun", "add", `--config=${config}`, "--no-save", platformPackage], root);
 }
 
 /** Packs the local `.node` of `takumi-napi` as the per-platform package the published `@takumi-rs/core` loads it from. */

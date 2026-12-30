@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, test } from "vitest";
+import { afterAll, beforeAll, describe, test } from "bun:test";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 
 const HOST = "127.0.0.1";
@@ -6,20 +6,24 @@ const PORT = 8788;
 const MIN_IMAGE_BYTES = 1024;
 let workerProcess: ChildProcess | null = null;
 
-function runWranglerBuild() {
+function buildWorker() {
   execFileSync("bun", ["run", "build"], {
     stdio: "pipe",
     encoding: "utf8",
   });
 }
 
-function startWranglerDev() {
-  workerProcess = spawn("bunx", ["wrangler", "dev", "--port", `${PORT}`, "--ip", HOST, "--local"], {
-    stdio: "ignore",
-  });
+function startPreview() {
+  workerProcess = spawn(
+    "bun",
+    ["run", "preview", "--port", `${PORT}`, "--host", HOST, "--strictPort"],
+    {
+      stdio: "ignore",
+    },
+  );
 }
 
-async function stopWranglerDev() {
+async function stopPreview() {
   if (!workerProcess) {
     return;
   }
@@ -67,12 +71,12 @@ async function waitForImageResponse(url: string, expectedContentType: string, ti
 
 describe("cloudflare-workers integration", () => {
   beforeAll(() => {
-    runWranglerBuild();
-    startWranglerDev();
+    buildWorker();
+    startPreview();
   }, 60_000);
 
   afterAll(async () => {
-    await stopWranglerDev();
+    await stopPreview();
   });
 
   test("worker serves png image output", async () => {

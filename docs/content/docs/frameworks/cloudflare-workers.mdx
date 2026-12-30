@@ -10,6 +10,10 @@ description: Render images or PDFs in a Worker.
 npm i takumi-js
 ```
 
+```bash
+npm i -D @cloudflare/vite-plugin@^2 vite cf
+```
+
 ```ts title="src/worker.ts"
 import { render } from "takumi-js";
 import { text } from "takumi-js/helpers";
@@ -24,13 +28,28 @@ export default {
 };
 ```
 
-```jsonc title="wrangler.jsonc"
-{ "name": "og", "main": "src/worker.ts", "compatibility_date": "2025-10-30" }
+```ts title="cloudflare.config.ts"
+import { defineConfig } from "cf/config";
+
+export default defineConfig({
+  worker: {
+    name: "og",
+    entrypoint: "./src/worker.ts",
+    compatibilityDate: "2025-10-30",
+  },
+});
 ```
 
-Run `bunx wrangler dev`, then open `/?title=Hello`.
+```ts title="vite.config.ts"
+import { cloudflare } from "@cloudflare/vite-plugin";
+import { defineConfig } from "vite";
 
-Build from request text with `text()` or JSX, not an [unescaped HTML string](/docs/concepts).
+export default defineConfig({ plugins: [cloudflare()] });
+```
+
+Run `bunx vite dev`, then open `/?title=Hello`. To deploy, sign in with `bunx cf auth login` and run `bunx cf deploy`.
+
+Build from request text with `text()` or JSX, not an [unescaped HTML string](/docs/concepts). For a JSX version, see the [Workers example](https://github.com/kane50613/takumi/tree/master/example/cloudflare-workers).
 
 ## Render a PDF
 
@@ -54,5 +73,4 @@ export default {
 
 The WebAssembly binary is about 4.2 MB, or 1.9 MB gzipped. Check your plan's [Workers limits](https://developers.cloudflare.com/workers/platform/limits/) for script size and CPU time.
 
-- Built-in Geist covers Western European text only. Pass [fonts](/docs/fonts) for the rest.
-- `@cloudflare/vite-plugin` works too.
+Built-in Geist covers Western European text only. Pass [fonts](/docs/fonts) for the rest.

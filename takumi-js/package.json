@@ -242,7 +242,7 @@
     "provenance": true
   },
   "scripts": {
-    "build": "tsdown",
+    "build": "bun --bun tsdown --config-loader native",
     "test": "bun test",
     "test:bundlers": "bun test tests/bundlers.test.ts",
     "prepublishOnly": "bun ../scripts/license.mts",
@@ -260,8 +260,7 @@
     "@types/bun": "catalog:",
     "@types/react": "catalog:",
     "react": "catalog:",
-    "tsdown": "catalog:",
-    "unrun": "catalog:"
+    "tsdown": "catalog:"
   },
   "engines": {
     "node": ">=20.19"

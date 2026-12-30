@@ -6,10 +6,10 @@
     "dev": "vite dev --port 3000",
     "build": "vite build",
     "serve": "vite preview",
-    "test": "vitest run"
+    "test": "bun test"
   },
   "dependencies": {
-    "@cloudflare/vite-plugin": "^1.72.3",
+    "@cloudflare/vite-plugin": "^2.2.3",
     "@tanstack/react-router": "^1.171.0",
     "@tanstack/react-start": "^1.170.1",
     "lucide-react": "catalog:",
@@ -23,7 +23,6 @@
     "@types/react": "catalog:",
     "@types/react-dom": "catalog:",
     "typescript": "catalog:",
-    "vite": "catalog:",
-    "vitest": "^5.1.2"
+    "vite": "catalog:"
   }
 }

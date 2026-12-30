@@ -61,7 +61,6 @@
     "tailwindcss": "^4.3.5",
     "tsdown": "0.23.11",
     "typescript": "^7.1.2",
-    "unrun": "^0.3.1",
     "vite": "^8.4.4"
   },
   "trustedDependencies": [

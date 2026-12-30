@@ -140,7 +140,7 @@
   },
   "scripts": {
     "build": "wasm-pack build . --no-pack --release --out-dir pkg --target web -- --locked --config 'profile.release.package.takumi-core.opt-level=\"z\"' --config 'profile.release.package.\"*\".opt-level=\"s\"' && bun ../scripts/wasm-opt.mts pkg/takumi_paint_wasm_bg.wasm && bun build:js",
-    "build:js": "tsdown",
+    "build:js": "bun --bun tsdown --config-loader native",
     "prepublishOnly": "bun ../scripts/license.mts",
     "publish-lint": "attw --pack . && publint --strict .",
     "typecheck": "bun check"

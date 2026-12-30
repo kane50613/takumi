@@ -1,21 +1,24 @@
 {
   "name": "example-cloudflare-workers",
   "private": true,
+  "type": "module",
   "scripts": {
-    "deploy": "wrangler deploy",
-    "dev": "wrangler dev",
-    "cf-typegen": "wrangler types",
-    "build": "wrangler build",
-    "test": "vitest run"
+    "deploy": "cf deploy",
+    "dev": "vite dev",
+    "preview": "vite preview",
+    "cf-typegen": "cf workers types",
+    "build": "vite build",
+    "test": "bun test"
   },
   "dependencies": {
     "react": "catalog:",
     "takumi-js": "workspace:*"
   },
   "devDependencies": {
+    "@cloudflare/vite-plugin": "^2.2.3",
     "@types/react": "catalog:",
+    "cf": "^1.3.0",
     "typescript": "catalog:",
-    "vitest": "^5.1.2",
-    "wrangler": "^4.176.0"
+    "vite": "catalog:"
   }
 }

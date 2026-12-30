@@ -33,6 +33,8 @@ const nitro = (preset: string, rest: Partial<Cell>): Cell => ({
   ...rest,
 });
 
+const cloudflareBundle = ".cloudflare/output/v1/workers/default/bundle";
+
 export const cells: Cell[] = [
   {
     name: "wrangler",
@@ -48,9 +50,9 @@ export const cells: Cell[] = [
     name: "@cloudflare/vite-plugin",
     cwd: "cloudflare-vite",
     build: ["../node_modules/.bin/vite", "build"],
-    out: "out",
+    out: cloudflareBundle,
     runtime: "workerd",
-    entry: "e2e/index.js",
+    entry: "index.js",
     isolated: false,
     backend: "wasm",
   },
@@ -58,9 +60,9 @@ export const cells: Cell[] = [
     name: "@cloudflare/vite-plugin wasm?module",
     cwd: "cloudflare-vite-module",
     build: ["../node_modules/.bin/vite", "build"],
-    out: "out",
+    out: cloudflareBundle,
     runtime: "workerd",
-    entry: "e2e/index.js",
+    entry: "index.js",
     isolated: false,
     backend: "wasm",
   },
@@ -79,7 +81,7 @@ export const cells: Cell[] = [
     name: "sveltekit adapter-cloudflare",
     cwd: "sveltekit-cloudflare",
     build: ["../node_modules/.bin/vite", "build"],
-    out: ".svelte-kit/cloudflare/worker",
+    out: cloudflareBundle,
     runtime: "workerd",
     entry: "index.js",
     isolated: false,

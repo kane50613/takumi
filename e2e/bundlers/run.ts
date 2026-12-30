@@ -109,7 +109,8 @@ async function render(cell: Cell, out: string, log: string): Promise<string | un
 
   try {
     if (cell.runtime === "workerd") {
-      const run = await runLogged(["bun", join(root, "workerd.ts"), directory, entry], {
+      // Miniflare dispatch uses Node’s Undici integration.
+      const run = await runLogged(["node", join(root, "workerd.ts"), directory, entry], {
         cwd: root,
         log,
       });
