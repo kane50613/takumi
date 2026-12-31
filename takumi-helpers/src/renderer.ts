@@ -38,7 +38,7 @@ type Awaitable<T> = T | Promise<T>;
  * @internal
  * @deprecated Will be removed in v3.
  */
-export type ByteBuf = Uint8Array | ArrayBuffer | Buffer;
+export type ByteBuf = Uint8Array | ArrayBuffer;
 
 /**
  * A font descriptor, matching each backend's generated `FontDetails`.
