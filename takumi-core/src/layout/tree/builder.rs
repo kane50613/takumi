@@ -804,20 +804,39 @@ impl BoxBuilder {
 
     // Blink's `MakeChildrenNonInline`: an out-of-flow box or float stays in the run of inline
     // content around it, and a run of them alone stays among the block children.
-    self.wrap_runs(
-      children,
-      LayoutBox::participates_in_inline_formatting_context,
-      |builder, run| {
+    let mut wrapped = Vec::with_capacity(children.len());
+    let mut has_prior_inflow = false;
+
+    for run in children
+      .chunk_by(|&a, &b| {
+        self[a].participates_in_inline_formatting_context()
+          == self[b].participates_in_inline_formatting_context()
+      })
+      .map(<[_]>::to_vec)
+      .collect::<Vec<_>>()
+    {
+      if self[run[0]].participates_in_inline_formatting_context() {
         if run
           .iter()
-          .any(|&child| builder[child].participates_in_inflow_inline_formatting_context())
+          .any(|&child| self[child].participates_in_inflow_inline_formatting_context())
         {
-          vec![builder.anonymous_block(context, run, BoxFlags::default())]
+          let flags = if has_prior_inflow {
+            BoxFlags::TEXT_INDENT_CONTINUATION
+          } else {
+            BoxFlags::default()
+          };
+
+          has_prior_inflow = true;
+          wrapped.push(self.anonymous_block(context, run, flags));
         } else {
-          run
+          wrapped.extend(run);
         }
-      },
-    )
+      } else {
+        has_prior_inflow |= run.iter().any(|&child| !self[child].is_out_of_flow());
+        wrapped.extend(run);
+      }
+    }
+    wrapped
   }
 
   /// `children` with each run of the ones `in_run` picks replaced by what `wrap` makes of it.

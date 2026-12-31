@@ -27,7 +27,7 @@ use crate::{
     floats_utils::UnpositionedFloat,
     fragmentation_layout_input::FragmentationLayoutInput,
     layout_result::LayoutResult as BoxLayoutResult,
-    tree::BoxRef,
+    tree::{BoxFlags, BoxRef},
   },
   layout_unit::LayoutUnit,
   style::{BoxDecorationBreak, Direction as TextDirection, UnicodeBidi},
@@ -444,7 +444,12 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
   fn text_indent(&self) -> LayoutUnit {
     let block = &self.node.block.get().context;
     let text_indent = &block.style.misc_inherited1_data.text_indent;
-    let is_first_line = self.is_first_formatted_line
+    let is_first_line = (self.is_first_formatted_line
+      && !self
+        .node
+        .block
+        .flags
+        .contains(BoxFlags::TEXT_INDENT_CONTINUATION))
       || (self.previous_line_had_forced_break && text_indent.each_line);
 
     if is_first_line == text_indent.hanging || !text_indent.amount.may_be_nonzero() {
