@@ -30,7 +30,6 @@ export default function EventTemplate({
         backgroundColor: "#F5F3EC",
         color: ink,
         padding: "80px 76px",
-        fontFamily: "Inter, sans-serif",
         justifyContent: "space-between",
       }}
     >
