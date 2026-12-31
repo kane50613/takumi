@@ -142,7 +142,6 @@
 //! [`render`]: https://docs.rs/takumi-pdf/latest/takumi_pdf/fn.render.html
 use std::{io::Write, mem::take};
 
-use rustc_hash::FxHashMap;
 use takumi_core::{geometry::Size, style::Affine};
 
 mod background;
@@ -394,12 +393,9 @@ fn write_settling(
   let rects = state.finish()?;
   let page_count = pdf.page_count();
   let write_tags = tags.map(|mut collector| {
-    let targets: FxHashMap<_, _> = rendered
+    let targets = rendered
       .summary()
-      .destination_targets(|top, id| rendered.destination(top, id).is_some())
-      .into_iter()
-      .map(|(box_id, id)| (box_id, id.clone()))
-      .collect();
+      .destination_targets(|top, id| rendered.destination(top, id).is_some());
     // Keep only the box tree for tag emission; drop layout summary, page sizes, and scene now.
     let boxes = rendered.into_boxes();
     Box::new(move |sink: &mut TagSink<'_, '_>, struct_tree_root| {

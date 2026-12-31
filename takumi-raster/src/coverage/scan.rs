@@ -843,6 +843,7 @@ fn walk_edges(
 }
 
 /// `SkScan::AAAFillPath` for a non-inverse `path` with rounded-out bounds `ir`, clipped to `clip`.
+#[cfg_attr(target_arch = "wasm32", inline(never), optimize(speed))]
 pub(super) fn fill_path(
   path: &Path,
   fill_rule: FillRule,

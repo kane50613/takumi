@@ -158,6 +158,7 @@ impl ColorFilters {
 
   /// The filters over at most a [`CHUNK`] of premultiplied pixels, through `lanes`.
   #[inline(never)]
+  #[cfg_attr(target_arch = "wasm32", optimize(speed))]
   fn run_chunk(&self, lanes: &mut Lanes, pixels: &mut [[u8; 4]], mut all_opaque: bool) {
     lanes.load(pixels);
 
@@ -272,6 +273,7 @@ impl ColorFilter {
   /// The filter over a chunk of premultiplied colors, unpremultiplying them first and
   /// premultiplying after as Skia's stages around a color filter do.
   #[inline(never)]
+  #[cfg_attr(target_arch = "wasm32", optimize(speed))]
   fn apply(&self, lanes: &mut Lanes, all_opaque: bool) -> bool {
     let len = lanes.len;
     let [rgb @ .., alpha] = &mut lanes.channels;

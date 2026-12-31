@@ -113,6 +113,7 @@ fn sweep_columns(
 }
 
 /// Writes the `width` by `height` pixels of `src` to `dst` with rows and columns swapped.
+#[cfg_attr(target_arch = "wasm32", inline(never), optimize(speed))]
 fn transpose(src: &[[u8; 4]], dst: &mut [[u8; 4]], width: usize, height: usize) {
   const TILE: usize = 32;
 

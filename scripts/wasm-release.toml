@@ -2,5 +2,5 @@
 "*".opt-level = "s"
 takumi-core.opt-level = "z"
 takumi-svg.opt-level = "s"
-takumi-raster.opt-level = "s"
+takumi-raster.opt-level = "z"
 siphasher.opt-level = "z"

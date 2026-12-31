@@ -6,6 +6,7 @@ use crate::blend::unorm_to_byte;
 /// Blink's `FEComposite` arithmetic of `top` and `bottom` as Skia's `sk_arithmetic_blend` runs it.
 /// It writes to pixels of their own, since the loop is a fifth slower in place.
 #[optimize(speed)]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn arithmetic(
   [k1, k2, k3, k4]: [f32; 4],
   top: &[[u8; 4]],

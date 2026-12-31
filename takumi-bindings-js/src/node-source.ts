@@ -1,29 +1,27 @@
 import type { Node } from "@takumi-rs/helpers";
-import { defaultStylePresets } from "@takumi-rs/helpers/jsx";
 import { type SharedJsonSource as JsonSource, toJsonSource } from "@takumi-rs/helpers/renderer";
-import groups from "../../takumi-core/src/html/presets.json";
 
 export type { JsonSource };
 
-// The helper table is writable and may have changed before the binding loaded.
-const presets = new WeakMap<object, { tag: string; style: object; count: number }>();
-for (const [tags, style] of Object.entries(groups)) {
-  const count = Object.keys(style).length;
-  for (const tag of tags.split(" ")) {
-    const preset: unknown = Reflect.get(defaultStylePresets, tag);
-    if (preset && typeof preset === "object") {
-      presets.set(preset, { tag, style, count });
-    }
-  }
-}
+type PresetEntry = { tag: string; style: Record<string, unknown>; count: number };
+
+const PRESET_REGISTRY_KEY = Symbol.for("takumi.defaultStylePresets");
 
 function presetTag(value: object): string | undefined {
-  const preset = presets.get(value);
+  const presets = (globalThis as Record<PropertyKey, unknown>)[PRESET_REGISTRY_KEY];
+
+  if (!(presets instanceof WeakMap)) {
+    return undefined;
+  }
+
+  const preset = presets.get(value) as PresetEntry | undefined;
+
   if (!preset) {
     return undefined;
   }
 
   let count = 0;
+
   for (const key in value) {
     if (Object.hasOwn(value, key)) {
       if (
