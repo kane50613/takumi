@@ -26,6 +26,7 @@ const CONSERVATIVE_ROUND_BIAS: f64 = 0.5 + 1.5 / 64.0;
 const CLIP_LIMIT: i32 = 32767 >> 1;
 
 /// Fills `path` by `fill_rule` into `mask`, `bounds`' width wide, setting covered pixels to 255.
+#[cfg_attr(target_arch = "wasm32", inline(never), optimize(speed))]
 pub(super) fn fill_path(path: &Path, fill_rule: FillRule, bounds: IntBounds, mask: &mut [u8]) {
   let clip = bounds.intersect(IntBounds {
     left: -CLIP_LIMIT,
