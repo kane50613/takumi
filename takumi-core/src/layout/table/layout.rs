@@ -18,8 +18,8 @@ use crate::{
     table::{
       TableBreakTokenData,
       break_token_data::CaptionSizes,
-      constraint_space_data::{TableConstraintSpaceData, TablePart},
       fragment::TableFragment,
+      grid::{Grid, TablePart},
       structure::{TableChild, TableStructure},
     },
     tree::{BoxId, BoxRef, LayoutBox, LayoutTree},
@@ -72,7 +72,7 @@ pub(crate) struct TableLayoutAlgorithm<'t, 'r> {
 
 /// Sizes and captions shared by the sections of a table fragment.
 struct TableGeometry {
-  data: Rc<TableConstraintSpaceData>,
+  data: Rc<Grid>,
   table_inline_size: LayoutUnit,
   minimal_grid_block_size: LayoutUnit,
   total_table_min_block_size: LayoutUnit,
@@ -223,8 +223,7 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
       self.spacing = (LayoutUnit::ZERO, LayoutUnit::ZERO);
     }
 
-    let data = Rc::new(TableConstraintSpaceData {
-      layout_id: TableConstraintSpaceData::next_layout_id(),
+    let data = Rc::new(Grid {
       structure: Rc::clone(self.structure),
       rows,
       column_locations,
@@ -652,12 +651,7 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
 
 impl LayoutTree<'_> {
   pub(super) fn padding(&self, node: BoxId, basis: Option<LayoutUnit>) -> BoxStrut {
-    self
-      .layout_style(node)
-      .padding
-      .as_ref()
-      .map(|padding| padding.resolve_or_zero(basis).max(LayoutUnit::ZERO))
-      .into()
+    self.layout_style(node).resolved_padding(basis).into()
   }
 
   pub(super) fn margins(&self, node: BoxId, basis: Option<LayoutUnit>) -> BoxStrut {

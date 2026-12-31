@@ -839,3 +839,26 @@ fn collapsed_border_blocks_cover_only_occupied_parts_of_a_row() {
   assert_eq!(borders.block_count(1), 2000_usize.div_ceil(64));
   assert_eq!(borders.block_count(530), 0);
 }
+
+#[test]
+fn a_middle_line_uses_the_padding_inside_the_outer_column_gaps() {
+  let root = table([row([cell("short", ""), cell("tall", "tall")])]);
+  let css = ".table { width: 300px; border-spacing: 10px 0 }
+             .td { vertical-align: middle; padding: 5% 0 0 }
+             .tall { height: 50px; box-sizing: border-box }";
+  let scene =
+    Scene::lay_out(table_boxes(root, css), Viewport::default(), false).expect("table lays out");
+  let mut line = None;
+  scene.view().for_each_paint(|paint| {
+    let node = paint.resolve(&scene.boxes);
+    if node.node.as_ref().and_then(|node| node.id()) == Some("short") {
+      let items = scene
+        .results
+        .fragment_items(paint.node_id, paint.fragment_index)
+        .expect("cell text");
+      line = items.line_boxes().first().copied();
+    }
+  });
+  // The 280px between the outer gaps gives 14px of padding, leaving 36px for the 20px line.
+  assert_eq!(line, Some((8.0, 28.0)));
+}
