@@ -15,6 +15,10 @@ pub(super) struct Matches {
   /// The newest string of each key, and the one before each string, both counted from 1.
   pub(super) newest: Vec<u32>,
   pub(super) earlier: Vec<u32>,
+  /// Mask for `earlier` ring buffer when power-of-two, or `usize::MAX` for direct indexing.
+  earlier_mask: usize,
+  /// Global index of `earlier[0]` when not ring-buffered.
+  base: usize,
   /// The distance of a copy that reached the format's length limit.
   continuation: usize,
   /// The equal pixels around the string looked at last.
@@ -26,20 +30,127 @@ impl Matches {
   /// Bounds the work spent indexing the interior of one copy.
   pub(super) const MAX_INSERTIONS: usize = 512;
   pub(super) const MAX_KEYS: usize = 1 << 16;
+  pub(super) const MAX_EARLIER: usize = 1 << 20;
+  #[cfg(feature = "rayon")]
+  pub(super) const CROSS_KEYS: usize = 1 << 14;
   pub(super) const PREFIX: usize = 3;
   /// Runs differ in their key by the pixels left in them, up to this many.
   pub(super) const RUN: usize = 256;
   /// How many earlier strings are compared with one.
   pub(super) const DEPTH: usize = 4;
 
+  #[cfg(test)]
   pub(super) fn new(length: usize) -> Self {
+    Self::new_in(length, 0, Self::MAX_KEYS)
+  }
+
+  pub(super) fn new_in(length: usize, base: usize, max_keys: usize) -> Self {
+    let (earlier_len, earlier_mask) = if length > Self::MAX_EARLIER {
+      (Self::MAX_EARLIER, Self::MAX_EARLIER - 1)
+    } else {
+      (length, usize::MAX)
+    };
     Self {
-      newest: vec![0; length.next_power_of_two().min(Self::MAX_KEYS)],
-      earlier: vec![0; length],
+      newest: vec![0; length.next_power_of_two().min(max_keys)],
+      earlier: vec![0; earlier_len],
+      earlier_mask,
+      base,
       continuation: 0,
       run: 0..0,
       lookahead: None,
     }
+  }
+
+  #[inline(always)]
+  fn hash_non_run(first: Pixel, second: Pixel, third: Pixel) -> u32 {
+    let tail = u32::from_le_bytes(second)
+      .wrapping_mul(0x9E37_79B9)
+      .wrapping_add(u32::from_le_bytes(third).wrapping_mul(0xC2B2_AE3D))
+      .rotate_left(13);
+    u32::from_le_bytes(first)
+      .wrapping_mul(0x1E35_A7BD)
+      .wrapping_add(tail)
+      .wrapping_mul(0x9E37_79B1)
+  }
+
+  /// Builds a compact two-slot latest-position table for non-run prefixes in `start..end`.
+  #[cfg(feature = "rayon")]
+  #[inline(never)]
+  #[optimize(speed)]
+  pub(super) fn build_cross_table(
+    pixels: &[Pixel],
+    start: usize,
+    end: usize,
+    width: usize,
+  ) -> Vec<[u32; 4]> {
+    let mut table = vec![[0_u32; 4]; Self::CROSS_KEYS];
+    let mask = Self::CROSS_KEYS - 1;
+    let limit = end.saturating_sub(Self::PREFIX - 1);
+    let mut at = start;
+
+    let push = |table: &mut [[u32; 4]], key: usize, pos: usize| {
+      let slot = &mut table[key];
+      if slot[1] != 0 {
+        let prev1 = slot[1] as usize - 1;
+        if pos - prev1 < width && pixels[prev1..prev1 + 3] == pixels[pos..pos + 3] {
+          slot[0] = pos as u32 + 1;
+          return;
+        }
+      }
+      slot[3] = slot[2];
+      slot[2] = slot[1];
+      slot[1] = slot[0];
+      slot[0] = pos as u32 + 1;
+    };
+
+    while at < limit {
+      let first = pixels[at];
+      let second = pixels[at + 1];
+      let third = pixels[at + 2];
+
+      if first == second && first == third {
+        let mut run_end = at + 1 + common(pixels, at + 1, 1);
+        while run_end < pixels.len() && pixels[run_end] == first {
+          run_end += common(pixels, run_end, 1).max(1);
+        }
+        let capped = run_end.min(end);
+        // Index run start and the last 16 positions before the run ends.
+        let tail_start = run_end.saturating_sub(16).max(at);
+        if tail_start > at {
+          let tail = ((run_end - at).min(Self::RUN) as u32).wrapping_mul(0x85EB_CA77);
+          let hash = u32::from_le_bytes(first)
+            .wrapping_mul(0x1E35_A7BD)
+            .wrapping_add(tail)
+            .wrapping_mul(0x9E37_79B1);
+          push(&mut table, (hash >> 16) as usize & mask, at);
+        }
+        let mut p = tail_start;
+        let run_limit = capped.min(limit);
+        while p < run_limit {
+          if p + 2 < run_end {
+            let tail = ((run_end - p).min(Self::RUN) as u32).wrapping_mul(0x85EB_CA77);
+            let hash = u32::from_le_bytes(first)
+              .wrapping_mul(0x1E35_A7BD)
+              .wrapping_add(tail)
+              .wrapping_mul(0x9E37_79B1);
+            push(&mut table, (hash >> 16) as usize & mask, p);
+          } else {
+            let key =
+              (Self::hash_non_run(pixels[p], pixels[p + 1], pixels[p + 2]) >> 16) as usize & mask;
+            push(&mut table, key, p);
+          }
+          p += 1;
+        }
+        at = capped.max(at + 1);
+        continue;
+      }
+
+      let key = (Self::hash_non_run(first, second, third) >> 16) as usize & mask;
+      push(&mut table, key, at);
+      at += 1;
+    }
+
+    table
   }
 
   /// Only positions with a complete prefix participate in either lookup or insertion. Inside a run
@@ -47,29 +158,31 @@ impl Matches {
   #[inline]
   pub(super) fn key(&mut self, pixels: &[Pixel], at: usize) -> Option<usize> {
     let &[first, second, third] = pixels[at..].first_chunk::<{ Self::PREFIX }>()?;
-    let tail = if first == second && first == third {
+    let hash = if first == second && first == third {
       if !self.run.contains(&at) {
         self.run = at..at + 1 + common(pixels, at + 1, 1);
       }
 
-      ((self.run.end - at).min(Self::RUN) as u32).wrapping_mul(0x85EB_CA77)
+      let tail = ((self.run.end - at).min(Self::RUN) as u32).wrapping_mul(0x85EB_CA77);
+      u32::from_le_bytes(first)
+        .wrapping_mul(0x1E35_A7BD)
+        .wrapping_add(tail)
+        .wrapping_mul(0x9E37_79B1)
     } else {
-      u32::from_le_bytes(second)
-        .wrapping_mul(0x9E37_79B9)
-        .wrapping_add(u32::from_le_bytes(third).wrapping_mul(0xC2B2_AE3D))
-        .rotate_left(13)
+      Self::hash_non_run(first, second, third)
     };
-    let hash = u32::from_le_bytes(first)
-      .wrapping_mul(0x1E35_A7BD)
-      .wrapping_add(tail)
-      .wrapping_mul(0x9E37_79B1);
 
     Some((hash >> 16) as usize & (self.newest.len() - 1))
   }
 
   #[inline]
   pub(super) fn insert(&mut self, key: usize, at: usize) {
-    self.earlier[at] = self.newest[key];
+    let slot = if self.earlier_mask == usize::MAX {
+      at - self.base
+    } else {
+      at & self.earlier_mask
+    };
+    self.earlier[slot] = self.newest[key];
     self.newest[key] = at as u32 + 1;
   }
 
@@ -82,14 +195,29 @@ impl Matches {
     key: Option<usize>,
   ) -> impl Iterator<Item = usize> {
     let mut next = key.map_or(0, |key| self.newest[key]) as usize;
+    let base = self.base;
+    let mask = self.earlier_mask;
 
     [width, 1, self.continuation, width + 1, width - 1]
       .into_iter()
       .chain(
         iter::from_fn(move || {
           let previous = next.checked_sub(1)?;
-
-          next = self.earlier[previous] as usize;
+          if mask == usize::MAX {
+            next = self.earlier[previous - base] as usize;
+          } else {
+            if previous >= at {
+              return None;
+            }
+            if at - previous >= Self::MAX_EARLIER {
+              next = 0;
+            } else {
+              next = self.earlier[previous & mask] as usize;
+              if next > previous {
+                next = 0;
+              }
+            }
+          }
           Some(at - previous)
         })
         .take(Self::DEPTH),
@@ -98,31 +226,86 @@ impl Matches {
 
   /// Finds the longest copy, preferring a neighbor on ties.
   #[optimize(speed)]
-  pub(super) fn longest(
+  pub(super) fn longest_in(
     &self,
     pixels: &[Pixel],
     at: usize,
     width: usize,
     key: usize,
     mut best: usize,
+    cross: &[Vec<[u32; 4]>],
   ) -> Option<(usize, usize)> {
+    #[cfg(not(feature = "rayon"))]
+    let _ = cross;
     let mut distance = 0;
     let limit = (pixels.len() - at).min(MAX_RUN);
 
-    for offset in self.offsets(at, width, Some(key)) {
+    #[cfg(feature = "rayon")]
+    let mut local_probes = 0_usize;
+    for (idx, offset) in self.offsets(at, width, Some(key)).enumerate() {
+      #[cfg(feature = "rayon")]
+      if idx >= 5 {
+        local_probes += 1;
+      }
+      #[cfg(not(feature = "rayon"))]
+      let _ = idx;
       if best >= limit {
         break;
       }
 
-      if offset == 0 || offset > at || pixels[at + best] != pixels[at + best - offset] {
+      if offset == 0
+        || offset > at
+        || pixels[at] != pixels[at - offset]
+        || pixels[at + best] != pixels[at + best - offset]
+      {
         continue;
       }
 
-      let length = common(pixels, at, offset);
+      let length = common_limit(pixels, at, offset, limit);
 
       if length > best {
         best = length;
         distance = offset;
+      }
+    }
+
+    #[cfg(feature = "rayon")]
+    if !cross.is_empty() && best < limit {
+      let mut remaining = Self::DEPTH.saturating_sub(local_probes);
+      let ckey = key & (Self::CROSS_KEYS - 1);
+      'outer: for table in cross.iter().rev() {
+        for &entry in &table[ckey] {
+          let Some(previous) = (entry as usize).checked_sub(1) else {
+            break;
+          };
+          let offset = at - previous;
+          let need = if remaining > 0 {
+            remaining -= 1;
+            best
+          } else {
+            (best + 2).max(11)
+          };
+          if offset == 0
+            || offset > MAX_DISTANCE
+            || need >= limit
+            || pixels[at] != pixels[previous]
+            || pixels[at + need] != pixels[previous + need]
+          {
+            continue;
+          }
+          let length = common_limit(pixels, at, offset, limit);
+          if length > need
+            && (distance == 0
+              || copy_cost(length, offset, width)
+                < copy_cost(best, distance, width) + (length - best) * LITERAL_BITS)
+          {
+            best = length;
+            distance = offset;
+            if best >= limit {
+              break 'outer;
+            }
+          }
+        }
       }
     }
 
@@ -152,6 +335,7 @@ impl Matches {
   }
 
   /// Compares a copy with a literal and the next copy, allowing a bit per channel.
+  #[cfg(test)]
   #[optimize(speed)]
   pub(super) fn find(
     &mut self,
@@ -159,14 +343,32 @@ impl Matches {
     at: usize,
     width: usize,
   ) -> Option<(usize, usize)> {
+    self.find_in(pixels, at, pixels.len(), width, &[])
+  }
+
+  #[optimize(speed)]
+  pub(super) fn find_in(
+    &mut self,
+    pixels: &[Pixel],
+    at: usize,
+    end: usize,
+    width: usize,
+    cross: &[Vec<[u32; 4]>],
+  ) -> Option<(usize, usize)> {
     let lookahead = self.lookahead.take();
 
     let (key, found) = if let Some((key, length, distance)) = lookahead {
       (key, Some((length, distance)))
     } else {
+      if at + Self::PREFIX > end {
+        return None;
+      }
       let key = self.key(pixels, at)?;
 
-      (key, self.longest(pixels, at, width, key, Self::PREFIX - 1))
+      (
+        key,
+        self.longest_in(&pixels[..end], at, width, key, Self::PREFIX - 1, cross),
+      )
     };
 
     self.continuation = 0;
@@ -175,8 +377,10 @@ impl Matches {
     let (length, distance) = found?;
 
     if length < MAX_RUN
+      && at + 1 + Self::PREFIX <= end
       && let Some(next) = self.key(pixels, at + 1)
-      && let Some((longer, offset)) = self.longest(pixels, at + 1, width, next, length)
+      && let Some((longer, offset)) =
+        self.longest_in(&pixels[..end], at + 1, width, next, length, cross)
       && copy_cost(longer, offset, width)
         < copy_cost(length, distance, width) + (longer - length) * LITERAL_BITS
     {
@@ -202,11 +406,16 @@ impl Matches {
 /// How many pixels from `at` on repeat those `offset` earlier.
 #[inline(always)]
 pub(super) fn common(pixels: &[Pixel], at: usize, offset: usize) -> usize {
+  common_limit(pixels, at, offset, (pixels.len() - at).min(MAX_RUN))
+}
+
+#[inline(always)]
+pub(super) fn common_limit(pixels: &[Pixel], at: usize, offset: usize, limit: usize) -> usize {
   if offset == 0 || offset > at || offset > MAX_DISTANCE {
     return 0;
   }
 
-  let limit = (pixels.len() - at).min(MAX_RUN);
+  let limit = limit.min(MAX_RUN);
   let here = pixels[at..at + limit].as_flattened().as_chunks::<16>();
   let there = pixels[at - offset..at - offset + limit]
     .as_flattened()
