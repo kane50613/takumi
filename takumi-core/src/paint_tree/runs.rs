@@ -1,6 +1,6 @@
 //! A laid-out run's text and glyphs, as the document describes them.
 
-use std::{ops::Range, sync::Arc};
+use std::sync::Arc;
 
 use super::outlines::{OutlineGlyph, RunOutline};
 use crate::{
@@ -140,18 +140,18 @@ impl TextFragment<'_> {
       })
   }
 
-  /// The run's text without the bidi marks layout inserts.
-  pub(super) fn text(&self) -> String {
-    let (_, slice) = self.text_slice();
-
-    slice.chars().filter(|c| !is_bidi_mark(*c)).collect()
+  /// The run's text without generated hyphens or the bidi marks layout inserts.
+  pub(super) fn painted_text(&self) -> String {
+    self
+      .painted_slice()
+      .chars()
+      .filter(|c| !is_bidi_mark(*c))
+      .collect()
   }
 
-  /// Where each glyph's cluster starts in [`Self::text`], in UTF-16 code units; every glyph outside the source slice is `None`.
+  /// Where each glyph's cluster starts in [`Self::painted_text`], in UTF-16 code units; every glyph outside the source slice is `None`.
   pub(super) fn glyph_clusters(&self) -> Vec<Option<u32>> {
-    let clusters = self.clusters();
-
-    let (start, slice) = self.text_slice();
+    let slice = self.painted_slice();
     let mut units = vec![None; slice.len()];
     let mut count = 0;
 
@@ -162,28 +162,18 @@ impl TextFragment<'_> {
       }
     }
 
-    clusters
-      .into_iter()
-      .map(|cluster| {
-        let offset = cluster.start.checked_sub(start)?;
-
-        units.get(offset).copied().flatten()
-      })
+    self
+      .clusters()
+      .map(|cluster| units.get(cluster.start).copied().flatten())
       .collect()
   }
 
-  /// The run's slice of `text` and the byte offset it starts at.
-  fn text_slice(&self) -> (usize, &str) {
-    let text = self.items.text();
-    let Range { start, end } = self.text_range.clone();
-    if start >= self.items.generated_text_start && self.has_text_owner {
-      return (start, "");
+  fn painted_slice(&self) -> &str {
+    if self.is_generated() && self.has_text_owner {
+      ""
+    } else {
+      self.text()
     }
-    let end = end.min(text.len());
-    let start = text.ceil_char_boundary(start.min(end));
-    let end = text.floor_char_boundary(end);
-
-    (start, &text[start..end])
   }
 }
 
@@ -208,9 +198,25 @@ mod tests {
     let items = results.fragment_items(BoxId::ROOT, 0).unwrap();
     let hyphen = items
       .runs(block.root(), Point::ZERO)
-      .find(|run| &items.text()[run.text_range.clone()] == "-")
+      .find(|run| run.text() == "-")
       .expect("line ends with a generated hyphen");
-    assert_eq!(hyphen.text(), "");
+    assert_eq!(hyphen.painted_text(), "");
     assert_eq!(hyphen.glyph_clusters(), [None]);
+  }
+
+  #[test]
+  fn a_generated_ellipsis_keeps_its_painted_text_and_cluster() {
+    let block = render_tree(
+      [Node::text("Hello world long text")],
+      ".container { width: 65px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }",
+    );
+    let results = LayoutResults::compute_document(&block, Size::all(AvailableSpace::MaxContent));
+    let items = results.fragment_items(BoxId::ROOT, 0).unwrap();
+    let ellipsis = items
+      .runs(block.root(), Point::ZERO)
+      .find(|run| run.text_node().is_none())
+      .expect("line ends with a generated ellipsis");
+    assert_eq!(ellipsis.painted_text(), "\u{2026}");
+    assert_eq!(ellipsis.glyph_clusters(), [Some(0)]);
   }
 }

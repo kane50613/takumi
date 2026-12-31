@@ -486,7 +486,7 @@ impl<'s> Walker<'s> {
         let style = &run.style;
 
         TextRun {
-          text: run.text(),
+          text: run.painted_text(),
           element: ElementInfo::authored(block, run.element()),
           x: origin.x,
           y: origin.y,

@@ -1,7 +1,6 @@
 //! Blink's [`InlineChildLayoutContext`](https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/core/layout/inline/inline_child_layout_context.cc),
 //! without fragment items.
 
-#[cfg(feature = "fragmentation")]
 use super::inline_break_token::InlineBreakToken;
 use super::{
   inline_box_state::InlineBoxState, score_line_breaker::ScoreLineBreakContext,
@@ -12,6 +11,7 @@ use crate::layout_unit::LayoutUnit;
 /// Blink's `InlineChildLayoutContext`: what one line's layout leaves for the next.
 #[derive(Clone, Default)]
 pub(crate) struct InlineChildLayoutContext<'c> {
+  pub(crate) next_break_token: Option<InlineBreakToken>,
   pub(crate) open_boxes: Vec<InlineBoxState<'c>>,
   /// The item the box states end at.
   pub(crate) item_index: usize,
