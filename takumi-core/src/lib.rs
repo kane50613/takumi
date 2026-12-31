@@ -78,6 +78,14 @@ pub mod paint_property;
 #[cfg(feature = "paint-tree")]
 pub mod paint_tree;
 pub mod painter;
+#[cfg(any(
+  feature = "png",
+  feature = "webp-reader",
+  feature = "woff2",
+  target_arch = "wasm32",
+  test
+))]
+mod parallel;
 pub mod path;
 pub mod path_data;
 mod render_options;
