@@ -2,6 +2,7 @@ import { defineConfig, type UserConfig } from "tsdown";
 import { wasmInstance } from "../scripts/wasm-instance";
 
 const config: UserConfig = defineConfig({
+  copy: ["../scripts/vite-wasm.mjs"],
   plugins: [wasmInstance],
   entry: {
     binding: "src/binding.ts",
