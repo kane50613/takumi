@@ -6,7 +6,6 @@ use takumi_core::style::BlendMode;
 use crate::{
   blend::{blends_in_lowp, unit_pixel},
   gradient::{ConstantAxis, Gradient},
-  pipeline::{Rgba, lanes, round_byte, store_pixels},
   sampler::ImageShader,
 };
 
@@ -25,9 +24,6 @@ pub(crate) enum Shader<'a> {
 pub(crate) trait ShadedPixel: Copy + Default {
   /// [`Shader::shade_row`] or [`Shader::shade_row_highp`].
   fn shade_row(shader: &Shader<'_>, x: i32, y: i32, out: &mut [Self]);
-
-  /// The `highp` colors of the lanes `pixels` covers.
-  fn store_highp(color: Rgba, pixels: &mut [Self]);
 }
 
 impl ShadedPixel for [u8; 4] {
@@ -35,31 +31,12 @@ impl ShadedPixel for [u8; 4] {
   fn shade_row(shader: &Shader<'_>, x: i32, y: i32, out: &mut [Self]) {
     shader.shade_row(x, y, out);
   }
-
-  /// `store_8888`.
-  #[inline(always)]
-  fn store_highp(color: Rgba, pixels: &mut [Self]) {
-    let bytes = [&color.r, &color.g, &color.b, &color.a]
-      .map(|channel| lanes(|lane| round_byte(channel[lane] * 255.0)));
-
-    store_pixels(bytes, pixels);
-  }
 }
 
 impl ShadedPixel for [f32; 4] {
   #[optimize(speed)]
   fn shade_row(shader: &Shader<'_>, x: i32, y: i32, out: &mut [Self]) {
     shader.shade_row_highp(x, y, out);
-  }
-
-  /// `clamp_01`, which ends the color pipeline.
-  #[inline(always)]
-  fn store_highp(mut color: Rgba, pixels: &mut [Self]) {
-    color.clamp_01();
-
-    for (lane, pixel) in pixels.iter_mut().enumerate() {
-      *pixel = color.lane(lane);
-    }
   }
 }
 
