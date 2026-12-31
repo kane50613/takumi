@@ -8,7 +8,7 @@ description: Return images or PDFs from App Router route handlers.
 npm i takumi-js
 ```
 
-Keep the native addon out of the bundle:
+Keep the native addon out of the bundle. Turbopack fails to build without this setting:
 
 ```ts title="next.config.ts"
 import type { NextConfig } from "next";
