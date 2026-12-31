@@ -59,6 +59,8 @@ function sharedSequences(shapes: readonly Uint8Array[], encoded?: readonly Uint8
   return { own, sharing };
 }
 
+type Fanout = { live: number[]; count: number };
+
 /**
  * An order that puts each function after the ones it shares the most code with. Brotli spends fewer
  * bits on a match that is closer, and its statistics fit a run of similar functions better.
@@ -75,9 +77,9 @@ function similarityOrder(shapes: readonly Uint8Array[]): number[] {
   const scores = new Float64Array(shapes.length);
   const scored: number[] = [];
   const fanouts = new Map(
-    [...sharing].map(([hash, live]) => [hash, { live, count: live.length }] as const),
+    [...sharing].map(([hash, live]): [number, Fanout] => [hash, { live, count: live.length }]),
   );
-  const recent: { live: number[]; count: number }[][] = [];
+  const recent: Fanout[][] = [];
   const relativeSizes = Float64Array.from(own, (hashes) => hashes.size + SMALL);
   const logCounts = Float64Array.from({ length: COMMON + 1 }, (_, count) => Math.log2(1 + count));
 
@@ -126,7 +128,7 @@ function similarityOrder(shapes: readonly Uint8Array[]): number[] {
 
       placed[next] = 1;
       order.push(next);
-      const lists: { live: number[]; count: number }[] = [];
+      const lists: Fanout[] = [];
       for (const hash of own[next] ?? []) {
         const matching = fanouts.get(hash);
         if (matching) {

@@ -11,7 +11,7 @@ const [wasmFile, ...extraFlags] = process.argv.slice(2);
 
 if (!wasmFile) {
   throw new Error(
-    "usage: bun scripts/wasm-opt.mts <file.wasm> [--build] [--gzip-order] [wasm-opt flags...]",
+    "usage: bun scripts/wasm-opt.mts <file.wasm> [--build [--gzip-order]] [wasm-opt flags...]",
   );
 }
 
