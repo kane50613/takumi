@@ -387,9 +387,8 @@ impl Canvas {
     f(&mut self.image)
   }
 
-  /// Copies the pixels under `region`, which must lie inside the pixmap.
-  pub(crate) fn read_region(&self, region: Placement) -> Vec<u8> {
-    self.image.read_region(region)
+  pub(crate) fn pixmap(&self) -> PixmapRef<'_> {
+    self.image.as_ref()
   }
 
   pub(crate) fn paint_mask(&mut self, mask: &[u8], placement: Placement, mut paint: Paint<'_>) {
