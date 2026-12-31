@@ -28,8 +28,8 @@ impl<T: ComputedValue + PartialEq + 'static> PropertyValue for T {
   }
 
   fn copy_from(&mut self, source: &AnyValue) {
-    if let Some(source) = typed(source) {
-      self.clone_from(source);
+    if let Some(source) = typed::<Self>(source) {
+      *self = source.clone();
     }
   }
 
@@ -38,7 +38,9 @@ impl<T: ComputedValue + PartialEq + 'static> PropertyValue for T {
   }
 
   fn set_between(&mut self, from: &AnyValue, to: &AnyValue, context: &InterpolationContext<'_>) {
-    if let Some((from, to)) = typed(from).zip(typed(to)) {
+    if !T::IS_DISCRETE
+      && let Some((from, to)) = typed(from).zip(typed(to))
+    {
       *self = context.between(from, to);
     }
   }

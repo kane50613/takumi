@@ -84,6 +84,8 @@ impl Default for Superellipse {
 }
 
 impl ComputedValue for Superellipse {
+  const IS_DISCRETE: bool = false;
+
   fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
     Self::from_interpolable(lerp(
       from.to_interpolable(),
@@ -94,6 +96,7 @@ impl ComputedValue for Superellipse {
 }
 
 impl<'i> FromCss<'i> for Superellipse {
+  #[inline(never)]
   fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     let token = input.next()?;
 

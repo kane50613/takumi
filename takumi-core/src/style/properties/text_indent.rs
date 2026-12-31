@@ -54,6 +54,8 @@ impl ComputedValue for TextIndent {
     self.amount.list_bytes(held)
   }
 
+  const IS_DISCRETE: bool = false;
+
   fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
     Self {
       amount: at.between(&from.amount, &to.amount),

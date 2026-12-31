@@ -130,6 +130,8 @@ impl ComputedValue for TextDecorationInset {
     }
   }
 
+  const IS_DISCRETE: bool = false;
+
   fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
     match (from, to) {
       (Self::Edges(from_start, from_end), Self::Edges(to_start, to_end)) => Self::Edges(

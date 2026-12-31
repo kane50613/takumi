@@ -268,6 +268,8 @@ impl OffsetRotate {
 }
 
 impl ComputedValue for OffsetRotate {
+  const IS_DISCRETE: bool = false;
+
   fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
     match (*from, *to) {
       (Self::Auto(from), Self::Auto(to)) => Self::Auto(at.between(&from, &to)),

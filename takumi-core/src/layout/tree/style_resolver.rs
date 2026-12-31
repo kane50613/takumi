@@ -268,6 +268,7 @@ impl BoxStyle {
 
   /// Resolves a child's style and sizing from its style layers and matched declarations, and
   /// whether a declaration may copy a non-inherited value from this style.
+  #[inline(never)]
   fn resolve_uncached_child_style(
     &self,
     layers: &NodeStyleLayers,

@@ -102,6 +102,8 @@ impl From<u32> for MinLines {
 }
 
 impl ComputedValue for MinLines {
+  const IS_DISCRETE: bool = false;
+
   fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
     Self(lerp(from.0 as f32, to.0 as f32, at.progress).round() as u32)
   }

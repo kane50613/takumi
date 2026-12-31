@@ -47,9 +47,8 @@ impl ComputedValue for Transform {
     }
   }
 
-  fn list_interpolation_strategy() -> ListInterpolationStrategy {
-    ListInterpolationStrategy::PadToLongestWithNeutral
-  }
+  const LIST_INTERPOLATION: ListInterpolationStrategy =
+    ListInterpolationStrategy::PadToLongestWithNeutral;
 
   fn neutral_value_like(other: &Self) -> Option<Self> {
     Some(match *other {
@@ -60,6 +59,8 @@ impl ComputedValue for Transform {
       Transform::Matrix(_) => Transform::Matrix(Affine::IDENTITY),
     })
   }
+
+  const IS_DISCRETE: bool = false;
 
   fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
     match (from, to) {
@@ -597,6 +598,8 @@ impl ComputedValue for Transforms {
   fn missing_value() -> Option<Self> {
     <Box<[Transform]>>::missing_value().map(Self)
   }
+
+  const IS_DISCRETE: bool = false;
 
   fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
     Self(at.between(&from.0, &to.0))
