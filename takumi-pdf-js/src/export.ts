@@ -369,9 +369,10 @@ const PAGE_OVERRIDE_FIELDS = ["header", "footer"] as const;
 /** Page rules with every document input resolved to a node tree. */
 type ResolvedRules = { pages: PageRules; css: string[] };
 
-function rejectNonObject(value: unknown, what: string): void {
+function rejectNonObject(value: unknown, what: string, shape: string): void {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    throw new TypeError(`${what} takes an object`);
+    const hint = what === "pages" && typeof value === "string" ? " Use `size` for paper size." : "";
+    throw new TypeError(`${what} takes an object (${shape}).${hint}`);
   }
 }
 
@@ -389,13 +390,13 @@ async function resolveRules(
 ): Promise<ResolvedRules> {
   const resolved: ResolvedRules = { pages: {}, css: [] };
 
-  rejectNonObject(input, "pages");
+  rejectNonObject(input, "pages", "{ first?, last?, odd?, even? }");
   rejectUnknownKeys(input, PAGE_RULES, "page rule");
   for (const rule of PAGE_RULES) {
     const override = input[rule];
 
     if (override == null) continue;
-    rejectNonObject(override, `pages.${rule}`);
+    rejectNonObject(override, `pages.${rule}`, "{ header?, footer? }");
     rejectUnknownKeys(override, PAGE_OVERRIDE_FIELDS, `field of pages.${rule}`);
 
     const page: PageOverride = {};
