@@ -163,8 +163,10 @@ export class ImageRenderer<Bytes, B extends Backend<Bytes>> {
     options: RenderOptions | SvgRenderOptions,
     draw: Draw<T>,
   ): Promise<T> {
+    const optionWarnings =
+      caller === "render" || caller === "renderAsDataUrl" ? "render" : undefined;
     if (source instanceof Prepared) {
-      return renderPrepared(this.fonts, source, options, draw);
+      return renderPrepared(this.fonts, source, options, draw, optionWarnings);
     }
     const prepared = await this.read(source, withWarnings(options, caller), readSource);
     return renderPrepared(
@@ -172,6 +174,7 @@ export class ImageRenderer<Bytes, B extends Backend<Bytes>> {
       prepared,
       { signal: options.signal, onWarning: options.onWarning },
       draw,
+      optionWarnings,
     );
   }
 
@@ -204,16 +207,17 @@ export class ImageRenderer<Bytes, B extends Backend<Bytes>> {
     source: PreparedAnimation | RenderAnimationOptions,
     options: Call = {},
   ): Promise<Bytes> {
-    const input = source instanceof Prepared ? source : withWarnings(source, "renderAnimation");
-    const call = input instanceof Prepared ? options : input;
+    const call = source instanceof Prepared ? options : source;
+    warnUnknownOptions("renderAnimation", call, backendNames.renderAnimation);
     const prepared =
-      input instanceof Prepared ? input : await this.readAnimation(input, readSource);
+      source instanceof Prepared ? source : await this.readAnimation(source, readSource);
 
     return renderPrepared(
       this.fonts,
       prepared,
       { signal: call.signal, onWarning: call.onWarning },
       (scenes, opts, signal) => this.inner.renderAnimation({ ...opts, scenes }, signal),
+      "animation",
     );
   }
 
