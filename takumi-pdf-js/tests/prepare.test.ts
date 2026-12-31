@@ -179,3 +179,18 @@ test.each([false, true])("reads an edited header with a footer present = %s", as
   expect(actual).toEqual(await renderer.render(body, options));
   expect(actual).not.toEqual(await renderer.render(body, { ...options, header: text("Before") }));
 });
+
+test("rejectNonObject names the accepted shape for pages", async () => {
+  await expect(
+    Reflect.apply(renderer.render.bind(renderer), undefined, ["<div>Hi</div>", { pages: "A4" }]),
+  ).rejects.toThrow(
+    "pages takes an object ({ first?, last?, odd?, even? }). Use `size` for paper size.",
+  );
+
+  await expect(
+    Reflect.apply(renderer.render.bind(renderer), undefined, [
+      "<div>Hi</div>",
+      { pages: { first: "bad" } },
+    ]),
+  ).rejects.toThrow("pages.first takes an object ({ header?, footer? }).");
+});

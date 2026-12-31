@@ -193,7 +193,7 @@ function mergeCss(options: PipelineOptions | undefined, extra: string[]): CssInp
   return sheetsOf(options?.css ?? options?.stylesheets, extra) ?? [];
 }
 
-type RenderedImage = Buffer<ArrayBuffer> | Uint8Array<ArrayBuffer>;
+type RenderedImage = Uint8Array<ArrayBuffer>;
 type PreparedSource = napi.PreparedSource | wasm.PreparedSource;
 type PreparedAnimation = napi.PreparedAnimation | wasm.PreparedAnimation;
 type SceneOutput = ReturnType<typeof bindingOptions> & { signal?: AbortSignal };
@@ -278,7 +278,7 @@ async function prepareScene(
 export async function render(
   element: RenderInput,
   options?: RenderOptions,
-): Promise<Buffer<ArrayBuffer> | Uint8Array<ArrayBuffer>> {
+): Promise<Uint8Array<ArrayBuffer>> {
   warnUnknownOptions("render", options, renderOptionNames);
 
   return renderImage(element, options);
@@ -292,7 +292,7 @@ export async function render(
 export async function renderImage(
   element: RenderInput,
   options?: RenderOptions,
-): Promise<Buffer<ArrayBuffer> | Uint8Array<ArrayBuffer>> {
+): Promise<Uint8Array<ArrayBuffer>> {
   const scene = await prepareScene(element, options);
 
   return scene.renderer.render(scene.prepared, scene.output);
@@ -367,7 +367,7 @@ export async function renderSvg(element: RenderInput, options?: RenderSvgOptions
  */
 export async function renderAnimation(
   options: RenderAnimationOptions,
-): Promise<Buffer<ArrayBuffer> | Uint8Array<ArrayBuffer>> {
+): Promise<Uint8Array<ArrayBuffer>> {
   warnUnknownOptions("renderAnimation", options, animationOptionNames);
 
   const { renderer, prepared } = await prepareAnimation(options);

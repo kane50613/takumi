@@ -30,7 +30,7 @@ export type {
   RendererOptions,
 };
 
-export type ByteBuf = Uint8Array | ArrayBuffer | Buffer;
+export type ByteBuf = Uint8Array | ArrayBuffer;
 
 export interface FontDetails {
   /**

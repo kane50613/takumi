@@ -2,7 +2,9 @@ use std::fmt;
 
 use cssparser::{Parser, Token};
 
-use crate::style::{ComputedValue, FromCss, ParseResult, ToCss, ValueParser, unexpected_token};
+use crate::style::{
+  ComputedValue, FromCss, Holds, ParseResult, ToCss, ValueParser, unexpected_token,
+};
 
 /// Placement of a grid item along one axis.
 #[derive(Debug, Clone, PartialEq)]
@@ -23,7 +25,7 @@ pub enum GridPlacement {
 }
 
 impl ComputedValue for GridPlacement {
-  fn list_bytes(&self) -> usize {
+  fn list_bytes(&self, _: &mut Holds) -> usize {
     match self {
       Self::Named(name) | Self::NamedLine(_, name) | Self::NamedSpan(_, name) => name.len(),
       Self::Auto | Self::Span(_) | Self::Line(_) => 0,

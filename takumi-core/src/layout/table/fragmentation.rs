@@ -11,9 +11,7 @@ use crate::{
     fragmentation_layout_input::ChildBreakToken,
     frame::ChildEntries,
     layout_result::{LayoutResult, LayoutStatus},
-    table::{
-      TableBreakTokenData, TableLayoutAlgorithm, constraint_space_data::TableConstraintSpaceData,
-    },
+    table::{TableBreakTokenData, TableLayoutAlgorithm, grid::Grid},
     tree::BoxId,
   },
   layout_unit::LayoutUnit,
@@ -24,7 +22,7 @@ use crate::{
     break_appeal::BreakAppeal,
     break_token_algorithm_data::BreakTokenAlgorithmData,
     fragmentation_utils::is_break_inside,
-    table::{constraint_space_data::TablePart, structure::TableChild},
+    table::{grid::TablePart, structure::TableChild},
   },
   style::BoxDecorationBreak,
 };
@@ -70,7 +68,7 @@ impl<'t> TableLayoutAlgorithm<'t, '_> {
   pub(super) fn repeated_sections(
     &self,
     entries: &ChildEntries<'_>,
-    data: &TableConstraintSpaceData,
+    data: &Grid,
     has_entered_table_box: bool,
   ) -> RepeatedSections {
     let mut repeated = RepeatedSections::default();
@@ -154,7 +152,7 @@ impl<'t> TableLayoutAlgorithm<'t, '_> {
   /// at that location and of that block size: whether no child is left for the next fragment.
   pub(super) fn finish_children(
     &mut self,
-    data: &Rc<TableConstraintSpaceData>,
+    data: &Rc<Grid>,
     mut entries: ChildEntries<'_>,
     pending_footer: Option<(Point<LayoutUnit>, LayoutUnit)>,
     has_entered_non_repeated_section: bool,
@@ -211,7 +209,7 @@ impl<'t> TableLayoutAlgorithm<'t, '_> {
   /// the page end where monolithic content overflows it.
   fn add_pending_repeated_footer(
     &mut self,
-    data: &Rc<TableConstraintSpaceData>,
+    data: &Rc<Grid>,
     entries: &mut ChildEntries<'_>,
     mut location: Point<LayoutUnit>,
     footer_block_size: LayoutUnit,
@@ -282,7 +280,7 @@ impl<'t> TableLayoutAlgorithm<'t, '_> {
   pub(super) fn repeated_sections(
     &self,
     _: &ChildEntries<'_>,
-    _: &TableConstraintSpaceData,
+    _: &Grid,
     _: bool,
   ) -> RepeatedSections {
     RepeatedSections::default()
@@ -310,7 +308,7 @@ impl<'t> TableLayoutAlgorithm<'t, '_> {
 
   pub(super) fn finish_children(
     &mut self,
-    _: &Rc<TableConstraintSpaceData>,
+    _: &Rc<Grid>,
     mut entries: ChildEntries<'_>,
     _: Option<(Point<LayoutUnit>, LayoutUnit)>,
     _: bool,

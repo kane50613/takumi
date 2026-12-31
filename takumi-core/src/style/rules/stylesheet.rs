@@ -1,5 +1,7 @@
 use std::{
-  collections::HashMap,
+  cell::RefCell,
+  collections::{HashMap, HashSet},
+  hash::{Hash, Hasher},
   mem::take,
   sync::{Arc, LazyLock},
 };
@@ -21,8 +23,9 @@ use crate::{
   matching::RuleIndex,
   resources::cache::{ARC_COUNTS, Allocation, HeapSize},
   style::{
-    BreakpointOverrides, ContainerQuery, FromCssStr, IgnoredDeclaration, KeyframesRule, Length,
-    LonghandId, Registrations, Stamped, StyleDeclaration, StyleDeclarationBlock,
+    BreakpointOverrides, ContainerQuery, FromCssStr, IgnoredDeclaration, KeyframesRule,
+    KeyframesRules, Length, LonghandId, Registrations, Stamped, StyleDeclaration,
+    StyleDeclarationBlock,
     rules::{
       MAX_RULE_DEPTH,
       layer::{LayerName, LayerPath, LayerTree},
@@ -49,6 +52,35 @@ pub(crate) struct Scope {
   pub(crate) owner: Option<u32>,
   /// The scope of an `@scope` rule this one is in, which its roots must be in.
   pub(crate) parent: Option<Arc<Scope>>,
+}
+
+impl Scope {
+  // A parent is interned before its body is parsed. Its address stands for the whole
+  // enclosing chain without serializing it again for every nested rule.
+  fn parent_id(&self) -> Option<*const Scope> {
+    self.parent.as_ref().map(Arc::as_ptr)
+  }
+}
+
+impl PartialEq for Scope {
+  fn eq(&self, other: &Self) -> bool {
+    self.owner == other.owner
+      && self.parent_id() == other.parent_id()
+      && self.start == other.start
+      && self.end == other.end
+  }
+}
+
+impl Eq for Scope {}
+
+impl Hash for Scope {
+  fn hash<H: Hasher>(&self, state: &mut H) {
+    self.owner.hash(state);
+    for list in [&self.start, &self.end] {
+      list.as_ref().map(ToCss::to_css_string).hash(state);
+    }
+    self.parent_id().hash(state);
+  }
 }
 
 /// A style rule with its selectors and declaration blocks. Opaque: its
@@ -92,7 +124,7 @@ pub struct StyleSheet {
   /// Index over `rules`, built with them; `rules` never changes afterwards.
   pub(super) rule_index: Arc<RuleIndex>,
   /// `@keyframes` rules.
-  pub(crate) keyframes: Vec<KeyframesRule>,
+  pub(crate) keyframes: KeyframesRules,
   /// `@property` rules.
   pub(crate) property_rules: Vec<PropertyRule>,
   /// `@font-face` rules that make a face, in source order.
@@ -129,7 +161,7 @@ fn gate_bytes(media_queries: &Vec<MediaQueryList>, layer: Option<&LayerPath>) ->
 impl From<Vec<KeyframesRule>> for StyleSheet {
   fn from(keyframes: Vec<KeyframesRule>) -> Self {
     Self {
-      keyframes,
+      keyframes: keyframes.into(),
       ..Default::default()
     }
   }
@@ -167,7 +199,7 @@ impl HeapSize for StyleSheet {
     let mut bytes = source_bytes
       + size_of_val(rules.as_ref())
       + rule_index.estimated_bytes()
-      + keyframes.allocated_bytes()
+      + keyframes.index_bytes()
       + property_rules.allocated_bytes()
       + breakpoints.capacity() * size_of::<(String, Length)>()
       + size_of_val(ignored.as_ref())
@@ -185,10 +217,14 @@ impl HeapSize for StyleSheet {
           .sum::<usize>();
       bytes += selector_list_bytes(rule.selectors.slice());
     }
-    for rule in keyframes {
-      bytes += rule.keyframes.allocated_bytes() + gate_bytes(&rule.media_queries, None);
+    for rule in keyframes.iter() {
+      bytes += ARC_COUNTS
+        + size_of_val(rule)
+        + rule.keyframes.allocated_bytes()
+        + gate_bytes(&rule.media_queries, None);
       for frame in &rule.keyframes {
-        bytes += frame.offsets.allocated_bytes() + frame.declarations.list_bytes();
+        bytes +=
+          frame.offsets.allocated_bytes() + frame.declarations.list_bytes() + frame.point_bytes();
       }
     }
     for rule in property_rules {
@@ -396,12 +432,13 @@ impl StyleSheet {
     let mut fragment = StyleSheetFragment::default();
     let mut source_bytes = 0;
 
+    let scopes = RefCell::new(HashSet::new());
     for css in stylesheets {
       source_bytes += css.as_ref().len();
 
       let mut parser = Parser::new(css.as_ref());
       parser.set_nested_block_limit(MAX_RULE_DEPTH);
-      let mut rule_parser = NestingContext::root(&warnings, lossy);
+      let mut rule_parser = NestingContext::root(&warnings, &scopes, lossy);
 
       for parsed in StyleSheetParser::new(&mut parser, &mut rule_parser) {
         match parsed {
@@ -486,7 +523,7 @@ impl StyleSheet {
       breakpoints: collect_breakpoints(&rules),
       rule_index: Arc::new(RuleIndex::build(&rules)),
       rules: rules.into(),
-      keyframes,
+      keyframes: keyframes.into(),
       property_rules,
       #[cfg(feature = "font-face")]
       font_faces,

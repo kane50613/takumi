@@ -63,16 +63,24 @@ impl Rows {
 }
 
 /// One cell's measure-pass size and baseline.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct CellMeasure {
   pub(super) block_size: LayoutUnit,
   pub(super) first_baseline: Option<LayoutUnit>,
 }
 
+/// What fills a cell at the width assigned by its columns.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Content {
+  Line,
+  Boxes,
+}
+
 /// What one cell asks of its rows, Blink's `TableTypes::CellBlockConstraint`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct CellBlockConstraint {
-  pub(crate) min_block_size: LayoutUnit,
+  pub(super) content: Content,
+  pub(super) min_block_size: LayoutUnit,
   pub(crate) effective_rowspan: usize,
   /// Whether the cell has a fixed `height`.
   pub(crate) is_constrained: bool,
@@ -722,6 +730,7 @@ mod tests {
     });
     let size = |rows: &Rows, effective_rowspan| {
       let cell = CellBlockConstraint {
+        content: Content::Boxes,
         min_block_size: LayoutUnit::ZERO,
         effective_rowspan,
         is_constrained: false,

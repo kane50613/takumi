@@ -1,8 +1,8 @@
 use std::fmt;
 
 use crate::style::{
-  ComputedValue, CssExpectedMessage, FromCss, InterpolationContext, Length, NonNegative, Overflow,
-  ParseResult, SizingContext, ToCss, ValueParser,
+  ComputedValue, CssExpectedMessage, FromCss, Holds, InterpolationContext, Length, NonNegative,
+  Overflow, ParseResult, SizingContext, ToCss, ValueParser,
 };
 
 /// A pair of values for horizontal and vertical axes.
@@ -57,8 +57,8 @@ impl<T: ComputedValue> ComputedValue for SpacePair<T> {
     self.y.make_computed(sizing);
   }
 
-  fn list_bytes(&self) -> usize {
-    self.x.list_bytes() + self.y.list_bytes()
+  fn list_bytes(&self, held: &mut Holds) -> usize {
+    self.x.list_bytes(held) + self.y.list_bytes(held)
   }
 
   fn missing_value() -> Option<Self> {

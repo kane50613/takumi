@@ -17,6 +17,7 @@ use std::{
 
 use rustc_hash::FxHashMap;
 use skrifa::FontRef;
+use smallvec::SmallVec;
 
 use super::{
   ImageGlyph,
@@ -58,15 +59,15 @@ pub struct FragmentItems {
   #[cfg(feature = "paint-tree")]
   pub(crate) generated_text_start: usize,
   /// Each line box's top and bottom, below the content box's top.
-  line_boxes: Vec<(f32, f32)>,
+  line_boxes: SmallVec<[(f32, f32); 1]>,
   /// What its ink covers.
   pub(crate) ink: Ink,
   /// How far its spans' decorations, shadows and strokes reach past the glyphs.
   pub(crate) span_ink_reach: f32,
-  text_items: Vec<TextItem>,
+  text_items: SmallVec<[TextItem; 1]>,
   /// The indices of `text_items`, grouped by the span whose layer paints each, the block's own
   /// first, and in item order within a group.
-  layered_runs: Vec<usize>,
+  layered_runs: SmallVec<[usize; 1]>,
   /// The baseline of each line its runs sit on, filled when first read.
   #[cfg(feature = "paint-tree")]
   run_baselines: OnceCell<Vec<f32>>,

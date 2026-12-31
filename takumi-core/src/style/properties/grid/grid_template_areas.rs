@@ -4,7 +4,9 @@ use cssparser::{Parser, Token};
 use rustc_hash::FxHashMap;
 
 use super::{at_value_end, write_space_separated};
-use crate::style::{ComputedValue, FromCss, ParseResult, ToCss, ValueParser, unexpected_token};
+use crate::style::{
+  ComputedValue, FromCss, Holds, ParseResult, ToCss, ValueParser, unexpected_token,
+};
 
 /// Represents a `grid-template-areas` value: each row's area names, `.` for a cell no area holds.
 #[derive(Default, Debug, Clone, PartialEq)]
@@ -12,7 +14,7 @@ use crate::style::{ComputedValue, FromCss, ParseResult, ToCss, ValueParser, unex
 pub struct GridTemplateAreas(pub Vec<Vec<String>>);
 
 impl ComputedValue for GridTemplateAreas {
-  fn list_bytes(&self) -> usize {
+  fn list_bytes(&self, _: &mut Holds) -> usize {
     self
       .0
       .iter()

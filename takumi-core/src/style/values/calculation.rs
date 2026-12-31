@@ -1,6 +1,7 @@
 //! Blink's `CalculationValue` and its shared `CalculationExpressionNode` tree.
 //! <https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/platform/geometry/calculation_expression_node.cc>
 
+use crate::style::Holds;
 use std::{
   borrow::Cow,
   fmt::{self, Write},
@@ -482,13 +483,9 @@ impl CalculationValue {
     self.range.clamp(result)
   }
 
-  /// The bytes of its expression, none when another value shares it.
-  pub(crate) fn own_bytes(&self) -> usize {
-    if Arc::strong_count(&self.node) == 1 {
-      size_of::<CalculationNode>() + self.node.heap_bytes()
-    } else {
-      0
-    }
+  /// The bytes of its expression, once all who hold it are the style's own.
+  pub(crate) fn list_bytes(&self, held: &mut Holds) -> usize {
+    held.owned(&self.node, |node, _| node.heap_bytes())
   }
 
   /// Blink's `HasPercent`.

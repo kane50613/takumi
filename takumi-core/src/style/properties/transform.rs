@@ -9,7 +9,7 @@ use crate::math::{NEARLY_ZERO, eq_f32, hash_f32};
 use cssparser::{ParseError as CssParseError, Parser, Token, match_ignore_ascii_case};
 
 use crate::style::{
-  Angle, ComputedValue, FromCss, InterpolationContext, Length, ListInterpolationStrategy,
+  Angle, ComputedValue, FromCss, Holds, InterpolationContext, Length, ListInterpolationStrategy,
   ParseMode, ParseResult, PercentageNumber, SizingContext, SpacePair, ToCss, ValueParser, discrete,
   lerp, unexpected_token,
 };
@@ -40,9 +40,9 @@ impl ComputedValue for Transform {
     }
   }
 
-  fn list_bytes(&self) -> usize {
+  fn list_bytes(&self, held: &mut Holds) -> usize {
     match self {
-      Self::Translate(x, y) => x.list_bytes() + y.list_bytes(),
+      Self::Translate(x, y) => x.list_bytes(held) + y.list_bytes(held),
       Self::Scale(..) | Self::Rotate(_) | Self::Skew(..) | Self::Matrix(_) => 0,
     }
   }
@@ -590,8 +590,8 @@ impl ComputedValue for Transforms {
     self.0.make_computed(sizing);
   }
 
-  fn list_bytes(&self) -> usize {
-    self.0.list_bytes()
+  fn list_bytes(&self, held: &mut Holds) -> usize {
+    self.0.list_bytes(held)
   }
 
   fn missing_value() -> Option<Self> {

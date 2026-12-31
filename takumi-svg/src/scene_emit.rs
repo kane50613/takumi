@@ -174,6 +174,9 @@ impl ChunkWriter<'_, '_, '_> {
     let doc = &mut *self.doc;
     let depth = doc.depth();
 
+    if group_transform.is_identity() && chunk.is_empty_table_decoration(&scene.boxes) {
+      return Ok(());
+    }
     doc.open_transformed(group_transform);
     match chunk.part {
       ChunkPart::Canvas => {

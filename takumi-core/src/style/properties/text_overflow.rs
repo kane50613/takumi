@@ -2,7 +2,7 @@ use std::fmt;
 
 use cssparser::{match_ignore_ascii_case, serialize_string};
 
-use crate::style::{ComputedValue, FromCss, ParseResult, ToCss, ValueParser};
+use crate::style::{ComputedValue, FromCss, Holds, ParseResult, ToCss, ValueParser};
 
 /// The `text-overflow` property.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -18,7 +18,7 @@ pub enum TextOverflow {
 }
 
 impl ComputedValue for TextOverflow {
-  fn list_bytes(&self) -> usize {
+  fn list_bytes(&self, _: &mut Holds) -> usize {
     match self {
       Self::Custom(text) => text.len(),
       Self::Clip | Self::Ellipsis => 0,

@@ -103,6 +103,29 @@ pub enum TableDecorations<'a> {
 }
 
 impl<'a> TableDecorations<'a> {
+  /// Whether a table part leaves its entire decoration phase to the collapsed grid.
+  pub(crate) fn is_empty_for(node: BoxRef<'_>) -> bool {
+    let style = &node.context.style;
+    match style.base_data.display {
+      Display::TableCell if node.context.collapsed_borders => {
+        if node.has_layer()
+          || node
+            .ancestors()
+            .take(2)
+            .any(|ancestor| ancestor.has_layer())
+        {
+          return false;
+        }
+      }
+      Display::TableHeaderGroup
+      | Display::TableRowGroup
+      | Display::TableFooterGroup
+      | Display::TableRow => {}
+      _ => return false,
+    }
+    style.misc1_data.box_shadow.is_none() && !node.has_background()
+  }
+
   /// How the box `paint` paints its decorations.
   pub fn of(boxes: &'a Boxes, results: &LayoutResults, paint: &NodePaint) -> Result<Self> {
     let NodePaint {
@@ -708,10 +731,15 @@ pub fn paint_collapsed_borders(
   // The last row each section painted, so the next does not paint its inline edges again.
   let mut previous_painted_row = None;
 
-  for &(section, start_row, ref row_offsets) in &fragment.section_row_offsets {
+  for &section in &fragment.sections {
     let Some(section_fragment) = results.fragment_in(section, fragment_index) else {
       continue;
     };
+    let Some(slice) = results.section_slice(section, section_fragment) else {
+      continue;
+    };
+    let start_row = slice.start_row();
+    let row_offsets = slice.edges();
     let section_layout = results.fragment_layout(section, section_fragment)?;
     let section_width = LayoutUnit::from_float(section_layout.size.width);
     let rows = visible.map_or(0..row_offsets.len(), |(top, bottom)| {

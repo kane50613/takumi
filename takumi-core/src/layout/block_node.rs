@@ -22,7 +22,8 @@ use crate::{
     },
     layout_cache::MinMaxKey,
     layout_result::{
-      FragmentContent, LayoutResult, LayoutStatus, OutOfFlowCandidate, PlacedChild, StaticPosition,
+      CellPlacement, FragmentContent, LayoutResult, LayoutStatus, OutOfFlowCandidate, PlacedChild,
+      StaticPosition,
     },
     layout_style::LayoutLength,
     length_utils::{LengthResolver, NaturalSize, ReplacedSizeMode, default_natural_size},
@@ -679,7 +680,10 @@ impl<'r> LayoutTree<'r> {
       node,
       fragment_index,
       BoxFragment {
-        content: result.content.clone(),
+        content: match &result.content {
+          Some(FragmentContent::Row(_)) => None,
+          other => other.clone(),
+        },
         layout: result.computed_layout(location),
         is_line_clamp_clipped_float: result.is_line_clamp_clipped_float,
         is_hidden_due_to_layout: result.is_hidden_due_to_layout,
@@ -695,36 +699,48 @@ impl<'r> LayoutTree<'r> {
       },
     );
     self.running.push(node);
+    if let Some(FragmentContent::Row(lines)) = &result.content {
+      for placement in &lines.cells {
+        let cell = match placement {
+          CellPlacement::Line(line) => line,
+          CellPlacement::Boxes(child) => {
+            self.commit_child(node, fragment_index, repeated, child);
+            continue;
+          }
+        };
+        let index = if repeated {
+          self.output(cell.node).fragments.len()
+        } else {
+          0
+        };
+        self.set_fragment(
+          cell.node,
+          index,
+          BoxFragment {
+            layout: lines.layout(self, cell),
+            content: cell.items.clone().map(FragmentContent::Inline),
+            is_line_clamp_clipped_float: false,
+            is_hidden_due_to_layout: false,
+            #[cfg(feature = "fragmentation")]
+            container_fragment_index: fragment_index,
+            #[cfg(feature = "fragmentation")]
+            break_token: None,
+            is_repeated: repeated,
+          },
+        );
+        #[cfg(feature = "fragmentation")]
+        {
+          if !repeated {
+            self.note_end(cell.node, true);
+          }
+          if cell.items.is_some() {
+            self.log_items(cell.node, index);
+          }
+        }
+      }
+    }
     for child in &result.children {
-      let index = if repeated {
-        self.output(child.node).fragments.len()
-      } else {
-        child.fragment_index
-      };
-      #[cfg(feature = "fragmentation")]
-      if child
-        .result
-        .break_info
-        .break_token
-        .as_ref()
-        .is_some_and(|token| token.is_repeated)
-        && !child.result.is_repeated()
-      {
-        self
-          .repeated_roots
-          .insert(child.node, Rc::clone(&child.result));
-      }
-      self.commit_fragment(
-        child.node,
-        index,
-        fragment_index,
-        child.location,
-        &child.result,
-        repeated || child.result.is_repeated(),
-      );
-      if self.layout_style(child.node).is_out_of_flow() {
-        self.add_hoisted_child(node, child.node, index);
-      }
+      self.commit_child(node, fragment_index, repeated, child);
     }
     self.running.pop();
     #[cfg(feature = "fragmentation")]
@@ -737,6 +753,44 @@ impl<'r> LayoutTree<'r> {
       if matches!(result.content, Some(FragmentContent::Inline(_))) {
         self.log_items(node, fragment_index);
       }
+    }
+  }
+
+  fn commit_child(
+    &mut self,
+    node: BoxId,
+    fragment_index: usize,
+    repeated: bool,
+    child: &PlacedChild,
+  ) {
+    let index = if repeated {
+      self.output(child.node).fragments.len()
+    } else {
+      child.fragment_index
+    };
+    #[cfg(feature = "fragmentation")]
+    if child
+      .result
+      .break_info
+      .break_token
+      .as_ref()
+      .is_some_and(|token| token.is_repeated)
+      && !child.result.is_repeated()
+    {
+      self
+        .repeated_roots
+        .insert(child.node, Rc::clone(&child.result));
+    }
+    self.commit_fragment(
+      child.node,
+      index,
+      fragment_index,
+      child.location,
+      &child.result,
+      repeated || child.result.is_repeated(),
+    );
+    if self.layout_style(child.node).is_out_of_flow() {
+      self.add_hoisted_child(node, child.node, index);
     }
   }
 

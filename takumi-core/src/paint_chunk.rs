@@ -8,7 +8,9 @@ use std::mem;
 
 use crate::{
   layout::inline::{InlineOutlineRect, OutlineOrder},
+  layout::tree::Boxes,
   paint_property::{ClipId, ClipNode, EffectId, EffectNode, PropertyState, PropertyTrees},
+  painter::TableDecorations,
   scene::{BoxPart, NodePaint, PaintItemKind, PaintPhase, SceneBounds, StackingContextNode},
 };
 
@@ -71,6 +73,11 @@ impl<'s> PaintChunk<'s> {
     }
 
     owners
+  }
+
+  /// An empty draw still participates in ordering, effect ownership and clip transitions.
+  pub fn is_empty_table_decoration(&self, boxes: &Boxes) -> bool {
+    self.part == ChunkPart::Decorations && TableDecorations::is_empty_for(self.node.resolve(boxes))
   }
 
   /// The clip and effect the chunk paints under.

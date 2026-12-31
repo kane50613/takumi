@@ -241,6 +241,12 @@ impl Default for LayoutStyle {
 }
 
 impl LayoutStyle {
+  pub(crate) fn resolved_padding(&self, basis: Option<LayoutUnit>) -> Rect<LayoutUnit> {
+    self
+      .padding
+      .as_ref()
+      .map(|value| value.resolve_or_zero(basis).max(LayoutUnit::ZERO))
+  }
   /// Blink's `ShouldApplyInlineSizeContainment`: a `container-type` contains the inline size of
   /// a box that is neither a non-atomic inline nor an internal table box.
   pub(crate) fn contains_inline_size(&self) -> bool {
