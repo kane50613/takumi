@@ -10,7 +10,7 @@ use std::{
 use cssparser::{Parser, Token, match_ignore_ascii_case, serialize_identifier, serialize_string};
 
 use crate::style::{
-  AbsoluteColor, AnimationTime, BackgroundImage, ColorInput, ComputedValue, FromCss, Length,
+  AbsoluteColor, Angle, AnimationTime, BackgroundImage, ColorInput, ComputedValue, FromCss, Length,
   MathFunction, SizingContext, ToCss, Transform, Transforms, contains_token,
   contains_var_references, is_reserved_custom_ident, lerp, parse_resolution,
   values::{
@@ -399,15 +399,9 @@ impl DataType {
           (Self::Percentage, Token::Percentage { .. }) => Some(Item::Percentage(literal(input))),
           // Not `Angle`, which wraps to a turn and takes a unitless number.
           (Self::Angle, Token::Dimension { unit, .. }) => {
-            let to_degrees: fn(f64) -> f64 = match_ignore_ascii_case! { unit,
-              "deg" => |value| value,
-              "grad" => |value| value * 0.9,
-              "rad" => f64::to_degrees,
-              "turn" => |value| value * 360.0,
-              _ => return None,
-            };
+            let to_deg = Angle::unit_to_degrees(unit)?;
 
-            Some(Item::Angle(clamp_angle(to_degrees(literal(input)))))
+            Some(Item::Angle(clamp_angle(to_deg(literal(input)))))
           }
           _ => None,
         }

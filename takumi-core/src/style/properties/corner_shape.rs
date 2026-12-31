@@ -26,6 +26,14 @@ impl Superellipse {
   pub const SQUARE: Self = Self(f32::INFINITY);
 
   const DEGENERATE_PARAMETER: f32 = 16.0;
+  const KEYWORDS: [(&'static str, Self); 6] = [
+    ("notch", Self::NOTCH),
+    ("scoop", Self::SCOOP),
+    ("bevel", Self::BEVEL),
+    ("round", Self::ROUND),
+    ("squircle", Self::SQUIRCLE),
+    ("square", Self::SQUARE),
+  ];
 
   /// The superellipse exponent `k = 2^s`, clamped to `2^±16`.
   pub(crate) fn exponent(self) -> f32 {
@@ -101,15 +109,11 @@ impl<'i> FromCss<'i> for Superellipse {
     let token = input.next()?;
 
     match token {
-      Token::Ident(ident) => match_ignore_ascii_case! { ident,
-        "notch" => Ok(Self::NOTCH),
-        "scoop" => Ok(Self::SCOOP),
-        "bevel" => Ok(Self::BEVEL),
-        "round" => Ok(Self::ROUND),
-        "squircle" => Ok(Self::SQUIRCLE),
-        "square" => Ok(Self::SQUARE),
-        _ => Err(unexpected_token!(token)),
-      },
+      Token::Ident(ident) => Self::KEYWORDS
+        .iter()
+        .find(|(keyword, _)| ident.eq_ignore_ascii_case(keyword))
+        .map(|&(_, value)| value)
+        .ok_or_else(|| unexpected_token!(token)),
       Token::Function(function) => {
         if !function.eq_ignore_ascii_case("superellipse") {
           return Err(unexpected_token!(token));
@@ -152,14 +156,11 @@ impl ToCss for Superellipse {
     if self.is_fully_concave() {
       return dest.write_str("notch");
     }
-
-    match *self {
-      Self::SCOOP => dest.write_str("scoop"),
-      Self::BEVEL => dest.write_str("bevel"),
-      Self::ROUND => dest.write_str("round"),
-      Self::SQUIRCLE => dest.write_str("squircle"),
-      Self(value) => write!(dest, "superellipse({value})"),
+    if let Some(&(keyword, _)) = Self::KEYWORDS.iter().find(|(_, value)| value == self) {
+      return dest.write_str(keyword);
     }
+
+    write!(dest, "superellipse({})", self.0)
   }
 }
 
