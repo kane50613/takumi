@@ -2870,6 +2870,32 @@ fn test_measure_hanging_space_after_rtl_text() {
   assert_close(first_line[0].x, 96.0 - content_width);
 }
 
+/// A full-width space after the last character that fits hangs past the line's edge.
+#[test]
+fn test_measure_full_width_space_hangs_at_a_soft_line_break() {
+  let html = "<div style=\"width: 2em; white-space: pre-wrap; font-family: 'Noto Sans TC'\">ああ\u{3000}ああ</div>";
+  let node = Node::from_html(html, FromHtmlOptions::default()).unwrap();
+
+  let root = measure(node, Viewport::new((200, 100)));
+  let block = if root.runs.is_empty() {
+    &root.children[0]
+  } else {
+    &root
+  };
+  let first_y = block.runs[0].y;
+  let line = |first: bool| {
+    block
+      .runs
+      .iter()
+      .filter(|run| (run.y == first_y) == first)
+      .map(|run| &*run.text)
+      .collect::<String>()
+  };
+
+  assert_eq!(line(true), "ああ\u{3000}");
+  assert_eq!(line(false), "ああ");
+}
+
 /// A percentage width leaves an image's `min-width` as what its container shrinks to, and a keyword
 /// there takes the image's own 200px.
 #[test]

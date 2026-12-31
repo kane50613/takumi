@@ -65,6 +65,11 @@ fn is_breakable_space(ch: char) -> bool {
   LineBreakIterator::is_breakable_space(ch) || is_other_space_separator(ch)
 }
 
+/// A fitting offset can be inside a UTF-8 scalar.
+fn is_breakable_space_at(text: &str, offset: usize) -> bool {
+  is_breakable_space(char_at(text, text.floor_char_boundary(offset)))
+}
+
 /// Blink's `ShapingLineBreaker`: cuts lines from a shaped text.
 pub(crate) struct ShapingLineBreaker<'a> {
   pub(crate) result: &'a Rc<ShapeResult>,
@@ -267,9 +272,10 @@ impl ShapingLineBreaker<'_> {
     let mut is_overflow = false;
     let mut opportunity;
 
+    let candidate_is_space = is_breakable_space_at(text, candidate_break);
     // In a run of trailing spaces, UAX #14 class BA, the break is after the run:
     // https://www.unicode.org/reports/tr14/#BA
-    if breaks_after_every_space || !is_breakable_space(char_at(text, candidate_break)) {
+    if breaks_after_every_space || !candidate_is_space {
       opportunity = self.previous_break_opportunity(candidate_break, start);
 
       if opportunity.offset <= start {
@@ -304,7 +310,7 @@ impl ShapingLineBreaker<'_> {
     }
 
     if !breaks_after_every_space
-      && is_breakable_space(char_at(text, candidate_break))
+      && candidate_is_space
       && opportunity
         .hang_start
         .is_some_and(|hang_start| hang_start <= start)
@@ -558,6 +564,16 @@ mod tests {
 
       assert!(text.is_char_boundary(offset), "{available}: {offset}");
     }
+  }
+
+  #[test]
+  fn a_breakable_space_is_recognized_at_each_byte_of_its_scalar() {
+    let text = "あ\u{3000}い";
+    let start = "あ".len();
+    let end = "あ\u{3000}".len();
+    assert!(!is_breakable_space_at(text, start - 1));
+    assert!((start..end).all(|offset| is_breakable_space_at(text, offset)));
+    assert!(!is_breakable_space_at(text, end));
   }
 
   #[test]
