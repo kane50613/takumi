@@ -1,3 +1,64 @@
+## takumi-pdf@0.26.3
+
+### Unknown style object names log a warning
+
+When a React `style` object contains a property name takumi does not support, such as `bakgroundColor` or `msrgin`, the render now warns once telling you to check its spelling. The `unsupported-css` warning matches the code used for stylesheets. Vendor-prefixed names, inert properties such as `cursor`, and entries set to `""` or `false` stay quiet.
+
+```tsx
+await render(<div style={{ bakgroundColor: "red" }} />, { width: 100, height: 50 });
+
+// Before: no warning
+// After:  takumi: ignored the property `bakgroundColor` in a `style` object, since takumi does not support it. Check its spelling.
+```
+
+### Scaled WebP photos render faster and use less memory
+
+Scaling large WebP images down to card size is faster on both native and WebAssembly with byte-for-byte identical output. On a 2400x1600 photo scaled to 1200x800, a full native render drops from 38 ms to 26 ms for lossy WebP and from 42 ms to 18 ms for lossless WebP, while peak memory for lossless WebP drops by 4.5 MB. In WebAssembly, the same render drops from 53 ms to 37 ms for lossy WebP and from 63 ms to 31 ms for lossless WebP.
+
+### Fonts name the source that could not be read
+
+When a font fails to decode, the error identifies it by name, URL, or byte length. URLs from `fonts` and `fontFromUrl` omit credentials, queries, and fragments. Data URLs are labeled `data URL` with the byte length when available.
+
+```ts
+await renderer.registerFont({ name: "MyFont", data: badBytes });
+
+// Before: Error: Unsupported font format
+// After:  Error: Unsupported font format (MyFont, 2 bytes)
+```
+
+### Large JPEG photos shrink faster
+
+Drawing a JPEG at a quarter of its size or smaller takes 5 to 20% less time on an Apple M1 Pro and 8 to 65% less in WebAssembly. The pixels are the same.
+
+### CSS angle units match case-insensitively
+
+CSS angle units (`deg`, `grad`, `rad`, and `turn`) now parse in any letter case, matching the CSS Values specification.
+
+```tsx
+<div style={{ transform: "rotate(90DEG)" }} />
+
+// Before: ignored
+// After:  rotated by 90 degrees
+```
+
+### Faster, lower-memory JPEG photo rendering
+
+Rendering a large JPEG photo onto a smaller card takes less time and much less memory, with identical pixels. On x86-64 Linux, drawing a 5.8 MB detailed 4000×3000 photo at 1200×900 drops from 65 ms to 49 ms (and from 58 ms to 40 ms in WebAssembly at 500×375). Peak heap memory for a 4000×3000 photo drops from 79 MB to 34 MB on one thread and 40 MB across eight threads.
+
+### Clearer errors for `margin` strings and the unknown `page` option
+
+Passing a string other than `"auto"` to `margin` now lists the accepted forms and points to CSS `@page` rules for lengths with units. Passing an unknown `page` option now explains that `size`, `landscape`, and `margin` belong at the top level or in a CSS `@page` rule.
+
+```ts
+await render("<p>Hi</p>", { margin: "16mm" });
+// Before: Error: InvalidArg, unknown variant `16mm`, expected `auto`
+// After:  Error: `margin` takes a number in CSS px, `"auto"`, or `{ top?, right?, bottom?, left? }`, not "16mm". Set `margin` in a CSS `@page` rule for lengths with units.
+
+await render("<p>Hi</p>", { page: { size: "A4" } });
+// Before: Warning: ignored the option `page`, since `render` has no option of that name. Did you mean `pages`?
+// After:  Warning: ignored the option `page`, since `render` has no option of that name. Pass `size`, `landscape`, and `margin` at the top level, or set them in a CSS `@page` rule. `pages` is for per-page `header` and `footer` overrides.
+```
+
 ## takumi-pdf@0.26.2
 
 ### Values from `var()` count toward the style memory limit

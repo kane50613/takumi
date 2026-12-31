@@ -1,3 +1,9 @@
+## takumi-raster@0.14.3
+
+### Non-sRGB gradients and linear color filters render faster
+
+Color transfer stages now process chunks with inline rounding instead of per-channel `floorf` and `rintf` calls, allowing SIMD vectorization on native and WebAssembly builds while producing byte-for-byte identical pixels and a smaller binary.
+
 ## takumi-raster@0.14.0
 
 ### Elements that match the same rules share one list of them
