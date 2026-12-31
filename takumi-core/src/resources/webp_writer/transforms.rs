@@ -22,20 +22,37 @@ impl Palette {
       slots: [0; Self::SLOTS],
     };
     let mut previous = None;
+    let (chunks, rest) = pixels.as_chunks::<8>();
 
-    for &pixel in pixels {
+    for &chunk in chunks {
+      if previous == Some(chunk[0]) && chunk == [chunk[0]; 8] {
+        continue;
+      }
+      for pixel in chunk {
+        if previous == Some(pixel) {
+          continue;
+        }
+        previous = Some(pixel);
+        let slot = palette.slot(pixel);
+        if palette.slots[slot] == 0 {
+          if palette.colors.len() == LEVELS {
+            return None;
+          }
+          palette.colors.push(pixel);
+          palette.slots[slot] = palette.colors.len() as u16;
+        }
+      }
+    }
+    for &pixel in rest {
       if previous == Some(pixel) {
         continue;
       }
-
       previous = Some(pixel);
       let slot = palette.slot(pixel);
-
       if palette.slots[slot] == 0 {
         if palette.colors.len() == LEVELS {
           return None;
         }
-
         palette.colors.push(pixel);
         palette.slots[slot] = palette.colors.len() as u16;
       }
@@ -232,138 +249,177 @@ pub(super) fn less_shares([red, green, blue, alpha]: Pixel, factors: Pixel) -> P
 #[optimize(speed)]
 pub(super) fn color_factors(pixels: &[Pixel], width: usize) -> Option<Vec<Pixel>> {
   const NONE: Pixel = [0, 0, 0, 255];
-  /// About the bits that a block's factors take.
   const PRICE: u32 = 24;
 
-  let mut factors = Vec::new();
-  let mut saved = 0;
+  let height = pixels.len() / width;
+  let stride = width.div_ceil(BLOCK);
+  let rows_count = height.div_ceil(BLOCK);
+  let total_blocks = rows_count * stride;
 
-  for rows in pixels.chunks(width * BLOCK) {
-    for start in (0..width).step_by(BLOCK) {
-      let block = || {
-        rows
-          .chunks(width)
-          .step_by(2)
-          .flat_map(move |row| &row[start..(start + BLOCK).min(width)])
+  let factor_for = |idx: usize| -> (Pixel, u32) {
+    let top = (idx / stride) * BLOCK;
+    let start = (idx % stride) * BLOCK;
+    let end = (start + BLOCK).min(width);
+    let rows = (top..(top + BLOCK).min(height)).step_by(2);
+    let block = || {
+      rows.clone().flat_map(move |row| {
+        pixels[row * width + start..row * width + end]
+          .iter()
           .copied()
-          .filter(|pixel| pixel[..3] != [0; 3])
-      };
-      let [mut gg, mut gr, mut gb, mut rr, mut rb] = [0_i64; 5];
+      })
+    };
+    let (mut gg, mut gr, mut gb, mut rr, mut rb) = (0_i64, 0_i64, 0_i64, 0_i64, 0_i64);
 
-      for [red, green, blue, _] in block() {
-        let [red, green, blue] = [red, green, blue].map(|level| i64::from(level as i8));
+    for [red, green, blue, _] in block() {
+      let red = i64::from(red as i8);
+      let green = i64::from(green as i8);
+      let blue = i64::from(blue as i8);
 
-        gg += green * green;
-        gr += green * red;
-        gb += green * blue;
-        rr += red * red;
-        rb += red * blue;
-      }
-
-      let factor = |top: i64, bottom: i64| {
-        if bottom == 0 {
-          0
-        } else {
-          (top * 32 / bottom).clamp(-128, 127) as u8
-        }
-      };
-      let determinant = gg * rr - gr * gr;
-      let (red_to_blue, green_to_blue) = if determinant > 0 {
-        (
-          factor(rb * gg - gb * gr, determinant),
-          factor(gb * rr - rb * gr, determinant),
-        )
-      } else {
-        (0, factor(gb, gg))
-      };
-      let trial = [red_to_blue, green_to_blue, factor(gr, gg), 255];
-
-      if trial == NONE {
-        factors.push(NONE);
-        continue;
-      }
-
-      let (mut before, mut after) = (0, 0);
-
-      for pixel in block() {
-        let less = less_shares(pixel, trial);
-
-        before += size_of_level(pixel[0]) + size_of_level(pixel[2]);
-        after += size_of_level(less[0]) + size_of_level(less[2]);
-      }
-
-      // Every other row was counted.
-      if (before.saturating_sub(after)) * 2 > PRICE {
-        saved += (before - after) * 2 - PRICE;
-        factors.push(trial);
-      } else {
-        factors.push(NONE);
-      }
+      gg += green * green;
+      gr += green * red;
+      gb += green * blue;
+      rr += red * red;
+      rb += red * blue;
     }
-  }
 
-  (saved > 0).then_some(factors)
+    let factor = |top: i64, bottom: i64| {
+      if bottom == 0 {
+        0
+      } else {
+        (top * 32 / bottom).clamp(-128, 127) as u8
+      }
+    };
+    let determinant = gg * rr - gr * gr;
+    let (red_to_blue, green_to_blue) = if determinant > 0 {
+      (
+        factor(rb * gg - gb * gr, determinant),
+        factor(gb * rr - rb * gr, determinant),
+      )
+    } else {
+      (0, factor(gb, gg))
+    };
+    let trial = [red_to_blue, green_to_blue, factor(gr, gg), 255];
+
+    if trial == NONE {
+      return (NONE, 0);
+    }
+
+    let (mut before, mut after) = (0, 0);
+    for pixel in block() {
+      let less = less_shares(pixel, trial);
+      before += size_of_level(pixel[0]) + size_of_level(pixel[2]);
+      after += size_of_level(less[0]) + size_of_level(less[2]);
+    }
+
+    if (before.saturating_sub(after)) * 2 > PRICE {
+      (trial, (before - after) * 2 - PRICE)
+    } else {
+      (NONE, 0)
+    }
+  };
+
+  use std::sync::atomic::{AtomicU32, Ordering};
+  let saved = AtomicU32::new(0);
+  let mut factors = vec![NONE; total_blocks];
+  let chunk = total_blocks.div_ceil(8).max(8);
+  super::par_chunks_mut_bytes(
+    factors.as_flattened_mut(),
+    chunk * 4,
+    total_blocks >= 64,
+    &|bi, raw_slice| {
+      let slice = raw_slice.as_chunks_mut::<4>().0;
+      let base = bi * chunk;
+      let mut local_saved = 0_u32;
+      for (i, dst) in slice.iter_mut().enumerate() {
+        let (trial, gain) = factor_for(base + i);
+        *dst = trial;
+        local_saved += gain;
+      }
+      if local_saved > 0 {
+        saved.fetch_add(local_saved, Ordering::Relaxed);
+      }
+    },
+  );
+  (saved.into_inner() > 0).then_some(factors)
 }
 
 #[optimize(speed)]
 pub(super) fn subtract_colors(pixels: &mut [Pixel], width: usize, factors: &[Pixel]) {
   let stride = width.div_ceil(BLOCK);
-
-  for (row, line) in pixels.chunks_mut(width).enumerate() {
-    let factors = &factors[row / BLOCK * stride..];
-
-    for (block, &factors) in line.chunks_mut(BLOCK).zip(factors) {
+  let apply_row = |row: usize, line: &mut [Pixel]| {
+    let row_factors = &factors[row / BLOCK * stride..];
+    for (block, &factor) in line.chunks_mut(BLOCK).zip(row_factors) {
       for pixel in block {
-        *pixel = less_shares(*pixel, factors);
+        *pixel = less_shares(*pixel, factor);
       }
     }
-  }
+  };
+
+  let parallel = pixels.len() >= 131_072;
+  super::par_chunks_mut_bytes(
+    pixels.as_flattened_mut(),
+    width * BLOCK * 4,
+    parallel,
+    &|band, raw_chunk| {
+      let chunk = raw_chunk.as_chunks_mut::<4>().0;
+      let base_row = band * BLOCK;
+      for (dr, line) in chunk.chunks_mut(width).enumerate() {
+        apply_row(base_row + dr, line);
+      }
+    },
+  );
 }
 
 /// Subtracts each prediction before its neighbors are changed.
 #[optimize(speed)]
-pub(super) fn subtract_predictions(pixels: &mut [Pixel], width: usize, modes: &[Pixel]) {
+pub(super) fn subtract_predictions(pixels: &[Pixel], width: usize, modes: &[Pixel]) -> Vec<Pixel> {
   let stride = width.div_ceil(BLOCK);
-
   let from_above = !THOROUGH || (modes.len() == 1 && modes[0][1] == 2);
+  let mut out = vec![[0_u8; 4]; pixels.len()];
 
-  let mut output = vec![[0; 4]; if from_above { 0 } else { width }];
-  for row in (1..pixels.len() / width).rev() {
+  out[0] = [
+    pixels[0][0],
+    pixels[0][1],
+    pixels[0][2],
+    pixels[0][3].wrapping_sub(255),
+  ];
+  for column in 1..width {
+    out[column] =
+      array::from_fn(|channel| pixels[column][channel].wrapping_sub(pixels[column - 1][channel]));
+  }
+
+  let compute_row = |row: usize, dst: &mut [Pixel]| {
     let start = row * width;
+    let above = &pixels[start - width..start];
+    let source = &pixels[start..start + width];
 
     if from_above {
-      let (before, current) = pixels.split_at_mut(start);
-      let above = before[start - width..].as_flattened();
-
-      for (value, &prediction) in current[..width].as_flattened_mut().iter_mut().zip(above) {
-        *value = value.wrapping_sub(prediction);
+      for ((output, &value), &prediction) in dst
+        .as_flattened_mut()
+        .iter_mut()
+        .zip(source.as_flattened())
+        .zip(above.as_flattened())
+      {
+        *output = value.wrapping_sub(prediction);
       }
-
-      continue;
+      return;
     }
 
-    let (before, current) = pixels.split_at_mut(start);
-    let above = &before[start - width..];
-    let source = &current[..width];
-    let modes = &modes[row / BLOCK * stride..];
+    let row_modes = &modes[row / BLOCK * stride..];
+    dst[0] = array::from_fn(|i| source[0][i].wrapping_sub(above[0][i]));
 
-    output[0] = array::from_fn(|i| source[0][i].wrapping_sub(above[0][i]));
-
-    for (block, mode) in modes[..stride].iter().enumerate() {
+    for (block, mode) in row_modes[..stride].iter().enumerate() {
       let from = (block * BLOCK).max(1);
       let end = ((block + 1) * BLOCK).min(width);
       let here = &source[from..end];
       let left = &source[from - 1..end - 1];
       let up = &above[from..end];
-      let residual = &mut output[from..end];
+      let residual = &mut dst[from..end];
 
       match mode[1] {
         1 | 2 => {
           let prediction = if mode[1] == 1 { left } else { up };
-
-          if here == prediction {
-            residual.fill([0; 4]);
-          } else {
+          if here != prediction {
             for ((output, &value), &estimate) in residual
               .as_flattened_mut()
               .iter_mut()
@@ -390,25 +446,28 @@ pub(super) fn subtract_predictions(pixels: &mut [Pixel], width: usize, modes: &[
             let left = source[column - 1];
             let corner = above[column - 1];
             let top = above[column];
-            // VP8L wraps the upper right neighbor to the start of this row.
             let right = above.get(column + 1).copied().unwrap_or(source[0]);
             let prediction = predict(other, left, top, right, corner);
-
             *output = array::from_fn(|i| source[column][i].wrapping_sub(prediction[i]));
           }
         }
       }
     }
+  };
 
-    current[..width].copy_from_slice(&output);
-  }
-
-  for column in (1..width).rev() {
-    pixels[column] =
-      array::from_fn(|channel| pixels[column][channel].wrapping_sub(pixels[column - 1][channel]));
-  }
-
-  pixels[0][3] = pixels[0][3].wrapping_sub(255);
+  super::par_chunks_mut_bytes(
+    out[width..].as_flattened_mut(),
+    width * BLOCK * 4,
+    pixels.len() >= 131_072 && pixels.len() > width,
+    &|band, raw_chunk| {
+      let chunk = raw_chunk.as_chunks_mut::<4>().0;
+      let base_row = 1 + band * BLOCK;
+      for (dr, dst) in chunk.chunks_mut(width).enumerate() {
+        compute_row(base_row + dr, dst);
+      }
+    },
+  );
+  out
 }
 
 /// The mean rounded down, per the lossless format.
@@ -457,57 +516,78 @@ pub(super) fn block_modes(pixels: &[Pixel], width: usize) -> Vec<Pixel> {
   const MODES: [u8; 13] = [1, 2, 7, 11, 12, 3, 4, 13, 5, 6, 8, 9, 10];
 
   let height = pixels.len() / width;
-  let mut modes: Vec<Pixel> = Vec::new();
+  let stride = width.div_ceil(BLOCK);
+  let rows_count = height.div_ceil(BLOCK);
+  let total_blocks = rows_count * stride;
 
-  for top in (0..height).step_by(BLOCK) {
-    for start in (0..width).step_by(BLOCK) {
-      let from = start.max(1);
-      let end = (start + BLOCK).min(width);
-      let rows = (top.max(1)..(top + BLOCK).min(height)).step_by(ROW_STEP);
-      let repeats = |back: usize| {
-        rows.clone().all(|row| {
-          let (from, end) = (row * width + from, row * width + end);
+  let block_choice = |idx: usize| -> u8 {
+    let top = (idx / stride) * BLOCK;
+    let start = (idx % stride) * BLOCK;
+    let from = start.max(1);
+    let end = (start + BLOCK).min(width);
+    let rows = (top.max(1)..(top + BLOCK).min(height)).step_by(ROW_STEP);
+    let repeats = |back: usize| {
+      rows.clone().all(|row| {
+        let (from, end) = (row * width + from, row * width + end);
 
-          pixels[from..end] == pixels[from - back..end - back]
-        })
-      };
+        pixels[from..end] == pixels[from - back..end - back]
+      })
+    };
 
-      // No predictor does better than one that is right about every pixel.
-      let mode = match (repeats(1), repeats(width)) {
-        // The map takes least when it repeats too.
-        (true, true) if start > 0 => modes[modes.len() - 1][1],
-        (true, true) if top > 0 => modes[modes.len() - width.div_ceil(BLOCK)][1],
-        (true, _) => 1,
-        (false, true) => 2,
-        (false, false) => {
-          let scores = dispatch(
-            #[inline(always)]
-            || {
-              let mut scores = [0_u32; MODES.len()];
+    match (repeats(1), repeats(width)) {
+      (true, true) => 0,
+      (true, false) => 1,
+      (false, true) => 2,
+      (false, false) => {
+        let scores = dispatch(
+          #[inline(always)]
+          || {
+            let mut scores = [0_u32; MODES.len()];
 
-              for row in rows.clone() {
-                // The picture's last column has no upper right neighbor in the row above, but the
-                // first pixel of its own row comes next in memory, which is what the format takes.
-                let near =
-                  |back: usize| &pixels[row * width + from - back..row * width + end - back];
-                let around = [near(1), near(width), near(width - 1), near(width + 1)];
+            for row in rows.clone() {
+              // The picture's last column has no upper right neighbor in the row above, but the
+              // first pixel of its own row comes next in memory, which is what the format takes.
+              let near = |back: usize| &pixels[row * width + from - back..row * width + end - back];
+              let around = [near(1), near(width), near(width - 1), near(width + 1)];
 
-                for (score, mode) in scores.iter_mut().zip(MODES) {
-                  *score += size_of_row(mode, near(0), around);
-                }
+              for (score, mode) in scores.iter_mut().zip(MODES) {
+                *score += size_of_row(mode, near(0), around);
               }
-              scores
-            },
-          );
+            }
+            scores
+          },
+        );
 
-          (0..scores.len())
-            .min_by_key(|&mode| scores[mode])
-            .map_or(1, |best| MODES[best])
-        }
-      };
-
-      modes.push([0, mode, 0, 255]);
+        (0..scores.len())
+          .min_by_key(|&mode| scores[mode])
+          .map_or(1, |best| MODES[best])
+      }
     }
+  };
+
+  let mut raw = vec![0_u8; total_blocks];
+  let chunk = total_blocks.div_ceil(8).max(8);
+  super::par_chunks_mut_bytes(&mut raw, chunk, total_blocks >= 64, &|bi, slice| {
+    let base = bi * chunk;
+    for (i, dst) in slice.iter_mut().enumerate() {
+      *dst = block_choice(base + i);
+    }
+  });
+
+  let mut modes: Vec<Pixel> = Vec::with_capacity(total_blocks);
+  for (idx, choice) in raw.into_iter().enumerate() {
+    let mode = if choice == 0 {
+      if idx % stride > 0 {
+        modes[idx - 1][1]
+      } else if idx >= stride {
+        modes[idx - stride][1]
+      } else {
+        1
+      }
+    } else {
+      choice
+    };
+    modes.push([0, mode, 0, 255]);
   }
 
   modes
