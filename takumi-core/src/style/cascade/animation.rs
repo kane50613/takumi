@@ -1,3 +1,9 @@
+use std::{
+  collections::HashMap,
+  ops::Deref,
+  sync::{Arc, OnceLock},
+};
+
 use rustc_hash::FxHashMap;
 use serde::Deserialize;
 use smallvec::SmallVec;
@@ -7,6 +13,7 @@ use crate::{
   Xxh3HashSet,
   content_key::ContentKey,
   keyframes::deserialize_stage,
+  resources::cache::Allocation,
   sort_key::sort_by,
   style::{
     StyleDeclarationBlock,
@@ -43,6 +50,115 @@ pub struct KeyframesRule {
   #[serde(skip, default)]
   #[builder(default, setter(skip))]
   pub media_queries: Vec<MediaQueryList>,
+}
+
+/// A stylesheet's immutable keyframe rule and its merged declaration points.
+#[derive(Debug)]
+pub(crate) struct CompiledKeyframes {
+  rule: KeyframesRule,
+  merged: OnceLock<MergedKeyframes>,
+}
+
+#[derive(Debug)]
+struct MergedKeyframes {
+  points: Vec<KeyframePoint>,
+  longhands: PropertyMask,
+}
+
+impl From<KeyframesRule> for CompiledKeyframes {
+  fn from(rule: KeyframesRule) -> Self {
+    Self {
+      rule,
+      merged: OnceLock::new(),
+    }
+  }
+}
+
+impl Deref for CompiledKeyframes {
+  type Target = KeyframesRule;
+
+  fn deref(&self) -> &Self::Target {
+    &self.rule
+  }
+}
+
+impl CompiledKeyframes {
+  fn merged(&self) -> &MergedKeyframes {
+    self.merged.get_or_init(|| {
+      let points = self.rule.points();
+      let mut longhands = PropertyMask::new();
+      for point in &points {
+        longhands.union(&point.mask);
+      }
+      MergedKeyframes { points, longhands }
+    })
+  }
+}
+
+/// Rules in source order, indexed by animation name.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct KeyframesRules {
+  rules: Vec<Arc<CompiledKeyframes>>,
+  by_name: HashMap<Box<str>, SmallVec<[usize; 1]>>,
+}
+
+impl KeyframesRules {
+  pub(crate) fn iter(&self) -> impl Iterator<Item = &CompiledKeyframes> {
+    self.rules.iter().map(Arc::as_ref)
+  }
+
+  fn named(&self, name: &str) -> impl Iterator<Item = &CompiledKeyframes> {
+    self
+      .by_name
+      .get(name)
+      .into_iter()
+      .flatten()
+      .rev()
+      .map(|&index| self.rules[index].as_ref())
+  }
+
+  pub(crate) fn index_bytes(&self) -> usize {
+    self.rules.allocated_bytes()
+      + self.by_name.capacity() * size_of::<(Box<str>, SmallVec<[usize; 1]>)>()
+      + self
+        .by_name
+        .iter()
+        .map(|(name, indexes)| name.len() + indexes.allocated_bytes())
+        .sum::<usize>()
+  }
+}
+
+impl Deref for KeyframesRules {
+  type Target = [Arc<CompiledKeyframes>];
+
+  fn deref(&self) -> &Self::Target {
+    &self.rules
+  }
+}
+
+impl Extend<KeyframesRule> for KeyframesRules {
+  fn extend<I: IntoIterator<Item = KeyframesRule>>(&mut self, rules: I) {
+    for rule in rules {
+      self
+        .by_name
+        .entry(rule.name.as_str().into())
+        .or_default()
+        .push(self.rules.len());
+      self.rules.push(Arc::new(rule.into()));
+    }
+  }
+}
+
+impl From<Vec<KeyframesRule>> for KeyframesRules {
+  fn from(rules: Vec<KeyframesRule>) -> Self {
+    let mut compiled = Self {
+      rules: Vec::with_capacity(rules.len()),
+      by_name: HashMap::with_capacity(rules.len()),
+    };
+    compiled.extend(rules);
+    compiled.by_name.shrink_to_fit();
+    compiled
+  }
 }
 
 /// The animations an element runs at a render's time, decided from its style before they apply,
@@ -177,7 +293,7 @@ impl<'s> ElementAnimations<'s> {
 /// An animation `animation-name` runs that is sampled at the render's time.
 struct ActiveAnimation<'s> {
   keyframes: &'s KeyframesRule,
-  points: Vec<KeyframePoint>,
+  points: &'s [KeyframePoint],
   /// The longhands its keyframes declare.
   longhands: PropertyMask,
   sample: AnimationSample,
@@ -216,9 +332,10 @@ fn active_animations<'s>(
         repeated_list_value(&animation.animation_fill_mode, index),
       )?;
 
+      let merged = keyframes.merged();
       Some(ActiveAnimation {
-        longhands: keyframes.longhands(),
-        points: keyframes.points(),
+        longhands: merged.longhands,
+        points: &merged.points,
         keyframes,
         sample,
         timing_function: repeated_list_value(&animation.animation_timing_function, index),
@@ -230,20 +347,25 @@ pub(crate) fn find_keyframes<'a>(
   stylesheet: &'a StyleSheet,
   name: &str,
   viewport: Viewport,
-) -> Option<&'a KeyframesRule> {
+) -> Option<&'a CompiledKeyframes> {
   [stylesheet, &THEME_KEYFRAMES]
     .into_iter()
-    .flat_map(|stylesheet| stylesheet.keyframes.iter().rev())
+    .flat_map(|stylesheet| stylesheet.keyframes.named(name))
     .find(|rule| {
-      rule.name == name
-        && rule
-          .media_queries
-          .iter()
-          .all(|media_query| media_query.matches(viewport))
+      rule
+        .media_queries
+        .iter()
+        .all(|query| query.matches(viewport))
     })
 }
 
 impl KeyframeRule {
+  pub(crate) fn point_bytes(&self) -> usize {
+    // Each offset supplies at most one point and exactly one index. A spilled index vector
+    // rounds its capacity to a power of two, so it uses at most twice its index count.
+    self.offsets.len() * (size_of::<KeyframePoint>() + 2 * size_of::<usize>())
+  }
+
   /// The longhands its declarations set.
   fn longhands(&self) -> PropertyMask {
     let mut longhands = PropertyMask::new();
@@ -331,16 +453,6 @@ impl KeyframesRule {
       local,
       from.and_then(|(_, keyframe)| keyframe.timing_function()),
     )
-  }
-
-  /// The longhands its keyframes declare.
-  fn longhands(&self) -> PropertyMask {
-    let mut longhands = PropertyMask::new();
-
-    for keyframe in &self.keyframes {
-      longhands.union(&keyframe.longhands());
-    }
-    longhands
   }
 
   /// The name of each custom property declaration in its keyframes.
@@ -752,6 +864,39 @@ mod tests {
       "expected value between bevel and squircle, got {}",
       midpoint.0
     );
+  }
+
+  #[test]
+  fn parsing_leaves_keyframes_unmerged_until_a_thread_uses_them() {
+    let sheet = StyleSheet::parse("@keyframes fade { 20%, 80% { opacity: 0 } }").unwrap();
+    let rule = find_keyframes(&sheet, "fade", sizing().viewport).unwrap();
+    assert!(rule.merged.get().is_none());
+
+    let ready = std::sync::Barrier::new(2);
+    std::thread::scope(|scope| {
+      let first = scope.spawn(|| {
+        ready.wait();
+        rule.merged()
+      });
+      ready.wait();
+      let second = rule.merged();
+      assert!(std::ptr::eq(first.join().unwrap(), second));
+      assert_eq!(second.points[0].offset, 0.2);
+      assert_eq!(second.points[1].offset, 0.8);
+    });
+  }
+
+  #[test]
+  fn animation_samples_borrow_the_stylesheets_merged_points() {
+    let (style, stylesheet) = linear_animation("50% { width: var(--width) }");
+    let cloned = stylesheet.clone();
+    let first = ElementAnimations::new(&style, &stylesheet, 250, &sizing()).unwrap();
+    let second = ElementAnimations::new(&style, &cloned, 750, &sizing()).unwrap();
+
+    assert!(std::ptr::eq(
+      first.animations[0].points,
+      second.animations[0].points,
+    ));
   }
 
   #[test]
@@ -1457,6 +1602,47 @@ mod tests {
     assert_eq!(sample(AnimationFillMode::Backwards), None);
     assert_eq!(sample(AnimationFillMode::Forwards), Some(1.0));
     assert_eq!(sample(AnimationFillMode::Both), Some(1.0));
+  }
+
+  #[test]
+  fn the_winning_rule_is_selected_for_each_viewport() {
+    let css = "
+      @layer first, second;
+      @layer second { @keyframes pulse { from { opacity: 0 } } }
+      @layer first { @keyframes pulse { 10% { opacity: 0 } } }
+      @supports (display: grid) { @keyframes pulse { 20% { opacity: 0 } } }
+      @supports (unknown-prop: nope) { @keyframes pulse { 25% { opacity: 0 } } }
+      @media (min-width: 100px) { @keyframes pulse { 40% { opacity: 0 } } }
+      @media (min-width: 200px) { @keyframes pulse { 60% { opacity: 0 } } }
+    ";
+    let sheet = StyleSheet::parse(css).unwrap();
+    let offset = |sheet: &StyleSheet, width| {
+      find_keyframes(sheet, "pulse", Viewport::new((width, 100)))
+        .unwrap()
+        .merged()
+        .points[0]
+        .offset
+    };
+
+    for (width, expected) in [(150, 0.4), (250, 0.6), (250, 0.6), (150, 0.4), (50, 0.2)] {
+      assert_eq!(offset(&sheet, width), expected);
+      assert_eq!(
+        offset(&sheet, width),
+        offset(&StyleSheet::parse(css).unwrap(), width)
+      );
+    }
+  }
+
+  #[test]
+  fn indexed_keyframes_preserve_source_order_in_layers() {
+    let sheet = StyleSheet::parse(
+      "@layer first, second;
+       @layer second { @keyframes pulse { from { opacity: 0 } } }
+       @layer first { @keyframes pulse { 25% { opacity: 0 } } }",
+    )
+    .unwrap();
+    let rule = find_keyframes(&sheet, "pulse", sizing().viewport).unwrap();
+    assert_eq!(rule.merged().points[0].offset, 0.25);
   }
 
   /// Blink's `StyleResolver::FindKeyframesRule` matches a keyframes name exactly.
