@@ -61,11 +61,11 @@ pub(crate) struct SvgDocument {
   /// Interned ids by outline and the linear part of its placement, so a repeated glyph skips
   /// formatting its path. `None` for an outline that draws nothing.
   glyph_keys: FxHashMap<(ContentKey, [u32; 4]), Option<u32>>,
-  /// `data:` URLs by what they encode, `None` for an image that would not encode.
-  image_hrefs: FxHashMap<ImageKey, Option<Rc<str>>>,
+  /// `data:` URLs and `<defs>` ids by what they encode; `None` href for an image that would not
+  /// encode.
+  images: FxHashMap<ImageKey, (Option<Rc<str>>, Option<u32>)>,
   /// Images drawn at their own pixel size, emitted as `<defs>` by [`Self::finish`].
   image_defs: Vec<ImageDef>,
-  image_ids: FxHashMap<ImageKey, u32>,
   /// Interned silhouette filters by flood color.
   pub(crate) silhouette_filters: FxHashMap<Rgba, String>,
   pub(crate) color_budget: ColorBudget,
@@ -87,9 +87,8 @@ impl SvgDocument {
       glyph_defs: Vec::new(),
       glyph_ids: FxHashMap::default(),
       glyph_keys: FxHashMap::default(),
-      image_hrefs: FxHashMap::default(),
+      images: FxHashMap::default(),
       image_defs: Vec::new(),
-      image_ids: FxHashMap::default(),
       silhouette_filters: FxHashMap::default(),
       color_budget: ColorBudget::default(),
       viewport: Frame::new(0.0, 0.0, width, height),
@@ -577,13 +576,13 @@ impl SvgDocument {
     key: &ImageKey,
     encode: impl FnOnce() -> Option<String>,
   ) -> Option<Rc<str>> {
-    if let Some(href) = self.image_hrefs.get(key) {
+    if let Some((href, _)) = self.images.get(key) {
       return href.clone();
     }
 
     let href = encode().map(Rc::from);
 
-    self.image_hrefs.insert(key.clone(), href.clone());
+    self.images.insert(key.clone(), (href.clone(), None));
     href
   }
 
@@ -596,14 +595,19 @@ impl SvgDocument {
     (width, height): (f32, f32),
     rect: Frame,
   ) {
-    let id = *self.image_ids.entry(key.clone()).or_insert_with(|| {
-      self.image_defs.push(ImageDef {
-        href: Rc::clone(href),
-        width,
-        height,
+    let id = *self
+      .images
+      .entry(key.clone())
+      .or_insert_with(|| (Some(Rc::clone(href)), None))
+      .1
+      .get_or_insert_with(|| {
+        self.image_defs.push(ImageDef {
+          href: Rc::clone(href),
+          width,
+          height,
+        });
+        self.image_defs.len() as u32 - 1
       });
-      self.image_defs.len() as u32 - 1
-    });
     let definition = &self.image_defs[id as usize];
     let transform = Affine {
       a: rect.w / definition.width,
