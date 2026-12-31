@@ -1,5 +1,6 @@
 import { cva } from "class-variance-authority";
 import Link from "fumadocs-core/link";
+import { asMarkdown } from "fumadocs-core/server";
 import type { ReactNode } from "react";
 import { cn } from "~/lib/utils";
 
@@ -47,7 +48,61 @@ const keyVariants = cva("text-fd-primary", {
   },
 });
 
+function hasValue(value: ReactNode): boolean {
+  return value !== undefined && value !== null && typeof value !== "boolean" && value !== "";
+}
+
+function renderMarkdownTable(type: Record<string, TypeNode>) {
+  const entries = Object.entries(type);
+  const showDefault = entries.some(([, item]) => hasValue(item.default));
+
+  return (
+    <table>
+      <thead>
+        <tr>
+          <th>Prop</th>
+          <th>Type</th>
+          {showDefault && <th>Default</th>}
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        {entries.map(([name, item]) => {
+          const prop = (
+            <code>
+              {name}
+              {!item.required && "?"}
+            </code>
+          );
+          const typeCell = <code>{item.type}</code>;
+
+          return (
+            <tr key={name}>
+              <td>{item.deprecated ? <del>{prop}</del> : prop}</td>
+              <td>
+                {item.typeDescriptionLink ? (
+                  <a href={item.typeDescriptionLink}>{typeCell}</a>
+                ) : (
+                  typeCell
+                )}
+              </td>
+              {showDefault && (
+                <td>{hasValue(item.default) ? <code>{item.default}</code> : null}</td>
+              )}
+              <td>{item.description}</td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  );
+}
+
 export function TypeTable({ type }: { type: Record<string, TypeNode> }) {
+  if (asMarkdown()) {
+    return renderMarkdownTable(type);
+  }
+
   return (
     <div className="@container flex flex-col p-1 bg-fd-card text-fd-card-foreground rounded-2xl border my-6 text-sm overflow-hidden">
       <div className="flex font-medium items-center px-3 py-1 not-prose text-fd-muted-foreground">

@@ -4,6 +4,7 @@ import { useId } from "react";
 import { SvgIds, sceneSteps } from "./paint-svg";
 import { Boxes, Canvas } from "./parts";
 import { Pipeline } from "./pipeline";
+import { RENDER_PIPELINE_STAGES } from "./pipeline-stages";
 import type { PaintScene } from "./scene";
 
 const OUTPUTS = [
@@ -60,24 +61,21 @@ function Output({
 
 /** How one render goes from input to the three outputs, one stage at a time. */
 export function RenderPipelineView({ scene }: { scene: PaintScene }) {
+  const [input, layout, output] = RENDER_PIPELINE_STAGES;
+
   return (
     <Pipeline
       stages={[
         {
-          title: "Input",
-          caption:
-            "A render starts from JSX, an HTML string, or a node tree of container, text, and image nodes.",
+          ...input,
           view: <Nodes scene={scene} />,
         },
         {
-          title: "Lay out",
-          caption:
-            "Takumi applies the styles, then lays out every box with Flexbox, Grid, block, float, table, or inline layout.",
+          ...layout,
           view: <Boxes scene={scene} />,
         },
         {
-          title: "Output",
-          caption: "The same layout becomes an image, a PDF, or a paint tree.",
+          ...output,
           view: (
             <div className="grid w-full grid-cols-3 gap-3 sm:gap-4">
               {OUTPUTS.map((item, index) => (

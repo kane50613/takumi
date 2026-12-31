@@ -4,6 +4,7 @@ import { useId } from "react";
 import { SvgIds, sceneSteps } from "./paint-svg";
 import { Boxes, Canvas } from "./parts";
 import { Pipeline } from "./pipeline";
+import { PAINT_PIPELINE_STAGES } from "./pipeline-stages";
 import type { PaintScene } from "./scene";
 
 function Tree({ scene }: { scene: PaintScene }) {
@@ -31,23 +32,21 @@ function Tree({ scene }: { scene: PaintScene }) {
 /** What `paint()` does, one stage at a time. */
 export function PaintPipelineView({ scene }: { scene: PaintScene }) {
   const ids = new SvgIds(useId());
+  const [layout, paintTree, draw] = PAINT_PIPELINE_STAGES;
 
   return (
     <Pipeline
       stages={[
         {
-          title: "Lay out",
-          caption: "Layout places every box, paragraph, and image as a rectangle on the canvas.",
+          ...layout,
           view: <Boxes scene={scene} />,
         },
         {
-          title: "Paint tree",
-          caption: "Each node lists what it draws, with every CSS value already resolved.",
+          ...paintTree,
           view: <Tree scene={scene} />,
         },
         {
-          title: "Draw",
-          caption: "Your renderer replays tree.steps in order, from the bottom up.",
+          ...draw,
           view: (
             <Canvas scene={scene} label="The card, drawn from the steps">
               {sceneSteps(scene, scene.steps.length, ids, { className: "paint-in", stagger: 140 })}

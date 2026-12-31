@@ -1,6 +1,12 @@
 /** Paint explainers for MDX. Each paints its example with takumi-paint while the site builds. */
+import { asMarkdown } from "fumadocs-core/server";
 import { type LocalSpaceFrame, LocalSpaceView } from "./local-space";
 import { PaintPipelineView } from "./paint-pipeline";
+import {
+  PAINT_PIPELINE_STAGES,
+  type PipelineStageText,
+  RENDER_PIPELINE_STAGES,
+} from "./pipeline-stages";
 import { RenderPipelineView } from "./render-pipeline";
 import { type PaintScene, paintScene } from "./scene";
 import { StepReplayView } from "./step-replay";
@@ -11,11 +17,31 @@ import { paintRotated, ROTATIONS } from "./examples/rotated";
 
 const cardScene = paintScene(card);
 
+function renderPipelineMarkdown(stages: readonly PipelineStageText[]) {
+  return (
+    <ol>
+      {stages.map(({ title, caption }) => (
+        <li key={title}>
+          <strong>{title}</strong>: {caption}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 export function PaintPipeline() {
+  if (asMarkdown()) {
+    return renderPipelineMarkdown(PAINT_PIPELINE_STAGES);
+  }
+
   return <PaintPipelineView scene={cardScene} />;
 }
 
 export function RenderPipeline() {
+  if (asMarkdown()) {
+    return renderPipelineMarkdown(RENDER_PIPELINE_STAGES);
+  }
+
   return <RenderPipelineView scene={cardScene} />;
 }
 
