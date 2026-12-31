@@ -1,16 +1,13 @@
-//! Tagged PDF: the tag tree that gives page content its logical structure.
-//!
-//! Every [`Identifier`] a surface or an annotation hands out needs exactly one parent in
-//! the [`TagTree`], or export fails.
+//! Tagged PDF: content tags, identifiers, and direct structure-element writing.
 
 use std::{
-  cmp::PartialEq,
   collections::{BTreeMap, btree_map::Entry},
+  num::NonZeroU32,
 };
 
 use pdf_writer::{
   Finish, Name, Ref, Str, TextStr,
-  types::{RoleMapOpts, StructRole, StructRole2},
+  types::{ListNumbering, RoleMapOpts, StructRole, StructRole2, TableHeaderScope},
   writers::{PropertyList, StructElement},
 };
 use rustc_hash::FxHashMap;
@@ -18,31 +15,19 @@ use smallvec::SmallVec;
 
 use crate::writer::{
   configure::{PdfVersion, ValidationError},
-  error::{WriterError, WriterResult},
+  error::WriterError,
   object_stream::ObjectStream,
   serialize::SerializeContext,
 };
 
-pub use tag::*;
-
-mod tag;
-
 /// A content tag associated with the content it wraps.
 #[derive(Clone, Copy, Debug)]
 pub enum ContentTag<'a> {
-  /// Artifacts represent pieces of content that are not really part of the logical structure
-  /// of a document and should be excluded in the logical tree. These include for example headers,
-  /// footers, page background and similar.
+  /// Artifacts excluded from the logical structure tree.
   Artifact,
-  /// A content tag that wraps some text with specific properties.
-  ///
-  /// Spans should not be too long. At most, they should contain a single line of text, but they
-  /// can obviously be shorter, if text within a single line contains text with different styles
-  /// or different languages.
+  /// A content tag wrapping text with a language attribute.
   Span(&'a str),
-  /// Use this tag for anything else that does not semantically fit into `Span` or `Artifact`.
-  /// This includes for example arbitrary paths, images or a mix of different content that cannot
-  /// be split up more.
+  /// Any other marked content.
   Other,
 }
 
@@ -56,11 +41,8 @@ impl ContentTag<'_> {
   }
 
   pub(crate) fn write_properties(&self, mut properties: PropertyList) {
-    match self {
-      ContentTag::Span(lang) => {
-        properties.pair(Name(b"Lang"), TextStr(lang));
-      }
-      ContentTag::Artifact | ContentTag::Other => {}
+    if let ContentTag::Span(lang) = self {
+      properties.pair(Name(b"Lang"), TextStr(lang));
     }
   }
 }
@@ -71,18 +53,6 @@ pub(crate) struct PageTagIdentifier {
   pub(crate) mcid: i32,
 }
 
-impl From<PageTagIdentifier> for IdentifierType {
-  fn from(value: PageTagIdentifier) -> Self {
-    IdentifierType::PageIdentifier(value)
-  }
-}
-
-impl From<PageTagIdentifier> for Identifier {
-  fn from(value: PageTagIdentifier) -> Self {
-    Identifier(IdentifierInner::Real(value.into()))
-  }
-}
-
 impl PageTagIdentifier {
   pub(crate) fn new(page_index: usize, mcid: i32) -> Self {
     Self { page_index, mcid }
@@ -90,9 +60,7 @@ impl PageTagIdentifier {
 
   pub(crate) fn bump(&mut self) -> PageTagIdentifier {
     let old = *self;
-
     self.mcid = self.mcid.saturating_add(1);
-
     old
   }
 }
@@ -103,22 +71,22 @@ pub(crate) struct AnnotationIdentifier {
   pub(crate) reference: Ref,
 }
 
-impl From<AnnotationIdentifier> for IdentifierType {
-  fn from(value: AnnotationIdentifier) -> Self {
-    IdentifierType::AnnotationIdentifier(value)
-  }
-}
-
-impl From<AnnotationIdentifier> for Identifier {
-  fn from(value: AnnotationIdentifier) -> Self {
-    Identifier(IdentifierInner::Real(value.into()))
-  }
-}
-
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum IdentifierType {
   PageIdentifier(PageTagIdentifier),
   AnnotationIdentifier(AnnotationIdentifier),
+}
+
+impl From<PageTagIdentifier> for IdentifierType {
+  fn from(value: PageTagIdentifier) -> Self {
+    Self::PageIdentifier(value)
+  }
+}
+
+impl From<AnnotationIdentifier> for IdentifierType {
+  fn from(value: AnnotationIdentifier) -> Self {
+    Self::AnnotationIdentifier(value)
+  }
 }
 
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
@@ -127,9 +95,7 @@ pub(crate) enum IdentifierInner {
   Dummy,
 }
 
-/// An identifier for an annotation or certain parts of page content.
-///
-/// Need to be used as a leaf node in a tag tree.
+/// An identifier for an annotation or marked page content.
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 pub struct Identifier(pub(crate) IdentifierInner);
 
@@ -139,133 +105,31 @@ impl Identifier {
   }
 }
 
-impl Tag {
-  fn write_kind(&self, struct_elem: &mut StructElement, sc: &mut SerializeContext) {
-    let pdf_version = sc.serialize_settings().pdf_version();
-
-    match &self.kind {
-      TagKind::Article => write_kind_1_7(struct_elem, StructRole::Art),
-      TagKind::Section => write_kind_compat(sc, struct_elem, StructRole2::Sect),
-      TagKind::BlockQuote => write_kind_1_7(struct_elem, StructRole::BlockQuote),
-      TagKind::Caption => write_kind_compat(sc, struct_elem, StructRole2::Caption),
-      TagKind::P => write_kind_compat(sc, struct_elem, StructRole2::P),
-      TagKind::L => write_kind_compat(sc, struct_elem, StructRole2::L),
-      TagKind::LI => write_kind_compat(sc, struct_elem, StructRole2::LI),
-      TagKind::Lbl => write_kind_compat(sc, struct_elem, StructRole2::Lbl),
-      TagKind::LBody => write_kind_compat(sc, struct_elem, StructRole2::LBody),
-      TagKind::Table => write_kind_compat(sc, struct_elem, StructRole2::Table),
-      TagKind::TR => write_kind_compat(sc, struct_elem, StructRole2::TR),
-      TagKind::TH => write_kind_compat(sc, struct_elem, StructRole2::TH),
-      TagKind::TD => write_kind_compat(sc, struct_elem, StructRole2::TD),
-      TagKind::THead => write_kind_compat(sc, struct_elem, StructRole2::THead),
-      TagKind::TBody => write_kind_compat(sc, struct_elem, StructRole2::TBody),
-      TagKind::TFoot => write_kind_compat(sc, struct_elem, StructRole2::TFoot),
-      TagKind::Code => write_kind_1_7(struct_elem, StructRole::Code),
-      TagKind::Link => write_kind_compat(sc, struct_elem, StructRole2::Link),
-      TagKind::Figure => write_kind_compat(sc, struct_elem, StructRole2::Figure),
-      // PDF 2.0 structure roles that are conditionally registered.
-      TagKind::Hn { level } => {
-        let role2 = StructRole2::Heading(*level);
-        if pdf_version < PdfVersion::Pdf20 {
-          // Dynamically register custom headings `Hn` if the level
-          // (`n >= 7`) isn't supported by PDF 1.7 and below.
-          let compat = role2.compatibility_1_7(RoleMapOpts::default());
-          if compat.into_pdf_1_7().is_none() {
-            sc.global_objects.custom_heading_roles.insert(*level);
-          }
-          struct_elem.custom_kind(role2.to_name(&mut [0; 6]));
-        } else {
-          struct_elem.kind_2(role2, sc.namespace());
-        }
-      }
-      TagKind::Strong => {
-        if pdf_version < PdfVersion::Pdf20 {
-          struct_elem.custom_kind(Name(b"Strong"));
-        } else {
-          struct_elem.kind_2(StructRole2::Strong, sc.namespace());
-        }
-      }
-      TagKind::Em => {
-        if pdf_version < PdfVersion::Pdf20 {
-          struct_elem.custom_kind(Name(b"Em"));
-        } else {
-          struct_elem.kind_2(StructRole2::Em, sc.namespace());
-        }
-      }
-    };
-  }
-
-  fn should_have_alt(&self) -> bool {
-    matches!(self.kind, TagKind::Figure)
-  }
-
-  fn can_have_title(&self) -> bool {
-    matches!(self.kind, TagKind::Hn { .. })
+impl From<PageTagIdentifier> for Identifier {
+  fn from(value: PageTagIdentifier) -> Self {
+    Self(IdentifierInner::Real(value.into()))
   }
 }
 
-fn write_kind_1_7(struct_elem: &mut StructElement, role: StructRole) {
-  struct_elem.kind(role);
-}
-
-/// If serializing a PDF 2.0 document, write a PDF 2.0 structure role, otherwise
-/// fall back to the compatible PDF 1.7 role.
-fn write_kind_compat(
-  sc: &mut SerializeContext,
-  struct_elem: &mut StructElement,
-  role: StructRole2,
-) {
-  if sc.serialize_settings().pdf_version() < PdfVersion::Pdf20 {
-    let compat = role.compatibility_1_7(RoleMapOpts::default());
-    struct_elem.kind(compat.role());
-  } else {
-    struct_elem.kind_2(role, sc.namespace());
+impl From<AnnotationIdentifier> for Identifier {
+  fn from(value: AnnotationIdentifier) -> Self {
+    Self(IdentifierInner::Real(value.into()))
   }
 }
 
-/// A node in a tag tree.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Node {
-  /// A group node.
-  Group(TagGroup),
-  /// A leaf node.
-  Leaf(Identifier),
-}
+/// Identifier of a structure element in the PDF ID tree.
+#[derive(Debug, Clone, Eq, PartialEq, Ord, PartialOrd, Hash)]
+pub struct TagId(pub(crate) SmallVec<[u8; 16]>);
 
-impl Node {
-  pub(crate) fn serialize(
-    self,
-    sc: &mut SerializeContext,
-    parent_tree_map: &mut FxHashMap<IdentifierType, Ref>,
-    id_tree: &mut BTreeMap<TagId, Ref>,
-    parent: Ref,
-    struct_elems: &mut ObjectStream,
-  ) -> WriterResult<Option<Reference>> {
-    match self {
-      Node::Group(g) => Ok(Some(g.serialize(
-        sc,
-        parent_tree_map,
-        id_tree,
-        parent,
-        struct_elems,
-      )?)),
-      Node::Leaf(ci) => match ci.0 {
-        IdentifierInner::Real(rci) => Ok(Some(Reference::ContentIdentifier(rci))),
-        IdentifierInner::Dummy => Ok(None),
-      },
-    }
+impl<I: IntoIterator<Item = u8>> From<I> for TagId {
+  fn from(value: I) -> Self {
+    Self(std::iter::once(b'U').chain(value).collect())
   }
 }
 
-impl From<TagGroup> for Node {
-  fn from(value: TagGroup) -> Self {
-    Node::Group(value)
-  }
-}
-
-impl From<Identifier> for Node {
-  fn from(value: Identifier) -> Self {
-    Node::Leaf(value)
+impl TagId {
+  pub(crate) fn as_bytes(&self) -> &[u8] {
+    self.0.as_slice()
   }
 }
 
@@ -275,217 +139,200 @@ pub(crate) enum Reference {
   ContentIdentifier(IdentifierType),
 }
 
-/// A tag group.
-#[derive(Debug, Clone, PartialEq)]
-pub struct TagGroup {
-  /// The tag of the tag group.
-  pub tag: Tag,
-  /// The children of the tag group.
-  pub children: Vec<Node>,
+/// Role of one PDF structure element: either a PDF 1.7 role written directly, or a PDF 2.0 role.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TagRole {
+  Pdf17(StructRole),
+  Pdf2(StructRole2),
 }
 
-impl TagGroup {
-  /// Create a new tag group with a specific tag.
-  pub fn new(tag: Tag) -> Self {
+/// Role and optional attributes for one PDF structure element.
+pub(crate) struct TagSpec {
+  pub(crate) role: TagRole,
+  pub(crate) id: Option<TagId>,
+  pub(crate) alt_text: Option<String>,
+  pub(crate) title: Option<String>,
+  pub(crate) numbering: Option<ListNumbering>,
+  pub(crate) scope: Option<TableHeaderScope>,
+  pub(crate) row_span: Option<NonZeroU32>,
+  pub(crate) col_span: Option<NonZeroU32>,
+}
+
+impl TagSpec {
+  pub(crate) fn plain(role: StructRole2) -> Self {
+    Self::with_role(TagRole::Pdf2(role))
+  }
+
+  pub(crate) fn pdf17(role: StructRole) -> Self {
+    Self::with_role(TagRole::Pdf17(role))
+  }
+
+  fn with_role(role: TagRole) -> Self {
     Self {
-      tag,
-      children: vec![],
+      role,
+      id: None,
+      alt_text: None,
+      title: None,
+      numbering: None,
+      scope: None,
+      row_span: None,
+      col_span: None,
     }
   }
+}
 
-  /// Create a new tag group with a specific tag and a list of children.
-  pub fn with_children(tag: Tag, children: Vec<Node>) -> Self {
-    Self { tag, children }
+/// Closure that writes the document structure tree directly into a [`TagSink`] and frees its inputs.
+pub(crate) type TagWriter<'w> = Box<dyn FnOnce(&mut TagSink<'_, 'w>, Ref) -> Ref>;
+
+/// Direct writer for PDF structure elements into an [`ObjectStream`].
+pub(crate) struct TagSink<'a, 'w> {
+  pub(crate) sc: &'a mut SerializeContext<'w>,
+  pub(crate) struct_elems: &'a mut ObjectStream,
+  pub(crate) parent_tree_map: &'a mut FxHashMap<IdentifierType, Ref>,
+  pub(crate) id_tree: &'a mut BTreeMap<TagId, Ref>,
+  pub(crate) error: Option<WriterError>,
+}
+
+impl TagSink<'_, '_> {
+  pub(crate) fn write_document(
+    &mut self,
+    root_ref: Ref,
+    struct_tree_ref: Ref,
+    lang: Option<&str>,
+    children: &[Reference],
+  ) -> Ref {
+    let mut struct_elem = self
+      .struct_elems
+      .indirect(root_ref)
+      .start::<StructElement>();
+    write_role(
+      TagRole::Pdf2(StructRole2::Document),
+      &mut struct_elem,
+      self.sc,
+    );
+    struct_elem.parent(struct_tree_ref);
+    if let Some(lang) = lang {
+      struct_elem.lang(TextStr(lang));
+    }
+    write_children(
+      self.sc,
+      self.parent_tree_map,
+      &mut self.error,
+      root_ref,
+      children,
+      &mut struct_elem,
+    );
+    struct_elem.finish();
+    root_ref
   }
 
-  /// Append a new child to the tag group.
-  pub fn push(&mut self, child: impl Into<Node>) {
-    self.children.push(child.into())
-  }
-
-  pub(crate) fn serialize(
-    mut self,
-    sc: &mut SerializeContext,
-    parent_tree_map: &mut FxHashMap<IdentifierType, Ref>,
-    id_tree: &mut BTreeMap<TagId, Ref>,
+  #[inline(never)]
+  pub(crate) fn write_simple(
+    &mut self,
     parent_ref: Ref,
-    struct_elems: &mut ObjectStream,
-  ) -> WriterResult<Reference> {
-    let elem_ref = sc.new_ref();
-    let mut children_refs: SmallVec<[Reference; 4]> = SmallVec::with_capacity(self.children.len());
+    role: StructRole2,
+    children: &[Reference],
+  ) -> Reference {
+    let elem_ref = self.sc.new_ref();
+    self.write_element(elem_ref, parent_ref, TagSpec::plain(role), children)
+  }
 
-    for child in self.children {
-      let serialized = child.serialize(sc, parent_tree_map, id_tree, elem_ref, struct_elems)?;
-      if let Some(ref_) = serialized {
-        children_refs.push(ref_);
-      }
+  #[inline(never)]
+  pub(crate) fn write_element(
+    &mut self,
+    elem_ref: Ref,
+    parent_ref: Ref,
+    mut spec: TagSpec,
+    children: &[Reference],
+  ) -> Reference {
+    if self.error.is_some() {
+      return Reference::Ref(elem_ref);
     }
-
-    let mut struct_elem = struct_elems.indirect(elem_ref).start::<StructElement>();
-    self.tag.write_kind(&mut struct_elem, sc);
+    let mut struct_elem = self
+      .struct_elems
+      .indirect(elem_ref)
+      .start::<StructElement>();
+    write_role(spec.role, &mut struct_elem, self.sc);
     struct_elem.parent(parent_ref);
 
-    if let Some(id) = self.tag.id.take() {
-      match id_tree.entry(id) {
+    if let Some(id) = spec.id.take() {
+      match self.id_tree.entry(id) {
         Entry::Vacant(vacant) => {
           struct_elem.id(Str(vacant.key().as_bytes()));
           vacant.insert(elem_ref);
         }
         Entry::Occupied(entry) => {
-          return Err(WriterError::DuplicateTagId(entry.remove_entry().0));
+          self.error = Some(WriterError::DuplicateTagId(entry.remove_entry().0));
+          return Reference::Ref(elem_ref);
         }
       }
     }
 
-    if self.tag.can_have_title() && self.tag.title.as_deref().is_none_or(str::is_empty) {
-      sc.register_validation_error(ValidationError::MissingHeadingTitle);
+    if matches!(spec.role, TagRole::Pdf2(StructRole2::Heading(_)))
+      && spec.title.as_deref().is_none_or(str::is_empty)
+    {
+      self
+        .sc
+        .register_validation_error(ValidationError::MissingHeadingTitle);
     }
-
-    if self.tag.should_have_alt() && self.tag.alt_text.as_deref().is_none_or(str::is_empty) {
-      sc.register_validation_error(ValidationError::MissingAltText);
+    if spec.role == TagRole::Pdf2(StructRole2::Figure)
+      && spec.alt_text.as_deref().is_none_or(str::is_empty)
+    {
+      self
+        .sc
+        .register_validation_error(ValidationError::MissingAltText);
     }
-
-    // TODO: Once we have a generalized mechanism for validating tag trees,
-    // validate TH-outside-THead structure for PDF < 1.5.
-
-    if let Some(alt) = &self.tag.alt_text {
+    if let Some(alt) = spec.alt_text.as_deref() {
       struct_elem.alt(TextStr(alt));
     }
-
-    if let Some(title) = &self.tag.title {
+    if let Some(title) = spec.title.as_deref() {
       struct_elem.title(TextStr(title));
     }
 
-    let table =
-      self.tag.scope.is_some() || self.tag.row_span.is_some() || self.tag.col_span.is_some();
-    if self.tag.numbering.is_some() || table {
+    let table = spec.scope.is_some() || spec.row_span.is_some() || spec.col_span.is_some();
+    if spec.numbering.is_some() || table {
       let mut attributes = struct_elem.attributes();
-      if let Some(numbering) = self.tag.numbering {
-        attributes.push().list().list_numbering(numbering.to_pdf());
+      if let Some(numbering) = spec.numbering {
+        attributes.push().list().list_numbering(numbering);
       }
       if table {
-        let mut attrs = attributes.push().table();
-        if let Some(scope) = self.tag.scope {
-          attrs.scope(scope.to_pdf());
+        let mut table_attrs = attributes.push().table();
+        if let Some(scope) = spec.scope {
+          table_attrs.scope(scope);
         }
-        if let Some(n) = self.tag.row_span {
-          attrs.row_span(n.get() as i32);
+        if let Some(n) = spec.row_span {
+          table_attrs.row_span(n.get() as i32);
         }
-        if let Some(n) = self.tag.col_span {
-          attrs.col_span(n.get() as i32);
+        if let Some(n) = spec.col_span {
+          table_attrs.col_span(n.get() as i32);
         }
       }
     }
 
-    serialize_children(
-      sc,
+    write_children(
+      self.sc,
+      self.parent_tree_map,
+      &mut self.error,
       elem_ref,
-      &children_refs,
-      parent_tree_map,
-      &mut struct_elem,
-    )?;
-    struct_elem.finish();
-
-    Ok(Reference::Ref(elem_ref))
-  }
-}
-
-/// A tag tree.
-#[derive(Default)]
-pub struct TagTree {
-  /// The children of the tag tree.
-  pub children: Vec<Node>,
-  /// Language attribute for the auto-generated Document root structure element.
-  pub lang: Option<String>,
-}
-
-impl From<Vec<Node>> for TagTree {
-  fn from(children: Vec<Node>) -> Self {
-    Self {
       children,
-      lang: None,
-    }
-  }
-}
-
-impl TagTree {
-  /// Create a new tag tree.
-  pub fn new() -> Self {
-    Self {
-      children: vec![],
-      lang: None,
-    }
-  }
-
-  /// Set the language attribute on the Document root structure element.
-  ///
-  /// This sets `/Lang` on the auto-generated Document structure element,
-  /// which is distinct from the catalog-level `/Lang` set via
-  /// [`Metadata::language`](crate::writer::metadata::Metadata::language).
-  pub fn with_lang(mut self, lang: Option<String>) -> Self {
-    self.lang = lang;
-    self
-  }
-
-  /// Append a new child to the tag tree.
-  pub fn push(&mut self, child: impl Into<Node>) {
-    self.children.push(child.into())
-  }
-
-  pub(crate) fn serialize(
-    self,
-    sc: &mut SerializeContext,
-    struct_elems: &mut ObjectStream,
-    parent_tree_map: &mut FxHashMap<IdentifierType, Ref>,
-    id_tree_map: &mut BTreeMap<TagId, Ref>,
-    struct_tree_ref: Ref,
-  ) -> WriterResult<Ref> {
-    let root_ref = sc.new_ref();
-
-    let mut children_refs = Vec::with_capacity(self.children.len());
-
-    for child in self.children {
-      let serialized = child.serialize(sc, parent_tree_map, id_tree_map, root_ref, struct_elems)?;
-
-      if let Some(ref_) = serialized {
-        children_refs.push(ref_);
-      }
-    }
-
-    let mut struct_elem = struct_elems.indirect(root_ref).start::<StructElement>();
-    write_kind_compat(sc, &mut struct_elem, StructRole2::Document);
-    struct_elem.parent(struct_tree_ref);
-    if let Some(lang) = &self.lang {
-      struct_elem.lang(TextStr(lang));
-    }
-    serialize_children(
-      sc,
-      root_ref,
-      &children_refs,
-      parent_tree_map,
       &mut struct_elem,
-    )?;
-
+    );
     struct_elem.finish();
-
-    Ok(root_ref)
+    Reference::Ref(elem_ref)
   }
 }
 
-fn serialize_children(
-  sc: &mut SerializeContext,
+fn write_children(
+  sc: &SerializeContext,
+  parent_tree_map: &mut FxHashMap<IdentifierType, Ref>,
+  error: &mut Option<WriterError>,
   parent_ref: Ref,
   children_refs: &[Reference],
-  parent_tree_map: &mut FxHashMap<IdentifierType, Ref>,
   struct_elem: &mut StructElement,
-) -> WriterResult<()> {
-  // We can define a /Pg element on the struct element. If a marked content reference
-  // is part of the same page as that entry, we can just write the mcid, otherwise, we
-  // need to write a full marked content reference.
-  // In our case, we just use the first marked content reference we can find as the
-  // entry in the /Pg dict.
+) {
   let mut struct_page_ref = None;
   let mut struct_children = struct_elem.children();
+  let page_infos = sc.page_infos();
 
   for &child in children_refs {
     match child {
@@ -494,30 +341,30 @@ fn serialize_children(
       }
       Reference::ContentIdentifier(it) => match it {
         IdentifierType::PageIdentifier(pi) => {
-          let page_ref = sc
-            .page_infos()
-            .get(pi.page_index)
-            .ok_or_else(|| {
+          let Some(page_info) = page_infos.get(pi.page_index) else {
+            error.get_or_insert_with(|| {
               WriterError::TagTree(format!(
                 "tag tree contains identifier from page {}, but document only has {} pages",
                 pi.page_index + 1,
-                sc.page_infos().len()
+                page_infos.len()
               ))
-            })?
-            .reference;
-
+            });
+            return;
+          };
+          let page_ref = page_info.reference;
           if struct_page_ref.is_none() {
             struct_page_ref = Some(page_ref);
           }
-
           if parent_tree_map.insert(pi.into(), parent_ref).is_some() {
-            return Err(WriterError::TagTree(format!(
-              "the identifier (page {}, mcid {}) appears twice in the tag tree",
-              pi.page_index + 1,
-              pi.mcid
-            )));
+            error.get_or_insert_with(|| {
+              WriterError::TagTree(format!(
+                "the identifier (page {}, mcid {}) appears twice in the tag tree",
+                pi.page_index + 1,
+                pi.mcid
+              ))
+            });
+            return;
           }
-
           if struct_page_ref == Some(page_ref) {
             struct_children.marked_content_id(pi.mcid);
           } else {
@@ -528,26 +375,29 @@ fn serialize_children(
           }
         }
         IdentifierType::AnnotationIdentifier(ai) => {
-          let page_count = sc.page_infos().len();
-          let Some(page_info) = sc.page_infos().get(ai.page_index) else {
-            return Err(WriterError::TagTree(format!(
-              "tag tree contains identifier from page {}, but document only has {page_count} pages",
-              ai.page_index + 1,
-            )));
+          let Some(page_info) = page_infos.get(ai.page_index) else {
+            error.get_or_insert_with(|| {
+              WriterError::TagTree(format!(
+                "tag tree contains identifier from page {}, but document only has {} pages",
+                ai.page_index + 1,
+                page_infos.len()
+              ))
+            });
+            return;
           };
-
-          let page_ref = page_info.reference;
           if parent_tree_map.insert(ai.into(), parent_ref).is_some() {
-            return Err(WriterError::TagTree(format!(
-              "identifier (page {}, object {}) appears twice in the tag tree",
-              ai.page_index + 1,
-              ai.reference.get()
-            )));
+            error.get_or_insert_with(|| {
+              WriterError::TagTree(format!(
+                "identifier (page {}, object {}) appears twice in the tag tree",
+                ai.page_index + 1,
+                ai.reference.get()
+              ))
+            });
+            return;
           }
-
           struct_children
             .object_ref()
-            .page(page_ref)
+            .page(page_info.reference)
             .object(ai.reference);
         }
       },
@@ -558,6 +408,35 @@ fn serialize_children(
   if let Some(spr) = struct_page_ref {
     struct_elem.page(spr);
   }
+}
 
-  Ok(())
+fn write_role(role: TagRole, struct_elem: &mut StructElement, sc: &mut SerializeContext) {
+  let pdf_version = sc.serialize_settings().pdf_version();
+  match role {
+    TagRole::Pdf17(role) => {
+      struct_elem.kind(role);
+    }
+    TagRole::Pdf2(role @ StructRole2::Heading(level)) if pdf_version < PdfVersion::Pdf20 => {
+      if role
+        .compatibility_1_7(RoleMapOpts::default())
+        .into_pdf_1_7()
+        .is_none()
+      {
+        sc.global_objects.custom_heading_roles.insert(level);
+      }
+      struct_elem.custom_kind(role.to_name(&mut [0; 6]));
+    }
+    TagRole::Pdf2(StructRole2::Strong) if pdf_version < PdfVersion::Pdf20 => {
+      struct_elem.custom_kind(Name(b"Strong"));
+    }
+    TagRole::Pdf2(StructRole2::Em) if pdf_version < PdfVersion::Pdf20 => {
+      struct_elem.custom_kind(Name(b"Em"));
+    }
+    TagRole::Pdf2(role) if pdf_version < PdfVersion::Pdf20 => {
+      struct_elem.kind(role.compatibility_1_7(RoleMapOpts::default()).role());
+    }
+    TagRole::Pdf2(role) => {
+      struct_elem.kind_2(role, sc.namespace());
+    }
+  }
 }

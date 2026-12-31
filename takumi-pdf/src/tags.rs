@@ -6,6 +6,10 @@ use std::{
   rc::Rc,
 };
 
+use pdf_writer::{
+  Ref,
+  types::{ListNumbering, StructRole, StructRole2, TableHeaderScope},
+};
 use rustc_hash::FxHashMap;
 use takumi_core::{
   layout::{
@@ -16,7 +20,7 @@ use takumi_core::{
 };
 
 use crate::writer::tagging::{
-  Identifier, ListNumbering, Node, TableHeaderScope, Tag, TagGroup, TagId, TagTree,
+  Identifier, IdentifierInner, Reference, TagId, TagRole, TagSink, TagSpec,
 };
 
 /// Marked-content identifiers recorded during emission, by the source node's box, in the order
@@ -122,32 +126,33 @@ impl TagCollector {
     recorded
   }
 
-  /// Walks the source tree in logical order and builds the structure tree from
-  /// the recorded identifiers.
-  pub(crate) fn build_tree(
+  /// Walks the source tree in logical order and writes structure elements directly into `sink`.
+  pub(crate) fn emit_tree(
     &mut self,
     root: BoxRef<'_>,
     lang: Option<&str>,
-    targets: &FxHashMap<BoxId, &TagId>,
-  ) -> TagTree {
+    targets: &FxHashMap<BoxId, TagId>,
+    sink: &mut TagSink<'_, '_>,
+    struct_tree_root: Ref,
+  ) -> Ref {
     // Stable, so each node's identifiers keep the order they were drawn in.
     self.records.sort_by_key(|record| record.node);
 
-    let mut tree = TagTree::new().with_lang(lang.map(str::to_string));
+    let root_ref = sink.sc.new_ref();
     let mut top = Vec::new();
     let mut pending = Vec::new();
     let mut walk = Walk {
       collector: self,
       headings: Vec::new(),
       targets,
+      sink,
     };
 
-    build_node(root, &mut walk, &mut top, &mut pending, Nesting::default());
-    flush_paragraph(&mut pending, &mut top);
-    for group in top {
-      tree.push(group);
-    }
-    tree
+    walk.emit_node(root, root_ref, &mut top, &mut pending, Nesting::default());
+    walk.flush_paragraph(&mut pending, root_ref, &mut top);
+    walk
+      .sink
+      .write_document(root_ref, struct_tree_root, lang, &top)
   }
 }
 
@@ -163,46 +168,22 @@ pub(crate) fn tag_id(path: &[usize]) -> TagId {
   TagId::from(bytes)
 }
 
-/// Drains a run of bare content into one `P`.
-fn flush_paragraph(pending: &mut Vec<Identifier>, parent: &mut Vec<TagGroup>) {
-  if pending.is_empty() {
-    return;
+fn push_ids(out: &mut Vec<Reference>, ids: impl IntoIterator<Item = Identifier>) {
+  for id in ids {
+    if let IdentifierInner::Real(rci) = id.0 {
+      out.push(Reference::ContentIdentifier(rci));
+    }
   }
-  parent.push(tag_group(Tag::P, pending.drain(..)));
 }
 
-/// A structure element holding `children` in order.
-fn tag_group(tag: Tag, children: impl IntoIterator<Item = impl Into<Node>>) -> TagGroup {
-  TagGroup::with_children(tag, children.into_iter().map(Into::into).collect())
-}
-
-/// State carried across the walk: the identifiers to place, plus the source
-/// heading levels open at this point, whose depth becomes the emitted `Hn`.
-struct Walk<'c> {
+/// State carried across the walk: recorded identifiers, open heading depth, destination targets,
+/// and the direct PDF structure sink.
+struct Walk<'c, 's, 'a, 'w> {
   collector: &'c mut TagCollector,
   headings: Vec<u8>,
   /// Paths a destination points at, whose structure elements need an id.
-  targets: &'c FxHashMap<BoxId, &'c TagId>,
-}
-
-impl Walk<'_> {
-  fn name_target(&self, node: BoxRef<'_>, kind: &mut Tag) -> bool {
-    let Some(&id) = self.targets.get(&node.id) else {
-      return false;
-    };
-    kind.id = Some(id.clone());
-    true
-  }
-
-  /// Heading levels by nesting depth, which PDF/UA accepts where HTML's may skip.
-  fn heading_level(&mut self, source: u8) -> NonZeroU16 {
-    while self.headings.last().is_some_and(|open| *open >= source) {
-      self.headings.pop();
-    }
-    self.headings.push(source);
-
-    NonZeroU16::new(self.headings.len().min(6) as u16).unwrap_or(NonZeroU16::MIN)
-  }
+  targets: &'c FxHashMap<BoxId, TagId>,
+  sink: &'s mut TagSink<'a, 'w>,
 }
 
 #[derive(Default, Clone, Copy)]
@@ -215,142 +196,469 @@ struct Nesting {
   in_figure: bool,
 }
 
-fn build_node(
-  node: BoxRef<'_>,
-  walk: &mut Walk,
-  parent: &mut Vec<TagGroup>,
-  pending: &mut Vec<Identifier>,
-  nesting: Nesting,
-) {
-  if node.context.style.base_data.display.is_table() {
-    flush_paragraph(pending, parent);
-    build_table(node, walk, parent, nesting);
-    return;
-  }
-  let mut role = role(node, walk, nesting);
-
-  if role.is_none() && walk.targets.contains_key(&node.id) {
-    // A link target keeps its structure element, as PDF/UA-2 asks.
-    role = Some(Tag::P);
+impl Walk<'_, '_, '_, '_> {
+  fn target_id(&self, node: BoxRef<'_>) -> Option<TagId> {
+    self.targets.get(&node.id).cloned()
   }
 
-  match role {
-    Some(kind) => {
-      flush_paragraph(pending, parent);
-      let is_list_item = kind.is_list_item();
+  /// Heading levels by nesting depth, which PDF/UA accepts where HTML's may skip.
+  fn heading_level(&mut self, source: u8) -> NonZeroU16 {
+    while self.headings.last().is_some_and(|open| *open >= source) {
+      self.headings.pop();
+    }
+    self.headings.push(source);
+    NonZeroU16::new(self.headings.len().min(6) as u16).unwrap_or(NonZeroU16::MIN)
+  }
 
-      if let Some(group) = build_element(node, walk, kind, nesting, false) {
+  /// Drains a run of bare content into one `P`.
+  fn flush_paragraph(
+    &mut self,
+    pending: &mut Vec<Identifier>,
+    parent_ref: Ref,
+    parent: &mut Vec<Reference>,
+  ) {
+    if pending.is_empty() {
+      return;
+    }
+    let mut children = Vec::new();
+    push_ids(&mut children, pending.drain(..));
+    parent.push(
+      self
+        .sink
+        .write_simple(parent_ref, StructRole2::P, &children),
+    );
+  }
+
+  /// Wraps loose link-annotation identifiers in `Link` elements of their own.
+  fn emit_link_wrappers(
+    &mut self,
+    annotations: Vec<Identifier>,
+    parent_ref: Ref,
+    parent: &mut Vec<Reference>,
+  ) {
+    for annotation in annotations {
+      let mut children = Vec::new();
+      push_ids(&mut children, [annotation]);
+      parent.push(
+        self
+          .sink
+          .write_simple(parent_ref, StructRole2::Link, &children),
+      );
+    }
+  }
+
+  fn emit_node(
+    &mut self,
+    node: BoxRef<'_>,
+    parent_ref: Ref,
+    parent: &mut Vec<Reference>,
+    pending: &mut Vec<Identifier>,
+    nesting: Nesting,
+  ) {
+    if node.context.style.base_data.display.is_table() {
+      self.flush_paragraph(pending, parent_ref, parent);
+      return self.emit_table(node, parent_ref, parent, nesting);
+    }
+    let mut spec = self.role(node, nesting);
+
+    if spec.is_none() && self.targets.contains_key(&node.id) {
+      // A link target keeps its structure element, as PDF/UA-2 asks.
+      spec = Some(TagSpec::plain(StructRole2::P));
+    }
+
+    match spec {
+      Some(spec) => {
+        self.flush_paragraph(pending, parent_ref, parent);
+
         // An `LI` outside a list is invalid on its own, so it brings a list
         // of its own along.
-        if is_list_item && !nesting.in_list {
-          let mut list = TagGroup::new(Tag::list(ListNumbering::None));
+        if spec.role == TagRole::Pdf2(StructRole2::LI) && !nesting.in_list {
+          let saved = self.sink.sc.cur_ref;
+          let list_ref = self.sink.sc.new_ref();
+          if let Some(li) = self.emit_element(node, list_ref, spec, nesting, false, Vec::new()) {
+            let mut list_spec = TagSpec::plain(StructRole2::L);
+            list_spec.numbering = Some(ListNumbering::None);
+            parent.push(
+              self
+                .sink
+                .write_element(list_ref, parent_ref, list_spec, &[li]),
+            );
+          } else {
+            self.sink.sc.cur_ref = saved;
+          }
+        } else if let Some(elem) =
+          self.emit_element(node, parent_ref, spec, nesting, false, Vec::new())
+        {
+          parent.push(elem);
+        }
+      }
+      None => {
+        let Recorded {
+          identifiers,
+          labels,
+          annotations,
+        } = self.collector.take(node.id);
+        // Items of a row-direction flex container read as one visual line, so
+        // their block boundaries do not split the paragraph run.
+        let block = is_block(node) && !nesting.in_row;
 
-          list.push(group);
-          parent.push(list);
-        } else {
-          parent.push(group);
+        if block {
+          self.flush_paragraph(pending, parent_ref, parent);
+        }
+        pending.extend(labels.into_iter().chain(identifiers));
+        self.emit_children(node, parent_ref, parent, pending, nesting);
+        if block {
+          self.flush_paragraph(pending, parent_ref, parent);
+        }
+        // The content a link annotation decorates sits in the run collected so
+        // far; flush it first so the `Link` element follows it in reading order.
+        if !annotations.is_empty() {
+          self.flush_paragraph(pending, parent_ref, parent);
+          self.emit_link_wrappers(annotations, parent_ref, parent);
         }
       }
     }
-    None => {
-      let Recorded {
-        identifiers,
-        labels,
-        annotations,
-      } = walk.collector.take(node.id);
-      // Items of a row-direction flex container read as one visual line, so
-      // their block boundaries do not split the paragraph run.
-      let block = is_block(node) && !nesting.in_row;
-
-      if block {
-        flush_paragraph(pending, parent);
-      }
-      pending.extend(labels.into_iter().chain(identifiers));
-      build_children(node, walk, parent, pending, nesting);
-      if block {
-        flush_paragraph(pending, parent);
-      }
-      // The content a link annotation decorates sits in the run collected so
-      // far; flush it first so the `Link` element follows it in reading order.
-      if !annotations.is_empty() {
-        flush_paragraph(pending, parent);
-        push_link_wrappers(annotations, parent);
-      }
-    }
   }
-}
 
-/// One structure element of `kind`, `None` when empty unless named or `keep_empty`.
-fn build_element(
-  node: BoxRef<'_>,
-  walk: &mut Walk,
-  mut kind: Tag,
-  nesting: Nesting,
-  keep_empty: bool,
-) -> Option<TagGroup> {
-  let Recorded {
-    identifiers,
-    labels,
-    mut annotations,
-  } = walk.collector.take(node.id);
-  let is_link = kind.is_link();
-  let is_list_item = kind.is_list_item();
-  let is_list = kind.is_list();
-  let is_figure = kind.is_figure();
-  let is_target = walk.name_target(node, &mut kind);
-  let mut group = TagGroup::new(kind);
-  let mut children = Vec::new();
-  let mut child_pending = Vec::new();
-  let mut has_content = !identifiers.is_empty() || !labels.is_empty();
+  /// One structure element of `spec`, `None` when empty unless named or `keep_empty`.
+  fn emit_element(
+    &mut self,
+    node: BoxRef<'_>,
+    parent_ref: Ref,
+    mut spec: TagSpec,
+    nesting: Nesting,
+    keep_empty: bool,
+    extra_links: Vec<Identifier>,
+  ) -> Option<Reference> {
+    let Recorded {
+      identifiers,
+      labels,
+      mut annotations,
+    } = self.collector.take(node.id);
+    let is_link = spec.role == TagRole::Pdf2(StructRole2::Link);
+    let is_list_item = spec.role == TagRole::Pdf2(StructRole2::LI);
+    let is_list = spec.role == TagRole::Pdf2(StructRole2::L);
+    let is_figure = spec.role == TagRole::Pdf2(StructRole2::Figure);
+    spec.id = self.target_id(node);
+    let is_target = spec.id.is_some();
 
-  // `LI` only admits `Lbl`/`LBody` children, so the marker label and the
-  // item's whole subtree wrap in one of each.
-  if is_list_item {
-    if !labels.is_empty() {
-      group.push(tag_group(Tag::LBL, labels));
-    }
-    child_pending.extend(identifiers);
-  } else {
-    // A marker paints at the line's start, so its label reads first.
-    for identifier in labels.into_iter().chain(identifiers) {
-      group.push(identifier);
-    }
-  }
-  build_children(
-    node,
-    walk,
-    &mut children,
-    &mut child_pending,
-    Nesting {
+    let saved_ref = self.sink.sc.cur_ref;
+    let elem_ref = self.sink.sc.new_ref();
+    let mut elem_children = Vec::new();
+    let mut child_pending = Vec::new();
+    let mut has_content = !identifiers.is_empty() || !labels.is_empty();
+    let child_nesting = Nesting {
       in_list: is_list,
       in_figure: nesting.in_figure || is_figure,
       ..nesting
-    },
-  );
-  flush_paragraph(&mut child_pending, &mut children);
-  // Wrapped annotations join the element's own children so they read
-  // after the content they decorate, not before the element.
-  if !is_link {
-    push_link_wrappers(mem::take(&mut annotations), &mut children);
-  }
-  has_content |= !children.is_empty();
-  if is_list_item {
-    if !children.is_empty() {
-      group.push(tag_group(Tag::L_BODY, children));
+    };
+
+    if is_list_item {
+      // `LI` only admits `Lbl`/`LBody` children, so the marker label and the
+      // item's whole subtree wrap in one of each.
+      if !labels.is_empty() {
+        let mut lbl = Vec::new();
+        push_ids(&mut lbl, labels);
+        elem_children.push(self.sink.write_simple(elem_ref, StructRole2::Lbl, &lbl));
+      }
+      let saved_lbody = self.sink.sc.cur_ref;
+      let lbody_ref = self.sink.sc.new_ref();
+      let mut lbody_children = Vec::new();
+      child_pending.extend(identifiers);
+      self.emit_children(
+        node,
+        lbody_ref,
+        &mut lbody_children,
+        &mut child_pending,
+        child_nesting,
+      );
+      self.flush_paragraph(&mut child_pending, lbody_ref, &mut lbody_children);
+      self.emit_link_wrappers(mem::take(&mut annotations), lbody_ref, &mut lbody_children);
+      has_content |= !lbody_children.is_empty();
+      if !lbody_children.is_empty() {
+        elem_children.push(self.sink.write_element(
+          lbody_ref,
+          elem_ref,
+          TagSpec::plain(StructRole2::LBody),
+          &lbody_children,
+        ));
+      } else {
+        self.sink.sc.cur_ref = saved_lbody;
+      }
+    } else {
+      // A marker paints at the line's start, so its label reads first.
+      push_ids(&mut elem_children, labels.into_iter().chain(identifiers));
+      let before = elem_children.len();
+      self.emit_children(
+        node,
+        elem_ref,
+        &mut elem_children,
+        &mut child_pending,
+        child_nesting,
+      );
+      self.flush_paragraph(&mut child_pending, elem_ref, &mut elem_children);
+      // Wrapped annotations join the element's own children so they read
+      // after the content they decorate, not before the element.
+      if !is_link {
+        self.emit_link_wrappers(mem::take(&mut annotations), elem_ref, &mut elem_children);
+      }
+      has_content |= elem_children.len() > before;
+      if is_link {
+        has_content |= !annotations.is_empty();
+        push_ids(&mut elem_children, annotations);
+      }
+      if !extra_links.is_empty() {
+        has_content = true;
+        self.emit_link_wrappers(extra_links, elem_ref, &mut elem_children);
+      }
     }
-  } else {
-    for child in children {
-      group.push(child);
+
+    // An empty element goes unless a destination names it.
+    if !has_content && !is_target && !keep_empty {
+      self.sink.sc.cur_ref = saved_ref;
+      return None;
+    }
+    Some(
+      self
+        .sink
+        .write_element(elem_ref, parent_ref, spec, &elem_children),
+    )
+  }
+
+  fn emit_captions(
+    &mut self,
+    node: BoxRef<'_>,
+    side: CaptionSide,
+    table_ref: Ref,
+    groups: &mut Vec<Reference>,
+    nesting: Nesting,
+  ) {
+    for child in node.children() {
+      if child.context.style.base_data.display == Display::TableCaption
+        && child.context.style.inherited_data.caption_side == side
+        && let Some(cap) = self.emit_element(
+          child,
+          table_ref,
+          TagSpec::plain(StructRole2::Caption),
+          nesting,
+          false,
+          Vec::new(),
+        )
+      {
+        groups.push(cap);
+      }
     }
   }
-  if is_link {
-    has_content |= !annotations.is_empty();
-    for annotation in annotations {
-      group.push(annotation);
+
+  /// A table's structure, one `Table` across pages as ISO 14289-2:2024 §8.2.2 requires.
+  fn emit_table(
+    &mut self,
+    node: BoxRef<'_>,
+    parent_ref: Ref,
+    parent: &mut Vec<Reference>,
+    nesting: Nesting,
+  ) {
+    let Recorded {
+      identifiers,
+      mut annotations,
+      ..
+    } = self.collector.take(node.id);
+    let target_id = self.target_id(node);
+    let is_target = target_id.is_some();
+    let saved_table = self.sink.sc.cur_ref;
+    let table_ref = self.sink.sc.new_ref();
+    let mut groups = Vec::new();
+    // A list or flex row outside the table does not reach into its cells; an
+    // enclosing `Figure` does.
+    let nesting = Nesting {
+      in_row: false,
+      in_list: false,
+      in_figure: nesting.in_figure,
+    };
+
+    self.emit_captions(node, CaptionSide::Top, table_ref, &mut groups, nesting);
+
+    // The table box itself has no content slot in the model, so anything
+    // recorded against it rides in a row of its own.
+    if !identifiers.is_empty() {
+      let tr_ref = self.sink.sc.new_ref();
+      let td_ref = self.sink.sc.new_ref();
+      let mut own_content = identifiers;
+      let mut wrap = Vec::new();
+
+      self.flush_paragraph(&mut own_content, td_ref, &mut wrap);
+      let td = self
+        .sink
+        .write_element(td_ref, tr_ref, TagSpec::plain(StructRole2::TD), &wrap);
+      groups.push(self.sink.write_element(
+        tr_ref,
+        table_ref,
+        TagSpec::plain(StructRole2::TR),
+        &[td],
+      ));
+    }
+
+    for (section, _) in node.table_sections() {
+      let display = section.context.style.base_data.display;
+      let in_header = display == Display::TableHeaderGroup;
+      let row_count = section.children().count();
+      let mut section_links = self.collector.take(section.id).annotations;
+      let last_non_empty = section
+        .children()
+        .enumerate()
+        .filter_map(|(idx, row)| row.has_children().then_some(idx))
+        .last();
+
+      let Some(last_row_idx) = last_non_empty else {
+        for row in section.children() {
+          annotations.extend(self.collector.take(row.id).annotations);
+        }
+        annotations.extend(section_links);
+        continue;
+      };
+
+      let sec_ref = self.sink.sc.new_ref();
+      let mut rows = Vec::new();
+
+      for (row_index, row) in section.children().enumerate() {
+        let mut row_links = self.collector.take(row.id).annotations;
+        let cell_count = row.children().count();
+        if cell_count == 0 {
+          annotations.extend(row_links);
+          continue;
+        }
+        if row_index == last_row_idx {
+          row_links.append(&mut section_links);
+        }
+        let tr_ref = self.sink.sc.new_ref();
+        let mut cells = Vec::new();
+
+        for (cell_index, cell) in row.children().enumerate() {
+          let extra = if cell_index + 1 == cell_count {
+            mem::take(&mut row_links)
+          } else {
+            Vec::new()
+          };
+          // An empty cell still holds its place in the row, so the row keeps
+          // the cell count the spec's regularity asks for.
+          if let Some(cell_ref) = self.emit_element(
+            cell,
+            tr_ref,
+            cell_spec(cell, in_header, row_count - row_index),
+            nesting,
+            true,
+            extra,
+          ) {
+            cells.push(cell_ref);
+          }
+        }
+        rows.push(self.sink.write_element(
+          tr_ref,
+          sec_ref,
+          TagSpec::plain(StructRole2::TR),
+          &cells,
+        ));
+      }
+
+      let sec_role = match display {
+        Display::TableHeaderGroup => StructRole2::THead,
+        Display::TableFooterGroup => StructRole2::TFoot,
+        _ => StructRole2::TBody,
+      };
+      groups.push(
+        self
+          .sink
+          .write_element(sec_ref, table_ref, TagSpec::plain(sec_role), &rows),
+      );
+    }
+
+    self.emit_captions(node, CaptionSide::Bottom, table_ref, &mut groups, nesting);
+
+    if !groups.is_empty() || is_target {
+      let mut spec = TagSpec::plain(StructRole2::Table);
+      spec.id = target_id;
+      parent.push(
+        self
+          .sink
+          .write_element(table_ref, parent_ref, spec, &groups),
+      );
+    } else {
+      self.sink.sc.cur_ref = saved_table;
+    }
+    self.emit_link_wrappers(annotations, parent_ref, parent);
+  }
+
+  fn emit_children(
+    &mut self,
+    node: BoxRef<'_>,
+    parent_ref: Ref,
+    parent: &mut Vec<Reference>,
+    pending: &mut Vec<Identifier>,
+    nesting: Nesting,
+  ) {
+    let nesting = Nesting {
+      in_row: is_row_flex(node),
+      ..nesting
+    };
+
+    for child in node.children() {
+      self.emit_node(child, parent_ref, parent, pending, nesting);
     }
   }
-  // An empty element goes unless a destination names it.
-  (has_content || is_target || keep_empty).then_some(group)
+
+  fn role(&mut self, node: BoxRef<'_>, nesting: Nesting) -> Option<TagSpec> {
+    let source = node.node.as_ref()?;
+
+    // `alt=""` marks a decorative image: emitted as an artifact, no element.
+    if is_image(node) {
+      let alt = image_alt(node);
+
+      return (!nesting.in_figure && alt != Some("")).then(|| TagSpec {
+        alt_text: alt.map(str::to_string),
+        ..TagSpec::plain(StructRole2::Figure)
+      });
+    }
+
+    let tag_name = source.tag_name()?;
+
+    match tag_name {
+      "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
+        let title = Some(text_content(node)).filter(|title| !title.is_empty());
+
+        // A heading with nothing in it is dropped further down, and numbering it
+        // would still shift every heading that follows.
+        if title.is_none() && !node.has_children() {
+          return None;
+        }
+        let level = self.heading_level(tag_name.as_bytes()[1] - b'0');
+
+        Some(TagSpec {
+          title,
+          ..TagSpec::plain(StructRole2::Heading(level))
+        })
+      }
+      "p" => Some(TagSpec::plain(StructRole2::P)),
+      // A `Figure` encloses the illustration, and only with alternate text, as PDF/UA requires.
+      "figure" => Some(TagSpec {
+        alt_text: Some(figure_alt(node, self.collector)?),
+        ..TagSpec::plain(StructRole2::Figure)
+      }),
+      "a" if source.href().is_some() => Some(TagSpec::plain(StructRole2::Link)),
+      "blockquote" => Some(TagSpec::pdf17(StructRole::BlockQuote)),
+      "section" => Some(TagSpec::plain(StructRole2::Sect)),
+      "article" => Some(TagSpec::pdf17(StructRole::Art)),
+      "ul" | "ol" => Some(TagSpec {
+        numbering: Some(list_numbering(node)),
+        ..TagSpec::plain(StructRole2::L)
+      }),
+      "li" => Some(TagSpec::plain(StructRole2::LI)),
+      "strong" | "b" => Some(TagSpec::plain(StructRole2::Strong)),
+      "em" | "i" => Some(TagSpec::plain(StructRole2::Em)),
+      "code" => Some(TagSpec::pdf17(StructRole::Code)),
+      "figcaption" => Some(TagSpec::plain(StructRole2::Caption)),
+      _ => None,
+    }
+  }
 }
 
 /// The span a cell carries along one axis, when it spans more than one.
@@ -359,7 +667,7 @@ fn span(span: usize) -> Option<NonZeroU32> {
 }
 
 /// `TH` or `TD` for a cell, a `TH` scoped per ISO 32000-2 §14.8.4.8.3.
-fn cell_kind(cell: BoxRef<'_>, in_header: bool, rows_left: usize) -> Tag {
+fn cell_spec(cell: BoxRef<'_>, in_header: bool, rows_left: usize) -> TagSpec {
   let source = cell.node.as_ref();
   let tag_name = source.and_then(|node| node.tag_name());
   let row_span = span(cell.table_cell_rowspan().min(rows_left));
@@ -371,7 +679,11 @@ fn cell_kind(cell: BoxRef<'_>, in_header: bool, rows_left: usize) -> Tag {
   };
 
   if !is_header {
-    return Tag::table_data(row_span, col_span);
+    return TagSpec {
+      row_span,
+      col_span,
+      ..TagSpec::plain(StructRole2::TD)
+    };
   }
   let scope = source
     .and_then(|node| node.scope())
@@ -390,143 +702,11 @@ fn cell_kind(cell: BoxRef<'_>, in_header: bool, rows_left: usize) -> Tag {
       TableHeaderScope::Row
     });
 
-  Tag::table_header(scope, row_span, col_span)
-}
-
-/// A table's structure, one `Table` across pages as ISO 14289-2:2024 §8.2.2 requires.
-fn build_table(node: BoxRef<'_>, walk: &mut Walk, parent: &mut Vec<TagGroup>, nesting: Nesting) {
-  let Recorded {
-    identifiers,
-    mut annotations,
-    ..
-  } = walk.collector.take(node.id);
-  let mut kind = Tag::TABLE;
-  let is_target = walk.name_target(node, &mut kind);
-  let mut groups = Vec::new();
-  // A list or flex row outside the table does not reach into its cells; an
-  // enclosing `Figure` does.
-  let nesting = Nesting {
-    in_row: false,
-    in_list: false,
-    in_figure: nesting.in_figure,
-  };
-  let captions = |side: CaptionSide, walk: &mut Walk, groups: &mut Vec<TagGroup>| {
-    for child in node.children() {
-      if child.context.style.base_data.display != Display::TableCaption
-        || child.context.style.inherited_data.caption_side != side
-      {
-        continue;
-      }
-      groups.extend(build_element(child, walk, Tag::CAPTION, nesting, false));
-    }
-  };
-
-  captions(CaptionSide::Top, walk, &mut groups);
-
-  // The table box itself has no content slot in the model, so anything
-  // recorded against it rides in a row of its own.
-  if !identifiers.is_empty() {
-    let mut wrap = Vec::new();
-    let mut own_content = identifiers;
-
-    flush_paragraph(&mut own_content, &mut wrap);
-    groups.push(tag_group(
-      Tag::TR,
-      [tag_group(Tag::table_data(None, None), wrap)],
-    ));
-  }
-
-  for (section, _) in node.table_sections() {
-    let display = section.context.style.base_data.display;
-    let in_header = display == Display::TableHeaderGroup;
-    let row_count = section.children().count();
-    let section_links = walk.collector.take(section.id).annotations;
-    let mut rows = Vec::new();
-
-    for (row_index, row) in section.children().enumerate() {
-      let row_links = walk.collector.take(row.id).annotations;
-      let mut cells = Vec::new();
-
-      for cell in row.children() {
-        // An empty cell still holds its place in the row, so the row keeps
-        // the cell count the spec's regularity asks for.
-        cells.extend(build_element(
-          cell,
-          walk,
-          cell_kind(cell, in_header, row_count - row_index),
-          nesting,
-          true,
-        ));
-      }
-      push_row_links(row_links, cells.last_mut(), &mut annotations);
-      if !cells.is_empty() {
-        rows.push(cells);
-      }
-    }
-    push_row_links(
-      section_links,
-      rows.last_mut().and_then(|cells| cells.last_mut()),
-      &mut annotations,
-    );
-
-    if !rows.is_empty() {
-      let tag = match display {
-        Display::TableHeaderGroup => Tag::T_HEAD,
-        Display::TableFooterGroup => Tag::T_FOOT,
-        _ => Tag::T_BODY,
-      };
-
-      groups.push(tag_group(
-        tag,
-        rows.into_iter().map(|cells| tag_group(Tag::TR, cells)),
-      ));
-    }
-  }
-
-  captions(CaptionSide::Bottom, walk, &mut groups);
-
-  if !groups.is_empty() || is_target {
-    parent.push(tag_group(kind, groups));
-  }
-  push_link_wrappers(annotations, parent);
-}
-
-/// Wraps loose link-annotation identifiers (inline anchors have no painted
-/// box of their own) in `Link` elements of their own.
-fn push_link_wrappers<N: From<TagGroup>>(annotations: Vec<Identifier>, parent: &mut Vec<N>) {
-  parent.extend(
-    annotations
-      .into_iter()
-      .map(|annotation| tag_group(Tag::LINK, [annotation]).into()),
-  );
-}
-
-/// Puts a row or row group's links in its last cell, or with the table's links when it has none.
-fn push_row_links(
-  annotations: Vec<Identifier>,
-  cell: Option<&mut TagGroup>,
-  table_links: &mut Vec<Identifier>,
-) {
-  match cell {
-    Some(cell) => push_link_wrappers(annotations, &mut cell.children),
-    None => table_links.extend(annotations),
-  }
-}
-
-fn build_children(
-  node: BoxRef<'_>,
-  walk: &mut Walk,
-  parent: &mut Vec<TagGroup>,
-  pending: &mut Vec<Identifier>,
-  nesting: Nesting,
-) {
-  let nesting = Nesting {
-    in_row: is_row_flex(node),
-    ..nesting
-  };
-
-  for child in node.children() {
-    build_node(child, walk, parent, pending, nesting);
+  TagSpec {
+    scope: Some(scope),
+    row_span,
+    col_span,
+    ..TagSpec::plain(StructRole2::TH)
   }
 }
 
@@ -583,48 +763,6 @@ fn is_row_flex(node: BoxRef<'_>) -> bool {
     node.context.style.misc_data.flex_direction,
     FlexDirection::Row | FlexDirection::RowReverse
   )
-}
-
-fn role(node: BoxRef<'_>, walk: &mut Walk, nesting: Nesting) -> Option<Tag> {
-  let source = node.node.as_ref()?;
-
-  // `alt=""` marks a decorative image: emitted as an artifact, no element.
-  if is_image(node) {
-    let alt = image_alt(node);
-
-    return (!nesting.in_figure && alt != Some("")).then(|| Tag::figure(alt.map(str::to_string)));
-  }
-
-  let tag_name = source.tag_name()?;
-
-  match tag_name {
-    "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
-      let title = Some(text_content(node)).filter(|title| !title.is_empty());
-
-      // A heading with nothing in it is dropped further down, and numbering it
-      // would still shift every heading that follows.
-      if title.is_none() && !node.has_children() {
-        return None;
-      }
-      let level = walk.heading_level(tag_name.as_bytes()[1] - b'0');
-
-      Some(Tag::heading(level, title))
-    }
-    "p" => Some(Tag::P),
-    // A `Figure` encloses the illustration, and only with alternate text, as PDF/UA requires.
-    "figure" => Some(Tag::figure(Some(figure_alt(node, walk.collector)?))),
-    "a" if source.href().is_some() => Some(Tag::LINK),
-    "blockquote" => Some(Tag::BLOCK_QUOTE),
-    "section" => Some(Tag::SECTION),
-    "article" => Some(Tag::ARTICLE),
-    "ul" | "ol" => Some(Tag::list(list_numbering(node))),
-    "li" => Some(Tag::LI),
-    "strong" | "b" => Some(Tag::STRONG),
-    "em" | "i" => Some(Tag::EM),
-    "code" => Some(Tag::CODE),
-    "figcaption" => Some(Tag::CAPTION),
-    _ => None,
-  }
 }
 
 /// The numbering the list's counter style advertises; per-item overrides and
