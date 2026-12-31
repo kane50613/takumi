@@ -238,6 +238,8 @@ impl ComputedValue for ColorInput {
 
   /// Blink's `CSSColorInterpolationType`: an unresolved colour function blends as
   /// `InterpolableStyleColor`, and any other colour as `InterpolableColor`.
+  const IS_DISCRETE: bool = false;
+
   fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
     let from = from.resolve_color_value(at.sizing.color_scheme);
     let to = to.resolve_color_value(at.sizing.color_scheme);
@@ -826,6 +828,7 @@ impl ToCss for LightDarkValuePair {
 
 impl<'i> FromCss<'i> for ColorInput {
   /// Blink's `ConsumeColor`.
+  #[inline(never)]
   fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     let token = input.next()?;
 

@@ -73,6 +73,7 @@ impl From<LineWidth> for Length {
 }
 
 impl<'i> FromCss<'i> for LineWidth {
+  #[inline(never)]
   fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     if let Ok(keyword) = input.try_parse(LineWidthKeyword::from_css) {
       return Ok(Self::Keyword(keyword));
@@ -104,6 +105,8 @@ impl LineWidth {
 impl_length_variant!(NonNegative for LineWidth);
 impl ComputedValue for LineWidth {
   impl_length_variant!(make_computed);
+
+  const IS_DISCRETE: bool = false;
 
   fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
     Self::Length(at.between(&*from.length(), &*to.length()))
@@ -162,6 +165,8 @@ impl ComputedValue for BorderRadius {
   fn make_computed(&mut self, sizing: &SizingContext) {
     self.0.make_computed(sizing);
   }
+
+  const IS_DISCRETE: bool = false;
 
   fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
     Self(at.between(&from.0, &to.0))

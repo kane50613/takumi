@@ -12,6 +12,8 @@ use crate::style::{
 pub struct FlexGrow(pub f32);
 
 impl ComputedValue for FlexGrow {
+  const IS_DISCRETE: bool = false;
+
   fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
     Self(lerp(from.0, to.0, at.progress).max(0.0))
   }

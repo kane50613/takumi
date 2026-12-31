@@ -221,6 +221,8 @@ impl ComputedValue for Angle {
     Some(Angle::zero())
   }
 
+  const IS_DISCRETE: bool = false;
+
   fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
     Angle::new(lerp(**from, **to, at.progress))
   }

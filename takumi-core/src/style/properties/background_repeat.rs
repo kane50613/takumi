@@ -28,9 +28,7 @@ impl_css_enum! {
 pub struct BackgroundRepeat(pub BackgroundRepeatStyle, pub BackgroundRepeatStyle);
 
 impl ComputedValue for BackgroundRepeat {
-  fn list_interpolation_strategy() -> ListInterpolationStrategy {
-    ListInterpolationStrategy::RepeatToLcm
-  }
+  const LIST_INTERPOLATION: ListInterpolationStrategy = ListInterpolationStrategy::RepeatToLcm;
 }
 
 impl BackgroundRepeat {

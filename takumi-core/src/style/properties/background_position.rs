@@ -73,6 +73,8 @@ impl PositionComponent {
 impl ComputedValue for PositionComponent {
   impl_length_variant!(make_computed);
 
+  const IS_DISCRETE: bool = false;
+
   fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
     PositionComponent::Length(at.between(from.as_length(), to.as_length()))
   }
@@ -106,9 +108,9 @@ impl ComputedValue for PositionValue {
     self.0.list_bytes(held)
   }
 
-  fn list_interpolation_strategy() -> ListInterpolationStrategy {
-    ListInterpolationStrategy::RepeatToLcm
-  }
+  const LIST_INTERPOLATION: ListInterpolationStrategy = ListInterpolationStrategy::RepeatToLcm;
+
+  const IS_DISCRETE: bool = false;
 
   fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
     Self(at.between(&from.0, &to.0))

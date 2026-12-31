@@ -32,6 +32,57 @@ macro_rules! define_style {
 
     }
   };
+  (@anon_group $initial:ident, $group:ident, [] => $($body:tt)*) => {
+    Rc::clone(&$initial.$group)
+  };
+  (@anon_group $initial:ident, $group:ident, [$($any:literal)+] => $($body:tt)*) => {
+    $($body)*
+  };
+  (@single_target [$only:ident]) => { Some(LonghandId::$only) };
+  (@single_target $($other:tt)+) => { None };
+  (@is_border [$w:ident, $s:ident, $c:ident]) => { true };
+  (@is_border [$w1:ident, $w2:ident, $s1:ident, $s2:ident, $c1:ident, $c2:ident]) => { true };
+  (@is_border [
+    $wt:ident, $wr:ident, $wb:ident, $wl:ident,
+    $st:ident, $sr:ident, $sb:ident, $sl:ident,
+    $ct:ident, $cr:ident, $cb:ident, $cl:ident
+  ]) => { true };
+  (@is_border $($other:tt)+) => { false };
+  (@push_border $push:ident, $border:ident, $target:ident, [$w:ident, $s:ident, $c:ident]) => {
+    StyleDeclaration::$push($border, &mut $target)
+  };
+  (@push_border $push:ident, $border:ident, $target:ident, [$w1:ident, $w2:ident, $s1:ident, $s2:ident, $c1:ident, $c2:ident]) => {
+    StyleDeclaration::$push($border, &mut $target)
+  };
+  (@push_border $push:ident, $border:ident, $target:ident, [
+    $wt:ident, $wr:ident, $wb:ident, $wl:ident,
+    $st:ident, $sr:ident, $sb:ident, $sl:ident,
+    $ct:ident, $cr:ident, $cb:ident, $cl:ident
+  ]) => {
+    StyleDeclaration::$push($border, &mut $target)
+  };
+  (@push_border $push:ident, $border:ident, $target:ident, $($other:tt)+) => {
+    unreachable!()
+  };
+  (@parse_other $push:ident, $ty:ty, $input:ident, $target:ident, [$only:ident]) => {
+    unreachable!()
+  };
+  (@parse_other $push:ident, $ty:ty, $input:ident, $target:ident, [$w:ident, $s:ident, $c:ident]) => {
+    unreachable!()
+  };
+  (@parse_other $push:ident, $ty:ty, $input:ident, $target:ident, [$w1:ident, $w2:ident, $s1:ident, $s2:ident, $c1:ident, $c2:ident]) => {
+    unreachable!()
+  };
+  (@parse_other $push:ident, $ty:ty, $input:ident, $target:ident, [
+    $wt:ident, $wr:ident, $wb:ident, $wl:ident,
+    $st:ident, $sr:ident, $sb:ident, $sl:ident,
+    $ct:ident, $cr:ident, $cb:ident, $cl:ident
+  ]) => {
+    unreachable!()
+  };
+  (@parse_other $push:ident, $ty:ty, $input:ident, $target:ident, $($other:tt)+) => {
+    StyleDeclaration::$push(<$ty as FromCss>::from_css_in($input)?, &mut $target)
+  };
   (
     groups {
       $(
@@ -120,20 +171,35 @@ macro_rules! define_style {
           phases
         };
 
+        /// Longhands that interpolate discretely (`from` before 0.5, `to` from 0.5 on).
+        pub(in crate::style) const DISCRETE: PropertyMask = {
+          let mut mask = PropertyMask::new();
+          $($(
+            if <$longhand_ty as ComputedValue>::IS_DISCRETE {
+              mask.insert(LonghandId::[<$longhand:camel>]);
+            }
+          )*)*
+          mask
+        };
+
         /// The longhands `all` resets: every one but `direction`, `unicode-bidi`, and the logical-axis
         /// ones, which resolve onto the others.
         /// <https://drafts.csswg.org/css-cascade-4/#all-shorthand>
-        pub(in crate::style) fn affected_by_all() -> PropertyMask {
-          static AFFECTED: LazyLock<PropertyMask> = LazyLock::new(|| {
-            [$($(LonghandId::[<$longhand:camel>],)*)*]
-              .into_iter()
-              .filter(|property| {
-                !matches!(property, LonghandId::Direction | LonghandId::UnicodeBidi)
-              })
-              .collect()
-          });
+        pub(in crate::style) const fn affected_by_all() -> PropertyMask {
+          const AFFECTED: PropertyMask = {
+            let mut mask = PropertyMask::new();
+            $($(
+              if !matches!(
+                LonghandId::[<$longhand:camel>],
+                LonghandId::Direction | LonghandId::UnicodeBidi
+              ) {
+                mask.insert(LonghandId::[<$longhand:camel>]);
+              }
+            )*)*
+            mask
+          };
 
-          *AFFECTED
+          AFFECTED
         }
 
         /// The physical longhand this one sets in a `direction: rtl` element when `rtl`, as Blink's
@@ -203,17 +269,41 @@ macro_rules! define_style {
       }
 
       impl ShorthandId {
+        const SINGLE_TARGET: [Option<LonghandId>; Self::EXPECT_INFO.len()] = [
+          $(define_style!(@single_target $(|$value|)? [$($target $(: $($field).+)? $(= $argument)?),+]),)*
+        ];
+
+        const IS_BORDER: [bool; Self::EXPECT_INFO.len()] = [
+          $(define_style!(@is_border $(|$value|)? [$($target $(: $($field).+)? $(= $argument)?),+]),)*
+        ];
+
         #[inline(never)]
         pub(in crate::style) fn parse_values<'i>(
           self,
           input: &mut crate::style::ValueParser<'_, 'i>,
         ) -> ParseResult<'i, ParsedDeclarations> {
           let mut target = ParsedDeclarations::new();
+          if let Some(longhand) = Self::SINGLE_TARGET[self as usize] {
+            push_decl(&mut target, longhand.parse_value(input)?);
+            return Ok(target);
+          }
+          if Self::IS_BORDER[self as usize] {
+            let border = <Border as FromCss>::from_css_in(input)?;
+            match self {
+              $(
+                Self::[<$shorthand:camel>] => define_style!(
+                  @push_border [<push_ $shorthand>], border, target,
+                  $(|$value|)? [$($target $(: $($field).+)? $(= $argument)?),+]
+                ),
+              )*
+            }
+            return Ok(target);
+          }
           match self {
             $(
-              Self::[<$shorthand:camel>] => StyleDeclaration::[<push_ $shorthand>](
-                <$shorthand_ty as FromCss>::from_css_in(input)?,
-                &mut target,
+              Self::[<$shorthand:camel>] => define_style!(
+                @parse_other [<push_ $shorthand>], $shorthand_ty, input, target,
+                $(|$value|)? [$($target $(: $($field).+)? $(= $argument)?),+]
               ),
             )*
           }
@@ -423,6 +513,10 @@ macro_rules! define_style {
                 );
               }
             )?)*)*
+            _ if LonghandId::DISCRETE.contains(&property) => {
+              let source = if at.progress >= 0.5 { to } else { from };
+              self.copy_value(property, source.value(property));
+            }
             _ => {
               if let (Some(value), Some(from), Some(to)) = (
                 self.value_mut(property), from.value(property), to.value(property),
@@ -554,13 +648,15 @@ macro_rules! define_style {
               $group: if $group_ty::INHERITED {
                 Rc::clone(&parent.$group)
               } else {
-                share_group(
-                  $group_ty {
-                    $($($longhand: { let _ = $longhand_anonymous; parent.$group.$longhand.clone() },)?)*
-                    ..(**initial.$group).clone()
-                  },
-                  &parent.$group,
-                  &initial.$group,
+                define_style!(@anon_group initial, $group, [$($($longhand_anonymous)?)*] =>
+                  share_group(
+                    $group_ty {
+                      $($($longhand: { let _ = $longhand_anonymous; parent.$group.$longhand.clone() },)?)*
+                      ..(**initial.$group).clone()
+                    },
+                    &parent.$group,
+                    &initial.$group,
+                  )
                 )
               },
             )*

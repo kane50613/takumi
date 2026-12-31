@@ -78,6 +78,8 @@ impl ComputedValue for BorderSpacing {
     self.0.list_bytes(held)
   }
 
+  const IS_DISCRETE: bool = false;
+
   fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
     Self(at.between(&from.0, &to.0))
   }

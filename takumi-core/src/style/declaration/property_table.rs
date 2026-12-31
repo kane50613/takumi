@@ -3,7 +3,7 @@ use std::{
   mem::needs_drop,
   ops::DerefMut,
   rc::Rc,
-  sync::{Arc, LazyLock, OnceLock},
+  sync::{Arc, OnceLock},
 };
 
 use pastey::paste;

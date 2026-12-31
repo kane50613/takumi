@@ -50,6 +50,8 @@ fn lighter(weight: f32) -> f32 {
 }
 
 impl ComputedValue for FontWeight {
+  const IS_DISCRETE: bool = false;
+
   fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
     FontWeight::from(lerp(from.value(), to.value(), at.progress))
   }

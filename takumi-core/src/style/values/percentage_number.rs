@@ -18,6 +18,8 @@ impl ComputedValue for PercentageNumber {
     Some(Self::default())
   }
 
+  const IS_DISCRETE: bool = false;
+
   fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
     Self(lerp(from.0, to.0, at.progress))
   }
@@ -46,6 +48,7 @@ impl Neg for PercentageNumber {
 }
 
 impl<'i> FromCss<'i> for PercentageNumber {
+  #[inline(never)]
   fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     input
       .try_parse(parse_number_value)

@@ -198,3 +198,55 @@ fn the_paint_tree_lists_what_was_ignored() {
     )]
   );
 }
+
+#[test]
+fn ignored_declarations_keep_source_order_across_empty_nested_items() {
+  let html = r#"<style>
+.a {
+  unknown-a: 1;
+  @unknown-b foo;
+  unknown-c: 2;
+}
+</style>
+<p class="a">hi</p>"#;
+  let parsed = takumi::parse_html(html, FromHtmlOptions::default()).unwrap();
+  let stylesheet = StyleSheet::parse_list_loosy(&parsed.css);
+  let sheet =
+    |property, value, reason| entry(property, value, reason, DeclarationOrigin::StyleSheet);
+  let reported = entries(
+    &needs(
+      RenderOptions::builder()
+        .viewport(Viewport::new((600, 200)))
+        .node(parsed.node)
+        .fonts(&CONTEXT)
+        .stylesheet(stylesheet.into())
+        .build(),
+    )
+    .ignored_declarations,
+  );
+
+  assert_eq!(
+    reported,
+    [
+      sheet("unknown-a", "1", IgnoredReason::UnknownProperty),
+      sheet("@unknown-b", "foo", IgnoredReason::UnknownAtRule),
+      sheet("unknown-c", "2", IgnoredReason::UnknownProperty),
+    ]
+  );
+}
+
+#[test]
+fn theme_reports_invalid_values_before_unknown_properties() {
+  let css = "@theme { color: bogus; @keyframes fade { from { unknown-frame: 1; } } unknown-theme: 2; --ok: red; }";
+  let sheet =
+    |property, value, reason| entry(property, value, reason, DeclarationOrigin::StyleSheet);
+
+  assert_eq!(
+    ignored("<p>Text</p>", css),
+    [
+      sheet("unknown-frame", "1", IgnoredReason::UnknownProperty),
+      sheet("color", "bogus", IgnoredReason::InvalidValue),
+      sheet("unknown-theme", "2", IgnoredReason::UnknownProperty),
+    ]
+  );
+}

@@ -105,6 +105,8 @@ impl ComputedValue for SvgPaint {
     }
   }
 
+  const IS_DISCRETE: bool = false;
+
   fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
     match (from, to) {
       (Self::Color(from), Self::Color(to)) => Self::Color(at.between(from, to)),
@@ -201,6 +203,8 @@ impl ComputedValue for StrokeDasharray {
   }
 
   /// Repeats both lists to their least common multiple, as Blink's `CSSLengthListInterpolationType`.
+  const IS_DISCRETE: bool = false;
+
   fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
     interpolate_repeated_list(&from.0, &to.0, at).map_or_else(
       || discrete(from, to, at.progress),
@@ -257,6 +261,8 @@ impl Default for StrokeMiterlimit {
 }
 
 impl ComputedValue for StrokeMiterlimit {
+  const IS_DISCRETE: bool = false;
+
   fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
     Self(lerp(from.0, to.0, at.progress))
   }
@@ -634,6 +640,8 @@ impl Default for BaselineShift {
 impl ComputedValue for BaselineShift {
   impl_length_variant!(make_computed);
 
+  const IS_DISCRETE: bool = false;
+
   fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
     match (from, to) {
       (Self::Length(from), Self::Length(to)) => Self::Length(at.between(from, to)),
@@ -748,6 +756,8 @@ impl ComputedValue for SvgPath {
 
   /// Interpolates the absolute commands the path normalizes to, where Blink interpolates the
   /// authored segments, so arcs, which become cubics here, differ.
+  const IS_DISCRETE: bool = false;
+
   fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
     from
       .lerped(to, at.progress)

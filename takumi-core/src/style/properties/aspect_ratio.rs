@@ -53,6 +53,8 @@ impl AspectRatio {
 }
 
 impl ComputedValue for AspectRatio {
+  const IS_DISCRETE: bool = false;
+
   fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
     match (*from, *to) {
       (AspectRatio::Ratio(lhs), AspectRatio::Ratio(rhs)) => {

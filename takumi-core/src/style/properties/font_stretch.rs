@@ -18,6 +18,8 @@ impl Default for FontStretch {
 }
 
 impl ComputedValue for FontStretch {
+  const IS_DISCRETE: bool = false;
+
   fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
     FontStretch::from_percentage(lerp(from.percentage(), to.percentage(), at.progress))
   }
