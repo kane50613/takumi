@@ -2965,3 +2965,40 @@ fn table_cells_align_to_the_first_line_in_nested_flex_items() {
     assert_eq!(result.height, height, "{html}");
   }
 }
+
+#[test]
+fn text_indent_skips_anonymous_inline_runs_after_inflow_siblings() {
+  let run_x = |html: &str| -> Vec<(String, f32)> {
+    fn collect(node: &MeasuredNode, offset_x: f32, out: &mut Vec<(String, f32)>) {
+      let x = offset_x + node.transform[4];
+      for run in &node.runs {
+        out.push((run.text.clone(), x + run.x));
+      }
+      for child in &node.children {
+        collect(child, x, out);
+      }
+    }
+    let node = Node::from_html(html, FromHtmlOptions::default()).unwrap();
+    let measured = measure(node, Viewport::new((300, 200)));
+    let mut out = Vec::new();
+    collect(&measured, 0.0, &mut out);
+    out
+  };
+
+  let split = run_x(r#"<div style="text-indent:40px">first<div>mid</div>second</div>"#);
+  assert_eq!(split.len(), 3);
+  assert_close(split[0].1, 40.0);
+  assert_close(split[1].1, 40.0);
+  assert_close(split[2].1, 0.0);
+
+  let after_block = run_x(r#"<div style="text-indent:40px"><div>lead</div>after</div>"#);
+  assert_eq!(after_block.len(), 2);
+  assert_close(after_block[0].1, 40.0);
+  assert_close(after_block[1].1, 0.0);
+
+  let hanging = run_x(r#"<div style="text-indent:40px hanging">first<div>mid</div>second</div>"#);
+  assert_eq!(hanging.len(), 3);
+  assert_close(hanging[0].1, 0.0);
+  assert_close(hanging[1].1, 0.0);
+  assert_close(hanging[2].1, 40.0);
+}
