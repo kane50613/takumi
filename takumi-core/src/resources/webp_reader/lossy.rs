@@ -919,13 +919,32 @@ impl<'a> Frame<'a> {
     let chroma_size = (width.div_ceil(2), height.div_ceil(2));
     let sizes = [(width, height), chroma_size, chroma_size];
     let (w, h) = target.unwrap_or(sizes[0]);
-    let mut pixels = Vec::with_capacity(w * h);
-    let mut scalers = target.map(|target| {
-      pixels.resize(w * h, [0; 4]);
-      sizes.map(|size| scale::Scaler::new(size, target))
+    let vertical_upscale = target.is_some() && h > height;
+    let mut pixels = if vertical_upscale {
+      vec![[0; 4]; w * h]
+    } else {
+      Vec::with_capacity(w * h)
+    };
+    let mut scalers = target.map(|target| sizes.map(|size| scale::Scaler::new(size, target)));
+    let mut scaled_rows: [Vec<u8>; 3] = array::from_fn(|_| {
+      if target.is_some() && !vertical_upscale && h > 0 {
+        Vec::with_capacity(w * 2)
+      } else {
+        Vec::new()
+      }
     });
-    let mut lines = [vec![0; chroma_size.0 * 2], vec![0; chroma_size.0 * 2]];
-    let mut sums = vec![0; chroma_size.0];
+    let mut row_buf = vec![0_u8; if vertical_upscale { w } else { 0 }];
+    let mut out_y = [0_usize; 3];
+    let mut lines = if target.is_some() {
+      [Vec::new(), Vec::new()]
+    } else {
+      [vec![0; chroma_size.0 * 2], vec![0; chroma_size.0 * 2]]
+    };
+    let mut sums = if target.is_some() {
+      Vec::new()
+    } else {
+      vec![0; chroma_size.0]
+    };
     let mut written = 0;
     let down = height.div_ceil(16);
 
@@ -955,34 +974,69 @@ impl<'a> Frame<'a> {
       // The next edge can change three chroma samples. Interpolation needs one more.
       let end = if next == down { height } else { y * 16 + 8 };
 
-      for row in written..end {
-        if let Some(scalers) = &mut scalers {
-          for (channel, (scaler, plane)) in scalers.iter_mut().zip(&self.planes).enumerate() {
-            let rows = 16 / plane.size;
+      if let Some(scalers) = &mut scalers {
+        if vertical_upscale {
+          push_upscale_rows(
+            &self.planes,
+            &sizes,
+            scalers,
+            written..end,
+            &mut row_buf,
+            &mut out_y,
+            &mut pixels,
+          );
+        } else {
+          for row in written..end {
+            for (channel, (scaler, plane)) in scalers.iter_mut().zip(&self.planes).enumerate() {
+              let rows = 16 / plane.size;
 
-            if row % rows == 0 {
-              scaler.push(plane.row(row / rows, sizes[channel].0), |i, value| {
-                pixels[i][channel] = value;
-              });
+              if row % rows == 0 {
+                let out_buf = &mut scaled_rows[channel];
+                scaler.push_row(plane.row(row / rows, sizes[channel].0), &mut |out| {
+                  out_buf.extend_from_slice(out);
+                });
+              }
+            }
+            let ready = scaled_rows.iter().map(Vec::len).min().unwrap_or(0);
+            if ready > 0 {
+              for offset in (0..ready).step_by(w) {
+                convert(
+                  &scaled_rows[0][offset..offset + w],
+                  [
+                    &scaled_rows[1][offset..offset + w],
+                    &scaled_rows[2][offset..offset + w],
+                  ],
+                  &mut pixels,
+                );
+              }
+              for buf in &mut scaled_rows {
+                if ready == buf.len() {
+                  buf.clear();
+                } else {
+                  buf.copy_within(ready.., 0);
+                  buf.truncate(buf.len() - ready);
+                }
+              }
             }
           }
-          continue;
         }
+      } else {
+        for row in written..end {
+          let near = row / 2;
+          let far = if row % 2 == 0 {
+            near.saturating_sub(1)
+          } else {
+            (near + 1).min(chroma_size.1 - 1)
+          };
+          let [luma, chroma @ ..] = &self.planes;
 
-        let near = row / 2;
-        let far = if row % 2 == 0 {
-          near.saturating_sub(1)
-        } else {
-          (near + 1).min(chroma_size.1 - 1)
-        };
-        let [luma, chroma @ ..] = &self.planes;
+          for (line, plane) in lines.iter_mut().zip(chroma) {
+            let row = |y| plane.row(y, chroma_size.0);
 
-        for (line, plane) in lines.iter_mut().zip(chroma) {
-          let row = |y| plane.row(y, chroma_size.0);
-
-          widen(row(near), row(far), &mut sums, line);
+            widen(row(near), row(far), &mut sums, line);
+          }
+          convert(luma.row(row, width), [&lines[0], &lines[1]], &mut pixels);
         }
-        convert(luma.row(row, width), &lines, &mut pixels);
       }
       written = end;
 
@@ -993,10 +1047,8 @@ impl<'a> Frame<'a> {
       }
     }
 
-    if target.is_some() {
-      for pixel in &mut pixels {
-        *pixel = color(pixel[0], pixel[1], pixel[2]);
-      }
+    if vertical_upscale {
+      finish_upscale_pixels(&mut pixels);
     }
     Ok(pixels)
   }
@@ -1540,7 +1592,7 @@ fn widen(near: &[u8], far: &[u8], sums: &mut [u16], output: &mut [u8]) {
 
 #[optimize(speed)]
 #[cfg_attr(target_arch = "wasm32", inline(never))]
-fn convert(luma: &[u8], [blue, red]: &[Vec<u8>; 2], pixels: &mut Vec<Pixel>) {
+fn convert(luma: &[u8], [blue, red]: [&[u8]; 2], pixels: &mut Vec<Pixel>) {
   let (whole, rest) = luma.as_chunks::<16>();
 
   for ((luma, blue), red) in whole.iter().zip(blue.as_chunks().0).zip(red.as_chunks().0) {
@@ -1554,6 +1606,45 @@ fn convert(luma: &[u8], [blue, red]: &[Vec<u8>; 2], pixels: &mut Vec<Pixel>) {
 
   for ((&luma, &blue), &red) in rest.iter().zip(&blue[done..]).zip(&red[done..]) {
     pixels.push(color(luma, blue, red));
+  }
+}
+
+#[cold]
+#[inline(never)]
+#[optimize(size)]
+fn push_upscale_rows(
+  planes: &[Plane; 3],
+  sizes: &[(usize, usize); 3],
+  scalers: &mut [scale::Scaler; 3],
+  rows_range: std::ops::Range<usize>,
+  row_buf: &mut [u8],
+  out_y: &mut [usize; 3],
+  pixels: &mut [Pixel],
+) {
+  let w = row_buf.len();
+  for row in rows_range {
+    for (channel, (scaler, plane)) in scalers.iter_mut().zip(planes).enumerate() {
+      let rows = 16 / plane.size;
+      if row % rows == 0 {
+        scaler.start_upscale_row(plane.row(row / rows, sizes[channel].0));
+        while scaler.next_upscale_row(row_buf) {
+          let base = out_y[channel] * w;
+          for (pixel, &value) in pixels[base..base + w].iter_mut().zip(row_buf.iter()) {
+            pixel[channel] = value;
+          }
+          out_y[channel] += 1;
+        }
+      }
+    }
+  }
+}
+
+#[cold]
+#[inline(never)]
+#[optimize(size)]
+fn finish_upscale_pixels(pixels: &mut [Pixel]) {
+  for pixel in pixels {
+    *pixel = color(pixel[0], pixel[1], pixel[2]);
   }
 }
 
@@ -1584,7 +1675,7 @@ struct Residue {
 mod tests {
   use std::array;
 
-  use super::{Bits, Plane, add_scalar, color, convert, vector};
+  use super::{Bits, Plane, add_scalar, color, convert, read, size, vector};
 
   #[test]
   fn inverse_matches_scalar() {
@@ -1628,7 +1719,7 @@ mod tests {
         lines[1].fill(red);
         for n in [1, 15, 16, 17, 31, 32, 255, 256] {
           pixels.clear();
-          convert(&luma[..n], &lines, &mut pixels);
+          convert(&luma[..n], [&lines[0], &lines[1]], &mut pixels);
           for (i, pixel) in pixels[..n].iter().enumerate() {
             assert_eq!(*pixel, color(i as u8, blue, red));
           }
@@ -1668,5 +1759,43 @@ mod tests {
         }
       }
     }
+  }
+
+  #[test]
+  fn scaled_zero_height_and_vertical_upscale() {
+    let file = include_bytes!("../../../tests/webp/reference/scaled-lossy.webp");
+    let mut rest = &file[12..];
+    let vp8 = loop {
+      let (id, tail) = rest.split_first_chunk::<4>().unwrap();
+      let (len, tail) = tail.split_first_chunk::<4>().unwrap();
+      let len = u32::from_le_bytes(*len) as usize;
+      if id == b"VP8 " {
+        break &tail[..len];
+      }
+      rest = &tail[len + (len & 1)..];
+    };
+    let dims = size(vp8).unwrap();
+
+    assert!(read(vp8, dims, Some((10, 0))).unwrap().is_empty());
+
+    let narrow = (dims.0 / 2).max(1);
+    let tall = dims.1 * 3;
+    let same_h = read(vp8, dims, Some((narrow, dims.1))).unwrap();
+    let mixed = read(vp8, dims, Some((narrow, tall))).unwrap();
+    assert_eq!(mixed.len(), narrow * tall);
+    assert_eq!(&mixed[..narrow], &same_h[..narrow]);
+    assert_eq!(
+      &mixed[narrow * (tall - 1)..],
+      &same_h[narrow * (dims.1 - 1)..]
+    );
+
+    let grown = read(vp8, dims, Some((dims.0, tall))).unwrap();
+    assert_eq!(grown.len(), dims.0 * tall);
+    let full = read(vp8, dims, Some(dims)).unwrap();
+    assert_eq!(&grown[..dims.0], &full[..dims.0]);
+    assert_eq!(
+      &grown[dims.0 * (tall - 1)..],
+      &full[dims.0 * (dims.1 - 1)..]
+    );
   }
 }
