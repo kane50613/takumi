@@ -48,74 +48,21 @@ impl ContentTag<'_> {
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct PageTagIdentifier {
-  pub(crate) page_index: usize,
-  pub(crate) mcid: i32,
+pub(crate) enum ContentId {
+  Page { page_index: usize, mcid: i32 },
+  Annotation { page_index: usize, reference: Ref },
 }
 
-impl PageTagIdentifier {
-  pub(crate) fn new(page_index: usize, mcid: i32) -> Self {
-    Self { page_index, mcid }
-  }
-
-  pub(crate) fn bump(&mut self) -> PageTagIdentifier {
-    let old = *self;
-    self.mcid = self.mcid.saturating_add(1);
-    old
+impl ContentId {
+  pub(crate) fn page_index(self) -> usize {
+    match self {
+      Self::Page { page_index, .. } | Self::Annotation { page_index, .. } => page_index,
+    }
   }
 }
 
-#[derive(Copy, Clone, Debug, Eq, PartialEq, Hash)]
-pub(crate) struct AnnotationIdentifier {
-  pub(crate) page_index: usize,
-  pub(crate) reference: Ref,
-}
-
-#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum IdentifierType {
-  PageIdentifier(PageTagIdentifier),
-  AnnotationIdentifier(AnnotationIdentifier),
-}
-
-impl From<PageTagIdentifier> for IdentifierType {
-  fn from(value: PageTagIdentifier) -> Self {
-    Self::PageIdentifier(value)
-  }
-}
-
-impl From<AnnotationIdentifier> for IdentifierType {
-  fn from(value: AnnotationIdentifier) -> Self {
-    Self::AnnotationIdentifier(value)
-  }
-}
-
-#[derive(Copy, Clone, Debug, Eq, PartialEq)]
-pub(crate) enum IdentifierInner {
-  Real(IdentifierType),
-  Dummy,
-}
-
-/// An identifier for an annotation or marked page content.
-#[derive(Copy, Clone, Debug, Eq, PartialEq)]
-pub struct Identifier(pub(crate) IdentifierInner);
-
-impl Identifier {
-  pub(crate) fn dummy() -> Self {
-    Self(IdentifierInner::Dummy)
-  }
-}
-
-impl From<PageTagIdentifier> for Identifier {
-  fn from(value: PageTagIdentifier) -> Self {
-    Self(IdentifierInner::Real(value.into()))
-  }
-}
-
-impl From<AnnotationIdentifier> for Identifier {
-  fn from(value: AnnotationIdentifier) -> Self {
-    Self(IdentifierInner::Real(value.into()))
-  }
-}
+/// An identifier for an annotation or marked page content, or `None` for artifacts/untagged streams.
+pub(crate) type Identifier = Option<ContentId>;
 
 /// Identifier of a structure element in the PDF ID tree.
 #[derive(Debug, Clone, Eq, PartialEq, Ord, PartialOrd, Hash)]
@@ -136,7 +83,7 @@ impl TagId {
 #[derive(Clone, Copy)]
 pub(crate) enum Reference {
   Ref(Ref),
-  ContentIdentifier(IdentifierType),
+  Content(ContentId),
 }
 
 /// Role of one PDF structure element: either a PDF 1.7 role written directly, or a PDF 2.0 role.
@@ -188,7 +135,7 @@ pub(crate) type TagWriter<'w> = Box<dyn FnOnce(&mut TagSink<'_, 'w>, Ref) -> Ref
 pub(crate) struct TagSink<'a, 'w> {
   pub(crate) sc: &'a mut SerializeContext<'w>,
   pub(crate) struct_elems: &'a mut ObjectStream,
-  pub(crate) parent_tree_map: &'a mut FxHashMap<IdentifierType, Ref>,
+  pub(crate) parent_tree_map: &'a mut FxHashMap<ContentId, Ref>,
   pub(crate) id_tree: &'a mut BTreeMap<TagId, Ref>,
   pub(crate) error: Option<WriterError>,
 }
@@ -324,7 +271,7 @@ impl TagSink<'_, '_> {
 
 fn write_children(
   sc: &SerializeContext,
-  parent_tree_map: &mut FxHashMap<IdentifierType, Ref>,
+  parent_tree_map: &mut FxHashMap<ContentId, Ref>,
   error: &mut Option<WriterError>,
   parent_ref: Ref,
   children_refs: &[Reference],
@@ -339,68 +286,55 @@ fn write_children(
       Reference::Ref(r) => {
         struct_children.struct_element(r);
       }
-      Reference::ContentIdentifier(it) => match it {
-        IdentifierType::PageIdentifier(pi) => {
-          let Some(page_info) = page_infos.get(pi.page_index) else {
-            error.get_or_insert_with(|| {
-              WriterError::TagTree(format!(
-                "tag tree contains identifier from page {}, but document only has {} pages",
-                pi.page_index + 1,
-                page_infos.len()
-              ))
-            });
-            return;
-          };
-          let page_ref = page_info.reference;
-          if struct_page_ref.is_none() {
-            struct_page_ref = Some(page_ref);
-          }
-          if parent_tree_map.insert(pi.into(), parent_ref).is_some() {
-            error.get_or_insert_with(|| {
-              WriterError::TagTree(format!(
-                "the identifier (page {}, mcid {}) appears twice in the tag tree",
-                pi.page_index + 1,
-                pi.mcid
-              ))
-            });
-            return;
-          }
-          if struct_page_ref == Some(page_ref) {
-            struct_children.marked_content_id(pi.mcid);
-          } else {
-            struct_children
-              .marked_content_ref()
-              .marked_content_id(pi.mcid)
-              .page(page_ref);
-          }
-        }
-        IdentifierType::AnnotationIdentifier(ai) => {
-          let Some(page_info) = page_infos.get(ai.page_index) else {
-            error.get_or_insert_with(|| {
-              WriterError::TagTree(format!(
-                "tag tree contains identifier from page {}, but document only has {} pages",
-                ai.page_index + 1,
-                page_infos.len()
-              ))
-            });
-            return;
-          };
-          if parent_tree_map.insert(ai.into(), parent_ref).is_some() {
-            error.get_or_insert_with(|| {
-              WriterError::TagTree(format!(
+      Reference::Content(id) => {
+        let page_index = id.page_index();
+        let Some(page_info) = page_infos.get(page_index) else {
+          error.get_or_insert_with(|| {
+            WriterError::TagTree(format!(
+              "tag tree contains identifier from page {}, but document only has {} pages",
+              page_index + 1,
+              page_infos.len()
+            ))
+          });
+          return;
+        };
+        if parent_tree_map.insert(id, parent_ref).is_some() {
+          error.get_or_insert_with(|| {
+            WriterError::TagTree(match id {
+              ContentId::Page { mcid, .. } => format!(
+                "the identifier (page {}, mcid {mcid}) appears twice in the tag tree",
+                page_index + 1,
+              ),
+              ContentId::Annotation { reference, .. } => format!(
                 "identifier (page {}, object {}) appears twice in the tag tree",
-                ai.page_index + 1,
-                ai.reference.get()
-              ))
-            });
-            return;
-          }
-          struct_children
-            .object_ref()
-            .page(page_info.reference)
-            .object(ai.reference);
+                page_index + 1,
+                reference.get()
+              ),
+            })
+          });
+          return;
         }
-      },
+        match id {
+          ContentId::Page { mcid, .. } => {
+            let page_ref = page_info.reference;
+            let page_slot = *struct_page_ref.get_or_insert(page_ref);
+            if page_slot == page_ref {
+              struct_children.marked_content_id(mcid);
+            } else {
+              struct_children
+                .marked_content_ref()
+                .marked_content_id(mcid)
+                .page(page_ref);
+            }
+          }
+          ContentId::Annotation { reference, .. } => {
+            struct_children
+              .object_ref()
+              .page(page_info.reference)
+              .object(reference);
+          }
+        }
+      }
     }
   }
   struct_children.finish();

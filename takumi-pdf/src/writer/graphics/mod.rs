@@ -1,4 +1,3 @@
-pub mod blend;
 pub mod color;
 pub(crate) mod graphics_state;
 pub mod icc;

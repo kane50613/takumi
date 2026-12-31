@@ -19,9 +19,7 @@ use takumi_core::{
   style::{CaptionSide, Display, FlexDirection, ListStyleType},
 };
 
-use crate::writer::tagging::{
-  Identifier, IdentifierInner, Reference, TagId, TagRole, TagSink, TagSpec,
-};
+use crate::writer::tagging::{Identifier, Reference, TagId, TagRole, TagSink, TagSpec};
 
 /// Marked-content identifiers recorded during emission, by the source node's box, in the order
 /// they were recorded.
@@ -169,11 +167,7 @@ pub(crate) fn tag_id(path: &[usize]) -> TagId {
 }
 
 fn push_ids(out: &mut Vec<Reference>, ids: impl IntoIterator<Item = Identifier>) {
-  for id in ids {
-    if let IdentifierInner::Real(rci) = id.0 {
-      out.push(Reference::ContentIdentifier(rci));
-    }
-  }
+  out.extend(ids.into_iter().flatten().map(Reference::Content));
 }
 
 /// State carried across the walk: recorded identifiers, open heading depth, destination targets,

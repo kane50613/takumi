@@ -25,7 +25,6 @@ use crate::writer::{
   configure::ValidationError,
   geom::{UNIT_RECT, expand},
   graphics::{
-    blend::pdf_blend_mode,
     color::{Color, ColorSpace},
     graphics_state::ExtGState,
     mask::{AlphaMask, Mask},
@@ -34,13 +33,13 @@ use crate::writer::{
     tiling_pattern::TilingPattern,
     xobject::XObject,
   },
-  interchange::tagging::{ContentTag, Identifier, PageTagIdentifier},
+  interchange::tagging::{ContentId, ContentTag, Identifier},
   num::NormalizedF32,
   resource::{Resource, ResourceDictionaryBuilder, ResourceName},
   serialize::SerializeContext,
   stream::Stream,
   text::{Font, draw_glyph},
-  util::{NameExt, calculate_stroke_bbox},
+  util::calculate_stroke_bbox,
 };
 
 /// A page or nested content stream. Finish it after balancing all pushes.
@@ -52,7 +51,7 @@ pub(crate) struct Surface<'a, 'w> {
   stream: StreamState,
   parents: Vec<StreamState>,
   push_instructions: Vec<PushInstruction>,
-  page_identifier: Option<(PageTagIdentifier, &'a mut i32)>,
+  page_identifier: Option<(usize, &'a mut i32)>,
   target: &'a mut Stream,
 }
 
@@ -108,6 +107,28 @@ enum PushInstruction {
 
 fn is_solid(fill: &Fill) -> bool {
   matches!(fill.paint, Paint::Color(_))
+}
+
+fn pdf_blend_mode(mode: BlendMode) -> pdf_writer::types::BlendMode {
+  use pdf_writer::types::BlendMode as Pdf;
+  match mode {
+    BlendMode::Multiply => Pdf::Multiply,
+    BlendMode::Screen => Pdf::Screen,
+    BlendMode::Overlay => Pdf::Overlay,
+    BlendMode::Darken => Pdf::Darken,
+    BlendMode::Lighten => Pdf::Lighten,
+    BlendMode::ColorDodge => Pdf::ColorDodge,
+    BlendMode::ColorBurn => Pdf::ColorBurn,
+    BlendMode::HardLight => Pdf::HardLight,
+    BlendMode::SoftLight => Pdf::SoftLight,
+    BlendMode::Difference => Pdf::Difference,
+    BlendMode::Exclusion => Pdf::Exclusion,
+    BlendMode::Hue => Pdf::Hue,
+    BlendMode::Saturation => Pdf::Saturation,
+    BlendMode::Color => Pdf::Color,
+    BlendMode::Luminosity => Pdf::Luminosity,
+    _ => Pdf::Normal,
+  }
 }
 
 impl StreamState {
@@ -175,13 +196,13 @@ impl StreamState {
     let buf = self.content.finish();
     sc.register_limits(buf.limits());
 
-    Stream::new(
-      buf.into_vec(),
-      self.bbox.unwrap_or(UNIT_RECT),
-      self.validation_errors.into_iter().collect(),
-      self.rd_builder.finish(),
-      self.uses_mask,
-    )
+    Stream {
+      content: buf.into_vec(),
+      bbox: self.bbox.unwrap_or(UNIT_RECT),
+      validation_errors: self.validation_errors.into_iter().collect(),
+      resource_dictionary: self.rd_builder.finish(),
+      uses_mask: self.uses_mask,
+    }
   }
 }
 
@@ -190,7 +211,7 @@ impl<'a, 'w> Surface<'a, 'w> {
     sc: &'a mut SerializeContext<'w>,
     root_transform: Affine,
     bbox_important: bool,
-    page_identifier: Option<(PageTagIdentifier, &'a mut i32)>,
+    page_identifier: Option<(usize, &'a mut i32)>,
     target: &'a mut Stream,
   ) -> Surface<'a, 'w> {
     let stream = StreamState::new(root_transform, bbox_important, sc);
@@ -309,36 +330,40 @@ impl<'a, 'w> Surface<'a, 'w> {
 
   /// Start a new tagged content section.
   pub(crate) fn start_tagged(&mut self, tag: ContentTag) -> Identifier {
-    if let Some((id, _)) = &mut self.page_identifier {
-      debug_assert!(
-        !self.stream.active_marked_content,
-        "marked content started twice"
-      );
-      self.stream.active_marked_content = true;
-      match tag {
-        ContentTag::Artifact => {
-          self.stream.in_artifact = true;
-          if !self.stream.content.resume_artifact() {
-            self
-              .stream
-              .content
-              .begin_marked_content(ContentTag::Artifact.name());
-          }
-          Identifier::dummy()
-        }
-        ContentTag::Span(_) | ContentTag::Other => {
-          let mut mc = self
+    let Some((page_index, next_mcid)) = &mut self.page_identifier else {
+      return None;
+    };
+    debug_assert!(
+      !self.stream.active_marked_content,
+      "marked content started twice"
+    );
+    self.stream.active_marked_content = true;
+    match tag {
+      ContentTag::Artifact => {
+        self.stream.in_artifact = true;
+        if !self.stream.content.resume_artifact() {
+          self
             .stream
             .content
-            .begin_marked_content_with_properties(tag.name());
-          let mut properties = mc.properties();
-          properties.pairs([(Name(b"MCID"), id.mcid)]);
-          tag.write_properties(properties);
-          id.bump().into()
+            .begin_marked_content(ContentTag::Artifact.name());
         }
+        None
       }
-    } else {
-      Identifier::dummy()
+      ContentTag::Span(_) | ContentTag::Other => {
+        let mcid = **next_mcid;
+        **next_mcid = mcid.saturating_add(1);
+        let mut mc = self
+          .stream
+          .content
+          .begin_marked_content_with_properties(tag.name());
+        let mut properties = mc.properties();
+        properties.pairs([(Name(b"MCID"), mcid)]);
+        tag.write_properties(properties);
+        Some(ContentId::Page {
+          page_index: *page_index,
+          mcid,
+        })
+      }
     }
   }
 
@@ -689,9 +714,6 @@ impl<'a, 'w> Surface<'a, 'w> {
     debug_assert!(self.parents.is_empty());
     debug_assert!(self.push_instructions.is_empty());
     debug_assert!(!self.stream.active_marked_content);
-    if let Some((id, count)) = self.page_identifier {
-      *count = id.mcid;
-    }
     *self.target = self.stream.finish(self.sc);
   }
 

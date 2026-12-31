@@ -1,6 +1,5 @@
 use super::{StreamState, Surface, is_solid};
 use crate::glyph::PdfGlyph;
-use crate::writer::util::NameExt;
 use crate::writer::{
   color::Color,
   configure::ValidationError,

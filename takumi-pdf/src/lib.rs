@@ -221,7 +221,6 @@ use crate::{
     Document, SerializeSettings,
     configure::Configuration,
     destination::XyzDestination,
-    page::PageSettings,
     tagging::{TagId, TagSink, TagWriter},
   },
 };
@@ -503,7 +502,7 @@ impl SinglePage {
       content.scene.size.height * PT_PER_PX,
     )
     .ok_or(PdfError::InvalidPageSize)?;
-    let mut page = pdf.start_page_with(PageSettings::new(page_size));
+    let mut page = pdf.start_page(page_size);
     let mut surface = page.surface();
 
     surface.push_transform(&Affine::scale(PT_PER_PX, PT_PER_PX));

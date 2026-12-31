@@ -3,7 +3,6 @@ use std::{
   hash::{Hash, Hasher},
 };
 
-use pdf_writer::Name;
 use siphasher::sip128::{Hasher128, SipHasher13};
 use takumi_core::{
   geometry::{Point, Rect},
@@ -12,22 +11,6 @@ use takumi_core::{
 };
 
 use crate::writer::graphics::paint::Stroke;
-
-pub(crate) trait NameExt {
-  fn to_pdf_name(&self) -> Name<'_>;
-}
-
-impl NameExt for String {
-  fn to_pdf_name(&self) -> Name<'_> {
-    Name(self.as_bytes())
-  }
-}
-
-impl NameExt for &str {
-  fn to_pdf_name(&self) -> Name<'_> {
-    Name(self.as_bytes())
-  }
-}
 
 /// Dash bodies and joins lie within the solid stroke. Only their caps can extend past a join.
 pub(crate) fn calculate_stroke_bbox(stroke: &Stroke, path: &Path) -> Option<Rect<f32>> {

@@ -19,7 +19,6 @@ use crate::writer::{
     cid::{CMAP_NAME, IDENTITY_H, SYSTEM_INFO, font_flags, write_cmap_entry},
     outline::glyph_path,
   },
-  util::NameExt,
 };
 
 #[derive(Debug, Clone, Copy, Hash, PartialEq, Eq)]
@@ -122,7 +121,7 @@ fn write_font(
       // and showing that, but it seems like many viewers don't like that, and emojis
       // look messed up. Using XObjects seems like the best choice here.
       content.start_color_glyph(width);
-      if !stream.is_empty() {
+      if !stream.content.is_empty() {
         let x_object = XObject::new(&stream, false, false, None);
         expand(&mut font_bbox, &x_object.bbox());
         let x_name = rd_builder.register(Resource::XObject, sc.register_cacheable(x_object));
@@ -220,7 +219,7 @@ fn write_font(
   type3_font
     .encoding_custom()
     .differences()
-    .consecutive(0, names.iter().map(NameExt::to_pdf_name));
+    .consecutive(0, names.iter().map(ResourceName::to_pdf_name));
 
   type3_font.finish();
   sc.output.object(chunk);
