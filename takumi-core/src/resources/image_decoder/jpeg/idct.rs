@@ -146,47 +146,129 @@ pub(super) fn write_block(
 
 /// Separable IDCT at the reduced sample centers. Each basis is scaled by 2^10,
 /// with the JPEG normalization of 1/8 applied after the second pass.
+#[optimize(speed)]
 pub(super) fn write_reduced(
   coefficients: &Block,
   quant: &[u16; 64],
   out: &mut [u8],
   stride: usize,
   side: usize,
+  last: usize,
 ) {
-  let basis = match side {
-    4 => [
-      [1024, 1338, 1024, 554],
-      [1024, 554, -1024, -1338],
-      [1024, -554, -1024, 1338],
-      [1024, -1338, 1024, -554],
-    ],
-    2 => [[1024, 1024, 0, 0], [1024, -1024, 0, 0], [0; 4], [0; 4]],
-    _ => [[1024, 0, 0, 0], [0; 4], [0; 4], [0; 4]],
-  };
-  let mut tmp = [[0i32; 4]; 4];
-  for (y, row) in tmp[..side].iter_mut().enumerate() {
-    for (x, weights) in basis[..side].iter().enumerate() {
-      for (k, &weight) in weights[..side].iter().enumerate() {
-        let i = y * 8 + k;
-        row[x] += i32::from(coefficients[i].wrapping_mul(quant[i] as i16)) * weight;
+  if last == 0 || side == 1 {
+    let dc = i32::from(coefficients[0].wrapping_mul(quant[0] as i16));
+    let sample = (((dc + 4) >> 3) + 128).clamp(0, 255) as u8;
+    for row in out.chunks_mut(stride).take(side) {
+      row[..side].fill(sample);
+    }
+    return;
+  }
+
+  if side == 2 {
+    let c00 = i32::from(coefficients[0].wrapping_mul(quant[0] as i16));
+    let c01 = i32::from(coefficients[1].wrapping_mul(quant[1] as i16));
+    let c10 = i32::from(coefficients[8].wrapping_mul(quant[8] as i16));
+    let c11 = i32::from(coefficients[9].wrapping_mul(quant[9] as i16));
+    let t00 = c00 + c01;
+    let t01 = c00 - c01;
+    let t10 = c10 + c11;
+    let t11 = c10 - c11;
+    let clamp = |v: i32| (((v + 4) >> 3) + 128).clamp(0, 255) as u8;
+    let rows = [
+      [clamp(t00 + t10), clamp(t01 + t11)],
+      [clamp(t00 - t10), clamp(t01 - t11)],
+    ];
+    for (row, src) in out.chunks_mut(stride).zip(rows) {
+      if let Some(dst) = row.first_chunk_mut::<2>() {
+        *dst = src;
       }
     }
+    return;
   }
-  for (row, weights) in out.chunks_mut(stride).zip(basis) {
-    for (x, pixel) in row[..side].iter_mut().enumerate() {
-      let mut value = 1i64 << 22;
-      for (k, &weight) in weights[..side].iter().enumerate() {
-        value += i64::from(tmp[k][x]) * i64::from(weight);
-      }
-      *pixel = ((value >> 23) + 128).clamp(0, 255) as u8;
+
+  // Specialized 4x4 butterfly matching basis rows:
+  // [1024,  1338,  1024,   554]
+  // [1024,   554, -1024, -1338]
+  // [1024,  -554, -1024,  1338]
+  // [1024, -1338,  1024,  -554]
+  let mut tmp = [[0i32; 4]; 4];
+  for (y, tmp_row) in tmp.iter_mut().enumerate() {
+    let base = y * 8;
+    let c0 = i32::from(coefficients[base].wrapping_mul(quant[base] as i16));
+    let c1 = i32::from(coefficients[base + 1].wrapping_mul(quant[base + 1] as i16));
+    let c2 = i32::from(coefficients[base + 2].wrapping_mul(quant[base + 2] as i16));
+    let c3 = i32::from(coefficients[base + 3].wrapping_mul(quant[base + 3] as i16));
+    let e0 = (c0 + c2) << 10;
+    let e1 = (c0 - c2) << 10;
+    let o0 = c1 * 1338 + c3 * 554;
+    let o1 = c1 * 554 - c3 * 1338;
+    *tmp_row = [e0 + o0, e1 + o1, e1 - o1, e0 - o0];
+  }
+
+  let mut rows = [[0u8; 4]; 4];
+  for x in 0..4 {
+    let r0 = i64::from(tmp[0][x]);
+    let r1 = i64::from(tmp[1][x]);
+    let r2 = i64::from(tmp[2][x]);
+    let r3 = i64::from(tmp[3][x]);
+    let e0 = ((r0 + r2) << 10) + (1i64 << 22);
+    let e1 = ((r0 - r2) << 10) + (1i64 << 22);
+    let o0 = r1 * 1338 + r3 * 554;
+    let o1 = r1 * 554 - r3 * 1338;
+    rows[0][x] = (((e0 + o0) >> 23) + 128).clamp(0, 255) as u8;
+    rows[1][x] = (((e1 + o1) >> 23) + 128).clamp(0, 255) as u8;
+    rows[2][x] = (((e1 - o1) >> 23) + 128).clamp(0, 255) as u8;
+    rows[3][x] = (((e0 - o0) >> 23) + 128).clamp(0, 255) as u8;
+  }
+
+  for (row, src) in out.chunks_mut(stride).zip(rows) {
+    if let Some(dst) = row.first_chunk_mut::<4>() {
+      *dst = src;
     }
   }
 }
 
 #[cfg(test)]
 mod tests {
-  use super::{transform, write_block};
+  use super::{Block, transform, write_block, write_reduced};
   use crate::resources::image_decoder::jpeg::header::ZIGZAG;
+
+  fn write_reduced_reference(
+    coefficients: &Block,
+    quant: &[u16; 64],
+    out: &mut [u8],
+    stride: usize,
+    side: usize,
+  ) {
+    let basis = match side {
+      4 => [
+        [1024, 1338, 1024, 554],
+        [1024, 554, -1024, -1338],
+        [1024, -554, -1024, 1338],
+        [1024, -1338, 1024, -554],
+      ],
+      2 => [[1024, 1024, 0, 0], [1024, -1024, 0, 0], [0; 4], [0; 4]],
+      _ => [[1024, 0, 0, 0], [0; 4], [0; 4], [0; 4]],
+    };
+    let mut tmp = [[0i32; 4]; 4];
+    for (y, row) in tmp[..side].iter_mut().enumerate() {
+      for (x, weights) in basis[..side].iter().enumerate() {
+        for (k, &weight) in weights[..side].iter().enumerate() {
+          let i = y * 8 + k;
+          row[x] += i32::from(coefficients[i].wrapping_mul(quant[i] as i16)) * weight;
+        }
+      }
+    }
+    for (row, weights) in out.chunks_mut(stride).zip(basis) {
+      for (x, pixel) in row[..side].iter_mut().enumerate() {
+        let mut value = 1i64 << 22;
+        for (k, &weight) in weights[..side].iter().enumerate() {
+          value += i64::from(tmp[k][x]) * i64::from(weight);
+        }
+        *pixel = ((value >> 23) + 128).clamp(0, 255) as u8;
+      }
+    }
+  }
 
   #[test]
   fn sparse_blocks_match_the_full_transform() {
@@ -198,6 +280,55 @@ mod tests {
       let expected =
         transform(&block, false).map(|value| value.saturating_add(128).clamp(0, 255) as u8);
       assert_eq!(out, expected, "last coefficient {last}");
+    }
+  }
+
+  #[test]
+  fn reduced_idct_matches_reference_bit_for_bit() {
+    let mut state = 0x1234_5678_9abc_def1_u64;
+    let mut next_u16 = || -> u16 {
+      state ^= state << 13;
+      state ^= state >> 7;
+      state ^= state << 17;
+      (state >> 16) as u16
+    };
+
+    for side in [1, 2, 4] {
+      let stride = side + 3;
+      let len = stride * (side - 1) + side;
+
+      // DC-only extreme values including i16::MIN and i16::MAX.
+      for dc in [i16::MIN, -32765, -4, -1, 0, 1, 4, 32764, i16::MAX] {
+        let mut block = [0; 64];
+        block[0] = dc;
+        let quant = [1u16; 64];
+        let mut got = vec![0xaa; len];
+        let mut want = vec![0xaa; len];
+        write_reduced(&block, &quant, &mut got, stride, side, 0);
+        write_reduced_reference(&block, &quant, &mut want, stride, side);
+        assert_eq!(got, want, "dc={dc} side={side}");
+      }
+
+      // Random full and sparse blocks across quantizers.
+      for case in 0..200 {
+        let mut block = [0; 64];
+        let mut quant = [1u16; 64];
+        let last = if case % 5 == 0 { 0 } else { (case % 63) + 1 };
+        for (idx, &place) in ZIGZAG[..=last].iter().enumerate() {
+          let at = usize::from(place);
+          block[at] = if case % 7 == 0 {
+            if idx % 2 == 0 { i16::MAX } else { i16::MIN }
+          } else {
+            next_u16() as i16
+          };
+          quant[at] = (next_u16() % 64).max(1);
+        }
+        let mut got = vec![0x55; len];
+        let mut want = vec![0x55; len];
+        write_reduced(&block, &quant, &mut got, stride, side, last);
+        write_reduced_reference(&block, &quant, &mut want, stride, side);
+        assert_eq!(got, want, "case={case} side={side} last={last}");
+      }
     }
   }
 }
