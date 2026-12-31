@@ -104,22 +104,22 @@ function messageOf(cause: unknown): string {
 }
 
 /**
- * Warns that the font `source` names, the URL of an `@font-face` file or of a font listed by URL and
- * otherwise the key the renderer keeps the font under, failed to load with `error`.
+ * Warns that a font failed to load, adding its source if the error does not already name it.
  *
  * @internal
  */
 export function warnFontLoadFailed(
-  source: string,
+  source: string | undefined,
   error: unknown,
   onWarning?: WarningOptions["onWarning"],
 ): void {
   rethrowWasmTrap(error);
-  warn(
-    onWarning,
-    "font-load-failed",
-    `Failed to load the font ${shownUrl(source)}: ${messageOf(error)}`,
-  );
+  const message = messageOf(error);
+  const suffix = source ? ` fetching ${source}` : "";
+  const reason =
+    suffix && message.endsWith(suffix) ? message.slice(0, -suffix.length).trimEnd() : message;
+  const label = source && !message.endsWith(`: ${source}`) ? ` ${source}` : "";
+  warn(onWarning, "font-load-failed", `Failed to load the font${label}: ${reason}`);
 }
 
 /**

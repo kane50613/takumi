@@ -29,28 +29,36 @@ export type FetchOptions = {
 const shownDataUrlLength = 64;
 
 /**
- * `url` as an error prints it, without credentials and with a `data:` URL cut short.
+ * `url` as an error prints it, without credentials, query, or fragment, and with a `data:` URL cut short.
  *
  * @internal
  */
 export function shownUrl(url: string): string {
-  if (/^\s*data:/i.test(url) && url.length > shownDataUrlLength) {
-    return `${url.slice(0, shownDataUrlLength)}…`;
-  }
+  const address = url.replace(/[?#].*$/s, "");
+  const normalized = address.replace(/[\t\n\r]/g, "");
+  const safe = withoutCredentials(normalized);
+  const shown = safe === normalized ? address : safe;
+  return /^\s*(?:[a-z][a-z\d+.-]*:\s*)*data:/i.test(safe) && shown.length > shownDataUrlLength
+    ? `${shown.slice(0, shownDataUrlLength)}…`
+    : shown;
+}
 
-  try {
-    const parsed = new URL(url);
-
-    if (parsed.username || parsed.password) {
-      parsed.username = parsed.password = "";
-
-      return parsed.href;
+/** Drops what stands before an `@` where an authority can start: after the first two slashes or a special scheme. */
+function withoutCredentials(address: string): string {
+  let opened = false;
+  let passed = false;
+  return address.replace(/[/\\]+|[^/\\]+/g, (piece) => {
+    if (/^[/\\]/.test(piece)) {
+      opened ||= !passed && piece.length === 2;
+      return piece;
     }
-  } catch {
-    return url.replace(/^([^/\\?#]*[/\\]{2})[^/\\?#]*@/, "$1");
-  }
-
-  return url;
+    const scheme = /(?:https?|wss?|ftp):/i.exec(piece);
+    const start = opened ? 0 : scheme ? scheme.index + scheme[0].length : piece.length;
+    const at = piece.lastIndexOf("@");
+    passed ||= opened;
+    opened = /(?:https?|wss?|ftp):$/i.test(piece);
+    return at > start ? piece.slice(0, start) + piece.slice(at + 1) : piece;
+  });
 }
 
 /**
@@ -169,14 +177,21 @@ export function allowedUrl(url: string, allowUrl: FetchOptions["allowUrl"]): str
 /** Symbols are shared by name, so a second copy of this module reads them too. */
 const sourceUrlKey = Symbol.for("takumi.sourceUrl");
 
+export function withSourceUrl<T extends object>(value: T, url: string): T {
+  Object.defineProperty(value, sourceUrlKey, { value: url });
+  return value;
+}
+
 /**
- * The URL downloaded `bytes` came from after redirects.
+ * The URL of a download function, or the URL downloaded bytes came from after redirects.
  *
  * @internal
  */
-export function sourceUrlOf(bytes: unknown): string | undefined {
-  return typeof bytes === "object" && bytes !== null && sourceUrlKey in bytes
-    ? String(bytes[sourceUrlKey])
+export function sourceUrlOf(value: unknown): string | undefined {
+  return value !== null &&
+    (typeof value === "object" || typeof value === "function") &&
+    sourceUrlKey in value
+    ? String(value[sourceUrlKey])
     : undefined;
 }
 
@@ -235,9 +250,7 @@ export async function fetchBody(
   return download(url, options, async (followed) => {
     const bytes = await readBodyLimited(followed.response, maxBytes, options.total);
 
-    Object.defineProperty(bytes, sourceUrlKey, { value: followed.url });
-
-    return { bytes, url: followed.url };
+    return { bytes: withSourceUrl(bytes, followed.url), url: followed.url };
   });
 }
 

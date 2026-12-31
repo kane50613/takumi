@@ -9,6 +9,7 @@ import {
   fetchImagesSettled,
   isBuffer,
   mayUse,
+  shownUrl,
   sourceUrlOf,
   type SharedFamily as RegisteredFamilyLike,
   type SharedFontLoader as FontLoader,
@@ -28,6 +29,7 @@ export type {
 export { resolveSharedImages as resolveImageLoaders } from "@takumi-rs/helpers/renderer";
 import type { ListedFont } from "./prepared";
 import { type WarningOptions, warnFontLoadFailed } from "./warning";
+import { rethrowWasmTrap } from "./wasm-instance";
 
 /**
  * What a wasm binding returns at once and a native one later.
@@ -285,9 +287,12 @@ export class FontRegistry<TFamily extends RegisteredFamilyLike> {
       return pending.then(() => this.register(loader, lease, allowUrl));
     }
 
-    const load = Promise.resolve(extractFontBuffer(loader))
+    let bytes: ByteBuf | undefined;
+    const load = Promise.resolve()
+      .then(() => extractFontBuffer(loader))
       .then((data) => {
         const view = asView(data);
+        bytes = data;
         const input = isBuffer(loader) ? view : { ...loader, data: view };
 
         return this.fontSources.handOver(key, pinned ? undefined : sourceUrlOf(data), () =>
@@ -295,6 +300,17 @@ export class FontRegistry<TFamily extends RegisteredFamilyLike> {
             ? this.backend.registerFont(input, key)
             : this.backend.cacheFont(input, key, lease),
         );
+      })
+      .catch((error: unknown) => {
+        rethrowWasmTrap(error);
+        if (
+          error instanceof Error &&
+          !describedFontError(error) &&
+          (bytes !== undefined || error.message === "Unsupported font format")
+        ) {
+          throw new FontLoadError(error, fontSource(loader, bytes));
+        }
+        throw error;
       })
       .then((families) => {
         if (keeps) {
@@ -353,11 +369,9 @@ export class FontRegistry<TFamily extends RegisteredFamilyLike> {
         throw error;
       }
 
-      const source = createFontKey(loader);
-
       load.failed.push(this.keyOf(loader));
       warnFontLoadFailed(
-        typeof source === "string" ? source : `${source.byteLength} bytes`,
+        describedFontError(error) ? undefined : fontSource(loader),
         error,
         load.onWarning,
       );
@@ -557,7 +571,7 @@ export class FontRegistry<TFamily extends RegisteredFamilyLike> {
 
     for (const [url, error] of failures) {
       load.failed.push(url);
-      warnFontLoadFailed(url, error, load.onWarning);
+      warnFontLoadFailed(shownUrl(url), error, load.onWarning);
     }
 
     return failures.map(([url]) => url);
@@ -591,4 +605,47 @@ export class FontRegistry<TFamily extends RegisteredFamilyLike> {
       });
     });
   }
+}
+
+function isDataUrl(url: string): boolean {
+  try {
+    return new URL(url).protocol === "data:";
+  } catch {
+    return false;
+  }
+}
+
+function fontSource(loader: Exclude<FontLoader, string>, data?: ByteBuf): string | undefined {
+  const name = isBuffer(loader) ? undefined : loader.name;
+  const url = (isBuffer(loader) ? undefined : sourceUrlOf(loader.data)) ?? sourceUrlOf(data);
+  const size = data === undefined ? undefined : `${data.byteLength} bytes`;
+  const label = (
+    url === undefined
+      ? [name, size]
+      : isDataUrl(url)
+        ? [name, "data URL", size]
+        : [name, shownUrl(url)]
+  )
+    .filter(Boolean)
+    .join(", ");
+  if (label) {
+    return label;
+  }
+
+  const key = createFontKey(loader);
+  return typeof key === "string" ? shownUrl(key) : undefined;
+}
+
+class FontLoadError extends Error {
+  constructor(error: Error, source: string | undefined) {
+    super(source ? `${error.message} (${source})` : error.message, { cause: error });
+    this.name = error.name;
+  }
+}
+
+function describedFontError(error: unknown): boolean {
+  return (
+    error instanceof FontLoadError ||
+    (error instanceof Error && error.message.startsWith("Unsupported font format ("))
+  );
 }

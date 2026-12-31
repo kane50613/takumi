@@ -1,6 +1,6 @@
 import type { GoogleFontShapeFamilies, GoogleFontShapes } from "./google-fonts-catalog";
 import type { CacheMode, Node } from "./types";
-import type { FetchOptions } from "./fetch";
+import { type FetchOptions, withSourceUrl } from "./fetch";
 import { fetchBytes } from "./fetch/bytes";
 import { defaultStore } from "./fetch/store";
 import { loadFontStylesheet, type StylesheetCache } from "./fonts/cache";
@@ -332,7 +332,10 @@ export function fontFromUrl(
   return {
     key: url,
     ...(optional ? { optional } : {}),
-    data: () => fetchBytes(url, { ...options, store: defaultStore(options.fetch) }),
+    data: withSourceUrl(
+      () => fetchBytes(url, { ...options, store: defaultStore(options.fetch) }),
+      url,
+    ),
   };
 }
 
@@ -389,6 +392,8 @@ export async function googleFonts(
         generic ?? "",
       ];
 
+      const source = base ? new URL(url, base).href : url;
+
       return {
         ...face,
         // Stable coverage identity, not the woff2 URL Google may rotate, so the renderer dedups
@@ -396,7 +401,7 @@ export async function googleFonts(
         key: [...coverage, ...(text ? [text] : [])].join(":"),
         generic,
         ...(policy ? { cache: policy } : {}),
-        data: async () => fetchBytes(base ? new URL(url, base).href : url, download),
+        data: withSourceUrl(() => fetchBytes(source, download), source),
       };
     });
 }

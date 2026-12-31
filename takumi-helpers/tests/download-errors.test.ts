@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { fetchOk, type FetchLike } from "../src/fetch";
+import { fetchOk, shownUrl, type FetchLike } from "../src/fetch";
 import { fetchImages } from "../src/fetch/images";
 import { fontFromUrl, googleFonts } from "../src/fonts";
 
@@ -171,5 +171,59 @@ describe("a failed download names its URL", () => {
 
     expect(error).toBeInstanceOf(TypeError);
     expect(error.message).toEndWith(` fetching ${url}`);
+  });
+
+  test("keeps safe URLs as written", () => {
+    for (const url of [
+      "https://EXAMPLE.com",
+      "blob:https://example.com",
+      "data:,font",
+      "/a/../b",
+      "@scope/font.woff2",
+      "https://example.com//path@font",
+      "file:////path@font",
+    ]) {
+      expect(shownUrl(url)).toBe(url);
+    }
+  });
+
+  test("strips URL secrets from opaque paths and data URL suffixes", () => {
+    for (const prefix of ["blob:", "view-source:", "filesystem:", "view-source:blob:"]) {
+      expect(shownUrl(`${prefix}https://user:p@ss@example.com/font?sig=secret#fragment`)).toBe(
+        `${prefix}https://example.com/font`,
+      );
+    }
+    expect(shownUrl("data:,font?sig=secret#fragment")).toBe("data:,font");
+    expect(shownUrl("https://example.com?#")).toBe("https://example.com");
+  });
+
+  test("keeps a path's @ while stripping special-scheme credentials", () => {
+    for (const url of [
+      "https://user:p@ss@example.com/@scope/font.woff2",
+      "https:user:p@ss@example.com/@scope/font.woff2",
+      "https:/user:p@ss@example.com/@scope/font.woff2",
+      "https:///user:p@ss@example.com/@scope/font.woff2",
+      "ht\ttps:/\t/user:p@ss@example.com/@scope/font.woff2",
+      "blob:https:user:p@ss@example.com/@scope/font.woff2",
+      "\0\x1f https://user:p@ss@example.com/@scope/font.woff2",
+      "\u00a0\ufeffhttps://user:p@ss@example.com/@scope/font.woff2",
+      "abc https://user:p@ss@example.com/@scope/font.woff2",
+      "blob:https:/user:p@ss@example.com/@scope/font.woff2",
+    ]) {
+      expect(shownUrl(url)).not.toContain("user:");
+      expect(shownUrl(url)).toEndWith("example.com/@scope/font.woff2");
+    }
+    expect(shownUrl("/@scope/font.woff2")).toBe("/@scope/font.woff2");
+  });
+
+  test("strips query, fragment, and credentials from relative and scheme-relative URLs", () => {
+    expect(shownUrl("/font.woff2?sig=TOPSECRET#frag")).toBe("/font.woff2");
+    expect(shownUrl("fonts/font.woff2?sig=TOPSECRET#frag")).toBe("fonts/font.woff2");
+    expect(shownUrl("//example.com/font.woff2?sig=TOPSECRET#frag")).toBe(
+      "//example.com/font.woff2",
+    );
+    expect(shownUrl("//user:p@ss@example.com/font.woff2?sig=TOPSECRET#frag")).toBe(
+      "//example.com/font.woff2",
+    );
   });
 });
