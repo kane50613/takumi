@@ -1,3 +1,38 @@
+## takumi-js@2.26.3
+
+### Unknown style object names log a warning
+
+When a React `style` object contains a property name takumi does not support, such as `bakgroundColor` or `msrgin`, the render now warns once telling you to check its spelling. The `unsupported-css` warning matches the code used for stylesheets. Vendor-prefixed names, inert properties such as `cursor`, and entries set to `""` or `false` stay quiet.
+
+```tsx
+await render(<div style={{ bakgroundColor: "red" }} />, { width: 100, height: 50 });
+
+// Before: no warning
+// After:  takumi: ignored the property `bakgroundColor` in a `style` object, since takumi does not support it. Check its spelling.
+```
+
+### Fonts name the source that could not be read
+
+When a font fails to decode, the error identifies it by name, URL, or byte length. URLs from `fonts` and `fontFromUrl` omit credentials, queries, and fragments. Data URLs are labeled `data URL` with the byte length when available.
+
+```ts
+await renderer.registerFont({ name: "MyFont", data: badBytes });
+
+// Before: Error: Unsupported font format
+// After:  Error: Unsupported font format (MyFont, 2 bytes)
+```
+
+### Options warn when values are changed silently
+
+Rendering a JPEG or lossy WebP with `quality` above 100 warns that it was clamped to 100. Still renders with `dithering: "floyd-steinberg"` warn that they use `"ordered-bayer"`. Each render reports warnings to its `onWarning` callback if present. The console prints each warning once per process.
+
+```ts
+await render(<div />, { width: 100, height: 50, format: "jpeg", quality: 200, onWarning });
+
+// Before: no warning
+// After:  onWarning({ code: "unknown-option", message: "clamped `quality` from 200 to 100, since `quality` must be a number from 0 to 100." })
+```
+
 ## takumi-js@2.26.2
 
 ### Bytes passed as the document throw an error
