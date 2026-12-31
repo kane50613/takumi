@@ -258,7 +258,6 @@ impl LayerFilters {
 
   /// An image is the whole layer, updated in place. Bands supply a painter for
   /// requested rows. Keep their reduced planes and record the remaining steps for read().
-  #[optimize(speed)]
   pub(super) fn run(
     filters: &[Filter],
     context: &ResolvedStyle,
