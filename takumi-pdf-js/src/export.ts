@@ -28,7 +28,13 @@ import type {
   RendererOptions,
 } from "../pkg/takumi_pdf_wasm";
 import { binding, type PdfBinding } from "./binding";
-import { measureOptionNames, prepareOptionNames, renderOptionNames } from "./options";
+import {
+  measureOptionHints,
+  measureOptionNames,
+  pdfOptionHints,
+  prepareOptionNames,
+  renderOptionNames,
+} from "./options";
 
 export { default, initSync } from "./binding";
 export type {
@@ -464,7 +470,7 @@ export class PdfRenderer extends WasmRenderer<RegisteredFamily, PdfBinding> {
     node: NodeInput,
     options: WithPromisedFonts<PrepareOptions> = {},
   ): Promise<PreparedSource> {
-    warnUnknownOptions("prepare", options, prepareOptionNames);
+    warnUnknownOptions("prepare", options, prepareOptionNames, pdfOptionHints);
 
     return this.read(node, options, prepareSource);
   }
@@ -482,7 +488,7 @@ export class PdfRenderer extends WasmRenderer<RegisteredFamily, PdfBinding> {
     node: PreparedSource | NodeInput,
     options: WithPromisedFonts<RenderOptions> = {},
   ): Promise<Uint8Array<ArrayBuffer>> {
-    warnUnknownOptions("render", options, renderOptionNames);
+    warnUnknownOptions("render", options, renderOptionNames, pdfOptionHints);
 
     const { onLayout, ...rest } = options;
     const prepared = node instanceof Prepared ? node : await this.read(node, rest, readSource);
@@ -528,7 +534,7 @@ export class PdfRenderer extends WasmRenderer<RegisteredFamily, PdfBinding> {
     node: PreparedSource | NodeInput,
     options: WithPromisedFonts<MeasureOptions> = {},
   ): Promise<MeasuredSize> {
-    warnUnknownOptions("measure", options, measureOptionNames);
+    warnUnknownOptions("measure", options, measureOptionNames, measureOptionHints);
 
     const { inner, fonts } = await this.ready(options);
 
