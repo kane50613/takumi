@@ -1,10 +1,8 @@
-use std::fmt;
-
 use cssparser::ParseError as CssParseError;
 
 use crate::style::{
-  ComputedValue, CssExpectedMessage, FromCss, Holds, InterpolationContext, Length, NonNegative,
-  ParseResult, SizingContext, SpacePair, ToCss, ValueParser, impl_css_enum,
+  CssExpectedMessage, FromCss, Length, NonNegative, ParseResult, SpacePair, ValueParser,
+  impl_computed_fields, impl_css_enum,
 };
 
 impl_css_enum! {
@@ -69,21 +67,7 @@ impl Default for BorderSpacing {
   }
 }
 
-impl ComputedValue for BorderSpacing {
-  fn make_computed(&mut self, sizing: &SizingContext) {
-    self.0.make_computed(sizing);
-  }
-
-  fn list_bytes(&self, held: &mut Holds) -> usize {
-    self.0.list_bytes(held)
-  }
-
-  const IS_DISCRETE: bool = false;
-
-  fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
-    Self(at.between(&from.0, &to.0))
-  }
-}
+impl_computed_fields!(newtype BorderSpacing);
 
 impl<'i> FromCss<'i> for BorderSpacing {
   const VALID_TOKENS: &'static [&'static str] = SpacePair::<Length>::VALID_TOKENS;
@@ -104,11 +88,7 @@ impl<'i> FromCss<'i> for BorderSpacing {
   }
 }
 
-impl ToCss for BorderSpacing {
-  fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
-    self.0.to_css(dest)
-  }
-}
+impl_computed_fields!(to_css BorderSpacing);
 
 #[cfg(test)]
 mod tests {

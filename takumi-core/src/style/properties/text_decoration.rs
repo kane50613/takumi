@@ -13,7 +13,7 @@ use crate::{
   style::{
     AbsoluteColor, BoxDecorationBreak, Color, ColorInput, ComputedStyle, ComputedValue, Float,
     FromCss, Holds, InterpolationContext, Length, ParseResult, SizingContext, ToCss, ValueParser,
-    discrete, impl_css_enum, unexpected_token, write_keywords,
+    discrete, impl_computed_fields, impl_css_enum, unexpected_token, write_keywords,
   },
 };
 
@@ -495,12 +495,7 @@ pub struct TextDecoration {
   pub thickness: TextDecorationThickness,
 }
 
-impl ComputedValue for TextDecoration {
-  fn make_computed(&mut self, sizing: &SizingContext) {
-    self.color.make_computed(sizing);
-    self.thickness.make_computed(sizing);
-  }
-}
+impl_computed_fields!(make_only TextDecoration => color, thickness);
 
 // <text-decoration-line> || <text-decoration-style> || <color> || <text-decoration-thickness>
 crate::style::values::grammar::css_value! {

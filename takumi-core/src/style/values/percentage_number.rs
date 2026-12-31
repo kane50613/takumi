@@ -1,11 +1,8 @@
-use std::{
-  fmt,
-  ops::{Deref, Neg},
-};
+use std::ops::{Deref, Neg};
 
 use crate::style::{
-  ComputedValue, FromCss, InterpolationContext, ParseResult, ToCss, ValueParser, lerp,
-  parse_number_value, parse_percentage_value,
+  ComputedValue, FromCss, InterpolationContext, ParseResult, ValueParser, impl_computed_fields,
+  lerp, parse_number_value, parse_percentage_value,
 };
 
 /// Represents a percentage value (0.0-1.0) in CSS parsing.
@@ -59,16 +56,12 @@ impl<'i> FromCss<'i> for PercentageNumber {
   const VALID_TOKENS: &'static [&'static str] = &["<number>", "<percentage>"];
 }
 
-impl ToCss for PercentageNumber {
-  fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
-    self.0.to_css(dest)
-  }
-}
+impl_computed_fields!(to_css PercentageNumber);
 
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::style::FromCssStr;
+  use crate::style::{FromCssStr, ToCss};
 
   #[test]
   fn test_parse_percentage_number() {

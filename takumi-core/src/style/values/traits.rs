@@ -617,6 +617,65 @@ macro_rules! impl_length_variant {
 
 pub(crate) use impl_length_variant;
 
+/// Implements forwarding `ComputedValue` and newtype `ToCss` impls without boilerplate.
+macro_rules! impl_computed_fields {
+  ($type:ty => $($field:tt),+ $(,)?) => {
+    impl $crate::style::ComputedValue for $type {
+      fn make_computed(&mut self, sizing: &$crate::style::SizingContext) {
+        $(self.$field.make_computed(sizing);)+
+      }
+
+      fn list_bytes(&self, held: &mut $crate::style::Holds) -> usize {
+        0 $(+ self.$field.list_bytes(held))+
+      }
+    }
+  };
+  (make_only $type:ty => $($field:tt),+ $(,)?) => {
+    impl $crate::style::ComputedValue for $type {
+      fn make_computed(&mut self, sizing: &$crate::style::SizingContext) {
+        $(self.$field.make_computed(sizing);)+
+      }
+    }
+  };
+  (newtype $type:ty $(, list = $strategy:ident)?) => {
+    impl $crate::style::ComputedValue for $type {
+      fn make_computed(&mut self, sizing: &$crate::style::SizingContext) {
+        self.0.make_computed(sizing);
+      }
+
+      fn list_bytes(&self, held: &mut $crate::style::Holds) -> usize {
+        self.0.list_bytes(held)
+      }
+
+      $(const LIST_INTERPOLATION: $crate::style::ListInterpolationStrategy =
+        $crate::style::ListInterpolationStrategy::$strategy;)?
+
+      const IS_DISCRETE: bool = false;
+
+      fn between(
+        from: &Self,
+        to: &Self,
+        at: &$crate::style::InterpolationContext<'_>,
+      ) -> Self {
+        Self(at.between(&from.0, &to.0))
+      }
+    }
+  };
+  (to_css $($type:ty),+ $(,)?) => {
+    $(
+      impl $crate::style::ToCss for $type {
+        fn to_css<W: ::std::fmt::Write>(&self, dest: &mut W) -> ::std::fmt::Result {
+          self.0.to_css(dest)
+        }
+      }
+    )+
+  };
+}
+
+pub(crate) use impl_computed_fields;
+
+impl ComputedValue for i32 {}
+
 macro_rules! impl_list_computed {
   ($($list:ty),+) => {$(
     impl<T: ComputedValue> ComputedValue for $list {

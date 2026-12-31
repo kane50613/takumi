@@ -6,7 +6,7 @@ use cssparser::{BasicParseErrorKind, ParseError as CssParseError, serialize_iden
 
 use crate::style::{
   ComputedValue, FromCss, Holds, InterpolationContext, ParseResult, ToCss, ValueParser,
-  impl_css_enum, lerp,
+  impl_computed_fields, impl_css_enum, lerp,
 };
 
 impl_css_enum! {
@@ -125,11 +125,7 @@ impl<'i> FromCss<'i> for MinLines {
   const VALID_TOKENS: &'static [&'static str] = &["<number>"];
 }
 
-impl ToCss for MinLines {
-  fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
-    self.0.to_css(dest)
-  }
-}
+impl_computed_fields!(to_css MinLines);
 
 impl_css_enum! {
   /// A `box-decoration-break` value, deciding how box decorations paint across
