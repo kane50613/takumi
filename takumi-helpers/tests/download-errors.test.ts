@@ -205,6 +205,7 @@ describe("a failed download names its URL", () => {
       "https:///user:p@ss@example.com/@scope/font.woff2",
       "ht\ttps:/\t/user:p@ss@example.com/@scope/font.woff2",
       "blob:https:user:p@ss@example.com/@scope/font.woff2",
+      "\0\x1f https://user:p@ss@example.com/@scope/font.woff2",
     ]) {
       expect(shownUrl(url)).not.toContain("user:");
       expect(shownUrl(url)).toEndWith("example.com/@scope/font.woff2");

@@ -28,9 +28,9 @@ export type FetchOptions = {
 
 const shownDataUrlLength = 64;
 
-// Schemes and the slashes that open the authority, including inside opaque URLs.
+// Leading spaces and controls, schemes, and the slashes that open the authority, also inside opaque URLs.
 const authorityStart =
-  /^\s*(?:[a-z][a-z\d+.-]*:\s*)*?(?:(?:https?|wss?|ftp):[/\\]*|[/\\]{2}(?![/\\]))/i;
+  /^[^!-\uffff]*(?:[a-z][a-z\d+.-]*:\s*)*?(?:(?:https?|wss?|ftp):[/\\]*|[/\\]{2}(?![/\\]))/i;
 
 /**
  * `url` as an error prints it, without credentials, query, or fragment, and with a `data:` URL cut short.
@@ -43,7 +43,7 @@ export function shownUrl(url: string): string {
   const start = authorityStart.exec(normalized)?.[0];
   const safe = start ? start + normalized.slice(start.length).replace(/^[^/\\]*@/, "") : normalized;
   const shown = safe === normalized ? address : safe;
-  return /^\s*(?:[a-z][a-z\d+.-]*:\s*)*data:/i.test(safe) && shown.length > shownDataUrlLength
+  return /^[^!-\uffff]*(?:[a-z][a-z\d+.-]*:\s*)*data:/i.test(safe) && shown.length > shownDataUrlLength
     ? `${shown.slice(0, shownDataUrlLength)}…`
     : shown;
 }
