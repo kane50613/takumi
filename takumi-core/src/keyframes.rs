@@ -1,6 +1,6 @@
 //! Shared keyframe input parsing used by external bindings.
 
-use cssparser::{ParseError, ParseErrorKind, Parser, Token};
+use cssparser::{ParseError, ParseErrorKind, Parser, Token, match_ignore_ascii_case};
 use serde::{
   Deserialize, Deserializer,
   de::{self, MapAccess, SeqAccess, Visitor},
@@ -198,39 +198,23 @@ fn parse_keyframe_offset<'i, E>(input: &mut Parser<'i>) -> Result<f32, ParseErro
 where
   KeyframePreludeParseError<'i>: Into<E>,
 {
-  if input
-    .try_parse(|parser| parser.expect_ident_matching("from"))
-    .is_ok()
-  {
-    return Ok(0.0);
+  let start = input.position();
+  match input.next() {
+    Ok(Token::Ident(ident)) => match_ignore_ascii_case! { ident.as_ref(),
+      "from" => Ok(0.0),
+      "to" => Ok(1.0),
+      _ => Err(ParseError::custom(KeyframePreludeParseError::InvalidSelector(
+        input.slice_from(start).trim(),
+      ))),
+    },
+    Ok(Token::Percentage { unit_value, .. }) if (0.0..=1.0).contains(unit_value) => Ok(*unit_value),
+    Ok(Token::Percentage { .. }) => Err(ParseError::custom(
+      KeyframePreludeParseError::InvalidPercentage(input.slice_from(start).trim()),
+    )),
+    Ok(_) | Err(_) => Err(ParseError::custom(
+      KeyframePreludeParseError::InvalidSelector(input.slice_from(start).trim()),
+    )),
   }
-
-  if input
-    .try_parse(|parser| parser.expect_ident_matching("to"))
-    .is_ok()
-  {
-    return Ok(1.0);
-  }
-
-  let start_position = input.position();
-  let offset = match input.next() {
-    Ok(Token::Percentage { unit_value, .. }) => *unit_value,
-    Ok(_) | Err(_) => {
-      let part = input.slice_from(start_position).trim();
-      return Err(ParseError::custom(
-        KeyframePreludeParseError::InvalidSelector(part),
-      ));
-    }
-  };
-
-  if !(0.0..=1.0).contains(&offset) {
-    let part = input.slice_from(start_position).trim();
-    return Err(ParseError::custom(
-      KeyframePreludeParseError::InvalidPercentage(part),
-    ));
-  }
-
-  Ok(offset)
 }
 
 fn unsupported_keyframe_selector(selector: &str) -> String {

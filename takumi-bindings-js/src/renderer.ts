@@ -9,6 +9,7 @@ import {
   fetchImagesSettled,
   isBuffer,
   mayUse,
+  shownUrl,
   sourceUrlOf,
   type SharedFamily as RegisteredFamilyLike,
   type SharedFontLoader as FontLoader,
@@ -27,7 +28,7 @@ export type {
 } from "@takumi-rs/helpers/renderer";
 export { resolveSharedImages as resolveImageLoaders } from "@takumi-rs/helpers/renderer";
 import type { ListedFont } from "./prepared";
-import { type WarningOptions, warnFontLoadFailed } from "./warning";
+import { type WarningOptions, warn, warnFontLoadFailed } from "./warning";
 
 /**
  * What a wasm binding returns at once and a native one later.
@@ -285,9 +286,11 @@ export class FontRegistry<TFamily extends RegisteredFamilyLike> {
       return pending.then(() => this.register(loader, lease, allowUrl));
     }
 
+    let byteLength: number | undefined;
     const load = Promise.resolve(extractFontBuffer(loader))
       .then((data) => {
         const view = asView(data);
+        byteLength = view.byteLength;
         const input = isBuffer(loader) ? view : { ...loader, data: view };
 
         return this.fontSources.handOver(key, pinned ? undefined : sourceUrlOf(data), () =>
@@ -295,6 +298,9 @@ export class FontRegistry<TFamily extends RegisteredFamilyLike> {
             ? this.backend.registerFont(input, key)
             : this.backend.cacheFont(input, key, lease),
         );
+      })
+      .catch((error: unknown) => {
+        throw describeFontError(font, error, byteLength);
       })
       .then((families) => {
         if (keeps) {
@@ -335,19 +341,23 @@ export class FontRegistry<TFamily extends RegisteredFamilyLike> {
 
   /** Loads each of `fonts` the backend does not hold under `load`, and returns whether any was loaded. */
   async cache(fonts: FontLoader[], load: FontLoad): Promise<boolean> {
-    const loaders = fonts
-      .map((font) => toLoader(font))
-      .filter((loader) => !this.held(this.keyOf(loader), false, load.lease, load.allowUrl));
+    const entries = fonts
+      .map((font) => ({ font, loader: toLoader(font) }))
+      .filter(({ loader }) => !this.held(this.keyOf(loader), false, load.lease, load.allowUrl));
 
-    await Promise.all(loaders.map((loader) => this.admit(loader, load)));
+    await Promise.all(entries.map(({ font, loader }) => this.admit(font, loader, load)));
 
-    return loaders.length > 0;
+    return entries.length > 0;
   }
 
   /** {@link register} for a render's `fonts` list, adding an optional font that fails to `load` instead of rejecting. */
-  private async admit(loader: Exclude<FontLoader, string>, load: FontLoad): Promise<TFamily[]> {
+  private async admit(
+    font: FontLoader,
+    loader: Exclude<FontLoader, string>,
+    load: FontLoad,
+  ): Promise<TFamily[]> {
     try {
-      return await this.register(loader, load.lease, load.allowUrl);
+      return await this.register(font, load.lease, load.allowUrl);
     } catch (error) {
       if (isBuffer(loader) || !loader.optional) {
         throw error;
@@ -356,11 +366,15 @@ export class FontRegistry<TFamily extends RegisteredFamilyLike> {
       const source = createFontKey(loader);
 
       load.failed.push(this.keyOf(loader));
-      warnFontLoadFailed(
-        typeof source === "string" ? source : `${source.byteLength} bytes`,
-        error,
-        load.onWarning,
-      );
+      if (error instanceof Error && error.message.includes("Unsupported font format (")) {
+        warn(load.onWarning, "font-load-failed", `Failed to load the font: ${error.message}`);
+      } else {
+        warnFontLoadFailed(
+          typeof source === "string" ? source : `${source.byteLength} bytes`,
+          error,
+          load.onWarning,
+        );
+      }
 
       return [];
     }
@@ -438,7 +452,13 @@ export class FontRegistry<TFamily extends RegisteredFamilyLike> {
 
   /** `fonts` as loaders, each URL string downloading with `fetch` as the render's other downloads do. */
   loaders(fonts: FontLoader[], fetch: FetchOptions): Exclude<FontLoader, string>[] {
-    return fonts.map((font) => toLoader(font, fetch));
+    return fonts.map((font) => {
+      const loader = toLoader(font, fetch);
+      if (typeof font === "string") {
+        fontUrlSources.set(loader, font);
+      }
+      return loader;
+    });
   }
 
   /** `fonts` described for a backend's needs pass. None when no font declares a `unicodeRange`. */
@@ -573,8 +593,11 @@ export class FontRegistry<TFamily extends RegisteredFamilyLike> {
   ): Promise<T> {
     return this.leased(async (lease) => {
       const load: FontLoad = { lease, failed: [], onWarning, allowUrl };
-      const loaders = fonts?.map((font) => toLoader(font)) ?? [];
-      const families = await Promise.all(loaders.map((loader) => this.admit(loader, load)));
+      const entries = fonts?.map((font) => ({ font, loader: toLoader(font) })) ?? [];
+      const loaders = entries.map(({ loader }) => loader);
+      const families = await Promise.all(
+        entries.map(({ font, loader }) => this.admit(font, loader, load)),
+      );
       const failed = [...load.failed, ...((await holdFiles?.(lease)) ?? [])];
       const registered =
         fonts && !implicitFamilies
@@ -591,4 +614,27 @@ export class FontRegistry<TFamily extends RegisteredFamilyLike> {
       });
     });
   }
+}
+
+const fontUrlSources = new WeakMap<object, string>();
+
+function isDataUrl(url: string): boolean {
+  try {
+    return new URL(url).protocol === "data:";
+  } catch {
+    return false;
+  }
+}
+
+function describeFontError(font: FontLoader, error: unknown, byteLength?: number): unknown {
+  if (!(error instanceof Error) || !error.message.includes("Unsupported font format")) {
+    return error;
+  }
+  const bytes = `${byteLength ?? (isBuffer(font) ? font.byteLength : 0)} bytes`;
+  const rawUrl = typeof font === "string" ? font : fontUrlSources.get(font);
+  const source = rawUrl ? (isDataUrl(rawUrl) ? `data URL, ${bytes}` : shownUrl(rawUrl)) : bytes;
+  const label =
+    typeof font !== "string" && !isBuffer(font) && font.name ? `${font.name}, ${source}` : source;
+
+  return new Error(`${error.message} (${label})`, { cause: error });
 }

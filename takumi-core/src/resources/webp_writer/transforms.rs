@@ -134,6 +134,7 @@ impl Palette {
 }
 
 /// Puts after each color the one nearest to it, since a file holds the steps between them.
+#[optimize(speed)]
 pub(super) fn order_by_steps(colors: &mut [Pixel]) {
   let mut previous = [0; 4];
 
@@ -147,8 +148,14 @@ pub(super) fn order_by_steps(colors: &mut [Pixel]) {
       (red + green + blue) * 9 + alpha
     };
 
-    if let Some(nearest) = (start..colors.len()).min_by_key(|&index| step(&colors[index])) {
-      colors.swap(start, nearest);
+    // Two passes, since the search for the least step alone takes vectors.
+    let least = colors[start..].iter().map(step).min();
+
+    if let Some(nearest) = colors[start..]
+      .iter()
+      .position(|color| Some(step(color)) == least)
+    {
+      colors.swap(start, start + nearest);
       previous = colors[start];
     }
   }

@@ -174,18 +174,20 @@ impl Hash for AnimationTimingFunction {
   }
 }
 
-/// Supported step positions for CSS stepped easing functions.
-#[derive(Debug, Clone, Copy, PartialEq, Hash)]
-#[non_exhaustive]
-pub enum StepPosition {
-  /// Jumps at the start of each step interval.
-  Start,
-  /// Jumps at the end of each step interval.
-  End,
-  /// Jumps at both ends, giving one more jump than steps.
-  JumpBoth,
-  /// Jumps at neither end, giving one fewer jump than steps.
-  JumpNone,
+impl_css_enum! {
+  /// Supported step positions for CSS stepped easing functions.
+  #[derive(Debug, Clone, Copy, PartialEq, Hash)]
+  #[non_exhaustive]
+  pub enum StepPosition {
+    /// Jumps at the start of each step interval.
+    Start => "start" | "jump-start",
+    /// Jumps at the end of each step interval.
+    End => "end" | "jump-end",
+    /// Jumps at both ends, giving one more jump than steps.
+    JumpBoth => "jump-both",
+    /// Jumps at neither end, giving one fewer jump than steps.
+    JumpNone => "jump-none",
+  }
 }
 
 impl<'i> FromCss<'i> for AnimationTimingFunction {
@@ -398,37 +400,21 @@ impl<'i> FromCss<'i> for Animation {
         continue;
       }
 
-      if let Ok(value) = input.try_parse(AnimationTimingFunction::from_css) {
-        animation.timing_function = value;
-        continue;
+      if let Ok(v) = input.try_parse(AnimationTimingFunction::from_css) {
+        animation.timing_function = v;
+      } else if let Ok(v) = input.try_parse(AnimationIterationCount::from_css) {
+        animation.iteration_count = v;
+      } else if let Ok(v) = input.try_parse(AnimationDirection::from_css) {
+        animation.direction = v;
+      } else if let Ok(v) = input.try_parse(AnimationFillMode::from_css) {
+        animation.fill_mode = v;
+      } else if let Ok(v) = input.try_parse(AnimationPlayState::from_css) {
+        animation.play_state = v;
+      } else if let Ok(v) = input.try_parse(AnimationName::from_css) {
+        animation.name = v;
+      } else {
+        return Err(input.new_error_for_next_token());
       }
-
-      if let Ok(value) = input.try_parse(AnimationIterationCount::from_css) {
-        animation.iteration_count = value;
-        continue;
-      }
-
-      if let Ok(value) = input.try_parse(AnimationDirection::from_css) {
-        animation.direction = value;
-        continue;
-      }
-
-      if let Ok(value) = input.try_parse(AnimationFillMode::from_css) {
-        animation.fill_mode = value;
-        continue;
-      }
-
-      if let Ok(value) = input.try_parse(AnimationPlayState::from_css) {
-        animation.play_state = value;
-        continue;
-      }
-
-      if let Ok(value) = input.try_parse(AnimationName::from_css) {
-        animation.name = value;
-        continue;
-      }
-
-      return Err(input.new_error_for_next_token());
     }
 
     Ok(animation)
@@ -463,37 +449,27 @@ impl_comma_list_from_css!(
   ]
 );
 
+const TIMING_KEYWORDS: [(&str, AnimationTimingFunction); 7] = [
+  ("linear", AnimationTimingFunction::Linear),
+  ("ease", AnimationTimingFunction::Ease),
+  ("ease-in", AnimationTimingFunction::EaseIn),
+  ("ease-out", AnimationTimingFunction::EaseOut),
+  ("ease-in-out", AnimationTimingFunction::EaseInOut),
+  ("step-start", AnimationTimingFunction::StepStart),
+  ("step-end", AnimationTimingFunction::StepEnd),
+];
+
 fn parse_timing_keyword<'i>(input: &mut Parser<'i>) -> ParseResult<'i, AnimationTimingFunction> {
   let token = input.next()?;
   let Token::Ident(ident) = token else {
     return Err(unexpected_token!(AnimationTimingFunction, token));
   };
 
-  match_ignore_ascii_case! {ident,
-    "linear" => Ok(AnimationTimingFunction::Linear),
-    "ease" => Ok(AnimationTimingFunction::Ease),
-    "ease-in" => Ok(AnimationTimingFunction::EaseIn),
-    "ease-out" => Ok(AnimationTimingFunction::EaseOut),
-    "ease-in-out" => Ok(AnimationTimingFunction::EaseInOut),
-    "step-start" => Ok(AnimationTimingFunction::StepStart),
-    "step-end" => Ok(AnimationTimingFunction::StepEnd),
-    _ => Err(unexpected_token!(AnimationTimingFunction, token)),
-  }
-}
-
-fn parse_step_position<'i>(input: &mut Parser<'i>) -> ParseResult<'i, StepPosition> {
-  let token = input.next()?;
-  let Token::Ident(ident) = token else {
-    return Err(unexpected_token!(AnimationTimingFunction, token));
-  };
-
-  match_ignore_ascii_case! {ident,
-    "start" | "jump-start" => Ok(StepPosition::Start),
-    "end" | "jump-end" => Ok(StepPosition::End),
-    "jump-both" => Ok(StepPosition::JumpBoth),
-    "jump-none" => Ok(StepPosition::JumpNone),
-    _ => Err(unexpected_token!(AnimationTimingFunction, token)),
-  }
+  TIMING_KEYWORDS
+    .iter()
+    .find(|(keyword, _)| ident.eq_ignore_ascii_case(keyword))
+    .map(|&(_, timing)| timing)
+    .ok_or_else(|| unexpected_token!(AnimationTimingFunction, token))
 }
 
 fn parse_steps_function<'i>(input: &mut Parser<'i>) -> ParseResult<'i, AnimationTimingFunction> {
@@ -507,7 +483,7 @@ fn parse_steps_function<'i>(input: &mut Parser<'i>) -> ParseResult<'i, Animation
     }
 
     let position = if input.try_parse(Parser::expect_comma).is_ok() {
-      parse_step_position(input)?
+      StepPosition::from_css(input)?
     } else {
       StepPosition::End
     };
@@ -628,27 +604,13 @@ impl ToCss for AnimationTime {
   }
 }
 
-impl ToCss for StepPosition {
-  fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
-    match self {
-      Self::Start => dest.write_str("start"),
-      Self::End => dest.write_str("end"),
-      Self::JumpBoth => dest.write_str("jump-both"),
-      Self::JumpNone => dest.write_str("jump-none"),
-    }
-  }
-}
-
 impl ToCss for AnimationTimingFunction {
   fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
+    if let Some(&(keyword, _)) = TIMING_KEYWORDS.iter().find(|(_, timing)| timing == self) {
+      return dest.write_str(keyword);
+    }
+
     match self {
-      Self::Linear => dest.write_str("linear"),
-      Self::Ease => dest.write_str("ease"),
-      Self::EaseIn => dest.write_str("ease-in"),
-      Self::EaseOut => dest.write_str("ease-out"),
-      Self::EaseInOut => dest.write_str("ease-in-out"),
-      Self::StepStart => dest.write_str("step-start"),
-      Self::StepEnd => dest.write_str("step-end"),
       Self::Steps(count, position) => {
         write!(dest, "steps({count}")?;
         if *position != StepPosition::End {
@@ -659,6 +621,7 @@ impl ToCss for AnimationTimingFunction {
       }
       Self::CubicBezier(x1, y1, x2, y2) => write!(dest, "cubic-bezier({x1}, {y1}, {x2}, {y2})"),
       Self::LinearCurve(curve) => curve.to_css(dest),
+      _ => Ok(()),
     }
   }
 }

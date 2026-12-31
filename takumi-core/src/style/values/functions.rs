@@ -76,15 +76,15 @@ macro_rules! css_functions {
   };
   (@animate) => {};
   (@animate $($variant:ident => $neutral:expr,)+) => {
-    fn list_interpolation_strategy() -> ListInterpolationStrategy {
-      ListInterpolationStrategy::PadToLongestWithNeutral
-    }
+    const LIST_INTERPOLATION: ListInterpolationStrategy = ListInterpolationStrategy::PadToLongestWithNeutral;
     fn neutral_value_like(other: &Self) -> Option<Self> {
       match other {
         $(Self::$variant(value) => ($neutral)(value).map(Self::$variant),)+
         _ => None,
       }
     }
+    const IS_DISCRETE: bool = false;
+
     fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
       match (from, to) {
         $((Self::$variant(a), Self::$variant(b)) => Self::$variant(at.between(a, b)),)+

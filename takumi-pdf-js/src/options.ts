@@ -29,3 +29,11 @@ export const renderOptionNames: OptionNames<RenderOptions> = optionNames<RenderO
   tagged: true,
   uncoveredText: true,
 });
+
+export const pdfOptionHints: Record<string, string> = {
+  page: "Pass `size`, `landscape`, and `margin` at the top level, or set them in a CSS `@page` rule. `pages` is for per-page `header` and `footer` overrides.",
+};
+
+export const measureOptionHints: Record<string, string> = {
+  page: "Pass `size` and `landscape` at the top level, or set them in a CSS `@page` rule.",
+};

@@ -220,50 +220,19 @@ impl PageSelector {
   }
 }
 
-/// A page size keyword, portrait as css-page-3 writes it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum PageSizeName {
-  /// ISO A3.
-  A3,
-  /// ISO A4.
-  A4,
-  /// ISO A5.
-  A5,
-  /// ISO B4.
-  B4,
-  /// ISO B5.
-  B5,
-  /// JIS B4.
-  JisB4,
-  /// JIS B5.
-  JisB5,
-  /// US Ledger.
-  Ledger,
-  /// US Legal.
-  Legal,
-  /// US Letter.
-  Letter,
-}
-
-impl PageSizeName {
-  /// The sheet's portrait size in px.
-  const fn size(self) -> Size<f32> {
-    let (width, height) = match self {
-      Self::A3 => (297.0 * ONE_MM_IN_PX, 420.0 * ONE_MM_IN_PX),
-      Self::A4 => (210.0 * ONE_MM_IN_PX, 297.0 * ONE_MM_IN_PX),
-      Self::A5 => (148.0 * ONE_MM_IN_PX, 210.0 * ONE_MM_IN_PX),
-      Self::B4 => (250.0 * ONE_MM_IN_PX, 353.0 * ONE_MM_IN_PX),
-      Self::B5 => (176.0 * ONE_MM_IN_PX, 250.0 * ONE_MM_IN_PX),
-      Self::JisB4 => (257.0 * ONE_MM_IN_PX, 364.0 * ONE_MM_IN_PX),
-      Self::JisB5 => (182.0 * ONE_MM_IN_PX, 257.0 * ONE_MM_IN_PX),
-      Self::Ledger => (11.0 * ONE_IN_PX, 17.0 * ONE_IN_PX),
-      Self::Legal => (8.5 * ONE_IN_PX, 14.0 * ONE_IN_PX),
-      Self::Letter => (8.5 * ONE_IN_PX, 11.0 * ONE_IN_PX),
-    };
-
-    Size { width, height }
-  }
-}
+/// Portrait sheet sizes in CSS px for css-page-3 size keywords.
+const PAGE_SIZES: [(&str, f32, f32); 10] = [
+  ("a3", 297.0 * ONE_MM_IN_PX, 420.0 * ONE_MM_IN_PX),
+  ("a4", 210.0 * ONE_MM_IN_PX, 297.0 * ONE_MM_IN_PX),
+  ("a5", 148.0 * ONE_MM_IN_PX, 210.0 * ONE_MM_IN_PX),
+  ("b4", 250.0 * ONE_MM_IN_PX, 353.0 * ONE_MM_IN_PX),
+  ("b5", 176.0 * ONE_MM_IN_PX, 250.0 * ONE_MM_IN_PX),
+  ("jis-b4", 257.0 * ONE_MM_IN_PX, 364.0 * ONE_MM_IN_PX),
+  ("jis-b5", 182.0 * ONE_MM_IN_PX, 257.0 * ONE_MM_IN_PX),
+  ("ledger", 11.0 * ONE_IN_PX, 17.0 * ONE_IN_PX),
+  ("legal", 8.5 * ONE_IN_PX, 14.0 * ONE_IN_PX),
+  ("letter", 8.5 * ONE_IN_PX, 11.0 * ONE_IN_PX),
+];
 
 /// The orientation keyword in a `size` value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -277,8 +246,8 @@ enum PageOrientation {
 /// The sheet part of a `size` value.
 #[derive(Debug, Clone, PartialEq)]
 enum PageSheet {
-  /// A keyword such as `A4`.
-  Named(PageSizeName),
+  /// A keyword such as `A4`, in portrait CSS px.
+  Named(Size<f32>),
   /// Explicit lengths; one length names a square.
   Lengths {
     /// The page width.
@@ -303,7 +272,7 @@ impl PageSize {
   pub fn resolve(self, base: Size<f32>, sizing: &SizingContext) -> Size<f32> {
     let Size { width, height } = match self.sheet {
       None => base,
-      Some(PageSheet::Named(name)) => name.size(),
+      Some(PageSheet::Named(size)) => size,
       Some(PageSheet::Lengths { width, height }) => Size {
         width: width.to_px(sizing, 0.0),
         height: height.to_px(sizing, 0.0),
@@ -350,7 +319,11 @@ impl PageSize {
       match orientation {
         Some(orientation) if size.orientation.is_none() => size.orientation = Some(orientation),
         None if size.sheet.is_none() => {
-          size.sheet = Some(PageSheet::Named(page_size_name(&ident)?))
+          let (_, width, height) = PAGE_SIZES
+            .iter()
+            .copied()
+            .find(|(name, ..)| name.eq_ignore_ascii_case(&ident))?;
+          size.sheet = Some(PageSheet::Named(Size { width, height }));
         }
         _ => return None,
       }
@@ -358,22 +331,6 @@ impl PageSize {
 
     (size.sheet.is_some() || size.orientation.is_some()).then_some(size)
   }
-}
-
-fn page_size_name(ident: &str) -> Option<PageSizeName> {
-  Some(match_ignore_ascii_case! { ident,
-    "a3" => PageSizeName::A3,
-    "a4" => PageSizeName::A4,
-    "a5" => PageSizeName::A5,
-    "b4" => PageSizeName::B4,
-    "b5" => PageSizeName::B5,
-    "jis-b4" => PageSizeName::JisB4,
-    "jis-b5" => PageSizeName::JisB5,
-    "ledger" => PageSizeName::Ledger,
-    "legal" => PageSizeName::Legal,
-    "letter" => PageSizeName::Letter,
-    _ => return None,
-  })
 }
 
 /// A length for `size`, which takes no `auto`, no percentage, and no negative value.
@@ -485,92 +442,52 @@ impl PageDeclaration {
   }
 }
 
-/// One of the 16 [page-margin boxes](https://drafts.csswg.org/css-page-3/#margin-boxes), in the
-/// order Blink's `LayoutAllMarginBoxes` paints them: clockwise from the top left corner.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum PageMarginKind {
-  /// `@top-left-corner`
-  TopLeftCorner,
-  /// `@top-left`
-  TopLeft,
-  /// `@top-center`
-  TopCenter,
-  /// `@top-right`
-  TopRight,
-  /// `@top-right-corner`
-  TopRightCorner,
-  /// `@right-top`
-  RightTop,
-  /// `@right-middle`
-  RightMiddle,
-  /// `@right-bottom`
-  RightBottom,
-  /// `@bottom-right-corner`
-  BottomRightCorner,
-  /// `@bottom-right`
-  BottomRight,
-  /// `@bottom-center`
-  BottomCenter,
-  /// `@bottom-left`
-  BottomLeft,
-  /// `@bottom-left-corner`
-  BottomLeftCorner,
-  /// `@left-bottom`
-  LeftBottom,
-  /// `@left-middle`
-  LeftMiddle,
-  /// `@left-top`
-  LeftTop,
+macro_rules! page_margin_kinds {
+  ($($variant:ident => $name:literal,)+) => {
+    /// One of the 16 [page-margin boxes](https://drafts.csswg.org/css-page-3/#margin-boxes), in the
+    /// order Blink's `LayoutAllMarginBoxes` paints them: clockwise from the top left corner.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum PageMarginKind {
+      $(#[doc = concat!("`@", $name, "`")] $variant,)+
+    }
+
+    impl PageMarginKind {
+      /// Every box, in paint order.
+      pub const ALL: [Self; 16] = [$(Self::$variant,)+];
+
+      /// The at-rule that styles the box, without its `@`.
+      pub fn at_rule_name(self) -> &'static str {
+        match self {
+          $(Self::$variant => $name,)+
+        }
+      }
+
+      fn from_at_rule_name(name: &str) -> Option<Self> {
+        Self::ALL
+          .into_iter()
+          .find(|kind| kind.at_rule_name().eq_ignore_ascii_case(name))
+      }
+    }
+  };
 }
 
-impl PageMarginKind {
-  /// Every box, in paint order.
-  pub const ALL: [Self; 16] = [
-    Self::TopLeftCorner,
-    Self::TopLeft,
-    Self::TopCenter,
-    Self::TopRight,
-    Self::TopRightCorner,
-    Self::RightTop,
-    Self::RightMiddle,
-    Self::RightBottom,
-    Self::BottomRightCorner,
-    Self::BottomRight,
-    Self::BottomCenter,
-    Self::BottomLeft,
-    Self::BottomLeftCorner,
-    Self::LeftBottom,
-    Self::LeftMiddle,
-    Self::LeftTop,
-  ];
-
-  /// The at-rule that styles the box, without its `@`.
-  pub fn at_rule_name(self) -> &'static str {
-    match self {
-      Self::TopLeftCorner => "top-left-corner",
-      Self::TopLeft => "top-left",
-      Self::TopCenter => "top-center",
-      Self::TopRight => "top-right",
-      Self::TopRightCorner => "top-right-corner",
-      Self::RightTop => "right-top",
-      Self::RightMiddle => "right-middle",
-      Self::RightBottom => "right-bottom",
-      Self::BottomRightCorner => "bottom-right-corner",
-      Self::BottomRight => "bottom-right",
-      Self::BottomCenter => "bottom-center",
-      Self::BottomLeft => "bottom-left",
-      Self::BottomLeftCorner => "bottom-left-corner",
-      Self::LeftBottom => "left-bottom",
-      Self::LeftMiddle => "left-middle",
-      Self::LeftTop => "left-top",
-    }
-  }
-
-  fn from_at_rule_name(name: &str) -> Option<Self> {
-    Self::ALL
-      .into_iter()
-      .find(|kind| kind.at_rule_name().eq_ignore_ascii_case(name))
-  }
+page_margin_kinds! {
+  TopLeftCorner => "top-left-corner",
+  TopLeft => "top-left",
+  TopCenter => "top-center",
+  TopRight => "top-right",
+  TopRightCorner => "top-right-corner",
+  RightTop => "right-top",
+  RightMiddle => "right-middle",
+  RightBottom => "right-bottom",
+  BottomRightCorner => "bottom-right-corner",
+  BottomRight => "bottom-right",
+  BottomCenter => "bottom-center",
+  BottomLeft => "bottom-left",
+  BottomLeftCorner => "bottom-left-corner",
+  LeftBottom => "left-bottom",
+  LeftMiddle => "left-middle",
+  LeftTop => "left-top",
 }
 
 /// The declarations that style one of a page's boxes, split by `!important`.
@@ -956,6 +873,15 @@ mod tests {
     )
   }
 
+  fn named(key: &str) -> PageSheet {
+    let (_, width, height) = PAGE_SIZES
+      .iter()
+      .copied()
+      .find(|(n, ..)| n.eq_ignore_ascii_case(key))
+      .unwrap();
+    PageSheet::Named(Size { width, height })
+  }
+
   #[test]
   fn a_page_rule_reads_size_and_margin() {
     assert_eq!(
@@ -965,7 +891,7 @@ mod tests {
       ),
       PageDescriptors {
         size: Some(PageSize {
-          sheet: Some(PageSheet::Named(PageSizeName::A4)),
+          sheet: Some(named("a4")),
           orientation: Some(PageOrientation::Landscape),
         }),
         margin: Rect {
@@ -994,10 +920,7 @@ mod tests {
     );
     assert_eq!(
       size("landscape letter").map(|size| (size.sheet, size.orientation)),
-      Some((
-        Some(PageSheet::Named(PageSizeName::Letter)),
-        Some(PageOrientation::Landscape)
-      ))
+      Some((Some(named("letter")), Some(PageOrientation::Landscape)))
     );
     assert_eq!(size("auto"), Some(PageSize::default()));
 
@@ -1076,7 +999,7 @@ mod tests {
     assert_eq!(
       descriptors.size,
       Some(PageSize {
-        sheet: Some(PageSheet::Named(PageSizeName::A5)),
+        sheet: Some(named("a5")),
         orientation: None,
       })
     );

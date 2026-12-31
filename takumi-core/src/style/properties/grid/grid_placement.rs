@@ -87,35 +87,21 @@ fn parse_grid_line_name<'i>(input: &mut Parser<'i>) -> ParseResult<'i, String> {
   Ok(ident.to_string())
 }
 
-/// Blink's `ConsumeIdent<CSSValueID::kSpan>`.
-fn parse_span_keyword<'i>(input: &mut Parser<'i>) -> ParseResult<'i, ()> {
-  input.expect_ident_matching("span")?;
-  Ok(())
-}
-
 impl<'i> FromCss<'i> for GridPlacement {
   /// Blink's `ConsumeGridLine`: `auto | <custom-ident> | [ <integer> && <custom-ident>? ] |
   /// [ span && [ <integer> || <custom-ident> ] ]`.
   fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
-    if input
-      .try_parse(|input| input.expect_ident_matching("auto"))
-      .is_ok()
-    {
+    if input.try_parse(|i| i.expect_ident_matching("auto")).is_ok() {
       return Ok(GridPlacement::auto());
     }
+    let eat_span = |i: &mut Parser<'i>| i.try_parse(|i| i.expect_ident_matching("span")).is_ok();
 
     let (has_span, integer, name) = if let Ok(integer) = input.try_parse(Parser::expect_integer) {
       let name = input.try_parse(parse_grid_line_name).ok();
-
-      (
-        input.try_parse(parse_span_keyword).is_ok(),
-        Some(integer),
-        name,
-      )
-    } else if input.try_parse(parse_span_keyword).is_ok() {
+      (eat_span(input), Some(integer), name)
+    } else if eat_span(input) {
       let integer = input.try_parse(Parser::expect_integer).ok();
       let name = input.try_parse(parse_grid_line_name).ok();
-
       (
         true,
         integer.or_else(|| input.try_parse(Parser::expect_integer).ok()),
@@ -124,8 +110,7 @@ impl<'i> FromCss<'i> for GridPlacement {
     } else {
       let name = parse_grid_line_name(input)?;
       let integer = input.try_parse(Parser::expect_integer).ok();
-      let has_span = input.try_parse(parse_span_keyword).is_ok();
-
+      let has_span = eat_span(input);
       if !has_span && integer.is_none() {
         return Ok(GridPlacement::Named(name));
       }

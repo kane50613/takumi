@@ -126,16 +126,9 @@ impl Node {
       }
     }
     if let Some(width) = self.table_border() {
-      for declaration in [
-        StyleDeclaration::border_top_width,
-        StyleDeclaration::border_right_width,
-        StyleDeclaration::border_bottom_width,
-        StyleDeclaration::border_left_width,
-      ] {
-        push(declaration(LineWidth::Length(Length::Px(width as f32))));
-      }
+      push_border_widths(&mut push, width as f32);
       if width > 0 {
-        push_border_styles(&mut push, BorderStyle::Outset);
+        push_sides(&mut push, BORDER_STYLE_SIDES, BorderStyle::Outset);
       }
     }
   }
@@ -147,15 +140,8 @@ impl Node {
     let mut push = |declaration| style.push(declaration, false);
 
     if self.table_border().is_some_and(|width| width > 0) {
-      for declaration in [
-        StyleDeclaration::border_top_width,
-        StyleDeclaration::border_right_width,
-        StyleDeclaration::border_bottom_width,
-        StyleDeclaration::border_left_width,
-      ] {
-        push(declaration(LineWidth::Length(Length::Px(1.0))));
-      }
-      push_border_styles(&mut push, BorderStyle::Inset);
+      push_border_widths(&mut push, 1.0);
+      push_sides(&mut push, BORDER_STYLE_SIDES, BorderStyle::Inset);
     }
     if let Some(value) = self
       .attribute("cellpadding")
@@ -165,14 +151,16 @@ impl Node {
         .unwrap_or(0)
         .clamp(0, i32::from(u16::MAX));
 
-      for declaration in [
-        StyleDeclaration::padding_top,
-        StyleDeclaration::padding_right,
-        StyleDeclaration::padding_bottom,
-        StyleDeclaration::padding_left,
-      ] {
-        push(declaration(Length::Px(padding as f32)));
-      }
+      push_sides(
+        &mut push,
+        [
+          StyleDeclaration::padding_top,
+          StyleDeclaration::padding_right,
+          StyleDeclaration::padding_bottom,
+          StyleDeclaration::padding_left,
+        ],
+        Length::Px(padding as f32),
+      );
     }
 
     (!style.declarations.is_empty()).then(|| Rc::new(style))
@@ -191,15 +179,34 @@ impl Node {
   }
 }
 
-fn push_border_styles(push: &mut impl FnMut(StyleDeclaration), style: BorderStyle) {
-  for declaration in [
-    StyleDeclaration::border_top_style,
-    StyleDeclaration::border_right_style,
-    StyleDeclaration::border_bottom_style,
-    StyleDeclaration::border_left_style,
-  ] {
-    push(declaration(style));
+const BORDER_STYLE_SIDES: [fn(BorderStyle) -> StyleDeclaration; 4] = [
+  StyleDeclaration::border_top_style,
+  StyleDeclaration::border_right_style,
+  StyleDeclaration::border_bottom_style,
+  StyleDeclaration::border_left_style,
+];
+
+fn push_sides<T: Clone>(
+  push: &mut impl FnMut(StyleDeclaration),
+  declarations: [fn(T) -> StyleDeclaration; 4],
+  value: T,
+) {
+  for declaration in declarations {
+    push(declaration(value.clone()));
   }
+}
+
+fn push_border_widths(push: &mut impl FnMut(StyleDeclaration), width: f32) {
+  push_sides(
+    push,
+    [
+      StyleDeclaration::border_top_width,
+      StyleDeclaration::border_right_width,
+      StyleDeclaration::border_bottom_width,
+      StyleDeclaration::border_left_width,
+    ],
+    LineWidth::Length(Length::Px(width)),
+  );
 }
 
 /// The `vertical-align` a `valign` on a part of a table names.

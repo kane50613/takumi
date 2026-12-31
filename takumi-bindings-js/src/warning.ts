@@ -63,6 +63,7 @@ export function warnUnknownOptions(
   caller: string,
   options: WarningOptions | undefined,
   known: Record<string, true>,
+  hints?: Record<string, string>,
 ): void {
   for (const [name, value] of Object.entries(options ?? {})) {
     const key = `${caller} ${name}`;
@@ -79,8 +80,11 @@ export function warnUnknownOptions(
       warnedOptions.add(key);
     }
 
-    const near = Object.keys(known).find((candidate) => isNear(name, candidate));
-    const hint = near ? ` Did you mean \`${near}\`?` : "";
+    const custom = hints && Object.hasOwn(hints, name) ? hints[name] : undefined;
+    const near = custom
+      ? undefined
+      : Object.keys(known).find((candidate) => isNear(name, candidate));
+    const hint = custom ? ` ${custom}` : near ? ` Did you mean \`${near}\`?` : "";
 
     warn(
       options?.onWarning,

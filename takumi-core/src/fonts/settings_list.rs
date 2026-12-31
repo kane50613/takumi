@@ -28,17 +28,16 @@ impl Setting for Variation {
   }
 }
 
-impl Setting for Feature {
-  fn hash_setting(&self, hasher: &mut ContentHasher) {
-    self.hash(hasher);
-  }
+macro_rules! impl_hash_setting {
+  ($($ty:ty),*) => {
+    $(impl Setting for $ty {
+      fn hash_setting(&self, hasher: &mut ContentHasher) {
+        self.hash(hasher);
+      }
+    })*
+  };
 }
-
-impl Setting for Tag {
-  fn hash_setting(&self, hasher: &mut ContentHasher) {
-    self.hash(hasher);
-  }
-}
+impl_hash_setting!(Feature, Tag);
 
 impl<T: Setting> FromIterator<T> for SettingsList<T> {
   fn from_iter<I: IntoIterator<Item = T>>(settings: I) -> Self {

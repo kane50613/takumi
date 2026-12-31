@@ -5,7 +5,7 @@ use std::fmt::Display;
 use js_sys::{Error, Object, Uint8Array};
 use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 use serde_wasm_bindgen::{Deserializer as JsDeserializer, from_value, preserve, to_value};
-use takumi_core::{diagnostics::Warnings, layout::node::Node, resources::cache::Cache};
+use takumi_core::{Fonts, diagnostics::Warnings, layout::node::Node, resources::cache::Cache};
 use wasm_bindgen::prelude::*;
 
 use super::{Band, Document, PdfRenderOptions};
@@ -76,16 +76,26 @@ pub struct PdfCall<'r> {
 }
 
 impl PdfCall<'_> {
-  /// The document as PDF bytes.
-  pub fn render(&self, node: JsValue, options: Option<JsValue>) -> Result<Vec<u8>, Error> {
+  fn with_document<T>(
+    &self,
+    node: JsValue,
+    options: Option<JsValue>,
+    run: impl FnOnce(Document<BandInput>, &Fonts) -> Result<T, Error>,
+  ) -> Result<T, Error> {
     Reporter::from_options(options.as_ref()).run(|warnings| {
       let options: PdfRenderOptions<_> = read_options(options)?;
       let fonts = self.fonts.for_render(&options.font_scope);
+      run(
+        self.read_document(node, options, Pass::Render, warnings)?,
+        &fonts,
+      )
+    })
+  }
 
-      self
-        .read_document(node, options, Pass::Render, warnings)?
-        .render(&fonts, self.cache)
-        .map_err(map_error)
+  /// The document as PDF bytes.
+  pub fn render(&self, node: JsValue, options: Option<JsValue>) -> Result<Vec<u8>, Error> {
+    self.with_document(node, options, |doc, fonts| {
+      doc.render(fonts, self.cache).map_err(map_error)
     })
   }
 
@@ -95,13 +105,8 @@ impl PdfCall<'_> {
     node: JsValue,
     options: Option<JsValue>,
   ) -> Result<PdfOutputType, Error> {
-    Reporter::from_options(options.as_ref()).run(|warnings| {
-      let options: PdfRenderOptions<_> = read_options(options)?;
-      let fonts = self.fonts.for_render(&options.font_scope);
-      let rendered = self
-        .read_document(node, options, Pass::Render, warnings)?
-        .render_document(&fonts, self.cache)
-        .map_err(map_error)?;
+    self.with_document(node, options, |doc, fonts| {
+      let rendered = doc.render_document(fonts, self.cache).map_err(map_error)?;
       let output: PdfOutputType = Object::new().unchecked_into();
 
       output.set_data(Uint8Array::from(rendered.bytes.as_slice()));
@@ -117,18 +122,12 @@ impl PdfCall<'_> {
     node: JsValue,
     options: Option<JsValue>,
   ) -> Result<MeasuredSizeType, Error> {
-    Reporter::from_options(options.as_ref()).run(|warnings| {
-      let options: PdfRenderOptions<_> = read_options(options)?;
-      let fonts = self.fonts.for_render(&options.font_scope);
-      let measured = self
-        .read_document(node, options, Pass::Render, warnings)?
-        .measure(&fonts, self.cache)
-        .map_err(map_error)?;
+    self.with_document(node, options, |doc, fonts| {
+      let measured = doc.measure(fonts, self.cache).map_err(map_error)?;
       let size = MeasuredSizeOutput {
         width: measured.width,
         height: measured.height,
       };
-
       Ok(to_value(&size).map_err(map_error)?.unchecked_into())
     })
   }

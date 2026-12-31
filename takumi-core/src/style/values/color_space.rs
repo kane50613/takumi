@@ -189,23 +189,17 @@ pub(crate) fn xyz_d50_to_rgb(space: ColorSpace, xyz: [f32; 3]) -> [f32; 3] {
   };
   let linear = if gamut == Matrix3x3::XYZ {
     xyz
-  } else {
-    let Some(inverse) = gamut.invert() else {
-      return xyz;
-    };
-
+  } else if let Some(inverse) = gamut.invert() {
     inverse.apply(xyz)
+  } else {
+    return xyz;
   };
-
   if transfer_fn == TransferFunction::LINEAR {
     return linear;
   }
-
-  let Some(inverse) = transfer_fn.invert_exact() else {
-    return linear;
-  };
-
-  linear.map(|value| inverse.eval_exact(value))
+  transfer_fn
+    .invert_exact()
+    .map_or(linear, |inv| linear.map(|v| inv.eval_exact(v)))
 }
 
 /// Blink's `Color::ToSRGB` for `srgb-linear`, which keeps skcms's approximate curve for its SVG
@@ -325,22 +319,14 @@ pub(crate) fn hsl_to_srgb([h, s, l]: [f32; 3]) -> [f32; 3] {
 }
 
 /// `gfx::SRGBToHSL`.
-pub(crate) fn srgb_to_hsl([r, g, b]: [f32; 3]) -> [f32; 3] {
-  let min = r.min(g).min(b);
-  let max = r.max(g).max(b);
+pub(crate) fn srgb_to_hsl(rgb: [f32; 3]) -> [f32; 3] {
+  let (min, max, mut hue) = srgb_min_max_hue(rgb);
   let lightness = (min + max) / 2.0;
-  let d = max - min;
-  let mut hue = 0.0;
-  let mut saturation = 0.0;
-
-  if d != 0.0 {
-    saturation = if lightness == 0.0 || lightness == 1.0 {
-      0.0
-    } else {
-      (max - lightness) / lightness.min(1.0 - lightness)
-    };
-    hue = srgb_hue_sextant([r, g, b], max, d) * 60.0;
-  }
+  let mut saturation = if max == min || lightness == 0.0 || lightness == 1.0 {
+    0.0
+  } else {
+    (max - lightness) / lightness.min(1.0 - lightness)
+  };
   if saturation < 0.0 {
     hue += 180.0;
     saturation = saturation.abs();
@@ -348,7 +334,6 @@ pub(crate) fn srgb_to_hsl([r, g, b]: [f32; 3]) -> [f32; 3] {
   if hue >= 360.0 {
     hue -= 360.0;
   }
-
   [hue, saturation, lightness]
 }
 
@@ -357,35 +342,32 @@ pub(crate) fn hwb_to_srgb([h, w, b]: [f32; 3]) -> [f32; 3] {
   if w + b >= 1.0 {
     return [w / (w + b); 3];
   }
-
   hsl_to_srgb([h, 1.0, 0.5]).map(|channel| channel + (w - (w + b) * channel))
 }
 
 /// `gfx::SRGBToHWB`.
-pub(crate) fn srgb_to_hwb([r, g, b]: [f32; 3]) -> [f32; 3] {
-  let min = r.min(g).min(b);
-  let max = r.max(g).max(b);
-  let d = max - min;
-  let mut hue = if d != 0.0 {
-    srgb_hue_sextant([r, g, b], max, d) * 60.0
-  } else {
-    0.0
-  };
-
+pub(crate) fn srgb_to_hwb(rgb: [f32; 3]) -> [f32; 3] {
+  let (min, max, mut hue) = srgb_min_max_hue(rgb);
   if hue >= 360.0 {
     hue -= 360.0;
   }
-
   [hue, min, 1.0 - max]
 }
 
-/// The hue of `SRGBToHSL` and `SRGBToHue` in sixths of a turn.
-fn srgb_hue_sextant([r, g, b]: [f32; 3], max: f32, d: f32) -> f32 {
-  if max == r {
-    (g - b) / d + if g < b { 6.0 } else { 0.0 }
-  } else if max == g {
-    (b - r) / d + 2.0
+fn srgb_min_max_hue([r, g, b]: [f32; 3]) -> (f32, f32, f32) {
+  let (min, max) = (r.min(g).min(b), r.max(g).max(b));
+  let d = max - min;
+  let hue = if d == 0.0 {
+    0.0
   } else {
-    (r - g) / d + 4.0
-  }
+    let sextant = if max == r {
+      (g - b) / d + if g < b { 6.0 } else { 0.0 }
+    } else if max == g {
+      (b - r) / d + 2.0
+    } else {
+      (r - g) / d + 4.0
+    };
+    sextant * 60.0
+  };
+  (min, max, hue)
 }

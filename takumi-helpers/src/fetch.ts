@@ -29,28 +29,26 @@ export type FetchOptions = {
 const shownDataUrlLength = 64;
 
 /**
- * `url` as an error prints it, without credentials and with a `data:` URL cut short.
+ * `url` as an error prints it, without credentials, query, or fragment, and with a `data:` URL cut short.
  *
  * @internal
  */
 export function shownUrl(url: string): string {
-  if (/^\s*data:/i.test(url) && url.length > shownDataUrlLength) {
-    return `${url.slice(0, shownDataUrlLength)}…`;
-  }
-
   try {
     const parsed = new URL(url);
 
-    if (parsed.username || parsed.password) {
-      parsed.username = parsed.password = "";
-
-      return parsed.href;
+    if (parsed.protocol === "data:") {
+      return url.length > shownDataUrlLength ? `${url.slice(0, shownDataUrlLength)}…` : url;
     }
-  } catch {
-    return url.replace(/^([^/\\?#]*[/\\]{2})[^/\\?#]*@/, "$1");
-  }
 
-  return url;
+    if (parsed.username || parsed.password || parsed.search || parsed.hash) {
+      parsed.username = parsed.password = parsed.search = parsed.hash = "";
+    }
+
+    return parsed.href;
+  } catch {
+    return url.replace(/[?#].*$/s, "").replace(/^([^/\\]*[/\\]{2})[^/\\]*@/, "$1");
+  }
 }
 
 /**

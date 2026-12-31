@@ -4,7 +4,7 @@ use cssparser::match_ignore_ascii_case;
 
 use crate::style::{
   ComputedValue, FromCss, ListInterpolationStrategy, ParseResult, ToCss, ValueParser,
-  impl_css_enum, parse_comma_list,
+  impl_comma_list_from_css, impl_css_enum,
 };
 
 impl_css_enum! {
@@ -28,9 +28,7 @@ impl_css_enum! {
 pub struct BackgroundRepeat(pub BackgroundRepeatStyle, pub BackgroundRepeatStyle);
 
 impl ComputedValue for BackgroundRepeat {
-  fn list_interpolation_strategy() -> ListInterpolationStrategy {
-    ListInterpolationStrategy::RepeatToLcm
-  }
+  const LIST_INTERPOLATION: ListInterpolationStrategy = ListInterpolationStrategy::RepeatToLcm;
 }
 
 impl BackgroundRepeat {
@@ -83,13 +81,7 @@ impl<'i> FromCss<'i> for BackgroundRepeat {
 /// An ordered list of [`BackgroundRepeat`] values.
 pub type BackgroundRepeats = Box<[BackgroundRepeat]>;
 
-impl<'i> FromCss<'i> for BackgroundRepeats {
-  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
-    parse_comma_list(input, |input| BackgroundRepeat::from_css(input))
-  }
-
-  const VALID_TOKENS: &'static [&'static str] = BackgroundRepeat::VALID_TOKENS;
-}
+impl_comma_list_from_css!(BackgroundRepeats, BackgroundRepeat);
 
 impl ToCss for BackgroundRepeat {
   fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { fetchOk, type FetchLike } from "../src/fetch";
+import { fetchOk, shownUrl, type FetchLike } from "../src/fetch";
 import { fetchImages } from "../src/fetch/images";
 import { fontFromUrl, googleFonts } from "../src/fonts";
 
@@ -171,5 +171,16 @@ describe("a failed download names its URL", () => {
 
     expect(error).toBeInstanceOf(TypeError);
     expect(error.message).toEndWith(` fetching ${url}`);
+  });
+
+  test("strips query, fragment, and credentials from relative and scheme-relative URLs", () => {
+    expect(shownUrl("/font.woff2?sig=TOPSECRET#frag")).toBe("/font.woff2");
+    expect(shownUrl("fonts/font.woff2?sig=TOPSECRET#frag")).toBe("fonts/font.woff2");
+    expect(shownUrl("//example.com/font.woff2?sig=TOPSECRET#frag")).toBe(
+      "//example.com/font.woff2",
+    );
+    expect(shownUrl("//user:p@ss@example.com/font.woff2?sig=TOPSECRET#frag")).toBe(
+      "//example.com/font.woff2",
+    );
   });
 });

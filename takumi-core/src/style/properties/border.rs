@@ -2,7 +2,7 @@ use std::{array, borrow::Cow, fmt};
 
 use crate::style::{
   ColorInput, ComputedValue, CssExpectedMessage, FromCss, InterpolationContext, Length,
-  ParseResult, Sides, SizingContext, SpacePair, ToCss, ValueParser, impl_css_enum,
+  ParseResult, Sides, SpacePair, ToCss, ValueParser, impl_computed_fields, impl_css_enum,
   impl_length_variant,
 };
 
@@ -41,14 +41,22 @@ impl From<LineWidthKeyword> for Length {
   }
 }
 
-/// A `<line-width>`: `thin`, `medium`, `thick`, or a `<length>`.
-#[derive(Debug, Clone, PartialEq)]
-#[non_exhaustive]
-pub enum LineWidth {
-  /// A `thin | medium | thick` keyword.
-  Keyword(LineWidthKeyword),
-  /// An explicit length.
-  Length(Length),
+impl_css_enum! {
+  /// A `<line-width>`: `thin`, `medium`, `thick`, or a `<length>`.
+  #[derive(Debug, Clone, PartialEq)]
+  #[non_exhaustive]
+  pub enum LineWidth {
+    ;
+    [/// A `thin | medium | thick` keyword.
+    Keyword(LineWidthKeyword)]
+    /// An explicit length.
+    Length(Length) => &["<length>"],
+  }
+  {
+    fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
+      Self::Length(at.between(&*from.length(), &*to.length()))
+    }
+  }
 }
 
 impl Default for LineWidth {
@@ -72,18 +80,6 @@ impl From<LineWidth> for Length {
   }
 }
 
-impl<'i> FromCss<'i> for LineWidth {
-  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
-    if let Ok(keyword) = input.try_parse(LineWidthKeyword::from_css) {
-      return Ok(Self::Keyword(keyword));
-    }
-
-    Ok(Self::Length(Length::from_css_in(input)?))
-  }
-
-  const VALID_TOKENS: &'static [&'static str] = &["thin", "medium", "thick", "<length>"];
-}
-
 impl LineWidth {
   fn length(&self) -> Cow<'_, Length> {
     match self {
@@ -94,30 +90,11 @@ impl LineWidth {
 
   /// The used width in device pixels, snapped as a border width.
   pub(crate) fn to_used_px(&self, zoom: f32) -> f32 {
-    match self {
-      Self::Keyword(keyword) => Length::from(*keyword).to_border_px(zoom, 0.0),
-      Self::Length(length) => length.to_border_px(zoom, 0.0),
-    }
+    self.length().to_border_px(zoom, 0.0)
   }
 }
 
 impl_length_variant!(NonNegative for LineWidth);
-impl ComputedValue for LineWidth {
-  impl_length_variant!(make_computed);
-
-  fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
-    Self::Length(at.between(&*from.length(), &*to.length()))
-  }
-}
-
-impl ToCss for LineWidth {
-  fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
-    match self {
-      Self::Keyword(keyword) => keyword.to_css(dest),
-      Self::Length(length) => length.to_css(dest),
-    }
-  }
-}
 
 /// Parsed `border` value.
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -140,11 +117,7 @@ crate::style::values::grammar::css_value! {
   }
 }
 
-impl ComputedValue for Border {
-  fn make_computed(&mut self, sizing: &SizingContext) {
-    self.width.make_computed(sizing);
-  }
-}
+impl_computed_fields!(make_only Border => width);
 
 /// The `border-radius` property, each corner with its own horizontal and vertical radius.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -158,15 +131,7 @@ impl From<f32> for BorderRadius {
   }
 }
 
-impl ComputedValue for BorderRadius {
-  fn make_computed(&mut self, sizing: &SizingContext) {
-    self.0.make_computed(sizing);
-  }
-
-  fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
-    Self(at.between(&from.0, &to.0))
-  }
-}
+impl_computed_fields!(newtype BorderRadius);
 
 impl<'i> FromCss<'i> for BorderRadius {
   fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {

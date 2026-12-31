@@ -689,6 +689,19 @@ fn shader_of<'t, 'o>(
       },
       stops,
     ),
+    SvgOpPaint::Sweep {
+      center,
+      start_angle,
+      end_angle,
+      gradient: stops,
+    } => gradient(
+      GradientShape::Sweep {
+        center: *center,
+        start_angle: *start_angle,
+        end_angle: *end_angle,
+      },
+      stops,
+    ),
     SvgOpPaint::Pattern {
       ops,
       transform: pattern_transform,

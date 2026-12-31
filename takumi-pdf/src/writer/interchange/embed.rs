@@ -4,7 +4,6 @@ use pdf_writer::{Filter, Finish, Name, Ref, Str, TextStr};
 
 use crate::writer::{
   configure::ValidationError, interchange::metadata::pdf_date, serialize::SerializeContext,
-  util::NameExt,
 };
 
 /// An error while embedding the file.
@@ -47,7 +46,7 @@ impl crate::Attachment {
     }
 
     if let Some(mime_type) = &self.mime_type {
-      embedded_file_stream.subtype(mime_type.to_pdf_name());
+      embedded_file_stream.subtype(Name(mime_type.as_bytes()));
     } else {
       sc.register_validation_error(ValidationError::EmbeddedFile(EmbedError::MissingMimeType));
     }
@@ -95,24 +94,16 @@ impl crate::Attachment {
   }
 }
 fn valid_mime_type(mime_type: &str) -> bool {
-  let parts: Vec<&str> = mime_type.split('/').collect();
-  if parts.len() != 2 {
+  let Some((type_part, subtype_part)) = mime_type.split_once('/') else {
     return false;
-  }
-
-  let (type_part, subtype_part) = (parts[0], parts[1]);
-
-  valid_mime_part(type_part) && valid_mime_part(subtype_part)
-}
-
-fn valid_mime_part(part: &str) -> bool {
-  if part.is_empty() {
-    return false;
-  }
-
-  part
-    .chars()
-    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '+' || c == '.')
+  };
+  let valid = |part: &str| {
+    !part.is_empty()
+      && part
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'+' | b'.'))
+  };
+  valid(type_part) && valid(subtype_part)
 }
 
 #[cfg(test)]

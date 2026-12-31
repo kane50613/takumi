@@ -4,7 +4,8 @@ use cssparser::{Token, match_ignore_ascii_case};
 
 use crate::style::{
   ComputedValue, FromCss, Holds, InterpolationContext, Length, ListInterpolationStrategy,
-  ParseResult, SizingContext, ToCss, ValueParser, discrete, parse_comma_list, unexpected_token,
+  ParseResult, SizingContext, ToCss, ValueParser, discrete, impl_comma_list_from_css,
+  unexpected_token,
 };
 
 /// Parsed `background-size` for one layer.
@@ -74,9 +75,9 @@ impl ComputedValue for BackgroundSize {
     }
   }
 
-  fn list_interpolation_strategy() -> ListInterpolationStrategy {
-    ListInterpolationStrategy::RepeatToLcm
-  }
+  const LIST_INTERPOLATION: ListInterpolationStrategy = ListInterpolationStrategy::RepeatToLcm;
+
+  const IS_DISCRETE: bool = false;
 
   fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
     match (from, to) {
@@ -101,13 +102,7 @@ impl ComputedValue for BackgroundSize {
 /// An ordered list of [`BackgroundSize`] values.
 pub type BackgroundSizes = Box<[BackgroundSize]>;
 
-impl<'i> FromCss<'i> for BackgroundSizes {
-  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
-    parse_comma_list(input, BackgroundSize::from_css_in)
-  }
-
-  const VALID_TOKENS: &'static [&'static str] = BackgroundSize::VALID_TOKENS;
-}
+impl_comma_list_from_css!(BackgroundSizes, BackgroundSize);
 
 impl ToCss for BackgroundSize {
   fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {

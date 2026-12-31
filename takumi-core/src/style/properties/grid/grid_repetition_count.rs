@@ -1,77 +1,46 @@
 use std::fmt;
 
-use cssparser::{ParseError as CssParseError, Parser, Token};
+use cssparser::{ParseError as CssParseError, Parser};
 
 use crate::style::{
-  FromCss, ParseResult, ToCss, ValueParser, parse_integer_value, unexpected_token,
+  ComputedValue, FromCss, ParseResult, ToCss, ValueParser, impl_css_enum, parse_integer_value,
 };
 
-/// Represents grid track repetition keywords
-#[derive(Debug, Clone, Copy, PartialEq)]
-#[non_exhaustive]
-pub enum GridRepetitionKeyword {
-  /// Automatically fills the available space with as many tracks as possible
-  AutoFill,
-  /// Automatically fits as many tracks as possible while maintaining minimum size
-  AutoFit,
-}
-
-/// Represents a grid track repetition pattern
-#[derive(Debug, Clone, Copy, PartialEq)]
-#[non_exhaustive]
-pub enum GridRepetitionCount {
-  /// Keywords for auto-fill and auto-fit
-  Keyword(GridRepetitionKeyword),
-  /// Specifies an exact number of track repetitions, at least 1
-  Count(u32),
-}
-
-impl GridRepetitionCount {}
-
-impl<'i> FromCss<'i> for GridRepetitionCount {
-  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
-    if let Ok(ident) = input.try_parse(Parser::expect_ident_cloned) {
-      if ident.eq_ignore_ascii_case("auto-fill") {
-        return Ok(GridRepetitionCount::Keyword(
-          GridRepetitionKeyword::AutoFill,
-        ));
-      }
-      if ident.eq_ignore_ascii_case("auto-fit") {
-        return Ok(GridRepetitionCount::Keyword(GridRepetitionKeyword::AutoFit));
-      }
-      return Err(unexpected_token!(&Token::Ident(ident)));
-    }
-
-    // Blink's `ConsumePositiveInteger`: an integer of at least 1, or a math function rounded to
-    // an integer and clamped to at least 1, as `ComputeInteger` clamps it to `kPositiveInteger`.
-    let count = match input.try_parse(Parser::expect_integer) {
-      Ok(count) if count < 1 => return Err(CssParseError::unexpected_token()),
-      Ok(count) => count,
-      Err(_) => parse_integer_value(input)?.max(1),
-    };
-
-    Ok(GridRepetitionCount::Count(count.unsigned_abs()))
-  }
-
-  const VALID_TOKENS: &'static [&'static str] = &["auto-fill", "auto-fit", "<integer>"];
-}
-
-impl ToCss for GridRepetitionKeyword {
-  fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
-    match self {
-      Self::AutoFill => dest.write_str("auto-fill"),
-      Self::AutoFit => dest.write_str("auto-fit"),
-    }
+impl_css_enum! {
+  /// Represents grid track repetition keywords
+  #[derive(Debug, Clone, Copy, PartialEq)]
+  #[non_exhaustive]
+  pub enum GridRepetitionKeyword {
+    /// Automatically fills the available space with as many tracks as possible
+    AutoFill => "auto-fill",
+    /// Automatically fits as many tracks as possible while maintaining minimum size
+    AutoFit => "auto-fit",
   }
 }
 
-impl ToCss for GridRepetitionCount {
-  fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
-    match self {
-      Self::Keyword(kw) => kw.to_css(dest),
-      Self::Count(c) => write!(dest, "{c}"),
-    }
+impl_css_enum! {
+  /// Represents a grid track repetition pattern
+  #[derive(Debug, Clone, Copy, PartialEq)]
+  #[non_exhaustive]
+  pub enum GridRepetitionCount {
+    ;
+    [/// Keywords for auto-fill and auto-fit
+    Keyword(GridRepetitionKeyword)]
+    /// Specifies an exact number of track repetitions, at least 1
+    Count(u32) => &["<integer>"], parse_positive_integer,
   }
+  discrete
+}
+
+fn parse_positive_integer<'i>(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, u32> {
+  // Blink's `ConsumePositiveInteger`: an integer of at least 1, or a math function rounded to
+  // an integer and clamped to at least 1, as `ComputeInteger` clamps it to `kPositiveInteger`.
+  let count = match input.try_parse(Parser::expect_integer) {
+    Ok(count) if count < 1 => return Err(CssParseError::unexpected_token()),
+    Ok(count) => count,
+    Err(_) => parse_integer_value(input)?.max(1),
+  };
+  Ok(count.unsigned_abs())
 }
 
 #[cfg(test)]

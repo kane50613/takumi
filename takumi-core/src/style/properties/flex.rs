@@ -5,8 +5,8 @@ use cssparser::{
 };
 
 use crate::style::{
-  ComputedValue, FromCss, Length, NonNegative, ParseResult, Size, SizingContext, ToCss, ValueError,
-  ValueParser, impl_css_enum, merge_token_lists, merged_token_len, unexpected_token,
+  ComputedValue, FromCss, Length, NonNegative, ParseResult, Size, ToCss, ValueError, ValueParser,
+  impl_computed_fields, impl_css_enum, merge_token_lists, merged_token_len, unexpected_token,
 };
 
 crate::style::impl_css_enum! {
@@ -298,11 +298,7 @@ const FLEX_TOKEN_LISTS: &[&[&str]] = &[&["none", "auto", "<number>"], FlexBasis:
 
 const FLEX_TOKENS: [&str; merged_token_len(FLEX_TOKEN_LISTS)] = merge_token_lists(FLEX_TOKEN_LISTS);
 
-impl ComputedValue for Flex {
-  fn make_computed(&mut self, sizing: &SizingContext) {
-    self.basis.make_computed(sizing);
-  }
-}
+impl_computed_fields!(make_only Flex => basis);
 
 impl_css_enum! {
   /// The `flex-direction` property.

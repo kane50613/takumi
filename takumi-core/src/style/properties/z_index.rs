@@ -1,15 +1,21 @@
 use std::fmt;
 
-use crate::style::{ComputedValue, FromCss, ParseResult, ToCss, ValueParser, parse_integer_value};
+use crate::style::{
+  ComputedValue, FromCss, ParseResult, ToCss, impl_css_enum, parse_integer_value,
+};
 
-/// Represents the CSS `z-index` value for stacking order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum ZIndex {
-  /// Uses the default stacking level.
-  #[default]
-  Auto,
-  /// Uses an explicit stacking level.
-  Integer(i32),
+impl_css_enum! {
+  /// Represents the CSS `z-index` value for stacking order.
+  #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+  pub enum ZIndex {
+    /// Uses the default stacking level.
+    #[default]
+    Auto => "auto",
+    ;
+    /// Uses an explicit stacking level.
+    Integer(i32) => &["<integer>"], parse_integer_value,
+  }
+  discrete
 }
 
 impl ZIndex {
@@ -18,29 +24,6 @@ impl ZIndex {
     match self {
       Self::Auto => 0,
       Self::Integer(value) => value,
-    }
-  }
-}
-
-impl ComputedValue for ZIndex {}
-impl<'i> FromCss<'i> for ZIndex {
-  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
-    if let Ok(value) = input.try_parse(parse_integer_value) {
-      return Ok(Self::Integer(value));
-    }
-
-    input.expect_ident_matching("auto")?;
-    Ok(Self::Auto)
-  }
-
-  const VALID_TOKENS: &'static [&'static str] = &["auto", "<integer>"];
-}
-
-impl ToCss for ZIndex {
-  fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
-    match self {
-      Self::Auto => dest.write_str("auto"),
-      Self::Integer(i) => write!(dest, "{i}"),
     }
   }
 }

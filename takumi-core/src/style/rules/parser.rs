@@ -206,6 +206,8 @@ pub(super) struct NestedStyleRuleParser<'a> {
   pub(super) context: NestingContext<'a>,
   /// Whether the body takes declarations as well as rules.
   pub(super) declarations: bool,
+  /// Whether the body is a `@theme` block, which allows only declarations and `@keyframes`.
+  pub(super) theme: bool,
 }
 
 impl<'i> DeclarationParser<'i> for NestedStyleRuleParser<'_> {
@@ -231,6 +233,11 @@ impl<'i> QualifiedRuleParser<'i> for NestedStyleRuleParser<'_> {
     &mut self,
     input: &mut Parser<'i>,
   ) -> Result<Self::Prelude, ParseError<Self::Error>> {
+    if self.theme {
+      return Err(ParseError::custom(
+        StyleSheetParseErrorKind::UnsupportedNestedAtRule,
+      ));
+    }
     let relative = if self.parent_selectors.is_none() || self.context.scope_body {
       ParseRelative::ForScope
     } else {
@@ -270,7 +277,9 @@ impl<'i> AtRuleParser<'i> for NestedStyleRuleParser<'_> {
     name: CowRcStr<'i>,
     input: &mut Parser<'i>,
   ) -> Result<Self::Prelude, ParseError<Self::Error>> {
-    let relative = if self.parent_selectors.is_some() {
+    let relative = if self.theme {
+      ParseRelative::No
+    } else if self.parent_selectors.is_some() {
       ParseRelative::ForNesting
     } else {
       self.context.relative()
@@ -284,6 +293,17 @@ impl<'i> AtRuleParser<'i> for NestedStyleRuleParser<'_> {
     _location: &ParserState,
     input: &mut Parser<'i>,
   ) -> Result<Self::AtRule, ParseError<Self::Error>> {
+    if self.theme {
+      return match prelude {
+        AtRulePrelude::Keyframes(name) => self
+          .context
+          .parse_keyframes_block(name, input)
+          .map(StyleRuleBodyItem::Rules),
+        _ => Err(ParseError::custom(
+          StyleSheetParseErrorKind::UnsupportedNestedAtRule,
+        )),
+      };
+    }
     self
       .context
       .parse_at_rule_block(self.parent_selectors, prelude, input)
@@ -295,6 +315,9 @@ impl<'i> AtRuleParser<'i> for NestedStyleRuleParser<'_> {
     prelude: Self::Prelude,
     start: &ParserState,
   ) -> Result<Self::AtRule, ()> {
+    if self.theme {
+      return Err(());
+    }
     let Some(parent) = self.parent_selectors else {
       return self
         .context
@@ -327,7 +350,7 @@ impl<'i> RuleBodyItemParser<'i, StyleRuleBodyItem, StyleSheetParseError>
   for NestedStyleRuleParser<'_>
 {
   fn parse_qualified(&self) -> bool {
-    true
+    !self.theme
   }
 
   fn parse_declarations(&self) -> bool {
@@ -433,81 +456,6 @@ pub(super) enum AtRulePrelude {
   Unknown(Box<IgnoredDeclaration>),
 }
 
-/// Parses a `@theme` body into `:root` declarations and the `@keyframes` it carries.
-pub(super) struct ThemeBlockParser<'a> {
-  pub(super) context: NestingContext<'a>,
-}
-
-impl<'i> DeclarationParser<'i> for ThemeBlockParser<'_> {
-  type Declaration = StyleRuleBodyItem;
-  type Error = StyleSheetParseError;
-
-  fn parse_value(
-    &mut self,
-    name: CowRcStr<'i>,
-    input: &mut Parser<'i>,
-    state: &ParserState,
-  ) -> Result<Self::Declaration, ParseError<Self::Error>> {
-    self.context.parse_body_declaration(name, input, state)
-  }
-}
-
-impl<'i> AtRuleParser<'i> for ThemeBlockParser<'_> {
-  type Prelude = AtRulePrelude;
-  type AtRule = StyleRuleBodyItem;
-  type Error = StyleSheetParseError;
-
-  fn parse_prelude(
-    &mut self,
-    name: CowRcStr<'i>,
-    input: &mut Parser<'i>,
-  ) -> Result<Self::Prelude, ParseError<Self::Error>> {
-    parse_at_rule_prelude(name, input, ParseRelative::No)
-  }
-
-  fn parse_block(
-    &mut self,
-    prelude: Self::Prelude,
-    _location: &ParserState,
-    input: &mut Parser<'i>,
-  ) -> Result<Self::AtRule, ParseError<Self::Error>> {
-    match prelude {
-      AtRulePrelude::Keyframes(name) => self
-        .context
-        .parse_keyframes_block(name, input)
-        .map(StyleRuleBodyItem::Rules),
-      _ => Err(ParseError::custom(
-        StyleSheetParseErrorKind::UnsupportedNestedAtRule,
-      )),
-    }
-  }
-}
-
-impl<'i> QualifiedRuleParser<'i> for ThemeBlockParser<'_> {
-  type Prelude = ();
-  type QualifiedRule = StyleRuleBodyItem;
-  type Error = StyleSheetParseError;
-
-  fn parse_prelude(
-    &mut self,
-    _input: &mut Parser<'i>,
-  ) -> Result<Self::Prelude, ParseError<Self::Error>> {
-    Err(ParseError::custom(
-      StyleSheetParseErrorKind::UnsupportedNestedAtRule,
-    ))
-  }
-}
-
-impl<'i> RuleBodyItemParser<'i, StyleRuleBodyItem, StyleSheetParseError> for ThemeBlockParser<'_> {
-  fn parse_qualified(&self) -> bool {
-    false
-  }
-
-  fn parse_declarations(&self) -> bool {
-    true
-  }
-}
-
 impl NestingContext<'_> {
   /// A rule for `selectors` gated the way this context gates it.
   pub(super) fn rule(
@@ -525,45 +473,6 @@ impl NestingContext<'_> {
       scope: self.scope.cloned(),
       container_queries: Condition::list(self.container_queries),
     }
-  }
-
-  pub(super) fn parse_theme_block<'i>(
-    self,
-    input: &mut Parser<'i>,
-  ) -> Result<StyleSheetFragment, ParseError<StyleSheetParseError>> {
-    let selectors = SelectorList::parse(
-      &TakumiSelectorParser,
-      &mut Parser::new(":root"),
-      ParseRelative::No,
-    )
-    .map_err(|_| ParseError::custom(StyleSheetParseErrorKind::UnsupportedNestedAtRule))?;
-
-    let mut declarations = RuleDeclarations::default();
-    let mut fragment = StyleSheetFragment::default();
-    let mut parser = ThemeBlockParser { context: self };
-    let mut dropped = DroppedValues::default();
-
-    for item in recover(
-      RuleBodyParser::new(input, &mut parser),
-      self.lossy,
-      &mut dropped,
-    ) {
-      match item? {
-        StyleRuleBodyItem::Declarations(block) => declarations.push(*block),
-        StyleRuleBodyItem::Rules(keyframes) => fragment.extend(keyframes),
-      }
-    }
-    if !dropped.is_empty() {
-      let warnings = dropped.report(&declarations.longhands(), &mut fragment.ignored);
-      declarations.normal.warnings.extend(warnings);
-    }
-    fragment.ignored.extend(declarations.take_ignored());
-
-    if !declarations.is_blank() {
-      fragment.rules.push(self.rule(selectors, declarations));
-    }
-
-    Ok(fragment)
   }
 
   pub(super) fn parse_style_rule_block<'i>(
@@ -599,6 +508,7 @@ impl NestingContext<'_> {
       parent_selectors: Some(selectors),
       context: self,
       declarations,
+      theme: false,
     };
 
     self.parse_rule_body(selectors, input, &mut parser)
@@ -610,7 +520,7 @@ impl NestingContext<'_> {
     self,
     selectors: &SelectorList<SelectorImpl>,
     input: &mut Parser<'i>,
-    parser: &mut impl RuleBodyItemParser<'i, StyleRuleBodyItem, StyleSheetParseError>,
+    parser: &mut NestedStyleRuleParser<'_>,
   ) -> Result<StyleSheetFragment, ParseError<StyleSheetParseError>> {
     let mut declarations = RuleDeclarations::default();
     let mut fragment = StyleSheetFragment::default();
@@ -623,12 +533,14 @@ impl NestingContext<'_> {
           declarations.push(*block);
         }
         StyleRuleBodyItem::Rules(nested_rules) => {
-          fragment.ignored.extend(declarations.take_ignored());
-          if !declarations.is_empty() {
-            set.union(&declarations.longhands());
-            fragment
-              .rules
-              .push(self.rule(selectors.clone(), take(&mut declarations)));
+          if !nested_rules.rules.is_empty() {
+            fragment.ignored.extend(declarations.take_ignored());
+            if !declarations.is_empty() {
+              set.union(&declarations.longhands());
+              fragment
+                .rules
+                .push(self.rule(selectors.clone(), take(&mut declarations)));
+            }
           }
           fragment.extend(nested_rules);
         }
@@ -734,6 +646,7 @@ impl NestingContext<'_> {
             parent_selectors: None,
             context,
             declarations: true,
+            theme: false,
           };
           context.parse_rule_body(&selectors, input, &mut body)
         }
@@ -742,7 +655,21 @@ impl NestingContext<'_> {
         skip_block(input);
         Ok(StyleSheetFragment::ignoring(*at_rule))
       }
-      AtRulePrelude::Theme => self.parse_theme_block(input),
+      AtRulePrelude::Theme => {
+        let selectors = SelectorList::parse(
+          &TakumiSelectorParser,
+          &mut Parser::new(":root"),
+          ParseRelative::No,
+        )
+        .map_err(|_| ParseError::custom(StyleSheetParseErrorKind::UnsupportedNestedAtRule))?;
+        let mut body = NestedStyleRuleParser {
+          parent_selectors: None,
+          context: self,
+          declarations: true,
+          theme: true,
+        };
+        self.parse_rule_body(&selectors, input, &mut body)
+      }
       _ if parent.is_some() => Err(ParseError::custom(
         StyleSheetParseErrorKind::UnsupportedNestedAtRule,
       )),
@@ -788,165 +715,111 @@ pub(super) fn parse_at_rule_prelude<'i>(
   input: &mut Parser<'i>,
   scope_start: ParseRelative,
 ) -> Result<AtRulePrelude, ParseError<StyleSheetParseError>> {
-  if name.eq_ignore_ascii_case("layer") {
-    if input.is_exhausted() {
-      return Ok(AtRulePrelude::Layer(vec![vec![LayerName::anonymous()]]));
-    }
-    return Ok(AtRulePrelude::Layer(
-      input.parse_comma_separated(parse_layer_name)?,
-    ));
-  }
-
-  if name.eq_ignore_ascii_case("keyframes") {
-    return Ok(AtRulePrelude::Keyframes(
-      input.expect_ident_or_string()?.to_string(),
-    ));
-  }
-
-  if name.eq_ignore_ascii_case("media") {
-    return MediaQueryList::parse(input).map(AtRulePrelude::Media);
-  }
-
-  if name.eq_ignore_ascii_case("container") {
-    return ContainerQuery::parse(input).map(AtRulePrelude::Container);
-  }
-
-  if name.eq_ignore_ascii_case("scope") {
-    let selectors = |input: &mut Parser<'i>, relative| {
-      // Pseudo-elements are invalid in a scope's root and limit selectors.
-      input.parse_nested_block(|input| {
-        SelectorList::parse_disallow_pseudo(&TakumiSelectorParser, input, relative)
-      })
-    };
-    let start = input
-      .try_parse(|input| {
-        input.expect_parenthesis_block()?;
-        selectors(input, scope_start)
-      })
-      .ok();
-    let end = input
-      .try_parse(|input| {
+  match_ignore_ascii_case! { name.as_ref(),
+    "layer" => Ok(AtRulePrelude::Layer(if input.is_exhausted() {
+      vec![vec![LayerName::anonymous()]]
+    } else {
+      input.parse_comma_separated(parse_layer_name)?
+    })),
+    "keyframes" => Ok(AtRulePrelude::Keyframes(input.expect_ident_or_string()?.to_string())),
+    "media" => MediaQueryList::parse(input).map(AtRulePrelude::Media),
+    "container" => ContainerQuery::parse(input).map(AtRulePrelude::Container),
+    "supports" => parse_supports_condition(input).map(AtRulePrelude::Supports),
+    "scope" => {
+      let selectors = |input: &mut Parser<'i>, relative| {
+        // Pseudo-elements are invalid in a scope's root and limit selectors.
+        input.parse_nested_block(|input| {
+          SelectorList::parse_disallow_pseudo(&TakumiSelectorParser, input, relative)
+        })
+      };
+      let start = input.try_parse(|input| { input.expect_parenthesis_block()?; selectors(input, scope_start) }).ok();
+      let end = input.try_parse(|input| {
         input.expect_ident_matching("to")?;
         input.expect_parenthesis_block()?;
         selectors(input, ParseRelative::ForScope)
-      })
-      .ok();
-
-    input.expect_exhausted()?;
-    return Ok(AtRulePrelude::Scope(Scope {
-      start,
-      end,
-      owner: None,
-      parent: None,
-    }));
-  }
-
-  if name.eq_ignore_ascii_case(STYLE_OWNER_RULE) {
-    if input
-      .try_parse(|input| input.expect_ident_matching("none"))
-      .is_ok()
-    {
+      }).ok();
       input.expect_exhausted()?;
-      return Ok(AtRulePrelude::StyleOwner(None));
-    }
-
-    let owner = input.expect_integer()?;
-
-    input.expect_exhausted()?;
-    return u32::try_from(owner)
-      .map(|owner| AtRulePrelude::StyleOwner(Some(owner)))
-      .map_err(|_| ParseError::unexpected_token());
-  }
-
-  if name.eq_ignore_ascii_case("supports") {
-    return parse_supports_condition(input).map(AtRulePrelude::Supports);
-  }
-
-  if name.eq_ignore_ascii_case("import") {
-    let Token::QuotedString(target) = input.next()? else {
-      return Err(ParseError::unexpected_token());
-    };
-    let Some(preflight) = tailwind_entry_preflight(target) else {
-      return Err(ParseError::from_basic_kind(
-        BasicParseErrorKind::AtRuleInvalid,
-      ));
-    };
-
-    // Modifiers such as `layer(base)`, `source(none)` and `important` change nothing here.
-    while input.next().is_ok() {}
-
-    return Ok(AtRulePrelude::TailwindImport { preflight });
-  }
-
-  if name.eq_ignore_ascii_case("apply") {
-    let mut source = String::new();
-    let mut start = input.position();
-    loop {
-      let before = input.position();
-      match input.next_including_whitespace_and_comments() {
-        Ok(Token::Comment(_)) => {
-          source.push_str(input.slice(start..before));
-          source.push(' ');
-          start = input.position();
+      Ok(AtRulePrelude::Scope(Scope { start, end, owner: None, parent: None }))
+    },
+    "import" => {
+      let Token::QuotedString(target) = input.next()? else {
+        return Err(ParseError::unexpected_token());
+      };
+      let preflight = tailwind_entry_preflight(target)
+        .ok_or_else(|| ParseError::from_basic_kind(BasicParseErrorKind::AtRuleInvalid))?;
+      // Modifiers such as `layer(base)`, `source(none)` and `important` change nothing here.
+      while input.next().is_ok() {}
+      Ok(AtRulePrelude::TailwindImport { preflight })
+    },
+    "apply" => {
+      let mut source = String::new();
+      let mut start = input.position();
+      loop {
+        let before = input.position();
+        match input.next_including_whitespace_and_comments() {
+          Ok(Token::Comment(_)) => {
+            source.push_str(input.slice(start..before));
+            source.push(' ');
+            start = input.position();
+          }
+          Ok(_) => {}
+          Err(_) => break,
         }
-        Ok(_) => {}
-        Err(_) => break,
       }
-    }
-    source.push_str(input.slice_from(start));
-
-    let block = expand_apply(&source)
-      .ok_or_else(|| ParseError::custom(StyleSheetParseErrorKind::InvalidApplyUtility))?;
-
-    return Ok(AtRulePrelude::Apply(Box::new(block)));
-  }
-
-  if name.eq_ignore_ascii_case("theme") {
-    while !input.is_exhausted() {
-      let modifier = input.expect_ident()?;
-      match_ignore_ascii_case! {modifier,
-        "reference" | "default" | "static" | "inline" => {},
-        _ => return Err(ParseError::unexpected_token()),
+      source.push_str(input.slice_from(start));
+      expand_apply(&source)
+        .map(|block| AtRulePrelude::Apply(Box::new(block)))
+        .ok_or_else(|| ParseError::custom(StyleSheetParseErrorKind::InvalidApplyUtility))
+    },
+    "theme" => {
+      while !input.is_exhausted() {
+        let modifier = input.expect_ident()?;
+        match_ignore_ascii_case! { modifier,
+          "reference" | "default" | "static" | "inline" => {},
+          _ => return Err(ParseError::unexpected_token()),
+        }
       }
-    }
-    return Ok(AtRulePrelude::Theme);
+      Ok(AtRulePrelude::Theme)
+    },
+    "property" => {
+      let property_name = input.expect_ident_or_string()?.to_string();
+      if !property_name.starts_with("--") {
+        return Err(ParseError::custom(StyleSheetParseErrorKind::PropertyNameMustBeCustomProperty));
+      }
+      Ok(AtRulePrelude::Property(property_name))
+    },
+    _ => {
+      if name.eq_ignore_ascii_case(STYLE_OWNER_RULE) {
+        let owner = if input.try_parse(|input| input.expect_ident_matching("none")).is_ok() {
+          None
+        } else {
+          Some(u32::try_from(input.expect_integer()?).map_err(|_| ParseError::unexpected_token())?)
+        };
+        input.expect_exhausted()?;
+        return Ok(AtRulePrelude::StyleOwner(owner));
+      }
+      #[cfg(feature = "font-face")]
+      if name.eq_ignore_ascii_case("font-face") {
+        input.expect_exhausted()?;
+        return Ok(AtRulePrelude::FontFace);
+      }
+      // Blink's `ConsumePageRule` drops a rule whose selector `ParsePageSelector` rejects.
+      #[cfg(feature = "fragmentation")]
+      if name.eq_ignore_ascii_case("page")
+        && let Ok(selector) = input.try_parse(|input| PageSelector::parse(input).ok_or(()))
+      {
+        return Ok(AtRulePrelude::Page(selector));
+      }
+      let start = input.position();
+      while input.next().is_ok() {}
+      Ok(AtRulePrelude::Unknown(Box::new(IgnoredDeclaration::new(
+        format!("@{name}"),
+        input.slice_from(start),
+        IgnoredReason::UnknownAtRule,
+        DeclarationOrigin::StyleSheet,
+      ))))
+    },
   }
-
-  #[cfg(feature = "font-face")]
-  if name.eq_ignore_ascii_case("font-face") {
-    input.expect_exhausted()?;
-
-    return Ok(AtRulePrelude::FontFace);
-  }
-
-  // Blink's `ConsumePageRule` drops a rule whose selector `ParsePageSelector` rejects.
-  #[cfg(feature = "fragmentation")]
-  if name.eq_ignore_ascii_case("page")
-    && let Ok(selector) = input.try_parse(|input| PageSelector::parse(input).ok_or(()))
-  {
-    return Ok(AtRulePrelude::Page(selector));
-  }
-
-  if name.eq_ignore_ascii_case("property") {
-    let property_name = input.expect_ident_or_string()?.to_string();
-    if !property_name.starts_with("--") {
-      return Err(ParseError::custom(
-        StyleSheetParseErrorKind::PropertyNameMustBeCustomProperty,
-      ));
-    }
-    return Ok(AtRulePrelude::Property(property_name));
-  }
-
-  let start = input.position();
-
-  while input.next().is_ok() {}
-
-  Ok(AtRulePrelude::Unknown(Box::new(IgnoredDeclaration::new(
-    format!("@{name}"),
-    input.slice_from(start),
-    IgnoredReason::UnknownAtRule,
-    DeclarationOrigin::StyleSheet,
-  ))))
 }
 
 /// Reads a block whose rules do not apply to its end, which the parser needs
@@ -1026,16 +899,10 @@ impl<'i> AtRuleParser<'i> for NestingContext<'_> {
         self.style_owner = owner;
         Ok(StyleSheetFragment::default())
       }
-      AtRulePrelude::TailwindImport { preflight } => {
-        if !self.top_level {
-          return Err(());
-        }
-
-        Ok(StyleSheetFragment {
-          preflight,
-          ..StyleSheetFragment::default()
-        })
-      }
+      AtRulePrelude::TailwindImport { preflight } if self.top_level => Ok(StyleSheetFragment {
+        preflight,
+        ..StyleSheetFragment::default()
+      }),
       AtRulePrelude::Unknown(at_rule) => Ok(StyleSheetFragment::ignoring(*at_rule)),
       _ => Err(()),
     }

@@ -52,9 +52,7 @@ impl ComputedValue for BackgroundImage {
     }
   }
 
-  fn list_interpolation_strategy() -> ListInterpolationStrategy {
-    ListInterpolationStrategy::RepeatToLcm
-  }
+  const LIST_INTERPOLATION: ListInterpolationStrategy = ListInterpolationStrategy::RepeatToLcm;
 
   /// Blink's `CSSImageListInterpolationType` converts only `url()` images, so a list with a
   /// gradient or `none` in it is never repeated to the other's length.

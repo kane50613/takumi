@@ -27,7 +27,7 @@ impl Plane {
       if self.side == 8 {
         write_block(block, quant, out, self.stride, last);
       } else {
-        write_reduced(block, quant, out, self.stride, self.side);
+        write_reduced(block, quant, out, self.stride, self.side, last);
       }
     }
   }
@@ -305,7 +305,7 @@ impl Picture {
             }
             &tmp
           };
-          let last = if plane.side == 8 {
+          let last = if plane.side > 1 {
             63 - coefficients.nonzero[y * coefficients.columns + x]
               .max(1)
               .leading_zeros() as usize

@@ -1,6 +1,6 @@
 use std::{fmt, fmt::Write, ops::Deref, slice::from_ref};
 
-use cssparser::{ParseError, Parser, ToCss, serialize_identifier};
+use cssparser::{ParseError, Parser, ToCss, match_ignore_ascii_case, serialize_identifier};
 use precomputed_hash::PrecomputedHash;
 use selectors::attr::ParsedAttrSelectorOperation;
 use selectors::parser::{
@@ -251,12 +251,10 @@ pub(crate) enum PseudoElement {
 
 impl PseudoElement {
   pub(super) fn from_name(name: &str) -> Self {
-    if name.eq_ignore_ascii_case("before") {
-      Self::Before
-    } else if name.eq_ignore_ascii_case("after") {
-      Self::After
-    } else {
-      Self::Other(Ident::from(name))
+    match_ignore_ascii_case! { name,
+      "before" => Self::Before,
+      "after" => Self::After,
+      _ => Self::Other(Ident::from(name)),
     }
   }
 
@@ -336,31 +334,19 @@ impl<'i> selectors::Parser<'i> for TakumiSelectorParser {
     parser: &mut Parser<'i>,
     _after_part: bool,
   ) -> Result<<Self::Impl as SelectorImplTrait>::NonTSPseudoClass, ParseError<Self::Error>> {
-    if name.eq_ignore_ascii_case("lang") {
-      let range = parser.expect_ident()?;
-
-      return Ok(PseudoClass::Lang(Ident::from(range.as_ref())));
+    match_ignore_ascii_case! { name,
+      "lang" => Ok(PseudoClass::Lang(Ident::from(parser.expect_ident()?.as_ref()))),
+      "dir" => Ok(PseudoClass::Dir(Ident::from(&*parser.expect_ident()?.to_ascii_lowercase()))),
+      _ => {
+        if name == PseudoClass::UTILITY
+          && let Some(id) = parser.expect_string().ok().and_then(|id| id.parse::<u64>().ok())
+        {
+          return Ok(PseudoClass::Utility(id));
+        }
+        while parser.next_including_whitespace_and_comments().is_ok() {}
+        Ok(PseudoClass::Other(Ident::from(name)))
+      },
     }
-
-    if name == PseudoClass::UTILITY
-      && let Some(id) = parser
-        .expect_string()
-        .ok()
-        .and_then(|id| id.parse::<u64>().ok())
-    {
-      return Ok(PseudoClass::Utility(id));
-    }
-
-    if name.eq_ignore_ascii_case("dir") {
-      let direction = parser.expect_ident()?;
-
-      return Ok(PseudoClass::Dir(Ident::from(
-        &*direction.to_ascii_lowercase(),
-      )));
-    }
-
-    while parser.next_including_whitespace_and_comments().is_ok() {}
-    Ok(PseudoClass::Other(Ident::from(name)))
   }
 
   fn parse_pseudo_element(

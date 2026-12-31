@@ -91,43 +91,32 @@ impl FontFaceRule {
       let mut value = Parser::new(value);
       let value = &mut value;
 
+      macro_rules! set {
+        ($parse:expr, $target:expr) => {
+          if let Some(parsed) = descriptor_value(value, $parse) {
+            $target = parsed;
+          }
+        };
+        (some $parse:expr, $target:expr) => {
+          if let Some(parsed) = descriptor_value(value, $parse) {
+            $target = Some(parsed);
+          }
+        };
+      }
+
       match_ignore_ascii_case! { &name,
-        "font-family" => if let Some(parsed) = descriptor_value(value, family_name) {
-          family = Some(parsed);
-        },
-        "src" => if let Some(parsed) = descriptor_value(value, src_list) {
-          sources = Some(parsed);
-        },
-        "font-weight" => if let Some(parsed) = descriptor_value(value, weight_range) {
-          descriptors.weight = parsed;
-        },
-        "font-style" => if let Some(parsed) = descriptor_value(value, slope_range) {
-          descriptors.slope = parsed;
-        },
-        "font-stretch" => if let Some(parsed) = descriptor_value(value, width_range) {
-          descriptors.width = parsed;
-        },
-        "unicode-range" => if let Some(parsed) = descriptor_value(value, unicode_ranges) {
-          descriptors.unicode_range = parsed;
-        },
-        "font-variation-settings" => if let Some(parsed) = descriptor_value(value, variation_settings) {
-          descriptors.variation_settings = parsed;
-        },
-        "font-feature-settings" => if let Some(parsed) = descriptor_value(value, feature_settings) {
-          descriptors.feature_settings = parsed;
-        },
-        "size-adjust" => if let Some(parsed) = descriptor_value(value, non_negative_fraction) {
-          descriptors.size_adjust = Some(parsed);
-        },
-        "ascent-override" => if let Some(parsed) = descriptor_value(value, metric_override) {
-          descriptors.metrics_override.ascent = parsed;
-        },
-        "descent-override" => if let Some(parsed) = descriptor_value(value, metric_override) {
-          descriptors.metrics_override.descent = parsed;
-        },
-        "line-gap-override" => if let Some(parsed) = descriptor_value(value, metric_override) {
-          descriptors.metrics_override.line_gap = parsed;
-        },
+        "font-family" => set!(some family_name, family),
+        "src" => set!(some src_list, sources),
+        "font-weight" => set!(weight_range, descriptors.weight),
+        "font-style" => set!(slope_range, descriptors.slope),
+        "font-stretch" => set!(width_range, descriptors.width),
+        "unicode-range" => set!(unicode_ranges, descriptors.unicode_range),
+        "font-variation-settings" => set!(variation_settings, descriptors.variation_settings),
+        "font-feature-settings" => set!(feature_settings, descriptors.feature_settings),
+        "size-adjust" => set!(some non_negative_fraction, descriptors.size_adjust),
+        "ascent-override" => set!(metric_override, descriptors.metrics_override.ascent),
+        "descent-override" => set!(metric_override, descriptors.metrics_override.descent),
+        "line-gap-override" => set!(metric_override, descriptors.metrics_override.line_gap),
         _ => {},
       }
     }
@@ -164,23 +153,13 @@ fn descriptor_value<'i, T>(
 
 /// `font-family`: a `<family-name>`, never a generic family or a CSS-wide keyword.
 fn family_name(input: &mut Parser) -> Option<Arc<str>> {
+  let start = input.state();
   let starts_generic = input
-    .try_parse(|input| {
-      let ident = input.expect_ident_cloned()?;
+    .expect_ident()
+    .is_ok_and(|ident| GenericFamilyType::parse(ident).is_some());
 
-      if GenericFamilyType::parse(&ident).is_some() {
-        Ok(())
-      } else {
-        Err(input.new_error_for_next_token::<()>())
-      }
-    })
-    .is_ok();
-
-  if starts_generic {
-    return None;
-  }
-
-  font_name(input)
+  input.reset(&start);
+  (!starts_generic).then(|| font_name(input))?
 }
 
 /// A quoted name, or Blink's `ConcatenateFamilyName`: identifiers joined by spaces, which are not

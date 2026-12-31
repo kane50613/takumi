@@ -1,10 +1,8 @@
-use std::fmt;
-
 use cssparser::Parser;
 
 use crate::style::{
-  ComputedValue, FromCss, InterpolationContext, ParseResult, ToCss, ValueError, ValueParser, lerp,
-  parse_calc_number_expression,
+  ComputedValue, FromCss, InterpolationContext, ParseResult, ValueError, ValueParser,
+  impl_computed_fields, lerp, parse_calc_number_expression,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -12,6 +10,8 @@ use crate::style::{
 pub struct FlexGrow(pub f32);
 
 impl ComputedValue for FlexGrow {
+  const IS_DISCRETE: bool = false;
+
   fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
     Self(lerp(from.0, to.0, at.progress).max(0.0))
   }
@@ -38,16 +38,12 @@ impl<'i> FromCss<'i> for FlexGrow {
   const VALID_TOKENS: &'static [&'static str] = &["<number>"];
 }
 
-impl ToCss for FlexGrow {
-  fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
-    self.0.to_css(dest)
-  }
-}
+impl_computed_fields!(to_css FlexGrow);
 
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::style::FromCssStr;
+  use crate::style::{FromCssStr, ToCss};
 
   #[test]
   fn test_parse_flex_grow() {

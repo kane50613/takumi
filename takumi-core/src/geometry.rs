@@ -38,10 +38,7 @@ impl<T> Point<T> {
   where
     T: Clone,
   {
-    Self {
-      x: value.clone(),
-      y: value,
-    }
+    Self::new(value.clone(), value)
   }
 
   /// Maps both coordinates through `f`.
@@ -76,12 +73,12 @@ impl Point<f32> {
 
   /// Both coordinates times `factor`.
   pub(crate) fn scale(self, factor: f32) -> Self {
-    Point::new(self.x * factor, self.y * factor)
+    self.map(|v| v * factor)
   }
 
   /// Both coordinates negated.
   pub(crate) fn negate(self) -> Self {
-    Point::new(-self.x, -self.y)
+    self.map(|v| -v)
   }
 
   /// The dot product with `other`.
@@ -96,44 +93,45 @@ impl Point<f32> {
 
   /// The squared distance from the origin.
   pub(crate) fn length_squared(self) -> f32 {
-    self.x * self.x + self.y * self.y
+    self.dot(self)
   }
 
   /// The point `t` of the way from `self` to `other`.
   pub fn lerp(self, other: Self, t: f32) -> Self {
-    Point::new(
-      self.x + (other.x - self.x) * t,
-      self.y + (other.y - self.y) * t,
-    )
+    self + (other - self).scale(t)
   }
 
   /// `SkPoint::Distance`: how far `other` is.
   pub fn distance(self, other: Self) -> f32 {
-    Point::new(self.x - other.x, self.y - other.y).length()
+    (self - other).length()
   }
 }
 
-impl<U, T: Add<U>> Add<Point<U>> for Point<T> {
-  type Output = Point<<T as Add<U>>::Output>;
-
-  fn add(self, rhs: Point<U>) -> Self::Output {
-    Point {
-      x: self.x + rhs.x,
-      y: self.y + rhs.y,
+macro_rules! impl_pair_ops {
+  ($ty:ident, $a:ident, $b:ident) => {
+    impl<U, T: Add<U>> Add<$ty<U>> for $ty<T> {
+      type Output = $ty<<T as Add<U>>::Output>;
+      fn add(self, rhs: $ty<U>) -> Self::Output {
+        $ty {
+          $a: self.$a + rhs.$a,
+          $b: self.$b + rhs.$b,
+        }
+      }
     }
-  }
-}
-
-impl<U, T: Sub<U>> Sub<Point<U>> for Point<T> {
-  type Output = Point<<T as Sub<U>>::Output>;
-
-  fn sub(self, rhs: Point<U>) -> Self::Output {
-    Point {
-      x: self.x - rhs.x,
-      y: self.y - rhs.y,
+    impl<U, T: Sub<U>> Sub<$ty<U>> for $ty<T> {
+      type Output = $ty<<T as Sub<U>>::Output>;
+      fn sub(self, rhs: $ty<U>) -> Self::Output {
+        $ty {
+          $a: self.$a - rhs.$a,
+          $b: self.$b - rhs.$b,
+        }
+      }
     }
-  }
+  };
 }
+
+impl_pair_ops!(Point, x, y);
+impl_pair_ops!(Size, width, height);
 
 /// A 2D size.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -192,32 +190,10 @@ impl Size<f32> {
 
   /// Shrinks by `inset` on each edge, clamped to zero.
   pub fn inset(self, inset: Rect<f32>) -> Self {
-    Size {
-      width: (self.width - inset.left - inset.right).max(0.0),
-      height: (self.height - inset.top - inset.bottom).max(0.0),
-    }
-  }
-}
-
-impl<U, T: Add<U>> Add<Size<U>> for Size<T> {
-  type Output = Size<<T as Add<U>>::Output>;
-
-  fn add(self, rhs: Size<U>) -> Self::Output {
-    Size {
-      width: self.width + rhs.width,
-      height: self.height + rhs.height,
-    }
-  }
-}
-
-impl<U, T: Sub<U>> Sub<Size<U>> for Size<T> {
-  type Output = Size<<T as Sub<U>>::Output>;
-
-  fn sub(self, rhs: Size<U>) -> Self::Output {
-    Size {
-      width: self.width - rhs.width,
-      height: self.height - rhs.height,
-    }
+    Size::new(
+      (self.width - inset.horizontal()).max(0.0),
+      (self.height - inset.vertical()).max(0.0),
+    )
   }
 }
 
@@ -476,22 +452,22 @@ impl ComputedLayout {
 
   /// Content-box width: border-box width minus padding and border on both sides.
   pub fn content_box_width(&self) -> f32 {
-    self.size.width - self.padding.left - self.padding.right - self.border.left - self.border.right
+    self.padding_box_width() - self.padding.horizontal()
   }
 
   /// Content-box height: border-box height minus padding and border on both sides.
   pub fn content_box_height(&self) -> f32 {
-    self.size.height - self.padding.top - self.padding.bottom - self.border.top - self.border.bottom
+    self.padding_box_height() - self.padding.vertical()
   }
 
   /// Padding-box width: border-box width minus the border on both sides.
   pub(crate) fn padding_box_width(&self) -> f32 {
-    self.size.width - self.border.left - self.border.right
+    self.size.width - self.border.horizontal()
   }
 
   /// Padding-box height: border-box height minus the border on both sides.
   pub(crate) fn padding_box_height(&self) -> f32 {
-    self.size.height - self.border.top - self.border.bottom
+    self.size.height - self.border.vertical()
   }
 
   /// Content-box size.
@@ -688,29 +664,27 @@ pub fn transformed_rect_extents(
   size: Size<f32>,
   transform: Affine,
 ) -> Option<(f32, f32, f32, f32)> {
-  let corners = [
-    transform.transform_point(origin.x, origin.y),
-    transform.transform_point(origin.x + size.width, origin.y),
-    transform.transform_point(origin.x, origin.y + size.height),
-    transform.transform_point(origin.x + size.width, origin.y + size.height),
-  ];
-
-  let mut min_x = f32::INFINITY;
-  let mut min_y = f32::INFINITY;
-  let mut max_x = f32::NEG_INFINITY;
-  let mut max_y = f32::NEG_INFINITY;
-  for (x, y) in corners {
-    min_x = min_x.min(x);
-    min_y = min_y.min(y);
-    max_x = max_x.max(x);
-    max_y = max_y.max(y);
-  }
-
-  if !min_x.is_finite() || !min_y.is_finite() || !max_x.is_finite() || !max_y.is_finite() {
-    return None;
-  }
-
-  Some((min_x, min_y, max_x, max_y))
+  let (min_x, min_y, max_x, max_y) = [
+    (origin.x, origin.y),
+    (origin.x + size.width, origin.y),
+    (origin.x, origin.y + size.height),
+    (origin.x + size.width, origin.y + size.height),
+  ]
+  .into_iter()
+  .map(|(x, y)| transform.transform_point(x, y))
+  .fold(
+    (
+      f32::INFINITY,
+      f32::INFINITY,
+      f32::NEG_INFINITY,
+      f32::NEG_INFINITY,
+    ),
+    |(min_x, min_y, max_x, max_y), (x, y)| (min_x.min(x), min_y.min(y), max_x.max(x), max_y.max(y)),
+  );
+  [min_x, min_y, max_x, max_y]
+    .into_iter()
+    .all(f32::is_finite)
+    .then_some((min_x, min_y, max_x, max_y))
 }
 
 /// The coverage of a rasterized shape, one alpha byte a pixel, `placement.width` bytes a row.
