@@ -43,7 +43,8 @@ export function shownUrl(url: string): string {
   const start = authorityStart.exec(normalized)?.[0];
   const safe = start ? start + normalized.slice(start.length).replace(/^[^/\\]*@/, "") : normalized;
   const shown = safe === normalized ? address : safe;
-  return /^[^!-\uffff]*(?:[a-z][a-z\d+.-]*:\s*)*data:/i.test(safe) && shown.length > shownDataUrlLength
+  return /^[^!-\uffff]*(?:[a-z][a-z\d+.-]*:\s*)*data:/i.test(safe) &&
+    shown.length > shownDataUrlLength
     ? `${shown.slice(0, shownDataUrlLength)}…`
     : shown;
 }
