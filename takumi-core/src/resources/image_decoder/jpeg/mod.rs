@@ -9,13 +9,11 @@ mod scan;
 use self::{
   header::{Frame, Header, Scan, Stop},
   huffman::BitReader,
-  output::into_rgba,
+  output::{into_rgba, into_scaled_rgba},
   scan::Picture,
 };
 use super::DecodeResult;
-use super::{
-  DecodeError, DecodeFailure, DecodeTarget, DetectedImageFormat, check_dimensions, fit_to_target,
-};
+use super::{DecodeError, DecodeFailure, DecodeTarget, DetectedImageFormat, check_dimensions};
 use crate::resources::image_buffer::ImageBuffer;
 
 /// The most scans a picture is read from. Encoders write about ten, and a scan can cover the whole
@@ -91,13 +89,12 @@ pub(super) fn decode_to(bytes: &[u8], target: Option<DecodeTarget>) -> DecodeRes
 
   frame.width = frame.width.div_ceil(reduction);
   frame.height = frame.height.div_ceil(reduction);
-  let buffer = ImageBuffer::from_premultiplied_rgba(
-    into_rgba(&planes, &frame, color),
-    frame.width as u32,
-    frame.height as u32,
-  )
-  .ok_or(DecodeError::InvalidBuffer)?;
-  fit_to_target(buffer, target)
+  let (width, height) = (frame.width as u32, frame.height as u32);
+  if let Some(target) = target.filter(|target| target.shrinks(width, height)) {
+    return into_scaled_rgba(&planes, &frame, color, target).ok_or(DecodeError::InvalidBuffer);
+  }
+  ImageBuffer::from_premultiplied_rgba(into_rgba(&planes, &frame, color), width, height)
+    .ok_or(DecodeError::InvalidBuffer)
 }
 
 pub(super) fn jpeg_dimensions(bytes: &[u8]) -> DecodeResult<(u32, u32)> {

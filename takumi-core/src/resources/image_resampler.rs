@@ -32,6 +32,14 @@ const V_CHUNK: usize = 32;
 #[cfg(feature = "rayon")]
 const BAND_ROWS: usize = 32;
 
+/// Output rows per band in [`resample_generated`], sized to keep each thread's scratch in L2.
+#[cfg(any(feature = "jpeg", test))]
+const GENERATED_BAND_ROWS: usize = 16;
+
+/// Maximum per-thread source band buffer before sub-chunking or row-by-row accumulation.
+#[cfg(any(feature = "jpeg", test))]
+const MAX_BAND_SRC_BYTES: usize = 2 << 20;
+
 /// Minimum output pixels worth splitting across `rayon` threads.
 #[cfg(feature = "rayon")]
 const PARALLEL_PIXELS: usize = 1 << 16;
@@ -839,6 +847,199 @@ pub(crate) fn resample_premultiplied(
   ImageBuffer::from_premultiplied_rgba(output, target_width, target_height)
 }
 
+#[cfg(any(feature = "jpeg", test))]
+struct BandScratch<S> {
+  state: S,
+  intermediate: Vec<i16>,
+  src_buf: Vec<u8>,
+  cached_start: usize,
+  cached_end: usize,
+  acc: Vec<i32>,
+}
+
+/// Resamples a premultiplied RGBA image whose source rows are generated on demand in bands,
+/// avoiding allocation of a full-resolution intermediate RGBA buffer.
+///
+/// Output is byte-identical to [`resample_premultiplied`] for every thread count.
+#[cfg(any(feature = "jpeg", test))]
+#[cfg_attr(target_arch = "wasm32", optimize(size), inline(never))]
+pub(crate) fn resample_generated<S, Init, Make>(
+  source: (u32, u32),
+  target: (u32, u32),
+  algorithm: ImageScalingAlgorithm,
+  init: Init,
+  make_band: Make,
+) -> Option<ImageBuffer>
+where
+  Init: Fn() -> S + Sync,
+  Make: Fn(&mut S, usize, usize, &mut [u8]) + Sync,
+{
+  let (native_width, native_height) = source;
+  let (target_width, target_height) = target;
+  if native_width == 0 || native_height == 0 || target_width == 0 || target_height == 0 {
+    return None;
+  }
+
+  let src_row_bytes = (native_width as usize).checked_mul(4)?;
+  src_row_bytes.checked_mul(native_height as usize)?;
+  let dst_row_bytes = (target_width as usize).checked_mul(4)?;
+  let output_len = dst_row_bytes.checked_mul(target_height as usize)?;
+
+  let (kernel, support) = filter(algorithm);
+  let horizontal = AxisTable::new(native_width, target_width, kernel, support);
+  let vertical = AxisTable::new(native_height, target_height, kernel, support);
+  let mut output = vec![0_u8; output_len];
+
+  let make_scratch = || BandScratch {
+    state: init(),
+    intermediate: vec![0_i16; src_row_bytes],
+    src_buf: Vec::new(),
+    cached_start: 0,
+    cached_end: 0,
+    acc: Vec::new(),
+  };
+
+  let render_band = |start_y: usize, out_band: &mut [u8], scratch: &mut BandScratch<S>| {
+    let band_rows = out_band.len() / dst_row_bytes;
+    if band_rows == 0 {
+      return;
+    }
+    let windows = &vertical.windows[start_y..start_y + band_rows];
+    let mut offset_y = 0_usize;
+
+    while offset_y < band_rows {
+      let mut chunk_end = offset_y;
+      let mut chunk_left = u32::MAX;
+      let mut chunk_right = 0_u32;
+
+      while chunk_end < band_rows {
+        let window = &windows[chunk_end];
+        let next_left = chunk_left.min(window.left);
+        let next_right = chunk_right.max(window.right);
+        let next_span = (next_right - next_left) as usize;
+        if let Some(next_bytes) = next_span.checked_mul(src_row_bytes)
+          && next_bytes <= MAX_BAND_SRC_BYTES
+        {
+          chunk_left = next_left;
+          chunk_right = next_right;
+          chunk_end += 1;
+        } else {
+          break;
+        }
+      }
+
+      if chunk_end > offset_y {
+        let band_left = chunk_left as usize;
+        let band_right = chunk_right as usize;
+        let band_bytes = (band_right - band_left) * src_row_bytes;
+
+        if scratch.cached_start <= band_left && band_right <= scratch.cached_end {
+          // All source rows for this sub-chunk are already cached in `scratch.src_buf`.
+        } else if scratch.cached_end > band_left
+          && scratch.cached_start <= band_left
+          && scratch.cached_end < band_right
+        {
+          let keep = scratch.cached_end - band_left;
+          let keep_bytes = keep * src_row_bytes;
+          let src_off = (band_left - scratch.cached_start) * src_row_bytes;
+          scratch
+            .src_buf
+            .copy_within(src_off..src_off + keep_bytes, 0);
+          scratch.src_buf.resize(band_bytes, 0);
+          make_band(
+            &mut scratch.state,
+            scratch.cached_end,
+            band_right,
+            &mut scratch.src_buf[keep_bytes..band_bytes],
+          );
+          scratch.cached_start = band_left;
+          scratch.cached_end = band_right;
+        } else {
+          scratch.src_buf.resize(band_bytes, 0);
+          make_band(
+            &mut scratch.state,
+            band_left,
+            band_right,
+            &mut scratch.src_buf[..band_bytes],
+          );
+          scratch.cached_start = band_left;
+          scratch.cached_end = band_right;
+        }
+
+        let cached_start = scratch.cached_start;
+        let out_slice = &mut out_band[offset_y * dst_row_bytes..chunk_end * dst_row_bytes];
+        for (window, out_row) in windows[offset_y..chunk_end]
+          .iter()
+          .zip(out_slice.chunks_exact_mut(dst_row_bytes))
+        {
+          let weights = vertical.weights_for(window);
+          let rel_left = window.left as usize - cached_start;
+          let rel_right = window.right as usize - cached_start;
+          let seg = &scratch.src_buf[rel_left * src_row_bytes..rel_right * src_row_bytes];
+          vertical_from_contiguous(seg, src_row_bytes, weights, &mut scratch.intermediate);
+          resample_horizontal(&horizontal, &scratch.intermediate, out_row);
+        }
+        offset_y = chunk_end;
+      } else {
+        scratch.cached_start = 0;
+        scratch.cached_end = 0;
+        scratch.src_buf.resize(src_row_bytes, 0);
+        let window = &windows[offset_y];
+        let weights = vertical.weights_for(window);
+        scratch.acc.clear();
+        scratch.acc.resize(src_row_bytes, V_TO_H_ROUND);
+        for (offset, &w) in weights.iter().enumerate() {
+          let w = i32::from(w);
+          if w != 0 {
+            let src_y = window.left as usize + offset;
+            make_band(
+              &mut scratch.state,
+              src_y,
+              src_y + 1,
+              &mut scratch.src_buf[..src_row_bytes],
+            );
+            for (a, &s) in scratch
+              .acc
+              .iter_mut()
+              .zip(&scratch.src_buf[..src_row_bytes])
+            {
+              *a += i32::from(s) * w;
+            }
+          }
+        }
+        for (dst, &a) in scratch.intermediate.iter_mut().zip(&scratch.acc) {
+          *dst = (a >> V_TO_H_SHIFT) as i16;
+        }
+        let out_row = &mut out_band[offset_y * dst_row_bytes..(offset_y + 1) * dst_row_bytes];
+        resample_horizontal(&horizontal, &scratch.intermediate, out_row);
+        offset_y += 1;
+      }
+    }
+  };
+
+  #[cfg(feature = "rayon")]
+  if (native_width as usize).saturating_mul(native_height as usize) >= PARALLEL_PIXELS
+    && target_height as usize >= GENERATED_BAND_ROWS
+  {
+    output
+      .par_chunks_mut(GENERATED_BAND_ROWS * dst_row_bytes)
+      .enumerate()
+      .for_each_init(make_scratch, |scratch, (band, out_band)| {
+        render_band(band * GENERATED_BAND_ROWS, out_band, scratch);
+      });
+    return ImageBuffer::from_premultiplied_rgba(output, target_width, target_height);
+  }
+
+  let mut scratch = make_scratch();
+  for (band, out_band) in output
+    .chunks_mut(GENERATED_BAND_ROWS * dst_row_bytes)
+    .enumerate()
+  {
+    render_band(band * GENERATED_BAND_ROWS, out_band, &mut scratch);
+  }
+  ImageBuffer::from_premultiplied_rgba(output, target_width, target_height)
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -1139,6 +1340,44 @@ mod tests {
     });
     for out in &results[1..] {
       assert_eq!(out, &results[0], "mismatch across CPU dispatch levels");
+    }
+  }
+
+  #[test]
+  fn resample_generated_matches_premultiplied() {
+    let cases = [
+      ((96, 80), (48, 40)),
+      ((64, 240), (16, 4)),
+      ((270, 270), (135, 135)),
+      ((1024, 600), (16, 4)),
+      ((1024, 8), (16, 31)),
+      ((8192, 80), (64, 32)),
+    ];
+    for (source, target) in cases {
+      let data = gradient(source.0, source.1);
+      let src_row_bytes = source.0 as usize * 4;
+      for algorithm in [
+        ImageScalingAlgorithm::Auto,
+        ImageScalingAlgorithm::Smooth,
+        ImageScalingAlgorithm::Pixelated,
+      ] {
+        let expected = resample_premultiplied(&data, source, target, algorithm).unwrap();
+        let actual = resample_generated(
+          source,
+          target,
+          algorithm,
+          || (),
+          |(), start_y, end_y, dst| {
+            dst.copy_from_slice(&data[start_y * src_row_bytes..end_y * src_row_bytes]);
+          },
+        )
+        .unwrap();
+        assert_eq!(
+          actual.data(),
+          expected.data(),
+          "generated vs premultiplied mismatch for {source:?} -> {target:?} ({algorithm:?})"
+        );
+      }
     }
   }
 
