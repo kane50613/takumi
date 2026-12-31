@@ -27,7 +27,7 @@ use crate::writer::{
   interactive::destination::XyzDestination,
   interchange::{
     outline::Outline,
-    tagging::{AnnotationIdentifier, PageTagIdentifier, TagId, TagTree},
+    tagging::{AnnotationIdentifier, PageTagIdentifier, TagId, TagSink, TagWriter},
   },
   object_stream::ObjectStream,
   output::Output,
@@ -119,7 +119,7 @@ pub(crate) struct SerializeContext<'w> {
   /// The current ref in use. All serializers should use the `new_ref` method (which indirectly
   /// is based on this field) to generate a new Ref, instead of creating one manually with
   /// `Ref::new`.
-  pub(super) cur_ref: Ref,
+  pub(crate) cur_ref: Ref,
   /// The ref of every structure element that carries a [`TagId`], filled in
   /// once the tag tree is serialized. Structure destinations resolve through
   /// it, so they can only be written afterwards.
@@ -213,10 +213,6 @@ impl<'w> SerializeContext<'w> {
     self.global_objects.embedded_files.insert(file.name, id);
     Ok(())
   }
-  pub(crate) fn set_tag_tree(&mut self, root: TagTree) {
-    self.global_objects.tag_tree = Some(root);
-  }
-
   pub(crate) fn namespace(&mut self) -> Ref {
     *self.ssn_ref.get_or_insert_with(|| self.cur_ref.bump())
   }
@@ -251,16 +247,16 @@ impl<'w> SerializeContext<'w> {
     (&mut objects.fonts[number], &mut self.cur_ref)
   }
 
-  pub(crate) fn finish(mut self) -> Result<(), PdfError> {
+  pub(crate) fn finish(mut self, write_tags: Option<TagWriter<'w>>) -> Result<(), PdfError> {
     if self.page_infos.is_empty() {
       self.start_page_with(PageSettings::default()).finish()?;
     }
-    let result = self.finish_objects();
+    let result = self.finish_objects(write_tags);
     self.output.check().map_err(PdfError::Io)?;
     result.map_err(PdfError::Writer)
   }
 
-  fn finish_objects(&mut self) -> WriterResult<()> {
+  fn finish_objects(&mut self, write_tags: Option<TagWriter<'w>>) -> WriterResult<()> {
     self.serialize_destination_profiles();
     self.serialize_outline();
     self.serialize_fonts()?;
@@ -270,7 +266,7 @@ impl<'w> SerializeContext<'w> {
     self.serialize_page_tree();
     // Destinations follow the tags, because a structure destination names the
     // structure element the tag tree just assigned a ref to.
-    self.serialize_tag_tree()?;
+    self.serialize_tag_tree(write_tags)?;
     self.serialize_xyz_destinations();
 
     self.write_catalog();
@@ -368,7 +364,7 @@ impl SerializeContext<'_> {
 
 /// Various serialization methods.
 /// All methods are supposed to only be called once in `SerializeContext::finish`!
-impl SerializeContext<'_> {
+impl<'w> SerializeContext<'w> {
   fn serialize_destination_profiles(&mut self) {
     let validators = self.serialize_settings.validators();
     self.output.destination_profiles = validators.output_intent().map(|subtype| {
@@ -436,12 +432,10 @@ impl SerializeContext<'_> {
     }
   }
 
-  fn serialize_tag_tree(&mut self) -> WriterResult<()> {
-    let tag_tree = self.global_objects.tag_tree.take();
+  fn serialize_tag_tree(&mut self, write_tags: Option<TagWriter<'w>>) -> WriterResult<()> {
     let struct_parents = std::mem::take(&mut self.global_objects.struct_parents);
     let mut chunk = std::mem::take(&mut self.shared);
-    if let Some(root) = tag_tree {
-      let mut sub_chunk = ObjectStream::default();
+    if let Some(write_tags) = write_tags {
       let entries = struct_parents
         .iter()
         .map(|parent| match parent {
@@ -455,13 +449,21 @@ impl SerializeContext<'_> {
       let mut id_tree_map = BTreeMap::new();
       let struct_tree_root_ref = self.new_ref();
 
-      let document_ref = root.serialize(
-        self,
-        &mut chunk,
-        &mut parent_tree_map,
-        &mut id_tree_map,
-        struct_tree_root_ref,
-      )?;
+      let document_ref = {
+        let mut sink = TagSink {
+          sc: self,
+          struct_elems: &mut chunk,
+          parent_tree_map: &mut parent_tree_map,
+          id_tree: &mut id_tree_map,
+          error: None,
+        };
+        let doc = write_tags(&mut sink, struct_tree_root_ref);
+        if let Some(error) = sink.error {
+          return Err(error);
+        }
+        doc
+      };
+      let mut sub_chunk = ObjectStream::default();
 
       let mut tree = chunk
         .indirect(struct_tree_root_ref)
@@ -594,8 +596,6 @@ pub(crate) struct GlobalObjects {
   struct_parents: Vec<StructParentElement>,
   /// Stores the document outline.
   outline: Option<Outline>,
-  /// Stores the tag tree.
-  tag_tree: Option<TagTree>,
   /// Stores the association of the names of embedded files to their refs,
   /// for the catalog dictionary.
   pub(crate) embedded_files: BTreeMap<String, Ref>,
