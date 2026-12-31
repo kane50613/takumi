@@ -944,7 +944,7 @@ impl<'c> InlineItemsBuilder<'c> {
       self.has_bidi_controls || (has_non_orc_16bit && maybe_bidi_rtl(&text_content));
 
     InlineNodeData {
-      text_content: text_content.into(),
+      text_content,
       items: self.items.into(),
       has_non_orc_16bit,
       is_bidi_enabled,

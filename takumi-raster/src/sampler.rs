@@ -8,6 +8,9 @@ use takumi_core::{
   paint::SpreadMethod,
 };
 
+#[cfg(feature = "rayon")]
+use rayon::prelude::*;
+
 use crate::{
   blend::{clamp_01, unit_pixel, unorm_to_byte},
   canvas::PaintSource,
@@ -620,44 +623,22 @@ impl<'a> ImageShader<'a> {
   /// The offset from device pixels to image pixels, if the image only moves by whole pixels, where
   /// [`Self::bilinear`] weighs one texel by 1 and the others by 0.
   fn whole_offset(&self) -> Option<Point<i64>> {
-    /// Up to here an `f32` holds every pixel center.
-    const MAX_EXACT: f32 = (1 << 22) as f32;
-
-    let Affine { a, b, c, d, x, y } = self.device_to_image;
-    let whole = |offset: f32| offset.fract() == 0.0 && offset.abs() < MAX_EXACT;
-
-    ([a, b, c, d] == [1.0, 0.0, 0.0, 1.0] && whole(x) && whole(y))
-      .then(|| Point::new(x as i64, y as i64))
+    whole_pixel_offset(self.device_to_image)
   }
 
   /// The texels from column `x` of row `y` on, repeated or mirrored past the image's edges.
-  fn copy_row(&self, x: i64, y: i64, mut out: &mut [[u8; 4]]) {
-    let tile = |index: i64, size: u32| {
-      let size = i64::from(size);
-      let mirrored = self.spread == SpreadMethod::Reflect && index.div_euclid(size) % 2 != 0;
-
-      (index.rem_euclid(size) as usize, mirrored)
-    };
-    let (width, height) = (self.width as usize, self.height as usize);
-    let (row, mirrored) = tile(y, self.height);
-    let row = if mirrored { height - 1 - row } else { row };
-    let texels = &self.pixels[row * width..][..width];
-    let mut x = x;
-
-    while !out.is_empty() {
-      let (first, mirrored) = tile(x, self.width);
-      let (run, rest) = out.split_at_mut(out.len().min(width - first));
-
-      if mirrored {
-        for (pixel, texel) in run.iter_mut().zip(texels[..width - first].iter().rev()) {
-          *pixel = *texel;
-        }
-      } else {
-        run.copy_from_slice(&texels[first..][..run.len()]);
-      }
-      x += run.len() as i64;
-      out = rest;
-    }
+  fn copy_row(&self, x: i64, y: i64, out: &mut [[u8; 4]]) {
+    copy_tiled_row(
+      self.pixels,
+      0,
+      self.width as usize,
+      self.width,
+      self.height,
+      self.spread == SpreadMethod::Reflect,
+      x,
+      y,
+      out,
+    );
   }
 
   /// `sample` at each pixel center of the row from `(x, y)`, mapped onto the image.
@@ -767,5 +748,369 @@ impl<'a> ImageShader<'a> {
   }
 }
 
+/// The offset from device pixels to image pixels, if `device_to_image` only moves by whole pixels.
+fn whole_pixel_offset(device_to_image: Affine) -> Option<Point<i64>> {
+  /// Up to here an `f32` holds every pixel center.
+  const MAX_EXACT: f32 = (1 << 22) as f32;
+
+  let Affine { a, b, c, d, x, y } = device_to_image;
+  let whole = |offset: f32| offset.fract() == 0.0 && offset.abs() < MAX_EXACT;
+
+  ([a, b, c, d] == [1.0, 0.0, 0.0, 1.0] && whole(x) && whole(y))
+    .then(|| Point::new(x as i64, y as i64))
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+fn copy_tiled_row(
+  pixels: &[[u8; 4]],
+  origin: usize,
+  stride: usize,
+  width: u32,
+  height: u32,
+  reflect: bool,
+  mut x: i64,
+  y: i64,
+  mut out: &mut [[u8; 4]],
+) {
+  let tile = |index: i64, size: u32| {
+    let size = i64::from(size);
+    let mirrored = reflect && index.div_euclid(size) % 2 != 0;
+
+    (index.rem_euclid(size) as usize, mirrored)
+  };
+  let (w, h) = (width as usize, height as usize);
+  let (row, mirrored) = tile(y, height);
+  let row = if mirrored { h - 1 - row } else { row };
+  let texels = &pixels[origin + row * stride..][..w];
+
+  while !out.is_empty() {
+    let (first, mirrored) = tile(x, width);
+    let (run, rest) = out.split_at_mut(out.len().min(w - first));
+
+    if mirrored {
+      for (pixel, texel) in run.iter_mut().zip(texels[..w - first].iter().rev()) {
+        *pixel = *texel;
+      }
+    } else {
+      run.copy_from_slice(&texels[first..][..run.len()]);
+    }
+    x += run.len() as i64;
+    out = rest;
+  }
+}
+
+#[inline(never)]
+fn edge_index(index: i32, size: u32, reflect: bool) -> usize {
+  if !reflect {
+    return index.clamp(0, size.saturating_sub(1) as i32) as usize;
+  }
+  let s = i64::from(size);
+  let period = 2 * s;
+  let mut m = i64::from(index).rem_euclid(period);
+  if m >= s {
+    m = period - 1 - m;
+  }
+  m as usize
+}
+
+/// Bilinear blend of four premultiplied RGBA8 texels with weights `wx, wy` in `0..=4096`.
+#[inline(always)]
+fn bilerp_4x8(c00: [u8; 4], c10: [u8; 4], c01: [u8; 4], c11: [u8; 4], wx: u32, wy: u32) -> [u8; 4] {
+  let ix = 4096 - wx;
+  let iy = 4096 - wy;
+  let w00 = ix * iy;
+  let w10 = wx * iy;
+  let w01 = ix * wy;
+  let w11 = wx * wy;
+  std::array::from_fn(|i| {
+    ((u32::from(c00[i]) * w00
+      + u32::from(c10[i]) * w10
+      + u32::from(c01[i]) * w01
+      + u32::from(c11[i]) * w11
+      + (1 << 23))
+      >> 24) as u8
+  })
+}
+
+fn affine_in_fixed_range(m: Affine, bounds: crate::Placement) -> bool {
+  let mx = f64::from(
+    bounds
+      .left
+      .unsigned_abs()
+      .max(bounds.right().unsigned_abs()),
+  ) + 1.0;
+  let my = f64::from(
+    bounds
+      .top
+      .unsigned_abs()
+      .max(bounds.bottom().unsigned_abs()),
+  ) + 1.0;
+  let u = f64::from(m.a).abs() * mx + f64::from(m.c).abs() * my + f64::from(m.x).abs();
+  let v = f64::from(m.b).abs() * mx + f64::from(m.d).abs() * my + f64::from(m.y).abs();
+  u < 2e8 && v < 2e8
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+fn sample_affine_bilerp_row(
+  src: &[[u8; 4]],
+  origin: usize,
+  stride: usize,
+  src_w: u32,
+  src_h: u32,
+  device_to_image: Affine,
+  x0: i32,
+  y: i32,
+  reflect: bool,
+  out: &mut [[u8; 4]],
+) {
+  const FRAC: u32 = 24;
+  const SCALE: f64 = (1u64 << FRAC) as f64;
+
+  let a = f64::from(device_to_image.a);
+  let b = f64::from(device_to_image.b);
+  let c = f64::from(device_to_image.c);
+  let d = f64::from(device_to_image.d);
+  let tx = f64::from(device_to_image.x);
+  let ty = f64::from(device_to_image.y);
+  let px0 = f64::from(x0) + 0.5;
+  let py = f64::from(y) + 0.5;
+
+  let mut u = ((a * px0 + c * py + tx - 0.5) * SCALE).round() as i64;
+  let mut v = ((b * px0 + d * py + ty - 0.5) * SCALE).round() as i64;
+  let du = (a * SCALE).round() as i64;
+  let dv = (b * SCALE).round() as i64;
+  let interior_w = src_w.saturating_sub(1);
+  let interior_h = src_h.saturating_sub(1);
+
+  for pixel in out.iter_mut() {
+    let ix = (u >> FRAC) as i32;
+    let iy = (v >> FRAC) as i32;
+    let wx = (((u & 0x00FF_FFFF) + 0x800) >> 12) as u32;
+    let wy = (((v & 0x00FF_FFFF) + 0x800) >> 12) as u32;
+    let (c00, c10, c01, c11) = if (ix as u32) < interior_w && (iy as u32) < interior_h {
+      let top = origin + iy as usize * stride + ix as usize;
+      let bot = top + stride;
+      (src[top], src[top + 1], src[bot], src[bot + 1])
+    } else {
+      let left = edge_index(ix, src_w, reflect);
+      let right = edge_index(ix.saturating_add(1), src_w, reflect);
+      let top = origin + edge_index(iy, src_h, reflect) * stride;
+      let bot = origin + edge_index(iy.saturating_add(1), src_h, reflect) * stride;
+      (
+        src[top + left],
+        src[top + right],
+        src[bot + left],
+        src[bot + right],
+      )
+    };
+    *pixel = bilerp_4x8(c00, c10, c01, c11, wx, wy);
+    u = u.wrapping_add(du);
+    v = v.wrapping_add(dv);
+  }
+}
+
+/// Samples a reflected sub-rectangle of `source` into a new pixmap of `dst_size` through
+/// `image_to_device` (mapping source-local coordinates into destination pixels).
+#[inline(never)]
+pub(crate) fn read_reflected(
+  source: PixmapRef<'_>,
+  src_local: crate::Placement,
+  image_to_device: Affine,
+  dst_size: takumi_core::geometry::Size<u32>,
+) -> Option<crate::pixmap::Pixmap> {
+  if src_local.width == 0 || src_local.height == 0 {
+    return None;
+  }
+  let device_to_image = image_to_device.skia_invert()?;
+  let mut out = crate::pixmap::Pixmap::new(dst_size)?;
+  let src_pixels = source.pixels();
+  let stride = source.width() as usize;
+  let origin = src_local.top as usize * stride + src_local.left as usize;
+  let width = dst_size.width as usize;
+
+  if let Some(offset) = whole_pixel_offset(device_to_image) {
+    #[cfg(feature = "rayon")]
+    if out.pixels().len() >= 131_072 && rayon::current_num_threads() > 1 {
+      const BAND_ROWS: usize = 64;
+      out
+        .pixels_mut()
+        .par_chunks_mut(BAND_ROWS * width)
+        .enumerate()
+        .for_each(|(band, rows)| {
+          let y0 = (band * BAND_ROWS) as i32;
+          for (dy, row) in rows.chunks_exact_mut(width).enumerate() {
+            copy_tiled_row(
+              src_pixels,
+              origin,
+              stride,
+              src_local.width,
+              src_local.height,
+              true,
+              offset.x,
+              i64::from(y0 + dy as i32) + offset.y,
+              row,
+            );
+          }
+        });
+      return Some(out);
+    }
+
+    for (y, row) in out.pixels_mut().chunks_exact_mut(width).enumerate() {
+      copy_tiled_row(
+        src_pixels,
+        origin,
+        stride,
+        src_local.width,
+        src_local.height,
+        true,
+        offset.x,
+        i64::from(y as i32) + offset.y,
+        row,
+      );
+    }
+    return Some(out);
+  }
+
+  let dst_bounds = crate::Placement {
+    left: 0,
+    top: 0,
+    width: dst_size.width,
+    height: dst_size.height,
+  };
+  if affine_in_fixed_range(device_to_image, dst_bounds) {
+    #[cfg(feature = "rayon")]
+    if out.pixels().len() >= 32_768 && rayon::current_num_threads() > 1 {
+      const BAND_ROWS: usize = 32;
+      out
+        .pixels_mut()
+        .par_chunks_mut(BAND_ROWS * width)
+        .enumerate()
+        .for_each(|(band, rows)| {
+          let y0 = (band * BAND_ROWS) as i32;
+          for (dy, row) in rows.chunks_exact_mut(width).enumerate() {
+            sample_affine_bilerp_row(
+              src_pixels,
+              origin,
+              stride,
+              src_local.width,
+              src_local.height,
+              device_to_image,
+              0,
+              y0 + dy as i32,
+              true,
+              row,
+            );
+          }
+        });
+      return Some(out);
+    }
+
+    for (y, row) in out.pixels_mut().chunks_exact_mut(width).enumerate() {
+      sample_affine_bilerp_row(
+        src_pixels,
+        origin,
+        stride,
+        src_local.width,
+        src_local.height,
+        device_to_image,
+        0,
+        y as i32,
+        true,
+        row,
+      );
+    }
+    return Some(out);
+  }
+
+  None
+}
+
 #[cfg(test)]
 mod tests;
+/// Paints `src` through `inverse` into an empty `dst` buffer under `mask`, using the shared
+/// 24-bit fixed-point bilinear sampler. Returns `false` when coordinates exceed fixed-point range.
+#[cfg(feature = "rayon")]
+#[inline(never)]
+pub(crate) fn paint_transformed_into_empty(
+  dst: &mut crate::pixmap::PixmapMut<'_>,
+  src: PixmapRef<'_>,
+  inverse: Affine,
+  mask_placement: crate::Placement,
+  mask_alpha: &[u8],
+) -> bool {
+  let Some(bounds) = mask_placement.clamp_to(dst.size()) else {
+    return true;
+  };
+  let (src_w, src_h) = (src.width(), src.height());
+  if src_w == 0 || src_h == 0 {
+    return true;
+  }
+  if !affine_in_fixed_range(inverse, bounds) {
+    return false;
+  }
+
+  let src_pixels = src.pixels();
+  let src_stride = src_w as usize;
+  let dst_stride = dst.width() as usize;
+  let mask_stride = mask_placement.width as usize;
+  let mask_dx = (bounds.left - mask_placement.left) as usize;
+  let mask_dy = (bounds.top - mask_placement.top) as usize;
+  let width = bounds.width as usize;
+
+  let paint_row = |y_idx: usize, dst_full_row: &mut [[u8; 4]]| {
+    let alphas = &mask_alpha[(mask_dy + y_idx) * mask_stride + mask_dx..][..width];
+    let Some(first) = alphas.iter().position(|&alpha| alpha != 0) else {
+      return;
+    };
+    let last = alphas
+      .iter()
+      .rposition(|&alpha| alpha != 0)
+      .unwrap_or(first);
+    let span = first..last + 1;
+    let dst_row = &mut dst_full_row[bounds.left as usize + first..][..span.len()];
+    sample_affine_bilerp_row(
+      src_pixels,
+      0,
+      src_stride,
+      src_w,
+      src_h,
+      inverse,
+      bounds.left + first as i32,
+      bounds.top + y_idx as i32,
+      false,
+      dst_row,
+    );
+    for (pixel, &cov) in dst_row.iter_mut().zip(&alphas[span]) {
+      if cov == 0 {
+        *pixel = [0; 4];
+      } else if cov != u8::MAX {
+        *pixel = scale_premultiplied_pixel(*pixel, cov);
+      }
+    }
+  };
+
+  let dst_slice =
+    &mut dst.pixels_mut()[bounds.top as usize * dst_stride..bounds.bottom() as usize * dst_stride];
+
+  #[cfg(feature = "rayon")]
+  if width.saturating_mul(bounds.height as usize) >= 32_768 && rayon::current_num_threads() > 1 {
+    const BAND_ROWS: usize = 32;
+    dst_slice
+      .par_chunks_mut(BAND_ROWS * dst_stride)
+      .enumerate()
+      .for_each(|(band, rows)| {
+        let base = band * BAND_ROWS;
+        for (i, dst_row) in rows.chunks_exact_mut(dst_stride).enumerate() {
+          paint_row(base + i, dst_row);
+        }
+      });
+    return true;
+  }
+
+  for (y_idx, dst_row) in dst_slice.chunks_exact_mut(dst_stride).enumerate() {
+    paint_row(y_idx, dst_row);
+  }
+  true
+}

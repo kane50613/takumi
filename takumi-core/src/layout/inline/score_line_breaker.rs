@@ -269,10 +269,8 @@ impl LineBreakCandidates {
     }
 
     // The item's positions, counted from the paragraph's start.
-    let base = self.position;
-    let start_position = shape_result.inline_position(start);
-    let position =
-      |offset: usize| base + (shape_result.inline_position(offset) - start_position).to_float();
+    let base = self.position - shape_result.position(start).to_float();
+    let position = |offset: usize| base + shape_result.position(offset).to_float();
     let spaces = &text[start..end];
     let spaces = spaces.len() - spaces.trim_start_matches(is_breakable_space).len();
 

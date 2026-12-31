@@ -16,7 +16,7 @@ use crate::{
   style::{Affine, Color},
 };
 use skrifa::{FontRef, MetadataProvider, instance::LocationRef, raw::types::F2Dot14};
-use std::{cell::RefCell, sync::Arc};
+use std::{cell::RefCell, ops::Range, sync::Arc};
 
 use super::{
   TextFragment,
@@ -71,8 +71,9 @@ impl RunMetrics {
 
 /// Whether `text-decoration-skip-ink` cuts a decoration around a glyph of the non-emoji cluster
 /// `cluster` of `text`.
-pub(super) fn glyph_skips_ink(cluster: Option<&str>) -> bool {
-  cluster
+pub(super) fn glyph_skips_ink(text: &str, cluster: Range<usize>) -> bool {
+  text
+    .get(cluster)
     .and_then(|text| text.chars().next())
     .is_none_or(skips_ink)
 }
@@ -275,4 +276,19 @@ pub struct MeasuredInlineRun<'a> {
   pub height: f32,
   /// URI of the nearest enclosing anchor's `href`, if any.
   pub link: Option<Arc<str>>,
+}
+
+pub(super) fn slice_text_at_char_boundaries(text: &str, byte_range: Range<usize>) -> &str {
+  if byte_range.start >= byte_range.end || byte_range.start >= text.len() {
+    return "";
+  }
+
+  let end = byte_range.end.min(text.len());
+  let start = text.ceil_char_boundary(byte_range.start.min(end));
+  let end = text.floor_char_boundary(end);
+  if start >= end {
+    return "";
+  }
+
+  &text[start..end]
 }

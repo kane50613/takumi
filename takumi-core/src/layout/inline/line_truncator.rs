@@ -6,8 +6,8 @@ use std::{ops::Range, rc::Rc};
 use super::{
   inline_box_state::TextLineHeight,
   inline_item::LayoutObject,
-  line_builder::{LineEntry, LineEntryKind, LineText},
   line_info::LineInfo,
+  line_item::{LineContent, LineText, PlacedItem},
   text_fit_scale::TextFitScale,
 };
 use crate::{
@@ -67,7 +67,7 @@ pub(crate) fn truncate_line<'c>(
   is_line_clamp: bool,
   line_height: TextLineHeight,
   line_width: LayoutUnit,
-  items: &mut Vec<LineEntry<'_, 'c>>,
+  items: &mut Vec<PlacedItem<'_, 'c>>,
 ) -> LayoutUnit {
   let scale = line_info.text_fit_scale;
   let scaled = |size: LayoutUnit| {
@@ -90,9 +90,9 @@ pub(crate) fn truncate_line<'c>(
     });
   // The first item stays, however little room it has.
   let first = if is_ltr {
-    items.iter().position(LineEntry::is_in_flow)
+    items.iter().position(PlacedItem::is_in_flow)
   } else {
-    items.iter().rposition(LineEntry::is_in_flow)
+    items.iter().rposition(PlacedItem::is_in_flow)
   };
   let last = (0..items.len()).find_map(|step| {
     let index = if is_ltr { items.len() - 1 - step } else { step };
@@ -147,19 +147,19 @@ pub(crate) fn truncate_line<'c>(
   for (range, shape_result) in parts {
     let inline_size = scaled(shape_result.snapped_width());
 
-    items.push(LineEntry::at(
-      LogicalOffset::new(inline_offset, -scaled(metrics.ascent)),
+    items.push(PlacedItem {
+      offset: LogicalOffset::new(inline_offset, -scaled(metrics.ascent)),
       inline_size,
-      LineEntryKind::Text(LineText {
+      ..PlacedItem::new(LineContent::Text(LineText {
         item: None,
         object: Some(LayoutObject::Box(block)),
         range: shape_result.range.clone(),
         shape_result: Some(shape_result),
         text_fit_scale: (scale != 1.0).then_some(TextFitScale { scale, font: None }),
-        generated: Some(Rc::from(&text[range])),
+        generated: Some(text[range].to_owned()),
         line_height,
-      }),
-    ));
+      }))
+    });
     inline_offset += inline_size;
   }
 
@@ -213,7 +213,7 @@ fn shape_ellipsis(
 
 /// Shortens `item` to `space`. Returns whether the ellipsis goes next to it.
 fn truncate_item(
-  item: &mut LineEntry<'_, '_>,
+  item: &mut PlacedItem<'_, '_>,
   space: LayoutUnit,
   is_first: bool,
   direction: TextDirection,
@@ -223,7 +223,7 @@ fn truncate_item(
     return false;
   }
 
-  let LineEntryKind::Text(text) = &mut item.content else {
+  let LineContent::Text(text) = &mut item.content else {
     return is_first;
   };
   let Some(shape_result) = &text.shape_result else {

@@ -65,11 +65,20 @@ pub(in crate::layout::inline) fn shape_text(
   let Some(object) = item.layout_object else {
     return ShapeResult::new(start..end, item.direction());
   };
+  let text = &items_data.text_content;
+  let shaper = HarfBuzzShaper::new(text);
   let font = object.context().inline_font();
-  let shaper = HarfBuzzShaper::new(&items_data.text_content);
-  let mut shape_result = items_data.shape_item(&shaper, item, &font, (start, end, start));
+  let mut shape_result = if let Some(segments) = &items_data.segments {
+    segments.shape_text(&shaper, &font, item.direction(), start, end, item.index)
+  } else {
+    let mut range = item.create_run_segmenter_range();
+
+    range.start = start;
+    range.end = end;
+    shaper.shape_pre_segmented(&font, item.direction(), start, end, &range)
+  };
   let mut spacing = ShapeResultSpacing::new(
-    &items_data.text_content,
+    text,
     object
       .style()
       .inherited_data
@@ -484,7 +493,7 @@ impl<'a, 'c> LineBreaker<'a, '_, 'c> {
         let mut width = if is_whole {
           shape_result.snapped_width()
         } else {
-          (-position(start) + position(word_end)).ceil_to_layout()
+          -position(start) + position(word_end)
         };
 
         if can_break_after

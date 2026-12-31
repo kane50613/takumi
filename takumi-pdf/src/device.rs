@@ -49,6 +49,8 @@ pub(crate) struct PdfDevice<'e, 'x, 'a, 'pdf> {
   artifact: bool,
   /// Each open clip and layer, innermost last.
   stack: Vec<Saved>,
+  /// The text the glyphs carry, unless they only draw a mask.
+  text: Option<&'e str>,
   /// Where the glyphs come from, unless they only draw a mask.
   content: Option<BoxRef<'e>>,
   /// The shadow every draw becomes while one is open.
@@ -87,6 +89,7 @@ impl<'x> Emitter<'x> {
       emitter: self,
       surface,
       stack: Vec::new(),
+      text: None,
       content: None,
       shadow: None,
       silhouettes: FxHashMap::default(),
@@ -117,12 +120,12 @@ impl<'x> Emitter<'x> {
     Mask::new(stream, MaskType::Alpha)
   }
 
-  /// A run this page draws at `(x, y)`, with extractable text when `extract_text`, or `None`
-  /// when it has no glyphs, no font, or this page does not show it in its block at `line_y`.
+  /// A run this page draws at `(x, y)`, its text from `text` when given, or `None` when it has
+  /// no glyphs, no font, or this page does not show it in its block at `line_y`.
   fn glyph_run<'r>(
     &mut self,
-    run: &TextFragment<'r>,
-    extract_text: bool,
+    run: &TextFragment<'_>,
+    text: Option<&'r str>,
     frame: BoxFrame,
     line_y: f32,
   ) -> Option<GlyphRun<'r>> {
@@ -142,7 +145,9 @@ impl<'x> Emitter<'x> {
     if !self.window.shows_line_item(item) {
       return None;
     }
-    let text = if extract_text { run.text() } else { "" };
+    let text = text
+      .and_then(|text| text.get(run.text_range.clone()))
+      .unwrap_or_default();
     #[cfg(feature = "images")]
     check_pictures(&font, run);
     let glyphs = run_glyphs(run, &font, text, &mut self.document.uncovered);
@@ -159,10 +164,11 @@ impl<'x> Emitter<'x> {
 }
 
 impl<'e> PdfDevice<'e, '_, '_, '_> {
-  /// The device for the runs of `node`, whose glyphs carry extractable text. The caller tags them.
-  pub(crate) fn with_content(self, node: BoxRef<'e>) -> Self {
+  /// The device for the runs of `node`, whose glyphs carry `text`. The caller tags them.
+  pub(crate) fn with_text(self, node: BoxRef<'e>, text: &'e str) -> Self {
     Self {
       artifact: false,
+      text: Some(text),
       content: Some(node),
       ..self
     }
@@ -526,10 +532,9 @@ impl PdfDevice<'_, '_, '_, '_> {
       let mask = match self.silhouettes.entry(key) {
         Entry::Occupied(entry) => *entry.get(),
         Entry::Vacant(entry) => {
-          let Some(mut glyphs) =
-            self
-              .emitter
-              .glyph_run(run, self.content.is_some(), frame, frame.origin.y)
+          let Some(mut glyphs) = self
+            .emitter
+            .glyph_run(run, self.text, frame, frame.origin.y)
           else {
             return;
           };
@@ -558,10 +563,9 @@ impl PdfDevice<'_, '_, '_, '_> {
       }),
       None => frame,
     };
-    let Some(mut glyphs) =
-      self
-        .emitter
-        .glyph_run(run, self.content.is_some(), shifted, frame.origin.y)
+    let Some(mut glyphs) = self
+      .emitter
+      .glyph_run(run, self.text, shifted, frame.origin.y)
     else {
       return;
     };
@@ -845,7 +849,7 @@ impl GlyphDevice for PdfDevice<'_, '_, '_, '_> {
   fn write_hidden_text(&mut self, run: &TextFragment<'_>, frame: BoxFrame) {
     let Some(glyphs) = self
       .emitter
-      .glyph_run(run, self.content.is_some(), frame, frame.origin.y)
+      .glyph_run(run, self.text, frame, frame.origin.y)
       .filter(|glyphs| glyphs.owned)
     else {
       return;
@@ -891,6 +895,7 @@ impl GlyphDevice for PdfDevice<'_, '_, '_, '_> {
       surface: &mut *self.surface,
       artifact: self.artifact,
       stack: take(&mut self.stack),
+      text: self.text,
       content: self.content,
       shadow: self.shadow,
       silhouettes: FxHashMap::default(),

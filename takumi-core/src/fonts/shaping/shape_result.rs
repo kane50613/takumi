@@ -264,7 +264,7 @@ impl ShapeResult {
     }
   }
 
-  pub(super) fn end_position(&self) -> InlineLayoutUnit {
+  fn end_position(&self) -> InlineLayoutUnit {
     self.runs.last().map_or(InlineLayoutUnit::ZERO, Run::end)
   }
 
@@ -308,13 +308,13 @@ impl ShapeResult {
   }
 
   /// How far the cluster holding `offset` starts from the start of the text.
-  pub(crate) fn inline_position(&self, offset: usize) -> InlineLayoutUnit {
+  pub(crate) fn position(&self, offset: usize) -> LayoutUnit {
     if offset >= self.range.end {
-      return self.end_position().snap();
+      return self.snapped_width();
     }
 
     let Some(run) = self.runs.get(self.run_at(offset)) else {
-      return InlineLayoutUnit::ZERO;
+      return LayoutUnit::ZERO;
     };
     let glyphs = run.glyphs();
     let mut index = run.glyphs_before(offset + 1).saturating_sub(1);
@@ -323,19 +323,11 @@ impl ShapeResult {
       index -= 1;
     }
 
-    (run.origin + glyphs[index].position).snap()
+    (run.origin + glyphs[index].position).ceil_to_layout()
   }
 
-  #[cfg(test)]
-  pub(crate) fn position(&self, offset: usize) -> LayoutUnit {
-    if offset >= self.range.end {
-      return self.snapped_width();
-    }
-    self.inline_position(offset).ceil_to_layout()
-  }
-
-  /// [`Self::inline_position`] for offsets asked for in order, without a search for each.
-  pub(crate) fn positions_in_order(&self) -> impl FnMut(usize) -> InlineLayoutUnit {
+  /// [`Self::position`] for offsets asked for in order, without a search for each.
+  pub(crate) fn positions_in_order(&self) -> impl FnMut(usize) -> LayoutUnit {
     let mut glyphs = self
       .runs
       .iter()
@@ -350,7 +342,7 @@ impl ShapeResult {
 
     move |offset| {
       if offset >= self.range.end {
-        return self.end_position().snap();
+        return self.snapped_width();
       }
 
       while let Some(glyph) = glyphs.next_if(|glyph| glyph.0 <= offset) {
@@ -359,19 +351,21 @@ impl ShapeResult {
         }
       }
 
-      cluster.1.snap()
+      cluster.1.ceil_to_layout()
     }
   }
 
   /// The last offset with a position up to `position`.
-  pub(crate) fn offset_at(&self, position: InlineLayoutUnit) -> usize {
-    if position <= InlineLayoutUnit::ZERO {
+  pub(crate) fn offset_at(&self, position: LayoutUnit) -> usize {
+    if position <= LayoutUnit::ZERO {
       return self.range.start;
     }
 
-    if position >= self.end_position() {
+    if position.to_float() >= self.width() {
       return self.range.end;
     }
+
+    let position = InlineLayoutUnit::from(position);
     let index = self
       .runs
       .partition_point(|run| run.origin + run.glyphs()[0].position <= position)
@@ -816,12 +810,12 @@ mod tests {
       let mut in_order = shape.positions_in_order();
 
       for offset in [0, 0, 3, 5, 8] {
-        assert_eq!(in_order(offset), shape.inline_position(offset));
+        assert_eq!(in_order(offset), shape.position(offset));
       }
 
-      assert_eq!(shape.offset_at(InlineLayoutUnit::from_int(45)), 4);
-      assert_eq!(shape.offset_at(InlineLayoutUnit::from_int(50)), 5);
-      assert_eq!(shape.offset_at(InlineLayoutUnit::from_int(80)), 8);
+      assert_eq!(shape.offset_at(LayoutUnit::from_int(45)), 4);
+      assert_eq!(shape.offset_at(LayoutUnit::from_int(50)), 5);
+      assert_eq!(shape.offset_at(LayoutUnit::from_int(80)), 8);
       assert_eq!(shape.slice(2..6).width(), 40.0);
       assert_eq!(shape.slice(9..12).width(), 0.0);
     }

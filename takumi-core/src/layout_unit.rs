@@ -125,16 +125,6 @@ impl TextRunLayoutUnit {
 }
 
 impl InlineLayoutUnit {
-  /// Rounds up to the next `LayoutUnit` step without narrowing to 32 bits.
-  pub(crate) fn snap(self) -> Self {
-    Self(
-      self
-        .0
-        .saturating_add(TEXT_SCALE - 1)
-        .div_euclid(TEXT_SCALE)
-        .saturating_mul(TEXT_SCALE),
-    )
-  }
   pub(crate) fn to_run(self) -> TextRunLayoutUnit {
     TextRunLayoutUnit(narrow(self.0))
   }

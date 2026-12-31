@@ -13,7 +13,7 @@ use crate::{
     frame::LayoutFrame,
     inline::{
       atomic_inline::BoxAtomicInline, inline_item_result::LayoutResult,
-      inline_layout_algorithm::PlacedLine, inline_node_data::InlineNodeData,
+      inline_layout_algorithm::LineBoxFragment, inline_node_data::InlineNodeData,
       line_breaker::AtomicInlineLayout,
     },
     layout_result::LayoutResult as BoxLayoutResult,
@@ -119,7 +119,7 @@ pub(crate) fn span(text: &str) -> Node {
 pub(crate) fn read_lines<'r, R>(
   block: BoxRef<'r>,
   available_width: f32,
-  read: impl FnOnce(&InlineNodeData<'r>, &[PlacedLine<'_, 'r>]) -> R,
+  read: impl FnOnce(&InlineNodeData<'r>, &[LineBoxFragment<'_, 'r>]) -> R,
 ) -> R {
   let mut tree = LayoutTree::new(block.boxes());
   let items_data = tree.inline_node_data(block.id);
@@ -137,7 +137,7 @@ pub(crate) fn read_lines<'r, R>(
   loop {
     let frame = LayoutFrame::new(&mut tree, block.id, &space, &input);
     let mut algorithm = BlockLayoutAlgorithm::new(frame, clamp);
-    let (lines, _) = algorithm
+    let lines = algorithm
       .start()
       .and_then(|()| algorithm.layout_lines(&items_data))
       .expect("the lines lay out");

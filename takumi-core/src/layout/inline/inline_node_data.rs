@@ -3,6 +3,7 @@
 
 use std::{
   cell::{OnceCell, RefCell},
+  ops::Range,
   ptr,
   rc::Rc,
 };
@@ -17,21 +18,13 @@ use super::{
   inline_item_result::HyphenResult,
   inline_item_segment::InlineItemSegments,
   inline_node::InlineNode,
-  line_info::text_align,
-  outline::InlineOutline,
 };
 use crate::{
   context::BoxStyle,
-  fonts::{
-    font::Font,
-    font_height::FontHeight,
-    shaping::{
-      harfbuzz_shaper::HarfBuzzShaper, run_segmenter::RunSegmenterRange, shape_result::ShapeResult,
-    },
-  },
-  layout::tree::BoxRef,
+  fonts::shaping::run_segmenter::RunSegmenterRange,
+  fonts::{font_height::FontHeight, shaping::shape_result::ShapeResult},
   layout_unit::LayoutUnit,
-  style::{Direction as TextDirection, SizedTextDecorationInset, TextAlign},
+  style::Direction as TextDirection,
   text::{
     bidi_paragraph::BidiParagraph,
     character::LINE_FEED,
@@ -87,47 +80,12 @@ impl<'c> InlineData<'c> {
 }
 
 #[derive(Debug)]
-pub(crate) struct TextLine {
-  pub(crate) width: LayoutUnit,
-  pub(crate) metrics: FontHeight,
-  pub(crate) top: LayoutUnit,
-  pub(crate) height: TextLineHeight,
+pub(super) struct TextLine {
+  pub(super) width: LayoutUnit,
+  pub(super) metrics: FontHeight,
+  pub(super) top: LayoutUnit,
+  pub(super) height: TextLineHeight,
 }
-
-impl TextLine {
-  pub(crate) fn aligned_offset(
-    &self,
-    block: BoxRef<'_>,
-    base_direction: TextDirection,
-    direction: TextDirection,
-    available: LayoutUnit,
-  ) -> Option<(LayoutUnit, LayoutUnit)> {
-    let width = self.width.clamp_negative_to_zero();
-    if width > available || base_direction != TextDirection::Ltr || direction != TextDirection::Ltr
-    {
-      return None;
-    }
-    let align = text_align(&block.get().context.style, true);
-    (align != TextAlign::Justify).then(|| {
-      (
-        width,
-        align.line_offset_for_text_align(direction, available - width),
-      )
-    })
-  }
-}
-
-pub(super) fn has_custom_inset(context: &BoxStyle) -> bool {
-  context
-    .text_decorations
-    .as_slice()
-    .iter()
-    .any(|d| matches!(d.inset, SizedTextDecorationInset::Edges(..)) && !d.inset.is_zero())
-}
-
-#[cfg(feature = "fragmentation")]
-pub(crate) type NamedSpans<'c> =
-  FxHashMap<crate::layout::tree::BoxId, (&'c str, Option<crate::layout::tree::BoxId>)>;
 
 /// The work that successive line breaking passes share for one set of inline items.
 #[derive(Debug, Default)]
@@ -161,7 +119,7 @@ impl<'c> From<InlineItems<'c>> for Items<'c> {
 }
 
 impl<'c> Items<'c> {
-  pub(crate) fn plain(&self) -> Option<&(LayoutObject<'c>, Rc<ShapeResult>)> {
+  pub(super) fn plain(&self) -> Option<&(LayoutObject<'c>, Rc<ShapeResult>)> {
     match self {
       Self::Text { run, .. } => Some(run),
       Self::Collected(_) => None,
@@ -204,8 +162,9 @@ impl std::ops::DerefMut for Items<'_> {
 /// emphasis.
 #[derive(Debug, Default)]
 pub(crate) struct InlineNodeData<'c> {
-  pub(crate) text_content: Rc<str>,
+  pub(crate) text_content: String,
   pub(crate) items: Items<'c>,
+  /// The runs of `text_content`, when it has more than one.
   pub(crate) segments: Option<InlineItemSegments>,
   pub(crate) has_non_orc_16bit: bool,
   pub(crate) is_bidi_enabled: bool,
@@ -214,14 +173,13 @@ pub(crate) struct InlineNodeData<'c> {
   pub(crate) has_out_of_flow_positioned: bool,
   pub(crate) is_bisect_line_break_disabled: bool,
   pub(crate) is_score_line_break_disabled: bool,
-  pub(crate) line: OnceCell<TextLine>,
+  pub(super) line: OnceCell<TextLine>,
   pub(super) breaks: RefCell<Option<Box<LineBreakCache>>>,
+  /// Where each paragraph after a line feed starts, and the direction its first strong character
+  /// gives it, for `unicode-bidi: plaintext`.
   pub(crate) plaintext_paragraphs: Vec<(usize, TextDirection)>,
-  pub(super) list_marker: Option<u32>,
-  pub(crate) has_outline: bool,
-  pub(crate) has_decoration_inset: bool,
-  #[cfg(feature = "fragmentation")]
-  pub(crate) named_spans: NamedSpans<'c>,
+  /// Each close tag whose box another box encloses, with that box's open tag, in item order.
+  pub(crate) close_tag_parents: Vec<(usize, usize)>,
 }
 
 impl<'c> InlineNodeData<'c> {
@@ -268,50 +226,22 @@ impl<'c> InlineNodeData<'c> {
       .collect();
   }
 
-  pub(super) fn index_items(&mut self, block: BoxRef<'c>) {
-    self.has_decoration_inset = has_custom_inset(&block.context);
-    let mut parent = None;
-    for index in 0..self.items.len() {
-      self.items[index].index = index;
-      self.items[index].parent_tag = parent;
-      if let Some(object) = self.items[index].layout_object {
-        self.has_decoration_inset |= has_custom_inset(object.context());
-      }
-      match self.items[index].item_type {
-        InlineItemType::OpenTag => {
-          parent = Some(index as u32);
-          if let Some(node) = self.items[index]
-            .layout_object
-            .map(LayoutObject::node)
-            .filter(|node| node.opens_inline())
-          {
-            self.has_outline |= InlineOutline::of(&node.context).is_some();
-            #[cfg(feature = "fragmentation")]
-            if node.context.style.is_visible()
-              && let Some(id) = node.get().node.as_ref().and_then(|n| n.id())
-            {
-              self
-                .named_spans
-                .insert(node.id, (id, block.inline_layer(node.id)));
-            }
-          }
-        }
+  /// Pairs each close tag with the box around its box, once no step splits items any more.
+  pub(super) fn link_close_tags(&mut self) {
+    let mut open_tags = Vec::new();
+
+    for (index, item) in self.items.iter().enumerate() {
+      match item.item_type {
+        InlineItemType::OpenTag => open_tags.push(index),
         InlineItemType::CloseTag => {
-          parent = parent.and_then(|open| self.items[open as usize].parent_tag);
-        }
-        InlineItemType::ListMarker if self.list_marker.is_none() => {
-          self.list_marker = Some(index as u32);
+          open_tags.pop();
+          if let Some(&parent) = open_tags.last() {
+            self.close_tag_parents.push((index, parent));
+          }
         }
         _ => {}
       }
     }
-  }
-
-  pub(crate) fn list_marker(&self) -> Option<BoxRef<'c>> {
-    self
-      .list_marker
-      .and_then(|index| self.items[index as usize].layout_object)
-      .map(LayoutObject::node)
   }
 
   /// An iterator over the soft wrap opportunities of `text_content` under `options`, computed
@@ -348,34 +278,31 @@ impl<'c> InlineNodeData<'c> {
     }
   }
 
-  pub(super) fn shape_item(
-    &self,
-    shaper: &HarfBuzzShaper<'_>,
-    item: &InlineItem<'_>,
-    font: &Font,
-    (start, end, segment_start): (usize, usize, usize),
-  ) -> ShapeResult {
-    if let Some(image) = super::image_glyph::shape(item, &self.text_content, font, start, end) {
-      return image;
-    }
-    if let Some(segments) = &self.segments {
-      return segments.shape_text(shaper, font, item.direction(), start, end, item.index);
-    }
-    let mut range = item.create_run_segmenter_range();
-    range.start = segment_start;
-    range.end = end;
-    shaper.shape_pre_segmented(font, item.direction(), start, end, &range)
+  /// The style an item after the close tag at `index` takes: the box enclosing that tag's box,
+  /// else the block, as Blink reads `LayoutObject::Parent`.
+  pub(crate) fn parent_style(&self, index: usize) -> BreakTokenStyle {
+    self
+      .close_tag_parents
+      .binary_search_by_key(&index, |&(close_tag, _)| close_tag)
+      .map_or(BreakTokenStyle::Block, |position| {
+        BreakTokenStyle::Item(self.close_tag_parents[position].1)
+      })
   }
 
-  pub(crate) fn open_tag_items_before(&self, end: usize) -> Vec<&InlineItem<'c>> {
+  /// Blink's `GetOpenTagItems`: the tags `items[range]` leaves open.
+  pub(crate) fn open_tag_items(&self, range: Range<usize>) -> Vec<&InlineItem<'c>> {
     let mut open_items = Vec::new();
-    let mut next = self.items.get(end).and_then(|item| item.parent_tag);
-    while let Some(index) = next {
-      let item = &self.items[index as usize];
-      open_items.push(item);
-      next = item.parent_tag;
+
+    for item in &self.items[range] {
+      match item.item_type {
+        InlineItemType::OpenTag => open_items.push(item),
+        InlineItemType::CloseTag => {
+          open_items.pop();
+        }
+        _ => {}
+      }
     }
-    open_items.reverse();
+
     open_items
   }
 }
@@ -415,7 +342,7 @@ mod tests {
     let node = InlineNode::new(block.root());
     let mut inline = InlineData::default();
     let measured = inline.prepare(node);
-    assert_eq!(&*measured.text_content, "Ledger total");
+    assert_eq!(measured.text_content, "Ledger total");
     inline.measure_line(node);
     let (width, _) = inline.unbroken_line().expect("one unbroken line");
     assert_eq!(
@@ -434,7 +361,7 @@ mod tests {
     inline.measure_line(node);
     assert!(inline.unbroken_line().is_some());
     let laid_out = inline.prepare(node);
-    assert_eq!(&*laid_out.text_content, "Ledger total");
+    assert_eq!(laid_out.text_content, "Ledger total");
     assert!(Rc::ptr_eq(&shape, node.unbroken_text(&laid_out).unwrap()));
   }
 

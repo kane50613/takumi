@@ -1,7 +1,10 @@
 //! Free blitters and the image/mask overlay dispatchers that paint onto a
 //! [`DrawTarget`].
 
-use crate::pixmap::{Pixmap, PixmapMut};
+#[cfg(feature = "rayon")]
+use rayon::prelude::*;
+
+use crate::pixmap::{Pixmap, PixmapMut, PixmapRef};
 use std::ops::Range;
 use takumi_core::geometry::{Point, Size};
 
@@ -226,9 +229,118 @@ impl PaintSource<'_> {
   }
 }
 
+/// Composites `src` with its top left at `offset` in `mode`, scaled by `alpha` and through `clip`.
+pub(crate) fn composite_pixmap(
+  pixmap: &mut PixmapMut<'_>,
+  src: PixmapRef<'_>,
+  offset: Point<i32>,
+  mode: BlendMode,
+  alpha: u8,
+  clip: Option<MaskView<'_>>,
+) {
+  if alpha == 0 && matches!(mode, BlendMode::Normal | BlendMode::PlusLighter) {
+    return;
+  }
+
+  let placement = Placement {
+    left: offset.x,
+    top: offset.y,
+    width: src.width(),
+    height: src.height(),
+  };
+
+  #[cfg(feature = "rayon")]
+  if let Some(bounds) = placement.clamp_to(pixmap.size())
+    && (bounds.width as usize).saturating_mul(bounds.height as usize) >= 65_536
+    && rayon::current_num_threads() > 1
+  {
+    composite_pixmap_parallel(pixmap, src, offset, bounds, mode, alpha, clip);
+    return;
+  }
+
+  Fill {
+    placement,
+    coverage: None,
+    clip,
+    mode,
+  }
+  .paint(pixmap, Paint::Layer(src, alpha));
+}
+
+#[cfg(feature = "rayon")]
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+fn composite_pixmap_parallel(
+  pixmap: &mut PixmapMut<'_>,
+  src: PixmapRef<'_>,
+  offset: Point<i32>,
+  bounds: Placement,
+  mode: BlendMode,
+  alpha: u8,
+  clip: Option<MaskView<'_>>,
+) {
+  const BAND_ROWS: usize = 64;
+  let dst_stride = pixmap.width() as usize;
+  let src_stride = src.width() as usize;
+  let src_pixels = src.pixels();
+  let width = bounds.width as usize;
+  let dx = (bounds.left - offset.x) as usize;
+  let dy = (bounds.top - offset.y) as usize;
+  let dst_slice = &mut pixmap.pixels_mut()
+    [bounds.top as usize * dst_stride..bounds.bottom() as usize * dst_stride];
+
+  dst_slice
+    .par_chunks_mut(BAND_ROWS * dst_stride)
+    .enumerate()
+    .for_each(|(band, rows)| {
+      let row_base = band * BAND_ROWS;
+      let mut scaled = [[0u8; 4]; 64];
+      for (i, dst_full_row) in rows.chunks_exact_mut(dst_stride).enumerate() {
+        let row_idx = row_base + i;
+        let y = bounds.top + row_idx as i32;
+        let (col_off, len, clip_alphas) = match clip {
+          None => (0, width, None),
+          Some(view) => {
+            let (first, alphas) = view.covered(y, bounds.left, width);
+            if alphas.is_empty() {
+              continue;
+            }
+            (first, alphas.len(), Some(alphas))
+          }
+        };
+        let dst = &mut dst_full_row[bounds.left as usize + col_off..][..len];
+        let src_row = &src_pixels[(dy + row_idx) * src_stride + dx + col_off..][..len];
+
+        if alpha == u8::MAX {
+          match clip_alphas {
+            None => blend_row(dst, src_row, mode),
+            Some(alphas) => blend_row_masked(dst, src_row, alphas, mode),
+          }
+          continue;
+        }
+
+        for (idx, (dst_chunk, src_chunk)) in dst.chunks_mut(64).zip(src_row.chunks(64)).enumerate()
+        {
+          if mode == BlendMode::Normal && alpha_bits(src_chunk).1 == 0 {
+            continue;
+          }
+          let chunk = &mut scaled[..src_chunk.len()];
+          for (out, &pixel) in chunk.iter_mut().zip(src_chunk) {
+            *out = scale_premultiplied_pixel(pixel, alpha);
+          }
+          match clip_alphas {
+            None => blend_row(dst_chunk, chunk, mode),
+            Some(alphas) => {
+              blend_row_masked(dst_chunk, chunk, &alphas[idx * 64..][..chunk.len()], mode)
+            }
+          }
+        }
+      }
+    });
+}
+
 /// Composites `layer` with its top left at `offset` in `mode`, at `opacity` and through `clip`, as
 /// Skia's `restore` draws a layer: `scale_1_float`, then the blend under the clip's coverage.
-#[optimize(speed)]
 pub(crate) fn composite_layer(
   pixmap: &mut PixmapMut<'_>,
   layer: &Pixmap,
@@ -237,24 +349,14 @@ pub(crate) fn composite_layer(
   opacity: f32,
   clip: Option<MaskView<'_>>,
 ) {
-  // `SkPaint::nothingToDraw`: a paint alpha of 0 under `kSrcOver` or `kPlus` leaves the target as is.
-  if unorm_to_byte(opacity) == 0 && matches!(mode, BlendMode::Normal | BlendMode::PlusLighter) {
-    return;
-  }
-
-  let placement = Placement {
-    left: offset.x,
-    top: offset.y,
-    width: layer.width(),
-    height: layer.height(),
-  };
-  Fill {
-    placement,
-    coverage: None,
-    clip,
+  composite_pixmap(
+    pixmap,
+    layer.as_ref(),
+    offset,
     mode,
-  }
-  .paint(pixmap, Paint::Layer(layer.as_ref(), unorm_to_byte(opacity)));
+    unorm_to_byte(opacity),
+    clip,
+  );
 }
 
 impl DrawTarget<'_> {

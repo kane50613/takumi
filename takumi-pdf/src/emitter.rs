@@ -355,7 +355,7 @@ impl Emitter<'_> {
     let y = frame.origin.y;
     let window = self.window;
     let lines = painted.lines(|item| window.shows_line_item(item.below(y)));
-    let mut device = self.device(surface).with_content(node);
+    let mut device = self.device(surface).with_text(node, painted.text());
 
     lines.paint(frame, &mut device);
   }

@@ -7,7 +7,7 @@ use std::{mem::take, rc::Rc};
 
 use crate::{
   form_control::is_drop_down_select,
-  geometry::{AvailableSpace, Point, Size},
+  geometry::{AvailableSpace, ComputedLayout, Point, Size},
   layout::{
     alignment::Alignment,
     block::{BlockLayoutAlgorithm, block_min_max_sizes},
@@ -16,7 +16,10 @@ use crate::{
     fragmentation_layout_input::FragmentationLayoutInput,
     frame::LayoutFrame,
     grid::GridLayoutAlgorithm,
-    inline::{InlineContent, atomic_inline::BoxAtomicInline, inline_node::InlineNode},
+    inline::{
+      InlineContent, atomic_inline::BoxAtomicInline, inline_layout_algorithm::LineBoxFragment,
+      inline_node::InlineNode, inline_node_data::InlineNodeData,
+    },
     layout_cache::MinMaxKey,
     layout_result::{
       CellPlacement, FragmentContent, LayoutResult, LayoutStatus, OutOfFlowCandidate, PlacedChild,
@@ -871,6 +874,25 @@ impl<'r> LayoutTree<'r> {
         self.set_fragment(node, 0, BoxFragment::default());
       }
     }
+  }
+
+  pub(crate) fn inline_content(
+    &mut self,
+    node: BoxId,
+    space: &ConstraintSpace,
+    layout: ComputedLayout,
+    lines: (&InlineNodeData<'r>, &[LineBoxFragment<'_, 'r>]),
+    available_space: Size<AvailableSpace>,
+  ) -> InlineContent<'r> {
+    let render_node = self.layout_box(node);
+    let boxes = self.child_nodes(node);
+    let containers = self.inline_containers_of(boxes);
+    let paints = space.cache_slot == CacheSlot::Layout && render_node.has_own_inline_content();
+    let mut atomic_inline = BoxAtomicInline::new(self, available_space);
+
+    atomic_inline.cache_slot = space.cache_slot;
+
+    render_node.inline_content(lines, layout, &containers, paints, &mut atomic_inline)
   }
 
   /// Places `node`'s inline boxes, lays out the out-of-flow boxes they contain as

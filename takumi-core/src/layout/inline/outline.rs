@@ -6,12 +6,12 @@ use std::{cmp::Reverse, ops::Range};
 use rustc_hash::FxHashMap;
 
 use super::{
-  inline_layout_algorithm::PlacedLine,
-  line_builder::{LineEntry, LineEntryKind},
+  inline_layout_algorithm::LineBoxFragment,
+  line_item::{LineContent, PlacedItem},
 };
 use crate::{
   context::ResolvedStyle,
-  geometry::{PathBuilder, PathCommand, Point, Rect},
+  geometry::{ComputedLayout, PathBuilder, PathCommand, Point, Rect},
   layout::{
     border::BorderProperties,
     corner_shape::KAPPA,
@@ -104,116 +104,194 @@ pub(crate) struct OutlineOrder {
 }
 
 impl OutlineOrder {
-  pub(super) fn new(line: usize, index: usize, descendants: usize) -> Self {
+  /// The item at `index` on line `line`, holding `descendants` other items.
+  fn new(line: usize, index: usize, descendants: usize) -> Self {
     Self {
       line: line as u32,
       end: (index + 1 + descendants) as u32,
       start: Reverse(index as u32),
     }
   }
+
+  /// Each block-in-inline among `lines`, with where the outline phase paints its outline.
+  pub(super) fn of_block_in_inlines(lines: &[LineBoxFragment<'_, '_>]) -> Vec<(BoxId, Self)> {
+    lines
+      .iter()
+      .enumerate()
+      .flat_map(|(line_index, line)| {
+        line
+          .items
+          .iter()
+          .enumerate()
+          .filter_map(move |(index, child)| match &child.content {
+            LineContent::BlockInInline { node, .. } => {
+              Some((node.id, Self::new(line_index, index, 0)))
+            }
+            _ => None,
+          })
+      })
+      .collect()
+  }
 }
 
+/// The rect the atomic inline or float `item` adds to the outlines of the spans around it on `line`,
+/// in the box whose content box sits at `content`: its border box, mapped through its transform as
+/// Blink's `LocalToAncestorRect` maps it.
 fn outline_box(
-  line: &PlacedLine<'_, '_>,
-  item: &LineEntry<'_, '_>,
+  line: &LineBoxFragment<'_, '_>,
+  item: &PlacedItem<'_, '_>,
   content: Point<f32>,
 ) -> Option<UnitRect> {
   if line.is_hidden_due_to_layout || item.is_hidden {
     return None;
   }
-  let line_top = line.line_top()?;
+
+  let line_top = line.line_box_bfc_block_offset?;
   let (node, origin, width, height) = match &item.content {
-    LineEntryKind::Atomic {
+    LineContent::AtomicInline {
       node,
       layout_result,
     } => {
       let (paint_offset, paint_block_size) = layout_result.paint_block_extent();
+
       (
         *node,
-        Point::new(
-          (line.bfc_line_offset + item.offset.inline_offset).to_float(),
-          (line_top + item.offset.block_offset - paint_offset).to_float(),
-        ),
-        layout_result.inline_size.to_float(),
-        paint_block_size.to_float(),
+        Point {
+          x: line.bfc_line_offset.to_float() + item.offset.inline_offset.to_float(),
+          y: line_top.to_float() + item.offset.block_offset.to_float() - paint_offset.to_float(),
+        },
+        layout_result.inline_size,
+        paint_block_size,
       )
     }
-    LineEntryKind::Float {
+    LineContent::Float {
       node,
       positioned_float,
     } => {
-      let off = positioned_float.bfc_offset;
-      let sz = positioned_float.layout_result.size;
+      let offset = positioned_float.bfc_offset;
+      let size = positioned_float.layout_result.size;
+
       (
         *node,
-        Point::new(off.line_offset.to_float(), off.block_offset.to_float()),
-        sz.inline_size.to_float(),
-        sz.block_size.to_float(),
+        Point {
+          x: offset.line_offset.to_float(),
+          y: offset.block_offset.to_float(),
+        },
+        size.inline_size,
+        size.block_size,
       )
     }
     _ => return None,
   };
+  let (width, height) = (width.to_float(), height.to_float());
+  let context = &node.context;
   let placed = Affine::translation(content.x + origin.x, content.y + origin.y)
-    * node.context.local_transform(width, height);
-  Rect {
+    * context.local_transform(width, height);
+  let rect = Rect {
     left: 0.0,
     top: 0.0,
     right: width,
     bottom: height,
-  }
-  .transformed(placed)
-  .map(UnitRect::enclosing)
+  };
+
+  rect.transformed(placed).map(UnitRect::enclosing)
 }
 
 impl InlineOutlineRect {
+  /// The rects of every outlined span among `lines`, laid out in the content box at `content`,
+  /// grouped by span in the order Blink's outline phase paints them, each span's rects in the
+  /// order Blink's `PhysicalBoxFragment::AddOutlineRectsForInlineBox` collects them: each line
+  /// fragment of the span unless it has no size at all, then the items inside it through
+  /// `AddOutlineRectsForCursor`. An atomic inline or float among them adds its rect, and a nested
+  /// span, at its first fragment, adds the rects of every box inside it on any line, in source
+  /// order, as `LayoutBoxModelObject::AddOutlineRectsForNormalChildren` walks them.
   pub(super) fn collect(
-    lines: &[PlacedLine<'_, '_>],
+    lines: &[LineBoxFragment<'_, '_>],
     block: BoxRef<'_>,
-    content: Point<f32>,
-    content_width: f32,
+    layout: ComputedLayout,
   ) -> Vec<Self> {
-    let boxes_inside = |span: BoxId| {
-      let mut inside = Vec::new();
-      for line in lines {
-        for (idx, child) in line.items.iter().enumerate() {
-          if let LineEntryKind::Box(fragment) = &child.content
-            && fragment.node.id == span
-            && fragment.node.opens_inline()
-          {
-            for item in &line.items[idx + 1..idx + 1 + fragment.descendants] {
-              if let LineEntryKind::Atomic { node, .. } | LineEntryKind::Float { node, .. } =
-                &item.content
-                && let Some(rect) = outline_box(line, item, content)
-              {
-                inside.push((node.id, rect));
-              }
-            }
-          }
+    let content = layout.content_box_offset();
+    let is_outlined = lines.iter().flat_map(|line| &line.items).any(|item| {
+      item.inline_box().is_some_and(|fragment| {
+        fragment.node.opens_inline() && InlineOutline::of(&fragment.node.context).is_some()
+      })
+    });
+
+    if !is_outlined {
+      return Vec::new();
+    }
+
+    let mut fragments: FxHashMap<BoxId, Vec<(usize, Range<usize>)>> = FxHashMap::default();
+
+    for (line_index, line) in lines.iter().enumerate() {
+      let children = &line.items;
+
+      for (child_index, child) in children.iter().enumerate() {
+        if let LineContent::InlineBox(fragment) = &child.content
+          && fragment.node.opens_inline()
+        {
+          let end = child_index + 1 + fragment.descendants;
+
+          fragments
+            .entry(fragment.node.id)
+            .or_default()
+            .push((line_index, child_index + 1..end));
         }
       }
+    }
+
+    // The rects of the boxes inside a span's fragments, in source order.
+    let boxes_inside = |span: BoxId| {
+      let mut inside: Vec<(BoxId, UnitRect)> = fragments
+        .get(&span)
+        .into_iter()
+        .flatten()
+        .flat_map(|(line_index, range)| {
+          let line = &lines[*line_index];
+
+          line.items[range.clone()].iter().filter_map(move |item| {
+            let (LineContent::AtomicInline { node, .. } | LineContent::Float { node, .. }) =
+              &item.content
+            else {
+              return None;
+            };
+
+            Some((node.id, outline_box(line, item, content)?))
+          })
+        })
+        .collect();
+
       sort_by_key(&mut inside, |(id, _)| *id);
       inside
     };
+    // Blink paints an element's outline from its first fragment.
     let mut first_fragments: FxHashMap<BoxId, OutlineOrder> = FxHashMap::default();
     let mut rects: Vec<Self> = Vec::new();
+
+    // An empty line has no block offset, so its fragments add no rect of their own, but the first
+    // fragment of a span may sit on one and add the boxes inside the span there.
     for (line_index, line) in lines.iter().enumerate() {
-      let origin = line.line_top().map(|top| {
-        Point::new(
-          content.x + line.bfc_line_offset.to_float(),
-          content.y + top.to_float(),
-        )
+      let origin = line.line_box_bfc_block_offset.map(|line_top| Point {
+        x: content.x + line.bfc_line_offset.to_float(),
+        y: content.y + line_top.to_float(),
       });
-      for (child_index, child) in line.items.iter().enumerate() {
-        let LineEntryKind::Box(fragment) = &child.content else {
+      let children = &line.items;
+
+      for (child_index, child) in children.iter().enumerate() {
+        let LineContent::InlineBox(fragment) = &child.content else {
           continue;
         };
         if !fragment.node.opens_inline() {
           continue;
         }
-        let decoration = fragment.node.inline_decoration(content_width);
+        let decoration = fragment
+          .node
+          .inline_decoration(layout.content_box_size().width);
+
         let order = *first_fragments
           .entry(fragment.node.id)
           .or_insert_with(|| OutlineOrder::new(line_index, child_index, fragment.descendants));
+
         let Some(outline) = decoration.outline.filter(|_| decoration.paints) else {
           continue;
         };
@@ -232,52 +310,57 @@ impl InlineOutlineRect {
           layer,
           order,
         };
-        let (w, h) = (
+        let (width, height) = (
           fragment.size.inline_size.to_float(),
           fragment.size.block_size.to_float(),
         );
+
         if let Some(origin) = origin
-          && (w != 0.0 || h != 0.0)
+          && (width != 0.0 || height != 0.0)
           && !fragment.is_opaque
         {
           let left = origin.x + child.offset.inline_offset.to_float();
           let top = origin.y + child.offset.block_offset.to_float();
+
           rects.push(outlined(Rect {
             left,
             top,
-            right: left + w,
-            bottom: top + h,
+            right: left + width,
+            bottom: top + height,
           }));
         }
+
         let end = child_index + 1 + fragment.descendants;
         let mut index = child_index + 1;
+
         while index < end {
-          let item = &line.items[index];
-          if let LineEntryKind::Box(nested) = &item.content {
+          let item = &children[index];
+
+          // Approximate: a nested span adds only the boxes inside it, as Blink's
+          // `AddOutlineRectsForDescendant` does for an unlayered one. Blink also maps a layered
+          // span's own fragment rects to the ancestor, which takumi leaves out.
+          if let LineContent::InlineBox(nested) = &item.content {
             if nested.node.opens_inline() {
-              let nested_order = OutlineOrder::new(line_index, index, nested.descendants);
-              if *first_fragments
-                .entry(nested.node.id)
-                .or_insert(nested_order)
-                == nested_order
-              {
+              let id = nested.node.id;
+              let order = OutlineOrder::new(line_index, index, nested.descendants);
+
+              if *first_fragments.entry(id).or_insert(order) == order {
                 rects.extend(
-                  boxes_inside(nested.node.id)
+                  boxes_inside(id)
                     .into_iter()
-                    .map(|(_, r)| outlined(r.to_rect())),
+                    .map(|(_, inner)| outlined(inner.to_rect())),
                 );
               }
             }
             index += nested.descendants + 1;
             continue;
           }
-          if let Some(unit) = outline_box(line, item, content) {
-            rects.push(outlined(unit.to_rect()));
-          }
+          rects.extend(outline_box(line, item, content).map(|unit| outlined(unit.to_rect())));
           index += 1;
         }
       }
     }
+
     sort_by(&mut rects, |a, b| {
       (a.layer, a.order).cmp(&(b.layer, b.order))
     });

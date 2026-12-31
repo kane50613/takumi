@@ -128,8 +128,6 @@ pub(crate) struct InlineItem<'c> {
   pub(crate) is_generated_for_line_break: bool,
   /// Blink keeps this on `LayoutInline`, shared by its open and close tags.
   pub(crate) should_create_box_fragment: bool,
-  /// The innermost open tag immediately before this item.
-  pub(super) parent_tag: Option<u32>,
 }
 
 impl<'c> InlineItem<'c> {
@@ -156,7 +154,6 @@ impl<'c> InlineItem<'c> {
       is_end_collapsible_newline: false,
       is_generated_for_line_break: false,
       should_create_box_fragment: false,
-      parent_tag: None,
     };
 
     item.compute_box_properties();
@@ -382,6 +379,13 @@ pub(crate) fn set_bidi_level<'c>(
   }
 
   debug_assert_eq!(num_out_of_flow, 0);
+}
+
+/// Blink's `UpdateIndex`.
+pub(crate) fn update_index(items: &mut InlineItems<'_>) {
+  for (index, item) in items.iter_mut().enumerate() {
+    item.index = index;
+  }
 }
 
 /// Blink's `IsInlineBoxStartEmpty` and `IsInlineBoxEndEmpty`: whether each inline edge of `node`

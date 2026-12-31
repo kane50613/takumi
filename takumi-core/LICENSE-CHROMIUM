@@ -163,7 +163,8 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
    src/layout/exclusions/, `BfcOffset` and `BfcRect` in src/layout/bfc_rect.rs,
    the float placement in src/layout/floats_utils.rs, `InlineBoxState` in
    src/layout/inline/inline_box_state.rs,
-   `LineBuilder` in src/layout/inline/line_builder.rs, `FontHeight` in
+   `LineBuilder` in src/layout/inline/line_builder.rs, `PlacedItem` in
+   src/layout/inline/line_item.rs, `FontHeight` in
    src/fonts/font_height.rs, `compute_relative_offset_for_inline` in
    src/layout/relative_utils.rs, the logical geometry in
    src/layout/logical_rect.rs, `LayoutResult::baseline_metrics` in

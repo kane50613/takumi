@@ -32,6 +32,11 @@ pub struct PaintedInline<'c> {
 }
 
 impl PaintedInline<'_> {
+  /// The text it laid out.
+  pub fn text(&self) -> &str {
+    &self.items.text
+  }
+
   /// The block the content lays out in, its border box placed for the painting box at `origin`.
   pub fn frame(&self, origin: Point<f32>) -> BoxFrame {
     BoxFrame::new(self.layout, origin + self.origin)

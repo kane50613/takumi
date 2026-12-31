@@ -9,6 +9,7 @@ pub(crate) mod image_glyph;
 pub(crate) mod inline_box_state;
 pub(crate) mod inline_break_token;
 pub(crate) mod inline_child_layout_context;
+mod inline_content;
 pub(crate) mod inline_item;
 pub(crate) mod inline_item_result;
 pub(crate) mod inline_item_segment;
@@ -23,6 +24,7 @@ pub(crate) mod leading_floats;
 pub(crate) mod line_breaker;
 pub(crate) mod line_builder;
 pub(crate) mod line_info;
+pub(crate) mod line_item;
 pub(crate) mod line_truncator;
 pub(crate) mod line_widths;
 pub(crate) mod min_max_sizes;
@@ -36,6 +38,7 @@ pub(crate) mod testing;
 mod text_fit;
 pub(crate) mod text_fit_scale;
 pub(crate) mod text_fit_utils;
+pub(crate) mod unpositioned_list_marker;
 
 pub use self::{
   background::InlineBackgroundFragment,
@@ -46,7 +49,8 @@ pub use self::{
   runs::{MeasuredInlineRun, PositionedGlyph, RunMetrics, TextFace},
 };
 pub(crate) use self::{
-  fragment_items::{InkBox, InlineContent},
+  fragment_items::InkBox,
+  inline_content::InlineContent,
   items::InlineContentKind,
   outline::{ElementOutlineRects, OutlineOrder, RightAngleContour, RightAnglePath},
 };
