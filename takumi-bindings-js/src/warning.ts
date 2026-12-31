@@ -54,6 +54,22 @@ function isNear(a: string, b: string): boolean {
 
 const warnedOptions = new Set<string>();
 
+/** Reports an option warning on each call with a receiver, or once per process on the console. */
+export function warnOption(
+  onWarning: WarningOptions["onWarning"],
+  option: string,
+  code: TakumiWarning["code"],
+  message: string,
+): void {
+  if (!onWarning) {
+    if (warnedOptions.has(option)) {
+      return;
+    }
+    warnedOptions.add(option);
+  }
+  warn(onWarning, code, message);
+}
+
 /**
  * Reports unknown options on each call, or once per process when printing to the console.
  *
