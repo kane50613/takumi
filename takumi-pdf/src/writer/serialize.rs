@@ -321,14 +321,24 @@ impl SerializeContext<'_> {
     reference
   }
 
+  #[inline(never)]
+  fn cached_ref(&self, hash: u128) -> Option<Ref> {
+    self.cached_mappings.get(&hash).copied()
+  }
+
+  #[inline(never)]
+  fn insert_cached_ref(&mut self, hash: u128, root_ref: Ref) {
+    self.cached_mappings.insert(hash, root_ref);
+  }
+
   fn register_cached<T: Hash>(&mut self, item: T, mut func: impl FnMut(&mut Self, T, Ref)) -> Ref {
     let hash = cache_key(&item);
-    if let Some(_ref) = self.cached_mappings.get(&hash) {
-      *_ref
+    if let Some(cached) = self.cached_ref(hash) {
+      cached
     } else {
       let root_ref = self.new_ref();
       func(self, item, root_ref);
-      self.cached_mappings.insert(hash, root_ref);
+      self.insert_cached_ref(hash, root_ref);
       root_ref
     }
   }

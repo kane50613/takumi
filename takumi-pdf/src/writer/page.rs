@@ -8,7 +8,6 @@ use takumi_core::{
 
 use crate::PdfError;
 use crate::writer::{
-  content::ContentBuilder,
   geom::{UNIT_RECT, pdf_rect},
   interactive::annotation::Annotation,
   interchange::tagging::{AnnotationIdentifier, Identifier, PageTagIdentifier},
@@ -104,14 +103,19 @@ impl<'a, 'w> Page<'a, 'w> {
 
   /// Get the surface of the page to draw on. Calling this multiple times
   /// on the same page will reset any previous drawings.
-  pub fn surface(&mut self) -> Surface<'_, 'w> {
-    let root_builder = ContentBuilder::new(self.root_transform(), false, self.sc);
-
+  pub(crate) fn surface(&mut self) -> Surface<'_, 'w> {
+    let root_transform = self.root_transform();
     let tags = (
       PageTagIdentifier::new(self.page_index, 0),
       &mut self.num_mcids,
     );
-    Surface::new(self.sc, root_builder, Some(tags), &mut self.page_stream)
+    Surface::new(
+      self.sc,
+      root_transform,
+      false,
+      Some(tags),
+      &mut self.page_stream,
+    )
   }
 
   /// Writes this page and reports any failed resource or page write.

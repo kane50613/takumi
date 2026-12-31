@@ -16,8 +16,8 @@ use takumi_core::{
 };
 
 use crate::writer::{
-  configure::ValidationError, content::ContentBuilder, resource::ResourceDictionary,
-  serialize::SerializeContext, surface::Surface,
+  configure::ValidationError, resource::ResourceDictionary, serialize::SerializeContext,
+  surface::Surface,
 };
 
 #[derive(Debug, Hash, Eq, PartialEq)]
@@ -72,8 +72,7 @@ impl Stream {
 impl Stream {
   pub(crate) fn draw(sc: &mut SerializeContext, draw: impl FnOnce(&mut Surface)) -> Self {
     let mut stream = Self::empty();
-    let root = ContentBuilder::new(Affine::IDENTITY, true, sc);
-    let mut surface = Surface::new(sc, root, None, &mut stream);
+    let mut surface = Surface::new(sc, Affine::IDENTITY, true, None, &mut stream);
     draw(&mut surface);
     surface.finish();
     stream
