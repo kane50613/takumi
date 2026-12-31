@@ -3,7 +3,7 @@ use std::{
   mem::needs_drop,
   ops::DerefMut,
   rc::Rc,
-  sync::{Arc, LazyLock, OnceLock},
+  sync::{Arc, OnceLock},
 };
 
 use pastey::paste;
@@ -18,7 +18,12 @@ use crate::style::{
   values::*,
 };
 
-pub(crate) type ParsedDeclarations = SmallVec<[StyleDeclaration; 8]>;
+pub(crate) type ParsedDeclarations = SmallVec<[StyleDeclaration; 4]>;
+
+#[inline(never)]
+fn push_decl(target: &mut ParsedDeclarations, decl: StyleDeclaration) {
+  target.push(decl);
+}
 
 /// Move each layer's fields into the longhand lists in a single pass.
 macro_rules! split_layers {
@@ -33,29 +38,29 @@ macro_rules! split_layers {
 
 macro_rules! expand_shorthand {
   ($value:ident, $target:ident, [$($id:ident: $($field:tt).+),+]) => {
-    $($target.push(StyleDeclaration::$id($value.$($field).+));)+
+    $(push_decl($target, StyleDeclaration::$id($value.$($field).+));)+
   };
   ($value:ident, $target:ident, [$only:ident]) => {
-    $target.push(StyleDeclaration::$only($value));
+    push_decl($target, StyleDeclaration::$only($value));
   };
   ($value:ident, $target:ident, [$x:ident, $y:ident]) => {
-    $target.push(StyleDeclaration::$x($value.x));
-    $target.push(StyleDeclaration::$y($value.y));
+    push_decl($target, StyleDeclaration::$x($value.x));
+    push_decl($target, StyleDeclaration::$y($value.y));
   };
   ($value:ident, $target:ident, [$width:ident, $style:ident, $color:ident]) => {
-    $target.push(StyleDeclaration::$width($value.width));
-    $target.push(StyleDeclaration::$style($value.style));
-    $target.push(StyleDeclaration::$color($value.color));
+    push_decl($target, StyleDeclaration::$width($value.width));
+    push_decl($target, StyleDeclaration::$style($value.style));
+    push_decl($target, StyleDeclaration::$color($value.color));
   };
   ($value:ident, $target:ident, [$top:ident, $right:ident, $bottom:ident, $left:ident]) => {
     let [top, right, bottom, left] = $value.0;
-    $target.push(StyleDeclaration::$top(top));
-    $target.push(StyleDeclaration::$right(right));
-    $target.push(StyleDeclaration::$bottom(bottom));
-    $target.push(StyleDeclaration::$left(left));
+    push_decl($target, StyleDeclaration::$top(top));
+    push_decl($target, StyleDeclaration::$right(right));
+    push_decl($target, StyleDeclaration::$bottom(bottom));
+    push_decl($target, StyleDeclaration::$left(left));
   };
   ($value:ident, $target:ident, [$($id:ident = $expr:expr),+]) => {
-    $($target.push(StyleDeclaration::$id($expr));)+
+    $(push_decl($target, StyleDeclaration::$id($expr));)+
   };
   ($value:ident, $target:ident, [$w1:ident,$w2:ident,$s1:ident,$s2:ident,$c1:ident,$c2:ident]) => {
     let width = SpacePair::from_single($value.width);

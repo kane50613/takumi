@@ -128,9 +128,7 @@ macro_rules! shadow {
           $(+ self.$spread.list_bytes(held))?
       }
 
-      fn list_interpolation_strategy() -> ListInterpolationStrategy {
-        ListInterpolationStrategy::PadToLongestWithNeutral
-      }
+      const LIST_INTERPOLATION: ListInterpolationStrategy = ListInterpolationStrategy::PadToLongestWithNeutral;
 
       fn neutral_value_like(_other: &Self) -> Option<Self> {
         Some(Self {
@@ -139,6 +137,8 @@ macro_rules! shadow {
           ..Self::default()
         })
       }
+
+      const IS_DISCRETE: bool = false;
 
       fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
         $(

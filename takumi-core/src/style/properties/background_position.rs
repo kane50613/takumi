@@ -6,32 +6,36 @@ use cssparser::{Parser, Token, match_ignore_ascii_case};
 use crate::{
   context::ResolvedStyle,
   style::{
-    ComputedValue, FromCss, Holds, Length, ListInterpolationStrategy, MathExpr, ParseResult,
-    SizingContext, SpacePair, ToCss, ValueError, ValueParser, impl_length_variant,
-    parse_comma_list, unexpected_token,
+    ComputedValue, FromCss, Length, MathExpr, ParseResult, SpacePair, ToCss, ValueError,
+    ValueParser, impl_computed_fields, impl_css_enum, impl_length_variant, parse_comma_list,
+    unexpected_token,
   },
 };
 
-/// Horizontal keywords for `background-position`.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum PositionKeywordX {
-  /// Align to the left edge.
-  Left,
-  /// Align to the horizontal center.
-  Center,
-  /// Align to the right edge.
-  Right,
+impl_css_enum! {
+  /// Horizontal keywords for `background-position`.
+  #[derive(Debug, Clone, Copy, PartialEq)]
+  pub enum PositionKeywordX {
+    /// Align to the left edge.
+    Left => "left",
+    /// Align to the horizontal center.
+    Center => "center",
+    /// Align to the right edge.
+    Right => "right",
+  }
 }
 
-/// Vertical keywords for `background-position`.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum PositionKeywordY {
-  /// Align to the top edge.
-  Top,
-  /// Align to the vertical center.
-  Center,
-  /// Align to the bottom edge.
-  Bottom,
+impl_css_enum! {
+  /// Vertical keywords for `background-position`.
+  #[derive(Debug, Clone, Copy, PartialEq)]
+  pub enum PositionKeywordY {
+    /// Align to the top edge.
+    Top => "top",
+    /// Align to the vertical center.
+    Center => "center",
+    /// Align to the bottom edge.
+    Bottom => "bottom",
+  }
 }
 
 /// A single `background-position` component for an axis.
@@ -73,6 +77,8 @@ impl PositionComponent {
 impl ComputedValue for PositionComponent {
   impl_length_variant!(make_computed);
 
+  const IS_DISCRETE: bool = false;
+
   fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
     PositionComponent::Length(at.between(from.as_length(), to.as_length()))
   }
@@ -97,23 +103,7 @@ impl From<PositionComponent> for Length {
 #[derive(Debug, Clone, PartialEq)]
 pub struct PositionValue(pub SpacePair<PositionComponent>);
 
-impl ComputedValue for PositionValue {
-  fn make_computed(&mut self, sizing: &SizingContext) {
-    self.0.make_computed(sizing);
-  }
-
-  fn list_bytes(&self, held: &mut Holds) -> usize {
-    self.0.list_bytes(held)
-  }
-
-  fn list_interpolation_strategy() -> ListInterpolationStrategy {
-    ListInterpolationStrategy::RepeatToLcm
-  }
-
-  fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
-    Self(at.between(&from.0, &to.0))
-  }
-}
+impl_computed_fields!(newtype PositionValue, list = RepeatToLcm);
 
 impl PositionValue {
   const fn from_keywords(x: PositionKeywordX, y: PositionKeywordY) -> Self {
@@ -434,26 +424,6 @@ impl<'i> FromCss<'i> for PositionValues {
   const VALID_TOKENS: &'static [&'static str] = PositionValue::VALID_TOKENS;
 }
 
-impl ToCss for PositionKeywordX {
-  fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
-    match self {
-      Self::Left => dest.write_str("left"),
-      Self::Center => dest.write_str("center"),
-      Self::Right => dest.write_str("right"),
-    }
-  }
-}
-
-impl ToCss for PositionKeywordY {
-  fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
-    match self {
-      Self::Top => dest.write_str("top"),
-      Self::Center => dest.write_str("center"),
-      Self::Bottom => dest.write_str("bottom"),
-    }
-  }
-}
-
 impl ToCss for PositionComponent {
   fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
     match self {
@@ -464,11 +434,7 @@ impl ToCss for PositionComponent {
   }
 }
 
-impl ToCss for PositionValue {
-  fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
-    self.0.to_css(dest)
-  }
-}
+impl_computed_fields!(to_css PositionValue);
 
 #[cfg(test)]
 mod tests {

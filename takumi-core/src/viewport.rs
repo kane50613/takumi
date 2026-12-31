@@ -120,18 +120,14 @@ impl Viewport {
   pub fn unit_width(self) -> f32 {
     self
       .unit_reference
-      .map_or(self.size.width.unwrap_or_default() as f32, |size| {
-        size.width
-      })
+      .map_or(self.size.width.unwrap_or_default() as f32, |s| s.width)
   }
 
   /// The height `vh` resolves against: the unit reference, else the viewport.
   pub fn unit_height(self) -> f32 {
     self
       .unit_reference
-      .map_or(self.size.height.unwrap_or_default() as f32, |size| {
-        size.height
-      })
+      .map_or(self.size.height.unwrap_or_default() as f32, |s| s.height)
   }
 
   /// The effective device-pixel ratio, treating a non-positive value as `1.0`.
@@ -167,41 +163,22 @@ pub struct ViewportSize {
   pub height: Option<u32>,
 }
 
-impl From<(u32, u32)> for ViewportSize {
-  fn from(value: (u32, u32)) -> Self {
-    Self {
-      width: Some(value.0),
-      height: Some(value.1),
-    }
-  }
+macro_rules! impl_viewport_size_from {
+  ($(($w:ty, $h:ty) => ($we:expr, $he:expr)),* $(,)?) => {
+    $(impl From<($w, $h)> for ViewportSize {
+      fn from(value: ($w, $h)) -> Self {
+        Self { width: $we(value.0), height: $he(value.1) }
+      }
+    })*
+  };
 }
 
-impl From<(Option<u32>, u32)> for ViewportSize {
-  fn from(value: (Option<u32>, u32)) -> Self {
-    Self {
-      width: value.0,
-      height: Some(value.1),
-    }
-  }
-}
-
-impl From<(u32, Option<u32>)> for ViewportSize {
-  fn from(value: (u32, Option<u32>)) -> Self {
-    Self {
-      width: Some(value.0),
-      height: value.1,
-    }
-  }
-}
-
-impl From<(Option<u32>, Option<u32>)> for ViewportSize {
-  fn from(value: (Option<u32>, Option<u32>)) -> Self {
-    Self {
-      width: value.0,
-      height: value.1,
-    }
-  }
-}
+impl_viewport_size_from!(
+  (u32, u32) => (Some, Some),
+  (Option<u32>, u32) => (std::convert::identity, Some),
+  (u32, Option<u32>) => (Some, std::convert::identity),
+  (Option<u32>, Option<u32>) => (std::convert::identity, std::convert::identity),
+);
 
 #[cfg(test)]
 mod tests {

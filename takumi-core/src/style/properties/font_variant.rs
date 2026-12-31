@@ -215,21 +215,17 @@ impl_css_enum! {
 
 impl FontVariantCaps {
   pub(crate) fn append_features(&self, out: &mut Vec<FontFeature>) {
-    match self {
-      Self::Normal => {}
-      Self::SmallCaps => out.push(FontFeature::new(Tag::new(b"smcp"), 1)),
-      Self::AllSmallCaps => {
-        out.push(FontFeature::new(Tag::new(b"c2sc"), 1));
-        out.push(FontFeature::new(Tag::new(b"smcp"), 1));
-      }
-      Self::PetiteCaps => out.push(FontFeature::new(Tag::new(b"pcap"), 1)),
-      Self::AllPetiteCaps => {
-        out.push(FontFeature::new(Tag::new(b"c2pc"), 1));
-        out.push(FontFeature::new(Tag::new(b"pcap"), 1));
-      }
-      Self::Unicase => out.push(FontFeature::new(Tag::new(b"unic"), 1)),
-      Self::TitlingCaps => out.push(FontFeature::new(Tag::new(b"titl"), 1)),
-    }
+    let tags: &[&[u8; 4]] = match self {
+      Self::Normal => &[],
+      Self::SmallCaps => &[b"smcp"],
+      Self::AllSmallCaps => &[b"c2sc", b"smcp"],
+      Self::PetiteCaps => &[b"pcap"],
+      Self::AllPetiteCaps => &[b"c2pc", b"pcap"],
+      Self::Unicase => &[b"unic"],
+      Self::TitlingCaps => &[b"titl"],
+    };
+
+    out.extend(tags.iter().map(|tag| FontFeature::new(Tag::new(tag), 1)));
   }
 }
 

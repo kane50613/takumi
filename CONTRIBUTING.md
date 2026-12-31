@@ -105,7 +105,7 @@ A TypeScript-facing WebAssembly signature does not expose `JsValue` or `js_sys::
 
 Follow the pattern in `takumi-wasm`:
 
-- Put the TypeScript declarations in `takumi-wasm/src/dts-header.d.ts`.
+- Put the TypeScript declarations in `takumi-wasm/bindings/src/dts-header.d.ts`.
 - Include that file from a `#[wasm_bindgen(typescript_custom_section)]` item.
 - Declare extern types with `#[wasm_bindgen(typescript_type = "...")]`.
 - Add `unchecked_return_type` to bindings that return bytes.

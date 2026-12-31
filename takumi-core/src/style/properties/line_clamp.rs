@@ -1,6 +1,9 @@
 use std::fmt;
 
-use cssparser::{BasicParseErrorKind, ParseError as CssParseError, Parser, serialize_string};
+use cssparser::{
+  BasicParseErrorKind, ParseError as CssParseError, Parser, Token, match_ignore_ascii_case,
+  serialize_string,
+};
 
 use crate::style::{ComputedValue, FromCss, Holds, ParseResult, ToCss, ValueParser, impl_css_enum};
 
@@ -28,17 +31,15 @@ impl ComputedValue for BlockEllipsis {
 
 impl<'i> FromCss<'i> for BlockEllipsis {
   fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
-    if input
-      .try_parse(|i| i.expect_ident_matching("no-ellipsis"))
-      .or_else(|_| input.try_parse(|i| i.expect_ident_matching("none")))
-      .is_ok()
-    {
-      return Ok(Self::None);
+    match input.next()? {
+      Token::QuotedString(s) => Ok(Self::String(s.to_string())),
+      Token::Ident(ident) => match_ignore_ascii_case! { ident.as_ref(),
+        "no-ellipsis" | "none" => Ok(Self::None),
+        "auto" => Ok(Self::Auto),
+        _ => Err(CssParseError::unexpected_token()),
+      },
+      _ => Err(CssParseError::unexpected_token()),
     }
-    if input.try_parse(|i| i.expect_ident_matching("auto")).is_ok() {
-      return Ok(Self::Auto);
-    }
-    Ok(Self::String(input.expect_string_cloned()?.to_string()))
   }
 
   const VALID_TOKENS: &'static [&'static str] = &["none", "no-ellipsis", "auto", "<string>"];
@@ -213,16 +214,13 @@ impl ComputedValue for LineClamp {}
 impl<'i> FromCss<'i> for LineClamp {
   /// Blink's `AlternativeLineClampShorthand::ParseShorthand`, with a `<string>` ellipsis too.
   fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
-    if input.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
-      return Ok(Self::default());
-    }
-    // A count below one turns the clamp off.
-    if input
-      .try_parse(|i| match i.expect_integer() {
-        Ok(count) if count < 1 => Ok(()),
-        _ => Err(i.new_error_for_next_token::<()>()),
-      })
-      .is_ok()
+    if input.try_parse(|i| i.expect_ident_matching("none")).is_ok()
+      || input
+        .try_parse(|i| match i.expect_integer() {
+          Ok(n) if n < 1 => Ok(()),
+          _ => Err(()),
+        })
+        .is_ok()
     {
       return Ok(Self::default());
     }
@@ -282,16 +280,14 @@ impl<'i> FromCss<'i> for WebkitLineClamp {
     if input.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
       return Ok(Self::default());
     }
-
     let count = input.expect_integer()?;
-
-    if count < 1 {
-      return Ok(Self::default());
-    }
-
-    Ok(Self(LineClamp {
-      line_continue: Continue::WebkitLegacy,
-      ..LineClamp::clamp(count as u32)
+    Ok(Self(if count < 1 {
+      LineClamp::default()
+    } else {
+      LineClamp {
+        line_continue: Continue::WebkitLegacy,
+        ..LineClamp::clamp(count as u32)
+      }
     }))
   }
 

@@ -61,9 +61,7 @@ impl_css_enum! {
 }
 
 impl ComputedValue for BlendMode {
-  fn list_interpolation_strategy() -> ListInterpolationStrategy {
-    ListInterpolationStrategy::RepeatToLcm
-  }
+  const LIST_INTERPOLATION: ListInterpolationStrategy = ListInterpolationStrategy::RepeatToLcm;
 }
 
 #[cfg(test)]

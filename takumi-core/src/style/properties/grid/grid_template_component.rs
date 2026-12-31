@@ -48,11 +48,7 @@ impl ComputedValue for GridTemplateComponent {
   fn make_computed(&mut self, sizing: &SizingContext) {
     match self {
       GridTemplateComponent::Single(size) => size.make_computed(sizing),
-      GridTemplateComponent::Repeat(_, tracks) => {
-        for track in tracks.iter_mut() {
-          track.make_computed(sizing);
-        }
-      }
+      GridTemplateComponent::Repeat(_, tracks) => tracks.make_computed(sizing),
       _ => {}
     }
   }
@@ -223,22 +219,24 @@ impl ToCss for GridTemplateComponent {
         dest.write_str("]")
       }
       Self::Single(size) => size.to_css(dest),
-      Self::Repeat(count, tracks) => {
-        dest.write_str("repeat(")?;
-        count.to_css(dest)?;
-        dest.write_str(", ")?;
-        write_space_separated(dest, tracks)?;
-        dest.write_str(")")
-      }
       Self::Subgrid => dest.write_str("subgrid"),
-      Self::NameRepeat(count, line_names) => {
+      Self::Repeat(count, _) | Self::NameRepeat(count, _) => {
         dest.write_str("repeat(")?;
         count.to_css(dest)?;
-        dest.write_str(",")?;
-        for names in line_names {
-          dest.write_str(" [")?;
-          write_space_separated(dest, names)?;
-          dest.write_str("]")?;
+        match self {
+          Self::Repeat(_, tracks) => {
+            dest.write_str(", ")?;
+            write_space_separated(dest, tracks)?;
+          }
+          Self::NameRepeat(_, line_names) => {
+            dest.write_str(",")?;
+            for names in line_names {
+              dest.write_str(" [")?;
+              write_space_separated(dest, names)?;
+              dest.write_str("]")?;
+            }
+          }
+          _ => {}
         }
         dest.write_str(")")
       }

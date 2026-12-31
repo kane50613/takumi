@@ -35,6 +35,7 @@ impl<T> Sides<T> {
 }
 
 impl<'i, T: Clone + for<'j> FromCss<'j>> FromCss<'i> for Sides<T> {
+  #[inline(never)]
   fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     let top = T::from_css_in(input)?;
     let Ok(right) = input.try_value(T::from_css_in) else {
@@ -79,6 +80,8 @@ impl<T: Clone> From<T> for Sides<T> {
 }
 
 impl<T: ComputedValue> ComputedValue for Sides<T> {
+  const IS_DISCRETE: bool = T::IS_DISCRETE;
+
   fn make_computed(&mut self, sizing: &SizingContext) {
     for value in &mut self.0 {
       value.make_computed(sizing);
