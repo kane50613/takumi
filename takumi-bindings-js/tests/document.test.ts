@@ -20,6 +20,13 @@ describe("resolveDocument", () => {
     expect(isNode(element)).toBeFalse();
     expect((await resolveDocument(element)).node).not.toBe(element);
   });
+
+  test("rejects bytes", async () => {
+    const bytes = new TextEncoder().encode("<p>a</p>");
+    for (const input of [bytes, bytes.buffer]) {
+      await expect(Reflect.apply(resolveDocument, undefined, [input])).rejects.toThrow(TypeError);
+    }
+  });
 });
 
 test("sheetsOf puts the option's sheets before the document's", () => {

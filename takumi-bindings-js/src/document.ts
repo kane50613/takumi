@@ -54,6 +54,12 @@ export async function resolveDocument(
     return { node: await resolveEscapedHtml(input), css: [] };
   }
 
+  if (ArrayBuffer.isView(input) || input instanceof ArrayBuffer) {
+    throw new TypeError(
+      'Expected a React element, HTML string, or node tree, got binary bytes. Decode HTML bytes as UTF-8 first (for example, Buffer.toString("utf8") or new TextDecoder().decode(bytes)).',
+    );
+  }
+
   return fromJsx(input, jsx);
 }
 
