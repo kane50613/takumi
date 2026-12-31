@@ -272,4 +272,4 @@ rev = "6457830f0272c199689521f3fa199822325cae1e"
 # `builtin_properties`, all off in takumi. The tables it keeps are unpacked on first use.
 [patch.crates-io.harfrust]
 git = "https://github.com/kane50613/harfrust"
-rev = "fdc2df42f1c8d62c6caf194481464e4071d7c911"
+rev = "93ca9fe4acd226925ee26e83c65ca0994b094be7"

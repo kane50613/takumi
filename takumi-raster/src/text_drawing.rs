@@ -181,7 +181,11 @@ fn draw_mask_with_cache(
     )
     .coverage;
 
-  canvas.paint_glyph(&mask.alpha, mask.placement, color.premultiplied());
+  canvas.paint_mask(
+    &mask.alpha,
+    mask.placement,
+    crate::canvas::Paint::Glyph(color.premultiplied()),
+  );
   mask.placement
 }
 

@@ -24,6 +24,7 @@ use takumi_core::geometry::{Point, Rect};
 
 pub(crate) enum Paint<'a> {
   Solid([u8; 4]),
+  Glyph([u8; 4]),
   #[cfg(feature = "svg")]
   Shader(&'a Shader<'a>),
   Image(PaintSource<'a>, SamplingOptions),
@@ -72,15 +73,23 @@ impl<'a> Fill<'a> {
     let mut buffer = Vec::new();
     let mut merged = Vec::new();
     let mode = self.mode;
+    let glyph = matches!(paint, Paint::Glyph(_));
     let mut rows = match paint {
-      Paint::Solid(color)
+      Paint::Glyph(color)
+      | Paint::Solid(color)
       | Paint::Tile(PaintSource::Color(color, _), _)
       | Paint::Image(PaintSource::Color(color, _), _) => {
         if color[3] == 0 {
           return;
         }
         if mode == BlendMode::Normal {
-          return self.walk(target, bounds, |_, row| row.solid(color));
+          return self.walk(target, bounds, |_, row| {
+            if glyph {
+              row.glyph(color);
+            } else {
+              row.solid(color);
+            }
+          });
         }
         RowSource::Constant(color)
       }
@@ -172,50 +181,6 @@ impl<'a> Fill<'a> {
     self.walk(target, bounds, |y, row| {
       rows.fill((y - self.placement.top) as u32, &mut buffer);
       row.blend(&mode, &buffer, &mut merged);
-    });
-  }
-
-  #[optimize(speed)]
-  pub(crate) fn glyph(self, target: &mut PixmapMut<'_>, color: [u8; 4]) {
-    // Each byte has a spare byte above it for the product. Shifting by 24 puts
-    // green and alpha above red and blue, with alpha in the highest lane.
-    const CHANNELS: u64 = 0x00ff_00ff_00ff_00ff;
-    fn widen(pixel: [u8; 4]) -> u64 {
-      let bits = u64::from(u32::from_le_bytes(pixel));
-      (bits | bits << 24) & CHANNELS
-    }
-    fn scale(channels: u64, alpha: u8) -> u64 {
-      let v = channels * u64::from(alpha) + 0x0080_0080_0080_0080;
-      ((v + ((v >> 8) & CHANNELS)) >> 8) & CHANNELS
-    }
-
-    let Some(bounds) = self.placement.clamp_to(target.size()) else {
-      return;
-    };
-    if self.coverage.is_some_and(<[u8]>::is_empty) {
-      return;
-    }
-    let ink = widen(color);
-    self.walk(target, bounds, |_, row| {
-      let Some(mask) = row.shape.or(row.clip) else {
-        return row.solid(color);
-      };
-      let clip = row.clip.filter(|_| row.shape.is_some());
-      for (i, (pixel, &alpha)) in row.dst.iter_mut().zip(mask).enumerate() {
-        if alpha == 0 {
-          continue;
-        }
-        let mut source = scale(ink, alpha);
-        if let Some(clip) = clip {
-          source = scale(source, clip[i]);
-        }
-        let opacity = (source >> 48) as u8;
-        if opacity != 0 {
-          let below = if pixel[3] == 0 { 0 } else { widen(*pixel) };
-          let result = source + scale(below, 255 - opacity);
-          *pixel = ((result | result >> 24) as u32).to_le_bytes();
-        }
-      }
     });
   }
 
@@ -445,6 +410,42 @@ impl Row<'_> {
       }
     }
     self.blend(&mode, source, merged);
+  }
+
+  #[optimize(speed)]
+  fn glyph(self, color: [u8; 4]) {
+    // Each byte has a spare byte above it for the product. Shifting by 24 puts
+    // green and alpha above red and blue, with alpha in the highest lane.
+    const CHANNELS: u64 = 0x00ff_00ff_00ff_00ff;
+    fn widen(pixel: [u8; 4]) -> u64 {
+      let bits = u64::from(u32::from_le_bytes(pixel));
+      (bits | bits << 24) & CHANNELS
+    }
+    fn scale(channels: u64, alpha: u8) -> u64 {
+      let v = channels * u64::from(alpha) + 0x0080_0080_0080_0080;
+      ((v + ((v >> 8) & CHANNELS)) >> 8) & CHANNELS
+    }
+
+    let ink = widen(color);
+    let Some(mask) = self.shape.or(self.clip) else {
+      return self.solid(color);
+    };
+    let clip = self.clip.filter(|_| self.shape.is_some());
+    for (i, (pixel, &alpha)) in self.dst.iter_mut().zip(mask).enumerate() {
+      if alpha == 0 {
+        continue;
+      }
+      let mut source = scale(ink, alpha);
+      if let Some(clip) = clip {
+        source = scale(source, clip[i]);
+      }
+      let opacity = (source >> 48) as u8;
+      if opacity != 0 {
+        let below = if pixel[3] == 0 { 0 } else { widen(*pixel) };
+        let result = source + scale(below, 255 - opacity);
+        *pixel = ((result | result >> 24) as u32).to_le_bytes();
+      }
+    }
   }
 
   #[optimize(speed)]
@@ -731,7 +732,7 @@ mod tests {
         fill.paint(&mut actual.as_mut(), Paint::Solid(color));
         let mut glyph = Pixmap::new(canvas).unwrap();
         glyph.pixels_mut().copy_from_slice(&dst);
-        fill.glyph(&mut glyph.as_mut(), color);
+        fill.paint(&mut glyph.as_mut(), Paint::Glyph(color));
         assert_eq!(glyph.pixels(), actual.pixels(), "glyph {case}");
         for (i, pixel) in expected.iter_mut().enumerate() {
           let (x, y) = ((i % 23) as i32, (i / 23) as i32);
