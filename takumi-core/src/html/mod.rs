@@ -91,7 +91,6 @@ presets!(
     "position:absolute;inset-inline-start:0;inset-inline-end:0;width:fit-content;height:fit-content;margin:auto;border:solid;padding:1em;background-color:canvas;color:canvastext;display:block",
   ),
   ("tt", "font-family:monospace"),
-  ("marquee", "display:inline-block;overflow:hidden"),
   ("strike", "text-decoration:line-through"),
   ("nobr", "white-space:nowrap"),
   (

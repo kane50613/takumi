@@ -3004,20 +3004,6 @@ fn text_indent_skips_anonymous_inline_runs_after_inflow_siblings() {
 }
 
 #[test]
-fn marquee_defaults_to_inline_block() {
-  let node = Node::from_html(
-    r#"<div style="width:100px;height:100px"><marquee style="width:50%;height:50%"></marquee></div>"#,
-    FromHtmlOptions::default(),
-  )
-  .unwrap();
-  let measured = measure(node, Viewport::new((200, 200)));
-
-  assert_eq!(measured.children.len(), 1);
-  assert_close(measured.children[0].width, 50.0);
-  assert_close(measured.children[0].height, 50.0);
-}
-
-#[test]
 fn test_measure_column_flex_includes_table_captions_once() {
   for sizing in ["height:90px", "flex:0 0 90px"] {
     let html = format!(
