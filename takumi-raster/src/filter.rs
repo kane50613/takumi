@@ -9,17 +9,18 @@ use takumi_core::{
   blur::{BandedBlur, MAX_DIRECT_SIGMA, blur_region, blur_rgba_axes},
   filter::ColorMatrix,
   geometry::{CoverageMask, Point, Size},
+  paint::SpreadMethod,
   resources::image::within_raster_pixel_budget,
   scene::SceneBounds,
 };
 
 use crate::{
-  BlurType, BorderProperties, Canvas, CanvasViewport, Placement, Result, SizedShadow, checked_area,
-  clamp_to_max_texture_size,
+  BlurType, BorderProperties, Canvas, CanvasViewport, PaintSource, Placement, Result, SizedShadow,
+  checked_area, clamp_to_max_texture_size,
   color_filter::ColorFilters,
   context::ResolvedStyle,
   fit_to_max_texture_size, mul_div_255, render_mask,
-  sampler::read_reflected,
+  sampler::{ImageFilter, ImageShader},
   source_over::{composite_premultiplied_over, scale_premultiplied_pixel},
   style::{
     Affine, BlendMode, Color, Filter, ImageScalingAlgorithm, MapDirection,
@@ -116,7 +117,6 @@ impl CanvasViewport {
 /// under it. The backdrop is the canvas within `crop`, mirrored past its edges, as viz crops a
 /// backdrop filter's input to the backdrop's bounds with `SkTileMode::kMirror`.
 /// <https://source.chromium.org/chromium/chromium/src/+/main:components/viz/service/display/skia_renderer.cc>
-#[inline(never)]
 fn read_through(
   canvas: &Canvas,
   to_upright: Affine,
@@ -124,15 +124,30 @@ fn read_through(
   crop: SceneBounds,
 ) -> Option<Pixmap> {
   let viewport = canvas.viewport();
+  let size = layer.size;
   let to_pixels = Affine::translation(-layer.origin.x as f32, -layer.origin.y as f32) * to_upright;
   let source = viewport.clamp_bounds(crop)?;
-
-  read_reflected(
-    canvas.pixmap(),
-    viewport.to_local(source),
+  let raw = canvas.read_region(viewport.to_local(source));
+  let source_pixmap = Pixmap::from_vec(raw, Size::new(source.width, source.height))?;
+  let shader = ImageShader::new(
+    source_pixmap.as_ref(),
     to_pixels * Affine::translation(source.left as f32, source.top as f32),
-    layer.size,
-  )
+    None,
+    SpreadMethod::Reflect,
+    ImageFilter::Linear,
+    1.0,
+  )?;
+  let mut upright = Pixmap::new(size)?;
+
+  for (y, row) in upright
+    .pixels_mut()
+    .chunks_exact_mut(size.width as usize)
+    .enumerate()
+  {
+    shader.shade_row(0, y as i32, row);
+  }
+
+  Some(upright)
 }
 
 /// A filtered backdrop ready to paint inside its effect layer.
@@ -200,21 +215,11 @@ impl Backdrop {
       return Ok(None);
     }
 
-    let Some(unclipped_shown) =
-      mask_bounds(&mask.alpha, mask.placement.width, mask.placement.height)
-        .map(|bounds| bounds.translate(mask.placement.left, mask.placement.top))
-        .and_then(|bounds| visible.clamp_bounds(CanvasViewport::from(bounds).bounds()))
+    let Some(shown) = mask_bounds(&mask.alpha, mask.placement.width, mask.placement.height)
+      .map(|bounds| bounds.translate(mask.placement.left, mask.placement.top))
+      .and_then(|bounds| visible.clamp_bounds(CanvasViewport::from(bounds).bounds()))
     else {
       return Ok(None);
-    };
-    let unclipped_part = CanvasViewport::from(unclipped_shown).bounds();
-    let shown = if residual.is_translation() {
-      let Some(clamped) = canvas.clamp_to_clip(CanvasViewport::from(unclipped_shown)) else {
-        return Ok(None);
-      };
-      clamped
-    } else {
-      unclipped_shown
     };
     let part = CanvasViewport::from(shown).bounds();
     // Blink's `BackdropFilterReferenceBox`, the border box.
@@ -225,9 +230,9 @@ impl Backdrop {
     let desired = if banded {
       whole
         .clamp_bounds(reference_box)
-        .map_or(unclipped_part, |p| CanvasViewport::from(p).bounds())
+        .map_or(part, |p| CanvasViewport::from(p).bounds())
     } else {
-      unclipped_part
+      part
     };
     let read = map_filter_bounds_in_layer_at(
       &filters,
@@ -275,7 +280,7 @@ impl Backdrop {
       let Some(pixmap) = read_through(canvas, to_layer, layer, crop) else {
         return Ok(None);
       };
-      filter_image_clipped(
+      filter_image(
         FilterImage {
           pixmap,
           origin: layer.origin,
@@ -285,14 +290,13 @@ impl Backdrop {
         scale,
         reference_box,
         desired,
-        Some(part),
         &canvas.budget,
       )?
     };
     let Some(filtered) = filtered else {
       return Ok(None);
     };
-    let Some(image) = filtered.into_masked(&mask, shown) else {
+    let Some(image) = filtered.masked(&mask, shown) else {
       return Ok(None);
     };
     let origin = Point {
@@ -315,48 +319,33 @@ impl Backdrop {
     }))
   }
 
-  /// Whether this backdrop is upright and already covers `placement` pixel for pixel.
-  pub(crate) fn is_upright_for(&self, placement: Placement) -> bool {
-    self.to_layer.is_none()
-      && self.origin.x == placement.left
-      && self.origin.y == placement.top
-      && self.image.width() == placement.width
-      && self.image.height() == placement.height
-  }
-
-  /// Takes ownership of the filtered backdrop buffer.
-  pub(crate) fn into_pixmap(self) -> Pixmap {
-    self.image
-  }
-
   /// Paints the filtered backdrop into its source layer.
   pub(crate) fn paint(self, canvas: &mut Canvas) {
-    let transform = match self.to_layer {
-      Some(to_layer) => {
-        #[cfg(feature = "rayon")]
-        if canvas.paint_backdrop_transformed(self.image.as_ref(), to_layer) {
-          return;
-        }
-        to_layer
-      }
-      None => {
-        #[cfg(feature = "rayon")]
-        {
-          canvas.composite_filter_image(self.image.as_ref(), self.origin);
-          return;
-        }
-        #[cfg(not(feature = "rayon"))]
-        Affine::translation(self.origin.x as f32, self.origin.y as f32)
-      }
-    };
+    if let Some(to_layer) = self.to_layer {
+      canvas.overlay_image(
+        self.image.as_ref(),
+        BorderProperties::default(),
+        to_layer,
+        ImageScalingAlgorithm::Auto,
+        BlendMode::Normal,
+      );
+      return;
+    }
 
-    canvas.overlay_image(
-      self.image.as_ref(),
-      BorderProperties::default(),
-      transform,
-      ImageScalingAlgorithm::Auto,
-      BlendMode::Normal,
-    );
+    let viewport = canvas.viewport();
+
+    canvas.with_pixmap(|pixmap| {
+      PaintSource::Pixmap(self.image.as_ref()).blit(
+        &mut pixmap.as_mut(),
+        Point::new(
+          self.origin.x.saturating_sub(viewport.origin.x),
+          self.origin.y.saturating_sub(viewport.origin.y),
+        ),
+        BlendMode::Normal,
+        None,
+        None,
+      );
+    });
   }
 }
 
@@ -398,18 +387,13 @@ impl ColorFilters {
 }
 
 impl LayerBlur {
-  // A direct blur leaves the whole frame in place when a later spatial filter reads
-  // past `wanted` or derives its grid origin from the frame's ink. Otherwise clamp
-  // to `clamp_to`, keeping `frame` intact for identical halving grid parity.
+  // A direct blur leaves the whole frame in place. The next shadow uses the first
+  // nontransparent pixel of that frame as its grid origin.
   fn output(
     frame: CanvasViewport,
     wanted: SceneBounds,
     sigma: Point<f32>,
-    clamp_to: Option<SceneBounds>,
   ) -> Option<CanvasViewport> {
-    if let Some(bounds) = clamp_to {
-      return frame.clamp_bounds(bounds).map(CanvasViewport::from);
-    }
     if area(frame.size) > u64::from(BAND_PIXELS) && sigma.x.max(sigma.y) > MAX_DIRECT_SIGMA {
       return frame
         .clamp_bounds(sampled_bounds(wanted))
@@ -509,87 +493,43 @@ pub(crate) struct FilterImage {
 }
 
 impl FilterImage {
-  /// The image within `region`, each pixel kept by `mask`'s coverage, reusing `self`'s buffer
-  /// when it matches `region`.
-  #[inline(never)]
-  fn into_masked(self, mask: &CoverageMask, region: Placement) -> Option<Pixmap> {
-    let dst_w = region.width as usize;
-    let dst_h = region.height as usize;
-    if dst_w == 0 || dst_h == 0 {
-      return Pixmap::new(Size::new(region.width, region.height));
-    }
-    let src_w = self.pixmap.width() as usize;
-    let src_h = self.pixmap.height() as usize;
-    let mask_w = mask.placement.width as usize;
-    let mask_h = mask.placement.height as usize;
-
-    // Edges near `i32`'s bounds subtract past it, so the overlap is computed in `i64`.
-    let reg_left = i64::from(region.left);
-    let reg_top = i64::from(region.top);
-    let reg_right = reg_left + dst_w as i64;
-    let reg_bottom = reg_top + dst_h as i64;
-
-    let img_left = i64::from(self.origin.x);
-    let img_top = i64::from(self.origin.y);
-    let img_right = img_left + src_w as i64;
-    let img_bottom = img_top + src_h as i64;
-
-    let m_left = i64::from(mask.placement.left);
-    let m_top = i64::from(mask.placement.top);
-    let m_right = m_left + mask_w as i64;
-    let m_bottom = m_top + mask_h as i64;
-
-    let ov_left = reg_left.max(img_left).max(m_left);
-    let ov_top = reg_top.max(img_top).max(m_top);
-    let ov_right = reg_right.min(img_right).min(m_right);
-    let ov_bottom = reg_bottom.min(img_bottom).min(m_bottom);
-
-    let in_place = img_left == reg_left && img_top == reg_top && src_w == dst_w && src_h == dst_h;
-
-    if ov_left >= ov_right || ov_top >= ov_bottom {
-      if in_place {
-        let mut pixmap = self.pixmap;
-        pixmap.data_mut().fill(0);
-        return Some(pixmap);
-      }
-      return Pixmap::new(Size::new(region.width, region.height));
-    }
-
-    let x0 = (ov_left - reg_left) as usize;
-    let x1 = (ov_right - reg_left) as usize;
-    let y0 = (ov_top - reg_top) as usize;
-    let y1 = (ov_bottom - reg_top) as usize;
-    let img_dx = (ov_left - img_left) as usize;
-    let img_dy = (ov_top - img_top) as usize;
-    let mask_dx = (ov_left - m_left) as usize;
-    let mask_dy = (ov_top - m_top) as usize;
-    let span_w = x1 - x0;
-
-    if in_place {
-      let mut pixmap = self.pixmap;
-      let pixels = pixmap.pixels_mut();
-      pixels[..y0 * dst_w].fill([0; 4]);
-      pixels[y1 * dst_w..].fill([0; 4]);
-      for row_i in 0..(y1 - y0) {
-        let row = &mut pixels[(y0 + row_i) * dst_w..][..dst_w];
-        row[..x0].fill([0; 4]);
-        row[x1..].fill([0; 4]);
-        let alphas = &mask.alpha[(mask_dy + row_i) * mask_w + mask_dx..][..span_w];
-        mask_row_in_place(&mut row[x0..x1], alphas);
-      }
-      return Some(pixmap);
-    }
-
+  /// The image within `region`, each pixel kept by `mask`'s coverage.
+  fn masked(&self, mask: &CoverageMask, region: Placement) -> Option<Pixmap> {
     let mut out = Pixmap::new(Size::new(region.width, region.height))?;
-    let src_pixels = self.pixmap.as_ref().pixels();
-    let dst_pixels = out.pixels_mut();
-    for row_i in 0..(y1 - y0) {
-      let dst = &mut dst_pixels[(y0 + row_i) * dst_w + x0..][..span_w];
-      let src = &src_pixels[(img_dy + row_i) * src_w + img_dx..][..span_w];
-      let alphas = &mask.alpha[(mask_dy + row_i) * mask_w + mask_dx..][..span_w];
-      dst.copy_from_slice(src);
-      mask_row_in_place(dst, alphas);
+    let width = region.width as usize;
+    let mask_width = mask.placement.width as usize;
+
+    // Edges near `i32`'s bounds subtract past it, so the offsets are `i64`.
+    for (y, row) in out.pixels_mut().chunks_exact_mut(width).enumerate() {
+      let y = i64::from(region.top) + y as i64;
+      let image_y = y - i64::from(self.origin.y);
+      let mask_y = y - i64::from(mask.placement.top);
+
+      if !(0..i64::from(self.pixmap.height())).contains(&image_y)
+        || !(0..i64::from(mask.placement.height)).contains(&mask_y)
+      {
+        continue;
+      }
+
+      for (x, pixel) in row.iter_mut().enumerate() {
+        let x = i64::from(region.left) + x as i64;
+        let image_x = x - i64::from(self.origin.x);
+        let mask_x = x - i64::from(mask.placement.left);
+
+        if !(0..i64::from(self.pixmap.width())).contains(&image_x)
+          || !(0..mask_width as i64).contains(&mask_x)
+        {
+          continue;
+        }
+
+        let source = self.pixmap.as_ref().pixels()
+          [image_y as usize * self.pixmap.width() as usize + image_x as usize];
+        let alpha = mask.alpha[mask_y as usize * mask_width + mask_x as usize];
+
+        *pixel = source.map(|channel| mul_div_255(channel, alpha));
+      }
     }
+
     Some(out)
   }
 
@@ -605,26 +545,6 @@ impl FilterImage {
 
   /// Draws the image, whose space `to_canvas` places on `canvas`.
   pub(crate) fn draw(&self, canvas: &mut Canvas, to_canvas: Affine) {
-    #[cfg(feature = "rayon")]
-    {
-      const MAX_EXACT: f32 = (1 << 22) as f32;
-      if to_canvas.only_translation()
-        && to_canvas.x.fract() == 0.0
-        && to_canvas.y.fract() == 0.0
-        && to_canvas.x.abs() < MAX_EXACT
-        && to_canvas.y.abs() < MAX_EXACT
-      {
-        canvas.composite_filter_image(
-          self.pixmap.as_ref(),
-          Point::new(
-            self.origin.x.saturating_add(to_canvas.x as i32),
-            self.origin.y.saturating_add(to_canvas.y as i32),
-          ),
-        );
-        return;
-      }
-    }
-
     canvas.overlay_image(
       self.pixmap.as_ref(),
       BorderProperties::default(),
@@ -773,28 +693,8 @@ fn wanted_after(
 /// lands inside it. A reference filter resolves its units against `reference_box`, Blink's
 /// `FilterReferenceBox`, and paints its filter region. None where nothing reaches `desired`.
 /// <https://github.com/google/skia/blob/main/src/core/SkImageFilterTypes.cpp>
-fn mask_row_in_place(dst: &mut [[u8; 4]], alphas: &[u8]) {
-  const RUN: usize = size_of::<u64>();
-  let (dst_runs, dst_tail) = dst.as_chunks_mut::<RUN>();
-  let (alpha_runs, alpha_tail) = alphas.as_chunks::<RUN>();
-
-  for (pixels, alphas) in dst_runs.iter_mut().zip(alpha_runs) {
-    match u64::from_ne_bytes(*alphas) {
-      u64::MAX => {}
-      0 => pixels.fill([0; 4]),
-      _ => {
-        for (pixel, &alpha) in pixels.iter_mut().zip(alphas) {
-          *pixel = scale_premultiplied_pixel(*pixel, alpha);
-        }
-      }
-    }
-  }
-  for (pixel, &alpha) in dst_tail.iter_mut().zip(alpha_tail) {
-    *pixel = scale_premultiplied_pixel(*pixel, alpha);
-  }
-}
-
 #[allow(clippy::too_many_arguments)]
+#[optimize(speed)]
 pub(crate) fn filter_image(
   image: FilterImage,
   filters: &[Filter],
@@ -802,30 +702,6 @@ pub(crate) fn filter_image(
   scale: Point<f32>,
   reference_box: SceneBounds,
   desired: SceneBounds,
-  budget: &PixelBudget,
-) -> Result<Option<FilterImage>> {
-  filter_image_clipped(
-    image,
-    filters,
-    context,
-    scale,
-    reference_box,
-    desired,
-    None,
-    budget,
-  )
-}
-
-#[allow(clippy::too_many_arguments)]
-#[inline(never)]
-fn filter_image_clipped(
-  image: FilterImage,
-  filters: &[Filter],
-  context: &ResolvedStyle,
-  scale: Point<f32>,
-  reference_box: SceneBounds,
-  desired: SceneBounds,
-  output_clip: Option<SceneBounds>,
   budget: &PixelBudget,
 ) -> Result<Option<FilterImage>> {
   let source = image.placement();
@@ -840,7 +716,6 @@ fn filter_image_clipped(
     bands::Input::Image {
       image: &mut resident,
       budget,
-      output_clip,
     },
   )?;
   Ok(result.and(resident))
@@ -1216,178 +1091,5 @@ mod tests {
   fn drop_shadow_on_transparent_content_does_not_panic() {
     let shadow = Filter::from_css_str("drop-shadow(1px 1px 1px black)").unwrap();
     assert_eq!(filtered([0; 4], &[shadow]), [0; 4]);
-  }
-
-  #[test]
-  fn into_masked_matches_scalar_in_place_and_copy() {
-    let make_image = |origin: Point<i32>, w: u32, h: u32| {
-      let mut pixmap = Pixmap::new(Size::new(w, h)).unwrap();
-      for (i, pixel) in pixmap.pixels_mut().iter_mut().enumerate() {
-        *pixel = [
-          ((i * 7) & 255) as u8,
-          ((i * 11) & 255) as u8,
-          ((i * 17) & 255) as u8,
-          255,
-        ];
-      }
-      FilterImage { pixmap, origin }
-    };
-    let make_mask = |placement: Placement| {
-      let len = placement.width as usize * placement.height as usize;
-      let alpha: Vec<u8> = (0..len)
-        .map(|i| match (i / 8) % 3 {
-          0 => 0,
-          1 => 255,
-          _ => ((i * 31) & 255) as u8,
-        })
-        .collect();
-      CoverageMask { placement, alpha }
-    };
-
-    let cases = [
-      // Exact match: takes in-place path
-      (
-        Point::new(10, 20),
-        (25u32, 17u32),
-        Placement {
-          left: 10,
-          top: 20,
-          width: 25,
-          height: 17,
-        },
-        Placement {
-          left: 10,
-          top: 20,
-          width: 25,
-          height: 17,
-        },
-      ),
-      // Exact match with partial mask overlap: clears margins in place
-      (
-        Point::new(10, 20),
-        (25u32, 17u32),
-        Placement {
-          left: 10,
-          top: 20,
-          width: 25,
-          height: 17,
-        },
-        Placement {
-          left: 13,
-          top: 22,
-          width: 15,
-          height: 10,
-        },
-      ),
-      // Disjoint mask: zeroes in place
-      (
-        Point::new(10, 20),
-        (25u32, 17u32),
-        Placement {
-          left: 10,
-          top: 20,
-          width: 25,
-          height: 17,
-        },
-        Placement {
-          left: 100,
-          top: 100,
-          width: 10,
-          height: 10,
-        },
-      ),
-      // Offset/smaller region: takes copy path
-      (
-        Point::new(0, 0),
-        (30u32, 24u32),
-        Placement {
-          left: 5,
-          top: 4,
-          width: 21,
-          height: 15,
-        },
-        Placement {
-          left: 3,
-          top: 2,
-          width: 25,
-          height: 20,
-        },
-      ),
-    ];
-
-    for (origin, (w, h), region, mask_rect) in cases {
-      let src = make_image(origin, w, h);
-      let mask = make_mask(mask_rect);
-      // Scalar reference
-      let mut expected = Pixmap::new(Size::new(region.width, region.height)).unwrap();
-      for y in 0..region.height as i64 {
-        let wy = i64::from(region.top) + y;
-        let iy = wy - i64::from(src.origin.y);
-        let my = wy - i64::from(mask.placement.top);
-        if !(0..i64::from(h)).contains(&iy) || !(0..i64::from(mask.placement.height)).contains(&my)
-        {
-          continue;
-        }
-        for x in 0..region.width as i64 {
-          let wx = i64::from(region.left) + x;
-          let ix = wx - i64::from(src.origin.x);
-          let mx = wx - i64::from(mask.placement.left);
-          if !(0..i64::from(w)).contains(&ix) || !(0..i64::from(mask.placement.width)).contains(&mx)
-          {
-            continue;
-          }
-          let p = src.pixmap.as_ref().pixels()[iy as usize * w as usize + ix as usize];
-          let a = mask.alpha[my as usize * mask.placement.width as usize + mx as usize];
-          expected.pixels_mut()[y as usize * region.width as usize + x as usize] =
-            p.map(|c| mul_div_255(c, a));
-        }
-      }
-      let actual = src.into_masked(&mask, region).unwrap();
-      assert_eq!(actual.pixels(), expected.pixels());
-    }
-  }
-
-  #[test]
-  fn clamped_blur_output_matches_unclamped_frame() {
-    let frame = CanvasViewport::from(Placement {
-      left: -30,
-      top: -20,
-      width: 140,
-      height: 110,
-    });
-    let wanted = SceneBounds {
-      left: 0,
-      top: 0,
-      right: 60,
-      bottom: 50,
-    };
-    let sigma = Point::new(12.0, 12.0);
-    let mut pixmap = Pixmap::new(frame.size).unwrap();
-    for (i, pixel) in pixmap.pixels_mut().iter_mut().enumerate() {
-      *pixel = [
-        ((i * 5) & 255) as u8,
-        ((i * 9) & 255) as u8,
-        ((i * 13) & 255) as u8,
-        255,
-      ];
-    }
-    let full = FilterImage {
-      pixmap: pixmap.clone(),
-      origin: frame.origin,
-    }
-    .blurred(frame, frame, sigma)
-    .unwrap();
-    let clamped_vp = LayerBlur::output(frame, wanted, sigma, Some(wanted)).unwrap();
-    assert_eq!(clamped_vp.bounds(), wanted);
-    let clamped = FilterImage {
-      pixmap,
-      origin: frame.origin,
-    }
-    .blurred(frame, clamped_vp, sigma)
-    .unwrap();
-    assert_eq!(
-      clamped.pixmap.pixels(),
-      full.reframed(wanted).unwrap().pixmap.pixels()
-    );
   }
 }
