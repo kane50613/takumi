@@ -2,7 +2,8 @@
 # Appends the raw, gzip, and brotli sizes of a wasm module or native binary to the job summary, with the change from
 # the same artifact of the PR base branch's latest build.
 # Fails when the raw size grows by more than MAX_DELTA_BYTES, unless the PR has the size-justified label,
-# and when it passes CEILING_BYTES.
+# and when it grows a gzipped file past the one in the latest npm release of PUBLISHED_PACKAGE.
+# Fails as well when the raw size passes CEILING_BYTES.
 # BROTLI_QUALITY lowers the effort for a file that takes a minute at 11.
 # Usage: report-binary-size.sh <label> <file path> <artifact name>
 set -eu
@@ -47,6 +48,16 @@ if [ -n "${BASE_REF:-}" ]; then
   fi
 fi
 
+# Small steps under the limit above still add up, so the last release is the ceiling.
+published_gz=""
+if [ -n "${PUBLISHED_PACKAGE:-}" ] && [ -n "$base_gz" ] && [ "$gz" -gt "$base_gz" ]; then
+  published="$RUNNER_TEMP/published-$artifact"
+  mkdir -p "$published"
+  npm pack "$PUBLISHED_PACKAGE@latest" --silent --pack-destination "$published" > /dev/null
+  tar -xzf "$published"/*.tgz -C "$published"
+  published_gz=$(gzip -9 -c "$published/package/$file" | wc -c)
+fi
+
 {
   echo "| $label | bytes | MiB | change from \`${BASE_REF:-base}\` |"
   echo "| --- | ---: | ---: | ---: |"
@@ -61,12 +72,19 @@ fi
   }'
 } >> "$GITHUB_STEP_SUMMARY"
 
+problem=""
 if [ -n "$base_raw" ] && [ -n "${MAX_DELTA_BYTES:-}" ] && [ $((raw - base_raw)) -gt "$MAX_DELTA_BYTES" ]; then
+  problem="$label grew by $((raw - base_raw)) bytes, over the $MAX_DELTA_BYTES limit."
+elif [ -n "$published_gz" ] && [ "$gz" -gt "$published_gz" ]; then
+  problem="$label is $((gz - published_gz)) gzipped bytes larger than the latest release."
+fi
+
+if [ -n "$problem" ]; then
   # Read live so adding the label and re-running the job is enough.
   if gh pr view "$PR_NUMBER" -R "$GITHUB_REPOSITORY" --json labels -q '.labels[].name' | grep -qx size-justified; then
-    echo "::notice::$label grew by $((raw - base_raw)) bytes, allowed by the size-justified label"
+    echo "::notice::$problem The size-justified label allows it."
   else
-    echo "::error::$label grew by $((raw - base_raw)) bytes, over the $MAX_DELTA_BYTES limit. Shrink it or add the size-justified label."
+    echo "::error::$problem Shrink it or add the size-justified label."
     exit 1
   fi
 fi
