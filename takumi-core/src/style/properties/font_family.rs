@@ -207,9 +207,7 @@ impl<'i> FromCss<'i> for FontFamilyToken {
 
 impl<'i> FromCss<'i> for FontFamily {
   fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
-    let list = parse_comma_separated(input, FontFamilyToken::from_css)?;
-
-    Ok(Self::new(list))
+    parse_comma_separated(input, FontFamilyToken::from_css).map(Self::new)
   }
 
   const VALID_TOKENS: &'static [&'static str] = FontFamilyToken::VALID_TOKENS;

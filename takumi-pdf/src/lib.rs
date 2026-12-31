@@ -142,6 +142,7 @@
 //! [`render`]: https://docs.rs/takumi-pdf/latest/takumi_pdf/fn.render.html
 use std::{io::Write, mem::take};
 
+use rustc_hash::FxHashMap;
 use takumi_core::{geometry::Size, style::Affine};
 
 mod background;
@@ -217,8 +218,10 @@ use crate::{
   tree::{PreparedTree, TreeInputs, fill_root},
   window::{ContentWindow, Window},
   writer::{
-    Document, SerializeSettings, configure::Configuration, destination::XyzDestination,
-    page::PageSettings, tagging::TagId,
+    Document, SerializeSettings,
+    configure::Configuration,
+    destination::XyzDestination,
+    tagging::{TagId, TagSink, TagWriter},
   },
 };
 
@@ -386,22 +389,30 @@ fn write_settling(
         .outline(|heading| rendered.destination(heading.top, &heading.id)),
     );
   }
-  if let Some(collector) = &mut state.tags {
-    pdf.set_tag_tree(
-      collector.build_tree(
-        rendered.boxes().root(),
-        state.lang.as_ref().map(Lang::as_str),
-        &rendered
-          .summary()
-          .destination_targets(|top, id| rendered.destination(top, id).is_some()),
-      ),
-    );
-  }
-  // The layout and scene are done with; serializing the fonts and objects needs neither.
-  drop(rendered);
+  let tags = state.tags.take();
+  let lang = state.lang.take();
   let rects = state.finish()?;
   let page_count = pdf.page_count();
-  pdf.finish()?;
+  let write_tags = tags.map(|mut collector| {
+    let targets: FxHashMap<_, _> = rendered
+      .summary()
+      .destination_targets(|top, id| rendered.destination(top, id).is_some())
+      .into_iter()
+      .map(|(box_id, id)| (box_id, id.clone()))
+      .collect();
+    // Keep only the box tree for tag emission; drop layout summary, page sizes, and scene now.
+    let boxes = rendered.into_boxes();
+    Box::new(move |sink: &mut TagSink<'_, '_>, struct_tree_root| {
+      collector.emit_tree(
+        boxes.root(),
+        lang.as_ref().map(Lang::as_str),
+        &targets,
+        sink,
+        struct_tree_root,
+      )
+    }) as TagWriter<'_>
+  });
+  pdf.finish(write_tags)?;
   Ok((page_count, rects))
 }
 
@@ -455,10 +466,10 @@ struct SinglePage {
 }
 
 impl Rendered {
-  fn boxes(&self) -> &Boxes {
+  fn into_boxes(self) -> Boxes {
     match self {
-      Self::Paged(plan) => &plan.boxes,
-      Self::Single(page) => &page.content.scene.boxes,
+      Self::Paged(plan) => plan.boxes,
+      Self::Single(page) => page.content.scene.boxes,
     }
   }
 
@@ -491,7 +502,7 @@ impl SinglePage {
       content.scene.size.height * PT_PER_PX,
     )
     .ok_or(PdfError::InvalidPageSize)?;
-    let mut page = pdf.start_page_with(PageSettings::new(page_size));
+    let mut page = pdf.start_page(page_size);
     let mut surface = page.surface();
 
     surface.push_transform(&Affine::scale(PT_PER_PX, PT_PER_PX));

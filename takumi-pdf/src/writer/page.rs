@@ -8,52 +8,24 @@ use takumi_core::{
 
 use crate::PdfError;
 use crate::writer::{
-  content::ContentBuilder,
   geom::{UNIT_RECT, pdf_rect},
   interactive::annotation::Annotation,
-  interchange::tagging::{AnnotationIdentifier, Identifier, PageTagIdentifier},
+  interchange::tagging::{ContentId, Identifier},
   serialize::SerializeContext,
   stream::Stream,
   surface::Surface,
 };
 
-/// The settings of a page.
-#[derive(Clone, Debug)]
-pub struct PageSettings {
-  /// The size of the surface, which the media box spans.
-  surface_size: Size<f32>,
-}
-
-impl PageSettings {
-  /// Create new page settings and define the size of the page surface.
-  pub fn new(size: Size<f32>) -> Self {
-    Self { surface_size: size }
-  }
-
-  /// The visible area of the surface.
-  fn media_box(&self) -> Rect<f32> {
-    Rect::from_xywh(0.0, 0.0, self.surface_size.width, self.surface_size.height)
-      .unwrap_or(UNIT_RECT)
-  }
-
-  /// The current surface size.
-  pub(crate) fn surface_size(&self) -> Size<f32> {
-    self.surface_size
-  }
-}
-
-impl Default for PageSettings {
-  /// An A4 page.
-  #[expect(clippy::unwrap_used, reason = "A4 is a valid size")]
-  fn default() -> Self {
-    Self::new(Size::positive(595.0, 842.0).unwrap())
-  }
-}
+/// Default A4 page size in points.
+pub(crate) const A4_SIZE: Size<f32> = Size {
+  width: 595.0,
+  height: 842.0,
+};
 
 /// A page borrows the document until it writes its content and dictionary.
 pub struct Page<'a, 'w> {
   sc: &'a mut SerializeContext<'w>,
-  page_settings: PageSettings,
+  size: Size<f32>,
   page_index: usize,
   page_stream: Stream,
   num_mcids: i32,
@@ -61,23 +33,15 @@ pub struct Page<'a, 'w> {
 }
 
 impl<'a, 'w> Page<'a, 'w> {
-  pub(crate) fn new(
-    sc: &'a mut SerializeContext<'w>,
-    page_index: usize,
-    page_settings: PageSettings,
-  ) -> Self {
+  pub(crate) fn new(sc: &'a mut SerializeContext<'w>, page_index: usize, size: Size<f32>) -> Self {
     Self {
       sc,
-      page_settings,
+      size,
       page_index,
       num_mcids: 0,
-      page_stream: Stream::empty(),
-      annotations: vec![],
+      page_stream: Stream::default(),
+      annotations: Vec::new(),
     }
-  }
-
-  pub(crate) fn root_transform(&self) -> Affine {
-    page_root_transform(self.page_settings.surface_size().height)
   }
 
   /// Add an annotation to the page.
@@ -87,31 +51,32 @@ impl<'a, 'w> Page<'a, 'w> {
   }
 
   fn write_annotation(&mut self, id: Ref, annotation: Annotation) {
-    annotation.serialize(self.sc, id, self.page_settings.surface_size().height);
+    annotation.serialize(self.sc, id, self.size.height);
     self.annotations.push(id);
   }
 
   /// Add a tagged annotation to the page.
   pub fn add_tagged_annotation(&mut self, mut annotation: Annotation) -> Identifier {
-    let ai = AnnotationIdentifier {
+    let reference = self.sc.new_ref();
+    let id = ContentId::Annotation {
       page_index: self.page_index,
-      reference: self.sc.new_ref(),
+      reference,
     };
-    annotation.struct_parent = Some(self.sc.register_annotation_parent(ai));
-    self.write_annotation(ai.reference, annotation);
-    ai.into()
+    annotation.struct_parent = Some(self.sc.register_annotation_parent(id));
+    self.write_annotation(reference, annotation);
+    Some(id)
   }
 
-  /// Get the surface of the page to draw on. Calling this multiple times
-  /// on the same page will reset any previous drawings.
-  pub fn surface(&mut self) -> Surface<'_, 'w> {
-    let root_builder = ContentBuilder::new(self.root_transform(), false, self.sc);
-
-    let tags = (
-      PageTagIdentifier::new(self.page_index, 0),
-      &mut self.num_mcids,
-    );
-    Surface::new(self.sc, root_builder, Some(tags), &mut self.page_stream)
+  /// Get the surface of the page to draw on.
+  pub(crate) fn surface(&mut self) -> Surface<'_, 'w> {
+    self.num_mcids = 0;
+    Surface::new(
+      self.sc,
+      page_root_transform(self.size.height),
+      false,
+      Some((self.page_index, &mut self.num_mcids)),
+      &mut self.page_stream,
+    )
   }
 
   /// Writes this page and reports any failed resource or page write.
@@ -136,22 +101,17 @@ impl<'a, 'w> Page<'a, 'w> {
     content.finish();
 
     sc.deflated(chunk, stream.content);
-    let root_ref = sc.register_page(self.page_settings.surface_size().height);
+    let root_ref = sc.register_page(self.size.height);
     let mut chunk = sc.new_chunk();
     let mut page = chunk.page(root_ref);
     stream
       .resource_dictionary
       .to_pdf_resources(&mut page, sc, true);
 
-    let transform_rect = |rect: Rect<f32>| {
-      rect
-        .transformed(page_root_transform(
-          self.page_settings.surface_size().height,
-        ))
-        .unwrap_or(rect)
-    };
-
-    let media_box = transform_rect(self.page_settings.media_box());
+    let media = Rect::from_xywh(0.0, 0.0, self.size.width, self.size.height).unwrap_or(UNIT_RECT);
+    let media_box = media
+      .transformed(page_root_transform(self.size.height))
+      .unwrap_or(media);
     page.media_box(pdf_rect(media_box));
 
     if let Some(struct_parent) = struct_parent {

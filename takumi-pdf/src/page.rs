@@ -31,9 +31,7 @@ use crate::{
   paint::paint_page_background,
   tree::{PreparedTree, TreeInputs},
   window::{ContentWindow, Window},
-  writer::{
-    Document, destination::XyzDestination, page::PageSettings, surface::Surface, tagging::TagId,
-  },
+  writer::{Document, destination::XyzDestination, surface::Surface, tagging::TagId},
 };
 
 /// One page's geometry: everything derived from [`PageOptions`] and the measured band heights.
@@ -705,7 +703,7 @@ impl<'c, 'g> PageComposer<'c, 'g> {
       .collect::<Result<Vec<_>, _>>()?;
     let links = collect_links(scene);
     let page_number = pdf.page_count() + 1;
-    let mut pdf_page = pdf.start_page_with(PageSettings::new(frame.page_size));
+    let mut pdf_page = pdf.start_page(frame.page_size);
     let mut surface = pdf_page.surface();
 
     surface.push_transform(&Affine::scale(PT_PER_PX, PT_PER_PX));

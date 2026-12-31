@@ -620,31 +620,23 @@ impl Node {
 
     // Pure arithmetic on a dimension other than length collapses to its value before its
     // children lower.
-    if let Some(true) = self.arithmetic_with_typed_literal() {
-      let value = || self.compute_in_canonical_unit(lengths);
-
+    if self.arithmetic_with_typed_literal() == Some(true)
+      && let Some(value) = self.compute_in_canonical_unit(lengths).map(clamp_to_f32)
+    {
       match self.category() {
-        Category::Number => {
-          if let Some(value) = value() {
-            return Some(CalculationNode::Number(clamp_to_f32(value)));
-          }
-        }
+        Category::Number => return Some(CalculationNode::Number(value)),
         Category::Length | Category::Angle if !self.has_percentage() => {
-          if let Some(value) = value() {
-            return Some(CalculationNode::PixelsAndPercent(PixelsAndPercent::pixels(
-              clamp_to_f32(value),
-            )));
-          }
+          return Some(CalculationNode::PixelsAndPercent(PixelsAndPercent::pixels(
+            value,
+          )));
         }
         Category::Percent => {
-          if let Some(value) = value() {
-            return Some(CalculationNode::PixelsAndPercent(PixelsAndPercent {
-              pixels: 0.0,
-              percent: clamp_to_f32(value),
-              has_explicit_pixels: false,
-              has_explicit_percent: true,
-            }));
-          }
+          return Some(CalculationNode::PixelsAndPercent(PixelsAndPercent {
+            pixels: 0.0,
+            percent: value,
+            has_explicit_pixels: false,
+            has_explicit_percent: true,
+          }));
         }
         _ => {}
       }

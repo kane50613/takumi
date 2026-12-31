@@ -209,32 +209,16 @@ impl Kind {
 
   /// The bytes the primitive's kind owns outside itself.
   fn estimated_bytes(&self) -> usize {
-    match self {
-      Self::Blend { input1, input2, .. } | Self::Composite { input1, input2, .. } => {
-        input1.estimated_bytes() + input2.estimated_bytes()
-      }
-      Self::ColorMatrix { input, .. }
-      | Self::GaussianBlur { input, .. }
-      | Self::Morphology { input, .. }
-      | Self::Offset { input, .. }
-      | Self::Tile { input } => input.estimated_bytes(),
-      Self::ComponentTransfer { input, tables } => {
-        input.estimated_bytes() + size_of_val(tables.as_ref())
-      }
-      Self::ConvolveMatrix(convolve) => {
-        convolve.input.estimated_bytes() + size_of_val(convolve.kernel.data.as_slice())
-      }
-      Self::DisplacementMap(map) => map.input1.estimated_bytes() + map.input2.estimated_bytes(),
-      Self::DropShadow(shadow) => shadow.input.estimated_bytes(),
-      Self::DiffuseLighting(lighting) => lighting.input.estimated_bytes(),
-      Self::SpecularLighting(lighting) => lighting.input.estimated_bytes(),
+    let inputs: usize = self.inputs().into_iter().map(Input::estimated_bytes).sum();
+    let extra = match self {
+      Self::ComponentTransfer { tables, .. } => size_of_val(tables.as_ref()),
+      Self::ConvolveMatrix(convolve) => size_of_val(convolve.kernel.data.as_slice()),
       Self::Image(ops) => SvgOp::estimated_bytes(ops),
-      Self::Merge { inputs } => inputs
-        .iter()
-        .map(|input| size_of::<Input>() + input.estimated_bytes())
-        .sum(),
+      Self::Merge { inputs } => size_of_val(inputs.as_slice()),
       _ => 0,
-    }
+    };
+
+    inputs + extra
   }
 }
 

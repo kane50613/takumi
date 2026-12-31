@@ -42,6 +42,8 @@ impl TabSize {
 impl ComputedValue for TabSize {
   impl_length_variant!(make_computed);
 
+  const IS_DISCRETE: bool = false;
+
   fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
     match (from, to) {
       (Self::Spaces(from), Self::Spaces(to)) => Self::Spaces(lerp(*from, *to, at.progress)),

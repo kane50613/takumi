@@ -5,7 +5,7 @@ use std::{
   ops::{Deref, Neg},
 };
 
-use cssparser::{Parser, Token};
+use cssparser::{Parser, Token, match_ignore_ascii_case};
 use typed_builder::TypedBuilder;
 
 use super::gradient_utils::{parse_gradient_function, parse_gradient_stops, write_gradient_css};
@@ -14,8 +14,8 @@ use crate::{
   geometry::Point,
   style::{
     Color, ColorInput, ColorInterpolationMethod, ComputedValue, FromCss, Holds, Length,
-    MathFunction, ParseResult, SizingContext, ToCss, ValueParser, impl_css_enum, lerp, parse_angle,
-    unexpected_token,
+    MathFunction, ParseResult, SizingContext, ToCss, ValueParser, impl_computed_fields,
+    impl_css_enum, lerp, parse_angle, unexpected_token,
   },
 };
 
@@ -37,15 +37,7 @@ pub struct LinearGradient {
   pub stops: Box<[GradientStop]>,
 }
 
-impl ComputedValue for LinearGradient {
-  fn make_computed(&mut self, sizing: &SizingContext) {
-    self.stops.make_computed(sizing);
-  }
-
-  fn list_bytes(&self, held: &mut Holds) -> usize {
-    self.stops.list_bytes(held)
-  }
-}
+impl_computed_fields!(LinearGradient => stops);
 
 impl LinearGradient {
   /// The gradient line's start and end in a `width` by `height` box, as Blink's
@@ -115,15 +107,7 @@ fn end_points_from_angle(degrees: f32, width: f32, height: f32) -> (Point<f32>, 
 #[derive(Debug, Clone, PartialEq)]
 pub struct StopPosition(pub Length);
 
-impl ComputedValue for StopPosition {
-  fn make_computed(&mut self, sizing: &SizingContext) {
-    self.0.make_computed(sizing);
-  }
-
-  fn list_bytes(&self, held: &mut Holds) -> usize {
-    self.0.list_bytes(held)
-  }
-}
+impl_computed_fields!(StopPosition => 0);
 
 /// Represents a gradient stop.
 #[derive(Debug, Clone, PartialEq)]
@@ -221,6 +205,8 @@ impl ComputedValue for Angle {
     Some(Angle::zero())
   }
 
+  const IS_DISCRETE: bool = false;
+
   fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
     Angle::new(lerp(**from, **to, at.progress))
   }
@@ -262,6 +248,17 @@ impl Angle {
     let (sin, cos) = sin_cos_degrees(f64::from(self.0));
 
     (sin as f32, cos as f32)
+  }
+
+  /// Converts a CSS `<angle>` dimension unit (`deg`, `grad`, `rad`, `turn`) to its degree converter.
+  pub(crate) fn unit_to_degrees(unit: &str) -> Option<fn(f64) -> f64> {
+    Some(match_ignore_ascii_case! { unit,
+      "deg" => |v| v,
+      "grad" => |v| v * 0.9,
+      "rad" => f64::to_degrees,
+      "turn" => |v| v * 360.0,
+      _ => return None,
+    })
   }
 }
 
@@ -379,29 +376,17 @@ impl GradientKeywordDirection {
 impl<'i> FromCss<'i> for GradientKeywordDirection {
   fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     input.expect_ident_matching("to")?;
+    let vertical = input.try_parse(VerticalKeyword::from_css).ok();
+    let horizontal = input.try_parse(HorizontalKeyword::from_css).ok();
 
-    if let Ok(vertical) = input.try_parse(VerticalKeyword::from_css) {
-      if let Ok(horizontal) = input.try_parse(HorizontalKeyword::from_css) {
-        return Ok(Self {
-          horizontal: Some(horizontal),
-          vertical: Some(vertical),
-        });
-      }
-
-      return Ok(Self {
-        horizontal: None,
-        vertical: Some(vertical),
-      });
+    if vertical.is_none() && horizontal.is_none() {
+      return Err(input.new_error_for_next_token());
     }
 
-    if let Ok(horizontal) = input.try_parse(HorizontalKeyword::from_css) {
-      return Ok(Self {
-        horizontal: Some(horizontal),
-        vertical: None,
-      });
-    }
-
-    Err(input.new_error_for_next_token())
+    Ok(Self {
+      horizontal,
+      vertical,
+    })
   }
 
   const VALID_TOKENS: &'static [&'static str] = &["to", "top", "bottom", "left", "right"];
@@ -483,13 +468,9 @@ impl<'i> FromCss<'i> for Angle {
         parse_angle(function, input).map(Angle::new)
       }
       Token::Number { value, .. } => Ok(Angle::new(*value)),
-      Token::Dimension { value, unit, .. } => match unit.as_ref() {
-        "deg" => Ok(Angle::new(*value)),
-        "grad" => Ok(Angle::new(*value / 400.0 * 360.0)),
-        "turn" => Ok(Angle::new(*value * 360.0)),
-        "rad" => Ok(Angle::new(value.to_degrees())),
-        _ => Err(unexpected_token!(token)),
-      },
+      Token::Dimension { value, unit, .. } => Self::unit_to_degrees(unit)
+        .map(|to_deg| Angle::new(to_deg(f64::from(*value)) as f32))
+        .ok_or_else(|| unexpected_token!(token)),
       _ => Err(unexpected_token!(token)),
     }
   }
@@ -497,11 +478,7 @@ impl<'i> FromCss<'i> for Angle {
   const VALID_TOKENS: &'static [&'static str] = &["<angle>", "none"];
 }
 
-impl ToCss for StopPosition {
-  fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
-    self.0.to_css(dest)
-  }
-}
+impl_computed_fields!(to_css StopPosition);
 
 impl ToCss for GradientStop {
   fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {

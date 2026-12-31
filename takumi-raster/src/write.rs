@@ -320,14 +320,7 @@ pub struct AnimatedWebpOptions {
 
 impl Default for AnimatedWebpOptions {
   fn default() -> Self {
-    Self {
-      blend: true,
-      dispose: false,
-      loop_count: None,
-      lossless: true,
-      quality: 75,
-      speed: None,
-    }
+    Self::builder().lossless(true).build()
   }
 }
 
@@ -406,17 +399,19 @@ impl Write for Sink<'_> {
   }
 }
 
+impl Sink<'_> {
+  pub(crate) fn write_to<W: Write, R>(dest: &mut W, f: impl FnOnce(&mut Sink<'_>) -> R) -> R {
+    f(&mut Sink(&mut |bytes| dest.write_all(bytes)))
+  }
+}
+
 /// Writes a single rendered image to `destination` using `format`.
 pub fn write_image<T: Write>(
   image: &Bitmap,
   destination: &mut T,
   format: OutputFormat,
 ) -> Result<()> {
-  encode_image(
-    image,
-    &mut Sink(&mut |bytes| destination.write_all(bytes)),
-    format,
-  )
+  Sink::write_to(destination, |sink| encode_image(image, sink, format))
 }
 
 /// Neither generic nor inlined, so that the encoders are compiled here and not with the settings of
@@ -520,24 +515,19 @@ pub fn write_animated_gif<W: Write>(
   options: AnimatedGifOptions,
 ) -> Result<()> {
   ensure_uniform_frame_dimensions(&frames)?;
-  encode_animated_gif(
-    frames.iter().map(Ok),
-    &mut Sink(&mut |bytes| destination.write_all(bytes)),
-    options,
-  )
+  Sink::write_to(destination, |sink| {
+    encode_animated_gif(frames.iter().map(Ok), sink, options)
+  })
 }
 
 /// Rejects mismatched frame dimensions up front, so a slice-based encoder writes
 /// nothing before failing. The streaming encoders check each frame as it arrives.
 fn ensure_uniform_frame_dimensions(frames: &[AnimationFrame]) -> Result<()> {
-  let Some(first) = frames.first() else {
-    return Ok(());
-  };
-  let (width, height) = (first.image.width(), first.image.height());
-  for frame in &frames[1..] {
-    if frame.image.width() != width || frame.image.height() != height {
-      return Err(Error::MixedAnimationFrameDimensions);
-    }
+  if frames
+    .windows(2)
+    .any(|w| w[0].image.dimensions() != w[1].image.dimensions())
+  {
+    return Err(Error::MixedAnimationFrameDimensions);
   }
   Ok(())
 }
@@ -645,12 +635,9 @@ pub fn write_animated_png<W: Write>(
   }
   ensure_uniform_frame_dimensions(frames)?;
 
-  encode_animated_png(
-    frames.iter().map(Ok),
-    frames.len() as u32,
-    &mut Sink(&mut |bytes| destination.write_all(bytes)),
-    options,
-  )
+  Sink::write_to(destination, |sink| {
+    encode_animated_png(frames.iter().map(Ok), frames.len() as u32, sink, options)
+  })
 }
 
 /// Streams frames into an animated PNG. `frame_count` is passed in because APNG

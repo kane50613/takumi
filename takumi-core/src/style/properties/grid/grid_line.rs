@@ -1,5 +1,5 @@
 use crate::style::{
-  ComputedValue, GridPlacement, GridPlacementSpan, SizingContext, values::grammar::css_value,
+  GridPlacement, GridPlacementSpan, impl_computed_fields, values::grammar::css_value,
 };
 
 css_value! {
@@ -33,12 +33,7 @@ css_value! {
   &["auto", "span", "<ident>", "<number>"]; is_exhausted
 }
 
-impl ComputedValue for GridLine {
-  fn make_computed(&mut self, sizing: &SizingContext) {
-    self.start.make_computed(sizing);
-    self.end.make_computed(sizing);
-  }
-}
+impl_computed_fields!(make_only GridLine => start, end);
 
 impl GridLine {
   /// Create a grid line that spans the entire grid

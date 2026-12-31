@@ -5,7 +5,7 @@ use std::{
 };
 
 use bitflags::bitflags;
-use cssparser::Token;
+use cssparser::{Parser, Token};
 use typed_builder::TypedBuilder;
 
 use crate::{
@@ -13,7 +13,7 @@ use crate::{
   style::{
     AbsoluteColor, BoxDecorationBreak, Color, ColorInput, ComputedStyle, ComputedValue, Float,
     FromCss, Holds, InterpolationContext, Length, ParseResult, SizingContext, ToCss, ValueParser,
-    discrete, impl_css_enum, unexpected_token, write_keywords,
+    discrete, impl_computed_fields, impl_css_enum, unexpected_token, write_keywords,
   },
 };
 
@@ -48,30 +48,22 @@ impl TextDecorationLines {
 
 impl<'i> FromCss<'i> for TextDecorationLines {
   fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
-    let token = input.next()?;
-    let Token::Ident(ident) = token else {
-      return Err(unexpected_token!(token));
-    };
-
-    if ident.eq_ignore_ascii_case("none") {
-      return Ok(Self::empty());
-    }
-
-    let Some(mut lines) = Self::from_keyword(ident) else {
-      return Err(unexpected_token!(token));
-    };
-
-    while let Ok(line) = input.try_parse(|input| {
+    let parse_one = |input: &mut Parser<'i>, allow_none: bool| -> ParseResult<'i, Self> {
       let token = input.next()?;
       let Token::Ident(ident) = token else {
         return Err(unexpected_token!(token));
       };
-
+      if allow_none && ident.eq_ignore_ascii_case("none") {
+        return Ok(Self::empty());
+      }
       Self::from_keyword(ident).ok_or_else(|| unexpected_token!(token))
-    }) {
-      lines |= line;
+    };
+    let mut lines = parse_one(input, true)?;
+    if !lines.is_empty() {
+      while let Ok(line) = input.try_parse(|input| parse_one(input, false)) {
+        lines |= line;
+      }
     }
-
     Ok(lines)
   }
 
@@ -129,6 +121,8 @@ impl ComputedValue for TextDecorationInset {
       Self::Auto => 0,
     }
   }
+
+  const IS_DISCRETE: bool = false;
 
   fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
     match (from, to) {
@@ -493,12 +487,7 @@ pub struct TextDecoration {
   pub thickness: TextDecorationThickness,
 }
 
-impl ComputedValue for TextDecoration {
-  fn make_computed(&mut self, sizing: &SizingContext) {
-    self.color.make_computed(sizing);
-    self.thickness.make_computed(sizing);
-  }
-}
+impl_computed_fields!(make_only TextDecoration => color, thickness);
 
 // <text-decoration-line> || <text-decoration-style> || <color> || <text-decoration-thickness>
 crate::style::values::grammar::css_value! {

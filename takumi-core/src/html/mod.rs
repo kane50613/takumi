@@ -726,32 +726,30 @@ impl NodeBuilder<'_> {
     tag: &str,
     disabled: bool,
   ) -> Option<Arc<Style>> {
-    let (keys, disabled_key): (&[&str], _) = if tag == "button" {
-      (&["button"], Some("button:disabled"))
-    } else if tag == "textarea" {
-      let wraps = !handle
-        .attribute("wrap")
-        .is_some_and(|wrap| wrap.eq_ignore_ascii_case("off"));
-
-      if wraps {
-        (&["textarea"], Some("textarea:disabled"))
-      } else {
-        (
-          &["textarea", "textarea[wrap=off]"],
-          Some("textarea:disabled"),
-        )
+    let (keys, disabled_key): (&[&str], _) = match tag {
+      "button" => (&["button"], Some("button:disabled")),
+      "textarea" => (
+        if handle
+          .attribute("wrap")
+          .is_some_and(|w| w.eq_ignore_ascii_case("off"))
+        {
+          &["textarea", "textarea[wrap=off]"]
+        } else {
+          &["textarea"]
+        },
+        Some("textarea:disabled"),
+      ),
+      _ => {
+        let input_type = InputType::parse(handle.attribute("type"));
+        let keys: &[&str] = match input_type {
+          InputType::Hidden => &["input[type=hidden]"],
+          InputType::Search => &["input", "input[type=search]"],
+          InputType::Tel => &["input", "input[type=tel]"],
+          _ if input_type.is_text_field() => &["input"],
+          _ => &[],
+        };
+        (keys, input_type.is_text_field().then_some("input:disabled"))
       }
-    } else {
-      let input_type = InputType::parse(handle.attribute("type"));
-      let keys: &[&str] = match input_type {
-        InputType::Hidden => &["input[type=hidden]"],
-        InputType::Search => &["input", "input[type=search]"],
-        InputType::Tel => &["input", "input[type=tel]"],
-        _ if input_type.is_text_field() => &["input"],
-        _ => &[],
-      };
-
-      (keys, input_type.is_text_field().then_some("input:disabled"))
     };
     let is_disabled = disabled || handle.attribute("disabled").is_some();
     self.presets.combine(

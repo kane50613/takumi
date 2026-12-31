@@ -168,11 +168,15 @@ impl Sandbox {
     })
   }
 
-  pub(crate) fn read(&mut self, url: &Url) -> Result<Vec<u8>, ResourceError> {
-    self.load(url).map_err(|reason| ResourceError {
+  fn err(url: &Url) -> impl FnOnce(Failure) -> ResourceError + '_ {
+    move |reason| ResourceError {
       url: url.clone(),
       reason,
-    })
+    }
+  }
+
+  pub(crate) fn read(&mut self, url: &Url) -> Result<Vec<u8>, ResourceError> {
+    self.load(url).map_err(Self::err(url))
   }
 
   fn load(&mut self, url: &Url) -> Result<Vec<u8>, Failure> {
@@ -213,10 +217,7 @@ impl Sandbox {
           Ok(())
         }
       })
-      .map_err(|reason| ResourceError {
-        url: url.clone(),
-        reason,
-      })
+      .map_err(Self::err(url))
   }
 
   fn resource(&self, url: &Url) -> Result<Resource<'_>, Failure> {
