@@ -5,7 +5,7 @@ use std::{
   ops::{Deref, Neg},
 };
 
-use cssparser::{Parser, Token};
+use cssparser::{Parser, Token, match_ignore_ascii_case};
 use typed_builder::TypedBuilder;
 
 use super::gradient_utils::{parse_gradient_function, parse_gradient_stops, write_gradient_css};
@@ -249,6 +249,17 @@ impl Angle {
 
     (sin as f32, cos as f32)
   }
+
+  /// Converts a CSS `<angle>` dimension unit (`deg`, `grad`, `rad`, `turn`) to its degree converter.
+  pub(crate) fn unit_to_degrees(unit: &str) -> Option<fn(f64) -> f64> {
+    Some(match_ignore_ascii_case! { unit,
+      "deg" => |v| v,
+      "grad" => |v| v * 0.9,
+      "rad" => f64::to_degrees,
+      "turn" => |v| v * 360.0,
+      _ => return None,
+    })
+  }
 }
 
 impl_css_enum! {
@@ -365,29 +376,17 @@ impl GradientKeywordDirection {
 impl<'i> FromCss<'i> for GradientKeywordDirection {
   fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     input.expect_ident_matching("to")?;
+    let vertical = input.try_parse(VerticalKeyword::from_css).ok();
+    let horizontal = input.try_parse(HorizontalKeyword::from_css).ok();
 
-    if let Ok(vertical) = input.try_parse(VerticalKeyword::from_css) {
-      if let Ok(horizontal) = input.try_parse(HorizontalKeyword::from_css) {
-        return Ok(Self {
-          horizontal: Some(horizontal),
-          vertical: Some(vertical),
-        });
-      }
-
-      return Ok(Self {
-        horizontal: None,
-        vertical: Some(vertical),
-      });
+    if vertical.is_none() && horizontal.is_none() {
+      return Err(input.new_error_for_next_token());
     }
 
-    if let Ok(horizontal) = input.try_parse(HorizontalKeyword::from_css) {
-      return Ok(Self {
-        horizontal: Some(horizontal),
-        vertical: None,
-      });
-    }
-
-    Err(input.new_error_for_next_token())
+    Ok(Self {
+      horizontal,
+      vertical,
+    })
   }
 
   const VALID_TOKENS: &'static [&'static str] = &["to", "top", "bottom", "left", "right"];
@@ -469,13 +468,9 @@ impl<'i> FromCss<'i> for Angle {
         parse_angle(function, input).map(Angle::new)
       }
       Token::Number { value, .. } => Ok(Angle::new(*value)),
-      Token::Dimension { value, unit, .. } => match unit.as_ref() {
-        "deg" => Ok(Angle::new(*value)),
-        "grad" => Ok(Angle::new(*value / 400.0 * 360.0)),
-        "turn" => Ok(Angle::new(*value * 360.0)),
-        "rad" => Ok(Angle::new(value.to_degrees())),
-        _ => Err(unexpected_token!(token)),
-      },
+      Token::Dimension { value, unit, .. } => Self::unit_to_degrees(unit)
+        .map(|to_deg| Angle::new(to_deg(f64::from(*value)) as f32))
+        .ok_or_else(|| unexpected_token!(token)),
       _ => Err(unexpected_token!(token)),
     }
   }
@@ -687,6 +682,8 @@ mod tests {
       ("45deg", Angle::new(45.0)),
       ("200grad", Angle::new(180.0)),
       ("0.5turn", Angle::new(180.0)),
+      ("90DEG", Angle::new(90.0)),
+      ("0.5Turn", Angle::new(180.0)),
       ("90", Angle::new(90.0)),
     ] {
       assert_eq!(Angle::from_css_str(input), Ok(expected), "input: {input}");

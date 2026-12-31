@@ -323,19 +323,37 @@ pub enum PaintOrder {
   MarkersStrokeFill,
 }
 
+const PAINT_PHASES: [(&str, PaintPhase); 3] = [
+  ("fill", PaintPhase::Fill),
+  ("stroke", PaintPhase::Stroke),
+  ("markers", PaintPhase::Markers),
+];
+
+const PAINT_ORDERS: [(PaintOrder, [PaintPhase; 3], usize); 6] = {
+  use PaintPhase::{Fill, Markers, Stroke};
+  [
+    (PaintOrder::FillStrokeMarkers, [Fill, Stroke, Markers], 1),
+    (PaintOrder::FillMarkersStroke, [Fill, Markers, Stroke], 2),
+    (PaintOrder::StrokeFillMarkers, [Stroke, Fill, Markers], 1),
+    (PaintOrder::StrokeMarkersFill, [Stroke, Markers, Fill], 2),
+    (PaintOrder::MarkersFillStroke, [Markers, Fill, Stroke], 1),
+    (PaintOrder::MarkersStrokeFill, [Markers, Stroke, Fill], 2),
+  ]
+};
+
 impl PaintOrder {
+  fn entry(self) -> ([PaintPhase; 3], usize) {
+    let (_, phases, len) = PAINT_ORDERS
+      .iter()
+      .copied()
+      .find(|&(order, ..)| order == self)
+      .unwrap_or(PAINT_ORDERS[0]);
+    (phases, len)
+  }
+
   /// The three paint phases in painting order.
   pub fn phases(self) -> [PaintPhase; 3] {
-    use PaintPhase::{Fill, Markers, Stroke};
-
-    match self {
-      Self::Normal | Self::FillStrokeMarkers => [Fill, Stroke, Markers],
-      Self::FillMarkersStroke => [Fill, Markers, Stroke],
-      Self::StrokeFillMarkers => [Stroke, Fill, Markers],
-      Self::StrokeMarkersFill => [Stroke, Markers, Fill],
-      Self::MarkersFillStroke => [Markers, Fill, Stroke],
-      Self::MarkersStrokeFill => [Markers, Stroke, Fill],
-    }
+    self.entry().0
   }
 
   /// Whether the stroke paints before the fill, with markers wherever they fall.
@@ -356,20 +374,6 @@ impl PaintOrder {
       [PaintPhase::Fill, PaintPhase::Stroke]
     }
   }
-
-  fn from_phases(phases: [PaintPhase; 3]) -> Self {
-    use PaintPhase::{Fill, Markers, Stroke};
-
-    match phases {
-      [Fill, Stroke, Markers] => Self::FillStrokeMarkers,
-      [Fill, Markers, Stroke] => Self::FillMarkersStroke,
-      [Stroke, Fill, Markers] => Self::StrokeFillMarkers,
-      [Stroke, Markers, Fill] => Self::StrokeMarkersFill,
-      [Markers, Fill, Stroke] => Self::MarkersFillStroke,
-      [Markers, Stroke, Fill] => Self::MarkersStrokeFill,
-      _ => Self::Normal,
-    }
-  }
 }
 
 impl ComputedValue for PaintOrder {}
@@ -386,16 +390,11 @@ impl<'i> FromCss<'i> for PaintOrder {
     while phases.len() < 3 {
       let Ok(phase) = input.try_parse(|input| {
         let ident = input.expect_ident()?;
-
-        [
-          ("fill", PaintPhase::Fill),
-          ("stroke", PaintPhase::Stroke),
-          ("markers", PaintPhase::Markers),
-        ]
-        .into_iter()
-        .find(|(keyword, _)| ident.eq_ignore_ascii_case(keyword))
-        .map(|(_, phase)| phase)
-        .ok_or_else(|| ValueError::invalid("expected fill, stroke, or markers"))
+        PAINT_PHASES
+          .into_iter()
+          .find(|(keyword, _)| ident.eq_ignore_ascii_case(keyword))
+          .map(|(_, phase)| phase)
+          .ok_or_else(|| ValueError::invalid("expected fill, stroke, or markers"))
       }) else {
         break;
       };
@@ -403,7 +402,6 @@ impl<'i> FromCss<'i> for PaintOrder {
       if phases.contains(&phase) {
         return Err(ValueError::invalid("a paint phase may be named once"));
       }
-
       phases.push(phase);
     }
 
@@ -413,30 +411,21 @@ impl<'i> FromCss<'i> for PaintOrder {
       ));
     }
 
-    for phase in [PaintPhase::Fill, PaintPhase::Stroke, PaintPhase::Markers] {
+    for (_, phase) in PAINT_PHASES {
       if !phases.contains(&phase) {
         phases.push(phase);
       }
     }
 
-    Ok(<[PaintPhase; 3]>::try_from(phases).map_or(Self::Normal, Self::from_phases))
+    Ok(
+      <[PaintPhase; 3]>::try_from(phases)
+        .ok()
+        .and_then(|arr| PAINT_ORDERS.iter().find(|&&(_, p, _)| p == arr))
+        .map_or(Self::Normal, |&(order, ..)| order),
+    )
   }
 
   const VALID_TOKENS: &'static [&'static str] = &["normal", "fill", "stroke", "markers"];
-}
-
-impl PaintOrder {
-  /// How many phases Blink's `PaintOrderArray::CanonicalLength` writes: the rest follow in natural
-  /// order.
-  fn canonical_length(self) -> usize {
-    match self {
-      Self::Normal
-      | Self::FillStrokeMarkers
-      | Self::StrokeFillMarkers
-      | Self::MarkersFillStroke => 1,
-      Self::FillMarkersStroke | Self::StrokeMarkersFill | Self::MarkersStrokeFill => 2,
-    }
-  }
 }
 
 impl ToCss for PaintOrder {
@@ -445,21 +434,16 @@ impl ToCss for PaintOrder {
       return dest.write_str("normal");
     }
 
-    for (index, phase) in self
-      .phases()
-      .into_iter()
-      .take(self.canonical_length())
-      .enumerate()
-    {
+    let (phases, len) = self.entry();
+    for (index, phase) in phases.into_iter().take(len).enumerate() {
       if index > 0 {
         dest.write_char(' ')?;
       }
-
-      dest.write_str(match phase {
-        PaintPhase::Fill => "fill",
-        PaintPhase::Stroke => "stroke",
-        PaintPhase::Markers => "markers",
-      })?;
+      let keyword = PAINT_PHASES
+        .iter()
+        .find(|&&(_, p)| p == phase)
+        .map_or("", |&(k, _)| k);
+      dest.write_str(keyword)?;
     }
 
     Ok(())

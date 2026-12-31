@@ -1,6 +1,6 @@
 use std::{f32::consts::SQRT_2, fmt};
 
-use cssparser::{Parser, Token, match_ignore_ascii_case};
+use cssparser::{Parser, Token};
 use typed_builder::TypedBuilder;
 
 use super::gradient_utils::{
@@ -82,19 +82,26 @@ pub enum RadialSize {
     radius_y: Length,
   },
 }
+impl RadialSize {
+  const KEYWORDS: [(&'static str, Self); 4] = [
+    ("closest-side", Self::ClosestSide),
+    ("farthest-side", Self::FarthestSide),
+    ("closest-corner", Self::ClosestCorner),
+    ("farthest-corner", Self::FarthestCorner),
+  ];
+}
+
 impl<'i> FromCss<'i> for RadialSize {
   fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     let token = input.next()?;
     let Token::Ident(ident) = token else {
       return Err(unexpected_token!(token));
     };
-    match_ignore_ascii_case! { ident,
-      "closest-side" => Ok(RadialSize::ClosestSide),
-      "farthest-side" => Ok(RadialSize::FarthestSide),
-      "closest-corner" => Ok(RadialSize::ClosestCorner),
-      "farthest-corner" => Ok(RadialSize::FarthestCorner),
-      _ => Err(unexpected_token!(token)),
-    }
+    Self::KEYWORDS
+      .iter()
+      .find(|(keyword, _)| ident.eq_ignore_ascii_case(keyword))
+      .map(|(_, size)| size.clone())
+      .ok_or_else(|| unexpected_token!(token))
   }
 
   const VALID_TOKENS: &'static [&'static str] = &[
@@ -256,11 +263,11 @@ impl<'i> FromCss<'i> for RadialGradient {
 
 impl ToCss for RadialSize {
   fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
+    if let Some((keyword, _)) = Self::KEYWORDS.iter().find(|(_, size)| size == self) {
+      return dest.write_str(keyword);
+    }
+
     match self {
-      Self::ClosestSide => dest.write_str("closest-side"),
-      Self::FarthestSide => dest.write_str("farthest-side"),
-      Self::ClosestCorner => dest.write_str("closest-corner"),
-      Self::FarthestCorner => dest.write_str("farthest-corner"),
       Self::Explicit { radius_x, radius_y } => {
         radius_x.to_css(dest)?;
         if radius_x != radius_y {
@@ -269,6 +276,7 @@ impl ToCss for RadialSize {
         }
         Ok(())
       }
+      _ => Ok(()),
     }
   }
 }

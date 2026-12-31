@@ -1,6 +1,6 @@
 use std::fmt;
 
-use cssparser::{Parser, Token, match_ignore_ascii_case};
+use cssparser::{Parser, Token};
 use typed_builder::TypedBuilder;
 
 use super::gradient_utils::{
@@ -44,15 +44,12 @@ impl ConicGradient {
       }
       Token::Number { value, .. } if *value == 0.0 => Ok(StopPosition(Length::Percentage(0.0))),
       Token::Dimension { value, unit, .. } => {
-        let degrees = match_ignore_ascii_case! { unit,
-          "deg" => *value,
-          "grad" => *value * 0.9,
-          "rad" => value.to_degrees(),
-          "turn" => *value * 360.0,
-          _ => return Err(unexpected_token!(StopPosition, token)),
-        };
+        let to_deg =
+          Angle::unit_to_degrees(unit).ok_or_else(|| unexpected_token!(StopPosition, token))?;
 
-        Ok(StopPosition(Length::Percentage(degrees / 360.0 * 100.0)))
+        Ok(StopPosition(Length::Percentage(
+          to_deg(f64::from(*value)) as f32 / 360.0 * 100.0,
+        )))
       }
       _ => Err(unexpected_token!(StopPosition, token)),
     }

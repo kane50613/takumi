@@ -10,9 +10,7 @@ use crate::{
   filter::{ColorMatrix, ColorMatrixChain, TransferFunction},
   geometry::{Rect, Size},
   resources::image::SvgOp,
-  style::{
-    Affine, Angle, BlendMode, Color, ColorInterpolation, Filter, FromCssStr, Length, values::number,
-  },
+  style::{Affine, Angle, BlendMode, Color, ColorInterpolation, Filter, FromCssStr, Length},
   svg::{
     element::SvgElementKind,
     filter::{
@@ -393,26 +391,18 @@ impl SvgLayout<'_> {
     );
     // A specified value is a fraction of the bounding box and a missing one takes the edge of
     // `default`, as Blink's `SVGFilterPrimitiveStandardAttributes::SetStandardAttributes`.
-    if units == Units::ObjectBoundingBox {
-      let bounding_box = bounding_box?;
-
-      return Rect::positive_from_xywh(
-        x.map_or(default.left, |x| {
-          bounding_box.left + x * bounding_box.width()
-        }),
-        y.map_or(default.top, |y| {
-          bounding_box.top + y * bounding_box.height()
-        }),
-        width.map_or(default.width(), |width| width * bounding_box.width()),
-        height.map_or(default.height(), |height| height * bounding_box.height()),
-      );
-    }
+    let (ox, oy, sx, sy) = if units == Units::ObjectBoundingBox {
+      let bb = bounding_box?;
+      (bb.left, bb.top, bb.width(), bb.height())
+    } else {
+      (0.0, 0.0, 1.0, 1.0)
+    };
 
     Rect::positive_from_xywh(
-      x.unwrap_or(default.left),
-      y.unwrap_or(default.top),
-      width.unwrap_or(default.width()),
-      height.unwrap_or(default.height()),
+      x.map_or(default.left, |v| ox + v * sx),
+      y.map_or(default.top, |v| oy + v * sy),
+      width.map_or(default.width(), |v| v * sx),
+      height.map_or(default.height(), |v| v * sy),
     )
   }
 
@@ -463,7 +453,7 @@ impl SvgLayout<'_> {
 
     Some(match tag {
       "feDropShadow" => {
-        let (std_dev_x, std_dev_y) = self.std_deviation(fe, scale, "2 2");
+        let (std_dev_x, std_dev_y) = self.std_deviation(fe, scale, 2.0);
         let (color, opacity) = self.flood(&styled);
 
         Kind::DropShadow(DropShadow {
@@ -477,7 +467,7 @@ impl SvgLayout<'_> {
         })
       }
       "feGaussianBlur" => {
-        let (std_dev_x, std_dev_y) = self.std_deviation(fe, scale, "0 0");
+        let (std_dev_x, std_dev_y) = self.std_deviation(fe, scale, 0.0);
 
         Kind::GaussianBlur {
           input: input(self, "in"),
@@ -588,23 +578,19 @@ impl SvgLayout<'_> {
     })
   }
 
-  /// `stdDeviation` as two numbers, `0 0` unless it has one or two.
-  fn std_deviation(&self, fe: usize, scale: Size<f32>, default: &str) -> (f32, f32) {
-    let numbers = self
-      .attribute(fe, "stdDeviation")
-      .and_then(|_| self.number_list(fe, "stdDeviation"))
-      .or_else(|| {
-        default
-          .split_ascii_whitespace()
-          .map(|number| number::parse(number).map(|number| number as f32))
-          .collect()
-      })
-      .unwrap_or_default();
-    let (x, y) = match numbers.as_ref() {
-      [x, y] => (*x, *y),
-      [x] => (*x, *x),
-      _ => (0.0, 0.0),
-    };
+  /// A 1-or-2 number attribute pair, `missing` when absent/unparseable, `(0, 0)` for other arity.
+  fn number_pair(&self, fe: usize, attr: &'static str, missing: (f32, f32)) -> (f32, f32) {
+    match self.number_list(fe, attr).as_deref() {
+      Some(&[x, y]) => (x, y),
+      Some(&[x]) => (x, x),
+      Some(_) => (0.0, 0.0),
+      None => missing,
+    }
+  }
+
+  /// `stdDeviation` as two numbers, `default` when absent or invalid, `0 0` unless 1 or 2.
+  fn std_deviation(&self, fe: usize, scale: Size<f32>, default: f32) -> (f32, f32) {
+    let (x, y) = self.number_pair(fe, "stdDeviation", (default, default));
 
     ((x * scale.width).max(0.0), (y * scale.height).max(0.0))
   }
@@ -643,12 +629,7 @@ impl SvgLayout<'_> {
   }
 
   fn transfer_functions(&self, fe: usize) -> [TransferFunction; 4] {
-    let mut functions = [
-      TransferFunction::Identity,
-      TransferFunction::Identity,
-      TransferFunction::Identity,
-      TransferFunction::Identity,
-    ];
+    let mut functions = std::array::from_fn(|_| TransferFunction::Identity);
 
     for child in self.document.element_children(fe) {
       let slot = match self.styles.node(child).tag_name() {
@@ -762,11 +743,7 @@ impl SvgLayout<'_> {
     };
     // `SVGFEMorphologyElement::Build`: a missing or invalid radius is zero, and `FEMorphology`
     // takes a negative one as zero.
-    let (x, y) = match self.number_list(fe, "radius").as_deref() {
-      Some(&[x, y]) => (x, y),
-      Some(&[x]) => (x, x),
-      _ => (0.0, 0.0),
-    };
+    let (x, y) = self.number_pair(fe, "radius", (0.0, 0.0));
 
     Kind::Morphology {
       input,
@@ -777,19 +754,12 @@ impl SvgLayout<'_> {
   }
 
   fn turbulence(&self, fe: usize) -> Kind {
-    let (mut base_frequency_x, mut base_frequency_y) = (0.0, 0.0);
-
-    if let Some(list) = self.number_list(fe, "baseFrequency") {
-      let (x, y) = match list.as_ref() {
-        [x, y] => (*x, *y),
-        [x] => (*x, *x),
-        _ => (0.0, 0.0),
-      };
-
-      if x.is_sign_positive() && y.is_sign_positive() {
-        (base_frequency_x, base_frequency_y) = (x, y);
-      }
-    }
+    let (x, y) = self.number_pair(fe, "baseFrequency", (0.0, 0.0));
+    let (base_frequency_x, base_frequency_y) = if x.is_sign_positive() && y.is_sign_positive() {
+      (x, y)
+    } else {
+      (0.0, 0.0)
+    };
 
     let octaves = self.number_attribute(fe, "numOctaves").unwrap_or(1.0);
 
