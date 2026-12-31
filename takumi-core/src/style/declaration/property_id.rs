@@ -303,6 +303,20 @@ pub(in crate::style) fn is_inert_property(name: &str) -> bool {
     )
 }
 
+/// Whether a camelCase style-object key carries a vendor prefix followed by an uppercase letter.
+pub(in crate::style) fn is_camel_vendor_prefixed(name: &str) -> bool {
+  ["Webkit", "Moz", "ms"].iter().any(|prefix| {
+    name
+      .strip_prefix(prefix)
+      .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_uppercase()))
+  })
+}
+
+/// Whether a camelCase style-object key maps to an inert property that changes nothing in a render.
+pub(in crate::style) fn is_inert_style_key(name: &str) -> bool {
+  is_inert_property(&normalize_camel_property_name(name).replace('_', "-"))
+}
+
 /// What to warn of for the declaration of a property takumi has no support for, none when it could
 /// not change the render.
 pub(crate) fn unsupported_property(name: &str, location: SourceLocation) -> Option<WarningKind> {

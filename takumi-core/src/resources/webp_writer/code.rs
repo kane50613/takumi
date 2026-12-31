@@ -89,19 +89,26 @@ impl Code {
       code.shorten(&branches, counts.len(), limit);
     }
 
-    let mut next = 0_u16;
+    let mut with_length = [0_u16; MAX_CODE_LENGTH + 1];
 
-    for length in 1..=limit as u8 {
-      for (symbol, _) in code
-        .lengths
-        .iter()
-        .enumerate()
-        .filter(|&(_, &symbol_length)| symbol_length == length)
-      {
-        code.codes[symbol] = next.reverse_bits() >> (16 - length);
-        next = next.wrapping_add(1);
+    for &length in &code.lengths[..counts.len()] {
+      with_length[usize::from(length)] += 1;
+    }
+    with_length[0] = 0;
+
+    // The next code of each length, which come in the order of their symbols.
+    let mut next = [0_u16; MAX_CODE_LENGTH + 1];
+
+    for length in 1..next.len() {
+      next[length] = (next[length - 1] + with_length[length - 1]) << 1;
+    }
+    for (&length, symbol) in code.lengths[..counts.len()].iter().zip(&mut code.codes) {
+      if length > 0 {
+        let next = &mut next[usize::from(length)];
+
+        *symbol = next.reverse_bits() >> (16 - length);
+        *next = next.wrapping_add(1);
       }
-      next = next.wrapping_shl(1);
     }
 
     code
@@ -209,7 +216,7 @@ pub(super) fn evened(counts: &[u32]) -> Vec<u32> {
 pub(super) struct Bits {
   pub(super) output: Vec<u8>,
   pub(super) pending: u64,
-  /// How many bits are pending, less than 32 between writes.
+  /// How many bits are pending, less than 64 between writes.
   pub(super) count: u32,
 }
 
@@ -226,14 +233,30 @@ impl Bits {
   #[inline]
   pub(super) fn write(&mut self, bits: u32, count: u32) {
     self.pending |= u64::from(bits) << self.count;
-    self.count += count;
 
-    if self.count >= 32 {
-      self
-        .output
-        .extend_from_slice(&(self.pending as u32).to_le_bytes());
-      self.pending >>= 32;
-      self.count -= 32;
+    #[cfg(target_arch = "wasm32")]
+    {
+      self.count += count;
+      if self.count >= 32 {
+        self
+          .output
+          .extend_from_slice(&(self.pending as u32).to_le_bytes());
+        self.pending >>= 32;
+        self.count -= 32;
+      }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+      let total = self.count + count;
+
+      if total >= 64 {
+        self.output.extend_from_slice(&self.pending.to_le_bytes());
+        // More than 31 bits were pending, so this shifts by less than 33.
+        self.pending = u64::from(bits) >> (64 - self.count);
+        self.count = total - 64;
+      } else {
+        self.count = total;
+      }
     }
   }
 
@@ -333,10 +356,16 @@ impl Bits {
   }
 
   pub(super) fn append(&mut self, other: &Self) {
-    for &byte in &other.output {
+    let (words, rest) = other.output.as_chunks::<4>();
+
+    for &word in words {
+      self.write(u32::from_le_bytes(word), 32);
+    }
+    for &byte in rest {
       self.write(u32::from(byte), 8);
     }
-    self.write(other.pending as u32, other.count);
+    self.write(other.pending as u32, other.count.min(32));
+    self.write((other.pending >> 32) as u32, other.count.saturating_sub(32));
   }
 
   /// Writes the lengths of a code's symbols, itself coded, with runs as one symbol.

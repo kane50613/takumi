@@ -44,6 +44,7 @@ impl<'de> Deserialize<'de> for SizeInput {
   fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
     deserializer.deserialize_any(Choice {
       expected: "a page size name or dimensions with width and height",
+      invalid_str: None,
       scalar: Self::Named,
       object: Self::Dimensions,
       shape: Shape::Dimensions,
@@ -61,7 +62,8 @@ enum MarginInput {
 impl<'de> Deserialize<'de> for MarginInput {
   fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
     deserializer.deserialize_any(Choice {
-      expected: "a margin in px, `auto`, or an object with per-side margins",
+      expected: "a number in CSS px, `\"auto\"`, or `{ top?, right?, bottom?, left? }`",
+      invalid_str: Some(|expected, value| margin_str_error("`margin`", expected, value)),
       scalar: Self::Uniform,
       object: Self::Sides,
       shape: Shape::Fields,
@@ -86,7 +88,8 @@ enum SideInput {
 impl<'de> Deserialize<'de> for SideInput {
   fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
     deserializer.deserialize_any(Choice {
-      expected: "a margin in px or `auto`",
+      expected: "a number in CSS px or `\"auto\"`",
+      invalid_str: Some(|expected, value| margin_str_error("`margin` side", expected, value)),
       scalar: Self::Px,
       object: Self::Keyword,
       shape: Shape::Keyword,
@@ -109,6 +112,12 @@ impl SideInput {
       Self::Keyword(MarginKeyword::Auto) => PageMargin::Auto,
     }
   }
+}
+
+fn margin_str_error(subject: &str, expected: &str, value: &str) -> String {
+  format!(
+    "{subject} takes {expected}, not \"{value}\". Set `margin` in a CSS `@page` rule for lengths with units."
+  )
 }
 
 fn side_margin(side: &Option<SideInput>) -> PageMargin {
@@ -186,6 +195,7 @@ impl<'de> Deserialize<'de> for PageRangeInput {
   fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
     deserializer.deserialize_any(Choice {
       expected: "a page number or a span with from or to",
+      invalid_str: None,
       scalar: Self::Single,
       object: Self::Span,
       shape: Shape::Fields,
@@ -379,5 +389,26 @@ mod tests {
         }
       }
     }
+  }
+
+  #[test]
+  fn margin_string_error_explains_accepted_forms() {
+    let uniform = from_value::<PdfRenderOptions<()>>(json!({"margin": "16mm"}))
+      .err()
+      .expect("margin string should fail")
+      .to_string();
+    assert!(
+      uniform.contains("CSS px") && uniform.contains("@page") && uniform.contains("16mm"),
+      "unexpected uniform margin error: {uniform}"
+    );
+
+    let side = from_value::<PdfRenderOptions<()>>(json!({"margin": {"top": "16mm"}}))
+      .err()
+      .expect("margin side string should fail")
+      .to_string();
+    assert!(
+      side.contains("CSS px") && side.contains("@page") && side.contains("16mm"),
+      "unexpected side margin error: {side}"
+    );
   }
 }

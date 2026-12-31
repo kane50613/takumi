@@ -2,15 +2,15 @@
 
 use std::sync::Arc;
 
+#[cfg(feature = "svg")]
+use crate::resources::{cache::Allocation, image_decoder::decode_image};
 #[cfg(feature = "svg-raster")]
 use crate::svg::filter::SvgFilter;
 use crate::{
   geometry::{PathCommand, Point, Rect},
   paint::SpreadMethod,
   path::{Stroke, StrokeDash},
-  resources::{
-    cache::Allocation, image::EncodedBitmap, image_buffer::ImageBuffer, image_decoder::decode_image,
-  },
+  resources::{image::EncodedBitmap, image_buffer::ImageBuffer},
   style::{Affine, BlendMode, Color, ImageScalingAlgorithm, LineCap, LineJoin},
 };
 
@@ -98,6 +98,7 @@ pub enum SvgOp {
   },
 }
 
+#[cfg(feature = "svg")]
 impl SvgOp {
   /// The bytes `ops` retain, for cache budgeting.
   pub(crate) fn estimated_bytes(ops: &Vec<SvgOp>) -> usize {
@@ -131,13 +132,14 @@ impl SvgOp {
   }
 }
 
+#[cfg(feature = "svg")]
 impl SvgOpPaint {
   /// The bytes the stops of a gradient or the ops of a pattern retain.
   fn estimated_bytes(&self) -> usize {
     match self {
-      Self::Linear { gradient, .. } | Self::Radial { gradient, .. } => {
-        gradient.stops.allocated_bytes()
-      }
+      Self::Linear { gradient, .. }
+      | Self::Radial { gradient, .. }
+      | Self::Sweep { gradient, .. } => gradient.stops.allocated_bytes(),
       Self::Pattern { ops, .. } => SvgOp::estimated_bytes(ops),
       Self::Color(_) => 0,
     }
@@ -157,7 +159,10 @@ impl SvgImageData {
   /// The decoded pixels, or `None` when the bytes do not decode.
   pub fn decode(&self) -> Option<ImageBuffer> {
     match self {
+      #[cfg(feature = "svg")]
       Self::Encoded(image) => decode_image(image.bytes()).ok(),
+      #[cfg(not(feature = "svg"))]
+      Self::Encoded(_) => None,
       Self::Bitmap(buffer) => Some(buffer.clone()),
     }
   }
@@ -167,6 +172,7 @@ impl SvgImageData {
 #[derive(Debug, Clone)]
 pub struct SvgFilters(#[cfg(feature = "svg-raster")] Vec<Arc<SvgFilter>>);
 
+#[cfg(feature = "svg")]
 impl SvgFilters {
   /// The bytes the filters retain, for cache budgeting.
   fn estimated_bytes(&self) -> usize {
@@ -273,6 +279,18 @@ pub enum SvgOpPaint {
     focal: Point<f32>,
     /// Focal radius.
     focal_radius: f32,
+    /// Shared gradient parameters.
+    gradient: SvgGradient,
+  },
+  /// Sweep (conic) gradient around `center`, from `start_angle` to `end_angle` in degrees
+  /// clockwise from the positive x-axis.
+  Sweep {
+    /// Center.
+    center: Point<f32>,
+    /// Start angle in degrees.
+    start_angle: f32,
+    /// End angle in degrees.
+    end_angle: f32,
     /// Shared gradient parameters.
     gradient: SvgGradient,
   },

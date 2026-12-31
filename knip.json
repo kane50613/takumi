@@ -1,7 +1,7 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "ignoreWorkspaces": ["example/*"],
-  "ignore": ["e2e/**", "takumi*/{src,tests}/**/*.css"],
+  "ignore": ["e2e/**", "takumi*/{src,tests}/**/*.css", "scripts/pdf-bench.tsx"],
   "ignoreBinaries": ["jq", "twiggy", "wasm-opt", "wasm-pack"],
   "rules": {
     "duplicates": "warn"

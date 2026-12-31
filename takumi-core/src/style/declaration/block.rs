@@ -10,8 +10,8 @@ use thin_vec::ThinVec;
 use crate::style::{
   BackgroundImage, ContentItem, ContentValue, CssInput, DeclarationOrigin, IgnoredDeclaration,
   IgnoredReason, LonghandId, ParseMode, ParseResult, ParsedDeclarations, PropertyId, PropertyMask,
-  RejectedValue, Style, StyleDeclaration, drop_shows, rules::parser::StyleDeclarationParser,
-  skip_to_bang, split_important,
+  RejectedValue, Style, StyleDeclaration, drop_shows, is_camel_vendor_prefixed, is_inert_style_key,
+  rules::parser::StyleDeclarationParser, skip_to_bang, split_important,
 };
 
 impl<'de> serde::Deserialize<'de> for StyleDeclarationBlock {
@@ -200,12 +200,23 @@ impl StyleDeclarationBlock {
     let property = PropertyId::from_camel_case(&key);
 
     if property == PropertyId::Ignored {
+      let value = css_input.to_string();
       self.ignored.push(IgnoredDeclaration::new(
-        key,
-        &css_input.to_string(),
+        key.as_ref(),
+        &value,
         IgnoredReason::UnknownProperty,
         DeclarationOrigin::StyleObject,
       ));
+      if !is_camel_vendor_prefixed(&key) && !is_inert_style_key(&key) {
+        self.warnings.push(
+          WarningKind::InvalidCss {
+            message: format!(
+              "the property `{key}` in a `style` object, since takumi does not support it. Check its spelling."
+            ),
+          }
+          .into(),
+        );
+      }
       return None;
     }
 
@@ -272,12 +283,7 @@ impl StyleDeclarationBlock {
       message,
     } in dropped
     {
-      // A `Webkit` key is the object's spelling of a `-webkit-` property.
-      let prefixed = ["Webkit", "Moz", "ms"]
-        .iter()
-        .any(|prefix| key.starts_with(prefix));
-
-      if !prefixed && drop_shows(&key, property, &value, &set) {
+      if !is_camel_vendor_prefixed(&key) && drop_shows(&key, property, &value, &set) {
         self
           .warnings
           .push(WarningKind::InvalidCss { message }.into());

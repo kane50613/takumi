@@ -103,9 +103,9 @@ fn dash_weight(path: &[PathCommand], stroke: &SvgStrokeStyle) -> usize {
 
 pub(super) fn weight(op: &SvgOp) -> usize {
   let stops = |paint: &SvgOpPaint| match paint {
-    SvgOpPaint::Linear { gradient, .. } | SvgOpPaint::Radial { gradient, .. } => {
-      gradient.stops.len()
-    }
+    SvgOpPaint::Linear { gradient, .. }
+    | SvgOpPaint::Radial { gradient, .. }
+    | SvgOpPaint::Sweep { gradient, .. } => gradient.stops.len(),
     SvgOpPaint::Color(_) | SvgOpPaint::Pattern { .. } => 0,
   };
 

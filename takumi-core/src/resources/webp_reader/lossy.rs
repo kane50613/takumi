@@ -920,9 +920,13 @@ impl<'a> Frame<'a> {
     let sizes = [(width, height), chroma_size, chroma_size];
     let (w, h) = target.unwrap_or(sizes[0]);
     let mut pixels = Vec::with_capacity(w * h);
-    let mut scalers = target.map(|target| {
-      pixels.resize(w * h, [0; 4]);
-      sizes.map(|size| scale::Scaler::new(size, target))
+    let mut scalers = target.map(|target| sizes.map(|size| scale::Scaler::new(size, target)));
+    let mut scaled_rows: [Vec<u8>; 3] = array::from_fn(|_| {
+      if target.is_some() {
+        Vec::with_capacity(w * 2)
+      } else {
+        Vec::new()
+      }
     });
     let mut lines = [vec![0; chroma_size.0 * 2], vec![0; chroma_size.0 * 2]];
     let mut sums = vec![0; chroma_size.0];
@@ -955,34 +959,57 @@ impl<'a> Frame<'a> {
       // The next edge can change three chroma samples. Interpolation needs one more.
       let end = if next == down { height } else { y * 16 + 8 };
 
-      for row in written..end {
-        if let Some(scalers) = &mut scalers {
+      if let Some(scalers) = &mut scalers {
+        for row in written..end {
           for (channel, (scaler, plane)) in scalers.iter_mut().zip(&self.planes).enumerate() {
             let rows = 16 / plane.size;
 
             if row % rows == 0 {
-              scaler.push(plane.row(row / rows, sizes[channel].0), |i, value| {
-                pixels[i][channel] = value;
+              let out_buf = &mut scaled_rows[channel];
+              scaler.push_row(plane.row(row / rows, sizes[channel].0), &mut |out| {
+                out_buf.extend_from_slice(out);
               });
             }
           }
-          continue;
+          let ready = scaled_rows.iter().map(Vec::len).min().unwrap_or(0);
+          for offset in (0..ready).step_by(w) {
+            convert(
+              &scaled_rows[0][offset..offset + w],
+              [
+                &scaled_rows[1][offset..offset + w],
+                &scaled_rows[2][offset..offset + w],
+              ],
+              &mut pixels,
+            );
+          }
+          if ready > 0 {
+            for buf in &mut scaled_rows {
+              if ready == buf.len() {
+                buf.clear();
+              } else {
+                buf.copy_within(ready.., 0);
+                buf.truncate(buf.len() - ready);
+              }
+            }
+          }
         }
+      } else {
+        for row in written..end {
+          let near = row / 2;
+          let far = if row % 2 == 0 {
+            near.saturating_sub(1)
+          } else {
+            (near + 1).min(chroma_size.1 - 1)
+          };
+          let [luma, chroma @ ..] = &self.planes;
 
-        let near = row / 2;
-        let far = if row % 2 == 0 {
-          near.saturating_sub(1)
-        } else {
-          (near + 1).min(chroma_size.1 - 1)
-        };
-        let [luma, chroma @ ..] = &self.planes;
+          for (line, plane) in lines.iter_mut().zip(chroma) {
+            let row = |y| plane.row(y, chroma_size.0);
 
-        for (line, plane) in lines.iter_mut().zip(chroma) {
-          let row = |y| plane.row(y, chroma_size.0);
-
-          widen(row(near), row(far), &mut sums, line);
+            widen(row(near), row(far), &mut sums, line);
+          }
+          convert(luma.row(row, width), [&lines[0], &lines[1]], &mut pixels);
         }
-        convert(luma.row(row, width), &lines, &mut pixels);
       }
       written = end;
 
@@ -993,11 +1020,6 @@ impl<'a> Frame<'a> {
       }
     }
 
-    if target.is_some() {
-      for pixel in &mut pixels {
-        *pixel = color(pixel[0], pixel[1], pixel[2]);
-      }
-    }
     Ok(pixels)
   }
 
@@ -1540,7 +1562,7 @@ fn widen(near: &[u8], far: &[u8], sums: &mut [u16], output: &mut [u8]) {
 
 #[optimize(speed)]
 #[cfg_attr(target_arch = "wasm32", inline(never))]
-fn convert(luma: &[u8], [blue, red]: &[Vec<u8>; 2], pixels: &mut Vec<Pixel>) {
+fn convert(luma: &[u8], [blue, red]: [&[u8]; 2], pixels: &mut Vec<Pixel>) {
   let (whole, rest) = luma.as_chunks::<16>();
 
   for ((luma, blue), red) in whole.iter().zip(blue.as_chunks().0).zip(red.as_chunks().0) {
@@ -1628,7 +1650,7 @@ mod tests {
         lines[1].fill(red);
         for n in [1, 15, 16, 17, 31, 32, 255, 256] {
           pixels.clear();
-          convert(&luma[..n], &lines, &mut pixels);
+          convert(&luma[..n], [&lines[0], &lines[1]], &mut pixels);
           for (i, pixel) in pixels[..n].iter().enumerate() {
             assert_eq!(*pixel, color(i as u8, blue, red));
           }

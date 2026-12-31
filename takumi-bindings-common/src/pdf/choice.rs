@@ -22,6 +22,8 @@ pub(super) enum Shape {
 
 pub(super) struct Choice<T, S, O> {
   pub expected: &'static str,
+  /// Formats the error when a string is rejected, given `(expected, value)`.
+  pub invalid_str: Option<fn(&str, &str) -> String>,
   pub scalar: fn(S) -> T,
   pub object: fn(O) -> T,
   pub shape: Shape,
@@ -51,10 +53,14 @@ impl<'de, T, S: Deserialize<'de>, O: Deserialize<'de>> Visitor<'de> for Choice<T
   }
 
   fn visit_str<E: Error>(self, value: &str) -> Result<T, E> {
-    if matches!(self.shape, Shape::Keyword) {
+    let result = if matches!(self.shape, Shape::Keyword) {
       O::deserialize(value.into_deserializer()).map(self.object)
     } else {
       S::deserialize(value.into_deserializer()).map(self.scalar)
+    };
+    match (result, self.invalid_str) {
+      (Err(_), Some(message)) => Err(E::custom(message(self.expected, value))),
+      (result, _) => result,
     }
   }
 
