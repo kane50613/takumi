@@ -12,4 +12,11 @@ packages:
 
 Custom rendering backends should call `TextFragment::text()` for the text of a run, including generated ellipses and hyphens. The byte ranges from `clusters()` are relative to that string.
 
+```diff
+-// Before
+-let text = &items.text()[run.text_range.clone()];
++// After
++let text = run.text();
+```
+
 This removes `TextItem::text_range`, `FragmentItems::text()`, and `PaintedInline::text()`. The stable API in `takumi::prelude` is unchanged.

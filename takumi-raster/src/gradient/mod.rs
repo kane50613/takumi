@@ -21,8 +21,7 @@ use std::{
 use crate::{
   blend::unorm_to_byte,
   mul_div_255,
-  pipeline::{F, LANES, Rgba, lanes, seed_and_map, store_pixels},
-  shader::ShadedPixel,
+  pipeline::{F, LANES, Rgba, lanes, round_byte, seed_and_map, store_pixels},
 };
 use color_space::XformSteps;
 use runs::{ColorRuns, lowp_byte};
@@ -101,6 +100,12 @@ pub(crate) struct Gradient {
   /// How many pixels were shaded before the `runs`.
   shaded: AtomicUsize,
   runs: OnceLock<Option<ColorRuns>>,
+}
+
+/// The output of the high-precision pipeline before it reaches the blend or the canvas.
+enum HighpRow<'a> {
+  Bytes(&'a mut [[u8; 4]]),
+  Floats(&'a mut [[f32; 4]]),
 }
 
 /// The stage `AppendGradientFillStages` appends for a gradient's stops.
@@ -517,7 +522,7 @@ impl Gradient {
   #[optimize(speed)]
   pub(crate) fn shade_row(&self, x: i32, y: i32, out: &mut [[u8; 4]]) {
     if self.needs_highp() {
-      self.shade_row_highp(x, y, out);
+      self.shade_highp(x, y, HighpRow::Bytes(out));
       return;
     }
 
@@ -615,16 +620,38 @@ impl Gradient {
     store_pixels([red, green, blue, alpha], pixels);
   }
 
-  /// The `out.len()` pixels from device pixel `(x, y)` along a row as the `highp` stages hand them
-  /// to `P`.
+  /// The high-precision colors the blend receives after clamping.
+  pub(crate) fn shade_row_highp(&self, x: i32, y: i32, out: &mut [[f32; 4]]) {
+    self.shade_highp(x, y, HighpRow::Floats(out));
+  }
+
+  #[inline(never)]
   #[optimize(speed)]
-  pub(crate) fn shade_row_highp<P: ShadedPixel>(&self, x: i32, y: i32, out: &mut [P]) {
-    for (chunk, pixels) in out.chunks_mut(LANES).enumerate() {
-      let first = x + (chunk * LANES) as i32;
+  fn shade_highp(&self, x: i32, y: i32, mut row: HighpRow<'_>) {
+    let len = match &row {
+      HighpRow::Bytes(out) => out.len(),
+      HighpRow::Floats(out) => out.len(),
+    };
+
+    for start in (0..len).step_by(LANES) {
+      let end = (start + LANES).min(len);
+      let first = x + start as i32;
       let (mut color, defined) = self.colors_at(first, y);
 
       self.highp_stages(&mut color, &defined, first, y);
-      P::store_highp(color, pixels);
+      match &mut row {
+        HighpRow::Bytes(out) => {
+          let bytes = [&color.r, &color.g, &color.b, &color.a]
+            .map(|channel| lanes(|lane| round_byte(channel[lane] * 255.0)));
+          store_pixels(bytes, &mut out[start..end]);
+        }
+        HighpRow::Floats(out) => {
+          color.clamp_01();
+          for (lane, pixel) in out[start..end].iter_mut().enumerate() {
+            *pixel = color.lane(lane);
+          }
+        }
+      }
     }
   }
 
