@@ -1,17 +1,7 @@
-//! Matching a selector against the elements of a tree.
-//!
-//! A selector that combines compounds is a search: for some ancestor or earlier sibling, and in
-//! `:has()` for some descendant or later sibling. Each combinator remembers how far its search has
-//! gone, so that it tests no element twice on the way down the tree, as Blink's
-//! `CheckPseudoHasCacheScope` does for `:has()`. It keeps where the search stands, and not an answer
-//! for each element.
+//! Follow the selector from the subject, or from the anchor of a relative selector.
+//! Each search resumes on the heap so neither long chains nor deep trees nest calls.
 
-use std::{
-  borrow::Cow,
-  cell::OnceCell,
-  mem::{replace, take},
-  slice::from_ref,
-};
+use std::{borrow::Cow, cell::OnceCell, mem::replace, ptr, slice::from_ref};
 
 use rustc_hash::FxHashMap;
 use selectors::{
@@ -28,141 +18,96 @@ use crate::style::rules::selector::{Ident, SelectorImpl};
 /// A part of a selector in match order: its compounds from right to left.
 type Components<'s> = &'s [Component<SelectorImpl>];
 
-/// A combinator, and the components it leads to.
-type Step<'a> = (&'a Component<SelectorImpl>, Components<'a>);
+type Query = (*const Component<SelectorImpl>, bool, Option<usize>);
+type CacheByComponent = FxHashMap<(*const Component<SelectorImpl>, bool), Answers>;
 
-/// What is known at each combinator, or `:nth-child(of)`, apart for one inside a `:has()`, where
-/// another `:has()` matches nothing.
-type Places<T> = FxHashMap<(*const Component<SelectorImpl>, bool), Known<T>>;
-
-struct Known<T> {
-  /// The scope it holds in, where the selector reads one.
-  scope: Option<Option<usize>>,
-  value: T,
+struct Search<'a> {
+  key: Query,
+  left: Components<'a>,
+  start: ArenaElement<'a>,
+  current: ArenaElement<'a>,
 }
 
-/// The ancestors a search went through.
-#[derive(Clone, Copy, Default)]
-struct Ancestors {
-  /// Neither this element nor an ancestor of it matches.
-  clear: Option<usize>,
-  hit: Option<usize>,
-}
-
-/// The elements a search went through in tree order.
-#[derive(Clone, Copy)]
-struct Run {
-  /// No element between `from` and `to` matches.
-  from: usize,
-  to: usize,
-  /// Whether `to` matches. Otherwise it was not tested.
-  hit: bool,
-}
-
-impl Run {
-  /// Whether it stays beside a run of `length` elements. Only a search that spans both asks for it
-  /// again, so forgetting the shorter ones repeats a test once for each time a search doubles.
-  fn outweighs(self, length: usize) -> bool {
-    self.length() > 2 * length
-  }
-
-  fn length(self) -> usize {
-    self.to - self.from
-  }
-}
-
-/// Which children of one parent match, as far as they were tested, so that nested `:nth-child(of)`
-/// do not test one again however they go through them.
-struct Matching {
-  /// How many children were tested, from the first on.
-  tested: usize,
-  /// The child to test next.
-  next: usize,
-  matches: usize,
-  /// A bit for each tested child, with how many match before each word.
-  words: Vec<(u64, usize)>,
-}
-
-impl Matching {
-  fn push(&mut self, matches: bool) {
-    if self.tested.is_multiple_of(64) {
-      self.words.push((0, self.matches));
+impl<'a> Search<'a> {
+  fn previous(&self, element: ArenaElement<'a>) -> Option<ArenaElement<'a>> {
+    match self.left[0] {
+      Component::Combinator(Combinator::Descendant) => element.parent_element(),
+      _ => element.prev_sibling_element(),
     }
-    if let Some((bits, _)) = self.words.last_mut() {
-      *bits |= u64::from(matches) << (self.tested % 64);
-    }
-    self.matches += usize::from(matches);
-    self.tested += 1;
+  }
+}
+
+type NthCursor = (Option<usize>, usize);
+
+/// A search may reach just two distant elements. Only visited blocks need storage.
+#[derive(Default)]
+struct Answers {
+  blocks: FxHashMap<usize, (u64, u64)>,
+  /// Running forward `:nth-child(of)` cursor `(parent, next_sibling, next_rank)` for the last
+  /// parent, with `next_rank == 0` when unset.
+  nth_last: (usize, Option<usize>, usize),
+  nth_more: Option<Box<FxHashMap<usize, NthCursor>>>,
+}
+
+impl Answers {
+  fn get(&self, index: usize) -> Option<bool> {
+    let (known, hits) = self.blocks.get(&(index / 64))?;
+    let bit = 1u64 << (index % 64);
+    (known & bit != 0).then_some(hits & bit != 0)
   }
 
-  /// How many of the first `children` match, all of them tested.
-  fn before(&self, children: usize) -> usize {
+  fn set(&mut self, index: usize, matched: bool) {
+    let (known, hits) = self.blocks.entry(index / 64).or_default();
+    let bit = 1u64 << (index % 64);
+    *known |= bit;
+    if matched {
+      *hits |= bit;
+    }
+  }
+
+  fn nth_cursor(&self, parent: usize) -> Option<NthCursor> {
+    if self.nth_last.2 != 0 && self.nth_last.0 == parent {
+      return Some((self.nth_last.1, self.nth_last.2));
+    }
     self
-      .words
-      .get(children / 64)
-      .map_or(self.matches, |&(bits, before)| {
-        before + (bits & ((1 << (children % 64)) - 1)).count_ones() as usize
-      })
+      .nth_more
+      .as_deref()
+      .and_then(|more| more.get(&parent).copied())
   }
-}
 
-/// The end of its siblings a search starts from. It looks for the first match from there, which
-/// answers for every sibling past it.
-#[derive(Clone, Copy)]
-enum Side {
-  /// For an earlier sibling, from the first on.
-  First,
-  /// For a later sibling of `:has()`, from the last on.
-  Last,
-}
-
-impl Side {
-  /// Whether a search from there comes by `child` before `bound`.
-  fn reaches(self, child: usize, bound: usize) -> bool {
-    match self {
-      Self::First => child < bound,
-      Self::Last => child > bound,
+  fn set_nth_cursor(&mut self, parent: usize, next: Option<usize>, rank: usize) {
+    if self.nth_last.2 != 0 && self.nth_last.0 != parent {
+      self
+        .nth_more
+        .get_or_insert_with(Default::default)
+        .insert(self.nth_last.0, (self.nth_last.1, self.nth_last.2));
     }
+    self.nth_last = (parent, next, rank);
   }
 }
 
-/// A search through the children of one parent.
-#[derive(Clone, Copy)]
-struct Front {
-  /// The child it stands at, past every bound when none is left.
-  child: usize,
-  /// Whether `child` matches. Otherwise it was not tested.
-  hit: bool,
+struct Relative<'a> {
+  key: Query,
+  relation: &'a Component<SelectorImpl>,
+  rest: Components<'a>,
+  anchor: ArenaElement<'a>,
+  candidate: Option<ArenaElement<'a>>,
+  test_candidate: bool,
 }
 
-impl Front {
-  /// The child before `bound` that matches, if any, and `None` while one is left to test.
-  fn answer(self, side: Side, bound: usize) -> Option<Option<usize>> {
-    let is_reached = side.reaches(self.child, bound);
-
-    (self.hit || !is_reached).then_some(is_reached.then_some(self.child))
-  }
-}
-
-/// What is known of the children of each element on the way down to the last one asked about, by
-/// parent.
-type Levels<T> = Vec<(usize, T)>;
-
-/// Matches selectors that outlive it, since it knows them by where they are.
+/// The selectors outlive the matcher, which knows each query by its component's address.
 pub(super) struct Matcher<'a> {
   arena: &'a StyleArena<'a>,
-  /// The element `:scope` matches. Without one it is the root element.
   scope: Option<usize>,
   in_has: bool,
-  ancestors: Places<Ancestors>,
-  children: Places<Levels<Front>>,
-  descendants: Places<Vec<Run>>,
-  matching: Places<Levels<Matching>>,
-  /// The [`position`] of each element among the siblings of its type.
+  pending: Vec<Search<'a>>,
+  answers: CacheByComponent,
+  scoped: FxHashMap<usize, CacheByComponent>,
   positions_of_type: OnceCell<Vec<[usize; 2]>>,
-  /// How many times a compound selector was tested at an element.
   #[cfg(test)]
   pub(super) tests: usize,
+  #[cfg(test)]
+  pub(super) swept: usize,
 }
 
 impl<'a> Matcher<'a> {
@@ -171,14 +116,20 @@ impl<'a> Matcher<'a> {
       arena,
       scope: None,
       in_has: false,
-      ancestors: Places::default(),
-      children: Places::default(),
-      descendants: Places::default(),
-      matching: Places::default(),
+      pending: Vec::new(),
+      answers: FxHashMap::default(),
+      scoped: FxHashMap::default(),
       positions_of_type: OnceCell::new(),
       #[cfg(test)]
       tests: 0,
+      #[cfg(test)]
+      swept: 0,
     }
+  }
+
+  /// No later element in tree order can be in a scope rooted here.
+  pub(super) fn leave(&mut self, index: usize) {
+    self.scoped.remove(&index);
   }
 
   /// Runs `ask` with `scope` as the element `:scope` matches.
@@ -206,6 +157,25 @@ impl<'a> Matcher<'a> {
       && rest.is_some_and(|(_, components)| self.matches_complex(components, element))
   }
 
+  /// A single compound with an implicit scope has the same answer under every strict
+  /// ancestor. An explicit scope or another combinator can distinguish them.
+  pub(super) fn matches_below(
+    &mut self,
+    selector: &'a Selector<SelectorImpl>,
+    element: ArenaElement<'a>,
+  ) -> Option<bool> {
+    let [
+      compound @ ..,
+      Component::Combinator(Combinator::Descendant),
+      Component::ImplicitScope,
+    ] = selector.iter_raw_match_order().as_slice()
+    else {
+      return None;
+    };
+    (!compound.iter().any(Component::is_combinator))
+      .then(|| self.matches_complex(compound, element))
+  }
+
   fn matches_any(
     &mut self,
     selectors: &'a [Selector<SelectorImpl>],
@@ -221,322 +191,210 @@ impl<'a> Matcher<'a> {
     mut components: Components<'a>,
     mut element: ArenaElement<'a>,
   ) -> bool {
-    loop {
-      self.count_test();
-
-      let mut rest = components.iter();
-      let (combinator, place) = loop {
-        match rest.next() {
-          None => return true,
-          Some(place @ Component::Combinator(combinator)) => break (combinator, place),
-          Some(component) if !self.matches_simple(component, element) => return false,
-          Some(_) => {}
-        }
-      };
-
-      components = rest.as_slice();
-      let next = match combinator {
-        Combinator::Child => element.parent_element(),
-        Combinator::NextSibling => element.prev_sibling_element(),
-        Combinator::Descendant => return self.matches_ancestor(place, components, element),
-        Combinator::LaterSibling => {
-          return self.matches_earlier_sibling(place, components, element);
-        }
-        Combinator::PseudoElement | Combinator::SlotAssignment | Combinator::Part => None,
-      };
-      let Some(next) = next else {
-        return false;
-      };
-
-      element = next;
-    }
-  }
-
-  /// Whether `element` leads to the elements `relative` asks for, the selector of a `:has()` from
-  /// the combinator after its anchor on. Read from there, it is the same question whatever the
-  /// anchor is.
-  fn leads_to(&mut self, mut relative: Components<'a>, mut element: ArenaElement<'a>) -> bool {
-    while let Some((place, components)) = relative.split_last() {
-      let Component::Combinator(Combinator::NextSibling) = place else {
-        return match place {
-          Component::Combinator(Combinator::Child) => self
-            .find_child(
-              Side::Last,
-              place,
-              components,
-              (element, element.index),
-              None,
-            )
-            .is_some(),
-          Component::Combinator(Combinator::Descendant) => {
-            self.matches_descendant(place, components, element)
-          }
-          Component::Combinator(Combinator::LaterSibling) => {
-            self.matches_later_sibling(place, components, element)
-          }
-          _ => false,
-        };
-      };
-      let Some(sibling) = element.next_sibling_element() else {
-        return false;
-      };
-      let Some(rest) = self.matches_leftmost(components, sibling) else {
-        return false;
-      };
-
-      (relative, element) = (rest, sibling);
-    }
-    true
-  }
-
-  /// What is left of `components` before their leftmost compound, if `element` matches that.
-  fn matches_leftmost(
-    &mut self,
-    components: Components<'a>,
-    element: ArenaElement<'a>,
-  ) -> Option<Components<'a>> {
-    self.count_test();
-
-    let (rest, compound) = components.split_at(
+    // As the search moves left, a prefix stops depending on scope past the last such component.
+    let scope = self.scope.and_then(|root| {
       components
         .iter()
-        .rposition(Component::is_combinator)
-        .map_or(0, |combinator| combinator + 1),
-    );
-
-    compound
-      .iter()
-      .all(|component| self.matches_simple(component, element))
-      .then_some(rest)
-  }
-
-  /// Whether `element` matches the leftmost compound of `components` and leads to the rest.
-  fn matches_relative(&mut self, components: Components<'a>, element: ArenaElement<'a>) -> bool {
-    self
-      .matches_leftmost(components, element)
-      .is_some_and(|rest| self.leads_to(rest, element))
-  }
-
-  /// Whether an ancestor of `element` matches `components`.
-  fn matches_ancestor(
-    &mut self,
-    place: &'a Component<SelectorImpl>,
-    components: Components<'a>,
-    element: ArenaElement<'a>,
-  ) -> bool {
-    let Some(parent) = element.parent_element() else {
-      return false;
-    };
-    let arena = self.arena;
-    let key = (&raw const *place, self.in_has);
-    let Ancestors { clear, hit } = *known(&mut self.ancestors, key, components, self.scope);
-    let is_clear = |ancestor: usize| {
-      clear.is_some_and(|clear| ancestor <= clear && clear < arena.nodes[ancestor].end)
-    };
-
-    if hit.is_some_and(|hit| hit < element.index && element.index < arena.nodes[hit].end) {
-      return true;
-    }
-    if is_clear(parent.index) {
-      return false;
-    }
-
-    let mut ancestor = Some(parent);
-
-    while let Some(tested) = ancestor.filter(|tested| !is_clear(tested.index)) {
-      if self.matches_complex(components, tested) {
-        known(&mut self.ancestors, key, components, self.scope).hit = Some(tested.index);
-        return true;
-      }
-      ancestor = tested.parent_element();
-    }
-    known(&mut self.ancestors, key, components, self.scope).clear = Some(parent.index);
-    false
-  }
-
-  /// Whether an earlier sibling of `element` matches `components`.
-  ///
-  /// The searches among the same siblings go one after another, from the left end of the selector
-  /// on, each past what the one before it found. A selector can hold more of them than fit on the
-  /// stack.
-  fn matches_earlier_sibling(
-    &mut self,
-    place: &'a Component<SelectorImpl>,
-    components: Components<'a>,
-    element: ArenaElement<'a>,
-  ) -> bool {
-    let level = components
-      .iter()
-      .position(is_tree_combinator)
-      .unwrap_or(components.len());
-
-    let chain = (0..level)
-      .rev()
-      .filter(|&index| is_later_sibling(&components[index]))
-      .map(|index| (&components[index], &components[index + 1..]))
-      .chain([(place, components)]);
-
-    self.matches_chain(Side::First, (place, components), chain, element)
-  }
-
-  /// Whether a later sibling of `element` matches `components` of a `:has()`, as
-  /// [`Self::matches_earlier_sibling`] from the right end of the selector on.
-  fn matches_later_sibling(
-    &mut self,
-    place: &'a Component<SelectorImpl>,
-    components: Components<'a>,
-    element: ArenaElement<'a>,
-  ) -> bool {
-    let level = components
-      .iter()
-      .rposition(is_tree_combinator)
-      .map_or(0, |combinator| combinator + 1);
-
-    let chain = (level..components.len())
-      .filter(|&index| is_later_sibling(&components[index]))
-      .map(|index| (&components[index], &components[..index]))
-      .chain([(place, components)]);
-
-    self.matches_chain(Side::Last, (place, components), chain, element)
-  }
-
-  /// Whether a sibling of `element` answers the last of `chain`, the searches among siblings that
-  /// need one another in turn.
-  fn matches_chain(
-    &mut self,
-    side: Side,
-    (place, components): Step<'a>,
-    chain: impl Iterator<Item = Step<'a>>,
-    element: ArenaElement<'a>,
-  ) -> bool {
-    let arena = self.arena;
-    let Some(parent) = arena.nodes[element.index].parent else {
-      return false;
-    };
-    let key = (&raw const *place, self.in_has);
-    let levels = known(&mut self.children, key, components, self.scope);
-
-    if let Ok(level) = levels.binary_search_by_key(&parent, |&(parent, _)| parent)
-      && let Some(answer) = levels[level].1.answer(side, element.index)
-    {
-      return answer.is_some();
-    }
-
-    let span = (arena.element(parent), element.index);
-    let mut found = None;
-
-    for (place, components) in chain {
-      found = self.find_child(side, place, components, span, found);
-      if found.is_none() {
-        return false;
-      }
-    }
-    true
-  }
-
-  /// The first child of `parent` from `side` on, `past` the one given and before `bound`, that
-  /// matches `components`.
-  fn find_child(
-    &mut self,
-    side: Side,
-    place: &'a Component<SelectorImpl>,
-    components: Components<'a>,
-    (parent, bound): (ArenaElement<'a>, usize),
-    past: Option<usize>,
-  ) -> Option<usize> {
-    let arena = self.arena;
-    let key = (&raw const *place, self.in_has);
-    let after = |child: usize| match side {
-      Side::First => next_child(arena, parent.index, child),
-      Side::Last => arena
-        .element(child)
-        .prev_sibling_element()
-        .map_or(0, |child| child.index),
-    };
-    let mut levels = take(known(&mut self.children, key, components, self.scope));
-    let front = level_of(&mut levels, &arena.nodes, parent.index, bound, || Front {
-      child: match side {
-        Side::First => after(parent.index),
-        Side::Last => parent.last_element_child().map_or(0, |child| child.index),
-      },
-      hit: false,
+        .rev()
+        .position(reads_scope)
+        .map(|at| (root, at))
     });
+    // Every step to the left decreases the element index. Only a direct :scope
+    // is compulsory. A :scope inside :is() or :not() need not match.
+    let required = scope.and_then(|(root, _)| {
+      components
+        .iter()
+        .rev()
+        .position(is_scope)
+        .map(|at| (root, at))
+    });
+    let base = self.pending.len();
+    'compound: loop {
+      self.count_test();
+      let mut matched = true;
+      for (index, component) in components.iter().enumerate() {
+        match component {
+          Component::Combinator(relation @ (Combinator::Child | Combinator::NextSibling)) => {
+            let next = if *relation == Combinator::Child {
+              element.parent_element()
+            } else {
+              element.prev_sibling_element()
+            };
+            if let Some(next) = next {
+              element = next;
+              self.count_test();
+              continue;
+            }
+          }
+          Component::Combinator(Combinator::Descendant | Combinator::LaterSibling) => {
+            let left = &components[index..];
+            let root = scope.and_then(|(root, at)| (at < left.len()).then_some(root));
+            let key = (left.as_ptr(), self.in_has, root);
+            self.pending.push(Search {
+              key,
+              left,
+              start: element,
+              current: element,
+            });
+          }
+          Component::Combinator(_) => {}
+          _ if self.matches_simple(component, element) => continue,
+          _ => {}
+        }
+        matched = false;
+        break;
+      }
 
-    if let Some(past) = past
-      && !side.reaches(past, front.child)
-    {
-      front.child = after(past);
+      // Each step along an ancestor or sibling chain asks the same question. Remember
+      // its answer for the whole path, including candidates that failed on the way.
+      while self.pending.len() > base
+        && let Some(mut search) = self.pending.pop()
+      {
+        let key = search.key;
+        if !matched
+          && let Some(previous) = search.previous(search.current)
+          && required.is_none_or(|(root, at)| at >= search.left.len() || previous.index >= root)
+        {
+          self.count_step();
+          if let Some(hit) = self.answer(key, previous.index) {
+            matched = hit;
+          } else {
+            components = &search.left[1..];
+            search.current = previous;
+            self.pending.push(search);
+            element = previous;
+            continue 'compound;
+          }
+        }
+        if search.start.index != search.current.index {
+          let mut path = search.start;
+          while path.index != search.current.index
+            && let Some(previous) = search.previous(path)
+          {
+            path = previous;
+            self.count_step();
+            self.remember(key).set(path.index, matched);
+          }
+        }
+      }
+      return matched;
     }
-
-    let answer = loop {
-      if let Some(answer) = front.answer(side, bound) {
-        break answer;
-      }
-      let child = arena.element(front.child);
-
-      front.hit = match side {
-        Side::First => self.matches_complex(components, child),
-        Side::Last => self.matches_relative(components, child),
-      };
-      if !front.hit {
-        front.child = after(front.child);
-      }
-    };
-
-    *known(&mut self.children, key, components, self.scope) = levels;
-    answer
   }
 
-  /// Whether a descendant of `element` matches `components` of a `:has()`.
-  fn matches_descendant(
-    &mut self,
-    place: &'a Component<SelectorImpl>,
-    components: Components<'a>,
-    element: ArenaElement<'a>,
-  ) -> bool {
-    let arena = self.arena;
-    let node = &arena.nodes[element.index];
+  fn key(&self, component: &'a Component<SelectorImpl>) -> Query {
+    (
+      ptr::from_ref(component),
+      self.in_has,
+      self.scope.filter(|_| reads_scope(component)),
+    )
+  }
 
-    if node.first_child.is_none() {
+  fn answer(&self, (component, in_has, root): Query, index: usize) -> Option<bool> {
+    let cache = match root {
+      Some(index) => self.scoped.get(&index)?,
+      None => &self.answers,
+    };
+    cache.get(&(component, in_has))?.get(index)
+  }
+
+  fn remember(&mut self, (component, in_has, root): Query) -> &mut Answers {
+    let cache = match root {
+      Some(index) => self.scoped.entry(index).or_default(),
+      None => &mut self.answers,
+    };
+    cache.entry((component, in_has)).or_default()
+  }
+
+  // A relative selector ends in its anchor. A child can match the next compound
+  // itself or, for a descendant combinator, lead to it. The same holds for siblings.
+  fn relative(&mut self, parts: Components<'a>, anchor: ArenaElement<'a>) -> bool {
+    let scope = self
+      .scope
+      .and_then(|root| parts.iter().position(reads_scope).map(|at| (root, at)));
+    let frame =
+      |last: &'a Component<SelectorImpl>, rest: Components<'a>, anchor: ArenaElement<'a>| {
+        let key = (
+          ptr::from_ref(last),
+          true,
+          scope.and_then(|(root, at)| (at < rest.len()).then_some(root)),
+        );
+        let candidate = match last {
+          Component::Combinator(Combinator::Child | Combinator::Descendant) => {
+            anchor.first_element_child()
+          }
+          _ => anchor.next_sibling_element(),
+        };
+        Relative {
+          key,
+          relation: last,
+          rest,
+          anchor,
+          candidate,
+          test_candidate: true,
+        }
+      };
+    let Some((relation, rest)) = parts.split_last() else {
       return false;
-    }
-
-    let key = (&raw const *place, self.in_has);
-    let mut runs = take(known(&mut self.descendants, key, components, self.scope));
-    let next = |after| {
-      (after + 1..arena.nodes.len())
-        .find(|&index| text_of(arena.nodes[index].node).is_none())
-        .unwrap_or(arena.nodes.len())
     };
-    let mut end = runs.partition_point(|run| run.from <= element.index);
-    let mut start = end;
-    let mut run = match end.checked_sub(1).map(|last| runs[last]) {
-      Some(known) if element.index < known.to => {
-        start -= 1;
-        known
+    let mut stack = vec![frame(relation, rest, anchor)];
+    let mut matched = false;
+    while let Some(mut search) = stack.pop() {
+      self.count_step();
+      let key = search.key;
+      if let Some(hit) = self.answer(key, search.anchor.index) {
+        matched = hit;
+        continue;
       }
-      _ => Run {
-        from: element.index,
-        to: next(element.index),
-        hit: false,
-      },
-    };
-
-    while !run.hit && run.to < node.end {
-      if let Some(known) = runs.get(end).filter(|known| known.from < run.to) {
-        (run.to, run.hit) = (known.to, known.hit);
-        end += 1;
-      } else if self.matches_relative(components, arena.element(run.to)) {
-        run.hit = true;
-      } else {
-        run.to = next(run.to);
+      if !matched && let Some(candidate) = search.candidate {
+        let (relation, rest) = (search.relation, search.rest);
+        if search.test_candidate {
+          self.count_test();
+          search.test_candidate = false;
+          let len = rest
+            .iter()
+            .rposition(Component::is_combinator)
+            .map_or(0, |i| i + 1);
+          if rest[len..]
+            .iter()
+            .all(|component| self.matches_simple(component, candidate))
+          {
+            if let Some((next, tail)) = rest[..len].split_last() {
+              stack.push(search);
+              stack.push(frame(next, tail, candidate));
+              continue;
+            }
+            matched = true;
+          }
+        }
+        if !matched {
+          let more = match relation {
+            Component::Combinator(Combinator::Child | Combinator::Descendant) => {
+              candidate.next_sibling_element()
+            }
+            _ => None,
+          };
+          search.test_candidate = true;
+          search.candidate = more;
+          stack.push(search);
+          if matches!(
+            relation,
+            Component::Combinator(Combinator::LaterSibling | Combinator::Descendant)
+          ) {
+            stack.push(frame(relation, rest, candidate));
+          }
+          continue;
+        }
       }
+      self.remember(key).set(search.anchor.index, matched);
     }
+    matched
+  }
 
-    runs.splice(start..end, [run]);
-    forget_shorter(&mut runs, start);
-    *known(&mut self.descendants, key, components, self.scope) = runs;
-    run.hit && run.to < node.end
+  fn count_step(&mut self) {
+    #[cfg(test)]
+    {
+      self.swept += 1;
+    }
   }
 
   fn count_test(&mut self) {
@@ -611,25 +469,98 @@ impl<'a> Matcher<'a> {
         nth_matches(nth, position(element, node.place, total))
       }
       Component::NthOf(nth) => {
-        self.matches_nth_of(component, nth.nth_data(), nth.selectors(), element)
+        let key = self.key(component);
+        if let Some(hit) = self.answer(key, element.index) {
+          return hit;
+        }
+        let arena = self.arena;
+        let data = nth.nth_data();
+        if !self.matches_any(nth.selectors(), element) {
+          self.remember(key).set(element.index, false);
+          return false;
+        }
+        let Some(parent) = arena.nodes[element.index].parent else {
+          let hit = nth_takes(data, 1);
+          self.remember(key).set(element.index, hit);
+          return hit;
+        };
+        // Until a child belongs to the filter, no sibling ranks are needed.
+        if !data.ty.is_from_end() {
+          let answers = self.remember(key);
+          let (mut next, mut rank) = answers
+            .nth_cursor(parent)
+            .unwrap_or((arena.nodes[parent].first_child, 1));
+          if next == Some(element.index) {
+            let hit = nth_takes(data, rank);
+            let next_sibling = arena.nodes[element.index].next_sibling;
+            // Text can match, but never contributes to the rank of another node.
+            let next_rank = rank + usize::from(text_of(arena.nodes[element.index].node).is_none());
+            answers.set_nth_cursor(parent, next_sibling, next_rank);
+            answers.set(element.index, hit);
+            self.count_step();
+            return hit;
+          }
+          let mut hit = false;
+          while let Some(index) = next {
+            self.count_step();
+            next = arena.nodes[index].next_sibling;
+            if index == element.index {
+              hit = nth_takes(data, rank);
+              self.remember(key).set(index, hit);
+              rank += usize::from(text_of(arena.nodes[index].node).is_none());
+              break;
+            }
+            if self.answer(key, index).is_none() {
+              if self.matches_any(nth.selectors(), arena.element(index)) {
+                self.remember(key).set(index, nth_takes(data, rank));
+                rank += usize::from(text_of(arena.nodes[index].node).is_none());
+              } else {
+                self.remember(key).set(index, false);
+              }
+            }
+          }
+          self.remember(key).set_nth_cursor(parent, next, rank);
+          return hit;
+        }
+        let mut children = Vec::new();
+        let mut current = arena.nodes[parent].first_child;
+        while let Some(index) = current {
+          self.count_step();
+          if self.answer(key, index).is_none() {
+            if index == element.index || self.matches_any(nth.selectors(), arena.element(index)) {
+              children.push(index);
+            } else {
+              self.remember(key).set(index, false);
+            }
+          }
+          current = arena.nodes[index].next_sibling;
+        }
+        children.reverse();
+        let answers = self.remember(key);
+        let mut place = 1;
+        for index in children {
+          // Text can match, but never contributes to the rank of another node.
+          answers.set(index, nth_takes(data, place));
+          place += usize::from(text_of(arena.nodes[index].node).is_none());
+        }
+        answers.get(element.index).unwrap_or(false)
       }
       Component::Has(relatives) => {
-        // Nesting can put a `:has()` in another, where Blink matches nothing either. A text node is
-        // no element, so nothing leads on from one.
         if self.in_has || text_of(node).is_some() {
           return false;
         }
+        let key = self.key(component);
+        if let Some(hit) = self.answer(key, element.index) {
+          return hit;
+        }
         self.in_has = true;
-        let found = relatives.iter().any(|relative| {
-          relative
-            .selector
-            .iter_raw_match_order()
-            .as_slice()
-            .split_last()
-            .is_some_and(|(_anchor, relative)| self.leads_to(relative, element))
+        let matched = relatives.iter().any(|relative| {
+          let parts = relative.selector.iter_raw_match_order().as_slice();
+          self.relative(&parts[..parts.len() - 1], element)
         });
         self.in_has = false;
-        found
+        self.remember(key).set(element.index, matched);
+        matched
       }
       Component::Combinator(_)
       | Component::RelativeSelectorAnchor
@@ -643,66 +574,6 @@ impl<'a> Matcher<'a> {
       | Component::PseudoElement(_) => false,
     }
   }
-
-  /// Whether `element` matches one of `selectors` and `nth` takes its place among the siblings that
-  /// do.
-  fn matches_nth_of(
-    &mut self,
-    place: &'a Component<SelectorImpl>,
-    nth: &NthSelectorData,
-    selectors: &'a [Selector<SelectorImpl>],
-    element: ArenaElement<'a>,
-  ) -> bool {
-    let arena = self.arena;
-    let node = &arena.nodes[element.index];
-    let is_text = text_of(node.node).is_some();
-    let Some(parent) = node.parent else {
-      return self.matches_any(selectors, element) && nth_matches(nth, [1, 1]);
-    };
-    let key = (&raw const *place, self.in_has);
-    let mut levels = take(known(&mut self.matching, key, from_ref(place), self.scope));
-    let matching = level_of(&mut levels, &arena.nodes, parent, element.index, || {
-      Matching {
-        tested: 0,
-        next: next_child(arena, parent, parent),
-        matches: 0,
-        words: Vec::new(),
-      }
-    });
-    let mut test_first = |matching: &mut Matching, children: usize| {
-      while matching.tested < children {
-        let child = matching.next;
-
-        matching.push(self.matches_any(selectors, arena.element(child)));
-        matching.next = next_child(arena, parent, child);
-      }
-    };
-
-    test_first(matching, node.place + usize::from(!is_text));
-    let before = matching.before(node.place);
-    let is_counted = !is_text && matching.before(node.place + 1) > before;
-
-    if is_counted && nth.ty.is_from_end() || is_text {
-      test_first(matching, arena.nodes[parent].child_elements);
-    }
-    let total = matching.matches;
-
-    *known(&mut self.matching, key, from_ref(place), self.scope) = levels;
-    (is_counted || is_text && self.matches_any(selectors, element))
-      && nth_matches(nth, position(element, before, total))
-  }
-}
-
-/// Whether `component` leads to another level of the tree.
-fn is_tree_combinator(component: &Component<SelectorImpl>) -> bool {
-  matches!(
-    component,
-    Component::Combinator(Combinator::Child | Combinator::Descendant)
-  )
-}
-
-fn is_later_sibling(component: &Component<SelectorImpl>) -> bool {
-  matches!(component, Component::Combinator(Combinator::LaterSibling))
 }
 
 /// The compound `components` start with, and the combinator after it with what that leads to.
@@ -736,105 +607,29 @@ fn holds_of_pseudo_elements(component: &Component<SelectorImpl>) -> bool {
   }
 }
 
-/// Whether what `components` match depends on the element `:scope` matches.
-fn reads_scope(components: Components<'_>) -> bool {
+fn is_scope(component: &Component<SelectorImpl>) -> bool {
+  matches!(
+    component,
+    Component::Scope | Component::ImplicitScope | Component::ParentSelector
+  )
+}
+
+fn reads_scope(component: &Component<SelectorImpl>) -> bool {
   let any = |selectors: &[Selector<SelectorImpl>]| {
     selectors
       .iter()
-      .any(|selector| reads_scope(selector.iter_raw_match_order().as_slice()))
+      .any(|selector| selector.has_scope_selector() || selector.has_parent_selector())
   };
 
-  components.iter().any(|component| match component {
-    Component::Scope | Component::ImplicitScope | Component::ParentSelector => true,
+  match component {
+    _ if is_scope(component) => true,
     Component::Is(list) | Component::Where(list) | Component::Negation(list) => any(list.slice()),
     Component::NthOf(nth) => any(nth.selectors()),
     Component::Has(relatives) => relatives
       .iter()
       .any(|relative| any(from_ref(&relative.selector))),
     _ => false,
-  })
-}
-
-/// What `places` know at `key`, where `components` are searched for in `scope`.
-fn known<'p, T: Default>(
-  places: &'p mut Places<T>,
-  key: (*const Component<SelectorImpl>, bool),
-  components: Components<'_>,
-  scope: Option<usize>,
-) -> &'p mut T {
-  let known = places.entry(key).or_insert_with(|| Known {
-    scope: reads_scope(components).then_some(scope),
-    value: T::default(),
-  });
-
-  if known.scope.is_some_and(|known| known != scope) {
-    known.scope = Some(scope);
-    known.value = T::default();
   }
-  &mut known.value
-}
-
-/// What `levels` know of the children of `parent`, `initial` if nothing yet, once they forget the
-/// parents before `asker`, one of those children or `parent` itself.
-fn level_of<'l, T>(
-  levels: &'l mut Levels<T>,
-  nodes: &[StyleNode<'_>],
-  parent: usize,
-  asker: usize,
-  initial: impl FnOnce() -> T,
-) -> &'l mut T {
-  let mut at = levels.partition_point(|&(known, _)| known < parent);
-
-  while at > 0 && nodes[levels[at - 1].0].end <= parent {
-    at -= 1;
-    levels.remove(at);
-  }
-  if levels.get(at).is_none_or(|&(known, _)| known != parent) {
-    levels.insert(at, (parent, initial()));
-  }
-  while levels
-    .get(at + 1)
-    .is_some_and(|&(known, _)| nodes[known].end <= asker)
-  {
-    levels.remove(at + 1);
-  }
-  &mut levels[at].1
-}
-
-/// Drops the runs beside the one at `at` that a longer one makes not worth keeping.
-fn forget_shorter(runs: &mut Vec<Run>, mut at: usize) {
-  let mut longest = runs[at].length();
-
-  for index in (0..at).rev() {
-    if runs[index].outweighs(longest) {
-      longest = runs[index].length();
-    } else {
-      runs.remove(index);
-      at -= 1;
-    }
-  }
-  longest = 0;
-  while let Some(&run) = runs.get(at + 1) {
-    if run.outweighs(longest) {
-      longest = run.length();
-      at += 1;
-    } else {
-      runs.remove(at + 1);
-    }
-  }
-}
-
-/// The child of `parent` after another one, or after `parent` itself its first, `usize::MAX`
-/// without one.
-fn next_child(arena: &StyleArena<'_>, parent: usize, after: usize) -> usize {
-  let after = arena.element(after);
-
-  if after.index == parent {
-    after.first_element_child()
-  } else {
-    after.next_sibling_element()
-  }
-  .map_or(usize::MAX, |child| child.index)
 }
 
 fn attribute_matches(
@@ -908,16 +703,15 @@ fn positions_of_type(arena: &StyleArena<'_>) -> Vec<[usize; 2]> {
 }
 
 fn nth_matches(nth: &NthSelectorData, [first, last]: [usize; 2]) -> bool {
-  let takes =
-    |place: usize| i32::try_from(place).is_ok_and(|place| nth.an_plus_b.matches_index(place));
-
   if nth.ty.is_only() {
     first == 1 && last == 1
-  } else if nth.ty.is_from_end() {
-    takes(last)
   } else {
-    takes(first)
+    nth_takes(nth, if nth.ty.is_from_end() { last } else { first })
   }
+}
+
+fn nth_takes(nth: &NthSelectorData, index: usize) -> bool {
+  i32::try_from(index).is_ok_and(|place| nth.an_plus_b.matches_index(place))
 }
 
 #[cfg(test)]
@@ -950,15 +744,22 @@ mod tests {
     let matched = (0..arena.nodes.len())
       .filter(|&index| matcher.matches_any(selectors, arena.element(index)))
       .count();
-    let kept = matcher.ancestors.len()
-      + (matcher.children.values())
-        .map(|known| known.value.len())
-        .sum::<usize>()
-      + (matcher.descendants.values())
-        .map(|known| known.value.len())
-        .sum::<usize>();
+    let kept = matcher.answers.len();
 
     (matched, matcher.tests, kept)
+  }
+
+  #[test]
+  fn ancestor_search_visits_only_the_candidate_path() {
+    let mut children = vec![element("i", []); 1000];
+    children.push(element("section", [element("p", [])]));
+    let root = element("main", children);
+    let (found, tests, _) = work(&root, "main section > p { color: red }");
+    assert_eq!(found, 1);
+    assert_eq!(tests, 1003 + 2);
+    let (found, tests, _) = work(&root, "i + section { color: red }");
+    assert_eq!(found, 1);
+    assert_eq!(tests, 1003 + 1);
   }
 
   #[test]
@@ -1033,11 +834,108 @@ mod tests {
       let (_, tests, kept) = work(&root, &format!("{selector} {{ color: red }}"));
 
       assert!(
-        tests <= 3 * compounds * elements,
+        tests <= compounds * elements,
         "{selector}: {tests} tests of {elements} elements"
       );
       assert!(kept <= 200, "{selector}: {kept} kept");
     }
+  }
+
+  #[test]
+  fn interleaved_scopes_share_only_scope_independent_answers() {
+    let root = element("ul", [element("li", [element("b", [])]), element("li", [])]);
+    let cache = Cache::default();
+    let arena = StyleArena::new(&root, None, MatchRoot::Element, cache.tailwind());
+    for (css, index, root) in [
+      ("li:has(:scope)", 1, 2),
+      ("b:nth-child(n of :scope)", 2, 2),
+      (":scope li b", 2, 0),
+    ] {
+      let sheet = StyleSheet::parse(&format!("{css} {{color:red}}")).expect("stylesheet parses");
+      let selector = &sheet.rules()[0].selectors.slice()[0];
+      let mut matcher = Matcher::new(&arena);
+      for round in 0..2 {
+        let before = matcher.tests;
+        for scope in [root, 3] {
+          assert_eq!(
+            matcher.within(Some(scope), |m| m.matches(selector, arena.element(index))),
+            scope == root
+          );
+        }
+        if round == 1 {
+          // Only the two subject compounds need testing again.
+          assert_eq!(matcher.tests - before, 2);
+        }
+      }
+    }
+  }
+
+  #[test]
+  fn scoped_searches_stay_within_their_cards() {
+    let cache = Cache::default();
+    let card = element(
+      "article",
+      [element("img", []), element("p", []), element("p", [])],
+    );
+    for selector in [
+      ":scope > img ~ p",
+      ":scope ~ p",
+      ":scope ~ article p",
+      ":scope:has(img) p",
+      ":nth-child(2 of :scope > *)",
+      ":has(> :is(:scope > img))",
+    ] {
+      let css = format!("{selector} {{color:red}}");
+      let sheet = StyleSheet::parse(&css).expect("stylesheet parses");
+      let selector = &sheet.rules()[0].selectors.slice()[0];
+      let work = |count| {
+        let root = element("main", vec![card.clone(); count]);
+        let arena = StyleArena::new(&root, None, MatchRoot::Element, cache.tailwind());
+        let mut matcher = Matcher::new(&arena);
+        for index in (1..arena.nodes.len()).step_by(4) {
+          matcher.within(Some(index), |matcher| {
+            for child in index..index + 4 {
+              matcher.matches(selector, arena.element(child));
+            }
+          });
+          matcher.leave(index);
+          assert!(matcher.scoped.is_empty());
+        }
+        matcher.tests + matcher.swept
+      };
+      let one = work(1);
+      for count in [250, 500, 1000] {
+        assert_eq!(work(count), count * one, "{css}");
+      }
+    }
+  }
+
+  #[test]
+  fn scope_bounds_only_a_path_that_must_reach_it() {
+    let root = element(
+      "main",
+      [
+        element("aside", []),
+        element("article", vec![element("p", []); 1000]),
+      ],
+    );
+    let cache = Cache::default();
+    let arena = StyleArena::new(&root, None, MatchRoot::Element, cache.tailwind());
+    let sheet = StyleSheet::parse(
+      ":not(:scope) ~ article, :is(:scope, aside) ~ article, :scope > img ~ p { color:red }",
+    )
+    .expect("valid selectors");
+    let selectors = sheet.rules()[0].selectors.slice();
+    let mut matcher = Matcher::new(&arena);
+    for selector in &selectors[..2] {
+      assert!(matcher.within(Some(2), |m| m.matches(selector, arena.element(2))));
+    }
+    let before = matcher.swept;
+    for index in 3..arena.nodes.len() {
+      assert!(!matcher.within(Some(2), |m| m.matches(&selectors[2], arena.element(index))));
+    }
+    // Each previous sibling is tested and remembered once, then read at most once.
+    assert!(matcher.swept - before <= 3 * 1000);
   }
 
   #[test]
@@ -1215,5 +1113,39 @@ mod tests {
       }
     }
     assert!(matched > 1000);
+  }
+
+  #[test]
+  fn nth_of_stops_at_subject_and_resumes_for_later_siblings() {
+    let root = element(
+      "ul",
+      [
+        element("li", []),
+        element("span", []),
+        element("li", []),
+        element("li", []),
+        element("li", []),
+        element("li", []),
+        element("li", []),
+        element("li", []),
+      ],
+    );
+    let sheet = StyleSheet::parse(":nth-child(2n + 1 of li) { color: red }").expect("parses");
+    let selector = &sheet.rules()[0].selectors.slice()[0];
+    let cache = Cache::default();
+    let arena = StyleArena::new(&root, None, MatchRoot::Element, cache.tailwind());
+    let mut matcher = Matcher::new(&arena);
+
+    // Asking the first child stops there without testing later siblings.
+    assert!(matcher.matches(selector, arena.element(1)));
+    assert_eq!(matcher.swept, 1);
+
+    // Asking a later child resumes from the saved sibling rank.
+    assert!(matcher.matches(selector, arena.element(4)));
+    assert_eq!(matcher.swept, 4);
+
+    // Earlier siblings scanned along the way are answered from cache.
+    assert!(!matcher.matches(selector, arena.element(3)));
+    assert_eq!(matcher.swept, 4);
   }
 }
