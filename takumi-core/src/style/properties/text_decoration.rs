@@ -5,7 +5,7 @@ use std::{
 };
 
 use bitflags::bitflags;
-use cssparser::Token;
+use cssparser::{Parser, Token};
 use typed_builder::TypedBuilder;
 
 use crate::{
@@ -48,30 +48,22 @@ impl TextDecorationLines {
 
 impl<'i> FromCss<'i> for TextDecorationLines {
   fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
-    let token = input.next()?;
-    let Token::Ident(ident) = token else {
-      return Err(unexpected_token!(token));
-    };
-
-    if ident.eq_ignore_ascii_case("none") {
-      return Ok(Self::empty());
-    }
-
-    let Some(mut lines) = Self::from_keyword(ident) else {
-      return Err(unexpected_token!(token));
-    };
-
-    while let Ok(line) = input.try_parse(|input| {
+    let parse_one = |input: &mut Parser<'i>, allow_none: bool| -> ParseResult<'i, Self> {
       let token = input.next()?;
       let Token::Ident(ident) = token else {
         return Err(unexpected_token!(token));
       };
-
+      if allow_none && ident.eq_ignore_ascii_case("none") {
+        return Ok(Self::empty());
+      }
       Self::from_keyword(ident).ok_or_else(|| unexpected_token!(token))
-    }) {
-      lines |= line;
+    };
+    let mut lines = parse_one(input, true)?;
+    if !lines.is_empty() {
+      while let Ok(line) = input.try_parse(|input| parse_one(input, false)) {
+        lines |= line;
+      }
     }
-
     Ok(lines)
   }
 

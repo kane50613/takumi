@@ -45,19 +45,21 @@ impl<'i> FromCss<'i> for LineHeight {
       return Ok(LineHeight::Length(Length::Percentage(percent * 100.0)));
     }
 
-    let Ok(number) = input.try_parse(Parser::expect_number) else {
-      return Length::from_css_in(input).map(Into::into);
-    };
-
-    Ok(LineHeight::Unitless(number))
+    input
+      .try_parse(Parser::expect_number)
+      .map(LineHeight::Unitless)
+      .or_else(|_| Length::from_css_in(input).map(Into::into))
   }
 
   const VALID_TOKENS: &'static [&'static str] = &["<number>", "<length>", "<percentage>"];
 }
 
 fn clamp_line_height(value: f32) -> f32 {
-  let value = if value.is_nan() { 0.0 } else { value };
-  value.clamp(0.0, f32::MAX)
+  if value.is_nan() {
+    0.0
+  } else {
+    value.clamp(0.0, f32::MAX)
+  }
 }
 
 impl LineHeight {

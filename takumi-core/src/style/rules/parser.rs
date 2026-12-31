@@ -723,165 +723,111 @@ pub(super) fn parse_at_rule_prelude<'i>(
   input: &mut Parser<'i>,
   scope_start: ParseRelative,
 ) -> Result<AtRulePrelude, ParseError<StyleSheetParseError>> {
-  if name.eq_ignore_ascii_case("layer") {
-    if input.is_exhausted() {
-      return Ok(AtRulePrelude::Layer(vec![vec![LayerName::anonymous()]]));
-    }
-    return Ok(AtRulePrelude::Layer(
-      input.parse_comma_separated(parse_layer_name)?,
-    ));
-  }
-
-  if name.eq_ignore_ascii_case("keyframes") {
-    return Ok(AtRulePrelude::Keyframes(
-      input.expect_ident_or_string()?.to_string(),
-    ));
-  }
-
-  if name.eq_ignore_ascii_case("media") {
-    return MediaQueryList::parse(input).map(AtRulePrelude::Media);
-  }
-
-  if name.eq_ignore_ascii_case("container") {
-    return ContainerQuery::parse(input).map(AtRulePrelude::Container);
-  }
-
-  if name.eq_ignore_ascii_case("scope") {
-    let selectors = |input: &mut Parser<'i>, relative| {
-      // Pseudo-elements are invalid in a scope's root and limit selectors.
-      input.parse_nested_block(|input| {
-        SelectorList::parse_disallow_pseudo(&TakumiSelectorParser, input, relative)
-      })
-    };
-    let start = input
-      .try_parse(|input| {
-        input.expect_parenthesis_block()?;
-        selectors(input, scope_start)
-      })
-      .ok();
-    let end = input
-      .try_parse(|input| {
+  match_ignore_ascii_case! { name.as_ref(),
+    "layer" => Ok(AtRulePrelude::Layer(if input.is_exhausted() {
+      vec![vec![LayerName::anonymous()]]
+    } else {
+      input.parse_comma_separated(parse_layer_name)?
+    })),
+    "keyframes" => Ok(AtRulePrelude::Keyframes(input.expect_ident_or_string()?.to_string())),
+    "media" => MediaQueryList::parse(input).map(AtRulePrelude::Media),
+    "container" => ContainerQuery::parse(input).map(AtRulePrelude::Container),
+    "supports" => parse_supports_condition(input).map(AtRulePrelude::Supports),
+    "scope" => {
+      let selectors = |input: &mut Parser<'i>, relative| {
+        // Pseudo-elements are invalid in a scope's root and limit selectors.
+        input.parse_nested_block(|input| {
+          SelectorList::parse_disallow_pseudo(&TakumiSelectorParser, input, relative)
+        })
+      };
+      let start = input.try_parse(|input| { input.expect_parenthesis_block()?; selectors(input, scope_start) }).ok();
+      let end = input.try_parse(|input| {
         input.expect_ident_matching("to")?;
         input.expect_parenthesis_block()?;
         selectors(input, ParseRelative::ForScope)
-      })
-      .ok();
-
-    input.expect_exhausted()?;
-    return Ok(AtRulePrelude::Scope(Scope {
-      start,
-      end,
-      owner: None,
-      parent: None,
-    }));
-  }
-
-  if name.eq_ignore_ascii_case(STYLE_OWNER_RULE) {
-    if input
-      .try_parse(|input| input.expect_ident_matching("none"))
-      .is_ok()
-    {
+      }).ok();
       input.expect_exhausted()?;
-      return Ok(AtRulePrelude::StyleOwner(None));
-    }
-
-    let owner = input.expect_integer()?;
-
-    input.expect_exhausted()?;
-    return u32::try_from(owner)
-      .map(|owner| AtRulePrelude::StyleOwner(Some(owner)))
-      .map_err(|_| ParseError::unexpected_token());
-  }
-
-  if name.eq_ignore_ascii_case("supports") {
-    return parse_supports_condition(input).map(AtRulePrelude::Supports);
-  }
-
-  if name.eq_ignore_ascii_case("import") {
-    let Token::QuotedString(target) = input.next()? else {
-      return Err(ParseError::unexpected_token());
-    };
-    let Some(preflight) = tailwind_entry_preflight(target) else {
-      return Err(ParseError::from_basic_kind(
-        BasicParseErrorKind::AtRuleInvalid,
-      ));
-    };
-
-    // Modifiers such as `layer(base)`, `source(none)` and `important` change nothing here.
-    while input.next().is_ok() {}
-
-    return Ok(AtRulePrelude::TailwindImport { preflight });
-  }
-
-  if name.eq_ignore_ascii_case("apply") {
-    let mut source = String::new();
-    let mut start = input.position();
-    loop {
-      let before = input.position();
-      match input.next_including_whitespace_and_comments() {
-        Ok(Token::Comment(_)) => {
-          source.push_str(input.slice(start..before));
-          source.push(' ');
-          start = input.position();
+      Ok(AtRulePrelude::Scope(Scope { start, end, owner: None, parent: None }))
+    },
+    "import" => {
+      let Token::QuotedString(target) = input.next()? else {
+        return Err(ParseError::unexpected_token());
+      };
+      let preflight = tailwind_entry_preflight(target)
+        .ok_or_else(|| ParseError::from_basic_kind(BasicParseErrorKind::AtRuleInvalid))?;
+      // Modifiers such as `layer(base)`, `source(none)` and `important` change nothing here.
+      while input.next().is_ok() {}
+      Ok(AtRulePrelude::TailwindImport { preflight })
+    },
+    "apply" => {
+      let mut source = String::new();
+      let mut start = input.position();
+      loop {
+        let before = input.position();
+        match input.next_including_whitespace_and_comments() {
+          Ok(Token::Comment(_)) => {
+            source.push_str(input.slice(start..before));
+            source.push(' ');
+            start = input.position();
+          }
+          Ok(_) => {}
+          Err(_) => break,
         }
-        Ok(_) => {}
-        Err(_) => break,
       }
-    }
-    source.push_str(input.slice_from(start));
-
-    let block = expand_apply(&source)
-      .ok_or_else(|| ParseError::custom(StyleSheetParseErrorKind::InvalidApplyUtility))?;
-
-    return Ok(AtRulePrelude::Apply(Box::new(block)));
-  }
-
-  if name.eq_ignore_ascii_case("theme") {
-    while !input.is_exhausted() {
-      let modifier = input.expect_ident()?;
-      match_ignore_ascii_case! {modifier,
-        "reference" | "default" | "static" | "inline" => {},
-        _ => return Err(ParseError::unexpected_token()),
+      source.push_str(input.slice_from(start));
+      expand_apply(&source)
+        .map(|block| AtRulePrelude::Apply(Box::new(block)))
+        .ok_or_else(|| ParseError::custom(StyleSheetParseErrorKind::InvalidApplyUtility))
+    },
+    "theme" => {
+      while !input.is_exhausted() {
+        let modifier = input.expect_ident()?;
+        match_ignore_ascii_case! { modifier,
+          "reference" | "default" | "static" | "inline" => {},
+          _ => return Err(ParseError::unexpected_token()),
+        }
       }
-    }
-    return Ok(AtRulePrelude::Theme);
+      Ok(AtRulePrelude::Theme)
+    },
+    "property" => {
+      let property_name = input.expect_ident_or_string()?.to_string();
+      if !property_name.starts_with("--") {
+        return Err(ParseError::custom(StyleSheetParseErrorKind::PropertyNameMustBeCustomProperty));
+      }
+      Ok(AtRulePrelude::Property(property_name))
+    },
+    _ => {
+      if name.eq_ignore_ascii_case(STYLE_OWNER_RULE) {
+        let owner = if input.try_parse(|input| input.expect_ident_matching("none")).is_ok() {
+          None
+        } else {
+          Some(u32::try_from(input.expect_integer()?).map_err(|_| ParseError::unexpected_token())?)
+        };
+        input.expect_exhausted()?;
+        return Ok(AtRulePrelude::StyleOwner(owner));
+      }
+      #[cfg(feature = "font-face")]
+      if name.eq_ignore_ascii_case("font-face") {
+        input.expect_exhausted()?;
+        return Ok(AtRulePrelude::FontFace);
+      }
+      // Blink's `ConsumePageRule` drops a rule whose selector `ParsePageSelector` rejects.
+      #[cfg(feature = "fragmentation")]
+      if name.eq_ignore_ascii_case("page")
+        && let Ok(selector) = input.try_parse(|input| PageSelector::parse(input).ok_or(()))
+      {
+        return Ok(AtRulePrelude::Page(selector));
+      }
+      let start = input.position();
+      while input.next().is_ok() {}
+      Ok(AtRulePrelude::Unknown(Box::new(IgnoredDeclaration::new(
+        format!("@{name}"),
+        input.slice_from(start),
+        IgnoredReason::UnknownAtRule,
+        DeclarationOrigin::StyleSheet,
+      ))))
+    },
   }
-
-  #[cfg(feature = "font-face")]
-  if name.eq_ignore_ascii_case("font-face") {
-    input.expect_exhausted()?;
-
-    return Ok(AtRulePrelude::FontFace);
-  }
-
-  // Blink's `ConsumePageRule` drops a rule whose selector `ParsePageSelector` rejects.
-  #[cfg(feature = "fragmentation")]
-  if name.eq_ignore_ascii_case("page")
-    && let Ok(selector) = input.try_parse(|input| PageSelector::parse(input).ok_or(()))
-  {
-    return Ok(AtRulePrelude::Page(selector));
-  }
-
-  if name.eq_ignore_ascii_case("property") {
-    let property_name = input.expect_ident_or_string()?.to_string();
-    if !property_name.starts_with("--") {
-      return Err(ParseError::custom(
-        StyleSheetParseErrorKind::PropertyNameMustBeCustomProperty,
-      ));
-    }
-    return Ok(AtRulePrelude::Property(property_name));
-  }
-
-  let start = input.position();
-
-  while input.next().is_ok() {}
-
-  Ok(AtRulePrelude::Unknown(Box::new(IgnoredDeclaration::new(
-    format!("@{name}"),
-    input.slice_from(start),
-    IgnoredReason::UnknownAtRule,
-    DeclarationOrigin::StyleSheet,
-  ))))
 }
 
 /// Reads a block whose rules do not apply to its end, which the parser needs
@@ -961,16 +907,10 @@ impl<'i> AtRuleParser<'i> for NestingContext<'_> {
         self.style_owner = owner;
         Ok(StyleSheetFragment::default())
       }
-      AtRulePrelude::TailwindImport { preflight } => {
-        if !self.top_level {
-          return Err(());
-        }
-
-        Ok(StyleSheetFragment {
-          preflight,
-          ..StyleSheetFragment::default()
-        })
-      }
+      AtRulePrelude::TailwindImport { preflight } if self.top_level => Ok(StyleSheetFragment {
+        preflight,
+        ..StyleSheetFragment::default()
+      }),
       AtRulePrelude::Unknown(at_rule) => Ok(StyleSheetFragment::ignoring(*at_rule)),
       _ => Err(()),
     }

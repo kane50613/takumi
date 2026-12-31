@@ -1846,6 +1846,16 @@ mod tests {
   }
 
   #[test]
+  fn hsl_from_infinite_srgb_channels_paints_black() {
+    for color in [
+      "hsl(from color(srgb calc(1/0) calc(1/0) calc(1/0)) 0 100% calc(s + 50))",
+      "hsl(from color(srgb calc(-1/0) calc(-1/0) calc(-1/0)) 120 100% calc(s + 50))",
+    ] {
+      assert_eq!(painted(color), painted("black"), "{color}");
+    }
+  }
+
+  #[test]
   fn test_parse_relative_oklch_substitutes_origin_alpha() {
     assert_eq!(
       computed("oklch(from oklch(0.5 0.1 200 / 0.4) l c h / alpha)",),

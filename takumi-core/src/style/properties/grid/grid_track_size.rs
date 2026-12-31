@@ -33,8 +33,6 @@ pub enum GridTrackSize {
   FitContent(Length),
 }
 
-impl GridTrackSize {}
-
 impl<'i> FromCss<'i> for GridTrackSize {
   fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     if input
@@ -59,8 +57,7 @@ impl<'i> FromCss<'i> for GridTrackSize {
       return input.nested(|input| Ok(GridTrackSize::FitContent(Length::from_css_in(input)?)));
     }
 
-    let length = GridLength::from_css_in(input)?;
-    Ok(GridTrackSize::Fixed(length))
+    GridLength::from_css_in(input).map(GridTrackSize::Fixed)
   }
 
   const VALID_TOKENS: &'static [&'static str] = &["<minmax()>", "<fit-content()>", "<length>"];

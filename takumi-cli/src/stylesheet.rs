@@ -388,28 +388,29 @@ impl Import {
 
   /// Writes `sheet` to `out` inside the rules that apply this import's conditions.
   fn wrap(self, sheet: String, out: &mut String) {
-    let mut closing = 0;
-
-    if !self.media.is_empty() {
-      let _ = write!(out, "@media {} {{", self.media);
-      closing += 1;
-    }
-    if let Some(supports) = self.supports {
-      let condition = if supports.trim_start().starts_with('(') {
-        supports
+    let supports = self.supports.map(|s| {
+      if s.trim_start().starts_with('(') {
+        s
       } else {
-        format!("({supports})")
-      };
-      let _ = write!(out, "@supports {condition} {{");
-      closing += 1;
+        format!("({s})")
+      }
+    });
+    let mut closing = 0;
+    for (rule, prelude) in [
+      (
+        "media",
+        (!self.media.is_empty()).then_some(self.media.as_str()),
+      ),
+      ("supports", supports.as_deref()),
+      ("layer", self.layer.as_deref()),
+    ] {
+      if let Some(prelude) = prelude {
+        let _ = write!(out, "@{rule} {prelude} {{");
+        closing += 1;
+      }
     }
-    if let Some(layer) = &self.layer {
-      let _ = write!(out, "@layer {layer} {{");
-      closing += 1;
-    }
-
     out.push_str(&sheet);
-    out.push_str(&"}".repeat(closing));
+    out.extend(std::iter::repeat_n('}', closing));
   }
 }
 
