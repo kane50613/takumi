@@ -28,21 +28,24 @@ const fonts = googleFonts([
 ]);
 ```
 
-See [every Google Fonts option](/docs/font-loading#google-fonts-options).
+See [every Google Fonts option](/docs/font-loading#google-fonts-options). On Cloudflare Workers, [call `googleFonts()` inside `fetch()`](/docs/frameworks/cloudflare-workers#fonts).
 
 ## From your own files [#loading-fonts]
 
 ```tsx twoslash
+import { readFile } from "node:fs/promises";
 import { render } from "takumi-js";
 
 // [!code highlight:4]
 const fonts = [
   "https://example.com/Inter.woff2",
-  { name: "Brand", data: await Bun.file("Brand.woff2").arrayBuffer() },
+  { name: "Brand", data: await readFile("Brand.woff2") },
 ];
 
 const image = await render(<h1 style={{ fontFamily: "Brand" }}>Hello</h1>, { fonts });
 ```
+
+String entries are fetched as URLs, not read from disk. Read local files into bytes and pass them in `data`.
 
 Takumi reads WOFF2, WOFF, TTF, OTF, and TTC. Define the list once, outside your request handler, so renders [reuse the fonts](/docs/font-loading#reusing-fonts-across-renders).
 

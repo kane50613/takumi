@@ -55,7 +55,7 @@ export default function Image() {
 npm i takumi-pdf
 ```
 
-Keep it out of the bundle too:
+Keep `takumi-pdf` out of the bundle too (for PDFs alone, `["takumi-pdf"]` is enough):
 
 ```ts title="next.config.ts"
 serverExternalPackages: ["@takumi-rs/core", "takumi-pdf"],

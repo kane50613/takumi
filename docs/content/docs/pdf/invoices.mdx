@@ -4,6 +4,10 @@ searchTitle: Generate PDF invoices in JavaScript
 description: Render a PDF invoice with page numbers, and attach Factur-X or ZUGFeRD XML.
 ---
 
+```npm
+npm i takumi-pdf @takumi-rs/helpers react
+```
+
 ```tsx twoslash title="invoice.tsx"
 import { googleFonts } from "@takumi-rs/helpers";
 import { render } from "takumi-pdf";
@@ -22,7 +26,7 @@ const pdf = await render(
     ))}
   </main>,
   {
-    fonts: await googleFonts(["Inter"]),
+    fonts: googleFonts(["Inter"]),
     footer: (
       <p tw="w-full text-center text-[10px]">
         Page <PageNumber /> of <TotalPages />

@@ -111,9 +111,10 @@ await Bun.write("out.png", image);
 ## Fonts in CI and offline renders
 
 ```tsx twoslash
+import { readFile } from "node:fs/promises";
 import { render } from "takumi-js";
 
-const inter = await Bun.file("Inter.woff2").bytes();
+const inter = await readFile("Inter.woff2");
 
 const image = await render(<div style={{ fontFamily: "Inter" }}>Hello</div>, {
   fonts: [{ name: "Inter", data: inter }],
@@ -129,7 +130,7 @@ Takumi downloads only the `unicode-range` subsets your text uses. A URL string o
 
 <span id="preloading-with-registerfont" />
 
-Define the list once, outside your handler.
+Define the list once, outside your handler. On Cloudflare Workers, [call `googleFonts()` inside `fetch()`](/docs/frameworks/cloudflare-workers#fonts) instead.
 
 ```tsx twoslash
 import { ImageResponse } from "takumi-js/response";
