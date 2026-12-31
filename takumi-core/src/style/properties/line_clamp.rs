@@ -2,7 +2,7 @@ use std::fmt;
 
 use cssparser::{BasicParseErrorKind, ParseError as CssParseError, Parser, serialize_string};
 
-use crate::style::{ComputedValue, FromCss, ParseResult, ToCss, ValueParser, impl_css_enum};
+use crate::style::{ComputedValue, FromCss, Holds, ParseResult, ToCss, ValueParser, impl_css_enum};
 
 /// `block-ellipsis`: `no-ellipsis | auto | <string>`. Inherited.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -18,7 +18,7 @@ pub enum BlockEllipsis {
 }
 
 impl ComputedValue for BlockEllipsis {
-  fn list_bytes(&self) -> usize {
+  fn list_bytes(&self, _: &mut Holds) -> usize {
     match self {
       Self::String(text) => text.len(),
       Self::None | Self::Auto => 0,

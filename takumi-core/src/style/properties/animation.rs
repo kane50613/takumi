@@ -11,7 +11,7 @@ use cssparser::{
 use typed_builder::TypedBuilder;
 
 use crate::style::{
-  ComputedValue, FromCss, LinearEasing, MathExpr, MathFunction, NonNegative, ParseResult,
+  ComputedValue, FromCss, Holds, LinearEasing, MathExpr, MathFunction, NonNegative, ParseResult,
   SizingContext, ToCss, ValueParser, impl_comma_list_from_css, impl_css_enum, next_is_comma,
   parse_nested_block, parse_time, unexpected_token,
   values::{math_expression::ValueRange, math_functions::clamp_to_f32, number::NumericLiteral},
@@ -77,7 +77,7 @@ impl ComputedValue for AnimationTime {
     }
   }
 
-  fn list_bytes(&self) -> usize {
+  fn list_bytes(&self, _: &mut Holds) -> usize {
     0
   }
 }
@@ -110,7 +110,7 @@ pub(crate) type AnimationName = Option<String>;
 pub(crate) type AnimationNames = Box<[AnimationName]>;
 
 impl ComputedValue for AnimationNames {
-  fn list_bytes(&self) -> usize {
+  fn list_bytes(&self, _: &mut Holds) -> usize {
     size_of_val(self.as_ref()) + self.iter().flatten().map(String::len).sum::<usize>()
   }
 }

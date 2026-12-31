@@ -6,7 +6,7 @@ use cssparser::{Parser, Token, match_ignore_ascii_case};
 use crate::{
   context::ResolvedStyle,
   style::{
-    ComputedValue, FromCss, Length, ListInterpolationStrategy, MathExpr, ParseResult,
+    ComputedValue, FromCss, Holds, Length, ListInterpolationStrategy, MathExpr, ParseResult,
     SizingContext, SpacePair, ToCss, ValueError, ValueParser, impl_length_variant,
     parse_comma_list, unexpected_token,
   },
@@ -102,8 +102,8 @@ impl ComputedValue for PositionValue {
     self.0.make_computed(sizing);
   }
 
-  fn list_bytes(&self) -> usize {
-    self.0.list_bytes()
+  fn list_bytes(&self, held: &mut Holds) -> usize {
+    self.0.list_bytes(held)
   }
 
   fn list_interpolation_strategy() -> ListInterpolationStrategy {

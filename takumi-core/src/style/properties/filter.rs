@@ -1,3 +1,5 @@
+#[cfg(feature = "svg")]
+use crate::style::Holds;
 use std::fmt;
 
 use cssparser::{ParseError as CssParseError, Token, match_ignore_ascii_case};
@@ -425,6 +427,15 @@ fn parse_blur<'i>(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Length> {
   input.reset(&start);
   // Blink's `ConsumeFilterFunction` parses the radius in `kHTMLStandardMode` in any mode.
   Length::from_css_non_negative(&mut ParseMode::Css.parser(input))
+}
+
+#[cfg(feature = "svg")]
+impl ComputedValue for Arc<FilterReference> {
+  fn list_bytes(&self, held: &mut Holds) -> usize {
+    held.owned(self, |reference, held| {
+      held.owned(&reference.markup, |_, _| 0)
+    })
+  }
 }
 
 #[cfg(feature = "svg")]

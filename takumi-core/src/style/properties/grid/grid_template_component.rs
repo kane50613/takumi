@@ -5,7 +5,7 @@ use cssparser::Parser;
 use super::write_space_separated;
 use crate::style::{
   ComputedValue, FromCss, GridRepeatTrack, GridRepetitionCount, GridRepetitionKeyword,
-  GridTrackSize, ParseResult, SizingContext, ToCss, ValueParser, parse_nested_block,
+  GridTrackSize, Holds, ParseResult, SizingContext, ToCss, ValueParser, parse_nested_block,
 };
 
 /// An ordered list of [`GridTemplateComponent`] values.
@@ -57,10 +57,10 @@ impl ComputedValue for GridTemplateComponent {
     }
   }
 
-  fn list_bytes(&self) -> usize {
+  fn list_bytes(&self, held: &mut Holds) -> usize {
     match self {
       Self::LineNames(names) => line_names_bytes(names),
-      Self::Repeat(_, tracks) => tracks.list_bytes(),
+      Self::Repeat(_, tracks) => tracks.list_bytes(held),
       Self::NameRepeat(_, names) => {
         size_of_val(names.as_slice())
           + names
@@ -68,7 +68,7 @@ impl ComputedValue for GridTemplateComponent {
             .map(|names| line_names_bytes(names))
             .sum::<usize>()
       }
-      Self::Single(size) => size.list_bytes(),
+      Self::Single(size) => size.list_bytes(held),
       Self::Subgrid => 0,
     }
   }

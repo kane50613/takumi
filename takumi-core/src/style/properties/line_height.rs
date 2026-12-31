@@ -3,8 +3,8 @@ use std::fmt;
 use cssparser::Parser;
 
 use crate::style::{
-  ComputedValue, FromCss, Length, NonNegative, ParseResult, SizingContext, ToCss, ValueParser,
-  parse_calc_number_expression,
+  ComputedValue, FromCss, Holds, Length, NonNegative, ParseResult, SizingContext, ToCss,
+  ValueParser, parse_calc_number_expression,
 };
 
 /// Represents a line height value.
@@ -105,9 +105,9 @@ impl ComputedValue for LineHeight {
     }
   }
 
-  fn list_bytes(&self) -> usize {
+  fn list_bytes(&self, held: &mut Holds) -> usize {
     match self {
-      Self::Length(length) => length.list_bytes(),
+      Self::Length(length) => length.list_bytes(held),
       Self::Normal | Self::Unitless(_) => 0,
     }
   }

@@ -8,7 +8,7 @@ use super::gradient_utils::{
 };
 use crate::geometry::{Point, Size};
 use crate::style::{
-  ColorInterpolationMethod, ComputedValue, FromCss, GradientStop, Length, ParseResult,
+  ColorInterpolationMethod, ComputedValue, FromCss, GradientStop, Holds, Length, ParseResult,
   PositionValue, SizingContext, StopPosition, ToCss, ValueParser, impl_css_enum, unexpected_token,
 };
 
@@ -52,8 +52,8 @@ impl ComputedValue for RadialGradient {
     self.stops.make_computed(sizing);
   }
 
-  fn list_bytes(&self) -> usize {
-    self.size.list_bytes() + self.center.list_bytes() + self.stops.list_bytes()
+  fn list_bytes(&self, held: &mut Holds) -> usize {
+    self.size.list_bytes(held) + self.center.list_bytes(held) + self.stops.list_bytes(held)
   }
 }
 
@@ -122,9 +122,11 @@ impl ComputedValue for RadialSize {
     }
   }
 
-  fn list_bytes(&self) -> usize {
+  fn list_bytes(&self, held: &mut Holds) -> usize {
     match self {
-      Self::Explicit { radius_x, radius_y } => radius_x.list_bytes() + radius_y.list_bytes(),
+      Self::Explicit { radius_x, radius_y } => {
+        radius_x.list_bytes(held) + radius_y.list_bytes(held)
+      }
       Self::ClosestSide | Self::FarthestSide | Self::ClosestCorner | Self::FarthestCorner => 0,
     }
   }

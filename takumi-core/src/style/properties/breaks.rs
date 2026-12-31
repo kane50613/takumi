@@ -5,8 +5,8 @@ use std::{fmt, sync::Arc};
 use cssparser::{BasicParseErrorKind, ParseError as CssParseError, serialize_identifier};
 
 use crate::style::{
-  ComputedValue, FromCss, InterpolationContext, ParseResult, ToCss, ValueParser, impl_css_enum,
-  lerp,
+  ComputedValue, FromCss, Holds, InterpolationContext, ParseResult, ToCss, ValueParser,
+  impl_css_enum, lerp,
 };
 
 impl_css_enum! {
@@ -167,8 +167,8 @@ impl PageName {
 }
 
 impl ComputedValue for PageName {
-  fn list_bytes(&self) -> usize {
-    0
+  fn list_bytes(&self, held: &mut Holds) -> usize {
+    self.0.as_ref().map_or(0, |name| held.owned(name, |_, _| 0))
   }
 }
 

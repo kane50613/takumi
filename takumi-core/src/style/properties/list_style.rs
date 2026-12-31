@@ -3,7 +3,7 @@ use std::{fmt, sync::Arc};
 use cssparser::{Token, match_ignore_ascii_case, serialize_string};
 
 use crate::style::{
-  BackgroundImage, ComputedValue, Direction, FromCss, ParseResult, SizingContext, ToCss,
+  BackgroundImage, ComputedValue, Direction, FromCss, Holds, ParseResult, SizingContext, ToCss,
   ValueParser, impl_css_enum, merge_token_lists, merged_token_len, unexpected_token,
 };
 
@@ -57,12 +57,11 @@ impl ComputedValue for ListStyleImage {
     }
   }
 
-  fn list_bytes(&self) -> usize {
+  fn list_bytes(&self, held: &mut Holds) -> usize {
     self
       .0
       .as_ref()
-      .filter(|image| Arc::strong_count(image) == 1)
-      .map_or(0, |image| size_of::<BackgroundImage>() + image.list_bytes())
+      .map_or(0, |image| held.owned(image, ComputedValue::list_bytes))
   }
 }
 
@@ -236,8 +235,11 @@ impl ListStyleType {
 }
 
 impl ComputedValue for ListStyleType {
-  fn list_bytes(&self) -> usize {
-    0
+  fn list_bytes(&self, held: &mut Holds) -> usize {
+    match self {
+      Self::String(text) => held.owned(text, |_, _| 0),
+      _ => 0,
+    }
   }
 }
 

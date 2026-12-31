@@ -26,9 +26,8 @@ use super::{
 use crate::{
   resources::image_buffer::premultiply_pixel,
   style::{
-    ComputedValue, FromCss, ParseResult, SizingContext, ToCss, ValueParser, impl_css_enum,
-    parse_nested_block, unexpected_token,
-    values::{math::interpolate_number, traits::unshared_bytes},
+    ComputedValue, FromCss, Holds, ParseResult, SizingContext, ToCss, ValueParser, impl_css_enum,
+    parse_nested_block, unexpected_token, values::math::interpolate_number,
   },
   viewport::ColorScheme,
 };
@@ -223,13 +222,13 @@ impl ComputedValue for ColorInput {
     }
   }
 
-  fn list_bytes(&self) -> usize {
+  fn list_bytes(&self, held: &mut Holds) -> usize {
     match self {
-      ColorInput::LightDark(pair) => unshared_bytes(pair, |pair| {
-        pair.first.list_bytes() + pair.second.list_bytes()
+      ColorInput::LightDark(pair) => held.owned(pair, |pair, held| {
+        pair.first.list_bytes(held) + pair.second.list_bytes(held)
       }),
-      ColorInput::ColorMix(mix) => unshared_bytes(mix, ColorMixValue::list_bytes),
-      ColorInput::RelativeColor(color) => unshared_bytes(color, RelativeColorValue::list_bytes),
+      ColorInput::ColorMix(mix) => held.owned(mix, ColorMixValue::list_bytes),
+      ColorInput::RelativeColor(color) => held.owned(color, RelativeColorValue::list_bytes),
       ColorInput::CurrentColor
       | ColorInput::Value(_)
       | ColorInput::Named(_)
@@ -912,15 +911,18 @@ mod tests {
     let mix = "color-mix(in srgb, currentColor, red)";
     let single = computed(mix).unwrap();
     let nested = computed(&format!("color-mix(in srgb, {mix}, {mix})")).unwrap();
-    let bytes = single.list_bytes();
+    let bytes = single.list_bytes(&mut Default::default());
 
     assert_eq!(bytes, size_of::<ColorMixValue>());
-    assert_eq!(nested.list_bytes(), 3 * bytes);
-    assert_eq!(computed("red").unwrap().list_bytes(), 0);
+    assert_eq!(nested.list_bytes(&mut Default::default()), 3 * bytes);
+    assert_eq!(
+      computed("red").unwrap().list_bytes(&mut Default::default()),
+      0
+    );
 
     let shared = single.clone();
 
-    assert_eq!(shared.list_bytes(), 0);
+    assert_eq!(shared.list_bytes(&mut Default::default()), 0);
   }
 
   fn in_scheme(color_scheme: ColorScheme) -> SizingContext {

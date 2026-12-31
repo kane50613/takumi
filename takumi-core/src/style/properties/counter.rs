@@ -6,7 +6,7 @@ use std::{fmt, sync::Arc};
 use cssparser::{Parser, Token, serialize_identifier};
 
 use crate::style::{
-  ComputedValue, FromCss, ParseResult, ToCss, ValueParser, is_reserved_custom_ident,
+  ComputedValue, FromCss, Holds, ParseResult, ToCss, ValueParser, is_reserved_custom_ident,
   parse_nested_block, unexpected_token,
 };
 
@@ -65,8 +65,13 @@ impl<const DEFAULT: i32, const REVERSIBLE: bool> CounterChanges<DEFAULT, REVERSI
 impl<const DEFAULT: i32, const REVERSIBLE: bool> ComputedValue
   for CounterChanges<DEFAULT, REVERSIBLE>
 {
-  fn list_bytes(&self) -> usize {
-    size_of_val(self.0.as_ref())
+  fn list_bytes(&self, held: &mut Holds) -> usize {
+    held.owned(&self.0, |changes, held| {
+      changes
+        .iter()
+        .map(|change| held.owned(&change.name, |_, _| 0))
+        .sum()
+    })
   }
 }
 

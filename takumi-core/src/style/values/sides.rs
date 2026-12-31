@@ -3,7 +3,7 @@ use std::{array, fmt};
 use crate::{
   geometry::Rect,
   style::{
-    ComputedValue, CssExpectedMessage, FromCss, InterpolationContext, Length, NonNegative,
+    ComputedValue, CssExpectedMessage, FromCss, Holds, InterpolationContext, Length, NonNegative,
     ParseResult, SizingContext, ToCss, ValueParser,
   },
 };
@@ -85,8 +85,8 @@ impl<T: ComputedValue> ComputedValue for Sides<T> {
     }
   }
 
-  fn list_bytes(&self) -> usize {
-    self.0.iter().map(T::list_bytes).sum()
+  fn list_bytes(&self, held: &mut Holds) -> usize {
+    self.0.iter().map(|value| value.list_bytes(held)).sum()
   }
 
   fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {

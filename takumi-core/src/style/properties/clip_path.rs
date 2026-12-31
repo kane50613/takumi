@@ -6,8 +6,9 @@ use crate::{
   geometry::{Point, Size},
   path_data::PathData,
   style::{
-    ComputedValue, FromCss, Length, NonNegative, ParseResult, PositionValue, Sides, SizingContext,
-    SpacePair, SvgResource, ToCss, ValueError, ValueParser, impl_css_enum, unexpected_token,
+    ComputedValue, FromCss, Holds, Length, NonNegative, ParseResult, PositionValue, Sides,
+    SizingContext, SpacePair, SvgResource, ToCss, ValueError, ValueParser, impl_css_enum,
+    unexpected_token,
   },
 };
 
@@ -49,8 +50,8 @@ impl ComputedValue for ShapePosition {
     self.0.make_computed(sizing);
   }
 
-  fn list_bytes(&self) -> usize {
-    self.0.list_bytes()
+  fn list_bytes(&self, held: &mut Holds) -> usize {
+    self.0.list_bytes(held)
   }
 }
 
@@ -86,8 +87,8 @@ impl ComputedValue for InsetShape {
     self.border_radius.make_computed(sizing);
   }
 
-  fn list_bytes(&self) -> usize {
-    self.inset.list_bytes() + self.border_radius.list_bytes()
+  fn list_bytes(&self, held: &mut Holds) -> usize {
+    self.inset.list_bytes(held) + self.border_radius.list_bytes(held)
   }
 }
 
@@ -107,8 +108,8 @@ impl ComputedValue for CircleShape {
     self.position.make_computed(sizing);
   }
 
-  fn list_bytes(&self) -> usize {
-    self.radius.list_bytes() + self.position.list_bytes()
+  fn list_bytes(&self, held: &mut Holds) -> usize {
+    self.radius.list_bytes(held) + self.position.list_bytes(held)
   }
 }
 
@@ -131,8 +132,8 @@ impl ComputedValue for EllipseShape {
     self.position.make_computed(sizing);
   }
 
-  fn list_bytes(&self) -> usize {
-    self.radius_x.list_bytes() + self.radius_y.list_bytes() + self.position.list_bytes()
+  fn list_bytes(&self, held: &mut Holds) -> usize {
+    self.radius_x.list_bytes(held) + self.radius_y.list_bytes(held) + self.position.list_bytes(held)
   }
 }
 
@@ -154,8 +155,8 @@ impl ComputedValue for PolygonShape {
     self.coordinates.make_computed(sizing);
   }
 
-  fn list_bytes(&self) -> usize {
-    self.coordinates.list_bytes()
+  fn list_bytes(&self, held: &mut Holds) -> usize {
+    self.coordinates.list_bytes(held)
   }
 }
 
@@ -387,7 +388,7 @@ impl ToCss for PathShape {
 }
 
 impl ComputedValue for PathShape {
-  fn list_bytes(&self) -> usize {
+  fn list_bytes(&self, _: &mut Holds) -> usize {
     self.path.len()
   }
 }
