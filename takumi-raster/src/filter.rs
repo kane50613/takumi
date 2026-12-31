@@ -14,8 +14,8 @@ use takumi_core::{
 };
 
 use crate::{
-  BlurType, BorderProperties, Canvas, CanvasViewport, PaintSource, Placement, Result, SizedShadow,
-  checked_area, clamp_to_max_texture_size,
+  BlurType, BorderProperties, Canvas, CanvasViewport, Placement, Result, SizedShadow, checked_area,
+  clamp_to_max_texture_size,
   color_filter::ColorFilters,
   context::ResolvedStyle,
   fit_to_max_texture_size, mul_div_255, render_mask,
@@ -305,33 +305,48 @@ impl Backdrop {
     }))
   }
 
+  /// Whether this backdrop is upright and already covers `placement` pixel for pixel.
+  pub(crate) fn is_upright_for(&self, placement: Placement) -> bool {
+    self.to_layer.is_none()
+      && self.origin.x == placement.left
+      && self.origin.y == placement.top
+      && self.image.width() == placement.width
+      && self.image.height() == placement.height
+  }
+
+  /// Takes ownership of the filtered backdrop buffer.
+  pub(crate) fn into_pixmap(self) -> Pixmap {
+    self.image
+  }
+
   /// Paints the filtered backdrop into its source layer.
   pub(crate) fn paint(self, canvas: &mut Canvas) {
-    if let Some(to_layer) = self.to_layer {
-      canvas.overlay_image(
-        self.image.as_ref(),
-        BorderProperties::default(),
-        to_layer,
-        ImageScalingAlgorithm::Auto,
-        BlendMode::Normal,
-      );
-      return;
-    }
+    let transform = match self.to_layer {
+      Some(to_layer) => {
+        #[cfg(feature = "rayon")]
+        if canvas.paint_backdrop_transformed(self.image.as_ref(), to_layer) {
+          return;
+        }
+        to_layer
+      }
+      None => {
+        #[cfg(feature = "rayon")]
+        {
+          canvas.composite_filter_image(self.image.as_ref(), self.origin);
+          return;
+        }
+        #[cfg(not(feature = "rayon"))]
+        Affine::translation(self.origin.x as f32, self.origin.y as f32)
+      }
+    };
 
-    let viewport = canvas.viewport();
-
-    canvas.with_pixmap(|pixmap| {
-      PaintSource::Pixmap(self.image.as_ref()).blit(
-        &mut pixmap.as_mut(),
-        Point::new(
-          self.origin.x.saturating_sub(viewport.origin.x),
-          self.origin.y.saturating_sub(viewport.origin.y),
-        ),
-        BlendMode::Normal,
-        None,
-        None,
-      );
-    });
+    canvas.overlay_image(
+      self.image.as_ref(),
+      BorderProperties::default(),
+      transform,
+      ImageScalingAlgorithm::Auto,
+      BlendMode::Normal,
+    );
   }
 }
 
@@ -580,6 +595,26 @@ impl FilterImage {
 
   /// Draws the image, whose space `to_canvas` places on `canvas`.
   pub(crate) fn draw(&self, canvas: &mut Canvas, to_canvas: Affine) {
+    #[cfg(feature = "rayon")]
+    {
+      const MAX_EXACT: f32 = (1 << 22) as f32;
+      if to_canvas.only_translation()
+        && to_canvas.x.fract() == 0.0
+        && to_canvas.y.fract() == 0.0
+        && to_canvas.x.abs() < MAX_EXACT
+        && to_canvas.y.abs() < MAX_EXACT
+      {
+        canvas.composite_filter_image(
+          self.pixmap.as_ref(),
+          Point::new(
+            self.origin.x.saturating_add(to_canvas.x as i32),
+            self.origin.y.saturating_add(to_canvas.y as i32),
+          ),
+        );
+        return;
+      }
+    }
+
     canvas.overlay_image(
       self.pixmap.as_ref(),
       BorderProperties::default(),

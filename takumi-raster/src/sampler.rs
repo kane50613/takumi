@@ -1029,3 +1029,88 @@ pub(crate) fn read_reflected(
 
 #[cfg(test)]
 mod tests;
+/// Paints `src` through `inverse` into an empty `dst` buffer under `mask`, using the shared
+/// 24-bit fixed-point bilinear sampler. Returns `false` when coordinates exceed fixed-point range.
+#[cfg(feature = "rayon")]
+#[inline(never)]
+pub(crate) fn paint_transformed_into_empty(
+  dst: &mut crate::pixmap::PixmapMut<'_>,
+  src: PixmapRef<'_>,
+  inverse: Affine,
+  mask_placement: crate::Placement,
+  mask_alpha: &[u8],
+) -> bool {
+  let Some(bounds) = mask_placement.clamp_to(dst.size()) else {
+    return true;
+  };
+  let (src_w, src_h) = (src.width(), src.height());
+  if src_w == 0 || src_h == 0 {
+    return true;
+  }
+  if !affine_in_fixed_range(inverse, bounds) {
+    return false;
+  }
+
+  let src_pixels = src.pixels();
+  let src_stride = src_w as usize;
+  let dst_stride = dst.width() as usize;
+  let mask_stride = mask_placement.width as usize;
+  let mask_dx = (bounds.left - mask_placement.left) as usize;
+  let mask_dy = (bounds.top - mask_placement.top) as usize;
+  let width = bounds.width as usize;
+
+  let paint_row = |y_idx: usize, dst_full_row: &mut [[u8; 4]]| {
+    let alphas = &mask_alpha[(mask_dy + y_idx) * mask_stride + mask_dx..][..width];
+    let Some(first) = alphas.iter().position(|&alpha| alpha != 0) else {
+      return;
+    };
+    let last = alphas
+      .iter()
+      .rposition(|&alpha| alpha != 0)
+      .unwrap_or(first);
+    let span = first..last + 1;
+    let dst_row = &mut dst_full_row[bounds.left as usize + first..][..span.len()];
+    sample_affine_bilerp_row(
+      src_pixels,
+      0,
+      src_stride,
+      src_w,
+      src_h,
+      inverse,
+      bounds.left + first as i32,
+      bounds.top + y_idx as i32,
+      false,
+      dst_row,
+    );
+    for (pixel, &cov) in dst_row.iter_mut().zip(&alphas[span]) {
+      if cov == 0 {
+        *pixel = [0; 4];
+      } else if cov != u8::MAX {
+        *pixel = scale_premultiplied_pixel(*pixel, cov);
+      }
+    }
+  };
+
+  let dst_slice =
+    &mut dst.pixels_mut()[bounds.top as usize * dst_stride..bounds.bottom() as usize * dst_stride];
+
+  #[cfg(feature = "rayon")]
+  if width.saturating_mul(bounds.height as usize) >= 32_768 && rayon::current_num_threads() > 1 {
+    const BAND_ROWS: usize = 32;
+    dst_slice
+      .par_chunks_mut(BAND_ROWS * dst_stride)
+      .enumerate()
+      .for_each(|(band, rows)| {
+        let base = band * BAND_ROWS;
+        for (i, dst_row) in rows.chunks_exact_mut(dst_stride).enumerate() {
+          paint_row(base + i, dst_row);
+        }
+      });
+    return true;
+  }
+
+  for (y_idx, dst_row) in dst_slice.chunks_exact_mut(dst_stride).enumerate() {
+    paint_row(y_idx, dst_row);
+  }
+  true
+}
