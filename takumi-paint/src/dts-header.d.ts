@@ -25,6 +25,7 @@ import type {
   FontScope,
   ListedFont,
   RegisteredFamily,
+  IgnoredDeclaration,
   RenderNeeds,
   FontDetails as Descriptor,
 } from "@takumi-rs/bindings-js";

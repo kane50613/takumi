@@ -1,1 +1,3 @@
-export * from "../dist/export.cjs";
+import wasm = require("../dist/export.cjs");
+
+export = wasm;
