@@ -173,7 +173,6 @@ mod rects;
 mod shadow;
 #[cfg(test)]
 mod streaming_tests;
-#[cfg(all(feature = "svg", feature = "images"))]
 mod svg;
 mod tags;
 #[cfg(test)]
