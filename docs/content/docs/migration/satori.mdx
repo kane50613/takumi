@@ -66,15 +66,15 @@ The `emoji` option takes the same values, listed under [emoji sets](/docs/images
 
 ## Workarounds to remove
 
-| Written for satori                              | In Takumi                                                      |
-| :---------------------------------------------- | :------------------------------------------------------------- |
-| An SVG logo as a base64 `data:` URL             | [Inline `<svg>`](/docs/images#inline-svg), with `currentColor` |
-| `fetch` and base64 for a remote image           | [`<img src="https://…">`](/docs/images#external-images)        |
-| `title.slice(0, 60) + "…"`                      | [`line-clamp`](/docs/typography#truncation)                    |
-| A smaller font size for a longer title          | [`text-fit: shrink`](/docs/typography#fit-to-container)        |
-| A parser for the CSS of Google Fonts            | [`googleFonts`](/docs/reference/helpers#fonts)                 |
-| Hex copies of `oklch()`, `var()`, `color-mix()` | The CSS values themselves                                      |
-| `sharp` to turn the SVG into PNG, WebP, or JPEG | The [`format`](/docs/formats) option                           |
+| Written for satori                              | In Takumi                                                                   |
+| :---------------------------------------------- | :-------------------------------------------------------------------------- |
+| An SVG logo as a base64 `data:` URL             | [Inline `<svg>`](/docs/images#inline-svg), with `<text>` and `currentColor` |
+| `fetch` and base64 for a remote image           | [`<img src="https://…">`](/docs/images#external-images)                     |
+| `title.slice(0, 60) + "…"`                      | [`line-clamp`](/docs/typography#truncation)                                 |
+| A smaller font size for a longer title          | [`text-fit: shrink`](/docs/typography#fit-to-container)                     |
+| A parser for the CSS of Google Fonts            | [`googleFonts`](/docs/reference/helpers#fonts)                              |
+| Hex copies of `oklch()`, `var()`, `color-mix()` | The CSS values themselves                                                   |
+| `sharp` to turn the SVG into PNG, WebP, or JPEG | The [`format`](/docs/formats) option                                        |
 
 ## Features
 
@@ -86,12 +86,12 @@ The `emoji` option takes the same values, listed under [emoji sets](/docs/images
 | `display` of a bare `<div>`       | `flex`              | `block`                                         | `block`                                                             |
 | Tables                            | ❌                  | ❌ throws                                       | ✅ [Tables](/docs/tables)                                           |
 | `<style>`, selectors, `@media`    | ❌                  | ✅                                              | ✅                                                                  |
-| `calc()`, `z-index`               | ❌                  | ✅                                              | ✅                                                                  |
+| `calc()`, `z-index`               | ❌                  | ✅                                              | ✅ [Math functions](/docs/reference/css#math-functions)             |
 | `@keyframes` and animated output  | ❌                  | ❌ `@keyframes` is ignored                      | ✅ [Keyframe animation](/docs/animation)                            |
 | React hooks (`useState`, `use()`) | ❌                  | ❌                                              | ✅ initial state, no effects                                        |
 | WOFF2                             | ❌                  | ✅                                              | ✅                                                                  |
-| Right-to-left text                | ❌                  | Partial                                         | ✅                                                                  |
+| Right-to-left text                | ❌                  | Partial                                         | ✅ [`dir="rtl"`](/docs/typography#rtl--bidirectional-text)          |
 | Built-in font                     | Geist Regular       | None, `fonts` is required                       | Geist, weights 300 to 800                                           |
 | Output                            | PNG                 | SVG                                             | Raster, SVG, animation, [PDF](/docs/pdf), [paint tree](/docs/paint) |
 
-Takumi also takes [HTML strings and node trees](/docs/reference/helpers#parsing-templates).
+Takumi also takes [HTML strings and node trees](/docs/reference/helpers#parsing-templates). Inline `<span>` elements [wrap normally](/docs/typography#wrapping), and sharp 2x PNGs need [`devicePixelRatio` with doubled `width` and `height`](/docs/formats#device-pixel-ratio).

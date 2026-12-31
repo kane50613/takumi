@@ -35,6 +35,21 @@ The test renders an 80-line A4 invoice with Inter and 48 px (36 pt) margins on a
 
 The `takumi-pdf` install includes the `@takumi-rs/core` native addon for macOS arm64 (7.9 MB) alongside the wasm bundle (4.4 MB).
 
+## More PDF engines
+
+| Document                    | takumi-pdf 0.26.3 | Typst 0.15.2 | Fagus 1.5.1 |
+| :-------------------------- | :---------------- | :----------- | :---------- |
+| Invoice, warm               | 4.5 ms            | 4.2 ms       | 8.4 ms      |
+| Invoice, 32 at once         | 42 ms             | 71 ms        | 275 ms      |
+| 10-page report, warm        | 4.7 ms            | 4.0 ms       | 8.2 ms      |
+| 10-page report, 32 at once  | 34 ms             | 61 ms        | 237 ms      |
+| Chinese report, warm        | 4.4 ms            | 3.5 ms       | 6.8 ms      |
+| Chinese report, 32 at once  | 27 ms             | 81 ms        | 180 ms      |
+| 2,000-row table, warm       | 0.11 s            | 0.14 s       | 0.22 s      |
+| 2,000-row table, 32 at once | 0.9 s             | 0.8 s        | 7.3 s       |
+
+Every render gets a changed input. Typst is ahead on the small documents, uses less memory there, and also finishes 32 large tables sooner. Differences under about 20% are within the spread between runs. Measured on December 31, 2026 on Linux x86_64 with 8 CPU cores, Node.js 22, and Python 3.12.
+
 ## takumi-pdf limits
 
 - `filter: blur()` and `drop-shadow()` are left out with a warning.

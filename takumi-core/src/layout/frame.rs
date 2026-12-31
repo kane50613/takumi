@@ -156,25 +156,7 @@ impl<'t, 'r> LayoutFrame<'t, 'r> {
   }
 
   /// Blink's `AddResult`: takes in `node` laid out as `result`, resumed at `token`, at `location`.
-  #[cfg(feature = "fragmentation")]
-  pub(crate) fn place(
-    &mut self,
-    node: BoxId,
-    token: ChildBreakToken<'_>,
-    location: Point<LayoutUnit>,
-    result: Rc<LayoutResult>,
-  ) {
-    self.place_moved(
-      node,
-      token,
-      location,
-      Point::new(LayoutUnit::ZERO, LayoutUnit::ZERO),
-      result,
-    );
-  }
-
-  /// Places a child with the relative offset that moves its paint box, which
-  /// breaking does not see.
+  /// The relative offset moves its paint box, which breaking does not see.
   pub(crate) fn place_moved(
     &mut self,
     node: BoxId,
