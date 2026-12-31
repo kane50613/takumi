@@ -13,9 +13,7 @@ use crate::style::{
 impl_css_enum! {
   /// The `container-type` property: which of a box's axes `@container` rules can query, each one
   /// size-contained. <https://drafts.csswg.org/css-contain-3/#container-type>
-  #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-  #[non_exhaustive]
-  pub enum ContainerType {
+  keywords ContainerType : Eq {
     /// Not a size query container.
     #[default]
     Normal => "normal",

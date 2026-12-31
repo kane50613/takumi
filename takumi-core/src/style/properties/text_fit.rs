@@ -76,9 +76,7 @@ impl_css_enum! {
 
 impl_css_enum! {
   /// Text fitting scale target.
-  #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-  #[non_exhaustive]
-  pub enum TextFitTarget {
+  keywords TextFitTarget : Eq {
     /// Use one scale for all lines.
     #[default]
     Consistent => "consistent",

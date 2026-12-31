@@ -2,9 +2,7 @@ use crate::style::impl_css_enum;
 
 impl_css_enum! {
   /// Defines how images should be scaled when rendered.
-  #[derive(Debug, Clone, Copy, PartialEq, Default)]
-  #[non_exhaustive]
-  pub enum ImageScalingAlgorithm {
+  keywords ImageScalingAlgorithm {
     /// The image is scaled using Catmull-Rom interpolation.
     /// This is balanced for speed and quality.
     #[default]

@@ -26,9 +26,7 @@ css_value! {
 
 impl_css_enum! {
   /// Controls whether text should be wrapped.
-  #[derive(Debug, Clone, Copy, PartialEq, Default)]
-  #[non_exhaustive]
-  pub enum TextWrapMode {
+  keywords TextWrapMode {
     /// Text is wrapped across lines at appropriate characters to minimize overflow.
     #[default]
     Wrap => "wrap",
@@ -46,9 +44,7 @@ impl TextWrapMode {
 
 impl_css_enum! {
   /// Controls the style of text wrapping.
-  #[derive(Debug, Clone, Copy, PartialEq, Default)]
-  #[non_exhaustive]
-  pub enum TextWrapStyle {
+  keywords TextWrapStyle {
     /// Text is wrapped in the default way.
     #[default]
     Auto => "auto",

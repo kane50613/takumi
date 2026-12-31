@@ -3,9 +3,7 @@ use crate::style::{TextAlign, impl_css_enum};
 impl_css_enum! {
   /// `text-align-last`: how the last line, and a line before a forced break, aligns.
   /// <https://drafts.csswg.org/css-text-3/#text-align-last-property>
-  #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-  #[non_exhaustive]
-  pub enum TextAlignLast {
+  keywords TextAlignLast : Eq {
     /// As `text-align`, except that `justify` aligns to the start.
     #[default]
     Auto => "auto",
