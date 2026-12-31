@@ -1,6 +1,6 @@
 use std::fmt;
 
-use cssparser::{Parser, Token, match_ignore_ascii_case};
+use cssparser::{Parser, Token};
 
 use crate::style::{
   ComputedValue, FromCss, InterpolationContext, ParseResult, ToCss, ValueParser, lerp,
@@ -25,25 +25,45 @@ impl ComputedValue for FontStretch {
   }
 }
 
+impl FontStretch {
+  const NORMAL: Self = Self(1.0);
+  #[cfg(test)]
+  const CONDENSED: Self = Self(0.75);
+  #[cfg(test)]
+  const EXPANDED: Self = Self(1.25);
+  const KEYWORDS: &[(&str, Self)] = &[
+    ("normal", Self::NORMAL),
+    ("ultra-condensed", Self(0.5)),
+    ("extra-condensed", Self(0.625)),
+    ("condensed", Self(0.75)),
+    ("semi-condensed", Self(0.875)),
+    ("semi-expanded", Self(1.125)),
+    ("expanded", Self(1.25)),
+    ("extra-expanded", Self(1.5)),
+    ("ultra-expanded", Self(2.0)),
+  ];
+
+  /// The stretch as a fraction where `1.0` is normal.
+  pub fn percentage(self) -> f32 {
+    self.0
+  }
+
+  /// Builds from a fraction where `1.0` is normal.
+  pub(crate) fn from_percentage(value: f32) -> Self {
+    Self(value.max(0.0))
+  }
+}
+
 impl<'i> FromCss<'i> for FontStretch {
   fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     if let Ok(value) = input.try_parse(Parser::expect_percentage) {
       return Ok(Self::from_percentage(value));
     }
-
     let ident = input.expect_ident()?;
-    match_ignore_ascii_case! { ident,
-      "normal" => Ok(Self::NORMAL),
-      "ultra-condensed" => Ok(Self::ULTRA_CONDENSED),
-      "extra-condensed" => Ok(Self::EXTRA_CONDENSED),
-      "condensed" => Ok(Self::CONDENSED),
-      "semi-condensed" => Ok(Self::SEMI_CONDENSED),
-      "semi-expanded" => Ok(Self::SEMI_EXPANDED),
-      "expanded" => Ok(Self::EXPANDED),
-      "extra-expanded" => Ok(Self::EXTRA_EXPANDED),
-      "ultra-expanded" => Ok(Self::ULTRA_EXPANDED),
-      _ => Err(unexpected_token!(&Token::Ident(ident.to_owned()))),
-    }
+    Self::KEYWORDS
+      .iter()
+      .find_map(|&(kw, val)| ident.eq_ignore_ascii_case(kw).then_some(val))
+      .ok_or_else(|| unexpected_token!(&Token::Ident(ident.to_owned())))
   }
 
   const VALID_TOKENS: &'static [&'static str] = &[
@@ -60,42 +80,12 @@ impl<'i> FromCss<'i> for FontStretch {
   ];
 }
 
-impl FontStretch {
-  const ULTRA_CONDENSED: Self = Self(0.5);
-  const EXTRA_CONDENSED: Self = Self(0.625);
-  const CONDENSED: Self = Self(0.75);
-  const SEMI_CONDENSED: Self = Self(0.875);
-  const NORMAL: Self = Self(1.0);
-  const SEMI_EXPANDED: Self = Self(1.125);
-  const EXPANDED: Self = Self(1.25);
-  const EXTRA_EXPANDED: Self = Self(1.5);
-  const ULTRA_EXPANDED: Self = Self(2.0);
-
-  /// The stretch as a fraction where `1.0` is normal.
-  pub fn percentage(self) -> f32 {
-    self.0
-  }
-
-  /// Builds from a fraction where `1.0` is normal.
-  pub(crate) fn from_percentage(value: f32) -> Self {
-    Self(value.max(0.0))
-  }
-}
-
 impl ToCss for FontStretch {
   fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
-    match *self {
-      Self::ULTRA_CONDENSED => dest.write_str("ultra-condensed"),
-      Self::EXTRA_CONDENSED => dest.write_str("extra-condensed"),
-      Self::CONDENSED => dest.write_str("condensed"),
-      Self::SEMI_CONDENSED => dest.write_str("semi-condensed"),
-      Self::NORMAL => dest.write_str("normal"),
-      Self::SEMI_EXPANDED => dest.write_str("semi-expanded"),
-      Self::EXPANDED => dest.write_str("expanded"),
-      Self::EXTRA_EXPANDED => dest.write_str("extra-expanded"),
-      Self::ULTRA_EXPANDED => dest.write_str("ultra-expanded"),
-      _ => write!(dest, "{percentage}%", percentage = self.0 * 100.0),
+    if let Some((kw, _)) = Self::KEYWORDS.iter().find(|(_, val)| val == self) {
+      return dest.write_str(kw);
     }
+    write!(dest, "{percentage}%", percentage = self.0 * 100.0)
   }
 }
 

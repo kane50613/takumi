@@ -10,8 +10,8 @@ use crate::{
   path_data::PathData,
   style::{
     ColorInput, ComputedValue, FromCss, Holds, Length, NonNegative, ParseMode, ParseResult,
-    SizingContext, ToCss, ValueError, ValueParser, discrete, impl_css_enum, impl_length_variant,
-    interpolate_repeated_list, lerp, parse_nested_block, unexpected_token,
+    SizingContext, ToCss, ValueError, ValueParser, discrete, impl_computed_fields, impl_css_enum,
+    impl_length_variant, interpolate_repeated_list, lerp, parse_nested_block, unexpected_token,
   },
 };
 
@@ -232,11 +232,7 @@ impl<'i> FromCss<'i> for StrokeDasharray {
   const VALID_TOKENS: &'static [&'static str] = &["<length-percentage>", "<number>"];
 }
 
-impl ToCss for StrokeDasharray {
-  fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
-    self.0.to_css(dest)
-  }
-}
+impl_computed_fields!(to_css StrokeDasharray, StrokeMiterlimit);
 
 /// `stroke-miterlimit`, a number of at least one when it draws.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -280,12 +276,6 @@ impl<'i> FromCss<'i> for StrokeMiterlimit {
   }
 
   const VALID_TOKENS: &'static [&'static str] = &["<number>"];
-}
-
-impl ToCss for StrokeMiterlimit {
-  fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
-    self.0.to_css(dest)
-  }
 }
 
 impl_css_enum! {

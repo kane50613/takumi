@@ -2,23 +2,20 @@ use std::fmt;
 
 use crate::style::{ColorInput, ComputedValue, FromCss, ParseResult, ToCss, impl_css_enum};
 
-/// The `appearance` property: whether a control keeps the look its theme paints.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-#[non_exhaustive]
-pub enum Appearance {
-  /// The box is drawn by its CSS alone.
-  #[default]
-  None,
-  /// A control is drawn by the theme. The compatibility keywords compute to this.
-  Auto,
+impl_css_enum! {
+  /// The `appearance` property: whether a control keeps the look its theme paints.
+  #[derive(Debug, Clone, Copy, PartialEq, Default)]
+  #[non_exhaustive]
+  pub enum Appearance {
+    /// The box is drawn by its CSS alone.
+    #[default]
+    None => "none",
+    /// A control is drawn by the theme. The compatibility keywords compute to this.
+    Auto => "auto" | "base-select" | "button" | "checkbox" | "listbox" | "menulist"
+      | "menulist-button" | "meter" | "progress-bar" | "radio" | "searchfield" | "textarea"
+      | "textfield",
+  }
 }
-
-impl_css_enum!(
-  Appearance,
-  "none" => Appearance::None,
-  "auto" | "base-select" | "button" | "checkbox" | "listbox" | "menulist" | "menulist-button"
-    | "meter" | "progress-bar" | "radio" | "searchfield" | "textarea" | "textfield" => Appearance::Auto,
-);
 
 crate::style::impl_css_enum! {
   /// The `accent-color` property, the color of a checked or filled control.

@@ -174,18 +174,20 @@ impl Hash for AnimationTimingFunction {
   }
 }
 
-/// Supported step positions for CSS stepped easing functions.
-#[derive(Debug, Clone, Copy, PartialEq, Hash)]
-#[non_exhaustive]
-pub enum StepPosition {
-  /// Jumps at the start of each step interval.
-  Start,
-  /// Jumps at the end of each step interval.
-  End,
-  /// Jumps at both ends, giving one more jump than steps.
-  JumpBoth,
-  /// Jumps at neither end, giving one fewer jump than steps.
-  JumpNone,
+impl_css_enum! {
+  /// Supported step positions for CSS stepped easing functions.
+  #[derive(Debug, Clone, Copy, PartialEq, Hash)]
+  #[non_exhaustive]
+  pub enum StepPosition {
+    /// Jumps at the start of each step interval.
+    Start => "start" | "jump-start",
+    /// Jumps at the end of each step interval.
+    End => "end" | "jump-end",
+    /// Jumps at both ends, giving one more jump than steps.
+    JumpBoth => "jump-both",
+    /// Jumps at neither end, giving one fewer jump than steps.
+    JumpNone => "jump-none",
+  }
 }
 
 impl<'i> FromCss<'i> for AnimationTimingFunction {
@@ -624,17 +626,6 @@ impl ToCss for AnimationTime {
       }
       Self::Seconds(seconds) => write!(dest, "{}", NumericLiteral::new(f64::from(*seconds), "s")),
       Self::Math(expr) => expr.to_css(dest),
-    }
-  }
-}
-
-impl ToCss for StepPosition {
-  fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
-    match self {
-      Self::Start => dest.write_str("start"),
-      Self::End => dest.write_str("end"),
-      Self::JumpBoth => dest.write_str("jump-both"),
-      Self::JumpNone => dest.write_str("jump-none"),
     }
   }
 }

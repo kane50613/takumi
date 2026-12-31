@@ -7,8 +7,8 @@ use super::gradient_utils::{
   parse_gradient_function, parse_gradient_stops, push_center_clause, write_gradient_css,
 };
 use crate::style::{
-  Angle, ColorInterpolationMethod, ComputedValue, FromCss, GradientStop, Holds, Length,
-  ParseResult, PositionValue, SizingContext, StopPosition, ToCss, ValueParser, unexpected_token,
+  Angle, ColorInterpolationMethod, FromCss, GradientStop, Length, ParseResult, PositionValue,
+  StopPosition, ToCss, ValueParser, impl_computed_fields, unexpected_token,
 };
 
 /// Represents a CSS conic-gradient.
@@ -31,16 +31,7 @@ pub struct ConicGradient {
   pub stops: Box<[GradientStop]>,
 }
 
-impl ComputedValue for ConicGradient {
-  fn make_computed(&mut self, sizing: &SizingContext) {
-    self.center.make_computed(sizing);
-    self.stops.make_computed(sizing);
-  }
-
-  fn list_bytes(&self, held: &mut Holds) -> usize {
-    self.center.list_bytes(held) + self.stops.list_bytes(held)
-  }
-}
+impl_computed_fields!(ConicGradient => center, stops);
 
 impl ConicGradient {
   /// Parses a conic gradient stop position: a percentage, an angle, or a unitless zero.

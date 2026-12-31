@@ -9,7 +9,8 @@ use super::gradient_utils::{
 use crate::geometry::{Point, Size};
 use crate::style::{
   ColorInterpolationMethod, ComputedValue, FromCss, GradientStop, Holds, Length, ParseResult,
-  PositionValue, SizingContext, StopPosition, ToCss, ValueParser, impl_css_enum, unexpected_token,
+  PositionValue, SizingContext, StopPosition, ToCss, ValueParser, impl_computed_fields,
+  impl_css_enum, unexpected_token,
 };
 
 /// The radii of the ellipse through `corner`, as Blink's `EllipseRadius`.
@@ -45,17 +46,7 @@ pub struct RadialGradient {
   pub stops: Box<[GradientStop]>,
 }
 
-impl ComputedValue for RadialGradient {
-  fn make_computed(&mut self, sizing: &SizingContext) {
-    self.size.make_computed(sizing);
-    self.center.make_computed(sizing);
-    self.stops.make_computed(sizing);
-  }
-
-  fn list_bytes(&self, held: &mut Holds) -> usize {
-    self.size.list_bytes(held) + self.center.list_bytes(held) + self.stops.list_bytes(held)
-  }
-}
+impl_computed_fields!(RadialGradient => size, center, stops);
 
 impl_css_enum! {
   /// Supported shapes for radial gradients

@@ -14,8 +14,8 @@ use crate::{
   geometry::Point,
   style::{
     Color, ColorInput, ColorInterpolationMethod, ComputedValue, FromCss, Holds, Length,
-    MathFunction, ParseResult, SizingContext, ToCss, ValueParser, impl_css_enum, lerp, parse_angle,
-    unexpected_token,
+    MathFunction, ParseResult, SizingContext, ToCss, ValueParser, impl_computed_fields,
+    impl_css_enum, lerp, parse_angle, unexpected_token,
   },
 };
 
@@ -37,15 +37,7 @@ pub struct LinearGradient {
   pub stops: Box<[GradientStop]>,
 }
 
-impl ComputedValue for LinearGradient {
-  fn make_computed(&mut self, sizing: &SizingContext) {
-    self.stops.make_computed(sizing);
-  }
-
-  fn list_bytes(&self, held: &mut Holds) -> usize {
-    self.stops.list_bytes(held)
-  }
-}
+impl_computed_fields!(LinearGradient => stops);
 
 impl LinearGradient {
   /// The gradient line's start and end in a `width` by `height` box, as Blink's
@@ -115,15 +107,7 @@ fn end_points_from_angle(degrees: f32, width: f32, height: f32) -> (Point<f32>, 
 #[derive(Debug, Clone, PartialEq)]
 pub struct StopPosition(pub Length);
 
-impl ComputedValue for StopPosition {
-  fn make_computed(&mut self, sizing: &SizingContext) {
-    self.0.make_computed(sizing);
-  }
-
-  fn list_bytes(&self, held: &mut Holds) -> usize {
-    self.0.list_bytes(held)
-  }
-}
+impl_computed_fields!(StopPosition => 0);
 
 /// Represents a gradient stop.
 #[derive(Debug, Clone, PartialEq)]
@@ -499,11 +483,7 @@ impl<'i> FromCss<'i> for Angle {
   const VALID_TOKENS: &'static [&'static str] = &["<angle>", "none"];
 }
 
-impl ToCss for StopPosition {
-  fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
-    self.0.to_css(dest)
-  }
-}
+impl_computed_fields!(to_css StopPosition);
 
 impl ToCss for GradientStop {
   fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
