@@ -1,3 +1,27 @@
+## takumi-core@0.44.2
+
+### Values from `var()` count toward the style memory limit
+
+A long `font-family` or a `marker` URL that comes from `var()` now counts toward the 256 MiB that the styles of one render may copy.
+
+### Large tables lay out and render faster
+
+Tables with single-line cells now reuse measured lines directly and skip empty table decoration work, reducing layout and PDF generation time without changing output.
+
+### Rules under the same `@scope` share their roots
+
+Rules of one style sheet that repeat the same `@scope` now find its roots once.
+
+### Many elements with the same animation render faster
+
+Elements that share an `@keyframes` rule now also share its merged keyframes.
+
+### Scaled photos render much faster
+
+Scaling large PNG and JPEG photos down to card size takes far less time on both native and WebAssembly. On a 2400x1600 photo scaled to 1200x800, a full native render drops from 24 ms to 16 ms for PNG and from 33 ms to 19 ms for JPEG, and the same render in WebAssembly drops from 35 ms to 23 ms for PNG and from 43 ms to 31 ms for JPEG.
+
+Opaque pixels of the photos we measured stay within 1 of 255 per channel of earlier versions. Edges that are almost transparent can change more in their stored color, and some that came out in a wrong color are right now. Update any stored checksums of rendered images that scale bitmaps.
+
 ## takumi-core@0.44.1
 
 ### Large tables with collapsed borders take less memory

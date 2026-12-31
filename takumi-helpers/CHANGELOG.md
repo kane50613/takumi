@@ -1,3 +1,9 @@
+## @takumi-rs/helpers@2.26.2
+
+### Projects with `skipLibCheck: false` type check again
+
+`takumi-paint` and `takumi-js/wasm` under `nodenext` no longer get type errors from the published declarations, and `@takumi-rs/helpers` no longer needs `@types/node`.
+
 ## @takumi-rs/helpers@2.26.0
 
 ### `fromHtml` decodes every HTML name for an ASCII character
