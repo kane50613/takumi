@@ -13,6 +13,8 @@ use std::{
 };
 
 use crate::pixmap::{Pixmap, PixmapMut, PixmapRef};
+#[cfg(feature = "rayon")]
+pub(crate) use blit::composite_pixmap;
 pub(crate) use blit::{composite_layer, placement_overlap};
 pub(crate) use composite::{Fill, Paint};
 pub(crate) use gradient::{GradientRows, GradientTile};
@@ -22,6 +24,8 @@ pub(crate) use mask::{
   render_aliased_mask, render_mask, render_rect_mask, union_alpha_masks,
 };
 pub(crate) use paint_source::{PaddedTile, PaintSource};
+#[cfg(feature = "rayon")]
+use takumi_core::geometry::PathCommand;
 use takumi_core::{
   Cache,
   geometry::{Point, Size},
@@ -222,6 +226,16 @@ impl Canvas {
     self.begin_subcanvas_with_clips(bounds, SubcanvasClips::Output)
   }
 
+  /// Opens an effect subcanvas initialized directly from `image` without allocating or copying.
+  pub(crate) fn begin_effect_subcanvas_with(
+    &mut self,
+    bounds: Placement,
+    image: Pixmap,
+  ) -> CanvasSubcanvas {
+    debug_assert_eq!(image.size(), Size::new(bounds.width, bounds.height));
+    self.push_subcanvas(bounds, image, SubcanvasClips::Output)
+  }
+
   pub(crate) fn begin_subcanvas(&mut self, bounds: Placement) -> Result<CanvasSubcanvas> {
     self.begin_subcanvas_with_clips(bounds, SubcanvasClips::Inherit)
   }
@@ -242,8 +256,17 @@ impl Canvas {
       self.largest_layer = self.largest_layer.max(pixels);
     }
 
+    Ok(self.push_subcanvas(bounds, image, clips))
+  }
+
+  fn push_subcanvas(
+    &mut self,
+    bounds: Placement,
+    image: Pixmap,
+    clips: SubcanvasClips,
+  ) -> CanvasSubcanvas {
     if bounds == self.viewport().placement() {
-      return Ok(CanvasSubcanvas {
+      return CanvasSubcanvas {
         image: replace(&mut self.image, image),
         origin: None,
         constraint_mask_stack: match clips {
@@ -251,7 +274,7 @@ impl Canvas {
           SubcanvasClips::Output => Some(take(&mut self.constraint_mask_stack)),
         },
         offset: Point { x: 0, y: 0 },
-      });
+      };
     }
 
     let offset = Point {
@@ -267,7 +290,7 @@ impl Canvas {
       SubcanvasClips::Output => Vec::new(),
     };
 
-    Ok(CanvasSubcanvas {
+    CanvasSubcanvas {
       image: replace(&mut self.image, image),
       origin: Some(replace(&mut self.origin, origin)),
       constraint_mask_stack: Some(replace(
@@ -275,7 +298,7 @@ impl Canvas {
         constraint_mask_stack,
       )),
       offset,
-    })
+    }
   }
 
   /// Ends `subcanvas` without compositing it, returning what was painted into it.
@@ -383,12 +406,62 @@ impl Canvas {
     Bitmap::from_raw(width, height, data).ok_or_else(dimension_mismatch)
   }
 
-  pub(crate) fn with_pixmap<R>(&mut self, f: impl FnOnce(&mut Pixmap) -> R) -> R {
-    f(&mut self.image)
-  }
-
   pub(crate) fn pixmap(&self) -> PixmapRef<'_> {
     self.image.as_ref()
+  }
+
+  /// Composites an upright filter/backdrop pixmap at scene `origin` through the active clip.
+  #[cfg(feature = "rayon")]
+  pub(crate) fn composite_filter_image(&mut self, image: PixmapRef<'_>, origin: Point<i32>) {
+    let offset = Point::new(origin.x - self.origin.x, origin.y - self.origin.y);
+    let mut target = self.target();
+    composite_pixmap(
+      &mut target.pixmap,
+      image,
+      offset,
+      BlendMode::Normal,
+      u8::MAX,
+      target.clip,
+    );
+  }
+
+  /// Paints a transformed backdrop `image` into an empty unclipped effect subcanvas.
+  #[cfg(feature = "rayon")]
+  #[inline(never)]
+  pub(crate) fn paint_backdrop_transformed(
+    &mut self,
+    image: PixmapRef<'_>,
+    to_layer: Affine,
+  ) -> bool {
+    if !self.constraint_mask_stack.is_empty() {
+      return false;
+    }
+    let transform = self.localize_transform(to_layer);
+    let Some(inverse) = transform.skia_invert() else {
+      return true;
+    };
+    let size = image.size().map(|v| v as f32);
+    let path = [
+      PathCommand::MoveTo(Point::ZERO),
+      PathCommand::LineTo(Point::new(size.width, 0.0)),
+      PathCommand::LineTo(Point::new(size.width, size.height)),
+      PathCommand::LineTo(Point::new(0.0, size.height)),
+      PathCommand::Close,
+    ];
+    let mask = mask::render_cached_mask(
+      self.cache.glyphs(),
+      &path,
+      size,
+      transform,
+      CanvasViewport::local(self.image.size()),
+    );
+    crate::sampler::paint_transformed_into_empty(
+      &mut self.image.as_mut(),
+      image,
+      inverse,
+      mask.placement,
+      &mask.alpha,
+    )
   }
 
   pub(crate) fn paint_mask(&mut self, mask: &[u8], placement: Placement, mut paint: Paint<'_>) {
@@ -682,7 +755,7 @@ mod tests {
       height: 4,
     });
 
-    canvas.with_pixmap(|pixmap| pixmap.data_mut().fill(0xff));
+    canvas.image.data_mut().fill(0xff);
 
     let subcanvas = canvas
       .begin_subcanvas(Placement {
