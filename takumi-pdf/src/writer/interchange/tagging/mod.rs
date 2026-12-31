@@ -209,7 +209,7 @@ impl TagSink<'_, '_> {
           vacant.insert(elem_ref);
         }
         Entry::Occupied(entry) => {
-          self.error = Some(WriterError::DuplicateTagId(entry.remove_entry().0));
+          self.error = Some(WriterError::DuplicateTagId(entry.key().clone()));
           return Reference::Ref(elem_ref);
         }
       }
