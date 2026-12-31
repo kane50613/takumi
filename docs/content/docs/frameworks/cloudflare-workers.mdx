@@ -51,6 +51,67 @@ Run `bunx vite dev`, then open `/?title=Hello`. To deploy, sign in with `bunx cf
 
 Build from request text with `text()` or JSX, not an [unescaped HTML string](/docs/concepts). For a JSX version, see the [Workers example](https://github.com/kane50613/takumi/tree/master/example/cloudflare-workers).
 
+## Using Wrangler
+
+Run a Worker directly with Wrangler, without Vite:
+
+```jsonc title="wrangler.jsonc"
+{
+  "name": "og",
+  "main": "src/worker.ts",
+  "compatibility_date": "2025-10-30",
+}
+```
+
+Run `npx wrangler dev` to test locally. For JSX files, rename the entry point to `src/worker.tsx`, install `react`, and set `"jsx": "react-jsx"` in `tsconfig.json`.
+
+## Fonts
+
+Built-in Geist covers Western European text only.
+
+Call `googleFonts()` inside `fetch()`, never at module top level, because Workers forbid network requests in global scope. Pass `text` for CJK or other large families so only the needed glyphs download:
+
+```tsx title="src/worker.tsx"
+import { googleFonts } from "takumi-js/helpers";
+import { ImageResponse } from "takumi-js/response";
+
+export default {
+  async fetch(request: Request): Promise<Response> {
+    const title = new URL(request.url).searchParams.get("title") ?? "你好世界";
+    const fonts = await googleFonts({ families: ["Noto Sans TC"], text: title });
+
+    return new ImageResponse(<h1 tw="p-16 text-6xl">{title}</h1>, {
+      width: 1200,
+      height: 630,
+      fonts,
+    });
+  },
+};
+```
+
+To bundle a local font file with Wrangler, add a `Data` rule to `wrangler.jsonc` and import the file:
+
+```jsonc title="wrangler.jsonc"
+{
+  "rules": [{ "type": "Data", "globs": ["**/*.woff2"] }],
+}
+```
+
+```tsx title="src/worker.tsx"
+import brandFont from "./Brand.woff2";
+import { ImageResponse } from "takumi-js/response";
+
+export default {
+  async fetch(): Promise<Response> {
+    return new ImageResponse(<h1 style={{ fontFamily: "Brand" }}>Hello</h1>, {
+      width: 1200,
+      height: 630,
+      fonts: [{ name: "Brand", data: brandFont }],
+    });
+  },
+};
+```
+
 ## Render a PDF
 
 ```npm
@@ -72,5 +133,3 @@ export default {
 ## Size and limits
 
 The WebAssembly binary is about 4.2 MB, or 1.9 MB gzipped. Check your plan's [Workers limits](https://developers.cloudflare.com/workers/platform/limits/) for script size and CPU time.
-
-Built-in Geist covers Western European text only. Pass [fonts](/docs/fonts) for the rest.

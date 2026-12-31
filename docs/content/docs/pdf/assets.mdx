@@ -4,12 +4,16 @@ searchTitle: Fonts and images in a PDF
 description: Load fonts and images into a PDF.
 ---
 
+```npm
+npm i takumi-pdf @takumi-rs/helpers react
+```
+
 ```tsx twoslash
 import { render } from "takumi-pdf";
 import { googleFonts } from "@takumi-rs/helpers";
 
 const pdf = await render(<img src="logo" />, {
-  fonts: await googleFonts(["Inter"]),
+  fonts: googleFonts(["Inter"]),
   images: [{ src: "logo", data: await Bun.file("logo.png").bytes() }],
 });
 ```
@@ -18,7 +22,7 @@ const pdf = await render(<img src="logo" />, {
 
 ## Fonts
 
-`fonts` takes URLs, bytes, descriptors, or [`googleFonts()`](/docs/fonts#from-google-fonts) results. Await `googleFonts()`, because the option takes an array.
+`fonts` takes URLs, bytes, descriptors, or [`googleFonts()`](/docs/fonts#from-google-fonts) results, as an array or a promise of one. Install `@takumi-rs/helpers` to import `googleFonts`.
 
 ```tsx twoslash
 import { render } from "takumi-pdf";

@@ -3,20 +3,20 @@ title: Install and upgrade
 description: Install, upgrade, and remove the takumi CLI.
 ---
 
-```bash
-bunx @takumi-rs/cli@latest image card.html -o card.png
+```npm
+npx @takumi-rs/cli@latest image card.html -o card.png
 ```
 
 That runs the latest release without installing it.
 
-## Install with Bun [#install-from-npm]
+## Install from npm [#install-from-npm]
 
-```bash
-bun add -d @takumi-rs/cli   # in a project
-bun add -g @takumi-rs/cli   # everywhere
+```npm
+npm i -D @takumi-rs/cli   # in a project
+npm i -g @takumi-rs/cli   # everywhere
 ```
 
-In a project, run it as `bunx @takumi-rs/cli` or from a `package.json` script (`takumi` alone on npm is an unrelated package). Running `takumi` directly, such as after a global install, needs Node.js 18 or later.
+In a project, run it as `npx @takumi-rs/cli` (or `bunx @takumi-rs/cli`) or from a `package.json` script (`takumi` alone on npm is an unrelated package). Running `takumi` directly, such as after a global install, needs Node.js 18 or later.
 
 Binaries ship for macOS, Windows, and Linux (glibc and musl), on x64 and arm64. They are optional dependencies. If `takumi` says a package is not installed, reinstall without skipping those.
 
@@ -28,7 +28,7 @@ With [cargo-binstall](https://github.com/cargo-bins/cargo-binstall#installation)
 cargo binstall takumi-cli
 ```
 
-On other platforms it builds from source, which needs Rust 1.101 or later ([rustup](https://rustup.rs)). Without Bun or Cargo, download the macOS, Linux, or Windows binary, x64 or arm64, from a `takumi-cli` [release](https://github.com/kane50613/takumi/releases).
+On other platforms it builds from source, which needs Rust 1.101 or later ([rustup](https://rustup.rs)). Without npm or Cargo, download the macOS, Linux, or Windows binary, x64 or arm64, from a `takumi-cli` [release](https://github.com/kane50613/takumi/releases).
 
 <span id="install-rust" />
 <span id="install-the-latest-unreleased-version" />
@@ -52,6 +52,7 @@ cargo install --locked takumi-cli
 
 | Installed with   | Upgrade with                                        |
 | ---------------- | --------------------------------------------------- |
+| npm              | `npm i -D @takumi-rs/cli@latest` (`-g` if global)   |
 | Bun              | `bun add -d @takumi-rs/cli@latest` (`-g` if global) |
 | `cargo binstall` | `cargo binstall takumi-cli`                         |
 | `cargo install`  | `takumi upgrade`                                    |
@@ -92,7 +93,11 @@ Open a new shell afterwards. Run the command again after an upgrade.
 
 ## Uninstall
 
-```bash
-bun remove @takumi-rs/cli      # add -g if global
+```npm
+npm uninstall @takumi-rs/cli      # in a project
+npm uninstall -g @takumi-rs/cli   # everywhere
+```
+
+```sh
 cargo uninstall takumi-cli     # binstall or install
 ```
