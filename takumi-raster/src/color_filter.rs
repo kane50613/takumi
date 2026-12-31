@@ -212,25 +212,23 @@ impl ColorFilter {
   /// premultiplying after as Skia's stages around a color filter do.
   fn apply(&self, lanes: &mut Lanes) {
     let len = lanes.len;
-    let [red, green, blue, alpha] = &mut lanes.channels;
-    let (red, green, blue, alpha) = (
-      &mut red[..len],
-      &mut green[..len],
-      &mut blue[..len],
-      &mut alpha[..len],
-    );
+    let [rgb @ .., alpha] = &mut lanes.channels;
+    let alpha = &mut alpha[..len];
 
-    for (((red, green), blue), alpha) in red
-      .iter_mut()
-      .zip(green.iter_mut())
-      .zip(blue.iter_mut())
-      .zip(alpha.iter())
     {
-      let scale = if *alpha > 0.0 { 1.0 / *alpha } else { 0.0 };
+      let [red, green, blue] = rgb;
+      for (((red, green), blue), alpha) in red[..len]
+        .iter_mut()
+        .zip(&mut green[..len])
+        .zip(&mut blue[..len])
+        .zip(alpha.iter())
+      {
+        let scale = if *alpha > 0.0 { 1.0 / *alpha } else { 0.0 };
 
-      *red *= scale;
-      *green *= scale;
-      *blue *= scale;
+        *red *= scale;
+        *green *= scale;
+        *blue *= scale;
+      }
     }
 
     match self {
@@ -241,22 +239,31 @@ impl ColorFilter {
           ColorSpace::Srgb => &LINEAR_TO_SRGB,
         };
 
-        for channel in [&mut *red, &mut *green, &mut *blue] {
-          for value in channel.iter_mut() {
-            *value = transfer_stage(curve, *value);
+        if len == CHUNK {
+          transfer_stage(curve, rgb.as_flattened_mut());
+        } else {
+          for channel in rgb.iter_mut() {
+            transfer_stage(curve, &mut channel[..len]);
           }
         }
       }
       Self::Matrix(chain) => {
+        let [red, green, blue] = rgb;
         for index in 0..len {
           [red[index], green[index], blue[index], alpha[index]] =
             chain.apply([red[index], green[index], blue[index], alpha[index]]);
         }
       }
       Self::Table(tables) => {
-        for (channel, table) in [&mut *red, &mut *green, &mut *blue, &mut *alpha]
-          .into_iter()
-          .zip(tables.iter())
+        let [red, green, blue] = rgb;
+        for (channel, table) in [
+          &mut red[..len],
+          &mut green[..len],
+          &mut blue[..len],
+          &mut *alpha,
+        ]
+        .into_iter()
+        .zip(tables.iter())
         {
           if let Some(table) = table {
             for value in channel.iter_mut() {
@@ -267,10 +274,11 @@ impl ColorFilter {
       }
     }
 
-    for (((red, green), blue), alpha) in red
+    let [red, green, blue] = rgb;
+    for (((red, green), blue), alpha) in red[..len]
       .iter_mut()
-      .zip(green.iter_mut())
-      .zip(blue.iter_mut())
+      .zip(&mut green[..len])
+      .zip(&mut blue[..len])
       .zip(alpha.iter())
     {
       *red *= *alpha;
@@ -287,8 +295,9 @@ pub(crate) fn convert_color(space: ColorSpace, Color([red, green, blue, alpha]):
   match space {
     ColorSpace::Srgb => Color([red, green, blue, alpha]),
     ColorSpace::LinearRgb => {
-      let [red, green, blue] = [red, green, blue]
-        .map(|channel| transfer_stage(&TransferFunction::SRGB, f32::from(channel) * BYTE_TO_FLOAT));
+      let mut rgb = [red, green, blue].map(|channel| f32::from(channel) * BYTE_TO_FLOAT);
+      transfer_stage(&TransferFunction::SRGB, &mut rgb);
+      let [red, green, blue] = rgb;
 
       Color([
         unorm_to_byte(red),
