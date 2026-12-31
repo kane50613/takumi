@@ -156,6 +156,7 @@ impl<'t, 'r> LayoutFrame<'t, 'r> {
   }
 
   /// Blink's `AddResult`: takes in `node` laid out as `result`, resumed at `token`, at `location`.
+  #[cfg(feature = "fragmentation")]
   pub(crate) fn place(
     &mut self,
     node: BoxId,
@@ -172,7 +173,7 @@ impl<'t, 'r> LayoutFrame<'t, 'r> {
     );
   }
 
-  /// [`Self::place`] for a child that `position: relative` moves by `relative_offset`, which
+  /// Places a child with the relative offset that moves its paint box, which
   /// breaking does not see.
   pub(crate) fn place_moved(
     &mut self,

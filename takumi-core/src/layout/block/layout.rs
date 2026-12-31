@@ -11,13 +11,14 @@ use crate::{
   layout::{
     alignment::Alignment,
     bfc_rect::BfcOffset,
+    block::inline_content::InlineLines,
     block::{child::InflowChild, line_clamp::BlockLineClamp},
-    constraint_space::{AdjoiningObjectTypes, BaselineAlgorithmType, ConstraintSpace},
+    constraint_space::{AdjoiningObjectTypes, BaselineAlgorithmType, CacheSlot, ConstraintSpace},
     exclusions::exclusion_space::ExclusionSpace,
     floats_utils::Clear,
     fragmentation_layout_input::FragmentationLayoutInput,
     frame::LayoutFrame,
-    inline::{inline_layout_algorithm::LineBoxFragment, inline_node_data::InlineNodeData},
+    inline::{InlineContent, inline_node_data::InlineNodeData},
     layout_result::{LayoutResult, LayoutStatus},
     length_utils::{LengthResolver, child_percentage_size},
     line_clamp_data::LineClampData,
@@ -348,7 +349,7 @@ impl<'t, 'r> BlockLayoutAlgorithm<'t, 'r> {
   #[inline(never)]
   fn finish(
     &mut self,
-    lines: Option<(&InlineNodeData<'r>, Vec<LineBoxFragment<'_, 'r>>)>,
+    lines: Option<(&InlineNodeData<'r>, InlineLines<'_, 'r>)>,
   ) -> Result<LayoutResult, LayoutStatus> {
     let (space, style) = (self.frame.space, self.frame.style);
 
@@ -454,21 +455,21 @@ impl<'t, 'r> BlockLayoutAlgorithm<'t, 'r> {
     let content_offset = self.align_content(block_size, content_block_size);
     let mut result =
       LayoutResult::of_box(LogicalSize::new(self.inline_size, block_size), style, space);
-    let inline_content = lines.map(|(items_data, mut lines)| {
-      for line in &mut lines {
-        line.move_by(BfcOffset::new(LayoutUnit::ZERO, content_offset));
-      }
-
-      // Line geometry uses the unsliced border box. Only paint sees the broken sides.
+    let inline_content = lines.map(|(items_data, (mut lines, marker))| {
       let mut layout = result.computed_layout(Point::default());
-
       layout.size.height = 0.0;
-      self.frame.tree.inline_content(
-        self.frame.node,
-        space,
-        layout,
-        (items_data, &lines),
-        self.inline_available_space(),
+      let block = self.frame.tree.layout_box(self.frame.node);
+      let containers = self
+        .frame
+        .tree
+        .inline_containers_of(self.frame.tree.child_nodes(self.frame.node));
+      let paints = space.cache_slot == CacheSlot::Layout && block.has_own_inline_content();
+      InlineContent::from_lines(
+        (items_data, &mut lines),
+        marker,
+        block,
+        (layout, content_offset),
+        (&containers, paints, self.inline_available_space()),
       )
     });
 

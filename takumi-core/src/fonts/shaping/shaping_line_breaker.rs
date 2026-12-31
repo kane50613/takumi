@@ -4,7 +4,7 @@ use std::{cell::RefCell, ops::Range, rc::Rc};
 
 use super::shape_result::ShapeResult;
 use crate::{
-  layout_unit::LayoutUnit,
+  layout_unit::{InlineLayoutUnit, LayoutUnit},
   text::{
     character::{char_at, char_before, is_other_space_separator},
     line_break_iterator::{BreakSpaceType, LineBreakIterator},
@@ -63,6 +63,11 @@ impl BreakOpportunity {
 /// Blink's `IsBreakableSpace`, with ideographic space.
 fn is_breakable_space(ch: char) -> bool {
   LineBreakIterator::is_breakable_space(ch) || is_other_space_separator(ch)
+}
+
+/// A fitting offset can be inside a UTF-8 scalar.
+fn is_breakable_space_at(text: &str, offset: usize) -> bool {
+  is_breakable_space(char_at(text, text.floor_char_boundary(offset)))
 }
 
 /// Blink's `ShapingLineBreaker`: cuts lines from a shaped text.
@@ -183,6 +188,7 @@ impl ShapingLineBreaker<'_> {
 
     // No break needed.
     if start == result.range.start
+      && InlineLayoutUnit::from(available_space) >= result.end_position().snap()
       && available_space >= result.snapped_width()
       && result.is_start_safe_to_break()
     {
@@ -193,7 +199,7 @@ impl ShapingLineBreaker<'_> {
       ));
     }
 
-    let start_position = result.position(start);
+    let start_position = result.inline_position(start);
     let first_safe = if self.wrapped_line_start == Some(start) {
       result.next_safe_to_break(start)
     } else {
@@ -205,7 +211,7 @@ impl ShapingLineBreaker<'_> {
     // Where the line ends unless shaping its start again moves it, asked for only when it matters.
     let expected_end = if first_safe - start > MAX_RESHAPED_CHARACTERS {
       result
-        .offset_at(start_position + available_space)
+        .offset_at(start_position + InlineLayoutUnit::from(available_space))
         .max(start)
     } else {
       first_safe
@@ -230,7 +236,7 @@ impl ShapingLineBreaker<'_> {
     };
 
     if let Some(new_width) = new_width {
-      let old_width = result.position(first_safe) - start_position;
+      let old_width = (result.inline_position(first_safe) - start_position).ceil_to_layout();
 
       available_space = (available_space + (old_width - new_width)).clamp_negative_to_zero();
     }
@@ -251,7 +257,7 @@ impl ShapingLineBreaker<'_> {
     };
     // The candidate break is the last offset before the available space runs out; the break is the
     // last valid one before it.
-    let end_position = start_position + available_space;
+    let end_position = start_position + InlineLayoutUnit::from(available_space);
     let candidate_break = result.offset_at(end_position);
 
     if candidate_break >= range_end {
@@ -267,9 +273,10 @@ impl ShapingLineBreaker<'_> {
     let mut is_overflow = false;
     let mut opportunity;
 
+    let candidate_is_space = is_breakable_space_at(text, candidate_break);
     // In a run of trailing spaces, UAX #14 class BA, the break is after the run:
     // https://www.unicode.org/reports/tr14/#BA
-    if breaks_after_every_space || !is_breakable_space(char_at(text, candidate_break)) {
+    if breaks_after_every_space || !candidate_is_space {
       opportunity = self.previous_break_opportunity(candidate_break, start);
 
       if opportunity.offset <= start {
@@ -304,7 +311,7 @@ impl ShapingLineBreaker<'_> {
     }
 
     if !breaks_after_every_space
-      && is_breakable_space(char_at(text, candidate_break))
+      && candidate_is_space
       && opportunity
         .hang_start
         .is_some_and(|hang_start| hang_start <= start)
@@ -369,7 +376,9 @@ impl ShapingLineBreaker<'_> {
 
       let reshaped = (self.shape)(last_safe, end);
 
-      if is_overflow || reshaped.width() <= (end_position - result.position(last_safe)).to_float() {
+      if is_overflow
+        || reshaped.width() <= (end_position - result.inline_position(last_safe)).to_float()
+      {
         line_end = Some(reshaped);
 
         break;
@@ -561,6 +570,16 @@ mod tests {
   }
 
   #[test]
+  fn a_breakable_space_is_recognized_at_each_byte_of_its_scalar() {
+    let text = "あ\u{3000}い";
+    let start = "あ".len();
+    let end = "あ\u{3000}".len();
+    assert!(!is_breakable_space_at(text, start - 1));
+    assert!((start..end).all(|offset| is_breakable_space_at(text, offset)));
+    assert!(!is_breakable_space_at(text, end));
+  }
+
+  #[test]
   fn shape_line_latin_multi_line() {
     let text = "Line breaking test case.";
     let (_fonts, fixture) = Fixture::new(text);
@@ -703,7 +722,7 @@ mod tests {
           let rest = fixture.shape(start, text.len());
           let narrowing = result.snapped_width() - start_position - rest.snapped_width();
           let space = (available_space + narrowing).clamp_negative_to_zero();
-          let fitting = result.offset_at(start_position + space);
+          let fitting = result.offset_at(InlineLayoutUnit::from(start_position + space));
 
           assert_eq!(
             line.end,
@@ -801,5 +820,33 @@ mod tests {
       assert_eq!(next, expected, "next {text:?}");
       assert_eq!(previous, expected, "previous {text:?}");
     }
+  }
+
+  /// Line breaking keeps positions in 64-bit inline units past `LayoutUnit::MAX`.
+  #[test]
+  fn shape_line_past_layout_unit_max() {
+    let text = "a bbb ccc";
+    let (_fonts, fixture) = Fixture::new(text);
+    let break_iterator = iterator(text, LineBreakType::Normal);
+    let wide = Rc::new(ShapeResult::of_spaces(
+      fixture.font.primary_font().cloned(),
+      TextDirection::Ltr,
+      0..text.len(),
+      (0..2000)
+        .map(|_| (0, 20_000.0))
+        .chain([(2, 30.0), (6, 30.0)]),
+    ));
+    assert_eq!(
+      fixture
+        .shape_line(&wide, &break_iterator, 2, LayoutUnit::from_int(45))
+        .0,
+      5
+    );
+    assert_eq!(
+      fixture
+        .shape_line(&wide, &break_iterator, 2, LayoutUnit::from_int(70))
+        .0,
+      9
+    );
   }
 }

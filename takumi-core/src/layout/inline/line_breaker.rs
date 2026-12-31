@@ -27,7 +27,7 @@ use crate::{
     floats_utils::UnpositionedFloat,
     fragmentation_layout_input::FragmentationLayoutInput,
     layout_result::LayoutResult as BoxLayoutResult,
-    tree::BoxRef,
+    tree::{BoxFlags, BoxRef},
   },
   layout_unit::LayoutUnit,
   style::{BoxDecorationBreak, Direction as TextDirection, UnicodeBidi},
@@ -357,7 +357,10 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
   fn recalc_cloned_edges(&mut self) {
     let mut edges = ClonedEdges::default();
 
-    for item in self.items_data.open_tag_items(0..self.current.item_index) {
+    for item in self
+      .items_data
+      .open_tag_items_before(self.current.item_index)
+    {
       if !Self::clones_box_decorations(item) {
         continue;
       }
@@ -444,7 +447,12 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
   fn text_indent(&self) -> LayoutUnit {
     let block = &self.node.block.get().context;
     let text_indent = &block.style.misc_inherited1_data.text_indent;
-    let is_first_line = self.is_first_formatted_line
+    let is_first_line = (self.is_first_formatted_line
+      && !self
+        .node
+        .block
+        .flags
+        .contains(BoxFlags::TEXT_INDENT_CONTINUATION))
       || (self.previous_line_had_forced_break && text_indent.each_line);
 
     if is_first_line == text_indent.hanging || !text_indent.amount.may_be_nonzero() {
@@ -916,7 +924,12 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
 
     let was_auto_wrap = self.auto_wrap;
 
-    self.set_style(self.items_data.parent_style(item.index));
+    let parent = item
+      .parent_tag
+      .and_then(|open| self.items_data.items[open as usize].parent_tag);
+    self.set_style(parent.map_or(BreakTokenStyle::Block, |index| {
+      BreakTokenStyle::Item(index as usize)
+    }));
     self.move_to_next_of(item);
 
     // A break before a close tag moves after it, even when the tag is `nowrap`.

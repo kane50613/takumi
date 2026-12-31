@@ -10,11 +10,10 @@ use crate::{
     alignment::Alignment,
     constraint_space::{CacheSlot, ConstraintSpace},
     frame::LayoutFrame,
-    inline::{
-      FragmentItems, inline_layout_algorithm::InlineLayoutAlgorithm, inline_node::InlineNode,
-    },
+    inline::{FragmentItems, inline_layout_algorithm::PlacedLine},
     layout_result::{CellLine, CellPlacement, FragmentContent, LayoutResult, PlacedChild},
     logical_rect::{LogicalBoxStrut, LogicalSize},
+    relative_utils::compute_relative_offset,
     table::{
       columns::ColumnLocation,
       grid::{Grid, TablePart},
@@ -144,7 +143,25 @@ pub(super) fn lay_out_section(
 
     let block_size = result.size.block_size;
 
-    frame.place(node, token, Point::new(LayoutUnit::ZERO, offset), result);
+    let relative_offset = compute_relative_offset(
+      frame.tree.layout_box(node),
+      frame.space.direction,
+      Some(data.inline_size.to_float()),
+      frame
+        .style
+        .size
+        .height
+        .resolve(frame.space.percentage_resolution_block_size)
+        .map(LayoutUnit::to_float),
+    )
+    .map(LayoutUnit::from_float);
+    frame.place_moved(
+      node,
+      token,
+      Point::new(LayoutUnit::ZERO, offset),
+      relative_offset,
+      result,
+    );
     stack.push(is_collapsed, offset + block_size);
     fragment_end = stack.end;
     if data.structure.borders.is_collapsed && !LayoutFrame::is_child_at_block_end(token) {
@@ -377,6 +394,11 @@ fn place_cells(
 ) -> PlacedCells {
   let rows = &data.rows;
   let row = &rows.rows[row_index];
+  let row_block_basis = frame
+    .style
+    .size
+    .height
+    .resolve(frame.space.percentage_resolution_block_size);
   let mut placed = PlacedCells::default();
 
   let whole = !frame.is_resuming();
@@ -442,13 +464,21 @@ fn place_cells(
       }
       _ => None,
     };
-    let location = Point::new(x, LayoutUnit::ZERO);
+    let relative_offset = compute_relative_offset(
+      render_node,
+      frame.space.direction,
+      Some(data.inline_size.to_float()),
+      row_block_basis.map(LayoutUnit::to_float),
+    )
+    .map(LayoutUnit::from_float);
+    let location = Point::new(x, LayoutUnit::ZERO) + relative_offset;
     let (placement, measure) = if let Some((items, measure)) = line {
       (
         CellPlacement::Line(CellLine {
           node: cell.node,
           index,
           items,
+          relative_offset,
         }),
         measure,
       )
@@ -531,23 +561,22 @@ fn place_line(
     height - measure.block_size,
     measure.first_baseline,
   );
-  let line = InlineLayoutAlgorithm::measured_cell(
-    InlineNode::new(block),
-    &data,
-    width,
-    style.direction,
-    shift,
-  )?;
-  let mut layout = ComputedLayout::new(
-    Point::default(),
-    Size::new(size.inline_size.to_float(), 0.),
-    style.border,
-    padding.map(LayoutUnit::to_float),
-  );
+  data.items.plain()?;
+  let measured = data.line.get()?;
+  let (line_width, line_offset) =
+    measured.aligned_offset(block, data.base_direction, style.direction, width)?;
   let items = (frame.space.cache_slot == CacheSlot::Layout && block.has_own_inline_content())
-    .then(|| FragmentItems::from_lines(&data, &[line], block, layout));
-  layout.size.height = height.to_float();
-  let items = items.map(|items| Rc::new(items.in_content_box_of(layout)));
+    .then(|| {
+      let layout = ComputedLayout::new(
+        Point::default(),
+        Size::new(size.inline_size.to_float(), height.to_float()),
+        style.border,
+        padding.map(LayoutUnit::to_float),
+      );
+      let line = PlacedLine::of_measured(&data, measured, (line_offset, shift, line_width));
+      FragmentItems::of_single_line(&data, line, block, layout).map(Rc::new)
+    })
+    .flatten();
   Some((
     items,
     CellMeasure {
@@ -571,7 +600,10 @@ impl RowSlice {
     let (left, width) = self.grid.cell_inline(cell);
     let style = tree.layout_style(cell.node);
     ComputedLayout::new(
-      Point::new(left.to_float(), 0.),
+      Point::new(
+        (left + line.relative_offset.x).to_float(),
+        line.relative_offset.y.to_float(),
+      ),
       Size::new(width.to_float(), self.height.to_float()),
       style.border,
       style

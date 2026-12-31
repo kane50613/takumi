@@ -8,7 +8,7 @@
   },
   "workspaces": {
     ".": {
-      "entry": [".github/scripts/*.{cjs,mjs}"]
+      "entry": [".github/scripts/*.{cjs,mjs}", "scripts/vite-wasm.mjs"]
     },
     "docs": {
       "entry": [

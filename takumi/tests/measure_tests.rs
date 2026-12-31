@@ -2965,3 +2965,85 @@ fn table_cells_align_to_the_first_line_in_nested_flex_items() {
     assert_eq!(result.height, height, "{html}");
   }
 }
+
+#[test]
+fn text_indent_skips_anonymous_inline_runs_after_inflow_siblings() {
+  let run_x = |html: &str| -> Vec<(String, f32)> {
+    fn collect(node: &MeasuredNode, offset_x: f32, out: &mut Vec<(String, f32)>) {
+      let x = offset_x + node.transform[4];
+      for run in &node.runs {
+        out.push((run.text.clone(), x + run.x));
+      }
+      for child in &node.children {
+        collect(child, x, out);
+      }
+    }
+    let node = Node::from_html(html, FromHtmlOptions::default()).unwrap();
+    let measured = measure(node, Viewport::new((300, 200)));
+    let mut out = Vec::new();
+    collect(&measured, 0.0, &mut out);
+    out
+  };
+
+  let split = run_x(r#"<div style="text-indent:40px">first<div>mid</div>second</div>"#);
+  assert_eq!(split.len(), 3);
+  assert_close(split[0].1, 40.0);
+  assert_close(split[1].1, 40.0);
+  assert_close(split[2].1, 0.0);
+
+  let after_block = run_x(r#"<div style="text-indent:40px"><div>lead</div>after</div>"#);
+  assert_eq!(after_block.len(), 2);
+  assert_close(after_block[0].1, 40.0);
+  assert_close(after_block[1].1, 0.0);
+
+  let hanging = run_x(r#"<div style="text-indent:40px hanging">first<div>mid</div>second</div>"#);
+  assert_eq!(hanging.len(), 3);
+  assert_close(hanging[0].1, 0.0);
+  assert_close(hanging[1].1, 0.0);
+  assert_close(hanging[2].1, 40.0);
+}
+
+#[test]
+fn test_measure_column_flex_includes_table_captions_once() {
+  for sizing in ["height:90px", "flex:0 0 90px"] {
+    let html = format!(
+      r#"
+      <div style="display:flex;flex-direction:column;width:100px">
+        <table style="border-spacing:0;{sizing}">
+          <caption style="height:8px;margin:1px 0"></caption>
+          <tr><td style="height:1px;padding:0"></td></tr>
+        </table>
+      </div>
+    "#
+    );
+    let node = Node::from_html(&html, FromHtmlOptions::default()).unwrap();
+    let result = measure(node, create_test_viewport());
+
+    assert_close(result.height, 100.0);
+    assert!(has_descendant(&result, |child| child.height == 8.0));
+  }
+}
+
+#[test]
+fn test_measure_relative_table_parts_move_without_resizing_the_table() {
+  let html = r#"
+    <table style="border-spacing:0;height:20px">
+      <tbody style="position:relative;top:100%">
+        <tr style="position:relative;left:10px">
+          <td style="position:relative;top:5px;padding:0;vertical-align:top">
+            <div style="width:70px;height:8px"></div>
+          </td>
+        </tr>
+      </tbody>
+    </table>
+  "#;
+  let node = Node::from_html(html, FromHtmlOptions::default()).unwrap();
+  let result = measure(node, create_test_viewport());
+  assert_close(result.height, 20.0);
+  assert!(has_descendant(&result, |child| {
+    child.width == 70.0
+      && child.height == 8.0
+      && child.transform[4] == 10.0
+      && child.transform[5] == 25.0
+  }));
+}

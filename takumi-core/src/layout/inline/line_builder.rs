@@ -4,26 +4,33 @@
 //! the innermost inline box around it. Bidi orders the leaves, and a box covers the neighbouring
 //! leaves inside it, so nothing has to follow a box while its content moves.
 
-use std::{iter::successors, mem, ptr, rc::Rc};
+use std::{iter::successors, mem, ops::Range, ptr, rc::Rc};
 
 use smallvec::SmallVec;
 
 use super::{
-  inline_box_state::{InlineBoxState, LineSpan, PendingBox, computed_line_height_as_fixed},
+  inline_box_state::{
+    InlineBoxState, LineSpan, PendingBox, TextLineHeight, computed_line_height_as_fixed,
+  },
   inline_item::{InlineItem, InlineItemType, LayoutObject},
-  inline_item_result::{HyphenResult, InlineItemResult, LineBoxStrut, find_text_scale},
+  inline_item_result::{
+    HyphenResult, InlineItemResult, LayoutResult, LineBoxStrut, find_text_scale,
+  },
+  inline_item_text_index::InlineItemTextIndex,
   line_info::LineInfo,
-  line_item::{InlineBoxFragment, LineContent, LineText, PlacedItem},
   text_fit_scale::TextFitScale,
 };
 use crate::{
   context::BoxStyle,
   fonts::{
+    font::Font,
     font_height::{FontHeight, calculate_leading_space},
     shaping::shape_result::ShapeResult,
   },
   layout::{
     constraint_space::ConstraintSpace,
+    floats_utils::PositionedFloat,
+    layout_result::LayoutResult as BoxLayoutResult,
     logical_rect::{LogicalOffset, LogicalSize},
     tree::BoxRef,
   },
@@ -33,6 +40,135 @@ use crate::{
   },
   text::bidi_paragraph::BidiParagraph,
 };
+
+pub(crate) struct LineText<'a, 'c> {
+  pub(crate) item: Option<&'a InlineItem<'c>>,
+  pub(crate) object: Option<LayoutObject<'c>>,
+  pub(crate) shape_result: Option<Rc<ShapeResult>>,
+  pub(crate) text_fit_scale: Option<TextFitScale>,
+  pub(crate) range: Range<usize>,
+  pub(crate) generated: Option<Rc<str>>,
+  pub(crate) line_height: TextLineHeight,
+}
+
+impl LineText<'_, '_> {
+  pub(crate) fn slice<'t>(&'t self, paragraph: &'t str) -> &'t str {
+    &self.generated.as_deref().unwrap_or(paragraph)[self.range.clone()]
+  }
+  pub(crate) fn scale(&self) -> f32 {
+    self.text_fit_scale.as_ref().map_or(1.0, |fit| fit.scale)
+  }
+  pub(crate) fn font(&self, object: LayoutObject<'_>) -> Rc<Font> {
+    self
+      .text_fit_scale
+      .as_ref()
+      .and_then(|fit| fit.font.clone())
+      .unwrap_or_else(|| object.context().inline_font())
+  }
+}
+
+pub(crate) struct SpanBox<'c> {
+  pub(crate) node: BoxRef<'c>,
+  pub(crate) size: LogicalSize,
+  pub(crate) line_over_edge: LayoutUnit,
+  pub(crate) has_line_left_edge: bool,
+  pub(crate) has_line_right_edge: bool,
+  pub(crate) has_visible_start: bool,
+  pub(crate) is_opaque: bool,
+  pub(crate) descendants: usize,
+}
+
+pub(crate) enum LineEntryKind<'a, 'c> {
+  Text(LineText<'a, 'c>),
+  Atomic {
+    node: BoxRef<'c>,
+    layout_result: LayoutResult,
+  },
+  Block {
+    node: BoxRef<'c>,
+    layout_result: LayoutResult,
+    result: Rc<BoxLayoutResult>,
+  },
+  Float {
+    node: BoxRef<'c>,
+    positioned_float: PositionedFloat,
+  },
+  UnpositionedFloat {
+    node: BoxRef<'c>,
+    start: InlineItemTextIndex,
+  },
+  OutOfFlow {
+    node: BoxRef<'c>,
+    container_direction: TextDirection,
+  },
+  BidiControl,
+  Box(SpanBox<'c>),
+}
+
+pub(crate) struct LineEntry<'a, 'c> {
+  pub(crate) content: LineEntryKind<'a, 'c>,
+  pub(crate) offset: LogicalOffset,
+  pub(crate) inline_size: LayoutUnit,
+  pub(super) parent: Option<usize>,
+  pub(crate) bidi_level: u8,
+  pub(crate) is_hidden: bool,
+}
+
+impl<'a, 'c> LineEntry<'a, 'c> {
+  pub(crate) fn new(content: LineEntryKind<'a, 'c>) -> Self {
+    Self::at(LogicalOffset::default(), LayoutUnit::ZERO, content)
+  }
+  pub(crate) fn at(
+    offset: LogicalOffset,
+    inline_size: LayoutUnit,
+    content: LineEntryKind<'a, 'c>,
+  ) -> Self {
+    Self {
+      content,
+      offset,
+      inline_size,
+      parent: None,
+      bidi_level: 0,
+      is_hidden: false,
+    }
+  }
+  pub(crate) fn text(&self) -> Option<&LineText<'a, 'c>> {
+    match &self.content {
+      LineEntryKind::Text(text) => Some(text),
+      _ => None,
+    }
+  }
+  pub(crate) fn inline_box(&self) -> Option<&SpanBox<'c>> {
+    match &self.content {
+      LineEntryKind::Box(fragment) => Some(fragment),
+      _ => None,
+    }
+  }
+  pub(crate) fn is_in_flow(&self) -> bool {
+    match &self.content {
+      LineEntryKind::Text(text) => text.item.is_some(),
+      LineEntryKind::Atomic { .. } | LineEntryKind::Block { .. } => true,
+      LineEntryKind::Box(fragment) => fragment.descendants == 0,
+      _ => false,
+    }
+  }
+}
+
+pub(crate) fn apply_relative_positions(items: &mut [LineEntry<'_, '_>], space: &ConstraintSpace) {
+  for index in 0..items.len() {
+    let (node, descendants) = match &items[index].content {
+      LineEntryKind::Box(fragment) => (fragment.node, fragment.descendants),
+      LineEntryKind::Atomic { node, .. } | LineEntryKind::Float { node, .. } => (*node, 0),
+      _ => continue,
+    };
+    if node.context.style.base_data.position.is_relative() {
+      let offset = space.compute_relative_offset_for_inline(node);
+      for item in &mut items[index..=index + descendants] {
+        item.offset += offset;
+      }
+    }
+  }
+}
 
 /// One end of a box on a line.
 #[derive(Clone, Copy, Default)]
@@ -75,21 +211,13 @@ struct LineBox<'c> {
   leaves_to_place: usize,
 }
 
-/// A line whose items are in visual order, each box before its content.
-pub(crate) struct PlacedLine<'a, 'c> {
-  pub(crate) items: Vec<PlacedItem<'a, 'c>>,
-  pub(crate) inline_size: LayoutUnit,
-  pub(crate) has_out_of_flow: bool,
-  pub(crate) has_floats: bool,
-}
-
 pub(crate) struct LineBuilder<'s, 'a, 'c> {
   constraint_space: &'s ConstraintSpace,
   line_info: &'s LineInfo<'a, 'c>,
   /// The root of the line and the boxes that are open, which the next line goes on with.
   open: &'s mut Vec<InlineBoxState<'c>>,
   scales_line_height: bool,
-  leaves: Vec<PlacedItem<'a, 'c>>,
+  leaves: Vec<LineEntry<'a, 'c>>,
   boxes: Vec<LineBox<'c>>,
   /// Set once a block gives the line its height.
   has_block_in_inline: bool,
@@ -118,7 +246,10 @@ impl<'s, 'a, 'c> LineBuilder<'s, 'a, 'c> {
 
   /// Opens the boxes that are open before `end_item_index`.
   pub(crate) fn open_boxes_before(mut self, end_item_index: usize) {
-    let items = self.line_info.items_data.open_tag_items(0..end_item_index);
+    let items = self
+      .line_info
+      .items_data
+      .open_tag_items_before(end_item_index);
     let count = items.len();
 
     for (index, item) in items.into_iter().enumerate() {
@@ -138,7 +269,10 @@ impl<'s, 'a, 'c> LineBuilder<'s, 'a, 'c> {
   }
 
   /// Places the line's items, the first of them at `position`.
-  pub(crate) fn place(mut self, position: LayoutUnit) -> PlacedLine<'a, 'c> {
+  pub(crate) fn place(
+    mut self,
+    position: LayoutUnit,
+  ) -> (Vec<LineEntry<'a, 'c>>, LayoutUnit, bool, bool) {
     for (index, item_result) in self.line_info.results.iter().enumerate() {
       self.place_result(index, item_result);
     }
@@ -150,14 +284,14 @@ impl<'s, 'a, 'c> LineBuilder<'s, 'a, 'c> {
       self.end_box(index);
     }
 
-    let has = |wanted: fn(&LineContent<'a, 'c>) -> bool| {
+    let has = |wanted: fn(&LineEntryKind<'a, 'c>) -> bool| {
       self.leaves.iter().any(|leaf| wanted(&leaf.content))
     };
-    let has_out_of_flow = has(|content| matches!(content, LineContent::OutOfFlow { .. }));
+    let has_out_of_flow = has(|content| matches!(content, LineEntryKind::OutOfFlow { .. }));
     let has_floats = has(|content| {
       matches!(
         content,
-        LineContent::Float { .. } | LineContent::UnpositionedFloat { .. }
+        LineEntryKind::Float { .. } | LineEntryKind::UnpositionedFloat { .. }
       )
     });
 
@@ -172,12 +306,7 @@ impl<'s, 'a, 'c> LineBuilder<'s, 'a, 'c> {
       self.line_info.is_block_in_inline,
     );
 
-    PlacedLine {
-      items,
-      inline_size,
-      has_out_of_flow,
-      has_floats,
-    }
+    (items, inline_size, has_out_of_flow, has_floats)
   }
 
   fn position(&self) -> LineSpan {
@@ -305,10 +434,10 @@ impl<'s, 'a, 'c> LineBuilder<'s, 'a, 'c> {
     self.open.pop();
   }
 
-  fn add_leaf(&mut self, leaf: PlacedItem<'a, 'c>, bidi_level: u8) {
+  fn add_leaf(&mut self, leaf: LineEntry<'a, 'c>, bidi_level: u8) {
     let parent = self.current().line_box;
 
-    self.leaves.push(PlacedItem {
+    self.leaves.push(LineEntry {
       parent,
       bidi_level,
       ..leaf
@@ -332,7 +461,7 @@ impl<'s, 'a, 'c> LineBuilder<'s, 'a, 'c> {
       Some((shape_result, text)) => {
         let range = shape_result.range.clone();
 
-        (Some(shape_result), range, Some(text))
+        (Some(shape_result), range, Some(Rc::from(text)))
       }
       None => (
         item_result.shape_result.clone(),
@@ -341,10 +470,10 @@ impl<'s, 'a, 'c> LineBuilder<'s, 'a, 'c> {
       ),
     };
     let state = self.current();
-    let leaf = PlacedItem {
-      offset: LogicalOffset::new(LayoutUnit::ZERO, state.text_top),
+    let leaf = LineEntry::at(
+      LogicalOffset::new(LayoutUnit::ZERO, state.text_top),
       inline_size,
-      ..PlacedItem::new(LineContent::Text(LineText {
+      LineEntryKind::Text(LineText {
         item: Some(item),
         object: item.layout_object,
         shape_result,
@@ -352,8 +481,8 @@ impl<'s, 'a, 'c> LineBuilder<'s, 'a, 'c> {
         range,
         generated,
         line_height: state.text_line_height(),
-      }))
-    };
+      }),
+    );
 
     self.add_leaf(leaf, bidi_level);
   }
@@ -398,7 +527,7 @@ impl<'s, 'a, 'c> LineBuilder<'s, 'a, 'c> {
           };
 
           self.add_leaf(
-            PlacedItem::new(LineContent::OutOfFlow {
+            LineEntry::new(LineEntryKind::OutOfFlow {
               node: object.node(),
               container_direction,
             }),
@@ -408,7 +537,10 @@ impl<'s, 'a, 'c> LineBuilder<'s, 'a, 'c> {
       }
       InlineItemType::Floating => self.place_float(item, item_result),
       InlineItemType::BidiControl => {
-        self.add_leaf(PlacedItem::new(LineContent::BidiControl), item.bidi_level());
+        self.add_leaf(
+          LineEntry::new(LineEntryKind::BidiControl),
+          item.bidi_level(),
+        );
       }
     }
   }
@@ -478,17 +610,17 @@ impl<'s, 'a, 'c> LineBuilder<'s, 'a, 'c> {
 
       self.open[index].metrics.unite(&metrics);
       self.add_leaf(
-        PlacedItem {
-          offset: LogicalOffset::new(
+        LineEntry::at(
+          LogicalOffset::new(
             margins.inline_start + item_result.spacing_before,
             margins.line_over - metrics.ascent,
           ),
-          inline_size: item_result.inline_size,
-          ..PlacedItem::new(LineContent::AtomicInline {
+          item_result.inline_size,
+          LineEntryKind::Atomic {
             node: object.node(),
             layout_result,
-          })
-        },
+          },
+        ),
         item.bidi_level(),
       );
     }
@@ -527,9 +659,9 @@ impl<'s, 'a, 'c> LineBuilder<'s, 'a, 'c> {
     }
 
     self.add_leaf(
-      PlacedItem {
+      LineEntry {
         inline_size: item_result.inline_size,
-        ..PlacedItem::new(LineContent::BlockInInline {
+        ..LineEntry::new(LineEntryKind::Block {
           node: object.node(),
           layout_result,
           result,
@@ -545,17 +677,17 @@ impl<'s, 'a, 'c> LineBuilder<'s, 'a, 'c> {
     };
     let content = match &item_result.positioned_float {
       Some(positioned_float) if positioned_float.is_pushed_to_next_page() => return,
-      Some(positioned_float) => LineContent::Float {
+      Some(positioned_float) => LineEntryKind::Float {
         node,
         positioned_float: positioned_float.clone(),
       },
-      None => LineContent::UnpositionedFloat {
+      None => LineEntryKind::UnpositionedFloat {
         node,
         start: item_result.start(),
       },
     };
 
-    self.add_leaf(PlacedItem::new(content), item.bidi_level());
+    self.add_leaf(LineEntry::new(content), item.bidi_level());
   }
 
   /// Ends the box at `index` on this line: fixes its edges, and aligns it in its parent.
@@ -615,11 +747,11 @@ impl<'s, 'a, 'c> LineBuilder<'s, 'a, 'c> {
     };
     let inline_size = left.size + right.size;
 
-    self.leaves.push(PlacedItem {
+    self.leaves.push(LineEntry {
       offset: LogicalOffset::new(left.margin, line_box.block_offset),
       inline_size,
       parent: line_box.parent,
-      ..PlacedItem::new(LineContent::InlineBox(InlineBoxFragment {
+      ..LineEntry::new(LineEntryKind::Box(SpanBox {
         node: line_box.node,
         size: LogicalSize::new(
           (inline_size - left.margin - right.margin).clamp_negative_to_zero(),
@@ -816,7 +948,7 @@ fn is_top_or_bottom(vertical_align: &VerticalAlign) -> bool {
 }
 
 /// Puts leaves in visual order. A box without content goes with what follows it.
-fn reorder(leaves: &mut Vec<PlacedItem<'_, '_>>, base_direction: TextDirection) {
+fn reorder(leaves: &mut Vec<LineEntry<'_, '_>>, base_direction: TextDirection) {
   let mut last_level = base_direction.bidi_level();
   let mut levels: Vec<u8> = leaves
     .iter()
@@ -849,11 +981,11 @@ fn enclosing(boxes: &[LineBox<'_>], innermost: Option<usize>) -> impl Iterator<I
 /// Places leaves in visual order one after another from `position`, and opens and closes the boxes
 /// around them. Returns the items and where the line ends.
 fn place_along_line<'a, 'c>(
-  mut leaves: Vec<PlacedItem<'a, 'c>>,
+  mut leaves: Vec<LineEntry<'a, 'c>>,
   mut boxes: Vec<LineBox<'c>>,
   mut position: LayoutUnit,
   is_block_in_inline: bool,
-) -> (Vec<PlacedItem<'a, 'c>>, LayoutUnit) {
+) -> (Vec<LineEntry<'a, 'c>>, LayoutUnit) {
   if boxes.is_empty() {
     for leaf in &mut leaves {
       leaf.offset.inline_offset += position;
@@ -909,9 +1041,9 @@ fn place_along_line<'a, 'c>(
       };
 
       open.push((index, items.len()));
-      items.push(PlacedItem {
+      items.push(LineEntry {
         offset: LogicalOffset::new(position + left.margin, line_box.block_offset),
-        ..PlacedItem::new(LineContent::InlineBox(InlineBoxFragment {
+        ..LineEntry::new(LineEntryKind::Box(SpanBox {
           node: line_box.node,
           size: LogicalSize::new(LayoutUnit::ZERO, line_box.block_size),
           line_over_edge: if is_first {
@@ -947,7 +1079,7 @@ fn place_along_line<'a, 'c>(
 
 /// Ends the part of `line_box` that starts at `item`, and returns where the line goes on.
 fn close_fragment(
-  items: &mut [PlacedItem<'_, '_>],
+  items: &mut [LineEntry<'_, '_>],
   item: usize,
   line_box: &LineBox<'_>,
   position: LayoutUnit,
@@ -961,7 +1093,7 @@ fn close_fragment(
   let descendants = items.len() - item - 1;
   let start = items[item].offset.inline_offset;
 
-  if let LineContent::InlineBox(fragment) = &mut items[item].content {
+  if let LineEntryKind::Box(fragment) = &mut items[item].content {
     fragment.size.inline_size =
       (position + right.size - right.margin - start).clamp_negative_to_zero();
     fragment.has_line_right_edge = right.is_present;
@@ -981,7 +1113,7 @@ mod tests {
       inline::{
         inline_node::InlineNode,
         line_breaker::{LineBreaker, LineBreakerMode},
-        line_item::{LineContent, apply_relative_positions},
+        line_builder::{LineEntryKind, apply_relative_positions},
         testing::{TestAtomicInline, render_tree, span},
       },
       node::Node,
@@ -1014,7 +1146,7 @@ mod tests {
     let mut open = Vec::new();
     let mut items = LineBuilder::new(&space, &line_info, &mut open, false)
       .place(LayoutUnit::ZERO)
-      .items;
+      .0;
     let metrics = open[0].metrics;
 
     apply_relative_positions(&mut items, &space);
@@ -1023,7 +1155,7 @@ mod tests {
       .iter()
       .map(|item| {
         let label = match &item.content {
-          LineContent::InlineBox(fragment) => format!(
+          LineEntryKind::Box(fragment) => format!(
             "box{}{}",
             if fragment.has_line_left_edge { "[" } else { "" },
             if fragment.has_line_right_edge {
@@ -1032,10 +1164,10 @@ mod tests {
               ""
             },
           ),
-          LineContent::AtomicInline { .. } => "atomic".to_owned(),
-          LineContent::BlockInInline { .. } => "block".to_owned(),
-          LineContent::Float { .. } => "float".to_owned(),
-          LineContent::Text(text) => format!("{:?}", text.slice(&data.text_content)),
+          LineEntryKind::Atomic { .. } => "atomic".to_owned(),
+          LineEntryKind::Block { .. } => "block".to_owned(),
+          LineEntryKind::Float { .. } => "float".to_owned(),
+          LineEntryKind::Text(text) => format!("{:?}", text.slice(&data.text_content)),
           _ => "other".to_owned(),
         };
         let inline_size = item

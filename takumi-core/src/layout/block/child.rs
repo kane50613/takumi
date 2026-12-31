@@ -14,7 +14,7 @@ use crate::{
     floats_utils::{Clear, adjust_to_clearance},
     fragmentation_layout_input::ChildBreakToken,
     frame::LayoutFrame,
-    inline::inline_layout_algorithm::LineBoxFragment,
+    inline::inline_layout_algorithm::PlacedLine,
     layout_result::{LayoutResult, LayoutStatus},
     layout_style::LayoutStyle,
     length_utils::{LengthResolver, margins_for, resolve_inline_auto_margins},
@@ -568,26 +568,25 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
     match (child, line) {
       (InflowChild::Block(node), _) => self.place_block_child(node, &data, &result, offset, end),
       (InflowChild::Line(inline_child), Some(mut line)) => {
-        // Where the line box sits in the block formatting context, which `offset` places, and its
-        // out-of-flow boxes with it.
-        line.static_bfc_block_offset = child_offset.unwrap_or(own_offset);
-        self.place_list_marker_beside_line(inline_child, &mut line, &mut offset.block_offset);
-
+        let static_bfc = child_offset.unwrap_or(own_offset);
+        let has_line_box = result.line_box_bfc_block_offset.is_some();
+        self.place_list_marker_beside_line(
+          inline_child,
+          line.metrics.ascent,
+          has_line_box,
+          &mut offset.block_offset,
+        );
         let baseline = line.baseline().filter(|_| !line.is_empty_line_box);
-
         self.add_baselines(offset.block_offset, baseline, baseline);
-        // The line moves from the block formatting context into the content box.
-        line.move_by(BfcOffset::new(
-          -data.bfc_offset.line_offset,
-          offset.block_offset - line.static_bfc_block_offset - self.border_padding.block_start,
-        ));
-        inline_child.break_token = line.break_token.take();
+        let content_top = offset.block_offset - self.border_padding.block_start;
+        let delta = BfcOffset::new(-data.bfc_offset.line_offset, content_top - static_bfc);
+        line.place_in_content(content_top, has_line_box, delta);
+        inline_child.break_token = inline_child.context.next_break_token.take();
         #[cfg(feature = "fragmentation")]
         self.add_line(&line, &inline_child.break_token, offset.block_offset);
         inline_child.lines.push(line);
         self.move_past(&data, &result, offset.block_offset, end)
       }
-      // An inline child lays out a line, so this only skips one that did not.
       (InflowChild::Line(_), None) => {
         debug_assert!(false, "an inline child laid out no line");
         Ok(())
@@ -595,19 +594,17 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
     }
   }
 
-  /// Blink's `LayoutInflow`: a block child, or the next line of the inline content.
   fn lay_out_inflow<'a>(
     &mut self,
     child: &mut InflowChild<'_, 'a, 'r>,
     data: &ChildData<'_, 'r>,
     space: &ConstraintSpace,
-  ) -> (Rc<LayoutResult>, Option<LineBoxFragment<'a, 'r>>) {
+  ) -> (Rc<LayoutResult>, Option<PlacedLine<'a, 'r>>) {
     match child {
       InflowChild::Block(node) => (self.frame.lay_out_child(*node, space, data.token), None),
       InflowChild::Line(inline_child) => {
-        let line = inline_child.lay_out_line(space, &mut self.atomic_inline());
-
-        (Rc::new(line.layout_result(space)), Some(line))
+        let (result, line) = inline_child.lay_out_line(space, &mut self.atomic_inline());
+        (Rc::new(result), Some(line))
       }
     }
   }
@@ -657,8 +654,8 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
     let relative_offset = compute_relative_offset(
       self.frame.tree.layout_box(child),
       direction,
-      self.available_size.inline_size.map(LayoutUnit::to_float),
-      self.available_size.block_size.map(LayoutUnit::to_float),
+      self.percentage_size.inline_size.map(LayoutUnit::to_float),
+      self.percentage_size.block_size.map(LayoutUnit::to_float),
     )
     .map(LayoutUnit::from_float);
 

@@ -11,7 +11,7 @@ use crate::{
     early_break::EarlyBreak,
     fragmentation_layout_input::ChildBreakToken,
     fragmentation_utils::{adjust_margins_for_fragmentation, is_break_inside},
-    inline::{inline_break_token::InlineBreakToken, inline_layout_algorithm::LineBoxFragment},
+    inline::{inline_break_token::InlineBreakToken, inline_layout_algorithm::PlacedLine},
     layout_result::{LayoutResult, LayoutStatus},
     logical_rect::LogicalBoxStrut,
     margin_strut::MarginStrut,
@@ -122,7 +122,7 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
   /// What Blink's `FragmentBuilder::PropagateFromFragment` reads off a line.
   pub(super) fn add_line(
     &mut self,
-    line: &LineBoxFragment<'_, 'r>,
+    line: &PlacedLine<'_, 'r>,
     break_token: &Option<InlineBreakToken>,
     block_offset: LayoutUnit,
   ) {
@@ -202,7 +202,7 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
     &mut self,
     data: &ChildData<'_, 'r>,
     result: &LayoutResult,
-    line: Option<&LineBoxFragment<'_, 'r>>,
+    line: Option<&PlacedLine<'_, 'r>>,
     bfc_block_offset: Option<LayoutUnit>,
   ) -> Result<bool, LayoutStatus> {
     let Some(bfc_block_offset) = bfc_block_offset else {
@@ -220,7 +220,7 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
         || line_offset.is_some_and(|line_offset| line_offset > bfc_block_offset));
     // A line holding a block-in-inline breaks as the block does.
     let result = line
-      .and_then(LineBoxFragment::block_in_inline)
+      .and_then(PlacedLine::block_in_inline)
       .map_or(result, |(_, block_in_inline)| block_in_inline);
 
     self.breaks_before(

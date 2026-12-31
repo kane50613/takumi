@@ -241,19 +241,18 @@ fn collect_uncovered(
 
 /// Each glyph's bytes in `run_text`, `None` when the clusters do not line up.
 fn cluster_spans(shaped: &TextFragment<'_>, run_text: &str) -> Option<Vec<Range<usize>>> {
-  run_cluster_spans(shaped.clusters(), shaped.text_range.start, run_text)
+  run_cluster_spans(shaped.clusters(), run_text)
 }
 
-/// `clusters` rebased onto `run_text`, or `None` when one falls inside a character.
+/// `clusters` clamped to `run_text`, or `None` when one falls inside a character.
 fn run_cluster_spans(
   clusters: impl Iterator<Item = Range<usize>>,
-  base: usize,
   run_text: &str,
 ) -> Option<Vec<Range<usize>>> {
   let spans: Vec<Range<usize>> = clusters
     .map(|range| {
-      let start = range.start.saturating_sub(base).min(run_text.len());
-      let end = range.end.saturating_sub(base).min(run_text.len());
+      let start = range.start.min(run_text.len());
+      let end = range.end.min(run_text.len());
 
       if start <= end { start..end } else { 0..0 }
     })
@@ -510,21 +509,18 @@ mod tests {
   #[test]
   fn clusters_inside_a_character_do_not_line_up() {
     let run_text = "يحب الناس القهوة";
-    let skewed = [26..28, 24..26, 22..24, 21..22, 49..51];
+    let skewed = [5..7, 3..5, 1..3, 0..1, 28..30];
 
-    assert_eq!(
-      run_cluster_spans(skewed.iter().cloned(), 21, run_text),
-      None
-    );
+    assert_eq!(run_cluster_spans(skewed.iter().cloned(), run_text), None);
   }
 
   #[test]
-  fn clusters_on_character_boundaries_are_rebased() {
+  fn clusters_on_character_boundaries_line_up() {
     let run_text = "الو";
-    let clusters = [25..27, 23..25, 21..23];
+    let clusters = [4..6, 2..4, 0..2];
 
     assert_eq!(
-      run_cluster_spans(clusters.iter().cloned(), 21, run_text),
+      run_cluster_spans(clusters.iter().cloned(), run_text),
       Some(vec![4..6, 2..4, 0..2])
     );
   }
