@@ -682,6 +682,8 @@ mod tests {
       ("45deg", Angle::new(45.0)),
       ("200grad", Angle::new(180.0)),
       ("0.5turn", Angle::new(180.0)),
+      ("90DEG", Angle::new(90.0)),
+      ("0.5Turn", Angle::new(180.0)),
       ("90", Angle::new(90.0)),
     ] {
       assert_eq!(Angle::from_css_str(input), Ok(expected), "input: {input}");
