@@ -7,6 +7,7 @@ use std::{
   rc::Rc,
 };
 
+use harfrust::Buffer;
 use rustc_hash::{FxHashMap, FxHasher};
 
 use super::shape_result::ShapeResult;
@@ -45,6 +46,8 @@ type Bucket = Vec<(ShapeCacheKey, Rc<ShapeResult>)>;
 /// it on the list's primary font, which a result here would hold back.
 #[derive(Default)]
 pub(crate) struct ShapeCache {
+  /// All fonts of a render reuse one buffer. Each run resets it before filling it.
+  pub(crate) buffer: Rc<RefCell<Buffer>>,
   /// The results by a digest of their key, each bucket searched by equality, as the description
   /// holds floats.
   entries: RefCell<FxHashMap<u64, Bucket>>,

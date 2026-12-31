@@ -5,7 +5,7 @@
 mod cff;
 mod outline;
 
-use std::{borrow::Cow, collections::hash_map::Entry};
+use std::{borrow::Cow, collections::hash_map::Entry, num::NonZeroU16};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use skrifa::{
@@ -20,9 +20,13 @@ use skrifa::{
   },
 };
 
+/// Direct table size for low glyph IDs (covers ASCII and Latin without hashing).
+const DIRECT_GIDS: usize = 256;
+
 /// The glyphs a subset keeps, `.notdef` first.
 #[derive(Debug)]
 pub(crate) struct GlyphRemapper {
+  direct: [Option<NonZeroU16>; DIRECT_GIDS],
   new_ids: FxHashMap<u16, u16>,
   old_ids: Vec<u16>,
 }
@@ -30,7 +34,8 @@ pub(crate) struct GlyphRemapper {
 impl GlyphRemapper {
   pub(crate) fn new() -> Self {
     Self {
-      new_ids: FxHashMap::from_iter([(0, 0)]),
+      direct: [None; DIRECT_GIDS],
+      new_ids: FxHashMap::default(),
       old_ids: vec![0],
     }
   }
@@ -39,7 +44,14 @@ impl GlyphRemapper {
     u16::try_from(self.old_ids.len()).unwrap_or(u16::MAX)
   }
 
+  #[inline]
   pub(crate) fn get(&self, old: u16) -> Option<u16> {
+    if old == 0 {
+      return Some(0);
+    }
+    if let Some(&cid) = self.direct.get(usize::from(old)) {
+      return cid.map(NonZeroU16::get);
+    }
     self.new_ids.get(&old).copied()
   }
 
@@ -49,7 +61,11 @@ impl GlyphRemapper {
     }
 
     let new = self.duplicate(old);
-    self.new_ids.insert(old, new);
+    if let Some(slot) = self.direct.get_mut(usize::from(old)) {
+      *slot = NonZeroU16::new(new);
+    } else {
+      self.new_ids.insert(old, new);
+    }
 
     new
   }

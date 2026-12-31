@@ -190,6 +190,40 @@ impl LineItem {
 }
 
 impl PaintedInline<'_> {
+  /// Paints what the box paints of the content on lines `keep` accepts, the box at `origin`.
+  pub fn paint_filtered(
+    &self,
+    origin: Point<f32>,
+    keep: impl Fn(LineItem) -> bool,
+    device: &mut dyn GlyphDevice,
+  ) {
+    let frame = self.frame(origin);
+
+    if self.backgrounds.is_empty()
+      && let Some(run) = self
+        .items
+        .single_run(self.node, self.layer, self.layout.location)
+    {
+      if LineItem::of_run(&run, self.layout).is_none_or(&keep) && run.style.parent.is_visible() {
+        let cache = self.node.context.resources.cache();
+        let painted = [PaintedRun {
+          run: &run,
+          decorations: run.decorations(
+            cache,
+            frame.layout,
+            frame.translation(),
+            device.transform(),
+          ),
+        }];
+
+        InlineLines::paint_runs(&painted, frame, device);
+      }
+      return;
+    }
+
+    self.lines(keep).paint(frame, device);
+  }
+
   /// Every run of the block, whichever layer paints it.
   pub(super) fn all_lines(&self) -> InlineLines<'_> {
     self.lines_of(self.items.runs(self.node, self.layout.location), |_| true)

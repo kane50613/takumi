@@ -18,6 +18,16 @@ const config: UserConfig = defineConfig({
     neverBundle: ["#backend", "react"],
   },
   format: ["esm", "cjs"],
+  inputOptions: (options, format) => ({
+    ...options,
+    transform: {
+      ...options.transform,
+      define: {
+        ...options.transform?.define,
+        __TAKUMI_COMMONJS__: JSON.stringify(format === "cjs"),
+      },
+    },
+  }),
   // `require("takumi-js/wasm")` keeps the names it re-exports beside its default.
   cjsDefault: false,
   dts: true,

@@ -555,7 +555,7 @@ checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 [[package]]
 name = "font-types"
 version = "0.12.7"
-source = "git+https://github.com/kane50613/fontations?rev=d493ee3fdfbe7704892c65c8452f826cc57fd44d#d493ee3fdfbe7704892c65c8452f826cc57fd44d"
+source = "git+https://github.com/kane50613/fontations?rev=6457830f0272c199689521f3fa199822325cae1e#6457830f0272c199689521f3fa199822325cae1e"
 dependencies = [
  "bytemuck",
 ]
@@ -682,7 +682,7 @@ dependencies = [
 [[package]]
 name = "harfrust"
 version = "0.16.2"
-source = "git+https://github.com/kane50613/harfrust?rev=83979c4868ff8de0057b4de182b8c0ff2ef396c6#83979c4868ff8de0057b4de182b8c0ff2ef396c6"
+source = "git+https://github.com/kane50613/harfrust?rev=fdc2df42f1c8d62c6caf194481464e4071d7c911#fdc2df42f1c8d62c6caf194481464e4071d7c911"
 dependencies = [
  "bitflags",
  "bytemuck",
@@ -1305,7 +1305,7 @@ dependencies = [
 [[package]]
 name = "read-fonts"
 version = "0.47.0"
-source = "git+https://github.com/kane50613/fontations?rev=d493ee3fdfbe7704892c65c8452f826cc57fd44d#d493ee3fdfbe7704892c65c8452f826cc57fd44d"
+source = "git+https://github.com/kane50613/fontations?rev=6457830f0272c199689521f3fa199822325cae1e#6457830f0272c199689521f3fa199822325cae1e"
 dependencies = [
  "bytemuck",
  "foldhash",
@@ -1525,7 +1525,7 @@ checksum = "54b968a05db2b6e4775083dace666558c5ebb5fce602385006c48dfe8d68454e"
 [[package]]
 name = "skrifa"
 version = "0.50.0"
-source = "git+https://github.com/kane50613/fontations?rev=d493ee3fdfbe7704892c65c8452f826cc57fd44d#d493ee3fdfbe7704892c65c8452f826cc57fd44d"
+source = "git+https://github.com/kane50613/fontations?rev=6457830f0272c199689521f3fa199822325cae1e#6457830f0272c199689521f3fa199822325cae1e"
 dependencies = [
  "bytemuck",
  "once_cell",

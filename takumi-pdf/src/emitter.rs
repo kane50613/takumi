@@ -351,13 +351,15 @@ impl Emitter<'_> {
     frame: BoxFrame,
     surface: &mut Surface,
   ) {
-    let frame = painted.frame(frame.origin);
-    let y = frame.origin.y;
+    let y = painted.frame(frame.origin).origin.y;
     let window = self.window;
-    let lines = painted.lines(|item| window.shows_line_item(item.below(y)));
     let mut device = self.device(surface).with_content(node);
 
-    lines.paint(frame, &mut device);
+    painted.paint_filtered(
+      frame.origin,
+      |item| window.shows_line_item(item.below(y)),
+      &mut device,
+    );
   }
 
   /// Opens the marked-content region for a box or a decorative image.

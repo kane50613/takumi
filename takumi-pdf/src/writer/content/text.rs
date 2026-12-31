@@ -163,15 +163,15 @@ impl StreamState {
     glyphs: &[Mapped],
     text: &str,
   ) {
-    let name = self.rd_builder.register(Resource::Font, reference);
-    if self.written.font != Some((name, size)) {
+    if self.written.font != Some((reference, size)) {
+      let name = self.rd_builder.register(Resource::Font, reference);
       self.content.set_font(name.to_pdf_name(), size);
-      self.written.font = Some((name, size));
+      self.written.font = Some((reference, size));
     }
     self
       .content
       .set_text_matrix([1.0, 0.0, 0.0, -1.0, position.x, position.y]);
-    let fallback = font.postscript_name() == Some("LastResort");
+    let fallback = font.is_last_resort();
     for item in glyphs {
       let g = item.glyph;
       if g.id == GlyphId::new(0) || fallback {
@@ -191,6 +191,7 @@ impl StreamState {
       return;
     }
     // In thousandths of an em, as `TJ` counts.
+    let upem = font.units_per_em();
     let mut adjustment = 0.0;
     let mut positioned = self.content.show_positioned();
     let mut items = positioned.items();
@@ -208,7 +209,7 @@ impl StreamState {
         adjustment -= step;
       }
       item.code.encode_into(encoded);
-      adjustment -= item.width / font.units_per_em() * PDF_UNITS_PER_EM;
+      adjustment -= item.width / upem * PDF_UNITS_PER_EM;
       adjustment -= offset;
     }
     if !encoded.is_empty() {

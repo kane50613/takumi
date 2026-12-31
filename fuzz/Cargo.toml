@@ -70,18 +70,18 @@ bench = false
 # Fuzz what ships: the same forks the root workspace patches in. Keep in sync with ../Cargo.toml.
 [patch.crates-io.skrifa]
 git = "https://github.com/kane50613/fontations"
-rev = "d493ee3fdfbe7704892c65c8452f826cc57fd44d"
+rev = "6457830f0272c199689521f3fa199822325cae1e"
 
 [patch.crates-io.read-fonts]
 git = "https://github.com/kane50613/fontations"
-rev = "d493ee3fdfbe7704892c65c8452f826cc57fd44d"
+rev = "6457830f0272c199689521f3fa199822325cae1e"
 
 [patch.crates-io.font-types]
 git = "https://github.com/kane50613/fontations"
-rev = "d493ee3fdfbe7704892c65c8452f826cc57fd44d"
+rev = "6457830f0272c199689521f3fa199822325cae1e"
 
 # The fork gates the AAT tables (`morx`, `mort`, `kerx`, `ankr`, `trak`) behind `aat`
 # and synthesized legacy Arabic lookups behind `arabic_fallback`, both off in takumi.
 [patch.crates-io.harfrust]
 git = "https://github.com/kane50613/harfrust"
-rev = "83979c4868ff8de0057b4de182b8c0ff2ef396c6"
+rev = "fdc2df42f1c8d62c6caf194481464e4071d7c911"

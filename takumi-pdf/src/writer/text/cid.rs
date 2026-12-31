@@ -69,6 +69,51 @@ pub(crate) fn write_cmap_entry<G: pdf_writer::types::GlyphId>(
   }
 }
 
+/// Inline UTF-8 text for ToUnicode entries, avoiding a heap dereference per glyph.
+enum CmapEntry {
+  Empty,
+  Inline { len: u8, bytes: [u8; 15] },
+  Heap(Box<str>),
+}
+
+impl CmapEntry {
+  fn from_str(text: &str) -> Self {
+    let raw = text.as_bytes();
+    if raw.len() <= 15 {
+      let mut bytes = [0u8; 15];
+      bytes[..raw.len()].copy_from_slice(raw);
+      Self::Inline {
+        len: raw.len() as u8,
+        bytes,
+      }
+    } else {
+      Self::Heap(text.into())
+    }
+  }
+
+  #[inline]
+  fn is_set(&self) -> bool {
+    !matches!(self, Self::Empty)
+  }
+
+  #[inline]
+  fn eq_str(&self, text: &str) -> bool {
+    match self {
+      Self::Empty => false,
+      Self::Inline { len, bytes } => &bytes[..usize::from(*len)] == text.as_bytes(),
+      Self::Heap(s) => s.as_ref() == text,
+    }
+  }
+
+  fn as_str(&self) -> Option<&str> {
+    match self {
+      Self::Empty => None,
+      Self::Inline { len, bytes } => std::str::from_utf8(&bytes[..usize::from(*len)]).ok(),
+      Self::Heap(s) => Some(s.as_ref()),
+    }
+  }
+}
+
 /// A CID-keyed font.
 pub(crate) struct CIDFont {
   /// The _actual_ underlying OTF font of the CID-keyed font.
@@ -81,7 +126,7 @@ pub(crate) struct CIDFont {
   /// 9.7.4.2 for more information on how glyphs are indexed in a CID-keyed font.
   glyph_remapper: GlyphRemapper,
   /// A mapping from CIDs to their string in the original text, indexed directly by CID.
-  cmap_entries: Vec<Option<String>>,
+  cmap_entries: Vec<CmapEntry>,
   /// The widths of the glyphs, _indexed by their CID_.
   widths: Vec<f32>,
   /// The further CIDs of a glyph, by the glyph and the text each reads as.
@@ -161,7 +206,7 @@ impl CIDFont {
     self.add_width(cid, glyph_id);
 
     self.aliases.insert((old, text.to_string()), cid);
-    self.set_codepoints(cid, text.to_string());
+    self.set_codepoints(cid, text);
 
     Some(cid)
   }
@@ -171,27 +216,26 @@ impl CIDFont {
     self
       .cmap_entries
       .get(cid as usize)
-      .and_then(|entry| entry.as_ref())
-      .map(|s| s.as_str())
+      .and_then(CmapEntry::as_str)
   }
 
   #[inline]
   pub(super) fn map(&mut self, cid: Cid, text: &str) -> (super::PDFGlyph, bool) {
-    let actual = match self.get_codepoints(cid) {
-      Some(read) => read != text,
-      None => {
-        self.set_codepoints(cid, text.to_owned());
+    let actual = match self.cmap_entries.get(cid as usize) {
+      Some(entry) if entry.is_set() => !entry.eq_str(text),
+      _ => {
+        self.set_codepoints(cid, text);
         false
       }
     };
     (super::PDFGlyph::Cid(cid), actual)
   }
-  fn set_codepoints(&mut self, cid: Cid, text: String) {
+  fn set_codepoints(&mut self, cid: Cid, text: &str) {
     let idx = cid as usize;
     if idx >= self.cmap_entries.len() {
-      self.cmap_entries.resize_with(idx + 1, || None);
+      self.cmap_entries.resize_with(idx + 1, || CmapEntry::Empty);
     }
-    self.cmap_entries[idx] = Some(text);
+    self.cmap_entries[idx] = CmapEntry::from_str(text);
   }
 
   pub(crate) fn serialize(self, sc: &mut SerializeContext, root_ref: Ref) -> WriterResult<()> {
@@ -348,10 +392,13 @@ impl CIDFont {
       let mut cmap = UnicodeCmap::new(CMAP_NAME, SYSTEM_INFO);
 
       // The subset holds .notdef even when no text uses it.
-      let first = u16::from(!matches!(self.cmap_entries.first(), Some(Some(_))));
+      let first = u16::from(!self.cmap_entries.first().is_some_and(CmapEntry::is_set));
 
       for g in first..count {
-        let text = self.cmap_entries.get(g as usize).and_then(Option::as_deref);
+        let text = self
+          .cmap_entries
+          .get(g as usize)
+          .and_then(CmapEntry::as_str);
         write_cmap_entry(text.unwrap_or_default(), sc, &mut cmap, g);
       }
 

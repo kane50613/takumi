@@ -185,52 +185,78 @@ pub(crate) fn readable(text: &str) -> Cow<'_, str> {
     .collect()
 }
 
-/// The run's glyphs, each with the source text it maps to.
-pub(crate) fn run_glyphs(
+/// Clamps `cluster` to `run_text`, returning `None` when either endpoint splits a UTF-8 character.
+#[inline]
+fn clamped_cluster_span(cluster: &Range<usize>, run_text: &str) -> Option<Range<usize>> {
+  let text_len = run_text.len();
+  let start = cluster.start.min(text_len);
+  let end = cluster.end.min(text_len);
+  let range = if start <= end { start..end } else { 0..0 };
+
+  (run_text.is_char_boundary(range.start) && run_text.is_char_boundary(range.end)).then_some(range)
+}
+
+/// Fills `out` with the run's glyphs, each with the source text it maps to.
+pub(crate) fn run_glyphs_into(
   shaped: &TextFragment<'_>,
   font: &Font,
   run_text: &str,
   uncovered: &mut Uncovered,
-) -> Vec<PdfGlyph> {
-  let clusters = cluster_spans(shaped, run_text);
+  out: &mut Vec<PdfGlyph>,
+) {
+  out.clear();
+  let text_len = run_text.len();
+  let font_size = shaped.font_size;
+  let mut aligned = true;
+  let mut has_notdef = false;
 
-  if let Some(clusters) = &clusters {
-    collect_uncovered(shaped, font, run_text, clusters, uncovered);
+  for (glyph, cluster) in shaped.glyphs().zip(shaped.clusters()) {
+    let range = match clamped_cluster_span(&cluster, run_text) {
+      Some(range) => range,
+      None => {
+        aligned = false;
+        0..0
+      }
+    };
+    if glyph.id == 0 {
+      has_notdef = true;
+    }
+
+    out.push(PdfGlyph {
+      id: GlyphId::new(glyph.id),
+      x_offset: glyph.x / font_size,
+      y_offset: -glyph.y / font_size,
+      range,
+    });
   }
 
-  let mut spans = clusters
+  if aligned {
+    if has_notdef || font.has_bitmap_strikes() {
+      collect_uncovered(out, font, run_text, uncovered);
+    }
+  } else {
     // Alignment unknown: map every glyph to the whole run.
-    .unwrap_or_else(|| vec![0..run_text.len(); shaped.glyphs().len()]);
+    for glyph in out.iter_mut() {
+      glyph.range = 0..text_len;
+    }
+  }
 
-  merge_overlapping_spans(&mut spans);
-  shaped
-    .glyphs()
-    .zip(spans)
-    .filter(|(glyph, _)| glyph.id != 0 || uncovered.draws_placeholder())
-    .map(|(glyph, range)| PdfGlyph {
-      id: GlyphId::new(glyph.id),
-      x_offset: glyph.x / shaped.font_size,
-      y_offset: -glyph.y / shaped.font_size,
-      range,
-    })
-    .collect()
+  merge_overlapping_spans(out);
+
+  if has_notdef && !uncovered.draws_placeholder() {
+    out.retain(|glyph| glyph.id.to_u32() != 0);
+  }
 }
 
 /// Adds the characters that came out as `.notdef` or whose picture is damaged with no outline behind
 /// it, from the shaper's unmerged clusters.
-fn collect_uncovered(
-  shaped: &TextFragment<'_>,
-  font: &Font,
-  run_text: &str,
-  clusters: &[Range<usize>],
-  uncovered: &mut Uncovered,
-) {
-  for (glyph, cluster) in shaped.glyphs().zip(clusters) {
-    if glyph.id != 0 && !font.lost_glyph(GlyphId::new(glyph.id)) {
+fn collect_uncovered(glyphs: &[PdfGlyph], font: &Font, run_text: &str, uncovered: &mut Uncovered) {
+  for glyph in glyphs {
+    if glyph.id.to_u32() != 0 && !font.lost_glyph(glyph.id) {
       continue;
     }
     for character in run_text
-      .get(cluster.start..cluster.end)
+      .get(glyph.range.start..glyph.range.end)
       .unwrap_or_default()
       .chars()
     {
@@ -239,48 +265,25 @@ fn collect_uncovered(
   }
 }
 
-/// Each glyph's bytes in `run_text`, `None` when the clusters do not line up.
-fn cluster_spans(shaped: &TextFragment<'_>, run_text: &str) -> Option<Vec<Range<usize>>> {
-  run_cluster_spans(shaped.clusters(), run_text)
-}
-
-/// `clusters` clamped to `run_text`, or `None` when one falls inside a character.
-fn run_cluster_spans(
-  clusters: impl Iterator<Item = Range<usize>>,
-  run_text: &str,
-) -> Option<Vec<Range<usize>>> {
-  let spans: Vec<Range<usize>> = clusters
-    .map(|range| {
-      let start = range.start.min(run_text.len());
-      let end = range.end.min(run_text.len());
-
-      if start <= end { start..end } else { 0..0 }
-    })
-    .collect();
-
-  spans
-    .iter()
-    .all(|span| run_text.is_char_boundary(span.start) && run_text.is_char_boundary(span.end))
-    .then_some(spans)
-}
-
 /// Merges overlapping glyph ranges, so the writer emits them under one `/ActualText`.
-fn merge_overlapping_spans(spans: &mut [Range<usize>]) {
-  let mut remaining = spans;
+fn merge_overlapping_spans(glyphs: &mut [PdfGlyph]) {
+  let mut remaining = glyphs;
   while let Some(first) = remaining.first() {
-    let mut union = first.start..first.end;
+    let mut union = first.range.start..first.range.end;
     let mut count = 1;
     for next in &remaining[1..] {
-      if !spans_overlap(&union, next) {
+      if !spans_overlap(&union, &next.range) {
         break;
       }
-      union.start = union.start.min(next.start);
-      union.end = union.end.max(next.end);
+      union.start = union.start.min(next.range.start);
+      union.end = union.end.max(next.range.end);
       count += 1;
     }
     let (group, tail) = remaining.split_at_mut(count);
     if count > 1 {
-      group.fill(union);
+      for glyph in group {
+        glyph.range = union.clone();
+      }
     }
     remaining = tail;
   }
@@ -497,13 +500,26 @@ mod tests {
     assert!(matches!(readable("a\tb"), Cow::Borrowed(_)));
   }
 
+  fn glyph_at(range: Range<usize>) -> PdfGlyph {
+    PdfGlyph {
+      id: GlyphId::new(1),
+      x_offset: 0.0,
+      y_offset: 0.0,
+      range,
+    }
+  }
+
   #[test]
   fn overlapping_spans_share_one_range() {
     // A consonant and its matra, twice, around a space.
-    let mut spans = vec![0..3, 0..6, 6..9, 6..12, 12..13];
+    let mut glyphs: Vec<_> = [0..3, 0..6, 6..9, 6..12, 12..13]
+      .into_iter()
+      .map(glyph_at)
+      .collect();
 
-    merge_overlapping_spans(&mut spans);
-    assert_eq!(spans, vec![0..6, 0..6, 6..12, 6..12, 12..13]);
+    merge_overlapping_spans(&mut glyphs);
+    let ranges: Vec<_> = glyphs.into_iter().map(|g| g.range).collect();
+    assert_eq!(ranges, vec![0..6, 0..6, 6..12, 6..12, 12..13]);
   }
 
   #[test]
@@ -511,7 +527,11 @@ mod tests {
     let run_text = "يحب الناس القهوة";
     let skewed = [5..7, 3..5, 1..3, 0..1, 28..30];
 
-    assert_eq!(run_cluster_spans(skewed.iter().cloned(), run_text), None);
+    assert!(
+      !skewed
+        .iter()
+        .all(|cluster| clamped_cluster_span(cluster, run_text).is_some())
+    );
   }
 
   #[test]
@@ -519,9 +539,10 @@ mod tests {
     let run_text = "الو";
     let clusters = [4..6, 2..4, 0..2];
 
-    assert_eq!(
-      run_cluster_spans(clusters.iter().cloned(), run_text),
-      Some(vec![4..6, 2..4, 0..2])
+    assert!(
+      clusters
+        .iter()
+        .all(|cluster| clamped_cluster_span(cluster, run_text).is_some())
     );
   }
 
@@ -531,10 +552,11 @@ mod tests {
     let descending = vec![4..6, 2..4, 0..2];
 
     for original in [ascending, descending] {
-      let mut spans = original.clone();
+      let mut glyphs: Vec<_> = original.iter().cloned().map(glyph_at).collect();
 
-      merge_overlapping_spans(&mut spans);
-      assert_eq!(spans, original);
+      merge_overlapping_spans(&mut glyphs);
+      let ranges: Vec<_> = glyphs.into_iter().map(|g| g.range).collect();
+      assert_eq!(ranges, original);
     }
   }
 }
