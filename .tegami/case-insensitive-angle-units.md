@@ -12,7 +12,7 @@ packages:
 CSS angle units (`deg`, `grad`, `rad`, and `turn`) now parse in any letter case, matching the CSS Values specification.
 
 ```css
-transform: rotate(90DEG);
+transform: rotate(90deg);
 
 /* Before: ignored */
 /* After:  rotated by 90 degrees */
