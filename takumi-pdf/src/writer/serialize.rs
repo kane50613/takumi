@@ -27,11 +27,11 @@ use crate::writer::{
   interactive::destination::XyzDestination,
   interchange::{
     outline::Outline,
-    tagging::{AnnotationIdentifier, PageTagIdentifier, TagId, TagSink, TagWriter},
+    tagging::{ContentId, TagId, TagSink, TagWriter},
   },
   object_stream::ObjectStream,
   output::Output,
-  page::{Page, PageSettings},
+  page::{A4_SIZE, Page},
   stream::Compressor,
   text::{Font, FontContainer},
   util::cache_key,
@@ -91,9 +91,8 @@ pub(crate) struct PageInfo {
 enum StructParentElement {
   /// The index of the page and the number of marked content IDs present on that page.
   Page(usize, i32),
-  /// The index of the page where the annotation is present, as well as the index of the
-  /// annotation within that one page.
-  Annotation(AnnotationIdentifier),
+  /// An annotation on a page.
+  Annotation(ContentId),
 }
 
 /// One document owns object numbers, resources and the destination for its bytes.
@@ -161,11 +160,11 @@ impl<'w> SerializeContext<'w> {
     })
   }
 
-  pub(crate) fn start_page_with(&mut self, settings: PageSettings) -> Page<'_, 'w> {
+  pub(crate) fn start_page(&mut self, size: Size<f32>) -> Page<'_, 'w> {
     let index = self.page_count();
 
-    self.page_size = settings.surface_size();
-    Page::new(self, index, settings)
+    self.page_size = size;
+    Page::new(self, index, size)
   }
 
   pub(crate) fn set_metadata(
@@ -249,7 +248,7 @@ impl<'w> SerializeContext<'w> {
 
   pub(crate) fn finish(mut self, write_tags: Option<TagWriter<'w>>) -> Result<(), PdfError> {
     if self.page_infos.is_empty() {
-      self.start_page_with(PageSettings::default()).finish()?;
+      self.start_page(A4_SIZE).finish()?;
     }
     let result = self.finish_objects(write_tags);
     self.output.check().map_err(PdfError::Io)?;
@@ -305,8 +304,8 @@ impl SerializeContext<'_> {
   }
 
   /// Register the struct parent integer in the parent tree.
-  pub(crate) fn register_annotation_parent(&mut self, ai: AnnotationIdentifier) -> i32 {
-    self.push_struct_parent(StructParentElement::Annotation(ai))
+  pub(crate) fn register_annotation_parent(&mut self, id: ContentId) -> i32 {
+    self.push_struct_parent(StructParentElement::Annotation(id))
   }
 
   fn push_struct_parent(&mut self, element: StructParentElement) -> i32 {
@@ -513,12 +512,11 @@ impl<'w> SerializeContext<'w> {
               let mut refs = sub_chunk.indirect(list_ref).array();
 
               for mcid in 0..num_mcids {
-                let rci = PageTagIdentifier::new(page_index, mcid);
-                refs.item(parent_tree_map.get(&rci.into()).ok_or_else(|| {
+                let id = ContentId::Page { page_index, mcid };
+                refs.item(parent_tree_map.get(&id).ok_or_else(|| {
                   WriterError::TagTree(format!(
-                    "page tag identifier (page {}, mcid {}) doesn't appear in the tag tree",
-                    rci.page_index + 1,
-                    rci.mcid
+                    "page tag identifier (page {}, mcid {mcid}) doesn't appear in the tag tree",
+                    page_index + 1,
                   ))
                 })?);
               }
@@ -527,17 +525,18 @@ impl<'w> SerializeContext<'w> {
 
               tree_nums.insert(index as i32, list_ref);
             }
-            StructParentElement::Annotation(ai) => {
-              // Write a reference to the parent structure element.
-              // From the PDF 1.7 spec (14.7.5.4 Finding structure elements from content items):
-              // > For an object identified as a content item by means of an object reference
-              // > (see 14.7.5.3, "PDF objects as content items"), the value shall be an
-              // > indirect reference to the parent structure element.
-              let parent_ref = *parent_tree_map.get(&ai.into()).ok_or_else(|| {
+            StructParentElement::Annotation(id) => {
+              let parent_ref = *parent_tree_map.get(&id).ok_or_else(|| {
+                let (page_index, object) = match id {
+                  ContentId::Annotation {
+                    page_index,
+                    reference,
+                  } => (page_index, reference.get()),
+                  ContentId::Page { page_index, .. } => (page_index, 0),
+                };
                 WriterError::TagTree(format!(
-                  "annotation identifier (page {}, object {}) doesn't appear in the tag tree",
-                  ai.page_index + 1,
-                  ai.reference.get()
+                  "annotation identifier (page {}, object {object}) doesn't appear in the tag tree",
+                  page_index + 1,
                 ))
               })?;
               tree_nums.insert(index as i32, parent_ref);
