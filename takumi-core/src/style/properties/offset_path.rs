@@ -9,8 +9,8 @@ use crate::{
   path::{Path, PathMeasure},
   path_data::PathData,
   style::{
-    Angle, BasicShape, ComputedValue, FromCss, Length, ParseResult, ShapePosition, SizingContext,
-    ToCss, ValueParser, discrete, impl_css_enum, parse_nested_block,
+    Angle, BasicShape, ComputedValue, FromCss, Holds, Length, ParseResult, ShapePosition,
+    SizingContext, ToCss, ValueParser, discrete, impl_css_enum, parse_nested_block,
   },
 };
 
@@ -139,10 +139,10 @@ impl ComputedValue for OffsetPath {
     }
   }
 
-  fn list_bytes(&self) -> usize {
+  fn list_bytes(&self, held: &mut Holds) -> usize {
     match self {
-      Self::Shape(shape) => shape.list_bytes(),
-      Self::Ray(ray) => ray.position.list_bytes(),
+      Self::Shape(shape) => shape.list_bytes(held),
+      Self::Ray(ray) => ray.position.list_bytes(held),
       Self::CoordBox(_) => 0,
     }
   }
@@ -268,6 +268,8 @@ impl OffsetRotate {
 }
 
 impl ComputedValue for OffsetRotate {
+  const IS_DISCRETE: bool = false;
+
   fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
     match (*from, *to) {
       (Self::Auto(from), Self::Auto(to)) => Self::Auto(at.between(&from, &to)),
@@ -280,38 +282,29 @@ impl ComputedValue for OffsetRotate {
 
 impl<'i> FromCss<'i> for OffsetRotate {
   fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
-    if input
-      .try_parse(|input| input.expect_ident_matching("auto"))
-      .is_ok()
-    {
-      let angle = input.try_parse(Angle::from_css).unwrap_or(Angle::zero());
-      return Ok(Self::Auto(angle));
-    }
+    let parse_dir = |input: &mut Parser<'i>| -> Option<fn(Angle) -> Self> {
+      input
+        .try_parse(|input| {
+          let ident = input.expect_ident().map_err(|_| ())?;
+          if ident.eq_ignore_ascii_case("auto") {
+            Ok(Self::Auto as fn(Angle) -> Self)
+          } else if ident.eq_ignore_ascii_case("reverse") {
+            Ok(Self::Reverse as fn(Angle) -> Self)
+          } else {
+            Err(())
+          }
+        })
+        .ok()
+    };
 
-    if input
-      .try_parse(|input| input.expect_ident_matching("reverse"))
-      .is_ok()
-    {
-      let angle = input.try_parse(Angle::from_css).unwrap_or(Angle::zero());
-      return Ok(Self::Reverse(angle));
+    if let Some(ctor) = parse_dir(input) {
+      return Ok(ctor(
+        input.try_parse(Angle::from_css).unwrap_or(Angle::zero()),
+      ));
     }
 
     let angle = Angle::from_css(input)?;
-
-    if input
-      .try_parse(|input| input.expect_ident_matching("auto"))
-      .is_ok()
-    {
-      return Ok(Self::Auto(angle));
-    }
-    if input
-      .try_parse(|input| input.expect_ident_matching("reverse"))
-      .is_ok()
-    {
-      return Ok(Self::Reverse(angle));
-    }
-
-    Ok(Self::Fixed(angle))
+    Ok(parse_dir(input).map_or(Self::Fixed(angle), |ctor| ctor(angle)))
   }
 
   const VALID_TOKENS: &'static [&'static str] = &["<angle>", "auto", "reverse"];
@@ -319,25 +312,17 @@ impl<'i> FromCss<'i> for OffsetRotate {
 
 impl ToCss for OffsetRotate {
   fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
-    match self {
-      Self::Auto(angle) => {
-        dest.write_str("auto")?;
-        if *angle != Angle::zero() {
-          dest.write_char(' ')?;
-          angle.to_css(dest)?;
-        }
-        Ok(())
-      }
-      Self::Reverse(angle) => {
-        dest.write_str("reverse")?;
-        if *angle != Angle::zero() {
-          dest.write_char(' ')?;
-          angle.to_css(dest)?;
-        }
-        Ok(())
-      }
-      Self::Fixed(angle) => angle.to_css(dest),
+    let (keyword, angle) = match self {
+      Self::Auto(angle) => ("auto", angle),
+      Self::Reverse(angle) => ("reverse", angle),
+      Self::Fixed(angle) => return angle.to_css(dest),
+    };
+    dest.write_str(keyword)?;
+    if *angle != Angle::zero() {
+      dest.write_char(' ')?;
+      angle.to_css(dest)?;
     }
+    Ok(())
   }
 }
 

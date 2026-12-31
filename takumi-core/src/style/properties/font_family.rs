@@ -8,7 +8,7 @@ use cssparser::{ParseError as CssParseError, Parser, serialize_string};
 use xxhash_rust::xxh3::Xxh3Default;
 
 use crate::style::{
-  ComputedValue, FromCss, ParseResult, ToCss, ValueParser, is_reserved_custom_ident,
+  ComputedValue, FromCss, Holds, ParseResult, ToCss, ValueParser, is_reserved_custom_ident,
   parse_comma_separated,
 };
 
@@ -98,8 +98,16 @@ pub(crate) enum FontFamilyToken {
 }
 
 impl ComputedValue for FontFamily {
-  fn list_bytes(&self) -> usize {
-    0
+  fn list_bytes(&self, held: &mut Holds) -> usize {
+    held.owned(&self.tokens, |tokens, _| {
+      tokens
+        .iter()
+        .map(|token| match token {
+          FontFamilyToken::Owned(name) => name.capacity(),
+          FontFamilyToken::Generic(_) => 0,
+        })
+        .sum()
+    })
   }
 }
 
@@ -148,6 +156,14 @@ impl FontFamily {
       && (Arc::ptr_eq(&self.tokens, &other.tokens) || self.tokens == other.tokens)
   }
 
+  /// A copy that shares no names, for a cache to keep, so the styles stay the holders of theirs.
+  pub(crate) fn detached(&self) -> Self {
+    Self {
+      tokens: self.tokens.iter().cloned().collect(),
+      ..self.clone()
+    }
+  }
+
   /// The families, in declaration order.
   pub(crate) fn tokens(&self) -> &[FontFamilyToken] {
     &self.tokens
@@ -191,9 +207,7 @@ impl<'i> FromCss<'i> for FontFamilyToken {
 
 impl<'i> FromCss<'i> for FontFamily {
   fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
-    let list = parse_comma_separated(input, FontFamilyToken::from_css)?;
-
-    Ok(Self::new(list))
+    parse_comma_separated(input, FontFamilyToken::from_css).map(Self::new)
   }
 
   const VALID_TOKENS: &'static [&'static str] = FontFamilyToken::VALID_TOKENS;

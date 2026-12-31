@@ -153,12 +153,25 @@ impl Edge {
     side: EdgeSide::Top,
     box_order: 0,
   };
+
+  fn is_set(self) -> bool {
+    self.source.is_some() || self.side == EdgeSide::DoNotFill
+  }
 }
+
+/// The most edges a table with rows over one [`BLOCK`] keeps in Blink's one array, 16 MiB of them.
+const MAX_ARRAY_EDGES: usize = 1 << 20;
+
+const BLOCK: usize = 64;
+type EdgeRow = Vec<Option<Box<[Edge]>>>;
 
 /// A table's borders, Blink's `TableBorders`.
 #[derive(Clone, Debug)]
 pub(crate) struct TableBorders {
-  pub(crate) edges: Vec<Edge>,
+  /// The edges along each row line and the column lines below it.
+  edges: Vec<Edge>,
+  blocks: Vec<EdgeRow>,
+  row_lines: usize,
   pub(crate) sources: Vec<BorderSource>,
   /// Each section's first row and row count.
   sections: Vec<(usize, usize)>,
@@ -173,6 +186,11 @@ pub(crate) struct TableBorders {
 }
 
 impl TableBorders {
+  #[cfg(test)]
+  pub(super) fn block_count(&self, row: usize) -> usize {
+    self.blocks[row].iter().flatten().count()
+  }
+
   /// Blink's `TableBorders::ComputeTableBorders`.
   pub(super) fn of(table: BoxRef<'_>, grouped: &TableGroupedChildren) -> Self {
     let boxes = table.boxes();
@@ -181,6 +199,8 @@ impl TableBorders {
       table.context.style.inherited_data.border_collapse == BorderCollapse::Collapse;
     let mut borders = Self {
       edges: Vec::new(),
+      blocks: Vec::new(),
+      row_lines: 0,
       sources: Vec::new(),
       sections: Vec::new(),
       edges_per_row: 0,
@@ -346,8 +366,18 @@ impl TableBorders {
       None,
     );
     borders.update_table_border(table_row_count, table_column_count);
-    borders.max_border_width = (0..borders.edges.len())
-      .map(|index| borders.border_width(index))
+    borders.max_border_width = borders
+      .edges
+      .iter()
+      .chain(
+        borders
+          .blocks
+          .iter()
+          .flatten()
+          .flatten()
+          .flat_map(|block| block.iter()),
+      )
+      .map(|&edge| borders.width_of(edge))
       .max()
       .unwrap_or(LayoutUnit::ZERO);
 
@@ -360,51 +390,127 @@ impl TableBorders {
     self.table_border
   }
 
+  /// How many edges the grid has.
+  pub(crate) fn edge_count(&self) -> usize {
+    self.row_lines * self.edges_per_row
+  }
+
+  /// The places in row line `row` of the edges with a border source, in order.
+  pub(crate) fn set_edges(&self, row: usize) -> Vec<usize> {
+    let mut columns = Vec::new();
+    let mut add = |start: usize, edges: &[Edge]| {
+      for (column, edge) in edges.iter().enumerate() {
+        if edge.source.is_some() {
+          columns.push(start + column);
+        }
+      }
+    };
+
+    if let Some(edges) = self.edges.chunks(self.edges_per_row.max(1)).nth(row) {
+      add(0, edges);
+    }
+    if let Some(blocks) = self.blocks.get(row) {
+      for (index, block) in blocks.iter().enumerate() {
+        add(index * BLOCK, block.as_deref().unwrap_or_default());
+      }
+    }
+    columns
+  }
+
+  fn get(&self, index: usize) -> Option<&Edge> {
+    self.edges.get(index).or_else(|| self.far_edge(index))
+  }
+
+  #[cold]
+  fn far_edge(&self, index: usize) -> Option<&Edge> {
+    let row = index.checked_div(self.edges_per_row)?;
+
+    let column = index % self.edges_per_row;
+    let block = self.blocks.get(row)?.get(column / BLOCK)?.as_ref()?;
+    block.get(column % BLOCK)
+  }
+
+  pub(crate) fn edge(&self, index: usize) -> Edge {
+    self.get(index).copied().unwrap_or(Edge::EMPTY)
+  }
+
+  #[inline]
+  fn set_edge(&mut self, index: usize, edge: Edge) {
+    match self.edges.get_mut(index) {
+      Some(slot) => *slot = edge,
+      None => {
+        self.write_block(index / self.edges_per_row, index % self.edges_per_row, edge);
+      }
+    }
+  }
+
+  fn write_block(&mut self, row: usize, column: usize, edge: Edge) {
+    let blocks = &mut self.blocks[row];
+    let i = column / BLOCK;
+    let length = BLOCK.min(self.edges_per_row - i * BLOCK);
+
+    if blocks.len() <= i {
+      blocks.resize_with(i + 1, || None);
+    }
+
+    let block = blocks[i].get_or_insert_default();
+
+    // The row may have been narrower when the block was made.
+    if block.len() < length {
+      let mut edges = std::mem::take(block).into_vec();
+
+      edges.resize(length, Edge::EMPTY);
+      *block = edges.into_boxed_slice();
+    }
+    block[column % BLOCK] = edge;
+  }
+
+  fn width_of(&self, edge: Edge) -> LayoutUnit {
+    match (self.source(edge), edge.side.index()) {
+      (Some(source), Some(side)) => source.widths[side],
+      _ => LayoutUnit::ZERO,
+    }
+  }
+
   pub(crate) fn source(&self, edge: Edge) -> Option<&BorderSource> {
     self.sources.get(edge.source? as usize)
   }
 
   /// Blink's `TableBorders::BorderWidth` of the edge at `index`.
   pub(crate) fn border_width(&self, index: usize) -> LayoutUnit {
-    self.edges.get(index).map_or(LayoutUnit::ZERO, |edge| {
-      match (self.source(*edge), edge.side.index()) {
-        (Some(source), Some(side)) => source.widths[side],
-        _ => LayoutUnit::ZERO,
-      }
-    })
+    self
+      .get(index)
+      .map_or(LayoutUnit::ZERO, |&edge| self.width_of(edge))
   }
 
-  /// Blink's `TableBorders::BorderStyle` of the edge at `index`.
-  pub(crate) fn border_style(&self, index: usize) -> BorderStyle {
-    self.edges.get(index).map_or(BorderStyle::None, |edge| {
-      match (self.source(*edge), edge.side.index()) {
-        (Some(source), Some(side)) => source.styles[side],
-        _ => BorderStyle::None,
-      }
-    })
+  #[cfg_attr(not(target_arch = "wasm32"), inline)]
+  pub(crate) fn border_metrics(&self, index: usize) -> (LayoutUnit, BorderStyle) {
+    if let Some(&edge) = self.get(index)
+      && let Some(source) = self.source(edge)
+      && let Some(side) = edge.side.index()
+    {
+      (source.widths[side], source.styles[side])
+    } else {
+      (LayoutUnit::ZERO, BorderStyle::None)
+    }
   }
 
   /// Blink's `TableBorders::BorderColor` of the edge at `index`.
   pub(crate) fn border_color(&self, index: usize) -> AbsoluteColor {
-    self
-      .edges
-      .get(index)
-      .map_or(AbsoluteColor::TRANSPARENT, |edge| {
-        match (self.source(*edge), edge.side.index()) {
-          (Some(source), Some(side)) => source.colors[side],
-          _ => AbsoluteColor::TRANSPARENT,
-        }
-      })
+    self.get(index).map_or(AbsoluteColor::TRANSPARENT, |edge| {
+      match (self.source(*edge), edge.side.index()) {
+        (Some(source), Some(side)) => source.colors[side],
+        _ => AbsoluteColor::TRANSPARENT,
+      }
+    })
   }
 
   /// Blink's `TableBorders::CanPaint`.
+  #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
   pub(crate) fn can_paint(&self, index: usize) -> bool {
-    self
-      .edges
-      .get(index)
-      .is_some_and(|edge| edge.source.is_some())
-      && self.border_style(index).is_rendered()
-      && self.border_width(index) != LayoutUnit::ZERO
+    let (width, style) = self.border_metrics(index);
+
+    style.is_rendered() && width != LayoutUnit::ZERO
   }
 
   /// The border a cell lays out with: in the collapsing model half of each edge it shares, the
@@ -448,10 +554,7 @@ impl TableBorders {
   fn cell_borders(&self, row: usize, column: usize, rowspan: usize, colspan: usize) -> BoxStrut {
     let mut strut = BoxStrut::default();
 
-    if self.edges_per_row == 0
-      || column * 2 >= self.edges_per_row
-      || row >= self.edges.len() / self.edges_per_row
-    {
+    if self.edges_per_row == 0 || column * 2 >= self.edges_per_row || row >= self.row_lines {
       return strut;
     }
 
@@ -469,7 +572,7 @@ impl TableBorders {
       let start = first_inline_start_edge + offset * self.edges_per_row;
 
       strut.left = strut.left.max(paint_width(start));
-      if start >= self.edges.len() {
+      if start >= self.edge_count() {
         break;
       }
       let end = first_inline_end_edge + offset * self.edges_per_row;
@@ -663,12 +766,15 @@ impl TableBorders {
     let start = self.edges_per_row * row + start_column * 2 + 1;
 
     for edge in (start..start + colspan * 2).step_by(2) {
-      if self.is_more_specific(style, borders.widths[index], self.edges[edge]) {
-        self.edges[edge] = Edge {
-          source: Some(source),
-          side,
-          box_order,
-        };
+      if self.is_more_specific(style, borders.widths[index], self.edge(edge)) {
+        self.set_edge(
+          edge,
+          Edge {
+            source: Some(source),
+            side,
+            box_order,
+          },
+        );
       }
     }
   }
@@ -696,13 +802,26 @@ impl TableBorders {
     let start = self.edges_per_row * start_row + column * 2;
 
     for edge in (start..start + rowspan * self.edges_per_row).step_by(self.edges_per_row) {
-      if self.is_more_specific(style, borders.widths[index], self.edges[edge]) {
-        self.edges[edge] = Edge {
-          source: Some(source),
-          side,
-          box_order,
-        };
+      if self.is_more_specific(style, borders.widths[index], self.edge(edge)) {
+        self.set_edge(
+          edge,
+          Edge {
+            source: Some(source),
+            side,
+            box_order,
+          },
+        );
       }
+    }
+  }
+
+  fn mark_do_not_fill(&mut self, index: usize) {
+    let mut edge = self.edge(index);
+
+    // Two cells that overlap, which is an error, may have filled it already.
+    if edge.source.is_none() {
+      edge.side = EdgeSide::DoNotFill;
+      self.set_edge(index, edge);
     }
   }
 
@@ -715,12 +834,6 @@ impl TableBorders {
     rowspan: usize,
     colspan: usize,
   ) {
-    let mark = |edge: &mut Edge| {
-      // Two cells that overlap, which is an error, may have filled it already.
-      if edge.source.is_none() {
-        edge.side = EdgeSide::DoNotFill;
-      }
-    };
     let start = start_column * 2 + 2;
     let end = start + (colspan - 1) * 2;
 
@@ -729,7 +842,7 @@ impl TableBorders {
         let row_offset = row * self.edges_per_row;
 
         for edge in (row_offset + start..row_offset + end).step_by(2) {
-          mark(&mut self.edges[edge]);
+          self.mark_do_not_fill(edge);
         }
       }
     }
@@ -741,41 +854,52 @@ impl TableBorders {
       let row_offset = row * self.edges_per_row;
 
       for edge in (row_offset + start..row_offset + end).step_by(2) {
-        mark(&mut self.edges[edge]);
+        self.mark_do_not_fill(edge);
       }
     }
   }
 
   /// Blink's `EnsureCellColumnFits`: widens every row to hold the edges of `column`.
   fn ensure_cell_column_fits(&mut self, column: usize) {
-    let desired = (column + 2) * 2;
-
-    if desired <= self.edges_per_row {
-      return;
-    }
-
-    let row_count = self
-      .edges
-      .len()
-      .checked_div(self.edges_per_row)
-      .unwrap_or(1);
-    let mut edges = vec![Edge::EMPTY; row_count * desired];
-
-    for row in 0..row_count {
-      for edge in 0..self.edges_per_row {
-        edges[row * desired + edge] = self.edges[row * self.edges_per_row + edge];
-      }
-    }
-    self.edges = edges;
-    self.edges_per_row = desired;
+    self.grow(
+      self.row_lines.max(1),
+      self.edges_per_row.max((column + 2) * 2),
+    );
   }
 
   /// Blink's `EnsureCellRowFits`: adds rows of edges down to the ones below `row`.
   fn ensure_cell_row_fits(&mut self, row: usize) {
-    let desired = (row + 2) * self.edges_per_row;
+    self.grow(self.row_lines.max(row + 2), self.edges_per_row);
+  }
 
-    if self.edges.len() < desired {
-      self.edges.resize(desired, Edge::EMPTY);
+  /// Makes room for `row_lines` rows of `edges_per_row` edges, moving the edges to their places.
+  fn grow(&mut self, row_lines: usize, edges_per_row: usize) {
+    let (old_rows, old_width) = (self.row_lines, self.edges_per_row);
+
+    if (row_lines, edges_per_row) == (old_rows, old_width) {
+      return;
+    }
+    self.row_lines = row_lines;
+    self.edges_per_row = edges_per_row;
+    if edges_per_row > BLOCK && row_lines.saturating_mul(edges_per_row) > MAX_ARRAY_EDGES {
+      self.blocks.resize_with(row_lines, Vec::new);
+      for (index, edge) in std::mem::take(&mut self.edges).into_iter().enumerate() {
+        if edge.is_set() {
+          self.write_block(index / old_width, index % old_width, edge);
+        }
+      }
+      return;
+    }
+    self.edges.resize(row_lines * edges_per_row, Edge::EMPTY);
+    if edges_per_row != old_width {
+      // From the last edge down, so that each one moves into an empty place.
+      for row in (1..old_rows).rev() {
+        for column in (0..old_width).rev() {
+          self
+            .edges
+            .swap(row * old_width + column, row * edges_per_row + column);
+        }
+      }
     }
   }
 }
@@ -820,5 +944,67 @@ impl ColumnVisitor for ColumnBorders<'_> {
         None,
       );
     }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  fn borders() -> TableBorders {
+    TableBorders {
+      edges: Vec::new(),
+      blocks: Vec::new(),
+      row_lines: 0,
+      sources: Vec::new(),
+      sections: Vec::new(),
+      edges_per_row: 0,
+      table_border: BoxStrut::default(),
+      last_column_index: usize::MAX,
+      is_collapsed: true,
+      rtl: false,
+      max_border_width: LayoutUnit::ZERO,
+    }
+  }
+
+  #[test]
+  fn a_long_narrow_table_keeps_its_edges_in_the_array() {
+    let mut borders = borders();
+
+    borders.grow(MAX_ARRAY_EDGES, 4);
+    assert_eq!(borders.edges.len(), 4 * MAX_ARRAY_EDGES);
+    assert!(borders.blocks.is_empty());
+  }
+
+  #[test]
+  fn a_block_is_no_longer_than_its_row() {
+    let mut borders = borders();
+    let edge = Edge {
+      source: Some(0),
+      ..Edge::EMPTY
+    };
+    let rows = MAX_ARRAY_EDGES / BLOCK;
+    let lengths = |borders: &TableBorders| -> Vec<usize> {
+      borders.blocks[1]
+        .iter()
+        .map(|block| block.as_ref().map_or(0, |block| block.len()))
+        .collect()
+    };
+
+    borders.grow(rows, BLOCK + 2);
+    borders.set_edge(borders.edges_per_row + BLOCK + 1, edge);
+    assert_eq!(lengths(&borders), [0, 2]);
+
+    borders.grow(rows, BLOCK + 10);
+    assert_eq!(borders.set_edges(1), [BLOCK + 1]);
+    assert!(
+      borders
+        .edge(borders.edges_per_row + BLOCK + 9)
+        .source
+        .is_none()
+    );
+    borders.set_edge(borders.edges_per_row + BLOCK + 9, edge);
+    assert_eq!(lengths(&borders), [0, 10]);
+    assert_eq!(borders.set_edges(1), [BLOCK + 1, BLOCK + 9]);
   }
 }

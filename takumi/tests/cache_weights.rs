@@ -249,6 +249,34 @@ fn no_stylesheet_holds_more_than_it_is_charged() {
     live - spare > charged + charged / 8
   };
 
+  let animated = format!(
+    "@keyframes fade{{{} }} *{{animation:fade 1s linear both}}",
+    r("50%{opacity:.5}", 257)
+  );
+  for sampled in [false, true] {
+    let empty = released(Cache::default());
+    let cache = Cache::default();
+    let sheet = cache.parse_stylesheet(vec![animated.clone()]);
+    let charged = cache.stats().memory.current as isize;
+
+    if sampled {
+      let fonts = Fonts::default();
+      let mut options = RenderOptions::new(&fonts, Node::default());
+      options.stylesheet = sheet.clone();
+      options.time_ms = 500;
+      options.cache = Cache::default();
+      takumi::measure(options).unwrap();
+    }
+
+    assert_eq!(cache.stats().memory.current as isize, charged);
+    drop(sheet);
+    let live = released(cache) - empty - spare;
+    assert!(
+      live <= charged + charged / 8,
+      "{live} live, {charged} charged, sampled={sampled}"
+    );
+  }
+
   for n in [1usize, 2, 5, 9, 17, 33, 100, 1025] {
     let nest =
       |f: &str, inner: &str| format!("{}{inner}{}", f.repeat(n.min(100)), ")".repeat(n.min(100)));

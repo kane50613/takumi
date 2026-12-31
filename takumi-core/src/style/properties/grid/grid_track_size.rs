@@ -1,8 +1,8 @@
 use std::fmt;
 
 use crate::style::{
-  ComputedValue, FromCss, GridLength, GridMinMaxSize, Length, ParseResult, SizingContext, ToCss,
-  ValueParser,
+  ComputedValue, FromCss, GridLength, GridMinMaxSize, Holds, Length, ParseResult, SizingContext,
+  ToCss, ValueParser,
 };
 
 /// A list of `GridTrackSize`
@@ -33,8 +33,6 @@ pub enum GridTrackSize {
   FitContent(Length),
 }
 
-impl GridTrackSize {}
-
 impl<'i> FromCss<'i> for GridTrackSize {
   fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     if input
@@ -59,8 +57,7 @@ impl<'i> FromCss<'i> for GridTrackSize {
       return input.nested(|input| Ok(GridTrackSize::FitContent(Length::from_css_in(input)?)));
     }
 
-    let length = GridLength::from_css_in(input)?;
-    Ok(GridTrackSize::Fixed(length))
+    GridLength::from_css_in(input).map(GridTrackSize::Fixed)
   }
 
   const VALID_TOKENS: &'static [&'static str] = &["<minmax()>", "<fit-content()>", "<length>"];
@@ -75,11 +72,11 @@ impl ComputedValue for GridTrackSize {
     }
   }
 
-  fn list_bytes(&self) -> usize {
+  fn list_bytes(&self, held: &mut Holds) -> usize {
     match self {
-      Self::MinMax(size) => size.list_bytes(),
-      Self::Fixed(length) => length.list_bytes(),
-      Self::FitContent(length) => length.list_bytes(),
+      Self::MinMax(size) => size.list_bytes(held),
+      Self::Fixed(length) => length.list_bytes(held),
+      Self::FitContent(length) => length.list_bytes(held),
     }
   }
 }

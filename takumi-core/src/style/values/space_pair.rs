@@ -1,8 +1,8 @@
 use std::fmt;
 
 use crate::style::{
-  ComputedValue, CssExpectedMessage, FromCss, InterpolationContext, Length, NonNegative, Overflow,
-  ParseResult, SizingContext, ToCss, ValueParser,
+  ComputedValue, CssExpectedMessage, FromCss, Holds, InterpolationContext, Length, NonNegative,
+  Overflow, ParseResult, SizingContext, ToCss, ValueParser,
 };
 
 /// A pair of values for horizontal and vertical axes.
@@ -21,6 +21,7 @@ impl<T: Default> Default for SpacePair<T> {
 }
 
 impl<'i, T: Clone + FromCss<'i>> FromCss<'i> for SpacePair<T> {
+  #[inline(never)]
   fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     let first = T::from_css_in(input)?;
     if let Ok(second) = input.try_value(T::from_css_in) {
@@ -52,13 +53,15 @@ impl<T> SpacePair<T> {
 }
 
 impl<T: ComputedValue> ComputedValue for SpacePair<T> {
+  const IS_DISCRETE: bool = T::IS_DISCRETE;
+
   fn make_computed(&mut self, sizing: &SizingContext) {
     self.x.make_computed(sizing);
     self.y.make_computed(sizing);
   }
 
-  fn list_bytes(&self) -> usize {
-    self.x.list_bytes() + self.y.list_bytes()
+  fn list_bytes(&self, held: &mut Holds) -> usize {
+    self.x.list_bytes(held) + self.y.list_bytes(held)
   }
 
   fn missing_value() -> Option<Self> {

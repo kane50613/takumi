@@ -22,7 +22,7 @@ import {
   type ResolvedResources,
   resolveImageLoaders,
 } from "./renderer";
-import { bindingWarnings, warn, type WarningOptions, warnUndrawn } from "./warning";
+import { bindingWarnings, warn, type WarningOptions, warnOption, warnUndrawn } from "./warning";
 
 /**
  * Images for {@link Prepared}: entries to use as they are, and how to fetch the rest.
@@ -244,6 +244,7 @@ function withFonts<TFamily extends RegisteredFamilyLike, T>(
       implicitFamilies,
       holdFiles,
       onWarning,
+      allowUrl: fontFetch.allowUrl,
     },
     use,
   );
@@ -341,7 +342,7 @@ async function loadReached<TFamily extends RegisteredFamilyLike>(
   for (;;) {
     const pending = fetch ? unseen(latest?.fontFiles, tried) : [];
     const loaded = fetch ? unseen(latest?.loadedFontFiles, tried) : [];
-    const evicted = registry.leaseFontFiles([...pending, ...loaded], lease);
+    const evicted = registry.leaseFontFiles([...pending, ...loaded], reach);
     for (let missing = evicted; fetch && missing.length > 0;) {
       const failed = await registry.loadFontFiles(missing, fetch, reach);
       signal?.throwIfAborted();
@@ -349,7 +350,7 @@ async function loadReached<TFamily extends RegisteredFamilyLike>(
         break;
       }
       const next = registry.nextFontFiles(lease, failed);
-      missing = registry.leaseFontFiles(unseen(next, tried), lease);
+      missing = registry.leaseFontFiles(unseen(next, tried), reach);
     }
 
     signal?.throwIfAborted();
@@ -456,6 +457,10 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
   );
   const failed = state.failedFontFiles;
 
+  if (!fetchMissing) {
+    failed.push(...registry.refusedFiles(allowUrl));
+  }
+
   // Each read parses the whole source. Report the last pass, including one that fails.
   let pending: TakumiWarning[] = [];
   const receiver = onWarning && ((warning: TakumiWarning) => pending.push(warning));
@@ -550,6 +555,7 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
     const fetch = { ...state.fontFetch, signal, total };
     const reach = {
       lease,
+      allowUrl,
       failed,
       onWarning,
       tried,
@@ -690,6 +696,7 @@ export async function renderPrepared<
     options: TLayout & Omit<TOutput, "signal" | "onWarning"> & Omit<NeedsRequest, "fonts">,
     signal: AbortSignal | undefined,
   ) => Awaitable<TResult>,
+  optionWarnings?: "render" | "animation",
 ): Promise<TResult> {
   const state = stateOf(prepared);
   const { signal, onWarning, ...encoding } = output;
@@ -698,14 +705,14 @@ export async function renderPrepared<
 
   /** Leases the files the source draws with, loads the evicted ones again, and returns the ones that failed. */
   const holdFiles = async (lease: number) => {
-    const evicted = registry.leaseFontFiles(state.fontFiles, lease);
     const failed = [...state.failedFontFiles];
     const fetch = {
       ...state.fontFetch,
       signal,
       total: new DownloadTotal(state.fontFetch.maxBytes),
     };
-    const load = { lease, failed, onWarning };
+    const load = { lease, failed, onWarning, allowUrl: fetch.allowUrl };
+    const evicted = registry.leaseFontFiles(state.fontFiles, load);
 
     if (evicted.length > 0) {
       await registry.loadFontFiles(evicted, fetch, load);
@@ -730,15 +737,27 @@ export async function renderPrepared<
       ({ fontFamilies, listed, failed }) => {
         signal?.throwIfAborted();
 
+        // A source that was never read, as a direct render's, names no files to check. Another
+        // render can add one until the call.
+        const refused = registry
+          .refusedFiles(state.fontFetch.allowUrl)
+          .filter((url) => !state.fontFiles.includes(url));
+
+        const effective = { ...encoding, ...state.layout };
+        if (optionWarnings) {
+          warnOptionValues(optionWarnings, effective, onWarning);
+        }
+
         return call(
           state.source,
           {
-            ...encoding,
-            ...state.layout,
+            ...effective,
             ...bindingWarnings(onWarning, "render"),
             images: state.images,
             fontFamilies,
-            fontScope: fontScope(listed, [...state.failedFontFiles, ...failed]),
+            fontScope: fontScope(listed, [
+              ...new Set([...state.failedFontFiles, ...failed, ...refused]),
+            ]),
             graphemeImages: state.graphemeImages,
           },
           signal,
@@ -749,5 +768,35 @@ export async function renderPrepared<
   } finally {
     registry.dropUnkept(state.loadedFonts);
     state.dropUnkept();
+  }
+}
+
+function warnOptionValues(
+  kind: "render" | "animation",
+  options: { format?: unknown; quality?: unknown; lossless?: unknown; dithering?: unknown },
+  onWarning: WarningOptions["onWarning"],
+): void {
+  const format = options.format ?? (kind === "animation" ? "webp" : "png");
+  const isLossy = format === "jpeg" || (format === "webp" && options.lossless !== true);
+  if (
+    isLossy &&
+    typeof options.quality === "number" &&
+    Number.isFinite(options.quality) &&
+    options.quality > 100
+  ) {
+    warnOption(
+      onWarning,
+      "quality",
+      "unknown-option",
+      `clamped \`quality\` from ${options.quality} to 100, since \`quality\` must be a number from 0 to 100.`,
+    );
+  }
+  if (kind === "render" && options.dithering === "floyd-steinberg") {
+    warnOption(
+      onWarning,
+      "dithering",
+      "deprecated-option",
+      '`dithering: "floyd-steinberg"` is treated as `"ordered-bayer"`. Use `"ordered-bayer"` or `"none"`.',
+    );
   }
 }

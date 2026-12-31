@@ -1,3 +1,85 @@
+## takumi-paint@0.11.3
+
+### Unknown style object names log a warning
+
+When a React `style` object contains a property name takumi does not support, such as `bakgroundColor` or `msrgin`, the render now warns once telling you to check its spelling. The `unsupported-css` warning matches the code used for stylesheets. Vendor-prefixed names, inert properties such as `cursor`, and entries set to `""` or `false` stay quiet.
+
+```tsx
+await render(<div style={{ bakgroundColor: "red" }} />, { width: 100, height: 50 });
+
+// Before: no warning
+// After:  takumi: ignored the property `bakgroundColor` in a `style` object, since takumi does not support it. Check its spelling.
+```
+
+### Fonts name the source that could not be read
+
+When a font fails to decode, the error identifies it by name, URL, or byte length. URLs from `fonts` and `fontFromUrl` omit credentials, queries, and fragments. Data URLs are labeled `data URL` with the byte length when available.
+
+```ts
+await renderer.registerFont({ name: "MyFont", data: badBytes });
+
+// Before: Error: Unsupported font format
+// After:  Error: Unsupported font format (MyFont, 2 bytes)
+```
+
+### Faster, lower-memory JPEG photo rendering
+
+Rendering a large JPEG photo onto a smaller card takes less time and much less memory, with identical pixels. On x86-64 Linux, drawing a 5.8 MB detailed 4000×3000 photo at 1200×900 drops from 65 ms to 49 ms (and from 58 ms to 40 ms in WebAssembly at 500×375). Peak heap memory for a 4000×3000 photo drops from 79 MB to 34 MB on one thread and 40 MB across eight threads.
+
+## takumi-paint@0.11.2
+
+### Bytes passed as the document throw an error
+
+A `Buffer` or `Uint8Array` was drawn as its byte values, and an `ArrayBuffer` as `[object ArrayBuffer]`. All three now throw a `TypeError` that says to decode the bytes first.
+
+```ts
+const html = await readFile("card.html");
+
+// Before: draws "60100105118…". After: throws a TypeError
+await render(html);
+
+// Decode the bytes first
+await render(html.toString("utf8"));
+```
+
+### Scaled photos render much faster
+
+Scaling large PNG and JPEG photos down to card size takes far less time on both native and WebAssembly. On a 2400x1600 photo scaled to 1200x800, a full native render drops from 24 ms to 16 ms for PNG and from 33 ms to 19 ms for JPEG, and the same render in WebAssembly drops from 35 ms to 23 ms for PNG and from 43 ms to 31 ms for JPEG.
+
+Opaque pixels of the photos we measured stay within 1 of 255 per channel of earlier versions. Edges that are almost transparent can change more in their stored color, and some that came out in a wrong color are right now. Update any stored checksums of rendered images that scale bitmaps.
+
+### Projects with `skipLibCheck: false` type check again
+
+`takumi-paint` and `takumi-js/wasm` under `nodenext` no longer get type errors from the published declarations, and `@takumi-rs/helpers` no longer needs `@types/node`.
+
+## takumi-paint@0.11.0
+
+### Elements that match the same rules share one list of them
+
+Such elements now take less memory. A render holds at most 33,554,432 rules across its different lists. Elements past that keep only their own styles, with a warning.
+
+### Image limits account for the work each filter does
+
+A raster image can now use 4,294,967,296 units of drawing work, twice the previous allowance. Backgrounds and offscreen layers count toward the total. SVG convolution and noise filters count their samples. CSS and SVG blurs count the pixels written at each resolution.
+
+A render that exceeds the allowance returns `TooManyPixels`. The largest output image still has 67,108,864 pixels.
+
+### Warnings for skipped selectors and SVG content
+
+A nested selector that is too large, and SVG content past one of the SVG limits, are still left out. Each now reports a warning.
+
+### The lists in the styles of a document can take 256 MiB
+
+An element whose style differs from its parent's can have its own copy of lists such as `box-shadow`, `filter` or `grid-template-columns`. When the copies of a document take more than 256 MiB, the elements after that are drawn without styles, with a warning.
+
+### A render that needs too much layout work returns an error
+
+Each layout pass and each page may make 10,000 layout calls plus 4,096 for each box. A render that needs more now returns a layout error.
+
+### Long documents warn when drawings reach a limit
+
+Text and SVG drawings share four million paint commands per document. Each use counts, even when the drawing comes from the cache. The renderer skips work that exceeds the limit and reports a warning.
+
 ## takumi-paint@0.10.0
 
 ### WebAssembly starts faster in Node.js

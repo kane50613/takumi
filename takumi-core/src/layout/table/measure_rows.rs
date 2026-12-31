@@ -5,21 +5,23 @@
 use std::rc::Rc;
 
 use crate::{
+  geometry::Rect,
   layout::{
     alignment::Alignment,
     constraint_space::{CacheSlot, ConstraintSpace},
-    length_utils::LengthResolver,
+    length_utils::{LengthResolver, borders},
     logical_rect::LogicalBoxStrut,
     table::{
       TableLayoutAlgorithm,
       columns::{ColumnLocation, TableLength, span_inline_size},
       parts::TableSectionKind,
       rows::{
-        CellBlockConstraint, CellMeasure, Row, RowBaselineTabulator, Rows, RowspanCell, Section,
-        distribute_rowspan_cell_to_rows, distribute_table_block_size_to_sections,
+        CellBlockConstraint, CellMeasure, Content, Row, RowBaselineTabulator, Rows, RowspanCell,
+        Section, distribute_rowspan_cells_to_rows, distribute_table_block_size_to_sections,
       },
       structure::{CellPart, RowPart, SectionPart},
     },
+    tree::LayoutTree,
   },
   layout_unit::LayoutUnit,
   sort_key::sort_by,
@@ -66,7 +68,7 @@ impl TableLayoutAlgorithm<'_, '_> {
       let distributable = (table_block_size - border_padding.block_sum()).clamp_negative_to_zero();
 
       if distributable > total_min_block_size {
-        let rows = Rc::make_mut(&mut rows);
+        let rows = Rows::make_mut(&mut rows);
 
         distribute_table_block_size_to_sections(
           self.spacing.1,
@@ -80,7 +82,7 @@ impl TableLayoutAlgorithm<'_, '_> {
     let row_count = rows.rows.len();
 
     if rows.has_collapsed_rows {
-      let rows = Rc::make_mut(&mut rows);
+      let rows = Rows::make_mut(&mut rows);
 
       for row in rows.rows.iter_mut().filter(|row| row.is_collapsed) {
         // Collapsed rows take no block size and shrink the table's minimum.
@@ -166,9 +168,7 @@ impl TableLayoutAlgorithm<'_, '_> {
     }
 
     sort_by(&mut rowspan_cells, RowspanCell::distribution_order);
-    for cell in &rowspan_cells {
-      distribute_rowspan_cell_to_rows(cell, self.spacing.1, &mut rows.rows);
-    }
+    distribute_rowspan_cells_to_rows(&rowspan_cells, self.spacing.1, &mut rows.rows);
 
     let mut section_block_size = rows.rows[start_row..]
       .iter()
@@ -224,11 +224,17 @@ impl TableLayoutAlgorithm<'_, '_> {
       let zoom = render_node.context.zoom();
       let aligns_baseline = Alignment::of_table_cell_content(style).is_none();
       let inline_size = span_inline_size(column_locations, cell.column, cell.colspan);
-      let measure = self.measure_cell(cell, inline_size, grid_inline_size);
+      let padding = self
+        .frame
+        .tree
+        .layout_style(cell.node)
+        .resolved_padding(Some(grid_inline_size));
+      let (content, measure) = self.measure_cell(cell, inline_size, grid_inline_size, padding);
       let height = TableLength::of(style.box_data.height.as_length(), zoom);
-      let padding = self.frame.tree.padding(cell.node, Some(grid_inline_size));
+
       let border_padding = cell.borders.top + cell.borders.bottom + padding.top + padding.bottom;
       let constraint = CellBlockConstraint {
+        content,
         min_block_size: measure.block_size,
         effective_rowspan,
         is_constrained: height.fixed().is_some(),
@@ -323,7 +329,11 @@ impl TableLayoutAlgorithm<'_, '_> {
     cell: &CellPart,
     inline_size: LayoutUnit,
     percentage_inline_size: LayoutUnit,
-  ) -> CellMeasure {
+    padding: Rect<LayoutUnit>,
+  ) -> (Content, CellMeasure) {
+    if let Some((_, measure)) = cell.line_measure(self.frame.tree, inline_size, padding) {
+      return (Content::Line, measure);
+    }
     let space = ConstraintSpace::for_table_cell(
       self.frame.tree.layout_style(cell.node),
       !self.frame.style.size.height.is_auto(),
@@ -333,29 +343,39 @@ impl TableLayoutAlgorithm<'_, '_> {
       percentage_inline_size,
       CacheSlot::Measure,
     );
-    if let Some((width, metrics)) = self
-      .frame
-      .tree
-      .node_state(cell.node)
-      .inline_data
-      .unbroken_line()
-    {
-      let border_padding =
-        LengthResolver::new(&space, self.frame.tree.layout_style(cell.node)).border_padding;
-      if width + border_padding.inline_sum() <= inline_size {
-        return CellMeasure {
-          block_size: border_padding.block_start
-            + metrics.line_height().clamp_negative_to_zero()
-            + border_padding.block_end,
-          first_baseline: Some(border_padding.block_start + metrics.ascent),
-        };
-      }
-    }
     let result = self.frame.tree.layout(cell.node, &space);
+    (
+      Content::Boxes,
+      CellMeasure {
+        block_size: result.size.block_size,
+        first_baseline: result.first_baseline,
+      },
+    )
+  }
+}
 
-    CellMeasure {
-      block_size: result.size.block_size,
-      first_baseline: result.first_baseline,
-    }
+impl CellPart {
+  /// A later page or collapsed column can change the available width and percentage padding.
+  pub(super) fn line_measure(
+    &self,
+    tree: &LayoutTree<'_>,
+    inline_size: LayoutUnit,
+    padding: Rect<LayoutUnit>,
+  ) -> Option<(LayoutUnit, CellMeasure)> {
+    let (width, metrics) = tree.node_state(self.node).inline_data.unbroken_line()?;
+    let style = tree.layout_style(self.node);
+    let edges = borders(style) + LogicalBoxStrut::from_physical(padding, style.direction);
+    let available = inline_size - edges.inline_sum();
+    (width <= available).then(|| {
+      (
+        available,
+        CellMeasure {
+          block_size: edges.block_start
+            + metrics.line_height().clamp_negative_to_zero()
+            + edges.block_end,
+          first_baseline: Some(edges.block_start + metrics.ascent),
+        },
+      )
+    })
   }
 }

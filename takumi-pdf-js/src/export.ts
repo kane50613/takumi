@@ -28,7 +28,13 @@ import type {
   RendererOptions,
 } from "../pkg/takumi_pdf_wasm";
 import { binding, type PdfBinding } from "./binding";
-import { measureOptionNames, prepareOptionNames, renderOptionNames } from "./options";
+import {
+  measureOptionHints,
+  measureOptionNames,
+  pdfOptionHints,
+  prepareOptionNames,
+  renderOptionNames,
+} from "./options";
 
 export { default, initSync } from "./binding";
 export type {
@@ -369,9 +375,10 @@ const PAGE_OVERRIDE_FIELDS = ["header", "footer"] as const;
 /** Page rules with every document input resolved to a node tree. */
 type ResolvedRules = { pages: PageRules; css: string[] };
 
-function rejectNonObject(value: unknown, what: string): void {
+function rejectNonObject(value: unknown, what: string, shape: string): void {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    throw new TypeError(`${what} takes an object`);
+    const hint = what === "pages" && typeof value === "string" ? " Use `size` for paper size." : "";
+    throw new TypeError(`${what} takes an object (${shape}).${hint}`);
   }
 }
 
@@ -389,13 +396,13 @@ async function resolveRules(
 ): Promise<ResolvedRules> {
   const resolved: ResolvedRules = { pages: {}, css: [] };
 
-  rejectNonObject(input, "pages");
+  rejectNonObject(input, "pages", "{ first?, last?, odd?, even? }");
   rejectUnknownKeys(input, PAGE_RULES, "page rule");
   for (const rule of PAGE_RULES) {
     const override = input[rule];
 
     if (override == null) continue;
-    rejectNonObject(override, `pages.${rule}`);
+    rejectNonObject(override, `pages.${rule}`, "{ header?, footer? }");
     rejectUnknownKeys(override, PAGE_OVERRIDE_FIELDS, `field of pages.${rule}`);
 
     const page: PageOverride = {};
@@ -463,7 +470,7 @@ export class PdfRenderer extends WasmRenderer<RegisteredFamily, PdfBinding> {
     node: NodeInput,
     options: WithPromisedFonts<PrepareOptions> = {},
   ): Promise<PreparedSource> {
-    warnUnknownOptions("prepare", options, prepareOptionNames);
+    warnUnknownOptions("prepare", options, prepareOptionNames, pdfOptionHints);
 
     return this.read(node, options, prepareSource);
   }
@@ -481,7 +488,7 @@ export class PdfRenderer extends WasmRenderer<RegisteredFamily, PdfBinding> {
     node: PreparedSource | NodeInput,
     options: WithPromisedFonts<RenderOptions> = {},
   ): Promise<Uint8Array<ArrayBuffer>> {
-    warnUnknownOptions("render", options, renderOptionNames);
+    warnUnknownOptions("render", options, renderOptionNames, pdfOptionHints);
 
     const { onLayout, ...rest } = options;
     const prepared = node instanceof Prepared ? node : await this.read(node, rest, readSource);
@@ -527,7 +534,7 @@ export class PdfRenderer extends WasmRenderer<RegisteredFamily, PdfBinding> {
     node: PreparedSource | NodeInput,
     options: WithPromisedFonts<MeasureOptions> = {},
   ): Promise<MeasuredSize> {
-    warnUnknownOptions("measure", options, measureOptionNames);
+    warnUnknownOptions("measure", options, measureOptionNames, measureOptionHints);
 
     const { inner, fonts } = await this.ready(options);
 

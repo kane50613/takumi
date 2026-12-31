@@ -50,6 +50,21 @@ pub(crate) struct Alignment {
 }
 
 impl Alignment {
+  /// Aligns the in-flow content within a cell, or its baseline with the row.
+  pub(crate) fn cell_content_offset(
+    row: Option<LayoutUnit>,
+    alignment: Option<Alignment>,
+    free: LayoutUnit,
+    baseline: Option<LayoutUnit>,
+  ) -> LayoutUnit {
+    if let Some(alignment) = alignment {
+      return alignment.offset(free);
+    }
+    row
+      .zip(baseline)
+      .map_or(LayoutUnit::ZERO, |(row, cell)| row - cell)
+  }
+
   pub(crate) fn safe(edge: Edge) -> Self {
     Self {
       edge,

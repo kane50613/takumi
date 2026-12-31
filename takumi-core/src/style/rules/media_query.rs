@@ -412,15 +412,24 @@ impl MediaFeature {
         .ok_or_else(|| CssParseError::custom(StyleSheetParseErrorKind::UnsupportedMediaFeature));
     }
 
-    if feature_name.eq_ignore_ascii_case("prefers-color-scheme") {
-      let scheme = input.expect_ident_cloned()?;
-      return match_ignore_ascii_case! { scheme.as_ref(),
-        "light" => Ok(Self::PrefersColorScheme(Some(ColorScheme::Light))),
-        "dark" => Ok(Self::PrefersColorScheme(Some(ColorScheme::Dark))),
-        _ => Err(
-          CssParseError::from_basic_kind(BasicParseErrorKind::UnexpectedToken),
-        ),
-      };
+    match_ignore_ascii_case! { feature_name.as_ref(),
+      "prefers-color-scheme" => {
+        let scheme = input.expect_ident_cloned()?;
+        return match_ignore_ascii_case! { scheme.as_ref(),
+          "light" => Ok(Self::PrefersColorScheme(Some(ColorScheme::Light))),
+          "dark" => Ok(Self::PrefersColorScheme(Some(ColorScheme::Dark))),
+          _ => Err(CssParseError::unexpected_token()),
+        };
+      },
+      "orientation" => {
+        let orientation = input.expect_ident_cloned()?;
+        return match_ignore_ascii_case! { orientation.as_ref(),
+          "portrait" => Ok(Self::Orientation(MediaOrientation::Portrait)),
+          "landscape" => Ok(Self::Orientation(MediaOrientation::Landscape)),
+          _ => Err(CssParseError::unexpected_token()),
+        };
+      },
+      _ => {},
     }
 
     if let Some(preference) = MediaPreference::from_name(&feature_name) {
@@ -429,18 +438,7 @@ impl MediaFeature {
       return preference
         .value(&value)
         .map(|value| Self::Preference(preference, Some(value)))
-        .ok_or_else(|| CssParseError::from_basic_kind(BasicParseErrorKind::UnexpectedToken));
-    }
-
-    if feature_name.eq_ignore_ascii_case("orientation") {
-      let orientation = input.expect_ident_cloned()?;
-      return match_ignore_ascii_case! { orientation.as_ref(),
-        "portrait" => Ok(Self::Orientation(MediaOrientation::Portrait)),
-        "landscape" => Ok(Self::Orientation(MediaOrientation::Landscape)),
-        _ => Err(
-          CssParseError::from_basic_kind(BasicParseErrorKind::UnexpectedToken),
-        ),
-      };
+        .ok_or_else(CssParseError::unexpected_token);
     }
 
     let (comparison, name) = match feature_name.split_at_checked("min-".len()) {
@@ -555,30 +553,16 @@ impl MediaCondition {
     input: &mut Parser<'i>,
     allow_or: bool,
   ) -> Result<Self, ParseError<StyleSheetParseError>> {
-    if input
-      .try_parse(|input| input.expect_ident_matching("not"))
-      .is_ok()
-    {
+    if input.try_parse(|i| i.expect_ident_matching("not")).is_ok() {
       return Ok(Self::Not(Box::new(Self::parse_in_parens(input)?)));
     }
-
     let first = Self::parse_in_parens(input)?;
-
-    if input
-      .try_parse(|input| input.expect_ident_matching("and"))
-      .is_ok()
-    {
+    if input.try_parse(|i| i.expect_ident_matching("and")).is_ok() {
       return Ok(Self::And(Self::parse_operands(input, first, "and")?));
     }
-
-    if allow_or
-      && input
-        .try_parse(|input| input.expect_ident_matching("or"))
-        .is_ok()
-    {
+    if allow_or && input.try_parse(|i| i.expect_ident_matching("or")).is_ok() {
       return Ok(Self::Or(Self::parse_operands(input, first, "or")?));
     }
-
     Ok(first)
   }
 
@@ -651,24 +635,18 @@ impl MediaCondition {
     match self {
       Self::Feature(media_feature) => feature(media_feature),
       Self::Not(condition) => condition.evaluate(feature).map(|holds| !holds),
-      Self::And(conditions) => conditions
-        .iter()
-        .try_fold(Some(true), |all, condition| {
-          match condition.evaluate(feature) {
-            Some(false) => Err(()),
-            holds => Ok(all.and(holds)),
-          }
-        })
-        .unwrap_or(Some(false)),
-      Self::Or(conditions) => conditions
-        .iter()
-        .try_fold(Some(false), |any, condition| {
-          match condition.evaluate(feature) {
-            Some(true) => Err(()),
-            holds => Ok(any.and(holds)),
-          }
-        })
-        .unwrap_or(Some(true)),
+      Self::And(conditions) | Self::Or(conditions) => {
+        let short = matches!(self, Self::Or(_));
+        conditions
+          .iter()
+          .try_fold(Some(!short), |acc, condition| {
+            match condition.evaluate(feature) {
+              Some(v) if v == short => Err(()),
+              holds => Ok(acc.and(holds)),
+            }
+          })
+          .unwrap_or(Some(short))
+      }
     }
   }
 
@@ -702,11 +680,8 @@ impl MediaQuery {
     input: &mut Parser<'i>,
   ) -> Result<MediaQuery, ParseError<StyleSheetParseError>> {
     let keyword = input.expect_ident_cloned()?;
-    let mut negated = false;
-    let name = if keyword.eq_ignore_ascii_case("not") {
-      negated = true;
-      input.expect_ident_cloned()?
-    } else if keyword.eq_ignore_ascii_case("only") {
+    let negated = keyword.eq_ignore_ascii_case("not");
+    let name = if negated || keyword.eq_ignore_ascii_case("only") {
       input.expect_ident_cloned()?
     } else {
       keyword

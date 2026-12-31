@@ -156,6 +156,7 @@ impl<'t, 'r> LayoutFrame<'t, 'r> {
   }
 
   /// Blink's `AddResult`: takes in `node` laid out as `result`, resumed at `token`, at `location`.
+  #[cfg(feature = "fragmentation")]
   pub(crate) fn place(
     &mut self,
     node: BoxId,
@@ -172,7 +173,7 @@ impl<'t, 'r> LayoutFrame<'t, 'r> {
     );
   }
 
-  /// [`Self::place`] for a child that `position: relative` moves by `relative_offset`, which
+  /// Places a child with the relative offset that moves its paint box, which
   /// breaking does not see.
   pub(crate) fn place_moved(
     &mut self,
@@ -197,12 +198,6 @@ impl<'t, 'r> LayoutFrame<'t, 'r> {
     }
   }
 
-  /// Takes in what `child` tells this box about breaking, and its out-of-flow boxes.
-  pub(crate) fn take_in(&mut self, child: &PlacedChild) {
-    self.take_in_breaks(child);
-    self.take_in_out_of_flow(child);
-  }
-
   #[cfg_attr(not(feature = "fragmentation"), allow(unused_variables))]
   fn take_in_breaks(&mut self, child: &PlacedChild) {
     #[cfg(feature = "fragmentation")]
@@ -213,7 +208,7 @@ impl<'t, 'r> LayoutFrame<'t, 'r> {
     );
   }
 
-  fn take_in_out_of_flow(&mut self, child: &PlacedChild) {
+  pub(super) fn take_in_out_of_flow(&mut self, child: &PlacedChild) {
     self
       .out_of_flow
       .extend(child.result.out_of_flow_moved_by(child.location));

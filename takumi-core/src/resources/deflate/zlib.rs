@@ -19,12 +19,12 @@ struct Segment {
 }
 
 /// Compresses `rows` into one zlib stream of up to `segments` primed DEFLATE segments.
-pub(super) fn compress_segmented(
+pub fn compress_segmented(
   rows: usize,
   row_len: usize,
   search: Search,
   segments: usize,
-  scanlines: impl Fn(Range<usize>, &mut Vec<u8>) + Sync,
+  append: impl Fn(Range<usize>, &mut Vec<u8>) + Sync,
 ) -> Vec<u8> {
   let per_segment = rows.div_ceil(segments.max(1)).max(1);
   let starts: Vec<usize> = (0..rows).step_by(per_segment).collect();
@@ -34,7 +34,7 @@ pub(super) fn compress_segmented(
 
     deflate_segment(
       deflate,
-      &scanlines,
+      &append,
       primed,
       start..(start + per_segment).min(rows),
       row_len,
@@ -83,7 +83,7 @@ pub(super) fn compress_segmented(
 /// Raw DEFLATE of `rows` primed with the rows before, ending on a whole byte unless `last`.
 fn deflate_segment(
   deflate: &mut Deflate,
-  scanlines: &impl Fn(Range<usize>, &mut Vec<u8>),
+  append: &impl Fn(Range<usize>, &mut Vec<u8>),
   primed: Range<usize>,
   rows: Range<usize>,
   row_len: usize,
@@ -94,12 +94,12 @@ fn deflate_segment(
   let batch_rows = (BATCH / row_len).max(1);
 
   if !primed.is_empty() {
-    scanlines(primed, &mut batch);
+    append(primed, &mut batch);
     deflate.prime(&batch);
   }
   for start in rows.clone().step_by(batch_rows) {
     batch.clear();
-    scanlines(start..(start + batch_rows).min(rows.end), &mut batch);
+    append(start..(start + batch_rows).min(rows.end), &mut batch);
     adler = adler32(adler, &batch);
     deflate.push(&batch);
   }
@@ -111,7 +111,7 @@ fn deflate_segment(
   }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "png"))]
 mod tests {
   use super::compress_segmented;
   use crate::resources::deflate::Search;

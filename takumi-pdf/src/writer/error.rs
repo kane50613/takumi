@@ -28,14 +28,10 @@ pub enum WriterError {
   ///
   /// [`SerializeSettings`]: crate::writer::SerializeSettings
   Validation(Vec<(ValidationError, Validators)>),
-  /// A duplicate [`Tag::id`] was provided.
-  ///
-  /// [`Tag::id`]: crate::writer::interchange::tagging::Tag::id
+  /// A duplicate [`TagId`] was provided.
   DuplicateTagId(TagId),
   /// The tag tree references content that does not exist, references it
   /// twice, or omits recorded content.
-  ///
-  /// [`TagTree`]: crate::writer::interchange::tagging::TagTree
   TagTree(String),
   /// An image couldn't be processed properly.
   ///

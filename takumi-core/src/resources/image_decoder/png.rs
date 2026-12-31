@@ -21,7 +21,8 @@ pub(crate) fn decode_png(bytes: &[u8], target: Option<DecodeTarget>) -> DecodeRe
   let size = (header.width, header.height);
 
   if let Some(target) = target.filter(|t| !header.interlaced && t.shrinks(size.0, size.1)) {
-    let mut resampler = StreamResampler::new(size, (target.width, target.height), target.algorithm);
+    let mut resampler = StreamResampler::new(size, (target.width, target.height), target.algorithm)
+      .ok_or(DecodeError::OverBudget(size.0, size.1))?;
 
     read_premultiplied_rows(&mut reader, &mut |row| resampler.push_row(row))?;
     return resampler.finish().ok_or(DecodeError::InvalidBuffer);

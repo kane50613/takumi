@@ -3,8 +3,9 @@ use std::{fmt, sync::Arc};
 use cssparser::{Parser, Token, match_ignore_ascii_case, serialize_string};
 
 use crate::style::{
-  ComputedValue, ConicGradient, FromCss, LinearGradient, ListInterpolationStrategy, ParseResult,
-  RadialGradient, SizingContext, ToCss, ValueParser, parse_comma_list, unexpected_token,
+  ComputedValue, ConicGradient, FromCss, Holds, LinearGradient, ListInterpolationStrategy,
+  ParseResult, RadialGradient, SizingContext, ToCss, ValueParser, parse_comma_list,
+  unexpected_token,
 };
 
 /// Background image variants supported by Takumi.
@@ -41,18 +42,17 @@ impl ComputedValue for BackgroundImage {
     }
   }
 
-  fn list_bytes(&self) -> usize {
+  fn list_bytes(&self, held: &mut Holds) -> usize {
     match self {
-      Self::Linear(gradient) => gradient.list_bytes(),
-      Self::Radial(gradient) => gradient.list_bytes(),
-      Self::Conic(gradient) => gradient.list_bytes(),
-      Self::None | Self::Url(_) => 0,
+      Self::Linear(gradient) => gradient.list_bytes(held),
+      Self::Radial(gradient) => gradient.list_bytes(held),
+      Self::Conic(gradient) => gradient.list_bytes(held),
+      Self::Url(url) => held.owned(url, |_, _| 0),
+      Self::None => 0,
     }
   }
 
-  fn list_interpolation_strategy() -> ListInterpolationStrategy {
-    ListInterpolationStrategy::RepeatToLcm
-  }
+  const LIST_INTERPOLATION: ListInterpolationStrategy = ListInterpolationStrategy::RepeatToLcm;
 
   /// Blink's `CSSImageListInterpolationType` converts only `url()` images, so a list with a
   /// gradient or `none` in it is never repeated to the other's length.

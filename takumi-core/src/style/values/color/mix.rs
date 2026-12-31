@@ -5,9 +5,11 @@ use cssparser::{Parser, Token};
 use super::{AbsoluteColor, ColorInput, ColorInterpolationMethod};
 use crate::{
   style::{
-    FromCss, MathExpr, ParseResult, ToCss, ValueParser, unexpected_token,
+    ComputedValue, FromCss, Holds, MathExpr, ParseResult, ToCss, ValueParser, unexpected_token,
     values::{
-      math_expression::{ColorMathKind, MathFunction, numeric_value, parse_color_math},
+      math_expression::{
+        ColorMathKind, MathFunction, clamp_double, numeric_value, parse_color_math,
+      },
       number::NumericLiteral,
     },
   },
@@ -26,6 +28,11 @@ pub struct ColorMixValue {
 }
 
 impl ColorMixValue {
+  /// The bytes its colours have of their own.
+  pub(super) fn list_bytes(&self, held: &mut Holds) -> usize {
+    self.color1.list_bytes(held) + self.color2.list_bytes(held)
+  }
+
   /// Blink's `CSSColorMixValue::NormalizeMixPercentages`: each colour's share, and the alpha
   /// multiplier.
   fn normalize_percentages(&self) -> ([f64; 2], f32) {
@@ -106,17 +113,9 @@ impl MixPercentage {
   /// Blink's `ComputePercentage`, 50 for 50%, a math function's NaN as 0 and an infinity as the
   /// largest double.
   fn value(&self) -> f64 {
-    match *self {
-      Self::Literal(percent) => percent,
-      Self::Math(ref expr) => {
-        let percent = expr.compute_color_argument();
-
-        if percent.is_nan() {
-          0.0
-        } else {
-          percent.clamp(f64::MIN, f64::MAX)
-        }
-      }
+    match self {
+      Self::Literal(percent) => *percent,
+      Self::Math(expr) => clamp_double(expr.compute_color_argument()),
     }
   }
 }
@@ -228,19 +227,22 @@ impl ToCss for ColorMixValue {
       }
     };
 
-    self.color1.to_css(dest)?;
-    write_percentage(dest, percentages[0])?;
-    dest.write_str(", ")?;
-    self.color2.to_css(dest)?;
-    write_percentage(dest, percentages[1])?;
+    for (index, (color, percentage)) in [
+      (&self.color1, percentages[0]),
+      (&self.color2, percentages[1]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+      if index > 0 {
+        dest.write_str(", ")?;
+      }
+      color.to_css(dest)?;
+      if let Some(percentage) = percentage {
+        dest.write_char(' ')?;
+        percentage.to_css(dest)?;
+      }
+    }
     dest.write_str(")")
   }
-}
-
-fn write_percentage(dest: &mut impl fmt::Write, percentage: Option<&MixPercentage>) -> fmt::Result {
-  if let Some(percentage) = percentage {
-    dest.write_char(' ')?;
-    percentage.to_css(dest)?;
-  }
-  Ok(())
 }

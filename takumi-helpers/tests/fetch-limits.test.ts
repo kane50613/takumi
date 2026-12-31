@@ -1,5 +1,5 @@
 import { describe, expect, mock, test } from "bun:test";
-import { fetchBody } from "../src/fetch";
+import { fetchBody, fetchOk, sourceUrlOf } from "../src/fetch";
 import { fetchImages, fetchImagesSettled } from "../src/fetch/images";
 import { DownloadTotal } from "../src/fetch/total";
 import { fontFromUrl } from "../src/fonts";
@@ -17,6 +17,20 @@ const streamOf = (...chunks: Uint8Array[]): ReadableStream<Uint8Array> =>
   });
 
 describe("fetch byte caps", () => {
+  test("rejects past a limit while a clone of the body is unread", async () => {
+    let clone: Response | undefined;
+    const fetchMock = async () => {
+      const response = new Response(streamOf(new Uint8Array(4), new Uint8Array(4)));
+      clone = response.clone();
+      return response;
+    };
+
+    await expect(fetchBody("https://example.com/a", { fetch: fetchMock }, 6)).rejects.toThrow(
+      "exceeds 6 bytes",
+    );
+    expect(clone?.bodyUsed).toBe(false);
+  });
+
   test("rejects an oversized content-length before reading the body", async () => {
     const fetchMock = mock(() =>
       Promise.resolve(new Response(new Uint8Array(8), { headers: { "content-length": "1000" } })),
@@ -92,6 +106,26 @@ describe("the downloads of one render", () => {
       },
     });
     expect(cancelled).toBe(urls.length);
+  });
+
+  test("count a file that names its source, and one fetched again past a refused copy", async () => {
+    const [url = ""] = urls;
+    const fetchMock = mock(async () => new Response(new Uint8Array(8)));
+    const fetchCache = new Map<string, Promise<ArrayBuffer>>();
+    const total = new DownloadTotal();
+    let asked = 0;
+
+    total.add(256 * 1024 * 1024 - 16);
+
+    const load = (allowUrl?: (url: string) => boolean) =>
+      fetchImages({ urls: [url], fetch: fetchMock, fetchCache, allowUrl, total });
+    const [kept] = await load();
+
+    expect(sourceUrlOf(kept?.data)).toBe(url);
+    // Allows the request, refuses the kept copy, and allows the request made in its place.
+    await load(() => ++asked !== 2);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    await expect(load(() => ++asked !== 5)).rejects.toThrow("Downloads of one render exceed");
   });
 
   test("run sixteen at a time", async () => {
@@ -327,5 +361,58 @@ describe("fetch timeout", () => {
     });
 
     await expect(loader.data()).rejects.toThrow();
+  });
+});
+
+describe("the URL a request is made for", () => {
+  const png = () => Promise.resolve(new Response(new Uint8Array([1])));
+
+  test.each([
+    ["https://example.com/public/../private/a.png", "https://example.com/private/a.png"],
+    ["https://EXAMPLE.com:443", "https://example.com/"],
+    ["https://example.com/a b.png", "https://example.com/a%20b.png"],
+    ["/public/%2e%2e/private/a.png", "/private/a.png"],
+    ["//example.com/public/../a.png", "//example.com/a.png"],
+    ["relative/a.png", "relative/a.png"],
+    ["img/../private/a.png", "private/a.png"],
+    ["../a/./b.png", "../a/b.png"],
+    ["a\\..\\..\\b.png", "../b.png"],
+    [".\ta/.\n./b.png", "b.png"],
+    ["a/..//b.png", ".//b.png"],
+    ["a/../c:d.png", "./c:d.png"],
+    ["a/..", "./"],
+    ["a/../..", "../"],
+    ["?size=1", "?size=1"],
+  ])("%s is asked about and fetched as %s", async (written, requested) => {
+    const fetchMock = mock((_url: string) => png());
+    const allowUrl = mock((_url: string) => true);
+
+    await fetchOk(written, { fetch: fetchMock, allowUrl });
+
+    expect(allowUrl.mock.calls).toEqual([[requested]]);
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(requested);
+  });
+
+  test("an address that does not parse is asked about as written", async () => {
+    const fetchMock = mock(png);
+
+    await expect(
+      prepareImages({
+        node: imageTree("https://[broken"),
+        fetch: fetchMock,
+        allowUrl: (url) => new URL(url).hostname === "example.com",
+      }),
+    ).rejects.toThrow();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  test("an image keeps the src the document wrote", async () => {
+    const written = "https://example.com/a b.png";
+    const fetchMock = mock((_url: string) => png());
+
+    const images = await prepareImages({ node: imageTree(written), fetch: fetchMock });
+
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("https://example.com/a%20b.png");
+    expect(images.map((image) => image.src)).toEqual([written]);
   });
 });

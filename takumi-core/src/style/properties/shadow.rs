@@ -120,16 +120,15 @@ macro_rules! shadow {
         self.color.make_computed(sizing);
       }
 
-      fn list_bytes(&self) -> usize {
-        self.offset_x.list_bytes()
-          + self.offset_y.list_bytes()
-          + self.blur_radius.list_bytes()
-          $(+ self.$spread.list_bytes())?
+      fn list_bytes(&self, held: &mut $crate::style::Holds) -> usize {
+        self.offset_x.list_bytes(held)
+          + self.offset_y.list_bytes(held)
+          + self.blur_radius.list_bytes(held)
+          + self.color.list_bytes(held)
+          $(+ self.$spread.list_bytes(held))?
       }
 
-      fn list_interpolation_strategy() -> ListInterpolationStrategy {
-        ListInterpolationStrategy::PadToLongestWithNeutral
-      }
+      const LIST_INTERPOLATION: ListInterpolationStrategy = ListInterpolationStrategy::PadToLongestWithNeutral;
 
       fn neutral_value_like(_other: &Self) -> Option<Self> {
         Some(Self {
@@ -138,6 +137,8 @@ macro_rules! shadow {
           ..Self::default()
         })
       }
+
+      const IS_DISCRETE: bool = false;
 
       fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
         $(

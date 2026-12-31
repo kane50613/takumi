@@ -1,120 +1,214 @@
 core:changelogs:
-  - content: "---\npackages:\n  takumi-core:\n    type: minor\n  takumi-raster:\n    type: minor\n  takumi-svg:\n    type: minor\n  takumi-pdf:\n    type: minor\n  takumi:\n    type: patch\n---\n\n# Detailed color fonts keep their colors\n\nA PDF or SVG may now draw 67,108,864 path commands of color glyphs, four times as many as before. A PDF that used many different letters of a detailed color font, such as Bitcount Grid Single Ink, drew the later ones in the text color. Text that goes past a color glyph limit now reports a warning.\n\nIn the `takumi-core` crate, `ColorGlyph::record` takes the `Warnings` it reports to.\n\n#### Migration\n\n```diff\n-ColorGlyph::record(&font, location, glyph, &budget)\n+let warnings = Warnings::empty();\n+ColorGlyph::record(&font, location, glyph, &budget, &warnings)\n```\n"
-    filename: color-glyph-limit.md
+  - content: "---\npackages:\n  takumi-core:\n    type: patch\n  takumi:\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n---\n\n# Lossless WebP encoding is faster\n\nEncoding lossless WebP images now avoids extra pixel copies and uses parallel passes when rayon is enabled, producing identical output bytes.\n"
+    filename: webp-lossless-speed.md
+    v: 0.0.0
+  - content: "---\npackages:\n  takumi-core:\n    type: patch\n  takumi:\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n---\n\n# Lossless WebP files are smaller and encode on several threads\n\nOur templates encode about 1.4 times as fast on four threads, and the files are 5% smaller. The pixels are the same, but the bytes differ from earlier versions, so update any stored checksums.\n"
+    filename: webp-lossless-threads.md
+    v: 0.0.0
+  - content: "---\npackages:\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n  takumi-core:\n    type: patch\n  takumi-js:\n    type: patch\n  takumi-pdf:\n    type: patch\n  takumi-paint:\n    type: patch\n  takumi:\n    type: patch\n---\n\n# Unknown style object names log a warning\n\nWhen a React `style` object contains a property name takumi does not support, such as `bakgroundColor` or `msrgin`, the render now warns once telling you to check its spelling. The `unsupported-css` warning matches the code used for stylesheets. Vendor-prefixed names, inert properties such as `cursor`, and entries set to `\"\"` or `false` stay quiet.\n\n```tsx\nawait render(<div style={{ bakgroundColor: \"red\" }} />, { width: 100, height: 50 });\n\n// Before: no warning\n// After:  takumi: ignored the property `bakgroundColor` in a `style` object, since takumi does not support it. Check its spelling.\n```\n"
+    filename: style-object-unknown-property.md
+    v: 0.0.0
+  - content: "---\npackages:\n  takumi-raster:\n    type: patch\n  takumi:\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n---\n\n# Non-sRGB gradients and linear color filters render faster\n\nColor transfer stages now process chunks with inline rounding instead of per-channel `floorf` and `rintf` calls, allowing SIMD vectorization on native and WebAssembly builds while producing byte-for-byte identical pixels and a smaller binary.\n"
+    filename: fast-transfer-stage.md
+    v: 0.0.0
+  - content: "---\npackages:\n  takumi-core:\n    type: patch\n  takumi:\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n  takumi-pdf:\n    type: patch\n---\n\n# Scaled WebP photos render faster and use less memory\n\nScaling large WebP images down to card size is faster on both native and WebAssembly with byte-for-byte identical output. On a 2400x1600 photo scaled to 1200x800, a full native render drops from 38 ms to 26 ms for lossy WebP and from 42 ms to 18 ms for lossless WebP, while peak memory for lossless WebP drops by 4.5 MB. In WebAssembly, the same render drops from 53 ms to 37 ms for lossy WebP and from 63 ms to 31 ms for lossless WebP.\n"
+    filename: fast-webp-scaling.md
+    v: 0.0.0
+  - content: "---\npackages:\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/helpers\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n  takumi-js:\n    type: patch\n  takumi-pdf:\n    type: patch\n  takumi-paint:\n    type: patch\n---\n\n# Fonts name the source that could not be read\n\nWhen a font fails to decode, the error identifies it by name, URL, or byte length. URLs from `fonts` and `fontFromUrl` omit credentials, queries, and fragments. Data URLs are labeled `data URL` with the byte length when available.\n\n```ts\nawait renderer.registerFont({ name: \"MyFont\", data: badBytes });\n\n// Before: Error: Unsupported font format\n// After:  Error: Unsupported font format (MyFont, 2 bytes)\n```\n"
+    filename: font-format-source.md
+    v: 0.0.0
+  - content: "---\npackages:\n  takumi-core:\n    type: patch\n  takumi:\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n---\n\n# Lossless WebP files from WebAssembly are much smaller\n\nWebAssembly now uses hash-chain matching for lossless WebP instead of encoding only horizontal runs. A 1200x630 docs card drops from 189,988 bytes to 74,630 bytes, and nine public card templates together drop from 370,872 bytes to 207,298 bytes (-44%). Decoded pixels are unchanged, and native output bytes are unchanged.\n"
+    filename: webp-lossless-wasm-matches.md
+    v: 0.0.0
+  - content: "---\npackages:\n  takumi-core:\n    type: patch\n  takumi:\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n  takumi-pdf:\n    type: patch\n---\n\n# Large JPEG photos shrink faster\n\nDrawing a JPEG at a quarter of its size or smaller takes 5 to 20% less time on an Apple M1 Pro and 8 to 65% less in WebAssembly. The pixels are the same.\n"
+    filename: fast-jpeg-reduced-idct.md
+    v: 0.0.0
+  - content: "---\npackages:\n  takumi-core:\n    type: patch\n  takumi:\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n  takumi-pdf:\n    type: patch\n---\n\n# CSS angle units match case-insensitively\n\nCSS angle units (`deg`, `grad`, `rad`, and `turn`) now parse in any letter case, matching the CSS Values specification.\n\n```tsx\n<div style={{ transform: \"rotate(90DEG)\" }} />\n\n// Before: ignored\n// After:  rotated by 90 degrees\n```\n"
+    filename: case-insensitive-angle-units.md
+    v: 0.0.0
+  - content: "---\npackages:\n  takumi-core:\n    type: patch\n  takumi:\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n  takumi-pdf:\n    type: patch\n  takumi-paint:\n    type: patch\n---\n\n# Faster, lower-memory JPEG photo rendering\n\nRendering a large JPEG photo onto a smaller card takes less time and much less memory, with identical pixels. On x86-64 Linux, drawing a 5.8 MB detailed 4000×3000 photo at 1200×900 drops from 65 ms to 49 ms (and from 58 ms to 40 ms in WebAssembly at 500×375). Peak heap memory for a 4000×3000 photo drops from 79 MB to 34 MB on one thread and 40 MB across eight threads.\n"
+    filename: fast-jpeg-decode.md
+    v: 0.0.0
+  - content: "---\npackages:\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/image-response\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n  takumi-js:\n    type: patch\n---\n\n# Options warn when values are changed silently\n\nRendering a JPEG or lossy WebP with `quality` above 100 warns that it was clamped to 100. Still renders with `dithering: \"floyd-steinberg\"` warn that they use `\"ordered-bayer\"`. Each render reports warnings to its `onWarning` callback if present. The console prints each warning once per process.\n\n```ts\nawait render(<div />, { width: 100, height: 50, format: \"jpeg\", quality: 200, onWarning });\n\n// Before: no warning\n// After:  onWarning({ code: \"unknown-option\", message: \"clamped `quality` from 200 to 100, since `quality` must be a number from 0 to 100.\" })\n```\n"
+    filename: option-warnings.md
+    v: 0.0.0
+  - content: "---\npackages:\n  \"@takumi-rs/core\":\n    type: patch\n  takumi-pdf:\n    type: patch\n---\n\n# Clearer errors for `margin` strings and the unknown `page` option\n\nPassing a string other than `\"auto\"` to `margin` now lists the accepted forms and points to CSS `@page` rules for lengths with units. Passing an unknown `page` option now explains that `size`, `landscape`, and `margin` belong at the top level or in a CSS `@page` rule.\n\n```ts\nawait render(\"<p>Hi</p>\", { margin: \"16mm\" });\n// Before: Error: InvalidArg, unknown variant `16mm`, expected `auto`\n// After:  Error: `margin` takes a number in CSS px, `\"auto\"`, or `{ top?, right?, bottom?, left? }`, not \"16mm\". Set `margin` in a CSS `@page` rule for lengths with units.\n\nawait render(\"<p>Hi</p>\", { page: { size: \"A4\" } });\n// Before: Warning: ignored the option `page`, since `render` has no option of that name. Did you mean `pages`?\n// After:  Warning: ignored the option `page`, since `render` has no option of that name. Pass `size`, `landscape`, and `margin` at the top level, or set them in a CSS `@page` rule. `pages` is for per-page `header` and `footer` overrides.\n```\n"
+    filename: pdf-option-messages.md
     v: 0.0.0
 core:packages:
   - id: npm:takumi-workspace
     updated: false
-  - id: npm:@takumi-rs/wasm
-    updated: true
-  - id: npm:@takumi-rs/core
-    updated: true
   - changelogIds:
-      - color-glyph-limit.md
-    id: npm:takumi-pdf
-    updated: true
-  - id: npm:docs
-    updated: false
-  - id: npm:takumi-js
+      - webp-lossless-speed.md
+      - webp-lossless-threads.md
+      - style-object-unknown-property.md
+      - fast-transfer-stage.md
+      - fast-webp-scaling.md
+      - font-format-source.md
+      - webp-lossless-wasm-matches.md
+      - fast-jpeg-reduced-idct.md
+      - case-insensitive-angle-units.md
+      - fast-jpeg-decode.md
+      - option-warnings.md
+    id: npm:@takumi-rs/wasm
     updated: true
   - id: npm:@takumi-rs/bindings-js
     updated: true
-  - id: npm:takumi-paint
+  - changelogIds:
+      - style-object-unknown-property.md
+      - font-format-source.md
+      - option-warnings.md
+    id: npm:takumi-js
     updated: true
-  - id: npm:@takumi-rs/helpers
+  - changelogIds:
+      - font-format-source.md
+    id: npm:@takumi-rs/helpers
     updated: true
-  - id: npm:@takumi-rs/image-response
-    updated: true
-  - id: npm:ffmpeg-keyframe-animation
+  - id: npm:docs
     updated: false
+  - changelogIds:
+      - option-warnings.md
+    id: npm:@takumi-rs/image-response
+    updated: true
+  - changelogIds:
+      - style-object-unknown-property.md
+      - fast-webp-scaling.md
+      - font-format-source.md
+      - fast-jpeg-reduced-idct.md
+      - case-insensitive-angle-units.md
+      - fast-jpeg-decode.md
+      - pdf-option-messages.md
+    id: npm:takumi-pdf
+    updated: true
+  - changelogIds:
+      - style-object-unknown-property.md
+      - font-format-source.md
+      - fast-jpeg-decode.md
+    id: npm:takumi-paint
+    updated: true
+  - changelogIds:
+      - webp-lossless-speed.md
+      - webp-lossless-threads.md
+      - style-object-unknown-property.md
+      - fast-transfer-stage.md
+      - fast-webp-scaling.md
+      - font-format-source.md
+      - fast-jpeg-reduced-idct.md
+      - case-insensitive-angle-units.md
+      - fast-jpeg-decode.md
+      - option-warnings.md
+      - pdf-option-messages.md
+    id: npm:@takumi-rs/core
+    updated: true
+  - id: npm:@takumi-rs/cli
+    updated: true
   - id: npm:example-liquid-glass
     updated: false
+  - id: npm:example-e-invoice
+    updated: false
+  - id: npm:example-tanstack-start
+    updated: false
+  - id: npm:ffplay
+    updated: false
+  - id: npm:example-satori-html
+    updated: false
+  - id: npm:example-css-library-integration
+    updated: false
   - id: npm:example-cloudflare-workers
+    updated: false
+  - id: npm:waku-ssr
+    updated: false
+  - id: npm:example-generate-invoice
+    updated: false
+  - id: npm:example-svelte
     updated: false
   - id: npm:example-nextjs
     updated: false
   - id: npm:example-twitter-images
     updated: false
-  - id: npm:waku-ssr
+  - id: npm:ffmpeg-keyframe-animation
     updated: false
-  - id: npm:example-svelte
-    updated: false
-  - id: npm:ffplay
-    updated: false
-  - id: npm:example-generate-invoice
-    updated: false
-  - id: npm:example-css-library-integration
-    updated: false
-  - id: npm:example-tanstack-start
-    updated: false
-  - id: npm:example-satori-html
-    updated: false
-  - id: npm:example-e-invoice
-    updated: false
-  - id: npm:@takumi-rs/cli
-    updated: true
   - id: npm:@takumi-rs/cli-win32-x64
     updated: true
   - id: npm:@takumi-rs/cli-darwin-arm64
     updated: true
   - id: npm:@takumi-rs/cli-darwin-x64
     updated: true
-  - id: npm:@takumi-rs/cli-win32-arm64
+  - id: npm:@takumi-rs/cli-linux-x64
     updated: true
   - id: npm:@takumi-rs/cli-linux-arm64
     updated: true
-  - id: npm:@takumi-rs/cli-linux-x64
-    updated: true
-  - changelogIds:
-      - color-glyph-limit.md
-    id: cargo:takumi-core
-    updated: true
-  - changelogIds:
-      - color-glyph-limit.md
-    id: cargo:takumi
-    updated: true
-  - changelogIds:
-      - color-glyph-limit.md
-    id: cargo:takumi-raster
-    updated: true
-  - changelogIds:
-      - color-glyph-limit.md
-    id: cargo:takumi-svg
+  - id: npm:@takumi-rs/cli-win32-arm64
     updated: true
   - id: cargo:takumi-cli
     updated: true
   - changelogIds:
-      - color-glyph-limit.md
+      - fast-transfer-stage.md
+    id: cargo:takumi-raster
+    updated: true
+  - changelogIds:
+      - webp-lossless-speed.md
+      - webp-lossless-threads.md
+      - style-object-unknown-property.md
+      - fast-transfer-stage.md
+      - fast-webp-scaling.md
+      - webp-lossless-wasm-matches.md
+      - fast-jpeg-reduced-idct.md
+      - case-insensitive-angle-units.md
+      - fast-jpeg-decode.md
+    id: cargo:takumi
+    updated: true
+  - changelogIds:
+      - style-object-unknown-property.md
+      - fast-webp-scaling.md
+      - font-format-source.md
+      - fast-jpeg-reduced-idct.md
+      - case-insensitive-angle-units.md
+      - fast-jpeg-decode.md
+      - pdf-option-messages.md
     id: cargo:takumi-pdf
+    updated: true
+  - id: cargo:takumi-svg
+    updated: true
+  - changelogIds:
+      - webp-lossless-speed.md
+      - webp-lossless-threads.md
+      - style-object-unknown-property.md
+      - fast-webp-scaling.md
+      - webp-lossless-wasm-matches.md
+      - fast-jpeg-reduced-idct.md
+      - case-insensitive-angle-units.md
+      - fast-jpeg-decode.md
+    id: cargo:takumi-core
     updated: true
 npm:packages:
   - id: npm:takumi-workspace
   - id: npm:@takumi-rs/wasm
-  - id: npm:@takumi-rs/core
-  - id: npm:takumi-pdf
-  - id: npm:docs
-  - id: npm:takumi-js
   - id: npm:@takumi-rs/bindings-js
-  - id: npm:takumi-paint
+  - id: npm:takumi-js
   - id: npm:@takumi-rs/helpers
+  - id: npm:docs
   - id: npm:@takumi-rs/image-response
-  - id: npm:ffmpeg-keyframe-animation
+  - id: npm:takumi-pdf
+  - id: npm:takumi-paint
+  - id: npm:@takumi-rs/core
+  - id: npm:@takumi-rs/cli
   - id: npm:example-liquid-glass
+  - id: npm:example-e-invoice
+  - id: npm:example-tanstack-start
+  - id: npm:ffplay
+  - id: npm:example-satori-html
+  - id: npm:example-css-library-integration
   - id: npm:example-cloudflare-workers
+  - id: npm:waku-ssr
+  - id: npm:example-generate-invoice
+  - id: npm:example-svelte
   - id: npm:example-nextjs
   - id: npm:example-twitter-images
-  - id: npm:waku-ssr
-  - id: npm:example-svelte
-  - id: npm:ffplay
-  - id: npm:example-generate-invoice
-  - id: npm:example-css-library-integration
-  - id: npm:example-tanstack-start
-  - id: npm:example-satori-html
-  - id: npm:example-e-invoice
-  - id: npm:@takumi-rs/cli
+  - id: npm:ffmpeg-keyframe-animation
   - id: npm:@takumi-rs/cli-win32-x64
   - id: npm:@takumi-rs/cli-darwin-arm64
   - id: npm:@takumi-rs/cli-darwin-x64
-  - id: npm:@takumi-rs/cli-win32-arm64
-  - id: npm:@takumi-rs/cli-linux-arm64
   - id: npm:@takumi-rs/cli-linux-x64
+  - id: npm:@takumi-rs/cli-linux-arm64
+  - id: npm:@takumi-rs/cli-win32-arm64

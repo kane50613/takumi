@@ -21,17 +21,63 @@
 )]
 #![deny(missing_docs)]
 
-mod load_font_file_task;
-mod load_font_task;
-mod measure_task;
+macro_rules! work_task {
+  (
+    $name:ident($inner:ty) -> $output:ty => $js:ty;
+    compute($this:ident) $compute:block
+    resolve($env:ident, $out:ident) $resolve:block
+  ) => {
+    pub struct $name(pub(crate) $inner);
+
+    impl crate::warning::Work for $name {
+      type Output = $output;
+      type JsValue = $js;
+
+      fn compute(&mut self) -> napi::Result<Self::Output> {
+        let $this = self;
+        $compute
+      }
+
+      fn resolve(&mut self, $env: napi::Env, $out: Self::Output) -> napi::Result<Self::JsValue> {
+        $resolve
+      }
+    }
+  };
+  (
+    needs $name:ident { $field:ident: $inner:ty }
+    compute($this:ident) $compute:block
+  ) => {
+    pub struct $name {
+      $field: $inner,
+      listed: Option<takumi_bindings_common::input::ListedFonts>,
+    }
+
+    impl crate::warning::Work for $name {
+      type Output = takumi_raster::RenderNeeds;
+      type JsValue = napi::bindgen_prelude::Unknown<'static>;
+
+      fn compute(&mut self) -> napi::Result<Self::Output> {
+        let $this = self;
+        $compute
+      }
+
+      fn resolve(&mut self, env: napi::Env, output: Self::Output) -> napi::Result<Self::JsValue> {
+        env.to_js_value(&takumi_bindings_common::listed_needs(
+          output,
+          self.listed.as_ref(),
+        ))
+      }
+    }
+  };
+}
+
 mod needs_task;
 mod pdf_task;
 mod pool;
 mod render_animation_task;
 mod render_job;
-mod render_task;
 pub(crate) mod renderer;
-mod svg_render_task;
+mod tasks;
 mod warning;
 
 use std::fmt::Display;

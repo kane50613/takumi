@@ -5,7 +5,7 @@
 //! A line fills item by item. Each result keeps what a break after it needs, so when an item
 //! overflows, the line is cut back to the last result that allows a break.
 
-use std::rc::Rc;
+use std::{cell::RefCell, rc::Rc};
 
 use super::{
   inline_break_token::{BreakTokenStyle, InlineBreakToken, LineBreakPoint},
@@ -27,7 +27,7 @@ use crate::{
     floats_utils::UnpositionedFloat,
     fragmentation_layout_input::FragmentationLayoutInput,
     layout_result::LayoutResult as BoxLayoutResult,
-    tree::BoxRef,
+    tree::{BoxFlags, BoxRef},
   },
   layout_unit::LayoutUnit,
   style::{BoxDecorationBreak, Direction as TextDirection, UnicodeBidi},
@@ -156,6 +156,8 @@ pub(crate) struct LineBreaker<'a, 'b, 'c> {
   pub(crate) line_opportunity: LineLayoutOpportunity,
 
   line: LineInfo<'a, 'c>,
+  /// The start of the line, shaped once for all the widths it is tried at.
+  line_start: RefCell<Option<ShapeResult>>,
   state: LineBreakState,
   current: InlineItemTextIndex,
   /// The position from the inline start, in logical order, without a hyphen at the end.
@@ -214,6 +216,7 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
         items_data.base_direction,
         current,
       ),
+      line_start: RefCell::default(),
       state: LineBreakState::Continue,
       current,
       position: LayoutUnit::ZERO,
@@ -441,7 +444,12 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
   fn text_indent(&self) -> LayoutUnit {
     let block = &self.node.block.get().context;
     let text_indent = &block.style.misc_inherited1_data.text_indent;
-    let is_first_line = self.is_first_formatted_line
+    let is_first_line = (self.is_first_formatted_line
+      && !self
+        .node
+        .block
+        .flags
+        .contains(BoxFlags::TEXT_INDENT_CONTINUATION))
       || (self.previous_line_had_forced_break && text_indent.each_line);
 
     if is_first_line == text_indent.hanging || !text_indent.amount.may_be_nonzero() {
@@ -679,7 +687,7 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
   /// after it share one shape.
   fn shape_tabs(&self, item: &InlineItem<'_>) -> Rc<ShapeResult> {
     let is_resumed = self.current.text_offset > item.start_offset();
-    let resumed_tabs = &mut self.items_data.breaks.borrow_mut().resumed_tabs;
+    let resumed_tabs = &mut self.items_data.breaks().resumed_tabs;
 
     if is_resumed
       && let Some((index, shape_result)) = resumed_tabs

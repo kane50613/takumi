@@ -14,12 +14,14 @@ use crate::{
     frame::LayoutFrame,
     layout_result::{FragmentContent, LayoutResult, LayoutStatus, PlacedChild},
     layout_style::{LayoutLength, LayoutStyle},
+    length_utils::LengthResolver,
     logical_rect::{LogicalBoxStrut, LogicalSize},
+    relative_utils::compute_relative_offset,
     table::{
-      TableBreakTokenData,
+      ColumnConstraints, TableBreakTokenData,
       break_token_data::CaptionSizes,
-      constraint_space_data::{TableConstraintSpaceData, TablePart},
       fragment::TableFragment,
+      grid::{Grid, TablePart},
       structure::{TableChild, TableStructure},
     },
     tree::{BoxId, BoxRef, LayoutBox, LayoutTree},
@@ -72,7 +74,7 @@ pub(crate) struct TableLayoutAlgorithm<'t, 'r> {
 
 /// Sizes and captions shared by the sections of a table fragment.
 struct TableGeometry {
-  data: Rc<TableConstraintSpaceData>,
+  data: Rc<Grid>,
   table_inline_size: LayoutUnit,
   minimal_grid_block_size: LayoutUnit,
   total_table_min_block_size: LayoutUnit,
@@ -105,6 +107,36 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
         }
       }
     })
+  }
+
+  /// Blink's `ComputeCaptionBlockSize`: the caption space a table wrapper adds
+  /// when a flex item's main size resolves to a definite length.
+  pub(crate) fn caption_block_size(
+    tree: &mut LayoutTree<'r>,
+    node: BoxId,
+    space: &ConstraintSpace,
+  ) -> LayoutUnit {
+    let input = FragmentationLayoutInput::default();
+    let Some(mut table) = TableLayoutAlgorithm::new(LayoutFrame::new(tree, node, space, &input))
+    else {
+      return LayoutUnit::ZERO;
+    };
+    if table
+      .structure
+      .children
+      .iter()
+      .all(|(_, part)| matches!(part, TableChild::Section(_)))
+    {
+      return LayoutUnit::ZERO;
+    }
+
+    let columns = table.column_constraints();
+    let undistributable =
+      columns.undistributable_space(table.inline_border_padding(), table.spacing.0);
+    let min_caption = table.min_caption_inline_size();
+    let inline_size = table.used_table_inline_size(&columns, undistributable, min_caption);
+
+    table.lay_out_captions(inline_size).1
   }
 
   /// The algorithm for the table of `frame`, none for a box the tree gathered no table parts for.
@@ -156,11 +188,7 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
         sizes.percentage_inline == percentage_inline && sizes.percentage_block == percentage_block
       })
       .map_or_else(|| self.min_caption_inline_size(), |sizes| sizes.min_inline);
-    let table_inline_size = if self.frame.space.is_fixed_inline_size {
-      self.frame.space.inline_size()
-    } else {
-      self.table_inline_size(&columns, undistributable, min_caption)
-    };
+    let table_inline_size = self.used_table_inline_size(&columns, undistributable, min_caption);
 
     let BoxStrut {
       left,
@@ -203,11 +231,7 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
       if let Some(sizes) = previous.filter(|sizes| sizes.table_inline == table_inline_size) {
         (Vec::new(), sizes.block)
       } else {
-        let captions = self.lay_out_captions(table_inline_size);
-        let block = captions.iter().fold(LayoutUnit::ZERO, |total, caption| {
-          total + caption.result.size.block_size + caption.margins.top + caption.margins.bottom
-        });
-        (captions, block)
+        self.lay_out_captions(table_inline_size)
       };
     let (rows, minimal_grid_block_size, total_table_min_block_size) = self.compute_rows(
       inline_size_before_collapse - self.inline_border_padding(),
@@ -223,8 +247,7 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
       self.spacing = (LayoutUnit::ZERO, LayoutUnit::ZERO);
     }
 
-    let data = Rc::new(TableConstraintSpaceData {
-      layout_id: TableConstraintSpaceData::next_layout_id(),
+    let data = Rc::new(Grid {
       structure: Rc::clone(self.structure),
       rows,
       column_locations,
@@ -251,18 +274,38 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
     }
   }
 
-  /// Lays every caption out at the table's inline size, Blink's `ComputeCaptionFragments`.
-  fn lay_out_captions(&mut self, table_inline_size: LayoutUnit) -> Vec<CaptionResult> {
-    let structure = self.structure;
+  fn used_table_inline_size(
+    &self,
+    columns: &ColumnConstraints,
+    undistributable: LayoutUnit,
+    min_caption: LayoutUnit,
+  ) -> LayoutUnit {
+    if self.frame.space.is_fixed_inline_size {
+      self.frame.space.inline_size()
+    } else {
+      self.table_inline_size(columns, undistributable, min_caption)
+    }
+  }
 
-    structure
+  /// Lays every caption out at the table's inline size, Blink's `ComputeCaptionFragments`.
+  fn lay_out_captions(
+    &mut self,
+    table_inline_size: LayoutUnit,
+  ) -> (Vec<CaptionResult>, LayoutUnit) {
+    let structure = self.structure;
+    let captions: Vec<_> = structure
       .children
       .iter()
       .filter(|(_, child)| !matches!(child, TableChild::Section(_)))
       .map(|&(node, _)| {
         self.lay_out_caption(node, table_inline_size, ChildBreakToken::default(), None)
       })
-      .collect()
+      .collect();
+    let block_size = captions.iter().fold(LayoutUnit::ZERO, |total, caption| {
+      total + caption.result.size.block_size + caption.margins.top + caption.margins.bottom
+    });
+
+    (captions, block_size)
   }
 
   /// Blink's `LayoutCaption` for the caption `node` resumed at `token`, laid out where a page may
@@ -330,6 +373,12 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
   fn generate(&mut self, geometry: &TableGeometry) -> Result<LayoutResult, LayoutStatus> {
     let data = &geometry.data;
     let table_inline_size = geometry.table_inline_size;
+    let resolver = LengthResolver::new(self.frame.space, self.frame.style);
+    let part_inline_basis =
+      (table_inline_size - self.inline_border_padding()).clamp_negative_to_zero();
+    let part_block_basis = resolver
+      .initial_block_size_for_fragment(None, Some(table_inline_size))
+      .map(|size| (size - resolver.border_padding.block_sum()).clamp_negative_to_zero());
     let mut minimal_grid_block_size = geometry.minimal_grid_block_size;
     let total_table_min_block_size = geometry.total_table_min_block_size;
     let mut captions = geometry.captions.iter();
@@ -497,6 +546,13 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
       offset += margins.top;
 
       let location = Point::new(inline_offset, offset);
+      let relative_offset = compute_relative_offset(
+        self.frame.tree.layout_box(node),
+        self.frame.space.direction,
+        Some(part_inline_basis.to_float()),
+        part_block_basis.map(LayoutUnit::to_float),
+      )
+      .map(LayoutUnit::from_float);
 
       offset += result.size.block_size + margins.bottom;
       if let TableChild::Section(_) = child {
@@ -518,14 +574,16 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
           sections.push(PlacedChild {
             node,
             fragment_index: 0,
-            location,
+            location: location + relative_offset,
             result: Rc::clone(&result),
           });
         }
       } else {
         is_past_table_box |= child == TableChild::BottomCaption;
       }
-      self.frame.place(node, token, location, result);
+      self
+        .frame
+        .place_moved(node, token, location, relative_offset, result);
       has_container_separation |= !is_repeated;
       if self.frame.has_inflow_child_break_inside() {
         broke_inside = true;
@@ -652,12 +710,7 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
 
 impl LayoutTree<'_> {
   pub(super) fn padding(&self, node: BoxId, basis: Option<LayoutUnit>) -> BoxStrut {
-    self
-      .layout_style(node)
-      .padding
-      .as_ref()
-      .map(|padding| padding.resolve_or_zero(basis).max(LayoutUnit::ZERO))
-      .into()
+    self.layout_style(node).resolved_padding(basis).into()
   }
 
   pub(super) fn margins(&self, node: BoxId, basis: Option<LayoutUnit>) -> BoxStrut {

@@ -2,7 +2,7 @@ use std::{fmt, sync::Arc};
 
 use cssparser::{ParseError as CssParseError, Token, serialize_string};
 
-use crate::style::{ComputedValue, FromCss, ParseResult, ToCss, ValueParser, impl_css_enum};
+use crate::style::{ComputedValue, FromCss, Holds, ParseResult, ToCss, ValueParser, impl_css_enum};
 
 impl_css_enum! {
   /// `hyphens`: where a line may break inside a word with a hyphen.
@@ -34,8 +34,11 @@ pub enum HyphenateCharacter {
 }
 
 impl ComputedValue for HyphenateCharacter {
-  fn list_bytes(&self) -> usize {
-    0
+  fn list_bytes(&self, held: &mut Holds) -> usize {
+    match self {
+      Self::Auto => 0,
+      Self::String(text) => held.owned(text, |_, _| 0),
+    }
   }
 }
 

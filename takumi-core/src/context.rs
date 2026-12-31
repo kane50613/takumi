@@ -554,11 +554,15 @@ mod tests {
   const SHADOWS: &str = "i { box-shadow: 0 0 red, 0 0 red } .wide { flex-grow: 1 }";
 
   fn context(warnings: Warnings) -> BoxStyle {
+    context_of(SHADOWS, warnings)
+  }
+
+  fn context_of(css: &str, warnings: Warnings) -> BoxStyle {
     BoxStyle::root(
       RenderResources::builder()
         .warnings(warnings)
         .fonts(Fonts::default().snapshot())
-        .stylesheet(Arc::new(StyleSheet::parse(SHADOWS).expect("parses")))
+        .stylesheet(Arc::new(StyleSheet::parse(css).expect("parses")))
         .build(),
       SizingContext::builder()
         .viewport(Viewport::default())
@@ -593,6 +597,63 @@ mod tests {
       before - context.resources.style_lists.remaining().unwrap(),
       bytes
     );
+  }
+
+  #[test]
+  fn a_value_of_a_variable_is_charged_and_one_of_the_sheet_is_not() {
+    let long = "x".repeat(4096);
+    let charged = |css: &str| {
+      let context = context_of(css, Warnings::empty());
+      let before = context.resources.style_lists.remaining().unwrap();
+      let tree = Boxes::from_node(&context, elements());
+      let spent = before - context.resources.style_lists.remaining().unwrap();
+
+      drop(tree);
+      spent as usize
+    };
+
+    for (property, value) in [
+      ("hyphenate-character", format!("'{long}'")),
+      ("list-style-type", format!("'{long}'")),
+      ("page", long.clone()),
+      ("background-image", format!("url('{long}')")),
+      ("filter", format!("url('#{long}')")),
+      ("fill", format!("url('#{long}')")),
+      ("font-feature-settings", vec!["'liga' 1"; 600].join(", ")),
+      ("font-family", format!("'{long}'")),
+      ("marker", format!("url('#{long}')")),
+      ("content", format!("'{long}'")),
+      ("content", format!("attr(title, '{long}')")),
+      ("content", format!("counters(item, '{long}')")),
+      ("content", format!("counter({long})")),
+      ("counter-increment", long.clone()),
+      ("counter-reset", long.clone()),
+      ("counter-set", long.clone()),
+    ] {
+      let written = charged(&format!("i {{ {property}: {value} }}"));
+      let substituted = charged(&format!("i {{ --v: {value}; {property}: var(--v) }}"));
+
+      assert!(
+        substituted > written + 3000,
+        "{property}: {written} {substituted}"
+      );
+    }
+
+    // The sheet holds its own list of counters, however long.
+    let names = |count: usize| {
+      let names: String = (0..count).map(|index| format!(" c{index}")).collect();
+
+      charged(&format!("i {{ counter-reset:{names} }}"))
+    };
+
+    assert_eq!(names(300), names(1));
+
+    // A shorthand's longhands hold one value between them, which is charged once.
+    let value = format!("url('#{long}')");
+    let [shorthand, longhand] = ["marker", "marker-start"]
+      .map(|property| charged(&format!("i {{ --v: {value}; {property}: var(--v) }}")));
+
+    assert_eq!(shorthand, longhand);
   }
 
   #[test]

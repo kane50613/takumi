@@ -11,6 +11,7 @@ import type { CacheMode } from "./types";
 import { unicodeRangeOf } from "./unicode-range";
 
 export { type FailedImage, fetchImages, fetchImagesSettled } from "./fetch/images";
+export { mayUse, sourceUrlOf } from "./fetch";
 export { fontFromUrl } from "./fonts";
 export { getEmojiUrl } from "./emoji-set";
 export { shownUrl } from "./fetch";
@@ -37,7 +38,7 @@ type Awaitable<T> = T | Promise<T>;
  * @internal
  * @deprecated Will be removed in v3.
  */
-export type ByteBuf = Uint8Array | ArrayBuffer | Buffer;
+export type ByteBuf = Uint8Array | ArrayBuffer;
 
 /**
  * A font descriptor, matching each backend's generated `FontDetails`.

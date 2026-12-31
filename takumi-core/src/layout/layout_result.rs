@@ -15,7 +15,7 @@ use crate::{
     layout_style::LayoutStyle,
     logical_rect::LogicalSize,
     margin_strut::MarginStrut,
-    table::TableFragment,
+    table::{RowSlice, Slice, TableFragment},
     tree::BoxId,
   },
   layout_unit::LayoutUnit,
@@ -203,6 +203,8 @@ pub(crate) enum FragmentContent {
   Grid(Rc<GridGeometry>),
   Inline(Rc<FragmentItems>),
   Table(Rc<TableFragment>),
+  Section(Rc<Slice>),
+  Row(Rc<RowSlice>),
 }
 
 impl std::fmt::Debug for FragmentContent {
@@ -215,6 +217,8 @@ impl std::fmt::Debug for FragmentContent {
       Self::Grid(_) => "Grid",
       Self::Inline(_) => "Inline",
       Self::Table(_) => "Table",
+      Self::Section(_) => "Section",
+      Self::Row(_) => "Row",
     })
   }
 }
@@ -225,6 +229,8 @@ impl PartialEq for FragmentContent {
       (Self::Grid(a), Self::Grid(b)) => Rc::ptr_eq(a, b),
       (Self::Inline(a), Self::Inline(b)) => Rc::ptr_eq(a, b),
       (Self::Table(a), Self::Table(b)) => Rc::ptr_eq(a, b),
+      (Self::Row(a), Self::Row(b)) => Rc::ptr_eq(a, b),
+      (Self::Section(a), Self::Section(b)) => Rc::ptr_eq(a, b),
       _ => false,
     }
   }
@@ -270,9 +276,6 @@ pub(crate) struct LayoutResult {
   pub(crate) is_hidden_due_to_layout: bool,
   /// The out-of-flow boxes inside that their containing block has yet to place.
   pub(crate) out_of_flow: Vec<OutOfFlowCandidate>,
-  /// Blink's `TableSectionCollapsedBordersGeometry`: the table row a section fragment's rows start
-  /// at, then each row's block-start edge and the last row's block-end edge.
-  pub(crate) table_section_row_offsets: Option<(usize, Vec<LayoutUnit>)>,
   #[cfg(feature = "fragmentation")]
   pub(crate) break_info: BreakInfo,
   pub(crate) children: Vec<PlacedChild>,
@@ -399,7 +402,6 @@ impl LayoutResult {
       is_line_clamp_clipped_float: false,
       is_hidden_due_to_layout: false,
       out_of_flow: Vec::new(),
-      table_section_row_offsets: None,
       #[cfg(feature = "fragmentation")]
       break_info: BreakInfo::default(),
       children: Vec::new(),
@@ -413,12 +415,9 @@ impl LayoutResult {
 
     Self {
       border: style.border,
-      padding: style.padding.as_ref().map(|padding| {
-        padding
-          .resolve_or_zero(percentage_inline_size)
-          .max(LayoutUnit::ZERO)
-          .to_float()
-      }),
+      padding: style
+        .resolved_padding(percentage_inline_size)
+        .map(LayoutUnit::to_float),
       ..Self::new(size)
     }
   }
@@ -454,4 +453,17 @@ impl LayoutResult {
       BaselineSource::Last => self.last_baseline,
     }
   }
+}
+
+/// An unbroken cell only needs its final box and inline paint items once the row has settled.
+pub(crate) struct CellLine {
+  pub(crate) node: BoxId,
+  pub(crate) index: usize,
+  pub(crate) items: Option<Rc<FragmentItems>>,
+  pub(crate) relative_offset: Point<LayoutUnit>,
+}
+
+pub(crate) enum CellPlacement {
+  Line(CellLine),
+  Boxes(PlacedChild),
 }

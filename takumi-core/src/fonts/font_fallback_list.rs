@@ -12,7 +12,7 @@ use super::{
 };
 use crate::{
   resources::font::Fonts,
-  style::{FontFamilyToken, GenericFamilyType},
+  style::{FontFamily, FontFamilyToken, GenericFamilyType},
 };
 
 /// A face in the list, at the list's size.
@@ -340,6 +340,9 @@ pub(crate) struct FontFallbackMap {
   /// The lists by a digest of their key, each bucket searched by equality, as the key's sizes
   /// are floats.
   lists: FxHashMap<u64, Bucket>,
+  /// One detached copy of each distinct family stack, shared across sizes and styles so styles stay
+  /// the sole holders of theirs.
+  families: FxHashMap<u64, Vec<FontFamily>>,
   ranks: FaceRanks,
 }
 
@@ -359,7 +362,24 @@ impl FontFallbackMap {
 
     let list = Rc::new(FontFallbackList::new(fonts, key, &mut self.ranks));
 
-    bucket.push((key.clone(), Rc::clone(&list)));
+    let families = self.families.entry(key.family.digest()).or_default();
+    let family = match families
+      .iter()
+      .find(|cached| cached.names_same(&key.family))
+    {
+      Some(cached) => cached.clone(),
+      None => {
+        let detached = key.family.detached();
+        families.push(detached.clone());
+        detached
+      }
+    };
+    let kept = FontFallbackKey {
+      family,
+      ..key.clone()
+    };
+
+    bucket.push((kept, Rc::clone(&list)));
     list
   }
 }
@@ -446,5 +466,30 @@ mod tests {
       }
     }
     assert_eq!(map.ranks.len(), 2);
+  }
+
+  #[test]
+  fn different_sizes_share_one_detached_family_copy() {
+    let (fonts, font) = geist();
+    let mut key = font.description.fallback;
+    key.family = FontFamily::from_css_str("'CustomFamily'").expect("family parses");
+    let style_ptr = key.family.tokens().as_ptr();
+    let mut map = FontFallbackMap::default();
+
+    for size in [12.0, 14.0, 16.0, 18.0, 20.0] {
+      key.computed_size = size;
+      key.specified_size = size;
+      map.get(&fonts, &key);
+    }
+
+    let cached_ptrs: std::collections::HashSet<_> = map
+      .lists
+      .values()
+      .flat_map(|bucket| bucket.iter())
+      .map(|(cached, _)| cached.family.tokens().as_ptr())
+      .collect();
+
+    assert_eq!(cached_ptrs.len(), 1);
+    assert!(!cached_ptrs.contains(&style_ptr));
   }
 }

@@ -22,6 +22,8 @@ pub(super) enum Shape {
 
 pub(super) struct Choice<T, S, O> {
   pub expected: &'static str,
+  /// Formats the error when a string is rejected, given `(expected, value)`.
+  pub invalid_str: Option<fn(&str, &str) -> String>,
   pub scalar: fn(S) -> T,
   pub object: fn(O) -> T,
   pub shape: Shape,
@@ -51,10 +53,14 @@ impl<'de, T, S: Deserialize<'de>, O: Deserialize<'de>> Visitor<'de> for Choice<T
   }
 
   fn visit_str<E: Error>(self, value: &str) -> Result<T, E> {
-    if matches!(self.shape, Shape::Keyword) {
+    let result = if matches!(self.shape, Shape::Keyword) {
       O::deserialize(value.into_deserializer()).map(self.object)
     } else {
       S::deserialize(value.into_deserializer()).map(self.scalar)
+    };
+    match (result, self.invalid_str) {
+      (Err(_), Some(message)) => Err(E::custom(message(self.expected, value))),
+      (result, _) => result,
     }
   }
 
@@ -81,3 +87,27 @@ impl<'de, T, S: Deserialize<'de>, O: Deserialize<'de>> Visitor<'de> for Choice<T
     Ok((self.object)(value))
   }
 }
+
+macro_rules! impl_choice {
+  ($ty:ty, $expected:literal, $scalar:path, $object:path, $shape:expr $(, $invalid_str:expr)?) => {
+    impl<'de> Deserialize<'de> for $ty {
+      fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_any(super::choice::Choice {
+          expected: $expected,
+          invalid_str: impl_choice!(@opt $($invalid_str)?),
+          scalar: $scalar,
+          object: $object,
+          shape: $shape,
+        })
+      }
+    }
+  };
+  (@opt) => {
+    None
+  };
+  (@opt $f:expr) => {
+    Some($f)
+  };
+}
+
+pub(super) use impl_choice;

@@ -441,6 +441,9 @@ impl<'s> ScenePainter<'s, '_> {
       return;
     }
 
+    if chunk.is_empty_table_decoration(self.scene.boxes) {
+      return;
+    }
     let result = self.paint_part(chunk);
     self.record(result);
   }
@@ -665,18 +668,23 @@ impl<'s> ScenePainter<'s, '_> {
       .map_or(self.viewport, CanvasViewport::from);
     let outer = self.viewport;
     let result = (|| {
-      let layer = canvas.begin_effect_subcanvas(placement)?;
-      let content = if let Some(backdrop) = backdrop {
-        backdrop.paint(canvas);
+      let (layer, content) = if let Some(backdrop) = backdrop {
+        let layer = if backdrop.is_upright_for(placement) {
+          canvas.begin_effect_subcanvas_with(placement, backdrop.into_pixmap())
+        } else {
+          let layer = canvas.begin_effect_subcanvas(placement)?;
+          backdrop.paint(canvas);
+          layer
+        };
         match canvas.begin_effect_subcanvas(placement) {
-          Ok(content) => Some(content),
+          Ok(content) => (layer, Some(content)),
           Err(error) => {
             canvas.composite_subcanvas(layer, BlendMode::Normal, 0.0);
             return Err(error);
           }
         }
       } else {
-        None
+        (canvas.begin_effect_subcanvas(placement)?, None)
       };
       Ok(OpenEffect::Group(Box::new(EffectGroup {
         layer,

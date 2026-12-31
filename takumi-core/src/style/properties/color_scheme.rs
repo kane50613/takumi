@@ -4,7 +4,7 @@ use cssparser::{Parser, Token, parse_important, serialize_identifier};
 
 use crate::{
   style::{
-    ComputedValue, FromCss, ParseResult, ToCss, ValueParser, is_reserved_custom_ident,
+    ComputedValue, FromCss, Holds, ParseResult, ToCss, ValueParser, is_reserved_custom_ident,
     unexpected_token,
   },
   viewport::ColorScheme,
@@ -42,7 +42,7 @@ impl ColorSchemes {
 }
 
 impl ComputedValue for ColorSchemes {
-  fn list_bytes(&self) -> usize {
+  fn list_bytes(&self, _: &mut Holds) -> usize {
     size_of_val(self.0.as_ref()) + self.0.iter().map(|name| name.len()).sum::<usize>()
   }
 }

@@ -8,9 +8,9 @@ use crate::{
   layout::layout_style::LayoutLength,
   layout_unit::LayoutUnit,
   style::{
-    CalculationValue, ComputedValue, FromCss, MathExpr, MathFunction, ParseMode, ParseResult,
-    SizingContext, ToCss, UnitBasis, ValueError, ValueParser, discrete, lerp, parse_length,
-    unexpected_token,
+    CalculationValue, ComputedValue, FromCss, Holds, MathExpr, MathFunction, ParseMode,
+    ParseResult, SizingContext, ToCss, UnitBasis, ValueError, ValueParser, discrete, lerp,
+    parse_length, unexpected_token,
     values::{
       calculation::{CalculationNode, PixelsAndPercent},
       math_expression::{Operator, ValueRange},
@@ -351,6 +351,7 @@ impl From<f32> for Length {
 }
 
 impl<'i> FromCss<'i> for Length {
+  #[inline(never)]
   fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     let mode = input.mode;
     let token = input.next()?;
@@ -579,9 +580,9 @@ impl ComputedValue for Length {
     }
   }
 
-  fn list_bytes(&self) -> usize {
+  fn list_bytes(&self, held: &mut Holds) -> usize {
     match self {
-      Self::Calculated(value) => value.own_bytes(),
+      Self::Calculated(value) => value.list_bytes(held),
       _ => 0,
     }
   }
@@ -590,6 +591,8 @@ impl ComputedValue for Length {
   fn missing_value() -> Option<Self> {
     Some(Self::zero())
   }
+
+  const IS_DISCRETE: bool = false;
 
   fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
     interpolate_length(from, to, at.progress)

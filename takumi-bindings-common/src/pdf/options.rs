@@ -1,7 +1,7 @@
 //! Deserialization of the render/measure option object, and the geometry and
 //! image resolution it drives.
 
-use serde::{Deserialize, Deserializer};
+use serde::Deserialize;
 use takumi_core::{
   layout::inline::GraphemeImages,
   style::{Color, CssSource, FromCssStr},
@@ -12,7 +12,7 @@ use takumi_pdf::{
 };
 
 use super::{
-  choice::{Choice, Shape},
+  choice::{Shape, impl_choice},
   metadata::{PdfaInput, TaggedInput},
 };
 use crate::{FontScope, input::ImageSource, number};
@@ -40,16 +40,13 @@ enum SizeInput {
   Dimensions(Dimensions),
 }
 
-impl<'de> Deserialize<'de> for SizeInput {
-  fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-    deserializer.deserialize_any(Choice {
-      expected: "a page size name or dimensions with width and height",
-      scalar: Self::Named,
-      object: Self::Dimensions,
-      shape: Shape::Dimensions,
-    })
-  }
-}
+impl_choice!(
+  SizeInput,
+  "a page size name or dimensions with width and height",
+  Self::Named,
+  Self::Dimensions,
+  Shape::Dimensions
+);
 
 /// A page margin: one value for all sides, or per-side values (a side left out
 /// is `auto`).
@@ -58,16 +55,14 @@ enum MarginInput {
   Sides(Sides),
 }
 
-impl<'de> Deserialize<'de> for MarginInput {
-  fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-    deserializer.deserialize_any(Choice {
-      expected: "a margin in px, `auto`, or an object with per-side margins",
-      scalar: Self::Uniform,
-      object: Self::Sides,
-      shape: Shape::Fields,
-    })
-  }
-}
+impl_choice!(
+  MarginInput,
+  "a number in CSS px, `\"auto\"`, or `{ top?, right?, bottom?, left? }`",
+  Self::Uniform,
+  Self::Sides,
+  Shape::Fields,
+  |expected, value| margin_str_error("`margin`", expected, value)
+);
 
 #[derive(Deserialize)]
 struct Sides {
@@ -83,16 +78,14 @@ enum SideInput {
   Keyword(MarginKeyword),
 }
 
-impl<'de> Deserialize<'de> for SideInput {
-  fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-    deserializer.deserialize_any(Choice {
-      expected: "a margin in px or `auto`",
-      scalar: Self::Px,
-      object: Self::Keyword,
-      shape: Shape::Keyword,
-    })
-  }
-}
+impl_choice!(
+  SideInput,
+  "a number in CSS px or `\"auto\"`",
+  Self::Px,
+  Self::Keyword,
+  Shape::Keyword,
+  |expected, value| margin_str_error("`margin` side", expected, value)
+);
 
 /// A margin the renderer sizes itself.
 #[derive(Deserialize)]
@@ -109,6 +102,12 @@ impl SideInput {
       Self::Keyword(MarginKeyword::Auto) => PageMargin::Auto,
     }
   }
+}
+
+fn margin_str_error(subject: &str, expected: &str, value: &str) -> String {
+  format!(
+    "{subject} takes {expected}, not \"{value}\". Set `margin` in a CSS `@page` rule for lengths with units."
+  )
 }
 
 fn side_margin(side: &Option<SideInput>) -> PageMargin {
@@ -182,16 +181,13 @@ pub(super) enum PageRangeInput {
   Span(Span),
 }
 
-impl<'de> Deserialize<'de> for PageRangeInput {
-  fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-    deserializer.deserialize_any(Choice {
-      expected: "a page number or a span with from or to",
-      scalar: Self::Single,
-      object: Self::Span,
-      shape: Shape::Fields,
-    })
-  }
-}
+impl_choice!(
+  PageRangeInput,
+  "a page number or a span with from or to",
+  Self::Single,
+  Self::Span,
+  Shape::Fields
+);
 
 #[derive(Deserialize)]
 pub(super) struct Span {
@@ -370,6 +366,16 @@ mod tests {
         json!([true, false, "ua1", "ua2", {"ua1": null}]),
         json!([1, "ua3", [], {}, {"ua2": true}, {"ua1": null, "ua2": null}]),
       ),
+      (
+        "pdfa",
+        json!(["2a", "2b", "2u", "3a", "3b", "3u", "4", "4f", {"2b": null}]),
+        json!([4, true, "1b", [], {}, {"2b": true}]),
+      ),
+      (
+        "uncoveredText",
+        json!(["error", "placeholder", "blank", {"blank": null}]),
+        json!([false, 0, "warn", [], {}, {"blank": true}]),
+      ),
     ] {
       for (values, valid) in [(accepted, true), (rejected, false)] {
         for value in values.as_array().unwrap() {
@@ -379,5 +385,26 @@ mod tests {
         }
       }
     }
+  }
+
+  #[test]
+  fn margin_string_error_explains_accepted_forms() {
+    let uniform = from_value::<PdfRenderOptions<()>>(json!({"margin": "16mm"}))
+      .err()
+      .expect("margin string should fail")
+      .to_string();
+    assert!(
+      uniform.contains("CSS px") && uniform.contains("@page") && uniform.contains("16mm"),
+      "unexpected uniform margin error: {uniform}"
+    );
+
+    let side = from_value::<PdfRenderOptions<()>>(json!({"margin": {"top": "16mm"}}))
+      .err()
+      .expect("margin side string should fail")
+      .to_string();
+    assert!(
+      side.contains("CSS px") && side.contains("@page") && side.contains("16mm"),
+      "unexpected side margin error: {side}"
+    );
   }
 }

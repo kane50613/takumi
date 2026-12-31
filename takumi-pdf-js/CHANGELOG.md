@@ -1,3 +1,234 @@
+## takumi-pdf@0.26.3
+
+### Unknown style object names log a warning
+
+When a React `style` object contains a property name takumi does not support, such as `bakgroundColor` or `msrgin`, the render now warns once telling you to check its spelling. The `unsupported-css` warning matches the code used for stylesheets. Vendor-prefixed names, inert properties such as `cursor`, and entries set to `""` or `false` stay quiet.
+
+```tsx
+await render(<div style={{ bakgroundColor: "red" }} />, { width: 100, height: 50 });
+
+// Before: no warning
+// After:  takumi: ignored the property `bakgroundColor` in a `style` object, since takumi does not support it. Check its spelling.
+```
+
+### Scaled WebP photos render faster and use less memory
+
+Scaling large WebP images down to card size is faster on both native and WebAssembly with byte-for-byte identical output. On a 2400x1600 photo scaled to 1200x800, a full native render drops from 38 ms to 26 ms for lossy WebP and from 42 ms to 18 ms for lossless WebP, while peak memory for lossless WebP drops by 4.5 MB. In WebAssembly, the same render drops from 53 ms to 37 ms for lossy WebP and from 63 ms to 31 ms for lossless WebP.
+
+### Fonts name the source that could not be read
+
+When a font fails to decode, the error identifies it by name, URL, or byte length. URLs from `fonts` and `fontFromUrl` omit credentials, queries, and fragments. Data URLs are labeled `data URL` with the byte length when available.
+
+```ts
+await renderer.registerFont({ name: "MyFont", data: badBytes });
+
+// Before: Error: Unsupported font format
+// After:  Error: Unsupported font format (MyFont, 2 bytes)
+```
+
+### Large JPEG photos shrink faster
+
+Drawing a JPEG at a quarter of its size or smaller takes 5 to 20% less time on an Apple M1 Pro and 8 to 65% less in WebAssembly. The pixels are the same.
+
+### CSS angle units match case-insensitively
+
+CSS angle units (`deg`, `grad`, `rad`, and `turn`) now parse in any letter case, matching the CSS Values specification.
+
+```tsx
+<div style={{ transform: "rotate(90DEG)" }} />
+
+// Before: ignored
+// After:  rotated by 90 degrees
+```
+
+### Faster, lower-memory JPEG photo rendering
+
+Rendering a large JPEG photo onto a smaller card takes less time and much less memory, with identical pixels. On x86-64 Linux, drawing a 5.8 MB detailed 4000×3000 photo at 1200×900 drops from 65 ms to 49 ms (and from 58 ms to 40 ms in WebAssembly at 500×375). Peak heap memory for a 4000×3000 photo drops from 79 MB to 34 MB on one thread and 40 MB across eight threads.
+
+### Clearer errors for `margin` strings and the unknown `page` option
+
+Passing a string other than `"auto"` to `margin` now lists the accepted forms and points to CSS `@page` rules for lengths with units. Passing an unknown `page` option now explains that `size`, `landscape`, and `margin` belong at the top level or in a CSS `@page` rule.
+
+```ts
+await render("<p>Hi</p>", { margin: "16mm" });
+// Before: Error: InvalidArg, unknown variant `16mm`, expected `auto`
+// After:  Error: `margin` takes a number in CSS px, `"auto"`, or `{ top?, right?, bottom?, left? }`, not "16mm". Set `margin` in a CSS `@page` rule for lengths with units.
+
+await render("<p>Hi</p>", { page: { size: "A4" } });
+// Before: Warning: ignored the option `page`, since `render` has no option of that name. Did you mean `pages`?
+// After:  Warning: ignored the option `page`, since `render` has no option of that name. Pass `size`, `landscape`, and `margin` at the top level, or set them in a CSS `@page` rule. `pages` is for per-page `header` and `footer` overrides.
+```
+
+## takumi-pdf@0.26.2
+
+### Values from `var()` count toward the style memory limit
+
+A long `font-family` or a `marker` URL that comes from `var()` now counts toward the 256 MiB that the styles of one render may copy.
+
+### Large tables lay out and render faster
+
+Tables with single-line cells now reuse measured lines directly and skip empty table decoration work, reducing layout and PDF generation time without changing output.
+
+### `pages` errors show the accepted object shape
+
+A `pages` value that is not an object now throws an error that names the accepted shape (`{ first?, last?, odd?, even? }`). For a string such as `"A4"` it also says that paper size belongs in `size`. Invalid `pages.first` / `last` / `odd` / `even` entries also name `{ header?, footer? }`.
+
+### Bytes passed as the document throw an error
+
+A `Buffer` or `Uint8Array` was drawn as its byte values, and an `ArrayBuffer` as `[object ArrayBuffer]`. All three now throw a `TypeError` that says to decode the bytes first.
+
+```ts
+const html = await readFile("card.html");
+
+// Before: draws "60100105118…". After: throws a TypeError
+await render(html);
+
+// Decode the bytes first
+await render(html.toString("utf8"));
+```
+
+### Rules under the same `@scope` share their roots
+
+Rules of one style sheet that repeat the same `@scope` now find its roots once.
+
+### Many elements with the same animation render faster
+
+Elements that share an `@keyframes` rule now also share its merged keyframes.
+
+### Scaled photos render much faster
+
+Scaling large PNG and JPEG photos down to card size takes far less time on both native and WebAssembly. On a 2400x1600 photo scaled to 1200x800, a full native render drops from 24 ms to 16 ms for PNG and from 33 ms to 19 ms for JPEG, and the same render in WebAssembly drops from 35 ms to 23 ms for PNG and from 43 ms to 31 ms for JPEG.
+
+Opaque pixels of the photos we measured stay within 1 of 255 per channel of earlier versions. Edges that are almost transparent can change more in their stored color, and some that came out in a wrong color are right now. Update any stored checksums of rendered images that scale bitmaps.
+
+## takumi-pdf@0.26.1
+
+### Large tables with collapsed borders take less memory
+
+A large table with `border-collapse: collapse` now stores only the parts of its border grid that it uses.
+
+### Grid items that span many fixed rows or columns are placed faster
+
+A grid with thousands of items at fixed rows or columns now takes much less time to place them.
+
+### Tables with short text in each cell render faster
+
+Large tables take less time to render when the text in each cell fits on one line. Column widths still account for every row.
+
+### Long unbroken text in narrow columns takes less time
+
+Text with thousands of letters and no space now shapes the start of each line once, also where it holds soft hyphens.
+
+### Long tagged PDFs take less time to write
+
+With the `rayon` feature enabled, the tags and other objects of a long PDF are now compressed on several threads. Without it, and in WebAssembly, they still use one. Text that continues on the same line shares one text object, which makes tables slightly smaller.
+
+A PDF shows the same pages, text and tags as before, but its bytes differ from those of earlier versions. Update any stored checksums of rendered PDFs.
+
+### Many CSS counters take less time and memory
+
+Elements that change the same counters now share one list of the changes.
+
+### Table cells that span thousands of rows take less work
+
+Table layout no longer adds up the rows again for each cell that spans them.
+
+## takumi-pdf@0.26.0
+
+### Elements that match the same rules share one list of them
+
+Such elements now take less memory. A render holds at most 33,554,432 rules across its different lists. Elements past that keep only their own styles, with a warning.
+
+### Image limits account for the work each filter does
+
+A raster image can now use 4,294,967,296 units of drawing work, twice the previous allowance. Backgrounds and offscreen layers count toward the total. SVG convolution and noise filters count their samples. CSS and SVG blurs count the pixels written at each resolution.
+
+A render that exceeds the allowance returns `TooManyPixels`. The largest output image still has 67,108,864 pixels.
+
+### Warnings for skipped selectors and SVG content
+
+A nested selector that is too large, and SVG content past one of the SVG limits, are still left out. Each now reports a warning.
+
+### Very large `line-height` values stay finite
+
+A `line-height` that works out too large is now held at the largest finite number, and one that is not a number becomes 0.
+
+### Floats that move across pages lay out faster
+
+PDF layout now does less work for the lines beside floats that moved to a later page.
+
+### An `inline-flex` box inside a flex item keeps its height
+
+A line that holds an `inline-flex` box with a flex child now sits on the baseline of that child's first line. In a flex item such a line was too tall. With 16px Geist it shrinks from 26px to 21px, the height it already has in a block. A table row with baseline-aligned cells can grow by 5px. PDF pages can break at other places.
+
+### PDFs reuse the shape of repeated text shadows
+
+Several shadows on the same text can share one mask when they have the same blur radius. Each shadow keeps its own color and position. The edges of overlapping shadows can look slightly different.
+
+### Clip paths count toward the paint limit in PDFs
+
+A PDF writes a `clip-path` path again for every element it clips, so each copy now counts toward the paint commands of the document. Past the limit the clipped content is left out and the render reports a warning.
+
+### The downloads of a render can hold 256 MiB together
+
+The images and `@font-face` files of one render now share a limit of 256 MiB, next to the limit of 32 MiB for each file. A render that goes past it rejects with an error that names the file. At most 16 files download at a time. When you set `images.maxBytes` above 256 MiB, all the files together can hold that much.
+
+### `allowUrl` receives the URL as it is requested
+
+`allowUrl` and a custom `fetch` now receive each URL the way `new URL(url).href` writes it. `https://example.com` gains its `/`, a default port is dropped, spaces become `%20`, and `..` segments are resolved. A relative path is normalized too and stays relative, so `img/../a.png` becomes `a.png`. If `allowUrl` or your `fetch` compares whole strings, write them in that form.
+
+A renderer now asks a render's `allowUrl` before it draws with a font it kept from an earlier render, as it already does for images. It asks about the URL the file came from after redirects.
+
+### Text in many inline layers paints faster
+
+Each inline layer now reads only its own text and backgrounds.
+
+### The lists in the styles of a document can take 256 MiB
+
+An element whose style differs from its parent's can have its own copy of lists such as `box-shadow`, `filter` or `grid-template-columns`. When the copies of a document take more than 256 MiB, the elements after that are drawn without styles, with a warning.
+
+### A render that needs too much layout work returns an error
+
+Each layout pass and each page may make 10,000 layout calls plus 4,096 for each box. A render that needs more now returns a layout error.
+
+### Table column spans take less work
+
+Table layout now keeps equal columns of a span together.
+
+### `SvgImageData::Encoded` holds an `EncodedBitmap`
+
+In the `takumi-core` crate, `SvgImageData::Encoded` now holds the format and size of an embedded picture together with its file. Read the file with `bytes()`.
+
+Before
+
+```rust
+if let SvgImageData::Encoded(bytes) = data {
+    read(bytes.as_slice());
+}
+```
+
+After
+
+```rust
+if let SvgImageData::Encoded(image) = data {
+    read(image.bytes());
+}
+```
+
+### Long documents warn when drawings reach a limit
+
+Text and SVG drawings share four million paint commands per document. Each use counts, even when the drawing comes from the cache. The renderer skips work that exceeds the limit and reports a warning.
+
+### `RenderNeeds` says whether another font file can follow
+
+In Rust, the new `RenderNeeds::more_font_files` field says whether a pending lookup can reach another file, including one from a later font family.
+
+### Boxes that share a path resolve it once
+
+Boxes of the same style and size share the shape of their `clip-path`, and boxes that move along the same `path()` with `offset-path` measure it once. This takes less time and memory.
+
+In `takumi-core`, `ClipKind::Shape` and `ClipKind::ClipPath` hold an `Arc<FillShape>`, and `ClipKind::shape` returns the region of either kind.
+
 ## takumi-pdf@0.25.0
 
 ### Detailed color fonts keep their colors

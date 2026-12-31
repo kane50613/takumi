@@ -12,7 +12,8 @@ use cssparser::{Parser, Token, match_ignore_ascii_case};
 use super::{absolute_color::AbsoluteColor, color_space::ColorSpace};
 use crate::{
   style::{
-    ColorInput, FromCss, MathExpr, ParseResult, ToCss, unexpected_token,
+    Angle, ColorInput, ComputedValue, FromCss, Holds, MathExpr, ParseResult, ToCss,
+    unexpected_token,
     values::{
       math_expression::{
         ColorMathKind, MathFunction, clamp_double, numeric_value, parse_color_math,
@@ -173,15 +174,11 @@ impl ColorChannel {
       Token::Number { .. } => Ok(Self::Number(value(input))),
       Token::Percentage { .. } if !is_hue => Ok(Self::Percentage(value(input))),
       Token::Dimension { unit, .. } if is_hue => {
-        let to_degrees: fn(f64) -> f64 = match_ignore_ascii_case! { unit.as_ref(),
-          "deg" => |value| value,
-          "grad" => |value| value * (360.0 / 400.0),
-          "turn" => |value| value * 360.0,
-          "rad" => f64::to_degrees,
-          _ => return Err(unexpected_token!(ColorInput, token)),
+        let Some(to_deg) = Angle::unit_to_degrees(unit) else {
+          return Err(unexpected_token!(ColorInput, token));
         };
 
-        Ok(Self::Angle(to_degrees(value(input))))
+        Ok(Self::Angle(to_deg(value(input))))
       }
       _ => Err(unexpected_token!(ColorInput, token)),
     }
@@ -540,6 +537,11 @@ pub struct RelativeColorValue {
 }
 
 impl RelativeColorValue {
+  /// The bytes its origin colour has of its own.
+  pub(super) fn list_bytes(&self, held: &mut Holds) -> usize {
+    self.origin_color.list_bytes(held)
+  }
+
   /// Blink's `ResolveColorValueImpl` for a `CSSRelativeColorValue`.
   pub(crate) fn resolve_color_value(&self, color_scheme: ColorScheme) -> ColorInput {
     let relative_color = Self {

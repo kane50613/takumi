@@ -627,22 +627,23 @@ impl<'t, 'r> BlockLayoutAlgorithm<'t, 'r> {
   fn table_cell_content_offset(&mut self, block_size: LayoutUnit) -> LayoutUnit {
     let render_node = self.frame.tree.layout_box(self.frame.node);
 
-    if let Some(alignment) = Alignment::of_table_cell_content(&render_node.context.style) {
-      return alignment.offset(block_size - self.intrinsic_block_size);
-    }
-    if self.first_baseline.is_none() || self.frame.style.applies_layout_containment() {
+    let alignment = Alignment::of_table_cell_content(&render_node.context.style);
+    if alignment.is_none()
+      && (self.first_baseline.is_none() || self.frame.style.applies_layout_containment())
+    {
       self.first_baseline = Some(self.intrinsic_block_size - self.border_padding.block_end);
       self.last_baseline = self.first_baseline;
     }
 
     // Only in-flow content aligns: a cell holding out-of-flow boxes alone keeps them in place.
-    self
-      .frame
-      .space
-      .table_cell_alignment_baseline
-      .zip(self.first_baseline)
-      .filter(|_| render_node.has_table_cell_content())
-      .map_or(LayoutUnit::ZERO, |(row, cell)| row - cell)
+    Alignment::cell_content_offset(
+      self.frame.space.table_cell_alignment_baseline,
+      alignment,
+      block_size - self.intrinsic_block_size,
+      self
+        .first_baseline
+        .filter(|_| render_node.has_table_cell_content()),
+    )
   }
 }
 

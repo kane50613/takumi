@@ -9,9 +9,9 @@ use crate::{
   geometry::{PathCommand, Point},
   path_data::PathData,
   style::{
-    ColorInput, ComputedValue, FromCss, Length, NonNegative, ParseMode, ParseResult, SizingContext,
-    ToCss, ValueError, ValueParser, discrete, impl_css_enum, impl_length_variant,
-    interpolate_repeated_list, lerp, parse_nested_block, unexpected_token,
+    ColorInput, ComputedValue, FromCss, Holds, Length, NonNegative, ParseMode, ParseResult,
+    SizingContext, ToCss, ValueError, ValueParser, discrete, impl_computed_fields, impl_css_enum,
+    impl_length_variant, interpolate_repeated_list, lerp, parse_nested_block, unexpected_token,
   },
 };
 
@@ -43,8 +43,8 @@ impl SvgResource {
 }
 
 impl ComputedValue for SvgResource {
-  fn list_bytes(&self) -> usize {
-    0
+  fn list_bytes(&self, held: &mut Holds) -> usize {
+    held.owned(&self.0, |_, _| 0)
   }
 }
 
@@ -97,9 +97,15 @@ impl ComputedValue for SvgPaint {
     }
   }
 
-  fn list_bytes(&self) -> usize {
-    0
+  fn list_bytes(&self, held: &mut Holds) -> usize {
+    match self {
+      Self::Color(color) => color.list_bytes(held),
+      Self::Url(url, color) => url.list_bytes(held) + color.list_bytes(held),
+      Self::None | Self::ContextFill | Self::ContextStroke => 0,
+    }
   }
+
+  const IS_DISCRETE: bool = false;
 
   fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
     match (from, to) {
@@ -192,11 +198,13 @@ impl ComputedValue for StrokeDasharray {
     self.0.make_computed(sizing);
   }
 
-  fn list_bytes(&self) -> usize {
-    self.0.list_bytes()
+  fn list_bytes(&self, held: &mut Holds) -> usize {
+    self.0.list_bytes(held)
   }
 
   /// Repeats both lists to their least common multiple, as Blink's `CSSLengthListInterpolationType`.
+  const IS_DISCRETE: bool = false;
+
   fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
     interpolate_repeated_list(&from.0, &to.0, at).map_or_else(
       || discrete(from, to, at.progress),
@@ -224,11 +232,7 @@ impl<'i> FromCss<'i> for StrokeDasharray {
   const VALID_TOKENS: &'static [&'static str] = &["<length-percentage>", "<number>"];
 }
 
-impl ToCss for StrokeDasharray {
-  fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
-    self.0.to_css(dest)
-  }
-}
+impl_computed_fields!(to_css StrokeDasharray, StrokeMiterlimit);
 
 /// `stroke-miterlimit`, a number of at least one when it draws.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -253,6 +257,8 @@ impl Default for StrokeMiterlimit {
 }
 
 impl ComputedValue for StrokeMiterlimit {
+  const IS_DISCRETE: bool = false;
+
   fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
     Self(lerp(from.0, to.0, at.progress))
   }
@@ -270,12 +276,6 @@ impl<'i> FromCss<'i> for StrokeMiterlimit {
   }
 
   const VALID_TOKENS: &'static [&'static str] = &["<number>"];
-}
-
-impl ToCss for StrokeMiterlimit {
-  fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
-    self.0.to_css(dest)
-  }
 }
 
 impl_css_enum! {
@@ -323,19 +323,37 @@ pub enum PaintOrder {
   MarkersStrokeFill,
 }
 
+const PAINT_PHASES: [(&str, PaintPhase); 3] = [
+  ("fill", PaintPhase::Fill),
+  ("stroke", PaintPhase::Stroke),
+  ("markers", PaintPhase::Markers),
+];
+
+const PAINT_ORDERS: [(PaintOrder, [PaintPhase; 3], usize); 6] = {
+  use PaintPhase::{Fill, Markers, Stroke};
+  [
+    (PaintOrder::FillStrokeMarkers, [Fill, Stroke, Markers], 1),
+    (PaintOrder::FillMarkersStroke, [Fill, Markers, Stroke], 2),
+    (PaintOrder::StrokeFillMarkers, [Stroke, Fill, Markers], 1),
+    (PaintOrder::StrokeMarkersFill, [Stroke, Markers, Fill], 2),
+    (PaintOrder::MarkersFillStroke, [Markers, Fill, Stroke], 1),
+    (PaintOrder::MarkersStrokeFill, [Markers, Stroke, Fill], 2),
+  ]
+};
+
 impl PaintOrder {
+  fn entry(self) -> ([PaintPhase; 3], usize) {
+    let (_, phases, len) = PAINT_ORDERS
+      .iter()
+      .copied()
+      .find(|&(order, ..)| order == self)
+      .unwrap_or(PAINT_ORDERS[0]);
+    (phases, len)
+  }
+
   /// The three paint phases in painting order.
   pub fn phases(self) -> [PaintPhase; 3] {
-    use PaintPhase::{Fill, Markers, Stroke};
-
-    match self {
-      Self::Normal | Self::FillStrokeMarkers => [Fill, Stroke, Markers],
-      Self::FillMarkersStroke => [Fill, Markers, Stroke],
-      Self::StrokeFillMarkers => [Stroke, Fill, Markers],
-      Self::StrokeMarkersFill => [Stroke, Markers, Fill],
-      Self::MarkersFillStroke => [Markers, Fill, Stroke],
-      Self::MarkersStrokeFill => [Markers, Stroke, Fill],
-    }
+    self.entry().0
   }
 
   /// Whether the stroke paints before the fill, with markers wherever they fall.
@@ -356,20 +374,6 @@ impl PaintOrder {
       [PaintPhase::Fill, PaintPhase::Stroke]
     }
   }
-
-  fn from_phases(phases: [PaintPhase; 3]) -> Self {
-    use PaintPhase::{Fill, Markers, Stroke};
-
-    match phases {
-      [Fill, Stroke, Markers] => Self::FillStrokeMarkers,
-      [Fill, Markers, Stroke] => Self::FillMarkersStroke,
-      [Stroke, Fill, Markers] => Self::StrokeFillMarkers,
-      [Stroke, Markers, Fill] => Self::StrokeMarkersFill,
-      [Markers, Fill, Stroke] => Self::MarkersFillStroke,
-      [Markers, Stroke, Fill] => Self::MarkersStrokeFill,
-      _ => Self::Normal,
-    }
-  }
 }
 
 impl ComputedValue for PaintOrder {}
@@ -386,16 +390,11 @@ impl<'i> FromCss<'i> for PaintOrder {
     while phases.len() < 3 {
       let Ok(phase) = input.try_parse(|input| {
         let ident = input.expect_ident()?;
-
-        [
-          ("fill", PaintPhase::Fill),
-          ("stroke", PaintPhase::Stroke),
-          ("markers", PaintPhase::Markers),
-        ]
-        .into_iter()
-        .find(|(keyword, _)| ident.eq_ignore_ascii_case(keyword))
-        .map(|(_, phase)| phase)
-        .ok_or_else(|| ValueError::invalid("expected fill, stroke, or markers"))
+        PAINT_PHASES
+          .into_iter()
+          .find(|(keyword, _)| ident.eq_ignore_ascii_case(keyword))
+          .map(|(_, phase)| phase)
+          .ok_or_else(|| ValueError::invalid("expected fill, stroke, or markers"))
       }) else {
         break;
       };
@@ -403,7 +402,6 @@ impl<'i> FromCss<'i> for PaintOrder {
       if phases.contains(&phase) {
         return Err(ValueError::invalid("a paint phase may be named once"));
       }
-
       phases.push(phase);
     }
 
@@ -413,30 +411,21 @@ impl<'i> FromCss<'i> for PaintOrder {
       ));
     }
 
-    for phase in [PaintPhase::Fill, PaintPhase::Stroke, PaintPhase::Markers] {
+    for (_, phase) in PAINT_PHASES {
       if !phases.contains(&phase) {
         phases.push(phase);
       }
     }
 
-    Ok(<[PaintPhase; 3]>::try_from(phases).map_or(Self::Normal, Self::from_phases))
+    Ok(
+      <[PaintPhase; 3]>::try_from(phases)
+        .ok()
+        .and_then(|arr| PAINT_ORDERS.iter().find(|&&(_, p, _)| p == arr))
+        .map_or(Self::Normal, |&(order, ..)| order),
+    )
   }
 
   const VALID_TOKENS: &'static [&'static str] = &["normal", "fill", "stroke", "markers"];
-}
-
-impl PaintOrder {
-  /// How many phases Blink's `PaintOrderArray::CanonicalLength` writes: the rest follow in natural
-  /// order.
-  fn canonical_length(self) -> usize {
-    match self {
-      Self::Normal
-      | Self::FillStrokeMarkers
-      | Self::StrokeFillMarkers
-      | Self::MarkersFillStroke => 1,
-      Self::FillMarkersStroke | Self::StrokeMarkersFill | Self::MarkersStrokeFill => 2,
-    }
-  }
 }
 
 impl ToCss for PaintOrder {
@@ -445,21 +434,16 @@ impl ToCss for PaintOrder {
       return dest.write_str("normal");
     }
 
-    for (index, phase) in self
-      .phases()
-      .into_iter()
-      .take(self.canonical_length())
-      .enumerate()
-    {
+    let (phases, len) = self.entry();
+    for (index, phase) in phases.into_iter().take(len).enumerate() {
       if index > 0 {
         dest.write_char(' ')?;
       }
-
-      dest.write_str(match phase {
-        PaintPhase::Fill => "fill",
-        PaintPhase::Stroke => "stroke",
-        PaintPhase::Markers => "markers",
-      })?;
+      let keyword = PAINT_PHASES
+        .iter()
+        .find(|&&(_, p)| p == phase)
+        .map_or("", |&(k, _)| k);
+      dest.write_str(keyword)?;
     }
 
     Ok(())
@@ -630,6 +614,8 @@ impl Default for BaselineShift {
 impl ComputedValue for BaselineShift {
   impl_length_variant!(make_computed);
 
+  const IS_DISCRETE: bool = false;
+
   fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
     match (from, to) {
       (Self::Length(from), Self::Length(to)) => Self::Length(at.between(from, to)),
@@ -738,12 +724,14 @@ impl SvgPath {
 }
 
 impl ComputedValue for SvgPath {
-  fn list_bytes(&self) -> usize {
-    0
+  fn list_bytes(&self, held: &mut Holds) -> usize {
+    held.owned(&self.0, |_, _| 0)
   }
 
   /// Interpolates the absolute commands the path normalizes to, where Blink interpolates the
   /// authored segments, so arcs, which become cubics here, differ.
+  const IS_DISCRETE: bool = false;
+
   fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
     from
       .lerped(to, at.progress)

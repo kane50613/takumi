@@ -1,10 +1,6 @@
 use std::hash::Hash;
 
-use pdf_writer::{
-  Filter, Finish, Name, Ref, Str,
-  types::{FontFlags, UnicodeCmap},
-  writers::WMode,
-};
+use pdf_writer::{Filter, Finish, Name, Ref, Str, types::UnicodeCmap, writers::WMode};
 use takumi_core::style::Affine;
 
 use crate::interner::Interner;
@@ -20,10 +16,9 @@ use crate::writer::{
   stream::Stream,
   text::{
     self, Font, GlyphId,
-    cid::{CMAP_NAME, IDENTITY_H, SYSTEM_INFO, write_cmap_entry},
+    cid::{CMAP_NAME, IDENTITY_H, SYSTEM_INFO, font_flags, write_cmap_entry},
     outline::glyph_path,
   },
-  util::NameExt,
 };
 
 #[derive(Debug, Clone, Copy, Hash, PartialEq, Eq)]
@@ -126,7 +121,7 @@ fn write_font(
       // and showing that, but it seems like many viewers don't like that, and emojis
       // look messed up. Using XObjects seems like the best choice here.
       content.start_color_glyph(width);
-      if !stream.is_empty() {
+      if !stream.content.is_empty() {
         let x_object = XObject::new(&stream, false, false, None);
         expand(&mut font_bbox, &x_object.bbox());
         let x_name = rd_builder.register(Resource::XObject, sc.register_cacheable(x_object));
@@ -154,15 +149,7 @@ fn write_font(
   let descriptor_ref = sc.new_ref();
   let cmap_ref = sc.new_ref();
 
-  let mut flags = FontFlags::empty();
-  flags.set(
-    FontFlags::SERIF,
-    font.postscript_name().is_some_and(|n| n.contains("Serif")),
-  );
-  flags.set(FontFlags::FIXED_PITCH, font.is_monospaced());
-  flags.set(FontFlags::ITALIC, font.italic_angle() != 0.0);
-  flags.insert(FontFlags::SYMBOLIC);
-  flags.insert(FontFlags::SMALL_CAP);
+  let flags = font_flags(font);
 
   let italic_angle = font.italic_angle();
   let ascender = font_bbox.bottom;
@@ -232,7 +219,7 @@ fn write_font(
   type3_font
     .encoding_custom()
     .differences()
-    .consecutive(0, names.iter().map(NameExt::to_pdf_name));
+    .consecutive(0, names.iter().map(ResourceName::to_pdf_name));
 
   type3_font.finish();
   sc.output.object(chunk);

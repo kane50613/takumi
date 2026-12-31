@@ -11,10 +11,10 @@ use serde::{
   de::{self, MapAccess, Unexpected, Visitor, value::MapAccessDeserializer},
 };
 use takumi_bindings_common::{
-  input::{ListedFont, ListedFonts},
+  input::ListedFont,
   pdf::{Band, Document, MeasuredSize, PdfRenderOptions, RenderedPdf},
+  source_cache::Pass,
 };
-use takumi_bindings_common::{listed_needs, source_cache::Pass};
 use takumi_core::{
   Fonts,
   diagnostics::{Warning, Warnings},
@@ -25,7 +25,6 @@ use crate::{
   NodeSource, map_error,
   needs_task::with_listed,
   renderer::{PdfMeasuredSize, PdfOutput, RendererState},
-  warning::Work,
 };
 
 /// A band as the caller writes it, its HTML left for the worker to parse.
@@ -126,40 +125,16 @@ impl PdfJob {
   }
 }
 
-pub struct PdfRenderTask(pub(crate) PdfJob);
-
-impl Work for PdfRenderTask {
-  type Output = Vec<u8>;
-  type JsValue = Uint8Array;
-
-  fn compute(&mut self) -> Result<Self::Output> {
-    let document = self.0.document(Pass::Render)?;
-
-    document
-      .render(&self.0.fonts, &self.0.state.cache)
-      .map_err(map_error)
-  }
-
-  fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
-    Ok(output.into())
-  }
+work_task! {
+  PdfRenderTask(PdfJob) -> Vec<u8> => Uint8Array;
+  compute(this) { this.0.document(Pass::Render)?.render(&this.0.fonts, &this.0.state.cache).map_err(map_error) }
+  resolve(_env, output) { Ok(output.into()) }
 }
 
-pub struct PdfLayoutTask(pub(crate) PdfJob);
-
-impl Work for PdfLayoutTask {
-  type Output = RenderedPdf;
-  type JsValue = PdfOutput;
-
-  fn compute(&mut self) -> Result<Self::Output> {
-    let document = self.0.document(Pass::Render)?;
-
-    document
-      .render_document(&self.0.fonts, &self.0.state.cache)
-      .map_err(map_error)
-  }
-
-  fn resolve(&mut self, env: Env, output: Self::Output) -> Result<Self::JsValue> {
+work_task! {
+  PdfLayoutTask(PdfJob) -> RenderedPdf => PdfOutput;
+  compute(this) { this.0.document(Pass::Render)?.render_document(&this.0.fonts, &this.0.state.cache).map_err(map_error) }
+  resolve(env, output) {
     Ok(PdfOutput {
       data: output.bytes.into(),
       page_count: output.page_count as u32,
@@ -168,21 +143,10 @@ impl Work for PdfLayoutTask {
   }
 }
 
-pub struct PdfMeasureTask(pub(crate) PdfJob);
-
-impl Work for PdfMeasureTask {
-  type Output = MeasuredSize;
-  type JsValue = PdfMeasuredSize;
-
-  fn compute(&mut self) -> Result<Self::Output> {
-    let document = self.0.document(Pass::Render)?;
-
-    document
-      .measure(&self.0.fonts, &self.0.state.cache)
-      .map_err(map_error)
-  }
-
-  fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+work_task! {
+  PdfMeasureTask(PdfJob) -> MeasuredSize => PdfMeasuredSize;
+  compute(this) { this.0.document(Pass::Render)?.measure(&this.0.fonts, &this.0.state.cache).map_err(map_error) }
+  resolve(_env, output) {
     Ok(PdfMeasuredSize {
       width: f64::from(output.width),
       height: f64::from(output.height),
@@ -190,9 +154,9 @@ impl Work for PdfMeasureTask {
   }
 }
 
-pub struct PdfNeedsTask {
-  job: PdfJob,
-  listed: Option<ListedFonts>,
+work_task! {
+  needs PdfNeedsTask { job: PdfJob }
+  compute(this) { this.job.document(Pass::Needs)?.needs(&this.job.fonts, &this.job.state.cache).map_err(map_error) }
 }
 
 impl PdfNeedsTask {
@@ -209,22 +173,5 @@ impl PdfNeedsTask {
     job.fonts = with_listed(job.fonts, listed.as_ref());
 
     Self { job, listed }
-  }
-}
-
-impl Work for PdfNeedsTask {
-  type Output = takumi_raster::RenderNeeds;
-  type JsValue = Unknown<'static>;
-
-  fn compute(&mut self) -> Result<Self::Output> {
-    let document = self.job.document(Pass::Needs)?;
-
-    document
-      .needs(&self.job.fonts, &self.job.state.cache)
-      .map_err(map_error)
-  }
-
-  fn resolve(&mut self, env: Env, output: Self::Output) -> Result<Self::JsValue> {
-    env.to_js_value(&listed_needs(output, self.listed.as_ref()))
   }
 }

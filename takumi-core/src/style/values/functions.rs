@@ -65,10 +65,10 @@ macro_rules! css_functions {
         }
       }
 
-      fn list_bytes(&self) -> usize {
+      fn list_bytes(&self, held: &mut $crate::style::Holds) -> usize {
         match self {
-          $(Self::$variant(value) => value.list_bytes(),)+
-          _ => 0,
+          $(Self::$variant(value) => value.list_bytes(held),)+
+          $($(#[cfg($condition)])? Self::$extra(value) => value.list_bytes(held),)+
         }
       }
       $crate::style::css_functions!(@animate $($($variant => $neutral,)?)+);
@@ -76,15 +76,15 @@ macro_rules! css_functions {
   };
   (@animate) => {};
   (@animate $($variant:ident => $neutral:expr,)+) => {
-    fn list_interpolation_strategy() -> ListInterpolationStrategy {
-      ListInterpolationStrategy::PadToLongestWithNeutral
-    }
+    const LIST_INTERPOLATION: ListInterpolationStrategy = ListInterpolationStrategy::PadToLongestWithNeutral;
     fn neutral_value_like(other: &Self) -> Option<Self> {
       match other {
         $(Self::$variant(value) => ($neutral)(value).map(Self::$variant),)+
         _ => None,
       }
     }
+    const IS_DISCRETE: bool = false;
+
     fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
       match (from, to) {
         $((Self::$variant(a), Self::$variant(b)) => Self::$variant(at.between(a, b)),)+

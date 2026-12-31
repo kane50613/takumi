@@ -1,3 +1,171 @@
+## takumi@2.26.3
+
+### Lossless WebP encoding is faster
+
+Encoding lossless WebP images now avoids extra pixel copies and uses parallel passes when rayon is enabled, producing identical output bytes.
+
+### Lossless WebP files are smaller and encode on several threads
+
+Our templates encode about 1.4 times as fast on four threads, and the files are 5% smaller. The pixels are the same, but the bytes differ from earlier versions, so update any stored checksums.
+
+### Unknown style object names log a warning
+
+When a React `style` object contains a property name takumi does not support, such as `bakgroundColor` or `msrgin`, the render now warns once telling you to check its spelling. The `unsupported-css` warning matches the code used for stylesheets. Vendor-prefixed names, inert properties such as `cursor`, and entries set to `""` or `false` stay quiet.
+
+```tsx
+await render(<div style={{ bakgroundColor: "red" }} />, { width: 100, height: 50 });
+
+// Before: no warning
+// After:  takumi: ignored the property `bakgroundColor` in a `style` object, since takumi does not support it. Check its spelling.
+```
+
+### Non-sRGB gradients and linear color filters render faster
+
+Color transfer stages now process chunks with inline rounding instead of per-channel `floorf` and `rintf` calls, allowing SIMD vectorization on native and WebAssembly builds while producing byte-for-byte identical pixels and a smaller binary.
+
+### Scaled WebP photos render faster and use less memory
+
+Scaling large WebP images down to card size is faster on both native and WebAssembly with byte-for-byte identical output. On a 2400x1600 photo scaled to 1200x800, a full native render drops from 38 ms to 26 ms for lossy WebP and from 42 ms to 18 ms for lossless WebP, while peak memory for lossless WebP drops by 4.5 MB. In WebAssembly, the same render drops from 53 ms to 37 ms for lossy WebP and from 63 ms to 31 ms for lossless WebP.
+
+### Lossless WebP files from WebAssembly are much smaller
+
+WebAssembly now uses hash-chain matching for lossless WebP instead of encoding only horizontal runs. A 1200x630 docs card drops from 189,988 bytes to 74,630 bytes, and nine public card templates together drop from 370,872 bytes to 207,298 bytes (-44%). Decoded pixels are unchanged, and native output bytes are unchanged.
+
+### Large JPEG photos shrink faster
+
+Drawing a JPEG at a quarter of its size or smaller takes 5 to 20% less time on an Apple M1 Pro and 8 to 65% less in WebAssembly. The pixels are the same.
+
+### CSS angle units match case-insensitively
+
+CSS angle units (`deg`, `grad`, `rad`, and `turn`) now parse in any letter case, matching the CSS Values specification.
+
+```tsx
+<div style={{ transform: "rotate(90DEG)" }} />
+
+// Before: ignored
+// After:  rotated by 90 degrees
+```
+
+### Faster, lower-memory JPEG photo rendering
+
+Rendering a large JPEG photo onto a smaller card takes less time and much less memory, with identical pixels. On x86-64 Linux, drawing a 5.8 MB detailed 4000×3000 photo at 1200×900 drops from 65 ms to 49 ms (and from 58 ms to 40 ms in WebAssembly at 500×375). Peak heap memory for a 4000×3000 photo drops from 79 MB to 34 MB on one thread and 40 MB across eight threads.
+
+## takumi@2.26.2
+
+### Values from `var()` count toward the style memory limit
+
+A long `font-family` or a `marker` URL that comes from `var()` now counts toward the 256 MiB that the styles of one render may copy.
+
+### Large tables lay out and render faster
+
+Tables with single-line cells now reuse measured lines directly and skip empty table decoration work, reducing layout and PDF generation time without changing output.
+
+### Rules under the same `@scope` share their roots
+
+Rules of one style sheet that repeat the same `@scope` now find its roots once.
+
+### Many elements with the same animation render faster
+
+Elements that share an `@keyframes` rule now also share its merged keyframes.
+
+### Scaled photos render much faster
+
+Scaling large PNG and JPEG photos down to card size takes far less time on both native and WebAssembly. On a 2400x1600 photo scaled to 1200x800, a full native render drops from 24 ms to 16 ms for PNG and from 33 ms to 19 ms for JPEG, and the same render in WebAssembly drops from 35 ms to 23 ms for PNG and from 43 ms to 31 ms for JPEG.
+
+Opaque pixels of the photos we measured stay within 1 of 255 per channel of earlier versions. Edges that are almost transparent can change more in their stored color, and some that came out in a wrong color are right now. Update any stored checksums of rendered images that scale bitmaps.
+
+## takumi@2.26.1
+
+### Large tables with collapsed borders take less memory
+
+A large table with `border-collapse: collapse` now stores only the parts of its border grid that it uses.
+
+### Grid items that span many fixed rows or columns are placed faster
+
+A grid with thousands of items at fixed rows or columns now takes much less time to place them.
+
+### Tables with short text in each cell render faster
+
+Large tables take less time to render when the text in each cell fits on one line. Column widths still account for every row.
+
+### Long unbroken text in narrow columns takes less time
+
+Text with thousands of letters and no space now shapes the start of each line once, also where it holds soft hyphens.
+
+### Many CSS counters take less time and memory
+
+Elements that change the same counters now share one list of the changes.
+
+### Table cells that span thousands of rows take less work
+
+Table layout no longer adds up the rows again for each cell that spans them.
+
+## takumi@2.26.0
+
+### Elements that match the same rules share one list of them
+
+Such elements now take less memory. A render holds at most 33,554,432 rules across its different lists. Elements past that keep only their own styles, with a warning.
+
+### A refused `linear()` curve says when a restart helps
+
+A process keeps every `linear()` easing curve it reads, up to 1,048,576 points in all, and ignores new curves after that. The warning about the ignored declaration now says so.
+
+### Image limits account for the work each filter does
+
+A raster image can now use 4,294,967,296 units of drawing work, twice the previous allowance. Backgrounds and offscreen layers count toward the total. SVG convolution and noise filters count their samples. CSS and SVG blurs count the pixels written at each resolution.
+
+A render that exceeds the allowance returns `TooManyPixels`. The largest output image still has 67,108,864 pixels.
+
+### Warnings for skipped selectors and SVG content
+
+A nested selector that is too large, and SVG content past one of the SVG limits, are still left out. Each now reports a warning.
+
+### PNG files are written faster
+
+Writing a PNG takes less time, and the file size stays the same.
+
+### Very large `line-height` values stay finite
+
+A `line-height` that works out too large is now held at the largest finite number, and one that is not a number becomes 0.
+
+### An `inline-flex` box inside a flex item keeps its height
+
+A line that holds an `inline-flex` box with a flex child now sits on the baseline of that child's first line. In a flex item such a line was too tall. With 16px Geist it shrinks from 26px to 21px, the height it already has in a block. A table row with baseline-aligned cells can grow by 5px. PDF pages can break at other places.
+
+### Text in many inline layers paints faster
+
+Each inline layer now reads only its own text and backgrounds.
+
+### The lists in the styles of a document can take 256 MiB
+
+An element whose style differs from its parent's can have its own copy of lists such as `box-shadow`, `filter` or `grid-template-columns`. When the copies of a document take more than 256 MiB, the elements after that are drawn without styles, with a warning.
+
+### An SVG filter reads its number lists once
+
+A long `tableValues` or `values` list of a filter is no longer parsed again for every shape that uses the filter.
+
+### A render that needs too much layout work returns an error
+
+Each layout pass and each page may make 10,000 layout calls plus 4,096 for each box. A render that needs more now returns a layout error.
+
+### Table column spans take less work
+
+Table layout now keeps equal columns of a span together.
+
+### Long documents warn when drawings reach a limit
+
+Text and SVG drawings share four million paint commands per document. Each use counts, even when the drawing comes from the cache. The renderer skips work that exceeds the limit and reports a warning.
+
+### `RenderNeeds` says whether another font file can follow
+
+In Rust, the new `RenderNeeds::more_font_files` field says whether a pending lookup can reach another file, including one from a later font family.
+
+### Boxes that share a path resolve it once
+
+Boxes of the same style and size share the shape of their `clip-path`, and boxes that move along the same `path()` with `offset-path` measure it once. This takes less time and memory.
+
+In `takumi-core`, `ClipKind::Shape` and `ClipKind::ClipPath` hold an `Arc<FillShape>`, and `ClipKind::shape` returns the region of either kind.
+
 ## takumi@2.25.1
 
 ### Detailed color fonts keep their colors

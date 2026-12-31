@@ -4,33 +4,36 @@ searchTitle: takumi-pdf vs react-pdf vs Puppeteer
 description: Start time, render time, file size, and install size on the same 80-line invoice, and what takumi-pdf cannot do.
 ---
 
-| 80-line invoice         | takumi-pdf 0.4                              | @react-pdf/renderer 4.5.1        | Puppeteer + Chrome              |
-| :---------------------- | :------------------------------------------ | :------------------------------- | :------------------------------ |
-| Cold start to first PDF | 176 ms                                      | 495 ms                           | 0.7–2.8 s                       |
-| Warm render (median)    | 26 ms                                       | 236 ms                           | 198 ms                          |
-| Output size             | 19 KB (15 KB with `tagged: false`)          | 16 KB                            | 52 KB                           |
-| Deploy needs            | 1.5 MB gzip wasm                            | Pure JS                          | Chrome install (hundreds of MB) |
-| Templates               | JSX, HTML, node trees with CSS and Tailwind | `<View>`, `<Text>`, `StyleSheet` | HTML with full CSS              |
-| Selectable text         | Yes                                         | Yes                              | Yes                             |
+| 80-line invoice         | takumi-pdf 0.26.1 (native)                  | takumi-pdf 0.26.1 (wasm)                    | @react-pdf/renderer 4.9.2        | Puppeteer + Chrome              |
+| :---------------------- | :------------------------------------------ | :------------------------------------------ | :------------------------------- | :------------------------------ |
+| Cold start to first PDF | 26.7 ms (25.4–51.2)                         | 88.1 ms (86.1–90.2)                         | 269 ms (252–287)                 | 656 ms (629–853 ms)             |
+| Warm render (median)    | 8.8 ms (8.2–9.7)                            | 18.1 ms (17.0–20.2)                         | 115 ms (112–122)                 | 132 ms (130–133)                |
+| Output size             | 17 KB (14 KB with `tagged: false`)          | 17 KB (14 KB with `tagged: false`)          | 15 KB                            | 51 KB                           |
+| Deploy needs            | Native addon (7.9 MB) or 1.53 MB gzip wasm  | 1.53 MB gzip wasm                           | Pure JS                          | Chrome install (hundreds of MB) |
+| Templates               | JSX, HTML, node trees with CSS and Tailwind | JSX, HTML, node trees with CSS and Tailwind | `<View>`, `<Text>`, `StyleSheet` | HTML with full CSS              |
+| Selectable text         | Yes                                         | Yes                                         | Yes                              | Yes                             |
 
-The test renders an 80-line invoice with Inter. Warm times are the median of 20 renders. It ran on an Apple M1 Pro, macOS 15.7.4, Bun 1.3.14, and Chrome 151.
+The test renders an 80-line A4 invoice with Inter and 48 px (36 pt) margins on all four sides across 5 fresh-process runs on an Apple M1 Pro, macOS 27.3, Bun 1.5.0, Puppeteer 26.3.0, and Chrome 159 on December 31, 2026. Cold times start in a new process once the fonts are read, and cover loading the library and rendering the first PDF. They are the median and range across the 5 runs, and warm times are the median and range of each run's 20-render median. Passing the same invoice as an HTML string instead of JSX with Tailwind skips JSX and Tailwind conversion: native renders cold in 22.7 ms (20.8–26.3) and warm in 7.9 ms (7.8–9.5), and wasm renders cold in 84.4 ms (80.2–103.9) and warm in 16.8 ms (16.2–17.4).
 
 <Callout type="info">
-  These are old package versions. Run `bun bench` in the [bench
-  source](https://github.com/kane50613/takumi/tree/fe44b833fcfca53fbf042f498368624a14e523a1/example/pdf-bench)
-  for newer ones.
+  Run the [benchmark script](https://github.com/kane50613/takumi/blob/master/scripts/pdf-bench.tsx)
+  in an empty folder with `bun add takumi-pdf react @react-pdf/renderer puppeteer-core` and `bun
+  pdf-bench.tsx` to measure newer versions on your machine. The Puppeteer run requires Google Chrome
+  installed locally.
 </Callout>
 
 ## Bundle and install size
 
-| Package                   | JS (min+gzip) | wasm (gzip)              | `node_modules`                  |
-| :------------------------ | :------------ | :----------------------- | :------------------------------ |
-| takumi-pdf 0.4            | 10 KB         | 1.52 MB (1.16 MB brotli) | 4.2 MB, 45 files                |
-| @react-pdf/renderer 4.5.1 | 493 KB        | —                        | 32 MB, 1998 files               |
-| pdf-lib 1.17.1            | 179 KB        | —                        | 26 MB                           |
-| pdfkit 0.19.1             | 253 KB        | —                        | 23 MB                           |
-| jspdf 4.2.1               | 248 KB        | —                        | 59 MB                           |
-| Puppeteer + Chrome        | —             | —                        | Chrome install (hundreds of MB) |
+| Package                   | JS (min+gzip) | wasm (gzip)              | `node_modules`                  | Measured     |
+| :------------------------ | :------------ | :----------------------- | :------------------------------ | :----------- |
+| takumi-pdf 0.26.1         | 27 KB         | 1.53 MB (1.22 MB brotli) | 13.0 MB, 89 files               | Dec 31, 2026 |
+| @react-pdf/renderer 4.9.2 | 465 KB        | —                        | 25.5 MB, 1,398 files            | Dec 31, 2026 |
+| pdf-lib 1.17.1            | 179 KB        | —                        | 26 MB                           | Aug 2026     |
+| pdfkit 0.19.1             | 253 KB        | —                        | 23 MB                           | Aug 2026     |
+| jspdf 4.2.1               | 248 KB        | —                        | 59 MB                           | Aug 2026     |
+| Puppeteer + Chrome        | —             | —                        | Chrome install (hundreds of MB) | —            |
+
+The `takumi-pdf` install includes the `@takumi-rs/core` native addon for macOS arm64 (7.9 MB) alongside the wasm bundle (4.4 MB).
 
 ## takumi-pdf limits
 

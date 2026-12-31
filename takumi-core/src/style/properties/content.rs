@@ -1,10 +1,11 @@
 use std::{fmt, sync::Arc};
 
-use cssparser::{Parser, Token, serialize_identifier, serialize_string};
+use cssparser::{Parser, Token, match_ignore_ascii_case, serialize_identifier, serialize_string};
 
 use crate::style::{
-  BackgroundImage, ComputedValue, Direction, FromCss, ListStyleType, ParseResult, SizingContext,
-  ToCss, ValueParser, parse_nested_block, properties::counter::counter_name, unexpected_token,
+  BackgroundImage, ComputedValue, Direction, FromCss, Holds, ListStyleType, ParseResult,
+  SizingContext, ToCss, ValueParser, parse_nested_block, properties::counter::counter_name,
+  unexpected_token,
 };
 
 /// CSS `content` property value for `::before` / `::after` pseudo-elements.
@@ -126,6 +127,31 @@ pub struct AttrRef {
   pub fallback: Arc<str>,
 }
 
+impl ContentItem {
+  fn list_bytes(items: &[Self], held: &mut Holds) -> usize {
+    size_of_val(items)
+      + items
+        .iter()
+        .map(|item| match item {
+          Self::Text(text) => held.owned(text, |_, _| 0),
+          Self::Image(image) => size_of::<BackgroundImage>() + image.list_bytes(held),
+          Self::Attr(attr) => {
+            held.owned(&attr.name, |_, _| 0) + held.owned(&attr.fallback, |_, _| 0)
+          }
+          Self::Counter(counter) => {
+            held.owned(&counter.name, |_, _| 0)
+              + counter
+                .separator
+                .as_ref()
+                .map_or(0, |separator| held.owned(separator, |_, _| 0))
+              + counter.style.list_bytes(held)
+          }
+          Self::Alternative(items) => Self::list_bytes(items, held),
+        })
+        .sum::<usize>()
+  }
+}
+
 impl ComputedValue for ContentValue {
   fn make_computed(&mut self, sizing: &SizingContext) {
     if let ContentValue::Items(items) = self {
@@ -137,19 +163,9 @@ impl ComputedValue for ContentValue {
     }
   }
 
-  fn list_bytes(&self) -> usize {
+  fn list_bytes(&self, held: &mut Holds) -> usize {
     match self {
-      Self::Items(items) => {
-        size_of_val(items.as_ref())
-          + items
-            .iter()
-            .map(|item| match item {
-              ContentItem::Image(image) => size_of::<BackgroundImage>() + image.list_bytes(),
-              ContentItem::Alternative(items) => size_of_val(items.as_ref()),
-              ContentItem::Text(_) | ContentItem::Attr(_) | ContentItem::Counter(_) => 0,
-            })
-            .sum::<usize>()
-      }
+      Self::Items(items) => ContentItem::list_bytes(items, held),
       Self::Normal | Self::None => 0,
     }
   }
@@ -158,18 +174,15 @@ impl ComputedValue for ContentValue {
 // `content-normal` is Tailwind's `align-content: normal`, so only `none` names a content.
 impl<'i> FromCss<'i> for ContentValue {
   fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
-    if input
-      .try_parse(|input| input.expect_ident_matching("none"))
-      .is_ok()
-    {
-      return Ok(ContentValue::None);
-    }
-
-    if input
-      .try_parse(|input| input.expect_ident_matching("normal"))
-      .is_ok()
-    {
-      return Ok(ContentValue::Normal);
+    if let Ok(keyword) = input.try_parse(|input| {
+      let ident = input.expect_ident().map_err(|_| ())?;
+      match_ignore_ascii_case! { ident.as_ref(),
+        "none" => Ok(ContentValue::None),
+        "normal" => Ok(ContentValue::Normal),
+        _ => Err(()),
+      }
+    }) {
+      return Ok(keyword);
     }
 
     let mut items = vec![ContentItem::from_css_in(input)?];
@@ -227,17 +240,12 @@ impl<'i> FromCss<'i> for ContentItem {
     let token = input.next()?;
     match token {
       Token::QuotedString(value) => Ok(ContentItem::Text(value.as_ref().into())),
-      Token::Function(name) if name.eq_ignore_ascii_case("attr") => {
-        parse_nested_block(input, AttrRef::from_css).map(ContentItem::Attr)
-      }
-      Token::Function(name) if name.eq_ignore_ascii_case("counter") => {
-        parse_nested_block(input, |input| CounterFunction::parse(input, false))
-          .map(ContentItem::Counter)
-      }
-      Token::Function(name) if name.eq_ignore_ascii_case("counters") => {
-        parse_nested_block(input, |input| CounterFunction::parse(input, true))
-          .map(ContentItem::Counter)
-      }
+      Token::Function(name) => match_ignore_ascii_case! { name.as_ref(),
+        "attr" => parse_nested_block(input, AttrRef::from_css).map(ContentItem::Attr),
+        "counter" => parse_nested_block(input, |i| CounterFunction::parse(i, false)).map(ContentItem::Counter),
+        "counters" => parse_nested_block(input, |i| CounterFunction::parse(i, true)).map(ContentItem::Counter),
+        _ => Err(unexpected_token!(Self, token)),
+      },
       other => Err(unexpected_token!(Self, other)),
     }
   }

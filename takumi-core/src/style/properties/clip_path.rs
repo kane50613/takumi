@@ -6,8 +6,9 @@ use crate::{
   geometry::{Point, Size},
   path_data::PathData,
   style::{
-    ComputedValue, FromCss, Length, NonNegative, ParseResult, PositionValue, Sides, SizingContext,
-    SpacePair, SvgResource, ToCss, ValueError, ValueParser, impl_css_enum, unexpected_token,
+    ComputedValue, FromCss, Holds, Length, NonNegative, ParseResult, PositionValue, Sides,
+    SizingContext, SpacePair, SvgResource, ToCss, ValueError, ValueParser, impl_computed_fields,
+    impl_css_enum, unexpected_token,
   },
 };
 
@@ -44,15 +45,7 @@ impl_css_enum! {
 #[non_exhaustive]
 pub struct ShapePosition(pub SpacePair<Length>);
 
-impl ComputedValue for ShapePosition {
-  fn make_computed(&mut self, sizing: &SizingContext) {
-    self.0.make_computed(sizing);
-  }
-
-  fn list_bytes(&self) -> usize {
-    self.0.list_bytes()
-  }
-}
+impl_computed_fields!(ShapePosition => 0);
 
 impl ShapePosition {
   /// Resolves the position to a point within `size`.
@@ -80,16 +73,7 @@ pub struct InsetShape {
   pub border_radius: Option<Sides<Length>>,
 }
 
-impl ComputedValue for InsetShape {
-  fn make_computed(&mut self, sizing: &SizingContext) {
-    self.inset.make_computed(sizing);
-    self.border_radius.make_computed(sizing);
-  }
-
-  fn list_bytes(&self) -> usize {
-    self.inset.list_bytes() + self.border_radius.list_bytes()
-  }
-}
+impl_computed_fields!(InsetShape => inset, border_radius);
 
 /// Represents a circle() shape.
 #[derive(Debug, Clone, PartialEq)]
@@ -101,16 +85,7 @@ pub struct CircleShape {
   pub position: ShapePosition,
 }
 
-impl ComputedValue for CircleShape {
-  fn make_computed(&mut self, sizing: &SizingContext) {
-    self.radius.make_computed(sizing);
-    self.position.make_computed(sizing);
-  }
-
-  fn list_bytes(&self) -> usize {
-    self.radius.list_bytes() + self.position.list_bytes()
-  }
-}
+impl_computed_fields!(CircleShape => radius, position);
 
 /// Represents an ellipse() shape.
 #[derive(Debug, Clone, PartialEq)]
@@ -124,17 +99,7 @@ pub struct EllipseShape {
   pub position: ShapePosition,
 }
 
-impl ComputedValue for EllipseShape {
-  fn make_computed(&mut self, sizing: &SizingContext) {
-    self.radius_x.make_computed(sizing);
-    self.radius_y.make_computed(sizing);
-    self.position.make_computed(sizing);
-  }
-
-  fn list_bytes(&self) -> usize {
-    self.radius_x.list_bytes() + self.radius_y.list_bytes() + self.position.list_bytes()
-  }
-}
+impl_computed_fields!(EllipseShape => radius_x, radius_y, position);
 
 /// Represents a single coordinate pair in a polygon.
 type PolygonCoordinate = SpacePair<Length>;
@@ -149,15 +114,7 @@ pub struct PolygonShape {
   pub coordinates: Box<[PolygonCoordinate]>,
 }
 
-impl ComputedValue for PolygonShape {
-  fn make_computed(&mut self, sizing: &SizingContext) {
-    self.coordinates.make_computed(sizing);
-  }
-
-  fn list_bytes(&self) -> usize {
-    self.coordinates.list_bytes()
-  }
-}
+impl_computed_fields!(PolygonShape => coordinates);
 
 /// Represents a path() shape using an SVG path string.
 #[derive(Debug, Clone, PartialEq)]
@@ -242,11 +199,7 @@ impl<'i> FromCss<'i> for ShapePosition {
   const VALID_TOKENS: &'static [&'static str] = PositionValue::VALID_TOKENS;
 }
 
-impl ToCss for ShapePosition {
-  fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
-    self.0.to_css(dest)
-  }
-}
+impl_computed_fields!(to_css ShapePosition);
 
 fn parse_inset<'i>(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Box<InsetShape>> {
   let inset = Sides::from_css_in(input)?;
@@ -387,7 +340,7 @@ impl ToCss for PathShape {
 }
 
 impl ComputedValue for PathShape {
-  fn list_bytes(&self) -> usize {
+  fn list_bytes(&self, _: &mut Holds) -> usize {
     self.path.len()
   }
 }

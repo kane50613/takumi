@@ -5,7 +5,7 @@ use cssparser::Parser;
 use super::write_space_separated;
 use crate::style::{
   ComputedValue, FromCss, GridRepeatTrack, GridRepetitionCount, GridRepetitionKeyword,
-  GridTrackSize, ParseResult, SizingContext, ToCss, ValueParser, parse_nested_block,
+  GridTrackSize, Holds, ParseResult, SizingContext, ToCss, ValueParser, parse_nested_block,
 };
 
 /// An ordered list of [`GridTemplateComponent`] values.
@@ -48,19 +48,15 @@ impl ComputedValue for GridTemplateComponent {
   fn make_computed(&mut self, sizing: &SizingContext) {
     match self {
       GridTemplateComponent::Single(size) => size.make_computed(sizing),
-      GridTemplateComponent::Repeat(_, tracks) => {
-        for track in tracks.iter_mut() {
-          track.make_computed(sizing);
-        }
-      }
+      GridTemplateComponent::Repeat(_, tracks) => tracks.make_computed(sizing),
       _ => {}
     }
   }
 
-  fn list_bytes(&self) -> usize {
+  fn list_bytes(&self, held: &mut Holds) -> usize {
     match self {
       Self::LineNames(names) => line_names_bytes(names),
-      Self::Repeat(_, tracks) => tracks.list_bytes(),
+      Self::Repeat(_, tracks) => tracks.list_bytes(held),
       Self::NameRepeat(_, names) => {
         size_of_val(names.as_slice())
           + names
@@ -68,7 +64,7 @@ impl ComputedValue for GridTemplateComponent {
             .map(|names| line_names_bytes(names))
             .sum::<usize>()
       }
-      Self::Single(size) => size.list_bytes(),
+      Self::Single(size) => size.list_bytes(held),
       Self::Subgrid => 0,
     }
   }
@@ -223,22 +219,24 @@ impl ToCss for GridTemplateComponent {
         dest.write_str("]")
       }
       Self::Single(size) => size.to_css(dest),
-      Self::Repeat(count, tracks) => {
-        dest.write_str("repeat(")?;
-        count.to_css(dest)?;
-        dest.write_str(", ")?;
-        write_space_separated(dest, tracks)?;
-        dest.write_str(")")
-      }
       Self::Subgrid => dest.write_str("subgrid"),
-      Self::NameRepeat(count, line_names) => {
+      Self::Repeat(count, _) | Self::NameRepeat(count, _) => {
         dest.write_str("repeat(")?;
         count.to_css(dest)?;
-        dest.write_str(",")?;
-        for names in line_names {
-          dest.write_str(" [")?;
-          write_space_separated(dest, names)?;
-          dest.write_str("]")?;
+        match self {
+          Self::Repeat(_, tracks) => {
+            dest.write_str(", ")?;
+            write_space_separated(dest, tracks)?;
+          }
+          Self::NameRepeat(_, line_names) => {
+            dest.write_str(",")?;
+            for names in line_names {
+              dest.write_str(" [")?;
+              write_space_separated(dest, names)?;
+              dest.write_str("]")?;
+            }
+          }
+          _ => {}
         }
         dest.write_str(")")
       }

@@ -73,3 +73,57 @@ pub fn paint_tree(options: RenderOptions<'_>) -> Result<PaintTree> {
     outlines: walker.outlines,
   })
 }
+
+#[cfg(all(test, feature = "fragmentation"))]
+mod tests {
+  use std::sync::Arc;
+
+  use super::*;
+  use crate::{
+    context::{BoxStyle, RenderResources},
+    layout::{node::Node, page_sizes::PageSizer, tree::Boxes},
+    resources::font::Fonts,
+    scene::PagedScene,
+    style::{SizingContext, StyleSheet},
+    viewport::Viewport,
+  };
+
+  #[test]
+  fn collapsed_table_resuming_at_block_end_paints_continuation_page() {
+    let cell = Node::container([Node::container([
+      Node::container([]).with_class_name("item"),
+      Node::container([]).with_class_name("item"),
+    ])
+    .with_class_name("clip")])
+    .with_class_name("td");
+    let root = Node::container([
+      Node::container([Node::container([cell]).with_class_name("tr")]).with_class_name("tbody"),
+    ])
+    .with_class_name("table");
+    let css = ".table { display: table; border-collapse: collapse }
+               .tbody { display: table-row-group }
+               .tr { display: table-row }
+               .td { display: table-cell; border: 2px solid black }
+               .clip { display: block; height: 40px }
+               .item { display: block; height: 70px }";
+    let style = BoxStyle::root(
+      RenderResources::builder()
+        .fonts(Fonts::default().snapshot())
+        .stylesheet(Arc::new(StyleSheet::parse(css).expect("stylesheet parses")))
+        .build(),
+      SizingContext::builder()
+        .viewport(Viewport::new((400, 100)))
+        .build(),
+    );
+    let boxes = Boxes::from_node(&style, root);
+    let paged = PagedScene::lay_out(
+      boxes,
+      PageSizer::uniform(Size::new(400.0, 100.0)),
+      usize::MAX,
+      false,
+    )
+    .expect("pages lay out");
+    assert!(paged.page_count() >= 2);
+    walk::Walker::record(&paged.into_scene()).expect("collapsed borders paint");
+  }
+}

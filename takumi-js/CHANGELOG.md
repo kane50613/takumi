@@ -1,3 +1,74 @@
+## takumi-js@2.26.3
+
+### Unknown style object names log a warning
+
+When a React `style` object contains a property name takumi does not support, such as `bakgroundColor` or `msrgin`, the render now warns once telling you to check its spelling. The `unsupported-css` warning matches the code used for stylesheets. Vendor-prefixed names, inert properties such as `cursor`, and entries set to `""` or `false` stay quiet.
+
+```tsx
+await render(<div style={{ bakgroundColor: "red" }} />, { width: 100, height: 50 });
+
+// Before: no warning
+// After:  takumi: ignored the property `bakgroundColor` in a `style` object, since takumi does not support it. Check its spelling.
+```
+
+### Fonts name the source that could not be read
+
+When a font fails to decode, the error identifies it by name, URL, or byte length. URLs from `fonts` and `fontFromUrl` omit credentials, queries, and fragments. Data URLs are labeled `data URL` with the byte length when available.
+
+```ts
+await renderer.registerFont({ name: "MyFont", data: badBytes });
+
+// Before: Error: Unsupported font format
+// After:  Error: Unsupported font format (MyFont, 2 bytes)
+```
+
+### Options warn when values are changed silently
+
+Rendering a JPEG or lossy WebP with `quality` above 100 warns that it was clamped to 100. Still renders with `dithering: "floyd-steinberg"` warn that they use `"ordered-bayer"`. Each render reports warnings to its `onWarning` callback if present. The console prints each warning once per process.
+
+```ts
+await render(<div />, { width: 100, height: 50, format: "jpeg", quality: 200, onWarning });
+
+// Before: no warning
+// After:  onWarning({ code: "unknown-option", message: "clamped `quality` from 200 to 100, since `quality` must be a number from 0 to 100." })
+```
+
+## takumi-js@2.26.2
+
+### Bytes passed as the document throw an error
+
+A `Buffer` or `Uint8Array` was drawn as its byte values, and an `ArrayBuffer` as `[object ArrayBuffer]`. All three now throw a `TypeError` that says to decode the bytes first.
+
+```ts
+const html = await readFile("card.html");
+
+// Before: draws "60100105118…". After: throws a TypeError
+await render(html);
+
+// Decode the bytes first
+await render(html.toString("utf8"));
+```
+
+### Projects with `skipLibCheck: false` type check again
+
+`takumi-paint` and `takumi-js/wasm` under `nodenext` no longer get type errors from the published declarations, and `@takumi-rs/helpers` no longer needs `@types/node`.
+
+## takumi-js@2.26.0
+
+### `fromHtml` decodes every HTML name for an ASCII character
+
+`fromHtml` and `fromJsx` kept names such as `&sol;`, `&period;` and `&colon;` as written, so an image `src` with one asked for a different path than the same markup passed to a `Renderer`. They now decode them.
+
+### The downloads of a render can hold 256 MiB together
+
+The images and `@font-face` files of one render now share a limit of 256 MiB, next to the limit of 32 MiB for each file. A render that goes past it rejects with an error that names the file. At most 16 files download at a time. When you set `images.maxBytes` above 256 MiB, all the files together can hold that much.
+
+### `allowUrl` receives the URL as it is requested
+
+`allowUrl` and a custom `fetch` now receive each URL the way `new URL(url).href` writes it. `https://example.com` gains its `/`, a default port is dropped, spaces become `%20`, and `..` segments are resolved. A relative path is normalized too and stays relative, so `img/../a.png` becomes `a.png`. If `allowUrl` or your `fetch` compares whole strings, write them in that form.
+
+A renderer now asks a render's `allowUrl` before it draws with a font it kept from an earlier render, as it already does for images. It asks about the URL the file came from after redirects.
+
 ## takumi-js@2.25.0
 
 ### Many fonts register quickly

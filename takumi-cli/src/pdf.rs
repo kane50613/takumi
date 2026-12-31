@@ -231,16 +231,20 @@ impl PdfFlags {
 
     for standard in &self.standards {
       let taken = match standard {
-        Standard::A2a => archival.replace(PdfStandard::A2a).is_some(),
-        Standard::A2b => archival.replace(PdfStandard::A2b).is_some(),
-        Standard::A2u => archival.replace(PdfStandard::A2u).is_some(),
-        Standard::A3a => archival.replace(PdfStandard::A3a).is_some(),
-        Standard::A3b => archival.replace(PdfStandard::A3b).is_some(),
-        Standard::A3u => archival.replace(PdfStandard::A3u).is_some(),
-        Standard::A4 => archival.replace(PdfStandard::A4).is_some(),
-        Standard::A4f => archival.replace(PdfStandard::A4f).is_some(),
         Standard::Ua1 => accessibility.replace(Tagging::Ua1).is_some(),
         Standard::Ua2 => accessibility.replace(Tagging::Ua2).is_some(),
+        level => archival
+          .replace(match level {
+            Standard::A2a => PdfStandard::A2a,
+            Standard::A2b => PdfStandard::A2b,
+            Standard::A2u => PdfStandard::A2u,
+            Standard::A3a => PdfStandard::A3a,
+            Standard::A3b => PdfStandard::A3b,
+            Standard::A3u => PdfStandard::A3u,
+            Standard::A4 => PdfStandard::A4,
+            _ => PdfStandard::A4f,
+          })
+          .is_some(),
       };
 
       if taken {
@@ -345,18 +349,16 @@ fn parse_attachment(value: &str) -> Result<AttachmentArg, String> {
       "mimeType" => mime_type = Some(setting.to_owned()),
       "description" => description = Some(setting.to_owned()),
       "relationship" => {
-        relationship = match setting {
-          "source" => AttachmentRelationship::Source,
-          "data" => AttachmentRelationship::Data,
-          "alternative" => AttachmentRelationship::Alternative,
-          "supplement" => AttachmentRelationship::Supplement,
-          "unspecified" => AttachmentRelationship::Unspecified,
-          _ => {
-            return Err(format!(
-              "`{setting}` is not a relationship. Use `source`, `data`, `alternative`, `supplement`, or `unspecified`."
-            ));
-          }
-        };
+        const RELS: [(&str, AttachmentRelationship); 5] = [
+          ("source", AttachmentRelationship::Source),
+          ("data", AttachmentRelationship::Data),
+          ("alternative", AttachmentRelationship::Alternative),
+          ("supplement", AttachmentRelationship::Supplement),
+          ("unspecified", AttachmentRelationship::Unspecified),
+        ];
+        relationship = RELS.iter().find(|(k, _)| *k == setting).map(|&(_, v)| v).ok_or_else(|| {
+          format!("`{setting}` is not a relationship. Use `source`, `data`, `alternative`, `supplement`, or `unspecified`.")
+        })?;
       }
       "modificationDate" => modification_date = Some(parse_date(setting)?),
       key => {
@@ -399,32 +401,9 @@ fn parse_date(value: &str) -> Result<PdfDate, String> {
 /// The width and height in millimetres of `value`, an ISO 216 A or B size CSS does not name, such
 /// as `A1` or `B2 landscape`. CSS names only A3 to A5, B4, and B5.
 fn iso_page_size(value: &str) -> Option<String> {
-  const A: [(u32, u32); 11] = [
-    (841, 1189),
-    (594, 841),
-    (420, 594),
-    (297, 420),
-    (210, 297),
-    (148, 210),
-    (105, 148),
-    (74, 105),
-    (52, 74),
-    (37, 52),
-    (26, 37),
-  ];
-  const B: [(u32, u32); 11] = [
-    (1000, 1414),
-    (707, 1000),
-    (500, 707),
-    (353, 500),
-    (250, 353),
-    (176, 250),
-    (125, 176),
-    (88, 125),
-    (62, 88),
-    (44, 62),
-    (31, 44),
-  ];
+  // Exact ISO 216 millimetre widths (index 0..10); height of n is width of n-1 (first is 1189/1414).
+  const A: [u32; 12] = [1189, 841, 594, 420, 297, 210, 148, 105, 74, 52, 37, 26];
+  const B: [u32; 12] = [1414, 1000, 707, 500, 353, 250, 176, 125, 88, 62, 44, 31];
 
   let mut name = None;
   let mut orientation = None;
@@ -455,7 +434,12 @@ fn iso_page_size(value: &str) -> Option<String> {
     true => (3..=5).contains(&number),
     false => (4..=5).contains(&number),
   };
-  let &(width, height) = sizes.get(number).filter(|_| !named_by_css)?;
+  let &[height, width] = sizes
+    .get(number..number.checked_add(2)?)
+    .filter(|_| !named_by_css)?
+  else {
+    return None;
+  };
   let (width, height) = if landscape {
     (height, width)
   } else {
@@ -668,7 +652,11 @@ mod tests {
     );
     assert_eq!(iso_page_size("portrait B2").as_deref(), Some("500mm 707mm"));
     assert_eq!(iso_page_size("A4"), None);
+    assert_eq!(iso_page_size("A10").as_deref(), Some("26mm 37mm"));
     assert_eq!(iso_page_size("A11"), None);
+    assert_eq!(iso_page_size("A18446744073709551615"), None);
+    assert_eq!(iso_page_size("B18446744073709551615"), None);
+    assert_eq!(iso_page_size("A18446744073709551614"), None);
     assert_eq!(iso_page_size("A1 A2"), None);
     assert_eq!(iso_page_size("A1 landscape portrait"), None);
     assert_eq!(iso_page_size("landscape A1 landscape"), None);

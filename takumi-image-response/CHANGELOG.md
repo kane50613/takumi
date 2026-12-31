@@ -1,3 +1,32 @@
+## @takumi-rs/image-response@2.26.3
+
+### Options warn when values are changed silently
+
+Rendering a JPEG or lossy WebP with `quality` above 100 warns that it was clamped to 100. Still renders with `dithering: "floyd-steinberg"` warn that they use `"ordered-bayer"`. Each render reports warnings to its `onWarning` callback if present. The console prints each warning once per process.
+
+```ts
+await render(<div />, { width: 100, height: 50, format: "jpeg", quality: 200, onWarning });
+
+// Before: no warning
+// After:  onWarning({ code: "unknown-option", message: "clamped `quality` from 200 to 100, since `quality` must be a number from 0 to 100." })
+```
+
+## @takumi-rs/image-response@2.26.2
+
+### Bytes passed as the document throw an error
+
+A `Buffer` or `Uint8Array` was drawn as its byte values, and an `ArrayBuffer` as `[object ArrayBuffer]`. All three now throw a `TypeError` that says to decode the bytes first.
+
+```ts
+const html = await readFile("card.html");
+
+// Before: draws "60100105118…". After: throws a TypeError
+await render(html);
+
+// Decode the bytes first
+await render(html.toString("utf8"));
+```
+
 ## @takumi-rs/image-response@2.24.2
 
 ### Every package ships its license

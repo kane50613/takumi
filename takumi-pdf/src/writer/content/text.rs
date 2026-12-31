@@ -1,13 +1,11 @@
-use super::{ContentBuilder, is_solid};
+use super::{StreamState, Surface, is_solid};
 use crate::glyph::PdfGlyph;
-use crate::writer::util::NameExt;
 use crate::writer::{
   color::Color,
   configure::ValidationError,
   geom::UNIT_RECT,
   graphics::paint::{Fill, Paint, Stroke},
   resource::Resource,
-  serialize::SerializeContext,
   text::{Font, FontSlot, GlyphId, PDF_UNITS_PER_EM, group::Mapped},
 };
 use pdf_writer::Finish;
@@ -19,12 +17,11 @@ use takumi_core::style::Affine;
 /// glyph, so it never adds up.
 const STEPS_PER_UNIT: f32 = 10.0;
 
-impl ContentBuilder {
+impl Surface<'_, '_> {
   #[allow(clippy::too_many_arguments)]
-  pub(crate) fn draw_glyphs(
+  pub(super) fn draw_glyphs_with(
     &mut self,
     start: Point<f32>,
-    sc: &mut SerializeContext,
     fill: Option<&Fill>,
     stroke: Option<&Stroke>,
     context_color: Color,
@@ -44,17 +41,17 @@ impl ContentBuilder {
       (None, None) => TextRenderingMode::Invisible,
     };
 
-    let bounds = if (fill.is_some() || stroke.is_some()) && self.bbox_important
+    let bounds = if (fill.is_some() || stroke.is_some()) && self.stream.bbox_important
       || fill.is_some_and(|f| !is_solid(f))
       || stroke.is_some_and(|s| !matches!(s.paint, Paint::Color(_)))
     {
       let bounds = get_glyphs_bbox(glyphs, start.x, start.y, font_size, font);
-      self.expand_bbox(bounds);
+      self.stream.expand_bbox(bounds);
       bounds
     } else {
       UNIT_RECT
     };
-    let shared = self.begin_paint(sc, fill, stroke, bounds, bounds, true);
+    let shared = self.begin_paint(fill, stroke, bounds, bounds, true);
     let x = start.x;
     let ys = start.y;
     let reversed = matches!(glyphs, [first, .., last]
@@ -64,12 +61,18 @@ impl ContentBuilder {
         .map(|glyph| glyph.range.start)
         .is_sorted_by(|a, b| a >= b);
 
-    self.content.begin_text();
+    self
+      .stream
+      .content
+      .begin_run(ys - glyphs[0].y_offset * font_size);
     if reversed {
-      self.content.begin_marked_content(Name(b"ReversedChars"));
+      self
+        .stream
+        .content
+        .begin_marked_content(Name(b"ReversedChars"));
     }
 
-    let (font_container, next) = sc.font(font);
+    let (font_container, next) = self.sc.font(font);
     let mapped = font_container.map_run(glyphs, text, context_color, reversed);
     let mut rest = mapped.as_slice();
     while let Some(first) = rest.first() {
@@ -92,6 +95,7 @@ impl ContentBuilder {
       rest = &rest[count..];
       if first.actual {
         self
+          .stream
           .content
           .begin_marked_content_with_properties(Name(b"Span"))
           .properties()
@@ -114,36 +118,42 @@ impl ContentBuilder {
         } else {
           mode
         };
-        if group_mode != self.written.text_mode {
-          self.content.set_text_rendering_mode(group_mode);
-          self.written.text_mode = group_mode;
+        if group_mode != self.stream.written.text_mode {
+          self.stream.content.set_text_rendering_mode(group_mode);
+          self.stream.written.text_mode = group_mode;
         }
         let position = Point::new(x, ys - group[0].glyph.y_offset * font_size);
-        let show = |sb: &mut Self, items: &[Mapped]| {
+        let show = |sb: &mut StreamState, items: &[Mapped]| {
           sb.show_glyphs(position, reference, font, font_size, items, text)
         };
         if let Some(spacing) = closing.filter(|_| groups.peek().is_none()) {
           let (body, last) = group.split_at(group.len() - 1);
           if !body.is_empty() {
-            show(self, body);
+            show(&mut self.stream, body);
           }
-          self.content.set_char_spacing(spacing);
-          show(self, last);
-          self.content.set_char_spacing(0.0);
+          self.stream.content.set_char_spacing(spacing);
+          show(&mut self.stream, last);
+          self.stream.content.set_char_spacing(0.0);
         } else {
-          show(self, group);
+          show(&mut self.stream, group);
         }
       }
       if first.actual {
-        self.content.end_marked_content();
+        self.stream.content.end_marked_content();
       }
     }
     if reversed {
-      self.content.end_marked_content();
+      self.stream.content.end_marked_content();
     }
-    self.content.end_text();
-    self.end(shared);
+    self
+      .stream
+      .content
+      .end_run(ys - glyphs[glyphs.len() - 1].y_offset * font_size);
+    self.stream.end(shared);
   }
+}
+
+impl StreamState {
   fn show_glyphs(
     &mut self,
     position: Point<f32>,
@@ -165,11 +175,9 @@ impl ContentBuilder {
     for item in glyphs {
       let g = item.glyph;
       if g.id == GlyphId::new(0) || fallback {
-        self
-          .validation_errors
-          .insert(ValidationError::ContainsNotDefGlyph(
-            text[g.range.start..g.range.end].to_string(),
-          ));
+        self.record_validation_error(ValidationError::ContainsNotDefGlyph(
+          text[g.range.start..g.range.end].to_string(),
+        ));
       }
     }
     let encoded = &mut self.scratch;
@@ -200,9 +208,7 @@ impl ContentBuilder {
         adjustment -= step;
       }
       item.code.encode_into(encoded);
-      if let Some(width) = font.advance_width(glyph.id) {
-        adjustment -= width / font.units_per_em() * PDF_UNITS_PER_EM;
-      }
+      adjustment -= item.width / font.units_per_em() * PDF_UNITS_PER_EM;
       adjustment -= offset;
     }
     if !encoded.is_empty() {
@@ -223,7 +229,7 @@ fn closing_spacing(glyphs: &[Mapped], font: &Font, x: f32, size: f32) -> Option<
 
   for item in glyphs {
     let glyph = item.glyph;
-    let advance = font.advance_width(glyph.id).unwrap_or_default() / font.units_per_em();
+    let advance = item.width / font.units_per_em();
 
     last = x + glyph.x_offset * size + advance * size;
     furthest = furthest.max(last);

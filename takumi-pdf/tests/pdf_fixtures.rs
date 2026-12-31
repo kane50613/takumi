@@ -2516,11 +2516,23 @@ fn clip_operators(pdf: &[u8]) -> usize {
     .count()
 }
 
-/// Counts text-show operators across the page content streams.
+/// One line can contain several text matrices and shows inside the same BT/ET.
+fn text_shows(pdf: &[u8]) -> impl Iterator<Item = Vec<u8>> {
+  content_lines(pdf).flat_map(|line| {
+    let mut start = 0;
+    let mut shows = Vec::new();
+    for (index, op) in line.windows(3).enumerate() {
+      if matches!(op, b")Tj" | b">Tj" | b"]TJ") {
+        shows.push(line[start..index + 3].to_vec());
+        start = index + 3;
+      }
+    }
+    shows
+  })
+}
+
 fn text_show_operators(pdf: &[u8]) -> usize {
-  content_lines(pdf)
-    .filter(|line| line.ends_with(b"TJ") || line.ends_with(b"Tj"))
-    .count()
+  text_shows(pdf).count()
 }
 
 /// Tagging a long table costs what its cells need, not what their object numbers spell out.
@@ -2909,6 +2921,298 @@ fn background_clip_border_area_gaps() {
     </div>"##,
     (400, 160),
   );
+}
+
+fn pair_state_with_colr(cpal: Vec<u8>, colr: Vec<u8>) -> Vec<u8> {
+  fn checksum(data: &[u8]) -> u32 {
+    data.chunks(4).fold(0u32, |sum, chunk| {
+      let mut bytes = [0u8; 4];
+      bytes[..chunk.len()].copy_from_slice(chunk);
+      sum.wrapping_add(u32::from_be_bytes(bytes))
+    })
+  }
+
+  let base = fs::read(
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/fonts/pair-state-test/PairState.ttf"),
+  )
+  .expect("read PairState.ttf");
+  let num_tables = u16::from_be_bytes([base[4], base[5]]) as usize;
+  let mut tables: Vec<([u8; 4], Vec<u8>)> = (0..num_tables)
+    .map(|i| {
+      let r = 12 + i * 16;
+      let tag: [u8; 4] = base[r..r + 4].try_into().unwrap();
+      let off = u32::from_be_bytes(base[r + 8..r + 12].try_into().unwrap()) as usize;
+      let len = u32::from_be_bytes(base[r + 12..r + 16].try_into().unwrap()) as usize;
+      let mut data = base[off..off + len].to_vec();
+      if &tag == b"head" && data.len() >= 12 {
+        data[8..12].fill(0);
+      }
+      (tag, data)
+    })
+    .collect();
+  tables.push((*b"CPAL", cpal));
+  tables.push((*b"COLR", colr));
+  tables.sort_by_key(|(tag, _)| *tag);
+
+  let n = tables.len() as u16;
+  let entry_selector = u32::from(n).ilog2() as u16;
+  let search_range = (1u16 << entry_selector) * 16;
+  let range_shift = n * 16 - search_range;
+  let mut out = Vec::new();
+  out.extend_from_slice(&base[0..4]);
+  out.extend_from_slice(&n.to_be_bytes());
+  out.extend_from_slice(&search_range.to_be_bytes());
+  out.extend_from_slice(&entry_selector.to_be_bytes());
+  out.extend_from_slice(&range_shift.to_be_bytes());
+
+  let mut offset = 12 + tables.len() * 16;
+  let mut head_offset = None;
+  for (tag, data) in &tables {
+    if tag == b"head" {
+      head_offset = Some(offset);
+    }
+    out.extend_from_slice(tag);
+    out.extend_from_slice(&checksum(data).to_be_bytes());
+    out.extend_from_slice(&(offset as u32).to_be_bytes());
+    out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+    offset += (data.len() + 3) & !3;
+  }
+  for (_, data) in &tables {
+    out.extend_from_slice(data);
+    while !out.len().is_multiple_of(4) {
+      out.push(0);
+    }
+  }
+  if let Some(ho) = head_offset {
+    let adj = 0xB1B0AFBAu32.wrapping_sub(checksum(&out));
+    out[ho + 8..ho + 12].copy_from_slice(&adj.to_be_bytes());
+  }
+  out
+}
+
+fn synthetic_colrv0_partial_font() -> Vec<u8> {
+  let mut cpal = Vec::new();
+  cpal.extend_from_slice(&0u16.to_be_bytes());
+  cpal.extend_from_slice(&1u16.to_be_bytes());
+  cpal.extend_from_slice(&1u16.to_be_bytes());
+  cpal.extend_from_slice(&1u16.to_be_bytes());
+  cpal.extend_from_slice(&14u32.to_be_bytes());
+  cpal.extend_from_slice(&0u16.to_be_bytes());
+  cpal.extend_from_slice(&[0x0b, 0x9e, 0xf5, 0xff]);
+
+  let mut colr = Vec::new();
+  colr.extend_from_slice(&0u16.to_be_bytes());
+  colr.extend_from_slice(&1u16.to_be_bytes());
+  colr.extend_from_slice(&14u32.to_be_bytes());
+  colr.extend_from_slice(&20u32.to_be_bytes());
+  colr.extend_from_slice(&1u16.to_be_bytes());
+  colr.extend_from_slice(&1u16.to_be_bytes());
+  colr.extend_from_slice(&0u16.to_be_bytes());
+  colr.extend_from_slice(&1u16.to_be_bytes());
+  colr.extend_from_slice(&1u16.to_be_bytes());
+  colr.extend_from_slice(&0u16.to_be_bytes());
+
+  pair_state_with_colr(cpal, colr)
+}
+
+fn synthetic_colrv1_sweep_and_nested_font() -> Vec<u8> {
+  fn u24(value: usize) -> [u8; 3] {
+    [
+      ((value >> 16) & 0xFF) as u8,
+      ((value >> 8) & 0xFF) as u8,
+      (value & 0xFF) as u8,
+    ]
+  }
+  fn push_color_line(buf: &mut Vec<u8>, extend: u8, stops: &[(f32, u16, f32)]) {
+    buf.push(extend);
+    buf.extend_from_slice(&(stops.len() as u16).to_be_bytes());
+    for &(offset, palette_index, alpha) in stops {
+      buf.extend_from_slice(&((offset * 16384.0).round() as i16).to_be_bytes());
+      buf.extend_from_slice(&palette_index.to_be_bytes());
+      buf.extend_from_slice(&((alpha * 16384.0).round() as i16).to_be_bytes());
+    }
+  }
+
+  let mut cpal = Vec::new();
+  cpal.extend_from_slice(&0u16.to_be_bytes());
+  cpal.extend_from_slice(&4u16.to_be_bytes());
+  cpal.extend_from_slice(&1u16.to_be_bytes());
+  cpal.extend_from_slice(&4u16.to_be_bytes());
+  cpal.extend_from_slice(&14u32.to_be_bytes());
+  cpal.extend_from_slice(&0u16.to_be_bytes());
+  cpal.extend_from_slice(&[0, 0, 230, 255]);
+  cpal.extend_from_slice(&[40, 190, 20, 255]);
+  cpal.extend_from_slice(&[235, 90, 20, 255]);
+  cpal.extend_from_slice(&[0, 210, 255, 200]);
+
+  let mut g1 = Vec::new();
+  g1.push(10);
+  g1.extend_from_slice(&u24(6));
+  g1.extend_from_slice(&1u16.to_be_bytes());
+  g1.push(8);
+  g1.extend_from_slice(&u24(12));
+  g1.extend_from_slice(&280i16.to_be_bytes());
+  g1.extend_from_slice(&355i16.to_be_bytes());
+  g1.extend_from_slice(&((30.0f32 / 180.0 * 16384.0).round() as i16).to_be_bytes());
+  g1.extend_from_slice(&((240.0f32 / 180.0 * 16384.0).round() as i16).to_be_bytes());
+  push_color_line(
+    &mut g1,
+    1,
+    &[(0.0, 0, 1.0), (0.5, 0xFFFF, 1.0), (1.0, 2, 1.0)],
+  );
+
+  let mut g2 = Vec::new();
+  g2.push(1);
+  g2.push(2);
+  g2.extend_from_slice(&0u32.to_be_bytes());
+
+  let mut g4 = Vec::new();
+  g4.push(10);
+  g4.extend_from_slice(&u24(6));
+  g4.extend_from_slice(&4u16.to_be_bytes());
+  g4.push(8);
+  g4.extend_from_slice(&u24(12));
+  g4.extend_from_slice(&200i16.to_be_bytes());
+  g4.extend_from_slice(&250i16.to_be_bytes());
+  g4.extend_from_slice(&0i16.to_be_bytes());
+  g4.extend_from_slice(&16384i16.to_be_bytes());
+  push_color_line(&mut g4, 0, &[(0.0, 1, 1.0), (1.0, 0, 1.0)]);
+
+  let mut l0 = Vec::new();
+  l0.push(10);
+  l0.extend_from_slice(&u24(6));
+  l0.extend_from_slice(&2u16.to_be_bytes());
+  l0.push(6);
+  l0.extend_from_slice(&u24(16));
+  l0.extend_from_slice(&200i16.to_be_bytes());
+  l0.extend_from_slice(&300i16.to_be_bytes());
+  l0.extend_from_slice(&40u16.to_be_bytes());
+  l0.extend_from_slice(&280i16.to_be_bytes());
+  l0.extend_from_slice(&355i16.to_be_bytes());
+  l0.extend_from_slice(&380u16.to_be_bytes());
+  push_color_line(&mut l0, 0, &[(0.0, 3, 1.0), (1.0, 2, 1.0)]);
+
+  let mut l1 = Vec::new();
+  l1.push(32);
+  l1.extend_from_slice(&u24(8));
+  l1.push(5);
+  l1.extend_from_slice(&u24(27));
+  l1.push(14);
+  l1.extend_from_slice(&u24(8));
+  l1.extend_from_slice(&40i16.to_be_bytes());
+  l1.extend_from_slice(&30i16.to_be_bytes());
+  l1.push(16);
+  l1.extend_from_slice(&u24(8));
+  l1.extend_from_slice(&((0.65f32 * 16384.0).round() as i16).to_be_bytes());
+  l1.extend_from_slice(&((0.65f32 * 16384.0).round() as i16).to_be_bytes());
+  l1.push(11);
+  l1.extend_from_slice(&1u16.to_be_bytes());
+  l1.push(10);
+  l1.extend_from_slice(&u24(6));
+  l1.extend_from_slice(&2u16.to_be_bytes());
+  l1.push(4);
+  l1.extend_from_slice(&u24(16));
+  l1.extend_from_slice(&0i16.to_be_bytes());
+  l1.extend_from_slice(&0i16.to_be_bytes());
+  l1.extend_from_slice(&560i16.to_be_bytes());
+  l1.extend_from_slice(&710i16.to_be_bytes());
+  l1.extend_from_slice(&0i16.to_be_bytes());
+  l1.extend_from_slice(&710i16.to_be_bytes());
+  push_color_line(&mut l1, 2, &[(0.0, 0, 1.0), (1.0, 1, 1.0)]);
+
+  let mut base_list = Vec::new();
+  base_list.extend_from_slice(&3u32.to_be_bytes());
+  let header_len = 4 + 3 * 6;
+  let off_g1 = header_len;
+  let off_g2 = off_g1 + g1.len();
+  let off_g4 = off_g2 + g2.len();
+  for (gid, off) in [(1u16, off_g1), (2u16, off_g2), (4u16, off_g4)] {
+    base_list.extend_from_slice(&gid.to_be_bytes());
+    base_list.extend_from_slice(&(off as u32).to_be_bytes());
+  }
+  base_list.extend_from_slice(&g1);
+  base_list.extend_from_slice(&g2);
+  base_list.extend_from_slice(&g4);
+
+  let mut layer_list = Vec::new();
+  layer_list.extend_from_slice(&2u32.to_be_bytes());
+  let l_hdr = 4 + 2 * 4;
+  layer_list.extend_from_slice(&(l_hdr as u32).to_be_bytes());
+  layer_list.extend_from_slice(&((l_hdr + l0.len()) as u32).to_be_bytes());
+  layer_list.extend_from_slice(&l0);
+  layer_list.extend_from_slice(&l1);
+
+  let mut colr = Vec::new();
+  colr.extend_from_slice(&1u16.to_be_bytes());
+  colr.extend_from_slice(&0u16.to_be_bytes());
+  colr.extend_from_slice(&0u32.to_be_bytes());
+  colr.extend_from_slice(&0u32.to_be_bytes());
+  colr.extend_from_slice(&0u16.to_be_bytes());
+  let base_off = 34u32;
+  let layer_off = base_off + base_list.len() as u32;
+  colr.extend_from_slice(&base_off.to_be_bytes());
+  colr.extend_from_slice(&layer_off.to_be_bytes());
+  colr.extend_from_slice(&0u32.to_be_bytes());
+  colr.extend_from_slice(&0u32.to_be_bytes());
+  colr.extend_from_slice(&0u32.to_be_bytes());
+  colr.extend_from_slice(&base_list);
+  colr.extend_from_slice(&layer_list);
+
+  pair_state_with_colr(cpal, colr)
+}
+
+/// COLRv0 flat glyphs and COLRv1 linear, radial, sweep, and glyph-inside-glyph drawings render
+/// through the shared SVG op painter.
+#[test]
+fn color_glyph_colrv1_and_sweep() {
+  let mut fonts = fonts();
+  register(
+    &mut fonts,
+    "../assets/fonts/twemoji/TwemojiMozilla-colr.woff2",
+  );
+  register(
+    &mut fonts,
+    "../assets/fonts/noto-sans/NotoColorEmoji.COLR.subset.ttf",
+  );
+  fonts
+    .register(
+      FontResource::new(synthetic_colrv1_sweep_and_nested_font()).override_info(FontOverride {
+        family_name: Some("SyntheticColrV1".into()),
+        ..Default::default()
+      }),
+    )
+    .expect("register synthetic COLRv1 font");
+  run_pdf_fixture_with("color-glyph-colrv1-and-sweep", &fonts, |fonts| {
+    let source = r##"<div style="display: flex; flex-direction: column; row-gap: 10px; width: 100%; height: 100%; padding: 14px; background-color: #ffffff; font-size: 36px; color: #111827;">
+      <div style="font-family: 'Archivo', 'Twemoji Mozilla';">COLRv0 🎉🚀</div>
+      <div style="font-family: 'Archivo', 'Noto Color Emoji';">COLRv1 👻📖 😀🌚 💻🎫</div>
+      <div style="font-family: 'SyntheticColrV1'; font-size: 56px;">T n -</div>
+    </div>"##;
+
+    single(fonts, parse(source), (560, 210))
+  });
+}
+
+/// A plain glyph after a colour glyph in the same outlined run keeps the run's fill and stroke.
+#[test]
+fn color_glyph_outlined_run_paint() {
+  let mut fonts = fonts();
+  fonts
+    .register(
+      FontResource::new(synthetic_colrv0_partial_font()).override_info(FontOverride {
+        family_name: Some("HalfColr".into()),
+        ..Default::default()
+      }),
+    )
+    .expect("register HalfColr");
+  run_pdf_fixture_with("color-glyph-outlined-run-paint", &fonts, |fonts| {
+    let source = r##"<div style="display: flex; flex-direction: column; row-gap: 10px; width: 100%; height: 100%; padding: 14px; background-color: #ffffff; font-family: 'HalfColr'; font-size: 64px;">
+      <div style="background-image: linear-gradient(90deg, #e11d48, #2563eb); background-clip: text; color: transparent;">nTn</div>
+      <div style="background-image: linear-gradient(90deg, #e11d48, #2563eb); background-clip: text; color: transparent; -webkit-text-stroke: 4px transparent;">nTn</div>
+    </div>"##;
+
+    single(fonts, parse(source), (260, 190))
+  });
 }
 
 /// A colour glyph's `text-shadow` is its silhouette in the shadow colour.
@@ -6448,9 +6752,7 @@ fn a_fixed_box_fills_its_page_counters() {
   let pdf = run_pdf_fixture("fixed-page-counters", |fonts| {
     paged(fonts, parse(doc), PageOptions::A4)
   });
-  let shown: Vec<Vec<u8>> = content_lines(&pdf)
-    .filter(|line| line.ends_with(b"TJ") || line.ends_with(b"Tj"))
-    .collect();
+  let shown: Vec<Vec<u8>> = text_shows(&pdf).collect();
 
   assert_eq!(
     inflated_text(&pdf).matches("/Count 2").count(),

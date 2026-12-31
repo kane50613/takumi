@@ -26,7 +26,7 @@ use super::{
 use crate::{
   resources::image_buffer::premultiply_pixel,
   style::{
-    ComputedValue, FromCss, ParseResult, SizingContext, ToCss, ValueParser, impl_css_enum,
+    ComputedValue, FromCss, Holds, ParseResult, SizingContext, ToCss, ValueParser, impl_css_enum,
     parse_nested_block, unexpected_token, values::math::interpolate_number,
   },
   viewport::ColorScheme,
@@ -222,12 +222,24 @@ impl ComputedValue for ColorInput {
     }
   }
 
-  fn list_bytes(&self) -> usize {
-    0
+  fn list_bytes(&self, held: &mut Holds) -> usize {
+    match self {
+      ColorInput::LightDark(pair) => held.owned(pair, |pair, held| {
+        pair.first.list_bytes(held) + pair.second.list_bytes(held)
+      }),
+      ColorInput::ColorMix(mix) => held.owned(mix, ColorMixValue::list_bytes),
+      ColorInput::RelativeColor(color) => held.owned(color, RelativeColorValue::list_bytes),
+      ColorInput::CurrentColor
+      | ColorInput::Value(_)
+      | ColorInput::Named(_)
+      | ColorInput::System(_) => 0,
+    }
   }
 
   /// Blink's `CSSColorInterpolationType`: an unresolved colour function blends as
   /// `InterpolableStyleColor`, and any other colour as `InterpolableColor`.
+  const IS_DISCRETE: bool = false;
+
   fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
     let from = from.resolve_color_value(at.sizing.color_scheme);
     let to = to.resolve_color_value(at.sizing.color_scheme);
@@ -816,6 +828,7 @@ impl ToCss for LightDarkValuePair {
 
 impl<'i> FromCss<'i> for ColorInput {
   /// Blink's `ConsumeColor`.
+  #[inline(never)]
   fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     let token = input.next()?;
 
@@ -895,6 +908,25 @@ mod tests {
 
   const RED: Color = Color([255, 0, 0, 255]);
   const BLUE: Color = Color([0, 0, 255, 255]);
+
+  #[test]
+  fn an_unresolved_color_counts_the_tree_it_does_not_share() {
+    let mix = "color-mix(in srgb, currentColor, red)";
+    let single = computed(mix).unwrap();
+    let nested = computed(&format!("color-mix(in srgb, {mix}, {mix})")).unwrap();
+    let bytes = single.list_bytes(&mut Default::default());
+
+    assert_eq!(bytes, size_of::<ColorMixValue>());
+    assert_eq!(nested.list_bytes(&mut Default::default()), 3 * bytes);
+    assert_eq!(
+      computed("red").unwrap().list_bytes(&mut Default::default()),
+      0
+    );
+
+    let shared = single.clone();
+
+    assert_eq!(shared.list_bytes(&mut Default::default()), 0);
+  }
 
   fn in_scheme(color_scheme: ColorScheme) -> SizingContext {
     sizing().with_color_scheme(color_scheme)
@@ -1811,6 +1843,16 @@ mod tests {
   #[test]
   fn test_parse_relative_hsl_with_dimension_hue() {
     assert!(computed("hsl(from red 120deg s l)").is_some());
+  }
+
+  #[test]
+  fn hsl_from_infinite_srgb_channels_paints_black() {
+    for color in [
+      "hsl(from color(srgb calc(1/0) calc(1/0) calc(1/0)) 0 100% calc(s + 50))",
+      "hsl(from color(srgb calc(-1/0) calc(-1/0) calc(-1/0)) 120 100% calc(s + 50))",
+    ] {
+      assert_eq!(painted(color), painted("black"), "{color}");
+    }
   }
 
   #[test]

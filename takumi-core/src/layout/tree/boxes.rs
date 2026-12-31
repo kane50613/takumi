@@ -90,16 +90,19 @@ impl BoxFlags {
   /// `CreateInlineWrapperForDisplayContentsIfNeeded` wraps it: a line reads the style of a text
   /// from the box around it.
   pub(crate) const OPENS_INLINE: Self = Self(1 << 6);
+  /// An anonymous inline run after an earlier in-flow child, so its first line is not its parent's
+  /// first formatted line for `text-indent`.
+  pub(crate) const TEXT_INDENT_CONTINUATION: Self = Self(1 << 7);
   /// Its children form an inline formatting context.
-  pub(crate) const INLINE_CHILDREN: Self = Self(1 << 7);
+  pub(crate) const INLINE_CHILDREN: Self = Self(1 << 8);
   /// Text or an inline span: lines hold its content, and it has no layout of its own.
-  pub(crate) const IN_LINES: Self = Self(1 << 8);
+  pub(crate) const IN_LINES: Self = Self(1 << 9);
   /// An inline formatting context lays it out as an atomic inline, float, list marker, or
   /// block-in-inline.
-  pub(crate) const ATOMIC_INLINE: Self = Self(1 << 9);
+  pub(crate) const ATOMIC_INLINE: Self = Self(1 << 10);
   /// A child's block size or position resolves a percentage of the box's block size, as the styles
   /// have it before a table adjusts them.
-  pub(crate) const HOLDS_PERCENTAGE_BLOCK_SIZE: Self = Self(1 << 10);
+  pub(crate) const HOLDS_PERCENTAGE_BLOCK_SIZE: Self = Self(1 << 11);
 
   /// The ones set while the tree is built, which do not follow from a box's place in it.
   pub(super) const fn of_construction(self) -> Self {

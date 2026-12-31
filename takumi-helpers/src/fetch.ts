@@ -19,35 +19,46 @@ export type FetchOptions = {
   signal?: AbortSignal;
   /** Reject bodies larger than this many bytes. @default 33554432 (32 MiB) */
   maxBytes?: number;
-  /** Return false to skip fetching a URL (e.g. SSRF allowlist). */
+  /**
+   * Return false to skip fetching a URL (e.g. SSRF allowlist). It receives the URL as the request
+   * is made, normalized the way `new URL(url).href` writes it.
+   */
   allowUrl?: (url: string) => boolean;
 };
 
 const shownDataUrlLength = 64;
 
 /**
- * `url` as an error prints it, without credentials and with a `data:` URL cut short.
+ * `url` as an error prints it, without credentials, query, or fragment, and with a `data:` URL cut short.
  *
  * @internal
  */
 export function shownUrl(url: string): string {
-  if (/^\s*data:/i.test(url) && url.length > shownDataUrlLength) {
-    return `${url.slice(0, shownDataUrlLength)}…`;
-  }
+  const address = url.replace(/[?#].*$/s, "");
+  const normalized = address.replace(/[\t\n\r]/g, "");
+  const safe = withoutCredentials(normalized);
+  const shown = safe === normalized ? address : safe;
+  return /^\s*(?:[a-z][a-z\d+.-]*:\s*)*data:/i.test(safe) && shown.length > shownDataUrlLength
+    ? `${shown.slice(0, shownDataUrlLength)}…`
+    : shown;
+}
 
-  try {
-    const parsed = new URL(url);
-
-    if (parsed.username || parsed.password) {
-      parsed.username = parsed.password = "";
-
-      return parsed.href;
+/** Drops what stands before an `@` where an authority can start: after the first two slashes or a special scheme. */
+function withoutCredentials(address: string): string {
+  let opened = false;
+  let passed = false;
+  return address.replace(/[/\\]+|[^/\\]+/g, (piece) => {
+    if (/^[/\\]/.test(piece)) {
+      opened ||= !passed && piece.length === 2;
+      return piece;
     }
-  } catch {
-    return url.replace(/^([^/\\?#]*[/\\]{2})[^/\\?#]*@/, "$1");
-  }
-
-  return url;
+    const scheme = /(?:https?|wss?|ftp):/i.exec(piece);
+    const start = opened ? 0 : scheme ? scheme.index + scheme[0].length : piece.length;
+    const at = piece.lastIndexOf("@");
+    passed ||= opened;
+    opened = /(?:https?|wss?|ftp):$/i.test(piece);
+    return at > start ? piece.slice(0, start) + piece.slice(at + 1) : piece;
+  });
 }
 
 /**
@@ -88,11 +99,110 @@ export async function namingUrl<T>(
   }
 }
 
-/** Throws unless `allowUrl` lets `url` be fetched. */
-export function assertAllowed(url: string, allowUrl: FetchOptions["allowUrl"]): void {
-  if (allowUrl && !allowUrl(url)) {
-    throw new Error(`URL blocked by allowUrl policy: ${shownUrl(url)}`);
+/** Stands for the origin of a URL written without one. */
+const placeholderOrigin = "http://placeholder.invalid";
+/** A segment of the directory a relative address is resolved in, which no address names. */
+const placeholderSegment = "~takumi~";
+
+/** `url` as a request reads it. A relative address stays relative. */
+function requestUrl(url: string): string {
+  try {
+    return new URL(url).href;
+  } catch {
+    return relativeRequestUrl(url);
   }
+}
+
+/** `url`, which names no scheme, as any base reads it. One that does not parse stays as written. */
+function relativeRequestUrl(url: string): string {
+  // Deep enough that no `..` of `url` reaches past it.
+  const depth = url.split(/[/\\]/).length;
+  const directory = `${placeholderSegment}/`.repeat(depth);
+  let parsed: URL;
+
+  try {
+    parsed = new URL(url, `${placeholderOrigin}/${directory}`);
+  } catch {
+    return url;
+  }
+
+  if (parsed.origin !== placeholderOrigin) {
+    return parsed.href.slice(parsed.protocol.length);
+  }
+
+  const tail = parsed.href.slice(parsed.origin.length);
+  // The URL standard drops tabs and newlines anywhere, and controls and spaces in front.
+  const written = url.replace(/[\t\n\r]/g, "").replace(/^[\0- ]+/, "");
+
+  if (/^[/\\]/.test(written)) {
+    return tail;
+  }
+
+  const segments = parsed.pathname.slice(1).split("/");
+  let kept = 0;
+
+  while (kept < depth && kept < segments.length - 1 && segments[kept] === placeholderSegment) {
+    kept++;
+  }
+
+  const path = segments.slice(kept).join("/");
+  const rest = tail.slice(parsed.pathname.length);
+
+  if (kept < depth) {
+    return "../".repeat(depth - kept) + path + rest;
+  }
+
+  // Without `./`, these would read as this document, a path from the root, or a scheme.
+  const ambiguous = path === "" ? /^[^?#]/.test(written) : /^(\/|[^/]*:)/.test(path);
+
+  return (ambiguous ? "./" : "") + path + rest;
+}
+
+/**
+ * The URL to request for `url`, which everything about the request reads. Throws unless `allowUrl`
+ * lets it be fetched.
+ *
+ * @internal
+ */
+export function allowedUrl(url: string, allowUrl: FetchOptions["allowUrl"]): string {
+  const request = requestUrl(url);
+
+  if (allowUrl && !allowUrl(request)) {
+    throw new Error(`URL blocked by allowUrl policy: ${shownUrl(request)}`);
+  }
+
+  return request;
+}
+
+/** Symbols are shared by name, so a second copy of this module reads them too. */
+const sourceUrlKey = Symbol.for("takumi.sourceUrl");
+
+export function withSourceUrl<T extends object>(value: T, url: string): T {
+  Object.defineProperty(value, sourceUrlKey, { value: url });
+  return value;
+}
+
+/**
+ * The URL of a download function, or the URL downloaded bytes came from after redirects.
+ *
+ * @internal
+ */
+export function sourceUrlOf(value: unknown): string | undefined {
+  return value !== null &&
+    (typeof value === "object" || typeof value === "function") &&
+    sourceUrlKey in value
+    ? String(value[sourceUrlKey])
+    : undefined;
+}
+
+/**
+ * Whether `allowUrl` lets a render use a kept resource that came from `sourceUrl`. One that was not
+ * downloaded has none.
+ *
+ * @internal
+ */
+export function mayUse(sourceUrl: string | undefined, allowUrl: FetchOptions["allowUrl"]): boolean {
+  return !allowUrl || sourceUrl === undefined || allowUrl(sourceUrl);
 }
 
 /** The kept `bytes` of `url`, which throws when they are more than `maxBytes`. */
@@ -123,7 +233,7 @@ async function download<T>(
 ): Promise<T> {
   const request = new FetchRequest(url, options);
 
-  return namingUrl(url, options, async () => read(await request.send()));
+  return namingUrl(request.url, options, async () => read(await request.send()));
 }
 
 /**
@@ -137,21 +247,21 @@ export async function fetchBody(
   options: FetchOptions & { init?: RequestInit; total?: DownloadTotal },
   maxBytes: number,
 ): Promise<{ bytes: ArrayBuffer; url: string }> {
-  return download(url, options, async (followed) => ({
-    bytes: await readBodyLimited(followed.response, maxBytes, options.total),
-    url: followed.url,
-  }));
+  return download(url, options, async (followed) => {
+    const bytes = await readBodyLimited(followed.response, maxBytes, options.total);
+
+    return { bytes: withSourceUrl(bytes, followed.url), url: followed.url };
+  });
 }
 
 class FetchRequest {
-  private readonly url: string;
+  readonly url: string;
   private readonly allowUrl: FetchOptions["allowUrl"];
   private readonly fetchImpl: FetchLike;
   private readonly init: RequestInit;
 
   constructor(url: string, options: FetchOptions & { init?: RequestInit }) {
-    assertAllowed(url, options.allowUrl);
-    this.url = url;
+    this.url = allowedUrl(url, options.allowUrl);
     this.allowUrl = options.allowUrl;
     this.fetchImpl = options.fetch ?? globalThis.fetch;
     this.init = {
@@ -360,7 +470,8 @@ export async function readBodyLimited(
       }
       total?.add(value.byteLength);
     } catch (error) {
-      await reader.cancel().catch(() => {});
+      // Cancelling stays pending while a clone of the body is open.
+      void reader.cancel().catch(() => {});
       throw error;
     }
     if (length > bytes.length) {

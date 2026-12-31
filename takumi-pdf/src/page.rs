@@ -22,7 +22,6 @@ use takumi_core::{
 
 use crate::{
   bands::{Bands, RepeatablePage, RepeatedBoxes},
-  chunks::SceneChunks,
   document::DocumentState,
   emitter::Emitter,
   interactive::{AnchorTarget, PageSummary, add_link_annotations, collect_links, xyz_destination},
@@ -32,9 +31,7 @@ use crate::{
   paint::paint_page_background,
   tree::{PreparedTree, TreeInputs},
   window::{ContentWindow, Window},
-  writer::{
-    Document, destination::XyzDestination, page::PageSettings, surface::Surface, tagging::TagId,
-  },
+  writer::{Document, destination::XyzDestination, surface::Surface, tagging::TagId},
 };
 
 /// One page's geometry: everything derived from [`PageOptions`] and the measured band heights.
@@ -677,7 +674,7 @@ impl<'c, 'g> PageComposer<'c, 'g> {
       window: Window::default(),
       artifact: state.tags.is_some(),
     }
-    .emit(Emitter::new(tree.view(), state, None, false), surface)
+    .emit(Emitter::new(tree.view(), state, false), surface)
   }
 
   /// Draws one page of `pages`, the content it shows being `scene`. `anchor` says where
@@ -705,9 +702,8 @@ impl<'c, 'g> PageComposer<'c, 'g> {
       })
       .collect::<Result<Vec<_>, _>>()?;
     let links = collect_links(scene);
-    let chunks = SceneChunks::new(scene);
     let page_number = pdf.page_count() + 1;
-    let mut pdf_page = pdf.start_page_with(PageSettings::new(frame.page_size));
+    let mut pdf_page = pdf.start_page(frame.page_size);
     let mut surface = pdf_page.surface();
 
     surface.push_transform(&Affine::scale(PT_PER_PX, PT_PER_PX));
@@ -728,10 +724,7 @@ impl<'c, 'g> PageComposer<'c, 'g> {
     }
     let content = frame.content_window(slice);
     state.record_rects(scene, page_number, &content);
-    content.emit(
-      Emitter::new(scene, state, Some(&chunks), true),
-      &mut surface,
-    )?;
+    content.emit(Emitter::new(scene, state, true), &mut surface)?;
     for repeatable in resolved.iter().filter(|page| !page.draws_before_content()) {
       repeatable.emit(frame, state, &mut surface)?;
     }

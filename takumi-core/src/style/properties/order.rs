@@ -1,6 +1,6 @@
-use std::fmt;
-
-use crate::style::{ComputedValue, FromCss, ParseResult, ToCss, ValueParser, parse_integer_value};
+use crate::style::{
+  ComputedValue, FromCss, ParseResult, ValueParser, impl_computed_fields, parse_integer_value,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 /// Represents the CSS `order` value used for flex/grid item ordering.
@@ -15,16 +15,12 @@ impl<'i> FromCss<'i> for Order {
   const VALID_TOKENS: &'static [&'static str] = &["<integer>"];
 }
 
-impl ToCss for Order {
-  fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
-    self.0.to_css(dest)
-  }
-}
+impl_computed_fields!(to_css Order);
 
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::style::FromCssStr;
+  use crate::style::{FromCssStr, ToCss};
 
   #[test]
   fn test_parse_order() {

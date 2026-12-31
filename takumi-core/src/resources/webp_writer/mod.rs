@@ -7,7 +7,7 @@ mod matches;
 mod tokens;
 mod transforms;
 
-use crate::resources::vp8l::NEAREST;
+use crate::{parallel::join, resources::vp8l::NEAREST};
 use code::Bits;
 use tokens::{Histogram, Token, Tokens};
 use transforms::{
@@ -22,9 +22,50 @@ const LEVELS: usize = 256;
 /// The side of the squares with predictors, color factors and codes of their own.
 const BLOCK: usize = 32;
 
-/// Whether to look for the smallest file. WebAssembly takes one quick way instead, whose code is
-/// small too: differences from the row above, and runs.
+/// Whether to search all transforms, color caches and prefix-code groups. WebAssembly skips those
+/// to stay small and fast, keeping row-above prediction and hash-chain copies.
 const THOROUGH: bool = !cfg!(target_arch = "wasm32");
+
+/// Splits `bytes` into chunks of `chunk` bytes and runs `f(chunk_index, slice)` on each,
+/// using binary `join` when `parallel` is true and there is more than one chunk.
+/// Non-generic so `rayon::join` is instantiated only once across the module.
+#[inline(never)]
+pub(super) fn par_chunks_mut_bytes(
+  bytes: &mut [u8],
+  chunk: usize,
+  parallel: bool,
+  f: &(dyn Fn(usize, &mut [u8]) + Sync),
+) {
+  fn split(bytes: &mut [u8], base: usize, chunk: usize, f: &(dyn Fn(usize, &mut [u8]) + Sync)) {
+    let chunks = bytes.len().div_ceil(chunk);
+    if chunks <= 1 {
+      if !bytes.is_empty() {
+        f(base, bytes);
+      }
+      return;
+    }
+    let mid = chunks / 2;
+    let (left, right) = bytes.split_at_mut(mid * chunk);
+    join(
+      || split(left, base, chunk, f),
+      || split(right, base + mid, chunk, f),
+    );
+  }
+
+  if parallel && bytes.len() > chunk {
+    split(bytes, 0, chunk, f);
+  } else {
+    for (index, slice) in bytes.chunks_mut(chunk).enumerate() {
+      f(index, slice);
+    }
+  }
+}
+
+/// Runs `f(i)` for `0..count` in parallel using `par_chunks_mut_bytes` (no extra `join` instance).
+pub(super) fn par_index(count: usize, parallel: bool, f: &(dyn Fn(usize) + Sync)) {
+  let mut dummy = vec![0_u8; count];
+  par_chunks_mut_bytes(&mut dummy, 1, parallel, &|idx, _| f(idx));
+}
 
 /// The most pixels a file has across or down.
 pub const MAX_SIDE: u32 = 1 << 14;
@@ -47,7 +88,7 @@ pub fn encode_webp_lossless(
 
   let solid = rgba[4..] == rgba[..rgba.len() - 4];
   let source = if solid { &rgba[..4] } else { rgba };
-  let pixels = source.as_chunks::<4>().0.to_vec();
+  let pixels = source.as_chunks::<4>().0;
 
   let width = width as usize;
   let mut bits = Bits::new(b"RIFF\0\0\0\0WEBPVP8L\0\0\0\0".to_vec());
@@ -60,7 +101,7 @@ pub fn encode_webp_lossless(
   // A one-symbol prefix code consumes no bits, so one literal fills the entire canvas.
   if solid {
     bits.write(0, 1);
-    Tokens::new(&pixels, 1).write(&mut bits, width, true);
+    Tokens::new(pixels, 1).write(&mut bits, width, true);
     return Some(seal(bits));
   }
 
@@ -75,22 +116,16 @@ pub fn encode_webp_lossless(
   Some(seal(bits))
 }
 
-/// The transforms that make a picture's pixels repeat or lie near 0.
-#[derive(Clone, Copy)]
-enum Way {
-  /// Indices into a palette.
-  Palette,
+/// What the colors of a picture are written as, which changes no copy.
+enum Names<'a> {
   Plain,
   /// Red and blue as differences from green.
   LessGreen,
-  /// Residuals of one predictor for the whole picture, which keeps repeated differences in one run
-  /// across block boundaries.
-  Above,
-  /// Residuals of a predictor for each block, less what their colors share where that pays.
-  Blocks,
+  /// Indices into a palette.
+  Palette(&'a Palette),
 }
 
-impl Way {
+impl<'a> Names<'a> {
   /// The way of those that only give colors other names that takes the fewest bits, and whether
   /// predictors may take fewer. `copies` has the tokens of the plain pixels, whose copies stay. A
   /// sample of the literals stands for all. Returns None if the sample favors block prediction
@@ -100,7 +135,7 @@ impl Way {
     copies: &Tokens,
     pixels: &[Pixel],
     width: usize,
-    palette: Option<&Palette>,
+    palette: Option<&'a Palette>,
   ) -> Option<(Self, bool)> {
     /// About how many literals are looked at.
     const SAMPLE: usize = 1 << 16;
@@ -147,28 +182,29 @@ impl Way {
     }
 
     let [plain, less_green, indices, residuals, less_green_residuals] = ways.map(|way| way.bits());
-    let predicts = residuals.min(less_green_residuals) < plain.min(less_green) * WORTH;
     let (best, way) = if less_green < plain {
       (less_green, Self::LessGreen)
     } else {
       (plain, Self::Plain)
     };
+    let copy_bits = copied.bits();
+    let res_total = residuals.min(less_green_residuals);
+    let res_lit = (res_total - copy_bits).max(0.0);
+    let predicts = res_total < best * WORTH;
 
     if let Some(palette) = palette {
       let mut colors = Bits::new(Vec::new());
 
       palette.write(&mut colors);
       if indices + (colors.len() as f64) < best {
-        return Some((Self::Palette, predicts));
+        return Some((Self::Palette(palette), predicts));
       }
     }
     if predicts {
       // Nearby copies often survive prediction. Price the rest as extra literals.
       // When copies cost more than the literals, compare the actual token streams.
-      let copy_bits = copied.bits();
-      let residual = residuals.min(less_green_residuals) - copy_bits;
-      if residual > copy_bits
-        && residual * (exposed as f64) < (best - copy_bits) * literals.len() as f64
+      if res_lit > copy_bits
+        && res_lit * (exposed as f64) < (best - copy_bits) * literals.len() as f64
       {
         return None;
       }
@@ -176,55 +212,25 @@ impl Way {
     Some((way, predicts))
   }
 
-  fn apply(
-    self,
-    mut bits: Bits,
-    palette: Option<&Palette>,
-    mut pixels: Vec<Pixel>,
-    mut width: usize,
-    copies: Option<Tokens>,
-  ) -> Trial {
-    match self {
-      Self::Palette => {
-        if let Some(palette) = palette {
-          palette.write(&mut bits);
-          pixels = palette.indices(&pixels, width);
-          width = width.div_ceil(1 << palette.packing());
-        }
+  /// The picture that `copies` holds, with these names.
+  fn apply(self, mut bits: Bits, pixels: &[Pixel], width: usize, mut copies: Tokens) -> Trial {
+    let tokens = match self {
+      Self::Plain => {
+        copies.cache(pixels, width, std::convert::identity);
+        copies
       }
-      Self::Plain => {}
-      Self::LessGreen => subtract_green(&mut pixels, &mut bits),
-      Self::Above | Self::Blocks => {
-        let by_block = THOROUGH && matches!(self, Self::Blocks);
-        let modes = if by_block {
-          block_modes(&pixels, width)
-        } else {
-          vec![[0, 2, 0, 255]]
-        };
-        let stride = width.div_ceil(BLOCK);
-
-        // A single-symbol code repeats the same predictor over the entire map.
-        bits.write(1 | ((BLOCK.ilog2() - 2) << 3), 6);
-        bits.picture(&modes, stride.min(modes.len()));
-        subtract_predictions(&mut pixels, width, &modes);
-
-        if green_explains(&pixels) {
-          subtract_green(&mut pixels, &mut bits);
-        }
-        if by_block && let Some(factors) = color_factors(&pixels, width) {
-          bits.write(0b011 | ((BLOCK.ilog2() - 2) << 3), 6);
-          bits.picture(&factors, stride);
-          subtract_colors(&mut pixels, width, &factors);
-        }
+      Self::LessGreen => {
+        bits.write(0b101, 3);
+        copies.renamed(pixels, width, less_green)
       }
-    }
-
-    let mut tokens = match copies {
-      Some(copies) => copies.renamed(&pixels),
-      None => Tokens::new(&pixels, width),
+      Self::Palette(palette) => {
+        palette.write(&mut bits);
+        copies.renamed(pixels, width, |pixel| {
+          [0, palette.index(pixel) as u8, 0, 255]
+        })
+      }
     };
 
-    tokens.cache(&pixels, width);
     Trial {
       bits,
       width,
@@ -241,32 +247,84 @@ struct Trial {
 }
 
 impl Trial {
-  fn best(bits: Bits, pixels: Vec<Pixel>, width: usize) -> Self {
+  /// The tokens of pixels that have gone through the transforms in `bits`.
+  fn new(bits: Bits, pixels: &[Pixel], width: usize) -> Self {
+    let mut tokens = Tokens::new(pixels, width);
+
+    tokens.cache(pixels, width, std::convert::identity);
+    Self {
+      bits,
+      width,
+      tokens,
+    }
+  }
+
+  /// Several pixels to a byte.
+  fn packed(mut bits: Bits, palette: &Palette, pixels: &[Pixel], width: usize) -> Self {
+    palette.write(&mut bits);
+    Self::new(
+      bits,
+      &palette.indices(pixels, width),
+      width.div_ceil(1 << palette.packing()),
+    )
+  }
+
+  /// Residuals of a predictor for each block, less what their colors share where that pays. Or of
+  /// one for the whole picture, which keeps repeated differences in one run across block boundaries.
+  fn predicted(mut bits: Bits, pixels: &[Pixel], width: usize, by_block: bool) -> Self {
+    let by_block = THOROUGH && by_block;
+    let modes = if by_block {
+      block_modes(pixels, width)
+    } else {
+      vec![[0, 2, 0, 255]]
+    };
+    let stride = width.div_ceil(BLOCK);
+
+    // A single-symbol code repeats the same predictor over the entire map.
+    bits.write(1 | ((BLOCK.ilog2() - 2) << 3), 6);
+    bits.picture(&modes, stride.min(modes.len()));
+    let mut pixels = subtract_predictions(pixels, width, &modes);
+
+    if green_explains(&pixels) {
+      subtract_green(&mut pixels, &mut bits);
+    }
+    if by_block && let Some(factors) = color_factors(&pixels, width) {
+      bits.write(0b011 | ((BLOCK.ilog2() - 2) << 3), 6);
+      bits.picture(&factors, stride);
+      subtract_colors(&mut pixels, width, &factors);
+    }
+    Self::new(bits, &pixels, width)
+  }
+
+  fn best(bits: Bits, pixels: &[Pixel], width: usize) -> Self {
     if !THOROUGH {
-      return Way::Above.apply(bits, None, pixels, width, None);
+      return Self::predicted(bits, pixels, width, false);
     }
 
-    let palette = Palette::new(&pixels);
+    let palette = Palette::new(pixels);
     let palette = palette.as_ref();
 
     // Bytes that hold several pixels win over every other way.
-    if palette.is_some_and(|palette| palette.packing() > 0) {
-      return Way::Palette.apply(bits, palette, pixels, width, None);
+    if let Some(palette) = palette
+      && palette.packing() > 0
+    {
+      return Self::packed(bits, palette, pixels, width);
     }
 
-    let copies = Tokens::new(&pixels, width);
-    let Some((way, predicts)) = Way::renaming(&copies, &pixels, width, palette) else {
+    let copies = Tokens::new(pixels, width);
+    let Some((names, predicts)) = Names::renaming(&copies, pixels, width, palette) else {
       drop(copies);
-      return Way::Blocks.apply(bits, None, pixels, width, None);
+      return Self::predicted(bits, pixels, width, true);
     };
-    let renamed = way.apply(bits.clone(), palette, pixels.clone(), width, Some(copies));
 
     if !predicts {
-      return renamed;
+      return names.apply(bits, pixels, width, copies);
     }
 
-    let above = Way::Above.apply(bits.clone(), None, pixels.clone(), width, None);
-    let (least, cost) = (renamed.cost(), above.cost());
+    let ((renamed, least), (above, cost)) = join(
+      || names.apply(bits.clone(), pixels, width, copies).with_cost(),
+      || Self::predicted(bits.clone(), pixels, width, false).with_cost(),
+    );
     let (best, least) = if cost < least {
       (above, cost)
     } else {
@@ -278,9 +336,15 @@ impl Trial {
       return best;
     }
 
-    let blocks = Way::Blocks.apply(bits, None, pixels, width, None);
+    let blocks = Self::predicted(bits, pixels, width, true);
 
     if blocks.cost() < least { blocks } else { best }
+  }
+
+  fn with_cost(self) -> (Self, f64) {
+    let cost = self.cost();
+
+    (self, cost)
   }
 
   /// The bits this takes, by estimate.
@@ -314,9 +378,19 @@ pub(crate) fn alpha_stream(rgba: &[Pixel], width: usize) -> Vec<u8> {
   let mut bits = Bits::new(vec![1]);
   bits.write(0, 1);
   let mut tokens = Tokens::new(&pixels, width);
-  tokens.cache(&pixels, width);
+  tokens.cache(&pixels, width, std::convert::identity);
   tokens.write(&mut bits, width, true);
   bits.finish()
+}
+
+#[cfg(feature = "rayon")]
+pub(super) fn is_parallel() -> bool {
+  rayon::current_num_threads() > 1
+}
+
+#[cfg(not(feature = "rayon"))]
+pub(super) fn is_parallel() -> bool {
+  false
 }
 
 #[cfg(test)]
@@ -326,6 +400,33 @@ mod tests {
   use super::{MAX_SIDE, encode_webp_lossless};
   #[cfg(feature = "webp-reader")]
   use crate::resources::webp_reader::WebpReader;
+
+  #[cfg(feature = "rayon")]
+  #[test]
+  fn threads_do_not_change_the_file() {
+    // Text over a gradient, which tries every way.
+    let (width, height) = (300_u32, 200_u32);
+    let rgba: Vec<u8> = (0..width * height)
+      .flat_map(|index| {
+        let (x, y) = (index % width, index / width);
+
+        if (x / 3 + y / 5) % 17 == 0 && y % 40 < 12 {
+          [255, 255, 255, 255]
+        } else {
+          [(x / 3) as u8, (y / 2) as u8, ((x + y) / 4) as u8, 255]
+        }
+      })
+      .collect();
+    let write = |threads| {
+      rayon::ThreadPoolBuilder::new()
+        .num_threads(threads)
+        .build()
+        .unwrap()
+        .install(|| encode_webp_lossless(&rgba, (width, height), false).unwrap())
+    };
+
+    assert_eq!(write(1), write(4));
+  }
 
   #[test]
   fn an_unused_last_group_does_not_shift_the_pixels() {

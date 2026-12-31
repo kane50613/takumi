@@ -43,6 +43,7 @@ pub(super) struct Operators {
   content: Content,
   rect: Option<FilledRect>,
   ends_artifact: bool,
+  text_line: Option<f32>,
 }
 
 impl Operators {
@@ -51,6 +52,7 @@ impl Operators {
       content,
       rect: None,
       ends_artifact: false,
+      text_line: None,
     }
   }
 
@@ -64,6 +66,19 @@ impl Operators {
     }
     self.write_pending();
     self.rect = Some(rect);
+  }
+
+  pub(super) fn begin_run(&mut self, baseline: f32) {
+    if !self.ends_artifact && self.text_line == Some(baseline) {
+      self.text_line = None;
+    } else {
+      self.write_pending();
+      self.content.begin_text();
+    }
+  }
+
+  pub(super) fn end_run(&mut self, baseline: f32) {
+    self.text_line = Some(baseline);
   }
 
   pub(super) fn end_artifact(&mut self) {
@@ -81,6 +96,9 @@ impl Operators {
   }
 
   fn write_pending(&mut self) {
+    if self.text_line.take().is_some() {
+      self.content.end_text();
+    }
     if let Some(FilledRect { x, y, w, h }) = self.rect.take() {
       self.content.rect(x, y, w, h);
       self.content.fill_nonzero();
@@ -162,6 +180,22 @@ mod tests {
       o.fill_rect(rect(10.0, 10.0));
     });
     assert_eq!(colored.matches("re").count(), 2);
+  }
+
+  #[test]
+  fn only_adjacent_runs_on_the_same_line_share_a_text_object() {
+    let text = written(|o| {
+      for baseline in [1.0, 1.0, 2.0] {
+        o.begin_run(baseline);
+        o.end_run(baseline);
+      }
+      o.fill_rect(rect(0.0, 10.0));
+      o.begin_run(2.0);
+      o.end_run(2.0);
+    });
+    assert_eq!(text.matches("BT").count(), 3);
+    assert_eq!(text.matches("ET").count(), 3);
+    assert!(text.find("ET").unwrap() < text.find("re").unwrap());
   }
 
   #[test]

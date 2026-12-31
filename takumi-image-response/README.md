@@ -19,4 +19,17 @@ export function GET() {
 }
 ```
 
+In Next.js, keep the native addon out of the server bundle (Next.js does not externalize `@takumi-rs/core` by default):
+
+```ts
+// next.config.ts
+import type { NextConfig } from "next";
+
+const config: NextConfig = {
+  serverExternalPackages: ["@takumi-rs/core"],
+};
+
+export default config;
+```
+
 For existing code, change the import path. The options stay the same. See the [v1 upgrade guide](https://takumi.kane.tw/docs/migration/v1#unified-runtime-detection-and-fallback) and the [`ImageResponse` reference](https://takumi.kane.tw/docs/reference/image-response).

@@ -1,9 +1,9 @@
 use std::{fmt, sync::Arc};
 
-use cssparser::{Token, match_ignore_ascii_case, serialize_string};
+use cssparser::{Token, serialize_string};
 
 use crate::style::{
-  BackgroundImage, ComputedValue, Direction, FromCss, ParseResult, SizingContext, ToCss,
+  BackgroundImage, ComputedValue, Direction, FromCss, Holds, ParseResult, SizingContext, ToCss,
   ValueParser, impl_css_enum, merge_token_lists, merged_token_len, unexpected_token,
 };
 
@@ -57,12 +57,11 @@ impl ComputedValue for ListStyleImage {
     }
   }
 
-  fn list_bytes(&self) -> usize {
+  fn list_bytes(&self, held: &mut Holds) -> usize {
     self
       .0
       .as_ref()
-      .filter(|image| Arc::strong_count(image) == 1)
-      .map_or(0, |image| size_of::<BackgroundImage>() + image.list_bytes())
+      .map_or(0, |image| held.owned(image, ComputedValue::list_bytes))
   }
 }
 
@@ -216,28 +215,36 @@ impl ListStyleType {
     })
   }
 
+  const KEYWORDS: &[(&str, Self)] = &[
+    ("none", Self::None),
+    ("disc", Self::Disc),
+    ("circle", Self::Circle),
+    ("square", Self::Square),
+    ("decimal", Self::Decimal),
+    ("decimal-leading-zero", Self::DecimalLeadingZero),
+    ("lower-alpha", Self::LowerAlpha),
+    ("lower-latin", Self::LowerAlpha),
+    ("upper-alpha", Self::UpperAlpha),
+    ("upper-latin", Self::UpperAlpha),
+    ("lower-roman", Self::LowerRoman),
+    ("upper-roman", Self::UpperRoman),
+    ("disclosure-closed", Self::DisclosureClosed),
+    ("disclosure-open", Self::DisclosureOpen),
+  ];
+
   pub(crate) fn from_ident(ident: &str) -> Option<Self> {
-    match_ignore_ascii_case! {ident,
-      "none" => Some(ListStyleType::None),
-      "disc" => Some(ListStyleType::Disc),
-      "circle" => Some(ListStyleType::Circle),
-      "square" => Some(ListStyleType::Square),
-      "decimal" => Some(ListStyleType::Decimal),
-      "decimal-leading-zero" => Some(ListStyleType::DecimalLeadingZero),
-      "lower-alpha" | "lower-latin" => Some(ListStyleType::LowerAlpha),
-      "upper-alpha" | "upper-latin" => Some(ListStyleType::UpperAlpha),
-      "lower-roman" => Some(ListStyleType::LowerRoman),
-      "upper-roman" => Some(ListStyleType::UpperRoman),
-      "disclosure-closed" => Some(ListStyleType::DisclosureClosed),
-      "disclosure-open" => Some(ListStyleType::DisclosureOpen),
-      _ => None,
-    }
+    Self::KEYWORDS
+      .iter()
+      .find_map(|(kw, val)| ident.eq_ignore_ascii_case(kw).then(|| val.clone()))
   }
 }
 
 impl ComputedValue for ListStyleType {
-  fn list_bytes(&self) -> usize {
-    0
+  fn list_bytes(&self, held: &mut Holds) -> usize {
+    match self {
+      Self::String(text) => held.owned(text, |_, _| 0),
+      _ => 0,
+    }
   }
 }
 
@@ -273,21 +280,15 @@ impl<'i> FromCss<'i> for ListStyleType {
 
 impl ToCss for ListStyleType {
   fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
-    match self {
-      ListStyleType::None => dest.write_str("none"),
-      ListStyleType::Disc => dest.write_str("disc"),
-      ListStyleType::Circle => dest.write_str("circle"),
-      ListStyleType::Square => dest.write_str("square"),
-      ListStyleType::Decimal => dest.write_str("decimal"),
-      ListStyleType::DecimalLeadingZero => dest.write_str("decimal-leading-zero"),
-      ListStyleType::LowerAlpha => dest.write_str("lower-alpha"),
-      ListStyleType::UpperAlpha => dest.write_str("upper-alpha"),
-      ListStyleType::LowerRoman => dest.write_str("lower-roman"),
-      ListStyleType::UpperRoman => dest.write_str("upper-roman"),
-      ListStyleType::DisclosureClosed => dest.write_str("disclosure-closed"),
-      ListStyleType::DisclosureOpen => dest.write_str("disclosure-open"),
-      ListStyleType::String(value) => serialize_string(value, dest),
+    if let Self::String(value) = self {
+      return serialize_string(value, dest);
     }
+    dest.write_str(
+      Self::KEYWORDS
+        .iter()
+        .find_map(|(kw, val)| (val == self).then_some(*kw))
+        .unwrap_or_default(),
+    )
   }
 }
 

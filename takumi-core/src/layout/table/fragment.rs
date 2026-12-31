@@ -6,7 +6,7 @@ use crate::{
     layout_result::PlacedChild,
     table::{
       columns::{ColumnLocation, ColumnVisitor, visit_columns},
-      constraint_space_data::TableConstraintSpaceData,
+      grid::Grid,
     },
     tree::{BoxId, BoxRef},
   },
@@ -26,17 +26,12 @@ pub struct ColumnGeometry {
   pub(crate) is_group: bool,
 }
 
-/// One section's rows in the collapsed-border grid: the section, the
-/// table row it starts at, and each row's block-start edge then the last row's block-end edge.
-type SectionRowOffsets = (BoxId, usize, Vec<LayoutUnit>);
-
 /// A laid-out table's paint data.
 #[derive(Clone, Default, Debug)]
 pub struct TableFragment {
   /// The block offset and size of the table box in the table's border box: everything but its
   /// captions, Blink's `TableGridRect`.
   pub(crate) grid_rect: (f32, f32),
-  pub(crate) section_row_offsets: Vec<SectionRowOffsets>,
   /// The sections, in layout order.
   pub(crate) sections: Vec<BoxId>,
   /// Its columns and column groups, each group before the columns in it.
@@ -54,7 +49,7 @@ impl TableFragment {
   /// offset and of the block size `grid_rect`.
   pub(super) fn new(
     table: BoxRef<'_>,
-    data: &TableConstraintSpaceData,
+    data: &Grid,
     sections: &[PlacedChild],
     grid_rect: (LayoutUnit, LayoutUnit),
   ) -> Self {
@@ -62,14 +57,6 @@ impl TableFragment {
     let locations = &data.column_locations;
     let mut fragment = Self {
       grid_rect: (grid_rect.0.to_float(), grid_rect.1.to_float()),
-      section_row_offsets: sections
-        .iter()
-        .filter_map(|section| {
-          let (start_row, offsets) = section.result.table_section_row_offsets.as_ref()?;
-
-          Some((section.node, *start_row, offsets.clone()))
-        })
-        .collect(),
       sections: sections.iter().map(|section| section.node).collect(),
       columns_rect: sections
         .iter()
@@ -106,7 +93,7 @@ impl TableFragment {
       visit_columns(table, &structure.columns, column_count, &mut builder);
       fragment.columns = builder.into_sorted();
     }
-    if structure.borders.is_collapsed && !structure.borders.edges.is_empty() {
+    if structure.borders.is_collapsed && structure.borders.edge_count() != 0 {
       fragment.column_edges = locations
         .iter()
         .flat_map(|location| {

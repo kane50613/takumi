@@ -1,12 +1,7 @@
 //! Collection of link, heading and anchor targets, and emission of link
 //! annotations and the outline.
 
-use std::{
-  collections::{HashMap, hash_map::Entry},
-  iter::once,
-  str::from_utf8,
-  sync::Arc,
-};
+use std::{collections::HashMap, iter::once, str::from_utf8, sync::Arc};
 use takumi_core::layout::tree::LayoutResults;
 
 use rustc_hash::FxHashMap;
@@ -147,17 +142,9 @@ fn transformed_rect(transform: Affine, origin: Point<f32>, size: Size<f32>) -> O
 }
 
 fn heading_level(tag: &str) -> Option<u8> {
-  let mut bytes = tag.bytes();
-
-  if !bytes.next()?.eq_ignore_ascii_case(&b'h') {
-    return None;
-  }
-  let level = bytes.next()?;
-
-  if bytes.next().is_none() && (b'1'..=b'6').contains(&level) {
-    Some(level - b'0')
-  } else {
-    None
+  match tag.as_bytes() {
+    [b'h' | b'H', level @ b'1'..=b'6'] => Some(level - b'0'),
+    _ => None,
   }
 }
 
@@ -243,12 +230,10 @@ impl PageSummary {
     }
     if let (Some(extents), Some(page)) = (self.extents.as_mut(), page.extents) {
       for (index, extent) in page {
-        match extents.entry(index) {
-          Entry::Occupied(mut entry) => entry.get_mut().extend(extent.flow_bottom),
-          Entry::Vacant(entry) => {
-            entry.insert(extent);
-          }
-        }
+        extents
+          .entry(index)
+          .and_modify(|existing| existing.extend(extent.flow_bottom))
+          .or_insert(extent);
       }
     }
   }

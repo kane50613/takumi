@@ -54,6 +54,22 @@ function isNear(a: string, b: string): boolean {
 
 const warnedOptions = new Set<string>();
 
+/** Reports an option warning on each call with a receiver, or once per process on the console. */
+export function warnOption(
+  onWarning: WarningOptions["onWarning"],
+  option: string,
+  code: TakumiWarning["code"],
+  message: string,
+): void {
+  if (!onWarning) {
+    if (warnedOptions.has(option)) {
+      return;
+    }
+    warnedOptions.add(option);
+  }
+  warn(onWarning, code, message);
+}
+
 /**
  * Reports unknown options on each call, or once per process when printing to the console.
  *
@@ -63,6 +79,7 @@ export function warnUnknownOptions(
   caller: string,
   options: WarningOptions | undefined,
   known: Record<string, true>,
+  hints?: Record<string, string>,
 ): void {
   for (const [name, value] of Object.entries(options ?? {})) {
     const key = `${caller} ${name}`;
@@ -79,8 +96,11 @@ export function warnUnknownOptions(
       warnedOptions.add(key);
     }
 
-    const near = Object.keys(known).find((candidate) => isNear(name, candidate));
-    const hint = near ? ` Did you mean \`${near}\`?` : "";
+    const custom = hints && Object.hasOwn(hints, name) ? hints[name] : undefined;
+    const near = custom
+      ? undefined
+      : Object.keys(known).find((candidate) => isNear(name, candidate));
+    const hint = custom ? ` ${custom}` : near ? ` Did you mean \`${near}\`?` : "";
 
     warn(
       options?.onWarning,
@@ -104,22 +124,22 @@ function messageOf(cause: unknown): string {
 }
 
 /**
- * Warns that the font `source` names, the URL of an `@font-face` file or of a font listed by URL and
- * otherwise the key the renderer keeps the font under, failed to load with `error`.
+ * Warns that a font failed to load, adding its source if the error does not already name it.
  *
  * @internal
  */
 export function warnFontLoadFailed(
-  source: string,
+  source: string | undefined,
   error: unknown,
   onWarning?: WarningOptions["onWarning"],
 ): void {
   rethrowWasmTrap(error);
-  warn(
-    onWarning,
-    "font-load-failed",
-    `Failed to load the font ${shownUrl(source)}: ${messageOf(error)}`,
-  );
+  const message = messageOf(error);
+  const suffix = source ? ` fetching ${source}` : "";
+  const reason =
+    suffix && message.endsWith(suffix) ? message.slice(0, -suffix.length).trimEnd() : message;
+  const label = source && !message.endsWith(`: ${source}`) ? ` ${source}` : "";
+  warn(onWarning, "font-load-failed", `Failed to load the font${label}: ${reason}`);
 }
 
 /**

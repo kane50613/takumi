@@ -14,13 +14,14 @@ if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
   while IFS= read -r -d '' path; do
     case "$path" in
       docs/*) docs=true; continue ;;
-      README.md|CONTRIBUTING.md|CODE_OF_CONDUCT.md|SECURITY.md) continue ;;
+      .tegami/*) continue ;;
+      THIRD-PARTY-NOTICES.md|*/*) ;;
+      *.md|*.txt) continue ;;
     esac
     packages=true
     # Rust includes the TypeScript headers with include_str!. Build scripts and lockfiles also rebuild.
     case "$path" in
       */dts-header.d.ts) rust=true ;;
-      .tegami/*.md) ;;
       *)
         if [[ ! "$path" =~ ^(takumi-(bindings-js|helpers|image-response|js|napi|paint|pdf-js|wasm)|example|e2e)/.*\.[cm]?[jt]sx?$ ]]; then
           rust=true
@@ -31,11 +32,18 @@ if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
 fi
 
 skip=()
+if [[ "$GITHUB_EVENT_NAME" != pull_request || "$rust" == false ]]; then
+  skip+=(size-napi)
+fi
 if [[ "$rust" == false ]]; then
   skip+=(clippy check-crates test-rust test-wpt)
 fi
 if [[ "$packages" == false ]]; then
   skip+=(test-js test-bundlers test-pdf-bundlers test-wasm check-packaging)
+fi
+
+if [[ "$packages" == false && "$docs" == false ]]; then
+  skip+=(build-helpers build-js build-and-test-napi build-wasm build-pdf-wasm build-paint-wasm test-templates test-workers test-examples)
 fi
 
 echo "docs=$docs"

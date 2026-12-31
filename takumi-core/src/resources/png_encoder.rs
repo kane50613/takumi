@@ -2,14 +2,13 @@
 //! deflated a segment at a time.
 
 mod scanline;
-mod zlib;
 
 use std::{io, mem};
 
 pub use self::scanline::Pixels;
-use self::{scanline::Scanlines, zlib::compress_segmented};
+use self::scanline::Scanlines;
 use crate::resources::{
-  deflate::{Search, crc32},
+  deflate::{Search, compress_segmented, crc32},
   image_decoder::PNG_SIGNATURE,
   png_reader::ColorType,
 };
@@ -80,10 +79,7 @@ impl PngEncoding {
     if sample.color_type() == ColorType::Indexed {
       return FLAT_PNG.with_segments(size(FLAT_PNG));
     }
-    #[cfg(feature = "rayon")]
-    let (flat, photo) = rayon::join(|| size(FLAT_SAMPLE), || size(PHOTO_PNG));
-    #[cfg(not(feature = "rayon"))]
-    let (flat, photo) = (size(FLAT_SAMPLE), size(PHOTO_PNG));
+    let (flat, photo) = crate::parallel::join(|| size(FLAT_SAMPLE), || size(PHOTO_PNG));
     if photo < flat {
       PHOTO_PNG.with_segments(photo)
     } else {

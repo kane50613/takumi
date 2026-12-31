@@ -25,6 +25,9 @@ pub(crate) struct UnpositionedListMarker<'c> {
 impl<'c> UnpositionedListMarker<'c> {
   /// The outside list marker among the items of `items_data`.
   pub(crate) fn of(items_data: &InlineNodeData<'c>) -> Option<Self> {
+    if items_data.items.plain().is_some() {
+      return None;
+    }
     let item = items_data
       .items
       .iter()

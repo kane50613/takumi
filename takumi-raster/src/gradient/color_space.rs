@@ -6,7 +6,10 @@ use takumi_core::{
   style::ColorSpace,
 };
 
-use crate::{pipeline::Rgba, transfer_fn::transfer_stage};
+use crate::{
+  pipeline::Rgba,
+  transfer_fn::{transfer_stage, transfer_stage_chunks},
+};
 
 /// `SkColorSpace::MakeRGB` of `space`: its gamut and its transfer function, sRGB's for a space
 /// that is not RGB.
@@ -76,31 +79,35 @@ impl XformSteps {
   }
 
   /// The stages `apply(SkRasterPipeline*)` appends, run on `rgb`.
-  pub(super) fn apply(&self, [mut red, mut green, mut blue]: [f32; 3]) -> [f32; 3] {
+  pub(super) fn apply(&self, mut rgb: [f32; 3]) -> [f32; 3] {
     if let Some(transfer_fn) = &self.linearize {
-      [red, green, blue] = [red, green, blue].map(|channel| transfer_stage(transfer_fn, channel));
+      transfer_stage(transfer_fn, &mut rgb);
     }
     if let Some(matrix) = &self.gamut {
-      [red, green, blue] = matrix_3x3(matrix, [red, green, blue]);
+      rgb = matrix_3x3(matrix, rgb);
     }
     if let Some(transfer_fn) = &self.encode {
-      [red, green, blue] = [red, green, blue].map(|channel| transfer_stage(transfer_fn, channel));
+      transfer_stage(transfer_fn, &mut rgb);
     }
 
-    [red, green, blue]
+    rgb
   }
 
   /// [`Self::apply`] as stages over `color`'s lanes.
   #[inline(always)]
   pub(super) fn apply_to(&self, color: &mut Rgba) {
     if let Some(transfer_fn) = &self.linearize {
-      color.map_rgb(|channel, _| transfer_stage(transfer_fn, channel));
+      for channel in [&mut color.r, &mut color.g, &mut color.b] {
+        transfer_stage_chunks(transfer_fn, std::slice::from_mut(channel));
+      }
     }
     if let Some(matrix) = &self.gamut {
       color.convert_rgb(|rgb| matrix_3x3(matrix, rgb));
     }
     if let Some(transfer_fn) = &self.encode {
-      color.map_rgb(|channel, _| transfer_stage(transfer_fn, channel));
+      for channel in [&mut color.r, &mut color.g, &mut color.b] {
+        transfer_stage_chunks(transfer_fn, std::slice::from_mut(channel));
+      }
     }
   }
 }

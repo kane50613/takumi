@@ -54,14 +54,7 @@ pub(crate) enum Woff2Error {
 
 use Woff2Error::{Brotli, Malformed, TooLarge};
 
-#[cfg(feature = "rayon")]
-use rayon::join;
-
-/// Runs both closures in turn, standing in for `rayon::join` without the `rayon` feature.
-#[cfg(not(feature = "rayon"))]
-fn join<A, B>(a: impl FnOnce() -> A, b: impl FnOnce() -> B) -> (A, B) {
-  (a(), b())
-}
+use crate::parallel::join;
 
 /// A WOFF 2.0 file whose sfnt and transformed tables take at most 100 times its size and 128 MiB.
 pub(crate) struct Woff2<'a> {

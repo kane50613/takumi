@@ -23,7 +23,7 @@ Takumi is a Rust layout engine whose block, inline, flexbox, grid, and table lay
 | Package                                                                      | Output                                                        | Runtime                                            |
 | :--------------------------------------------------------------------------- | :------------------------------------------------------------ | :------------------------------------------------- |
 | [`takumi-js`](./takumi-js) ([docs](https://takumi.kane.tw/docs/))            | PNG, JPEG, WebP, ICO, raw RGBA, SVG, animated WebP, APNG, GIF | Node.js, Bun (native), Workers and browsers (Wasm) |
-| [`takumi-pdf`](./takumi-pdf-js) ([docs](https://takumi.kane.tw/docs/pdf))    | Paged or single-page PDF with selectable text                 | Node.js, Bun, Workers, and browsers (Wasm)         |
+| [`takumi-pdf`](./takumi-pdf-js) ([docs](https://takumi.kane.tw/docs/pdf))    | Paged or single-page PDF with selectable text                 | Node.js, Bun (native), Workers and browsers (Wasm) |
 | [`takumi-paint`](./takumi-paint) ([docs](https://takumi.kane.tw/docs/paint)) | Paint tree of boxes, text runs, and images with resolved CSS  | Node.js, Bun, Workers, and browsers (Wasm)         |
 | [`takumi`](./takumi) ([docs](https://docs.rs/takumi))                        | Images, animations, and SVG from a node tree or HTML          | Rust                                               |
 | [`takumi-cli`](./takumi-cli) ([docs](https://takumi.kane.tw/docs/cli))       | Images, SVG, and PDF from HTML files in allowed directories   | Terminal                                           |
@@ -35,9 +35,9 @@ Low-level bindings and helpers live in [`@takumi-rs/core`](./takumi-napi), [`@ta
 Install the package for your output. The examples below use Bun to run JSX directly.
 
 ```bash
-bun i takumi-js      # PNG, JPEG, WebP, SVG, animations
-bun i takumi-pdf     # paged PDF
-bun i takumi-paint   # paint tree
+bun i takumi-js react      # PNG, JPEG, WebP, SVG, animations
+bun i takumi-pdf react     # paged PDF
+bun i takumi-paint react   # paint tree
 ```
 
 ### Image
@@ -227,7 +227,7 @@ Start from the [Rust example](./example/rust) or the [crate docs](https://docs.r
 - **Typography and scripts** handles Arabic shaping, bidirectional text, `lang`-aware CJK glyphs, emoji (with matching fonts), `text-fit`, `text-wrap: balance` and `pretty`, and `offset-path` text.
 - **Images and animations** renders masks, clipping, blend modes, SVG filters (`feTurbulence`, `feDisplacementMap`), conic gradients, and `@keyframes` animations to WebP, APNG, GIF, or video frames.
 - **PDF documents** handles page breaks, widows and orphans (default 2), repeating headers, footers, and table `<thead>`/`<tfoot>`, selectable subsetted text, bookmarks (`outline: true`), Factur-X attachments, and tagged PDF by default ([PDF/A and PDF/UA](https://takumi.kane.tw/docs/pdf/conformance)).
-- **Runtimes** ships prebuilt native bindings for Node.js and Bun (macOS, Linux glibc/musl, Windows on x64 and ARM64), WebAssembly for Cloudflare Workers and browsers (`takumi-pdf` and `takumi-paint` use Wasm everywhere), and the `takumi` Rust crate.
+- **Runtimes** ships prebuilt native bindings for Node.js and Bun (macOS, Linux glibc/musl, Windows on x64 and ARM64), WebAssembly for Cloudflare Workers and browsers (`takumi-paint` uses Wasm everywhere), and the `takumi` Rust crate.
 
 ## Migrating & Tradeoffs
 

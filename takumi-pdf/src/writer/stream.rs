@@ -16,17 +16,15 @@ use takumi_core::{
 };
 
 use crate::writer::{
-  configure::ValidationError, content::ContentBuilder, resource::ResourceDictionary,
-  serialize::SerializeContext, surface::Surface,
+  configure::ValidationError, resource::ResourceDictionary, serialize::SerializeContext,
+  surface::Surface,
 };
 
-#[derive(Debug, Hash, Eq, PartialEq)]
+#[derive(Debug, Default, Hash, Eq, PartialEq)]
 pub struct Stream {
   pub(crate) content: Vec<u8>,
   pub(crate) bbox: Rect<f32>,
-  // Important: Each object that uses a stream must ensure to pass on the validation
-  // errors to the `SerializeContext` at some point. Currently, only `Mask`,
-  // `TilingPattern`, `InternalPage` and `XObject` require that.
+  // Every object that uses a stream must forward its validation errors to `SerializeContext`.
   pub(crate) validation_errors: Vec<ValidationError>,
   pub(crate) resource_dictionary: ResourceDictionary,
   pub(crate) uses_mask: bool,
@@ -38,42 +36,10 @@ impl Stream {
       sc.register_validation_error(error);
     }
   }
-  pub(crate) fn new(
-    content: Vec<u8>,
-    bbox: Rect<f32>,
-    validation_errors: Vec<ValidationError>,
-    resource_dictionary: ResourceDictionary,
-    uses_mask: bool,
-  ) -> Self {
-    Self {
-      content,
-      bbox,
-      validation_errors,
-      resource_dictionary,
-      uses_mask,
-    }
-  }
 
-  pub(crate) fn is_empty(&self) -> bool {
-    self.content.is_empty()
-  }
-
-  pub(crate) fn empty() -> Self {
-    Self {
-      content: vec![],
-      bbox: Rect::default(),
-      validation_errors: vec![],
-      resource_dictionary: ResourceDictionary::default(),
-      uses_mask: false,
-    }
-  }
-}
-
-impl Stream {
   pub(crate) fn draw(sc: &mut SerializeContext, draw: impl FnOnce(&mut Surface)) -> Self {
-    let mut stream = Self::empty();
-    let root = ContentBuilder::new(Affine::IDENTITY, true, sc);
-    let mut surface = Surface::new(sc, root, None, &mut stream);
+    let mut stream = Self::default();
+    let mut surface = Surface::new(sc, Affine::IDENTITY, true, None, &mut stream);
     draw(&mut surface);
     surface.finish();
     stream
@@ -115,8 +81,11 @@ pub(super) struct Compressor {
 }
 
 impl Compressor {
+  /// Target size for a batch of pages or a segment of an object stream.
+  pub(super) const BATCH: usize = 1 << 16;
+
   /// About zlib's level 6 in time and size.
-  const SEARCH: Search = Search {
+  pub(super) const SEARCH: Search = Search {
     good: 4,
     lazy: 12,
     nice: 64,
@@ -162,9 +131,6 @@ pub(super) struct Waiting {
 impl Waiting {
   /// The undeflated bytes that wait at most, so a long document takes no more memory than a short one.
   const CAPACITY: usize = 1 << 20;
-  /// Waking a thread costs more than deflating a short page, so pages go out together. A document
-  /// smaller than this stays on its own thread.
-  const BATCH: usize = 1 << 16;
 
   pub(super) fn is_empty(&self) -> bool {
     self.objects.is_empty()
@@ -194,7 +160,7 @@ impl Waiting {
     self.batch_size += job.len;
     self.batch.push(job.clone());
     self.objects.push_back((header, Some(job)));
-    if self.batch_size >= Self::BATCH {
+    if self.batch_size >= Compressor::BATCH {
       self.batch_size = 0;
       let batch = take(&mut self.batch);
       let idle = self.idle.clone();

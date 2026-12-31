@@ -303,6 +303,16 @@ pub(in crate::style) fn is_inert_property(name: &str) -> bool {
     )
 }
 
+/// Whether a style-object key is written for a particular CSS engine.
+pub(in crate::style) fn is_vendor_style_key(name: &str) -> bool {
+  name.starts_with('-') || strip_vendor_prefix(&normalize_camel_property_name(name)).is_some()
+}
+
+/// Whether a camelCase style-object key maps to an inert property that changes nothing in a render.
+pub(in crate::style) fn is_inert_style_key(name: &str) -> bool {
+  is_inert_property(&normalize_camel_property_name(name).replace('_', "-"))
+}
+
 /// What to warn of for the declaration of a property takumi has no support for, none when it could
 /// not change the render.
 pub(crate) fn unsupported_property(name: &str, location: SourceLocation) -> Option<WarningKind> {

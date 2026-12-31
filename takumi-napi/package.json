@@ -1,6 +1,6 @@
 {
   "name": "@takumi-rs/core",
-  "version": "2.25.1",
+  "version": "2.26.3",
   "description": "Native Node.js bindings for Takumi: render images, animations, and SVG from node trees. No headless browser.",
   "keywords": [
     "css",
@@ -66,6 +66,7 @@
   },
   "scripts": {
     "build": "napi build --release --no-const-enum --platform --esm --strip",
+    "build:quick": "napi build --profile quick --no-const-enum --platform --esm --strip",
     "build:js": "bun --bun tsdown --config-loader native",
     "prepublishOnly": "bun artifacts && bun ../scripts/license.mts && napi prepublish -t npm --no-gh-release",
     "artifacts": "napi create-npm-dirs && napi artifacts && napi version",

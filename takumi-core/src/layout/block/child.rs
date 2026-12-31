@@ -657,8 +657,8 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
     let relative_offset = compute_relative_offset(
       self.frame.tree.layout_box(child),
       direction,
-      self.available_size.inline_size.map(LayoutUnit::to_float),
-      self.available_size.block_size.map(LayoutUnit::to_float),
+      self.percentage_size.inline_size.map(LayoutUnit::to_float),
+      self.percentage_size.block_size.map(LayoutUnit::to_float),
     )
     .map(LayoutUnit::from_float);
 

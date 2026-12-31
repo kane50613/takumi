@@ -308,3 +308,106 @@ fn an_svg_backdrop_draws_a_clipped_group_that_holds_a_backdrop() {
     "what follows the inner backdrop"
   );
 }
+
+#[test]
+fn clipped_translated_group_keeps_reference_backdrop_filter() {
+  let render_group = |overflow: &str| {
+    let html = "<div class='page'><div class='clip'><div class='group'><div class='glass'></div></div></div></div>";
+    let css = format!(
+      r#".page {{ position: relative; width: 320px; height: 240px; background: #0f172a; }}
+         .clip {{ position: absolute; left: 80px; top: 40px; width: 140px; height: 140px; overflow: {overflow}; }}
+         .group {{ position: absolute; left: -40px; top: -20px; width: 240px; height: 200px; opacity: 0.9; transform: translate(12px, 8px); background: #1e293b; }}
+         .glass {{ position: absolute; left: 40px; top: 30px; width: 100px; height: 100px; backdrop-filter: url("data:image/svg+xml,<filter id=%22f%22><feFlood flood-color=%22red%22 result=%22r%22/><feMerge><feMergeNode in=%22SourceGraphic%22/><feMergeNode in=%22r%22/></feMerge></filter>"); }}"#
+    );
+    let fonts = Fonts::default();
+    let node = Node::from_html(
+      html,
+      FromHtmlOptions::builder()
+        .presets(StylePresets::empty())
+        .build(),
+    )
+    .unwrap();
+    render(
+      RenderOptions::builder()
+        .viewport(Viewport::new((320, 240)))
+        .node(node)
+        .stylesheet(StyleSheet::parse(&css).unwrap().into())
+        .fonts(&fonts)
+        .build(),
+    )
+    .unwrap()
+  };
+
+  let visible = render_group("visible");
+  let hidden = render_group("hidden");
+  let visible = visible.as_raw().as_chunks::<4>().0;
+  let hidden = hidden.as_raw().as_chunks::<4>().0;
+
+  let center = hidden[100 * 320 + 130];
+  assert!(
+    center[0] > 200 && center[1] < 40 && center[2] < 40,
+    "red feFlood backdrop vanished inside clipped translated group: {center:?}"
+  );
+
+  for y in 40..180 {
+    for x in 80..220 {
+      assert_eq!(
+        visible[y * 320 + x],
+        hidden[y * 320 + x],
+        "reference backdrop inside clipped translated group differed at ({x}, {y})"
+      );
+    }
+  }
+}
+
+#[test]
+fn clipped_translated_group_blur_backdrop_reads_past_clip_edge() {
+  let render_group = |overflow: &str| {
+    let html = "<div class='page'><div class='clip'><div class='group'><div class='stripe'></div><div class='glass'></div></div></div></div>";
+    let css = format!(
+      ".page {{ position: relative; width: 320px; height: 240px; background: #000000; }}
+       .clip {{ position: absolute; left: 80px; top: 40px; width: 140px; height: 140px; overflow: {overflow}; }}
+       .group {{ position: absolute; left: -60px; top: -40px; width: 260px; height: 220px; opacity: 0.9; transform: translate(8px, 6px); background: #000000; }}
+       .stripe {{ position: absolute; left: 20px; top: 0px; width: 32px; height: 220px; background: #00ff00; }}
+       .glass {{ position: absolute; left: 20px; top: 34px; width: 152px; height: 120px; backdrop-filter: blur(12px); }}"
+    );
+    let fonts = Fonts::default();
+    let node = Node::from_html(
+      html,
+      FromHtmlOptions::builder()
+        .presets(StylePresets::empty())
+        .build(),
+    )
+    .unwrap();
+    render(
+      RenderOptions::builder()
+        .viewport(Viewport::new((320, 240)))
+        .node(node)
+        .stylesheet(StyleSheet::parse(&css).unwrap().into())
+        .fonts(&fonts)
+        .build(),
+    )
+    .unwrap()
+  };
+
+  let visible = render_group("visible");
+  let hidden = render_group("hidden");
+  let visible = visible.as_raw().as_chunks::<4>().0;
+  let hidden = hidden.as_raw().as_chunks::<4>().0;
+
+  let near_edge = hidden[100 * 320 + 82];
+  assert!(
+    near_edge[1] > 20,
+    "blur backdrop near clip edge failed to read green stripe past the clip: {near_edge:?}"
+  );
+
+  for y in 40..180 {
+    for x in 80..220 {
+      assert_eq!(
+        visible[y * 320 + x],
+        hidden[y * 320 + x],
+        "blur backdrop inside clipped translated group differed at ({x}, {y})"
+      );
+    }
+  }
+}
