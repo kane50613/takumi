@@ -7,7 +7,7 @@
 mod child;
 #[cfg(feature = "fragmentation")]
 mod fragmentation;
-mod inline_content;
+pub(super) mod inline_content;
 mod layout;
 mod line_clamp;
 mod min_max_sizes;

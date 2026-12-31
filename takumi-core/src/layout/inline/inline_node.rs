@@ -16,10 +16,10 @@ use crate::{
   },
   layout::{
     inline::{
-      ImageGlyph, InlineContentKind, image_glyph,
+      ImageGlyph, InlineContentKind,
       inline_item::{
         InlineItem, InlineItemType, LayoutObject, inline_box_edges_empty, set_bidi_level,
-        set_segment_data, update_index,
+        set_segment_data,
       },
       inline_item_segment::InlineItemSegments,
       inline_items_builder::InlineItemsBuilder,
@@ -287,7 +287,9 @@ impl<'c> InlineNode<'c> {
       },
     );
     let mut data = InlineNodeData {
-      text_content: text.to_owned(),
+      text_content: text.into(),
+      has_decoration_inset: owner.context.text_decorations.has_custom_inset()
+        || self.block.context.text_decorations.has_custom_inset(),
       ..Default::default()
     };
     data.items = super::inline_node_data::Items::Text {
@@ -305,8 +307,7 @@ impl<'c> InlineNode<'c> {
     let mut data = self.collect_inlines();
 
     self.segment_text(&mut data);
-    data.link_close_tags();
-    update_index(&mut data.items);
+    data.index_items(self.block);
 
     self.shape_text(&mut data);
     data
@@ -463,20 +464,18 @@ impl<'c> InlineNode<'c> {
           .should_preserve_white_spaces(),
     );
     let allow_shape_cache = is_shape_cache_allowed(data, &mut spacing);
-    let text = &data.text_content;
-    let items = &mut data.items;
-    let shaper = HarfBuzzShaper::new(text);
+    let shaper = HarfBuzzShaper::new(&data.text_content);
     let mut index = 0;
 
     debug_assert!(
       data
         .segments
         .as_ref()
-        .is_none_or(|segments| segments.end_offset() == text.len())
+        .is_none_or(|segments| segments.end_offset() == data.text_content.len())
     );
 
-    while index < items.len() {
-      let start_item = &items[index];
+    while index < data.items.len() {
+      let start_item = &data.items[index];
       let Some(layout_object) = start_item
         .layout_object
         .filter(|_| start_item.item_type == InlineItemType::Text && start_item.length() > 0)
@@ -496,26 +495,28 @@ impl<'c> InlineNode<'c> {
       if start_item.is_symbol_marker() {
         let symbol_width = SymbolMarker::of(start_context).map_or(0.0, |symbol| symbol.width());
 
-        items[index].shape_result = Some(Rc::new(ShapeResult::of_spaces(
+        let slots: Vec<_> = data.text_content[start_offset..end_offset]
+          .char_indices()
+          .map(|(offset, _)| {
+            (
+              start_offset + offset,
+              if offset == 0 { symbol_width } else { 0.0 },
+            )
+          })
+          .collect();
+        data.items[index].shape_result = Some(Rc::new(ShapeResult::of_spaces(
           font.primary_font().cloned(),
           direction,
           start_offset..end_offset,
-          text[start_offset..end_offset]
-            .char_indices()
-            .map(|(offset, _)| {
-              (
-                start_offset + offset,
-                if offset == 0 { symbol_width } else { 0.0 },
-              )
-            }),
+          slots,
         )));
         index += 1;
 
         continue;
       }
 
-      while end_index < items.len() {
-        let item = &items[end_index];
+      while end_index < data.items.len() {
+        let item = &data.items[end_index];
 
         match item.item_type {
           InlineItemType::Text => {
@@ -530,7 +531,7 @@ impl<'c> InlineNode<'c> {
               || item.is_symbol_marker()
               || item.is_image_glyph()
               || should_break_shaping_before_text(item, start_item, &font)
-              || text[item.start_offset()..].starts_with(ZERO_WIDTH_NON_JOINER)
+              || data.text_content[item.start_offset()..].starts_with(ZERO_WIDTH_NON_JOINER)
             {
               break;
             }
@@ -548,29 +549,17 @@ impl<'c> InlineNode<'c> {
         end_index += 1;
       }
 
-      let shape = || match &data.segments {
-        Some(segments) => segments.shape_text(
+      let shape = || {
+        data.shape_item(
           &shaper,
+          start_item,
           &font,
-          direction,
-          start_offset,
-          end_offset,
-          start_item.index,
-        ),
-        None => {
-          let mut range = start_item.create_run_segmenter_range();
-
-          range.end = end_offset;
-          shaper.shape_pre_segmented(&font, direction, start_offset, end_offset, &range)
-        }
+          (start_offset, end_offset, start_offset),
+        )
       };
-      let mut shape_result = if let Some(image) =
-        image_glyph::shape(start_item, text, &font, start_offset, end_offset)
-      {
-        Rc::new(image)
-      } else if allow_shape_cache {
+      let mut shape_result = if !start_item.is_image_glyph() && allow_shape_cache {
         font.fallback_list.shape_cache.get_or_create(
-          text,
+          &data.text_content,
           start_offset,
           end_offset,
           direction,
@@ -590,15 +579,11 @@ impl<'c> InlineNode<'c> {
       }
 
       if end_offset == start_item.end_offset() {
-        items[index].shape_result = Some(shape_result);
+        data.items[index].shape_result = Some(shape_result);
         index += 1;
-
         continue;
       }
-
-      // Not a line break, so not split where safe to break: the parts must look unbroken. A
-      // ligature's glyph stays with the item holding its first character.
-      for item in &mut items[index..end_index] {
+      for item in &mut data.items[index..end_index] {
         if item.item_type == InlineItemType::Text && item.length() > 0 {
           let range = item.start_offset()..item.end_offset();
 
@@ -803,7 +788,7 @@ mod tests {
       })
       .collect();
 
-    (data.text_content, items)
+    (data.text_content.to_string(), items)
   }
 
   fn span(text: &str) -> Node {
@@ -1239,7 +1224,7 @@ mod tests {
     let items = &data.items;
     let types: Vec<_> = items.iter().map(|item| item.item_type).collect();
 
-    assert_eq!(data.text_content, "\u{2022}a");
+    assert_eq!(&*data.text_content, "\u{2022}a");
     assert_eq!(types, [OpenTag, Text, CloseTag, Text]);
     assert!(items[1].is_symbol_marker());
     assert!(!items[3].is_symbol_marker());
@@ -1254,7 +1239,7 @@ mod tests {
     let marker = item.marker().expect("marker");
     let data = InlineNode::new(marker).collect_inlines();
 
-    assert_eq!(data.text_content, "\u{2022}");
+    assert_eq!(&*data.text_content, "\u{2022}");
     assert!(data.items[0].is_symbol_marker());
   }
 
@@ -1275,7 +1260,7 @@ mod tests {
     fn append(&mut self, text: &str) {
       let start = self.data.text_content.len();
 
-      self.data.text_content.push_str(text);
+      self.data.text_content = format!("{}{text}", self.data.text_content).into();
       self.data.items.push(InlineItem::new(
         Text,
         start,
@@ -1287,7 +1272,7 @@ mod tests {
     fn append_control(&mut self, character: char) {
       let start = self.data.text_content.len();
 
-      self.data.text_content.push(character);
+      self.data.text_content = format!("{}{character}", self.data.text_content).into();
       self.data.items.push(InlineItem::new(
         BidiControl,
         start,
@@ -1447,7 +1432,7 @@ mod tests {
         .collect()
     };
 
-    assert_eq!(data.text_content, "\u{306F}orange\u{304C}text");
+    assert_eq!(&*data.text_content, "\u{306F}orange\u{304C}text");
     assert_eq!(ends(0, 16, 1), [3, 9, 12, 16]);
     assert_eq!(ends(0, 3, 1), [3]);
     assert_eq!(ends(4, 6, 1), [6]);

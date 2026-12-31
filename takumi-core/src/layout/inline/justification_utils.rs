@@ -146,7 +146,7 @@ pub(crate) fn apply_justification(
   }
 
   // Cut at `end_offset`, as `ShapeResult::apply_expansion` reads past it.
-  let text_content = line_info.items_data.text_content.as_str();
+  let text_content: &str = &line_info.items_data.text_content;
   let line_text = &text_content[..end_offset];
 
   if line_text.is_empty() {

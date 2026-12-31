@@ -104,6 +104,13 @@ impl DecorationInset {
 
   /// The inset of a run that holds the line-left end of its fragment when `left` and the
   /// line-right end when `right`.
+  pub(super) fn default_of(applied: &AppliedTextDecoration, left: bool, right: bool) -> Self {
+    match applied.inset {
+      SizedTextDecorationInset::Auto => Self::Auto { left, right },
+      _ => Self::None,
+    }
+  }
+
   pub(crate) fn for_run(self, left: bool, right: bool) -> Self {
     match self {
       Self::None => Self::None,
@@ -519,10 +526,12 @@ impl TextFragment<'_> {
       return Vec::new();
     }
 
+    let text = self.text();
+
     self
       .glyphs()
       .zip(self.clusters())
-      .filter(|(_, cluster)| glyph_skips_ink(self.items.text(), cluster.clone()))
+      .filter(|(_, cluster)| glyph_skips_ink(text.get(cluster.clone())))
       .filter_map(|(glyph, _)| {
         let ResolvedGlyph::Outline(outline) = self.resolved_glyph(glyph.id)?.as_ref() else {
           return None;
