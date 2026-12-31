@@ -1,3 +1,22 @@
+## takumi-paint@0.11.4
+
+### Frosted glass and backdrop filters render faster
+
+`filter: blur()` and `backdrop-filter` chains now run faster on both single-threaded and multi-threaded native renders. Upright elements produce byte-identical pixels, while a rotated `backdrop-filter` element samples what is behind it with a difference of at most 1 per channel.
+
+### Read text from each inline fragment
+
+A custom rendering backend reads the text of a run from `TextFragment::text()`, including generated ellipses and hyphens. The byte ranges from `clusters()` are relative to that string instead of the whole paragraph. The stable API in `takumi::prelude` is unchanged.
+
+### Migration
+
+`TextItem::text_range`, `FragmentItems::text()`, and `PaintedInline::text()` are gone.
+
+```diff
+-let text = &items.text()[run.text_range.clone()];
++let text = run.text();
+```
+
 ## takumi-paint@0.11.3
 
 ### Unknown style object names log a warning

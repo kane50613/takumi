@@ -1,3 +1,42 @@
+## @takumi-rs/wasm@2.26.4
+
+### Column flex layout includes table captions
+
+In a column flexbox, a table with `flex: 0 0 90px` and a 10px caption takes 100px in the main axis. The caption no longer takes space away from the grid.
+
+### Frosted glass and backdrop filters render faster
+
+`filter: blur()` and `backdrop-filter` chains now run faster on both single-threaded and multi-threaded native renders. Upright elements produce byte-identical pixels, while a rotated `backdrop-filter` element samples what is behind it with a difference of at most 1 per channel.
+
+### The image WebAssembly is a smaller download
+
+The image module takes about 10 KB less after gzip, with the same pixels and the same speed.
+
+### Text indents only once across block children
+
+Set `text-indent: 2em` on a container such as `<div style="text-indent: 2em">First<div>Middle</div>Last</div>`. The text after the block continues without a second first-line indent.
+
+### Full-width spaces can hang at a soft line break
+
+In a narrow block with `white-space: pre-wrap`, a full-width space in `ああ　ああ` can hang past the first line's edge. It stays visible without pushing the preceding characters onto a different line.
+
+### Relative offsets follow the containing block
+
+For a table with a definite height, `tbody { position: relative; top: 100% }` shifts the row group by that height without increasing the space the table takes. Percentage insets also use the containing block when inline markup splits a block into anonymous boxes.
+
+### Read text from each inline fragment
+
+A custom rendering backend reads the text of a run from `TextFragment::text()`, including generated ellipses and hyphens. The byte ranges from `clusters()` are relative to that string instead of the whole paragraph. The stable API in `takumi::prelude` is unchanged.
+
+### Migration
+
+`TextItem::text_range`, `FragmentItems::text()`, and `PaintedInline::text()` are gone.
+
+```diff
+-let text = &items.text()[run.text_range.clone()];
++let text = run.text();
+```
+
 ## @takumi-rs/wasm@2.26.3
 
 ### Lossless WebP encoding is faster

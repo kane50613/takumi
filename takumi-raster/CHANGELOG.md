@@ -1,3 +1,9 @@
+## takumi-raster@0.14.4
+
+### Frosted glass and backdrop filters render faster
+
+`filter: blur()` and `backdrop-filter` chains now run faster on both single-threaded and multi-threaded native renders. Upright elements produce byte-identical pixels, while a rotated `backdrop-filter` element samples what is behind it with a difference of at most 1 per channel.
+
 ## takumi-raster@0.14.3
 
 ### Non-sRGB gradients and linear color filters render faster
