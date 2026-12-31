@@ -15,6 +15,7 @@ use crate::{
     layout_style::{LayoutLength, LayoutStyle},
     length_utils::{AspectRatio, LengthResolver, ReplacedSizeMode, margins_for},
     min_max_sizes::{MinMaxSizes, SizeType},
+    table::TableLayoutAlgorithm,
     tree::{BoxId, LayoutTree},
   },
   layout_unit::LayoutUnit,
@@ -501,8 +502,13 @@ impl<'r> FlexLayoutAlgorithm<'_, 'r> {
 
       length_of(sizer.resolve_basis(tree, main_length.or_auto(&auto_length)))
     });
-    let base_border_size =
+    let mut base_border_size =
       sizer.resolve_basis(tree, auto_basis.as_ref().unwrap_or(&style.flex_basis));
+    // A definite table length sizes the grid. The flex item sizes the wrapper,
+    // which also contains the captions. Content-based measurements include them already.
+    if is_column && !sizer.reads_content && style.display.is_table() {
+      base_border_size += TableLayoutAlgorithm::caption_block_size(tree, child, &space);
+    }
     let base_size = base_border_size - main_border_padding;
     let is_basis_indefinite = sizer.reads_content;
     let auto_min_length = self.should_apply_auto_min_size(style).then(|| {

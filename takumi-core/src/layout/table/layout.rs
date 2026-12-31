@@ -16,7 +16,7 @@ use crate::{
     layout_style::{LayoutLength, LayoutStyle},
     logical_rect::{LogicalBoxStrut, LogicalSize},
     table::{
-      TableBreakTokenData,
+      ColumnConstraints, TableBreakTokenData,
       break_token_data::CaptionSizes,
       fragment::TableFragment,
       grid::{Grid, TablePart},
@@ -107,6 +107,36 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
     })
   }
 
+  /// Blink's `ComputeCaptionBlockSize`: the caption space a table wrapper adds
+  /// when a flex item's main size resolves to a definite length.
+  pub(crate) fn caption_block_size(
+    tree: &mut LayoutTree<'r>,
+    node: BoxId,
+    space: &ConstraintSpace,
+  ) -> LayoutUnit {
+    let input = FragmentationLayoutInput::default();
+    let Some(mut table) = TableLayoutAlgorithm::new(LayoutFrame::new(tree, node, space, &input))
+    else {
+      return LayoutUnit::ZERO;
+    };
+    if table
+      .structure
+      .children
+      .iter()
+      .all(|(_, part)| matches!(part, TableChild::Section(_)))
+    {
+      return LayoutUnit::ZERO;
+    }
+
+    let columns = table.column_constraints();
+    let undistributable =
+      columns.undistributable_space(table.inline_border_padding(), table.spacing.0);
+    let min_caption = table.min_caption_inline_size();
+    let inline_size = table.used_table_inline_size(&columns, undistributable, min_caption);
+
+    table.lay_out_captions(inline_size).1
+  }
+
   /// The algorithm for the table of `frame`, none for a box the tree gathered no table parts for.
   pub(crate) fn new(frame: LayoutFrame<'t, 'r>) -> Option<Self> {
     let structure = frame.tree.table_structure(frame.node)?;
@@ -156,11 +186,7 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
         sizes.percentage_inline == percentage_inline && sizes.percentage_block == percentage_block
       })
       .map_or_else(|| self.min_caption_inline_size(), |sizes| sizes.min_inline);
-    let table_inline_size = if self.frame.space.is_fixed_inline_size {
-      self.frame.space.inline_size()
-    } else {
-      self.table_inline_size(&columns, undistributable, min_caption)
-    };
+    let table_inline_size = self.used_table_inline_size(&columns, undistributable, min_caption);
 
     let BoxStrut {
       left,
@@ -203,11 +229,7 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
       if let Some(sizes) = previous.filter(|sizes| sizes.table_inline == table_inline_size) {
         (Vec::new(), sizes.block)
       } else {
-        let captions = self.lay_out_captions(table_inline_size);
-        let block = captions.iter().fold(LayoutUnit::ZERO, |total, caption| {
-          total + caption.result.size.block_size + caption.margins.top + caption.margins.bottom
-        });
-        (captions, block)
+        self.lay_out_captions(table_inline_size)
       };
     let (rows, minimal_grid_block_size, total_table_min_block_size) = self.compute_rows(
       inline_size_before_collapse - self.inline_border_padding(),
@@ -250,18 +272,38 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
     }
   }
 
-  /// Lays every caption out at the table's inline size, Blink's `ComputeCaptionFragments`.
-  fn lay_out_captions(&mut self, table_inline_size: LayoutUnit) -> Vec<CaptionResult> {
-    let structure = self.structure;
+  fn used_table_inline_size(
+    &self,
+    columns: &ColumnConstraints,
+    undistributable: LayoutUnit,
+    min_caption: LayoutUnit,
+  ) -> LayoutUnit {
+    if self.frame.space.is_fixed_inline_size {
+      self.frame.space.inline_size()
+    } else {
+      self.table_inline_size(columns, undistributable, min_caption)
+    }
+  }
 
-    structure
+  /// Lays every caption out at the table's inline size, Blink's `ComputeCaptionFragments`.
+  fn lay_out_captions(
+    &mut self,
+    table_inline_size: LayoutUnit,
+  ) -> (Vec<CaptionResult>, LayoutUnit) {
+    let structure = self.structure;
+    let captions: Vec<_> = structure
       .children
       .iter()
       .filter(|(_, child)| !matches!(child, TableChild::Section(_)))
       .map(|&(node, _)| {
         self.lay_out_caption(node, table_inline_size, ChildBreakToken::default(), None)
       })
-      .collect()
+      .collect();
+    let block_size = captions.iter().fold(LayoutUnit::ZERO, |total, caption| {
+      total + caption.result.size.block_size + caption.margins.top + caption.margins.bottom
+    });
+
+    (captions, block_size)
   }
 
   /// Blink's `LayoutCaption` for the caption `node` resumed at `token`, laid out where a page may

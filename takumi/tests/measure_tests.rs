@@ -3002,3 +3002,24 @@ fn text_indent_skips_anonymous_inline_runs_after_inflow_siblings() {
   assert_close(hanging[1].1, 0.0);
   assert_close(hanging[2].1, 40.0);
 }
+
+#[test]
+fn test_measure_column_flex_includes_table_captions_once() {
+  for sizing in ["height:90px", "flex:0 0 90px"] {
+    let html = format!(
+      r#"
+      <div style="display:flex;flex-direction:column;width:100px">
+        <table style="border-spacing:0;{sizing}">
+          <caption style="height:8px;margin:1px 0"></caption>
+          <tr><td style="height:1px;padding:0"></td></tr>
+        </table>
+      </div>
+    "#
+    );
+    let node = Node::from_html(&html, FromHtmlOptions::default()).unwrap();
+    let result = measure(node, create_test_viewport());
+
+    assert_close(result.height, 100.0);
+    assert!(has_descendant(&result, |child| child.height == 8.0));
+  }
+}
