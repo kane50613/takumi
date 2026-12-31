@@ -22,9 +22,50 @@ const LEVELS: usize = 256;
 /// The side of the squares with predictors, color factors and codes of their own.
 const BLOCK: usize = 32;
 
-/// Whether to look for the smallest file. WebAssembly takes one quick way instead, whose code is
-/// small too: differences from the row above, and runs.
+/// Whether to search all transforms, color caches and prefix-code groups. WebAssembly skips those
+/// to stay small and fast, keeping row-above prediction and hash-chain copies.
 const THOROUGH: bool = !cfg!(target_arch = "wasm32");
+
+/// Splits `bytes` into chunks of `chunk` bytes and runs `f(chunk_index, slice)` on each,
+/// using binary `join` when `parallel` is true and there is more than one chunk.
+/// Non-generic so `rayon::join` is instantiated only once across the module.
+#[inline(never)]
+pub(super) fn par_chunks_mut_bytes(
+  bytes: &mut [u8],
+  chunk: usize,
+  parallel: bool,
+  f: &(dyn Fn(usize, &mut [u8]) + Sync),
+) {
+  fn split(bytes: &mut [u8], base: usize, chunk: usize, f: &(dyn Fn(usize, &mut [u8]) + Sync)) {
+    let chunks = bytes.len().div_ceil(chunk);
+    if chunks <= 1 {
+      if !bytes.is_empty() {
+        f(base, bytes);
+      }
+      return;
+    }
+    let mid = chunks / 2;
+    let (left, right) = bytes.split_at_mut(mid * chunk);
+    join(
+      || split(left, base, chunk, f),
+      || split(right, base + mid, chunk, f),
+    );
+  }
+
+  if parallel && bytes.len() > chunk {
+    split(bytes, 0, chunk, f);
+  } else {
+    for (index, slice) in bytes.chunks_mut(chunk).enumerate() {
+      f(index, slice);
+    }
+  }
+}
+
+/// Runs `f(i)` for `0..count` in parallel using `par_chunks_mut_bytes` (no extra `join` instance).
+pub(super) fn par_index(count: usize, parallel: bool, f: &(dyn Fn(usize) + Sync)) {
+  let mut dummy = vec![0_u8; count];
+  par_chunks_mut_bytes(&mut dummy, 1, parallel, &|idx, _| f(idx));
+}
 
 /// The most pixels a file has across or down.
 pub const MAX_SIDE: u32 = 1 << 14;
@@ -141,12 +182,15 @@ impl<'a> Names<'a> {
     }
 
     let [plain, less_green, indices, residuals, less_green_residuals] = ways.map(|way| way.bits());
-    let predicts = residuals.min(less_green_residuals) < plain.min(less_green) * WORTH;
     let (best, way) = if less_green < plain {
       (less_green, Self::LessGreen)
     } else {
       (plain, Self::Plain)
     };
+    let copy_bits = copied.bits();
+    let res_total = residuals.min(less_green_residuals);
+    let res_lit = (res_total - copy_bits).max(0.0);
+    let predicts = res_total < best * WORTH;
 
     if let Some(palette) = palette {
       let mut colors = Bits::new(Vec::new());
@@ -159,10 +203,8 @@ impl<'a> Names<'a> {
     if predicts {
       // Nearby copies often survive prediction. Price the rest as extra literals.
       // When copies cost more than the literals, compare the actual token streams.
-      let copy_bits = copied.bits();
-      let residual = residuals.min(less_green_residuals) - copy_bits;
-      if residual > copy_bits
-        && residual * (exposed as f64) < (best - copy_bits) * literals.len() as f64
+      if res_lit > copy_bits
+        && res_lit * (exposed as f64) < (best - copy_bits) * literals.len() as f64
       {
         return None;
       }
@@ -171,9 +213,12 @@ impl<'a> Names<'a> {
   }
 
   /// The picture that `copies` holds, with these names.
-  fn apply(self, mut bits: Bits, pixels: &[Pixel], width: usize, copies: Tokens) -> Trial {
+  fn apply(self, mut bits: Bits, pixels: &[Pixel], width: usize, mut copies: Tokens) -> Trial {
     let tokens = match self {
-      Self::Plain => copies.renamed(pixels, width, |pixel| pixel),
+      Self::Plain => {
+        copies.cache(pixels, width, std::convert::identity);
+        copies
+      }
       Self::LessGreen => {
         bits.write(0b101, 3);
         copies.renamed(pixels, width, less_green)
@@ -206,7 +251,7 @@ impl Trial {
   fn new(bits: Bits, pixels: &[Pixel], width: usize) -> Self {
     let mut tokens = Tokens::new(pixels, width);
 
-    tokens.cache(pixels, width, |pixel| pixel);
+    tokens.cache(pixels, width, std::convert::identity);
     Self {
       bits,
       width,
@@ -233,13 +278,12 @@ impl Trial {
     } else {
       vec![[0, 2, 0, 255]]
     };
-    let mut pixels = pixels.to_vec();
     let stride = width.div_ceil(BLOCK);
 
     // A single-symbol code repeats the same predictor over the entire map.
     bits.write(1 | ((BLOCK.ilog2() - 2) << 3), 6);
     bits.picture(&modes, stride.min(modes.len()));
-    subtract_predictions(&mut pixels, width, &modes);
+    let mut pixels = subtract_predictions(pixels, width, &modes);
 
     if green_explains(&pixels) {
       subtract_green(&mut pixels, &mut bits);
@@ -334,9 +378,19 @@ pub(crate) fn alpha_stream(rgba: &[Pixel], width: usize) -> Vec<u8> {
   let mut bits = Bits::new(vec![1]);
   bits.write(0, 1);
   let mut tokens = Tokens::new(&pixels, width);
-  tokens.cache(&pixels, width, |pixel| pixel);
+  tokens.cache(&pixels, width, std::convert::identity);
   tokens.write(&mut bits, width, true);
   bits.finish()
+}
+
+#[cfg(feature = "rayon")]
+pub(super) fn is_parallel() -> bool {
+  rayon::current_num_threads() > 1
+}
+
+#[cfg(not(feature = "rayon"))]
+pub(super) fn is_parallel() -> bool {
+  false
 }
 
 #[cfg(test)]

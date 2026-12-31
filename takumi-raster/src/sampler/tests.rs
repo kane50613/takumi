@@ -407,3 +407,206 @@ fn a_tiled_image_moved_by_whole_pixels_shades_as_sampled() {
     }
   }
 }
+
+#[test]
+fn read_reflected_matches_image_shader_upright_and_rotated() {
+  use super::read_reflected;
+  use crate::{Placement, style::Angle};
+
+  let canvas_w = 40u32;
+  let canvas_h = 30u32;
+  let mut canvas = Pixmap::new(Size::new(canvas_w, canvas_h)).unwrap();
+  for (i, pixel) in canvas.pixels_mut().iter_mut().enumerate() {
+    let x = (i as u32) % canvas_w;
+    let y = (i as u32) / canvas_w;
+    *pixel = [
+      ((x * 9 + y * 3) & 255) as u8,
+      ((x * 5 + y * 11) & 255) as u8,
+      ((x * 13 + y * 7) & 255) as u8,
+      255,
+    ];
+  }
+  let crop = Placement {
+    left: 6,
+    top: 4,
+    width: 24,
+    height: 18,
+  };
+  let mut cropped = Pixmap::new(Size::new(crop.width, crop.height)).unwrap();
+  for y in 0..crop.height as usize {
+    let src_row = &canvas.as_ref().pixels()
+      [(crop.top as usize + y) * canvas_w as usize + crop.left as usize..][..crop.width as usize];
+    cropped.pixels_mut()[y * crop.width as usize..][..crop.width as usize].copy_from_slice(src_row);
+  }
+  let dst_size = Size::new(36, 28);
+
+  // Upright offsets: must be byte-identical to ImageShader.
+  for (tx, ty) in [(0.0, 0.0), (5.0, -7.0), (-11.0, 9.0)] {
+    let to_pixels = Affine::translation(tx, ty);
+    let actual = read_reflected(canvas.as_ref(), crop, to_pixels, dst_size).unwrap();
+    let shader = ImageShader::new(
+      cropped.as_ref(),
+      to_pixels,
+      None,
+      SpreadMethod::Reflect,
+      ImageFilter::Linear,
+      1.0,
+    )
+    .unwrap();
+    let mut expected = Pixmap::new(dst_size).unwrap();
+    for (y, row) in expected
+      .pixels_mut()
+      .chunks_exact_mut(dst_size.width as usize)
+      .enumerate()
+    {
+      shader.shade_row(0, y as i32, row);
+    }
+    assert_eq!(actual.pixels(), expected.pixels(), "upright ({tx}, {ty})");
+  }
+
+  // Rotated transforms: each channel within 1/255 of ImageShader.
+  for deg in [5.0f32, 37.0, -23.0] {
+    let to_pixels = Affine::translation(18.0, 14.0)
+      * Affine::rotation(Angle::new(deg))
+      * Affine::translation(-12.0, -9.0);
+    let actual = read_reflected(canvas.as_ref(), crop, to_pixels, dst_size).unwrap();
+    let shader = ImageShader::new(
+      cropped.as_ref(),
+      to_pixels,
+      None,
+      SpreadMethod::Reflect,
+      ImageFilter::Linear,
+      1.0,
+    )
+    .unwrap();
+    let mut expected = Pixmap::new(dst_size).unwrap();
+    for (y, row) in expected
+      .pixels_mut()
+      .chunks_exact_mut(dst_size.width as usize)
+      .enumerate()
+    {
+      shader.shade_row(0, y as i32, row);
+    }
+    let max_diff = actual
+      .data()
+      .iter()
+      .zip(expected.data())
+      .map(|(&a, &b)| a.abs_diff(b))
+      .max()
+      .unwrap_or(0);
+    assert!(max_diff <= 1, "rot {deg} deg max_diff={max_diff}");
+  }
+
+  // Huge translation past fixed-point range still succeeds via ImageShader fallback.
+  let huge = Affine::translation(1e8, -1e8) * Affine::rotation(Angle::new(12.0));
+  assert!(read_reflected(canvas.as_ref(), crop, huge, Size::new(4, 4)).is_some());
+}
+
+#[cfg(feature = "rayon")]
+#[test]
+fn paint_transformed_into_empty_matches_image_shader() {
+  use super::paint_transformed_into_empty;
+  use crate::Placement;
+  use crate::source_over::scale_premultiplied_pixel;
+  use takumi_core::style::Angle;
+
+  let src_size = Size::new(200, 180);
+  let mut src = Pixmap::new(src_size).unwrap();
+  for y in 0..src_size.height {
+    for x in 0..src_size.width {
+      let i = (y * src_size.width + x) as usize;
+      src.pixels_mut()[i] = [
+        ((x * 5 + y * 3) & 255) as u8,
+        ((x * 11 + y * 7) & 255) as u8,
+        ((x * 13 + y * 17) & 255) as u8,
+        255,
+      ];
+    }
+  }
+
+  let dst_size = Size::new(220, 200);
+  let mask_placement = Placement {
+    left: 10,
+    top: 10,
+    width: 190,
+    height: 180,
+  };
+  let mut mask_alpha = vec![0u8; (mask_placement.width * mask_placement.height) as usize];
+  for y in 0..mask_placement.height {
+    for x in 0..mask_placement.width {
+      let i = (y * mask_placement.width + x) as usize;
+      mask_alpha[i] = if x < 4 || x >= mask_placement.width - 4 {
+        0
+      } else if x < 8 || y < 4 {
+        128
+      } else {
+        255
+      };
+    }
+  }
+
+  for deg in [5.0f32, 37.0] {
+    let to_dst = Affine::translation(110.0, 100.0)
+      * Affine::rotation(Angle::new(deg))
+      * Affine::translation(-100.0, -90.0);
+    let inverse = to_dst.skia_invert().unwrap();
+    let mut actual = Pixmap::new(dst_size).unwrap();
+    assert!(paint_transformed_into_empty(
+      &mut actual.as_mut(),
+      src.as_ref(),
+      inverse,
+      mask_placement,
+      &mask_alpha,
+    ));
+
+    let shader = ImageShader::new(
+      src.as_ref(),
+      to_dst,
+      None,
+      SpreadMethod::Pad,
+      ImageFilter::Linear,
+      1.0,
+    )
+    .unwrap();
+    let mut expected = Pixmap::new(dst_size).unwrap();
+    let mut row_buf = vec![[0u8; 4]; mask_placement.width as usize];
+    for y in 0..mask_placement.height {
+      let dy = mask_placement.top + y as i32;
+      shader.shade_row(mask_placement.left, dy, &mut row_buf);
+      let dst_row = &mut expected.pixels_mut()
+        [dy as usize * dst_size.width as usize + mask_placement.left as usize..]
+        [..mask_placement.width as usize];
+      let alphas =
+        &mask_alpha[y as usize * mask_placement.width as usize..][..mask_placement.width as usize];
+      for ((dst_px, &src_px), &cov) in dst_row.iter_mut().zip(&row_buf).zip(alphas) {
+        if cov != 0 {
+          *dst_px = scale_premultiplied_pixel(src_px, cov);
+        }
+      }
+    }
+
+    let max_diff = actual
+      .data()
+      .iter()
+      .zip(expected.data())
+      .map(|(&a, &b)| a.abs_diff(b))
+      .max()
+      .unwrap_or(0);
+    assert!(max_diff <= 1, "deg={deg} max_diff={max_diff}");
+  }
+
+  let mut dst = Pixmap::new(Size::new(16, 16)).unwrap();
+  let huge = Affine::translation(1e9, -1e9);
+  assert!(!paint_transformed_into_empty(
+    &mut dst.as_mut(),
+    src.as_ref(),
+    huge,
+    Placement {
+      left: 0,
+      top: 0,
+      width: 16,
+      height: 16,
+    },
+    &vec![255; 256],
+  ));
+}

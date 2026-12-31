@@ -10,9 +10,7 @@ use crate::{
     alignment::Alignment,
     constraint_space::{CacheSlot, ConstraintSpace},
     frame::LayoutFrame,
-    inline::{
-      FragmentItems, inline_layout_algorithm::InlineLayoutAlgorithm, inline_node::InlineNode,
-    },
+    inline::{FragmentItems, inline_layout_algorithm::PlacedLine},
     layout_result::{CellLine, CellPlacement, FragmentContent, LayoutResult, PlacedChild},
     logical_rect::{LogicalBoxStrut, LogicalSize},
     table::{
@@ -531,23 +529,22 @@ fn place_line(
     height - measure.block_size,
     measure.first_baseline,
   );
-  let line = InlineLayoutAlgorithm::measured_cell(
-    InlineNode::new(block),
-    &data,
-    width,
-    style.direction,
-    shift,
-  )?;
-  let mut layout = ComputedLayout::new(
-    Point::default(),
-    Size::new(size.inline_size.to_float(), 0.),
-    style.border,
-    padding.map(LayoutUnit::to_float),
-  );
+  data.items.plain()?;
+  let measured = data.line.get()?;
+  let (line_width, line_offset) =
+    measured.aligned_offset(block, data.base_direction, style.direction, width)?;
   let items = (frame.space.cache_slot == CacheSlot::Layout && block.has_own_inline_content())
-    .then(|| FragmentItems::from_lines(&data, &[line], block, layout));
-  layout.size.height = height.to_float();
-  let items = items.map(|items| Rc::new(items.in_content_box_of(layout)));
+    .then(|| {
+      let layout = ComputedLayout::new(
+        Point::default(),
+        Size::new(size.inline_size.to_float(), height.to_float()),
+        style.border,
+        padding.map(LayoutUnit::to_float),
+      );
+      let line = PlacedLine::of_measured(&data, measured, (line_offset, shift, line_width));
+      FragmentItems::of_single_line(&data, line, block, layout).map(Rc::new)
+    })
+    .flatten();
   Some((
     items,
     CellMeasure {
