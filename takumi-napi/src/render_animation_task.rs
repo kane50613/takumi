@@ -12,7 +12,6 @@ use takumi_core::{Fonts, diagnostics::Warnings};
 use crate::{
   NodeSource, deserialize_with_tracing, map_error,
   renderer::{AnimationScene, RendererState},
-  warning::Work,
 };
 
 /// An animation's scenes and what they lay out with, read on the JS thread.
@@ -80,17 +79,8 @@ impl AnimationInput {
   }
 }
 
-pub struct RenderAnimationTask(pub(crate) AnimationInput);
-
-impl Work for RenderAnimationTask {
-  type Output = Vec<u8>;
-  type JsValue = Buffer;
-
-  fn compute(&mut self) -> Result<Self::Output> {
-    self.0.scenes()?.encode().map_err(map_error)
-  }
-
-  fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
-    Ok(output.into())
-  }
+work_task! {
+  RenderAnimationTask(AnimationInput) -> Vec<u8> => Buffer;
+  compute(this) { this.0.scenes()?.encode().map_err(map_error) }
+  resolve(_env, output) { Ok(output.into()) }
 }

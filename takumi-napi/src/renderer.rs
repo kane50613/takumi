@@ -12,18 +12,13 @@ use takumi_bindings_common::{
 use takumi_core::{Cache, diagnostics::Warnings};
 
 use crate::{
-  JsBytes, NodeSource, deserialize_with_tracing,
-  load_font_file_task::LoadFontFileTask,
-  load_font_task::LoadFontTask,
-  map_error,
-  measure_task::MeasureTask,
+  JsBytes, NodeSource, deserialize_with_tracing, map_error,
   needs_task::{AnimationNeedsTask, NeedsTask},
   pdf_task::{PdfJob, PdfLayoutTask, PdfMeasureTask, PdfNeedsTask, PdfRenderTask},
   read_font, read_options,
   render_animation_task::{AnimationInput, RenderAnimationTask},
   render_job::RenderJob,
-  render_task::RenderTask,
-  svg_render_task::SvgRenderTask,
+  tasks::{LoadFontFileTask, LoadFontTask, MeasureTask, RenderTask, SvgRenderTask},
   warning::Reported,
 };
 
