@@ -4,7 +4,7 @@
 
 mod builder;
 
-pub(super) use builder::line_span_fragments;
+pub(crate) use builder::InlineContent;
 
 #[cfg(feature = "paint-tree")]
 use std::cell::OnceCell;
@@ -24,7 +24,7 @@ use super::{
   background::{InlineBackgroundFragment, SpanFragment, resolve_span_fragments},
   decorations::DecorationPlacement,
   outline::{InlineOutlineRect, OutlineOrder},
-  runs::{MeasuredInlineRun, PositionedGlyph, TextFace, slice_text_at_char_boundaries},
+  runs::{MeasuredInlineRun, PositionedGlyph, TextFace},
   text_fit::LineScaleState,
 };
 #[cfg(feature = "fragmentation")]
@@ -53,11 +53,7 @@ use crate::{
 pub struct FragmentItems {
   /// The content box it laid out in.
   pub(crate) content_box: ContentBox,
-  /// The text layout shaped, then the ellipses and hyphens it generated.
-  pub(crate) text: String,
-  /// Where the generated text starts in `text`.
-  #[cfg(feature = "paint-tree")]
-  pub(crate) generated_text_start: usize,
+  text: Rc<str>,
   /// Each line box's top and bottom, below the content box's top.
   line_boxes: SmallVec<[(f32, f32); 1]>,
   /// What its ink covers.
@@ -197,15 +193,13 @@ pub struct TextItem {
   pub baseline: f32,
   /// Horizontal advance before text fitting.
   pub advance: f32,
-  /// Source bytes in the block's text.
-  pub text_range: Range<usize>,
+  text_end: usize,
+  generated: Option<Rc<str>>,
   /// The shaping result it reads its glyphs from, and which of them are its.
   shape_result: Rc<ShapeResult>,
   span: FontSpan,
   /// Where the shaping result starts on the line.
   shape_origin: f32,
-  /// Where the text the shaping result counts its characters in starts in the block's text.
-  text_start: usize,
   pub(crate) line_scale: LineScaleState,
   pub(crate) decoration_placement: DecorationPlacement,
   pub(crate) line_box: (f32, f32),
@@ -233,15 +227,19 @@ impl TextItem {
       })
   }
 
-  /// Source bytes of each glyph in visual order.
+  fn text_in<'a>(&'a self, items: &'a FragmentItems) -> &'a str {
+    &self.generated.as_deref().unwrap_or(&items.text)[self.span.character as usize..self.text_end]
+  }
+
+  /// Byte range of each glyph in the run text, in visual order.
   pub fn clusters(&self) -> impl ExactSizeIterator<Item = Range<usize>> {
-    let text_start = self.text_start;
-    let end = self.text_range.end;
+    let base = self.span.character as usize;
+    let end = self.text_end - base;
     let is_rtl = self.shape_result.is_rtl();
     let starts = self
       .shape_result
       .span_glyphs(&self.span)
-      .map(move |glyph| text_start + glyph.character as usize);
+      .map(move |glyph| (glyph.character as usize).saturating_sub(base).min(end));
     let mut after = starts.clone();
     let mut cluster = end..end;
 
@@ -249,13 +247,13 @@ impl TextItem {
     starts.map(move |start| {
       after.next();
       if start != cluster.start {
-        let end = if is_rtl {
+        let next_end = if is_rtl {
           cluster.start
         } else {
           after.clone().find(|next| *next != start).unwrap_or(end)
         };
 
-        cluster = start..end;
+        cluster = start..next_end;
       }
 
       cluster.clone()
@@ -276,7 +274,7 @@ pub struct TextFragment<'a> {
   pub style: SizedFontStyle<'a>,
   pub(crate) block: BoxRef<'a>,
   item: &'a TextItem,
-  pub(crate) items: &'a FragmentItems,
+  items: &'a FragmentItems,
   resolved: Ref<'a, GlyphTable>,
   pub(crate) paint_offset: Point<f32>,
   #[cfg(feature = "paint-tree")]
@@ -290,10 +288,21 @@ impl Deref for TextFragment<'_> {
   }
 }
 
-impl TextFragment<'_> {
+impl<'a> TextFragment<'a> {
   /// The text node, absent for an ellipsis.
-  pub fn text_node(&self) -> Option<BoxRef<'_>> {
+  pub fn text_node(&self) -> Option<BoxRef<'a>> {
     self.has_text_owner.then_some(self.node)
+  }
+
+  /// The text this run draws.
+  pub fn text(&self) -> &'a str {
+    self.item.text_in(self.items)
+  }
+
+  /// Whether layout generated this run's text, such as an ellipsis or a soft hyphen.
+  #[cfg(feature = "paint-tree")]
+  pub(crate) fn is_generated(&self) -> bool {
+    self.item.generated.is_some()
   }
 
   /// The glyph outline or bitmap resolved during layout.
@@ -312,7 +321,6 @@ impl FragmentItems {
 
   /// Frees the room its lists grew past their items, since a node keeps them for the render.
   fn shrink_to_fit(&mut self) {
-    self.text.shrink_to_fit();
     self.line_boxes.shrink_to_fit();
     self.text_items.shrink_to_fit();
     self.layered_runs.shrink_to_fit();
@@ -358,17 +366,14 @@ impl FragmentItems {
   /// The characters shaped to `.notdef`, which no available font can draw.
   pub fn uncovered_characters(&self) -> impl Iterator<Item = char> + '_ {
     self.text_items.iter().flat_map(|item| {
+      let text = item.text_in(self);
+
       item
         .glyphs()
         .zip(item.clusters())
         .filter(|(glyph, _)| glyph.id == 0)
-        .flat_map(|(_, cluster)| self.text.get(cluster).unwrap_or_default().chars())
+        .flat_map(move |(_, cluster)| text.get(cluster).unwrap_or_default().chars())
     })
-  }
-
-  /// The text layout shaped.
-  pub fn text(&self) -> &str {
-    &self.text
   }
 
   /// Each line box's top and bottom, below the content box's top.
@@ -433,7 +438,7 @@ impl FragmentItems {
 
     for item in &self.text_items {
       let face = &item.face;
-      let text = slice_text_at_char_boundaries(&self.text, item.text_range.clone());
+      let text = item.text_in(self);
 
       if text.is_empty() {
         continue;
@@ -675,5 +680,88 @@ mod tests {
         .all(|item| Rc::ptr_eq(face, &item.face))
     );
     assert!(items.text_items.len() > 41);
+  }
+
+  #[test]
+  fn generated_ellipsis_and_hyphen_runs_hand_out_their_own_text() {
+    let ellipsis_block = render_tree(
+      [Node::text("Hello world long text")],
+      ".container { width: 65px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }",
+    );
+    let ellipsis_results =
+      LayoutResults::compute_document(&ellipsis_block, Size::all(AvailableSpace::MaxContent));
+    let ellipsis_items = ellipsis_results.fragment_items(BoxId::ROOT, 0).unwrap();
+    let ellipsis_run = ellipsis_items
+      .runs(ellipsis_block.root(), Point::ZERO)
+      .find(|run| run.text_node().is_none())
+      .expect("generated ellipsis run");
+    let ellipsis_clusters: Vec<_> = ellipsis_run.clusters().collect();
+
+    assert_eq!(ellipsis_run.text(), "\u{2026}");
+    assert_eq!(ellipsis_clusters.len(), 1);
+    assert_eq!(ellipsis_clusters[0], 0.."\u{2026}".len());
+    assert_eq!(
+      &ellipsis_run.text()[ellipsis_clusters[0].clone()],
+      "\u{2026}"
+    );
+
+    let hyphen_block = render_tree(
+      [Node::text("ab\u{ad}cdef")],
+      ".container { width: 18px; hyphenate-character: '-' }",
+    );
+    let hyphen_results =
+      LayoutResults::compute_document(&hyphen_block, Size::all(AvailableSpace::MaxContent));
+    let hyphen_items = hyphen_results.fragment_items(BoxId::ROOT, 0).unwrap();
+    let hyphen_run = hyphen_items
+      .runs(hyphen_block.root(), Point::ZERO)
+      .find(|run| run.text() == "-")
+      .expect("generated hyphen run");
+    let hyphen_clusters: Vec<_> = hyphen_run.clusters().collect();
+
+    assert_eq!(hyphen_clusters.len(), 1);
+    assert_eq!(hyphen_clusters[0], 0..1);
+    assert_eq!(&hyphen_run.text()[hyphen_clusters[0].clone()], "-");
+  }
+
+  #[test]
+  fn decoration_inset_applies_to_text_without_an_open_tag() {
+    let width_for = |display_contents: bool, inset_px: u32| {
+      let extra = if display_contents {
+        "display: contents;"
+      } else {
+        ""
+      };
+      let css = format!(
+        ".u {{ {extra} text-decoration-line: underline; text-decoration-inset: {inset_px}px }}"
+      );
+      let block = render_tree(
+        [Node::container([Node::text("hello")]).with_class_name("u")],
+        &css,
+      );
+      let results = LayoutResults::compute_document(&block, Size::all(AvailableSpace::MaxContent));
+      let layout = results.fragment_layout(BoxId::ROOT, 0).unwrap();
+      let items = results.fragment_items(BoxId::ROOT, 0).unwrap();
+      let root = block.root();
+      let run = items.runs(root, Point::ZERO).next().unwrap();
+      let cache = root.context.resources.cache();
+
+      run
+        .decorations(
+          cache,
+          layout,
+          crate::style::Affine::IDENTITY,
+          crate::style::Affine::IDENTITY,
+        )
+        .first()
+        .expect("underline")
+        .width
+    };
+
+    let full = width_for(true, 0);
+    let with_tag = width_for(false, 6);
+    let without_tag = width_for(true, 6);
+
+    assert!((full - without_tag - 12.0).abs() < 0.01);
+    assert!((with_tag - without_tag).abs() < 0.01);
   }
 }

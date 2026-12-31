@@ -282,6 +282,7 @@ pub struct AppliedTextDecorations(Option<Arc<Innermost>>);
 /// The innermost decoration, and the ones around it, which the boxes around share.
 #[derive(Debug)]
 struct Innermost {
+  has_custom_inset: bool,
   outer: AppliedTextDecorations,
   own: AppliedTextDecoration,
   /// All of them as one list, made for the first box that paints them.
@@ -298,6 +299,8 @@ impl AppliedTextDecorations {
   /// These decorations with `own` inside them.
   fn with(self, own: AppliedTextDecoration) -> Self {
     Self(Some(Arc::new(Innermost {
+      has_custom_inset: self.has_custom_inset()
+        || (matches!(own.inset, SizedTextDecorationInset::Edges(..)) && !own.inset.is_zero()),
       outer: self,
       own,
       list: OnceLock::new(),
@@ -338,6 +341,11 @@ impl AppliedTextDecorations {
     };
 
     inherited.with(own)
+  }
+
+  /// Whether any decoration needs run widths, without flattening the inherited chain.
+  pub(crate) fn has_custom_inset(&self) -> bool {
+    self.0.as_ref().is_some_and(|inner| inner.has_custom_inset)
   }
 
   /// The decorations, outermost first.
@@ -555,6 +563,23 @@ mod tests {
       outer
         .zip(parent.0.as_ref())
         .is_some_and(|(a, b)| Arc::ptr_eq(a, b))
+    );
+    assert!(!child.has_custom_inset());
+    let edge = SizedInsetLength {
+      fixed: 1.0,
+      fraction: 0.0,
+    };
+    let custom = child
+      .clone()
+      .with(AppliedTextDecoration {
+        inset: SizedTextDecorationInset::Edges(edge, edge),
+        ..own
+      })
+      .with(own);
+    assert!(custom.has_custom_inset());
+    assert!(
+      successors(custom.0.as_ref(), |inner| inner.outer.0.as_ref())
+        .all(|inner| inner.list.get().is_none())
     );
     assert_eq!(child.as_slice(), [own; 3]);
   }

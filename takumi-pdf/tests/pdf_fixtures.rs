@@ -8486,3 +8486,90 @@ fn an_emoji_whose_picture_is_damaged_is_uncovered() {
     Err(PdfError::UncoveredCharacters(named)) if named.contains("U+1F600")
   ));
 }
+
+fn render_generated_text_pdfa(name: &str, title: &str, doc: &str, page: PageOptions) -> Vec<u8> {
+  let fonts = latin_font();
+  let pdf = run_pdf_fixture_with(name, &fonts, |fonts| {
+    PdfOptions::builder()
+      .document(
+        RenderOptions::builder()
+          .node(parse(doc))
+          .lang(language("en"))
+          .fonts(fonts)
+          .build(),
+      )
+      .page(page)
+      .standard(PdfStandard::A2u)
+      .tagged(Tagging::Ua1)
+      .metadata(titled(title, midnight(2026, 8, 7)))
+      .build()
+  });
+  let pdf_a4 = render_pinned(
+    PdfOptions::builder()
+      .document(
+        RenderOptions::builder()
+          .node(parse(doc))
+          .lang(language("en"))
+          .fonts(&fonts)
+          .build(),
+      )
+      .page(page)
+      .standard(PdfStandard::A4)
+      .tagged(Tagging::Ua2)
+      .metadata(titled(title, midnight(2026, 8, 7)))
+      .build(),
+  );
+
+  assert!(pdf_a4.starts_with(b"%PDF-"));
+  pdf
+}
+
+#[test]
+fn generated_ellipsis_conforms_to_tagged_pdfa_2u() {
+  let pdf = render_generated_text_pdfa(
+    "text-ellipsis-pdfa-2u",
+    "Ellipsis",
+    r#"<main><h1 style="font-size:12px;margin:0">Ellipsis</h1><p style="width:65px;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Hello world long text</p></main>"#,
+    sheet(160.0, 96.0, 12.0),
+  );
+
+  assert!(inflated_text(&pdf).contains("<2026>"));
+}
+
+#[test]
+fn generated_line_clamp_ellipsis_conforms_to_tagged_pdfa_2u() {
+  let pdf = render_generated_text_pdfa(
+    "text-line-clamp-pdfa-2u",
+    "Line clamp",
+    r#"<main><h1 style="font-size:12px;margin:0">Line clamp</h1><p style="width:90px;margin:0;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden">Alpha beta gamma delta epsilon zeta eta</p></main>"#,
+    sheet(160.0, 112.0, 12.0),
+  );
+
+  assert!(inflated_text(&pdf).contains("<2026>"));
+}
+
+#[test]
+fn generated_soft_hyphen_conforms_to_tagged_pdfa_2u() {
+  let pdf = render_generated_text_pdfa(
+    "text-soft-hyphen-pdfa-2u",
+    "Soft hyphen",
+    "<main><h1 style='font-size:12px;margin:0'>Soft hyphen</h1><p style='width:55px;margin:0'>super\u{00ad}cali\u{00ad}fragilistic</p></main>",
+    sheet(160.0, 128.0, 12.0),
+  );
+  let haystack = inflated_text(&pdf);
+
+  assert!(haystack.contains("<2010>") || haystack.contains("<002D>"));
+}
+
+#[test]
+fn generated_hyphens_auto_conforms_to_tagged_pdfa_2u() {
+  let pdf = render_generated_text_pdfa(
+    "text-hyphens-auto-pdfa-2u",
+    "Hyphens auto",
+    "<main><h1 style='font-size:12px;margin:0'>Hyphens auto</h1><p lang='en' style='width:60px;margin:0;hyphens:auto'>extra\u{00ad}ordi\u{00ad}nary</p></main>",
+    sheet(160.0, 128.0, 12.0),
+  );
+  let haystack = inflated_text(&pdf);
+
+  assert!(haystack.contains("<2010>") || haystack.contains("<002D>"));
+}
