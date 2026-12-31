@@ -307,24 +307,22 @@ impl PageSelection {
   fn merge_ranges(ranges: &[PageRange]) -> Vec<(usize, usize)> {
     let mut ranges: Vec<_> = ranges
       .iter()
-      .map(|range| (range.from.unwrap_or(1), range.to.unwrap_or(usize::MAX)))
+      .map(|r| (r.from.unwrap_or(1), r.to.unwrap_or(usize::MAX)))
       .collect();
     ranges.sort_unstable();
-
-    let mut merged = 0;
-    for index in 0..ranges.len() {
-      let (from, to) = ranges[index];
-      if merged > 0 && from <= ranges[merged - 1].1.saturating_add(1) {
-        ranges[merged - 1].1 = ranges[merged - 1].1.max(to);
+    let mut merged: Vec<(usize, usize)> = Vec::new();
+    for (from, to) in ranges {
+      if let Some(last) = merged
+        .last_mut()
+        .filter(|(_, end)| from <= end.saturating_add(1))
+      {
+        last.1 = last.1.max(to);
       } else {
-        ranges[merged] = (from, to);
-        merged += 1;
+        merged.push((from, to));
       }
     }
-
-    ranges.truncate(merged);
-    ranges.reverse();
-    ranges
+    merged.reverse();
+    merged
   }
 
   /// Resolves the ranges against the page count. Ranges that keep no page are an
@@ -602,7 +600,7 @@ pub struct Attachment {
   #[serde(default, deserialize_with = "null_default")]
   pub relationship: AttachmentRelationship,
   /// Modification date; falls back to [`PdfMetadata::creation_date`].
-  #[serde(default, deserialize_with = "modification_date")]
+  #[serde(default, deserialize_with = "date::<false, _>")]
   pub modification_date: Option<PdfDate>,
 }
 
@@ -654,7 +652,7 @@ pub struct PdfMetadata {
   pub creator: Option<String>,
   /// The document creation date. PDF/A output requires one when metadata is set,
   /// or a language on tagged output. Supplying it keeps output deterministic.
-  #[serde(default, deserialize_with = "creation_date")]
+  #[serde(default, deserialize_with = "date::<true, _>")]
   pub creation_date: Option<PdfDate>,
   /// Custom XMP schemas written into the packet, for metadata the renderer
   /// knows nothing about, e.g. the `fx:` properties a Factur-X invoice needs.
@@ -746,9 +744,9 @@ impl PdfMetadata {
       .into_iter()
       .map(XmpSchema::validate)
       .collect::<Result<_, _>>()?;
-    self.title = self.title.filter(|v| !v.is_empty());
-    self.description = self.description.filter(|v| !v.is_empty());
-    self.creator = self.creator.filter(|v| !v.is_empty());
+    for field in [&mut self.title, &mut self.description, &mut self.creator] {
+      *field = field.take().filter(|v| !v.is_empty());
+    }
     Ok(self)
   }
 }
@@ -764,15 +762,14 @@ fn null_default<'de, D: Deserializer<'de>, T: Deserialize<'de> + Default>(
   Ok(Option::<T>::deserialize(input)?.unwrap_or_default())
 }
 
-fn creation_date<'de, D: Deserializer<'de>>(input: D) -> Result<Option<PdfDate>, D::Error> {
-  date(input, "creationDate")
-}
-
-fn modification_date<'de, D: Deserializer<'de>>(input: D) -> Result<Option<PdfDate>, D::Error> {
-  date(input, "modificationDate")
-}
-
-fn date<'de, D: Deserializer<'de>>(input: D, name: &str) -> Result<Option<PdfDate>, D::Error> {
+fn date<'de, const CREATION: bool, D: Deserializer<'de>>(
+  input: D,
+) -> Result<Option<PdfDate>, D::Error> {
+  let name = if CREATION {
+    "creationDate"
+  } else {
+    "modificationDate"
+  };
   Option::<String>::deserialize(input)?
     .map(|value| {
       PdfDate::parse(&value).ok_or_else(|| {

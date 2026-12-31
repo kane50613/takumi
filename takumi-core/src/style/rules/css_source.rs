@@ -6,7 +6,7 @@ use std::{
   fmt::{self, Write},
 };
 
-use cssparser::{ParseError, Parser};
+use cssparser::{ParseError, Parser, Token};
 use selectors::parser::ParseRelative;
 use serde::{
   Deserialize, Deserializer,
@@ -253,40 +253,31 @@ impl CssSource {
 }
 
 impl RuleKind {
+  const TABLE: [(Self, &'static str, &'static str, &'static str); 6] = [
+    (Self::Style, "selector", "selector", ""),
+    (
+      Self::Keyframes,
+      "keyframes",
+      "@keyframes name",
+      "@keyframes ",
+    ),
+    (Self::KeyframeStep, "offset", "keyframe offset", ""),
+    (Self::Media, "media", "@media", "@media "),
+    (Self::Supports, "supports", "@supports", "@supports "),
+    (Self::Layer, "layer", "@layer", "@layer "),
+  ];
+
   /// The kind of rule whose prelude an object holds under `key`.
   fn from_key(key: &str) -> Option<Self> {
-    Some(match key {
-      "selector" => Self::Style,
-      "keyframes" => Self::Keyframes,
-      "offset" => Self::KeyframeStep,
-      "media" => Self::Media,
-      "supports" => Self::Supports,
-      "layer" => Self::Layer,
-      _ => return None,
-    })
+    Self::TABLE.iter().find(|row| row.1 == key).map(|row| row.0)
   }
 
-  /// What an error calls the prelude.
-  fn prelude_name(self) -> &'static str {
-    match self {
-      Self::Style => "selector",
-      Self::Keyframes => "@keyframes name",
-      Self::KeyframeStep => "keyframe offset",
-      Self::Media => "@media",
-      Self::Supports => "@supports",
-      Self::Layer => "@layer",
-    }
-  }
-
-  /// What stands before the prelude.
-  fn at_keyword(self) -> &'static str {
-    match self {
-      Self::Style | Self::KeyframeStep => "",
-      Self::Keyframes => "@keyframes ",
-      Self::Media => "@media ",
-      Self::Supports => "@supports ",
-      Self::Layer => "@layer ",
-    }
+  /// What an error calls the prelude and what stands before it.
+  fn info(self) -> (&'static str, &'static str) {
+    Self::TABLE
+      .iter()
+      .find(|row| row.0 == self)
+      .map_or(("", ""), |row| (row.2, row.3))
   }
 
   fn parse_prelude(self, input: &mut Parser<'_>) -> Result<(), ParseError<StyleSheetParseError>> {
@@ -303,16 +294,14 @@ impl RuleKind {
 
 /// `from`, `to`, or a percentage.
 fn parse_offset(input: &mut Parser<'_>) -> Result<(), ParseError<StyleSheetParseError>> {
-  if input.try_parse(Parser::expect_percentage).is_ok() {
-    return Ok(());
-  }
-
-  let ident = input.expect_ident()?;
-
-  if ident.eq_ignore_ascii_case("from") || ident.eq_ignore_ascii_case("to") {
-    Ok(())
-  } else {
-    Err(ParseError::unexpected_token())
+  match input.next()? {
+    Token::Percentage { .. } => Ok(()),
+    Token::Ident(ident)
+      if ident.eq_ignore_ascii_case("from") || ident.eq_ignore_ascii_case("to") =>
+    {
+      Ok(())
+    }
+    _ => Err(ParseError::unexpected_token()),
   }
 }
 
@@ -388,59 +377,27 @@ impl CssRule {
   /// Writes the rule. The prelude and every value are checked before they are written, so the
   /// text cannot carry a declaration or a rule the object did not name.
   fn write_css(&self, css: &mut String) -> Result<(), CssSourceError> {
-    let Self {
-      kind,
-      prelude,
-      style,
-      rules,
-    } = self;
-
-    validate_prelude(kind.prelude_name(), prelude, |input| {
-      kind.parse_prelude(input)
-    })?;
-    css.push_str(kind.at_keyword());
-    css.push_str(prelude);
-
-    if *kind == RuleKind::Layer && rules.is_none() {
+    let (rule, keyword) = self.kind.info();
+    Parser::new(&self.prelude)
+      .parse_entirely(|input| self.kind.parse_prelude(input))
+      .map_err(|_| CssSourceError::Prelude {
+        rule,
+        value: self.prelude.clone(),
+      })?;
+    css.push_str(keyword);
+    css.push_str(&self.prelude);
+    if self.kind == RuleKind::Layer && self.rules.is_none() {
       css.push(';');
       return Ok(());
     }
-
     css.push('{');
-    style.write_css(css)?;
-
-    for rule in rules.iter().flatten() {
-      rule.write_css(css)?;
-    }
-
-    css.push('}');
-    Ok(())
-  }
-}
-
-/// Reads a prelude with the grammar its rule takes, leaving nothing over, so it
-/// cannot close the rule and open another.
-fn validate_prelude(
-  rule: &'static str,
-  prelude: &str,
-  parse: impl for<'i> FnOnce(&mut Parser<'i>) -> Result<(), ParseError<StyleSheetParseError>>,
-) -> Result<(), CssSourceError> {
-  let mut parser = Parser::new(prelude);
-
-  parser
-    .parse_entirely(parse)
-    .map_err(|_| CssSourceError::Prelude {
-      rule,
-      value: prelude.to_owned(),
-    })
-}
-
-impl Declarations {
-  fn write_css(&self, css: &mut String) -> Result<(), CssSourceError> {
-    for declaration in &self.0 {
+    for declaration in &self.style.0 {
       declaration.write_css(css)?;
     }
-
+    for rule in self.rules.iter().flatten() {
+      rule.write_css(css)?;
+    }
+    css.push('}');
     Ok(())
   }
 }
