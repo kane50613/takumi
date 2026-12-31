@@ -2510,3 +2510,72 @@ fn uppercase_keeps_georgian_in_mkhedruli() {
     assert_eq!(style.apply_text_transform(text, ' '), expected, "{text}");
   }
 }
+
+#[test]
+fn style_object_unknown_property_warns_once_and_skips_inert_or_prefixed() {
+  use crate::{
+    diagnostics::Warnings,
+    style::{StyleEntries, unsupported_property},
+  };
+
+  let parse = |json: &str| {
+    let entries: StyleEntries = serde_json::from_str(json).unwrap();
+    entries.into_style(PropertyId::parse_input)
+  };
+  let typo = parse(r#"{"bakgroundColor":"red"}"#);
+  let sheet_warning = unsupported_property(
+    "bakground-color",
+    cssparser::SourceLocation { line: 0, column: 1 },
+  )
+  .unwrap();
+  assert_eq!(
+    typo.declarations.warnings[0].code(),
+    crate::diagnostics::Warning::from(sheet_warning).code()
+  );
+  let msgs: Vec<String> = typo
+    .declarations
+    .warnings
+    .iter()
+    .map(ToString::to_string)
+    .collect();
+  assert_eq!(
+    msgs,
+    vec![
+      "ignored the property `bakgroundColor` in a `style` object, since takumi does not support it. Check its spelling."
+    ]
+  );
+
+  let ((), replayed) = Warnings::collect(|warnings| {
+    warnings.replay(&typo.declarations.warnings);
+    warnings.replay(&typo.declarations.warnings);
+  });
+  assert_eq!(replayed.len(), 1);
+
+  assert_eq!(
+    parse(r#"{"msg":"10px","msize":"4px","msrgin":8}"#)
+      .declarations
+      .warnings
+      .len(),
+    3
+  );
+  for name in ["msg", "mspacing", "foo"] {
+    assert!(unsupported_property(name, cssparser::SourceLocation { line: 0, column: 1 }).is_some());
+  }
+
+  for ignored in [
+    r#"{"WebkitMaskImage":"none"}"#,
+    r#"{"MozAppearance":"none"}"#,
+    r#"{"msFlex":"1"}"#,
+    r#"{"-webkit-font-smoothing":"antialiased","-moz-osx-font-smoothing":"grayscale","-ms-overflow-style":"none","-o-transition":"all 0.2s"}"#,
+    r#"{"webkitFontSmoothing":"antialiased","mozOsxFontSmoothing":"grayscale","OTransition":"all 0.2s","oTransition":"all 0.2s"}"#,
+    r#"{"bakgroundColor":"","scrollbarGutter":false,"backgrondColor":false}"#,
+    r#"{"cursor":"pointer"}"#,
+    r#"{"pointerEvents":"none"}"#,
+    r#"{"userSelect":"none"}"#,
+  ] {
+    assert!(
+      parse(ignored).declarations.warnings.is_empty(),
+      "expected no warning for {ignored}"
+    );
+  }
+}

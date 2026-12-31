@@ -523,6 +523,55 @@ test("a header's invalid style value warns and the PDF still renders", async () 
   }
 });
 
+test("warns where size and margin belong when page is passed", async () => {
+  const renderWarnings: { code: string; message: string }[] = [];
+  const mistaken = { page: { size: "A4" } };
+  await renderer.render("<div>Body</div>", {
+    ...mistaken,
+    onWarning: (warning) => renderWarnings.push(warning),
+  });
+  expect(renderWarnings.filter(({ code }) => code === "unknown-option")).toEqual([
+    {
+      code: "unknown-option",
+      message:
+        "ignored the option `page`, since `render` has no option of that name. Pass `size`, `landscape`, and `margin` at the top level, or set them in a CSS `@page` rule. `pages` is for per-page `header` and `footer` overrides.",
+    },
+  ]);
+
+  const measureWarnings: { code: string; message: string }[] = [];
+  await renderer.measure("<div>Body</div>", {
+    ...mistaken,
+    onWarning: (warning) => measureWarnings.push(warning),
+  });
+  expect(measureWarnings.filter(({ code }) => code === "unknown-option")).toEqual([
+    {
+      code: "unknown-option",
+      message:
+        "ignored the option `page`, since `measure` has no option of that name. Pass `size` and `landscape` at the top level, or set them in a CSS `@page` rule.",
+    },
+  ]);
+});
+
+test("rejects a string margin other than auto with accepted forms", async () => {
+  await expect(
+    Reflect.apply(renderer.render.bind(renderer), undefined, [
+      "<div>Body</div>",
+      { margin: "16mm" },
+    ]),
+  ).rejects.toThrow(
+    '`margin` takes a number in CSS px, `"auto"`, or `{ top?, right?, bottom?, left? }`, not "16mm". Set `margin` in a CSS `@page` rule for lengths with units.',
+  );
+
+  await expect(
+    Reflect.apply(renderer.render.bind(renderer), undefined, [
+      "<div>Body</div>",
+      { margin: { top: "16mm" } },
+    ]),
+  ).rejects.toThrow(
+    '`margin` side takes a number in CSS px or `"auto"`, not "16mm". Set `margin` in a CSS `@page` rule for lengths with units.',
+  );
+});
+
 test("warns about an option it does not have", async () => {
   const warn = spyOn(console, "warn").mockImplementation(() => {});
   const mistaken = { heder: container({ children: [text("Header")] }), stylesheets: ["p {}"] };

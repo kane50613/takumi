@@ -28,29 +28,24 @@ export type FetchOptions = {
 
 const shownDataUrlLength = 64;
 
+// Schemes and the slashes that open the authority, including inside opaque URLs.
+const authorityStart =
+  /^\s*(?:[a-z][a-z\d+.-]*:\s*)*?(?:(?:https?|wss?|ftp):[/\\]*|[/\\]{2}(?![/\\]))/i;
+
 /**
- * `url` as an error prints it, without credentials and with a `data:` URL cut short.
+ * `url` as an error prints it, without credentials, query, or fragment, and with a `data:` URL cut short.
  *
  * @internal
  */
 export function shownUrl(url: string): string {
-  if (/^\s*data:/i.test(url) && url.length > shownDataUrlLength) {
-    return `${url.slice(0, shownDataUrlLength)}…`;
-  }
-
-  try {
-    const parsed = new URL(url);
-
-    if (parsed.username || parsed.password) {
-      parsed.username = parsed.password = "";
-
-      return parsed.href;
-    }
-  } catch {
-    return url.replace(/^([^/\\?#]*[/\\]{2})[^/\\?#]*@/, "$1");
-  }
-
-  return url;
+  const address = url.replace(/[?#].*$/s, "");
+  const normalized = address.replace(/[\t\n\r]/g, "");
+  const start = authorityStart.exec(normalized)?.[0];
+  const safe = start ? start + normalized.slice(start.length).replace(/^[^/\\]*@/, "") : normalized;
+  const shown = safe === normalized ? address : safe;
+  return /^\s*(?:[a-z][a-z\d+.-]*:\s*)*data:/i.test(safe) && shown.length > shownDataUrlLength
+    ? `${shown.slice(0, shownDataUrlLength)}…`
+    : shown;
 }
 
 /**
@@ -169,14 +164,21 @@ export function allowedUrl(url: string, allowUrl: FetchOptions["allowUrl"]): str
 /** Symbols are shared by name, so a second copy of this module reads them too. */
 const sourceUrlKey = Symbol.for("takumi.sourceUrl");
 
+export function withSourceUrl<T extends object>(value: T, url: string): T {
+  Object.defineProperty(value, sourceUrlKey, { value: url });
+  return value;
+}
+
 /**
- * The URL downloaded `bytes` came from after redirects.
+ * The URL of a download function, or the URL downloaded bytes came from after redirects.
  *
  * @internal
  */
-export function sourceUrlOf(bytes: unknown): string | undefined {
-  return typeof bytes === "object" && bytes !== null && sourceUrlKey in bytes
-    ? String(bytes[sourceUrlKey])
+export function sourceUrlOf(value: unknown): string | undefined {
+  return value !== null &&
+    (typeof value === "object" || typeof value === "function") &&
+    sourceUrlKey in value
+    ? String(value[sourceUrlKey])
     : undefined;
 }
 
@@ -235,9 +237,7 @@ export async function fetchBody(
   return download(url, options, async (followed) => {
     const bytes = await readBodyLimited(followed.response, maxBytes, options.total);
 
-    Object.defineProperty(bytes, sourceUrlKey, { value: followed.url });
-
-    return { bytes, url: followed.url };
+    return { bytes: withSourceUrl(bytes, followed.url), url: followed.url };
   });
 }
 

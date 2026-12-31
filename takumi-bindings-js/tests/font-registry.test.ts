@@ -1,3 +1,4 @@
+import { fontFromUrl } from "@takumi-rs/helpers/renderer";
 import { runInNewContext } from "node:vm";
 import { describe, expect, mock, test } from "bun:test";
 import type { FontLoader } from "../src/renderer";
@@ -198,5 +199,115 @@ describe("FontRegistry", () => {
     await fonts.register({ ...font("Inter"), unicodeRange: [[0x400, 0x4ff]] });
 
     expect(backend.registerFont).toHaveBeenCalledTimes(2);
+  });
+  test("names the font, safe URL, or byte length on Unsupported font format", async () => {
+    const { backend, fonts } = fontBackend();
+    backend.registerFont.mockImplementation(() => {
+      throw new Error("Unsupported font format");
+    });
+
+    await expect(fonts.register({ name: "MyFont", data: new Uint8Array([1, 2]) })).rejects.toThrow(
+      "Unsupported font format (MyFont, 2 bytes)",
+    );
+    await expect(fonts.register(new Uint8Array(0))).rejects.toThrow(
+      "Unsupported font format (0 bytes)",
+    );
+
+    for (const dataUrl of [
+      `data:font/woff2;base64,${"AAAA".repeat(16)}`,
+      "da\tta:font/woff2;base64,QUJD",
+      "  data:font/woff2;base64,QUJD",
+    ]) {
+      const err = await fonts.register(dataUrl).catch((error: unknown) => error);
+      expect(err).toBeInstanceOf(Error);
+      if (!(err instanceof Error)) {
+        throw new Error("expected an Error");
+      }
+      expect(err.message).toMatch(/^Unsupported font format \(data URL, \d+ bytes\)$/);
+      expect(err.message).not.toContain("AAAA");
+      expect(err.message).not.toContain("QUJD");
+    }
+
+    backend.cacheFont.mockImplementation(() => {
+      throw new Error("Unsupported font format");
+    });
+    const urlCases: [string, string][] = [
+      [
+        "https://user:p@ss@example.com/font.woff2?sig=TOPSECRET#frag",
+        "https://example.com/font.woff2",
+      ],
+      [
+        "blob:https://user:pass@example.com/font.woff2?sig=TOPSECRET#frag",
+        "blob:https://example.com/font.woff2",
+      ],
+      ["/font.woff2?sig=TOPSECRET#frag", "/font.woff2"],
+      ["//example.com/font.woff2?sig=TOPSECRET#frag", "//example.com/font.woff2"],
+      ["//user:p@ss@example.com/font.woff2?sig=TOPSECRET#frag", "//example.com/font.woff2"],
+    ];
+    for (const [rawUrl, expectedUrl] of urlCases) {
+      const loaders = fonts.loaders([rawUrl], {
+        fetch: async () => new Response(new Uint8Array([1, 2, 3])),
+      });
+      const urlErr = await fonts
+        .cache(loaders, { lease: 1, failed: [] })
+        .catch((error: unknown) => error);
+      expect(urlErr).toBeInstanceOf(Error);
+      if (!(urlErr instanceof Error)) {
+        throw new Error("expected an Error");
+      }
+      expect(urlErr.message).toBe(`Unsupported font format (${expectedUrl})`);
+    }
+
+    const optWarnings: { code: string; message: string }[] = [];
+    await fonts.cache([{ name: "OptBroken", data: new Uint8Array([1, 2, 3]), optional: true }], {
+      lease: 1,
+      failed: [],
+      onWarning: (w) => optWarnings.push(w),
+    });
+    expect(optWarnings).toEqual([
+      {
+        code: "font-load-failed",
+        message: "Failed to load the font: Unsupported font format (OptBroken, 3 bytes)",
+      },
+    ]);
+  });
+  test("names a fontFromUrl source in errors and optional warnings", async () => {
+    const { backend, fonts } = fontBackend();
+    const reject = () => {
+      throw new Error("Unsupported font format");
+    };
+    backend.registerFont.mockImplementation(reject);
+    backend.cacheFont.mockImplementation(reject);
+
+    const loader = fontFromUrl("https://user:pass@example.com/font.woff2?token=secret#fragment", {
+      fetch: async () => new Response(new Uint8Array([1, 2, 3])),
+      optional: true,
+    });
+    const message = "Unsupported font format (https://example.com/font.woff2)";
+    await expect(fonts.register(loader)).rejects.toThrow(message);
+
+    const onWarning = mock();
+    await fonts.cache([{ ...loader }], { lease: 1, failed: [], onWarning });
+    expect(onWarning).toHaveBeenCalledWith({
+      code: "font-load-failed",
+      message: `Failed to load the font: ${message}`,
+    });
+  });
+
+  test("preserves a described error and omits bytes when the loader throws", async () => {
+    const { backend, fonts } = fontBackend();
+    const described = new Error("Unsupported font format (already)");
+    backend.registerFont.mockImplementation(() => {
+      throw described;
+    });
+    await expect(fonts.register(new Uint8Array([1]))).rejects.toBe(described);
+    await expect(
+      fonts.register({
+        name: "ThrowFont",
+        data: async () => {
+          throw new Error("Unsupported font format");
+        },
+      }),
+    ).rejects.toThrow("Unsupported font format (ThrowFont)");
   });
 });

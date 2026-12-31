@@ -3,22 +3,28 @@
 use std::sync::Arc;
 
 use takumi_core::{
-  geometry::{Point, Size},
-  resources::image::{SvgFill, SvgGradient, SvgImageData, SvgOp, SvgOpPaint, SvgStrokeStyle},
-  style::{Affine, Color, FillRule, ImageScalingAlgorithm, MaskType},
+  geometry::Point,
+  resources::image::{SvgFill, SvgGradient, SvgOp, SvgOpPaint, SvgStrokeStyle},
+  style::{Affine, Color, FillRule, MaskType},
 };
+#[cfg(feature = "images")]
+use takumi_core::{geometry::Size, resources::image::SvgImageData, style::ImageScalingAlgorithm};
 
 use crate::{
   filter::{ColorFilter, filtered},
-  paint::{bitmap_image, draw_stream, filter_size, normalized, pdf_path, resized_bitmap},
-  raster::embedded_image,
+  paint::{draw_stream, normalized, pdf_path},
   writer::{
     color::Color as PdfColor,
-    image::Image as PdfImage,
     mask::Mask,
     paint::{Fill, Gradient, GradientLine, Paint, Pattern, Stop, Stroke},
     surface::Surface,
   },
+};
+#[cfg(feature = "images")]
+use crate::{
+  paint::{bitmap_image, filter_size, resized_bitmap},
+  raster::embedded_image,
+  writer::image::Image as PdfImage,
 };
 
 /// Draws SVG ops in the colors a CSS `filter` leaves them.
@@ -31,11 +37,9 @@ impl<'a> SvgPainter<'a> {
     Self { filter }
   }
 
-  /// Draws `ops` onto `surface`, then resets its fill and stroke.
+  /// Draws `ops` onto `surface`, leaving its fill and stroke as the caller set them.
   pub(crate) fn draw(&self, surface: &mut Surface, ops: &[SvgOp]) {
-    self.draw_ops(surface, ops);
-    surface.set_fill(None);
-    surface.set_stroke(None);
+    surface.with_saved_paint(|surface| self.draw_ops(surface, ops));
   }
 
   fn draw_ops(&self, surface: &mut Surface, ops: &[SvgOp]) {
@@ -72,10 +76,17 @@ impl<'a> SvgPainter<'a> {
           let fill = fill.as_ref().map(|fill| self.fill(fill, surface));
           let stroke = stroke.as_ref().map(|stroke| self.stroke(stroke, surface));
 
-          surface.set_fill(fill);
-          surface.set_stroke(stroke);
-          surface.draw_path(&path);
+          if stroke.is_none()
+            && let Some(fill) = fill
+          {
+            surface.fill_path(&path, &fill);
+          } else {
+            surface.set_fill(fill);
+            surface.set_stroke(stroke);
+            surface.draw_path(&path);
+          }
         }
+        #[cfg(feature = "images")]
         SvgOp::Image {
           data,
           width,
@@ -91,11 +102,14 @@ impl<'a> SvgPainter<'a> {
 
           surface.draw_image(image, size);
         }
+        #[cfg(not(feature = "images"))]
+        SvgOp::Image { .. } => {}
       }
     }
   }
 
   /// An encoded bitmap embeds as it came, unless the filter recolors it or it does not embed.
+  #[cfg(feature = "images")]
   fn image(&self, data: &SvgImageData, samples: (u32, u32)) -> Option<PdfImage> {
     if let (SvgImageData::Encoded(bytes), None) = (data, self.filter)
       && let Some(image) = embedded_image(bytes.clone().into())
@@ -174,6 +188,19 @@ impl<'a> SvgPainter<'a> {
           focal_radius: *focal_radius,
           center: *center,
           radius: *radius,
+        };
+
+        (self.gradient(line, gradient), opacity)
+      }
+      SvgOpPaint::Sweep {
+        center,
+        start_angle,
+        end_angle,
+        gradient,
+      } => {
+        let line = GradientLine::Sweep {
+          center: *center,
+          angles: [*start_angle, *end_angle],
         };
 
         (self.gradient(line, gradient), opacity)

@@ -48,6 +48,9 @@ pub(crate) fn empty_path(origin: Point<f32>) -> Option<Path> {
 
 /// `commands` as a path translated by `origin`.
 pub(crate) fn pdf_path(commands: &[PathCommand], origin: Point<f32>) -> Option<Path> {
+  if origin == Point::ZERO {
+    return PathCommand::build_path(commands);
+  }
   let mut builder = PathBuilder::new();
 
   for command in commands {

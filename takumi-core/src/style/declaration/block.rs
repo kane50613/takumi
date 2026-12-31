@@ -10,9 +10,18 @@ use thin_vec::ThinVec;
 use crate::style::{
   BackgroundImage, ContentItem, ContentValue, CssInput, DeclarationOrigin, IgnoredDeclaration,
   IgnoredReason, LonghandId, ParseMode, ParseResult, ParsedDeclarations, PropertyId, PropertyMask,
-  RejectedValue, Style, StyleDeclaration, drop_shows, rules::parser::StyleDeclarationParser,
-  skip_to_bang, split_important,
+  RejectedValue, Style, StyleDeclaration, drop_shows, is_inert_style_key, is_vendor_style_key,
+  rules::parser::StyleDeclarationParser, skip_to_bang, split_important,
 };
+
+/// React writes nothing for `condition && value` when false, or for an empty string.
+fn writes_nothing(input: &CssInput<'_>) -> bool {
+  match input {
+    CssInput::Bool(value) => !value,
+    CssInput::Text(value) => value.is_empty(),
+    _ => false,
+  }
+}
 
 impl<'de> serde::Deserialize<'de> for StyleDeclarationBlock {
   fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
@@ -200,12 +209,23 @@ impl StyleDeclarationBlock {
     let property = PropertyId::from_camel_case(&key);
 
     if property == PropertyId::Ignored {
+      let value = css_input.to_string();
       self.ignored.push(IgnoredDeclaration::new(
-        key,
-        &css_input.to_string(),
+        key.as_ref(),
+        &value,
         IgnoredReason::UnknownProperty,
         DeclarationOrigin::StyleObject,
       ));
+      if !writes_nothing(&css_input) && !is_vendor_style_key(&key) && !is_inert_style_key(&key) {
+        self.warnings.push(
+          WarningKind::UnsupportedValue {
+            message: format!(
+              "ignored the property `{key}` in a `style` object, since takumi does not support it. Check its spelling."
+            ),
+          }
+          .into(),
+        );
+      }
       return None;
     }
 
@@ -235,14 +255,7 @@ impl StyleDeclarationBlock {
             DeclarationOrigin::StyleObject,
           ));
 
-          // `condition && value` gives `false`, and React writes nothing for it or an empty string.
-          let writes_nothing = match &css_input {
-            CssInput::Bool(value) => !value,
-            CssInput::Text(value) => value.is_empty(),
-            _ => false,
-          };
-
-          if !writes_nothing {
+          if !writes_nothing(&css_input) {
             return Some(DroppedObjectValue {
               key: key.as_ref().to_owned(),
               property,
@@ -272,12 +285,7 @@ impl StyleDeclarationBlock {
       message,
     } in dropped
     {
-      // A `Webkit` key is the object's spelling of a `-webkit-` property.
-      let prefixed = ["Webkit", "Moz", "ms"]
-        .iter()
-        .any(|prefix| key.starts_with(prefix));
-
-      if !prefixed && drop_shows(&key, property, &value, &set) {
+      if !is_vendor_style_key(&key) && drop_shows(&key, property, &value, &set) {
         self
           .warnings
           .push(WarningKind::InvalidCss { message }.into());
