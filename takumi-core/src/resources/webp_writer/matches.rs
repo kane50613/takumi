@@ -259,6 +259,12 @@ pub(super) const LEFT_CODE: usize = 2;
 
 /// Gives pixels nearby the short distances reserved for them.
 pub(super) fn distance_code(distance: usize, width: usize) -> usize {
+  if distance == width {
+    return ABOVE_CODE;
+  }
+  if distance == 1 {
+    return LEFT_CODE;
+  }
   if distance < 8 * width {
     let rows = distance / width;
     let left = distance % width;
