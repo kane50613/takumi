@@ -12,9 +12,7 @@ use crate::{
 impl_css_enum! {
   /// `unicode-bidi`: how a box's text joins the bidi algorithm, with its `direction`.
   /// <https://drafts.csswg.org/css-writing-modes-3/#unicode-bidi>
-  #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-  #[non_exhaustive]
-  pub enum UnicodeBidi {
+  keywords UnicodeBidi : Eq {
     /// No embedding level of its own.
     #[default]
     Normal => "normal",

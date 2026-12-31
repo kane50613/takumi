@@ -7,9 +7,7 @@ use crate::style::{
 
 impl_css_enum! {
   /// Defines which side of the table a caption renders on.
-  #[derive(Debug, Clone, Copy, PartialEq, Default)]
-  #[non_exhaustive]
-  pub enum CaptionSide {
+  keywords CaptionSide {
     /// The caption box renders above the table.
     #[default]
     Top => "top",
@@ -20,9 +18,7 @@ impl_css_enum! {
 
 impl_css_enum! {
   /// Defines whether adjacent table cell borders collapse onto one grid line.
-  #[derive(Debug, Clone, Copy, PartialEq, Default)]
-  #[non_exhaustive]
-  pub enum BorderCollapse {
+  keywords BorderCollapse {
     /// Every cell paints its own borders, kept apart by `border-spacing`.
     #[default]
     Separate => "separate",
@@ -33,9 +29,7 @@ impl_css_enum! {
 
 impl_css_enum! {
   /// Defines whether a table cell with no content paints its borders and background.
-  #[derive(Debug, Clone, Copy, PartialEq, Default)]
-  #[non_exhaustive]
-  pub enum EmptyCells {
+  keywords EmptyCells {
     /// Empty cells paint as any other.
     #[default]
     Show => "show",
@@ -46,9 +40,7 @@ impl_css_enum! {
 
 impl_css_enum! {
   /// Defines how a table distributes its column widths.
-  #[derive(Debug, Clone, Copy, PartialEq, Default)]
-  #[non_exhaustive]
-  pub enum TableLayout {
+  keywords TableLayout {
     /// Column widths follow the content.
     #[default]
     Auto => "auto",

@@ -4,9 +4,7 @@ use crate::style::*;
 
 impl_css_enum! {
   /// Keyword values for the CSS `vertical-align` property.
-  #[derive(Debug, Clone, Copy, PartialEq, Default)]
-  #[non_exhaustive]
-  pub enum VerticalAlignKeyword {
+  keywords VerticalAlignKeyword {
     /// Aligns the baseline of the box with the baseline of the parent box.
     #[default]
     Baseline => "baseline",
@@ -78,9 +76,7 @@ impl VerticalAlign {
 
 impl_css_enum! {
   /// Keyword values for the CSS `baseline-source` property.
-  #[derive(Debug, Clone, Copy, PartialEq, Default)]
-  #[non_exhaustive]
-  pub enum BaselineSource {
+  keywords BaselineSource {
     /// The last baseline for an inline-block, the first for every other box.
     #[default]
     Auto => "auto",

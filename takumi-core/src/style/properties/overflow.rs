@@ -2,9 +2,7 @@ use crate::style::impl_css_enum;
 
 impl_css_enum! {
   /// How children overflowing their container should affect layout
-  #[derive(Debug, Clone, Copy, PartialEq, Default)]
-  #[non_exhaustive]
-  pub enum Overflow {
+  keywords Overflow {
     /// The automatic minimum size of this node as a flexbox/grid item should be based on the size of its content.
     /// Content that overflows this node *should* contribute to the scroll region of its parent.
     #[default]

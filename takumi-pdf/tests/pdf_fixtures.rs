@@ -5288,6 +5288,56 @@ fn table_structure_tags() {
   }
 }
 
+/// A relatively positioned footer moves by the same offset on each page that repeats it.
+#[test]
+fn a_repeated_table_footer_keeps_its_relative_offset() {
+  let rows = "<tr><td>Row</td></tr>".repeat(150);
+  let link_starts = |style: &str| {
+    let doc = format!(
+      r#"<table style="font-size:14px"><tbody>{rows}</tbody>
+        <tfoot style="break-inside:avoid;{style}"><tr><td><a href="https://example.com">Total</a></td></tr></tfoot>
+      </table>"#
+    );
+    let pdf = render(
+      PdfOptions::builder()
+        .document(
+          RenderOptions::builder()
+            .node(parse(&doc))
+            .fonts(&fonts())
+            .build(),
+        )
+        .page(PageOptions::A4)
+        .build(),
+    )
+    .unwrap();
+
+    inflated_text(&pdf)
+      .split("/Rect")
+      .skip(1)
+      .map(|rect| {
+        rect
+          .trim_start_matches([' ', '['])
+          .split_whitespace()
+          .next()
+          .and_then(|start| start.parse().ok())
+          .unwrap()
+      })
+      .collect::<Vec<f32>>()
+  };
+  let still = link_starts("");
+  let moved = link_starts("position:relative;left:20px");
+
+  assert!(
+    still.len() > 2,
+    "the footer repeats on {} pages",
+    still.len()
+  );
+  assert_eq!(moved.len(), still.len());
+  for (moved, still) in moved.iter().zip(&still) {
+    assert!((moved - still - 15.0).abs() < 0.1, "{moved} from {still}");
+  }
+}
+
 /// A link on a row or row group joins the structure tree in its last cell, as `TR` admits only cells
 /// and a row group only rows.
 #[test]

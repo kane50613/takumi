@@ -2,9 +2,7 @@ use crate::style::impl_css_enum;
 
 impl_css_enum! {
   /// The `visibility` property.
-  #[derive(Debug, Clone, Copy, PartialEq, Default)]
-  #[non_exhaustive]
-  pub enum Visibility {
+  keywords Visibility {
     /// The element is visible.
     #[default]
     Visible => "visible",
