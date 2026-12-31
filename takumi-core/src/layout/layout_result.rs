@@ -460,6 +460,7 @@ pub(crate) struct CellLine {
   pub(crate) node: BoxId,
   pub(crate) index: usize,
   pub(crate) items: Option<Rc<FragmentItems>>,
+  pub(crate) relative_offset: Point<LayoutUnit>,
 }
 
 pub(crate) enum CellPlacement {
