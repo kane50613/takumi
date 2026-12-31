@@ -1,3 +1,29 @@
+## takumi-paint@0.11.2
+
+### Bytes passed as the document throw an error
+
+A `Buffer` or `Uint8Array` was drawn as its byte values, and an `ArrayBuffer` as `[object ArrayBuffer]`. All three now throw a `TypeError` that says to decode the bytes first.
+
+```ts
+const html = await readFile("card.html");
+
+// Before: draws "60100105118…". After: throws a TypeError
+await render(html);
+
+// Decode the bytes first
+await render(html.toString("utf8"));
+```
+
+### Scaled photos render much faster
+
+Scaling large PNG and JPEG photos down to card size takes far less time on both native and WebAssembly. On a 2400x1600 photo scaled to 1200x800, a full native render drops from 24 ms to 16 ms for PNG and from 33 ms to 19 ms for JPEG, and the same render in WebAssembly drops from 35 ms to 23 ms for PNG and from 43 ms to 31 ms for JPEG.
+
+Opaque pixels of the photos we measured stay within 1 of 255 per channel of earlier versions. Edges that are almost transparent can change more in their stored color, and some that came out in a wrong color are right now. Update any stored checksums of rendered images that scale bitmaps.
+
+### Projects with `skipLibCheck: false` type check again
+
+`takumi-paint` and `takumi-js/wasm` under `nodenext` no longer get type errors from the published declarations, and `@takumi-rs/helpers` no longer needs `@types/node`.
+
 ## takumi-paint@0.11.0
 
 ### Elements that match the same rules share one list of them

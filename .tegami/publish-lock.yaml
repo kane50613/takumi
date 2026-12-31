@@ -1,171 +1,184 @@
 core:changelogs:
-  - content: "---\npackages:\n  takumi-core:\n    type: patch\n  takumi:\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n  takumi-pdf:\n    type: patch\n---\n\n# Large tables with collapsed borders take less memory\n\nA large table with `border-collapse: collapse` now stores only the parts of its border grid that it uses.\n"
-    filename: collapsed-borders.md
+  - content: "---\npackages:\n  \"@takumi-rs/bindings-js\":\n    type: patch\n  \"@takumi-rs/image-response\":\n    type: patch\n  takumi-js:\n    type: patch\n  takumi-pdf:\n    type: patch\n  takumi-paint:\n    type: patch\n---\n\n# Bytes passed as the document throw an error\n\nA `Buffer` or `Uint8Array` was drawn as its byte values, and an `ArrayBuffer` as `[object ArrayBuffer]`. All three now throw a `TypeError` that says to decode the bytes first.\n\n```ts\nconst html = await readFile(\"card.html\");\n\n// Before: draws \"60100105118…\". After: throws a TypeError\nawait render(html);\n\n// Decode the bytes first\nawait render(html.toString(\"utf8\"));\n```\n"
+    filename: binary-document-input.md
     v: 0.0.0
-  - content: "---\npackages:\n  takumi-core:\n    type: patch\n  takumi:\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n  takumi-pdf:\n    type: patch\n---\n\n# Grid items that span many fixed rows or columns are placed faster\n\nA grid with thousands of items at fixed rows or columns now takes much less time to place them.\n"
-    filename: grid-spans.md
+  - content: "---\npackages:\n  \"@takumi-rs/bindings-js\":\n    type: patch\n  \"@takumi-rs/helpers\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n  takumi-js:\n    type: patch\n  takumi-paint:\n    type: patch\n---\n\n# Projects with `skipLibCheck: false` type check again\n\n`takumi-paint` and `takumi-js/wasm` under `nodenext` no longer get type errors from the published declarations, and `@takumi-rs/helpers` no longer needs `@types/node`.\n"
+    filename: fix-published-types.md
     v: 0.0.0
-  - content: "---\npackages:\n  takumi-core:\n    type: patch\n  takumi:\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n  takumi-pdf:\n    type: patch\n---\n\n# Tables with short text in each cell render faster\n\nLarge tables take less time to render when the text in each cell fits on one line. Column widths still account for every row.\n"
-    filename: single-line.md
+  - content: "---\npackages:\n  takumi-core:\n    type: patch\n  takumi:\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n  takumi-pdf:\n    type: patch\n  takumi-paint:\n    type: patch\n---\n\n# Scaled photos render much faster\n\nScaling large PNG and JPEG photos down to card size takes far less time on both native and WebAssembly. On a 2400x1600 photo scaled to 1200x800, a full native render drops from 24 ms to 16 ms for PNG and from 33 ms to 19 ms for JPEG, and the same render in WebAssembly drops from 35 ms to 23 ms for PNG and from 43 ms to 31 ms for JPEG.\n\nOpaque pixels of the photos we measured stay within 1 of 255 per channel of earlier versions. Edges that are almost transparent can change more in their stored color, and some that came out in a wrong color are right now. Update any stored checksums of rendered images that scale bitmaps.\n"
+    filename: fast-image-resampler.md
     v: 0.0.0
-  - content: "---\npackages:\n  takumi-core:\n    type: patch\n  takumi:\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n  takumi-pdf:\n    type: patch\n---\n\n# Long unbroken text in narrow columns takes less time\n\nText with thousands of letters and no space now shapes the start of each line once, also where it holds soft hyphens.\n"
-    filename: line-starts.md
+  - content: "---\npackages:\n  takumi-core:\n    type: patch\n  takumi:\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n  takumi-pdf:\n    type: patch\n---\n\n# Values from `var()` count toward the style memory limit\n\nA long `font-family` or a `marker` URL that comes from `var()` now counts toward the 256 MiB that the styles of one render may copy.\n"
+    filename: var-lists.md
     v: 0.0.0
-  - content: "---\npackages:\n  takumi-core:\n    type: patch\n  takumi:\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n  takumi-pdf:\n    type: patch\n---\n\n# Many CSS counters take less time and memory\n\nElements that change the same counters now share one list of the changes.\n"
-    filename: counters.md
+  - content: "---\npackages:\n  takumi-core:\n    type: patch\n  takumi:\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n  takumi-pdf:\n    type: patch\n---\n\n# Large tables lay out and render faster\n\nTables with single-line cells now reuse measured lines directly and skip empty table decoration work, reducing layout and PDF generation time without changing output.\n"
+    filename: table-row-slices.md
     v: 0.0.0
-  - content: "---\npackages:\n  takumi-core:\n    type: patch\n  takumi:\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n  takumi-pdf:\n    type: patch\n---\n\n# Table cells that span thousands of rows take less work\n\nTable layout no longer adds up the rows again for each cell that spans them.\n"
-    filename: row-spans.md
+  - content: "---\npackages:\n  takumi-core:\n    type: patch\n  takumi-pdf:\n    type: patch\n  takumi:\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n---\n\n# Rules under the same `@scope` share their roots\n\nRules of one style sheet that repeat the same `@scope` now find its roots once.\n"
+    filename: selectors-one-matcher.md
     v: 0.0.0
-  - content: "---\npackages:\n  takumi-core:\n    type: patch\n  takumi-pdf:\n    type: patch\n---\n\n# Long tagged PDFs take less time to write\n\nWith the `rayon` feature enabled, the tags and other objects of a long PDF are now compressed on several threads. Without it, and in WebAssembly, they still use one. Text that continues on the same line shares one text object, which makes tables slightly smaller.\n\nA PDF shows the same pages, text and tags as before, but its bytes differ from those of earlier versions. Update any stored checksums of rendered PDFs.\n"
-    filename: pdf-text-objects.md
+  - content: "---\npackages:\n  takumi-core:\n    type: patch\n  takumi:\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n  takumi-pdf:\n    type: patch\n---\n\n# Many elements with the same animation render faster\n\nElements that share an `@keyframes` rule now also share its merged keyframes.\n"
+    filename: keyframes.md
+    v: 0.0.0
+  - content: "---\npackages:\n  takumi-pdf:\n    type: patch\n---\n\n# `pages` errors show the accepted object shape\n\nA `pages` value that is not an object now throws an error that names the accepted shape (`{ first?, last?, odd?, even? }`). For a string such as `\"A4\"` it also says that paper size belongs in `size`. Invalid `pages.first` / `last` / `odd` / `even` entries also name `{ header?, footer? }`.\n"
+    filename: pdf-pages-error.md
     v: 0.0.0
 core:packages:
   - id: npm:takumi-workspace
     updated: false
-  - id: npm:takumi-js
-    updated: true
-  - id: npm:@takumi-rs/helpers
-    updated: true
   - changelogIds:
-      - collapsed-borders.md
-      - grid-spans.md
-      - single-line.md
-      - line-starts.md
-      - counters.md
-      - row-spans.md
-    id: npm:@takumi-rs/core
-    updated: true
-  - id: npm:takumi-paint
+      - binary-document-input.md
+      - fix-published-types.md
+    id: npm:@takumi-rs/bindings-js
     updated: true
   - id: npm:docs
     updated: false
   - changelogIds:
-      - collapsed-borders.md
-      - grid-spans.md
-      - single-line.md
-      - line-starts.md
-      - pdf-text-objects.md
-      - counters.md
-      - row-spans.md
-    id: npm:takumi-pdf
-    updated: true
-  - id: npm:@takumi-rs/bindings-js
-    updated: true
-  - id: npm:@takumi-rs/image-response
+      - binary-document-input.md
+      - fast-image-resampler.md
+      - fix-published-types.md
+    id: npm:takumi-paint
     updated: true
   - changelogIds:
-      - collapsed-borders.md
-      - grid-spans.md
-      - single-line.md
-      - line-starts.md
-      - counters.md
-      - row-spans.md
+      - var-lists.md
+      - table-row-slices.md
+      - selectors-one-matcher.md
+      - keyframes.md
+      - fast-image-resampler.md
+      - fix-published-types.md
     id: npm:@takumi-rs/wasm
     updated: true
-  - id: npm:example-liquid-glass
+  - changelogIds:
+      - fix-published-types.md
+    id: npm:@takumi-rs/helpers
+    updated: true
+  - changelogIds:
+      - var-lists.md
+      - table-row-slices.md
+      - pdf-pages-error.md
+      - binary-document-input.md
+      - selectors-one-matcher.md
+      - keyframes.md
+      - fast-image-resampler.md
+    id: npm:takumi-pdf
+    updated: true
+  - changelogIds:
+      - var-lists.md
+      - table-row-slices.md
+      - selectors-one-matcher.md
+      - keyframes.md
+      - fast-image-resampler.md
+    id: npm:@takumi-rs/core
+    updated: true
+  - changelogIds:
+      - binary-document-input.md
+    id: npm:@takumi-rs/image-response
+    updated: true
+  - changelogIds:
+      - binary-document-input.md
+      - fix-published-types.md
+    id: npm:takumi-js
+    updated: true
+  - id: npm:ffplay
     updated: false
-  - id: npm:example-svelte
+  - id: npm:example-generate-invoice
+    updated: false
+  - id: npm:example-tanstack-start
+    updated: false
+  - id: npm:example-satori-html
     updated: false
   - id: npm:waku-ssr
-    updated: false
-  - id: npm:example-e-invoice
     updated: false
   - id: npm:example-css-library-integration
     updated: false
   - id: npm:example-nextjs
     updated: false
-  - id: npm:example-generate-invoice
-    updated: false
-  - id: npm:ffplay
-    updated: false
-  - id: npm:example-tanstack-start
-    updated: false
-  - id: npm:example-twitter-images
-    updated: false
-  - id: npm:example-satori-html
+  - id: npm:example-liquid-glass
     updated: false
   - id: npm:ffmpeg-keyframe-animation
     updated: false
+  - id: npm:example-e-invoice
+    updated: false
+  - id: npm:example-svelte
+    updated: false
   - id: npm:example-cloudflare-workers
+    updated: false
+  - id: npm:example-twitter-images
     updated: false
   - id: npm:@takumi-rs/cli
     updated: true
-  - id: npm:@takumi-rs/cli-linux-arm64
-    updated: true
-  - id: npm:@takumi-rs/cli-linux-x64
-    updated: true
-  - id: npm:@takumi-rs/cli-win32-arm64
-    updated: true
-  - id: npm:@takumi-rs/cli-win32-x64
+  - id: npm:@takumi-rs/cli-darwin-x64
     updated: true
   - id: npm:@takumi-rs/cli-darwin-arm64
     updated: true
-  - id: npm:@takumi-rs/cli-darwin-x64
+  - id: npm:@takumi-rs/cli-linux-x64
+    updated: true
+  - id: npm:@takumi-rs/cli-linux-arm64
+    updated: true
+  - id: npm:@takumi-rs/cli-win32-x64
+    updated: true
+  - id: npm:@takumi-rs/cli-win32-arm64
     updated: true
   - id: cargo:takumi-raster
+    updated: true
+  - changelogIds:
+      - var-lists.md
+      - table-row-slices.md
+      - pdf-pages-error.md
+      - binary-document-input.md
+      - selectors-one-matcher.md
+      - keyframes.md
+      - fast-image-resampler.md
+    id: cargo:takumi-pdf
     updated: true
   - id: cargo:takumi-svg
     updated: true
   - changelogIds:
-      - collapsed-borders.md
-      - grid-spans.md
-      - single-line.md
-      - line-starts.md
-      - pdf-text-objects.md
-      - counters.md
-      - row-spans.md
-    id: cargo:takumi-pdf
-    updated: true
-  - changelogIds:
-      - collapsed-borders.md
-      - grid-spans.md
-      - single-line.md
-      - line-starts.md
-      - pdf-text-objects.md
-      - counters.md
-      - row-spans.md
-    id: cargo:takumi-core
+      - var-lists.md
+      - table-row-slices.md
+      - selectors-one-matcher.md
+      - keyframes.md
+      - fast-image-resampler.md
+    id: cargo:takumi
     updated: true
   - id: cargo:takumi-cli
     updated: true
   - changelogIds:
-      - collapsed-borders.md
-      - grid-spans.md
-      - single-line.md
-      - line-starts.md
-      - counters.md
-      - row-spans.md
-    id: cargo:takumi
+      - var-lists.md
+      - table-row-slices.md
+      - selectors-one-matcher.md
+      - keyframes.md
+      - fast-image-resampler.md
+    id: cargo:takumi-core
     updated: true
 npm:packages:
   - id: npm:takumi-workspace
-  - id: npm:takumi-js
-  - id: npm:@takumi-rs/helpers
-  - id: npm:@takumi-rs/core
-  - id: npm:takumi-paint
-  - id: npm:docs
-  - id: npm:takumi-pdf
   - id: npm:@takumi-rs/bindings-js
-  - id: npm:@takumi-rs/image-response
+  - id: npm:docs
+  - id: npm:takumi-paint
   - id: npm:@takumi-rs/wasm
-  - id: npm:example-liquid-glass
-  - id: npm:example-svelte
+  - id: npm:@takumi-rs/helpers
+  - id: npm:takumi-pdf
+  - id: npm:@takumi-rs/core
+  - id: npm:@takumi-rs/image-response
+  - id: npm:takumi-js
+  - id: npm:ffplay
+  - id: npm:example-generate-invoice
+  - id: npm:example-tanstack-start
+  - id: npm:example-satori-html
   - id: npm:waku-ssr
-  - id: npm:example-e-invoice
   - id: npm:example-css-library-integration
   - id: npm:example-nextjs
-  - id: npm:example-generate-invoice
-  - id: npm:ffplay
-  - id: npm:example-tanstack-start
-  - id: npm:example-twitter-images
-  - id: npm:example-satori-html
+  - id: npm:example-liquid-glass
   - id: npm:ffmpeg-keyframe-animation
+  - id: npm:example-e-invoice
+  - id: npm:example-svelte
   - id: npm:example-cloudflare-workers
+  - id: npm:example-twitter-images
   - id: npm:@takumi-rs/cli
-  - id: npm:@takumi-rs/cli-linux-arm64
-  - id: npm:@takumi-rs/cli-linux-x64
-  - id: npm:@takumi-rs/cli-win32-arm64
-  - id: npm:@takumi-rs/cli-win32-x64
-  - id: npm:@takumi-rs/cli-darwin-arm64
   - id: npm:@takumi-rs/cli-darwin-x64
+  - id: npm:@takumi-rs/cli-darwin-arm64
+  - id: npm:@takumi-rs/cli-linux-x64
+  - id: npm:@takumi-rs/cli-linux-arm64
+  - id: npm:@takumi-rs/cli-win32-x64
+  - id: npm:@takumi-rs/cli-win32-arm64
