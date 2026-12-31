@@ -11,7 +11,7 @@ mod origin;
 mod stamp;
 mod variables;
 
-pub(crate) use animation::{ElementAnimations, find_keyframes};
+pub(crate) use animation::{ElementAnimations, KeyframesRules, find_keyframes};
 pub use animation::{KeyframeRule, KeyframesRule};
 pub(crate) use apply::*;
 pub use custom_properties::CustomProperties;

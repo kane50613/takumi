@@ -21,8 +21,9 @@ use crate::{
   matching::RuleIndex,
   resources::cache::{ARC_COUNTS, Allocation, HeapSize},
   style::{
-    BreakpointOverrides, ContainerQuery, FromCssStr, IgnoredDeclaration, KeyframesRule, Length,
-    LonghandId, Registrations, Stamped, StyleDeclaration, StyleDeclarationBlock,
+    BreakpointOverrides, ContainerQuery, FromCssStr, IgnoredDeclaration, KeyframesRule,
+    KeyframesRules, Length, LonghandId, Registrations, Stamped, StyleDeclaration,
+    StyleDeclarationBlock,
     rules::{
       MAX_RULE_DEPTH,
       layer::{LayerName, LayerPath, LayerTree},
@@ -92,7 +93,7 @@ pub struct StyleSheet {
   /// Index over `rules`, built with them; `rules` never changes afterwards.
   pub(super) rule_index: Arc<RuleIndex>,
   /// `@keyframes` rules.
-  pub(crate) keyframes: Vec<KeyframesRule>,
+  pub(crate) keyframes: KeyframesRules,
   /// `@property` rules.
   pub(crate) property_rules: Vec<PropertyRule>,
   /// `@font-face` rules that make a face, in source order.
@@ -129,7 +130,7 @@ fn gate_bytes(media_queries: &Vec<MediaQueryList>, layer: Option<&LayerPath>) ->
 impl From<Vec<KeyframesRule>> for StyleSheet {
   fn from(keyframes: Vec<KeyframesRule>) -> Self {
     Self {
-      keyframes,
+      keyframes: keyframes.into(),
       ..Default::default()
     }
   }
@@ -167,7 +168,7 @@ impl HeapSize for StyleSheet {
     let mut bytes = source_bytes
       + size_of_val(rules.as_ref())
       + rule_index.estimated_bytes()
-      + keyframes.allocated_bytes()
+      + keyframes.index_bytes()
       + property_rules.allocated_bytes()
       + breakpoints.capacity() * size_of::<(String, Length)>()
       + size_of_val(ignored.as_ref())
@@ -185,10 +186,14 @@ impl HeapSize for StyleSheet {
           .sum::<usize>();
       bytes += selector_list_bytes(rule.selectors.slice());
     }
-    for rule in keyframes {
-      bytes += rule.keyframes.allocated_bytes() + gate_bytes(&rule.media_queries, None);
+    for rule in keyframes.iter() {
+      bytes += ARC_COUNTS
+        + size_of_val(rule)
+        + rule.keyframes.allocated_bytes()
+        + gate_bytes(&rule.media_queries, None);
       for frame in &rule.keyframes {
-        bytes += frame.offsets.allocated_bytes() + frame.declarations.list_bytes();
+        bytes +=
+          frame.offsets.allocated_bytes() + frame.declarations.list_bytes() + frame.point_bytes();
       }
     }
     for rule in property_rules {
@@ -486,7 +491,7 @@ impl StyleSheet {
       breakpoints: collect_breakpoints(&rules),
       rule_index: Arc::new(RuleIndex::build(&rules)),
       rules: rules.into(),
-      keyframes,
+      keyframes: keyframes.into(),
       property_rules,
       #[cfg(feature = "font-face")]
       font_faces,
