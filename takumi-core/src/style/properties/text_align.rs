@@ -2,9 +2,7 @@ use crate::style::{Direction, impl_css_enum};
 
 impl_css_enum! {
   /// The `text-align` property.
-  #[derive(Default, Debug, Clone, Copy, PartialEq)]
-  #[non_exhaustive]
-  pub enum TextAlign {
+  keywords TextAlign {
     /// Aligns inline content to the left edge of the line box
     Left => "left",
     /// Aligns inline content to the right edge of the line box

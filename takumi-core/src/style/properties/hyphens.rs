@@ -7,9 +7,7 @@ use crate::style::{ComputedValue, FromCss, Holds, ParseResult, ToCss, ValueParse
 impl_css_enum! {
   /// `hyphens`: where a line may break inside a word with a hyphen.
   /// <https://drafts.csswg.org/css-text-3/#hyphenation>
-  #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-  #[non_exhaustive]
-  pub enum Hyphens {
+  keywords Hyphens : Eq {
     /// Never, a soft hyphen included.
     None => "none",
     /// At a soft hyphen (U+00AD).

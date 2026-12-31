@@ -11,9 +11,7 @@ use crate::style::{
 
 impl_css_enum! {
   /// A `break-before` or `break-after` value, Blink's `EBreakBetween`.
-  #[derive(Debug, Clone, Copy, PartialEq, Default)]
-  #[non_exhaustive]
-  pub enum BreakBetween {
+  keywords BreakBetween {
     /// No forced break, and none avoided.
     #[default]
     Auto => "auto",
@@ -55,9 +53,7 @@ impl BreakBetween {
 
 impl_css_enum! {
   /// A `break-inside` value, Blink's `EBreakInside`.
-  #[derive(Debug, Clone, Copy, PartialEq, Default)]
-  #[non_exhaustive]
-  pub enum BreakInside {
+  keywords BreakInside {
     /// The box may be split across pages.
     #[default]
     Auto => "auto",
@@ -130,9 +126,7 @@ impl_computed_fields!(to_css MinLines);
 impl_css_enum! {
   /// A `box-decoration-break` value, deciding how box decorations paint across
   /// page fragments.
-  #[derive(Debug, Clone, Copy, PartialEq, Default)]
-  #[non_exhaustive]
-  pub enum BoxDecorationBreak {
+  keywords BoxDecorationBreak {
     /// Decorations paint as if the box were unfragmented, then get sliced: the
     /// edge at a break is open.
     #[default]

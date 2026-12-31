@@ -7,9 +7,7 @@ use crate::style::{
 
 impl_css_enum! {
   /// Absolute `font-size` keywords.
-  #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-  #[non_exhaustive]
-  pub enum FontSizeKeyword {
+  keywords FontSizeKeyword : Eq {
     /// Maps to the `xx-small` keyword.
     XXSmall => "xx-small",
     /// Maps to the `x-small` keyword.

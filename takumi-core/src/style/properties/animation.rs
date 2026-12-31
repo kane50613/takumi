@@ -293,9 +293,7 @@ impl_comma_list_from_css!(AnimationIterationCounts, AnimationIterationCount);
 
 impl_css_enum! {
   /// Supported values for `animation-direction`.
-  #[derive(Debug, Clone, Copy, PartialEq, Default)]
-  #[non_exhaustive]
-  pub enum AnimationDirection {
+  keywords AnimationDirection {
     #[default]
     /// Plays from the first keyframe to the last keyframe.
     Normal => "normal",
@@ -315,9 +313,7 @@ impl_comma_list_from_css!(AnimationDirections, AnimationDirection);
 
 impl_css_enum! {
   /// Supported values for `animation-fill-mode`.
-  #[derive(Debug, Clone, Copy, PartialEq, Default)]
-  #[non_exhaustive]
-  pub enum AnimationFillMode {
+  keywords AnimationFillMode {
     #[default]
     /// Does not apply keyframe values outside the active interval.
     None => "none",
@@ -337,9 +333,7 @@ impl_comma_list_from_css!(AnimationFillModes, AnimationFillMode);
 
 impl_css_enum! {
   /// Supported values for `animation-play-state`.
-  #[derive(Debug, Clone, Copy, PartialEq, Default)]
-  #[non_exhaustive]
-  pub enum AnimationPlayState {
+  keywords AnimationPlayState {
     #[default]
     /// The animation is actively progressing with time.
     Running => "running",

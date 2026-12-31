@@ -2,9 +2,7 @@ use crate::style::impl_css_enum;
 
 impl_css_enum! {
   /// The `word-break` property.
-  #[derive(Debug, Default, Copy, Clone, PartialEq)]
-  #[non_exhaustive]
-  pub enum WordBreak {
+  keywords WordBreak {
     /// Normal line breaking behavior—lines may break according to language rules.
     #[default]
     Normal => "normal",

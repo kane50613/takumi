@@ -61,9 +61,7 @@ css_value! {
 
 impl_css_enum! {
   /// Controls how whitespace should be collapsed.
-  #[derive(Debug, Clone, Copy, PartialEq, Default)]
-  #[non_exhaustive]
-  pub enum WhiteSpaceCollapse {
+  keywords WhiteSpaceCollapse {
     /// Preserve whitespace as is—spaces and tabs are not collapsed.
     Preserve => "preserve",
     /// Collapse whitespace—spaces and tabs are collapsed.

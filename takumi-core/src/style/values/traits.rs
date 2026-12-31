@@ -917,6 +917,17 @@ pub(crate) use impl_comma_list_from_css;
 
 /// Treats the first keyword in each group as canonical and the rest as aliases.
 macro_rules! impl_css_enum {
+  // Public keyword sets can gain values. Keep the extra trait explicit for
+  // types that already implement Eq.
+  ($(#[doc = $doc:literal])* keywords $name:ident $(: $eq:ident)? { $($values:tt)* }) => {
+    $crate::style::impl_css_enum! {
+      $(#[doc = $doc])*
+      #[derive(Debug, Clone, Copy, PartialEq, $($eq,)? Default)]
+      #[non_exhaustive]
+      pub enum $name { $($values)* }
+    }
+  };
+
   (
     $([$order:ident])?
     $(#[$attr:meta])+

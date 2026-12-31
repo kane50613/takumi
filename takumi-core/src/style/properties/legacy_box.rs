@@ -2,9 +2,7 @@ use crate::style::{AlignItems, FlexDirection, JustifyContent, impl_css_enum};
 
 impl_css_enum! {
   /// Legacy `-webkit-box-orient`: the axis of a `display: -webkit-box`, which ignores `flex-direction`.
-  #[derive(Debug, Clone, Copy, PartialEq, Default)]
-  #[non_exhaustive]
-  pub enum BoxOrient {
+  keywords BoxOrient {
     /// `horizontal` or `inline-axis`: children flow as a row.
     #[default]
     Horizontal => "horizontal" | "inline-axis",
