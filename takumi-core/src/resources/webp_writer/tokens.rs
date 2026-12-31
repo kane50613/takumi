@@ -5,7 +5,7 @@ use crate::parallel::join;
 use super::{
   BLOCK, LEVELS, Pixel, THOROUGH,
   code::Bits,
-  matches::{ABOVE_CODE, LEFT_CODE, Matches, common, distance_code},
+  matches::{ABOVE_CODE, LEFT_CODE, Matches, distance_code},
 };
 
 /// Limits cache trials to a byte of index per color.
@@ -853,37 +853,9 @@ impl Cache {
 }
 
 impl Tokens {
-  /// Copies only the pixel before.
-  #[optimize(speed)]
-  pub(super) fn runs(pixels: &[Pixel]) -> Self {
-    let mut tokens = Vec::new();
-    let mut at = 0;
-
-    while at < pixels.len() {
-      tokens.push(Token::Literal(pixels[at]));
-      at += 1;
-
-      let length = common(pixels, at, 1);
-
-      if length > 0 {
-        tokens.push(Token::copy(length, LEFT_CODE));
-        at += length;
-      }
-    }
-
-    Self {
-      tokens,
-      cache_bits: 0,
-    }
-  }
-
   /// Takes the longest copies as they come.
   #[optimize(speed)]
   pub(super) fn new(pixels: &[Pixel], width: usize) -> Self {
-    if !THOROUGH {
-      return Self::runs(pixels);
-    }
-
     #[cfg(feature = "rayon")]
     if pixels.len() >= 131_072 && width > 0 && pixels.len() / width >= 16 {
       const STRIPES: usize = 4;
