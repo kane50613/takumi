@@ -22,6 +22,7 @@ pub(crate) struct Palette {
 
 impl Palette {
   /// The palette of `rgba`, or `None` when it holds more than 256 colors.
+  #[cfg_attr(target_arch = "wasm32", inline(never), optimize(speed))]
   pub(crate) fn of(rgba: &Bitmap) -> Option<Self> {
     let mut table = ColorTable::default();
     let mut colors = Vec::with_capacity(MAX_COLORS);

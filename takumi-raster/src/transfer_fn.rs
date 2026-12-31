@@ -28,6 +28,7 @@ pub(crate) fn transfer_stage(transfer_fn: &TransferFunction, values: &mut [f32])
 
 /// [`transfer_stage`] over full [`LANES`] chunks, keeping one body shared by all callers.
 #[inline(never)]
+#[cfg_attr(target_arch = "wasm32", optimize(speed))]
 pub(crate) fn transfer_stage_chunks(transfer_fn: &TransferFunction, chunks: &mut [F]) {
   let TransferFunction {
     g,

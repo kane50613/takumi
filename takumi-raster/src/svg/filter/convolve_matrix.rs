@@ -7,6 +7,7 @@ use takumi_core::geometry::Rect;
 const MAX_UNIFORM_CELLS: usize = 28;
 
 /// Blink's `FEConvolveMatrix` as Skia's `SkMatrixConvolutionImageFilter` runs it.
+#[cfg_attr(target_arch = "wasm32", inline(never), optimize(speed))]
 pub(super) fn apply(
   matrix: &ConvolveMatrix,
   source: &[[u8; 4]],
