@@ -108,6 +108,11 @@ macro_rules! define_style {
           $({ let _ = stringify!($transient); false },)*
         ];
 
+        const GROUP_OF: [Option<GroupId>; Self::COUNT] = [
+          $($({ let _ = stringify!($longhand); Some(GroupId::[<$group:camel>]) },)*)*
+          $({ let _ = stringify!($transient); None },)*
+        ];
+
         /// The two cascade phases that run before the remaining longhands.
         pub(crate) const HIGH_PRIORITY: [PropertyMask; 2] = {
           let mut phases = [PropertyMask::new(); 2];
@@ -160,7 +165,15 @@ macro_rules! define_style {
         )*
       }
 
+      #[repr(u8)]
+      #[derive(Clone, Copy)]
+      #[allow(clippy::enum_variant_names)]
+      enum GroupId {
+        $([<$group:camel>],)*
+      }
+
       impl LonghandId {
+        #[inline(never)]
         pub(in crate::style) fn parse_value<'i>(
           self,
           input: &mut crate::style::ValueParser<'_, 'i>,
@@ -190,17 +203,21 @@ macro_rules! define_style {
       }
 
       impl ShorthandId {
+        #[inline(never)]
         pub(in crate::style) fn parse_values<'i>(
           self,
           input: &mut crate::style::ValueParser<'_, 'i>,
         ) -> ParseResult<'i, ParsedDeclarations> {
-          Ok(match self {
+          let mut target = ParsedDeclarations::new();
+          match self {
             $(
-              Self::[<$shorthand:camel>] => StyleDeclaration::[<expand_ $shorthand>](
+              Self::[<$shorthand:camel>] => StyleDeclaration::[<push_ $shorthand>](
                 <$shorthand_ty as FromCss>::from_css_in(input)?,
+                &mut target,
               ),
             )*
-          })
+          }
+          Ok(target)
         }
 
         pub(in crate::style) const EXPECT_INFO: [(CssExpectedMessage, &'static [&'static str]);
@@ -371,12 +388,26 @@ macro_rules! define_style {
           })
         }
 
+        #[inline(never)]
+        fn group_mut(&mut self, property: LonghandId, owned: bool) -> Option<&mut AnyValue> {
+          let group = LonghandId::GROUP_OF[property.index()]?;
+          Some(match group {
+            $(
+              GroupId::[<$group:camel>] => {
+                let data = if owned {
+                  Rc::get_mut(&mut self.$group)?
+                } else {
+                  self.[<$group _mut>]()
+                };
+                data.field_mut(property)
+              }
+            )*
+          })
+        }
+
         /// [`Self::value`] to change in place.
         pub(in crate::style) fn value_mut(&mut self, property: LonghandId) -> Option<&mut AnyValue> {
-          Some(match property {
-            $($(LonghandId::[<$longhand:camel>] => &mut self.[<$group _mut>]().$longhand,)*)*
-            $(LonghandId::[<$transient:camel>] => return None,)*
-          })
+          self.group_mut(property, false)
         }
 
         /// Only properties whose missing endpoint differs from the type default need a separate arm.
@@ -426,16 +457,11 @@ macro_rules! define_style {
         }
 
         /// [`Self::value`] to change in place, `None` in a group another style shares.
-        // Inlined, it copies its caller's work into an arm for each property.
-        #[inline(never)]
         pub(in crate::style) fn owned_value_mut(
           &mut self,
           property: LonghandId,
         ) -> Option<&mut AnyValue> {
-          Some(match property {
-            $($(LonghandId::[<$longhand:camel>] => &mut Rc::get_mut(&mut self.$group)?.$longhand,)*)*
-            $(LonghandId::[<$transient:camel>] => return None,)*
-          })
+          self.group_mut(property, true)
         }
 
         /// A copy that shares no group, for checking the shared groups against values resolved
@@ -448,6 +474,18 @@ macro_rules! define_style {
           }
         }
       }
+
+      $(
+        impl $group_ty {
+          #[inline(never)]
+          fn field_mut(&mut self, property: LonghandId) -> &mut AnyValue {
+            match property {
+              $(LonghandId::[<$longhand:camel>] => &mut self.$longhand,)*
+              _ => unreachable!(),
+            }
+          }
+        }
+      )*
 
       /// A single specified declaration stored in a declaration block.
       #[allow(private_interfaces)]
@@ -585,11 +623,15 @@ macro_rules! define_style {
         )*
 
         $(
+          fn [<push_ $shorthand>](value: $shorthand_ty, target: &mut ParsedDeclarations) {
+            $(let $value = value; $($($setup)*)?)?
+            expand_shorthand!(value, target, [$($target $(: $($field).+)? $(= $argument)?),+]);
+          }
+
           /// The longhand declarations this shorthand value expands into.
           pub(crate) fn [<expand_ $shorthand>](value: $shorthand_ty) -> ParsedDeclarations {
             let mut target = ParsedDeclarations::new();
-            $(let $value = value; $($($setup)*)?)?
-            expand_shorthand!(value, target, [$($target $(: $($field).+)? $(= $argument)?),+]);
+            Self::[<push_ $shorthand>](value, &mut target);
             target
           }
         )*
