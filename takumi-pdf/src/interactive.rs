@@ -329,7 +329,7 @@ impl PageSummary {
   pub(crate) fn destination_targets(
     &self,
     is_written: impl Fn(f32, &TagId) -> bool,
-  ) -> FxHashMap<BoxId, &TagId> {
+  ) -> FxHashMap<BoxId, TagId> {
     self
       .anchors
       .values()
@@ -341,7 +341,7 @@ impl PageSummary {
           .map(|heading| (heading.top, heading.node, &heading.id)),
       )
       .filter(|&(top, _, id)| is_written(top, id))
-      .map(|(_, node, id)| (node, id))
+      .map(|(_, node, id)| (node, id.clone()))
       .collect()
   }
 
