@@ -36,12 +36,14 @@ A render with no `width` has nothing for `100vw` or `vw` sizes to measure agains
 
 ## Inline SVG [#inline-svg]
 
-Write `<svg>` in the markup. `currentColor` takes the text color around it, and a component from an icon library works the same way.
+Write `<svg>` in the markup. `<text>` works inside `<svg>`, `currentColor` takes the text color around it, and a component from an icon library works the same way.
 
 ```tsx
 <div style={{ color: "tomato" }}>
-  <svg viewBox="0 0 24 24" width={48} height={48} fill="currentColor">
-    <circle cx="12" cy="12" r="10" />
+  <svg viewBox="0 0 120 40" width={120} height={40} fill="currentColor">
+    <text x="8" y="28" fontSize="24">
+      Hi
+    </text>
   </svg>
 </div>
 ```

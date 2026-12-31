@@ -244,22 +244,21 @@ macro_rules! define_style {
           self,
           input: &mut crate::style::ValueParser<'_, 'i>,
         ) -> ParseResult<'i, StyleDeclaration> {
-          Ok(match self {
+          type Parse = for<'i> fn(&mut ValueParser<'_, 'i>) -> ParseResult<'i, StyleDeclaration>;
+          const PARSERS: &[Parse] = &[
             $($(
-              Self::[<$longhand:camel>] => StyleDeclaration::[<$longhand:camel>](
-                define_style!(
-                  @parse $longhand_ty,
-                  define_style!(@mode input $(, $longhand_mode)?)
-                  $(, $longhand_parse)?
-                )?,
-              ),
+              |input| define_style!(
+                @parse $longhand_ty,
+                define_style!(@mode input $(, $longhand_mode)?)
+                $(, $longhand_parse)?
+              ).map(StyleDeclaration::[<$longhand:camel>]),
             )*)*
             $(
-              Self::[<$transient:camel>] => StyleDeclaration::[<$transient:camel>](
-                <$transient_ty as FromCss>::from_css_in(input)?,
-              ),
+              |input| <$transient_ty as FromCss>::from_css_in(input)
+                .map(StyleDeclaration::[<$transient:camel>]),
             )*
-          })
+          ];
+          PARSERS[self.index()](input)
         }
 
         pub(in crate::style) const EXPECT_INFO: [(CssExpectedMessage, &'static [&'static str]); Self::COUNT] = [

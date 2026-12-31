@@ -102,6 +102,14 @@ If nothing fits, it returns `min`.
 
 ## Wrap [#wrapping]
 
+Inline `<span>` elements wrap across lines inside mixed text.
+
+```tsx
+<div style={{ width: 180, fontSize: 18 }}>
+  Read the <span style={{ color: "tomato", fontWeight: 700 }}>updated release</span> notes
+</div>
+```
+
 | CSS                       | Effect                      |
 | :------------------------ | :-------------------------- |
 | `text-wrap: balance`      | Evens out line lengths      |
