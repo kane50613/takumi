@@ -35,6 +35,9 @@ pub(super) struct RepeatedSections {
   pub(super) footer: Option<LayoutUnit>,
 }
 
+/// The location, relative offset, and block size of a footer that a broken fragment still repeats.
+type PendingFooter = (Point<LayoutUnit>, Point<LayoutUnit>, LayoutUnit);
+
 #[cfg(feature = "fragmentation")]
 impl<'t> TableLayoutAlgorithm<'t, '_> {
   /// What the table's last fragment left for this one.
@@ -149,20 +152,19 @@ impl<'t> TableLayoutAlgorithm<'t, '_> {
   }
 
   /// Takes in the `entries` the fragment did not reach, with the `pending_footer` it still repeats
-  /// at that location and of that block size: whether no child is left for the next fragment.
+  /// at that location, moved by that relative offset, and of that block size: whether no child is left for the next fragment.
   pub(super) fn finish_children(
     &mut self,
     data: &Rc<Grid>,
     mut entries: ChildEntries<'_>,
-    pending_footer: Option<(Point<LayoutUnit>, LayoutUnit)>,
+    pending_footer: Option<PendingFooter>,
     has_entered_non_repeated_section: bool,
   ) -> bool {
-    if let Some((location, block_size)) = pending_footer {
+    if let Some(footer) = pending_footer {
       self.add_pending_repeated_footer(
         data,
         &mut entries,
-        location,
-        block_size,
+        footer,
         has_entered_non_repeated_section,
       );
     }
@@ -211,8 +213,7 @@ impl<'t> TableLayoutAlgorithm<'t, '_> {
     &mut self,
     data: &Rc<Grid>,
     entries: &mut ChildEntries<'_>,
-    mut location: Point<LayoutUnit>,
-    footer_block_size: LayoutUnit,
+    (mut location, relative_offset, footer_block_size): PendingFooter,
     has_entered_non_repeated_section: bool,
   ) {
     for (index, token) in entries {
@@ -242,7 +243,9 @@ impl<'t> TableLayoutAlgorithm<'t, '_> {
           .move_past_breakpoint(child, &result, location.y, appeal);
 
       if fits {
-        self.frame.place(node, token, location, result);
+        self
+          .frame
+          .place_moved(node, token, location, relative_offset, result);
       } else {
         builder.break_before_child(child, Some(&result), appeal, false);
       }
@@ -310,7 +313,7 @@ impl<'t> TableLayoutAlgorithm<'t, '_> {
     &mut self,
     _: &Rc<Grid>,
     mut entries: ChildEntries<'_>,
-    _: Option<(Point<LayoutUnit>, LayoutUnit)>,
+    _: Option<PendingFooter>,
     _: bool,
   ) -> bool {
     entries.next().is_none()

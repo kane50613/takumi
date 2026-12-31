@@ -156,24 +156,7 @@ impl<'t, 'r> LayoutFrame<'t, 'r> {
   }
 
   /// Blink's `AddResult`: takes in `node` laid out as `result`, resumed at `token`, at `location`.
-  pub(crate) fn place(
-    &mut self,
-    node: BoxId,
-    token: ChildBreakToken<'_>,
-    location: Point<LayoutUnit>,
-    result: Rc<LayoutResult>,
-  ) {
-    self.place_moved(
-      node,
-      token,
-      location,
-      Point::new(LayoutUnit::ZERO, LayoutUnit::ZERO),
-      result,
-    );
-  }
-
-  /// [`Self::place`] for a child that `position: relative` moves by `relative_offset`, which
-  /// breaking does not see.
+  /// The relative offset moves its paint box, which breaking does not see.
   pub(crate) fn place_moved(
     &mut self,
     node: BoxId,

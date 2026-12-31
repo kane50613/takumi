@@ -3023,3 +3023,27 @@ fn test_measure_column_flex_includes_table_captions_once() {
     assert!(has_descendant(&result, |child| child.height == 8.0));
   }
 }
+
+#[test]
+fn test_measure_relative_table_parts_move_without_resizing_the_table() {
+  let html = r#"
+    <table style="border-spacing:0;height:20px">
+      <tbody style="position:relative;top:100%">
+        <tr style="position:relative;left:10px">
+          <td style="position:relative;top:5px;padding:0;vertical-align:top">
+            <div style="width:70px;height:8px"></div>
+          </td>
+        </tr>
+      </tbody>
+    </table>
+  "#;
+  let node = Node::from_html(html, FromHtmlOptions::default()).unwrap();
+  let result = measure(node, create_test_viewport());
+  assert_close(result.height, 20.0);
+  assert!(has_descendant(&result, |child| {
+    child.width == 70.0
+      && child.height == 8.0
+      && child.transform[4] == 10.0
+      && child.transform[5] == 25.0
+  }));
+}

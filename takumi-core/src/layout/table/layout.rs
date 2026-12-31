@@ -14,7 +14,9 @@ use crate::{
     frame::LayoutFrame,
     layout_result::{FragmentContent, LayoutResult, LayoutStatus, PlacedChild},
     layout_style::{LayoutLength, LayoutStyle},
+    length_utils::LengthResolver,
     logical_rect::{LogicalBoxStrut, LogicalSize},
+    relative_utils::compute_relative_offset,
     table::{
       ColumnConstraints, TableBreakTokenData,
       break_token_data::CaptionSizes,
@@ -366,11 +368,33 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
     CaptionResult { result, margins }
   }
 
+  /// How far a relatively positioned section or caption moves within the table.
+  fn relative_offset(
+    &self,
+    node: BoxId,
+    inline_basis: LayoutUnit,
+    block_basis: Option<LayoutUnit>,
+  ) -> Point<LayoutUnit> {
+    compute_relative_offset(
+      self.frame.tree.layout_box(node),
+      self.frame.space.direction,
+      Some(inline_basis.to_float()),
+      block_basis.map(LayoutUnit::to_float),
+    )
+    .map(LayoutUnit::from_float)
+  }
+
   /// Blink's `TableLayoutAlgorithm::GenerateFragment`: the table's captions and sections stacked in
   /// this fragment, resumed where the last one broke.
   fn generate(&mut self, geometry: &TableGeometry) -> Result<LayoutResult, LayoutStatus> {
     let data = &geometry.data;
     let table_inline_size = geometry.table_inline_size;
+    let resolver = LengthResolver::new(self.frame.space, self.frame.style);
+    let part_inline_basis =
+      (table_inline_size - self.inline_border_padding()).clamp_negative_to_zero();
+    let part_block_basis = resolver
+      .initial_block_size_for_fragment(None, Some(table_inline_size))
+      .map(|size| (size - resolver.border_padding.block_sum()).clamp_negative_to_zero());
     let mut minimal_grid_block_size = geometry.minimal_grid_block_size;
     let total_table_min_block_size = geometry.total_table_min_block_size;
     let mut captions = geometry.captions.iter();
@@ -538,6 +562,7 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
       offset += margins.top;
 
       let location = Point::new(inline_offset, offset);
+      let relative_offset = self.relative_offset(node, part_inline_basis, part_block_basis);
 
       offset += result.size.block_size + margins.bottom;
       if let TableChild::Section(_) = child {
@@ -559,14 +584,16 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
           sections.push(PlacedChild {
             node,
             fragment_index: 0,
-            location,
+            location: location + relative_offset,
             result: Rc::clone(&result),
           });
         }
       } else {
         is_past_table_box |= child == TableChild::BottomCaption;
       }
-      self.frame.place(node, token, location, result);
+      self
+        .frame
+        .place_moved(node, token, location, relative_offset, result);
       has_container_separation |= !is_repeated;
       if self.frame.has_inflow_child_break_inside() {
         broke_inside = true;
@@ -580,10 +607,18 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
         end: offset + block_start,
       });
     }
-    let pending_footer = (has_pending_repeated_footer && table_box.is_some()).then_some((
-      Point::new(border_padding.left + self.spacing.0, offset),
-      repeated_footer_block_size,
-    ));
+    let pending_footer = structure
+      .children
+      .iter()
+      .find(|(_, child)| structure.is_footer(*child))
+      .filter(|_| has_pending_repeated_footer && table_box.is_some())
+      .map(|&(node, _)| {
+        (
+          Point::new(border_padding.left + self.spacing.0, offset),
+          self.relative_offset(node, part_inline_basis, part_block_basis),
+          repeated_footer_block_size,
+        )
+      });
 
     if self.finish_children(
       data,
