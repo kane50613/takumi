@@ -11,7 +11,7 @@ use cssparser::{ParseError as CssParseError, Parser, Token, match_ignore_ascii_c
 use crate::style::{
   Angle, ComputedValue, FromCss, Holds, InterpolationContext, Length, ListInterpolationStrategy,
   ParseMode, ParseResult, PercentageNumber, SizingContext, SpacePair, ToCss, ValueParser, discrete,
-  lerp, unexpected_token,
+  impl_computed_fields, lerp, unexpected_token,
 };
 
 const DEFAULT_SCALE: f32 = 1.0;
@@ -47,9 +47,8 @@ impl ComputedValue for Transform {
     }
   }
 
-  fn list_interpolation_strategy() -> ListInterpolationStrategy {
-    ListInterpolationStrategy::PadToLongestWithNeutral
-  }
+  const LIST_INTERPOLATION: ListInterpolationStrategy =
+    ListInterpolationStrategy::PadToLongestWithNeutral;
 
   fn neutral_value_like(other: &Self) -> Option<Self> {
     Some(match *other {
@@ -60,6 +59,8 @@ impl ComputedValue for Transform {
       Transform::Matrix(_) => Transform::Matrix(Affine::IDENTITY),
     })
   }
+
+  const IS_DISCRETE: bool = false;
 
   fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
     match (from, to) {
@@ -598,6 +599,8 @@ impl ComputedValue for Transforms {
     <Box<[Transform]>>::missing_value().map(Self)
   }
 
+  const IS_DISCRETE: bool = false;
+
   fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
     Self(at.between(&from.0, &to.0))
   }
@@ -634,31 +637,28 @@ impl<const N: usize> From<[Transform; N]> for Transforms {
   }
 }
 
+fn write_pair<W: fmt::Write, T: ToCss>(dest: &mut W, name: &str, x: &T, y: &T) -> fmt::Result {
+  dest.write_str(name)?;
+  dest.write_char('(')?;
+  x.to_css(dest)?;
+  dest.write_str(", ")?;
+  y.to_css(dest)?;
+  dest.write_char(')')
+}
+
 impl ToCss for Transform {
   const LIST_SEPARATOR: &'static str = " ";
 
   fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
     match self {
-      Self::Translate(x, y) => {
-        dest.write_str("translate(")?;
-        x.to_css(dest)?;
-        dest.write_str(", ")?;
-        y.to_css(dest)?;
-        dest.write_char(')')
-      }
+      Self::Translate(x, y) => write_pair(dest, "translate", x, y),
       Self::Scale(x, y) => write!(dest, "scale({x}, {y})"),
       Self::Rotate(a) => {
         dest.write_str("rotate(")?;
         a.to_css(dest)?;
         dest.write_char(')')
       }
-      Self::Skew(x, y) => {
-        dest.write_str("skew(")?;
-        x.to_css(dest)?;
-        dest.write_str(", ")?;
-        y.to_css(dest)?;
-        dest.write_char(')')
-      }
+      Self::Skew(x, y) => write_pair(dest, "skew", x, y),
       Self::Matrix(affine) => affine.to_css(dest),
     }
   }
@@ -671,9 +671,14 @@ impl ToCss for Affine {
   }
 }
 
-impl ToCss for Transforms {
-  fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
-    self.0.to_css(dest)
+impl_computed_fields!(to_css Transforms);
+
+fn has_second_arg(input: &mut ValueParser<'_, '_>) -> bool {
+  let has_comma = input.try_parse(Parser::expect_comma).is_ok();
+  if input.mode == ParseMode::SvgAttribute {
+    !input.is_exhausted()
+  } else {
+    has_comma
   }
 }
 
@@ -693,18 +698,11 @@ impl Transform {
     let parse: fn(&mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> = match_ignore_ascii_case! {&function,
       "translate" => |input| {
         let x = input.mode.length(input)?;
-        let has_comma = input.try_parse(Parser::expect_comma).is_ok();
-        let has_y = if input.mode == ParseMode::SvgAttribute {
-          !input.is_exhausted()
-        } else {
-          has_comma
-        };
-        let y = if has_y {
+        let y = if has_second_arg(input) {
           input.mode.length(input)?
         } else {
           Length::zero()
         };
-
         Ok(Self::Translate(x, y))
       },
       "translatex" => |input| Ok(Self::Translate(
@@ -717,19 +715,12 @@ impl Transform {
       )),
       "scale" => |input| {
         let PercentageNumber(x) = PercentageNumber::from_css(input)?;
-        let has_comma = input.try_parse(Parser::expect_comma).is_ok();
-        let has_y = if input.mode == ParseMode::SvgAttribute {
-          !input.is_exhausted()
+        let y = if has_second_arg(input) {
+          PercentageNumber::from_css(input)?.0
         } else {
-          has_comma
+          x
         };
-
-        if has_y {
-          let PercentageNumber(y) = PercentageNumber::from_css(input)?;
-          Ok(Self::Scale(x, y))
-        } else {
-          Ok(Self::Scale(x, x))
-        }
+        Ok(Self::Scale(x, y))
       },
       "scalex" => |input| Ok(Self::Scale(
         PercentageNumber::from_css(input)?.0,

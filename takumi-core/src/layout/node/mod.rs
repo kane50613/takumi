@@ -271,70 +271,35 @@ pub struct ImageData {
   pub height: Option<f32>,
 }
 
-impl From<ImageSourceInput> for ImageData {
-  fn from(src: ImageSourceInput) -> Self {
-    Self {
-      src,
-      width: None,
-      height: None,
-    }
-  }
+macro_rules! impl_image_data_from {
+  ($($ty:ty => |$v:ident| $body:expr),+ $(,)?) => {
+    $(impl From<$ty> for ImageData {
+      fn from($v: $ty) -> Self { $body }
+    })+
+  };
 }
 
-impl From<&str> for ImageData {
-  fn from(src: &str) -> Self {
-    Self::from(Arc::<str>::from(src))
-  }
-}
-
-impl From<String> for ImageData {
-  fn from(src: String) -> Self {
-    Self::from(Arc::<str>::from(src))
-  }
-}
-
-impl From<Arc<str>> for ImageData {
-  fn from(src: Arc<str>) -> Self {
-    ImageSourceInput::from_src(src).into()
-  }
-}
-
-impl From<Vec<u8>> for ImageData {
-  fn from(data: Vec<u8>) -> Self {
-    ImageSourceInput::Buffer(data).into()
-  }
-}
-
-impl From<&[u8]> for ImageData {
-  fn from(data: &[u8]) -> Self {
-    Self::from(data.to_vec())
-  }
-}
-
-impl From<ImageSource> for ImageData {
-  fn from(source: ImageSource) -> Self {
-    ImageSourceInput::Loaded(source).into()
-  }
-}
-
-impl From<ImageBuffer> for ImageData {
-  fn from(buffer: ImageBuffer) -> Self {
-    Self::from(ImageSource::from(buffer))
-  }
+impl_image_data_from! {
+  ImageSourceInput => |src| Self { src, width: None, height: None },
+  &str => |src| Self::from(Arc::<str>::from(src)),
+  String => |src| Self::from(Arc::<str>::from(src)),
+  Arc<str> => |src| ImageSourceInput::from_src(src).into(),
+  Vec<u8> => |data| ImageSourceInput::Buffer(data).into(),
+  &[u8] => |data| Self::from(data.to_vec()),
+  ImageSource => |source| ImageSourceInput::Loaded(source).into(),
+  ImageBuffer => |buffer| Self::from(ImageSource::from(buffer)),
 }
 
 impl<S: Into<Arc<str>>> From<(S, u32, u32)> for ImageData {
-  fn from((src, width, height): (S, u32, u32)) -> Self {
-    Self::from((src, width as f32, height as f32))
+  fn from((src, w, h): (S, u32, u32)) -> Self {
+    Self::from((src, w as f32, h as f32))
   }
 }
-
 impl<S: Into<Arc<str>>> From<(S, f32, f32)> for ImageData {
-  fn from((src, width, height): (S, f32, f32)) -> Self {
-    Self::from((src, Some(width), Some(height)))
+  fn from((src, w, h): (S, f32, f32)) -> Self {
+    Self::from((src, Some(w), Some(h)))
   }
 }
-
 impl<S: Into<Arc<str>>> From<(S, Option<f32>, Option<f32>)> for ImageData {
   fn from((src, width, height): (S, Option<f32>, Option<f32>)) -> Self {
     Self {
@@ -478,31 +443,23 @@ impl Node {
 
   /// Whether the node is text alone, as a DOM text node is, and no element holding text.
   pub(crate) fn is_text_run(&self) -> bool {
-    let NodeMetadata {
-      tag,
-      class_name,
-      id,
-      attributes,
-      preset,
-      presentation,
-      control: _,
-      style,
-      tw,
-      dir: _,
-      lang: _,
-      style_owner: _,
-      selection: _,
-    } = &self.metadata;
-
-    matches!(self.kind, NodeKind::Text(_))
-      && tag.is_none()
-      && class_name.is_none()
-      && id.is_none()
-      && attributes.is_none()
-      && preset.is_none()
-      && presentation.is_none()
-      && style.is_none()
-      && tw.is_none()
+    matches!(
+      (&self.kind, &self.metadata),
+      (
+        NodeKind::Text(_),
+        NodeMetadata {
+          tag: None,
+          class_name: None,
+          id: None,
+          attributes: None,
+          preset: None,
+          presentation: None,
+          style: None,
+          tw: None,
+          ..
+        }
+      )
+    )
   }
 
   pub(crate) fn is_whitespace_only_text(&self) -> bool {

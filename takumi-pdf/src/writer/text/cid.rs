@@ -33,6 +33,19 @@ pub(crate) const SYSTEM_INFO: SystemInfo = SystemInfo {
 
 pub(crate) type Cid = u16;
 
+pub(crate) fn font_flags(font: &Font) -> FontFlags {
+  let mut flags = FontFlags::empty();
+  flags.set(
+    FontFlags::SERIF,
+    font.postscript_name().is_some_and(|n| n.contains("Serif")),
+  );
+  flags.set(FontFlags::FIXED_PITCH, font.is_monospaced());
+  flags.set(FontFlags::ITALIC, font.italic_angle() != 0.0);
+  flags.insert(FontFlags::SYMBOLIC);
+  flags.insert(FontFlags::SMALL_CAP);
+  flags
+}
+
 /// Maps the code `g` to the characters its glyph reads as, for CID and Type 3 fonts.
 pub(crate) fn write_cmap_entry<G: pdf_writer::types::GlyphId>(
   text: &str,
@@ -292,18 +305,7 @@ impl CIDFont {
     cid.finish();
     sc.output.object(chunk);
 
-    let mut flags = FontFlags::empty();
-    flags.set(
-      FontFlags::SERIF,
-      self
-        .font
-        .postscript_name()
-        .is_some_and(|n| n.contains("Serif")),
-    );
-    flags.set(FontFlags::FIXED_PITCH, self.font.is_monospaced());
-    flags.set(FontFlags::ITALIC, self.font.italic_angle() != 0.0);
-    flags.insert(FontFlags::SYMBOLIC);
-    flags.insert(FontFlags::SMALL_CAP);
+    let flags = font_flags(&self.font);
 
     // `/FontBBox` has to enclose every glyph, which the font's own box already does.
     let global_bbox = self.font.bbox();

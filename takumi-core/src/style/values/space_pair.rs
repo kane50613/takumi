@@ -21,6 +21,7 @@ impl<T: Default> Default for SpacePair<T> {
 }
 
 impl<'i, T: Clone + FromCss<'i>> FromCss<'i> for SpacePair<T> {
+  #[inline(never)]
   fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     let first = T::from_css_in(input)?;
     if let Ok(second) = input.try_value(T::from_css_in) {
@@ -52,6 +53,8 @@ impl<T> SpacePair<T> {
 }
 
 impl<T: ComputedValue> ComputedValue for SpacePair<T> {
+  const IS_DISCRETE: bool = T::IS_DISCRETE;
+
   fn make_computed(&mut self, sizing: &SizingContext) {
     self.x.make_computed(sizing);
     self.y.make_computed(sizing);

@@ -2,7 +2,7 @@ use rustc_hash::FxHashMap;
 use std::{borrow::Cow, error::Error, fmt, mem::needs_drop, sync::Arc};
 
 use cssparser::{
-  BasicParseErrorKind, ParseError as CssParseError, ParseErrorKind, Parser,
+  BasicParseErrorKind, ParseError as CssParseError, ParseErrorKind, Parser, ParserState,
   ToCss as CssParserToCss, Token,
 };
 
@@ -159,6 +159,63 @@ pub(crate) fn keyword_index(ident: &str, tokens: &[&'static str]) -> Option<usiz
   tokens
     .iter()
     .position(|token| !token.starts_with('<') && ident.eq_ignore_ascii_case(token))
+}
+
+#[inline(never)]
+pub(crate) fn try_keyword_index(input: &mut Parser<'_>, tokens: &[&'static str]) -> Option<usize> {
+  input
+    .try_parse(|input| {
+      let ident = input.expect_ident().map_err(|_| ())?;
+      keyword_index(ident, tokens).ok_or(())
+    })
+    .ok()
+}
+
+pub(crate) enum BoxAlignmentMatch {
+  Plain(usize),
+  Safe(usize, Option<bool>),
+}
+
+#[inline(never)]
+pub(crate) fn parse_box_alignment<'i>(
+  input: &mut Parser<'i>,
+  safe: &[&'static str],
+  plain: &[&'static str],
+  valid_tokens: &'static [&'static str],
+  expect: CssExpectedMessage,
+) -> ParseResult<'i, BoxAlignmentMatch> {
+  let mut overflow_position = None;
+
+  loop {
+    let token = input.next()?;
+
+    let Token::Ident(ident) = token else {
+      return Err(ValueError::unexpected_token(token, expect, valid_tokens));
+    };
+
+    if ident.eq_ignore_ascii_case("safe") || ident.eq_ignore_ascii_case("unsafe") {
+      if overflow_position
+        .replace(ident.eq_ignore_ascii_case("safe"))
+        .is_some()
+      {
+        return Err(ValueError::unexpected_token(token, expect, valid_tokens));
+      }
+      continue;
+    }
+
+    if let Some(index) = keyword_index(ident, safe) {
+      return Ok(BoxAlignmentMatch::Safe(index, overflow_position));
+    }
+
+    if let Some(index) = keyword_index(ident, plain) {
+      if overflow_position.unwrap_or(false) {
+        return Err(ValueError::unexpected_token(token, expect, valid_tokens));
+      }
+      return Ok(BoxAlignmentMatch::Plain(index));
+    }
+
+    return Err(ValueError::unexpected_token(token, expect, valid_tokens));
+  }
 }
 
 #[inline(never)]
@@ -322,35 +379,51 @@ pub(crate) trait FromCss<'i> {
   const EXPECT_MESSAGE: CssExpectedMessage = CssExpectedMessage::OneValue;
 }
 
+enum NonePrefix {
+  None,
+  NoneBeforeComma(ParserState),
+  Other,
+}
+
+#[inline(never)]
+fn parse_none_prefix(input: &mut Parser<'_>) -> NonePrefix {
+  let start = input.state();
+
+  if input.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
+    let after_none = input.state();
+
+    if input.try_parse(Parser::expect_comma).is_err() {
+      return NonePrefix::None;
+    }
+
+    // `none, ...` starts a list whose first item is `none`, as `background-image: none, none`.
+    input.reset(&start);
+    return NonePrefix::NoneBeforeComma(after_none);
+  }
+
+  NonePrefix::Other
+}
+
 impl<'i, T: FromCss<'i>> FromCss<'i> for Option<T> {
   // 'none' is intentionally omitted and applied in `expect_message`
   const VALID_TOKENS: &'static [&'static str] = T::VALID_TOKENS;
 
   const EXPECT_MESSAGE: CssExpectedMessage = CssExpectedMessage::ValueOrNone;
 
+  #[inline(never)]
   fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
-    let start = input.state();
-
-    if input.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
-      let after_none = input.state();
-
-      if input.try_parse(Parser::expect_comma).is_err() {
-        return Ok(None);
+    match parse_none_prefix(input) {
+      NonePrefix::None => Ok(None),
+      NonePrefix::NoneBeforeComma(after_none) => {
+        if let Ok(value) = input.try_value(T::from_css_in) {
+          Ok(Some(value))
+        } else {
+          input.reset(&after_none);
+          Ok(None)
+        }
       }
-
-      // `none, ...` starts a list whose first item is `none`, as `background-image: none, none`.
-      input.reset(&start);
-
-      if let Ok(value) = input.try_value(T::from_css_in) {
-        return Ok(Some(value));
-      }
-
-      input.reset(&after_none);
-
-      return Ok(None);
+      NonePrefix::Other => T::from_css_in(input).map(Some),
     }
-
-    T::from_css_in(input).map(Some)
   }
 }
 
@@ -405,6 +478,12 @@ impl Holds {
 /// A value a computed style holds. Without methods of its own it computes to itself and animates
 /// discretely.
 pub(crate) trait ComputedValue: Sized + Clone {
+  /// Whether this value animates discretely (switching at progress 0.5).
+  const IS_DISCRETE: bool = true;
+
+  /// How a list of these values pairs items during interpolation.
+  const LIST_INTERPOLATION: ListInterpolationStrategy = ListInterpolationStrategy::Discrete;
+
   /// Makes a specified value absolute against `sizing`.
   fn make_computed(&mut self, _sizing: &SizingContext) {}
 
@@ -441,10 +520,6 @@ pub(crate) trait ComputedValue: Sized + Clone {
     .between(from, to)
   }
 
-  fn list_interpolation_strategy() -> ListInterpolationStrategy {
-    ListInterpolationStrategy::Discrete
-  }
-
   fn neutral_value_like(_other: &Self) -> Option<Self> {
     None
   }
@@ -476,6 +551,8 @@ pub(crate) enum ListInterpolationStrategy {
 }
 
 impl<T: ComputedValue> ComputedValue for Option<T> {
+  const IS_DISCRETE: bool = T::IS_DISCRETE;
+
   fn make_computed(&mut self, sizing: &SizingContext) {
     if let Some(value) = self.as_mut() {
       value.make_computed(sizing);
@@ -540,9 +617,71 @@ macro_rules! impl_length_variant {
 
 pub(crate) use impl_length_variant;
 
+/// Implements forwarding `ComputedValue` and newtype `ToCss` impls without boilerplate.
+macro_rules! impl_computed_fields {
+  ($type:ty => $($field:tt),+ $(,)?) => {
+    impl $crate::style::ComputedValue for $type {
+      fn make_computed(&mut self, sizing: &$crate::style::SizingContext) {
+        $(self.$field.make_computed(sizing);)+
+      }
+
+      fn list_bytes(&self, held: &mut $crate::style::Holds) -> usize {
+        0 $(+ self.$field.list_bytes(held))+
+      }
+    }
+  };
+  (make_only $type:ty => $($field:tt),+ $(,)?) => {
+    impl $crate::style::ComputedValue for $type {
+      fn make_computed(&mut self, sizing: &$crate::style::SizingContext) {
+        $(self.$field.make_computed(sizing);)+
+      }
+    }
+  };
+  (newtype $type:ty $(, list = $strategy:ident)?) => {
+    impl $crate::style::ComputedValue for $type {
+      fn make_computed(&mut self, sizing: &$crate::style::SizingContext) {
+        self.0.make_computed(sizing);
+      }
+
+      fn list_bytes(&self, held: &mut $crate::style::Holds) -> usize {
+        self.0.list_bytes(held)
+      }
+
+      $(const LIST_INTERPOLATION: $crate::style::ListInterpolationStrategy =
+        $crate::style::ListInterpolationStrategy::$strategy;)?
+
+      const IS_DISCRETE: bool = false;
+
+      fn between(
+        from: &Self,
+        to: &Self,
+        at: &$crate::style::InterpolationContext<'_>,
+      ) -> Self {
+        Self(at.between(&from.0, &to.0))
+      }
+    }
+  };
+  (to_css $($type:ty),+ $(,)?) => {
+    $(
+      impl $crate::style::ToCss for $type {
+        fn to_css<W: ::std::fmt::Write>(&self, dest: &mut W) -> ::std::fmt::Result {
+          self.0.to_css(dest)
+        }
+      }
+    )+
+  };
+}
+
+pub(crate) use impl_computed_fields;
+
+impl ComputedValue for i32 {}
+
 macro_rules! impl_list_computed {
   ($($list:ty),+) => {$(
     impl<T: ComputedValue> ComputedValue for $list {
+      const IS_DISCRETE: bool =
+        T::IS_DISCRETE && matches!(T::LIST_INTERPOLATION, ListInterpolationStrategy::Discrete);
+
       fn make_computed(&mut self, sizing: &SizingContext) {
         for value in self.iter_mut() {
           value.make_computed(sizing);
@@ -554,7 +693,7 @@ macro_rules! impl_list_computed {
       }
 
       fn missing_value() -> Option<Self> {
-        match T::list_interpolation_strategy() {
+        match T::LIST_INTERPOLATION {
           ListInterpolationStrategy::Discrete => None,
           ListInterpolationStrategy::RepeatToLcm
           | ListInterpolationStrategy::PadToLongestWithNeutral => Some(Self::default()),
@@ -579,7 +718,7 @@ fn interpolate_list<T: ComputedValue>(
   to: &[T],
   at: &InterpolationContext<'_>,
 ) -> Option<Vec<T>> {
-  match T::list_interpolation_strategy() {
+  match T::LIST_INTERPOLATION {
     ListInterpolationStrategy::Discrete => {
       (from.len() == to.len()).then(|| from.iter().zip(to).map(|(a, b)| at.between(a, b)).collect())
     }
@@ -847,20 +986,26 @@ macro_rules! impl_css_enum {
 
   (@keywords $input:ident,) => {};
   (@keywords $input:ident, $($canonical:literal $(| $alias:literal)* => $variant:path,)+) => {
-    if let Ok(keyword) = $input.try_parse(|input| {
-      let ident = input.expect_ident().map_err(|_| ())?;
-      cssparser::match_ignore_ascii_case! { ident,
-        $($canonical $(| $alias)* => Ok($variant),)+
-        _ => Err(()),
-      }
-    }) {
-      return Ok(keyword);
+    const _KEYWORDS: &[&str] = &[$($canonical $(, $alias)*),+];
+    if let Some(mut _index) = $crate::style::try_keyword_index($input, _KEYWORDS) {
+      $({
+        const _COUNT: usize = 1 $(+ { let _ = $alias; 1 })*;
+        if _index < _COUNT {
+          return Ok($variant);
+        }
+        _index -= _COUNT;
+      })+
+      unreachable!()
     }
   };
 
   (@animate $field:ident discrete) => {};
-  (@animate $field:ident { $($animation:item)* }) => { $($animation)* };
+  (@animate $field:ident { $($animation:item)* }) => {
+    const IS_DISCRETE: bool = false;
+    $($animation)*
+  };
   (@animate $field:ident) => {
+    const IS_DISCRETE: bool = false;
     fn between(from: &Self, to: &Self, at: &$crate::style::InterpolationContext<'_>) -> Self {
       match (from, to) {
         (Self::$field(a), Self::$field(b)) => Self::$field(at.between(a, b)),
@@ -997,6 +1142,8 @@ pub(crate) use impl_css_enum;
 /// Declares a box-alignment enum parser that accepts the optional `safe`/`unsafe`
 /// overflow-position prefix on its positional keywords.
 macro_rules! declare_box_alignment_enum_impl {
+  (@unsafe $enum_type:ty, $base:ident,) => { <$enum_type>::$base };
+  (@unsafe $enum_type:ty, $base:ident, $unsafe:ident) => { <$enum_type>::$unsafe };
   (
     $enum_type:ty,
     safe { $($safe_css:literal => $base_variant:ident / $safe_variant:ident $(/ $unsafe_variant:ident)?),+ $(,)? },
@@ -1012,34 +1159,28 @@ macro_rules! declare_box_alignment_enum_impl {
         "unsafe",
       ];
 
+      #[inline(never)]
       fn from_css_in(input: &mut $crate::style::ValueParser<'_, 'i>) -> crate::style::ParseResult<'i, Self> {
-        let mut overflow_position = None;
+        const SAFE_TOKENS: &[&str] = &[$($safe_css,)+];
+        const PLAIN_TOKENS: &[&str] = &[$($plain_css,)*];
+        const BASE_VALUES: &[$enum_type] = &[$(<$enum_type>::$base_variant,)+];
+        const SAFE_VALUES: &[$enum_type] = &[$(<$enum_type>::$safe_variant,)+];
+        const UNSAFE_VALUES: &[$enum_type] = &[$(
+          $crate::style::declare_box_alignment_enum_impl!(@unsafe $enum_type, $base_variant, $($unsafe_variant)?)
+        ,)+];
+        const PLAIN_VALUES: &[$enum_type] = &[$(<$enum_type>::$plain_variant,)*];
 
-        loop {
-          let token = input.next()?;
-
-          let cssparser::Token::Ident(ident) = token else {
-            return Err($crate::style::unexpected_token!(token));
-          };
-
-          cssparser::match_ignore_ascii_case! {&ident,
-            "safe" | "unsafe" => {
-              if overflow_position.replace(ident.eq_ignore_ascii_case("safe")).is_some() {
-                return Err($crate::style::unexpected_token!(token));
-              }
-            },
-            $($safe_css => return Ok(match overflow_position {
-              Some(true) => Self::$safe_variant,
-              $(Some(false) => Self::$unsafe_variant,)?
-              _ => Self::$base_variant,
-            }),)*
-            $($plain_css => return if overflow_position.unwrap_or(false) {
-              Err($crate::style::unexpected_token!(token))
-            } else {
-              Ok(Self::$plain_variant)
-            },)*
-            _ => return Err($crate::style::unexpected_token!(token)),
-          }
+        match $crate::style::parse_box_alignment(
+          input,
+          SAFE_TOKENS,
+          PLAIN_TOKENS,
+          Self::VALID_TOKENS,
+          <Self as $crate::style::FromCss>::EXPECT_MESSAGE,
+        )? {
+          $crate::style::BoxAlignmentMatch::Plain(index) => Ok(PLAIN_VALUES[index]),
+          $crate::style::BoxAlignmentMatch::Safe(index, Some(true)) => Ok(SAFE_VALUES[index]),
+          $crate::style::BoxAlignmentMatch::Safe(index, Some(false)) => Ok(UNSAFE_VALUES[index]),
+          $crate::style::BoxAlignmentMatch::Safe(index, None) => Ok(BASE_VALUES[index]),
         }
       }
     }

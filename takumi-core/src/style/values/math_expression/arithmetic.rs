@@ -1,5 +1,3 @@
-use std::collections::HashMap;
-
 use super::{
   Category, MathType, Node, Operation, Operator, Step, Trigonometric, Unit, UnitCategory, log, pow,
   rad_to_deg, sign,
@@ -586,7 +584,7 @@ pub(super) fn simplify_sum_or_product(root: &Node) -> Option<Node> {
   let operation = root.as_operation()?;
   let is_multiply = operation.operator.is_multiply_or_divide();
   // Blink's `CombineNumericChildrenFromNode`.
-  let mut combined: HashMap<Unit, f64> = HashMap::new();
+  let mut combined: Vec<(Unit, f64)> = Vec::new();
   let mut terms = Vec::new();
 
   traverse_terms(root, first_operator(operation), &mut |node, operator| {
@@ -596,24 +594,27 @@ pub(super) fn simplify_sum_or_product(root: &Node) -> Option<Node> {
       } else {
         literal.value
       };
+      let unit = literal.unit.for_simplification();
 
-      combined
-        .entry(literal.unit.for_simplification())
-        .and_modify(|sum| {
-          if operator == Operator::Multiply {
-            *sum *= value;
-          } else {
-            *sum += value;
-          }
-        })
-        .or_insert(value);
+      if let Some((_, sum)) = combined.iter_mut().find(|(u, _)| *u == unit) {
+        if operator == Operator::Multiply {
+          *sum *= value;
+        } else {
+          *sum += value;
+        }
+      } else {
+        combined.push((unit, value));
+      }
     }
     terms.push((operator, node));
   });
 
   // The numbers of a product distribute onto its first other factor.
   let mut factor = if is_multiply {
-    combined.get(&Unit::Number).copied().unwrap_or(1.0)
+    combined
+      .iter()
+      .find(|(u, _)| *u == Unit::Number)
+      .map_or(1.0, |&(_, v)| v)
   } else {
     1.0
   };
@@ -637,7 +638,10 @@ pub(super) fn simplify_sum_or_product(root: &Node) -> Option<Node> {
         }
         used.push(unit);
 
-        let mut value = combined.get(&unit).copied().unwrap_or(literal.value);
+        let mut value = combined
+          .iter()
+          .find(|(u, _)| *u == unit)
+          .map_or(literal.value, |&(_, v)| v);
         let operator = if is_multiply {
           value *= factor;
           factor = 1.0;

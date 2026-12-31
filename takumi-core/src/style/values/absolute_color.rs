@@ -545,37 +545,30 @@ impl AbsoluteColor {
     }
   }
 
-  /// Blink's `Color::PremultiplyColor`, which leaves the hue alone and returns the alpha.
-  fn premultiply(&mut self) -> f32 {
-    if self.missing[3] {
-      return self.alpha;
-    }
-
-    let alpha = self.alpha;
-    let hue_index = self.color_space.hue_index();
-
+  fn scale_non_hue(&mut self, scale: impl Fn(f32) -> f32) {
+    let hue = self.color_space.hue_index();
     for (index, param) in self.params.iter_mut().enumerate() {
-      if hue_index != Some(index) {
-        *param *= alpha;
+      if hue != Some(index) {
+        *param = scale(*param);
       }
     }
+  }
 
-    self.alpha = 1.0;
+  /// Blink's `Color::PremultiplyColor`, which leaves the hue alone and returns the alpha.
+  fn premultiply(&mut self) -> f32 {
+    let alpha = self.alpha;
+    if !self.missing[3] {
+      self.scale_non_hue(|p| p * alpha);
+      self.alpha = 1.0;
+    }
     alpha
   }
 
   /// Blink's `Color::UnpremultiplyColor`.
   fn unpremultiply(&mut self) {
-    if self.missing[3] || self.alpha == 0.0 {
-      return;
-    }
-
-    let hue_index = self.color_space.hue_index();
-
-    for (index, param) in self.params.iter_mut().enumerate() {
-      if hue_index != Some(index) {
-        *param /= self.alpha;
-      }
+    if !self.missing[3] && self.alpha != 0.0 {
+      let alpha = self.alpha;
+      self.scale_non_hue(|p| p / alpha);
     }
   }
 
@@ -692,24 +685,20 @@ impl AbsoluteColor {
     )?;
 
     if !self.is_opaque() {
-      let int_alpha = ((f64::from(self.alpha + EPSILON) * 255.0).round()).clamp(0.0, 255.0);
-      let two_decimal_alpha = ((int_alpha * 100.0 / 255.0).round() / 100.0) as f32;
-
-      if (two_decimal_alpha * 255.0).round() == int_alpha as f32 {
-        write!(
-          dest,
-          ", {}",
-          FixedPrecision::new(f64::from(two_decimal_alpha), 2)
-        )?;
+      let int_alpha = (f64::from(self.alpha + EPSILON) * 255.0)
+        .round()
+        .clamp(0.0, 255.0);
+      let two = ((int_alpha * 100.0 / 255.0).round() / 100.0) as f32;
+      let (alpha, precision) = if (two * 255.0).round() == int_alpha as f32 {
+        (two, 2)
       } else {
-        let three_decimal_alpha = ((int_alpha * 1000.0 / 255.0).round() / 1000.0) as f32;
-
-        write!(
-          dest,
-          ", {}",
-          FixedPrecision::new(f64::from(three_decimal_alpha), 3)
-        )?;
-      }
+        (((int_alpha * 1000.0 / 255.0).round() / 1000.0) as f32, 3)
+      };
+      write!(
+        dest,
+        ", {}",
+        FixedPrecision::new(f64::from(alpha), precision)
+      )?;
     }
 
     dest.write_char(')')

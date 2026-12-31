@@ -1,4 +1,4 @@
-use crate::style::{ColorInput, ComputedValue, Length, SizingContext};
+use crate::style::{ColorInput, Length, impl_computed_fields};
 
 /// A `text-stroke` value, its `color` the element's when absent.
 #[derive(Debug, Clone, PartialEq)]
@@ -18,11 +18,7 @@ crate::style::values::grammar::css_value! {
   }
 }
 
-impl ComputedValue for TextStroke {
-  fn make_computed(&mut self, sizing: &SizingContext) {
-    self.width.make_computed(sizing);
-  }
-}
+impl_computed_fields!(make_only TextStroke => width);
 
 #[cfg(test)]
 mod tests {

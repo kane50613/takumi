@@ -21,17 +21,17 @@ mod xref;
 pub(crate) mod content;
 pub(crate) mod data;
 
-pub mod configure;
-pub mod error;
+pub(crate) mod configure;
+pub(crate) mod error;
 pub(crate) mod geom;
 pub(crate) mod num;
-pub mod page;
-pub mod stream;
-pub mod surface;
-pub mod text;
+pub(crate) mod page;
+pub(crate) mod stream;
+pub(crate) use content as surface;
+pub(crate) mod text;
 
-pub use data::*;
-pub use graphics::*;
-pub use interactive::*;
-pub use interchange::*;
+pub(crate) use data::*;
+pub(crate) use graphics::*;
+pub(crate) use interactive::*;
+pub(crate) use interchange::*;
 pub(crate) use serialize::{SerializeContext as Document, SerializeSettings};

@@ -351,6 +351,7 @@ impl From<f32> for Length {
 }
 
 impl<'i> FromCss<'i> for Length {
+  #[inline(never)]
   fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     let mode = input.mode;
     let token = input.next()?;
@@ -590,6 +591,8 @@ impl ComputedValue for Length {
   fn missing_value() -> Option<Self> {
     Some(Self::zero())
   }
+
+  const IS_DISCRETE: bool = false;
 
   fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
     interpolate_length(from, to, at.progress)

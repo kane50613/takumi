@@ -3,7 +3,7 @@ use std::fmt::NumBuffer;
 use pdf_writer::{Dict, Finish, Name, Ref, types::ProcSet, writers};
 use rustc_hash::FxHashMap;
 
-use crate::writer::{serialize::SerializeContext, util::NameExt};
+use crate::writer::serialize::SerializeContext;
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq, Hash)]
 pub(crate) enum Resource {
@@ -87,9 +87,9 @@ impl ResourceName {
   }
 }
 
-impl NameExt for ResourceName {
+impl ResourceName {
   #[inline]
-  fn to_pdf_name(&self) -> Name<'_> {
+  pub(crate) fn to_pdf_name(&self) -> Name<'_> {
     Name(&self.buf[..self.len as usize])
   }
 }

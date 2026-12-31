@@ -1,6 +1,6 @@
 use cssparser::{ParseError as CssParseError, Parser};
 
-use crate::style::{impl_comma_list_from_css, unexpected_token, *};
+use crate::style::{impl_comma_list_from_css, impl_computed_fields, unexpected_token, *};
 
 /// Parsed `background` shorthand value.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -21,13 +21,7 @@ pub struct Background {
   pub origin: BackgroundOrigin,
 }
 
-impl ComputedValue for Background {
-  fn make_computed(&mut self, sizing: &SizingContext) {
-    self.image.make_computed(sizing);
-    self.position.make_computed(sizing);
-    self.size.make_computed(sizing);
-  }
-}
+impl_computed_fields!(make_only Background => image, position, size);
 
 /// Blink's `ConsumeBackgroundAttachment`: `scroll`, `fixed`, or `local`.
 fn parse_attachment<'i>(input: &mut Parser<'i>) -> ParseResult<'i, ()> {

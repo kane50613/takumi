@@ -27,11 +27,11 @@ use crate::writer::{
   interactive::destination::XyzDestination,
   interchange::{
     outline::Outline,
-    tagging::{AnnotationIdentifier, PageTagIdentifier, TagId, TagTree},
+    tagging::{ContentId, TagId, TagSink, TagWriter},
   },
   object_stream::ObjectStream,
   output::Output,
-  page::{Page, PageSettings},
+  page::{A4_SIZE, Page},
   stream::Compressor,
   text::{Font, FontContainer},
   util::cache_key,
@@ -91,9 +91,8 @@ pub(crate) struct PageInfo {
 enum StructParentElement {
   /// The index of the page and the number of marked content IDs present on that page.
   Page(usize, i32),
-  /// The index of the page where the annotation is present, as well as the index of the
-  /// annotation within that one page.
-  Annotation(AnnotationIdentifier),
+  /// An annotation on a page.
+  Annotation(ContentId),
 }
 
 /// One document owns object numbers, resources and the destination for its bytes.
@@ -119,7 +118,7 @@ pub(crate) struct SerializeContext<'w> {
   /// The current ref in use. All serializers should use the `new_ref` method (which indirectly
   /// is based on this field) to generate a new Ref, instead of creating one manually with
   /// `Ref::new`.
-  pub(super) cur_ref: Ref,
+  pub(crate) cur_ref: Ref,
   /// The ref of every structure element that carries a [`TagId`], filled in
   /// once the tag tree is serialized. Structure destinations resolve through
   /// it, so they can only be written afterwards.
@@ -161,11 +160,11 @@ impl<'w> SerializeContext<'w> {
     })
   }
 
-  pub(crate) fn start_page_with(&mut self, settings: PageSettings) -> Page<'_, 'w> {
+  pub(crate) fn start_page(&mut self, size: Size<f32>) -> Page<'_, 'w> {
     let index = self.page_count();
 
-    self.page_size = settings.surface_size();
-    Page::new(self, index, settings)
+    self.page_size = size;
+    Page::new(self, index, size)
   }
 
   pub(crate) fn set_metadata(
@@ -213,10 +212,6 @@ impl<'w> SerializeContext<'w> {
     self.global_objects.embedded_files.insert(file.name, id);
     Ok(())
   }
-  pub(crate) fn set_tag_tree(&mut self, root: TagTree) {
-    self.global_objects.tag_tree = Some(root);
-  }
-
   pub(crate) fn namespace(&mut self) -> Ref {
     *self.ssn_ref.get_or_insert_with(|| self.cur_ref.bump())
   }
@@ -251,16 +246,16 @@ impl<'w> SerializeContext<'w> {
     (&mut objects.fonts[number], &mut self.cur_ref)
   }
 
-  pub(crate) fn finish(mut self) -> Result<(), PdfError> {
+  pub(crate) fn finish(mut self, write_tags: Option<TagWriter<'w>>) -> Result<(), PdfError> {
     if self.page_infos.is_empty() {
-      self.start_page_with(PageSettings::default()).finish()?;
+      self.start_page(A4_SIZE).finish()?;
     }
-    let result = self.finish_objects();
+    let result = self.finish_objects(write_tags);
     self.output.check().map_err(PdfError::Io)?;
     result.map_err(PdfError::Writer)
   }
 
-  fn finish_objects(&mut self) -> WriterResult<()> {
+  fn finish_objects(&mut self, write_tags: Option<TagWriter<'w>>) -> WriterResult<()> {
     self.serialize_destination_profiles();
     self.serialize_outline();
     self.serialize_fonts()?;
@@ -270,7 +265,7 @@ impl<'w> SerializeContext<'w> {
     self.serialize_page_tree();
     // Destinations follow the tags, because a structure destination names the
     // structure element the tag tree just assigned a ref to.
-    self.serialize_tag_tree()?;
+    self.serialize_tag_tree(write_tags)?;
     self.serialize_xyz_destinations();
 
     self.write_catalog();
@@ -309,8 +304,8 @@ impl SerializeContext<'_> {
   }
 
   /// Register the struct parent integer in the parent tree.
-  pub(crate) fn register_annotation_parent(&mut self, ai: AnnotationIdentifier) -> i32 {
-    self.push_struct_parent(StructParentElement::Annotation(ai))
+  pub(crate) fn register_annotation_parent(&mut self, id: ContentId) -> i32 {
+    self.push_struct_parent(StructParentElement::Annotation(id))
   }
 
   fn push_struct_parent(&mut self, element: StructParentElement) -> i32 {
@@ -325,14 +320,24 @@ impl SerializeContext<'_> {
     reference
   }
 
+  #[inline(never)]
+  fn cached_ref(&self, hash: u128) -> Option<Ref> {
+    self.cached_mappings.get(&hash).copied()
+  }
+
+  #[inline(never)]
+  fn insert_cached_ref(&mut self, hash: u128, root_ref: Ref) {
+    self.cached_mappings.insert(hash, root_ref);
+  }
+
   fn register_cached<T: Hash>(&mut self, item: T, mut func: impl FnMut(&mut Self, T, Ref)) -> Ref {
     let hash = cache_key(&item);
-    if let Some(_ref) = self.cached_mappings.get(&hash) {
-      *_ref
+    if let Some(cached) = self.cached_ref(hash) {
+      cached
     } else {
       let root_ref = self.new_ref();
       func(self, item, root_ref);
-      self.cached_mappings.insert(hash, root_ref);
+      self.insert_cached_ref(hash, root_ref);
       root_ref
     }
   }
@@ -368,7 +373,7 @@ impl SerializeContext<'_> {
 
 /// Various serialization methods.
 /// All methods are supposed to only be called once in `SerializeContext::finish`!
-impl SerializeContext<'_> {
+impl<'w> SerializeContext<'w> {
   fn serialize_destination_profiles(&mut self) {
     let validators = self.serialize_settings.validators();
     self.output.destination_profiles = validators.output_intent().map(|subtype| {
@@ -436,12 +441,10 @@ impl SerializeContext<'_> {
     }
   }
 
-  fn serialize_tag_tree(&mut self) -> WriterResult<()> {
-    let tag_tree = self.global_objects.tag_tree.take();
+  fn serialize_tag_tree(&mut self, write_tags: Option<TagWriter<'w>>) -> WriterResult<()> {
     let struct_parents = std::mem::take(&mut self.global_objects.struct_parents);
     let mut chunk = std::mem::take(&mut self.shared);
-    if let Some(root) = tag_tree {
-      let mut sub_chunk = ObjectStream::default();
+    if let Some(write_tags) = write_tags {
       let entries = struct_parents
         .iter()
         .map(|parent| match parent {
@@ -455,13 +458,21 @@ impl SerializeContext<'_> {
       let mut id_tree_map = BTreeMap::new();
       let struct_tree_root_ref = self.new_ref();
 
-      let document_ref = root.serialize(
-        self,
-        &mut chunk,
-        &mut parent_tree_map,
-        &mut id_tree_map,
-        struct_tree_root_ref,
-      )?;
+      let document_ref = {
+        let mut sink = TagSink {
+          sc: self,
+          struct_elems: &mut chunk,
+          parent_tree_map: &mut parent_tree_map,
+          id_tree: &mut id_tree_map,
+          error: None,
+        };
+        let doc = write_tags(&mut sink, struct_tree_root_ref);
+        if let Some(error) = sink.error {
+          return Err(error);
+        }
+        doc
+      };
+      let mut sub_chunk = ObjectStream::default();
 
       let mut tree = chunk
         .indirect(struct_tree_root_ref)
@@ -501,12 +512,11 @@ impl SerializeContext<'_> {
               let mut refs = sub_chunk.indirect(list_ref).array();
 
               for mcid in 0..num_mcids {
-                let rci = PageTagIdentifier::new(page_index, mcid);
-                refs.item(parent_tree_map.get(&rci.into()).ok_or_else(|| {
+                let id = ContentId::Page { page_index, mcid };
+                refs.item(parent_tree_map.get(&id).ok_or_else(|| {
                   WriterError::TagTree(format!(
-                    "page tag identifier (page {}, mcid {}) doesn't appear in the tag tree",
-                    rci.page_index + 1,
-                    rci.mcid
+                    "page tag identifier (page {}, mcid {mcid}) doesn't appear in the tag tree",
+                    page_index + 1,
                   ))
                 })?);
               }
@@ -515,17 +525,18 @@ impl SerializeContext<'_> {
 
               tree_nums.insert(index as i32, list_ref);
             }
-            StructParentElement::Annotation(ai) => {
-              // Write a reference to the parent structure element.
-              // From the PDF 1.7 spec (14.7.5.4 Finding structure elements from content items):
-              // > For an object identified as a content item by means of an object reference
-              // > (see 14.7.5.3, "PDF objects as content items"), the value shall be an
-              // > indirect reference to the parent structure element.
-              let parent_ref = *parent_tree_map.get(&ai.into()).ok_or_else(|| {
+            StructParentElement::Annotation(id) => {
+              let parent_ref = *parent_tree_map.get(&id).ok_or_else(|| {
+                let (page_index, object) = match id {
+                  ContentId::Annotation {
+                    page_index,
+                    reference,
+                  } => (page_index, reference.get()),
+                  ContentId::Page { page_index, .. } => (page_index, 0),
+                };
                 WriterError::TagTree(format!(
-                  "annotation identifier (page {}, object {}) doesn't appear in the tag tree",
-                  ai.page_index + 1,
-                  ai.reference.get()
+                  "annotation identifier (page {}, object {object}) doesn't appear in the tag tree",
+                  page_index + 1,
                 ))
               })?;
               tree_nums.insert(index as i32, parent_ref);
@@ -594,8 +605,6 @@ pub(crate) struct GlobalObjects {
   struct_parents: Vec<StructParentElement>,
   /// Stores the document outline.
   outline: Option<Outline>,
-  /// Stores the tag tree.
-  tag_tree: Option<TagTree>,
   /// Stores the association of the names of embedded files to their refs,
   /// for the catalog dictionary.
   pub(crate) embedded_files: BTreeMap<String, Ref>,
