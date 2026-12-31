@@ -79,10 +79,7 @@ impl PngEncoding {
     if sample.color_type() == ColorType::Indexed {
       return FLAT_PNG.with_segments(size(FLAT_PNG));
     }
-    #[cfg(feature = "rayon")]
-    let (flat, photo) = rayon::join(|| size(FLAT_SAMPLE), || size(PHOTO_PNG));
-    #[cfg(not(feature = "rayon"))]
-    let (flat, photo) = (size(FLAT_SAMPLE), size(PHOTO_PNG));
+    let (flat, photo) = crate::parallel::join(|| size(FLAT_SAMPLE), || size(PHOTO_PNG));
     if photo < flat {
       PHOTO_PNG.with_segments(photo)
     } else {

@@ -696,6 +696,7 @@ export async function renderPrepared<
     options: TLayout & Omit<TOutput, "signal" | "onWarning"> & Omit<NeedsRequest, "fonts">,
     signal: AbortSignal | undefined,
   ) => Awaitable<TResult>,
+  optionWarnings?: "render" | "animation",
 ): Promise<TResult> {
   const state = stateOf(prepared);
   const { signal, onWarning, ...encoding } = output;
@@ -742,11 +743,15 @@ export async function renderPrepared<
           .refusedFiles(state.fontFetch.allowUrl)
           .filter((url) => !state.fontFiles.includes(url));
 
+        const effective = { ...encoding, ...state.layout };
+        if (optionWarnings) {
+          warnOptionValues(optionWarnings, effective, onWarning);
+        }
+
         return call(
           state.source,
           {
-            ...encoding,
-            ...state.layout,
+            ...effective,
             ...bindingWarnings(onWarning, "render"),
             images: state.images,
             fontFamilies,
@@ -763,5 +768,33 @@ export async function renderPrepared<
   } finally {
     registry.dropUnkept(state.loadedFonts);
     state.dropUnkept();
+  }
+}
+
+function warnOptionValues(
+  kind: "render" | "animation",
+  options: { format?: unknown; quality?: unknown; lossless?: unknown; dithering?: unknown },
+  onWarning: WarningOptions["onWarning"],
+): void {
+  const format = options.format ?? (kind === "animation" ? "webp" : "png");
+  const isLossy = format === "jpeg" || (format === "webp" && options.lossless !== true);
+  if (
+    isLossy &&
+    typeof options.quality === "number" &&
+    Number.isFinite(options.quality) &&
+    options.quality > 100
+  ) {
+    warn(
+      onWarning,
+      "unknown-option",
+      `clamped \`quality\` from ${options.quality} to 100, since \`quality\` must be a number from 0 to 100.`,
+    );
+  }
+  if (options.dithering === "floyd-steinberg") {
+    warn(
+      onWarning,
+      "deprecated-option",
+      '`dithering: "floyd-steinberg"` is treated as `"ordered-bayer"`. Use `"ordered-bayer"` or `"none"`.',
+    );
   }
 }

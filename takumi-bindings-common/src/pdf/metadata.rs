@@ -15,6 +15,7 @@ impl<'de> Deserialize<'de> for TaggedInput {
   fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
     deserializer.deserialize_any(Choice {
       expected: "a boolean, `ua1` or `ua2`",
+      invalid_str: None,
       scalar: Self::Enabled,
       object: Self::Accessibility,
       shape: Shape::Keyword,

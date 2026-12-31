@@ -1,5 +1,7 @@
 //! Pictures as the symbols that a file holds, and what those cost.
 
+use crate::parallel::join;
+
 use super::{
   BLOCK, LEVELS, Pixel, THOROUGH,
   code::Bits,
@@ -170,21 +172,23 @@ pub(super) fn cache_size(tokens: &[Token]) -> u32 {
 
   let mut best = 0;
   let mut cost = f64::INFINITY;
+  let mut copies = Histogram::new();
+  let mut literals = Vec::new();
+
+  for &token in tokens.iter().take(MAX_TRIAL_TOKENS) {
+    match token {
+      Token::Literal(pixel) => literals.push(pixel),
+      other => copies.add(other),
+    }
+  }
 
   for bits in 0..=CACHE_BITS {
     let mut cache = Cache::new(bits);
-    let mut frequencies = Histogram::new();
+    let mut frequencies = copies.clone();
 
-    for &token in tokens.iter().take(MAX_TRIAL_TOKENS) {
-      frequencies.add(match token {
-        Token::Literal(pixel) => {
-          let token = cache.token(pixel);
-
-          cache.insert(&[pixel]);
-          token
-        }
-        other => other,
-      });
+    for &pixel in &literals {
+      frequencies.add(cache.token(pixel));
+      cache.insert(&[pixel], |pixel| pixel);
     }
 
     let estimate = frequencies.bits() + if bits == 0 { 0.0 } else { 4.0 };
@@ -222,6 +226,42 @@ pub(super) fn color_hash([red, green, blue, alpha]: Pixel, bits: u32) -> usize {
 /// The side of the squares when a finer map would cost more than it saves.
 pub(super) const WIDE_BLOCK: usize = 256;
 
+/// Where a token starts, without a division for each of them.
+struct Place {
+  width: usize,
+  /// The logarithm of the side of a square.
+  shift: u32,
+  column: usize,
+  row: usize,
+}
+
+impl Place {
+  fn new(width: usize, block: usize) -> Self {
+    Self {
+      width,
+      shift: block.ilog2(),
+      column: 0,
+      row: 0,
+    }
+  }
+
+  /// The square of its row that this lies in.
+  #[inline(always)]
+  fn square(&self) -> usize {
+    self.column >> self.shift
+  }
+
+  #[inline(always)]
+  fn advance(&mut self, length: usize) {
+    self.column += length;
+
+    if self.column >= self.width {
+      self.row += self.column / self.width;
+      self.column %= self.width;
+    }
+  }
+}
+
 /// Squares of a picture that share codes.
 pub(super) struct Groups {
   /// The group of each square, in green.
@@ -258,20 +298,21 @@ impl Squares {
       block,
     };
     let mut row = vec![Histogram::new(); squares.stride];
-    let mut bottom = width * block;
-    let mut at = 0;
+    let mut place = Place::new(width, block);
 
     for &token in tokens {
-      while at >= bottom {
+      while place.row >= block {
         squares.finish(&mut row);
-        bottom += width * block;
+        place.row -= block;
       }
-      row[at % width / block].add(token);
-      at += token.length();
+      row[place.square()].add(token);
+      place.advance(token.length());
     }
-    while bottom < at + width * block {
+    // One literal stands for a whole picture of one color, and ends within a row.
+    let rows = place.row + usize::from(place.column > 0);
+
+    for _ in 0..rows.div_ceil(block) {
       squares.finish(&mut row);
-      bottom += width * block;
     }
     squares
   }
@@ -338,16 +379,16 @@ impl Squares {
     histograms
   }
 
-  /// What each square takes with the codes of each group.
+  /// What each square takes with the codes of each group. `used` has the symbols that come at all.
   #[optimize(speed)]
-  fn costs(&self, histograms: &[Histogram]) -> Vec<[u32; MAX_GROUPS]> {
+  fn costs(&self, histograms: &[Histogram], used: &[usize]) -> Vec<[u32; MAX_GROUPS]> {
     // Whole vectors of groups.
     let width = histograms.len().next_multiple_of(8);
-    let mut prices = vec![[0; MAX_GROUPS]; HISTOGRAM];
+    let mut prices = vec![0; HISTOGRAM * width];
 
     for (group, histogram) in histograms.iter().enumerate() {
-      for (symbol, price) in self::prices(histogram).enumerate() {
-        prices[symbol][group] = price;
+      for (&symbol, price) in used.iter().zip(self::prices(histogram, used)) {
+        prices[symbol * width + group] = price;
       }
     }
 
@@ -357,7 +398,9 @@ impl Squares {
         let mut costs = [0; MAX_GROUPS];
 
         for &(symbol, count) in counts {
-          for (cost, price) in costs[..width].iter_mut().zip(&prices[usize::from(symbol)]) {
+          let prices = &prices[usize::from(symbol) * width..][..width];
+
+          for (cost, price) in costs[..width].iter_mut().zip(prices) {
             *cost += price * count;
           }
         }
@@ -373,10 +416,13 @@ impl Squares {
     let mut map = vec![[0, 0, 0, 255]; self.ends.len()];
     let mut histograms = self.tally(&map, 1);
     let mut best = histograms[0].bits();
+    let used: Vec<_> = (0..HISTOGRAM)
+      .filter(|&symbol| histograms[0].counts[symbol] > 0)
+      .collect();
 
     while map.len() > 1 && histograms.len() < MAX_GROUPS {
       let mut sums = [(0_u64, 0_u64); MAX_GROUPS];
-      let own = self.costs(&histograms);
+      let own = self.costs(&histograms, &used);
 
       for (pixel, cost) in map.iter().zip(&own) {
         let group = usize::from(pixel[1]);
@@ -398,7 +444,7 @@ impl Squares {
 
       // Each square then moves to the group whose codes suit it best.
       for _ in 0..ROUNDS {
-        let costs = self.costs(&self.tally(&split, count));
+        let costs = self.costs(&self.tally(&split, count), &used);
         let mut changed = false;
 
         for (pixel, cost) in split.iter_mut().zip(costs) {
@@ -464,7 +510,9 @@ impl Cache {
     }
   }
 
-  pub(super) fn insert(&mut self, pixels: &[Pixel]) {
+  /// Keeps the names of `pixels`.
+  #[inline(always)]
+  pub(super) fn insert(&mut self, pixels: &[Pixel], name: impl Fn(Pixel) -> Pixel) {
     if self.bits == 0 {
       return;
     }
@@ -474,6 +522,8 @@ impl Cache {
     for &pixel in pixels {
       if previous != Some(pixel) {
         previous = Some(pixel);
+        let pixel = name(pixel);
+
         self.colors[color_hash(pixel, self.bits)] = pixel;
       }
     }
@@ -560,15 +610,18 @@ impl Tokens {
   }
 
   /// The same copies of a picture whose colors have other names.
-  pub(super) fn renamed(mut self, pixels: &[Pixel]) -> Self {
-    let mut at = 0;
-
+  pub(super) fn renamed(
+    mut self,
+    pixels: &[Pixel],
+    width: usize,
+    name: impl Fn(Pixel) -> Pixel,
+  ) -> Self {
     for token in &mut self.tokens {
       if let Token::Literal(pixel) = token {
-        *pixel = pixels[at];
+        *pixel = name(*pixel);
       }
-      at += token.length();
     }
+    self.cache(pixels, width, name);
     self
   }
 
@@ -582,11 +635,14 @@ impl Tokens {
     histogram
   }
 
-  /// Refers to recent colors where that is estimated to save bits.
-  pub(super) fn cache(&mut self, pixels: &[Pixel], width: usize) {
-    if THOROUGH {
-      self.cache_bits = cache_size(&self.tokens);
+  /// Refers to recent colors where that is estimated to save bits. The tokens have the names that
+  /// `name` gives to `pixels`.
+  #[optimize(speed)]
+  pub(super) fn cache(&mut self, pixels: &[Pixel], width: usize, name: impl Fn(Pixel) -> Pixel) {
+    if !THOROUGH {
+      return;
     }
+    self.cache_bits = cache_size(&self.tokens);
     if self.cache_bits == 0 {
       return;
     }
@@ -605,10 +661,10 @@ impl Tokens {
           _ => end - start,
         };
 
-        cache.insert(&pixels[end.saturating_sub(period).max(start)..end]);
-      } else {
-        *token = cache.token(pixels[start]);
-        cache.insert(&pixels[start..end]);
+        cache.insert(&pixels[end.saturating_sub(period).max(start)..end], &name);
+      } else if let Token::Literal(pixel) = *token {
+        *token = cache.token(pixel);
+        cache.insert(&[pixel], |pixel| pixel);
       }
 
       start = end;
@@ -639,8 +695,17 @@ impl Tokens {
       ..
     } = if THOROUGH && is_main {
       let squares = Squares::new(&self.tokens, width, BLOCK);
-      let fine = squares.groups();
-      let wide = squares.joined(WIDE_BLOCK / BLOCK).groups();
+      let (fine, wide) = if squares.ends.len() > 256 {
+        join(
+          || squares.groups(),
+          || squares.joined(WIDE_BLOCK / BLOCK).groups(),
+        )
+      } else {
+        (
+          squares.groups(),
+          squares.joined(WIDE_BLOCK / BLOCK).groups(),
+        )
+      };
 
       if wide.cost < fine.cost { wide } else { fine }
     } else {
@@ -676,17 +741,26 @@ impl Tokens {
       ]);
     }
 
-    let mut at = 0;
+    let single = !THOROUGH || codes.len() == 1;
+    let mut place = if single {
+      None
+    } else {
+      Some((Place::new(width, block), &map[..]))
+    };
 
     for &token in &self.tokens {
-      let group = if codes.len() == 1 {
-        0
+      let group = if let Some((place, squares)) = place.as_mut() {
+        while place.row >= block {
+          place.row -= block;
+          *squares = &squares[stride..];
+        }
+        let group = usize::from(squares[place.square()][1]);
+        place.advance(token.length());
+        group
       } else {
-        usize::from(map[at / width / block * stride + at % width / block][1])
+        0
       };
       let [green, red, blue, alpha, distances] = &codes[group];
-
-      at += token.length();
 
       match token {
         Token::Cached(index) => bits.symbol(green, CACHE_BASE + usize::from(index)),
@@ -718,37 +792,35 @@ impl Tokens {
   }
 }
 
-/// What each symbol takes with the bits that follow it, in sixteenths of a bit, by how often it came.
-fn prices(histogram: &Histogram) -> impl Iterator<Item = u32> {
+/// What each of `symbols` takes with the bits that follow it, in sixteenths of a bit, by how often it
+/// came.
+#[inline(always)]
+fn prices(histogram: &Histogram, symbols: &[usize]) -> impl Iterator<Item = u32> {
   const BIT: f32 = 16.0;
 
-  histogram
-    .channels()
-    .into_iter()
-    .flat_map(|channel| {
-      let total = channel.iter().sum::<u32>().max(1) as f32;
-      let price = move |count: f32| ((total / count).log2() * BIT) as u32;
-      // A symbol that never came would lengthen the codes of the others.
-      let unused = price(0.5);
+  let price = |total: f32, count: f32| ((total / count).log2() * BIT) as u32;
+  let channels = histogram.channels().map(|channel| {
+    let total = channel.iter().sum::<u32>().max(1) as f32;
 
-      channel.iter().map(move |&count| {
-        if count == 0 {
-          unused
-        } else {
-          price(count as f32)
-        }
-      })
-    })
-    .enumerate()
-    .map(|(symbol, price)| {
-      let extra = match symbol {
-        LEVELS..CACHE_BASE => extra_bits(symbol - LEVELS),
-        DISTANCES.. => extra_bits(symbol - DISTANCES),
-        _ => 0,
-      };
+    // A symbol that never came would lengthen the codes of the others.
+    (total, price(total, 0.5))
+  });
 
-      price + extra * BIT as u32
-    })
+  symbols.iter().map(move |&symbol| {
+    let (channel, extra) = match symbol {
+      LEVELS..CACHE_BASE => (0, extra_bits(symbol - LEVELS)),
+      ..SYMBOLS => (0, 0),
+      DISTANCES.. => (4, extra_bits(symbol - DISTANCES)),
+      _ => (1 + (symbol - SYMBOLS) / LEVELS, 0),
+    };
+    let (total, unused) = channels[channel];
+    let bits = match histogram.counts[symbol] {
+      0 => unused,
+      count => price(total, count as f32),
+    };
+
+    bits + extra * BIT as u32
+  })
 }
 
 #[cfg(test)]
