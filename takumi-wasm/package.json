@@ -148,7 +148,7 @@
     }
   },
   "scripts": {
-    "build": "bun ../scripts/wasm-opt.mts pkg/takumi_wasm_bg.wasm --build && bun build:js",
+    "build": "bun ../scripts/wasm-opt.mts pkg/takumi_wasm_bg.wasm --build --gzip-order && bun build:js",
     "build:js": "bun --bun tsdown --config-loader native",
     "build:debug": "wasm-pack build --no-pack --dev --out-dir pkg --target web -- --locked && bun build:js",
     "prepublishOnly": "bun ../scripts/license.mts",

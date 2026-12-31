@@ -29,12 +29,19 @@ function sequences(shape: Uint8Array): Set<number> {
   return hashes;
 }
 
-/**
- * An order that puts each function after the ones it shares the most code with. Brotli spends fewer
- * bits on a match that is closer, and its statistics fit a run of similar functions better.
- */
-function similarityOrder(shapes: readonly Uint8Array[]): number[] {
-  const own = shapes.map(sequences);
+function sharedSequences(shapes: readonly Uint8Array[], encoded?: readonly Uint8Array[]) {
+  const own = shapes.map((shape, index) => {
+    const hashes = sequences(shape);
+    const body = encoded?.[index];
+
+    // Keep stable instruction matches and literal byte matches in distinct namespaces.
+    if (body) {
+      for (const hash of sequences(body)) {
+        hashes.add(hash + 2 ** 32);
+      }
+    }
+    return hashes;
+  });
   const sharing = new Map<number, number[]>();
 
   for (const [index, hashes] of own.entries()) {
@@ -49,26 +56,46 @@ function similarityOrder(shapes: readonly Uint8Array[]): number[] {
     }
   }
 
+  return { own, sharing };
+}
+
+type Fanout = { live: number[]; count: number };
+
+/**
+ * An order that puts each function after the ones it shares the most code with. Brotli spends fewer
+ * bits on a match that is closer, and its statistics fit a run of similar functions better.
+ */
+function similarityOrder(shapes: readonly Uint8Array[]): number[] {
+  const { own, sharing } = sharedSequences(shapes);
+
   const smallestFirst = shapes
     .keys()
     .toArray()
     .sort((a, b) => (shapes[a]?.length ?? 0) - (shapes[b]?.length ?? 0));
   const order: number[] = [];
-  const placed = new Set<number>();
+  const placed = new Uint8Array(shapes.length);
+  const scores = new Float64Array(shapes.length);
+  const scored: number[] = [];
+  const fanouts = new Map(
+    [...sharing].map(([hash, live]): [number, Fanout] => [hash, { live, count: live.length }]),
+  );
+  const recent: Fanout[][] = [];
+  const relativeSizes = Float64Array.from(own, (hashes) => hashes.size + SMALL);
+  const logCounts = Float64Array.from({ length: COMMON + 1 }, (_, count) => Math.log2(1 + count));
 
   const closest = (): number | undefined => {
-    const scores = new Map<number, number>();
     let weight = 1;
 
-    for (const neighbor of order.slice(-NEIGHBORS).reverse()) {
-      for (const hash of own[neighbor] ?? []) {
-        const functions = sharing.get(hash) ?? [];
-        const score = weight / Math.log2(1 + functions.length);
+    for (let i = recent.length - 1; i >= 0; i--) {
+      for (const { live, count } of recent[i] ?? []) {
+        const score = weight / (logCounts[count] ?? 1);
 
-        for (const index of functions) {
-          if (!placed.has(index)) {
-            scores.set(index, (scores.get(index) ?? 0) + score);
+        for (const index of live) {
+          const previous = scores[index] ?? 0;
+          if (previous === 0) {
+            scored.push(index);
           }
+          scores[index] = previous + score;
         }
       }
 
@@ -78,8 +105,10 @@ function similarityOrder(shapes: readonly Uint8Array[]): number[] {
     let best: number | undefined;
     let highest = 0;
 
-    for (const [index, score] of scores) {
-      const relative = score / ((own[index]?.size ?? 0) + SMALL);
+    for (const index of scored) {
+      const relative = (scores[index] ?? 0) / (relativeSizes[index] ?? SMALL);
+
+      scores[index] = 0;
 
       if (relative > highest) {
         highest = relative;
@@ -87,17 +116,125 @@ function similarityOrder(shapes: readonly Uint8Array[]): number[] {
       }
     }
 
+    scored.length = 0;
     return best;
   };
 
   for (const start of smallestFirst) {
     for (let next: number | undefined = start; next !== undefined; next = closest()) {
-      if (placed.has(next)) {
+      if (placed[next]) {
         break;
       }
 
-      placed.add(next);
+      placed[next] = 1;
       order.push(next);
+      const lists: Fanout[] = [];
+      for (const hash of own[next] ?? []) {
+        const matching = fanouts.get(hash);
+        if (matching) {
+          const index = matching.live.indexOf(next);
+          if (index >= 0) {
+            matching.live.splice(index, 1);
+          }
+          lists.push(matching);
+        }
+      }
+      recent.push(lists);
+      if (recent.length > NEIGHBORS) {
+        recent.shift();
+      }
+    }
+  }
+
+  return order;
+}
+
+/** A 24 KiB window improved gzip while preserving most Brotli locality in both modules. */
+const GZIP_WINDOW = 24 * 1024;
+
+/** Ranks functions by their shared bytes in an approximate DEFLATE window. */
+function gzipOrder(module: WasmModule): number[] {
+  const { bodies } = module;
+  const { own, sharing } = sharedSequences(module.shapes(), bodies);
+  const smallestFirst = bodies
+    .keys()
+    .toArray()
+    .sort((a, b) => (bodies[a]?.length ?? 0) - (bodies[b]?.length ?? 0));
+  const order: number[] = [];
+  const placed = new Set<number>();
+  const occurrences = new Map<number, number>();
+  const scores = new Map<number, { count: number; weight: number }>();
+  let oldest = 0;
+  let smallest = 0;
+  let windowBytes = 0;
+
+  function update(index: number, change: 1 | -1) {
+    for (const hash of own[index] ?? []) {
+      const matching = sharing.get(hash);
+      if (!matching) {
+        continue;
+      }
+      const count = occurrences.get(hash) ?? 0;
+      const next = count + change;
+      if (next === 0) {
+        occurrences.delete(hash);
+      } else {
+        occurrences.set(hash, next);
+      }
+      if ((count === 0) === (next === 0)) {
+        continue;
+      }
+      const weight = change / Math.log2(1 + matching.length);
+      for (const other of matching) {
+        if (placed.has(other)) {
+          continue;
+        }
+        const score = scores.get(other) ?? { count: 0, weight: 0 };
+        score.count += change;
+        score.weight += weight;
+        if (score.count === 0) {
+          scores.delete(other);
+        } else {
+          scores.set(other, score);
+        }
+      }
+    }
+  }
+
+  while (order.length < bodies.length) {
+    let next: number | undefined;
+    let best = 0;
+    for (const [index, score] of scores) {
+      const relative = score.weight / ((own[index]?.size ?? 0) + SMALL);
+      if (relative > best) {
+        next = index;
+        best = relative;
+      }
+    }
+    if (next === undefined) {
+      while (smallest < smallestFirst.length) {
+        const candidate = smallestFirst[smallest++];
+        if (candidate !== undefined && !placed.has(candidate)) {
+          next = candidate;
+          break;
+        }
+      }
+    }
+    if (next === undefined) {
+      throw new Error("gzip function order is incomplete");
+    }
+    placed.add(next);
+    scores.delete(next);
+    order.push(next);
+    windowBytes += bodies[next]?.length ?? 0;
+    update(next, 1);
+    while (windowBytes > GZIP_WINDOW && oldest < order.length - 1) {
+      const expired = order[oldest++];
+      if (expired === undefined) {
+        throw new Error("missing function in gzip window");
+      }
+      windowBytes -= bodies[expired]?.length ?? 0;
+      update(expired, -1);
     }
   }
 
@@ -109,7 +246,7 @@ function similarityOrder(shapes: readonly Uint8Array[]): number[] {
  * hint engines may ignore, and nothing outside a module refers to a function by its index or
  * outside a function to a local by its own.
  */
-export function rewriteForCompression(input: Uint8Array) {
+export function rewriteForCompression(input: Uint8Array, forGzip = false) {
   const { bytes, names } = splitNames(input);
   const module = new WasmModule(bytes);
 
@@ -131,14 +268,27 @@ export function rewriteForCompression(input: Uint8Array) {
   ) {
     throw new Error("WASM alignment, local renaming or function ordering did not apply");
   }
-  const output = renamed.write({ order });
+  let output = renamed.write({ order });
+  let namedOrder = order;
+  if (forGzip) {
+    const canonical = new WasmModule(output);
+    const grouped = gzipOrder(canonical);
+    output = canonical.write({ order: grouped });
+    namedOrder = grouped.map((index) => {
+      const original = order[index];
+      if (original === undefined) {
+        throw new Error("missing function in canonical order");
+      }
+      return original;
+    });
+  }
   return {
     output,
     named: () => {
       if (!names.size) {
         throw new Error("missing function names");
       }
-      return renamed.withNames(output, names, order);
+      return renamed.withNames(output, names, namedOrder);
     },
   };
 }
