@@ -6,9 +6,7 @@ const config: UserConfig = defineConfig({
   plugins: [wasmInstance],
   entry: {
     binding: "src/binding.ts",
-    runtime: "src/runtime.ts",
     export: "src/export.ts",
-    "wasm-glue": "src/wasm-glue.ts",
     primitives: "src/primitives.ts",
   },
   format: ["esm", "cjs"],

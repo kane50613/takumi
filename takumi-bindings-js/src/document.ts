@@ -1,18 +1,10 @@
 import { type CssInput, isNode, type Node, type ReactElementLike } from "@takumi-rs/helpers";
-import type { FromJsxOptions, fromJsx } from "@takumi-rs/helpers/jsx";
+import { type FromJsxOptions, fromJsx } from "@takumi-rs/helpers/jsx";
 import { type EscapedHtml, isEscapedHtml, resolveEscapedHtml } from "@takumi-rs/helpers/renderer";
 import type { ReactNode } from "react";
 import type { SourceExtras } from "./prepared";
 import type { FontLoader, ImagesInput } from "./renderer";
 import { type JsonSource, toNativeSource } from "./node-source";
-
-type FromJsx = typeof fromJsx;
-
-let loadFromJsx: Promise<FromJsx> | undefined;
-
-function getFromJsx(): Promise<FromJsx> {
-  return (loadFromJsx ??= import("@takumi-rs/helpers/jsx").then((mod) => mod.fromJsx));
-}
 
 /** The resources and JSX settings shared by PDF and paint documents. @internal */
 export type DocumentOptions = Pick<
@@ -68,7 +60,7 @@ export async function resolveDocument(
     );
   }
 
-  return (await getFromJsx())(input, jsx);
+  return fromJsx(input, jsx);
 }
 
 /** A document as a binding reads it, with the stylesheets its JSX supplies. @internal */
