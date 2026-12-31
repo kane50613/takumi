@@ -68,3 +68,16 @@ Bundle font files, so no font service is needed. TTF skips the decompression WOF
 ## Render large canvases
 
 A canvas holds up to 64 megapixels, such as 8192 × 8192. Each pixel takes 4 bytes, so the largest one needs 256 MiB.
+
+## Image benchmark
+
+| 1200×630 card            | takumi-js 2.26.3 | @vercel/og 1.4.0 |
+| :----------------------- | :--------------- | :--------------- |
+| Warm render              | 2.1 ms           | 17 ms            |
+| Cold start               | 41 ms            | 225 ms           |
+| 32 at once               | 30 ms            | 228 ms           |
+| Peak memory              | 82 MB            | 185 MB           |
+| PNG size                 | 54 KB            | 69 KB            |
+| wasm and JS for the edge | 1,607 KB gzip    | 1,293 KB gzip    |
+
+Both draw the same card. The times and memory are from Node.js 22 on Linux x86_64 with 8 CPU cores, where `takumi-js` runs its native addon. Measured on December 31, 2026. The edge build of `takumi-js` is the larger download.
