@@ -146,7 +146,6 @@ use takumi_core::{geometry::Size, style::Affine};
 
 mod background;
 mod bands;
-mod chunks;
 mod color_glyph;
 mod counters;
 mod date;
@@ -514,7 +513,7 @@ impl SinglePage {
         artifact: false,
       },
     );
-    Emitter::new(content.view(), state, None, true).emit(&mut surface)?;
+    Emitter::new(content.view(), state, true).emit(&mut surface)?;
     surface.pop();
     surface.finish();
     let rendered = Self {

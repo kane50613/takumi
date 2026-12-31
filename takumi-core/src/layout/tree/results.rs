@@ -430,6 +430,17 @@ impl LayoutResults {
     self.children_of(node).collect()
   }
 
+  pub(crate) fn section_slice(
+    &self,
+    node: BoxId,
+    index: usize,
+  ) -> Option<&crate::layout::table::Slice> {
+    match self.content(node, index)? {
+      FragmentContent::Section(slice) => Some(slice),
+      _ => None,
+    }
+  }
+
   /// The paint data of a table's fragment.
   pub fn table_fragment(&self, node_id: BoxId, fragment_index: usize) -> Option<&TableFragment> {
     match self.content(node_id, fragment_index)? {

@@ -8,7 +8,7 @@ use takumi_core::{
   diagnostics::WarningKind,
   geometry::Point,
   layout::tree::{BoxRef, NodeOrigin},
-  paint_chunk::{ChunkPart, ConversionContext, PropertySink},
+  paint_chunk::{ChunkPart, ConversionContext, PaintChunk, PropertySink},
   paint_property::{ClipId, ClipKind, ClipNode, EffectId, EffectKind, EffectNode},
   painter::{
     BoxFrame, BoxPainter, FillShape, InlineOutlines, OwnContent, PaintedInline, PendingOutline,
@@ -22,7 +22,6 @@ use takumi_core::{
 use crate::image::drawn_source;
 use crate::{
   background::within_cell,
-  chunks::{ResolvedChunk, SceneChunks},
   document::DocumentState,
   filter::{ColorFilter, filtered, omitted_filters, unsupported_filter},
   inline::visit_inline_layout,
@@ -37,8 +36,6 @@ use crate::{
 pub(crate) struct Emitter<'a> {
   pub(crate) scene: SceneView<'a>,
   pub(crate) document: &'a mut DocumentState,
-  /// Pre-resolved chunks for the content tree; other trees resolve theirs per walk.
-  pub(crate) chunks: Option<&'a SceneChunks<'a>>,
   /// The page window this walk paints through.
   pub(crate) window: Window,
   /// Whether this walk records marked content for the structure tree.
@@ -49,15 +46,9 @@ pub(crate) struct Emitter<'a> {
 }
 
 impl<'a> Emitter<'a> {
-  pub(crate) fn new(
-    scene: SceneView<'a>,
-    document: &'a mut DocumentState,
-    chunks: Option<&'a SceneChunks<'a>>,
-    tagged: bool,
-  ) -> Self {
+  pub(crate) fn new(scene: SceneView<'a>, document: &'a mut DocumentState, tagged: bool) -> Self {
     Self {
       scene,
-      chunks,
       window: Window::default(),
       tagged: tagged && document.tags.is_some(),
       document,
@@ -133,27 +124,24 @@ impl Emitter<'_> {
   /// Emits the scene chunk by chunk, entering each chunk's clips and effects.
   pub(crate) fn emit(&mut self, surface: &mut Surface) -> Result<(), PdfError> {
     let scene = self.scene;
-    let resolved;
-    let chunks = match self.chunks {
-      Some(chunks) => chunks,
-      None => {
-        resolved = SceneChunks::new(scene);
-        &resolved
-      }
-    };
-    let visible = chunks.visible(self.window);
+    let chunks = PaintChunk::in_paint_order(scene.contexts);
+    let owners = PaintChunk::effect_owners(&chunks, scene.properties);
+    let window = self.window;
     let mut conversion = ConversionContext::new(scene.properties);
     let mut writer = ChunkWriter {
       emitter: self,
       surface,
-      owners: &chunks.owners,
+      owners: &owners,
       current: Affine::IDENTITY,
       entries: Vec::new(),
       error: None,
     };
 
-    for chunk in visible {
-      conversion.switch_to(chunk.chunk.state(), &mut writer);
+    for chunk in &chunks {
+      if window.excludes_bounds(chunk.node.paint_bounds) {
+        continue;
+      }
+      conversion.switch_to(chunk.state(), &mut writer);
       writer.emit(chunk);
     }
 
@@ -470,24 +458,23 @@ impl<'a> ChunkWriter<'_, 'a, '_, '_> {
   }
 
   /// Writes one chunk under the states already pushed.
-  fn emit(&mut self, resolved: &ResolvedChunk<'a>) {
-    let chunk = &resolved.chunk;
-
-    // Skipping a chunk that paints outside the window only saves work; the page's own clip would
-    // drop it anyway.
+  fn emit(&mut self, chunk: &PaintChunk<'a>) {
     if self.error.is_some() || self.emitter.window.excludes_bounds(chunk.node.paint_bounds) {
       return;
     }
-
     let Some((node, frame, pushed)) = self.place(chunk.node) else {
       return;
     };
+    if pushed == 0 && chunk.is_empty_table_decoration(self.emitter.scene.boxes) {
+      return;
+    }
     let outer_frame = self.emitter.window.frame;
 
     self.emitter.window.frame = self.line_frame(chunk.node, frame, pushed);
 
     let emitter = &mut *self.emitter;
     let surface = &mut *self.surface;
+    let content = || OwnContent::of_paint(emitter.scene, node, chunk.node);
     let result = match chunk.part {
       ChunkPart::Canvas => {
         if let Some(canvas) = node.canvas_background()
@@ -528,12 +515,13 @@ impl<'a> ChunkWriter<'_, 'a, '_, '_> {
         .map_err(PdfError::from)
       }
       ChunkPart::Content => {
-        emitter.emit_tagged_content(node, &resolved.content, chunk.node, frame, surface)
+        emitter.emit_tagged_content(node, &content(), chunk.node, frame, surface)
       }
       ChunkPart::InlineOutlines(range) => {
-        let font_style = resolved.content.font_style(&node.context);
+        let content = content();
+        let font_style = content.font_style(&node.context);
 
-        if let Some(outlines) = resolved.content.inline_outlines(&font_style, range) {
+        if let Some(outlines) = content.inline_outlines(&font_style, range) {
           emitter.paint_inline_outlines(&outlines, frame, surface);
         }
         Ok(())

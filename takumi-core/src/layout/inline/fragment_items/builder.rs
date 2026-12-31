@@ -73,11 +73,11 @@ impl FragmentItems {
       text: items_data.text_content.clone(),
       #[cfg(feature = "paint-tree")]
       generated_text_start: items_data.text_content.len(),
-      line_boxes: Vec::with_capacity(lines.len()),
+      line_boxes: SmallVec::with_capacity(lines.len()),
       ink: Ink::default(),
       span_ink_reach: 0.0,
-      text_items: Vec::with_capacity(texts),
-      layered_runs: Vec::new(),
+      text_items: SmallVec::with_capacity(texts),
+      layered_runs: SmallVec::new(),
       #[cfg(feature = "paint-tree")]
       run_baselines: Default::default(),
       outline_rects: Vec::new(),
@@ -250,7 +250,7 @@ impl FragmentItems {
       items.spans.push(span);
     }
     sort_by_key(&mut items.spans, |span| block.inline_layer(span.id));
-    let layers: Vec<_> = items
+    let layers: SmallVec<[_; 1]> = items
       .text_items
       .iter()
       .map(|item| block.inline_layer(item.owner))

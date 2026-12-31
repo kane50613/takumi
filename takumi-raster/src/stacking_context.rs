@@ -441,6 +441,9 @@ impl<'s> ScenePainter<'s, '_> {
       return;
     }
 
+    if chunk.is_empty_table_decoration(self.scene.boxes) {
+      return;
+    }
     let result = self.paint_part(chunk);
     self.record(result);
   }

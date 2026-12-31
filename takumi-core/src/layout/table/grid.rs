@@ -1,12 +1,8 @@
-//! Blink's [`TableConstraintSpaceData`](https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/core/layout/table/table_constraint_space_data.h):
+//! Blink's [`TableConstraintSpaceData`](https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/core/layout/table/table_grid.h):
 //! what a table computed once for the sections and rows it lays out, under the notice in
 //! LICENSE-CHROMIUM.
 
-use std::{
-  fmt,
-  rc::Rc,
-  sync::atomic::{AtomicU64, Ordering},
-};
+use std::{fmt, rc::Rc};
 
 use crate::{
   layout::{
@@ -15,8 +11,10 @@ use crate::{
     frame::LayoutFrame,
     layout_result::LayoutResult,
     table::{
-      columns::ColumnLocation, row_layout_algorithm::lay_out_row, rows::Rows,
-      section_layout_algorithm::lay_out_section, structure::TableStructure,
+      columns::{ColumnLocation, span_inline_size},
+      rows::Rows,
+      slices::{lay_out_row, lay_out_section},
+      structure::{CellPart, TableStructure},
     },
     tree::LayoutTree,
   },
@@ -24,12 +22,8 @@ use crate::{
   style::Direction,
 };
 
-static NEXT_LAYOUT_ID: AtomicU64 = AtomicU64::new(0);
-
 /// The grid a table laid out, which its sections and rows place their parts in.
-pub(crate) struct TableConstraintSpaceData {
-  /// The table layout that made it, so a section or row reuses a layout only within that one.
-  pub(super) layout_id: u64,
+pub(crate) struct Grid {
   pub(super) structure: Rc<TableStructure>,
   pub(super) rows: Rc<Rows>,
   pub(super) column_locations: Vec<ColumnLocation>,
@@ -41,31 +35,23 @@ pub(crate) struct TableConstraintSpaceData {
   pub(super) rtl: bool,
 }
 
-impl TableConstraintSpaceData {
-  pub(super) fn next_layout_id() -> u64 {
-    NEXT_LAYOUT_ID.fetch_add(1, Ordering::Relaxed)
-  }
-
-  /// Where each row of section `section_index` starts and ends in it.
-  pub(super) fn row_extents(&self, section_index: usize) -> Vec<(LayoutUnit, LayoutUnit)> {
-    let section = &self.rows.sections[section_index];
-    let mut offset = LayoutUnit::ZERO;
-    let mut is_first_non_collapsed_row = true;
-
-    self.rows.rows[section.start_row..section.start_row + section.row_count]
-      .iter()
-      .map(|row| {
-        if !is_first_non_collapsed_row && !row.is_collapsed {
-          offset += self.spacing.1;
-        }
-
-        let start = offset;
-
-        offset += row.block_size;
-        is_first_non_collapsed_row &= row.is_collapsed;
-        (start, offset)
-      })
-      .collect()
+impl Grid {
+  /// A cell starts at the first column of its span, measured from the row's left edge.
+  pub(super) fn cell_inline(&self, cell: &CellPart) -> (LayoutUnit, LayoutUnit) {
+    let width = span_inline_size(&self.column_locations, cell.column, cell.colspan);
+    let start = self
+      .column_locations
+      .get(cell.column)
+      .map_or(LayoutUnit::ZERO, |location| location.offset)
+      - self.spacing.0;
+    (
+      if self.rtl {
+        self.inline_size - start - width
+      } else {
+        start
+      },
+      width,
+    )
   }
 
   /// The space `part` lays out in inside a box laid out in `parent`, in the table's direction as
@@ -107,7 +93,7 @@ pub(crate) enum TablePart {
 /// its section or row index.
 #[derive(Clone)]
 pub(crate) struct TablePartSpace {
-  data: Rc<TableConstraintSpaceData>,
+  data: Rc<Grid>,
   part: TablePart,
 }
 
@@ -135,7 +121,7 @@ impl TablePartSpace {
 
 impl PartialEq for TablePartSpace {
   fn eq(&self, other: &Self) -> bool {
-    self.data.layout_id == other.data.layout_id && self.part == other.part
+    Rc::ptr_eq(&self.data, &other.data) && self.part == other.part
   }
 }
 
@@ -143,7 +129,6 @@ impl fmt::Debug for TablePartSpace {
   fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
     formatter
       .debug_struct("TablePartSpace")
-      .field("layout_id", &self.data.layout_id)
       .field("part", &self.part)
       .finish()
   }

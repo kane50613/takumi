@@ -22,7 +22,6 @@ use takumi_core::{
 
 use crate::{
   bands::{Bands, RepeatablePage, RepeatedBoxes},
-  chunks::SceneChunks,
   document::DocumentState,
   emitter::Emitter,
   interactive::{AnchorTarget, PageSummary, add_link_annotations, collect_links, xyz_destination},
@@ -677,7 +676,7 @@ impl<'c, 'g> PageComposer<'c, 'g> {
       window: Window::default(),
       artifact: state.tags.is_some(),
     }
-    .emit(Emitter::new(tree.view(), state, None, false), surface)
+    .emit(Emitter::new(tree.view(), state, false), surface)
   }
 
   /// Draws one page of `pages`, the content it shows being `scene`. `anchor` says where
@@ -705,7 +704,6 @@ impl<'c, 'g> PageComposer<'c, 'g> {
       })
       .collect::<Result<Vec<_>, _>>()?;
     let links = collect_links(scene);
-    let chunks = SceneChunks::new(scene);
     let page_number = pdf.page_count() + 1;
     let mut pdf_page = pdf.start_page_with(PageSettings::new(frame.page_size));
     let mut surface = pdf_page.surface();
@@ -728,10 +726,7 @@ impl<'c, 'g> PageComposer<'c, 'g> {
     }
     let content = frame.content_window(slice);
     state.record_rects(scene, page_number, &content);
-    content.emit(
-      Emitter::new(scene, state, Some(&chunks), true),
-      &mut surface,
-    )?;
+    content.emit(Emitter::new(scene, state, true), &mut surface)?;
     for repeatable in resolved.iter().filter(|page| !page.draws_before_content()) {
       repeatable.emit(frame, state, &mut surface)?;
     }
