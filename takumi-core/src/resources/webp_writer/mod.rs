@@ -22,8 +22,8 @@ const LEVELS: usize = 256;
 /// The side of the squares with predictors, color factors and codes of their own.
 const BLOCK: usize = 32;
 
-/// Whether to look for the smallest file. WebAssembly takes one quick way instead, whose code is
-/// small too: differences from the row above, and runs.
+/// Whether to search all transforms, color caches and prefix-code groups. WebAssembly skips those
+/// to stay small and fast, keeping row-above prediction and hash-chain copies.
 const THOROUGH: bool = !cfg!(target_arch = "wasm32");
 
 /// Splits `bytes` into chunks of `chunk` bytes and runs `f(chunk_index, slice)` on each,
