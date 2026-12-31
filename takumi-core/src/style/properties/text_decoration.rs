@@ -12,7 +12,7 @@ use crate::{
   context::ResolvedStyle,
   style::{
     AbsoluteColor, BoxDecorationBreak, Color, ColorInput, ComputedStyle, ComputedValue, Float,
-    FromCss, InterpolationContext, Length, ParseResult, SizingContext, ToCss, ValueParser,
+    FromCss, Holds, InterpolationContext, Length, ParseResult, SizingContext, ToCss, ValueParser,
     discrete, impl_css_enum, unexpected_token, write_keywords,
   },
 };
@@ -123,9 +123,9 @@ impl ComputedValue for TextDecorationInset {
     }
   }
 
-  fn list_bytes(&self) -> usize {
+  fn list_bytes(&self, held: &mut Holds) -> usize {
     match self {
-      Self::Edges(start, end) => start.list_bytes() + end.list_bytes(),
+      Self::Edges(start, end) => start.list_bytes(held) + end.list_bytes(held),
       Self::Auto => 0,
     }
   }

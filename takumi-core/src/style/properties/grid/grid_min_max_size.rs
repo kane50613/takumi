@@ -1,6 +1,6 @@
 use std::fmt;
 
-use crate::style::{ComputedValue, GridLength, SizingContext, ToCss};
+use crate::style::{ComputedValue, GridLength, Holds, SizingContext, ToCss};
 
 /// Represents a grid minmax()
 #[derive(Debug, Clone, PartialEq)]
@@ -18,8 +18,8 @@ impl ComputedValue for GridMinMaxSize {
     self.max.make_computed(sizing);
   }
 
-  fn list_bytes(&self) -> usize {
-    self.min.list_bytes() + self.max.list_bytes()
+  fn list_bytes(&self, held: &mut Holds) -> usize {
+    self.min.list_bytes(held) + self.max.list_bytes(held)
   }
 }
 

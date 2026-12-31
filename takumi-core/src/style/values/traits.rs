@@ -1,3 +1,4 @@
+use rustc_hash::FxHashMap;
 use std::{borrow::Cow, error::Error, fmt, mem::needs_drop, sync::Arc};
 
 use cssparser::{
@@ -375,12 +376,29 @@ impl InterpolationContext<'_> {
   }
 }
 
-/// The bytes `value` points to and `inner` counts in it, none when another value shares it.
-pub(crate) fn unshared_bytes<T: ?Sized>(value: &Arc<T>, inner: impl FnOnce(&T) -> usize) -> usize {
-  if Arc::strong_count(value) == 1 {
-    size_of_val(&**value) + inner(value)
-  } else {
-    0
+/// The references one style holds to each value behind an `Arc`, seen so far.
+#[derive(Default)]
+pub(crate) struct Holds(FxHashMap<usize, usize>);
+
+impl Holds {
+  /// The bytes `value` points to and `inner` counts in it, given once, when every reference to it
+  /// is one of the style's own. None while the parent, the style sheet or anything else holds it.
+  pub(crate) fn owned<T: ?Sized>(
+    &mut self,
+    value: &Arc<T>,
+    inner: impl FnOnce(&T, &mut Self) -> usize,
+  ) -> usize {
+    let holders = Arc::strong_count(value);
+
+    if holders > 1 {
+      let seen = self.0.entry(Arc::as_ptr(value).addr()).or_default();
+
+      *seen += 1;
+      if *seen != holders {
+        return 0;
+      }
+    }
+    size_of_val(&**value) + inner(value, self)
   }
 }
 
@@ -391,9 +409,9 @@ pub(crate) trait ComputedValue: Sized + Clone {
   fn make_computed(&mut self, _sizing: &SizingContext) {}
 
   /// The bytes of the lists, strings and calculations each copy of the value has of its own, by
-  /// which a render limits what the copies take. A type that owns memory has to say, and leaves out
-  /// what an `Arc` shares.
-  fn list_bytes(&self) -> usize {
+  /// which a render limits what the copies take. A type that owns memory has to say, and counts what
+  /// is behind an `Arc` through `held`, which leaves out what anything outside the style holds.
+  fn list_bytes(&self, _: &mut Holds) -> usize {
     const {
       assert!(
         !needs_drop::<Self>(),
@@ -464,8 +482,8 @@ impl<T: ComputedValue> ComputedValue for Option<T> {
     }
   }
 
-  fn list_bytes(&self) -> usize {
-    self.as_ref().map_or(0, T::list_bytes)
+  fn list_bytes(&self, held: &mut Holds) -> usize {
+    self.as_ref().map_or(0, |value| value.list_bytes(held))
   }
 
   fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
@@ -494,9 +512,9 @@ macro_rules! impl_length_variant {
       }
     }
 
-    fn list_bytes(&self) -> usize {
+    fn list_bytes(&self, held: &mut $crate::style::Holds) -> usize {
       if let Self::Length(length) = self {
-        length.list_bytes()
+        length.list_bytes(held)
       } else {
         0
       }
@@ -531,8 +549,8 @@ macro_rules! impl_list_computed {
         }
       }
 
-      fn list_bytes(&self) -> usize {
-        size_of_val::<[T]>(self) + self.iter().map(T::list_bytes).sum::<usize>()
+      fn list_bytes(&self, held: &mut $crate::style::Holds) -> usize {
+        size_of_val::<[T]>(self) + self.iter().map(|value| value.list_bytes(held)).sum::<usize>()
       }
 
       fn missing_value() -> Option<Self> {
@@ -815,11 +833,11 @@ macro_rules! impl_css_enum {
         }
       }
 
-      fn list_bytes(&self) -> usize {
+      fn list_bytes(&self, held: &mut $crate::style::Holds) -> usize {
         match self {
           $(Self::$variant => 0,)*
-          $(Self::$alt(value) => value.list_bytes(),)*
-          Self::$field(value) => value.list_bytes(),
+          $(Self::$alt(value) => value.list_bytes(held),)*
+          Self::$field(value) => value.list_bytes(held),
         }
       }
 

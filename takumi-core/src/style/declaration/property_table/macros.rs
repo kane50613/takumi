@@ -304,8 +304,8 @@ macro_rules! define_style {
           /// Whether this group's fields inherit.
           const INHERITED: bool = define_style!(@inherited $($inherit)?);
 
-          fn list_bytes(&self) -> usize {
-            0 $(+ self.$longhand.list_bytes())*
+          fn list_bytes(&self, held: &mut $crate::style::Holds) -> usize {
+            0 $(+ self.$longhand.list_bytes(held))*
           }
         }
       )*
@@ -354,10 +354,12 @@ macro_rules! define_style {
 
         /// The bytes of the lists it has a copy of, those in the groups `parent` does not share.
         pub(crate) fn copied_list_bytes(&self, parent: &Self) -> usize {
+          let held = &mut $crate::style::Holds::default();
+
           0 $(+ if Rc::ptr_eq(&self.$group, &parent.$group) {
             0
           } else {
-            self.$group.list_bytes()
+            self.$group.list_bytes(held)
           })*
         }
 

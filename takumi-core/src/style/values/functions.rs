@@ -65,10 +65,10 @@ macro_rules! css_functions {
         }
       }
 
-      fn list_bytes(&self) -> usize {
+      fn list_bytes(&self, held: &mut $crate::style::Holds) -> usize {
         match self {
-          $(Self::$variant(value) => value.list_bytes(),)+
-          _ => 0,
+          $(Self::$variant(value) => value.list_bytes(held),)+
+          $($(#[cfg($condition)])? Self::$extra(value) => value.list_bytes(held),)+
         }
       }
       $crate::style::css_functions!(@animate $($($variant => $neutral,)?)+);

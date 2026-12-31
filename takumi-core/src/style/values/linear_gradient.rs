@@ -13,8 +13,8 @@ use crate::style::values::math_functions::sin_cos_degrees;
 use crate::{
   geometry::Point,
   style::{
-    Color, ColorInput, ColorInterpolationMethod, ComputedValue, FromCss, Length, MathFunction,
-    ParseResult, SizingContext, ToCss, ValueParser, impl_css_enum, lerp, parse_angle,
+    Color, ColorInput, ColorInterpolationMethod, ComputedValue, FromCss, Holds, Length,
+    MathFunction, ParseResult, SizingContext, ToCss, ValueParser, impl_css_enum, lerp, parse_angle,
     unexpected_token,
   },
 };
@@ -42,8 +42,8 @@ impl ComputedValue for LinearGradient {
     self.stops.make_computed(sizing);
   }
 
-  fn list_bytes(&self) -> usize {
-    self.stops.list_bytes()
+  fn list_bytes(&self, held: &mut Holds) -> usize {
+    self.stops.list_bytes(held)
   }
 }
 
@@ -120,8 +120,8 @@ impl ComputedValue for StopPosition {
     self.0.make_computed(sizing);
   }
 
-  fn list_bytes(&self) -> usize {
-    self.0.list_bytes()
+  fn list_bytes(&self, held: &mut Holds) -> usize {
+    self.0.list_bytes(held)
   }
 }
 
@@ -151,10 +151,10 @@ impl ComputedValue for GradientStop {
     }
   }
 
-  fn list_bytes(&self) -> usize {
+  fn list_bytes(&self, held: &mut Holds) -> usize {
     match self {
-      Self::ColorHint { color, hint } => color.list_bytes() + hint.list_bytes(),
-      Self::Hint(hint) => hint.list_bytes(),
+      Self::ColorHint { color, hint } => color.list_bytes(held) + hint.list_bytes(held),
+      Self::Hint(hint) => hint.list_bytes(held),
     }
   }
 }

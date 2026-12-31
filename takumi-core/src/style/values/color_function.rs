@@ -12,7 +12,7 @@ use cssparser::{Parser, Token, match_ignore_ascii_case};
 use super::{absolute_color::AbsoluteColor, color_space::ColorSpace};
 use crate::{
   style::{
-    ColorInput, ComputedValue, FromCss, MathExpr, ParseResult, ToCss, unexpected_token,
+    ColorInput, ComputedValue, FromCss, Holds, MathExpr, ParseResult, ToCss, unexpected_token,
     values::{
       math_expression::{
         ColorMathKind, MathFunction, clamp_double, numeric_value, parse_color_math,
@@ -541,8 +541,8 @@ pub struct RelativeColorValue {
 
 impl RelativeColorValue {
   /// The bytes its origin colour has of its own.
-  pub(super) fn list_bytes(&self) -> usize {
-    self.origin_color.list_bytes()
+  pub(super) fn list_bytes(&self, held: &mut Holds) -> usize {
+    self.origin_color.list_bytes(held)
   }
 
   /// Blink's `ResolveColorValueImpl` for a `CSSRelativeColorValue`.

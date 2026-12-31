@@ -4,7 +4,7 @@ use cssparser::Parser;
 
 use super::{line_names_bytes, parse_line_names, write_space_separated};
 use crate::style::{
-  ComputedValue, FromCss, GridTrackSize, ParseResult, SizingContext, ToCss, ValueParser,
+  ComputedValue, FromCss, GridTrackSize, Holds, ParseResult, SizingContext, ToCss, ValueParser,
 };
 
 /// Represents a grid repeat track
@@ -25,8 +25,8 @@ impl ComputedValue for GridRepeatTrack {
     self.size.make_computed(sizing);
   }
 
-  fn list_bytes(&self) -> usize {
-    self.size.list_bytes()
+  fn list_bytes(&self, held: &mut Holds) -> usize {
+    self.size.list_bytes(held)
       + line_names_bytes(&self.names)
       + self.end_names.as_deref().map_or(0, line_names_bytes)
   }

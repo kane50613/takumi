@@ -3,7 +3,7 @@ use std::fmt;
 use cssparser::Token;
 
 use crate::style::{
-  ComputedValue, FromCss, Length, ParseResult, SizingContext, ToCss, ValueParser,
+  ComputedValue, FromCss, Holds, Length, ParseResult, SizingContext, ToCss, ValueParser,
   merge_token_lists, merged_token_len, unexpected_token,
 };
 
@@ -70,9 +70,9 @@ impl ComputedValue for GridLength {
     }
   }
 
-  fn list_bytes(&self) -> usize {
+  fn list_bytes(&self, held: &mut Holds) -> usize {
     match self {
-      Self::Unit(length) => length.list_bytes(),
+      Self::Unit(length) => length.list_bytes(held),
       Self::Fr(_) | Self::MinContent | Self::MaxContent => 0,
     }
   }

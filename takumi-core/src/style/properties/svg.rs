@@ -9,10 +9,9 @@ use crate::{
   geometry::{PathCommand, Point},
   path_data::PathData,
   style::{
-    ColorInput, ComputedValue, FromCss, Length, NonNegative, ParseMode, ParseResult, SizingContext,
-    ToCss, ValueError, ValueParser, discrete, impl_css_enum, impl_length_variant,
+    ColorInput, ComputedValue, FromCss, Holds, Length, NonNegative, ParseMode, ParseResult,
+    SizingContext, ToCss, ValueError, ValueParser, discrete, impl_css_enum, impl_length_variant,
     interpolate_repeated_list, lerp, parse_nested_block, unexpected_token,
-    values::traits::unshared_bytes,
   },
 };
 
@@ -44,8 +43,8 @@ impl SvgResource {
 }
 
 impl ComputedValue for SvgResource {
-  fn list_bytes(&self) -> usize {
-    0
+  fn list_bytes(&self, held: &mut Holds) -> usize {
+    held.owned(&self.0, |_, _| 0)
   }
 }
 
@@ -98,10 +97,11 @@ impl ComputedValue for SvgPaint {
     }
   }
 
-  fn list_bytes(&self) -> usize {
+  fn list_bytes(&self, held: &mut Holds) -> usize {
     match self {
-      Self::Color(color) | Self::Url(_, Some(color)) => color.list_bytes(),
-      Self::None | Self::Url(_, None) | Self::ContextFill | Self::ContextStroke => 0,
+      Self::Color(color) => color.list_bytes(held),
+      Self::Url(url, color) => url.list_bytes(held) + color.list_bytes(held),
+      Self::None | Self::ContextFill | Self::ContextStroke => 0,
     }
   }
 
@@ -196,8 +196,8 @@ impl ComputedValue for StrokeDasharray {
     self.0.make_computed(sizing);
   }
 
-  fn list_bytes(&self) -> usize {
-    self.0.list_bytes()
+  fn list_bytes(&self, held: &mut Holds) -> usize {
+    self.0.list_bytes(held)
   }
 
   /// Repeats both lists to their least common multiple, as Blink's `CSSLengthListInterpolationType`.
@@ -742,8 +742,8 @@ impl SvgPath {
 }
 
 impl ComputedValue for SvgPath {
-  fn list_bytes(&self) -> usize {
-    unshared_bytes(&self.0, |_| 0)
+  fn list_bytes(&self, held: &mut Holds) -> usize {
+    held.owned(&self.0, |_, _| 0)
   }
 
   /// Interpolates the absolute commands the path normalizes to, where Blink interpolates the

@@ -3,8 +3,8 @@ use std::fmt;
 use cssparser::{Token, match_ignore_ascii_case};
 
 use crate::style::{
-  ComputedValue, FromCss, InterpolationContext, Length, ListInterpolationStrategy, ParseResult,
-  SizingContext, ToCss, ValueParser, discrete, parse_comma_list, unexpected_token,
+  ComputedValue, FromCss, Holds, InterpolationContext, Length, ListInterpolationStrategy,
+  ParseResult, SizingContext, ToCss, ValueParser, discrete, parse_comma_list, unexpected_token,
 };
 
 /// Parsed `background-size` for one layer.
@@ -67,9 +67,9 @@ impl ComputedValue for BackgroundSize {
     }
   }
 
-  fn list_bytes(&self) -> usize {
+  fn list_bytes(&self, held: &mut Holds) -> usize {
     match self {
-      Self::Explicit { width, height } => width.list_bytes() + height.list_bytes(),
+      Self::Explicit { width, height } => width.list_bytes(held) + height.list_bytes(held),
       Self::Cover | Self::Contain => 0,
     }
   }

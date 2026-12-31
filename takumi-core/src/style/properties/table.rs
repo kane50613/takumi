@@ -3,7 +3,7 @@ use std::fmt;
 use cssparser::ParseError as CssParseError;
 
 use crate::style::{
-  ComputedValue, CssExpectedMessage, FromCss, InterpolationContext, Length, NonNegative,
+  ComputedValue, CssExpectedMessage, FromCss, Holds, InterpolationContext, Length, NonNegative,
   ParseResult, SizingContext, SpacePair, ToCss, ValueParser, impl_css_enum,
 };
 
@@ -74,8 +74,8 @@ impl ComputedValue for BorderSpacing {
     self.0.make_computed(sizing);
   }
 
-  fn list_bytes(&self) -> usize {
-    self.0.list_bytes()
+  fn list_bytes(&self, held: &mut Holds) -> usize {
+    self.0.list_bytes(held)
   }
 
   fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {

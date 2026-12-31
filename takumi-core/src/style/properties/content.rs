@@ -3,8 +3,9 @@ use std::{fmt, sync::Arc};
 use cssparser::{Parser, Token, serialize_identifier, serialize_string};
 
 use crate::style::{
-  BackgroundImage, ComputedValue, Direction, FromCss, ListStyleType, ParseResult, SizingContext,
-  ToCss, ValueParser, parse_nested_block, properties::counter::counter_name, unexpected_token,
+  BackgroundImage, ComputedValue, Direction, FromCss, Holds, ListStyleType, ParseResult,
+  SizingContext, ToCss, ValueParser, parse_nested_block, properties::counter::counter_name,
+  unexpected_token,
 };
 
 /// CSS `content` property value for `::before` / `::after` pseudo-elements.
@@ -126,6 +127,31 @@ pub struct AttrRef {
   pub fallback: Arc<str>,
 }
 
+impl ContentItem {
+  fn list_bytes(items: &[Self], held: &mut Holds) -> usize {
+    size_of_val(items)
+      + items
+        .iter()
+        .map(|item| match item {
+          Self::Text(text) => held.owned(text, |_, _| 0),
+          Self::Image(image) => size_of::<BackgroundImage>() + image.list_bytes(held),
+          Self::Attr(attr) => {
+            held.owned(&attr.name, |_, _| 0) + held.owned(&attr.fallback, |_, _| 0)
+          }
+          Self::Counter(counter) => {
+            held.owned(&counter.name, |_, _| 0)
+              + counter
+                .separator
+                .as_ref()
+                .map_or(0, |separator| held.owned(separator, |_, _| 0))
+              + counter.style.list_bytes(held)
+          }
+          Self::Alternative(items) => Self::list_bytes(items, held),
+        })
+        .sum::<usize>()
+  }
+}
+
 impl ComputedValue for ContentValue {
   fn make_computed(&mut self, sizing: &SizingContext) {
     if let ContentValue::Items(items) = self {
@@ -137,19 +163,9 @@ impl ComputedValue for ContentValue {
     }
   }
 
-  fn list_bytes(&self) -> usize {
+  fn list_bytes(&self, held: &mut Holds) -> usize {
     match self {
-      Self::Items(items) => {
-        size_of_val(items.as_ref())
-          + items
-            .iter()
-            .map(|item| match item {
-              ContentItem::Image(image) => size_of::<BackgroundImage>() + image.list_bytes(),
-              ContentItem::Alternative(items) => size_of_val(items.as_ref()),
-              ContentItem::Text(_) | ContentItem::Attr(_) | ContentItem::Counter(_) => 0,
-            })
-            .sum::<usize>()
-      }
+      Self::Items(items) => ContentItem::list_bytes(items, held),
       Self::Normal | Self::None => 0,
     }
   }

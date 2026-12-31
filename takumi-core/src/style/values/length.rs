@@ -8,9 +8,9 @@ use crate::{
   layout::layout_style::LayoutLength,
   layout_unit::LayoutUnit,
   style::{
-    CalculationValue, ComputedValue, FromCss, MathExpr, MathFunction, ParseMode, ParseResult,
-    SizingContext, ToCss, UnitBasis, ValueError, ValueParser, discrete, lerp, parse_length,
-    unexpected_token,
+    CalculationValue, ComputedValue, FromCss, Holds, MathExpr, MathFunction, ParseMode,
+    ParseResult, SizingContext, ToCss, UnitBasis, ValueError, ValueParser, discrete, lerp,
+    parse_length, unexpected_token,
     values::{
       calculation::{CalculationNode, PixelsAndPercent},
       math_expression::{Operator, ValueRange},
@@ -579,9 +579,9 @@ impl ComputedValue for Length {
     }
   }
 
-  fn list_bytes(&self) -> usize {
+  fn list_bytes(&self, held: &mut Holds) -> usize {
     match self {
-      Self::Calculated(value) => value.own_bytes(),
+      Self::Calculated(value) => value.list_bytes(held),
       _ => 0,
     }
   }

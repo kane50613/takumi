@@ -9,8 +9,8 @@ use crate::{
   path::{Path, PathMeasure},
   path_data::PathData,
   style::{
-    Angle, BasicShape, ComputedValue, FromCss, Length, ParseResult, ShapePosition, SizingContext,
-    ToCss, ValueParser, discrete, impl_css_enum, parse_nested_block,
+    Angle, BasicShape, ComputedValue, FromCss, Holds, Length, ParseResult, ShapePosition,
+    SizingContext, ToCss, ValueParser, discrete, impl_css_enum, parse_nested_block,
   },
 };
 
@@ -139,10 +139,10 @@ impl ComputedValue for OffsetPath {
     }
   }
 
-  fn list_bytes(&self) -> usize {
+  fn list_bytes(&self, held: &mut Holds) -> usize {
     match self {
-      Self::Shape(shape) => shape.list_bytes(),
-      Self::Ray(ray) => ray.position.list_bytes(),
+      Self::Shape(shape) => shape.list_bytes(held),
+      Self::Ray(ray) => ray.position.list_bytes(held),
       Self::CoordBox(_) => 0,
     }
   }

@@ -1,8 +1,8 @@
 use std::fmt;
 
 use crate::style::{
-  ComputedValue, FromCss, GridLength, GridMinMaxSize, Length, ParseResult, SizingContext, ToCss,
-  ValueParser,
+  ComputedValue, FromCss, GridLength, GridMinMaxSize, Holds, Length, ParseResult, SizingContext,
+  ToCss, ValueParser,
 };
 
 /// A list of `GridTrackSize`
@@ -75,11 +75,11 @@ impl ComputedValue for GridTrackSize {
     }
   }
 
-  fn list_bytes(&self) -> usize {
+  fn list_bytes(&self, held: &mut Holds) -> usize {
     match self {
-      Self::MinMax(size) => size.list_bytes(),
-      Self::Fixed(length) => length.list_bytes(),
-      Self::FitContent(length) => length.list_bytes(),
+      Self::MinMax(size) => size.list_bytes(held),
+      Self::Fixed(length) => length.list_bytes(held),
+      Self::FitContent(length) => length.list_bytes(held),
     }
   }
 }

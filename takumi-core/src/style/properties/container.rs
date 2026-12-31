@@ -6,8 +6,8 @@ use std::fmt;
 use cssparser::{Parser, Token, serialize_identifier};
 
 use crate::style::{
-  ComputedValue, FromCss, ParseResult, ToCss, ValueParser, impl_css_enum, is_reserved_custom_ident,
-  unexpected_token,
+  ComputedValue, FromCss, Holds, ParseResult, ToCss, ValueParser, impl_css_enum,
+  is_reserved_custom_ident, unexpected_token,
 };
 
 impl_css_enum! {
@@ -69,7 +69,7 @@ impl ContainerName {
 }
 
 impl ComputedValue for ContainerName {
-  fn list_bytes(&self) -> usize {
+  fn list_bytes(&self, _: &mut Holds) -> usize {
     size_of_val(self.0.as_ref()) + self.0.iter().map(|name| name.len()).sum::<usize>()
   }
 }
