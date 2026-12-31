@@ -368,6 +368,22 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
     CaptionResult { result, margins }
   }
 
+  /// How far a relatively positioned section or caption moves within the table.
+  fn relative_offset(
+    &self,
+    node: BoxId,
+    inline_basis: LayoutUnit,
+    block_basis: Option<LayoutUnit>,
+  ) -> Point<LayoutUnit> {
+    compute_relative_offset(
+      self.frame.tree.layout_box(node),
+      self.frame.space.direction,
+      Some(inline_basis.to_float()),
+      block_basis.map(LayoutUnit::to_float),
+    )
+    .map(LayoutUnit::from_float)
+  }
+
   /// Blink's `TableLayoutAlgorithm::GenerateFragment`: the table's captions and sections stacked in
   /// this fragment, resumed where the last one broke.
   fn generate(&mut self, geometry: &TableGeometry) -> Result<LayoutResult, LayoutStatus> {
@@ -546,13 +562,7 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
       offset += margins.top;
 
       let location = Point::new(inline_offset, offset);
-      let relative_offset = compute_relative_offset(
-        self.frame.tree.layout_box(node),
-        self.frame.space.direction,
-        Some(part_inline_basis.to_float()),
-        part_block_basis.map(LayoutUnit::to_float),
-      )
-      .map(LayoutUnit::from_float);
+      let relative_offset = self.relative_offset(node, part_inline_basis, part_block_basis);
 
       offset += result.size.block_size + margins.bottom;
       if let TableChild::Section(_) = child {
@@ -597,10 +607,18 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
         end: offset + block_start,
       });
     }
-    let pending_footer = (has_pending_repeated_footer && table_box.is_some()).then_some((
-      Point::new(border_padding.left + self.spacing.0, offset),
-      repeated_footer_block_size,
-    ));
+    let pending_footer = structure
+      .children
+      .iter()
+      .find(|(_, child)| structure.is_footer(*child))
+      .filter(|_| has_pending_repeated_footer && table_box.is_some())
+      .map(|&(node, _)| {
+        (
+          Point::new(border_padding.left + self.spacing.0, offset),
+          self.relative_offset(node, part_inline_basis, part_block_basis),
+          repeated_footer_block_size,
+        )
+      });
 
     if self.finish_children(
       data,

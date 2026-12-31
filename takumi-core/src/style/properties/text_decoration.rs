@@ -448,9 +448,7 @@ impl TextUnderlineOffset {
 
 impl_css_enum! {
   /// The `text-underline-position` property, without the vertical `left` and `right`.
-  #[derive(Debug, Clone, Copy, PartialEq, Default)]
-  #[non_exhaustive]
-  pub enum TextUnderlinePosition {
+  keywords TextUnderlinePosition {
     /// Use the font's underline metrics.
     #[default]
     Auto => "auto",
@@ -463,9 +461,7 @@ impl_css_enum! {
 
 impl_css_enum! {
   /// How a text decoration line is drawn.
-  #[derive(Debug, Clone, Copy, PartialEq, Default)]
-  #[non_exhaustive]
-  pub enum TextDecorationStyle {
+  keywords TextDecorationStyle {
     /// One solid line.
     #[default]
     Solid => "solid",
@@ -523,9 +519,7 @@ crate::style::values::grammar::css_value! {
 
 impl_css_enum! {
   /// Controls whether text decoration should skip descenders.
-  #[derive(Debug, Clone, Copy, PartialEq, Default)]
-  #[non_exhaustive]
-  pub enum TextDecorationSkipInk {
+  keywords TextDecorationSkipInk {
     /// Skip descenders and glyph interiors when painting decorations.
     #[default]
     Auto => "auto",

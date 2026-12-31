@@ -5,9 +5,7 @@ use crate::{
 
 impl_css_enum! {
   /// Defines whether an element should be placed along the left or right side of its container.
-  #[derive(Default, Debug, Clone, Copy, PartialEq)]
-  #[non_exhaustive]
-  pub enum Float {
+  keywords Float {
     /// The element is not floated.
     #[default]
     None => "none",
@@ -39,9 +37,7 @@ impl Float {
 
 impl_css_enum! {
   /// Defines whether an element must be moved below preceding floated elements.
-  #[derive(Default, Debug, Clone, Copy, PartialEq)]
-  #[non_exhaustive]
-  pub enum Clear {
+  keywords Clear {
     /// The element is not moved down.
     #[default]
     None => "none",

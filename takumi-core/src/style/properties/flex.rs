@@ -302,9 +302,7 @@ impl_computed_fields!(make_only Flex => basis);
 
 impl_css_enum! {
   /// The `flex-direction` property.
-  #[derive(Debug, Clone, Copy, PartialEq, Default)]
-  #[non_exhaustive]
-  pub enum FlexDirection {
+  keywords FlexDirection {
     /// Items are laid out in the same direction as the text direction (left-to-right for English)
     #[default]
     Row => "row",

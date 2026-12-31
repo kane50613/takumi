@@ -9,9 +9,7 @@ use crate::style::{
 // Blink separates the standard and prefixed keywords. Both properties accept both sets here.
 impl_css_enum! {
   /// Blink's `CompositingOperator`: how a mask layer meets the layers below it.
-  #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-  #[non_exhaustive]
-  pub enum CompositeOperator {
+  keywords CompositeOperator : Eq {
     /// `add`, `source-over`.
     #[default]
     SourceOver => "add" | "source-over",
@@ -70,9 +68,7 @@ impl_comma_list_from_css!(CompositeOperators, CompositeOperator);
 
 impl_css_enum! {
   /// A `mask-clip` or `mask-origin` box. The SVG names take the CSS box Blink gives them.
-  #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-  #[non_exhaustive]
-  pub enum MaskBox {
+  keywords MaskBox : Eq {
     /// `border-box`, `stroke-box`, `view-box`.
     #[default]
     BorderBox => "border-box" | "stroke-box" | "view-box",

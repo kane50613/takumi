@@ -50,9 +50,7 @@ impl_computed_fields!(RadialGradient => size, center, stops);
 
 impl_css_enum! {
   /// Supported shapes for radial gradients
-  #[derive(Debug, Clone, Copy, PartialEq, Default)]
-  #[non_exhaustive]
-  pub enum RadialShape {
+  keywords RadialShape {
     /// A circle shape where radii are equal
     Circle => "circle",
     /// An ellipse shape with independent x/y radii

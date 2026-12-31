@@ -62,9 +62,7 @@ impl_css_enum! {
   /// `line-clamp` sets it. `-webkit-legacy`, which `-webkit-line-clamp` sets, does so only in a
   /// `display: -webkit-box` with `-webkit-box-orient: vertical`.
   /// <https://drafts.csswg.org/css-overflow-4/#continue>
-  #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-  #[non_exhaustive]
-  pub enum Continue {
+  keywords Continue : Eq {
     /// Default fragmentation behavior; content is not clamped.
     #[default]
     Normal => "normal",

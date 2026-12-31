@@ -2,9 +2,7 @@ use crate::style::impl_css_enum;
 
 impl_css_enum! {
   /// Defines how the background is clipped.
-  #[derive(Debug, Clone, Copy, PartialEq, Default)]
-  #[non_exhaustive]
-  pub enum BackgroundClip {
+  keywords BackgroundClip {
     /// The background extends to the outside edge of the border
     #[default]
     BorderBox => "border-box",
@@ -22,9 +20,7 @@ impl_css_enum! {
 impl_css_enum! {
   /// Defines the positioning area that `background-position` and `background-size`
   /// resolve against.
-  #[derive(Debug, Clone, Copy, PartialEq, Default)]
-  #[non_exhaustive]
-  pub enum BackgroundOrigin {
+  keywords BackgroundOrigin {
     /// Position against the border box.
     BorderBox => "border-box",
     /// Position against the padding box.

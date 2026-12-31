@@ -59,9 +59,7 @@ impl<'i> FromCss<'i> for FontSynthesis {
 
 impl_css_enum! {
   /// Control mode for synthetic.
-  #[derive(Debug, Clone, Copy, PartialEq, Default)]
-  #[non_exhaustive]
-  pub enum FontSynthesic {
+  keywords FontSynthesic {
     /// Synthetic is allowed.
     #[default]
     Auto => "auto",
