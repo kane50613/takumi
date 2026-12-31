@@ -28,27 +28,27 @@ const pdf = await render(document);
 
 ## Option map
 
-| `page.pdf()`                             | `takumi-pdf`                                  |
-| ---------------------------------------- | --------------------------------------------- |
-| `format: "A4"`                           | `size: "a4"`                                  |
-| `width`, `height`                        | `size: { width, height }`                     |
-| `landscape`                              | `landscape`                                   |
-| `margin`                                 | `margin`, as CSS px numbers (`"0.5in"` is 48) |
-| `displayHeaderFooter` + `headerTemplate` | `header`                                      |
-| `footerTemplate`                         | `footer`                                      |
-| `pageNumber`, `totalPages` classes       | Same classes                                  |
-| `date`, `title`, `url` classes           | Write the value into the string               |
-| `tagged`                                 | `tagged` (also on by default)                 |
-| `outline`                                | `outline`                                     |
-| `pageRanges`                             | `pageRanges: [1, { from: 4, to: 8 }]`         |
-| `preferCSSPageSize`                      | Not needed, `@page` always wins               |
-| `printBackground`                        | Always on                                     |
-| `omitBackground`                         | Not supported                                 |
-| `scale`                                  | Not supported, scale the CSS                  |
-| `path`                                   | `Bun.write(path, pdf)`                        |
-| `timeout`, `waitForFonts`                | Not needed                                    |
+| `page.pdf()`                             | `takumi-pdf`                                                                    |
+| ---------------------------------------- | ------------------------------------------------------------------------------- |
+| `format: "A4"`                           | `size: "a4"`                                                                    |
+| `width`, `height`                        | `size: { width, height }`                                                       |
+| `landscape`                              | `landscape`                                                                     |
+| `margin`                                 | `margin`, as CSS px numbers (`"0.5in"` is 48)                                   |
+| `displayHeaderFooter` + `headerTemplate` | `header`, or [`@page` margin boxes](/docs/pdf/headers#page-margin-boxes-in-css) |
+| `footerTemplate`                         | `footer`                                                                        |
+| `pageNumber`, `totalPages` classes       | Same classes                                                                    |
+| `date`, `title`, `url` classes           | Write the value into the string                                                 |
+| `tagged`                                 | `tagged` (also on by default; see [PDF/A & PDF/UA](/docs/pdf/conformance))      |
+| `outline`                                | `outline`                                                                       |
+| `pageRanges`                             | `pageRanges: [1, { from: 4, to: 8 }]`                                           |
+| `preferCSSPageSize`                      | Not needed, `@page` always wins                                                 |
+| `printBackground`                        | Always on                                                                       |
+| `omitBackground`                         | Not supported                                                                   |
+| `scale`                                  | Not supported, scale the CSS                                                    |
+| `path`                                   | `Bun.write(path, pdf)`                                                          |
+| `timeout`, `waitForFonts`                | Not needed                                                                      |
 
-A margin side you leave out is `"auto"`, not 0.
+A margin side you leave out is `"auto"`, not 0. For repeating watermarks behind or over every page, use `position: fixed` ([Watermarks](/docs/pdf/pagination#watermarks)).
 
 ## Assets [#fetching-moves-to-your-code]
 

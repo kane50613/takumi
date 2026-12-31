@@ -31,28 +31,28 @@ const pdf = await render(
 
 ## Component map
 
-| react-pdf                               | takumi-pdf                                                     |
-| --------------------------------------- | -------------------------------------------------------------- |
-| `<Document>`                            | Not needed                                                     |
-| `<Page size="A4">`                      | `size` option                                                  |
-| `<View>`                                | `<div>`                                                        |
-| `<Text>`                                | `<span>`, `<p>`, or text                                       |
-| `<Image src>`                           | `<img src>` plus `images`                                      |
-| `<Link src>`                            | `<a href>`                                                     |
-| `<Svg>`                                 | `<svg>`, or an SVG in `images`                                 |
-| `StyleSheet.create`                     | `style` or `tw`                                                |
-| `Font.register`                         | `fonts` option                                                 |
-| `renderToBuffer`                        | `render()`                                                     |
-| `renderToStream`, `renderToFile`        | Write the bytes with `Bun.write`                               |
-| `fixed` header or footer                | `header` and `footer` options                                  |
-| `render={({ pageNumber, totalPages })}` | `<PageNumber />`, `<TotalPages />`                             |
-| `break`                                 | `break-before: page`                                           |
-| `wrap={false}`                          | `break-inside: avoid`                                          |
-| `orphans`, `widows`                     | [Same CSS properties](/docs/pdf/pagination#widows-and-orphans) |
-| `Font.registerEmojiSource`              | [A color emoji font](/docs/pdf/assets#emoji)                   |
-| `<PDFViewer>`, `<PDFDownloadLink>`      | Build your own from the bytes                                  |
-| `minPresenceAhead`                      | `break-after: avoid`, for headings                             |
-| `Font.registerHyphenationCallback`      | Not supported                                                  |
+| react-pdf                               | takumi-pdf                                                                                                  |
+| --------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `<Document>`                            | Not needed                                                                                                  |
+| `<Page size="A4">`                      | `size` option                                                                                               |
+| `<View>`                                | `<div>`                                                                                                     |
+| `<Text>`                                | `<span>`, `<p>`, or text                                                                                    |
+| `<Image src>`                           | `<img src>` plus `images`                                                                                   |
+| `<Link src>`                            | `<a href>`                                                                                                  |
+| `<Svg>`                                 | `<svg>`, or an SVG in `images`                                                                              |
+| `StyleSheet.create`                     | `style` or `tw`                                                                                             |
+| `Font.register`                         | `fonts` option                                                                                              |
+| `renderToBuffer`                        | `render()`                                                                                                  |
+| `renderToStream`, `renderToFile`        | Write the bytes with `Bun.write`                                                                            |
+| `fixed` header or footer                | [`header` and `footer`](/docs/pdf/headers) options, or [`position: fixed`](/docs/pdf/pagination#watermarks) |
+| `render={({ pageNumber, totalPages })}` | `<PageNumber />`, `<TotalPages />`                                                                          |
+| `break`                                 | `break-before: page`                                                                                        |
+| `wrap={false}`                          | `break-inside: avoid`                                                                                       |
+| `orphans`, `widows`                     | [Same CSS properties](/docs/pdf/pagination#widows-and-orphans)                                              |
+| `Font.registerEmojiSource`              | [A color emoji font](/docs/pdf/assets#emoji)                                                                |
+| `<PDFViewer>`, `<PDFDownloadLink>`      | Build your own from the bytes                                                                               |
+| `minPresenceAhead`                      | `break-after: avoid`, for headings                                                                          |
+| `Font.registerHyphenationCallback`      | Not supported                                                                                               |
 
 <span id="units-are-css-px" />
 <span id="flex-direction-defaults-to-row" />
@@ -63,6 +63,7 @@ const pdf = await render(
 - A bare length is CSS px, not pt. Write `"10pt"` to keep react-pdf's size.
 - A `<div>` is not a flex container. Add `display: flex`.
 - Flex direction defaults to `row`. For a stack, use `tw="flex flex-col"`.
+- In tables, wrap rows in `<tbody>` so [`vertical-align`](/docs/tables#elements) centers cells instead of aligning the first line.
 
 <Callout type="warn">
   The 14 standard PDF fonts are not available. [Load every font](/docs/pdf/assets) your template

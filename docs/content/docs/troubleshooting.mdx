@@ -204,6 +204,10 @@ console.warn = (...data: unknown[]) => {
 };
 ```
 
+## The image is blurry
+
+Raise `devicePixelRatio` together with `width` and `height`. `width` and `height` are image pixels, so setting only `devicePixelRatio: 2` shrinks the layout room instead of doubling the output size. See [Device pixel ratio](/docs/formats#device-pixel-ratio).
+
 <span id="layout" />
 
 ## The layout is not what I expected
