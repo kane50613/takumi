@@ -592,14 +592,10 @@ impl<'s> ScenePainter<'s, '_> {
           reference_box,
         })
       };
-      let Some(clamped) = canvas.clamp_to_clip(viewport) else {
-        return Ok(OpenEffect::Hidden);
-      };
-      let clipped_viewport = CanvasViewport::from(clamped);
       let shown = self
         .viewport
-        .clamp_bounds(sampled_bounds(clipped_viewport.bounds()))
-        .map_or(clipped_viewport, CanvasViewport::from);
+        .clamp_bounds(sampled_bounds(viewport.bounds()))
+        .map_or(viewport, CanvasViewport::from);
       let (Some(whole), Some(held)) = (layer_in(self.viewport), layer_in(shown)) else {
         return Ok(OpenEffect::Hidden);
       };
@@ -667,34 +663,23 @@ impl<'s> ScenePainter<'s, '_> {
       None => false,
     };
     let placement = visible.unwrap_or_else(|| viewport.placement());
-    let Some(placement) = canvas.clamp_to_clip(CanvasViewport::from(placement)) else {
-      if masked {
-        canvas.pop_mask();
-      }
-      return Ok(OpenEffect::Hidden);
-    };
     let whole = bounds
       .and_then(|bounds| self.viewport.clamp_bounds(bounds))
       .map_or(self.viewport, CanvasViewport::from);
     let outer = self.viewport;
     let result = (|| {
-      let (layer, content) = if let Some(backdrop) = backdrop {
-        let layer = if backdrop.is_upright_for(placement) {
-          canvas.begin_effect_subcanvas_with(placement, backdrop.into_pixmap())
-        } else {
-          let layer = canvas.begin_effect_subcanvas(placement)?;
-          backdrop.paint(canvas);
-          layer
-        };
+      let layer = canvas.begin_effect_subcanvas(placement)?;
+      let content = if let Some(backdrop) = backdrop {
+        backdrop.paint(canvas);
         match canvas.begin_effect_subcanvas(placement) {
-          Ok(content) => (layer, Some(content)),
+          Ok(content) => Some(content),
           Err(error) => {
             canvas.composite_subcanvas(layer, BlendMode::Normal, 0.0);
             return Err(error);
           }
         }
       } else {
-        (canvas.begin_effect_subcanvas(placement)?, None)
+        None
       };
       Ok(OpenEffect::Group(Box::new(EffectGroup {
         layer,
@@ -1468,42 +1453,6 @@ mod tests {
       assert_eq!(canvas.layer_pixels, 0, "{style}");
       assert!(canvas.into_inner()?.as_raw().iter().all(|&byte| byte == 0));
     }
-    Ok(())
-  }
-
-  #[test]
-  fn clipped_effect_subcanvas_uses_clip_bounds() -> TestResult {
-    let fonts = Fonts::default();
-    let clip_style =
-      "display: flex; position: absolute; left: 20px; top: 30px; width: 60px; height: 50px; overflow: hidden"
-        .parse::<Style>()
-        .map_err(|error| format!("{error:?}"))?;
-    let inner_style = "width: 60px; height: 50px; background-color: #6366f1; opacity: 0.7; backdrop-filter: blur(8px)"
-      .parse::<Style>()
-      .map_err(|error| format!("{error:?}"))?;
-    let root_style =
-      "display: flex; position: relative; width: 400px; height: 300px; background-color: #112233"
-        .parse::<Style>()
-        .map_err(|error| format!("{error:?}"))?;
-    let root = Node::container(vec![
-      Node::container(vec![Node::container(vec![]).with_style(inner_style)]).with_style(clip_style),
-    ])
-    .with_style(root_style);
-    let options = RenderOptions::builder()
-      .viewport(Viewport::new((400, 300)))
-      .node(root)
-      .fonts(&fonts)
-      .build();
-    let scene = Scene::lay_out(options.into_render_tree(), Viewport::new((400, 300)), true)?;
-    let mut canvas = Canvas::new(Size::new(400, 300));
-    paint_scene(&scene, &mut canvas)?;
-    assert!(
-      canvas.largest_layer > 0 && canvas.largest_layer <= 4_000,
-      "clipped effect layer should match the 60x50 clip, got {} pixels",
-      canvas.largest_layer
-    );
-    let image = canvas.into_inner()?;
-    assert_ne!(image.get_pixel(40, 50), image.get_pixel(5, 5));
     Ok(())
   }
 

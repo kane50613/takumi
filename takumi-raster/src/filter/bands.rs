@@ -4,7 +4,7 @@ use super::{
   BandedBlur, BlurType, CanvasViewport, Color, ColorFilters, Error, Filter, FilterImage, LayerBlur,
   MapDirection, PixelBudget, Pixmap, Placement, Point, ResolvedStyle, Result, SceneBounds,
   ShadowMask, Size, SizedShadow, apply_color_filters, area, blur_frame, checked_area,
-  find_nonzero_bounds, is_color_filter, mem, mul_div_255, padding_of, sampled_bounds, wanted_after,
+  find_nonzero_bounds, mem, mul_div_255, padding_of, wanted_after,
 };
 #[cfg(feature = "svg")]
 use crate::svg::apply_reference;
@@ -24,7 +24,6 @@ pub(super) enum Input<'a> {
   Image {
     image: &'a mut Option<FilterImage>,
     budget: &'a PixelBudget,
-    exact_output: bool,
   },
   Bands {
     rows: u32,
@@ -268,15 +267,9 @@ impl LayerFilters {
     reference_box: SceneBounds,
     input: Input<'_>,
   ) -> Result<Option<Self>> {
-    let (resident, budget, exact_output, rows, mut read) = match input {
-      Input::Image {
-        image,
-        budget,
-        exact_output,
-      } => (image, budget, exact_output, u32::MAX, None),
-      Input::Bands { rows, paint } => {
-        (&mut None, &PixelBudget::default(), false, rows, Some(paint))
-      }
+    let (resident, budget, rows, mut read) = match input {
+      Input::Image { image, budget } => (image, budget, u32::MAX, None),
+      Input::Bands { rows, paint } => (&mut None, &PixelBudget::default(), rows, Some(paint)),
     };
     let paint = &mut |band| read.as_mut().ok_or(Error::InvalidViewport)?(band);
     let scale = scale.map(|axis| if axis.is_finite() { axis } else { 0.0 });
@@ -291,7 +284,7 @@ impl LayerFilters {
     };
     let reference = reference_box;
     let wanted = wanted_after(filters, visible, zoom, scale, reference);
-    for (index, (filter, wanted)) in filters.iter().zip(wanted).enumerate() {
+    for (filter, wanted) in filters.iter().zip(wanted) {
       let source = if let Some(image) = resident.as_mut() {
         budget.spend(area(image.pixmap.size()))?;
         CanvasViewport::from(image.placement())
@@ -317,17 +310,7 @@ impl LayerFilters {
             return Ok(None);
           };
           let frame = CanvasViewport::from(frame);
-          let trailing_spatial = filters[index + 1..]
-            .iter()
-            .any(|next| !is_color_filter(next) && !matches!(next, Filter::Url(_)));
-          let clamp_to = (!trailing_spatial).then(|| {
-            if exact_output {
-              wanted
-            } else {
-              sampled_bounds(wanted)
-            }
-          });
-          let Some(output) = LayerBlur::output(frame, wanted, sigma, clamp_to) else {
+          let Some(output) = LayerBlur::output(frame, wanted, sigma) else {
             return Ok(None);
           };
           if let Some(image) = resident.take() {
