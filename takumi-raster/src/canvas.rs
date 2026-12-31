@@ -464,6 +464,18 @@ impl Canvas {
     )
   }
 
+  pub(crate) fn paint_glyph(&mut self, mask: &[u8], placement: Placement, color: [u8; 4]) {
+    let placement = self.viewport().to_local(placement);
+    let mut target = self.target();
+    Fill {
+      placement,
+      coverage: Some(mask),
+      clip: target.clip,
+      mode: BlendMode::Normal,
+    }
+    .glyph(&mut target.pixmap, color);
+  }
+
   pub(crate) fn paint_mask(&mut self, mask: &[u8], placement: Placement, mut paint: Paint<'_>) {
     if let Paint::Image(_, sampling) = &mut paint {
       sampling.logical_to_source *= Affine::translation(self.origin.x as f32, self.origin.y as f32);
