@@ -10,12 +10,20 @@ const BINARYEN_RELEASE = "version_134.a";
 const [wasmFile, ...extraFlags] = process.argv.slice(2);
 
 if (!wasmFile) {
-  throw new Error("usage: bun scripts/wasm-opt.mts <file.wasm> [--build] [wasm-opt flags...]");
+  throw new Error(
+    "usage: bun scripts/wasm-opt.mts <file.wasm> [--build] [--gzip-order] [wasm-opt flags...]",
+  );
 }
 
 const build = extraFlags[0] === "--build";
 if (build) {
   extraFlags.shift();
+}
+const gzipOrder = build && extraFlags[0] === "--gzip-order";
+if (gzipOrder) {
+  extraFlags.shift();
+}
+if (build) {
   // RUSTFLAGS overrides the target's SIMD setting. The LLVM flag turns a
   // copy of a known length into one `memory.copy` instead of a run of loads and stores.
   // The stack holds a tree of the deepest nesting `MAXIMUM_DOM_TREE_DEPTH` allows.
@@ -64,7 +72,7 @@ const debug = namesFile && build ? ["-g"] : strip;
 await $`wasm-opt ${optimize} ${debug} ${wasmFile} -o ${wasmFile}`;
 
 if (build) {
-  const result = rewriteForCompression(await Bun.file(wasmFile).bytes());
+  const result = rewriteForCompression(await Bun.file(wasmFile).bytes(), gzipOrder);
   await Bun.write(wasmFile, result.output);
   if (namesFile) {
     await Bun.write(namesFile, result.named());
