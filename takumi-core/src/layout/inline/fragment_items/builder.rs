@@ -13,7 +13,6 @@ use smallvec::SmallVec;
 
 use super::{ContentBox, FragmentItems, Ink, InkBox, InlineLayerRect, TextItem};
 use crate::{
-  font_style::SizedFontStyle,
   geometry::{AvailableSpace, ComputedLayout, Point, Size},
   layout::{
     alignment::Edge,
@@ -107,7 +106,7 @@ impl<'c> InlineContent<'c> {
       named_rects: Vec::new(),
     });
     let mut ink = Ink::default();
-    let root_font = BoxFont::of(&block.context);
+    let mut root_font = None;
     #[cfg(feature = "fragmentation")]
     let mut bounds = BTreeMap::new();
 
@@ -279,7 +278,7 @@ impl<'c> InlineContent<'c> {
               block,
               (child.inline_size, text, origin),
               (content, baseline_f, line_box),
-              (root_font, &span_baselines),
+              (&mut root_font, &span_baselines),
               child_insets,
               &mut ink,
             );
@@ -370,13 +369,19 @@ impl<'c> InlineContent<'c> {
         items.spans.push(span);
       }
       sort_by_key(&mut items.spans, |span| block.inline_layer(span.id));
-      let layers: SmallVec<[_; 1]> = items
-        .text_items
-        .iter()
-        .map(|item| block.inline_layer(item.owner))
-        .collect();
-      items.layered_runs = (0..layers.len()).collect();
-      sort_by_key(&mut items.layered_runs, |&i| layers[i]);
+      match items.text_items.len() {
+        0 => {}
+        1 => items.layered_runs.push(0),
+        len => {
+          let layers: SmallVec<[_; 1]> = items
+            .text_items
+            .iter()
+            .map(|item| block.inline_layer(item.owner))
+            .collect();
+          items.layered_runs = (0..len).collect();
+          sort_by_key(&mut items.layered_runs, |&i| layers[i]);
+        }
+      }
       items.ink = ink;
       items.shrink_to_fit();
     }
@@ -421,7 +426,7 @@ impl FragmentItems {
     block: BoxRef<'c>,
     (inline_size, text, origin): (LayoutUnit, &LineText<'_, 'c>, Point<f32>),
     (content, line_baseline, line_box): (Point<f32>, f32, (f32, f32)),
-    (root_font, span_baselines): (BoxFont, &FxHashMap<BoxId, f32>),
+    (root_font, span_baselines): (&mut Option<BoxFont>, &FxHashMap<BoxId, f32>),
     insets: Option<&[DecorationInset]>,
     ink: &mut Ink,
   ) {
@@ -430,30 +435,35 @@ impl FragmentItems {
       return;
     };
     let node = object.node();
-    let style = SizedFontStyle::from_style(object.style(), object.context());
-    self.span_ink_reach = self.span_ink_reach.max(text_ink_reach(&style));
+    self.span_ink_reach = self.span_ink_reach.max(text_ink_reach(object.context()));
+    let applied = &node.context.text_decorations;
     let mut decorating = Vec::new();
-    let mut text_font = root_font;
-    let ancestors: SmallVec<[BoxRef<'_>; 8]> = block.inline_ancestors_up(node.id).collect();
-    for (depth, ancestor) in ancestors.iter().enumerate().rev() {
-      let decorates = ancestor
-        .context
-        .style
-        .visual_data
-        .text_decoration_line
-        .is_some_and(|l| !l.is_empty());
-      if decorates || depth == 0 {
-        text_font = BoxFont::of(&ancestor.get().context);
+    let mut text_font = None;
+    if !applied.is_empty() {
+      let base_font = *root_font.get_or_insert_with(|| BoxFont::of(&block.context));
+      let mut current_font = base_font;
+      let ancestors: SmallVec<[BoxRef<'_>; 8]> = block.inline_ancestors_up(node.id).collect();
+      for (depth, ancestor) in ancestors.iter().enumerate().rev() {
+        let decorates = ancestor
+          .context
+          .style
+          .visual_data
+          .text_decoration_line
+          .is_some_and(|l| !l.is_empty());
+        if decorates || depth == 0 {
+          current_font = BoxFont::of(&ancestor.get().context);
+        }
+        if decorates {
+          decorating.push((
+            current_font,
+            span_baselines
+              .get(&ancestor.id)
+              .copied()
+              .unwrap_or(line_baseline),
+          ));
+        }
       }
-      if decorates {
-        decorating.push((
-          text_font,
-          span_baselines
-            .get(&ancestor.id)
-            .copied()
-            .unwrap_or(line_baseline),
-        ));
-      }
+      text_font = Some((base_font, current_font));
     }
     let scale = text.scale();
     let font = text.font(object);
@@ -522,30 +532,28 @@ impl FragmentItems {
         decoration_placement: DecorationPlacement::default(),
         line_box,
       };
-      let applied = &node.context.text_decorations;
-      let run_insets = match insets {
-        Some(list) => list.iter().map(|i| i.for_run(first, last)).collect(),
-        None if applied.is_empty() => Vec::new(),
-        None => applied
-          .as_slice()
-          .iter()
-          .map(|item| DecorationInset::default_of(item, first, last))
-          .collect(),
-      };
-      run.decoration_placement = DecorationPlacement::for_run(
-        (
-          &run,
-          applied,
-          origin.x + decorated_start..origin.x + decorated_end,
-        ),
-        line_scale.transform(Affine::IDENTITY),
-        content,
-        (text_font, scale),
-        (root_font, line_baseline),
-        &decorating,
-        run_insets,
-      );
-      if !applied.is_empty() {
+      if let Some((base_font, current_font)) = text_font {
+        let run_insets = match insets {
+          Some(list) => list.iter().map(|i| i.for_run(first, last)).collect(),
+          None => applied
+            .as_slice()
+            .iter()
+            .map(|item| DecorationInset::default_of(item, first, last))
+            .collect(),
+        };
+        run.decoration_placement = DecorationPlacement::for_run(
+          (
+            &run,
+            applied,
+            origin.x + decorated_start..origin.x + decorated_end,
+          ),
+          line_scale.transform(Affine::IDENTITY),
+          content,
+          (current_font, scale),
+          (base_font, line_baseline),
+          &decorating,
+          run_insets,
+        );
         for dec_line in run.decoration_lines(
           applied,
           &run.decoration_placement,

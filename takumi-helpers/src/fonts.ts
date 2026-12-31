@@ -1,6 +1,6 @@
 import type { GoogleFontShapeFamilies, GoogleFontShapes } from "./google-fonts-catalog";
 import type { CacheMode, Node } from "./types";
-import { type FetchOptions, withSourceUrl } from "./fetch";
+import { type FetchOptions, shownUrl, withSourceUrl } from "./fetch";
 import { fetchBytes } from "./fetch/bytes";
 import { defaultStore } from "./fetch/store";
 import { loadFontStylesheet, type StylesheetCache } from "./fonts/cache";
@@ -332,10 +332,24 @@ export function fontFromUrl(
   return {
     key: url,
     ...(optional ? { optional } : {}),
-    data: withSourceUrl(
-      () => fetchBytes(url, { ...options, store: defaultStore(options.fetch) }),
-      url,
-    ),
+    data: withSourceUrl(async () => {
+      try {
+        return await fetchBytes(url, { ...options, store: defaultStore(options.fetch) });
+      } catch (error) {
+        if (
+          !options.fetch &&
+          error instanceof TypeError &&
+          !/^[a-z][a-z\d+.-]*:/i.test(url.trim())
+        ) {
+          throw new TypeError(
+            `Cannot fetch relative font path "${shownUrl(url)}". Pass a full http(s) URL, or read the file and pass its bytes in { data }.`,
+            { cause: error },
+          );
+        }
+
+        throw error;
+      }
+    }, url),
   };
 }
 

@@ -3,7 +3,7 @@
 
 use std::{cmp::Ordering, collections::HashMap, sync::Arc};
 
-use cssparser::{Parser, ToCss as _};
+use cssparser::Parser;
 use selectors::parser::{Component, ParseRelative, Selector, SelectorList};
 
 use super::{
@@ -592,11 +592,7 @@ impl Variants {
     for nesting in &self.nesting {
       let variant = parse_selector(nesting, ParseRelative::ForNesting)?;
       // The copies the variant makes, counted around the bare utility.
-      let copies = variant
-        .replace_parent_selector(&stand_in)
-        .to_css_string()
-        .matches(utility.as_str())
-        .count();
+      let copies = count_utility(variant.replace_parent_selector(&stand_in).slice(), id);
 
       len = copies * (len + COPY_OVERHEAD) + nesting.len();
 
@@ -692,6 +688,34 @@ fn subject_is_parent(selector: &Selector<SelectorImpl>) -> bool {
   selector
     .iter()
     .any(|component| matches!(component, Component::ParentSelector))
+}
+
+fn count_utility(selectors: &[Selector<SelectorImpl>], id: u64) -> usize {
+  selectors
+    .iter()
+    .map(|selector| count_utility_in_selector(selector, id))
+    .sum()
+}
+
+fn count_utility_in_selector(selector: &Selector<SelectorImpl>, id: u64) -> usize {
+  selector
+    .iter_raw_match_order()
+    .map(|component| match component {
+      Component::NonTSPseudoClass(PseudoClass::Utility(found)) if *found == id => 1,
+      Component::Negation(list) | Component::Is(list) | Component::Where(list) => {
+        count_utility(list.slice(), id)
+      }
+      Component::NthOf(nth) => count_utility(nth.selectors(), id),
+      Component::Has(relatives) => relatives
+        .iter()
+        .map(|relative| count_utility_in_selector(&relative.selector, id))
+        .sum(),
+      Component::Slotted(inner) | Component::Host(Some(inner)) => {
+        count_utility_in_selector(inner, id)
+      }
+      _ => 0,
+    })
+    .sum()
 }
 
 /// The selector `pseudo_classes` form on the element itself, or `None` when they do not parse or

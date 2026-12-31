@@ -1,6 +1,16 @@
 //! Bitmap images: JPEG bytes embedded as they came, the IDAT data of a non-interlaced
 //! grayscale, RGB, or indexed PNG passed through, other PNGs and WebP decoded, and raw RGBA.
 
+#![cfg_attr(
+  not(test),
+  deny(
+    clippy::indexing_slicing,
+    clippy::string_slice,
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic
+  )
+)]
 mod jpeg;
 mod png;
 
@@ -204,7 +214,7 @@ impl Image {
     width: u32,
     height: u32,
   ) -> Self {
-    let mut rgb = Compressor::new();
+    let mut rgb = Compressor::take();
     let mut row = Vec::with_capacity(width as usize * 3);
     let count = pixels.size_hint().0;
     let mut alpha = Vec::new();
@@ -222,7 +232,9 @@ impl Image {
         row.clear();
       }
     }
-    Self::from_channels(rgb.complete(&row), &alpha, width, height)
+    let color_channel = rgb.complete(&row);
+    rgb.recycle();
+    Self::from_channels(color_channel, &alpha, width, height)
   }
 
   fn from_channels(color_channel: Vec<u8>, alpha: &[u8], width: u32, height: u32) -> Self {
@@ -432,25 +444,41 @@ fn decode_png(data: Data) -> Result<Repr, String> {
 }
 
 /// The pixels of a PNG with one sample each, a gray level or a palette index, as deep as they are.
+#[allow(
+  clippy::expect_used,
+  reason = "PngReader validates pass and scanline dimensions"
+)]
 fn read_indexes(reader: &mut PngReader<'_>) -> Result<Repr, DecodeFailure> {
   let depth = usize::from(reader.header.bit_depth);
   let width = reader.size().0 as usize;
   let pixels = reader.frame_pixels()?;
-  let stride = (width * depth).div_ceil(8);
+  let stride = width
+    .checked_mul(depth)
+    .ok_or(DecodeFailure::Malformed)?
+    .div_ceil(8);
   let palette = (reader.header.color_type == ColorType::Indexed)
     .then(|| reader.palette().ok_or(DecodeFailure::Malformed))
     .transpose()?
-    .map(|palette| palette[..palette.len().min(3 << depth)].to_vec());
+    .map(|palette| palette.iter().take(3 << depth).copied().collect());
   let colors = reader.colors();
-  let mut samples = vec![0; pixels / width * stride];
+  let mut samples = vec![
+    0;
+    pixels
+      .checked_div(width)
+      .and_then(|h| h.checked_mul(stride))
+      .ok_or(DecodeFailure::Malformed)?
+  ];
   let mut alpha = vec![u8::MAX; if reader.has_alpha() { pixels } else { 0 }];
 
   reader.read_rows(&mut |row| {
-    let target = &mut samples[row.y * stride..][..stride];
+    let target = samples
+      .get_mut(row.y * stride..(row.y + 1) * stride)
+      .expect("validated row");
     let sample = |index: usize| {
       let bit = index * depth;
 
-      row.samples[bit / 8] >> (8 - depth - bit % 8) & (u8::MAX >> (8 - depth))
+      *row.samples.get(bit / 8).expect("packed sample") >> (8 - depth - bit % 8)
+        & (u8::MAX >> (8 - depth))
     };
 
     if row.step == 1 && row.x == 0 {
@@ -459,13 +487,16 @@ fn read_indexes(reader: &mut PngReader<'_>) -> Result<Repr, DecodeFailure> {
       for index in 0..row.width {
         let bit = (row.x + index * row.step) * depth;
 
-        target[bit / 8] |= sample(index) << (8 - depth - bit % 8);
+        *target.get_mut(bit / 8).expect("packed destination") |=
+          sample(index) << (8 - depth - bit % 8);
       }
     }
 
     if !alpha.is_empty() {
       for index in 0..row.width {
-        alpha[row.y * width + row.x + index * row.step] = colors.alpha(sample(index));
+        *alpha
+          .get_mut(row.y * width + row.x + index * row.step)
+          .expect("pass fits image") = colors.alpha(sample(index));
       }
     }
   })?;
@@ -499,17 +530,26 @@ fn read_samples(reader: &mut PngReader<'_>) -> Result<Repr, DecodeFailure> {
   );
   let colors = reader.colors();
   let has_transparent_color = source < stride;
-  let mut pixels = vec![u8::MAX; reader.frame_pixels()? * stride];
+  let mut pixels = vec![
+    u8::MAX;
+    reader
+      .frame_pixels()?
+      .checked_mul(stride)
+      .ok_or(DecodeFailure::Malformed)?
+  ];
 
   reader.read_rows(&mut |row| {
     let first = row.y * width + row.x;
 
-    for (index, samples) in row.samples.chunks_exact(source).enumerate() {
-      let pixel = &mut pixels[(first + index * row.step) * stride..][..stride];
-
-      pixel[..source].copy_from_slice(samples);
+    let output = pixels
+      .chunks_exact_mut(stride)
+      .skip(first)
+      .step_by(row.step);
+    for (pixel, samples) in output.zip(row.samples.chunks_exact(source)) {
+      let (channels, alpha) = pixel.split_at_mut(source);
+      channels.copy_from_slice(samples);
       if has_transparent_color && colors.is_transparent(samples) {
-        pixel[source..].fill(0);
+        alpha.fill(0);
       }
     }
   })?;
@@ -571,7 +611,9 @@ impl Repr {
       let mut dest = 0;
       // The destination can only trail the next unread pixel.
       for start in (0..pixels.len()).step_by(stride) {
-        alpha.extend_from_slice(&pixels[start + colors..start + stride]);
+        let (_, channels) = pixels.split_at(start + colors);
+        let (opacity, _) = channels.split_at(sample);
+        alpha.extend_from_slice(opacity);
         pixels.copy_within(start..start + colors, dest);
         dest += colors;
       }

@@ -32,13 +32,12 @@ use crate::writer::{
   object_stream::ObjectStream,
   output::Output,
   page::{A4_SIZE, Page},
-  stream::Compressor,
   text::{Font, FontContainer},
   util::cache_key,
 };
 
 pub(super) const COMPACT: Settings = Settings { pretty: false };
-const STR_LEN: usize = 32767;
+pub(crate) const STR_LEN: usize = 32767;
 const NAME_LEN: usize = 127;
 
 /// Settings that should be applied when creating a PDF document.
@@ -98,7 +97,6 @@ enum StructParentElement {
 /// One document owns object numbers, resources and the destination for its bytes.
 pub(crate) struct SerializeContext<'w> {
   pub(crate) output: Output<'w>,
-  pub(super) compressor: Option<Compressor>,
   pub(super) shared: ObjectStream,
   /// The ref of the page tree.
   page_tree_ref: Ref,
@@ -142,7 +140,6 @@ impl<'w> SerializeContext<'w> {
     output.check().map_err(PdfError::Io)?;
     Ok(Self {
       output,
-      compressor: None,
       shared: ObjectStream::default(),
       cached_mappings: FxHashMap::default(),
       ssn_ref: None,

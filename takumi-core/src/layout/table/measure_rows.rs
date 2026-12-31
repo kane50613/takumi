@@ -151,7 +151,6 @@ impl TableLayoutAlgorithm<'_, '_> {
       let mut row_constraint = self.compute_minimum_row_block_size(
         row,
         start_row + index,
-        row_count - index,
         grid_inline_size,
         column_locations,
         is_section_collapsed,
@@ -202,7 +201,6 @@ impl TableLayoutAlgorithm<'_, '_> {
     &mut self,
     row: &RowPart,
     row_index: usize,
-    rows_left_in_section: usize,
     grid_inline_size: LayoutUnit,
     column_locations: &[ColumnLocation],
     is_section_collapsed: bool,
@@ -216,8 +214,8 @@ impl TableLayoutAlgorithm<'_, '_> {
     let mut has_rowspan_start = false;
     let mut tabulator = RowBaselineTabulator::default();
 
-    for cell in &row.cells {
-      let effective_rowspan = cell.rowspan.min(rows_left_in_section).max(1);
+    for cell in row.cells() {
+      let effective_rowspan = cell.rowspan;
       let has_effective_rowspan = effective_rowspan > 1;
       let render_node = self.frame.tree.layout_box(cell.node);
       let style = &render_node.context.style;
@@ -229,7 +227,7 @@ impl TableLayoutAlgorithm<'_, '_> {
         .tree
         .layout_style(cell.node)
         .resolved_padding(Some(grid_inline_size));
-      let (content, measure) = self.measure_cell(cell, inline_size, grid_inline_size, padding);
+      let (content, measure) = self.measure_cell(&cell, inline_size, grid_inline_size, padding);
       let height = TableLength::of(style.box_data.height.as_length(), zoom);
 
       let border_padding = cell.borders.top + cell.borders.bottom + padding.top + padding.bottom;

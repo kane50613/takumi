@@ -1,6 +1,17 @@
 //! Bitmap decoding behind one format sniff: still images, animation timelines, and scaled decodes
 //! that never hold a full-size frame.
 
+#![cfg_attr(
+  not(test),
+  deny(
+    clippy::indexing_slicing,
+    clippy::string_slice,
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic
+  )
+)]
+
 use std::{
   fmt::{self, Display, Formatter},
   iter::from_fn,
@@ -9,6 +20,7 @@ use std::{
 
 use thiserror::Error;
 
+use crate::bytes::Bytes;
 use crate::resources::{
   cache::{Cache, SizedKey},
   image::{ImageError, ImageLimits, within_raster_pixel_budget},
@@ -123,6 +135,12 @@ pub enum DecodeFailure {
   /// The image uses a feature the decoder does not support.
   #[error("it uses an unsupported feature")]
   Unsupported,
+}
+
+impl From<crate::bytes::Truncated> for DecodeFailure {
+  fn from(_: crate::bytes::Truncated) -> Self {
+    Self::Truncated
+  }
 }
 
 impl DecodeFailure {
@@ -323,7 +341,11 @@ pub(crate) fn detect_image_format(bytes: &[u8]) -> Option<DetectedImageFormat> {
     return Some(DetectedImageFormat::Gif);
   }
 
-  if bytes.len() >= 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP" {
+  if bytes.starts_with(b"RIFF")
+    && Bytes::new(bytes)
+      .at(8)
+      .is_ok_and(|rest| rest.rest().starts_with(b"WEBP"))
+  {
     return Some(DetectedImageFormat::WebP);
   }
 
@@ -406,37 +428,41 @@ impl DetectedImageFormat {
   /// The size its header states, for a format whose decoder is compiled out.
   #[cfg(any(test, not(all(feature = "png", feature = "jpeg", feature = "webp"))))]
   pub(super) fn header_dimensions(self, bytes: &[u8]) -> DecodeResult<(u32, u32)> {
-    let be16 = |bytes: &[u8]| Some(u32::from(u16::from_be_bytes(*bytes.first_chunk()?)));
-    let le16 = |bytes: &[u8]| Some(u32::from(u16::from_le_bytes(*bytes.first_chunk()?)));
-    let be32 = |bytes: &[u8]| Some(u32::from_be_bytes(*bytes.first_chunk()?));
-    let le32 = |bytes: &[u8]| Some(u32::from_le_bytes(*bytes.first_chunk()?));
     let size = || match self {
-      Self::Png => Some((be32(bytes.get(16..)?)?, be32(bytes.get(20..)?)?)),
+      Self::Png => {
+        let mut header = Bytes::new(bytes).at(16).ok()?;
+        Some((header.u32_be().ok()?, header.u32_be().ok()?))
+      }
       Self::Jpeg => {
         let (_, frame) = jpeg_segments(bytes).find(
           |(marker, _)| matches!(marker, 0xC0..=0xCF if !matches!(marker, 0xC4 | 0xC8 | 0xCC)),
         )?;
 
-        Some((be16(frame.get(3..)?)?, be16(frame.get(1..)?)?))
+        let mut dimensions = Bytes::new(frame).at(1).ok()?;
+        let height = dimensions.u16_be().ok()?;
+        Some((dimensions.u16_be().ok()?.into(), height.into()))
       }
       // The first chunk holds the canvas of an extended file, or the frame of a simple one.
       Self::WebP => {
-        let chunk = bytes.get(20..)?;
-
-        match bytes.get(12..16)? {
-          b"VP8X" => Some((
-            (le32(chunk.get(4..)?)? & 0xFF_FFFF) + 1,
-            (le32(chunk.get(6..)?)? >> 8) + 1,
-          )),
+        let mut header = Bytes::new(bytes).at(12).ok()?;
+        let id = header.take(4).ok()?;
+        header.skip(4).ok()?;
+        match id {
+          b"VP8X" => {
+            header.skip(4).ok()?;
+            Some((header.u24_le().ok()? + 1, header.u24_le().ok()? + 1))
+          }
           b"VP8L" => {
-            let bits = le32(chunk.get(1..)?)?;
-
+            let bits = header.at(1).ok()?.u32_le().ok()?;
             Some(((bits & 0x3FFF) + 1, (bits >> 14 & 0x3FFF) + 1))
           }
-          b"VP8 " => Some((
-            le16(chunk.get(6..)?)? & 0x3FFF,
-            le16(chunk.get(8..)?)? & 0x3FFF,
-          )),
+          b"VP8 " => {
+            header.skip(6).ok()?;
+            Some((
+              u32::from(header.u16_le().ok()? & 0x3FFF),
+              u32::from(header.u16_le().ok()? & 0x3FFF),
+            ))
+          }
           _ => None,
         }
       }
@@ -494,37 +520,35 @@ fn decode_bitmap_scaled(bytes: &[u8], target: DecodeTarget) -> DecodeResult<Imag
 
 /// Reads one complete PNG chunk and advances past its checksum.
 pub(super) fn next_png_chunk<'a>(bytes: &mut &'a [u8]) -> Option<([u8; 4], &'a [u8], u32)> {
-  let (length, rest) = bytes.split_first_chunk()?;
-  let (id, rest) = rest.split_first_chunk()?;
-  let (data, rest) = rest.split_at_checked(u32::from_be_bytes(*length) as usize)?;
-  let (crc, rest) = rest.split_first_chunk()?;
-  *bytes = rest;
-  Some((*id, data, u32::from_be_bytes(*crc)))
+  let mut chunk = Bytes::new(bytes);
+  let length = chunk.u32_be().ok()?;
+  let id = chunk.array().ok()?;
+  let data = chunk.take(length).ok()?;
+  let crc = chunk.u32_be().ok()?;
+  *bytes = chunk.rest();
+  Some((id, data, crc))
 }
 
 /// Segments of a JPEG up to its first scan, as `(marker, payload)` pairs.
 pub(super) fn jpeg_segments(bytes: &[u8]) -> impl Iterator<Item = (u8, &[u8])> {
-  let mut rest = bytes.get(2..).unwrap_or_default();
-
+  let mut input = Bytes::new(bytes).at(2).ok();
   from_fn(move || {
+    let mut fields = input.take()?;
     loop {
-      while rest.starts_with(&[0xFF, 0xFF]) {
-        rest = &rest[1..];
-      }
-
-      let &[0xFF, marker, ref after @ ..] = rest else {
+      if fields.u8().ok()? != 0xFF {
         return None;
-      };
-
+      }
+      let mut marker = fields.u8().ok()?;
+      while marker == 0xFF {
+        marker = fields.u8().ok()?;
+      }
       match marker {
-        // Start of scan or end of image: the headers are over.
         0xDA | 0xD9 => return None,
-        0x01 | 0xD0..=0xD7 => rest = after,
+        0x01 | 0xD0..=0xD7 => continue,
         _ => {
-          let length = usize::from(u16::from_be_bytes(*after.first_chunk()?));
-          let payload = after.get(2..length)?;
-
-          rest = &after[length..];
+          let length = fields.u16_be().ok()?.checked_sub(2)?;
+          let payload = fields.take(length.into()).ok()?;
+          input = Some(fields);
           return Some((marker, payload));
         }
       }
@@ -534,14 +558,14 @@ pub(super) fn jpeg_segments(bytes: &[u8]) -> impl Iterator<Item = (u8, &[u8])> {
 
 /// Top-level RIFF chunks of a WebP, as `(id, payload)` pairs.
 pub(super) fn webp_chunks(bytes: &[u8]) -> impl Iterator<Item = ([u8; 4], &[u8])> {
-  let mut offset = 12;
+  let mut chunks = Bytes::new(bytes).at(12).ok();
   from_fn(move || {
-    let header: [u8; 8] = bytes.get(offset..offset + 8)?.try_into().ok()?;
-    let size = u32::from_le_bytes([header[4], header[5], header[6], header[7]]) as usize;
-    let start = offset.checked_add(8)?;
-    let payload = bytes.get(start..start.checked_add(size)?)?;
-    offset = start.checked_add(size)?.checked_add(size & 1)?;
-    Some(([header[0], header[1], header[2], header[3]], payload))
+    let mut chunk = chunks.take()?;
+    let id = chunk.array().ok()?;
+    let size = chunk.u32_le().ok()?;
+    let payload = chunk.take(size).ok()?;
+    chunks = chunk.at(size & 1).ok();
+    Some((id, payload))
   })
 }
 

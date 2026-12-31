@@ -19,6 +19,10 @@ fn dot(a: i16, by_a: i16, b: i16, by_b: i16) -> i32 {
 /// The factors are those of `jpeg_idct_islow`, each pair that shares an input multiplied out as in
 /// `jsimd_idct_islow`. The loop over the columns is outermost so that it vectorizes.
 #[inline(always)]
+#[allow(
+  clippy::indexing_slicing,
+  reason = "the transform operates on a complete 8 by 8 block"
+)]
 fn transform_columns(block: &Block, shift: u32, is_small: bool) -> Block {
   let mut out = [0; 64];
   let round = 1 << (shift - 1);
@@ -74,6 +78,10 @@ fn transform_columns(block: &Block, shift: u32, is_small: bool) -> Block {
 
 /// Swaps rows and columns, by interleaving the halves of the block three times.
 #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+#[allow(
+  clippy::indexing_slicing,
+  reason = "the transform operates on a complete 8 by 8 block"
+)]
 fn transpose(mut block: Block) -> Block {
   for _ in 0..3 {
     let mut out = [0; 64];
@@ -104,6 +112,10 @@ fn transform(block: &Block, is_small: bool) -> Block {
 /// Writes the samples of `coefficients`, dequantized by `quant`, to the 8x8 block at the start of
 /// `out`, rows of `stride` samples.
 #[optimize(speed)]
+#[allow(
+  clippy::indexing_slicing,
+  reason = "the transform operates on a complete 8 by 8 block"
+)]
 pub(super) fn write_block(
   coefficients: &Block,
   quant: &[u16; 64],
@@ -147,6 +159,10 @@ pub(super) fn write_block(
 /// Separable IDCT at the reduced sample centers. Each basis is scaled by 2^10,
 /// with the JPEG normalization of 1/8 applied after the second pass.
 #[optimize(speed)]
+#[allow(
+  clippy::indexing_slicing,
+  reason = "the transform operates on a complete 8 by 8 block"
+)]
 pub(super) fn write_reduced(
   coefficients: &Block,
   quant: &[u16; 64],

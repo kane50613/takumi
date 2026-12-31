@@ -455,9 +455,10 @@ impl DataType {
         }
 
         // Blink's `ComputeRegisteredPropertyValue` keeps an image as specified.
-        BackgroundImage::from_css(input)
-          .ok()
-          .map(|image| Item::Specified(image.to_css_string()))
+        match BackgroundImage::from_css(input).ok()? {
+          BackgroundImage::Url(url) => Some(Item::Specified(format!("url({})", quoted(&url)))),
+          _ => Some(specified(input)),
+        }
       }
       Self::Url => {
         let url = match input.next().ok()? {

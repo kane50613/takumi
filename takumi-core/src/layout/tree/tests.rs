@@ -77,6 +77,24 @@ fn a_style_repeated_among_many_others_stays_shared() {
 
 #[cfg(feature = "fragmentation")]
 #[test]
+fn page_root_selectors_can_still_read_descendants() {
+  let root = element("root", [element("child", [])]);
+  for (selector, direction) in [
+    (".root", Direction::Rtl),
+    (".child", Direction::Ltr),
+    (".root:has(> .child)", Direction::Rtl),
+    (".root:empty", Direction::Ltr),
+  ] {
+    let context = BoxStyle::styled(&format!(
+      "@page {{ margin: 1px }} {selector} {{ direction: rtl }}"
+    ));
+    let page = PageContext::from_root(&context, &root);
+    assert_eq!(page.direction(), direction, "{selector}");
+  }
+}
+
+#[cfg(feature = "fragmentation")]
+#[test]
 fn a_page_context_inherits_the_first_root_element() {
   let page = |css: &str| {
     let context = BoxStyle::styled(css);
@@ -104,6 +122,10 @@ fn a_page_context_inherits_the_first_root_element() {
       margin,
     )
   };
+  assert_eq!(
+    page("@page { margin: var(--m) } .root:has(> *):has(+ .later) { --m: 8px }").2,
+    Some(Length::Px(8.0))
+  );
   let rules = "@page { margin: var(--m, 1px) } .later { direction: rtl; --m: 9px }";
 
   assert_eq!(
@@ -605,7 +627,11 @@ fn an_inline_table_lays_out_with_its_collapsed_borders() {
     element("", [element("t", [element("c", [])])]),
   );
   let table = root.root().child(0);
-  let cell = table.table().expect("table").sections[0].rows[0].cells[0].node;
+  let cell = table.table().expect("table").sections[0].rows[0]
+    .cells()
+    .next()
+    .expect("cell")
+    .node;
   let style = root.get(cell).layout_style();
 
   assert!(style.size.width.is_auto());
@@ -664,4 +690,52 @@ fn a_flex_line_measures_the_baselines_of_its_grid_item() {
   assert_ne!(placed.first_baseline, Some(placed.size.block_size));
   assert_eq!(measured.first_baseline, placed.first_baseline);
   assert_eq!(measured.last_baseline, placed.last_baseline);
+}
+
+#[test]
+fn repeated_rows_keep_their_own_cells_and_columns() {
+  let row = |text: &str, tag: &str| {
+    element(
+      "row",
+      [
+        Node::text("same").with_tag_name("td"),
+        Node::text(text).with_tag_name(tag),
+      ],
+    )
+    .with_tag_name("tr")
+  };
+  let boxes = tree(
+    ".table { display: table } .group { display: table-row-group }
+     .row { display: table-row } td, th { display: table-cell }
+     .column { display: table-column } .row:nth-child(even) td { background: blue }",
+    element(
+      "",
+      [element(
+        "table",
+        [
+          element("column", []),
+          element(
+            "group",
+            [
+              row("one", "td"),
+              row("two", "td"),
+              row("a much wider value", "td"),
+              row("four", "th"),
+            ],
+          ),
+        ],
+      )],
+    ),
+  );
+  let table = boxes.root().child(0);
+  let rows = &table.table().expect("table").sections[0].rows;
+  assert_eq!(rows[2].template, rows[0].node);
+  assert_eq!(rows[1].template, rows[1].node);
+  assert_eq!(rows[3].template, rows[3].node);
+  let cell = rows[2].cells().nth(1).expect("second column");
+  assert_eq!(
+    boxes.get(cell.node).get().own_text(),
+    Some("a much wider value")
+  );
+  assert_eq!(table.table_cell_column(cell.node), Some(1));
 }

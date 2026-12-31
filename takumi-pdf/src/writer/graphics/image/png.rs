@@ -3,6 +3,7 @@
 
 use std::ops::Range;
 
+use takumi_core::bytes::Bytes;
 use takumi_core::resources::png_reader::{ColorType, Header};
 
 pub(super) struct PngData {
@@ -16,17 +17,22 @@ impl PngData {
     self
       .palette
       .as_ref()
-      .map(move |range| &data[range.start..range.end])
+      .and_then(|range| Bytes::new(data).range(range.clone()).ok())
   }
 
   pub(super) fn len(&self) -> usize {
     self.idat.iter().map(|range| range.len()).sum()
   }
+  #[allow(
+    clippy::expect_used,
+    reason = "PngData and the data it indexes are retained together"
+  )]
   pub(super) fn parts<'a>(&self, data: &'a [u8]) -> impl Iterator<Item = &'a [u8]> {
-    self
-      .idat
-      .iter()
-      .map(move |range| &data[range.start..range.end])
+    self.idat.iter().map(move |range| {
+      Bytes::new(data)
+        .range(range.clone())
+        .expect("IDAT ranges belong to the retained PNG")
+    })
   }
   pub(super) fn new(data: &[u8]) -> Option<Self> {
     let (header, mut chunks) = Header::read(data).ok()?;

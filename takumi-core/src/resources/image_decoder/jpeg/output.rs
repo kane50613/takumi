@@ -92,6 +92,10 @@ impl<'a> Rows<'a> {
   }
 
   #[inline(always)]
+  #[allow(
+    clippy::indexing_slicing,
+    reason = "the complete padded plane and fixed block dimensions bound these pixel loops"
+  )]
   fn samples(&self, y: usize) -> &'a [u8] {
     let start = y.min(self.height - 1) * self.plane.stride;
 
@@ -106,11 +110,8 @@ impl<'a> Rows<'a> {
         horizontal,
         vertical,
       } => {
-        for (out, &sample) in self
-          .row
-          .chunks_exact_mut(horizontal)
-          .zip(self.plane.samples[(y / vertical) * self.plane.stride..].iter())
-        {
+        let samples = self.samples(y / vertical);
+        for (out, &sample) in self.row.chunks_exact_mut(horizontal).zip(samples) {
           out.fill(sample);
         }
       }
@@ -156,20 +157,16 @@ fn widen<T: Copy + Into<u16>>(samples: &[T], out: &mut [u8], round: impl Fn(u16,
   let (out, _) = out.as_chunks_mut::<2>();
   let blend = |near: T, far: T, is_right| round(near.into() * 3 + far.into(), is_right) as u8;
 
-  if let ([first, .., last], [out_first, inner @ .., out_last]) = (samples, out) {
+  if let ([first, second, ..], [.., before_last, last], [out_first, inner @ .., out_last]) =
+    (samples, samples, out)
+  {
     for (out, window) in inner.iter_mut().zip(samples.array_windows()) {
       let [left, near, right]: [T; 3] = *window;
 
       *out = [blend(near, left, false), blend(near, right, true)];
     }
-    *out_first = [
-      blend(*first, *first, false),
-      blend(*first, samples[1], true),
-    ];
-    *out_last = [
-      blend(*last, samples[samples.len() - 2], false),
-      blend(*last, *last, true),
-    ];
+    *out_first = [blend(*first, *first, false), blend(*first, *second, true)];
+    *out_last = [blend(*last, *before_last, false), blend(*last, *last, true)];
   }
 }
 

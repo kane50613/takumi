@@ -15,7 +15,7 @@ use crate::{
     layout_style::LayoutStyle,
     logical_rect::LogicalSize,
     margin_strut::MarginStrut,
-    table::{RowSlice, Slice, TableFragment},
+    table::{Slice, TableFragment},
     tree::BoxId,
   },
   layout_unit::LayoutUnit,
@@ -204,7 +204,7 @@ pub(crate) enum FragmentContent {
   Inline(Rc<FragmentItems>),
   Table(Rc<TableFragment>),
   Section(Rc<Slice>),
-  Row(Rc<RowSlice>),
+  Row(Rc<Vec<CellPlacement>>),
 }
 
 impl std::fmt::Debug for FragmentContent {
@@ -458,9 +458,8 @@ impl LayoutResult {
 /// An unbroken cell only needs its final box and inline paint items once the row has settled.
 pub(crate) struct CellLine {
   pub(crate) node: BoxId,
-  pub(crate) index: usize,
+  pub(crate) layout: ComputedLayout,
   pub(crate) items: Option<Rc<FragmentItems>>,
-  pub(crate) relative_offset: Point<LayoutUnit>,
 }
 
 pub(crate) enum CellPlacement {

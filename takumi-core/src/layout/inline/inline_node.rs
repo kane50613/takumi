@@ -286,17 +286,7 @@ impl<'c> InlineNode<'c> {
         )
       },
     );
-    let mut data = InlineNodeData {
-      text_content: text.into(),
-      has_decoration_inset: owner.context.text_decorations.has_custom_inset()
-        || self.block.context.text_decorations.has_custom_inset(),
-      ..Default::default()
-    };
-    data.items = super::inline_node_data::Items::Text {
-      run: (LayoutObject::Text(owner), shape),
-      wrapped: Default::default(),
-    };
-    Some(data)
+    Some(InlineNodeData::plain_text(block, owner, text.into(), shape))
   }
 
   /// Blink's `PrepareLayout`: the items of the context, segmented and shaped.

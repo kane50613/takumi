@@ -29,6 +29,7 @@ use takumi_core::geometry::PathCommand;
 use takumi_core::{
   Cache,
   geometry::{Point, Size},
+  painter::BoxBackground,
   resources::{
     glyph_cache::GlyphCache,
     image::{MAX_RASTER_PIXELS, within_raster_pixel_budget},
@@ -38,7 +39,7 @@ use takumi_core::{
 };
 
 use crate::{
-  Bitmap, BorderProperties, Placement, Result,
+  Bitmap, BorderProperties, BoxStyle, Placement, Result, TileLayer,
   error::Error,
   int_rect::IntRect,
   mul_div_255,
@@ -133,12 +134,69 @@ pub(crate) struct DrawTarget<'a> {
   pub glyphs: &'a GlyphCache,
 }
 
+/// A collecting animation can retain one full-frame gradient between paints.
+pub(crate) type FrameBackground =
+  Box<dyn FnMut(&mut Canvas, &TileLayer, &BoxBackground<'_>, &BoxStyle) -> bool>;
+
+pub(crate) fn frame_background() -> FrameBackground {
+  let mut saved = None;
+  Box::new(move |canvas, layer, background, context| {
+    let ([css], &[x], &[y], PaintSource::Gradient(tile)) = (
+      background.layers.as_slice(),
+      layer.xs.as_slice(),
+      layer.ys.as_slice(),
+      PaintSource::from(&layer.tile),
+    ) else {
+      return false;
+    };
+    let at = layer.tile_transform(canvas.transform, x, y);
+    let Some(part) = layer.visible_part(x, y, background.border_box()) else {
+      return false;
+    };
+    if layer.blend_mode != BlendMode::Normal
+      || !canvas.constraint_mask_stack.is_empty()
+      || canvas.localize_transform(at) != Affine::IDENTITY
+      || tile.origin != Point::new(0, 0)
+      || part.left != 0
+      || part.top != 0
+      || part.size() != canvas.size()
+      || PaintSource::Gradient(tile).size() != canvas.size()
+      || !tile.shader.is_opaque()
+    {
+      return false;
+    }
+    let settings = (
+      context.zoom(),
+      context.current_color(),
+      context.resources.dither_gradients(),
+    );
+    if let Some((image, options, pixels)) = &saved
+      && image == css.image
+      && options == &settings
+      && Pixmap::size(pixels) == canvas.size()
+    {
+      canvas.image.pixels_mut().copy_from_slice(pixels.pixels());
+      #[cfg(test)]
+      BACKGROUND_HITS.set(BACKGROUND_HITS.get() + 1);
+      return true;
+    }
+    drop(saved.take());
+    canvas.blit_tile(PaintSource::Gradient(tile), at, part, layer.blend_mode);
+    saved = Some((css.image.clone(), settings, canvas.image.clone()));
+    true
+  })
+}
+
+#[cfg(test)]
+thread_local! {pub(crate) static BACKGROUND_HITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };}
+
 /// A canvas that can be used to draw images onto.
 pub(crate) struct Canvas {
   pub(crate) transform: Affine,
   image: Pixmap,
   origin: Point<i32>,
   constraint_mask_stack: Vec<MaskStackEntry>,
+  pub(crate) background: Option<FrameBackground>,
   /// The cache of the render painting it, which keeps its glyph and shape masks.
   cache: Cache,
   /// Size of the last shadow, so one-off sizes bypass the mask pool.
@@ -178,6 +236,7 @@ impl Canvas {
       image,
       origin: Point { x: 0, y: 0 },
       transform: Affine::IDENTITY,
+      background: None,
       constraint_mask_stack: Vec::new(),
       cache,
       shadow_size: Size::new(0, 0),

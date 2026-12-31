@@ -253,6 +253,8 @@ pub(crate) struct FontInfo {
   has_glyf: bool,
   has_cff: bool,
   has_cff2: bool,
+  has_svg: bool,
+  has_colr: bool,
   has_bitmap_strikes: bool,
   is_last_resort: bool,
   stretch: FiniteF32,
@@ -334,6 +336,8 @@ impl FontInfo {
     let has_glyf = font_ref.glyf().is_ok();
     let has_cff = font_ref.cff().is_ok();
     let has_cff2 = font_ref.cff2().is_ok();
+    let has_svg = font_ref.svg().is_ok();
+    let has_colr = font_ref.colr().is_ok();
     let has_bitmap_strikes = font_ref.bitmap_strikes().format().is_some();
 
     Some(FontInfo {
@@ -347,6 +351,8 @@ impl FontInfo {
       has_glyf,
       has_cff,
       has_cff2,
+      has_svg,
+      has_colr,
       has_bitmap_strikes,
       is_last_resort,
       descent,
@@ -360,6 +366,14 @@ impl FontInfo {
 
   pub(crate) fn can_be_cid_font(&self) -> bool {
     self.has_cff || self.has_glyf || self.has_cff2
+  }
+
+  pub(crate) fn has_svg(&self) -> bool {
+    self.has_svg
+  }
+
+  pub(crate) fn has_colr(&self) -> bool {
+    self.has_colr
   }
 }
 

@@ -235,7 +235,7 @@ struct Decoder<'a> {
 impl<'a> Decoder<'a> {
   fn new(input: &'a [u8]) -> Self {
     Self {
-      bits: Bits::new(input, 0),
+      bits: Bits::new(input),
     }
   }
 

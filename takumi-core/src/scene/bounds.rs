@@ -3,7 +3,7 @@
 use super::stacking_context::StackingContextNode;
 use crate::{
   context::ResolvedStyle,
-  font_style::SizedFontStyle,
+  font_style::stroke_width,
   geometry::{ComputedLayout, Point, Size, transformed_rect_extents},
   layout::{
     decoration::OutlineGeometry,
@@ -162,15 +162,16 @@ pub(crate) fn box_ink_reach(context: &ResolvedStyle) -> f32 {
 }
 
 /// How far text shadows and the text stroke reach past glyph ink, in local px.
-pub(crate) fn text_ink_reach(font_style: &SizedFontStyle) -> f32 {
-  text_shadow_reach(&font_style.text_shadow, font_style.stroke_width)
-}
+pub(crate) fn text_ink_reach(context: &ResolvedStyle) -> f32 {
+  let stroke = stroke_width(context).max(0.0);
+  let Some(shadows) = &context.style.misc_inherited1_data.text_shadow else {
+    return stroke;
+  };
 
-pub(crate) fn text_shadow_reach(shadows: &[SizedShadow], stroke: f32) -> f32 {
   shadows
     .iter()
-    .map(shadow_reach)
-    .fold(stroke.max(0.0), f32::max)
+    .map(|shadow| shadow_reach(&SizedShadow::from_text_shadow(shadow, context)))
+    .fold(stroke, f32::max)
 }
 
 /// Grows `bounds` by `reach` local px on every side, taking the transform's per-axis envelope.
@@ -237,17 +238,15 @@ pub(super) fn compute_node_paint_bounds(
     return bounds;
   }
 
-  let font_style = SizedFontStyle::from_style(&node.context.style, &node.context);
-  if font_style.font_size == 0.0 {
+  if node.context.font_size() == 0.0 {
     return bounds;
   }
-
-  let content_offset = layout.content_box_offset();
-  let inline_transform = Affine::translation(content_offset.x, content_offset.y) * transform;
 
   let Some(items) = items else {
     return bounds;
   };
+  let content_offset = layout.content_box_offset();
+  let inline_transform = Affine::translation(content_offset.x, content_offset.y) * transform;
   let placed = |ink: Option<InkBox>, transform| {
     let (origin, size) = ink?.rect();
 
@@ -259,7 +258,7 @@ pub(super) fn compute_node_paint_bounds(
 
   outset_bounds(
     bounds,
-    items.span_ink_reach.max(text_ink_reach(&font_style)),
+    items.span_ink_reach.max(text_ink_reach(&node.context)),
     inline_transform,
   )
 }

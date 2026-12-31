@@ -163,7 +163,7 @@
     }
   },
   "scripts": {
-    "build": "bun ../scripts/wasm-opt.mts pkg/takumi_pdf_wasm_bg.wasm --build --gzip-order --inline-max-combined-binary-size=65536 && bun build:js",
+    "build": "bun ../scripts/wasm-opt.mts pkg/takumi_pdf_wasm_bg.wasm --build --gzip-order --always-inline-max-function-size=6 --inline-max-combined-binary-size=65536 && bun build:js",
     "build:js": "bun --bun tsdown --config-loader native",
     "prepublishOnly": "bun ../scripts/license.mts",
     "publish-lint": "attw --pack . && publint --strict .",

@@ -196,6 +196,11 @@ fn blend_row(dst: &mut [[u8; 4]], row: &[[u8; 4]], mode: BlendMode) {
     return;
   }
 
+  if mode == BlendMode::Screen {
+    screen_row(dst, row);
+    return;
+  }
+
   for (dst, &src) in dst.iter_mut().zip(row) {
     blend_premultiplied_pixel(dst, src, mode);
   }
