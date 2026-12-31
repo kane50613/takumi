@@ -2,10 +2,26 @@
 //! `libjpeg-turbo` do it.
 //! <https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/platform/image-decoders/jpeg/jpeg_image_decoder.cc>
 
+#[cfg(feature = "rayon")]
+use rayon::prelude::*;
+
 use super::{
   header::{Component, Frame, JpegColor},
   scan::Plane,
 };
+#[cfg(target_arch = "x86_64")]
+use crate::cpu::dispatch;
+use crate::resources::{
+  image_buffer::ImageBuffer, image_decoder::DecodeTarget, image_resampler::resample_generated,
+};
+
+/// Minimum pixels before splitting RGBA conversion across `rayon` threads.
+#[cfg(feature = "rayon")]
+const PARALLEL_PIXELS: usize = 1 << 16;
+
+/// Output rows per parallel RGBA band.
+#[cfg(feature = "rayon")]
+const RGBA_BAND_ROWS: usize = 32;
 
 /// How the rows of a component stretch to the size of the picture.
 #[derive(Clone, Copy)]
@@ -54,17 +70,28 @@ impl<'a> Rows<'a> {
         vertical,
       },
     };
+    let blend = if matches!(stretch, Stretch::Double { vertical: true, .. }) {
+      vec![0; width]
+    } else {
+      Vec::new()
+    };
+    let row = if matches!(stretch, Stretch::None) {
+      Vec::new()
+    } else {
+      vec![0; width * horizontal]
+    };
 
     Self {
       plane,
       width,
       height,
       stretch,
-      blend: vec![0; width],
-      row: vec![0; width * horizontal],
+      blend,
+      row,
     }
   }
 
+  #[inline(always)]
   fn samples(&self, y: usize) -> &'a [u8] {
     let start = y.min(self.height - 1) * self.plane.stride;
 
@@ -169,28 +196,77 @@ fn rgb_from_ink(ink: [u8; 3], black: u8) -> [u8; 3] {
   ink.map(|ink| (u16::from(ink) * u16::from(black) / 255) as u8)
 }
 
-/// The picture as RGBA.
-pub(super) fn into_rgba(planes: &[Plane], frame: &Frame, color: JpegColor) -> Vec<u8> {
-  let mut rgba = vec![0; frame.width * frame.height * 4];
-  let mut rows: Vec<Rows> = planes
+fn make_rows<'a>(planes: &'a [Plane], frame: &Frame) -> Vec<Rows<'a>> {
+  planes
     .iter()
     .zip(&frame.components)
     .map(|(plane, component)| Rows::new(plane, frame, component))
-    .collect();
+    .collect()
+}
 
-  for (y, out) in rgba.chunks_exact_mut(frame.width * 4).enumerate() {
-    match rows.as_mut_slice() {
-      [gray] => write_gray(out, gray.row(y)),
-      [a, b, c] => write_color(out, [a.row(y), b.row(y), c.row(y)], color),
+/// Writes contiguous RGBA rows starting at `start_y` into `out`.
+#[cfg_attr(not(target_arch = "wasm32"), optimize(speed))]
+fn write_rgba_band(
+  rows: &mut [Rows<'_>],
+  color: JpegColor,
+  start_y: usize,
+  width: usize,
+  out: &mut [u8],
+) {
+  for (offset, dst) in out.chunks_exact_mut(width * 4).enumerate() {
+    let y = start_y + offset;
+    match rows {
+      [gray] => write_gray(dst, gray.row(y)),
+      [a, b, c] => write_color(dst, [a.row(y), b.row(y), c.row(y)], color),
       [a, b, c, black] => {
-        write_color(out, [a.row(y), b.row(y), c.row(y)], color);
-        write_black(out, black.row(y), color == JpegColor::Ycck);
+        write_color(dst, [a.row(y), b.row(y), c.row(y)], color);
+        write_black(dst, black.row(y), color == JpegColor::Ycck);
       }
       _ => {}
     }
   }
+}
 
+/// The picture as RGBA.
+pub(super) fn into_rgba(planes: &[Plane], frame: &Frame, color: JpegColor) -> Vec<u8> {
+  let row_bytes = frame.width * 4;
+  let mut rgba = vec![0; row_bytes * frame.height];
+
+  #[cfg(feature = "rayon")]
+  if frame.width.saturating_mul(frame.height) >= PARALLEL_PIXELS && frame.height >= RGBA_BAND_ROWS {
+    rgba
+      .par_chunks_mut(RGBA_BAND_ROWS * row_bytes)
+      .enumerate()
+      .for_each_init(
+        || make_rows(planes, frame),
+        |rows, (band, out_band)| {
+          write_rgba_band(rows, color, band * RGBA_BAND_ROWS, frame.width, out_band);
+        },
+      );
+    return rgba;
+  }
+
+  let mut rows = make_rows(planes, frame);
+  write_rgba_band(&mut rows, color, 0, frame.width, &mut rgba);
   rgba
+}
+
+/// Converts and resamples directly from component planes in bands, avoiding a full-size RGBA buffer.
+pub(super) fn into_scaled_rgba(
+  planes: &[Plane],
+  frame: &Frame,
+  color: JpegColor,
+  target: DecodeTarget,
+) -> Option<ImageBuffer> {
+  resample_generated(
+    (frame.width as u32, frame.height as u32),
+    (target.width, target.height),
+    target.algorithm,
+    || make_rows(planes, frame),
+    |rows, start_y, _end_y, out| {
+      write_rgba_band(rows, color, start_y, frame.width, out);
+    },
+  )
 }
 
 #[optimize(speed)]
@@ -201,7 +277,20 @@ fn write_gray(out: &mut [u8], samples: &[u8]) {
 }
 
 #[optimize(speed)]
-fn write_color(out: &mut [u8], [a, b, c]: [&[u8]; 3], color: JpegColor) {
+fn write_color(out: &mut [u8], planes: [&[u8]; 3], color: JpegColor) {
+  #[cfg(target_arch = "x86_64")]
+  dispatch(
+    #[inline(always)]
+    || write_color_inner(out, planes, color),
+  );
+
+  #[cfg(not(target_arch = "x86_64"))]
+  write_color_inner(out, planes, color);
+}
+
+#[optimize(speed)]
+#[inline(always)]
+fn write_color_inner(out: &mut [u8], [a, b, c]: [&[u8]; 3], color: JpegColor) {
   let samples = a.iter().zip(b).zip(c);
   let out = out.as_chunks_mut::<4>().0.iter_mut();
 

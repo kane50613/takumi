@@ -1,5 +1,8 @@
 //! The scans of a JPEG, ITU T.81 Annexes F and G, into the samples of each component.
 
+#[cfg(feature = "rayon")]
+use rayon::prelude::*;
+
 use super::{
   header::{Component, Frame, Header, Scan, ZIGZAG},
   huffman::{BitReader, HuffmanTable},
@@ -285,36 +288,53 @@ impl Picture {
         continue;
       };
 
-      for (y, row) in coefficients
-        .values
-        .chunks_exact(coefficients.columns * plane.side * plane.side)
-        .enumerate()
-      {
-        for (x, values) in row.chunks_exact(plane.side * plane.side).enumerate() {
-          let mut tmp = [0; 64];
-          let block = if let Some(full) = values.first_chunk::<64>() {
-            full
-          } else {
-            for (out, row) in tmp
-              .as_chunks_mut::<8>()
-              .0
-              .iter_mut()
-              .zip(values.chunks_exact(plane.side))
-            {
-              out[..plane.side].copy_from_slice(row);
-            }
-            &tmp
-          };
-          let last = if plane.side > 1 {
-            63 - coefficients.nonzero[y * coefficients.columns + x]
-              .max(1)
-              .leading_zeros() as usize
-          } else {
-            0
-          };
-          plane.write((x, y), block, quant, last);
-        }
+      let side = plane.side;
+      let stride = plane.stride;
+      let columns = coefficients.columns;
+      let values = &coefficients.values;
+      let nonzero = &coefficients.nonzero;
+
+      #[cfg(feature = "rayon")]
+      if plane.samples.len() >= 1 << 16 && stride > 0 && side > 0 {
+        const BAND_BLOCK_ROWS: usize = 4;
+        let block_len = side * side;
+        let row_samples = stride * side;
+        let row_coeffs = columns * block_len;
+        plane
+          .samples
+          .par_chunks_mut(BAND_BLOCK_ROWS * row_samples)
+          .enumerate()
+          .for_each(|(band, sample_band)| {
+            let start_y = band * BAND_BLOCK_ROWS;
+            let block_rows = sample_band.len() / row_samples;
+            let coeff_band = &values[start_y * row_coeffs..(start_y + block_rows) * row_coeffs];
+            let nz_band = if side > 1 {
+              &nonzero[start_y * columns..(start_y + block_rows) * columns]
+            } else {
+              &[]
+            };
+            decode_plane_band(
+              sample_band,
+              coeff_band,
+              nz_band,
+              columns,
+              side,
+              stride,
+              quant,
+            );
+          });
+        continue;
       }
+
+      decode_plane_band(
+        &mut plane.samples,
+        values,
+        nonzero,
+        columns,
+        side,
+        stride,
+        quant,
+      );
     }
 
     self.planes
@@ -402,33 +422,7 @@ fn read_block(
   *dc = dc.wrapping_add(difference);
   block[0] = *dc as i16;
 
-  let mut last = 0;
-  let mut index = 1;
-
-  while index <= spectral_end {
-    let (symbol, value) = bits.ac_value(ac_table);
-    let run = usize::from(symbol >> 4);
-
-    if symbol & 15 == 0 {
-      if run < 15 {
-        return last;
-      }
-      index += 16;
-      continue;
-    }
-    index += run;
-    block[place(index)] = value as i16;
-    last = index;
-    index += 1;
-  }
-  while index < 64 {
-    let symbol = bits.skip_ac(ac_table);
-    if symbol & 15 == 0 && symbol != 0xf0 {
-      break;
-    }
-    index += usize::from(symbol >> 4) + 1;
-  }
-  last
+  bits.read_ac(ac_table, block, spectral_end)
 }
 
 /// The first pass over a band, T.81 G.1.2.2.
@@ -518,5 +512,57 @@ fn refine_band(
       remaining &= remaining - 1;
     }
     *end_of_band_run -= 1;
+  }
+}
+
+#[cfg_attr(not(target_arch = "wasm32"), optimize(speed))]
+fn decode_plane_band(
+  samples: &mut [u8],
+  coeffs: &[i16],
+  nonzero: &[u64],
+  columns: usize,
+  side: usize,
+  stride: usize,
+  quant: &[u16; 64],
+) {
+  let block_len = side * side;
+  let row_samples = stride * side;
+  let row_coeffs = columns * block_len;
+
+  for (local_y, (sample_row, coeff_row)) in samples
+    .chunks_exact_mut(row_samples)
+    .zip(coeffs.chunks_exact(row_coeffs))
+    .enumerate()
+  {
+    for (x, values) in coeff_row.chunks_exact(block_len).enumerate() {
+      let mut tmp = [0; 64];
+      let block = if let Some(full) = values.first_chunk::<64>() {
+        full
+      } else {
+        for (out, row) in tmp
+          .as_chunks_mut::<8>()
+          .0
+          .iter_mut()
+          .zip(values.chunks_exact(side))
+        {
+          out[..side].copy_from_slice(row);
+        }
+        &tmp
+      };
+      let last = if side > 1 {
+        63 - nonzero[local_y * columns + x].max(1).leading_zeros() as usize
+      } else {
+        0
+      };
+      let start = x * side;
+      let end = start + stride * (side - 1) + side;
+      if let Some(out) = sample_row.get_mut(start..end) {
+        if side == 8 {
+          write_block(block, quant, out, stride, last);
+        } else {
+          write_reduced(block, quant, out, stride, side, last);
+        }
+      }
+    }
   }
 }
