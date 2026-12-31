@@ -79,6 +79,15 @@ impl<'a, 'w> Surface<'a, 'w> {
     self.stroke = stroke;
   }
 
+  /// Runs `draw` with a fresh fill and stroke, then restores the previous ones.
+  pub(crate) fn with_saved_paint(&mut self, draw: impl FnOnce(&mut Self)) {
+    let fill = self.fill.take();
+    let stroke = self.stroke.take();
+    draw(self);
+    self.fill = fill;
+    self.stroke = stroke;
+  }
+
   pub(crate) fn fill_path(&mut self, path: &Path, fill: &Fill) {
     self.content.draw_path(path, Some(fill), None, self.sc);
   }

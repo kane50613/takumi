@@ -24,6 +24,7 @@ pub(crate) fn is_vector(ops: &[SvgOp]) -> bool {
       .chain(stroke.iter().map(|stroke| &stroke.paint))
       .all(|paint| match paint {
         SvgOpPaint::Pattern { ops, .. } => is_vector(ops),
+        SvgOpPaint::Sweep { .. } => false,
         _ => true,
       }),
     _ => true,
@@ -180,6 +181,7 @@ impl SvgDocument {
           doc.attr("fr", Value::Num(*focal_radius));
         }
       }),
+      SvgOpPaint::Sweep { .. } => String::from("none"),
       SvgOpPaint::Pattern {
         ops,
         transform,

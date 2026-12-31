@@ -141,9 +141,9 @@ impl SvgOpPaint {
   fn transform_mut(&mut self) -> Option<&mut Affine> {
     match self {
       Self::Color(_) => None,
-      Self::Linear { gradient, .. } | Self::Radial { gradient, .. } => {
-        Some(&mut gradient.transform)
-      }
+      Self::Linear { gradient, .. }
+      | Self::Radial { gradient, .. }
+      | Self::Sweep { gradient, .. } => Some(&mut gradient.transform),
       Self::Pattern { transform, .. } => Some(transform),
     }
   }
