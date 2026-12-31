@@ -1,8 +1,8 @@
-use super::{ContentBuilder, operators::FilledRect};
+use super::{StreamState, operators::FilledRect};
 use smallvec::SmallVec;
 use takumi_core::geometry::{PathCommand, Point};
-impl ContentBuilder {
-  pub(super) fn content_draw_path(&mut self, operations: SmallVec<[PathOp; 8]>) {
+impl StreamState {
+  pub(super) fn draw_path_ops(&mut self, operations: SmallVec<[PathOp; 8]>) {
     // Taken from resvg
     fn calc(n1: f32, n2: f32) -> f32 {
       (n1 + n2 * 2.0) / 3.0
