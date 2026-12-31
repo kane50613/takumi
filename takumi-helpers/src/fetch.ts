@@ -28,10 +28,6 @@ export type FetchOptions = {
 
 const shownDataUrlLength = 64;
 
-// All before the first letter or slash, schemes, and the slashes that open the authority, also inside opaque URLs.
-const authorityStart =
-  /^[^a-z/\\]*(?:[a-z][a-z\d+.-]*:\s*)*?(?:(?:https?|wss?|ftp):[/\\]*|[/\\]{2}(?![/\\]))/i;
-
 /**
  * `url` as an error prints it, without credentials, query, or fragment, and with a `data:` URL cut short.
  *
@@ -40,13 +36,29 @@ const authorityStart =
 export function shownUrl(url: string): string {
   const address = url.replace(/[?#].*$/s, "");
   const normalized = address.replace(/[\t\n\r]/g, "");
-  const start = authorityStart.exec(normalized)?.[0];
-  const safe = start ? start + normalized.slice(start.length).replace(/^[^/\\]*@/, "") : normalized;
+  const safe = withoutCredentials(normalized);
   const shown = safe === normalized ? address : safe;
-  return /^[^a-z/\\]*(?:[a-z][a-z\d+.-]*:\s*)*data:/i.test(safe) &&
-    shown.length > shownDataUrlLength
+  return /^\s*(?:[a-z][a-z\d+.-]*:\s*)*data:/i.test(safe) && shown.length > shownDataUrlLength
     ? `${shown.slice(0, shownDataUrlLength)}…`
     : shown;
+}
+
+/** Drops what stands before an `@` where an authority can start: after the first two slashes or a special scheme. */
+function withoutCredentials(address: string): string {
+  let opened = false;
+  let passed = false;
+  return address.replace(/[/\\]+|[^/\\]+/g, (piece) => {
+    if (/^[/\\]/.test(piece)) {
+      opened ||= !passed && piece.length === 2;
+      return piece;
+    }
+    const scheme = /(?:https?|wss?|ftp):/i.exec(piece);
+    const start = opened ? 0 : scheme ? scheme.index + scheme[0].length : piece.length;
+    const at = piece.lastIndexOf("@");
+    passed ||= opened;
+    opened = /(?:https?|wss?|ftp):$/i.test(piece);
+    return at > start ? piece.slice(0, start) + piece.slice(at + 1) : piece;
+  });
 }
 
 /**
