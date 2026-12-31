@@ -407,3 +407,97 @@ fn a_tiled_image_moved_by_whole_pixels_shades_as_sampled() {
     }
   }
 }
+
+#[test]
+fn read_reflected_matches_image_shader_upright_and_rotated() {
+  use super::read_reflected;
+  use crate::{Placement, style::Angle};
+
+  let canvas_w = 40u32;
+  let canvas_h = 30u32;
+  let mut canvas = Pixmap::new(Size::new(canvas_w, canvas_h)).unwrap();
+  for (i, pixel) in canvas.pixels_mut().iter_mut().enumerate() {
+    let x = (i as u32) % canvas_w;
+    let y = (i as u32) / canvas_w;
+    *pixel = [
+      ((x * 9 + y * 3) & 255) as u8,
+      ((x * 5 + y * 11) & 255) as u8,
+      ((x * 13 + y * 7) & 255) as u8,
+      255,
+    ];
+  }
+  let crop = Placement {
+    left: 6,
+    top: 4,
+    width: 24,
+    height: 18,
+  };
+  let mut cropped = Pixmap::new(Size::new(crop.width, crop.height)).unwrap();
+  for y in 0..crop.height as usize {
+    let src_row = &canvas.as_ref().pixels()
+      [(crop.top as usize + y) * canvas_w as usize + crop.left as usize..][..crop.width as usize];
+    cropped.pixels_mut()[y * crop.width as usize..][..crop.width as usize].copy_from_slice(src_row);
+  }
+  let dst_size = Size::new(36, 28);
+
+  // Upright offsets: must be byte-identical to ImageShader.
+  for (tx, ty) in [(0.0, 0.0), (5.0, -7.0), (-11.0, 9.0)] {
+    let to_pixels = Affine::translation(tx, ty);
+    let actual = read_reflected(canvas.as_ref(), crop, to_pixels, dst_size).unwrap();
+    let shader = ImageShader::new(
+      cropped.as_ref(),
+      to_pixels,
+      None,
+      SpreadMethod::Reflect,
+      ImageFilter::Linear,
+      1.0,
+    )
+    .unwrap();
+    let mut expected = Pixmap::new(dst_size).unwrap();
+    for (y, row) in expected
+      .pixels_mut()
+      .chunks_exact_mut(dst_size.width as usize)
+      .enumerate()
+    {
+      shader.shade_row(0, y as i32, row);
+    }
+    assert_eq!(actual.pixels(), expected.pixels(), "upright ({tx}, {ty})");
+  }
+
+  // Rotated transforms: each channel within 1/255 of ImageShader.
+  for deg in [5.0f32, 37.0, -23.0] {
+    let to_pixels = Affine::translation(18.0, 14.0)
+      * Affine::rotation(Angle::new(deg))
+      * Affine::translation(-12.0, -9.0);
+    let actual = read_reflected(canvas.as_ref(), crop, to_pixels, dst_size).unwrap();
+    let shader = ImageShader::new(
+      cropped.as_ref(),
+      to_pixels,
+      None,
+      SpreadMethod::Reflect,
+      ImageFilter::Linear,
+      1.0,
+    )
+    .unwrap();
+    let mut expected = Pixmap::new(dst_size).unwrap();
+    for (y, row) in expected
+      .pixels_mut()
+      .chunks_exact_mut(dst_size.width as usize)
+      .enumerate()
+    {
+      shader.shade_row(0, y as i32, row);
+    }
+    let max_diff = actual
+      .data()
+      .iter()
+      .zip(expected.data())
+      .map(|(&a, &b)| a.abs_diff(b))
+      .max()
+      .unwrap_or(0);
+    assert!(max_diff <= 1, "rot {deg} deg max_diff={max_diff}");
+  }
+
+  // Huge translation past fixed-point range still succeeds via ImageShader fallback.
+  let huge = Affine::translation(1e8, -1e8) * Affine::rotation(Angle::new(12.0));
+  assert!(read_reflected(canvas.as_ref(), crop, huge, Size::new(4, 4)).is_some());
+}
