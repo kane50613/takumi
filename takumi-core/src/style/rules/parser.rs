@@ -3,7 +3,7 @@ mod keyframes;
 
 pub(crate) use declaration::StyleDeclarationParser;
 
-use std::{mem::take, sync::Arc};
+use std::{cell::RefCell, collections::HashSet, mem::take, sync::Arc};
 
 use cssparser::{
   AtRuleParser, BasicParseErrorKind, CowRcStr, DeclarationParser, ParseError, Parser, ParserState,
@@ -172,6 +172,7 @@ pub(super) struct NestingContext<'a> {
   pub(super) layer: Option<&'a LayerPath>,
   /// The scope of an `@scope` rule nested in a style rule around it.
   pub(super) scope: Option<&'a Arc<Scope>>,
+  scopes: &'a RefCell<HashSet<Arc<Scope>>>,
   /// The queries of `@container` rules nested in style rules around it.
   container_queries: Option<&'a Condition<'a, Arc<ContainerQuery>>>,
   /// In the direct body of a nested `@scope`, where a selector is relative to the scope's root.
@@ -353,13 +354,18 @@ impl<'a> NestingContext<'a> {
       .map(StyleRuleBodyItem::Declarations)
   }
 
-  pub(super) fn root(warnings: &'a Warnings, lossy: bool) -> Self {
+  pub(super) fn root(
+    warnings: &'a Warnings,
+    scopes: &'a RefCell<HashSet<Arc<Scope>>>,
+    lossy: bool,
+  ) -> Self {
     Self {
       top_level: true,
       warnings,
       media_queries: None,
       layer: None,
       scope: None,
+      scopes,
       container_queries: None,
       scope_body: false,
       style_owner: None,
@@ -706,6 +712,15 @@ impl NestingContext<'_> {
           owner,
           parent: self.scope.cloned(),
         });
+        let scope = {
+          let mut scopes = self.scopes.borrow_mut();
+          if let Some(shared) = scopes.get(&scope) {
+            shared.clone()
+          } else {
+            scopes.insert(scope.clone());
+            scope
+          }
+        };
         let context = NestingContext {
           scope: Some(&scope),
           scope_body: parent.is_some(),

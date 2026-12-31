@@ -1,5 +1,7 @@
 use std::{
-  collections::HashMap,
+  cell::RefCell,
+  collections::{HashMap, HashSet},
+  hash::{Hash, Hasher},
   mem::take,
   sync::{Arc, LazyLock},
 };
@@ -50,6 +52,35 @@ pub(crate) struct Scope {
   pub(crate) owner: Option<u32>,
   /// The scope of an `@scope` rule this one is in, which its roots must be in.
   pub(crate) parent: Option<Arc<Scope>>,
+}
+
+impl Scope {
+  // A parent is interned before its body is parsed. Its address stands for the whole
+  // enclosing chain without serializing it again for every nested rule.
+  fn parent_id(&self) -> Option<*const Scope> {
+    self.parent.as_ref().map(Arc::as_ptr)
+  }
+}
+
+impl PartialEq for Scope {
+  fn eq(&self, other: &Self) -> bool {
+    self.owner == other.owner
+      && self.parent_id() == other.parent_id()
+      && self.start == other.start
+      && self.end == other.end
+  }
+}
+
+impl Eq for Scope {}
+
+impl Hash for Scope {
+  fn hash<H: Hasher>(&self, state: &mut H) {
+    self.owner.hash(state);
+    for list in [&self.start, &self.end] {
+      list.as_ref().map(ToCss::to_css_string).hash(state);
+    }
+    self.parent_id().hash(state);
+  }
 }
 
 /// A style rule with its selectors and declaration blocks. Opaque: its
@@ -401,12 +432,13 @@ impl StyleSheet {
     let mut fragment = StyleSheetFragment::default();
     let mut source_bytes = 0;
 
+    let scopes = RefCell::new(HashSet::new());
     for css in stylesheets {
       source_bytes += css.as_ref().len();
 
       let mut parser = Parser::new(css.as_ref());
       parser.set_nested_block_limit(MAX_RULE_DEPTH);
-      let mut rule_parser = NestingContext::root(&warnings, lossy);
+      let mut rule_parser = NestingContext::root(&warnings, &scopes, lossy);
 
       for parsed in StyleSheetParser::new(&mut parser, &mut rule_parser) {
         match parsed {

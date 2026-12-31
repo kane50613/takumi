@@ -149,12 +149,9 @@ pub(super) struct StyleNode<'a> {
   /// The node's classes, split once for every selector that reads them.
   pub(super) classes: Box<[&'a str]>,
   pub(super) parent: Option<usize>,
-  prev_sibling: Option<usize>,
-  next_sibling: Option<usize>,
+  pub(super) prev_element: Option<usize>,
+  pub(super) next_sibling: Option<usize>,
   pub(super) first_child: Option<usize>,
-  last_child: Option<usize>,
-  /// Where the nodes after its descendants start.
-  pub(super) end: usize,
   /// How many elements come before it among its siblings.
   pub(super) place: usize,
   pub(super) child_elements: usize,
@@ -174,6 +171,8 @@ impl fmt::Debug for ArenaElement<'_> {
 }
 
 impl<'a> StyleArena<'a> {
+  // Even without rules, building the arena can make a Wasm engine tier up the entire matcher.
+  #[cfg_attr(target_arch = "wasm32", inline(never))]
   pub(super) fn new(
     root: &'a Node,
     document_lang: Option<&'a str>,
@@ -220,7 +219,6 @@ impl<'a> StyleArena<'a> {
 
     while let Some(frame) = stack.last_mut() {
       if frame.next_child >= frame.children.len() {
-        self.nodes[frame.parent_index].end = self.nodes.len();
         stack.pop();
         continue;
       }
@@ -258,20 +256,24 @@ impl<'a> StyleArena<'a> {
       _ => Direction::Ltr,
     });
 
+    let prev_element = prev_sibling.and_then(|index| {
+      let prev = &self.nodes[index];
+      if text_of(prev.node).is_some() {
+        prev.prev_element
+      } else {
+        Some(index)
+      }
+    });
     self.nodes.push(StyleNode {
-      end: index + 1,
       place: parent.map_or(0, |parent| self.nodes[parent].child_elements),
-      ..StyleNode::new(node, direction, parent, prev_sibling)
+      ..StyleNode::new(node, direction, parent, prev_element)
     });
 
     if let Some(prev) = prev_sibling {
       self.nodes[prev].next_sibling = Some(index);
     }
     if let Some(parent) = parent {
-      let parent = &mut self.nodes[parent];
-
-      parent.last_child = Some(index);
-      parent.child_elements += usize::from(text_of(node).is_none());
+      self.nodes[parent].child_elements += usize::from(text_of(node).is_none());
     }
 
     index
@@ -283,7 +285,7 @@ impl<'a> StyleNode<'a> {
     node: &'a Node,
     direction: Direction,
     parent: Option<usize>,
-    prev_sibling: Option<usize>,
+    prev_element: Option<usize>,
   ) -> Self {
     let mut classes: Vec<_> = node.classes().collect();
     classes.sort_unstable();
@@ -294,11 +296,9 @@ impl<'a> StyleNode<'a> {
       direction,
       classes: classes.into_boxed_slice(),
       parent,
-      prev_sibling,
+      prev_element,
       next_sibling: None,
       first_child: None,
-      last_child: None,
-      end: 0,
       place: 0,
       child_elements: 0,
     }
@@ -589,7 +589,7 @@ impl<'a> ArenaElement<'a> {
   }
 
   pub(super) fn prev_sibling_element(&self) -> Option<Self> {
-    self.element_from(self.style_node().prev_sibling, |node| node.prev_sibling)
+    self.at(self.style_node().prev_element)
   }
 
   pub(super) fn next_sibling_element(&self) -> Option<Self> {
@@ -598,10 +598,6 @@ impl<'a> ArenaElement<'a> {
 
   pub(super) fn first_element_child(&self) -> Option<Self> {
     self.element_from(self.style_node().first_child, |node| node.next_sibling)
-  }
-
-  pub(super) fn last_element_child(&self) -> Option<Self> {
-    self.element_from(self.style_node().last_child, |node| node.prev_sibling)
   }
 
   pub(super) fn has_class(&self, class: &str) -> bool {
