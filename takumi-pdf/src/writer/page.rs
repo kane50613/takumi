@@ -22,10 +22,44 @@ pub(crate) const A4_SIZE: Size<f32> = Size {
   height: 842.0,
 };
 
+/// Sheet geometry in PDF points. Callers draw from the trim corner.
+#[derive(Clone, Copy)]
+pub(crate) struct Sheet {
+  pub(crate) trim: Size<f32>,
+  pub(crate) bleed: f32,
+}
+impl From<Size<f32>> for Sheet {
+  fn from(trim: Size<f32>) -> Self {
+    Self { trim, bleed: 0.0 }
+  }
+}
+impl Sheet {
+  fn rect(self, outset: f32) -> Rect<f32> {
+    let origin = self.bleed - outset;
+    Rect::from_xywh(
+      origin,
+      origin,
+      self.trim.width + 2.0 * outset,
+      self.trim.height + 2.0 * outset,
+    )
+    .unwrap_or(UNIT_RECT)
+  }
+  fn transform(self) -> Affine {
+    Affine {
+      a: 1.0,
+      b: 0.0,
+      c: 0.0,
+      d: -1.0,
+      x: self.bleed,
+      y: self.trim.height + self.bleed,
+    }
+  }
+}
+
 /// A page borrows the document until it writes its content and dictionary.
 pub struct Page<'a, 'w> {
   sc: &'a mut SerializeContext<'w>,
-  size: Size<f32>,
+  sheet: Sheet,
   page_index: usize,
   page_stream: Stream,
   num_mcids: i32,
@@ -33,10 +67,10 @@ pub struct Page<'a, 'w> {
 }
 
 impl<'a, 'w> Page<'a, 'w> {
-  pub(crate) fn new(sc: &'a mut SerializeContext<'w>, page_index: usize, size: Size<f32>) -> Self {
+  pub(crate) fn new(sc: &'a mut SerializeContext<'w>, page_index: usize, sheet: Sheet) -> Self {
     Self {
       sc,
-      size,
+      sheet,
       page_index,
       num_mcids: 0,
       page_stream: Stream::default(),
@@ -51,7 +85,7 @@ impl<'a, 'w> Page<'a, 'w> {
   }
 
   fn write_annotation(&mut self, id: Ref, annotation: Annotation) {
-    annotation.serialize(self.sc, id, self.size.height);
+    annotation.serialize(self.sc, id, self.sheet.transform());
     self.annotations.push(id);
   }
 
@@ -72,7 +106,7 @@ impl<'a, 'w> Page<'a, 'w> {
     self.num_mcids = 0;
     Surface::new(
       self.sc,
-      page_root_transform(self.size.height),
+      self.sheet.transform(),
       false,
       Some((self.page_index, &mut self.num_mcids)),
       &mut self.page_stream,
@@ -101,18 +135,19 @@ impl<'a, 'w> Page<'a, 'w> {
     content.finish();
 
     sc.deflated(chunk, stream.content);
-    let root_ref = sc.register_page(self.size.height);
+    let root_ref = sc.register_page(self.sheet.transform());
     let mut chunk = sc.new_chunk();
     let mut page = chunk.page(root_ref);
     stream
       .resource_dictionary
       .to_pdf_resources(&mut page, sc, true);
 
-    let media = Rect::from_xywh(0.0, 0.0, self.size.width, self.size.height).unwrap_or(UNIT_RECT);
-    let media_box = media
-      .transformed(page_root_transform(self.size.height))
-      .unwrap_or(media);
-    page.media_box(pdf_rect(media_box));
+    let bleed = self.sheet.rect(self.sheet.bleed);
+    page.media_box(pdf_rect(bleed));
+    if self.sheet.bleed > 0.0 {
+      page.trim_box(pdf_rect(self.sheet.rect(0.0)));
+      page.bleed_box(pdf_rect(bleed));
+    }
 
     if let Some(struct_parent) = struct_parent {
       page.struct_parents(struct_parent);
@@ -145,16 +180,5 @@ impl<'a, 'w> Page<'a, 'w> {
     page.finish();
     sc.output.object(chunk);
     sc.output.check().map_err(PdfError::Io)
-  }
-}
-
-pub(crate) fn page_root_transform(height: f32) -> Affine {
-  Affine {
-    a: 1.0,
-    b: 0.0,
-    c: 0.0,
-    d: -1.0,
-    x: 0.0,
-    y: height,
   }
 }

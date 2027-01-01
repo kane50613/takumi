@@ -498,11 +498,11 @@ impl SinglePage {
       content.scene.size.height * PT_PER_PX,
     )
     .ok_or(PdfError::InvalidPageSize)?;
-    let mut page = pdf.start_page(page_size);
+    let mut page = pdf.start_page(page_size.into());
     let mut surface = page.surface();
 
     surface.push_transform(&Affine::scale(PT_PER_PX, PT_PER_PX));
-    paint_page_background(background, content.scene.size, &mut surface);
+    paint_page_background(background, content.scene.size, 0.0, &mut surface);
 
     state.record_rects(
       content.view(),

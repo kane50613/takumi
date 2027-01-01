@@ -355,13 +355,26 @@ fn sheet_length(input: &mut Parser) -> Result<Length, ()> {
 pub struct PageDescriptors {
   /// The `size` descriptor.
   pub size: Option<PageSize>,
+  /// How far the page paints past each trim edge.
+  pub bleed: Option<Length>,
   /// The margin descriptors, per side.
   pub margin: Rect<Option<Length>>,
 }
 
 impl PageDescriptors {
+  /// The used bleed in CSS pixels.
+  pub fn bleed(&self, sizing: &SizingContext) -> f32 {
+    match &self.bleed {
+      None | Some(Length::Auto) => 0.0,
+      Some(length) => length.to_px(sizing, 0.0).max(0.0),
+    }
+  }
+
   /// Overrides each descriptor `other` sets.
   fn apply(&mut self, other: Self) {
+    if other.bleed.is_some() {
+      self.bleed = other.bleed;
+    }
     if other.size.is_some() {
       self.size = other.size;
     }
@@ -382,8 +395,12 @@ impl PageDescriptors {
   fn parse(name: &str, value: &str) -> Option<Self> {
     let input = &mut Parser::new(value);
     let side = |input: &mut Parser| input.try_parse(Length::from_css).ok().map(Some);
-    let margin = |margin| Self { size: None, margin };
+    let margin = |margin| Self {
+      margin,
+      ..Self::default()
+    };
     let parsed = match_ignore_ascii_case! { name,
+      "bleed" => Length::from_css(input).ok().filter(|v|!v.has_percentage()).map(|bleed|Self{bleed:Some(bleed),..Self::default()}),
       "size" => PageSize::parse(input).map(|size| Self { size: Some(size), ..Self::default() }),
       "margin" => Sides::<Length>::from_css(input).ok().map(|sides| margin(Rect::from(sides).map(Some))),
       "margin-top" => side(input).map(|top| margin(Rect { top, ..Rect::default() })),
@@ -399,7 +416,7 @@ impl PageDescriptors {
   /// The descriptors `name` sets when its `var()` substitution fails: invalid at computed-value
   /// time, the declaration is `unset`, which gives `size` and each margin its initial value.
   fn unset(name: &str) -> Option<Self> {
-    let initial = if name.eq_ignore_ascii_case("size") {
+    let initial = if name.eq_ignore_ascii_case("size") || name.eq_ignore_ascii_case("bleed") {
       "auto"
     } else {
       "0"
@@ -510,8 +527,10 @@ impl PageDeclarations {
   }
 
   fn push(&mut self, declaration: &RawDeclaration<'_>, warnings: &Warnings) {
-    // `size` is a page descriptor that `PageDescriptors` reads, not a property of the page box.
-    if declaration.name.eq_ignore_ascii_case("size") {
+    if ["size", "bleed"]
+      .iter()
+      .any(|s| declaration.name.eq_ignore_ascii_case(s))
+    {
       return;
     }
 
@@ -890,6 +909,7 @@ mod tests {
         PageKind::Right
       ),
       PageDescriptors {
+        bleed: None,
         size: Some(PageSize {
           sheet: Some(named("a4")),
           orientation: Some(PageOrientation::Landscape),
@@ -901,6 +921,24 @@ mod tests {
           left: Some(Length::Cm(2.0)),
         },
       }
+    );
+  }
+
+  #[test]
+  fn bleed_cascades_as_a_page_descriptor() {
+    let context = context_with(Direction::Ltr, &[("--b", "3mm")]);
+    let css = "@page{bleed:var(--b)!important}@page:first{bleed:2px}";
+    assert_eq!(
+      winners_in(css, PageKind::First, &context).bleed,
+      Some(Length::Mm(3.0))
+    );
+    assert_eq!(
+      winners("@page{bleed:4px;bleed:5%}", PageKind::Left).bleed,
+      Some(Length::Px(4.0))
+    );
+    assert_eq!(
+      winners("@page{bleed:4px;bleed:var(--missing)}", PageKind::Left).bleed,
+      Some(Length::Auto)
     );
   }
 

@@ -295,14 +295,24 @@ impl RasterizedImages {
 }
 
 /// Fills the page box, an unset color leaving it empty as Chromium's print path does.
-pub(crate) fn paint_page_background(color: Option<Color>, size: Size<f32>, surface: &mut Surface) {
+pub(crate) fn paint_page_background(
+  color: Option<Color>,
+  size: Size<f32>,
+  bleed: f32,
+  surface: &mut Surface,
+) {
   let Some(color) = color else {
     return;
   };
-  let Some(path) = Rect::from_xywh(0.0, 0.0, size.width, size.height).map(Path::from_rect) else {
+  let Some(path) = Rect::from_xywh(
+    -bleed,
+    -bleed,
+    size.width + 2.0 * bleed,
+    size.height + 2.0 * bleed,
+  )
+  .map(Path::from_rect) else {
     return;
   };
-
   surface.set_fill(Some(fill_from_rgba(color.0, 1.0)));
   surface.draw_path(&path);
 }

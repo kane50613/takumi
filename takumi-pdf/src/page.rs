@@ -31,7 +31,7 @@ use crate::{
   paint::paint_page_background,
   tree::{PreparedTree, TreeInputs},
   window::{ContentWindow, Window},
-  writer::{Document, destination::XyzDestination, surface::Surface, tagging::TagId},
+  writer::{Document, destination::XyzDestination, page::Sheet, surface::Surface, tagging::TagId},
 };
 
 /// One page's geometry: everything derived from [`PageOptions`] and the measured band heights.
@@ -164,17 +164,30 @@ impl PageFrames {
         PageFrame::resolve(page, bands.heights())
       })?
       .try_map_pages(|kind, name, frame| {
-        frame
-          .clone()
-          .with_page_style(&page_boxes.root, &page_boxes.styles(kind, name))
+        let mut frame = frame.clone();
+        let descriptors =
+          page_boxes
+            .stylesheet
+            .page_descriptors(page_boxes.media, kind, name, &page_boxes.context);
+        frame.base_box.bleed = descriptors.bleed(&page_boxes.context.sizing(page_boxes.media));
+        frame.with_page_style(&page_boxes.root, &page_boxes.styles(kind, name))
       })
   }
 
   /// Each page's area, which the content lays out on.
   pub(crate) fn page_sizer(&self) -> PageSizer {
-    let areas = self.map(PageFrame::area);
+    let areas = self.map(|f| {
+      (
+        f.area(),
+        if f.margin.bottom == 0.0 {
+          f.base_box.bleed
+        } else {
+          0.0
+        },
+      )
+    });
 
-    PageSizer::new(move |page, name| *areas.get(page, name))
+    PageSizer::with_bleed(move |page, name| *areas.get(page, name))
   }
 
   /// Whether every page has the margins it has in `other`, so the content lays out the same.
@@ -656,6 +669,7 @@ impl<'c, 'g> PageComposer<'c, 'g> {
   /// document is tagged.
   fn emit_page_fragment(
     fragment: PageFragment,
+    background_bleed: f32,
     frame: &PageFrame,
     state: &mut DocumentState,
     surface: &mut Surface,
@@ -666,12 +680,19 @@ impl<'c, 'g> PageComposer<'c, 'g> {
     let tree = PreparedTree::lay_out(fragment.boxes, viewport)?;
 
     ContentWindow {
-      clip: (0.0, 0.0, frame.size.width, frame.size.height),
+      clip: if background_bleed > 0.0 {
+        frame.bleed_clip()
+      } else {
+        (0.0, 0.0, frame.size.width, frame.size.height)
+      },
       translate: Point {
         x: fragment.offset.x,
         y: fragment.offset.y,
       },
-      window: Window::default(),
+      window: Window {
+        background_bleed,
+        ..Window::default()
+      },
       artifact: state.tags.is_some(),
     }
     .emit(Emitter::new(tree.view(), state, false), surface)
@@ -703,33 +724,47 @@ impl<'c, 'g> PageComposer<'c, 'g> {
       .collect::<Result<Vec<_>, _>>()?;
     let links = collect_links(scene);
     let page_number = pdf.page_count() + 1;
-    let mut pdf_page = pdf.start_page(frame.page_size);
+    let mut pdf_page = pdf.start_page(Sheet {
+      trim: frame.page_size,
+      bleed: frame.base_box.bleed * PT_PER_PX,
+    });
     let mut surface = pdf_page.surface();
 
     surface.push_transform(&Affine::scale(PT_PER_PX, PT_PER_PX));
-    paint_page_background(self.background, frame.size, &mut surface);
+    paint_page_background(
+      self.background,
+      frame.size,
+      frame.base_box.bleed,
+      &mut surface,
+    );
 
     let container = self.page_container(frame, slice, pages);
 
-    for fragment in container
-      .background
-      .into_iter()
-      .chain(container.below)
-      .chain(container.border_box)
-    {
-      Self::emit_page_fragment(fragment, frame, state, &mut surface)?;
+    if let Some(background) = container.background {
+      Self::emit_page_fragment(background, frame.base_box.bleed, frame, state, &mut surface)?;
+    }
+    for fragment in container.below.into_iter().chain(container.border_box) {
+      Self::emit_page_fragment(fragment, 0.0, frame, state, &mut surface)?;
     }
     for repeatable in resolved.iter().filter(|page| page.draws_before_content()) {
       repeatable.emit(frame, state, &mut surface)?;
     }
-    let content = frame.content_window(slice);
+    let mut content = frame.content_window(slice);
     state.record_rects(scene, page_number, &content);
+    content.window.page_top = Some(slice.start);
+    if frame.base_box.bleed > 0.0 {
+      content.window.area =
+        Rect::from_xywh(0.0, slice.start, frame.content_width, frame.window_height);
+      content.clip = frame.bleed_clip();
+      let top = content.clip.1 - content.translate.y;
+      content.window.y = Some((top, top + content.clip.3));
+    }
     content.emit(Emitter::new(scene, state, true), &mut surface)?;
     for repeatable in resolved.iter().filter(|page| !page.draws_before_content()) {
       repeatable.emit(frame, state, &mut surface)?;
     }
     for fragment in container.above {
-      Self::emit_page_fragment(fragment, frame, state, &mut surface)?;
+      Self::emit_page_fragment(fragment, 0.0, frame, state, &mut surface)?;
     }
     surface.pop();
     surface.finish();
@@ -761,6 +796,16 @@ impl<'c, 'g> PageComposer<'c, 'g> {
 }
 
 impl PageFrame {
+  pub(crate) fn bleed_clip(&self) -> (f32, f32, f32, f32) {
+    let b = self.base_box.bleed;
+    (
+      -b,
+      -b,
+      self.size.width + 2.0 * b,
+      self.size.height + 2.0 * b,
+    )
+  }
+
   fn content_window(&self, slice: &PageSlice) -> ContentWindow {
     ContentWindow {
       clip: (

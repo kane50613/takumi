@@ -706,6 +706,7 @@ impl PageContainers {
       },
       border: style.border,
       padding: decorations.padding,
+      ..base
     };
     let area = page_box.area();
 

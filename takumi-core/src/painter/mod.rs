@@ -536,6 +536,18 @@ impl<'c> BoxPainter<'c> {
     })
   }
 
+  /// Paints the page background on a larger canvas, keeping the page as its positioning area.
+  /// <https://drafts.csswg.org/css-page-3/#painting>
+  pub fn page_canvas(&self, outset: f32) -> Self {
+    let mut layout = self.layout();
+    layout.location = layout.location - Point::new(outset, outset);
+    layout.size = layout.size.map(|side| side + 2.0 * outset);
+    Self {
+      root: Some(self.fragment),
+      ..Self::new(self.context, layout)
+    }
+  }
+
   /// The pixel-snapped border box the box's decorations paint in.
   pub fn snapped(&self) -> &SnappedBox {
     &self.snapped

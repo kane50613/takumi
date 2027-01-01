@@ -16,7 +16,7 @@ use crate::{
 };
 
 /// A page's index and name to the size of its page area.
-type SizeOf = dyn Fn(usize, &PageName) -> Size<f32>;
+type SizeOf = dyn Fn(usize, &PageName) -> (Size<f32>, f32);
 
 /// What gives each page its page area, as Blink's `StyleForPage` does.
 pub struct PageSizer(Box<SizeOf>);
@@ -25,6 +25,11 @@ impl PageSizer {
   /// `size_of` gives page `page`, counted from 0, its page area as a page `name`, which every name
   /// must have: a page lays out first under the name of the page before it.
   pub fn new(size_of: impl Fn(usize, &PageName) -> Size<f32> + 'static) -> Self {
+    Self::with_bleed(move |i, name| (size_of(i, name), 0.0))
+  }
+
+  /// The page area and the bleed available to positioned content at its block end.
+  pub fn with_bleed(size_of: impl Fn(usize, &PageName) -> (Size<f32>, f32) + 'static) -> Self {
     Self(Box::new(size_of))
   }
 
@@ -33,7 +38,7 @@ impl PageSizer {
     Self::new(move |_, _| size)
   }
 
-  pub(crate) fn size(&self, page: usize, name: &PageName) -> Size<f32> {
+  pub(crate) fn size(&self, page: usize, name: &PageName) -> (Size<f32>, f32) {
     (self.0)(page, name)
   }
 }
@@ -55,6 +60,8 @@ impl From<Size<f32>> for PageSizer {
 pub struct PageBox {
   /// The page's size.
   pub size: Size<f32>,
+  /// The distance from trim to the bleed edge in CSS pixels.
+  pub bleed: f32,
   /// The margins between the page's edges and its page border box.
   pub margin: Rect<f32>,
   /// The page border box's borders.
@@ -136,6 +143,7 @@ impl PageRules {
     let sizing = self.context.sizing(self.viewport);
 
     PageBox {
+      bleed: descriptors.bleed(&sizing),
       size: descriptors
         .size
         .map_or(self.base.size, |size| size.resolve(self.base.size, &sizing)),
@@ -159,6 +167,7 @@ impl PageRules {
 #[derive(Debug, Clone, PartialEq)]
 pub struct PageSizes {
   sizes: Vec<Size<f32>>,
+  bleeds: Vec<f32>,
   names: Vec<PageName>,
   /// Where each page starts, and after them where the next would.
   tops: Vec<f32>,
@@ -172,6 +181,7 @@ impl Default for PageSizes {
   fn default() -> Self {
     Self {
       sizes: Vec::new(),
+      bleeds: Vec::new(),
       names: Vec::new(),
       tops: vec![0.0],
       block_offsets: vec![LayoutUnit::ZERO],
@@ -189,6 +199,18 @@ impl PageSizes {
       sizes.push(size, PageName::default());
     }
     sizes
+  }
+
+  pub(crate) fn push_page(&mut self, size: Size<f32>, name: PageName, bleed: f32) {
+    if bleed > 0.0 {
+      self.bleeds.resize(self.len(), 0.0);
+      self.bleeds.push(bleed);
+    }
+    self.push(size, name);
+  }
+
+  pub(crate) fn bleed(&self, page: usize) -> f32 {
+    self.bleeds.get(page).copied().unwrap_or_default()
   }
 
   /// Adds the next page, a page `name`.
