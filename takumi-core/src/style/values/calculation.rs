@@ -505,4 +505,16 @@ mod tests {
       }
     }
   }
+
+  #[test]
+  fn folding_passes_nan_on_from_any_argument() {
+    let px = |px| CalculationNode::PixelsAndPercent(PixelsAndPercent::pixels(px));
+
+    for operator in [Operator::Min, Operator::Max] {
+      let node = CalculationNode::simplified(vec![px(20.0), px(f32::NAN)], operator);
+      let value = CalculationValue::new(node, ValueRange::All);
+
+      assert_eq!(value.evaluate(100.0), 0.0);
+    }
+  }
 }
