@@ -297,12 +297,16 @@ export async function readSource<TFamily extends RegisteredFamilyLike, TSource, 
   return createPrepared(await collect(registry, source, layout, extras, needs, false));
 }
 
-/** Whether the bytes start with `<`, after a byte order mark and white space, as every SVG does. */
+/** Whether `data` is an SVG that may hold text elements or XML entities. */
 function mayBeSvg({ data }: ImageSource): boolean {
   const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
   const start = bytes[0] === 0xef ? 3 : 0;
 
-  return bytes.subarray(start).find((byte) => byte > 0x20) === 0x3c;
+  if (bytes.subarray(start).find((byte) => byte > 0x20) !== 0x3c) {
+    return false;
+  }
+
+  return /<[^<>\s]*text|<!ENTITY/i.test(new TextDecoder().decode(bytes.subarray(start)));
 }
 
 /** The `items` not `seen` yet, which join them. */
