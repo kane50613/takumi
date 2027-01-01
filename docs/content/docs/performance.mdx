@@ -8,14 +8,14 @@ Reuse one renderer and one `fonts` list. `render` and `ImageResponse` already sh
 ```tsx twoslash
 import { ImageResponse } from "takumi-js/response";
 
-const fonts = ["https://example.com/Inter.woff2"]; // [!code highlight]
+const fonts = [await Bun.file("Brand.woff2").bytes()]; // [!code highlight]
 
 Bun.serve({
   fetch: () => new ImageResponse(<div tw="p-8 text-4xl">Hello</div>, { fonts }),
 });
 ```
 
-Measure the first render apart from later ones, because it loads fonts. Then tune the [cache size](/docs/caching#set-a-renderers-cache-size).
+Put `Brand.woff2` beside the script. Measure the first render separately because it loads fonts. Then sample [cache use](/docs/caching#see-what-the-cache-holds) and process memory under realistic traffic. Increase [`cache.maxBytes`](/docs/caching#set-a-renderers-cache-size) if entries you reuse are being evicted and your process has room. For unique avatars, [skip the decoded image cache](/docs/caching#skip-caching-an-image).
 
 <span id="reuse-the-renderer" />
 <span id="a-panic-ends-the-process" />
@@ -67,7 +67,7 @@ Bundle font files, so no font service is needed. TTF skips the decompression WOF
 
 ## Render large canvases
 
-A canvas holds up to 64 megapixels, such as 8192 × 8192. Each pixel takes 4 bytes, so the largest one needs 256 MiB.
+A canvas holds up to 67,108,864 pixels, such as 8192 × 8192. Each output pixel takes 4 bytes before encoding. A 2400 × 1260 canvas uses about 12 MiB for pixels alone, plus memory for layout, assets, and encoding. Budget for each render drawing at the same time. If memory peaks under bursts, limit concurrent renders before raising the cache cap.
 
 ## Image benchmark
 
