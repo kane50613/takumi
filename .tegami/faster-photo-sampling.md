@@ -5,6 +5,6 @@ packages:
   "@takumi-rs/core": patch
 ---
 
-# Photos scale faster on x86 servers
+# Cards with a photo draw in half the time on x86
 
-Scaling a photo to fit its box now uses the AVX2 or AVX-512 instructions of the CPU. A card with a photo it has not drawn before renders in about half the time.
+Sampling a photo uses the AVX2 or AVX-512 instructions of the CPU. A card with a JPEG background went from 5.1 ms to 2.4 ms of drawing on one core.

@@ -6,6 +6,6 @@ packages:
   "@takumi-rs/wasm": patch
 ---
 
-# Cards with a photo draw more than twice as fast
+# Decoded bitmaps are scaled once
 
-A photo behind a card is scaled down once and reused when only the text changes. This covers `background-image`, which scaled the photo again for every image, and `<img>` with an odd width or height.
+A bitmap passed as decoded pixels is scaled to its box once and reused when only the text around it changes. This covers `background-image`, which scaled it again for every image, and `<img>` with an odd width or height.
