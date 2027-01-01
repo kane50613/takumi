@@ -779,6 +779,15 @@ impl FrameRegion {
     current: &Bitmap,
     same: impl Fn(&[u8; 4], &[u8; 4]) -> bool,
   ) -> Option<Self> {
+    Self::full(current.width(), current.height()).changed_inside(previous, current, same)
+  }
+
+  pub(crate) fn changed_inside(
+    self,
+    previous: &Bitmap,
+    current: &Bitmap,
+    same: impl Fn(&[u8; 4], &[u8; 4]) -> bool,
+  ) -> Option<Self> {
     if Arc::ptr_eq(&previous.data, &current.data) {
       return None;
     }
@@ -786,7 +795,15 @@ impl FrameRegion {
     let mut rows: Option<(u32, u32)> = None;
     let (mut left, mut right) = (current.width(), 0);
 
-    for (row, (before, after)) in previous.rows().zip(current.rows()).enumerate() {
+    let columns = self.x as usize * 4..(self.x + self.width) as usize * 4;
+    for (row, (before, after)) in previous
+      .rows()
+      .zip(current.rows())
+      .enumerate()
+      .skip(self.y as usize)
+      .take(self.height as usize)
+    {
+      let (before, after) = (&before[columns.clone()], &after[columns.clone()]);
       if before == after {
         continue;
       }
@@ -810,7 +827,7 @@ impl FrameRegion {
     }
 
     rows.map(|(top, bottom)| Self {
-      x: left,
+      x: self.x + left,
       y: top,
       width: right + 1 - left,
       height: bottom + 1 - top,

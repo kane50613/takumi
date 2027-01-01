@@ -26,29 +26,20 @@ struct Placement {
 }
 
 impl Placement {
-  /// The placement of `current`, which follows `previous` as it was placed and precedes `next`.
-  ///
-  /// GIF cannot write a transparent pixel over an opaque one. Where `next` needs that, `current`
-  /// covers those pixels too and clears itself.
-  fn new(previous: Option<(&Bitmap, Self)>, current: &Bitmap, next: Option<&Bitmap>) -> Self {
+  /// Pixels turning transparent must be cleared by the preceding frame. They are
+  /// a subset of the pixels that change in the next frame.
+  fn new(
+    previous: Option<Self>,
+    changed: Option<FrameRegion>,
+    cleared: Option<FrameRegion>,
+  ) -> Self {
     let changed = match previous {
-      None => FrameRegion::full(current.width(), current.height()),
-      Some((image, placement)) => {
-        let changed = FrameRegion::changed(image, current, shown_alike);
-
-        match placement.disposal {
-          Disposal::Keep => changed.unwrap_or(FrameRegion::ORIGIN),
-          Disposal::Clear => {
-            changed.map_or(placement.region, |changed| changed.union(placement.region))
-          }
-        }
-      }
+      Some(Self {
+        region,
+        disposal: Disposal::Clear,
+      }) => changed.map_or(region, |changed| changed.union(region)),
+      _ => changed.unwrap_or(FrameRegion::ORIGIN),
     };
-    let cleared = next.and_then(|next| {
-      FrameRegion::changed(current, next, |before, after| {
-        before[3] == 0 || after[3] != 0
-      })
-    });
 
     match cleared {
       None => Self {
@@ -145,21 +136,30 @@ pub(crate) fn write_gif<F: Borrow<AnimationFrame> + Sync>(
   };
   let mut last: Option<(F, Placement)> = None;
 
+  let mut changed = Some(FrameRegion::full(u32::from(width), u32::from(height)));
+
   while let count @ 1.. = batches.fill()? {
     let mut placements: Vec<Placement> = Vec::with_capacity(count);
 
     for index in 0..count {
-      let previous = previous_frame(&batches.pending, &placements, last.as_ref(), index);
+      let previous = placements
+        .last()
+        .copied()
+        .or_else(|| last.as_ref().map(|(_, placement)| *placement));
+      let current = &batches.pending[index].0.borrow().image;
       let next = batches
         .pending
         .get(index + 1)
         .map(|(frame, _)| &frame.borrow().image);
+      let next_changed = next.and_then(|next| FrameRegion::changed(current, next, shown_alike));
+      let cleared = next_changed.zip(next).and_then(|(region, next)| {
+        region.changed_inside(current, next, |before, after| {
+          before[3] == 0 || after[3] != 0
+        })
+      });
 
-      placements.push(Placement::new(
-        previous,
-        &batches.pending[index].0.borrow().image,
-        next,
-      ));
+      placements.push(Placement::new(previous, changed, cleared));
+      changed = next_changed;
     }
 
     let encode = |index: usize| {
