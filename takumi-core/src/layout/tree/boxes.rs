@@ -151,7 +151,7 @@ pub struct LayoutBox {
   pub(super) layout_style: u32,
   pub(super) parent: Option<BoxId>,
   /// How many of its parent's children are before it.
-  pub(super) position: u32,
+  pub(in crate::layout) position: u32,
   /// The box after its subtree.
   pub(super) end: u32,
   /// Its range of `Boxes::layout_children`.

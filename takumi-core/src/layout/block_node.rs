@@ -717,7 +717,7 @@ impl<'r> LayoutTree<'r> {
     );
     self.running.push(node);
     if let Some(FragmentContent::Row(lines)) = &result.content {
-      for placement in &lines.cells {
+      for placement in lines.iter() {
         let cell = match placement {
           CellPlacement::Line(line) => line,
           CellPlacement::Boxes(child) => {
@@ -734,7 +734,7 @@ impl<'r> LayoutTree<'r> {
           cell.node,
           index,
           BoxFragment {
-            layout: lines.layout(self, cell),
+            layout: cell.layout,
             content: cell.items.clone().map(FragmentContent::Inline),
             is_line_clamp_clipped_float: false,
             is_hidden_due_to_layout: false,

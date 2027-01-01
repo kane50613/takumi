@@ -862,3 +862,21 @@ fn a_middle_line_uses_the_padding_inside_the_outer_column_gaps() {
   // The 280px between the outer gaps gives 14px of padding, leaving 36px for the 20px line.
   assert_eq!(line, Some((8.0, 28.0)));
 }
+
+#[test]
+fn a_wider_last_cell_sizes_every_repeated_row() {
+  let width = |texts: &[&str]| {
+    let root = table(
+      texts
+        .iter()
+        .map(|&text| row([Node::text(text).with_tag_name("td").with_class_name("td")])),
+    );
+    boxes(root, ".table { width: 1px }")["table"]
+      .layout
+      .size
+      .width
+  };
+  let wide = "Unbreakable";
+  assert!(width(&[wide]) > width(&["a"]));
+  assert_eq!(width(&["a", "a", wide]), width(&[wide]));
+}
