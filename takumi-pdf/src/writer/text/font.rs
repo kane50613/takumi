@@ -77,9 +77,23 @@ impl Font {
     self.pictures().contains_key(&glyph)
   }
 
+  /// Whether the font carries embedded bitmap strikes (`CBDT`/`CBLC`, `sbix`, `EBDT`).
+  pub(crate) fn has_bitmap_strikes(&self) -> bool {
+    self.font_info().has_bitmap_strikes
+  }
+
+  /// Whether the font is the system LastResort fallback face.
+  pub(crate) fn is_last_resort(&self) -> bool {
+    self.font_info().is_last_resort
+  }
+
   /// Whether the font holds a picture of `glyph` that does not decode, which its outline stands in
   /// for.
   pub(crate) fn has_damaged_picture(&self, glyph: GlyphId) -> bool {
+    if !self.has_bitmap_strikes() {
+      return false;
+    }
+
     self
       .pictures()
       .get(&glyph)
@@ -239,6 +253,8 @@ pub(crate) struct FontInfo {
   has_glyf: bool,
   has_cff: bool,
   has_cff2: bool,
+  has_bitmap_strikes: bool,
+  is_last_resort: bool,
   stretch: FiniteF32,
 }
 
@@ -314,9 +330,11 @@ impl FontInfo {
       )?);
 
     let postscript_name = instance.postscript_name();
+    let is_last_resort = postscript_name.as_deref() == Some("LastResort");
     let has_glyf = font_ref.glyf().is_ok();
     let has_cff = font_ref.cff().is_ok();
     let has_cff2 = font_ref.cff2().is_ok();
+    let has_bitmap_strikes = font_ref.bitmap_strikes().format().is_some();
 
     Some(FontInfo {
       index,
@@ -329,6 +347,8 @@ impl FontInfo {
       has_glyf,
       has_cff,
       has_cff2,
+      has_bitmap_strikes,
+      is_last_resort,
       descent,
       is_monospaced,
       weight,

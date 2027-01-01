@@ -238,11 +238,18 @@ impl<'w> SerializeContext<'w> {
 
   pub(crate) fn font(&mut self, font: &Font) -> (&mut FontContainer, &mut Ref) {
     let objects = &mut self.global_objects;
-    let number = objects.font_ids.insert(font.id());
-
-    if number == objects.fonts.len() {
-      objects.fonts.push(FontContainer::new(font.clone()));
-    }
+    let id = font.id();
+    let number = match objects.last_font {
+      Some((last_id, number)) if last_id == id => number,
+      _ => {
+        let number = objects.font_ids.insert(id);
+        if number == objects.fonts.len() {
+          objects.fonts.push(FontContainer::new(font.clone()));
+        }
+        objects.last_font = Some((id, number));
+        number
+      }
+    };
     (&mut objects.fonts[number], &mut self.cur_ref)
   }
 
@@ -596,6 +603,7 @@ pub(crate) struct GlobalObjects {
   /// The fonts in the order the document first uses them, each at its number in `font_ids`.
   fonts: Vec<FontContainer>,
   font_ids: Interner<u128>,
+  last_font: Option<(u128, usize)>,
   /// All XYZ destinations used in the document. The reason we need to store them
   /// separately is that we can only serialize them in the very end, once all pages
   /// have been written, so that we know the Ref of the page they belong to.

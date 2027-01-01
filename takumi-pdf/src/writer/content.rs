@@ -82,7 +82,7 @@ pub(super) struct StreamState {
 /// The fill and text state in force, so a solid fill does not set it twice.
 struct Written {
   fill: Option<Color>,
-  font: Option<(ResourceName, f32)>,
+  font: Option<(pdf_writer::Ref, f32)>,
   text_mode: TextRenderingMode,
 }
 
