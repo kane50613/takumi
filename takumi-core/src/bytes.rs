@@ -113,6 +113,11 @@ impl<'a> Bytes<'a> {
     self.array().map(u32::from_be_bytes)
   }
 
+  /// Reads a big-endian 64-bit integer.
+  pub fn u64_be(&mut self) -> Result<u64, Truncated> {
+    self.array().map(u64::from_be_bytes)
+  }
+
   /// Looks at the next word without advancing. Missing low bytes count as zero.
   #[cfg(feature = "woff2")]
   pub(crate) fn peek_be_padded(mut self) -> u32 {
