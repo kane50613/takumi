@@ -77,6 +77,24 @@ fn a_style_repeated_among_many_others_stays_shared() {
 
 #[cfg(feature = "fragmentation")]
 #[test]
+fn page_root_selectors_can_still_read_descendants() {
+  let root = element("root", [element("child", [])]);
+  for (selector, direction) in [
+    (".root", Direction::Rtl),
+    (".child", Direction::Ltr),
+    (".root:has(> .child)", Direction::Rtl),
+    (".root:empty", Direction::Ltr),
+  ] {
+    let context = BoxStyle::styled(&format!(
+      "@page {{ margin: 1px }} {selector} {{ direction: rtl }}"
+    ));
+    let page = PageContext::from_root(&context, &root);
+    assert_eq!(page.direction(), direction, "{selector}");
+  }
+}
+
+#[cfg(feature = "fragmentation")]
+#[test]
 fn a_page_context_inherits_the_first_root_element() {
   let page = |css: &str| {
     let context = BoxStyle::styled(css);
@@ -104,6 +122,10 @@ fn a_page_context_inherits_the_first_root_element() {
       margin,
     )
   };
+  assert_eq!(
+    page("@page { margin: var(--m) } .root:has(> *):has(+ .later) { --m: 8px }").2,
+    Some(Length::Px(8.0))
+  );
   let rules = "@page { margin: var(--m, 1px) } .later { direction: rtl; --m: 9px }";
 
   assert_eq!(
