@@ -1,6 +1,6 @@
 use std::hash::Hash;
 
-use pdf_writer::{Filter, Finish, Name, Ref, Str, types::UnicodeCmap, writers::WMode};
+use pdf_writer::{Filter, Finish, Name, Ref, Str};
 use takumi_core::style::Affine;
 
 use crate::interner::Interner;
@@ -16,7 +16,7 @@ use crate::writer::{
   stream::Stream,
   text::{
     self, Font, GlyphId,
-    cid::{CMAP_NAME, IDENTITY_H, SYSTEM_INFO, font_flags, write_cmap_entry},
+    cid::{font_flags, trimmed_postscript_name, write_to_unicode_cmap},
     outline::glyph_path,
   },
 };
@@ -153,7 +153,7 @@ fn write_font(
   let italic_angle = font.italic_angle();
   let ascender = font_bbox.bottom;
   let descender = font_bbox.top;
-  let base_font = base_font_name(font);
+  let base_font = trimmed_postscript_name(font, 0);
 
   // Write the font descriptor (contains metrics about the font).
   let mut font_descriptor = chunk.font_descriptor(descriptor_ref);
@@ -204,16 +204,15 @@ fn write_font(
   type3_font.widths(widths());
   type3_font.font_descriptor(descriptor_ref);
 
-  let mut char_procs = type3_font.char_procs();
-  for (gid, ref_) in glyph_streams.iter().enumerate() {
-    let name = ResourceName::from_prefix_and_number("g", gid as u32);
-    char_procs.pair(name.to_pdf_name(), *ref_);
-  }
-  char_procs.finish();
-
   let names: Vec<ResourceName> = (0..glyphs.len() as u32)
     .map(|gid| ResourceName::from_prefix_and_number("g", gid))
     .collect();
+
+  let mut char_procs = type3_font.char_procs();
+  for (name, ref_) in names.iter().zip(&glyph_streams) {
+    char_procs.pair(name.to_pdf_name(), *ref_);
+  }
+  char_procs.finish();
 
   type3_font
     .encoding_custom()
@@ -223,34 +222,11 @@ fn write_font(
   type3_font.finish();
   sc.output.object(chunk);
 
-  let cmap = {
-    let mut cmap = UnicodeCmap::new(CMAP_NAME, SYSTEM_INFO);
-
-    for (g, text) in (0..=u8::MAX).zip(texts) {
-      write_cmap_entry(text, sc, &mut cmap, g);
-    }
-
-    cmap
-  };
-
-  let cmap_stream = cmap.finish();
-  let cmap_stream = sc.compress(&cmap_stream);
-  let mut chunk = sc.new_chunk();
-  let mut cmap = chunk.cmap(cmap_ref, &[]);
-  cmap.filter(Filter::FlateDecode);
-  cmap.writing_mode(WMode::Horizontal);
-  cmap.finish();
-  sc.output.stream(chunk, &cmap_stream);
-}
-pub(crate) fn base_font_name(font: &Font) -> String {
-  const REST_LEN: usize = 1 + 1 + IDENTITY_H.len();
-  let postscript_name = font.postscript_name().unwrap_or("unknown");
-
-  let max_len = 127 - REST_LEN;
-
-  let trimmed = &postscript_name[..postscript_name.len().min(max_len)];
-
-  trimmed.to_string()
+  write_to_unicode_cmap(
+    sc,
+    cmap_ref,
+    (0..=u8::MAX).zip(texts.iter().map(String::as_str)),
+  );
 }
 
 #[cfg(test)]

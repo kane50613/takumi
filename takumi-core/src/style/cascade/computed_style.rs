@@ -330,54 +330,6 @@ impl ComputedStyle {
     }
   }
 
-  /// [`BoxStyle::local_transform`] at `zoom`, an `offset-path` resolving against
-  /// `offset_path_box`.
-  fn local_transform(
-    &self,
-    width: f32,
-    height: f32,
-    zoom: f32,
-    offset_path_box: CoreSize<f32>,
-    motion_paths: &MotionPaths,
-  ) -> Affine {
-    let (origin_x, origin_y) = self.svg_data.transform_origin.to_point(zoom, width, height);
-    let mut local = Affine::translation(origin_x, origin_y);
-
-    if let Some(translate) = &self.misc4_data.translate {
-      local *= Affine::translation(
-        translate.x.used_px(zoom, width),
-        translate.y.used_px(zoom, height),
-      );
-    }
-    if let Some(rotate) = self.misc3_data.rotate {
-      local *= Affine::rotation(rotate);
-    }
-    if let Some(scale) = self.misc3_data.scale {
-      local *= Affine::scale(scale.x.0, scale.y.0);
-    }
-    if let Some(path) = &self.misc3_data.offset_path
-      && let Some((point, tangent)) = path.sample(
-        &self.misc3_data.offset_distance,
-        &self.misc3_data.offset_position,
-        zoom,
-        offset_path_box,
-        motion_paths,
-      )
-    {
-      local *= Affine::translation(point.x - origin_x, point.y - origin_y);
-      local *= Affine::rotation(self.misc3_data.offset_rotate.resolve(tangent));
-      if let Some((anchor_x, anchor_y)) = self.misc3_data.offset_anchor.resolve(zoom, width, height)
-      {
-        local *= Affine::translation(origin_x - anchor_x, origin_y - anchor_y);
-      }
-    }
-    if let Some(node_transform) = &self.svg_data.transform {
-      local *= Affine::from_transforms(node_transform.iter(), zoom, width, height);
-    }
-    local *= Affine::translation(-origin_x, -origin_y);
-    local
-  }
-
   /// The computed [overflow pair](https://drafts.csswg.org/css-overflow-3/#overflow-properties),
   /// `contain: paint` clipping as Blink's `ComputeOverflowClipAxes`.
   pub fn resolve_overflows(&self) -> SpacePair<Overflow> {
@@ -649,12 +601,47 @@ impl BoxStyle {
   /// The local transform of a box of `width` by `height`, in CSS Transforms 2 order around
   /// `transform-origin`.
   pub fn local_transform(&self, width: f32, height: f32) -> Affine {
-    self.style.local_transform(
-      width,
-      height,
-      self.zoom(),
-      self.offset_path_box(CoreSize { width, height }),
-      self.resources.motion_paths(),
-    )
+    let style = &self.style;
+    let zoom = self.zoom();
+    let (origin_x, origin_y) = style
+      .svg_data
+      .transform_origin
+      .to_point(zoom, width, height);
+    let mut local = Affine::translation(origin_x, origin_y);
+
+    if let Some(translate) = &style.misc4_data.translate {
+      local *= Affine::translation(
+        translate.x.used_px(zoom, width),
+        translate.y.used_px(zoom, height),
+      );
+    }
+    if let Some(rotate) = style.misc3_data.rotate {
+      local *= Affine::rotation(rotate);
+    }
+    if let Some(scale) = style.misc3_data.scale {
+      local *= Affine::scale(scale.x.0, scale.y.0);
+    }
+    if let Some(path) = &style.misc3_data.offset_path
+      && let Some((point, tangent)) = path.sample(
+        &style.misc3_data.offset_distance,
+        &style.misc3_data.offset_position,
+        zoom,
+        self.offset_path_box(CoreSize { width, height }),
+        self.resources.motion_paths(),
+      )
+    {
+      local *= Affine::translation(point.x - origin_x, point.y - origin_y);
+      local *= Affine::rotation(style.misc3_data.offset_rotate.resolve(tangent));
+      if let Some((anchor_x, anchor_y)) =
+        style.misc3_data.offset_anchor.resolve(zoom, width, height)
+      {
+        local *= Affine::translation(origin_x - anchor_x, origin_y - anchor_y);
+      }
+    }
+    if let Some(node_transform) = &style.svg_data.transform {
+      local *= Affine::from_transforms(node_transform.iter(), zoom, width, height);
+    }
+    local *= Affine::translation(-origin_x, -origin_y);
+    local
   }
 }

@@ -324,6 +324,14 @@ fn quantize(values: [i32; 16], steps: [i32; 2]) -> ([i16; 16], [i16; 16]) {
   (levels, reconstructed)
 }
 
+#[inline(always)]
+fn rgb_to_uv(r: i32, g: i32, b: i32) -> [u8; 2] {
+  [
+    (128 + ((-9719 * r - 19081 * g + 28800 * b + 131072) >> 18)) as u8,
+    (128 + ((28800 * r - 24116 * g - 4684 * b + 131072) >> 18)) as u8,
+  ]
+}
+
 struct Samples {
   y: [u8; 256],
   uv: [[u8; 64]; 2],
@@ -360,10 +368,7 @@ impl Samples {
               b += pb;
             }
           }
-          samples.uv[0][j * 8 + i] =
-            (128 + ((-9719 * r - 19081 * g + 28800 * b + 131072) >> 18)) as u8;
-          samples.uv[1][j * 8 + i] =
-            (128 + ((28800 * r - 24116 * g - 4684 * b + 131072) >> 18)) as u8;
+          [samples.uv[0][j * 8 + i], samples.uv[1][j * 8 + i]] = rgb_to_uv(r, g, b);
         }
       }
       if alpha_and == 255 {
@@ -376,24 +381,17 @@ impl Samples {
         for i in 0..8 {
           let quad = [row0[2 * i], row0[2 * i + 1], row1[2 * i], row1[2 * i + 1]];
           let mut alpha = 0_i32;
-          let mut rgb = [0_i32; 3];
           let mut weighted = [0_i32; 3];
           for p in quad {
             let [pr, pg, pb, pa] = p.map(i32::from);
             alpha += pa;
-            rgb[0] += pr;
-            rgb[1] += pg;
-            rgb[2] += pb;
             weighted[0] += pr * pa;
             weighted[1] += pg * pa;
             weighted[2] += pb * pa;
           }
           if alpha != 0 && alpha != 4 * 255 {
             let [r, g, b] = weighted.map(|v| (v * 4 + alpha / 2) / alpha);
-            samples.uv[0][j * 8 + i] =
-              (128 + ((-9719 * r - 19081 * g + 28800 * b + 131072) >> 18)) as u8;
-            samples.uv[1][j * 8 + i] =
-              (128 + ((28800 * r - 24116 * g - 4684 * b + 131072) >> 18)) as u8;
+            [samples.uv[0][j * 8 + i], samples.uv[1][j * 8 + i]] = rgb_to_uv(r, g, b);
           }
         }
       }
@@ -425,10 +423,7 @@ impl Samples {
         } else {
           weighted.map(|v| (v * 4 + alpha / 2) / alpha)
         };
-        samples.uv[0][j * 8 + i] =
-          (128 + ((-9719 * r - 19081 * g + 28800 * b + 131072) >> 18)) as u8;
-        samples.uv[1][j * 8 + i] =
-          (128 + ((28800 * r - 24116 * g - 4684 * b + 131072) >> 18)) as u8;
+        [samples.uv[0][j * 8 + i], samples.uv[1][j * 8 + i]] = rgb_to_uv(r, g, b);
       }
     }
     samples

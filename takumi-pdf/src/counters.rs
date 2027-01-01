@@ -7,64 +7,27 @@ use takumi_core::layout::node::{Node, NodeKind};
 
 use crate::interactive::percent_decode;
 
-/// Styles that write a decimal number in another script's digits, zero first.
-const DIGIT_STYLES: [(&str, [char; 10]); 20] = [
-  ("cjk-decimal", CHINESE_DIGITS),
-  (
-    "arabic-indic",
-    ['٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩'],
-  ),
-  (
-    "bengali",
-    ['০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯'],
-  ),
-  (
-    "cambodian",
-    ['០', '១', '២', '៣', '៤', '៥', '៦', '៧', '៨', '៩'],
-  ),
-  ("khmer", ['០', '១', '២', '៣', '៤', '៥', '៦', '៧', '៨', '៩']),
-  (
-    "devanagari",
-    ['०', '१', '२', '३', '४', '५', '६', '७', '८', '९'],
-  ),
-  (
-    "gujarati",
-    ['૦', '૧', '૨', '૩', '૪', '૫', '૬', '૭', '૮', '૯'],
-  ),
-  (
-    "gurmukhi",
-    ['੦', '੧', '੨', '੩', '੪', '੫', '੬', '੭', '੮', '੯'],
-  ),
-  (
-    "kannada",
-    ['೦', '೧', '೨', '೩', '೪', '೫', '೬', '೭', '೮', '೯'],
-  ),
-  ("lao", ['໐', '໑', '໒', '໓', '໔', '໕', '໖', '໗', '໘', '໙']),
-  (
-    "malayalam",
-    ['൦', '൧', '൨', '൩', '൪', '൫', '൬', '൭', '൮', '൯'],
-  ),
-  (
-    "mongolian",
-    ['᠐', '᠑', '᠒', '᠓', '᠔', '᠕', '᠖', '᠗', '᠘', '᠙'],
-  ),
-  (
-    "myanmar",
-    ['၀', '၁', '၂', '၃', '၄', '၅', '၆', '၇', '၈', '၉'],
-  ),
-  ("oriya", ['୦', '୧', '୨', '୩', '୪', '୫', '୬', '୭', '୮', '୯']),
-  (
-    "persian",
-    ['۰', '۱', '۲', '۳', '۴', '۵', '۶', '۷', '۸', '۹'],
-  ),
-  ("urdu", ['۰', '۱', '۲', '۳', '۴', '۵', '۶', '۷', '۸', '۹']),
-  ("tamil", ['௦', '௧', '௨', '௩', '௪', '௫', '௬', '௭', '௮', '௯']),
-  ("telugu", ['౦', '౧', '౨', '౩', '౪', '౫', '౬', '౭', '౮', '౯']),
-  ("thai", ['๐', '๑', '๒', '๓', '๔', '๕', '๖', '๗', '๘', '๙']),
-  (
-    "tibetan",
-    ['༠', '༡', '༢', '༣', '༤', '༥', '༦', '༧', '༨', '༩'],
-  ),
+/// Styles that write a decimal number in another script's contiguous Unicode digits, by zero digit.
+const SCRIPT_DIGITS: [(&str, char); 19] = [
+  ("arabic-indic", '٠'),
+  ("bengali", '০'),
+  ("cambodian", '០'),
+  ("khmer", '០'),
+  ("devanagari", '०'),
+  ("gujarati", '૦'),
+  ("gurmukhi", '੦'),
+  ("kannada", '೦'),
+  ("lao", '໐'),
+  ("malayalam", '൦'),
+  ("mongolian", '᠐'),
+  ("myanmar", '၀'),
+  ("oriya", '୦'),
+  ("persian", '۰'),
+  ("urdu", '۰'),
+  ("tamil", '௦'),
+  ("telugu", '౦'),
+  ("thai", '๐'),
+  ("tibetan", '༠'),
 ];
 
 /// Styles that count through an alphabet: a, b, ..., z, aa, ab, and so on.
@@ -103,16 +66,18 @@ enum CounterStyle {
   /// Reading-style Chinese numerals. Blink defines `cjk-ideographic` as
   /// `extends trad-chinese-informal`.
   ChineseInformal,
-  /// A decimal number in another script's digits, zero first.
-  Digits(&'static [char; 10]),
+  /// Positional Chinese digits (`cjk-decimal`).
+  CjkDecimal,
+  /// A decimal number in a script whose 0..=9 digits are contiguous Unicode code points.
+  ScriptDigits(char),
   /// Counting through an alphabet: a, b, ..., z, aa, ab, and so on.
   Alphabet(&'static str),
 }
 
 impl CounterStyle {
   fn from_name(name: &str) -> Option<Self> {
-    if let Some((_, digits)) = DIGIT_STYLES.iter().find(|(style, _)| *style == name) {
-      return Some(Self::Digits(digits));
+    if let Some((_, zero)) = SCRIPT_DIGITS.iter().find(|(style, _)| *style == name) {
+      return Some(Self::ScriptDigits(*zero));
     }
     if let Some((_, alphabet)) = ALPHABET_STYLES.iter().find(|(style, _)| *style == name) {
       return Some(Self::Alphabet(alphabet));
@@ -122,6 +87,7 @@ impl CounterStyle {
       "decimal-leading-zero" => Some(Self::DecimalLeadingZero),
       "lower-roman" => Some(Self::LowerRoman),
       "upper-roman" => Some(Self::UpperRoman),
+      "cjk-decimal" => Some(Self::CjkDecimal),
       "trad-chinese-informal" | "cjk-ideographic" => Some(Self::ChineseInformal),
       _ => None,
     }
@@ -137,10 +103,15 @@ impl CounterStyle {
 
   fn format(self, value: usize) -> String {
     match self {
-      Self::Digits(digits) => value
+      Self::ScriptDigits(zero) => value
         .to_string()
         .bytes()
-        .map(|digit| digits[usize::from(digit - b'0')])
+        .filter_map(|digit| char::from_u32(zero as u32 + u32::from(digit - b'0')))
+        .collect(),
+      Self::CjkDecimal => value
+        .to_string()
+        .bytes()
+        .map(|digit| CHINESE_DIGITS[usize::from(digit - b'0')])
         .collect(),
       Self::Alphabet(alphabet) => alphabetic(value, alphabet),
       Self::ChineseInformal => chinese_informal(value),
@@ -154,7 +125,10 @@ impl CounterStyle {
   /// Every character the style can produce.
   fn characters(self) -> String {
     match self {
-      Self::Digits(digits) => digits.iter().collect(),
+      Self::ScriptDigits(zero) => (0..10)
+        .filter_map(|offset| char::from_u32(zero as u32 + offset))
+        .collect(),
+      Self::CjkDecimal => CHINESE_DIGITS.iter().collect(),
       Self::Alphabet(alphabet) => alphabet.to_string(),
       Self::LowerRoman => "ivxlcdm".to_string(),
       Self::UpperRoman => "IVXLCDM".to_string(),
@@ -190,7 +164,7 @@ const CHINESE_DIGITS: [char; 10] = ['零', '一', '二', '三', '四', '五', '�
 /// values fall back to positional digits.
 fn chinese_informal(value: usize) -> String {
   if value >= 10_000 {
-    return CounterStyle::Digits(&CHINESE_DIGITS).format(value);
+    return CounterStyle::CjkDecimal.format(value);
   }
   if value == 0 {
     return CHINESE_DIGITS[0].to_string();
@@ -349,41 +323,37 @@ fn has_class(classes: &str, class: &str) -> bool {
   classes.split_ascii_whitespace().any(|name| name == class)
 }
 
-/// Fills each page counter hook with every character its style draws, so a needs pass reads them.
-pub(crate) fn substitute_counter_characters(node: &mut Node) {
-  let style = node
-    .class_name()
-    .filter(|classes| {
-      [PAGE_HOOK, PAGES_HOOK, TARGET_HOOK]
-        .iter()
-        .any(|hook| has_class(classes, hook))
-    })
-    .map(CounterStyle::from_classes);
-
-  if let Some(style) = style {
-    write_counter(node, style.characters());
-    return;
-  }
-
-  if let NodeKind::Container { children } = &mut node.kind {
-    for child in children {
-      substitute_counter_characters(child);
-    }
-  }
-}
-
-/// Fills `pageNumber` / `totalPages` class hooks with the formatted counter,
-/// like Chromium assigning `textContent` in its header/footer template.
-pub(crate) fn substitute_page_counters(node: &mut Node, page: usize, pages: usize) {
-  if let Some(text) = counter_text(node, page, pages) {
+/// Walks `node` in preorder, replacing matching nodes without descending into their children.
+fn replace_counters(node: &mut Node, text_of: &mut impl FnMut(&Node) -> Option<String>) {
+  if let Some(text) = text_of(node) {
     write_counter(node, text);
     return;
   }
   if let NodeKind::Container { children } = &mut node.kind {
     for child in children {
-      substitute_page_counters(child, page, pages);
+      replace_counters(child, text_of);
     }
   }
+}
+
+/// Fills each page counter hook with every character its style draws, so a needs pass reads them.
+pub(crate) fn substitute_counter_characters(node: &mut Node) {
+  replace_counters(node, &mut |node| {
+    node
+      .class_name()
+      .filter(|classes| {
+        [PAGE_HOOK, PAGES_HOOK, TARGET_HOOK]
+          .iter()
+          .any(|hook| has_class(classes, hook))
+      })
+      .map(|classes| CounterStyle::from_classes(classes).characters())
+  });
+}
+
+/// Fills `pageNumber` / `totalPages` class hooks with the formatted counter,
+/// like Chromium assigning `textContent` in its header/footer template.
+pub(crate) fn substitute_page_counters(node: &mut Node, page: usize, pages: usize) {
+  replace_counters(node, &mut |node| counter_text(node, page, pages));
 }
 
 /// The pages a laid-out box covers: the one it starts on, and the one the flow

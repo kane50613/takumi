@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use super::outlines::{OutlineGlyph, RunOutline};
+use super::RunOutline;
 use crate::{
   geometry::{ComputedLayout, PathCommand, Point},
   layout::inline::TextFragment,
@@ -107,10 +107,8 @@ impl TextFragment<'_> {
       .map(|placed| {
         let placed = placed?;
 
-        matches!(placed.paint, GlyphPaint::Outline { .. }).then(|| OutlineGlyph {
-          glyph: Arc::clone(placed.glyph),
-          offset: placed.offset,
-        })
+        matches!(placed.paint, GlyphPaint::Outline { .. })
+          .then(|| (Arc::clone(placed.glyph), placed.offset))
       })
       .collect()
   }

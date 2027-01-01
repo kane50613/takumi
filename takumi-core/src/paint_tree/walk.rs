@@ -2,13 +2,13 @@
 //! paint it.
 
 use super::{
+  RunOutline,
   document::{
     DrawPart, Drawable, Effects, ElementInfo, ImageSource, NodeKind, Paint, PaintFilter,
     PaintGlyph, PaintNode, PaintRect, PaintStep, Role, Sampling, Shape, TextRun, Unpainted,
     UnpaintedReason,
   },
   fonts::FontTable,
-  outlines::Outlines,
   record::Recorder,
 };
 use crate::{
@@ -85,7 +85,7 @@ pub(super) struct Walker<'s> {
   pub(super) fonts: FontTable,
   pub(super) nodes: Vec<PaintNode>,
   pub(super) steps: Vec<PaintStep>,
-  pub(super) outlines: Outlines,
+  pub(super) outlines: FxHashMap<usize, Box<[RunOutline]>>,
   /// The box that determines each node's place among its siblings.
   orders: Vec<Option<BoxId>>,
 
@@ -104,7 +104,7 @@ impl<'s> Walker<'s> {
       fonts: FontTable::default(),
       nodes: Vec::new(),
       steps: Vec::new(),
-      outlines: Outlines::default(),
+      outlines: FxHashMap::default(),
       orders: Vec::new(),
       owners: PaintChunk::effect_owners(&chunks, &scene.properties),
       paints: chunks

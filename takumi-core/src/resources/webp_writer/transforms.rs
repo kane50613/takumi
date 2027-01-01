@@ -29,32 +29,14 @@ impl Palette {
         continue;
       }
       for pixel in chunk {
-        if previous == Some(pixel) {
-          continue;
-        }
-        previous = Some(pixel);
-        let slot = palette.slot(pixel);
-        if palette.slots[slot] == 0 {
-          if palette.colors.len() == LEVELS {
-            return None;
-          }
-          palette.colors.push(pixel);
-          palette.slots[slot] = palette.colors.len() as u16;
+        if !palette.insert(pixel, &mut previous) {
+          return None;
         }
       }
     }
     for &pixel in rest {
-      if previous == Some(pixel) {
-        continue;
-      }
-      previous = Some(pixel);
-      let slot = palette.slot(pixel);
-      if palette.slots[slot] == 0 {
-        if palette.colors.len() == LEVELS {
-          return None;
-        }
-        palette.colors.push(pixel);
-        palette.slots[slot] = palette.colors.len() as u16;
+      if !palette.insert(pixel, &mut previous) {
+        return None;
       }
     }
 
@@ -68,6 +50,23 @@ impl Palette {
     }
 
     Some(palette)
+  }
+
+  #[inline(always)]
+  fn insert(&mut self, pixel: Pixel, previous: &mut Option<Pixel>) -> bool {
+    if *previous == Some(pixel) {
+      return true;
+    }
+    *previous = Some(pixel);
+    let slot = self.slot(pixel);
+    if self.slots[slot] == 0 {
+      if self.colors.len() == LEVELS {
+        return false;
+      }
+      self.colors.push(pixel);
+      self.slots[slot] = self.colors.len() as u16;
+    }
+    true
   }
 
   /// The slot that holds a color, or the free one it belongs in.
