@@ -35,8 +35,9 @@ pub(super) fn fill_path(path: &Path, fill_rule: FillRule, bounds: IntBounds, mas
     bottom: CLIP_LIMIT,
   });
   let ir = conservative_round_out(path.bounds());
+  let rows = ir.intersect(clip);
 
-  if ir.is_empty() || clip.is_empty() {
+  if rows.is_empty() {
     return;
   }
 
@@ -50,8 +51,6 @@ pub(super) fn fill_path(path: &Path, fill_rule: FillRule, bounds: IntBounds, mas
   let mut edges = build_edges(path, cut);
 
   edges.sort_by_key(|edge| (edge.rows.first_y, edge.rows.x));
-
-  let rows = ir.intersect(clip);
   let mut span = |left: i32, y: i32, right: i32| {
     let left = left.max(clip.left);
     let right = right.min(clip.right);
