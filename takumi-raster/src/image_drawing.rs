@@ -203,11 +203,12 @@ pub(crate) fn draw_image(
       let Some(source_to_logical) = prepared.logical_to_source.skia_invert() else {
         return Ok(());
       };
-      let decoded = DecodedImage::new(
+      let decoded = DecodedImage::decode(
         image,
         subset,
         canvas.transform * image_to_box * source_to_logical,
         algorithm,
+        Some((context.resources.cache(), &source)),
       );
       let Some(pixmap) = decoded.pixmap(image) else {
         return Ok(());

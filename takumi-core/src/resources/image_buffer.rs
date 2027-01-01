@@ -21,6 +21,8 @@ pub struct ImageBuffer {
   opaque: OnceLock<bool>,
   /// [`Self::content_key`], found once.
   content_key: OnceLock<ContentKey>,
+  /// [`Self::is_one_off`].
+  one_off: bool,
 }
 
 impl HeapSize for ImageBuffer {
@@ -56,6 +58,7 @@ impl ImageBuffer {
       height,
       opaque: OnceLock::new(),
       content_key: OnceLock::new(),
+      one_off: false,
     })
   }
 
@@ -68,6 +71,7 @@ impl ImageBuffer {
       height: 0,
       opaque: OnceLock::new(),
       content_key: OnceLock::new(),
+      one_off: false,
     }
   }
 
@@ -80,6 +84,7 @@ impl ImageBuffer {
       height: 1,
       opaque: OnceLock::new(),
       content_key: OnceLock::new(),
+      one_off: false,
     }
   }
 
@@ -92,6 +97,7 @@ impl ImageBuffer {
       height,
       opaque: OnceLock::new(),
       content_key: OnceLock::new(),
+      one_off: false,
     })
   }
 
@@ -122,6 +128,22 @@ impl ImageBuffer {
   /// The premultiplied RGBA bytes, taken out of the image.
   pub fn into_data(self) -> Vec<u8> {
     self.data
+  }
+
+  /// Whether a host decoded the image with
+  /// [`ImageCacheMode::None`](crate::resources::image::ImageCacheMode::None), so a cache keeps
+  /// nothing made from it.
+  #[doc(hidden)]
+  pub fn is_one_off(&self) -> bool {
+    self.one_off
+  }
+
+  /// The image, one-off where its source has no `key` a cache keeps what it draws under.
+  pub(crate) fn kept_under(self, key: Option<ContentKey>) -> Self {
+    Self {
+      one_off: key.is_none(),
+      ..self
+    }
   }
 
   /// Whether every pixel is opaque, as Blink's decoders leave a frame without alpha.

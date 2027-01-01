@@ -714,7 +714,7 @@ impl ImageSource {
     format
       .decode(bytes, None)
       .and_then(|buffer| orientation.apply(buffer))
-      .map(|buffer| Self::Bitmap(Arc::new(buffer)))
+      .map(|buffer| Self::Bitmap(Arc::new(buffer.kept_under(source_key()))))
       .map_err(ImageError::decode)
   }
 
@@ -1460,6 +1460,35 @@ mod tests {
       panic!("expected an animation");
     };
     source
+  }
+
+  #[cfg(feature = "png")]
+  #[test]
+  fn frames_of_an_uncached_animation_are_one_off() {
+    let mut animations = encoded_animations(&[(0, 100), (1, 100)]);
+    // An EXIF orientation of 6 turns each frame after it decodes.
+    let turned = b"II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0";
+    animations.push((
+      "turned apng",
+      apng(2, |writer| {
+        writer
+          .write_chunk(png::chunk::ChunkType(*b"eXIf"), turned)
+          .unwrap();
+        for pixels in [[0; 64], [255; 64]] {
+          writer.write_image_data(&pixels).unwrap();
+        }
+      }),
+    ));
+
+    for (format, bytes) in animations {
+      for (mode, one_off) in [(ImageCacheMode::Auto, false), (ImageCacheMode::None, true)] {
+        let Ok(ImageSource::Animated(source)) = Cache::default().decode_image(&bytes, mode) else {
+          panic!("expected an animation");
+        };
+
+        assert_eq!(drawn(&source, 100, 4).is_one_off(), one_off, "{format}");
+      }
+    }
   }
 
   /// The frame `source` shows at `time_ms`, drawn `size` by `size`.
