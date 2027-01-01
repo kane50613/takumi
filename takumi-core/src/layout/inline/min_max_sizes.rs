@@ -83,9 +83,13 @@ impl<'c> InlineNode<'c> {
       if state.include_used_fonts {
         state.accumulate_used_fonts(shape.run_fonts(), 1.0);
       }
+      let mut metrics = state.metrics;
+      if data.trim != (false, false) {
+        state.trim_metrics(&mut metrics, data.trim, 1.0);
+      }
       TextLine {
         width: shape.snapped_width(),
-        metrics: state.metrics,
+        metrics,
         top: state.text_top,
         height: state.text_line_height(),
       }

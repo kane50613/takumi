@@ -827,9 +827,34 @@ impl<'s, 'a, 'c> InlineLayoutAlgorithm<'s, 'a, 'c> {
       return line_box;
     }
 
+    let (start, end) = self.items_data.trim;
+    if start || end {
+      self.context.open_boxes[0].trim_metrics(
+        &mut self.line.metrics,
+        (
+          start
+            && self
+              .break_token
+              .is_none_or(|token| !token.is_past_first_formatted_line),
+          end
+            && (line_info.break_token.is_none()
+              || (line_info.has_forced_break
+                && self.items_data.items[line_info.end_item_index..]
+                  .iter()
+                  .all(|item| {
+                    item.is_empty_item
+                      || item.is_collapsible_space_only()
+                      || item.length() == 0 && item.is_normal_text()
+                  }))
+              || line_clamp_state == LineClampState::LineClampEllipsis),
+        ),
+        line_info.text_fit_scale,
+      );
+    }
+
     // The items sat on a baseline at zero; the line box's top is zero from here.
     for item in &mut line_box {
-      item.offset.block_offset += line_box_metrics.ascent;
+      item.offset.block_offset += self.line.metrics.ascent;
     }
 
     #[cfg(test)]
@@ -1003,7 +1028,16 @@ impl<'s, 'a, 'c> InlineLayoutAlgorithm<'s, 'a, 'c> {
     line_info: &LineInfo<'a, 'c>,
     line_box_bfc: Option<LayoutUnit>,
   ) -> LayoutUnit {
-    let Some(object) = line_info.results.last().and_then(|r| r.item.layout_object) else {
+    if !line_info.has_forced_break {
+      return LayoutUnit::ZERO;
+    }
+    let Some(object) = line_info
+      .results
+      .iter()
+      .rev()
+      .find(|r| r.item.is_forced_line_break())
+      .and_then(|r| r.item.layout_object)
+    else {
       return LayoutUnit::ZERO;
     };
     if !object.is_br() {
@@ -1158,6 +1192,25 @@ mod tests {
     },
     layout_unit::LayoutUnit,
   };
+
+  #[cfg(feature = "html")]
+  #[test]
+  fn text_box_cap_alphabetic() {
+    let tree = crate::layout::inline::testing::render_root(
+      crate::fonts::shaping::testing::GEIST,
+      "Geist",
+      from_html(r#"<p class="title">Title</p>"#, FromHtmlOptions::default()).unwrap(),
+      ".title {display:block; margin:0; font:40px/60px Geist; text-box:trim-both cap alphabetic}",
+    );
+    let results = LayoutResults::compute_document(
+      &tree,
+      Size {
+        width: AvailableSpace::Definite(400.0),
+        height: AvailableSpace::MaxContent,
+      },
+    );
+    assert_eq!(results.layout(tree.root().id).size.height, 28.40625);
+  }
 
   /// Each line's line-left offset, top, and inline size, then the text of its items.
   fn layout_lines(block: BoxRef<'_>, available_width: f32) -> Vec<String> {

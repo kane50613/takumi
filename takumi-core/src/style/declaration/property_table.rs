@@ -324,6 +324,7 @@ define_style! {
       rotate: Option<Angle>,
       row_gap: Gap where alias = "grid_row_gap",
       scale: Option<SpacePair<PercentageNumber>>,
+      text_box_trim: TextBoxTrim,
       text_decoration_color: ColorInput,
       text_decoration_inset: TextDecorationInset,
       text_decoration_thickness: TextDecorationThickness,
@@ -394,6 +395,7 @@ define_style! {
       list_style_type: ListStyleType,
       orphans: MinLines,
       tab_size: TabSize,
+      text_box_edge: TextBoxEdge,
       text_fit: TextFit,
       text_indent: TextIndent,
       text_shadow: Option<TextShadows>,
@@ -604,6 +606,7 @@ define_style! {
       WebkitTextStrokeWidth = width,
       WebkitTextStrokeColor = color,
     ],
+    text_box: TextBox => [TextBoxTrim: trim, TextBoxEdge: edge],
     text_decoration: TextDecoration => |value| [
       TextDecorationLine = Some(value.line),
       TextDecorationStyle = value.style,

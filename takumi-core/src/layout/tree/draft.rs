@@ -16,7 +16,7 @@ use crate::{
   },
   layout_unit::BoxStrut,
   sort_key::sort_by_key,
-  style::{Display, Position},
+  style::{Display, Position, TextBoxTrim},
 };
 
 /// A box in a [`BoxBuilder`].
@@ -296,6 +296,7 @@ fn list(drafts: Vec<Draft>, has_background: bool) -> Boxes {
   let mut own_styles = Vec::with_capacity(drafts.len());
   let mut boxes = Boxes {
     query_exhausted: false,
+    has_text_box_trim: false,
     boxes: drafts
       .into_iter()
       .map(|draft| {
@@ -417,6 +418,8 @@ impl Boxes {
             return;
           }
           let layout_box = &mut boxes.boxes[index];
+          boxes.has_text_box_trim |=
+            layout_box.context.style.misc3_data.text_box_trim != TextBoxTrim::None;
           let mut style =
             layout_box.layout_style_in(own[index].as_deref(), layout_box.context.zoom());
 

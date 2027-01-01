@@ -14,7 +14,7 @@ use crate::{
   layout::tree::BoxRef,
   layout_unit::LayoutUnit,
   resources::font::PrimaryFontMetrics,
-  style::{BoxDecorationBreak, VerticalAlignKeyword},
+  style::{BoxDecorationBreak, TextBoxTrim, TextEdge, VerticalAlignKeyword},
 };
 
 pub(super) fn computed_line_height_as_fixed(context: &ResolvedStyle, font: &Font) -> LayoutUnit {
@@ -31,11 +31,7 @@ pub(super) fn scaled_font_height(font: &Font, scale: f32) -> FontHeight {
     return metrics.font_height();
   }
 
-  let mut height = metrics.float_font_height();
-
-  height.ascent *= scale;
-  height.descent *= scale;
-  height
+  metrics.float_font_height().scaled(scale)
 }
 
 /// The line height of a text's box, and whether a taller font in a run grows it.
@@ -169,10 +165,54 @@ impl<'c> InlineBoxState<'c> {
     self.has_start_edge &= self.clones_edges();
   }
 
+  pub(super) fn trim_metrics(
+    &self,
+    height: &mut FontHeight,
+    (start, end): (bool, bool),
+    scale: f32,
+  ) {
+    if !start && !end {
+      return;
+    }
+    let Some(metrics) = self.font.primary_font_metrics() else {
+      return;
+    };
+    let edge = self.style.style.misc_inherited1_data.text_box_edge;
+    let mut trimmed = metrics.float_font_height();
+    match edge.over {
+      TextEdge::Cap => trimmed.ascent = LayoutUnit::from_float_round(metrics.cap_height),
+      TextEdge::Ex => trimmed.ascent = LayoutUnit::from_float_round(metrics.float_x_height()),
+      _ => {}
+    }
+    if edge.alphabetic {
+      trimmed.descent = LayoutUnit::ZERO;
+    }
+    let trimmed = trimmed.scaled(scale);
+    if start {
+      height.ascent = trimmed.ascent;
+    }
+    if end {
+      height.descent = trimmed.descent;
+    }
+  }
+
   /// Where its own box starts above the baseline, and its height, both with border and padding.
   pub(super) fn block_extent(&self, scale: &TextFitScale) -> (LayoutUnit, LayoutUnit) {
     let font = scale.font.as_deref().unwrap_or(&self.font);
-    let height = scaled_font_height(font, scale.scale);
+    let mut height = scaled_font_height(font, scale.scale);
+    if self.node.is_some_and(|node| node.boxes().has_text_box_trim) {
+      let trim = self.style.style.misc3_data.text_box_trim;
+      if trim != TextBoxTrim::None {
+        self.trim_metrics(
+          &mut height,
+          (
+            matches!(trim, TextBoxTrim::Start | TextBoxTrim::Both),
+            matches!(trim, TextBoxTrim::End | TextBoxTrim::Both),
+          ),
+          scale.scale,
+        );
+      }
+    }
     let over = self.borders.line_over + self.padding.line_over;
 
     (

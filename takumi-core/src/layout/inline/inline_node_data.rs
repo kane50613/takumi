@@ -226,6 +226,7 @@ pub(crate) struct InlineNodeData<'c> {
   pub(super) breaks: RefCell<Option<Box<LineBreakCache>>>,
   pub(crate) plaintext_paragraphs: Vec<(usize, TextDirection)>,
   pub(super) list_marker: Option<u32>,
+  pub(super) trim: (bool, bool),
   pub(crate) has_outline: bool,
   pub(crate) has_decoration_inset: bool,
   #[cfg(feature = "fragmentation")]

@@ -165,6 +165,7 @@ pub struct LayoutBox {
 #[derive(Clone)]
 pub struct Boxes {
   pub(super) query_exhausted: bool,
+  pub(crate) has_text_box_trim: bool,
   pub(super) boxes: Vec<LayoutBox>,
   /// The children each box lays out, in layout order, one range per box.
   pub(super) layout_children: Vec<BoxId>,
