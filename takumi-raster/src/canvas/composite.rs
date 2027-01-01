@@ -68,13 +68,9 @@ impl<'a> Fill<'a> {
     if self.coverage.is_some_and(<[u8]>::is_empty) {
       return;
     }
-    let width = bounds.width as usize;
-    let mut raster = None;
-    let mut buffer = Vec::new();
-    let mut merged = Vec::new();
     let mode = self.mode;
     let glyph = matches!(paint, Paint::Glyph(_));
-    let mut rows = match paint {
+    let rows = match paint {
       Paint::Glyph(color)
       | Paint::Solid(color)
       | Paint::Tile(PaintSource::Color(color, _), _)
@@ -114,73 +110,98 @@ impl<'a> Fill<'a> {
         source.rows((bounds.left - self.placement.left) as u32, bounds.width)
       }
       Paint::Image(source, sampling) => {
-        let transform = sampling.logical_to_source;
-        if mode == BlendMode::Normal
-          && self.coverage.is_some()
-          && let PaintSource::Pixmap(image) = source
-          && let Some(offset) = whole_pixel_translation(transform)
-        {
-          let dx = offset.x as i32;
-          let dy = offset.y as i32;
-          let Some(visible) = Placement::from_bounds(
-            bounds.left.max(dx.saturating_neg()),
-            bounds.top.max(dy.saturating_neg()),
-            bounds
-              .right()
-              .min((image.width() as i32).saturating_sub(dx)),
-            bounds
-              .bottom()
-              .min((image.height() as i32).saturating_sub(dy)),
-          ) else {
-            return;
-          };
-          return self.copy(target, visible, image, dx, dy, 255);
-        }
-        let source = source.resolve_for_sampling(
-          || self.sampled_pixels(bounds),
-          sampling.algorithm,
-          &mut raster,
-        );
-        let local = self.coverage.is_none();
-        let (left, top) = if local { (0, 0) } else { (p.left, p.top) };
-        let bilerp = Bilerp::for_draw(
-          Rect::from_xywh(left as f32, top as f32, p.width as f32, p.height as f32),
-          transform,
-        );
-        let x = if local {
-          (bounds.left - self.placement.left) as f32
-        } else {
-          bounds.left as f32
-        } + 0.5;
-        let mut scaled = ScaledRows::new(source, transform, sampling.algorithm, bilerp, x, width);
-        buffer.resize(width, [0; 4]);
-        return self.walk(target, bounds, |y, row| {
-          let y = if local { y - self.placement.top } else { y } as f32 + 0.5;
-          if let Some(scaled) = &mut scaled {
-            scaled.fill(y, &mut buffer);
-          } else {
-            let start = transform.transform_point(x, y);
-            match source {
-              PaintSource::Pixmap(image)
-                if sampling.algorithm != crate::style::ImageScalingAlgorithm::Pixelated =>
-              {
-                row.sample(&mut buffer, transform, start, |u, v| {
-                  bilerp.sample(image.pixels(), image.width(), image.height(), u, v)
-                });
-              }
-              _ => row.sample(&mut buffer, transform, start, |u, v| {
-                interpolate(source, sampling.algorithm, bilerp, u, v).unwrap_or_default()
-              }),
-            }
-          }
-          row.sampled(mode, &mut buffer, &mut merged);
-        });
+        return self.paint_image(target, bounds, source, sampling);
       }
     };
-    buffer.resize(width, [0; 4]);
+    self.paint_rows(target, bounds, rows);
+  }
+
+  #[cfg_attr(target_arch = "wasm32", inline(never))]
+  fn paint_rows(self, target: &mut PixmapMut<'_>, bounds: Placement, mut rows: RowSource<'_>) {
+    let width = bounds.width as usize;
+    let mode = self.mode;
+    let mut buffer = vec![[0; 4]; width];
+    let mut merged = Vec::new();
     self.walk(target, bounds, |y, row| {
       rows.fill((y - self.placement.top) as u32, &mut buffer);
       row.blend(&mode, &buffer, &mut merged);
+    });
+  }
+
+  #[cfg_attr(target_arch = "wasm32", inline(never))]
+  fn paint_image(
+    self,
+    target: &mut PixmapMut<'_>,
+    bounds: Placement,
+    source: PaintSource<'_>,
+    sampling: SamplingOptions,
+  ) {
+    let p = self.placement;
+    let width = bounds.width as usize;
+    let mode = self.mode;
+    let transform = sampling.logical_to_source;
+    if mode == BlendMode::Normal
+      && self.coverage.is_some()
+      && let PaintSource::Pixmap(image) = source
+      && let Some(offset) = whole_pixel_translation(transform)
+    {
+      let dx = offset.x as i32;
+      let dy = offset.y as i32;
+      let Some(visible) = Placement::from_bounds(
+        bounds.left.max(dx.saturating_neg()),
+        bounds.top.max(dy.saturating_neg()),
+        bounds
+          .right()
+          .min((image.width() as i32).saturating_sub(dx)),
+        bounds
+          .bottom()
+          .min((image.height() as i32).saturating_sub(dy)),
+      ) else {
+        return;
+      };
+      return self.copy(target, visible, image, dx, dy, 255);
+    }
+    let mut raster = None;
+    let mut buffer = Vec::new();
+    let mut merged = Vec::new();
+    let source = source.resolve_for_sampling(
+      || self.sampled_pixels(bounds),
+      sampling.algorithm,
+      &mut raster,
+    );
+    let local = self.coverage.is_none();
+    let (left, top) = if local { (0, 0) } else { (p.left, p.top) };
+    let bilerp = Bilerp::for_draw(
+      Rect::from_xywh(left as f32, top as f32, p.width as f32, p.height as f32),
+      transform,
+    );
+    let x = if local {
+      (bounds.left - self.placement.left) as f32
+    } else {
+      bounds.left as f32
+    } + 0.5;
+    let mut scaled = ScaledRows::new(source, transform, sampling.algorithm, bilerp, x, width);
+    buffer.resize(width, [0; 4]);
+    self.walk(target, bounds, |y, row| {
+      let y = if local { y - self.placement.top } else { y } as f32 + 0.5;
+      if let Some(scaled) = &mut scaled {
+        scaled.fill(y, &mut buffer);
+      } else {
+        let start = transform.transform_point(x, y);
+        match source {
+          PaintSource::Pixmap(image)
+            if sampling.algorithm != crate::style::ImageScalingAlgorithm::Pixelated =>
+          {
+            row.sample(&mut buffer, transform, start, |u, v| {
+              bilerp.sample(image.pixels(), image.width(), image.height(), u, v)
+            });
+          }
+          _ => row.sample(&mut buffer, transform, start, |u, v| {
+            interpolate(source, sampling.algorithm, bilerp, u, v).unwrap_or_default()
+          }),
+        }
+      }
+      row.sampled(mode, &mut buffer, &mut merged);
     });
   }
 

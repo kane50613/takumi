@@ -520,20 +520,15 @@ impl Gradient {
   /// a row, as a draw onto transparent pixels stores them: rounded by the `lowp` stages, or by
   /// `store_8888` after the `highp` ones.
   #[cfg_attr(target_arch = "wasm32", inline(never))]
-  #[optimize(speed)]
+  #[cfg_attr(not(target_arch = "wasm32"), optimize(speed))]
   pub(crate) fn shade_row(&self, x: i32, y: i32, out: &mut [[u8; 4]]) {
     if self.needs_highp() {
       self.shade_highp(x, y, HighpRow::Bytes(out));
       return;
     }
 
-    // Only the `highp` conical stages leave a lane undefined.
-    let t_of = |chunk: usize| self.t_at(x + (chunk * LANES) as i32, y, &mut [true; LANES]);
-
     let Some(runs) = self.runs(out.len()) else {
-      for (chunk, pixels) in out.chunks_mut(LANES).enumerate() {
-        self.shade_lowp(&t_of(chunk), pixels);
-      }
+      self.shade_lowp_row(x, y, out);
       return;
     };
 
@@ -547,8 +542,22 @@ impl Gradient {
       return;
     }
 
+    self.shade_runs_row(runs, x, y, out);
+  }
+
+  #[cfg_attr(target_arch = "wasm32", inline(never))]
+  #[optimize(speed)]
+  fn shade_lowp_row(&self, x: i32, y: i32, out: &mut [[u8; 4]]) {
     for (chunk, pixels) in out.chunks_mut(LANES).enumerate() {
-      let t = t_of(chunk);
+      let t = self.t_at(x + (chunk * LANES) as i32, y, &mut [true; LANES]);
+      self.shade_lowp(&t, pixels);
+    }
+  }
+
+  #[cfg_attr(target_arch = "wasm32", inline(never))]
+  fn shade_runs_row(&self, runs: &ColorRuns, x: i32, y: i32, out: &mut [[u8; 4]]) {
+    for (chunk, pixels) in out.chunks_mut(LANES).enumerate() {
+      let t = self.t_at(x + (chunk * LANES) as i32, y, &mut [true; LANES]);
 
       if t.iter().all(|t| t.is_finite()) {
         pixels.copy_from_slice(&runs.colors(&t)[..pixels.len()]);
@@ -568,6 +577,8 @@ impl Gradient {
   }
 
   /// Fills a row from `runs`, or reports that its `t` overflows, which only the stages color.
+  #[cfg_attr(target_arch = "wasm32", inline(never))]
+  #[optimize(speed)]
   fn fill_row(&self, runs: &ColorRuns, x: i32, y: i32, out: &mut [[u8; 4]]) -> bool {
     let matrix = &self.device_to_unit;
     // As `seed_and_map` has it.
@@ -706,6 +717,14 @@ impl Gradient {
   fn t(&self, x: F, y: F, defined: &mut [bool; LANES]) -> F {
     match self.kind {
       Kind::Linear => x,
+      _ => self.t_non_linear(x, y, defined),
+    }
+  }
+
+  #[cfg_attr(target_arch = "wasm32", inline(never))]
+  fn t_non_linear(&self, x: F, y: F, defined: &mut [bool; LANES]) -> F {
+    match self.kind {
+      Kind::Linear => x,
       Kind::Radial { scale, bias } => {
         let radius: F = lanes(|lane| (x[lane] * x[lane] + y[lane] * y[lane]).sqrt());
 
@@ -742,6 +761,14 @@ impl Gradient {
           *t = t.clamp(0.0, 1.0);
         }
       }
+      _ => self.tile_non_pad(t),
+    }
+  }
+
+  #[cfg_attr(target_arch = "wasm32", inline(never))]
+  fn tile_non_pad(&self, t: &mut F) {
+    match self.spread {
+      SpreadMethod::Pad => {}
       SpreadMethod::Repeat => {
         for t in t {
           *t = (*t - t.floor()).clamp(0.0, 1.0);
