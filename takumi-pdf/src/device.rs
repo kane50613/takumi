@@ -686,15 +686,6 @@ impl PaintDevice for PdfDevice<'_, '_, '_, '_> {
     self.clip_out_to(shape, self.shadow_moved(transform));
   }
 
-  // PDF leaves antialiasing to the viewer, as Skia's PDF backend does.
-  fn push_aliased_clip(&mut self, shape: &FillShape, transform: Affine) {
-    self.push_clip(shape, transform);
-  }
-
-  fn push_aliased_clip_out(&mut self, shape: &FillShape, transform: Affine) {
-    self.push_clip_out(shape, transform);
-  }
-
   fn pop_clip(&mut self) {
     self.close();
   }
