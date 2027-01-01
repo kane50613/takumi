@@ -1,7 +1,16 @@
 //! Bitmap images: JPEG bytes embedded as they came, the IDAT data of a non-interlaced
 //! grayscale, RGB, or indexed PNG passed through, other PNGs and WebP decoded, and raw RGBA.
 
-#![cfg_attr(not(test), deny(clippy::indexing_slicing, clippy::string_slice))]
+#![cfg_attr(
+  not(test),
+  deny(
+    clippy::indexing_slicing,
+    clippy::string_slice,
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic
+  )
+)]
 mod jpeg;
 mod png;
 

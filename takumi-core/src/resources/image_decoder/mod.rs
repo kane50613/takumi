@@ -1,6 +1,17 @@
 //! Bitmap decoding behind one format sniff: still images, animation timelines, and scaled decodes
 //! that never hold a full-size frame.
 
+#![cfg_attr(
+  not(test),
+  deny(
+    clippy::indexing_slicing,
+    clippy::string_slice,
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic
+  )
+)]
+
 use std::{
   fmt::{self, Display, Formatter},
   iter::from_fn,
@@ -124,6 +135,12 @@ pub enum DecodeFailure {
   /// The image uses a feature the decoder does not support.
   #[error("it uses an unsupported feature")]
   Unsupported,
+}
+
+impl From<crate::bytes::Truncated> for DecodeFailure {
+  fn from(_: crate::bytes::Truncated) -> Self {
+    Self::Truncated
+  }
 }
 
 impl DecodeFailure {
@@ -541,14 +558,14 @@ pub(super) fn jpeg_segments(bytes: &[u8]) -> impl Iterator<Item = (u8, &[u8])> {
 
 /// Top-level RIFF chunks of a WebP, as `(id, payload)` pairs.
 pub(super) fn webp_chunks(bytes: &[u8]) -> impl Iterator<Item = ([u8; 4], &[u8])> {
-  let mut offset = 12;
+  let mut chunks = Bytes::new(bytes).at(12).ok();
   from_fn(move || {
-    let header: [u8; 8] = bytes.get(offset..offset + 8)?.try_into().ok()?;
-    let size = u32::from_le_bytes([header[4], header[5], header[6], header[7]]) as usize;
-    let start = offset.checked_add(8)?;
-    let payload = bytes.get(start..start.checked_add(size)?)?;
-    offset = start.checked_add(size)?.checked_add(size & 1)?;
-    Some(([header[0], header[1], header[2], header[3]], payload))
+    let mut chunk = chunks.take()?;
+    let id = chunk.array().ok()?;
+    let size = chunk.u32_le().ok()?;
+    let payload = chunk.take(size).ok()?;
+    chunks = chunk.at(size & 1).ok();
+    Some((id, payload))
   })
 }
 

@@ -1,6 +1,15 @@
 //! Reads PNG files a row at a time. <https://www.w3.org/TR/png-3/>
 
-#![cfg_attr(not(test), deny(clippy::indexing_slicing, clippy::string_slice))]
+#![cfg_attr(
+  not(test),
+  deny(
+    clippy::indexing_slicing,
+    clippy::string_slice,
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic
+  )
+)]
 use std::{
   array,
   mem::{swap, take},
