@@ -645,7 +645,8 @@ fn kinds_share_the_pool() {
       .count()
   };
 
-  for source in 0..4 {
+  // An image drawn once would only be on trial.
+  for source in (0..4).flat_map(|source| [source; 2]) {
     keep_buffer(&cache, source, 512);
   }
   assert!(pool_weight(&cache) > 3 << 20);
@@ -729,4 +730,36 @@ fn a_shared_cache_is_one_cache() {
     (ImageSource::Encoded(x), ImageSource::Encoded(y)) => assert!(Arc::ptr_eq(x, y)),
     _ => panic!("expected encoded bitmaps"),
   }
+}
+
+/// Images nobody draws twice take an eighth of the cache, and one that returns is kept.
+#[test]
+fn images_drawn_once_leave_room() {
+  let side = 512;
+  let bytes = u64::from(side) * u64::from(side) * 4;
+  let cache = CacheOptions::builder().max_bytes(bytes * 32).build();
+  let decoded = std::cell::Cell::new(0);
+  let draw = |id: u128| {
+    let _ = cache.decoded(Some(ContentKey::exact(id)), sized(side, side), || {
+      decoded.set(decoded.get() + 1);
+      Ok(Arc::new(
+        ImageBuffer::from_premultiplied_rgba(vec![0; bytes as usize], side, side).unwrap(),
+      ))
+    });
+  };
+
+  (0..40).for_each(draw);
+  assert!(cache.stats().images.current <= bytes * 4);
+
+  // Image 0 has left. It decodes once more, and stays through the images after it.
+  draw(0);
+  (100..140).for_each(draw);
+  draw(0);
+  assert_eq!(decoded.get(), 40 + 1 + 40);
+
+  // An image drawn again while it is still on trial stays too.
+  draw(139);
+  (200..240).for_each(draw);
+  draw(139);
+  assert_eq!(decoded.get(), 40 + 1 + 40 + 40);
 }
