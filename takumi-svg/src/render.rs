@@ -28,7 +28,6 @@ use takumi_core::{
 
 use crate::{
   Frame, GlyphStroke, Rgba, SvgDocument,
-  box_model::{rounded_rect_path_data, shape_path_data},
   document::Value,
   gradient::LayerEmitter,
   image::{Drawing, PRESERVE_ASPECT_NONE, emit_image},
@@ -75,7 +74,12 @@ impl<'n> PlacedBox<'n> {
 
   /// Absolute SVG path `d` for the rounded border box.
   pub(crate) fn border_box_path_data(&self) -> String {
-    rounded_rect_path_data(self.border(), self.frame.layout.size, self.frame.origin)
+    let shape = FillShape::RoundedRect {
+      border: *self.border(),
+      size: self.frame.layout.size,
+      offset: Point::ZERO,
+    };
+    path_data(&shape.to_commands(), self.frame.translation())
   }
 
   /// Emits the element's `mask-image` as an SVG `<mask>` painted into the border
@@ -553,10 +557,13 @@ fn background_clip_path_data(
 ) -> Option<(String, FillRule)> {
   match background.clip.shape(background.size)? {
     FillShape::Rect(_) => None,
-    shape => Some((
-      shape_path_data(&shape, frame.origin + background.offset),
-      shape.rule(),
-    )),
+    shape => {
+      let at = frame.origin + background.offset;
+      Some((
+        path_data(&shape.to_commands(), Affine::translation(at.x, at.y)),
+        shape.rule(),
+      ))
+    }
   }
 }
 

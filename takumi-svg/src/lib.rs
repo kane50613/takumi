@@ -40,7 +40,6 @@
 //!   scene drew before the element, written once and drawn again by `<use>`).
 //! - Affine transforms.
 
-mod box_model;
 mod document;
 mod filter;
 mod gradient;
