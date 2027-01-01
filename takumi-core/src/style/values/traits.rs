@@ -212,17 +212,6 @@ impl ParseError {
   }
 }
 
-/// Runs the internal `FromCss` parser over `source`, mapping the borrowed
-/// `cssparser` error into the owned public [`ParseError`].
-fn parse_css_str<T>(source: &str) -> Result<T, ParseError>
-where
-  T: for<'i> FromCss<'i>,
-{
-  let mut parser = Parser::new(source);
-
-  T::from_css(&mut parser).map_err(|error| ParseError::from_css_error(&error))
-}
-
 /// Parses a CSS value type from a string.
 pub trait FromCssStr: Sized {
   /// Parses `source` into this value type.
@@ -234,7 +223,9 @@ where
   T: for<'i> FromCss<'i>,
 {
   fn from_css_str(source: &str) -> Result<Self, ParseError> {
-    parse_css_str::<Self>(source)
+    let mut parser = Parser::new(source);
+
+    Self::from_css(&mut parser).map_err(|error| ParseError::from_css_error(&error))
   }
 }
 

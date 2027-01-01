@@ -522,13 +522,13 @@ impl Node {
 
   /// Blink's `ComputeDouble`: the value in the canonical unit of its category, each length as
   /// `lengths` resolves it and each channel keyword as `channel` gives it.
-  fn compute(&self, lengths: Lengths<'_>, channel: &dyn Fn(usize) -> Option<f64>) -> Option<f64> {
+  fn compute(&self, lengths: Lengths<'_>, channel: Option<f64>) -> Option<f64> {
     match self {
       Self::Literal(literal) if literal.category() == Category::Length => {
         lengths.px(literal.value, literal.unit)
       }
       Self::Literal(literal) => literal.canonical_value(),
-      Self::Keyword(Keyword::Channel(index, _)) => channel(*index),
+      Self::Keyword(Keyword::Channel(..)) => channel,
       Self::Keyword(Keyword::None) => None,
       Self::Operation(operation) => {
         operation.evaluate_with(|operand| operand.compute(lengths, channel))
@@ -540,7 +540,7 @@ impl Node {
   /// when an operation's category has no canonical unit, such as a length and a percentage.
   fn compute_in_canonical_unit(&self, lengths: Lengths<'_>) -> Option<f64> {
     let Self::Operation(operation) = self else {
-      return self.compute(lengths, &|_| None);
+      return self.compute(lengths, None);
     };
 
     if !matches!(
@@ -949,7 +949,7 @@ impl MathExpr {
   pub(crate) fn compute_color_argument(&self) -> f64 {
     self
       .node
-      .compute(Lengths::Absolute, &|_| None)
+      .compute(Lengths::Absolute, None)
       .unwrap_or(f64::NAN)
   }
 
@@ -992,7 +992,7 @@ impl MathExpr {
     let computed = |lengths: Lengths<'_>| {
       self
         .range
-        .clamp(node.compute(lengths, &|_| None).map_or(0.0, clamp_double) as f32)
+        .clamp(node.compute(lengths, None).map_or(0.0, clamp_double) as f32)
     };
 
     match node.category() {
@@ -1025,7 +1025,7 @@ impl MathExpr {
   /// for a relative length without an element.
   pub(crate) fn compute_canonical(&self, sizing: Option<&SizingContext>) -> Option<f64> {
     let lengths = sizing.map_or(Lengths::Absolute, Lengths::Css);
-    let value = self.node.compute(lengths, &|_| None)?;
+    let value = self.node.compute(lengths, None)?;
     let value = if value.is_nan() { 0.0 } else { value };
 
     Some(clamp_double(self.range.clamp(value)))

@@ -261,14 +261,7 @@ impl Utility {
             } else {
               css
             };
-            let css = signed(css, negative);
-            let mut utility = Self::from_row(row);
-            let is_written = match shadow_of(root, row) {
-              Some(shadow) => utility.write_shadow(shadow, row, &css, modifier),
-              None => utility.write_value(row, &css, &[], modifier),
-            };
-
-            if is_written && !utility.invalid {
+            if let Some(utility) = Self::finish_row(root, row, css, negative, modifier) {
               return Some(utility);
             }
           }
@@ -304,9 +297,18 @@ impl Utility {
     negative: bool,
     modifier: Option<Modifier<'_>>,
   ) -> Option<Self> {
-    let css = signed(row.bracketed(value)?, negative);
-    let mut utility = Self::from_row(row);
+    Self::finish_row(root, row, row.bracketed(value)?, negative, modifier)
+  }
 
+  fn finish_row(
+    root: &str,
+    row: UtilityRow,
+    css: String,
+    negative: bool,
+    modifier: Option<Modifier<'_>>,
+  ) -> Option<Self> {
+    let css = signed(css, negative);
+    let mut utility = Self::from_row(row);
     let is_written = match shadow_of(root, row) {
       Some(shadow) => utility.write_shadow(shadow, row, &css, modifier),
       None => utility.write_value(row, &css, &[], modifier),
