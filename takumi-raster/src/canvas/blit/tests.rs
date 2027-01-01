@@ -486,3 +486,17 @@ fn composite_pixmap_matches_fill_across_modes_alpha_and_clip() {
     }
   }
 }
+
+#[test]
+fn screen_matches_individual_pixels_for_every_byte_pair() {
+  for s in 0..=255u8 {
+    let src: Vec<_> = (0..=255u8).map(|a| [s, a, 255 - s, a]).collect();
+    let mut dst: Vec<_> = (0..=255u8).map(|d| [d, s, d, s]).collect();
+    let mut expected = dst.clone();
+    for (pixel, &source) in expected.iter_mut().zip(&src) {
+      blend_premultiplied_pixel(pixel, source, BlendMode::Screen);
+    }
+    blend_row(&mut dst, &src, BlendMode::Screen);
+    assert_eq!(dst, expected);
+  }
+}
