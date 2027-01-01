@@ -627,7 +627,10 @@ impl Pool {
 
     match self.store.get_value_or_guard(&pool_key, None) {
       GuardResult::Value(entry) => match entry.value {
-        PoolEntry::SizedImage(image) => Ok(image),
+        PoolEntry::SizedImage(image) => {
+          self.pass(&pool_key);
+          Ok(image)
+        }
         PoolEntry::Transient(result) => result.map_err(|error| error.duplicate()),
         _ => decode(),
       },
