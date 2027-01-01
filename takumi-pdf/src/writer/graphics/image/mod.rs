@@ -422,7 +422,7 @@ fn decode_png(data: Data) -> Result<Repr, String> {
         color_type: ColorType::Rgb | ColorType::Rgba,
         bit_depth: 8,
         ..
-      } if reader.has_alpha() => Ok(Repr::sampled(reader.read_rgba()?, ColorType::Rgba, 8)),
+      } if reader.has_alpha() => Ok(Repr::from_rgba8(reader.read_rgba()?)),
       Header {
         color_type: ColorType::Grayscale | ColorType::Indexed,
         bit_depth: ..=8,
@@ -491,15 +491,12 @@ fn read_indexes(reader: &mut PngReader<'_>) -> Result<Repr, DecodeFailure> {
     }
   })?;
 
-  Ok(Repr::Sampled(SampledRepr {
-    color_channel: deflate_encode(&samples),
-    alpha_channel: alpha
-      .iter()
-      .any(|&alpha| alpha != u8::MAX)
-      .then(|| deflate_encode(&alpha)),
-    bits_per_component: depth as u8,
+  Ok(SampledRepr::from_planes(
+    &samples,
+    (!alpha.is_empty()).then_some(alpha.as_slice()),
+    depth as u8,
     palette,
-  }))
+  ))
 }
 
 /// The pixels of a PNG with samples of whole bytes, which a PDF stores as they are.
@@ -507,43 +504,54 @@ fn read_samples(reader: &mut PngReader<'_>) -> Result<Repr, DecodeFailure> {
   let depth = reader.header.bit_depth;
   let sample = usize::from(depth / 8);
   let width = reader.size().0 as usize;
+  let pixels = reader.frame_pixels()?;
+  let color_stride = usize::from(png_color_space(reader.header.color_type).components()) * sample;
+  let source = reader.header.color_type.channels() * sample;
   let has_alpha = reader.has_alpha();
-  let color = match png_color_space(reader.header.color_type) {
-    ColorSpace::Gray if has_alpha => ColorType::GrayscaleAlpha,
-    ColorSpace::Gray => ColorType::Grayscale,
-    _ if has_alpha => ColorType::Rgba,
-    _ => ColorType::Rgb,
-  };
-  let (source, stride) = (
-    reader.header.color_type.channels() * sample,
-    color.channels() * sample,
-  );
   let colors = reader.colors();
-  let has_transparent_color = source < stride;
-  let mut pixels = vec![
-    u8::MAX;
-    reader
-      .frame_pixels()?
-      .checked_mul(stride)
+  let mut color = vec![
+    0;
+    pixels
+      .checked_mul(color_stride)
       .ok_or(DecodeFailure::Malformed)?
+  ];
+  let mut alpha = vec![
+    u8::MAX;
+    has_alpha
+      .then(|| pixels.checked_mul(sample).ok_or(DecodeFailure::Malformed))
+      .transpose()?
+      .unwrap_or(0)
   ];
 
   reader.read_rows(&mut |row| {
     let first = row.y * width + row.x;
-
-    let output = pixels
-      .chunks_exact_mut(stride)
+    let mut color_out = color
+      .chunks_exact_mut(color_stride)
       .skip(first)
       .step_by(row.step);
-    for (pixel, samples) in output.zip(row.samples.chunks_exact(source)) {
-      let (channels, alpha) = pixel.split_at_mut(source);
-      channels.copy_from_slice(samples);
-      if has_transparent_color && colors.is_transparent(samples) {
-        alpha.fill(0);
+    let mut alpha_out = alpha.chunks_exact_mut(sample).skip(first).step_by(row.step);
+
+    for samples in row.samples.chunks_exact(source) {
+      let (rgb, opacity) = samples.split_at(color_stride);
+      if let Some(dst) = color_out.next() {
+        dst.copy_from_slice(rgb);
+      }
+      if let Some(alpha_dst) = alpha_out.next() {
+        if !opacity.is_empty() {
+          alpha_dst.copy_from_slice(opacity);
+        } else if colors.is_transparent(samples) {
+          alpha_dst.fill(0);
+        }
       }
     }
   })?;
-  Ok(Repr::sampled(pixels, color, depth))
+
+  Ok(SampledRepr::from_planes(
+    &color,
+    has_alpha.then_some(alpha.as_slice()),
+    depth,
+    None,
+  ))
 }
 
 fn jpeg_metadata(data: &[u8]) -> Result<(ImageMetadata, bool), String> {
@@ -588,36 +596,43 @@ fn decode_webp(data: Data) -> Result<Repr, String> {
   let first_frame = WebpReader::new(data.as_ref())
     .and_then(WebpReader::read_rgba)
     .map_err(|e| e.to_string())?;
-  Ok(Repr::sampled(first_frame, ColorType::Rgba, 8))
+  Ok(Repr::from_rgba8(first_frame))
+}
+
+impl SampledRepr {
+  fn from_planes(
+    color: &[u8],
+    alpha: Option<&[u8]>,
+    bits_per_component: u8,
+    palette: Option<Vec<u8>>,
+  ) -> Repr {
+    let alpha_channel = alpha
+      .filter(|alpha| bits_per_component == 16 || alpha.iter().any(|&a| a != u8::MAX))
+      .map(deflate_encode);
+    Repr::Sampled(Self {
+      color_channel: deflate_encode(color),
+      alpha_channel,
+      bits_per_component,
+      palette,
+    })
+  }
 }
 
 impl Repr {
-  fn sampled(mut pixels: Vec<u8>, color: ColorType, bits_per_component: u8) -> Self {
-    let alpha_channel = if matches!(color, ColorType::Rgba | ColorType::GrayscaleAlpha) {
-      let sample = usize::from(bits_per_component / 8);
-      let stride = color.channels() * sample;
-      let colors = stride - sample;
-      let mut alpha = Vec::with_capacity(pixels.len() / stride * sample);
-      let mut dest = 0;
-      // The destination can only trail the next unread pixel.
-      for start in (0..pixels.len()).step_by(stride) {
-        let (_, channels) = pixels.split_at(start + colors);
-        let (opacity, _) = channels.split_at(sample);
-        alpha.extend_from_slice(opacity);
-        pixels.copy_within(start..start + colors, dest);
-        dest += colors;
+  fn from_rgba8(mut pixels: Vec<u8>) -> Self {
+    let mut alpha = Vec::with_capacity(pixels.len() / 4);
+    let mut dest = 0;
+    // The destination can only trail the next unread pixel.
+    for start in (0..pixels.len()).step_by(4) {
+      let (_, tail) = pixels.split_at(start + 3);
+      if let Some(&opacity) = tail.first() {
+        alpha.push(opacity);
       }
-      pixels.truncate(dest);
-      (bits_per_component == 16 || alpha.iter().any(|&a| a != 255)).then(|| deflate_encode(&alpha))
-    } else {
-      None
-    };
-    Self::Sampled(SampledRepr {
-      color_channel: deflate_encode(&pixels),
-      alpha_channel,
-      bits_per_component,
-      palette: None,
-    })
+      pixels.copy_within(start..start + 3, dest);
+      dest += 3;
+    }
+    pixels.truncate(dest);
+    SampledRepr::from_planes(&pixels, Some(&alpha), 8, None)
   }
 }
 
@@ -628,38 +643,16 @@ mod tests {
   use takumi_core::resources::deflate::crc32;
 
   #[test]
-  fn split_samples_preserves_channel_order_and_depth() {
-    for (color, depth, input, pixels, alpha) in [
+  fn split_rgba8_preserves_channel_order_and_skips_opaque_alpha() {
+    for (input, pixels, alpha) in [
       (
-        ColorType::Rgba,
-        8,
         &[1, 2, 3, 4, 5, 6, 7, 8][..],
         &[1, 2, 3, 5, 6, 7][..],
         &[4, 8][..],
       ),
-      (
-        ColorType::GrayscaleAlpha,
-        8,
-        &[1, 255, 2, 255],
-        &[1, 2],
-        &[],
-      ),
-      (
-        ColorType::GrayscaleAlpha,
-        16,
-        &[1, 2, 3, 4, 5, 6, 7, 8],
-        &[1, 2, 5, 6],
-        &[3, 4, 7, 8],
-      ),
-      (
-        ColorType::Rgba,
-        16,
-        &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 255, 255],
-        &[1, 2, 3, 4, 5, 6, 9, 10, 11, 12, 13, 14],
-        &[7, 8, 255, 255],
-      ),
+      (&[1, 2, 3, 255, 5, 6, 7, 255], &[1, 2, 3, 5, 6, 7], &[]),
     ] {
-      let Repr::Sampled(image) = Repr::sampled(input.to_vec(), color, depth) else {
+      let Repr::Sampled(image) = Repr::from_rgba8(input.to_vec()) else {
         unreachable!()
       };
       assert_eq!(image.color_channel, deflate_encode(pixels));
@@ -667,7 +660,7 @@ mod tests {
         image.alpha_channel,
         (!alpha.is_empty()).then(|| deflate_encode(alpha))
       );
-      assert_eq!(image.bits_per_component, depth);
+      assert_eq!(image.bits_per_component, 8);
     }
   }
 
