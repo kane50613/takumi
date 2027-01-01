@@ -583,7 +583,7 @@ mod tests {
 
     let id = |data: &[u8]| {
       Font::new_variable(
-        data.to_vec().into(),
+        Data::new(data.to_vec()),
         FontSource::hash(data),
         0,
         &[(*b"wght", 500.0)],
@@ -599,7 +599,7 @@ mod tests {
 
   #[test]
   fn advance_widths_cache_only_glyphs_used_in_the_pdf() {
-    let data = Data::from(archivo());
+    let data = Data::new(archivo());
     let data_id = FontSource::hash(data.as_ref());
     let font = Font::new_variable(data, data_id, 0, &[], Codepoints::default()).expect("font");
     let glyph = GlyphId::new(1);
@@ -613,7 +613,7 @@ mod tests {
 
   #[test]
   fn variation_instances_use_the_same_reverse_cmap() {
-    let data = Data::from(archivo());
+    let data = Data::new(archivo());
     let data_id = FontSource::hash(data.as_ref());
     let codepoints = Codepoints::default();
     let regular =
