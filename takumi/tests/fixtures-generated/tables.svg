@@ -37,13 +37,13 @@
   <path d="M28 101h180v31h-180v-31Zm1 1h178v29h-178v-29Z" fill="#cbd5e1" fill-rule="evenodd"/>
   <path d="M208 101h156v31h-156v-31Zm1 1h154v29h-154v-29Z" fill="#cbd5e1" fill-rule="evenodd"/>
   <clipPath id="cp0">
-    <path d="M28 132H208.063V163H28Z"/>
+    <path d="M28 132h180.06v31h-180.06v-31Z"/>
   </clipPath>
   <g clip-path="url(#cp0)">
     <rect x="28" y="132" width="336" height="31" fill="#f1f5f9"/>
   </g>
   <clipPath id="cp1">
-    <path d="M208.063 132H364V163H208.063Z"/>
+    <path d="M208.06 132h155.94v31h-155.94v-31Z"/>
   </clipPath>
   <g clip-path="url(#cp1)">
     <rect x="28" y="132" width="336" height="31" fill="#f1f5f9"/>

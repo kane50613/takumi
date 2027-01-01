@@ -29,37 +29,37 @@
   </g>
   <rect x="16" y="41" width="282" height="103" fill="#fff"/>
   <clipPath id="cp0">
-    <path d="M20 45H153.563V74H20Z"/>
+    <path d="M20 45h133.56v29h-133.56v-29Z"/>
   </clipPath>
   <g clip-path="url(#cp0)">
     <rect x="20" y="45" width="274" height="95" fill="#dbeafe"/>
   </g>
   <clipPath id="cp1">
-    <path d="M157.563 45H294V74H157.563Z"/>
+    <path d="M157.56 45h136.44v29h-136.44v-29Z"/>
   </clipPath>
   <g clip-path="url(#cp1)">
     <rect x="20" y="45" width="274" height="95" fill="#dbeafe"/>
   </g>
   <clipPath id="cp2">
-    <path d="M20 78H153.563V107H20Z"/>
+    <path d="M20 78h133.56v29h-133.56v-29Z"/>
   </clipPath>
   <g clip-path="url(#cp2)">
     <rect x="20" y="45" width="274" height="95" fill="#dbeafe"/>
   </g>
   <clipPath id="cp3">
-    <path d="M157.563 78H294V107H157.563Z"/>
+    <path d="M157.56 78h136.44v29h-136.44v-29Z"/>
   </clipPath>
   <g clip-path="url(#cp3)">
     <rect x="20" y="45" width="274" height="95" fill="#dbeafe"/>
   </g>
   <clipPath id="cp4">
-    <path d="M20 111H153.563V140H20Z"/>
+    <path d="M20 111h133.56v29h-133.56v-29Z"/>
   </clipPath>
   <g clip-path="url(#cp4)">
     <rect x="20" y="45" width="274" height="95" fill="#dbeafe"/>
   </g>
   <clipPath id="cp5">
-    <path d="M157.563 111H294V140H157.563Z"/>
+    <path d="M157.56 111h136.44v29h-136.44v-29Z"/>
   </clipPath>
   <g clip-path="url(#cp5)">
     <rect x="20" y="45" width="274" height="95" fill="#dbeafe"/>
@@ -67,13 +67,13 @@
   <path d="M20 45h134v29h-134v-29Zm1 1h132v27h-132v-27Z" fill="#94a3b8" fill-rule="evenodd"/>
   <path d="M158 45h136v29h-136v-29Zm1 1h134v27h-134v-27Z" fill="#94a3b8" fill-rule="evenodd"/>
   <clipPath id="cp6">
-    <path d="M20 78H153.563V107H20Z"/>
+    <path d="M20 78h133.56v29h-133.56v-29Z"/>
   </clipPath>
   <g clip-path="url(#cp6)">
     <rect x="20" y="78" width="274" height="29" fill="#fee2e2"/>
   </g>
   <clipPath id="cp7">
-    <path d="M157.563 78H294V107H157.563Z"/>
+    <path d="M157.56 78h136.44v29h-136.44v-29Z"/>
   </clipPath>
   <g clip-path="url(#cp7)">
     <rect x="20" y="78" width="274" height="29" fill="#fee2e2"/>
