@@ -19,7 +19,6 @@ mod util;
 mod xref;
 
 pub(crate) mod content;
-pub(crate) mod data;
 
 pub(crate) mod configure;
 pub(crate) mod error;
@@ -30,8 +29,59 @@ pub(crate) mod stream;
 pub(crate) use content as surface;
 pub(crate) mod text;
 
-pub(crate) use data::*;
 pub(crate) use graphics::*;
 pub(crate) use interactive::*;
 pub(crate) use interchange::*;
 pub(crate) use serialize::{SerializeContext as Document, SerializeSettings};
+
+use std::{
+  fmt::{Debug, Formatter},
+  hash::{Hash, Hasher},
+  sync::Arc,
+};
+
+#[cfg(feature = "images")]
+use takumi_core::resources::image::EncodedBitmap;
+
+/// Shared immutable bytes held by a PDF font or embedded image.
+#[derive(Clone)]
+pub struct Data(Arc<dyn AsRef<[u8]> + Send + Sync>);
+
+impl Data {
+  pub(crate) fn new(bytes: impl AsRef<[u8]> + Send + Sync + 'static) -> Self {
+    Self(Arc::new(bytes))
+  }
+
+  pub(crate) fn from_shared(bytes: Arc<dyn AsRef<[u8]> + Send + Sync>) -> Self {
+    Self(bytes)
+  }
+
+  #[cfg(feature = "images")]
+  pub(crate) fn from_bitmap(bitmap: Arc<EncodedBitmap>) -> Self {
+    struct BitmapBytes(Arc<EncodedBitmap>);
+    impl AsRef<[u8]> for BitmapBytes {
+      fn as_ref(&self) -> &[u8] {
+        self.0.bytes()
+      }
+    }
+    Self::new(BitmapBytes(bitmap))
+  }
+}
+
+impl AsRef<[u8]> for Data {
+  fn as_ref(&self) -> &[u8] {
+    (*self.0).as_ref()
+  }
+}
+
+impl Hash for Data {
+  fn hash<H: Hasher>(&self, state: &mut H) {
+    self.as_ref().hash(state);
+  }
+}
+
+impl Debug for Data {
+  fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+    f.write_str("Data {..}")
+  }
+}

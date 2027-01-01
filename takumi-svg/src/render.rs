@@ -4,9 +4,8 @@ use std::{io, slice};
 
 use takumi_core::{
   RenderOptions,
-  context::BoxStyle,
   error::Result,
-  geometry::{ComputedLayout, Point, Rect, Size},
+  geometry::{Point, Rect, Size},
   layout::{
     background_image_geometry::BackgroundLayer,
     border::BorderProperties,
@@ -17,10 +16,9 @@ use takumi_core::{
   paint_chunk::OutlineRange,
   paint_property::EffectKind,
   painter::{
-    BackgroundClipArea, BoxBackground, BoxBorderPainter, BoxFrame, BoxPainter, CellArea,
-    CellBackground, FillShape, GlyphDevice, GlyphFill, LayerBounds, MaskPaint, MaskStroke,
-    OwnContent, PaintDevice, ShadowShape, StripBackground, StrokeStyle, TableDecorations, TextClip,
-    UNBOUNDED, page_area,
+    BackgroundClipArea, BoxBackground, BoxBorderPainter, BoxFrame, BoxPainter, FillShape,
+    GlyphDevice, GlyphFill, LayerBounds, MaskPaint, MaskStroke, OwnContent, PaintDevice,
+    ShadowShape, StripBackground, StrokeStyle, TableDecorations, TextClip, UNBOUNDED, page_area,
   },
   path_data::{edges_path_data, path_data},
   scene::Scene,
@@ -30,7 +28,6 @@ use takumi_core::{
 
 use crate::{
   Frame, GlyphStroke, Rgba, SvgDocument,
-  box_model::{rounded_rect_path_data, shape_path_data},
   document::Value,
   gradient::LayerEmitter,
   image::{Drawing, PRESERVE_ASPECT_NONE, emit_image},
@@ -77,7 +74,12 @@ impl<'n> PlacedBox<'n> {
 
   /// Absolute SVG path `d` for the rounded border box.
   pub(crate) fn border_box_path_data(&self) -> String {
-    rounded_rect_path_data(self.border(), self.frame.layout.size, self.frame.origin)
+    let shape = FillShape::RoundedRect {
+      border: *self.border(),
+      size: self.frame.layout.size,
+      offset: Point::ZERO,
+    };
+    path_data(&shape.to_commands(), self.frame.translation())
   }
 
   /// Emits the element's `mask-image` as an SVG `<mask>` painted into the border
@@ -161,20 +163,6 @@ impl<'n> PlacedBox<'n> {
     }
   }
 
-  /// Emits the outer `box-shadow`s behind the element.
-  fn emit_box_shadows(&self, doc: &mut SvgDocument) {
-    self
-      .painter
-      .paint_normal_box_shadows(self.frame.origin, &mut DocumentDevice::new(doc));
-  }
-
-  /// Emits the inset `box-shadow`s inside the element's padding box.
-  fn emit_inset_box_shadows(&self, doc: &mut SvgDocument) {
-    self
-      .painter
-      .paint_inset_box_shadows(self.frame.origin, &mut DocumentDevice::new(doc));
-  }
-
   /// Emits the box's shadows, background, through `text_clip` when it has one, and border, as
   /// its part in a table, if any, paints them.
   pub(crate) fn emit_decorations(
@@ -187,66 +175,23 @@ impl<'n> PlacedBox<'n> {
       return Ok(());
     }
 
-    match table {
-      TableDecorations::None => self.emit_box(text_clip, true, doc),
-      TableDecorations::Cell {
-        paints_border,
-        clip: None,
-      } => self.emit_box(text_clip, paints_border, doc),
-      TableDecorations::Cell {
-        paints_border,
-        clip: Some(clip),
-      } => within_cell(doc, self.frame.origin, clip, |doc| {
-        self.emit_box(text_clip, paints_border, doc)
-      }),
-      TableDecorations::Table {
-        grid,
-        grid_offset,
-        paints_border,
-        columns,
-      } => {
-        PlacedBox::new(
-          self.node,
-          BoxFrame::new(grid.layout(), self.frame.origin + grid_offset),
-        )
-        .emit_box(text_clip, paints_border, doc)?;
-        for column in columns {
-          for background in column.cells {
-            emit_cell_background(&column.node.context, self.frame, background, doc)?;
-          }
-        }
-        Ok(())
-      }
-      TableDecorations::Part { cells } => {
-        self.emit_box_shadows(doc);
-        for background in cells {
-          emit_cell_background(&self.node.context, self.frame, background, doc)?;
-        }
-        self.emit_inset_box_shadows(doc);
-        Ok(())
-      }
-    }
-  }
-
-  /// Emits the box's shadows, background, through `text_clip` when it has one, and its border
-  /// when `paints_border`.
-  fn emit_box(
-    &self,
-    text_clip: Option<&TextClip>,
-    paints_border: bool,
-    doc: &mut SvgDocument,
-  ) -> io::Result<()> {
-    self.emit_box_shadows(doc);
-    // `background-clip` picks the shape a background fills, never when it paints:
-    // the border draws over the ring, as it does in Blink.
-    emit_background(&self.painter, self.frame, text_clip, doc)?;
-    self.emit_inset_box_shadows(doc);
-    if paints_border {
-      self
-        .painter
-        .paint_border(self.frame.origin, &mut DocumentDevice::new(doc));
-    }
-    Ok(())
+    self
+      .painter
+      .paint_decorations(
+        self.frame.origin,
+        text_clip,
+        &table,
+        &mut DocumentDevice::new(doc),
+        &mut |device, painter, origin, text_clip| {
+          emit_background(
+            painter,
+            BoxFrame::new(painter.layout(), origin),
+            text_clip,
+            device.doc,
+          )
+        },
+      )
+      .map_err(io::Error::other)
   }
 
   /// Emits the box's outline.
@@ -612,38 +557,14 @@ fn background_clip_path_data(
 ) -> Option<(String, FillRule)> {
   match background.clip.shape(background.size)? {
     FillShape::Rect(_) => None,
-    shape => Some((
-      shape_path_data(&shape, frame.origin + background.offset),
-      shape.rule(),
-    )),
+    shape => {
+      let at = frame.origin + background.offset;
+      Some((
+        path_data(&shape.to_commands(), Affine::translation(at.x, at.y)),
+        shape.rule(),
+      ))
+    }
   }
-}
-
-/// Emits the background of `context`, a table part, over `background.area` inside its cell, both
-/// relative to `frame`, the box painting it.
-fn emit_cell_background(
-  context: &BoxStyle,
-  frame: BoxFrame,
-  background: CellBackground,
-  doc: &mut SvgDocument,
-) -> io::Result<()> {
-  let at = background.area.offset;
-  let layout = ComputedLayout {
-    location: frame.layout.location + at,
-    size: background.area.size,
-    border: Rect::default(),
-    padding: Rect::default(),
-  };
-  let painter = BoxPainter::new(context, layout);
-
-  within_cell(doc, frame.origin, background.cell, |doc| {
-    emit_background(
-      &painter,
-      BoxFrame::new(layout, frame.origin + at),
-      None,
-      doc,
-    )
-  })
 }
 
 /// Emits the background `painter` paints at `frame` (color then image layers) clipped to the
@@ -653,15 +574,13 @@ pub(crate) fn emit_background(
   frame: BoxFrame,
   text_clip: Option<&TextClip>,
   doc: &mut SvgDocument,
-) -> io::Result<()> {
+) -> Result<()> {
   let background = painter.background();
   if matches!(background.clip, BackgroundClipArea::Text) {
     let Some(text_clip) = text_clip else {
       return Ok(());
     };
-    return text_clip
-      .paint_background(frame.origin, &mut DocumentDevice::new(doc))
-      .map_err(io::Error::other);
+    return text_clip.paint_background(frame.origin, &mut DocumentDevice::new(doc));
   }
 
   let depth = doc.depth();
@@ -703,29 +622,6 @@ pub(crate) fn emit_background(
   }
   doc.close_to(depth);
   Ok(())
-}
-
-/// Runs `emit` in a group clipped to `cell`, relative to `origin`.
-fn within_cell(
-  doc: &mut SvgDocument,
-  origin: Point<f32>,
-  cell: CellArea,
-  emit: impl FnOnce(&mut SvgDocument) -> io::Result<()>,
-) -> io::Result<()> {
-  let at = origin + cell.offset;
-  let depth = doc.depth();
-
-  doc.open_clipped_to(&edges_path_data(Rect {
-    left: at.x,
-    top: at.y,
-    right: at.x + cell.size.width,
-    bottom: at.y + cell.size.height,
-  }));
-
-  let result = emit(doc);
-
-  doc.close_to(depth);
-  result
 }
 
 #[cfg(test)]

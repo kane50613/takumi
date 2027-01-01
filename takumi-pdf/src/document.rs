@@ -121,7 +121,7 @@ impl DocumentState {
       Entry::Vacant(entry) => {
         let codepoints = self.codepoints.entry((font_id, font_index)).or_default();
         let font = Font::new_variable(
-          Data::from(shaped.font_blob().shared_data()),
+          Data::from_shared(shaped.font_blob().shared_data()),
           font_id,
           font_index,
           &shaped.variations,

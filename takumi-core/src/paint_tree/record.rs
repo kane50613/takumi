@@ -13,14 +13,13 @@ use crate::layout::inline::ImageGlyph;
 #[cfg(feature = "png")]
 use crate::resources::image::to_data_url;
 use crate::{
-  context::BoxStyle,
   error::Result,
-  geometry::{ComputedLayout, PathCommand, Point, Rect, Size},
+  geometry::{PathCommand, Point, Rect, Size},
   layout::{border::BorderProperties, inline::TextFragment},
   painter::{
-    BoxBorderPainter, BoxFrame, BoxPainter, CellArea, CellBackground, FillShape, GlyphDevice,
-    GlyphFill, LayerBounds, PaintDevice, PaintRole, ShadowShape, StripBackground, StrokeStyle,
-    TableDecorations, TextClip, page_area,
+    BoxBorderPainter, BoxFrame, BoxPainter, FillShape, GlyphDevice, GlyphFill, LayerBounds,
+    PaintDevice, PaintRole, ShadowShape, StripBackground, StrokeStyle, TableDecorations, TextClip,
+    page_area,
   },
   path_data::path_data,
   resources::glyph::ResolvedBitmapGlyph,
@@ -293,14 +292,6 @@ impl PaintDevice for Recorder {
       outside: Some(Shape::outside(shape, transform)),
       region: Shape::of(shape, transform),
     });
-  }
-
-  fn push_aliased_clip(&mut self, shape: &FillShape, transform: Affine) {
-    self.push_clip(shape, transform);
-  }
-
-  fn push_aliased_clip_out(&mut self, shape: &FillShape, transform: Affine) {
-    self.push_clip_out(shape, transform);
   }
 
   fn pop_clip(&mut self) {
@@ -599,9 +590,7 @@ impl Recorder {
       return;
     };
     let [width, height] = [bitmap.size.width, bitmap.size.height].map(|n| n as f32);
-    let placed = transform
-      * Affine::translation(bitmap.placement.left as f32, -(bitmap.placement.top as f32))
-      * Affine::scale(bitmap.scale_x, bitmap.scale_y);
+    let placed = transform * bitmap.image_transform();
     let rect = PaintRect::bounding(width, height, placed);
 
     self.drawables.push(Drawable::Image {
@@ -649,75 +638,14 @@ impl Recorder {
     text_clip: Option<&TextClip>,
     table: &TableDecorations,
   ) -> Result<Vec<Drawable>> {
-    let context = painter.context();
-    let location = painter.layout().location;
-    let paint_box =
-      |device: &mut Self, painter: &BoxPainter<'_>, origin, border: bool| -> Result<()> {
-        painter.paint_normal_box_shadows(origin, device);
-        device.background(painter, origin, text_clip)?;
-        painter.paint_inset_box_shadows(origin, device);
-        if border {
-          painter.paint_border(origin, device);
-        }
-        Ok(())
-      };
-    match table {
-      TableDecorations::None => paint_box(&mut self, painter, Point::ZERO, true)?,
-      TableDecorations::Cell {
-        paints_border,
-        clip,
-      } => {
-        if let Some(clip) = clip {
-          self.clip_cell(*clip);
-        }
-        paint_box(&mut self, painter, Point::ZERO, *paints_border)?;
-      }
-      TableDecorations::Table {
-        grid,
-        grid_offset,
-        paints_border,
-        columns,
-      } => {
-        let grid = BoxPainter::of_fragment(context, *grid);
-        paint_box(&mut self, &grid, *grid_offset, *paints_border)?;
-        for column in columns {
-          self.cells(&column.node.context, location, &column.cells)?;
-        }
-      }
-      TableDecorations::Part { cells } => {
-        painter.paint_normal_box_shadows(Point::ZERO, &mut self);
-        self.cells(context, location, cells)?;
-        painter.paint_inset_box_shadows(Point::ZERO, &mut self);
-      }
-    }
+    painter.paint_decorations(
+      Point::ZERO,
+      text_clip,
+      table,
+      &mut self,
+      &mut Recorder::background,
+    )?;
     Ok(self.finish())
-  }
-
-  fn clip_cell(&mut self, cell: CellArea) {
-    self.push_clip(
-      &FillShape::Rect(cell.size),
-      Affine::translation(cell.offset.x, cell.offset.y),
-    );
-  }
-
-  fn cells(
-    &mut self,
-    context: &BoxStyle,
-    location: Point<f32>,
-    cells: &[CellBackground],
-  ) -> Result<()> {
-    for &CellBackground { cell, area } in cells {
-      let layout = ComputedLayout::new(
-        location + area.offset,
-        area.size,
-        Default::default(),
-        Default::default(),
-      );
-      self.clip_cell(cell);
-      self.background(&BoxPainter::new(context, layout), area.offset, None)?;
-      self.pop_clip();
-    }
-    Ok(())
   }
 
   fn layers(&mut self, role: Role, shape: Shape, layers: Vec<(Paint, Option<String>)>) {

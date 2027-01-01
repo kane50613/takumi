@@ -181,7 +181,7 @@ impl ChunkWriter<'_, '_, '_> {
     match chunk.part {
       ChunkPart::Canvas => {
         if let Some(painter) = BoxPainter::of_canvas(chunk.node, placed.node) {
-          emit_background(&painter, placed.frame, None, doc)?;
+          emit_background(&painter, placed.frame, None, doc).map_err(io::Error::other)?;
         }
       }
       ChunkPart::Decorations => {

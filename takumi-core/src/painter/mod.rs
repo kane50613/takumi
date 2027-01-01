@@ -389,11 +389,15 @@ pub trait PaintDevice {
   fn push_clip_out(&mut self, shape: &FillShape, transform: Affine);
 
   /// Clips later draws to `shape` without antialiasing until [`PaintDevice::pop_clip`].
-  fn push_aliased_clip(&mut self, shape: &FillShape, transform: Affine);
+  fn push_aliased_clip(&mut self, shape: &FillShape, transform: Affine) {
+    self.push_clip(shape, transform);
+  }
 
   /// Clips later draws to everything outside `shape` under `transform`, keeping only the pixels
   /// whose centres fall outside, until the matching [`PaintDevice::pop_clip`].
-  fn push_aliased_clip_out(&mut self, shape: &FillShape, transform: Affine);
+  fn push_aliased_clip_out(&mut self, shape: &FillShape, transform: Affine) {
+    self.push_clip_out(shape, transform);
+  }
 
   /// Removes the most recent clip.
   fn pop_clip(&mut self);
@@ -553,12 +557,6 @@ impl<'c> BoxPainter<'c> {
     &self.snapped
   }
 
-  /// Prepares a fragment of the box that paints its own decorations, which is what
-  /// `box-decoration-break: clone` asks for.
-  pub fn fragment(context: &'c BoxStyle, layout: ComputedLayout, size: Size<f32>) -> Self {
-    Self::new(context, ComputedLayout { size, ..layout })
-  }
-
   /// The context the box paints in.
   pub fn context(&self) -> &'c BoxStyle {
     self.context
@@ -677,6 +675,114 @@ impl<'c> BoxPainter<'c> {
       self.layout().size,
       style.misc_inherited_data.clip_rule,
     )
+  }
+
+  /// Paints the box's shadows, background, through `text_clip` when it has one, and border, as
+  /// its part in a table, if any, paints them.
+  pub fn paint_decorations<D: PaintDevice>(
+    &self,
+    origin: Point<f32>,
+    text_clip: Option<&TextClip>,
+    table: &TableDecorations,
+    device: &mut D,
+    background: &mut impl FnMut(&mut D, &BoxPainter<'_>, Point<f32>, Option<&TextClip>) -> Result<()>,
+  ) -> Result<()> {
+    match table {
+      TableDecorations::None => self.paint_box(origin, text_clip, true, device, background),
+      TableDecorations::Cell {
+        paints_border,
+        clip,
+      } => {
+        if let Some(cell) = clip {
+          let at = origin + cell.offset;
+          device.push_clip(&FillShape::Rect(cell.size), Affine::translation(at.x, at.y));
+        }
+        let result = self.paint_box(origin, text_clip, *paints_border, device, background);
+        if clip.is_some() {
+          device.pop_clip();
+        }
+        result
+      }
+      TableDecorations::Table {
+        grid,
+        grid_offset,
+        paints_border,
+        columns,
+      } => {
+        BoxPainter::of_fragment(self.context, *grid).paint_box(
+          origin + *grid_offset,
+          text_clip,
+          *paints_border,
+          device,
+          background,
+        )?;
+        for column in columns {
+          self.paint_cells(
+            &column.node.context,
+            origin,
+            &column.cells,
+            device,
+            background,
+          )?;
+        }
+        Ok(())
+      }
+      TableDecorations::Part { cells } => {
+        self.paint_normal_box_shadows(origin, device);
+        self.paint_cells(self.context, origin, cells, device, background)?;
+        self.paint_inset_box_shadows(origin, device);
+        Ok(())
+      }
+    }
+  }
+
+  /// Paints the box's outer shadows, background, inset shadows, and optionally its border.
+  fn paint_box<D: PaintDevice>(
+    &self,
+    origin: Point<f32>,
+    text_clip: Option<&TextClip>,
+    paints_border: bool,
+    device: &mut D,
+    background: &mut impl FnMut(&mut D, &BoxPainter<'_>, Point<f32>, Option<&TextClip>) -> Result<()>,
+  ) -> Result<()> {
+    self.paint_normal_box_shadows(origin, device);
+    background(device, self, origin, text_clip)?;
+    self.paint_inset_box_shadows(origin, device);
+    if paints_border {
+      self.paint_border(origin, device);
+    }
+    Ok(())
+  }
+
+  /// Paints the background of `context`, a table part, over each cell's area clipped to its cell.
+  fn paint_cells<D: PaintDevice>(
+    &self,
+    context: &BoxStyle,
+    origin: Point<f32>,
+    cells: &[CellBackground],
+    device: &mut D,
+    background: &mut impl FnMut(&mut D, &BoxPainter<'_>, Point<f32>, Option<&TextClip>) -> Result<()>,
+  ) -> Result<()> {
+    let location = self.layout().location;
+    for &CellBackground { cell, area } in cells {
+      let at = origin + cell.offset;
+      let layout = ComputedLayout::new(
+        location + area.offset,
+        area.size,
+        Default::default(),
+        Default::default(),
+      );
+      device.push_clip(&FillShape::Rect(cell.size), Affine::translation(at.x, at.y));
+      let result = background(
+        device,
+        &BoxPainter::new(context, layout),
+        origin + area.offset,
+        None,
+      );
+      device.pop_clip();
+      result?;
+    }
+    Ok(())
   }
 
   /// The outline the box paints, or `None` when it paints none.

@@ -33,7 +33,11 @@ use crate::writer::{
   surface::Surface,
 };
 #[cfg(feature = "images")]
-use crate::{filter::ColorFilter, raster::embedded_image, writer::image::Image as PdfImage};
+use crate::{
+  filter::ColorFilter,
+  raster::embedded_image,
+  writer::{Data, image::Image as PdfImage},
+};
 
 /// A degenerate path, for a clip that must hide everything: an empty region is
 /// what CSS asks for when a shape resolves to no area.
@@ -93,7 +97,7 @@ pub(crate) fn rasterized_image(
     && let Some(image) = context.resources.cache().encoded_image_by_key(
       || encoded.content_key(),
       0_u8,
-      || embedded_image(encoded.clone().into()),
+      || embedded_image(Data::from_bitmap(Arc::clone(encoded))),
     )
   {
     return Ok(Some(image));
@@ -177,14 +181,6 @@ pub(crate) fn bitmap_image(buffer: &ImageBuffer, filter: Option<&ColorFilter>) -
 }
 
 #[cfg(feature = "images")]
-#[derive(Hash, PartialEq, Eq)]
-enum RasterSource<'a> {
-  Encoded(&'a [u8]),
-  Bitmap((u32, u32), &'a [u8]),
-  Other(&'a str),
-}
-
-#[cfg(feature = "images")]
 enum KeptRasterSource {
   Encoded(Arc<EncodedBitmap>),
   Bitmap(Arc<ImageBuffer>),
@@ -200,32 +196,16 @@ impl KeptRasterSource {
       _ => Self::Other(Arc::clone(src)),
     }
   }
-
-  fn content(&self) -> RasterSource<'_> {
-    match self {
-      Self::Encoded(image) => RasterSource::Encoded(image.bytes()),
-      Self::Bitmap(image) => RasterSource::Bitmap((image.width(), image.height()), image.data()),
-      Self::Other(src) => RasterSource::Other(src),
-    }
-  }
 }
 
 #[cfg(feature = "images")]
 impl Hash for KeptRasterSource {
   fn hash<H: Hasher>(&self, state: &mut H) {
+    std::mem::discriminant(self).hash(state);
     match self {
-      Self::Encoded(image) => {
-        0_u8.hash(state);
-        image.content_key().hash(state);
-      }
-      Self::Bitmap(image) => {
-        1_u8.hash(state);
-        (image.width(), image.height(), image.data()).hash(state);
-      }
-      Self::Other(src) => {
-        2_u8.hash(state);
-        src.hash(state);
-      }
+      Self::Encoded(image) => image.content_key().hash(state),
+      Self::Bitmap(image) => (image.width(), image.height(), image.data()).hash(state),
+      Self::Other(src) => src.hash(state),
     }
   }
 }
@@ -233,7 +213,14 @@ impl Hash for KeptRasterSource {
 #[cfg(feature = "images")]
 impl PartialEq for KeptRasterSource {
   fn eq(&self, other: &Self) -> bool {
-    self.content() == other.content()
+    match (self, other) {
+      (Self::Encoded(a), Self::Encoded(b)) => a.bytes() == b.bytes(),
+      (Self::Bitmap(a), Self::Bitmap(b)) => {
+        (a.width(), a.height(), a.data()) == (b.width(), b.height(), b.data())
+      }
+      (Self::Other(a), Self::Other(b)) => a == b,
+      _ => false,
+    }
   }
 }
 
