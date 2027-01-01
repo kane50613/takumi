@@ -1,3 +1,4 @@
+pub use skrifa::GlyphId;
 use skrifa::{MetadataProvider, raw::TableProvider};
 use takumi_core::style::Affine;
 
@@ -6,26 +7,6 @@ use crate::writer::{color::Color, surface::Surface, text::Font};
 #[cfg(feature = "images")]
 pub(crate) mod bitmap;
 pub(crate) mod outline;
-
-/// A glyph ID.
-#[derive(Copy, Clone, Debug, Eq, PartialEq, Hash, PartialOrd, Ord)]
-pub struct GlyphId(u32);
-
-impl GlyphId {
-  /// Create a new glyph ID.
-  pub fn new(id: u32) -> Self {
-    Self(id)
-  }
-
-  /// Get the glyph ID as a u32.
-  pub fn to_u32(&self) -> u32 {
-    self.0
-  }
-
-  pub(crate) fn to_skrifa(self) -> skrifa::GlyphId {
-    skrifa::GlyphId::new(self.0)
-  }
-}
 
 /// Draw a color glyph to a surface.
 pub(crate) fn draw_color_glyph(
@@ -42,7 +23,7 @@ pub(crate) fn draw_color_glyph(
   let drawn = crate::color_glyph::draw(
     font.font_ref(),
     font.location_ref(),
-    glyph.to_skrifa(),
+    glyph,
     context_color,
     surface,
   )
@@ -72,13 +53,8 @@ pub(crate) fn should_outline(font: &Font, glyph: GlyphId) -> bool {
     && font
       .font_ref()
       .svg()
-      .is_ok_and(|table| table.glyph_data(glyph.to_skrifa()).is_some());
-  let has_colr = info.has_colr()
-    && font
-      .font_ref()
-      .color_glyphs()
-      .get(glyph.to_skrifa())
-      .is_some();
+      .is_ok_and(|table| table.glyph_data(glyph).is_some());
+  let has_colr = info.has_colr() && font.font_ref().color_glyphs().get(glyph).is_some();
   #[cfg(feature = "images")]
   let has_bitmap = font.has_bitmap_strikes() && bitmap::has_bitmap_data(font, glyph);
   #[cfg(not(feature = "images"))]

@@ -13,5 +13,5 @@ pub(crate) fn embedded_image(bytes: Data) -> Option<PdfImage> {
     _ => return None,
   };
 
-  embed(bytes, false).ok()
+  embed(bytes).ok()
 }

@@ -16,7 +16,7 @@ use crate::{
   tags::TagCollector,
   writer::{
     Data,
-    text::{Codepoints, Font, Tag},
+    text::{Codepoints, Font},
   },
 };
 
@@ -119,17 +119,12 @@ impl DocumentState {
     let font = match self.fonts.entry(key) {
       Entry::Occupied(entry) => entry.into_mut(),
       Entry::Vacant(entry) => {
-        let variations: Vec<(Tag, f32)> = shaped
-          .variations
-          .iter()
-          .map(|(axis, value)| (Tag::new(axis), *value))
-          .collect();
         let codepoints = self.codepoints.entry((font_id, font_index)).or_default();
         let font = Font::new_variable(
           Data::from(shaped.font_blob().shared_data()),
           font_id,
           font_index,
-          &variations,
+          &shaped.variations,
           codepoints.clone(),
         )?;
 

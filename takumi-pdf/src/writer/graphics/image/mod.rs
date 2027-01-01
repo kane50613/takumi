@@ -92,7 +92,6 @@ struct ImageRepr {
   inner: Result<Repr, String>,
   metadata: ImageMetadata,
   sip: u128,
-  interpolate: bool,
 }
 
 impl ImageRepr {
@@ -160,55 +159,52 @@ impl HeapSize for Image {
 }
 
 impl Image {
+  fn from_encoded(sip: u128, metadata: ImageMetadata, inner: Result<Repr, String>) -> Self {
+    Self(Arc::new(ImageRepr {
+      inner,
+      metadata,
+      sip,
+    }))
+  }
+
   /// Create a new bitmap image from a `.png` file.
-  pub fn from_png(data: Data, interpolate: bool) -> Result<Image, String> {
+  pub fn from_png(data: Data) -> Result<Image, String> {
     let orientation = Orientation::read(data.as_ref());
 
-    Self::png(data, orientation, interpolate)
+    Self::png(data, orientation)
   }
 
   /// A font's `.png` glyph, which draws as stored.
   pub(crate) fn from_png_glyph(data: Data) -> Result<Image, String> {
-    Self::png(data, Orientation::default(), false)
+    Self::png(data, Orientation::default())
   }
 
-  fn png(data: Data, orientation: Orientation, interpolate: bool) -> Result<Image, String> {
+  fn png(data: Data, orientation: Orientation) -> Result<Image, String> {
     let hash = cache_key(&data.as_ref());
     let metadata = png_metadata(data.as_ref(), orientation)?;
 
-    Ok(Self(Arc::new(ImageRepr {
-      inner: decode_png(data),
-      metadata,
-      sip: hash,
-      interpolate,
-    })))
+    Ok(Self::from_encoded(hash, metadata, decode_png(data)))
   }
 
   /// Create a new bitmap image from a `.jpg` file.
-  pub fn from_jpeg(data: Data, interpolate: bool) -> Result<Image, String> {
+  pub fn from_jpeg(data: Data) -> Result<Image, String> {
     let hash = cache_key(&data.as_ref());
     let (metadata, invert_cmyk) = jpeg_metadata(data.as_ref())?;
 
-    Ok(Self(Arc::new(ImageRepr {
-      inner: Ok(Repr::Jpeg(JpegRepr { data, invert_cmyk })),
+    Ok(Self::from_encoded(
+      hash,
       metadata,
-      sip: hash,
-      interpolate,
-    })))
+      Ok(Repr::Jpeg(JpegRepr { data, invert_cmyk })),
+    ))
   }
 
   /// Create a new bitmap image from a `.webp` file, or the parse error when its header does not
   /// read.
-  pub fn from_webp(data: Data, interpolate: bool) -> Result<Image, String> {
+  pub fn from_webp(data: Data) -> Result<Image, String> {
     let hash = cache_key(&data.as_ref());
     let metadata = webp_metadata(data.as_ref())?;
 
-    Ok(Self(Arc::new(ImageRepr {
-      inner: decode_webp(data),
-      metadata,
-      sip: hash,
-      interpolate,
-    })))
+    Ok(Self::from_encoded(hash, metadata, decode_webp(data)))
   }
 
   /// An RGB image with a separate alpha stream for non-opaque pixels.
@@ -266,7 +262,6 @@ impl Image {
       })),
       metadata,
       sip: hash,
-      interpolate: false,
     }))
   }
 
@@ -299,10 +294,6 @@ impl Cacheable for Image {
       })
       .map(|ic| sc.register_cacheable(ICCBasedColorSpace(ic)));
 
-    if self.0.interpolate {
-      sc.register_validation_error(ValidationError::ImageInterpolation);
-    }
-
     let space = self.color_space();
 
     if space == ColorSpace::Cmyk && sc.serialize_settings().no_device_cs() {
@@ -329,10 +320,6 @@ impl Cacheable for Image {
         s_mask.width(self.size().0 as i32);
         s_mask.height(self.size().1 as i32);
         ColorSpace::Gray.write(None, s_mask.insert(Name(b"ColorSpace")));
-
-        if self.0.interpolate {
-          s_mask.interpolate(true);
-        }
 
         s_mask.bits_per_component(repr.bits_per_component().max(8).into());
         s_mask.finish();
@@ -374,10 +361,6 @@ impl Cacheable for Image {
       indexed.finish();
     } else {
       space.write(icc_ref, image_x_object.insert(Name(b"ColorSpace")));
-    }
-
-    if self.0.interpolate {
-      image_x_object.interpolate(true);
     }
 
     // Photoshop CMYK images need to be inverted, see
@@ -781,7 +764,7 @@ mod tests {
 
   #[test]
   fn invalid_png_image() {
-    let e = Image::from_png(Arc::new(b"dfngiudfg".to_vec()).into(), false);
+    let e = Image::from_png(Arc::new(b"dfngiudfg".to_vec()).into());
     assert!(e.is_err());
   }
 
@@ -814,7 +797,7 @@ mod tests {
       let mut jpeg = jpeg.to_vec();
 
       jpeg[frame + offset..frame + offset + bytes.len()].copy_from_slice(bytes);
-      Image::from_jpeg(Arc::new(jpeg).into(), false)
+      Image::from_jpeg(Arc::new(jpeg).into())
     };
 
     assert_eq!(with(0, &[]).expect("a baseline image").size(), (35, 21));
@@ -827,7 +810,7 @@ mod tests {
 
   #[test]
   fn invalid_jpeg_image() {
-    let e = Image::from_jpeg(Arc::new(b"dfngiudfg".to_vec()).into(), false);
+    let e = Image::from_jpeg(Arc::new(b"dfngiudfg".to_vec()).into());
     assert!(e.is_err());
   }
 }

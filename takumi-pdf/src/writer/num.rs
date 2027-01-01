@@ -28,38 +28,13 @@ impl NormalizedF32 {
   }
 }
 
-/// An immutable, finite `f32`.
-#[derive(Copy, Clone, Default, PartialEq, Debug)]
-#[repr(transparent)]
-pub(crate) struct FiniteF32(f32);
+impl Eq for NormalizedF32 {}
 
-impl FiniteF32 {
-  /// The number, none where it is not finite.
-  pub fn new(num: f32) -> Option<Self> {
-    num.is_finite().then_some(Self(num))
-  }
-
-  /// Returns the value as a primitive type.
-  #[inline]
-  pub const fn get(self) -> f32 {
-    self.0
+impl Hash for NormalizedF32 {
+  fn hash<H: Hasher>(&self, state: &mut H) {
+    self.0.to_bits().hash(state);
   }
 }
-
-macro_rules! finite_hash {
-  ($name:ident) => {
-    impl Eq for $name {}
-
-    impl Hash for $name {
-      fn hash<H: Hasher>(&self, state: &mut H) {
-        self.0.to_bits().hash(state);
-      }
-    }
-  };
-}
-
-finite_hash!(NormalizedF32);
-finite_hash!(FiniteF32);
 
 impl Ord for NormalizedF32 {
   fn cmp(&self, other: &Self) -> Ordering {

@@ -42,7 +42,7 @@ pub(crate) fn check_pictures(font: &Font, run: &TextFragment<'_>) {
     }
 
     let has_picture = strikes
-      .glyph_for_size(instance::Size::unscaled(), id.to_skrifa())
+      .glyph_for_size(instance::Size::unscaled(), id)
       .is_some_and(|picture| matches!(picture.data, BitmapData::Png(_)));
     let is_sound = || {
       font_picture(font, id).is_some_and(|picture| {
@@ -63,7 +63,7 @@ fn font_picture(font: &Font, glyph: GlyphId) -> Option<FontPicture<'_>> {
   FontPicture::of(
     &font.font_ref().bitmap_strikes(),
     instance::Size::unscaled(),
-    glyph.to_skrifa(),
+    glyph,
   )
 }
 
