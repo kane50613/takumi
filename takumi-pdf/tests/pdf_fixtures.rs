@@ -8576,3 +8576,162 @@ fn generated_hyphens_auto_conforms_to_tagged_pdfa_2u() {
 
   assert!(haystack.contains("<2010>") || haystack.contains("<002D>"));
 }
+
+#[test]
+fn page_bleed_preserves_forced_breaks_inside_positioned_boxes() {
+  let css = "
+    @page { size: 240px 160px; margin: 0; bleed: 12px }
+    main { height: 160px; position: relative }
+    div { position: absolute; top: 150px; height: 20px; width: 100% }
+    aside { height: 5px; background: red }
+    aside + aside { break-before: page; background: blue }
+  ";
+  let pdf = run_pdf_fixture("page-bleed-break", |fonts| {
+    PdfOptions::builder()
+      .document(
+        RenderOptions::builder()
+          .fonts(fonts)
+          .node(parse(
+            "<main><div><aside></aside><aside></aside></div></main>",
+          ))
+          .stylesheet(stylesheet(css))
+          .build(),
+      )
+      .page(PageOptions::A4)
+      .build()
+  });
+  assert_eq!(page_count(&pdf), 2);
+}
+
+#[test]
+fn page_bleed_continues_direct_text_past_the_positioned_border() {
+  let css = "
+    @page { size: 240px 160px; margin: 0; bleed: 12px }
+    main { height: 160px; position: relative }
+    div { position: absolute; inset: -12px; line-height: 24px; text-align: center; background: #cef }
+  ";
+  let pdf = run_pdf_fixture("page-bleed-lines", |fonts| {
+    let lines = (1..=9)
+      .map(|i| format!("Line {i}"))
+      .collect::<Vec<_>>()
+      .join("<br>");
+    PdfOptions::builder()
+      .document(
+        RenderOptions::builder()
+          .fonts(fonts)
+          .node(parse(&format!("<main><div>{lines}</div></main>")))
+          .stylesheet(stylesheet(css))
+          .build(),
+      )
+      .page(PageOptions::A4)
+      .build()
+  });
+  let lines: Vec<_> = text_shows_per_page(&pdf).iter().map(Vec::len).collect();
+  assert_eq!(lines, [7, 2]);
+}
+
+#[test]
+fn page_bleed_keeps_the_canvas_inside_the_root_opacity_group() {
+  let css = "
+    @page { size: 240px 160px; margin: 0; bleed: 12px }
+    html { opacity: .5; background: red }
+    body { margin: 0 }
+    div { width: 120px; height: 100px; background: blue }
+  ";
+  run_pdf_fixture("page-bleed-opacity", |fonts| {
+    PdfOptions::builder()
+      .document(
+        RenderOptions::builder()
+          .fonts(fonts)
+          .node(parse("<html><body><div></div></body></html>"))
+          .stylesheet(stylesheet(css))
+          .build(),
+      )
+      .page(PageOptions::A4)
+      .build()
+  });
+}
+
+#[test]
+fn page_bleed_keeps_positioned_overflow_on_its_sheet() {
+  let css = "
+    @page { size: 240px 160px; margin: 0; bleed: 12px; background: #fbf0db }
+    @page :first { bleed: 0 }
+    section { height: 160px; position: relative; background: #eca529 }
+    section + section { break-before: page }
+    div { position: absolute; inset: -12px; background: navy }
+    section:last-child div { background: #c37; top: 80px }
+  ";
+  let pdf = run_pdf_fixture("page-bleed", |fonts| {
+    let node = parse(
+      "<main><section></section><section><div></div></section><section><div></div></section></main>",
+    );
+    PdfOptions::builder()
+      .document(
+        RenderOptions::builder()
+          .fonts(fonts)
+          .node(node)
+          .stylesheet(stylesheet(css))
+          .build(),
+      )
+      .page(PageOptions::A4)
+      .build()
+  });
+  assert_eq!(page_count(&pdf), 3);
+}
+
+#[test]
+fn page_bleed_preserves_layout_and_tall_images() {
+  let fonts = fonts();
+  let image = pixel_url();
+  let html = format!(
+    r##"<main><a href="#target">Follow</a><h1 id="target">Title</h1><img id="photo" src="{image}"></main>"##
+  );
+  let document = |bleed| {
+    let css = format!(
+      "@page {{ size:240px 160px; margin:0; bleed:{bleed} }} h1{{font-size:14px}} img{{display:block;break-before:page;width:240px;height:280px}}"
+    );
+    takumi_pdf::render_document(
+      PdfOptions::builder()
+        .document(
+          RenderOptions::builder()
+            .fonts(&fonts)
+            .node(parse(&html))
+            .stylesheet(stylesheet(&css))
+            .build(),
+        )
+        .page(PageOptions::A4)
+        .outline(true)
+        .build(),
+    )
+    .unwrap()
+  };
+  let plain = document("0");
+  let extended = document("12px");
+  assert_eq!(plain.rects, extended.rects);
+  assert_eq!(extended.page_count, 3);
+  assert_eq!(document("-3px").bytes, plain.bytes);
+}
+
+#[test]
+fn page_bleed_keeps_the_continuation_of_a_tall_child() {
+  let css = "
+    @page { size:240px 160px; margin:0; bleed:12px }
+    main { position:relative; height:160px }
+    div { position:absolute; inset:-12px; background:#135 }
+    aside { height:212px; background:#875 }
+  ";
+  let pdf = run_pdf_fixture("page-bleed-continuation", |fonts| {
+    PdfOptions::builder()
+      .document(
+        RenderOptions::builder()
+          .fonts(fonts)
+          .node(parse("<main><div><aside></aside></div></main>"))
+          .stylesheet(stylesheet(css))
+          .build(),
+      )
+      .page(PageOptions::A4)
+      .build()
+  });
+  assert_eq!(page_count(&pdf), 2);
+}

@@ -188,6 +188,8 @@ impl<'b, 't> OutOfFlowLayoutPart<'b, 't> {
 
 /// Blink's `OffsetInfo`.
 struct OutOfFlowOffset {
+  #[cfg(feature = "fragmentation")]
+  fits_bleed: bool,
   offset: Point<LayoutUnit>,
   space: ConstraintSpace,
   /// The layout that measured the box's block size, which a box that lays out once keeps.
@@ -436,6 +438,7 @@ impl<'r> LayoutTree<'r> {
         #[cfg(feature = "fragmentation")]
         if let Some(builder) = part.builder.as_deref_mut()
           && !is_break_inside(candidate.break_token.as_deref())
+          && !offset_info.fits_bleed
           && builder.breaks_before_out_of_flow(candidate.node, offset, order)
         {
           continue;
@@ -700,6 +703,12 @@ impl<'r> LayoutTree<'r> {
     let offset = part.resumed_offset(candidate).unwrap_or(offset);
 
     OutOfFlowOffset {
+      #[cfg(feature = "fragmentation")]
+      fits_bleed: part.space.block_fragmentation.is_some_and(|page| {
+        let overflow =
+          page.fragmentainer_offset + offset.y + block_size - page.fragmentainer_block_size;
+        overflow > LayoutUnit::ZERO && overflow <= page.bleed && !candidate.is_resumed()
+      }),
       offset,
       space,
       initial_layout_result,
@@ -763,10 +772,16 @@ impl<'r> LayoutTree<'r> {
 
     #[cfg(feature = "fragmentation")]
     if part.builder.is_some()
-      && let Some(fragmentation) = part.space.block_fragmentation
+      && let Some(mut fragmentation) = part.space.block_fragmentation
       && let page_offset = fragmentation.fragmentainer_offset + offset_info.offset.y
-      && (page_offset >= LayoutUnit::ZERO || part.stitched_size == StitchedSize::ConfinedToFragment)
+      && (fragmentation.bleed > LayoutUnit::ZERO
+        || page_offset >= LayoutUnit::ZERO
+        || part.stitched_size == StitchedSize::ConfinedToFragment)
     {
+      // A positioned box may use the bleed once. Its children still need a fragmentainer for forced breaks.
+      if offset_info.fits_bleed {
+        fragmentation.fragmentainer_block_size += take(&mut fragmentation.bleed);
+      }
       self.fragmentation_child(candidate.node).set_up_space(
         part.space,
         BlockFragmentation {

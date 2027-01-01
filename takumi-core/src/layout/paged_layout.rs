@@ -103,7 +103,7 @@ impl<'r> PagedLayout<'r> {
       Some(root_fragment) if self.break_token.is_none() => {
         let laid = self.page_space(page, PageName::default())?;
 
-        self.sizes.push(laid.size, laid.name);
+        self.sizes.push_page(laid.size, laid.name, laid.bleed);
         (root_fragment, Vec::new(), false, laid.space)
       }
       _ => {
@@ -135,7 +135,9 @@ impl<'r> PagedLayout<'r> {
             || (space_left == LayoutUnit::ZERO
               && is_break_inside(result.break_info.break_token.as_deref())))
         {
-          self.sizes.push(laid_page.size, laid_page.name);
+          self
+            .sizes
+            .push_page(laid_page.size, laid_page.name, laid_page.bleed);
           self.break_token = Some(Rc::new(BlockBreakToken::break_before(BoxId::ROOT, false)));
 
           return Ok(true);
@@ -158,7 +160,9 @@ impl<'r> PagedLayout<'r> {
           self.sizes.block_offset(page) + laid_page.margins.block_start,
         );
 
-        self.sizes.push(laid_page.size, laid_page.name);
+        self
+          .sizes
+          .push_page(laid_page.size, laid_page.name, laid_page.bleed);
         self.break_token = result.break_info.break_token.clone();
 
         log::debug!(
@@ -213,7 +217,8 @@ impl<'r> PagedLayout<'r> {
   fn page_space(&self, page: usize, name: PageName) -> Result<PageSpace> {
     // Blink's `CreateConstraintSpaceForPageArea` rounds the page area up to whole px.
     // <https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/core/layout/page_border_box_layout_algorithm.cc>
-    let size = self.sizer.size(page, &name).map(f32::ceil);
+    let (size, bleed) = self.sizer.size(page, &name);
+    let size = size.map(f32::ceil);
     let top = self.sizes.top(page);
     let bottom = top + size.height;
 
@@ -238,6 +243,7 @@ impl<'r> PagedLayout<'r> {
     }
     space.should_propagate_child_break_values = true;
     space.block_fragmentation = Some(BlockFragmentation {
+      bleed: LayoutUnit::from_float_round(bleed),
       fragmentainer_block_size: LayoutUnit::from_float(size.height),
       fragmentainer_offset: margins.block_start,
       ..BlockFragmentation::default()
@@ -246,6 +252,7 @@ impl<'r> PagedLayout<'r> {
     space.page_name = self.tree.layout_style(BoxId::ROOT).breaks.page.clone();
 
     Ok(PageSpace {
+      bleed,
       size,
       name,
       space,
@@ -489,6 +496,7 @@ fn open_nodes(root_token: Option<&BlockBreakToken>) -> FxHashSet<BoxId> {
 
 /// A page's size under the style of its name, and the space the root lays out in on it.
 struct PageSpace {
+  bleed: f32,
   size: Size<f32>,
   name: PageName,
   space: ConstraintSpace,

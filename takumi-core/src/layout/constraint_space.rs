@@ -153,6 +153,7 @@ pub(crate) struct ConstraintSpace {
 #[cfg(feature = "fragmentation")]
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub(crate) struct BlockFragmentation {
+  pub(crate) bleed: LayoutUnit,
   /// Blink's `FragmentainerBlockSize`.
   pub(crate) fragmentainer_block_size: LayoutUnit,
   /// Blink's `FragmentainerOffset`: the border box's block offset from the page's block start.

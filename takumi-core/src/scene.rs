@@ -17,7 +17,7 @@ use smallvec::SmallVec;
 use crate::painter::{LineItem, OwnContent};
 use crate::{
   error::Result,
-  geometry::{ComputedLayout, Point, Size},
+  geometry::{ComputedLayout, Point, Size, transformed_rect_extents},
   layout::{
     inline::{FragmentItems, OutlineOrder},
     tree::{BoxId, BoxRef, Boxes, ContainingBlocks, LayoutBox, LayoutResults, StitchedFragment},
@@ -63,6 +63,8 @@ pub struct NodePaint {
   pub paint_offset: Point<f32>,
   /// Where the page the fragment was laid out on starts, `0.0` without pages.
   pub page_top: f32,
+  /// This fragment of a positioned subtree fits within its sheet’s bleed.
+  pub in_bleed: bool,
   /// Containing-block size; `None` on an axis is indefinite.
   pub container_size: Size<Option<f32>>,
   /// Device-space bounds of the paint output, if any.
@@ -198,6 +200,8 @@ struct ChildBase {
   transform: Affine,
   paint_offset: Point<f32>,
   page_top: f32,
+  bleed_end: Option<f32>,
+  in_bleed: bool,
 }
 
 #[derive(Clone)]
@@ -257,6 +261,7 @@ impl SceneRequest<'_> {
       self.layout_results,
       self.paint_bounds,
       &[RootFragment {
+        bleed_end: None,
         fragment_index: 0,
         paint_offset: Point::ZERO,
         container_size: self.container_size,
@@ -280,6 +285,7 @@ struct BuildTrace {
 /// One of the root's fragments a scene paints, at its offset in the scene.
 #[derive(Clone, Copy)]
 struct RootFragment {
+  bleed_end: Option<f32>,
   fragment_index: usize,
   paint_offset: Point<f32>,
   /// The size percentages of the root resolve against in this fragment.
@@ -308,6 +314,7 @@ fn build_layers<'a>(
     .rev()
     .map(
       |&RootFragment {
+         bleed_end,
          fragment_index,
          paint_offset,
          container_size,
@@ -319,6 +326,8 @@ fn build_layers<'a>(
           transform: Affine::translation(paint_offset.x, paint_offset.y),
           paint_offset,
           page_top: paint_offset.y,
+          bleed_end,
+          in_bleed: false,
         },
         container_size,
         state: PropertyState::default(),
@@ -399,6 +408,12 @@ fn build_layers<'a>(
           .paint_offset_after_translation(placed, local_transform)
       },
       page_top: visit.base.page_top,
+      bleed_end: visit.base.bleed_end,
+      in_bleed: visit.base.bleed_end.is_some_and(|end| {
+        (visit.base.in_bleed || current.is_out_of_flow())
+          && transformed_rect_extents(Point::ZERO, layout.size, current_transform)
+            .is_some_and(|(_, _, _, bottom)| bottom <= end)
+      }),
     };
     let state = match visit.line_clamp_float_clip {
       Some(clip) if layout_results.is_line_clamp_clipped_float(visit.node_id) => {
@@ -444,6 +459,7 @@ fn build_layers<'a>(
       transform: current_transform,
       paint_offset: child_base.paint_offset,
       page_top: child_base.page_top,
+      in_bleed: child_base.in_bleed,
       container_size: visit.container_size,
       paint_bounds: match layer {
         Some(layer) => layer.bounds,

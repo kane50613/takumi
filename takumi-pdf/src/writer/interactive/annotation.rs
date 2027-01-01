@@ -1,11 +1,11 @@
 //! Link annotations, which make a region of a page go somewhere when clicked.
 
 use pdf_writer::{Finish, Name, Ref, TextStr, types::AnnotationFlags};
-use takumi_core::geometry::Rect;
+use takumi_core::{geometry::Rect, style::Affine};
 
 use crate::writer::{
   configure::ValidationError, geom::pdf_rect, interactive::destination::XyzDestination,
-  page::page_root_transform, serialize::SerializeContext,
+  serialize::SerializeContext,
 };
 
 /// An annotation target.
@@ -35,7 +35,7 @@ impl<'a> Annotation<'a> {
     }
   }
 
-  pub(crate) fn serialize(self, sc: &mut SerializeContext, root_ref: Ref, page_height: f32) {
+  pub(crate) fn serialize(self, sc: &mut SerializeContext, root_ref: Ref, transform: Affine) {
     let mut chunk = sc.new_chunk();
     let mut annotation = chunk
       .indirect(root_ref)
@@ -43,10 +43,7 @@ impl<'a> Annotation<'a> {
 
     annotation.subtype(pdf_writer::types::AnnotationType::Link);
 
-    let actual_rect = self
-      .rect
-      .transformed(page_root_transform(page_height))
-      .unwrap_or(self.rect);
+    let actual_rect = self.rect.transformed(transform).unwrap_or(self.rect);
     annotation.rect(pdf_rect(actual_rect));
     annotation.border(0.0, 0.0, 0.0, None);
 
