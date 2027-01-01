@@ -240,38 +240,6 @@ struct LayerVisit<'a> {
   inner: Vec<StackingContextBuildVisit<'a>>,
 }
 
-/// What a scene is built from.
-#[derive(Clone, Copy)]
-pub struct SceneRequest<'a> {
-  /// The boxes to paint.
-  pub boxes: &'a Boxes,
-  /// Its layout.
-  pub layout_results: &'a LayoutResults,
-  /// The size percentages of the root resolve against.
-  pub container_size: Size<Option<f32>>,
-  /// Whether to compute each node's paint bounds, which the raster and SVG backends clip and cull by.
-  pub paint_bounds: bool,
-}
-
-impl SceneRequest<'_> {
-  /// Flattens the node tree into CSS-ordered stacking contexts for painting.
-  pub fn build(self) -> Result<SceneLayers> {
-    build_layers(
-      self.boxes,
-      self.layout_results,
-      self.paint_bounds,
-      &[RootFragment {
-        bleed_end: None,
-        fragment_index: 0,
-        paint_offset: Point::ZERO,
-        container_size: self.container_size,
-      }],
-      #[cfg(feature = "fragmentation")]
-      None,
-    )
-  }
-}
-
 /// What a scene build saw of the out-of-flow boxes and their containing blocks.
 #[cfg(feature = "fragmentation")]
 #[derive(Default)]
@@ -869,13 +837,19 @@ impl Scene {
 
     log::debug!(target: "takumi::layout", "laid out a {}x{}px canvas", size.width, size.height);
 
-    let layers = SceneRequest {
-      boxes: &boxes,
-      layout_results: &results,
-      container_size,
+    let layers = build_layers(
+      &boxes,
+      &results,
       paint_bounds,
-    }
-    .build()?;
+      &[RootFragment {
+        bleed_end: None,
+        fragment_index: 0,
+        paint_offset: Point::ZERO,
+        container_size,
+      }],
+      #[cfg(feature = "fragmentation")]
+      None,
+    )?;
 
     Ok(Self::new(boxes, results, layers, size))
   }
@@ -900,9 +874,7 @@ impl Scene {
       size,
     }
   }
-}
 
-impl Scene {
   /// The scene as the painters read it.
   pub fn view(&self) -> SceneView<'_> {
     SceneView {
