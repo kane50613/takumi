@@ -5,10 +5,12 @@
 //! <https://chromium.googlesource.com/chromium/src/+/refs/heads/main/cc/tiles/software_image_decode_cache_utils.cc>
 //! <https://skia.googlesource.com/skia/+/refs/heads/main/src/core/SkMipmapHQDownSampler.cpp>
 
+use std::sync::Arc;
 use takumi_core::{
+  Cache,
   geometry::{Rect, Size},
   math::{NEARLY_ZERO, nearly_zero},
-  resources::mip_level::MipLevel,
+  resources::{image_buffer::ImageBuffer, mip_level::MipLevel},
   style::{Affine, ImageScalingAlgorithm},
 };
 
@@ -45,6 +47,16 @@ impl DecodedImage {
     image_to_device: Affine,
     algorithm: ImageScalingAlgorithm,
   ) -> Self {
+    Self::decode(image, subset, image_to_device, algorithm, None)
+  }
+
+  pub(crate) fn decode(
+    image: PixmapRef<'_>,
+    subset: IntRect,
+    image_to_device: Affine,
+    algorithm: ImageScalingAlgorithm,
+    cache: Option<(&Cache, &ImageBuffer)>,
+  ) -> Self {
     let Some(subset) = image.bounds().intersection(&subset) else {
       return Self::Empty;
     };
@@ -57,13 +69,7 @@ impl DecodedImage {
       return Self::Original;
     }
 
-    let pixmap = if subset == image.bounds() {
-      scale_pixels(image, size)
-    } else {
-      image
-        .clone_rect(subset)
-        .and_then(|cropped| scale_pixels(cropped.as_ref(), size))
-    };
+    let pixmap = scale_pixels(image, subset, size, cache);
     // A level whose byte length overflows, or a subset that comes out empty, leaves the image to
     // draw itself.
     let Some(pixmap) = pixmap else {
@@ -170,21 +176,28 @@ fn decode_size(source: Size<u32>, level: u32) -> Size<u32> {
 /// `SkPixmap::scalePixels` of `image` into `size` under `SkSamplingOptions(SkFilterMode::kLinear,
 /// SkMipmapMode::kNearest)`: each pixel sampled with `bilerp_clamp_8888` from the level of
 /// `image`'s mipmap that `SkMipmapAccessor` picks.
-fn scale_pixels(image: PixmapRef<'_>, size: Size<u32>) -> Option<Pixmap> {
-  if size.width == image.width() && size.height == image.height() {
-    return Some(image.to_owned());
-  }
-
+fn scale_pixels(
+  image: PixmapRef<'_>,
+  subset: IntRect,
+  size: Size<u32>,
+  cache: Option<(&Cache, &ImageBuffer)>,
+) -> Option<Pixmap> {
+  let source = subset.size();
   // The inverse of `SkMatrix::RectToRect` from the image onto `size`, which `SkMipmapAccessor`
   // takes the scale back out of.
-  let inverse_x = 1.0 / (size.width as f32 / image.width() as f32);
-  let inverse_y = 1.0 / (size.height as f32 / image.height() as f32);
-  let level = MipLevel::for_scale(image.size(), 1.0 / inverse_x, 1.0 / inverse_y);
-  let upper = mipmap_level_pixels(image, level)?;
-  let upper = upper.as_ref().map_or(image, Pixmap::as_ref);
+  let inverse_x = 1.0 / (size.width as f32 / source.width as f32);
+  let inverse_y = 1.0 / (size.height as f32 / source.height as f32);
+  let level = MipLevel::for_scale(source, 1.0 / inverse_x, 1.0 / inverse_y);
+  let pixels;
+  let upper = if level == 0 && subset == image.bounds() {
+    image
+  } else {
+    pixels = mipmap_level_pixels(image, subset, level, cache)?;
+    PixmapRef::try_from(pixels.as_ref()).ok()?
+  };
   // `fUpperInv` concatenated after the shader's inverse matrix.
-  let to_upper_x = upper.width() as f32 / image.width() as f32 * inverse_x;
-  let to_upper_y = upper.height() as f32 / image.height() as f32 * inverse_y;
+  let to_upper_x = upper.width() as f32 / source.width as f32 * inverse_x;
+  let to_upper_y = upper.height() as f32 / source.height as f32 * inverse_y;
   let bilerp = Bilerp::for_draw(
     Rect::from_xywh(0.0, 0.0, size.width as f32, size.height as f32),
     Affine::scale(to_upper_x, to_upper_y),
@@ -222,18 +235,34 @@ pub(crate) fn glyph_level(size: Size<u32>, image_to_device: Affine) -> u32 {
   MipLevel::for_scale(size, 1.0 / inverse_x, 1.0 / inverse_y)
 }
 
-/// Level `level` of `image`'s mipmap, `Some(None)` for level 0, the image itself.
-fn mipmap_level_pixels(image: PixmapRef<'_>, level: u32) -> Option<Option<Pixmap>> {
-  if level == 0 {
-    return Some(None);
-  }
-
-  let mut mip = MipLevel::new(image.size(), level);
-
-  for row in image.pixels().chunks_exact(image.width() as usize) {
-    mip.push_row(row);
-  }
-  mip.finish().and_then(Pixmap::from_image).map(Some)
+/// Feed the cropped rows directly into the mipmap without copying the crop.
+fn mipmap_level_pixels(
+  image: PixmapRef<'_>,
+  subset: IntRect,
+  level: u32,
+  cache: Option<(&Cache, &ImageBuffer)>,
+) -> Option<Arc<ImageBuffer>> {
+  let build = || {
+    let mut mip = MipLevel::new(subset.size(), level);
+    for row in image
+      .pixels()
+      .chunks_exact(image.width() as usize)
+      .skip(subset.top as usize)
+      .take(subset.height() as usize)
+    {
+      mip.push_row(&row[subset.left as usize..subset.right as usize]);
+    }
+    mip.finish().map(Arc::new)
+  };
+  // A crop at full size costs one copy to make and its whole size to keep.
+  let Some((cache, source)) = cache.filter(|(_, source)| level > 0 && !source.is_one_off()) else {
+    return build();
+  };
+  let crop = (
+    (subset.left as u32, subset.top as u32),
+    (subset.width(), subset.height()),
+  );
+  cache.encoded_image(source, (crop, level), build)
 }
 
 #[cfg(test)]
@@ -245,6 +274,29 @@ mod tests {
 
     pixmap.pixels_mut().copy_from_slice(pixels);
     pixmap
+  }
+
+  #[test]
+  fn cached_levels_distinguish_the_crop_and_scale() {
+    let pixels = (0..32).flat_map(|x| [x, 0, 0, 255]).collect();
+    let source = ImageBuffer::from_premultiplied_rgba(pixels, 8, 4).unwrap();
+    let image = PixmapRef::try_from(&source).unwrap();
+    let cache = Cache::default();
+    let sample = |x, scale| {
+      let decoded = DecodedImage::decode(
+        image,
+        IntRect::from_size(x, 0, 4, 4),
+        Affine::scale(scale, scale),
+        ImageScalingAlgorithm::Auto,
+        Some((&cache, &source)),
+      );
+      decoded.pixmap(image).unwrap().pixels()[0]
+    };
+    assert_eq!(sample(0, 0.5), [4, 0, 0, 255]);
+    assert_eq!(sample(0, 0.5), [4, 0, 0, 255]);
+    assert_eq!(sample(4, 0.5), [8, 0, 0, 255]);
+    assert_eq!(sample(0, 0.25), [13, 0, 0, 255]);
+    assert_eq!(cache.stats().images.hits, 1);
   }
 
   /// cc rounds a level's size up, so a 101 px image has a 51 px first level.

@@ -10,7 +10,7 @@ use counting_allocator::{LIVE_BYTES, PEAK_BYTES, TOTAL_BYTES};
 
 use std::{
   collections::HashMap,
-  sync::{Arc, Mutex, atomic::Ordering},
+  sync::{Arc, Mutex, PoisonError, atomic::Ordering},
 };
 
 use serde_json::{from_value, json};
@@ -139,6 +139,37 @@ fn render_once(cache: &Cache, photo_png: &[u8]) {
     .build();
 
   render(options).unwrap();
+}
+
+/// A photo the host draws once leaves no scaled copy in the cache.
+#[test]
+fn a_one_off_photo_leaves_no_scaled_copy() {
+  let _guard = MEASURE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+  let photo_png = ImageBuffer::from_rgba_bytes(vec![128; 256 * 256 * 4], 256, 256)
+    .unwrap()
+    .encode_png()
+    .unwrap();
+  let cache = Cache::default();
+  let photo = cache
+    .decode_image(&photo_png, ImageCacheMode::None)
+    .unwrap();
+  let node = Node::image(photo).with_style(
+    Style::default()
+      .with(StyleDeclaration::width(Px(40.0)))
+      .with(StyleDeclaration::height(Px(40.0))),
+  );
+
+  render(
+    RenderOptions::builder()
+      .viewport(create_test_viewport())
+      .node(node)
+      .fonts(&CONTEXT)
+      .cache(cache.clone())
+      .build(),
+  )
+  .unwrap();
+
+  assert_eq!(cache.stats().images.current, 0);
 }
 
 /// Warm caches with a few renders, then assert many more renders leave live
