@@ -19,7 +19,7 @@ mod upgrade;
 use std::{env, error::Error, ffi::OsString, process::ExitCode, thread};
 
 use clap::{
-  ArgMatches, CommandFactory, FromArgMatches, Parser, Subcommand,
+  ArgMatches, Args as _, CommandFactory, FromArgMatches, Parser, Subcommand,
   error::{ContextKind, ContextValue, ErrorKind},
   parser::ValueSource,
 };
@@ -332,8 +332,25 @@ fn parse_cli(args: impl IntoIterator<Item = OsString>) -> Result<(Cli, ArgMatche
   let matches = Cli::command()
     .try_get_matches_from(&raw)
     .map_err(explain_mistake)?;
+  if let Some((command, _)) = matches.subcommand()
+    && let Some(flag) = render_flag(&matches)
+  {
+    return Err(ParseOutcome::Usage(UsageError(format!(
+      "`--{flag}` goes after `{command}`: `takumi {command} <input> --{flag} …`."
+    ))));
+  }
   let cli = Cli::from_arg_matches(&matches).map_err(ParseOutcome::Clap)?;
   Ok((cli, matches))
+}
+
+/// A flag of a render on the command line, before any subcommand.
+fn render_flag(matches: &ArgMatches) -> Option<String> {
+  RenderArgs::augment_args(clap::Command::new("render"))
+    .get_arguments()
+    .find(|argument| {
+      matches.value_source(argument.get_id().as_str()) == Some(ValueSource::CommandLine)
+    })
+    .and_then(|argument| argument.get_long().map(str::to_owned))
 }
 
 fn check_removed_subcommand(raw: &[OsString]) -> Option<String> {

@@ -331,7 +331,8 @@ impl Sandbox {
       Resource::Network => unreachable!("handled above"),
     };
 
-    self.budget.record(bytes.len() as u64)?;
+    self.budget.start()?;
+    self.budget.add(bytes.len() as u64)?;
     Ok(LoadedResource {
       bytes,
       charset: None,

@@ -1662,6 +1662,8 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
+    outputs:
+      production: ${{ steps.deploy.outputs.production }}
     env:
       VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
       VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
@@ -1715,3 +1717,22 @@ jobs:
           PREVIEW_URL: https://${{ steps.deploy.outputs.alias }}
         with:
           script: await require("./.github/scripts/preview-comment.cjs")({ github, context })
+
+  # Context7 reads the `released` branch, so coding agents get the docs of the published release too.
+  release-docs:
+    name: Point Context7 at the live docs
+    runs-on: ubuntu-slim
+    needs: deploy-docs
+    if: ${{ !cancelled() && needs.deploy-docs.outputs.production == 'true' }}
+    permissions:
+      actions: write
+      contents: write
+    env:
+      GH_REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Move the branch to this commit
+        run: gh api --method PATCH "repos/$GH_REPO/git/refs/heads/released" -f sha="$GITHUB_SHA" -F force=true
+
+      - name: Read the docs again and sync their gaps
+        run: gh workflow run context7.yml

@@ -278,3 +278,32 @@ fn svg_width_is_not_read_from_stroke_width() {
   assert!(output.status.success());
   assert_eq!(png[16..24], [0, 0, 0, 120, 0, 0, 0, 80]);
 }
+
+#[test]
+fn a_render_flag_before_a_subcommand_says_where_it_goes() {
+  let dir = TempDir::new("root-flag-before-paint");
+  fs::write(dir.join("page.html"), "<p>Hello</p>").unwrap();
+
+  let misplaced = dir.takumi(&["--width", "300", "paint", "page.html"]);
+  let global = dir.takumi(&["-q", "paint", "page.html"]);
+
+  assert_eq!(misplaced.status.code(), Some(2));
+  assert!(String::from_utf8_lossy(&misplaced.stderr).contains("`--width` goes after `paint`"));
+  assert!(global.status.success());
+}
+
+#[test]
+fn a_byte_order_mark_before_an_svg_draws_nothing() {
+  let dir = TempDir::new("svg-bom");
+  fs::write(
+    dir.join("icon.svg"),
+    "\u{FEFF}<svg xmlns='http://www.w3.org/2000/svg' width='120' height='80'/>",
+  )
+  .unwrap();
+
+  assert!(dir.takumi(&["icon.svg", "-o", "icon.png"]).status.success());
+  assert_eq!(
+    fs::read(dir.join("icon.png")).unwrap()[16..24],
+    [0, 0, 0, 120, 0, 0, 0, 80]
+  );
+}

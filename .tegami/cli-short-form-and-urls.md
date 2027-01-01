@@ -12,7 +12,7 @@ packages:
 - A file outside the readable directories is skipped with a warning. It ended the command with exit code 3 before.
 - `takumi paint` prints to standard output without `-o`.
 - An `.svg` input is as wide as the SVG says and has no margin around it.
-- An input such as `.tsx`, `.md`, or `.png` is an error that says what takumi reads. It was drawn as text before.
+- An input such as `.tsx`, `.md`, or `.css` is an error that says what takumi reads. Its text was drawn before.
 
 #### Migration
 

@@ -118,7 +118,8 @@ impl InputArgs {
     };
     let svg_width = is_svg.then(|| svg_intrinsic_width(&html)).flatten();
     let html = if is_svg {
-      format!("<style>html,body{{margin:0;padding:0}}svg{{display:block}}</style>{html}")
+      let svg = html.trim_start_matches('\u{FEFF}');
+      format!("<style>html,body{{margin:0;padding:0}}svg{{display:block}}</style>{svg}")
     } else {
       html
     };
