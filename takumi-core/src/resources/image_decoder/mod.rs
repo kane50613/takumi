@@ -9,6 +9,7 @@ use std::{
 
 use thiserror::Error;
 
+use crate::bytes::Bytes;
 use crate::resources::{
   cache::{Cache, SizedKey},
   image::{ImageError, ImageLimits, within_raster_pixel_budget},
@@ -408,10 +409,12 @@ impl DetectedImageFormat {
   pub(super) fn header_dimensions(self, bytes: &[u8]) -> DecodeResult<(u32, u32)> {
     let be16 = |bytes: &[u8]| Some(u32::from(u16::from_be_bytes(*bytes.first_chunk()?)));
     let le16 = |bytes: &[u8]| Some(u32::from(u16::from_le_bytes(*bytes.first_chunk()?)));
-    let be32 = |bytes: &[u8]| Some(u32::from_be_bytes(*bytes.first_chunk()?));
     let le32 = |bytes: &[u8]| Some(u32::from_le_bytes(*bytes.first_chunk()?));
     let size = || match self {
-      Self::Png => Some((be32(bytes.get(16..)?)?, be32(bytes.get(20..)?)?)),
+      Self::Png => {
+        let mut header = Bytes::new(bytes).at(16).ok()?;
+        Some((header.u32_be().ok()?, header.u32_be().ok()?))
+      }
       Self::Jpeg => {
         let (_, frame) = jpeg_segments(bytes).find(
           |(marker, _)| matches!(marker, 0xC0..=0xCF if !matches!(marker, 0xC4 | 0xC8 | 0xCC)),
@@ -494,12 +497,13 @@ fn decode_bitmap_scaled(bytes: &[u8], target: DecodeTarget) -> DecodeResult<Imag
 
 /// Reads one complete PNG chunk and advances past its checksum.
 pub(super) fn next_png_chunk<'a>(bytes: &mut &'a [u8]) -> Option<([u8; 4], &'a [u8], u32)> {
-  let (length, rest) = bytes.split_first_chunk()?;
-  let (id, rest) = rest.split_first_chunk()?;
-  let (data, rest) = rest.split_at_checked(u32::from_be_bytes(*length) as usize)?;
-  let (crc, rest) = rest.split_first_chunk()?;
-  *bytes = rest;
-  Some((*id, data, u32::from_be_bytes(*crc)))
+  let mut chunk = Bytes::new(bytes);
+  let length = chunk.u32_be().ok()?;
+  let id = chunk.array().ok()?;
+  let data = chunk.take(length).ok()?;
+  let crc = chunk.u32_be().ok()?;
+  *bytes = chunk.rest();
+  Some((id, data, crc))
 }
 
 /// Segments of a JPEG up to its first scan, as `(marker, payload)` pairs.

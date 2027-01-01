@@ -1,10 +1,13 @@
 //! Reads PNG files a row at a time. <https://www.w3.org/TR/png-3/>
 
+#![cfg_attr(not(test), deny(clippy::indexing_slicing, clippy::string_slice))]
 use std::{
   array,
   mem::{swap, take},
+  num::NonZeroU64,
 };
 
+use crate::bytes::Bytes;
 use crate::resources::{
   deflate::crc32,
   image_decoder::{
@@ -88,8 +91,13 @@ impl Header {
   }
 
   fn parse(data: &[u8]) -> Option<Self> {
-    let data: &[u8; 13] = data.try_into().ok()?;
-    let color_type = match data[9] {
+    let mut fields = Bytes::new(data);
+    let width = fields.u32_be().ok()?;
+    let height = fields.u32_be().ok()?;
+    let &[bit_depth, color, 0, 0, interlace] = fields.rest() else {
+      return None;
+    };
+    let color_type = match color {
       0 => ColorType::Grayscale,
       2 => ColorType::Rgb,
       3 => ColorType::Indexed,
@@ -98,11 +106,11 @@ impl Header {
       _ => return None,
     };
     let header = Self {
-      width: read_u32(data, 0)?,
-      height: read_u32(data, 4)?,
-      bit_depth: data[8],
+      width,
+      height,
+      bit_depth,
       color_type,
-      interlaced: data[12] == 1,
+      interlaced: interlace == 1,
     };
     let depth_fits = match header.bit_depth {
       1 | 2 | 4 => matches!(color_type, ColorType::Grayscale | ColorType::Indexed),
@@ -111,13 +119,7 @@ impl Header {
       _ => false,
     };
 
-    (header.width > 0
-      && header.height > 0
-      && depth_fits
-      && data[10] == 0
-      && data[11] == 0
-      && data[12] < 2)
-      .then_some(header)
+    (header.width > 0 && header.height > 0 && depth_fits && interlace < 2).then_some(header)
   }
 
   fn bits_per_pixel(self) -> usize {
@@ -137,28 +139,26 @@ pub(crate) fn chunk_crc(id: &[u8; 4], data: &[u8]) -> u32 {
 
 /// Reads an `fcTL` chunk, or none when its length or an op is wrong.
 pub(crate) fn frame_control(data: &[u8]) -> Option<FrameInfo> {
-  let data: &[u8; 26] = data.try_into().ok()?;
-  let delay = u64::from(u16::from_be_bytes([data[20], data[21]]));
-  let unit = match u16::from_be_bytes([data[22], data[23]]) {
-    0 => 100,
-    unit => u64::from(unit),
+  let mut fields = Bytes::new(data).at(4).ok()?;
+  let width = fields.u32_be().ok()?;
+  let height = fields.u32_be().ok()?;
+  let x = fields.u32_be().ok()?;
+  let y = fields.u32_be().ok()?;
+  let delay = u64::from(fields.u16_be().ok()?);
+  let unit = NonZeroU64::new(u64::from(fields.u16_be().ok()?)).or(NonZeroU64::new(100))?;
+  let &[dispose, blends] = fields.rest() else {
+    return None;
   };
-
   Some(FrameInfo {
-    rect: (
-      read_u32(data, 12)?,
-      read_u32(data, 16)?,
-      read_u32(data, 4)?,
-      read_u32(data, 8)?,
-    ),
+    rect: (x, y, width, height),
     duration_ms: (delay * 1000 / unit).max(1) as u32,
-    dispose: match data[24] {
+    dispose: match dispose {
       0 => Dispose::Keep,
       1 => Dispose::Background,
       2 => Dispose::Previous,
       _ => return None,
     },
-    blends: match data[25] {
+    blends: match blends {
       0 => false,
       1 => true,
       _ => return None,
@@ -173,13 +173,6 @@ fn fits((x, y, width, height): (u32, u32, u32, u32), header: &Header) -> bool {
   };
 
   inside(x, width, header.width) && inside(y, height, header.height)
-}
-
-fn read_u32(data: &[u8], at: usize) -> Option<u32> {
-  data
-    .get(at..)?
-    .first_chunk()
-    .map(|bytes| u32::from_be_bytes(*bytes))
 }
 
 /// One chunk of a PNG file.
@@ -220,12 +213,14 @@ impl<'a> Chunks<'a> {
 
   /// The type of the next chunk, which may be cut short.
   fn next_id(&self) -> Option<[u8; 4]> {
-    self.0.get(4..8)?.try_into().ok()
+    Bytes::new(self.0).at(4).ok()?.array().ok()
   }
 
   /// Whether the next chunk claims more than a chunk can hold.
   fn has_oversized_next(&self) -> bool {
-    read_u32(self.0, 0).is_some_and(|length| length > i32::MAX as u32)
+    Bytes::new(self.0)
+      .u32_be()
+      .is_ok_and(|length| length > i32::MAX as u32)
   }
 
   /// Why no chunk follows: the file is cut short, unless the header there already is wrong.
@@ -405,7 +400,10 @@ impl<'a> PngReader<'a> {
         }
         b"iCCP" if !self.has_image && self.profile.is_none() => self.profile = Some(data),
         b"acTL" if !self.has_image && self.frames.is_none() && data.len() == 8 => {
-          self.frames = read_u32(data, 0).filter(|frames| (1..=i32::MAX as u32).contains(frames));
+          self.frames = Bytes::new(data)
+            .u32_be()
+            .ok()
+            .filter(|frames| (1..=i32::MAX as u32).contains(frames));
         }
         b"fcTL" => {
           let frame = frame_control(data)
@@ -532,7 +530,7 @@ impl<'a> PngReader<'a> {
     let mut rows = Rows::new(
       stream,
       self.header.row_bytes(width),
-      total + beyond,
+      total.checked_add(beyond).ok_or(TooLarge)?,
       self.header.bits_per_pixel().div_ceil(8),
     );
 
@@ -545,22 +543,18 @@ impl<'a> PngReader<'a> {
       for y in (y..height).step_by(down as usize) {
         let len = rows.row_bytes;
         let bpp = rows.bytes_per_pixel;
-        let row = rows.filtered()?;
-        unfilter(
-          row[0],
-          bpp,
-          &previous[..len],
-          &row[1..],
-          &mut current[..len],
-        )?;
-        swap(&mut previous, &mut current);
+        let (&filter, row) = rows.filtered()?.split_first().ok_or(Malformed)?;
+        let above = previous.get(..len).ok_or(Malformed)?;
+        let target = current.get_mut(..len).ok_or(Malformed)?;
+        unfilter(filter, bpp, above, row, target)?;
         draw(Row {
-          samples: &previous[..len],
+          samples: target,
           width: width as usize,
           x: x as usize,
           y: y as usize,
           step: across as usize,
         });
+        swap(&mut previous, &mut current);
       }
     }
     rows.row_bytes = 0;
@@ -577,6 +571,10 @@ impl<'a> PngReader<'a> {
 
   /// The image at hand as straight-alpha RGBA.
   #[optimize(speed)]
+  #[allow(
+    clippy::expect_used,
+    reason = "Adam7 passes are bounded by the validated frame"
+  )]
   pub fn read_rgba(&mut self) -> Result<Vec<u8>, DecodeFailure> {
     let pixels = self.frame_pixels()?;
     let stride = self.size().0 as usize * 4;
@@ -589,8 +587,8 @@ impl<'a> PngReader<'a> {
       let previous = vec![0; stride];
       let mut above = previous.as_slice();
       for target in rgba.chunks_exact_mut(stride) {
-        let row = rows.filtered()?;
-        unfilter(row[0], 4, above, &row[1..], target)?;
+        let (&filter, row) = rows.filtered()?.split_first().ok_or(Malformed)?;
+        unfilter(filter, 4, above, row, target)?;
         above = target;
       }
       return Ok(rgba);
@@ -598,17 +596,27 @@ impl<'a> PngReader<'a> {
     let mut spread = vec![0; if header.interlaced { stride } else { 0 }];
 
     self.read_rows(&mut |row| {
-      let target = &mut rgba[row.y * stride..][..stride];
+      let target = rgba
+        .get_mut(row.y * stride..(row.y + 1) * stride)
+        .expect("Adam7 row fits the frame");
 
       if row.step == 1 && row.x == 0 {
         colors.write_rgba(&header, row.samples, target);
         return;
       }
 
-      let pixels = &mut spread[..row.width * 4];
+      let pixels = spread
+        .get_mut(..row.width * 4)
+        .expect("Adam7 pass fits a full row");
 
       colors.write_rgba(&header, row.samples, pixels);
-      scatter(pixels, &mut target[row.x * 4..], row.step);
+      scatter(
+        pixels,
+        target
+          .get_mut(row.x * 4..)
+          .expect("Adam7 pass starts in the row"),
+        row.step,
+      );
     })?;
     Ok(rgba)
   }
@@ -680,7 +688,8 @@ impl Colors {
 
       for (level, entry) in table.iter_mut().enumerate().take(levels + 1) {
         let gray = (level * 255 / levels) as u8;
-        let is_clear = transparency.is_some_and(|color| usize::from(color[1]) == level);
+        let is_clear =
+          transparency.is_some_and(|color| color.get(1).is_some_and(|&v| usize::from(v) == level));
 
         *entry = [gray, gray, gray, if is_clear { 0 } else { 255 }];
       }
@@ -698,9 +707,17 @@ impl Colors {
     }
   }
 
+  #[allow(clippy::expect_used, reason = "a byte selects one of 256 entries")]
+  fn color(&self, sample: u8) -> [u8; 4] {
+    *self
+      .table
+      .get(usize::from(sample))
+      .expect("the table covers every byte")
+  }
+
   /// The alpha of a pixel that is one sample of at most 8 bits.
   pub fn alpha(&self, sample: u8) -> u8 {
-    self.table[usize::from(sample)][3]
+    self.color(sample)[3]
   }
 
   /// Whether `tRNS` makes the pixel of these `samples`, more than one byte, transparent.
@@ -755,15 +772,15 @@ impl Colors {
       }
       (ColorType::Grayscale | ColorType::Indexed, 8) => {
         for (pixel, &index) in pixels.iter_mut().zip(samples) {
-          *pixel = self.table[usize::from(index)];
+          *pixel = self.color(index);
         }
       }
       (ColorType::Grayscale | ColorType::Indexed, ..8) => {
         let count = 8 / depth;
-        let mask = (1 << depth) - 1;
+        let mask = (1u8 << depth) - 1;
         for (group, &byte) in pixels.chunks_mut(count).zip(samples) {
           for (index, pixel) in group.iter_mut().enumerate() {
-            *pixel = self.table[usize::from(byte >> (8 - depth * (index + 1))) & mask];
+            *pixel = self.color((byte >> (8 - depth * (index + 1))) & mask);
           }
         }
       }
@@ -772,19 +789,13 @@ impl Colors {
         let channels = color_type.channels();
 
         for (pixel, samples) in pixels.iter_mut().zip(samples.chunks_exact(channels * step)) {
-          let [red, green, blue] = if channels < 3 {
-            [samples[0]; 3]
-          } else {
-            [samples[0], samples[step], samples[2 * step]]
+          let alpha = || if self.is_transparent(samples) { 0 } else { 255 };
+          *pixel = match (color_type, samples) {
+            (ColorType::Grayscale, &[gray, _]) => [gray, gray, gray, alpha()],
+            (ColorType::GrayscaleAlpha, &[gray, a] | &[gray, _, a, _]) => [gray, gray, gray, a],
+            (ColorType::Rgb, &[r, g, b] | &[r, _, g, _, b, _]) => [r, g, b, alpha()],
+            _ => continue,
           };
-          let alpha = match color_type {
-            ColorType::GrayscaleAlpha => samples[step],
-            ColorType::Rgba => samples[3 * step],
-            _ if self.is_transparent(samples) => 0,
-            _ => 255,
-          };
-
-          *pixel = [red, green, blue, alpha];
         }
       }
     }
@@ -803,7 +814,7 @@ impl ImageData<'_> {
     let chunk = self.chunks.next().ok_or(Truncated)?;
     self.following -= 1;
     self.input = if chunk.id == *b"fdAT" {
-      chunk.data.get(4..).ok_or(Malformed)?
+      Bytes::new(chunk.data).at(4).map_err(|_| Malformed)?.rest()
     } else {
       chunk.data
     };
@@ -863,7 +874,7 @@ impl<'a> Rows<'a> {
         .decoder
         .read(
           self.stream.input,
-          &mut self.buffer[..end],
+          self.buffer.get_mut(..end).ok_or(Malformed)?,
           self.filled,
           self.stream.following == 0,
         )
@@ -871,12 +882,15 @@ impl<'a> Rows<'a> {
       if consumed == 0 && written == 0 {
         return Err(Malformed);
       }
-      self.stream.input = &self.stream.input[consumed..];
+      self.stream.input = self.stream.input.get(consumed..).ok_or(Malformed)?;
       self.left -= written;
       self.filled += written;
     }
 
-    let row = &self.buffer[self.start..][..len];
+    let row = self
+      .buffer
+      .get(self.start..self.start + len)
+      .ok_or(Malformed)?;
 
     self.start += len;
     Ok(row)
@@ -924,6 +938,10 @@ fn unfilter(
 /// Adds to each pixel of `N` bytes the one on its left, four pixels of a `GROUP` at once: the
 /// running sums within the group need two vector additions, and the group before it a third.
 #[optimize(speed)]
+#[allow(
+  clippy::indexing_slicing,
+  reason = "the filter runs on complete rows grouped by pixel width"
+)]
 fn add_left<const N: usize, const GROUP: usize>(row: &[u8], output: &mut [u8]) {
   let (groups, tail) = row.as_chunks::<GROUP>();
   let (outputs, output_tail) = output.as_chunks_mut::<GROUP>();
@@ -965,6 +983,10 @@ macro_rules! each_channel {
 
 /// Undoes a filter that predicts each pixel of `N` bytes from the one on its left.
 #[optimize(speed)]
+#[allow(
+  clippy::indexing_slicing,
+  reason = "the filter runs on complete rows grouped by pixel width"
+)]
 fn predict<const N: usize>(filter: u8, above: &[u8], row: &[u8], output: &mut [u8]) {
   let mut left = [0; N];
   let pixels = output
