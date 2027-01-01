@@ -31,7 +31,8 @@ use crate::{
     tree::{BoxFlags, BoxRef, LayoutBox, NodeOrigin},
   },
   style::{
-    Direction as TextDirection, Display, Float, ListStylePosition, UnicodeBidi, VerticalAlign,
+    Direction as TextDirection, Display, Float, ListStylePosition, TextBoxTrim, UnicodeBidi,
+    VerticalAlign,
   },
   text::{
     bidi_paragraph::BidiParagraph,
@@ -291,16 +292,68 @@ impl<'c> InlineNode<'c> {
 
   /// Blink's `PrepareLayout`: the items of the context, segmented and shaped.
   pub(crate) fn prepare_layout(self) -> InlineNodeData<'c> {
-    if let Some(data) = self.plain_text() {
-      return data;
+    let mut data = self.plain_text().unwrap_or_else(|| {
+      let mut data = self.collect_inlines();
+      self.segment_text(&mut data);
+      data.index_items(self.block);
+      self.shape_text(&mut data);
+      data
+    });
+    if self.block.boxes().has_text_box_trim {
+      data.trim = self.trim_edges();
     }
-    let mut data = self.collect_inlines();
-
-    self.segment_text(&mut data);
-    data.index_items(self.block);
-
-    self.shape_text(&mut data);
     data
+  }
+
+  // Only the first and last in-flow children can carry a block's trim down to its lines.
+  fn trim_edges(self) -> (bool, bool) {
+    let mut block = self.block;
+    if !std::iter::successors(Some(block), |b| b.parent())
+      .any(|b| b.context.style.misc3_data.text_box_trim != TextBoxTrim::None)
+    {
+      return (false, false);
+    }
+    let (mut start, mut end) = (false, false);
+    let (mut first, mut last) = (true, true);
+    loop {
+      let trim = block.context.style.misc3_data.text_box_trim;
+      start |= first && matches!(trim, TextBoxTrim::Start | TextBoxTrim::Both);
+      end |= last && matches!(trim, TextBoxTrim::End | TextBoxTrim::Both);
+      let Some(parent) = block.parent() else { break };
+      let display = parent.context.style.base_data.display;
+      if block.is_atomic_inline()
+        || block.context.style.base_data.float != Float::None
+        || block.is_out_of_flow()
+        || display.should_blockify_children()
+        || display.is_table()
+      {
+        break;
+      }
+      let inflow = |node: &BoxRef<'_>| {
+        !node.is_out_of_flow()
+          && node.context.style.base_data.float == Float::None
+          && !node.is_outside_list_marker()
+          && !(node.is_inline_level()
+            && node
+              .own_text()
+              .is_some_and(|text| text.trim_ascii().is_empty()))
+      };
+      first &= !start
+        && !std::iter::successors(block.previous_sibling(), |node| node.previous_sibling())
+          .any(|node| inflow(&node));
+      last &= !end
+        && !std::iter::successors(block.next_sibling(), |node| node.next_sibling())
+          .any(|node| inflow(&node));
+      if !first && !last {
+        break;
+      }
+      let padding = block.may_have_padding();
+      let border = block.border_px();
+      first &= !padding.top && border.top == 0.0;
+      last &= !padding.bottom && border.bottom == 0.0;
+      block = parent;
+    }
+    (start, end)
   }
 
   /// Blink's `SegmentText`, without font orientation.

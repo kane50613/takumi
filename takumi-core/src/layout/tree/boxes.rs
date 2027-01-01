@@ -165,6 +165,7 @@ pub struct LayoutBox {
 #[derive(Clone)]
 pub struct Boxes {
   pub(super) query_exhausted: bool,
+  pub(crate) has_text_box_trim: bool,
   pub(super) boxes: Vec<LayoutBox>,
   /// The children each box lays out, in layout order, one range per box.
   pub(super) layout_children: Vec<BoxId>,
@@ -265,6 +266,16 @@ impl<'r> BoxRef<'r> {
     let next = self.subtree().end;
 
     (next < self.parent()?.subtree().end).then(|| self.boxes.get(BoxId::new(next)))
+  }
+
+  /// The child before it of the box holding it.
+  pub(crate) fn previous_sibling(self) -> Option<Self> {
+    let parent = self.parent()?;
+    let before = self.boxes.get(BoxId::new(usize::from(self.id) - 1));
+
+    (before != parent)
+      .then(|| successors(Some(before), |node| node.parent()))?
+      .find(|node| node.parent() == Some(parent))
   }
 
   /// The boxes around it, innermost first.
