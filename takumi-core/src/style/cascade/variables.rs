@@ -477,25 +477,16 @@ impl<'a> Resolver<'a> {
             })
             .map_err(|_| ())?;
         }
-        Token::Function(_) => {
-          let prefix = input.slice_from(start).to_owned();
-          output.append(&prefix, &mut self.budget)?;
-          input
-            .parse_nested_block(|input| {
-              self
-                .resolve_tokens_into(input, depth + 1, output)
-                .map_err(|_| input.new_error_for_next_token::<()>())
-            })
-            .map_err(|_| ())?;
-          output.append(")", &mut self.budget)?;
-        }
-        Token::ParenthesisBlock | Token::SquareBracketBlock | Token::CurlyBracketBlock => {
-          let (open, close) = match token {
-            Token::ParenthesisBlock => ("(", ")"),
-            Token::SquareBracketBlock => ("[", "]"),
-            _ => ("{", "}"),
+        Token::Function(_)
+        | Token::ParenthesisBlock
+        | Token::SquareBracketBlock
+        | Token::CurlyBracketBlock => {
+          let close = match token {
+            Token::SquareBracketBlock => "]",
+            Token::CurlyBracketBlock => "}",
+            _ => ")",
           };
-          output.append(open, &mut self.budget)?;
+          output.append(input.slice_from(start), &mut self.budget)?;
           input
             .parse_nested_block(|input| {
               self

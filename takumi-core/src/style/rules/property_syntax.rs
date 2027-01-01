@@ -100,13 +100,8 @@ enum Item {
   Number(f64),
   /// A number of Blink's `kInteger` unit type, which serializes as an `int`.
   Integer(f64),
-  Percentage(f64),
-  /// Degrees.
-  Angle(f64),
-  /// Seconds.
-  Time(f64),
-  /// Dots per CSS px.
-  Resolution(f64),
+  /// A canonical numeric value with its unit suffix (`%`, `deg`, `s`, or `dppx`).
+  Unit(f64, &'static str),
   Color(ColorInput),
   Transforms(Transforms),
   Specified(String),
@@ -382,8 +377,8 @@ impl DataType {
               || specified(input),
               |value| match self {
                 // `ConvertToLength`, whose percentage is a float.
-                Self::Percentage => Item::Percentage(f64::from(clamp_to_f32(value))),
-                Self::Angle => Item::Angle(clamp_angle(value)),
+                Self::Percentage => Item::Unit(f64::from(clamp_to_f32(value)), "%"),
+                Self::Angle => Item::Unit(clamp_angle(value), "deg"),
                 Self::Integer => Item::Number(round_integer(value)),
                 _ => Item::Number(value),
               },
@@ -396,26 +391,26 @@ impl DataType {
               int_value: Some(_), ..
             },
           ) => Some(Item::Integer(literal(input))),
-          (Self::Percentage, Token::Percentage { .. }) => Some(Item::Percentage(literal(input))),
+          (Self::Percentage, Token::Percentage { .. }) => Some(Item::Unit(literal(input), "%")),
           // Not `Angle`, which wraps to a turn and takes a unitless number.
           (Self::Angle, Token::Dimension { unit, .. }) => {
             let to_deg = Angle::unit_to_degrees(unit)?;
 
-            Some(Item::Angle(clamp_angle(to_deg(literal(input)))))
+            Some(Item::Unit(clamp_angle(to_deg(literal(input))), "deg"))
           }
           _ => None,
         }
       }
       Self::Time => match AnimationTime::from_css(input).ok()? {
         AnimationTime::Milliseconds(milliseconds) => {
-          Some(Item::Time(f64::from(milliseconds) / 1000.0))
+          Some(Item::Unit(f64::from(milliseconds) / 1000.0, "s"))
         }
-        AnimationTime::Seconds(seconds) => Some(Item::Time(f64::from(seconds))),
+        AnimationTime::Seconds(seconds) => Some(Item::Unit(f64::from(seconds), "s")),
         // Without an element, a function that reads its lengths stays as specified.
         AnimationTime::Math(expr) => Some(
           expr
             .compute_canonical(sizing)
-            .map_or_else(|| specified(input), Item::Time),
+            .map_or_else(|| specified(input), |seconds| Item::Unit(seconds, "s")),
         ),
       },
       Self::Resolution => match input.next().ok()? {
@@ -427,7 +422,7 @@ impl DataType {
             _ => return None,
           };
 
-          Some(Item::Resolution(f64::from(dppx)))
+          Some(Item::Unit(f64::from(dppx), "dppx"))
         }
         Token::Function(name) if let Some(function) = MathFunction::from_name(name) => {
           let expr = parse_resolution(function, input).ok()?;
@@ -435,7 +430,7 @@ impl DataType {
           Some(
             expr
               .compute_canonical(sizing)
-              .map_or_else(|| specified(input), Item::Resolution),
+              .map_or_else(|| specified(input), |dppx| Item::Unit(dppx, "dppx")),
           )
         }
         _ => None,
@@ -587,10 +582,9 @@ impl Item {
           Self::Number(value)
         }
       }
-      (Self::Percentage(from), Self::Percentage(to)) => Self::Percentage(number(*from, *to)),
-      (Self::Angle(from), Self::Angle(to)) => Self::Angle(number(*from, *to)),
-      (Self::Time(from), Self::Time(to)) => Self::Time(number(*from, *to)),
-      (Self::Resolution(from), Self::Resolution(to)) => Self::Resolution(number(*from, *to)),
+      (Self::Unit(from, from_unit), Self::Unit(to, to_unit)) if from_unit == to_unit => {
+        Self::Unit(number(*from, *to), from_unit)
+      }
       (Self::Color(from), Self::Color(to)) => Self::Color(ColorInput::interpolated(
         from,
         to,
@@ -632,10 +626,7 @@ impl ToCss for Item {
       Self::Number(value) => write!(dest, "{}", NumericLiteral::new(*value, "")),
       // Blink's `ClampTo<int>`, which the cast saturates as.
       Self::Integer(value) => write!(dest, "{}", *value as i32),
-      Self::Percentage(value) => write!(dest, "{}", NumericLiteral::new(*value, "%")),
-      Self::Angle(degrees) => write!(dest, "{}", NumericLiteral::new(*degrees, "deg")),
-      Self::Time(seconds) => write!(dest, "{}", NumericLiteral::new(*seconds, "s")),
-      Self::Resolution(dppx) => write!(dest, "{}", NumericLiteral::new(*dppx, "dppx")),
+      Self::Unit(value, unit) => write!(dest, "{}", NumericLiteral::new(*value, unit)),
       Self::Color(color) => color.to_css(dest),
       Self::Transforms(transforms) => transforms.to_css(dest),
       Self::Specified(text) => dest.write_str(text),

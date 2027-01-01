@@ -664,27 +664,14 @@ pub fn transformed_rect_extents(
   size: Size<f32>,
   transform: Affine,
 ) -> Option<(f32, f32, f32, f32)> {
-  let (min_x, min_y, max_x, max_y) = [
-    (origin.x, origin.y),
-    (origin.x + size.width, origin.y),
-    (origin.x, origin.y + size.height),
-    (origin.x + size.width, origin.y + size.height),
-  ]
-  .into_iter()
-  .map(|(x, y)| transform.transform_point(x, y))
-  .fold(
-    (
-      f32::INFINITY,
-      f32::INFINITY,
-      f32::NEG_INFINITY,
-      f32::NEG_INFINITY,
-    ),
-    |(min_x, min_y, max_x, max_y), (x, y)| (min_x.min(x), min_y.min(y), max_x.max(x), max_y.max(y)),
-  );
-  [min_x, min_y, max_x, max_y]
-    .into_iter()
-    .all(f32::is_finite)
-    .then_some((min_x, min_y, max_x, max_y))
+  Rect {
+    left: origin.x,
+    top: origin.y,
+    right: origin.x + size.width,
+    bottom: origin.y + size.height,
+  }
+  .transformed(transform)
+  .map(|rect| (rect.left, rect.top, rect.right, rect.bottom))
 }
 
 /// The coverage of a rasterized shape, one alpha byte a pixel, `placement.width` bytes a row.

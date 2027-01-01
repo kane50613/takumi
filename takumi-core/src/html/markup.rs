@@ -589,31 +589,27 @@ fn foreign_attribute(ns: Namespace, name: String, value: String) -> Attribute {
   }
 }
 
-/// An SVG element's `name` in the casing the SVG spec gives it, or as is.
-pub(super) fn svg_element_case(name: &str) -> &str {
-  SVG_ELEMENTS
+fn find_case(table: &[&'static str], name: &str) -> Option<&'static str> {
+  table
     .iter()
     .copied()
     .find(|cased| cased.eq_ignore_ascii_case(name))
-    .unwrap_or(name)
+}
+
+/// An SVG element's `name` in the casing the SVG spec gives it, or as is.
+pub(super) fn svg_element_case(name: &str) -> &str {
+  find_case(&SVG_ELEMENTS, name).unwrap_or(name)
 }
 
 /// An SVG attribute's `name` in the casing the SVG spec gives it, or as is.
 #[cfg(feature = "svg")]
 pub(crate) fn svg_attribute_case(name: &str) -> &str {
-  SVG_ATTRIBUTES
-    .iter()
-    .copied()
-    .find(|cased| cased.eq_ignore_ascii_case(name))
-    .unwrap_or(name)
+  find_case(&SVG_ATTRIBUTES, name).unwrap_or(name)
 }
 
 /// `name` in the casing `table` lists it in, or as is.
-fn adjust_case(table: &[&str], name: String) -> String {
-  table
-    .iter()
-    .find(|cased| cased.eq_ignore_ascii_case(&name))
-    .map_or(name, |cased| (*cased).into())
+fn adjust_case(table: &[&'static str], name: String) -> String {
+  find_case(table, &name).map_or(name, Into::into)
 }
 
 /// Elements whose text runs to their end tag without markup or character references.

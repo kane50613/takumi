@@ -422,7 +422,7 @@ fn parse_constant<'i>(
   }
 
   let value = node
-    .compute(Lengths::Absolute, &|_| None)
+    .compute(Lengths::Absolute, None)
     .ok_or_else(CssParseError::unexpected_token)?;
   let value = if category == Category::Percent {
     value / 100.0
@@ -516,7 +516,7 @@ pub(crate) fn parse_color_math<'i>(
   };
 
   // A length in a number, as in `calc(1em / 1px)`, needs a computed font size this does not have.
-  if node.compute(Lengths::Absolute, &|_| Some(0.0)).is_none() {
+  if node.compute(Lengths::Absolute, Some(0.0)).is_none() {
     return Err(CssParseError::unexpected_token());
   }
 
