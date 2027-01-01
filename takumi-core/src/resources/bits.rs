@@ -1,66 +1,73 @@
-//! The bits of a stream that fills its bytes from the lowest bit, as DEFLATE and WebP do.
+//! GIF and WebP read the low bits of each byte first.
 
-/// Bits read lowest first. Past the end of the input come zeros. Loops keep a copy, which the
-/// compiler holds in locals.
+#![cfg_attr(not(test), deny(clippy::indexing_slicing, clippy::string_slice))]
+use crate::bytes::Bytes;
+
 #[derive(Clone, Copy)]
 pub(super) struct Bits<'a> {
-  pub(super) input: &'a [u8],
-  /// Bytes read into `ahead`, counting the zeros that stand in for input past its end.
-  pub(super) position: usize,
-  /// The next 64 bits, `count` of them from bytes before `position`.
+  pub(super) input: Bytes<'a>,
   pub(super) ahead: u64,
   pub(super) count: u32,
+  #[cfg(feature = "webp-reader")]
+  padding: usize,
 }
 
 impl<'a> Bits<'a> {
-  pub(super) fn new(input: &'a [u8], position: usize) -> Self {
+  pub(super) fn new(input: &'a [u8]) -> Self {
     Self {
-      input,
-      position,
+      input: Bytes::new(input),
       ahead: 0,
       count: 0,
+      #[cfg(feature = "webp-reader")]
+      padding: 0,
     }
   }
 
-  /// Reads ahead at least 56 bits, which leaves the low ones as they are.
+  /// GIF codes can span sub-blocks. WebP pads the last word with zeros.
+  #[inline(always)]
+  fn append(&mut self, bytes: u32) -> u32 {
+    let mut lookahead = self.input;
+    let word = lookahead.u64_le().unwrap_or_else(|_| self.last_bytes());
+    self.ahead |= word << self.count;
+    let taken = (bytes as usize).min(self.input.len()) as u32;
+    let _ = self.input.skip(taken);
+    taken
+  }
+
+  #[cfg(feature = "gif")]
+  #[inline(always)]
+  pub(super) fn refill_available(&mut self) {
+    self.count += 8 * self.append((64 - self.count) / 8);
+  }
+
+  #[cfg(feature = "webp-reader")]
   #[inline(always)]
   pub(super) fn refill(&mut self) {
-    let next = match self
-      .input
-      .get(self.position..)
-      .and_then(<[u8]>::first_chunk)
-    {
-      Some(next) => *next,
-      None => self.last_bytes(),
-    };
-
-    self.ahead |= u64::from_le_bytes(next) << self.count;
-    self.position += (63 - self.count as usize) / 8;
+    let bytes = (63 - self.count) / 8;
+    self.padding += (bytes - self.append(bytes)) as usize;
     self.count |= 56;
   }
 
   #[cold]
-  fn last_bytes(&self) -> [u8; 8] {
-    let mut bytes = [0; 8];
-
-    for (byte, &input) in bytes.iter_mut().zip(self.input.iter().skip(self.position)) {
+  fn last_bytes(&self) -> u64 {
+    let mut word = [0; 8];
+    for (byte, &input) in word.iter_mut().zip(self.input.rest()) {
       *byte = input;
     }
-    bytes
+    u64::from_le_bytes(word)
   }
 
   #[inline(always)]
   pub(super) fn take(&mut self, count: u32) -> usize {
     let bits = self.ahead & ((1 << count) - 1);
-
     self.ahead >>= count;
     self.count = self.count.wrapping_sub(count);
     bits as usize
   }
 
-  /// Whether bits past the end of input were taken.
+  #[cfg(feature = "webp-reader")]
   #[inline(always)]
   pub(super) fn has_overrun(&self) -> bool {
-    self.position.saturating_sub(self.input.len()) > self.count as usize / 8
+    self.padding > self.count as usize / 8
   }
 }
