@@ -1,7 +1,21 @@
 //! A face registered under a family, its `@font-face` descriptors, and the instance of it a style
 //! draws with.
 
-use crate::content_key::ContentKey;
+#![cfg_attr(
+  not(test),
+  deny(
+    clippy::indexing_slicing,
+    clippy::string_slice,
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic
+  )
+)]
+
+use crate::{
+  bytes::{Bytes, Truncated},
+  content_key::ContentKey,
+};
 use std::{
   hash::{Hash, Hasher},
   sync::Arc,
@@ -9,7 +23,7 @@ use std::{
 
 use harfrust::{Feature, Tag, font::Variation};
 use rustc_hash::FxHashSet;
-use skrifa::raw::FileRef;
+use skrifa::FontRef;
 
 use super::{
   face_set::fold_family_name,
@@ -327,26 +341,38 @@ impl FontFace {
 /// The index of each face of the font file `data`, the first index of a face its collection lists
 /// at several.
 fn face_indices(data: &[u8]) -> impl Iterator<Item = u32> + '_ {
-  /// Where a `ttcf` header's list of 4-byte offsets starts.
-  const OFFSETS: usize = 12;
-
-  let count = FileRef::new(data).map_or(0, |file| file.fonts().count());
-  let offsets = data
-    .starts_with(b"ttcf")
-    .then(|| data.get(OFFSETS..).unwrap_or_default());
+  let collection = data.starts_with(b"ttcf");
+  let single = (!collection && FontRef::new(data).is_ok()).then_some(0);
+  let offsets = if collection {
+    collection_offsets(data).unwrap_or_default()
+  } else {
+    &[]
+  };
   let mut seen = FxHashSet::default();
+  single.into_iter().chain(
+    offsets
+      .iter()
+      .enumerate()
+      .filter_map(move |(index, offset)| seen.insert(*offset).then_some(index as u32)),
+  )
+}
 
-  (0..count)
-    .filter(move |index| {
-      offsets.is_none_or(|offsets| {
-        offsets
-          .as_chunks::<4>()
-          .0
-          .get(*index)
-          .is_some_and(|offset| seen.insert(*offset))
-      })
-    })
-    .filter_map(|index| u32::try_from(index).ok())
+/// TTC 1.1 and 2.1 put the extended directory list after the legacy list and any DSIG fields.
+fn collection_offsets(data: &[u8]) -> Result<&[[u8; 4]], Truncated> {
+  let mut header = Bytes::new(data).at(4)?;
+  let major = header.u16_be()?;
+  let minor = header.u16_be()?;
+  let count = header.u32_be()?;
+  let legacy = header.list::<4>(count)?;
+  if matches!(major, 1 | 2) && minor >= 1 {
+    if major == 2 {
+      header.skip(12)?;
+    }
+    let count = header.u32_be()?;
+    header.list(count)
+  } else {
+    Ok(legacy)
+  }
 }
 
 #[cfg(test)]
@@ -525,6 +551,23 @@ mod tests {
 
     bytes.copy_within(12..16, 16);
     assert_eq!(face_indices(&bytes).collect::<Vec<_>>(), [0]);
+  }
+
+  #[test]
+  fn an_extended_collection_uses_the_extended_list() {
+    for major in [1u16, 2] {
+      let mut data = b"ttcf".to_vec();
+      data.extend(major.to_be_bytes());
+      data.extend(1u16.to_be_bytes());
+      data.extend([1u32, 44].map(u32::to_be_bytes).concat());
+      if major == 2 {
+        data.extend([0; 12]);
+      }
+      data.extend([3u32, 48, 48, 44].map(u32::to_be_bytes).concat());
+      assert_eq!(face_indices(&data).collect::<Vec<_>>(), [0, 2]);
+      data.pop();
+      assert_eq!(face_indices(&data).count(), 0);
+    }
   }
 
   #[test]

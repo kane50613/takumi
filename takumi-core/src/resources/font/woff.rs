@@ -3,7 +3,19 @@
 //! overlapping tables whose compressed lengths still fit in the file all decode, and the sfnt's
 //! `checksumAdjustment` is left as the font had it.
 
+#![cfg_attr(
+  not(test),
+  deny(
+    clippy::indexing_slicing,
+    clippy::string_slice,
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic
+  )
+)]
+
 use super::sfnt;
+use crate::bytes::{Bytes, Truncated};
 use fdeflate::Decompressor;
 use thiserror::Error;
 
@@ -27,43 +39,44 @@ pub(crate) enum WoffError {
   Deflate,
 }
 
+impl From<Truncated> for WoffError {
+  fn from(_: Truncated) -> Self {
+    Self::Malformed
+  }
+}
+
 /// Validate every input span and the entire expansion before allocating the sfnt.
 pub(super) fn decode(data: &[u8]) -> Result<Vec<u8>, WoffError> {
-  let header = data
-    .first_chunk::<HEADER_LEN>()
-    .ok_or(WoffError::Malformed)?;
-  let words = header.as_chunks::<4>().0;
-  let count = u16::from_be_bytes([header[12], header[13]]) as usize;
-  if words[0] != *b"wOFF"
-    || u32::from_be_bytes(words[2]) as usize != data.len()
-    || count == 0
-    || header[14..16] != [0, 0]
-  {
+  let file = Bytes::new(data);
+  let mut cursor = file;
+  let mut header = cursor.sub(HEADER_LEN as u32)?;
+  let signature = header.array()?;
+  let flavor = header.array()?;
+  let length = header.u32_be()?;
+  let count = header.u16_be()?;
+  if &signature != b"wOFF" || length as usize != file.len() || count == 0 || header.u16_be()? != 0 {
     return Err(WoffError::Malformed);
   }
-  for at in [6, 9] {
-    let offset = u32::from_be_bytes(words[at]);
-    let len = u32::from_be_bytes(words[at + 1]);
-    if len != 0 && u64::from(offset) + u64::from(len) > data.len() as u64 {
-      return Err(WoffError::Malformed);
+  for offset in [24, 36] {
+    let mut block = file.at(offset)?;
+    let start = block.u32_be()?;
+    let len = block.u32_be()?;
+    if len != 0 {
+      file.at(start)?.skip(len)?;
     }
   }
-
-  let entries = data[HEADER_LEN..]
-    .get(..count * TABLE_ENTRY_LEN)
-    .ok_or(WoffError::Malformed)?;
+  let entries = cursor.list::<TABLE_ENTRY_LEN>(u32::from(count))?;
+  let count = entries.len();
   let mut tables = Vec::with_capacity(count);
   let mut compressed = 0u64;
   let mut total = sfnt::directory_len(count) as u64;
-  for entry in entries.as_chunks::<TABLE_ENTRY_LEN>().0 {
-    let fields = entry.as_chunks::<4>().0;
-    let offset = u32::from_be_bytes(fields[1]) as usize;
-    let stored = u32::from_be_bytes(fields[2]);
-    let len = u32::from_be_bytes(fields[3]);
-    let bytes = data
-      .get(offset..)
-      .and_then(|rest| rest.get(..stored as usize))
-      .ok_or(WoffError::Malformed)?;
+  for entry in entries {
+    let mut fields = Bytes::new(entry);
+    let tag = fields.array()?;
+    let offset = fields.u32_be()?;
+    let stored = fields.u32_be()?;
+    let len = fields.u32_be()?;
+    let bytes = file.at(offset)?.take(stored)?;
     if stored > len {
       return Err(WoffError::Malformed);
     }
@@ -72,12 +85,7 @@ pub(super) fn decode(data: &[u8]) -> Result<Vec<u8>, WoffError> {
     }
     compressed += u64::from(stored);
     total += u64::from(len).next_multiple_of(4);
-    tables.push((
-      fields[0],
-      u32::from_be_bytes(fields[4]),
-      bytes,
-      len as usize,
-    ));
+    tables.push((tag, fields.u32_be()?, bytes, len as usize));
   }
   // Overlapping tables still count once per expansion.
   if compressed > data.len() as u64 || total > MAX_SFNT_LEN {
@@ -87,17 +95,18 @@ pub(super) fn decode(data: &[u8]) -> Result<Vec<u8>, WoffError> {
   let mut output = vec![0; total as usize];
   let mut offset = sfnt::directory_len(count);
   let (header, mut payload) = output.split_at_mut(offset);
-  for (record, (tag, checksum, bytes, len)) in sfnt::directory(header, words[1], count)
+  for (record, (tag, checksum, bytes, len)) in sfnt::directory(header, flavor, count)?
     .iter_mut()
     .zip(tables)
   {
     sfnt::record(record, tag, checksum, offset, len);
     let padded = len.next_multiple_of(4);
     let (table, rest) = payload.split_at_mut(padded);
+    let table = table.get_mut(..len).ok_or(WoffError::Malformed)?;
     if bytes.len() == len {
-      table[..len].copy_from_slice(bytes);
+      table.copy_from_slice(bytes);
     } else {
-      inflate(bytes, &mut table[..len])?;
+      inflate(bytes, table)?;
     }
     payload = rest;
     offset += padded;
@@ -108,19 +117,19 @@ pub(super) fn decode(data: &[u8]) -> Result<Vec<u8>, WoffError> {
 /// Decompresses the zlib stream `compressed` into exactly `out`.
 fn inflate(compressed: &[u8], out: &mut [u8]) -> Result<(), WoffError> {
   let mut decompressor = Decompressor::new();
-  let mut consumed = 0;
+  let mut input = Bytes::new(compressed);
   let mut produced = 0;
 
   while !decompressor.is_done() {
     let (input_read, output_written) = decompressor
-      .read(&compressed[consumed..], out, produced, true)
+      .read(input.rest(), out, produced, true)
       .map_err(|_| WoffError::Deflate)?;
 
     if input_read == 0 && output_written == 0 {
       return Err(WoffError::Deflate);
     }
 
-    consumed += input_read;
+    input.skip(u32::try_from(input_read).map_err(|_| WoffError::Deflate)?)?;
     produced += output_written;
   }
 
