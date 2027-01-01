@@ -123,15 +123,11 @@ impl FontSource<'_> {
         Source::Inline(data) => Arc::new(data.into_owned()),
       },
       #[cfg(feature = "woff")]
-      Ok(b"wOFF") => Arc::new(woff::decode(bytes).map_err(|e| FontError::Woff(Box::new(e)))?),
+      Ok(b"wOFF") => decode_woff(bytes)?,
       #[cfg(not(feature = "woff"))]
       Ok(b"wOFF") => return Err(FontError::FormatLeftOut("WOFF")),
       #[cfg(feature = "woff2")]
-      Ok(b"wOF2") => Arc::new(
-        Woff2::parse(bytes)
-          .and_then(Woff2::into_sfnt)
-          .map_err(|e| FontError::Woff(Box::new(e)))?,
-      ),
+      Ok(b"wOF2") => decode_woff2(bytes)?,
       #[cfg(not(feature = "woff2"))]
       Ok(b"wOF2") => return Err(FontError::FormatLeftOut("WOFF2")),
       _ => return Err(FontError::UnsupportedFormat),
@@ -139,4 +135,22 @@ impl FontSource<'_> {
     let id = id.unwrap_or_else(|| Self::hash((*data).as_ref()));
     Ok((data, id))
   }
+}
+
+#[cfg(feature = "woff")]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn decode_woff(bytes: &[u8]) -> Result<SharedBytes, FontError> {
+  Ok(Arc::new(
+    woff::decode(bytes).map_err(|e| FontError::Woff(Box::new(e)))?,
+  ))
+}
+
+#[cfg(feature = "woff2")]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn decode_woff2(bytes: &[u8]) -> Result<SharedBytes, FontError> {
+  Ok(Arc::new(
+    Woff2::parse(bytes)
+      .and_then(Woff2::into_sfnt)
+      .map_err(|e| FontError::Woff(Box::new(e)))?,
+  ))
 }

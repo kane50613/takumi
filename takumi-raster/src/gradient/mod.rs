@@ -519,6 +519,7 @@ impl Gradient {
   /// The premultiplied colors of the `out.len()` pixels that start at device pixel `(x, y)` along
   /// a row, as a draw onto transparent pixels stores them: rounded by the `lowp` stages, or by
   /// `store_8888` after the `highp` ones.
+  #[cfg_attr(target_arch = "wasm32", inline(never))]
   #[optimize(speed)]
   pub(crate) fn shade_row(&self, x: i32, y: i32, out: &mut [[u8; 4]]) {
     if self.needs_highp() {

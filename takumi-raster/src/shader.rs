@@ -43,7 +43,6 @@ impl ShadedPixel for [f32; 4] {
 impl Shader<'_> {
   /// The premultiplied colors of the `out.len()` pixels that start at `(x, y)` along a row, as a
   /// draw onto transparent pixels stores them.
-  #[optimize(speed)]
   pub(crate) fn shade_row(&self, x: i32, y: i32, out: &mut [[u8; 4]]) {
     match self {
       Self::Solid(color) => out.fill(*color),

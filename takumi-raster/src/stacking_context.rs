@@ -550,95 +550,7 @@ impl<'s> ScenePainter<'s, '_> {
     }
 
     if effect.kind == EffectKind::Filter {
-      let (scale, residual) = transform.decompose_layer();
-      let outer = self.space;
-      // Rotated or skewed content draws in its own axes, and is then placed through the residual.
-      let inverse = if residual.is_translation() {
-        None
-      } else {
-        let Some(inverse) = transform.invert_layer_residual() else {
-          return Ok(OpenEffect::Hidden);
-        };
-        Some(inverse)
-      };
-      let (to_parent, space) = inverse.map_or((Affine::IDENTITY, outer), |inverse| {
-        (residual, inverse * outer)
-      });
-      let layer_in = |viewport: CanvasViewport| {
-        let Some(inverse) = inverse else {
-          return Some(FilterLayer {
-            placement: content
-              .and_then(|bounds| layer_placement(viewport, bounds, render, transform))
-              .unwrap_or_else(|| viewport.placement()),
-            visible: viewport.bounds(),
-            reference_box: content,
-          });
-        };
-        let visible = viewport.bounds().mapped(inverse)?;
-        let reference_box = content.and_then(|bounds| bounds.mapped(inverse));
-        let source = reference_box.unwrap_or(visible);
-        let read = map_filter_bounds_in_layer_at(
-          &style.misc1_data.filter,
-          visible,
-          render.zoom(),
-          scale,
-          source,
-          MapDirection::Reverse,
-        );
-
-        Some(FilterLayer {
-          placement: CanvasViewport::render_surface(read, source)?.placement(),
-          visible,
-          reference_box,
-        })
-      };
-      let shown = self
-        .viewport
-        .clamp_bounds(sampled_bounds(viewport.bounds()))
-        .map_or(viewport, CanvasViewport::from);
-      let (Some(whole), Some(held)) = (layer_in(self.viewport), layer_in(shown)) else {
-        return Ok(OpenEffect::Hidden);
-      };
-      let whole_viewport = CanvasViewport::from(whole.placement);
-
-      let filter_space = FilterSpace {
-        scale,
-        from_device: space,
-        to_parent,
-      };
-
-      if self.is_in_band() {
-        self.spend_in_band(id, &whole, render, scale)?;
-      }
-      if self.draw_filters(id, render, filter_space, &whole, &held)? {
-        return Ok(OpenEffect::Hidden);
-      }
-
-      let FilterLayer {
-        placement,
-        visible,
-        reference_box,
-      } = held;
-      let in_band = self.is_in_band();
-      let layer = self.canvas.begin_effect_subcanvas(placement)?;
-      self.space = space;
-      return Ok(OpenEffect::Group(Box::new(EffectGroup {
-        layer,
-        viewport: replace(&mut self.viewport, whole_viewport),
-        render,
-        output: Output::Filter {
-          outer,
-          scale,
-          to_parent,
-          visible,
-          reference_box,
-          origin: Point {
-            x: placement.left,
-            y: placement.top,
-          },
-          in_band,
-        },
-      })));
+      return self.open_filter_effect(id, render, transform, content, viewport);
     }
 
     let backdrop = if style.misc1_data.backdrop_filter.is_empty() {
@@ -699,6 +611,107 @@ impl<'s> ScenePainter<'s, '_> {
       canvas.pop_mask();
     }
     result
+  }
+
+  #[cfg_attr(target_arch = "wasm32", inline(never))]
+  fn open_filter_effect(
+    &mut self,
+    id: EffectId,
+    render: &'s BoxStyle,
+    transform: Affine,
+    content: Option<SceneBounds>,
+    viewport: CanvasViewport,
+  ) -> Result<OpenEffect<'s>> {
+    let style = &render.style;
+    let (scale, residual) = transform.decompose_layer();
+    let outer = self.space;
+    // Rotated or skewed content draws in its own axes, and is then placed through the residual.
+    let inverse = if residual.is_translation() {
+      None
+    } else {
+      let Some(inverse) = transform.invert_layer_residual() else {
+        return Ok(OpenEffect::Hidden);
+      };
+      Some(inverse)
+    };
+    let (to_parent, space) = inverse.map_or((Affine::IDENTITY, outer), |inverse| {
+      (residual, inverse * outer)
+    });
+    let layer_in = |viewport: CanvasViewport| {
+      let Some(inverse) = inverse else {
+        return Some(FilterLayer {
+          placement: content
+            .and_then(|bounds| layer_placement(viewport, bounds, render, transform))
+            .unwrap_or_else(|| viewport.placement()),
+          visible: viewport.bounds(),
+          reference_box: content,
+        });
+      };
+      let visible = viewport.bounds().mapped(inverse)?;
+      let reference_box = content.and_then(|bounds| bounds.mapped(inverse));
+      let source = reference_box.unwrap_or(visible);
+      let read = map_filter_bounds_in_layer_at(
+        &style.misc1_data.filter,
+        visible,
+        render.zoom(),
+        scale,
+        source,
+        MapDirection::Reverse,
+      );
+
+      Some(FilterLayer {
+        placement: CanvasViewport::render_surface(read, source)?.placement(),
+        visible,
+        reference_box,
+      })
+    };
+    let shown = self
+      .viewport
+      .clamp_bounds(sampled_bounds(viewport.bounds()))
+      .map_or(viewport, CanvasViewport::from);
+    let (Some(whole), Some(held)) = (layer_in(self.viewport), layer_in(shown)) else {
+      return Ok(OpenEffect::Hidden);
+    };
+    let whole_viewport = CanvasViewport::from(whole.placement);
+
+    let filter_space = FilterSpace {
+      scale,
+      from_device: space,
+      to_parent,
+    };
+
+    if self.is_in_band() {
+      self.spend_in_band(id, &whole, render, scale)?;
+    }
+    if self.draw_filters(id, render, filter_space, &whole, &held)? {
+      return Ok(OpenEffect::Hidden);
+    }
+
+    let FilterLayer {
+      placement,
+      visible,
+      reference_box,
+    } = held;
+    let in_band = self.is_in_band();
+    let layer = self.canvas.begin_effect_subcanvas(placement)?;
+    self.space = space;
+    Ok(OpenEffect::Group(Box::new(EffectGroup {
+      layer,
+      viewport: replace(&mut self.viewport, whole_viewport),
+      render,
+      output: Output::Filter {
+        outer,
+        scale,
+        to_parent,
+        visible,
+        reference_box,
+        origin: Point {
+          x: placement.left,
+          y: placement.top,
+        },
+        in_band,
+      },
+    })))
   }
 
   fn close_effect(&mut self, effect: OpenEffect<'_>) -> Result<()> {
