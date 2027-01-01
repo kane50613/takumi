@@ -73,7 +73,7 @@ const issues: Issue[] =
 
 // Context7 reads this branch, so a fix on `master` answers nobody before it moves.
 const releasedAt: string = (
-  await $`gh api repos/${library}/commits/released --jq .commit.committer.date`.text()
+  await $`gh api ${`repos/${library}/activity?ref=refs/heads/released&per_page=1`} --jq .[0].timestamp`.text()
 ).trim();
 
 for (const gap of gaps) {
