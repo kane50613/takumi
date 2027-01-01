@@ -141,6 +141,8 @@ pub(crate) struct Canvas {
   constraint_mask_stack: Vec<MaskStackEntry>,
   /// The cache of the render painting it, which keeps its glyph and shape masks.
   cache: Cache,
+  /// Size of the last shadow, so one-off sizes bypass the mask pool.
+  pub(crate) shadow_size: Size<u32>,
   /// What its layers, masks and filters may still draw.
   pub(crate) budget: PixelBudget,
   /// The pixels of the layers it has taken.
@@ -178,6 +180,7 @@ impl Canvas {
       transform: Affine::IDENTITY,
       constraint_mask_stack: Vec::new(),
       cache,
+      shadow_size: Size::new(0, 0),
       budget: PixelBudget::default(),
       #[cfg(test)]
       layer_pixels: 0,

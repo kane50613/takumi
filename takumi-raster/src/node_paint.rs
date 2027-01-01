@@ -8,6 +8,7 @@ pub(crate) use background::*;
 use skrifa::{FontRef, MetadataProvider};
 use takumi_core::{
   blur::blur_alpha_region,
+  content_key::ContentKey,
   geometry::{ComputedLayout as Layout, CoverageMask, PathCommand, Point, Rect, Size},
   layout::{
     decoration::ClipBox,
@@ -49,6 +50,46 @@ use crate::{
   style::{Affine, BlendMode},
   union_alpha_masks,
 };
+
+impl MaskRegion {
+  /// Source and output are relative to the padded shadow. Fractional translations and
+  /// clipping are already in the source pixels and the two placements.
+  fn blurred(&self, canvas: &mut Canvas, region: Placement, sigma: f32) -> Vec<u8> {
+    let source = Placement {
+      left: self.coverage.placement.left - self.extent.left,
+      top: self.coverage.placement.top - self.extent.top,
+      ..self.coverage.placement
+    };
+    let size = Size::new(self.extent.width, self.extent.height);
+    let render = || CoverageMask {
+      alpha: blur_alpha_region(
+        &self.coverage.alpha,
+        source,
+        size,
+        region,
+        Point::new(sigma, sigma),
+      ),
+      placement: region,
+    };
+
+    if std::mem::replace(&mut canvas.shadow_size, size) != size
+      || u64::from(region.width) * u64::from(region.height) > canvas.glyphs().max_entry_bytes()
+    {
+      return render().alpha;
+    }
+
+    let bounds = |rect: Placement| [rect.left as u32, rect.top as u32, rect.width, rect.height];
+    let key = ContentKey::of_value(&(
+      b"shadow",
+      [size.width, size.height, sigma.to_bits()],
+      bounds(source),
+      bounds(region),
+      &self.coverage.alpha,
+    ));
+
+    Arc::unwrap_or_clone(canvas.glyphs().glyph_mask(key, render).alpha)
+  }
+}
 
 /// Paints the own decorations of the box `painter` paints, bottom to top: outset shadows,
 /// background, through `text_clip` when it has one, inset shadows, and border when `paints_border`.
@@ -417,19 +458,12 @@ impl<'c> CanvasDevice<'c> {
       top: overlap.lhs_offset.y as i32,
       ..overlap.placement
     };
-    let source = Placement {
-      left: coverage.placement.left - padded.left,
-      top: coverage.placement.top - padded.top,
-      ..coverage.placement
-    };
     let sigma = BlurType::Shadow.to_sigma(blur_radius);
-    let blurred = blur_alpha_region(
-      &coverage.alpha,
-      source,
-      Size { width, height },
-      region,
-      Point::new(sigma, sigma),
-    );
+    let blurred = MaskRegion {
+      coverage,
+      extent: padded,
+    }
+    .blurred(self.canvas, region, sigma);
 
     self.draw_coverage(
       CoverageMask {

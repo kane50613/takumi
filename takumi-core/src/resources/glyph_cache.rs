@@ -184,6 +184,14 @@ impl GlyphCache {
     key: ContentKey,
     render: impl Fn() -> CoverageMask,
   ) -> CoverageMask<Arc<Vec<u8>>> {
+    self.rasterize_mask(key, &render)
+  }
+
+  fn rasterize_mask(
+    &self,
+    key: ContentKey,
+    render: &dyn Fn() -> CoverageMask,
+  ) -> CoverageMask<Arc<Vec<u8>>> {
     let cached = self.get_or_insert((key, GlyphKind::Mask), || {
       Some(CachedGlyph::Mask(render().shared()))
     });

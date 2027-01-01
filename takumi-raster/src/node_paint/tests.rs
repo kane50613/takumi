@@ -1,4 +1,5 @@
 use takumi_core::{
+  Cache,
   geometry::{CoverageMask, PathCommand, Placement, Point, Rect, Size},
   layout::border::BorderProperties,
   painter::{BoxBorderPainter, FillShape, PaintDevice, StrokeStyle},
@@ -6,7 +7,7 @@ use takumi_core::{
   style::{AbsoluteColor, Affine, BorderStyle, Color, ImageScalingAlgorithm, Sides, SpacePair},
 };
 
-use super::{CanvasClip, CanvasDevice};
+use super::{CanvasClip, CanvasDevice, MaskRegion};
 use crate::{Bitmap, BlurType, Canvas, GlyphViewport, style::LineCap, union_alpha_masks};
 
 fn paint_border(border: BorderProperties, side: u32) -> Bitmap {
@@ -241,4 +242,44 @@ fn clipping_a_wide_stroke_anchors_the_blur_to_the_clip() {
     canvas.into_inner().unwrap().as_raw(),
     expected.into_inner().unwrap().as_raw()
   );
+}
+
+#[test]
+fn translated_shadows_share_a_blur_only_for_the_same_coverage_and_crop() {
+  let cache = Cache::default();
+  let mut canvas = Canvas::try_new(Size::new(48, 8), cache.clone()).unwrap();
+  let mut shadow = |left, alpha, crop| {
+    let mask = MaskRegion {
+      coverage: CoverageMask {
+        alpha: vec![alpha; 16],
+        placement: Placement {
+          left: left + 2,
+          top: 2,
+          width: 4,
+          height: 4,
+        },
+      },
+      extent: Placement {
+        left,
+        top: 0,
+        width: 8,
+        height: 8,
+      },
+    };
+    let region = Placement {
+      left: crop,
+      top: 0,
+      width: 6,
+      height: 8,
+    };
+    mask.blurred(&mut canvas, region, 1.0)
+  };
+
+  let first = shadow(0, 255, 0);
+  assert_eq!(first, shadow(32, 255, 0));
+  assert_eq!(first, shadow(16, 255, 0));
+  assert_ne!(first, shadow(32, 128, 0));
+  assert_ne!(first, shadow(32, 255, 2));
+  assert_eq!(cache.stats().glyphs.hits, 1);
+  assert_eq!(cache.stats().glyphs.misses, 3);
 }
