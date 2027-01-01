@@ -192,6 +192,13 @@ pub(crate) fn draw_frame_layers(
     };
     if layer.blits(canvas.transform) {
       canvas.budget.spend(layer.pixels(visible.size()))?;
+      if let Some(mut paint) = canvas.background.take() {
+        let painted = paint(canvas, &layer, background, context);
+        canvas.background = Some(paint);
+        if painted {
+          continue;
+        }
+      }
       blit_background_tiles(&layer, border_box, canvas);
       continue;
     }
