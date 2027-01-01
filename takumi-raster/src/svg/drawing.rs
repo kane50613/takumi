@@ -581,11 +581,7 @@ impl<'a> Target<'a> {
 
       match DecodedImage::new(image, image.bounds(), to_device(size), rendering) {
         DecodedImage::Original => Some(buffer),
-        DecodedImage::MipLevel { pixmap, .. } => {
-          let (width, height) = (pixmap.width(), pixmap.height());
-
-          ImageBuffer::from_premultiplied_rgba(pixmap.take(), width, height)
-        }
+        DecodedImage::MipLevel { pixels, .. } => Arc::into_inner(pixels),
         DecodedImage::Empty => None,
       }
     };
