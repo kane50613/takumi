@@ -99,8 +99,13 @@ impl Image {
     if !filters.is_empty() {
       let mut pixmap = Rc::unwrap_or_clone(self.pixmap);
 
-      for line in rows_within(&mut pixmap, window) {
-        filters.apply(line);
+      let width = pixmap.width() as usize;
+      if window.left == 0 && window.right == width {
+        filters.apply(&mut pixmap.pixels_mut()[window.top * width..window.bottom * width]);
+      } else {
+        for line in rows_within(&mut pixmap, window) {
+          filters.apply(line);
+        }
       }
       self.pixmap = Rc::new(pixmap);
     }
