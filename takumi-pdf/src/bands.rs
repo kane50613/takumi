@@ -310,7 +310,13 @@ impl RepeatablePage<'_> {
     let (x, y, width, height) = self.repeatable.bounds.rect(frame, self.repeatable.height());
 
     ContentWindow {
-      clip: (x, y, width, height),
+      clip: if matches!(self.repeatable.bounds, RepeatBounds::Content { .. })
+        && frame.base_box.bleed > 0.0
+      {
+        frame.bleed_clip()
+      } else {
+        (x, y, width, height)
+      },
       translate: Point { x, y },
       window: Window::default(),
       artifact: state.tags.is_some(),

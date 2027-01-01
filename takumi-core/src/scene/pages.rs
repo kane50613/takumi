@@ -181,6 +181,9 @@ pub(crate) fn scrollable_block_end(
       .map(|(_, _, _, bottom)| bottom);
 
     for bottom in reaches {
+      if node.in_bleed && bottom <= sizes.top(page + 1) + sizes.bleed(page) {
+        continue;
+      }
       end = Some(end.map_or(bottom, |end| end.max(bottom)));
     }
   }
@@ -195,6 +198,7 @@ fn page_roots(layout: &LayoutResults, sizes: &PageSizes, pages: &[usize]) -> Vec
       layout
         .fragment_in(BoxId::ROOT, page)
         .map(|fragment_index| RootFragment {
+          bleed_end: (sizes.bleed(page) > 0.0).then(|| sizes.top(page + 1) + sizes.bleed(page)),
           fragment_index,
           paint_offset: sizes.origin(page),
           container_size: sizes.size(page).map(Some),
@@ -471,7 +475,9 @@ impl PageWindows {
       .reaches
       .iter()
       .enumerate()
-      .filter(|(_, reach)| reach.intersects(top, bottom))
+      .filter(|(index, reach)| {
+        (*index == page && sizes.bleed(page) > 0.0) || reach.intersects(top, bottom)
+      })
       .map(|(page, _)| page);
 
     self.with_needs(reaching)

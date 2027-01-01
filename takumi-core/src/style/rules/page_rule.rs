@@ -22,7 +22,7 @@ use crate::{
     StyleDeclarationBlock, contains_var_references, resolve_var_references,
     rules::layer::LayerPath,
   },
-  units::{ONE_IN_PX, ONE_MM_IN_PX},
+  units::{ONE_IN_PX, ONE_MM_IN_PX, ONE_PT_IN_PX},
   viewport::Viewport,
 };
 
@@ -350,18 +350,68 @@ fn sheet_length(input: &mut Parser) -> Result<Length, ()> {
   }
 }
 
+/// Printer's marks outside the bleed area.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct PageMarks {
+  /// Lines aligned with the trim edges.
+  pub crop: bool,
+  /// Registration crosses centered on each edge.
+  pub cross: bool,
+}
+impl PageMarks {
+  fn parse(input: &mut Parser) -> Option<Self> {
+    let mut marks = Self::default();
+    if input.try_parse(|p| p.expect_ident_matching("none")).is_ok() {
+      return Some(marks);
+    }
+    while !input.is_exhausted() {
+      let name = input.expect_ident().ok()?;
+      let flag = match_ignore_ascii_case! {name,"crop"=>&mut marks.crop,"cross"=>&mut marks.cross,_=>return None};
+      if *flag {
+        return None;
+      }
+      *flag = true;
+    }
+    (marks.crop || marks.cross).then_some(marks)
+  }
+}
+
 /// The descriptors an `@page` rule sets, or those that win the cascade.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct PageDescriptors {
   /// The `size` descriptor.
   pub size: Option<PageSize>,
+  /// How far the page paints past each trim edge.
+  pub bleed: Option<Length>,
+  /// The marks descriptor.
+  pub marks: Option<PageMarks>,
   /// The margin descriptors, per side.
   pub margin: Rect<Option<Length>>,
 }
 
 impl PageDescriptors {
+  /// The used bleed in CSS pixels.
+  pub fn bleed(&self, sizing: &SizingContext) -> f32 {
+    match &self.bleed {
+      None | Some(Length::Auto) => {
+        if self.marks.is_some_and(|m| m.crop) {
+          6.0 * ONE_PT_IN_PX
+        } else {
+          0.0
+        }
+      }
+      Some(length) => length.to_px(sizing, 0.0).max(0.0),
+    }
+  }
+
   /// Overrides each descriptor `other` sets.
   fn apply(&mut self, other: Self) {
+    if other.marks.is_some() {
+      self.marks = other.marks;
+    }
+    if other.bleed.is_some() {
+      self.bleed = other.bleed;
+    }
     if other.size.is_some() {
       self.size = other.size;
     }
@@ -382,8 +432,13 @@ impl PageDescriptors {
   fn parse(name: &str, value: &str) -> Option<Self> {
     let input = &mut Parser::new(value);
     let side = |input: &mut Parser| input.try_parse(Length::from_css).ok().map(Some);
-    let margin = |margin| Self { size: None, margin };
+    let margin = |margin| Self {
+      margin,
+      ..Self::default()
+    };
     let parsed = match_ignore_ascii_case! { name,
+      "marks" => PageMarks::parse(input).map(|marks|Self{marks:Some(marks),..Self::default()}),
+      "bleed" => Length::from_css(input).ok().filter(|v|!v.has_percentage()).map(|bleed|Self{bleed:Some(bleed),..Self::default()}),
       "size" => PageSize::parse(input).map(|size| Self { size: Some(size), ..Self::default() }),
       "margin" => Sides::<Length>::from_css(input).ok().map(|sides| margin(Rect::from(sides).map(Some))),
       "margin-top" => side(input).map(|top| margin(Rect { top, ..Rect::default() })),
@@ -399,7 +454,9 @@ impl PageDescriptors {
   /// The descriptors `name` sets when its `var()` substitution fails: invalid at computed-value
   /// time, the declaration is `unset`, which gives `size` and each margin its initial value.
   fn unset(name: &str) -> Option<Self> {
-    let initial = if name.eq_ignore_ascii_case("size") {
+    let initial = if name.eq_ignore_ascii_case("marks") {
+      "none"
+    } else if name.eq_ignore_ascii_case("size") || name.eq_ignore_ascii_case("bleed") {
       "auto"
     } else {
       "0"
@@ -510,8 +567,10 @@ impl PageDeclarations {
   }
 
   fn push(&mut self, declaration: &RawDeclaration<'_>, warnings: &Warnings) {
-    // `size` is a page descriptor that `PageDescriptors` reads, not a property of the page box.
-    if declaration.name.eq_ignore_ascii_case("size") {
+    if ["size", "bleed", "marks"]
+      .iter()
+      .any(|s| declaration.name.eq_ignore_ascii_case(s))
+    {
       return;
     }
 
@@ -890,6 +949,8 @@ mod tests {
         PageKind::Right
       ),
       PageDescriptors {
+        marks: None,
+        bleed: None,
         size: Some(PageSize {
           sheet: Some(named("a4")),
           orientation: Some(PageOrientation::Landscape),
@@ -901,6 +962,49 @@ mod tests {
           left: Some(Length::Cm(2.0)),
         },
       }
+    );
+  }
+
+  #[test]
+  fn marks_take_each_keyword_once() {
+    let parse = |value: &str| winners(&format!("@page{{marks:{value}}}"), PageKind::First).marks;
+    for value in ["crop cross", "CROSS crop"] {
+      assert_eq!(
+        parse(value),
+        Some(PageMarks {
+          crop: true,
+          cross: true
+        })
+      );
+    }
+    assert_eq!(parse("none"), Some(PageMarks::default()));
+    for value in [
+      "",
+      "none crop",
+      "crop crop",
+      "cross cross",
+      "crop,cross",
+      "other",
+    ] {
+      assert_eq!(parse(value), None);
+    }
+  }
+
+  #[test]
+  fn bleed_cascades_as_a_page_descriptor() {
+    let context = context_with(Direction::Ltr, &[("--b", "3mm")]);
+    let css = "@page{bleed:var(--b)!important}@page:first{bleed:2px}";
+    assert_eq!(
+      winners_in(css, PageKind::First, &context).bleed,
+      Some(Length::Mm(3.0))
+    );
+    assert_eq!(
+      winners("@page{bleed:4px;bleed:5%}", PageKind::Left).bleed,
+      Some(Length::Px(4.0))
+    );
+    assert_eq!(
+      winners("@page{bleed:4px;bleed:var(--missing)}", PageKind::Left).bleed,
+      Some(Length::Auto)
     );
   }
 

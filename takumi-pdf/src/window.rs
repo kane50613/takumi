@@ -20,6 +20,9 @@ use crate::{
 pub(crate) struct Window {
   /// The vertical paint window `[top, bottom)`, outside which nothing paints.
   pub(crate) y: Option<(f32, f32)>,
+  pub(crate) background_bleed: f32,
+  pub(crate) page_top: Option<f32>,
+  pub(crate) area: Option<Rect<f32>>,
   /// The text-line ownership window, so a line's text lands on one page.
   pub(crate) lines: Option<(f32, f32)>,
   /// The extent the boxes clipping their overflow leave, which [`Self::narrow`] sets.

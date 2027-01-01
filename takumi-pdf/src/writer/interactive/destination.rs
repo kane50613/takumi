@@ -10,9 +10,7 @@ use std::hash::{Hash, Hasher};
 use pdf_writer::Ref;
 use takumi_core::geometry::Point;
 
-use crate::writer::{
-  interchange::tagging::TagId, page::page_root_transform, serialize::SerializeContext,
-};
+use crate::writer::{interchange::tagging::TagId, serialize::SerializeContext};
 
 #[derive(Debug)]
 pub struct XyzDestination {
@@ -60,7 +58,9 @@ impl XyzDestination {
     };
 
     let page_ref = page_info.reference;
-    let (x, y) = page_root_transform(page_info.height).transform_point(self.point.x, self.point.y);
+    let (x, y) = page_info
+      .transform
+      .transform_point(self.point.x, self.point.y);
 
     let mut chunk = sc.new_chunk();
     let mut destination = chunk.destination(root_ref);

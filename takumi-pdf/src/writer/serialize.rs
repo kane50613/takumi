@@ -12,8 +12,8 @@ use pdf_writer::{
 };
 use rustc_hash::FxHashMap;
 use takumi_core::diagnostics::Warnings;
-use takumi_core::geometry::Size;
 use takumi_core::resources::glyph::ColorBudget;
+use takumi_core::{geometry::Size, style::Affine};
 
 use crate::PdfError;
 use crate::interner::Interner;
@@ -31,7 +31,7 @@ use crate::writer::{
   },
   object_stream::ObjectStream,
   output::Output,
-  page::{A4_SIZE, Page},
+  page::{A4_SIZE, Page, Sheet},
   text::{Font, FontContainer},
   util::cache_key,
 };
@@ -84,7 +84,7 @@ impl Default for SerializeSettings {
 
 pub(crate) struct PageInfo {
   pub(crate) reference: Ref,
-  pub(crate) height: f32,
+  pub(crate) transform: Affine,
 }
 
 enum StructParentElement {
@@ -157,11 +157,11 @@ impl<'w> SerializeContext<'w> {
     })
   }
 
-  pub(crate) fn start_page(&mut self, size: Size<f32>) -> Page<'_, 'w> {
+  pub(crate) fn start_page(&mut self, sheet: Sheet) -> Page<'_, 'w> {
     let index = self.page_count();
 
-    self.page_size = size;
-    Page::new(self, index, size)
+    self.page_size = sheet.trim;
+    Page::new(self, index, sheet)
   }
 
   pub(crate) fn set_metadata(
@@ -252,7 +252,7 @@ impl<'w> SerializeContext<'w> {
 
   pub(crate) fn finish(mut self, write_tags: Option<TagWriter<'w>>) -> Result<(), PdfError> {
     if self.page_infos.is_empty() {
-      self.start_page(A4_SIZE).finish()?;
+      self.start_page(A4_SIZE.into()).finish()?;
     }
     let result = self.finish_objects(write_tags);
     self.output.check().map_err(PdfError::Io)?;
@@ -318,9 +318,12 @@ impl SerializeContext<'_> {
     i32::try_from(id).unwrap_or(i32::MAX)
   }
 
-  pub(crate) fn register_page(&mut self, height: f32) -> Ref {
+  pub(crate) fn register_page(&mut self, transform: Affine) -> Ref {
     let reference = self.new_ref();
-    self.page_infos.push(PageInfo { reference, height });
+    self.page_infos.push(PageInfo {
+      reference,
+      transform,
+    });
     reference
   }
 

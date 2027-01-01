@@ -8576,3 +8576,137 @@ fn generated_hyphens_auto_conforms_to_tagged_pdfa_2u() {
 
   assert!(haystack.contains("<2010>") || haystack.contains("<002D>"));
 }
+
+#[test]
+fn page_bleed_keeps_positioned_overflow_on_its_sheet() {
+  let css = "
+    @page { size: 240px 160px; margin: 0; bleed: 12px; background: #fbf0db }
+    @page :first { bleed: 0 }
+    section { height: 160px; position: relative; background: #eca529 }
+    section + section { break-before: page }
+    div { position: absolute; inset: -12px; background: navy }
+    section:last-child div { background: #c37; top: 80px }
+  ";
+  let pdf = run_pdf_fixture("page-bleed", |fonts| {
+    let node = parse(
+      "<main><section></section><section><div></div></section><section><div></div></section></main>",
+    );
+    PdfOptions::builder()
+      .document(
+        RenderOptions::builder()
+          .fonts(fonts)
+          .node(node)
+          .stylesheet(stylesheet(css))
+          .build(),
+      )
+      .page(PageOptions::A4)
+      .build()
+  });
+  assert_eq!(page_count(&pdf), 3);
+}
+
+#[test]
+fn page_bleed_preserves_layout_and_tall_images() {
+  let fonts = fonts();
+  let image = pixel_url();
+  let html = format!(
+    r##"<main><a href="#target">Follow</a><h1 id="target">Title</h1><img id="photo" src="{image}"></main>"##
+  );
+  let document = |bleed| {
+    let css = format!(
+      "@page {{ size:240px 160px; margin:0; bleed:{bleed} }} h1{{font-size:14px}} img{{display:block;break-before:page;width:240px;height:280px}}"
+    );
+    takumi_pdf::render_document(
+      PdfOptions::builder()
+        .document(
+          RenderOptions::builder()
+            .fonts(&fonts)
+            .node(parse(&html))
+            .stylesheet(stylesheet(&css))
+            .build(),
+        )
+        .page(PageOptions::A4)
+        .outline(true)
+        .build(),
+    )
+    .unwrap()
+  };
+  let plain = document("0");
+  let extended = document("12px");
+  assert_eq!(plain.rects, extended.rects);
+  assert_eq!(extended.page_count, 3);
+  assert_eq!(document("-3px").bytes, plain.bytes);
+}
+
+#[test]
+fn page_bleed_keeps_the_continuation_of_a_tall_child() {
+  let css = "
+    @page { size:240px 160px; margin:0; bleed:12px }
+    main { position:relative; height:160px }
+    div { position:absolute; inset:-12px; background:#135 }
+    aside { height:212px; background:#875 }
+  ";
+  let pdf = run_pdf_fixture("page-bleed-continuation", |fonts| {
+    PdfOptions::builder()
+      .document(
+        RenderOptions::builder()
+          .fonts(fonts)
+          .node(parse("<main><div><aside></aside></div></main>"))
+          .stylesheet(stylesheet(css))
+          .build(),
+      )
+      .page(PageOptions::A4)
+      .build()
+  });
+  assert_eq!(page_count(&pdf), 2);
+}
+
+#[test]
+fn page_marks_surround_the_bleed() {
+  let css = "
+    @page { size: 240px 160px; margin: 0; marks: crop cross; background: #173849 }
+    @page :first { marks: cross; bleed: 0 }
+    section { height: 160px }
+  ";
+  let pdf = run_pdf_fixture("page-marks", |fonts| {
+    PdfOptions::builder()
+      .document(
+        RenderOptions::builder()
+          .fonts(fonts)
+          .node(parse("<main><section></section><section></section></main>"))
+          .stylesheet(stylesheet(css))
+          .build(),
+      )
+      .page(PageOptions::A4)
+      .build()
+  });
+  assert_eq!(page_count(&pdf), 2);
+}
+
+#[test]
+fn printer_marks_are_artifacts_in_tagged_documents() {
+  let fonts = fonts();
+  for (tagged, standard) in [
+    (Tagging::Ua1, PdfStandard::A2a),
+    (Tagging::Ua2, PdfStandard::A4),
+  ] {
+    let pdf = draw(
+      PdfOptions::builder()
+        .document(
+          RenderOptions::builder()
+            .fonts(&fonts)
+            .node(parse("<main><h1>Menu</h1></main>"))
+            .lang(language("en"))
+            .stylesheet(stylesheet("@page { marks: crop cross; bleed: 3mm }"))
+            .build(),
+        )
+        .page(PageOptions::A5)
+        .tagged(tagged)
+        .standard(standard)
+        .metadata(titled("Menu", midnight(2026, 11, 2)))
+        .build(),
+    );
+    let stream = inflated_text(&pdf);
+    assert!(stream.contains("/Artifact"));
+  }
+}

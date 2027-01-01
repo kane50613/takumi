@@ -3,17 +3,22 @@
 use pdf_writer::{Filter, Finish, Ref, types::TabOrder};
 use takumi_core::{
   geometry::{Rect, Size},
-  style::Affine,
+  path::PathBuilder,
+  style::{Affine, page_rule::PageMarks},
 };
 
 use crate::PdfError;
 use crate::writer::{
+  color::Color,
   geom::{UNIT_RECT, pdf_rect},
   interactive::annotation::Annotation,
   interchange::tagging::{ContentId, Identifier},
+  num::NormalizedF32,
+  paint::{Paint, Stroke},
   serialize::SerializeContext,
   stream::Stream,
   surface::Surface,
+  tagging::ContentTag,
 };
 
 /// Default A4 page size in points.
@@ -22,10 +27,107 @@ pub(crate) const A4_SIZE: Size<f32> = Size {
   height: 842.0,
 };
 
+/// Sheet geometry in PDF points. Callers draw from the trim corner.
+#[derive(Clone, Copy)]
+pub(crate) struct Sheet {
+  pub(crate) trim: Size<f32>,
+  pub(crate) bleed: f32,
+  pub(crate) marks: PageMarks,
+}
+impl From<Size<f32>> for Sheet {
+  fn from(trim: Size<f32>) -> Self {
+    Self {
+      trim,
+      bleed: 0.0,
+      marks: PageMarks::default(),
+    }
+  }
+}
+impl Sheet {
+  const MARK_LENGTH: f32 = 24.0;
+
+  fn outset(self) -> f32 {
+    if self.marks == PageMarks::default() {
+      self.bleed
+    } else {
+      self.bleed + Self::MARK_LENGTH
+    }
+  }
+
+  pub(crate) fn draw_marks(self, surface: &mut Surface, tagged: bool) {
+    if self.marks == PageMarks::default() {
+      return;
+    }
+    let mut path = PathBuilder::new();
+    let Size { width, height } = self.trim;
+    for (vertical, span, depth) in [(false, width, height), (true, height, width)] {
+      let mut line = |a: f32, b: f32, c: f32, d: f32| {
+        let point = |x, y| if vertical { (y, x) } else { (x, y) };
+        let (x, y) = point(a, b);
+        path.move_to(x, y);
+        let (x, y) = point(c, d);
+        path.line_to(x, y);
+      };
+      for (edge, sign) in [(0.0, -1.0), (depth, 1.0)] {
+        let near = edge + sign * self.bleed;
+        let far = edge + sign * self.outset();
+        if self.marks.crop {
+          for x in [0.0, span] {
+            line(x, near, x, far);
+          }
+        }
+        if self.marks.cross {
+          let x = span / 2.0;
+          let y = (near + far) / 2.0;
+          let radius = Self::MARK_LENGTH / 2.0;
+          line(x, near, x, far);
+          line(x - radius, y, x + radius, y);
+        }
+      }
+    }
+    if let Some(path) = path.finish() {
+      if tagged {
+        surface.start_tagged(ContentTag::Artifact);
+      }
+      surface.set_fill(None);
+      surface.set_stroke(Some(Stroke::solid(
+        Paint::Color(Color([0; 3])),
+        NormalizedF32::ONE,
+        0.25,
+      )));
+      surface.draw_path(&path);
+      if tagged {
+        surface.end_tagged();
+      }
+    }
+  }
+
+  fn rect(self, outset: f32) -> Rect<f32> {
+    let origin = self.outset() - outset;
+    Rect::from_xywh(
+      origin,
+      origin,
+      self.trim.width + 2.0 * outset,
+      self.trim.height + 2.0 * outset,
+    )
+    .unwrap_or(UNIT_RECT)
+  }
+  fn transform(self) -> Affine {
+    Affine {
+      a: 1.0,
+      b: 0.0,
+      c: 0.0,
+      d: -1.0,
+      x: self.outset(),
+      y: self.trim.height + self.outset(),
+    }
+  }
+}
+
 /// A page borrows the document until it writes its content and dictionary.
 pub struct Page<'a, 'w> {
   sc: &'a mut SerializeContext<'w>,
-  size: Size<f32>,
+  sheet: Sheet,
   page_index: usize,
   page_stream: Stream,
   num_mcids: i32,
@@ -33,10 +135,10 @@ pub struct Page<'a, 'w> {
 }
 
 impl<'a, 'w> Page<'a, 'w> {
-  pub(crate) fn new(sc: &'a mut SerializeContext<'w>, page_index: usize, size: Size<f32>) -> Self {
+  pub(crate) fn new(sc: &'a mut SerializeContext<'w>, page_index: usize, sheet: Sheet) -> Self {
     Self {
       sc,
-      size,
+      sheet,
       page_index,
       num_mcids: 0,
       page_stream: Stream::default(),
@@ -51,7 +153,7 @@ impl<'a, 'w> Page<'a, 'w> {
   }
 
   fn write_annotation(&mut self, id: Ref, annotation: Annotation) {
-    annotation.serialize(self.sc, id, self.size.height);
+    annotation.serialize(self.sc, id, self.sheet.transform());
     self.annotations.push(id);
   }
 
@@ -72,7 +174,7 @@ impl<'a, 'w> Page<'a, 'w> {
     self.num_mcids = 0;
     Surface::new(
       self.sc,
-      page_root_transform(self.size.height),
+      self.sheet.transform(),
       false,
       Some((self.page_index, &mut self.num_mcids)),
       &mut self.page_stream,
@@ -101,18 +203,18 @@ impl<'a, 'w> Page<'a, 'w> {
     content.finish();
 
     sc.deflated(chunk, stream.content);
-    let root_ref = sc.register_page(self.size.height);
+    let root_ref = sc.register_page(self.sheet.transform());
     let mut chunk = sc.new_chunk();
     let mut page = chunk.page(root_ref);
     stream
       .resource_dictionary
       .to_pdf_resources(&mut page, sc, true);
 
-    let media = Rect::from_xywh(0.0, 0.0, self.size.width, self.size.height).unwrap_or(UNIT_RECT);
-    let media_box = media
-      .transformed(page_root_transform(self.size.height))
-      .unwrap_or(media);
-    page.media_box(pdf_rect(media_box));
+    page.media_box(pdf_rect(self.sheet.rect(self.sheet.outset())));
+    if self.sheet.outset() > 0.0 {
+      page.trim_box(pdf_rect(self.sheet.rect(0.0)));
+      page.bleed_box(pdf_rect(self.sheet.rect(self.sheet.bleed)));
+    }
 
     if let Some(struct_parent) = struct_parent {
       page.struct_parents(struct_parent);
@@ -145,16 +247,5 @@ impl<'a, 'w> Page<'a, 'w> {
     page.finish();
     sc.output.object(chunk);
     sc.output.check().map_err(PdfError::Io)
-  }
-}
-
-pub(crate) fn page_root_transform(height: f32) -> Affine {
-  Affine {
-    a: 1.0,
-    b: 0.0,
-    c: 0.0,
-    d: -1.0,
-    x: 0.0,
-    y: height,
   }
 }

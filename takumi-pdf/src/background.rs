@@ -45,6 +45,17 @@ impl Emitter<'_> {
     frame: BoxFrame,
     surface: &mut Surface,
   ) {
+    let canvas;
+    let (painter, frame) = if self.window.background_bleed > 0.0 {
+      let outset = self.window.background_bleed.ceil();
+      canvas = painter.page_canvas(outset);
+      (
+        &canvas,
+        BoxFrame::new(canvas.layout(), frame.origin - Point::new(outset, outset)),
+      )
+    } else {
+      (painter, frame)
+    };
     painter.background_color(frame.origin, &mut self.device(surface));
     self.emit_background_layers(node, &painter.background(), frame, surface);
   }

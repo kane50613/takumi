@@ -14,7 +14,9 @@ use takumi_core::{
     BoxFrame, BoxPainter, FillShape, InlineOutlines, OwnContent, PaintedInline, PendingOutline,
     TableDecorations, TextClip, paint_collapsed_borders,
   },
+  path::Path,
   scene::{NodePaint, SceneView},
+  style::FillRule,
   style::{Affine, BlendMode, Color, ComputedStyle, Display, Isolation, Lang},
 };
 
@@ -137,15 +139,39 @@ impl Emitter<'_> {
       error: None,
     };
 
+    let mut clipped = false;
     for chunk in &chunks {
       if window.excludes_bounds(chunk.node.paint_bounds) {
         continue;
+      }
+      let foreign = window
+        .page_top
+        .is_some_and(|top| top != chunk.node.page_top);
+      if foreign && chunk.node.in_bleed {
+        continue;
+      }
+      if let Some(area) = window.area {
+        let clip = foreign || chunk.part == ChunkPart::Canvas;
+        if clip != clipped {
+          conversion.switch_to(Default::default(), &mut writer);
+          if clip {
+            writer
+              .surface
+              .push_clip_path(&Path::from_rect(area), &FillRule::NonZero);
+          } else {
+            writer.surface.pop();
+          }
+          clipped = clip;
+        }
       }
       conversion.switch_to(chunk.state(), &mut writer);
       writer.emit(chunk);
     }
 
     conversion.finish(&mut writer);
+    if clipped {
+      writer.surface.pop();
+    }
     writer.error.map_or(Ok(()), Err)
   }
 
