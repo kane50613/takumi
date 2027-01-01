@@ -251,25 +251,34 @@ opt-level = "z"
 # skrifa's hinting interpreter and autohinter are dead code for us, since every draw is unhinted, but
 # survive dead-code elimination through runtime branches. The fork gates them behind `hinting`,
 # and HarfBuzz's way of drawing behind `harfbuzz_path_style`.
-# read-fonts loads CFF fonts outside an SFNT container only with `standalone_cff`, and measures glyphs
-# from bitmap, `COLR` and `VARC` tables only with `layered_extents`. Without the latter a mark that the
-# font does not position itself is placed by the outlines.
+# read-fonts loads CFF fonts outside an SFNT container only with `standalone_cff`.
 [patch.crates-io.skrifa]
 git = "https://github.com/kane50613/fontations"
-rev = "613c7ec9fa2c83bf392c3ca50c2c59ab0fef37d4"
+rev = "4be5bc225308b794d1bda42b1383058c0e5732e4"
 
 [patch.crates-io.read-fonts]
 git = "https://github.com/kane50613/fontations"
-rev = "613c7ec9fa2c83bf392c3ca50c2c59ab0fef37d4"
+rev = "4be5bc225308b794d1bda42b1383058c0e5732e4"
 
 [patch.crates-io.font-types]
 git = "https://github.com/kane50613/fontations"
-rev = "613c7ec9fa2c83bf392c3ca50c2c59ab0fef37d4"
+rev = "4be5bc225308b794d1bda42b1383058c0e5732e4"
+
+# harfrust upstream/main tracks googlefonts/fontations main for the IntSet cursor API.
+# Patch that git source to the same fork so Cargo unifies read-fonts and font-types.
+[patch."https://github.com/googlefonts/fontations".read-fonts]
+git = "https://github.com/kane50613/fontations"
+rev = "4be5bc225308b794d1bda42b1383058c0e5732e4"
+
+[patch."https://github.com/googlefonts/fontations".font-types]
+git = "https://github.com/kane50613/fontations"
+rev = "4be5bc225308b794d1bda42b1383058c0e5732e4"
 
 # The fork gates the AAT tables (`morx`, `mort`, `kerx`, `ankr`, `trak`) behind `aat`, synthesized
 # legacy Arabic lookups behind `arabic_fallback`, the formats with 24-bit glyph IDs behind
-# `wide_glyph_ids`, and its own tables of Unicode properties that ICU4X has too behind
+# `wide_glyph_ids`, vertical shaping behind `vertical`, outline-based default glyph extents behind
+# `default_glyph_extents`, and its own tables of Unicode properties that ICU4X has too behind
 # `builtin_properties`, all off in takumi. The tables it keeps are unpacked on first use.
 [patch.crates-io.harfrust]
 git = "https://github.com/kane50613/harfrust"
-rev = "93ca9fe4acd226925ee26e83c65ca0994b094be7"
+rev = "892947a33c7c4f3b4f898761b0337d5f54d2ab19"

@@ -1,0 +1,62 @@
+name: Context7
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - docs/content/docs/**
+      - "**/README.md"
+      - context7.json
+  schedule:
+    - cron: "23 6 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  refresh:
+    name: Read the docs again
+    if: github.repository == 'kane50613/takumi' && github.event_name == 'push'
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    concurrency:
+      group: context7-refresh
+      cancel-in-progress: true
+    steps:
+      # One change often lands as several merges in a row, and refreshes are limited.
+      - name: Wait for the last merge
+        run: sleep 120
+
+      # https://context7.com/docs/integrations/github-actions
+      - name: Refresh
+        env:
+          CONTEXT7_API_KEY: ${{ secrets.CONTEXT7_API_KEY }}
+        run: |
+          curl --fail-with-body --silent --show-error --max-time 60 \
+            --header "Authorization: Bearer $CONTEXT7_API_KEY" \
+            --json "{\"libraryName\": \"/$GITHUB_REPOSITORY\"}" \
+            https://context7.com/api/v1/refresh
+
+  gaps:
+    name: Sync docs gaps with issues
+    if: github.repository == 'kane50613/takumi' && github.event_name != 'push'
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    concurrency:
+      group: context7-gaps
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Bun
+        uses: ./.github/actions/setup-bun
+
+      - name: Sync the gaps
+        env:
+          CONTEXT7_API_KEY: ${{ secrets.CONTEXT7_API_KEY }}
+          GH_TOKEN: ${{ github.token }}
+        run: bun .github/scripts/docs-gaps.ts

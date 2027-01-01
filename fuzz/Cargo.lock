@@ -224,7 +224,7 @@ checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 [[package]]
 name = "font-types"
 version = "0.12.7"
-source = "git+https://github.com/kane50613/fontations?rev=613c7ec9fa2c83bf392c3ca50c2c59ab0fef37d4#613c7ec9fa2c83bf392c3ca50c2c59ab0fef37d4"
+source = "git+https://github.com/kane50613/fontations?rev=4be5bc225308b794d1bda42b1383058c0e5732e4#4be5bc225308b794d1bda42b1383058c0e5732e4"
 dependencies = [
  "bytemuck",
 ]
@@ -243,7 +243,7 @@ dependencies = [
 [[package]]
 name = "harfrust"
 version = "0.16.2"
-source = "git+https://github.com/kane50613/harfrust?rev=93ca9fe4acd226925ee26e83c65ca0994b094be7#93ca9fe4acd226925ee26e83c65ca0994b094be7"
+source = "git+https://github.com/kane50613/harfrust?rev=892947a33c7c4f3b4f898761b0337d5f54d2ab19#892947a33c7c4f3b4f898761b0337d5f54d2ab19"
 dependencies = [
  "bitflags",
  "bytemuck",
@@ -623,7 +623,7 @@ dependencies = [
 [[package]]
 name = "read-fonts"
 version = "0.47.0"
-source = "git+https://github.com/kane50613/fontations?rev=613c7ec9fa2c83bf392c3ca50c2c59ab0fef37d4#613c7ec9fa2c83bf392c3ca50c2c59ab0fef37d4"
+source = "git+https://github.com/kane50613/fontations?rev=4be5bc225308b794d1bda42b1383058c0e5732e4#4be5bc225308b794d1bda42b1383058c0e5732e4"
 dependencies = [
  "bytemuck",
  "foldhash",
@@ -753,7 +753,7 @@ checksum = "54b968a05db2b6e4775083dace666558c5ebb5fce602385006c48dfe8d68454e"
 [[package]]
 name = "skrifa"
 version = "0.50.0"
-source = "git+https://github.com/kane50613/fontations?rev=613c7ec9fa2c83bf392c3ca50c2c59ab0fef37d4#613c7ec9fa2c83bf392c3ca50c2c59ab0fef37d4"
+source = "git+https://github.com/kane50613/fontations?rev=4be5bc225308b794d1bda42b1383058c0e5732e4#4be5bc225308b794d1bda42b1383058c0e5732e4"
 dependencies = [
  "bytemuck",
  "once_cell",
@@ -812,7 +812,7 @@ dependencies = [
 
 [[package]]
 name = "takumi"
-version = "2.24.2"
+version = "2.27.0"
 dependencies = [
  "takumi-core",
  "takumi-raster",
@@ -820,7 +820,7 @@ dependencies = [
 
 [[package]]
 name = "takumi-core"
-version = "0.41.2"
+version = "0.45.0"
 dependencies = [
  "bitflags",
  "brotli-decompressor",
@@ -829,6 +829,7 @@ dependencies = [
  "harfrust",
  "icu_casemap",
  "icu_locale_core",
+ "icu_normalizer",
  "icu_properties",
  "icu_segmenter",
  "log",
@@ -863,9 +864,8 @@ dependencies = [
 
 [[package]]
 name = "takumi-pdf"
-version = "0.23.3"
+version = "0.27.0"
 dependencies = [
- "icu_normalizer",
  "pdf-writer",
  "rustc-hash",
  "serde",
@@ -880,14 +880,13 @@ dependencies = [
 
 [[package]]
 name = "takumi-raster"
-version = "0.11.2"
+version = "0.15.0"
 dependencies = [
  "rayon",
  "skrifa",
  "smallvec",
  "takumi-core",
  "typed-builder",
- "xxhash-rust",
 ]
 
 [[package]]

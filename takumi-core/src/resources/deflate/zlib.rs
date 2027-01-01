@@ -49,8 +49,21 @@ pub fn compress_segmented(
     search,
     segments,
     None,
+    None,
     |rows, out, _: &mut ()| append(rows, out),
   )
+}
+
+struct Lease<'a>(Option<Deflate>, Option<&'a Cache>);
+
+impl Drop for Lease<'_> {
+  fn drop(&mut self) {
+    if Cache::REUSES
+      && let (Some(deflate), Some(cache)) = (self.0.take(), self.1)
+    {
+      cache.png_segment_pool().put_deflate(deflate);
+    }
+  }
 }
 
 pub(crate) fn compress_segments<S: Default>(
@@ -59,6 +72,7 @@ pub(crate) fn compress_segments<S: Default>(
   search: Search,
   segments: usize,
   reuse: Option<SegmentCache<'_>>,
+  scratch: Option<&Cache>,
   append: impl Fn(Range<usize>, &mut Vec<u8>, &mut S) + Sync,
 ) -> Vec<u8> {
   let per_segment = rows.div_ceil(segments.max(1)).max(1);
@@ -71,9 +85,16 @@ pub(crate) fn compress_segments<S: Default>(
       index == last,
     )
   };
-  let encode = |(deflate, batch, scratch): &mut (Deflate, Vec<u8>, S),
+  let encode = |(deflate, batch, scratch): &mut (Lease<'_>, Vec<u8>, S),
                 (index, &start): (usize, &usize)| {
     let (primed, rows, last) = rules(index, start);
+    let take = || {
+      deflate
+        .1
+        .and_then(|c| c.png_segment_pool().take_deflate(search))
+        .unwrap_or_else(|| Deflate::new(search))
+    };
+    let deflate = deflate.0.get_or_insert_with(take);
     deflate_segment(
       deflate,
       |rows, out| append(rows, out, scratch),
@@ -84,7 +105,7 @@ pub(crate) fn compress_segments<S: Default>(
       last,
     )
   };
-  let init = || (Deflate::new(search), Vec::new(), S::default());
+  let init = || (Lease(None, scratch), Vec::new(), S::default());
 
   let mut kept: Vec<Option<Arc<Segment>>> = Vec::new();
   let mut misses = Vec::new();

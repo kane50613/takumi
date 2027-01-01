@@ -36,7 +36,12 @@ impl Palette {
       }
     }
 
-    let mut indices = Vec::with_capacity(rgba.as_raw().len() / 4);
+    let len = rgba.as_raw().len() / 4;
+    let mut indices = rgba
+      .cache
+      .as_ref()
+      .and_then(|c| c.take_bytes(len))
+      .unwrap_or_else(|| Vec::with_capacity(len));
     let mut rest = rgba.pixels();
 
     // Flat art is mostly runs of one color, which fill their indices at once.
