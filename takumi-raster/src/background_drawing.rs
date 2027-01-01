@@ -489,7 +489,7 @@ fn tile_layer(
     };
 
     return Ok(
-      rasterize_pattern(layer.image, &tiling, pixels, context)?.map(|pattern| {
+      rasterize_pattern::<true>(layer.image, &tiling, pixels, context)?.map(|pattern| {
         TileLayer::whole(
           BackgroundTile::Pixmap(pattern),
           Point {
@@ -569,7 +569,7 @@ fn lands_on_pixels(tiling: &ImageTiling) -> bool {
 
 /// Paints `image` tiled over the `pixels` of `tiling`'s `dest` as Skia's shaders do, after Blink's
 /// `GeneratedImage::DrawPattern`.
-fn rasterize_pattern(
+fn rasterize_pattern<const ROWS: bool>(
   image: &BackgroundImage,
   tiling: &ImageTiling,
   pixels: Placement,
@@ -637,7 +637,7 @@ fn rasterize_pattern(
   });
   let padded = source.map(|source| PaddedTile::new(source, tiling.spacing));
   // A tile too large to copy into a pixmap, as a gradient can be, is sampled where it shows.
-  let padded_pixmap = padded.and_then(PaddedTile::to_pixmap);
+  let padded_pixmap = padded.and_then(PaddedTile::to_pixmap::<ROWS>);
   let source = match &padded_pixmap {
     Some(pixmap) => Some(PaintSource::from(pixmap.as_ref())),
     None => padded.as_ref().map(PaintSource::Padded),
@@ -649,18 +649,52 @@ fn rasterize_pattern(
       Affine::translation(1.0, 1.0) * Affine::scale(scale.width, scale.height),
     )
   });
+  let column = |i| {
+    (dest.left + (pixels.left as usize + i) as f32 + 0.5 - tiling.phase.x).rem_euclid(step.width)
+  };
+  let row = |j| {
+    (dest.top + (pixels.top as usize + j) as f32 + 0.5 - tiling.phase.y).rem_euclid(step.height)
+  };
   let mut data = vec![0; len];
+  #[cfg(not(target_arch = "wasm32"))]
+  if let (Some(PaintSource::Pixmap(source)), Some(scale), Bilerp::Lowp) =
+    (source, source_per_tile, bilerp)
+    && ROWS
+    && !matches!(algorithm, ImageScalingAlgorithm::Pixelated)
+    && let Some(columns) = (0..width as usize)
+      .map(|i| {
+        let u = column(i);
+        (u < tiling.tile.width)
+          .then(|| BilinearAxis::new(u * scale.width + 1.0, source.width(), bilerp))
+      })
+      .collect::<Option<Vec<_>>>()
+  {
+    let mut columns = BilinearColumns::new(source, columns);
+    for (j, out) in data
+      .as_chunks_mut::<4>()
+      .0
+      .chunks_exact_mut(width as usize)
+      .enumerate()
+    {
+      let v = row(j);
+      if v < tiling.tile.height {
+        columns.fill(
+          BilinearAxis::new(v * scale.height + 1.0, source.height(), bilerp),
+          out,
+        );
+      }
+    }
+    return Ok(Pixmap::from_vec(data, size));
+  }
 
-  for (j, row) in data.chunks_exact_mut(width as usize * 4).enumerate() {
-    let v =
-      (dest.top + (pixels.top as usize + j) as f32 + 0.5 - tiling.phase.y).rem_euclid(step.height);
+  for (j, out) in data.chunks_exact_mut(width as usize * 4).enumerate() {
+    let v = row(j);
 
     if v >= tiling.tile.height {
       continue;
     }
-    for (i, pixel) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-      let u = (dest.left + (pixels.left as usize + i) as f32 + 0.5 - tiling.phase.x)
-        .rem_euclid(step.width);
+    for (i, pixel) in out.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+      let u = column(i);
 
       if u >= tiling.tile.width {
         continue;
