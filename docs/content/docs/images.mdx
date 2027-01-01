@@ -64,6 +64,39 @@ const image = await render(<img src="logo" />, {
 
 `data` is the bytes, or a function that returns them. An entry named after a full URL replaces that download.
 
+## Avatar and name cards
+
+Pass the display name as JSX text and the avatar URL as an image. This function returns the PNG bytes to attach to a bot reply. Long names shrink to fit. If the avatar is missing or fails to download, the gray circle stays visible.
+
+```tsx twoslash title="profile-card.tsx"
+import { render } from "takumi-js";
+import { googleFonts } from "takumi-js/helpers";
+
+export async function profileCard(name: string, avatar?: string) {
+  return render(
+    <div tw="size-full flex items-center gap-6 bg-white p-8">
+      <div tw="size-24 shrink-0 rounded-full overflow-hidden bg-slate-200">
+        {avatar && <img src={avatar} tw="size-full object-cover" />}
+      </div>
+      <p
+        tw="m-0 flex-1 min-w-0 text-4xl"
+        style={{ fontFamily: "Noto Sans TC", whiteSpace: "nowrap", textFit: "shrink" }}
+      >
+        {name}
+      </p>
+    </div>,
+    {
+      width: 640,
+      height: 180,
+      fonts: googleFonts({ families: ["Noto Sans TC"], text: name }),
+      images: { cache: "none", throwOnError: false },
+    },
+  );
+}
+```
+
+This example loads Traditional Chinese glyphs. [Choose fonts](/docs/fonts) for the scripts your bot sees. See [Troubleshooting](/docs/troubleshooting#an-image-is-blank) if a card renders without its avatar.
+
 ## Raw pixels
 
 `Bitmap` draws RGBA pixels without encoding them first. It takes `width * height * 4` bytes, row by row.
