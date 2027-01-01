@@ -102,7 +102,7 @@ fn write_font(
           && let Some(path) = glyph_path(font, glyph.glyph_id)
         {
           // Viewers disagree on the paint inherited by uncolored Type 3 glyphs.
-          surface.set_fill(Some(if font.has_damaged_picture(glyph.glyph_id) {
+          let fill = if font.has_damaged_picture(glyph.glyph_id) {
             // The outline of a picture that does not decode takes the color of the text.
             Fill {
               paint: Paint::Color(glyph.context_color),
@@ -110,9 +110,8 @@ fn write_font(
             }
           } else {
             Fill::default()
-          }));
-          surface.set_stroke(None);
-          surface.draw_path(&path);
+          };
+          surface.fill_path(&path, &fill);
         }
       });
       let mut content = sc.new_content();

@@ -46,8 +46,6 @@ use crate::writer::{
 #[must_use]
 pub(crate) struct Surface<'a, 'w> {
   pub(crate) sc: &'a mut SerializeContext<'w>,
-  fill: Option<Fill>,
-  stroke: Option<Stroke>,
   stream: StreamState,
   parents: Vec<StreamState>,
   push_instructions: Vec<PushInstruction>,
@@ -220,54 +218,31 @@ impl<'a, 'w> Surface<'a, 'w> {
       stream,
       parents: Vec::new(),
       page_identifier,
-      fill: None,
-      stroke: None,
       push_instructions: Vec::new(),
       target,
     }
-  }
-
-  /// Set the fill that should be used for the next drawing operation.
-  pub(crate) fn set_fill(&mut self, fill: Option<Fill>) {
-    self.fill = fill;
-  }
-
-  /// Set the stroke that should be used for drawing operations.
-  pub(crate) fn set_stroke(&mut self, stroke: Option<Stroke>) {
-    self.stroke = stroke;
-  }
-
-  /// Runs `draw` with a fresh fill and stroke, then restores the previous ones.
-  pub(crate) fn with_saved_paint(&mut self, draw: impl FnOnce(&mut Self)) {
-    let fill = self.fill.take();
-    let stroke = self.stroke.take();
-    draw(self);
-    self.fill = fill;
-    self.stroke = stroke;
   }
 
   pub(crate) fn fill_path(&mut self, path: &Path, fill: &Fill) {
     self.draw_path_with(path, Some(fill), None);
   }
 
-  /// Draw a path using the currently active fill and/or stroke.
-  pub(crate) fn draw_path(&mut self, path: &Path) {
-    let split = self.separate_paints();
-    let active_fill = self.fill.take();
-    let active_stroke = self.stroke.take();
+  pub(crate) fn stroke_path(&mut self, path: &Path, stroke: &Stroke) {
+    self.draw_path_with(path, None, Some(stroke));
+  }
+
+  /// Draw a path using the given fill and/or stroke.
+  pub(crate) fn draw_path(&mut self, path: &Path, fill: Option<&Fill>, stroke: Option<&Stroke>) {
     let default_fill;
-    let mut fill = active_fill.as_ref();
-    let stroke = active_stroke.as_ref();
+    let mut fill = fill;
     if fill.is_none() && stroke.is_none() {
       default_fill = Fill::default();
       fill = Some(&default_fill);
-    } else if split {
+    } else if separate_paints(fill, stroke) {
       self.draw_path_with(path, fill, None);
       fill = None;
     }
     self.draw_path_with(path, fill, stroke);
-    self.fill = active_fill;
-    self.stroke = active_stroke;
   }
 
   fn draw_path_with(&mut self, path: &Path, mut fill: Option<&Fill>, stroke: Option<&Stroke>) {
@@ -403,6 +378,7 @@ impl<'a, 'w> Surface<'a, 'w> {
     self.stream.content.end_marked_content();
   }
 
+  #[allow(clippy::too_many_arguments)]
   fn outline_glyphs(
     &mut self,
     glyphs: &[PdfGlyph],
@@ -410,6 +386,8 @@ impl<'a, 'w> Surface<'a, 'w> {
     start: Point<f32>,
     font: &Font,
     font_size: f32,
+    fill: Option<&Fill>,
+    stroke: Option<&Stroke>,
   ) {
     for glyph in glyphs {
       let base_transform = Affine::translation(
@@ -419,7 +397,15 @@ impl<'a, 'w> Surface<'a, 'w> {
         font_size / font.units_per_em(),
         -font_size / font.units_per_em(),
       );
-      draw_glyph(font, context_color, glyph.id, base_transform, self);
+      draw_glyph(
+        font,
+        context_color,
+        glyph.id,
+        base_transform,
+        fill,
+        stroke,
+        self,
+      );
     }
   }
 
@@ -432,12 +418,11 @@ impl<'a, 'w> Surface<'a, 'w> {
     text: &str,
     font_size: f32,
   ) {
-    let context_color = self.context_color();
     self.draw_glyphs_with(
       start,
       None,
       None,
-      context_color,
+      Color::default(),
       glyphs,
       font,
       text,
@@ -445,46 +430,45 @@ impl<'a, 'w> Surface<'a, 'w> {
     );
   }
 
+  #[allow(clippy::too_many_arguments)]
   pub(crate) fn draw_glyphs(
     &mut self,
     start: Point<f32>,
+    fill: Option<&Fill>,
+    stroke: Option<&Stroke>,
     glyphs: &[PdfGlyph],
     font: &Font,
     text: &str,
     font_size: f32,
     outlined: bool,
   ) {
-    let context_color = self.context_color();
+    let context_color = context_color(fill, stroke);
     if outlined {
-      self.outline_glyphs(glyphs, context_color, start, font, font_size);
+      self.outline_glyphs(glyphs, context_color, start, font, font_size, fill, stroke);
       return;
     }
-    let split = self.separate_paints();
-    let active_fill = self.fill.take();
-    let active_stroke = self.stroke.take();
+    let split = separate_paints(fill, stroke);
     let default_fill;
-    let fill = if active_fill.is_none() && active_stroke.is_none() {
+    let text_fill = if fill.is_none() && stroke.is_none() {
       default_fill = Fill::default();
       Some(&default_fill)
     } else {
-      active_fill.as_ref()
+      fill
     };
-    let stroke = if split { None } else { active_stroke.as_ref() };
+    let text_stroke = (!split).then_some(stroke).flatten();
     self.draw_glyphs_with(
       start,
-      fill,
-      stroke,
+      text_fill,
+      text_stroke,
       context_color,
       glyphs,
       font,
       text,
       font_size,
     );
-    self.fill = active_fill;
-    self.stroke = active_stroke;
     // Only the fill should contribute searchable text.
     if split {
-      self.outline_glyphs(glyphs, context_color, start, font, font_size);
+      self.outline_glyphs(glyphs, context_color, start, font, font_size, fill, stroke);
     }
   }
 
@@ -947,23 +931,21 @@ impl<'a, 'w> Surface<'a, 'w> {
         .set_dash_pattern(dash.intervals().iter().copied(), dash.phase());
     }
   }
+}
 
-  fn context_color(&self) -> Color {
-    self
-      .fill
-      .as_ref()
-      .and_then(|f| f.paint.as_color())
-      .or_else(|| self.stroke.as_ref().and_then(|s| s.paint.as_color()))
-      .unwrap_or_default()
-  }
+fn context_color(fill: Option<&Fill>, stroke: Option<&Stroke>) -> Color {
+  fill
+    .and_then(|f| f.paint.as_color())
+    .or_else(|| stroke.and_then(|s| s.paint.as_color()))
+    .unwrap_or_default()
+}
 
-  fn separate_paints(&self) -> bool {
-    let (Some(fill), Some(stroke)) = (&self.fill, &self.stroke) else {
-      return false;
-    };
-    // A soft mask for either paint would affect both operations.
-    stroke.opacity != NormalizedF32::ONE || stroke.paint.has_opacity() || fill.paint.has_opacity()
-  }
+fn separate_paints(fill: Option<&Fill>, stroke: Option<&Stroke>) -> bool {
+  let (Some(fill), Some(stroke)) = (fill, stroke) else {
+    return false;
+  };
+  // A soft mask for either paint would affect both operations.
+  stroke.opacity != NormalizedF32::ONE || stroke.paint.has_opacity() || fill.paint.has_opacity()
 }
 
 #[cfg(feature = "images")]
