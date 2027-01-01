@@ -219,66 +219,76 @@ pub enum Archival {
   A4F,
 }
 
+// One bit per standard: Archival variants at 0..8, Accessibility at 8..10.
+const A_ALL: u16 = 0x0FF;
+const A_23: u16 = 0x03F;
+const A_3: u16 = 0x038;
+const A_4: u16 = 1 << Archival::A4 as u16;
+const A_4F: u16 = 1 << Archival::A4F as u16;
+const A_ACCESS: u16 = (1 << Archival::A2_A as u16) | (1 << Archival::A3_A as u16);
+const A_B: u16 = (1 << Archival::A2_B as u16) | (1 << Archival::A3_B as u16);
+const UA_ALL: u16 = 0x300;
+const UA_2: u16 = 1 << (8 + Accessibility::UA2 as u16);
+
+impl ValidationError {
+  /// Bitmask of the standards that prohibit this error.
+  fn prohibited_by(&self) -> u16 {
+    match self {
+      Self::ContainsNotDefGlyph(..) | Self::RestrictedLicense => A_ALL | UA_ALL,
+      Self::MissingCMYKProfile | Self::MissingDocumentDate => A_ALL,
+      Self::NoDocumentTitle | Self::MissingHeadingTitle | Self::MissingDocumentOutline => UA_ALL,
+      Self::TooLongString
+      | Self::TooLongName
+      | Self::TooManyIndirectObjects
+      | Self::TooHighQNestingLevel
+      | Self::ContainsPostScript => A_23,
+      // ISO 14289-2, 8.4.4 requires the catalog to declare the default natural language.
+      // PDF/UA-1 only recommends it.
+      Self::NoDocumentLanguage => A_ACCESS | UA_2,
+      Self::MissingAltText | Self::MissingAnnotationAltText | Self::MissingTagging => {
+        A_ACCESS | UA_ALL
+      }
+      Self::UnicodePrivateArea(..) => A_ACCESS | A_4 | A_4F,
+      Self::NoCodepointMapping | Self::InvalidCodepointMapping(..) => (A_ALL & !A_B) | UA_ALL,
+      Self::EmbeddedFile(EmbedError::Existence) => A_ALL & !A_3 & !A_4F,
+      Self::EmbeddedFile(EmbedError::MissingDate | EmbedError::MissingMimeType) => A_3,
+      Self::EmbeddedFile(EmbedError::MissingDescription) => A_3 | A_4 | UA_ALL,
+    }
+  }
+}
+
+const ARCHIVAL_INFO: [(i32, Option<&str>, &str); 8] = [
+  (2, Some("A"), "PDF/A-2a"),
+  (2, Some("B"), "PDF/A-2b"),
+  (2, Some("U"), "PDF/A-2u"),
+  (3, Some("A"), "PDF/A-3a"),
+  (3, Some("B"), "PDF/A-3b"),
+  (3, Some("U"), "PDF/A-3u"),
+  (4, None, "PDF/A-4"),
+  (4, Some("F"), "PDF/A-4f"),
+];
+
 impl Archival {
   fn prohibits(self, error: &ValidationError) -> bool {
-    let four = matches!(self, Self::A4 | Self::A4F);
-    let three = matches!(self, Self::A3_A | Self::A3_B | Self::A3_U);
-    // The accessible levels, "a".
-    let accessible = matches!(self, Self::A2_A | Self::A3_A);
-
-    match error {
-      ValidationError::MissingCMYKProfile
-      | ValidationError::ContainsNotDefGlyph(..)
-      | ValidationError::RestrictedLicense
-      | ValidationError::MissingDocumentDate => true,
-      ValidationError::NoDocumentTitle
-      | ValidationError::MissingHeadingTitle
-      | ValidationError::MissingDocumentOutline => false,
-      ValidationError::TooLongString
-      | ValidationError::TooLongName
-      | ValidationError::TooManyIndirectObjects
-      | ValidationError::TooHighQNestingLevel
-      | ValidationError::ContainsPostScript => !four,
-      ValidationError::NoDocumentLanguage
-      | ValidationError::MissingAltText
-      | ValidationError::MissingAnnotationAltText
-      | ValidationError::MissingTagging => accessible,
-      ValidationError::UnicodePrivateArea(..) => accessible || four,
-      ValidationError::NoCodepointMapping | ValidationError::InvalidCodepointMapping(..) => {
-        !matches!(self, Self::A2_B | Self::A3_B)
-      }
-      ValidationError::EmbeddedFile(EmbedError::Existence) => !three && self != Self::A4F,
-      ValidationError::EmbeddedFile(EmbedError::MissingDate | EmbedError::MissingMimeType) => three,
-      ValidationError::EmbeddedFile(EmbedError::MissingDescription) => three || self == Self::A4,
-    }
+    error.prohibited_by() & (1 << self as u16) != 0
   }
 
   /// The PDF version the standard is written against.
   pub(super) fn version(self) -> PdfVersion {
-    match self {
-      Self::A4 | Self::A4F => PdfVersion::Pdf20,
-      _ => PdfVersion::Pdf17,
+    if ARCHIVAL_INFO[self as usize].0 == 4 {
+      PdfVersion::Pdf20
+    } else {
+      PdfVersion::Pdf17
     }
   }
 
   fn write_xmp(self, xmp: &mut XmpWriter) {
-    let (part, conformance) = match self {
-      Self::A2_A => (2, Some("A")),
-      Self::A2_B => (2, Some("B")),
-      Self::A2_U => (2, Some("U")),
-      Self::A3_A => (3, Some("A")),
-      Self::A3_B => (3, Some("B")),
-      Self::A3_U => (3, Some("U")),
-      Self::A4 => (4, None),
-      Self::A4F => (4, Some("F")),
-    };
+    let (part, conformance, _) = ARCHIVAL_INFO[self as usize];
 
     xmp.pdfa_part(part);
-
     if part == 4 {
       xmp.pdfa_rev(2020);
     }
-
     if let Some(conformance) = conformance {
       xmp.pdfa_conformance(conformance);
     }
@@ -286,16 +296,7 @@ impl Archival {
 
   /// Returns a human-readable string representation of the conformance level.
   pub fn as_str(self) -> &'static str {
-    match self {
-      Self::A2_A => "PDF/A-2a",
-      Self::A2_B => "PDF/A-2b",
-      Self::A2_U => "PDF/A-2u",
-      Self::A3_A => "PDF/A-3a",
-      Self::A3_B => "PDF/A-3b",
-      Self::A3_U => "PDF/A-3u",
-      Self::A4 => "PDF/A-4",
-      Self::A4F => "PDF/A-4f",
-    }
+    ARCHIVAL_INFO[self as usize].2
   }
 }
 
@@ -310,33 +311,7 @@ pub enum Accessibility {
 
 impl Accessibility {
   fn prohibits(self, error: &ValidationError) -> bool {
-    match error {
-      // ISO 14289-2, 8.4.4 requires the catalog to declare the default
-      // natural language. PDF/UA-1 only recommends it.
-      ValidationError::NoDocumentLanguage => self == Self::UA2,
-      ValidationError::ContainsNotDefGlyph(..)
-      | ValidationError::NoCodepointMapping
-      | ValidationError::InvalidCodepointMapping(..)
-      | ValidationError::RestrictedLicense
-      | ValidationError::NoDocumentTitle
-      | ValidationError::MissingAltText
-      | ValidationError::MissingHeadingTitle
-      | ValidationError::MissingDocumentOutline
-      | ValidationError::MissingAnnotationAltText
-      | ValidationError::EmbeddedFile(EmbedError::MissingDescription)
-      | ValidationError::MissingTagging => true,
-      ValidationError::TooLongString
-      | ValidationError::TooLongName
-      | ValidationError::TooManyIndirectObjects
-      | ValidationError::TooHighQNestingLevel
-      | ValidationError::ContainsPostScript
-      | ValidationError::MissingCMYKProfile
-      | ValidationError::UnicodePrivateArea(..)
-      | ValidationError::EmbeddedFile(
-        EmbedError::Existence | EmbedError::MissingDate | EmbedError::MissingMimeType,
-      )
-      | ValidationError::MissingDocumentDate => false,
-    }
+    error.prohibited_by() & (1 << (8 + self as u16)) != 0
   }
 
   /// The PDF version the standard is written against.
