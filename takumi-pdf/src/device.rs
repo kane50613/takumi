@@ -135,13 +135,13 @@ impl<'x> Emitter<'x> {
     if run.glyphs().len() == 0 || run.font_size == 0.0 {
       return None;
     }
-    let font = self.document.cached_font(run)?;
-    let offset = layout.content_box_offset();
     let item = LineItem::of_run(run, layout)?.below(line_y);
 
     if !self.window.shows_line_item(item) {
       return None;
     }
+    let font = self.document.cached_font(run)?;
+    let offset = layout.content_box_offset();
     let text = if extract_text { run.text() } else { "" };
     #[cfg(feature = "images")]
     check_pictures(&font, run);

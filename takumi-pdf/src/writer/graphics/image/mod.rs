@@ -140,7 +140,7 @@ impl HeapSize for Image {
             sampled.color_channel.heap_bytes() + sampled.alpha_channel.heap_bytes()
           }
           Repr::Jpeg(jpeg) => jpeg.data.as_ref().len(),
-          Repr::Png(png, _) => png.len(),
+          Repr::Png(png, data) => data.as_ref().len() + png.heap_bytes(),
         };
 
         data + repr.palette().map_or(0, <[u8]>::len)
@@ -148,7 +148,14 @@ impl HeapSize for Image {
       Err(error) => error.capacity(),
     };
 
-    2 * size_of::<usize>() + size_of::<ImageRepr>() + held
+    let icc = self
+      .0
+      .metadata
+      .icc
+      .as_ref()
+      .map_or(0, ICCProfile::heap_bytes);
+
+    2 * size_of::<usize>() + size_of::<ImageRepr>() + held + icc
   }
 }
 
@@ -214,7 +221,7 @@ impl Image {
     width: u32,
     height: u32,
   ) -> Self {
-    let mut rgb = Compressor::new();
+    let mut rgb = Compressor::take();
     let mut row = Vec::with_capacity(width as usize * 3);
     let count = pixels.size_hint().0;
     let mut alpha = Vec::new();
@@ -232,7 +239,9 @@ impl Image {
         row.clear();
       }
     }
-    Self::from_channels(rgb.complete(&row), &alpha, width, height)
+    let color_channel = rgb.complete(&row);
+    rgb.recycle();
+    Self::from_channels(color_channel, &alpha, width, height)
   }
 
   fn from_channels(color_channel: Vec<u8>, alpha: &[u8], width: u32, height: u32) -> Self {

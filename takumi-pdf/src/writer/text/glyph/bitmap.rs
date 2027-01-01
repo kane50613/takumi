@@ -14,6 +14,9 @@ use crate::writer::{
 };
 
 pub(crate) fn has_bitmap_data(font: &Font, glyph: GlyphId) -> bool {
+  if !font.has_bitmap_strikes() {
+    return false;
+  }
   // We only support PNG. A damaged one keeps its glyph here too, where its outline draws as a path
   // and no subset has to hold it.
   font.has_damaged_picture(glyph)

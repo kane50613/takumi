@@ -53,6 +53,10 @@ impl ICCProfile {
       deflated: deflate_encode(data),
     })
   }
+
+  pub(crate) fn heap_bytes(&self) -> usize {
+    self.deflated.capacity()
+  }
 }
 
 impl Hash for ICCProfile {

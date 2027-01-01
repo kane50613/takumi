@@ -229,11 +229,17 @@ fn positioned_codes(
   glyphs.iter().map(move |item| {
     let offset = item.glyph.x_offset * PDF_UNITS_PER_EM;
     adjustment += offset;
-    let steps = (adjustment * STEPS_PER_UNIT).round();
-    adjustment -= steps / STEPS_PER_UNIT;
+    let scaled = adjustment * STEPS_PER_UNIT;
+    let step = if scaled.abs() >= 0.5 {
+      let steps = scaled.round();
+      adjustment -= steps / STEPS_PER_UNIT;
+      -steps
+    } else {
+      0.0
+    };
     adjustment -= item.width / upem * PDF_UNITS_PER_EM;
     adjustment -= offset;
-    (item.code, -steps)
+    (item.code, step)
   })
 }
 

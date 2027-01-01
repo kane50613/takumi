@@ -375,9 +375,27 @@ impl Cache {
     V: Hash + Eq + HeapSize + Send + Sync + 'static,
     T: Clone + HeapSize + Send + Sync + 'static,
   {
+    self.encoded_image_by_key(|| image.content_key(), variant, encode)
+  }
+
+  /// [`Self::encoded_image`] keyed by any image content key.
+  #[doc(hidden)]
+  pub fn encoded_image_by_key<V, T>(
+    &self,
+    content_key: impl FnOnce() -> ContentKey,
+    variant: V,
+    encode: impl FnOnce() -> Option<T>,
+  ) -> Option<T>
+  where
+    V: Hash + Eq + HeapSize + Send + Sync + 'static,
+    T: Clone + HeapSize + Send + Sync + 'static,
+  {
+    if !self.0.pool.kept(Kind::Images) {
+      return encode();
+    }
     let key = (
       TypeId::of::<(V, T)>(),
-      ContentKey::of_value(&(image.content_key(), &variant)),
+      ContentKey::of_value(&(content_key(), &variant)),
     );
     let mut variant = Some(variant);
     let mut encode = Some(encode);
