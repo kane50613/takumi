@@ -455,9 +455,13 @@ fn huge_quad_stays_within_path_bounds() {
   let offscreen = offscreen.finish().unwrap();
 
   assert!(
-    fill_path_aliased(&offscreen, FillRule::NonZero, Pixmap::checked_size(64, 3).unwrap())
-      .iter()
-      .all(|&alpha| alpha == 0)
+    fill_path_aliased(
+      &offscreen,
+      FillRule::NonZero,
+      Pixmap::checked_size(64, 3).unwrap()
+    )
+    .iter()
+    .all(|&alpha| alpha == 0)
   );
 }
 
