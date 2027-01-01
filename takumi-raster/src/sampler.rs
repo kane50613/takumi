@@ -4,6 +4,7 @@
 use std::array;
 
 use takumi_core::{
+  cpu::dispatch,
   geometry::{Point, Rect},
   paint::SpreadMethod,
 };
@@ -117,9 +118,16 @@ impl<'a> BilinearColumns<'a> {
     let bottom = lerped.slot(self.source, &self.columns, row.ceil, row.floor);
     let [top, bottom] = [top, bottom].map(|slot| &lerped.0[slot].1);
 
-    for ((out, top), bottom) in out.iter_mut().zip(top).zip(bottom) {
-      *out = array::from_fn(|channel| row.lerp_y(top[channel], bottom[channel]));
-    }
+    dispatch(
+      #[inline(always)]
+      || {
+        let out = out.as_flattened_mut().iter_mut();
+
+        for ((out, &top), &bottom) in out.zip(top.as_flattened()).zip(bottom.as_flattened()) {
+          *out = row.lerp_y(top, bottom);
+        }
+      },
+    );
   }
 }
 
@@ -143,11 +151,28 @@ impl LerpedRows {
     let (row, lerped) = &mut self.0[slot];
 
     *row = Some(index);
-    lerped.clear();
-    lerped.extend(
-      columns
-        .iter()
-        .map(|column| column.lerp_x(pixels[column.floor], pixels[column.ceil])),
+    lerped.resize(columns.len(), [0; 4]);
+    dispatch(
+      #[inline(always)]
+      || {
+        let (chunks, rest) = lerped.as_chunks_mut::<16>();
+        let (column_chunks, column_rest) = columns.as_chunks::<16>();
+
+        // Reading the taps apart from the arithmetic lets the arithmetic run on whole vectors.
+        for (lerped, columns) in chunks.iter_mut().zip(column_chunks) {
+          let left = columns.map(|column| pixels[column.floor]);
+          let right = columns.map(|column| pixels[column.ceil]);
+
+          for (((lerped, left), right), column) in
+            lerped.iter_mut().zip(left).zip(right).zip(columns)
+          {
+            *lerped = column.lerp_x(left, right);
+          }
+        }
+        for (lerped, column) in rest.iter_mut().zip(column_rest) {
+          *lerped = column.lerp_x(pixels[column.floor], pixels[column.ceil]);
+        }
+      },
     );
 
     slot
