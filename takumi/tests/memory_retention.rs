@@ -141,35 +141,44 @@ fn render_once(cache: &Cache, photo_png: &[u8]) {
   render(options).unwrap();
 }
 
-/// A photo the host draws once leaves no scaled copy in the cache.
+/// A scaled copy of a photo stays in the cache, unless the host draws the photo once.
 #[test]
-fn a_one_off_photo_leaves_no_scaled_copy() {
+fn only_a_one_off_photo_leaves_no_scaled_copy() {
   let _guard = MEASURE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
   let photo_png = ImageBuffer::from_rgba_bytes(vec![128; 256 * 256 * 4], 256, 256)
     .unwrap()
     .encode_png()
     .unwrap();
+  let kept_after = |cache: Cache, photo: ImageSource| {
+    let node = Node::image(photo).with_style(
+      Style::default()
+        .with(StyleDeclaration::width(Px(40.0)))
+        .with(StyleDeclaration::height(Px(40.0))),
+    );
+
+    render(
+      RenderOptions::builder()
+        .viewport(create_test_viewport())
+        .node(node)
+        .fonts(&CONTEXT)
+        .cache(cache.clone())
+        .build(),
+    )
+    .unwrap();
+    cache.stats().images.current
+  };
   let cache = Cache::default();
-  let photo = cache
+  let one_off = cache
     .decode_image(&photo_png, ImageCacheMode::None)
     .unwrap();
-  let node = Node::image(photo).with_style(
-    Style::default()
-      .with(StyleDeclaration::width(Px(40.0)))
-      .with(StyleDeclaration::height(Px(40.0))),
+
+  assert_eq!(kept_after(cache, one_off), 0);
+  assert!(
+    kept_after(
+      Cache::default(),
+      ImageSource::from_bytes(&photo_png).unwrap()
+    ) > 0
   );
-
-  render(
-    RenderOptions::builder()
-      .viewport(create_test_viewport())
-      .node(node)
-      .fonts(&CONTEXT)
-      .cache(cache.clone())
-      .build(),
-  )
-  .unwrap();
-
-  assert_eq!(cache.stats().images.current, 0);
 }
 
 /// Warm caches with a few renders, then assert many more renders leave live
