@@ -239,7 +239,10 @@ pub fn measure(
 ) -> Result<MeasuredSize, PdfError> {
   let node = take(&mut document.node);
   let viewport = measured_viewport(&document, page);
-  let inputs = TreeInputs { document };
+  let inputs = TreeInputs {
+    document,
+    targets: Default::default(),
+  };
   let tree = match page {
     Some(_) => inputs.prepare_band(&node, 999, 999, viewport)?,
     None => inputs.prepare(node, viewport)?,
@@ -334,6 +337,7 @@ fn write_settling(
   let lang = options.document.lang;
   let node = take(&mut options.document.node);
   let inputs = TreeInputs {
+    targets: Default::default(),
     document: options.document,
   };
   let uncovered = Uncovered::new(

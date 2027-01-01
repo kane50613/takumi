@@ -2,7 +2,8 @@
 //! [`LayoutTreeBuilder`](https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/core/dom/layout_tree_builder.h)
 //! does.
 
-use std::{mem::take, rc::Rc, vec::IntoIter};
+use rustc_hash::FxHashMap;
+use std::{mem::take, rc::Rc, sync::Arc, vec::IntoIter};
 
 #[cfg(feature = "fragmentation")]
 use crate::layout::counters::PageObject;
@@ -28,7 +29,7 @@ use crate::{
   },
   style::{
     BackgroundClip, BackgroundImage, BackgroundImages, ComputedStyle, ContainerType, ContentItem,
-    ContentValue, Direction, Display, Float, MatchedStyleCache, TextAlign,
+    ContentValue, CounterTarget, Direction, Display, Float, MatchedStyleCache, TextAlign, fragment,
   },
 };
 
@@ -36,6 +37,12 @@ use super::{
   BoxBuilder, Boxes, DraftId, LayoutBox, LayoutTree,
   boxes::{BoxFlags, NodeOrigin},
 };
+
+/// Only the stacks actually read by generated content, indexed by destination and name.
+#[derive(Default)]
+pub(super) struct TargetCounters(FxHashMap<String, TargetStacks>);
+
+type TargetStacks = FxHashMap<Arc<str>, Vec<i32>>;
 
 impl BoxBuilder {
   pub(in crate::layout) fn anonymous_text_item(
@@ -230,6 +237,43 @@ impl BoxBuilder {
         counted = counter.text(&values, direction);
         &counted
       }
+      ContentItem::Target(target) => {
+        let (target, counter) = target.as_ref();
+        let url = match target {
+          CounterTarget::Url(url) => url,
+          CounterTarget::Attr(attr) => originating_node
+            .attribute(&attr.name)
+            .unwrap_or(&attr.fallback),
+        };
+        let direction = pseudo_context.style.inherited_data.direction;
+        let pages = pseudo_context.resources.target_pages.borrow();
+        counted = if let Some(pages) = pages.as_ref()
+          && counter.is_page_counter()
+        {
+          let Some(page) = pages.page(url) else {
+            return;
+          };
+          let value = if &*counter.name == "pages" {
+            pages.count
+          } else {
+            page
+          };
+          counter.text(&[value as i32], direction)
+        } else {
+          let Some(id) = fragment(url) else {
+            return;
+          };
+          let values = self
+            .targets
+            .0
+            .entry(id)
+            .or_default()
+            .entry(counter.name.clone())
+            .or_default();
+          counter.text(values, direction)
+        };
+        &counted
+      }
       ContentItem::Image(_) | ContentItem::Alternative(_) => return,
     };
 
@@ -411,18 +455,33 @@ impl Boxes {
 
     // An `ol` with `reversed` and no `start` numbers its items down from their count, which a first
     // build finds before the second numbers them.
-    if counts_list_items(&node) {
-      BoxBuilder::default().push_tree(
-        parent_context,
-        node.clone(),
-        &matched_styles,
-        containers,
-        blockifies_children,
-        &mut list_item_counts,
-      );
-    }
-
     let mut builder = BoxBuilder::default();
+    let resources = &parent_context.resources;
+    if counts_list_items(&node)
+      || resources
+        .stylesheet()
+        .reads_targets(resources.target_pages.borrow().is_some())
+    {
+      let mut collect = |targets| {
+        let mut pass = BoxBuilder::default();
+        pass.targets = targets;
+        pass.push_tree(
+          parent_context,
+          node.clone(),
+          &matched_styles,
+          containers,
+          blockifies_children,
+          &mut list_item_counts,
+        );
+        pass.targets
+      };
+      // Discover the referenced stacks first. A forward reference needs its
+      // destination's scope before the final build shapes the generated text.
+      let targets = collect(TargetCounters::default());
+      if !targets.0.is_empty() {
+        builder.targets = collect(targets);
+      }
+    }
     let tree = builder.push_tree(
       parent_context,
       node,
@@ -1070,6 +1129,16 @@ impl PendingBox {
 
     if let Some(list_item) = entered_counters {
       walk.counters.enter_object(&context.style, list_item);
+      if !builder.targets.0.is_empty()
+        && let Some(id) = node.id()
+        && let Some(target) = builder.targets.0.get_mut(id)
+      {
+        for (name, values) in target {
+          if values.is_empty() {
+            *values = walk.counters.get_counter_values(name, false);
+          }
+        }
+      }
     }
 
     let element_matched = entered_counters

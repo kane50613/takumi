@@ -35,12 +35,14 @@ struct Draft {
 pub struct BoxBuilder {
   drafts: Vec<Draft>,
   pub(super) generated_text: Budget,
+  pub(super) targets: super::builder::TargetCounters,
 }
 
 impl Default for BoxBuilder {
   fn default() -> Self {
     Self {
       drafts: Vec::new(),
+      targets: Default::default(),
       generated_text: Budget::new(GENERATED_TEXT_BYTES),
     }
   }

@@ -108,55 +108,47 @@ pub struct ListStyleShorthand {
   pub image: ListStyleImage,
 }
 
-const ROMAN_DIGITS: &[(i32, &str, &str)] = &[
-  (1000, "m", "M"),
-  (900, "cm", "CM"),
-  (500, "d", "D"),
-  (400, "cd", "CD"),
-  (100, "c", "C"),
-  (90, "xc", "XC"),
-  (50, "l", "L"),
-  (40, "xl", "XL"),
-  (10, "x", "X"),
-  (9, "ix", "IX"),
-  (5, "v", "V"),
-  (4, "iv", "IV"),
-  (1, "i", "I"),
-];
-
-fn alphabetic(ordinal: i32, first: char) -> String {
-  let Ok(mut remaining) = u32::try_from(ordinal) else {
-    return ordinal.to_string();
-  };
-
-  if remaining == 0 {
-    return ordinal.to_string();
+/// Counts through an alphabet without a zero digit, so z is followed by aa.
+pub fn alphabetic_counter(mut value: usize, alphabet: &str) -> String {
+  let base = alphabet.chars().count();
+  if value == 0 || base < 2 {
+    return value.to_string();
   }
-
   let mut letters = Vec::new();
-  while remaining > 0 {
-    remaining -= 1;
-    letters.push(char::from_u32(first as u32 + remaining % 26).unwrap_or(first));
-    remaining /= 26;
+  while value > 0 {
+    value -= 1;
+    letters.extend(alphabet.chars().nth(value % base));
+    value /= base;
   }
-
-  letters.iter().rev().collect()
+  letters.into_iter().rev().collect()
 }
 
-fn roman(ordinal: i32, upper: bool) -> String {
-  if !(1..=3999).contains(&ordinal) {
-    return ordinal.to_string();
-  }
-
-  let mut remaining = ordinal;
+/// Roman digits for a positive counter. Legacy page hooks allow more than three thousands.
+pub fn roman_counter(mut value: usize, upper: bool) -> String {
   let mut text = String::new();
-  for &(value, lower_digit, upper_digit) in ROMAN_DIGITS {
-    while remaining >= value {
-      text.push_str(if upper { upper_digit } else { lower_digit });
-      remaining -= value;
+  for (unit, digit) in [
+    (1000, "M"),
+    (900, "CM"),
+    (500, "D"),
+    (400, "CD"),
+    (100, "C"),
+    (90, "XC"),
+    (50, "L"),
+    (40, "XL"),
+    (10, "X"),
+    (9, "IX"),
+    (5, "V"),
+    (4, "IV"),
+    (1, "I"),
+  ] {
+    while value >= unit {
+      text.push_str(digit);
+      value -= unit;
     }
   }
-
+  if !upper {
+    text.make_ascii_lowercase();
+  }
   text
 }
 
@@ -208,10 +200,20 @@ impl ListStyleType {
       ListStyleType::DisclosureOpen => "\u{25be}".to_owned(),
       ListStyleType::Decimal => value.to_string(),
       ListStyleType::DecimalLeadingZero => decimal_leading_zero(value),
-      ListStyleType::LowerAlpha => alphabetic(value, 'a'),
-      ListStyleType::UpperAlpha => alphabetic(value, 'A'),
-      ListStyleType::LowerRoman => roman(value, false),
-      ListStyleType::UpperRoman => roman(value, true),
+      Self::LowerAlpha | Self::UpperAlpha if value > 0 => {
+        let alphabet = if *self == Self::LowerAlpha {
+          "abcdefghijklmnopqrstuvwxyz"
+        } else {
+          "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+        };
+        alphabetic_counter(value as usize, alphabet)
+      }
+      Self::LowerRoman | Self::UpperRoman if (1..=3999).contains(&value) => {
+        roman_counter(value as usize, *self == Self::UpperRoman)
+      }
+      Self::LowerAlpha | Self::UpperAlpha | Self::LowerRoman | Self::UpperRoman => {
+        value.to_string()
+      }
     })
   }
 

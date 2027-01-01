@@ -1553,6 +1553,67 @@ fn paged_target_counters() {
   );
 }
 
+#[test]
+fn paged_css_target_counters() {
+  const HTML: &str = r##"<main>
+    <header>Contents</header>
+    <a href="#coast">Coast</a>
+    <a class="part" href="#tide">Tide pools</a>
+    <a href="#ridge">Ridge</a>
+    <a class="part" href="#pine">Pine forest</a>
+    <section id="coast">Coast<div id="tide">Tide pools</div></section>
+    <section id="ridge">Ridge<div id="pine">Pine forest</div></section>
+  </main>"##;
+  const CSS: &str = r#"
+    main { display: block; font-size: 15px; color: #183643; counter-reset: chapter }
+    header, section { display: block; font-size: 26px; margin-bottom: 16px }
+    a { display: flex; justify-content: space-between; margin-bottom: 8px }
+    .part, section div { margin-left: 20px; font-size: 13px; color: #24675f }
+    section { break-before: page; counter-increment: chapter }
+    section div { margin-top: 16px; counter-reset: chapter 1 }
+  "#;
+  fn options<'f>(fonts: &'f Fonts, rules: &str) -> PdfOptions<'f> {
+    PdfOptions::builder()
+      .document(
+        RenderOptions::builder()
+          .node(parse(HTML))
+          .stylesheet(stylesheet(&format!("{CSS}{rules}")))
+          .fonts(fonts)
+          .build(),
+      )
+      .page(sheet(320.0, 240.0, 24.0))
+      .build()
+  }
+  let pdf = run_pdf_fixture("paged-css-target-counters", |fonts| {
+    options(
+      fonts,
+      r#"
+    a::before { content: target-counters(attr(href), chapter, ".") }
+    a::after { content: target-counter(attr(href), page) }
+  "#,
+    )
+  });
+  assert_eq!(page_count(&pdf), 3);
+  assert_eq!(
+    String::from_utf8_lossy(&pdf)
+      .matches("/Subtype/Link")
+      .count(),
+    4
+  );
+  let expected = render_pinned(options(
+    &fonts(),
+    r##"
+    [href="#coast"]::before { content: "1" }
+    [href="#tide"]::before { content: "1.1" }
+    [href="#ridge"]::before { content: "2" }
+    [href="#pine"]::before { content: "2.1" }
+    [href="#coast"]::after, [href="#tide"]::after { content: "2" }
+    [href="#ridge"]::after, [href="#pine"]::after { content: "3" }
+  "##,
+  ));
+  assert!(pdf == expected, "nested counters or page numbers differ");
+}
+
 /// Entries whose title all but fills the row, so a number wraps each of them
 /// onto a second line. Filling the counters therefore doubles the contents
 /// page, which pushes every section one page further along and renumbers the

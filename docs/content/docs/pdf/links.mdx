@@ -21,6 +21,20 @@ const pdf = await render(
 
 ## Table of contents
 
+To add page numbers to existing links, set `content` on `::after`. Each link’s `href` must point to an `id` in the same document.
+
+```css
+.toc a::after {
+  content: "  " target-counter(attr(href), page);
+}
+```
+
+For example, if `<a href="#results">Results</a>` points to a heading on page 3, the link reads “Results 3”. Use `target-counter("#results", page, lower-roman)` to print `iii` wherever you refer to that heading.
+
+For nested sections, `target-counters(attr(href), section, ".")` joins all the `section` counters at the destination, as in `2.1`. The singular form reads only the innermost value, `1`.
+
+A missing or external destination adds no text. If the destination exists but the counter has no value, it reads as zero. This includes `page` in an image.
+
 `<TargetPageNumber />` prints the page a link points to.
 
 ```tsx twoslash

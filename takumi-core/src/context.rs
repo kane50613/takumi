@@ -45,6 +45,9 @@ pub struct RenderResources {
   progress: RefCell<RenderProgress>,
   #[builder(default, setter(skip))]
   motion_paths: MotionPaths,
+  /// Destinations from the previous pagination pass, absent for continuous media.
+  #[builder(default, setter(skip))]
+  pub target_pages: RefCell<Option<Rc<crate::style::TargetPages>>>,
   /// What the styles of the boxes may still copy of their lists.
   #[builder(default = Budget::new(STYLE_LIST_BYTES), setter(skip))]
   style_lists: Budget,

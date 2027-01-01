@@ -11,7 +11,7 @@ use takumi_core::{
   },
   page_stream::{PageStream, Settle, Settled},
   scene::PageWindows,
-  style::PageName,
+  style::{PageName, TargetPages},
 };
 
 use crate::{
@@ -116,9 +116,10 @@ impl Counted {
     settle: Settle<'_>,
   ) -> Result<Self, PdfError> {
     let links = has_internal_links(&node);
-    let collect = Collect::of(&node, links);
+    let targets = has_target_counters(&node) || inputs.document.stylesheet.has_target_counters();
+    let collect = Collect::of(&node, links || targets);
 
-    let numbered = collect == Collect::Extents || has_target_counters(&node);
+    let numbered = collect == Collect::Extents || targets;
 
     if !numbered {
       return Ok(CountingPass::run(node, inputs, frames, settle, collect)?.into_counted(links));
@@ -131,7 +132,8 @@ impl Counted {
       let mut written = Vec::new();
 
       pass.substitute_counters(&mut node, &mut written);
-      if written == previous {
+      let moved = targets && pass.update_targets(inputs, &mut node, &mut written);
+      if !moved && written == previous {
         // The pass was laid out with the numbers it wrote.
         return Ok(pass.into_counted(links));
       }
@@ -166,7 +168,7 @@ impl Collect {
   fn of(node: &Node, links: bool) -> Self {
     if has_page_counters(node) {
       Self::Extents
-    } else if links || has_target_counters(node) {
+    } else if links {
       Self::Anchors
     } else {
       Self::Nothing
@@ -267,10 +269,29 @@ impl CountingPass {
       .collect();
 
     FlowCounters::new(&page_of, pages, &repeated).substitute(node, None, written);
+  }
 
-    let target_page = |id: &str| summary.anchors.get(id).map(|anchor| page_at(&anchor.top));
-
-    substitute_target_counters(node, None, &target_page, written);
+  fn update_targets(
+    &self,
+    inputs: &TreeInputs<'_>,
+    node: &mut Node,
+    written: &mut Vec<String>,
+  ) -> bool {
+    let Some(summary) = &self.summary else {
+      return false;
+    };
+    let pages = TargetPages {
+      count: self.sizes.len(),
+      anchors: summary
+        .anchors
+        .iter()
+        .map(|(id, anchor)| (id.clone(), self.sizes.page_at(anchor.top) + 1))
+        .collect(),
+    };
+    substitute_target_counters(node, None, &pages, written);
+    let moved = **inputs.targets.borrow() != pages;
+    inputs.targets.replace(pages.into());
+    moved
   }
 }
 
@@ -381,6 +402,7 @@ mod tests {
 
   fn tree_inputs<'g>(fonts: &'g Fonts) -> TreeInputs<'g> {
     TreeInputs {
+      targets: Default::default(),
       document: RenderOptions::builder()
         .fonts(fonts)
         .node(Node::default())

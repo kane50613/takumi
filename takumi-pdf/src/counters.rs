@@ -3,68 +3,32 @@
 use std::ops::Range;
 
 use rustc_hash::FxHashMap;
-use takumi_core::layout::node::{Node, NodeKind};
-
-use crate::interactive::percent_decode;
+use takumi_core::{
+  layout::node::{Node, NodeKind},
+  style::{TargetPages, alphabetic_counter, roman_counter},
+};
 
 /// Styles that write a decimal number in another script's digits, zero first.
-const DIGIT_STYLES: [(&str, [char; 10]); 20] = [
-  ("cjk-decimal", CHINESE_DIGITS),
-  (
-    "arabic-indic",
-    ['٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩'],
-  ),
-  (
-    "bengali",
-    ['০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯'],
-  ),
-  (
-    "cambodian",
-    ['០', '១', '២', '៣', '៤', '៥', '៦', '៧', '៨', '៩'],
-  ),
-  ("khmer", ['០', '១', '២', '៣', '៤', '៥', '៦', '៧', '៨', '៩']),
-  (
-    "devanagari",
-    ['०', '१', '२', '३', '४', '५', '६', '७', '८', '९'],
-  ),
-  (
-    "gujarati",
-    ['૦', '૧', '૨', '૩', '૪', '૫', '૬', '૭', '૮', '૯'],
-  ),
-  (
-    "gurmukhi",
-    ['੦', '੧', '੨', '੩', '੪', '੫', '੬', '੭', '੮', '੯'],
-  ),
-  (
-    "kannada",
-    ['೦', '೧', '೨', '೩', '೪', '೫', '೬', '೭', '೮', '೯'],
-  ),
-  ("lao", ['໐', '໑', '໒', '໓', '໔', '໕', '໖', '໗', '໘', '໙']),
-  (
-    "malayalam",
-    ['൦', '൧', '൨', '൩', '൪', '൫', '൬', '൭', '൮', '൯'],
-  ),
-  (
-    "mongolian",
-    ['᠐', '᠑', '᠒', '᠓', '᠔', '᠕', '᠖', '᠗', '᠘', '᠙'],
-  ),
-  (
-    "myanmar",
-    ['၀', '၁', '၂', '၃', '၄', '၅', '၆', '၇', '၈', '၉'],
-  ),
-  ("oriya", ['୦', '୧', '୨', '୩', '୪', '୫', '୬', '୭', '୮', '୯']),
-  (
-    "persian",
-    ['۰', '۱', '۲', '۳', '۴', '۵', '۶', '۷', '۸', '۹'],
-  ),
-  ("urdu", ['۰', '۱', '۲', '۳', '۴', '۵', '۶', '۷', '۸', '۹']),
-  ("tamil", ['௦', '௧', '௨', '௩', '௪', '௫', '௬', '௭', '௮', '௯']),
-  ("telugu", ['౦', '౧', '౨', '౩', '౪', '౫', '౬', '౭', '౮', '౯']),
-  ("thai", ['๐', '๑', '๒', '๓', '๔', '๕', '๖', '๗', '๘', '๙']),
-  (
-    "tibetan",
-    ['༠', '༡', '༢', '༣', '༤', '༥', '༦', '༧', '༨', '༩'],
-  ),
+const DIGIT_STYLES: &[(&str, char)] = &[
+  ("arabic-indic", '٠'),
+  ("bengali", '০'),
+  ("cambodian", '០'),
+  ("khmer", '០'),
+  ("devanagari", '०'),
+  ("gujarati", '૦'),
+  ("gurmukhi", '੦'),
+  ("kannada", '೦'),
+  ("lao", '໐'),
+  ("malayalam", '൦'),
+  ("mongolian", '᠐'),
+  ("myanmar", '၀'),
+  ("oriya", '୦'),
+  ("persian", '۰'),
+  ("urdu", '۰'),
+  ("tamil", '௦'),
+  ("telugu", '౦'),
+  ("thai", '๐'),
+  ("tibetan", '༠'),
 ];
 
 /// Styles that count through an alphabet: a, b, ..., z, aa, ab, and so on.
@@ -90,7 +54,7 @@ const PAGE_HOOK: &str = "pageNumber";
 /// The class hook the page count is requested through.
 const PAGES_HOOK: &str = "totalPages";
 
-/// The class hook for another element's page, standing in for CSS `target-counter(attr(href), page)`.
+/// Legacy spelling of `target-counter(attr(href), page)` on a link or its descendant.
 const TARGET_HOOK: &str = "targetPageNumber";
 
 /// A `@counter-style` this renderer formats.
@@ -104,7 +68,8 @@ enum CounterStyle {
   /// `extends trad-chinese-informal`.
   ChineseInformal,
   /// A decimal number in another script's digits, zero first.
-  Digits(&'static [char; 10]),
+  Digits(char),
+  ChineseDigits,
   /// Counting through an alphabet: a, b, ..., z, aa, ab, and so on.
   Alphabet(&'static str),
 }
@@ -112,12 +77,13 @@ enum CounterStyle {
 impl CounterStyle {
   fn from_name(name: &str) -> Option<Self> {
     if let Some((_, digits)) = DIGIT_STYLES.iter().find(|(style, _)| *style == name) {
-      return Some(Self::Digits(digits));
+      return Some(Self::Digits(*digits));
     }
     if let Some((_, alphabet)) = ALPHABET_STYLES.iter().find(|(style, _)| *style == name) {
       return Some(Self::Alphabet(alphabet));
     }
     match name {
+      "cjk-decimal" => Some(Self::ChineseDigits),
       "decimal" => Some(Self::Decimal),
       "decimal-leading-zero" => Some(Self::DecimalLeadingZero),
       "lower-roman" => Some(Self::LowerRoman),
@@ -137,15 +103,20 @@ impl CounterStyle {
 
   fn format(self, value: usize) -> String {
     match self {
-      Self::Digits(digits) => value
+      Self::ChineseDigits => value
         .to_string()
         .bytes()
-        .map(|digit| digits[usize::from(digit - b'0')])
+        .map(|digit| CHINESE_DIGITS[usize::from(digit - b'0')])
         .collect(),
-      Self::Alphabet(alphabet) => alphabetic(value, alphabet),
+      Self::Digits(zero) => value
+        .to_string()
+        .bytes()
+        .map(|digit| script_digit(zero, digit - b'0'))
+        .collect(),
+      Self::Alphabet(alphabet) => alphabetic_counter(value, alphabet),
       Self::ChineseInformal => chinese_informal(value),
-      Self::LowerRoman => roman(value).to_ascii_lowercase(),
-      Self::UpperRoman => roman(value),
+      Self::LowerRoman => roman_counter(value, false),
+      Self::UpperRoman => roman_counter(value, true),
       Self::DecimalLeadingZero => format!("{value:02}"),
       Self::Decimal => value.to_string(),
     }
@@ -154,7 +125,8 @@ impl CounterStyle {
   /// Every character the style can produce.
   fn characters(self) -> String {
     match self {
-      Self::Digits(digits) => digits.iter().collect(),
+      Self::Digits(zero) => (0..10).map(|n| script_digit(zero, n)).collect(),
+      Self::ChineseDigits => CHINESE_DIGITS.iter().collect(),
       Self::Alphabet(alphabet) => alphabet.to_string(),
       Self::LowerRoman => "ivxlcdm".to_string(),
       Self::UpperRoman => "IVXLCDM".to_string(),
@@ -164,24 +136,8 @@ impl CounterStyle {
   }
 }
 
-/// Counts through `alphabet` the way a spreadsheet names its columns, where the
-/// last letter carries no zero and so `z` is followed by `aa`.
-fn alphabetic(value: usize, alphabet: &str) -> String {
-  let letters: Vec<char> = alphabet.chars().collect();
-
-  if value == 0 || letters.is_empty() {
-    return value.to_string();
-  }
-  let mut remaining = value;
-  let mut out = Vec::new();
-
-  while remaining > 0 {
-    remaining -= 1;
-    out.push(letters[remaining % letters.len()]);
-    remaining /= letters.len();
-  }
-  out.reverse();
-  out.into_iter().collect()
+fn script_digit(zero: char, digit: u8) -> char {
+  char::from_u32(u32::from(zero) + u32::from(digit)).unwrap_or(zero)
 }
 
 const CHINESE_DIGITS: [char; 10] = ['零', '一', '二', '三', '四', '五', '六', '七', '八', '九'];
@@ -190,7 +146,7 @@ const CHINESE_DIGITS: [char; 10] = ['零', '一', '二', '三', '四', '五', '�
 /// values fall back to positional digits.
 fn chinese_informal(value: usize) -> String {
   if value >= 10_000 {
-    return CounterStyle::Digits(&CHINESE_DIGITS).format(value);
+    return CounterStyle::ChineseDigits.format(value);
   }
   if value == 0 {
     return CHINESE_DIGITS[0].to_string();
@@ -225,34 +181,6 @@ fn chinese_informal(value: usize) -> String {
   out
 }
 
-fn roman(value: usize) -> String {
-  const NUMERALS: [(usize, &str); 13] = [
-    (1000, "M"),
-    (900, "CM"),
-    (500, "D"),
-    (400, "CD"),
-    (100, "C"),
-    (90, "XC"),
-    (50, "L"),
-    (40, "XL"),
-    (10, "X"),
-    (9, "IX"),
-    (5, "V"),
-    (4, "IV"),
-    (1, "I"),
-  ];
-  let mut remaining = value;
-  let mut out = String::new();
-
-  for (unit, numeral) in NUMERALS {
-    while remaining >= unit {
-      out.push_str(numeral);
-      remaining -= unit;
-    }
-  }
-  out
-}
-
 /// The counter a node's class hooks request, as Chromium's print templates read them.
 fn counter_text(node: &Node, page: usize, pages: usize) -> Option<String> {
   let classes = node.class_name()?;
@@ -265,26 +193,6 @@ fn counter_text(node: &Node, page: usize, pages: usize) -> Option<String> {
   };
 
   Some(CounterStyle::from_classes(classes).format(value))
-}
-
-/// The formatted page of the enclosing `href`'s target, empty when it names no element.
-fn target_counter_text(
-  node: &Node,
-  href: Option<&str>,
-  page_of: &impl Fn(&str) -> Option<usize>,
-) -> Option<String> {
-  let classes = node.class_name()?;
-
-  if !has_class(classes, TARGET_HOOK) {
-    return None;
-  }
-  let style = CounterStyle::from_classes(classes);
-  let page = href
-    .and_then(|href| href.strip_prefix('#'))
-    .filter(|fragment| !fragment.is_empty())
-    .and_then(|fragment| page_of(&percent_decode(fragment)));
-
-  Some(page.map_or_else(String::new, |page| style.format(page)))
 }
 
 /// Whether a tree asks for any target page counter. Only such a tree pays for
@@ -302,13 +210,20 @@ pub(crate) fn has_target_counters(node: &Node) -> bool {
 pub(crate) fn substitute_target_counters(
   node: &mut Node,
   href: Option<&str>,
-  page_of: &impl Fn(&str) -> Option<usize>,
+  pages: &TargetPages,
   written: &mut Vec<String>,
 ) {
   let own = node.href().map(str::to_owned);
   let href = own.as_deref().or(href);
 
-  if let Some(text) = target_counter_text(node, href, page_of) {
+  if let Some(classes) = node
+    .class_name()
+    .filter(|classes| has_class(classes, TARGET_HOOK))
+  {
+    let style = CounterStyle::from_classes(classes);
+    let text = href
+      .and_then(|url| pages.page(url))
+      .map_or_else(String::new, |page| style.format(page));
     written.push(text.clone());
     // An unresolved target empties the node rather than holding empty text,
     // which would still reach the page as a structure element.
@@ -323,7 +238,7 @@ pub(crate) fn substitute_target_counters(
   }
   if let NodeKind::Container { children } = &mut node.kind {
     for child in children {
-      substitute_target_counters(child, href, page_of, written);
+      substitute_target_counters(child, href, pages, written);
     }
   }
 }

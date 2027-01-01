@@ -381,7 +381,11 @@ impl PageDrawing<'_, '_, '_> {
     // its height settles.
     let dynamic = bands.values().any(|bands| bands.dynamic());
 
-    if !dynamic && !reads_layout(&node) && !inputs.document.stylesheet.page_margins_count_pages() {
+    if !dynamic
+      && !reads_layout(&node)
+      && !inputs.document.stylesheet.has_target_counters()
+      && !inputs.document.stylesheet.page_margins_count_pages()
+    {
       let content = Prepared::new(node, inputs, &frames)?;
 
       return Ok((

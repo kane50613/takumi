@@ -1,6 +1,6 @@
 //! Layout of an independent node tree: the main content or a header/footer band.
 
-use std::mem::take;
+use std::{cell::RefCell, mem::take, rc::Rc};
 
 use takumi_core::{
   RenderOptions,
@@ -15,7 +15,7 @@ use takumi_core::{
   },
   painter::OwnContent,
   scene::{Scene, SceneView},
-  style::{Display, LengthUnit, Position, Style, ZIndex},
+  style::{Display, LengthUnit, Position, Style, TargetPages, ZIndex},
   viewport::Viewport,
 };
 
@@ -30,6 +30,7 @@ use crate::{
 /// What every tree of a document lays out with: the main content or a header/footer band.
 pub(crate) struct TreeInputs<'g> {
   pub(crate) document: RenderOptions<'g>,
+  pub(crate) targets: RefCell<Rc<TargetPages>>,
 }
 
 impl TreeInputs<'_> {
@@ -57,7 +58,7 @@ impl TreeInputs<'_> {
 
     substitute_page_counters(&mut node, page, pages);
     // A band's target hooks name no page, so they empty.
-    substitute_target_counters(&mut node, None, &|_: &str| None, &mut Vec::new());
+    substitute_target_counters(&mut node, None, &TargetPages::default(), &mut Vec::new());
     self.prepare(node, viewport)
   }
 
@@ -85,7 +86,12 @@ impl TreeInputs<'_> {
     // A repeated box holding a counter lays out again per page, from the subtree
     // its preorder position names in the tree it was taken from.
     let source = has_page_counters(&node).then(|| node.clone());
-    let boxes = Boxes::from_initial_containing_block(&self.context(viewport), node);
+    let context = self.context(viewport);
+    context
+      .resources
+      .target_pages
+      .replace(Some(self.targets.borrow().clone()));
+    let boxes = Boxes::from_initial_containing_block(&context, node);
 
     omissions::report(&boxes);
 

@@ -1,7 +1,7 @@
 //! Collection of link, heading and anchor targets, and emission of link
 //! annotations and the outline.
 
-use std::{collections::HashMap, iter::once, str::from_utf8, sync::Arc};
+use std::{collections::HashMap, iter::once, sync::Arc};
 use takumi_core::layout::tree::LayoutResults;
 
 use rustc_hash::FxHashMap;
@@ -15,7 +15,7 @@ use takumi_core::{
   },
   painter::OwnContent,
   scene::{NodePaint, PageWindows, SceneRef, SceneView},
-  style::{Affine, Position},
+  style::{Affine, Position, percent_decode},
 };
 
 use crate::{
@@ -458,34 +458,6 @@ pub(crate) fn has_summary_targets(node: &Node) -> bool {
   any_node(node, &|node| {
     node.id().is_some() || node.tag_name().and_then(heading_level).is_some()
   })
-}
-
-/// Decodes the percent escapes an `id` fragment carries in a URL, so
-/// `#section%201` finds the element with `id="section 1"`.
-pub(crate) fn percent_decode(fragment: &str) -> String {
-  let mut decoded = Vec::with_capacity(fragment.len());
-  let bytes = fragment.as_bytes();
-  let mut index = 0;
-
-  while index < bytes.len() {
-    let escape = (bytes[index] == b'%' && index + 2 < bytes.len())
-      .then(|| from_utf8(&bytes[index + 1..index + 3]).ok())
-      .flatten()
-      .and_then(|hex| u8::from_str_radix(hex, 16).ok());
-
-    match escape {
-      Some(byte) => {
-        decoded.push(byte);
-        index += 3;
-      }
-      None => {
-        decoded.push(bytes[index]);
-        index += 1;
-      }
-    }
-  }
-
-  String::from_utf8(decoded).unwrap_or_else(|_| fragment.to_string())
 }
 
 /// Whether an `href` is written to the PDF: a `#fragment` pointing inside the

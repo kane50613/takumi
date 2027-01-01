@@ -1,11 +1,12 @@
-use std::{fmt, sync::Arc};
+use std::{fmt, str::from_utf8, sync::Arc};
 
 use cssparser::{Parser, Token, match_ignore_ascii_case, serialize_identifier, serialize_string};
+use rustc_hash::FxHashMap;
 
 use crate::style::{
-  BackgroundImage, ComputedValue, Direction, FromCss, Holds, ListStyleType, ParseResult,
-  SizingContext, ToCss, ValueParser, parse_nested_block, properties::counter::counter_name,
-  unexpected_token,
+  BackgroundImage, ComputedValue, Direction, FromCss, Holds, ListStyleType, LonghandId,
+  ParseResult, SizingContext, StyleDeclaration, StyleSheet, ToCss, ValueParser, parse_nested_block,
+  properties::counter::counter_name, unexpected_token,
 };
 
 /// CSS `content` property value for `::before` / `::after` pseudo-elements.
@@ -34,9 +35,111 @@ pub enum ContentItem {
   /// `counter()` or `counters()`, resolved at render-tree-build time against the counters in
   /// scope.
   Counter(CounterFunction),
+  /// A counter read at another element in this document.
+  Target(Box<(CounterTarget, CounterFunction)>),
   /// The [alternative text](https://drafts.csswg.org/css-content-3/#alt) after a `/`, read in
   /// place of the items before it. Always last, and holds strings, `attr()` and counters only.
   Alternative(Box<[ContentItem]>),
+}
+
+/// The first argument of a cross-reference.
+#[derive(Debug, Clone, PartialEq)]
+pub enum CounterTarget {
+  /// A URL or string literal.
+  Url(Arc<str>),
+  /// The originating element's attribute.
+  Attr(AttrRef),
+}
+
+impl CounterTarget {
+  fn parse<'i>(input: &mut Parser<'i>) -> ParseResult<'i, Self> {
+    if input
+      .try_parse(|i| i.expect_function_matching("attr"))
+      .is_ok()
+    {
+      return parse_nested_block(input, |i| AttrRef::parse(i, true)).map(Self::Attr);
+    }
+    Ok(Self::Url(input.expect_url_or_string()?.as_ref().into()))
+  }
+}
+
+/// Decodes the percent escapes an `id` fragment carries in a URL, so
+/// `#section%201` finds the element with `id="section 1"`.
+pub fn percent_decode(fragment: &str) -> String {
+  let mut decoded = Vec::with_capacity(fragment.len());
+  let bytes = fragment.as_bytes();
+  let mut index = 0;
+
+  while index < bytes.len() {
+    let escape = (bytes[index] == b'%' && index + 2 < bytes.len())
+      .then(|| from_utf8(&bytes[index + 1..index + 3]).ok())
+      .flatten()
+      .and_then(|hex| u8::from_str_radix(hex, 16).ok());
+
+    match escape {
+      Some(byte) => {
+        decoded.push(byte);
+        index += 3;
+      }
+      None => {
+        decoded.push(bytes[index]);
+        index += 1;
+      }
+    }
+  }
+
+  String::from_utf8(decoded).unwrap_or_else(|_| fragment.to_string())
+}
+
+impl StyleSheet {
+  /// Whether a pseudo-element may need the page or counters of another element.
+  pub fn has_target_counters(&self) -> bool {
+    self.reads_targets(false)
+  }
+
+  pub(crate) fn reads_targets(&self, skip_pages: bool) -> bool {
+    self.rules().iter().any(|rule| {
+      rule.sets(LonghandId::Content)
+        && rule
+          .normal_declarations
+          .iter()
+          .chain(rule.important_declarations.iter())
+          .any(|declaration| match declaration {
+            StyleDeclaration::Content(ContentValue::Items(items)) => has_target(items, skip_pages),
+            StyleDeclaration::Deferred(_) | StyleDeclaration::VarRef(_) => true,
+            _ => false,
+          })
+    })
+  }
+}
+
+fn has_target(items: &[ContentItem], skip_pages: bool) -> bool {
+  items.iter().any(|item| match item {
+    ContentItem::Target(target) => !skip_pages || !target.1.is_page_counter(),
+    ContentItem::Alternative(items) => has_target(items, skip_pages),
+    _ => false,
+  })
+}
+
+/// Page counters at the first fragment of each anchor in the preceding pagination pass.
+#[derive(Default, PartialEq, Eq)]
+pub struct TargetPages {
+  /// The number of pages in the document.
+  pub count: usize,
+  /// One-based page numbers, keyed by decoded element ID.
+  pub anchors: FxHashMap<Box<str>, usize>,
+}
+
+impl TargetPages {
+  /// Resolve a local URL, ignoring missing and external destinations.
+  pub fn page(&self, url: &str) -> Option<usize> {
+    self.anchors.get(fragment(url)?.as_str()).copied()
+  }
+}
+
+pub(crate) fn fragment(url: &str) -> Option<String> {
+  let id = url.trim_ascii().strip_prefix('#')?;
+  (!id.is_empty()).then(|| percent_decode(id))
 }
 
 /// The most bytes one `counters()` writes, a resource limit: nested counters and a long separator
@@ -56,6 +159,10 @@ pub struct CounterFunction {
 }
 
 impl CounterFunction {
+  pub(crate) fn is_page_counter(&self) -> bool {
+    matches!(&*self.name, "page" | "pages")
+  }
+
   /// The text of `values`, the counters in scope from the innermost out, as Blink's
   /// `LayoutCounter::GenerateCounterText` writes them: the outermost first, up to
   /// [`MAX_COUNTERS_TEXT_BYTES`].
@@ -138,17 +245,31 @@ impl ContentItem {
           Self::Attr(attr) => {
             held.owned(&attr.name, |_, _| 0) + held.owned(&attr.fallback, |_, _| 0)
           }
-          Self::Counter(counter) => {
-            held.owned(&counter.name, |_, _| 0)
-              + counter
-                .separator
-                .as_ref()
-                .map_or(0, |separator| held.owned(separator, |_, _| 0))
-              + counter.style.list_bytes(held)
+          Self::Target(target) => {
+            size_of_val(target.as_ref())
+              + match &target.0 {
+                CounterTarget::Url(url) => held.owned(url, |_, _| 0),
+                CounterTarget::Attr(attr) => {
+                  held.owned(&attr.name, |_, _| 0) + held.owned(&attr.fallback, |_, _| 0)
+                }
+              }
+              + target.1.list_bytes(held)
           }
+          Self::Counter(counter) => counter.list_bytes(held),
           Self::Alternative(items) => Self::list_bytes(items, held),
         })
         .sum::<usize>()
+  }
+}
+
+impl CounterFunction {
+  fn list_bytes(&self, held: &mut Holds) -> usize {
+    held.owned(&self.name, |_, _| 0)
+      + self
+        .separator
+        .as_ref()
+        .map_or(0, |separator| held.owned(separator, |_, _| 0))
+      + self.style.list_bytes(held)
   }
 }
 
@@ -242,8 +363,24 @@ impl<'i> FromCss<'i> for ContentItem {
       Token::QuotedString(value) => Ok(ContentItem::Text(value.as_ref().into())),
       Token::Function(name) => match_ignore_ascii_case! { name.as_ref(),
         "attr" => parse_nested_block(input, AttrRef::from_css).map(ContentItem::Attr),
-        "counter" => parse_nested_block(input, |i| CounterFunction::parse(i, false)).map(ContentItem::Counter),
-        "counters" => parse_nested_block(input, |i| CounterFunction::parse(i, true)).map(ContentItem::Counter),
+        "counter" | "counters" | "target-counter" | "target-counters" => {
+          let targeted = name.starts_with(['t', 'T']);
+          let joined = name.ends_with(['s', 'S']);
+          parse_nested_block(input, |i| {
+            let target = if targeted {
+              let target = CounterTarget::parse(i)?;
+              i.expect_comma()?;
+              Some(target)
+            } else {
+              None
+            };
+            let counter = CounterFunction::parse(i, joined)?;
+            Ok(match target {
+              Some(target) => Self::Target(Box::new((target, counter))),
+              None => Self::Counter(counter),
+            })
+          })
+        },
         _ => Err(unexpected_token!(Self, token)),
       },
       other => Err(unexpected_token!(Self, other)),
@@ -255,7 +392,18 @@ impl<'i> FromCss<'i> for ContentItem {
 
 impl<'i> FromCss<'i> for AttrRef {
   fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
+    Self::parse(input, false)
+  }
+
+  const VALID_TOKENS: &'static [&'static str] = &["<ident>"];
+}
+
+impl AttrRef {
+  fn parse<'i>(input: &mut Parser<'i>, url: bool) -> ParseResult<'i, Self> {
     let name: Arc<str> = input.expect_ident()?.as_ref().into();
+    if url {
+      let _ = input.try_parse(|i| i.expect_ident_matching("url"));
+    }
     let fallback: Arc<str> = if input.try_parse(Parser::expect_comma).is_ok() {
       input.expect_string()?.as_ref().into()
     } else {
@@ -263,8 +411,6 @@ impl<'i> FromCss<'i> for AttrRef {
     };
     Ok(Self { name, fallback })
   }
-
-  const VALID_TOKENS: &'static [&'static str] = &["<ident>"];
 }
 
 impl ToCss for ContentValue {
@@ -286,6 +432,7 @@ impl ToCss for ContentItem {
       ContentItem::Image(image) => image.to_css(dest),
       ContentItem::Attr(attr) => attr.to_css(dest),
       ContentItem::Counter(counter) => counter.to_css(dest),
+      ContentItem::Target(target) => target.1.write_function(dest, Some(&target.0)),
       ContentItem::Alternative(items) => {
         dest.write_str("/ ")?;
         items.to_css(dest)
@@ -296,11 +443,31 @@ impl ToCss for ContentItem {
 
 impl ToCss for CounterFunction {
   fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
+    self.write_function(dest, None)
+  }
+}
+
+impl CounterFunction {
+  fn write_function<W: fmt::Write>(
+    &self,
+    dest: &mut W,
+    target: Option<&CounterTarget>,
+  ) -> fmt::Result {
+    if target.is_some() {
+      dest.write_str("target-")?;
+    }
     dest.write_str(if self.separator.is_some() {
       "counters("
     } else {
       "counter("
     })?;
+    if let Some(target) = target {
+      match target {
+        CounterTarget::Url(url) => serialize_string(url, dest)?,
+        CounterTarget::Attr(attr) => attr.to_css(dest)?,
+      }
+      dest.write_str(", ")?;
+    }
     serialize_identifier(&self.name, dest)?;
 
     if let Some(separator) = &self.separator {
@@ -335,7 +502,11 @@ mod tests {
   use std::assert_matches;
 
   use super::*;
-  use crate::style::FromCssStr;
+  use crate::{
+    context::BoxStyle,
+    layout::{node::Node, tree::Boxes},
+    style::FromCssStr,
+  };
 
   fn parse(input: &str) -> ContentValue {
     ContentValue::from_css_str(input).expect("parse")
@@ -441,14 +612,56 @@ mod tests {
   }
 
   #[test]
-  fn unsupported_function_is_rejected() {
-    assert!(ContentValue::from_css_str("target-counter(attr(href), page)").is_err());
-    assert!(ContentValue::from_css_str("\"prefix\" target-counter(attr(href), page)").is_err());
+  fn target_without_a_counter_reads_zero_only_for_a_local_element() {
+    let context = BoxStyle::styled(
+      r##"
+      .ref::before {
+        content: "[" target-counter(url(#a%20b), page) "]"
+          target-counter("#missing", page)
+          target-counter("https://example.org/#a", page)
+          target-counter("#a%20b", chapter, upper-roman);
+      }
+      .dest { counter-reset: chapter 4 }
+    "##,
+    );
+    let root = Node::container([
+      Node::container([]).with_class_name("ref"),
+      Node::container([]).with_class_name("dest").with_id("a b"),
+    ]);
+    let boxes = Boxes::from_node(&context, root);
+    let text: String = boxes
+      .root()
+      .descendants()
+      .filter_map(|node| node.anonymous_text_content.clone())
+      .collect();
+    assert_eq!(text, "[0]IV");
+  }
+
+  #[test]
+  fn target_arguments() {
+    assert_eq!(
+      parse("target-counter(url(#x), page)").to_css_string(),
+      r##"target-counter("#x", page)"##
+    );
+    assert_eq!(
+      parse("target-counter(attr(href url), page)").to_css_string(),
+      "target-counter(attr(href), page)"
+    );
+    for invalid in [
+      "target-counter(page)",
+      "target-counter(#x, page)",
+      "target-counters(attr(href), page)",
+      "target-counter(attr(href), none)",
+    ] {
+      assert!(ContentValue::from_css_str(invalid).is_err());
+    }
   }
 
   #[test]
   fn counter_functions_round_trip() {
     for css in [
+      "target-counter(attr(href), page)",
+      r##"target-counters("#section", section, ".", upper-roman)"##,
       "counter(chapter)",
       "counter(chapter, upper-roman)",
       "counters(item, \".\")",
