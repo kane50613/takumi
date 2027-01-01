@@ -136,7 +136,7 @@ pub(crate) struct DrawTarget<'a> {
 
 /// A collecting animation can retain one full-frame gradient between paints.
 pub(crate) type FrameBackground =
-  Box<dyn FnMut(&mut Canvas, &TileLayer, &BoxBackground<'_>, &BoxStyle) -> bool>;
+  Box<dyn FnMut(&mut Canvas, &TileLayer, &BoxBackground<'_>, &BoxStyle) -> bool + Send>;
 
 pub(crate) fn frame_background() -> FrameBackground {
   let mut saved = None;
