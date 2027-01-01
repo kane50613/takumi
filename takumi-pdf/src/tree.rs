@@ -236,6 +236,14 @@ fn node_in_source_order(node: &Node, index: usize) -> Option<&Node> {
 /// it was in. A box that establishes a containing block of its own keeps its `fixed` descendants,
 /// which stay in the flow and paginate with it.
 fn take_repeating_fixed(boxes: Boxes) -> (Boxes, Vec<(Boxes, BoxStyle)>) {
+  if !boxes
+    .root()
+    .descendants()
+    .any(|node| node.context.style.base_data.position == Position::Fixed)
+  {
+    return (boxes, Vec::new());
+  }
+
   let mut builder = BoxBuilder::default();
   let root = builder.reopen(boxes);
   let mut fixed = Vec::new();
