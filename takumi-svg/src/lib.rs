@@ -71,6 +71,7 @@ impl Rgba {
   pub(crate) const TRANSPARENT: Self = Self([0, 0, 0, 0]);
 
   /// `#rgb` or `#rrggbb` hex; alpha goes in a separate `*-opacity`.
+  #[cfg_attr(target_arch = "wasm32", optimize(speed))]
   pub(crate) fn write_hex(self, out: &mut String) {
     let channels = &self.0[..3];
     let collapsible = channels.iter().all(|c| c >> 4 == c & 0x0f);

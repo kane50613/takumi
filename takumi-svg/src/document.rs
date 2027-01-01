@@ -115,6 +115,7 @@ impl SvgDocument {
     (id, reference)
   }
 
+  #[cfg_attr(target_arch = "wasm32", optimize(speed))]
   fn line_break(&mut self) {
     if self.should_line_break {
       self.out.push('\n');
@@ -126,6 +127,7 @@ impl SvgDocument {
 
   /// Starts a `name` element, whose attributes follow until [`Self::finish_open_tag`] or
   /// [`Self::finish_empty_tag`].
+  #[cfg_attr(target_arch = "wasm32", optimize(speed))]
   pub(crate) fn start_tag(&mut self, name: &'static str) {
     self.line_break();
     self.name = name;
@@ -252,11 +254,13 @@ impl SvgDocument {
     }
   }
 
+  #[cfg_attr(target_arch = "wasm32", optimize(speed))]
   fn push_num(&mut self, value: f32) {
     let mut buf = NumBuf::new();
     self.out.push_str(Num(value).format(&mut buf));
   }
 
+  #[cfg_attr(target_arch = "wasm32", optimize(speed))]
   fn push_nums(&mut self, values: &[f32]) {
     for (i, &value) in values.iter().enumerate() {
       if i > 0 {
@@ -266,6 +270,7 @@ impl SvgDocument {
     }
   }
 
+  #[cfg_attr(target_arch = "wasm32", optimize(speed))]
   pub(crate) fn attr(&mut self, key: &str, value: Value<'_>) {
     self.out.push(' ');
     self.out.push_str(key);
@@ -290,6 +295,7 @@ impl SvgDocument {
     self.out.push('"');
   }
 
+  #[cfg_attr(target_arch = "wasm32", optimize(speed))]
   pub(crate) fn attrs(&mut self, attributes: &[(&str, Value<'_>)]) {
     for &(key, value) in attributes {
       self.attr(key, value);
@@ -723,6 +729,7 @@ impl SvgDocument {
 
   /// Emits and clears a run of interned glyphs as `<use>` references. Fill and
   /// stroke go on a shared `<g>`, or directly on a lone `<use>`.
+  #[cfg_attr(target_arch = "wasm32", optimize(speed))]
   pub(crate) fn flush_glyph_uses(
     &mut self,
     uses: &mut Vec<(u32, f32, f32)>,
@@ -832,6 +839,7 @@ struct ImageDef {
 }
 
 /// Appends `value` to `out` with the five characters XML reserves written as entities.
+#[cfg_attr(target_arch = "wasm32", optimize(speed))]
 fn push_xml_escaped(out: &mut String, value: &str) {
   let mut start = 0;
 

@@ -1,6 +1,6 @@
 [profile.release.package]
 "*".opt-level = "s"
 takumi-core.opt-level = "z"
-takumi-svg.opt-level = "s"
+takumi-svg.opt-level = "z"
 takumi-raster.opt-level = "z"
 siphasher.opt-level = "z"
