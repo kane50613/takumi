@@ -63,21 +63,27 @@ pub(crate) fn draw_color_glyph(
 }
 
 pub(crate) fn should_outline(font: &Font, glyph: GlyphId) -> bool {
+  let info = font.font_info();
+  if !info.can_be_cid_font() {
+    return false;
+  }
   // SVG glyphs are not drawn, yet they keep a font out of the CID path.
-  let has_svg = font
-    .font_ref()
-    .svg()
-    .is_ok_and(|table| table.glyph_data(glyph.to_skrifa()).is_some());
-  let has_colr = font
-    .font_ref()
-    .color_glyphs()
-    .get(glyph.to_skrifa())
-    .is_some();
+  let has_svg = info.has_svg()
+    && font
+      .font_ref()
+      .svg()
+      .is_ok_and(|table| table.glyph_data(glyph.to_skrifa()).is_some());
+  let has_colr = info.has_colr()
+    && font
+      .font_ref()
+      .color_glyphs()
+      .get(glyph.to_skrifa())
+      .is_some();
   #[cfg(feature = "images")]
-  let has_bitmap = bitmap::has_bitmap_data(font, glyph);
+  let has_bitmap = font.has_bitmap_strikes() && bitmap::has_bitmap_data(font, glyph);
   #[cfg(not(feature = "images"))]
   let has_bitmap = false;
-  font.font_info().can_be_cid_font() && !has_svg && !has_colr && !has_bitmap
+  !has_svg && !has_colr && !has_bitmap
 }
 
 /// Draw a color glyph or outline glyph to a surface.

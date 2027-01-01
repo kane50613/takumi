@@ -16,7 +16,7 @@ use crate::{
   },
   layout_unit::BoxStrut,
   sort_key::sort_by_key,
-  style::{Display, Position},
+  style::{Display, Position, TextBoxTrim},
 };
 
 /// A box in a [`BoxBuilder`].
@@ -296,6 +296,7 @@ fn list(drafts: Vec<Draft>, has_background: bool) -> Boxes {
   let mut own_styles = Vec::with_capacity(drafts.len());
   let mut boxes = Boxes {
     query_exhausted: false,
+    has_text_box_trim: false,
     boxes: drafts
       .into_iter()
       .map(|draft| {
@@ -407,27 +408,36 @@ impl Boxes {
         continue;
       }
 
-      let mut resolve = |boxes: &mut Self, id: BoxId, adjust: &dyn Fn(&mut LayoutStyle)| {
-        let index = usize::from(id);
-        let layout_box = &mut boxes.boxes[index];
-        let mut style =
-          layout_box.layout_style_in(own[index].as_deref(), layout_box.context.zoom());
+      let mut resolve =
+        |boxes: &mut Self, id: BoxId, template: BoxId, adjust: &dyn Fn(&mut LayoutStyle)| {
+          let index = usize::from(id);
+          if id != template {
+            boxes.boxes[index].layout_style = boxes.boxes[usize::from(template)].layout_style;
+            percentages[index] = percentages[usize::from(template)];
+            resolved[index] = true;
+            return;
+          }
+          let layout_box = &mut boxes.boxes[index];
+          boxes.has_text_box_trim |=
+            layout_box.context.style.misc3_data.text_box_trim != TextBoxTrim::None;
+          let mut style =
+            layout_box.layout_style_in(own[index].as_deref(), layout_box.context.zoom());
 
-        percentages[index] = Percentages::of(layout_box, &style);
-        adjust(&mut style);
-        layout_box.layout_style = recent.share(&mut boxes.layout_styles, style);
-        resolved[index] = true;
-      };
+          percentages[index] = Percentages::of(layout_box, &style);
+          adjust(&mut style);
+          layout_box.layout_style = recent.share(&mut boxes.layout_styles, style);
+          resolved[index] = true;
+        };
       let id = BoxId::new(index);
 
       if !is_table {
-        resolve(self, id, &|_| {});
+        resolve(self, id, id, &|_| {});
         continue;
       }
 
       let table = TableStructure::of(self.get(id));
 
-      resolve(self, id, &|style| {
+      resolve(self, id, id, &|style| {
         if table.borders.is_collapsed {
           style.border = border(table.borders.table_border());
           style.padding = Rect::all(LayoutLength::Fixed(0.0));
@@ -439,11 +449,11 @@ impl Boxes {
       };
 
       for section in &table.sections {
-        resolve(self, section.node, &part);
+        resolve(self, section.node, section.node, &part);
         for row in &section.rows {
-          resolve(self, row.node, &part);
-          for cell in &row.cells {
-            resolve(self, cell.node, &|style| {
+          resolve(self, row.node, row.template, &part);
+          for cell in row.cells.iter() {
+            resolve(self, row.instance(cell).node, cell.node, &|style| {
               style.border = border(cell.borders);
               style.size = Size::all(LayoutLength::Auto);
               style.min_size = Size::all(LayoutLength::Auto);
@@ -457,9 +467,9 @@ impl Boxes {
         let hide = |style: &mut LayoutStyle| style.display = Display::None;
         let children: Vec<BoxId> = self.get(column).children().map(|child| child.id).collect();
 
-        resolve(self, column, &hide);
+        resolve(self, column, column, &hide);
         for child in children {
-          resolve(self, child, &hide);
+          resolve(self, child, child, &hide);
         }
       }
       self.boxes[index].table = Some(Rc::new(table));

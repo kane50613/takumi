@@ -25,7 +25,7 @@ use crate::{
 #[cfg(feature = "fragmentation")]
 use crate::{
   layout::node::NodeKind,
-  matching::{MatchRoot, match_stylesheets_in_containers},
+  matching::{MatchRoot, match_stylesheets_in_containers, page_root_is_local},
   style::{Display, Style as NodeStyle, StyleDeclarationBlock, rules::page_rule::PageContext},
 };
 
@@ -652,8 +652,10 @@ impl PageContext {
     let stylesheet = parent_context.resources.stylesheet();
 
     (!stylesheet.page_rules.is_empty()).then(|| {
+      let shell = (root_kind == MatchRoot::Element && page_root_is_local(tree, stylesheet))
+        .then(|| tree.without_children_keeping_direction());
       match_stylesheets_in_containers(
-        (tree, root_kind),
+        (shell.as_ref().unwrap_or(tree), root_kind),
         &[stylesheet],
         parent_context.cascade_sizing().viewport,
         parent_context.resources.cache().tailwind(),

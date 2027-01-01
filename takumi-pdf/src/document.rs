@@ -11,7 +11,7 @@ use crate::paint::RasterizedImages;
 use crate::writer::xobject::Form;
 use crate::{
   PageRect,
-  glyph::Uncovered,
+  glyph::{PdfGlyph, Uncovered},
   options::PdfError,
   tags::TagCollector,
   writer::{
@@ -29,6 +29,8 @@ type FontMap = FxHashMap<FontKey, Font>;
 /// What every page of one document shares while it is emitted.
 pub(crate) struct DocumentState {
   fonts: FontMap,
+  last_static_font: Option<(ContentKey, u32, Font)>,
+  pub(crate) glyph_buf: Vec<PdfGlyph>,
   codepoints: FxHashMap<(ContentKey, u32), Codepoints>,
   pub(crate) rects: Option<Vec<PageRect>>,
   /// Present when the document is tagged.
@@ -70,6 +72,8 @@ impl DocumentState {
   ) -> Self {
     Self {
       fonts: FontMap::default(),
+      last_static_font: None,
+      glyph_buf: Vec::new(),
       codepoints: FxHashMap::default(),
       rects: collect_rects.then(Vec::new),
       tags: tagged.then(TagCollector::default),
@@ -91,9 +95,20 @@ impl DocumentState {
   /// A writer font for a run's backing blob, instanced at the run's variation
   /// coordinates, sharing the blob's bytes.
   pub(crate) fn cached_font(&mut self, shaped: &TextFragment<'_>) -> Option<Font> {
+    let font_id = shaped.font_id();
+    let font_index = shaped.font_index;
+
+    if shaped.variations.is_empty()
+      && let Some((last_id, last_index, ref font)) = self.last_static_font
+      && last_id == font_id
+      && last_index == font_index
+    {
+      return Some(font.clone());
+    }
+
     let key = (
-      shaped.font_id(),
-      shaped.font_index,
+      font_id,
+      font_index,
       shaped
         .variations
         .iter()
@@ -109,22 +124,25 @@ impl DocumentState {
           .iter()
           .map(|(axis, value)| (Tag::new(axis), *value))
           .collect();
-        let codepoints = self
-          .codepoints
-          .entry((shaped.font_id(), shaped.font_index))
-          .or_default();
+        let codepoints = self.codepoints.entry((font_id, font_index)).or_default();
         let font = Font::new_variable(
           Data::from(shaped.font_blob().shared_data()),
-          shaped.font_id(),
-          shaped.font_index,
+          font_id,
+          font_index,
           &variations,
           codepoints.clone(),
         )?;
 
         entry.insert(font)
       }
-    };
-    Some(font.clone())
+    }
+    .clone();
+
+    if shaped.variations.is_empty() {
+      self.last_static_font = Some((font_id, font_index, font.clone()));
+    }
+
+    Some(font)
   }
 
   /// The requested rectangles once every page has succeeded.

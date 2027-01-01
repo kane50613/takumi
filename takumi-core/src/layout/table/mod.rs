@@ -23,7 +23,7 @@ pub(crate) use self::{
   grid::TablePartSpace,
   layout::TableLayoutAlgorithm,
   parts::TABLE_CELL_TAGS,
-  slices::{RowSlice, Slice},
+  slices::Slice,
   structure::TableStructure,
 };
 pub use self::{fragment::TableFragment, parts::TableSectionKind};

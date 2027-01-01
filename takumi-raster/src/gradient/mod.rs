@@ -536,7 +536,13 @@ impl Gradient {
       return;
     };
 
-    if runs.len() <= usize::from(self.most_runs_to_fill()) && self.fill_row(runs, x, y, out) {
+    if (runs.len() <= usize::from(self.most_runs_to_fill())
+      || (cfg!(target_arch = "wasm32")
+        && matches!(self.kind, Kind::Linear)
+        && self.spread == SpreadMethod::Pad
+        && runs.len() <= out.len()))
+      && self.fill_row(runs, x, y, out)
+    {
       return;
     }
 

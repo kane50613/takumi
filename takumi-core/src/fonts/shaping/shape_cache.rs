@@ -1,12 +1,13 @@
 //! Blink's [`NGShapeCache`](https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/platform/fonts/shaping/ng_shape_cache.h).
 
 use std::{
-  cell::RefCell,
+  cell::{Cell, RefCell},
   fmt::{self, Debug, Formatter},
   hash::{Hash, Hasher},
   rc::Rc,
 };
 
+use harfrust::Buffer;
 use rustc_hash::{FxHashMap, FxHasher};
 
 use super::shape_result::ShapeResult;
@@ -41,23 +42,29 @@ impl ShapeCacheKey {
 /// The keys that share a digest, with their results.
 type Bucket = Vec<(ShapeCacheKey, Rc<ShapeResult>)>;
 
-/// Blink's `NGShapeCache`: the results of shaping short texts, kept by a fallback list. Blink keeps
+/// Blink's `NGShapeCache`: the results of shaping text, kept by a fallback list. Blink keeps
 /// it on the list's primary font, which a result here would hold back.
 #[derive(Default)]
 pub(crate) struct ShapeCache {
+  /// All fonts of a render reuse one buffer. Each run resets it before filling it.
+  pub(crate) buffer: Rc<RefCell<Buffer>>,
   /// The results by a digest of their key, each bucket searched by equality, as the description
   /// holds floats.
   entries: RefCell<FxHashMap<u64, Bucket>>,
+  bytes: Cell<usize>,
+  /// A long, unique table cell must not displace labels. A digest only decides
+  /// admission. The full key still decides whether a result can be reused.
+  last_long_miss: Cell<Option<u64>>,
 }
 
 impl ShapeCache {
-  /// Blink's `kMaxTextLengthOfEntries`, in UTF-16 code units.
-  const MAX_TEXT_LENGTH_OF_ENTRIES: usize = 30;
-  /// Blink's `kMaxSize`.
-  const MAX_SIZE: usize = 2048;
+  /// Charge a short label for at least one entry and a paragraph for all its text.
+  const SLOT_BYTES: usize = 30;
+  /// The text budget of 2048 short labels.
+  const MAX_BYTES: usize = 2048 * Self::SLOT_BYTES;
 
   /// Blink's `GetOrCreate`: the result of shaping `start..end` of `text` in `description`, or
-  /// `shape`'s, kept when `text` is short and the cache has room.
+  /// `shape`'s, kept when the cache has room.
   pub(crate) fn get_or_create(
     &self,
     text: &str,
@@ -67,8 +74,10 @@ impl ShapeCache {
     description: &FontDescription,
     shape: &dyn Fn() -> ShapeResult,
   ) -> Rc<ShapeResult> {
-    if text.len() > Self::MAX_TEXT_LENGTH_OF_ENTRIES * 3
-      || text.encode_utf16().count() > Self::MAX_TEXT_LENGTH_OF_ENTRIES
+    // Each key includes the surrounding text. Hashing a long paragraph for each
+    // of its subranges would make shaping a mixed-script paragraph quadratic.
+    if text.len() > Self::MAX_BYTES
+      || ((start != 0 || end != text.len()) && text.len() > Self::SLOT_BYTES * 3)
     {
       return Rc::new(shape());
     }
@@ -94,9 +103,15 @@ impl ShapeCache {
 
     let result = Rc::new(shape());
 
+    if text.len() > Self::SLOT_BYTES && self.last_long_miss.replace(Some(digest)) != Some(digest) {
+      return result;
+    }
+
     let mut entries = self.entries.borrow_mut();
 
-    if entries.len() < Self::MAX_SIZE {
+    let used = self.bytes.get() + text.len().max(Self::SLOT_BYTES);
+    if used <= Self::MAX_BYTES {
+      self.bytes.set(used);
       entries.entry(digest).or_default().push((
         ShapeCacheKey {
           text: text.into(),
@@ -129,6 +144,30 @@ mod tests {
 
   use super::*;
   use crate::fonts::{font::Font, shaping::testing::geist};
+
+  #[test]
+  fn whole_paragraphs_share_the_label_budget() {
+    let (_, font) = geist();
+    let cache = ShapeCache::default();
+    let text = "abc".repeat(40);
+    let shape = |end| {
+      cache.get_or_create(
+        &text,
+        0,
+        end,
+        TextDirection::Ltr,
+        &font.description,
+        &|| ShapeResult::new(0..end, TextDirection::Ltr),
+      )
+    };
+    let first = shape(text.len());
+    assert_eq!(cache.bytes.get(), 0);
+    let second = shape(text.len());
+    assert!(!Rc::ptr_eq(&first, &second));
+    assert!(Rc::ptr_eq(&second, &shape(text.len())));
+    assert!(!Rc::ptr_eq(&shape(1), &shape(1)));
+    assert_eq!(cache.bytes.get(), text.len());
+  }
 
   #[test]
   fn fonts_that_differ_in_one_feature_each_keep_a_result() {

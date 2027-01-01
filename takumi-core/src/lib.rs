@@ -35,7 +35,8 @@ pub mod layout;
 /// Gaussian blur of pixels by decimation, as filtra runs it.
 pub mod blur;
 pub mod budget;
-mod bytes;
+#[doc(hidden)]
+pub mod bytes;
 /// The keys a shared cache finds content by.
 pub mod content_key;
 /// Render context threading style, sizing, and resources through layout.

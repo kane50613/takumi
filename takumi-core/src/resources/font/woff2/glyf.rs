@@ -2,12 +2,9 @@
 //! <https://www.w3.org/TR/WOFF2/#glyf_table_format>. Flags and coordinates are encoded the way
 //! Google's decoder encodes them, so a rebuilt `glyf` matches its output byte for byte.
 
-use std::ops::{Deref, DerefMut};
+use crate::bytes::Bytes;
 
-use super::{
-  Cursor,
-  Woff2Error::{self, Malformed, TooLarge},
-};
+use super::Woff2Error::{self, Malformed, TooLarge};
 
 const FLAG_ON_CURVE: u8 = 1 << 0;
 const FLAG_X_SHORT: u8 = 1 << 1;
@@ -59,88 +56,59 @@ impl<'a> GlyfWriter<'a> {
   }
 }
 
-impl Deref for GlyfWriter<'_> {
-  type Target = [u8];
-
-  fn deref(&self) -> &[u8] {
-    &self.buf[..self.len]
-  }
-}
-
-impl DerefMut for GlyfWriter<'_> {
-  fn deref_mut(&mut self) -> &mut [u8] {
-    &mut self.buf[..self.len]
-  }
-}
-
 /// Whether bit `index` of a big-endian bitmap is set.
 fn bit(bitmap: &[u8], index: usize) -> bool {
-  bitmap[index >> 3] & (0x80 >> (index & 7)) != 0
+  bitmap
+    .get(index >> 3)
+    .is_some_and(|byte| byte & (0x80 >> (index & 7)) != 0)
 }
 
 /// The substreams of a transformed `glyf` table.
 pub(super) struct Glyphs<'a> {
   num_glyphs: u16,
   index_format: u16,
-  contour_counts: Cursor<'a>,
-  point_counts: Cursor<'a>,
-  flags: Cursor<'a>,
-  glyphs: Cursor<'a>,
-  composites: Cursor<'a>,
+  contour_counts: Bytes<'a>,
+  point_counts: Bytes<'a>,
+  flags: Bytes<'a>,
+  glyphs: Bytes<'a>,
+  composites: Bytes<'a>,
   bbox_bitmap: &'a [u8],
-  bboxes: Cursor<'a>,
-  instructions: Cursor<'a>,
+  bboxes: Bytes<'a>,
+  instructions: Bytes<'a>,
   overlap_bitmap: Option<&'a [u8]>,
 }
 
 impl<'a> Glyphs<'a> {
   pub(super) fn parse(data: &'a [u8]) -> Result<Self, Woff2Error> {
-    let mut cursor = Cursor { data };
-    let _reserved = cursor.u16()?;
-    let options = cursor.u16()?;
-    let num_glyphs = cursor.u16()?;
-    let index_format = cursor.u16()?;
-    let mut sizes = [0; 7];
-
-    for size in &mut sizes {
-      *size = cursor.u32()? as usize;
-    }
-
-    let [
+    let mut cursor = Bytes::new(data);
+    let _reserved = cursor.u16_be()?;
+    let options = cursor.u16_be()?;
+    let num_glyphs = cursor.u16_be()?;
+    let index_format = cursor.u16_be()?;
+    let mut lengths = cursor.sub(7 * 4)?;
+    let mut next = || cursor.sub(lengths.u32_be()?);
+    let contour_counts = next()?;
+    let point_counts = next()?;
+    let flags = next()?;
+    let glyphs = next()?;
+    let composites = next()?;
+    let mut bboxes = next()?;
+    let instructions = next()?;
+    let bbox_bitmap = bboxes.take(u32::from(num_glyphs).div_ceil(32) * 4)?;
+    let overlap_bitmap = (options & 1 != 0)
+      .then(|| cursor.take(u32::from(num_glyphs).div_ceil(8)))
+      .transpose()?;
+    Ok(Self {
+      num_glyphs,
+      index_format,
       contour_counts,
       point_counts,
       flags,
       glyphs,
       composites,
-      bbox_stream,
-      instructions,
-    ] = sizes.map(|size| cursor.bytes(size));
-    let (bbox_bitmap, bboxes) = bbox_stream?
-      .split_at_checked(usize::from(num_glyphs).div_ceil(32) * 4)
-      .ok_or(Malformed)?;
-    let overlap_bitmap = if options & 1 != 0 {
-      Some(cursor.bytes(usize::from(num_glyphs).div_ceil(8))?)
-    } else {
-      None
-    };
-
-    Ok(Self {
-      num_glyphs,
-      index_format,
-      contour_counts: Cursor {
-        data: contour_counts?,
-      },
-      point_counts: Cursor {
-        data: point_counts?,
-      },
-      flags: Cursor { data: flags? },
-      glyphs: Cursor { data: glyphs? },
-      composites: Cursor { data: composites? },
       bbox_bitmap,
-      bboxes: Cursor { data: bboxes },
-      instructions: Cursor {
-        data: instructions?,
-      },
+      bboxes,
+      instructions,
       overlap_bitmap,
     })
   }
@@ -161,22 +129,21 @@ impl<'a> Glyphs<'a> {
 
     let mut x_mins = vec![0; num_glyphs];
     let mut outline = Outline::default();
-    let mut write_loca = |glyph: usize, offset: usize| -> Result<(), Woff2Error> {
+    let mut offsets = loca.chunks_exact_mut(if long_loca { 4 } else { 2 });
+    let mut write_loca = |offset: usize| -> Result<(), Woff2Error> {
+      let slot = offsets.next().ok_or(Malformed)?;
       if long_loca {
-        loca[glyph * 4..][..4].copy_from_slice(&(offset as u32).to_be_bytes());
+        slot.copy_from_slice(&(offset as u32).to_be_bytes());
       } else {
         let half = u16::try_from(offset / 2).map_err(|_| Malformed)?;
-
-        loca[glyph * 2..][..2].copy_from_slice(&half.to_be_bytes());
+        slot.copy_from_slice(&half.to_be_bytes());
       }
-
       Ok(())
     };
-
     for (glyph, x_min) in x_mins.iter_mut().enumerate() {
-      write_loca(glyph, glyf.len())?;
+      write_loca(glyf.len)?;
 
-      let contours = self.contour_counts.u16()?;
+      let contours = self.contour_counts.u16_be()?;
       let has_bbox = bit(self.bbox_bitmap, glyph);
 
       if contours == 0xFFFF {
@@ -196,22 +163,19 @@ impl<'a> Glyphs<'a> {
       glyf.pad()?;
     }
 
-    write_loca(num_glyphs, glyf.len())?;
+    write_loca(glyf.len)?;
 
-    Ok((x_mins, glyf.len()))
+    Ok((x_mins, glyf.len))
   }
 
   /// Rebuilds a composite glyph, returning its `xMin`.
   fn rebuild_composite(&mut self, glyf: &mut GlyfWriter<'_>) -> Result<i16, Woff2Error> {
-    let mut scan = Cursor {
-      data: self.composites.data,
-    };
-    let mut size = 0;
+    let mut scan = self.composites;
     let mut has_instructions = false;
     let mut flags = COMPOSITE_MORE_COMPONENTS;
 
     while flags & COMPOSITE_MORE_COMPONENTS != 0 {
-      flags = scan.u16()?;
+      flags = scan.u16_be()?;
       has_instructions |= flags & COMPOSITE_HAVE_INSTRUCTIONS != 0;
 
       let mut args = if flags & COMPOSITE_ARGS_ARE_WORDS != 0 {
@@ -228,24 +192,24 @@ impl<'a> Glyphs<'a> {
         args += 8;
       }
 
-      scan.bytes(args)?;
-      size += 2 + args;
+      scan.skip(args)?;
     }
 
-    let bbox = self.bboxes.bytes(8)?;
+    let bbox = self.bboxes.array::<8>()?;
+    let size = (self.composites.len() - scan.len()) as u32;
 
     glyf.extend_from_slice(&(-1i16).to_be_bytes())?;
-    glyf.extend_from_slice(bbox)?;
-    glyf.extend_from_slice(self.composites.bytes(size)?)?;
+    glyf.extend_from_slice(&bbox)?;
+    glyf.extend_from_slice(self.composites.take(size)?)?;
 
     if has_instructions {
       let instruction_len = self.glyphs.u255()?;
 
       glyf.extend_from_slice(&instruction_len.to_be_bytes())?;
-      glyf.extend_from_slice(self.instructions.bytes(usize::from(instruction_len))?)?;
+      glyf.extend_from_slice(self.instructions.take(u32::from(instruction_len))?)?;
     }
 
-    Ok(i16::from_be_bytes([bbox[0], bbox[1]]))
+    Ok(Bytes::new(&bbox).u16_be()? as i16)
   }
 
   /// Rebuilds a simple glyph, returning its `xMin`.
@@ -257,15 +221,16 @@ impl<'a> Glyphs<'a> {
     overlaps: bool,
     outline: &mut Outline,
   ) -> Result<i16, Woff2Error> {
-    let start = glyf.len();
+    let bbox_start = glyf.len + 2;
     let mut points: u32 = 0;
 
     glyf.extend_from_slice(&contours.to_be_bytes())?;
-    glyf.extend_from_slice(if has_bbox {
-      self.bboxes.bytes(8)?
+    let stored = if has_bbox {
+      self.bboxes.array::<8>()?
     } else {
-      &[0; 8]
-    })?;
+      [0; 8]
+    };
+    glyf.extend_from_slice(&stored)?;
 
     for _ in 0..contours {
       points += u32::from(self.point_counts.u255()?);
@@ -278,30 +243,30 @@ impl<'a> Glyphs<'a> {
       glyf.extend_from_slice(&end.to_be_bytes())?;
     }
 
-    let flags = self.flags.bytes(points as usize)?;
-    let triplets_len = flags
-      .iter()
-      .map(|&flag| usize::from(TRIPLETS[usize::from(flag & 0x7F)].len))
-      .sum();
-    let triplets = self.glyphs.bytes(triplets_len)?;
+    let flags = self.flags.take(points)?;
+    let bbox = outline.decode(flags, &mut self.glyphs, overlaps)?;
     let instruction_len = self.glyphs.u255()?;
-
     glyf.extend_from_slice(&instruction_len.to_be_bytes())?;
-    glyf.extend_from_slice(self.instructions.bytes(usize::from(instruction_len))?)?;
-
-    let bbox = outline.decode(flags, triplets, overlaps)?;
+    glyf.extend_from_slice(self.instructions.take(u32::from(instruction_len))?)?;
 
     if !has_bbox {
-      for (index, value) in bbox.into_iter().enumerate() {
-        glyf[start + 2 + 2 * index..][..2].copy_from_slice(&(value as i16).to_be_bytes());
+      let bounds = glyf
+        .buf
+        .get_mut(bbox_start..bbox_start + 8)
+        .ok_or(TooLarge)?;
+      for (slot, value) in bounds.as_chunks_mut::<2>().0.iter_mut().zip(bbox) {
+        *slot = (value as i16).to_be_bytes();
       }
     }
-
     glyf.extend_from_slice(&outline.flags)?;
     glyf.extend_from_slice(&outline.xs)?;
     glyf.extend_from_slice(&outline.ys)?;
 
-    Ok(i16::from_be_bytes([glyf[start + 2], glyf[start + 3]]))
+    Ok(if has_bbox {
+      Bytes::new(&stored).u16_be()? as i16
+    } else {
+      bbox[0] as i16
+    })
   }
 }
 
@@ -355,12 +320,14 @@ const TRIPLETS: [Triplet; 128] = {
   }; 128];
   let mut flag = 0;
 
-  while flag < 128 {
+  let mut slots = table.as_mut_slice();
+  while let Some((slot, rest)) = slots.split_first_mut() {
+    slots = rest;
     let index = flag as i16;
     let x_positive = flag & 1 != 0;
     let y_positive = flag & 2 != 0;
 
-    table[flag] = match flag {
+    *slot = match flag {
       0..10 => Triplet {
         len: 1,
         x_bits: 0,
@@ -436,7 +403,7 @@ impl Outline {
   fn decode(
     &mut self,
     flags: &[u8],
-    mut triplets: &[u8],
+    triplets: &mut Bytes<'_>,
     overlaps: bool,
   ) -> Result<[i32; 4], Woff2Error> {
     let (mut x, mut y) = (0i32, 0i32);
@@ -449,19 +416,10 @@ impl Outline {
     self.ys.clear();
 
     for &raw in flags {
-      let triplet = TRIPLETS[usize::from(raw & 0x7F)];
-      let word = match triplets.first_chunk::<4>() {
-        Some(bytes) => u32::from_be_bytes(*bytes),
-        None => {
-          let mut bytes = [0; 4];
-
-          bytes[..triplets.len()].copy_from_slice(triplets);
-          u32::from_be_bytes(bytes)
-        }
-      };
+      let triplet = *TRIPLETS.get(usize::from(raw & 0x7F)).ok_or(Malformed)?;
+      let word = triplets.peek_be_padded();
+      triplets.skip(u32::from(triplet.len))?;
       let (dx, dy) = triplet.delta(word);
-
-      triplets = &triplets[usize::from(triplet.len)..];
       x = x.checked_add(dx).ok_or(Malformed)?;
       y = y.checked_add(dy).ok_or(Malformed)?;
       bbox = [

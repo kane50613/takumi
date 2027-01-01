@@ -11,7 +11,6 @@ use std::{
 use crate::layout::node::HtmlTag;
 use crate::{
   context::BoxStyle,
-  font_style::SizedFontStyle,
   geometry::Rect,
   layout::{
     floats_utils::Float as LayoutFloat,
@@ -151,7 +150,7 @@ pub struct LayoutBox {
   pub(super) layout_style: u32,
   pub(super) parent: Option<BoxId>,
   /// How many of its parent's children are before it.
-  pub(super) position: u32,
+  pub(in crate::layout) position: u32,
   /// The box after its subtree.
   pub(super) end: u32,
   /// Its range of `Boxes::layout_children`.
@@ -166,6 +165,7 @@ pub struct LayoutBox {
 #[derive(Clone)]
 pub struct Boxes {
   pub(super) query_exhausted: bool,
+  pub(crate) has_text_box_trim: bool,
   pub(super) boxes: Vec<LayoutBox>,
   /// The children each box lays out, in layout order, one range per box.
   pub(super) layout_children: Vec<BoxId>,
@@ -266,6 +266,16 @@ impl<'r> BoxRef<'r> {
     let next = self.subtree().end;
 
     (next < self.parent()?.subtree().end).then(|| self.boxes.get(BoxId::new(next)))
+  }
+
+  /// The child before it of the box holding it.
+  pub(crate) fn previous_sibling(self) -> Option<Self> {
+    let parent = self.parent()?;
+    let before = self.boxes.get(BoxId::new(usize::from(self.id) - 1));
+
+    (before != parent)
+      .then(|| successors(Some(before), |node| node.parent()))?
+      .find(|node| node.parent() == Some(parent))
   }
 
   /// The boxes around it, innermost first.
@@ -409,9 +419,7 @@ impl<'r> BoxRef<'r> {
 
   /// Whether it has inline content of its own to lay out.
   pub(crate) fn has_own_inline_content(self) -> bool {
-    let font_style = SizedFontStyle::from_style(&self.context.style, &self.context);
-
-    OwnContent::of(self).has_inline_content(&font_style)
+    OwnContent::of(self).has_inline_content_for_size(self.context.font_size())
   }
 }
 

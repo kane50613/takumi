@@ -20,7 +20,6 @@ use crate::{
       rows::{CellMeasure, Content, RowBaselineTabulator},
       structure::{CellPart, RowPart},
     },
-    tree::LayoutTree,
   },
   layout_unit::LayoutUnit,
   style::EmptyCells,
@@ -228,7 +227,7 @@ fn measure_section(
     let breaks = |node: BoxId| &frame.tree.layout_style(node).breaks;
 
     let join = |row: &RowPart, value: fn(&BreakStyle) -> BreakBetween| {
-      let cells = row.cells.iter().map(|cell| value(breaks(cell.node)));
+      let cells = row.cells().map(|cell| value(breaks(cell.node)));
 
       cells
         .fold(BreakBetween::Auto, BreakBetween::join)
@@ -272,7 +271,6 @@ pub(super) fn lay_out_row(
   section: usize,
   row: usize,
 ) -> LayoutResult {
-  let row_in_section = row;
   let row_index = data.rows.sections[section].start_row + row;
   let part = &data.structure.sections[section].rows[row];
   let row = &data.rows.rows[row_index];
@@ -323,10 +321,13 @@ pub(super) fn lay_out_row(
 
   #[cfg(feature = "fragmentation")]
   let unbroken = LayoutResult::new(LogicalSize::new(LayoutUnit::ZERO, block_size));
-  let cell_height = block_size;
+
   #[cfg(feature = "fragmentation")]
   let (mut before, mut after) = (BreakBetween::Auto, BreakBetween::Auto);
-  for cell in &placed.cells {
+  for cell in &mut placed.cells {
+    if let CellPlacement::Line(line) = cell {
+      line.layout.size.height = block_size.to_float();
+    }
     if let CellPlacement::Boxes(child) = cell {
       frame.take_in_out_of_flow(child);
     }
@@ -367,13 +368,7 @@ pub(super) fn lay_out_row(
   }
   let mut result = LayoutResult::new(LogicalSize::new(data.inline_size, block_size));
   if frame.places_children() && !placed.cells.is_empty() {
-    result.content = Some(FragmentContent::Row(Rc::new(RowSlice {
-      grid: Rc::clone(data),
-      section,
-      row: row_in_section,
-      height: cell_height,
-      cells: placed.cells,
-    })));
+    result.content = Some(FragmentContent::Row(Rc::new(placed.cells)));
   }
 
   // Blink's `SetBaselines` from the cells as this layout placed them.
@@ -412,8 +407,8 @@ fn place_cells(
         page.fragmentainer_offset + row_block_size <= page.fragmentainer_block_size
       });
   placed.cells.reserve_exact(part.cells.len());
-  for (index, token) in frame.entries(&part.cells, |cell| cell.node) {
-    let cell = &part.cells[index];
+  for (index, token) in frame.entries(&part.cells, |cell| part.instance(cell).node) {
+    let cell = &part.instance(&part.cells[index]);
     let constraint = &rows.cells[row.start_cell_index + index];
     let (rowspan_block_size, is_initial_block_size_indefinite) = rows.cell_block_size(
       constraint,
@@ -472,16 +467,9 @@ fn place_cells(
     )
     .map(LayoutUnit::from_float);
     let location = Point::new(x, LayoutUnit::ZERO) + relative_offset;
-    let (placement, measure) = if let Some((items, measure)) = line {
-      (
-        CellPlacement::Line(CellLine {
-          node: cell.node,
-          index,
-          items,
-          relative_offset,
-        }),
-        measure,
-      )
+    let (placement, measure) = if let Some((mut line, measure)) = line {
+      line.layout.location = location.map(LayoutUnit::to_float);
+      (CellPlacement::Line(line), measure)
     } else {
       let mut space = ConstraintSpace::for_table_cell(
         frame.tree.layout_style(cell.node),
@@ -544,7 +532,7 @@ fn place_line(
   size: LogicalSize,
   row_baseline: Option<LayoutUnit>,
   padding: Rect<LayoutUnit>,
-) -> Option<(Option<Rc<FragmentItems>>, CellMeasure)> {
+) -> Option<(CellLine, CellMeasure)> {
   let node = cell.node;
   let height = size.block_size;
   let (width, measure) = cell.line_measure(frame.tree, size.inline_size, padding)?;
@@ -565,50 +553,27 @@ fn place_line(
   let measured = data.line.get()?;
   let (line_width, line_offset) =
     measured.aligned_offset(block, data.base_direction, style.direction, width)?;
+  let layout = ComputedLayout::new(
+    Point::default(),
+    Size::new(size.inline_size.to_float(), height.to_float()),
+    style.border,
+    padding.map(LayoutUnit::to_float),
+  );
   let items = (frame.space.cache_slot == CacheSlot::Layout && block.has_own_inline_content())
     .then(|| {
-      let layout = ComputedLayout::new(
-        Point::default(),
-        Size::new(size.inline_size.to_float(), height.to_float()),
-        style.border,
-        padding.map(LayoutUnit::to_float),
-      );
       let line = PlacedLine::of_measured(&data, measured, (line_offset, shift, line_width));
       FragmentItems::of_single_line(&data, line, block, layout).map(Rc::new)
     })
     .flatten();
   Some((
-    items,
+    CellLine {
+      node,
+      layout,
+      items,
+    },
     CellMeasure {
       block_size: height,
       first_baseline: measure.first_baseline.map(|baseline| baseline + shift),
     },
   ))
-}
-
-/// A whole line uses the columns and height of its row even when a header repeats.
-pub(crate) struct RowSlice {
-  grid: Rc<Grid>,
-  section: usize,
-  row: usize,
-  height: LayoutUnit,
-  pub(crate) cells: Vec<CellPlacement>,
-}
-impl RowSlice {
-  pub(crate) fn layout(&self, tree: &LayoutTree<'_>, line: &CellLine) -> ComputedLayout {
-    let cell = &self.grid.structure.sections[self.section].rows[self.row].cells[line.index];
-    let (left, width) = self.grid.cell_inline(cell);
-    let style = tree.layout_style(cell.node);
-    ComputedLayout::new(
-      Point::new(
-        (left + line.relative_offset.x).to_float(),
-        line.relative_offset.y.to_float(),
-      ),
-      Size::new(width.to_float(), self.height.to_float()),
-      style.border,
-      style
-        .resolved_padding(Some(self.grid.inline_size))
-        .map(LayoutUnit::to_float),
-    )
-  }
 }

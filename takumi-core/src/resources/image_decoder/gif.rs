@@ -1,10 +1,11 @@
 //! GIF sizing and timelines, composited the way browsers do.
 
+#![cfg_attr(not(test), deny(clippy::indexing_slicing, clippy::string_slice))]
 mod reader;
 
 use std::mem::replace;
 
-use self::reader::{Frame, Lzw, Reader};
+use self::reader::{Frame, Gif, Lzw};
 use super::{
   Canvas, DecodeError, DecodeFailure, DecodeResult, DecodeTarget, DetectedImageFormat, Dispose,
   FrameInfo, FrameStream, ImageLimits, detect_image_format, fit_to_target,
@@ -20,7 +21,7 @@ pub(crate) fn gif_first_frame_size(
   bytes: &[u8],
   limits: ImageLimits,
 ) -> DecodeResult<Option<(u32, u32)>> {
-  let mut reader = Reader::new(bytes, limits)?;
+  let mut reader = Gif::new(bytes, limits)?;
   let Some(frame) = reader.next()? else {
     return Ok(None);
   };
@@ -30,11 +31,11 @@ pub(crate) fn gif_first_frame_size(
 
 #[cfg(feature = "svg")]
 pub(crate) fn gif_dimensions(bytes: &[u8], limits: ImageLimits) -> DecodeResult<(u32, u32)> {
-  Ok(Reader::new(bytes, limits)?.size)
+  Ok(Gif::new(bytes, limits)?.size)
 }
 
 pub(crate) fn gif_frame_infos(bytes: &[u8], limits: ImageLimits) -> DecodeResult<Box<[FrameInfo]>> {
-  let mut reader = Reader::new(bytes, limits)?;
+  let mut reader = Gif::new(bytes, limits)?;
   let mut frames = Vec::new();
   loop {
     match reader.next_info() {
@@ -70,6 +71,10 @@ impl Frame<'_> {
   }
 
   #[optimize(speed)]
+  #[allow(
+    clippy::indexing_slicing,
+    reason = "clipped rows fit the canvas and each byte selects one of 256 colors"
+  )]
   fn draw(&self, pixels: &mut [[u8; 4]], size: (u32, u32), indices: &[u8]) {
     // An index outside the table is opaque black unless it is the transparent index.
     let mut colors = [[0, 0, 0, 255]; 256];
@@ -98,7 +103,7 @@ impl Frame<'_> {
 
 /// The frames of a GIF, whose pixels are opaque or clear and so premultiplied as they are.
 pub(crate) struct GifFrames<'a> {
-  reader: Reader<'a>,
+  reader: Gif<'a>,
   lzw: Lzw,
   is_first: bool,
 }
@@ -106,7 +111,7 @@ pub(crate) struct GifFrames<'a> {
 impl<'a> GifFrames<'a> {
   pub(crate) fn new(bytes: &'a [u8], limits: ImageLimits) -> DecodeResult<Self> {
     Ok(Self {
-      reader: Reader::new(bytes, limits)?,
+      reader: Gif::new(bytes, limits)?,
       lzw: Lzw::default(),
       is_first: true,
     })
@@ -230,7 +235,7 @@ mod tests {
   #[test]
   fn a_frame_past_the_screen_is_decoded_only_to_the_last_shown_pixel() {
     let bytes = assert_matches_reference(4, 4, &[solid(12, (1, 1), [255; 4], Dispose::Keep, 1)]);
-    let mut reader = Reader::new(&bytes, ImageLimits::default()).unwrap();
+    let mut reader = Gif::new(&bytes, ImageLimits::default()).unwrap();
     let frame = reader.next().unwrap().unwrap();
     let mut lzw = Lzw::default();
     let indices = lzw.decode(&frame, reader.size).unwrap();

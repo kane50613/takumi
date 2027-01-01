@@ -1,12 +1,13 @@
 use std::{
   cell::RefCell,
-  collections::{HashMap, HashSet},
+  collections::HashMap,
   hash::{Hash, Hasher},
-  mem::take,
+  mem::{discriminant, take},
   sync::{Arc, LazyLock},
 };
 
-use cssparser::{Parser, StyleSheetParser, ToCss};
+use cssparser::{Parser, StyleSheetParser};
+use precomputed_hash::PrecomputedHash;
 use selectors::parser::{Component, SelectorList};
 
 #[cfg(feature = "font-face")]
@@ -73,13 +74,29 @@ impl PartialEq for Scope {
 
 impl Eq for Scope {}
 
+// The names in the selectors tell the scopes of a stylesheet apart, and `eq` settles the rest.
 impl Hash for Scope {
   fn hash<H: Hasher>(&self, state: &mut H) {
     self.owner.hash(state);
-    for list in [&self.start, &self.end] {
-      list.as_ref().map(ToCss::to_css_string).hash(state);
-    }
     self.parent_id().hash(state);
+    for list in [&self.start, &self.end].into_iter().flatten() {
+      for component in list
+        .slice()
+        .iter()
+        .flat_map(|selector| selector.iter_raw_match_order())
+      {
+        discriminant(component).hash(state);
+        match component {
+          Component::ID(name)
+          | Component::Class(name)
+          | Component::AttributeInNoNamespace { value: name, .. } => {
+            name.precomputed_hash().hash(state)
+          }
+          Component::LocalName(local) => local.name.precomputed_hash().hash(state),
+          _ => {}
+        }
+      }
+    }
   }
 }
 
@@ -432,7 +449,7 @@ impl StyleSheet {
     let mut fragment = StyleSheetFragment::default();
     let mut source_bytes = 0;
 
-    let scopes = RefCell::new(HashSet::new());
+    let scopes = RefCell::new(Xxh3HashSet::default());
     for css in stylesheets {
       source_bytes += css.as_ref().len();
 
@@ -601,6 +618,13 @@ impl StyleSheet {
   }
 }
 
+fn is_root_selector(selectors: &SelectorList<SelectorImpl>) -> bool {
+  matches!(
+    selectors.slice(),
+    [selector] if matches!(selector.iter_raw_match_order().as_slice(), [Component::Root])
+  )
+}
+
 /// `--breakpoint-*` widths from unconditional `:root` rules. Variants gate at
 /// parse time, so only statically-known declarations can re-size them.
 pub(super) fn collect_breakpoints(rules: &[StyleRule]) -> BreakpointOverrides {
@@ -608,7 +632,7 @@ pub(super) fn collect_breakpoints(rules: &[StyleRule]) -> BreakpointOverrides {
   let mut winners = HashMap::<String, usize>::new();
 
   for rule in rules {
-    if !rule.media_queries.is_empty() || rule.selectors.to_css_string() != ":root" {
+    if !rule.media_queries.is_empty() || !is_root_selector(&rule.selectors) {
       continue;
     }
 

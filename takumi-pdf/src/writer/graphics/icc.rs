@@ -1,8 +1,20 @@
 //! ICC profiles.
 
+#![cfg_attr(
+  not(test),
+  deny(
+    clippy::indexing_slicing,
+    clippy::string_slice,
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic
+  )
+)]
+
 use std::hash::{Hash, Hasher};
 
 use pdf_writer::{Filter, Finish, Name, Ref};
+use takumi_core::bytes::Bytes;
 
 use crate::writer::{
   color::ColorSpace,
@@ -23,7 +35,10 @@ pub(crate) struct ICCProfile {
 impl ICCProfile {
   /// The profile `data` holds, `None` when it does not read or is for another number of channels.
   pub(crate) fn new(data: &[u8], space: ColorSpace) -> Option<Self> {
-    let channels = match data.get(16..20)? {
+    let mut header = Bytes::new(data).at(8).ok()?;
+    let [major, minor] = header.array().ok()?;
+    header.skip(6).ok()?;
+    let channels = match header.take(4).ok()? {
       b"GRAY" | b"1CLR" => 1,
       b"CMYK" | b"4CLR" => 4,
       b"XYZ " | b"Lab " | b"Luv " | b"YCbr" | b"Yxy " | b"LMS " | b"RGB " | b"HSV " | b"HLS "
@@ -34,7 +49,7 @@ impl ICCProfile {
     (channels == space.components()).then(|| Self {
       key: cache_key(&data),
       space,
-      version: (data[8], data[9] >> 4),
+      version: (major, minor >> 4),
       deflated: deflate_encode(data),
     })
   }

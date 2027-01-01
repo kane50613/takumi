@@ -146,21 +146,21 @@ impl EncodedFrame {
 
 /// The complete image chunks, including ALPH and RIFF padding, for an ANMF payload.
 fn picture_chunks(buf: &[u8]) -> Option<Range<usize>> {
-  let mut offset = 12;
+  let mut input = takumi_core::bytes::Bytes::new(buf).at(12).ok()?;
   let mut alpha = None;
-  while let Some(header) = buf.get(offset..)?.first_chunk::<8>() {
-    let len = u32::from_le_bytes(header[4..].try_into().ok()?) as usize;
-    let end = (offset + 8).checked_add(len)?.checked_add(len & 1)?;
-    if end > buf.len() {
-      return None;
-    }
-    match &header[..4] {
+  while !input.is_empty() {
+    let offset = buf.len() - input.len();
+    let id = input.take(4).ok()?;
+    let len = input.u32_le().ok()?;
+    input.skip(len).ok()?;
+    input.skip(len & 1).ok()?;
+    let end = buf.len() - input.len();
+    match id {
       b"ALPH" => alpha = Some(offset),
       b"VP8 " => return Some(alpha.unwrap_or(offset)..end),
       b"VP8L" => return Some(offset..end),
       _ => alpha = None,
     }
-    offset = end;
   }
   None
 }

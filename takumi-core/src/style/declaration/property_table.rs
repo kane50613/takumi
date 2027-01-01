@@ -13,7 +13,10 @@ use crate::style::{
   CssWideKeyword, CustomProperties, DeferredDeclaration, Lang, PropertyId, PropertyMask,
   SizingContext, Stamped, Style, TwVarRef,
   cascade::computed_style::{COMPUTED_INITIAL_STYLE, INITIAL_STYLE, share_group},
-  declaration::{property_id::snake_to_css_name, property_value::AnyValue},
+  declaration::{
+    property_id::snake_to_css_name,
+    property_value::{PropertyMut, PropertyRef},
+  },
   properties::*,
   values::*,
 };
@@ -23,6 +26,20 @@ pub(crate) type ParsedDeclarations = SmallVec<[StyleDeclaration; 4]>;
 #[inline(never)]
 fn push_decl(target: &mut ParsedDeclarations, decl: StyleDeclaration) {
   target.push(decl);
+}
+
+#[inline]
+fn clone_value<T: Clone>(value: &T) -> T {
+  if needs_drop::<T>() {
+    clone_owned(value)
+  } else {
+    value.clone()
+  }
+}
+
+#[inline(never)]
+fn clone_owned<T: Clone>(value: &T) -> T {
+  value.clone()
 }
 
 /// Move each layer's fields into the longhand lists in a single pass.
@@ -307,6 +324,7 @@ define_style! {
       rotate: Option<Angle>,
       row_gap: Gap where alias = "grid_row_gap",
       scale: Option<SpacePair<PercentageNumber>>,
+      text_box_trim: TextBoxTrim,
       text_decoration_color: ColorInput,
       text_decoration_inset: TextDecorationInset,
       text_decoration_thickness: TextDecorationThickness,
@@ -377,6 +395,7 @@ define_style! {
       list_style_type: ListStyleType,
       orphans: MinLines,
       tab_size: TabSize,
+      text_box_edge: TextBoxEdge,
       text_fit: TextFit,
       text_indent: TextIndent,
       text_shadow: Option<TextShadows>,
@@ -587,6 +606,7 @@ define_style! {
       WebkitTextStrokeWidth = width,
       WebkitTextStrokeColor = color,
     ],
+    text_box: TextBox => [TextBoxTrim: trim, TextBoxEdge: edge],
     text_decoration: TextDecoration => |value| [
       TextDecorationLine = Some(value.line),
       TextDecorationStyle = value.style,

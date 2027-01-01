@@ -2,10 +2,20 @@
 //! TrueType file at the given location, a font with `CFF` outlines as a bare CID-keyed `CFF`
 //! table. Neither has a `cmap`: a glyph's place in the subset is its CID.
 
+#![cfg_attr(
+  not(test),
+  deny(
+    clippy::indexing_slicing,
+    clippy::string_slice,
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic
+  )
+)]
 mod cff;
 mod outline;
 
-use std::{borrow::Cow, collections::hash_map::Entry};
+use std::{borrow::Cow, collections::hash_map::Entry, num::NonZeroU16};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use skrifa::{
@@ -19,10 +29,15 @@ use skrifa::{
     },
   },
 };
+use takumi_core::bytes::Bytes;
+
+/// Direct table size for low glyph IDs (covers ASCII and Latin without hashing).
+const DIRECT_GIDS: usize = 256;
 
 /// The glyphs a subset keeps, `.notdef` first.
 #[derive(Debug)]
 pub(crate) struct GlyphRemapper {
+  direct: [Option<NonZeroU16>; DIRECT_GIDS],
   new_ids: FxHashMap<u16, u16>,
   old_ids: Vec<u16>,
 }
@@ -30,7 +45,8 @@ pub(crate) struct GlyphRemapper {
 impl GlyphRemapper {
   pub(crate) fn new() -> Self {
     Self {
-      new_ids: FxHashMap::from_iter([(0, 0)]),
+      direct: [None; DIRECT_GIDS],
+      new_ids: FxHashMap::default(),
       old_ids: vec![0],
     }
   }
@@ -39,7 +55,14 @@ impl GlyphRemapper {
     u16::try_from(self.old_ids.len()).unwrap_or(u16::MAX)
   }
 
+  #[inline]
   pub(crate) fn get(&self, old: u16) -> Option<u16> {
+    if old == 0 {
+      return Some(0);
+    }
+    if let Some(&cid) = self.direct.get(usize::from(old)) {
+      return cid.map(NonZeroU16::get);
+    }
     self.new_ids.get(&old).copied()
   }
 
@@ -49,7 +72,11 @@ impl GlyphRemapper {
     }
 
     let new = self.duplicate(old);
-    self.new_ids.insert(old, new);
+    if let Some(slot) = self.direct.get_mut(usize::from(old)) {
+      *slot = NonZeroU16::new(new);
+    } else {
+      self.new_ids.insert(old, new);
+    }
 
     new
   }
@@ -142,7 +169,9 @@ pub(crate) fn subset(
 
   let mut hhea = table(b"hhea")?.to_vec();
   hhea.resize(hhea.len().max(36), 0);
-  hhea[34..36].copy_from_slice(&long_metrics.to_be_bytes());
+  hhea
+    .get_mut(34..36)?
+    .copy_from_slice(&long_metrics.to_be_bytes());
 
   let mut maxp = vec![0, 1, 0, 0];
   maxp.extend(glyphs.num_gids().to_be_bytes());
@@ -191,11 +220,11 @@ impl Outlines<'_> {
     let mut has_repeated = false;
 
     for (new, (_, first)) in glyphs.with_first().enumerate() {
-      let Some((bounds, _)) = self
+      let Some(bounds) = self
         .glyphs
         .get(usize::from(first))
         .filter(|_| new != usize::from(first))
-        .and_then(|glyph| glyph.get(2..)?.split_first_chunk::<8>())
+        .and_then(|glyph| Bytes::new(glyph).at(2).ok()?.take(8).ok())
       else {
         continue;
       };
@@ -207,7 +236,7 @@ impl Outlines<'_> {
       composite.extend(first.to_be_bytes());
       // No offset.
       composite.extend([0, 0]);
-      self.glyphs[new] = composite.into();
+      *self.glyphs.get_mut(new)? = composite.into();
       has_repeated = true;
     }
 
@@ -246,7 +275,11 @@ impl<'a> GlyphSource<'a> {
 
     offset(at)
       .zip(offset(at + 1))
-      .and_then(|(start, end)| self.glyf.offset_data().as_bytes().get(start..end))
+      .and_then(|(start, end)| {
+        Bytes::new(self.glyf.offset_data().as_bytes())
+          .range(start..end)
+          .ok()
+      })
       .unwrap_or_default()
   }
 
@@ -289,10 +322,10 @@ impl<'a> GlyphSource<'a> {
     let mut outlines = Outlines {
       glyphs: Vec::with_capacity(glyphs.old_ids.len()),
       metrics: Vec::with_capacity(glyphs.old_ids.len()),
-      limits: font
-        .table_data(Tag::new(b"maxp"))?
-        .as_bytes()
-        .get(6..)?
+      limits: Bytes::new(font.table_data(Tag::new(b"maxp"))?.as_bytes())
+        .at(6)
+        .ok()?
+        .rest()
         .into(),
     };
 
@@ -369,7 +402,7 @@ fn components(glyph: &[u8]) -> (Vec<usize>, Option<usize>) {
 
 fn remap_components(glyph: &[u8], new_ids: &FxHashMap<u16, u16>) -> Option<Vec<u8>> {
   let (places, end) = components(glyph);
-  let mut remapped = glyph.get(..end?)?.to_vec();
+  let mut remapped = Bytes::new(glyph).range(0..end?).ok()?.to_vec();
 
   for at in places {
     let new = new_ids.get(&read_u16(glyph, at)?)?;
@@ -444,13 +477,19 @@ fn subset_names(name: &[u8]) -> Option<Cow<'_, [u8]>> {
   }
 
   let count = usize::from(read_u16(name, 2)?);
-  let strings = name.get(usize::from(read_u16(name, 4)?)..)?;
+  let strings = Bytes::new(name).at(read_u16(name, 4)?.into()).ok()?;
   let mut budget = Budget::new(strings.len());
   let mut records = Vec::new();
   let mut storage = Vec::new();
   let mut offsets = FxHashMap::default();
 
-  for record in name.get(6..)?.chunks_exact(RECORD_LEN).take(count) {
+  for record in Bytes::new(name)
+    .at(6)
+    .ok()?
+    .rest()
+    .chunks_exact(RECORD_LEN)
+    .take(count)
+  {
     let platform = read_u16(record, 0)?;
     let is_unicode = platform == 0 || platform == 3 && matches!(read_u16(record, 2)?, 0 | 1 | 10);
 
@@ -461,7 +500,8 @@ fn subset_names(name: &[u8]) -> Option<Cow<'_, [u8]>> {
     let start = usize::from(read_u16(record, 10)?);
     // A string that is not there goes without its record.
     let Some(string) = strings
-      .get(start..start + usize::from(read_u16(record, 8)?))
+      .range(start..start + usize::from(read_u16(record, 8)?))
+      .ok()
       .and_then(|string| budget.read(string))
     else {
       continue;
@@ -478,7 +518,7 @@ fn subset_names(name: &[u8]) -> Option<Cow<'_, [u8]>> {
       }
     };
 
-    records.push((&record[..10], offset));
+    records.push((Bytes::new(record).take(10).ok()?, offset));
   }
 
   let mut subset = vec![0, 0];
@@ -504,24 +544,23 @@ fn subset_glyph_names<'a>(post: &'a [u8], glyphs: &GlyphRemapper) -> Option<Cow<
   /// How many names every font shares and leaves out.
   const STANDARD_NAMES: u16 = 258;
 
-  if post.first_chunk()? != &[0, 2, 0, 0] {
+  let mut strings = Bytes::new(post);
+  if strings.u32_be().ok()? != 0x0002_0000 {
     return Some(post.into());
   }
-
-  let count = usize::from(read_u16(post, HEADER_LEN)?);
-  let (indexes, mut strings) = post.get(HEADER_LEN + 2..)?.split_at_checked(2 * count)?;
+  let header = Bytes::new(post).take(HEADER_LEN as u32).ok()?;
+  strings = Bytes::new(post).at(HEADER_LEN as u32).ok()?;
+  let count = strings.u16_be().ok()?;
+  let indexes = strings.list::<2>(count.into()).ok()?;
   let mut names = Vec::new();
-
-  while names.len() < count
-    && let Some((&len, rest)) = strings.split_first()
+  while names.len() < usize::from(count)
+    && let Ok(len) = strings.u8()
     && len != 0
-    && let Some((name, rest)) = rest.split_at_checked(len.into())
+    && let Ok(name) = strings.take(len.into())
   {
     names.push(name);
-    strings = rest;
   }
-
-  let mut subset = post[..HEADER_LEN].to_vec();
+  let mut subset = header.to_vec();
   subset.extend(glyphs.num_gids().to_be_bytes());
 
   let mut storage = Vec::new();
@@ -529,7 +568,10 @@ fn subset_glyph_names<'a>(post: &'a [u8], glyphs: &GlyphRemapper) -> Option<Cow<
 
   for &id in &glyphs.old_ids {
     // The table may name fewer glyphs than there are.
-    let mut index = read_u16(indexes, 2 * usize::from(id)).unwrap_or(0);
+    let mut index = indexes
+      .get(usize::from(id))
+      .and_then(|word| Bytes::new(word).u16_be().ok())
+      .unwrap_or(0);
 
     if let Some(custom) = index.checked_sub(STANDARD_NAMES) {
       let next = STANDARD_NAMES.checked_add(new_indexes.len() as u16)?;
@@ -551,6 +593,10 @@ fn subset_glyph_names<'a>(post: &'a [u8], glyphs: &GlyphRemapper) -> Option<Cow<
   Some(subset.into())
 }
 
+#[allow(
+  clippy::expect_used,
+  reason = "the head checksum slot is reserved when writing the table directory"
+)]
 fn write_font(mut tables: Vec<([u8; 4], Cow<'_, [u8]>)>) -> Vec<u8> {
   tables.sort_unstable_by_key(|&(tag, _)| tag);
 
@@ -590,24 +636,29 @@ fn write_font(mut tables: Vec<([u8; 4], Cow<'_, [u8]>)>) -> Vec<u8> {
   }
 
   let adjustment = 0xB1B0_AFBA_u32.wrapping_sub(checksum(&font));
-  font[checksum_adjustment..checksum_adjustment + 4].copy_from_slice(&adjustment.to_be_bytes());
+  font
+    .get_mut(checksum_adjustment..checksum_adjustment + 4)
+    .expect("reserved checksum slot")
+    .copy_from_slice(&adjustment.to_be_bytes());
 
   font
 }
 
 /// The sum of the big-endian words in `data`, with the last one filled up with zeros.
 fn checksum(data: &[u8]) -> u32 {
-  let (words, rest) = data.as_chunks();
-  let mut last = [0; 4];
-  last[..rest.len()].copy_from_slice(rest);
-
-  words.iter().fold(u32::from_be_bytes(last), |sum, word| {
-    sum.wrapping_add(u32::from_be_bytes(*word))
-  })
+  let mut input = Bytes::new(data);
+  let mut sum = 0u32;
+  while let Ok(word) = input.u32_be() {
+    sum = sum.wrapping_add(word);
+  }
+  for (byte, shift) in input.rest().iter().zip([24, 16, 8]) {
+    sum = sum.wrapping_add(u32::from(*byte) << shift);
+  }
+  sum
 }
 
 fn read_u16(data: &[u8], at: usize) -> Option<u16> {
-  Some(u16::from_be_bytes(*data.get(at..)?.first_chunk()?))
+  Bytes::new(data).at(at.try_into().ok()?).ok()?.u16_be().ok()
 }
 
 #[cfg(test)]

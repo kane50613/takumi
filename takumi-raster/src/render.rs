@@ -22,6 +22,7 @@ use crate::stacking_context::ScenePaint;
 
 use crate::{
   AnimationFrame, Bitmap, Canvas, Error, Result,
+  canvas::{FrameBackground, frame_background},
   layout::{omissions, tree::LayoutResults},
   stacking_context::paint_scene,
 };
@@ -64,22 +65,37 @@ pub fn needs(options: RenderOptions<'_>) -> RenderNeeds {
 
 /// Renders a node to an image.
 pub fn render(options: RenderOptions<'_>) -> Result<Bitmap> {
-  Ok(Sample::render(options)?.image)
+  Ok(FrameRenderer::default().sample(options)?.image)
 }
 
 /// Paints a laid-out scene to an image the size of `scene.size`.
 pub fn render_scene(scene: &Scene) -> Result<Bitmap> {
-  let size = scene.size.map(|length| length.round() as u32);
+  FrameRenderer::default().paint(scene)
+}
 
-  if size.width == 0 || size.height == 0 {
-    return Err(Error::InvalidViewport);
+/// A collecting render can hold one opaque background until its last frame.
+/// Standalone and streaming renders keep only the frame they are painting.
+#[derive(Default)]
+struct FrameRenderer {
+  background: Option<FrameBackground>,
+}
+
+impl FrameRenderer {
+  fn paint(&mut self, scene: &Scene) -> Result<Bitmap> {
+    let size = scene.size.map(|length| length.round() as u32);
+
+    if size.width == 0 || size.height == 0 {
+      return Err(Error::InvalidViewport);
+    }
+
+    let mut canvas = Canvas::try_new(size, scene.boxes.root().context.resources.cache().clone())
+      .ok_or(Error::InvalidViewport)?;
+
+    canvas.background = self.background.take();
+    paint_scene(scene, &mut canvas)?;
+    self.background = canvas.background.take();
+    canvas.into_inner()
   }
-
-  let mut canvas = Canvas::try_new(size, scene.boxes.root().context.resources.cache().clone())
-    .ok_or(Error::InvalidViewport)?;
-
-  paint_scene(scene, &mut canvas)?;
-  canvas.into_inner()
 }
 
 /// Renders a node across at most `max_pages` pages, each the page area `pages` gives it, handing
@@ -223,13 +239,23 @@ impl<'a, 'g> Timeline<'a, 'g> {
 
   /// Renders the scene of `span` at its time.
   pub(crate) fn render(&self, span: FrameSpan) -> (Result<Sample>, Vec<Warning>) {
-    let mut options = self.scenes[span.scene].options.clone();
+    FrameRenderer::default().frame(self, span)
+  }
+}
+
+impl FrameRenderer {
+  fn frame(
+    &mut self,
+    timeline: &Timeline<'_, '_>,
+    span: FrameSpan,
+  ) -> (Result<Sample>, Vec<Warning>) {
+    let mut options = timeline.scenes[span.scene].options.clone();
 
     options.time_ms = span.local_time_ms;
     // Frames render in parallel, so each collects its own and they join in order.
     let warnings = Warnings::default();
     options.warnings = warnings.clone();
-    (Sample::render(options), warnings.take())
+    (self.sample(options), warnings.take())
   }
 }
 
@@ -239,8 +265,8 @@ pub(crate) struct Sample {
   valid_until_ms: u64,
 }
 
-impl Sample {
-  fn render(options: RenderOptions<'_>) -> Result<Self> {
+impl FrameRenderer {
+  fn sample(&mut self, options: RenderOptions<'_>) -> Result<Sample> {
     let viewport = options.viewport;
     let root = options.into_render_tree();
 
@@ -248,12 +274,13 @@ impl Sample {
 
     let scene = Scene::lay_out(root, viewport, true)?;
 
-    Ok(Self {
-      image: render_scene(&scene)?,
+    Ok(Sample {
+      image: self.paint(&scene)?,
       valid_until_ms: scene.boxes.root().context.resources.valid_until_ms(),
     })
   }
-
+}
+impl Sample {
   /// The frame of `span` showing this sample.
   pub(crate) fn into_frame(self, span: FrameSpan) -> AnimationFrame {
     AnimationFrame::new(self.image, span.duration_ms)
@@ -299,9 +326,18 @@ impl HeldSample {
 
 /// The frames of `timeline` in order, painting only where one can differ from the last painted.
 #[cfg_attr(target_arch = "wasm32", optimize(size))]
+#[cfg(any(test, not(feature = "rayon")))]
 pub(crate) fn sequential_frames<'a>(
   timeline: &'a Timeline<'a, '_>,
   warnings: &'a Warnings,
+) -> impl Iterator<Item = Result<AnimationFrame>> + 'a {
+  frames(timeline, warnings, |span, _| timeline.render(span))
+}
+
+fn frames<'a>(
+  timeline: &'a Timeline<'a, '_>,
+  warnings: &'a Warnings,
+  mut paint: impl FnMut(FrameSpan, bool) -> (Result<Sample>, Vec<Warning>) + 'a,
 ) -> impl Iterator<Item = Result<AnimationFrame>> + 'a {
   let mut held = HeldSample::default();
 
@@ -312,7 +348,7 @@ pub(crate) fn sequential_frames<'a>(
       return Some(Ok(frame));
     }
 
-    let (sample, frame) = timeline.render(span);
+    let (sample, frame) = paint(span, index + 1 == timeline.len());
     warnings.replay(&frame);
 
     Some(sample.map(|sample| held.keep(span, sample, timeline.span(index + 1))))
@@ -328,7 +364,18 @@ pub fn render_animation<'g>(
   fps: u32,
   warnings: &Warnings,
 ) -> Result<Vec<AnimationFrame>> {
-  sequential_frames(&Timeline::new(scenes, fps)?, warnings).collect()
+  let timeline = Timeline::new(scenes, fps)?;
+  let mut renderer = FrameRenderer {
+    background: Some(frame_background()),
+  };
+  frames(&timeline, warnings, |span, last| {
+    // Release the spare pixels before allocating the last frame.
+    if last {
+      renderer.background = None;
+    }
+    renderer.frame(&timeline, span)
+  })
+  .collect()
 }
 
 #[cfg(test)]
@@ -425,6 +472,41 @@ mod tests {
     };
 
     assert_eq!([printed(), printed()], [1, 0]);
+  }
+
+  #[test]
+  fn a_frame_reuses_only_the_same_opaque_background() {
+    let fonts = Fonts::default();
+    let scene = |declarations: &str| {
+      let mut scene = make_scene(&fonts, 100);
+      scene.options.node = Node::container([]).with_tag_name("div");
+      let css = format!(
+        "div {{ width: 10px; height: 10px; background: linear-gradient(37deg, red, blue); {declarations} }}"
+      );
+      scene.options.stylesheet = StyleSheet::parse_list_loosy([css]).into();
+      scene
+    };
+    let scenes = [
+      "",
+      "",
+      "background: linear-gradient(37deg, green, white)",
+      "transform: translateX(2px)",
+      "border-radius: 4px",
+      "background: linear-gradient(transparent, blue)",
+      "",
+    ]
+    .map(scene);
+    crate::canvas::BACKGROUND_HITS.set(0);
+    let frames = render_animation(&scenes, 10, &Warnings::empty()).unwrap();
+    assert_eq!(crate::canvas::BACKGROUND_HITS.get(), 1);
+    assert_eq!(frames.len(), scenes.len());
+    assert_ne!(frames[0].image.as_raw(), frames[2].image.as_raw());
+    for (frame, scene) in frames.iter().zip(scenes) {
+      assert_eq!(
+        frame.image.as_raw(),
+        render(scene.options).unwrap().as_raw()
+      );
+    }
   }
 
   #[test]

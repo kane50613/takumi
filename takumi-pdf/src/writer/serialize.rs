@@ -32,13 +32,12 @@ use crate::writer::{
   object_stream::ObjectStream,
   output::Output,
   page::{A4_SIZE, Page},
-  stream::Compressor,
   text::{Font, FontContainer},
   util::cache_key,
 };
 
 pub(super) const COMPACT: Settings = Settings { pretty: false };
-const STR_LEN: usize = 32767;
+pub(crate) const STR_LEN: usize = 32767;
 const NAME_LEN: usize = 127;
 
 /// Settings that should be applied when creating a PDF document.
@@ -98,7 +97,6 @@ enum StructParentElement {
 /// One document owns object numbers, resources and the destination for its bytes.
 pub(crate) struct SerializeContext<'w> {
   pub(crate) output: Output<'w>,
-  pub(super) compressor: Option<Compressor>,
   pub(super) shared: ObjectStream,
   /// The ref of the page tree.
   page_tree_ref: Ref,
@@ -142,7 +140,6 @@ impl<'w> SerializeContext<'w> {
     output.check().map_err(PdfError::Io)?;
     Ok(Self {
       output,
-      compressor: None,
       shared: ObjectStream::default(),
       cached_mappings: FxHashMap::default(),
       ssn_ref: None,
@@ -238,11 +235,18 @@ impl<'w> SerializeContext<'w> {
 
   pub(crate) fn font(&mut self, font: &Font) -> (&mut FontContainer, &mut Ref) {
     let objects = &mut self.global_objects;
-    let number = objects.font_ids.insert(font.id());
-
-    if number == objects.fonts.len() {
-      objects.fonts.push(FontContainer::new(font.clone()));
-    }
+    let id = font.id();
+    let number = match objects.last_font {
+      Some((last_id, number)) if last_id == id => number,
+      _ => {
+        let number = objects.font_ids.insert(id);
+        if number == objects.fonts.len() {
+          objects.fonts.push(FontContainer::new(font.clone()));
+        }
+        objects.last_font = Some((id, number));
+        number
+      }
+    };
     (&mut objects.fonts[number], &mut self.cur_ref)
   }
 
@@ -596,6 +600,7 @@ pub(crate) struct GlobalObjects {
   /// The fonts in the order the document first uses them, each at its number in `font_ids`.
   fonts: Vec<FontContainer>,
   font_ids: Interner<u128>,
+  last_font: Option<(u128, usize)>,
   /// All XYZ destinations used in the document. The reason we need to store them
   /// separately is that we can only serialize them in the very end, once all pages
   /// have been written, so that we know the Ref of the page they belong to.

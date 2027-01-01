@@ -9,7 +9,7 @@ use skrifa::{
   outline::{DrawSettings, OutlinePen},
   prelude::Size,
 };
-use takumi_core::{geometry::Point, resources::glyph::draw_outline};
+use takumi_core::{bytes::Bytes, geometry::Point, resources::glyph::draw_outline};
 
 use super::{Budget, GlyphRemapper, Outlines};
 
@@ -82,7 +82,12 @@ pub(super) fn instance(
     } else {
       let bytes = glyph.to_bytes();
 
-      budget.read(bytes.get(OWN_BYTES..).unwrap_or_default())?;
+      budget.read(
+        Bytes::new(&bytes)
+          .at(OWN_BYTES as u32)
+          .map(Bytes::rest)
+          .unwrap_or_default(),
+      )?;
       bytes.into()
     });
   }
@@ -374,9 +379,19 @@ fn round(coordinate: f64) -> f64 {
 /// Whether the point at `index` lies on the curve halfway between two that do not, before or after
 /// rounding.
 fn is_implied(contour: &[OutlinePoint], index: usize) -> bool {
-  let before = contour[index.checked_sub(1).unwrap_or(contour.len() - 1)];
-  let after = contour[(index + 1) % contour.len()];
-  let OutlinePoint { point, on_curve } = contour[index];
+  let Some(&OutlinePoint { point, on_curve }) = contour.get(index) else {
+    return false;
+  };
+  let Some(before) = index
+    .checked_sub(1)
+    .and_then(|i| contour.get(i))
+    .or_else(|| contour.last())
+  else {
+    return false;
+  };
+  let Some(after) = contour.get(index + 1).or_else(|| contour.first()) else {
+    return false;
+  };
 
   if !on_curve || before.on_curve || after.on_curve {
     return false;

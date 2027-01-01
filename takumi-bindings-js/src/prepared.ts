@@ -444,8 +444,29 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
     ? { sources: images }
     : images;
   const fetchOptions = { fetch, timeout, maxBytes, allowUrl };
+  const provided = sources.length > 0 ? await resolveImageLoaders({ sources, cache }) : [];
+
+  if (!fetchMissing && !listed && !loadFallbacks && !loadFallbackFonts) {
+    signal?.throwIfAborted();
+
+    const state: PreparedState<TSource, TLayout> = openState(
+      source,
+      layout,
+      { fonts },
+      extras,
+      { ...fetchOptions, fetchCache },
+      needs,
+      () => registry.dropUnkept(state.loadedFonts),
+    );
+
+    state.images = provided;
+    state.failedFontFiles.push(...registry.refusedFiles(allowUrl));
+    state.loadedFonts = fonts ? [...fonts] : [];
+
+    return state;
+  }
+
   const total = new DownloadTotal(maxBytes);
-  const provided = await resolveImageLoaders({ sources, cache });
   const state: PreparedState<TSource, TLayout> = openState(
     source,
     layout,
@@ -763,7 +784,7 @@ export async function renderPrepared<
           signal,
         );
       },
-      holdFiles,
+      state.fontFiles.length > 0 ? holdFiles : undefined,
     );
   } finally {
     registry.dropUnkept(state.loadedFonts);

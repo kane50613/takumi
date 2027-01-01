@@ -63,7 +63,7 @@ impl ObjectStream {
 
   fn compress(sc: &mut SerializeContext, data: &[u8]) -> Vec<u8> {
     if data.len() <= Compressor::BATCH {
-      return sc.compressor().complete(data);
+      return sc.compress(data);
     }
     compress_segmented(
       data.len(),

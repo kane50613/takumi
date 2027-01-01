@@ -184,7 +184,7 @@ fn draw_mask_with_cache(
   canvas.paint_mask(
     &mask.alpha,
     mask.placement,
-    crate::canvas::Paint::Solid(color.premultiplied()),
+    crate::canvas::Paint::Glyph(color.premultiplied()),
   );
   mask.placement
 }

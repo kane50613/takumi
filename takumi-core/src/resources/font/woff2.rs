@@ -4,6 +4,17 @@
 //! so the output matches Google's decoder table by table but not byte for byte. Duplicate tags
 //! within a font are rejected, where Google's decoder keeps them.
 
+#![cfg_attr(
+  not(test),
+  deny(
+    clippy::indexing_slicing,
+    clippy::string_slice,
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic
+  )
+)]
+
 mod glyf;
 
 use std::{mem, ops::Range};
@@ -14,6 +25,7 @@ use brotli_decompressor::{
 use thiserror::Error;
 
 use super::sfnt;
+use crate::bytes::{Bytes, Truncated};
 use glyf::{GlyfWriter, Glyphs};
 
 /// The most memory a WOFF2 file's sfnt and transformed tables take.
@@ -56,6 +68,12 @@ use Woff2Error::{Brotli, Malformed, TooLarge};
 
 use crate::parallel::join;
 
+impl From<Truncated> for Woff2Error {
+  fn from(_: Truncated) -> Self {
+    Malformed
+  }
+}
+
 /// A WOFF 2.0 file whose sfnt and transformed tables take at most 100 times its size and 128 MiB.
 pub(crate) struct Woff2<'a> {
   /// The TTC header version, for a collection.
@@ -70,22 +88,22 @@ pub(crate) struct Woff2<'a> {
 
 impl<'a> Woff2<'a> {
   pub(crate) fn parse(data: &'a [u8]) -> Result<Self, Woff2Error> {
-    let mut cursor = Cursor { data };
+    let mut cursor = Bytes::new(data);
 
-    if cursor.bytes(4)? != b"wOF2" {
+    if cursor.take(4)? != b"wOF2" {
       return Err(Malformed);
     }
 
     let flavor = cursor.array()?;
-    let length = cursor.u32()?;
-    let num_tables = cursor.u16()?;
-    let _reserved = cursor.u16()?;
-    let total_sfnt_size = cursor.u32()?;
-    let compressed_len = cursor.u32()? as usize;
-    let _version = cursor.u32()?;
-    let metadata = (cursor.u32()?, cursor.u32()?);
-    let _metadata_original_len = cursor.u32()?;
-    let private_data = (cursor.u32()?, cursor.u32()?);
+    let length = cursor.u32_be()?;
+    let num_tables = cursor.u16_be()?;
+    let _reserved = cursor.u16_be()?;
+    let total_sfnt_size = cursor.u32_be()?;
+    let compressed_len = cursor.u32_be()?;
+    let _version = cursor.u32_be()?;
+    let metadata = (cursor.u32_be()?, cursor.u32_be()?);
+    let _metadata_original_len = cursor.u32_be()?;
+    let private_data = (cursor.u32_be()?, cursor.u32_be()?);
 
     if length as usize != data.len() || num_tables == 0 || total_sfnt_size == 0 {
       return Err(Malformed);
@@ -107,12 +125,11 @@ impl<'a> Woff2<'a> {
         }],
       )
     };
-    let compressed_offset = data.len() - cursor.data.len();
-    let compressed = cursor.bytes(compressed_len)?;
+    let compressed = cursor.take(compressed_len)?;
 
     check_blocks(
-      data.len(),
-      compressed_offset + compressed_len,
+      Bytes::new(data),
+      data.len() - cursor.len(),
       [metadata, private_data],
     )?;
 
@@ -146,18 +163,16 @@ impl<'a> Woff2<'a> {
     Ok(woff2)
   }
 
-  pub(crate) fn into_sfnt(self) -> Result<Vec<u8>, Woff2Error> {
-    let mut layout = self.layout(self.glyph_tables()?);
+  pub(crate) fn into_sfnt(mut self) -> Result<Vec<u8>, Woff2Error> {
+    let mut layout = self.layout()?;
     let mut sfnt = vec![0; layout.total_len()?];
     let mut transformed = vec![Vec::new(); self.tables.len()];
 
     // Every `glyf` rebuilds while the tables after the last one decompress.
     let split = layout
       .pairs
-      .iter()
-      .map(|pair| pair.glyf + 1)
-      .max()
-      .unwrap_or(self.tables.len());
+      .last()
+      .map_or(self.tables.len(), |pair| pair.glyf + 1);
     let rebuilt = {
       let mut stream = Stream::new(self.compressed);
       let (fixed, rebuilt_tables) = sfnt.split_at_mut(layout.fixed_end);
@@ -166,7 +181,7 @@ impl<'a> Woff2<'a> {
         &mut stream,
         0..split,
         fixed,
-        &layout.offsets,
+        &layout.entries,
         &mut transformed,
       )?;
 
@@ -178,7 +193,7 @@ impl<'a> Woff2<'a> {
             &mut stream,
             split..self.tables.len(),
             fixed,
-            &layout.offsets,
+            &layout.entries,
             after,
           )?;
           stream.finish()
@@ -188,64 +203,58 @@ impl<'a> Woff2<'a> {
       rest?;
       rebuilt
     };
-    let rebuilt = match rebuilt {
-      Err(TooLarge) => loop {
-        // A rebuilt `glyf` outgrew its original length, so rebuild them all with more room.
-        for capacity in &mut layout.capacities {
-          *capacity = (*capacity * 2).max(1024);
-        }
-
-        let len = layout.total_len()?;
-
-        sfnt.reserve_exact(len - sfnt.len());
-        sfnt.resize(len, 0);
-
-        match layout.rebuild_glyph_tables(&transformed, &mut sfnt[layout.fixed_end..]) {
-          Err(TooLarge) => {}
-          rebuilt => break rebuilt?,
-        }
-      },
-      rebuilt => rebuilt?,
-    };
-    let x_mins = layout.close_gaps(&mut sfnt, rebuilt);
+    // Retry a glyf that outgrew its original length with more room.
+    let mut rebuilt = rebuilt;
+    while matches!(rebuilt, Err(TooLarge)) {
+      for pair in &mut layout.pairs {
+        pair.capacity = (pair.capacity * 2).max(1024);
+      }
+      let len = layout.total_len()?;
+      sfnt.reserve_exact(len - sfnt.len());
+      sfnt.resize(len, 0);
+      rebuilt = layout.rebuild_glyph_tables(
+        &transformed,
+        sfnt.get_mut(layout.fixed_end..).ok_or(Malformed)?,
+      );
+    }
+    let x_mins = layout.close_gaps(&mut sfnt, rebuilt?)?;
 
     let mut rebuilt_hmtx = vec![false; self.tables.len()];
 
     for font in &self.fonts {
       let Some(hmtx) = font
         .find(&self.tables, b"hmtx")
-        .filter(|&hmtx| self.tables[hmtx].transformed)
+        .filter(|&index| self.tables.get(index).is_some_and(|t| t.transformed))
       else {
         continue;
       };
 
-      if mem::replace(&mut rebuilt_hmtx[hmtx], true) {
+      if mem::replace(rebuilt_hmtx.get_mut(hmtx).ok_or(Malformed)?, true) {
         continue;
       }
 
       let hhea = font.find(&self.tables, b"hhea").ok_or(Malformed)?;
       let glyf = font.find(&self.tables, b"glyf").ok_or(Malformed)?;
-      let num_h_metrics = u16::from_be_bytes([
-        sfnt[layout.offsets[hhea] + 34],
-        sfnt[layout.offsets[hhea] + 35],
-      ]);
-
+      let hhea = sfnt.get(layout.range(hhea)?).ok_or(Malformed)?;
       rebuild_hmtx(
-        &transformed[hmtx],
-        num_h_metrics,
-        &x_mins[glyf],
-        &mut sfnt[layout.offsets[hmtx]..][..layout.lengths[hmtx]],
+        transformed.get(hmtx).ok_or(Malformed)?,
+        Bytes::new(hhea).at(34)?.u16_be()?,
+        x_mins.get(glyf).ok_or(Malformed)?,
+        sfnt.get_mut(layout.range(hmtx)?).ok_or(Malformed)?,
       )?;
     }
 
-    // A transformed `hmtx` no font uses has no `glyf` to rebuild it from.
-    if (0..self.tables.len()).any(|index| {
-      self.tables[index].transformed && &self.tables[index].tag == b"hmtx" && !rebuilt_hmtx[index]
-    }) {
+    // A transformed hmtx no font uses has no glyf to rebuild it from.
+    if self
+      .tables
+      .iter()
+      .zip(rebuilt_hmtx)
+      .any(|(table, rebuilt)| table.transformed && &table.tag == b"hmtx" && !rebuilt)
+    {
       return Err(Malformed);
     }
 
-    self.write_directories(&mut sfnt, &layout);
+    self.write_directories(&mut sfnt, &mut layout)?;
 
     // Closing the gaps after a regrown `glyf` can leave the sfnt far smaller than its allocation.
     if sfnt.capacity() > sfnt.len() + sfnt.len() / 16 {
@@ -255,64 +264,76 @@ impl<'a> Woff2<'a> {
     Ok(sfnt)
   }
 
-  /// Checks each font's tables, and returns every transformed `glyf` with its `loca`, in stream
-  /// order.
-  fn glyph_tables(&self) -> Result<Vec<GlyphTables>, Woff2Error> {
-    let mut pairs: Vec<GlyphTables> = Vec::new();
-    // The `loca` of each paired `glyf`, and the `glyf` of each paired `loca`.
-    let mut partners: Vec<Option<usize>> = vec![None; self.tables.len()];
-
-    // Shorter `head` and `hhea` tables lack the fields this decoder writes and reads.
-    let too_short = |table: &Table| match &table.tag {
-      b"head" => table.original_len < 12,
-      b"hhea" => table.original_len < 36,
-      _ => false,
-    };
-
-    if self.tables.iter().any(too_short) {
-      return Err(Malformed);
-    }
-
-    for font in &self.fonts {
-      let mut tags: Vec<[u8; 4]> = font.indices().map(|index| self.tables[index].tag).collect();
-
-      tags.sort_unstable();
-
-      if tags.windows(2).any(|pair| pair[0] == pair[1]) {
+  /// Checks the directory once and sorts each font's entries in sfnt order.
+  fn layout(&mut self) -> Result<Layout, Woff2Error> {
+    let tables = &self.tables;
+    let mut entries = Vec::with_capacity(tables.len());
+    for table in tables {
+      if (&table.tag == b"head" && table.original_len < 12)
+        || (&table.tag == b"hhea" && table.original_len < 36)
+      {
         return Err(Malformed);
       }
+      entries.push(Entry {
+        tag: table.tag,
+        offset: 0,
+        len: table.sfnt_len() as usize,
+        checksum: 0,
+        partner: None,
+      });
+    }
 
-      let (glyf, loca) = match (
-        font.find(&self.tables, b"glyf"),
-        font.find(&self.tables, b"loca"),
-      ) {
-        (Some(glyf), Some(loca)) => (glyf, loca),
+    let mut pairs = Vec::new();
+    for font in &mut self.fonts {
+      let tag = |&i: &u16| tables.get(usize::from(i)).map(|t| t.tag);
+      font.tables.sort_unstable_by_key(tag);
+      if font.tables.array_windows().any(|[a, b]| tag(a) == tag(b)) {
+        return Err(Malformed);
+      }
+      let (glyf, loca) = match (font.find(tables, b"glyf"), font.find(tables, b"loca")) {
+        (Some(g), Some(l)) => (g, l),
         (None, None) => continue,
         _ => return Err(Malformed),
       };
-
-      if self.tables[glyf].transformed != self.tables[loca].transformed {
+      let transformed = tables.get(glyf).ok_or(Malformed)?.transformed;
+      if transformed != tables.get(loca).ok_or(Malformed)?.transformed {
         return Err(Malformed);
       }
-
-      if !self.tables[glyf].transformed {
+      if !transformed {
         continue;
       }
-
-      match (partners[glyf], partners[loca]) {
+      let [g, l] = entries
+        .get_disjoint_mut([glyf, loca])
+        .map_err(|_| Malformed)?;
+      match (g.partner, l.partner) {
         (None, None) => {
-          partners[glyf] = Some(loca);
-          partners[loca] = Some(glyf);
-          pairs.push(GlyphTables { glyf, loca });
+          g.partner = Some(loca);
+          l.partner = Some(glyf);
+          pairs.push(GlyphTables {
+            glyf,
+            loca,
+            loca_len: l.len,
+            capacity: g.len.next_multiple_of(4),
+          });
         }
-        (Some(paired_loca), Some(paired_glyf)) if paired_loca == loca && paired_glyf == glyf => {}
+        (Some(a), Some(b)) if a == loca && b == glyf => {}
         _ => return Err(Malformed),
       }
     }
-
     pairs.sort_unstable_by_key(|pair| pair.glyf);
-
-    Ok(pairs)
+    let mut fixed: Vec<_> = entries.iter_mut().filter(|e| e.partner.is_none()).collect();
+    fixed.sort_unstable_by_key(|e| e.tag);
+    let mut end = self.headers_len() as usize;
+    for entry in fixed {
+      entry.offset = end;
+      end += entry.len.next_multiple_of(4);
+    }
+    Ok(Layout {
+      entries,
+      fixed_end: end,
+      pairs,
+      max_len: self.max_sfnt_len,
+    })
   }
 
   /// The length of the TTC header, if any.
@@ -334,49 +355,6 @@ impl<'a> Woff2<'a> {
         .sum::<u64>()
   }
 
-  /// Places each table that keeps its original length after the headers, in tag order, then
-  /// sets aside each rebuilt `loca` and `glyf`, `glyf` with room for its original length.
-  fn layout(&self, pairs: Vec<GlyphTables>) -> Layout {
-    let mut rebuilt = vec![false; self.tables.len()];
-
-    for pair in &pairs {
-      rebuilt[pair.glyf] = true;
-      rebuilt[pair.loca] = true;
-    }
-
-    let mut offsets = vec![0; self.tables.len()];
-    let lengths: Vec<usize> = self
-      .tables
-      .iter()
-      .map(|table| table.sfnt_len() as usize)
-      .collect();
-    let mut order: Vec<usize> = (0..self.tables.len())
-      .filter(|&index| !rebuilt[index])
-      .collect();
-    let mut end = self.headers_len() as usize;
-
-    order.sort_unstable_by_key(|&index| self.tables[index].tag);
-
-    for index in order {
-      offsets[index] = end;
-      end += lengths[index].next_multiple_of(4);
-    }
-
-    let capacities = pairs
-      .iter()
-      .map(|pair| lengths[pair.glyf].next_multiple_of(4))
-      .collect();
-
-    Layout {
-      offsets,
-      lengths,
-      fixed_end: end,
-      pairs,
-      capacities,
-      max_len: self.max_sfnt_len,
-    }
-  }
-
   /// Decompresses the tables in `range`, in stream order, into their places in `fixed`, or into
   /// `transformed`, which starts at `range.start`, for transformed tables.
   fn decode_tables(
@@ -384,134 +362,80 @@ impl<'a> Woff2<'a> {
     stream: &mut Stream<'_>,
     range: Range<usize>,
     fixed: &mut [u8],
-    offsets: &[usize],
+    entries: &[Entry],
     transformed: &mut [Vec<u8>],
   ) -> Result<(), Woff2Error> {
-    let first = range.start;
-
-    for index in range {
-      let table = &self.tables[index];
-      let len = table.stream_len as usize;
-
+    let tables = self.tables.get(range.clone()).ok_or(Malformed)?;
+    let entries = entries.get(range).ok_or(Malformed)?;
+    for ((table, entry), buffer) in tables.iter().zip(entries).zip(transformed) {
       if table.transformed {
-        let buffer = &mut transformed[index - first];
-
-        *buffer = vec![0; len];
+        *buffer = vec![0; table.stream_len as usize];
         stream.fill(buffer)?;
       } else {
-        stream.fill(&mut fixed[offsets[index]..][..len])?;
+        stream.fill(fixed.get_mut(entry.range()).ok_or(Malformed)?)?;
       }
     }
-
     Ok(())
   }
 
   /// Writes the TTC header for a collection, each font's table directory, and each `head`'s
   /// checksum adjustment.
-  fn write_directories(&self, sfnt: &mut [u8], layout: &Layout) {
-    let Layout {
-      offsets, lengths, ..
-    } = layout;
+  fn write_directories(&self, sfnt: &mut [u8], layout: &mut Layout) -> Result<(), Woff2Error> {
     let header_len = self.collection_header_len();
-    let mut directory = header_len;
-
+    let (header, _) = sfnt.split_at_mut_checked(header_len).ok_or(Malformed)?;
     if let Some(version) = self.collection {
-      sfnt[0..4].copy_from_slice(b"ttcf");
-      sfnt[4..8].copy_from_slice(&version.to_be_bytes());
-      sfnt[8..12].copy_from_slice(&(self.fonts.len() as u32).to_be_bytes());
-
-      for (index, font) in self.fonts.iter().enumerate() {
-        sfnt[12 + 4 * index..][..4].copy_from_slice(&(directory as u32).to_be_bytes());
+      let mut words = header.as_chunks_mut::<4>().0.iter_mut();
+      for word in [
+        *b"ttcf",
+        version.to_be_bytes(),
+        (self.fonts.len() as u32).to_be_bytes(),
+      ] {
+        *words.next().ok_or(Malformed)? = word;
+      }
+      let mut directory = header_len;
+      for (slot, font) in words.zip(&self.fonts) {
+        *slot = (directory as u32).to_be_bytes();
         directory += sfnt::directory_len(font.tables.len());
       }
     }
-
-    for head in (0..self.tables.len()).filter(|&index| &self.tables[index].tag == b"head") {
-      sfnt[offsets[head] + 8..offsets[head] + 12].fill(0);
-    }
-
-    let checksums: Vec<u32> = (0..self.tables.len())
-      .map(|index| checksum(&sfnt[offsets[index]..][..lengths[index]]))
-      .collect();
-    let header_checksum = checksum(&sfnt[..header_len]);
-    let mut start = header_len;
-
-    for font in &self.fonts {
-      let mut order: Vec<usize> = font.indices().collect();
-
-      order.sort_unstable_by_key(|&index| self.tables[index].tag);
-
-      let end =
-        start + self.write_directory(&mut sfnt[start..], font.flavor, &order, layout, &checksums);
-      let font_checksum = order.iter().fold(
-        header_checksum.wrapping_add(checksum(&sfnt[start..end])),
-        |sum, &index| sum.wrapping_add(checksums[index]),
-      );
-
-      if let Some(head) = font.find(&self.tables, b"head") {
-        sfnt[offsets[head] + 8..offsets[head] + 12]
-          .copy_from_slice(&CHECKSUM_MAGIC.wrapping_sub(font_checksum).to_be_bytes());
+    let header_checksum = checksum(header);
+    for entry in &mut layout.entries {
+      let data = sfnt.get_mut(entry.range()).ok_or(Malformed)?;
+      if &entry.tag == b"head" {
+        data.get_mut(8..12).ok_or(Malformed)?.fill(0);
       }
-
+      entry.checksum = checksum(data);
+    }
+    let mut start = header_len;
+    for font in &self.fonts {
+      let count = font.tables.len();
+      let end = start + sfnt::directory_len(count);
+      let directory = sfnt.get_mut(start..end).ok_or(Malformed)?;
+      let records = sfnt::directory(directory, font.flavor, count)?;
+      let mut sum = header_checksum;
+      let mut head = None;
+      for (record, index) in records.iter_mut().zip(font.indices()) {
+        let entry = layout.entries.get(index).ok_or(Malformed)?;
+        sfnt::record(record, entry.tag, entry.checksum, entry.offset, entry.len);
+        sum = sum.wrapping_add(entry.checksum);
+        if &entry.tag == b"head" {
+          head = Some(entry.offset);
+        }
+      }
+      sum = sum.wrapping_add(checksum(directory));
+      if let Some(offset) = head {
+        sfnt
+          .get_mut(offset + 8..offset + 12)
+          .ok_or(Malformed)?
+          .copy_from_slice(&CHECKSUM_MAGIC.wrapping_sub(sum).to_be_bytes());
+      }
       start = end;
     }
-  }
-
-  /// Writes one font's table directory at the start of `out`, returning its length.
-  fn write_directory(
-    &self,
-    out: &mut [u8],
-    flavor: [u8; 4],
-    order: &[usize],
-    layout: &Layout,
-    checksums: &[u32],
-  ) -> usize {
-    let records = sfnt::directory(out, flavor, order.len());
-    for (record, &index) in records.iter_mut().zip(order) {
-      sfnt::record(
-        record,
-        self.tables[index].tag,
-        checksums[index],
-        layout.offsets[index],
-        layout.lengths[index],
-      );
-    }
-    sfnt::directory_len(order.len())
+    Ok(())
   }
 }
 
-/// Big-endian reads that advance through a byte slice.
-struct Cursor<'a> {
-  data: &'a [u8],
-}
-
-impl<'a> Cursor<'a> {
-  fn bytes(&mut self, len: usize) -> Result<&'a [u8], Woff2Error> {
-    let (head, rest) = self.data.split_at_checked(len).ok_or(Malformed)?;
-
-    self.data = rest;
-    Ok(head)
-  }
-
-  fn array<const N: usize>(&mut self) -> Result<[u8; N], Woff2Error> {
-    let (head, rest) = self.data.split_first_chunk::<N>().ok_or(Malformed)?;
-
-    self.data = rest;
-    Ok(*head)
-  }
-
-  fn u8(&mut self) -> Result<u8, Woff2Error> {
-    self.array().map(|[byte]| byte)
-  }
-
-  fn u16(&mut self) -> Result<u16, Woff2Error> {
-    self.array().map(u16::from_be_bytes)
-  }
-
-  fn u32(&mut self) -> Result<u32, Woff2Error> {
-    self.array().map(u32::from_be_bytes)
-  }
-
+impl Bytes<'_> {
   /// WOFF2's `UIntBase128`.
   fn base128(&mut self) -> Result<u32, Woff2Error> {
     let mut value: u32 = 0;
@@ -536,7 +460,7 @@ impl<'a> Cursor<'a> {
   /// WOFF2's `255UInt16`.
   fn u255(&mut self) -> Result<u16, Woff2Error> {
     match self.u8()? {
-      253 => self.u16(),
+      253 => Ok(self.u16_be()?),
       254 => Ok(u16::from(self.u8()?) + 506),
       255 => Ok(u16::from(self.u8()?) + 253),
       code => Ok(u16::from(code)),
@@ -554,7 +478,7 @@ struct Table {
 }
 
 impl Table {
-  fn parse(cursor: &mut Cursor<'_>) -> Result<Self, Woff2Error> {
+  fn parse(cursor: &mut Bytes<'_>) -> Result<Self, Woff2Error> {
     let flags = cursor.u8()?;
     let tag = match KNOWN_TAGS.get(usize::from(flags & 0x3F)) {
       Some(tag) => *tag,
@@ -619,7 +543,9 @@ impl Font {
   }
 
   fn find(&self, tables: &[Table], tag: &[u8; 4]) -> Option<usize> {
-    self.indices().find(|&index| &tables[index].tag == tag)
+    self
+      .indices()
+      .find(|&i| tables.get(i).is_some_and(|t| &t.tag == tag))
   }
 }
 
@@ -628,40 +554,43 @@ impl Font {
 struct GlyphTables {
   glyf: usize,
   loca: usize,
+  loca_len: usize,
+  capacity: usize,
 }
 
-/// The place of each table in the sfnt, by table directory index.
+struct Entry {
+  tag: [u8; 4],
+  offset: usize,
+  len: usize,
+  checksum: u32,
+  partner: Option<usize>,
+}
+
+impl Entry {
+  fn range(&self) -> Range<usize> {
+    self.offset..self.offset + self.len
+  }
+}
+
 struct Layout {
-  offsets: Vec<usize>,
-  lengths: Vec<usize>,
-  /// Where the tables that keep their original length end and rebuilt `glyf` and `loca` start.
+  entries: Vec<Entry>,
   fixed_end: usize,
-  /// Every transformed `glyf` with its `loca`, in stream order.
   pairs: Vec<GlyphTables>,
-  /// The room set aside for each rebuilt `glyf`.
-  capacities: Vec<usize>,
   max_len: usize,
 }
 
 impl Layout {
-  /// The room a rebuilt `loca` takes, padded to four bytes.
-  fn loca_room(&self, pair: &GlyphTables) -> usize {
-    self.lengths[pair.loca].next_multiple_of(4)
+  fn range(&self, index: usize) -> Result<Range<usize>, Woff2Error> {
+    self.entries.get(index).map(Entry::range).ok_or(Malformed)
   }
 
   fn total_len(&self) -> Result<usize, Woff2Error> {
-    let rebuilt: usize = self
-      .pairs
-      .iter()
-      .zip(&self.capacities)
-      .map(|(pair, capacity)| self.loca_room(pair) + capacity)
-      .sum();
-    let len = self.fixed_end + rebuilt;
-
+    let len = self.pairs.iter().fold(self.fixed_end, |sum, pair| {
+      sum + pair.loca_len.next_multiple_of(4) + pair.capacity
+    });
     if len > self.max_len {
       return Err(TooLarge);
     }
-
     Ok(len)
   }
 
@@ -675,52 +604,55 @@ impl Layout {
     self
       .pairs
       .iter()
-      .zip(&self.capacities)
-      .map(|(pair, capacity)| {
-        let loca_room = self.loca_room(pair);
-        let (region, rest) = mem::take(&mut out).split_at_mut(loca_room + capacity);
-        let (loca, glyf) = region.split_at_mut(loca_room);
-        let (loca, padding) = loca.split_at_mut(self.lengths[pair.loca]);
-
+      .map(|pair| {
+        let room = pair.loca_len.next_multiple_of(4);
+        let (region, rest) = mem::take(&mut out)
+          .split_at_mut_checked(room + pair.capacity)
+          .ok_or(TooLarge)?;
+        let (loca, glyf) = region.split_at_mut(room);
+        let (loca, padding) = loca.split_at_mut(pair.loca_len);
         out = rest;
         padding.fill(0);
-        Glyphs::parse(&transformed[pair.glyf])?.rebuild(GlyfWriter::new(glyf), loca)
+        Glyphs::parse(transformed.get(pair.glyf).ok_or(Malformed)?)?
+          .rebuild(GlyfWriter::new(glyf), loca)
       })
       .collect()
   }
 
-  /// Moves each rebuilt `loca` and `glyf` up against the one before, records their places, and
-  /// returns each `glyf`'s `xMin`s by table directory index.
-  fn close_gaps(&mut self, sfnt: &mut Vec<u8>, rebuilt: Vec<(Vec<i16>, usize)>) -> Vec<Vec<i16>> {
-    let mut x_mins = vec![Vec::new(); self.offsets.len()];
+  /// Removes the unused room after each glyph table and records its final position.
+  fn close_gaps(
+    &mut self,
+    sfnt: &mut Vec<u8>,
+    rebuilt: Vec<(Vec<i16>, usize)>,
+  ) -> Result<Vec<Vec<i16>>, Woff2Error> {
+    let mut x_mins = vec![Vec::new(); self.entries.len()];
     let mut region = self.fixed_end;
     let mut end = self.fixed_end;
-
-    for ((&pair, &capacity), (glyph_x_mins, glyf_len)) in
-      self.pairs.iter().zip(&self.capacities).zip(rebuilt)
-    {
-      let loca_room = self.loca_room(&pair);
-
-      sfnt.copy_within(region..region + loca_room + glyf_len, end);
-      self.offsets[pair.loca] = end;
-      self.offsets[pair.glyf] = end + loca_room;
-      self.lengths[pair.glyf] = glyf_len;
-      x_mins[pair.glyf] = glyph_x_mins;
-      region += loca_room + capacity;
-      end += loca_room + glyf_len;
+    for (pair, (mins, len)) in self.pairs.iter().zip(rebuilt) {
+      let room = pair.loca_len.next_multiple_of(4);
+      sfnt.copy_within(region..region + room + len, end);
+      let [loca, glyf] = self
+        .entries
+        .get_disjoint_mut([pair.loca, pair.glyf])
+        .map_err(|_| Malformed)?;
+      loca.offset = end;
+      glyf.offset = end + room;
+      glyf.len = len;
+      *x_mins.get_mut(pair.glyf).ok_or(Malformed)? = mins;
+      region += room + pair.capacity;
+      end += room + len;
     }
-
     sfnt.truncate(end);
-    x_mins
+    Ok(x_mins)
   }
 }
 
 /// Reads the collection directory: its version, then each font's flavor and table indices.
 fn parse_collection(
-  cursor: &mut Cursor<'_>,
+  cursor: &mut Bytes<'_>,
   tables: &[Table],
 ) -> Result<(u32, Vec<Font>), Woff2Error> {
-  let version = cursor.u32()?;
+  let version = cursor.u32_be()?;
   let num_fonts = cursor.u255()?;
 
   if (version != 0x0001_0000 && version != TTC_VERSION_2) || num_fonts == 0 {
@@ -766,10 +698,11 @@ fn parse_collection(
 /// Checks that the compressed data, then the metadata and private data blocks if present, each
 /// start 4-byte aligned, fit in the file, and end it, as Google's decoder requires.
 fn check_blocks(
-  file_len: usize,
+  file: Bytes<'_>,
   compressed_end: usize,
   blocks: [(u32, u32); 2],
 ) -> Result<(), Woff2Error> {
+  let file_len = file.len();
   let mut end = compressed_end.next_multiple_of(4);
 
   if end > file_len {
@@ -781,11 +714,13 @@ fn check_blocks(
       continue;
     }
 
-    if offset as usize != end || end >= file_len || file_len - end < len as usize {
+    if offset as usize != end || end >= file_len {
       return Err(Malformed);
     }
 
-    end = (offset as usize + len as usize).next_multiple_of(4);
+    let mut block = file.at(offset)?;
+    block.skip(len)?;
+    end = (file_len - block.len()).next_multiple_of(4);
   }
 
   if end != file_len.next_multiple_of(4) {
@@ -802,7 +737,7 @@ fn rebuild_hmtx(
   x_mins: &[i16],
   out: &mut [u8],
 ) -> Result<(), Woff2Error> {
-  let mut cursor = Cursor { data };
+  let mut cursor = Bytes::new(data);
   let flags = cursor.u8()?;
   let num_glyphs = x_mins.len();
   let num_h_metrics = usize::from(num_h_metrics);
@@ -818,42 +753,32 @@ fn rebuild_hmtx(
     return Err(Malformed);
   }
 
-  let advances = cursor.bytes(2 * num_h_metrics)?;
-  let mut at = 0;
-
+  let advances = cursor.list::<2>(num_h_metrics as u32)?;
+  let mut words = out.as_chunks_mut::<2>().0.iter_mut();
   for (glyph, &x_min) in x_mins.iter().enumerate() {
-    if glyph < num_h_metrics {
-      out[at..at + 2].copy_from_slice(&advances[2 * glyph..2 * glyph + 2]);
-      at += 2;
-    }
-
-    let stored = if glyph < num_h_metrics {
+    let stored = if let Some(advance) = advances.get(glyph) {
+      *words.next().ok_or(Malformed)? = *advance;
       proportional_lsbs
     } else {
       monospace_lsbs
     };
-    let lsb = if stored {
-      cursor.u16()?.to_be_bytes()
+    *words.next().ok_or(Malformed)? = if stored {
+      cursor.array()?
     } else {
       x_min.to_be_bytes()
     };
-
-    out[at..at + 2].copy_from_slice(&lsb);
-    at += 2;
   }
-
   Ok(())
 }
 
 /// The sum of `data` as big-endian `u32`s, zero-padding the tail.
 fn checksum(data: &[u8]) -> u32 {
-  let (words, tail) = data.as_chunks::<4>();
-  let mut padded = [0; 4];
-
-  padded[..tail.len()].copy_from_slice(tail);
-  words.iter().chain([&padded]).fold(0u32, |sum, word| {
-    sum.wrapping_add(u32::from_be_bytes(*word))
-  })
+  let mut cursor = Bytes::new(data);
+  let mut sum = 0u32;
+  while let Ok(word) = cursor.u32_be() {
+    sum = sum.wrapping_add(word);
+  }
+  sum.wrapping_add(cursor.peek_be_padded())
 }
 
 /// The heap, as the brotli decoder asks for it.
@@ -892,35 +817,39 @@ impl<T: Clone + Default> Allocator<T> for Heap {
 
 /// The brotli stream, decompressed into one destination slice at a time.
 struct Stream<'a> {
-  input: &'a [u8],
-  input_offset: usize,
+  input: Bytes<'a>,
   state: BrotliState<Heap, Heap, Heap>,
 }
 
 impl<'a> Stream<'a> {
   fn new(input: &'a [u8]) -> Self {
     Self {
-      input,
-      input_offset: 0,
+      input: Bytes::new(input),
       state: BrotliState::new_strict(Heap, Heap, Heap),
     }
   }
 
   fn step(&mut self, out: &mut [u8], output_offset: &mut usize) -> BrotliResult {
-    let mut available_in = self.input.len() - self.input_offset;
+    let mut available_in = self.input.len();
+    let mut consumed = 0;
     let mut available_out = out.len() - *output_offset;
     let mut total_out = 0;
 
-    BrotliDecompressStream(
+    let result = BrotliDecompressStream(
       &mut available_in,
-      &mut self.input_offset,
-      self.input,
+      &mut consumed,
+      self.input.rest(),
       &mut available_out,
       output_offset,
       out,
       &mut total_out,
       &mut self.state,
-    )
+    );
+    // The compressed block length is a u32.
+    match self.input.skip(consumed as u32) {
+      Ok(()) => result,
+      Err(_) => BrotliResult::ResultFailure,
+    }
   }
 
   /// Fills `out` exactly from the stream.
@@ -1250,10 +1179,13 @@ mod tests {
   fn takes_omitted_bearings_from_composite_glyphs_too() {
     let mut parts = Parts::of(&asset("geist/geist-latin-wght-300-800.woff2"));
     let (_, hhea) = parts.table(b"hhea");
-    let num_h_metrics = usize::from(u16::from_be_bytes([
-      parts.stream[hhea.start + 34],
-      parts.stream[hhea.start + 35],
-    ]));
+    let num_h_metrics = usize::from(
+      Bytes::new(&parts.stream[hhea])
+        .at(34)
+        .unwrap()
+        .u16_be()
+        .unwrap(),
+    );
     let (hmtx_index, hmtx) = parts.table(b"hmtx");
 
     // Flags 3 omit every left side bearing, leaving only the advance widths.
@@ -1277,8 +1209,12 @@ mod tests {
   fn zeroes_the_padding_after_a_rebuilt_loca() {
     let mut parts = Parts::of(&asset("geist/geist-latin-wght-300-800.woff2"));
     let glyf_start = parts.table(b"glyf").1.start;
-    let num_glyphs =
-      u16::from_be_bytes([parts.stream[glyf_start + 4], parts.stream[glyf_start + 5]]) - 1;
+    let num_glyphs = Bytes::new(&parts.stream[glyf_start..])
+      .at(4)
+      .unwrap()
+      .u16_be()
+      .unwrap()
+      - 1;
 
     // A short `loca` for an even number of glyphs leaves two bytes of padding.
     parts.stream[glyf_start + 4..glyf_start + 6].copy_from_slice(&num_glyphs.to_be_bytes());
@@ -1291,8 +1227,8 @@ mod tests {
       .original_len = (u32::from(num_glyphs) + 1) * 2;
 
     let woff2 = parts.encode();
-    let parsed = Woff2::parse(&woff2).unwrap();
-    let layout = parsed.layout(parsed.glyph_tables().unwrap());
+    let mut parsed = Woff2::parse(&woff2).unwrap();
+    let layout = parsed.layout().unwrap();
     let mut transformed = vec![Vec::new(); parsed.tables.len()];
     let mut fixed = vec![0; layout.fixed_end];
 
@@ -1301,19 +1237,19 @@ mod tests {
         &mut Stream::new(parsed.compressed),
         0..parsed.tables.len(),
         &mut fixed,
-        &layout.offsets,
+        &layout.entries,
         &mut transformed,
       )
       .unwrap();
 
     let mut out = vec![0xFF; layout.total_len().unwrap() - layout.fixed_end];
     let pair = layout.pairs[0];
-    let loca_len = layout.lengths[pair.loca];
+    let loca_len = pair.loca_len;
 
     layout.rebuild_glyph_tables(&transformed, &mut out).unwrap();
     assert_ne!(loca_len % 4, 0);
     assert!(
-      out[loca_len..layout.loca_room(&pair)]
+      out[loca_len..loca_len.next_multiple_of(4)]
         .iter()
         .all(|&byte| byte == 0)
     );
@@ -1322,7 +1258,7 @@ mod tests {
   #[test]
   fn rejects_bytes_past_the_last_block() {
     let mut woff2 = Parts::of(&asset("geist/geist-latin-wght-300-800.woff2")).encode();
-    let compressed_len = u32::from_be_bytes(woff2[20..24].try_into().unwrap()) + 1;
+    let compressed_len = Bytes::new(&woff2).at(20).unwrap().u32_be().unwrap() + 1;
 
     woff2[20..24].copy_from_slice(&compressed_len.to_be_bytes());
     woff2.push(0);

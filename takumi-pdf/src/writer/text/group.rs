@@ -20,16 +20,18 @@ pub(crate) struct Mapped<'a> {
 }
 impl FontContainer {
   fn map<'a>(&mut self, glyph: &'a PdfGlyph, color: Color, text: &str) -> Mapped<'a> {
-    let key = ColoredGlyph::new(glyph.id, color);
     let (code, actual) = if let Some(cid) = self.cached_cid(glyph.id) {
       self.cid_font.map(cid, text)
-    } else if let Some(index) = self.colors.lookup(&key) {
-      (PDFGlyph::Type3(index), self.colors.text(index) != text)
-    } else if super::should_outline(self.cid_font.font(), glyph.id) {
-      let cid = self.cid_font.add_glyph(glyph.id);
-      self.cid_font.map(cid, text)
     } else {
-      (PDFGlyph::Type3(self.colors.insert(key, text)), false)
+      let key = ColoredGlyph::new(glyph.id, color);
+      if let Some(index) = self.colors.lookup(&key) {
+        (PDFGlyph::Type3(index), self.colors.text(index) != text)
+      } else if super::should_outline(self.cid_font.font(), glyph.id) {
+        let cid = self.cid_font.add_glyph(glyph.id);
+        self.cid_font.map(cid, text)
+      } else {
+        (PDFGlyph::Type3(self.colors.insert(key, text)), false)
+      }
     };
     Mapped {
       glyph,
@@ -53,8 +55,8 @@ impl FontContainer {
     text: &str,
     color: Color,
     reversed: bool,
-  ) -> SmallVec<[Mapped<'a>; 16]> {
-    let mut mapped = SmallVec::new();
+  ) -> SmallVec<[Mapped<'a>; 64]> {
+    let mut mapped = SmallVec::with_capacity(glyphs.len());
     if !reversed {
       for (i, g) in glyphs.iter().enumerate() {
         if glyphs.get(i + 1).is_some_and(|next| next.range == g.range) {

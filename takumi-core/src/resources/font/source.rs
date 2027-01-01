@@ -1,6 +1,17 @@
 //! A font file before registration. Only decoded bytes carry a glyph cache identity.
 
-use crate::content_key::ContentKey;
+#![cfg_attr(
+  not(test),
+  deny(
+    clippy::indexing_slicing,
+    clippy::string_slice,
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic
+  )
+)]
+
+use crate::{bytes::Bytes, content_key::ContentKey};
 use std::{
   borrow::Cow,
   fmt::{self, Debug, Formatter},
@@ -105,24 +116,24 @@ impl FontSource<'_> {
       _ => None,
     };
     let bytes = self.as_ref();
-    let data: SharedBytes = match bytes.first_chunk::<4>() {
-      Some(b"OTTO" | b"ttcf" | [0, 1, 0, 0]) => match self.0 {
+    let data: SharedBytes = match Bytes::new(bytes).array::<4>().as_ref() {
+      Ok(b"OTTO" | b"ttcf" | [0, 1, 0, 0]) => match self.0 {
         Source::Shared(data, _) => data,
         Source::Static(data) => Arc::new(data),
         Source::Inline(data) => Arc::new(data.into_owned()),
       },
       #[cfg(feature = "woff")]
-      Some(b"wOFF") => Arc::new(woff::decode(bytes).map_err(|e| FontError::Woff(Box::new(e)))?),
+      Ok(b"wOFF") => Arc::new(woff::decode(bytes).map_err(|e| FontError::Woff(Box::new(e)))?),
       #[cfg(not(feature = "woff"))]
-      Some(b"wOFF") => return Err(FontError::FormatLeftOut("WOFF")),
+      Ok(b"wOFF") => return Err(FontError::FormatLeftOut("WOFF")),
       #[cfg(feature = "woff2")]
-      Some(b"wOF2") => Arc::new(
+      Ok(b"wOF2") => Arc::new(
         Woff2::parse(bytes)
           .and_then(Woff2::into_sfnt)
           .map_err(|e| FontError::Woff(Box::new(e)))?,
       ),
       #[cfg(not(feature = "woff2"))]
-      Some(b"wOF2") => return Err(FontError::FormatLeftOut("WOFF2")),
+      Ok(b"wOF2") => return Err(FontError::FormatLeftOut("WOFF2")),
       _ => return Err(FontError::UnsupportedFormat),
     };
     let id = id.unwrap_or_else(|| Self::hash((*data).as_ref()));

@@ -8,6 +8,7 @@ use super::{
   huffman::{BitReader, HuffmanTable},
   idct::{write_block, write_reduced},
 };
+use crate::bytes::Bytes;
 use crate::resources::image_decoder::DecodeFailure;
 
 type Block = [i16; 64];
@@ -64,8 +65,10 @@ impl Band<'_> {
 
   #[inline(always)]
   fn set(&mut self, index: usize, value: i16) {
-    if let Some(i) = self.offset(index) {
-      self.values[i] = value;
+    if let Some(i) = self.offset(index)
+      && let Some(slot) = self.values.get_mut(i)
+    {
+      *slot = value;
     }
     let bit = 1u64 << index.min(63);
     *self.nonzero = (*self.nonzero & !bit) | (u64::from(value != 0) * bit);
@@ -75,11 +78,10 @@ impl Band<'_> {
   fn refine(&mut self, index: usize, bits: &mut BitReader<'_>, bit: i16) {
     if bits.bit()
       && let Some(i) = self.offset(index)
+      && let Some(coefficient) = self.values.get_mut(i)
+      && *coefficient & bit == 0
     {
-      let coefficient = &mut self.values[i];
-      if *coefficient & bit == 0 {
-        *coefficient = coefficient.wrapping_add(if *coefficient < 0 { -bit } else { bit });
-      }
+      *coefficient = coefficient.wrapping_add(if *coefficient < 0 { -bit } else { bit });
     }
   }
 }
@@ -92,22 +94,25 @@ pub(super) struct Picture {
   coefficients: Vec<Coefficients>,
 }
 
-/// What one block of a scan leaves for the next, until a restart marker.
-#[derive(Default)]
-struct Carry {
-  /// The last DC coefficient of each component of the scan.
-  dc: [i32; 4],
-  /// The blocks left that the band ends in before their first new coefficient.
-  end_of_band_run: u32,
+/// The tables and sampling factors for one component in a scan.
+struct Slot<'a> {
+  index: usize,
+  sampling: (usize, usize),
+  quant: Option<&'a [u16; 64]>,
+  dc: Option<&'a HuffmanTable>,
+  ac: Option<&'a HuffmanTable>,
+  predictor: i32,
 }
 
 impl Picture {
   pub(super) fn new(frame: &Frame, side: usize) -> Self {
     let (mcu_columns, mcu_rows) = frame.mcu_size();
-    let sizes = frame
-      .components
-      .iter()
-      .map(|c| (mcu_columns * c.horizontal, mcu_rows * c.vertical));
+    let sizes = frame.components.iter().map(|c| {
+      (
+        mcu_columns * c.horizontal.get(),
+        mcu_rows * c.vertical.get(),
+      )
+    });
 
     Self {
       spectral_end: ZIGZAG[..64]
@@ -148,24 +153,31 @@ impl Picture {
       return 0;
     }
     let mut header = Header::default();
-    let mut position = 0;
+    let mut input = Bytes::new(bytes);
     let mut bands = Vec::new();
     while bands.len() < super::MAX_SCANS {
-      let Ok(super::Stop::Scan(segment)) = header.read(bytes, &mut position) else {
+      let Ok(super::Stop::Scan(segment)) = header.read(&mut input) else {
         break;
       };
       let Ok(scan) = Scan::parse(frame, segment) else {
         break;
       };
-      bands.push((scan.components[0].index, scan.start, scan.end, scan.high));
+      bands.push((
+        scan.components.first().map_or(0, |c| c.index),
+        scan.start,
+        scan.end,
+        scan.high,
+      ));
     }
     let mut needed = [self.spectral_end; 4];
     let mut keep = 0;
     for (i, (component, start, end, high)) in bands.into_iter().enumerate().rev() {
-      if start <= needed[component] {
+      if let Some(required) = needed.get_mut(component)
+        && start <= *required
+      {
         keep |= 1u128 << i;
         if high != 0 {
-          needed[component] = needed[component].max(end);
+          *required = (*required).max(end);
         }
       }
     }
@@ -184,22 +196,40 @@ impl Picture {
     let Some(frame) = &header.frame else {
       return Err(DecodeFailure::Malformed);
     };
-    let mut dc_tables = [None; 4];
-    let mut ac_tables = [None; 4];
-
-    for (slot, component) in scan.components.iter().enumerate() {
-      dc_tables[slot] = header.dc_tables[component.dc_table]
-        .as_ref()
-        .filter(|table| table.is_within(15));
-      ac_tables[slot] = header.ac_tables[component.ac_table].as_ref();
-    }
-
-    let count = scan.components.len();
-    let has_all = |tables: &[Option<&HuffmanTable>; 4]| tables.iter().flatten().count() == count;
-    let needs_dc = scan.start == 0 && scan.high == 0;
-
-    if (needs_dc && !has_all(&dc_tables)) || (scan.end > 0 && !has_all(&ac_tables)) {
-      return Err(DecodeFailure::Malformed);
+    let mut slots = Vec::with_capacity(scan.components.len());
+    let mut grid = frame.mcu_size();
+    for selector in &scan.components {
+      let component = frame
+        .components
+        .get(selector.index)
+        .ok_or(DecodeFailure::Malformed)?;
+      let dc = header
+        .dc_tables
+        .get(selector.dc_table)
+        .and_then(Option::as_ref)
+        .filter(|t| t.is_within(15));
+      let ac = header
+        .ac_tables
+        .get(selector.ac_table)
+        .and_then(Option::as_ref);
+      if (scan.start == 0 && scan.high == 0 && dc.is_none()) || (scan.end > 0 && ac.is_none()) {
+        return Err(DecodeFailure::Malformed);
+      }
+      let sampling = if scan.components.len() == 1 {
+        let (width, height) = frame.sample_size(component);
+        grid = (width.div_ceil(8), height.div_ceil(8));
+        (1, 1)
+      } else {
+        (component.horizontal.get(), component.vertical.get())
+      };
+      slots.push(Slot {
+        index: selector.index,
+        sampling,
+        quant: component.quant.as_ref(),
+        dc,
+        ac,
+        predictor: 0,
+      });
     }
 
     // Header::read skips stuffed bytes and restart markers up to the next marker.
@@ -211,24 +241,21 @@ impl Picture {
     if !frame.progressive {
       let planes = &mut self.planes;
 
-      walk(frame, scan, interval, bits, |bits, carry, slot, at| {
-        let (Some(dc), Some(ac)) = (dc_tables[slot], ac_tables[slot]) else {
+      walk(&mut slots, grid, interval, bits, |bits, slot, _, at| {
+        let (Some(dc), Some(ac)) = (slot.dc, slot.ac) else {
           return;
         };
-        let index = scan.components[slot].index;
         let mut block = [0; 64];
-
         let last = read_block(
           bits,
           dc,
           ac,
-          &mut carry.dc[slot],
+          &mut slot.predictor,
           &mut block,
           self.spectral_end,
         );
-
-        if let Some(quant) = &frame.components[index].quant {
-          planes[index].write(at, &block, quant, last);
+        if let (Some(quant), Some(plane)) = (slot.quant, planes.get_mut(slot.index)) {
+          plane.write(at, &block, quant, last);
         }
       });
       return Ok(());
@@ -236,47 +263,65 @@ impl Picture {
 
     let coefficients = &mut self.coefficients;
 
-    walk(frame, scan, interval, bits, |bits, carry, slot, (x, y)| {
-      let component = &mut coefficients[scan.components[slot].index];
-      let index = y * component.columns + x;
-      let side = component.side;
-      let len = side * side;
-      let Some(values) = component.values.get_mut(index * len..(index + 1) * len) else {
-        return;
-      };
+    walk(
+      &mut slots,
+      grid,
+      interval,
+      bits,
+      |bits, slot, run, (x, y)| {
+        let Some(component) = coefficients.get_mut(slot.index) else {
+          return;
+        };
+        let index = y * component.columns + x;
+        let side = component.side;
+        let len = side * side;
+        let Some(values) = component.values.get_mut(index * len..(index + 1) * len) else {
+          return;
+        };
 
-      match (scan.start, scan.high) {
-        (0, 0) => {
-          if let Some(table) = dc_tables[slot] {
-            let (_, difference) = bits.symbol_and_value(table);
+        match (scan.start, scan.high) {
+          (0, 0) => {
+            if let Some(table) = slot.dc
+              && let Some(first) = values.first_mut()
+            {
+              let (_, difference) = bits.symbol_and_value(table);
 
-            carry.dc[slot] = carry.dc[slot].wrapping_add(difference);
-            values[0] = (carry.dc[slot] << scan.low) as i16;
+              slot.predictor = slot.predictor.wrapping_add(difference);
+              *first = (slot.predictor << scan.low) as i16;
+            }
           }
-        }
-        (0, _) => values[0] |= i16::from(bits.bit()) << scan.low,
-        (_, high) => {
-          if let Some(table) = ac_tables[slot] {
-            let run = &mut carry.end_of_band_run;
-
-            let block = &mut Band {
-              values,
-              side,
-              nonzero: &mut component.nonzero[index],
-            };
-            if high == 0 {
-              read_band(bits, table, scan, run, block);
-            } else {
-              refine_band(bits, table, scan, run, block);
+          (0, _) => {
+            if let Some(first) = values.first_mut() {
+              *first |= i16::from(bits.bit()) << scan.low;
+            }
+          }
+          (_, high) => {
+            if let Some(table) = slot.ac
+              && let Some(nonzero) = component.nonzero.get_mut(index)
+            {
+              let block = &mut Band {
+                values,
+                side,
+                nonzero,
+              };
+              if high == 0 {
+                read_band(bits, table, scan, run, block);
+              } else {
+                refine_band(bits, table, scan, run, block);
+              }
             }
           }
         }
-      }
-    });
+      },
+    );
     Ok(())
   }
 
   /// The samples of each component, once every scan is read.
+  #[allow(
+    clippy::indexing_slicing,
+    reason = "the complete padded plane and fixed block dimensions bound these pixel loops"
+  )]
   pub(super) fn into_planes(mut self, components: &[Component]) -> Vec<Plane> {
     for ((plane, coefficients), component) in self
       .planes
@@ -341,32 +386,16 @@ impl Picture {
   }
 }
 
-/// Calls `read` for every block of `scan` in the order its data has them, with the index of the
-/// block's component in the scan and its place in that component, until the data ends.
+/// Visits blocks in scan order until the data ends.
 #[inline(always)]
 fn walk<'a>(
-  frame: &Frame,
-  scan: &Scan,
+  slots: &mut [Slot<'_>],
+  (columns, rows): (usize, usize),
   restart_interval: usize,
   bits: &mut BitReader<'a>,
-  mut read: impl FnMut(&mut BitReader<'a>, &mut Carry, usize, (usize, usize)),
+  mut read: impl FnMut(&mut BitReader<'a>, &mut Slot<'_>, &mut u32, (usize, usize)),
 ) {
-  let sampling: Vec<(usize, usize)> = scan
-    .components
-    .iter()
-    .map(|c| &frame.components[c.index])
-    .map(|c| (c.horizontal, c.vertical))
-    .collect();
-  // A scan of one component holds only the blocks that show, in rows of their own.
-  let (sampling, (columns, rows)) = match scan.components.as_slice() {
-    [only] => {
-      let (width, height) = frame.sample_size(&frame.components[only.index]);
-
-      (vec![(1, 1)], (width.div_ceil(8), height.div_ceil(8)))
-    }
-    _ => (sampling, frame.mcu_size()),
-  };
-  let mut carry = Carry::default();
+  let mut end_of_band_run = 0;
   let mut until_restart = restart_interval;
 
   for row in 0..rows {
@@ -376,7 +405,10 @@ fn walk<'a>(
           if !bits.restart() {
             return;
           }
-          carry = Carry::default();
+          end_of_band_run = 0;
+          for slot in slots.iter_mut() {
+            slot.predictor = 0;
+          }
           until_restart = restart_interval;
         }
         until_restart -= 1;
@@ -388,12 +420,13 @@ fn walk<'a>(
         continue;
       }
 
-      for (slot, &(horizontal, vertical)) in sampling.iter().enumerate() {
+      for slot in slots.iter_mut() {
+        let (horizontal, vertical) = slot.sampling;
         for y in 0..vertical {
           for x in 0..horizontal {
             let at = (column * horizontal + x, row * vertical + y);
 
-            read(bits, &mut carry, slot, at);
+            read(bits, slot, &mut end_of_band_run, at);
           }
         }
       }
@@ -404,7 +437,7 @@ fn walk<'a>(
 /// The place in its block of the `index`th coefficient of a zigzag scan.
 #[inline(always)]
 fn place(index: usize) -> usize {
-  usize::from(ZIGZAG[index] & 63)
+  usize::from(ZIGZAG.get(index).copied().unwrap_or(63) & 63)
 }
 
 /// Reads a whole block and returns its last nonzero zigzag index, or zero for DC alone.
@@ -516,6 +549,10 @@ fn refine_band(
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), optimize(speed))]
+#[allow(
+  clippy::indexing_slicing,
+  reason = "the complete padded plane and fixed block dimensions bound these pixel loops"
+)]
 fn decode_plane_band(
   samples: &mut [u8],
   coeffs: &[i16],

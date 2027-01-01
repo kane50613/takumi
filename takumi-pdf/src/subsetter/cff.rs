@@ -1,10 +1,7 @@
 //! Writes a [CFF](https://adobe-type-tools.github.io/font-tech-notes/pdfs/5176.CFF.pdf) font as a
 //! CID-keyed one, with every subroutine copied into the glyphs that call it.
 
-use std::{
-  collections::{BTreeMap, BTreeSet, btree_map::Entry},
-  iter, mem,
-};
+use std::{iter, mem};
 
 use skrifa::{
   FontRef, GlyphId, MetadataProvider,
@@ -17,7 +14,7 @@ use skrifa::{
     tables::cff::Cff,
   },
 };
-use takumi_core::{resources::glyph::draw_outline, style::number};
+use takumi_core::{bytes::Bytes, resources::glyph::draw_outline, style::number};
 
 use super::{Budget, GlyphRemapper};
 
@@ -56,7 +53,16 @@ pub(super) fn subset(
   let cff = CffFontRef::new_cff(data, 0, None).ok()?;
   let top = Dict(table.top_dicts().get(0)?);
   let fd_array = if cff.is_cid() {
-    Some(Index::new(data.get(top.offset(FD_ARRAY)?..)?, false).ok()?)
+    Some(
+      Index::new(
+        Bytes::new(data)
+          .at(top.offset(FD_ARRAY)?.try_into().ok()?)
+          .ok()?
+          .rest(),
+        false,
+      )
+      .ok()?,
+    )
   } else {
     None
   };
@@ -70,33 +76,38 @@ pub(super) fn subset(
     .unwrap_or(1000.0);
 
   let mut budget = Budget::new(data.len());
-  let mut font_dicts = BTreeMap::new();
+  let mut font_dicts: Vec<(u16, FontDict<'_>)> = Vec::new();
   // By new ID. A glyph kept again has the program of the first one.
   let mut programs = Vec::with_capacity(glyphs.old_ids().len());
-  let mut repeated = BTreeSet::new();
+  let mut repeated = Vec::new();
   let mut selected = Vec::with_capacity(glyphs.old_ids().len());
 
   for (new, (id, first)) in glyphs.with_first().enumerate() {
     let id = GlyphId::from(id);
     let at = cff.subfont_index(id)?;
-    let font_dict = match font_dicts.entry(at) {
-      Entry::Occupied(entry) => entry.into_mut(),
-      Entry::Vacant(entry) => entry.insert(match &fd_array {
-        Some(fd_array) => {
-          let dict = Dict(budget.read(fd_array.get(at.into())?)?);
+    let index = match font_dicts.binary_search_by_key(&at, |&(key, _)| key) {
+      Ok(index) => index,
+      Err(index) => {
+        let font_dict = match &fd_array {
+          Some(fd_array) => {
+            let dict = Dict(budget.read(fd_array.get(at.into())?)?);
 
-          FontDict::new(data, dict, &dict, &mut budget)?
-        }
-        // The names and the matrix of such a font stay in the top dictionary.
-        None => FontDict::new(data, Dict(&[]), &top, &mut budget)?,
-      }),
+            FontDict::new(data, dict, &dict, &mut budget)?
+          }
+          // The names and the matrix of such a font stay in the top dictionary.
+          None => FontDict::new(data, Dict(&[]), &top, &mut budget)?,
+        };
+        font_dicts.insert(index, (at, font_dict));
+        index
+      }
     };
+    let font_dict = &font_dicts.get(index)?.1;
 
     selected.push(at);
 
     if new != usize::from(first) {
       programs.push(Vec::new());
-      repeated.insert(first);
+      repeated.push(first);
       continue;
     }
 
@@ -142,17 +153,17 @@ pub(super) fn subset(
   }
 
   // Glyphs kept more than once are global subroutines that each of them calls.
+  repeated.sort_unstable();
+  repeated.dedup();
   let shared: Vec<_> = repeated
     .iter()
-    .map(|&first| mem::take(&mut programs[usize::from(first)]))
-    .collect();
+    .map(|&first| programs.get_mut(usize::from(first)).map(mem::take))
+    .collect::<Option<_>>()?;
 
-  for (new, (_, first)) in glyphs.with_first().enumerate() {
-    if repeated.contains(&first) {
-      let index = repeated.range(..first).count();
-
-      write_integer(index as i32 - subr_bias(shared.len()), &mut programs[new]);
-      programs[new].push(CALL_GLOBAL_SUBR);
+  for (program, (_, first)) in programs.iter_mut().zip(glyphs.with_first()) {
+    if let Ok(index) = repeated.binary_search(&first) {
+      write_integer(index as i32 - subr_bias(shared.len()), program);
+      program.push(CALL_GLOBAL_SUBR);
     }
   }
 
@@ -165,8 +176,8 @@ pub(super) fn subset(
   let font_name = strings.keep(top.integer(FONT_NAME), &mut budget);
   let notice = strings.keep(top.integer(NOTICE), &mut budget);
   let font_dict_names: Vec<_> = font_dicts
-    .values()
-    .map(|font_dict| strings.keep(font_dict.dict.integer(FONT_NAME), &mut budget))
+    .iter()
+    .map(|(_, font_dict)| strings.keep(font_dict.dict.integer(FONT_NAME), &mut budget))
     .collect();
 
   let write_top = |[charset, char_strings, fd_array, fd_select]: [usize; 4]| {
@@ -217,7 +228,11 @@ pub(super) fn subset(
   let names_start = usize::from(table.header().hdr_size());
   let names_len = table.names().size_in_bytes()?;
   let mut out = vec![1, 0, 4, 4];
-  out.extend_from_slice(data.get(names_start..names_start + names_len)?);
+  out.extend_from_slice(
+    Bytes::new(data)
+      .range(names_start..names_start.checked_add(names_len)?)
+      .ok()?,
+  );
 
   // An offset takes five bytes whatever it is, so the length is known before the offsets are.
   let top_start = out.len();
@@ -238,7 +253,7 @@ pub(super) fn subset(
 
   let mut font_dict_index = Vec::with_capacity(font_dicts.len());
 
-  for (FontDict { dict, private, .. }, name) in font_dicts.values().zip(font_dict_names) {
+  for ((_, FontDict { dict, private, .. }), name) in font_dicts.iter().zip(font_dict_names) {
     let private_start = out.len();
 
     for (operator, operands) in private.entries() {
@@ -290,7 +305,8 @@ pub(super) fn subset(
     out.push(0);
 
     for at in &selected {
-      out.push(u8::try_from(font_dicts.range(..at).count()).ok()?);
+      let index = font_dicts.binary_search_by_key(at, |&(key, _)| key).ok()?;
+      out.push(u8::try_from(index).ok()?);
     }
   } else {
     out.extend([3, 0, 1, 0, 0, 0]);
@@ -304,7 +320,7 @@ pub(super) fn subset(
   out.extend(write_index(&programs)?);
 
   let top = write_top([charset, char_strings_start, fd_array_start, fd_select])?;
-  out[top_start..top_end].copy_from_slice(&top);
+  out.get_mut(top_start..top_end)?.copy_from_slice(&top);
 
   Some(out)
 }
@@ -354,10 +370,12 @@ impl<'a> FontDict<'a> {
         .zip(start.integer())
         .and_then(|(len, start)| Some((usize::try_from(len).ok()?, usize::try_from(start).ok()?)))
         .and_then(|(len, start)| {
-          data
-            .get(start..)?
-            .split_at_checked(len)
-            .map(|(it, _)| (it, start))
+          Some((
+            Bytes::new(data)
+              .range(start..start.checked_add(len)?)
+              .ok()?,
+            start,
+          ))
         }),
       _ => None,
     };
@@ -365,7 +383,12 @@ impl<'a> FontDict<'a> {
     let private = Dict(budget.read(private)?);
     let subrs = private
       .offset(SUBRS)
-      .and_then(|offset| data.get(start.checked_add(offset)?..))
+      .and_then(|offset| {
+        Bytes::new(data)
+          .at(start.checked_add(offset)?.try_into().ok()?)
+          .ok()
+          .map(Bytes::rest)
+      })
       .and_then(|data| Index::new(data, false).ok())
       .unwrap_or(Index::Empty);
 
@@ -385,13 +408,13 @@ impl Dict<'_> {
   /// The operators with their operands, up to the first entry that is malformed. A two-byte
   /// operator has its first byte in the upper half.
   fn entries(&self) -> impl Iterator<Item = (u16, Vec<Number>)> {
-    let mut data = self.0;
+    let mut data = Bytes::new(self.0);
 
     iter::from_fn(move || {
       let mut operands = Vec::new();
 
       loop {
-        let [first] = take(&mut data)?;
+        let first = data.u8().ok()?;
 
         match first {
           28..=30 | 32..=254 if operands.len() < MAX_OPERANDS => {
@@ -399,9 +422,9 @@ impl Dict<'_> {
           }
           28..=30 | 32..=254 => return None,
           12 => {
-            let [second] = take(&mut data)?;
+            let second = data.u8().ok()?;
 
-            return Some((u16::from_be_bytes([first, second]), operands));
+            return Some(((u16::from(first) << 8) | u16::from(second), operands));
           }
           _ => return Some((first.into(), operands)),
         }
@@ -443,7 +466,7 @@ impl Number {
     Some(Self::Offset(offset.try_into().ok()?))
   }
 
-  fn read(first: u8, data: &mut &[u8]) -> Option<Self> {
+  fn read(first: u8, data: &mut Bytes<'_>) -> Option<Self> {
     if first != 30 {
       return read_integer(first, data).map(Self::Integer);
     }
@@ -451,7 +474,7 @@ impl Number {
     let mut text = String::new();
 
     loop {
-      let [byte] = take(data)?;
+      let byte = data.u8().ok()?;
 
       for nibble in [byte >> 4, byte & 15] {
         match nibble {
@@ -488,11 +511,11 @@ impl Number {
         nibbles.push(15);
 
         out.push(30);
-        out.extend(
-          nibbles
-            .chunks(2)
-            .map(|pair| pair[0] << 4 | pair.get(1).unwrap_or(&15)),
-        );
+        out.extend(nibbles.chunks(2).filter_map(|pair| {
+          pair
+            .first()
+            .map(|first| first << 4 | pair.get(1).unwrap_or(&15))
+        }));
       }
     }
   }
@@ -512,15 +535,15 @@ impl Number {
   }
 }
 
-fn read_integer(first: u8, data: &mut &[u8]) -> Option<i32> {
+fn read_integer(first: u8, data: &mut Bytes<'_>) -> Option<i32> {
   let first = i32::from(first);
 
   Some(match first {
-    28 => i16::from_be_bytes(take(data)?).into(),
-    29 => i32::from_be_bytes(take(data)?),
+    28 => data.u16_be().ok()?.cast_signed().into(),
+    29 => data.u32_be().ok()?.cast_signed(),
     32..=246 => first - 139,
-    247..=250 => (first - 247) * 256 + i32::from(take::<1>(data)?[0]) + 108,
-    251..=254 => (251 - first) * 256 - i32::from(take::<1>(data)?[0]) - 108,
+    247..=250 => (first - 247) * 256 + i32::from(data.u8().ok()?) + 108,
+    251..=254 => (251 - first) * 256 - i32::from(data.u8().ok()?) - 108,
     _ => return None,
   })
 }
@@ -557,16 +580,16 @@ fn write_index(items: &[impl AsRef<[u8]>]) -> Option<Vec<u8>> {
   }
 
   let lens = items.iter().map(|item| item.as_ref().len());
-  let end = u32::try_from(lens.clone().sum::<usize>() + 1).ok()?;
+  let end = u32::try_from(lens.clone().try_fold(1usize, usize::checked_add)?).ok()?;
   let unused = end.leading_zeros() as usize / 8;
   let mut offset = 1_u32;
 
   index.push(4 - unused as u8);
-  index.extend_from_slice(&offset.to_be_bytes()[unused..]);
+  index.extend(offset.to_be_bytes().into_iter().skip(unused));
 
   for len in lens {
     offset += len as u32;
-    index.extend_from_slice(&offset.to_be_bytes()[unused..]);
+    index.extend(offset.to_be_bytes().into_iter().skip(unused));
   }
 
   for item in items {
@@ -623,9 +646,9 @@ impl Inliner<'_> {
       return None;
     }
 
-    let mut program = self.budget.read(program)?;
+    let mut program = Bytes::new(self.budget.read(program)?);
 
-    while let Some([operator]) = take(&mut program) {
+    while let Ok(operator) = program.u8() {
       match operator {
         28 | 32..=255 => {
           if self.operands.len() == MAX_OPERANDS {
@@ -634,7 +657,7 @@ impl Inliner<'_> {
 
           let start = self.out.len();
           let value = if operator == 255 {
-            let fixed = i32::from_be_bytes(take(&mut program)?);
+            let fixed = program.u32_be().ok()?.cast_signed();
             self.out.push(operator);
             self.out.extend(fixed.to_be_bytes());
             (fixed & 0xffff == 0).then_some(fixed >> 16)
@@ -677,16 +700,15 @@ impl Inliner<'_> {
 
           self.count_hints();
 
-          let (mask, rest) = program.split_at_checked(self.hints.div_ceil(8))?;
+          let mask = program.take(self.hints.div_ceil(8).try_into().ok()?).ok()?;
           self.out.extend_from_slice(mask);
-          program = rest;
         }
         // Lines, curves and moves.
         4..=8 | 21 | 22 | 24..=27 | 30 | 31 => {
           self.out.push(operator);
           self.operands.clear();
         }
-        12 => match take(&mut program)? {
+        12 => match program.array::<1>().ok()? {
           // `dotsection`, which does nothing.
           [0] => {}
           // `div`
@@ -718,8 +740,10 @@ impl Inliner<'_> {
   /// Ends the glyph. Four operands would draw an accented letter from two other glyphs, and one
   /// before them is the glyph's width.
   fn end(&mut self) {
-    if let Some(accent) = self.operands.len().checked_sub(4) {
-      self.out.truncate(self.operands[accent.min(1)].0);
+    if let Some(accent) = self.operands.len().checked_sub(4)
+      && let Some(&(start, _)) = self.operands.get(accent.min(1))
+    {
+      self.out.truncate(start);
     }
 
     self.out.push(END_CHAR);
@@ -841,13 +865,6 @@ impl OutlinePen for OutlineProgram {
 
   /// A move or the end closes a contour.
   fn close(&mut self) {}
-}
-
-fn take<const N: usize>(data: &mut &[u8]) -> Option<[u8; N]> {
-  let (head, tail) = data.split_first_chunk()?;
-  *data = tail;
-
-  Some(*head)
 }
 
 #[cfg(test)]

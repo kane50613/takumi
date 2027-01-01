@@ -4316,6 +4316,12 @@ fn uncovered_character_stops_the_render() {
   );
 }
 
+fn draws_glyph_zero(pdf: &[u8]) -> bool {
+  page_streams(pdf)
+    .iter()
+    .any(|page| find(page, br"\000\000").is_some() || find(page, b"\0\0").is_some())
+}
+
 /// `placeholder` draws glyph 0; `blank` leaves it out of the run.
 #[test]
 fn uncovered_character_renders_under_an_uncovered_text_policy() {
@@ -4345,13 +4351,10 @@ fn uncovered_character_renders_under_an_uncovered_text_policy() {
 
   // The primary font shapes the uncovered character in the run of the text before it.
   assert!(
-    inflated_text(&placeholder).contains("\\000\\000"),
+    draws_glyph_zero(&placeholder),
     "the placeholder policy did not draw glyph 0"
   );
-  assert!(
-    !inflated_text(&blank).contains("\\000\\000"),
-    "the blank policy drew glyph 0"
-  );
+  assert!(!draws_glyph_zero(&blank), "the blank policy drew glyph 0");
 }
 
 /// A control character draws the font's missing glyph, as in an image, and copies as a space.
@@ -4416,7 +4419,7 @@ fn a_control_character_satisfies_every_standard() {
         .build(),
     );
 
-    assert!(!inflated_text(&pdf).contains("\\000\\000"));
+    assert!(!draws_glyph_zero(&pdf));
   }
 }
 

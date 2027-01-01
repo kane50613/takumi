@@ -1,6 +1,6 @@
 #[cfg(any(feature = "png", feature = "gif", feature = "webp"))]
 mod animated;
-#[cfg(feature = "webp-reader")]
+#[cfg(any(feature = "webp-reader", feature = "gif"))]
 mod bits;
 pub mod cache;
 pub mod color_glyph;

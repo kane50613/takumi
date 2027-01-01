@@ -1,12 +1,15 @@
 use rustc_hash::FxHashMap;
-use std::{borrow::Cow, error::Error, fmt, mem::needs_drop, sync::Arc};
+use std::{borrow::Cow, error::Error, fmt, fmt::Write as _, mem::needs_drop, sync::Arc};
 
 use cssparser::{
-  BasicParseErrorKind, ParseError as CssParseError, ParseErrorKind, Parser, ParserState,
-  ToCss as CssParserToCss, Token,
+  BasicParseErrorKind, ParseError as CssParseError, ParseErrorKind, Parser, ParserState, Token,
+  serialize_identifier, serialize_name, serialize_string,
 };
 
-use crate::style::{AbsoluteColor, SizingContext, merge_enum_values, values::math::lcm};
+use crate::style::{
+  AbsoluteColor, SizingContext, merge_enum_values,
+  values::{math::lcm, number::NumericLiteral},
+};
 
 /// Parser result type alias for CSS property parsers.
 pub(crate) type ParseResult<'i, T> = Result<T, CssParseError<ValueError<'i>>>;
@@ -45,12 +48,127 @@ impl<'i> ValueError<'i> {
     })))
   }
 
-  pub(crate) fn token(&self) -> Option<&Token<'i>> {
+  pub(crate) fn token_css(&self) -> Option<String> {
     match self.0.as_ref() {
-      ValueErrorKind::UnexpectedToken { token, .. } => Some(token),
+      ValueErrorKind::UnexpectedToken { token, .. } => Some(format_token(token)),
       ValueErrorKind::Message(_) => None,
     }
   }
+}
+
+fn write_token_number(value: f32, int_value: Option<i32>, has_sign: bool, out: &mut String) {
+  if value == 0.0 && value.is_sign_negative() {
+    out.push_str("-0");
+    return;
+  }
+  if has_sign && value >= 0.0 {
+    out.push('+');
+  }
+  if let Some(int) = int_value {
+    let _ = write!(out, "{int}");
+  } else {
+    let _ = write!(out, "{}", NumericLiteral::new(f64::from(value), ""));
+    if value.fract() == 0.0 && value.abs() < 1e6 {
+      out.push_str(".0");
+    }
+  }
+}
+
+fn format_token(token: &Token<'_>) -> String {
+  let mut out = String::new();
+
+  match token {
+    Token::Ident(value) => {
+      let _ = serialize_identifier(value, &mut out);
+    }
+    Token::AtKeyword(value) => {
+      out.push('@');
+      let _ = serialize_identifier(value, &mut out);
+    }
+    Token::Hash(value) => {
+      out.push('#');
+      let _ = serialize_name(value, &mut out);
+    }
+    Token::IDHash(value) => {
+      out.push('#');
+      let _ = serialize_identifier(value, &mut out);
+    }
+    Token::QuotedString(value) => {
+      let _ = serialize_string(value, &mut out);
+    }
+    Token::UnquotedUrl(value) => {
+      out.push_str("url(");
+      let _ = serialize_string(value, &mut out);
+      out.push(')');
+    }
+    Token::Delim(value) => {
+      out.push(*value);
+    }
+    Token::Number {
+      value,
+      int_value,
+      has_sign,
+    } => {
+      write_token_number(*value, *int_value, *has_sign, &mut out);
+    }
+    Token::Percentage {
+      unit_value,
+      int_value,
+      has_sign,
+    } => {
+      write_token_number(*unit_value * 100.0, *int_value, *has_sign, &mut out);
+      out.push('%');
+    }
+    Token::Dimension {
+      value,
+      int_value,
+      has_sign,
+      unit,
+    } => {
+      write_token_number(*value, *int_value, *has_sign, &mut out);
+      let _ = serialize_identifier(unit, &mut out);
+    }
+    Token::WhiteSpace(content) => {
+      out.push_str(content);
+    }
+    Token::Comment(content) => {
+      out.push_str("/*");
+      out.push_str(content);
+      out.push_str("*/");
+    }
+    Token::Colon => out.push(':'),
+    Token::Semicolon => out.push(';'),
+    Token::Comma => out.push(','),
+    Token::IncludeMatch => out.push_str("~="),
+    Token::DashMatch => out.push_str("|="),
+    Token::PrefixMatch => out.push_str("^="),
+    Token::SuffixMatch => out.push_str("$="),
+    Token::SubstringMatch => out.push_str("*="),
+    Token::CDO => out.push_str("<!--"),
+    Token::CDC => out.push_str("-->"),
+    Token::Function(name) => {
+      let _ = serialize_identifier(name, &mut out);
+      out.push('(');
+    }
+    Token::ParenthesisBlock => out.push('('),
+    Token::SquareBracketBlock => out.push('['),
+    Token::CurlyBracketBlock => out.push('{'),
+    Token::BadUrl(contents) => {
+      out.push_str("url(");
+      out.push_str(contents);
+      out.push(')');
+    }
+    Token::BadString(value) => {
+      let mut quoted = String::new();
+      let _ = serialize_string(value, &mut quoted);
+      out.push_str(quoted.strip_suffix('"').unwrap_or(&quoted));
+    }
+    Token::CloseParenthesis => out.push(')'),
+    Token::CloseSquareBracket => out.push(']'),
+    Token::CloseCurlyBracket => out.push('}'),
+  }
+
+  out
 }
 
 impl fmt::Display for ValueError<'_> {
@@ -61,10 +179,9 @@ impl fmt::Display for ValueError<'_> {
         token,
         expect,
         valid_tokens,
-      } => f.write_str(&expect.build_message(
-        &CssParserToCss::to_css_string(token),
-        merge_enum_values(valid_tokens),
-      )),
+      } => {
+        f.write_str(&expect.build_message(&format_token(token), merge_enum_values(valid_tokens)))
+      }
     }
   }
 }

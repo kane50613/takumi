@@ -2,6 +2,7 @@
 
 use std::{cell::RefCell, hash::Hasher, rc::Rc, sync::Arc};
 
+use harfrust::Buffer;
 use rustc_hash::{FxHashMap, FxHasher};
 
 use super::{
@@ -344,6 +345,7 @@ pub(crate) struct FontFallbackMap {
   /// the sole holders of theirs.
   families: FxHashMap<u64, Vec<FontFamily>>,
   ranks: FaceRanks,
+  buffer: Rc<RefCell<Buffer>>,
 }
 
 impl FontFallbackMap {
@@ -360,7 +362,9 @@ impl FontFallbackMap {
       return Rc::clone(list);
     }
 
-    let list = Rc::new(FontFallbackList::new(fonts, key, &mut self.ranks));
+    let mut list = FontFallbackList::new(fonts, key, &mut self.ranks);
+    list.shape_cache.buffer = Rc::clone(&self.buffer);
+    let list = Rc::new(list);
 
     let families = self.families.entry(key.family.digest()).or_default();
     let family = match families

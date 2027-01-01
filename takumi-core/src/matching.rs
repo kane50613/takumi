@@ -36,6 +36,32 @@ use crate::{
   viewport::Viewport,
 };
 
+/// A document root has no ancestors. If the subject only reads the element's own
+/// tag, ID or classes, matching its page style does not need an arena of descendants.
+#[cfg(feature = "fragmentation")]
+pub(crate) fn page_root_is_local(root: &Node, sheet: &StyleSheet) -> bool {
+  sheet.rules().iter().all(|rule| {
+    rule.scope.is_none()
+      && rule.selectors.slice().iter().all(|selector| {
+        let mut subject = selector.iter();
+        subject.all(|part| {
+          matches!(
+            part,
+            Component::Class(_)
+              | Component::ID(_)
+              | Component::LocalName(_)
+              | Component::ExplicitUniversalType
+              | Component::Root
+          )
+        }) && matches!(
+          subject.next_sequence(),
+          None | Some(Combinator::Child | Combinator::Descendant)
+        )
+      })
+  }) && InputType::of(root) != Some(InputType::Radio)
+    && root.subtree().all(|node| node.metadata.tw.is_none())
+}
+
 /// What the root of a matched tree is.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MatchRoot {

@@ -240,7 +240,14 @@ impl BoxBuilder {
 impl<'r> BoxRef<'r> {
   /// The first column of its cell `cell`.
   pub(crate) fn table_cell_column(self, cell: BoxId) -> Option<usize> {
-    self.table()?.cell_columns.get(&cell).copied()
+    let table = self.table()?;
+    let cell = self.boxes().get(cell);
+    let row = cell.parent()?;
+    let section = row.parent()?;
+    let index = *table.section_indices.get(section.position as usize)?;
+    let part = table.sections.get(index)?.rows.get(row.position as usize)?;
+    let slot = part.cells.get(cell.position as usize)?;
+    (part.instance(slot).node == cell.id).then_some(slot.column)
   }
 
   pub(crate) fn table_borders(self) -> Option<&'r TableBorders> {

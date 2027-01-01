@@ -1,5 +1,7 @@
 //! JPEG header sizing and reduced-resolution decoding.
 
+#![cfg_attr(not(test), deny(clippy::indexing_slicing, clippy::string_slice))]
+
 mod header;
 mod huffman;
 mod idct;
@@ -14,6 +16,7 @@ use self::{
 };
 use super::DecodeResult;
 use super::{DecodeError, DecodeFailure, DecodeTarget, DetectedImageFormat, check_dimensions};
+use crate::bytes::Bytes;
 use crate::resources::image_buffer::ImageBuffer;
 
 /// The most scans a picture is read from. Encoders write about ten, and a scan can cover the whole
@@ -34,8 +37,8 @@ fn frame_size(frame: &Frame) -> DecodeResult<(u32, u32)> {
 /// Decodes `bytes` as far as they go: once a scan is read, what breaks after it keeps the picture.
 pub(super) fn decode_to(bytes: &[u8], target: Option<DecodeTarget>) -> DecodeResult<ImageBuffer> {
   let mut header = Header::default();
-  let mut position = 0;
-  let mut stop = header.read(bytes, &mut position).map_err(jpeg_error)?;
+  let mut input = Bytes::new(bytes);
+  let mut stop = header.read(&mut input).map_err(jpeg_error)?;
   let frame = header
     .frame
     .as_ref()
@@ -58,11 +61,11 @@ pub(super) fn decode_to(bytes: &[u8], target: Option<DecodeTarget>) -> DecodeRes
     let mut read_scan = || {
       let frame = header.frame.as_ref().ok_or(DecodeFailure::Malformed)?;
       let scan = Scan::parse(frame, segment)?;
-      let mut bits = BitReader::new(bytes, position);
+      let mut bits = BitReader::new(input);
 
       header.latch_quant_tables(&scan)?;
       picture.read(&header, &scan, &mut bits, required & (1u128 << scans) != 0)?;
-      position = bits.position();
+      input = bits.input;
       Ok(())
     };
 
@@ -75,7 +78,7 @@ pub(super) fn decode_to(bytes: &[u8], target: Option<DecodeTarget>) -> DecodeRes
       break;
     }
 
-    match header.read(bytes, &mut position) {
+    match header.read(&mut input) {
       Ok(next) => stop = next,
       Err(_) => break,
     }
@@ -100,7 +103,7 @@ pub(super) fn decode_to(bytes: &[u8], target: Option<DecodeTarget>) -> DecodeRes
 pub(super) fn jpeg_dimensions(bytes: &[u8]) -> DecodeResult<(u32, u32)> {
   let mut header = Header::default();
 
-  header.read(bytes, &mut 0).map_err(jpeg_error)?;
+  header.read(&mut Bytes::new(bytes)).map_err(jpeg_error)?;
   frame_size(&header.frame.ok_or(jpeg_error(DecodeFailure::Malformed))?)
 }
 
@@ -117,9 +120,10 @@ mod tests {
       algorithm: crate::style::ImageScalingAlgorithm::Auto,
     };
     let mut header = Header::default();
-    let mut pos = 0;
+    let mut input = Bytes::new(jpeg);
     let mut checked = 0;
-    while let Ok(Stop::Scan(segment)) = header.read(jpeg, &mut pos) {
+    while let Ok(Stop::Scan(segment)) = header.read(&mut input) {
+      let pos = jpeg.len() - input.len();
       let scan = Scan::parse(header.frame.as_ref().unwrap(), segment).unwrap();
       if scan.start == 0 {
         continue;

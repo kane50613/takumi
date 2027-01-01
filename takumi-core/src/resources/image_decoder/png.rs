@@ -1,11 +1,13 @@
 //! PNG stills, streamed downscaling, and APNG timelines.
 
+#![cfg_attr(not(test), deny(clippy::indexing_slicing, clippy::string_slice))]
 use std::mem::replace;
 
 use super::{
   Canvas, DecodeError, DecodeFailure, DecodeResult, DecodeTarget, DetectedImageFormat, FrameInfo,
   FrameStream, ImageLimits, check_dimensions, covers_canvas, fit_to_target, rgba_buffer,
 };
+use crate::bytes::Bytes;
 use crate::geometry::Size;
 use crate::resources::{
   image_buffer::{ImageBuffer, premultiply_rgba_in_place},
@@ -113,10 +115,7 @@ pub(crate) fn apng_frame_infos(
     match &chunk.id {
       // `PngReader` stops after the frames `acTL` declares.
       b"acTL" => {
-        let declared = chunk
-          .data
-          .first_chunk()
-          .map_or(0, |count| u32::from_be_bytes(*count));
+        let declared = Bytes::new(chunk.data).u32_be().unwrap_or_default();
 
         limit = limit.min(declared as usize);
       }
@@ -269,15 +268,24 @@ impl FrameStream for ApngFrames<'_> {
 }
 
 /// Draws a frame of straight-alpha `source` pixels.
+#[allow(
+  clippy::expect_used,
+  reason = "the reader validates the rectangle before drawing"
+)]
 fn draw(canvas: &mut Canvas, size: (u32, u32), frame: FrameInfo, source: &[u8], shown: bool) {
   let (x, y, width, _) = frame.rect;
   let stride = size.0 as usize;
-  let columns = width as usize;
+  let Some(columns) = std::num::NonZeroUsize::new(width as usize) else {
+    return;
+  };
   let start = y as usize * stride + x as usize;
 
   canvas.draw_frame(size, &frame, shown, |pixels| {
-    for (row, source) in source.as_chunks().0.chunks_exact(columns).enumerate() {
-      let target = &mut pixels[start + row * stride..][..columns];
+    for (row, source) in source.as_chunks().0.chunks_exact(columns.get()).enumerate() {
+      let at = start + row * stride;
+      let target = pixels
+        .get_mut(at..at + columns.get())
+        .expect("validated APNG frame fits the canvas");
 
       if frame.blends {
         blend_row_over(target, source);
@@ -319,10 +327,10 @@ fn blend_over(target: &mut [u8; 4], source: [u8; 4]) {
   let source_alpha = source[3] as u32;
   let target_alpha = target[3] as u32;
   let out_alpha = source_alpha + target_alpha * (255 - source_alpha) / 255;
-  for channel in 0..3 {
-    let source_part = source[channel] as u32 * source_alpha;
-    let target_part = target[channel] as u32 * target_alpha * (255 - source_alpha) / 255;
-    target[channel] = ((source_part + target_part) / out_alpha) as u8;
+  for (target, source) in target.iter_mut().zip(source).take(3) {
+    let source_part = source as u32 * source_alpha;
+    let target_part = *target as u32 * target_alpha * (255 - source_alpha) / 255;
+    *target = ((source_part + target_part) / out_alpha) as u8;
   }
   target[3] = out_alpha as u8;
 }
@@ -511,7 +519,7 @@ mod tests {
     let mut seen = 0;
 
     loop {
-      let length = u32::from_be_bytes(bytes[offset..offset + 4].try_into().unwrap()) as usize;
+      let length = Bytes::new(&bytes[offset..]).u32_be().unwrap() as usize;
       let (start, end) = (offset + 8, offset + 8 + length);
 
       if &bytes[offset + 4..start] == id {
