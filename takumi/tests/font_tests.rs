@@ -682,3 +682,31 @@ fn marks_without_anchors_follow_the_drawn_outline() {
   )
   .unwrap();
 }
+
+/// The syllables of this font have outlines only in its `VARC` table.
+#[test]
+fn draws_variable_composites() {
+  let mut fonts = Fonts::default();
+
+  fonts
+    .register(FontResource::new(read_font("varc-test/varc-ac00-ac01.ttf")))
+    .unwrap();
+
+  let [ga, gag] = ["가", "각"].map(|text| {
+    let node = Node::text(text.to_string()).with_style(Style::default().with(
+      StyleDeclaration::font_size(FontSize::Length(Length::Px(72.0))),
+    ));
+
+    render(
+      RenderOptions::builder()
+        .viewport(Viewport::new((100, 120)))
+        .node(node)
+        .fonts(&fonts)
+        .build(),
+    )
+    .unwrap()
+  });
+
+  assert!(inked_pixels(&ga) > 0);
+  assert!(inked_pixels(&gag) > inked_pixels(&ga));
+}
