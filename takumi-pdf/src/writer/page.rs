@@ -89,13 +89,10 @@ impl Sheet {
       if tagged {
         surface.start_tagged(ContentTag::Artifact);
       }
-      surface.set_fill(None);
-      surface.set_stroke(Some(Stroke::solid(
-        Paint::Color(Color([0; 3])),
-        NormalizedF32::ONE,
-        0.25,
-      )));
-      surface.draw_path(&path);
+      surface.stroke_path(
+        &path,
+        &Stroke::solid(Paint::Color(Color([0; 3])), NormalizedF32::ONE, 0.25),
+      );
       if tagged {
         surface.end_tagged();
       }

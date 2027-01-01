@@ -2,7 +2,12 @@ pub use skrifa::GlyphId;
 use skrifa::{MetadataProvider, raw::TableProvider};
 use takumi_core::style::Affine;
 
-use crate::writer::{color::Color, surface::Surface, text::Font};
+use crate::writer::{
+  color::Color,
+  graphics::paint::{Fill, Stroke},
+  surface::Surface,
+  text::Font,
+};
 
 #[cfg(feature = "images")]
 pub(crate) mod bitmap;
@@ -68,10 +73,12 @@ pub(crate) fn draw_glyph(
   context_color: Color,
   glyph: GlyphId,
   base_transform: Affine,
+  fill: Option<&Fill>,
+  stroke: Option<&Stroke>,
   surface: &mut Surface,
 ) -> Option<()> {
   draw_color_glyph(font, context_color, glyph, base_transform, surface)
-    .or_else(|| outline::draw_glyph(font, glyph, base_transform, surface))
+    .or_else(|| outline::draw_glyph(font, glyph, base_transform, fill, stroke, surface))
 }
 
 /// A glyph that belongs either to a CID font or a Type 3 font.

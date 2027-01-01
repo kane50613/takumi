@@ -9,15 +9,15 @@ use std::{
   sync::Arc,
 };
 
+use smallvec::SmallVec;
+
 use crate::{
   math::clamp_to_finite,
   style::{
     ToCss,
     values::{
       math_expression::{Operator, ValueRange, write_calculation},
-      math_functions::{
-        Trigonometric, equals_preserving_zero_sign, hypot_step, log, pow, rad_to_deg, sign,
-      },
+      math_functions::{Trigonometric, equals_preserving_zero_sign, rad_to_deg},
     },
   },
 };
@@ -194,64 +194,58 @@ impl CalculationNode {
       (Operator::Invert, [Self::Number(number)]) => {
         Some(Self::Number((1.0 / f64::from(*number)) as f32))
       }
-      (Operator::Min | Operator::Max, _) => Self::all_fixed_pixels(children).and_then(|values| {
-        let (first, rest) = values.split_first()?;
-
-        pixels(rest.iter().fold(*first, |result, &value| {
-          let replace = if operator == Operator::Min {
-            value < result
-          } else {
-            result < value
-          };
-
-          if replace { value } else { result }
-        }))
-      }),
-      (Operator::Clamp, _) => Self::all_fixed_pixels(children).and_then(|values| {
-        let [min, value, max] = values[..] else {
-          return None;
-        };
-
-        pixels(std_max(min, std_min(value, max)))
-      }),
-      (Operator::Step(step), _) => Self::all_fixed_pixels(children).and_then(|values| {
-        let [a, b] = values[..] else {
-          return None;
-        };
-
-        pixels(step.evaluate(a, b))
-      }),
-      (Operator::Log, _) => Self::all_fixed_pixels(children)
-        .and_then(|values| pixels(log(*values.first()?, values.get(1).copied()))),
-      (Operator::Hypot, _) => Self::all_fixed_pixels(children)
-        .and_then(|values| pixels(values.into_iter().fold(0.0, hypot_step))),
-      (Operator::Trigonometric(Trigonometric::Atan2), [a, b]) => a
-        .fixed_pixels()
-        .zip(b.fixed_pixels())
-        .and_then(|(a, b)| pixels(Trigonometric::Atan2.evaluate(a, Some(b)))),
+      (Operator::Pow, [Self::Number(a), Self::Number(b)]) => {
+        Some(Self::Number(operator.evaluate(&[*a, *b])))
+      }
       (
-        Operator::Abs
+        Operator::Min
+        | Operator::Max
+        | Operator::Clamp
+        | Operator::Step(_)
+        | Operator::Log
+        | Operator::Hypot
+        | Operator::Abs
         | Operator::Exp
         | Operator::Sqrt
         | Operator::Sign
         | Operator::Trigonometric(_),
-        [child],
-      ) => child.fixed_pixels().and_then(|value| match operator {
-        Operator::Abs => pixels(value.abs()),
-        Operator::Sign => Some(Self::Number(sign(value))),
-        Operator::Exp => Some(Self::Number(value.exp())),
-        Operator::Sqrt => Some(Self::Number(value.sqrt())),
-        Operator::Trigonometric(function) => Some(Self::Number(function.evaluate(value, None))),
-        _ => None,
-      }),
-      (Operator::Pow, [Self::Number(a), Self::Number(b)]) => Some(Self::Number(pow(*a, *b))),
+        _,
+      ) => {
+        let values = Self::all_fixed_pixels(children)?;
+        let valid_arity = match operator {
+          Operator::Min | Operator::Max | Operator::Log => !values.is_empty(),
+          Operator::Clamp => values.len() == 3,
+          Operator::Step(_) | Operator::Trigonometric(Trigonometric::Atan2) => values.len() == 2,
+          Operator::Abs
+          | Operator::Exp
+          | Operator::Sqrt
+          | Operator::Sign
+          | Operator::Trigonometric(_) => values.len() == 1,
+          Operator::Hypot => true,
+          _ => false,
+        };
+        if !valid_arity {
+          return None;
+        }
+        let result = operator.evaluate(&values);
+        let is_number = matches!(operator, Operator::Sign | Operator::Exp | Operator::Sqrt)
+          || matches!(
+            operator,
+            Operator::Trigonometric(f) if f != Trigonometric::Atan2
+          );
+        if is_number {
+          Some(Self::Number(result))
+        } else {
+          pixels(result)
+        }
+      }
       _ => None,
     }
   }
 
   /// Blink's `Evaluate`, `basis` as 100% and each channel keyword as `channels` gives it.
   fn evaluate(&self, basis: f32, zoom: f32, channels: &[Option<f32>]) -> f32 {
-    let operation = match self {
+    let (operator, children) = match self {
       Self::Number(value) => return *value,
       Self::PixelsAndPercent(value) => return value.zoom(zoom).evaluate(basis),
       // A channel without a value, or without an origin colour, is 0.
@@ -260,63 +254,27 @@ impl CalculationNode {
       }
       Self::Operation(operator, children) => (*operator, children),
     };
-    let (operator, children) = operation;
-    let child = |index: usize| children[index].evaluate(basis, zoom, channels);
 
-    match operator {
-      Operator::Add => child(0) + child(1),
-      Operator::Subtract => child(0) - child(1),
-      Operator::Multiply => child(0) * child(1),
-      Operator::Invert => (1.0 / f64::from(child(0))) as f32,
-      Operator::Min | Operator::Max => {
-        let mut result = child(0);
-
-        for index in 1..children.len() {
-          let value = child(index);
-
-          // Blink returns a NaN past the first argument, which `std::min()` would drop.
-          if value.is_nan() {
-            return value;
-          }
-          result = if operator == Operator::Min {
-            std_min(result, value)
-          } else {
-            std_max(result, value)
-          };
-        }
-        result
-      }
-      Operator::Clamp => {
-        let (min, value, max) = (child(0), child(1), child(2));
-
-        if min.is_nan() || value.is_nan() || max.is_nan() {
-          return f32::NAN;
-        }
-        std_max(min, std_min(value, max))
-      }
-      Operator::Step(step) => step.evaluate(child(0), child(1)),
-      Operator::Log => log(child(0), (children.len() == 2).then(|| child(1))),
-      Operator::Hypot => {
-        (0..children.len()).fold(0.0, |value, index| hypot_step(value, child(index)))
-      }
-      Operator::Abs => child(0).abs(),
-      Operator::Exp => child(0).exp(),
-      Operator::Sign => sign(child(0)),
-      Operator::Sqrt => child(0).sqrt(),
-      Operator::Pow => pow(child(0), child(1)),
-      Operator::Trigonometric(function) => {
-        let mut a = child(0);
-
-        if function.takes_angle() && children[0].evaluates_to_number() {
-          a = rad_to_deg(a);
-        }
-
-        let b = (function == Trigonometric::Atan2).then(|| child(1));
-
-        function.evaluate(a, b)
-      }
-      Operator::Divide => f32::NAN,
+    if operator == Operator::Divide {
+      return f32::NAN;
     }
+
+    let mut values: SmallVec<[f32; 4]> = children
+      .iter()
+      .map(|child| child.evaluate(basis, zoom, channels))
+      .collect();
+
+    if operator == Operator::Invert {
+      return (1.0 / f64::from(values[0])) as f32;
+    }
+    if let Operator::Trigonometric(function) = operator
+      && function.takes_angle()
+      && children[0].evaluates_to_number()
+    {
+      values[0] = rad_to_deg(values[0]);
+    }
+
+    operator.evaluate(&values)
   }
 
   /// Blink's `EvaluatesToNumber`.
@@ -379,16 +337,6 @@ impl CalculationNode {
   pub(crate) fn evaluate_value(&self, basis: f32, channels: &[Option<f32>]) -> f32 {
     clamp_to_finite(self.evaluate(basis, 1.0, channels))
   }
-}
-
-/// `std::min()`, which keeps its first argument unless the second is less.
-fn std_min(a: f32, b: f32) -> f32 {
-  if b < a { b } else { a }
-}
-
-/// `std::max()`, which keeps its first argument unless it is less.
-fn std_max(a: f32, b: f32) -> f32 {
-  if a < b { b } else { a }
 }
 
 /// A computed math function that needs a percentage basis to resolve.
