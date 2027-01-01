@@ -135,7 +135,7 @@ impl<'a> PaddedTile<'a> {
   }
 
   /// The padded pixels, none where they are past the pixmap budget.
-  pub(crate) fn to_pixmap(self) -> Option<Pixmap> {
+  pub(crate) fn to_pixmap<const ROWS: bool>(self) -> Option<Pixmap> {
     let width = self.width();
     let size = Size::new(width, self.height());
 
@@ -145,6 +145,32 @@ impl<'a> PaddedTile<'a> {
 
     let mut padded = Pixmap::new(size)?;
 
+    #[cfg(not(target_arch = "wasm32"))]
+    if ROWS && let PaintSource::Pixmap(source) = self.source {
+      if source.width() == 0 || source.height() == 0 {
+        return Some(padded);
+      }
+      let width = width as usize;
+      let pixels = padded.pixels_mut();
+      for (row, source) in pixels
+        .chunks_exact_mut(width)
+        .skip(1)
+        .zip(source.pixels().chunks_exact(source.width() as usize))
+      {
+        row[1..width - 1].copy_from_slice(source);
+        if self.spacing.width == 0.0 {
+          row[0] = row[width - 2];
+          row[width - 1] = row[1];
+        }
+      }
+      if self.spacing.height == 0.0 {
+        let last = source.height() as usize * width;
+        pixels.copy_within(last..last + width, 0);
+        pixels.copy_within(width..2 * width, last + width);
+      }
+
+      return Some(padded);
+    }
     for (index, pixel) in padded.pixels_mut().iter_mut().enumerate() {
       *pixel = self.get_pixel(index as u32 % width, index as u32 / width);
     }
