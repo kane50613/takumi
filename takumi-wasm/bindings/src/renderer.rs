@@ -1,11 +1,12 @@
-use crate::{helper::map_error, model::*};
+use crate::model::*;
 use serde_wasm_bindgen::{from_value, to_value};
 use std::mem::take;
 use takumi_bindings_common::{
   FontStore,
   input::{ListedFonts, decode_images, retain_svg},
-  listed_needs,
+  js_error, listed_needs,
   options::{Animation, Image},
+  read_options,
   source::{JsSourceCache, read_source},
   source_cache::{ParsedSource, Pass},
   warning::Reporter,
@@ -54,7 +55,7 @@ impl Renderer {
       options.map(Into::into),
       Pass::Render,
       None,
-      |image, _| image.encode().map_err(map_error),
+      |image, _| image.encode().map_err(js_error),
     )
   }
 
@@ -70,7 +71,7 @@ impl Renderer {
       options.map(Into::into),
       Pass::Render,
       None,
-      |image, _| takumi_svg::render(image.svg().map_err(map_error)?).map_err(map_error),
+      |image, _| takumi_svg::render(image.svg().map_err(js_error)?).map_err(js_error),
     )
   }
 
@@ -87,8 +88,8 @@ impl Renderer {
       Pass::Render,
       None,
       |image, _| {
-        let layout = measure(image.raster().map_err(map_error)?).map_err(map_error)?;
-        to_value(&layout).map(Into::into).map_err(map_error)
+        let layout = measure(image.raster().map_err(js_error)?).map_err(js_error)?;
+        to_value(&layout).map(Into::into).map_err(js_error)
       },
     )
   }
@@ -107,10 +108,10 @@ impl Renderer {
       Pass::Needs,
       fonts,
       |image, listed| {
-        let result = needs(image.raster().map_err(map_error)?);
+        let result = needs(image.raster().map_err(js_error)?);
         to_value(&listed_needs(result, listed))
           .map(Into::into)
-          .map_err(map_error)
+          .map_err(js_error)
       },
     )
   }
@@ -126,12 +127,12 @@ impl Renderer {
   ) -> Result<String, js_sys::Error> {
     Reporter::from_options(Some(options.as_ref())).run(|warnings| {
       let parsed = read_source(source.into(), &self.sources, Pass::Render, warnings)?;
-      let options: RenderOptions = from_value(options.into()).map_err(map_error)?;
+      let options: RenderOptions = from_value(options.into()).map_err(js_error)?;
       let format = options
         .encoding()
         .ok_or_else(|| js_sys::Error::new("Raw format is not supported for data URL"))?;
       let bytes = self.draw(parsed, options, warnings, None, |image, _| {
-        image.encode().map_err(map_error)
+        image.encode().map_err(js_error)
       })?;
       Ok(to_data_url(format.content_type(), &bytes))
     })
@@ -146,7 +147,7 @@ impl Renderer {
   ) -> Result<RenderNeedsType, JsValue> {
     Reporter::from_options(Some(options.as_ref())).run(|warnings| {
       let listed = self.fonts.listed(fonts.map(Into::into))?;
-      let mut options: RenderAnimationOptions = from_value(options.into()).map_err(map_error)?;
+      let mut options: RenderAnimationOptions = from_value(options.into()).map_err(js_error)?;
       retain_svg(&mut options.images);
       let fonts = self.fonts.for_needs(
         &mut options.font_families,
@@ -156,7 +157,7 @@ impl Renderer {
       let result = self.animation(&fonts, options, warnings)?.needs();
       Ok(
         to_value(&listed_needs(result, listed.as_ref()))
-          .map_err(map_error)?
+          .map_err(js_error)?
           .into(),
       )
     })
@@ -165,7 +166,7 @@ impl Renderer {
   #[wasm_bindgen(js_name = renderAnimation, unchecked_return_type = "Uint8Array<ArrayBuffer>")]
   pub fn render_animation(&self, options: RenderAnimationOptionsType) -> Result<Vec<u8>, JsValue> {
     Reporter::from_options(Some(options.as_ref())).run(|warnings| {
-      let options: RenderAnimationOptions = from_value(options.into()).map_err(map_error)?;
+      let options: RenderAnimationOptions = from_value(options.into()).map_err(js_error)?;
       if let Some(reason) = options.invalid() {
         return Err(JsValue::from_str(reason));
       }
@@ -174,7 +175,7 @@ impl Renderer {
         self
           .animation(&fonts, options, warnings)?
           .encode()
-          .map_err(map_error)?,
+          .map_err(js_error)?,
       )
     })
   }
@@ -192,11 +193,7 @@ impl Renderer {
     Reporter::from_options(options.as_ref()).run(|warnings| {
       let listed = self.fonts.listed(fonts.map(Into::into))?;
       let parsed = read_source(source.into(), &self.sources, pass, warnings)?;
-      let mut options: RenderOptions = options
-        .map(from_value)
-        .transpose()
-        .map_err(map_error)?
-        .unwrap_or_default();
+      let mut options: RenderOptions = read_options(options)?;
       if pass == Pass::Needs {
         retain_svg(&mut options.images);
       }
@@ -220,7 +217,7 @@ impl Renderer {
     let fonts = self
       .fonts
       .for_needs(&mut options.font_families, listed, &options.font_scope);
-    let stylesheet = options.stylesheet(&self.cache, css).map_err(map_error)?;
+    let stylesheet = options.stylesheet(&self.cache, css).map_err(js_error)?;
     let image = Image {
       options,
       node,
@@ -248,7 +245,7 @@ impl Renderer {
       warnings,
       scenes,
       |source| read_source(source, &JsSourceCache::default(), Pass::Render, warnings),
-      map_error,
+      js_error,
     )
   }
 }
