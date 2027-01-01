@@ -9,6 +9,7 @@ use std::{
 
 use takumi_core::diagnostics::Warnings;
 use takumi_core::resources::{
+  cache::WeakCache,
   image_buffer::rgba_len,
   png_encoder::{Pixels, PngEncoding, PngWriter},
 };
@@ -100,6 +101,7 @@ impl OutputFormat {
 /// [`into_raw`](Bitmap::into_raw).
 #[derive(Debug, Clone)]
 pub struct Bitmap {
+  pub(crate) cache: Option<WeakCache>,
   width: u32,
   height: u32,
   data: Arc<Vec<u8>>,
@@ -132,6 +134,7 @@ impl Bitmap {
     (data.len() == rgba_len(width, height)?).then(|| Self {
       width,
       height,
+      cache: None,
       data: Arc::new(data),
     })
   }
@@ -150,6 +153,7 @@ impl Bitmap {
     Self {
       width,
       height,
+      cache: None,
       data: Arc::new(pixel.repeat(len / 4)),
     }
   }
@@ -165,6 +169,7 @@ impl Bitmap {
     Self {
       width,
       height,
+      cache: None,
       data: Arc::new(data),
     }
   }
@@ -270,6 +275,7 @@ impl Bitmap {
     Self {
       width,
       height,
+      cache: self.cache.clone(),
       data: Arc::new(data),
     }
   }
@@ -454,7 +460,8 @@ fn encode_image(image: &Bitmap, destination: &mut Sink<'_>, format: OutputFormat
         writer.palette(&palette.rgb(), palette.alphas().as_deref());
       }
 
-      let image_data = png_image_data(PngEncoding::for_pixels(pixels), pixels);
+      let cache = image.cache.as_ref().and_then(WeakCache::upgrade);
+      let image_data = png_image_data(PngEncoding::for_pixels(pixels), pixels, cache.as_ref());
 
       writer.image_data(&image_data, None);
       destination.write_all(&writer.finish())?;
@@ -472,8 +479,12 @@ fn encode_image(image: &Bitmap, destination: &mut Sink<'_>, format: OutputFormat
 /// The PNG image data of `pixels`. It is not generic, so the scanline filters that inline into it
 /// are built with this crate, for speed, and not with the one that names the writer.
 #[inline(never)]
-fn png_image_data(encoding: PngEncoding, pixels: Pixels<'_>) -> Vec<u8> {
-  encoding.encode(pixels)
+fn png_image_data(
+  encoding: PngEncoding,
+  pixels: Pixels<'_>,
+  cache: Option<&takumi_core::Cache>,
+) -> Vec<u8> {
+  encoding.encode_in(pixels, cache)
 }
 
 /// The error for an image with no pixels to write.
@@ -713,7 +724,7 @@ where
     let frame_pixels =
       Pixels::rgba(pixels.as_raw(), pixels.width() as usize).ok_or_else(empty_image)?;
 
-    let image_data = png_image_data(encoding, frame_pixels);
+    let image_data = png_image_data(encoding, frame_pixels, None);
 
     writer.image_data(&image_data, (written > 0).then_some(&mut sequence));
     destination.write_all(&writer.take())?;

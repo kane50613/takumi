@@ -468,7 +468,9 @@ impl Canvas {
     let mut data = self.image.take();
     demultiply_rgba_in_place(&mut data);
 
-    Bitmap::from_raw(width, height, data).ok_or_else(dimension_mismatch)
+    let mut bitmap = Bitmap::from_raw(width, height, data).ok_or_else(dimension_mismatch)?;
+    bitmap.cache = Some(self.cache.downgrade());
+    Ok(bitmap)
   }
 
   pub(crate) fn pixmap(&self) -> PixmapRef<'_> {

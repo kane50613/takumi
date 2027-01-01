@@ -7,10 +7,14 @@ use std::{io, mem};
 
 pub use self::scanline::Pixels;
 use self::scanline::Scanlines;
-use crate::resources::{
-  deflate::{Search, compress_segmented, crc32},
-  image_decoder::PNG_SIGNATURE,
-  png_reader::ColorType,
+use crate::{
+  content_key::ContentKey,
+  resources::{
+    cache::Cache,
+    deflate::{Search, SegmentCache, compress_segments, crc32},
+    image_decoder::PNG_SIGNATURE,
+    png_reader::ColorType,
+  },
 };
 
 /// The search for matches, scanline filter, and segments an image's data deflates with, chosen once and
@@ -99,16 +103,72 @@ impl PngEncoding {
   #[inline]
   #[optimize(speed)]
   pub fn encode(self, pixels: Pixels<'_>) -> Vec<u8> {
-    let scanlines = Scanlines::new(pixels, self.adaptive);
+    self.encode_in(pixels, None)
+  }
 
-    compress_segmented(
+  /// Encodes this PNG using the cache that painted its pixels, when available.
+  #[doc(hidden)]
+  #[inline]
+  #[optimize(speed)]
+  pub fn encode_in(self, pixels: Pixels<'_>, cache: Option<&Cache>) -> Vec<u8> {
+    self.encode_segments(pixels, cache.filter(|_| self.segments == MAX_SEGMENTS))
+  }
+
+  #[inline]
+  #[optimize(speed)]
+  fn encode_segments(self, pixels: Pixels<'_>, cache: Option<&Cache>) -> Vec<u8> {
+    let scanlines = Scanlines::new(pixels, self.adaptive);
+    let key = |sample, primed: std::ops::Range<usize>, rows: std::ops::Range<usize>, last| {
+      let above = self.adaptive && primed.start > 0;
+      let raw = pixels.raw_rows(primed.start - usize::from(above)..rows.end);
+      let content = if sample {
+        let history = (!primed.is_empty()).then(|| pixels.raw_rows(primed.clone()));
+        sample_rows(raw, history)
+      } else {
+        ContentKey::of(raw)
+      };
+      ContentKey::of_value(&(
+        sample,
+        content,
+        scanlines.len(),
+        pixels.color_type() as u8,
+        rows.start,
+        primed.len(),
+        rows.len(),
+        above,
+        self.adaptive,
+        self.search,
+        last,
+      ))
+    };
+
+    compress_segments(
       pixels.rows(),
       scanlines.len(),
       self.search,
       self.segments,
-      |rows, out| scanlines.append(rows, out),
+      cache
+        .filter(|cache| cache.keeps_png_segments())
+        .map(|cache| SegmentCache { cache, key: &key }),
+      |rows, out, scratch| scanlines.append(rows, out, scratch),
     )
   }
+}
+
+/// Hash adjacent bytes at fixed positions across the rows and the end of the history.
+fn sample_rows(raw: &[u8], history: Option<&[u8]>) -> ContentKey {
+  let mut pieces = [[0; 64]; 24];
+  let span = raw.len().saturating_sub(64);
+  for (index, piece) in pieces[..23].iter_mut().enumerate() {
+    let offset = span * index / 22;
+    let bytes = &raw[offset..][..64.min(raw.len() - offset)];
+    piece[..bytes.len()].copy_from_slice(bytes);
+  }
+  if let Some(history) = history {
+    let tail = &history[history.len().saturating_sub(64)..];
+    pieces[23][..tail.len()].copy_from_slice(tail);
+  }
+  ContentKey::of(pieces.as_flattened())
 }
 
 /// Longest chunk payload PNG allows.
@@ -224,10 +284,18 @@ mod tests {
       }
     });
 
-    assert_eq!(
-      PngEncoding::for_pixels(Pixels::rgba(&rgba, 256).unwrap()).segments,
-      1
-    );
+    let pixels = Pixels::rgba(&rgba, 256).unwrap();
+    let encoding = PngEncoding::for_pixels(pixels);
+    let cache = crate::Cache::default();
+
+    assert_eq!(encoding.segments, 1);
+    for _ in 0..3 {
+      assert_eq!(
+        encoding.encode_in(pixels, Some(&cache)),
+        encoding.encode(pixels)
+      );
+    }
+    assert_eq!(cache.stats().memory.current, 0);
   }
 
   #[test]
@@ -259,5 +327,143 @@ mod tests {
     });
 
     assert!(PngEncoding::for_pixels(Pixels::rgba(&rgba, 256).unwrap()).adaptive);
+  }
+
+  #[test]
+  fn cached_segments_match_cold_for_each_color_type() {
+    let cache = crate::Cache::default();
+    let encoding = super::PHOTO_PNG;
+    let encoding = PngEncoding {
+      segments: 8,
+      ..encoding
+    };
+    let width = 512;
+    let height = 224;
+    let mut rgba = band(width, height, |x, y| {
+      [x as u8, y as u8, (x ^ y) as u8, (x + y) as u8]
+    });
+    let mut indices: Vec<_> = rgba
+      .as_chunks::<4>()
+      .0
+      .iter()
+      .map(|pixel| pixel[2])
+      .collect();
+    let width = width as usize;
+    let segment_rows = height as usize / encoding.segments;
+
+    fn pixels(data: &[u8], width: usize, channels: usize) -> Pixels<'_> {
+      match channels {
+        1 => Pixels::indexed(data, width),
+        3 => Pixels::rgb(data, width),
+        _ => Pixels::rgba(data, width),
+      }
+      .unwrap()
+    }
+
+    for channels in [1, 3, 4] {
+      let encoding = if channels == 1 {
+        PngEncoding {
+          segments: encoding.segments,
+          ..super::FLAT_PNG
+        }
+      } else {
+        encoding
+      };
+      let indexed = channels == 1;
+      let original = pixels(if indexed { &indices } else { &rgba }, width, channels);
+      let want = encoding.encode(original);
+      let before = cache.stats().images.current;
+      assert_eq!(encoding.encode_in(original, Some(&cache)), want);
+      assert_eq!(cache.stats().images.current, before);
+      assert_eq!(encoding.encode_in(original, Some(&cache)), want);
+      assert_eq!(cache.stats().images.current, before);
+      assert_eq!(encoding.encode_in(original, Some(&cache)), want);
+      assert!(cache.stats().images.current > before);
+      let hits = cache.stats().images.hits;
+      assert_eq!(encoding.encode_in(original, Some(&cache)), want);
+      assert!(cache.stats().images.hits > hits);
+
+      let row_len = width * channels;
+      let history = crate::resources::deflate::WINDOW.div_ceil(row_len + 1);
+      for row in [
+        segment_rows,
+        4 * segment_rows - history + 1,
+        7 * segment_rows - history - 1,
+      ] {
+        let slot = row * width;
+        rgba[slot * 4] ^= 0x35;
+        indices[slot] ^= 0x35;
+        let changed = pixels(if indexed { &indices } else { &rgba }, width, channels);
+        let want = encoding.encode(changed);
+        for _ in 0..3 {
+          assert_eq!(encoding.encode_in(changed, Some(&cache)), want);
+        }
+        rgba[slot * 4] ^= 0x35;
+        indices[slot] ^= 0x35;
+      }
+    }
+  }
+
+  #[test]
+  fn an_equal_sample_does_not_reuse_changed_pixels() {
+    let cache = crate::Cache::default();
+    let width = 512;
+    let mut raw = vec![9; width * 4 * 224];
+    let encoding = PngEncoding {
+      segments: 8,
+      ..super::PHOTO_PNG
+    };
+    let first = Pixels::rgba(&raw, width).unwrap();
+    let want = encoding.encode(first);
+    for _ in 0..4 {
+      assert_eq!(encoding.encode_in(first, Some(&cache)), want);
+    }
+    let segment_bytes = (224 / 8) * width * 4;
+    let sample = super::sample_rows(&raw[..segment_bytes], None);
+    raw[128] ^= 0x55;
+    assert_eq!(super::sample_rows(&raw[..segment_bytes], None), sample);
+    let changed = Pixels::rgba(&raw, width).unwrap();
+    let changed_bytes = encoding.encode(changed);
+    assert_ne!(changed_bytes, want);
+    for _ in 0..4 {
+      assert_eq!(encoding.encode_in(changed, Some(&cache)), changed_bytes);
+    }
+  }
+
+  #[test]
+  fn segment_geometry_and_end_are_part_of_the_key() {
+    let cache = crate::Cache::default();
+    let raw: Vec<u8> = (0_u8..=255).cycle().take(256 * 512 * 4).collect();
+    for (width, segments) in [(512, 8), (512, 16), (1024, 8), (512, 8)] {
+      let pixels = Pixels::rgba(&raw, width).unwrap();
+      let encoding = PngEncoding {
+        segments,
+        ..super::PHOTO_PNG
+      };
+      for _ in 0..3 {
+        assert_eq!(
+          encoding.encode_segments(pixels, Some(&cache)),
+          encoding.encode(pixels)
+        );
+      }
+    }
+    let encoding = PngEncoding {
+      segments: 4,
+      ..super::PHOTO_PNG
+    };
+    for height in [256, 192] {
+      let len = height * 512 * 4;
+      let pixels = Pixels::rgba(&raw[..len], 512).unwrap();
+      let encoding = PngEncoding {
+        segments: height / 64,
+        ..encoding
+      };
+      for _ in 0..3 {
+        assert_eq!(
+          encoding.encode_segments(pixels, Some(&cache)),
+          encoding.encode(pixels)
+        );
+      }
+    }
   }
 }
