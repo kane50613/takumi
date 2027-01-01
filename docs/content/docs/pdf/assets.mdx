@@ -64,7 +64,7 @@ const pdf = await render(document);
 | WebP   | Image                                         |
 | GIF    | Left out, with a warning                      |
 
-CSS color filters work on PNG only. A filtered JPEG or WebP fails the render. `filter: blur()` and `drop-shadow()` are left out with a warning.
+CSS color filters such as `grayscale()` draw PNG, JPEG, and WebP images in the native build. In WebAssembly they draw PNG only, and a filtered JPEG or WebP fails the render. A filtered JPEG is stored as new pixels instead of your bytes. `filter: blur()` and `drop-shadow()` are left out with a warning.
 
 ## Emoji
 

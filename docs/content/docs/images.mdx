@@ -121,7 +121,7 @@ Emoji work without setup. They are Twemoji images from a CDN, unless one of your
 import { render } from "takumi-js";
 
 const image = await render(<div tw="text-6xl">Hello 👋</div>, {
-  emoji: "noto", // [!code highlight]
+  emoji: "fluent", // [!code highlight]
 });
 ```
 
@@ -150,8 +150,8 @@ To draw emoji offline, register a color font in [`fonts`](/docs/fonts) and set `
 ```tsx twoslash
 import { render } from "takumi-js";
 
-const image = await render(<div tw="text-3xl">Ship it 🚀</div>, {
-  graphemeImages: { "🚀": "https://example.com/rocket.svg" }, // [!code highlight]
+const image = await render(<div tw="text-3xl">Ship it ✓</div>, {
+  graphemeImages: { "✓": "https://takumi.kane.tw/logo.svg" }, // [!code highlight]
 });
 ```
 
@@ -166,7 +166,7 @@ Some characters, such as `▶` and `‼`, are text by default. Add `U+FE0F` afte
 ```tsx twoslash
 import { render } from "takumi-js";
 
-const image = await render(<img src="https://example.com/image.png" />, {
+const image = await render(<img src="https://takumi.kane.tw/images/docs/hello.png" />, {
   images: { timeout: 3000, maxBytes: 4 * 1024 * 1024 }, // [!code highlight]
 });
 ```

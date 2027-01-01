@@ -11,7 +11,7 @@ Read the paint tree before you change the template. It lists every box, text run
 
 1. **Reproduce at a fixed size.** Build one input that shows the difference, with the same `width`, `height`, `css`, and `fonts` the real render uses. Render it to a file and open the image. Done when you have that input and an image that shows the problem.
 
-2. **Read the paint tree.** For JSX, install `takumi-paint` as a dev dependency and print each node:
+2. **Read the paint tree.** For JSX, install `takumi-paint` as a dev dependency and print each node. Import your own `Card` component for the example below.
 
    ```tsx
    import { paint } from "takumi-paint";
@@ -27,7 +27,7 @@ Read the paint tree before you change the template. It lists every box, text run
 
 3. **Read what the render dropped.** `tree.ignoredDeclarations` lists each declaration and at-rule takumi dropped, once each, and `takumi paint` prints the same list under `ignored`. An entry has the `property` and `value` as written, a `reason` of `unknown-property`, `invalid-value`, or `unknown-at-rule`, and an `origin` of `style-attribute`, `style-sheet`, or `style-object`. Done when you have checked each entry against the declarations the wrong node uses.
 
-4. **Check each declaration on that node.** Look up every property it sets in [reference.md](https://takumi.kane.tw/docs/reference.md). The "Strict style objects" section of [concepts.md](https://takumi.kane.tw/docs/concepts.md) says what happens to a property outside that list and to a value that does not parse, and the rest of "Where it differs from a browser" covers pseudo-classes, `@media`, and image URLs inside `css`. Done when every declaration on the node is supported with the value it uses, or you have found the one that is not.
+4. **Check each declaration on that node.** Look up every property it sets in [reference.md](https://takumi.kane.tw/docs/reference.md). The same reference describes which declarations are skipped. "Where it differs from a browser" in [concepts.md](https://takumi.kane.tw/docs/concepts.md) covers pseudo-classes and `@media`. Done when every declaration on the node is supported with the value it uses, or you have found the one that is not.
 
 5. **Compare with Chromium.** Open the same markup in Chromium at the same viewport. Done when the difference falls in one of these cases:
    - Chromium draws the same thing, so the template is wrong. Fix the template.

@@ -36,16 +36,12 @@ See [every Google Fonts option](/docs/font-loading#google-fonts-options). On Clo
 import { readFile } from "node:fs/promises";
 import { render } from "takumi-js";
 
-// [!code highlight:4]
-const fonts = [
-  "https://example.com/Inter.woff2",
-  { name: "Brand", data: await readFile("Brand.woff2") },
-];
+const fonts = [{ name: "Brand", data: await readFile("Brand.woff2") }]; // [!code highlight]
 
 const image = await render(<h1 style={{ fontFamily: "Brand" }}>Hello</h1>, { fonts });
 ```
 
-String entries are fetched as URLs, not read from disk. Read local files into bytes and pass them in `data`.
+Put `Brand.woff2` beside your script. Read local files into bytes and pass them in `data`. A plain string in `fonts` must be a URL.
 
 Takumi reads WOFF2, WOFF, TTF, OTF, and TTC. Define the list once, outside your request handler, so renders [reuse the fonts](/docs/font-loading#reusing-fonts-across-renders).
 

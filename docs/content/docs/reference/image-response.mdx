@@ -13,7 +13,7 @@ Bun.serve({
 });
 ```
 
-`ImageResponse` is a web `Response` with the same API as `next/og`. It takes JSX, an HTML string, or a node tree.
+`ImageResponse` is a web `Response` that can replace `next/og` in a route. It takes JSX, an HTML string, or a node tree.
 
 ## Options
 
@@ -69,6 +69,8 @@ async function handler() {
   }
 }
 ```
+
+Return `handler()` from your route.
 
 A character no font covers only logs a [warning](/docs/font-loading#what-a-render-could-not-draw). `ready` still resolves.
 
