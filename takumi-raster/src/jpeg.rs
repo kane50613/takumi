@@ -446,7 +446,8 @@ fn ycc_from_rgb<const N: usize>(pixels: &[[u8; 4]; N]) -> [[i16; N]; 3] {
 
 /// The cosine transform of `jpeg_fdct_islow`, along the rows and then the columns.
 /// <https://github.com/libjpeg-turbo/libjpeg-turbo/blob/main/src/jfdctint.c>
-#[inline(always)]
+#[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+#[cfg_attr(target_arch = "wasm32", optimize(speed), inline(never))]
 fn transform(block: &mut Block) {
   let rows = transform_columns(&transpose(*block), true);
 
