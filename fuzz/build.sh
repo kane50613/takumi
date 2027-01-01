@@ -21,11 +21,17 @@ seeds() {
   files=$(mktemp -d)
   shift
   for extension; do
-    # Files in two folders can share a name.
-    git -C .. ls-files -z "*.$extension" | (cd .. && xargs -0r cp --backup=numbered -t "$files")
+    # Files in two folders can share a name; curated seeds below are added per target.
+    git -C .. ls-files -z "*.$extension" ":!fuzz/seeds" | (cd .. && xargs -0r cp --backup=numbered -t "$files")
   done
+  if [[ -d "seeds/$target" ]]; then
+    cp --backup=numbered -t "$files" "seeds/$target"/*
+  fi
   zip -qrj "$OUT/${target}_seed_corpus.zip" "$files"
+  rm -rf "$files"
 }
 seeds html html
 seeds font ttf otf ttc woff woff2
 seeds image png jpg jpeg gif webp svg
+seeds coverage
+seeds stroke
