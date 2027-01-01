@@ -9,7 +9,7 @@ use std::{
 
 use takumi_core::diagnostics::Warnings;
 use takumi_core::resources::{
-  cache::WeakCache,
+  cache::{Cache, WeakCache},
   image_buffer::rgba_len,
   png_encoder::{Pixels, PngEncoding, PngWriter},
 };
@@ -107,6 +107,17 @@ pub struct Bitmap {
   data: Arc<Vec<u8>>,
 }
 
+impl Drop for Bitmap {
+  fn drop(&mut self) {
+    if Cache::REUSES
+      && let Some(cache) = self.cache.as_ref().and_then(WeakCache::upgrade)
+      && let Some(bytes) = Arc::get_mut(&mut self.data)
+    {
+      cache.put_bytes(std::mem::take(bytes));
+    }
+  }
+}
+
 impl Bitmap {
   /// Width in pixels.
   pub fn width(&self) -> u32 {
@@ -124,8 +135,10 @@ impl Bitmap {
   }
 
   /// Consumes the bitmap into its raw RGBA byte buffer.
-  pub fn into_raw(self) -> Vec<u8> {
-    Arc::unwrap_or_clone(self.data)
+  pub fn into_raw(mut self) -> Vec<u8> {
+    Arc::get_mut(&mut self.data)
+      .map(std::mem::take)
+      .unwrap_or_else(|| (*self.data).clone())
   }
 
   /// Builds a bitmap from raw RGBA bytes, row-major, 4 bytes per pixel. Returns
@@ -461,10 +474,14 @@ fn encode_image(image: &Bitmap, destination: &mut Sink<'_>, format: OutputFormat
       }
 
       let cache = image.cache.as_ref().and_then(WeakCache::upgrade);
-      let image_data = png_image_data(PngEncoding::for_pixels(pixels), pixels, cache.as_ref());
+      let encoding = PngEncoding::for_pixels_in(pixels, cache.as_ref());
+      let image_data = png_image_data(encoding, pixels, cache.as_ref());
 
       writer.image_data(&image_data, None);
       destination.write_all(&writer.finish())?;
+      if let (Some(cache), Some(palette)) = (cache, palette) {
+        cache.put_bytes(palette.indices);
+      }
     }
     OutputFormat::WebP { quality } => {
       destination.write_all(&webp::encode(image, Some(quality))?)?

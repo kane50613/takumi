@@ -29,6 +29,7 @@ use crate::{
   diagnostics::{WarningKind, Warnings},
   layout::intercept::{InterceptCache, InterceptKey, Spans},
   resources::{
+    deflate::{Deflate, Search},
     glyph_cache::{self, CachedGlyph, GlyphCache, GlyphKey, GlyphKind},
     held_fonts::{HeldFonts, IdleFont},
     image::{ImageCacheMode, ImageError, ImageLimits, ImageResult, ImageSource},
@@ -57,6 +58,11 @@ impl WeakCache {
   /// Restores access to the render cache if it is still alive.
   pub fn upgrade(&self) -> Option<Cache> {
     self.0.upgrade().map(Cache)
+  }
+
+  #[inline]
+  pub fn take_bytes(&self, len: usize) -> Option<Vec<u8>> {
+    REUSES.then(|| self.upgrade()?.take_bytes(len)).flatten()
   }
 }
 
@@ -132,6 +138,26 @@ impl Default for Cache {
 }
 
 impl Cache {
+  #[doc(hidden)]
+  pub const REUSES: bool = REUSES;
+
+  #[inline]
+  #[doc(hidden)]
+  pub fn take_bytes(&self, len: usize) -> Option<Vec<u8>> {
+    REUSES
+      .then(|| self.0.pool.reserve.as_ref()?.take_bytes(len))
+      .flatten()
+  }
+
+  #[inline]
+  #[doc(hidden)]
+  pub fn put_bytes(&self, buf: Vec<u8>) {
+    if REUSES && let Some(r) = &self.0.pool.reserve {
+      r.put_bytes(buf);
+      self.0.pool.kept_one();
+    }
+  }
+
   /// Borrows the lifetime of this cache without keeping its pool alive.
   #[doc(hidden)]
   pub fn downgrade(&self) -> WeakCache {
@@ -561,6 +587,71 @@ impl KindCounts {
 
 type PoolStore = Store<PoolKey, Weighed<PoolEntry>, ByBytes, DefaultHashBuilder, PoolLifecycle>;
 
+// musl returns large freed blocks to the kernel on every free; glibc adapts its mmap threshold.
+const REUSES: bool = cfg!(target_env = "musl");
+const KEPT_BUFFERS: usize = 11 << 20;
+const KEPT_DEFLATES: usize = 5 << 20;
+const RESERVE_BYTES: u64 = (KEPT_BUFFERS + KEPT_DEFLATES) as u64;
+/// Smaller buffers come back from the allocator fast enough.
+const SMALLEST_KEPT: usize = 64 << 10;
+
+#[derive(Default)]
+struct Reserve {
+  bytes: Mutex<(VecDeque<Vec<u8>>, usize)>,
+  deflates: Mutex<(Vec<(Deflate, usize)>, usize)>,
+}
+
+impl Reserve {
+  fn bytes(&self) -> u64 {
+    (self.bytes.lock().map_or(0, |b| b.1) + self.deflates.lock().map_or(0, |d| d.1)) as u64
+  }
+
+  fn take_bytes(&self, len: usize) -> Option<Vec<u8>> {
+    let fit = |v: &Vec<u8>| v.capacity() >= len && v.capacity() / 2 <= len;
+    let mut b = (len >= SMALLEST_KEPT).then(|| self.bytes.lock().ok())??;
+    let buf = b.0.iter().rposition(fit).and_then(|i| b.0.remove(i))?;
+    b.1 -= buf.capacity();
+    Some(buf)
+  }
+
+  fn put_bytes(&self, mut buf: Vec<u8>) {
+    buf.clear();
+    let cap = buf.capacity();
+    let mut evicted = Vec::new();
+    if (SMALLEST_KEPT..=KEPT_BUFFERS).contains(&cap)
+      && let Ok(mut b) = self.bytes.lock()
+    {
+      while b.1 + cap > KEPT_BUFFERS
+        && let Some(old) = b.0.pop_front()
+      {
+        b.1 -= old.capacity();
+        evicted.push(old);
+      }
+      b.1 += cap;
+      b.0.push_back(buf);
+    }
+  }
+
+  fn take_deflate(&self, search: Search) -> Option<Deflate> {
+    let mut d = self.deflates.lock().ok()?;
+    let (mut deflate, cost) = d.0.pop()?;
+    d.1 -= cost;
+    deflate.search = search;
+    Some(deflate)
+  }
+
+  fn put_deflate(&self, deflate: Deflate) {
+    if let Some(cost) = deflate.reusable_bytes()
+      && let Ok(mut d) = self.deflates.lock()
+      && d.0.len() < 6
+      && d.1 + cost <= KEPT_DEFLATES
+    {
+      d.1 += cost;
+      d.0.push((deflate, cost));
+    }
+  }
+}
+
 /// The bytes every kind shares, in one store keyed by kind.
 pub(crate) struct Pool {
   store: PoolStore,
@@ -571,6 +662,7 @@ pub(crate) struct Pool {
   high: AtomicU64,
   lifecycle: PoolLifecycle,
   trial: Mutex<Trial>,
+  reserve: Option<Reserve>,
 }
 
 /// The images no later render has drawn yet, oldest first, and the bytes they take. They share
@@ -599,16 +691,37 @@ impl Trial {
 
 impl Pool {
   fn new(options: CacheOptions) -> Self {
+    let reserve =
+      (REUSES && options.max_bytes >= CacheOptions::DEFAULT_MAX_BYTES).then(Reserve::default);
+    let limit = options.max_bytes - if reserve.is_some() { RESERVE_BYTES } else { 0 };
     let lifecycle = PoolLifecycle::default();
 
     Self {
-      store: store(options.max_bytes, &lifecycle),
+      store: store(limit, &lifecycle),
       options,
       held_fonts: AtomicU64::new(0),
       high: AtomicU64::new(0),
       lifecycle,
       trial: Mutex::default(),
+      reserve,
     }
+  }
+
+  pub(crate) fn take_deflate(&self, search: Search) -> Option<Deflate> {
+    REUSES
+      .then(|| self.reserve.as_ref()?.take_deflate(search))
+      .flatten()
+  }
+
+  pub(crate) fn put_deflate(&self, deflate: Deflate) {
+    if REUSES && let Some(r) = &self.reserve {
+      r.put_deflate(deflate);
+      self.kept_one();
+    }
+  }
+
+  pub(crate) fn reserve_bytes(&self) -> u64 {
+    self.reserve.as_ref().map_or(0, Reserve::bytes)
   }
 
   #[cfg(not(all(target_arch = "wasm32", not(target_feature = "atomics"))))]
@@ -662,14 +775,14 @@ impl Pool {
 
   /// Records the bytes held after an entry was kept.
   fn kept_one(&self) {
-    let held = self.store.weight() + self.held_fonts.load(Ordering::Relaxed);
+    let held = self.store.weight() + self.held_fonts.load(Ordering::Relaxed) + self.reserve_bytes();
 
     self.high.fetch_max(held, Ordering::Relaxed);
   }
 
   fn stats(&self) -> CacheStats {
     let kinds = self.kind_stats();
-    let current = kinds.iter().map(|kind| kind.current).sum();
+    let current = kinds.iter().map(|kind| kind.current).sum::<u64>() + self.reserve_bytes();
 
     CacheStats {
       memory: CacheMemoryStats {
