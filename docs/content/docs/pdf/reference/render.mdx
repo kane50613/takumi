@@ -162,6 +162,11 @@ These can't be combined with `viewport`.
       description: "Reads the page count and rectangles of elements with an id.",
       typeDescriptionLink: "/docs/pdf/pagination#count-the-pages",
     },
+    onWarning: {
+      type: "(warning: TakumiWarning) => void",
+      description: "Receives warnings from this render instead of console.warn.",
+      typeDescriptionLink: "/docs/reference/render#collect-warnings",
+    },
     signal: {
       type: "AbortSignal",
       description: "Cancels the render.",

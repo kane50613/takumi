@@ -52,7 +52,7 @@ System fonts are not read. The only built-in font is Geist, for Western European
 ```tsx twoslash
 import { prepare, render } from "takumi-pdf";
 
-const document = await prepare(<img src="https://example.com/logo.png" />);
+const document = await prepare(<img src="https://takumi.kane.tw/images/docs/hello.png" />);
 const pdf = await render(document);
 ```
 
@@ -64,7 +64,7 @@ const pdf = await render(document);
 | WebP   | Image                                         |
 | GIF    | Left out, with a warning                      |
 
-CSS color filters work on PNG only. A filtered JPEG or WebP fails the render. `filter: blur()` and `drop-shadow()` are left out with a warning.
+CSS color filters such as `grayscale()` can draw PNG, JPEG, and WebP images. `filter: blur()` and `drop-shadow()` are left out with a warning.
 
 ## Emoji
 

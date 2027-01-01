@@ -5,10 +5,10 @@ description: Return images or PDFs from App Router route handlers.
 ---
 
 ```npm
-npm i takumi-js
+npm i takumi-js react
 ```
 
-Keep the native addon out of the bundle. Turbopack fails to build without this setting:
+In your App Router project, add `@takumi-rs/core` to `serverExternalPackages` so Next.js loads the native addon at runtime.
 
 ```ts title="next.config.ts"
 import type { NextConfig } from "next";
@@ -32,7 +32,7 @@ export function GET(request: Request) {
 }
 ```
 
-Open `/og?title=Hello`.
+Start your Next.js app and open `/og?title=Hello` to check the PNG. To use this route as a share image, point the page’s [Open Graph metadata](https://nextjs.org/docs/app/api-reference/functions/generate-metadata#opengraph) at its URL. You can also let Next.js generate the tag using the file convention below.
 
 ## Use the `opengraph-image` file convention
 

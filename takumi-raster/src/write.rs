@@ -1,5 +1,3 @@
-#[cfg(feature = "rayon")]
-use std::collections::VecDeque;
 use std::{
   borrow::{Borrow, Cow},
   io::{self, Write},
@@ -17,7 +15,7 @@ use takumi_core::resources::{
 use typed_builder::TypedBuilder;
 
 #[cfg(feature = "rayon")]
-use crate::render::HeldSample;
+use crate::render::ChunkedFrames;
 #[cfg(not(feature = "rayon"))]
 use crate::render::sequential_frames;
 /// Encode a sequence of RGBA frames into an animated WebP and write to `destination`.
@@ -982,86 +980,6 @@ fn encode_frames(
     AnimationFormat::Apng(options) => {
       encode_animated_png(frames, frame_count, destination, options)
     }
-  }
-}
-
-/// Frames rendered or quantized at once: one for each `rayon` thread.
-#[cfg(feature = "rayon")]
-pub(crate) fn frame_batch_len() -> usize {
-  rayon::current_num_threads().max(1)
-}
-
-/// Frames rendered a chunk at a time in parallel, `next()` rendering a chunk once the last is used
-/// and the last painted one paints no more.
-#[cfg(feature = "rayon")]
-struct ChunkedFrames<'a, 'g> {
-  warnings: &'a Warnings,
-  timeline: &'a Timeline<'a, 'g>,
-  next: u32,
-  ready: VecDeque<Result<AnimationFrame>>,
-  held: HeldSample,
-}
-
-#[cfg(feature = "rayon")]
-impl<'a, 'g> ChunkedFrames<'a, 'g> {
-  fn new(timeline: &'a Timeline<'a, 'g>, warnings: &'a Warnings) -> Self {
-    Self {
-      warnings,
-      timeline,
-      next: 0,
-      ready: VecDeque::new(),
-      held: HeldSample::default(),
-    }
-  }
-}
-
-#[cfg(feature = "rayon")]
-impl Iterator for ChunkedFrames<'_, '_> {
-  type Item = Result<AnimationFrame>;
-
-  fn next(&mut self) -> Option<Self::Item> {
-    use rayon::prelude::*;
-
-    if let Some(frame) = self.ready.pop_front() {
-      return Some(frame);
-    }
-
-    let timeline = self.timeline;
-    let span = timeline.span(self.next)?;
-
-    if let Some(frame) = self.held.frame(span) {
-      self.next += 1;
-
-      return Some(Ok(frame));
-    }
-
-    let end = timeline.len().min(self.next + frame_batch_len() as u32);
-    let chunk: Vec<_> = (self.next..end)
-      .filter_map(|index| timeline.span(index))
-      .collect();
-    let samples: Vec<_> = chunk
-      .par_iter()
-      .map(|&span| timeline.render(span))
-      .collect();
-
-    self.next = end;
-
-    // Only the last sample of a chunk can paint a span not yet rendered.
-    let next = timeline.span(self.next);
-
-    self.ready.extend(chunk.iter().zip(samples).enumerate().map(
-      |(index, (&span, (sample, frame)))| {
-        self.warnings.replay(&frame);
-        let sample = sample?;
-
-        Ok(if index + 1 == chunk.len() {
-          self.held.keep(span, sample, next)
-        } else {
-          sample.into_frame(span)
-        })
-      },
-    ));
-    self.ready.pop_front()
   }
 }
 

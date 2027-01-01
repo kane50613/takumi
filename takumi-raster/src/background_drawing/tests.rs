@@ -380,3 +380,60 @@ fn a_blended_background_starts_inside_the_padding() {
     assert_eq!(&row[8..], [0, 0, 0, 255].repeat(6));
   }
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn fractional_bitmap_background_rows_match_individual_samples() {
+  let fonts = Fonts::default();
+  let image = BackgroundImage::Url(Arc::from(BITMAP_URL));
+
+  // Fractional cover and contain tiles, then repeated tiles and tiles with gaps.
+  let cases = [
+    ("cover", (11, 8), (40.0, 320.0 / 11.0), (40, 20), (0.0, 0.0)),
+    ("contain", (11, 8), (27.5, 20.0), (27, 20), (0.0, 0.0)),
+    ("repeat", (11, 8), (14.5, 10.5), (40, 20), (0.0, 0.0)),
+    ("row spacing", (11, 8), (14.5, 10.5), (40, 25), (0.0, 2.5)),
+    (
+      "column spacing",
+      (11, 8),
+      (14.5, 10.5),
+      (40, 25),
+      (2.5, 0.0),
+    ),
+    ("one pixel", (1, 1), (9.5, 9.5), (29, 19), (0.0, 0.0)),
+  ];
+  for (name, (width, height), tile, dest, spacing) in cases {
+    let (_, source) = opaque_source(width, height);
+    let viewport = Viewport::new(dest);
+    let context = RenderOptions::builder()
+      .fonts(&fonts)
+      .node(Node::container([]))
+      .images(HashMap::from([(Arc::from(BITMAP_URL), source)]))
+      .viewport(viewport)
+      .build()
+      .root_style(viewport);
+    let tile = Size::new(tile.0, tile.1);
+    let tiling = ImageTiling {
+      dest: Rect::from_xywh(0.0, 0.0, dest.0 as f32, dest.1 as f32).unwrap(),
+      phase: Point::new(-0.25, -0.25),
+      tile,
+      image_size: tile,
+      spacing: Size::new(spacing.0, spacing.1),
+    };
+    assert!(!lands_on_pixels(&tiling));
+    let placement = Placement {
+      left: 0,
+      top: 0,
+      width: dest.0,
+      height: dest.1,
+    };
+    let rows = rasterize_pattern::<true>(&image, &tiling, placement, &context)
+      .unwrap()
+      .unwrap();
+    let pixels = rasterize_pattern::<false>(&image, &tiling, placement, &context)
+      .unwrap()
+      .unwrap();
+    assert!(pixels.as_ref().pixels().iter().any(|pixel| pixel[3] > 0));
+    assert_eq!(rows.as_ref().pixels(), pixels.as_ref().pixels(), "{name}");
+  }
+}

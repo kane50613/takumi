@@ -67,7 +67,7 @@ Run `npx wrangler dev` to test locally. For JSX files, rename the entry point to
 
 ## Fonts
 
-Built-in Geist covers Western European text only.
+Built-in Geist covers Western European text only. Replace the worker with this JSX version for Traditional Chinese titles. Run `npm i react`, set `"jsx": "react-jsx"` in `tsconfig.json`, and point your Worker config at `src/worker.tsx`.
 
 Call `googleFonts()` inside `fetch()`, never at module top level, because Workers forbid network requests in global scope. Pass `text` for CJK or other large families so only the needed glyphs download:
 
@@ -80,16 +80,21 @@ export default {
     const title = new URL(request.url).searchParams.get("title") ?? "你好世界";
     const fonts = await googleFonts({ families: ["Noto Sans TC"], text: title });
 
-    return new ImageResponse(<h1 tw="p-16 text-6xl">{title}</h1>, {
-      width: 1200,
-      height: 630,
-      fonts,
-    });
+    return new ImageResponse(
+      <h1 lang="zh-Hant" tw="p-16 text-6xl" style={{ fontFamily: "Noto Sans TC" }}>
+        {title}
+      </h1>,
+      {
+        width: 1200,
+        height: 630,
+        fonts,
+      },
+    );
   },
 };
 ```
 
-To bundle a local font file with Wrangler, add a `Data` rule to `wrangler.jsonc` and import the file:
+Open `/?title=你好世界` locally to check the image. To use a local font with Wrangler, put `Brand.woff2` next to the worker and add this rule to the existing `wrangler.jsonc`.
 
 ```jsonc title="wrangler.jsonc"
 {
@@ -132,4 +137,4 @@ export default {
 
 ## Size and limits
 
-The WebAssembly binary is about 4.2 MB, or 1.9 MB gzipped. Check your plan's [Workers limits](https://developers.cloudflare.com/workers/platform/limits/) for script size and CPU time.
+Check your plan's [Workers limits](https://developers.cloudflare.com/workers/platform/limits/) for script size and CPU time.

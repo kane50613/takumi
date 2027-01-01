@@ -5,6 +5,26 @@ description: Wrap, truncate, fit, and decorate text, and set its direction and l
 
 The built-in font covers Western European text only. [Load a font](/docs/fonts) for anything else, Polish and Turkish included.
 
+## Trim the text box
+
+Use `text-box` to align a label by the edges of its letters. This label trims above the capital letters on the first line and below the baseline on the last line. Padding still adds space around the trimmed box.
+
+```tsx twoslash
+import { render } from "takumi-js";
+
+const png = await render(
+  <div style={{ padding: 16, background: "gold" }}>
+    <p style={{ margin: 0, fontSize: 48, lineHeight: "72px", textBox: "trim-both cap alphabetic" }}>
+      NEW
+    </p>
+  </div>,
+);
+
+await Bun.write("label.png", png);
+```
+
+Use `trim-start` to trim only the top, `trim-end` for the bottom, or `normal` to keep the full line height. If the text wraps, the spacing between lines stays the same. For letters with descenders, use `cap text` to keep the font’s descent below the baseline.
+
 ## Fit to container
 
 `text-fit` scales each line to the box width. It does not stop wrapping, so add `nowrap` for a one-line headline.
@@ -156,8 +176,10 @@ Set `lang` to pick the right Chinese, Japanese, or Korean glyphs. It also drives
 
 ```tsx twoslash
 import { render } from "takumi-js";
+import { googleFonts } from "takumi-js/helpers";
 
 const image = await render(<p lang="ja">日本語</p>, {
+  fonts: googleFonts({ families: ["Noto Sans JP"], text: "日本語" }),
   lang: "zh-Hant", // default for nodes without `lang` // [!code highlight]
 });
 ```

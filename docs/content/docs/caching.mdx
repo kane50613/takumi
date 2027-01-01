@@ -57,17 +57,26 @@ Sizes are estimates, not process memory. Many misses and evictions mean a larger
 
 ## Skip caching an image
 
-Set `cache: "none"` for images you show once. Here, avatars are skipped and the logo stays.
+Set `cache: "none"` to draw one-off images without keeping their decoded pixels. Here, the avatar skips the cache and the logo stays. Put `avatar.png` and `logo.png` next to the script.
 
 ```tsx twoslash
 import { render } from "takumi-js";
 
-const image = await render(<img src="https://avatars.example.com/1.png" />, {
-  images: {
-    cache: "none", // [!code highlight]
-    sources: [{ src: "logo", data: () => Bun.file("logo.png").bytes(), cache: "auto" }],
+const image = await render(
+  <div tw="flex gap-4">
+    <img src="avatar" width={80} height={80} />
+    <img src="logo" width={80} height={80} />
+  </div>,
+  {
+    images: {
+      cache: "none", // [!code highlight]
+      sources: [
+        { src: "avatar", data: () => Bun.file("avatar.png").bytes() },
+        { src: "logo", data: () => Bun.file("logo.png").bytes(), cache: "auto" },
+      ],
+    },
   },
-});
+);
 await Bun.write("out.png", image);
 ```
 

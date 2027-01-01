@@ -5,7 +5,7 @@ description: Use when Takumi renders are slow, either the first render or repeat
 
 # Takumi performance
 
-Measure before you change a budget. A cache helps only when later renders reuse what it keeps, and [performance.md](https://takumi.kane.tw/docs/performance.md) says what each cache holds and how long.
+Measure before you change a budget. A cache helps only when later renders reuse what it keeps, and [caching.md](https://takumi.kane.tw/docs/caching.md) says what each cache holds and how long.
 
 ## Steps
 

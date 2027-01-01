@@ -44,16 +44,17 @@ await writeFile("output.png", png);
 
 ## Fonts
 
-A built-in Geist font covers Latin text. Pass other fonts with each render:
+A built-in Geist font covers Western European text. Put `Inter.woff2` next to your script to use Inter:
 
 ```ts
 import { readFile } from "node:fs/promises";
+import { Renderer } from "@takumi-rs/core";
 
-const png = await renderer.render(node, {
-  width: 1200,
-  height: 630,
-  fonts: [await readFile("./Inter.ttf")],
-});
+const renderer = new Renderer();
+const png = await renderer.render(
+  { type: "text", text: "Hello from Takumi", style: { fontFamily: "Inter" } },
+  { width: 1200, height: 630, fonts: [await readFile("./Inter.woff2")] },
+);
 ```
 
 To render many images with the same fonts, register them once with `renderer.registerFont()`.

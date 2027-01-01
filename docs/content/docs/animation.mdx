@@ -4,7 +4,9 @@ searchTitle: CSS animation to GIF, WebP, APNG, or video
 description: Render CSS keyframes as an animated image, a single frame, or video.
 ---
 
-Write CSS `@keyframes` in a `<style>` tag, then call `renderAnimation()`.
+Write CSS `@keyframes` in a `<style>` tag, then call `renderAnimation()`. CSS `transition` declarations are ignored without warnings. To animate between two styles, put them in `from` and `to` keyframes.
+
+Install with `npm i takumi-js react`, then run this file with `bun animation.tsx`.
 
 ```tsx twoslash title="animation.tsx"
 import { renderAnimation } from "takumi-js";
@@ -45,6 +47,8 @@ await Bun.write("animation.webp", webp);
 
 See every [option](/docs/reference/render#renderanimation).
 
+The [CLI](/docs/cli/images) writes still images. Use `renderAnimation()` in JavaScript to export CSS keyframes as an animated image.
+
 ## One frame with `render()`
 
 ```tsx twoslash
@@ -61,7 +65,9 @@ A paused animation stays at its start, whatever `timeMs` is. To hold a later fra
 
 ## Video with ffmpeg
 
-Pipe raw RGBA frames into ffmpeg. See the [full example](https://github.com/kane50613/takumi/blob/master/example/ffmpeg-keyframe-animation/).
+Install ffmpeg and run `bun video.tsx` to write `out.mp4`. The script pipes 120 raw RGBA frames to ffmpeg at 30 frames per second. Keep the size and frame rate in the ffmpeg arguments in sync with the frames you render.
+
+See the [full example](https://github.com/kane50613/takumi/tree/master/example/ffmpeg-keyframe-animation/).
 
 ```tsx twoslash title="video.tsx"
 import { render } from "takumi-js";
@@ -81,7 +87,9 @@ for (let i = 0; i < 120; i++) {
 }
 
 ffmpeg.stdin.end();
-await ffmpeg.exited;
+if ((await ffmpeg.exited) !== 0) {
+  throw new Error("ffmpeg failed");
+}
 ```
 
 <Video

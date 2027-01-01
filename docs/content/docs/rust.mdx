@@ -1,0 +1,46 @@
+---
+title: Rust
+description: Render an HTML card to PNG with the takumi crate.
+---
+
+With Rust 1.101 or later, create a project and enable HTML input.
+
+```sh
+cargo new card
+cd card
+cargo add takumi --features from-html
+```
+
+Download [Geist.woff2](https://takumi.kane.tw/fonts/Geist.woff2) into the project root. The Rust crate uses the fonts you register and does not read system fonts.
+
+Save this as `src/main.rs`.
+
+```rust title="src/main.rs"
+use std::{error::Error, fs::File, result::Result};
+
+use takumi::{from_html, prelude::*, render, write_image};
+
+fn main() -> Result<(), Box<dyn Error>> {
+    let mut fonts = Fonts::default();
+    fonts.register(FontResource::new(include_bytes!("../Geist.woff2")))?;
+
+    let card = from_html(
+        r#"<div style="height: 100vh; padding: 48px; background: gold;
+                          font-family: Geist; font-size: 48px">Hello from Rust</div>"#,
+        FromHtmlOptions::default(),
+    )?;
+    let options = RenderOptions::builder()
+        .node(card)
+        .viewport(Viewport::new((600, 315)))
+        .fonts(&fonts)
+        .build();
+
+    let image = render(options)?;
+    write_image(&image, &mut File::create("card.png")?, OutputFormat::Png)?;
+    Ok(())
+}
+```
+
+Run `cargo run` to write `card.png`. The viewport sets its size to 600 × 315 pixels. To draw from a tree instead of HTML, build it with [`Node`](https://docs.rs/takumi/latest/takumi/prelude/struct.Node.html) and pass it to the same builder.
+
+Reuse `Fonts` across renders in a long-running process. See [Caching in Rust](/docs/caching#in-rust), [PDF output](/docs/pdf#write-a-pdf-to-a-stream-in-rust), and the [crate reference](https://docs.rs/takumi).
