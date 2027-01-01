@@ -1110,7 +1110,10 @@ impl Runner {
         .unwrap_or_default();
       let (head, body) = html.split_at(doctype);
 
-      format!("{head}<html class=\"{}\">{body}", class.unwrap_or_default())
+      format!(
+        "{head}<html class=\"{}\">{body}",
+        class.unwrap_or_default().replace(',', " ")
+      )
     };
     let variant = class.map(|_| with_class(source));
     let source = variant.as_deref().unwrap_or(source);

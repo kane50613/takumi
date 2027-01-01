@@ -3,12 +3,13 @@ use std::{
   collections::HashMap,
   hash::{Hash, Hasher},
   mem::{discriminant, take},
+  slice,
   sync::{Arc, LazyLock},
 };
 
 use cssparser::{Parser, StyleSheetParser};
 use precomputed_hash::PrecomputedHash;
-use selectors::parser::{Component, SelectorList};
+use selectors::parser::{Component, Selector, SelectorList};
 
 #[cfg(feature = "font-face")]
 use crate::style::rules::font_face_rule::FontFaceRule;
@@ -74,29 +75,47 @@ impl PartialEq for Scope {
 
 impl Eq for Scope {}
 
-// The names in the selectors tell the scopes of a stylesheet apart, and `eq` settles the rest.
 impl Hash for Scope {
   fn hash<H: Hasher>(&self, state: &mut H) {
     self.owner.hash(state);
     self.parent_id().hash(state);
     for list in [&self.start, &self.end].into_iter().flatten() {
-      for component in list
-        .slice()
-        .iter()
-        .flat_map(|selector| selector.iter_raw_match_order())
-      {
-        discriminant(component).hash(state);
-        match component {
-          Component::ID(name)
-          | Component::Class(name)
-          | Component::AttributeInNoNamespace { value: name, .. } => {
-            name.precomputed_hash().hash(state)
-          }
-          Component::LocalName(local) => local.name.precomputed_hash().hash(state),
-          Component::Nth(nth) => (nth.an_plus_b.0, nth.an_plus_b.1).hash(state),
-          _ => {}
+      hash_selectors(list.slice(), state);
+    }
+  }
+}
+
+/// Hashes the names and numbers in `selectors`, which tell the scopes of a stylesheet apart. `eq`
+/// settles the rest.
+fn hash_selectors<H: Hasher>(selectors: &[Selector<SelectorImpl>], state: &mut H) {
+  for component in selectors.iter().flat_map(Selector::iter_raw_match_order) {
+    discriminant(component).hash(state);
+    match component {
+      Component::ID(name)
+      | Component::Class(name)
+      | Component::AttributeInNoNamespace { value: name, .. } => {
+        name.precomputed_hash().hash(state)
+      }
+      Component::LocalName(local) => local.name.precomputed_hash().hash(state),
+      Component::AttributeInNoNamespaceExists { local_name, .. } => {
+        local_name.precomputed_hash().hash(state)
+      }
+      Component::Nth(nth) => (nth.an_plus_b.0, nth.an_plus_b.1).hash(state),
+      Component::NthOf(nth) => {
+        let index = nth.nth_data().an_plus_b;
+
+        (index.0, index.1).hash(state);
+        hash_selectors(nth.selectors(), state);
+      }
+      Component::Is(list) | Component::Where(list) | Component::Negation(list) => {
+        hash_selectors(list.slice(), state)
+      }
+      Component::Has(relative) => {
+        for relative in relative {
+          hash_selectors(slice::from_ref(&relative.selector), state);
         }
       }
+      _ => {}
     }
   }
 }
