@@ -1,3 +1,25 @@
+## takumi-core@0.45.0
+
+### `text-box` trims the space above and below text
+
+```jsx
+<div style={{ padding: 16, textBox: "trim-both cap alphabetic" }}>Buy now</div>
+```
+
+With `textBox` on a button or a title, its text is measured from the cap height of the first line to the baseline of the last. Equal padding then looks equal above and below the label. `text-box-trim` and `text-box-edge` work on their own too.
+
+### Repeated paragraphs render faster
+
+Takumi can reuse the glyphs and positions of a whole paragraph when the text and font settings match. Longer paragraphs take up more of the font’s existing shaping budget.
+
+### Long tables render faster
+
+Rows with the same styles and structure share their layout work, and equal text in a column is measured once. A PDF of a 2,000-row table takes about 6% less time on native and 8% less in WebAssembly.
+
+### Cards with matching shadows render faster
+
+Takumi reuses blurred shadow masks when cards have the same coverage, blur and crop. It keeps a mask when the same shadow comes twice in a row.
+
 ## takumi-core@0.44.4
 
 ### Column flex layout includes table captions

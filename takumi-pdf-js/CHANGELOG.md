@@ -1,3 +1,49 @@
+## takumi-pdf@0.27.0
+
+### Large tables and text render faster
+
+PDF rendering reads font metadata once on load and reuses its buffers from one text run to the next.
+
+### `text-box` trims the space above and below text
+
+```jsx
+<div style={{ padding: 16, textBox: "trim-both cap alphabetic" }}>Buy now</div>
+```
+
+With `textBox` on a button or a title, its text is measured from the cap height of the first line to the baseline of the last. Equal padding then looks equal above and below the label. `text-box-trim` and `text-box-edge` work on their own too.
+
+### The first render in a new process starts sooner
+
+The JSX converter loads only when a document uses JSX, and the CommonJS build of `takumi-pdf` no longer starts the ES module loader. The first PDF of a new Node process is ready about 6 ms sooner from CommonJS and 1 ms sooner from an ES module.
+
+### Long PDFs without `position: fixed` render faster
+
+A PDF of a 2,000-row table takes about 8% less time on four threads, and about 5 MB less memory at its peak.
+
+### Repeated paragraphs render faster
+
+Takumi can reuse the glyphs and positions of a whole paragraph when the text and font settings match. Longer paragraphs take up more of the font’s existing shaping budget.
+
+### Long tables render faster
+
+Rows with the same styles and structure share their layout work, and equal text in a column is measured once. A PDF of a 2,000-row table takes about 6% less time on native and 8% less in WebAssembly.
+
+### Clearer hints for relative font paths, uncovered PDF characters, and root paths
+
+A relative path in `fonts` now explains that a string is fetched as a URL.
+
+```js
+await render(card, { fonts: ["./fonts/Brand.woff2"] });
+// Before: the error of `fetch`
+// After: Cannot fetch relative font path "./fonts/Brand.woff2". Pass a full http(s) URL, or read the file and pass its bytes in { data }.
+```
+
+`PdfError::UncoveredCharacters` now mentions setting `uncoveredText` to `"placeholder"` or `"blank"`. In `takumi-cli`, a denied path directly under `/` or a drive root now explains that a leading `/` resolves from the filesystem root instead of suggesting `--allow-read /`.
+
+### The WebAssembly downloads are smaller
+
+Font code that takumi never runs is left out of `@takumi-rs/wasm` and `takumi-pdf`.
+
 ## takumi-pdf@0.26.4
 
 ### Column flex layout includes table captions

@@ -1,3 +1,9 @@
+## takumi-paint@0.11.5
+
+### The first render in a new process starts sooner
+
+The JSX converter loads only when a document uses JSX, and the CommonJS build of `takumi-pdf` no longer starts the ES module loader. The first PDF of a new Node process is ready about 6 ms sooner from CommonJS and 1 ms sooner from an ES module.
+
 ## takumi-paint@0.11.4
 
 ### Frosted glass and backdrop filters render faster

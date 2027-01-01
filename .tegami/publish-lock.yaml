@@ -1,171 +1,232 @@
 core:changelogs:
-  - content: "---\npackages:\n  takumi-core:\n    type: patch\n  takumi:\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n  takumi-pdf:\n    type: patch\n---\n\n# Column flex layout includes table captions\n\nIn a column flexbox, a table with `flex: 0 0 90px` and a 10px caption takes 100px in the main axis. The caption no longer takes space away from the grid.\n"
-    filename: wpt-05-table-flex-captions.md
+  - content: "---\npackages:\n  takumi-pdf:\n    type: patch\n---\n\n# Large tables and text render faster\n\nPDF rendering reads font metadata once on load and reuses its buffers from one text run to the next.\n"
+    filename: pdf-text-emit-speed.md
     v: 0.0.0
-  - content: "---\npackages:\n  takumi-raster:\n    type: patch\n  takumi:\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n  takumi-paint:\n    type: patch\n---\n\n# Frosted glass and backdrop filters render faster\n\n`filter: blur()` and `backdrop-filter` chains now run faster on both single-threaded and multi-threaded native renders. Upright elements produce byte-identical pixels, while a rotated `backdrop-filter` element samples what is behind it with a difference of at most 1 per channel.\n"
-    filename: fast-glass-filters.md
+  - content: "---\npackages:\n  takumi-svg:\n    type: minor\n  takumi-raster:\n    type: minor\n  takumi-core:\n    type: minor\n  takumi:\n    type: minor\n  takumi-pdf:\n    type: minor\n  \"@takumi-rs/core\":\n    type: minor\n  \"@takumi-rs/wasm\":\n    type: minor\n---\n\n# `text-box` trims the space above and below text\n\n```jsx\n<div style={{ padding: 16, textBox: \"trim-both cap alphabetic\" }}>Buy now</div>\n```\n\nWith `textBox` on a button or a title, its text is measured from the cap height of the first line to the baseline of the last. Equal padding then looks equal above and below the label. `text-box-trim` and `text-box-edge` work on their own too.\n"
+    filename: text-box.md
     v: 0.0.0
-  - content: "---\npackages:\n  \"@takumi-rs/wasm\":\n    type: patch\n---\n\n# The image WebAssembly is a smaller download\n\nThe image module takes about 10 KB less after gzip, with the same pixels and the same speed.\n"
-    filename: raster-wasm-size.md
+  - content: "---\npackages:\n  takumi-js:\n    type: patch\n  takumi-pdf:\n    type: patch\n  takumi-paint:\n    type: patch\n  \"@takumi-rs/helpers\":\n    type: patch\n---\n\n# The first render in a new process starts sooner\n\nThe JSX converter loads only when a document uses JSX, and the CommonJS build of `takumi-pdf` no longer starts the ES module loader. The first PDF of a new Node process is ready about 6 ms sooner from CommonJS and 1 ms sooner from an ES module.\n"
+    filename: first-render.md
     v: 0.0.0
-  - content: "---\npackages:\n  takumi-core:\n    type: patch\n  takumi:\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n  takumi-pdf:\n    type: patch\n---\n\n# Text indents only once across block children\n\nSet `text-indent: 2em` on a container such as `<div style=\"text-indent: 2em\">First<div>Middle</div>Last</div>`. The text after the block continues without a second first-line indent.\n"
-    filename: wpt-01-text-indent-continuation.md
+  - content: "---\npackages:\n  takumi-pdf:\n    type: patch\n---\n\n# Long PDFs without `position: fixed` render faster\n\nA PDF of a 2,000-row table takes about 8% less time on four threads, and about 5 MB less memory at its peak.\n"
+    filename: pdf-without-fixed.md
     v: 0.0.0
-  - content: "---\npackages:\n  takumi-core:\n    type: patch\n  takumi:\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n  takumi-pdf:\n    type: patch\n---\n\n# Full-width spaces can hang at a soft line break\n\nIn a narrow block with `white-space: pre-wrap`, a full-width space in `ああ　ああ` can hang past the first line's edge. It stays visible without pushing the preceding characters onto a different line.\n"
-    filename: wpt-07-ideographic-trailing-space.md
+  - content: "---\npackages:\n  takumi-core:\n    type: patch\n  takumi:\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n  takumi-pdf:\n    type: patch\n---\n\n# Repeated paragraphs render faster\n\nTakumi can reuse the glyphs and positions of a whole paragraph when the text and font settings match. Longer paragraphs take up more of the font’s existing shaping budget.\n"
+    filename: repeated-paragraphs.md
     v: 0.0.0
-  - content: "---\npackages:\n  takumi-core:\n    type: patch\n  takumi:\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n  takumi-pdf:\n    type: patch\n---\n\n# Relative offsets follow the containing block\n\nFor a table with a definite height, `tbody { position: relative; top: 100% }` shifts the row group by that height without increasing the space the table takes. Percentage insets also use the containing block when inline markup splits a block into anonymous boxes.\n"
-    filename: wpt-06-relative-offsets.md
+  - content: "---\npackages:\n  takumi-core:\n    type: patch\n  takumi:\n    type: patch\n  takumi-pdf:\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n---\n\n# Long tables render faster\n\nRows with the same styles and structure share their layout work, and equal text in a column is measured once. A PDF of a 2,000-row table takes about 6% less time on native and 8% less in WebAssembly.\n"
+    filename: table-row-reuse.md
     v: 0.0.0
-  - content: "---\npackages:\n  takumi-core:\n    type: patch\n  takumi:\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n  takumi-pdf:\n    type: patch\n  takumi-paint:\n    type: patch\n---\n\n# Read text from each inline fragment\n\nA custom rendering backend reads the text of a run from `TextFragment::text()`, including generated ellipses and hyphens. The byte ranges from `clusters()` are relative to that string instead of the whole paragraph. The stable API in `takumi::prelude` is unchanged.\n\n#### Migration\n\n`TextItem::text_range`, `FragmentItems::text()`, and `PaintedInline::text()` are gone.\n\n```diff\n-let text = &items.text()[run.text_range.clone()];\n+let text = run.text();\n```\n"
-    filename: inline-fragment-items.md
+  - content: "---\npackages:\n  \"@takumi-rs/helpers\":\n    type: patch\n  takumi-pdf:\n    type: patch\n  takumi-cli:\n    type: patch\n---\n\n# Clearer hints for relative font paths, uncovered PDF characters, and root paths\n\nA relative path in `fonts` now explains that a string is fetched as a URL.\n\n```js\nawait render(card, { fonts: [\"./fonts/Brand.woff2\"] });\n// Before: the error of `fetch`\n// After: Cannot fetch relative font path \"./fonts/Brand.woff2\". Pass a full http(s) URL, or read the file and pass its bytes in { data }.\n```\n\n`PdfError::UncoveredCharacters` now mentions setting `uncoveredText` to `\"placeholder\"` or `\"blank\"`. In `takumi-cli`, a denied path directly under `/` or a drive root now explains that a leading `/` resolves from the filesystem root instead of suggesting `--allow-read /`.\n"
+    filename: clearer-error-hints.md
+    v: 0.0.0
+  - content: "---\npackages:\n  \"@takumi-rs/wasm\":\n    type: patch\n  takumi-pdf:\n    type: patch\n---\n\n# The WebAssembly downloads are smaller\n\nFont code that takumi never runs is left out of `@takumi-rs/wasm` and `takumi-pdf`.\n"
+    filename: font-wasm-size.md
+    v: 0.0.0
+  - content: "---\npackages:\n  takumi-raster:\n    type: patch\n  takumi:\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n---\n\n# Large photos shown small render faster\n\nA photo drawn much smaller than its file is scaled down once and kept in the image cache. A card that shows one 2400 × 1601 photo as six 64px avatars renders in 2.0 ms instead of 27.1 ms on one core.\n"
+    filename: photo-thumbnails.md
+    v: 0.0.0
+  - content: "---\npackages:\n  takumi-raster:\n    type: patch\n  takumi:\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n---\n\n# Images with text render faster\n\nGlyphs now blend all color channels of a pixel at once. Cards and pages with a lot of text gain the most, and the pixels stay the same.\n"
+    filename: faster-glyphs.md
+    v: 0.0.0
+  - content: "---\npackages:\n  takumi-raster:\n    type: patch\n  takumi:\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n---\n\n# Animations with a static gradient render faster\n\nRust's `render_animation` reuses an opaque gradient that covers the frame while other elements move. Streaming encoders keep their existing memory use.\n"
+    filename: animation-background.md
+    v: 0.0.0
+  - content: "---\npackages:\n  takumi-raster:\n    type: patch\n  takumi:\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n---\n\n# Animated GIFs encode faster\n\nThe GIF encoder looks for pixels to clear only where a frame changed. A 300-frame animation encodes 8 to 21% faster on four threads, with byte-identical output.\n"
+    filename: gif-changed-region.md
+    v: 0.0.0
+  - content: "---\npackages:\n  \"@takumi-rs/wasm\":\n    type: patch\n---\n\n# WebAssembly encodes JPEG faster\n\nA 1200×630 photo at quality 75 now takes about a third less time to render to JPEG in WebAssembly. The output is byte-identical.\n"
+    filename: wasm-jpeg-speed.md
+    v: 0.0.0
+  - content: "---\npackages:\n  takumi-core:\n    type: patch\n  takumi-raster:\n    type: patch\n  takumi:\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n---\n\n# Cards with matching shadows render faster\n\nTakumi reuses blurred shadow masks when cards have the same coverage, blur and crop. It keeps a mask when the same shadow comes twice in a row.\n"
+    filename: repeated-shadows.md
+    v: 0.0.0
+  - content: "---\npackages:\n  takumi-js:\n    type: patch\n---\n\n# The first render starts sooner after `require()`\n\n`require(\"takumi-js\")` now loads the native renderer through Node's own module loader, so the first card in a new process is ready about 6 ms sooner. `import` works as before.\n"
+    filename: node-commonjs-start.md
+    v: 0.0.0
+  - content: "---\npackages:\n  takumi-raster:\n    type: patch\n  takumi:\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n---\n\n# Bitmap backgrounds render faster in native builds\n\nNative renders take less time to draw bitmap backgrounds that land between pixels. This can speed up a photo under animated text.\n"
+    filename: faster-fractional-backgrounds.md
+    v: 0.0.0
+  - content: "---\npackages:\n  takumi-raster:\n    type: patch\n  takumi:\n    type: patch\n---\n\n# Render animation frames on several cores\n\nRust's `render_animation` can draw frames on several cores for both single-scene and multi-scene animations. It returns the frames in playback order.\n"
+    filename: parallel-animation-frames.md
     v: 0.0.0
 core:packages:
   - id: npm:takumi-workspace
     updated: false
-  - id: npm:@takumi-rs/helpers
-    updated: true
-  - changelogIds:
-      - wpt-05-table-flex-captions.md
-      - fast-glass-filters.md
-      - raster-wasm-size.md
-      - wpt-01-text-indent-continuation.md
-      - wpt-07-ideographic-trailing-space.md
-      - wpt-06-relative-offsets.md
-      - inline-fragment-items.md
-    id: npm:@takumi-rs/wasm
-    updated: true
   - id: npm:@takumi-rs/image-response
     updated: true
   - changelogIds:
-      - fast-glass-filters.md
-      - inline-fragment-items.md
-    id: npm:takumi-paint
-    updated: true
-  - id: npm:docs
-    updated: false
-  - changelogIds:
-      - wpt-05-table-flex-captions.md
-      - fast-glass-filters.md
-      - wpt-01-text-indent-continuation.md
-      - wpt-07-ideographic-trailing-space.md
-      - wpt-06-relative-offsets.md
-      - inline-fragment-items.md
-    id: npm:@takumi-rs/core
-    updated: true
-  - changelogIds:
-      - wpt-05-table-flex-captions.md
-      - wpt-01-text-indent-continuation.md
-      - wpt-07-ideographic-trailing-space.md
-      - wpt-06-relative-offsets.md
-      - inline-fragment-items.md
+      - pdf-text-emit-speed.md
+      - text-box.md
+      - first-render.md
+      - pdf-without-fixed.md
+      - repeated-paragraphs.md
+      - table-row-reuse.md
+      - clearer-error-hints.md
+      - font-wasm-size.md
     id: npm:takumi-pdf
     updated: true
   - id: npm:@takumi-rs/bindings-js
     updated: true
-  - id: npm:takumi-js
+  - id: npm:docs
+    updated: false
+  - changelogIds:
+      - text-box.md
+      - photo-thumbnails.md
+      - repeated-paragraphs.md
+      - table-row-reuse.md
+      - faster-glyphs.md
+      - animation-background.md
+      - gif-changed-region.md
+      - wasm-jpeg-speed.md
+      - font-wasm-size.md
+      - repeated-shadows.md
+    id: npm:@takumi-rs/wasm
     updated: true
-  - id: npm:@takumi-rs/cli
+  - changelogIds:
+      - first-render.md
+      - node-commonjs-start.md
+    id: npm:takumi-js
     updated: true
-  - id: npm:example-liquid-glass
-    updated: false
-  - id: npm:example-svelte
-    updated: false
-  - id: npm:example-twitter-images
-    updated: false
-  - id: npm:ffplay
-    updated: false
-  - id: npm:example-nextjs
-    updated: false
+  - changelogIds:
+      - first-render.md
+    id: npm:takumi-paint
+    updated: true
+  - changelogIds:
+      - first-render.md
+      - clearer-error-hints.md
+    id: npm:@takumi-rs/helpers
+    updated: true
+  - changelogIds:
+      - text-box.md
+      - photo-thumbnails.md
+      - repeated-paragraphs.md
+      - table-row-reuse.md
+      - faster-fractional-backgrounds.md
+      - faster-glyphs.md
+      - animation-background.md
+      - gif-changed-region.md
+      - repeated-shadows.md
+    id: npm:@takumi-rs/core
+    updated: true
   - id: npm:waku-ssr
-    updated: false
-  - id: npm:example-e-invoice
-    updated: false
-  - id: npm:ffmpeg-keyframe-animation
     updated: false
   - id: npm:example-generate-invoice
     updated: false
-  - id: npm:example-satori-html
-    updated: false
-  - id: npm:example-cloudflare-workers
-    updated: false
-  - id: npm:example-css-library-integration
+  - id: npm:ffplay
     updated: false
   - id: npm:example-tanstack-start
     updated: false
-  - id: npm:@takumi-rs/cli-darwin-x64
+  - id: npm:ffmpeg-keyframe-animation
+    updated: false
+  - id: npm:example-svelte
+    updated: false
+  - id: npm:example-css-library-integration
+    updated: false
+  - id: npm:example-twitter-images
+    updated: false
+  - id: npm:example-nextjs
+    updated: false
+  - id: npm:example-e-invoice
+    updated: false
+  - id: npm:example-satori-html
+    updated: false
+  - id: npm:example-liquid-glass
+    updated: false
+  - id: npm:example-cloudflare-workers
+    updated: false
+  - id: npm:@takumi-rs/cli
+    updated: true
+  - id: npm:@takumi-rs/cli-win32-x64
     updated: true
   - id: npm:@takumi-rs/cli-win32-arm64
     updated: true
   - id: npm:@takumi-rs/cli-darwin-arm64
     updated: true
-  - id: npm:@takumi-rs/cli-linux-x64
+  - id: npm:@takumi-rs/cli-darwin-x64
     updated: true
   - id: npm:@takumi-rs/cli-linux-arm64
     updated: true
-  - id: npm:@takumi-rs/cli-win32-x64
-    updated: true
-  - id: cargo:takumi-cli
+  - id: npm:@takumi-rs/cli-linux-x64
     updated: true
   - changelogIds:
-      - wpt-05-table-flex-captions.md
-      - fast-glass-filters.md
-      - wpt-01-text-indent-continuation.md
-      - wpt-07-ideographic-trailing-space.md
-      - wpt-06-relative-offsets.md
-      - inline-fragment-items.md
-    id: cargo:takumi
-    updated: true
-  - changelogIds:
-      - fast-glass-filters.md
-    id: cargo:takumi-raster
-    updated: true
-  - id: cargo:takumi-svg
-    updated: true
-  - changelogIds:
-      - wpt-05-table-flex-captions.md
-      - wpt-01-text-indent-continuation.md
-      - wpt-07-ideographic-trailing-space.md
-      - wpt-06-relative-offsets.md
-      - inline-fragment-items.md
+      - text-box.md
+      - repeated-paragraphs.md
+      - table-row-reuse.md
+      - repeated-shadows.md
     id: cargo:takumi-core
     updated: true
   - changelogIds:
-      - wpt-05-table-flex-captions.md
-      - wpt-01-text-indent-continuation.md
-      - wpt-07-ideographic-trailing-space.md
-      - wpt-06-relative-offsets.md
-      - inline-fragment-items.md
+      - clearer-error-hints.md
+    id: cargo:takumi-cli
+    updated: true
+  - changelogIds:
+      - text-box.md
+    id: cargo:takumi-svg
+    updated: true
+  - changelogIds:
+      - parallel-animation-frames.md
+      - text-box.md
+      - photo-thumbnails.md
+      - repeated-paragraphs.md
+      - table-row-reuse.md
+      - faster-fractional-backgrounds.md
+      - faster-glyphs.md
+      - animation-background.md
+      - gif-changed-region.md
+      - repeated-shadows.md
+    id: cargo:takumi
+    updated: true
+  - changelogIds:
+      - parallel-animation-frames.md
+      - text-box.md
+      - photo-thumbnails.md
+      - faster-fractional-backgrounds.md
+      - faster-glyphs.md
+      - animation-background.md
+      - gif-changed-region.md
+      - repeated-shadows.md
+    id: cargo:takumi-raster
+    updated: true
+  - changelogIds:
+      - pdf-text-emit-speed.md
+      - text-box.md
+      - first-render.md
+      - pdf-without-fixed.md
+      - repeated-paragraphs.md
+      - table-row-reuse.md
+      - clearer-error-hints.md
+      - font-wasm-size.md
     id: cargo:takumi-pdf
     updated: true
 npm:packages:
   - id: npm:takumi-workspace
-  - id: npm:@takumi-rs/helpers
-  - id: npm:@takumi-rs/wasm
   - id: npm:@takumi-rs/image-response
-  - id: npm:takumi-paint
-  - id: npm:docs
-  - id: npm:@takumi-rs/core
   - id: npm:takumi-pdf
   - id: npm:@takumi-rs/bindings-js
+  - id: npm:docs
+  - id: npm:@takumi-rs/wasm
   - id: npm:takumi-js
-  - id: npm:@takumi-rs/cli
-  - id: npm:example-liquid-glass
-  - id: npm:example-svelte
-  - id: npm:example-twitter-images
-  - id: npm:ffplay
-  - id: npm:example-nextjs
+  - id: npm:takumi-paint
+  - id: npm:@takumi-rs/helpers
+  - id: npm:@takumi-rs/core
   - id: npm:waku-ssr
-  - id: npm:example-e-invoice
-  - id: npm:ffmpeg-keyframe-animation
   - id: npm:example-generate-invoice
-  - id: npm:example-satori-html
-  - id: npm:example-cloudflare-workers
-  - id: npm:example-css-library-integration
+  - id: npm:ffplay
   - id: npm:example-tanstack-start
-  - id: npm:@takumi-rs/cli-darwin-x64
+  - id: npm:ffmpeg-keyframe-animation
+  - id: npm:example-svelte
+  - id: npm:example-css-library-integration
+  - id: npm:example-twitter-images
+  - id: npm:example-nextjs
+  - id: npm:example-e-invoice
+  - id: npm:example-satori-html
+  - id: npm:example-liquid-glass
+  - id: npm:example-cloudflare-workers
+  - id: npm:@takumi-rs/cli
+  - id: npm:@takumi-rs/cli-win32-x64
   - id: npm:@takumi-rs/cli-win32-arm64
   - id: npm:@takumi-rs/cli-darwin-arm64
-  - id: npm:@takumi-rs/cli-linux-x64
+  - id: npm:@takumi-rs/cli-darwin-x64
   - id: npm:@takumi-rs/cli-linux-arm64
-  - id: npm:@takumi-rs/cli-win32-x64
+  - id: npm:@takumi-rs/cli-linux-x64
