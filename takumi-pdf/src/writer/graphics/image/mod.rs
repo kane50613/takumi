@@ -639,7 +639,6 @@ impl Repr {
 #[cfg(test)]
 mod tests {
   use super::{ColorType, Data, Image, Repr, decode_png, deflate_encode};
-  use std::sync::Arc;
   use takumi_core::resources::deflate::crc32;
 
   #[test]
@@ -714,7 +713,7 @@ mod tests {
       png.extend(data);
       png.extend(crc32(crc32(0, id), data).to_be_bytes());
     }
-    Arc::new(png).into()
+    Data::new(png)
   }
 
   #[test]
@@ -757,7 +756,7 @@ mod tests {
 
   #[test]
   fn invalid_png_image() {
-    let e = Image::from_png(Arc::new(b"dfngiudfg".to_vec()).into());
+    let e = Image::from_png(Data::new(b"dfngiudfg".as_slice()));
     assert!(e.is_err());
   }
 
@@ -790,7 +789,7 @@ mod tests {
       let mut jpeg = jpeg.to_vec();
 
       jpeg[frame + offset..frame + offset + bytes.len()].copy_from_slice(bytes);
-      Image::from_jpeg(Arc::new(jpeg).into())
+      Image::from_jpeg(Data::new(jpeg))
     };
 
     assert_eq!(with(0, &[]).expect("a baseline image").size(), (35, 21));
@@ -803,7 +802,7 @@ mod tests {
 
   #[test]
   fn invalid_jpeg_image() {
-    let e = Image::from_jpeg(Arc::new(b"dfngiudfg".to_vec()).into());
+    let e = Image::from_jpeg(Data::new(b"dfngiudfg".as_slice()));
     assert!(e.is_err());
   }
 }

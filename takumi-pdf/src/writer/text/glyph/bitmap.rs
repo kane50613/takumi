@@ -81,7 +81,7 @@ pub(crate) fn draw_glyph(font: &Font, glyph: GlyphId, surface: &mut Surface) -> 
 
   match bitmap_glyph.data {
     BitmapData::Png(data) => {
-      let image = Image::from_png_glyph(data.to_vec().into()).ok()?;
+      let image = Image::from_png_glyph(crate::writer::Data::new(data.to_vec())).ok()?;
       let size = Size::positive(width as f32, height as f32)?;
 
       // Adapted from vello.
