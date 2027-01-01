@@ -45,24 +45,14 @@ impl PaintRect {
 
   /// The rectangle a `width` × `height` box covers once `transform` maps it.
   pub(super) fn bounding(width: f32, height: f32, transform: Affine) -> Self {
-    let corners = [(0.0, 0.0), (width, 0.0), (0.0, height), (width, height)]
-      .map(|(x, y)| transform.transform_point(x, y));
-    let [left, top, right, bottom] = corners.iter().fold(
-      [
-        f32::INFINITY,
-        f32::INFINITY,
-        f32::NEG_INFINITY,
-        f32::NEG_INFINITY,
-      ],
-      |[left, top, right, bottom], &(x, y)| [left.min(x), top.min(y), right.max(x), bottom.max(y)],
-    );
-
-    Self::from(Rect {
-      left,
-      top,
-      right,
-      bottom,
-    })
+    Rect {
+      left: 0.0,
+      top: 0.0,
+      right: width,
+      bottom: height,
+    }
+    .transformed(transform)
+    .map_or_else(|| Self::sized(Point::ZERO, Size::ZERO), Self::from)
   }
 }
 

@@ -590,9 +590,7 @@ impl Recorder {
       return;
     };
     let [width, height] = [bitmap.size.width, bitmap.size.height].map(|n| n as f32);
-    let placed = transform
-      * Affine::translation(bitmap.placement.left as f32, -(bitmap.placement.top as f32))
-      * Affine::scale(bitmap.scale_x, bitmap.scale_y);
+    let placed = transform * bitmap.image_transform();
     let rect = PaintRect::bounding(width, height, placed);
 
     self.drawables.push(Drawable::Image {
