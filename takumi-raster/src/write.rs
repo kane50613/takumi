@@ -275,7 +275,7 @@ impl Bitmap {
     Self {
       width,
       height,
-      cache: None,
+      cache: self.cache.clone(),
       data: Arc::new(data),
     }
   }
