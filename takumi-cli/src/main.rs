@@ -76,7 +76,10 @@ Tailwind: write tw=\"p-4 bg-red-500\" in place of class. Not: JavaScript
 (URLs draw the HTML the server sends).
 
   takumi paint card.html    What is drawn and where, as text: finds cut text
-  Docs: https://takumi.kane.tw/docs/cli";
+
+More flags: --root --list-resources --log --quiet, and for PDF --title --author
+--creation-date --outline --background --attach --no-tagged --uncovered-text
+Docs: https://takumi.kane.tw/docs/cli/reference";
 
 const MISTAKES: &[(&str, &str)] = &[
   ("--landscape", "--page \"A4 landscape\""),
@@ -207,18 +210,18 @@ impl RenderArgs {
 
     match (self.format, self.output.extension().as_deref()) {
       (Some(format), _) => Ok(format),
-      (None, _) if !self.output.renders() => {
+      (None, Some(extension)) => Format::parse(extension).map_err(|_| {
+        usage(format!(
+          "`.{extension}` is not a format takumi writes. Use png, jpg, webp, svg, or pdf, or pass `--format`."
+        ))
+      }),
+      (None, None) if !self.output.renders() => {
         let has_pdf = FLAG_SCOPES.iter().any(|&(id, _, scope)| {
           matches!(scope, FlagScope::Pdf)
             && matches.value_source(id) == Some(ValueSource::CommandLine)
         });
         Ok(if has_pdf { Format::Pdf } else { Format::PNG })
       }
-      (None, Some(extension)) => Format::parse(extension).map_err(|_| {
-        usage(format!(
-          "`.{extension}` is not a format takumi writes. Use png, jpg, webp, svg, or pdf, or pass `--format`."
-        ))
-      }),
       (None, None) if self.output.is_stdout() => {
         Err(usage("writing to standard output needs `--format`.".into()))
       }
@@ -334,35 +337,19 @@ fn parse_cli(args: impl IntoIterator<Item = OsString>) -> Result<(Cli, ArgMatche
 }
 
 fn check_removed_subcommand(raw: &[OsString]) -> Option<String> {
-  let mut index = 1;
-  while index < raw.len() {
-    let token = raw[index].to_str()?;
-    if token == "--" {
-      return None;
-    }
-    if token == "--log" {
-      index += 2;
-      continue;
-    }
-    if token.starts_with('-') && token != "-" {
-      index += 1;
-      continue;
-    }
-    if matches!(token, "image" | "pdf") {
-      let mut parts = vec!["takumi".to_owned()];
-      for (i, arg) in raw.iter().enumerate().skip(1) {
-        if i != index {
-          parts.push(Shell::NATIVE.quote(&arg.to_string_lossy()));
-        }
-      }
-      return Some(format!(
-        "`takumi {token}` was removed. Run `{}`.",
-        parts.join(" ")
-      ));
-    }
+  let removed = raw.get(1)?.to_str()?;
+  if !matches!(removed, "image" | "pdf") {
     return None;
   }
-  None
+  let arguments = raw[2..]
+    .iter()
+    .map(|argument| Shell::NATIVE.quote(&argument.to_string_lossy()))
+    .collect::<Vec<_>>();
+
+  Some(format!(
+    "`takumi {removed}` was removed. Run `takumi {}`.",
+    arguments.join(" ")
+  ))
 }
 
 fn explain_mistake(error: clap::Error) -> ParseOutcome {

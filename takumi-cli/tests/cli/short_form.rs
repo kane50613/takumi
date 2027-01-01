@@ -232,3 +232,49 @@ fn short_and_long_help_are_identical() {
   assert!(text.contains("PDF"), "{text}");
   assert!(text.contains("Fonts and files"), "{text}");
 }
+
+#[test]
+fn a_format_before_the_input_is_not_a_removed_command() {
+  let dir = TempDir::new("root-format-first");
+  fs::write(dir.join("page.html"), "<p>Hello</p>").unwrap();
+
+  let output = dir.takumi(&["--format", "pdf", "page.html", "-o", "out"]);
+
+  assert!(
+    output.status.success(),
+    "{}",
+    String::from_utf8_lossy(&output.stderr)
+  );
+  assert!(fs::read(dir.join("out")).unwrap().starts_with(b"%PDF"));
+}
+
+#[test]
+fn listing_uses_the_media_of_the_output() {
+  let dir = TempDir::new("root-listing-media");
+  fs::write(
+    dir.join("page.html"),
+    "<style>@media screen{.p{display:none}}</style><div class=p style='background:url(p.png)'>x</div><img class=p src=print.png>",
+  )
+  .unwrap();
+
+  let output = dir.takumi(&["page.html", "-o", "out.pdf", "--list-resources"]);
+
+  assert!(output.status.success());
+  assert!(String::from_utf8_lossy(&output.stdout).contains("print.png"));
+}
+
+#[test]
+fn svg_width_is_not_read_from_stroke_width() {
+  let dir = TempDir::new("svg-stroke-width");
+  fs::write(
+    dir.join("icon.svg"),
+    r#"<svg xmlns="http://www.w3.org/2000/svg" stroke-width="2" width="120" height="80"><rect width="120" height="80"/></svg>"#,
+  )
+  .unwrap();
+
+  let output = dir.takumi(&["icon.svg", "-o", "icon.png"]);
+  let png = fs::read(dir.join("icon.png")).unwrap();
+
+  assert!(output.status.success());
+  assert_eq!(png[16..24], [0, 0, 0, 120, 0, 0, 0, 80]);
+}

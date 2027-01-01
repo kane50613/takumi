@@ -70,7 +70,7 @@ impl InputArgs {
   pub(crate) fn read(&self) -> Result<Input, Box<dyn Error>> {
     if let Some(raw) = self.input.to_str().filter(|s| is_http_url(s)) {
       let url = Url::parse(raw).map_err(|error| format!("{raw}: {error}"))?;
-      let mut sandbox = Sandbox::new_remote(&url);
+      let sandbox = Sandbox::new_remote(&url);
       let loaded = sandbox.read_with_charset(&url)?;
       let html = decode_http_html(
         loaded.bytes,
@@ -212,9 +212,12 @@ fn svg_intrinsic_width(svg: &str) -> Option<u32> {
 fn svg_attr<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
   for quote in ['"', '\''] {
     let needle = format!("{name}={quote}");
-    if let Some(pos) = tag.find(&needle) {
-      let rest = &tag[pos + needle.len()..];
-      return Some(&rest[..rest.find(quote)?]);
+    let value = tag
+      .match_indices(&needle)
+      .find(|(at, _)| tag[..*at].ends_with(|before: char| before.is_ascii_whitespace()))
+      .map(|(at, _)| &tag[at + needle.len()..]);
+    if let Some(value) = value {
+      return Some(&value[..value.find(quote)?]);
     }
   }
   None

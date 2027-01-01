@@ -4,21 +4,21 @@ This file sets the conventions every `takumi` command follows, so a new command 
 
 ## Commands
 
-Each product is one subcommand named by the noun it writes, and rendering is implied:
+Rendering needs no subcommand. The output's extension, or `--format`, chooses the format:
 
 ```sh
 takumi <input> -o card.png
 takumi <input> -o invoice.pdf
-takumi paint <input> -o -
+takumi paint <input>
 ```
 
-A product gets its own subcommand when its options differ from every other product's, so no flag is accepted and then ignored. `takumi animation` will follow the same shape. An action other than rendering becomes a top-level verb, never a third word under a product: `takumi upgrade` reinstalls takumi, `takumi completions` writes a shell's completion script, and measuring would be `takumi measure`. There is one word per action, so no `update` beside `upgrade`. An action that reaches the network or changes the install runs only when asked, and takes `-n`/`--dry-run` to print what it would do. Subcommands are never matched by prefix, so adding one cannot change what an existing abbreviation means.
+A flag that the chosen format does not know is an error that names the format it belongs to, so no flag is accepted and then ignored. `FLAG_SCOPES` holds which format takes which flag. A new format is a new extension, never a new subcommand. Anything else takumi does becomes a top-level word without `.` or `/`, which an input always holds, so it can never collide with a file: `takumi paint` describes a page, `takumi upgrade` reinstalls takumi, `takumi completions` writes a shell's completion script, and measuring would be `takumi measure`. There is one word per action, so no `update` beside `upgrade`. An action that reaches the network or changes the install runs only when asked, and takes `-n`/`--dry-run` to print what it would do. Subcommands are never matched by prefix, so adding one cannot change what an existing abbreviation means.
 
 ## Arguments and flags
 
 - The input is the one positional argument. Everything else is a flag, and every flag has a long form. Only `-o`, `-q`, `-h`, and `-V` have short ones.
-- `-` means standard input for the input and standard output for `-o`. Writing to standard output needs `--format`, since there is no extension to read, unless the product has a text format to default to, as `takumi paint` does. A binary format is never written to a terminal.
-- Flags shared by products come from one clap group each, flattened into every product that takes them: the input and its permissions (`--font`, `--root`, `--allow-read`), the output (`-o`, `--list-resources`), and the viewport (`--width`, `--height`, `--dpr`) for the products that lay the document out on a canvas, `takumi` and `takumi paint`.
+- `-` means standard input for the input and standard output for `-o`. Writing to standard output needs `--format`, since there is no extension to read, unless a command writes text, as `takumi paint` does, which prints it without `-o`. A binary format is never written to a terminal.
+- Flags shared by products come from one clap group each, flattened into every command that takes them: the input and its permissions (`--font`, `--root`, `--allow-read`, `--allow-net`), the output (`-o`, `--list-resources`), and the viewport (`--width`, `--height`, `--dpr`) for images and `takumi paint`.
 - A value that CSS can express is written in CSS and parsed by takumi's own parser: `--page "A4 landscape"`, `--margin "20mm 15mm"`, `--background "#fafafa"`. A flag that sets what the document's CSS can also set is a default, and the document wins, as the document's `@page` rule wins over Chrome's print dialog.
 - A file's metadata comes from the document's head: `<title>`, `<html lang>`, and `<meta>`. A flag for it, such as `--title` or `--creation-date`, names this one file and wins over the document. A flag is added only for what a head often lacks.
 - A flag name says what it sets, in the words CSS or the output format uses: `--page` for the page size, `--pages` for the pages kept.
@@ -28,13 +28,13 @@ A product gets its own subcommand when its options differ from every other produ
 - The rendered file goes to `-o`. Nothing else is written to standard output, except the list `--list-resources` prints, one resource per line with tab-separated fields. A flag that only reads, such as `--list-resources`, needs no `-o`.
 - Warnings and errors go to standard error, as `warning: …` and `error: …`. `-q` hides warnings. A warning names something the document asked for that the render went on without, prints once, and leaves the exit code alone unless `--deny-warnings` is set, which fails the command before it writes. An error says what failed and the flag or change that fixes it.
 - `--log info` and `--log debug` print what a render does to standard error, as `[<time>] <stage>: …`. A stage is the last part of a `log` target such as `takumi::font`, and `info` holds one line per stage. A new step logs under an existing stage where one fits. Each `debug` line prints once.
-- Exit codes: `0` when the file is written, `1` when rendering fails, `2` for a usage error, including an output format takumi does not write, and `3` when the sandbox denies a read, so a script can tell a policy failure from a broken document.
+- Exit codes: `0` when the file is written, `1` when rendering fails, and `2` for a usage error, including an output format takumi does not write. A file the sandbox denies is a warning like a missing one, and `--deny-warnings` turns it into `1`.
 
 ## Resources and trust
 
 - Every file a document reaches goes through one `Sandbox`. See the README for the rules.
 - A file named on the command line is trusted: the input, `--font`, `--header`, `--footer`, and later `--attach`. What those files reference is not, and goes through the sandbox like the document's own references.
-- A new way to load resources, such as the network, comes as an explicit permission flag that is off by default, in the shape of `--allow-read`.
+- A new way to load resources comes as an explicit permission flag that is off by default, in the shape of `--allow-read` and `--allow-net`. An address on the command line is permission for the public network, never for local files.
 
 ## Changes
 
@@ -42,6 +42,5 @@ New behavior arrives as a new flag or subcommand. Changing what an existing flag
 
 ## Planned
 
-- `takumi animation`: animated WebP, PNG, and GIF, with `--duration` and `--fps`.
+- Animated WebP, PNG, and GIF, with `--duration` and `--fps`.
 - `--json` on `--list-resources`, once a consumer needs more than the tab-separated fields.
-- `--allow-net`, with the address checks the README's network section will describe.

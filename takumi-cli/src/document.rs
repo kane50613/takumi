@@ -154,7 +154,7 @@ impl Document {
     media: &Media,
     fonts: &mut Fonts,
     images: &mut ImageCache,
-    sandbox: &mut Sandbox,
+    sandbox: &Sandbox,
     warnings: &mut Vec<String>,
   ) -> Result<(), Box<dyn Error>> {
     let needed = self.resolve_fonts_batch(media, fonts, |fonts, batch| {
@@ -252,7 +252,7 @@ impl Document {
     &self,
     media: &Media,
     fonts: &Fonts,
-    sandbox: &mut Sandbox,
+    sandbox: &Sandbox,
     listing: &mut Vec<String>,
   ) -> Result<(), Box<dyn Error>> {
     let mut fonts = fonts.clone();
@@ -272,7 +272,7 @@ impl Document {
   }
 
   /// The listing line of the resource written as `written`.
-  fn listing_line(&self, kind: &str, written: &str, sandbox: &mut Sandbox) -> String {
+  fn listing_line(&self, kind: &str, written: &str, sandbox: &Sandbox) -> String {
     match self.base.join(written) {
       Ok(url) => match sandbox.check(&url) {
         Ok(()) => format!("{kind}\tallowed\t{url}"),
