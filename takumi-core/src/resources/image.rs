@@ -714,7 +714,7 @@ impl ImageSource {
     format
       .decode(bytes, None)
       .and_then(|buffer| orientation.apply(buffer))
-      .map(|buffer| Self::Bitmap(Arc::new(buffer)))
+      .map(|buffer| Self::Bitmap(Arc::new(buffer.kept_under(source_key()))))
       .map_err(ImageError::decode)
   }
 
@@ -1460,6 +1460,20 @@ mod tests {
       panic!("expected an animation");
     };
     source
+  }
+
+  #[cfg(feature = "png")]
+  #[test]
+  fn frames_of_an_uncached_animation_are_one_off() {
+    for (format, bytes) in encoded_animations(&[(0, 100), (1, 100)]) {
+      for (mode, one_off) in [(ImageCacheMode::Auto, false), (ImageCacheMode::None, true)] {
+        let Ok(ImageSource::Animated(source)) = Cache::default().decode_image(&bytes, mode) else {
+          panic!("expected an animation");
+        };
+
+        assert_eq!(drawn(&source, 100, 4).is_one_off(), one_off, "{format}");
+      }
+    }
   }
 
   /// The frame `source` shows at `time_ms`, drawn `size` by `size`.
