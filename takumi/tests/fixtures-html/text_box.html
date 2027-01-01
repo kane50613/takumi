@@ -1,0 +1,42 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Text box trim</title>
+    <base href="../../../" />
+    <link rel="stylesheet" href="takumi/tests/shared.css" />
+    <style>
+      .card {
+        background: #f2f5fb;
+        padding: 36px;
+        font-family: Geist;
+        color: #162749;
+      }
+      .title {
+        display: block;
+        margin: 0 0 28px;
+        font-size: 40px;
+        font-weight: 650;
+        line-height: 60px;
+        text-box: trim-both cap alphabetic;
+      }
+      .button {
+        display: inline-block;
+        background: #244db4;
+        color: white;
+        padding: 16px 22px;
+        border-radius: 12px;
+        font-size: 20px;
+        line-height: 40px;
+        text-box-trim: trim-both;
+        text-box-edge: cap alphabetic;
+      }
+    </style>
+  </head>
+  <body style="width: 480px; height: 174px">
+    <div class="card">
+      <div class="title">Mountain trails</div>
+      <div class="button">View routes</div>
+    </div>
+  </body>
+</html>

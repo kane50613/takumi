@@ -71,7 +71,7 @@ impl<'c> InlineData<'c> {
 
   /// A repeated plain cell owns its text run even when its shape and line metrics are shared.
   pub(crate) fn for_cell(&self, cell: BoxRef<'c>) -> Option<Self> {
-    if !self.measured {
+    if !self.measured || cell.boxes().has_text_box_trim {
       return None;
     }
     let data = self.data.as_ref()?;
@@ -226,6 +226,7 @@ pub(crate) struct InlineNodeData<'c> {
   pub(super) breaks: RefCell<Option<Box<LineBreakCache>>>,
   pub(crate) plaintext_paragraphs: Vec<(usize, TextDirection)>,
   pub(super) list_marker: Option<u32>,
+  pub(super) trim: (bool, bool),
   pub(crate) has_outline: bool,
   pub(crate) has_decoration_inset: bool,
   #[cfg(feature = "fragmentation")]

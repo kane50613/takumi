@@ -29,6 +29,12 @@ impl FontHeight {
     self.ascent + self.descent
   }
 
+  pub(crate) fn scaled(mut self, scale: f32) -> Self {
+    self.ascent *= scale;
+    self.descent *= scale;
+    self
+  }
+
   /// Blink's `Contains`.
   pub(crate) fn contains(&self, other: &Self) -> bool {
     other.ascent <= self.ascent && other.descent <= self.descent

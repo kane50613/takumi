@@ -946,10 +946,23 @@ impl Runner {
   fn new(root: &Path) -> Self {
     let mut fonts = CONTEXT.clone();
 
-    if let Ok(ahem) = fs::read(root.join("fonts/Ahem.ttf")) {
+    for (family, path) in [
+      ("Ahem", "fonts/Ahem.ttf"),
+      (
+        "BaselineDiagnostic",
+        "fonts/baseline-diagnostic/BaselineDiagnostic.ttf",
+      ),
+      (
+        "BaselineDiagnosticAlphabeticZero",
+        "fonts/baseline-diagnostic/BaselineDiagnosticAlphabeticZero.ttf",
+      ),
+    ] {
+      let Ok(data) = fs::read(root.join(path)) else {
+        continue;
+      };
       fonts
-        .register(FontResource::new(ahem).override_info(FontOverride {
-          family_name: Some("Ahem".into()),
+        .register(FontResource::new(data).override_info(FontOverride {
+          family_name: Some(family.into()),
           ..Default::default()
         }))
         .unwrap();
@@ -1060,20 +1073,69 @@ impl Runner {
   /// `match` reference, and unlike every `mismatch` one.
   fn compare(&self, path: &Path) -> Result<bool, String> {
     let source = fs::read_to_string(path).map_err(|error| error.to_string())?;
+    // variant-class.js adds each query's classes to the root of both documents.
+    if source.contains("support/variant-class.js") {
+      let mut tested = false;
+      for meta in tags(&source, "meta") {
+        let Some(class) = meta
+          .get("content")
+          .and_then(|value| value.strip_prefix("?class="))
+        else {
+          continue;
+        };
+        tested = true;
+        if !self.compare_variant(path, &source, Some(class))? {
+          return Ok(false);
+        }
+      }
+      if tested {
+        return Ok(true);
+      }
+    }
+    self.compare_variant(path, &source, None)
+  }
+
+  fn compare_variant(
+    &self,
+    path: &Path,
+    source: &str,
+    class: Option<&str>,
+  ) -> Result<bool, String> {
+    // After the doctype, which only counts as the first tag.
+    let with_class = |html: &str| {
+      let doctype = html
+        .to_ascii_lowercase()
+        .find("<!doctype")
+        .and_then(|start| Some(start + html[start..].find('>')? + 1))
+        .unwrap_or_default();
+      let (head, body) = html.split_at(doctype);
+
+      format!(
+        "{head}<html class=\"{}\">{body}",
+        class.unwrap_or_default().replace(',', " ")
+      )
+    };
+    let variant = class.map(|_| with_class(source));
+    let source = variant.as_deref().unwrap_or(source);
     let print = is_print_reftest(path.strip_prefix(&self.root).unwrap_or(path));
-    let page_ranges = reftest_pages(&source);
-    let test = self.render(path, &source, print, page_ranges.get(&None))?;
+    let page_ranges = reftest_pages(source);
+    let test = self.render(path, source, print, page_ranges.get(&None))?;
     let test_digest = OnceCell::new();
     let mut has_match_reference = false;
     let mut matched = false;
 
-    for (href, matches, document) in self.references_of(path, &source) {
-      let fuzzy = Fuzzy::of(&source, &href);
+    for (href, matches, document) in self.references_of(path, source) {
+      let fuzzy = Fuzzy::of(source, &href);
       let render_reference = || match &document {
         None => self.render(path, "", print, page_ranges.get(&Some(href.clone()))),
         Some(document) => fs::read_to_string(&document.path)
           .map_err(|error| format!("{href}: {error}"))
           .and_then(|reference| {
+            let reference = if class.is_some() {
+              with_class(&reference)
+            } else {
+              reference
+            };
             self.render(
               &document.path,
               &reference,
@@ -1086,7 +1148,7 @@ impl Runner {
       let shared_digest = document
         .as_ref()
         .and_then(|document| self.references.get(document))
-        .filter(|_| fuzzy == Fuzzy::EXACT && self.dump.is_none());
+        .filter(|_| class.is_none() && fuzzy == Fuzzy::EXACT && self.dump.is_none());
       let (is_alike, reference) = match shared_digest {
         Some(digest) => {
           let digest = digest

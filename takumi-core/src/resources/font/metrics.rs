@@ -220,9 +220,7 @@ impl PrimaryFontMetrics {
     let mut height = self.font_height();
 
     height.add_leading(calculate_leading_space(self.fixed_line_spacing(), &height));
-    height.ascent *= scale;
-    height.descent *= scale;
-    height
+    height.scaled(scale)
   }
 
   /// The `line-height: normal` these metrics give, as Blink's `FontMetrics::SetLineSpacing`.
@@ -238,8 +236,7 @@ impl PrimaryFontMetrics {
 
   /// Blink's `FontMetrics::XHeight`: the font's x-height, or 56% of the ascent, as Blink's
   /// `SimpleFontData::PlatformInit` guesses for a font without one.
-  #[cfg(feature = "svg")]
-  fn float_x_height(self) -> f32 {
+  pub(crate) fn float_x_height(self) -> f32 {
     self
       .x_height
       .filter(|x_height| *x_height > 0.0)
