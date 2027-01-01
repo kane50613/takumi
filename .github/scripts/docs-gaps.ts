@@ -5,7 +5,7 @@ import { $ } from "bun";
 type Gap = {
   id: string;
   revision: string;
-  page: string;
+  page: string | null;
   title: string | null;
   summary: string;
   lastReportedAt: string;
@@ -66,8 +66,9 @@ for (const gap of gaps) {
   const issue = issues.find(({ body }) => body.includes(marker(gap)));
 
   if (!issue) {
-    const title = `Docs: ${plain(gap.title ?? gap.summary.split(/[.,]/)[0] ?? gap.page)}`;
-    const body = `${plain(gap.summary)}\n\nPage: \`${gap.page.replaceAll("`", "")}\`\n\n${marker(gap)}`;
+    const title = `Docs: ${plain(gap.title ?? gap.summary.split(/[.,]/)[0] ?? gap.summary)}`;
+    const page = gap.page ? `Page: \`${gap.page.replaceAll("`", "")}\`\n\n` : "";
+    const body = `${plain(gap.summary)}\n\n${page}${marker(gap)}`;
     await act(`open: ${title}`, () =>
       $`gh issue create --repo ${library} --label ${LABEL} --label documentation --title ${title} --body ${body}`.quiet(),
     );
