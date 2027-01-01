@@ -487,18 +487,21 @@ impl Iterator for ChunkedFrames<'_, '_> {
     let spans: Vec<_> = (self.next..end)
       .filter_map(|index| Some((timeline.span(index)?, timeline.span(index + 1))))
       .collect();
+    // A frame alone in its batch has nothing to paint beside.
+    let alone = spans.len() == 1;
     let jobs: Vec<_> = self
       .renderers
       .par_iter_mut()
       .zip(spans)
       .map(|(renderer, (span, next))| {
         let expires = next.is_none_or(|next| {
-          next.scene != span.scene || {
-            // The styled tree stays on this worker. Later phases can shorten its validity
-            // (such as by sampling an animated image), so only a known expiry is conclusive.
-            let boxes = timeline.options(span).into_render_tree();
-            next.local_time_ms >= boxes.root().context.resources.valid_until_ms()
-          }
+          next.scene != span.scene
+            || !alone && {
+              // The styled tree stays on this worker. Later phases can shorten its validity
+              // (such as by sampling an animated image), so only a known expiry is conclusive.
+              let boxes = timeline.options(span).into_render_tree();
+              next.local_time_ms >= boxes.root().context.resources.valid_until_ms()
+            }
         });
         FrameWork {
           span,
