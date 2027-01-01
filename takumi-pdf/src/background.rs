@@ -183,17 +183,19 @@ impl Emitter<'_> {
     });
     let step = tiling.step();
 
-    surface.set_fill(Some(Fill {
-      paint: Paint::Pattern(Arc::new(Pattern {
-        stream,
-        transform: Affine::translation(origin.x + tiling.phase.x, origin.y + tiling.phase.y),
-        width: step.width,
-        height: step.height,
-      })),
-      opacity: NormalizedF32::ONE,
-      rule: FillRule::NonZero,
-    }));
-    surface.draw_path(&dest_path);
+    surface.fill_path(
+      &dest_path,
+      &Fill {
+        paint: Paint::Pattern(Arc::new(Pattern {
+          stream,
+          transform: Affine::translation(origin.x + tiling.phase.x, origin.y + tiling.phase.y),
+          width: step.width,
+          height: step.height,
+        })),
+        opacity: NormalizedF32::ONE,
+        rule: FillRule::NonZero,
+      },
+    );
   }
 
   fn background_layer(
@@ -258,12 +260,14 @@ impl Emitter<'_> {
     if let Some(clip) = &clip {
       surface.push_clip_path(clip, &FillRule::NonZero);
     }
-    surface.set_fill(Some(Fill {
-      paint,
-      opacity: NormalizedF32::ONE,
-      rule: FillRule::NonZero,
-    }));
-    surface.draw_path(&path);
+    surface.fill_path(
+      &path,
+      &Fill {
+        paint,
+        opacity: NormalizedF32::ONE,
+        rule: FillRule::NonZero,
+      },
+    );
     if clip.is_some() {
       surface.pop();
     }
@@ -339,9 +343,7 @@ impl Emitter<'_> {
       return;
     };
     let fill_cover = |surface: &mut Surface, level: u8| {
-      surface.set_fill(Some(fill_from_rgba([level, level, level, 255], 1.0)));
-      surface.set_stroke(None);
-      surface.draw_path(&cover);
+      surface.fill_path(&cover, &fill_from_rgba([level, level, level, 255], 1.0));
     };
 
     fill_cover(surface, 0);
@@ -384,7 +386,6 @@ impl Emitter<'_> {
       }
       surface.pop();
     }
-    surface.set_fill(None);
   }
 
   /// Paints `background`'s layers, `node`'s laid over `frame`, unclipped.

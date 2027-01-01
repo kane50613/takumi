@@ -313,8 +313,7 @@ pub(crate) fn paint_page_background(
   .map(Path::from_rect) else {
     return;
   };
-  surface.set_fill(Some(fill_from_rgba(color.0, 1.0)));
-  surface.draw_path(&path);
+  surface.fill_path(&path, &fill_from_rgba(color.0, 1.0));
 }
 
 /// Draws into a stream of its own, for a pattern tile or a mask.

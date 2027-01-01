@@ -37,12 +37,8 @@ impl<'a> SvgPainter<'a> {
     Self { filter }
   }
 
-  /// Draws `ops` onto `surface`, leaving its fill and stroke as the caller set them.
+  /// Draws `ops` onto `surface`.
   pub(crate) fn draw(&self, surface: &mut Surface, ops: &[SvgOp]) {
-    surface.with_saved_paint(|surface| self.draw_ops(surface, ops));
-  }
-
-  fn draw_ops(&self, surface: &mut Surface, ops: &[SvgOp]) {
     for op in ops {
       match op {
         SvgOp::PushTransform(transform) => surface.push_transform(transform),
@@ -56,7 +52,7 @@ impl<'a> SvgPainter<'a> {
         SvgOp::PushOpacity { opacity, .. } => surface.push_opacity(normalized(*opacity)),
         SvgOp::PushMask { ops, luminance } => {
           // CSS filters the element after masking, so the mask's own colors stay as drawn.
-          let stream = draw_stream(surface, |mask| SvgPainter::new(None).draw_ops(mask, ops));
+          let stream = draw_stream(surface, |mask| SvgPainter::new(None).draw(mask, ops));
           let kind = if *luminance {
             MaskType::Luminance
           } else {
@@ -76,15 +72,7 @@ impl<'a> SvgPainter<'a> {
           let fill = fill.as_ref().map(|fill| self.fill(fill, surface));
           let stroke = stroke.as_ref().map(|stroke| self.stroke(stroke, surface));
 
-          if stroke.is_none()
-            && let Some(fill) = fill
-          {
-            surface.fill_path(&path, &fill);
-          } else {
-            surface.set_fill(fill);
-            surface.set_stroke(stroke);
-            surface.draw_path(&path);
-          }
+          surface.draw_path(&path, fill.as_ref(), stroke.as_ref());
         }
         #[cfg(feature = "images")]
         SvgOp::Image {
@@ -212,7 +200,7 @@ impl<'a> SvgPainter<'a> {
         height,
       } => (
         Paint::Pattern(Arc::new(Pattern {
-          stream: draw_stream(surface, |tile| self.draw_ops(tile, ops)),
+          stream: draw_stream(surface, |tile| self.draw(tile, ops)),
           transform: *transform,
           width: *width,
           height: *height,

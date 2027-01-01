@@ -269,12 +269,7 @@ impl PdfDevice<'_, '_, '_, '_> {
     self.draw(
       transform,
       |origin| pdf_path(&shape.to_commands(), origin),
-      |surface, path| {
-        surface.set_fill(None);
-        surface.set_stroke(Some(stroke));
-        surface.draw_path(path);
-        surface.set_stroke(None);
-      },
+      |surface, path| surface.stroke_path(path, &stroke),
     );
   }
 
@@ -287,10 +282,7 @@ impl PdfDevice<'_, '_, '_, '_> {
     self.draw(
       transform,
       |origin| shape_path(shape, origin),
-      |surface, path| {
-        surface.set_fill(Some(fill));
-        surface.draw_path(path);
-      },
+      |surface, path| surface.fill_path(path, &fill),
     );
   }
 
@@ -315,10 +307,7 @@ impl PdfDevice<'_, '_, '_, '_> {
         device.draw(
           transform,
           |origin| shape_path(shape, origin),
-          |surface, path| {
-            surface.set_fill(Some(fill));
-            surface.draw_path(path);
-          },
+          |surface, path| surface.fill_path(path, &fill),
         );
       });
     }
@@ -586,10 +575,8 @@ impl PdfDevice<'_, '_, '_, '_> {
 
           glyphs.draw_blurred(&colors, &shadow, rgba, spread, surface);
         } else if with_paint {
-          surface.set_fill(Some(paint));
-          surface.set_stroke(stroke);
-          glyphs.draw(true, surface);
-          colors.draw_outlines(surface);
+          glyphs.draw(true, Some(&paint), stroke.as_ref(), surface);
+          colors.draw_outlines(Some(&paint), stroke.as_ref(), surface);
           #[cfg(feature = "images")]
           draw_silhouettes(&colors.bitmaps, colors.font, rgba, surface);
         }
@@ -600,15 +587,14 @@ impl PdfDevice<'_, '_, '_, '_> {
           if let Some(clip) = &background.clip {
             surface.push_clip_path(clip, &FillRule::NonZero);
           }
-          surface.set_fill(Some(background.fill.clone()));
-          surface.set_stroke(background_stroke(run, &background.fill));
-          glyphs.draw(true, surface);
+          let stroke = background_stroke(run, &background.fill);
+          glyphs.draw(true, Some(&background.fill), stroke.as_ref(), surface);
           if background.clip.is_some() {
             surface.pop();
           }
         }
         if with_paint {
-          glyphs.draw_painted(run, paint, text_stroke, surface);
+          glyphs.draw_painted(run, &paint, text_stroke.as_ref(), surface);
         }
       }
     }
@@ -616,7 +602,6 @@ impl PdfDevice<'_, '_, '_, '_> {
     if oblique {
       surface.pop();
     }
-    surface.set_stroke(None);
     self.emitter.document.glyph_buf = glyphs.glyphs;
   }
 }
@@ -750,10 +735,7 @@ impl PaintDevice for PdfDevice<'_, '_, '_, '_> {
       self.draw(
         transform,
         |origin| shape_path(&band_shape, origin),
-        |surface, path| {
-          surface.set_fill(Some(fill));
-          surface.draw_path(path);
-        },
+        |surface, path| surface.fill_path(path, &fill),
       );
     }
 

@@ -6,6 +6,7 @@ use takumi_core::{
 };
 
 use crate::writer::{
+  graphics::paint::{Fill, Stroke},
   surface::Surface,
   text::{Font, GlyphId},
 };
@@ -31,11 +32,13 @@ pub(crate) fn draw_glyph(
   font: &Font,
   glyph: GlyphId,
   base_transform: Affine,
+  fill: Option<&Fill>,
+  stroke: Option<&Stroke>,
   surface: &mut Surface,
 ) -> Option<()> {
   let path = glyph_path(font, glyph).and_then(|p| p.transform(base_transform))?;
 
-  surface.draw_path(&path);
+  surface.draw_path(&path, fill, stroke);
 
   Some(())
 }

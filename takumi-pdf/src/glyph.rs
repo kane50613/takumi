@@ -87,16 +87,21 @@ impl<'r> ColorGlyphs<'r> {
     }
   }
 
-  /// Fills and strokes the colour-layered outlines with the surface's paint, each layer at its
+  /// Fills and strokes the colour-layered outlines with `fill` and `stroke`, each layer at its
   /// alpha, as a shadow's `SrcIn` keeps the alpha the glyph paints with.
-  pub(crate) fn draw_outlines(&self, surface: &mut Surface) {
+  pub(crate) fn draw_outlines(
+    &self,
+    fill: Option<&Fill>,
+    stroke: Option<&Stroke>,
+    surface: &mut Surface,
+  ) {
     for (alpha, path) in &self.outlines {
       let translucent = *alpha != NormalizedF32::ONE;
 
       if translucent {
         surface.push_opacity(*alpha);
       }
-      surface.draw_path(path);
+      surface.draw_path(path, fill, stroke);
       if translucent {
         surface.pop();
       }
@@ -315,9 +320,17 @@ pub(crate) struct GlyphRun<'r> {
 }
 
 impl GlyphRun<'_> {
-  pub(crate) fn draw(&self, outlined: bool, surface: &mut Surface) {
+  pub(crate) fn draw(
+    &self,
+    outlined: bool,
+    fill: Option<&Fill>,
+    stroke: Option<&Stroke>,
+    surface: &mut Surface,
+  ) {
     surface.draw_glyphs(
       self.origin,
+      fill,
+      stroke,
       &self.glyphs,
       &self.font,
       &self.text,
@@ -330,18 +343,16 @@ impl GlyphRun<'_> {
   pub(crate) fn draw_painted(
     &self,
     run: &TextFragment<'_>,
-    paint: Fill,
-    text_stroke: Option<Stroke>,
+    paint: &Fill,
+    text_stroke: Option<&Stroke>,
     surface: &mut Surface,
   ) {
-    let bold = synthetic_stroke(run, &paint);
+    let bold = synthetic_stroke(run, paint);
     let Some(text_stroke) = text_stroke else {
-      surface.set_fill(Some(paint));
-      surface.set_stroke(bold);
-      return self.draw(!self.owned, surface);
+      return self.draw(!self.owned, Some(paint), bold.as_ref(), surface);
     };
-    let mut fill = Some((paint, bold));
-    let mut stroke = Some(text_stroke);
+    let mut painted_fill = false;
+    let mut painted_stroke = false;
     let phases = run
       .style
       .parent
@@ -351,17 +362,13 @@ impl GlyphRun<'_> {
 
     for phase in phases {
       match phase {
-        PaintPhase::Fill => {
-          let Some((paint, bold)) = fill.take() else {
-            continue;
-          };
-
-          surface.set_fill(Some(paint));
-          surface.set_stroke(bold);
-          self.draw(!self.owned, surface);
+        PaintPhase::Fill if !painted_fill => {
+          painted_fill = true;
+          self.draw(!self.owned, Some(paint), bold.as_ref(), surface);
         }
         // Outlined, so the text layer holds the text once.
-        PaintPhase::Stroke => {
+        PaintPhase::Stroke if !painted_stroke => {
+          painted_stroke = true;
           // An outlined color or bitmap glyph would paint its layers or image again.
           let outlines: Vec<_> = self
             .glyphs
@@ -370,10 +377,10 @@ impl GlyphRun<'_> {
             .cloned()
             .collect();
 
-          surface.set_fill(None);
-          surface.set_stroke(stroke.take());
           surface.draw_glyphs(
             self.origin,
+            None,
+            Some(text_stroke),
             &outlines,
             &self.font,
             &self.text,
@@ -381,7 +388,7 @@ impl GlyphRun<'_> {
             true,
           );
         }
-        PaintPhase::Markers => {}
+        _ => {}
       }
     }
   }
@@ -420,16 +427,15 @@ impl GlyphRun<'_> {
       let width = 2.0 * band.spread + spread;
       let fill = fill_from_rgba(opaque, 1.0);
 
-      surface.push_opacity(normalized(band.alpha));
-      surface.set_stroke((width > 0.0).then(|| {
+      let stroke = (width > 0.0).then(|| {
         let mut stroke = Stroke::solid(fill.paint.clone(), NormalizedF32::ONE, width);
 
         stroke.outline.line_join = LineJoin::Round;
         stroke
-      }));
-      surface.set_fill(Some(fill));
-      self.draw(true, surface);
-      colors.draw_outlines(surface);
+      });
+      surface.push_opacity(normalized(band.alpha));
+      self.draw(true, Some(&fill), stroke.as_ref(), surface);
+      colors.draw_outlines(Some(&fill), stroke.as_ref(), surface);
       surface.pop();
     }
     #[cfg(feature = "images")]
