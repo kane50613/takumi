@@ -56,7 +56,7 @@ struct Match {
 
 /// A raw DEFLATE stream, compressed as its input arrives.
 pub struct Deflate {
-  search: Search,
+  pub(crate) search: Search,
   /// The window and the input after it.
   input: Vec<u8>,
   /// The position of `input[0]`. Positions grow across streams, so a new one clears no table.
@@ -138,6 +138,12 @@ impl Deflate {
     self.at = 0;
     self.block_start = Some(0);
     take(&mut self.out.bytes)
+  }
+
+  #[cfg(not(target_family = "wasm"))]
+  pub(crate) fn is_reusable(&self) -> bool {
+    let empty = self.input.is_empty() && self.symbols.is_empty() && self.held.is_none();
+    empty && self.symbols.capacity() <= (256 << 10) && self.input.capacity() <= (128 << 10)
   }
 
   fn position(&self, at: usize) -> u32 {

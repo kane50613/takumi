@@ -49,8 +49,21 @@ pub fn compress_segmented(
     search,
     segments,
     None,
+    None,
     |rows, out, _: &mut ()| append(rows, out),
   )
+}
+
+#[cfg(not(target_family = "wasm"))]
+struct Lease<'a>(Option<Deflate>, Option<&'a Cache>);
+
+#[cfg(not(target_family = "wasm"))]
+impl Drop for Lease<'_> {
+  fn drop(&mut self) {
+    if let (Some(deflate), Some(cache)) = (self.0.take(), self.1) {
+      cache.put_deflate(deflate);
+    }
+  }
 }
 
 pub(crate) fn compress_segments<S: Default>(
@@ -59,6 +72,7 @@ pub(crate) fn compress_segments<S: Default>(
   search: Search,
   segments: usize,
   reuse: Option<SegmentCache<'_>>,
+  #[cfg_attr(target_family = "wasm", allow(unused_variables))] scratch_cache: Option<&Cache>,
   append: impl Fn(Range<usize>, &mut Vec<u8>, &mut S) + Sync,
 ) -> Vec<u8> {
   let per_segment = rows.div_ceil(segments.max(1)).max(1);
@@ -71,9 +85,13 @@ pub(crate) fn compress_segments<S: Default>(
       index == last,
     )
   };
-  let encode = |(deflate, batch, scratch): &mut (Deflate, Vec<u8>, S),
+  let encode = |(deflate, batch, scratch): &mut (_, Vec<u8>, S),
                 (index, &start): (usize, &usize)| {
     let (primed, rows, last) = rules(index, start);
+    #[cfg(not(target_family = "wasm"))]
+    let Lease(slot, cache) = deflate;
+    #[cfg(not(target_family = "wasm"))]
+    let deflate = slot.get_or_insert_with(|| Cache::take_deflate(*cache, search));
     deflate_segment(
       deflate,
       |rows, out| append(rows, out, scratch),
@@ -84,6 +102,9 @@ pub(crate) fn compress_segments<S: Default>(
       last,
     )
   };
+  #[cfg(not(target_family = "wasm"))]
+  let init = || (Lease(None, scratch_cache), Vec::new(), S::default());
+  #[cfg(target_family = "wasm")]
   let init = || (Deflate::new(search), Vec::new(), S::default());
 
   let mut kept: Vec<Option<Arc<Segment>>> = Vec::new();

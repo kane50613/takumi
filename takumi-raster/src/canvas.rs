@@ -234,7 +234,16 @@ impl Canvas {
       return None;
     }
 
+    #[cfg(target_family = "wasm")]
     let image = Pixmap::new(size)?;
+    #[cfg(not(target_family = "wasm"))]
+    let image = {
+      let size = Pixmap::checked_size(size.width, size.height)?;
+      let len = size.width as usize * size.height as usize * 4;
+      let mut data = cache.take_bytes(len);
+      data.resize(len, 0);
+      Pixmap::from_vec(data, size)?
+    };
     Some(Self {
       image,
       origin: Point { x: 0, y: 0 },

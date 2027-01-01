@@ -24,6 +24,8 @@ use quick_cache::{
 };
 use typed_builder::TypedBuilder;
 
+#[cfg(not(target_family = "wasm"))]
+use crate::resources::deflate::{Deflate, Search};
 use crate::{
   content_key::{ContentHasher, ContentKey},
   diagnostics::{WarningKind, Warnings},
@@ -64,6 +66,10 @@ struct Caches {
   pool: Arc<Pool>,
   glyphs: GlyphCache,
   fonts: HeldFonts,
+  #[cfg(not(target_family = "wasm"))]
+  bytes: Mutex<(VecDeque<Vec<u8>>, usize)>,
+  #[cfg(not(target_family = "wasm"))]
+  deflates: Mutex<Vec<Deflate>>,
 }
 
 /// The budget for evictable entries in a [`Cache`]. `0` disables reuse of those entries.
@@ -120,6 +126,10 @@ impl From<CacheOptions> for Cache {
     Self(Arc::new(Caches {
       glyphs: GlyphCache::new(Arc::clone(&pool)),
       fonts: HeldFonts::new(Arc::clone(&pool)),
+      #[cfg(not(target_family = "wasm"))]
+      bytes: Mutex::default(),
+      #[cfg(not(target_family = "wasm"))]
+      deflates: Mutex::default(),
       pool,
     }))
   }
@@ -128,6 +138,61 @@ impl From<CacheOptions> for Cache {
 impl Default for Cache {
   fn default() -> Self {
     CacheOptions::builder().build()
+  }
+}
+
+#[cfg(not(target_family = "wasm"))]
+impl Cache {
+  #[doc(hidden)]
+  pub fn take_bytes(&self, len: usize) -> Vec<u8> {
+    let fit = |b: &Vec<u8>| b.capacity() >= len && b.capacity() / 2 <= len;
+    if len >= (64 << 10)
+      && let Ok(mut s) = self.0.bytes.lock()
+      && let Some(buf) = s.0.iter().rposition(fit).and_then(|i| s.0.remove(i))
+    {
+      s.1 -= buf.capacity();
+      return buf;
+    }
+    Vec::with_capacity(len)
+  }
+
+  #[doc(hidden)]
+  pub fn put_bytes(&self, mut buf: Vec<u8>) {
+    buf.clear();
+    let cap = buf.capacity();
+    let limit = (self.0.pool.max_bytes() / 4).min(11 << 20) as usize;
+    if cap < (64 << 10) || cap > limit {
+      return;
+    }
+    let mut evicted = Vec::new();
+    if let Ok(mut s) = self.0.bytes.lock() {
+      while s.1 + cap > limit
+        && let Some(old) = s.0.pop_front()
+      {
+        s.1 -= old.capacity();
+        evicted.push(old);
+      }
+      s.1 += cap;
+      s.0.push_back(buf);
+    }
+  }
+
+  pub(crate) fn take_deflate(cache: Option<&Self>, search: Search) -> Deflate {
+    if let Some(mut d) = cache.and_then(|c| c.0.deflates.lock().ok()?.pop()) {
+      d.search = search;
+      return d;
+    }
+    Deflate::new(search)
+  }
+
+  pub(crate) fn put_deflate(&self, deflate: Deflate) {
+    let cap = ((self.0.pool.max_bytes() / 4) >> 20).min(6) as usize;
+    if deflate.is_reusable()
+      && let Ok(mut s) = self.0.deflates.lock()
+      && s.len() < cap
+    {
+      s.push(deflate);
+    }
   }
 }
 

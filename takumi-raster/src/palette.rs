@@ -3,6 +3,8 @@
 use std::{mem, ops::Range};
 
 use takumi_core::content_key::ContentKey;
+#[cfg(not(target_family = "wasm"))]
+use takumi_core::resources::cache::WeakCache;
 
 use crate::Bitmap;
 
@@ -36,6 +38,12 @@ impl Palette {
       }
     }
 
+    #[cfg(not(target_family = "wasm"))]
+    let mut indices = match rgba.cache.as_ref().and_then(WeakCache::upgrade) {
+      Some(cache) => cache.take_bytes(rgba.as_raw().len() / 4),
+      None => Vec::with_capacity(rgba.as_raw().len() / 4),
+    };
+    #[cfg(target_family = "wasm")]
     let mut indices = Vec::with_capacity(rgba.as_raw().len() / 4);
     let mut rest = rgba.pixels();
 
