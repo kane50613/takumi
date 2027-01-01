@@ -10,7 +10,7 @@ use counting_allocator::{LIVE_BYTES, PEAK_BYTES, TOTAL_BYTES};
 
 use std::{
   collections::HashMap,
-  sync::{Arc, Mutex, atomic::Ordering},
+  sync::{Arc, Mutex, PoisonError, atomic::Ordering},
 };
 
 use serde_json::{from_value, json};
@@ -144,6 +144,7 @@ fn render_once(cache: &Cache, photo_png: &[u8]) {
 /// A photo drawn small leaves its scaled copy for the next render, unless the host draws it once.
 #[test]
 fn a_one_off_photo_leaves_no_scaled_copy() {
+  let _guard = MEASURE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
   let photo_png = ImageBuffer::from_rgba_bytes(vec![128; 256 * 256 * 4], 256, 256)
     .unwrap()
     .encode_png()
