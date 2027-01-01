@@ -1,5 +1,5 @@
 {
-  "ignorePatterns": ["takumi/tests/fixtures-generated/rtl_item_hanging_ideographic_space.html"],
+  "ignorePatterns": ["fuzz/seeds", "takumi/tests/fixtures-generated/rtl_item_hanging_ideographic_space.html"],
   "overrides": [
     {
       "files": ["takumi/tests/fixtures-html/**"],
