@@ -709,13 +709,36 @@ impl XmpSchema {
   }
 }
 
+fn is_xml_name_start(ch: char) -> bool {
+  ch.is_ascii_alphabetic()
+    || ch == '_'
+    || matches!(
+      u32::from(ch),
+      0xC0..=0xD6
+        | 0xD8..=0xF6
+        | 0xF8..=0x2FF
+        | 0x370..=0x37D
+        | 0x37F..=0x1FFF
+        | 0x200C..=0x200D
+        | 0x2070..=0x218F
+        | 0x2C00..=0x2FEF
+        | 0x3001..=0xD7FF
+        | 0xF900..=0xFDCF
+        | 0xFDF0..=0xFFFD
+        | 0x10000..=0xEFFFF
+    )
+}
+
 fn is_xml_name(name: &str) -> bool {
   let mut chars = name.chars();
 
-  chars
-    .next()
-    .is_some_and(|first| first.is_alphabetic() || first == '_')
-    && chars.all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.'))
+  chars.next().is_some_and(is_xml_name_start)
+    && chars.all(|c| {
+      c.is_ascii_alphanumeric()
+        || matches!(c, '-' | '_' | '.')
+        || is_xml_name_start(c)
+        || matches!(u32::from(c), 0xB7 | 0x0300..=0x036F | 0x203F..=0x2040)
+    })
 }
 
 /// A timestamp for [`PdfMetadata::creation_date`].

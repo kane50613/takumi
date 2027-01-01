@@ -38,7 +38,7 @@ impl<'de> Deserialize<'de> for Lang {
     Lang::parse(&tag).map_err(|_| {
       D::Error::custom(format!(
         "expected a valid BCP-47 language tag, but got \"{}\"",
-        tag.escape_debug()
+        crate::style::Quoted(&tag)
       ))
     })
   }

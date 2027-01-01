@@ -131,13 +131,17 @@ impl fmt::Display for CssSourceError {
   fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
     match self {
       Self::Prelude { rule, value } => {
-        write!(formatter, "invalid {rule} \"{}\"", value.escape_debug())
+        write!(
+          formatter,
+          "invalid {rule} \"{}\"",
+          crate::style::Quoted(value)
+        )
       }
       Self::Declaration { name, value } => {
         write!(
           formatter,
           "invalid value for {name}: \"{}\"",
-          value.escape_debug()
+          crate::style::Quoted(value)
         )
       }
     }
