@@ -1,5 +1,6 @@
 //! Content streams and compression.
 
+use std::cell::RefCell;
 #[cfg(feature = "rayon")]
 use std::collections::VecDeque;
 use std::mem::replace;
@@ -59,19 +60,19 @@ impl SerializeContext<'_> {
   }
 
   pub(super) fn compress(&mut self, data: &[u8]) -> Vec<u8> {
-    self.compressor().complete(data)
-  }
-
-  pub(super) fn compressor(&mut self) -> &mut Compressor {
-    match &mut self.compressor {
-      Some(state) => state,
-      slot @ None => slot.insert(Compressor::new()),
-    }
+    deflate_encode(data)
   }
 }
 
+thread_local! {
+  static COMPRESSOR: RefCell<Option<Compressor>> = const { RefCell::new(None) };
+}
+
 pub(crate) fn deflate_encode(data: &[u8]) -> Vec<u8> {
-  Compressor::new().complete(data)
+  let mut compressor = Compressor::take();
+  let encoded = compressor.complete(data);
+  compressor.recycle();
+  encoded
 }
 
 /// Compresses one zlib stream after another.
@@ -97,6 +98,21 @@ impl Compressor {
       deflate: Deflate::new(Self::SEARCH),
       adler: 1,
     }
+  }
+
+  pub(super) fn take() -> Self {
+    COMPRESSOR
+      .with(|slot| slot.borrow_mut().take())
+      .unwrap_or_else(Self::new)
+  }
+
+  pub(super) fn recycle(self) {
+    let _ = COMPRESSOR.try_with(|slot| {
+      let mut slot = slot.borrow_mut();
+      if slot.is_none() {
+        *slot = Some(self);
+      }
+    });
   }
 
   pub(super) fn push(&mut self, input: &[u8]) {
@@ -239,12 +255,30 @@ impl Deflating {
   }
 }
 
-#[cfg(all(test, feature = "rayon"))]
+#[cfg(test)]
 mod tests {
+  #[cfg(feature = "rayon")]
   use pdf_writer::Ref;
 
   use super::*;
 
+  #[test]
+  fn unwind_after_partial_push_does_not_pollute_next_stream() {
+    let _ = deflate_encode(b"seed thread-local compressor");
+
+    let unwound = std::panic::catch_unwind(|| {
+      let mut compressor = Compressor::take();
+      compressor.push(b"partial stream before unwind");
+      panic!("simulated unwind before complete");
+    });
+    assert!(unwound.is_err());
+
+    let payload = b"clean stream after unwind";
+    let encoded = deflate_encode(payload);
+    assert_eq!(fdeflate::decompress_to_vec(&encoded).unwrap(), payload);
+  }
+
+  #[cfg(feature = "rayon")]
   #[test]
   fn streams_leave_in_order_while_every_thread_is_busy() {
     let gate = Arc::new(Mutex::new(()));

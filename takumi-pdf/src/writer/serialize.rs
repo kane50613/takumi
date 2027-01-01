@@ -32,7 +32,6 @@ use crate::writer::{
   object_stream::ObjectStream,
   output::Output,
   page::{A4_SIZE, Page},
-  stream::Compressor,
   text::{Font, FontContainer},
   util::cache_key,
 };
@@ -98,7 +97,6 @@ enum StructParentElement {
 /// One document owns object numbers, resources and the destination for its bytes.
 pub(crate) struct SerializeContext<'w> {
   pub(crate) output: Output<'w>,
-  pub(super) compressor: Option<Compressor>,
   pub(super) shared: ObjectStream,
   /// The ref of the page tree.
   page_tree_ref: Ref,
@@ -142,7 +140,6 @@ impl<'w> SerializeContext<'w> {
     output.check().map_err(PdfError::Io)?;
     Ok(Self {
       output,
-      compressor: None,
       shared: ObjectStream::default(),
       cached_mappings: FxHashMap::default(),
       ssn_ref: None,

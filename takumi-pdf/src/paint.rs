@@ -90,7 +90,11 @@ pub(crate) fn rasterized_image(
 ) -> Result<Option<PdfImage>, String> {
   if filter.is_none()
     && let ImageSource::Encoded(encoded) = source
-    && let Some(image) = embedded_image(encoded.clone().into())
+    && let Some(image) = context.resources.cache().encoded_image_by_key(
+      || encoded.content_key(),
+      0_u8,
+      || embedded_image(encoded.clone().into()),
+    )
   {
     return Ok(Some(image));
   }
@@ -209,7 +213,20 @@ impl KeptRasterSource {
 #[cfg(feature = "images")]
 impl Hash for KeptRasterSource {
   fn hash<H: Hasher>(&self, state: &mut H) {
-    self.content().hash(state);
+    match self {
+      Self::Encoded(image) => {
+        0_u8.hash(state);
+        image.content_key().hash(state);
+      }
+      Self::Bitmap(image) => {
+        1_u8.hash(state);
+        (image.width(), image.height(), image.data()).hash(state);
+      }
+      Self::Other(src) => {
+        2_u8.hash(state);
+        src.hash(state);
+      }
+    }
   }
 }
 
