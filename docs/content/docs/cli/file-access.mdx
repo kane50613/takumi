@@ -26,12 +26,12 @@ Files you name on the command line are always read, including `--font`, `--heade
 
 ## When a file doesn't load [#what-happens-when-a-read-fails]
 
-| Reference                                        | Result                  |
-| ------------------------------------------------ | ----------------------- |
-| Outside the allowed directories                  | Skipped with a warning. |
-| Symlink that is absolute or leaves its directory | Skipped with a warning. |
-| Past a [size limit](/docs/cli/reference#limits)  | Stops with code `1`.    |
-| Missing, or can't be decoded                     | Skipped with a warning. |
+| Reference                                        | Result                                              |
+| ------------------------------------------------ | --------------------------------------------------- |
+| Outside the allowed directories                  | Skipped with a warning.                             |
+| Symlink that is absolute or leaves its directory | Skipped with a warning.                             |
+| Past a [size limit](/docs/cli/reference#limits)  | Stops with code `1`.                                |
+| Missing, or can't be decoded                     | Skipped with a warning.                             |
 | `http` or `https` URL (local input)              | Skipped with a warning unless `--allow-net` is set. |
 
 Pass `--deny-warnings` to fail with code `1` whenever any resource is skipped.
@@ -57,7 +57,6 @@ Each line has a kind, status, and URL, separated by tabs. A `missing` or `blocke
 | `invalid` | Not a valid URL. Shown as written, with no reason.         |
 
 A blocked stylesheet hides the files it links. The listing doesn't check the total limits for images and fonts.
-
 
 ## Network URLs
 
