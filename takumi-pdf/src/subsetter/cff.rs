@@ -1,10 +1,7 @@
 //! Writes a [CFF](https://adobe-type-tools.github.io/font-tech-notes/pdfs/5176.CFF.pdf) font as a
 //! CID-keyed one, with every subroutine copied into the glyphs that call it.
 
-use std::{
-  collections::{BTreeMap, BTreeSet, btree_map::Entry},
-  iter, mem,
-};
+use std::{iter, mem};
 
 use skrifa::{
   FontRef, GlyphId, MetadataProvider,
@@ -70,33 +67,37 @@ pub(super) fn subset(
     .unwrap_or(1000.0);
 
   let mut budget = Budget::new(data.len());
-  let mut font_dicts = BTreeMap::new();
+  let mut font_dicts: Vec<(u16, FontDict<'_>)> = Vec::new();
   // By new ID. A glyph kept again has the program of the first one.
   let mut programs = Vec::with_capacity(glyphs.old_ids().len());
-  let mut repeated = BTreeSet::new();
+  let mut repeated = Vec::new();
   let mut selected = Vec::with_capacity(glyphs.old_ids().len());
 
   for (new, (id, first)) in glyphs.with_first().enumerate() {
     let id = GlyphId::from(id);
     let at = cff.subfont_index(id)?;
-    let font_dict = match font_dicts.entry(at) {
-      Entry::Occupied(entry) => entry.into_mut(),
-      Entry::Vacant(entry) => entry.insert(match &fd_array {
-        Some(fd_array) => {
-          let dict = Dict(budget.read(fd_array.get(at.into())?)?);
+    let font_dict = match font_dicts.binary_search_by_key(&at, |&(key, _)| key) {
+      Ok(index) => &mut font_dicts[index].1,
+      Err(index) => {
+        let font_dict = match &fd_array {
+          Some(fd_array) => {
+            let dict = Dict(budget.read(fd_array.get(at.into())?)?);
 
-          FontDict::new(data, dict, &dict, &mut budget)?
-        }
-        // The names and the matrix of such a font stay in the top dictionary.
-        None => FontDict::new(data, Dict(&[]), &top, &mut budget)?,
-      }),
+            FontDict::new(data, dict, &dict, &mut budget)?
+          }
+          // The names and the matrix of such a font stay in the top dictionary.
+          None => FontDict::new(data, Dict(&[]), &top, &mut budget)?,
+        };
+        font_dicts.insert(index, (at, font_dict));
+        &mut font_dicts[index].1
+      }
     };
 
     selected.push(at);
 
     if new != usize::from(first) {
       programs.push(Vec::new());
-      repeated.insert(first);
+      repeated.push(first);
       continue;
     }
 
@@ -142,15 +143,15 @@ pub(super) fn subset(
   }
 
   // Glyphs kept more than once are global subroutines that each of them calls.
+  repeated.sort_unstable();
+  repeated.dedup();
   let shared: Vec<_> = repeated
     .iter()
     .map(|&first| mem::take(&mut programs[usize::from(first)]))
     .collect();
 
   for (new, (_, first)) in glyphs.with_first().enumerate() {
-    if repeated.contains(&first) {
-      let index = repeated.range(..first).count();
-
+    if let Ok(index) = repeated.binary_search(&first) {
       write_integer(index as i32 - subr_bias(shared.len()), &mut programs[new]);
       programs[new].push(CALL_GLOBAL_SUBR);
     }
@@ -165,8 +166,8 @@ pub(super) fn subset(
   let font_name = strings.keep(top.integer(FONT_NAME), &mut budget);
   let notice = strings.keep(top.integer(NOTICE), &mut budget);
   let font_dict_names: Vec<_> = font_dicts
-    .values()
-    .map(|font_dict| strings.keep(font_dict.dict.integer(FONT_NAME), &mut budget))
+    .iter()
+    .map(|(_, font_dict)| strings.keep(font_dict.dict.integer(FONT_NAME), &mut budget))
     .collect();
 
   let write_top = |[charset, char_strings, fd_array, fd_select]: [usize; 4]| {
@@ -238,7 +239,7 @@ pub(super) fn subset(
 
   let mut font_dict_index = Vec::with_capacity(font_dicts.len());
 
-  for (FontDict { dict, private, .. }, name) in font_dicts.values().zip(font_dict_names) {
+  for ((_, FontDict { dict, private, .. }), name) in font_dicts.iter().zip(font_dict_names) {
     let private_start = out.len();
 
     for (operator, operands) in private.entries() {
@@ -290,7 +291,8 @@ pub(super) fn subset(
     out.push(0);
 
     for at in &selected {
-      out.push(u8::try_from(font_dicts.range(..at).count()).ok()?);
+      let index = font_dicts.binary_search_by_key(at, |&(key, _)| key).ok()?;
+      out.push(u8::try_from(index).ok()?);
     }
   } else {
     out.extend([3, 0, 1, 0, 0, 0]);
