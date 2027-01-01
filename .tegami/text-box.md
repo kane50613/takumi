@@ -1,5 +1,7 @@
 ---
 packages:
+  takumi-svg: minor
+  takumi-raster: minor
   takumi-core: minor
   takumi: minor
   takumi-pdf: minor
