@@ -2,6 +2,7 @@
 packages:
   takumi-js: patch
   takumi-pdf: patch
+  takumi-paint: patch
   "@takumi-rs/helpers": patch
 ---
 

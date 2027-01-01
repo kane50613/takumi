@@ -4,7 +4,6 @@ packages:
   takumi: patch
   "@takumi-rs/core": patch
   "@takumi-rs/wasm": patch
-  takumi-paint: patch
 ---
 
 # Animations with a static gradient render faster

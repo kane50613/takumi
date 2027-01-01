@@ -93,6 +93,7 @@ impl Hash for Scope {
             name.precomputed_hash().hash(state)
           }
           Component::LocalName(local) => local.name.precomputed_hash().hash(state),
+          Component::Nth(nth) => (nth.an_plus_b.0, nth.an_plus_b.1).hash(state),
           _ => {}
         }
       }

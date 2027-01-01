@@ -23,6 +23,7 @@ const mod = await import(${JSON.stringify(pathToFileURL(specifier).href)});
 const syncOut = mod.initSync({ module: bytes });
 const asyncOut = await mod.default();
 if (asyncOut !== syncOut) throw new Error("mismatch");
+console.log("compared");
 `
       : `
 const { readFileSync } = require("node:fs");
@@ -31,6 +32,7 @@ const mod = require(${JSON.stringify(specifier)});
 const syncOut = mod.initSync({ module: bytes });
 Promise.resolve(mod.default()).then((asyncOut) => {
   if (asyncOut !== syncOut) process.exit(1);
+  console.log("compared");
 });
 `;
 
@@ -42,6 +44,7 @@ Promise.resolve(mod.default()).then((asyncOut) => {
   ]);
 
   expect(result.stderr.toString()).toBe("");
+  expect(result.stdout.toString()).toBe("compared\n");
   expect(result.exitCode).toBe(0);
 });
 

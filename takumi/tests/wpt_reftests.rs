@@ -1101,7 +1101,17 @@ impl Runner {
     source: &str,
     class: Option<&str>,
   ) -> Result<bool, String> {
-    let with_class = |html: &str| format!("<html class=\"{}\">{html}", class.unwrap_or_default());
+    // After the doctype, which only counts as the first tag.
+    let with_class = |html: &str| {
+      let doctype = html
+        .to_ascii_lowercase()
+        .find("<!doctype")
+        .and_then(|start| Some(start + html[start..].find('>')? + 1))
+        .unwrap_or_default();
+      let (head, body) = html.split_at(doctype);
+
+      format!("{head}<html class=\"{}\">{body}", class.unwrap_or_default())
+    };
     let variant = class.map(|_| with_class(source));
     let source = variant.as_deref().unwrap_or(source);
     let print = is_print_reftest(path.strip_prefix(&self.root).unwrap_or(path));

@@ -140,7 +140,7 @@ impl HeapSize for Image {
             sampled.color_channel.heap_bytes() + sampled.alpha_channel.heap_bytes()
           }
           Repr::Jpeg(jpeg) => jpeg.data.as_ref().len(),
-          Repr::Png(_, data) => data.as_ref().len(),
+          Repr::Png(png, data) => data.as_ref().len() + png.heap_bytes(),
         };
 
         data + repr.palette().map_or(0, <[u8]>::len)
@@ -148,7 +148,14 @@ impl HeapSize for Image {
       Err(error) => error.capacity(),
     };
 
-    2 * size_of::<usize>() + size_of::<ImageRepr>() + held
+    let icc = self
+      .0
+      .metadata
+      .icc
+      .as_ref()
+      .map_or(0, ICCProfile::heap_bytes);
+
+    2 * size_of::<usize>() + size_of::<ImageRepr>() + held + icc
   }
 }
 

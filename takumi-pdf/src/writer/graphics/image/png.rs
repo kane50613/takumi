@@ -20,6 +20,10 @@ impl PngData {
       .and_then(|range| Bytes::new(data).range(range.clone()).ok())
   }
 
+  pub(super) fn heap_bytes(&self) -> usize {
+    self.idat.capacity() * size_of::<Range<usize>>()
+  }
+
   pub(super) fn len(&self) -> usize {
     self.idat.iter().map(|range| range.len()).sum()
   }

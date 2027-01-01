@@ -848,7 +848,7 @@ impl<'s, 'a, 'c> InlineLayoutAlgorithm<'s, 'a, 'c> {
                       || item.is_collapsible_space_only()
                       || item.length() == 0 && item.is_normal_text()
                   }))
-              || line_clamp_state == LineClampState::LineClampEllipsis),
+              || self.constraint_space.line_clamp_data.is_at_clamp_point()),
         ),
         line_info.text_fit_scale,
       );
@@ -1240,6 +1240,23 @@ mod tests {
 
     assert_eq!(spaced, 80.0);
     assert!(positioned < 120.0);
+  }
+
+  #[cfg(feature = "html")]
+  #[test]
+  fn text_box_trims_the_clamped_line() {
+    let height = |clamp: &str| {
+      height_of(
+        "<p>Many words that wrap onto a second line here</p>",
+        &format!(
+          "p {{display:block; margin:0; width:200px; font:40px/60px Geist;
+          text-box:trim-end cap alphabetic; line-clamp:{clamp}}}"
+        ),
+      )
+    };
+
+    assert_eq!(height("1 no-ellipsis"), height("1"));
+    assert!(height("1") < 60.0);
   }
 
   #[cfg(feature = "html")]
