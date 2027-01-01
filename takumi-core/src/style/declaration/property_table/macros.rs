@@ -218,6 +218,47 @@ macro_rules! define_style {
             _ => self,
           }
         }
+
+        /// Canonical longhand sharing the same concrete value type across logical-axis pairs.
+        /// Generated from `define_style!` so it cannot diverge from the property table.
+        #[inline(never)]
+        fn type_group(self) -> Self {
+          let mut id = self;
+          $(
+            let ltr = Self::[<$transient_ltr:camel>];
+            let rtl = Self::[<$transient_rtl:camel>];
+            if id == Self::[<$transient:camel>] || id == ltr || id == rtl {
+              id = if (ltr as u16) < (rtl as u16) { ltr } else { rtl };
+            }
+          )*
+          id
+        }
+
+        /// Whether `self` and `other` share the same concrete Rust value type in `define_style!`.
+        #[inline]
+        pub(in crate::style::declaration) fn shares_value_type(self, other: Self) -> bool {
+          self == other || self.type_group() == other.type_group()
+        }
+
+        #[cfg(test)]
+        pub(in crate::style::declaration) fn debug_expected_type_id(self) -> std::any::TypeId {
+          match self {
+            $($(Self::[<$longhand:camel>] => std::any::TypeId::of::<$longhand_ty>(),)*)*
+            $(Self::[<$transient:camel>] => std::any::TypeId::of::<$transient_ty>(),)*
+          }
+        }
+
+        #[cfg(test)]
+        pub(in crate::style::declaration) fn default_declaration(self) -> StyleDeclaration {
+          match self {
+            $($(Self::[<$longhand:camel>] => {
+              StyleDeclaration::[<$longhand:camel>](define_style!(@default $($longhand_default)?))
+            })*)*
+            $(Self::[<$transient:camel>] => {
+              StyleDeclaration::[<$transient:camel>](Default::default())
+            })*
+          }
+        }
       }
 
       /// Identifies a shorthand property that expands into longhands.
@@ -470,15 +511,18 @@ macro_rules! define_style {
         }
 
         /// `property`'s value, `None` for a logical-axis longhand, which has no field of its own.
-        pub(in crate::style) fn value(&self, property: LonghandId) -> Option<&AnyValue> {
+        pub(in crate::style) fn value(&self, property: LonghandId) -> Option<PropertyRef<'_>> {
           Some(match property {
-            $($(LonghandId::[<$longhand:camel>] => &self.$group.$longhand,)*)*
+            $($(LonghandId::[<$longhand:camel>] => {
+              // SAFETY: `self.$group.$longhand` is the field defined for this `LonghandId`.
+              unsafe { PropertyRef::from_field(property, &self.$group.$longhand) }
+            })*)*
             $(LonghandId::[<$transient:camel>] => return None,)*
           })
         }
 
         #[inline(never)]
-        fn group_mut(&mut self, property: LonghandId, owned: bool) -> Option<&mut AnyValue> {
+        fn group_mut(&mut self, property: LonghandId, owned: bool) -> Option<PropertyMut<'_>> {
           let group = LonghandId::GROUP_OF[property.index()]?;
           Some(match group {
             $(
@@ -495,7 +539,7 @@ macro_rules! define_style {
         }
 
         /// [`Self::value`] to change in place.
-        pub(in crate::style) fn value_mut(&mut self, property: LonghandId) -> Option<&mut AnyValue> {
+        pub(in crate::style) fn value_mut(&mut self, property: LonghandId) -> Option<PropertyMut<'_>> {
           self.group_mut(property, false)
         }
 
@@ -517,7 +561,7 @@ macro_rules! define_style {
               self.copy_value(property, source.value(property));
             }
             _ => {
-              if let (Some(value), Some(from), Some(to)) = (
+              if let (Some(mut value), Some(from), Some(to)) = (
                 self.value_mut(property), from.value(property), to.value(property),
               ) {
                 value.set_between(from, to, at);
@@ -553,7 +597,7 @@ macro_rules! define_style {
         pub(in crate::style) fn owned_value_mut(
           &mut self,
           property: LonghandId,
-        ) -> Option<&mut AnyValue> {
+        ) -> Option<PropertyMut<'_>> {
           self.group_mut(property, true)
         }
 
@@ -571,9 +615,12 @@ macro_rules! define_style {
       $(
         impl $group_ty {
           #[inline(never)]
-          fn field_mut(&mut self, property: LonghandId) -> &mut AnyValue {
+          fn field_mut(&mut self, property: LonghandId) -> PropertyMut<'_> {
             match property {
-              $(LonghandId::[<$longhand:camel>] => &mut self.$longhand,)*
+              $(LonghandId::[<$longhand:camel>] => {
+                // SAFETY: `self.$longhand` is the field defined for this `LonghandId`.
+                unsafe { PropertyMut::from_field(property, &mut self.$longhand) }
+              })*
               _ => unreachable!(),
             }
           }
@@ -748,10 +795,16 @@ macro_rules! define_style {
         )*
 
         /// The value it sets its longhand to, when it has one of the longhand's type.
-        pub(in crate::style) fn value(&self) -> Option<&AnyValue> {
+        pub(in crate::style) fn value(&self) -> Option<PropertyRef<'_>> {
           Some(match self {
-            $($(Self::[<$longhand:camel>](value) => value,)*)*
-            $(Self::[<$transient:camel>](value) => value,)*
+            $($(Self::[<$longhand:camel>](value) => {
+              // SAFETY: `value` is the inner field of the declaration variant for this `LonghandId`.
+              unsafe { PropertyRef::from_field(LonghandId::[<$longhand:camel>], value) }
+            })*)*
+            $(Self::[<$transient:camel>](value) => {
+              // SAFETY: `value` is the inner field of the declaration variant for this `LonghandId`.
+              unsafe { PropertyRef::from_field(LonghandId::[<$transient:camel>], value) }
+            })*
             _ => return None,
           })
         }
@@ -789,6 +842,16 @@ macro_rules! define_style {
           }
         }
       }
+
+      const _: () = {
+        fn check_transient_types(style: &ComputedStyle) {
+          $(
+            let _: &$transient_ty = &style.$ltr_group.$transient_ltr;
+            let _: &$transient_ty = &style.$rtl_group.$transient_rtl;
+          )*
+        }
+        let _ = check_transient_types;
+      };
 
       impl ToCss for StyleDeclaration {
         fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {

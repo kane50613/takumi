@@ -6,7 +6,7 @@ use crate::{
   geometry::{Point, Size as CoreSize},
   style::{
     ComputedStyle, Lang, LonghandId, PropertyMask, SizingContext, Stamped,
-    declaration::property_value::AnyValue, properties::*, values::*,
+    declaration::property_value::PropertyRef, properties::*, values::*,
   },
   text::{
     capitalize::capitalize,
@@ -89,7 +89,7 @@ impl ComputedStyle {
 
     // A group still shared holds the values of the parent or the initial style.
     for longhand in set.iter() {
-      if let Some(value) = self.owned_value_mut(longhand) {
+      if let Some(mut value) = self.owned_value_mut(longhand) {
         value.compute(sizing);
       }
     }
@@ -557,7 +557,7 @@ thread_local! {
     let sizing = initial_sizing();
 
     for longhand in LonghandId::ALL {
-      if let Some(value) = style.value_mut(longhand) {
+      if let Some(mut value) = style.value_mut(longhand) {
         value.compute(&sizing);
       }
     }
@@ -610,7 +610,11 @@ impl ComputedStyle {
   }
 
   /// Sets `property` to `source` without copying the group when it holds that already.
-  pub(in crate::style) fn copy_value(&mut self, property: LonghandId, source: Option<&AnyValue>) {
+  pub(in crate::style) fn copy_value(
+    &mut self,
+    property: LonghandId,
+    source: Option<PropertyRef<'_>>,
+  ) {
     let (Some(source), Some(value)) = (source, self.value(property)) else {
       return;
     };
@@ -618,7 +622,7 @@ impl ComputedStyle {
     if value.equals(source) {
       return;
     }
-    if let Some(value) = self.value_mut(property) {
+    if let Some(mut value) = self.value_mut(property) {
       value.copy_from(source);
     }
   }

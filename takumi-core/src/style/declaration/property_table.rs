@@ -13,7 +13,10 @@ use crate::style::{
   CssWideKeyword, CustomProperties, DeferredDeclaration, Lang, PropertyId, PropertyMask,
   SizingContext, Stamped, Style, TwVarRef,
   cascade::computed_style::{COMPUTED_INITIAL_STYLE, INITIAL_STYLE, share_group},
-  declaration::{property_id::snake_to_css_name, property_value::AnyValue},
+  declaration::{
+    property_id::snake_to_css_name,
+    property_value::{PropertyMut, PropertyRef},
+  },
   properties::*,
   values::*,
 };
