@@ -307,3 +307,16 @@ fn a_byte_order_mark_before_an_svg_draws_nothing() {
     [0, 0, 0, 120, 0, 0, 0, 80]
   );
 }
+
+#[test]
+fn the_replacement_of_a_removed_pdf_command_keeps_the_format() {
+  let dir = TempDir::new("removed-pdf-stdout");
+  let message = |arguments: &[&str]| {
+    String::from_utf8_lossy(&dir.takumi(arguments).stderr)
+      .trim()
+      .to_owned()
+  };
+
+  assert!(message(&["pdf", "a.html", "-o", "-"]).ends_with("`takumi a.html -o - --format pdf`."));
+  assert!(message(&["pdf", "a.html", "-o", "a.pdf"]).ends_with("`takumi a.html -o a.pdf`."));
+}

@@ -24,7 +24,7 @@ use crate::{
 use crate::{
   paint::{bitmap_image, filter_size, resized_bitmap},
   raster::embedded_image,
-  writer::image::Image as PdfImage,
+  writer::{Data, image::Image as PdfImage},
 };
 
 /// Draws SVG ops in the colors a CSS `filter` leaves them.
@@ -100,7 +100,7 @@ impl<'a> SvgPainter<'a> {
   #[cfg(feature = "images")]
   fn image(&self, data: &SvgImageData, samples: (u32, u32)) -> Option<PdfImage> {
     if let (SvgImageData::Encoded(bytes), None) = (data, self.filter)
-      && let Some(image) = embedded_image(bytes.clone().into())
+      && let Some(image) = embedded_image(Data::from_bitmap(Arc::clone(bytes)))
     {
       return Some(image);
     }

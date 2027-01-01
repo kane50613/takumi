@@ -16,7 +16,7 @@ mod shell;
 mod stylesheet;
 mod upgrade;
 
-use std::{env, error::Error, ffi::OsString, process::ExitCode, thread};
+use std::{env, error::Error, ffi::OsString, path::Path, process::ExitCode, thread};
 
 use clap::{
   ArgMatches, Args as _, CommandFactory, FromArgMatches, Parser, Subcommand,
@@ -358,10 +358,18 @@ fn check_removed_subcommand(raw: &[OsString]) -> Option<String> {
   if !matches!(removed, "image" | "pdf") {
     return None;
   }
-  let arguments = raw[2..]
+  let mut arguments = raw[2..]
     .iter()
     .map(|argument| Shell::NATIVE.quote(&argument.to_string_lossy()))
     .collect::<Vec<_>>();
+  let names_pdf = |argument: &OsString| {
+    Path::new(argument)
+      .extension()
+      .is_some_and(|extension| extension.eq_ignore_ascii_case("pdf"))
+  };
+  if removed == "pdf" && !raw[2..].iter().any(names_pdf) {
+    arguments.push("--format pdf".to_owned());
+  }
 
   Some(format!(
     "`takumi {removed}` was removed. Run `takumi {}`.",

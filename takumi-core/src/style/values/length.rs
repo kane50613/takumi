@@ -602,24 +602,13 @@ impl ComputedValue for Length {
 }
 
 fn interpolate_length(from: &Length, to: &Length, progress: f32) -> Option<Length> {
-  macro_rules! lerp_variants {
-    ($($variant:ident),+ $(,)?) => {
-      match (from, to) {
-        $(
-          (Length::$variant(lhs), Length::$variant(rhs)) => {
-            Some(Length::$variant(lerp(*lhs, *rhs, progress)))
-          }
-        )+
-        (Length::Auto, Length::Auto) => Some(Length::Auto),
-        _ => None,
-      }
-    };
+  match (from.literal(), to.literal()) {
+    (Some((lhs, unit)), Some((rhs, other))) if unit == other => {
+      Length::from_literal(lerp(lhs, rhs, progress), unit)
+    }
+    _ if matches!((from, to), (Length::Auto, Length::Auto)) => Some(Length::Auto),
+    _ => None,
   }
-  lerp_variants!(
-    Percentage, Rem, Em, Vh, Vw, CqH, CqW, CqMin, CqMax, VMin, VMax, Cm, Mm, In, Q, Pt, Pc, Px, Vi,
-    Vb, Svw, Svh, Svi, Svb, SvMin, SvMax, Lvw, Lvh, Lvi, Lvb, LvMin, LvMax, Dvw, Dvh, Dvi, Dvb,
-    DvMin, DvMax, CqI, CqB,
-  )
 }
 
 /// Blink's `InterpolableLength::Interpolate`: px and percentages blend apart, since what a

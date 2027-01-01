@@ -66,15 +66,10 @@ type Lane = Wrapping<u16>;
 
 const TWO: Lane = Wrapping(2);
 
-/// Skia's `lowp` blend stage for `mode` under `coverage`, on premultiplied bytes held in 16-bit
-/// lanes, or `None` for a mode `lowp` lacks. Partial coverage takes `lerp_u8` from `dst` after the
-/// blend, as `SkBlendMode_ShouldPreScaleCoverage` has these modes do. Chromium leaves `SK_USE_INACCURATE_DIV255_IN_BLEND` undefined, and
-/// `div255_accurate` is NEON's `div255`. A color past its alpha wraps its lanes and saturates in
-/// `store_8888`, as in Skia.
-/// <https://github.com/google/skia/blob/main/src/opts/SkRasterPipeline_opts.h>
-#[optimize(speed)]
-fn lowp_blend(dst: [u8; 4], src: [u8; 4], coverage: u8, mode: BlendMode) -> Option<[u8; 4]> {
-  let channel: fn(Lane, Lane, Lane, Lane) -> Lane = match mode {
+type LowpChannel = fn(Lane, Lane, Lane, Lane) -> Lane;
+
+fn lowp_channel(mode: BlendMode) -> Option<LowpChannel> {
+  Some(match mode {
     BlendMode::Multiply => |s, d, sa, da| lowp_div(s * inv(da) + d * inv(sa) + s * d),
     BlendMode::Screen => |s, d, _, _| screen(s, d),
     BlendMode::Darken => |s, d, sa, da| s + d - lowp_div((s * da).max(d * sa)),
@@ -84,7 +79,18 @@ fn lowp_blend(dst: [u8; 4], src: [u8; 4], coverage: u8, mode: BlendMode) -> Opti
     BlendMode::HardLight => |s, d, sa, da| lowp_light(s, d, sa, da, TWO * s <= sa),
     BlendMode::Overlay => |s, d, sa, da| lowp_light(s, d, sa, da, TWO * d <= da),
     _ => return None,
-  };
+  })
+}
+
+/// Skia's `lowp` blend stage for `mode` under `coverage`, on premultiplied bytes held in 16-bit
+/// lanes, or `None` for a mode `lowp` lacks. Partial coverage takes `lerp_u8` from `dst` after the
+/// blend, as `SkBlendMode_ShouldPreScaleCoverage` has these modes do. Chromium leaves `SK_USE_INACCURATE_DIV255_IN_BLEND` undefined, and
+/// `div255_accurate` is NEON's `div255`. A color past its alpha wraps its lanes and saturates in
+/// `store_8888`, as in Skia.
+/// <https://github.com/google/skia/blob/main/src/opts/SkRasterPipeline_opts.h>
+#[optimize(speed)]
+fn lowp_blend(dst: [u8; 4], src: [u8; 4], coverage: u8, mode: BlendMode) -> Option<[u8; 4]> {
+  let channel = lowp_channel(mode)?;
   let [src, dst] = [src, dst].map(|pixel| pixel.map(|byte| Wrapping(u16::from(byte))));
   let [sa, da] = [src[3], dst[3]];
   // `multiply` and `screen` blend alpha as they blend color, and the rest as `srcover`.
@@ -159,17 +165,7 @@ fn lowp_light(s: Lane, d: Lane, sa: Lane, da: Lane, multiplies: bool) -> Lane {
 
 /// Whether Skia's 8-bit `lowp` pipeline has a stage for `mode`.
 pub(crate) fn blends_in_lowp(mode: BlendMode) -> bool {
-  !matches!(
-    mode,
-    BlendMode::ColorDodge
-      | BlendMode::ColorBurn
-      | BlendMode::SoftLight
-      | BlendMode::Hue
-      | BlendMode::Saturation
-      | BlendMode::Color
-      | BlendMode::Luminosity
-      | BlendMode::PlusDarker
-  )
+  matches!(mode, BlendMode::Normal | BlendMode::PlusLighter) || lowp_channel(mode).is_some()
 }
 
 /// A premultiplied byte pixel as the fractions of 255 Skia's `highp` loads, `from_byte`.
