@@ -47,6 +47,18 @@ use crate::{geometry::Size, resources::image::SvgPicture, style::HostReads};
 #[derive(Clone)]
 pub struct Cache(Arc<Caches>);
 
+/// A bitmap's render cache, held for as long as the renderer owns it.
+#[doc(hidden)]
+#[derive(Clone, Debug)]
+pub struct WeakCache(std::sync::Weak<Caches>);
+
+impl WeakCache {
+  /// Restores access to the render cache if it is still alive.
+  pub fn upgrade(&self) -> Option<Cache> {
+    self.0.upgrade().map(Cache)
+  }
+}
+
 struct Caches {
   pool: Arc<Pool>,
   glyphs: GlyphCache,
@@ -119,6 +131,21 @@ impl Default for Cache {
 }
 
 impl Cache {
+  /// Borrows the lifetime of this cache without keeping its pool alive.
+  #[doc(hidden)]
+  pub fn downgrade(&self) -> WeakCache {
+    WeakCache(Arc::downgrade(&self.0))
+  }
+
+  #[cfg(feature = "png")]
+  pub(crate) fn keeps_png_segments(&self) -> bool {
+    self.0.pool.kept(Kind::Images) && self.0.pool.max_bytes() != 0
+  }
+
+  pub(crate) fn png_segment_pool(&self) -> &Pool {
+    &self.0.pool
+  }
+
   /// The cache every render without one of its own shares, with the default size.
   pub fn shared() -> Self {
     static SHARED: LazyLock<Cache> = LazyLock::new(Cache::default);
@@ -679,6 +706,26 @@ impl Pool {
     self.kept_one();
   }
 
+  /// Keeps the sample marker so a repeat can check the full content key.
+  #[inline(never)]
+  pub(crate) fn saw_sample(&self, key: ContentKey) -> bool {
+    if self.store.get(&PoolKey::Seen(key)).is_some() {
+      return true;
+    }
+    self.insert(key, Seen);
+    false
+  }
+
+  /// Remembers a first sight and consumes its marker on the second.
+  #[inline(never)]
+  pub(crate) fn seen(&self, key: ContentKey) -> bool {
+    if self.store.remove(&PoolKey::Seen(key)).is_some() {
+      return true;
+    }
+    self.insert(key, Seen);
+    false
+  }
+
   /// The value kept under `key`, `compute`d once across concurrent misses and kept unless it fails.
   pub(crate) fn get_or_insert_with<V: Kept, E>(
     &self,
@@ -923,6 +970,9 @@ macro_rules! kinds {
   };
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct Seen;
+
 kinds! {
   Image(ContentKey) => ImageSource, Images;
   SizedImage((ContentKey, SizedKey)) => Arc<ImageBuffer>, Images;
@@ -940,6 +990,8 @@ kinds! {
   Glyph(GlyphKey) => CachedGlyph, Glyphs;
   Intercept(InterceptKey) => Spans, Other;
   Font(ContentKey) => IdleFont, Fonts;
+  Seen(ContentKey) => Seen, Other;
+  PngSegment(ContentKey) => Arc<crate::resources::deflate::Segment>, Images;
 }
 
 /// An SVG source, the bits of the width and height of a viewport it is laid out at, and whether it
@@ -1009,6 +1061,7 @@ macro_rules! no_heap {
 }
 
 no_heap!(
+  Seen,
   bool,
   u8,
   u32,

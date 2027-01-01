@@ -9,8 +9,11 @@ use std::{
 use crate::cpu::dispatch;
 
 mod zlib;
+pub(crate) use zlib::Segment;
 #[doc(hidden)]
 pub use zlib::compress_segmented;
+#[cfg(feature = "png")]
+pub(crate) use zlib::{SegmentCache, compress_segments};
 
 /// How far back a match reaches.
 pub const WINDOW: usize = 1 << 15;
@@ -32,7 +35,7 @@ const CODE_LENGTH_ORDER: [usize; 19] = [
 pub const ZLIB_HEADER: [u8; 2] = [0x78, 0x9C];
 
 /// How hard to look for a match, as zlib's `deflateTune` names it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub struct Search {
   /// A match of this length makes the search for a better one after it four times shorter.
   pub good: usize,

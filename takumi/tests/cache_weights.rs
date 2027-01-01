@@ -4,7 +4,7 @@ use std::{
 };
 
 use crate::{MEASURE_LOCK, counting_allocator::LIVE_BYTES, test_utils::CONTEXT};
-use takumi::{prelude::*, render};
+use takumi::{prelude::*, render, write_image};
 use takumi_core::{content_key::ContentKey, geometry::Size, resources::image_buffer::ImageBuffer};
 
 /// Count what dropping the owners frees, excluding setup, temporary allocations and
@@ -178,6 +178,36 @@ fn charged_bytes_track_the_allocations_kept_by_the_cache() {
     cache
       .encoded_image(&pixels, filters, || Some(Arc::new(vec![0u8; 16])))
       .unwrap();
+    Vec::new()
+  });
+  measure(&["Seen", "PngSegment"], &|cache, i, extreme| {
+    let (width, height) = if extreme { (512, 256) } else { (96, 80) };
+    let mut state = i as u32 + 1;
+    let data = (0..width * height)
+      .flat_map(|_| {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        let [r, g, b, _] = state.to_le_bytes();
+        [r, g, b, 255]
+      })
+      .collect();
+    let image = ImageBuffer::from_rgba_bytes(data, width, height).unwrap();
+    let bitmap = render(
+      RenderOptions::builder()
+        .viewport(Viewport::new((width, height)))
+        .node(Node::image(ImageSource::Bitmap(Arc::new(image))))
+        .fonts(&fonts)
+        .cache(cache.clone())
+        .build(),
+    )
+    .unwrap();
+    write_image(&bitmap, &mut Vec::new(), OutputFormat::Png).unwrap();
+    if i % 2 == 1 {
+      for _ in 0..2 {
+        write_image(&bitmap, &mut Vec::new(), OutputFormat::Png).unwrap();
+      }
+    }
     Vec::new()
   });
   measure(&["Glyph", "Intercept"], &|cache, i, extreme| {
