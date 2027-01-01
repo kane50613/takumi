@@ -97,7 +97,7 @@ Put all the text of a render in one `text`, or Arabic and Devanagari shaping can
 import { render } from "takumi-js";
 
 const image = await render(<div style={{ fontFamily: "Brand" }}>Hello</div>, {
-  css: `@font-face { font-family: Brand; src: url("https://example.com/Brand.woff2"); }`,
+  css: `@font-face { font-family: Brand; src: url("https://takumi.kane.tw/fonts/Geist.woff2"); }`,
 });
 await Bun.write("out.png", image);
 ```
@@ -135,7 +135,7 @@ Define the list once, outside your handler. On Cloudflare Workers, [call `google
 ```tsx twoslash
 import { ImageResponse } from "takumi-js/response";
 
-const fonts = ["https://example.com/Inter.woff2"]; // [!code highlight]
+const fonts = ["https://takumi.kane.tw/fonts/Geist.woff2"]; // [!code highlight]
 
 Bun.serve({
   fetch: () => new ImageResponse(<div>Hello</div>, { fonts }),

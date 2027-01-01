@@ -176,8 +176,10 @@ Set `lang` to pick the right Chinese, Japanese, or Korean glyphs. It also drives
 
 ```tsx twoslash
 import { render } from "takumi-js";
+import { googleFonts } from "takumi-js/helpers";
 
 const image = await render(<p lang="ja">日本語</p>, {
+  fonts: googleFonts({ families: ["Noto Sans JP"], text: "日本語" }),
   lang: "zh-Hant", // default for nodes without `lang` // [!code highlight]
 });
 ```

@@ -10,7 +10,7 @@ description: Use when the user wants a finished PDF file made from Markdown, suc
 ## What differs from a browser
 
 - There is no JavaScript, no network and no system font. Put images and font files beside the HTML.
-- The built-in font covers Latin only, and `monospace` falls back to it without a warning. For code or another script pass `--font FILE` and name its family in `font-family`.
+- The CLI’s built-in font covers Latin and most Cyrillic, and `monospace` falls back to it without a warning. For code or another script pass `--font FILE` and name its family in `font-family`.
 - Write a chart as inline SVG or as boxes with a width in percent. Put its labels in HTML, because `<text>` in an SVG needs a font of its own.
 - `@page` sets the paper, and its margin boxes draw the running header and footer. `<thead>` repeats on every page, and so does `<tfoot>`, so a grand total goes after the table.
   ```css

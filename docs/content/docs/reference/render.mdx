@@ -97,9 +97,14 @@ The input is JSX, an HTML string, or a node tree. The result is a `Buffer` on th
       typeDescriptionLink: "/docs/images#images-of-your-own",
     },
     loadFallbacks: {
-      type: "(fallbacks: Fallback[]) => FallbackAsset[] | undefined",
-      description: "Returns fonts and images for characters no loaded font draws.",
+      type: "FallbacksLoader",
+      description:
+        "Returns fonts and images for characters no loaded font draws. May return a promise.",
       typeDescriptionLink: "/docs/font-loading#load-fonts-for-missing-characters",
+    },
+    loadFallbackFonts: {
+      type: "FallbackFontsLoader",
+      description: "Deprecated. Use `loadFallbacks`.",
     },
     timeMs: {
       type: "number",
@@ -197,4 +202,4 @@ Takes the same input and returns an SVG string. It does not take `format`, `qual
 
 ## renderAnimation()
 
-Encodes scenes as an animated file. It takes one object with `scenes`, `width`, `height`, and `fps`. Each scene is `{ node, durationMs }`. It also takes `css`, `fonts`, `images`, and, for WebP, `quality` and `lossless`. `format` is `"webp"` (default), `"apng"`, or `"gif"`. It throws above 90 fps, or 50 fps for GIF. See [Animation](/docs/animation#an-animated-image-with-renderanimation).
+Encodes scenes as an animated file. It takes one object with `scenes`, `width`, `height`, and `fps`. Each scene is `{ node, durationMs }`. It also takes `css`, `fonts`, `images`, and, for WebP, `quality` and `lossless`. `format` is `"webp"` (default), `"apng"`, or `"gif"`. The other [render options](#options) apply except `timeMs` and `dithering`. Set `fps` to 1–90, or 1–50 for GIF. See [Animation](/docs/animation#an-animated-image-with-renderanimation).

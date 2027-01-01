@@ -170,7 +170,7 @@ A PDF cannot run an SVG filter from a `url()`. Remove the filter, or render that
 
 ### Image could not be decoded [#an-error-occurred-while-decoding-the-image-data]
 
-The rest of the message names the image. In a PDF, use PNG, JPEG, or WebP. An image under a CSS `filter` must be PNG.
+The rest of the message names the image. Check that its bytes match the file format and fit the [decode limits](/docs/images#decode-limits). [PDF image formats](/docs/pdf/assets#images) lists the formats the PDF renderer accepts.
 
 ### Invalid viewport dimensions: a canvas holds 1 to 64 megapixels
 
@@ -186,23 +186,15 @@ A download failed. The message ends with the URL, and `error.cause` holds what `
 
 ## An image is blank
 
-A relative `src` such as `/logo.png` is not downloaded, and Takumi warns that it left the image out. Use the full URL, or [pass the bytes](/docs/images#pre-fetched-images).
+Check the render’s [warnings](/docs/reference/render#collect-warnings) for a missing image, failed download, or decode error. If a relative `src` such as `/logo.png` is missing, use the full URL or [pass bytes under that same key](/docs/images#pre-fetched-images). PDF and paint renderers need `prepare()` to fetch remote images. If the file loaded, inspect the [paint tree](/docs/paint) to check whether the image is offscreen or clipped.
+
+## A character is blank or shows a box
+
+Look for `missing-glyph` or `unresolved-font-family` in the render’s warnings. Load a font that contains the character and check that its family is in the CSS font stack and its `unicodeRange` includes the character. See [Fonts](/docs/fonts#when-text-is-missing) for images and [Uncovered text](/docs/pdf/assets#uncovered-text) for PDFs.
 
 ## Handle warnings
 
-A log line starting with `takumi: ` means the render finished without something you asked for. There is no option to silence these. To send them elsewhere, wrap `console.warn`:
-
-```ts twoslash
-const warn = console.warn;
-
-console.warn = (...data: unknown[]) => {
-  if (typeof data[0] === "string" && data[0].startsWith("takumi: ")) {
-    // send data[0] to your error tracker
-  }
-
-  warn(...data);
-};
-```
+A log line starting with `takumi: ` reports a warning from a render. Pass [`onWarning`](/docs/reference/render#collect-warnings) on that call to handle the warning instead of printing it.
 
 ## The image is blurry
 
