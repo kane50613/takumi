@@ -8578,6 +8578,81 @@ fn generated_hyphens_auto_conforms_to_tagged_pdfa_2u() {
 }
 
 #[test]
+fn page_bleed_preserves_forced_breaks_inside_positioned_boxes() {
+  let css = "
+    @page { size: 240px 160px; margin: 0; bleed: 12px }
+    main { height: 160px; position: relative }
+    div { position: absolute; top: 150px; height: 20px; width: 100% }
+    aside { height: 5px; background: red }
+    aside + aside { break-before: page; background: blue }
+  ";
+  let pdf = run_pdf_fixture("page-bleed-break", |fonts| {
+    PdfOptions::builder()
+      .document(
+        RenderOptions::builder()
+          .fonts(fonts)
+          .node(parse(
+            "<main><div><aside></aside><aside></aside></div></main>",
+          ))
+          .stylesheet(stylesheet(css))
+          .build(),
+      )
+      .page(PageOptions::A4)
+      .build()
+  });
+  assert_eq!(page_count(&pdf), 2);
+}
+
+#[test]
+fn page_bleed_continues_direct_text_past_the_positioned_border() {
+  let css = "
+    @page { size: 240px 160px; margin: 0; bleed: 12px }
+    main { height: 160px; position: relative }
+    div { position: absolute; inset: -12px; line-height: 24px; text-align: center; background: #cef }
+  ";
+  let pdf = run_pdf_fixture("page-bleed-lines", |fonts| {
+    let lines = (1..=9)
+      .map(|i| format!("Line {i}"))
+      .collect::<Vec<_>>()
+      .join("<br>");
+    PdfOptions::builder()
+      .document(
+        RenderOptions::builder()
+          .fonts(fonts)
+          .node(parse(&format!("<main><div>{lines}</div></main>")))
+          .stylesheet(stylesheet(css))
+          .build(),
+      )
+      .page(PageOptions::A4)
+      .build()
+  });
+  let lines: Vec<_> = text_shows_per_page(&pdf).iter().map(Vec::len).collect();
+  assert_eq!(lines, [7, 2]);
+}
+
+#[test]
+fn page_bleed_keeps_the_canvas_inside_the_root_opacity_group() {
+  let css = "
+    @page { size: 240px 160px; margin: 0; bleed: 12px }
+    html { opacity: .5; background: red }
+    body { margin: 0 }
+    div { width: 120px; height: 100px; background: blue }
+  ";
+  run_pdf_fixture("page-bleed-opacity", |fonts| {
+    PdfOptions::builder()
+      .document(
+        RenderOptions::builder()
+          .fonts(fonts)
+          .node(parse("<html><body><div></div></body></html>"))
+          .stylesheet(stylesheet(css))
+          .build(),
+      )
+      .page(PageOptions::A4)
+      .build()
+  });
+}
+
+#[test]
 fn page_bleed_keeps_positioned_overflow_on_its_sheet() {
   let css = "
     @page { size: 240px 160px; margin: 0; bleed: 12px; background: #fbf0db }

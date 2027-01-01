@@ -772,11 +772,16 @@ impl<'r> LayoutTree<'r> {
 
     #[cfg(feature = "fragmentation")]
     if part.builder.is_some()
-      && !offset_info.fits_bleed
-      && let Some(fragmentation) = part.space.block_fragmentation
+      && let Some(mut fragmentation) = part.space.block_fragmentation
       && let page_offset = fragmentation.fragmentainer_offset + offset_info.offset.y
-      && (page_offset >= LayoutUnit::ZERO || part.stitched_size == StitchedSize::ConfinedToFragment)
+      && (fragmentation.bleed > LayoutUnit::ZERO
+        || page_offset >= LayoutUnit::ZERO
+        || part.stitched_size == StitchedSize::ConfinedToFragment)
     {
+      // A positioned box may use the bleed once. Its children still need a fragmentainer for forced breaks.
+      if offset_info.fits_bleed {
+        fragmentation.fragmentainer_block_size += take(&mut fragmentation.bleed);
+      }
       self.fragmentation_child(candidate.node).set_up_space(
         part.space,
         BlockFragmentation {

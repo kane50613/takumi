@@ -7,4 +7,4 @@ packages:
 
 # The WebAssembly downloads are smaller
 
-The image module is 4.4 KB smaller after gzip and the PDF module 2.4 KB smaller. Renders take the same time and give the same output.
+The image module is 4.4 KB smaller after gzip and the PDF module 2.4 KB smaller. Renders take the same time and look the same. Warnings now print invisible Unicode characters as they are.

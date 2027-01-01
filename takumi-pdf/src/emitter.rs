@@ -150,19 +150,18 @@ impl Emitter<'_> {
       if foreign && chunk.node.in_bleed {
         continue;
       }
-      if let Some(area) = window.area {
-        let clip = foreign || chunk.part == ChunkPart::Canvas;
-        if clip != clipped {
-          conversion.switch_to(Default::default(), &mut writer);
-          if clip {
-            writer
-              .surface
-              .push_clip_path(&Path::from_rect(area), &FillRule::NonZero);
-          } else {
-            writer.surface.pop();
-          }
-          clipped = clip;
+      if let Some(area) = window.area
+        && foreign != clipped
+      {
+        conversion.switch_to(Default::default(), &mut writer);
+        if foreign {
+          writer
+            .surface
+            .push_clip_path(&Path::from_rect(area), &FillRule::NonZero);
+        } else {
+          writer.surface.pop();
         }
+        clipped = foreign;
       }
       conversion.switch_to(chunk.state(), &mut writer);
       writer.emit(chunk);
