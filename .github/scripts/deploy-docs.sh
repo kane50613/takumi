@@ -22,6 +22,7 @@ if [ -z "$alias" ]; then
   vercel build --prod
   rm -rf .vercel/output/functions
   vercel deploy --archive=tgz --prebuilt --prod
+  echo "production=true" >> "$GITHUB_OUTPUT"
   exit
 fi
 
