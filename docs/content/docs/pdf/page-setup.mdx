@@ -68,7 +68,8 @@ A `@page` rule in `css` or `<style>` wins over `size`, `landscape`, and `margin`
 | `width`, `height`   | `auto` margins center the box. Fixed margins resize the page to fit it |
 | `box-sizing`        | `border-box` by default, unlike Chromium                               |
 | `font`, `color`     | Passed to [margin boxes](/docs/pdf/headers#page-margin-boxes-in-css)   |
-| `bleed`             | A length on each side. Negative lengths and `auto` give zero bleed     |
+| `bleed`             | A length on each side. Negative lengths give zero bleed                |
+| `marks`             | `none`, `crop`, `cross`, or both marks in either order                 |
 
 - Percentages use page height for top and bottom, and page width for left and right.
 - The first page is a right page. With `direction: rtl` on the root, it is a left page.
@@ -105,6 +106,8 @@ A page color or repeating pattern fills the bleed. Background images still use t
 The background of `html` or `body` stops at the page area. To repeat the same photo on every page, set `position: fixed; inset: -3mm` on its container and use zero page margins.
 
 The PDF records the finished page as `TrimBox`, the area including bleed as `BleedBox`, and the sheet as `MediaBox`. Use `@page :first` to give just the cover a bleed.
+
+Add `marks: crop` for cutting guides or `marks: cross` for registration crosses. Use `marks: crop cross` for both. The marks take another 24 pt on each side outside the bleed. With `bleed: auto` (the default), crop marks add 6 pt of bleed. Otherwise the automatic bleed is zero.
 
 ## Named pages
 

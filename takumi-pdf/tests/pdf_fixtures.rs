@@ -8735,3 +8735,53 @@ fn page_bleed_keeps_the_continuation_of_a_tall_child() {
   });
   assert_eq!(page_count(&pdf), 2);
 }
+
+#[test]
+fn page_marks_surround_the_bleed() {
+  let css = "
+    @page { size: 240px 160px; margin: 0; marks: crop cross; background: #173849 }
+    @page :first { marks: cross; bleed: 0 }
+    section { height: 160px }
+  ";
+  let pdf = run_pdf_fixture("page-marks", |fonts| {
+    PdfOptions::builder()
+      .document(
+        RenderOptions::builder()
+          .fonts(fonts)
+          .node(parse("<main><section></section><section></section></main>"))
+          .stylesheet(stylesheet(css))
+          .build(),
+      )
+      .page(PageOptions::A4)
+      .build()
+  });
+  assert_eq!(page_count(&pdf), 2);
+}
+
+#[test]
+fn printer_marks_are_artifacts_in_tagged_documents() {
+  let fonts = fonts();
+  for (tagged, standard) in [
+    (Tagging::Ua1, PdfStandard::A2a),
+    (Tagging::Ua2, PdfStandard::A4),
+  ] {
+    let pdf = draw(
+      PdfOptions::builder()
+        .document(
+          RenderOptions::builder()
+            .fonts(&fonts)
+            .node(parse("<main><h1>Menu</h1></main>"))
+            .lang(language("en"))
+            .stylesheet(stylesheet("@page { marks: crop cross; bleed: 3mm }"))
+            .build(),
+        )
+        .page(PageOptions::A5)
+        .tagged(tagged)
+        .standard(standard)
+        .metadata(titled("Menu", midnight(2026, 11, 2)))
+        .build(),
+    );
+    let stream = inflated_text(&pdf);
+    assert!(stream.contains("/Artifact"));
+  }
+}

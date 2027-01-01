@@ -169,6 +169,7 @@ impl PageFrames {
           page_boxes
             .stylesheet
             .page_descriptors(page_boxes.media, kind, name, &page_boxes.context);
+        frame.base_box.marks = descriptors.marks.unwrap_or_default();
         frame.base_box.bleed = descriptors.bleed(&page_boxes.context.sizing(page_boxes.media));
         frame.with_page_style(&page_boxes.root, &page_boxes.styles(kind, name))
       })
@@ -724,10 +725,12 @@ impl<'c, 'g> PageComposer<'c, 'g> {
       .collect::<Result<Vec<_>, _>>()?;
     let links = collect_links(scene);
     let page_number = pdf.page_count() + 1;
-    let mut pdf_page = pdf.start_page(Sheet {
+    let sheet = Sheet {
+      marks: frame.base_box.marks,
       trim: frame.page_size,
       bleed: frame.base_box.bleed * PT_PER_PX,
-    });
+    };
+    let mut pdf_page = pdf.start_page(sheet);
     let mut surface = pdf_page.surface();
 
     surface.push_transform(&Affine::scale(PT_PER_PX, PT_PER_PX));
@@ -767,6 +770,7 @@ impl<'c, 'g> PageComposer<'c, 'g> {
       Self::emit_page_fragment(fragment, 0.0, frame, state, &mut surface)?;
     }
     surface.pop();
+    sheet.draw_marks(&mut surface, state.tags.is_some());
     surface.finish();
     add_link_annotations(
       &mut pdf_page,

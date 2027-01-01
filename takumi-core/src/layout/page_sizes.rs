@@ -10,7 +10,7 @@ use crate::{
   layout_unit::LayoutUnit,
   style::{
     PageName, StyleSheet,
-    rules::page_rule::{PageContext, PageKind, PageStyles},
+    rules::page_rule::{PageContext, PageKind, PageMarks, PageStyles},
   },
   viewport::Viewport,
 };
@@ -62,6 +62,8 @@ pub struct PageBox {
   pub size: Size<f32>,
   /// The distance from trim to the bleed edge in CSS pixels.
   pub bleed: f32,
+  /// Printer's marks outside the bleed.
+  pub marks: PageMarks,
   /// The margins between the page's edges and its page border box.
   pub margin: Rect<f32>,
   /// The page border box's borders.
@@ -144,6 +146,7 @@ impl PageRules {
 
     PageBox {
       bleed: descriptors.bleed(&sizing),
+      marks: descriptors.marks.unwrap_or_default(),
       size: descriptors
         .size
         .map_or(self.base.size, |size| size.resolve(self.base.size, &sizing)),
