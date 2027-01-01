@@ -2,7 +2,9 @@
 //! <https://www.w3.org/Graphics/JPEG/itu-t81.pdf>
 
 use super::huffman::HuffmanTable;
+use crate::bytes::Bytes;
 use crate::resources::image_decoder::DecodeFailure;
+use std::num::NonZeroUsize;
 
 /// Where each coefficient of a zigzag scan lies in its block, with the last place repeated for the
 /// runs of a broken file that step past the end.
@@ -27,11 +29,11 @@ pub(super) enum JpegColor {
 }
 
 /// One component of a frame.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 pub(super) struct Component {
   id: u8,
-  pub horizontal: usize,
-  pub vertical: usize,
+  pub horizontal: NonZeroUsize,
+  pub vertical: NonZeroUsize,
   quant_index: usize,
   /// The component's quantization table, taken when its first scan starts.
   pub quant: Option<[u16; 64]>,
@@ -52,8 +54,8 @@ impl Frame {
   /// The samples of `component` that show, without the padding that fills its last blocks.
   pub(super) fn sample_size(&self, component: &Component) -> (usize, usize) {
     (
-      (self.width * component.horizontal).div_ceil(self.max_horizontal),
-      (self.height * component.vertical).div_ceil(self.max_vertical),
+      (self.width * component.horizontal.get()).div_ceil(self.max_horizontal),
+      (self.height * component.vertical.get()).div_ceil(self.max_vertical),
     )
   }
 
@@ -66,18 +68,22 @@ impl Frame {
   }
 
   fn parse(marker: u8, segment: &[u8]) -> Result<Self, DecodeFailure> {
-    let &[precision, h1, h0, w1, w0, count, ref rest @ ..] = segment else {
-      return Err(DecodeFailure::Malformed);
-    };
-    let count = usize::from(count);
+    let mut fields = Bytes::new(segment);
+    let precision = fields.u8().map_err(|_| DecodeFailure::Malformed)?;
+    let height = usize::from(fields.u16_be().map_err(|_| DecodeFailure::Malformed)?);
+    let width = usize::from(fields.u16_be().map_err(|_| DecodeFailure::Malformed)?);
+    let count = fields.u8().map_err(|_| DecodeFailure::Malformed)?;
 
     if precision != 8 || !matches!(count, 1 | 3 | 4) {
       return Err(DecodeFailure::Unsupported);
     }
 
-    let mut components: Vec<Component> = Vec::with_capacity(count);
+    let records = fields
+      .list::<3>(count.into())
+      .map_err(|_| DecodeFailure::Malformed)?;
+    let mut components: Vec<Component> = Vec::with_capacity(records.len());
 
-    for &[id, sampling, quant_index] in rest.as_chunks::<3>().0.iter().take(count) {
+    for &[id, sampling, quant_index] in records {
       let (horizontal, vertical) = (usize::from(sampling >> 4), usize::from(sampling & 15));
 
       if !(1..=4).contains(&horizontal)
@@ -89,22 +95,28 @@ impl Frame {
       }
       components.push(Component {
         id,
-        horizontal,
-        vertical,
+        horizontal: NonZeroUsize::new(horizontal).ok_or(DecodeFailure::Malformed)?,
+        vertical: NonZeroUsize::new(vertical).ok_or(DecodeFailure::Malformed)?,
         quant_index: quant_index.into(),
         quant: None,
       });
     }
-    if components.len() != count {
-      return Err(DecodeFailure::Malformed);
-    }
+
     // One component has nothing to be sampled against.
     if let [only] = components.as_mut_slice() {
-      (only.horizontal, only.vertical) = (1, 1);
+      (only.horizontal, only.vertical) = (NonZeroUsize::MIN, NonZeroUsize::MIN);
     }
 
-    let max_horizontal = components.iter().map(|c| c.horizontal).max().unwrap_or(1);
-    let max_vertical = components.iter().map(|c| c.vertical).max().unwrap_or(1);
+    let max_horizontal = components
+      .iter()
+      .map(|c| c.horizontal.get())
+      .max()
+      .unwrap_or(1);
+    let max_vertical = components
+      .iter()
+      .map(|c| c.vertical.get())
+      .max()
+      .unwrap_or(1);
 
     if components
       .iter()
@@ -114,8 +126,8 @@ impl Frame {
     }
 
     Ok(Self {
-      width: usize::from(u16::from_be_bytes([w1, w0])),
-      height: usize::from(u16::from_be_bytes([h1, h0])),
+      width,
+      height,
       progressive: marker == 0xC2,
       components,
       max_horizontal,
@@ -145,14 +157,16 @@ pub(super) struct Scan {
 
 impl Scan {
   pub(super) fn parse(frame: &Frame, segment: &[u8]) -> Result<Self, DecodeFailure> {
-    let (&count, rest) = segment.split_first().ok_or(DecodeFailure::Malformed)?;
-    let count = usize::from(count);
-    let (selectors, band) = rest
-      .split_at_checked(count * 2)
-      .ok_or(DecodeFailure::Malformed)?;
+    let mut fields = Bytes::new(segment);
+    let count = fields.u8().map_err(|_| DecodeFailure::Malformed)?;
+    let selectors = fields
+      .list::<2>(count.into())
+      .map_err(|_| DecodeFailure::Malformed)?;
+    let band = fields.rest();
+    let count = selectors.len();
     let mut components = Vec::with_capacity(count);
 
-    for &[id, tables] in selectors.as_chunks::<2>().0 {
+    for &[id, tables] in selectors {
       let index = frame
         .components
         .iter()
@@ -178,7 +192,7 @@ impl Scan {
     let blocks: usize = components
       .iter()
       .filter_map(|c| frame.components.get(c.index))
-      .map(|c| c.horizontal * c.vertical)
+      .map(|c| c.horizontal.get() * c.vertical.get())
       .sum();
 
     if components.is_empty() || (count > 1 && blocks > MAX_MCU_BLOCKS) {
@@ -240,45 +254,27 @@ pub(super) enum Stop<'a> {
 }
 
 impl Header {
-  /// Reads segments from `position`, which is left after the last one read, up to the next scan.
-  pub(super) fn read<'a>(
-    &mut self,
-    bytes: &'a [u8],
-    position: &mut usize,
-  ) -> Result<Stop<'a>, DecodeFailure> {
+  /// Reads markers through the next scan or the end of the image.
+  pub(super) fn read<'a>(&mut self, fields: &mut Bytes<'a>) -> Result<Stop<'a>, DecodeFailure> {
     loop {
-      // Skips what lies before the next marker, and the fill bytes ahead of its code.
-      while bytes.get(*position).is_some_and(|&byte| byte != 0xFF) {
-        *position += 1;
-      }
-      while bytes.get(*position) == Some(&0xFF) {
-        *position += 1;
-      }
-
-      let Some(&marker) = bytes.get(*position) else {
-        return Err(DecodeFailure::Truncated);
+      while fields.u8().map_err(|_| DecodeFailure::Truncated)? != 0xff {}
+      let marker = loop {
+        let byte = fields.u8().map_err(|_| DecodeFailure::Truncated)?;
+        if byte != 0xff {
+          break byte;
+        }
       };
-      *position += 1;
-
       match marker {
         0x00 | 0x01 | 0xD0..=0xD8 => continue,
         0xD9 => return Ok(Stop::End),
         _ => {}
       }
 
-      let Some(&[high, low]) = bytes.get(*position..*position + 2) else {
-        return Err(DecodeFailure::Truncated);
-      };
-      let length = usize::from(u16::from_be_bytes([high, low]));
-
-      if length < 2 {
-        return Err(DecodeFailure::Malformed);
-      }
-
-      let segment = bytes
-        .get(*position + 2..*position + length)
-        .ok_or(DecodeFailure::Truncated)?;
-      *position += length;
+      let length = fields.u16_be().map_err(|_| DecodeFailure::Truncated)?;
+      let payload = length.checked_sub(2).ok_or(DecodeFailure::Malformed)?;
+      let segment = fields
+        .take(payload.into())
+        .map_err(|_| DecodeFailure::Truncated)?;
 
       match marker {
         0xC0..=0xC2 => {
@@ -293,10 +289,10 @@ impl Header {
         0xDA => return Ok(Stop::Scan(segment)),
         0xDB => self.read_quant_tables(segment)?,
         0xDD => {
-          let &[high, low, ..] = segment else {
-            return Err(DecodeFailure::Malformed);
-          };
-          self.restart_interval = u16::from_be_bytes([high, low]).into();
+          self.restart_interval = Bytes::new(segment)
+            .u16_be()
+            .map_err(|_| DecodeFailure::Malformed)?
+            .into();
         }
         0xE0 if segment.starts_with(b"JFIF\0") => self.has_jfif = true,
         0xEE if segment.starts_with(b"Adobe") => {
@@ -307,39 +303,36 @@ impl Header {
     }
   }
 
-  fn read_quant_tables(&mut self, mut segment: &[u8]) -> Result<(), DecodeFailure> {
-    while let Some((&info, rest)) = segment.split_first() {
+  fn read_quant_tables(&mut self, segment: &[u8]) -> Result<(), DecodeFailure> {
+    let mut fields = Bytes::new(segment);
+    while let Ok(info) = fields.u8() {
       let slot = self
         .quant_tables
         .get_mut(usize::from(info & 15))
         .ok_or(DecodeFailure::Malformed)?;
-      let bytes = if info >> 4 == 0 { 1 } else { 2 };
-      let (values, rest) = rest
-        .split_at_checked(64 * bytes)
-        .ok_or(DecodeFailure::Malformed)?;
       let mut table = [0u16; 64];
-
-      for (value, &place) in values.chunks_exact(bytes).zip(&ZIGZAG) {
-        table[usize::from(place)] = value
-          .iter()
-          .fold(0, |value, &byte| value << 8 | u16::from(byte));
+      for &place in ZIGZAG.iter().take(table.len()) {
+        let value = if info >> 4 == 0 {
+          fields.u8().map(u16::from)
+        } else {
+          fields.u16_be()
+        };
+        *table
+          .get_mut(usize::from(place))
+          .ok_or(DecodeFailure::Malformed)? = value.map_err(|_| DecodeFailure::Malformed)?;
       }
       *slot = Some(table);
-      segment = rest;
     }
 
     Ok(())
   }
 
-  fn read_huffman_tables(&mut self, mut segment: &[u8]) -> Result<(), DecodeFailure> {
-    while let Some((&info, rest)) = segment.split_first() {
-      let (counts, rest) = rest
-        .split_first_chunk::<16>()
-        .ok_or(DecodeFailure::Malformed)?;
-      let total = counts.iter().copied().map(usize::from).sum();
-      let (symbols, rest) = rest
-        .split_at_checked(total)
-        .ok_or(DecodeFailure::Malformed)?;
+  fn read_huffman_tables(&mut self, segment: &[u8]) -> Result<(), DecodeFailure> {
+    let mut fields = Bytes::new(segment);
+    while let Ok(info) = fields.u8() {
+      let counts = fields.array::<16>().map_err(|_| DecodeFailure::Malformed)?;
+      let total = counts.iter().copied().map(u32::from).sum();
+      let symbols = fields.take(total).map_err(|_| DecodeFailure::Malformed)?;
       let tables = match info >> 4 {
         0 => &mut self.dc_tables,
         1 => &mut self.ac_tables,
@@ -349,8 +342,7 @@ impl Header {
         .get_mut(usize::from(info & 15))
         .ok_or(DecodeFailure::Malformed)?;
 
-      *slot = Some(HuffmanTable::new(counts, symbols).ok_or(DecodeFailure::Malformed)?);
-      segment = rest;
+      *slot = Some(HuffmanTable::new(&counts, symbols).ok_or(DecodeFailure::Malformed)?);
     }
 
     Ok(())

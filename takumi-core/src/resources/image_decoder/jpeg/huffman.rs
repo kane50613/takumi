@@ -1,6 +1,7 @@
 //! Huffman tables and the entropy-coded bits they read, ITU T.81 Annexes C and F.
 
 use super::header::ZIGZAG;
+use crate::bytes::Bytes;
 
 /// Codes up to this long are read with one lookup.
 const LOOKUP_BITS: u32 = 10;
@@ -53,8 +54,10 @@ impl HuffmanTable {
       .get_mut(..values.len())?
       .copy_from_slice(values);
 
+    let mut symbols = Bytes::new(values);
     for (length, &count) in (1u32..).zip(counts) {
       let first = code;
+      let group = symbols.take(count.into()).ok()?;
 
       if code + u32::from(count) > 1 << length {
         return None;
@@ -62,7 +65,7 @@ impl HuffmanTable {
       if length <= LOOKUP_BITS {
         let span = 1usize << (LOOKUP_BITS - length);
 
-        for &symbol in values.get(index..index + usize::from(count))? {
+        for &symbol in group {
           let start = code as usize * span;
           let size = u32::from(symbol & 15);
           let total = length + size;
@@ -97,7 +100,8 @@ impl HuffmanTable {
         }
       } else {
         code += u32::from(count);
-        table.long[length as usize] = (code << (16 - length), index as i32 - first as i32);
+        *table.long.get_mut(length as usize)? =
+          (code << (16 - length), index as i32 - first as i32);
         index += usize::from(count);
       }
       code <<= 1;
@@ -121,8 +125,7 @@ fn extend_nonzero(value: i32, size: u32) -> i32 {
 
 /// The bits of a scan, up to the next marker.
 pub(super) struct BitReader<'a> {
-  bytes: &'a [u8],
-  position: usize,
+  pub(super) input: Bytes<'a>,
   /// The next bits, from the top down, and how many of them the data holds. The rest are zero
   /// or repeat what the next read adds.
   bits: u64,
@@ -132,10 +135,9 @@ pub(super) struct BitReader<'a> {
 }
 
 impl<'a> BitReader<'a> {
-  pub(super) fn new(bytes: &'a [u8], position: usize) -> Self {
+  pub(super) fn new(input: Bytes<'a>) -> Self {
     Self {
-      bytes,
-      position,
+      input,
       bits: 0,
       available: 0,
       exhausted: false,
@@ -154,18 +156,17 @@ impl<'a> BitReader<'a> {
   /// Refills the reader, assuming `self.available <= 32`.
   #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
   fn refill(&mut self) {
-    if let Some(word) = self
-      .bytes
-      .get(self.position..)
-      .and_then(|rest| rest.first_chunk::<8>())
-      .map(|chunk| u64::from_be_bytes(*chunk))
-      .filter(|&w| (!w).wrapping_sub(0x0101_0101_0101_0101) & w & 0x8080_8080_8080_8080 == 0)
+    if let Some(word) = {
+      let mut peek = self.input;
+      peek.u64_be().ok()
+    }
+    .filter(|&w| (!w).wrapping_sub(0x0101_0101_0101_0101) & w & 0x8080_8080_8080_8080 == 0)
     {
       let taken = (64 - self.available) / 8;
 
       self.bits |= word >> self.available;
       self.available += taken * 8;
-      self.position += taken as usize;
+      let _ = self.input.skip(taken);
       return;
     }
     self.fill_bytewise();
@@ -181,18 +182,14 @@ impl<'a> BitReader<'a> {
     }
 
     while self.available <= 56 {
-      let Some(&byte) = self.bytes.get(self.position) else {
+      let mut next = self.input;
+      let Ok(byte) = next.u8() else {
         return;
       };
-
-      if byte == 0xFF {
-        // A zero after 0xFF makes it data. Anything else is a marker, where the scan stops.
-        if self.bytes.get(self.position + 1) != Some(&0) {
-          return;
-        }
-        self.position += 1;
+      if byte == 0xff && next.u8() != Ok(0) {
+        return;
       }
-      self.position += 1;
+      self.input = next;
       self.bits |= u64::from(byte) << (56 - self.available);
       self.available += 8;
     }
@@ -228,75 +225,23 @@ impl<'a> BitReader<'a> {
   /// and returns the last nonzero zigzag index (or zero for DC alone).
   #[optimize(speed)]
   #[inline(always)]
+  #[allow(
+    clippy::indexing_slicing,
+    reason = "lookup bits and zigzag runs address fixed padded tables"
+  )]
   pub(super) fn read_ac(
     &mut self,
     table: &HuffmanTable,
     block: &mut [i16; 64],
     spectral_end: usize,
   ) -> usize {
-    let fast = &*table.fast;
-    let bytes = self.bytes;
-    let mut pos = self.position;
-    let mut bits = self.bits;
-    let mut available = self.available;
-    let mut last = 0usize;
-    let mut index = 1usize;
-
-    macro_rules! ensure_bits {
-      () => {
-        if available < REFILL_BITS {
-          if let Some(word) = bytes
-            .get(pos..)
-            .and_then(|rest| rest.first_chunk::<8>())
-            .map(|chunk| u64::from_be_bytes(*chunk))
-            .filter(|&w| (!w).wrapping_sub(0x0101_0101_0101_0101) & w & 0x8080_8080_8080_8080 == 0)
-          {
-            let taken = (64 - available) / 8;
-            bits |= word >> available;
-            available += taken * 8;
-            pos += taken as usize;
-          } else {
-            (pos, bits, available) = self.fill_bytewise_locals(pos, bits, available);
-          }
-        }
-      };
-    }
-
+    let mut last = 0;
+    let mut index = 1;
     while index <= spectral_end {
-      ensure_bits!();
-      let entry = fast[(bits >> (64 - LOOKUP_BITS)) as usize];
-      let total = u32::from(entry.total);
-      let (symbol, value) = if total.wrapping_sub(1) < available {
-        if total <= LOOKUP_BITS {
-          bits <<= total;
-          available -= total;
-          (entry.symbol, i32::from(entry.value))
-        } else {
-          let code_len = entry.value as u32;
-          let size = total - code_len;
-          let shifted = bits << code_len;
-          let raw = (shifted >> (64 - size)) as i32;
-          let neg_mask = !((shifted as i64) >> 63) as i32;
-          let val = raw + (neg_mask & ((-1i32 << size) + 1));
-          bits <<= total;
-          available -= total;
-          (entry.symbol, val)
-        }
-      } else {
-        let (sym, val, next_pos, next_bits, next_avail) =
-          self.symbol_and_value_locals(table, pos, bits, available);
-        pos = next_pos;
-        bits = next_bits;
-        available = next_avail;
-        (sym, val)
-      };
-
+      let (symbol, value) = self.symbol_and_value(table);
       let run = usize::from(symbol >> 4);
       if symbol & 15 == 0 {
         if run < 15 {
-          self.position = pos;
-          self.bits = bits;
-          self.available = available;
           return last;
         }
         index += 16;
@@ -309,61 +254,32 @@ impl<'a> BitReader<'a> {
     }
 
     while index < 64 {
-      ensure_bits!();
-      let entry = fast[(bits >> (64 - LOOKUP_BITS)) as usize];
+      if self.available < REFILL_BITS {
+        self.refill();
+      }
+      let entry = table.fast[(self.bits >> (64 - LOOKUP_BITS)) as usize];
       let total = u32::from(entry.total);
-      let symbol = if total.wrapping_sub(1) < available {
-        bits <<= total;
-        available -= total;
+      let symbol = if total.wrapping_sub(1) < self.available {
+        self.bits <<= total;
+        self.available -= total;
         entry.symbol
       } else {
-        let (sym, _, next_pos, next_bits, next_avail) =
-          self.symbol_and_value_locals(table, pos, bits, available);
-        pos = next_pos;
-        bits = next_bits;
-        available = next_avail;
-        sym
+        self.symbol_and_value_slow(table).0
       };
       if symbol & 15 == 0 && symbol != 0xf0 {
         break;
       }
       index += usize::from(symbol >> 4) + 1;
     }
-
-    self.position = pos;
-    self.bits = bits;
-    self.available = available;
     last
   }
 
   #[cold]
   #[inline(never)]
-  fn fill_bytewise_locals(&mut self, pos: usize, bits: u64, available: u32) -> (usize, u64, u32) {
-    self.position = pos;
-    self.bits = bits;
-    self.available = available;
-    self.fill_bytewise();
-    (self.position, self.bits, self.available)
-  }
-
-  #[cold]
-  #[inline(never)]
-  fn symbol_and_value_locals(
-    &mut self,
-    table: &HuffmanTable,
-    pos: usize,
-    bits: u64,
-    available: u32,
-  ) -> (u8, i32, usize, u64, u32) {
-    self.position = pos;
-    self.bits = bits;
-    self.available = available;
-    let (symbol, value) = self.symbol_and_value_slow(table);
-    (symbol, value, self.position, self.bits, self.available)
-  }
-
-  #[cold]
-  #[inline(never)]
+  #[allow(
+    clippy::indexing_slicing,
+    reason = "lookup bits and zigzag runs address fixed padded tables"
+  )]
   fn long_symbol(&mut self, table: &HuffmanTable) -> u8 {
     let code = (self.bits >> 48) as u32;
 
@@ -387,6 +303,10 @@ impl<'a> BitReader<'a> {
 
   /// The next symbol of `table`, and the value its low four bits give the size of.
   #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+  #[allow(
+    clippy::indexing_slicing,
+    reason = "lookup bits and zigzag runs address fixed padded tables"
+  )]
   pub(super) fn symbol_and_value(&mut self, table: &HuffmanTable) -> (u8, i32) {
     if self.available < REFILL_BITS {
       self.refill();
@@ -416,6 +336,10 @@ impl<'a> BitReader<'a> {
 
   #[cold]
   #[inline(never)]
+  #[allow(
+    clippy::indexing_slicing,
+    reason = "lookup bits and zigzag runs address fixed padded tables"
+  )]
   fn symbol_and_value_slow(&mut self, table: &HuffmanTable) -> (u8, i32) {
     self.fill();
     let entry = table.fast[(self.bits >> (64 - LOOKUP_BITS)) as usize];
@@ -453,26 +377,21 @@ impl<'a> BitReader<'a> {
 
   /// Moves past the restart marker that comes next, or returns false when another one does.
   pub(super) fn restart(&mut self) -> bool {
-    let mut position = self.position;
-
-    while let Some(rest) = self.bytes.get(position..) {
-      match rest {
-        [0xFF, 0xD0..=0xD7, ..] => {
-          *self = Self::new(self.bytes, position + 2);
-          return true;
+    let mut input = self.input;
+    while let Ok(byte) = input.u8() {
+      if byte == 0xff {
+        let mut next = input;
+        match next.u8() {
+          Ok(0xd0..=0xd7) => {
+            *self = Self::new(next);
+            return true;
+          }
+          Ok(0) => input = next,
+          Ok(0xff) => {}
+          _ => return false,
         }
-        [0xFF, 0x00, ..] => position += 2,
-        [0xFF, 0xFF, ..] => position += 1,
-        [0xFF, ..] | [] => return false,
-        _ => position += 1,
       }
     }
-
     false
-  }
-
-  /// Where the data stops, at or before the next marker.
-  pub(super) fn position(&self) -> usize {
-    self.position
   }
 }
