@@ -183,6 +183,10 @@ function instruction(rewriter: Rewriter, rewrite: Rewrite): number {
 function bulkInstruction(reader: Reader): void {
   const opcode = reader.u32();
 
+  if (opcode === 8 || opcode === 9) {
+    throw new Error("memory.init and data.drop refer to data segments by index");
+  }
+
   if (opcode > 17) {
     throw new Error(`unknown opcode 0xfc ${opcode}`);
   }
@@ -191,7 +195,7 @@ function bulkInstruction(reader: Reader): void {
     reader.u32();
   }
 
-  if (opcode === 8 || opcode === 10 || opcode === 12 || opcode === 14) {
+  if (opcode === 10 || opcode === 12 || opcode === 14) {
     reader.u32();
   }
 }
@@ -326,6 +330,50 @@ export type FunctionCode = {
   steps: Step[];
 };
 
+/** Short zero runs compress better than the headers and addresses of separate segments. */
+function mergeData(section: Reader) {
+  const segments: { header: Uint8Array; bytes: number[] }[] = [];
+  let end = 0;
+  for (let count = section.u32(); count > 0; count--) {
+    const start = section.offset;
+    if (section.u32() !== 0 || section.byte() !== 0x41) {
+      throw new Error("expected active data at a constant offset in memory zero");
+    }
+    const address = section.u32();
+    if ((section.bytes[section.offset - 1] ?? 0) & 0x40 || section.byte() !== 0x0b) {
+      throw new Error("expected a nonnegative i32.const offset");
+    }
+
+    const gap = address - end;
+    if (gap < 0) {
+      throw new Error("expected ordered, non-overlapping data segments");
+    }
+
+    let segment = segments.at(-1);
+    if (!segment || gap > 64) {
+      // Keep the signed LEB128 encoding of i32.const.
+      segment = { header: section.bytes.subarray(start, section.offset), bytes: [] };
+      segments.push(segment);
+    } else {
+      segment.bytes.push(...new Uint8Array(gap));
+    }
+    const bytes = section.blob();
+    end = address + bytes.length;
+    for (const byte of bytes) {
+      segment.bytes.push(byte);
+    }
+  }
+
+  const data = new Rewriter(new Reader(new Uint8Array()));
+  data.u32(segments.length);
+  const count = data.output.slice();
+  for (const { header, bytes } of segments) {
+    data.output.push(...header);
+    data.blob(bytes);
+  }
+  return { count, bytes: data.output };
+}
+
 /** What to change when writing a module, which stays as it is otherwise. */
 type Layout = {
   /** The functions as indices into `bodies`. */
@@ -333,6 +381,7 @@ type Layout = {
   /** The local to name at each use, for each body. */
   locals?: readonly (readonly number[])[];
   alignment?: Rewrite["alignment"];
+  mergeSegments?: boolean;
 };
 
 /** A module's functions and the sections that refer to them, for writing it another way. */
@@ -364,7 +413,11 @@ export class WasmModule {
         for (let count = section.u32(); count > 0; count--) {
           section.blob();
           section.blob();
-          if (importedKind(section) === 0) {
+          const kind = importedKind(section);
+          if (kind === 2) {
+            throw new Error("imported memory may have nonzero data between segments");
+          }
+          if (kind === 0) {
             this.#imported++;
           }
         }
@@ -459,6 +512,7 @@ export class WasmModule {
     order = [...this.bodies.keys()],
     locals,
     alignment = KEEP.alignment,
+    mergeSegments = false,
   }: Layout): Uint8Array {
     const moved = new Map(
       order.map((from, to): [number, number] => [from + this.#imported, to + this.#imported]),
@@ -473,8 +527,15 @@ export class WasmModule {
     output.reader.skip(8);
     output.finish();
 
-    for (const [id, section] of new Reader(this.#bytes).sections()) {
+    const sections = [...new Reader(this.#bytes).sections()];
+    const payload = mergeSegments && sections.find(([id]) => id === 11)?.[1];
+    const data = payload && mergeData(payload);
+    for (const [id, section] of sections) {
       output.output.push(id);
+      if (data && (id === 11 || id === 12)) {
+        output.blob(id === 11 ? data.bytes : data.count);
+        continue;
+      }
       output.blob(this.#section(id, section, { order, locals }, rewrite));
     }
 
