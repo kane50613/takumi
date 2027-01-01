@@ -5,15 +5,17 @@ description: Render a PDF invoice with page numbers, and attach Factur-X or ZUGF
 ---
 
 ```npm
-npm i takumi-pdf @takumi-rs/helpers react
+npm i takumi-pdf react
 ```
 
 ```tsx twoslash title="invoice.tsx"
-import { googleFonts } from "@takumi-rs/helpers";
 import { render } from "takumi-pdf";
 import { PageNumber, TotalPages } from "takumi-pdf/primitives";
 
-const items = [{ name: "Design", amount: "$1,200" }];
+const items = Array.from({ length: 60 }, (_, index) => ({
+  name: `Design item ${index + 1}`,
+  amount: "$20.00",
+}));
 
 const pdf = await render(
   <main tw="flex flex-col text-sm">
@@ -26,7 +28,7 @@ const pdf = await render(
     ))}
   </main>,
   {
-    fonts: googleFonts(["Inter"]),
+    size: "a4",
     footer: (
       <p tw="w-full text-center text-[10px]">
         Page <PageNumber /> of <TotalPages />
@@ -38,7 +40,7 @@ const pdf = await render(
 await Bun.write("invoice.pdf", pdf);
 ```
 
-`break-inside-avoid` keeps a line item on one page. Use it on the totals block too. For more, see [Pagination](/docs/pdf/pagination), [Headers & footers](/docs/pdf/headers), and the [full templates](https://github.com/kane50613/takumi/tree/master/example/generate-invoice).
+Run `bun invoice.tsx` and open `invoice.pdf`. The footer shows the current page and total page count. `break-inside-avoid` keeps a line item on one page when it fits. Use it on the totals block too. For more, see [Pagination](/docs/pdf/pagination), [Headers & footers](/docs/pdf/headers), and the [full templates](https://github.com/kane50613/takumi/tree/master/example/generate-invoice).
 
 ## Electronic invoices
 
@@ -52,7 +54,7 @@ Factur-X and ZUGFeRD are PDF invoices with XML inside. Takumi does not build the
 | Date per file   | `modificationDate` |
 | Embedded fonts  | Always on          |
 
-This example uses the MINIMUM profile and passes PDF/UA-1 too.
+Put the XML for the invoice in `factur-x.xml` before running this example. The XMP values are for the MINIMUM profile, and `tagged: "ua1"` asks Takumi to check PDF/UA-1 requirements as well.
 
 ```tsx twoslash
 import { render, type XmpSchema } from "takumi-pdf";
@@ -84,6 +86,8 @@ const pdf = await render(<h1>Invoice 1042</h1>, {
     },
   ],
 });
+
+await Bun.write("invoice.pdf", pdf);
 ```
 
 The [e-invoice example](https://github.com/kane50613/takumi/tree/master/example/e-invoice) has the XML. Check your profile's specification for the XMP values.
