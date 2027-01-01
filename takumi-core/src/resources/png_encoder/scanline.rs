@@ -76,6 +76,10 @@ impl<'a> Pixels<'a> {
     self.data.len().div_ceil(self.stride)
   }
 
+  pub(super) fn raw_rows(self, rows: Range<usize>) -> &'a [u8] {
+    &self.data[rows.start * self.stride..(rows.end - 1) * self.stride + self.row_bytes]
+  }
+
   fn row_len(self) -> usize {
     if self.color == ColorType::Rgb {
       self.row_bytes / 4 * 3
@@ -112,6 +116,15 @@ pub(super) struct Scanlines<'a> {
   adaptive: bool,
 }
 
+/// Filter rows reused for each batch fed to one compressor.
+#[derive(Default)]
+pub(super) struct FilterRows {
+  previous: Vec<u8>,
+  current: Vec<u8>,
+  best: Vec<u8>,
+  trial: Vec<u8>,
+}
+
 /// A PNG filter type other than None.
 #[derive(Clone, Copy)]
 #[repr(u8)]
@@ -137,7 +150,7 @@ impl<'a> Scanlines<'a> {
   /// starts mid-image writes what the whole image would there.
   #[inline]
   #[optimize(speed)]
-  pub(super) fn append(&self, rows: Range<usize>, out: &mut Vec<u8>) {
+  pub(super) fn append(&self, rows: Range<usize>, out: &mut Vec<u8>, scratch: &mut FilterRows) {
     if !self.adaptive {
       for row in rows {
         out.push(0);
@@ -148,21 +161,26 @@ impl<'a> Scanlines<'a> {
 
     let bpp = self.pixels.color.channels();
     let row_len = self.pixels.row_len();
-    let mut previous = vec![0; row_len];
-    let mut current = Vec::with_capacity(row_len);
-    let mut best = vec![0; row_len];
-    let mut trial = vec![0; row_len];
-
+    let FilterRows {
+      previous,
+      current,
+      best,
+      trial,
+    } = scratch;
+    best.resize(row_len, 0);
+    trial.resize(row_len, 0);
+    previous.clear();
     if let Some(above) = rows.start.checked_sub(1) {
-      previous.clear();
-      self.pixels.extend_row(above, &mut previous);
+      self.pixels.extend_row(above, previous);
+    } else {
+      previous.resize(row_len, 0);
     }
     for row in rows {
       current.clear();
-      self.pixels.extend_row(row, &mut current);
-      out.push(adaptive_filter(bpp, &previous, &current, &mut best, &mut trial) as u8);
-      out.extend_from_slice(&best);
-      swap(&mut previous, &mut current);
+      self.pixels.extend_row(row, current);
+      out.push(adaptive_filter(bpp, previous, current, best, trial) as u8);
+      out.extend_from_slice(best);
+      swap(previous, current);
     }
   }
 }
@@ -385,7 +403,11 @@ mod tests {
         } else {
           Pixels::rgb(&rgba, width as usize)
         };
-        Scanlines::new(pixels.unwrap(), true).append(0..23, &mut ours);
+        Scanlines::new(pixels.unwrap(), true).append(
+          0..23,
+          &mut ours,
+          &mut super::FilterRows::default(),
+        );
         assert!(ours == png_crate_scanlines(&rgba, width, 23, keep_alpha));
       }
     }
@@ -406,8 +428,8 @@ mod tests {
     let mut whole = Vec::new();
     let mut tail = Vec::new();
 
-    scanlines.append(0..12, &mut whole);
-    scanlines.append(5..12, &mut tail);
+    scanlines.append(0..12, &mut whole, &mut super::FilterRows::default());
+    scanlines.append(5..12, &mut tail, &mut super::FilterRows::default());
     assert!(tail == whole[5 * scanlines.len()..]);
   }
 }
