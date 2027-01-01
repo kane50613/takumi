@@ -1,9 +1,6 @@
 use std::{borrow::Cow, sync::OnceLock};
 
-use cssparser::{
-  Delimiter, ParseError, ParseErrorKind, Parser, SourceLocation, ToCss as CssParserToCss,
-  parse_important,
-};
+use cssparser::{Delimiter, ParseError, ParseErrorKind, Parser, SourceLocation, parse_important};
 
 use smallvec::smallvec;
 
@@ -88,7 +85,7 @@ impl CssWideKeyword {
 impl From<ParseError<ValueError<'_>>> for RejectedValue {
   fn from(error: ParseError<ValueError<'_>>) -> Self {
     let token = match &error.kind {
-      ParseErrorKind::Custom(error) => error.token().map(CssParserToCss::to_css_string),
+      ParseErrorKind::Custom(error) => error.token_css(),
       _ => None,
     }
     .map(|token| {
