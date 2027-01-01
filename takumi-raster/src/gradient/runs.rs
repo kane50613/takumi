@@ -146,26 +146,33 @@ impl ColorRuns {
         (false, _) => self.runs[run - 1].end,
       };
       let holds = |pixel: usize| (t(pixel) < boundary) == rises;
-      let guess = ((boundary - first) * per_step).min(len as f32) as i32 as usize;
-      let guess = guess.clamp(at, len);
-      let mut end = guess + usize::from(guess < len && holds(guess));
-
-      // Rounding can put the boundary elsewhere.
-      if (end < len && holds(end)) || (end > at && !holds(end - 1)) {
-        end = (at..len).find(|&pixel| !holds(pixel)).unwrap_or(len);
-      }
-
-      // Whole blocks, whose excess the next runs paint over.
-      let color = self.runs[run].color;
-      while at < end {
-        match out[at..].first_chunk_mut::<BLOCK>() {
-          Some(block) => *block = [color; BLOCK],
-          None => out[at..end].fill(color),
+      if cfg!(target_arch = "wasm32") && self.len() > usize::from(Self::most_to_fill(step)) {
+        while at < len && holds(at) {
+          out[at] = self.runs[run].color;
+          at += 1;
         }
-        at += BLOCK;
-      }
+      } else {
+        let guess = ((boundary - first) * per_step).min(len as f32) as i32 as usize;
+        let guess = guess.clamp(at, len);
+        let mut end = guess + usize::from(guess < len && holds(guess));
 
-      at = end;
+        // Rounding can put the boundary elsewhere.
+        if (end < len && holds(end)) || (end > at && !holds(end - 1)) {
+          end = (at..len).find(|&pixel| !holds(pixel)).unwrap_or(len);
+        }
+
+        // Whole blocks, whose excess the next runs paint over.
+        let color = self.runs[run].color;
+        while at < end {
+          match out[at..].first_chunk_mut::<BLOCK>() {
+            Some(block) => *block = [color; BLOCK],
+            None => out[at..end].fill(color),
+          }
+          at += BLOCK;
+        }
+
+        at = end;
+      }
       if at < len {
         run = if rises { run + 1 } else { run - 1 };
       }
