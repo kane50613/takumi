@@ -32,7 +32,7 @@ description: Use when the user wants a finished PDF file made from Markdown, suc
     break-inside: avoid;
   }
   ```
-- For a printed card, set the finished size and bleed separately. `@page { size: 90mm 54mm; margin: 0; bleed: 3mm; background: #12363c }` fills the bleed with color. For a photo cropped to 96 × 60 mm proportions, use `background: url(card.jpg) center / calc(100% + 6mm) calc(100% + 6mm) no-repeat` in that rule.
+- For a printed card, set the finished size and bleed separately. `@page { size: 90mm 54mm; margin: 0; bleed: 3mm; background: #12363c }` fills the bleed with color. For a photo cropped to 96 × 60 mm proportions, use `background: url(card.jpg) center / calc(100% + 6mm) calc(100% + 6mm) no-repeat` in that rule. Add `marks: crop` when the printer asks for cutting guides.
 - `break-before: page` starts a page. For one page per row use `@page { margin: 0 }`, `body { margin: 0 }` and `section { height: 100vh; break-after: page; }`.
 - `text-fit: shrink` with `white-space: nowrap` fits a long name into its box.
 
