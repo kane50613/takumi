@@ -23,9 +23,9 @@ use crate::{
 };
 
 const SUBSET_TAG_LEN: usize = 6;
-pub(crate) const IDENTITY_H: &str = "Identity-H";
-pub(crate) const CMAP_NAME: Name = Name(b"Custom");
-pub(crate) const SYSTEM_INFO: SystemInfo = SystemInfo {
+const IDENTITY_H: &str = "Identity-H";
+const CMAP_NAME: Name = Name(b"Custom");
+const SYSTEM_INFO: SystemInfo = SystemInfo {
   registry: Str(b"Adobe"),
   ordering: Str(b"Identity"),
   supplement: 0,
@@ -46,27 +46,46 @@ pub(crate) fn font_flags(font: &Font) -> FontFlags {
   flags
 }
 
-/// Maps the code `g` to the characters its glyph reads as, for CID and Type 3 fonts.
-pub(crate) fn write_cmap_entry<G: pdf_writer::types::GlyphId>(
-  text: &str,
+/// Writes a deflated horizontal ToUnicode CMap stream from `(code, text)` pairs.
+pub(crate) fn write_to_unicode_cmap<'a, G: pdf_writer::types::GlyphId>(
   sc: &mut SerializeContext,
-  cmap: &mut UnicodeCmap<G>,
-  g: G,
+  cmap_ref: Ref,
+  entries: impl Iterator<Item = (G, &'a str)>,
 ) {
-  let last = |matches: fn(u32) -> bool| text.chars().rfind(|&c| matches(c.into()));
+  let mut cmap = UnicodeCmap::new(CMAP_NAME, SYSTEM_INFO);
 
-  if let Some(c) = last(|c| matches!(c, 0x0 | 0xFEFF | 0xFFFE)) {
-    sc.register_validation_error(ValidationError::InvalidCodepointMapping(c));
+  for (g, text) in entries {
+    let last = |matches: fn(u32) -> bool| text.chars().rfind(|&c| matches(c.into()));
+
+    if let Some(c) = last(|c| matches!(c, 0x0 | 0xFEFF | 0xFFFE)) {
+      sc.register_validation_error(ValidationError::InvalidCodepointMapping(c));
+    }
+    if let Some(c) =
+      last(|c| matches!(c, 0xE000..=0xF8FF | 0xF0000..=0xFFFFD | 0x100000..=0x10FFFD))
+    {
+      sc.register_validation_error(ValidationError::UnicodePrivateArea(c));
+    }
+    if text.is_empty() {
+      sc.register_validation_error(ValidationError::NoCodepointMapping);
+    } else {
+      cmap.pair_with_multiple(g, text.chars());
+    }
   }
-  if let Some(c) = last(|c| matches!(c, 0xE000..=0xF8FF | 0xF0000..=0xFFFFD | 0x100000..=0x10FFFD))
-  {
-    sc.register_validation_error(ValidationError::UnicodePrivateArea(c));
-  }
-  if text.is_empty() {
-    sc.register_validation_error(ValidationError::NoCodepointMapping);
-  } else {
-    cmap.pair_with_multiple(g, text.chars());
-  }
+
+  let cmap_stream = cmap.finish();
+  let mut chunk = sc.new_chunk();
+  let mut cmap = chunk.cmap(cmap_ref, &[]);
+  cmap.filter(Filter::FlateDecode);
+  cmap.writing_mode(WMode::Horizontal);
+  cmap.finish();
+  sc.deflated(chunk, cmap_stream.into_vec());
+}
+
+/// The font's PostScript name truncated so it fits PDF's 127-byte name limit with `extra_prefix` bytes.
+pub(crate) fn trimmed_postscript_name(font: &Font, extra_prefix: usize) -> &str {
+  let postscript_name = font.postscript_name().unwrap_or("unknown");
+  let max_len = 127 - (extra_prefix + 1 + 1 + IDENTITY_H.len());
+  &postscript_name[..postscript_name.len().min(max_len)]
 }
 
 /// Inline UTF-8 text for ToUnicode entries, avoiding a heap dereference per glyph.
@@ -388,30 +407,20 @@ impl CIDFont {
 
     font_descriptor.finish();
 
-    let cmap = {
-      let mut cmap = UnicodeCmap::new(CMAP_NAME, SYSTEM_INFO);
-
-      // The subset holds .notdef even when no text uses it.
-      let first = u16::from(!self.cmap_entries.first().is_some_and(CmapEntry::is_set));
-
-      for g in first..count {
+    // The subset holds .notdef even when no text uses it.
+    let first = u16::from(!self.cmap_entries.first().is_some_and(CmapEntry::is_set));
+    write_to_unicode_cmap(
+      sc,
+      cmap_ref,
+      (first..count).map(|g| {
         let text = self
           .cmap_entries
           .get(g as usize)
-          .and_then(CmapEntry::as_str);
-        write_cmap_entry(text.unwrap_or_default(), sc, &mut cmap, g);
-      }
-
-      cmap
-    };
-
-    let cmap_stream = cmap.finish();
-    let mut chunk = sc.new_chunk();
-    let mut cmap = chunk.cmap(cmap_ref, &[]);
-    cmap.filter(Filter::FlateDecode);
-    cmap.writing_mode(WMode::Horizontal);
-    cmap.finish();
-    sc.deflated(chunk, cmap_stream.into_vec());
+          .and_then(CmapEntry::as_str)
+          .unwrap_or_default();
+        (g, text)
+      }),
+    );
 
     let mut chunk = sc.new_chunk();
     let mut stream = chunk.stream(data_ref, &[]);
@@ -454,12 +463,8 @@ fn most_common_width(widths: &[f32]) -> f32 {
     .unwrap_or_default()
 }
 
-pub(crate) fn base_font_name<T: Hash>(font: &Font, data: &T) -> String {
-  const REST_LEN: usize = SUBSET_TAG_LEN + 1 + 1 + IDENTITY_H.len();
-
-  let postscript_name = font.postscript_name().unwrap_or("unknown");
-  let max_len = 127 - REST_LEN;
-  let trimmed = &postscript_name[..postscript_name.len().min(max_len)];
+fn base_font_name<T: Hash>(font: &Font, data: &T) -> String {
+  let trimmed = trimmed_postscript_name(font, SUBSET_TAG_LEN);
   let subset_tag = subset_tag(&data);
 
   format!("{subset_tag}+{trimmed}")
