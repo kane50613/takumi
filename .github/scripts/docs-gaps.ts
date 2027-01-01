@@ -52,15 +52,29 @@ const plain = (text: string): string =>
     .replace(/\s+/g, " ")
     .trim();
 
+const decide = (issue: Issue, gap: Gap, status: "resolved" | "ignored"): Promise<void> =>
+  act(`${status} on Context7: #${issue.number}`, () =>
+    context7(gapsPath, {
+      method: "PATCH",
+      body: JSON.stringify({ id: gap.id, status, revision: gap.revision }),
+    }),
+  );
+
 const marker = (gap: Gap): string => `<!-- context7:${gap.id} -->`;
 
 const { teamspaces } = await context7<{ teamspaces: { id: string }[] }>("");
 const gapsPath = `/${teamspaces[0]?.id}/libraries/${library}/improve`;
-const { issues: gaps, total } = await context7<{ issues: Gap[]; total: number }>(
-  `${gapsPath}?limit=100`,
-);
+const { issues: gaps, total } = await context7<{
+  issues: Gap[];
+  total: number;
+}>(`${gapsPath}?limit=100`);
 const issues: Issue[] =
   await $`gh issue list --repo ${library} --label ${LABEL} --state all --limit 1000 --json number,state,stateReason,closedAt,body`.json();
+
+// Context7 reads this branch, so a fix on `master` answers nobody before it moves.
+const releasedAt: string = (
+  await $`gh api ${`repos/${library}/activity?ref=refs/heads/released&per_page=1`} --jq .[0].timestamp`.text()
+).trim();
 
 for (const gap of gaps) {
   const issue = issues.find(({ body }) => body.includes(marker(gap)));
@@ -72,18 +86,14 @@ for (const gap of gaps) {
     await act(`open: ${title}`, () =>
       $`gh issue create --repo ${library} --label ${LABEL} --label documentation --title ${title} --body ${body}`.quiet(),
     );
-  } else if (issue.closedAt && issue.closedAt < gap.lastReportedAt) {
+  } else if (issue.state === "CLOSED" && issue.stateReason === "NOT_PLANNED") {
+    await decide(issue, gap, "ignored");
+  } else if (issue.closedAt && issue.closedAt < releasedAt && releasedAt < gap.lastReportedAt) {
     await act(`reopen #${issue.number}`, () =>
       $`gh issue reopen ${issue.number} --repo ${library}`.quiet(),
     );
-  } else if (issue.state === "CLOSED") {
-    const status = issue.stateReason === "NOT_PLANNED" ? "ignored" : "resolved";
-    await act(`${status} on Context7: #${issue.number}`, () =>
-      context7(gapsPath, {
-        method: "PATCH",
-        body: JSON.stringify({ id: gap.id, status, revision: gap.revision }),
-      }),
-    );
+  } else if (issue.closedAt && issue.closedAt < releasedAt) {
+    await decide(issue, gap, "resolved");
   }
 }
 

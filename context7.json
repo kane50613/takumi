@@ -1,5 +1,6 @@
 {
   "$schema": "https://context7.com/schema/context7.json",
+  "branch": "released",
   "projectTitle": "Takumi",
   "description": "Render JSX, HTML, or a node tree to PNG/JPEG/WebP/SVG and animations. Rust core with JS, WASM, and native bindings.",
   "folders": [

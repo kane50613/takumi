@@ -1,32 +1,23 @@
 name: Context7
 
 on:
-  push:
-    branches: [master]
-    paths:
-      - docs/content/docs/**
-      - "**/README.md"
-      - context7.json
-  schedule:
-    - cron: "23 6 * * 1"
+  # CI starts it when the docs of a release go live.
   workflow_dispatch:
+  schedule:
+    - cron: "23 6 * * *"
 
 permissions: {}
 
 jobs:
   refresh:
     name: Read the docs again
-    if: github.repository == 'kane50613/takumi' && github.event_name == 'push'
+    if: github.repository == 'kane50613/takumi' && github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-slim
     timeout-minutes: 5
     concurrency:
       group: context7-refresh
       cancel-in-progress: true
     steps:
-      # One change often lands as several merges in a row, and refreshes are limited.
-      - name: Wait for the last merge
-        run: sleep 120
-
       # https://context7.com/docs/integrations/github-actions
       - name: Refresh
         env:
@@ -39,7 +30,8 @@ jobs:
 
   gaps:
     name: Sync docs gaps with issues
-    if: github.repository == 'kane50613/takumi' && github.event_name != 'push'
+    needs: refresh
+    if: ${{ !cancelled() && github.repository == 'kane50613/takumi' }}
     runs-on: ubuntu-slim
     timeout-minutes: 5
     concurrency:
