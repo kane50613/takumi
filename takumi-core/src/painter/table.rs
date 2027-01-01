@@ -128,6 +128,26 @@ impl<'a> TableDecorations<'a> {
 
   /// How the box `paint` paints its decorations.
   pub fn of(boxes: &'a Boxes, results: &LayoutResults, paint: &NodePaint) -> Result<Self> {
+    let node = paint.resolve(boxes);
+    if !matches!(
+      node.context.style.base_data.display,
+      Display::Table
+        | Display::InlineTable
+        | Display::TableHeaderGroup
+        | Display::TableRowGroup
+        | Display::TableFooterGroup
+        | Display::TableRow
+        | Display::TableCell
+        | Display::TableColumn
+        | Display::TableColumnGroup
+    ) {
+      return Ok(Self::None);
+    }
+    Self::of_table(boxes, results, paint)
+  }
+
+  #[cfg_attr(target_arch = "wasm32", inline(never))]
+  fn of_table(boxes: &'a Boxes, results: &LayoutResults, paint: &NodePaint) -> Result<Self> {
     let NodePaint {
       node_id,
       fragment_index,
