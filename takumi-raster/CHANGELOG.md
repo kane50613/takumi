@@ -1,3 +1,41 @@
+## takumi-raster@0.15.0
+
+### Render animation frames on several cores
+
+Rust's `render_animation` can draw frames on several cores for both single-scene and multi-scene animations. It returns the frames in playback order.
+
+### `text-box` trims the space above and below text
+
+```jsx
+<div style={{ padding: 16, textBox: "trim-both cap alphabetic" }}>Buy now</div>
+```
+
+With `textBox` on a button or a title, its text is measured from the cap height of the first line to the baseline of the last. Equal padding then looks equal above and below the label. `text-box-trim` and `text-box-edge` work on their own too.
+
+### Large photos shown small render faster
+
+A photo drawn much smaller than its file is scaled down once and kept in the image cache. A card that shows one 2400 × 1601 photo as six 64px avatars renders in 2.0 ms instead of 27.1 ms on one core.
+
+### Bitmap backgrounds render faster in native builds
+
+Native renders take less time to draw bitmap backgrounds that land between pixels. This can speed up a photo under animated text.
+
+### Images with text render faster
+
+Glyphs now blend all color channels of a pixel at once. Cards and pages with a lot of text gain the most, and the pixels stay the same.
+
+### Animations with a static gradient render faster
+
+Rust's `render_animation` reuses an opaque gradient that covers the frame while other elements move. Streaming encoders keep their existing memory use.
+
+### Animated GIFs encode faster
+
+The GIF encoder looks for pixels to clear only where a frame changed. A 300-frame animation encodes 8 to 21% faster on four threads, with byte-identical output.
+
+### Cards with matching shadows render faster
+
+Takumi reuses blurred shadow masks when cards have the same coverage, blur and crop. It keeps a mask when the same shadow comes twice in a row.
+
 ## takumi-raster@0.14.4
 
 ### Frosted glass and backdrop filters render faster

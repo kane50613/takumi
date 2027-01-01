@@ -1,3 +1,13 @@
+## takumi-js@2.27.0
+
+### The first render in a new process starts sooner
+
+The JSX converter loads only when a document uses JSX, and the CommonJS build of `takumi-pdf` no longer starts the ES module loader. The first PDF of a new Node process is ready about 6 ms sooner from CommonJS and 1 ms sooner from an ES module.
+
+### The first render starts sooner after `require()`
+
+`require("takumi-js")` now loads the native renderer through Node's own module loader, so the first card in a new process is ready about 6 ms sooner. `import` works as before.
+
 ## takumi-js@2.26.3
 
 ### Unknown style object names log a warning

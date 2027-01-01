@@ -1,6 +1,6 @@
 {
   "name": "@takumi-rs/wasm",
-  "version": "2.26.4",
+  "version": "2.27.0",
   "description": "WebAssembly bindings for Takumi: render images, animations, and SVG from node trees. No headless browser.",
   "keywords": [
     "cloudflare-workers",

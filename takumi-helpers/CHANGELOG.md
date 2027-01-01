@@ -1,3 +1,21 @@
+## @takumi-rs/helpers@2.27.0
+
+### The first render in a new process starts sooner
+
+The JSX converter loads only when a document uses JSX, and the CommonJS build of `takumi-pdf` no longer starts the ES module loader. The first PDF of a new Node process is ready about 6 ms sooner from CommonJS and 1 ms sooner from an ES module.
+
+### Clearer hints for relative font paths, uncovered PDF characters, and root paths
+
+A relative path in `fonts` now explains that a string is fetched as a URL.
+
+```js
+await render(card, { fonts: ["./fonts/Brand.woff2"] });
+// Before: the error of `fetch`
+// After: Cannot fetch relative font path "./fonts/Brand.woff2". Pass a full http(s) URL, or read the file and pass its bytes in { data }.
+```
+
+`PdfError::UncoveredCharacters` now mentions setting `uncoveredText` to `"placeholder"` or `"blank"`. In `takumi-cli`, a denied path directly under `/` or a drive root now explains that a leading `/` resolves from the filesystem root instead of suggesting `--allow-read /`.
+
 ## @takumi-rs/helpers@2.26.3
 
 ### Fonts name the source that could not be read
