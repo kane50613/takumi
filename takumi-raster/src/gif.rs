@@ -223,7 +223,7 @@ where
   /// Reads the next batch and gives the number of frames in it, leaving out the one after it.
   fn fill(&mut self) -> Result<usize> {
     #[cfg(feature = "rayon")]
-    let count = crate::write::frame_batch_len();
+    let count = crate::render::frame_batch_len();
     #[cfg(not(feature = "rayon"))]
     let count = 1;
 
