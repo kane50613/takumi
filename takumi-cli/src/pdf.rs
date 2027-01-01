@@ -1,4 +1,4 @@
-//! `takumi pdf`: the document paged into a PDF.
+//! PDF rendering options and execution for `takumi <input> -o <output.pdf>`.
 
 use std::{error::Error, fs, path::PathBuf};
 
@@ -19,47 +19,14 @@ use crate::{
   product::{Files, Loaded, Media},
 };
 
-/// Renders an HTML file to a paged PDF.
 #[derive(clap::Args)]
-#[command(after_help = "Examples:
-  takumi pdf invoice.html -o invoice.pdf
-  takumi pdf report.html -o report.pdf --page \"letter landscape\" --margin \"0.5in\"
-  takumi pdf book.html -o excerpt.pdf --pages 1-3,8 --outline
-  takumi pdf report.html -o report.pdf --margin \"2cm 1cm\" --footer footer.html
-  takumi pdf invoice.html -o invoice.pdf --standard 3b --creation-date 2026-08-06 \\
-    --attach \"invoice.xml;mimeType=text/xml;description=Invoice data;relationship=data\"
-
-The PDF takes its title from `<title>`, its language from `<html lang>`, and its authors,
-description, keywords, and creator from the `<meta>` elements `author`, `description`,
-`keywords`, and `generator`.
-
-A header or footer fills elements with the class `pageNumber` or `totalPages`
-with the page number or the page count, as in
-  <div style=\"text-align: center\"><span class=\"pageNumber\"></span> / <span class=\"totalPages\"></span></div>")]
-pub(crate) struct PdfArgs {
-  #[command(flatten)]
-  files: Files,
-
-  #[command(flatten)]
-  flags: PdfFlags,
-}
-
-#[derive(clap::Args)]
-struct PdfFlags {
+pub(crate) struct PdfFlags {
   /// The CSS `size` of each page, such as `A4`, `A1`, or `letter landscape`. Defaults to A4.
-  #[arg(
-    long,
-    value_name = "SIZE",
-    long_help = "The page size as the CSS `size` property takes it, such as `A4`, `letter landscape`, or `210mm 297mm`, or an ISO size CSS does not name, A0 to A10 and B0 to B10, such as `A1` or `A0 landscape`. Defaults to A4. The document's `@page` rule wins."
-  )]
+  #[arg(long, value_name = "SIZE")]
   page: Option<String>,
 
   /// The CSS `margin` of each page, such as `20mm` or `1in 0.75in`. Defaults to 1cm.
-  #[arg(
-    long,
-    value_name = "MARGIN",
-    long_help = "The page margins as the CSS `margin` property takes them, such as `20mm` or `1in 0.75in`. Defaults to 1cm, grown to fit a header or footer. The document's `@page` rule wins."
-  )]
+  #[arg(long, value_name = "MARGIN")]
   margin: Option<String>,
 
   /// The pages to keep, such as `1-3,8` or `5-`. Page numbers still count every page.
@@ -87,11 +54,7 @@ struct PdfFlags {
   uncovered_text: UncoveredTextArg,
 
   /// An HTML file drawn in the top margin of every page.
-  #[arg(
-    long,
-    value_name = "FILE",
-    long_help = "An HTML file drawn in the top margin of every page. Its references resolve against the file and read through the same directories as the input's."
-  )]
+  #[arg(long, value_name = "FILE")]
   header: Option<PathBuf>,
 
   /// An HTML file drawn in the bottom margin of every page, as `--header` is in the top one.
@@ -99,11 +62,7 @@ struct PdfFlags {
   footer: Option<PathBuf>,
 
   /// A standard the PDF must conform to. Repeat it to pair PDF/A with PDF/UA.
-  #[arg(
-    long = "standard",
-    value_name = "STANDARD",
-    long_help = "A standard the PDF must conform to: a PDF/A level, such as `3b`, or a PDF/UA part, `ua1` or `ua2`. Repeat it to pair the two. A document that breaks a rule of the standard fails to render."
-  )]
+  #[arg(long = "standard", value_name = "STANDARD")]
   standards: Vec<Standard>,
 
   /// Leaves out the tags that describe the document's structure to screen readers.
@@ -116,17 +75,11 @@ struct PdfFlags {
     value_name = "FILE[;KEY=VALUE]",
     value_parser = parse_attachment,
     value_hint = clap::ValueHint::FilePath,
-    long_help = "A file to attach to the PDF, such as an invoice's XML, then any of these after `;`: `name` (the file name in the PDF), `mimeType`, `description`, `relationship` (`source`, `data`, `alternative`, `supplement`, or `unspecified`), and `modificationDate`. Repeat it for more files."
   )]
   attachments: Vec<AttachmentArg>,
 
   /// When the document was created, as `2026-08-06` or `2026-08-06T10:00:00Z`.
-  #[arg(
-    long,
-    value_name = "DATE",
-    value_parser = parse_date,
-    long_help = "When the document was created, as `2026-08-06` or `2026-08-06T10:00:00Z`, over its `<meta name=\"dcterms.created\">`. PDF/A needs one."
-  )]
+  #[arg(long, value_name = "DATE", value_parser = parse_date)]
   creation_date: Option<PdfDate>,
 }
 
@@ -184,18 +137,9 @@ impl From<UncoveredTextArg> for UncoveredText {
 #[derive(Clone)]
 struct PageRanges(Vec<PageRange>);
 
-impl PdfArgs {
-  pub(crate) fn run(self, deny_warnings: bool) -> Result<(), Box<dyn Error>> {
-    if let Some(extension) = self.files.output.extension()
-      && extension != "pdf"
-    {
-      return Err(Box::new(UsageError(format!(
-        "`takumi pdf` writes PDF, but the output ends in `.{extension}`. Name it `.pdf` or use `takumi image`."
-      ))));
-    }
-
-    let mut flags = self.flags;
-    let declarations: Vec<String> = [("size", &flags.page), ("margin", &flags.margin)]
+impl PdfFlags {
+  pub(crate) fn run(mut self, files: Files, deny_warnings: bool) -> Result<(), Box<dyn Error>> {
+    let declarations: Vec<String> = [("size", &self.page), ("margin", &self.margin)]
       .into_iter()
       .filter_map(|(property, value)| {
         value.as_ref().map(|value| {
@@ -206,24 +150,25 @@ impl PdfArgs {
       })
       .collect::<Result<_, _>>()
       .map_err(UsageError)?;
-    let (standard, tagged) = flags.conformance().map_err(UsageError)?;
+    let (standard, tagged) = self.conformance().map_err(UsageError)?;
 
     let page_css =
       (!declarations.is_empty()).then(|| format!("@page {{ {} }}", declarations.join("; ")));
 
-    self.files.run(
-      Media::Print {
+    let bands = [self.header.take(), self.footer.take()];
+
+    files.run(
+      |_| Media::Print {
         css: page_css,
-        bands: [flags.header.take(), flags.footer.take()],
+        bands,
       },
       deny_warnings,
       false,
-      |loaded| flags.render(loaded, standard, tagged),
+      false,
+      |loaded, _| self.render(loaded, standard, tagged),
     )
   }
-}
 
-impl PdfFlags {
   /// The PDF/A level and the tagging `--standard` and `--no-tagged` ask for.
   fn conformance(&self) -> Result<(PdfStandard, Tagging), String> {
     let mut archival = None;

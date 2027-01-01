@@ -1,7 +1,7 @@
-//! The only way a document reaches outside itself: reads of local files under the granted roots
-//! and `data:` URLs, within a budget. The network is not reachable at all.
+//! The only way a document reaches outside itself: reads of local files under the granted roots,
+//! `data:` URLs, and (when opened) `http:`/`https:` URLs, within a shared budget.
 //!
-//! Each root is an open directory handle, and every read resolves relative to one through
+//! Each local root is an open directory handle, and every read resolves relative to one through
 //! `cap-std`, so neither `..`, a symlink, nor a file swapped for a symlink between a check and
 //! the read can step outside it, and nothing outside a root is opened or probed.
 
@@ -9,6 +9,11 @@ use std::{
   fmt, fs,
   io::{self, Read},
   path::{self, Component, Path, PathBuf, Prefix},
+  sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+  },
+  thread,
 };
 
 use cap_std::{
@@ -18,22 +23,28 @@ use cap_std::{
 use takumi_core::resources::data_url::DataUrl;
 use url::{Position, Url};
 
-use crate::shell::Shell;
+use crate::{
+  net::{Budget, MAX_CONCURRENT_REQUESTS, NetClient, NetPolicy},
+  shell::Shell,
+};
 
 /// The most bytes one resource may hold.
-const MAX_RESOURCE_BYTES: u64 = 32 << 20;
+pub(crate) const MAX_RESOURCE_BYTES: u64 = 32 << 20;
 
 /// The most bytes all the resources of one render may hold together.
-const MAX_TOTAL_BYTES: u64 = 256 << 20;
+pub(crate) const MAX_TOTAL_BYTES: u64 = 256 << 20;
 
 /// The most resources one render may load.
-const MAX_RESOURCES: usize = 1024;
+pub(crate) const MAX_RESOURCES: usize = 1024;
 
 #[derive(Debug)]
 pub(crate) enum Failure {
   Denied { path: PathBuf, has_roots: bool },
   Escapes,
+  LocalFromNetwork,
   Network,
+  BlockedAddress(String),
+  Http(String),
   UnsupportedScheme,
   InvalidData,
   Io(io::Error),
@@ -48,12 +59,8 @@ pub(crate) struct ResourceError {
 }
 
 impl ResourceError {
-  pub(crate) fn denied(&self) -> bool {
-    matches!(self.reason, Failure::Denied { .. } | Failure::Escapes)
-  }
-
   pub(crate) fn fails_render(&self) -> bool {
-    self.denied() || matches!(self.reason, Failure::OverBudget)
+    matches!(self.reason, Failure::OverBudget)
   }
 
   pub(crate) fn listing_status(&self) -> &'static str {
@@ -98,9 +105,13 @@ impl fmt::Display for ResourceError {
               "{url} is outside the readable directories. Pass `--allow-read {directory}` to allow it."
             )
           } else {
+            let root = std::env::current_dir()
+              .ok()
+              .filter(|cwd| parent.starts_with(cwd))
+              .map_or_else(|| directory.clone(), |_| ".".to_owned());
             write!(
               f,
-              "{url} cannot be read, as standard input grants no directory. Pass `--root {directory}` to allow it."
+              "{url} cannot be read, as standard input grants no directory. Pass `--root {root}` to allow it."
             )
           }
         }
@@ -109,7 +120,19 @@ impl fmt::Display for ResourceError {
         f,
         "{url} is an absolute symlink, or one that leads out of its readable directory, and takumi follows neither, even into another readable directory. Make the symlink relative, reference the file it points to, or pass a `--root` that holds both."
       ),
-      Failure::Network => write!(f, "{url} needs the network, which takumi does not reach."),
+      Failure::LocalFromNetwork => write!(
+        f,
+        "{url} is a local file, which a page from the network cannot read."
+      ),
+      Failure::Network => write!(
+        f,
+        "{url} needs the network. Pass `--allow-net` to allow it."
+      ),
+      Failure::BlockedAddress(ip) => write!(
+        f,
+        "{url} resolves to a non-public address ({ip}), which takumi blocks."
+      ),
+      Failure::Http(detail) => write!(f, "{url} could not be fetched: {detail}"),
       Failure::UnsupportedScheme => write!(f, "{url} has a scheme takumi cannot load."),
       Failure::InvalidData => write!(f, "{url} is not a valid data: URL."),
       Failure::Io(error) => write!(f, "{url} could not be read: {error}"),
@@ -130,6 +153,13 @@ impl fmt::Display for ResourceError {
 }
 
 impl std::error::Error for ResourceError {}
+
+/// A loaded resource, its optional HTTP `Content-Type` charset label, and its final URL.
+pub(crate) struct LoadedResource {
+  pub(crate) bytes: Vec<u8>,
+  pub(crate) charset: Option<String>,
+  pub(crate) final_url: Url,
+}
 
 /// A granted directory: its absolute path, to match a URL against by name, and its handle.
 #[derive(Debug)]
@@ -152,17 +182,27 @@ impl Root {
   }
 }
 
-/// The directories a document may read and what it has read so far.
+/// The directories and network policy a document may read through, and what it has read so far.
 #[derive(Debug)]
 pub(crate) struct Sandbox {
   roots: Vec<Root>,
-  loaded_bytes: u64,
-  loaded_resources: usize,
+  from_network: bool,
+  net: NetClient,
+  budget: Arc<Budget>,
 }
 
 impl Sandbox {
-  /// A sandbox reading under `roots`, each of which must be a directory.
+  /// A sandbox reading under `roots` with the network closed.
+  #[cfg(test)]
   pub(crate) fn new(roots: impl IntoIterator<Item = PathBuf>) -> io::Result<Self> {
+    Self::new_local(roots, false)
+  }
+
+  /// A sandbox for a local HTML file or standard input.
+  pub(crate) fn new_local(
+    roots: impl IntoIterator<Item = PathBuf>,
+    allow_net: bool,
+  ) -> io::Result<Self> {
     let roots = roots
       .into_iter()
       .map(|root| {
@@ -183,11 +223,28 @@ impl Sandbox {
       })
       .collect::<io::Result<_>>()?;
 
+    let policy = if allow_net {
+      NetPolicy::PublicOnly
+    } else {
+      NetPolicy::Closed
+    };
+
     Ok(Self {
       roots,
-      loaded_bytes: 0,
-      loaded_resources: 0,
+      from_network: false,
+      net: NetClient::new(policy),
+      budget: Arc::new(Budget::default()),
     })
+  }
+
+  /// A sandbox for an HTML page fetched from `initial_url`. It never reads local files.
+  pub(crate) fn new_remote(initial_url: &Url) -> Self {
+    Self {
+      roots: Vec::new(),
+      from_network: true,
+      net: NetClient::new(NetPolicy::for_input_url(initial_url)),
+      budget: Arc::new(Budget::default()),
+    }
   }
 
   fn err(url: &Url) -> impl FnOnce(Failure) -> ResourceError + '_ {
@@ -198,10 +255,90 @@ impl Sandbox {
   }
 
   pub(crate) fn read(&mut self, url: &Url) -> Result<Vec<u8>, ResourceError> {
+    self.read_with_charset(url).map(|loaded| loaded.bytes)
+  }
+
+  pub(crate) fn read_with_charset(&mut self, url: &Url) -> Result<LoadedResource, ResourceError> {
     self.load(url).map_err(Self::err(url))
   }
 
-  fn load(&mut self, url: &Url) -> Result<Vec<u8>, Failure> {
+  /// Reads multiple resources, fetching `http:`/`https:` URLs in parallel up to
+  /// [`MAX_CONCURRENT_REQUESTS`] at once, and returns results in the exact input order.
+  pub(crate) fn read_many(&mut self, urls: &[Url]) -> Vec<Result<Vec<u8>, ResourceError>> {
+    let network_count = urls
+      .iter()
+      .filter(|url| matches!(url.scheme(), "http" | "https"))
+      .count();
+
+    if network_count <= 1 {
+      return urls.iter().map(|url| self.read(url)).collect();
+    }
+
+    let mut results: Vec<Option<Result<Vec<u8>, ResourceError>>> =
+      (0..urls.len()).map(|_| None).collect();
+    let mut net_indices = Vec::with_capacity(network_count);
+
+    for (index, url) in urls.iter().enumerate() {
+      if matches!(url.scheme(), "http" | "https") {
+        net_indices.push(index);
+      } else {
+        results[index] = Some(self.read(url));
+      }
+    }
+
+    let workers = net_indices.len().min(MAX_CONCURRENT_REQUESTS);
+    let next = AtomicUsize::new(0);
+    let net = &self.net;
+    let budget = &self.budget;
+    type FetchSlot = std::sync::Mutex<Option<Result<Vec<u8>, ResourceError>>>;
+    let net_results: Vec<FetchSlot> = (0..net_indices.len())
+      .map(|_| std::sync::Mutex::new(None))
+      .collect();
+
+    thread::scope(|scope| {
+      for _ in 0..workers {
+        scope.spawn(|| {
+          loop {
+            let slot = next.fetch_add(1, Ordering::Relaxed);
+            let Some(&url_index) = net_indices.get(slot) else {
+              break;
+            };
+            let url = &urls[url_index];
+            let outcome = net
+              .fetch(url, budget)
+              .map(|response| response.bytes)
+              .map_err(Self::err(url));
+            *net_results[slot]
+              .lock()
+              .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(outcome);
+          }
+        });
+      }
+    });
+
+    for (slot, url_index) in net_indices.into_iter().enumerate() {
+      results[url_index] = net_results[slot]
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take();
+    }
+
+    results
+      .into_iter()
+      .map(|entry| entry.expect("every URL slot was populated"))
+      .collect()
+  }
+
+  fn load(&self, url: &Url) -> Result<LoadedResource, Failure> {
+    if matches!(url.scheme(), "http" | "https") {
+      let response = self.net.fetch(url, &self.budget)?;
+      return Ok(LoadedResource {
+        bytes: response.bytes,
+        charset: response.charset,
+        final_url: response.final_url,
+      });
+    }
+
     let bytes = match self.resource(url)? {
       Resource::Data(bytes) => bytes,
       Resource::File(root, relative, _) => {
@@ -212,32 +349,36 @@ impl Sandbox {
           .map_err(Failure::Io)?;
         bytes
       }
+      Resource::Network => unreachable!("handled above"),
     };
-    let size = bytes.len() as u64;
-    if size > MAX_RESOURCE_BYTES
-      || self.loaded_bytes + size > MAX_TOTAL_BYTES
-      || self.loaded_resources >= MAX_RESOURCES
-    {
-      return Err(Failure::OverBudget);
-    }
-    self.loaded_bytes += size;
-    self.loaded_resources += 1;
-    Ok(bytes)
+
+    self.budget.record(bytes.len() as u64)?;
+    Ok(LoadedResource {
+      bytes,
+      charset: None,
+      final_url: url.clone(),
+    })
   }
 
   pub(crate) fn check(&self, url: &Url) -> Result<(), ResourceError> {
     self
       .resource(url)
-      .and_then(|resource| {
-        let size = match resource {
-          Resource::Data(bytes) => bytes.len() as u64,
-          Resource::File(_, _, size) => size,
-        };
-        if size > MAX_RESOURCE_BYTES {
-          Err(Failure::OverBudget)
-        } else {
-          Ok(())
+      .and_then(|resource| match resource {
+        Resource::Data(bytes) => {
+          if bytes.len() as u64 > MAX_RESOURCE_BYTES {
+            Err(Failure::OverBudget)
+          } else {
+            Ok(())
+          }
         }
+        Resource::File(_, _, size) => {
+          if size > MAX_RESOURCE_BYTES {
+            Err(Failure::OverBudget)
+          } else {
+            Ok(())
+          }
+        }
+        Resource::Network => self.net.check(url),
       })
       .map_err(Self::err(url))
   }
@@ -245,11 +386,13 @@ impl Sandbox {
   fn resource(&self, url: &Url) -> Result<Resource<'_>, Failure> {
     match url.scheme() {
       "data" => decode_data(url).map(Resource::Data),
+      "file" if self.from_network => Err(Failure::LocalFromNetwork),
       "file" => self.regular_file(url),
-      "http" | "https" => Err(Failure::Network),
+      "http" | "https" => Ok(Resource::Network),
       _ => Err(Failure::UnsupportedScheme),
     }
   }
+
   /// The file `url` names, opened through the root whose path holds it. Only a regular file
   /// opens, so a FIFO or a device under a root cannot hold the render up.
   fn open(root: &Root, relative: PathBuf) -> Result<cap_std::fs::File, Failure> {
@@ -333,7 +476,9 @@ impl Sandbox {
 enum Resource<'a> {
   Data(Vec<u8>),
   File(&'a Root, PathBuf, u64),
+  Network,
 }
+
 /// Whether `url`'s path encodes a byte no file name can hold, a slash, a NUL, or on Windows a
 /// backslash, which Chromium's `FileURLToFilePath` refuses.
 /// <https://source.chromium.org/chromium/chromium/src/+/main:net/base/filename_util.cc>
@@ -597,7 +742,6 @@ mod tests {
   }
 
   #[cfg(unix)]
-  #[cfg(unix)]
   #[test]
   fn a_parent_of_a_symlink_is_the_parent_of_its_target() {
     let root = temp_dir("symlink-parent");
@@ -737,22 +881,34 @@ mod tests {
   }
 
   #[test]
-  fn never_reaches_the_network() {
+  fn never_reaches_the_network_without_allow_net() {
     let mut sandbox = Sandbox::new([]).unwrap();
 
     for url in ["https://example.com/a.css", "http://169.254.169.254/latest"] {
-      assert!(matches!(
-        sandbox.read(&Url::parse(url).unwrap()),
-        Err(ResourceError {
-          reason: Failure::Network,
-          ..
-        })
-      ));
+      let err = sandbox.read(&Url::parse(url).unwrap()).unwrap_err();
+      assert!(matches!(err.reason, Failure::Network));
+      assert!(err.to_string().contains("--allow-net"), "{err}");
     }
     assert!(matches!(
       sandbox.read(&Url::parse("ftp://example.com/a.css").unwrap()),
       Err(ResourceError {
         reason: Failure::UnsupportedScheme,
+        ..
+      })
+    ));
+  }
+
+  #[test]
+  fn remote_sandbox_never_reads_local_files() {
+    let root = temp_dir("remote-no-local");
+    fs::write(root.join("secret.css"), "a{}").unwrap();
+    let file_url = directory_url(&root).unwrap().join("secret.css").unwrap();
+
+    let mut sandbox = Sandbox::new_remote(&Url::parse("https://example.com/").unwrap());
+    assert!(matches!(
+      sandbox.read(&file_url),
+      Err(ResourceError {
+        reason: Failure::LocalFromNetwork,
         ..
       })
     ));

@@ -1,4 +1,4 @@
-//! Runs `takumi image --selector` and reads the size of the image it writes.
+//! Runs `takumi --selector` and reads the size of the image it writes.
 
 use std::{fs, process::Output};
 
@@ -76,7 +76,7 @@ fn the_first_match_in_document_order_wins_over_paint_order() {
 
   fs::write(dir.join("page.html"), html).unwrap();
 
-  let output = dir.takumi(&["image", "page.html", "-o", "out.png", "--selector", ".card"]);
+  let output = dir.takumi(&["page.html", "-o", "out.png", "--selector", ".card"]);
 
   assert!(
     output.status.success(),
@@ -96,7 +96,7 @@ fn an_undecorated_inline_match_is_named() {
   )
   .unwrap();
 
-  let output = dir.takumi(&["image", "page.html", "-o", "out.png", "--selector", "#name"]);
+  let output = dir.takumi(&["page.html", "-o", "out.png", "--selector", "#name"]);
   let message = String::from_utf8(output.stderr).unwrap();
 
   assert_eq!(output.status.code(), Some(1));
@@ -116,7 +116,7 @@ fn a_positioned_inline_element_keeps_its_own_size() {
   )
   .unwrap();
 
-  let output = dir.takumi(&["image", "page.html", "-o", "out.png", "--selector", "#name"]);
+  let output = dir.takumi(&["page.html", "-o", "out.png", "--selector", "#name"]);
 
   assert!(output.status.success(), "{output:?}");
 

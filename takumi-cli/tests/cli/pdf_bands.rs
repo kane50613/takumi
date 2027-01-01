@@ -1,4 +1,4 @@
-//! Renders `tests/fixtures/bands/page.html` through the `takumi pdf` binary with a header, a
+//! Renders `tests/fixtures/bands/page.html` through the `takumi` binary with a header, a
 //! footer, or both, and writes each PDF to `tests/fixtures-generated/`. The goldens pin which
 //! band the CLI draws in which margin.
 
@@ -23,7 +23,6 @@ fn render(golden: &str, bands: &[(&str, &str)]) {
   let mut command = Command::new(env!("CARGO_BIN_EXE_takumi"));
 
   command
-    .arg("pdf")
     .arg(fixture("page.html"))
     .arg("-o")
     .arg(&output)

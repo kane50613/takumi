@@ -54,7 +54,7 @@ pub fn image(name: &str, html: impl AsRef<[u8]>, arguments: &[&str]) -> (Output,
 
   fs::write(dir.join("page.html"), html).unwrap();
   (
-    dir.takumi(&[&["image", "page.html", "-o", "out.png"], arguments].concat()),
+    dir.takumi(&[&["page.html", "-o", "out.png"], arguments].concat()),
     dir,
   )
 }

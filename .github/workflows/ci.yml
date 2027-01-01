@@ -739,7 +739,7 @@ jobs:
         shell: bash
         run: |
           echo '<p>takumi</p>' > smoke.html
-          dist/takumi image smoke.html -o smoke.png --width 200 --height 100
+          dist/takumi smoke.html -o smoke.png --width 200 --height 100
           test -s smoke.png
 
       - name: Upload artifact

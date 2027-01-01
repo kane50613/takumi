@@ -1,10 +1,10 @@
 ---
 title: Render PDFs
-description: Set pages, margins, headers, and bookmarks with takumi pdf.
+description: Set pages, margins, headers, and bookmarks with takumi.
 ---
 
 ```sh
-takumi pdf invoice.html -o invoice.pdf
+takumi invoice.html -o invoice.pdf
 ```
 
 Long content flows onto more pages. Control breaks with [CSS](/docs/pdf/pagination).
@@ -12,7 +12,7 @@ Long content flows onto more pages. Control breaks with [CSS](/docs/pdf/paginati
 ## Page size and margins [#set-the-page-size-and-margins]
 
 ```sh
-takumi pdf report.html -o report.pdf --page "letter landscape" --margin "0.5in 0.75in"
+takumi report.html -o report.pdf --page "letter landscape" --margin "0.5in 0.75in"
 ```
 
 Both take CSS `size` and `margin` values. `--page` also takes A0 to A10 and B0 to B10. The default is A4 with a 1 cm margin. An `@page` rule in the document wins over both flags.
@@ -20,7 +20,7 @@ Both take CSS `size` and `margin` values. `--page` also takes A0 to A10 and B0 t
 ## Keep some pages
 
 ```sh
-takumi pdf book.html -o excerpt.pdf --pages 1-3,8
+takumi book.html -o excerpt.pdf --pages 1-3,8
 ```
 
 `5-` means page 5 to the end, and `--pages=-3` means the first three. Selecting no page is an error. Page numbers still count the whole document.
@@ -34,7 +34,7 @@ takumi pdf book.html -o excerpt.pdf --pages 1-3,8
 ```
 
 ```sh
-takumi pdf report.html -o report.pdf --footer footer.html
+takumi report.html -o report.pdf --footer footer.html
 ```
 
 `--header` works the same way. Both are as wide as the page, so pad them to line up with the text. Their CSS and the document's CSS apply to each other, so scope your selectors. The margin grows to fit, unless you set it with `--margin` or `@page`. Then make it tall enough, or the header covers your content.
@@ -63,7 +63,7 @@ Put `invoice.html` and `invoice.xml` in the working directory. This script write
 
 ```sh
 #!/bin/sh
-takumi pdf invoice.html -o invoice.pdf \
+takumi invoice.html -o invoice.pdf \
   --standard 3b \
   --creation-date "$(date -u +%Y-%m-%d)" \
   --attach "invoice.xml;mimeType=text/xml;description=Invoice 1042;relationship=alternative"
@@ -86,7 +86,7 @@ PDFs carry tags for screen readers. `--no-tagged` leaves them out.
 A render fails on a character no font draws. For text you do not control, draw a placeholder or leave the space blank:
 
 ```sh
-takumi pdf comment.html -o comment.pdf --uncovered-text placeholder
+takumi comment.html -o comment.pdf --uncovered-text placeholder
 ```
 
 See [Uncovered text](/docs/pdf/assets#uncovered-text) for the three values.
@@ -120,7 +120,7 @@ Use `--page A1 --margin 0` and set `body { margin: 0; height: 100vh }`.
 `takumi` reads HTML only, so convert first.
 
 ```sh
-pandoc notes.md | takumi pdf - -o notes.pdf --root . --outline
+pandoc notes.md | takumi - -o notes.pdf --root . --outline
 ```
 
 `--root .` lets relative images load.

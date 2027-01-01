@@ -14,12 +14,12 @@ const PAGE: &str = r#"<style>
 </style>
 <h1 style="widht: 1px" tw="flex bogus-utility">First</h1><img src="missing.png" width="10" height="10"><p>Second</p>"#;
 
-fn steps(name: &str, arguments: &[&str]) -> String {
+fn steps(name: &str, ext: &str, arguments: &[&str]) -> String {
   let dir = TempDir::new(&format!("log-{name}"));
 
   fs::write(dir.join("page.html"), PAGE).unwrap();
 
-  let out = format!("out.{}", arguments[0].replace("image", "png"));
+  let out = format!("out.{ext}");
   let output = dir.takumi(&[arguments, &["page.html", "-o", &out]].concat());
   let steps = String::from_utf8(output.stderr).unwrap();
 
@@ -38,7 +38,7 @@ fn stages(steps: &str) -> Vec<&str> {
 
 #[test]
 fn info_prints_a_line_per_stage() {
-  let steps = steps("info", &["image", "--log", "info"]);
+  let steps = steps("info", "png", &["--log", "info"]);
 
   assert_eq!(
     stages(&steps),
@@ -49,7 +49,7 @@ fn info_prints_a_line_per_stage() {
 
 #[test]
 fn debug_names_the_image_the_render_found_missing() {
-  let steps = steps("debug", &["image", "--log", "debug"]);
+  let steps = steps("debug", "png", &["--log", "debug"]);
 
   assert!(
     steps.lines().any(
@@ -64,7 +64,7 @@ fn debug_names_the_image_the_render_found_missing() {
 
 #[test]
 fn debug_names_the_css_the_parser_dropped() {
-  let steps = steps("style", &["image", "--log", "debug"]);
+  let steps = steps("style", "png", &["--log", "debug"]);
 
   for dropped in [
     "style: ignored the property `cursor`, which changes nothing in a render",
@@ -78,7 +78,7 @@ fn debug_names_the_css_the_parser_dropped() {
 
 #[test]
 fn debug_names_each_page_of_a_pdf() {
-  let steps = steps("pages", &["pdf", "--log", "debug"]);
+  let steps = steps("pages", "pdf", &["--log", "debug"]);
 
   assert!(steps.contains("layout: page 1 has a "), "{steps}");
   assert!(
@@ -95,7 +95,7 @@ fn debug_names_each_page_of_a_pdf() {
 
 #[test]
 fn nothing_is_timed_without_the_flag() {
-  let steps = steps("plain", &["image"]);
+  let steps = steps("plain", "png", &[]);
 
   assert!(stages(&steps).is_empty(), "{steps}");
   assert!(steps.contains("warning: "), "{steps}");
@@ -105,7 +105,7 @@ fn nothing_is_timed_without_the_flag() {
 fn info_names_standard_input_as_the_input() {
   let dir = TempDir::new("log-stdin");
   let mut child = Command::new(env!("CARGO_BIN_EXE_takumi"))
-    .args(["image", "-", "-o"])
+    .args(["-", "-o"])
     .arg(dir.join("out.png"))
     .args(["--log", "info"])
     .stdin(Stdio::piped())
@@ -145,7 +145,7 @@ fn a_missing_output_directory_is_named() {
 
   fs::write(dir.join("page.html"), "<p>One</p>").unwrap();
 
-  let output = dir.takumi(&["image", "page.html", "-o", "nowhere/out.png"]);
+  let output = dir.takumi(&["page.html", "-o", "nowhere/out.png"]);
   let message = String::from_utf8(output.stderr).unwrap();
 
   assert!(!output.status.success());
@@ -162,7 +162,7 @@ fn an_output_under_a_file_names_the_file() {
   fs::write(dir.join("page.html"), "<p>One</p>").unwrap();
   fs::write(dir.join("taken"), "").unwrap();
 
-  let output = dir.takumi(&["image", "page.html", "-o", "taken/out.png"]);
+  let output = dir.takumi(&["page.html", "-o", "taken/out.png"]);
   let message = String::from_utf8(output.stderr).unwrap();
 
   assert!(!output.status.success());

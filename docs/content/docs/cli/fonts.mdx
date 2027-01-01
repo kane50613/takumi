@@ -4,7 +4,7 @@ description: Load fonts into the takumi CLI.
 ---
 
 ```sh
-takumi image card.html -o card.png --font ~/fonts/Inter.woff2
+takumi card.html -o card.png --font ~/fonts/Inter.woff2
 ```
 
 Then use the name inside the file, such as `font-family: Inter`. Repeat `--font` for more. These files can live anywhere. They also fill in characters your other fonts lack, without any CSS.
@@ -39,7 +39,7 @@ A `<link>` to Google Fonts loads nothing, since there is no network. Download th
 Pass a color emoji font. Your CSS doesn't change.
 
 ```sh
-takumi image card.html -o card.png --font "/System/Library/Fonts/Apple Color Emoji.ttc"
+takumi card.html -o card.png --font "/System/Library/Fonts/Apple Color Emoji.ttc"
 ```
 
 Elsewhere, use a bitmap font such as `NotoColorEmoji.ttf`, or a COLRv0 font such as Twemoji Mozilla.
@@ -52,7 +52,7 @@ Elsewhere, use a bitmap font such as `NotoColorEmoji.ttf`, or a COLRv0 font such
 ## Check what loads
 
 ```sh
-takumi image card.html --list-resources
+takumi card.html --list-resources
 ```
 
 ```text

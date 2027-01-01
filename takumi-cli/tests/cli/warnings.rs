@@ -154,7 +154,7 @@ fn deny_warnings_writes_no_resource_listing() {
   )
   .unwrap();
 
-  let output = dir.takumi(&["image", "--list-resources", "--deny-warnings", "page.html"]);
+  let output = dir.takumi(&["--list-resources", "--deny-warnings", "page.html"]);
 
   assert_eq!(output.status.code(), Some(1));
   assert!(output.stdout.is_empty(), "{:?}", output.stdout);
@@ -171,7 +171,6 @@ fn a_page_size_raises_no_warning() {
   .unwrap();
 
   let output = dir.takumi(&[
-    "pdf",
     "page.html",
     "-o",
     "out.pdf",
@@ -232,4 +231,62 @@ fn an_image_it_cannot_read_warns_once() {
   assert!(output.status.success(), "{messages}");
   assert_eq!(messages.lines().count(), 2, "{messages}");
   assert!(!messages.contains("left out the image"), "{messages}");
+}
+
+#[test]
+fn outside_root_resources_warn_and_continue() {
+  let dir = TempDir::new("outside-root-warn");
+  let site = dir.join("site");
+  fs::create_dir_all(&site).unwrap();
+  fs::write(dir.join("outside.css"), "body { color: red }").unwrap();
+  fs::write(
+    site.join("page.html"),
+    r#"<link rel="stylesheet" href="../outside.css"><img src="/static/a.svg"><img src="/a.svg"><p>Ok</p>"#,
+  )
+  .unwrap();
+
+  let output = dir.takumi(&["site/page.html", "-o", "out.png"]);
+  let stderr = String::from_utf8_lossy(&output.stderr);
+  assert!(output.status.success(), "{stderr}");
+  assert!(dir.join("out.png").exists());
+  assert!(stderr.contains("warning:"), "{stderr}");
+  assert!(
+    stderr.contains("outside the readable directories"),
+    "{stderr}"
+  );
+  assert!(stderr.contains("leading `/`"), "{stderr}");
+
+  let denied = dir.takumi(&["site/page.html", "-o", "denied.png", "--deny-warnings"]);
+  assert_eq!(denied.status.code(), Some(1));
+  assert!(!dir.join("denied.png").exists());
+}
+
+#[test]
+fn stdin_sibling_image_warns_and_names_root_dot() {
+  use std::io::Write;
+  use std::process::{Command, Stdio};
+
+  let dir = TempDir::new("stdin-root-dot");
+  fs::write(dir.join("logo.png"), b"").unwrap();
+
+  let mut child = Command::new(env!("CARGO_BIN_EXE_takumi"))
+    .current_dir(dir.join("."))
+    .args(["-", "-o", "out.png"])
+    .stdin(Stdio::piped())
+    .stderr(Stdio::piped())
+    .spawn()
+    .expect("runs takumi");
+
+  child
+    .stdin
+    .take()
+    .unwrap()
+    .write_all(br#"<img src="logo.png"><p>Hello</p>"#)
+    .unwrap();
+  let output = child.wait_with_output().unwrap();
+  let stderr = String::from_utf8_lossy(&output.stderr);
+
+  assert!(output.status.success(), "{stderr}");
+  assert!(dir.join("out.png").exists());
+  assert!(stderr.contains("`--root .`"), "{stderr}");
 }

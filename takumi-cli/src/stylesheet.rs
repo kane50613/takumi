@@ -110,8 +110,8 @@ impl<'s> StyleSheetLoader<'s> {
       return Ok(Some(String::new()));
     }
 
-    let bytes = match self.sandbox.read(url) {
-      Ok(bytes) => bytes,
+    let loaded = match self.sandbox.read_with_charset(url) {
+      Ok(loaded) => loaded,
       Err(error) if self.strict && error.fails_render() => return Err(error),
       Err(error) => {
         self.skip(error);
@@ -119,12 +119,16 @@ impl<'s> StyleSheetLoader<'s> {
       }
     };
 
-    self.report.loaded.push(url.clone());
-    let encoding = stylesheet_encoding::<EncodingRs>(&bytes, None, Some(environment));
-    let (text, _, _) = encoding.decode(&bytes);
+    self.report.loaded.push(loaded.final_url.clone());
+    let encoding = stylesheet_encoding::<EncodingRs>(
+      &loaded.bytes,
+      loaded.charset.as_deref().map(str::as_bytes),
+      Some(environment),
+    );
+    let (text, _, _) = encoding.decode(&loaded.bytes);
 
     importing.push(self.report.loaded.len() - 1);
-    let css = self.rewrite_nested(&text, url, encoding, importing);
+    let css = self.rewrite_nested(&text, &loaded.final_url, encoding, importing);
     importing.pop();
 
     css.map(Some)
@@ -665,19 +669,26 @@ mod tests {
   }
 
   #[test]
-  fn an_import_outside_the_roots_fails_the_load() {
+  fn an_import_outside_the_roots_warns_and_is_skipped() {
     let root = temp_dir("denied");
     let mut sandbox = Sandbox::new([root.join("css")]).unwrap();
     let base = directory_url(&root.join("css")).unwrap();
 
     fs::write(root.join("secret.css"), "s{}").unwrap();
 
+    let mut loader = StyleSheetLoader::new(&mut sandbox);
+    let css = loader
+      .rewrite(r#"@import "../secret.css";"#, &base)
+      .unwrap();
+    let report = loader.into_report();
+
+    assert!(!css.contains("s{}"));
     assert!(matches!(
-      StyleSheetLoader::new(&mut sandbox).rewrite(r#"@import "../secret.css";"#, &base),
-      Err(ResourceError {
+      report.skipped.as_slice(),
+      [ResourceError {
         reason: Failure::Denied { .. },
         ..
-      })
+      }]
     ));
   }
 }

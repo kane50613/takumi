@@ -5,7 +5,7 @@ index: true
 ---
 
 ```npm
-npx @takumi-rs/cli@latest image card.html -o card.png --width 1200 --height 630
+npx @takumi-rs/cli@latest card.html -o card.png --width 1200 --height 630
 ```
 
 This renders a file like this one. To keep `takumi` around, [install it](/docs/cli/install).
@@ -32,7 +32,7 @@ This renders a file like this one. To keep `takumi` around, [install it](/docs/c
 ## Render a PDF [#render-your-first-pdf]
 
 ```sh
-takumi pdf card.html -o card.pdf
+takumi card.html -o card.pdf
 ```
 
 Pages are A4 by default, and long documents flow onto more pages.
@@ -41,7 +41,7 @@ Pages are A4 by default, and long documents flow onto more pages.
 
 Relative URLs resolve like in a browser. Two things differ:
 
-- `takumi` never loads `http` or `https` URLs.
+- An `http://` or `https://` input URL draws the HTML the server sends, without running scripts, and fetches its own stylesheets, images, and fonts. Local files keep the network closed unless you pass `--allow-net`.
 - It reads only the HTML file's directory, unless you [allow more](/docs/cli/file-access). Keep an untrusted HTML file in a directory of its own.
 
 For CSS support, see [Styles](/docs/styles).
