@@ -9,6 +9,7 @@ use crate::{
 };
 use smallvec::SmallVec;
 use takumi_core::{
+  Cache,
   geometry::{Placement, Point, Rect, Size},
   layout::background_image_geometry::{BackgroundLayer, ImageTiling},
   painter::BoxBackground,
@@ -298,6 +299,7 @@ pub(crate) enum BackgroundTile {
     width: u32,
     height: u32,
     algo: ImageScalingAlgorithm,
+    cache: Cache,
     /// What cc decodes `source` to for a draw at the tile's size. Approximate: the tile decodes
     /// the whole image at its own scale and draws under the box's transform afterwards, where
     /// Blink decodes at the device scale, and only the visible subset of a single tile.
@@ -354,6 +356,7 @@ impl BackgroundTile {
       width,
       height,
       algo,
+      cache,
       decoded,
     } = self
     else {
@@ -361,7 +364,7 @@ impl BackgroundTile {
     };
     let image = PixmapRef::try_from(source.as_ref()).ok()?;
     let decoded = decoded.get_or_init(|| {
-      DecodedImage::new(
+      DecodedImage::decode(
         image,
         image.bounds(),
         Affine::scale(
@@ -369,6 +372,7 @@ impl BackgroundTile {
           *height as f32 / image.height() as f32,
         ),
         *algo,
+        Some((cache, source)),
       )
     });
 
@@ -443,6 +447,7 @@ fn render_tile(
             width: tile_w,
             height: tile_h,
             algo: context.style.misc_inherited_data.image_rendering,
+            cache: context.resources.cache().clone(),
             decoded: OnceLock::new(),
           }),
           RenderedImage::Rasterized(..) => None,
@@ -607,7 +612,7 @@ fn rasterize_pattern<const ROWS: bool>(
   let decoded = match &content {
     BackgroundTile::SampledBitmap { source, algo, .. } => {
       PixmapRef::try_from(source.as_ref()).ok().map(|image| {
-        let decoded = DecodedImage::new(
+        let decoded = DecodedImage::decode(
           image,
           image.bounds(),
           Affine::scale(
@@ -615,6 +620,7 @@ fn rasterize_pattern<const ROWS: bool>(
             tiling.tile.height / image.height() as f32,
           ),
           *algo,
+          Some((context.resources.cache(), source)),
         );
 
         (image, decoded, *algo)

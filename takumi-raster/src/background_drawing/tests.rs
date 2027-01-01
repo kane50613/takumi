@@ -178,6 +178,44 @@ fn one_to_one_background_copies_the_source_for_every_algorithm() {
   assert_eq!(pixelated, expected);
 }
 
+/// A tile on whole pixels and one off them both draw the kept scaled photo the second time.
+#[test]
+fn a_minified_background_is_scaled_once() {
+  let (_, source) = opaque_source(101, 61);
+  let fonts = Fonts::default();
+
+  for size in ["40px 20px", "40.5px 20px"] {
+    let cache = Cache::default();
+    let draw = || {
+      let node = Node::container([]).with_style(
+        Style::default()
+          .with(StyleDeclaration::width(Percentage(100.0)))
+          .with(StyleDeclaration::height(Percentage(100.0)))
+          .with(StyleDeclaration::background_image(Some(
+            BackgroundImages::from_css_str(&format!("url({BITMAP_URL})")).expect("background url"),
+          )))
+          .with(StyleDeclaration::background_size(
+            BackgroundSizes::from_css_str(size).expect("background size"),
+          )),
+      );
+      let options = RenderOptions::builder()
+        .fonts(&fonts)
+        .viewport(Viewport::new((40, 20)))
+        .node(node)
+        .images(HashMap::from([(Arc::from(BITMAP_URL), source.clone())]))
+        .cache(cache.clone())
+        .build();
+
+      render(options).expect("render background").into_raw()
+    };
+    let first = draw();
+    let hits = cache.stats().images.hits;
+
+    assert_eq!(draw(), first);
+    assert!(cache.stats().images.hits > hits, "{size}");
+  }
+}
+
 /// The pixels of a `viewport` box with `css` as its background image.
 fn render_gradient(css: &str, viewport: (u32, u32)) -> Vec<[u8; 4]> {
   let fonts = Fonts::default();

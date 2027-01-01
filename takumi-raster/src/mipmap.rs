@@ -30,8 +30,8 @@ pub(crate) enum DecodedImage {
   Original,
   /// The drawn subset of the image scaled to a mip level.
   MipLevel {
-    pixmap: Pixmap,
-    /// Maps the image's pixels onto `pixmap`'s.
+    pixels: Arc<ImageBuffer>,
+    /// Maps the image's pixels onto `pixels`.
     image_to_level: Affine,
   },
   /// Nothing, for a draw that rounds to no pixels, as cc's software cache skips it. cc's GPU
@@ -69,15 +69,24 @@ impl DecodedImage {
       return Self::Original;
     }
 
-    let pixmap = scale_pixels(image, subset, size, cache);
+    let scale = || scale_pixels(image, subset, size).map(Arc::new);
+    let pixels = match cache.filter(|(_, source)| !source.is_one_off()) {
+      Some((cache, source)) => {
+        let origin = (subset.left as u32, subset.top as u32);
+        let drawn = (subset.width(), subset.height());
+
+        cache.encoded_image(source, ((origin, drawn), (size.width, size.height)), scale)
+      }
+      None => scale(),
+    };
     // A level whose byte length overflows, or a subset that comes out empty, leaves the image to
     // draw itself.
-    let Some(pixmap) = pixmap else {
+    let Some(pixels) = pixels else {
       return Self::Original;
     };
 
     Self::MipLevel {
-      pixmap,
+      pixels,
       image_to_level: Affine::scale(
         size.width as f32 / source.width as f32,
         size.height as f32 / source.height as f32,
@@ -89,7 +98,7 @@ impl DecodedImage {
   pub(crate) fn pixmap<'a>(&'a self, image: PixmapRef<'a>) -> Option<PixmapRef<'a>> {
     match self {
       Self::Original => Some(image),
-      Self::MipLevel { pixmap, .. } => Some(pixmap.as_ref()),
+      Self::MipLevel { pixels, .. } => PixmapRef::try_from(pixels.as_ref()).ok(),
       Self::Empty => None,
     }
   }
@@ -176,12 +185,7 @@ fn decode_size(source: Size<u32>, level: u32) -> Size<u32> {
 /// `SkPixmap::scalePixels` of `image` into `size` under `SkSamplingOptions(SkFilterMode::kLinear,
 /// SkMipmapMode::kNearest)`: each pixel sampled with `bilerp_clamp_8888` from the level of
 /// `image`'s mipmap that `SkMipmapAccessor` picks.
-fn scale_pixels(
-  image: PixmapRef<'_>,
-  subset: IntRect,
-  size: Size<u32>,
-  cache: Option<(&Cache, &ImageBuffer)>,
-) -> Option<Pixmap> {
+fn scale_pixels(image: PixmapRef<'_>, subset: IntRect, size: Size<u32>) -> Option<ImageBuffer> {
   let source = subset.size();
   // The inverse of `SkMatrix::RectToRect` from the image onto `size`, which `SkMipmapAccessor`
   // takes the scale back out of.
@@ -192,8 +196,8 @@ fn scale_pixels(
   let upper = if level == 0 && subset == image.bounds() {
     image
   } else {
-    pixels = mipmap_level_pixels(image, subset, level, cache)?;
-    PixmapRef::try_from(pixels.as_ref()).ok()?
+    pixels = mipmap_level_pixels(image, subset, level)?;
+    PixmapRef::try_from(&pixels).ok()?
   };
   // `fUpperInv` concatenated after the shader's inverse matrix.
   let to_upper_x = upper.width() as f32 / source.width as f32 * inverse_x;
@@ -218,7 +222,7 @@ fn scale_pixels(
     columns.fill(axis, row);
   }
 
-  Some(scaled)
+  ImageBuffer::from_premultiplied_rgba(scaled.take(), size.width, size.height)
 }
 
 /// The level of the mipmap of an image of `size` that `SkMipmapAccessor` samples for a draw under
@@ -236,33 +240,18 @@ pub(crate) fn glyph_level(size: Size<u32>, image_to_device: Affine) -> u32 {
 }
 
 /// Feed the cropped rows directly into the mipmap without copying the crop.
-fn mipmap_level_pixels(
-  image: PixmapRef<'_>,
-  subset: IntRect,
-  level: u32,
-  cache: Option<(&Cache, &ImageBuffer)>,
-) -> Option<Arc<ImageBuffer>> {
-  let build = || {
-    let mut mip = MipLevel::new(subset.size(), level);
-    for row in image
-      .pixels()
-      .chunks_exact(image.width() as usize)
-      .skip(subset.top as usize)
-      .take(subset.height() as usize)
-    {
-      mip.push_row(&row[subset.left as usize..subset.right as usize]);
-    }
-    mip.finish().map(Arc::new)
-  };
-  // A crop at full size costs one copy to make and its whole size to keep.
-  let Some((cache, source)) = cache.filter(|(_, source)| level > 0 && !source.is_one_off()) else {
-    return build();
-  };
-  let crop = (
-    (subset.left as u32, subset.top as u32),
-    (subset.width(), subset.height()),
-  );
-  cache.encoded_image(source, (crop, level), build)
+fn mipmap_level_pixels(image: PixmapRef<'_>, subset: IntRect, level: u32) -> Option<ImageBuffer> {
+  let mut mip = MipLevel::new(subset.size(), level);
+
+  for row in image
+    .pixels()
+    .chunks_exact(image.width() as usize)
+    .skip(subset.top as usize)
+    .take(subset.height() as usize)
+  {
+    mip.push_row(&row[subset.left as usize..subset.right as usize]);
+  }
+  mip.finish()
 }
 
 #[cfg(test)]
@@ -277,26 +266,31 @@ mod tests {
   }
 
   #[test]
-  fn cached_levels_distinguish_the_crop_and_scale() {
+  fn cached_scales_distinguish_the_crop_and_size() {
     let pixels = (0..32).flat_map(|x| [x, 0, 0, 255]).collect();
     let source = ImageBuffer::from_premultiplied_rgba(pixels, 8, 4).unwrap();
     let image = PixmapRef::try_from(&source).unwrap();
     let cache = Cache::default();
-    let sample = |x, scale| {
+    let sample_crop = |x, height, scale| {
       let decoded = DecodedImage::decode(
         image,
-        IntRect::from_size(x, 0, 4, 4),
+        IntRect::from_size(x, 0, 4, height),
         Affine::scale(scale, scale),
         ImageScalingAlgorithm::Auto,
         Some((&cache, &source)),
       );
       decoded.pixmap(image).unwrap().pixels()[0]
     };
+    let sample = |x, scale| sample_crop(x, 4, scale);
     assert_eq!(sample(0, 0.5), [4, 0, 0, 255]);
     assert_eq!(sample(0, 0.5), [4, 0, 0, 255]);
     assert_eq!(sample(4, 0.5), [8, 0, 0, 255]);
     assert_eq!(sample(0, 0.25), [13, 0, 0, 255]);
     assert_eq!(cache.stats().images.hits, 1);
+
+    let odd = sample_crop(0, 3, 0.5);
+    assert_eq!(sample_crop(0, 3, 0.5), odd);
+    assert_eq!(cache.stats().images.hits, 2);
   }
 
   /// cc rounds a level's size up, so a 101 px image has a 51 px first level.
