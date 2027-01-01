@@ -31,7 +31,7 @@ await Bun.write("og.png", png);
 
 ## Migrate from `next/og`
 
-Swap the import. [`ImageResponse`](/docs/reference/image-response) has the same API, including `emoji`.
+Install `takumi-js` and swap the import. [`ImageResponse`](/docs/reference/image-response) takes your JSX, size, fonts, and `emoji` option.
 
 ```tsx
 import { ImageResponse } from "next/og"; // [!code --]
