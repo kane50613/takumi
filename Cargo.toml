@@ -249,21 +249,22 @@ opt-level = "z"
 # workspace has to build and pass its tests without this section too.
 #
 # skrifa's hinting interpreter and autohinter are dead code for us, since every draw is unhinted, but
-# survive dead-code elimination through runtime branches. The fork gates them behind `hinting`, and
-# HarfBuzz's way of drawing behind `harfbuzz_path_style`. read-fonts measures glyphs from bitmap,
-# `COLR` and `VARC` tables only with `layered_extents`. Without it a mark that the font does not
-# position itself is placed by the outlines.
+# survive dead-code elimination through runtime branches. The fork gates them behind `hinting`,
+# and HarfBuzz's way of drawing behind `harfbuzz_path_style`.
+# read-fonts loads CFF fonts outside an SFNT container only with `standalone_cff`, and measures glyphs
+# from bitmap, `COLR` and `VARC` tables only with `layered_extents`. Without the latter a mark that the
+# font does not position itself is placed by the outlines.
 [patch.crates-io.skrifa]
 git = "https://github.com/kane50613/fontations"
-rev = "d493ee3fdfbe7704892c65c8452f826cc57fd44d"
+rev = "613c7ec9fa2c83bf392c3ca50c2c59ab0fef37d4"
 
 [patch.crates-io.read-fonts]
 git = "https://github.com/kane50613/fontations"
-rev = "d493ee3fdfbe7704892c65c8452f826cc57fd44d"
+rev = "613c7ec9fa2c83bf392c3ca50c2c59ab0fef37d4"
 
 [patch.crates-io.font-types]
 git = "https://github.com/kane50613/fontations"
-rev = "d493ee3fdfbe7704892c65c8452f826cc57fd44d"
+rev = "613c7ec9fa2c83bf392c3ca50c2c59ab0fef37d4"
 
 # The fork gates the AAT tables (`morx`, `mort`, `kerx`, `ankr`, `trak`) behind `aat`, synthesized
 # legacy Arabic lookups behind `arabic_fallback`, the formats with 24-bit glyph IDs behind
@@ -271,4 +272,4 @@ rev = "d493ee3fdfbe7704892c65c8452f826cc57fd44d"
 # `builtin_properties`, all off in takumi. The tables it keeps are unpacked on first use.
 [patch.crates-io.harfrust]
 git = "https://github.com/kane50613/harfrust"
-rev = "83979c4868ff8de0057b4de182b8c0ff2ef396c6"
+rev = "93ca9fe4acd226925ee26e83c65ca0994b094be7"
