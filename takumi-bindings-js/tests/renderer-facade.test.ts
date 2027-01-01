@@ -1010,7 +1010,7 @@ describe("the warnings of a prepare", () => {
 
   test("finds missing characters in the images it downloaded", async () => {
     const { fonts } = fontBackend();
-    const fetch = mock(async () => new Response("<svg/>"));
+    const fetch = mock(async () => new Response("<svg><text>中</text></svg>"));
     // Text inside an SVG image is read only once the image is in the request.
     const reads = mock(({ images = [] }: { images?: unknown[] }) => ({
       ...missing(images.length > 0 ? ["中"] : []),
@@ -1026,7 +1026,9 @@ describe("the warnings of a prepare", () => {
   test("loads the @font-face files that text in a downloaded image names", async () => {
     const { fonts } = fontBackend();
     const face = "https://fonts.test/svg-face.woff2";
-    const fetch = mock(async (_input: string | URL | Request) => new Response("<svg/>"));
+    const fetch = mock(
+      async (_input: string | URL | Request) => new Response("<svg><text>a</text></svg>"),
+    );
     const reads = mock(({ images = [] }: { images?: unknown[] }) => ({
       ...missing([]),
       images: ["https://images.test/text.svg"],
@@ -1036,6 +1038,47 @@ describe("the warnings of a prepare", () => {
     await prepareSource(fonts, textNode("a"), {}, { images: { fetch } }, reads);
 
     expect(fetch.mock.calls.map(([input]) => String(input))).toContain(face);
+  });
+
+  test("reads again for an SVG with a prefixed text element", async () => {
+    const { fonts } = fontBackend();
+    const fetch = mock(async () => new Response("<svg><my-svg:text>中</my-svg:text></svg>"));
+    const reads = mock(({ images = [] }: { images?: unknown[] }) => ({
+      ...missing(images.length > 0 ? ["中"] : []),
+      images: ["https://images.test/prefixed.svg"],
+    }));
+
+    await prepareSource(fonts, textNode("a"), {}, { images: { fetch } }, reads);
+
+    expect(reads).toHaveBeenCalledTimes(2);
+  });
+
+  test("reads again for an SVG with an XML entity declaration", async () => {
+    const { fonts } = fontBackend();
+    const fetch = mock(
+      async () => new Response('<!DOCTYPE svg [<!ENTITY t "<text>中</text>">]><svg>&t;</svg>'),
+    );
+    const reads = mock(({ images = [] }: { images?: unknown[] }) => ({
+      ...missing(images.length > 0 ? ["中"] : []),
+      images: ["https://images.test/entity.svg"],
+    }));
+
+    await prepareSource(fonts, textNode("a"), {}, { images: { fetch } }, reads);
+
+    expect(reads).toHaveBeenCalledTimes(2);
+  });
+
+  test("reads the source once when a downloaded SVG has no text", async () => {
+    const { fonts } = fontBackend();
+    const fetch = mock(async () => new Response('<svg><path d="M0 0h10v10z"/></svg>'));
+    const reads = mock((_request: { images?: unknown[] }) => ({
+      ...missing([]),
+      images: ["https://images.test/logo.svg"],
+    }));
+
+    await prepareSource(fonts, textNode("a"), {}, { images: { fetch } }, reads);
+
+    expect(reads).toHaveBeenCalledTimes(1);
   });
 
   test("reads the source once when its images are bitmaps", async () => {

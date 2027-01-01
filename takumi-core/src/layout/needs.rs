@@ -349,6 +349,7 @@ impl NeedsCollector {
   }
 
   /// Adds the text an SVG image's `text` elements draw.
+  #[cfg_attr(target_arch = "wasm32", inline(never))]
   fn add_svg_text(&mut self, image: Option<ImageSource>, context: &BoxStyle) {
     #[cfg(feature = "svg")]
     if let Some(ImageSource::Svg(svg)) = image {

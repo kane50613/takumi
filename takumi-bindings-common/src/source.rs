@@ -52,32 +52,52 @@ pub fn read_source(
   output: &Warnings,
 ) -> Result<ParsedSource, Error> {
   if let Some(html) = source.as_string() {
-    return sources
-      .texts
-      .parse(SourceKind::Html, html, pass, output, |html, warnings| {
-        let parsed = parse_html(html, FromHtmlOptions::default(), warnings).map_err(error)?;
-
-        Ok((parsed.node, parsed.css))
-      });
+    return read_html_source(html, sources, pass, output);
   }
 
   if let Some(json) = Reflect::get(&source, &JsValue::from_str("json"))
     .ok()
     .and_then(|json| json.as_string())
   {
-    return sources
-      .texts
-      .parse(SourceKind::Json, json, pass, output, |json, warnings| {
-        let tree = JSON::parse(json).map_err(JsCast::unchecked_into::<Error>)?;
-
-        Ok((
-          Node::deserialize_with_warnings(Deserializer::from(tree), warnings).map_err(error)?,
-          Vec::new(),
-        ))
-      });
+    return read_json_source(json, sources, pass, output);
   }
 
   sources.read_tree(source, output)
+}
+
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn read_html_source(
+  html: String,
+  sources: &JsSourceCache,
+  pass: Pass,
+  output: &Warnings,
+) -> Result<ParsedSource, Error> {
+  sources
+    .texts
+    .parse(SourceKind::Html, html, pass, output, |html, warnings| {
+      let parsed = parse_html(html, FromHtmlOptions::default(), warnings).map_err(error)?;
+
+      Ok((parsed.node, parsed.css))
+    })
+}
+
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn read_json_source(
+  json: String,
+  sources: &JsSourceCache,
+  pass: Pass,
+  output: &Warnings,
+) -> Result<ParsedSource, Error> {
+  sources
+    .texts
+    .parse(SourceKind::Json, json, pass, output, |json, warnings| {
+      let tree = JSON::parse(json).map_err(JsCast::unchecked_into::<Error>)?;
+
+      Ok((
+        Node::deserialize_with_warnings(Deserializer::from(tree), warnings).map_err(error)?,
+        Vec::new(),
+      ))
+    })
 }
 
 fn error(message: impl ToString) -> Error {
