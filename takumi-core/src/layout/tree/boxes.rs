@@ -11,7 +11,6 @@ use std::{
 use crate::layout::node::HtmlTag;
 use crate::{
   context::BoxStyle,
-  font_style::SizedFontStyle,
   geometry::Rect,
   layout::{
     floats_utils::Float as LayoutFloat,
@@ -409,9 +408,7 @@ impl<'r> BoxRef<'r> {
 
   /// Whether it has inline content of its own to lay out.
   pub(crate) fn has_own_inline_content(self) -> bool {
-    let font_style = SizedFontStyle::from_style(&self.context.style, &self.context);
-
-    OwnContent::of(self).has_inline_content(&font_style)
+    OwnContent::of(self).has_inline_content_for_size(self.context.font_size())
   }
 }
 

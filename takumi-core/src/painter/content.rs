@@ -130,8 +130,8 @@ impl<'n> OwnContent<'n> {
     SizedFontStyle::from_style(&context.style, context)
   }
 
-  /// Whether the inline content lays anything out in the node's own `font_style`.
-  pub(crate) fn has_inline_content(&self, font_style: &SizedFontStyle) -> bool {
+  /// Whether the inline content lays anything out at `font_size`.
+  pub(crate) fn has_inline_content_for_size(&self, font_size: f32) -> bool {
     let node = match *self {
       Self::Inline(node, _) => node,
       Self::InlineLayer(..) => return true,
@@ -141,8 +141,26 @@ impl<'n> OwnContent<'n> {
     node.should_create_inline_layout()
       || matches!(
         node.node.as_ref().map(|input| &input.kind),
-        Some(NodeKind::Text(_)) if font_style.font_size != 0.0
+        Some(NodeKind::Text(_)) if font_size != 0.0
       )
+  }
+
+  /// Whether the inline content lays anything out in the node's own `font_style`.
+  pub(crate) fn has_inline_content(&self, font_style: &SizedFontStyle) -> bool {
+    self.has_inline_content_for_size(font_style.font_size)
+  }
+
+  /// The committed lines this box or inline layer paints at `font_size`.
+  #[cfg(feature = "fragmentation")]
+  pub(crate) fn fragment_items_for_size(&self, font_size: f32) -> Option<&'n FragmentItems> {
+    match *self {
+      Self::Inline(_, items) | Self::InlineLayer(_, _, items)
+        if self.has_inline_content_for_size(font_size) =>
+      {
+        items
+      }
+      _ => None,
+    }
   }
 
   /// The committed lines this box or inline layer paints.

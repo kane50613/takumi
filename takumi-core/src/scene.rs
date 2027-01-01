@@ -33,7 +33,7 @@ use crate::{
 pub use bounds::SceneBounds;
 pub(crate) use bounds::text_ink_reach;
 #[cfg(feature = "fragmentation")]
-pub(crate) use bounds::{box_ink_reach, has_inline_paint_content, text_shadow_reach};
+pub(crate) use bounds::{box_ink_reach, has_inline_paint_content};
 use bounds::{
   compute_node_paint_bounds, filter_bounds, inline_outlines, merge_bounds, set_effect_bounds,
 };
@@ -172,8 +172,7 @@ impl NodePaint {
     }
     if self.inline_layer.is_some() || node.should_create_inline_layout() {
       let content = OwnContent::of_paint(scene, node, self);
-      let font_style = content.font_style(&node.context);
-      if let Some(items) = content.fragment_items(&font_style) {
+      if let Some(items) = content.fragment_items_for_size(node.context.font_size()) {
         for (id, origin, size, line) in items.named_rects(&content) {
           visit(id, origin, size, Some((line, layout.size.width)));
         }

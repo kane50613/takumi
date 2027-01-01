@@ -30,6 +30,9 @@ impl Node {
   /// Pushes the attributes of a table, row group, row, column, or cell into its presentation
   /// attributes' style.
   pub(super) fn push_table_presentation(&self, presentation: &mut Option<Box<Style>>) {
+    if self.metadata.attributes.is_none() {
+      return;
+    }
     let Some(tag) = self.html_tag() else {
       return;
     };
@@ -136,6 +139,7 @@ impl Node {
   /// Blink's `AdditionalCellStyle`: what a `<table>`'s `cellpadding` and `border` give each of its
   /// cells.
   pub(crate) fn table_cell_style(&self) -> Option<Rc<Style>> {
+    self.metadata.attributes.as_ref()?;
     let mut style = Style::default();
     let mut push = |declaration| style.push(declaration, false);
 
