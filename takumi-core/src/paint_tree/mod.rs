@@ -3,30 +3,36 @@
 
 mod document;
 mod fonts;
-mod outlines;
 mod paints;
 mod record;
 mod runs;
 mod walk;
 
-use crate::resources::font::FontBlob;
+use std::sync::Arc;
+
+use rustc_hash::FxHashMap;
 
 pub use self::document::*;
-use self::outlines::Outlines;
 use crate::{
   RenderOptions,
   error::Result,
-  geometry::Size,
+  geometry::{Point, Size},
   layout::{needs::RenderNeeds, omissions},
+  path_data::path_data,
+  resources::{font::FontBlob, glyph::ResolvedGlyph},
   scene::Scene,
+  style::Affine,
 };
+
+/// Every glyph of one run, by its index in the run, with `None` where the run's colour does not fill it.
+type RunOutline = Box<[Option<(Arc<ResolvedGlyph>, Point<f32>)>]>;
 
 /// A painted document, the font files its runs use, and its runs' glyph outlines.
 pub struct PaintTree {
   /// The document.
   pub document: PaintDocument,
   fonts: Vec<FontBlob>,
-  outlines: Outlines,
+  outlines: FxHashMap<usize, Box<[RunOutline]>>,
 }
 
 impl PaintTree {
@@ -37,7 +43,24 @@ impl PaintTree {
 
   /// Each glyph outline of run `run` as SVG path data, `None` for one the run's colour does not fill.
   pub fn run_outlines(&self, node: usize, run: usize) -> Option<Vec<Option<String>>> {
-    self.outlines.path_data(node, run)
+    Some(
+      self
+        .outlines
+        .get(&node)?
+        .get(run)?
+        .iter()
+        .map(|glyph| {
+          let (glyph, offset) = glyph.as_ref()?;
+          match glyph.as_ref() {
+            ResolvedGlyph::Outline(outline) => Some(path_data(
+              outline.paths(),
+              Affine::translation(offset.x, offset.y),
+            )),
+            ResolvedGlyph::Bitmap(_) => None,
+          }
+        })
+        .collect(),
+    )
   }
 }
 
