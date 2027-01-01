@@ -53,7 +53,7 @@ impl FontContainer {
     text: &str,
     color: Color,
     reversed: bool,
-  ) -> SmallVec<[Mapped<'a>; 16]> {
+  ) -> SmallVec<[Mapped<'a>; 64]> {
     let mut mapped = SmallVec::new();
     if !reversed {
       for (i, g) in glyphs.iter().enumerate() {

@@ -43,10 +43,7 @@ use crate::{
     list_marker::SymbolMarker,
     tree::{BoxId, BoxRef},
   },
-  resources::{
-    font::FontError,
-    glyph::{GlyphTable, ResolvedGlyph},
-  },
+  resources::glyph::{GlyphTable, ResolvedGlyph},
 };
 
 /// The laid-out content of an inline formatting context.
@@ -480,19 +477,17 @@ impl FragmentItems {
     })
   }
 
-  /// Fails when a run `layer` paints has a font that cannot be read.
-  pub(crate) fn validate_fonts(
-    &self,
-    block: BoxRef<'_>,
+  /// The single run of `block` that `layer` paints, when it paints exactly one.
+  pub(crate) fn single_run<'a>(
+    &'a self,
+    block: BoxRef<'a>,
     layer: Option<BoxId>,
-  ) -> Result<(), FontError> {
-    for &index in self.runs_of_layer(block, layer) {
-      let item = &self.text_items[index];
-
-      FontRef::from_index(item.font_data(), item.font_index)
-        .map_err(|_| FontError::InvalidFontIndex)?;
+    paint_offset: Point<f32>,
+  ) -> Option<TextFragment<'a>> {
+    match self.runs_of_layer(block, layer) {
+      [index] => Some(self.run(*index, block, paint_offset)),
+      _ => None,
     }
-    Ok(())
   }
 
   /// Every run of `block`, whose content these are.

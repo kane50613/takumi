@@ -22,7 +22,7 @@ use takumi_core::{
 
 use crate::{
   emitter::Emitter,
-  glyph::{GlyphRun, background_stroke, push_oblique, readable, run_glyphs, synthetic_stroke},
+  glyph::{GlyphRun, background_stroke, push_oblique, readable, run_glyphs_into, synthetic_stroke},
   options::PT_PER_PX,
   paint::{draw_stream, fill_from_rgba, normalized, pdf_path, shape_path},
   shadow::Band,
@@ -145,7 +145,8 @@ impl<'x> Emitter<'x> {
     let text = if extract_text { run.text() } else { "" };
     #[cfg(feature = "images")]
     check_pictures(&font, run);
-    let glyphs = run_glyphs(run, &font, text, &mut self.document.uncovered);
+    let mut glyphs = take(&mut self.document.glyph_buf);
+    run_glyphs_into(run, &font, text, &mut self.document.uncovered, &mut glyphs);
 
     Some(GlyphRun {
       font,
@@ -541,6 +542,7 @@ impl PdfDevice<'_, '_, '_, '_> {
               surface.pop();
             }
           });
+          self.emitter.document.glyph_buf = glyphs.glyphs;
           *entry.insert(self.surface.alpha_mask(stream))
         }
       };
@@ -615,6 +617,7 @@ impl PdfDevice<'_, '_, '_, '_> {
       surface.pop();
     }
     surface.set_stroke(None);
+    self.emitter.document.glyph_buf = glyphs.glyphs;
   }
 }
 
@@ -846,20 +849,22 @@ impl GlyphDevice for PdfDevice<'_, '_, '_, '_> {
     let Some(glyphs) = self
       .emitter
       .glyph_run(run, self.content.is_some(), frame, frame.origin.y)
-      .filter(|glyphs| glyphs.owned)
     else {
       return;
     };
 
-    self.read_run(run, true, |device| {
-      device.surface.draw_invisible_glyphs(
-        glyphs.origin,
-        &glyphs.glyphs,
-        &glyphs.font,
-        &glyphs.text,
-        run.font_size,
-      );
-    });
+    if glyphs.owned {
+      self.read_run(run, true, |device| {
+        device.surface.draw_invisible_glyphs(
+          glyphs.origin,
+          &glyphs.glyphs,
+          &glyphs.font,
+          &glyphs.text,
+          run.font_size,
+        );
+      });
+    }
+    self.emitter.document.glyph_buf = glyphs.glyphs;
   }
 
   fn draw_glyph_run(&mut self, run: &TextFragment<'_>, fill: GlyphFill, frame: BoxFrame) {

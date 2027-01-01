@@ -26,7 +26,7 @@ pub struct PaintedInline<'c> {
   /// The block's layout, which the content lays out in.
   pub(crate) layout: ComputedLayout,
   /// The inline layer the box paints, none for the block itself.
-  layer: Option<BoxId>,
+  pub(super) layer: Option<BoxId>,
   /// Where the block's border box sits in the box that paints the content.
   origin: Point<f32>,
 }
@@ -64,7 +64,7 @@ impl PaintedInline<'_> {
 
   /// Paints what the box paints of the content, the box at `origin`.
   pub fn paint(&self, origin: Point<f32>, device: &mut dyn GlyphDevice) {
-    self.lines(|_| true).paint(self.frame(origin), device);
+    self.paint_filtered(origin, |_| true, device);
   }
 }
 
@@ -204,7 +204,7 @@ impl<'n> OwnContent<'n> {
     let items = self.fragment_items(font_style)?;
     let (layer, origin) = self.layer_placement();
 
-    Some(items.validate_fonts(node, layer).map(|()| PaintedInline {
+    Some(Ok(PaintedInline {
       backgrounds: items.backgrounds_in(node, layer),
       node,
       items,

@@ -23,11 +23,11 @@ pub(crate) fn has_bitmap_data(font: &Font, glyph: GlyphId) -> bool {
 
 /// Notes in `font` which glyphs of `run` have a picture that does not decode.
 pub(crate) fn check_pictures(font: &Font, run: &TextFragment<'_>) {
-  let strikes = font.font_ref().bitmap_strikes();
-
-  if strikes.format().is_none() {
+  if !font.has_bitmap_strikes() {
     return;
   }
+
+  let strikes = font.font_ref().bitmap_strikes();
 
   let cache = run.node.context.resources.cache().glyphs();
 
