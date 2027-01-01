@@ -100,15 +100,35 @@ impl<'r> LayoutTree<'r> {
   }
 
   /// The height a flex or grid item takes when neither its size nor its limits need its children.
+  #[cfg_attr(not(target_family = "wasm"), inline(never))]
   pub(super) fn definite_item_block_size(
     &mut self,
     node: BoxId,
     space: &ConstraintSpace,
   ) -> Option<LayoutUnit> {
     let style = self.layout_style(node);
+    #[cfg(target_family = "wasm")]
     if !matches!(self.algorithm(node), Algorithm::Grid | Algorithm::Flex)
       || style.block_limits_depend_on_content()
     {
+      return None;
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    let can_resolve_size = match self.algorithm(node) {
+      Algorithm::Grid | Algorithm::Flex => true,
+      Algorithm::Block => {
+        self.child_nodes(node).is_empty()
+          && style.aspect_ratio.is_none()
+          && matches!(style.size.height, LayoutLength::Fixed(_))
+          && !space.min_block_size_should_encompass_intrinsic_size()
+          && !space.is_table_cell
+          && !space.has_block_fragmentation()
+      }
+      _ => false,
+    };
+    #[cfg(not(target_family = "wasm"))]
+    if !can_resolve_size || style.block_limits_depend_on_content() {
       return None;
     }
     let resolver = LengthResolver::new(space, style);
