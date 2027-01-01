@@ -2579,3 +2579,105 @@ fn style_object_unknown_property_warns_once_and_skips_inert_or_prefixed() {
     );
   }
 }
+
+#[test]
+fn property_value_tags_match_table_types() {
+  let mut style = ComputedStyle::default();
+  let other = ComputedStyle::default();
+  let sizing = SizingContext::for_media(crate::viewport::Viewport::new((1000, 800)));
+  let interp = InterpolationContext {
+    progress: 0.5,
+    sizing: &sizing,
+    current_color: Color::black().into(),
+  };
+
+  for id in LonghandId::ALL {
+    let expected = id.debug_expected_type_id();
+    let decl = id.default_declaration();
+    let decl_ref = decl
+      .value()
+      .expect("every longhand declaration carries a value");
+    assert_eq!(decl_ref.id(), id);
+    assert_eq!(decl_ref.debug_type_id(), expected);
+
+    let ltr = id.physical(false);
+    let rtl = id.physical(true);
+    if ltr == id && rtl == id {
+      let val_ref = style
+        .value(id)
+        .expect("physical longhand has a ComputedStyle field");
+      assert_eq!(val_ref.id(), id);
+      assert_eq!(val_ref.debug_type_id(), expected);
+      assert!(val_ref.equals(decl_ref));
+
+      let mut val_mut = style
+        .value_mut(id)
+        .expect("physical longhand has a mutable field");
+      assert_eq!(val_mut.id(), id);
+      assert_eq!(val_mut.debug_type_id(), expected);
+      val_mut.copy_from(decl_ref);
+      val_mut.compute(&sizing);
+      val_mut.set_between(other.value(id).unwrap(), other.value(id).unwrap(), &interp);
+    } else {
+      assert!(style.value(id).is_none());
+      assert!(style.value_mut(id).is_none());
+      assert!(id.shares_value_type(ltr));
+      assert!(id.shares_value_type(rtl));
+      assert!(ltr.shares_value_type(rtl));
+      assert_eq!(style.value(ltr).unwrap().debug_type_id(), expected);
+      assert_eq!(style.value(rtl).unwrap().debug_type_id(), expected);
+      style.value_mut(ltr).unwrap().copy_from(decl_ref);
+      style.value_mut(rtl).unwrap().copy_from(decl_ref);
+      assert!(style.value(ltr).unwrap().equals(decl_ref));
+      assert!(style.value(rtl).unwrap().equals(decl_ref));
+    }
+  }
+}
+
+#[test]
+fn shares_value_type_matches_define_style_table() {
+  let logical_groups: Vec<[LonghandId; 3]> = LonghandId::ALL
+    .iter()
+    .copied()
+    .filter(|id| id.physical(false) != *id)
+    .map(|id| [id, id.physical(false), id.physical(true)])
+    .collect();
+
+  let canonical: Vec<LonghandId> = LonghandId::ALL
+    .iter()
+    .copied()
+    .map(|id| {
+      logical_groups
+        .iter()
+        .find(|group| group.contains(&id))
+        .map_or(id, |group| group[1].min(group[2]))
+    })
+    .collect();
+  let expected_types: Vec<std::any::TypeId> = LonghandId::ALL
+    .iter()
+    .map(|id| id.debug_expected_type_id())
+    .collect();
+
+  // Verify every LonghandId maps to the exact canonical ID derived from `physical(false/true)`.
+  for (i, &id) in LonghandId::ALL.iter().enumerate() {
+    assert!(id.shares_value_type(id));
+    assert!(id.shares_value_type(canonical[i]));
+    assert!(canonical[i].shares_value_type(id));
+    assert_eq!(expected_types[i], canonical[i].debug_expected_type_id());
+  }
+
+  // Verify across all pairs that `shares_value_type` matches the table equivalence classes exactly.
+  for (i, &a) in LonghandId::ALL.iter().enumerate() {
+    for (j, &b) in LonghandId::ALL.iter().enumerate() {
+      let expected_same = canonical[i] == canonical[j];
+      assert_eq!(
+        a.shares_value_type(b),
+        expected_same,
+        "shares_value_type({a:?}, {b:?}) drifted from define_style! logical-axis table"
+      );
+      if expected_same {
+        assert_eq!(expected_types[i], expected_types[j]);
+      }
+    }
+  }
+}
