@@ -71,10 +71,11 @@ pub(super) fn add<S: Segment>(segment: S, clip: Option<Clip>, out: &mut impl FnM
     return;
   }
 
-  // `too_big_for_reliable_float_math`: such a cubic is clipped as its chord.
+  // `too_big_for_reliable_float_math`: such a curve is clipped as its chord.
   let limit = (1 << 22) as f32;
 
-  if let [start, _, _, end] = *points
+  if let [start, .., end] = *points
+    && points.len() > 2
     && points
       .iter()
       .any(|point| point.x.abs() > limit || point.y.abs() > limit)

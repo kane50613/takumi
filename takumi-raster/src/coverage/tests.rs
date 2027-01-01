@@ -401,6 +401,71 @@ fn quad_whose_control_point_leaves_the_tile_is_clipped() {
 }
 
 #[test]
+fn huge_quad_stays_within_path_bounds() {
+  // Huge quadratic coordinates lose float precision during curve splitting and must fall back to
+  // their chord instead of emitting clipped edges outside the path bounds.
+  let mut left_clear = PathBuilder::new();
+
+  left_clear.move_to(10.0, 11.0);
+  left_clear.line_to(3.0, 263.0);
+  left_clear.quad_to(1.26e11, -1.19e11, 285.5, 302.8);
+  left_clear.close();
+
+  let left_clear = left_clear.finish().unwrap();
+  let size = Pixmap::checked_size(57, 57).unwrap();
+
+  for mask in [
+    fill_path(&left_clear, FillRule::NonZero, size),
+    fill_path_aliased(&left_clear, FillRule::NonZero, size),
+  ] {
+    for y in 0..57 {
+      for x in 0..2 {
+        assert_eq!(mask[y * 57 + x], 0, "left pixel ({x}, {y}) covered");
+      }
+    }
+  }
+
+  let mut right_clear = PathBuilder::new();
+
+  right_clear.move_to(11.0, 122.0);
+  right_clear.quad_to(-5.22e8, -3.83e9, -850.0, 239.4);
+  right_clear.close();
+
+  let right_clear = right_clear.finish().unwrap();
+  let size = Pixmap::checked_size(25, 12).unwrap();
+
+  for mask in [
+    fill_path(&right_clear, FillRule::NonZero, size),
+    fill_path_aliased(&right_clear, FillRule::NonZero, size),
+  ] {
+    for y in 0..12 {
+      for x in 13..25 {
+        assert_eq!(mask[y * 25 + x], 0, "right pixel ({x}, {y}) covered");
+      }
+    }
+  }
+
+  // An off-screen path whose bounds miss the clip horizontally leaves the aliased mask empty.
+  let mut offscreen = PathBuilder::new();
+
+  offscreen.move_to(25_102.0, 4_965.0);
+  offscreen.quad_to(8.19e15, -4.24e16, 74_025.0, -363_290.0);
+  offscreen.close();
+
+  let offscreen = offscreen.finish().unwrap();
+
+  assert!(
+    fill_path_aliased(
+      &offscreen,
+      FillRule::NonZero,
+      Pixmap::checked_size(64, 3).unwrap()
+    )
+    .iter()
+    .all(|&alpha| alpha == 0)
+  );
+}
+
+#[test]
 fn repeating_crossing_edges_covers_what_a_few_of_them_cover() {
   let bowtie = [(0.0, 0.0), (2.0, 8.0), (0.0, 8.0), (2.0, 0.0)];
   let repeated = |times| fill(&polygon(&bowtie.repeat(times)), FillRule::NonZero, 2, 8);
