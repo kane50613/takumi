@@ -146,6 +146,25 @@ describe("readSource and renderPrepared abort policy", () => {
     ).rejects.toThrow();
     expect(resolve).toHaveBeenCalled();
   });
+
+  test("readSource rejects when aborted while resolving image loaders without listed fonts", async () => {
+    const { fonts } = fontBackend();
+    const controller = new AbortController();
+    const image = {
+      src: "logo",
+      data: () => {
+        controller.abort();
+        return bytes();
+      },
+    };
+
+    await expect(
+      readSource(fonts, textNode("A"), {}, { images: [image], signal: controller.signal }, () => ({
+        images: [],
+        fonts: [],
+      })),
+    ).rejects.toThrow();
+  });
 });
 
 test("a signal aborted while images load starts no listed font", async () => {

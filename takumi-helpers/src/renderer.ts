@@ -18,6 +18,7 @@ export { shownUrl } from "./fetch";
 export { defaultStore } from "./fetch/store";
 export { DownloadTotal } from "./fetch/total";
 export { type JsonSource as SharedJsonSource, toJsonSource, toNativeSource } from "./node-source";
+export { presetTag } from "./presets";
 export { type EscapedHtml, isEscapedHtml, resolveEscapedHtml } from "./jsx/escaped-html";
 export { unicodeRangeOf } from "./unicode-range";
 

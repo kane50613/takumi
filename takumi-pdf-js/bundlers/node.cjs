@@ -9,7 +9,7 @@ useNative({
   core: () =>
     process.env.NEXT_RUNTIME
       ? import(/* webpackIgnore: true */ /* turbopackIgnore: true */ "@takumi-rs/core")
-      : import("@takumi-rs/core"),
+      : Promise.resolve().then(() => require("@takumi-rs/core")),
   // A bundler that inlines this file may leave the binary behind, so look the package up next.
   wasm: () =>
     readFile(join(__dirname, "../pkg/takumi_pdf_wasm_bg.wasm")).catch(() =>
