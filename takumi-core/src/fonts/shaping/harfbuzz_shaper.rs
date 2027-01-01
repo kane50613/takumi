@@ -1,6 +1,6 @@
 //! Blink's [`HarfBuzzShaper`](https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/platform/fonts/shaping/harfbuzz_shaper.cc).
 
-use std::{borrow::Cow, collections::VecDeque, ops::Range, rc::Rc};
+use std::{borrow::Cow, cell::RefMut, collections::VecDeque, ops::Range, rc::Rc};
 
 use harfrust::{
   Advances, Buffer, Direction as HbDirection, Feature, FontFuncs, GlyphExtents, GlyphId, GlyphInfo,
@@ -80,7 +80,7 @@ struct RangeContext<'a> {
   text_direction: TextDirection,
   start: usize,
   end: usize,
-  buffer: Buffer,
+  buffer: RefMut<'a, Buffer>,
   reshape_queue: VecDeque<ReshapeQueueItem>,
   case_mapped: CaseMappedTexts,
 }
@@ -94,7 +94,7 @@ impl<'a> RangeContext<'a> {
       text_direction,
       start,
       end,
-      buffer: Buffer::new(),
+      buffer: font.fallback_list.shape_cache.buffer.borrow_mut(),
       reshape_queue: VecDeque::new(),
       case_mapped: CaseMappedTexts::default(),
     }
