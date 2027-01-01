@@ -64,49 +64,35 @@ pub(super) enum PaintBucket {
 }
 
 #[derive(Default)]
-pub(super) struct StackingBuckets {
-  negative: Vec<PaintItem>,
-  in_flow: Vec<PaintItem>,
-  floats: Vec<PaintItem>,
-  positioned: Vec<PaintItem>,
-  positive: Vec<PaintItem>,
-}
+pub(super) struct StackingBuckets([Vec<PaintItem>; 5]);
 
 impl StackingBuckets {
   pub(super) fn push(&mut self, bucket: PaintBucket, item: PaintItem) {
-    match bucket {
-      PaintBucket::Negative => self.negative.push(item),
-      PaintBucket::InFlow => self.in_flow.push(item),
-      PaintBucket::Float => self.floats.push(item),
-      PaintBucket::Positioned => self.positioned.push(item),
-      PaintBucket::Positive => self.positive.push(item),
-    }
+    self.0[bucket as usize].push(item);
   }
 
   /// Orders the z-indexed buckets; the others are pushed in tree order already.
   pub(super) fn sort(&mut self) {
-    sort_by_key(&mut self.negative, PaintItem::z_order);
-    sort_by_key(&mut self.positive, PaintItem::z_order);
+    sort_by_key(
+      &mut self.0[PaintBucket::Negative as usize],
+      PaintItem::z_order,
+    );
+    sort_by_key(
+      &mut self.0[PaintBucket::Positive as usize],
+      PaintItem::z_order,
+    );
   }
 
   /// Frees the room the buckets grew past their items: most boxes paint one item or none, and a
   /// scene keeps them all until the render ends.
   pub(super) fn shrink_to_fit(&mut self) {
-    self.negative.shrink_to_fit();
-    self.in_flow.shrink_to_fit();
-    self.floats.shrink_to_fit();
-    self.positioned.shrink_to_fit();
-    self.positive.shrink_to_fit();
+    for bucket in &mut self.0 {
+      bucket.shrink_to_fit();
+    }
   }
 
   pub(super) fn in_paint_order(&self) -> [&[PaintItem]; 5] {
-    [
-      &self.negative,
-      &self.in_flow,
-      &self.floats,
-      &self.positioned,
-      &self.positive,
-    ]
+    self.0.each_ref().map(Vec::as_slice)
   }
 }
 
@@ -171,17 +157,17 @@ impl StackingContextNode {
 
   /// The phases after the root's decorations, in [CSS 2.1 Appendix E](https://www.w3.org/TR/CSS21/zindex.html) order.
   pub(crate) fn paint_phases(&self) -> [PaintPhase<'_>; 8] {
-    let buckets = &self.buckets;
+    let [negative, in_flow, floats, positioned, positive] = self.buckets.in_paint_order();
 
     [
-      PaintPhase::Items(&buckets.negative, BoxPart::Whole),
-      PaintPhase::Items(&buckets.in_flow, BoxPart::Decorations),
-      PaintPhase::Items(&buckets.floats, BoxPart::Whole),
+      PaintPhase::Items(negative, BoxPart::Whole),
+      PaintPhase::Items(in_flow, BoxPart::Decorations),
+      PaintPhase::Items(floats, BoxPart::Whole),
       PaintPhase::RootContent,
-      PaintPhase::Items(&buckets.in_flow, BoxPart::Content),
+      PaintPhase::Items(in_flow, BoxPart::Content),
       PaintPhase::Outlines,
-      PaintPhase::Items(&buckets.positioned, BoxPart::Whole),
-      PaintPhase::Items(&buckets.positive, BoxPart::Whole),
+      PaintPhase::Items(positioned, BoxPart::Whole),
+      PaintPhase::Items(positive, BoxPart::Whole),
     ]
   }
 
