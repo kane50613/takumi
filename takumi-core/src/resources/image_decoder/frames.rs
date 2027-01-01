@@ -55,17 +55,20 @@ pub(crate) fn needs_previous_frame(
 
     // A frame restoring what came before it leaves the canvas as it found it, so
     // it is not the starting state for anything after it.
-    let Some(previous) = frames[..index]
+    let Some((previous, prior)) = frames
+      .split_at(index)
+      .0
       .iter()
-      .rposition(|frame| frame.dispose != Dispose::Previous)
+      .enumerate()
+      .rfind(|(_, frame)| frame.dispose != Dispose::Previous)
     else {
       return false;
     };
 
-    if frames[previous].dispose == Dispose::Keep {
+    if prior.dispose == Dispose::Keep {
       return true;
     }
-    if frames[previous].covers(canvas) {
+    if prior.covers(canvas) {
       return false;
     }
     index = previous;

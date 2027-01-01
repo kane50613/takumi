@@ -78,6 +78,7 @@ impl<'a> Bytes<'a> {
   }
 
   /// Takes one fixed-size field.
+  #[cfg_attr(target_arch = "wasm32", inline(always))]
   pub fn array<const N: usize>(&mut self) -> Result<[u8; N], Truncated> {
     let (field, rest) = self.0.split_first_chunk().ok_or(Truncated)?;
     self.0 = rest;
@@ -85,21 +86,25 @@ impl<'a> Bytes<'a> {
   }
 
   /// Reads one byte.
+  #[cfg_attr(target_arch = "wasm32", inline(always))]
   pub fn u8(&mut self) -> Result<u8, Truncated> {
     self.0.split_off_first().copied().ok_or(Truncated)
   }
 
   /// Reads a big-endian 16-bit integer.
+  #[cfg_attr(target_arch = "wasm32", inline(always))]
   pub fn u16_be(&mut self) -> Result<u16, Truncated> {
     self.array().map(u16::from_be_bytes)
   }
 
   /// Reads a little-endian 16-bit integer.
+  #[cfg_attr(target_arch = "wasm32", inline(always))]
   pub fn u16_le(&mut self) -> Result<u16, Truncated> {
     self.array().map(u16::from_le_bytes)
   }
 
   /// Reads a big-endian 24-bit integer.
+  #[cfg_attr(target_arch = "wasm32", inline(always))]
   pub fn u24_be(&mut self) -> Result<u32, Truncated> {
     self
       .array()
@@ -107,6 +112,7 @@ impl<'a> Bytes<'a> {
   }
 
   /// Reads a little-endian 24-bit integer.
+  #[cfg_attr(target_arch = "wasm32", inline(always))]
   pub fn u24_le(&mut self) -> Result<u32, Truncated> {
     self
       .array()
@@ -114,16 +120,19 @@ impl<'a> Bytes<'a> {
   }
 
   /// Reads a big-endian 32-bit integer.
+  #[cfg_attr(target_arch = "wasm32", inline(always))]
   pub fn u32_be(&mut self) -> Result<u32, Truncated> {
     self.array().map(u32::from_be_bytes)
   }
 
   /// Reads a big-endian 64-bit integer.
+  #[cfg_attr(target_arch = "wasm32", inline(always))]
   pub fn u64_be(&mut self) -> Result<u64, Truncated> {
     self.array().map(u64::from_be_bytes)
   }
 
   /// Reads a little-endian 64-bit integer.
+  #[cfg_attr(target_arch = "wasm32", inline(always))]
   pub fn u64_le(&mut self) -> Result<u64, Truncated> {
     self.array().map(u64::from_le_bytes)
   }
@@ -141,6 +150,7 @@ impl<'a> Bytes<'a> {
   }
 
   /// Reads a little-endian 32-bit integer.
+  #[cfg_attr(target_arch = "wasm32", inline(always))]
   pub fn u32_le(&mut self) -> Result<u32, Truncated> {
     self.array().map(u32::from_le_bytes)
   }

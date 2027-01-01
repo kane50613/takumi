@@ -98,6 +98,6 @@ impl Canvas {
       .chunks_exact_mut(width as usize)
       .skip(y as usize)
       .take(if start == end { 0 } else { h as usize })
-      .map(move |row| &mut row[start..end])
+      .filter_map(move |row| row.get_mut(start..end))
   }
 }
