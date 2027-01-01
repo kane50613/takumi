@@ -6,10 +6,12 @@ use crate::writer::{
   geom::UNIT_RECT,
   graphics::paint::{Fill, Paint, Stroke},
   resource::Resource,
-  text::{Font, FontSlot, GlyphId, PDF_UNITS_PER_EM, group::Mapped},
+  serialize::STR_LEN,
+  text::{Font, FontSlot, GlyphId, PDF_UNITS_PER_EM, PDFGlyph, group::Mapped},
 };
 use pdf_writer::Finish;
 use pdf_writer::{Name, Ref, Str, TextStr, types::TextRenderingMode};
+use std::fmt::NumBuffer;
 use takumi_core::geometry::{Point, Rect};
 use takumi_core::style::Affine;
 
@@ -190,27 +192,25 @@ impl StreamState {
       self.content.show(Str(encoded));
       return;
     }
-    // In thousandths of an em, as `TJ` counts.
-    let upem = font.units_per_em();
-    let mut adjustment = 0.0;
+    let positions = positioned_codes(glyphs, font.units_per_em());
+    if glyphs.len() <= STR_LEN / 2
+      && let Some(op) = cid_operation(positions.clone(), encoded)
+    {
+      self.content.op(op);
+      return;
+    }
+    encoded.clear();
     let mut positioned = self.content.show_positioned();
     let mut items = positioned.items();
-    for item in glyphs {
-      let glyph = item.glyph;
-      let offset = glyph.x_offset * PDF_UNITS_PER_EM;
-      adjustment += offset;
-      let step = (adjustment * STEPS_PER_UNIT).round() / STEPS_PER_UNIT;
+    for (code, step) in positions {
       if step != 0.0 {
         if !encoded.is_empty() {
           items.show(Str(encoded));
           encoded.clear();
         }
-        items.adjust(-step);
-        adjustment -= step;
+        items.adjust(step / STEPS_PER_UNIT);
       }
-      item.code.encode_into(encoded);
-      adjustment -= item.width / upem * PDF_UNITS_PER_EM;
-      adjustment -= offset;
+      code.encode_into(encoded);
     }
     if !encoded.is_empty() {
       items.show(Str(encoded));
@@ -219,6 +219,70 @@ impl StreamState {
     positioned.finish();
   }
 }
+
+/// The adjustment before each glyph, in tenths of a thousandth of an em.
+fn positioned_codes(
+  glyphs: &[Mapped<'_>],
+  upem: f32,
+) -> impl Iterator<Item = (PDFGlyph, f32)> + Clone {
+  let mut adjustment = 0.0;
+  glyphs.iter().map(move |item| {
+    let offset = item.glyph.x_offset * PDF_UNITS_PER_EM;
+    adjustment += offset;
+    let steps = (adjustment * STEPS_PER_UNIT).round();
+    adjustment -= steps / STEPS_PER_UNIT;
+    adjustment -= item.width / upem * PDF_UNITS_PER_EM;
+    adjustment -= offset;
+    (item.code, -steps)
+  })
+}
+
+/// A PDF literal string can carry the zero high byte of a CID directly. Only delimiters and
+/// line endings need escaping. Other encodings use the writer's general string representation.
+fn cid_operation(codes: impl Iterator<Item = (PDFGlyph, f32)>, out: &mut Vec<u8>) -> Option<&str> {
+  out.push(b'[');
+  let mut open = false;
+  for (code, steps) in codes {
+    let PDFGlyph::Cid(cid @ 0..=127) = code else {
+      return None;
+    };
+    if steps != 0.0 {
+      // Use the writer's float formatting when the spacing between floats can exceed a tenth.
+      if !steps.is_finite() || steps.abs() >= (1u32 << (f32::MANTISSA_DIGITS - 1)) as f32 {
+        return None;
+      }
+      if open {
+        out.push(b')');
+        open = false;
+      }
+      if steps < 0.0 {
+        out.push(b'-');
+      }
+      let n = steps.abs() as u32;
+      out.extend_from_slice((n / 10).format_into(&mut NumBuffer::new()).as_bytes());
+      if !n.is_multiple_of(10) {
+        out.extend_from_slice(&[b'.', b'0' + (n % 10) as u8]);
+      }
+    }
+    if !open {
+      out.push(b'(');
+      open = true;
+    }
+    out.push(0);
+    match cid as u8 {
+      b'\r' => out.extend_from_slice(br"\r"),
+      b'\n' => out.extend_from_slice(br"\n"),
+      byte @ (b'(' | b')' | b'\\') => out.extend_from_slice(&[b'\\', byte]),
+      byte => out.push(byte),
+    }
+  }
+  if !open {
+    return None;
+  }
+  out.extend_from_slice(b")]TJ");
+  std::str::from_utf8(out).ok()
+}
+
 /// The character spacing that carries the last glyph's advance to the end of the furthest glyph.
 ///
 /// Poppler ends an `/ActualText` span at its last glyph's advance, so a cluster closing on a
@@ -265,4 +329,38 @@ fn get_glyphs_bbox(glyphs: &[PdfGlyph], x: f32, y: f32, size: f32, font: &Font) 
   }
 
   Rect::from_ltrb(bl, bt, br, bb).unwrap_or(UNIT_RECT)
+}
+
+#[cfg(test)]
+mod tests {
+  use super::{PDFGlyph, cid_operation};
+
+  #[test]
+  fn cid_literals_keep_zero_bytes_and_escape_delimiters_and_line_endings() {
+    let mut buf = Vec::new();
+    let codes = [
+      (40, -3.0),
+      (41, 0.0),
+      (92, 0.0),
+      (10, 10.0),
+      (13, 0.0),
+      (0, 0.0),
+    ];
+    let op = cid_operation(
+      codes.into_iter().map(|(id, n)| (PDFGlyph::Cid(id), n)),
+      &mut buf,
+    );
+    assert_eq!(op, Some("[-0.3(\0\\(\0\\)\0\\\\)1(\0\\n\0\\r\0\0)]TJ"));
+  }
+
+  #[test]
+  fn cid_literal_falls_back_for_other_codes_and_large_adjustments() {
+    for pair in [
+      (PDFGlyph::Type3(1), 0.0),
+      (PDFGlyph::Cid(128), 0.0),
+      (PDFGlyph::Cid(1), f32::MAX),
+    ] {
+      assert!(cid_operation([pair].into_iter(), &mut Vec::new()).is_none());
+    }
+  }
 }

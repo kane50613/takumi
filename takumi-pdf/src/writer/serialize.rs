@@ -38,7 +38,7 @@ use crate::writer::{
 };
 
 pub(super) const COMPACT: Settings = Settings { pretty: false };
-const STR_LEN: usize = 32767;
+pub(crate) const STR_LEN: usize = 32767;
 const NAME_LEN: usize = 127;
 
 /// Settings that should be applied when creating a PDF document.
