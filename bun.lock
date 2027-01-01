@@ -19,8 +19,8 @@
       "name": "docs",
       "dependencies": {
         "@base-ui/react": "^1.10.0",
-        "@fontsource-variable/noto-serif": "^5.3.1",
-        "@fontsource/geist-mono": "^5.3.1",
+        "@fontsource-variable/noto-serif": "^6.0.0",
+        "@fontsource/geist-mono": "^6.0.0",
         "@fumapress/blog": "0.2.0",
         "@monaco-editor/react": "^4.7.0",
         "@pierre/highlights": "^0.7.0",
@@ -567,9 +567,9 @@
 
     "@floating-ui/utils": ["@floating-ui/utils@0.2.12", "", {}, "sha512-HpCo8tmWzLVad5s2d19EhAz5zqrrQ6s69qd6moPMQvkOuSwDT1YgRfWSVuc4ennqrgv3OHppiOGMQ7oC13yIww=="],
 
-    "@fontsource-variable/noto-serif": ["@fontsource-variable/noto-serif@5.3.1", "", {}, "sha512-huxuz7yZHMGGKTV+DYNnjQ5u8cVUXjh69GaIvQJiPUQiCNKnA5KS5wnaYd5UPJDAwf28AgNNWAOqPq8uem5jVg=="],
+    "@fontsource-variable/noto-serif": ["@fontsource-variable/noto-serif@6.0.0", "", {}, "sha512-Ml+gXHEswVAJcbckJkLHAzkPCdDltkt0SpsBQ0I4QT3v/ZMSQao2e/6IPmfdrtUNl04RaYs9CXcK3AH/Uqt0wA=="],
 
-    "@fontsource/geist-mono": ["@fontsource/geist-mono@5.3.1", "", {}, "sha512-Zln23k+Zpo++dJfjTYZ0rJ9fBmWoNBP2b2F60kkeViwTzx1J0EmpEvSMpP4IBrpxJvNTnp3AVCCjgZA4hffS5g=="],
+    "@fontsource/geist-mono": ["@fontsource/geist-mono@6.0.0", "", {}, "sha512-5NU0l6cgrhvtJYQBkVYc+MOgL8xXwwguSAq0AR8h1HijkRTZfu2C4PXvqn0hYDQn0tFjD4Nu71nJvchVD6PFww=="],
 
     "@fuma-translate/react": ["@fuma-translate/react@1.0.2", "", { "peerDependencies": { "@types/react": "*", "react": "^19.2.0", "react-dom": "^19.2.0" }, "optionalPeers": ["@types/react"] }, "sha512-uOiOtBx3nRXR8Nu1GzBf1tApgF1FErDBTHxRIAQeyQdyOoZbrNRN6H4kDCWObY4qyGeGbHydG0DHzgeUgFDMIw=="],
 
