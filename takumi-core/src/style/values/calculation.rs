@@ -9,6 +9,8 @@ use std::{
   sync::Arc,
 };
 
+use smallvec::SmallVec;
+
 use crate::{
   math::clamp_to_finite,
   style::{
@@ -130,9 +132,7 @@ impl PartialEq for CalculationNode {
 impl CalculationNode {
   fn eq_at_zoom(&self, other: &Self, zoom: f32, other_zoom: f32) -> bool {
     match (self, other) {
-      (Self::Number(a), Self::Number(b)) => {
-        equals_preserving_zero_sign(f64::from(*a), f64::from(*b))
-      }
+      (Self::Number(a), Self::Number(b)) => equals_preserving_zero_sign(*a, *b),
       (Self::PixelsAndPercent(a), Self::PixelsAndPercent(b)) => a.zoom(zoom) == b.zoom(other_zoom),
       (Self::ColorChannel(a, _), Self::ColorChannel(b, _)) => a == b,
       (Self::Operation(a, a_children), Self::Operation(b, b_children)) => {
@@ -148,15 +148,15 @@ impl CalculationNode {
   }
 
   /// The px a node of px alone holds.
-  fn fixed_pixels(&self) -> Option<f64> {
+  fn fixed_pixels(&self) -> Option<f32> {
     match self {
-      Self::PixelsAndPercent(value) if value.percent == 0.0 => Some(f64::from(value.pixels)),
+      Self::PixelsAndPercent(value) if value.percent == 0.0 => Some(value.pixels),
       _ => None,
     }
   }
 
   /// The px of every node in `children`, when each holds px alone.
-  fn all_fixed_pixels(children: &[Self]) -> Option<Vec<f64>> {
+  fn all_fixed_pixels(children: &[Self]) -> Option<Vec<f32>> {
     children.iter().map(Self::fixed_pixels).collect()
   }
 
@@ -192,11 +192,11 @@ impl CalculationNode {
         }
       }
       (Operator::Invert, [Self::Number(number)]) => {
-        Some(Self::Number(operator.evaluate(&[f64::from(*number)]) as f32))
+        Some(Self::Number((1.0 / f64::from(*number)) as f32))
       }
-      (Operator::Pow, [Self::Number(a), Self::Number(b)]) => Some(Self::Number(
-        operator.evaluate(&[f64::from(*a), f64::from(*b)]) as f32,
-      )),
+      (Operator::Pow, [Self::Number(a), Self::Number(b)]) => {
+        Some(Self::Number(operator.evaluate(&[*a, *b])))
+      }
       (
         Operator::Min
         | Operator::Max
@@ -227,7 +227,7 @@ impl CalculationNode {
         if !valid_arity {
           return None;
         }
-        let result = operator.evaluate(&values) as f32;
+        let result = operator.evaluate(&values);
         let is_number = matches!(operator, Operator::Sign | Operator::Exp | Operator::Sqrt)
           || matches!(
             operator,
@@ -259,11 +259,14 @@ impl CalculationNode {
       return f32::NAN;
     }
 
-    let mut values: Vec<f64> = children
+    let mut values: SmallVec<[f32; 4]> = children
       .iter()
-      .map(|child| f64::from(child.evaluate(basis, zoom, channels)))
+      .map(|child| child.evaluate(basis, zoom, channels))
       .collect();
 
+    if operator == Operator::Invert {
+      return (1.0 / f64::from(values[0])) as f32;
+    }
     if let Operator::Trigonometric(function) = operator
       && function.takes_angle()
       && children[0].evaluates_to_number()
@@ -271,7 +274,7 @@ impl CalculationNode {
       values[0] = rad_to_deg(values[0]);
     }
 
-    operator.evaluate(&values) as f32
+    operator.evaluate(&values)
   }
 
   /// Blink's `EvaluatesToNumber`.

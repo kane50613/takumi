@@ -7,7 +7,6 @@ use crate::{
   form_control::{Control, ControlPart, GaugeRegion},
   geometry::{ComputedLayout, PathCommand, Point, Size},
   layout::border::BorderProperties,
-  skcms::TransferFunction,
   style::{AccentColor, Affine, Appearance, Color, Direction, FillRule, Sides, SpacePair},
 };
 
@@ -463,7 +462,15 @@ fn over_canvas(Color([red, green, blue, alpha]): Color) -> Color {
 
 /// The WCAG contrast ratio of `color` against white.
 fn contrast_with_white(Color([red, green, blue, _]): Color) -> f32 {
-  let linear = |channel: u8| TransferFunction::SRGB.eval(f32::from(channel) / 255.0);
+  let linear = |channel: u8| {
+    let channel = f32::from(channel) / 255.0;
+
+    if channel <= 0.040_45 {
+      channel / 12.92
+    } else {
+      ((channel + 0.055) / 1.055).powf(2.4)
+    }
+  };
 
   1.05 / (0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue) + 0.05)
 }

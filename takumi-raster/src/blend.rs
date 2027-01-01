@@ -66,12 +66,6 @@ type Lane = Wrapping<u16>;
 
 const TWO: Lane = Wrapping(2);
 
-/// Skia's `lowp` blend stage for `mode` under `coverage`, on premultiplied bytes held in 16-bit
-/// lanes, or `None` for a mode `lowp` lacks. Partial coverage takes `lerp_u8` from `dst` after the
-/// blend, as `SkBlendMode_ShouldPreScaleCoverage` has these modes do. Chromium leaves `SK_USE_INACCURATE_DIV255_IN_BLEND` undefined, and
-/// `div255_accurate` is NEON's `div255`. A color past its alpha wraps its lanes and saturates in
-/// `store_8888`, as in Skia.
-/// <https://github.com/google/skia/blob/main/src/opts/SkRasterPipeline_opts.h>
 type LowpChannel = fn(Lane, Lane, Lane, Lane) -> Lane;
 
 fn lowp_channel(mode: BlendMode) -> Option<LowpChannel> {
@@ -88,6 +82,12 @@ fn lowp_channel(mode: BlendMode) -> Option<LowpChannel> {
   })
 }
 
+/// Skia's `lowp` blend stage for `mode` under `coverage`, on premultiplied bytes held in 16-bit
+/// lanes, or `None` for a mode `lowp` lacks. Partial coverage takes `lerp_u8` from `dst` after the
+/// blend, as `SkBlendMode_ShouldPreScaleCoverage` has these modes do. Chromium leaves `SK_USE_INACCURATE_DIV255_IN_BLEND` undefined, and
+/// `div255_accurate` is NEON's `div255`. A color past its alpha wraps its lanes and saturates in
+/// `store_8888`, as in Skia.
+/// <https://github.com/google/skia/blob/main/src/opts/SkRasterPipeline_opts.h>
 #[optimize(speed)]
 fn lowp_blend(dst: [u8; 4], src: [u8; 4], coverage: u8, mode: BlendMode) -> Option<[u8; 4]> {
   let channel = lowp_channel(mode)?;
