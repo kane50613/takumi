@@ -55,6 +55,8 @@ A missing font warns only if it is first in `font-family`. Generic families, `-a
 
 ## Check files in CI [#check-a-document-in-ci]
 
+Install `@takumi-rs/cli` as a dev dependency and commit your lockfile. Run `npm ci` in CI, then put the commands below in a package script so `takumi` resolves to the installed version. Run the render with [`--deny-warnings`](#fail-on-a-warning) to catch dropped styles or missing glyphs during drawing.
+
 This fails if any linked file would not load.
 
 ```sh
