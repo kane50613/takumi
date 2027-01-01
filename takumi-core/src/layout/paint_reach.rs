@@ -1,14 +1,13 @@
 //! How far above its page a box can paint, bounded from the render tree before any page is laid out.
 
 use crate::{
-  font_style::{resolved_text_shadows, stroke_width},
   geometry::Rect,
   layout::{
     layout_style::{LayoutLength, LayoutStyle},
     out_of_flow::{ContainingBlockClaims, depends_on_containing_block_block_size},
     tree::{BoxId, BoxRef, Boxes},
   },
-  scene::{box_ink_reach, has_inline_paint_content, text_shadow_reach},
+  scene::{box_ink_reach, has_inline_paint_content, text_ink_reach},
   style::{Display, Position},
 };
 
@@ -201,9 +200,8 @@ fn ink_reach(node: BoxRef<'_>) -> Option<f32> {
   }
   if has_inline_paint_content(node) {
     let style = &node.context;
-    let shadows = resolved_text_shadows(style);
 
-    ink += GLYPH_REACH_EMS * style.font_size() + text_shadow_reach(&shadows, stroke_width(style));
+    ink += GLYPH_REACH_EMS * style.font_size() + text_ink_reach(style);
   }
   Some(ink)
 }

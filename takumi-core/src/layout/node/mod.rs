@@ -776,15 +776,19 @@ impl Node {
   /// The value of attribute `name`, as written when `attributes` keeps it, else from the field that
   /// holds it.
   pub(crate) fn attribute(&self, name: &str) -> Option<&str> {
-    let attributes = self.metadata.attributes.as_deref().unwrap_or_default();
-    let first =
-      attributes.partition_point(|(other, _)| attribute_name_order(other, name) == Ordering::Less);
+    if let Some(attributes) = self.metadata.attributes.as_deref() {
+      let first = attributes
+        .partition_point(|(other, _)| attribute_name_order(other, name) == Ordering::Less);
 
-    attributes
-      .get(first)
-      .filter(|(other, _)| other.eq_ignore_ascii_case(name))
-      .map(|(_, value)| value.as_ref())
-      .or_else(|| self.lifted_attribute(name).flatten())
+      if let Some((_, value)) = attributes
+        .get(first)
+        .filter(|(other, _)| other.eq_ignore_ascii_case(name))
+      {
+        return Some(value.as_ref());
+      }
+    }
+
+    self.lifted_attribute(name).flatten()
   }
 
   /// The value of `name` from the field that holds it, `None` when no field holds `name`.
