@@ -582,7 +582,7 @@ macro_rules! define_style {
 
       /// A single specified declaration stored in a declaration block.
       #[allow(private_interfaces)]
-      #[derive(Debug, Clone)]
+      #[derive(Debug)]
       #[non_exhaustive]
       pub enum StyleDeclaration {
         $($(
@@ -603,6 +603,22 @@ macro_rules! define_style {
         CssWideKeyword(LonghandId, CssWideKeyword),
         /// The `all` property, which sets every longhand but `direction` and `unicode-bidi`.
         All(CssWideKeyword),
+      }
+
+      impl Clone for StyleDeclaration {
+        fn clone(&self) -> Self {
+          match self {
+            $($(Self::[<$longhand:camel>](value) => Self::[<$longhand:camel>](clone_value(value)),)*)*
+            $(Self::[<$transient:camel>](value) => Self::[<$transient:camel>](clone_value(value)),)*
+            Self::CustomProperty(name, value) => {
+              Self::CustomProperty(clone_owned(name), clone_owned(value))
+            }
+            Self::Deferred(deferred) => Self::Deferred(clone_owned(deferred)),
+            Self::VarRef(var_ref) => Self::VarRef(Arc::clone(var_ref)),
+            Self::CssWideKeyword(id, keyword) => Self::CssWideKeyword(*id, *keyword),
+            Self::All(keyword) => Self::All(*keyword),
+          }
+        }
       }
 
       impl ComputedStyle {

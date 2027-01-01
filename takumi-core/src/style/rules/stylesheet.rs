@@ -1,13 +1,15 @@
 use std::{
   cell::RefCell,
-  collections::{HashMap, HashSet},
+  collections::HashMap,
   hash::{Hash, Hasher},
-  mem::take,
+  mem::{discriminant, take},
+  slice,
   sync::{Arc, LazyLock},
 };
 
-use cssparser::{Parser, StyleSheetParser, ToCss};
-use selectors::parser::{Component, SelectorList};
+use cssparser::{Parser, StyleSheetParser};
+use precomputed_hash::PrecomputedHash;
+use selectors::parser::{Component, Selector, SelectorList};
 
 #[cfg(feature = "font-face")]
 use crate::style::rules::font_face_rule::FontFaceRule;
@@ -76,10 +78,45 @@ impl Eq for Scope {}
 impl Hash for Scope {
   fn hash<H: Hasher>(&self, state: &mut H) {
     self.owner.hash(state);
-    for list in [&self.start, &self.end] {
-      list.as_ref().map(ToCss::to_css_string).hash(state);
-    }
     self.parent_id().hash(state);
+    for list in [&self.start, &self.end].into_iter().flatten() {
+      hash_selectors(list.slice(), state);
+    }
+  }
+}
+
+/// Hashes the names and numbers in `selectors`, which tell the scopes of a stylesheet apart. `eq`
+/// settles the rest.
+fn hash_selectors<H: Hasher>(selectors: &[Selector<SelectorImpl>], state: &mut H) {
+  for component in selectors.iter().flat_map(Selector::iter_raw_match_order) {
+    discriminant(component).hash(state);
+    match component {
+      Component::ID(name)
+      | Component::Class(name)
+      | Component::AttributeInNoNamespace { value: name, .. } => {
+        name.precomputed_hash().hash(state)
+      }
+      Component::LocalName(local) => local.name.precomputed_hash().hash(state),
+      Component::AttributeInNoNamespaceExists { local_name, .. } => {
+        local_name.precomputed_hash().hash(state)
+      }
+      Component::Nth(nth) => (nth.an_plus_b.0, nth.an_plus_b.1).hash(state),
+      Component::NthOf(nth) => {
+        let index = nth.nth_data().an_plus_b;
+
+        (index.0, index.1).hash(state);
+        hash_selectors(nth.selectors(), state);
+      }
+      Component::Is(list) | Component::Where(list) | Component::Negation(list) => {
+        hash_selectors(list.slice(), state)
+      }
+      Component::Has(relative) => {
+        for relative in relative {
+          hash_selectors(slice::from_ref(&relative.selector), state);
+        }
+      }
+      _ => {}
+    }
   }
 }
 
@@ -432,7 +469,7 @@ impl StyleSheet {
     let mut fragment = StyleSheetFragment::default();
     let mut source_bytes = 0;
 
-    let scopes = RefCell::new(HashSet::new());
+    let scopes = RefCell::new(Xxh3HashSet::default());
     for css in stylesheets {
       source_bytes += css.as_ref().len();
 
@@ -601,6 +638,13 @@ impl StyleSheet {
   }
 }
 
+fn is_root_selector(selectors: &SelectorList<SelectorImpl>) -> bool {
+  matches!(
+    selectors.slice(),
+    [selector] if matches!(selector.iter_raw_match_order().as_slice(), [Component::Root])
+  )
+}
+
 /// `--breakpoint-*` widths from unconditional `:root` rules. Variants gate at
 /// parse time, so only statically-known declarations can re-size them.
 pub(super) fn collect_breakpoints(rules: &[StyleRule]) -> BreakpointOverrides {
@@ -608,7 +652,7 @@ pub(super) fn collect_breakpoints(rules: &[StyleRule]) -> BreakpointOverrides {
   let mut winners = HashMap::<String, usize>::new();
 
   for rule in rules {
-    if !rule.media_queries.is_empty() || rule.selectors.to_css_string() != ":root" {
+    if !rule.media_queries.is_empty() || !is_root_selector(&rule.selectors) {
       continue;
     }
 

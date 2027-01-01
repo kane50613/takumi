@@ -25,6 +25,20 @@ fn push_decl(target: &mut ParsedDeclarations, decl: StyleDeclaration) {
   target.push(decl);
 }
 
+#[inline]
+fn clone_value<T: Clone>(value: &T) -> T {
+  if needs_drop::<T>() {
+    clone_owned(value)
+  } else {
+    value.clone()
+  }
+}
+
+#[inline(never)]
+fn clone_owned<T: Clone>(value: &T) -> T {
+  value.clone()
+}
+
 /// Move each layer's fields into the longhand lists in a single pass.
 macro_rules! split_layers {
   ($layers:ident => $($field:ident),+ $(,)?) => {
