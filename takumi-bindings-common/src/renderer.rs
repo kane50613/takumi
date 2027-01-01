@@ -184,7 +184,7 @@ macro_rules! wasm_renderer {
     impl $renderer {
       /// Creates a renderer with the bundled last-resort fonts.
       #[wasm_bindgen(constructor)]
-      pub fn new(options: Option<RendererOptionsType>) -> Result<$renderer, js_sys::Error> {
+      pub fn new(options: Option<RendererOptionsType>) -> Result<$renderer, $crate::js_sys::Error> {
         let options: $crate::renderer::RendererOptions = $crate::read_options(options)?;
 
         let cache = options.cache();
@@ -203,7 +203,7 @@ macro_rules! wasm_renderer {
         &self,
         font: FontType,
         key: Option<String>,
-      ) -> Result<RegisteredFamiliesType, js_sys::Error> {
+      ) -> Result<RegisteredFamiliesType, $crate::js_sys::Error> {
         self
           .fonts
           .register_value(font, key.as_deref(), $crate::registrations::Retention::Pinned, None)
@@ -217,7 +217,7 @@ macro_rules! wasm_renderer {
         font: FontType,
         key: &str,
         lease: Option<u32>,
-      ) -> Result<RegisteredFamiliesType, js_sys::Error> {
+      ) -> Result<RegisteredFamiliesType, $crate::js_sys::Error> {
         self
           .fonts
           .register_value(font, Some(key), $crate::registrations::Retention::Evictable, lease)
@@ -237,7 +237,7 @@ macro_rules! wasm_renderer {
         key: &str,
         pin: bool,
         lease: Option<u32>,
-      ) -> Result<Option<RegisteredFamiliesType>, js_sys::Error> {
+      ) -> Result<Option<RegisteredFamiliesType>, $crate::js_sys::Error> {
         self.fonts.cached_value(key, pin, lease)
       }
 
@@ -249,7 +249,7 @@ macro_rules! wasm_renderer {
         url: &str,
         data: Vec<u8>,
         lease: Option<u32>,
-      ) -> Result<(), js_sys::Error> {
+      ) -> Result<(), $crate::js_sys::Error> {
         self
           .fonts
           .cache_font_file(url, data, lease)
@@ -292,7 +292,7 @@ macro_rules! wasm_renderer {
 
       /// What the renderer's caches hold and how their lookups went since it was created.
       #[wasm_bindgen(js_name = cacheStats)]
-      pub fn cache_stats(&self) -> Result<CacheStatsType, js_sys::Error> {
+      pub fn cache_stats(&self) -> Result<CacheStatsType, $crate::js_sys::Error> {
         self.fonts.cache_stats_value()
       }
 
@@ -305,7 +305,7 @@ macro_rules! wasm_renderer {
 
       /// Removes every registered font, leaving the bundled fallback font.
       #[wasm_bindgen(js_name = clearFonts)]
-      pub fn clear_fonts(&self) -> Result<(), js_sys::Error> {
+      pub fn clear_fonts(&self) -> Result<(), $crate::js_sys::Error> {
         self.fonts.reset().map_err($crate::js_error)
       }
     }

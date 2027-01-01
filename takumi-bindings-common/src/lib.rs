@@ -48,6 +48,9 @@ pub mod source_cache;
 pub mod warning;
 
 #[cfg(feature = "wasm")]
+#[doc(hidden)]
+pub use js_sys;
+#[cfg(feature = "wasm")]
 use std::fmt::Display;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 

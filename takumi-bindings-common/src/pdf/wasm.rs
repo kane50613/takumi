@@ -207,7 +207,7 @@ macro_rules! pdf_renderer {
         &self,
         node: NodeType,
         options: Option<PdfRenderOptionsType>,
-      ) -> Result<Vec<u8>, js_sys::Error> {
+      ) -> Result<Vec<u8>, $crate::js_sys::Error> {
         self.pdf().render(node.into(), options.map(Into::into))
       }
 
@@ -217,7 +217,7 @@ macro_rules! pdf_renderer {
         &self,
         node: NodeType,
         options: Option<PdfRenderOptionsType>,
-      ) -> Result<PdfOutputType, js_sys::Error> {
+      ) -> Result<PdfOutputType, $crate::js_sys::Error> {
         self
           .pdf()
           .render_with_layout(node.into(), options.map(Into::into))
@@ -231,7 +231,7 @@ macro_rules! pdf_renderer {
         &self,
         node: NodeType,
         options: Option<MeasureOptionsType>,
-      ) -> Result<MeasuredSizeType, js_sys::Error> {
+      ) -> Result<MeasuredSizeType, $crate::js_sys::Error> {
         self.pdf().measure(node.into(), options.map(Into::into))
       }
 
@@ -242,7 +242,7 @@ macro_rules! pdf_renderer {
         node: NodeType,
         options: Option<PdfRenderOptionsType>,
         fonts: Option<ListedFontsType>,
-      ) -> Result<RenderNeedsType, js_sys::Error> {
+      ) -> Result<RenderNeedsType, $crate::js_sys::Error> {
         self
           .pdf()
           .needs(node.into(), options.map(Into::into), fonts.map(Into::into))
