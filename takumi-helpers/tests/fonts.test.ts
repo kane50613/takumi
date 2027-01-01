@@ -606,6 +606,21 @@ describe("fontFromUrl", () => {
       globalThis.fetch = original;
     }
   });
+
+  test("explains how to pass local font bytes when a relative path fails to fetch", async () => {
+    const loader = fontFromUrl("./fonts/Brand.woff2");
+
+    await expect(loader.data()).rejects.toThrow(
+      'Cannot fetch relative font path "./fonts/Brand.woff2". Pass a full http(s) URL, or read the file and pass its bytes in { data }.',
+    );
+  });
+
+  test("keeps the reason of an aborted download of a relative path", async () => {
+    const reason = new TypeError("cancel");
+    const loader = fontFromUrl("./fonts/Brand.woff2", { signal: AbortSignal.abort(reason) });
+
+    await expect(loader.data()).rejects.toBe(reason);
+  });
 });
 
 describe("a stylesheet of a mirror", () => {

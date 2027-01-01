@@ -105,7 +105,8 @@ impl Display for PdfError {
       Self::UncoveredCharacters(characters) => write!(
         f,
         "No font the text can use draws {characters}. Check each font's unicodeRange and the \
-         font-family stack, or register a font that draws them."
+         font-family stack, register a font that draws them, or set uncoveredText to \
+         \"placeholder\" or \"blank\"."
       ),
       Self::PlaceholderForbidden {
         characters,
@@ -809,7 +810,8 @@ mod tests {
     assert_eq!(
       PdfError::UncoveredCharacters("क (U+0915)".into()).to_string(),
       "No font the text can use draws क (U+0915). Check each font's unicodeRange and the \
-       font-family stack, or register a font that draws them."
+       font-family stack, register a font that draws them, or set uncoveredText to \
+       \"placeholder\" or \"blank\"."
     );
     assert_eq!(
       PdfError::UnsupportedFilter("blur(2px)".into()).to_string(),

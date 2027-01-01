@@ -64,23 +64,45 @@ impl ResourceError {
   }
 }
 
+fn is_filesystem_root(path: &Path) -> bool {
+  matches!(
+    path.components().next_back(),
+    Some(Component::RootDir | Component::Prefix(_))
+  )
+}
+
 impl fmt::Display for ResourceError {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     let Self { url, reason } = self;
     match reason {
       Failure::Denied { path, has_roots } => {
-        let directory = Shell::NATIVE.quote(&path.parent().unwrap_or(path).to_string_lossy());
-
-        if *has_roots {
-          write!(
-            f,
-            "{url} is outside the readable directories. Pass `--allow-read {directory}` to allow it."
-          )
+        let parent = path.parent().unwrap_or(path);
+        if is_filesystem_root(parent) {
+          if *has_roots {
+            write!(
+              f,
+              "{url} is outside the readable directories. A leading `/` resolves from the filesystem root, not the input directory. Use a relative path instead."
+            )
+          } else {
+            write!(
+              f,
+              "{url} cannot be read, as standard input grants no directory. A leading `/` resolves from the filesystem root. Use a relative path and pass `--root <dir>`."
+            )
+          }
         } else {
-          write!(
-            f,
-            "{url} cannot be read, as standard input grants no directory. Pass `--root {directory}` to allow it."
-          )
+          let directory = Shell::NATIVE.quote(&parent.to_string_lossy());
+
+          if *has_roots {
+            write!(
+              f,
+              "{url} is outside the readable directories. Pass `--allow-read {directory}` to allow it."
+            )
+          } else {
+            write!(
+              f,
+              "{url} cannot be read, as standard input grants no directory. Pass `--root {directory}` to allow it."
+            )
+          }
         }
       }
       Failure::Escapes => write!(
@@ -455,6 +477,57 @@ mod tests {
         .to_string()
         .contains("`--allow-read '/home/me/my assets'`")
     );
+  }
+
+  #[cfg(unix)]
+  #[test]
+  fn root_relative_denied_does_not_suggest_allowing_root() {
+    let with_roots = ResourceError {
+      url: Url::parse("file:///photo.png").unwrap(),
+      reason: Failure::Denied {
+        path: "/photo.png".into(),
+        has_roots: true,
+      },
+    }
+    .to_string();
+
+    assert!(!with_roots.contains("--allow-read"), "{with_roots}");
+    assert!(with_roots.contains("leading `/`"), "{with_roots}");
+    assert!(with_roots.contains("relative path"), "{with_roots}");
+    assert!(!with_roots.contains("<base href>"), "{with_roots}");
+    assert!(!with_roots.contains("  "), "{with_roots}");
+
+    let from_stdin = ResourceError {
+      url: Url::parse("file:///photo.png").unwrap(),
+      reason: Failure::Denied {
+        path: "/photo.png".into(),
+        has_roots: false,
+      },
+    }
+    .to_string();
+
+    assert!(!from_stdin.contains("--root /"), "{from_stdin}");
+    assert!(from_stdin.contains("leading `/`"), "{from_stdin}");
+    assert!(from_stdin.contains("--root <dir>"), "{from_stdin}");
+    assert!(!from_stdin.contains("<base href>"), "{from_stdin}");
+    assert!(!from_stdin.contains("  "), "{from_stdin}");
+  }
+
+  #[cfg(windows)]
+  #[test]
+  fn drive_root_denied_does_not_suggest_allowing_drive_root() {
+    let denied = ResourceError {
+      url: Url::parse("file:///C:/photo.png").unwrap(),
+      reason: Failure::Denied {
+        path: r"C:\photo.png".into(),
+        has_roots: true,
+      },
+    }
+    .to_string();
+
+    assert!(!denied.contains("--allow-read"), "{denied}");
+    assert!(denied.contains("leading `/`"), "{denied}");
+    assert!(denied.contains("relative path"), "{denied}");
   }
 
   #[test]
