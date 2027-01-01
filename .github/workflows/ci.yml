@@ -654,7 +654,7 @@ jobs:
   test-napi-intel-mac:
     name: Test @takumi-rs/core for x86_64-apple-darwin
     if: github.event_name != 'pull_request'
-    runs-on: macos-15-intel
+    runs-on: macos-26-intel
     needs: build-napi-platforms
     steps:
       - *checkout-js
