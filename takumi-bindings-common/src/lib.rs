@@ -424,10 +424,61 @@ pub fn hash_font(data: &[u8]) -> String {
   FontSource::hash(data).to_text()
 }
 
+/// Shared TypeScript `extern "C"` types used across the WASM bindings.
+#[cfg(feature = "wasm")]
+pub mod wasm_types {
+  use wasm_bindgen::prelude::*;
+
+  #[wasm_bindgen]
+  extern "C" {
+    /// A layout node, the `{ json }` text of one, or HTML markup to parse in its place.
+    #[wasm_bindgen(typescript_type = "Node | string | { json: string }")]
+    #[derive(Debug)]
+    pub type NodeType;
+
+    /// JavaScript type for font input (FontDetails or ByteBuf).
+    #[wasm_bindgen(typescript_type = "Font")]
+    pub type FontType;
+
+    /// JavaScript object holding renderer construction options.
+    #[wasm_bindgen(typescript_type = "RendererOptions")]
+    pub type RendererOptionsType;
+
+    /// JavaScript object reporting what a renderer's caches hold.
+    #[wasm_bindgen(typescript_type = "CacheStats")]
+    pub type CacheStatsType;
+
+    /// JavaScript type for the families produced by `registerFont`.
+    #[wasm_bindgen(typescript_type = "RegisteredFamily[]")]
+    pub type RegisteredFamiliesType;
+
+    /// JavaScript object listing what a node tree needs fetched.
+    #[wasm_bindgen(typescript_type = "RenderNeeds")]
+    pub type RenderNeedsType;
+
+    /// JavaScript list of a render's fonts, described before their bytes arrive.
+    #[wasm_bindgen(typescript_type = "ListedFont[]")]
+    pub type ListedFontsType;
+  }
+}
+
 /// `error` as the JavaScript error a wasm binding throws.
 #[cfg(feature = "wasm")]
-fn js_error(error: impl Display) -> js_sys::Error {
+pub fn js_error(error: impl Display) -> js_sys::Error {
   js_sys::Error::new(&error.to_string())
+}
+
+/// Deserializes optional JavaScript options into `T`, falling back to `T::default()`.
+#[cfg(feature = "wasm")]
+pub fn read_options<T: serde::de::DeserializeOwned + Default>(
+  options: Option<impl Into<JsValue>>,
+) -> Result<T, js_sys::Error> {
+  Ok(
+    options
+      .map(|options| from_value(options.into()).map_err(js_error))
+      .transpose()?
+      .unwrap_or_default(),
+  )
 }
 
 /// A render's default language, parsed from its BCP-47 tag.

@@ -14,17 +14,20 @@ use std::mem::take;
 use js_sys::Uint8Array;
 
 use serde::{Deserialize, Serialize};
-use serde_wasm_bindgen::{Serializer, from_value, to_value};
+use serde_wasm_bindgen::{Serializer, to_value};
 use takumi_bindings_common::{
   FontScope, FontStore, append_css,
   input::{ImageSource, ListedFonts, decode_images, retain_svg},
-  listed_needs, number,
-  renderer::RendererOptions,
+  js_error, listed_needs, number, read_options,
   source::{JsSourceCache, read_source},
   source_cache::Pass,
   stylesheet,
   warning::Reporter,
   wasm_renderer,
+  wasm_types::{
+    CacheStatsType, ListedFontsType, NodeType, RegisteredFamiliesType, RenderNeedsType,
+    RendererOptionsType,
+  },
 };
 use takumi_core::{
   diagnostics::Warnings,
@@ -41,39 +44,17 @@ use wasm_bindgen::prelude::*;
 #[global_allocator]
 static HEAP: takumi_bindings_common::heap::Heap = takumi_bindings_common::heap::Heap::new();
 
-fn map_error(error: impl core::fmt::Display) -> js_sys::Error {
-  js_sys::Error::new(&error.to_string())
-}
-
 #[wasm_bindgen(typescript_custom_section)]
 const TS_APPEND_CONTENT: &'static str = include_str!("./dts-header.d.ts");
 
 #[wasm_bindgen]
 extern "C" {
-  /// A layout node, the `{ json }` text of one, or HTML markup to parse in its place.
-  #[wasm_bindgen(typescript_type = "Node | string | { json: string }")]
-  pub type NodeType;
   /// JavaScript type for font input (details object or raw buffer).
   #[wasm_bindgen(typescript_type = "FontInput")]
   pub type FontType;
-  /// JavaScript object holding the renderer options.
-  #[wasm_bindgen(typescript_type = "RendererOptions")]
-  pub type RendererOptionsType;
-  /// JavaScript object reporting what a renderer's caches hold.
-  #[wasm_bindgen(typescript_type = "CacheStats")]
-  pub type CacheStatsType;
-  /// JavaScript type for the families produced by `registerFont`.
-  #[wasm_bindgen(typescript_type = "RegisteredFamily[]")]
-  pub type RegisteredFamiliesType;
   /// JavaScript object representing render options.
   #[wasm_bindgen(typescript_type = "PaintOptions")]
   pub type RenderOptionsType;
-  /// JavaScript object listing what a node tree needs fetched.
-  #[wasm_bindgen(typescript_type = "RenderNeeds")]
-  pub type RenderNeedsType;
-  /// JavaScript list of a render's fonts, described before their bytes arrive.
-  #[wasm_bindgen(typescript_type = "ListedFont[]")]
-  pub type ListedFontsType;
   /// JavaScript object representing a painted tree.
   #[wasm_bindgen(typescript_type = "RawPaintTree")]
   pub type RawPaintTreeType;
@@ -98,18 +79,6 @@ struct RenderOptions {
   font_scope: FontScope,
   lang: Option<String>,
   color_scheme: Option<ColorScheme>,
-}
-
-impl RenderOptions {
-  /// The options JavaScript passed, or the defaults without any.
-  fn read(options: Option<RenderOptionsType>) -> Result<Self, js_sys::Error> {
-    Ok(
-      options
-        .map(|options| from_value(options.into()).map_err(map_error))
-        .transpose()?
-        .unwrap_or_default(),
-    )
-  }
 }
 
 /// A renderer holding registered fonts and a decoded-resource cache.
@@ -148,7 +117,7 @@ impl Painter {
       .as_deref()
       .map(Lang::parse)
       .transpose()
-      .map_err(map_error)?;
+      .map_err(js_error)?;
     let fonts = self
       .fonts
       .for_needs(&mut options.font_families, listed, &options.font_scope);
@@ -167,7 +136,7 @@ impl Painter {
       .images(images)
       .grapheme_images(options.grapheme_images.unwrap_or_default())
       .cache(self.cache.clone())
-      .stylesheet(stylesheet(&self.cache, options.css, Vec::new()).map_err(map_error)?)
+      .stylesheet(stylesheet(&self.cache, options.css, Vec::new()).map_err(js_error)?)
       .font_families(options.font_families.map(FontFamily::from_names))
       .lang(lang)
       .build();
@@ -191,16 +160,16 @@ impl Painter {
       let mut tree = self
         .with_tree_options(
           node,
-          RenderOptions::read(options)?,
+          read_options(options)?,
           None,
           Pass::Render,
           warnings,
           paint_tree,
         )?
-        .map_err(map_error)?;
+        .map_err(js_error)?;
       let raw = take(&mut tree.document)
         .serialize(&Serializer::json_compatible())
-        .map_err(map_error)?;
+        .map_err(js_error)?;
 
       Ok(RenderedPaint { tree, raw })
     })
@@ -215,7 +184,7 @@ impl Painter {
   ) -> Result<RenderNeedsType, js_sys::Error> {
     Reporter::from_options(options.as_ref().map(AsRef::as_ref)).run(|warnings| {
       let listed = self.fonts.listed(fonts.map(Into::into))?;
-      let mut options = RenderOptions::read(options)?;
+      let mut options: RenderOptions = read_options(options)?;
 
       retain_svg(&mut options.images);
 
@@ -230,7 +199,7 @@ impl Painter {
 
       Ok(
         to_value(&listed_needs(needs, listed.as_ref()))
-          .map_err(map_error)?
+          .map_err(js_error)?
           .unchecked_into(),
       )
     })

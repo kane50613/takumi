@@ -1,16 +1,14 @@
 //! PDF rendering for the WASM bindings: the methods and their JavaScript types.
 
-use std::fmt::Display;
-
 use js_sys::{Error, Object, Uint8Array};
-use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
-use serde_wasm_bindgen::{Deserializer as JsDeserializer, from_value, preserve, to_value};
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_wasm_bindgen::{Deserializer as JsDeserializer, preserve, to_value};
 use takumi_core::{Fonts, diagnostics::Warnings, layout::node::Node, resources::cache::Cache};
 use wasm_bindgen::prelude::*;
 
 use super::{Band, Document, PdfRenderOptions};
 use crate::{
-  FontStore, listed_needs,
+  FontStore, js_error, listed_needs, read_options,
   source::{JsSourceCache, read_source},
   source_cache::Pass,
   warning::Reporter,
@@ -40,10 +38,6 @@ extern "C" {
   /// JavaScript object representing a measured size.
   #[wasm_bindgen(typescript_type = "MeasuredSize")]
   pub type MeasuredSizeType;
-}
-
-fn map_error(error: impl Display) -> Error {
-  Error::new(&error.to_string())
 }
 
 /// The size `measurePdf` returns.
@@ -95,7 +89,7 @@ impl PdfCall<'_> {
   /// The document as PDF bytes.
   pub fn render(&self, node: JsValue, options: Option<JsValue>) -> Result<Vec<u8>, Error> {
     self.with_document(node, options, |doc, fonts| {
-      doc.render(fonts, self.cache).map_err(map_error)
+      doc.render(fonts, self.cache).map_err(js_error)
     })
   }
 
@@ -106,12 +100,12 @@ impl PdfCall<'_> {
     options: Option<JsValue>,
   ) -> Result<PdfOutputType, Error> {
     self.with_document(node, options, |doc, fonts| {
-      let rendered = doc.render_document(fonts, self.cache).map_err(map_error)?;
+      let rendered = doc.render_document(fonts, self.cache).map_err(js_error)?;
       let output: PdfOutputType = Object::new().unchecked_into();
 
       output.set_data(Uint8Array::from(rendered.bytes.as_slice()));
       output.set_page_count(rendered.page_count as u32);
-      output.set_rects(to_value(&rendered.rects).map_err(map_error)?);
+      output.set_rects(to_value(&rendered.rects).map_err(js_error)?);
       Ok(output)
     })
   }
@@ -123,12 +117,12 @@ impl PdfCall<'_> {
     options: Option<JsValue>,
   ) -> Result<MeasuredSizeType, Error> {
     self.with_document(node, options, |doc, fonts| {
-      let measured = doc.measure(fonts, self.cache).map_err(map_error)?;
+      let measured = doc.measure(fonts, self.cache).map_err(js_error)?;
       let size = MeasuredSizeOutput {
         width: measured.width,
         height: measured.height,
       };
-      Ok(to_value(&size).map_err(map_error)?.unchecked_into())
+      Ok(to_value(&size).map_err(js_error)?.unchecked_into())
     })
   }
 
@@ -150,9 +144,9 @@ impl PdfCall<'_> {
       let needs = self
         .read_document(node, options, Pass::Needs, warnings)?
         .needs(&fonts, self.cache)
-        .map_err(map_error)?;
+        .map_err(js_error)?;
 
-      to_value(&listed_needs(needs, listed.as_ref())).map_err(map_error)
+      to_value(&listed_needs(needs, listed.as_ref())).map_err(js_error)
     })
   }
 
@@ -179,23 +173,13 @@ impl PdfCall<'_> {
         // Read anew each time, since a caller may change the object between renders.
         None => {
           let node = Node::deserialize_with_warnings(JsDeserializer::from(value.clone()), warnings)
-            .map_err(map_error)?;
+            .map_err(js_error)?;
 
           Ok((node.into(), Vec::new()))
         }
       }
     })
   }
-}
-
-/// The options `options` describes, their defaults when it is absent.
-fn read_options<T: DeserializeOwned + Default>(options: Option<JsValue>) -> Result<T, Error> {
-  Ok(
-    options
-      .map(|options| from_value(options).map_err(map_error))
-      .transpose()?
-      .unwrap_or_default(),
-  )
 }
 
 /// Exposes the PDF methods on a WASM renderer that `wasm_renderer!` gave a `bands` cache.

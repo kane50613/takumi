@@ -185,15 +185,12 @@ macro_rules! wasm_renderer {
       /// Creates a renderer with the bundled last-resort fonts.
       #[wasm_bindgen(constructor)]
       pub fn new(options: Option<RendererOptionsType>) -> Result<$renderer, js_sys::Error> {
-        let options: RendererOptions = options
-          .map(|options| from_value(options.into()).map_err(map_error))
-          .transpose()?
-          .unwrap_or_default();
+        let options: $crate::renderer::RendererOptions = $crate::read_options(options)?;
 
         let cache = options.cache();
 
         Ok($renderer {
-          fonts: FontStore::new(cache.clone()).map_err(map_error)?,
+          fonts: FontStore::new(cache.clone()).map_err($crate::js_error)?,
           cache,
           sources: JsSourceCache::default(),
           $($extra: JsSourceCache::default(),)*
@@ -256,7 +253,7 @@ macro_rules! wasm_renderer {
         self
           .fonts
           .cache_font_file(url, data, lease)
-          .map_err(map_error)
+          .map_err($crate::js_error)
       }
 
       /// Whether the renderer still holds the `@font-face` file `url`, leasing it to `lease` when it
@@ -309,7 +306,7 @@ macro_rules! wasm_renderer {
       /// Removes every registered font, leaving the bundled fallback font.
       #[wasm_bindgen(js_name = clearFonts)]
       pub fn clear_fonts(&self) -> Result<(), js_sys::Error> {
-        self.fonts.reset().map_err(map_error)
+        self.fonts.reset().map_err($crate::js_error)
       }
     }
   };
