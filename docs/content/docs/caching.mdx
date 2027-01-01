@@ -53,7 +53,9 @@ console.log(stats?.memory.current, stats?.images.misses);
 | `memory.high`               | The most it has held.                                  |
 | `images`, `glyphs`, `fonts` | Each has `current`, `hits`, `misses`, and `evictions`. |
 
-Sizes are estimates, not process memory. Many misses and evictions mean a larger `maxBytes` may help.
+Images drawn only once share an eighth of `maxBytes`. The newest one stays even when it is larger, and images under 64 KiB do not count. An image that returns can use the whole cache.
+
+Sizes are estimates, not process memory. Many misses and evictions mean a larger `maxBytes` may help, unless every render draws a new image.
 
 ## Skip caching an image
 

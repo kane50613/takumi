@@ -3,6 +3,7 @@
 use std::{
   any::{Any, TypeId},
   array,
+  collections::VecDeque,
   convert::Infallible,
   hash::Hash,
   mem::{needs_drop, take},
@@ -569,6 +570,31 @@ pub(crate) struct Pool {
   /// The most bytes the pool and the fonts in use took after either grew.
   high: AtomicU64,
   lifecycle: PoolLifecycle,
+  trial: Mutex<Trial>,
+}
+
+/// The images no later render has drawn yet, oldest first, and the bytes they take. They share
+/// [`TRIAL_SHARE`] of the pool, so a stream of images that never return does not fill it.
+#[derive(Default)]
+struct Trial {
+  entries: VecDeque<(PoolKey, u64)>,
+  bytes: u64,
+}
+
+/// The part of the pool that images on trial may take, as a divisor of its limit.
+const TRIAL_SHARE: u64 = 8;
+
+/// The smallest image worth a place on trial.
+const TRIAL_BYTES: u64 = 64 << 10;
+
+impl Trial {
+  fn take(&mut self, key: &PoolKey) {
+    let index = self.entries.iter().position(|(kept, _)| kept == key);
+
+    if let Some((_, bytes)) = index.and_then(|index| self.entries.remove(index)) {
+      self.bytes -= bytes;
+    }
+  }
 }
 
 impl Pool {
@@ -581,6 +607,7 @@ impl Pool {
       held_fonts: AtomicU64::new(0),
       high: AtomicU64::new(0),
       lifecycle,
+      trial: Mutex::default(),
     }
   }
 
@@ -596,12 +623,14 @@ impl Pool {
 
     // A placeholder publishes to its waiters even when the store declines the entry.
     // Errors and uncached decodes last only for those waiters.
-    match self
-      .store
-      .get_value_or_guard(&PoolKey::SizedImage(key), None)
-    {
+    let pool_key = PoolKey::SizedImage(key);
+
+    match self.store.get_value_or_guard(&pool_key, None) {
       GuardResult::Value(entry) => match entry.value {
-        PoolEntry::SizedImage(image) => Ok(image),
+        PoolEntry::SizedImage(image) => {
+          self.pass(&pool_key);
+          Ok(image)
+        }
         PoolEntry::Transient(result) => result.map_err(|error| error.duplicate()),
         _ => decode(),
       },
@@ -620,8 +649,11 @@ impl Pool {
           },
         };
 
+        let bytes = entry.bytes;
         let _ = guard.insert(entry);
+
         self.kept_one();
+        self.try_out(pool_key, bytes);
         result
       }
       GuardResult::Timeout => decode(),
@@ -684,12 +716,16 @@ impl Pool {
       return None;
     }
 
+    let key = V::pool_key(key);
     let value = self
       .store
-      .get(&V::pool_key(key))
+      .get(&key)
       .and_then(|entry| V::from_entry(entry.value));
 
     self.counts(V::KIND).looked_up(value.is_some());
+    if matches!(V::KIND, Kind::Images) && value.is_some() {
+      self.pass(&key);
+    }
 
     value
   }
@@ -701,9 +737,60 @@ impl Pool {
     }
 
     let entry = Weighed::entry(&key, value);
+    let bytes = entry.bytes;
+    let key = V::pool_key(key);
+    let image = matches!(V::KIND, Kind::Images).then(|| key.clone());
 
-    self.store.insert(V::pool_key(key), entry);
+    self.store.insert(key, entry);
     self.kept_one();
+    if let Some(key) = image {
+      self.try_out(key, bytes);
+    }
+  }
+
+  /// Ends the trial of the image under `key`, which another render drew.
+  fn pass(&self, key: &PoolKey) {
+    self.trial().take(key);
+  }
+
+  /// Puts a new image on trial, and drops the oldest ones past the trial's share, which leave a
+  /// marker. An image whose marker is still there has returned and needs no trial.
+  fn try_out(&self, key: PoolKey, bytes: usize) {
+    let bytes = bytes as u64;
+
+    if bytes < TRIAL_BYTES {
+      return;
+    }
+    let marker = |key: &PoolKey| ContentKey::of_value(key);
+
+    if self.store.remove(&PoolKey::Seen(marker(&key))).is_some() {
+      return;
+    }
+    let mut trial = self.trial();
+    let mut dropped = Vec::new();
+
+    trial.take(&key);
+    trial.entries.push_back((key, bytes));
+    trial.bytes += bytes;
+    while trial.bytes > self.max_bytes() / TRIAL_SHARE
+      && trial.entries.len() > 1
+      && let Some((key, bytes)) = trial.entries.pop_front()
+    {
+      trial.bytes -= bytes;
+      dropped.push(key);
+    }
+    drop(trial);
+
+    for key in dropped {
+      if self.store.remove(&key).is_some() {
+        self.insert(marker(&key), Seen);
+        self.lifecycle.evicted(&key);
+      }
+    }
+  }
+
+  fn trial(&self) -> MutexGuard<'_, Trial> {
+    self.trial.lock().unwrap_or_else(PoisonError::into_inner)
   }
 
   /// Keeps the sample marker so a repeat can check the full content key.
@@ -738,6 +825,7 @@ impl Pool {
 
     let key_bytes = key.heap_bytes();
     let pool_key = V::pool_key(key);
+    let image = matches!(V::KIND, Kind::Images).then(|| pool_key.clone());
     // A wasm module without threads has no concurrent miss to wait on, so it skips quick_cache's
     // placeholder and the thread parking that comes with it.
     #[cfg(all(target_arch = "wasm32", not(target_feature = "atomics")))]
@@ -753,12 +841,18 @@ impl Pool {
 
     match found {
       Ok(entry) => match V::from_entry(entry.value) {
-        Some(value) => Ok(value),
+        Some(value) => {
+          if let Some(key) = &image {
+            self.pass(key);
+          }
+          Ok(value)
+        }
         None => compute(),
       },
       Err(slot) => {
         let value = compute()?;
         let entry = Weighed::entry_beside(key_bytes, value.clone());
+        let bytes = entry.bytes;
 
         #[cfg(all(target_arch = "wasm32", not(target_feature = "atomics")))]
         self.store.insert(slot, entry);
@@ -766,6 +860,9 @@ impl Pool {
         let _ = slot.insert(entry);
 
         self.kept_one();
+        if let Some(key) = image {
+          self.try_out(key, bytes);
+        }
         Ok(value)
       }
     }
