@@ -37,12 +37,10 @@ The `style` prop beats a stylesheet, and a stylesheet beats a Tailwind class. `!
 
 ## Differences from a browser
 
-- `:hover` and `:focus` never match, because an image is one still frame.
+- Interaction selectors such as `:hover` and `:focus` never match.
 - Headings and paragraphs keep their default margins. Set `margin: 0` to remove them.
 - Text is always horizontal.
-- An unknown property or invalid value is ignored, [not always with a warning](/docs/reference#style-properties).
-
-The [property reference](/docs/reference) lists everything it knows.
+- Unsupported properties and invalid values are skipped. The [property reference](/docs/reference#style-properties) lists supported properties and explains which skipped declarations warn.
 
 <Moved
   to="/docs/reference/css"
