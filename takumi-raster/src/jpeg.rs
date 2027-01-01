@@ -305,7 +305,7 @@ struct BlockCoder {
 }
 
 impl BlockCoder {
-  #[cfg_attr(target_arch = "wasm32", optimize(size), inline(never))]
+  #[cfg_attr(target_arch = "wasm32", optimize(speed), inline(never))]
   #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
   fn read_row(
     &mut self,
