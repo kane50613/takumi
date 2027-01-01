@@ -234,7 +234,14 @@ impl Canvas {
       return None;
     }
 
-    let image = Pixmap::new(size)?;
+    let image = Pixmap::checked_size(size.width, size.height)
+      .and_then(|s| {
+        let len = s.width as usize * s.height as usize * 4;
+        let mut data = cache.take_bytes(len)?;
+        data.resize(len, 0);
+        Pixmap::from_vec(data, s)
+      })
+      .or_else(|| Pixmap::new(size))?;
     Some(Self {
       image,
       origin: Point { x: 0, y: 0 },

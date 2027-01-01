@@ -76,10 +76,15 @@ impl PngEncoding {
   /// The encoding that suits `pixels`: flat art's for palette indices, and for RGBA whichever of
   /// flat art's and a photograph's makes a 1-in-32 row sample smaller.
   pub fn for_pixels(pixels: Pixels<'_>) -> Self {
+    Self::for_pixels_in(pixels, None)
+  }
+
+  #[doc(hidden)]
+  pub fn for_pixels_in(pixels: Pixels<'_>, cache: Option<&Cache>) -> Self {
     let Some(sample) = pixels.sample() else {
       return FLAT_PNG;
     };
-    let size = |encoding: Self| encoding.encode(sample).len();
+    let size = |encoding: Self| encoding.encode_segments(sample, cache).len();
     if sample.color_type() == ColorType::Indexed {
       return FLAT_PNG.with_segments(size(FLAT_PNG));
     }
@@ -111,7 +116,7 @@ impl PngEncoding {
   #[inline]
   #[optimize(speed)]
   pub fn encode_in(self, pixels: Pixels<'_>, cache: Option<&Cache>) -> Vec<u8> {
-    self.encode_segments(pixels, cache.filter(|_| self.segments == MAX_SEGMENTS))
+    self.encode_segments(pixels, cache)
   }
 
   #[inline]
@@ -148,8 +153,9 @@ impl PngEncoding {
       self.search,
       self.segments,
       cache
-        .filter(|cache| cache.keeps_png_segments())
+        .filter(|cache| self.segments == MAX_SEGMENTS && cache.keeps_png_segments())
         .map(|cache| SegmentCache { cache, key: &key }),
+      cache,
       |rows, out, scratch| scanlines.append(rows, out, scratch),
     )
   }
@@ -295,7 +301,10 @@ mod tests {
         encoding.encode(pixels)
       );
     }
-    assert_eq!(cache.stats().memory.current, 0);
+    assert_eq!(
+      cache.stats().memory.current,
+      cache.png_segment_pool().reserve_bytes()
+    );
   }
 
   #[test]

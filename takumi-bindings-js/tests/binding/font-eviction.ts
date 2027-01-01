@@ -200,7 +200,8 @@ export function testFontEviction(Renderer: BindingRenderer): void {
 
     /** A renderer whose pool fits what one render of `page` with `data` keeps, and little more. */
     const fitting = async (data: ArrayBuffer) => {
-      const probe = new Renderer();
+      // A cache of the default size also keeps work buffers on musl.
+      const probe = new Renderer({ cache: { maxBytes: 64 << 20 } });
       const fetch = async (_url: string) => new Response(data);
 
       await probe.render(
