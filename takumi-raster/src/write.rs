@@ -192,19 +192,30 @@ impl Bitmap {
   }
 
   pub(crate) fn is_opaque(&self) -> bool {
-    // An AND over sixteen pixels at a time vectorizes where a per-pixel `any` cannot.
-    let opaque = |pixels: &[u8]| {
-      let all = pixels
+    // Checking four u64 pairs (eight pixels) per step stays fast even under -Oz.
+    const ALPHA_PAIR: u64 = 0xFF00_0000_FF00_0000;
+    let (pairs, tail) = self.as_raw().as_chunks::<8>();
+    let (groups, rest) = pairs.as_chunks::<4>();
+
+    for &[a, b, c, d] in groups {
+      let all = u64::from_le_bytes(a)
+        & u64::from_le_bytes(b)
+        & u64::from_le_bytes(c)
+        & u64::from_le_bytes(d);
+
+      if all & ALPHA_PAIR != ALPHA_PAIR {
+        return false;
+      }
+    }
+
+    rest
+      .iter()
+      .all(|&pair| u64::from_le_bytes(pair) & ALPHA_PAIR == ALPHA_PAIR)
+      && tail
         .as_chunks::<4>()
         .0
         .iter()
-        .fold(u32::MAX, |all, pixel| all & u32::from_le_bytes(*pixel));
-
-      all >> 24 == 0xFF
-    };
-    let (runs, tail) = self.as_raw().as_chunks::<64>();
-
-    runs.iter().all(|run| opaque(run)) && opaque(tail)
+        .all(|&pixel| pixel[3] == 0xFF)
   }
 
   pub(crate) fn pixels_mut(&mut self) -> &mut [[u8; 4]] {

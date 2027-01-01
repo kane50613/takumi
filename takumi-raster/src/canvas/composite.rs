@@ -425,26 +425,54 @@ impl Row<'_> {
       let v = channels * u64::from(alpha) + 0x0080_0080_0080_0080;
       ((v + ((v >> 8) & CHANNELS)) >> 8) & CHANNELS
     }
+    #[inline(always)]
+    fn blend_unclipped(dst: &mut [[u8; 4]], mask: &[u8], color: [u8; 4], ink: u64) {
+      for (pixel, &alpha) in dst.iter_mut().zip(mask) {
+        if alpha == 0 {
+          continue;
+        }
+        if alpha == 255 && color[3] == 255 {
+          *pixel = color;
+          continue;
+        }
+        let source = scale(ink, alpha);
+        let opacity = (source >> 48) as u8;
+        if opacity != 0 {
+          let below = if pixel[3] == 0 { 0 } else { widen(*pixel) };
+          let result = source + scale(below, 255 - opacity);
+          *pixel = ((result | result >> 24) as u32).to_le_bytes();
+        }
+      }
+    }
 
     let ink = widen(color);
     let Some(mask) = self.shape.or(self.clip) else {
       return self.solid(color);
     };
-    let clip = self.clip.filter(|_| self.shape.is_some());
-    for (i, (pixel, &alpha)) in self.dst.iter_mut().zip(mask).enumerate() {
-      if alpha == 0 {
-        continue;
+    if let Some(clip) = self.clip.filter(|_| self.shape.is_some()) {
+      for ((pixel, &alpha), &coverage) in self.dst.iter_mut().zip(mask).zip(clip) {
+        if alpha == 0 || coverage == 0 {
+          continue;
+        }
+        let source = scale(scale(ink, alpha), coverage);
+        let opacity = (source >> 48) as u8;
+        if opacity != 0 {
+          let below = if pixel[3] == 0 { 0 } else { widen(*pixel) };
+          let result = source + scale(below, 255 - opacity);
+          *pixel = ((result | result >> 24) as u32).to_le_bytes();
+        }
       }
-      let mut source = scale(ink, alpha);
-      if let Some(clip) = clip {
-        source = scale(source, clip[i]);
+    } else {
+      let (dst, tail) = self.dst.as_chunks_mut::<MASK_RUN>();
+      let (runs, rest) = mask.as_chunks::<MASK_RUN>();
+      for (dst, mask) in dst.iter_mut().zip(runs) {
+        match u64::from_ne_bytes(*mask) {
+          0 => {}
+          u64::MAX if color[3] == 255 => dst.fill(color),
+          _ => blend_unclipped(dst, mask, color, ink),
+        }
       }
-      let opacity = (source >> 48) as u8;
-      if opacity != 0 {
-        let below = if pixel[3] == 0 { 0 } else { widen(*pixel) };
-        let result = source + scale(below, 255 - opacity);
-        *pixel = ((result | result >> 24) as u32).to_le_bytes();
-      }
+      blend_unclipped(tail, rest, color, ink);
     }
   }
 

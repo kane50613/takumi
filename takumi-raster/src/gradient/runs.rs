@@ -58,16 +58,18 @@ impl ColorRuns {
       let (factor, bias) = gradient.fill.interval(interval(starts[index]) as usize);
 
       for channel in 0..4 {
-        let byte = |t: f32| lowp_byte(t * factor[channel] + bias[channel]);
+        let factor = factor[channel];
+        let bias = bias[channel];
+        let byte = |t: f32| lowp_byte(t * factor + bias);
 
-        let low = (start, byte(f32::from_bits(start)));
-        let high = (end, byte(f32::from_bits(end)));
+        let low = byte(f32::from_bits(start));
+        let high = byte(f32::from_bits(end));
 
-        changes += low.1.abs_diff(high.1) as usize;
+        changes += low.abs_diff(high) as usize;
         if changes > usize::from(most) {
           return None;
         }
-        push_changes(&byte, low, high, &mut starts);
+        push_linear_changes(start, end, factor, bias, low, high, &mut starts);
       }
     }
 
@@ -223,6 +225,75 @@ fn push_changes<T: Copy + PartialEq>(
   push_changes(value, middle, high, starts);
 }
 
+/// Solves each byte transition of the monotonic linear ramp `lowp_byte(t * factor + bias)` over
+/// non-negative float bit patterns `[start, end]` directly, avoiding recursive search under `-Oz`.
+fn push_linear_changes(
+  start: u32,
+  end: u32,
+  factor: f32,
+  bias: f32,
+  low: u32,
+  high: u32,
+  starts: &mut Vec<f32>,
+) {
+  if low == high {
+    return;
+  }
+
+  let rising = low < high;
+  let (range, offset) = if rising {
+    ((low + 1)..=high, -0.5_f32)
+  } else {
+    (high..=(low - 1), 0.5_f32)
+  };
+  let lo_f = f32::from_bits(start);
+  let hi_f = f32::from_bits(end);
+
+  for target in range {
+    let is_before = |bits: u32| {
+      let v = lowp_byte(f32::from_bits(bits) * factor + bias);
+      if rising { v < target } else { v > target }
+    };
+    let approx = ((target as f32 + offset) / 255.0 - bias) / factor;
+    let mut b = if approx.is_finite() {
+      approx.clamp(lo_f, hi_f).to_bits().clamp(start + 1, end)
+    } else {
+      start + 1
+    };
+
+    if is_before(b) {
+      for _ in 0..4 {
+        if b >= end || !is_before(b) {
+          break;
+        }
+        b += 1;
+      }
+    } else {
+      for _ in 0..4 {
+        if b <= start + 1 || is_before(b - 1) {
+          break;
+        }
+        b -= 1;
+      }
+    }
+
+    if !is_before(b - 1) || is_before(b) {
+      let (mut lo, mut hi) = if is_before(b) { (b, end) } else { (start, b) };
+      while hi - lo > 1 {
+        let mid = lo + (hi - lo) / 2;
+        if is_before(mid) {
+          lo = mid;
+        } else {
+          hi = mid;
+        }
+      }
+      b = hi;
+    }
+
+    starts.push(f32::from_bits(b));
+  }
+}
+
 /// `round_F_to_U16`, which clamps a color channel and takes the alpha to be in range.
 #[inline(always)]
 pub(super) fn lowp_byte(channel: f32) -> u32 {
@@ -236,6 +307,44 @@ impl Fill {
       Self::TwoStops { factor, bias } => (*factor, *bias),
       Self::EvenlySpaced { factors, biases } => (factors[index], biases[index]),
       Self::Stops(intervals) => (intervals.factors[index], intervals.biases[index]),
+    }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn linear_changes_match_binary_search() {
+    let cases = [
+      (0.0_f32, 1.0_f32, 0.05882353_f32, 0.05882353_f32),
+      (0.0, 1.0, -0.75, 0.9),
+      (0.0, 1.0, 3.5, -0.5),
+      (0.0, 1.0, -4.0, 1.8),
+      (0.25, 0.75, 0.002, 0.5),
+      (0.0, 1.0, 1e-3, 0.5),
+      (0.0, 1.0, -1e-3, 0.5),
+      (0.1, 0.9, 100.0, -20.0),
+    ];
+    for (a, b, factor, bias) in cases {
+      let start = a.to_bits();
+      let end = b.to_bits();
+      let byte = |t: f32| lowp_byte(t * factor + bias);
+      let low = byte(a);
+      let high = byte(b);
+
+      let mut expected = Vec::new();
+      push_changes(&byte, (start, low), (end, high), &mut expected);
+      expected.sort_unstable_by(f32::total_cmp);
+      expected.dedup();
+
+      let mut actual = Vec::new();
+      push_linear_changes(start, end, factor, bias, low, high, &mut actual);
+      actual.sort_unstable_by(f32::total_cmp);
+      actual.dedup();
+
+      assert_eq!(actual, expected, "({a}, {b}, {factor}, {bias})");
     }
   }
 }
