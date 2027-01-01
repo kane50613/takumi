@@ -49,39 +49,42 @@ macro_rules! define_style {
   ]) => { true };
   (@is_border $($other:tt)+) => { false };
   (@push_border $push:ident, $border:ident, $target:ident, [$w:ident, $s:ident, $c:ident]) => {
-    StyleDeclaration::$push($border, &mut $target)
+    StyleDeclaration::$push($border, $target)
   };
   (@push_border $push:ident, $border:ident, $target:ident, [$w1:ident, $w2:ident, $s1:ident, $s2:ident, $c1:ident, $c2:ident]) => {
-    StyleDeclaration::$push($border, &mut $target)
+    StyleDeclaration::$push($border, $target)
   };
   (@push_border $push:ident, $border:ident, $target:ident, [
     $wt:ident, $wr:ident, $wb:ident, $wl:ident,
     $st:ident, $sr:ident, $sb:ident, $sl:ident,
     $ct:ident, $cr:ident, $cb:ident, $cl:ident
   ]) => {
-    StyleDeclaration::$push($border, &mut $target)
+    StyleDeclaration::$push($border, $target)
   };
   (@push_border $push:ident, $border:ident, $target:ident, $($other:tt)+) => {
     unreachable!()
   };
-  (@parse_other $push:ident, $ty:ty, $input:ident, $target:ident, [$only:ident]) => {
-    unreachable!()
+  (@parse_other_fn $push:ident, $ty:ty, [$only:ident]) => {
+    |_, _| unreachable!()
   };
-  (@parse_other $push:ident, $ty:ty, $input:ident, $target:ident, [$w:ident, $s:ident, $c:ident]) => {
-    unreachable!()
+  (@parse_other_fn $push:ident, $ty:ty, [$w:ident, $s:ident, $c:ident]) => {
+    |_, _| unreachable!()
   };
-  (@parse_other $push:ident, $ty:ty, $input:ident, $target:ident, [$w1:ident, $w2:ident, $s1:ident, $s2:ident, $c1:ident, $c2:ident]) => {
-    unreachable!()
+  (@parse_other_fn $push:ident, $ty:ty, [$w1:ident, $w2:ident, $s1:ident, $s2:ident, $c1:ident, $c2:ident]) => {
+    |_, _| unreachable!()
   };
-  (@parse_other $push:ident, $ty:ty, $input:ident, $target:ident, [
+  (@parse_other_fn $push:ident, $ty:ty, [
     $wt:ident, $wr:ident, $wb:ident, $wl:ident,
     $st:ident, $sr:ident, $sb:ident, $sl:ident,
     $ct:ident, $cr:ident, $cb:ident, $cl:ident
   ]) => {
-    unreachable!()
+    |_, _| unreachable!()
   };
-  (@parse_other $push:ident, $ty:ty, $input:ident, $target:ident, $($other:tt)+) => {
-    StyleDeclaration::$push(<$ty as FromCss>::from_css_in($input)?, &mut $target)
+  (@parse_other_fn $push:ident, $ty:ty, $($other:tt)+) => {
+    |input, target| {
+      StyleDeclaration::$push(<$ty as FromCss>::from_css_in(input)?, target);
+      Ok(())
+    }
   };
   (
     groups {
@@ -328,26 +331,38 @@ macro_rules! define_style {
             return Ok(target);
           }
           if Self::IS_BORDER[self as usize] {
-            let border = <Border as FromCss>::from_css_in(input)?;
-            match self {
-              $(
-                Self::[<$shorthand:camel>] => define_style!(
-                  @push_border [<push_ $shorthand>], border, target,
-                  $(|$value|)? [$($target $(: $($field).+)? $(= $argument)?),+]
-                ),
-              )*
-            }
+            self.parse_border(input, &mut target)?;
             return Ok(target);
           }
+          type Parse = for<'i> fn(&mut ValueParser<'_, 'i>, &mut ParsedDeclarations) -> ParseResult<'i, ()>;
+          const PARSERS: &[Parse] = &[
+            $(
+              define_style!(
+                @parse_other_fn [<push_ $shorthand>], $shorthand_ty,
+                $(|$value|)? [$($target $(: $($field).+)? $(= $argument)?),+]
+              ),
+            )*
+          ];
+          PARSERS[self as usize](input, &mut target)?;
+          Ok(target)
+        }
+
+        #[cfg_attr(target_arch = "wasm32", inline(never))]
+        fn parse_border<'i>(
+          self,
+          input: &mut crate::style::ValueParser<'_, 'i>,
+          target: &mut ParsedDeclarations,
+        ) -> ParseResult<'i, ()> {
+          let border = <Border as FromCss>::from_css_in(input)?;
           match self {
             $(
               Self::[<$shorthand:camel>] => define_style!(
-                @parse_other [<push_ $shorthand>], $shorthand_ty, input, target,
+                @push_border [<push_ $shorthand>], border, target,
                 $(|$value|)? [$($target $(: $($field).+)? $(= $argument)?),+]
               ),
             )*
           }
-          Ok(target)
+          Ok(())
         }
 
         pub(in crate::style) const EXPECT_INFO: [(CssExpectedMessage, &'static [&'static str]);
