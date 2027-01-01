@@ -6,6 +6,8 @@ use super::{
   DecodeFailure::{self, Malformed, TooLarge, Truncated},
   DecodeResult, DetectedImageFormat, Dispose, FrameInfo, ImageLimits,
 };
+use crate::{bytes::Bytes, resources::bits::Bits};
+use std::num::NonZeroU32;
 
 const MAX_CODE_BITS: u32 = 12;
 /// How far decoding can read beyond the last pixel, in codes including the last one.
@@ -14,10 +16,10 @@ const LOOKAHEAD: u32 = 6;
 const MAX_BUFFER_BYTES: usize = 50_000_000;
 const TABLE_SIZE: usize = 1 << MAX_CODE_BITS;
 
-pub(super) struct Reader<'a> {
+pub(super) struct Gif<'a> {
   pub(super) size: (u32, u32),
   palette: &'a [u8],
-  rest: &'a [u8],
+  input: Bytes<'a>,
   control: [u8; 4],
   frames: usize,
   pixels: u64,
@@ -39,39 +41,38 @@ fn error(cause: DecodeFailure) -> DecodeError {
   DecodeError::format(DetectedImageFormat::Gif, cause)
 }
 
-fn number(bytes: [u8; 2]) -> u32 {
-  u32::from(u16::from_le_bytes(bytes))
-}
-
-fn palette(input: &[u8], flags: u8) -> DecodeResult<(&[u8], &[u8])> {
+fn palette<'a>(input: &mut Bytes<'a>, flags: u8) -> DecodeResult<&'a [u8]> {
   let size = if flags & 0x80 == 0 {
     0
   } else {
     6 << (flags & 7)
   };
-  input.split_at_checked(size).ok_or_else(|| error(Truncated))
+  input.take(size).map_err(|_| error(Truncated))
 }
 
-impl<'a> Reader<'a> {
+impl<'a> Gif<'a> {
   pub(super) fn new(input: &'a [u8], limits: ImageLimits) -> DecodeResult<Self> {
-    let (signature, rest) = input.split_first_chunk().ok_or_else(|| error(Truncated))?;
+    let mut fields = Bytes::new(input);
+    let signature = fields.take(6).map_err(|_| error(Truncated))?;
     if !matches!(signature, b"GIF87a" | b"GIF89a") {
       return Err(error(Malformed));
     }
-    let (&[w0, w1, h0, h1, flags, _, _], rest) =
-      rest.split_first_chunk().ok_or_else(|| error(Truncated))?;
-    let (palette, rest) = palette(rest, flags)?;
-    let size = (number([w0, w1]), number([h0, h1]));
+    let mut screen = fields.sub(7).map_err(|_| error(Truncated))?;
+    let width = screen.u16_le().map_err(|_| error(Truncated))?;
+    let height = screen.u16_le().map_err(|_| error(Truncated))?;
+    let flags = screen.u8().map_err(|_| error(Truncated))?;
+    let palette = palette(&mut fields, flags)?;
+    let size = (width.into(), height.into());
     let mut reader = Self {
       size,
       palette,
-      rest,
+      input: fields,
       control: [0; 4],
       frames: 0,
       pixels: 0,
       limits,
     };
-    if rest.len() < 2 {
+    if fields.len() < 2 {
       return Err(error(Truncated));
     }
     reader.extensions(true)?;
@@ -80,24 +81,22 @@ impl<'a> Reader<'a> {
   }
 
   fn extensions(&mut self, header: bool) -> DecodeResult<()> {
-    while let [0x21, label, data @ ..] = self.rest {
+    while let [0x21, label, data @ ..] = self.input.rest() {
       if !matches!(*label, 0x01 | 0xF9 | 0xFE | 0xFF) {
         return Err(error(Malformed));
       }
-      let mut rest = data;
+      let mut rest = Bytes::new(data);
       let mut last = &[][..];
       let mut profile = None;
       let mut stored = 0;
       loop {
-        let (&length, tail) = rest.split_first().ok_or_else(|| error(Truncated))?;
+        let length = rest.u8().map_err(|_| error(Truncated))?;
         if length == 0 {
-          self.rest = tail;
+          self.input = rest;
           break;
         }
         let first = last.is_empty();
-        (last, rest) = tail
-          .split_at_checked(usize::from(length))
-          .ok_or_else(|| error(Truncated))?;
+        last = rest.take(length.into()).map_err(|_| error(Truncated))?;
         if header && *label == 0xFF {
           if first {
             // XMP retains sub-block lengths. ICC stores only the payload.
@@ -118,14 +117,17 @@ impl<'a> Reader<'a> {
         self.control = last.try_into().map_err(|_| error(Malformed))?;
       }
     }
-    if self.rest.len() < 2 && !self.at_end() {
+    if self.input.len() < 2 && !self.at_end() {
       return Err(error(Truncated));
     }
     Ok(())
   }
 
   fn at_end(&self) -> bool {
-    self.rest.first() == Some(&0x3B)
+    {
+      let mut input = self.input;
+      input.u8() == Ok(0x3B)
+    }
   }
 
   fn within_budget(&mut self, frame: &Frame) -> DecodeResult<bool> {
@@ -177,48 +179,61 @@ impl<'a> Reader<'a> {
       return Ok(None);
     }
     self.extensions(false)?;
-    let rest = match self.rest {
-      [0x2C, rest @ ..] => rest,
-      [0x3B, ..] => return Ok(None),
+    let mut fields = self.input;
+    match fields.u8() {
+      Ok(0x2C) => {}
+      Ok(0x3B) => return Ok(None),
       _ => return Err(error(Malformed)),
-    };
-    let (&[x0, x1, y0, y1, w0, w1, h0, h1, flags], rest) =
-      rest.split_first_chunk().ok_or_else(|| error(Truncated))?;
-    let (local, rest) = palette(rest, flags)?;
+    }
+    let mut word = || fields.u16_le().map(u32::from).map_err(|_| error(Truncated));
+    let (x, y, width, height) = (word()?, word()?, word()?, word()?);
+    let flags = fields.u8().map_err(|_| error(Truncated))?;
+    let local = palette(&mut fields, flags)?;
     let palette = if local.is_empty() {
       self.palette
     } else {
       local
     };
-    let (&color_bits, blocks) = rest.split_first().ok_or_else(|| error(Truncated))?;
+    let color_bits = fields.u8().map_err(|_| error(Truncated))?;
+    let blocks = fields.rest();
     if blocks.is_empty() {
       return Err(error(Truncated));
     }
     if palette.is_empty() || !(1..MAX_CODE_BITS).contains(&u32::from(color_bits)) {
       return Err(error(Malformed));
     }
-    let (width, height) = (number([w0, w1]), number([h0, h1]));
 
     // A complete picture can survive a missing terminator. The timeline needs the whole block.
     // The first length is read with the descriptor. An empty first block leads into the next length.
     let blocks = blocks.strip_prefix(&[0]).unwrap_or(blocks);
-    let mut rest = blocks;
+    let mut remaining = Bytes::new(blocks);
     let mut compressed = 0;
-    while let Some((&length, tail)) = rest.split_first() {
+    let mut complete = false;
+    while let Ok(length) = remaining.u8() {
       if length == 0 {
+        complete = true;
         break;
       }
       compressed += usize::from(length);
-      rest = tail.get(usize::from(length)..).unwrap_or_default();
+      if remaining.skip(length.into()).is_err() {
+        remaining = Bytes::new(&[]);
+        break;
+      }
     }
-    self.rest = rest.get(1..).unwrap_or_default();
+    self.input = remaining;
+    let consumed = blocks.len() - self.input.len() - usize::from(complete);
     let [control, d0, d1, index] = self.control;
     self.control = [0; 4];
     let transparent = (control & 1 != 0).then_some(index);
     Ok(Some(Frame {
       info: FrameInfo {
-        rect: (number([x0, x1]), number([y0, y1]), width, height),
-        duration_ms: (number([d0, d1]) * 10).max(1),
+        rect: (x, y, width, height),
+        duration_ms: (u32::from(
+          Bytes::new(&[d0, d1])
+            .u16_le()
+            .map_err(|_| error(Truncated))?,
+        ) * 10)
+          .max(1),
         blends: transparent.is_some(),
         dispose: match control >> 2 & 7 {
           2 => Dispose::Background,
@@ -230,8 +245,8 @@ impl<'a> Reader<'a> {
       transparent,
       interlaced: flags & 0x40 != 0,
       color_bits: color_bits.into(),
-      blocks: &blocks[..blocks.len() - rest.len()],
-      complete: !rest.is_empty(),
+      blocks: blocks.get(..consumed).ok_or_else(|| error(Truncated))?,
+      complete,
       compressed,
     }))
   }
@@ -245,44 +260,20 @@ pub(super) struct Lzw {
 
 /// A sub-block can end in the middle of a code. Bits left over go below the next bytes.
 struct Codes<'a> {
-  blocks: &'a [u8],
-  data: &'a [u8],
-  ahead: u64,
-  bits: u32,
+  blocks: Bytes<'a>,
+  bits: Bits<'a>,
 }
 
 impl Codes<'_> {
   fn resume(&mut self) {
-    if self.data.is_empty()
-      && let Some((&length, tail)) = self.blocks.split_first()
+    if self.bits.input.is_empty()
+      && let Ok(length) = self.blocks.u8()
     {
-      (self.data, self.blocks) = tail.split_at(tail.len().min(usize::from(length)));
+      self.bits.input = self
+        .blocks
+        .sub(length.into())
+        .unwrap_or_else(|_| std::mem::replace(&mut self.blocks, Bytes::new(&[])));
     }
-  }
-
-  #[inline(always)]
-  fn refill(&mut self) {
-    let bytes = (64 - self.bits) as usize / 8;
-    if let Some(word) = self.data.first_chunk() {
-      self.ahead |= u64::from_le_bytes(*word) << self.bits;
-      self.data = &self.data[bytes..];
-      self.bits += bytes as u32 * 8;
-    } else {
-      let n = bytes.min(self.data.len());
-      let mut word = [0; 8];
-      word[..n].copy_from_slice(&self.data[..n]);
-      self.ahead |= u64::from_le_bytes(word) << self.bits;
-      self.bits += n as u32 * 8;
-      self.data = &self.data[n..];
-    }
-  }
-
-  #[inline(always)]
-  fn take(&mut self, size: u32) -> usize {
-    let code = self.ahead as usize & ((1 << size) - 1);
-    self.bits -= size;
-    self.ahead >>= size;
-    code
   }
 }
 
@@ -298,18 +289,21 @@ impl Lzw {
     let count = ((width * height) as usize).min(shown.max().unwrap_or(1));
     let exhausted = if frame.complete { Malformed } else { Truncated };
     let mut input = Codes {
-      blocks: frame.blocks,
-      data: &[],
-      ahead: 0,
-      bits: 0,
+      blocks: Bytes::new(frame.blocks),
+      bits: Bits::new(&[]),
     };
     let clear = 1usize << frame.color_bits;
-    let mut size = frame.color_bits + 1;
+    let initial = NonZeroU32::new(frame.color_bits + 1).ok_or_else(|| error(Malformed))?;
+    let mut size = initial;
     let mut next = clear + 2;
+    let mut limit = 1usize << initial.get();
     self.indices.resize(count, 0);
     self.starts.resize(TABLE_SIZE + 1, 0);
     let indices = &mut self.indices;
-    let starts = &mut self.starts;
+    let starts = self
+      .starts
+      .first_chunk_mut::<{ TABLE_SIZE + 1 }>()
+      .ok_or_else(|| error(Malformed))?;
     let mut at = 0;
     if count == 0 {
       return if frame.interlaced && height == 0 {
@@ -321,16 +315,16 @@ impl Lzw {
     loop {
       input.resume();
       if next == clear + 2 {
-        if input.bits < size {
-          input.refill();
+        if input.bits.count < size.get() {
+          input.bits.refill_available();
         }
-        if input.bits < size {
+        if input.bits.count < size.get() {
           if input.blocks.is_empty() {
             return Err(error(exhausted));
           }
           continue;
         }
-        let code = input.take(size);
+        let code = input.bits.take(size.get());
         if code == clear {
           continue;
         }
@@ -340,9 +334,9 @@ impl Lzw {
         if code > clear {
           return Err(error(Malformed));
         }
-        starts[next] = at as u32;
+        *starts.get_mut(next).ok_or_else(|| error(Malformed))? = at as u32;
         next += 1;
-        indices[at] = code as u8;
+        *indices.get_mut(at).ok_or_else(|| error(Malformed))? = code as u8;
         at += 1;
         if at == count {
           return Ok(indices);
@@ -351,8 +345,8 @@ impl Lzw {
 
       // A group of independent codes shares a width and a dictionary.
       loop {
-        input.refill();
-        if input.bits < size {
+        input.bits.refill_available();
+        if input.bits.count < size.get() {
           if input.blocks.is_empty() {
             return Err(error(exhausted));
           }
@@ -360,10 +354,10 @@ impl Lzw {
         }
         let available = next - 1;
         let group = LOOKAHEAD
-          .min(input.bits / size)
-          .min((1usize << size).saturating_sub(available).max(1) as u32);
+          .min(input.bits.count / size)
+          .min(limit.saturating_sub(available).max(1) as u32);
         for _ in 0..group {
-          let code = input.take(size);
+          let code = input.bits.take(size.get());
           if code >= next {
             return Err(error(Malformed));
           }
@@ -372,31 +366,35 @@ impl Lzw {
           }
           if code == clear {
             next = clear + 2;
-            size = frame.color_bits + 1;
+            size = initial;
+            limit = 1usize << initial.get();
             break;
           }
 
           if next <= TABLE_SIZE {
-            starts[next] = at as u32;
+            *starts.get_mut(next).ok_or_else(|| error(Malformed))? = at as u32;
           }
           if code < clear {
-            indices[at] = code as u8;
+            *indices.get_mut(at).ok_or_else(|| error(Malformed))? = code as u8;
             at += 1;
           } else {
             // A dictionary entry is a previous string and the next string's first byte.
-            let start = starts[code] as usize;
-            let stop = starts[code + 1] as usize;
-            let len = stop - start + 1;
+            let code = code & (TABLE_SIZE - 1);
+            let start = *starts.get(code).ok_or_else(|| error(Malformed))? as usize;
+            let stop = *starts.get(code + 1).ok_or_else(|| error(Malformed))? as usize;
+            let len = (stop - start + 1).min(count - at);
             if stop == at {
-              indices[at] = indices[start];
+              *indices.get_mut(at).ok_or_else(|| error(Malformed))? =
+                *indices.get(start).ok_or_else(|| error(Malformed))?;
             }
-            indices.copy_within(start..start + len.min(count - at), at);
+            indices.copy_within(start..start + len, at);
             at += len;
           }
           if next <= TABLE_SIZE {
             next += 1;
-            if next > 1 << size && size < MAX_CODE_BITS {
-              size += 1;
+            if next > limit && limit < TABLE_SIZE {
+              limit *= 2;
+              size = size.saturating_add(1);
             }
           }
           if at >= count {
