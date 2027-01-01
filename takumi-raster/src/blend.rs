@@ -44,6 +44,23 @@ fn blend_premultiplied_pixel_slow(dst: &mut [u8; 4], src: [u8; 4], mode: BlendMo
     .unwrap_or_else(|| store_unorm(highp_blend(unit_pixel(*dst), unit_pixel(src), mode)));
 }
 
+#[inline(always)]
+fn screen(s: Lane, d: Lane) -> Lane {
+  s + d - lowp_div(s * d)
+}
+
+/// Screen uses the same channel operation for RGB and alpha.
+#[optimize(speed)]
+pub(crate) fn screen_row(dst: &mut [[u8; 4]], src: &[[u8; 4]]) {
+  for (dst, src) in dst.iter_mut().zip(src) {
+    if src[3] != 0 {
+      for (d, &s) in dst.iter_mut().zip(src) {
+        *d = screen(Wrapping(u16::from(s)), Wrapping(u16::from(*d))).0 as u8;
+      }
+    }
+  }
+}
+
 /// One of Skia's `lowp` 16-bit lanes, whose arithmetic wraps.
 type Lane = Wrapping<u16>;
 
@@ -59,7 +76,7 @@ const TWO: Lane = Wrapping(2);
 fn lowp_blend(dst: [u8; 4], src: [u8; 4], coverage: u8, mode: BlendMode) -> Option<[u8; 4]> {
   let channel: fn(Lane, Lane, Lane, Lane) -> Lane = match mode {
     BlendMode::Multiply => |s, d, sa, da| lowp_div(s * inv(da) + d * inv(sa) + s * d),
-    BlendMode::Screen => |s, d, _, _| s + d - lowp_div(s * d),
+    BlendMode::Screen => |s, d, _, _| screen(s, d),
     BlendMode::Darken => |s, d, sa, da| s + d - lowp_div((s * da).max(d * sa)),
     BlendMode::Lighten => |s, d, sa, da| s + d - lowp_div((s * da).min(d * sa)),
     BlendMode::Difference => |s, d, sa, da| s + d - TWO * lowp_div((s * da).min(d * sa)),
