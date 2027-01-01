@@ -1,4 +1,6 @@
 #[cfg(feature = "rayon")]
+use rayon::prelude::*;
+#[cfg(feature = "rayon")]
 use std::{collections::VecDeque, sync::LazyLock};
 
 pub use takumi_core::{
@@ -83,8 +85,14 @@ struct FrameRenderer {
   background: Option<FrameBackground>,
 }
 
+#[cfg(all(test, feature = "rayon"))]
+thread_local! { static PAINTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+
 impl FrameRenderer {
   fn paint(&mut self, scene: &Scene) -> Result<Bitmap> {
+    #[cfg(all(test, feature = "rayon"))]
+    PAINTS.set(PAINTS.get() + 1);
+
     let size = scene.size.map(|length| length.round() as u32);
 
     if size.width == 0 || size.height == 0 {
@@ -241,29 +249,26 @@ impl<'a, 'g> Timeline<'a, 'g> {
   }
 }
 
+impl Timeline<'_, '_> {
+  fn options(&self, span: FrameSpan) -> RenderOptions<'_> {
+    let mut options = self.scenes[span.scene].options.clone();
+    options.time_ms = span.local_time_ms;
+    options.warnings = Warnings::default();
+    options
+  }
+}
+
 impl FrameRenderer {
   fn frame(
     &mut self,
     timeline: &Timeline<'_, '_>,
     span: FrameSpan,
   ) -> (Result<Sample>, Vec<Warning>) {
-    let mut options = timeline.scenes[span.scene].options.clone();
-
-    options.time_ms = span.local_time_ms;
-    // Frames render in parallel, so each collects its own and they join in order.
-    let warnings = Warnings::default();
-    options.warnings = warnings.clone();
+    let options = timeline.options(span);
+    let warnings = options.warnings.clone();
     (self.sample(options), warnings.take())
   }
-}
 
-/// A painted scene and the time into it at which it can paint differently.
-struct Sample {
-  image: Bitmap,
-  valid_until_ms: u64,
-}
-
-impl FrameRenderer {
   fn sample(&mut self, options: RenderOptions<'_>) -> Result<Sample> {
     let viewport = options.viewport;
     let root = options.into_render_tree();
@@ -278,6 +283,13 @@ impl FrameRenderer {
     })
   }
 }
+
+/// A painted scene and the time into it at which it can paint differently.
+struct Sample {
+  image: Bitmap,
+  valid_until_ms: u64,
+}
+
 impl Sample {
   /// The frame of `span` showing this sample.
   fn into_frame(self, span: FrameSpan) -> AnimationFrame {
@@ -356,13 +368,61 @@ pub(crate) fn frame_batch_len() -> usize {
   rayon::current_num_threads()
 }
 
+#[cfg(feature = "rayon")]
+type FrameResult = (Result<AnimationFrame>, Vec<Warning>);
+
+#[cfg(feature = "rayon")]
+struct FrameWork<'a, 'g> {
+  span: FrameSpan,
+  next: Option<FrameSpan>,
+  expires: bool,
+  timeline: &'a Timeline<'a, 'g>,
+  renderer: &'a mut FrameRenderer,
+}
+
+#[cfg(feature = "rayon")]
+impl FrameWork<'_, '_> {
+  fn paint(self, held: &mut HeldSample) -> FrameResult {
+    let (sample, warnings) = self.renderer.frame(self.timeline, self.span);
+    (
+      sample.map(|sample| held.keep(self.span, sample, self.next)),
+      warnings,
+    )
+  }
+}
+
+#[cfg(feature = "rayon")]
+fn paint_run(mut work: VecDeque<FrameWork<'_, '_>>) -> (Vec<FrameResult>, HeldSample) {
+  let mut frames = Vec::with_capacity(work.len());
+  let mut held = HeldSample::default();
+  while !work.is_empty() {
+    // A held sample belongs to this scene. Discard prepared successors before painting them.
+    while let Some(frame) = work.front().and_then(|job| held.frame(job.span)) {
+      work.pop_front();
+      frames.push((Ok(frame), Vec::new()));
+    }
+
+    // The first sample that might hold its successor must paint before that successor.
+    let independent = work.iter().take_while(|job| job.expires).count();
+    frames.par_extend(
+      work
+        .par_drain(..independent)
+        .map(|job| job.paint(&mut HeldSample::default())),
+    );
+    if let Some(job) = work.pop_front() {
+      frames.push(job.paint(&mut held));
+    }
+  }
+  (frames, held)
+}
+
 /// Renders one ordered batch when the previous batch has been consumed and the held sample expires.
 #[cfg(feature = "rayon")]
 pub(crate) struct ChunkedFrames<'a, 'g> {
   warnings: &'a Warnings,
   timeline: &'a Timeline<'a, 'g>,
   next: u32,
-  ready: VecDeque<Result<AnimationFrame>>,
+  ready: VecDeque<FrameResult>,
   held: HeldSample,
   /// Each slot keeps its background for the corresponding frame in the next batch.
   renderers: Vec<FrameRenderer>,
@@ -409,9 +469,8 @@ impl Iterator for ChunkedFrames<'_, '_> {
   type Item = Result<AnimationFrame>;
 
   fn next(&mut self) -> Option<Self::Item> {
-    use rayon::prelude::*;
-
-    if let Some(frame) = self.ready.pop_front() {
+    if let Some((frame, warnings)) = self.ready.pop_front() {
+      self.warnings.replay(&warnings);
       return Some(frame);
     }
 
@@ -425,39 +484,52 @@ impl Iterator for ChunkedFrames<'_, '_> {
     }
 
     let end = timeline.len().min(self.next + self.renderers.len() as u32);
-    let last_chunk = end == timeline.len();
-    let chunk: Vec<_> = (self.next..end)
-      .filter_map(|index| timeline.span(index))
+    let spans: Vec<_> = (self.next..end)
+      .filter_map(|index| Some((timeline.span(index)?, timeline.span(index + 1))))
       .collect();
-    let samples: Vec<_> = self
+    let jobs: Vec<_> = self
       .renderers
       .par_iter_mut()
-      .zip(&chunk)
-      .map(|(renderer, &span)| {
-        let frame = renderer.frame(timeline, span);
-        if last_chunk {
-          renderer.background = None;
+      .zip(spans)
+      .map(|(renderer, (span, next))| {
+        let expires = next.is_none_or(|next| {
+          next.scene != span.scene || {
+            // The styled tree stays on this worker. Later phases can shorten its validity
+            // (such as by sampling an animated image), so only a known expiry is conclusive.
+            let boxes = timeline.options(span).into_render_tree();
+            next.local_time_ms >= boxes.root().context.resources.valid_until_ms()
+          }
+        });
+        FrameWork {
+          span,
+          next,
+          expires,
+          timeline,
+          renderer,
         }
-        frame
       })
       .collect();
 
+    let mut jobs = jobs.into_iter().peekable();
+    let mut runs = Vec::new();
+    while let Some(first) = jobs.next() {
+      let scene = first.span.scene;
+      let mut run = VecDeque::from([first]);
+      while jobs.peek().is_some_and(|job| job.span.scene == scene) {
+        run.extend(jobs.next());
+      }
+      runs.push(run);
+    }
+
+    for (frames, held) in runs.into_par_iter().map(paint_run).collect::<Vec<_>>() {
+      self.ready.extend(frames);
+      self.held = held;
+    }
     self.next = end;
-
-    let next = timeline.span(self.next);
-
-    self.ready.extend(chunk.iter().zip(samples).enumerate().map(
-      |(index, (&span, (sample, frame)))| {
-        if let Some(frame) = self.held.frame(span) {
-          return Ok(frame);
-        }
-        self.warnings.replay(&frame);
-        let following = chunk.get(index + 1).copied().or(next);
-
-        sample.map(|sample| self.held.keep(span, sample, following))
-      },
-    ));
-    self.ready.pop_front()
+    if self.next == timeline.len() {
+      self.renderers.clear();
+    }
+    self.next()
   }
 }
 
@@ -602,6 +674,33 @@ mod tests {
     };
 
     assert_eq!([printed(), printed()], [1, 0]);
+  }
+
+  #[cfg(feature = "rayon")]
+  #[test]
+  fn parallel_batch_paints_each_static_scene_once() {
+    use super::{ChunkedFrames, PAINTS};
+
+    let pool = rayon::ThreadPoolBuilder::new()
+      .num_threads(8)
+      .build()
+      .unwrap();
+    let fonts = Fonts::default();
+    for count in [1, 4] {
+      pool.broadcast(|_| PAINTS.set(0));
+      let scenes: Vec<_> = (0..count).map(|_| make_scene(&fonts, 300)).collect();
+      let timeline = Timeline::new(&scenes, 10).unwrap();
+      let frames = pool.install(|| {
+        ChunkedFrames::collecting(&timeline, &Warnings::empty(), 8)
+          .collect::<crate::Result<Vec<_>>>()
+          .unwrap()
+      });
+      assert_eq!(frames.len(), count * 3);
+      assert_eq!(
+        pool.broadcast(|_| PAINTS.get()).into_iter().sum::<usize>(),
+        count
+      );
+    }
   }
 
   #[test]

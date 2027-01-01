@@ -255,7 +255,7 @@ fn mipmap_level_pixels(
     mip.finish().map(Arc::new)
   };
   // A crop at full size costs one copy to make and its whole size to keep.
-  let Some((cache, source)) = cache.filter(|_| level > 0) else {
+  let Some((cache, source)) = cache.filter(|(_, source)| level > 0 && !source.is_one_off()) else {
     return build();
   };
   let crop = (

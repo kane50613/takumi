@@ -141,6 +141,36 @@ fn render_once(cache: &Cache, photo_png: &[u8]) {
   render(options).unwrap();
 }
 
+/// A photo drawn small leaves its scaled copy for the next render, unless the host draws it once.
+#[test]
+fn a_one_off_photo_leaves_no_scaled_copy() {
+  let photo_png = ImageBuffer::from_rgba_bytes(vec![128; 256 * 256 * 4], 256, 256)
+    .unwrap()
+    .encode_png()
+    .unwrap();
+
+  for (mode, keeps) in [(ImageCacheMode::Auto, true), (ImageCacheMode::None, false)] {
+    let cache = Cache::default();
+    let photo = cache.decode_image(&photo_png, mode).unwrap();
+    let node = Node::image(photo).with_style(
+      Style::default()
+        .with(StyleDeclaration::width(Px(40.0)))
+        .with(StyleDeclaration::height(Px(40.0))),
+    );
+    render(
+      RenderOptions::builder()
+        .viewport(create_test_viewport())
+        .node(node)
+        .fonts(&CONTEXT)
+        .cache(cache.clone())
+        .build(),
+    )
+    .unwrap();
+
+    assert_eq!(cache.stats().images.current > 0, keeps, "{mode:?}");
+  }
+}
+
 /// Warm caches with a few renders, then assert many more renders leave live
 /// heap bytes where the warmup put them (small slack for allocator noise).
 #[test]

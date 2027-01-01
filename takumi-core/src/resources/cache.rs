@@ -228,7 +228,16 @@ impl Cache {
 
     match source {
       Some(source) if source.is_read_from(bytes) => Ok(source),
-      _ => ImageSource::read(bytes, self.image_limits(), None, || None),
+      _ => {
+        let mut source = ImageSource::read(bytes, self.image_limits(), None, || None)?;
+        if matches!(mode, ImageCacheMode::None)
+          && let ImageSource::Bitmap(image) = &mut source
+          && let Some(image) = Arc::get_mut(image)
+        {
+          image.mark_one_off();
+        }
+        Ok(source)
+      }
     }
   }
 
