@@ -273,7 +273,7 @@ export function rewriteForCompression(input: Uint8Array, forGzip = false) {
   if (forGzip) {
     const canonical = new WasmModule(output);
     const grouped = gzipOrder(canonical);
-    output = canonical.write({ order: grouped });
+    output = canonical.write({ order: grouped, mergeSegments: true });
     namedOrder = grouped.map((index) => {
       const original = order[index];
       if (original === undefined) {
