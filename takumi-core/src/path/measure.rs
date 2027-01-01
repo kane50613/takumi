@@ -131,29 +131,86 @@ fn tspan_big_enough(span: u32) -> bool {
   span >> 10 != 0
 }
 
-fn quad_too_curvy(points: &[Point<f32>; 3], tolerance: f32) -> bool {
-  let dx = (points[1].x / 2.0) - (((points[0].x + points[2].x) / 2.0) / 2.0);
-  let dy = (points[1].y / 2.0) - (((points[0].y + points[2].y) / 2.0) / 2.0);
-
-  dx.abs().max(dy.abs()) > tolerance
-}
-
 fn cheap_dist_exceeds_limit(point: Point<f32>, x: f32, y: f32, tolerance: f32) -> bool {
   (x - point.x).abs().max((y - point.y).abs()) > tolerance
 }
 
-fn cubic_too_curvy(points: &[Point<f32>; 4], tolerance: f32) -> bool {
-  let at = |t: f32| {
-    (
-      lerp(points[0].x, points[3].x, t),
-      lerp(points[0].y, points[3].y, t),
-    )
-  };
-  let (x1, y1) = at(1.0 / 3.0);
-  let (x2, y2) = at(2.0 / 3.0);
+trait Curve: Copy {
+  const KIND: SegmentType;
+  fn chord_length(self) -> f32;
+  fn too_curvy(self, tolerance: f32) -> bool;
+  fn chop(self, t: f32) -> (Self, Self);
+  fn emit(self, builder: &mut PathBuilder);
+}
 
-  cheap_dist_exceeds_limit(points[1], x1, y1, tolerance)
-    || cheap_dist_exceeds_limit(points[2], x2, y2, tolerance)
+impl Curve for [Point<f32>; 3] {
+  const KIND: SegmentType = SegmentType::Quad;
+
+  fn chord_length(self) -> f32 {
+    self[0].distance(self[2])
+  }
+
+  fn too_curvy(self, tolerance: f32) -> bool {
+    let dx = (self[1].x / 2.0) - (((self[0].x + self[2].x) / 2.0) / 2.0);
+    let dy = (self[1].y / 2.0) - (((self[0].y + self[2].y) / 2.0) / 2.0);
+
+    dx.abs().max(dy.abs()) > tolerance
+  }
+
+  fn chop(self, t: f32) -> (Self, Self) {
+    let h = chop_quad_at(self, t);
+    ([h[0], h[1], h[2]], [h[2], h[3], h[4]])
+  }
+
+  fn emit(self, builder: &mut PathBuilder) {
+    builder.quad_to(self[1].x, self[1].y, self[2].x, self[2].y);
+  }
+}
+
+impl Curve for [Point<f32>; 4] {
+  const KIND: SegmentType = SegmentType::Cubic;
+
+  fn chord_length(self) -> f32 {
+    self[0].distance(self[3])
+  }
+
+  fn too_curvy(self, tolerance: f32) -> bool {
+    let at = |t: f32| (lerp(self[0].x, self[3].x, t), lerp(self[0].y, self[3].y, t));
+    let (x1, y1) = at(1.0 / 3.0);
+    let (x2, y2) = at(2.0 / 3.0);
+
+    cheap_dist_exceeds_limit(self[1], x1, y1, tolerance)
+      || cheap_dist_exceeds_limit(self[2], x2, y2, tolerance)
+  }
+
+  fn chop(self, t: f32) -> (Self, Self) {
+    let h = chop_cubic_at(&self, t);
+    ([h[0], h[1], h[2], h[3]], [h[3], h[4], h[5], h[6]])
+  }
+
+  fn emit(self, builder: &mut PathBuilder) {
+    builder.cubic_to(
+      self[1].x, self[1].y, self[2].x, self[2].y, self[3].x, self[3].y,
+    );
+  }
+}
+
+fn sub_curve<C: Curve>(curve: C, start_t: f32, stop_t: f32) -> C {
+  if start_t == 0.0 {
+    if stop_t == 1.0 {
+      curve
+    } else {
+      curve.chop(stop_t).0
+    }
+  } else {
+    let rest = curve.chop(start_t).1;
+
+    if stop_t == 1.0 {
+      rest
+    } else {
+      rest.chop((stop_t - start_t) / (1.0 - start_t)).0
+    }
+  }
 }
 
 impl<'a> ContourMeasures<'a> {
@@ -228,7 +285,7 @@ impl<'a> ContourMeasures<'a> {
 
           self.point += 2;
           distance =
-            contour.quad_segments(&quad, distance, 0, MAX_T_VALUE, index, 0, self.tolerance);
+            contour.curve_segments(quad, distance, (0, MAX_T_VALUE), index, 0, self.tolerance);
 
           if distance > previous {
             contour.points.extend_from_slice(&quad[1..]);
@@ -248,7 +305,7 @@ impl<'a> ContourMeasures<'a> {
 
           self.point += 3;
           distance =
-            contour.cubic_segments(&cubic, distance, 0, MAX_T_VALUE, index, 0, self.tolerance);
+            contour.curve_segments(cubic, distance, (0, MAX_T_VALUE), index, 0, self.tolerance);
 
           if distance > previous {
             contour.points.extend_from_slice(&cubic[1..]);
@@ -311,101 +368,43 @@ impl ContourMeasure {
     next
   }
 
-  /// `compute_quad_segs`.
-  #[allow(clippy::too_many_arguments)]
-  fn quad_segments(
+  /// `compute_quad_segs` / `compute_cubic_segs`.
+  fn curve_segments<C: Curve>(
     &mut self,
-    quad: &[Point<f32>; 3],
+    curve: C,
     distance: f32,
-    min_t: u32,
-    max_t: u32,
+    (min_t, max_t): (u32, u32),
     point_index: usize,
     depth: u32,
     tolerance: f32,
   ) -> f32 {
-    if depth < MAX_RECURSION_DEPTH
-      && tspan_big_enough(max_t - min_t)
-      && quad_too_curvy(quad, tolerance)
+    if depth < MAX_RECURSION_DEPTH && tspan_big_enough(max_t - min_t) && curve.too_curvy(tolerance)
     {
-      let halves = chop_quad_at(*quad, 0.5);
+      let (first, second) = curve.chop(0.5);
       let half_t = (min_t + max_t) >> 1;
-      let first = [halves[0], halves[1], halves[2]];
-      let second = [halves[2], halves[3], halves[4]];
-      let distance = self.quad_segments(
-        &first,
+      let distance = self.curve_segments(
+        first,
         distance,
-        min_t,
-        half_t,
+        (min_t, half_t),
         point_index,
         depth + 1,
         tolerance,
       );
 
-      return self.quad_segments(
-        &second,
+      return self.curve_segments(
+        second,
         distance,
-        half_t,
-        max_t,
+        (half_t, max_t),
         point_index,
         depth + 1,
         tolerance,
       );
     }
 
-    let next = distance + quad[0].distance(quad[2]);
+    let next = distance + curve.chord_length();
 
     if next > distance {
-      self.push(next, point_index, SegmentType::Quad, max_t);
-    }
-
-    next
-  }
-
-  /// `compute_cubic_segs`.
-  #[allow(clippy::too_many_arguments)]
-  fn cubic_segments(
-    &mut self,
-    cubic: &[Point<f32>; 4],
-    distance: f32,
-    min_t: u32,
-    max_t: u32,
-    point_index: usize,
-    depth: u32,
-    tolerance: f32,
-  ) -> f32 {
-    if depth < MAX_RECURSION_DEPTH
-      && tspan_big_enough(max_t - min_t)
-      && cubic_too_curvy(cubic, tolerance)
-    {
-      let halves = chop_cubic_at(cubic, 0.5);
-      let half_t = (min_t + max_t) >> 1;
-      let first = [halves[0], halves[1], halves[2], halves[3]];
-      let second = [halves[3], halves[4], halves[5], halves[6]];
-      let distance = self.cubic_segments(
-        &first,
-        distance,
-        min_t,
-        half_t,
-        point_index,
-        depth + 1,
-        tolerance,
-      );
-
-      return self.cubic_segments(
-        &second,
-        distance,
-        half_t,
-        max_t,
-        point_index,
-        depth + 1,
-        tolerance,
-      );
-    }
-
-    let next = distance + cubic[0].distance(cubic[3]);
-
-    if next > distance {
-      self.push(next, point_index, SegmentType::Cubic, max_t);
+      self.push(next, point_index, C::KIND, max_t);
     }
 
     next
@@ -582,58 +581,15 @@ impl ContourMeasure {
         }
       }
       SegmentType::Quad => {
-        let quad = [points[0], points[1], points[2]];
-        let [control, to] = if start_t == 0.0 {
-          if stop_t == 1.0 {
-            [quad[1], quad[2]]
-          } else {
-            let chopped = chop_quad_at(quad, stop_t);
-
-            [chopped[1], chopped[2]]
-          }
-        } else {
-          let chopped = chop_quad_at(quad, start_t);
-
-          if stop_t == 1.0 {
-            [chopped[3], chopped[4]]
-          } else {
-            let rest = chop_quad_at(
-              [chopped[2], chopped[3], chopped[4]],
-              (stop_t - start_t) / (1.0 - start_t),
-            );
-
-            [rest[1], rest[2]]
-          }
-        };
-
-        builder.quad_to(control.x, control.y, to.x, to.y);
+        sub_curve([points[0], points[1], points[2]], start_t, stop_t).emit(builder);
       }
       SegmentType::Cubic => {
-        let cubic = [points[0], points[1], points[2], points[3]];
-        let [first, second, to] = if start_t == 0.0 {
-          if stop_t == 1.0 {
-            [cubic[1], cubic[2], cubic[3]]
-          } else {
-            let chopped = chop_cubic_at(&cubic, stop_t);
-
-            [chopped[1], chopped[2], chopped[3]]
-          }
-        } else {
-          let chopped = chop_cubic_at(&cubic, start_t);
-
-          if stop_t == 1.0 {
-            [chopped[4], chopped[5], chopped[6]]
-          } else {
-            let rest = chop_cubic_at(
-              &[chopped[3], chopped[4], chopped[5], chopped[6]],
-              (stop_t - start_t) / (1.0 - start_t),
-            );
-
-            [rest[1], rest[2], rest[3]]
-          }
-        };
-
-        builder.cubic_to(first.x, first.y, second.x, second.y, to.x, to.y);
+        sub_curve(
+          [points[0], points[1], points[2], points[3]],
+          start_t,
+          stop_t,
+        )
+        .emit(builder);
       }
     }
   }
