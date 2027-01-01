@@ -89,8 +89,6 @@ pub enum ValidationError {
   // We need this because for some standards we need to add the
   // xmp:History attribute.
   MissingDocumentDate,
-  /// The PDF contains an image with `interpolate` set to `true`.
-  ImageInterpolation,
   /// The PDF contains an embedded file.
   EmbeddedFile(EmbedError),
   /// The PDF contains no tagging.
@@ -232,8 +230,7 @@ impl Archival {
       ValidationError::MissingCMYKProfile
       | ValidationError::ContainsNotDefGlyph(..)
       | ValidationError::RestrictedLicense
-      | ValidationError::MissingDocumentDate
-      | ValidationError::ImageInterpolation => true,
+      | ValidationError::MissingDocumentDate => true,
       ValidationError::NoDocumentTitle
       | ValidationError::MissingHeadingTitle
       | ValidationError::MissingDocumentOutline => false,
@@ -335,7 +332,6 @@ impl Accessibility {
       | ValidationError::ContainsPostScript
       | ValidationError::MissingCMYKProfile
       | ValidationError::UnicodePrivateArea(..)
-      | ValidationError::ImageInterpolation
       | ValidationError::EmbeddedFile(
         EmbedError::Existence | EmbedError::MissingDate | EmbedError::MissingMimeType,
       )

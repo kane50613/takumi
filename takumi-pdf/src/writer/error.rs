@@ -104,7 +104,6 @@ fn broken_rule(error: &ValidationError) -> Cow<'static, str> {
     ValidationError::InvalidCodepointMapping(character) => format!("the text holds U+{:04X}, which is not allowed. Remove it.", u32::from(*character)).into(),
     ValidationError::UnicodePrivateArea(character) => format!("the text holds the private use character U+{:04X}, such as an icon font draws. Draw it as an image with `alt`.", u32::from(*character)).into(),
     ValidationError::RestrictedLicense => "a font's license forbids embedding it. Use another font.".into(),
-    ValidationError::ImageInterpolation => "an image asks for smoothing. Set `image-rendering: pixelated` on it.".into(),
     ValidationError::MissingCMYKProfile => "an image is CMYK with no color profile. Convert it to RGB.".into(),
     ValidationError::ContainsPostScript => "a gradient needs PostScript. Replace repeating and conic gradients.".into(),
     ValidationError::TooLongString => "a string is longer than 32767 bytes. Shorten the title, authors, link or `alt` text.".into(),

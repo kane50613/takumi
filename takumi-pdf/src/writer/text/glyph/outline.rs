@@ -14,7 +14,7 @@ pub(crate) fn glyph_path(font: &Font, glyph: GlyphId) -> Option<Path> {
   let outline_glyphs = font.outline_glyphs();
   let mut path_builder = PathBuilder::new();
 
-  if let Some(outline_glyph) = outline_glyphs.get(glyph.to_skrifa()) {
+  if let Some(outline_glyph) = outline_glyphs.get(glyph) {
     draw_outline(
       &outline_glyph,
       DrawSettings::unhinted(skrifa::instance::Size::unscaled(), font.location_ref()),

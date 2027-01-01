@@ -1,7 +1,4 @@
-use std::{
-  hash::Hash,
-  sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError},
-};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use rustc_hash::FxHashMap;
 use skrifa::{
@@ -14,7 +11,7 @@ use skrifa::{
 use takumi_core::{content_key::ContentKey, geometry::Rect, style::number};
 use yoke::{Yoke, Yokeable};
 
-use crate::writer::{Data, num::FiniteF32, text::GlyphId, util::cache_key};
+use crate::writer::{Data, text::GlyphId, util::cache_key};
 
 pub(crate) type Codepoints = Arc<OnceLock<Box<[u32]>>>;
 
@@ -34,7 +31,7 @@ impl Font {
     data: Data,
     data_id: ContentKey,
     index: u32,
-    variation_coords: &[(Tag, f32)],
+    variation_coords: &[([u8; 4], f32)],
     codepoints: Codepoints,
   ) -> Option<Self> {
     let font_info = FontInfo::new(data.as_ref(), index, variation_coords)?;
@@ -111,11 +108,7 @@ impl Font {
   /// Whether `glyph` has a damaged picture and nothing else to draw.
   pub(crate) fn lost_glyph(&self, glyph: GlyphId) -> bool {
     self.has_damaged_picture(glyph)
-      && self
-        .font_ref()
-        .color_glyphs()
-        .get(glyph.to_skrifa())
-        .is_none()
+      && self.font_ref().color_glyphs().get(glyph).is_none()
       && super::outline::glyph_path(self, glyph).is_none()
   }
 
@@ -128,23 +121,23 @@ impl Font {
   }
 
   pub(crate) fn cap_height(&self) -> Option<f32> {
-    self.font_info().cap_height.map(|n| n.get())
+    self.font_info().cap_height
   }
 
   pub(crate) fn ascent(&self) -> f32 {
-    self.font_info().ascent.get()
+    self.font_info().ascent
   }
 
   pub(crate) fn weight(&self) -> f32 {
-    self.font_info().weight.get()
+    self.font_info().weight
   }
 
   pub(crate) fn stretch(&self) -> f32 {
-    self.font_info().stretch.get()
+    self.font_info().stretch
   }
 
   pub(crate) fn descent(&self) -> f32 {
-    self.font_info().descent.get()
+    self.font_info().descent
   }
 
   pub(crate) fn num_glyphs(&self) -> u32 {
@@ -156,7 +149,7 @@ impl Font {
   }
 
   pub(crate) fn italic_angle(&self) -> f32 {
-    self.font_info().italic_angle.get()
+    self.font_info().italic_angle
   }
 
   /// The units per em of the font.
@@ -211,23 +204,7 @@ impl Font {
       .lock()
       .unwrap_or_else(|poisoned| poisoned.into_inner())
       .entry(glyph_id)
-      .or_insert_with(|| self.glyph_metrics().advance_width(glyph_id.to_skrifa()))
-  }
-}
-
-/// A 4-byte OpenType tag.
-#[derive(Copy, Debug, Clone, Eq, PartialEq, Ord, PartialOrd, Hash)]
-pub struct Tag([u8; 4]);
-
-impl Tag {
-  /// Create a new tag.
-  pub fn new(tag: &[u8; 4]) -> Self {
-    Self(*tag)
-  }
-
-  /// Return the value of the tag.
-  pub fn get(&self) -> &[u8; 4] {
-    &self.0
+      .or_insert_with(|| self.glyph_metrics().advance_width(glyph_id))
   }
 }
 
@@ -244,12 +221,12 @@ pub(crate) struct FontInfo {
   global_bbox: Rect<f32>,
   num_glyphs: u32,
   postscript_name: Option<String>,
-  ascent: FiniteF32,
-  descent: FiniteF32,
-  cap_height: Option<FiniteF32>,
+  ascent: f32,
+  descent: f32,
+  cap_height: Option<f32>,
   is_monospaced: bool,
-  italic_angle: FiniteF32,
-  weight: FiniteF32,
+  italic_angle: f32,
+  weight: f32,
   has_glyf: bool,
   has_cff: bool,
   has_cff2: bool,
@@ -257,7 +234,7 @@ pub(crate) struct FontInfo {
   has_colr: bool,
   has_bitmap_strikes: bool,
   is_last_resort: bool,
-  stretch: FiniteF32,
+  stretch: f32,
 }
 
 struct Repr {
@@ -273,12 +250,12 @@ struct Repr {
 }
 
 impl FontInfo {
-  pub(crate) fn new(data: &[u8], index: u32, var_coords: &[(Tag, f32)]) -> Option<Self> {
+  pub(crate) fn new(data: &[u8], index: u32, var_coords: &[([u8; 4], f32)]) -> Option<Self> {
     let font_ref = FontRef::from_index(data, index).ok()?;
     let location = font_ref.axes().location(
       var_coords
         .iter()
-        .map(|i| (skrifa::Tag::new(i.0.get()), i.1)),
+        .map(|&(tag, value)| (skrifa::Tag::new(&tag), value)),
     );
     let instance = Instance {
       font: &font_ref,
@@ -292,30 +269,31 @@ impl FontInfo {
 
     let metrics = font_ref.metrics(Size::unscaled(), &location);
     let os_2 = font_ref.os2().ok();
-    let ascent = FiniteF32::new(
+    let finite = |value: f32| value.is_finite().then_some(value);
+    let ascent = finite(
       os_2
         .as_ref()
         .map(|s| s.s_typo_ascender() as f32)
         .unwrap_or(metrics.ascent),
     )?;
-    let descent = FiniteF32::new(
+    let descent = finite(
       os_2
         .as_ref()
         .map(|s| s.s_typo_descender() as f32)
         .unwrap_or(metrics.descent),
     )?;
     let is_monospaced = metrics.is_monospace;
-    let cap_height = metrics.cap_height.and_then(FiniteF32::new);
+    let cap_height = metrics.cap_height.and_then(finite);
     // Unlike the optional cap height, the descriptor requires an italic angle, so a damaged one
     // is written as upright.
-    let italic_angle = FiniteF32::new(instance.coordinate(b"slnt").unwrap_or(metrics.italic_angle))
-      .or_else(|| FiniteF32::new(0.0))?;
-    let weight = FiniteF32::new(
+    let italic_angle =
+      finite(instance.coordinate(b"slnt").unwrap_or(metrics.italic_angle)).unwrap_or(0.0);
+    let weight = finite(
       instance
         .coordinate(b"wght")
         .unwrap_or_else(|| font_ref.attributes().weight.value()),
     )?;
-    let stretch = FiniteF32::new(instance.coordinate(b"wdth").map_or_else(
+    let stretch = finite(instance.coordinate(b"wdth").map_or_else(
       || font_ref.attributes().stretch.ratio(),
       |width| width / 100.0,
     ))?;
@@ -381,7 +359,7 @@ impl FontInfo {
 struct Instance<'a> {
   font: &'a FontRef<'a>,
   location: &'a Location,
-  coordinates: &'a [(Tag, f32)],
+  coordinates: &'a [([u8; 4], f32)],
 }
 
 impl Instance<'_> {
@@ -398,7 +376,7 @@ impl Instance<'_> {
     self
       .coordinates
       .iter()
-      .rfind(|(tag, _)| skrifa::Tag::new(tag.get()) == axis.tag())
+      .rfind(|(tag, _)| skrifa::Tag::new(tag) == axis.tag())
       .map_or(axis.default_value(), |&(_, value)| {
         let drawn = Fixed::from_f64(f64::from(value)).to_f64() as f32;
         drawn.clamp(axis.min_value(), axis.max_value().max(axis.min_value()))
@@ -518,9 +496,7 @@ mod tests {
 
   use takumi_core::resources::font::FontSource;
 
-  use super::{
-    Codepoints, Data, Font, FontInfo, GlyphId, Tag, fixed_decimal, postscript_characters,
-  };
+  use super::{Codepoints, Data, Font, FontInfo, GlyphId, fixed_decimal, postscript_characters};
 
   fn font(path: &str) -> Vec<u8> {
     fs::read(
@@ -587,7 +563,7 @@ mod tests {
   fn info(data: &[u8], coordinates: &[(&[u8; 4], f32)]) -> FontInfo {
     let coordinates: Vec<_> = coordinates
       .iter()
-      .map(|&(tag, value)| (Tag::new(tag), value))
+      .map(|&(tag, value)| (*tag, value))
       .collect();
     FontInfo::new(data, 0, &coordinates).expect("font info")
   }
@@ -610,7 +586,7 @@ mod tests {
         data.to_vec().into(),
         FontSource::hash(data),
         0,
-        &[(Tag::new(b"wght"), 500.0)],
+        &[(*b"wght", 500.0)],
         Codepoints::default(),
       )
       .expect("font")
@@ -630,7 +606,7 @@ mod tests {
     assert!(font.advance_width(glyph).is_some());
     assert_eq!(
       font.advance_width(glyph),
-      font.glyph_metrics().advance_width(glyph.to_skrifa())
+      font.glyph_metrics().advance_width(glyph)
     );
     assert_eq!(font.0.advance_widths.lock().expect("width cache").len(), 1);
   }
@@ -642,16 +618,9 @@ mod tests {
     let codepoints = Codepoints::default();
     let regular =
       Font::new_variable(data.clone(), data_id, 0, &[], codepoints.clone()).expect("font");
-    let bold = Font::new_variable(
-      data,
-      data_id,
-      0,
-      &[(Tag::new(b"wght"), 700.0)],
-      codepoints.clone(),
-    )
-    .expect("font");
+    let bold =
+      Font::new_variable(data, data_id, 0, &[(*b"wght", 700.0)], codepoints.clone()).expect("font");
     let glyph = regular.font_ref().charmap().map('A').expect("A in font");
-    let glyph = GlyphId::new(glyph.to_u32());
 
     assert_eq!(regular.codepoint(glyph), Some('A'));
     assert_eq!(bold.codepoint(glyph), Some('A'));
@@ -664,7 +633,7 @@ mod tests {
     patch_axis(&mut data, b"wght", b"wght", [900.0, 400.0, 800.0]);
     // A width no named instance takes, so the name lists the coordinates.
     let info = info(&data, &[(b"wght", 500.0), (b"wdth", 70.0)]);
-    assert_eq!(info.weight.get(), 900.0);
+    assert_eq!(info.weight, 900.0);
     let name = info.postscript_name.expect("PostScript name");
     assert!(name.contains("_900wght"), "{name}");
   }
