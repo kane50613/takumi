@@ -8,10 +8,9 @@ use crate::{
   layout::{
     table::{
       columns::{ColumnConstraints, ColumnVisitor, visit_columns},
-      parts::{MAX_ROWSPAN, TableGroupedChildren},
-      rows::ColspanCellTabulator,
+      structure::{CellPart, SectionPart},
     },
-    tree::BoxRef,
+    tree::{BoxId, BoxRef},
   },
   layout_unit::{BoxStrut, LayoutUnit},
   style::{AbsoluteColor, BorderCollapse, BorderStyle, Direction},
@@ -173,8 +172,6 @@ pub(crate) struct TableBorders {
   blocks: Vec<EdgeRow>,
   row_lines: usize,
   pub(crate) sources: Vec<BorderSource>,
-  /// Each section's first row and row count.
-  sections: Vec<(usize, usize)>,
   pub(crate) edges_per_row: usize,
   table_border: BoxStrut,
   last_column_index: usize,
@@ -192,7 +189,7 @@ impl TableBorders {
   }
 
   /// Blink's `TableBorders::ComputeTableBorders`.
-  pub(super) fn of(table: BoxRef<'_>, grouped: &TableGroupedChildren) -> Self {
+  pub(super) fn of(table: BoxRef<'_>, column_nodes: &[BoxId], sections: &[SectionPart]) -> Self {
     let boxes = table.boxes();
     let table_source = BorderSource::of(&table.context);
     let is_collapsed =
@@ -202,7 +199,6 @@ impl TableBorders {
       blocks: Vec::new(),
       row_lines: 0,
       sources: Vec::new(),
-      sections: Vec::new(),
       edges_per_row: 0,
       table_border: table_source.strut(),
       last_column_index: usize::MAX,
@@ -218,121 +214,66 @@ impl TableBorders {
     let is_fixed_layout = table.is_fixed_table_layout();
     let mut box_order = 0;
     let mut table_column_count =
-      ColumnConstraints::of_column_elements(table, &grouped.columns, is_fixed_layout)
+      ColumnConstraints::of_column_elements(table, column_nodes, is_fixed_layout)
         .maximum_non_mergeable_count();
-    let mut row_index = 0;
-    let mut found_multispan_cells = false;
-
-    // Marks cell borders, once the grid's size is known, unless a span needs the sections' row
-    // counts first.
-    for &(section, _) in &grouped.sections {
-      let section_start_row = row_index;
-      let mut tabulator = ColspanCellTabulator::default();
-
-      for row in boxes.get(section).children() {
-        tabulator.start_row();
-        for cell in row.children() {
-          tabulator.find_next_free_column();
-          let colspan = cell.table_cell_colspan();
-          let rowspan = cell.table_cell_rowspan();
-
-          found_multispan_cells |= rowspan > 1 || colspan > 1;
-          table_column_count = table_column_count.max(if is_fixed_layout {
-            tabulator.current_column() + colspan
-          } else {
-            tabulator.current_column() + 1
-          });
-          if !found_multispan_cells {
-            box_order += 1;
-            borders.merge(
-              row_index,
-              tabulator.current_column(),
-              rowspan,
-              colspan,
-              &cell.context,
-              EdgeSource::Cell,
-              box_order,
-              None,
-            );
-          }
-          tabulator.process_cell(colspan, rowspan);
+    for section in sections {
+      for row in &section.rows {
+        for cell in row.cells.iter() {
+          table_column_count =
+            table_column_count.max(cell.column + if is_fixed_layout { cell.colspan } else { 1 });
         }
-        tabulator.end_row();
-        row_index += 1;
       }
-      borders
-        .sections
-        .push((section_start_row, row_index - section_start_row));
     }
-
     borders.last_column_index = table_column_count;
-    let table_row_count = row_index;
 
-    // Marks cell borders again with each rowspan held to its section.
-    if found_multispan_cells {
-      let mut row_index = 0;
-
-      for (section_index, &(section, _)) in grouped.sections.iter().enumerate() {
-        let mut tabulator = ColspanCellTabulator::default();
-
-        for row in boxes.get(section).children() {
-          tabulator.start_row();
-          for cell in row.children() {
-            tabulator.find_next_free_column();
-            box_order += 1;
-            borders.merge(
-              row_index,
-              tabulator.current_column(),
-              cell.table_cell_rowspan(),
-              cell.table_cell_colspan(),
-              &cell.context,
-              EdgeSource::Cell,
-              box_order,
-              Some(section_index),
-            );
-            tabulator.process_cell(cell.table_cell_colspan(), cell.table_cell_rowspan());
-          }
-          tabulator.end_row();
-          row_index += 1;
+    // Cells precede rows and row groups in border conflict resolution.
+    let mut table_row_count = 0;
+    for section in sections {
+      for row in &section.rows {
+        for cell in row.cells.iter() {
+          box_order += 1;
+          borders.merge(
+            table_row_count,
+            cell.column,
+            cell.rowspan,
+            cell.colspan,
+            &boxes.get(cell.node).context,
+            EdgeSource::Cell,
+            box_order,
+          );
         }
+        table_row_count += 1;
       }
     }
-
-    // Marks row borders.
     let mut row_index = 0;
-
-    for &(section, _) in &grouped.sections {
-      for row in boxes.get(section).children() {
+    for section in sections {
+      for row in &section.rows {
         box_order += 1;
         borders.merge(
           row_index,
           0,
           1,
           table_column_count,
-          &row.context,
+          &boxes.get(row.node).context,
           EdgeSource::Row,
           box_order,
-          None,
         );
         row_index += 1;
       }
     }
-
-    // Marks section borders, apart from rows, which would get their precedence wrong.
-    for (section_index, &(section, _)) in grouped.sections.iter().enumerate() {
-      let (start_row, row_count) = borders.sections[section_index];
-
+    let mut start = 0;
+    for section in sections {
       box_order += 1;
       borders.merge(
-        start_row,
+        start,
         0,
-        row_count,
+        section.rows.len(),
         table_column_count,
-        &boxes.get(section).context,
+        &boxes.get(section.node).context,
         EdgeSource::Section,
         box_order,
-        None,
       );
+      start += section.rows.len();
     }
 
     // Marks column borders, which take precedence over column group borders.
@@ -343,7 +284,7 @@ impl TableBorders {
       box_order,
       groups: false,
     };
-    visit_columns(table, &grouped.columns, table_column_count, &mut columns);
+    visit_columns(table, column_nodes, table_column_count, &mut columns);
     box_order += 1;
     let mut groups = ColumnBorders {
       borders: &mut borders,
@@ -351,7 +292,7 @@ impl TableBorders {
       box_order,
       groups: true,
     };
-    visit_columns(table, &grouped.columns, table_column_count, &mut groups);
+    visit_columns(table, column_nodes, table_column_count, &mut groups);
 
     // Marks table borders.
     box_order += 1;
@@ -363,7 +304,6 @@ impl TableBorders {
       &table.context,
       EdgeSource::Table,
       box_order,
-      None,
     );
     borders.update_table_border(table_row_count, table_column_count);
     borders.max_border_width = borders
@@ -515,39 +455,21 @@ impl TableBorders {
 
   /// The border a cell lays out with: in the collapsing model half of each edge it shares, the
   /// widest along each side, as Blink's `TableBorders::CellBorder` gives it.
-  pub(crate) fn cell_border(
-    &self,
-    cell: BoxRef<'_>,
-    row: usize,
-    column: usize,
-    section: usize,
-  ) -> BoxStrut {
+  pub(crate) fn cell_border(&self, cell: BoxRef<'_>, row: usize, part: &CellPart) -> BoxStrut {
     if !self.is_collapsed {
       return BorderSource::of(&cell.context).strut();
     }
 
     self.cell_borders(
       row,
-      column,
-      self.clamp_rowspan(section, row, cell.table_cell_rowspan()),
-      self.clamp_colspan(column, cell.table_cell_colspan()),
+      part.column,
+      part.rowspan,
+      self.clamp_colspan(part.column, part.colspan),
     )
   }
 
   fn clamp_colspan(&self, column: usize, colspan: usize) -> usize {
     colspan.min(self.last_column_index.saturating_sub(column))
-  }
-
-  fn clamp_rowspan(&self, section: usize, row: usize, rowspan: usize) -> usize {
-    if rowspan <= 1 {
-      return rowspan;
-    }
-
-    let Some(&(start_row, row_count)) = self.sections.get(section) else {
-      return rowspan;
-    };
-
-    rowspan.min(row_count - (row - start_row))
   }
 
   /// Blink's `TableBorders::GetCellBorders`.
@@ -636,7 +558,6 @@ impl TableBorders {
     context: &BoxStyle,
     source: EdgeSource,
     box_order: u32,
-    section: Option<usize>,
   ) {
     // Empty table parts span nothing.
     if rowspan == 0 || colspan == 0 {
@@ -644,11 +565,6 @@ impl TableBorders {
     }
 
     let colspan = self.clamp_colspan(start_column, colspan);
-    let rowspan = match (source, section) {
-      (EdgeSource::Cell, Some(section)) => self.clamp_rowspan(section, start_row, rowspan),
-      (EdgeSource::Cell, None) => rowspan.min(MAX_ROWSPAN as usize),
-      _ => rowspan,
-    };
     let borders = BorderSource::of(context);
     let mark_inner_borders = source == EdgeSource::Cell && (rowspan > 1 || colspan > 1);
     let (inline_start_side, inline_end_side) = self.inline_sides();
@@ -926,7 +842,6 @@ impl ColumnVisitor for ColumnBorders<'_> {
         &column.context,
         EdgeSource::Column,
         self.box_order,
-        None,
       );
     }
   }
@@ -941,7 +856,6 @@ impl ColumnVisitor for ColumnBorders<'_> {
         &group.context,
         EdgeSource::Column,
         self.box_order,
-        None,
       );
     }
   }
@@ -957,7 +871,6 @@ mod tests {
       blocks: Vec::new(),
       row_lines: 0,
       sources: Vec::new(),
-      sections: Vec::new(),
       edges_per_row: 0,
       table_border: BoxStrut::default(),
       last_column_index: usize::MAX,

@@ -2,7 +2,9 @@
 //! [`TableLayoutAlgorithm`](https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/core/layout/table/table_layout_algorithm.cc)
 //! computes them, under the notice in LICENSE-CHROMIUM.
 
-use std::rc::Rc;
+use std::{hash::BuildHasher, rc::Rc};
+
+use rustc_hash::FxBuildHasher;
 
 use crate::{
   layout::{
@@ -16,11 +18,18 @@ use crate::{
       },
       structure::{CellPart, TableChild},
     },
-    tree::BoxFlags,
+    tree::{BoxFlags, BoxId},
   },
   layout_unit::LayoutUnit,
   style::{Display, Length, Size as StyleSize},
 };
+
+#[derive(Clone, Copy)]
+struct MeasuredCell {
+  slot: BoxId,
+  node: BoxId,
+  sizes: MinMaxSizes,
+}
 
 impl TableLayoutAlgorithm<'_, '_> {
   /// A table inside a cell, flex item or grid item cannot widen itself for a column percentage.
@@ -103,8 +112,17 @@ impl TableLayoutAlgorithm<'_, '_> {
       if section.rows.is_empty() {
         continue;
       }
+      // Keep one candidate per shared cell. A collision only costs another measurement.
+      let count = section
+        .rows
+        .iter()
+        .filter(|row| Rc::strong_count(&row.cells) > 1)
+        .map(|row| row.cells.len())
+        .sum();
+      let mut measured = vec![None; count];
       for (row_index, row) in section.rows.iter().enumerate() {
-        for cell in &row.cells {
+        for slot in row.cells.iter() {
+          let cell = row.instance(slot);
           let ignored = self.is_fixed_layout && (!is_first_section || row_index != 0);
           let max_column = if self.is_fixed_layout {
             cell.column + cell.colspan
@@ -119,7 +137,8 @@ impl TableLayoutAlgorithm<'_, '_> {
             continue;
           }
 
-          let constraint = self.cell_inline_constraint(cell);
+          let template = (Rc::strong_count(&row.cells) > 1).then_some(slot.node);
+          let constraint = self.cell_inline_constraint(&cell, template, &mut measured);
 
           if cell.colspan == 1 {
             match &mut cells[cell.column] {
@@ -144,7 +163,12 @@ impl TableLayoutAlgorithm<'_, '_> {
 
   /// Blink's `CreateCellInlineConstraint` with the cell's padding measured against an indefinite
   /// size, as Blink's `CellPaddingForMeasure` measures it.
-  pub(super) fn cell_inline_constraint(&mut self, cell: &CellPart) -> CellInlineConstraint {
+  fn cell_inline_constraint(
+    &mut self,
+    cell: &CellPart,
+    template: Option<BoxId>,
+    measured: &mut [Option<MeasuredCell>],
+  ) -> CellInlineConstraint {
     let render_node = self.frame.tree.layout_box(cell.node);
     let padding = self.frame.tree.padding(cell.node, None);
     let border_padding = cell.borders.left + cell.borders.right + padding.left + padding.right;
@@ -165,10 +189,35 @@ impl TableLayoutAlgorithm<'_, '_> {
         if !tree.begin_layout_call() {
           return (LayoutUnit::ZERO, LayoutUnit::ZERO);
         }
+        let candidate = template.and_then(|slot| {
+          let text = render_node.get().own_text()?;
+          let hash = FxBuildHasher.hash_one((slot, text)) as usize;
+          let index = hash % measured.len();
+          Some((slot, text, index))
+        });
+        if let Some((slot, text, index)) = candidate
+          && let Some(previous) = measured[index]
+          && previous.slot == slot
+          && tree.layout_box(previous.node).get().own_text() == Some(text)
+          && let Some(line) = tree
+            .node_state(previous.node)
+            .inline_data
+            .for_cell(render_node)
+        {
+          tree.node_state_mut(cell.node).inline_data = line;
+          return (previous.sizes.min_size, previous.sizes.max_size);
+        }
         let sizes = tree
           .compute_min_max_sizes(cell.node, &space, SizeType::Intrinsic)
           .sizes;
         tree.measure_cell_text(cell.node);
+        if let Some((slot, _, index)) = candidate {
+          measured[index] = Some(MeasuredCell {
+            slot,
+            node: cell.node,
+            sizes,
+          });
+        }
         #[cfg(feature = "fragmentation")]
         tree.release_unplaced_batch();
 
