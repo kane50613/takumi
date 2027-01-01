@@ -85,24 +85,6 @@ impl ColorFilters {
 
   /// Runs every filter over premultiplied pixels, storing each pixel once.
   pub(crate) fn apply(&self, pixels: &mut [[u8; 4]]) {
-    #[cfg(feature = "svg")]
-    if let [ColorFilter::Space(space)] = self.0[..] {
-      let table = space_table(space);
-
-      for pixel in pixels {
-        let row = &table[usize::from(pixel[3])];
-
-        *pixel = [
-          row[usize::from(pixel[0])],
-          row[usize::from(pixel[1])],
-          row[usize::from(pixel[2])],
-          pixel[3],
-        ];
-      }
-
-      return;
-    }
-
     // Transparent pixels all map alike, and a layer is mostly transparent.
     let transparent = self.run([0; 4]);
 
@@ -119,6 +101,29 @@ impl ColorFilters {
 
   #[inline(never)]
   fn apply_slice(&self, pixels: &mut [[u8; 4]], transparent: [u8; 4]) {
+    #[cfg(feature = "svg")]
+    if let [ColorFilter::Space(space)] = self.0[..] {
+      let table = space_table(space);
+
+      for chunk in pixels.chunks_mut(CHUNK) {
+        if chunk_alpha_bits(chunk).1 == 0 {
+          continue;
+        }
+        for pixel in chunk {
+          let row = &table[usize::from(pixel[3])];
+
+          *pixel = [
+            row[usize::from(pixel[0])],
+            row[usize::from(pixel[1])],
+            row[usize::from(pixel[2])],
+            pixel[3],
+          ];
+        }
+      }
+
+      return;
+    }
+
     let mut lanes = Lanes::default();
 
     let lone_rgb_table = match &self.0[..] {
