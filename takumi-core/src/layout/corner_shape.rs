@@ -84,7 +84,7 @@ fn approximate_half_corner(exponent: f64) -> (f32, f32, f32) {
   let logistic = 1.0 / (1.0 + (-slope * (s - P[1])).exp());
   let a = (logistic - base) / (1.0 - base);
   let b = P[2] * (-P[3] * s.powf(P[4])).exp();
-  let half = 0.5f64.powf(1.0 / exponent);
+  let half = (-std::f64::consts::LN_2 / exponent).exp();
 
   (a as f32, b as f32, half as f32)
 }

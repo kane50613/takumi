@@ -24,7 +24,7 @@ impl RejectedValue {
     let (kind, description, source) = match input {
       CssInput::Text(value) => (
         "value",
-        format!("string \"{}\"", value.escape_debug()),
+        format!("string \"{}\"", crate::style::Quoted(value)),
         value.as_ref().into(),
       ),
       CssInput::Number(number) => {
@@ -45,7 +45,7 @@ impl RejectedValue {
       CssInput::Other(name) => ("type", (*name).to_owned(), "input".into()),
     };
     let near = match (input, &self.token) {
-      (CssInput::Text(_), Some(token)) => format!(" near \"{}\"", token.escape_debug()),
+      (CssInput::Text(_), Some(token)) => format!(" near \"{}\"", crate::style::Quoted(token)),
       _ => String::new(),
     };
     let expected = property.expected_message(&source);

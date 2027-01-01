@@ -25,9 +25,11 @@ impl<'a> Declared<'a> {
       return false;
     }
 
+    // A name ends at the first ASCII character that cannot be in one.
     let end = text
       .find(|character: char| {
-        !(character.is_alphanumeric() || matches!(character, '-' | '_' | '.' | ':'))
+        character.is_ascii()
+          && !(character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | '.' | ':'))
       })
       .unwrap_or(text.len());
 
