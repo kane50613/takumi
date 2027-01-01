@@ -44,6 +44,11 @@ impl<'a> Bytes<'a> {
     self.0.is_empty()
   }
 
+  /// Reopens a range recorded while walking this input.
+  pub fn range(self, range: std::ops::Range<usize>) -> Result<&'a [u8], Truncated> {
+    self.0.get(range).ok_or(Truncated)
+  }
+
   /// A new reader at an offset relative to this position.
   pub fn at(self, offset: u32) -> Result<Self, Truncated> {
     self.0.get(offset as usize..).map(Self).ok_or(Truncated)

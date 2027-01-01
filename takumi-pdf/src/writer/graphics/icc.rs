@@ -3,6 +3,7 @@
 use std::hash::{Hash, Hasher};
 
 use pdf_writer::{Filter, Finish, Name, Ref};
+use takumi_core::bytes::Bytes;
 
 use crate::writer::{
   color::ColorSpace,
@@ -23,7 +24,7 @@ pub(crate) struct ICCProfile {
 impl ICCProfile {
   /// The profile `data` holds, `None` when it does not read or is for another number of channels.
   pub(crate) fn new(data: &[u8], space: ColorSpace) -> Option<Self> {
-    let channels = match data.get(16..20)? {
+    let channels = match Bytes::new(data).at(16).ok()?.take(4).ok()? {
       b"GRAY" | b"1CLR" => 1,
       b"CMYK" | b"4CLR" => 4,
       b"XYZ " | b"Lab " | b"Luv " | b"YCbr" | b"Yxy " | b"LMS " | b"RGB " | b"HSV " | b"HLS "

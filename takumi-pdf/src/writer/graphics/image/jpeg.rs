@@ -1,5 +1,7 @@
 //! What a PDF says about the JPEG it embeds, read from the segments ahead of its first scan.
 
+use takumi_core::bytes::Bytes;
+
 /// The frame of a JPEG that `DCTDecode` reads.
 pub(super) struct JpegHeader {
   pub(super) size: (u32, u32),
@@ -9,59 +11,38 @@ pub(super) struct JpegHeader {
 
 impl JpegHeader {
   pub(super) fn read(data: &[u8]) -> Result<Self, String> {
-    let mut rest = data.strip_prefix(&[0xFF, 0xD8]).ok_or("not a jpeg image")?;
+    let mut input = Bytes::new(data.strip_prefix(&[0xFF, 0xD8]).ok_or("not a jpeg image")?);
+    let end = "the jpeg image ends before its first scan";
+    let short = "a jpeg segment is cut short";
     let mut frame = None;
     let mut icc_chunks: Vec<(u8, u8, &[u8])> = Vec::new();
 
     loop {
       // Skips what lies before the next marker, and the fill bytes ahead of its code.
-      while let [byte, tail @ ..] = rest
-        && *byte != 0xFF
-      {
-        rest = tail;
+      while input.u8().map_err(|_| end)? != 0xFF {}
+      let mut marker = input.u8().map_err(|_| end)?;
+      while marker == 0xFF {
+        marker = input.u8().map_err(|_| end)?;
       }
-      while let [0xFF, tail @ ..] = rest {
-        rest = tail;
+      if matches!(marker, 0x00 | 0x01 | 0xD0..=0xD8) {
+        continue;
       }
-
-      let (marker, segment) = match rest {
-        [0x00 | 0x01 | 0xD0..=0xD8, tail @ ..] => {
-          rest = tail;
-          continue;
-        }
-        [marker, high, low, tail @ ..] => {
-          let length = usize::from(u16::from_be_bytes([*high, *low]));
-          let (segment, tail) = length
-            .checked_sub(2)
-            .and_then(|length| tail.split_at_checked(length))
-            .ok_or("a jpeg segment is cut short")?;
-
-          rest = tail;
-          (*marker, segment)
-        }
-        _ => return Err("the jpeg image ends before its first scan".to_string()),
-      };
-
+      let size = input
+        .u16_be()
+        .map_err(|_| end)?
+        .checked_sub(2)
+        .ok_or(short)?;
+      let segment = input.take(size.into()).map_err(|_| short)?;
       match (marker, segment) {
-        (
-          0xC0..=0xC2,
-          [
-            8,
-            height_high,
-            height_low,
-            width_high,
-            width_low,
-            components,
-            ..,
-          ],
-        ) => {
-          let height = u16::from_be_bytes([*height_high, *height_low]);
-          let width = u16::from_be_bytes([*width_high, *width_low]);
-
+        (0xC0..=0xC2, [8, fields @ ..]) if fields.len() >= 5 => {
+          let mut frame_header = Bytes::new(fields);
+          let height = frame_header.u16_be().map_err(|_| short)?;
+          let width = frame_header.u16_be().map_err(|_| short)?;
+          let components = frame_header.u8().map_err(|_| short)?;
           if width == 0 || height == 0 {
             return Err("the jpeg image has no size".to_string());
           }
-          frame = Some(((width.into(), height.into()), *components));
+          frame = Some(((width.into(), height.into()), components));
         }
         // 0xC4 holds Huffman tables, 0xC8 is reserved, and 0xCC sets arithmetic coding up.
         (0xC0..=0xC3 | 0xC5..=0xC7 | 0xC9..=0xCB | 0xCD..=0xCF, _) => {
@@ -70,7 +51,10 @@ impl JpegHeader {
         // https://www.color.org/ICC1v43_2010-12.pdf, annex B.4
         (0xE2, segment) => {
           if let Some([index, count, chunk @ ..]) = segment.strip_prefix(b"ICC_PROFILE\0") {
-            icc_chunks.push((*index, *count, chunk));
+            // One byte counts all chunks. A longer list can never be complete.
+            if icc_chunks.len() <= usize::from(u8::MAX) {
+              icc_chunks.push((*index, *count, chunk));
+            }
           }
         }
         (0xD9 | 0xDA, _) => break,

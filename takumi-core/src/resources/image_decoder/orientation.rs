@@ -1,10 +1,12 @@
 //! EXIF orientation, which CSS `image-orientation: from-image` applies to a picture and to its
 //! natural size.
 
+#![cfg_attr(not(test), deny(clippy::indexing_slicing, clippy::string_slice))]
 use super::{
   DecodeError, DecodeResult, DecodeTarget, DetectedImageFormat, detect_image_format, jpeg_segments,
   next_png_chunk, webp_chunks,
 };
+use crate::bytes::Bytes;
 use crate::{resources::image_buffer::ImageBuffer, style::Affine};
 
 /// How the stored pixels turn into the upright picture: rows and columns swap first, then either
@@ -34,41 +36,47 @@ impl Orientation {
   /// The `Orientation` tag in the first directory of the TIFF structure `exif`, among the entries
   /// that are whole, as Skia reads it.
   fn from_exif(exif: &[u8]) -> Option<Self> {
-    let big_endian = match exif.get(..4)? {
+    let mut header = Bytes::new(exif);
+    let big_endian = match header.take(4).ok()? {
       b"II*\0" => false,
       b"MM\0*" => true,
       _ => return None,
     };
-    let short = |bytes: &[u8]| {
-      let bytes = *bytes.first_chunk()?;
-      Some(if big_endian {
-        u16::from_be_bytes(bytes)
+    let short = |fields: &mut Bytes<'_>| {
+      if big_endian {
+        fields.u16_be()
       } else {
-        u16::from_le_bytes(bytes)
-      })
+        fields.u16_le()
+      }
     };
-    let long = |bytes: &[u8]| {
-      let bytes = *bytes.first_chunk()?;
-      Some(if big_endian {
-        u32::from_be_bytes(bytes)
+    let long = |fields: &mut Bytes<'_>| {
+      if big_endian {
+        fields.u32_be()
       } else {
-        u32::from_le_bytes(bytes)
-      })
+        fields.u32_le()
+      }
     };
-    let directory = exif.get(usize::try_from(long(&exif[4..])?).ok()?..)?;
-    let count = usize::from(short(directory)?);
-    let value = directory[2..]
+    let mut directory = Bytes::new(exif).at(long(&mut header).ok()?).ok()?;
+    let count = short(&mut directory).ok()?;
+    // A truncated directory can still contain a complete orientation entry.
+    let value = directory
+      .rest()
       .as_chunks::<12>()
       .0
       .iter()
-      .take(count)
-      .filter(|entry| {
-        short(&entry[..]) == Some(0x0112)
-          && short(&entry[2..]) == Some(3)
-          && long(&entry[4..]) == Some(1)
-      })
-      .find_map(|entry| short(&entry[8..]).filter(|value| (1..=8).contains(value)))?;
-
+      .take(count.into())
+      .find_map(|record| {
+        let mut entry = Bytes::new(record);
+        if short(&mut entry).ok()? != 0x0112
+          || short(&mut entry).ok()? != 3
+          || long(&mut entry).ok()? != 1
+        {
+          return None;
+        }
+        short(&mut entry)
+          .ok()
+          .filter(|value| (1..=8).contains(value))
+      })?;
     Some(Self {
       transpose: value >= 5,
       mirror_x: matches!(value, 2 | 3 | 6 | 7),
@@ -149,7 +157,11 @@ impl Orientation {
           (column, row)
         };
 
-        data.extend_from_slice(&pixels[y as usize * stored_width + x as usize]);
+        data.extend_from_slice(
+          pixels
+            .get(y as usize * stored_width + x as usize)
+            .ok_or(DecodeError::InvalidBuffer)?,
+        );
       }
     }
 
