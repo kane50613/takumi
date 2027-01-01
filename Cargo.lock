@@ -1727,8 +1727,6 @@ dependencies = [
 name = "takumi-pdf-wasm"
 version = "0.0.0"
 dependencies = [
- "js-sys",
- "serde-wasm-bindgen",
  "takumi-bindings-common",
  "takumi-core",
  "wasm-bindgen",
