@@ -258,8 +258,8 @@
 
 .post {
   --tw-prose-body: color-mix(in oklab, var(--foreground) 84%, var(--background));
-  font-size: 1.0625rem;
-  line-height: 1.65;
+  font-size: 1rem;
+  line-height: 1.75;
 
   p,
   li {
@@ -267,32 +267,34 @@
   }
 
   :is(h2, h3) {
-    line-height: 1.2;
-    letter-spacing: -0.03em;
+    font-weight: 550;
+    line-height: 1.4;
+    letter-spacing: -0.015em;
     text-wrap: balance;
   }
 
   h2 {
-    margin-block: 3.5rem 0.625rem;
-    font-size: 1.625rem;
-  }
-
-  h3 {
-    margin-block: 2.25rem 0.375rem;
+    margin-block: 3.5rem 0.75rem;
     font-size: 1.25rem;
   }
 
-  /* Figures run wider than the text. */
-  > :not(figure:not(.shiki), p:has(> img:only-child)) {
-    max-width: 40rem;
+  h3 {
+    margin-block: 2.25rem 0.5rem;
+    font-size: 1.0625rem;
   }
 
   > :is(figure:not(.shiki), p:has(> img:only-child)) {
-    margin-block: 2.5rem;
+    margin-block: 2rem;
   }
 
   > figure.shiki {
     margin-block: 1.25rem;
+  }
+
+  blockquote {
+    font-style: normal;
+    font-weight: 400;
+    quotes: none;
   }
 
   img {
