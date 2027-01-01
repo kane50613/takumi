@@ -217,6 +217,8 @@ await writeFile("./output.svg", svg);
 cargo add takumi
 ```
 
+Follow the [Rust guide](https://takumi.kane.tw/docs/rust) to draw a card from HTML.
+
 Start from the [Rust example](./example/rust) or the [crate docs](https://docs.rs/takumi).
 
 </details>
