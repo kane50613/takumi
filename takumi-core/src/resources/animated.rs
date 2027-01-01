@@ -293,7 +293,6 @@ impl AnimatedSource {
             self
               .decode_frame(index, stored)
               .map_err(ImageError::decode)?
-              .map(|image| image.kept_under(self.inner.key))
               .ok_or(ImageError::InvalidAnimation)
           },
         )

@@ -280,7 +280,7 @@ impl DecodeTarget {
       let pixels = decode(orientation.stored_target(self))?;
       orientation
         .apply(pixels)
-        .map(Arc::new)
+        .map(|image| Arc::new(image.kept_under(key)))
         .map_err(ImageError::decode)
     };
     match cache {
