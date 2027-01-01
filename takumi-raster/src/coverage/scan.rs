@@ -240,6 +240,7 @@ impl Target {
   }
 
   /// `blitFatAntiRect` for a rect at least three pixels wide.
+  #[cfg_attr(target_arch = "wasm32", inline(never))]
   fn fat_rect(&mut self, rect: Rect<f32>) {
     let bounds = IntBounds::round_out(rect);
     let height = bounds.height();
@@ -475,6 +476,7 @@ struct Limits {
 }
 
 /// `aaa_walk_convex_edges`.
+#[cfg_attr(target_arch = "wasm32", inline(never), optimize(speed))]
 fn walk_convex_edges(edges: &mut [Edge], head: usize, target: &mut Target, limits: &Limits) {
   let mut left_edge = edges[head].next as usize;
   let mut right_edge = edges[left_edge].next as usize;
@@ -668,6 +670,7 @@ fn edges_too_close(edges: &[Edge], prev: u32, next: u32, lower_y: Fixed) -> bool
 }
 
 /// `aaa_walk_edges` for non-inverse fills, without `SkAAClip`'s forced run blitting.
+#[cfg_attr(target_arch = "wasm32", inline(never), optimize(speed))]
 fn walk_edges(
   edges: &mut [Edge],
   head: usize,
@@ -843,7 +846,7 @@ fn walk_edges(
 }
 
 /// `SkScan::AAAFillPath` for a non-inverse `path` with rounded-out bounds `ir`, clipped to `clip`.
-#[cfg_attr(target_arch = "wasm32", inline(never), optimize(speed))]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn fill_path(
   path: &Path,
   fill_rule: FillRule,
@@ -932,6 +935,7 @@ pub(super) fn fill_path(
 }
 
 /// `SkEdgeBuilder::buildEdges`, merging vertical lines with the edge before them.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn build_edges(path: &Path, clip: Option<Clip>) -> Vec<Edge> {
   let mut edges: Vec<Edge> = Vec::with_capacity(path.points().len());
 

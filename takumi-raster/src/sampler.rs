@@ -605,6 +605,7 @@ impl<'a> ImageShader<'a> {
       && self.bilerp == Bilerp::Highp
   }
 
+  #[cfg_attr(target_arch = "wasm32", inline(never))]
   #[optimize(speed)]
   pub(crate) fn shade_row(&self, x: i32, y: i32, out: &mut [[u8; 4]]) {
     let alpha = unorm_to_byte(self.opacity);
