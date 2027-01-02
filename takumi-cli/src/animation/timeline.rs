@@ -19,7 +19,7 @@ use takumi::{
   },
   unstable::raster::render,
 };
-use takumi_core::{budget::MAX_FRAMES, style::AnimationSpan};
+use takumi_core::{budget::MAX_FRAMES, layout::tree::Boxes, style::AnimationSpan};
 
 use crate::{document::Document, input::UsageError, logger, product::Images};
 
@@ -272,7 +272,11 @@ pub(crate) fn inspect_timeline(
   images: &Images,
 ) -> TimelineSummary {
   let options = document.render_options(viewport, fonts, images.clone());
-  let boxes = options.into_render_tree();
+  inspect_boxes(&options.into_render_tree())
+}
+
+/// Summarizes every running CSS animation on an already-resolved styled box tree.
+pub(crate) fn inspect_boxes(boxes: &Boxes) -> TimelineSummary {
   let mut summary = TimelineSummary::default();
 
   let canvas_iter = boxes.root().canvas_background().into_iter();

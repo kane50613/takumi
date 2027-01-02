@@ -44,16 +44,10 @@ pub fn render(options: RenderOptions<'_>) -> Result<String> {
   omissions::report(&boxes);
 
   let scene = Scene::lay_out(boxes, viewport, true)?;
-  let mut doc = SvgDocument::new(scene.size.width, scene.size.height);
+  let mut svg = PageSvg::new(scene.size, None);
 
-  SceneEmitter {
-    scene: scene.view(),
-    base: Affine::IDENTITY,
-    window: PageWindow::default(),
-  }
-  .emit(&mut doc)?;
-
-  Ok(doc.finish())
+  svg.paint_scene(scene.view())?;
+  Ok(svg.finish())
 }
 
 /// A render node laid out at its [`BoxFrame`].
@@ -643,15 +637,13 @@ pub(crate) fn emit_background(
   Ok(())
 }
 
-/// Composes multiple laid-out page layers into one vector SVG page.
-#[cfg(feature = "pages")]
+/// Composes one or more laid-out scenes into a vector SVG.
 pub struct PageSvg {
   doc: SvgDocument,
 }
 
-#[cfg(feature = "pages")]
 impl PageSvg {
-  /// Begins a page SVG of `size` CSS px with optional sheet `background`.
+  /// Begins an SVG of `size` CSS px with optional sheet `background`.
   pub fn new(size: Size<f32>, background: Option<Color>) -> Self {
     let mut doc = SvgDocument::new(size.width, size.height);
     if let Some(color) = background
@@ -660,6 +652,17 @@ impl PageSvg {
       doc.rect(Frame::new(0.0, 0.0, size.width, size.height), Rgba(color.0));
     }
     Self { doc }
+  }
+
+  /// Emits `scene` directly into the SVG document.
+  pub fn paint_scene(&mut self, scene: takumi_core::scene::SceneView<'_>) -> Result<()> {
+    SceneEmitter {
+      scene,
+      base: Affine::IDENTITY,
+      window: PageWindow::default(),
+    }
+    .emit(&mut self.doc)?;
+    Ok(())
   }
 
   /// Emits `scene` clipped to `clip` `(x, y, width, height)` and translated by `translate`,

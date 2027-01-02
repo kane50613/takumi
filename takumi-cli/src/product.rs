@@ -2,11 +2,11 @@
 use std::{collections::HashMap, error::Error, path::PathBuf, sync::Arc};
 
 use takumi::prelude::{Fonts, ImageSource, RenderNeeds, Viewport};
-use takumi_core::paint_tree::paint_tree_needs;
+use takumi_core::{layout::tree::Boxes, paint_tree::paint_tree_needs};
 use takumi_pdf::{PageOptions, needs as pdf_needs};
 
 use crate::{
-  document::{Bands, Document, ImageCache},
+  document::{Bands, BuiltTree, Document, ImageCache},
   input::{Input, InputArgs, OutputArgs},
   logger::{Logger, report},
   stylesheet::StyleSheetLoader,
@@ -52,6 +52,7 @@ pub(crate) struct Loaded {
   pub(crate) bands: Bands<Document>,
   pub(crate) fonts: Fonts,
   pub(crate) images: Images,
+  pub(crate) screen: Option<BuiltTree<Boxes>>,
 }
 
 /// The rendered bytes of a command and the optional summary detail (dimensions or page count).
@@ -193,9 +194,21 @@ impl Files {
     }
     let mut images = ImageCache::default();
 
-    for each in std::iter::once(&document).chain(bands.iter().flatten()) {
-      each.load_resources(&media, &mut fonts, &mut images, sandbox, &mut warnings)?;
-    }
+    let screen = match &media {
+      Media::Screen(viewport) => Some(document.load_screen_resources(
+        *viewport,
+        &mut fonts,
+        &mut images,
+        sandbox,
+        &mut warnings,
+      )?),
+      Media::Print { .. } => {
+        for each in std::iter::once(&document).chain(bands.iter().flatten()) {
+          each.load_resources(&media, &mut fonts, &mut images, sandbox, &mut warnings)?;
+        }
+        None
+      }
+    };
 
     for error in warnings {
       log::warn!(target: "takumi::resource", "{error}");
@@ -211,6 +224,7 @@ impl Files {
         bands,
         fonts,
         images,
+        screen,
       },
       media,
     )))

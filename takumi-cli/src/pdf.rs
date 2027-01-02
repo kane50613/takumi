@@ -221,6 +221,7 @@ impl PdfFlags {
          bands,
          fonts,
          images,
+         ..
        },
        _,
        _| {
@@ -634,6 +635,7 @@ impl PdfFlags {
       bands,
       fonts,
       images,
+      ..
     }: Loaded,
     at_ms: Option<u64>,
     standard: PdfStandard,
