@@ -9,7 +9,7 @@ mod transforms;
 
 use crate::{parallel::join, resources::vp8l::NEAREST};
 use code::Bits;
-use tokens::{Histogram, Token, Tokens};
+use tokens::{Histogram, Token, Tokens, channel_bits};
 use transforms::{
   Palette, block_modes, color_factors, difference, green_explains, less_green, select,
   subtract_colors, subtract_green, subtract_predictions,
@@ -130,7 +130,7 @@ impl<'a> Names<'a> {
   /// predictors may take fewer. `copies` has the tokens of the plain pixels, whose copies stay. A
   /// sample of the literals stands for all. Returns None if the sample favors block prediction
   /// even after allowing for the loss of distant copies.
-  #[optimize(speed)]
+  #[cfg_attr(not(target_arch = "wasm32"), optimize(speed))]
   fn renaming(
     copies: &Tokens,
     pixels: &[Pixel],
@@ -239,6 +239,60 @@ impl<'a> Names<'a> {
   }
 }
 
+/// Estimates from a strided pixel sample whether block prediction clearly beats raw pixels.
+/// Skips full-image LZ77 on raw pixels for photographs, gradients and mixed photo cards.
+#[inline(never)]
+#[cfg_attr(not(target_arch = "wasm32"), optimize(speed))]
+fn prefers_prediction(pixels: &[Pixel], width: usize) -> bool {
+  const SAMPLE: usize = 1 << 12;
+  let total = pixels.len();
+  if width < 2 || total <= width * 2 {
+    return false;
+  }
+
+  let step = (total / SAMPLE).max(1) | 1;
+  let mut sampled = 0_usize;
+  let mut non_exact = 0_usize;
+  let mut raw = [[0_u32; LEVELS]; 4];
+  let mut raw_lg = [[0_u32; LEVELS]; 4];
+  let mut pred = [[0_u32; LEVELS]; 4];
+  let mut pred_lg = [[0_u32; LEVELS]; 4];
+
+  let mut at = width + 1;
+  while at < total {
+    if !at.is_multiple_of(width) {
+      sampled += 1;
+      let pixel = pixels[at];
+      let left = pixels[at - 1];
+      let above = pixels[at - width];
+      if pixel != left && pixel != above {
+        non_exact += 1;
+        let corner = pixels[at - width - 1];
+        let residual = difference(pixel, select(left, above, corner));
+        let p_lg = less_green(pixel);
+        let r_lg = less_green(residual);
+        for ch in 0..4 {
+          raw[ch][usize::from(pixel[ch])] += 1;
+          raw_lg[ch][usize::from(p_lg[ch])] += 1;
+          pred[ch][usize::from(residual[ch])] += 1;
+          pred_lg[ch][usize::from(r_lg[ch])] += 1;
+        }
+      }
+    }
+    at += step;
+  }
+
+  if non_exact < 64 || non_exact * 10 < sampled {
+    return false;
+  }
+
+  let bits = |h: &[[u32; LEVELS]; 4]| -> f64 { h.iter().map(|c| channel_bits(c)).sum() };
+  let raw_bits = bits(&raw).min(bits(&raw_lg));
+  let pred_bits = bits(&pred).min(bits(&pred_lg));
+
+  pred_bits < raw_bits * 0.78
+}
+
 /// A picture after its transforms, which `bits` holds.
 struct Trial {
   bits: Bits,
@@ -249,7 +303,11 @@ struct Trial {
 impl Trial {
   /// The tokens of pixels that have gone through the transforms in `bits`.
   fn new(bits: Bits, pixels: &[Pixel], width: usize) -> Self {
-    let mut tokens = Tokens::new(pixels, width);
+    Self::new_with(bits, pixels, width, false)
+  }
+
+  fn new_with(bits: Bits, pixels: &[Pixel], width: usize, predicted: bool) -> Self {
+    let mut tokens = Tokens::new_with(pixels, width, predicted);
 
     tokens.cache(pixels, width, std::convert::identity);
     Self {
@@ -271,7 +329,7 @@ impl Trial {
 
   /// Residuals of a predictor for each block, less what their colors share where that pays. Or of
   /// one for the whole picture, which keeps repeated differences in one run across block boundaries.
-  fn predicted(mut bits: Bits, pixels: &[Pixel], width: usize, by_block: bool) -> Self {
+  fn predicted(mut bits: Bits, pixels: &[Pixel], width: usize, by_block: bool, fast: bool) -> Self {
     let by_block = THOROUGH && by_block;
     let modes = if by_block {
       block_modes(pixels, width)
@@ -285,7 +343,8 @@ impl Trial {
     bits.picture(&modes, stride.min(modes.len()));
     let mut pixels = subtract_predictions(pixels, width, &modes);
 
-    if green_explains(&pixels) {
+    let (use_green, zero_per_mille) = green_explains(&pixels);
+    if use_green {
       subtract_green(&mut pixels, &mut bits);
     }
     if by_block && let Some(factors) = color_factors(&pixels, width) {
@@ -293,12 +352,57 @@ impl Trial {
       bits.picture(&factors, stride);
       subtract_colors(&mut pixels, width, &factors);
     }
+    if THOROUGH {
+      if !fast {
+        return Self::new(bits, &pixels, width);
+      }
+      if let Some(runs_per_mille) = Tokens::sample_neighbor_runs(&pixels, width) {
+        let hash_extra = Tokens::sample_hash_extra(&pixels, width);
+        if hash_extra >= 50 && hash_extra * 4 >= 1000_usize.saturating_sub(runs_per_mille) {
+          return Self::new(bits, &pixels, width);
+        }
+        if runs_per_mille < 350 {
+          if runs_per_mille < 60 && hash_extra < 40 {
+            return Self {
+              bits,
+              width,
+              tokens: Tokens::from_literals(pixels),
+            };
+          }
+          let mut tokens = Tokens::from_neighbors(&pixels, width);
+          tokens.cache(&pixels, width, |p| p);
+          return Self {
+            bits,
+            width,
+            tokens,
+          };
+        }
+      }
+      return Self::new_with(bits, &pixels, width, true);
+    }
+    if zero_per_mille < 450
+      && let Some(runs_per_mille) = Tokens::sample_neighbor_runs(&pixels, width)
+      && runs_per_mille < 200
+    {
+      if runs_per_mille < 60 {
+        return Self {
+          bits,
+          width,
+          tokens: Tokens::from_literals(pixels),
+        };
+      }
+      return Self {
+        bits,
+        width,
+        tokens: Tokens::from_neighbors(&pixels, width),
+      };
+    }
     Self::new(bits, &pixels, width)
   }
 
   fn best(bits: Bits, pixels: &[Pixel], width: usize) -> Self {
     if !THOROUGH {
-      return Self::predicted(bits, pixels, width, false);
+      return Self::predicted(bits, pixels, width, false, false);
     }
 
     let palette = Palette::new(pixels);
@@ -311,10 +415,14 @@ impl Trial {
       return Self::packed(bits, palette, pixels, width);
     }
 
+    if palette.is_none() && prefers_prediction(pixels, width) {
+      return Self::predicted(bits, pixels, width, true, true);
+    }
+
     let copies = Tokens::new(pixels, width);
     let Some((names, predicts)) = Names::renaming(&copies, pixels, width, palette) else {
       drop(copies);
-      return Self::predicted(bits, pixels, width, true);
+      return Self::predicted(bits, pixels, width, true, true);
     };
 
     if !predicts {
@@ -323,7 +431,7 @@ impl Trial {
 
     let ((renamed, least), (above, cost)) = join(
       || names.apply(bits.clone(), pixels, width, copies).with_cost(),
-      || Self::predicted(bits.clone(), pixels, width, false).with_cost(),
+      || Self::predicted(bits.clone(), pixels, width, false, false).with_cost(),
     );
     let (best, least) = if cost < least {
       (above, cost)
@@ -336,7 +444,7 @@ impl Trial {
       return best;
     }
 
-    let blocks = Self::predicted(bits, pixels, width, true);
+    let blocks = Self::predicted(bits, pixels, width, true, false);
 
     if blocks.cost() < least { blocks } else { best }
   }
