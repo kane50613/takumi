@@ -15,7 +15,7 @@ fn a_file_without_html_and_body_still_matches_body_rules() {
   )
   .unwrap();
 
-  let output = dir.takumi(&["image", "--list-resources", "card.html"]);
+  let output = dir.takumi(&["--list-resources", "card.html"]);
   let listing = String::from_utf8_lossy(&output.stdout);
 
   assert!(output.status.success());
@@ -47,7 +47,6 @@ fn a_page_and_its_header_keep_their_own_image_of_one_name() {
   fs::write(dir.join("bands/header.html"), r#"<img src="logo.png">"#).unwrap();
 
   let output = dir.takumi(&[
-    "pdf",
     "page.html",
     "--header",
     "bands/header.html",
@@ -76,13 +75,7 @@ fn a_header_finds_its_images_in_the_language_of_the_page() {
   )
   .unwrap();
 
-  let output = dir.takumi(&[
-    "pdf",
-    "--list-resources",
-    "page.html",
-    "--header",
-    "header.html",
-  ]);
+  let output = dir.takumi(&["--list-resources", "page.html", "--header", "header.html"]);
   let listing = String::from_utf8_lossy(&output.stdout);
 
   assert!(listing.contains("logo.png"), "{listing}");
@@ -104,7 +97,7 @@ fn a_style_element_with_media_loads_its_imports() {
   )
   .unwrap();
 
-  let output = dir.takumi(&["image", "--list-resources", "card.html"]);
+  let output = dir.takumi(&["--list-resources", "card.html"]);
   let listing = String::from_utf8_lossy(&output.stdout);
 
   assert!(output.status.success());
@@ -121,7 +114,7 @@ fn a_missing_font_source_falls_back_to_the_next_file() {
     include_bytes!("../../assets/Geist[wght].woff2"),
   )
   .unwrap();
-  let output = dir.takumi(&["image", "page.html", "-o", "page.png", "--log", "debug"]);
+  let output = dir.takumi(&["page.html", "-o", "page.png", "--log", "debug"]);
   let log = String::from_utf8_lossy(&output.stderr);
   assert!(output.status.success(), "{log}");
   assert!(

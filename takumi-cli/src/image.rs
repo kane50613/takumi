@@ -1,4 +1,4 @@
-//! `takumi image`: a PNG, JPEG, WebP, or SVG of the document.
+//! Image rendering: PNG, JPEG, WebP, or SVG of the document.
 
 use std::error::Error;
 
@@ -11,68 +11,62 @@ use takumi::{
   },
   write_image,
 };
-
 use takumi_core::{paint_tree::paint_tree, resources::image::MAX_RASTER_PIXELS};
 
 use crate::{
-  input::UsageError,
   product::{Files, Loaded, Media},
   selector::ElementSelector,
 };
 
-/// Renders an HTML file to a PNG, JPEG, WebP, or SVG image.
-#[derive(clap::Args)]
-#[command(after_help = "Examples:
-  takumi image card.html -o card.png --width 1200 --height 630
-  takumi image card.html -o card@2x.webp --dpr 2
-  takumi image page.html -o pricing.png --selector .pricing-card
-  cat card.html | takumi image - -o - --format png > card.png")]
-pub(crate) struct ImageArgs {
-  #[command(flatten)]
-  files: Files,
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Format {
+  Image(ImageFormat),
+  Pdf,
+}
 
-  #[command(flatten)]
-  viewport: ViewportArgs,
+impl Format {
+  pub(crate) const PNG: Self = Self::Image(ImageFormat::Png);
 
-  /// The format to write, in place of the one the output's extension names.
-  #[arg(long, value_enum)]
-  format: Option<ImageFormat>,
+  pub(crate) fn parse(value: &str) -> Result<Self, String> {
+    match value.to_ascii_lowercase().as_str() {
+      "png" => Ok(Self::Image(ImageFormat::Png)),
+      "jpeg" | "jpg" => Ok(Self::Image(ImageFormat::Jpeg)),
+      "webp" => Ok(Self::Image(ImageFormat::Webp)),
+      "svg" => Ok(Self::Image(ImageFormat::Svg)),
+      "pdf" => Ok(Self::Pdf),
+      _ => Err(format!(
+        "`{value}` is not a format takumi writes. Use png, jpg, webp, svg, or pdf."
+      )),
+    }
+  }
+}
 
-  /// The encoding quality from 0 to 100. JPEG defaults to 75, and WebP is lossless without it.
-  #[arg(long, value_parser = clap::value_parser!(u8).range(0..=100))]
-  quality: Option<u8>,
-
-  /// Keeps only the first element this selector matches, at its own size. Takes a type, an
-  /// `#id`, and classes, alone or together, such as `.card` or `div.card`.
-  #[arg(long, value_name = "SELECTOR", value_parser = ElementSelector::parse)]
-  selector: Option<ElementSelector>,
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ImageFormat {
+  Png,
+  Jpeg,
+  Webp,
+  Svg,
 }
 
 /// The viewport a product lays the document out in.
 #[derive(clap::Args)]
 pub(crate) struct ViewportArgs {
-  /// The viewport width in CSS pixels. Set it to the width the document is designed for.
-  #[arg(long, default_value_t = 1200, value_parser = clap::value_parser!(u32).range(1..))]
-  width: u32,
-
-  /// The viewport height in CSS pixels. Without it, the image is as tall as its content.
   #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
-  height: Option<u32>,
+  pub(crate) width: Option<u32>,
 
-  /// The device pixel ratio, the image pixels per CSS pixel. `--dpr 2` draws each CSS pixel as
-  /// two image pixels across, for high-density screens.
+  #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
+  pub(crate) height: Option<u32>,
+
   #[arg(long, default_value_t = 1.0, value_parser = parse_device_pixel_ratio)]
-  dpr: f32,
+  pub(crate) dpr: f32,
 
-  /// The color scheme `@media (prefers-color-scheme)` matches. `light-dark()` always takes its
-  /// first color, whatever the scheme.
   #[arg(long, value_enum, default_value_t = ColorSchemeArg::Light)]
-  color_scheme: ColorSchemeArg,
+  pub(crate) color_scheme: ColorSchemeArg,
 }
 
-/// `--color-scheme`.
 #[derive(Clone, Copy, ValueEnum)]
-enum ColorSchemeArg {
+pub(crate) enum ColorSchemeArg {
   Light,
   Dark,
 }
@@ -87,21 +81,23 @@ impl From<ColorSchemeArg> for ColorScheme {
 }
 
 impl ViewportArgs {
-  /// The viewport in the device pixels takumi measures it in: the CSS size scaled by `--dpr`.
   pub(crate) fn device_viewport(&self) -> Viewport {
+    self.viewport_with_width(self.width.unwrap_or(1200))
+  }
+
+  pub(crate) fn viewport_with_width(&self, width: u32) -> Viewport {
     let device_pixels = |css_pixels: u32| {
       (f64::from(css_pixels) * f64::from(self.dpr))
         .round()
         .clamp(1.0, f64::from(u32::MAX)) as u32
     };
 
-    Viewport::new((device_pixels(self.width), self.height.map(device_pixels)))
+    Viewport::new((device_pixels(width), self.height.map(device_pixels)))
       .with_device_pixel_ratio(self.dpr)
       .with_color_scheme(self.color_scheme.into())
   }
 }
 
-/// `--dpr`: a finite ratio above zero.
 fn parse_device_pixel_ratio(value: &str) -> Result<f32, String> {
   value
     .parse::<f32>()
@@ -112,115 +108,87 @@ fn parse_device_pixel_ratio(value: &str) -> Result<f32, String> {
     })
 }
 
-#[derive(Clone, Copy, ValueEnum)]
-enum ImageFormat {
-  Png,
-  #[value(alias = "jpg")]
-  Jpeg,
-  Webp,
-  Svg,
+pub(crate) fn render_image(
+  files: Files,
+  viewport_args: &ViewportArgs,
+  quality: Option<u8>,
+  selector: Option<ElementSelector>,
+  format: ImageFormat,
+  deny_warnings: bool,
+) -> Result<(), Box<dyn Error>> {
+  files.run(
+    |input| {
+      let width = viewport_args.width.or(input.svg_width).unwrap_or(1200);
+      Media::Screen(viewport_args.viewport_with_width(width))
+    },
+    deny_warnings,
+    format == ImageFormat::Svg,
+    false,
+    |loaded, media| {
+      let Media::Screen(viewport) = media else {
+        unreachable!()
+      };
+      draw_image(loaded, *viewport, quality, selector.as_ref(), format)
+    },
+  )
 }
 
-impl ImageArgs {
-  pub(crate) fn run(&self, deny_warnings: bool) -> Result<(), Box<dyn Error>> {
-    let usage = |message: String| -> Box<dyn Error> { Box::new(UsageError(message)) };
-    let format = match (self.format, self.files.output.extension().as_deref()) {
-      (Some(format), _) => format,
-      // A listing writes no file, and every format loads the same resources.
-      (None, _) if !self.files.output.renders() => ImageFormat::Png,
-      (None, Some("pdf")) => {
-        return Err(usage(
-          "`takumi image` writes images, but the output ends in `.pdf`. Use `takumi pdf`.".into(),
-        ));
-      }
-      (None, Some(extension)) => ImageFormat::from_str(extension, true).map_err(|_| {
-        usage(format!("`.{extension}` is not an image format takumi writes. Use png, jpg, webp, or svg, or pass `--format`."))
-      })?,
-      (None, None) if self.files.output.is_stdout() => {
-        return Err(usage("writing to standard output needs `--format`.".into()));
-      }
-      (None, None) => {
-        return Err(usage("the output has no extension. Add png, jpg, webp, or svg, or pass `--format`.".into()));
-      }
-    };
+fn draw_image(
+  Loaded {
+    document,
+    fonts,
+    images,
+    ..
+  }: Loaded,
+  viewport: Viewport,
+  quality: Option<u8>,
+  selector: Option<&ElementSelector>,
+  format: ImageFormat,
+) -> Result<Vec<u8>, Box<dyn Error>> {
+  let fonts = &fonts;
+  let uncovered = crate::logger::report(
+    document.render_options(viewport, fonts, images.clone()),
+    uncovered_characters,
+  )
+  .unwrap_or_default();
 
-    if matches!(format, ImageFormat::Svg) && self.viewport.dpr != 1.0 {
-      return Err(usage(
-        "`--dpr` scales pixels, which an SVG has none of. Drop `--dpr`, or write png, jpg, or webp."
-          .into(),
-      ));
-    }
+  if !uncovered.is_empty() {
+    let named = uncovered
+      .iter()
+      .map(|&character| format!("{character} (U+{:04X})", character as u32))
+      .collect::<Vec<_>>()
+      .join(", ");
 
-    if matches!(format, ImageFormat::Svg) && self.selector.is_some() {
-      return Err(usage(
-        "`--selector` crops pixels, which an SVG has none of. Write png, jpg, or webp.".into(),
-      ));
-    }
-
-    let viewport = self.viewport.device_viewport();
-    self.files.run(
-      Media::Screen(viewport),
-      deny_warnings,
-      matches!(format, ImageFormat::Svg),
-      |loaded| self.render(loaded, viewport, format),
-    )
+    log::warn!(target: "takumi::render",
+      "no font draws {named}, so each shows as an empty box. Pass a font that does with `--font`, or check the `font-family` of that text."
+    );
   }
-  fn render(
-    &self,
-    Loaded {
-      document,
-      fonts,
-      images,
-      ..
-    }: Loaded,
-    viewport: Viewport,
-    format: ImageFormat,
-  ) -> Result<Vec<u8>, Box<dyn Error>> {
-    let fonts = &fonts;
-    let uncovered = crate::logger::report(
-      document.render_options(viewport, fonts, images.clone()),
-      uncovered_characters,
-    )
-    .unwrap_or_default();
+  let format = match (format, quality.map(Quality::new)) {
+    (ImageFormat::Svg, _) => {
+      let svg =
+        crate::logger::report(document.render_options(viewport, fonts, images), render_svg)?;
 
-    if !uncovered.is_empty() {
-      let named = uncovered
-        .iter()
-        .map(|&character| format!("{character} (U+{:04X})", character as u32))
-        .collect::<Vec<_>>()
-        .join(", ");
-
-      log::warn!(target: "takumi::render",
-        "no font draws {named}, so each shows as an empty box. Pass a font that does with `--font`, or check the `font-family` of that text."
-      );
+      return Ok(svg.into_bytes());
     }
-    let format = match (format, self.quality.map(Quality::new)) {
-      (ImageFormat::Svg, _) => {
-        let svg =
-          crate::logger::report(document.render_options(viewport, fonts, images), render_svg)?;
+    (ImageFormat::Png, _) => OutputFormat::Png,
+    (ImageFormat::Jpeg, quality) => OutputFormat::Jpeg {
+      quality: quality.unwrap_or_default(),
+    },
+    (ImageFormat::Webp, Some(quality)) => OutputFormat::WebP { quality },
+    (ImageFormat::Webp, None) => OutputFormat::WebPLossless,
+  };
+  let region = selector
+    .map(|selector| -> Result<_, Box<dyn Error>> {
+      let tree = crate::logger::report(
+        document.render_options(viewport, fonts, images.clone()),
+        paint_tree,
+      )?;
 
-        return Ok(svg.into_bytes());
-      }
-      (ImageFormat::Png, _) => OutputFormat::Png,
-      (ImageFormat::Jpeg, quality) => OutputFormat::Jpeg {
-        quality: quality.unwrap_or_default(),
-      },
-      (ImageFormat::Webp, Some(quality)) => OutputFormat::WebP { quality },
-      (ImageFormat::Webp, None) => OutputFormat::WebPLossless,
-    };
-    let region = self
-      .selector
-      .as_ref()
-      .map(|selector| -> Result<_, Box<dyn Error>> {
-        let tree = crate::logger::report(
-          document.render_options(viewport, fonts, images.clone()),
-          paint_tree,
-        )?;
-
-        Ok((selector, tree.document))
-      })
-      .transpose()?;
-    let bitmap = crate::logger::report(document.render_options(viewport, fonts, images), render).map_err(|error| -> Box<dyn Error> {
+      Ok((selector, tree.document))
+    })
+    .transpose()?;
+  let bitmap = crate::logger::report(document.render_options(viewport, fonts, images), render)
+    .map_err(|error| -> Box<dyn Error> {
       match error {
         RenderError::InvalidViewport if viewport.size.height.is_none() => {
           let device_width = viewport.size.width.unwrap_or(1).max(1);
@@ -236,16 +204,15 @@ impl ImageArgs {
         error => error.into(),
       }
     })?;
-    let bitmap = match region {
-      Some((selector, tree)) => selector.crop(&tree, &bitmap)?,
-      None => bitmap,
-    };
-    let mut bytes = Vec::new();
+  let bitmap = match region {
+    Some((selector, tree)) => selector.crop(&tree, &bitmap)?,
+    None => bitmap,
+  };
+  let mut bytes = Vec::new();
 
-    write_image(&bitmap, &mut bytes, format)?;
+  write_image(&bitmap, &mut bytes, format)?;
 
-    Ok(bytes)
-  }
+  Ok(bytes)
 }
 
 #[cfg(test)]
@@ -255,7 +222,7 @@ mod tests {
   #[test]
   fn the_device_pixel_ratio_scales_the_css_size() {
     let viewport = ViewportArgs {
-      width: 1200,
+      width: Some(1200),
       height: Some(630),
       dpr: 1.5,
       color_scheme: ColorSchemeArg::Light,

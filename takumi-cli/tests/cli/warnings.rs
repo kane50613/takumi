@@ -154,7 +154,7 @@ fn deny_warnings_writes_no_resource_listing() {
   )
   .unwrap();
 
-  let output = dir.takumi(&["image", "--list-resources", "--deny-warnings", "page.html"]);
+  let output = dir.takumi(&["--list-resources", "--deny-warnings", "page.html"]);
 
   assert_eq!(output.status.code(), Some(1));
   assert!(output.stdout.is_empty(), "{:?}", output.stdout);
@@ -171,7 +171,6 @@ fn a_page_size_raises_no_warning() {
   .unwrap();
 
   let output = dir.takumi(&[
-    "pdf",
     "page.html",
     "-o",
     "out.pdf",

@@ -5,7 +5,7 @@ description: Use when the user wants a finished PDF file made from Markdown, suc
 
 # PDF files with the takumi command line
 
-`takumi` turns HTML and CSS into a PDF without a browser. Run it with `bunx @takumi-rs/cli`, or as `takumi` when it is installed. `takumi pdf --help` lists the flags, and the docs are at `https://takumi.kane.tw/docs/cli.md`. Design as richly as you would for a browser: grid, flexbox, tables, gradients, SVG and `border-radius` all work.
+`takumi` turns HTML and CSS into a PDF without a browser. Run it with `bunx @takumi-rs/cli`, or as `takumi` when it is installed. `takumi --help` lists the flags, and the docs are at `https://takumi.kane.tw/docs/cli.md`. Design as richly as you would for a browser: grid, flexbox, tables, gradients, SVG and `border-radius` all work.
 
 ## What differs from a browser
 
@@ -43,6 +43,6 @@ description: Use when the user wants a finished PDF file made from Markdown, suc
 2. **Write the HTML**, with what the reader opens the file for at the top and the largest. Use the whole page: text at a comfortable reading size, and room given to panels and spacing before a page is left half empty. Done when every fact of step 1 is in it.
    - Markdown: convert it with a script. Code gets a monospace font file, `white-space: pre-wrap`, `overflow-wrap: anywhere`, a background and `box-decoration-break: clone`. Wide table cells get `overflow-wrap: anywhere`.
 
-3. **Render** with `takumi pdf doc.html -o doc.pdf --outline --deny-warnings`. A warning names a font, an image or a CSS value that did not work. Done when the command prints nothing.
+3. **Render** with `takumi doc.html -o doc.pdf --outline --deny-warnings`. A warning names a font, an image or a CSS value that did not work. Done when the command prints nothing.
 
 4. **Look at every page** as a picture, such as with `pdftoppm -r 70 -png doc.pdf page`. Look for text that is cut or overlaps, columns that do not line up, a heading alone at the foot of a page, and a page that is mostly empty. For one page per row, look at the longest and the shortest row. Then compare the text of the file with the facts of step 1. Fix, render and look again. Done when a full look finds nothing.

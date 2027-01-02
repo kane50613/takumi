@@ -14,12 +14,11 @@ fn draws_a_deep_document_with_a_small_main_stack() {
   )
   .unwrap();
 
-  for (command, extension) in [("image", "png"), ("pdf", "pdf")] {
+  for extension in ["png", "pdf"] {
     let result = Command::new("sh")
       .arg("-c")
       .arg("ulimit -s 1024 && exec \"$0\" \"$@\"")
       .arg(env!("CARGO_BIN_EXE_takumi"))
-      .arg(command)
       .arg(&input)
       .arg("-o")
       .arg(dir.join(format!("deep.{extension}")))
@@ -28,7 +27,7 @@ fn draws_a_deep_document_with_a_small_main_stack() {
 
     assert!(
       result.status.success(),
-      "{command}: {}",
+      "{extension}: {}",
       String::from_utf8_lossy(&result.stderr)
     );
   }

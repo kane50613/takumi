@@ -3,10 +3,10 @@ title: Render images
 description: Set the size, density, format, and quality of images.
 ---
 
-`takumi image` writes a still image, including when the output is WebP. For CSS keyframe animations, use [`renderAnimation()`](/docs/animation).
+`takumi` writes a still image, including when the output is WebP. For CSS keyframe animations, use [`renderAnimation()`](/docs/animation).
 
 ```sh
-takumi image card.html -o card.png --width 1200 --height 630
+takumi card.html -o card.png --width 1200 --height 630
 ```
 
 ## Size [#set-the-size]
@@ -27,7 +27,7 @@ takumi image card.html -o card.png --width 1200 --height 630
 The output's extension picks `png`, `jpg`/`jpeg`, `webp`, or `svg`. `--format` overrides it, and writing to stdout requires it.
 
 ```sh
-takumi image photo.html -o photo.webp --quality 80
+takumi photo.html -o photo.webp --quality 80
 ```
 
 `--quality` goes from 0 to 100. JPEG defaults to 75. WebP is lossless unless you set it. PNG and SVG ignore it.
@@ -37,7 +37,7 @@ SVG output draws text as shapes, so it can't be selected. Images are embedded. `
 ## One element [#render-one-element]
 
 ```sh
-takumi image page.html -o pricing.png --selector .pricing-card
+takumi page.html -o pricing.png --selector .pricing-card
 ```
 
 This crops the image to the first match. No match is an error. Selectors take a tag, `#id`, and classes, such as `section.pricing-card`. Combinators and pseudo-classes don't work.
@@ -51,7 +51,7 @@ A page with no background renders transparent in PNG and WebP. In JPEG it turns 
 ## Dark mode [#render-a-dark-variant]
 
 ```sh
-takumi image email.html -o dark.png --color-scheme dark
+takumi email.html -o dark.png --color-scheme dark
 ```
 
 This matches `@media (prefers-color-scheme: dark)`. `light-dark()` follows it under `color-scheme: light dark`.

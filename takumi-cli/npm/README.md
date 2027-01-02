@@ -3,8 +3,8 @@
 `takumi` renders an HTML file to an image or a PDF, without a headless browser.
 
 ```sh
-npx @takumi-rs/cli image card.html -o card.png --width 1200 --height 630
-npx @takumi-rs/cli pdf invoice.html -o invoice.pdf
+npx @takumi-rs/cli card.html -o card.png --width 1200 --height 630
+npx @takumi-rs/cli invoice.html -o invoice.pdf
 npx @takumi-rs/cli paint card.html -o -   # what the render draws, as text
 ```
 

@@ -15,55 +15,254 @@ mod shell;
 mod stylesheet;
 mod upgrade;
 
-use std::{error::Error, process::ExitCode, thread};
+use std::{env, error::Error, ffi::OsString, path::PathBuf, process::ExitCode, thread};
 
-use clap::{CommandFactory, Parser, Subcommand};
+use clap::{
+  ArgMatches, CommandFactory, FromArgMatches, Parser, Subcommand,
+  error::{ContextKind, ContextValue, ErrorKind},
+  parser::ValueSource,
+};
 use takumi::prelude::RENDER_STACK_SIZE;
 
 use crate::{
   completions::CompletionsArgs,
-  image::ImageArgs,
-  input::UsageError,
+  image::{Format, ViewportArgs, render_image},
+  input::{InputArgs, InputOptions, OutputArgs, UsageError},
   logger::{LogLevel, Logger},
   paint::PaintArgs,
-  pdf::PdfArgs,
+  pdf::PdfFlags,
+  product::Files,
   sandbox::ResourceError,
+  selector::ElementSelector,
+  shell::Shell,
   upgrade::UpgradeArgs,
 };
 
-/// Renders HTML and CSS to images and PDFs.
+const HELP_TEXT: &str = "\
+takumi draws HTML and CSS as a picture or a PDF. No browser needed.
+
+  takumi card.html -o card.png              1200 px wide, as tall as the content
+  takumi card.html -o card.webp --width 1200 --height 630 --dpr 2
+  takumi report.html -o report.pdf          A4 pages, text stays selectable
+  takumi report.html -o report.pdf --page \"A4 landscape\" --margin 2cm
+  echo \"<h1>Hi</h1>\" | takumi - -o hi.png
+
+The name after -o decides the format (or --format): png jpg webp svg pdf
+
+Pictures
+  --width <px>          Width of the page [1200]
+  --height <px>         Height [that of the content]
+  --dpr <n>             Pixels for each CSS pixel, 2 for retina screens [1]
+  --selector <css>      Only the first element that matches, such as .card
+  --color-scheme dark   As on a screen in dark mode
+  --quality <0-100>     Smaller files. JPEG 75, WebP lossless without it
+PDF
+  --page <size>         A4, letter, \"A4 landscape\", \"100mm 150mm\" [A4]
+  --margin <css>        Such as 2cm or \"1cm 2cm\" [1cm]
+  --header, --footer <file>   HTML on each page, class pageNumber is the number
+  --pages <list>        Only these pages, such as 1-3,8
+  --standard <name>     PDF/A or PDF/UA for archives, such as 3b or ua1
+Fonts and files
+  --font <file>         Adds a font. Installed fonts are NOT read, the built-in
+                        one covers Latin only. @font-face works too
+  --allow-read <dir>    Lets the page read files outside its own folder
+  --deny-warnings       Fails when a font, a picture or a style is missing
+
+What a page may use: flex, grid, tables, gradients, filters, @media, @page,
+break-inside, CSS variables. Backgrounds stay transparent where none is set.
+Tailwind: write tw=\"p-4 bg-red-500\" in place of class. Not: JavaScript.
+
+  takumi paint card.html    What is drawn and where, as text: finds cut text
+  Docs: https://takumi.kane.tw/docs/cli";
+
+const MISTAKES: &[(&str, &str)] = &[
+  ("--landscape", "--page \"A4 landscape\""),
+  ("--scale", "--dpr"),
+  ("--page-size", "--page"),
+  ("--size", "--page"),
+];
+
+#[derive(Clone, Copy)]
+enum FlagScope {
+  Image,
+  Raster,
+  Pdf,
+}
+
+const FLAG_SCOPES: &[(&str, &str, FlagScope)] = &[
+  ("width", "--width", FlagScope::Image),
+  ("height", "--height", FlagScope::Image),
+  ("dpr", "--dpr", FlagScope::Raster),
+  ("color_scheme", "--color-scheme", FlagScope::Image),
+  ("quality", "--quality", FlagScope::Image),
+  ("selector", "--selector", FlagScope::Raster),
+  ("page", "--page", FlagScope::Pdf),
+  ("margin", "--margin", FlagScope::Pdf),
+  ("pages", "--pages", FlagScope::Pdf),
+  ("background", "--background", FlagScope::Pdf),
+  ("title", "--title", FlagScope::Pdf),
+  ("authors", "--author", FlagScope::Pdf),
+  ("outline", "--outline", FlagScope::Pdf),
+  ("uncovered_text", "--uncovered-text", FlagScope::Pdf),
+  ("header", "--header", FlagScope::Pdf),
+  ("footer", "--footer", FlagScope::Pdf),
+  ("standards", "--standard", FlagScope::Pdf),
+  ("no_tagged", "--no-tagged", FlagScope::Pdf),
+  ("attachments", "--attach", FlagScope::Pdf),
+  ("creation_date", "--creation-date", FlagScope::Pdf),
+];
+
 #[derive(Parser)]
-#[command(
-  name = "takumi",
-  version,
-  infer_subcommands = false,
-  after_help = "Docs and issues: https://github.com/kane50613/takumi"
-)]
+#[command(name = "takumi", version, infer_subcommands = false, override_help = HELP_TEXT)]
 struct Cli {
   #[command(subcommand)]
-  command: Command,
+  command: Option<Command>,
 
-  /// Hides warnings, such as resources that failed to load.
+  #[command(flatten)]
+  render: RenderArgs,
+
   #[arg(short, long, global = true)]
   quiet: bool,
 
-  /// Prints what the render does to standard error: `info` for a line per stage, `debug` for
-  /// each resource, page, and missing font or image as well.
   #[arg(long, global = true, value_name = "LEVEL")]
   log: Option<LogLevel>,
 
-  /// Fails when the command raises a warning, and writes no output.
   #[arg(long, global = true)]
   deny_warnings: bool,
 }
 
 #[derive(Subcommand)]
 enum Command {
-  Image(ImageArgs),
-  Pdf(PdfArgs),
   Paint(PaintArgs),
   Upgrade(UpgradeArgs),
   Completions(CompletionsArgs),
+}
+
+#[derive(clap::Args)]
+struct RenderArgs {
+  input: Option<PathBuf>,
+
+  #[command(flatten)]
+  options: InputOptions,
+
+  #[command(flatten)]
+  output: OutputArgs,
+
+  #[arg(long, value_parser = Format::parse)]
+  format: Option<Format>,
+
+  #[command(flatten)]
+  viewport: ViewportArgs,
+
+  #[arg(long, value_parser = clap::value_parser!(u8).range(0..=100))]
+  quality: Option<u8>,
+
+  #[arg(long, value_name = "SELECTOR", value_parser = ElementSelector::parse)]
+  selector: Option<ElementSelector>,
+
+  #[command(flatten)]
+  pdf: PdfFlags,
+}
+
+impl RenderArgs {
+  fn run(mut self, matches: &ArgMatches, deny_warnings: bool) -> Result<(), Box<dyn Error>> {
+    let Some(input_path) = self.input.take() else {
+      eprintln!("{HELP_TEXT}");
+      return Err(Box::new(SilentExit(2)));
+    };
+
+    let input_text = input_path.to_string_lossy();
+    if !is_input_token(&input_text) {
+      return Err(Box::new(UsageError(format!(
+        "unknown command `{input_text}`. Commands: paint, upgrade, completions. To render a file named `{input_text}`, pass `./{input_text}`."
+      ))));
+    }
+
+    let format = self.choose_format(matches)?;
+    check_flags_for(matches, format)?;
+
+    let files = Files {
+      input: InputArgs::new(input_path, self.options),
+      output: self.output,
+    };
+
+    match format {
+      Format::Pdf => self.pdf.run(files, deny_warnings),
+      Format::Image(image_format) => render_image(
+        files,
+        &self.viewport,
+        self.quality,
+        self.selector,
+        image_format,
+        deny_warnings,
+      ),
+    }
+  }
+
+  fn choose_format(&self, matches: &ArgMatches) -> Result<Format, Box<dyn Error>> {
+    let usage = |message: String| -> Box<dyn Error> { Box::new(UsageError(message)) };
+
+    match (self.format, self.output.extension().as_deref()) {
+      (Some(format), _) => Ok(format),
+      (None, _) if !self.output.renders() => {
+        let has_pdf = FLAG_SCOPES.iter().any(|&(id, _, scope)| {
+          matches!(scope, FlagScope::Pdf)
+            && matches.value_source(id) == Some(ValueSource::CommandLine)
+        });
+        Ok(if has_pdf { Format::Pdf } else { Format::PNG })
+      }
+      (None, Some(extension)) => Format::parse(extension).map_err(|_| {
+        usage(format!(
+          "`.{extension}` is not a format takumi writes. Use png, jpg, webp, svg, or pdf, or pass `--format`."
+        ))
+      }),
+      (None, None) if self.output.is_stdout() => {
+        Err(usage("writing to standard output needs `--format`.".into()))
+      }
+      (None, None) if self.output.has_output() => Err(usage(
+        "the output has no extension. Add png, jpg, webp, svg, or pdf, or pass `--format`.".into(),
+      )),
+      (None, None) => Err(usage("the command needs `-o` to write its output.".into())),
+    }
+  }
+}
+
+fn check_flags_for(matches: &ArgMatches, format: Format) -> Result<(), Box<dyn Error>> {
+  for &(id, flag, scope) in FLAG_SCOPES {
+    if matches.value_source(id) != Some(ValueSource::CommandLine) {
+      continue;
+    }
+    let message = match (format, scope) {
+      (Format::Pdf, FlagScope::Image | FlagScope::Raster) => {
+        format!("`{flag}` belongs to image output, not PDF. Write to an image file such as `.png`.")
+      }
+      (Format::Image(image::ImageFormat::Svg), FlagScope::Raster) => format!(
+        "`{flag}` applies to raster images, not SVG. Drop `{flag}`, or write png, jpg, or webp."
+      ),
+      (Format::Image(_), FlagScope::Pdf) => {
+        format!("`{flag}` belongs to PDF output, not image. Write to a `.pdf` file.")
+      }
+      _ => continue,
+    };
+    return Err(Box::new(UsageError(message)));
+  }
+  Ok(())
+}
+
+#[derive(Debug)]
+struct SilentExit(u8);
+
+impl std::fmt::Display for SilentExit {
+  fn fmt(&self, _: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    Ok(())
+  }
+}
+
+impl Error for SilentExit {}
+
+enum ParseOutcome {
+  Clap(clap::Error),
+  Usage(UsageError),
 }
 
 /// Runs the command on a thread with the stack a render needs. The main thread has 1 MiB on Windows.
@@ -81,7 +280,17 @@ fn main() -> ExitCode {
 }
 
 fn run() -> ExitCode {
-  let cli = Cli::parse();
+  let (cli, matches) = match parse_cli(env::args_os()) {
+    Ok(parsed) => parsed,
+    Err(ParseOutcome::Clap(error)) => {
+      let _ = error.print();
+      return ExitCode::from(u8::try_from(error.exit_code()).unwrap_or(2));
+    }
+    Err(ParseOutcome::Usage(error)) => {
+      eprintln!("error: {error}");
+      return ExitCode::from(2);
+    }
+  };
 
   if let Err(error) = Logger::install(cli.log, cli.quiet) {
     eprintln!("error: {error}");
@@ -89,25 +298,93 @@ fn run() -> ExitCode {
   }
 
   let result = match cli.command {
-    Command::Image(args) => args.run(cli.deny_warnings),
-    Command::Pdf(args) => args.run(cli.deny_warnings),
-    Command::Paint(args) => args.run(cli.deny_warnings),
-    Command::Upgrade(args) => args.run(),
-    Command::Completions(args) => args.run(Cli::command()),
+    Some(Command::Paint(args)) => args.run(cli.deny_warnings),
+    Some(Command::Upgrade(args)) => args.run(),
+    Some(Command::Completions(args)) => args.run(Cli::command()),
+    None => cli.render.run(&matches, cli.deny_warnings),
   };
 
   match result {
     Ok(()) => ExitCode::SUCCESS,
     Err(error) => {
+      if let Some(silent) = error.downcast_ref::<SilentExit>() {
+        return ExitCode::from(silent.0);
+      }
       eprintln!("error: {error}");
       exit_code(error.as_ref())
     }
   }
 }
 
-/// `2` for a usage error, as clap exits with on a malformed command line, `3` when the sandbox
-/// denied a read, so a script can tell a policy failure from a broken document, and `1` for any
-/// other failure.
+fn parse_cli(args: impl IntoIterator<Item = OsString>) -> Result<(Cli, ArgMatches), ParseOutcome> {
+  let raw: Vec<OsString> = args.into_iter().collect();
+
+  if let Some(message) = check_removed_subcommand(&raw) {
+    return Err(ParseOutcome::Usage(UsageError(message)));
+  }
+
+  let matches = Cli::command()
+    .try_get_matches_from(&raw)
+    .map_err(explain_mistake)?;
+  let cli = Cli::from_arg_matches(&matches).map_err(ParseOutcome::Clap)?;
+  Ok((cli, matches))
+}
+
+fn check_removed_subcommand(raw: &[OsString]) -> Option<String> {
+  let mut index = 1;
+  while index < raw.len() {
+    let token = raw[index].to_str()?;
+    if token == "--" {
+      return None;
+    }
+    if token == "--log" {
+      index += 2;
+      continue;
+    }
+    if token.starts_with('-') && token != "-" {
+      index += 1;
+      continue;
+    }
+    if matches!(token, "image" | "pdf") {
+      let mut parts = vec!["takumi".to_owned()];
+      for (i, arg) in raw.iter().enumerate().skip(1) {
+        if i != index {
+          parts.push(Shell::NATIVE.quote(&arg.to_string_lossy()));
+        }
+      }
+      return Some(format!(
+        "`takumi {token}` was removed. Run `{}`.",
+        parts.join(" ")
+      ));
+    }
+    return None;
+  }
+  None
+}
+
+fn explain_mistake(error: clap::Error) -> ParseOutcome {
+  if error.kind() == ErrorKind::UnknownArgument
+    && let Some(ContextValue::String(raw_flag)) = error.get(ContextKind::InvalidArg)
+  {
+    let flag = raw_flag
+      .split_once('=')
+      .map_or(raw_flag.as_str(), |(k, _)| k);
+    if let Some((_, right)) = MISTAKES.iter().find(|(wrong, _)| *wrong == flag) {
+      return ParseOutcome::Usage(UsageError(format!(
+        "unknown flag `{flag}`. Use `{right}` instead."
+      )));
+    }
+  }
+  ParseOutcome::Clap(error)
+}
+
+fn is_input_token(token: &str) -> bool {
+  token == "-"
+    || token.contains('.')
+    || token.contains('/')
+    || (cfg!(windows) && token.contains('\\'))
+}
+
 fn exit_code(error: &(dyn Error + 'static)) -> ExitCode {
   if error.is::<UsageError>() {
     return ExitCode::from(2);

@@ -6,7 +6,7 @@ description: Choose which directories a document may read.
 A document can read only the HTML file's directory and below. Allow more like this:
 
 ```sh
-takumi image site/pages/card.html -o card.png --root site
+takumi site/pages/card.html -o card.png --root site
 ```
 
 | Flag                 | Effect                               |
@@ -39,7 +39,7 @@ For remote files, download them next to the page or use a `data:` URL.
 ## Check before rendering [#check-a-document-before-you-render-it]
 
 ```sh
-takumi image card.html --list-resources
+takumi card.html --list-resources
 ```
 
 ```text

@@ -21,7 +21,7 @@ source: "513d66787658"
 所以現在遇到不支援的屬性也會印警告。加上 `--deny-warnings`，只要有警告，指令就算失敗：
 
 ```sh
-takumi image card.html -o card.png \
+takumi card.html -o card.png \
   --width 1200 --height 630 --deny-warnings
 ```
 
@@ -78,7 +78,7 @@ h1 {
 ```md translated
 改完 HTML 卡片後，用我們最長的標題產一張圖，然後打開來看：
 
-bunx @takumi-rs/cli@latest image card.html -o /tmp/card.png \
+bunx @takumi-rs/cli@latest card.html -o /tmp/card.png \
 --width 1200 --height 630 --deny-warnings
 
 打開 /tmp/card.png，確認卡片上該有的都在、沒有東西疊在一起、

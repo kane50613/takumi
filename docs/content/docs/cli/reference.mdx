@@ -7,8 +7,7 @@ description: Every takumi command, flag, exit code, and limit.
 
 | Command                      | What it does                                 |
 | ---------------------------- | -------------------------------------------- |
-| `takumi image <input>`       | Renders PNG, JPEG, WebP, or SVG.             |
-| `takumi pdf <input>`         | Renders a PDF.                               |
+| `takumi <input> -o <output>` | Renders PNG, JPEG, WebP, SVG, or PDF.        |
 | `takumi paint <input>`       | Writes what a render draws, as text or JSON. |
 | `takumi upgrade`             | Reinstalls a `cargo install` copy.           |
 | `takumi completions <shell>` | Writes a shell completion script.            |
@@ -27,7 +26,7 @@ Command names can't be shortened.
 
 ## Input and output
 
-For `image`, `pdf`, and `paint`.
+For rendering and `paint`.
 
 | Flag                    | Default                              | Effect                                                  |
 | ----------------------- | ------------------------------------ | ------------------------------------------------------- |
@@ -40,7 +39,7 @@ For `image`, `pdf`, and `paint`.
 
 <sup>1</sup> Required unless `--list-resources` is set.
 
-## `takumi image`
+## Image flags
 
 | Flag                      | Default                      | Effect                                        |
 | ------------------------- | ---------------------------- | --------------------------------------------- |
@@ -49,12 +48,12 @@ For `image`, `pdf`, and `paint`.
 | `--dpr <ratio>`           | `1`                          | Device pixel ratio, above 0. Not for SVG.     |
 | `--color-scheme <scheme>` | `light`                      | `light` or `dark`.                            |
 | `--selector <selector>`   |                              | Crops to the first matching element. Not SVG. |
-| `--format <format>`       | Output's extension           | `png`, `jpeg`, `jpg`, `webp`, or `svg`.       |
+| `--format <format>`       | Output's extension           | `png`, `jpeg`, `jpg`, `webp`, `svg`, or `pdf`.|
 | `--quality <0-100>`       | JPEG `75`, lossless for WebP | Makes WebP lossy. PNG and SVG ignore it.      |
 
 PNG, JPEG, and WebP images hold at most 64 megapixels. `--format` is required with `-o -`.
 
-## `takumi pdf`
+## PDF flags
 
 | Flag                      | Default                        | Effect                                                                |
 | ------------------------- | ------------------------------ | --------------------------------------------------------------------- |

@@ -4,7 +4,7 @@ description: Use pipes, warnings, and exit codes in scripts and CI.
 ---
 
 ```sh
-bun card.ts | takumi image - -o - --format png > card.png
+bun card.ts | takumi - -o - --format png > card.png
 ```
 
 `-` reads HTML from stdin. `-o -` writes to stdout and needs `--format` for images. Binary output to a terminal is refused.
@@ -20,7 +20,7 @@ Warnings and errors go to stderr. A warning means something is missing from the 
 ## Fail on a warning
 
 ```sh
-takumi image card.html -o card.png --deny-warnings
+takumi card.html -o card.png --deny-warnings
 ```
 
 Any warning then writes no output and exits with `1`, even with `-q`.
@@ -30,7 +30,7 @@ See [exit codes](/docs/cli/reference#exit-codes) for the rest. Code `3` means th
 ## What a render did
 
 ```sh
-takumi image card.html -o card.png --log info
+takumi card.html -o card.png --log info
 ```
 
 ```
@@ -60,7 +60,7 @@ Install `@takumi-rs/cli` as a dev dependency and commit your lockfile. Run `npm 
 This fails if any linked file would not load.
 
 ```sh
-listing=$(takumi image page.html --list-resources) || exit
+listing=$(takumi page.html --list-resources) || exit
 printf '%s\n' "$listing" | awk -F '\t' 'NF && $2 != "allowed" { print; bad = 1 } END { exit bad }'
 ```
 
@@ -69,6 +69,6 @@ printf '%s\n' "$listing" | awk -F '\t' 'NF && $2 != "allowed" { print; bad = 1 }
 ```sh
 mkdir -p out
 for page in pages/*.html; do
-  takumi image "$page" -o "out/$(basename "$page" .html).png" --height 630 || exit
+  takumi "$page" -o "out/$(basename "$page" .html).png" --height 630 || exit
 done
 ```
