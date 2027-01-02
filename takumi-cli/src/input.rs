@@ -210,7 +210,7 @@ fn svg_intrinsic_width(svg: &str) -> Option<u32> {
   (width >= 1.0).then_some(width.round() as u32)
 }
 
-fn svg_attr<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+pub(crate) fn svg_attr<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
   for quote in ['"', '\''] {
     let needle = format!("{name}={quote}");
     let value = tag
@@ -317,6 +317,16 @@ impl OutputArgs {
 
   pub(crate) fn is_stdout(&self) -> bool {
     self.output.as_deref() == Some(Path::new("-"))
+  }
+
+  /// The file path being written to, or `None` when writing to standard output.
+  pub(crate) fn file_path(&self, default_stdout: bool) -> Option<&Path> {
+    match self.output.as_deref() {
+      Some(path) if path != Path::new("-") => Some(path),
+      Some(_) => None,
+      None if default_stdout => None,
+      None => None,
+    }
   }
 
   pub(crate) fn extension(&self) -> Option<String> {
