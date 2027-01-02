@@ -376,6 +376,7 @@ mod imp {
     start: u32,
     end: u32,
     neg: bool,
+    has_own_end: bool,
     id: Option<&'a str>,
     start_attr: Option<&'a str>,
   }
@@ -512,6 +513,7 @@ mod imp {
         start: 0,
         end: OPEN,
         neg: false,
+        has_own_end: false,
         id: node.id(),
         start_attr,
       });
@@ -526,6 +528,38 @@ mod imp {
       }
 
       let n = self.entries.len();
+      for i in (0..n).rev() {
+        let e = self.entries[i];
+        let own =
+          e.has_own_end || e.explicit_dur != OPEN || e.finite_dur != OPEN || e.infinite_dur != OPEN;
+        self.entries[i].has_own_end = own;
+        if own && e.parent != NONE {
+          self.entries[e.parent as usize].has_own_end = true;
+        }
+      }
+      // The element whose end each one takes, and the last one inside each.
+      let mut ends_with = vec![NONE; n];
+      let mut last_inside = (0..n as u32).collect::<Vec<_>>();
+      for i in (0..n).rev() {
+        let parent = self.entries[i].parent;
+        if parent != NONE {
+          last_inside[parent as usize] = last_inside[parent as usize].max(last_inside[i]);
+        }
+      }
+      for i in 0..n {
+        let e = self.entries[i];
+        ends_with[i] = if e.has_own_end {
+          i as u32
+        } else if e.parent != NONE {
+          ends_with[e.parent as usize]
+        } else {
+          NONE
+        };
+        let prev = self.entries[i].dep;
+        if prev != NONE && !self.entries[prev as usize].has_own_end {
+          self.entries[i].dep = self.entries[prev as usize].dep;
+        }
+      }
       let mut id_first: FxHashMap<&'a str, usize> = FxHashMap::default();
       let mut id_scoped: FxHashMap<u64, usize> = FxHashMap::default();
       for (i, e) in self.entries.iter().enumerate() {
@@ -579,9 +613,22 @@ mod imp {
                     .get(&(((first as u64) << 32) | u64::from(e.parent)))
                     .copied()
                     .unwrap_or(first)
-                } as u32;
-                add_edge(2 * target + 1, s_node);
-                (target, off, neg)
+                };
+                let end = ends_with[target];
+                // It lasts as long as an element around both, whose length waits for this one. An
+                // element without an end of its own, or inside a fixed duration, adds no length.
+                let never_ends = end != target as u32
+                  && end != NONE
+                  && e.has_own_end
+                  && (e.clip_anc == NONE || e.clip_anc < end)
+                  && self.entries[end as usize].explicit_dur == OPEN
+                  && (end..=last_inside[end as usize]).contains(&(i as u32));
+                if never_ends {
+                  self.warn(WARN_ATTR);
+                  (NONE, 0, false)
+                } else {
+                  (target as u32, off, neg)
+                }
               }
               None => {
                 self.warn(WARN_ATTR);
@@ -589,23 +636,27 @@ mod imp {
               }
             },
           }
-        } else if e.dep != NONE {
-          add_edge(2 * e.dep + 1, s_node);
-          (e.dep, 0, false)
         } else {
-          (NONE, 0, false)
+          (e.dep, 0, false)
         };
+        if dep != NONE {
+          add_edge(2 * dep + 1, s_node);
+        }
         self.entries[i].dep = dep;
         self.entries[i].off = off;
         self.entries[i].neg = neg;
 
         add_edge(s_node, e_node);
 
-        if e.clip_anc != NONE {
-          add_edge(2 * e.clip_anc + 1, e_node);
-        }
-        if e.parent != NONE && self.entries[e.parent as usize].explicit_dur == OPEN {
-          add_edge(e_node, 2 * e.parent + 1);
+        if e.has_own_end {
+          if e.clip_anc != NONE {
+            add_edge(2 * e.clip_anc + 1, e_node);
+          }
+          if e.parent != NONE && self.entries[e.parent as usize].explicit_dur == OPEN {
+            add_edge(e_node, 2 * e.parent + 1);
+          }
+        } else if e.parent != NONE {
+          add_edge(2 * e.parent + 1, e_node);
         }
       }
 
@@ -617,77 +668,65 @@ mod imp {
       }
       let mut resolved = 0usize;
 
-      while let Some(u) = queue.pop() {
-        resolved += 1;
-        let i = (u / 2) as usize;
-        if u & 1 == 0 {
-          let e = self.entries[i];
-          let origin = if e.parent != NONE {
-            self.entries[e.parent as usize].start
-          } else {
-            0
-          };
-          let start = if e.dep != NONE {
-            let base = self.entries[e.dep as usize].end;
-            if base != OPEN {
-              (if e.neg {
-                base.saturating_sub(e.off)
-              } else {
-                add_ms(base, e.off)
-              })
-              .max(origin)
-            } else {
-              self.warn(WARN_ATTR);
-              origin
-            }
-          } else {
-            add_ms(origin, e.off)
-          };
-          self.entries[i].start = start;
-        } else {
-          self.finish_end(i);
-        }
-
-        let mut edge = head[u as usize];
-        while edge != NONE {
-          let to = edges[edge as usize];
-          let next = edges[edge as usize + 1];
-          indeg[to as usize] -= 1;
-          if indeg[to as usize] == 0 {
-            queue.push(to);
-          }
-          edge = next;
-        }
-      }
-
-      if resolved < nodes {
-        self.warn(WARN_CYCLE);
-        for i in 0..n {
-          if indeg[2 * i] > 0 {
-            let p = self.entries[i].parent;
-            let origin = if p != NONE {
-              self.entries[p as usize].start
+      loop {
+        while let Some(u) = queue.pop() {
+          resolved += 1;
+          let i = (u / 2) as usize;
+          if u & 1 == 0 {
+            let e = self.entries[i];
+            let origin = if e.parent != NONE {
+              self.entries[e.parent as usize].start
             } else {
               0
             };
-            self.entries[i].start = if self.entries[i].dep == NONE {
-              add_ms(origin, self.entries[i].off)
+            let start = if e.dep != NONE {
+              let base = self.entries[e.dep as usize].end;
+              if base != OPEN {
+                (if e.neg {
+                  base.saturating_sub(e.off)
+                } else {
+                  add_ms(base, e.off)
+                })
+                .max(origin)
+              } else {
+                self.warn(WARN_ATTR);
+                origin
+              }
             } else {
-              origin
+              add_ms(origin, e.off)
             };
-          }
-        }
-        for i in 0..n {
-          if self.entries[i].explicit_dur != OPEN && indeg[2 * i + 1] > 0 {
+            self.entries[i].start = start;
+          } else {
             self.finish_end(i);
           }
-        }
-        for i in (0..n).rev() {
-          if self.entries[i].explicit_dur == OPEN && indeg[2 * i + 1] > 0 {
-            self.finish_end(i);
+
+          let mut edge = head[u as usize];
+          while edge != NONE {
+            let to = edges[edge as usize];
+            let next = edges[edge as usize + 1];
+            if (u & 1 == 1) && (to & 1 == 0) && self.entries[(to / 2) as usize].dep == NONE {
+              edge = next;
+              continue;
+            }
+            indeg[to as usize] -= 1;
+            if indeg[to as usize] == 0 {
+              queue.push(to);
+            }
+            edge = next;
           }
+        }
+
+        if resolved == nodes {
+          break;
+        }
+
+        self.warn(WARN_CYCLE);
+        self.cut_cycle_deps(&head, &edges, &mut indeg, &mut queue);
+        if queue.is_empty() {
+          break;
         }
       }
+      debug_assert_eq!(resolved, nodes);
 
       let mut out = Vec::with_capacity(n);
       for e in &self.entries {
@@ -704,6 +743,71 @@ mod imp {
         entries: out,
         base_idx: 0,
         probing: false,
+      }
+    }
+
+    #[inline(never)]
+    fn cut_cycle_deps(
+      &mut self,
+      head: &[u32],
+      edges: &[u32],
+      indeg: &mut [u32],
+      queue: &mut Vec<u32>,
+    ) {
+      let nodes = indeg.len();
+      let mut outdeg = vec![0_u32; nodes];
+      let mut rhead = vec![NONE; nodes];
+      let mut redges = Vec::new();
+
+      for u in 0..nodes {
+        if indeg[u] == 0 {
+          continue;
+        }
+        let mut e = head[u];
+        while e != NONE {
+          let to = edges[e as usize];
+          if indeg[to as usize] > 0 {
+            outdeg[u] += 1;
+            let idx = redges.len() as u32;
+            redges.push(u as u32);
+            redges.push(rhead[to as usize]);
+            rhead[to as usize] = idx;
+          }
+          e = edges[e as usize + 1];
+        }
+      }
+
+      for (u, &deg) in outdeg.iter().enumerate() {
+        if indeg[u] > 0 && deg == 0 {
+          queue.push(u as u32);
+        }
+      }
+      while let Some(u) = queue.pop() {
+        let mut e = rhead[u as usize];
+        while e != NONE {
+          let from = redges[e as usize] as usize;
+          outdeg[from] -= 1;
+          if outdeg[from] == 0 {
+            queue.push(from as u32);
+          }
+          e = redges[e as usize + 1];
+        }
+      }
+
+      for (i, entry) in self.entries.iter_mut().enumerate() {
+        let s = 2 * i;
+        // The order of siblings alone never makes a circle, so only references are cut.
+        if indeg[s] > 0 && outdeg[s] > 0 && entry.start_attr.is_some() && entry.dep != NONE {
+          let d = 2 * entry.dep as usize + 1;
+          if indeg[d] > 0 && outdeg[d] > 0 {
+            entry.dep = NONE;
+            entry.off = 0;
+            indeg[s] -= 1;
+            if indeg[s] == 0 {
+              queue.push(s as u32);
+            }
+          }
+        }
       }
     }
 
@@ -734,6 +838,12 @@ mod imp {
 
     fn finish_end(&mut self, i: usize) {
       let e = self.entries[i];
+      if !e.has_own_end {
+        if e.parent != NONE {
+          self.entries[i].end = self.entries[e.parent as usize].end;
+        }
+        return;
+      }
       let mut end = if e.explicit_dur != OPEN {
         add_ms(e.start, e.explicit_dur)
       } else {
@@ -1246,6 +1356,393 @@ mod imp {
           .any(|w| w.to_string().contains("cyclic `data-start`")),
         "{warn_many:?}"
       );
+    }
+
+    #[test]
+    fn references_to_static_children_read_parent_inherited_end() {
+      let resolve = |root: Node| {
+        Warnings::collect(|warnings| {
+          Resolver::collect(&root, warnings)
+            .expect("timed")
+            .resolve(None)
+            .windows()
+            .collect::<Vec<_>>()
+        })
+      };
+
+      // Static child inherits inferred parent end.
+      let inferred = Node::container([
+        timed(
+          None,
+          Some("0"),
+          None,
+          [
+            timed(Some("a"), Some("0"), None, []),
+            timed(None, Some("0"), Some("2"), []),
+          ],
+        ),
+        timed(None, Some("a"), Some("1"), []),
+      ]);
+      let (w, warns) = resolve(inferred);
+      assert!(warns.is_empty(), "{warns:?}");
+      assert_eq!(
+        w,
+        vec![
+          (0, Some(2000)),
+          (0, Some(2000)),
+          (0, Some(2000)),
+          (2000, Some(3000)),
+        ]
+      );
+
+      // Same two levels deep.
+      let nested = Node::container([
+        timed(
+          None,
+          Some("0"),
+          None,
+          [
+            timed(
+              None,
+              Some("0"),
+              None,
+              [timed(Some("a"), Some("0"), None, [])],
+            ),
+            timed(None, Some("0"), Some("2"), []),
+          ],
+        ),
+        timed(None, Some("a"), Some("1"), []),
+      ]);
+      let (w, warns) = resolve(nested);
+      assert!(warns.is_empty(), "{warns:?}");
+      assert_eq!(w.last().copied(), Some((2000, Some(3000))));
+
+      // Negative offset from inherited end (`a - 0.5`).
+      let overlap = Node::container([
+        timed(
+          None,
+          Some("0"),
+          None,
+          [
+            timed(Some("a"), Some("0"), None, []),
+            timed(None, Some("0"), Some("2"), []),
+          ],
+        ),
+        timed(None, Some("a - 0.5"), Some("1"), []),
+      ]);
+      let (w, warns) = resolve(overlap);
+      assert!(warns.is_empty(), "{warns:?}");
+      assert_eq!(w.last().copied(), Some((1500, Some(2500))));
+
+      // Parent with explicit duration.
+      let explicit = Node::container([
+        timed(
+          None,
+          Some("0"),
+          Some("2"),
+          [timed(Some("a"), Some("0"), None, [])],
+        ),
+        timed(None, Some("a"), Some("1"), []),
+      ]);
+      let (w, warns) = resolve(explicit);
+      assert!(warns.is_empty(), "{warns:?}");
+      assert_eq!(w.last().copied(), Some((2000, Some(3000))));
+
+      // Parent without any end still warns and starts follower at 0.
+      let open_parent = Node::container([
+        timed(
+          None,
+          Some("0"),
+          None,
+          [timed(Some("a"), Some("0"), None, [])],
+        ),
+        timed(None, Some("a"), Some("1"), []),
+      ]);
+      let (w, warns) = resolve(open_parent);
+      assert_eq!(w, vec![(0, None), (0, None), (0, Some(1000))]);
+      assert!(
+        warns
+          .iter()
+          .any(|w| w.to_string().contains("invalid `data-start`")),
+        "{warns:?}"
+      );
+
+      // Sequential children inside an inferred parent do not form a false cycle.
+      let seq_in_inferred = Node::container([timed(
+        None,
+        Some("0"),
+        None,
+        [
+          timed(Some("a"), Some("0"), Some("2"), []),
+          timed(None, Some("a"), Some("1"), []),
+        ],
+      )]);
+      let (w, warns) = resolve(seq_in_inferred);
+      assert!(warns.is_empty(), "{warns:?}");
+      assert_eq!(
+        w,
+        vec![(0, Some(3000)), (0, Some(2000)), (2000, Some(3000))]
+      );
+
+      // Static siblings without an own end are skipped by implicit sequential order,
+      // both when `c` omits `data-start` and when `c` uses `data-start="b"`.
+      for c_start in [None, Some("b")] {
+        let static_before_seq = Node::container([timed(
+          None,
+          Some("0"),
+          None,
+          [
+            timed(Some("a"), Some("0"), None, []),
+            timed(Some("b"), None, Some("2"), []),
+            timed(Some("c"), c_start, Some("1"), []),
+          ],
+        )]);
+        let (w, warns) = resolve(static_before_seq);
+        assert!(warns.is_empty(), "c_start={c_start:?}: {warns:?}");
+        assert_eq!(
+          w,
+          vec![
+            (0, Some(3000)),
+            (0, Some(3000)),
+            (0, Some(2000)),
+            (2000, Some(3000)),
+          ],
+          "c_start={c_start:?}"
+        );
+      }
+
+      // A static sibling between two timed children is also skipped by implicit order.
+      let static_between = Node::container([timed(
+        None,
+        Some("0"),
+        None,
+        [
+          timed(Some("b"), None, Some("2"), []),
+          timed(Some("bg"), Some("0"), None, []),
+          timed(Some("c"), None, Some("1"), []),
+        ],
+      )]);
+      let (w, warns) = resolve(static_between);
+      assert!(warns.is_empty(), "{warns:?}");
+      assert_eq!(
+        w,
+        vec![
+          (0, Some(3000)),
+          (0, Some(2000)),
+          (0, Some(3000)),
+          (2000, Some(3000)),
+        ]
+      );
+
+      // A static sibling ends with the parent, whose length waits for this one, so nothing can follow it.
+      let cycle_in_inferred = Node::container([timed(
+        None,
+        Some("0"),
+        None,
+        [
+          timed(Some("a"), Some("0"), None, []),
+          timed(None, Some("a"), Some("1"), []),
+        ],
+      )]);
+      let (w, warns) = resolve(cycle_in_inferred);
+      assert_eq!(w, vec![(0, Some(1000)), (0, Some(1000)), (0, Some(1000))]);
+      assert!(
+        warns
+          .iter()
+          .any(|w| w.to_string().contains("invalid `data-start`")),
+        "{warns:?}"
+      );
+
+      // Followers outside a parent whose children cycle still resolve after the parent ends,
+      // both with an explicit `data-start="P"` reference and as a sequential sibling.
+      for follower_start in [Some("P"), None] {
+        let child_cycle = Node::container([
+          timed(
+            Some("P"),
+            Some("0"),
+            None,
+            [
+              timed(Some("a"), Some("0"), None, []),
+              timed(Some("b"), Some("a"), Some("1"), []),
+            ],
+          ),
+          timed(None, follower_start, Some("1"), []),
+        ]);
+        let (w, warns) = resolve(child_cycle);
+        assert_eq!(
+          w,
+          vec![
+            (0, Some(1000)),
+            (0, Some(1000)),
+            (0, Some(1000)),
+            (1000, Some(2000)),
+          ],
+          "follower_start={follower_start:?}"
+        );
+        assert!(
+          warns
+            .iter()
+            .any(|w| w.to_string().contains("invalid `data-start`")),
+          "{warns:?}"
+        );
+
+        let mutual_child_cycle = Node::container([
+          timed(
+            Some("P"),
+            Some("0"),
+            None,
+            [
+              timed(Some("a"), Some("b"), Some("1"), []),
+              timed(Some("b"), Some("a"), Some("1"), []),
+            ],
+          ),
+          timed(None, follower_start, Some("1"), []),
+        ]);
+        let (w, warns) = resolve(mutual_child_cycle);
+        assert_eq!(
+          w,
+          vec![
+            (0, Some(1000)),
+            (0, Some(1000)),
+            (0, Some(1000)),
+            (1000, Some(2000)),
+          ],
+          "mutual follower_start={follower_start:?}"
+        );
+        assert!(
+          warns
+            .iter()
+            .any(|w| w.to_string().contains("cyclic `data-start`")),
+          "{warns:?}"
+        );
+      }
+
+      for c_start in [None, Some("b")] {
+        let (w, warns) = resolve(Node::container([timed(
+          None,
+          Some("0"),
+          None,
+          [
+            timed(Some("a"), Some("0"), None, []),
+            timed(Some("b"), Some("a"), Some("1"), []),
+            timed(None, c_start, Some("1"), []),
+          ],
+        )]));
+        assert_eq!(
+          w,
+          vec![
+            (0, Some(2000)),
+            (0, Some(2000)),
+            (0, Some(1000)),
+            (1000, Some(2000)),
+          ],
+          "c_start={c_start:?}"
+        );
+        assert_eq!(warns.len(), 1, "{warns:?}");
+      }
+
+      let (w, warns) = resolve(Node::container([timed(
+        None,
+        Some("0"),
+        None,
+        [
+          timed(Some("a"), Some("0"), None, []),
+          timed(Some("b"), Some("c"), Some("1"), []),
+          timed(Some("c"), Some("a"), Some("1"), []),
+        ],
+      )]));
+      assert_eq!(
+        w,
+        vec![
+          (0, Some(2000)),
+          (0, Some(2000)),
+          (1000, Some(2000)),
+          (0, Some(1000)),
+        ]
+      );
+      assert_eq!(warns.len(), 1, "{warns:?}");
+
+      let (w, warns) = resolve(Node::container([
+        timed(
+          None,
+          Some("0"),
+          None,
+          [
+            timed(Some("a"), Some("0"), None, []),
+            timed(None, Some("c"), Some("1"), []),
+            timed(None, None, Some("1"), []),
+          ],
+        ),
+        timed(
+          None,
+          Some("0"),
+          None,
+          [
+            timed(Some("c"), Some("0"), None, []),
+            timed(None, Some("a"), Some("1"), []),
+          ],
+        ),
+      ]));
+      assert_eq!(
+        w,
+        vec![
+          (0, Some(2000)),
+          (0, Some(2000)),
+          (0, Some(1000)),
+          (1000, Some(2000)),
+          (0, Some(1000)),
+          (0, Some(1000)),
+          (0, Some(1000)),
+        ]
+      );
+      assert_eq!(warns.len(), 1, "{warns:?}");
+
+      let scene = |id, start, still| {
+        timed(
+          Some(id),
+          Some(start),
+          None,
+          [
+            timed(Some(still), Some("0"), None, []),
+            timed(None, Some(still), Some("1"), []),
+          ],
+        )
+      };
+      let (w, _) = resolve(Node::container([
+        scene("P", "0", "a"),
+        scene("Q", "P", "c"),
+      ]));
+      assert_eq!(
+        w,
+        [vec![(0, Some(1000)); 3], vec![(1000, Some(2000)); 3]].concat()
+      );
+
+      let early = |duration| timed(Some("b"), Some("a - 0.5"), duration, []);
+      for (last, windows) in [
+        (early(None), vec![(1500, Some(2000))]),
+        (
+          timed(None, Some("0"), Some("3"), [early(Some("1"))]),
+          vec![(0, Some(2000)), (1500, Some(2000))],
+        ),
+      ] {
+        let (w, warns) = resolve(timed(
+          None,
+          Some("0"),
+          Some("2"),
+          [timed(
+            Some("P"),
+            Some("0"),
+            None,
+            [
+              timed(Some("a"), Some("0"), None, []),
+              timed(None, Some("0"), Some("2"), []),
+              last,
+            ],
+          )],
+        ));
+        assert_eq!(w, [vec![(0, Some(2000)); 4], windows].concat());
+        assert!(warns.is_empty(), "{warns:?}");
+      }
     }
   }
 }
