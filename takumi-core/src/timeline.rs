@@ -376,6 +376,7 @@ mod imp {
     start: u32,
     end: u32,
     neg: bool,
+    has_own_end: bool,
     id: Option<&'a str>,
     start_attr: Option<&'a str>,
   }
@@ -512,6 +513,7 @@ mod imp {
         start: 0,
         end: OPEN,
         neg: false,
+        has_own_end: false,
         id: node.id(),
         start_attr,
       });
@@ -526,6 +528,15 @@ mod imp {
       }
 
       let n = self.entries.len();
+      for i in (0..n).rev() {
+        let e = self.entries[i];
+        let own =
+          e.has_own_end || e.explicit_dur != OPEN || e.finite_dur != OPEN || e.infinite_dur != OPEN;
+        self.entries[i].has_own_end = own;
+        if own && e.parent != NONE {
+          self.entries[e.parent as usize].has_own_end = true;
+        }
+      }
       let mut id_first: FxHashMap<&'a str, usize> = FxHashMap::default();
       let mut id_scoped: FxHashMap<u64, usize> = FxHashMap::default();
       for (i, e) in self.entries.iter().enumerate() {
@@ -601,11 +612,15 @@ mod imp {
 
         add_edge(s_node, e_node);
 
-        if e.clip_anc != NONE {
-          add_edge(2 * e.clip_anc + 1, e_node);
-        }
-        if e.parent != NONE && self.entries[e.parent as usize].explicit_dur == OPEN {
-          add_edge(e_node, 2 * e.parent + 1);
+        if e.has_own_end {
+          if e.clip_anc != NONE {
+            add_edge(2 * e.clip_anc + 1, e_node);
+          }
+          if e.parent != NONE && self.entries[e.parent as usize].explicit_dur == OPEN {
+            add_edge(e_node, 2 * e.parent + 1);
+          }
+        } else if e.parent != NONE {
+          add_edge(2 * e.parent + 1, e_node);
         }
       }
 
@@ -683,7 +698,15 @@ mod imp {
           }
         }
         for i in (0..n).rev() {
-          if self.entries[i].explicit_dur == OPEN && indeg[2 * i + 1] > 0 {
+          if self.entries[i].explicit_dur == OPEN
+            && self.entries[i].has_own_end
+            && indeg[2 * i + 1] > 0
+          {
+            self.finish_end(i);
+          }
+        }
+        for i in 0..n {
+          if !self.entries[i].has_own_end && indeg[2 * i + 1] > 0 {
             self.finish_end(i);
           }
         }
@@ -734,6 +757,12 @@ mod imp {
 
     fn finish_end(&mut self, i: usize) {
       let e = self.entries[i];
+      if !e.has_own_end {
+        if e.parent != NONE {
+          self.entries[i].end = self.entries[e.parent as usize].end;
+        }
+        return;
+      }
       let mut end = if e.explicit_dur != OPEN {
         add_ms(e.start, e.explicit_dur)
       } else {
@@ -1245,6 +1274,152 @@ mod imp {
           .iter()
           .any(|w| w.to_string().contains("cyclic `data-start`")),
         "{warn_many:?}"
+      );
+    }
+
+    #[test]
+    fn references_to_static_children_read_parent_inherited_end() {
+      let resolve = |root: Node| {
+        Warnings::collect(|warnings| {
+          Resolver::collect(&root, warnings)
+            .expect("timed")
+            .resolve(None)
+            .windows()
+            .collect::<Vec<_>>()
+        })
+      };
+
+      // Static child inherits inferred parent end.
+      let inferred = Node::container([
+        timed(
+          None,
+          Some("0"),
+          None,
+          [
+            timed(Some("a"), Some("0"), None, []),
+            timed(None, Some("0"), Some("2"), []),
+          ],
+        ),
+        timed(None, Some("a"), Some("1"), []),
+      ]);
+      let (w, warns) = resolve(inferred);
+      assert!(warns.is_empty(), "{warns:?}");
+      assert_eq!(
+        w,
+        vec![
+          (0, Some(2000)),
+          (0, Some(2000)),
+          (0, Some(2000)),
+          (2000, Some(3000)),
+        ]
+      );
+
+      // Same two levels deep.
+      let nested = Node::container([
+        timed(
+          None,
+          Some("0"),
+          None,
+          [
+            timed(
+              None,
+              Some("0"),
+              None,
+              [timed(Some("a"), Some("0"), None, [])],
+            ),
+            timed(None, Some("0"), Some("2"), []),
+          ],
+        ),
+        timed(None, Some("a"), Some("1"), []),
+      ]);
+      let (w, warns) = resolve(nested);
+      assert!(warns.is_empty(), "{warns:?}");
+      assert_eq!(w.last().copied(), Some((2000, Some(3000))));
+
+      // Negative offset from inherited end (`a - 0.5`).
+      let overlap = Node::container([
+        timed(
+          None,
+          Some("0"),
+          None,
+          [
+            timed(Some("a"), Some("0"), None, []),
+            timed(None, Some("0"), Some("2"), []),
+          ],
+        ),
+        timed(None, Some("a - 0.5"), Some("1"), []),
+      ]);
+      let (w, warns) = resolve(overlap);
+      assert!(warns.is_empty(), "{warns:?}");
+      assert_eq!(w.last().copied(), Some((1500, Some(2500))));
+
+      // Parent with explicit duration.
+      let explicit = Node::container([
+        timed(
+          None,
+          Some("0"),
+          Some("2"),
+          [timed(Some("a"), Some("0"), None, [])],
+        ),
+        timed(None, Some("a"), Some("1"), []),
+      ]);
+      let (w, warns) = resolve(explicit);
+      assert!(warns.is_empty(), "{warns:?}");
+      assert_eq!(w.last().copied(), Some((2000, Some(3000))));
+
+      // Parent without any end still warns and starts follower at 0.
+      let open_parent = Node::container([
+        timed(
+          None,
+          Some("0"),
+          None,
+          [timed(Some("a"), Some("0"), None, [])],
+        ),
+        timed(None, Some("a"), Some("1"), []),
+      ]);
+      let (w, warns) = resolve(open_parent);
+      assert_eq!(w, vec![(0, None), (0, None), (0, Some(1000))]);
+      assert!(
+        warns
+          .iter()
+          .any(|w| w.to_string().contains("invalid `data-start`")),
+        "{warns:?}"
+      );
+
+      // Sequential children inside an inferred parent do not form a false cycle.
+      let seq_in_inferred = Node::container([timed(
+        None,
+        Some("0"),
+        None,
+        [
+          timed(Some("a"), Some("0"), Some("2"), []),
+          timed(None, Some("a"), Some("1"), []),
+        ],
+      )]);
+      let (w, warns) = resolve(seq_in_inferred);
+      assert!(warns.is_empty(), "{warns:?}");
+      assert_eq!(
+        w,
+        vec![(0, Some(3000)), (0, Some(2000)), (2000, Some(3000))]
+      );
+
+      // Sibling inside an inferred parent referencing a static sibling's inherited end is a cycle.
+      let cycle_in_inferred = Node::container([timed(
+        None,
+        Some("0"),
+        None,
+        [
+          timed(Some("a"), Some("0"), None, []),
+          timed(None, Some("a"), Some("1"), []),
+        ],
+      )]);
+      let (w, warns) = resolve(cycle_in_inferred);
+      assert_eq!(w, vec![(0, Some(1000)), (0, Some(1000)), (0, Some(1000))]);
+      assert!(
+        warns
+          .iter()
+          .any(|w| w.to_string().contains("cyclic `data-start`")),
+        "{warns:?}"
       );
     }
   }
