@@ -899,10 +899,25 @@ fn scaled_text_shadow_reaching_next_page_is_retained_in_raster_svg_and_warnings(
     "{}",
     String::from_utf8_lossy(&svg.stderr)
   );
-  let s2 = fs::read_to_string(dir.join("ss-2.svg")).unwrap();
+  let svg_png = dir.takumi(&["ss-2.svg", "-o", "ss-2-svg.png"]);
   assert!(
-    s2.contains("#dc2626"),
-    "expected scaled text-shadow retained in page 2 SVG: {s2}"
+    svg_png.status.success(),
+    "{}",
+    String::from_utf8_lossy(&svg_png.stderr)
+  );
+  let s2_png = fs::read(dir.join("ss-2-svg.png")).unwrap();
+  let Ok(ImageSource::Bitmap(svg_picture)) = ImageSource::from_bytes(&s2_png) else {
+    panic!("expected PNG bitmap from rasterised ss-2.svg");
+  };
+  let svg_has_red = svg_picture
+    .data()
+    .as_chunks::<4>()
+    .0
+    .iter()
+    .any(|px| px[0] > 180 && px[1] < 80 && px[2] < 80 && px[3] > 200);
+  assert!(
+    svg_has_red,
+    "expected scaled text-shadow red pixels when rasterising page 2 SVG"
   );
 
   // Same geometry with an uncovered glyph must report U+6F22 on page 2.
@@ -949,21 +964,29 @@ fn scaled_text_shadow_reaching_next_page_is_retained_in_raster_svg_and_warnings(
 #[test]
 fn chained_backdrop_filters_preserve_earlier_backdrop_input_across_page_break() {
   let dir = TempDir::new("page-images-chained-backdrop");
-  // Source red bar sits at [50, 62), beyond Backdrop B's own blur reach from page 2 [100, 200).
-  // Backdrop A [55, 95) lies above page 2, while Backdrop B [85, 130) crosses onto page 2.
-  // Because page 2 shows a backdrop filter, vertical culling is disabled for page 2 so both
-  // Backdrop A and its source stay in the emitted page. Page 3 [200, 300) has no visible
+  // Both the red source [82, 97) and Backdrop A [80, 99) sit entirely above page 2 [100, 200),
+  // while Backdrop B [80, 140) crosses onto page 2. Because page 2 shows a backdrop filter,
+  // vertical culling is disabled for page 2 so Backdrop B blurs both the source and Backdrop A
+  // onto page 2 identically to the unpaginated document. Page 3 [200, 300) has no visible
   // backdrop and still culls the source.
-  let html = r#"<style>
-      @page { size: 200px 100px; margin: 0 }
+  let body = r#"
       body { margin: 0; background: #ffffff }
       .wrap { position: relative; display: inline-block; width: 200px; height: 260px; }
-      .src { position: absolute; top: 50px; left: 0; width: 200px; height: 12px; background: #dc2626; }
-      .bd-a { position: absolute; top: 55px; left: 0; width: 200px; height: 40px; backdrop-filter: blur(8px); }
-      .bd-b { position: absolute; top: 85px; left: 0; width: 200px; height: 45px; backdrop-filter: blur(8px); }
+      .src { position: absolute; top: 82px; left: 0; width: 200px; height: 15px; background: #dc2626; }
+      .bd-a { position: absolute; top: 80px; left: 0; width: 200px; height: 19px; background: rgba(37, 99, 235, 0.5); backdrop-filter: blur(8px); }
+      .bd-b { position: absolute; top: 80px; left: 0; width: 200px; height: 60px; backdrop-filter: blur(12px); }
     </style>
     <div class="wrap"><div class="src"></div><div class="bd-a"></div><div class="bd-b"></div></div>"#;
-  fs::write(dir.join("chained.html"), html).unwrap();
+  fs::write(
+    dir.join("chained.html"),
+    format!("<style>@page {{ size: 200px 100px; margin: 0 }}{body}"),
+  )
+  .unwrap();
+  fs::write(
+    dir.join("chained-ref.html"),
+    format!("<style>@page {{ size: 200px 300px; margin: 0 }}{body}"),
+  )
+  .unwrap();
 
   let bsvg = dir.takumi(&["chained.html", "-o", "cb-%d.svg"]);
   assert!(
@@ -971,16 +994,69 @@ fn chained_backdrop_filters_preserve_earlier_backdrop_input_across_page_break() 
     "{}",
     String::from_utf8_lossy(&bsvg.stderr)
   );
-  let s2 = fs::read_to_string(dir.join("cb-2.svg")).unwrap();
+  let ref_svg = dir.takumi(&["chained-ref.html", "-o", "cb-ref-%d.svg"]);
+  assert!(
+    ref_svg.status.success(),
+    "{}",
+    String::from_utf8_lossy(&ref_svg.stderr)
+  );
+  for (svg, png) in [
+    ("cb-2.svg", "cb-2-svg.png"),
+    ("cb-ref-1.svg", "cb-ref-1-svg.png"),
+    ("cb-3.svg", "cb-3-svg.png"),
+  ] {
+    let out = dir.takumi(&[svg, "-o", png]);
+    assert!(
+      out.status.success(),
+      "{}",
+      String::from_utf8_lossy(&out.stderr)
+    );
+  }
+
+  let decode = |name: &str| {
+    let bytes = fs::read(dir.join(name)).unwrap();
+    let Ok(ImageSource::Bitmap(picture)) = ImageSource::from_bytes(&bytes) else {
+      panic!("expected PNG bitmap for {name}");
+    };
+    picture
+  };
+  let page2 = decode("cb-2-svg.png");
+  let reference = decode("cb-ref-1-svg.png");
+  let page3 = decode("cb-3-svg.png");
+
+  // Page 2 top pixels carry the purple tint blended from the red source and blue Backdrop A.
+  let top_px = page2.data().as_chunks::<4>().0[100];
+  assert!(
+    top_px[0] > top_px[1] + 10 && top_px[2] > top_px[1] + 15,
+    "expected blurred red+blue backdrop pixels at top of page 2 SVG, got {top_px:?}"
+  );
+
+  // Page 2 matches the [100, 200) band of the single-page reference SVG.
+  let p2_pixels = page2.data().as_chunks::<4>().0;
+  let ref_band = &reference.data().as_chunks::<4>().0[200 * 100..200 * 200];
+  assert_eq!(p2_pixels.len(), ref_band.len());
+  let max_diff = p2_pixels
+    .iter()
+    .zip(ref_band)
+    .flat_map(|(a, b)| a.iter().zip(b).map(|(&x, &y)| x.abs_diff(y)))
+    .max()
+    .unwrap_or(0);
+  assert!(
+    max_diff <= 6,
+    "expected page 2 SVG pixels to match unpaginated reference band (max_diff={max_diff})"
+  );
+
+  // Page 3 has no visible backdrop: pixels stay white and the off-page source is culled.
+  assert!(
+    page3
+      .data()
+      .as_chunks::<4>()
+      .0
+      .iter()
+      .all(|&px| px == [255, 255, 255, 255]),
+    "expected page 3 SVG to draw pure white"
+  );
   let s3 = fs::read_to_string(dir.join("cb-3.svg")).unwrap();
-  assert!(
-    s2.contains("#dc2626"),
-    "expected chained backdrop source preserved on page 2 SVG: {s2}"
-  );
-  assert!(
-    s2.contains("M0-45h200v40") && s2.contains("M0-15h200v45"),
-    "expected both chained backdrop groups preserved on page 2 SVG: {s2}"
-  );
   assert!(
     !s3.contains("#dc2626"),
     "expected off-page source still culled on page 3 SVG: {s3}"
