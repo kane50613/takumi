@@ -361,8 +361,11 @@ pub(crate) fn worker_count(frame_count: usize) -> usize {
 /// Returns the default settled timestamp across one or more styled box trees.
 pub(crate) fn settled_time_for_boxes(trees: &[&Boxes]) -> u64 {
   let mut summary = TimelineSummary::default();
-  for boxes in trees {
-    collect_boxes(boxes, &mut summary);
+  for (index, boxes) in trees.iter().enumerate() {
+    // Pages share the tree of a header or footer that looks the same on them.
+    if !trees[..index].iter().any(|seen| std::ptr::eq(*seen, *boxes)) {
+      collect_boxes(boxes, &mut summary);
+    }
   }
   summary.settled_time_ms()
 }
