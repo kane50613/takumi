@@ -10,7 +10,7 @@ use crate::{
   style::{
     ComputedValue, FromCss, Holds, InterpolationContext, Length, NonNegative, ParseResult,
     PositionValue, Sides, SizingContext, SpacePair, SvgResource, ToCss, ValueError, ValueParser,
-    discrete, impl_computed_fields, impl_css_enum, unexpected_token,
+    impl_computed_fields, impl_css_enum, unexpected_token,
   },
 };
 
@@ -204,7 +204,7 @@ impl ComputedValue for Clip {
 
   fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
     let (Self::Rect(from_sides), Self::Rect(to_sides)) = (from, to) else {
-      return discrete(from, to, at.progress);
+      return at.discrete(from, to);
     };
 
     if from_sides
@@ -212,7 +212,7 @@ impl ComputedValue for Clip {
       .zip(to_sides)
       .any(|(a, b)| (*a == Length::Auto) != (*b == Length::Auto))
     {
-      return discrete(from, to, at.progress);
+      return at.discrete(from, to);
     }
 
     Self::Rect(std::array::from_fn(|index| {

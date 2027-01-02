@@ -634,6 +634,15 @@ macro_rules! define_style {
           })*
         }
 
+        /// Whether `self` and `other` still share the storage group for `property`.
+        #[cfg(feature = "animation")]
+        pub(in crate::style) fn shares_group(&self, other: &Self, property: LonghandId) -> bool {
+          match LonghandId::GROUP_OF[property.index()] {
+            $(Some(GroupId::[<$group:camel>]) => Rc::ptr_eq(&self.$group, &other.$group),)*
+            None => true,
+          }
+        }
+
         /// `property`'s value, `None` for a logical-axis longhand, which has no field of its own.
         pub(in crate::style) fn value(&self, property: LonghandId) -> Option<PropertyRef<'_>> {
           Some(match property {

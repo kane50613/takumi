@@ -9,8 +9,8 @@ use crate::{
   layout_unit::LayoutUnit,
   style::{
     CalculationValue, ComputedValue, FromCss, Holds, MathExpr, MathFunction, ParseMode,
-    ParseResult, SizingContext, ToCss, UnitBasis, ValueError, ValueParser, discrete, lerp,
-    parse_length, unexpected_token,
+    ParseResult, SizingContext, ToCss, UnitBasis, ValueError, ValueParser, lerp, parse_length,
+    unexpected_token,
     values::{
       calculation::{CalculationNode, PixelsAndPercent},
       math_expression::{Operator, ValueRange},
@@ -603,7 +603,7 @@ impl ComputedValue for Length {
   fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
     interpolate_length(from, to, at.progress)
       .or_else(|| interpolate_mixed_length(from, to, at.progress, at.sizing))
-      .unwrap_or_else(|| discrete(from, to, at.progress))
+      .unwrap_or_else(|| at.discrete_if_changed(from, to))
   }
 }
 

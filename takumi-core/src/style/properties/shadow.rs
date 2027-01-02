@@ -6,7 +6,7 @@ use typed_builder::TypedBuilder;
 use crate::style::{
   Color, ColorInput, ComputedValue, FromCss, InterpolationContext, Length,
   ListInterpolationStrategy, NonNegative, ParseResult, SizingContext, ToCss, ValueError,
-  ValueParser, discrete, impl_comma_list_from_css, next_is_comma,
+  ValueParser, impl_comma_list_from_css, next_is_comma,
 };
 
 /// Parses a `<length>` rejecting percentages, which are invalid for shadow blur/spread radii.
@@ -143,7 +143,7 @@ macro_rules! shadow {
       fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
         $(
           if from.$inset != to.$inset {
-            return discrete(from, to, at.progress);
+            return at.discrete(from, to);
           }
         )?
         Self {

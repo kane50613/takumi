@@ -1,8 +1,4 @@
-use std::{
-  borrow::{Borrow, Cow},
-  io::Write,
-  iter::once,
-};
+use std::{borrow::Cow, io::Write, iter::once};
 
 #[cfg(feature = "rayon")]
 use rayon::prelude::*;
@@ -15,7 +11,7 @@ use crate::{
   webp::{
     EncodedFrame, FramePlacement, U24_MAX, aligned, pixels_visibly_equal, write_riff_container,
   },
-  write::{AnimatedWebpOptions, AnimationFrame, Bitmap, FrameRegion, Quality, Sink},
+  write::{AnimatedWebpOptions, AnimationFrame, Bitmap, FrameRegion, FrameStream, Quality, Sink},
 };
 
 pub(crate) fn encode(image: &Bitmap, quality: Option<Quality>) -> Result<Vec<u8>> {
@@ -47,31 +43,24 @@ pub fn write_animated_webp<W: Write>(
   destination: &mut W,
   options: AnimatedWebpOptions,
 ) -> Result<()> {
-  encode_frames(
-    frames.iter().map(Ok),
-    &mut Sink(&mut |bytes| destination.write_all(bytes)),
-    options,
-  )
+  Sink::write_to(destination, |sink| {
+    FrameStream::from_slice(&frames, |stream| {
+      encode_animated_webp(stream, sink, options)
+    })
+  })
 }
 
-/// Encodes a batch at a time. The RIFF size depends on all the encoded frames.
-pub(crate) fn encode_animated_webp(
-  frames: impl Iterator<Item = Result<AnimationFrame>>,
-  destination: &mut Sink<'_>,
-  options: AnimatedWebpOptions,
-) -> Result<()> {
-  encode_frames(frames, destination, options)
-}
-
-struct FrameRun<F> {
-  frame: F,
+struct FrameRun {
+  frame: AnimationFrame,
   region: FrameRegion,
   delay: u64,
 }
 
+/// Encodes a batch at a time. The RIFF size depends on all the encoded frames.
+#[inline(never)]
 #[cfg_attr(target_arch = "wasm32", optimize(size))]
-fn encode_frames<F: Borrow<AnimationFrame> + Sync>(
-  mut frames: impl Iterator<Item = Result<F>>,
+pub(crate) fn encode_animated_webp(
+  mut frames: FrameStream<'_>,
   destination: &mut Sink<'_>,
   options: AnimatedWebpOptions,
 ) -> Result<()> {
@@ -79,7 +68,7 @@ fn encode_frames<F: Borrow<AnimationFrame> + Sync>(
     return Err(WebPError::EmptyAnimation.into());
   };
 
-  let (width, height) = first.borrow().image.dimensions();
+  let (width, height) = first.image.dimensions();
   if !(1..=U24_MAX + 1).contains(&width) || !(1..=U24_MAX + 1).contains(&height) {
     return Err(
       WebPError::InvalidFrameDimensions {
@@ -97,13 +86,13 @@ fn encode_frames<F: Borrow<AnimationFrame> + Sync>(
   let mut replay = Replay::default();
   let quality = (!options.lossless).then(|| Quality::new(options.quality));
   let capacity = frames_per_chunk(width, height);
-  let mut held: Option<FrameRun<F>> = None;
+  let mut held: Option<FrameRun> = None;
   for frame in once(Ok(first)).chain(frames) {
     let frame = frame?;
-    let AnimationFrame { image, duration_ms } = frame.borrow();
+    let AnimationFrame { image, duration_ms } = &frame;
     let delay = u64::from(*duration_ms);
     let region = if let Some(last) = &mut held {
-      let before = &last.frame.borrow().image;
+      let before = &last.frame.image;
       if before.dimensions() != image.dimensions() {
         return Err(WebPError::MixedFrameDimensions.into());
       }
@@ -183,22 +172,22 @@ struct Replay {
 
 impl Replay {
   #[cfg_attr(target_arch = "wasm32", optimize(size))]
-  fn flush<F: Borrow<AnimationFrame> + Sync>(
+  fn flush(
     &mut self,
-    batch: &mut Vec<FrameRun<F>>,
-    previous: &mut Option<F>,
+    batch: &mut Vec<FrameRun>,
+    previous: &mut Option<AnimationFrame>,
     output: &mut Vec<EncodedFrame>,
     quality: Option<Quality>,
     options: &AnimatedWebpOptions,
   ) -> Result<()> {
     let encode_run =
-      |index: usize, frame: &FrameRun<F>| -> Result<(Vec<u8>, FramePlacement, Vec<usize>)> {
+      |index: usize, frame: &FrameRun| -> Result<(Vec<u8>, FramePlacement, Vec<usize>)> {
         let before = if index == 0 {
-          previous.as_ref().map(|f| &f.borrow().image)
+          previous.as_ref().map(|f| &f.image)
         } else {
-          Some(&batch[index - 1].frame.borrow().image)
+          Some(&batch[index - 1].frame.image)
         };
-        let image = &frame.frame.borrow().image;
+        let image = &frame.frame.image;
         let full = before.is_none() || options.dispose;
         let mut placement = FramePlacement {
           region: if full {
@@ -253,7 +242,7 @@ impl Replay {
       }
       encoded
     };
-    let stride = batch[0].frame.borrow().image.width() as usize;
+    let stride = batch[0].frame.image.width() as usize;
     for ((mut data, placement, restore), frame) in encoded.into_iter().zip(batch.iter()) {
       if !restore.is_empty() {
         self.draw(output, stride)?;

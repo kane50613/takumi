@@ -2,36 +2,64 @@
 
 use std::fmt;
 
-use cssparser::{Token, match_ignore_ascii_case};
+use cssparser::{Token, match_ignore_ascii_case, serialize_identifier};
 
 use crate::style::{
   AnimationDurations, AnimationTime, AnimationTimingFunction, AnimationTimingFunctions,
   ComputedValue, CssWideKeyword, FromCss, FromCssStr, Holds, LonghandId, NonNegative, ParseResult,
-  PropertyId, ToCss, ValueParser, impl_comma_list_from_css, impl_css_enum, next_is_comma,
-  unexpected_token,
+  PropertyId, PropertyMask, ShorthandId, ToCss, ValueParser, impl_comma_list_from_css,
+  impl_css_enum, next_is_comma, unexpected_token,
 };
 
-/// One entry in `transition-property` (`None` represents `transition-property: none`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TransitionProperty(pub(crate) Option<PropertyId>);
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum TransitionPropertyKind {
+  None,
+  All,
+  Longhand(LonghandId),
+  Shorthand(ShorthandId),
+  Unknown(Box<str>),
+}
+
+/// One entry in `transition-property`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TransitionProperty(pub(crate) TransitionPropertyKind);
 
 impl Default for TransitionProperty {
   fn default() -> Self {
-    Self(Some(PropertyId::All))
+    Self(TransitionPropertyKind::All)
   }
 }
 
 impl TransitionProperty {
-  pub(crate) fn matches(self, longhand: LonghandId) -> bool {
-    match self.0 {
-      None => false,
-      Some(PropertyId::All) => true,
-      Some(property) => property.target_longhands().contains(&longhand),
+  pub(crate) fn add_physical_targets(&self, rtl: bool, mask: &mut PropertyMask) {
+    match &self.0 {
+      TransitionPropertyKind::None | TransitionPropertyKind::Unknown(_) => {}
+      TransitionPropertyKind::All => mask.union(&LonghandId::transitionable()),
+      TransitionPropertyKind::Longhand(longhand) => {
+        mask.insert(longhand.physical(rtl));
+      }
+      TransitionPropertyKind::Shorthand(shorthand) => {
+        for longhand in PropertyId::Shorthand(*shorthand).target_longhands().iter() {
+          mask.insert(longhand.physical(rtl));
+        }
+      }
     }
   }
 
-  pub(crate) const fn is_none(self) -> bool {
-    self.0.is_none()
+  pub(crate) fn matches(&self, longhand: LonghandId, rtl: bool) -> bool {
+    match &self.0 {
+      TransitionPropertyKind::None | TransitionPropertyKind::Unknown(_) => false,
+      TransitionPropertyKind::All => true,
+      TransitionPropertyKind::Longhand(target) => target.physical(rtl) == longhand,
+      TransitionPropertyKind::Shorthand(shorthand) => PropertyId::Shorthand(*shorthand)
+        .target_longhands()
+        .iter()
+        .any(|target| target.physical(rtl) == longhand),
+    }
+  }
+
+  pub(crate) const fn is_none(&self) -> bool {
+    matches!(self.0, TransitionPropertyKind::None)
   }
 
   fn from_ident(ident: &str) -> Option<Self> {
@@ -39,28 +67,36 @@ impl TransitionProperty {
       return None;
     }
     Some(Self(match_ignore_ascii_case! { ident,
-      "none" => None,
-      "all" => Some(PropertyId::All),
-      _ => Some(PropertyId::from_kebab_case(ident)),
+      "none" => TransitionPropertyKind::None,
+      "all" => TransitionPropertyKind::All,
+      _ => match PropertyId::from_kebab_case(ident) {
+        PropertyId::All => TransitionPropertyKind::All,
+        PropertyId::Longhand(l) => TransitionPropertyKind::Longhand(l),
+        PropertyId::Shorthand(s) => TransitionPropertyKind::Shorthand(s),
+        PropertyId::Custom | PropertyId::Ignored => TransitionPropertyKind::Unknown(ident.into()),
+      },
     }))
   }
 }
 
 impl ComputedValue for TransitionProperty {
   fn list_bytes(&self, _: &mut Holds) -> usize {
-    0
+    match &self.0 {
+      TransitionPropertyKind::Unknown(name) => name.len(),
+      _ => 0,
+    }
   }
 }
 
 impl ToCss for TransitionProperty {
   fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
-    let name = match self.0 {
-      None | Some(PropertyId::Custom | PropertyId::Ignored) => "none",
-      Some(PropertyId::All) => "all",
-      Some(PropertyId::Longhand(l)) => l.css_name(),
-      Some(PropertyId::Shorthand(s)) => s.css_name(),
-    };
-    dest.write_str(name)
+    match &self.0 {
+      TransitionPropertyKind::None => dest.write_str("none"),
+      TransitionPropertyKind::All => dest.write_str("all"),
+      TransitionPropertyKind::Longhand(l) => dest.write_str(l.css_name()),
+      TransitionPropertyKind::Shorthand(s) => dest.write_str(s.css_name()),
+      TransitionPropertyKind::Unknown(name) => serialize_identifier(name, dest),
+    }
   }
 }
 
@@ -86,7 +122,7 @@ impl<'i> FromCss<'i> for TransitionProperties {
     let items: Self = input
       .comma_separated(TransitionProperty::from_css_in)?
       .into_boxed_slice();
-    if items.len() > 1 && items.iter().any(|p| p.is_none()) {
+    if items.len() > 1 && items.iter().any(TransitionProperty::is_none) {
       return Err(input.new_error_for_next_token());
     }
     Ok(items)
@@ -144,15 +180,14 @@ impl<'i> FromCss<'i> for Transitions {
         if (!has_dur || !has_del)
           && let Ok(mut value) = input.try_parse(AnimationTime::from_css)
         {
-          if !has_dur {
-            if !NonNegative::restrict(&mut value) {
-              return Err(input.new_error_for_next_token());
-            }
+          if !has_dur && NonNegative::restrict(&mut value) {
             dur = value;
             has_dur = true;
-          } else {
+          } else if !has_del {
             del = value;
             has_del = true;
+          } else {
+            return Err(input.new_error_for_next_token());
           }
           continue;
         }
@@ -199,6 +234,10 @@ impl<'i> FromCss<'i> for Transitions {
         break;
       }
       input.expect_comma()?;
+    }
+
+    if property.len() > 1 && property.iter().any(TransitionProperty::is_none) {
+      return Err(input.new_error_for_next_token());
     }
 
     Ok(Self {

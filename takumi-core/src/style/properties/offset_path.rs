@@ -10,7 +10,7 @@ use crate::{
   path_data::PathData,
   style::{
     Angle, BasicShape, ComputedValue, FromCss, Holds, Length, ParseResult, ShapePosition,
-    SizingContext, ToCss, ValueParser, discrete, impl_css_enum, parse_nested_block,
+    SizingContext, ToCss, ValueParser, impl_css_enum, parse_nested_block,
   },
 };
 
@@ -275,7 +275,7 @@ impl ComputedValue for OffsetRotate {
       (Self::Auto(from), Self::Auto(to)) => Self::Auto(at.between(&from, &to)),
       (Self::Reverse(from), Self::Reverse(to)) => Self::Reverse(at.between(&from, &to)),
       (Self::Fixed(from), Self::Fixed(to)) => Self::Fixed(at.between(&from, &to)),
-      _ => discrete(from, to, at.progress),
+      _ => at.discrete(from, to),
     }
   }
 }

@@ -31,11 +31,7 @@ impl ComputedStyle {
     sizing: &SizingContext,
     current_color: AbsoluteColor,
   ) {
-    let at = InterpolationContext {
-      progress,
-      sizing,
-      current_color,
-    };
+    let at = InterpolationContext::new(progress, sizing, current_color);
 
     for property in animated_properties.iter() {
       self.interpolate_property(property, from, to, &at);

@@ -10,7 +10,7 @@ use cssparser::{ParseError as CssParseError, Parser, Token, match_ignore_ascii_c
 
 use crate::style::{
   Angle, ComputedValue, FromCss, Holds, InterpolationContext, Length, ListInterpolationStrategy,
-  ParseMode, ParseResult, PercentageNumber, SizingContext, SpacePair, ToCss, ValueParser, discrete,
+  ParseMode, ParseResult, PercentageNumber, SizingContext, SpacePair, ToCss, ValueParser,
   impl_computed_fields, lerp, unexpected_token,
 };
 
@@ -85,7 +85,7 @@ impl ComputedValue for Transform {
         x: lerp(from_affine.x, to_affine.x, at.progress),
         y: lerp(from_affine.y, to_affine.y, at.progress),
       }),
-      _ => discrete(from, to, at.progress),
+      _ => at.discrete(from, to),
     }
   }
 }

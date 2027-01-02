@@ -3,7 +3,7 @@ use std::fmt;
 use cssparser::Parser;
 
 use crate::style::{
-  ComputedValue, FromCss, InterpolationContext, ParseResult, ToCss, ValueParser, discrete, lerp,
+  ComputedValue, FromCss, InterpolationContext, ParseResult, ToCss, ValueParser, lerp,
 };
 
 #[derive(Default, Debug, Clone, Copy, PartialEq)]
@@ -63,7 +63,7 @@ impl ComputedValue for AspectRatio {
       (AspectRatio::AutoRatio(lhs), AspectRatio::AutoRatio(rhs)) => {
         AspectRatio::AutoRatio(Self::mix(lhs, rhs, at.progress))
       }
-      _ => discrete(from, to, at.progress),
+      _ => at.discrete(from, to),
     }
   }
 }

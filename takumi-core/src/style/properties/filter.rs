@@ -17,7 +17,7 @@ use crate::{
   style::{
     Affine, Angle, ComputedValue, CssExpectedMessage, FromCss, InterpolationContext, Length,
     ListInterpolationStrategy, ParseMode, ParseResult, PercentageNumber, SizingContext,
-    SvgResource, TextShadow, ToCss, ValueParser, discrete, unexpected_token,
+    SvgResource, TextShadow, ToCss, ValueParser, unexpected_token,
   },
 };
 

@@ -1,4 +1,6 @@
 use rustc_hash::FxHashMap;
+#[cfg(feature = "animation")]
+use std::cell::Cell;
 use std::{borrow::Cow, error::Error, fmt, fmt::Write as _, mem::needs_drop, sync::Arc};
 
 use cssparser::{
@@ -557,11 +559,54 @@ pub(crate) struct InterpolationContext<'a> {
   pub(crate) progress: f32,
   pub(crate) sizing: &'a SizingContext,
   pub(crate) current_color: AbsoluteColor,
+  /// Set to `true` when any value along the interpolation fell back to a discrete step.
+  #[cfg(feature = "animation")]
+  pub(crate) discrete_fallback: Option<&'a Cell<bool>>,
 }
 
-impl InterpolationContext<'_> {
+impl<'a> InterpolationContext<'a> {
+  pub(crate) fn new(
+    progress: f32,
+    sizing: &'a SizingContext,
+    current_color: AbsoluteColor,
+  ) -> Self {
+    Self {
+      progress,
+      sizing,
+      current_color,
+      #[cfg(feature = "animation")]
+      discrete_fallback: None,
+    }
+  }
+
+  #[cfg(feature = "animation")]
+  pub(crate) fn with_discrete_fallback(mut self, flag: &'a Cell<bool>) -> Self {
+    self.discrete_fallback = Some(flag);
+    self
+  }
+
   pub(crate) fn between<T: ComputedValue>(&self, from: &T, to: &T) -> T {
     T::between(from, to, self)
+  }
+
+  /// Discrete fallback step when the two endpoints cannot be interpolated smoothly.
+  pub(crate) fn discrete<T: Clone>(&self, from: &T, to: &T) -> T {
+    #[cfg(feature = "animation")]
+    if let Some(flag) = self.discrete_fallback {
+      flag.set(true);
+    }
+    discrete(from, to, self.progress)
+  }
+
+  /// Discrete fallback for sub-values that may be equal while a sibling sub-value changes.
+  pub(crate) fn discrete_if_changed<T: Clone + PartialEq>(&self, from: &T, to: &T) -> T {
+    #[cfg(feature = "animation")]
+    if let Some(flag) = self.discrete_fallback
+      && from != to
+    {
+      flag.set(true);
+    }
+    discrete(from, to, self.progress)
   }
 }
 
@@ -628,12 +673,7 @@ pub(crate) trait ComputedValue: Sized + Clone {
     sizing: &SizingContext,
     current_color: AbsoluteColor,
   ) -> Self {
-    InterpolationContext {
-      progress,
-      sizing,
-      current_color,
-    }
-    .between(from, to)
+    InterpolationContext::new(progress, sizing, current_color).between(from, to)
   }
 
   fn neutral_value_like(_other: &Self) -> Option<Self> {
@@ -700,11 +740,11 @@ impl<T: ComputedValue> ComputedValue for Option<T> {
     match (from, to) {
       (Some(start), Some(end)) => Some(at.between(start, end)),
       (Some(start), None) => T::missing_value().map_or_else(
-        || discrete(from, to, at.progress),
+        || at.discrete(from, to),
         |missing| Some(at.between(start, &missing)),
       ),
       (None, Some(end)) => T::missing_value().map_or_else(
-        || discrete(from, to, at.progress),
+        || at.discrete(from, to),
         |missing| Some(at.between(&missing, end)),
       ),
       (None, None) => None,
@@ -835,7 +875,7 @@ macro_rules! impl_list_computed {
 
       fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
 interpolate_list(from, to, at)
-          .map_or_else(|| discrete(from, to, at.progress), Into::into)
+          .map_or_else(|| at.discrete(from, to), Into::into)
       }
     }
   )+};
@@ -1153,7 +1193,7 @@ macro_rules! impl_css_enum {
     fn between(from: &Self, to: &Self, at: &$crate::style::InterpolationContext<'_>) -> Self {
       match (from, to) {
         (Self::$field(a), Self::$field(b)) => Self::$field(at.between(a, b)),
-        _ => $crate::style::discrete(from, to, at.progress),
+        _ => at.discrete(from, to),
       }
     }
   };
@@ -1381,11 +1421,7 @@ mod tests {
     interpolate_list(
       &repeats(from_len, BackgroundRepeatStyle::Repeat),
       &repeats(to_len, BackgroundRepeatStyle::NoRepeat),
-      &InterpolationContext {
-        progress: 0.75,
-        sizing: &sizing,
-        current_color: AbsoluteColor::BLACK,
-      },
+      &InterpolationContext::new(0.75, &sizing, AbsoluteColor::BLACK),
     )
   }
 

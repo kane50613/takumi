@@ -100,7 +100,10 @@ fn css_unsupported_property_suggests_nearest_and_flags_inert() {
 
   let (ok, starting, stderr) = takumi_css(&["@starting-style"]);
   assert!(ok, "{stderr}");
-  assert!(starting.contains("supported"), "{starting}");
+  assert!(
+    starting.contains("@starting-style  (supported)"),
+    "{starting}"
+  );
 }
 
 #[test]

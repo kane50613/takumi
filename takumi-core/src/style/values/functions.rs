@@ -92,7 +92,7 @@ macro_rules! css_functions {
     fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
       match (from, to) {
         (Self::$variant(a), Self::$variant(b)) => Self::$variant(at.between(a, b)),
-        _ => discrete(from, to, at.progress),
+        _ => at.discrete(from, to),
       }
     }
   };
@@ -110,7 +110,7 @@ macro_rules! css_functions {
     fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
       match (from, to) {
         $((Self::$variant(a), Self::$variant(b)) => Self::$variant(at.between(a, b)),)+
-        _ => discrete(from, to, at.progress),
+        _ => at.discrete(from, to),
       }
     }
   };

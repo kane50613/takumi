@@ -103,11 +103,79 @@ pub(crate) fn draw_background(
   Ok(())
 }
 
+/// Paints `layers` composited in one visible-sized tile inside `size` at `offset`, rounding each
+/// tile by `layer_border` and clipping the result by `overlay_border` in a single coverage pass.
+#[cfg_attr(target_arch = "wasm32", optimize(size), inline(never))]
+fn draw_isolated_background(
+  size: Size<f32>,
+  offset: Point<f32>,
+  layer_border: BorderProperties,
+  overlay_border: BorderProperties,
+  layers: &mut dyn Iterator<Item = Result<TileLayer>>,
+  context: &BoxStyle,
+  canvas: &mut Canvas,
+) -> Result<()> {
+  let frame_transform = canvas.transform * Affine::translation(offset.x, offset.y);
+  let box_size = size.map(|size| size as u32);
+  let Some(visible) = visible_frame(box_size, frame_transform, canvas.viewport()) else {
+    return Ok(());
+  };
+  let whole_translation = frame_transform.only_translation()
+    && frame_transform.x.fract() == 0.0
+    && frame_transform.y.fract() == 0.0;
+  let visible = if whole_translation {
+    visible
+  } else {
+    IntRect::from_size(0, 0, visible.right as u32, visible.bottom as u32)
+  };
+  let Some(crate::BackgroundTile::Pixmap(tile)) = rasterize_layers(
+    &canvas.budget,
+    layers,
+    visible.size(),
+    context,
+    layer_border,
+    Affine::translation(
+      -offset.x - visible.left as f32,
+      -offset.y - visible.top as f32,
+    ),
+  )?
+  else {
+    return Ok(());
+  };
+  let algorithm = context.style.misc_inherited_data.image_rendering;
+  if overlay_border.is_zero() && whole_translation {
+    canvas.overlay_image(
+      &crate::BackgroundTile::Pixmap(tile),
+      BorderProperties::default(),
+      frame_transform * Affine::translation(visible.left as f32, visible.top as f32),
+      algorithm,
+      BlendMode::Normal,
+    );
+    return Ok(());
+  }
+  canvas.overlay_sampled_pixmap(
+    tile.as_ref(),
+    box_size,
+    overlay_border,
+    frame_transform,
+    SamplingOptions {
+      logical_to_source: if visible.left == 0 && visible.top == 0 {
+        Affine::IDENTITY
+      } else {
+        Affine::translation(-(visible.left as f32), -(visible.top as f32))
+      },
+      algorithm,
+    },
+    BlendMode::Normal,
+  );
+  Ok(())
+}
+
 /// Paints `layers` over `background`'s snapped border box inside the corners of `border_radius`,
 /// compositing them in one tile when `isolated`.
 pub(crate) fn draw_border_box_layers(
   background: &BoxBackground,
-  layers: impl Iterator<Item = Result<TileLayer>>,
+  mut layers: impl Iterator<Item = Result<TileLayer>>,
   border_radius: BorderProperties,
   isolated: bool,
   context: &BoxStyle,
@@ -117,23 +185,15 @@ pub(crate) fn draw_border_box_layers(
   let frame_transform = canvas.transform * Affine::translation(offset.x, offset.y);
 
   if isolated {
-    if let Some(tile) = rasterize_layers(
-      &canvas.budget,
-      layers,
-      background.size.map(|size| size as u32),
-      context,
+    return draw_isolated_background(
+      background.size,
+      offset,
       BorderProperties::default(),
-      Affine::translation(-offset.x, -offset.y),
-    )? {
-      canvas.overlay_image(
-        &tile,
-        border_radius,
-        frame_transform,
-        context.style.misc_inherited_data.image_rendering,
-        BlendMode::Normal,
-      );
-    }
-    return Ok(());
+      border_radius,
+      &mut layers,
+      context,
+      canvas,
+    );
   }
   if border_radius.is_zero() {
     return draw_frame_layers(layers, background, frame_transform, context, canvas);
@@ -171,7 +231,18 @@ pub(crate) fn draw_border_box_layers(
 /// A layer whose copies cannot blit draws them as one pattern over the part of the frame the canvas
 /// shows, so their shared edges stay opaque.
 pub(crate) fn draw_frame_layers(
-  layers: impl Iterator<Item = Result<TileLayer>>,
+  mut layers: impl Iterator<Item = Result<TileLayer>>,
+  background: &BoxBackground<'_>,
+  frame_transform: Affine,
+  context: &BoxStyle,
+  canvas: &mut Canvas,
+) -> Result<()> {
+  draw_frame_layers_dyn(&mut layers, background, frame_transform, context, canvas)
+}
+
+#[cfg_attr(target_arch = "wasm32", optimize(size), inline(never))]
+fn draw_frame_layers_dyn(
+  layers: &mut dyn Iterator<Item = Result<TileLayer>>,
   background: &BoxBackground<'_>,
   frame_transform: Affine,
   context: &BoxStyle,
@@ -288,7 +359,7 @@ fn blit_background_tiles(layer: &TileLayer, border_box: Rect<f32>, canvas: &mut 
 fn draw_clipped_background(
   clip: ClipBox,
   offset: Point<f32>,
-  layers: impl Iterator<Item = Result<TileLayer>>,
+  mut layers: impl Iterator<Item = Result<TileLayer>>,
   context: &BoxStyle,
   canvas: &mut Canvas,
 ) -> Result<()> {
@@ -306,22 +377,13 @@ fn draw_clipped_background(
     return Ok(());
   }
 
-  if let Some(tile) = rasterize_layers(
-    &canvas.budget,
-    layers,
-    size.map(|size| size as u32),
-    context,
+  draw_isolated_background(
+    size,
+    at,
     clip.border,
-    Affine::translation(-at.x, -at.y),
-  )? {
-    canvas.overlay_image(
-      &tile,
-      BorderProperties::default(),
-      canvas.transform * Affine::translation(at.x, at.y),
-      context.style.misc_inherited_data.image_rendering,
-      BlendMode::Normal,
-    );
-  }
-
-  Ok(())
+    BorderProperties::default(),
+    &mut layers,
+    context,
+    canvas,
+  )
 }

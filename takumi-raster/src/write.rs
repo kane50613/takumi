@@ -1,5 +1,5 @@
 use std::{
-  borrow::{Borrow, Cow},
+  borrow::Cow,
   io::{self, Write},
   iter::once,
   ops::Range,
@@ -410,6 +410,33 @@ impl Sink<'_> {
   }
 }
 
+/// Animation frames behind one closure so the encoders are compiled once instead of per iterator.
+pub(crate) struct FrameStream<'a>(&'a mut dyn FnMut() -> Option<Result<AnimationFrame>>);
+
+impl Iterator for FrameStream<'_> {
+  type Item = Result<AnimationFrame>;
+
+  fn next(&mut self) -> Option<Self::Item> {
+    (self.0)()
+  }
+}
+
+impl FrameStream<'_> {
+  pub(crate) fn from_iter<R>(
+    mut frames: impl Iterator<Item = Result<AnimationFrame>>,
+    f: impl FnOnce(FrameStream<'_>) -> R,
+  ) -> R {
+    f(FrameStream(&mut || frames.next()))
+  }
+
+  pub(crate) fn from_slice<R>(
+    frames: &[AnimationFrame],
+    f: impl FnOnce(FrameStream<'_>) -> R,
+  ) -> R {
+    Self::from_iter(frames.iter().cloned().map(Ok), f)
+  }
+}
+
 pub(crate) fn is_opaque_bytes(bytes: &[u8]) -> bool {
   // Checking four u64 pairs (eight pixels) per step stays fast even under -Oz.
   const ALPHA_PAIR: u64 = 0xFF00_0000_FF00_0000;
@@ -555,7 +582,7 @@ pub fn write_animated_gif<W: Write>(
 ) -> Result<()> {
   ensure_uniform_frame_dimensions(&frames)?;
   Sink::write_to(destination, |sink| {
-    encode_animated_gif(frames.iter().map(Ok), sink, options)
+    FrameStream::from_slice(&frames, |stream| encode_animated_gif(stream, sink, options))
   })
 }
 
@@ -572,21 +599,18 @@ fn ensure_uniform_frame_dimensions(frames: &[AnimationFrame]) -> Result<()> {
 }
 
 /// Streams frames into an animated GIF, holding only a batch of them and the ones on either side.
+#[inline(never)]
 #[cfg_attr(target_arch = "wasm32", optimize(size))]
-fn encode_animated_gif<F, I>(
-  mut frames: I,
+fn encode_animated_gif(
+  mut frames: FrameStream<'_>,
   destination: &mut Sink<'_>,
   options: AnimatedGifOptions,
-) -> Result<()>
-where
-  F: Borrow<AnimationFrame> + Sync,
-  I: Iterator<Item = Result<F>>,
-{
+) -> Result<()> {
   let Some(first) = frames.next().transpose()? else {
     return Err(Error::EmptyAnimationFrames);
   };
 
-  let (width, height) = first.borrow().image.dimensions();
+  let (width, height) = first.image.dimensions();
 
   if width == 0 || height == 0 {
     return Err(empty_image());
@@ -601,7 +625,8 @@ where
   }
 
   let frames = HeldFrames {
-    frames: once(Ok(first)).chain(frames),
+    first: Some(first),
+    frames,
     clock: GifClock::default(),
     held: None,
   };
@@ -617,35 +642,32 @@ const BROWSER_RAISED_GIF_DELAY: u16 = 1;
 /// A run splits where the sum would pass `u16::MAX`. A frame of 10ms or less ends the run, since
 /// browsers raise such a delay to 100ms and the merged frame would play shorter than the frames
 /// would one by one.
-struct HeldFrames<I, F> {
-  frames: I,
+pub(crate) struct HeldFrames<'a> {
+  first: Option<AnimationFrame>,
+  frames: FrameStream<'a>,
   clock: GifClock,
   /// The frame shown and its delay so far, in hundredths of a second.
-  held: Option<(F, u16)>,
+  held: Option<(AnimationFrame, u16)>,
 }
 
-impl<I, F> Iterator for HeldFrames<I, F>
-where
-  I: Iterator<Item = Result<F>>,
-  F: Borrow<AnimationFrame>,
-{
-  type Item = Result<(F, u16)>;
+impl Iterator for HeldFrames<'_> {
+  type Item = Result<(AnimationFrame, u16)>;
 
   fn next(&mut self) -> Option<Self::Item> {
     loop {
-      let frame = match self.frames.next() {
+      let frame = match self.first.take().map(Ok).or_else(|| self.frames.next()) {
         Some(Ok(frame)) => frame,
         Some(Err(error)) => return Some(Err(error)),
         None => return self.held.take().map(Ok),
       };
-      let delay = self.clock.delay(frame.borrow().duration_ms);
+      let delay = self.clock.delay(frame.duration_ms);
 
       match &mut self.held {
         Some((held, held_delay))
           if *held_delay > BROWSER_RAISED_GIF_DELAY
             && delay > BROWSER_RAISED_GIF_DELAY
             && held_delay.checked_add(delay).is_some()
-            && shows_same_image(held, &frame) =>
+            && held.image.is_same(&frame.image) =>
         {
           *held_delay += delay;
         }
@@ -657,10 +679,6 @@ where
       }
     }
   }
-}
-
-fn shows_same_image<F: Borrow<AnimationFrame>>(a: &F, b: &F) -> bool {
-  a.borrow().image.is_same(&b.borrow().image)
 }
 
 /// Encode a sequence of RGBA frames into an animated PNG and write to `destination`.
@@ -675,29 +693,27 @@ pub fn write_animated_png<W: Write>(
   ensure_uniform_frame_dimensions(frames)?;
 
   Sink::write_to(destination, |sink| {
-    encode_animated_png(frames.iter().map(Ok), frames.len() as u32, sink, options)
+    FrameStream::from_slice(frames, |stream| {
+      encode_animated_png(stream, frames.len() as u32, sink, options)
+    })
   })
 }
 
 /// Streams frames into an animated PNG. `frame_count` is passed in because APNG
 /// writes it into the header before the first frame.
+#[inline(never)]
 #[cfg_attr(target_arch = "wasm32", optimize(size))]
-fn encode_animated_png<F, I>(
-  mut frames: I,
+fn encode_animated_png(
+  mut frames: FrameStream<'_>,
   frame_count: u32,
   destination: &mut Sink<'_>,
   options: AnimatedPngOptions,
-) -> Result<()>
-where
-  F: Borrow<AnimationFrame>,
-  I: Iterator<Item = Result<F>>,
-{
+) -> Result<()> {
   let Some(first) = frames.next().transpose()? else {
     return Err(Error::EmptyAnimationFrames);
   };
-  let first_image = &first.borrow().image;
-  let (width, height) = (first_image.width(), first_image.height());
-  let first_pixels = Pixels::rgba(first_image.as_raw(), width as usize).ok_or_else(empty_image)?;
+  let (width, height) = first.image.dimensions();
+  let first_pixels = Pixels::rgba(first.image.as_raw(), width as usize).ok_or_else(empty_image)?;
   let mut writer = PngWriter::new(first_pixels).map_err(Error::encode)?;
   let mut animation_control = [0; 8];
 
@@ -707,11 +723,11 @@ where
 
   let mut sequence = 0_u32;
   let mut written = 0_u32;
-  let mut previous: Option<F> = None;
+  let mut previous: Option<AnimationFrame> = None;
 
   for frame in once(Ok(first)).chain(frames) {
     let frame = frame?;
-    let AnimationFrame { image, duration_ms } = frame.borrow();
+    let AnimationFrame { image, duration_ms } = &frame;
 
     if image.width() != width || image.height() != height {
       return Err(Error::MixedAnimationFrameDimensions);
@@ -723,10 +739,10 @@ where
     // A held frame still writes its own `fcTL`, so the count in `acTL` stays the caller's.
     let region = match &previous {
       None => FrameRegion::full(width, height),
-      Some(previous) => FrameRegion::changed(&previous.borrow().image, image, |before, after| {
-        before == after
-      })
-      .unwrap_or(FrameRegion::ORIGIN),
+      Some(previous) => {
+        FrameRegion::changed(&previous.image, image, |before, after| before == after)
+          .unwrap_or(FrameRegion::ORIGIN)
+      }
     };
 
     writer.chunk(*b"fcTL", &frame_control(sequence, region, *duration_ms));
@@ -977,39 +993,21 @@ fn encode_scenes(
     return Err(Error::EmptyAnimationFrames);
   }
 
-  #[cfg(feature = "rayon")]
-  {
-    encode_frames(
-      ChunkedFrames::new(&timeline, warnings),
-      timeline.len(),
-      format,
-      destination,
-    )
-  }
-  #[cfg(not(feature = "rayon"))]
-  {
-    encode_frames(
-      sequential_frames(&timeline, warnings),
-      timeline.len(),
-      format,
-      destination,
-    )
-  }
-}
-
-#[cfg_attr(target_arch = "wasm32", optimize(size))]
-fn encode_frames(
-  frames: impl Iterator<Item = Result<AnimationFrame>>,
-  frame_count: u32,
-  format: AnimationFormat,
-  destination: &mut Sink<'_>,
-) -> Result<()> {
-  match format {
+  let encode = |frames: FrameStream<'_>| match format {
     AnimationFormat::WebP(options) => encode_animated_webp(frames, destination, options),
     AnimationFormat::Gif(options) => encode_animated_gif(frames, destination, options),
     AnimationFormat::Apng(options) => {
-      encode_animated_png(frames, frame_count, destination, options)
+      encode_animated_png(frames, timeline.len(), destination, options)
     }
+  };
+
+  #[cfg(feature = "rayon")]
+  {
+    FrameStream::from_iter(ChunkedFrames::new(&timeline, warnings), encode)
+  }
+  #[cfg(not(feature = "rayon"))]
+  {
+    FrameStream::from_iter(sequential_frames(&timeline, warnings), encode)
   }
 }
 

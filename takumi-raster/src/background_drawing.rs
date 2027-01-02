@@ -12,7 +12,7 @@ use takumi_core::{
   Cache,
   geometry::{Placement, Point, Rect, Size},
   layout::background_image_geometry::{BackgroundLayer, ImageTiling},
-  painter::BoxBackground,
+  painter::{BackgroundClipArea, BoxBackground},
   path::Path,
 };
 
@@ -62,15 +62,29 @@ impl TileLayer {
   /// Whether every tile draws unclipped on whole pixels under `transform`, so it can blit without
   /// antialiasing the edges where its copies meet.
   pub(crate) fn blits(&self, transform: Affine) -> bool {
-    self.dest.is_none()
-      && transform.only_translation()
-      && self.ys.iter().all(|&y| {
-        self.xs.iter().all(|&x| {
-          let placed = transform * Affine::translation(x, y);
+    if self.dest.is_some() || !transform.only_translation() {
+      return false;
+    }
+    if self.xs.is_empty() || self.ys.is_empty() {
+      return true;
+    }
+    if transform.a == 1.0 && transform.b == 0.0 && transform.c == 0.0 && transform.d == 1.0 {
+      return self
+        .xs
+        .iter()
+        .all(|&x| whole_pixel(transform.x + x).is_some())
+        && self
+          .ys
+          .iter()
+          .all(|&y| whole_pixel(transform.y + y).is_some());
+    }
+    self.ys.iter().all(|&y| {
+      self.xs.iter().all(|&x| {
+        let placed = transform * Affine::translation(x, y);
 
-          whole_pixel(placed.x).is_some() && whole_pixel(placed.y).is_some()
-        })
+        whole_pixel(placed.x).is_some() && whole_pixel(placed.y).is_some()
       })
+    })
   }
 
   /// The part of the tile at `(x, y)` inside `area`, in the tile's pixels, or `None` when no part is.
@@ -147,6 +161,18 @@ fn device_pixel(transform: Affine, size: Size<u32>) -> Option<Point<i32>> {
 pub(crate) fn rasterize_layers(
   budget: &PixelBudget,
   mut layers: impl Iterator<Item = Result<TileLayer>>,
+  size: Size<u32>,
+  context: &BoxStyle,
+  border: BorderProperties,
+  transform: Affine,
+) -> Result<Option<BackgroundTile>> {
+  rasterize_layers_dyn(budget, &mut layers, size, context, border, transform)
+}
+
+#[cfg_attr(target_arch = "wasm32", optimize(size), inline(never))]
+fn rasterize_layers_dyn(
+  budget: &PixelBudget,
+  layers: &mut dyn Iterator<Item = Result<TileLayer>>,
   size: Size<u32>,
   context: &BoxStyle,
   border: BorderProperties,
@@ -466,6 +492,17 @@ pub(crate) fn tile_layers<'a>(
   context: &'a BoxStyle,
   transform: Affine,
 ) -> impl Iterator<Item = Result<TileLayer>> + 'a {
+  tile_layers_with(layers, paint, visible, context, transform, true)
+}
+
+fn tile_layers_with<'a>(
+  layers: &'a [BackgroundLayer<'a>],
+  paint: Rect<f32>,
+  visible: Rect<f32>,
+  context: &'a BoxStyle,
+  transform: Affine,
+  allow_super_tile: bool,
+) -> impl Iterator<Item = Result<TileLayer>> + 'a {
   // Bilinear taps at the edge of `visible` read one pixel past it.
   let sampled = Rect {
     left: visible.left - 1.0,
@@ -474,25 +511,40 @@ pub(crate) fn tile_layers<'a>(
     bottom: visible.bottom + 1.0,
   };
 
-  layers
-    .iter()
-    .filter_map(move |layer| tile_layer(layer, paint, sampled, context, transform).transpose())
+  layers.iter().filter_map(move |layer| {
+    tile_layer(layer, paint, sampled, context, transform, allow_super_tile).transpose()
+  })
 }
 
+fn copy_pixmap(src: &Pixmap, dst: &mut Pixmap, dst_x: u32, dst_y: u32) {
+  let row_bytes = src.width() as usize * 4;
+  let dst_stride = dst.width() as usize * 4;
+  let dst_data = dst.data_mut();
+  let src_data = src.data();
+
+  for y in 0..src.height() as usize {
+    let src_start = y * row_bytes;
+    let dst_start = (dst_y as usize + y) * dst_stride + dst_x as usize * 4;
+    dst_data[dst_start..dst_start + row_bytes]
+      .copy_from_slice(&src_data[src_start..src_start + row_bytes]);
+  }
+}
+
+#[cfg_attr(target_arch = "wasm32", optimize(size), inline(never))]
 fn tile_layer(
   layer: &BackgroundLayer<'_>,
   paint: Rect<f32>,
   sampled: Rect<f32>,
   context: &BoxStyle,
   transform: Affine,
+  allow_super_tile: bool,
 ) -> Result<Option<TileLayer>> {
   let tiling = layer.tiling;
+  let Some(pixels) = visible_pixels(tiling.dest, sampled) else {
+    return Ok(None);
+  };
 
   if !lands_on_pixels(&tiling) {
-    let Some(pixels) = visible_pixels(tiling.dest, sampled) else {
-      return Ok(None);
-    };
-
     return Ok(
       rasterize_pattern::<true>(layer.image, &tiling, pixels, context)?.map(|pattern| {
         TileLayer::whole(
@@ -507,32 +559,96 @@ fn tile_layer(
     );
   }
 
+  let (mut xs, mut ys) = tiling.origins_within(sampled);
+  if xs.is_empty() || ys.is_empty() {
+    return Ok(None);
+  }
+
+  let tile_w = tiling.tile.width as u32;
+  let tile_h = tiling.tile.height as u32;
+  let tile_area = u64::from(tile_w) * u64::from(tile_h);
+  let visible_area = u64::from(pixels.width) * u64::from(pixels.height);
+
   let lone = tiling.lone_origin();
   // A tile drawn once shades on the device's pixels, and a repeated one on its own, as Skia's
   // picture shader rasterizes it.
   let origin = lone.and_then(|Point { x, y }| {
     device_pixel(
       transform * Affine::translation(x, y),
-      Size::new(tiling.tile.width as u32, tiling.tile.height as u32),
+      Size::new(tile_w, tile_h),
     )
   });
   let Some(tile) = render_tile(
     layer.image,
     tiling.image_size,
-    tiling.tile.width as u32,
-    tiling.tile.height as u32,
+    tile_w,
+    tile_h,
     origin.unwrap_or_default(),
     context,
   )?
   else {
     return Ok(None);
   };
-  let tile = if lone.is_none() && tile.needs_sampling() {
+  let mut tile = if lone.is_none()
+    && xs.len().saturating_mul(ys.len()) > 1
+    && tile_area <= visible_area
+    && tile.needs_sampling()
+  {
     tile.into_raster()
   } else {
     tile
   };
-  let (xs, ys) = tiling.origins_within(sampled);
+
+  let spacing_w = tiling.spacing.width as u32;
+  let spacing_h = tiling.spacing.height as u32;
+  if allow_super_tile
+    && xs.len().saturating_mul(ys.len()) > 256
+    && tiling.tile.width.fract() == 0.0
+    && tiling.tile.height.fract() == 0.0
+    && tiling.spacing.width.fract() == 0.0
+    && tiling.spacing.height.fract() == 0.0
+    && ((spacing_w == 0 && spacing_h == 0) || layer.blend_mode == BlendMode::Normal)
+  {
+    let step_w = tile_w.saturating_add(spacing_w);
+    let step_h = tile_h.saturating_add(spacing_h);
+    let max_super_pixels = visible_area.min(64 * 64);
+    if step_w > 0 && step_h > 0 && tile_area <= max_super_pixels {
+      let mut rx = (64 / step_w).max(1).min(xs.len() as u32);
+      let mut ry = (64 / step_h).max(1).min(ys.len() as u32);
+      let super_w = |rx: u32| (rx - 1).checked_mul(step_w)?.checked_add(tile_w);
+      let super_h = |ry: u32| (ry - 1).checked_mul(step_h)?.checked_add(tile_h);
+      while rx > 1
+        && super_w(rx)
+          .zip(super_h(ry))
+          .is_none_or(|(w, h)| u64::from(w) * u64::from(h) > max_super_pixels)
+      {
+        rx -= 1;
+      }
+      while ry > 1
+        && super_w(rx)
+          .zip(super_h(ry))
+          .is_none_or(|(w, h)| u64::from(w) * u64::from(h) > max_super_pixels)
+      {
+        ry -= 1;
+      }
+      if (rx > 1 || ry > 1)
+        && let Some((sw, sh)) = super_w(rx).zip(super_h(ry))
+        && u64::from(sw) * u64::from(sh) <= max_super_pixels
+        && checked_area(sw, sh, 4).is_some()
+        && let Some(src) = tile.rasterize()
+        && let Some(mut super_tile) = Pixmap::new(Size::new(sw, sh))
+      {
+        for iy in 0..ry {
+          for ix in 0..rx {
+            copy_pixmap(&src, &mut super_tile, ix * step_w, iy * step_h);
+          }
+        }
+        tile = BackgroundTile::Pixmap(super_tile);
+        xs = xs.into_iter().step_by(rx as usize).collect();
+        ys = ys.into_iter().step_by(ry as usize).collect();
+      }
+    }
+  }
 
   Ok(Some(TileLayer {
     tile,
@@ -588,14 +704,25 @@ fn rasterize_pattern<const ROWS: bool>(
   let Some(len) = checked_area(width, height, 4) else {
     return Ok(None);
   };
+  let visible_area = u64::from(width) * u64::from(height);
+  let tile_w = tiling.tile.width.ceil() as u32;
+  let tile_h = tiling.tile.height.ceil() as u32;
+
   let content = match GradientTile::new(image, tiling.tile, Point::default(), context) {
-    Some(gradient) => BackgroundTile::Gradient(gradient).into_raster(),
+    Some(gradient) => {
+      let tile = BackgroundTile::Gradient(gradient);
+      if u64::from(tile.width()) * u64::from(tile.height()) <= visible_area {
+        tile.into_raster()
+      } else {
+        tile
+      }
+    }
     None => {
       let Some(tile) = render_tile(
         image,
         tiling.image_size,
-        tiling.tile.width.ceil() as u32,
-        tiling.tile.height.ceil() as u32,
+        tile_w,
+        tile_h,
         Point::default(),
         context,
       )?
@@ -642,8 +769,13 @@ fn rasterize_pattern<const ROWS: bool>(
     height: source.size().height as f32 / tiling.tile.height,
   });
   let padded = source.map(|source| PaddedTile::new(source, tiling.spacing));
-  // A tile too large to copy into a pixmap, as a gradient can be, is sampled where it shows.
-  let padded_pixmap = padded.and_then(PaddedTile::to_pixmap::<ROWS>);
+  // A tile larger than the visible area is sampled directly where it shows instead of
+  // materializing a full padded copy of the entire tile.
+  let padded_pixmap = padded.and_then(|padded| {
+    (u64::from(padded.width()) * u64::from(padded.height()) <= visible_area)
+      .then(|| padded.to_pixmap::<ROWS>())
+      .flatten()
+  });
   let source = match &padded_pixmap {
     Some(pixmap) => Some(PaintSource::from(pixmap.as_ref())),
     None => padded.as_ref().map(PaintSource::Padded),
@@ -739,12 +871,19 @@ pub(crate) fn background_layers<'a>(
       BlendMode::Normal,
     ))
   });
-  color.into_iter().chain(tile_layers(
+  let per_tile_border = matches!(
+    background.clip,
+    BackgroundClipArea::Inner(clip)
+      if !clip.border.is_zero()
+        && background.layers.iter().any(|layer| layer.blend_mode != BlendMode::Normal)
+  );
+  color.into_iter().chain(tile_layers_with(
     &background.layers,
     background.border_box(),
     visible,
     context,
     transform,
+    !per_tile_border,
   ))
 }
 

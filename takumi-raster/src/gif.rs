@@ -1,13 +1,13 @@
 //! Animated GIF, each frame writing only the pixels that changed.
 //! <https://www.w3.org/Graphics/GIF/spec-gif89a.txt>
 
-use std::{borrow::Borrow, io::Write, iter::Fuse};
+use std::{io::Write, iter::Fuse};
 
 use crate::{
   AnimatedGifOptions, AnimationFrame, Bitmap, Result,
   error::Error,
   palette::Palette,
-  write::{FrameRegion, Sink},
+  write::{FrameRegion, HeldFrames, Sink},
 };
 
 /// What a frame leaves on the canvas for the next one.
@@ -111,8 +111,8 @@ fn written_pixels(
 
 /// Writes `frames`, each with its delay in hundredths of a second, as one GIF.
 #[cfg_attr(target_arch = "wasm32", optimize(size))]
-pub(crate) fn write_gif<F: Borrow<AnimationFrame> + Sync>(
-  frames: impl Iterator<Item = Result<(F, u16)>>,
+pub(crate) fn write_gif(
+  frames: HeldFrames<'_>,
   (width, height): (u16, u16),
   destination: &mut Sink<'_>,
   options: AnimatedGifOptions,
@@ -134,7 +134,7 @@ pub(crate) fn write_gif<F: Borrow<AnimationFrame> + Sync>(
     pending: Vec::new(),
     size: (u32::from(width), u32::from(height)),
   };
-  let mut last: Option<(F, Placement)> = None;
+  let mut last: Option<(AnimationFrame, Placement)> = None;
 
   let mut changed = Some(FrameRegion::full(u32::from(width), u32::from(height)));
 
@@ -146,11 +146,11 @@ pub(crate) fn write_gif<F: Borrow<AnimationFrame> + Sync>(
         .last()
         .copied()
         .or_else(|| last.as_ref().map(|(_, placement)| *placement));
-      let current = &batches.pending[index].0.borrow().image;
+      let current = &batches.pending[index].0.image;
       let next = batches
         .pending
         .get(index + 1)
-        .map(|(frame, _)| &frame.borrow().image);
+        .map(|(frame, _)| &frame.image);
       let next_changed = next.and_then(|next| FrameRegion::changed(current, next, shown_alike));
       let cleared = next_changed.zip(next).and_then(|(region, next)| {
         region.changed_inside(current, next, |before, after| {
@@ -167,7 +167,7 @@ pub(crate) fn write_gif<F: Borrow<AnimationFrame> + Sync>(
       let previous = previous_frame(&batches.pending, &placements, last.as_ref(), index);
 
       frame_blocks(
-        &written_pixels(previous, &frame.borrow().image, placements[index].region),
+        &written_pixels(previous, &frame.image, placements[index].region),
         placements[index],
         *delay,
       )
@@ -196,30 +196,26 @@ pub(crate) fn write_gif<F: Borrow<AnimationFrame> + Sync>(
 }
 
 /// The frame before the one at `index` of a batch, and how it was placed.
-fn previous_frame<'a, F: Borrow<AnimationFrame>>(
-  batch: &'a [(F, u16)],
+fn previous_frame<'a>(
+  batch: &'a [(AnimationFrame, u16)],
   placements: &[Placement],
-  last: Option<&'a (F, Placement)>,
+  last: Option<&'a (AnimationFrame, Placement)>,
   index: usize,
 ) -> Option<(&'a Bitmap, Placement)> {
   match index.checked_sub(1) {
-    Some(before) => Some((&batch[before].0.borrow().image, placements[before])),
-    None => last.map(|(frame, placement)| (&frame.borrow().image, *placement)),
+    Some(before) => Some((&batch[before].0.image, placements[before])),
+    None => last.map(|(frame, placement)| (&frame.image, *placement)),
   }
 }
 
 /// Frames read a batch at a time, with the one after the batch.
-struct Batches<I, F> {
-  frames: Fuse<I>,
-  pending: Vec<(F, u16)>,
+struct Batches<'a> {
+  frames: Fuse<HeldFrames<'a>>,
+  pending: Vec<(AnimationFrame, u16)>,
   size: (u32, u32),
 }
 
-impl<I, F> Batches<I, F>
-where
-  I: Iterator<Item = Result<(F, u16)>>,
-  F: Borrow<AnimationFrame>,
-{
+impl Batches<'_> {
   /// Reads the next batch and gives the number of frames in it, leaving out the one after it.
   fn fill(&mut self) -> Result<usize> {
     #[cfg(feature = "rayon")]
@@ -232,7 +228,7 @@ where
         return Ok(self.pending.len());
       };
 
-      if frame.0.borrow().image.dimensions() != self.size {
+      if frame.0.image.dimensions() != self.size {
         return Err(Error::MixedAnimationFrameDimensions);
       }
       self.pending.push(frame);

@@ -1,10 +1,10 @@
 //! Fast greedy and run-length DEFLATE encoders for PNG streams.
 
-use std::mem::{replace, take};
+use std::mem::replace;
 
 use super::{
-  BitWriter, Code, DISTANCE_CODES, END_OF_BLOCK, Header, LENGTH_CODES, MAX_MATCH, MIN_MATCH, Match,
-  Search, WINDOW, common_length, distance_code, distance_extra, length_code, length_extra,
+  BitWriter, DISTANCE_CODES, END_OF_BLOCK, LENGTH_CODES, MAX_MATCH, MIN_MATCH, Match, Search,
+  WINDOW, common_length, distance_code, length_code,
 };
 
 pub(super) const PRIME_WINDOW: usize = 16384;
@@ -135,7 +135,7 @@ impl PngDeflate {
     self.input.clear();
     self.at = 0;
     self.block_start = Some(0);
-    finish_bit_stream(&mut self.out, last)
+    self.out.finish_stream(last)
   }
 
   fn prime_fast_tables(&mut self) {
@@ -211,8 +211,7 @@ impl PngDeflate {
   fn write_block(&mut self, end: usize, last: bool) {
     self.length_counts[END_OF_BLOCK] = 1;
     let stored = self.block_start.map(|start| &self.input[start..end]);
-    choose_and_write_block(
-      &mut self.out,
+    self.out.write_block(
       &self.symbols,
       &self.length_counts,
       &self.distance_counts,
@@ -361,7 +360,7 @@ impl PngDeflate {
             misses = 0;
             let next = at + found.length;
             length_counts[length_code(found.length).0] += 1;
-            distance_counts[distance_code_idx(found.distance)] += 1;
+            distance_counts[distance_code(found.distance).0] += 1;
             symbols.push(((found.distance as u32) << 16) | found.length as u32);
             if found.distance > 4 && found.length >= 16 && found.distance != rec[0] {
               rec[1] = rec[0];
@@ -557,197 +556,6 @@ impl Probe<'_> {
   }
 }
 
-fn finish_bit_stream(out: &mut BitWriter, last: bool) -> Vec<u8> {
-  if !last {
-    out.stored(&[], false);
-  }
-  out.align();
-  take(&mut out.bytes)
-}
-
-#[inline(never)]
-fn choose_and_write_block(
-  out: &mut BitWriter,
-  symbols: &[u32],
-  length_counts: &[u32; LENGTH_CODES],
-  distance_counts: &[u32; DISTANCE_CODES],
-  stored_bytes: Option<&[u8]>,
-  last: bool,
-) {
-  let lengths = Code::new(length_counts, 15);
-  let distances = Code::new(distance_counts, 15);
-  let header = Header::new(&lengths, &distances);
-  let mut extra = 0_u32;
-  for (i, &count) in length_counts[257..].iter().enumerate() {
-    extra += count * length_extra(i);
-  }
-  for (i, &count) in distance_counts.iter().enumerate() {
-    extra += count * distance_extra(i);
-  }
-  let dynamic_size =
-    header.size() + extra + lengths.size(length_counts) + distances.size(distance_counts);
-  let mut fixed_length_bits = 0_u32;
-  for (i, &count) in length_counts.iter().enumerate() {
-    let bits = match i {
-      0..144 | 280.. => 8,
-      144..256 => 9,
-      _ => 7,
-    };
-    fixed_length_bits += count * bits;
-  }
-  let fixed_distance_bits = distance_counts.iter().sum::<u32>() * 5;
-  let fixed_size = extra + fixed_length_bits + fixed_distance_bits;
-  if let Some(bytes) = stored_bytes
-    && (bytes.len() as u32 + 5 * (bytes.len() as u32 / 0xFFFF + 1)) * 8
-      <= dynamic_size.min(fixed_size)
-  {
-    out.stored(bytes, last);
-    return;
-  }
-
-  if fixed_size <= dynamic_size {
-    out.put(u32::from(last) | 1 << 1, 3);
-    let fixed_lengths = Code::fixed_lengths();
-    let fixed_distances = Code::fixed_distances();
-    write_packed_symbols(out, symbols, &fixed_lengths, &fixed_distances);
-  } else {
-    out.put(u32::from(last) | 2 << 1, 3);
-    header.write(out);
-    write_packed_symbols(out, symbols, &lengths, &distances);
-  }
-}
-
-struct FastBitBuf<'a> {
-  out: &'a mut BitWriter,
-  bits: u64,
-  count: u32,
-  buf: [u8; 1024],
-  pos: usize,
-}
-
-impl<'a> FastBitBuf<'a> {
-  #[inline(always)]
-  fn new(out: &'a mut BitWriter, reserve: usize) -> Self {
-    out.bytes.reserve(reserve);
-    let mut s = Self {
-      bits: out.bits,
-      count: out.count,
-      out,
-      buf: [0_u8; 1024],
-      pos: 0,
-    };
-    s.flush_bits();
-    s
-  }
-
-  #[cfg(not(target_arch = "wasm32"))]
-  #[inline(always)]
-  fn put_packed(&mut self, packed: u32) {
-    self.bits |= u64::from(packed & 0x00FF_FFFF) << self.count;
-    self.count += packed >> 24;
-  }
-
-  #[cold]
-  #[inline(never)]
-  fn drain(&mut self) {
-    self.out.bytes.extend_from_slice(&self.buf[..self.pos]);
-    self.pos = 0;
-  }
-
-  #[inline(always)]
-  fn flush_bits(&mut self) {
-    self.buf[self.pos..self.pos + 8].copy_from_slice(&self.bits.to_le_bytes());
-    let emit = (self.count >> 3) as usize;
-    self.pos += emit;
-    self.bits >>= emit << 3;
-    self.count &= 7;
-    if self.pos >= 1008 {
-      self.drain();
-    }
-  }
-
-  #[inline(never)]
-  fn finish(mut self, lengths: &Code) {
-    self.bits |= u64::from(lengths.bits[END_OF_BLOCK]) << self.count;
-    self.count += u32::from(lengths.lengths[END_OF_BLOCK]);
-    let emit = (self.count >> 3) as usize;
-    if let Some(slot) = self.buf.get_mut(self.pos..self.pos + 8) {
-      slot.copy_from_slice(&self.bits.to_le_bytes());
-    }
-    self.pos += emit;
-    self.bits >>= emit << 3;
-    self.count &= 7;
-    self.out.bytes.extend_from_slice(&self.buf[..self.pos]);
-    self.out.bits = self.bits;
-    self.out.count = self.count;
-  }
-}
-
-#[inline(never)]
-#[cfg_attr(not(target_arch = "wasm32"), optimize(speed))]
-fn write_packed_symbols(out: &mut BitWriter, symbols: &[u32], lengths: &Code, distances: &Code) {
-  #[cfg(not(target_arch = "wasm32"))]
-  {
-    let mut lit_pack = [0_u32; 256];
-    for (slot, (&bits, &len)) in lit_pack
-      .iter_mut()
-      .zip(lengths.bits.iter().zip(&lengths.lengths))
-    {
-      *slot = u32::from(bits) | (u32::from(len) << 24);
-    }
-    let mut len_pack = [0_u32; MAX_MATCH + 1];
-    for (length, slot) in len_pack.iter_mut().enumerate().skip(3) {
-      let (code, extra, extra_bits) = length_code(length);
-      let code_bits = u32::from(lengths.bits[code]);
-      let code_len = u32::from(lengths.lengths[code]);
-      *slot = (code_bits | (extra << code_len)) | ((code_len + extra_bits) << 24);
-    }
-    let mut w = FastBitBuf::new(out, symbols.len() + 64);
-    for &symbol in symbols {
-      let distance = (symbol >> 16) as usize;
-      if distance == 0 {
-        w.put_packed(lit_pack[symbol as usize & 0xFF]);
-      } else {
-        w.put_packed(len_pack[(symbol as usize & 0xFFFF).min(MAX_MATCH)]);
-        let (dist_code, dist_extra, dist_extra_bits) = distance_code(distance);
-        let dist_bits = u32::from(distances.bits[dist_code]);
-        let dist_len = u32::from(distances.lengths[dist_code]);
-        w.bits |= u64::from(dist_bits | (dist_extra << dist_len)) << w.count;
-        w.count += dist_len + dist_extra_bits;
-      }
-      w.flush_bits();
-    }
-    w.finish(lengths);
-  }
-  #[cfg(target_arch = "wasm32")]
-  {
-    let mut w = FastBitBuf::new(out, symbols.len() + 64);
-    for &symbol in symbols {
-      let distance = (symbol >> 16) as usize;
-      if distance == 0 {
-        let idx = symbol as usize & 0xFF;
-        w.bits |= u64::from(lengths.bits[idx]) << w.count;
-        w.count += u32::from(lengths.lengths[idx]);
-      } else {
-        let (len_code, len_extra, len_extra_bits) =
-          length_code((symbol as usize & 0xFFFF).min(MAX_MATCH));
-        let len_bits = u32::from(lengths.bits[len_code]);
-        let len_count = u32::from(lengths.lengths[len_code]);
-        w.bits |= u64::from(len_bits | (len_extra << len_count)) << w.count;
-        w.count += len_count + len_extra_bits;
-
-        let (dist_code, dist_extra, dist_extra_bits) = distance_code(distance);
-        let dist_bits = u32::from(distances.bits[dist_code]);
-        let dist_count = u32::from(distances.lengths[dist_code]);
-        w.bits |= u64::from(dist_bits | (dist_extra << dist_count)) << w.count;
-        w.count += dist_count + dist_extra_bits;
-      }
-      w.flush_bits();
-    }
-    w.finish(lengths);
-  }
-}
-
 #[inline(always)]
 fn read_u32(bytes: &[u8]) -> u32 {
   let Some((chunk, _)) = bytes.split_first_chunk::<4>() else {
@@ -837,17 +645,6 @@ fn insert_fast_range(
       let cur3 = v & 0x00FF_FFFF;
       h3[hash3(cur3)] = (u64::from(cur3) << 32) | u64::from(p);
     }
-  }
-}
-
-#[inline(always)]
-fn distance_code_idx(distance: usize) -> usize {
-  let offset = distance - 1;
-  if offset < 4 {
-    offset
-  } else {
-    let msb = usize::BITS - 1 - offset.leading_zeros();
-    ((msb as usize) << 1) + ((offset >> (msb - 1)) & 1)
   }
 }
 

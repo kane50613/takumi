@@ -1,8 +1,6 @@
 use std::fmt;
 
-use crate::style::{
-  ComputedValue, Holds, InterpolationContext, Length, SizingContext, ToCss, discrete,
-};
+use crate::style::{ComputedValue, Holds, InterpolationContext, Length, SizingContext, ToCss};
 
 /// Controls indentation of the first line, or hanging/each-line variants.
 #[derive(Debug, Clone, PartialEq)]
@@ -59,8 +57,8 @@ impl ComputedValue for TextIndent {
   fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
     Self {
       amount: at.between(&from.amount, &to.amount),
-      each_line: discrete(&from.each_line, &to.each_line, at.progress),
-      hanging: discrete(&from.hanging, &to.hanging, at.progress),
+      each_line: at.discrete_if_changed(&from.each_line, &to.each_line),
+      hanging: at.discrete_if_changed(&from.hanging, &to.hanging),
     }
   }
 }
