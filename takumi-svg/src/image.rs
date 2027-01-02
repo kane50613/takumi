@@ -159,11 +159,13 @@ impl Drawing {
     doc: &mut SvgDocument,
   ) -> Option<Self> {
     let svg = matches!(source, ImageSource::Svg(_));
+    let animated = matches!(source, ImageSource::Animated(_));
     let key = ImageKey::Src {
       src: Arc::clone(src),
       current_color: (svg && context.is_svg_element())
         .then_some(context.current_color().to_rgba8().0),
       viewport: svg.then(|| [viewport.width.to_bits(), viewport.height.to_bits()]),
+      time_ms: context.local_time_key(animated),
     };
     let href = doc.image_href(&key, || loaded_data_url(source, context, viewport))?;
     // An SVG is defined at the size it is drawn, which its media queries and the color probe read.
@@ -291,7 +293,7 @@ fn loaded_data_url(
       let (width, height) = animated.dimensions();
       animated
         .sample(
-          context.resources.time_ms(),
+          context.time_ms(),
           width,
           height,
           ImageScalingAlgorithm::Auto,

@@ -93,10 +93,8 @@ pub fn encode_webp_lossless(
   let width = width as usize;
   let mut bits = Bits::new(b"RIFF\0\0\0\0WEBPVP8L\0\0\0\0".to_vec());
 
-  bits.write(0x2F, 8);
-  bits.write(width as u32 - 1, 14);
-  bits.write(height - 1, 14);
-  bits.write(has_alpha as u32, 4);
+  bits.write(0x2F | ((width as u32 - 1) << 8), 22);
+  bits.write((height - 1) | (u32::from(has_alpha) << 14), 18);
 
   // A one-symbol prefix code consumes no bits, so one literal fills the entire canvas.
   if solid {
@@ -334,17 +332,19 @@ impl Trial {
   /// one for the whole picture, which keeps repeated differences in one run across block boundaries.
   fn predicted(mut bits: Bits, pixels: &[Pixel], width: usize, by_block: bool, fast: bool) -> Self {
     let by_block = THOROUGH && by_block;
-    let modes = if by_block {
-      block_modes(pixels, width, fast)
+    let owned_modes;
+    let modes: &[Pixel] = if by_block {
+      owned_modes = block_modes(pixels, width, fast);
+      &owned_modes
     } else {
-      vec![[0, 2, 0, 255]]
+      &[[0, 2, 0, 255]]
     };
     let stride = width.div_ceil(BLOCK);
 
     // A single-symbol code repeats the same predictor over the entire map.
     bits.write(1 | ((BLOCK.ilog2() - 2) << 3), 6);
-    bits.picture(&modes, stride.min(modes.len()));
-    let mut pixels = subtract_predictions(pixels, width, &modes);
+    bits.picture(modes, stride.min(modes.len()));
+    let mut pixels = subtract_predictions(pixels, width, modes);
 
     let (use_green, zero_per_mille) = green_explains(&pixels);
     if use_green {

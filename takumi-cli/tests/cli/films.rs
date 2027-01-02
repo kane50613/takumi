@@ -533,3 +533,173 @@ fn film_discovers_images_in_later_scenes_for_pdf_and_page_images() {
   );
   assert_eq!(pixel_at(&dir.join("page-1.png"), 40, 40), [255, 0, 0, 255]);
 }
+
+#[test]
+fn pdf_and_page_images_with_fixed_badge_settle_to_final_scene() {
+  let dir = TempDir::new("film-fixed-badge-print");
+  fs::write(
+    dir.join("film.html"),
+    r#"<!doctype html><style>
+      @page { size: 120px 80px; margin: 0; }
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      body { width: 120px; height: 80px; background: #000000; }
+      .scene-a { width: 120px; height: 40px; background: #ef4444; }
+      .scene-b { width: 120px; height: 40px; background: #22c55e; }
+      .badge { position: fixed; right: 0; bottom: 0; width: 20px; height: 20px; background: #2563eb; }
+    </style><body>
+      <section class="scene-a" data-duration="2"></section>
+      <section class="scene-b" data-duration="2"></section>
+      <div class="badge"></div>
+    </body>"#,
+  )
+  .unwrap();
+
+  // Default page image must settle to scene B (green) at the top, not scene A (red) + scene B.
+  let page = dir.takumi(&["film.html", "-o", "page-%d.png"]);
+  assert!(
+    page.status.success(),
+    "{}",
+    String::from_utf8_lossy(&page.stderr)
+  );
+  let top = pixel_at(&dir.join("page-1.png"), 20, 15);
+  assert!(
+    top[1] > 170 && top[0] < 80,
+    "expected settled green scene B at top, got {top:?}"
+  );
+  let corner = pixel_at(&dir.join("page-1.png"), 110, 70);
+  assert!(
+    corner[2] > 180 && corner[0] < 80,
+    "expected fixed blue badge in corner, got {corner:?}"
+  );
+
+  // Default PDF must match --at 3999ms and differ from --at 0.
+  for (name, extra) in [
+    ("settled.pdf", &[][..]),
+    ("at0.pdf", &["--at", "0ms"][..]),
+    ("end.pdf", &["--at", "3999ms"][..]),
+  ] {
+    let mut args = vec![
+      "film.html",
+      "-o",
+      name,
+      "--creation-date",
+      "2027-01-01T00:00:00Z",
+    ];
+    args.extend_from_slice(extra);
+    let out = dir.takumi(&args);
+    assert!(
+      out.status.success(),
+      "{}",
+      String::from_utf8_lossy(&out.stderr)
+    );
+  }
+  let p_settled = fs::read(dir.join("settled.pdf")).unwrap();
+  let p_at0 = fs::read(dir.join("at0.pdf")).unwrap();
+  let p_end = fs::read(dir.join("end.pdf")).unwrap();
+  assert_ne!(p_settled, p_at0);
+  assert_eq!(p_settled, p_end);
+}
+
+#[test]
+fn pseudo_element_animation_infers_scene_duration_in_film() {
+  let dir = TempDir::new("film-pseudo-duration");
+  fs::write(
+    dir.join("film.html"),
+    r#"<!doctype html><style>
+      * { margin: 0; padding: 0; }
+      body { width: 80px; height: 80px; background: #000; }
+      @keyframes grow { from { opacity: 0.2; } to { opacity: 1; } }
+      .a { width: 80px; height: 80px; background: #ef4444; }
+      .a::before { content: ""; display: block; width: 10px; height: 10px; animation: grow 2s linear forwards; }
+      .b { width: 80px; height: 80px; background: #22c55e; }
+    </style><body>
+      <section class="a" data-start="0"></section>
+      <section class="b" data-duration="1"></section>
+    </body>"#,
+  )
+  .unwrap();
+
+  let at_1s = dir.takumi(&[
+    "film.html",
+    "-o",
+    "at1.png",
+    "--at",
+    "1s",
+    "--width",
+    "80",
+    "--height",
+    "80",
+  ]);
+  assert!(at_1s.status.success());
+  let p1 = pixel_at(&dir.join("at1.png"), 40, 40);
+  assert!(
+    p1[0] > 180 && p1[1] < 100,
+    "expected red scene A at 1s, got {p1:?}"
+  );
+
+  let at_2500 = dir.takumi(&[
+    "film.html",
+    "-o",
+    "at25.png",
+    "--at",
+    "2500ms",
+    "--width",
+    "80",
+    "--height",
+    "80",
+  ]);
+  assert!(at_2500.status.success());
+  let p25 = pixel_at(&dir.join("at25.png"), 40, 40);
+  assert!(
+    p25[1] > 170 && p25[0] < 80,
+    "expected green scene B at 2.5s, got {p25:?}"
+  );
+}
+
+#[test]
+fn contact_sheet_keeps_inclusive_endpoint_when_css_animation_outlasts_timed_element() {
+  let dir = TempDir::new("film-sheet-inclusive-end");
+  fs::write(
+    dir.join("film.html"),
+    r#"<!doctype html><style>
+      * { margin: 0; padding: 0; }
+      @keyframes flip {
+        0%, 99.9% { background: #ef4444; }
+        100% { background: #22c55e; }
+      }
+      body { width: 120px; height: 80px; animation: flip 1s linear forwards; }
+      .flash { width: 10px; height: 10px; background: #2563eb; }
+    </style><body>
+      <div class="flash" data-duration="100ms"></div>
+    </body>"#,
+  )
+  .unwrap();
+
+  let sheet = dir.takumi(&[
+    "film.html",
+    "-o",
+    "sheet.png",
+    "--sheet",
+    "2",
+    "--width",
+    "120",
+    "--height",
+    "80",
+  ]);
+  assert!(
+    sheet.status.success(),
+    "{}",
+    String::from_utf8_lossy(&sheet.stderr)
+  );
+  // Tile #2 is on the right half of the 2-column sheet and must sample 1000ms (green), not 999ms (red).
+  let bytes = fs::read(dir.join("sheet.png")).unwrap();
+  let Ok(ImageSource::Bitmap(picture)) = ImageSource::from_bytes(&bytes) else {
+    panic!("expected PNG bitmap for sheet.png");
+  };
+  let (w, h) = (picture.width(), picture.height());
+  let right_tile = pixel_at(&dir.join("sheet.png"), w * 3 / 4, h / 2);
+  assert!(
+    right_tile[1] > 170 && right_tile[0] < 80,
+    "expected green final tile at 1000ms, got {right_tile:?} (sheet {w}x{h})"
+  );
+}

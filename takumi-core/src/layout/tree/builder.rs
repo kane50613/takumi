@@ -409,8 +409,8 @@ impl Boxes {
       parent_context.resources.warnings(),
     );
     let schedule = if matched_styles.has_timed.any() {
-      TimedSchedule::build(parent_context, &node, || {
-        let mut probe_builder = BoxBuilder::default();
+      TimedSchedule::build(parent_context, &node, |probe_schedule| {
+        let mut probe_builder = BoxBuilder::with_schedule(probe_schedule);
         let probe_root = probe_builder.push_tree(
           parent_context,
           node.clone(),

@@ -5,6 +5,8 @@ use typed_builder::TypedBuilder;
 #[cfg(test)]
 use crate::{resources::font::Fonts, viewport::Viewport};
 
+#[doc(hidden)]
+pub use crate::timeline::LocalTimeKey;
 #[cfg(feature = "timeline")]
 use crate::timeline::TimedWindowValue;
 use crate::{
@@ -341,10 +343,30 @@ impl BoxStyle {
     self.timed_window.bounds(&self.resources)
   }
 
+  /// Active local animation time in milliseconds for this box's subtree clock.
+  #[inline(always)]
+  pub fn time_ms(&self) -> u64 {
+    self.timed_window.local_time_ms(&self.resources)
+  }
+
   /// Local animation time in milliseconds for this box's subtree clock.
   #[inline(always)]
   pub(crate) fn local_time_ms(&self) -> u64 {
-    self.timed_window.local_time_ms(&self.resources)
+    self.time_ms()
+  }
+
+  /// Cache key for an animated image's local sample time (`()` when `timeline` is off).
+  #[doc(hidden)]
+  #[inline(always)]
+  pub fn local_time_key(&self, animated: bool) -> LocalTimeKey {
+    LocalTimeKey::for_box(self, animated)
+  }
+
+  /// Samples this box's local clock, holding the render until the sample says it changes.
+  #[cfg(any(feature = "png", feature = "gif", feature = "webp"))]
+  #[inline(always)]
+  pub(crate) fn sample_time<T>(&self, sample: impl FnOnce(u64) -> (T, u64)) -> T {
+    self.timed_window.sample_time(&self.resources, sample)
   }
 }
 
@@ -409,15 +431,15 @@ impl RenderResources {
     &self.fonts
   }
 
-  /// The active time for animation sampling.
-  pub fn time_ms(&self) -> u64 {
-    self.sample_time(|time_ms| (time_ms, 0))
+  /// Document animation time; only `timeline` reads this directly so boxes always use local time.
+  pub(crate) fn document_time_ms(&self) -> u64 {
+    self.sample_document_time(|time_ms| (time_ms, 0))
   }
 
-  /// Samples the time, which holds the render until the time the sample says it changes.
-  pub(crate) fn sample_time<T>(&self, sample: impl FnOnce(u64) -> (T, u64)) -> T {
+  /// Samples the document clock, holding the render until the time the sample says it changes.
+  pub(crate) fn sample_document_time<T>(&self, sample: impl FnOnce(u64) -> (T, u64)) -> T {
     if let Some(host) = &self.host {
-      return host.sample_time(sample);
+      return host.sample_document_time(sample);
     }
 
     let (value, until) = sample(self.time_ms);
@@ -428,7 +450,7 @@ impl RenderResources {
   }
 
   /// The first later time the render can paint differently: `u64::MAX` for never, 0 once anything
-  /// read [`Self::time_ms`], which holds for that time alone.
+  /// read [`BoxStyle::time_ms`], which holds for that time alone.
   #[doc(hidden)]
   pub fn valid_until_ms(&self) -> u64 {
     self.progress.borrow().valid_until_ms

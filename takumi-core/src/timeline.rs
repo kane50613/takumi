@@ -20,11 +20,24 @@ mod imp {
   /// Sentinel `end_ms` meaning no explicit or inferred end (open until enclosing parent or film end).
   const OPEN: u32 = u32::MAX;
   const NONE: u32 = u32::MAX;
+  /// High bit marking a probe-time entry index stored in [`TimedWindow`] before windows resolve.
+  const PROBE_TAG: u32 = 1 << 31;
   const WARN_CYCLE: &str = "ignored cyclic `data-start` reference";
   const WARN_ATTR: &str = "ignored invalid `data-start` or `data-duration`";
 
   /// Active document-clock half-open window `(start_ms, end_ms)` (`OPEN` = unbounded).
   pub(crate) type TimedWindowValue = (u32, u32);
+
+  /// Cache key component for an animated image's local sample time (`()` when `timeline` is off).
+  #[derive(Clone, Copy, PartialEq, Eq, Hash)]
+  pub struct LocalTimeKey(Option<u64>);
+
+  impl LocalTimeKey {
+    #[inline(always)]
+    pub(crate) fn for_box(context: &BoxStyle, animated: bool) -> Self {
+      Self(animated.then(|| context.time_ms()))
+    }
+  }
 
   /// Records whether a node or tree carries any `data-start` or `data-duration` attribute.
   #[derive(Clone, Copy, Debug, Default)]
@@ -96,11 +109,22 @@ mod imp {
   pub(crate) struct TimedWindow(Cell<u32>);
 
   impl TimedWindow {
+    #[inline(always)]
+    fn is_window(idx: u32) -> bool {
+      idx != 0 && (idx & PROBE_TAG) == 0
+    }
+
+    #[inline(always)]
+    pub(crate) fn probe_owner(&self) -> Option<usize> {
+      let idx = self.0.get();
+      ((idx & PROBE_TAG) != 0).then_some((idx & !PROBE_TAG) as usize)
+    }
+
     #[cfg(any(feature = "png", feature = "gif", feature = "webp"))]
     #[inline]
     pub(crate) fn start_ms(&self, resources: &RenderResources) -> u64 {
       let idx = self.0.get();
-      if idx == 0 {
+      if !Self::is_window(idx) {
         return 0;
       }
       u64::from(resources.timed_window_value(idx).0)
@@ -109,7 +133,7 @@ mod imp {
     #[inline]
     pub(crate) fn bounds(&self, resources: &RenderResources) -> (u64, Option<u64>) {
       let idx = self.0.get();
-      if idx == 0 {
+      if !Self::is_window(idx) {
         return (0, None);
       }
       let (start, end) = resources.timed_window_value(idx);
@@ -129,11 +153,11 @@ mod imp {
     #[inline]
     pub(crate) fn local_time_ms(&self, resources: &RenderResources) -> u64 {
       let idx = self.0.get();
-      if idx == 0 {
-        return resources.time_ms();
+      if !Self::is_window(idx) {
+        return resources.document_time_ms();
       }
       let offset = u64::from(resources.timed_window_value(idx).0);
-      resources.time_ms().saturating_sub(offset)
+      resources.document_time_ms().saturating_sub(offset)
     }
 
     #[cfg(any(feature = "png", feature = "gif", feature = "webp"))]
@@ -145,9 +169,9 @@ mod imp {
     ) -> T {
       let offset = self.start_ms(resources);
       if offset == 0 {
-        return resources.sample_time(sample);
+        return resources.sample_document_time(sample);
       }
-      resources.sample_time(|doc_ms| {
+      resources.sample_document_time(|doc_ms| {
         let (value, until) = sample(doc_ms.saturating_sub(offset));
         (
           value,
@@ -170,6 +194,7 @@ mod imp {
   pub(crate) struct TimedSchedule {
     entries: Vec<(u32, TimedWindowValue)>,
     base_idx: u32,
+    probing: bool,
   }
 
   impl TimedSchedule {
@@ -180,6 +205,14 @@ mod imp {
     #[inline(always)]
     pub(crate) fn has_entries(&self) -> bool {
       !self.entries.is_empty()
+    }
+
+    pub(crate) fn extend(&mut self, other: Self) {
+      if self.entries.is_empty() {
+        *self = other;
+      } else if !other.entries.is_empty() {
+        self.entries.extend(other.entries);
+      }
     }
 
     pub(crate) fn windows(&self) -> impl Iterator<Item = (u64, Option<u64>)> + '_ {
@@ -194,14 +227,14 @@ mod imp {
     pub(crate) fn build(
       parent_context: &BoxStyle,
       node: &Node,
-      probe: impl FnOnce() -> Boxes,
+      probe: impl FnOnce(Self) -> Boxes,
     ) -> Self {
       let Some(resolver) = Resolver::collect(node, parent_context.resources.warnings()) else {
         return Self::default();
       };
       let probed = resolver.needs_probe().then(|| {
         let saved = parent_context.resources.valid_until_ms();
-        let boxes = probe();
+        let boxes = probe(resolver.probe_schedule());
         parent_context.resources.restore_valid_until(saved);
         boxes
       });
@@ -226,6 +259,9 @@ mod imp {
       let Some((idx, (start, end))) = self.next_at(&mut cursor.0, source_order) else {
         return Some(fallback);
       };
+      if self.probing {
+        return Some(PROBE_TAG | (idx as u32));
+      }
       if parent_context.resources.cull_timed.0 {
         let doc_time = parent_context.resources.raw_time_ms();
         let (s, e) = (u64::from(start), u64::from(end));
@@ -329,7 +365,6 @@ mod imp {
   #[derive(Clone, Copy)]
   struct Entry<'a> {
     source_order: u32,
-    subtree_end: u32,
     parent: u32,
     clip_anc: u32,
     /// Preceding timed sibling during collection; resolved end-dependency target during solving.
@@ -350,7 +385,6 @@ mod imp {
     next: usize,
     parent: u32,
     last_sibling: u32,
-    own: u32,
   }
 
   /// Collects and resolves timed elements iteratively in linear time.
@@ -380,19 +414,12 @@ mod imp {
           next: 0,
           parent: root_own,
           last_sibling: NONE,
-          own: root_own,
         });
-      } else if root_own != NONE {
-        r.entries[root_own as usize].subtree_end = cursor;
       }
 
       while let Some(frame) = stack.last_mut() {
         if frame.next >= frame.children.len() {
-          let own = frame.own;
           stack.pop();
-          if own != NONE {
-            r.entries[own as usize].subtree_end = cursor;
-          }
           continue;
         }
         let node = &frame.children[frame.next];
@@ -413,10 +440,7 @@ mod imp {
             next: 0,
             parent: if own != NONE { own } else { parent },
             last_sibling: NONE,
-            own,
           });
-        } else if own != NONE {
-          r.entries[own as usize].subtree_end = cursor;
         }
       }
 
@@ -425,6 +449,18 @@ mod imp {
 
     pub(crate) fn needs_probe(&self) -> bool {
       self.entries.iter().any(|e| e.explicit_dur == OPEN)
+    }
+
+    pub(crate) fn probe_schedule(&self) -> TimedSchedule {
+      TimedSchedule {
+        entries: self
+          .entries
+          .iter()
+          .map(|e| (e.source_order, (0, OPEN)))
+          .collect(),
+        base_idx: 0,
+        probing: true,
+      }
     }
 
     fn push_entry(
@@ -466,7 +502,6 @@ mod imp {
       let idx = self.entries.len() as u32;
       self.entries.push(Entry {
         source_order,
-        subtree_end: source_order + 1,
         parent,
         clip_anc,
         dep: prev_sibling,
@@ -668,53 +703,14 @@ mod imp {
       TimedSchedule {
         entries: out,
         base_idx: 0,
+        probing: false,
       }
     }
 
     #[inline(never)]
     fn collect_probe_spans(&mut self, boxes: &Boxes) {
-      let mut active: Vec<usize> = Vec::new();
-      let mut next_entry = 0usize;
-      let mut prev_order = 0_u32;
-
       for box_ref in boxes.root().descendants() {
-        let Some(order) = box_ref.source_order().map(|o| o as u32) else {
-          continue;
-        };
-        let owner = if order >= prev_order {
-          prev_order = order;
-          while next_entry < self.entries.len() && self.entries[next_entry].source_order <= order {
-            if order < self.entries[next_entry].subtree_end {
-              active.push(next_entry);
-            }
-            next_entry += 1;
-          }
-          while active
-            .last()
-            .is_some_and(|&idx| self.entries[idx].subtree_end <= order)
-          {
-            active.pop();
-          }
-          active.last().copied()
-        } else {
-          let pos = self.entries.partition_point(|e| e.source_order <= order);
-          let mut found = None;
-          if let Some(mut idx) = pos.checked_sub(1) {
-            loop {
-              if order < self.entries[idx].subtree_end {
-                found = Some(idx);
-                break;
-              }
-              let parent = self.entries[idx].parent;
-              if parent == NONE {
-                break;
-              }
-              idx = parent as usize;
-            }
-          }
-          found
-        };
-        let Some(owner) = owner else {
+        let Some(owner) = box_ref.context.timed_window.probe_owner() else {
           continue;
         };
         let entry = &mut self.entries[owner];
@@ -1138,6 +1134,65 @@ mod imp {
     }
 
     #[test]
+    fn pseudo_element_animations_infer_scene_duration() {
+      let css = r#"
+        @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
+        .a::before { content: "hi"; animation: fade 2s linear forwards; }
+        .b::after { content: "ok"; animation: fade 1500ms linear forwards; }
+      "#;
+      let root = Node::container([
+        timed(Some("a"), Some("0"), None, []).with_class_name("a"),
+        timed(Some("b"), Some("a"), None, []).with_class_name("b"),
+        timed(Some("c"), None, Some("1"), []),
+      ]);
+
+      let boxes = build_at(css, root, 0, Warnings::empty());
+      let windows: Vec<_> = boxes.timed_windows().collect();
+      assert_eq!(
+        windows,
+        vec![(0, Some(2000)), (2000, Some(3500)), (3500, Some(4500)),]
+      );
+    }
+
+    #[test]
+    fn reopen_and_double_reopen_preserve_timed_schedule() {
+      use crate::layout::tree::BoxBuilder;
+
+      let root = Node::container([
+        timed(Some("a"), None, Some("2"), []),
+        timed(Some("b"), None, Some("3"), []),
+      ]);
+      let boxes = build_at("", root, 0, Warnings::empty());
+      assert_eq!(
+        boxes.timed_windows().collect::<Vec<_>>(),
+        vec![(0, Some(2000)), (2000, Some(5000))]
+      );
+
+      // Single reopen + finish_apart (as take_repeating_fixed does).
+      let mut builder = BoxBuilder::default();
+      let reopened_root = builder.reopen(boxes);
+      let (reopened, _) = builder.finish_apart(reopened_root, &[]);
+      assert!(reopened.has_timed_elements());
+      assert_eq!(
+        reopened.timed_windows().collect::<Vec<_>>(),
+        vec![(0, Some(2000)), (2000, Some(5000))]
+      );
+
+      // Double reopen (as page_root does: untimed wrapper + timed child).
+      let untimed_wrapper = build_at("", Node::container([]), 0, Warnings::empty());
+      let mut page_builder = BoxBuilder::default();
+      let area = page_builder.reopen(untimed_wrapper);
+      let child = page_builder.reopen(reopened);
+      page_builder.children_mut(area).push(child);
+      let wrapped = page_builder.finish(area);
+      assert!(wrapped.has_timed_elements());
+      assert_eq!(
+        wrapped.timed_windows().collect::<Vec<_>>(),
+        vec![(0, Some(2000)), (2000, Some(5000))]
+      );
+    }
+
+    #[test]
     fn cycles_of_two_and_many_warn_and_preserve_parent_origin() {
       // Cycle of two inside a parent starting at 5s.
       let two = Node::container([timed(
@@ -1252,6 +1307,17 @@ mod imp {
     pub(crate) fn restore(self, _: &TimedWindow) {}
   }
 
+  /// Cache key component for an animated image's local sample time (`()` when `timeline` is off).
+  #[derive(Clone, Copy, PartialEq, Eq, Hash)]
+  pub struct LocalTimeKey(());
+
+  impl LocalTimeKey {
+    #[inline(always)]
+    pub(crate) fn for_box(_: &BoxStyle, _: bool) -> Self {
+      Self(())
+    }
+  }
+
   #[derive(Clone, Copy, Default)]
   pub(crate) struct TimedWindowValue(());
 
@@ -1271,7 +1337,7 @@ mod imp {
 
     #[inline(always)]
     pub(crate) fn local_time_ms(&self, resources: &RenderResources) -> u64 {
-      resources.time_ms()
+      resources.document_time_ms()
     }
 
     #[cfg(any(feature = "png", feature = "gif", feature = "webp"))]
@@ -1281,7 +1347,7 @@ mod imp {
       resources: &RenderResources,
       sample: impl FnOnce(u64) -> (T, u64),
     ) -> T {
-      resources.sample_time(sample)
+      resources.sample_document_time(sample)
     }
   }
 
@@ -1303,12 +1369,15 @@ mod imp {
     }
 
     #[inline(always)]
+    pub(crate) fn extend(&mut self, _: Self) {}
+
+    #[inline(always)]
     pub(crate) fn windows(&self) -> std::iter::Empty<(u64, Option<u64>)> {
       std::iter::empty()
     }
 
     #[inline(always)]
-    pub(crate) fn build(_: &BoxStyle, _: &Node, _: impl FnOnce() -> Boxes) -> Self {
+    pub(crate) fn build(_: &BoxStyle, _: &Node, _: impl FnOnce(Self) -> Boxes) -> Self {
       Self(())
     }
 
@@ -1325,4 +1394,5 @@ mod imp {
   }
 }
 
+pub use imp::LocalTimeKey;
 pub(crate) use imp::*;

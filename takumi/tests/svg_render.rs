@@ -324,6 +324,42 @@ fn animated_image_uses_the_frame_at_the_svg_time() {
   .expect("write golden");
 }
 
+#[cfg(feature = "timeline")]
+#[test]
+fn animated_image_in_timed_scenes_uses_local_clock_and_distinct_frames() {
+  let mut gif = b"GIF89a\x01\0\x01\0\x80\0\0\0\0\0\xff\xff\xff".to_vec();
+  // One black pixel for 100 ms, then a white one for 100 ms.
+  for pixel in [0x44, 0x4c] {
+    gif.extend_from_slice(b"\x21\xf9\x04\0\x0a\0\0\0\x2c\0\0\0\0\x01\0\x01\0\0\x02\x02");
+    gif.extend_from_slice(&[pixel, 1, 0]);
+  }
+  gif.push(0x3b);
+
+  let fonts = Fonts::default();
+  let image = ImageSource::from_bytes(&gif).expect("two valid frames");
+  let html = r#"<div style="display:flex;width:2px;height:1px">
+    <div data-start="0" data-duration="300ms" style="width:1px;height:1px"><img src="a.gif" style="width:1px;height:1px" /></div>
+    <div data-start="100ms" data-duration="300ms" style="width:1px;height:1px"><img src="a.gif" style="width:1px;height:1px" /></div>
+  </div>"#;
+  let root = Node::from_html(html, FromHtmlOptions::default()).expect("parse html");
+
+  // At document t=150ms, scene 1 is at local 150ms (white) and scene 2 is at local 50ms (black).
+  let svg = render(
+    SvgOptions::builder()
+      .node(root)
+      .images([("a.gif".into(), image)].into())
+      .viewport(Viewport::new((2, 1)))
+      .time_ms(150)
+      .fonts(&fonts)
+      .build(),
+  )
+  .expect("render svg");
+  let bitmap = rasterize_svg(svg, 2, 1);
+
+  assert_eq!(pixel(&bitmap, 0, 0), [255, 255, 255, 255]);
+  assert_eq!(pixel(&bitmap, 1, 0), [0, 0, 0, 255]);
+}
+
 #[test]
 fn an_image_of_raw_pixels_is_drawn() {
   let fonts = Fonts::default();

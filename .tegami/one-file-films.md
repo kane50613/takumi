@@ -2,6 +2,8 @@
 packages:
   takumi-core: minor
   takumi-raster: patch
+  takumi-svg: patch
+  takumi-pdf: patch
   takumi-cli: minor
   takumi: minor
   "@takumi-rs/core": minor
