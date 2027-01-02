@@ -315,6 +315,14 @@ pub(crate) fn parse_box_alignment<'i>(
       return Ok(BoxAlignmentMatch::Safe(index, overflow_position));
     }
 
+    if overflow_position.is_none()
+      && ident.eq_ignore_ascii_case("first")
+      && let Some(index) = keyword_index("baseline", plain)
+    {
+      input.expect_ident_matching("baseline")?;
+      return Ok(BoxAlignmentMatch::Plain(index));
+    }
+
     if let Some(index) = keyword_index(ident, plain) {
       if overflow_position.unwrap_or(false) {
         return Err(ValueError::unexpected_token(token, expect, valid_tokens));

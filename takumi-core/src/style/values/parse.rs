@@ -92,10 +92,11 @@ macro_rules! unexpected_token {
 pub(crate) use unexpected_token;
 
 /// `tokens` as an error message lists them: keywords quoted, `<syntax>` as is, the last joined
-/// with `or`.
+/// with `or`. Vendor-prefixed names parse, but the message leaves them out.
 pub(crate) fn merge_enum_values(tokens: &[&'static str]) -> String {
   let quoted: Vec<Cow<str>> = tokens
     .iter()
+    .filter(|token| !token.starts_with('-'))
     .map(|token| {
       if token.starts_with('<') {
         Cow::Borrowed(*token)

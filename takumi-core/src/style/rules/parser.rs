@@ -340,7 +340,9 @@ impl<'i> AtRuleParser<'i> for NestedStyleRuleParser<'_> {
         }))
       }
       AtRulePrelude::Unknown(at_rule) => Ok(StyleRuleBodyItem::Rules(
-        StyleSheetFragment::ignoring(*at_rule),
+        at_rule.map_or_else(StyleSheetFragment::default, |rule| {
+          StyleSheetFragment::ignoring(*rule)
+        }),
       )),
       _ => Err(()),
     }
@@ -454,7 +456,7 @@ pub(super) enum AtRulePrelude {
   StyleOwner(Option<u32>),
   /// An at-rule takumi does not implement, such as `@counter-style`, dropped
   /// without failing the sheet: <https://drafts.csswg.org/css-syntax-3/#consume-at-rule>.
-  Unknown(Box<IgnoredDeclaration>),
+  Unknown(Option<Box<IgnoredDeclaration>>),
 }
 
 impl NestingContext<'_> {
@@ -662,7 +664,9 @@ impl NestingContext<'_> {
       }
       AtRulePrelude::Unknown(at_rule) => {
         skip_block(input);
-        Ok(StyleSheetFragment::ignoring(*at_rule))
+        Ok(at_rule.map_or_else(StyleSheetFragment::default, |rule| {
+          StyleSheetFragment::ignoring(*rule)
+        }))
       }
       AtRulePrelude::Theme => {
         let selectors = SelectorList::parse(
@@ -820,13 +824,26 @@ pub(super) fn parse_at_rule_prelude<'i>(
         return Ok(AtRulePrelude::Page(selector));
       }
       let start = input.position();
+      if name.eq_ignore_ascii_case("charset")
+        && input
+          .try_parse(|input| {
+            let Token::QuotedString(_) = input.next()? else {
+              return Err(ParseError::unexpected_token());
+            };
+            input.expect_exhausted()?;
+            Ok::<_, ParseError<StyleSheetParseError>>(())
+          })
+          .is_ok()
+      {
+        return Ok(AtRulePrelude::Unknown(None));
+      }
       while input.next().is_ok() {}
-      Ok(AtRulePrelude::Unknown(Box::new(IgnoredDeclaration::new(
+      Ok(AtRulePrelude::Unknown(Some(Box::new(IgnoredDeclaration::new(
         format!("@{name}"),
         input.slice_from(start),
         IgnoredReason::UnknownAtRule,
         DeclarationOrigin::StyleSheet,
-      ))))
+      )))))
     },
   }
 }
@@ -912,7 +929,11 @@ impl<'i> AtRuleParser<'i> for NestingContext<'_> {
         preflight,
         ..StyleSheetFragment::default()
       }),
-      AtRulePrelude::Unknown(at_rule) => Ok(StyleSheetFragment::ignoring(*at_rule)),
+      AtRulePrelude::Unknown(at_rule) => {
+        Ok(at_rule.map_or_else(StyleSheetFragment::default, |rule| {
+          StyleSheetFragment::ignoring(*rule)
+        }))
+      }
       _ => Err(()),
     }
   }

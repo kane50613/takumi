@@ -64,7 +64,7 @@ test("warn about justifyContent with wrong type", async () => {
     }),
     "justifyContent",
     "integer `123`",
-    "a value of 'normal', 'stretch', 'space-between', 'space-around', 'space-evenly', 'start', 'end', 'flex-start', 'flex-end', 'flow-start', 'flow-end', 'center', 'safe' or 'unsafe'; also accepts 'initial', 'unset' or 'inherit'.",
+    "a value of 'normal', 'stretch', 'space-between', 'space-around', 'space-evenly', 'start', 'end', 'flex-start', 'flex-end', 'flow-start', 'flow-end', 'center', 'left', 'right', 'safe' or 'unsafe'; also accepts 'initial', 'unset' or 'inherit'.",
   );
 });
 
@@ -76,6 +76,6 @@ test("warn about justifyContent with invalid string value", async () => {
     "justifyContent",
     "star",
     "star",
-    "a value of 'normal', 'stretch', 'space-between', 'space-around', 'space-evenly', 'start', 'end', 'flex-start', 'flex-end', 'flow-start', 'flow-end', 'center', 'safe' or 'unsafe'; also accepts 'initial', 'unset' or 'inherit'.",
+    "a value of 'normal', 'stretch', 'space-between', 'space-around', 'space-evenly', 'start', 'end', 'flex-start', 'flex-end', 'flow-start', 'flow-end', 'center', 'left', 'right', 'safe' or 'unsafe'; also accepts 'initial', 'unset' or 'inherit'.",
   );
 });

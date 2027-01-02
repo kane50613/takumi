@@ -10,13 +10,13 @@ crate::style::impl_css_enum! {
   #[non_exhaustive]
   pub enum Size {
     /// `min-content`: the largest minimum content contribution.
-    MinContent => "min-content",
+    MinContent => "min-content" | "-webkit-min-content" | "-moz-min-content",
     /// `max-content`: the size that takes no soft wrap opportunity.
-    MaxContent => "max-content",
+    MaxContent => "max-content" | "-webkit-max-content" | "-moz-max-content",
     /// `fit-content`: `max(min-content, min(max-content, stretch))`.
-    FitContent => "fit-content",
+    FitContent => "fit-content" | "-webkit-fit-content" | "-moz-fit-content",
     /// `stretch`: the size the box takes when it fills the available space.
-    Stretch => "stretch",
+    Stretch => "stretch" | "-webkit-fill-available" | "-moz-available",
     ;
     /// A `<length-percentage>` or `auto`.
     Length(Length) => &["<length>"],
@@ -93,6 +93,19 @@ mod tests {
 
       assert_eq!(parsed, expected, "{css}");
       assert_eq!(parsed.to_css_string(), css);
+    }
+
+    for (css, expected) in [
+      ("-webkit-min-content", Size::MinContent),
+      ("-moz-min-content", Size::MinContent),
+      ("-webkit-max-content", Size::MaxContent),
+      ("-moz-max-content", Size::MaxContent),
+      ("-webkit-fit-content", Size::FitContent),
+      ("-moz-fit-content", Size::FitContent),
+      ("-webkit-fill-available", Size::Stretch),
+      ("-moz-available", Size::Stretch),
+    ] {
+      assert_eq!(Size::from_css_str(css), Ok(expected), "{css}");
     }
 
     // Chrome leaves `fit-content()` to grid tracks.

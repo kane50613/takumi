@@ -388,7 +388,11 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
     #[cfg(feature = "fragmentation")]
     let is_fragmented = self.frame.involved_in_block_fragmentation();
     let align_content = self.frame.style.align_content;
-    let justify_content = self.frame.style.justify_content;
+    let justify_content = self
+      .frame
+      .style
+      .justify_content
+      .resolve_physical(!self.is_column, self.frame.style.direction);
     let (main_start, cross_start) = if self.is_column {
       (
         self.border_padding.block_start,
@@ -643,7 +647,14 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
   ) -> Vec<BoxId> {
     let content_size = self.content_size();
     // Blink's `MainAxisStaticPositionEdge`.
-    let main_edge = match self.frame.style.justify_content.split_overflow().0 {
+    let main_edge = match self
+      .frame
+      .style
+      .justify_content
+      .resolve_physical(!self.is_column, self.frame.style.direction)
+      .split_overflow()
+      .0
+    {
       JustifyContent::Center | JustifyContent::SpaceAround | JustifyContent::SpaceEvenly => {
         Edge::Center
       }
