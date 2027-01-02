@@ -214,12 +214,6 @@ pub(crate) struct Sandbox {
 }
 
 impl Sandbox {
-  /// A sandbox reading under `roots` with the network closed.
-  #[cfg(test)]
-  pub(crate) fn new(roots: impl IntoIterator<Item = PathBuf>) -> io::Result<Self> {
-    Self::new_local(roots, false)
-  }
-
   /// A sandbox for a local HTML file or standard input.
   pub(crate) fn new_local(
     roots: impl IntoIterator<Item = PathBuf>,
@@ -259,11 +253,6 @@ impl Sandbox {
       url: url.clone(),
       reason,
     }
-  }
-
-  #[cfg(test)]
-  pub(crate) fn read(&self, url: &Url) -> Result<Vec<u8>, ResourceError> {
-    self.read_with_charset(url).map(|loaded| loaded.bytes)
   }
 
   pub(crate) fn read_with_charset(&self, url: &Url) -> Result<LoadedResource, ResourceError> {
@@ -572,6 +561,16 @@ pub(crate) fn directory_url(directory: &Path) -> io::Result<Url> {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  impl Sandbox {
+    fn new(roots: impl IntoIterator<Item = PathBuf>) -> io::Result<Self> {
+      Self::new_local(roots, false)
+    }
+
+    fn read(&self, url: &Url) -> Result<Vec<u8>, ResourceError> {
+      self.read_with_charset(url).map(|loaded| loaded.bytes)
+    }
+  }
 
   fn temp_dir(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("takumi-cli-{name}-{}", std::process::id()));
