@@ -29,7 +29,7 @@ Read the paint tree before you change the template. It lists every box, text run
 
 3. **Read what the render dropped.** `takumi paint` prints dropped declarations and at-rules under `ignored`, and `takumi-paint` exposes the same list in `tree.ignoredDeclarations`. An entry has the `property` and `value` as written, a `reason` of `unknown-property`, `invalid-value`, or `unknown-at-rule`, and an `origin` of `style-attribute`, `style-sheet`, or `style-object`. Done when you have checked each entry against the declarations the wrong node uses.
 
-4. **Check each declaration on that node.** Look up every property it sets in [reference.md](https://takumi.kane.tw/docs/reference.md). The same reference describes which declarations are skipped. "Where it differs from a browser" in [concepts.md](https://takumi.kane.tw/docs/concepts.md) covers pseudo-classes and `@media`. Done when every declaration on the node is supported with the value it uses, or you have found the one that is not.
+4. **Check each declaration on that node.** Look up every property it sets in [reference/css-properties.md](https://takumi.kane.tw/docs/reference/css-properties.md). The same reference describes which declarations are skipped. "Where it differs from a browser" in [concepts.md](https://takumi.kane.tw/docs/concepts.md) covers pseudo-classes and `@media`. Done when every declaration on the node is supported with the value it uses, or you have found the one that is not.
 
 5. **Compare with Chromium.** Open the same markup in Chromium at the same viewport. Done when the difference falls in one of these cases:
    - Chromium draws the same thing, so the template is wrong. Fix the template.
