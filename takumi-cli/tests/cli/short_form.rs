@@ -462,3 +462,65 @@ fn writes_one_line_summary_to_stderr_and_respects_quiet_and_stdout() {
     "{paint_err}"
   );
 }
+
+#[test]
+fn svg_input_scales_cleanly_with_width_and_keeps_natural_size() {
+  let dir = TempDir::new("svg-scaling");
+  let cases = [
+    (
+      "vb.svg",
+      r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 80"><rect width="120" height="80" fill="#ff0000"/></svg>"##,
+    ),
+    (
+      "wh.svg",
+      r##"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80"><rect width="120" height="80" fill="#00ff00"/></svg>"##,
+    ),
+    (
+      "wh_vb.svg",
+      r##"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80" viewBox="0 0 120 80"><rect width="120" height="80" fill="#0000ff"/></svg>"##,
+    ),
+    (
+      "pct.svg",
+      r##"<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%" viewBox="0 0 120 80"><rect width="120" height="80" fill="#ff00ff"/></svg>"##,
+    ),
+  ];
+
+  for (name, markup) in cases {
+    fs::write(dir.join(name), markup).unwrap();
+
+    let natural_out = format!("{name}.natural.png");
+    let natural = dir.takumi(&[name, "-o", &natural_out]);
+    assert!(
+      natural.status.success(),
+      "{name} natural: {}",
+      String::from_utf8_lossy(&natural.stderr)
+    );
+    let natural_png = fs::read(dir.join(&natural_out)).unwrap();
+    assert_eq!(
+      natural_png[16..24],
+      [0, 0, 0, 120, 0, 0, 0, 80],
+      "{name} natural"
+    );
+
+    let scaled_out = format!("{name}.scaled.png");
+    let scaled = dir.takumi(&[name, "-o", &scaled_out, "--width", "240"]);
+    assert!(
+      scaled.status.success(),
+      "{name} scaled: {}",
+      String::from_utf8_lossy(&scaled.stderr)
+    );
+    let scaled_png = fs::read(dir.join(&scaled_out)).unwrap();
+    assert_eq!(
+      scaled_png[16..24],
+      [0, 0, 0, 240, 0, 0, 0, 160],
+      "{name} scaled"
+    );
+    // A solid-color 240x160 PNG compresses tightly; an unscaled corner rect with blank margins
+    // produces a much larger IDAT payload (tested explicitly on wh.svg too).
+    assert!(
+      scaled_png.len() < 200,
+      "{name} scaled PNG ({} B) appears to contain unscaled blank space",
+      scaled_png.len()
+    );
+  }
+}

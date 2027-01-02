@@ -129,12 +129,10 @@ impl InputArgs {
 
       (html, location, directory, is_svg)
     };
-    let svg_width = is_svg.then(|| svg_intrinsic_width(&html)).flatten();
-    let html = if is_svg {
-      let svg = html.trim_start_matches('\u{FEFF}');
-      format!("<style>html,body{{margin:0;padding:0}}svg{{display:block}}</style>{svg}")
+    let (html, svg_width) = if is_svg {
+      prepare_svg_document(html)
     } else {
-      html
+      (html, None)
     };
     let roots = self.options.root.clone().or(default_root).into_iter();
     let sandbox = Sandbox::new_local(
@@ -279,24 +277,88 @@ fn decode_http_html(
   Ok(text.into_owned())
 }
 
-fn svg_intrinsic_width(svg: &str) -> Option<u32> {
-  let start = svg.find("<svg")?;
-  let tag = &svg[start..svg[start..].find('>')? + start];
-  if let Some(raw) = svg_attr(tag, "width") {
-    let num = raw.trim().trim_end_matches("px");
-    if let Ok(width) = num.parse::<f64>()
-      && width >= 1.0
-    {
-      return Some(width.round() as u32);
-    }
+fn prepare_svg_document(mut svg: String) -> (String, Option<u32>) {
+  let bom_len = svg.len() - svg.trim_start_matches('\u{FEFF}').len();
+  if bom_len > 0 {
+    svg.drain(..bom_len);
   }
-  let width: f64 = svg_attr(tag, "viewBox")?
-    .split(|c: char| c.is_ascii_whitespace() || c == ',')
-    .filter(|s| !s.is_empty())
-    .nth(2)?
-    .parse()
-    .ok()?;
-  (width >= 1.0).then_some(width.round() as u32)
+  let Some((tag_start, tag_end)) = find_svg_open_tag(&svg) else {
+    return (
+      format!(
+        "<style>html,body{{margin:0;padding:0}}body>svg{{display:block;width:100%;height:auto}}</style>{svg}"
+      ),
+      None,
+    );
+  };
+  let tag = &svg[tag_start..tag_end];
+  let width_attr = svg_attr(tag, "width").and_then(parse_svg_px);
+  let height_attr = svg_attr(tag, "height").and_then(parse_svg_px);
+  let viewbox_attr = svg_attr(tag, "viewBox").or_else(|| svg_attr(tag, "viewbox"));
+  let viewbox_width = viewbox_attr.and_then(|vb| {
+    vb.split(|c: char| c.is_ascii_whitespace() || c == ',')
+      .filter(|s| !s.is_empty())
+      .nth(2)?
+      .parse::<f64>()
+      .ok()
+      .filter(|&w| w >= 1.0)
+  });
+
+  let intrinsic_width = width_attr.or(viewbox_width).map(|w| w.round() as u32);
+
+  if viewbox_attr.is_none()
+    && let (Some(w), Some(h)) = (width_attr, height_attr)
+  {
+    let insert_at = if svg[..tag_end].ends_with('/') {
+      tag_end - 1
+    } else {
+      tag_end
+    };
+    svg.insert_str(insert_at, &format!(" viewBox=\"0 0 {w} {h}\""));
+  }
+
+  let html = format!(
+    "<style>html,body{{margin:0;padding:0}}body>svg{{display:block;width:100%;height:auto}}</style>{svg}"
+  );
+  (html, intrinsic_width)
+}
+
+fn find_svg_open_tag(svg: &str) -> Option<(usize, usize)> {
+  let bytes = svg.as_bytes();
+  let mut i = 0;
+  while i + 4 <= bytes.len() {
+    if bytes[i..].starts_with(b"<!--") {
+      i = svg[i + 4..].find("-->").map(|n| i + 4 + n + 3)?;
+      continue;
+    }
+    if bytes[i] == b'<'
+      && bytes[i + 1..i + 4].eq_ignore_ascii_case(b"svg")
+      && bytes
+        .get(i + 4)
+        .is_some_and(|b| b.is_ascii_whitespace() || matches!(*b, b'>' | b'/'))
+    {
+      let mut quote = None;
+      for (offset, &byte) in bytes[i..].iter().enumerate() {
+        match (quote, byte) {
+          (None, b'>') => return Some((i, i + offset)),
+          (None, b'"' | b'\'') => quote = Some(byte),
+          (Some(open), _) if open == byte => quote = None,
+          _ => {}
+        }
+      }
+      return None;
+    }
+    i += 1;
+  }
+  None
+}
+
+fn parse_svg_px(raw: &str) -> Option<f64> {
+  let trimmed = raw.trim();
+  let num = trimmed.strip_suffix("px").unwrap_or(trimmed).trim();
+  num
+    .parse::<f64>()
+    .ok()
+    .filter(|&v| v.is_finite() && v >= 1.0)
 }
 
 pub(crate) fn svg_attr<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
@@ -464,5 +526,22 @@ impl OutputArgs {
 
     stdout.write_all(bytes)?;
     Ok(())
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::prepare_svg_document;
+
+  #[test]
+  fn a_quoted_bracket_does_not_end_the_svg_tag() {
+    let svg = r#"<svg width="120" height="80" aria-label="a > b" fill="red"></svg>"#;
+    let (html, width) = prepare_svg_document(svg.to_owned());
+
+    assert_eq!(width, Some(120));
+    assert!(
+      html.contains(r#"aria-label="a > b" fill="red" viewBox="0 0 120 80"></svg>"#),
+      "{html}"
+    );
   }
 }
