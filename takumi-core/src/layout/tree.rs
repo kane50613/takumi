@@ -486,6 +486,7 @@ impl<'r> LayoutTree<'r> {
     }
     let fragments = &mut self.results.node_mut(node).fragments;
 
+    #[cfg(feature = "fragmentation")]
     if fragment_index < fragments.len() {
       fragments[fragment_index] = fragment;
     } else {
@@ -495,11 +496,12 @@ impl<'r> LayoutTree<'r> {
         "a fragment follows the one before it"
       );
       fragments.push(fragment);
-      #[cfg(feature = "fragmentation")]
       if fragment_index == 0 && self.layout_box(node).is_out_of_flow() {
         self.pending.placed(node);
       }
     }
+    #[cfg(not(feature = "fragmentation"))]
+    fragments.set(fragment_index, fragment);
     #[cfg(feature = "fragmentation")]
     self.link_child(node, container);
   }

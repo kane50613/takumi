@@ -99,6 +99,7 @@ pub struct LayoutResults {
   pub(in crate::layout) nodes: Vec<LayoutResultNode>,
   /// The boxes each fragment of a box positioned as their containing block, repeating when it was
   /// laid out again.
+  #[cfg(feature = "fragmentation")]
   pub(in crate::layout) hoisted_children: FxHashMap<(BoxId, usize), Vec<BoxId>>,
   /// By box, the containing blocks other than it that positioned its children.
   #[cfg(feature = "fragmentation")]
@@ -150,8 +151,10 @@ impl LayoutResults {
   pub fn compute(boxes: &Boxes, available_space: Size<AvailableSpace>) -> Self {
     let mut results = Self::lay_out(boxes, available_space, false);
 
-    if let Some(root) = results.nodes.first_mut() {
-      root.fragments[0].layout.location = Point::new(0.0, 0.0);
+    if let Some(root) = results.nodes.first_mut()
+      && let Some(first) = root.fragments.first_mut()
+    {
+      first.layout.location = Point::new(0.0, 0.0);
     }
     results
   }
@@ -161,8 +164,10 @@ impl LayoutResults {
   pub fn compute_document(boxes: &Boxes, available_space: Size<AvailableSpace>) -> Self {
     let mut results = Self::lay_out(boxes, available_space, true);
 
-    if let Some(root) = results.nodes.first_mut() {
-      root.fragments[0].layout.location = Point::new(0.0, 0.0);
+    if let Some(root) = results.nodes.first_mut()
+      && let Some(first) = root.fragments.first_mut()
+    {
+      first.layout.location = Point::new(0.0, 0.0);
     }
     results
   }
@@ -233,7 +238,12 @@ impl LayoutResults {
     #[cfg(feature = "fragmentation")]
     return Ok(BoxFragment::stitched(fragments, fragment_index));
     #[cfg(not(feature = "fragmentation"))]
-    return Ok(StitchedFragment::unbroken(fragments[fragment_index].layout));
+    return Ok(StitchedFragment::unbroken(
+      fragments
+        .get(fragment_index)
+        .ok_or(Error::InvalidLayoutNode(usize::from(node_id) as u64))?
+        .layout,
+    ));
   }
 
   /// `grid`, the table grid of `node_id`'s fragment `fragment_index`, placed in the grids of all
@@ -252,55 +262,69 @@ impl LayoutResults {
       return Err(Error::InvalidLayoutNode(usize::from(node_id) as u64));
     }
 
-    let mut stitched_block_size = 0.0;
-    let mut united: Option<(f32, f32, f32)> = None;
-    let mut own_top = 0.0;
-
-    for (index, fragment) in fragments.iter().enumerate() {
-      let width = fragment.layout.size.width;
-
-      if let Some(table) = self.table_fragment(node_id, index) {
-        let (offset, size) = table.grid_rect;
-        let top = stitched_block_size + offset;
-
-        united = Some(match united {
-          Some((united_top, bottom, united_width)) => (
-            united_top.min(top),
-            bottom.max(top + size),
-            united_width.max(width),
-          ),
-          None => (top, top + size, width),
-        });
-        if index == fragment_index {
-          own_top = top;
-        }
-      }
-      stitched_block_size += fragment.layout.size.height;
+    #[cfg(not(feature = "fragmentation"))]
+    {
+      Ok(StitchedFragment::unbroken(grid))
     }
 
-    let (top, bottom, width) = united.unwrap_or((0.0, grid.size.height, grid.size.width));
+    #[cfg(feature = "fragmentation")]
+    {
+      let mut stitched_block_size = 0.0;
+      let mut united: Option<(f32, f32, f32)> = None;
+      let mut own_top = 0.0;
 
-    Ok(StitchedFragment {
-      layout: grid,
-      stitched: ComputedLayout {
-        size: Size {
-          width,
-          height: bottom - top,
+      for (index, fragment) in fragments.iter().enumerate() {
+        let width = fragment.layout.size.width;
+
+        if let Some(table) = self.table_fragment(node_id, index) {
+          let (offset, size) = table.grid_rect;
+          let top = stitched_block_size + offset;
+
+          united = Some(match united {
+            Some((united_top, bottom, united_width)) => (
+              united_top.min(top),
+              bottom.max(top + size),
+              united_width.max(width),
+            ),
+            None => (top, top + size, width),
+          });
+          if index == fragment_index {
+            own_top = top;
+          }
+        }
+        stitched_block_size += fragment.layout.size.height;
+      }
+
+      let (top, bottom, width) = united.unwrap_or((0.0, grid.size.height, grid.size.width));
+
+      Ok(StitchedFragment {
+        layout: grid,
+        stitched: ComputedLayout {
+          size: Size {
+            width,
+            height: bottom - top,
+          },
+          ..grid
         },
-        ..grid
-      },
-      block_offset: own_top - top,
-      has_multiple_fragments: fragments.len() > 1,
-    })
+        block_offset: own_top - top,
+        has_multiple_fragments: fragments.len() > 1,
+      })
+    }
   }
 
   /// Whether the fragment repeats an earlier one, as a table header does on each page.
   pub fn is_repeated_fragment(&self, node_id: BoxId, fragment_index: usize) -> bool {
-    self
+    #[cfg(feature = "fragmentation")]
+    return self
       .node(node_id)
       .fragments
       .get(fragment_index)
-      .is_some_and(|fragment| fragment.is_repeated)
+      .is_some_and(|fragment| fragment.is_repeated);
+    #[cfg(not(feature = "fragmentation"))]
+    {
+      let _ = (node_id, fragment_index);
+      false
+    }
   }
 
   /// Each fragment of `node_id` the layout has placed, with the container fragment holding it.
@@ -493,7 +517,47 @@ impl LayoutResults {
 }
 
 /// A box's fragments, one unless it fragmented.
+#[cfg(feature = "fragmentation")]
 pub(crate) type Fragments = SmallVec<[BoxFragment; 1]>;
+
+/// A box's single fragment when pagination is compiled out.
+#[cfg(not(feature = "fragmentation"))]
+#[derive(Default)]
+pub(crate) struct Fragments(Option<BoxFragment>);
+
+#[cfg(not(feature = "fragmentation"))]
+impl Fragments {
+  #[inline(always)]
+  pub(crate) fn is_empty(&self) -> bool {
+    self.0.is_none()
+  }
+
+  #[inline(always)]
+  pub(crate) fn len(&self) -> usize {
+    usize::from(self.0.is_some())
+  }
+
+  #[inline(always)]
+  pub(crate) fn first(&self) -> Option<&BoxFragment> {
+    self.0.as_ref()
+  }
+
+  #[inline(always)]
+  pub(crate) fn first_mut(&mut self) -> Option<&mut BoxFragment> {
+    self.0.as_mut()
+  }
+
+  #[inline(always)]
+  pub(crate) fn get(&self, index: usize) -> Option<&BoxFragment> {
+    (index == 0).then_some(self.0.as_ref()).flatten()
+  }
+
+  #[inline(always)]
+  pub(crate) fn set(&mut self, index: usize, fragment: BoxFragment) {
+    debug_assert_eq!(index, 0);
+    self.0 = Some(fragment);
+  }
+}
 
 /// Blink's `PhysicalBoxFragment` as takumi keeps it: where its parent placed one fragment of a box.
 #[derive(Default)]
@@ -513,6 +577,7 @@ pub(crate) struct BoxFragment {
   #[cfg(feature = "fragmentation")]
   pub(crate) break_token: Option<FragmentBreak>,
   /// Whether the fragment repeats an earlier one, as a table header does on each page.
+  #[cfg(feature = "fragmentation")]
   pub(crate) is_repeated: bool,
 }
 
@@ -541,10 +606,13 @@ impl From<&BlockBreakToken> for FragmentBreak {
 pub struct StitchedFragment {
   pub(crate) layout: ComputedLayout,
   /// The first fragment's layout, grown to the stitched block size and the box's block-end edge.
+  #[cfg(feature = "fragmentation")]
   pub(crate) stitched: ComputedLayout,
+  #[cfg(feature = "fragmentation")]
   pub(crate) block_offset: f32,
   /// Blink's `!IsOnlyForNode`: whether its box has other fragments, a repeated table header's
   /// copies among them.
+  #[cfg(feature = "fragmentation")]
   pub(crate) has_multiple_fragments: bool,
 }
 
@@ -554,12 +622,39 @@ impl StitchedFragment {
     self.layout
   }
 
+  #[inline(always)]
+  pub(crate) fn stitched(&self) -> ComputedLayout {
+    #[cfg(feature = "fragmentation")]
+    return self.stitched;
+    #[cfg(not(feature = "fragmentation"))]
+    return self.layout;
+  }
+
+  #[inline(always)]
+  pub(crate) fn block_offset(&self) -> f32 {
+    #[cfg(feature = "fragmentation")]
+    return self.block_offset;
+    #[cfg(not(feature = "fragmentation"))]
+    return 0.0;
+  }
+
+  #[inline(always)]
+  pub(crate) fn has_multiple_fragments(&self) -> bool {
+    #[cfg(feature = "fragmentation")]
+    return self.has_multiple_fragments;
+    #[cfg(not(feature = "fragmentation"))]
+    return false;
+  }
+
   /// A fragment of a box no page broke.
   pub(crate) fn unbroken(layout: ComputedLayout) -> Self {
     Self {
       layout,
+      #[cfg(feature = "fragmentation")]
       stitched: layout,
+      #[cfg(feature = "fragmentation")]
       block_offset: 0.0,
+      #[cfg(feature = "fragmentation")]
       has_multiple_fragments: false,
     }
   }
