@@ -172,6 +172,23 @@ struct Root {
 }
 
 impl Root {
+  fn open(root: &Path) -> io::Result<Self> {
+    let with_path =
+      |error: io::Error| io::Error::new(error.kind(), format!("{}: {error}", root.display()));
+    let path = absolute_path(root).map_err(with_path)?;
+    let dir = Dir::open_ambient_dir(&path, ambient_authority()).map_err(with_path)?;
+    let resolved = fs::canonicalize(&path)
+      .ok()
+      .and_then(|resolved| lexical(&resolved))
+      .filter(|resolved| *resolved != path);
+
+    Ok(Self {
+      path,
+      resolved,
+      dir,
+    })
+  }
+
   /// The path of `file` inside the directory, under either name of the directory.
   fn relative(&self, file: &Path) -> Option<PathBuf> {
     file
@@ -205,22 +222,7 @@ impl Sandbox {
   ) -> io::Result<Self> {
     let roots = roots
       .into_iter()
-      .map(|root| {
-        let with_path =
-          |error: io::Error| io::Error::new(error.kind(), format!("{}: {error}", root.display()));
-        let path = absolute_path(&root).map_err(with_path)?;
-        let dir = Dir::open_ambient_dir(&path, ambient_authority()).map_err(with_path)?;
-        let resolved = fs::canonicalize(&path)
-          .ok()
-          .and_then(|resolved| lexical(&resolved))
-          .filter(|resolved| *resolved != path);
-
-        Ok(Root {
-          path,
-          resolved,
-          dir,
-        })
-      })
+      .map(|root| Root::open(&root))
       .collect::<io::Result<_>>()?;
 
     let policy = if allow_net {

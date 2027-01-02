@@ -137,7 +137,14 @@ impl Files {
       Media::Screen(_) => (None, [None, None]),
       Media::Print { css, bands } => (css.take(), std::mem::take(bands)),
     };
-    let (document, bands) = Document::load(&loaded.html, loaded.location, css, paths, &mut loader)?;
+    let (document, bands) = Document::load(
+      &loaded.html,
+      loaded.location,
+      css,
+      paths,
+      &loaded.extra_css,
+      &mut loader,
+    )?;
     let report = loader.into_report();
 
     for url in &report.loaded {
@@ -213,7 +220,7 @@ impl Files {
     log::info!(target: "takumi::render", "rendered {} bytes", rendered.bytes.len());
     Logger::deny_warnings(deny_warnings)?;
     output.write(&rendered.bytes, is_text, default_stdout)?;
-    if let Some(path) = output.file_path(default_stdout) {
+    if let Some(path) = output.file_path() {
       report_written(
         &path.display().to_string(),
         rendered.detail.as_deref(),
