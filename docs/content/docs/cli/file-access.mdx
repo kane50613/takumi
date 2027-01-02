@@ -18,7 +18,7 @@ Relative URLs resolve against the file that writes them, or its `<base href>`. F
 
 A path starting with `/` resolves against the filesystem root, not the HTML directory, even with `<base href>`. Write a relative path such as `./photo.png` instead.
 
-Files you name on the command line are always read, including `--font`, `--header`, and `--footer`. Files they link to still need access.
+Files you name on the command line are always read, including `--font`, `--css`, `--header`, and `--footer`. Files they link to—including `@import` sheets, fonts, and images beside a `--css` file—still need access with `--allow-read <dir>`.
 
 <Callout type="warn">
   An allowed file can end up in the output. Don't allow a directory with secrets for untrusted HTML.
