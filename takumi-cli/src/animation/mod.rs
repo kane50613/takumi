@@ -1,7 +1,8 @@
-//! Animation rendering for built-in formats (GIF, APNG, WebP) and `ffmpeg`-backed video
-//! (MP4, WebM, MOV).
+//! Animation rendering for built-in formats (GIF, APNG, WebP), `ffmpeg`-backed video
+//! (MP4, WebM, MOV), and labeled contact sheets (`--sheet`).
 
 pub(crate) mod ffmpeg;
+pub(crate) mod sheet;
 pub(crate) mod timeline;
 
 use std::{
@@ -12,8 +13,8 @@ use std::{
 
 use takumi::{
   prelude::{
-    AnimatedGifOptions, AnimatedPngOptions, AnimatedWebpOptions, AnimationFormat, SequentialScene,
-    Viewport,
+    AnimatedGifOptions, AnimatedPngOptions, AnimatedWebpOptions, AnimationFormat, Bitmap,
+    SequentialScene, Viewport,
   },
   unstable::raster::write_animation,
 };
@@ -21,6 +22,7 @@ use takumi::{
 use crate::{
   animation::{
     ffmpeg::{VideoFormat, encode_video},
+    sheet::{MAX_SHEET_COUNT, MIN_SHEET_COUNT, render_contact_sheet},
     timeline::{AnimationJob, TimelineWindow, inspect_timeline},
   },
   input::{OutputArgs, StagedOutput, UsageError},
@@ -31,7 +33,22 @@ use crate::{
 /// Default frame rate for animated images and video.
 pub(crate) const DEFAULT_FPS: u32 = 30;
 
-/// Animation options shared across animated formats.
+/// Parses the optional frame count for `--sheet`.
+pub(crate) fn parse_sheet_count(value: &str) -> Result<u32, String> {
+  let count: u32 = value.parse().map_err(|_| {
+    format!(
+      "`{value}` is not a contact sheet frame count. Use a whole number between {MIN_SHEET_COUNT} and {MAX_SHEET_COUNT}."
+    )
+  })?;
+  if !(MIN_SHEET_COUNT..=MAX_SHEET_COUNT).contains(&count) {
+    return Err(format!(
+      "`--sheet {count}` is out of range. Use between {MIN_SHEET_COUNT} and {MAX_SHEET_COUNT} frames."
+    ));
+  }
+  Ok(count)
+}
+
+/// Animation options shared across animated formats, video, and contact sheets.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct AnimationOptions {
   pub(crate) fps: Option<u32>,
@@ -243,6 +260,32 @@ pub(crate) fn render_animation_output(
     report_written(&path.display().to_string(), Some(&detail), written_bytes);
   }
   Ok(())
+}
+
+/// Renders a labeled contact sheet bitmap of `count` frames from `loaded`.
+pub(crate) fn render_sheet_bitmap(
+  loaded: Loaded,
+  viewport: Viewport,
+  options: AnimationOptions,
+  count: u32,
+) -> Result<Bitmap, Box<dyn Error>> {
+  let summary = inspect_timeline(&loaded.document, viewport, &loaded.fonts, &loaded.images);
+  let window = TimelineWindow::resolve(
+    options.resolved_from_ms(),
+    options.to_ms,
+    options.duration_ms,
+    options.resolved_fps(),
+    &summary,
+  )?;
+  let job = AnimationJob {
+    document: &loaded.document,
+    viewport,
+    fonts: &loaded.fonts,
+    images: &loaded.images,
+    window,
+    summary,
+  };
+  render_contact_sheet(&job, count)
 }
 
 struct CountingWriter<W> {

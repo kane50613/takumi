@@ -21,7 +21,7 @@ use url::Url;
 use crate::sandbox::{Sandbox, absolute_path, directory_url};
 
 /// The font text falls back to when the document loads none of its own.
-const DEFAULT_FONT: &[u8] = include_bytes!("../assets/Geist[wght].woff2");
+pub(crate) const DEFAULT_FONT: &[u8] = include_bytes!("../assets/Geist[wght].woff2");
 
 #[derive(clap::Args)]
 pub(crate) struct InputOptions {
