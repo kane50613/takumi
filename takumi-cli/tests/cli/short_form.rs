@@ -1,0 +1,234 @@
+//! Tests the unified root CLI (`takumi <input> -o <output>`), flag ownership, mistakes, and
+//! `.svg` input handling.
+
+use std::{
+  fs,
+  io::Write,
+  process::{Command, Stdio},
+};
+
+use crate::common::TempDir;
+
+#[test]
+fn renders_png_pdf_and_svg_at_the_root() {
+  let dir = TempDir::new("root-formats");
+  fs::write(dir.join("page.html"), "<p>Hello</p>").unwrap();
+
+  for (ext, magic) in [
+    ("png", b"\x89PNG" as &[u8]),
+    ("pdf", b"%PDF"),
+    ("svg", b"<svg"),
+  ] {
+    let out = format!("out.{ext}");
+    let output = dir.takumi(&["page.html", "-o", &out]);
+    assert!(
+      output.status.success(),
+      "{ext}: {}",
+      String::from_utf8_lossy(&output.stderr)
+    );
+    let bytes = fs::read(dir.join(&out)).unwrap();
+    assert!(bytes.starts_with(magic), "{ext} did not start with magic");
+  }
+}
+
+#[test]
+fn accepts_flags_before_or_after_the_input() {
+  let dir = TempDir::new("root-flag-order");
+  fs::write(dir.join("page.html"), "<div style='height:40px'>Hi</div>").unwrap();
+
+  for args in [
+    &["--width", "320", "page.html", "-o", "a.png"][..],
+    &["-o", "b.png", "page.html", "--width", "320"][..],
+  ] {
+    let output = dir.takumi(args);
+    assert!(
+      output.status.success(),
+      "{args:?}: {}",
+      String::from_utf8_lossy(&output.stderr)
+    );
+  }
+}
+
+#[test]
+fn stdin_renders_pdf_with_format_flag() {
+  let mut child = Command::new(env!("CARGO_BIN_EXE_takumi"))
+    .args(["-", "-o", "-", "--format", "pdf"])
+    .stdin(Stdio::piped())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped())
+    .spawn()
+    .expect("runs takumi");
+
+  child
+    .stdin
+    .take()
+    .unwrap()
+    .write_all(b"<p>From stdin</p>")
+    .unwrap();
+  let output = child.wait_with_output().unwrap();
+  assert!(
+    output.status.success(),
+    "{}",
+    String::from_utf8_lossy(&output.stderr)
+  );
+  assert!(output.stdout.starts_with(b"%PDF"));
+}
+
+#[test]
+fn rejects_flags_for_another_format() {
+  let cases = [
+    (
+      &["page.html", "-o", "out.png", "--margin", "2cm"][..],
+      "belongs to PDF output",
+    ),
+    (
+      &["page.html", "-o", "out.pdf", "--width", "800"][..],
+      "belongs to image output",
+    ),
+    (
+      &["page.html", "-o", "out.svg", "--dpr", "2"][..],
+      "applies to raster images",
+    ),
+    (
+      &["page.html", "-o", "out.svg", "--selector", ".card"][..],
+      "applies to raster images",
+    ),
+  ];
+
+  for (args, expected) in cases {
+    let output = Command::new(env!("CARGO_BIN_EXE_takumi"))
+      .args(args)
+      .output()
+      .expect("runs takumi");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(2), "{args:?}: {stderr}");
+    assert!(stderr.contains(expected), "{args:?}: {stderr}");
+  }
+}
+
+#[test]
+fn removed_image_and_pdf_commands_fail_with_one_line() {
+  for (args, expected) in [
+    (
+      &["image", "a.html", "-o", "a.png"][..],
+      "error: `takumi image` was removed. Run `takumi a.html -o a.png`.",
+    ),
+    (
+      &["pdf", "a.html", "-o", "a.pdf", "--margin", "2cm"][..],
+      "error: `takumi pdf` was removed. Run `takumi a.html -o a.pdf --margin 2cm`.",
+    ),
+  ] {
+    let output = Command::new(env!("CARGO_BIN_EXE_takumi"))
+      .args(args)
+      .output()
+      .expect("runs takumi");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(2), "{stderr}");
+    assert_eq!(stderr.trim(), expected);
+    assert_eq!(stderr.lines().count(), 1, "{stderr}");
+  }
+}
+
+#[test]
+fn common_flag_mistakes_name_the_right_flag() {
+  for (wrong, right) in [
+    ("--landscape", "--page \"A4 landscape\""),
+    ("--scale", "--dpr"),
+    ("--page-size", "--page"),
+    ("--size", "--page"),
+  ] {
+    let output = Command::new(env!("CARGO_BIN_EXE_takumi"))
+      .args(["page.html", "-o", "page.pdf", wrong])
+      .output()
+      .expect("runs takumi");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(2), "{wrong}: {stderr}");
+    assert!(stderr.contains(right), "{wrong}: {stderr}");
+  }
+}
+
+#[test]
+fn rejects_known_non_html_input_extensions() {
+  let dir = TempDir::new("non-html");
+  for name in ["card.tsx", "notes.md", "photo.png"] {
+    fs::write(dir.join(name), "export default function Card() {}").unwrap();
+    let output = dir.takumi(&[name, "-o", "out.png"]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(2), "{name}: {stderr}");
+    assert!(stderr.contains(".html"), "{name}: {stderr}");
+    if name == "card.tsx" {
+      assert!(stderr.contains("takumi-js"), "{stderr}");
+    }
+  }
+}
+
+#[test]
+fn bare_unknown_word_lists_commands_and_suggests_dot_slash() {
+  let output = Command::new(env!("CARGO_BIN_EXE_takumi"))
+    .args(["bogus", "-o", "out.png"])
+    .output()
+    .expect("runs takumi");
+  let stderr = String::from_utf8_lossy(&output.stderr);
+  assert_eq!(output.status.code(), Some(2), "{stderr}");
+  assert!(stderr.contains("paint, upgrade, completions"), "{stderr}");
+  assert!(stderr.contains("./bogus"), "{stderr}");
+}
+
+#[test]
+fn paint_writes_to_stdout_without_dash_o() {
+  let dir = TempDir::new("paint-stdout");
+  fs::write(dir.join("page.html"), "<p>Hi</p>").unwrap();
+
+  let output = dir.takumi(&["paint", "page.html"]);
+  let stdout = String::from_utf8_lossy(&output.stdout);
+  assert!(
+    output.status.success(),
+    "{}",
+    String::from_utf8_lossy(&output.stderr)
+  );
+  assert!(stdout.contains("canvas "), "{stdout}");
+  assert!(stdout.contains("\"Hi\""), "{stdout}");
+}
+
+#[test]
+fn svg_input_renders_at_its_own_size_without_body_margin() {
+  let dir = TempDir::new("svg-input");
+  fs::write(
+    dir.join("icon.svg"),
+    r##"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80"><rect width="120" height="80" fill="#2563eb"/></svg>"##,
+  )
+  .unwrap();
+
+  let output = dir.takumi(&["icon.svg", "-o", "icon.png"]);
+  assert!(
+    output.status.success(),
+    "{}",
+    String::from_utf8_lossy(&output.stderr)
+  );
+
+  let png = fs::read(dir.join("icon.png")).unwrap();
+  // PNG IHDR width/height are big-endian u32 at bytes 16..24.
+  let width = u32::from_be_bytes(png[16..20].try_into().unwrap());
+  let height = u32::from_be_bytes(png[20..24].try_into().unwrap());
+  assert_eq!((width, height), (120, 80));
+}
+
+#[test]
+fn short_and_long_help_are_identical() {
+  let short = Command::new(env!("CARGO_BIN_EXE_takumi"))
+    .arg("-h")
+    .output()
+    .expect("runs takumi -h");
+  let long = Command::new(env!("CARGO_BIN_EXE_takumi"))
+    .arg("--help")
+    .output()
+    .expect("runs takumi --help");
+
+  assert!(short.status.success());
+  assert!(long.status.success());
+  assert_eq!(short.stdout, long.stdout);
+  let text = String::from_utf8_lossy(&short.stdout);
+  assert!(text.contains("Pictures"), "{text}");
+  assert!(text.contains("PDF"), "{text}");
+  assert!(text.contains("Fonts and files"), "{text}");
+}

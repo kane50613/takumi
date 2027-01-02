@@ -17,27 +17,29 @@ use crate::sandbox::{Sandbox, absolute_path, directory_url};
 /// The font text falls back to when the document loads none of its own.
 const DEFAULT_FONT: &[u8] = include_bytes!("../assets/Geist[wght].woff2");
 
+#[derive(clap::Args)]
+pub(crate) struct InputOptions {
+  /// A font file to register. Repeat it for more fonts.
+  #[arg(long = "font", value_name = "FILE")]
+  pub(crate) fonts: Vec<PathBuf>,
+
+  /// The directory the document may read files from.
+  #[arg(long, value_name = "DIR", value_hint = ValueHint::DirPath)]
+  pub(crate) root: Option<PathBuf>,
+
+  /// Another directory the document may read files from. Repeat it for more.
+  #[arg(long = "allow-read", value_name = "DIR", value_hint = ValueHint::DirPath)]
+  pub(crate) allow_read: Vec<PathBuf>,
+}
+
 /// The input document, the fonts the command line names, and the directories it may read.
 #[derive(clap::Args)]
 pub(crate) struct InputArgs {
   /// The HTML file to render, or `-` to read it from standard input.
   input: PathBuf,
 
-  /// A font file to register, such as a `.ttf`, `.ttc`, or `.woff2`, which CSS names by the
-  /// family name inside the file. Fonts installed on the system are not read. Without this
-  /// flag or an `@font-face` rule, text draws in the built-in Geist, which covers Latin. Repeat
-  /// it for more fonts.
-  #[arg(long = "font", value_name = "FILE")]
-  fonts: Vec<PathBuf>,
-
-  /// The directory the document may read files from. Defaults to the input file's directory,
-  /// and to none when the input is standard input.
-  #[arg(long, value_name = "DIR", value_hint = ValueHint::DirPath)]
-  root: Option<PathBuf>,
-
-  /// Another directory the document may read files from. Repeat it for more.
-  #[arg(long = "allow-read", value_name = "DIR", value_hint = ValueHint::DirPath)]
-  allow_read: Vec<PathBuf>,
+  #[command(flatten)]
+  options: InputOptions,
 }
 
 /// The HTML an [`InputArgs`] names and the URL its relative references start from.
@@ -45,9 +47,14 @@ pub(crate) struct Input {
   pub(crate) html: String,
   pub(crate) location: Url,
   pub(crate) sandbox: Sandbox,
+  pub(crate) svg_width: Option<u32>,
 }
 
 impl InputArgs {
+  pub(crate) fn new(input: PathBuf, options: InputOptions) -> Self {
+    Self { input, options }
+  }
+
   /// Whether the input is `-`, standard input.
   pub(crate) fn is_stdin(&self) -> bool {
     self.input == Path::new("-")
@@ -55,7 +62,7 @@ impl InputArgs {
 
   /// Reads the input and sets up the sandbox its document reads through.
   pub(crate) fn read(&self) -> Result<Input, Box<dyn Error>> {
-    let (html, location, default_root) = if self.is_stdin() {
+    let (html, location, default_root, is_svg) = if self.is_stdin() {
       let mut stdin = io::stdin();
 
       if stdin.is_terminal() {
@@ -63,13 +70,13 @@ impl InputArgs {
       }
 
       let mut bytes = Vec::new();
-
       stdin.read_to_end(&mut bytes)?;
 
       (
         utf8_html(bytes, "standard input")?,
         directory_url(&env::current_dir()?)?,
         None,
+        false,
       )
     } else {
       let (html, location) = read_html_file(&self.input)?;
@@ -77,16 +84,28 @@ impl InputArgs {
         .to_file_path()
         .ok()
         .and_then(|path| path.parent().map(Path::to_path_buf));
+      let is_svg = self
+        .input
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("svg"));
 
-      (html, location, directory)
+      (html, location, directory, is_svg)
     };
-    let roots = self.root.clone().or(default_root).into_iter();
-    let sandbox = Sandbox::new(roots.chain(self.allow_read.iter().cloned()))?;
+    let svg_width = is_svg.then(|| svg_intrinsic_width(&html)).flatten();
+    let html = if is_svg {
+      format!("<style>html,body{{margin:0;padding:0}}svg{{display:block}}</style>{html}")
+    } else {
+      html
+    };
+    let roots = self.options.root.clone().or(default_root).into_iter();
+    let sandbox = Sandbox::new(roots.chain(self.options.allow_read.iter().cloned()))?;
 
     Ok(Input {
       html,
       location,
       sandbox,
+      svg_width,
     })
   }
 
@@ -96,7 +115,7 @@ impl InputArgs {
 
     fonts.register(FontResource::new(DEFAULT_FONT))?;
 
-    for path in &self.fonts {
+    for path in &self.options.fonts {
       let bytes =
         fs::read(path).map_err(|error| format!("`--font {}`: {error}", path.display()))?;
 
@@ -109,9 +128,42 @@ impl InputArgs {
   }
 }
 
+fn svg_intrinsic_width(svg: &str) -> Option<u32> {
+  let start = svg.find("<svg")?;
+  let tag = &svg[start..svg[start..].find('>')? + start];
+  if let Some(raw) = svg_attr(tag, "width") {
+    let num = raw.trim().trim_end_matches("px");
+    if let Ok(width) = num.parse::<f64>()
+      && width >= 1.0
+    {
+      return Some(width.round() as u32);
+    }
+  }
+  let width: f64 = svg_attr(tag, "viewBox")?
+    .split(|c: char| c.is_ascii_whitespace() || c == ',')
+    .filter(|s| !s.is_empty())
+    .nth(2)?
+    .parse()
+    .ok()?;
+  (width >= 1.0).then_some(width.round() as u32)
+}
+
+fn svg_attr<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+  for quote in ['"', '\''] {
+    let needle = format!("{name}={quote}");
+    if let Some(pos) = tag.find(&needle) {
+      let rest = &tag[pos + needle.len()..];
+      return Some(&rest[..rest.find(quote)?]);
+    }
+  }
+  None
+}
+
 /// The HTML of a file named on the command line, and its `file:` URL as named, so its relative
 /// references resolve beside the name even when it is a symlink.
 pub(crate) fn read_html_file(path: &Path) -> Result<(String, Url), Box<dyn Error>> {
+  reject_non_html_extension(path)?;
+
   let with_path = |error: io::Error| format!("{}: {error}", path.display());
   let absolute = absolute_path(path).map_err(with_path)?;
   let location = Url::from_file_path(&absolute)
@@ -122,10 +174,32 @@ pub(crate) fn read_html_file(path: &Path) -> Result<(String, Url), Box<dyn Error
   Ok((utf8_html(bytes, &path.display().to_string())?, location))
 }
 
-/// The HTML in `bytes`, read from `name`.
-///
-/// Approximate: a browser decodes HTML in the encoding a `<meta charset>` declares, where this
-/// takes UTF-8 alone.
+fn reject_non_html_extension(path: &Path) -> Result<(), Box<dyn Error>> {
+  let Some(ext) = path.extension().and_then(|ext| ext.to_str()) else {
+    return Ok(());
+  };
+  let lower = ext.to_ascii_lowercase();
+  let message = match lower.as_str() {
+    "tsx" | "jsx" | "ts" | "js" | "mjs" | "cjs" | "mts" | "cts" => format!(
+      "{} is a `.{lower}` file, and takumi renders HTML files (`.html`, `.htm`), not JavaScript or TypeScript. Render it to HTML first, or use `takumi-js` in JavaScript.",
+      path.display()
+    ),
+    "md" | "markdown" | "mdx" => format!(
+      "{} is a Markdown file, and takumi renders HTML files (`.html`, `.htm`). Convert it to HTML first, for example with `pandoc`.",
+      path.display()
+    ),
+    "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" | "ico" | "avif" | "tif" | "tiff" | "pdf"
+    | "css" | "scss" | "sass" | "less" | "json" | "yaml" | "yml" | "toml" | "woff" | "woff2"
+    | "ttf" | "otf" | "ttc" => format!(
+      "{} is a `.{lower}` file, not HTML. takumi renders HTML files (`.html`, `.htm`).",
+      path.display()
+    ),
+    _ => return Ok(()),
+  };
+
+  Err(Box::new(UsageError(message)))
+}
+
 fn utf8_html(bytes: Vec<u8>, name: &str) -> Result<String, Box<dyn Error>> {
   if bytes.starts_with(&[0xFF, 0xFE, 0, 0]) || bytes.starts_with(&[0, 0, 0xFE, 0xFF]) {
     return Err(format!("{name} is UTF-32, and takumi reads HTML in UTF-8 only. Convert it first, for example with `iconv -f utf-32 -t utf-8`.").into());
@@ -148,18 +222,14 @@ fn utf8_html(bytes: Vec<u8>, name: &str) -> Result<String, Box<dyn Error>> {
 #[derive(clap::Args)]
 pub(crate) struct OutputArgs {
   /// The file to write, or `-` for standard output.
-  #[arg(short, long, required_unless_present = "list_resources")]
+  #[arg(short, long)]
   output: Option<PathBuf>,
 
-  /// Lists the files the document would load and whether it may, without rendering. Each line
-  /// holds its kind, status, and URL, then why when it may not load, separated by tabs. An
-  /// `invalid` line holds the reference as written in place of a URL, and no reason.
+  /// Lists the files the document would load and whether it may, without rendering.
   #[arg(long)]
   pub(crate) list_resources: bool,
 }
 
-/// A command line that names something takumi cannot do, such as an output format it does not
-/// write, as clap reports a malformed one.
 #[derive(Debug)]
 pub(crate) struct UsageError(pub(crate) String);
 
@@ -172,32 +242,38 @@ impl std::fmt::Display for UsageError {
 impl Error for UsageError {}
 
 impl OutputArgs {
-  /// Whether the command writes a file rather than listing resources.
   pub(crate) fn renders(&self) -> bool {
     !self.list_resources
   }
 
-  /// Whether the output goes to standard output.
+  pub(crate) fn has_output(&self) -> bool {
+    self.output.is_some()
+  }
+
   pub(crate) fn is_stdout(&self) -> bool {
     self.output.as_deref() == Some(Path::new("-"))
   }
 
-  /// The lowercase extension of the output file, none for standard output or no output.
   pub(crate) fn extension(&self) -> Option<String> {
     let output = self.output.as_deref().filter(|_| !self.is_stdout())?;
-
     output.extension()?.to_str().map(str::to_ascii_lowercase)
   }
 
-  /// Writes `bytes` to the output. `is_text` lets a terminal receive them.
-  pub(crate) fn write(&self, bytes: &[u8], is_text: bool) -> Result<(), Box<dyn Error>> {
-    let Some(output) = self.output.as_deref() else {
-      return Err(UsageError("the command needs `-o` to write its output.".into()).into());
+  pub(crate) fn write(
+    &self,
+    bytes: &[u8],
+    is_text: bool,
+    default_stdout: bool,
+  ) -> Result<(), Box<dyn Error>> {
+    let output = match self.output.as_deref() {
+      Some(output) => output,
+      None if default_stdout => Path::new("-"),
+      None => return Err(UsageError("the command needs `-o` to write its output.".into()).into()),
     };
 
     log::info!(target: "takumi::output", "writing {}", output.display());
 
-    if !self.is_stdout() {
+    if output != Path::new("-") {
       return fs::write(output, bytes).map_err(|error| {
         match output
           .parent()
@@ -228,7 +304,6 @@ impl OutputArgs {
     }
 
     stdout.write_all(bytes)?;
-
     Ok(())
   }
 }

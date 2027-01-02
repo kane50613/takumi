@@ -20,7 +20,7 @@ The agent with the boxes had assumed that Takumi would find the fonts on a Mac. 
 So an unsupported property now prints a warning too, and `--deny-warnings` makes any warning fail the command:
 
 ```sh
-takumi image card.html -o card.png \
+takumi card.html -o card.png \
   --width 1200 --height 630 --deny-warnings
 ```
 
@@ -78,7 +78,7 @@ Paste this into `AGENTS.md` or `CLAUDE.md`:
 After you change an HTML card, render it with the longest title we have
 and look at it:
 
-bunx @takumi-rs/cli@latest image card.html -o /tmp/card.png \
+bunx @takumi-rs/cli@latest card.html -o /tmp/card.png \
 --width 1200 --height 630 --deny-warnings
 
 Open /tmp/card.png. Check that every part of the card is there, that

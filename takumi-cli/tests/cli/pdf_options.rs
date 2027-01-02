@@ -1,4 +1,4 @@
-//! Runs `takumi pdf` with the options that say what a PDF is: its standards, metadata, and
+//! Runs `takumi` with the options that say what a PDF is: its standards, metadata, and
 //! attachments. The goldens in `tests/fixtures-generated/` pin an invoice in each standard.
 
 use std::{
@@ -18,7 +18,6 @@ fn fixture(name: &str) -> PathBuf {
 
 fn run(input: &Path, output: &Path, args: &[&str]) -> Output {
   Command::new(env!("CARGO_BIN_EXE_takumi"))
-    .arg("pdf")
     .arg(input)
     .arg("-o")
     .arg(output)

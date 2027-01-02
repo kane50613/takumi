@@ -12,7 +12,7 @@ fn each_shell_gets_a_script_naming_every_command() {
     let script = String::from_utf8_lossy(&output.stdout);
 
     assert!(output.status.success(), "{shell}: {output:?}");
-    for command in ["image", "pdf", "paint", "upgrade", "completions"] {
+    for command in ["paint", "upgrade", "completions"] {
       assert!(script.contains(command), "{shell} completes no `{command}`");
     }
   }

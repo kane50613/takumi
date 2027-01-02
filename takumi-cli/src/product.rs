@@ -7,7 +7,7 @@ use takumi_pdf::{PageOptions, needs as pdf_needs};
 
 use crate::{
   document::{Bands, Document, ImageCache},
-  input::{InputArgs, OutputArgs},
+  input::{Input, InputArgs, OutputArgs},
   logger::{Logger, report},
   stylesheet::StyleSheetLoader,
 };
@@ -17,7 +17,7 @@ pub(crate) type Images = HashMap<Arc<str>, ImageSource>;
 #[derive(clap::Args)]
 pub(crate) struct Files {
   #[command(flatten)]
-  input: InputArgs,
+  pub(crate) input: InputArgs,
   #[command(flatten)]
   pub(crate) output: OutputArgs,
 }
@@ -57,10 +57,11 @@ pub(crate) struct Loaded {
 impl Files {
   pub(crate) fn run(
     &self,
-    mut media: Media,
+    make_media: impl FnOnce(&Input) -> Media,
     deny_warnings: bool,
     is_text: bool,
-    render: impl FnOnce(Loaded) -> Result<Vec<u8>, Box<dyn Error>>,
+    default_stdout: bool,
+    render: impl FnOnce(Loaded, &Media) -> Result<Vec<u8>, Box<dyn Error>>,
   ) -> Result<(), Box<dyn Error>> {
     let Self { input, output } = self;
     let mut loaded = input.read()?;
@@ -76,6 +77,7 @@ impl Files {
       );
     }
 
+    let mut media = make_media(&loaded);
     let sandbox = &mut loaded.sandbox;
     let listing = output.list_resources;
     let mut loader = if listing {
@@ -104,7 +106,6 @@ impl Files {
         .map(|url| format!("stylesheet\tallowed\t{url}"))
         .collect();
 
-      // A stylesheet that would not load is a listing line like any other resource.
       for error in report.skipped {
         lines.push(format!(
           "stylesheet\t{}\t{}\t{error}",
@@ -118,7 +119,6 @@ impl Files {
         each.list_resources(&media, &fonts, sandbox, &mut lines)?;
       }
 
-      // `--deny-warnings` writes nothing on a warning, the listing included.
       Logger::deny_warnings(deny_warnings)?;
 
       for line in lines {
@@ -147,14 +147,17 @@ impl Files {
 
     log::info!(target: "takumi::resource", "images loaded: {}", images.len());
 
-    let rendered = render(Loaded {
-      document,
-      bands,
-      fonts,
-      images,
-    })?;
+    let rendered = render(
+      Loaded {
+        document,
+        bands,
+        fonts,
+        images,
+      },
+      &media,
+    )?;
     log::info!(target: "takumi::render", "rendered {} bytes", rendered.len());
     Logger::deny_warnings(deny_warnings)?;
-    output.write(&rendered, is_text)
+    output.write(&rendered, is_text, default_stdout)
   }
 }

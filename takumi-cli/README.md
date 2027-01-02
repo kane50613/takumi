@@ -8,12 +8,12 @@ cargo binstall takumi-cli   # a prebuilt binary. Run it again to upgrade
 cargo install --locked takumi-cli   # or build it, then `takumi upgrade` later for the newest release
 takumi completions zsh > ~/.zfunc/_takumi   # zsh Tab completion. See the install guide for bash, fish, and PowerShell
 
-takumi image card.html -o card.png --width 1200 --height 630
-takumi pdf invoice.html -o invoice.pdf --page "letter landscape" --footer footer.html
+takumi card.html -o card.png --width 1200 --height 630
+takumi invoice.html -o invoice.pdf --page "letter landscape" --footer footer.html
 takumi paint card.html -o -   # what the render draws, as text
 ```
 
-The [command line guide](https://takumi.kane.tw/docs/cli) covers installation, every product, and scripting. Run `takumi image --help` or `takumi pdf --help` for each flag, and see [DESIGN.md](DESIGN.md) for the conventions the commands follow.
+The [command line guide](https://takumi.kane.tw/docs/cli) covers installation, every product, and scripting. Run `takumi --help` for each flag, and see [DESIGN.md](DESIGN.md) for the conventions the commands follow.
 
 ## What a document can read
 

@@ -22,8 +22,8 @@ const EDGE_TOLERANCE: f32 = 0.01;
 /// what it is filled with.
 #[derive(clap::Args)]
 #[command(after_help = "Examples:
-  takumi paint card.html -o -
-  takumi paint card.html -o - --detail drawables
+  takumi paint card.html
+  takumi paint card.html --detail drawables
   takumi paint card.html -o card.json --format json --detail full
 
 Each line of the text format is one node, indented under its parent:
@@ -78,15 +78,17 @@ impl PaintArgs {
     });
 
     self.files.run(
-      Media::Screen(viewport),
+      |_| Media::Screen(viewport),
       deny_warnings,
+      true,
       true,
       |Loaded {
          document,
          fonts,
          images,
          ..
-       }| {
+       },
+       _| {
         let tree = crate::logger::report(
           document.render_options(viewport, &fonts, images),
           paint_tree,
