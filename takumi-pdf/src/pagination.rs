@@ -41,17 +41,17 @@ pub(crate) fn reads_layout(node: &Node) -> bool {
 /// Lays `boxes` out a page at a time and calls `visit` with the stream and each page once `settle`
 /// says it is settled. `markers` is [`PageWindows::with_markers`]'s. Returns the pages the layout
 /// came to.
-pub(crate) fn walk_pages(
+pub(crate) fn walk_pages<E: From<PdfError>>(
   boxes: &Boxes,
   sizer: PageSizer,
   settle: Settle<'_>,
   markers: bool,
-  mut visit: impl FnMut(&mut PageStream<'_>, usize) -> Result<(), PdfError>,
-) -> Result<PageSizes, PdfError> {
+  mut visit: impl FnMut(&mut PageStream<'_>, usize) -> Result<(), E>,
+) -> Result<PageSizes, E> {
   let mut stream = PageStream::new(boxes, sizer, MAX_PAGES).with_markers(markers);
 
   loop {
-    let Settled { pages, laid } = stream.advance(settle)?;
+    let Settled { pages, laid } = stream.advance(settle).map_err(PdfError::from)?;
 
     for index in pages {
       visit(&mut stream, index)?;
@@ -74,7 +74,7 @@ pub(crate) struct Prepared {
 impl Prepared {
   pub(crate) fn new(
     node: Node,
-    inputs: &TreeInputs<'_>,
+    inputs: &mut TreeInputs<'_>,
     frames: &PageFrames,
   ) -> Result<Self, PdfError> {
     let reads_summary = has_summary_targets(&node);
@@ -111,7 +111,7 @@ impl Counted {
   /// Counts `node`'s pages until its counters settle, and finds the elements its links name.
   pub(crate) fn settle(
     mut node: Node,
-    inputs: &TreeInputs<'_>,
+    inputs: &mut TreeInputs<'_>,
     frames: &PageFrames,
     settle: Settle<'_>,
   ) -> Result<Self, PdfError> {
@@ -186,7 +186,7 @@ struct CountingPass {
 impl CountingPass {
   fn run(
     node: Node,
-    inputs: &TreeInputs<'_>,
+    inputs: &mut TreeInputs<'_>,
     frames: &PageFrames,
     settle: Settle<'_>,
     collect: Collect,
@@ -194,7 +194,7 @@ impl CountingPass {
     let content = Prepared::new(node, inputs, frames)?;
     let extents = collect == Collect::Extents;
     let mut summary = (collect != Collect::Nothing).then(|| PageSummary::new(extents));
-    let sizes = walk_pages(
+    let sizes = walk_pages::<PdfError>(
       &content.boxes,
       frames.page_sizer(),
       settle,
@@ -329,7 +329,11 @@ impl PageSlice {
 }
 
 impl Paginated {
-  fn lay_out(node: Node, inputs: &TreeInputs<'_>, frames: &PageFrames) -> Result<Self, PdfError> {
+  fn lay_out(
+    node: Node,
+    inputs: &mut TreeInputs<'_>,
+    frames: &PageFrames,
+  ) -> Result<Self, PdfError> {
     let (content, repeated) = inputs.prepare_paged(node, frames)?;
     let mut windows = PageWindows::default().with_markers(true);
 
@@ -385,6 +389,7 @@ mod tests {
         .fonts(fonts)
         .node(Node::default())
         .build(),
+      prep: crate::tree::PrintPrep::default(),
     }
   }
 
@@ -465,7 +470,11 @@ mod tests {
   }
 
   /// The summary of the scene of every page of `node`, which the pages' summaries replace.
-  fn whole_scene_summary(node: Node, inputs: &TreeInputs<'_>, frames: &PageFrames) -> PageSummary {
+  fn whole_scene_summary(
+    node: Node,
+    inputs: &mut TreeInputs<'_>,
+    frames: &PageFrames,
+  ) -> PageSummary {
     let (boxes, _) = inputs
       .prepare_root(node, frames)
       .expect("the tree prepares");
@@ -481,7 +490,7 @@ mod tests {
   #[test]
   fn page_summaries_add_up_to_the_summary_of_the_whole_scene() {
     let fonts = fonts();
-    let inputs = tree_inputs(&fonts);
+    let mut inputs = tree_inputs(&fonts);
     let mut documents = synthetic_documents();
 
     for name in [
@@ -511,10 +520,10 @@ mod tests {
         };
         let frames =
           uniform_pages(PageFrame::resolve(&page, (None, None)).expect("the page has an area"));
-        let paginated = Paginated::lay_out(node.clone(), &inputs, &frames)
+        let paginated = Paginated::lay_out(node.clone(), &mut inputs, &frames)
           .unwrap_or_else(|_| panic!("{name} lays out on {width}x{height}"));
         let summary = paginated.summarize(true).expect("the pages summarize");
-        let whole = whole_scene_summary(node.clone(), &inputs, &frames);
+        let whole = whole_scene_summary(node.clone(), &mut inputs, &frames);
 
         assert_eq!(
           summary,
@@ -540,7 +549,7 @@ mod tests {
   #[test]
   fn first_left_and_right_frames_size_their_own_pages() {
     let fonts = fonts();
-    let inputs = tree_inputs(&fonts);
+    let mut inputs = tree_inputs(&fonts);
     let frame = |height| {
       PageFrame::resolve(
         &PageOptions {
@@ -557,7 +566,8 @@ mod tests {
       .map(|line| format!(r#"<div id="line-{line}" style="height: 20px">Line {line}</div>"#))
       .collect::<String>();
     let node = from_html(&source, FromHtmlOptions::default()).expect("parse the document");
-    let paginated = Paginated::lay_out(node.clone(), &inputs, &frames).expect("the pages lay out");
+    let paginated =
+      Paginated::lay_out(node.clone(), &mut inputs, &frames).expect("the pages lay out");
     let slices: Vec<_> = PageSlice::all(&paginated.content.sizes)
       .map(|slice| (slice.start, slice.end))
       .collect();
@@ -574,7 +584,7 @@ mod tests {
     );
     assert_eq!(
       paginated.summarize(true).expect("the pages summarize"),
-      whole_scene_summary(node, &inputs, &frames)
+      whole_scene_summary(node, &mut inputs, &frames)
     );
   }
 }

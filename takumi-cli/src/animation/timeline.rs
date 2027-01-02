@@ -1,9 +1,10 @@
 //! CSS animation timeline inspection, time parsing, and parallel deduplicating frame streaming.
 
 use std::{
-  collections::VecDeque,
+  collections::{HashSet, VecDeque},
   error::Error,
   num::NonZeroUsize,
+  ptr,
   sync::{
     Arc, Condvar, Mutex,
     atomic::{AtomicBool, Ordering},
@@ -19,7 +20,7 @@ use takumi::{
   },
   unstable::raster::render,
 };
-use takumi_core::{budget::MAX_FRAMES, style::AnimationSpan};
+use takumi_core::{budget::MAX_FRAMES, layout::tree::Boxes, style::AnimationSpan};
 
 use crate::{document::Document, input::UsageError, logger, product::Images};
 
@@ -272,9 +273,17 @@ pub(crate) fn inspect_timeline(
   images: &Images,
 ) -> TimelineSummary {
   let options = document.render_options(viewport, fonts, images.clone());
-  let boxes = options.into_render_tree();
-  let mut summary = TimelineSummary::default();
+  inspect_boxes(&options.into_render_tree())
+}
 
+/// Summarizes every running CSS animation on an already-resolved styled box tree.
+pub(crate) fn inspect_boxes(boxes: &Boxes) -> TimelineSummary {
+  let mut summary = TimelineSummary::default();
+  collect_boxes(boxes, &mut summary);
+  summary
+}
+
+fn collect_boxes(boxes: &Boxes, summary: &mut TimelineSummary) {
   let canvas_iter = boxes.root().canvas_background().into_iter();
   for box_ref in canvas_iter.chain(boxes.root().descendants()) {
     for span in box_ref.context.animation_spans() {
@@ -307,8 +316,6 @@ pub(crate) fn inspect_timeline(
       }
     }
   }
-
-  summary
 }
 
 /// Whether the document holds animated bitmap images or SVGs whose appearance can change with
@@ -352,14 +359,17 @@ pub(crate) fn worker_count(frame_count: usize) -> usize {
   threads.clamp(1, frame_count.max(1))
 }
 
-/// Returns the default settled timestamp for still images and PDFs.
-pub(crate) fn settled_time_ms(
-  document: &Document,
-  viewport: Viewport,
-  fonts: &Fonts,
-  images: &Images,
-) -> u64 {
-  inspect_timeline(document, viewport, fonts, images).settled_time_ms()
+/// Returns the default settled timestamp across one or more styled box trees.
+pub(crate) fn settled_time_for_boxes(trees: &[&Boxes]) -> u64 {
+  let mut summary = TimelineSummary::default();
+  // Pages share the tree of a header or footer that looks the same on them.
+  let mut seen = HashSet::new();
+  for &boxes in trees {
+    if seen.insert(ptr::from_ref(boxes)) {
+      collect_boxes(boxes, &mut summary);
+    }
+  }
+  summary.settled_time_ms()
 }
 
 /// Shared state for rendering frames of an animated document across one resolved timeline window.

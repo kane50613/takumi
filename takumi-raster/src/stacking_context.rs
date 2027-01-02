@@ -10,7 +10,7 @@ use takumi_core::{
   paint_chunk::{ChunkPart, ConversionContext, PaintChunk, PropertySink},
   paint_property::{ClipId, ClipKind, ClipNode, EffectId, EffectKind, EffectNode},
   painter::{BoxPainter, OwnContent, TableDecorations, TextClip, paint_collapsed_borders},
-  scene::{NodePaint, Scene, SceneBounds, SceneView},
+  scene::{ChunkWindows, NodePaint, PageWindow, Scene, SceneBounds, SceneView},
 };
 
 use crate::{
@@ -53,8 +53,31 @@ impl<'s> ScenePaint<'s> {
     self.paint_in_bands(canvas, BAND_PIXELS)
   }
 
+  /// Paints the chunks reaching `canvas`'s viewport under `space`, filtered by `window`.
+  #[cfg(feature = "pages")]
+  pub(crate) fn paint_in_space(
+    &self,
+    canvas: &mut Canvas,
+    space: Affine,
+    window: PageWindow,
+  ) -> Result<()> {
+    self.paint_in_bands_in_space(canvas, BAND_PIXELS, space, window)
+  }
+
   /// [`Self::paint`], a blurred layer past `band_pixels` painted in bands of that many.
   fn paint_in_bands(&self, canvas: &mut Canvas, band_pixels: u32) -> Result<()> {
+    self.paint_in_bands_in_space(canvas, band_pixels, Affine::IDENTITY, PageWindow::default())
+  }
+
+  fn paint_in_bands_in_space(
+    &self,
+    canvas: &mut Canvas,
+    band_pixels: u32,
+    space: Affine,
+    window: PageWindow,
+  ) -> Result<()> {
+    let visible = window.visible_chunks(&self.chunks, &self.owners, self.scene);
+    let foreign_clip = window.area.and_then(|area| area.transformed(space));
     let mut conversion = ConversionContext::new(self.scene.properties);
     let mut painter = ScenePainter {
       scene: self.scene,
@@ -62,15 +85,44 @@ impl<'s> ScenePaint<'s> {
       canvas,
       chunks: &self.chunks,
       owners: &self.owners,
+      visible: &visible,
       at: 0,
       effects: Vec::new(),
-      space: Affine::IDENTITY,
+      space,
+      window,
       bands: &mut Bands::new(band_pixels),
       error: None,
     };
 
-    painter.paint_chunks(0..self.chunks.len(), &mut conversion);
+    let mut clipped = false;
+    for (at, chunk) in self.chunks.iter().enumerate() {
+      let Some(chunk_window) = visible.window_for(at) else {
+        continue;
+      };
+      let foreign = window.is_foreign(chunk.node.page_top);
+      if let Some(rect) = foreign_clip
+        && foreign != clipped
+      {
+        conversion.switch_to(Default::default(), &mut painter);
+        if foreign {
+          if let Some(mask) = PlacedMask::of_rect(rect, painter.canvas.viewport()) {
+            painter.canvas.push_mask(mask);
+            clipped = true;
+          }
+        } else {
+          painter.canvas.pop_mask();
+          clipped = false;
+        }
+      }
+      painter.at = at;
+      painter.window = chunk_window;
+      conversion.switch_to(chunk.state(), &mut painter);
+      painter.paint(chunk);
+    }
     conversion.finish(&mut painter);
+    if clipped {
+      painter.canvas.pop_mask();
+    }
     painter.error.map_or(Ok(()), Err)
   }
 }
@@ -114,11 +166,13 @@ struct ScenePainter<'s, 'c> {
   viewport: CanvasViewport,
   chunks: &'c [PaintChunk<'s>],
   owners: &'c [Option<&'s NodePaint>],
+  visible: &'c ChunkWindows,
   /// The chunk it paints.
   at: usize,
   effects: Vec<OpenEffect<'s>>,
   /// Device space to the space the open layers draw in.
   space: Affine,
+  window: PageWindow,
   bands: &'c mut Bands,
   error: Option<Error>,
 }
@@ -179,9 +233,14 @@ impl<'s> ScenePainter<'s, '_> {
     let chunks = self.chunks;
 
     for at in range {
+      let Some(chunk_window) = self.visible.window_for(at) else {
+        continue;
+      };
+      let chunk = &chunks[at];
       self.at = at;
-      conversion.switch_to(chunks[at].state(), self);
-      self.paint(&chunks[at]);
+      self.window = chunk_window;
+      conversion.switch_to(chunk.state(), self);
+      self.paint(chunk);
     }
   }
 
@@ -403,9 +462,11 @@ impl<'s> ScenePainter<'s, '_> {
       viewport: CanvasViewport::from(placement),
       chunks: self.chunks,
       owners: self.owners,
+      visible: self.visible,
       at: chunks.start,
       effects: Vec::new(),
       space,
+      window: self.window,
       bands: &mut *self.bands,
       error: None,
     };
@@ -471,7 +532,7 @@ impl<'s> ScenePainter<'s, '_> {
           results,
           chunk.node,
           Affine::IDENTITY,
-          None,
+          self.window.local_y_range(chunk.node.transform),
           &mut device,
         );
         device.finish()?;
@@ -484,13 +545,20 @@ impl<'s> ScenePainter<'s, '_> {
         if debug && inline {
           draw_debug_border(canvas, layout);
         }
-        canvas.draw_own_content(node, content(), layout)?;
+        canvas.draw_own_content(node, content(), layout, chunk.node.transform, self.window)?;
         if debug && !inline {
           draw_debug_border(canvas, layout);
         }
         Ok(())
       }
-      ChunkPart::InlineOutlines(range) => canvas.draw_inline_outlines(render, content(), range),
+      ChunkPart::InlineOutlines(range) => canvas.draw_inline_outlines(
+        render,
+        content(),
+        range,
+        chunk.node.transform,
+        layout.size.width,
+        self.window,
+      ),
       ChunkPart::Outline => canvas.draw_outline(&BoxPainter::new(render, layout)),
     }
   }

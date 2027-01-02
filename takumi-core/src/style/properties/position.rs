@@ -27,7 +27,7 @@ impl_css_enum!(
   "absolute" => Position::Absolute,
   "static" => Position::Static,
   "fixed" => Position::Fixed,
-  "sticky" => Position::Sticky,
+  "sticky" | "-webkit-sticky" => Position::Sticky,
 );
 
 impl Position {

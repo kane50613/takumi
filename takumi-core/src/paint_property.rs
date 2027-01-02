@@ -14,9 +14,9 @@ use crate::{
   context::{BoxStyle, ResolvedStyle},
   geometry::{ComputedLayout, Point, Size},
   layout::tree::BoxId,
-  painter::{BoxPainter, FillShape, UNBOUNDED},
+  painter::{BoxPainter, FillShape, SnappedBox, UNBOUNDED},
   scene::SceneBounds,
-  style::{Affine, BasicShape, FillRule, Filter},
+  style::{Affine, BasicShape, Clip, FillRule, Filter, Length},
 };
 
 /// A clip in [`PropertyTrees`].
@@ -58,7 +58,7 @@ impl ClipNode {
         FillShape::Rect(size) => size.height < 1.5 * UNBOUNDED,
         _ => true,
       },
-      ClipKind::ClipPath(_) | ClipKind::PixelMovingFilter(_) => false,
+      ClipKind::ClipPath(_) | ClipKind::CssClip(_) | ClipKind::PixelMovingFilter(_) => false,
     }
   }
 }
@@ -70,6 +70,8 @@ pub enum ClipKind {
   Shape(Arc<FillShape>),
   /// Clips the element and its descendants to its clip-path.
   ClipPath(Arc<FillShape>),
+  /// Clips the element and its descendants to its CSS 2.1 `clip: rect(...)`.
+  CssClip(Arc<FillShape>),
   /// Marks a pixel-moving filter boundary without applying a geometric clip.
   PixelMovingFilter(EffectId),
 }
@@ -78,7 +80,7 @@ impl ClipKind {
   /// The region it keeps, none for a filter boundary.
   pub fn shape(&self) -> Option<&FillShape> {
     match self {
-      Self::Shape(shape) | Self::ClipPath(shape) => Some(shape),
+      Self::Shape(shape) | Self::ClipPath(shape) | Self::CssClip(shape) => Some(shape),
       Self::PixelMovingFilter(_) => None,
     }
   }
@@ -130,6 +132,14 @@ pub struct NodeProperties {
   pub contents: PropertyState,
 }
 
+/// A box's layout, transform, and paint offset in paint-offset space.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct BoxGeometry {
+  pub(crate) layout: ComputedLayout,
+  pub(crate) transform: Affine,
+  pub(crate) paint_offset: Point<f32>,
+}
+
 impl NodeProperties {
   /// Adds the box's clip and effect stages in Blink's self and children order.
   pub(crate) fn build(
@@ -137,21 +147,61 @@ impl NodeProperties {
     state: PropertyState,
     subtree: &std::ops::Range<usize>,
     context: &BoxStyle,
-    layout: ComputedLayout,
-    transform: Affine,
+    geometry: BoxGeometry,
     overflow_clip: Option<(FillShape, Point<f32>)>,
   ) -> Self {
+    let BoxGeometry {
+      layout,
+      transform,
+      paint_offset,
+    } = geometry;
+    let css_clip = if context.style.base_data.position.is_out_of_flow()
+      && let Clip::Rect(sides) = &context.style.misc1_data.clip
+    {
+      let zoom = context.zoom();
+      let [top, right, bottom, left] = [
+        (0.0, &sides[0]),
+        (layout.size.width, &sides[1]),
+        (layout.size.height, &sides[2]),
+        (0.0, &sides[3]),
+      ]
+      .map(|(fallback, side)| {
+        if *side == Length::Auto {
+          fallback
+        } else {
+          side.used_px(zoom, 0.0)
+        }
+      });
+      let snapped = SnappedBox::new(paint_offset, layout.size);
+      let (offset, size) = snapped.snap(
+        Point { x: left, y: top },
+        Size {
+          width: (right - left).max(0.0),
+          height: (bottom - top).max(0.0),
+        },
+      );
+      let origin = offset + snapped.offset();
+
+      Some(trees.add_clip(ClipNode {
+        parent: state.clip,
+        transform: transform * Affine::translation(origin.x, origin.y),
+        kind: ClipKind::CssClip(Arc::new(FillShape::Rect(size))),
+        owner: subtree.clone(),
+      }))
+    } else {
+      state.clip
+    };
     let output_clip = trees
       .clip_path(context, layout)
       .map(|shape| {
         trees.add_clip(ClipNode {
-          parent: state.clip,
+          parent: css_clip,
           transform,
           kind: ClipKind::ClipPath(shape),
           owner: subtree.clone(),
         })
       })
-      .or(state.clip);
+      .or(css_clip);
     let effect = if context.style.needs_effect_group() {
       Some(trees.add_effect(EffectNode {
         kind: EffectKind::Group,
@@ -399,7 +449,12 @@ impl PropertyTrees {
     let paths: Vec<ClipId> = self
       .clip_chain(current)
       .take_while(|&id| Some(id) != common)
-      .filter(|&id| matches!(self.clip(id).kind, ClipKind::ClipPath(_)))
+      .filter(|&id| {
+        matches!(
+          self.clip(id).kind,
+          ClipKind::ClipPath(_) | ClipKind::CssClip(_)
+        )
+      })
       .collect();
     let mut clip = container;
 
@@ -673,5 +728,112 @@ mod tests {
     assert_eq!(output.parent, ancestor);
     assert_eq!(input.parent, filter.output_clip);
     assert!(matches!(input.kind, ClipKind::PixelMovingFilter(_)));
+  }
+
+  #[test]
+  fn clip_rect_applies_only_to_out_of_flow_boxes() {
+    let css = r#"
+      * { display: block; width: 40px; height: 40px; }
+      #in-flow { clip: rect(0, 0, 0, 0); }
+      #abs-hidden { position: absolute; clip: rect(0 0 0 0); }
+      #abs-partial { position: absolute; top: 0; left: 0; clip: rect(4px, auto, 20px, 2px); }
+      #fixed-child { position: fixed; top: 0; left: 0; }
+    "#;
+    let fonts = Fonts::default();
+    let context = BoxStyle::root(
+      RenderResources::builder()
+        .fonts(fonts.snapshot())
+        .stylesheet(Arc::new(StyleSheet::parse(css).expect("stylesheet parses")))
+        .build(),
+      SizingContext::builder()
+        .viewport(Viewport::new((200, 200)))
+        .build(),
+    );
+    let scene = Scene::lay_out(
+      Boxes::from_node(
+        &context,
+        div(
+          "root",
+          [
+            div("in-flow", []),
+            div("abs-hidden", []),
+            div("abs-partial", [div("fixed-child", [])]),
+          ],
+        ),
+      ),
+      Viewport::new((200, 200)),
+      false,
+    )
+    .expect("scene builds");
+
+    assert_eq!(properties(&scene, &[0]).border_box.clip, None);
+    let hidden_clip = properties(&scene, &[1]).border_box.clip.expect("clipped");
+    assert_eq!(properties(&scene, &[1]).contents.clip, Some(hidden_clip));
+    match &scene.properties.clip(hidden_clip).kind {
+      super::ClipKind::CssClip(shape) => match shape.as_ref() {
+        crate::painter::FillShape::Rect(size) => {
+          assert_eq!(size.width, 0.0);
+          assert_eq!(size.height, 0.0);
+        }
+        other => panic!("{other:?}"),
+      },
+      other => panic!("{other:?}"),
+    }
+
+    let partial_clip = properties(&scene, &[2]).border_box.clip.expect("clipped");
+    assert_eq!(scene.properties.clip(partial_clip).transform.x, 2.0);
+    assert_eq!(scene.properties.clip(partial_clip).transform.y, 4.0);
+    match &scene.properties.clip(partial_clip).kind {
+      super::ClipKind::CssClip(shape) => match shape.as_ref() {
+        crate::painter::FillShape::Rect(size) => {
+          assert_eq!(size.width, 38.0);
+          assert_eq!(size.height, 16.0);
+        }
+        other => panic!("{other:?}"),
+      },
+      other => panic!("{other:?}"),
+    }
+    assert_eq!(
+      properties(&scene, &[2, 0]).border_box.clip,
+      Some(partial_clip)
+    );
+  }
+
+  #[test]
+  fn clip_rect_snaps_fractional_edges_to_pixels() {
+    let css = r#"
+      * { display: block; width: 20px; height: 20px; }
+      #snapped { position: absolute; top: 0; left: 0; clip: rect(0, 10.25px, 10px, 0); }
+    "#;
+    let fonts = Fonts::default();
+    let context = BoxStyle::root(
+      RenderResources::builder()
+        .fonts(fonts.snapshot())
+        .stylesheet(Arc::new(StyleSheet::parse(css).expect("stylesheet parses")))
+        .build(),
+      SizingContext::builder()
+        .viewport(Viewport::new((40, 40)))
+        .build(),
+    );
+    let scene = Scene::lay_out(
+      Boxes::from_node(&context, div("root", [div("snapped", [])])),
+      Viewport::new((40, 40)),
+      false,
+    )
+    .expect("scene builds");
+
+    let clip = properties(&scene, &[0]).border_box.clip.expect("clipped");
+    assert_eq!(scene.properties.clip(clip).transform.x, 0.0);
+    assert_eq!(scene.properties.clip(clip).transform.y, 0.0);
+    match &scene.properties.clip(clip).kind {
+      super::ClipKind::CssClip(shape) => match shape.as_ref() {
+        crate::painter::FillShape::Rect(size) => {
+          assert_eq!(size.width, 10.0);
+          assert_eq!(size.height, 10.0);
+        }
+        other => panic!("{other:?}"),
+      },
+      other => panic!("{other:?}"),
+    }
   }
 }

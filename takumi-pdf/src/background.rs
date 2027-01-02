@@ -46,8 +46,8 @@ impl Emitter<'_> {
     surface: &mut Surface,
   ) {
     let canvas;
-    let (painter, frame) = if self.window.background_bleed > 0.0 {
-      let outset = self.window.background_bleed.ceil();
+    let (painter, frame) = if self.background_bleed > 0.0 {
+      let outset = self.background_bleed.ceil();
       canvas = painter.page_canvas(outset);
       (
         &canvas,

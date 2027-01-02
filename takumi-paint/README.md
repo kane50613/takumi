@@ -11,7 +11,7 @@
 
 `takumi-paint` returns a **paint tree**: every box, gradient, shadow, text run, and image in paint order, with each CSS value resolved. Draw that tree with your own renderer.
 
-Takumi's packages share one layout engine, with text and inline layout ported from Chromium. `takumi-paint` runs it in WebAssembly and records what the other packages would draw. For finished images, use [`takumi-js`](https://www.npmjs.com/package/takumi-js). For PDF documents, use [`takumi-pdf`](https://www.npmjs.com/package/takumi-pdf).
+Takumi's packages share one layout engine, with text and inline layout ported from Chromium. `takumi-paint` runs it in WebAssembly and records what the other packages would draw. To inspect HTML files from the command line, use [`@takumi-rs/cli`](https://www.npmjs.com/package/@takumi-rs/cli) (`takumi paint card.html`). For finished images in JavaScript, use [`takumi-js`](https://www.npmjs.com/package/takumi-js). For PDF documents, use [`takumi-pdf`](https://www.npmjs.com/package/takumi-pdf).
 
 ## What it is for
 

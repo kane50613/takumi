@@ -192,8 +192,16 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
 
   pub(super) fn alignment(&self, axis: Axis) -> JustifyContent {
     match axis {
-      Axis::Columns => self.frame.style.justify_content,
-      Axis::Rows => self.frame.style.align_content,
+      Axis::Columns => self
+        .frame
+        .style
+        .justify_content
+        .resolve_physical(true, self.direction()),
+      Axis::Rows => self
+        .frame
+        .style
+        .align_content
+        .resolve_physical(false, self.direction()),
     }
   }
 

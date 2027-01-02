@@ -1,5 +1,5 @@
 use crate::style::{
-  FromCss, ParseResult, ValueParser, declare_box_alignment_enum_impl, unexpected_token,
+  Direction, FromCss, ParseResult, ValueParser, declare_box_alignment_enum_impl, unexpected_token,
 };
 
 /// Alignment along the block and inline axes.
@@ -93,6 +93,18 @@ pub enum JustifyContent {
   UnsafeFlowEnd,
   /// `unsafe center`: like `Center`, overflowing past both edges.
   UnsafeCenter,
+  /// Items are packed toward the physical left edge of a horizontal container.
+  Left,
+  /// `safe left`.
+  SafeLeft,
+  /// `unsafe left`.
+  UnsafeLeft,
+  /// Items are packed toward the physical right edge of a horizontal container.
+  Right,
+  /// `safe right`.
+  SafeRight,
+  /// `unsafe right`.
+  UnsafeRight,
 }
 
 declare_box_alignment_enum_impl!(
@@ -105,6 +117,8 @@ declare_box_alignment_enum_impl!(
     "flow-start" => FlowStart / SafeFlowStart / UnsafeFlowStart,
     "flow-end" => FlowEnd / SafeFlowEnd / UnsafeFlowEnd,
     "center" => Center / SafeCenter / UnsafeCenter,
+    "left" => Left / SafeLeft / UnsafeLeft,
+    "right" => Right / SafeRight / UnsafeRight,
   },
   plain {
     "normal" => Normal,
@@ -114,6 +128,39 @@ declare_box_alignment_enum_impl!(
     "space-evenly" => SpaceEvenly,
   }
 );
+
+impl JustifyContent {
+  /// Parses `align-content`, which rejects physical `left` and `right`.
+  pub(crate) fn parse_align_content<'i>(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
+    let value = Self::from_css_in(input)?;
+
+    if matches!(value.split_overflow().0, Self::Left | Self::Right) {
+      return Err(input.new_error_for_next_token());
+    }
+
+    Ok(value)
+  }
+
+  /// Resolves `left` and `right` to `start` or `end` for the axis and `direction`.
+  pub(crate) fn resolve_physical(self, is_horizontal: bool, direction: Direction) -> Self {
+    let (value, overflow) = self.split_overflow();
+    let is_end = match value {
+      Self::Left if is_horizontal => direction == Direction::Rtl,
+      Self::Right if is_horizontal => direction != Direction::Rtl,
+      Self::Left | Self::Right => false,
+      _ => return self,
+    };
+
+    match (is_end, overflow) {
+      (false, None) => Self::Start,
+      (false, Some(true)) => Self::SafeStart,
+      (false, Some(false)) => Self::UnsafeStart,
+      (true, None) => Self::End,
+      (true, Some(true)) => Self::SafeEnd,
+      (true, Some(false)) => Self::UnsafeEnd,
+    }
+  }
+}
 
 /// The `align-items` property.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -173,6 +220,57 @@ declare_box_alignment_enum_impl!(
     "stretch" => Stretch,
   }
 );
+
+impl AlignItems {
+  /// Parses `align-self` and `justify-self`, where `auto` inherits from the parent container.
+  pub(crate) fn parse_self<'i>(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
+    if input
+      .try_parse(|input| input.expect_ident_matching("auto"))
+      .is_ok()
+    {
+      return Ok(Self::Normal);
+    }
+
+    Self::from_css_in(input)
+  }
+}
+
+impl<T: Copy> Place<T> {
+  fn parse_pair<'i>(
+    input: &mut ValueParser<'_, 'i>,
+    first: fn(&mut ValueParser<'_, 'i>) -> ParseResult<'i, T>,
+    second: fn(&mut ValueParser<'_, 'i>) -> ParseResult<'i, T>,
+  ) -> ParseResult<'i, Self> {
+    let align = first(input)?;
+    let justify = if input.is_exhausted() {
+      align
+    } else {
+      second(input)?
+    };
+    if !input.is_exhausted() {
+      return Err(input.new_error_for_next_token());
+    }
+    Ok(Self { align, justify })
+  }
+}
+
+impl PlaceSelf {
+  /// Parses `place-self`, accepting `auto` on either axis.
+  pub(crate) fn parse_self<'i>(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
+    Self::parse_pair(input, AlignItems::parse_self, AlignItems::parse_self)
+  }
+}
+
+impl PlaceContent {
+  /// Parses `place-content`, rejecting `left` and `right` on the `align-content` axis.
+  pub(crate) fn parse_place_content<'i>(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
+    Self::parse_pair(
+      input,
+      JustifyContent::parse_align_content,
+      JustifyContent::from_css_in,
+    )
+  }
+}
 
 #[cfg(test)]
 mod tests {
@@ -271,6 +369,10 @@ mod tests {
   #[test]
   fn content_positions_round_trip() {
     for (css, expected) in [
+      ("left", JustifyContent::Left),
+      ("right", JustifyContent::Right),
+      ("safe left", JustifyContent::SafeLeft),
+      ("unsafe right", JustifyContent::UnsafeRight),
       ("flow-start", JustifyContent::FlowStart),
       ("flow-end", JustifyContent::FlowEnd),
       ("safe flow-end", JustifyContent::SafeFlowEnd),
@@ -283,5 +385,17 @@ mod tests {
       assert_eq!(parsed, expected, "{css}");
       assert_eq!(parsed.to_css_string(), css);
     }
+  }
+
+  #[test]
+  fn self_alignment_and_baseline_qualifiers() {
+    assert_eq!(
+      AlignItems::from_css_str("first baseline"),
+      Ok(AlignItems::Baseline)
+    );
+    assert!(AlignItems::from_css_str("last baseline").is_err());
+    assert!(AlignItems::from_css_str("auto").is_err());
+    assert!(AlignItems::from_css_str("safe first baseline").is_err());
+    assert!(AlignItems::from_css_str("first center").is_err());
   }
 }

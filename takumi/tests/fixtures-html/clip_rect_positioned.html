@@ -1,0 +1,70 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>clip_rect_positioned</title>
+    <base href="../../../" />
+    <link rel="stylesheet" href="takumi/tests/shared.css" />
+    <style>
+      .stage {
+        width: 100%;
+        height: 100%;
+        padding: 16px;
+        background: #ffffff;
+        position: relative;
+        font-family: "Geist", sans-serif;
+      }
+      .sr-only {
+        position: absolute;
+        left: 16px;
+        top: 16px;
+        width: 160px;
+        height: 40px;
+        background: #ef4444;
+        color: #ffffff;
+        clip: rect(0, 0, 0, 0);
+      }
+      .cropped {
+        position: absolute;
+        left: 24px;
+        top: 24px;
+        width: 140px;
+        height: 80px;
+        background: #2563eb;
+        clip: rect(12px, 110px, 64px, 20px);
+      }
+      .in-flow {
+        display: block;
+        margin-left: 190px;
+        width: 110px;
+        height: 60px;
+        background: #10b981;
+        clip: rect(0, 0, 0, 0);
+      }
+      .auto-edges {
+        position: absolute;
+        left: 206px;
+        top: 92px;
+        width: 110px;
+        height: 44px;
+        clip: rect(auto, auto, auto, 16px);
+      }
+      .auto-edges-fill {
+        display: block;
+        width: 150px;
+        height: 70px;
+        background: #f59e0b;
+      }
+    </style>
+  </head>
+  <body style="width: 360px; height: 160px; margin: 0; background: white">
+    <div class="stage">
+      <div class="sr-only">Hidden label</div>
+      <div class="cropped"></div>
+      <div class="in-flow"></div>
+      <div class="auto-edges">
+        <div class="auto-edges-fill"></div>
+      </div>
+    </div>
+  </body>
+</html>

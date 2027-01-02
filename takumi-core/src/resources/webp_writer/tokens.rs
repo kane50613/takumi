@@ -333,6 +333,13 @@ pub(super) struct Squares {
 }
 
 impl Squares {
+  fn flush_bands(&mut self, row: &mut [Histogram], dirty: &mut [u64], rows: &mut usize) {
+    while *rows >= self.block {
+      self.finish_dirty(row, dirty);
+      *rows -= self.block;
+    }
+  }
+
   #[cfg_attr(not(target_arch = "wasm32"), optimize(speed))]
   pub(super) fn new(tokens: &[Token], width: usize, block: usize) -> Self {
     let mut squares = Self {
@@ -346,10 +353,7 @@ impl Squares {
     let mut place = Place::new(width, block);
 
     for &token in tokens {
-      while place.row >= block {
-        squares.finish_dirty(&mut row, &mut dirty);
-        place.row -= block;
-      }
+      squares.flush_bands(&mut row, &mut dirty, &mut place.row);
       let sq = place.square();
       let hist = &mut row[sq];
       let mask = &mut dirty[sq];
@@ -381,145 +385,9 @@ impl Squares {
       }
       place.advance(token.length());
     }
-    // One literal stands for a whole picture of one color, and ends within a row.
-    let rows = place.row + usize::from(place.column > 0);
-
-    for _ in 0..rows.div_ceil(block) {
-      squares.finish_dirty(&mut row, &mut dirty);
-    }
+    let mut remaining = (place.row + usize::from(place.column > 0)).next_multiple_of(block);
+    squares.flush_bands(&mut row, &mut dirty, &mut remaining);
     squares
-  }
-
-  /// Compact per-square histograms when no color cache is active and `block <= 64`.
-  #[inline(never)]
-  #[cfg_attr(not(target_arch = "wasm32"), optimize(speed))]
-  fn new_no_cache(tokens: &[Token], width: usize, block: usize) -> Self {
-    #[derive(Clone)]
-    struct Compact {
-      g: [u16; LEVELS],
-      r: [u16; LEVELS],
-      b: [u16; LEVELS],
-      a: [u16; LEVELS],
-      len: [u16; 24],
-      dist: [u16; 40],
-    }
-
-    impl Compact {
-      fn zeroed() -> Self {
-        Self {
-          g: [0; LEVELS],
-          r: [0; LEVELS],
-          b: [0; LEVELS],
-          a: [0; LEVELS],
-          len: [0; 24],
-          dist: [0; 40],
-        }
-      }
-    }
-
-    let stride = width.div_ceil(block);
-    let shift = block.ilog2();
-    let mask = block - 1;
-    let mut row = vec![Compact::zeroed(); stride];
-    let mut counts = Vec::with_capacity(stride * 256);
-    let mut ends = Vec::new();
-
-    let flush = |row: &mut [Compact], counts: &mut Vec<(u16, u32)>, ends: &mut Vec<usize>| {
-      for sq in row.iter_mut() {
-        for (i, slot) in sq.g.iter_mut().enumerate() {
-          if *slot != 0 {
-            counts.push((i as u16, u32::from(*slot)));
-            *slot = 0;
-          }
-        }
-        for (i, slot) in sq.len.iter_mut().enumerate() {
-          if *slot != 0 {
-            counts.push(((LEVELS + i) as u16, u32::from(*slot)));
-            *slot = 0;
-          }
-        }
-        for (i, slot) in sq.r.iter_mut().enumerate() {
-          if *slot != 0 {
-            counts.push(((SYMBOLS + i) as u16, u32::from(*slot)));
-            *slot = 0;
-          }
-        }
-        for (i, slot) in sq.b.iter_mut().enumerate() {
-          if *slot != 0 {
-            counts.push(((SYMBOLS + LEVELS + i) as u16, u32::from(*slot)));
-            *slot = 0;
-          }
-        }
-        for (i, slot) in sq.a.iter_mut().enumerate() {
-          if *slot != 0 {
-            counts.push(((SYMBOLS + 2 * LEVELS + i) as u16, u32::from(*slot)));
-            *slot = 0;
-          }
-        }
-        for (i, slot) in sq.dist.iter_mut().enumerate() {
-          if *slot != 0 {
-            counts.push(((DISTANCES + i) as u16, u32::from(*slot)));
-            *slot = 0;
-          }
-        }
-        ends.push(counts.len());
-      }
-    };
-
-    let mut col = 0_usize;
-    let mut row_in_blk = 0_usize;
-    let mut sq_idx = 0_usize;
-    let mut sq_rem = block.min(width);
-
-    for &token in tokens {
-      while row_in_blk >= block {
-        flush(&mut row, &mut counts, &mut ends);
-        row_in_blk -= block;
-      }
-      match token {
-        Token::Literal([r, g, b, a]) => {
-          let h = &mut row[sq_idx];
-          h.g[usize::from(g)] += 1;
-          h.r[usize::from(r)] += 1;
-          h.b[usize::from(b)] += 1;
-          h.a[usize::from(a)] += 1;
-          sq_rem -= 1;
-          col += 1;
-          if sq_rem == 0 {
-            if col == width {
-              col = 0;
-              row_in_blk += 1;
-              sq_idx = 0;
-              sq_rem = block.min(width);
-            } else {
-              sq_idx += 1;
-              sq_rem = block.min(width - col);
-            }
-          }
-        }
-        Token::Copy { length, distance } => {
-          let h = &mut row[sq_idx];
-          h.len[run_symbol(usize::from(length)).0] += 1;
-          h.dist[run_symbol(distance as usize).0] += 1;
-          col += usize::from(length);
-          if col >= width {
-            row_in_blk += col / width;
-            col %= width;
-          }
-          sq_idx = col >> shift;
-          sq_rem = (block - (col & mask)).min(width - col);
-        }
-        Token::Cached(_) => {}
-      }
-    }
-    flush(&mut row, &mut counts, &mut ends);
-
-    Self {
-      counts,
-      ends,
-      stride,
-      block,
-    }
   }
 
   /// Builds per-square histograms directly from literal pixels without an intermediate token list.
@@ -990,32 +858,17 @@ impl Squares {
 
     if fast_max > 0 && n_active >= 16 {
       let own = dense_costs(&dense_h, 1);
-      let mut sq_tokens = vec![1_u64; n_active];
-      let mut start = 0;
-      for (ai, &end) in active_ends.iter().enumerate() {
-        let mut tok = 0_u64;
-        for &(dsym, cnt) in &dense_counts[start..end] {
-          if usize::from(dsym) < ch_bounds[1] {
-            tok += u64::from(cnt);
-          }
-        }
-        sq_tokens[ai] = tok.max(1);
-        start = end;
+      let mut order: Vec<(u32, usize)> = active_sq
+        .iter()
+        .zip(&own)
+        .map(|(&sq, cost)| (cost[0], sq))
+        .collect();
+      order.sort_unstable();
+      let count = fast_max.min(MAX_GROUPS).min(n_active);
+      let mut split = map.clone();
+      for (rank, &(_, sq)) in order.iter().enumerate() {
+        split[sq][1] = (rank * count / n_active) as u8;
       }
-
-      let mut order: Vec<usize> = (0..n_active).collect();
-      order.sort_unstable_by(|&a, &b| {
-        (u64::from(own[a][0]) * sq_tokens[b])
-          .cmp(&(u64::from(own[b][0]) * sq_tokens[a]))
-          .then(a.cmp(&b))
-      });
-
-      let count = (n_active / 4).clamp(2, fast_max.min(MAX_GROUPS));
-      let mut split = vec![[0, 0, 0, 255]; n_squares];
-      for (rank, &ai) in order.iter().enumerate() {
-        split[active_sq[ai]][1] = (rank * count / n_active) as u8;
-      }
-
       for _ in 0..2 {
         let trial_h = dense_tally(&split, count);
         let costs = dense_costs(&trial_h, count);
@@ -1031,33 +884,19 @@ impl Squares {
           break;
         }
       }
-
-      let mut remap = [u8::MAX; MAX_GROUPS];
-      let mut next = 0_u8;
-      for &sq in &active_sq {
-        let g = usize::from(split[sq][1]);
-        if remap[g] == u8::MAX {
-          remap[g] = next;
-          next += 1;
-        }
-        split[sq][1] = remap[g];
-      }
-
-      let split_hist = self.tally(&split, usize::from(next));
+      let trial_h = dense_tally(&split, count);
       let mut written = Bits::new(Vec::new());
       written.picture(&split, self.stride);
-      let estimate = split_hist.iter().map(Histogram::bits).sum::<f64>() + written.len() as f64;
-
+      let estimate = (0..count)
+        .map(|g| dense_group_bits(&trial_h[g * n_used..(g + 1) * n_used]))
+        .sum::<f64>()
+        + written.len() as f64;
       if estimate < best {
-        return Groups {
-          map: split,
-          histograms: split_hist,
-          block: self.block,
-          cost: estimate,
-        };
+        best = estimate;
+        map = split;
       }
-
-      let histograms = self.tally(&map, 1);
+      let last = map.iter().map(|pixel| pixel[1]).max().unwrap_or(0);
+      let histograms = self.tally(&map, usize::from(last) + 1);
       return Groups {
         map,
         histograms,
@@ -1140,12 +979,27 @@ impl Squares {
 }
 
 /// A picture as literals, references to recent colors and copies.
+pub(super) struct RepeatSample {
+  pub(super) neighbor_per_mille: usize,
+  pub(super) hash_extra_per_mille: usize,
+  pub(super) panel_hits: usize,
+}
+
+impl RepeatSample {
+  /// Whether the sample shows non-neighbor or distant repeats that merit full LZ77 search.
+  pub(super) fn has_repeats(&self) -> bool {
+    self.panel_hits >= 4 || self.hash_extra_per_mille >= 30
+  }
+}
+
 pub(super) struct Tokens {
   pub(super) tokens: Vec<Token>,
   /// Non-empty when predicted residuals skip LZ77 and are encoded directly as literals.
   pub(super) literals: Vec<Pixel>,
   /// As a power of two, or 0 for no cache.
   pub(super) cache_bits: u32,
+  /// True for photo/gradient fast paths (`from_literals` / `from_neighbors`).
+  pub(super) fast: bool,
 }
 
 /// Recent colors by a hash, as a reader keeps them.
@@ -1223,91 +1077,130 @@ impl Tokens {
       tokens: Vec::new(),
       literals,
       cache_bits: 0,
+      fast: true,
     }
   }
 
-  /// Samples predicted residuals across the image and returns the share (per 1000) of 4-pixel
-  /// immediate-neighbor repeats.
-  pub(super) fn sample_neighbor_runs(pixels: &[Pixel], width: usize) -> Option<usize> {
-    const SAMPLES: usize = 4096;
-    if pixels.len() < 131_072 || width < 16 || pixels.len() / width < 16 {
+  /// Samples full rows, adjacent local rows, and full columns into one shared hash table
+  /// (never cleared) to measure immediate-neighbor runs, non-neighbor repeats, and distant panels.
+  #[cfg_attr(not(target_arch = "wasm32"), optimize(speed))]
+  #[cfg_attr(target_arch = "wasm32", optimize(size), inline(never))]
+  pub(super) fn sample_repeats(pixels: &[Pixel], width: usize) -> Option<RepeatSample> {
+    const TABLE_BITS: u32 = 14;
+    const TABLE_SIZE: usize = 1 << TABLE_BITS;
+    let total = pixels.len();
+    if total < 32_768 || width < 6 {
       return None;
     }
-    let start = width + 1;
-    let end = pixels.len() - 4;
-    let step = ((end - start) / SAMPLES).max(1) | 1;
+    let height = total / width;
+    if height < 4 {
+      return None;
+    }
+    let valid_w = width - 5;
+    let valid_h = height - 1;
+    let n_rows = if valid_w > 2048 {
+      (16_384 / valid_w).clamp(1, 8)
+    } else {
+      (4_096 / valid_w).clamp(6, 16)
+    }
+    .min(valid_h);
+    let n_cols = if valid_h > 2048 {
+      (16_384 / valid_h).clamp(1, 8)
+    } else {
+      (4_096 / valid_h).clamp(8, 16)
+    }
+    .min(valid_w);
+
+    let mut table = vec![0_u32; TABLE_SIZE];
     let mut sampled = 0_usize;
     let mut runs = 0_usize;
-    let mut at = start;
-    while at < end {
-      let col = at % width;
-      if col > 0 && col + 4 <= width {
-        sampled += 1;
-        let cur = &pixels[at..at + 4];
-        if cur == &pixels[at - 1..at + 3]
-          || cur == &pixels[at - width..at - width + 4]
-          || cur == &pixels[at - width - 1..at - width + 3]
-          || cur == &pixels[at - width + 1..at - width + 5]
-        {
-          runs += 1;
+    let mut extra = 0_usize;
+    let mut panel_hits = 0_usize;
+    let far_dist = width * 4;
+
+    let mut probe = |at: usize, same_row_start: usize| {
+      sampled += 1;
+      let cur = &pixels[at..at + 4];
+      let is_nb = cur == &pixels[at - 1..at + 3]
+        || cur == &pixels[at - width..at - width + 4]
+        || cur == &pixels[at - width - 1..at - width + 3]
+        || cur == &pixels[at - width + 1..at - width + 5];
+      if is_nb {
+        runs += 1;
+      }
+      let h = u32::from_ne_bytes(pixels[at]).wrapping_mul(0x1e35_a7bd)
+        ^ u32::from_ne_bytes(pixels[at + 1]).wrapping_mul(0x9e37_79b1)
+        ^ u32::from_ne_bytes(pixels[at + 2]);
+      let slot = (h >> (32 - TABLE_BITS)) as usize;
+      let prev = table[slot] as usize;
+      table[slot] = (at + 1) as u32;
+      if !is_nb && prev > 0 {
+        let p_at = prev - 1;
+        let dist = at.abs_diff(p_at);
+        if dist > 0 && dist < super::matches::MAX_DISTANCE && cur == &pixels[p_at..p_at + 4] {
+          extra += 1;
+          let is_far = dist >= far_dist;
+          let is_same_row_panel =
+            same_row_start != usize::MAX && p_at >= same_row_start && at > p_at && at - p_at >= 16;
+          if is_far || is_same_row_panel {
+            let (lo, hi) = if p_at < at { (p_at, at) } else { (at, p_at) };
+            let mut eq = 4_usize;
+            let mut f = 4_usize;
+            while eq < 64 && hi + f < total && pixels[lo + f] == pixels[hi + f] {
+              eq += 1;
+              f += 1;
+            }
+            let mut b = 1_usize;
+            while eq < 64 && lo >= b && pixels[lo - b] == pixels[hi - b] {
+              eq += 1;
+              b += 1;
+            }
+            if eq >= 64 {
+              panel_hits += 1;
+            }
+          }
         }
       }
-      at += step;
-    }
-    (sampled >= 256).then(|| runs * 1000 / sampled)
-  }
+    };
 
-  /// Samples four small 2D patches (8 rows x 128 cols) of predicted residuals and returns the
-  /// share (per 1000) of 4-pixel non-immediate hash matches that neighbors miss.
-  #[cfg_attr(not(target_arch = "wasm32"), optimize(speed))]
-  pub(super) fn sample_hash_extra(pixels: &[Pixel], width: usize) -> usize {
-    const PATCHES: usize = 4;
-    const ROWS: usize = 8;
-    const COLS: usize = 128;
-    const TABLE_BITS: u32 = 11;
-    const TABLE_SIZE: usize = 1 << TABLE_BITS;
-    let height = pixels.len() / width;
-    if height < ROWS + 2 || width < 16 {
-      return 0;
-    }
-    let cols = COLS.min(width.saturating_sub(5));
-    let mut sampled = 0_usize;
-    let mut extra = 0_usize;
-    let mut table = [0_u32; TABLE_SIZE];
-    for p in 0..PATCHES {
-      let y0 = ((p * 2 + 1) * (height - ROWS) / (PATCHES * 2)).max(1);
-      let x0 = ((p * 2 + 1) * (width - cols) / (PATCHES * 2)).max(1);
-      table.fill(0);
-      for dy in 0..ROWS {
-        let row_start = (y0 + dy) * width + x0;
-        for dx in 0..cols {
-          let at = row_start + dx;
-          sampled += 1;
-          let cur = &pixels[at..at + 4];
-          let is_nb = cur == &pixels[at - 1..at + 3]
-            || cur == &pixels[at - width..at - width + 4]
-            || cur == &pixels[at - width - 1..at - width + 3]
-            || cur == &pixels[at - width + 1..at - width + 5];
-          let h = u32::from_ne_bytes(pixels[at]).wrapping_mul(0x1e35_a7bd)
-            ^ u32::from_ne_bytes(pixels[at + 1]).wrapping_mul(0x9e37_79b1)
-            ^ u32::from_ne_bytes(pixels[at + 2]);
-          let slot = (h >> (32 - TABLE_BITS)) as usize;
-          let prev = table[slot] as usize;
-          table[slot] = (at + 1) as u32;
-          if !is_nb && prev > 0 {
-            let p_at = prev - 1;
-            if at > p_at && at - p_at < 16_384 && cur == &pixels[p_at..p_at + 4] {
-              extra += 1;
+    let mid_row_idx = n_rows / 2;
+    for r in 0..n_rows {
+      let y = 1 + (r * 2 + 1) * valid_h / (n_rows * 2);
+      let row_start = y * width;
+      for x in 1..width - 4 {
+        probe(row_start + x, row_start);
+      }
+      if r == mid_row_idx {
+        let adj_w = valid_w.min(512);
+        let x0 = 1 + (valid_w - adj_w) / 2;
+        for dy in 1..=2 {
+          if y + dy < height {
+            let adj_start = (y + dy) * width;
+            for x in x0..x0 + adj_w {
+              probe(adj_start + x, adj_start);
             }
           }
         }
       }
     }
-    (extra * 1000).checked_div(sampled).unwrap_or(0)
+
+    for c in 0..n_cols {
+      let x = 1 + (c * 2 + 1) * valid_w / (n_cols * 2);
+      for y in 1..height {
+        probe(y * width + x, usize::MAX);
+      }
+    }
+
+    (sampled >= 256).then(|| RepeatSample {
+      neighbor_per_mille: runs * 1000 / sampled,
+      hash_extra_per_mille: extra * 1000 / sampled,
+      panel_hits,
+    })
   }
 
   /// Fast neighbor-only backward references (`1` and `width`) without a hash table.
   #[cfg_attr(not(target_arch = "wasm32"), optimize(speed))]
+  #[cfg_attr(target_arch = "wasm32", optimize(size), inline(never))]
   pub(super) fn from_neighbors(pixels: &[Pixel], width: usize) -> Self {
     #[cfg(feature = "rayon")]
     if super::is_parallel() && pixels.len() >= 131_072 && width > 0 && pixels.len() / width >= 16 {
@@ -1346,6 +1239,7 @@ impl Tokens {
         tokens,
         literals: Vec::new(),
         cache_bits: 0,
+        fast: true,
       };
     }
 
@@ -1369,11 +1263,13 @@ impl Tokens {
       tokens,
       literals: Vec::new(),
       cache_bits: 0,
+      fast: true,
     }
   }
 
   #[inline(never)]
   #[cfg_attr(not(target_arch = "wasm32"), optimize(speed))]
+  #[cfg_attr(target_arch = "wasm32", optimize(size))]
   fn stripe_neighbors_into(
     pixels: &[Pixel],
     start: usize,
@@ -1462,6 +1358,7 @@ impl Tokens {
           tokens,
           literals: Vec::new(),
           cache_bits: 0,
+          fast: false,
         };
       }
 
@@ -1514,6 +1411,7 @@ impl Tokens {
         tokens,
         literals: Vec::new(),
         cache_bits: 0,
+        fast: false,
       };
     }
 
@@ -1528,6 +1426,7 @@ impl Tokens {
       tokens,
       literals: Vec::new(),
       cache_bits: 0,
+      fast: false,
     }
   }
 
@@ -1763,7 +1662,7 @@ impl Tokens {
     } else {
       self.tokens.len()
     };
-    let skip_even = item_count >= 50_000;
+    let skip_even = self.fast && item_count >= 50_000;
 
     let Groups {
       map,
@@ -1774,14 +1673,12 @@ impl Tokens {
       let block = BLOCK;
       let squares = if lit_only {
         Squares::from_pixels(&self.literals, width, block)
-      } else if item_count >= 50_000 && self.cache_bits == 0 && block <= 64 {
-        Squares::new_no_cache(&self.tokens, width, block)
       } else {
         Squares::new(&self.tokens, width, block)
       };
-      if item_count >= 100_000 {
+      if self.fast && item_count >= 100_000 {
         squares.groups_with(16)
-      } else if item_count >= 50_000 {
+      } else if self.fast && item_count >= 50_000 {
         squares.groups()
       } else {
         let (fine, wide) = if squares.ends.len() > 64 {
@@ -2134,7 +2031,8 @@ impl Tokens {
                 row_in_blk += 1;
                 if row_in_blk == block {
                   row_in_blk = 0;
-                  squares = &squares[stride..];
+                  debug_assert!(stride <= squares.len());
+                  squares = &squares[stride.min(squares.len())..];
                 }
                 if !squares.is_empty() {
                   gid = usize::from(squares[0][1]);
@@ -2158,7 +2056,8 @@ impl Tokens {
                 row_in_blk += 1;
                 if row_in_blk == block {
                   row_in_blk = 0;
-                  squares = &squares[stride..];
+                  debug_assert!(stride <= squares.len());
+                  squares = &squares[stride.min(squares.len())..];
                 }
                 if !squares.is_empty() {
                   gid = usize::from(squares[0][1]);
@@ -2183,10 +2082,10 @@ impl Tokens {
             if col >= width {
               row_in_blk += col / width;
               col %= width;
-              while row_in_blk >= block {
-                row_in_blk -= block;
-                squares = &squares[stride..];
-              }
+              let bands = row_in_blk / block;
+              row_in_blk %= block;
+              debug_assert!(bands * stride <= squares.len());
+              squares = &squares[(bands * stride).min(squares.len())..];
             }
             if !squares.is_empty() {
               gid = usize::from(squares[col >> shift][1]);

@@ -15,7 +15,9 @@ Stdin gets no readable directory. If the HTML links `assets/logo.png`, pass `--r
 
 ## Messages [#messages-and-exit-codes]
 
-Warnings and errors go to stderr. A warning means something is missing from the output, such as a file, an unsupported property or value, or a character in an image. Each prints once. `-q` hides warnings.
+After writing a file, `takumi` prints one summary line to stderr such as `wrote card.png (1200x630, 85.1 KB)` or `wrote report.pdf (3 pages, 25.2 KB, 1 warning)`. Standard output stays untouched, and `-q` or `-o -` omits the line.
+
+Warnings and errors also go to stderr. A warning means something is missing from the output, such as a file, an unsupported property or value, a character in an image, or a remote URL whose body contains `<script>` tags with no text or images. Each prints once. `-q` hides warnings.
 
 ## Fail on a warning
 

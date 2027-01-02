@@ -130,7 +130,7 @@ Every property takes `initial`, `inherit`, `unset`, `revert`, `revert-layer`, an
 | Property                                                             | Values                                                                                                                                                                                                                                                                                                                                                    |
 | :------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `display`                                                            | `none`, `flex`, `inline-flex`, `grid`, `inline-grid`, `block`, `inline-block`, `inline`, `flow-root`, `contents`, `list-item`, `table`, `inline-table`, `table-header-group`, `table-row-group`, `table-footer-group`, `table-row`, `table-cell`, `table-caption`, `table-column-group`, `table-column`, `-webkit-box`, `-webkit-inline-box` <sup>1</sup> |
-| `position`                                                           | `static` (default), `relative`, `absolute`, `fixed`, `sticky`, which stays where it lays out                                                                                                                                                                                                                                                              |
+| `position`                                                           | `static` (default), `relative`, `absolute`, `fixed`, `sticky` (`-webkit-sticky`), which stays where it lays out                                                                                                                                                                                                                                           |
 | `direction`                                                          | Supported                                                                                                                                                                                                                                                                                                                                                 |
 | `unicodeBidi`                                                        | `normal`, `embed`, `isolate`, `bidi-override`, `isolate-override`, `plaintext`                                                                                                                                                                                                                                                                            |
 | `float`                                                              | `none`, `left`, `right`, `inline-start`, `inline-end`                                                                                                                                                                                                                                                                                                     |
@@ -214,28 +214,28 @@ Takumi only lays out `writing-mode: horizontal-tb`. Inline start and end follow 
 
 ### Flexbox
 
-| Property                                                 | Values                                                                                                                                                          |
-| :------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `flex` (`flexBasis`, `flexGrow`, `flexShrink`)           | Supported                                                                                                                                                       |
-| `flexBasis`                                              | `content`, plus every `width` value                                                                                                                             |
-| `flexDirection`                                          | `row`, `row-reverse`, `column`, `column-reverse`                                                                                                                |
-| `flexFlow`                                               | Supported                                                                                                                                                       |
-| `flexWrap`                                               | `nowrap`, `wrap`, `wrap-reverse`, `balance`, `wrap balance`, `wrap-reverse balance` <sup>1</sup>                                                                |
-| `flexLineCount`                                          | `<integer>` of 1 or more <sup>2</sup>                                                                                                                           |
-| `justifyContent`, `alignContent`                         | `normal`, `stretch`, `space-between`, `space-around`, `space-evenly`, `start`, `end`, `flex-start`, `flex-end`, `flow-start`, `flow-end`, `center` <sup>3</sup> |
-| `justifyItems`, `justifySelf`, `alignItems`, `alignSelf` | `normal`, `baseline`, `stretch`, `start`, `end`, `flex-start`, `flex-end`, `self-start`, `self-end`, `center` <sup>3</sup>                                      |
-| `placeContent`, `placeItems`, `placeSelf`                | Supported                                                                                                                                                       |
-| `WebkitBoxOrient`                                        | `horizontal`, `vertical`, `inline-axis`, `block-axis`. Sets the axis of `-webkit-box`, which ignores `flexDirection`                                            |
-| `WebkitBoxPack`, `WebkitBoxAlign`                        | Legacy forms of `justifyContent` and `alignItems`                                                                                                               |
+| Property                                                 | Values                                                                                                                                                                                                        |
+| :------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `flex` (`flexBasis`, `flexGrow`, `flexShrink`)           | Supported                                                                                                                                                                                                     |
+| `flexBasis`                                              | `content`, plus every `width` value                                                                                                                                                                           |
+| `flexDirection`                                          | `row`, `row-reverse`, `column`, `column-reverse`                                                                                                                                                              |
+| `flexFlow`                                               | Supported                                                                                                                                                                                                     |
+| `flexWrap`                                               | `nowrap`, `wrap`, `wrap-reverse`, `balance`, `wrap balance`, `wrap-reverse balance` <sup>1</sup>                                                                                                              |
+| `flexLineCount`                                          | `<integer>` of 1 or more <sup>2</sup>                                                                                                                                                                         |
+| `justifyContent`, `alignContent`                         | `normal`, `stretch`, `space-between`, `space-around`, `space-evenly`, `start`, `end`, `flex-start`, `flex-end`, `flow-start`, `flow-end`, `center` (`justifyContent` also takes `left`, `right`) <sup>3</sup> |
+| `justifyItems`, `justifySelf`, `alignItems`, `alignSelf` | `normal`, `baseline` (`first baseline`), `stretch`, `start`, `end`, `flex-start`, `flex-end`, `self-start`, `self-end`, `center` (`alignSelf` and `justifySelf` also take `auto`) <sup>3</sup>                |
+| `placeContent`, `placeItems`, `placeSelf`                | Supported                                                                                                                                                                                                     |
+| `WebkitBoxOrient`                                        | `horizontal`, `vertical`, `inline-axis`, `block-axis`. Sets the axis of `-webkit-box`, which ignores `flexDirection`                                                                                          |
+| `WebkitBoxPack`, `WebkitBoxAlign`                        | Legacy forms of `justifyContent` and `alignItems`                                                                                                                                                             |
 
 <sup>1</sup> Pairs also accept the reverse order.
 
 <sup>2</sup> The minimum line count, capped at 65535.
 
 <sup>3</sup> Positional values (`start`, `end`, `flex-start`, `flex-end`, `flow-start`, `flow-end`,
-`self-start`, `self-end`, `center`) take `safe` or `unsafe`. Others take only `unsafe`. `alignSelf`
-and `justifySelf` reject `auto`. `justifyContent` and `alignContent` reject `self-start` and
-`self-end`.
+`self-start`, `self-end`, `center`, and `left`/`right` on `justifyContent`) take `safe` or `unsafe`.
+`auto` and `first baseline` take neither, and others take only `unsafe`. `justifyContent` and
+`alignContent` reject `self-start` and `self-end`.
 
 ### Grid
 
@@ -275,6 +275,7 @@ and `justifySelf` reject `auto`. `justifyContent` and `alignContent` reject `sel
 | `isolation`                                 | Supported                                                                                                                                         |
 | `transform`, `rotate`, `scale`, `translate` | Supported <sup>1</sup>                                                                                                                            |
 | `transformOrigin`                           | Supported                                                                                                                                         |
+| `clip`                                      | `auto`, `rect()` on absolutely or fixed positioned boxes                                                                                          |
 | `clipPath`                                  | `none`, `inset()`, `circle()`, `ellipse()`, `polygon()`, `path()`. `url()` works on SVG elements only                                             |
 | `clipRule`                                  | Supported                                                                                                                                         |
 | `offsetPath`                                | `none`, `ray()`, `inset()`, `circle()`, `ellipse()`, `polygon()`, `path()`, `<coord-box>` <sup>2</sup>                                            |
@@ -287,7 +288,8 @@ and `justifySelf` reject `auto`. `justifyContent` and `alignContent` reject `sel
 | `strokeLinejoin`                            | `miter`, `round`, `bevel`                                                                                                                         |
 
 <sup>1</sup> 2D only. `transform` takes `translate()`, `scale()`, `skew()`, their `X` and `Y` forms,
-`rotate()`, and `matrix()`.
+`rotate()`, `matrix()`, and 2D-equivalent `translate3d()`, `translateZ(0)`, `scale3d()`,
+`rotateZ()`, and `matrix3d()` when the third axis has no perspective or Z offset.
 
 <sup>2</sup> `url()` has no effect.
 

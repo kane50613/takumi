@@ -1,7 +1,6 @@
 //! What a node paints inside its box, besides its children.
 
 use super::{BoxFrame, GlyphDevice, InlineLines, InlineOutlines, LineItem};
-#[cfg(feature = "paint-tree")]
 use crate::style::Affine;
 use crate::{
   context::BoxStyle,
@@ -14,7 +13,7 @@ use crate::{
   },
   paint_chunk::OutlineRange,
   resources::font::FontError,
-  scene::{InlineLayer, NodePaint, SceneView},
+  scene::{InlineLayer, NodePaint, PageWindow, SceneView},
 };
 
 /// A block's inline content in its content box, and the part of it one box paints: the
@@ -37,14 +36,42 @@ impl PaintedInline<'_> {
     BoxFrame::new(self.layout, origin + self.origin)
   }
 
-  #[cfg(feature = "paint-tree")]
   /// The transform placing the block's border box, given the painting box's `transform`, and the
   /// frame of the block at that origin.
-  pub(crate) fn block_placement(&self, transform: Affine) -> (Affine, BoxFrame) {
+  pub fn block_placement(&self, transform: Affine) -> (Affine, BoxFrame) {
     (
       transform * Affine::translation(self.origin.x, self.origin.y),
       BoxFrame::new(self.layout, Point::ZERO),
     )
+  }
+
+  /// How far text shadows or strokes on this block or its spans can reach past glyph ink, in px.
+  fn ink_reach(&self) -> f32 {
+    self
+      .items
+      .span_ink_reach
+      .max(crate::scene::text_ink_reach(&self.node.context))
+  }
+
+  /// Predicate for the runs of this block that `window` keeps when the painting box sits at
+  /// `transform`, widened by this inline content's text shadow and stroke reach.
+  pub fn line_filter(&self, window: PageWindow, transform: Affine) -> impl Fn(LineItem) -> bool {
+    let (block_transform, block_frame) = self.block_placement(transform);
+    window.line_filter(
+      block_transform,
+      block_frame.layout.size.width,
+      self.ink_reach(),
+    )
+  }
+
+  /// Characters of the runs `keep` accepts that shaped to `.notdef`, in run order.
+  pub(crate) fn uncovered_characters<'a>(
+    &'a self,
+    keep: impl Fn(LineItem) -> bool + 'a,
+  ) -> impl Iterator<Item = char> + 'a {
+    self
+      .items
+      .uncovered_characters_in(self.node, self.layer, self.layout, keep)
   }
 
   #[cfg(feature = "paint-tree")]

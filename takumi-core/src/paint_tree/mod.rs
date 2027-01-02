@@ -77,8 +77,14 @@ pub fn paint_tree(options: RenderOptions<'_>) -> Result<PaintTree> {
   omissions::report(&boxes);
 
   let scene = Scene::lay_out(boxes, viewport, false)?;
+
+  paint_scene(&scene)
+}
+
+/// Records what painting a laid-out `scene` would draw.
+pub fn paint_scene(scene: &Scene) -> Result<PaintTree> {
   let Size { width, height } = scene.size;
-  let walker = walk::Walker::record(&scene)?;
+  let walker = walk::Walker::record(scene)?;
 
   let (fonts, data) = walker.fonts.finish();
 

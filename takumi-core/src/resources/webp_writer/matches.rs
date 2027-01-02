@@ -8,7 +8,7 @@ use super::{
 };
 use crate::resources::vp8l::NEAREST;
 
-const MAX_DISTANCE: usize = (1 << 20) - 120;
+pub(super) const MAX_DISTANCE: usize = (1 << 20) - 120;
 
 /// The earlier strings starting with the same pixels, newest first.
 pub(super) struct Matches {

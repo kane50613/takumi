@@ -1,24 +1,38 @@
 //! PDF rendering options and execution for `takumi <input> -o <output.pdf>`.
 
-use std::{error::Error, fs, path::PathBuf};
+use std::{
+  collections::BTreeSet,
+  error::Error,
+  fs,
+  path::{Path, PathBuf},
+};
 
 use clap::ValueEnum;
 use cssparser::{Parser, Token};
-use takumi::prelude::{
-  AbsoluteColor, Color, ColorInput, FromCssStr, PageName, StyleSheet, Viewport,
-  page_rule::{PageContext, PageKind},
+use rayon::prelude::*;
+use takumi::{
+  prelude::{
+    AbsoluteColor, Bitmap, Color, ColorInput, FromCssStr, OutputFormat, PageName, StyleSheet,
+    Viewport,
+    page_rule::{PageContext, PageKind},
+  },
+  unstable::{raster::PageCanvas, svg::PageSvg},
+  write_image,
 };
-use takumi_core::geometry::Size;
+use takumi_core::{Cache, diagnostics::Warnings, geometry::Size};
 use takumi_pdf::{
-  Attachment, AttachmentRelationship, PageOptions, PageRange, PdfDate, PdfError, PdfMetadata,
-  PdfOptions, PdfStandard, Tagging, UncoveredText, render_document as render_pdf,
+  Attachment, AttachmentRelationship, PageLayer, PageOptions, PageRange, PageSceneSink,
+  PageScenesError, PdfDate, PdfError, PdfMetadata, PdfOptions, PdfStandard, PrintPrep, Tagging,
+  UncoveredText, render_document_with, render_page_scenes,
 };
 
 use crate::{
-  animation::timeline::settled_time_ms,
-  document::Document,
-  input::UsageError,
-  product::{Files, Loaded, Media, Rendered},
+  animation::timeline::settled_time_for_boxes,
+  document::{BuiltTree, Document},
+  image::{ImageFormat, warn_uncovered_characters},
+  input::{PagePattern, StagedOutput, UsageError},
+  logger::Logger,
+  product::{Files, Loaded, Media, Rendered, report_written},
 };
 
 #[derive(clap::Args)]
@@ -135,17 +149,21 @@ impl From<UncoveredTextArg> for UncoveredText {
   }
 }
 
+/// Options for rendering paginated sheets as images (`-o page-%d.png`).
+pub(crate) struct PageImageOptions {
+  pub(crate) pattern: PagePattern,
+  pub(crate) format: ImageFormat,
+  pub(crate) dpr: f32,
+  pub(crate) quality: Option<u8>,
+  pub(crate) at_ms: Option<u64>,
+}
+
 /// The `--pages` spans, in a type clap can hold.
 #[derive(Clone)]
 struct PageRanges(Vec<PageRange>);
 
 impl PdfFlags {
-  pub(crate) fn run(
-    mut self,
-    files: Files,
-    at_ms: Option<u64>,
-    deny_warnings: bool,
-  ) -> Result<(), Box<dyn Error>> {
+  fn page_css(&self) -> Result<Option<String>, UsageError> {
     let declarations: Vec<String> = [("size", &self.page), ("margin", &self.margin)]
       .into_iter()
       .filter_map(|(property, value)| {
@@ -157,11 +175,18 @@ impl PdfFlags {
       })
       .collect::<Result<_, _>>()
       .map_err(UsageError)?;
+
+    Ok((!declarations.is_empty()).then(|| format!("@page {{ {} }}", declarations.join("; "))))
+  }
+
+  pub(crate) fn run(
+    mut self,
+    files: Files,
+    at_ms: Option<u64>,
+    deny_warnings: bool,
+  ) -> Result<(), Box<dyn Error>> {
+    let page_css = self.page_css()?;
     let (standard, tagged) = self.conformance().map_err(UsageError)?;
-
-    let page_css =
-      (!declarations.is_empty()).then(|| format!("@page {{ {} }}", declarations.join("; ")));
-
     let bands = [self.header.take(), self.footer.take()];
 
     files.run(
@@ -173,6 +198,86 @@ impl PdfFlags {
       false,
       false,
       |loaded, _| self.render(loaded, at_ms, standard, tagged),
+    )
+  }
+
+  pub(crate) fn run_page_images(
+    mut self,
+    files: Files,
+    image: PageImageOptions,
+    deny_warnings: bool,
+  ) -> Result<(), Box<dyn Error>> {
+    let page_css = self.page_css()?;
+    let bands = [self.header.take(), self.footer.take()];
+
+    files.run_streaming(
+      |_| Media::Print {
+        css: page_css,
+        bands,
+      },
+      deny_warnings,
+      |Loaded {
+         document,
+         bands,
+         fonts,
+         images,
+         print,
+         ..
+       },
+       _,
+       _| {
+        let [header, footer] = bands.map(|band| band.map(|document| document.node));
+        let mut options = PdfOptions::builder()
+          .document(document.render_options(Viewport::default(), &fonts, images))
+          .page(PageOptions::A4)
+          .build();
+
+        options.page_ranges = self.pages.map(|ranges| ranges.0);
+        options.background_color = Some(self.background.unwrap_or_else(Color::white));
+        options.document.lang = document.lang;
+        options.header = header;
+        options.footer = footer;
+        let prep = prepare_pdf_options(&mut options, print, image.at_ms);
+
+        Logger::deny_warnings(deny_warnings)?;
+        drop(StagedOutput::create(&image.pattern.format_path(1))?);
+
+        let warnings = options.document.warnings.clone();
+        let cache = options.document.cache.clone();
+        let mut sink = PageImageSink {
+          pattern: image.pattern,
+          output_format: image.format.raster_format(image.quality),
+          dpr: image.dpr,
+          cache,
+          deny_warnings,
+          warnings: warnings.clone(),
+          batch_max: rayon::current_num_threads().clamp(1, 4),
+          current: None,
+          pending_bitmaps: Vec::new(),
+          pending_bytes: 0,
+          staged_files: Vec::new(),
+          uncovered: BTreeSet::new(),
+          summary: PageSummaryReport::default(),
+        };
+
+        let rendered = render_page_scenes(options, prep, &mut sink);
+        crate::logger::print(&warnings);
+        rendered.map_err(|error| match error {
+          PageScenesError::Pdf(err) => Box::new(err) as Box<dyn Error>,
+          PageScenesError::Sink(err) => err,
+        })?;
+        sink.flush_batch()?;
+        crate::logger::print(&warnings);
+        warn_uncovered_characters(std::mem::take(&mut sink.uncovered));
+        Logger::deny_warnings(deny_warnings)?;
+
+        for staged in sink.staged_files {
+          staged.commit()?;
+        }
+
+        sink.summary.report();
+        Ok(())
+      },
     )
   }
 
@@ -489,22 +594,29 @@ fn parse_page_ranges(value: &str) -> Result<PageRanges, String> {
 
 /// Resolves the print viewport used to evaluate `@media print` and page dimensions for PDF
 /// timeline inspection.
-fn resolved_print_viewport(document: &Document) -> Viewport {
-  let default_size = Size {
-    width: PageOptions::A4.width,
-    height: PageOptions::A4.height,
+fn prepare_pdf_options(
+  options: &mut PdfOptions<'_>,
+  print: Option<BuiltTree<PrintPrep>>,
+  at_ms: Option<u64>,
+) -> PrintPrep {
+  let mut prep = match print {
+    Some(built) => {
+      options.document.warnings = built.warnings;
+      options.document.cache = built.cache;
+      built.tree
+    }
+    None => PrintPrep::default(),
   };
-  let initial = Viewport::print_page(default_size);
-  let context = PageContext::default();
-  let sizing = context.sizing(initial);
-  let descriptors =
-    document
-      .stylesheet
-      .page_descriptors(initial, PageKind::First, &PageName::default(), &context);
-  let size = descriptors.size.map_or(default_size, |page_size| {
-    page_size.resolve(default_size, &sizing)
-  });
-  Viewport::print_page(size)
+  match at_ms {
+    Some(ms) => {
+      options.document.time_ms = ms;
+    }
+    None => {
+      options.document.time_ms = 0;
+      prep = prep.with_settle(settled_time_for_boxes);
+    }
+  }
+  prep
 }
 
 /// Parses `--background` as a CSS color.
@@ -522,6 +634,8 @@ impl PdfFlags {
       bands,
       fonts,
       images,
+      print,
+      ..
     }: Loaded,
     at_ms: Option<u64>,
     standard: PdfStandard,
@@ -534,15 +648,6 @@ impl PdfFlags {
       .map(AttachmentArg::read)
       .collect::<Result<Vec<_>, _>>()?;
     let [header, footer] = bands.map(|band| band.map(|document| document.node));
-    let time_ms = match at_ms {
-      Some(ms) => ms,
-      None => settled_time_ms(
-        &document,
-        resolved_print_viewport(&document),
-        &fonts,
-        &images,
-      ),
-    };
     let mut options = PdfOptions::builder()
       .document(document.render_options(Viewport::default(), &fonts, images))
       .page(PageOptions::A4)
@@ -552,7 +657,6 @@ impl PdfFlags {
     options.background_color = self.background;
     options.metadata = metadata;
     options.document.lang = document.lang;
-    options.document.time_ms = time_ms;
     options.standard = standard;
     options.tagged = tagged;
     options.attachments = attachments;
@@ -560,9 +664,10 @@ impl PdfFlags {
     options.uncovered_text = self.uncovered_text.into();
     options.header = header;
     options.footer = footer;
+    let prep = prepare_pdf_options(&mut options, print, at_ms);
 
     let warnings = options.document.warnings.clone();
-    let rendered = render_pdf(options);
+    let rendered = render_document_with(options, prep);
 
     crate::logger::print(&warnings);
     let rendered = rendered.map_err(|error| -> Box<dyn Error> {
@@ -600,6 +705,201 @@ fn top_level_unitless_number(value: &str) -> Option<String> {
   }
 
   None
+}
+
+/// Soft ceiling on raw RGBA bitmap bytes buffered in one parallel encoding batch.
+const BATCH_BITMAP_BYTES: usize = 64 * 1024 * 1024;
+
+#[derive(Default)]
+struct PageSummaryReport {
+  count: usize,
+  first: Option<PathBuf>,
+  last: Option<PathBuf>,
+  dims: Option<Option<(u32, u32)>>,
+  total_bytes: usize,
+}
+
+impl PageSummaryReport {
+  fn record(&mut self, path: &Path, dims: (u32, u32), bytes: usize) {
+    self.count += 1;
+    if self.first.is_none() {
+      self.first = Some(path.to_path_buf());
+    }
+    self.last = Some(path.to_path_buf());
+    self.dims = Some(match self.dims {
+      None => Some(dims),
+      Some(Some(existing)) if existing == dims => Some(existing),
+      Some(_) => None,
+    });
+    self.total_bytes += bytes;
+  }
+
+  fn report(&self) {
+    let (Some(first), Some(last)) = (&self.first, &self.last) else {
+      return;
+    };
+    let target = if self.count == 1 {
+      first.display().to_string()
+    } else {
+      format!("{}..{}", first.display(), last.display())
+    };
+    let page_word = if self.count == 1 { "page" } else { "pages" };
+    let detail = match self.dims.flatten() {
+      Some((width, height)) => format!("{} {page_word}, {width}x{height}", self.count),
+      None => format!("{} {page_word}", self.count),
+    };
+    report_written(&target, Some(&detail), Some(self.total_bytes));
+  }
+}
+
+enum ActivePage {
+  Raster(PageCanvas),
+  Svg(PageSvg, (u32, u32)),
+}
+
+struct PageImageSink {
+  pattern: PagePattern,
+  output_format: Option<OutputFormat>,
+  dpr: f32,
+  cache: Cache,
+  deny_warnings: bool,
+  warnings: Warnings,
+  batch_max: usize,
+  current: Option<(usize, ActivePage)>,
+  pending_bitmaps: Vec<(PathBuf, Bitmap)>,
+  pending_bytes: usize,
+  /// Held only under `--deny-warnings` so nothing appears before every page clears cleanly.
+  staged_files: Vec<StagedOutput>,
+  uncovered: BTreeSet<char>,
+  summary: PageSummaryReport,
+}
+
+impl PageImageSink {
+  fn check_denied_warnings(&mut self) -> Result<(), Box<dyn Error>> {
+    if !self.deny_warnings {
+      return Ok(());
+    }
+    crate::logger::print(&self.warnings);
+    if !self.uncovered.is_empty() {
+      warn_uncovered_characters(std::mem::take(&mut self.uncovered));
+    }
+    Logger::deny_warnings(true)?;
+    Ok(())
+  }
+
+  fn emit_encoded(
+    &mut self,
+    path: PathBuf,
+    dims: (u32, u32),
+    bytes: Vec<u8>,
+  ) -> Result<(), Box<dyn Error>> {
+    self.summary.record(&path, dims, bytes.len());
+    let staged = StagedOutput::stage_bytes(&path, &bytes)?;
+    if self.deny_warnings {
+      self.staged_files.push(staged);
+      Ok(())
+    } else {
+      staged.commit()
+    }
+  }
+
+  fn flush_batch(&mut self) -> Result<(), Box<dyn Error>> {
+    if self.pending_bitmaps.is_empty() {
+      return Ok(());
+    }
+    self.check_denied_warnings()?;
+    let output_format = self.output_format.expect("raster batch has output format");
+    let batch = std::mem::take(&mut self.pending_bitmaps);
+    self.pending_bytes = 0;
+
+    let encoded: Vec<((u32, u32), Vec<u8>)> = batch
+      .par_iter()
+      .map(|(path, bitmap)| -> Result<_, String> {
+        let dims = (bitmap.width(), bitmap.height());
+        let mut bytes = Vec::new();
+        write_image(bitmap, &mut bytes, output_format)
+          .map_err(|error| format!("{}: {error}", path.display()))?;
+        Ok((dims, bytes))
+      })
+      .collect::<Result<Vec<_>, _>>()?;
+
+    for ((path, _bitmap), (dims, bytes)) in batch.into_iter().zip(encoded) {
+      self.emit_encoded(path, dims, bytes)?;
+    }
+    Ok(())
+  }
+}
+
+impl PageSceneSink for PageImageSink {
+  type Error = Box<dyn Error>;
+
+  fn begin_page(
+    &mut self,
+    page_number: usize,
+    size: Size<f32>,
+    background: Option<Color>,
+  ) -> Result<(), Self::Error> {
+    let active = match self.output_format {
+      None => ActivePage::Svg(
+        PageSvg::new(size, background),
+        (
+          size.width.round().max(1.0) as u32,
+          size.height.round().max(1.0) as u32,
+        ),
+      ),
+      Some(_) => ActivePage::Raster(PageCanvas::try_new(
+        size,
+        self.dpr,
+        background,
+        self.cache.clone(),
+      )?),
+    };
+    self.current = Some((page_number, active));
+    Ok(())
+  }
+
+  fn draw_layer(&mut self, layer: PageLayer<'_>) -> Result<(), Self::Error> {
+    for ch in layer.scene.uncovered_characters_in(layer.window) {
+      self.uncovered.insert(ch);
+    }
+    let Some((_, active)) = self.current.as_mut() else {
+      return Ok(());
+    };
+    match active {
+      ActivePage::Raster(canvas) => {
+        canvas.paint_layer(layer.scene, layer.clip, layer.translate, layer.window)?;
+      }
+      ActivePage::Svg(svg, _) => {
+        svg.paint_layer(layer.scene, layer.clip, layer.translate, layer.window)?;
+      }
+    }
+    Ok(())
+  }
+
+  fn end_page(&mut self) -> Result<(), Self::Error> {
+    let Some((page_number, active)) = self.current.take() else {
+      return Ok(());
+    };
+    let path = self.pattern.format_path(page_number);
+    match active {
+      ActivePage::Svg(svg, dims) => {
+        self.check_denied_warnings()?;
+        let bytes = svg.finish().into_bytes();
+        self.emit_encoded(path, dims, bytes)?;
+      }
+      ActivePage::Raster(canvas) => {
+        let bitmap = canvas.into_bitmap()?;
+        let raw_bytes = bitmap.width() as usize * bitmap.height() as usize * 4;
+        self.pending_bytes += raw_bytes;
+        self.pending_bitmaps.push((path, bitmap));
+        if self.pending_bitmaps.len() >= self.batch_max || self.pending_bytes >= BATCH_BITMAP_BYTES
+        {
+          self.flush_batch()?;
+        }
+      }
+    }
+    Ok(())
+  }
 }
 
 #[cfg(test)]
@@ -665,5 +965,59 @@ mod tests {
     assert!(
       check_page_declaration("margin", "1cm } body { display: none } @page { margin: 1cm").is_err()
     );
+  }
+
+  #[test]
+  fn print_render_uses_one_style_tree_without_missing_assets_and_matches_unprepared_pdf() {
+    use std::path::Path;
+
+    use takumi::prelude::Fonts;
+    use takumi_pdf::{PdfDate, PdfMetadata, render_document};
+    use url::Url;
+
+    use crate::{
+      document::{Document, ImageCache},
+      sandbox::Sandbox,
+      stylesheet::StyleSheetLoader,
+    };
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let base = Url::from_file_path(root.join("index.html")).unwrap();
+    let sandbox = Sandbox::new([root.to_path_buf()]).unwrap();
+    let mut loader = StyleSheetLoader::new(&sandbox);
+    let html = r#"<!doctype html><html><body style="margin:0"><h1>Report</h1><p>Printed once.</p></body></html>"#;
+    let (document, _) = Document::load(html, base, None, [None, None], &[], &mut loader).unwrap();
+    let mut fonts = Fonts::default();
+    let mut images = ImageCache::default();
+    let mut warnings = Vec::new();
+
+    let print = document
+      .load_print_resources(&mut fonts, &mut images, &sandbox, &mut warnings)
+      .unwrap();
+    assert_eq!(print.style_trees, 1);
+    let images = images.into_images();
+
+    let fixed_date = PdfDate::parse("2026-08-06T00:00:00Z").unwrap();
+    let metadata = PdfMetadata {
+      creation_date: Some(fixed_date),
+      ..PdfMetadata::default()
+    };
+
+    let mut prepared_options = PdfOptions::builder()
+      .document(document.render_options(Viewport::default(), &fonts, images.clone()))
+      .page(PageOptions::A4)
+      .build();
+    prepared_options.metadata = Some(metadata.clone());
+    let prep = prepare_pdf_options(&mut prepared_options, Some(print), None);
+    let with_prebuilt = render_document_with(prepared_options, prep).unwrap();
+
+    let mut baseline_options = PdfOptions::builder()
+      .document(document.render_options(Viewport::default(), &fonts, images))
+      .page(PageOptions::A4)
+      .build();
+    baseline_options.metadata = Some(metadata);
+    let baseline = render_document(baseline_options).unwrap();
+
+    assert_eq!(with_prebuilt.bytes, baseline.bytes);
   }
 }

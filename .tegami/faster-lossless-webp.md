@@ -7,6 +7,6 @@ packages:
   "@takumi-rs/wasm": patch
 ---
 
-# Lossless WebP of photos encodes 7 to 10 times as fast
+# Lossless WebP encodes photos and gradients several times faster
 
-WebP without a `quality` is lossless. Encoding a 1200×630 card with a photo takes 7 to 10 ms instead of 61 to 77 ms on one core, and a gradient 9 ms instead of 39 ms. Their files are up to 2% larger, cards without photos or gradients keep their bytes. In WebAssembly, a whole photo card renders 1.65 to 1.97 times as fast.
+Lossless WebP encoding now skips speculative raw searches on photographic and gradient images, uses a smaller set of block predictors, and writes tokens through a buffered bit writer. On one thread, photographic 1200x630 cards encode 7x to 10x faster and gradient cards over 4x faster within 2% of their prior size, while flat UI cards stay byte-identical and WebAssembly renders stay fast without growing the module.

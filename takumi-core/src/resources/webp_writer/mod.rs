@@ -246,7 +246,7 @@ impl<'a> Names<'a> {
 fn prefers_prediction(pixels: &[Pixel], width: usize) -> bool {
   const SAMPLE: usize = 1 << 12;
   let total = pixels.len();
-  if width < 2 || total <= width * 2 {
+  if total < 131_072 || width < 2 || total <= width * 2 {
     return false;
   }
 
@@ -290,7 +290,10 @@ fn prefers_prediction(pixels: &[Pixel], width: usize) -> bool {
   let raw_bits = bits(&raw).min(bits(&raw_lg));
   let pred_bits = bits(&pred).min(bits(&pred_lg));
 
-  pred_bits < raw_bits * 0.78
+  if pred_bits >= raw_bits * 0.78 {
+    return false;
+  }
+  Tokens::sample_repeats(pixels, width).is_none_or(|sample| !sample.has_repeats())
 }
 
 /// A picture after its transforms, which `bits` holds.
@@ -332,7 +335,7 @@ impl Trial {
   fn predicted(mut bits: Bits, pixels: &[Pixel], width: usize, by_block: bool, fast: bool) -> Self {
     let by_block = THOROUGH && by_block;
     let modes = if by_block {
-      block_modes(pixels, width)
+      block_modes(pixels, width, fast)
     } else {
       vec![[0, 2, 0, 255]]
     };
@@ -347,7 +350,7 @@ impl Trial {
     if use_green {
       subtract_green(&mut pixels, &mut bits);
     }
-    if by_block && let Some(factors) = color_factors(&pixels, width) {
+    if by_block && let Some(factors) = color_factors(&pixels, width, fast) {
       bits.write(0b011 | ((BLOCK.ilog2() - 2) << 3), 6);
       bits.picture(&factors, stride);
       subtract_colors(&mut pixels, width, &factors);
@@ -356,13 +359,12 @@ impl Trial {
       if !fast {
         return Self::new(bits, &pixels, width);
       }
-      if let Some(runs_per_mille) = Tokens::sample_neighbor_runs(&pixels, width) {
-        let hash_extra = Tokens::sample_hash_extra(&pixels, width);
-        if hash_extra >= 50 && hash_extra * 4 >= 1000_usize.saturating_sub(runs_per_mille) {
+      if let Some(sample) = Tokens::sample_repeats(&pixels, width) {
+        if sample.has_repeats() {
           return Self::new(bits, &pixels, width);
         }
-        if runs_per_mille < 350 {
-          if runs_per_mille < 60 && hash_extra < 40 {
+        if sample.neighbor_per_mille < 350 {
+          if sample.neighbor_per_mille < 60 && sample.hash_extra_per_mille < 40 {
             return Self {
               bits,
               width,
@@ -380,11 +382,13 @@ impl Trial {
       }
       return Self::new_with(bits, &pixels, width, true);
     }
-    if zero_per_mille < 450
-      && let Some(runs_per_mille) = Tokens::sample_neighbor_runs(&pixels, width)
-      && runs_per_mille < 200
+    if pixels.len() >= 131_072
+      && zero_per_mille < 450
+      && let Some(sample) = Tokens::sample_repeats(&pixels, width)
+      && !sample.has_repeats()
+      && sample.neighbor_per_mille < 200
     {
-      if runs_per_mille < 60 {
+      if sample.neighbor_per_mille < 60 && sample.hash_extra_per_mille < 40 {
         return Self {
           bits,
           width,
@@ -422,7 +426,7 @@ impl Trial {
     let copies = Tokens::new(pixels, width);
     let Some((names, predicts)) = Names::renaming(&copies, pixels, width, palette) else {
       drop(copies);
-      return Self::predicted(bits, pixels, width, true, true);
+      return Self::predicted(bits, pixels, width, true, false);
     };
 
     if !predicts {
@@ -691,6 +695,216 @@ mod tests {
           );
         }
       }
+    }
+  }
+
+  #[test]
+  #[cfg(feature = "webp-reader")]
+  fn structured_pictures_round_trip() {
+    struct Rng(u64);
+    impl Rng {
+      fn new(seed: u64) -> Self {
+        Self(seed ^ 0x9E37_79B9_7F4A_7C15)
+      }
+      fn next(&mut self) -> u64 {
+        let mut x = self.0;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.0 = x;
+        x
+      }
+      fn range(&mut self, lo: usize, hi: usize) -> usize {
+        if hi <= lo {
+          lo
+        } else {
+          lo + (self.next() as usize % (hi - lo))
+        }
+      }
+      fn byte(&mut self) -> u8 {
+        (self.next() >> 24) as u8
+      }
+    }
+
+    let fill = |rgba: &mut [u8],
+                w: usize,
+                rect: (usize, usize, usize, usize),
+                kind: usize,
+                has_alpha: bool,
+                rng: &mut Rng| {
+      let (x0, y0, x1, y1) = rect;
+      let c0 = [
+        rng.byte(),
+        rng.byte(),
+        rng.byte(),
+        if has_alpha { rng.byte() } else { 255 },
+      ];
+      let c1 = [
+        rng.byte(),
+        rng.byte(),
+        rng.byte(),
+        if has_alpha { rng.byte() } else { 255 },
+      ];
+      let step_x = rng.range(1, 20);
+      let step_y = rng.range(1, 20);
+      let mask = [0x0F_u8, 0x3F, 0x7F, 0xFF][rng.range(0, 4)];
+      let base = [rng.byte(), rng.byte(), rng.byte()];
+      let rw = (x1 - x0).max(1);
+      let rh = (y1 - y0).max(1);
+      for y in y0..y1 {
+        let ly = y - y0;
+        for x in x0..x1 {
+          let lx = x - x0;
+          let px = match kind {
+            0 => c0,
+            1 => {
+              let t = ((lx * 255 / rw) + (ly * 255 / rh)) / 2;
+              let lerp =
+                |a: u8, b: u8| ((usize::from(a) * (255 - t) + usize::from(b) * t) / 255) as u8;
+              [
+                lerp(c0[0], c1[0]),
+                lerp(c0[1], c1[1]),
+                lerp(c0[2], c1[2]),
+                if has_alpha { lerp(c0[3], c1[3]) } else { 255 },
+              ]
+            }
+            2 => {
+              let v = rng.next();
+              [
+                base[0].wrapping_add((v as u8) & mask),
+                base[1].wrapping_add(((v >> 8) as u8) & mask),
+                base[2].wrapping_add(((v >> 16) as u8) & mask),
+                if has_alpha {
+                  ((v >> 24) as u8) | 0x80
+                } else {
+                  255
+                },
+              ]
+            }
+            3 => {
+              let pat = if step_x.is_multiple_of(2) {
+                (lx + ly) / step_x % 2 == 0
+              } else {
+                ly % step_y < (step_y / 2).max(1)
+              };
+              if pat { c0 } else { c1 }
+            }
+            4 => {
+              let cx = lx % 10;
+              let cy = ly % 16;
+              let word = ((lx / 10) * 31 + (ly / 16) * 97) ^ (step_x * 13);
+              let ink = (1..=7).contains(&cx)
+                && (2..=12).contains(&cy)
+                && ((word >> ((cx + cy) & 15)) & 1 == 1);
+              if ink { c1 } else { c0 }
+            }
+            _ => {
+              let v = rng.next();
+              let n = |s: u32| (((v >> s) & 7) as i32) - 3;
+              [
+                ((lx * 200 / rw) as i32 + (ly * 55 / rh) as i32 + n(0)).clamp(0, 255) as u8,
+                ((ly * 220 / rh) as i32 + n(8)).clamp(0, 255) as u8,
+                (255 - (lx * 180 / rw) as i32 + n(16)).clamp(0, 255) as u8,
+                if has_alpha {
+                  (200 + n(24) * 5).clamp(0, 255) as u8
+                } else {
+                  255
+                },
+              ]
+            }
+          };
+          let idx = (y * w + x) * 4;
+          rgba[idx..idx + 4].copy_from_slice(&px);
+        }
+      }
+    };
+
+    let check = |label: &str, rgba: &[u8], w: u32, h: u32, has_alpha: bool| -> usize {
+      let encoded = encode_webp_lossless(rgba, (w, h), has_alpha).unwrap();
+      let reader = WebpReader::new(&encoded)
+        .unwrap_or_else(|e| panic!("WebpReader failed on {label} ({w}x{h}): {e:?}"));
+      assert_eq!(reader.size(), (w, h), "size mismatch on {label}");
+      let decoded = reader.read_rgba().unwrap();
+      assert!(decoded == rgba, "pixel mismatch on {label} ({w}x{h})");
+      encoded.len()
+    };
+
+    // Multi-band final copy regressions (non-block-multiple footer and tall strip).
+    {
+      let (w, h) = (800_usize, 450_usize);
+      let mut rgba = vec![0_u8; w * h * 4];
+      let mut rng = Rng::new(10_001);
+      fill(&mut rgba, w, (0, 0, w, 177), 2, false, &mut rng);
+      fill(&mut rgba, w, (0, 177, w, 354), 2, false, &mut rng);
+      fill(&mut rgba, w, (0, 354, w, h), 0, false, &mut rng);
+      check("800x450_noise_footer", &rgba, w as u32, h as u32, false);
+    }
+    {
+      let (w, h) = (16_usize, 8000_usize);
+      let mut rgba = vec![0_u8; w * h * 4];
+      let mut rng = Rng::new(10_002);
+      fill(&mut rgba, w, (0, 0, w, 2500), 2, false, &mut rng);
+      fill(&mut rgba, w, (0, 2500, w, 5000), 2, false, &mut rng);
+      fill(&mut rgba, w, (0, 5000, w, h), 0, false, &mut rng);
+      check("16x8000_noise_footer", &rgba, w as u32, h as u32, false);
+    }
+    // Distant identical panels 300 rows apart must keep full-search compression.
+    {
+      let (w, h) = (800_usize, 600_usize);
+      let mut rgba = vec![0_u8; w * h * 4];
+      let mut rng = Rng::new(10_003);
+      fill(&mut rgba, w, (0, 0, w, 300), 1, false, &mut rng);
+      fill(&mut rgba, w, (32, 24, w - 32, 160), 4, false, &mut rng);
+      fill(&mut rgba, w, (32, 180, w - 32, 280), 5, false, &mut rng);
+      let half = w * 300 * 4;
+      rgba.copy_within(0..half, half);
+      let len = check("800x600_two_panels", &rgba, w as u32, h as u32, false);
+      // One panel alone is ~110 KB; without distant-copy detection two panels exceed 200 KB.
+      assert!(len < 160_000, "distant panels grew too large: {len} bytes");
+    }
+
+    // Fixed-seed sweep across classes, alpha, extreme ratios, and non-block-multiple heights.
+    let sizes = [
+      (1, 1),
+      (1, 2000),
+      (2000, 1),
+      (3, 1999),
+      (1999, 3),
+      (16, 1025),
+      (1025, 16),
+      (31, 65),
+      (65, 31),
+      (97, 131),
+      (193, 211),
+      (257, 129),
+    ];
+    for id in 0..160_usize {
+      let mut rng = Rng::new((id as u64).wrapping_mul(0x517C_C1B7_2722_0A95) ^ 0xA5A5_5A5A);
+      let (w, h) = if id < sizes.len() * 2 {
+        sizes[id % sizes.len()]
+      } else {
+        (rng.range(1, 130), rng.range(1, 130))
+      };
+      let has_alpha = id.is_multiple_of(3);
+      let mut rgba = vec![0_u8; w * h * 4];
+      let n_rows = rng.range(1, 5).min(h);
+      let n_cols = rng.range(1, 4).min(w);
+      for r in 0..n_rows {
+        let y0 = r * h / n_rows;
+        let y1 = (r + 1) * h / n_rows;
+        for c in 0..n_cols {
+          let x0 = c * w / n_cols;
+          let x1 = (c + 1) * w / n_cols;
+          let kind = rng.range(0, 6);
+          fill(&mut rgba, w, (x0, y0, x1, y1), kind, has_alpha, &mut rng);
+        }
+      }
+      if id % 5 == 0 && h >= 8 {
+        let ph = h / 2;
+        let bytes = w * ph * 4;
+        rgba.copy_within(0..bytes, w * (h - ph) * 4);
+      }
+      check("structured", &rgba, w as u32, h as u32, has_alpha);
     }
   }
 

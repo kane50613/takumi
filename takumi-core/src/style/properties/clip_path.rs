@@ -6,9 +6,9 @@ use crate::{
   geometry::{Point, Size},
   path_data::PathData,
   style::{
-    ComputedValue, FromCss, Holds, Length, NonNegative, ParseResult, PositionValue, Sides,
-    SizingContext, SpacePair, SvgResource, ToCss, ValueError, ValueParser, impl_computed_fields,
-    impl_css_enum, unexpected_token,
+    ComputedValue, FromCss, Holds, InterpolationContext, Length, NonNegative, ParseResult,
+    PositionValue, Sides, SizingContext, SpacePair, SvgResource, ToCss, ValueError, ValueParser,
+    discrete, impl_computed_fields, impl_css_enum, unexpected_token,
   },
 };
 
@@ -124,6 +124,117 @@ pub struct PathShape {
   pub fill_rule: Option<FillRule>,
   /// SVG path data string
   pub path: Box<str>,
+}
+
+/// The CSS 2.1 `clip` property (`auto` or `rect(top, right, bottom, left)`).
+#[derive(Debug, Clone, PartialEq, Default)]
+#[non_exhaustive]
+pub enum Clip {
+  /// No clipping region.
+  #[default]
+  Auto,
+  /// Clips an absolutely positioned box to `[top, right, bottom, left]` offsets from the border box.
+  Rect([Length; 4]),
+}
+
+impl ToCss for Clip {
+  fn to_css<W: std::fmt::Write>(&self, dest: &mut W) -> std::fmt::Result {
+    match self {
+      Self::Auto => dest.write_str("auto"),
+      Self::Rect(sides) => {
+        dest.write_str("rect(")?;
+        for (index, side) in sides.iter().enumerate() {
+          if index > 0 {
+            dest.write_str(", ")?;
+          }
+          side.to_css(dest)?;
+        }
+        dest.write_str(")")
+      }
+    }
+  }
+}
+
+impl ComputedValue for Clip {
+  fn make_computed(&mut self, sizing: &SizingContext) {
+    if let Self::Rect(sides) = self {
+      for side in sides {
+        side.make_computed(sizing);
+      }
+    }
+  }
+
+  fn list_bytes(&self, held: &mut Holds) -> usize {
+    match self {
+      Self::Auto => 0,
+      Self::Rect(sides) => sides.iter().map(|side| side.list_bytes(held)).sum(),
+    }
+  }
+
+  const IS_DISCRETE: bool = false;
+
+  fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
+    let (Self::Rect(from_sides), Self::Rect(to_sides)) = (from, to) else {
+      return discrete(from, to, at.progress);
+    };
+
+    if from_sides
+      .iter()
+      .zip(to_sides)
+      .any(|(a, b)| (*a == Length::Auto) != (*b == Length::Auto))
+    {
+      return discrete(from, to, at.progress);
+    }
+
+    Self::Rect(std::array::from_fn(|index| {
+      Length::between(&from_sides[index], &to_sides[index], at)
+    }))
+  }
+}
+
+impl<'i> FromCss<'i> for Clip {
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
+    if input
+      .try_parse(|input| input.expect_ident_matching("auto"))
+      .is_ok()
+    {
+      return Ok(Self::Auto);
+    }
+
+    let token = input.next()?;
+    let Token::Function(name) = token else {
+      return Err(unexpected_token!(token));
+    };
+    if !name.eq_ignore_ascii_case("rect") {
+      return Err(unexpected_token!(token));
+    }
+
+    input.nested(|input| {
+      let mut sides = [Length::Auto, Length::Auto, Length::Auto, Length::Auto];
+      let mut commas = false;
+
+      for (index, side) in sides.iter_mut().enumerate() {
+        if index == 1 {
+          commas = input.try_parse(Parser::expect_comma).is_ok();
+        } else if index > 1 && commas {
+          input.expect_comma()?;
+        }
+
+        *side = if input
+          .try_parse(|input| input.expect_ident_matching("auto"))
+          .is_ok()
+        {
+          Length::Auto
+        } else {
+          Length::parse_fixed(input)?
+        };
+      }
+
+      Ok(Self::Rect(sides))
+    })
+  }
+
+  const VALID_TOKENS: &'static [&'static str] = &["auto", "rect()"];
 }
 
 crate::style::css_functions! {
@@ -588,5 +699,62 @@ mod tests {
     for css in ["circle(at left right)", "circle(at top 10px)"] {
       assert!(BasicShape::from_css_str(css).is_err(), "{css}");
     }
+  }
+
+  #[test]
+  fn clip_parses_auto_and_rect_syntax() {
+    assert_eq!(Clip::from_css_str("auto"), Ok(Clip::Auto));
+    assert_eq!(
+      Clip::from_css_str("rect(0, 0, 0, 0)"),
+      Ok(Clip::Rect([
+        Length::zero(),
+        Length::zero(),
+        Length::zero(),
+        Length::zero()
+      ]))
+    );
+    assert_eq!(
+      Clip::from_css_str("rect(1px auto 2px 3px)"),
+      Ok(Clip::Rect([
+        Length::Px(1.0),
+        Length::Auto,
+        Length::Px(2.0),
+        Length::Px(3.0),
+      ]))
+    );
+    // Reject mixed separators and percentages.
+    assert!(Clip::from_css_str("rect(0, 0 0 0)").is_err());
+    assert!(Clip::from_css_str("rect(0, 10%, 0, 0)").is_err());
+    assert!(Clip::from_css_str("rect(0, 0, 0)").is_err());
+  }
+
+  #[test]
+  fn clip_interpolates_matching_auto_sides_and_falls_back_to_discrete() {
+    use crate::style::Color;
+
+    let sizing = SizingContext::for_media(crate::viewport::Viewport::new((100, 100)));
+    let interp = |from: &Clip, to: &Clip, progress: f32| {
+      Clip::interpolated(from, to, progress, &sizing, Color::black().into())
+    };
+
+    let from = Clip::from_css_str("rect(0, 40px, 40px, 0)").unwrap();
+    let to = Clip::from_css_str("rect(0, 80px, 40px, 0)").unwrap();
+    assert_eq!(
+      interp(&from, &to, 0.25),
+      Clip::from_css_str("rect(0, 50px, 40px, 0)").unwrap()
+    );
+
+    let from_auto = Clip::from_css_str("rect(auto, 40px, 40px, 0)").unwrap();
+    let to_auto = Clip::from_css_str("rect(auto, 80px, 40px, 0)").unwrap();
+    assert_eq!(
+      interp(&from_auto, &to_auto, 0.25),
+      Clip::from_css_str("rect(auto, 50px, 40px, 0)").unwrap()
+    );
+
+    // Mismatched `auto` sides and `auto` vs `rect(...)` step discretely at 50%.
+    assert_eq!(interp(&from_auto, &to, 0.25), from_auto);
+    assert_eq!(interp(&from_auto, &to, 0.5), to);
+    assert_eq!(interp(&Clip::Auto, &from, 0.25), Clip::Auto);
+    assert_eq!(interp(&Clip::Auto, &from, 0.5), from);
   }
 }

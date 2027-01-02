@@ -23,7 +23,7 @@ use crate::{
   animation::{
     ffmpeg::{VideoFormat, encode_video},
     sheet::{MAX_SHEET_COUNT, MIN_SHEET_COUNT, render_contact_sheet},
-    timeline::{AnimationJob, TimelineWindow, inspect_timeline},
+    timeline::{AnimationJob, TimelineWindow, inspect_boxes, inspect_timeline},
   },
   input::{OutputArgs, StagedOutput, UsageError},
   logger::{Logger, print},
@@ -224,7 +224,10 @@ pub(crate) fn render_animation_output(
     }
   }
 
-  let summary = inspect_timeline(&loaded.document, viewport, &loaded.fonts, &loaded.images);
+  let summary = match &loaded.screen {
+    Some(screen) => inspect_boxes(&screen.tree),
+    None => inspect_timeline(&loaded.document, viewport, &loaded.fonts, &loaded.images),
+  };
   let window = TimelineWindow::resolve(
     options.resolved_from_ms(),
     options.to_ms,
@@ -269,7 +272,10 @@ pub(crate) fn render_sheet_bitmap(
   options: AnimationOptions,
   count: u32,
 ) -> Result<Bitmap, Box<dyn Error>> {
-  let summary = inspect_timeline(&loaded.document, viewport, &loaded.fonts, &loaded.images);
+  let summary = match &loaded.screen {
+    Some(screen) => inspect_boxes(&screen.tree),
+    None => inspect_timeline(&loaded.document, viewport, &loaded.fonts, &loaded.images),
+  };
   let window = TimelineWindow::resolve(
     options.resolved_from_ms(),
     options.to_ms,

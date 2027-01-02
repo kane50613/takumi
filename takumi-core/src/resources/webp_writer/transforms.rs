@@ -327,7 +327,7 @@ pub(super) fn less_shares([red, green, blue, alpha]: Pixel, factors: Pixel) -> P
 /// The factors of each block that fit its colors with the least squares. `None` when they save less
 /// than their own size.
 #[cfg_attr(not(target_arch = "wasm32"), optimize(speed))]
-pub(super) fn color_factors(pixels: &[Pixel], width: usize) -> Option<Vec<Pixel>> {
+pub(super) fn color_factors(pixels: &[Pixel], width: usize, fast: bool) -> Option<Vec<Pixel>> {
   const NONE: Pixel = [0, 0, 0, 255];
   const PRICE: u32 = 24;
 
@@ -340,7 +340,8 @@ pub(super) fn color_factors(pixels: &[Pixel], width: usize) -> Option<Vec<Pixel>
     let top = (idx / stride) * BLOCK;
     let start = (idx % stride) * BLOCK;
     let end = (start + BLOCK).min(width);
-    let rows = (top..(top + BLOCK).min(height)).step_by(4);
+    let step = if fast { 4_usize } else { 2_usize };
+    let rows = (top..(top + BLOCK).min(height)).step_by(step);
     let block = || {
       rows.clone().flat_map(move |row| {
         pixels[row * width + start..row * width + end]
@@ -391,8 +392,8 @@ pub(super) fn color_factors(pixels: &[Pixel], width: usize) -> Option<Vec<Pixel>
       after += size_of_level(less[0]) + size_of_level(less[2]);
     }
 
-    if (before.saturating_sub(after)) * 4 > PRICE {
-      (trial, (before - after) * 4 - PRICE)
+    if (before.saturating_sub(after)) * step as u32 > PRICE {
+      (trial, (before - after) * step as u32 - PRICE)
     } else {
       (NONE, 0)
     }
@@ -508,6 +509,9 @@ pub(super) fn subtract_predictions(pixels: &[Pixel], width: usize, modes: &[Pixe
     for (block, mode) in row_modes[..stride].iter().enumerate() {
       let from = (block * BLOCK).max(1);
       let end = ((block + 1) * BLOCK).min(width);
+      if from >= end {
+        continue;
+      }
       let here = &source[from..end];
       let left = &source[from - 1..end - 1];
       let up = &above[from..end];
@@ -559,7 +563,32 @@ pub(super) fn subtract_predictions(pixels: &[Pixel], width: usize, modes: &[Pixe
             *output = value.wrapping_sub(gradient(l, t, c));
           }
         }
-        _ => {
+        3 => {
+          let up_right = &pixels[start - width + from + 1..start - width + end + 1];
+          if here != up_right {
+            for ((output, &value), &estimate) in residual
+              .as_flattened_mut()
+              .iter_mut()
+              .zip(here.as_flattened())
+              .zip(up_right.as_flattened())
+            {
+              *output = value.wrapping_sub(estimate);
+            }
+          }
+        }
+        4 => {
+          if here != up_left {
+            for ((output, &value), &estimate) in residual
+              .as_flattened_mut()
+              .iter_mut()
+              .zip(here.as_flattened())
+              .zip(up_left.as_flattened())
+            {
+              *output = value.wrapping_sub(estimate);
+            }
+          }
+        }
+        13 => {
           for ((((output, &value), &l), &t), &c) in residual
             .as_flattened_mut()
             .iter_mut()
@@ -571,6 +600,16 @@ pub(super) fn subtract_predictions(pixels: &[Pixel], width: usize, modes: &[Pixe
             let mid = i16::from(average(l, t));
             let estimate = (mid + (mid - i16::from(c)) / 2).clamp(0, 255) as u8;
             *output = value.wrapping_sub(estimate);
+          }
+        }
+        other => {
+          for (column, output) in (from..end).zip(residual) {
+            let l = source[column - 1];
+            let c = above[column - 1];
+            let top_px = above[column];
+            let r = above.get(column + 1).copied().unwrap_or(source[0]);
+            let prediction = predict(other, l, top_px, r, c);
+            *output = array::from_fn(|i| source[column][i].wrapping_sub(prediction[i]));
           }
         }
       }
@@ -604,12 +643,26 @@ pub(super) fn gradient(left: u8, above: u8, corner: u8) -> u8 {
   (i16::from(left) + i16::from(above) - i16::from(corner)).clamp(0, 255) as u8
 }
 
+/// The estimate of a pixel from its neighbors for the less common predictor modes.
+#[inline(always)]
+fn predict(mode: u8, left: Pixel, top: Pixel, right: Pixel, corner: Pixel) -> Pixel {
+  let mean = |a: Pixel, b: Pixel| array::from_fn(|i| average(a[i], b[i]));
+  match mode {
+    5 => mean(mean(left, right), top),
+    6 => mean(left, corner),
+    8 => mean(corner, top),
+    9 => mean(top, right),
+    _ => mean(mean(left, corner), mean(top, right)),
+  }
+}
+
 /// The predictor of each block by the sizes of a sample of its residuals.
 #[cfg_attr(not(target_arch = "wasm32"), optimize(speed))]
-pub(super) fn block_modes(pixels: &[Pixel], width: usize) -> Vec<Pixel> {
+pub(super) fn block_modes(pixels: &[Pixel], width: usize, fast: bool) -> Vec<Pixel> {
   // Coprime to 8 so JPEG 8x8 block boundaries are sampled evenly across rows.
-  const ROW_STEP: usize = 5;
-  const MODES: [u8; 6] = [1, 2, 7, 11, 12, 13];
+  const FAST_MODES: [u8; 8] = [1, 2, 7, 11, 12, 3, 4, 13];
+  const ALL_MODES: [u8; 13] = [1, 2, 7, 11, 12, 3, 4, 13, 5, 6, 8, 9, 10];
+  let row_step = if fast { 5 } else { 3 };
 
   let height = pixels.len() / width;
   let stride = width.div_ceil(BLOCK);
@@ -621,7 +674,7 @@ pub(super) fn block_modes(pixels: &[Pixel], width: usize) -> Vec<Pixel> {
     let start = (idx % stride) * BLOCK;
     let from = start.max(1);
     let end = (start + BLOCK).min(width);
-    let rows = (top.max(1)..(top + BLOCK).min(height)).step_by(ROW_STEP);
+    let rows = (top.max(1)..(top + BLOCK).min(height)).step_by(row_step);
     let repeats = |back: usize| {
       rows.clone().all(|row| {
         let (from, end) = (row * width + from, row * width + end);
@@ -635,53 +688,150 @@ pub(super) fn block_modes(pixels: &[Pixel], width: usize) -> Vec<Pixel> {
       (true, false) => 1,
       (false, true) => 2,
       (false, false) => {
-        let mut scores = [0_u32; MODES.len()];
-
-        for row in rows {
-          let row_start = row * width;
-          let above_start = row_start - width;
-          let here = &pixels[row_start + from..row_start + end];
-          let left = &pixels[row_start + from - 1..row_start + end - 1];
-          let top_row = &pixels[above_start + from..above_start + end];
-          let corner = &pixels[above_start + from - 1..above_start + end - 1];
-
-          for (((&h, &l), &t), &c) in here.iter().zip(left).zip(top_row).zip(corner) {
-            let mut s1 = 0_u32;
-            let mut s2 = 0_u32;
-            let mut s7 = 0_u32;
-            let mut s12 = 0_u32;
-            let mut s13 = 0_u32;
-            let mut delta = 0_i32;
-
-            for i in 0..4 {
-              let hi = h[i];
-              let li = l[i];
-              let ti = t[i];
-              let ci = c[i];
-              s1 += u32::from(LEVEL_BITS[usize::from(hi.wrapping_sub(li))]);
-              s2 += u32::from(LEVEL_BITS[usize::from(hi.wrapping_sub(ti))]);
-              let avg = average(li, ti);
-              s7 += u32::from(LEVEL_BITS[usize::from(hi.wrapping_sub(avg))]);
-              let grad = gradient(li, ti, ci);
-              s12 += u32::from(LEVEL_BITS[usize::from(hi.wrapping_sub(grad))]);
-              let mid = i16::from(avg);
-              let half = (mid + (mid - i16::from(ci)) / 2).clamp(0, 255) as u8;
-              s13 += u32::from(LEVEL_BITS[usize::from(hi.wrapping_sub(half))]);
-              delta += i32::from(ti.abs_diff(ci)) - i32::from(li.abs_diff(ci));
+        if fast {
+          let mut scores = [0_u32; FAST_MODES.len()];
+          for row in rows {
+            let row_start = row * width;
+            let above_start = row_start - width;
+            if from >= end {
+              continue;
             }
+            let here = &pixels[row_start + from..row_start + end];
+            let left = &pixels[row_start + from - 1..row_start + end - 1];
+            let top_row = &pixels[above_start + from..above_start + end];
+            let top_right = &pixels[above_start + from + 1..above_start + end + 1];
+            let corner = &pixels[above_start + from - 1..above_start + end - 1];
 
-            scores[0] += s1;
-            scores[1] += s2;
-            scores[2] += s7;
-            scores[3] += if delta < 0 { s1 } else { s2 };
-            scores[4] += s12;
-            scores[5] += s13;
+            for ((((&h, &l), &t), &r), &c) in here
+              .iter()
+              .zip(left)
+              .zip(top_row)
+              .zip(top_right)
+              .zip(corner)
+            {
+              let mut s1 = 0_u32;
+              let mut s2 = 0_u32;
+              let mut s3 = 0_u32;
+              let mut s4 = 0_u32;
+              let mut s7 = 0_u32;
+              let mut s12 = 0_u32;
+              let mut s13 = 0_u32;
+              let mut delta = 0_i32;
+
+              for i in 0..4 {
+                let hi = h[i];
+                let li = l[i];
+                let ti = t[i];
+                let ri = r[i];
+                let ci = c[i];
+                s1 += u32::from(LEVEL_BITS[usize::from(hi.wrapping_sub(li))]);
+                s2 += u32::from(LEVEL_BITS[usize::from(hi.wrapping_sub(ti))]);
+                s3 += u32::from(LEVEL_BITS[usize::from(hi.wrapping_sub(ri))]);
+                s4 += u32::from(LEVEL_BITS[usize::from(hi.wrapping_sub(ci))]);
+                let avg = average(li, ti);
+                s7 += u32::from(LEVEL_BITS[usize::from(hi.wrapping_sub(avg))]);
+                s12 += u32::from(LEVEL_BITS[usize::from(hi.wrapping_sub(gradient(li, ti, ci)))]);
+                let mid = i16::from(avg);
+                let half = (mid + (mid - i16::from(ci)) / 2).clamp(0, 255) as u8;
+                s13 += u32::from(LEVEL_BITS[usize::from(hi.wrapping_sub(half))]);
+                delta += i32::from(ti.abs_diff(ci)) - i32::from(li.abs_diff(ci));
+              }
+
+              scores[0] += s1;
+              scores[1] += s2;
+              scores[2] += s7;
+              scores[3] += if delta < 0 { s1 } else { s2 };
+              scores[4] += s12;
+              scores[5] += s3;
+              scores[6] += s4;
+              scores[7] += s13;
+            }
           }
-        }
+          (0..scores.len())
+            .min_by_key(|&mode| scores[mode])
+            .map_or(1, |best| FAST_MODES[best])
+        } else {
+          let mut scores = [0_u32; ALL_MODES.len()];
+          for row in rows {
+            let row_start = row * width;
+            let above_start = row_start - width;
+            if from >= end {
+              continue;
+            }
+            let here = &pixels[row_start + from..row_start + end];
+            let left = &pixels[row_start + from - 1..row_start + end - 1];
+            let top_row = &pixels[above_start + from..above_start + end];
+            let top_right = &pixels[above_start + from + 1..above_start + end + 1];
+            let corner = &pixels[above_start + from - 1..above_start + end - 1];
 
-        (0..scores.len())
-          .min_by_key(|&mode| scores[mode])
-          .map_or(1, |best| MODES[best])
+            for ((((&h, &l), &t), &r), &c) in here
+              .iter()
+              .zip(left)
+              .zip(top_row)
+              .zip(top_right)
+              .zip(corner)
+            {
+              let mut s1 = 0_u32;
+              let mut s2 = 0_u32;
+              let mut s3 = 0_u32;
+              let mut s4 = 0_u32;
+              let mut s5 = 0_u32;
+              let mut s6 = 0_u32;
+              let mut s7 = 0_u32;
+              let mut s8 = 0_u32;
+              let mut s9 = 0_u32;
+              let mut s10 = 0_u32;
+              let mut s12 = 0_u32;
+              let mut s13 = 0_u32;
+              let mut delta = 0_i32;
+
+              for i in 0..4 {
+                let hi = h[i];
+                let li = l[i];
+                let ti = t[i];
+                let ri = r[i];
+                let ci = c[i];
+                let b = |pred: u8| u32::from(LEVEL_BITS[usize::from(hi.wrapping_sub(pred))]);
+                s1 += b(li);
+                s2 += b(ti);
+                s3 += b(ri);
+                s4 += b(ci);
+                let m_lr = average(li, ri);
+                let m_lc = average(li, ci);
+                let m_lt = average(li, ti);
+                let m_ct = average(ci, ti);
+                let m_tr = average(ti, ri);
+                s5 += b(average(m_lr, ti));
+                s6 += b(m_lc);
+                s7 += b(m_lt);
+                s8 += b(m_ct);
+                s9 += b(m_tr);
+                s10 += b(average(m_lc, m_tr));
+                s12 += b(gradient(li, ti, ci));
+                let mid = i16::from(m_lt);
+                s13 += b((mid + (mid - i16::from(ci)) / 2).clamp(0, 255) as u8);
+                delta += i32::from(ti.abs_diff(ci)) - i32::from(li.abs_diff(ci));
+              }
+
+              scores[0] += s1;
+              scores[1] += s2;
+              scores[2] += s7;
+              scores[3] += if delta < 0 { s1 } else { s2 };
+              scores[4] += s12;
+              scores[5] += s3;
+              scores[6] += s4;
+              scores[7] += s13;
+              scores[8] += s5;
+              scores[9] += s6;
+              scores[10] += s8;
+              scores[11] += s9;
+              scores[12] += s10;
+            }
+          }
+          (0..scores.len())
+            .min_by_key(|&mode| scores[mode])
+            .map_or(1, |best| ALL_MODES[best])
+        }
       }
     }
   };

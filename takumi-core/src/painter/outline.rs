@@ -70,6 +70,11 @@ impl InlineOutlines {
     origin + self.origin
   }
 
+  /// The transform placing the block's border box, given the painting box's `transform`.
+  pub fn block_transform(&self, transform: Affine) -> Affine {
+    transform * Affine::translation(self.origin.x, self.origin.y)
+  }
+
   /// Paints the outline of each element on the lines `keep` accepts, each rect an item of the
   /// block's border box, the painting box at `origin`.
   pub fn paint(
