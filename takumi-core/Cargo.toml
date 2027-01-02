@@ -99,6 +99,8 @@ font-face = []
 # Blink's block fragmentation, which lays content out across pages. Off by default; `takumi-pdf`
 # turns it on.
 fragmentation = []
+# Structured CSS capability catalog derived from the property table, for the CLI and docs.
+css-catalog = []
 
 [build-dependencies.serde_json]
 workspace = true
