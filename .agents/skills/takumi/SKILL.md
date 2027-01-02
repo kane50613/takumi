@@ -19,7 +19,7 @@ takumi https://example.com -o site.png --css ".cookie-banner{display:none!import
 takumi paint card.html --width 1200 --height 630
 ```
 
-- The output extension picks `png`, `jpg`/`jpeg`, `webp`, `svg`, `gif`, `apng`, `mp4`, `webm`, `mov`, or `pdf` (override with `--format`, required for `-o -`). Pass `--at <time>` to sample a CSS animation frame, or `--sheet` for a contact sheet.
+- The output extension picks `png`, `jpg`/`jpeg`, `webp`, `svg`, `gif`, `apng`, `mp4`, `webm`, `mov`, or `pdf` (override with `--format`, required for `-o -`). Pass `--at <time>` to sample a frame, or `--sheet` for a contact sheet. Sequence multi-scene films in one HTML file with `data-start` and `data-duration` attributes.
 - `-o page-%d.png` (or `%03d`, `.jpg`, `.webp`, `.svg`) renders one image per paginated sheet with `@page` boxes, `--header`, `--footer`, `--pages`, `--dpr`, `--quality`, and `--at`.
 - `--font <file or dir>` registers a font file or every font in a folder (non-recursive). System fonts are never read, and the built-in Geist font covers Latin only.
 - `--css <file or rules>` appends author CSS after every sheet on the page (values containing `{` are inline rules, all others are CSS files). Only the named file is read, so `@import` sheets, fonts, and images beside it need `--allow-read <dir>`. Use `!important` when overriding higher-specificity page rules.

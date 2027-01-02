@@ -70,6 +70,7 @@ takumi promo.html -o sheet.png --sheet
 - Still images, paged images, and PDFs default to the end of finite animations so fade-in pages appear settled. Pass `--at` to sample a specific CSS timestamp instead.
 - Video output requires `ffmpeg` on `PATH`. Transparent `.webm` uses VP9 (`yuva420p`) and transparent `.mov` uses ProRes 4444 (`yuva444p10le`); opaque clips use H.264 or VP9 in BT.709 `yuv420p`.
 - `--sheet [n]` renders `n` (default 9, 2–64) evenly spaced frames into one labeled still image.
+- Combine multiple scenes in one HTML file with `data-start` and `data-duration` attributes. See [Multi-scene films](/docs/animation#multi-scene-films).
 
 ## SVG files [#render-svg-files]
 
