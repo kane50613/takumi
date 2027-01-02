@@ -126,6 +126,8 @@ type PublicOptions<Render, Svg, Animation, Prepare, PrepareAnimation> = {
 export type Checks = [
   Expect<Passes<RenderFunctions<typeof js>>>,
   Expect<Passes<RenderFunctions<typeof jsRequire>>>,
+  Expect<Passes<ImageResponseClass<InstanceOf<typeof js, "ImageResponse">>>>,
+  Expect<Passes<ImageResponseClass<InstanceOf<typeof jsRequire, "ImageResponse">>>>,
   Expect<Passes<ImageResponseClass<InstanceOf<typeof response, "ImageResponse">>>>,
   Expect<Passes<ImageResponseClass<InstanceOf<typeof responseRequire, "ImageResponse">>>>,
   Expect<Passes<RendererClass<InstanceOf<typeof core, "Renderer">>>>,

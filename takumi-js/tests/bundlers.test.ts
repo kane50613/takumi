@@ -129,6 +129,77 @@ describe("#backend resolution by import condition", () => {
     expect(code).not.toContain("@takumi-rs/wasm/wasm-url");
     expect(code).not.toContain("@takumi-rs/wasm/node");
   });
+
+  test("importing render alone tree-shakes ImageResponse out", () => {
+    const code = bundle({ target: "node" });
+
+    expect(code).not.toContain("ImageResponse");
+    expect(code).not.toContain("Failed to render image.");
+  });
+});
+
+describe("takumi-js root ImageResponse bundling", () => {
+  test.each([[["workerd"]], [["workerd", "worker"]]])(
+    "%p imports the bare WASM binary",
+    (conditions) => {
+      const responseDir = mkdtempSync(join(import.meta.dir, "..", "node_modules", ".root-ir-"));
+      const responseEntry = join(responseDir, "entry.mjs");
+
+      writeFileSync(
+        responseEntry,
+        "import { ImageResponse } from 'takumi-js';\nglobalThis.__keep = ImageResponse;\n",
+      );
+
+      try {
+        const built = Bun.spawnSync([
+          "bun",
+          "build",
+          responseEntry,
+          "--external=*.wasm",
+          ...conditions.map((condition) => `--conditions=${condition}`),
+        ]);
+        const code = built.stdout.toString();
+
+        expect(built.exitCode).toBe(0);
+        expect(code).toMatch(/import \w+ from "[^"]*takumi_wasm_bg\.wasm"/);
+        expect(code).not.toContain("takumi_wasm_bg.wasm?");
+        expect(code).not.toContain('new URL("../pkg/takumi_wasm_bg.wasm"');
+      } finally {
+        rmSync(responseDir, { recursive: true, force: true });
+      }
+    },
+    60_000,
+  );
+
+  test("node root ImageResponse loads native core without WASM", () => {
+    const responseDir = mkdtempSync(join(import.meta.dir, "..", "node_modules", ".root-ir-node-"));
+    const responseEntry = join(responseDir, "entry.mjs");
+
+    writeFileSync(
+      responseEntry,
+      "import { ImageResponse } from 'takumi-js';\nglobalThis.__keep = ImageResponse;\n",
+    );
+
+    try {
+      const built = Bun.spawnSync([
+        "bun",
+        "build",
+        responseEntry,
+        "--target=node",
+        "--external=@takumi-rs/core",
+        "--external=@takumi-rs/wasm",
+        "--external=@takumi-rs/wasm/*",
+      ]);
+      const code = built.stdout.toString();
+
+      expect(built.exitCode).toBe(0);
+      expect(code).toContain("@takumi-rs/core");
+      expect(code).not.toContain("@takumi-rs/wasm/wasm-url");
+      expect(code).not.toContain("@takumi-rs/wasm/node");
+    } finally {
+      rmSync(responseDir, { recursive: true, force: true });
+    }
+  });
 });
 
 // Wrangler loads a bare `.wasm` import as a `WebAssembly.Module`. A `?url` or
