@@ -21,7 +21,7 @@ const image = await render(<div className="card">Hello</div>, {
 });
 ```
 
-A `<style>` tag in the JSX or HTML works too. See [what the stylesheet supports](/docs/reference/css) and the [full property list](/docs/reference#style-properties).
+A `<style>` tag in the JSX or HTML works too. See [what the stylesheet supports](/docs/reference/css) and the [full property list](/docs/reference/css-properties).
 
 ### HTML string with fonts and CSS to PNG
 
@@ -82,7 +82,7 @@ The `style` prop beats a stylesheet, and a stylesheet beats a Tailwind class. `!
 - Interaction selectors such as `:hover` and `:focus` never match.
 - Headings and paragraphs keep their default margins. Set `margin: 0` to remove them.
 - Text is always horizontal.
-- Unsupported properties and invalid values are skipped. The [property reference](/docs/reference#style-properties) lists supported properties and explains which skipped declarations warn.
+- Unsupported properties and invalid values are skipped. The [property reference](/docs/reference/css-properties) lists supported properties and explains which skipped declarations warn.
 
 <Moved
   to="/docs/reference/css"
