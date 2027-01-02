@@ -597,7 +597,6 @@ mod imp {
           add_edge(2 * e.parent, s_node);
         }
 
-        let follows = (e.dep, 0, false);
         let (dep, off, neg) = if let Some(raw) = e.start_attr {
           match parse_start_expr(raw) {
             None => {
@@ -626,7 +625,7 @@ mod imp {
                   && (end..=last_inside[end as usize]).contains(&(i as u32));
                 if never_ends {
                   self.warn(WARN_ATTR);
-                  follows
+                  (NONE, 0, false)
                 } else {
                   (target as u32, off, neg)
                 }
@@ -638,7 +637,7 @@ mod imp {
             },
           }
         } else {
-          follows
+          (e.dep, 0, false)
         };
         if dep != NONE {
           add_edge(2 * dep + 1, s_node);
@@ -1640,6 +1639,27 @@ mod imp {
         );
         assert_eq!(warns.len(), 1, "{warns:?}");
       }
+
+      let (w, warns) = resolve(Node::container([timed(
+        None,
+        Some("0"),
+        None,
+        [
+          timed(Some("a"), Some("0"), None, []),
+          timed(Some("b"), Some("c"), Some("1"), []),
+          timed(Some("c"), Some("a"), Some("1"), []),
+        ],
+      )]));
+      assert_eq!(
+        w,
+        vec![
+          (0, Some(2000)),
+          (0, Some(2000)),
+          (1000, Some(2000)),
+          (0, Some(1000)),
+        ]
+      );
+      assert_eq!(warns.len(), 1, "{warns:?}");
 
       let scene = |id, start, still| {
         timed(
