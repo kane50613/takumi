@@ -690,7 +690,7 @@ mod tests {
   use takumi_core::geometry::{Point, Size};
 
   use super::{Fill, MASK_RUN, MaskView, Paint, scale_premultiplied_pixel};
-  use crate::{Placement, canvas::noise, style::BlendMode};
+  use crate::{Placement, style::BlendMode, testing::noise};
 
   /// Coverage that runs empty or full, as glyph and clip masks do.
   fn coverage(index: usize, salt: u32) -> u8 {

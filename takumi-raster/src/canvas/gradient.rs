@@ -8,8 +8,6 @@ use takumi_core::{
   paint::ResolvedGradient,
 };
 
-#[cfg(test)]
-use super::MaskView;
 use crate::{
   BoxStyle,
   gradient::{ConstantAxis, Gradient},
@@ -102,23 +100,6 @@ impl GradientTile {
   pub(crate) fn rows<P: ShadedPixel>(&self, x_start: u32, width: u32) -> GradientRows<'_, P> {
     let origin = Point::new(self.origin.x + x_start as i32, self.origin.y);
     GradientRows::new(&self.shader, origin, width, self.height())
-  }
-
-  #[cfg(test)]
-  fn overlay(
-    &self,
-    pixmap: &mut crate::pixmap::PixmapMut<'_>,
-    offset: Point<f32>,
-    mode: crate::style::BlendMode,
-    clip: Option<MaskView<'_>>,
-  ) {
-    super::PaintSource::Gradient(self).blit(
-      pixmap,
-      Point::new(offset.x as i32, offset.y as i32),
-      mode,
-      clip,
-      None,
-    )
   }
 }
 impl<'a, P: ShadedPixel> GradientRows<'a, P> {
@@ -232,6 +213,24 @@ mod tests {
       &context(size, dither),
     )
     .unwrap()
+  }
+
+  impl GradientTile {
+    fn overlay(
+      &self,
+      pixmap: &mut crate::pixmap::PixmapMut<'_>,
+      offset: Point<f32>,
+      mode: crate::style::BlendMode,
+      clip: Option<super::super::MaskView<'_>>,
+    ) {
+      super::super::PaintSource::Gradient(self).blit(
+        pixmap,
+        Point::new(offset.x as i32, offset.y as i32),
+        mode,
+        clip,
+        None,
+      )
+    }
   }
 
   /// Every pixel of `tile`, filled through its rows.

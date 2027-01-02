@@ -5,7 +5,7 @@ use takumi_core::{
   style::Affine,
 };
 
-use super::{apply, apply_to_layer};
+use super::{apply, apply::apply_to_layer};
 
 /// Applies the SVG `<filter>` with `id="{filter_id}"` in `markup` to a premultiplied RGBA `layer`
 /// in place. An invalid filter reference hides the element.

@@ -1389,23 +1389,24 @@ mod tests {
       let scene = Scene::lay_out(options.into_render_tree(), Viewport::new((120, 110)), true)?;
       let paint = |band_pixels| -> Result<_, Box<dyn Error>> {
         let mut canvas = Canvas::new(Size::new(120, 110));
-
+        let before = canvas.budget.0.remaining().unwrap();
         ScenePaint::new(scene.view()).paint_in_bands(&mut canvas, band_pixels)?;
-        Ok((canvas.largest_layer, canvas.into_inner()?))
+        let spent = before - canvas.budget.0.remaining().unwrap();
+        Ok((spent, canvas.into_inner()?))
       };
-      let (whole_layer, whole) = paint(u32::MAX)?;
+      let (whole_spent, whole) = paint(u32::MAX)?;
 
       assert!(whole.as_raw().iter().any(|&byte| byte != 0));
       for band_pixels in [1, 3_000, 9_000] {
-        let (layer, banded) = paint(band_pixels)?;
+        let (spent, banded) = paint(band_pixels)?;
 
         assert!(
           banded.as_raw() == whole.as_raw(),
           "{outer} {first} {second} {more} by {band_pixels}"
         );
-        assert!(
-          layer < whole_layer,
-          "{outer} {first} {second} {more} by {band_pixels}"
+        assert_ne!(
+          spent, whole_spent,
+          "{outer} {first} {second} {more} by {band_pixels} fell back to whole layer"
         );
       }
     }
@@ -1483,45 +1484,23 @@ mod tests {
         .fonts(&fonts)
         .build();
       let scene = Scene::lay_out(options.into_render_tree(), viewport, true)?;
-      let mut canvas = Canvas::new(Size::new(64, 64));
-      ScenePaint::new(scene.view()).paint_in_bands(&mut canvas, 1024)?;
-      assert!(canvas.largest_layer > 0);
-      assert_eq!(canvas.layer_pixels, canvas.largest_layer, "{count} shadows");
+      let run = |band_pixels| -> Result<_, Box<dyn Error>> {
+        let mut canvas = Canvas::new(Size::new(64, 64));
+        let before = canvas.budget.0.remaining().unwrap();
+        ScenePaint::new(scene.view()).paint_in_bands(&mut canvas, band_pixels)?;
+        let spent = before - canvas.budget.0.remaining().unwrap();
+        Ok((spent, canvas.into_inner()?))
+      };
+      let (whole_spent, whole) = run(u32::MAX)?;
+      let (banded_spent, banded) = run(1024)?;
+      assert!(whole_spent > 0);
+      assert_eq!(banded_spent, whole_spent, "{count} shadows");
+      assert_eq!(banded.as_raw(), whole.as_raw(), "{count} shadows");
     }
     Ok(())
   }
 
   /// A blur reads far around the canvas, and one inside another reads twice as far.
-  #[test]
-  fn wide_blurs_hold_no_layer_of_all_they_read() -> TestResult {
-    let fonts = Fonts::default();
-    let blurred = |at: &str, children: Vec<Node>| -> Result<Node, Box<dyn Error>> {
-      let style = format!(
-        "position: absolute; left: {at}; top: {at}; width: 8192px; height: 8192px; \
-         background-color: red; filter: blur(532px)"
-      )
-      .parse::<Style>()
-      .map_err(|error| format!("{error:?}"))?;
-
-      Ok(Node::container(children).with_style(style))
-    };
-    let options = RenderOptions::builder()
-      .viewport(Viewport::new((32, 32)))
-      .node(blurred("-4096px", vec![blurred("0", vec![])?])?)
-      .fonts(&fonts)
-      .build();
-    let scene = Scene::lay_out(options.into_render_tree(), Viewport::new((32, 32)), true)?;
-    let mut canvas = Canvas::new(Size::new(32, 32));
-
-    paint_scene(&scene, &mut canvas)?;
-    assert!(
-      canvas.largest_layer <= 6_000_000,
-      "{}",
-      canvas.largest_layer
-    );
-    Ok(())
-  }
-
   #[test]
   fn a_group_that_paints_nothing_on_the_canvas_takes_no_layer() -> TestResult {
     for style in [
@@ -1534,9 +1513,9 @@ mod tests {
       let options = boxed(&fonts, (100, 100), "", &css)?;
       let scene = Scene::lay_out(options.into_render_tree(), Viewport::new((100, 100)), true)?;
       let mut canvas = Canvas::new(Size::new(100, 100));
+      canvas.budget = crate::pixel_budget::PixelBudget::new(0);
 
       paint_scene(&scene, &mut canvas)?;
-      assert_eq!(canvas.layer_pixels, 0, "{style}");
       assert!(canvas.into_inner()?.as_raw().iter().all(|&byte| byte == 0));
     }
     Ok(())

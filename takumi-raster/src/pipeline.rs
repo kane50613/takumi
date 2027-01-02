@@ -75,17 +75,6 @@ pub(crate) struct Rgba {
 }
 
 impl Rgba {
-  /// `color` in every lane.
-  #[cfg(test)]
-  pub(crate) fn splat([r, g, b, a]: [f32; 4]) -> Self {
-    Self {
-      r: [r; LANES],
-      g: [g; LANES],
-      b: [b; LANES],
-      a: [a; LANES],
-    }
-  }
-
   /// Channel `channel`'s lanes from `channel_lanes`, `r` being channel 0.
   #[inline(always)]
   pub(crate) fn from_channels(channel_lanes: impl Fn(usize) -> F) -> Self {

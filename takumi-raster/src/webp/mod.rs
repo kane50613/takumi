@@ -24,11 +24,6 @@ fn pixels_visibly_equal(a: &[u8; 4], b: &[u8; 4]) -> bool {
   a == b || (a[3] == 0 && b[3] == 0)
 }
 
-#[cfg(test)]
-fn changed_region(previous: &Bitmap, current: &Bitmap) -> Option<FrameRegion> {
-  FrameRegion::changed(previous, current, pixels_visibly_equal).map(aligned)
-}
-
 /// ANMF stores offsets in pairs of pixels.
 fn aligned(changed: FrameRegion) -> FrameRegion {
   let x = changed.x & !1;
@@ -253,6 +248,10 @@ fn write_riff_container(
 mod tests {
 
   use super::*;
+
+  fn changed_region(previous: &Bitmap, current: &Bitmap) -> Option<FrameRegion> {
+    FrameRegion::changed(previous, current, pixels_visibly_equal).map(aligned)
+  }
 
   #[test]
   fn picture_includes_chunk_header() {
