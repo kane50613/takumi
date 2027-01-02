@@ -1022,6 +1022,7 @@ fn humanize_values(expect: CssExpectedMessage, raw_tokens: &[&'static str]) -> S
       || token.starts_with("-moz-")
       || token.starts_with("-ms-")
       || token.starts_with("-o-")
+      || token.starts_with("-internal-")
     {
       continue;
     }

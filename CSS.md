@@ -1,6 +1,6 @@
 # Takumi CSS (344 properties)
 
-From takumi-core 0.45.0, the same table that parses your CSS. Use kebab-case or camelCase; run `takumi css <name>` for details.
+Generated from the table that parses your CSS. Use kebab-case or camelCase; run `takumi css <name>` for details.
 
 - Globals: initial inherit unset revert revert-layer revert-rule `--*` var() (prefixes stripped).
 - At-rules: @media @container @supports @layer @scope @keyframes @property @font-face @page @theme @apply (@supports: decls; @container: size; @page: PDF). No @counter-style; @import: Tailwind v4 (JS/WASM), local/data: (CLI).
