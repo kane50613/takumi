@@ -10,8 +10,9 @@ use thin_vec::ThinVec;
 use crate::style::{
   BackgroundImage, ContentItem, ContentValue, CssInput, DeclarationOrigin, IgnoredDeclaration,
   IgnoredReason, LonghandId, ParseMode, ParseResult, ParsedDeclarations, PropertyId, PropertyMask,
-  RejectedValue, Style, StyleDeclaration, drop_shows, is_inert_style_key, is_vendor_style_key,
+  RejectedValue, Style, StyleDeclaration, drop_shows, is_vendor_style_key,
   rules::parser::StyleDeclarationParser, skip_to_bang, split_important,
+  unsupported_style_key_message,
 };
 
 /// React writes nothing for `condition && value` when false, or for an empty string.
@@ -216,15 +217,13 @@ impl StyleDeclarationBlock {
         IgnoredReason::UnknownProperty,
         DeclarationOrigin::StyleObject,
       ));
-      if !writes_nothing(&css_input) && !is_vendor_style_key(&key) && !is_inert_style_key(&key) {
-        self.warnings.push(
-          WarningKind::UnsupportedValue {
-            message: format!(
-              "ignored the property `{key}` in a `style` object, since takumi does not support it. Check its spelling."
-            ),
-          }
-          .into(),
-        );
+      if !writes_nothing(&css_input)
+        && !is_vendor_style_key(&key)
+        && let Some(message) = unsupported_style_key_message(&key, &value)
+      {
+        self
+          .warnings
+          .push(WarningKind::UnsupportedValue { message }.into());
       }
       return None;
     }
