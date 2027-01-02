@@ -13,9 +13,9 @@ packages:
 Still images and PDFs now default to the end of finite CSS animations so fade-in pages appear settled. Pass `--at 0s` to preserve the previous `0ms` frame:
 
 ```sh
-// Before (rendered at 0ms)
+# Before (rendered at 0ms)
 takumi card.html -o card.png
 
-// After (default settles finite animations; pass --at 0s for 0ms)
+# After (default settles finite animations; pass --at 0s for 0ms)
 takumi card.html -o card.png --at 0s
 ```

@@ -290,27 +290,26 @@ impl<'s> ElementAnimations<'s> {
   }
 }
 
-/// How a resolved CSS animation evolves for timestamps `>= 0ms`.
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// How a resolved CSS animation evolves for whole-millisecond timestamps `>= 0`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AnimationSpan {
-  /// Constant for all timestamps `>= 0ms` (paused, finished before `0ms`, or zero-duration with
-  /// no visible fill transition).
+  /// Constant for all timestamps `>= 0ms` (paused, already in `After` at `0ms`, or zero-duration
+  /// with no visible fill transition).
   Static,
-  /// Finishes changing at `end_ms` (`> 0.0`), active over `[start_ms, end_ms]` where
-  /// `start_ms >= 0.0`. Includes delayed zero-duration animations whose fill mode applies before
-  /// or after the delay.
+  /// Reaches the sampler's `After` phase at `end_ms` (`> 0`), active over `[start_ms, end_ms)`.
+  /// Includes delayed zero-duration animations whose fill mode applies before or after the delay.
   Finite {
-    /// First instant (`>= 0.0`) at which the animation can change output.
-    start_ms: f32,
-    /// Final instant (`> 0.0`) at which the animation finishes changing output.
-    end_ms: f32,
+    /// First whole millisecond (`>= 0`) at which the animation can change output.
+    start_ms: u64,
+    /// First whole millisecond (`> 0`) where the sampler evaluates this animation in `After`.
+    end_ms: u64,
   },
-  /// Repeats indefinitely from `start_ms` (`>= 0.0`) onward.
+  /// Repeats indefinitely from `start_ms` (`>= 0`) onward.
   Infinite {
-    /// First instant (`>= 0.0`) at which the animation begins.
-    start_ms: f32,
+    /// First whole millisecond (`>= 0`) at which the animation begins.
+    start_ms: u64,
     /// Length of one full cycle in milliseconds (doubled for `alternate`/`alternate-reverse`).
-    cycle_ms: f32,
+    cycle_ms: u64,
     /// Whether the animation has zero delay so cycle multiples align cleanly to `0ms`.
     zero_delay: bool,
   },
@@ -369,48 +368,75 @@ impl AnimationTiming {
     self.sample(current_time)
   }
 
-  /// Summarizes how [`Self::sample_at`] evolves over `time >= 0`.
-  fn span(self) -> AnimationSpan {
-    if self.play_state == AnimationPlayState::Paused {
-      return AnimationSpan::Static;
+  fn phase(self, time_ms: f32) -> AnimationPhase {
+    let local_active_time = time_ms - self.delay_ms;
+    if local_active_time < 0.0 {
+      AnimationPhase::Before
+    } else if local_active_time >= self.active_duration_ms() {
+      AnimationPhase::After
+    } else {
+      AnimationPhase::Active
     }
-    if !self.duration_ms.is_finite() || !self.delay_ms.is_finite() {
+  }
+
+  /// First whole millisecond `t` (`1..=u32::MAX`) where [`Self::phase`] evaluates to
+  /// [`AnimationPhase::After`], or `None` when already in `After` at `t = 0`.
+  fn first_after_ms(self) -> Option<u64> {
+    if self.phase(0.0) == AnimationPhase::After {
+      return None;
+    }
+    let mut lo: u64 = 0;
+    let mut hi: u64 = u64::from(u32::MAX);
+    if self.phase(hi as f32) != AnimationPhase::After {
+      return Some(hi);
+    }
+    while lo + 1 < hi {
+      let mid = lo + (hi - lo) / 2;
+      if self.phase(mid as f32) == AnimationPhase::After {
+        hi = mid;
+      } else {
+        lo = mid;
+      }
+    }
+    Some(hi)
+  }
+
+  /// Summarizes how [`Self::sample_at`] evolves over whole-millisecond timestamps `time >= 0`.
+  fn span(self) -> AnimationSpan {
+    if self.play_state == AnimationPlayState::Paused
+      || !self.duration_ms.is_finite()
+      || !self.delay_ms.is_finite()
+    {
       return AnimationSpan::Static;
     }
 
     let active_duration = self.active_duration_ms();
-    if active_duration == 0.0 {
-      // A delayed zero-active-duration effect (`0s 1s forwards`, `0s 1s backwards`, `0s 1s both`)
-      // transitions across `delay_ms` when a fill mode applies on either side of the delay.
-      if self.delay_ms > 0.0 && (self.fills_forwards() || self.fills_backwards()) {
-        return AnimationSpan::Finite {
-          start_ms: self.delay_ms,
-          end_ms: self.delay_ms,
-        };
-      }
-      return AnimationSpan::Static;
-    }
-
+    let start_ms = self.delay_ms.max(0.0).floor().min(u32::MAX as f32) as u64;
     if active_duration.is_infinite() {
       let multiplier = match self.direction {
-        AnimationDirection::Alternate | AnimationDirection::AlternateReverse => 2.0,
-        AnimationDirection::Normal | AnimationDirection::Reverse => 1.0,
+        AnimationDirection::Alternate | AnimationDirection::AlternateReverse => 2.0_f64,
+        AnimationDirection::Normal | AnimationDirection::Reverse => 1.0_f64,
       };
+      let cycle_ms = (f64::from(self.duration_ms.max(0.0)) * multiplier)
+        .round()
+        .clamp(1.0, f64::from(u32::MAX)) as u64;
       return AnimationSpan::Infinite {
-        start_ms: self.delay_ms.max(0.0),
-        cycle_ms: self.duration_ms.max(0.0) * multiplier,
+        start_ms,
+        cycle_ms,
         zero_delay: self.delay_ms.abs() <= f32::EPSILON,
       };
     }
 
-    let end_ms = self.delay_ms + active_duration;
-    if end_ms > 0.0 {
-      AnimationSpan::Finite {
-        start_ms: self.delay_ms.max(0.0),
+    if active_duration == 0.0 && !(self.fills_forwards() || self.fills_backwards()) {
+      return AnimationSpan::Static;
+    }
+
+    match self.first_after_ms() {
+      Some(end_ms) => AnimationSpan::Finite {
+        start_ms: start_ms.min(end_ms),
         end_ms,
-      }
-    } else {
-      AnimationSpan::Static
+      },
+      None => AnimationSpan::Static,
     }
   }
 }
@@ -647,19 +673,11 @@ impl AnimationTiming {
     let iteration_count = self.iteration_count_f32();
     let duration_ms = self.duration_ms.max(0.0);
     let active_duration = self.active_duration_ms();
-    let local_active_time = time_ms - self.delay_ms;
-    let (phase, active_time) = if local_active_time < 0.0 {
-      (
-        AnimationPhase::Before,
-        self.fills_backwards().then_some(0.0)?,
-      )
-    } else if local_active_time >= active_duration {
-      (
-        AnimationPhase::After,
-        self.fills_forwards().then_some(active_duration)?,
-      )
-    } else {
-      (AnimationPhase::Active, local_active_time)
+    let phase = self.phase(time_ms);
+    let active_time = match phase {
+      AnimationPhase::Before => self.fills_backwards().then_some(0.0)?,
+      AnimationPhase::After => self.fills_forwards().then_some(active_duration)?,
+      AnimationPhase::Active => time_ms - self.delay_ms,
     };
 
     let overall_progress = match phase {
@@ -2150,13 +2168,13 @@ mod tests {
       screen_spans,
       vec![
         AnimationSpan::Finite {
-          start_ms: 1000.0,
-          end_ms: 1000.0,
+          start_ms: 1000,
+          end_ms: 1000,
         },
         AnimationSpan::Static,
         AnimationSpan::Infinite {
-          start_ms: 0.0,
-          cycle_ms: 1000.0,
+          start_ms: 0,
+          cycle_ms: 1000,
           zero_delay: true,
         },
       ]
@@ -2167,9 +2185,38 @@ mod tests {
     assert_eq!(
       print_spans[0],
       AnimationSpan::Finite {
-        start_ms: 0.0,
-        end_ms: 2000.0,
+        start_ms: 0,
+        end_ms: 2000,
       }
     );
+  }
+
+  #[test]
+  fn finite_span_end_agrees_with_sampler_after_phase_under_f32_rounding() {
+    use super::{AnimationPhase, AnimationSpan, AnimationTiming};
+
+    // In f32, `999.0 + 1.00001` rounds down to `1000.0`, yet `1000.0 - 999.0 == 1.0 < 1.00001`
+    // stays in the Active phase (where `step-end` still holds the start value). The span's
+    // `end_ms` must land at 1001ms where the sampler actually reaches `After`.
+    let timing = AnimationTiming {
+      duration_ms: 1.00001,
+      delay_ms: 999.0,
+      iteration_count: AnimationIterationCount::Number(1.0),
+      direction: AnimationDirection::Normal,
+      fill_mode: AnimationFillMode::Forwards,
+      play_state: AnimationPlayState::Running,
+    };
+    assert_eq!(timing.phase(1000.0), AnimationPhase::Active);
+    assert_eq!(timing.phase(1001.0), AnimationPhase::After);
+    assert_eq!(
+      timing.span(),
+      AnimationSpan::Finite {
+        start_ms: 999,
+        end_ms: 1001,
+      }
+    );
+    let settled = timing.sample_at(1001).unwrap();
+    assert_eq!(settled.progress, 1.0);
+    assert!(!settled.before);
   }
 }

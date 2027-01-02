@@ -26,9 +26,7 @@ use crate::{document::Document, input::UsageError, logger, product::Images};
 /// Summary of running CSS animations discovered on a document's styled box tree.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct TimelineSummary {
-  /// Whether any element has a running CSS animation with positive duration.
-  pub(crate) has_running_animation: bool,
-  /// Latest end time (`delay + duration * iterations`) among finite running animations.
+  /// Latest whole-millisecond end time among finite running animations.
   pub(crate) max_finite_end_ms: Option<u64>,
   /// Longest single full cycle among infinite running animations (`2 * duration` for alternating).
   pub(crate) max_infinite_period_ms: Option<u64>,
@@ -205,14 +203,6 @@ impl TimelineWindow {
       .start_ms
       .saturating_add(u64::from(index) * 1000 / u64::from(self.fps))
   }
-
-  /// Display duration in milliseconds for frame `index`; durations across `0..frame_count` sum to
-  /// `duration_ms`.
-  pub(crate) fn frame_duration_ms(self, index: u32) -> u32 {
-    let start = u64::from(index) * 1000 / u64::from(self.fps);
-    let end = (u64::from(index + 1) * 1000 / u64::from(self.fps)).min(self.duration_ms);
-    end.saturating_sub(start) as u32
-  }
 }
 
 /// Parses a non-negative CSS `<time>` value such as `1.5s` or `500ms` into milliseconds.
@@ -291,33 +281,28 @@ pub(crate) fn inspect_timeline(
       match span {
         AnimationSpan::Static => {}
         AnimationSpan::Finite { start_ms, end_ms } => {
-          summary.has_running_animation = true;
-          let start = f64::from(start_ms).floor().min(f64::from(u32::MAX)) as u64;
-          let end = f64::from(end_ms).ceil().min(f64::from(u32::MAX)) as u64;
-          summary.max_finite_end_ms =
-            Some(summary.max_finite_end_ms.map_or(end, |cur| cur.max(end)));
-          summary.active_intervals.push((start, end));
+          summary.max_finite_end_ms = Some(
+            summary
+              .max_finite_end_ms
+              .map_or(end_ms, |cur| cur.max(end_ms)),
+          );
+          summary.active_intervals.push((start_ms, end_ms));
         }
         AnimationSpan::Infinite {
           start_ms,
           cycle_ms,
           zero_delay,
         } => {
-          summary.has_running_animation = true;
-          let start = f64::from(start_ms).floor().min(f64::from(u32::MAX)) as u64;
-          let cycle = f64::from(cycle_ms).round().min(f64::from(u32::MAX)) as u64;
-          if zero_delay && cycle > 0 {
-            summary.infinite_cycles_ms.push(cycle);
+          if zero_delay && cycle_ms > 0 {
+            summary.infinite_cycles_ms.push(cycle_ms);
           }
-          let period = (f64::from(start_ms) + f64::from(cycle_ms))
-            .ceil()
-            .min(f64::from(u32::MAX)) as u64;
+          let period = start_ms.saturating_add(cycle_ms).min(u64::from(u32::MAX));
           summary.max_infinite_period_ms = Some(
             summary
               .max_infinite_period_ms
               .map_or(period, |cur| cur.max(period)),
           );
-          summary.active_intervals.push((start, u64::MAX));
+          summary.active_intervals.push((start_ms, u64::MAX));
         }
       }
     }
@@ -402,15 +387,8 @@ struct RenderTask<T> {
 }
 
 enum OrderedFrame<T> {
-  Rendered {
-    index: u32,
-    duration_ms: u32,
-    slot: FrameSlot<T>,
-  },
-  Reuse {
-    index: u32,
-    duration_ms: u32,
-  },
+  Rendered { index: u32, slot: FrameSlot<T> },
+  Reuse { index: u32 },
 }
 
 struct WorkQueue<T> {
@@ -665,7 +643,7 @@ impl AnimationJob<'_> {
     &self,
     first_frame: Option<Arc<T>>,
     convert: impl Fn(Bitmap) -> Result<T, String> + Sync,
-    mut on_frame: impl FnMut(u32, u32, Arc<T>, bool) -> Result<(), Box<dyn Error>>,
+    mut on_frame: impl FnMut(u32, Arc<T>) -> Result<(), Box<dyn Error>>,
   ) -> Result<StreamStats, Box<dyn Error>> {
     let total = self.window.frame_count;
     if total == 0 {
@@ -680,12 +658,7 @@ impl AnimationJob<'_> {
     }
 
     let (begin_index, mut last_frame) = if let Some(frame0) = first_frame {
-      on_frame(
-        0,
-        self.window.frame_duration_ms(0),
-        Arc::clone(&frame0),
-        true,
-      )?;
+      on_frame(0, Arc::clone(&frame0))?;
       if total == 1 {
         return Ok(StreamStats { drawn_frames: 1 });
       }
@@ -752,13 +725,12 @@ impl AnimationJob<'_> {
               break;
             }
             let time_ms = self.window.frame_time_ms(index);
-            let duration_ms = self.window.frame_duration_ms(index);
 
             let reuse = can_dedup
               && last_drawn_ms.is_some_and(|prev_ms| self.summary.is_same_frame(prev_ms, time_ms));
 
             let message = if reuse {
-              OrderedFrame::Reuse { index, duration_ms }
+              OrderedFrame::Reuse { index }
             } else {
               last_drawn_ms = Some(time_ms);
               let slot: FrameSlot<T> = Arc::new((Mutex::new(None), Condvar::new()));
@@ -766,11 +738,7 @@ impl AnimationJob<'_> {
                 time_ms,
                 slot: Arc::clone(&slot),
               });
-              OrderedFrame::Rendered {
-                index,
-                duration_ms,
-                slot,
-              }
+              OrderedFrame::Rendered { index, slot }
             };
 
             if tx.send(message).is_err() {
@@ -789,20 +757,16 @@ impl AnimationJob<'_> {
       let mut outcome: Result<(), Box<dyn Error>> = Ok(());
       for frame in &rx {
         let step = match frame {
-          OrderedFrame::Rendered {
-            index,
-            duration_ms,
-            slot,
-          } => match wait_slot(&slot) {
+          OrderedFrame::Rendered { index, slot } => match wait_slot(&slot) {
             Ok(converted) => {
               drawn_frames += 1;
               last_frame = Some(Arc::clone(&converted));
-              on_frame(index, duration_ms, converted, true)
+              on_frame(index, converted)
             }
             Err(error) => Err(error.into()),
           },
-          OrderedFrame::Reuse { index, duration_ms } => match last_frame.as_ref() {
-            Some(converted) => on_frame(index, duration_ms, Arc::clone(converted), false),
+          OrderedFrame::Reuse { index } => match last_frame.as_ref() {
+            Some(converted) => on_frame(index, Arc::clone(converted)),
             None => Err("frame reuse requested before frame 0 was rendered".into()),
           },
         };
@@ -833,7 +797,7 @@ impl AnimationJob<'_> {
     can_dedup: bool,
     first_frame: Option<Arc<T>>,
     convert: impl Fn(Bitmap) -> Result<T, String>,
-    mut on_frame: impl FnMut(u32, u32, Arc<T>, bool) -> Result<(), Box<dyn Error>>,
+    mut on_frame: impl FnMut(u32, Arc<T>) -> Result<(), Box<dyn Error>>,
   ) -> Result<StreamStats, Box<dyn Error>> {
     let mut last_frame: Option<Arc<T>> = None;
     let mut last_drawn_ms: Option<u64> = None;
@@ -841,7 +805,6 @@ impl AnimationJob<'_> {
 
     for index in 0..self.window.frame_count {
       let time_ms = self.window.frame_time_ms(index);
-      let duration_ms = self.window.frame_duration_ms(index);
 
       if index == 0
         && let Some(frame0) = first_frame.as_ref()
@@ -849,7 +812,7 @@ impl AnimationJob<'_> {
         drawn_frames += 1;
         last_drawn_ms = Some(time_ms);
         last_frame = Some(Arc::clone(frame0));
-        on_frame(index, duration_ms, Arc::clone(frame0), true)?;
+        on_frame(index, Arc::clone(frame0))?;
         continue;
       }
 
@@ -857,7 +820,7 @@ impl AnimationJob<'_> {
         && last_drawn_ms.is_some_and(|prev_ms| self.summary.is_same_frame(prev_ms, time_ms))
         && let Some(converted) = last_frame.as_ref()
       {
-        on_frame(index, duration_ms, Arc::clone(converted), false)?;
+        on_frame(index, Arc::clone(converted))?;
         continue;
       }
 
@@ -866,7 +829,7 @@ impl AnimationJob<'_> {
       drawn_frames += 1;
       last_drawn_ms = Some(time_ms);
       last_frame = Some(Arc::clone(&converted));
-      on_frame(index, duration_ms, converted, true)?;
+      on_frame(index, converted)?;
     }
 
     Ok(StreamStats { drawn_frames })
@@ -902,7 +865,6 @@ mod tests {
   #[test]
   fn auto_duration_prefers_finite_end_and_falls_back_to_infinite_period() {
     let both = TimelineSummary {
-      has_running_animation: true,
       max_finite_end_ms: Some(2600),
       max_infinite_period_ms: Some(1000),
       infinite_cycles_ms: vec![1000],
@@ -912,7 +874,6 @@ mod tests {
     assert_eq!(both.settled_time_ms(), 3000);
 
     let infinite_only = TimelineSummary {
-      has_running_animation: true,
       max_finite_end_ms: None,
       max_infinite_period_ms: Some(2000),
       infinite_cycles_ms: vec![2000],
@@ -922,7 +883,6 @@ mod tests {
     assert_eq!(infinite_only.settled_time_ms(), 0);
 
     let finite_only = TimelineSummary {
-      has_running_animation: true,
       max_finite_end_ms: Some(800),
       max_infinite_period_ms: None,
       infinite_cycles_ms: vec![],
@@ -938,7 +898,6 @@ mod tests {
   #[test]
   fn active_intervals_dedup_pre_delay_and_post_end_only() {
     let summary = TimelineSummary {
-      has_running_animation: true,
       max_finite_end_ms: Some(1000),
       max_infinite_period_ms: None,
       infinite_cycles_ms: vec![],
@@ -954,16 +913,13 @@ mod tests {
   }
 
   #[test]
-  fn window_frame_durations_sum_to_total_duration() {
+  fn window_frame_times_start_at_from_offset() {
     let window =
       TimelineWindow::resolve(500, None, Some(1000), 30, &TimelineSummary::default()).unwrap();
     assert_eq!(window.start_ms, 500);
     assert_eq!(window.frame_count, 30);
     assert_eq!(window.frame_time_ms(0), 500);
-    let total: u32 = (0..window.frame_count)
-      .map(|i| window.frame_duration_ms(i))
-      .sum();
-    assert_eq!(total, 1000);
+    assert_eq!(window.frame_time_ms(15), 1000);
   }
 
   fn test_animation_document() -> crate::document::Document {
@@ -1016,7 +972,7 @@ mod tests {
         summary,
       };
       job
-        .stream_frames(None, Ok, |index, _, _, _| {
+        .stream_frames(None, Ok, |index, _| {
           if index == 4 {
             return Err("consumer rejected frame 4".into());
           }
@@ -1060,7 +1016,7 @@ mod tests {
             }
             Ok(bitmap)
           },
-          |_, _, _, _| Ok(()),
+          |_, _| Ok(()),
         )
         .map(|_| ())
         .map_err(|error| error.to_string())

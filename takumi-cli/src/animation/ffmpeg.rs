@@ -205,8 +205,22 @@ pub(crate) fn is_opaque(bitmap: &Bitmap) -> bool {
 }
 
 /// Converts sRGB RGBA pixels to planar `yuv420p` (BT.709 limited range, 2x2 box chroma, left
-/// siting), padding odd dimensions with black pixels.
-pub(crate) fn rgba_to_yuv420p_bt709(bitmap: &Bitmap) -> Vec<u8> {
+/// siting), padding odd dimensions with black pixels. When `opaque` is `false`, straight-alpha
+/// pixels are composited over black before conversion.
+pub(crate) fn rgba_to_yuv420p_bt709(bitmap: &Bitmap, opaque: bool) -> Vec<u8> {
+  if opaque {
+    convert_yuv420p_bt709(bitmap, |s| {
+      [i32::from(s[0]), i32::from(s[1]), i32::from(s[2])]
+    })
+  } else {
+    convert_yuv420p_bt709(bitmap, |s| {
+      let a = i32::from(s[3]);
+      [s[0], s[1], s[2]].map(|c| (i32::from(c) * a + 127) / 255)
+    })
+  }
+}
+
+fn convert_yuv420p_bt709(bitmap: &Bitmap, rgb: impl Fn(&[u8]) -> [i32; 3]) -> Vec<u8> {
   let (w, h) = (bitmap.width() as usize, bitmap.height() as usize);
   let (ew, eh, stride) = (w + (w & 1), h + (h & 1), w * 4);
   let (y_len, uv_w, uv_len) = (ew * eh, ew / 2, (ew / 2) * (eh / 2));
@@ -214,7 +228,6 @@ pub(crate) fn rgba_to_yuv420p_bt709(bitmap: &Bitmap) -> Vec<u8> {
   let (y_plane, uv) = out.split_at_mut(y_len);
   let (u_plane, v_plane) = uv.split_at_mut(uv_len);
   let (src, zero_row) = (bitmap.as_raw(), (h & 1 == 1).then(|| vec![0_u8; stride]));
-  let rgb = |s: &[u8]| [s[0] as i32, s[1] as i32, s[2] as i32];
   let block = |p: [[i32; 3]; 4], yt: &mut [u8; 2], yb: &mut [u8; 2], u: &mut u8, v: &mut u8| {
     let y = |c: [i32; 3]| {
       (((11_966 * c[0] + 40_255 * c[1] + 4_064 * c[2] + 32_768) >> 16) + 16).clamp(16, 235) as u8
@@ -334,8 +347,8 @@ pub(crate) fn build_ffmpeg_args(
   (args, warnings)
 }
 
-/// Renders `job` and pipes raw frames into `ffmpeg`, writing to a sibling partial file and
-/// renaming into place only on success.
+/// Renders `job` and pipes raw frames into `ffmpeg`, staging output through [`StagedOutput`] so
+/// existing files stay intact on failure.
 pub(crate) fn encode_video(
   job: &AnimationJob<'_>,
   format: VideoFormat,
@@ -365,7 +378,7 @@ pub(crate) fn encode_video(
   let has_alpha = !is_opaque(&frame0);
   let pipe_yuv420p = matches!(format, VideoFormat::Mp4) || !has_alpha;
   let first_piped = Arc::new(if pipe_yuv420p {
-    PipedFrame::Yuv(rgba_to_yuv420p_bt709(&frame0))
+    PipedFrame::Yuv(rgba_to_yuv420p_bt709(&frame0, !has_alpha))
   } else {
     PipedFrame::Rgba(frame0)
   });
@@ -425,23 +438,23 @@ pub(crate) fn encode_video(
           bitmap.height()
         ));
       }
-      if !has_alpha
-        && !warned_late_alpha.load(Ordering::Relaxed)
-        && !is_opaque(&bitmap)
-        && !warned_late_alpha.swap(true, Ordering::Relaxed)
-      {
-        log::warn!(
-          target: "takumi::animation",
-          "transparency appeared after the first frame; use `.webm` or `.mov` with a transparent frame 0 (or `--from` at a transparent moment) to keep alpha."
-        );
-      }
-      Ok(if pipe_yuv420p {
-        PipedFrame::Yuv(rgba_to_yuv420p_bt709(&bitmap))
+      if pipe_yuv420p {
+        let frame_opaque = is_opaque(&bitmap);
+        if !has_alpha && !frame_opaque && !warned_late_alpha.swap(true, Ordering::Relaxed) {
+          log::warn!(
+            target: "takumi::animation",
+            "transparency appeared after the first frame; use `.webm` or `.mov` with a transparent frame 0 (or `--from` at a transparent moment) to keep alpha."
+          );
+        }
+        Ok(PipedFrame::Yuv(rgba_to_yuv420p_bt709(
+          &bitmap,
+          frame_opaque,
+        )))
       } else {
-        PipedFrame::Rgba(bitmap)
-      })
+        Ok(PipedFrame::Rgba(bitmap))
+      }
     },
-    |index, _duration_ms, frame, _drawn| {
+    |index, frame| {
       let bytes = match frame.as_ref() {
         PipedFrame::Rgba(bitmap) => bitmap.as_raw(),
         PipedFrame::Yuv(bytes) => bytes.as_slice(),
@@ -486,9 +499,10 @@ pub(crate) fn encode_video(
   }
 
   Logger::deny_warnings(deny_warnings)?;
+  let bytes = fs::metadata(&temp_path)
+    .ok()
+    .map(|meta| meta.len() as usize);
   staged.commit()?;
-
-  let bytes = fs::metadata(out_path).ok().map(|meta| meta.len() as usize);
   Ok(VideoResult {
     width,
     height,
@@ -539,7 +553,10 @@ mod tests {
   #[test]
   fn rgba_to_yuv420p_bt709_maps_endpoints_and_pads_odd_dimensions() {
     let solid = |r: u8, g: u8, b: u8| {
-      rgba_to_yuv420p_bt709(&Bitmap::from_raw(2, 2, [r, g, b, 255].repeat(4)).unwrap())
+      rgba_to_yuv420p_bt709(
+        &Bitmap::from_raw(2, 2, [r, g, b, 255].repeat(4)).unwrap(),
+        true,
+      )
     };
     assert_eq!(solid(0, 0, 0), vec![16, 16, 16, 16, 128, 128]);
     assert_eq!(solid(255, 255, 255), vec![235, 235, 235, 235, 128, 128]);
@@ -547,10 +564,37 @@ mod tests {
     assert_eq!(solid(0, 255, 0), vec![173, 173, 173, 173, 42, 26]);
     assert_eq!(solid(0, 0, 255), vec![32, 32, 32, 32, 240, 118]);
 
-    let odd =
-      rgba_to_yuv420p_bt709(&Bitmap::from_raw(3, 3, [255, 255, 255, 255].repeat(9)).unwrap());
+    let odd = rgba_to_yuv420p_bt709(
+      &Bitmap::from_raw(3, 3, [255, 255, 255, 255].repeat(9)).unwrap(),
+      true,
+    );
     assert_eq!(odd.len(), 24);
     assert_eq!((odd[3], odd[12]), (16, 16));
+  }
+
+  #[test]
+  fn rgba_to_yuv420p_bt709_composites_straight_alpha_over_black() {
+    // Straight-alpha white at ~10% opacity (alpha=26) blends over black to rgb(26, 26, 26) -> Y=38,
+    // not full white (Y=235).
+    let faint_white = Bitmap::from_raw(2, 2, [255, 255, 255, 26].repeat(4)).unwrap();
+    assert_eq!(
+      rgba_to_yuv420p_bt709(&faint_white, false),
+      vec![38, 38, 38, 38, 128, 128]
+    );
+
+    // Fully transparent white composites to pure black.
+    let clear_white = Bitmap::from_raw(2, 2, [255, 255, 255, 0].repeat(4)).unwrap();
+    assert_eq!(
+      rgba_to_yuv420p_bt709(&clear_white, false),
+      vec![16, 16, 16, 16, 128, 128]
+    );
+
+    // Fully opaque pixels match the fast opaque path identically.
+    let opaque_color = Bitmap::from_raw(2, 2, [200, 100, 50, 255].repeat(4)).unwrap();
+    assert_eq!(
+      rgba_to_yuv420p_bt709(&opaque_color, false),
+      rgba_to_yuv420p_bt709(&opaque_color, true)
+    );
   }
 
   #[test]

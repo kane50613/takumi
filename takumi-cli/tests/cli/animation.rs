@@ -772,6 +772,72 @@ fn unresolved_animation_name_is_rejected_and_delayed_zero_duration_forwards_sett
   let theme_err = String::from_utf8_lossy(&theme_apng.stderr);
   assert!(theme_apng.status.success(), "{theme_err}");
   assert!(theme_err.contains("1.0 s at 10 fps"), "{theme_err}");
+
+  // 4. `show 1.00001ms step-end 999ms forwards` stays in Active at 1000ms under f32 arithmetic;
+  // default still must settle in After (1001ms) so the element is visible.
+  let f32_edge_html = r#"<!doctype html>
+<html>
+<head>
+<style>
+  * { margin: 0; padding: 0; }
+  body { width: 80px; height: 80px; background: #ffffff; }
+  .box {
+    width: 80px;
+    height: 80px;
+    background: #16a34a;
+    opacity: 0;
+    animation: show 1.00001ms step-end 999ms forwards;
+  }
+  @keyframes show { to { opacity: 1; } }
+</style>
+</head>
+<body><div class="box"></div></body>
+</html>"#;
+  fs::write(dir.join("f32-edge.html"), f32_edge_html).unwrap();
+
+  let edge_1000 = dir.takumi(&[
+    "f32-edge.html",
+    "-o",
+    "edge-1000.png",
+    "--width",
+    "80",
+    "--height",
+    "80",
+    "--at",
+    "1000ms",
+  ]);
+  let edge_1001 = dir.takumi(&[
+    "f32-edge.html",
+    "-o",
+    "edge-1001.png",
+    "--width",
+    "80",
+    "--height",
+    "80",
+    "--at",
+    "1001ms",
+  ]);
+  let edge_default = dir.takumi(&[
+    "f32-edge.html",
+    "-o",
+    "edge-default.png",
+    "--width",
+    "80",
+    "--height",
+    "80",
+  ]);
+  for out in [&edge_1000, &edge_1001, &edge_default] {
+    assert!(
+      out.status.success(),
+      "{}",
+      String::from_utf8_lossy(&out.stderr)
+    );
+  }
+  let b1000 = fs::read(dir.join("edge-1000.png")).unwrap();
+  let b1001 = fs::read(dir.join("edge-1001.png")).unwrap();
+  let bdef = fs::read(dir.join("edge-default.png")).unwrap();
+  assert_ne!(b1000, b1001, "1000ms is still Active while 1001ms is After");
+  assert_eq!(bdef, b1001, "default still must land in After (opacity: 1)");
 }
 
 const TRANSPARENT_SLIDE_HTML: &str = r#"<!doctype html>
@@ -881,7 +947,9 @@ fn failing_ffmpeg_leaves_existing_output_intact_and_removes_partial() {
 
   let dir = TempDir::new("anim-fake-ffmpeg-fail");
   fs::write(dir.join("slide.html"), SLIDE_HTML).unwrap();
-  fs::write(dir.join("promo.mp4"), b"GOOD_EXISTING_VIDEO").unwrap();
+  let promo = dir.join("promo.mp4");
+  fs::write(&promo, b"GOOD_EXISTING_VIDEO").unwrap();
+  fs::set_permissions(&promo, fs::Permissions::from_mode(0o640)).unwrap();
   fs::write(dir.join("promo.partial.mp4"), b"USER_PARTIAL_SIBLING").unwrap();
 
   let bin_dir = dir.join("fake-bin");
@@ -918,9 +986,10 @@ fn failing_ffmpeg_leaves_existing_output_intact_and_removes_partial() {
   let stderr = String::from_utf8_lossy(&output.stderr);
   assert_eq!(output.status.code(), Some(1), "{stderr}");
   assert!(stderr.contains("simulated encoder crash"), "{stderr}");
+  assert_eq!(fs::read(&promo).unwrap(), b"GOOD_EXISTING_VIDEO");
   assert_eq!(
-    fs::read(dir.join("promo.mp4")).unwrap(),
-    b"GOOD_EXISTING_VIDEO"
+    fs::metadata(&promo).unwrap().permissions().mode() & 0o777,
+    0o640
   );
   assert_eq!(
     fs::read(dir.join("promo.partial.mp4")).unwrap(),
