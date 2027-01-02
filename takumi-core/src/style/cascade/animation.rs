@@ -290,6 +290,131 @@ impl<'s> ElementAnimations<'s> {
   }
 }
 
+/// How a resolved CSS animation evolves for timestamps `>= 0ms`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum AnimationSpan {
+  /// Constant for all timestamps `>= 0ms` (paused, finished before `0ms`, or zero-duration with
+  /// no visible fill transition).
+  Static,
+  /// Finishes changing at `end_ms` (`> 0.0`), active over `[start_ms, end_ms]` where
+  /// `start_ms >= 0.0`. Includes delayed zero-duration animations whose fill mode applies before
+  /// or after the delay.
+  Finite {
+    /// First instant (`>= 0.0`) at which the animation can change output.
+    start_ms: f32,
+    /// Final instant (`> 0.0`) at which the animation finishes changing output.
+    end_ms: f32,
+  },
+  /// Repeats indefinitely from `start_ms` (`>= 0.0`) onward.
+  Infinite {
+    /// First instant (`>= 0.0`) at which the animation begins.
+    start_ms: f32,
+    /// Length of one full cycle in milliseconds (doubled for `alternate`/`alternate-reverse`).
+    cycle_ms: f32,
+    /// Whether the animation has zero delay so cycle multiples align cleanly to `0ms`.
+    zero_delay: bool,
+  },
+}
+
+/// Resolved timing parameters of one CSS animation declaration on an element.
+#[derive(Clone, Copy)]
+struct AnimationTiming {
+  duration_ms: f32,
+  delay_ms: f32,
+  iteration_count: AnimationIterationCount,
+  direction: AnimationDirection,
+  fill_mode: AnimationFillMode,
+  play_state: AnimationPlayState,
+}
+
+impl AnimationTiming {
+  fn iteration_count_f32(self) -> f32 {
+    match self.iteration_count {
+      AnimationIterationCount::Infinite => f32::INFINITY,
+      AnimationIterationCount::Number(count) => count.max(0.0),
+    }
+  }
+
+  fn active_duration_ms(self) -> f32 {
+    let duration_ms = self.duration_ms.max(0.0);
+    let iteration_count = self.iteration_count_f32();
+    if duration_ms == 0.0 || iteration_count == 0.0 {
+      0.0
+    } else {
+      duration_ms * iteration_count
+    }
+  }
+
+  fn fills_backwards(self) -> bool {
+    matches!(
+      self.fill_mode,
+      AnimationFillMode::Backwards | AnimationFillMode::Both
+    )
+  }
+
+  fn fills_forwards(self) -> bool {
+    matches!(
+      self.fill_mode,
+      AnimationFillMode::Forwards | AnimationFillMode::Both
+    )
+  }
+
+  fn sample_at(self, time: u64) -> Option<AnimationSample> {
+    // Blink pauses a paused CSS animation as it creates it, holding its current time at 0.
+    // <https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/core/animation/css/css_animations.cc>
+    let current_time = match self.play_state {
+      AnimationPlayState::Running => time as f32,
+      AnimationPlayState::Paused => 0.0,
+    };
+    self.sample(current_time)
+  }
+
+  /// Summarizes how [`Self::sample_at`] evolves over `time >= 0`.
+  fn span(self) -> AnimationSpan {
+    if self.play_state == AnimationPlayState::Paused {
+      return AnimationSpan::Static;
+    }
+    if !self.duration_ms.is_finite() || !self.delay_ms.is_finite() {
+      return AnimationSpan::Static;
+    }
+
+    let active_duration = self.active_duration_ms();
+    if active_duration == 0.0 {
+      // A delayed zero-active-duration effect (`0s 1s forwards`, `0s 1s backwards`, `0s 1s both`)
+      // transitions across `delay_ms` when a fill mode applies on either side of the delay.
+      if self.delay_ms > 0.0 && (self.fills_forwards() || self.fills_backwards()) {
+        return AnimationSpan::Finite {
+          start_ms: self.delay_ms,
+          end_ms: self.delay_ms,
+        };
+      }
+      return AnimationSpan::Static;
+    }
+
+    if active_duration.is_infinite() {
+      let multiplier = match self.direction {
+        AnimationDirection::Alternate | AnimationDirection::AlternateReverse => 2.0,
+        AnimationDirection::Normal | AnimationDirection::Reverse => 1.0,
+      };
+      return AnimationSpan::Infinite {
+        start_ms: self.delay_ms.max(0.0),
+        cycle_ms: self.duration_ms.max(0.0) * multiplier,
+        zero_delay: self.delay_ms.abs() <= f32::EPSILON,
+      };
+    }
+
+    let end_ms = self.delay_ms + active_duration;
+    if end_ms > 0.0 {
+      AnimationSpan::Finite {
+        start_ms: self.delay_ms.max(0.0),
+        end_ms,
+      }
+    } else {
+      AnimationSpan::Static
+    }
+  }
+}
+
 /// An animation `animation-name` runs that is sampled at the render's time.
 struct ActiveAnimation<'s> {
   keyframes: &'s KeyframesRule,
@@ -300,13 +425,22 @@ struct ActiveAnimation<'s> {
   timing_function: AnimationTimingFunction,
 }
 
-/// The animations `base_style` names that `time` falls in or fills, in `animation-name` order.
-fn active_animations<'s>(
-  base_style: &ComputedStyle,
+/// Resolves each declared animation on `base_style` whose `@keyframes` rule matches in
+/// `stylesheet` or theme keyframes for `sizing.viewport`.
+fn resolved_animations<'a, 's>(
+  base_style: &'a ComputedStyle,
   stylesheet: &'s StyleSheet,
-  time: u64,
-  sizing: &SizingContext,
-) -> impl Iterator<Item = ActiveAnimation<'s>> {
+  sizing: &'a SizingContext,
+) -> impl Iterator<
+  Item = (
+    &'s CompiledKeyframes,
+    AnimationTiming,
+    AnimationTimingFunction,
+  ),
+> + 'a
+where
+  's: 'a,
+{
   let animation = &base_style.misc1_data;
 
   animation
@@ -317,30 +451,49 @@ fn active_animations<'s>(
       let keyframes = find_keyframes(stylesheet, name.as_ref()?, sizing.viewport)?;
       let duration: AnimationTime = repeated_list_value(&animation.animation_duration, index);
       let delay: AnimationTime = repeated_list_value(&animation.animation_delay, index);
-      // Blink pauses a paused CSS animation as it creates it, holding its current time at 0.
-      // <https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/core/animation/css/css_animations.cc>
-      let current_time = match repeated_list_value(&animation.animation_play_state, index) {
-        AnimationPlayState::Running => time as f32,
-        AnimationPlayState::Paused => 0.0,
+      let timing = AnimationTiming {
+        duration_ms: duration.milliseconds(sizing),
+        delay_ms: delay.milliseconds(sizing),
+        iteration_count: repeated_list_value(&animation.animation_iteration_count, index),
+        direction: repeated_list_value(&animation.animation_direction, index),
+        fill_mode: repeated_list_value(&animation.animation_fill_mode, index),
+        play_state: repeated_list_value(&animation.animation_play_state, index),
       };
-      let sample = sample_animation_progress(
-        current_time,
-        duration.milliseconds(sizing),
-        delay.milliseconds(sizing),
-        repeated_list_value(&animation.animation_iteration_count, index),
-        repeated_list_value(&animation.animation_direction, index),
-        repeated_list_value(&animation.animation_fill_mode, index),
-      )?;
+      let timing_function = repeated_list_value(&animation.animation_timing_function, index);
+      Some((keyframes, timing, timing_function))
+    })
+}
 
+/// Timeline spans of the animations `base_style` declares whose `@keyframes` resolve in
+/// `stylesheet` (or theme keyframes) for `sizing.viewport`.
+pub(crate) fn resolved_animation_spans<'a>(
+  base_style: &'a ComputedStyle,
+  stylesheet: &'a StyleSheet,
+  sizing: &'a SizingContext,
+) -> impl Iterator<Item = AnimationSpan> + 'a {
+  resolved_animations(base_style, stylesheet, sizing).map(|(_, timing, _)| timing.span())
+}
+
+/// The animations `base_style` names that `time` falls in or fills, in `animation-name` order.
+fn active_animations<'a, 's: 'a>(
+  base_style: &'a ComputedStyle,
+  stylesheet: &'s StyleSheet,
+  time: u64,
+  sizing: &'a SizingContext,
+) -> impl Iterator<Item = ActiveAnimation<'s>> + 'a {
+  resolved_animations(base_style, stylesheet, sizing).filter_map(
+    move |(keyframes, timing, timing_function)| {
+      let sample = timing.sample_at(time)?;
       let merged = keyframes.merged();
       Some(ActiveAnimation {
         longhands: merged.longhands,
         points: &merged.points,
         keyframes,
         sample,
-        timing_function: repeated_list_value(&animation.animation_timing_function, index),
+        timing_function,
       })
-    })
+    },
+  )
 }
 
 pub(crate) fn find_keyframes<'a>(
@@ -486,9 +639,78 @@ enum AnimationPhase {
   After,
 }
 
-/// The sample of an animation at `time_ms`, or `None` when it neither runs nor fills then, as
-/// Blink's `Timing::CalculateTimings` samples it.
-/// <https://w3.org/TR/web-animations-1/#core-animation-model-calculations>
+impl AnimationTiming {
+  /// The sample of this animation at `time_ms`, or `None` when it neither runs nor fills then, as
+  /// Blink's `Timing::CalculateTimings` samples it.
+  /// <https://w3.org/TR/web-animations-1/#core-animation-model-calculations>
+  fn sample(self, time_ms: f32) -> Option<AnimationSample> {
+    let iteration_count = self.iteration_count_f32();
+    let duration_ms = self.duration_ms.max(0.0);
+    let active_duration = self.active_duration_ms();
+    let local_active_time = time_ms - self.delay_ms;
+    let (phase, active_time) = if local_active_time < 0.0 {
+      (
+        AnimationPhase::Before,
+        self.fills_backwards().then_some(0.0)?,
+      )
+    } else if local_active_time >= active_duration {
+      (
+        AnimationPhase::After,
+        self.fills_forwards().then_some(active_duration)?,
+      )
+    } else {
+      (AnimationPhase::Active, local_active_time)
+    };
+
+    let overall_progress = match phase {
+      _ if duration_ms > 0.0 => active_time / duration_ms,
+      AnimationPhase::Before => 0.0,
+      _ => iteration_count,
+    };
+    let mut simple_progress = if overall_progress.is_infinite() {
+      0.0
+    } else {
+      overall_progress.fract()
+    };
+
+    if simple_progress <= f32::EPSILON && phase == AnimationPhase::After && iteration_count != 0.0 {
+      simple_progress = 1.0;
+    }
+
+    let current_iteration = if phase == AnimationPhase::After && iteration_count.is_infinite() {
+      f32::INFINITY
+    } else if simple_progress == 1.0 {
+      (overall_progress.floor() - 1.0).max(0.0)
+    } else {
+      overall_progress.floor()
+    };
+    let forwards = is_current_direction_forwards(self.direction, current_iteration);
+    let mut progress = if forwards {
+      simple_progress
+    } else {
+      1.0 - simple_progress
+    };
+
+    if phase == AnimationPhase::After {
+      progress = match forwards {
+        true if (progress - 1.0).abs() <= f32::EPSILON => 1.0,
+        false if progress.abs() <= f32::EPSILON => 0.0,
+        _ => progress,
+      };
+    }
+
+    Some(AnimationSample {
+      progress,
+      before: if forwards {
+        phase == AnimationPhase::Before
+      } else {
+        phase == AnimationPhase::After
+      },
+    })
+  }
+}
+
+#[cfg(test)]
 fn sample_animation_progress(
   time_ms: f32,
   duration_ms: f32,
@@ -497,81 +719,15 @@ fn sample_animation_progress(
   direction: AnimationDirection,
   fill_mode: AnimationFillMode,
 ) -> Option<AnimationSample> {
-  let iteration_count = match iteration_count {
-    AnimationIterationCount::Infinite => f32::INFINITY,
-    AnimationIterationCount::Number(count) => count.max(0.0),
-  };
-  let duration_ms = duration_ms.max(0.0);
-  let active_duration = if duration_ms == 0.0 || iteration_count == 0.0 {
-    0.0
-  } else {
-    duration_ms * iteration_count
-  };
-  let local_active_time = time_ms - delay_ms;
-  let fills_backwards = matches!(
+  AnimationTiming {
+    duration_ms,
+    delay_ms,
+    iteration_count,
+    direction,
     fill_mode,
-    AnimationFillMode::Backwards | AnimationFillMode::Both
-  );
-  let fills_forwards = matches!(
-    fill_mode,
-    AnimationFillMode::Forwards | AnimationFillMode::Both
-  );
-  let (phase, active_time) = if local_active_time < 0.0 {
-    (AnimationPhase::Before, fills_backwards.then_some(0.0)?)
-  } else if local_active_time >= active_duration {
-    (
-      AnimationPhase::After,
-      fills_forwards.then_some(active_duration)?,
-    )
-  } else {
-    (AnimationPhase::Active, local_active_time)
-  };
-
-  let overall_progress = match phase {
-    _ if duration_ms > 0.0 => active_time / duration_ms,
-    AnimationPhase::Before => 0.0,
-    _ => iteration_count,
-  };
-  let mut simple_progress = if overall_progress.is_infinite() {
-    0.0
-  } else {
-    overall_progress.fract()
-  };
-
-  if simple_progress <= f32::EPSILON && phase == AnimationPhase::After && iteration_count != 0.0 {
-    simple_progress = 1.0;
+    play_state: AnimationPlayState::Running,
   }
-
-  let current_iteration = if phase == AnimationPhase::After && iteration_count.is_infinite() {
-    f32::INFINITY
-  } else if simple_progress == 1.0 {
-    (overall_progress.floor() - 1.0).max(0.0)
-  } else {
-    overall_progress.floor()
-  };
-  let forwards = is_current_direction_forwards(direction, current_iteration);
-  let mut progress = if forwards {
-    simple_progress
-  } else {
-    1.0 - simple_progress
-  };
-
-  if phase == AnimationPhase::After {
-    progress = match forwards {
-      true if (progress - 1.0).abs() <= f32::EPSILON => 1.0,
-      false if progress.abs() <= f32::EPSILON => 0.0,
-      _ => progress,
-    };
-  }
-
-  Some(AnimationSample {
-    progress,
-    before: if forwards {
-      phase == AnimationPhase::Before
-    } else {
-      phase == AnimationPhase::After
-    },
-  })
+  .sample(time_ms)
 }
 
 /// Whether `direction` plays the iteration at `current_iteration` forwards.
@@ -1931,5 +2087,89 @@ mod tests {
     assert_eq!(target.amount, Length::Px(25.0));
     assert!(target.each_line);
     assert!(target.hanging);
+  }
+
+  #[test]
+  fn resolved_animation_spans_matches_keyframe_lookup_and_delayed_zero_duration_fills() {
+    use super::{AnimationSpan, resolved_animation_spans};
+
+    let sheet = StyleSheet::parse_loosy(
+      r#"
+      @keyframes show { to { opacity: 1; } }
+      @media print { @keyframes print-only { to { opacity: 1; } } }
+      "#,
+    );
+
+    let screen_sizing = SizingContext::for_media(Viewport::new((400, 300)));
+    let print_sizing = SizingContext::for_media(Viewport::print_page(crate::geometry::Size {
+      width: 400.0,
+      height: 300.0,
+    }));
+
+    let mut style = ComputedStyle::default();
+    let misc = &mut **Rc::make_mut(&mut style.misc1_data);
+    misc.animation_name = Box::new([
+      Some("missing".to_owned()),
+      Some("print-only".to_owned()),
+      Some("show".to_owned()),
+      Some("show".to_owned()),
+      Some("spin".to_owned()),
+    ]);
+    misc.animation_duration = Box::new([
+      AnimationTime::Seconds(10.0),
+      AnimationTime::Seconds(2.0),
+      AnimationTime::Seconds(0.0),
+      AnimationTime::Seconds(0.0),
+      AnimationTime::Seconds(1.0),
+    ]);
+    misc.animation_delay = Box::new([
+      AnimationTime::Seconds(0.0),
+      AnimationTime::Seconds(0.0),
+      AnimationTime::Seconds(1.0),
+      AnimationTime::Seconds(1.0),
+      AnimationTime::Seconds(0.0),
+    ]);
+    misc.animation_fill_mode = Box::new([
+      AnimationFillMode::None,
+      AnimationFillMode::Forwards,
+      AnimationFillMode::Forwards,
+      AnimationFillMode::None,
+      AnimationFillMode::None,
+    ]);
+    misc.animation_iteration_count = Box::new([
+      AnimationIterationCount::Number(1.0),
+      AnimationIterationCount::Number(1.0),
+      AnimationIterationCount::Number(1.0),
+      AnimationIterationCount::Number(1.0),
+      AnimationIterationCount::Infinite,
+    ]);
+
+    let screen_spans: Vec<AnimationSpan> =
+      resolved_animation_spans(&style, &sheet, &screen_sizing).collect();
+    assert_eq!(
+      screen_spans,
+      vec![
+        AnimationSpan::Finite {
+          start_ms: 1000.0,
+          end_ms: 1000.0,
+        },
+        AnimationSpan::Static,
+        AnimationSpan::Infinite {
+          start_ms: 0.0,
+          cycle_ms: 1000.0,
+          zero_delay: true,
+        },
+      ]
+    );
+
+    let print_spans: Vec<AnimationSpan> =
+      resolved_animation_spans(&style, &sheet, &print_sizing).collect();
+    assert_eq!(
+      print_spans[0],
+      AnimationSpan::Finite {
+        start_ms: 0.0,
+        end_ms: 2000.0,
+      }
+    );
   }
 }

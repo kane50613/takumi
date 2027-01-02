@@ -651,6 +651,129 @@ fn pdf_default_settles_animation_defined_inside_media_print() {
   );
 }
 
+#[test]
+fn unresolved_animation_name_is_rejected_and_delayed_zero_duration_forwards_settles() {
+  let dir = TempDir::new("anim-core-owner");
+
+  // 1. Animation referencing missing keyframes must be ignored instead of producing a static clip.
+  let missing_html = r#"<!doctype html>
+<html>
+<head><style>.box { width: 80px; height: 80px; background: #2563eb; animation: missing 10s linear; }</style></head>
+<body><div class="box"></div></body>
+</html>"#;
+  fs::write(dir.join("missing.html"), missing_html).unwrap();
+  let missing_out = dir.takumi(&[
+    "missing.html",
+    "-o",
+    "missing.gif",
+    "--width",
+    "80",
+    "--height",
+    "80",
+  ]);
+  assert!(!missing_out.status.success());
+  let missing_err = String::from_utf8_lossy(&missing_out.stderr);
+  assert!(
+    missing_err.contains("no running CSS animation"),
+    "{missing_err}"
+  );
+
+  // 2. Delayed zero-duration forwards animation (`show 0s 1s forwards`) settles at 1s for stills
+  // and resolves auto-duration to 1s for animated outputs.
+  let snap_html = r#"<!doctype html>
+<html>
+<head>
+<style>
+  * { margin: 0; padding: 0; }
+  body { width: 80px; height: 80px; background: #ffffff; }
+  .box {
+    width: 80px;
+    height: 80px;
+    background: #16a34a;
+    opacity: 0;
+    animation: show 0s 1s forwards;
+  }
+  @keyframes show { to { opacity: 1; } }
+</style>
+</head>
+<body><div class="box"></div></body>
+</html>"#;
+  fs::write(dir.join("snap.html"), snap_html).unwrap();
+
+  let at_zero = dir.takumi(&[
+    "snap.html",
+    "-o",
+    "zero.png",
+    "--width",
+    "80",
+    "--height",
+    "80",
+    "--at",
+    "0s",
+  ]);
+  assert!(
+    at_zero.status.success(),
+    "{}",
+    String::from_utf8_lossy(&at_zero.stderr)
+  );
+  let settled = dir.takumi(&[
+    "snap.html",
+    "-o",
+    "settled.png",
+    "--width",
+    "80",
+    "--height",
+    "80",
+  ]);
+  assert!(
+    settled.status.success(),
+    "{}",
+    String::from_utf8_lossy(&settled.stderr)
+  );
+  assert_ne!(
+    fs::read(dir.join("zero.png")).unwrap(),
+    fs::read(dir.join("settled.png")).unwrap(),
+    "default still should settle after the 1s delay of `show 0s 1s forwards`"
+  );
+
+  let apng = dir.takumi(&[
+    "snap.html",
+    "-o",
+    "snap.apng",
+    "--width",
+    "80",
+    "--height",
+    "80",
+    "--fps",
+    "10",
+  ]);
+  let apng_err = String::from_utf8_lossy(&apng.stderr);
+  assert!(apng.status.success(), "{apng_err}");
+  assert!(apng_err.contains("1.0 s at 10 fps"), "{apng_err}");
+
+  // 3. Built-in theme keyframes (such as Tailwind's `spin`) resolve without an explicit @keyframes rule.
+  let theme_html = r#"<!doctype html>
+<html>
+<head><style>.box { width: 80px; height: 80px; background: #2563eb; animation: spin 1s linear infinite; }</style></head>
+<body><div class="box"></div></body>
+</html>"#;
+  fs::write(dir.join("theme.html"), theme_html).unwrap();
+  let theme_apng = dir.takumi(&[
+    "theme.html",
+    "-o",
+    "theme.apng",
+    "--width",
+    "80",
+    "--height",
+    "80",
+    "--fps",
+    "10",
+  ]);
+  let theme_err = String::from_utf8_lossy(&theme_apng.stderr);
+  assert!(theme_apng.status.success(), "{theme_err}");
+  assert!(theme_err.contains("1.0 s at 10 fps"), "{theme_err}");
+}
+
 const TRANSPARENT_SLIDE_HTML: &str = r#"<!doctype html>
 <html>
 <head>

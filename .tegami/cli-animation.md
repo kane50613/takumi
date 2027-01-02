@@ -2,6 +2,7 @@
 packages:
   takumi-cli: minor
   "@takumi-rs/cli": minor
+  takumi-core: patch
   takumi-raster: patch
 ---
 

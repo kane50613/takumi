@@ -1,5 +1,7 @@
 //! The flags every product shares: the input and what it may read, and where the output goes.
 
+#[cfg(unix)]
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::{
   env,
   error::Error,
@@ -438,6 +440,9 @@ fn utf8_html(bytes: Vec<u8>, name: &str) -> Result<String, Box<dyn Error>> {
 
 static TEMP_OUTPUT_SEQ: AtomicU64 = AtomicU64::new(0);
 
+/// Maximum number of symlink hops followed when resolving an output path.
+const MAX_SYMLINK_HOPS: usize = 40;
+
 fn format_output_parent_error(output: &Path, error: io::Error) -> String {
   match output
     .parent()
@@ -459,49 +464,82 @@ fn format_output_parent_error(output: &Path, error: io::Error) -> String {
   }
 }
 
+/// Resolves trailing symlinks step by step so a symlink stays a symlink even when its final
+/// destination does not exist yet. Relative targets resolve against the symlink's directory.
+fn resolve_output_target(output: &Path) -> Result<PathBuf, Box<dyn Error>> {
+  let mut current = output.to_path_buf();
+
+  for _ in 0..MAX_SYMLINK_HOPS {
+    match fs::read_link(&current) {
+      Ok(link_target) => {
+        current = if link_target.is_absolute() {
+          link_target
+        } else {
+          match current.parent().filter(|dir| !dir.as_os_str().is_empty()) {
+            Some(parent) => parent.join(link_target),
+            None => link_target,
+          }
+        };
+      }
+      Err(_) => return Ok(current),
+    }
+  }
+
+  Err(format!("{}: too many levels of symbolic links.", output.display()).into())
+}
+
 /// An exclusively created temporary file beside its destination that commits atomically on
 /// success and removes itself on drop if uncommitted.
 pub(crate) struct StagedOutput {
   target: PathBuf,
   temp_path: PathBuf,
   file: Option<File>,
+  #[cfg(unix)]
+  existing_mode: Option<u32>,
   committed: bool,
 }
 
 impl StagedOutput {
-  /// Creates a uniquely named temporary file in `target`'s parent directory using `create_new`.
+  /// Creates a uniquely named temporary file in `output`'s resolved destination directory using
+  /// `create_new`. Existing symlinks (including dangling ones) are followed so the link itself is
+  /// preserved, and existing file permissions are retained on replace.
   pub(crate) fn create(output: &Path) -> Result<Self, Box<dyn Error>> {
-    // A link stays a link, and the file it names is replaced.
-    let target = fs::canonicalize(output).unwrap_or_else(|_| output.to_path_buf());
+    let target = resolve_output_target(output)?;
     let parent = target
       .parent()
       .filter(|dir| !dir.as_os_str().is_empty())
       .unwrap_or_else(|| Path::new("."));
-    let base_name = target.file_name().unwrap_or_else(|| OsStr::new("output"));
+    #[cfg(unix)]
+    let existing_mode = fs::metadata(&target)
+      .ok()
+      .map(|meta| meta.permissions().mode() & 0o777);
     let pid = process::id();
 
     for _ in 0..64 {
       let seq = TEMP_OUTPUT_SEQ.fetch_add(1, Ordering::Relaxed);
-      let mut temp_name = OsString::from(".");
-      temp_name.push(base_name);
-      temp_name.push(format!(".takumi-tmp-{pid}-{seq}"));
-      let temp_path = parent.join(temp_name);
+      let temp_path = parent.join(format!(".takumi-tmp-{pid}-{seq}"));
+      let mut options = OpenOptions::new();
+      options.write(true).create_new(true);
+      #[cfg(unix)]
+      if let Some(mode) = existing_mode {
+        // Keep the owner write bit so Rust and external writers (such as ffmpeg) can write while
+        // never widening group or other access beyond the existing destination mode.
+        options.mode(mode | 0o200);
+      }
 
-      match OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temp_path)
-      {
+      match options.open(&temp_path) {
         Ok(file) => {
           return Ok(Self {
             target,
             temp_path,
             file: Some(file),
+            #[cfg(unix)]
+            existing_mode,
             committed: false,
           });
         }
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
-        Err(error) => return Err(format_output_parent_error(output, error).into()),
+        Err(error) => return Err(format_output_parent_error(&target, error).into()),
       }
     }
 
@@ -532,6 +570,11 @@ impl StagedOutput {
   /// Atomically replaces the destination file with the staged temporary file.
   pub(crate) fn commit(mut self) -> Result<(), Box<dyn Error>> {
     self.file = None;
+    #[cfg(unix)]
+    if let Some(mode) = self.existing_mode {
+      fs::set_permissions(&self.temp_path, fs::Permissions::from_mode(mode))
+        .map_err(|error| format!("{}: {error}", self.target.display()))?;
+    }
     fs::rename(&self.temp_path, &self.target)
       .map_err(|error| format!("{}: {error}", self.target.display()))?;
     self.committed = true;
@@ -687,6 +730,150 @@ mod tests {
     assert!(!second_tmp.exists());
     assert_eq!(fs::read(&target).unwrap(), b"replacement");
     assert_eq!(fs::read(&sibling).unwrap(), b"user-sibling");
+
+    let _ = fs::remove_dir_all(&dir);
+  }
+
+  #[test]
+  fn staged_output_handles_long_destination_basename() {
+    let dir = std::env::temp_dir().join(format!("takumi-staged-long-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+
+    let long_name = format!("{}.png", "a".repeat(236));
+    let target = dir.join(&long_name);
+    let mut staged = StagedOutput::create(&target).unwrap();
+    let temp_name = staged.temp_path.file_name().unwrap().to_str().unwrap();
+    assert!(temp_name.len() < 40, "temp name too long: {temp_name}");
+    assert!(!temp_name.contains(&long_name));
+
+    let mut file = staged.take_file().unwrap();
+    file.write_all(b"long-ok").unwrap();
+    drop(file);
+    staged.commit().unwrap();
+
+    assert_eq!(fs::read(&target).unwrap(), b"long-ok");
+    let _ = fs::remove_dir_all(&dir);
+  }
+
+  #[cfg(unix)]
+  #[test]
+  fn staged_output_follows_dangling_and_chained_symlinks_and_rejects_loops() {
+    use std::os::unix::fs::symlink;
+
+    let dir = std::env::temp_dir().join(format!("takumi-staged-link-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("a")).unwrap();
+    fs::create_dir_all(dir.join("b")).unwrap();
+
+    // 1. Dangling relative symlink: target does not exist yet.
+    let dangling = dir.join("out.pdf");
+    let dangling_target = dir.join("b").join("actual.pdf");
+    symlink(std::path::Path::new("b/actual.pdf"), &dangling).unwrap();
+    let mut staged = StagedOutput::create(&dangling).unwrap();
+    let mut file = staged.take_file().unwrap();
+    file.write_all(b"dangling-data").unwrap();
+    drop(file);
+    staged.commit().unwrap();
+    assert!(
+      fs::symlink_metadata(&dangling)
+        .unwrap()
+        .file_type()
+        .is_symlink()
+    );
+    assert_eq!(fs::read(&dangling_target).unwrap(), b"dangling-data");
+
+    // 2. Chained dangling relative symlinks across folders.
+    let chain1 = dir.join("a").join("link1.pdf");
+    let chain2 = dir.join("b").join("link2.pdf");
+    let final_target = dir.join("b").join("final.pdf");
+    symlink(std::path::Path::new("../b/link2.pdf"), &chain1).unwrap();
+    symlink(std::path::Path::new("final.pdf"), &chain2).unwrap();
+    let mut staged = StagedOutput::create(&chain1).unwrap();
+    let mut file = staged.take_file().unwrap();
+    file.write_all(b"chained-data").unwrap();
+    drop(file);
+    staged.commit().unwrap();
+    assert!(
+      fs::symlink_metadata(&chain1)
+        .unwrap()
+        .file_type()
+        .is_symlink()
+    );
+    assert!(
+      fs::symlink_metadata(&chain2)
+        .unwrap()
+        .file_type()
+        .is_symlink()
+    );
+    assert_eq!(fs::read(&final_target).unwrap(), b"chained-data");
+
+    // 3. Symlink loop fails cleanly instead of looping forever.
+    let loop_a = dir.join("loop_a");
+    let loop_b = dir.join("loop_b");
+    symlink(&loop_b, &loop_a).unwrap();
+    symlink(&loop_a, &loop_b).unwrap();
+    let err = match StagedOutput::create(&loop_a) {
+      Ok(_) => panic!("symlink loop should fail"),
+      Err(err) => err.to_string(),
+    };
+    assert!(err.contains("symbolic links"), "{err}");
+
+    let _ = fs::remove_dir_all(&dir);
+  }
+
+  #[cfg(unix)]
+  #[test]
+  fn staged_output_preserves_existing_file_mode_and_uses_umask_for_new_files() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = std::env::temp_dir().join(format!("takumi-staged-mode-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+
+    // Existing restricted 0600 file must never become wider, neither while staged nor after commit.
+    let secret = dir.join("secret.pdf");
+    fs::write(&secret, b"old-secret").unwrap();
+    fs::set_permissions(&secret, fs::Permissions::from_mode(0o600)).unwrap();
+    let mut staged = StagedOutput::create(&secret).unwrap();
+    let temp_mode = fs::metadata(&staged.temp_path)
+      .unwrap()
+      .permissions()
+      .mode()
+      & 0o777;
+    assert_eq!(temp_mode, 0o600);
+    let mut file = staged.take_file().unwrap();
+    file.write_all(b"new-secret").unwrap();
+    drop(file);
+    staged.commit().unwrap();
+    let final_mode = fs::metadata(&secret).unwrap().permissions().mode() & 0o777;
+    assert_eq!(final_mode, 0o600);
+
+    // Existing group-writable 0660 file keeps 0660 even under a stricter umask like 0022.
+    let shared = dir.join("shared.pdf");
+    fs::write(&shared, b"old-shared").unwrap();
+    fs::set_permissions(&shared, fs::Permissions::from_mode(0o660)).unwrap();
+    let mut staged = StagedOutput::create(&shared).unwrap();
+    let mut file = staged.take_file().unwrap();
+    file.write_all(b"new-shared").unwrap();
+    drop(file);
+    staged.commit().unwrap();
+    let shared_mode = fs::metadata(&shared).unwrap().permissions().mode() & 0o777;
+    assert_eq!(shared_mode, 0o660);
+
+    // Brand-new file matches the process umask default (same as File::create).
+    let baseline = dir.join("baseline.pdf");
+    fs::File::create(&baseline).unwrap();
+    let expected_default_mode = fs::metadata(&baseline).unwrap().permissions().mode() & 0o777;
+
+    let fresh = dir.join("fresh.pdf");
+    let mut staged = StagedOutput::create(&fresh).unwrap();
+    let mut file = staged.take_file().unwrap();
+    file.write_all(b"fresh-data").unwrap();
+    drop(file);
+    staged.commit().unwrap();
+    let fresh_mode = fs::metadata(&fresh).unwrap().permissions().mode() & 0o777;
+    assert_eq!(fresh_mode, expected_default_mode);
 
     let _ = fs::remove_dir_all(&dir);
   }

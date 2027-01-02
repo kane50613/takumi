@@ -14,12 +14,12 @@ use std::{
 
 use takumi::{
   prelude::{
-    AnimationDirection, AnimationIterationCount, AnimationPlayState, AnimationTime, Bitmap, Fonts,
-    FromCssStr, ImageSource, ImageSourceInput, Node, NodeKind, RENDER_STACK_SIZE, Viewport,
+    AnimationTime, Bitmap, Fonts, FromCssStr, ImageSource, ImageSourceInput, Node, NodeKind,
+    RENDER_STACK_SIZE, Viewport,
   },
   unstable::raster::render,
 };
-use takumi_core::budget::MAX_FRAMES;
+use takumi_core::{budget::MAX_FRAMES, style::AnimationSpan};
 
 use crate::{document::Document, input::UsageError, logger, product::Images};
 
@@ -287,86 +287,43 @@ pub(crate) fn inspect_timeline(
 
   let canvas_iter = boxes.root().canvas_background().into_iter();
   for box_ref in canvas_iter.chain(boxes.root().descendants()) {
-    let animation = &box_ref.context.style.misc1_data;
-    for (index, name) in animation.animation_name.iter().enumerate() {
-      if name.is_none() {
-        continue;
-      }
-      if repeated(&animation.animation_play_state, index) == AnimationPlayState::Paused {
-        continue;
-      }
-      let duration_ms = animation_time_ms(&repeated(&animation.animation_duration, index));
-      let delay_ms = animation_time_ms(&repeated(&animation.animation_delay, index));
-      if !duration_ms.is_finite() || !delay_ms.is_finite() || duration_ms < 0.0 {
-        continue;
-      }
-
-      let start_ms = delay_ms.max(0.0).floor().min(f64::from(u32::MAX)) as u64;
-
-      if duration_ms == 0.0 {
-        // A zero-duration animation with a positive delay snaps at `delay_ms`.
-        if delay_ms > 0.0 {
-          let snap_end = delay_ms.ceil().min(f64::from(u32::MAX)) as u64;
-          summary.active_intervals.push((start_ms, snap_end));
+    for span in box_ref.context.animation_spans() {
+      match span {
+        AnimationSpan::Static => {}
+        AnimationSpan::Finite { start_ms, end_ms } => {
+          summary.has_running_animation = true;
+          let start = f64::from(start_ms).floor().min(f64::from(u32::MAX)) as u64;
+          let end = f64::from(end_ms).ceil().min(f64::from(u32::MAX)) as u64;
+          summary.max_finite_end_ms =
+            Some(summary.max_finite_end_ms.map_or(end, |cur| cur.max(end)));
+          summary.active_intervals.push((start, end));
         }
-        continue;
-      }
-
-      summary.has_running_animation = true;
-
-      match repeated(&animation.animation_iteration_count, index) {
-        AnimationIterationCount::Number(count) if count.is_finite() && count > 0.0 => {
-          let end = delay_ms + duration_ms * f64::from(count);
-          if end > 0.0 {
-            let end_ms = end.ceil().min(f64::from(u32::MAX)) as u64;
-            summary.max_finite_end_ms = Some(
-              summary
-                .max_finite_end_ms
-                .map_or(end_ms, |cur| cur.max(end_ms)),
-            );
-            summary.active_intervals.push((start_ms, end_ms));
+        AnimationSpan::Infinite {
+          start_ms,
+          cycle_ms,
+          zero_delay,
+        } => {
+          summary.has_running_animation = true;
+          let start = f64::from(start_ms).floor().min(f64::from(u32::MAX)) as u64;
+          let cycle = f64::from(cycle_ms).round().min(f64::from(u32::MAX)) as u64;
+          if zero_delay && cycle > 0 {
+            summary.infinite_cycles_ms.push(cycle);
           }
-        }
-        AnimationIterationCount::Infinite => {
-          let multiplier = match repeated(&animation.animation_direction, index) {
-            AnimationDirection::Alternate | AnimationDirection::AlternateReverse => 2.0,
-            _ => 1.0,
-          };
-          let cycle_ms = (duration_ms * multiplier).round().min(f64::from(u32::MAX)) as u64;
-          if delay_ms.abs() <= f64::EPSILON && cycle_ms > 0 {
-            summary.infinite_cycles_ms.push(cycle_ms);
-          }
-          let period = delay_ms.max(0.0) + duration_ms * multiplier;
-          let period_ms = period.ceil().min(f64::from(u32::MAX)) as u64;
+          let period = (f64::from(start_ms) + f64::from(cycle_ms))
+            .ceil()
+            .min(f64::from(u32::MAX)) as u64;
           summary.max_infinite_period_ms = Some(
             summary
               .max_infinite_period_ms
-              .map_or(period_ms, |cur| cur.max(period_ms)),
+              .map_or(period, |cur| cur.max(period)),
           );
-          summary.active_intervals.push((start_ms, u64::MAX));
+          summary.active_intervals.push((start, u64::MAX));
         }
-        _ => {}
       }
     }
   }
 
   summary
-}
-
-fn animation_time_ms(time: &AnimationTime) -> f64 {
-  match time {
-    AnimationTime::Milliseconds(ms) => f64::from(*ms),
-    AnimationTime::Seconds(seconds) => f64::from(*seconds) * 1000.0,
-    AnimationTime::Math(_) => 0.0,
-  }
-}
-
-fn repeated<T: Clone + Default>(values: &[T], index: usize) -> T {
-  if values.is_empty() {
-    T::default()
-  } else {
-    values[index % values.len()].clone()
-  }
 }
 
 /// Whether the document holds animated bitmap images or SVGs whose appearance can change with
