@@ -795,7 +795,7 @@ impl ImageSource {
         };
         match time_ms {
           Some(time) => sample(time).0,
-          None => host.resources.sample_time(sample),
+          None => host.sample_time(sample),
         }
       }
       Self::Encoded(image) => {

@@ -22,6 +22,7 @@ use crate::{
   },
   painter::OwnContent,
   style::{Display, Float, Length, WhiteSpaceCollapse},
+  timeline::TimedSchedule,
 };
 
 #[cfg(test)]
@@ -174,9 +175,24 @@ pub struct Boxes {
   /// The box past the root's subtree that holds the background of the root element, or of its
   /// `<body>` when it has none, which paints over the whole canvas.
   pub(super) canvas_background: Option<BoxId>,
+  /// Resolved document-clock timed windows of every `data-start` / `data-duration` element.
+  pub(super) timed_windows: TimedSchedule,
 }
 
 impl Boxes {
+  /// Whether the source document contained any timed (`data-start` / `data-duration`) elements.
+  #[inline]
+  pub fn has_timed_elements(&self) -> bool {
+    !self.timed_windows.is_empty()
+  }
+
+  /// Resolved document-clock `[start_ms, end_ms)` windows of every timed element in source order.
+  #[doc(hidden)]
+  #[inline]
+  pub fn timed_windows(&self) -> impl Iterator<Item = (u64, Option<u64>)> + '_ {
+    self.timed_windows.windows()
+  }
+
   /// The box the others are in.
   pub fn root(&self) -> BoxRef<'_> {
     self.get(BoxId::ROOT)

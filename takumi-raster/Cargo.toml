@@ -24,13 +24,14 @@ workspace = true
 optional = true
 
 [features]
-default = ["svg", "rayon"]
+default = ["svg", "rayon", "timeline"]
 svg = ["takumi-core/svg-raster"]
 png = ["takumi-core/png"]
 gif = ["takumi-core/gif"]
 webp = ["takumi-core/webp"]
 rayon = ["dep:rayon", "takumi-core/rayon"]
 pages = ["takumi-core/fragmentation"]
+timeline = ["takumi-core/timeline"]
 
 [dev-dependencies]
 png.workspace = true

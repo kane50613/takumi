@@ -38,6 +38,7 @@ use crate::{
     Direction, Lang, LangAttribute, LonghandId, Style, StyleDeclaration, TailwindValues, TextAlign,
     ToCss, TwRule, tw::TailwindCache,
   },
+  timeline::TimedFlag,
   viewport::Viewport,
 };
 
@@ -149,6 +150,22 @@ pub(crate) struct NodeMetadata {
   pub style_owner: Option<u32>,
   /// What source selection changed on an `<img>`.
   pub selection: Option<Box<Selection>>,
+  /// Whether this node carries a `data-start` or `data-duration` attribute.
+  pub has_timed: TimedFlag,
+}
+
+impl NodeMetadata {
+  pub(crate) fn set_attributes(&mut self, attributes: Attributes) {
+    self.has_timed = TimedFlag::from_attributes(&attributes);
+    self.attributes = Some(attributes);
+  }
+
+  pub(crate) fn set_attributes_opt(&mut self, attributes: Option<Attributes>) {
+    self.has_timed = attributes
+      .as_deref()
+      .map_or_else(TimedFlag::default, TimedFlag::from_attributes);
+    self.attributes = attributes;
+  }
 }
 
 #[derive(Debug, Default, Clone, Deserialize)]
@@ -496,7 +513,7 @@ impl Node {
 
   /// Sets the element attributes and returns the updated node.
   pub fn with_attributes(mut self, attributes: BTreeMap<Box<str>, Box<str>>) -> Self {
-    self.metadata.attributes = Some(sorted_attributes(
+    self.metadata.set_attributes(sorted_attributes(
       attributes
         .into_iter()
         .map(|(name, value)| (Name::from(name), value))
@@ -508,7 +525,7 @@ impl Node {
   /// Sets the element attributes under names the document's elements share.
   #[cfg(any(feature = "html", feature = "svg"))]
   pub(crate) fn with_named_attributes(mut self, attributes: Vec<(Name, Box<str>)>) -> Self {
-    self.metadata.attributes = Some(sorted_attributes(attributes));
+    self.metadata.set_attributes(sorted_attributes(attributes));
     self
   }
 

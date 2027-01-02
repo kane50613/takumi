@@ -54,8 +54,8 @@ use std::sync::Arc;
 pub use render::{PageSvg, render};
 pub use takumi_core::RenderOptions as SvgOptions;
 use takumi_core::{
-  content_key::ContentKey, geometry::Rect, painter::BoxFrame, path_data::edges_path_data,
-  style::LineJoin,
+  content_key::ContentKey, context::LocalTimeKey, geometry::Rect, painter::BoxFrame,
+  path_data::edges_path_data, style::LineJoin,
 };
 
 pub(crate) use document::SvgDocument;
@@ -166,6 +166,7 @@ pub(crate) enum ImageKey {
     src: Arc<str>,
     current_color: Option<[u8; 4]>,
     viewport: Option<[u32; 2]>,
+    time_ms: LocalTimeKey,
   },
   /// A bitmap inside an SVG image, by the key of its bytes or pixels.
   SvgBitmap(ContentKey),

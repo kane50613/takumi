@@ -18,6 +18,7 @@ use crate::{
     rules::selector::{FormState, PseudoClass, hash_ascii_case_insensitive},
     tw::TailwindCache,
   },
+  timeline::TimedFlag,
 };
 
 pub(super) struct StyleArena<'a> {
@@ -32,6 +33,8 @@ pub(super) struct StyleArena<'a> {
   root: MatchRoot,
   /// The compiled `tw` rules, which `:-takumi-utility` reads.
   tailwind: &'a TailwindCache,
+  /// Whether any visited node carries a `data-start` or `data-duration` attribute.
+  pub(super) has_timed: TimedFlag,
 }
 
 /// Checkedness and selectedness the whole tree decides, by arena index. Empty in a tree without an
@@ -186,6 +189,7 @@ impl<'a> StyleArena<'a> {
       document_lang,
       root: root_kind,
       tailwind,
+      has_timed: TimedFlag::default(),
     };
     arena.add_tree(root);
     arena.form_controls = FormControls::new(&arena);
@@ -251,6 +255,7 @@ impl<'a> StyleArena<'a> {
     prev_sibling: Option<usize>,
   ) -> usize {
     let index = self.nodes.len();
+    self.has_timed.or_assign(node.metadata.has_timed);
     let direction = node.own_directionality().unwrap_or_else(|| match parent {
       Some(parent) if !node.keeps_ltr_directionality() => self.nodes[parent].direction,
       _ => Direction::Ltr,
