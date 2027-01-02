@@ -3,7 +3,7 @@ title: Render images
 description: Set the size, density, format, and quality of images.
 ---
 
-`takumi` writes a still image, including when the output is WebP. For CSS keyframe animations, use [`renderAnimation()`](/docs/animation).
+`takumi` writes still images (`.png`, `.jpg`, `.webp`, `.svg`), animated images (`.gif`, `.apng`, and `.webp` with `--fps`), video (`.mp4`, `.webm`, `.mov` through `ffmpeg`), and contact sheets (`--sheet`). See [Animation](/docs/animation) for `@keyframes` rules.
 
 ```sh
 takumi card.html -o card.png --width 1200 --height 630
@@ -55,5 +55,20 @@ takumi email.html -o dark.png --color-scheme dark
 ```
 
 This matches `@media (prefers-color-scheme: dark)`. `light-dark()` follows it under `color-scheme: light dark`.
+
+## Animations, video, and contact sheets [#animations-and-video]
+
+```sh
+takumi promo.html -o promo.mp4
+takumi promo.html -o loop.gif --fps 20
+takumi promo.html -o loop.webp --fps 30
+takumi promo.html -o cover.png --at 1.5s
+takumi promo.html -o sheet.png --sheet
+```
+
+- `.webp` stays a still image unless you pass `--fps`, `--duration`, `--from`, or `--to`.
+- Still images and PDFs default to the end of finite animations so fade-in pages appear settled. Pass `--at` to sample a specific CSS timestamp instead.
+- Video output requires `ffmpeg` on `PATH`. Transparent `.webm` uses VP9 (`yuva420p`) and transparent `.mov` uses ProRes 4444 (`yuva444p10le`); opaque clips use H.264 or VP9 in BT.709 `yuv420p`.
+- `--sheet [n]` renders `n` (default 9, 2–64) evenly spaced frames into one labeled still image.
 
 For fonts, see [Use your fonts](/docs/cli/fonts). For local images, see [file access](/docs/cli/file-access).
