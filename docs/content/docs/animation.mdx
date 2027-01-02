@@ -1,10 +1,10 @@
 ---
 title: Animation
 searchTitle: CSS animation to GIF, WebP, APNG, or video
-description: Render CSS keyframes as an animated image, a single frame, or video.
+description: Render CSS keyframes as an animated image, a single frame, a contact sheet, or video.
 ---
 
-Write CSS `@keyframes` in a `<style>` tag, then call `renderAnimation()`. CSS `transition` declarations are ignored without warnings. To animate between two styles, put them in `from` and `to` keyframes.
+Write CSS `@keyframes` in a `<style>` tag, then render with the [CLI](/docs/cli/images) or call `renderAnimation()` in JavaScript. CSS `transition` declarations are ignored without warnings. To animate between two styles, put them in `from` and `to` keyframes.
 
 Install with `npm i takumi-js react`, then run this file with `bun animation.tsx`.
 
@@ -29,11 +29,34 @@ const webp = await renderAnimation({
 await Bun.write("animation.webp", webp);
 ```
 
-| Output                      | Call                                         |
-| :-------------------------- | :------------------------------------------- |
-| Animated WebP, APNG, or GIF | `renderAnimation()`                          |
-| One frame                   | `render()` with `timeMs`                     |
-| Video through ffmpeg        | `render()` with `timeMs` and `format: "raw"` |
+| Output                      | CLI                                        | JavaScript                                   |
+| :-------------------------- | :----------------------------------------- | :------------------------------------------- |
+| Animated GIF, APNG, or WebP | `takumi promo.html -o loop.gif`            | `renderAnimation()`                          |
+| Video through ffmpeg        | `takumi promo.html -o promo.mp4`           | `render()` with `timeMs` and `format: "raw"` |
+| One frame                   | `takumi promo.html -o cover.png --at 1.5s` | `render()` with `timeMs`                     |
+| Contact sheet               | `takumi promo.html -o sheet.png --sheet`   |                                              |
+
+## From the command line
+
+`takumi` encodes animated `.gif` and `.apng` directly, writes animated `.webp` when `--fps`, `--duration`, `--from`, or `--to` is passed, and pipes raw frames to `ffmpeg` on `PATH` for `.mp4`, `.webm`, and `.mov`.
+
+```sh
+takumi promo.html -o promo.mp4
+takumi promo.html -o loop.gif
+takumi promo.html -o loop.webp --fps 30
+takumi promo.html -o cover.png --at 1.5s
+takumi promo.html -o sheet.png --sheet
+```
+
+Without `--duration`, `takumi` measures the document's CSS animations and stops when the longest finite animation finishes, or after one full cycle of an infinite animation. Use `--fps`, `--duration`, `--from`, and `--to` to override the frame rate or slice the timeline.
+
+Still images (including `.webp` without timeline flags) and PDFs rendered by the CLI default to the end of finite animations so pages with fade-in animations appear settled. Zero-delay infinite animations align to the start of their cycle when the least common multiple of their periods stays within 32-bit float millisecond precision (about 4.6 hours); delayed infinite animations are not aligned, and overflowing cycles fall back to the latest finite end. Pass `--at` to sample any exact moment instead. In the JavaScript library, `render()` keeps `timeMs: 0`.
+
+To supply your own `ffmpeg` flags, stream APNG to standard output and pipe it directly into `ffmpeg`.
+
+```sh
+takumi promo.html -o - --format apng | ffmpeg -i - -pix_fmt yuv420p out.mp4
+```
 
 ## An animated image with `renderAnimation()`
 
@@ -46,8 +69,6 @@ await Bun.write("animation.webp", webp);
 | `gif`            | 50        | 256 colors a frame                |
 
 See every [option](/docs/reference/render#renderanimation).
-
-The [CLI](/docs/cli/images) writes still images. Use `renderAnimation()` in JavaScript to export CSS keyframes as an animated image.
 
 ## One frame with `render()`
 
