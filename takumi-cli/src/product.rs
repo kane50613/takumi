@@ -64,7 +64,7 @@ impl Files {
     render: impl FnOnce(Loaded, &Media) -> Result<Vec<u8>, Box<dyn Error>>,
   ) -> Result<(), Box<dyn Error>> {
     let Self { input, output } = self;
-    let mut loaded = input.read()?;
+    let loaded = input.read()?;
 
     if input.is_stdin() {
       log::info!(target: "takumi::input", "read standard input, {} bytes", loaded.html.len());
@@ -78,7 +78,7 @@ impl Files {
     }
 
     let mut media = make_media(&loaded);
-    let sandbox = &mut loaded.sandbox;
+    let sandbox = &loaded.sandbox;
     let listing = output.list_resources;
     let mut loader = if listing {
       StyleSheetLoader::lenient(sandbox)

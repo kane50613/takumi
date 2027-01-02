@@ -16,10 +16,10 @@ mod shell;
 mod stylesheet;
 mod upgrade;
 
-use std::{env, error::Error, ffi::OsString, process::ExitCode, thread};
+use std::{env, error::Error, ffi::OsString, path::Path, process::ExitCode, thread};
 
 use clap::{
-  ArgMatches, CommandFactory, FromArgMatches, Parser, Subcommand,
+  ArgMatches, Args as _, CommandFactory, FromArgMatches, Parser, Subcommand,
   error::{ContextKind, ContextValue, ErrorKind},
   parser::ValueSource,
 };
@@ -76,7 +76,10 @@ Tailwind: write tw=\"p-4 bg-red-500\" in place of class. Not: JavaScript
 (URLs draw the HTML the server sends).
 
   takumi paint card.html    What is drawn and where, as text: finds cut text
-  Docs: https://takumi.kane.tw/docs/cli";
+
+More flags: --root --list-resources --log --quiet, and for PDF --title --author
+--creation-date --outline --background --attach --no-tagged --uncovered-text
+Docs: https://takumi.kane.tw/docs/cli/reference";
 
 const MISTAKES: &[(&str, &str)] = &[
   ("--landscape", "--page \"A4 landscape\""),
@@ -207,18 +210,18 @@ impl RenderArgs {
 
     match (self.format, self.output.extension().as_deref()) {
       (Some(format), _) => Ok(format),
-      (None, _) if !self.output.renders() => {
+      (None, Some(extension)) => Format::parse(extension).map_err(|_| {
+        usage(format!(
+          "`.{extension}` is not a format takumi writes. Use png, jpg, webp, svg, or pdf, or pass `--format`."
+        ))
+      }),
+      (None, None) if !self.output.renders() => {
         let has_pdf = FLAG_SCOPES.iter().any(|&(id, _, scope)| {
           matches!(scope, FlagScope::Pdf)
             && matches.value_source(id) == Some(ValueSource::CommandLine)
         });
         Ok(if has_pdf { Format::Pdf } else { Format::PNG })
       }
-      (None, Some(extension)) => Format::parse(extension).map_err(|_| {
-        usage(format!(
-          "`.{extension}` is not a format takumi writes. Use png, jpg, webp, svg, or pdf, or pass `--format`."
-        ))
-      }),
       (None, None) if self.output.is_stdout() => {
         Err(usage("writing to standard output needs `--format`.".into()))
       }
@@ -329,40 +332,49 @@ fn parse_cli(args: impl IntoIterator<Item = OsString>) -> Result<(Cli, ArgMatche
   let matches = Cli::command()
     .try_get_matches_from(&raw)
     .map_err(explain_mistake)?;
+  if let Some((command, _)) = matches.subcommand()
+    && let Some(flag) = render_flag(&matches)
+  {
+    return Err(ParseOutcome::Usage(UsageError(format!(
+      "`--{flag}` goes after `{command}`: `takumi {command} <input> --{flag} …`."
+    ))));
+  }
   let cli = Cli::from_arg_matches(&matches).map_err(ParseOutcome::Clap)?;
   Ok((cli, matches))
 }
 
+/// A flag of a render on the command line, before any subcommand.
+fn render_flag(matches: &ArgMatches) -> Option<String> {
+  RenderArgs::augment_args(clap::Command::new("render"))
+    .get_arguments()
+    .find(|argument| {
+      matches.value_source(argument.get_id().as_str()) == Some(ValueSource::CommandLine)
+    })
+    .and_then(|argument| argument.get_long().map(str::to_owned))
+}
+
 fn check_removed_subcommand(raw: &[OsString]) -> Option<String> {
-  let mut index = 1;
-  while index < raw.len() {
-    let token = raw[index].to_str()?;
-    if token == "--" {
-      return None;
-    }
-    if token == "--log" {
-      index += 2;
-      continue;
-    }
-    if token.starts_with('-') && token != "-" {
-      index += 1;
-      continue;
-    }
-    if matches!(token, "image" | "pdf") {
-      let mut parts = vec!["takumi".to_owned()];
-      for (i, arg) in raw.iter().enumerate().skip(1) {
-        if i != index {
-          parts.push(Shell::NATIVE.quote(&arg.to_string_lossy()));
-        }
-      }
-      return Some(format!(
-        "`takumi {token}` was removed. Run `{}`.",
-        parts.join(" ")
-      ));
-    }
+  let removed = raw.get(1)?.to_str()?;
+  if !matches!(removed, "image" | "pdf") {
     return None;
   }
-  None
+  let mut arguments = raw[2..]
+    .iter()
+    .map(|argument| Shell::NATIVE.quote(&argument.to_string_lossy()))
+    .collect::<Vec<_>>();
+  let names_pdf = |argument: &OsString| {
+    Path::new(argument)
+      .extension()
+      .is_some_and(|extension| extension.eq_ignore_ascii_case("pdf"))
+  };
+  if removed == "pdf" && !raw[2..].iter().any(names_pdf) {
+    arguments.push("--format pdf".to_owned());
+  }
+
+  Some(format!(
+    "`takumi {removed}` was removed. Run `takumi {}`.",
+    arguments.join(" ")
+  ))
 }
 
 fn explain_mistake(error: clap::Error) -> ParseOutcome {

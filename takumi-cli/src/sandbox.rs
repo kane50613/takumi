@@ -10,7 +10,7 @@ use std::{
   io::{self, Read},
   path::{self, Component, Path, PathBuf, Prefix},
   sync::{
-    Arc,
+    Arc, OnceLock,
     atomic::{AtomicUsize, Ordering},
   },
   thread,
@@ -254,79 +254,58 @@ impl Sandbox {
     }
   }
 
-  pub(crate) fn read(&mut self, url: &Url) -> Result<Vec<u8>, ResourceError> {
+  #[cfg(test)]
+  pub(crate) fn read(&self, url: &Url) -> Result<Vec<u8>, ResourceError> {
     self.read_with_charset(url).map(|loaded| loaded.bytes)
   }
 
-  pub(crate) fn read_with_charset(&mut self, url: &Url) -> Result<LoadedResource, ResourceError> {
+  pub(crate) fn read_with_charset(&self, url: &Url) -> Result<LoadedResource, ResourceError> {
     self.load(url).map_err(Self::err(url))
   }
 
   /// Reads multiple resources, fetching `http:`/`https:` URLs in parallel up to
-  /// [`MAX_CONCURRENT_REQUESTS`] at once, and returns results in the exact input order.
-  pub(crate) fn read_many(&mut self, urls: &[Url]) -> Vec<Result<Vec<u8>, ResourceError>> {
-    let network_count = urls
-      .iter()
-      .filter(|url| matches!(url.scheme(), "http" | "https"))
-      .count();
-
-    if network_count <= 1 {
-      return urls.iter().map(|url| self.read(url)).collect();
-    }
-
-    let mut results: Vec<Option<Result<Vec<u8>, ResourceError>>> =
-      (0..urls.len()).map(|_| None).collect();
-    let mut net_indices = Vec::with_capacity(network_count);
-
-    for (index, url) in urls.iter().enumerate() {
-      if matches!(url.scheme(), "http" | "https") {
-        net_indices.push(index);
-      } else {
-        results[index] = Some(self.read(url));
+  /// [`MAX_CONCURRENT_REQUESTS`] at once, and returns results in the exact input order. Nothing
+  /// more is read once one is over the budget, which the rest then report.
+  pub(crate) fn read_many(&self, urls: &[Url]) -> Vec<Result<Vec<u8>, ResourceError>> {
+    let over_budget = OnceLock::new();
+    let read = |url: &Url| {
+      if let Some(url) = over_budget.get() {
+        return Err(Self::err(url)(Failure::OverBudget));
       }
-    }
-
-    let workers = net_indices.len().min(MAX_CONCURRENT_REQUESTS);
+      let bytes = self.load(url).map(|loaded| loaded.bytes);
+      if matches!(bytes, Err(Failure::OverBudget)) {
+        let _ = over_budget.set(url.clone());
+      }
+      bytes.map_err(Self::err(url))
+    };
+    let (network, local): (Vec<_>, Vec<_>) = urls
+      .iter()
+      .enumerate()
+      .partition(|(_, url)| matches!(url.scheme(), "http" | "https"));
+    let mut results = local
+      .into_iter()
+      .map(|(index, url)| (index, read(url)))
+      .collect::<Vec<_>>();
     let next = AtomicUsize::new(0);
-    let net = &self.net;
-    let budget = &self.budget;
-    type FetchSlot = std::sync::Mutex<Option<Result<Vec<u8>, ResourceError>>>;
-    let net_results: Vec<FetchSlot> = (0..net_indices.len())
-      .map(|_| std::sync::Mutex::new(None))
-      .collect();
 
     thread::scope(|scope| {
-      for _ in 0..workers {
-        scope.spawn(|| {
-          loop {
-            let slot = next.fetch_add(1, Ordering::Relaxed);
-            let Some(&url_index) = net_indices.get(slot) else {
-              break;
-            };
-            let url = &urls[url_index];
-            let outcome = net
-              .fetch(url, budget)
-              .map(|response| response.bytes)
-              .map_err(Self::err(url));
-            *net_results[slot]
-              .lock()
-              .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(outcome);
-          }
-        });
+      let workers = (0..network.len().min(MAX_CONCURRENT_REQUESTS))
+        .map(|_| {
+          scope.spawn(|| {
+            let mut fetched = Vec::new();
+            while let Some(&(index, url)) = network.get(next.fetch_add(1, Ordering::Relaxed)) {
+              fetched.push((index, read(url)));
+            }
+            fetched
+          })
+        })
+        .collect::<Vec<_>>();
+      for worker in workers {
+        results.extend(worker.join().expect("a fetch does not panic"));
       }
     });
-
-    for (slot, url_index) in net_indices.into_iter().enumerate() {
-      results[url_index] = net_results[slot]
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .take();
-    }
-
-    results
-      .into_iter()
-      .map(|entry| entry.expect("every URL slot was populated"))
-      .collect()
+    results.sort_unstable_by_key(|(index, _)| *index);
+    results.into_iter().map(|(_, result)| result).collect()
   }
 
   fn load(&self, url: &Url) -> Result<LoadedResource, Failure> {
@@ -352,7 +331,8 @@ impl Sandbox {
       Resource::Network => unreachable!("handled above"),
     };
 
-    self.budget.record(bytes.len() as u64)?;
+    self.budget.start()?;
+    self.budget.add(bytes.len() as u64)?;
     Ok(LoadedResource {
       bytes,
       charset: None,
@@ -600,7 +580,7 @@ mod tests {
 
     fs::write(root.join("a.css"), "a{}").unwrap();
 
-    let mut sandbox = Sandbox::new([root.clone()]).unwrap();
+    let sandbox = Sandbox::new([root.clone()]).unwrap();
     let url = directory_url(&root).unwrap().join("a.css").unwrap();
 
     assert_eq!(sandbox.read(&url).unwrap(), b"a{}");
@@ -682,7 +662,7 @@ mod tests {
 
     fs::write(outside.join("secret.txt"), "secret").unwrap();
 
-    let mut sandbox = Sandbox::new([root.clone()]).unwrap();
+    let sandbox = Sandbox::new([root.clone()]).unwrap();
     let url = directory_url(&root)
       .unwrap()
       .join(&format!(
@@ -710,7 +690,7 @@ mod tests {
     let _ = fs::remove_file(root.join("link.txt"));
     std::os::unix::fs::symlink(outside.join("secret.txt"), root.join("link.txt")).unwrap();
 
-    let mut sandbox = Sandbox::new([root.clone()]).unwrap();
+    let sandbox = Sandbox::new([root.clone()]).unwrap();
     let url = directory_url(&root).unwrap().join("link.txt").unwrap();
 
     assert!(matches!(
@@ -732,7 +712,7 @@ mod tests {
     let _ = fs::remove_file(&link);
     std::os::unix::fs::symlink(&target, &link).unwrap();
 
-    let mut sandbox = Sandbox::new([link.clone()]).unwrap();
+    let sandbox = Sandbox::new([link.clone()]).unwrap();
 
     for named in [&target, &link] {
       let url = directory_url(named).unwrap().join("a.css").unwrap();
@@ -770,7 +750,7 @@ mod tests {
     let _ = fs::remove_file(&link);
     std::os::unix::fs::symlink(&shared, &link).unwrap();
 
-    let mut sandbox = Sandbox::new([outer.clone(), link.clone()]).unwrap();
+    let sandbox = Sandbox::new([outer.clone(), link.clone()]).unwrap();
     let url = directory_url(&link).unwrap().join("logo.css").unwrap();
 
     assert_eq!(sandbox.read(&url).unwrap(), b"a{}");
@@ -795,7 +775,7 @@ mod tests {
       [site.clone(), assets.clone()],
       [assets.clone(), site.clone()],
     ] {
-      let mut sandbox = Sandbox::new(roots).unwrap();
+      let sandbox = Sandbox::new(roots).unwrap();
 
       assert_eq!(sandbox.read(&url).unwrap(), b"a{}");
     }
@@ -814,7 +794,7 @@ mod tests {
 
     assert!(status.success());
 
-    let mut sandbox = Sandbox::new([root.clone()]).unwrap();
+    let sandbox = Sandbox::new([root.clone()]).unwrap();
     let url = directory_url(&root).unwrap().join("pipe.css").unwrap();
 
     assert!(matches!(
@@ -830,7 +810,7 @@ mod tests {
   #[test]
   fn never_probes_a_missing_file_outside_every_root() {
     let root = temp_dir("probe-root");
-    let mut sandbox = Sandbox::new([root.clone()]).unwrap();
+    let sandbox = Sandbox::new([root.clone()]).unwrap();
     let url = directory_url(&root)
       .unwrap()
       .join("../takumi-cli-no-such-file")
@@ -852,7 +832,7 @@ mod tests {
     fs::create_dir_all(root.join("dir")).unwrap();
     fs::write(root.join("dir/style.css"), "a{}").unwrap();
 
-    let mut sandbox = Sandbox::new([root.clone()]).unwrap();
+    let sandbox = Sandbox::new([root.clone()]).unwrap();
     let url = directory_url(&root)
       .unwrap()
       .join("dir%2Fstyle.css")
@@ -869,7 +849,7 @@ mod tests {
 
   #[test]
   fn a_file_url_naming_another_machine_never_reaches_it() {
-    let mut sandbox = Sandbox::new([]).unwrap();
+    let sandbox = Sandbox::new([]).unwrap();
 
     assert!(matches!(
       sandbox.read(&Url::parse("file://attacker.example/share/a.png").unwrap()),
@@ -882,7 +862,7 @@ mod tests {
 
   #[test]
   fn never_reaches_the_network_without_allow_net() {
-    let mut sandbox = Sandbox::new([]).unwrap();
+    let sandbox = Sandbox::new([]).unwrap();
 
     for url in ["https://example.com/a.css", "http://169.254.169.254/latest"] {
       let err = sandbox.read(&Url::parse(url).unwrap()).unwrap_err();
@@ -904,7 +884,7 @@ mod tests {
     fs::write(root.join("secret.css"), "a{}").unwrap();
     let file_url = directory_url(&root).unwrap().join("secret.css").unwrap();
 
-    let mut sandbox = Sandbox::new_remote(&Url::parse("https://example.com/").unwrap());
+    let sandbox = Sandbox::new_remote(&Url::parse("https://example.com/").unwrap());
     assert!(matches!(
       sandbox.read(&file_url),
       Err(ResourceError {
@@ -929,7 +909,7 @@ mod tests {
 
   #[test]
   fn decodes_a_data_url_with_no_root() {
-    let mut sandbox = Sandbox::new([]).unwrap();
+    let sandbox = Sandbox::new([]).unwrap();
     let url = Url::parse("data:text/css;base64,YXt9").unwrap();
 
     assert_eq!(sandbox.read(&url).unwrap(), b"a{}");
@@ -945,7 +925,7 @@ mod tests {
       .set_len(MAX_RESOURCE_BYTES + 1)
       .unwrap();
 
-    let mut sandbox = Sandbox::new([root.clone()]).unwrap();
+    let sandbox = Sandbox::new([root.clone()]).unwrap();
     let url = directory_url(&root).unwrap().join("big.bin").unwrap();
 
     assert!(matches!(
@@ -975,7 +955,7 @@ mod tests {
     fs::write(&path, "a{}").unwrap();
     fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
 
-    let mut sandbox = Sandbox::new([root.clone()]).unwrap();
+    let sandbox = Sandbox::new([root.clone()]).unwrap();
     let url = directory_url(&root).unwrap().join("locked.css").unwrap();
     let result = sandbox.read(&url);
 
