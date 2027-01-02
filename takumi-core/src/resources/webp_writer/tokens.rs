@@ -11,7 +11,11 @@ use super::{
 /// Limits cache trials to a byte of index per color.
 const CACHE_BITS: u32 = u8::BITS;
 const CACHE_BASE: usize = LEVELS + 24;
-pub(super) const SYMBOLS: usize = CACHE_BASE + (1 << CACHE_BITS);
+pub(super) const SYMBOLS: usize = if THOROUGH {
+  CACHE_BASE + (1 << CACHE_BITS)
+} else {
+  CACHE_BASE
+};
 /// Where the symbols of distances start among those of all codes.
 const DISTANCES: usize = SYMBOLS + 3 * LEVELS;
 /// The symbols of all five codes.
@@ -77,7 +81,11 @@ impl Histogram {
         self.counts[SYMBOLS + LEVELS + usize::from(blue)] += times;
         self.counts[SYMBOLS + 2 * LEVELS + usize::from(alpha)] += times;
       }
-      Token::Cached(index) => self.counts[CACHE_BASE + usize::from(index)] += times,
+      Token::Cached(index) => {
+        if THOROUGH {
+          self.counts[CACHE_BASE + usize::from(index)] += times;
+        }
+      }
       Token::Copy { length, distance } => {
         self.counts[LEVELS + run_symbol(usize::from(length)).0] += times;
         self.counts[SYMBOLS + 3 * LEVELS + run_symbol(distance as usize).0] += times;
@@ -1087,114 +1095,111 @@ impl Tokens {
   #[cfg_attr(target_arch = "wasm32", optimize(size), inline(never))]
   pub(super) fn sample_repeats(pixels: &[Pixel], width: usize) -> Option<RepeatSample> {
     const TABLE_BITS: u32 = 14;
-    const TABLE_SIZE: usize = 1 << TABLE_BITS;
-    let total = pixels.len();
-    if total < 32_768 || width < 6 {
-      return None;
+    struct State<'a> {
+      pixels: &'a [Pixel],
+      width: usize,
+      table: Vec<u32>,
+      sampled: usize,
+      runs: usize,
+      extra: usize,
+      panel_hits: usize,
     }
-    let height = total / width;
-    if height < 4 {
-      return None;
-    }
-    let valid_w = width - 5;
-    let valid_h = height - 1;
-    let n_rows = if valid_w > 2048 {
-      (16_384 / valid_w).clamp(1, 8)
-    } else {
-      (4_096 / valid_w).clamp(6, 16)
-    }
-    .min(valid_h);
-    let n_cols = if valid_h > 2048 {
-      (16_384 / valid_h).clamp(1, 8)
-    } else {
-      (4_096 / valid_h).clamp(8, 16)
-    }
-    .min(valid_w);
-
-    let mut table = vec![0_u32; TABLE_SIZE];
-    let mut sampled = 0_usize;
-    let mut runs = 0_usize;
-    let mut extra = 0_usize;
-    let mut panel_hits = 0_usize;
-    let far_dist = width * 4;
-
-    let mut probe = |at: usize, same_row_start: usize| {
-      sampled += 1;
-      let cur = &pixels[at..at + 4];
-      let is_nb = cur == &pixels[at - 1..at + 3]
-        || cur == &pixels[at - width..at - width + 4]
-        || cur == &pixels[at - width - 1..at - width + 3]
-        || cur == &pixels[at - width + 1..at - width + 5];
-      if is_nb {
-        runs += 1;
-      }
-      let h = u32::from_ne_bytes(pixels[at]).wrapping_mul(0x1e35_a7bd)
-        ^ u32::from_ne_bytes(pixels[at + 1]).wrapping_mul(0x9e37_79b1)
-        ^ u32::from_ne_bytes(pixels[at + 2]);
-      let slot = (h >> (32 - TABLE_BITS)) as usize;
-      let prev = table[slot] as usize;
-      table[slot] = (at + 1) as u32;
-      if !is_nb && prev > 0 {
-        let p_at = prev - 1;
-        let dist = at.abs_diff(p_at);
-        if dist > 0 && dist < super::matches::MAX_DISTANCE && cur == &pixels[p_at..p_at + 4] {
-          extra += 1;
-          let is_far = dist >= far_dist;
-          let is_same_row_panel =
-            same_row_start != usize::MAX && p_at >= same_row_start && at > p_at && at - p_at >= 16;
-          if is_far || is_same_row_panel {
-            let (lo, hi) = if p_at < at { (p_at, at) } else { (at, p_at) };
-            let mut eq = 4_usize;
-            let mut f = 4_usize;
-            while eq < 64 && hi + f < total && pixels[lo + f] == pixels[hi + f] {
-              eq += 1;
-              f += 1;
-            }
-            let mut b = 1_usize;
-            while eq < 64 && lo >= b && pixels[lo - b] == pixels[hi - b] {
-              eq += 1;
-              b += 1;
-            }
-            if eq >= 64 {
-              panel_hits += 1;
+    impl State<'_> {
+      #[cfg_attr(target_arch = "wasm32", optimize(size), inline(never))]
+      fn probe_line(&mut self, mut at: usize, step: usize, count: usize, same_row_start: usize) {
+        let pixels = self.pixels;
+        let width = self.width;
+        let offsets = [1, width, width + 1, width - 1];
+        for _ in 0..count {
+          self.sampled += 1;
+          let cur = &pixels[at..at + 4];
+          let mut is_nb = false;
+          for d in offsets {
+            if cur == &pixels[at - d..at - d + 4] {
+              is_nb = true;
+              break;
             }
           }
+          self.runs += usize::from(is_nb);
+          let h = u32::from_ne_bytes(cur[0]).wrapping_mul(0x1e35_a7bd)
+            ^ u32::from_ne_bytes(cur[1]).wrapping_mul(0x9e37_79b1)
+            ^ u32::from_ne_bytes(cur[2]);
+          let slot = (h >> (32 - TABLE_BITS)) as usize;
+          let prev = self.table[slot] as usize;
+          self.table[slot] = (at + 1) as u32;
+          if !is_nb && prev > 0 {
+            let p_at = prev - 1;
+            let dist = at.abs_diff(p_at);
+            if dist > 0 && dist < super::matches::MAX_DISTANCE && cur == &pixels[p_at..p_at + 4] {
+              self.extra += 1;
+              let same_row = same_row_start != usize::MAX
+                && p_at >= same_row_start
+                && at > p_at
+                && at - p_at >= 16;
+              if dist >= width * 4 || same_row {
+                let (lo, hi) = if p_at < at { (p_at, at) } else { (at, p_at) };
+                let mut eq = common_limit(pixels, hi, hi - lo, (pixels.len() - hi).min(64));
+                let mut b = 1_usize;
+                while eq < 64 && lo >= b && pixels[lo - b] == pixels[hi - b] {
+                  eq += 1;
+                  b += 1;
+                }
+                self.panel_hits += usize::from(eq >= 64);
+              }
+            }
+          }
+          at += step;
         }
       }
+    }
+
+    let total = pixels.len();
+    let height = total.checked_div(width).unwrap_or(0);
+    if total < 32_768 || width < 6 || height < 4 {
+      return None;
+    }
+    let (valid_w, valid_h) = (width - 5, height - 1);
+    let span_count = |span: usize, lo: usize| {
+      if span > 2048 {
+        (16_384 / span).clamp(1, 8)
+      } else {
+        (4_096 / span).clamp(lo, 16)
+      }
+    };
+    let n_rows = span_count(valid_w, 6).min(valid_h);
+    let n_cols = span_count(valid_h, 8).min(valid_w);
+    let mut state = State {
+      pixels,
+      width,
+      table: vec![0_u32; 1 << TABLE_BITS],
+      sampled: 0,
+      runs: 0,
+      extra: 0,
+      panel_hits: 0,
     };
 
-    let mid_row_idx = n_rows / 2;
     for r in 0..n_rows {
       let y = 1 + (r * 2 + 1) * valid_h / (n_rows * 2);
       let row_start = y * width;
-      for x in 1..width - 4 {
-        probe(row_start + x, row_start);
-      }
-      if r == mid_row_idx {
+      state.probe_line(row_start + 1, 1, valid_w, row_start);
+      if r == n_rows / 2 {
         let adj_w = valid_w.min(512);
         let x0 = 1 + (valid_w - adj_w) / 2;
-        for dy in 1..=2 {
-          if y + dy < height {
-            let adj_start = (y + dy) * width;
-            for x in x0..x0 + adj_w {
-              probe(adj_start + x, adj_start);
-            }
-          }
+        for ay in (y + 1)..(y + 3).min(height) {
+          let adj = ay * width;
+          state.probe_line(adj + x0, 1, adj_w, adj);
         }
       }
     }
-
     for c in 0..n_cols {
       let x = 1 + (c * 2 + 1) * valid_w / (n_cols * 2);
-      for y in 1..height {
-        probe(y * width + x, usize::MAX);
-      }
+      state.probe_line(width + x, width, valid_h, usize::MAX);
     }
 
-    (sampled >= 256).then(|| RepeatSample {
-      neighbor_per_mille: runs * 1000 / sampled,
-      hash_extra_per_mille: extra * 1000 / sampled,
-      panel_hits,
+    (state.sampled >= 256).then(|| RepeatSample {
+      neighbor_per_mille: state.runs * 1000 / state.sampled,
+      hash_extra_per_mille: state.extra * 1000 / state.sampled,
+      panel_hits: state.panel_hits,
     })
   }
 
@@ -1244,6 +1249,7 @@ impl Tokens {
     }
 
     let mut tokens = Vec::with_capacity(pixels.len());
+    #[cfg(not(target_arch = "wasm32"))]
     if pixels.len() >= 131_072 && width > 0 && pixels.len() / width >= 16 {
       const STRIPES: usize = 4;
       let height = pixels.len() / width;
@@ -1259,6 +1265,8 @@ impl Tokens {
     } else {
       Self::stripe_neighbors_into(pixels, 0, pixels.len(), width, &mut tokens);
     }
+    #[cfg(target_arch = "wasm32")]
+    Self::stripe_neighbors_into(pixels, 0, pixels.len(), width, &mut tokens);
     Self {
       tokens,
       literals: Vec::new(),
@@ -1277,8 +1285,6 @@ impl Tokens {
     width: usize,
     tokens: &mut Vec<Token>,
   ) {
-    let dist_left = distance_code(1, width);
-    let dist_above = distance_code(width, width);
     let mut at = start;
     let prefix_end = (width + 1).min(limit);
     while at < prefix_end {
@@ -1301,20 +1307,16 @@ impl Tokens {
         continue;
       }
       let max_len = (limit - at).min(MAX_RUN);
-      let mut best_len = 2_usize;
-      let mut best_code = 0_usize;
-      if pu == above && pixels[at + 2] == pixels[at + 2 - width] {
-        let len = common_limit(pixels, at, width, max_len);
-        if len > best_len {
-          best_len = len;
-          best_code = dist_above;
-        }
-      }
-      if pu == prev && best_len < max_len && pixels[at + best_len] == pixels[at + best_len - 1] {
-        let len = common_limit(pixels, at, 1, max_len);
-        if len > best_len {
-          best_len = len;
-          best_code = dist_left;
+      let (mut best_len, mut best_code) = (2_usize, 0_usize);
+      for (dist, code) in [(width, ABOVE_CODE), (1, LEFT_CODE)] {
+        if best_len < max_len
+          && p == pixels[at - dist]
+          && pixels[at + best_len] == pixels[at + best_len - dist]
+        {
+          let len = common_limit(pixels, at, dist, max_len);
+          if len > best_len {
+            (best_len, best_code) = (len, code);
+          }
         }
       }
       if best_code != 0 {
@@ -1415,11 +1417,17 @@ impl Tokens {
       };
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     let tokens = if predicted && pixels.len() >= 32_768 {
       let mut buf = Vec::with_capacity(pixels.len());
       Self::stripe_predicted_into(pixels, 0, pixels.len(), width, &mut buf);
       buf
     } else {
+      Self::stripe(pixels, 0, pixels.len(), width, &[], Matches::MAX_KEYS)
+    };
+    #[cfg(target_arch = "wasm32")]
+    let tokens = {
+      let _ = predicted;
       Self::stripe(pixels, 0, pixels.len(), width, &[], Matches::MAX_KEYS)
     };
     Self {
@@ -1433,8 +1441,9 @@ impl Tokens {
   /// Adaptive backward-reference search for predicted residuals: scans the four immediate
   /// neighbors two pixels at a time through noisy spans and wakes hash-chain matching on longer
   /// runs.
+  #[cfg(any(not(target_arch = "wasm32"), feature = "rayon"))]
   #[inline(never)]
-  #[cfg_attr(not(target_arch = "wasm32"), optimize(speed))]
+  #[optimize(speed)]
   fn stripe_predicted_into(
     pixels: &[Pixel],
     start: usize,
@@ -1528,7 +1537,7 @@ impl Tokens {
   }
 
   #[inline(never)]
-  #[optimize(speed)]
+  #[cfg_attr(not(target_arch = "wasm32"), optimize(speed))]
   fn stripe(
     pixels: &[Pixel],
     start: usize,
@@ -1583,6 +1592,7 @@ impl Tokens {
     self
   }
 
+  #[cfg_attr(target_arch = "wasm32", inline(never))]
   pub(super) fn histogram(&self) -> Histogram {
     let mut histogram = Histogram::new();
 
@@ -1648,14 +1658,9 @@ impl Tokens {
   }
 
   /// Writes the tokens with one set of codes per group. Only the main picture has groups.
-  #[optimize(speed)]
+  #[cfg_attr(not(target_arch = "wasm32"), optimize(speed))]
+  #[cfg_attr(target_arch = "wasm32", inline(never))]
   pub(super) fn write(&self, bits: &mut Bits, width: usize, is_main: bool) {
-    bits.write(u32::from(self.cache_bits != 0), 1);
-
-    if self.cache_bits != 0 {
-      bits.write(self.cache_bits, 4);
-    }
-
     let lit_only = !self.literals.is_empty();
     let item_count = if lit_only {
       self.literals.len()
@@ -1664,12 +1669,95 @@ impl Tokens {
     };
     let skip_even = self.fast && item_count >= 50_000;
 
+    if !THOROUGH {
+      #[inline(never)]
+      fn push_u64(out: &mut Vec<u8>, word: u64) {
+        out.extend_from_slice(&word.to_le_bytes());
+      }
+
+      bits.write(0, 1 + u32::from(is_main));
+      let histogram = self.histogram();
+      let [green, red, blue, alpha, distances] = histogram.channels();
+      let codes = [&green[..CACHE_BASE], red, blue, alpha, distances]
+        .map(|channel| bits.write_code(channel, skip_even));
+      bits.output.reserve(item_count);
+
+      let [green, red, blue, alpha, distances] = &codes;
+      let mut pending = bits.pending;
+      let mut count = bits.count;
+      let out = &mut bits.output;
+
+      macro_rules! put64 {
+        ($word:expr, $nbits:expr) => {{
+          let w: u64 = $word;
+          let c: u32 = $nbits;
+          pending |= w << count;
+          let total = count + c;
+          if total >= 64 {
+            push_u64(out, pending);
+            pending = w >> (64 - count);
+            count = total - 64;
+          } else {
+            count = total;
+          }
+        }};
+      }
+
+      macro_rules! put_lit {
+        ($r:expr, $g:expr, $b:expr, $a:expr) => {{
+          let gl = u32::from(green.lengths[usize::from($g)]);
+          let rl = u32::from(red.lengths[usize::from($r)]);
+          let bl = u32::from(blue.lengths[usize::from($b)]);
+          let al = u32::from(alpha.lengths[usize::from($a)]);
+          let gr =
+            u32::from(green.codes[usize::from($g)]) | (u32::from(red.codes[usize::from($r)]) << gl);
+          let ba = u32::from(blue.codes[usize::from($b)])
+            | (u32::from(alpha.codes[usize::from($a)]) << bl);
+          let grl = gl + rl;
+          put64!(u64::from(gr) | (u64::from(ba) << grl), grl + bl + al);
+        }};
+      }
+
+      if lit_only {
+        for &[r, g, b, a] in &self.literals {
+          put_lit!(r, g, b, a);
+        }
+      } else {
+        for &token in &self.tokens {
+          match token {
+            Token::Literal([r, g, b, a]) => put_lit!(r, g, b, a),
+            Token::Copy { length, distance } => {
+              for (code, number, offset) in [
+                (green, usize::from(length), LEVELS),
+                (distances, distance as usize, 0),
+              ] {
+                let (sym, cnt, val) = run_symbol(number);
+                let s = sym + offset;
+                let sl = u32::from(code.lengths[s]);
+                put64!(u64::from(code.codes[s]) | (u64::from(val) << sl), sl + cnt);
+              }
+            }
+            Token::Cached(_) => {}
+          }
+        }
+      }
+      bits.pending = pending;
+      bits.count = count;
+      return;
+    }
+
+    bits.write(u32::from(self.cache_bits != 0), 1);
+
+    if self.cache_bits != 0 {
+      bits.write(self.cache_bits, 4);
+    }
+
     let Groups {
       map,
       histograms,
       block,
       ..
-    } = if THOROUGH && is_main {
+    } = if is_main {
       let block = BLOCK;
       let squares = if lit_only {
         Squares::from_pixels(&self.literals, width, block)
@@ -1730,77 +1818,7 @@ impl Tokens {
       .collect();
 
     bits.output.reserve(item_count);
-
-    if THOROUGH {
-      self.write_tokens_fast(bits, width, block, &map, &codes);
-      return;
-    }
-
-    let [green, red, blue, alpha, distances] = &codes[0];
-    let mut pending = bits.pending;
-    let mut count = bits.count;
-    let out = &mut bits.output;
-
-    macro_rules! put64 {
-      ($word:expr, $nbits:expr) => {{
-        let w: u64 = $word;
-        let c: u32 = $nbits;
-        pending |= w << count;
-        let total = count + c;
-        if total >= 64 {
-          out.extend_from_slice(&pending.to_le_bytes());
-          pending = w >> (64 - count);
-          count = total - 64;
-        } else {
-          count = total;
-        }
-      }};
-    }
-
-    macro_rules! put_lit {
-      ($r:expr, $g:expr, $b:expr, $a:expr) => {{
-        let gl = u32::from(green.lengths[usize::from($g)]);
-        let rl = u32::from(red.lengths[usize::from($r)]);
-        let bl = u32::from(blue.lengths[usize::from($b)]);
-        let al = u32::from(alpha.lengths[usize::from($a)]);
-        let gr =
-          u32::from(green.codes[usize::from($g)]) | (u32::from(red.codes[usize::from($r)]) << gl);
-        let ba =
-          u32::from(blue.codes[usize::from($b)]) | (u32::from(alpha.codes[usize::from($a)]) << bl);
-        let grl = gl + rl;
-        put64!(u64::from(gr) | (u64::from(ba) << grl), grl + bl + al);
-      }};
-    }
-
-    if lit_only {
-      for &[r, g, b, a] in &self.literals {
-        put_lit!(r, g, b, a);
-      }
-    } else {
-      for &token in &self.tokens {
-        match token {
-          Token::Cached(index) => {
-            let s = CACHE_BASE + usize::from(index);
-            put64!(u64::from(green.codes[s]), u32::from(green.lengths[s]));
-          }
-          Token::Literal([r, g, b, a]) => put_lit!(r, g, b, a),
-          Token::Copy { length, distance } => {
-            let (sym, cnt, val) = run_symbol(usize::from(length));
-            let s = sym + LEVELS;
-            let sl = u32::from(green.lengths[s]);
-            put64!(u64::from(green.codes[s]) | (u64::from(val) << sl), sl + cnt);
-            let (sym, cnt, val) = run_symbol(distance as usize);
-            let dl = u32::from(distances.lengths[sym]);
-            put64!(
-              u64::from(distances.codes[sym]) | (u64::from(val) << dl),
-              dl + cnt
-            );
-          }
-        }
-      }
-    }
-    bits.pending = pending;
-    bits.count = count;
+    self.write_tokens_fast(bits, width, block, &map, &codes);
   }
 
   #[inline(never)]
