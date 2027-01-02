@@ -698,7 +698,6 @@ where
   let first_image = &first.borrow().image;
   let (width, height) = (first_image.width(), first_image.height());
   let first_pixels = Pixels::rgba(first_image.as_raw(), width as usize).ok_or_else(empty_image)?;
-  let encoding = PngEncoding::for_pixels(first_pixels);
   let mut writer = PngWriter::new(first_pixels).map_err(Error::encode)?;
   let mut animation_control = [0; 8];
 
@@ -742,6 +741,7 @@ where
     };
     let frame_pixels =
       Pixels::rgba(pixels.as_raw(), pixels.width() as usize).ok_or_else(empty_image)?;
+    let encoding = PngEncoding::for_pixels(frame_pixels);
 
     let image_data = png_image_data(encoding, frame_pixels, None);
 

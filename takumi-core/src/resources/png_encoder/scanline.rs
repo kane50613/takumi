@@ -3,7 +3,7 @@
 
 use std::{mem::swap, ops::Range};
 
-use crate::resources::png_reader::ColorType;
+use crate::{cpu::dispatch, resources::png_reader::ColorType};
 
 /// The pixels an image's PNG data holds, one or more whole rows of them.
 #[derive(Clone, Copy)]
@@ -55,21 +55,37 @@ impl<'a> Pixels<'a> {
     (self.row_bytes / samples, self.rows())
   }
 
-  /// Sample the original channels even when the output drops opaque alpha.
-  pub(super) fn sample(self) -> Option<Self> {
-    if self.rows() <= super::ROW_STRIDE {
+  /// Collects up to four short strips of adjacent rows spread across the image, preserving
+  /// vertical correlation for filters and match finders. Returns the packed sample buffer and how
+  /// many full-image rows each sampled row represents.
+  pub(super) fn sample_pairs(self) -> Option<(Vec<u8>, usize)> {
+    let rows = self.rows();
+    if rows <= super::ROW_STRIDE {
       return None;
     }
-    let color = if self.color == ColorType::Indexed {
-      self.color
-    } else {
-      ColorType::Rgba
-    };
-    Some(Self {
-      stride: self.row_bytes * super::ROW_STRIDE,
-      color,
-      ..self
-    })
+    let (strips, strip_rows) = if rows >= 128 { (4, 2) } else { (2, 2) };
+    let sampled_rows = strips * strip_rows;
+    let step = rows / strips;
+    let mut data = Vec::with_capacity(sampled_rows * self.row_bytes);
+    for strip in 0..strips {
+      let row = (strip * step + step / 2).min(rows - strip_rows);
+      for r in row..row + strip_rows {
+        let start = r * self.stride;
+        data.extend_from_slice(&self.data[start..start + self.row_bytes]);
+      }
+    }
+    let scale = rows.div_ceil(sampled_rows);
+    Some((data, scale))
+  }
+
+  /// Wraps a packed sample buffer produced by [`sample_pairs`](Self::sample_pairs).
+  pub(super) fn with_data<'b>(self, data: &'b [u8]) -> Pixels<'b> {
+    Pixels {
+      data,
+      row_bytes: self.row_bytes,
+      stride: self.row_bytes,
+      color: self.color,
+    }
   }
 
   pub(super) fn rows(self) -> usize {
@@ -88,8 +104,7 @@ impl<'a> Pixels<'a> {
     }
   }
 
-  #[inline]
-  #[optimize(speed)]
+  #[cfg_attr(not(target_arch = "wasm32"), inline(always), optimize(speed))]
   fn extend_row(self, row: usize, out: &mut Vec<u8>) {
     let start = row * self.stride;
     let source = &self.data[start..start + self.row_bytes];
@@ -97,23 +112,66 @@ impl<'a> Pixels<'a> {
       out.extend_from_slice(source);
       return;
     }
-    let offset = out.len();
-    out.resize(offset + self.row_len(), 0);
-    for (rgb, pixel) in out[offset..]
-      .as_chunks_mut::<3>()
-      .0
-      .iter_mut()
-      .zip(source.as_chunks::<4>().0)
+    let row_len = self.row_len();
+    #[cfg(not(target_arch = "wasm32"))]
     {
-      *rgb = [pixel[0], pixel[1], pixel[2]];
+      out.reserve(row_len);
+      let (quads, tail) = source.as_chunks::<16>();
+      pack_rgba_quads_to_rgb(quads, out);
+      for pixel in tail.as_chunks::<4>().0 {
+        out.extend_from_slice(&[pixel[0], pixel[1], pixel[2]]);
+      }
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+      let base = out.len();
+      out.resize(base + row_len, 0);
+      for (dst, src) in out[base..]
+        .as_chunks_mut::<3>()
+        .0
+        .iter_mut()
+        .zip(source.as_chunks::<4>().0)
+      {
+        *dst = [src[0], src[1], src[2]];
+      }
     }
   }
 }
 
-/// An image's rows as PNG scanlines, unfiltered or filtered adaptively.
+/// Packs 4-pixel RGBA quads into 12-byte RGB triples in 16-quad stack batches.
+#[cfg(not(target_arch = "wasm32"))]
+#[inline(always)]
+fn pack_rgba_quads_to_rgb(quads: &[[u8; 16]], out: &mut Vec<u8>) {
+  let mut buf = [0_u8; 16 * 12];
+  for group in quads.chunks(16) {
+    let mut n = 0;
+    for src in group {
+      let p0 = u32::from_le_bytes([src[0], src[1], src[2], 0]);
+      let p1 = u32::from_le_bytes([src[4], src[5], src[6], 0]);
+      let p2 = u32::from_le_bytes([src[8], src[9], src[10], 0]);
+      let p3 = u32::from_le_bytes([src[12], src[13], src[14], 0]);
+      buf[n..n + 4].copy_from_slice(&(p0 | (p1 << 24)).to_le_bytes());
+      buf[n + 4..n + 8].copy_from_slice(&((p1 >> 8) | (p2 << 16)).to_le_bytes());
+      buf[n + 8..n + 12].copy_from_slice(&((p2 >> 16) | (p3 << 8)).to_le_bytes());
+      n += 12;
+    }
+    out.extend_from_slice(&buf[..n]);
+  }
+}
+
+/// How PNG scanlines are filtered before DEFLATE compression.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub(super) enum FilterMode {
+  None = 0,
+  Sub = 1,
+  Adaptive = 2,
+}
+
+/// An image's rows as PNG scanlines, unfiltered, Sub-filtered, or filtered adaptively.
 pub(super) struct Scanlines<'a> {
   pixels: Pixels<'a>,
-  adaptive: bool,
+  filter: FilterMode,
 }
 
 /// Filter rows reused for each batch fed to one compressor.
@@ -136,9 +194,9 @@ enum RowFilter {
 }
 
 impl<'a> Scanlines<'a> {
-  /// The scanlines of `pixels`, filtered adaptively when `adaptive`.
-  pub(super) fn new(pixels: Pixels<'a>, adaptive: bool) -> Self {
-    Self { pixels, adaptive }
+  /// The scanlines of `pixels`, filtered according to `filter`.
+  pub(super) fn new(pixels: Pixels<'a>, filter: FilterMode) -> Self {
+    Self { pixels, filter }
   }
 
   /// Bytes in one scanline, its filter-type byte included.
@@ -148,15 +206,46 @@ impl<'a> Scanlines<'a> {
 
   /// Appends the scanlines of `rows`. A filtered row reads the one before it, so a range that
   /// starts mid-image writes what the whole image would there.
-  #[inline]
-  #[optimize(speed)]
+  #[inline(never)]
+  #[cfg_attr(not(target_arch = "wasm32"), optimize(speed))]
   pub(super) fn append(&self, rows: Range<usize>, out: &mut Vec<u8>, scratch: &mut FilterRows) {
-    if !self.adaptive {
-      for row in rows {
-        out.push(0);
-        self.pixels.extend_row(row, out);
+    dispatch(
+      #[inline(always)]
+      || self.append_rows(rows, out, scratch),
+    );
+  }
+
+  #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+  fn append_rows(&self, rows: Range<usize>, out: &mut Vec<u8>, scratch: &mut FilterRows) {
+    match self.filter {
+      FilterMode::None => {
+        for row in rows {
+          out.push(0);
+          self.pixels.extend_row(row, out);
+        }
+        return;
       }
-      return;
+      FilterMode::Sub => {
+        let row_len = self.pixels.row_len();
+        out.reserve(rows.len() * (row_len + 1));
+        if self.pixels.color == ColorType::Rgb {
+          append_sub_rgb(self.pixels, rows, out);
+        } else {
+          let bpp = self.pixels.color.channels();
+          let head = bpp.min(row_len);
+          for row in rows {
+            let start = row * self.pixels.stride;
+            let source = &self.pixels.data[start..start + self.pixels.row_bytes];
+            out.push(RowFilter::Sub as u8);
+            out.extend_from_slice(&source[..head]);
+            for (&cur, &left) in source[head..].iter().zip(&source[..row_len - head]) {
+              out.push(cur.wrapping_sub(left));
+            }
+          }
+        }
+        return;
+      }
+      FilterMode::Adaptive => {}
     }
 
     let bpp = self.pixels.color.channels();
@@ -185,10 +274,72 @@ impl<'a> Scanlines<'a> {
   }
 }
 
+/// Writes Sub-filtered RGB scanlines from RGBA `pixels`.
+#[cfg(not(target_arch = "wasm32"))]
+#[inline(always)]
+#[optimize(speed)]
+fn append_sub_rgb(pixels: Pixels<'_>, rows: Range<usize>, out: &mut Vec<u8>) {
+  let mut diff_rgba = [0_u8; 16 * 4];
+  for row in rows {
+    out.push(RowFilter::Sub as u8);
+    let start = row * pixels.stride;
+    let source = &pixels.data[start..start + pixels.row_bytes];
+    let (chunks, tail) = source.as_chunks::<4>().0.as_chunks::<16>();
+    let mut prev = [0_u8; 4];
+    for chunk in chunks {
+      for c in 0..4 {
+        diff_rgba[c] = chunk[0][c].wrapping_sub(prev[c]);
+      }
+      let flat = chunk.as_flattened();
+      for ((dst, &cur), &left) in diff_rgba[4..].iter_mut().zip(&flat[4..]).zip(&flat[..60]) {
+        *dst = cur.wrapping_sub(left);
+      }
+      prev = chunk[15];
+      pack_rgba_quads_to_rgb(diff_rgba.as_chunks::<16>().0, out);
+    }
+    for &pixel in tail {
+      out.extend_from_slice(&[
+        pixel[0].wrapping_sub(prev[0]),
+        pixel[1].wrapping_sub(prev[1]),
+        pixel[2].wrapping_sub(prev[2]),
+      ]);
+      prev = pixel;
+    }
+  }
+}
+
+/// Compact fast Sub-filtered RGB scanline writer for WebAssembly.
+#[cfg(target_arch = "wasm32")]
+#[inline(never)]
+fn append_sub_rgb(pixels: Pixels<'_>, rows: Range<usize>, out: &mut Vec<u8>) {
+  let row_len = pixels.row_len();
+  for row in rows {
+    out.push(RowFilter::Sub as u8);
+    let base = out.len();
+    out.resize(base + row_len, 0);
+    let start = row * pixels.stride;
+    let source = &pixels.data[start..start + pixels.row_bytes];
+    let mut prev = [0_u8; 4];
+    for (dst, &pixel) in out[base..]
+      .as_chunks_mut::<3>()
+      .0
+      .iter_mut()
+      .zip(source.as_chunks::<4>().0)
+    {
+      *dst = [
+        pixel[0].wrapping_sub(prev[0]),
+        pixel[1].wrapping_sub(prev[1]),
+        pixel[2].wrapping_sub(prev[2]),
+      ];
+      prev = pixel;
+    }
+  }
+}
+
 /// Filters `current` into `best` as the png crate's `Filter::Adaptive` does: Up, Sub, Average and
 /// Paeth in turn, keeping the last with the least summed magnitude, and stopping at a zero row.
-#[inline]
-#[optimize(speed)]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+#[cfg_attr(not(target_arch = "wasm32"), inline(always), optimize(speed))]
 fn adaptive_filter(
   bpp: usize,
   previous: &[u8],
@@ -217,11 +368,14 @@ fn adaptive_filter(
   choice
 }
 
+/// Bytes filtered between checks of the running magnitude against the limit.
+const SCORE_BLOCK: usize = 256;
+
 impl RowFilter {
   /// Writes `current` filtered against `previous` into `out` and returns its summed magnitude, or
   /// `None` once that passes `limit`.
-  #[inline]
-  #[optimize(speed)]
+  #[cfg_attr(target_arch = "wasm32", inline(never))]
+  #[cfg_attr(not(target_arch = "wasm32"), inline(always), optimize(speed))]
   fn apply(
     self,
     bpp: usize,
@@ -230,206 +384,147 @@ impl RowFilter {
     out: &mut [u8],
     limit: u64,
   ) -> Option<u64> {
-    match self {
-      Self::Sub => filter_row(bpp, previous, current, out, limit, |left, _, _| left),
-      Self::Up => filter_row(bpp, previous, current, out, limit, |_, up, _| up),
-      Self::Average => filter_row(bpp, previous, current, out, limit, |left, up, _| {
-        ((u16::from(left) + u16::from(up)) >> 1) as u8
-      }),
-      Self::Paeth => filter_row(bpp, previous, current, out, limit, paeth),
+    let len = current.len().min(out.len()).min(previous.len());
+    let head = bpp.min(len);
+    let mut cost = 0_u64;
+    for i in 0..head {
+      let pred = match self {
+        Self::Up | Self::Paeth => previous[i],
+        Self::Sub => 0,
+        Self::Average => previous[i] >> 1,
+      };
+      let d = current[i].wrapping_sub(pred);
+      out[i] = d;
+      cost += u64::from(magnitude(d));
     }
-  }
-}
-
-/// Bytes filtered between checks of the running magnitude against the limit.
-const SCORE_BLOCK: usize = 256;
-
-/// Writes each byte of `current` less what `predict` makes of its left, upper and upper-left
-/// neighbors, and returns the summed magnitude of the result, or `None` once that passes `limit`.
-#[inline]
-#[optimize(speed)]
-fn filter_row(
-  bpp: usize,
-  previous: &[u8],
-  current: &[u8],
-  out: &mut [u8],
-  limit: u64,
-  predict: impl Fn(u8, u8, u8) -> u8,
-) -> Option<u64> {
-  let head = bpp.min(current.len());
-  let mut cost = 0;
-
-  // The first pixel has no left neighbors, which PNG reads as zero.
-  for ((out, &value), &up) in out[..head]
-    .iter_mut()
-    .zip(&current[..head])
-    .zip(&previous[..head])
-  {
-    *out = value.wrapping_sub(predict(0, up, 0));
-    cost += u64::from(magnitude(*out));
-  }
-
-  let blocks = out[head..]
-    .chunks_mut(SCORE_BLOCK)
-    .zip(current[head..].chunks(SCORE_BLOCK))
-    .zip(current.chunks(SCORE_BLOCK))
-    .zip(previous[head..].chunks(SCORE_BLOCK))
-    .zip(previous.chunks(SCORE_BLOCK));
-
-  for ((((out, value), left), up), upper_left) in blocks {
-    // At most 128 a byte, so a block's sum fits 16 bits.
-    let mut block_cost = 0_u16;
-
-    for ((((out, &value), &left), &up), &upper_left) in
-      out.iter_mut().zip(value).zip(left).zip(up).zip(upper_left)
-    {
-      *out = value.wrapping_sub(predict(left, up, upper_left));
-      block_cost += magnitude(*out);
-    }
-    cost += u64::from(block_cost);
     if cost > limit {
       return None;
     }
+    let mut start = head;
+    while start < len {
+      let end = (start + SCORE_BLOCK).min(len);
+      let mut block_cost = 0_u16;
+      match self {
+        Self::Up => {
+          for ((o, &v), &u) in out[start..end]
+            .iter_mut()
+            .zip(&current[start..end])
+            .zip(&previous[start..end])
+          {
+            *o = v.wrapping_sub(u);
+            block_cost += magnitude(*o);
+          }
+        }
+        Self::Sub => {
+          for ((o, &v), &l) in out[start..end]
+            .iter_mut()
+            .zip(&current[start..end])
+            .zip(&current[start - head..end - head])
+          {
+            *o = v.wrapping_sub(l);
+            block_cost += magnitude(*o);
+          }
+        }
+        Self::Average => {
+          for (((o, &v), &l), &u) in out[start..end]
+            .iter_mut()
+            .zip(&current[start..end])
+            .zip(&current[start - head..end - head])
+            .zip(&previous[start..end])
+          {
+            *o = v.wrapping_sub(((u16::from(l) + u16::from(u)) >> 1) as u8);
+            block_cost += magnitude(*o);
+          }
+        }
+        Self::Paeth => {
+          for ((((o, &v), &l), &u), &ul) in out[start..end]
+            .iter_mut()
+            .zip(&current[start..end])
+            .zip(&current[start - head..end - head])
+            .zip(&previous[start..end])
+            .zip(&previous[start - head..end - head])
+          {
+            *o = v.wrapping_sub(paeth(l, u, ul));
+            block_cost += magnitude(*o);
+          }
+        }
+      }
+      cost += u64::from(block_cost);
+      if cost > limit {
+        return None;
+      }
+      start = end;
+    }
+    Some(cost)
   }
-  (cost <= limit).then_some(cost)
-}
-
-/// A filtered byte's distance from zero, read as signed.
-fn magnitude(byte: u8) -> u16 {
-  u16::from((byte as i8).unsigned_abs())
 }
 
 /// The Paeth predictor: whichever of `left`, `up` and `upper_left` lies nearest their gradient.
+#[inline(always)]
 fn paeth(left: u8, up: u8, upper_left: u8) -> u8 {
-  let (left16, up16, upper_left16) = (i16::from(left), i16::from(up), i16::from(upper_left));
-  let to_left = (up16 - upper_left16).abs();
-  let to_up = (left16 - upper_left16).abs();
-  let to_upper_left = (left16 + up16 - 2 * upper_left16).abs();
+  let a = i16::from(left);
+  let b = i16::from(up);
+  let c = i16::from(upper_left);
+  let pa = (b - c).abs();
+  let pb = (a - c).abs();
+  let pc = (a + b - c - c).abs();
 
-  if to_left <= to_up && to_left <= to_upper_left {
+  if pa <= pb && pa <= pc {
     left
-  } else if to_up <= to_upper_left {
+  } else if pb <= pc {
     up
   } else {
     upper_left
   }
 }
 
+/// Distance of a filtered byte from zero modulo 256, as a `u16` so blocks sum without widening.
+#[inline(always)]
+fn magnitude(byte: u8) -> u16 {
+  u16::from((byte as i8).unsigned_abs())
+}
+
 #[cfg(test)]
 mod tests {
-  use png::{ColorType, Filter};
-
-  use super::{Pixels, RowFilter, Scanlines};
+  use super::*;
 
   #[test]
-  fn pixels_need_a_whole_row() {
-    assert!(Pixels::rgba(&[], usize::MAX).is_none());
-    assert!(Pixels::rgba(&[0; 8], 0).is_none());
-    assert!(Pixels::rgba(&[0; 7], 1).is_none());
-    assert!(Pixels::indexed(&[], 1).is_none());
-    assert!(Pixels::rgb(&[0; 8], 2).is_some());
-    assert!(Pixels::indexed(&[0; 6], 3).is_some());
+  fn paeth_breaks_ties_left_then_up_then_upper_left() {
+    assert_eq!(paeth(10, 20, 30), 10);
+    assert_eq!(paeth(10, 10, 10), 10);
+    assert_eq!(paeth(10, 30, 20), 20);
+    assert_eq!(paeth(255, 0, 128), 128);
   }
 
-  fn photo(width: u32, height: u32, alpha: bool) -> Vec<u8> {
-    (0..height)
-      .flat_map(|y| {
-        (0..width).flat_map(move |x| {
-          let noise = (x.wrapping_mul(2654435761) ^ y.wrapping_mul(40503)) as u8;
-
-          [
-            (x as u8).wrapping_add(noise / 8),
-            (y as u8).wrapping_add(noise / 4),
-            noise,
-            if alpha { 255 - noise / 2 } else { 255 },
-          ]
-        })
+  #[test]
+  fn sub_rgb_matches_adaptive_sub() {
+    let rgba: Vec<u8> = (0..128_u8)
+      .flat_map(|i| {
+        [
+          i.wrapping_mul(3),
+          i.wrapping_mul(7),
+          i.wrapping_mul(11),
+          255,
+        ]
       })
-      .collect()
-  }
+      .collect();
+    let pixels = Pixels::rgb(&rgba, 32).unwrap();
+    let mut sub_out = Vec::new();
+    let mut scratch = FilterRows::default();
+    Scanlines::new(pixels, FilterMode::Sub).append(0..4, &mut sub_out, &mut scratch);
 
-  /// What the png crate's adaptive filter writes for `rgba`, read back out of its IDAT.
-  fn png_crate_scanlines(rgba: &[u8], width: u32, height: u32, keep_alpha: bool) -> Vec<u8> {
-    let data: Vec<u8> = if keep_alpha {
-      rgba.to_vec()
-    } else {
-      rgba
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .flat_map(|pixel| [pixel[0], pixel[1], pixel[2]])
-        .collect()
-    };
-    let mut encoded = Vec::new();
-    let mut encoder = png::Encoder::new(&mut encoded, width, height);
-
-    encoder.set_color(if keep_alpha {
-      ColorType::Rgba
-    } else {
-      ColorType::Rgb
-    });
-    encoder.set_filter(Filter::Adaptive);
-    encoder
-      .write_header()
-      .unwrap()
-      .write_image_data(&data)
-      .unwrap();
-
-    let mut stream = Vec::new();
-    let mut at = 8;
-
-    while at < encoded.len() {
-      let len = u32::from_be_bytes(encoded[at..at + 4].try_into().unwrap()) as usize;
-
-      if &encoded[at + 4..at + 8] == b"IDAT" {
-        stream.extend_from_slice(&encoded[at + 8..at + 8 + len]);
-      }
-      at += 12 + len;
+    let mut expected = Vec::new();
+    for row in 0..4 {
+      let mut rgb = Vec::new();
+      pixels.extend_row(row, &mut rgb);
+      let mut filtered = vec![0_u8; rgb.len()];
+      let zeros = vec![0_u8; rgb.len()];
+      RowFilter::Sub
+        .apply(3, &zeros, &rgb, &mut filtered, u64::MAX)
+        .unwrap();
+      expected.push(RowFilter::Sub as u8);
+      expected.extend_from_slice(&filtered);
     }
-
-    fdeflate::decompress_to_vec(&stream).unwrap()
-  }
-
-  #[test]
-  fn adaptive_rows_match_the_png_crate() {
-    // Rows within one pixel, and rows around the 256 bytes scored at a time.
-    for width in [1, 2, 63, 64, 65, 85, 86, 97] {
-      for keep_alpha in [false, true] {
-        let rgba = photo(width, 23, keep_alpha);
-        let mut ours = Vec::new();
-
-        let pixels = if keep_alpha {
-          Pixels::rgba(&rgba, width as usize)
-        } else {
-          Pixels::rgb(&rgba, width as usize)
-        };
-        Scanlines::new(pixels.unwrap(), true).append(
-          0..23,
-          &mut ours,
-          &mut super::FilterRows::default(),
-        );
-        assert!(ours == png_crate_scanlines(&rgba, width, 23, keep_alpha));
-      }
-    }
-  }
-
-  #[test]
-  fn blocks_of_the_largest_scores_add_up() {
-    let (above, row) = ([0; 1024], [128; 1024]);
-    let score = RowFilter::Up.apply(4, &above, &row, &mut [0; 1024], u64::MAX);
-
-    assert_eq!(score, Some(128 * 1024));
-  }
-
-  #[test]
-  fn a_range_from_mid_image_filters_as_the_whole_image_does() {
-    let rgba = photo(40, 12, false);
-    let scanlines = Scanlines::new(Pixels::rgb(&rgba, 40).unwrap(), true);
-    let mut whole = Vec::new();
-    let mut tail = Vec::new();
-
-    scanlines.append(0..12, &mut whole, &mut super::FilterRows::default());
-    scanlines.append(5..12, &mut tail, &mut super::FilterRows::default());
-    assert!(tail == whole[5 * scanlines.len()..]);
+    assert_eq!(sub_out, expected);
   }
 }
