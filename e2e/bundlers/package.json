@@ -9,20 +9,20 @@
   "dependencies": {
     "@cloudflare/vite-plugin": "2.2.3",
     "@sveltejs/adapter-cloudflare": "10.1.0",
-    "@sveltejs/kit": "3.6.0",
+    "@sveltejs/kit": "3.7.0",
     "@sveltejs/vite-plugin-svelte": "7.4.0",
     "@types/node": "^26.6.12",
     "@types/react": "19.3.4",
     "esbuild": "0.28.2",
     "miniflare": "5.20261217.1",
     "next": "16.5.3",
-    "nitro": "3.0.260903-beta",
+    "nitro": "3.0.26122300",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "svelte": "5.63.0",
     "takumi-js": "file:.packs/takumi-js.tgz",
     "typescript": "7.1.2",
-    "vite": "8.4.5",
+    "vite": "8.4.6",
     "wrangler": "4.177.0"
   },
   "overrides": {
