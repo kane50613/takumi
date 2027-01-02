@@ -395,6 +395,7 @@ impl Scaler {
   }
 }
 
+#[cfg(test)]
 #[cfg_attr(target_arch = "wasm32", optimize(size))]
 #[inline(never)]
 pub(super) fn plane(source: &[u8], stride: usize, target: (usize, usize)) -> Vec<u8> {
