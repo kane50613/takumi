@@ -19,7 +19,12 @@ import {
 } from "@takumi-rs/helpers";
 import type { FromJsxOptions } from "@takumi-rs/helpers/jsx";
 import { defaultRenderer, type Renderer } from "./backend/renderer";
-import { animationOptionNames, renderOptionNames, svgOptionNames } from "./options";
+import {
+  animationOptionNames,
+  renderOptionHints,
+  renderOptionNames,
+  svgOptionNames,
+} from "./options";
 import type { ReactNode } from "react";
 
 type ImageLoader = napi.ImageLoader | wasm.ImageLoader;
@@ -279,7 +284,7 @@ export async function render(
   element: RenderInput,
   options?: RenderOptions,
 ): Promise<Uint8Array<ArrayBuffer>> {
-  warnUnknownOptions("render", options, renderOptionNames);
+  warnUnknownOptions("render", options, renderOptionNames, renderOptionHints);
 
   return renderImage(element, options);
 }
@@ -293,6 +298,12 @@ export async function renderImage(
   element: RenderInput,
   options?: RenderOptions,
 ): Promise<Uint8Array<ArrayBuffer>> {
+  if (options && "format" in options && String(options.format) === "svg") {
+    throw new TypeError(
+      "render() does not output SVG. Call `renderSvg(element, options)` instead.",
+    );
+  }
+
   const scene = await prepareScene(element, options);
 
   return scene.renderer.render(scene.prepared, scene.output);
@@ -312,7 +323,7 @@ export async function measure(
   element: RenderInput,
   options?: RenderOptions,
 ): Promise<napi.MeasuredNode> {
-  warnUnknownOptions("measure", options, renderOptionNames);
+  warnUnknownOptions("measure", options, renderOptionNames, renderOptionHints);
 
   const scene = await prepareScene(element, options);
 
@@ -336,7 +347,7 @@ export async function measure(
  * ```
  */
 export async function renderSvg(element: RenderInput, options?: RenderSvgOptions): Promise<string> {
-  warnUnknownOptions("renderSvg", options, svgOptionNames);
+  warnUnknownOptions("renderSvg", options, svgOptionNames, renderOptionHints);
 
   const scene = await prepareScene(element, options);
 
@@ -368,7 +379,13 @@ export async function renderSvg(element: RenderInput, options?: RenderSvgOptions
 export async function renderAnimation(
   options: RenderAnimationOptions,
 ): Promise<Uint8Array<ArrayBuffer>> {
-  warnUnknownOptions("renderAnimation", options, animationOptionNames);
+  if (!Array.isArray(options?.scenes)) {
+    throw new TypeError(
+      "renderAnimation() takes one options object `{ scenes, width, height, fps, format }`, not `(scenes, options)`.",
+    );
+  }
+
+  warnUnknownOptions("renderAnimation", options, animationOptionNames, renderOptionHints);
 
   const { renderer, prepared } = await prepareAnimation(options);
 

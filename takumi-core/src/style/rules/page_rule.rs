@@ -287,6 +287,22 @@ impl PageSize {
     Size { width, height }
   }
 
+  /// Parses a CSS `@page` `size` value (`auto`, one or two lengths, a preset, or an orientation).
+  pub fn parse_str(value: &str) -> Option<Self> {
+    let mut input = Parser::new(value);
+    let size = Self::parse(&mut input)?;
+
+    input.is_exhausted().then_some(size)
+  }
+
+  /// Parses a single non-negative sheet length (no `auto`, no percentages).
+  pub fn parse_length(value: &str) -> Option<Length> {
+    let mut input = Parser::new(value);
+    let length = sheet_length(&mut input).ok()?;
+
+    input.is_exhausted().then_some(length)
+  }
+
   /// `auto | <length [0,∞]>{1,2} | [ <page-size> || [ portrait | landscape ] ]`.
   fn parse(input: &mut Parser) -> Option<Self> {
     if input
@@ -426,6 +442,22 @@ impl PageDescriptors {
         *side = value;
       }
     }
+  }
+
+  /// Parses a CSS `margin` shorthand value (one to four lengths or `auto`).
+  pub fn parse_margin(value: &str) -> Option<Rect<Length>> {
+    let mut input = Parser::new(value);
+    let sides = Sides::<Length>::from_css(&mut input).ok()?;
+
+    input.is_exhausted().then(|| Rect::from(sides))
+  }
+
+  /// Parses a single CSS margin side length or `auto`.
+  pub fn parse_margin_side(value: &str) -> Option<Length> {
+    let mut input = Parser::new(value);
+    let length = Length::from_css(&mut input).ok()?;
+
+    input.is_exhausted().then_some(length)
   }
 
   /// The descriptors one declaration sets, or `None` for one Blink's `ParsePageDescriptor` drops.
@@ -1312,5 +1344,51 @@ mod tests {
         "{css}"
       );
     }
+  }
+
+  #[test]
+  fn parse_str_helpers_reject_trailing_tokens_and_invalid_lengths() {
+    assert_eq!(
+      PageDescriptors::parse_margin("1cm 2cm"),
+      Some(Rect {
+        top: Length::Cm(1.0),
+        right: Length::Cm(2.0),
+        bottom: Length::Cm(1.0),
+        left: Length::Cm(2.0),
+      })
+    );
+    assert_eq!(
+      PageDescriptors::parse_margin("auto 20mm"),
+      Some(Rect {
+        top: Length::Auto,
+        right: Length::Mm(20.0),
+        bottom: Length::Auto,
+        left: Length::Mm(20.0),
+      })
+    );
+    assert_eq!(PageDescriptors::parse_margin("20"), None);
+    assert_eq!(PageDescriptors::parse_margin("1cm extra"), None);
+    assert_eq!(
+      PageDescriptors::parse_margin_side("1in"),
+      Some(Length::In(1.0))
+    );
+    assert_eq!(
+      PageDescriptors::parse_margin_side("auto"),
+      Some(Length::Auto)
+    );
+    assert_eq!(PageDescriptors::parse_margin_side("1cm 2cm"), None);
+
+    assert!(PageSize::parse_str("letter landscape").is_some());
+    assert!(PageSize::parse_str("210mm 297mm").is_some());
+    assert!(PageSize::parse_str("tabloid").is_none());
+    assert!(PageSize::parse_str("a4 extra").is_none());
+
+    assert_eq!(PageSize::parse_length("80mm"), Some(Length::Mm(80.0)));
+    assert_eq!(PageSize::parse_length("0"), Some(Length::Px(0.0)));
+    assert_eq!(PageSize::parse_length("-10mm"), None);
+    assert_eq!(PageSize::parse_length("auto"), None);
+    assert_eq!(PageSize::parse_length("50%"), None);
+    assert_eq!(PageSize::parse_length("80"), None);
+    assert_eq!(PageSize::parse_length("80mm 100mm"), None);
   }
 }

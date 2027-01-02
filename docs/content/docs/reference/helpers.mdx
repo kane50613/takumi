@@ -62,7 +62,13 @@ You only need helpers to build trees or load fonts yourself. `render` and `Image
 | `fromJsx(element, options?)` | `takumi-js/helpers/jsx`  | A promise of `{ node, css }`             |
 | `fromHtml(html)`             | `takumi-js/helpers/html` | Deprecated. Pass the HTML to a renderer. |
 
-`fromJsx` runs React hooks and context without `react-dom`. You get the initial state, and effects do not run. Preact components must not call Preact hooks. Its options are those of the [`jsx` render option](/docs/reference/render#options).
+`fromJsx` turns standard HTML elements, inline `<svg>`, and React components (including hooks and context, without `react-dom`) into a Takumi `Node` tree and extracted `<style>` sheets. You get the initial state, and effects do not run. Preact components must not call Preact hooks.
+
+| `FromJsxOptions` field    | Default               | Effect                                                               |
+| :------------------------ | :-------------------- | :------------------------------------------------------------------- |
+| `defaultStyles`           | `defaultStylePresets` | Element default style presets, or `false` to omit browser defaults.  |
+| `tailwindClassesProperty` | `"tw"`                | JSX prop name read for Tailwind classes (for example `"className"`). |
+| `onWarning`               | none                  | Receives warnings raised during JSX conversion.                      |
 
 ## Images & emoji
 

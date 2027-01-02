@@ -14,7 +14,7 @@ Use a URL anywhere a browser would take one. Takumi downloads it before it draws
 </div>
 ```
 
-A relative URL such as `/logo.png` is left blank, with a warning. Use the full URL, or pass the bytes yourself.
+A relative URL or local file path such as `/logo.png` or `./logo.png` is never read from disk automatically and is left blank with a warning. Pass a full `https://` URL, an inline `data:` URI (`data:image/png;base64,...`), or read the local file yourself and pass its bytes in [`images`](#pre-fetched-images).
 
 <Callout type="warn">
   If users can put URLs in the markup, set [`allowUrl`](#urls-from-user-input). The downloads come
@@ -34,12 +34,46 @@ A relative URL such as `/logo.png` is left blank, with a warning. Use the full U
 
 A render with no `width` has nothing for `100vw` or `vw` sizes to measure against, so it takes the widest candidate.
 
+## Element sizing vs output sizing
+
+`width` and `height` on `<img>` or CSS styles size that element inside the layout. `width` and `height` in `render()` options set the final output canvas size. Use `object-fit: cover` to crop an `<img>` into its box and `background-image` with `background-size: cover` for background layers:
+
+```tsx twoslash
+import { readFile } from "node:fs/promises";
+import { render } from "takumi-js";
+
+const png = await render(
+  <div
+    style={{
+      width: "100%",
+      height: "100%",
+      display: "flex",
+      alignItems: "center",
+      gap: 24,
+      backgroundImage: "url(bg)",
+      backgroundSize: "cover",
+      backgroundRepeat: "no-repeat",
+    }}
+  >
+    <img src="photo" width={200} height={200} style={{ objectFit: "cover", borderRadius: 16 }} />
+  </div>,
+  {
+    width: 1200,
+    height: 630,
+    images: [
+      { src: "bg", data: await readFile("bg.jpg") },
+      { src: "photo", data: await readFile("photo.png") },
+    ],
+  },
+);
+```
+
 ## Inline SVG [#inline-svg]
 
-Write `<svg>` in the markup. `<text>` works inside `<svg>`, `currentColor` takes the text color around it, and a component from an icon library works the same way.
+Write `<svg>` in JSX or HTML. `fromJsx` serializes inline `<svg>` JSX children into SVG XML, and Takumi's built-in SVG engine parses and paints them through the CSS cascade (so `currentColor`, stylesheets, and `color-mix()` work). `<text>`, `<tspan>`, and `<textPath>` shape with the same loaded `fonts` and built-in Geist fallback as HTML text.
 
 ```tsx
-<div style={{ color: "tomato" }}>
+<div style={{ color: "color-mix(in oklch, tomato 75%, white)" }}>
   <svg viewBox="0 0 120 40" width={120} height={40} fill="currentColor">
     <text x="8" y="28" fontSize="24">
       Hi
@@ -48,7 +82,7 @@ Write `<svg>` in the markup. `<text>` works inside `<svg>`, `currentColor` takes
 </div>
 ```
 
-An SVG file in an `<img>` does not see the text color of the page. `currentColor` in it is black, unless the file sets a `color`.
+Unsupported SVG features are skipped: `<foreignObject>`, `<script>`, and SMIL animation elements (`<animate>`, `<animateTransform>`, `<set>`). In PDF output, SVG `<filter>` effects are not drawn. An SVG file in an `<img>` does not inherit the page's text color, so `currentColor` there defaults to black unless the SVG sets `color`.
 
 ## Pre-fetched images
 
@@ -96,6 +130,10 @@ export async function profileCard(name: string, avatar?: string) {
 ```
 
 This example loads Traditional Chinese glyphs. [Choose fonts](/docs/fonts) for the scripts your bot sees. See [Troubleshooting](/docs/troubleshooting#an-image-is-blank) if a card renders without its avatar.
+
+## Resizing and re-encoding existing images
+
+`Renderer` has no methods to load or resize an existing raster image directly without HTML/CSS layout. Pass existing image bytes through `images` (or as a `data:` URI or `<Bitmap>`), lay out an `<img>` at your target dimensions, and use `render()`'s `format` (`"webp"`, `"jpeg"`, `"png"`, `"ico"`, `"raw"`) and `quality` options to encode the laid-out canvas.
 
 ## Raw pixels
 

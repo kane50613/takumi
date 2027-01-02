@@ -10,7 +10,7 @@ npm i takumi-js
 
 ```tsx title="src/routes/og-image.tsx"
 import { createFileRoute } from "@tanstack/react-router";
-import ImageResponse from "takumi-js/response";
+import { ImageResponse } from "takumi-js";
 
 export const Route = createFileRoute("/og-image")({
   server: {
@@ -55,4 +55,4 @@ export const Route = createFileRoute("/invoice.pdf")({
 });
 ```
 
-It also runs on Cloudflare Workers through `@cloudflare/vite-plugin`. See [Pagination](/docs/pdf/pagination).
+On Node.js deployments, keep `@takumi-rs/core` external in `vite.config.ts` (`ssr: { external: ["@takumi-rs/core"] }`). On Cloudflare Workers through `@cloudflare/vite-plugin`, `takumi-js` and `takumi-pdf` use WebAssembly automatically and do not need `ssr.external`. See [Pagination](/docs/pdf/pagination).

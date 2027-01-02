@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { measure, render, renderSvg } from "../src";
+import { measure, render, renderAnimation, renderSvg } from "../src";
 import { ImageResponse } from "../src/response";
 
 const size = { width: 20, height: 20 };
@@ -59,5 +59,35 @@ describe("unknown options", () => {
         "takumi: ignored the option `stauts`, since `ImageResponse` has no option of that name. Did you mean `status`?",
       ],
     ]);
+  });
+
+  test("hints timeMs for time and emoji for emojiType", async () => {
+    const warnings: string[] = [];
+    const options = {
+      ...size,
+      time: 500,
+      emojiType: "twemoji",
+      onWarning: (w: { message: string }) => warnings.push(w.message),
+    };
+
+    await render("<p>a</p>", options);
+
+    expect(warnings).toEqual([
+      "ignored the option `time`, since `render` has no option of that name. Use `timeMs` for the animation timestamp in milliseconds.",
+      "ignored the option `emojiType`, since `render` has no option of that name. Use `emoji` to choose the emoji set.",
+    ]);
+  });
+
+  test("throws a clear error when format is svg or renderAnimation gets an array", async () => {
+    await expect(render("<p>a</p>", { ...size, format: "svg" } as never)).rejects.toThrow(
+      "renderSvg",
+    );
+
+    await expect(
+      (renderAnimation as unknown as (a: unknown, b: unknown) => Promise<Uint8Array>)(
+        [{ node: "<p>a</p>", durationMs: 100 }],
+        { width: 20, height: 20, fps: 10, format: "webp" },
+      ),
+    ).rejects.toThrow("takes one options object");
   });
 });

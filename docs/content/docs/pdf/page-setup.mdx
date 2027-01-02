@@ -9,16 +9,16 @@ import { render } from "takumi-pdf";
 const pdf = await render(<h1>Report</h1>, {
   size: "letter",
   landscape: true,
-  margin: { top: 48, right: 32, bottom: 48, left: 32 },
+  margin: { top: "20mm", right: "15mm", bottom: "20mm", left: "15mm" },
 });
 ```
 
-| Option            | Value                                                   | Default  |
-| ----------------- | ------------------------------------------------------- | -------- |
-| `size`            | A keyword, or `{ width, height }` in CSS px at 96 dpi   | `"a4"`   |
-| `landscape`       | Swaps width and height, explicit sizes included         | `false`  |
-| `margin`          | CSS px, `"auto"`, or `{ top?, right?, bottom?, left? }` | `"auto"` |
-| `backgroundColor` | Fills the whole page, margins included                  | unset    |
+| Option            | Value                                                                                                 | Default  |
+| ----------------- | ----------------------------------------------------------------------------------------------------- | -------- |
+| `size`            | A keyword, CSS `@page` `size` (`"letter landscape"`, `"210mm 297mm"`), or `{ width, height }`         | `"a4"`   |
+| `landscape`       | Swaps width and height, explicit sizes included                                                       | `false`  |
+| `margin`          | CSS px, a CSS `margin` string (`"2cm"`, `"1cm 2cm"`, `"auto"`), or `{ top?, right?, bottom?, left? }` | `"auto"` |
+| `backgroundColor` | Fills the whole page, margins included                                                                | unset    |
 
 A side you leave out of `margin` is `"auto"`.
 

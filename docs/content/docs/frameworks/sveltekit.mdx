@@ -38,7 +38,7 @@ The import below needs `"#lib/*": "./src/lib/*"` in the `imports` field of `pack
 
 ```ts title="src/routes/+server.ts"
 import { render } from "svelte/server";
-import ImageResponse from "takumi-js/response";
+import { ImageResponse } from "takumi-js";
 import OgImage from "#lib/components/OgImage.svelte";
 import type { RequestEvent } from "./$types";
 
@@ -49,6 +49,20 @@ export async function GET({ url }: RequestEvent) {
 
   return new ImageResponse(`${head}${body}`, { width: 1200, height: 630 });
 }
+```
+
+On Node.js adapters, keep `@takumi-rs/core` external in `vite.config.ts`:
+
+```ts title="vite.config.ts"
+import { sveltekit } from "@sveltejs/kit/vite";
+import { defineConfig } from "vite";
+
+export default defineConfig({
+  plugins: [sveltekit()],
+  ssr: {
+    external: ["@takumi-rs/core"], // [!code ++]
+  },
+});
 ```
 
 For Tailwind classes, import `app.css?inline` and pass it as `css`.

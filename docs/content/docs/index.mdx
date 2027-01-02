@@ -40,7 +40,7 @@ Run `bun image.tsx`, and this is `hello.png`:
 `ImageResponse` is a web `Response`. Return it from any route.
 
 ```tsx twoslash title="app/og/route.tsx"
-import { ImageResponse } from "takumi-js/response";
+import { ImageResponse } from "takumi-js";
 
 export function GET() {
   return new ImageResponse(<h1 tw="p-16 text-8xl">Hello</h1>, { width: 1200, height: 630 });

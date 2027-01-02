@@ -262,9 +262,49 @@ test("a side left out of the margin object is auto", async () => {
 });
 
 test("rejects an unknown size keyword", async () => {
-  await expect(renderer.render(doc, { size: "tabloid" as "a4" })).rejects.toThrow(
-    "unknown page size",
-  );
+  await expect(renderer.render(doc, { size: "tabloid" })).rejects.toThrow("unknown page size");
+});
+
+test("accepts CSS lengths for margin, size, and viewport", async () => {
+  const content = rows(40);
+  const cmMargin = await renderer.render(content, {
+    size: "letter landscape",
+    margin: "2cm",
+    tagged: false,
+  });
+  const pxMargin = await renderer.render(content, {
+    size: { width: "11in", height: "8.5in" },
+    margin: (2 * 96) / 2.54,
+    tagged: false,
+  });
+
+  expect(mediaBox(cmMargin)).toEqual([792, 612]);
+  expect(mediaBox(pxMargin)).toEqual([792, 612]);
+  expect(pageCount(cmMargin)).toBe(pageCount(pxMargin));
+
+  const shorthand = await renderer.render(content, {
+    size: "210mm 297mm",
+    margin: "auto 20mm",
+    tagged: false,
+  });
+  const perSide = await renderer.render(content, {
+    size: "a4",
+    margin: { top: "auto", bottom: "auto", left: "2cm", right: "20mm" },
+    tagged: false,
+  });
+  expect(pageCount(shorthand)).toBe(pageCount(perSide));
+
+  const receipt = await renderer.render(doc, {
+    viewport: { width: "80mm", height: "200mm" },
+    tagged: false,
+  });
+  const [widthPt, heightPt] = mediaBox(receipt);
+  expect(Math.round(widthPt)).toBe(227);
+  expect(Math.round(heightPt)).toBe(567);
+
+  await expect(renderer.render(doc, { margin: "20" })).rejects.toThrow('"20"');
+  await expect(renderer.render(doc, { margin: { top: "1cm 2cm" } })).rejects.toThrow('"1cm 2cm"');
+  await expect(renderer.render(doc, { viewport: { width: "80" } })).rejects.toThrow('"80"');
 });
 
 test("measures a band at full page width with counters filled", async () => {
@@ -552,23 +592,13 @@ test("warns where size and margin belong when page is passed", async () => {
   ]);
 });
 
-test("rejects a string margin other than auto with accepted forms", async () => {
-  await expect(
-    Reflect.apply(renderer.render.bind(renderer), undefined, [
-      "<div>Body</div>",
-      { margin: "16mm" },
-    ]),
-  ).rejects.toThrow(
-    '`margin` takes a number in CSS px, `"auto"`, or `{ top?, right?, bottom?, left? }`, not "16mm". Set `margin` in a CSS `@page` rule for lengths with units.',
+test("rejects an invalid margin string with accepted forms", async () => {
+  await expect(renderer.render("<div>Body</div>", { margin: "16" })).rejects.toThrow(
+    `\`margin\` takes a number in CSS px, a CSS margin such as "2cm" or "1cm 2cm", "auto", or \`{ top?, right?, bottom?, left? }\`, not "16".`,
   );
 
-  await expect(
-    Reflect.apply(renderer.render.bind(renderer), undefined, [
-      "<div>Body</div>",
-      { margin: { top: "16mm" } },
-    ]),
-  ).rejects.toThrow(
-    '`margin` side takes a number in CSS px or `"auto"`, not "16mm". Set `margin` in a CSS `@page` rule for lengths with units.',
+  await expect(renderer.render("<div>Body</div>", { margin: { top: "1cm 2cm" } })).rejects.toThrow(
+    `\`margin\` side takes a number in CSS px, a CSS length such as "20mm" or "1in", or "auto", not "1cm 2cm".`,
   );
 });
 
@@ -668,4 +698,19 @@ test("imageLimits covers a JPEG the PDF can embed without decoding", async () =>
 
   expect(decoder.decode(await renderer.render(source, options))).toContain("/DCTDecode");
   expect(decoder.decode(await limited.render(source, options))).not.toContain("/DCTDecode");
+});
+
+test("warns with hints for common pdf and metadata option mistakes", async () => {
+  const warnings: string[] = [];
+  const pdfRenderer = new PdfRenderer();
+  await pdfRenderer.render("<p>Hi</p>", {
+    bookmarks: true,
+    metadata: { author: "Jane", subject: "Report", language: "en" },
+    onWarning: (w: { message: string }) => warnings.push(w.message),
+  } as never);
+
+  expect(warnings.some((m) => m.includes("outline: true"))).toBe(true);
+  expect(warnings.some((m) => m.includes("authors"))).toBe(true);
+  expect(warnings.some((m) => m.includes("description"))).toBe(true);
+  expect(warnings.some((m) => m.includes("lang"))).toBe(true);
 });

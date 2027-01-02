@@ -1,6 +1,6 @@
 ---
 title: Runtimes
-description: Where Takumi runs, and how to choose WebAssembly.
+description: Where Takumi runs, and how to choose WebAssembly or configure Vite.
 ---
 
 Import `takumi-js` everywhere. It picks the build that fits.
@@ -9,6 +9,25 @@ Import `takumi-js` everywhere. It picks the build that fits.
 | ---------------------------------------------------------------- | ----------- |
 | Bun, Node.js                                                     | native      |
 | Cloudflare Workers, edge runtimes, Deno, browsers, WebContainers | WebAssembly |
+
+## Vite with the native binding
+
+When running Vite SSR on Node.js or Bun, keep the native addon external so Vite does not try to bundle `.node` binaries:
+
+```ts title="vite.config.ts"
+import { defineConfig } from "vite";
+
+export default defineConfig({
+  ssr: {
+    external: ["@takumi-rs/core"], // [!code ++]
+  },
+  optimizeDeps: {
+    exclude: ["@takumi-rs/core"], // [!code ++]
+  },
+});
+```
+
+WebAssembly setup such as `module`, `wasm-url`, or `@cloudflare/vite-plugin` does not apply when you use the native `@takumi-rs/core` binding on a Node.js or Bun server. Only keep `takumi-pdf` in `ssr.external` if Vite reports it cannot locate the PDF WebAssembly asset.
 
 ## Use WebAssembly in Node.js
 

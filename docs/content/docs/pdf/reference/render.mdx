@@ -18,9 +18,10 @@ These can't be combined with `viewport`.
 <TypeTable
   type={{
     size: {
-      type: '"a3" | "a4" | "a5" | "b4" | "b5" | "jis-b4" | "jis-b5" | "ledger" | "legal" | "letter" | { width, height }',
+      type: "PageSizeName | string | { width: number | string; height: number | string }",
       default: '"a4"',
-      description: "Page size. An object is in CSS px at 96 dpi. A `@page` rule wins over it.",
+      description:
+        'Page size as a keyword, CSS `@page` `size` string (`"letter landscape"`, `"210mm 297mm"`), or dimensions in CSS px or CSS lengths. A `@page` rule wins over it.',
       typeDescriptionLink: "/docs/pdf/page-setup",
     },
     landscape: {
@@ -29,9 +30,10 @@ These can't be combined with `viewport`.
       description: "Swaps the page width and height, explicit sizes included.",
     },
     margin: {
-      type: 'number | "auto" | { top?, right?, bottom?, left? }',
+      type: "number | string | { top?, right?, bottom?, left? }",
       default: '"auto"',
-      description: 'Page margin in CSS px. `"auto"` fits the header or footer on that side.',
+      description:
+        'Page margin as CSS px, a CSS `margin` string (`"2cm"`, `"1cm 2cm"`, `"auto"`), or per-side values. `"auto"` fits the header or footer on that side.',
       typeDescriptionLink: "/docs/pdf/page-setup#automatic-margins",
     },
     header: {
@@ -63,9 +65,9 @@ These can't be combined with `viewport`.
 <TypeTable
   type={{
     viewport: {
-      type: "{ width: number; height?: number }",
+      type: "{ width: number | string; height?: number | string }",
       description:
-        "Renders one page of this size in CSS px, like an image. Without `height`, the page is as tall as the content.",
+        'Renders one page of this size in CSS px or CSS lengths (such as `"80mm"`), like an image. Without `height`, the page is as tall as the content.',
       typeDescriptionLink: "/docs/pdf/viewport",
     },
   }}

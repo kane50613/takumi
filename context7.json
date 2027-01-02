@@ -2,27 +2,39 @@
   "$schema": "https://context7.com/schema/context7.json",
   "branch": "released",
   "projectTitle": "Takumi",
-  "description": "Render JSX, HTML, or a node tree to PNG/JPEG/WebP/SVG and animations. Rust core with JS, WASM, and native bindings.",
-  "folders": [
-    "docs/content/docs",
-    "takumi",
-    "takumi-js",
-    "takumi-svg",
-    "takumi-raster",
-    "takumi-napi",
-    "takumi-wasm",
-    "takumi-helpers"
-  ],
+  "description": "Render JSX, HTML, and CSS to PNG, JPEG, WebP, ICO, SVG, animated WebP/APNG/GIF, PDF, or paint trees with no headless browser. Install takumi-js for images and animations, takumi-pdf for paged PDFs, takumi-paint for paint trees, or takumi-cli on the command line.",
+  "folders": ["docs/content/docs", "takumi-js", "takumi-pdf-js", "takumi-paint", "takumi-cli"],
   "excludeFolders": [
-    "takumi/tests",
+    "takumi-js/bundlers",
+    "takumi-js/src",
     "takumi-js/tests",
-    "takumi-napi/tests",
-    "takumi-wasm/tests",
-    "takumi-helpers/tests"
+    "takumi-pdf-js/bundlers",
+    "takumi-pdf-js/pkg",
+    "takumi-pdf-js/src",
+    "takumi-pdf-js/tests",
+    "takumi-paint/bundlers",
+    "takumi-paint/pkg",
+    "takumi-paint/src",
+    "takumi-paint/tests",
+    "takumi-cli/assets",
+    "takumi-cli/npm",
+    "takumi-cli/src",
+    "takumi-cli/tests"
   ],
-  "excludeFiles": ["CHANGELOG.md"],
+  "excludeFiles": [
+    "CHANGELOG.md",
+    "DESIGN.md",
+    "LICENSE-APACHE",
+    "LICENSE-MIT",
+    "v1.mdx",
+    "v2.mdx"
+  ],
   "rules": [
-    "Code samples carry Fumadocs annotations such as `// [!code ++]`, `// [!code --]`, and `// [!code highlight]`. Leave them out of generated code, and read a `[!code --]` line as the API being replaced.",
-    "The `migration/v1` and `migration/v2` pages describe upgrades from older major versions, so their removed lines show APIs that no longer exist. Generate code from the other pages."
+    "Use takumi-js for images, SVG, and animations (import render, renderSvg, renderAnimation, measure, ImageResponse from takumi-js, and Renderer from takumi-js/node or takumi-js/wasm), takumi-pdf for PDFs, and takumi-paint for paint trees.",
+    "Do not import @takumi-rs/core or @takumi-rs/wasm directly unless writing custom low-level bindings. takumi-js and takumi-pdf select native or WebAssembly backends automatically.",
+    "Call renderSvg() for SVG output instead of render(..., { format: \"svg\" }), and pass one options object { scenes, width, height, fps, format } to renderAnimation().",
+    "In takumi-pdf, pass margin, size, and viewport as CSS strings like \"2cm\" or pixel numbers, set outline: true for bookmarks, set lang at the top level, and use metadata.authors (array) and metadata.description.",
+    "Code samples carry Fumadocs annotations such as // [!code ++], // [!code --], and // [!code highlight]. Leave them out of generated code, and treat [!code --] lines as replaced APIs.",
+    "Generate code for Takumi v2 only. Ignore removed v0/v1 APIs and prefer root takumi-js exports (render, renderSvg, renderAnimation, measure, ImageResponse) alongside takumi-js/node or takumi-js/wasm for Renderer."
   ]
 }

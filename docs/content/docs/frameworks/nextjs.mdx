@@ -23,7 +23,7 @@ export default config;
 Then add a route:
 
 ```tsx title="app/og/route.tsx"
-import { ImageResponse } from "takumi-js/response";
+import { ImageResponse } from "takumi-js";
 
 export function GET(request: Request) {
   const title = new URL(request.url).searchParams.get("title") ?? "Hello";
@@ -39,7 +39,7 @@ Start your Next.js app and open `/og?title=Hello` to check the PNG. To use this 
 Next.js adds the meta tags for this file.
 
 ```tsx title="app/opengraph-image.tsx"
-import { ImageResponse } from "takumi-js/response";
+import { ImageResponse } from "takumi-js";
 
 export const size = { width: 1200, height: 630 };
 export const contentType = "image/png";
@@ -55,7 +55,7 @@ export default function Image() {
 npm i takumi-pdf
 ```
 
-Keep `takumi-pdf` out of the bundle too (for PDFs alone, `["takumi-pdf"]` is enough):
+Keep `takumi-pdf` in `serverExternalPackages` so Next.js traces `@takumi-rs/core` for the PDF route and renders natively on worker threads instead of falling back to WebAssembly on the JavaScript thread (for PDFs alone, `["takumi-pdf"]` is enough):
 
 ```ts title="next.config.ts"
 serverExternalPackages: ["@takumi-rs/core", "takumi-pdf"],

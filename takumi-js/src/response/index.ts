@@ -1,6 +1,6 @@
 export type { TakumiWarning } from "@takumi-rs/bindings-js";
 import { warnUnknownOptions } from "@takumi-rs/bindings-js";
-import { imageResponseOptionNames } from "../options";
+import { imageResponseOptionNames, renderOptionHints } from "../options";
 import { renderImage, type RenderInput, type RenderOptions } from "../render";
 
 export type ImageResponseResult = Response & {
@@ -81,7 +81,7 @@ function renderStream(element: RenderInput, options?: ImageResponseOptions) {
  *
  * @example
  * ```tsx
- * import { ImageResponse } from "takumi-js/response";
+ * import { ImageResponse } from "takumi-js";
  *
  * export function GET() {
  *   return new ImageResponse(
@@ -98,7 +98,7 @@ export class ImageResponse extends Response {
   readonly ready: Promise<void>;
 
   constructor(component: RenderInput, options?: ImageResponseOptions) {
-    warnUnknownOptions("ImageResponse", options, imageResponseOptionNames);
+    warnUnknownOptions("ImageResponse", options, imageResponseOptionNames, renderOptionHints);
 
     const { stream, ready } = renderStream(component, options);
     const headers = new Headers(options?.headers);
