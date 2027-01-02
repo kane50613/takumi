@@ -1,8 +1,24 @@
 ---
-"takumi-cli": minor
-"@takumi-rs/cli": minor
+packages:
+  takumi-cli: minor
+  "@takumi-rs/cli": minor
 ---
 
-Remove the `takumi image` and `takumi pdf` subcommands and render directly at the root: `takumi <input> -o <output>`. The output file extension (or `--format`) picks PNG, JPEG, WebP, SVG, or PDF, and `takumi paint <input>` now writes to standard output when `-o` is omitted. Running the old `takumi image` or `takumi pdf` command prints a one-line error with the replacement command.
+# One command for every format, and web pages as input
 
-Also accept `http://` and `https://` URLs as input (drawing the HTML the server sends without running scripts), add `--allow-net` for local files, and warn instead of failing with exit code 3 when a document references a file outside its readable directories.
+`takumi <input> -o <output>` renders every format, and the extension of the output picks it. The `image` and `pdf` commands are gone.
+
+- The input can be an `http://` or `https://` address. takumi draws the HTML the server sends and runs no scripts. A local file may fetch public addresses with `--allow-net`.
+- A file outside the readable directories is skipped with a warning. It ended the command with exit code 3 before.
+- `takumi paint` prints to standard output without `-o`.
+- An `.svg` input is as wide as the SVG says and has no margin around it.
+- An input such as `.tsx`, `.md`, or `.css` is an error that says what takumi reads. Its text was drawn before.
+
+#### Migration
+
+```diff
+- takumi image card.html -o card.png
+- takumi pdf invoice.html -o invoice.pdf
++ takumi card.html -o card.png
++ takumi invoice.html -o invoice.pdf
+```

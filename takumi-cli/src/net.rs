@@ -4,7 +4,7 @@
 use std::{
   io::{self, Read},
   net::{IpAddr, Ipv4Addr, Ipv6Addr, ToSocketAddrs},
-  sync::{Arc, Mutex},
+  sync::{Arc, Mutex, MutexGuard, PoisonError},
   time::Duration,
 };
 
@@ -47,34 +47,33 @@ struct BudgetState {
 }
 
 impl Budget {
-  /// Maximum bytes one resource may still take without exceeding either per-resource or total
-  /// limits, or `Err(Failure::OverBudget)` when the budget is already exhausted.
-  pub(crate) fn remaining_for_one(&self) -> Result<u64, Failure> {
-    let state = self
-      .state
-      .lock()
-      .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if state.resources >= MAX_RESOURCES || state.bytes >= MAX_TOTAL_BYTES {
-      return Err(Failure::OverBudget);
-    }
-    Ok(MAX_RESOURCE_BYTES.min(MAX_TOTAL_BYTES - state.bytes))
+  fn state(&self) -> MutexGuard<'_, BudgetState> {
+    self.state.lock().unwrap_or_else(PoisonError::into_inner)
   }
 
-  /// Records one resource of `size` bytes, failing with `Failure::OverBudget` if any limit would
-  /// be exceeded.
-  pub(crate) fn record(&self, size: u64) -> Result<(), Failure> {
-    let mut state = self
-      .state
-      .lock()
-      .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if size > MAX_RESOURCE_BYTES
-      || state.bytes.saturating_add(size) > MAX_TOTAL_BYTES
-      || state.resources >= MAX_RESOURCES
-    {
+  /// Maximum bytes one resource may still take without exceeding either the limit for one or the
+  /// limit for all.
+  pub(crate) fn remaining_for_one(&self) -> u64 {
+    MAX_RESOURCE_BYTES.min(MAX_TOTAL_BYTES - self.state().bytes)
+  }
+
+  /// Counts one resource before it is asked for, so one that fails counts as well.
+  pub(crate) fn start(&self) -> Result<(), Failure> {
+    let mut state = self.state();
+    if state.resources >= MAX_RESOURCES {
+      return Err(Failure::OverBudget);
+    }
+    state.resources += 1;
+    Ok(())
+  }
+
+  /// Adds the `size` bytes of a resource.
+  pub(crate) fn add(&self, size: u64) -> Result<(), Failure> {
+    let mut state = self.state();
+    if size > MAX_RESOURCE_BYTES || state.bytes + size > MAX_TOTAL_BYTES {
       return Err(Failure::OverBudget);
     }
     state.bytes += size;
-    state.resources += 1;
     Ok(())
   }
 }
@@ -208,6 +207,7 @@ impl NetClient {
       return Err(Failure::Network);
     };
 
+    budget.start()?;
     let mut current = url.clone();
 
     for hop in 0..=MAX_REDIRECTS {
@@ -251,7 +251,7 @@ impl NetClient {
         return Err(Failure::Http(detail));
       }
 
-      let max_bytes = budget.remaining_for_one()?;
+      let max_bytes = budget.remaining_for_one();
 
       if let Some(declared) = response
         .headers()
@@ -290,7 +290,7 @@ impl NetClient {
         return Err(Failure::OverBudget);
       }
 
-      budget.record(bytes.len() as u64)?;
+      budget.add(bytes.len() as u64)?;
 
       return Ok(NetResponse {
         bytes,
