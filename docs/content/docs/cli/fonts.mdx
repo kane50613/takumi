@@ -7,7 +7,7 @@ description: Load fonts into the takumi CLI.
 takumi card.html -o card.png --font ~/fonts/Inter.woff2
 ```
 
-Then use the name inside the file, such as `font-family: Inter`. Repeat `--font` for more. These files can live anywhere. They also fill in characters your other fonts lack, without any CSS.
+Pass a single font file or a folder of font files (`.ttf`, `.otf`, `.woff`, `.woff2`, `.ttc`, `.otc`, loaded non-recursively). Then use the name inside the file, such as `font-family: Inter`. Repeat `--font` for more. These files can live anywhere, and they also fill in characters your other fonts lack without any CSS.
 
 `takumi` never reads system fonts. Without your own, text uses the CLI's built-in Geist. It is fuller than the one in the libraries and covers Latin, Polish and Turkish included, and most Cyrillic, but not Greek or CJK. A missing character draws as an empty box with a warning in images. In PDFs it is an error.
 
@@ -48,6 +48,18 @@ Elsewhere, use a bitmap font such as `NotoColorEmoji.ttf`, or a COLRv0 font such
   COLRv1 fonts, including the COLR build of Noto Color Emoji, leave emoji blank in images, with no
   warning. PDFs draw them.
 </Callout>
+
+## Extra CSS with `--css` [#extra-css]
+
+Pass `--css <file or rules>` (repeatable) to apply another author stylesheet after every sheet on the page, for local files and remote URLs alike. An argument containing `{` is parsed as inline rules. Anything else is read as a CSS file. Only that file is read—`@import` sheets, fonts, and images beside it need `--allow-read <dir>`.
+
+```sh
+takumi https://example.com -o page.png --css ".cookie-banner{display:none!important}"
+takumi old.html -o old.png --css "*{box-sizing:content-box}"
+takumi report.html -o report.pdf --css print-overrides.css
+```
+
+Because `--css` comes last in author origin, it wins at equal specificity. Add `!important` when overriding higher-specificity selectors or inline styles on a page you do not own.
 
 ## Check what loads
 
