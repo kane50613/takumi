@@ -19,7 +19,7 @@ use takumi_core::{Cache, resources::font::FontLoad};
 use url::Url;
 
 use crate::{
-  input::read_html_file,
+  input::{ExtraCss, read_html_file},
   product::{Images, Media},
   sandbox::{ResourceError, Sandbox},
   stylesheet::StyleSheetLoader,
@@ -75,12 +75,13 @@ impl Document {
       .filter(|content| !content.is_empty())
   }
 
-  /// Page and bands share one cascade, in command-line, page, header, footer order.
+  /// Page and bands share one cascade, in defaults, page, header, footer, `--css` order.
   pub(crate) fn load(
     html: &str,
     location: Url,
     default_css: Option<String>,
     bands: Bands<PathBuf>,
+    extra_css: &[ExtraCss],
     loader: &mut StyleSheetLoader<'_>,
   ) -> Result<(Self, Bands<Self>), Box<dyn Error>> {
     let mut css: Vec<_> = default_css.into_iter().collect();
@@ -140,6 +141,9 @@ impl Document {
       header.map(&mut band).transpose()?,
       footer.map(band).transpose()?,
     ];
+    for sheet in extra_css {
+      css.push(loader.rewrite(&sheet.rules, sheet.file.as_ref().unwrap_or(&page.1))?);
+    }
     let stylesheet = Arc::new(StyleSheet::parse_owned_list_loosy(css));
     let lang = page.0.lang.as_deref().and_then(|tag| Lang::parse(tag).ok());
     let document = |(parsed, base): (ParsedHtml, Url)| Self {

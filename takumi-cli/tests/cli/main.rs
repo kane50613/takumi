@@ -1,5 +1,6 @@
 mod common;
 mod completions;
+mod css_and_fonts;
 mod document;
 mod golden;
 mod listing;

@@ -64,8 +64,9 @@ PDF
   --pages <list>        Only these pages, such as 1-3,8
   --standard <name>     PDF/A or PDF/UA for archives, such as 3b or ua1
 Fonts and files
-  --font <file>         Adds a font. Installed fonts are NOT read, the built-in
-                        one covers Latin only. @font-face works too
+  --font <file or dir>  Adds a font or folder. Installed fonts are NOT read, the
+                        built-in covers Latin only. @font-face works too
+  --css <file or rules> Extra CSS after the page (rules when it contains `{`)
   --allow-read <dir>    Lets the page read files outside its own folder
   --allow-net           Lets a local file fetch public http/https resources
   --deny-warnings       Fails when a font, a picture or a style is missing
@@ -86,8 +87,11 @@ const MISTAKES: &[(&str, &str)] = &[
   ("--page-size", "Use `--page <size>` instead."),
   ("--size", "Use `--page <size>` instead."),
   ("--scale", "Use `--dpr <n>` instead."),
-  ("--fonts", "Use `--font <file>` (repeatable) instead."),
-  ("--font-dir", "Use `--font <file>` (repeatable) instead."),
+  (
+    "--fonts",
+    "Use `--font <file or dir>` (repeatable) instead.",
+  ),
+  ("--font-dir", "Use `--font <file or dir>` instead."),
   ("--strict", "Use `--deny-warnings` instead."),
   (
     "--transparent",

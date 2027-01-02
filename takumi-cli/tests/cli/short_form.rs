@@ -133,11 +133,11 @@ fn removed_image_and_pdf_commands_fail_with_one_line() {
 fn common_flag_mistakes_name_the_right_flag() {
   for (wrong, right) in [
     ("--landscape", "--page \"A4 landscape\""),
-    ("--scale", "--dpr"),
-    ("--page-size", "--page"),
-    ("--size", "--page"),
-    ("--fonts", "--font"),
-    ("--font-dir", "--font"),
+    ("--scale", "--dpr <n>"),
+    ("--page-size", "--page <size>"),
+    ("--size", "--page <size>"),
+    ("--fonts", "--font <file or dir>"),
+    ("--font-dir", "--font <file or dir>"),
     ("--strict", "--deny-warnings"),
     ("--transparent", "transparent"),
     ("-w", "--width"),
