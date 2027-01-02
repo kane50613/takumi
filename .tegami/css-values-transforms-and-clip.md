@@ -8,6 +8,8 @@ packages:
   "@takumi-rs/core": minor
   "@takumi-rs/wasm": minor
   "@takumi-rs/cli": minor
+  takumi-js: minor
+  "@takumi-rs/image-response": minor
 ---
 
 # Broader CSS values, 2D-equivalent 3D transforms, and `clip: rect()`
