@@ -669,19 +669,26 @@ mod tests {
   }
 
   #[test]
-  fn an_import_outside_the_roots_fails_the_load() {
+  fn an_import_outside_the_roots_warns_and_is_skipped() {
     let root = temp_dir("denied");
     let mut sandbox = Sandbox::new([root.join("css")]).unwrap();
     let base = directory_url(&root.join("css")).unwrap();
 
     fs::write(root.join("secret.css"), "s{}").unwrap();
 
+    let mut loader = StyleSheetLoader::new(&mut sandbox);
+    let css = loader
+      .rewrite(r#"@import "../secret.css";"#, &base)
+      .unwrap();
+    let report = loader.into_report();
+
+    assert!(!css.contains("s{}"));
     assert!(matches!(
-      StyleSheetLoader::new(&mut sandbox).rewrite(r#"@import "../secret.css";"#, &base),
-      Err(ResourceError {
+      report.skipped.as_slice(),
+      [ResourceError {
         reason: Failure::Denied { .. },
         ..
-      })
+      }]
     ));
   }
 }

@@ -28,29 +28,29 @@ Command names can't be shortened.
 
 For rendering and `paint`.
 
-| Flag                    | Default                              | Effect                                                  |
-| ----------------------- | ------------------------------------ | ------------------------------------------------------- |
-| `<input>`               |                                      | A UTF-8 HTML file, `http://`/`https://` URL, or `-`.    |
-| `-o`, `--output <file>` |                                      | Output file, or `-` for stdout. <sup>1</sup>            |
-| `--list-resources`      |                                      | Lists linked files and whether they load. No rendering. |
-| `--font <file>`         |                                      | Registers a font file. Repeatable.                      |
-| `--root <dir>`          | Input's directory, or none for stdin | Directory the document may read.                        |
-| `--allow-read <dir>`    |                                      | Another readable directory. Repeatable.                 |
+| Flag                    | Default                              | Effect                                                    |
+| ----------------------- | ------------------------------------ | --------------------------------------------------------- |
+| `<input>`               |                                      | A UTF-8 HTML file, `http://`/`https://` URL, or `-`.      |
+| `-o`, `--output <file>` |                                      | Output file, or `-` for stdout. <sup>1</sup>              |
+| `--list-resources`      |                                      | Lists linked files and whether they load. No rendering.   |
+| `--font <file>`         |                                      | Registers a font file. Repeatable.                        |
+| `--root <dir>`          | Input's directory, or none for stdin | Directory the document may read.                          |
+| `--allow-read <dir>`    |                                      | Another readable directory. Repeatable.                   |
 | `--allow-net`           |                                      | Lets a local file fetch public `http://`/`https://` URLs. |
 
 <sup>1</sup> Required unless `--list-resources` is set.
 
 ## Image flags
 
-| Flag                      | Default                      | Effect                                        |
-| ------------------------- | ---------------------------- | --------------------------------------------- |
-| `--width <px>`            | `1200`                       | Width in CSS pixels.                          |
-| `--height <px>`           | Content height               | Height in CSS pixels.                         |
-| `--dpr <ratio>`           | `1`                          | Device pixel ratio, above 0. Not for SVG.     |
-| `--color-scheme <scheme>` | `light`                      | `light` or `dark`.                            |
-| `--selector <selector>`   |                              | Crops to the first matching element. Not SVG. |
-| `--format <format>`       | Output's extension           | `png`, `jpeg`, `jpg`, `webp`, `svg`, or `pdf`.|
-| `--quality <0-100>`       | JPEG `75`, lossless for WebP | Makes WebP lossy. PNG and SVG ignore it.      |
+| Flag                      | Default                      | Effect                                         |
+| ------------------------- | ---------------------------- | ---------------------------------------------- |
+| `--width <px>`            | `1200`                       | Width in CSS pixels.                           |
+| `--height <px>`           | Content height               | Height in CSS pixels.                          |
+| `--dpr <ratio>`           | `1`                          | Device pixel ratio, above 0. Not for SVG.      |
+| `--color-scheme <scheme>` | `light`                      | `light` or `dark`.                             |
+| `--selector <selector>`   |                              | Crops to the first matching element. Not SVG.  |
+| `--format <format>`       | Output's extension           | `png`, `jpeg`, `jpg`, `webp`, `svg`, or `pdf`. |
+| `--quality <0-100>`       | JPEG `75`, lossless for WebP | Makes WebP lossy. PNG and SVG ignore it.       |
 
 PNG, JPEG, and WebP images hold at most 64 megapixels. `--format` is required with `-o -`.
 
@@ -103,7 +103,6 @@ In headers and footers, the classes `pageNumber` and `totalPages` show the page 
 | `0`  | Success. Skipped files only warn.                                                                                                            |
 | `1`  | Failed to read, render, or write, hit a [limit](#limits), matched nothing with `--selector` or `--pages`, or warned under `--deny-warnings`. |
 | `2`  | Bad command line, such as an unknown flag, invalid CSS value, or unsupported output format.                                                  |
-| `3`  | The document tried to read outside the [allowed directories](/docs/cli/file-access).                                                         |
 
 ## Limits
 

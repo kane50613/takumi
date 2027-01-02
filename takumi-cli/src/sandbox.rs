@@ -59,12 +59,8 @@ pub(crate) struct ResourceError {
 }
 
 impl ResourceError {
-  pub(crate) fn denied(&self) -> bool {
-    matches!(self.reason, Failure::Denied { .. } | Failure::Escapes)
-  }
-
   pub(crate) fn fails_render(&self) -> bool {
-    self.denied() || matches!(self.reason, Failure::OverBudget)
+    matches!(self.reason, Failure::OverBudget)
   }
 
   pub(crate) fn listing_status(&self) -> &'static str {
@@ -109,9 +105,13 @@ impl fmt::Display for ResourceError {
               "{url} is outside the readable directories. Pass `--allow-read {directory}` to allow it."
             )
           } else {
+            let root = std::env::current_dir()
+              .ok()
+              .filter(|cwd| parent.starts_with(cwd))
+              .map_or_else(|| directory.clone(), |_| ".".to_owned());
             write!(
               f,
-              "{url} cannot be read, as standard input grants no directory. Pass `--root {directory}` to allow it."
+              "{url} cannot be read, as standard input grants no directory. Pass `--root {root}` to allow it."
             )
           }
         }

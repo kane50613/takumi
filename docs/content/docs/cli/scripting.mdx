@@ -25,7 +25,7 @@ takumi card.html -o card.png --deny-warnings
 
 Any warning then writes no output and exits with `1`, even with `-q`.
 
-See [exit codes](/docs/cli/reference#exit-codes) for the rest. Code `3` means the page tried to read a file it isn't [allowed to](/docs/cli/file-access).
+See [exit codes](/docs/cli/reference#exit-codes) for the rest. Resources outside the [allowed directories](/docs/cli/file-access) warn and are skipped, and `--deny-warnings` turns those warnings into exit code `1`.
 
 ## What a render did
 

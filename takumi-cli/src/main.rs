@@ -33,7 +33,6 @@ use crate::{
   paint::PaintArgs,
   pdf::PdfFlags,
   product::Files,
-  sandbox::ResourceError,
   selector::ElementSelector,
   shell::Shell,
   upgrade::UpgradeArgs,
@@ -395,8 +394,5 @@ fn exit_code(error: &(dyn Error + 'static)) -> ExitCode {
     return ExitCode::from(2);
   }
 
-  match error.downcast_ref::<ResourceError>() {
-    Some(error) if error.denied() => ExitCode::from(3),
-    _ => ExitCode::FAILURE,
-  }
+  ExitCode::FAILURE
 }
