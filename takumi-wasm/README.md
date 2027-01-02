@@ -5,7 +5,7 @@
 
 **WebAssembly bindings for Takumi's image renderer.**
 
-[Documentation](https://takumi.kane.tw/docs/) · [Supported CSS](./CSS.md) · [Playground](https://takumi.kane.tw/playground)
+[Documentation](https://takumi.kane.tw/docs/) · [Supported CSS](https://github.com/kane50613/takumi/blob/master/CSS.md) · [Playground](https://takumi.kane.tw/playground)
 
 </div>
 

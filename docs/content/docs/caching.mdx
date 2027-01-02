@@ -3,17 +3,17 @@ title: Caching
 description: What Takumi keeps between renders, and how to size, inspect, or skip it.
 ---
 
-In most apps, caching needs no setup. Create your `fonts` array, and any `Renderer`, once outside the request handler.
+Caching works without setup. Create your `fonts` list, and any `Renderer`, once outside the request handler.
 
 <span id="which-renderer-owns-a-cache" />
 
 ## What a renderer keeps
 
-`render`, `renderSvg`, `renderAnimation`, `measure`, and `ImageResponse` share one renderer per process. Any `Renderer`, `PdfRenderer`, or `Painter` you construct has its own cache pool.
+A renderer keeps decoded images, glyphs, fonts, and parsed styles in one pool. By default, each renderer keeps up to 32 MiB in WebAssembly or 128 MiB on native targets. When the pool fills up, the renderer evicts entries it hasn't reused. Registered fonts and fonts in use stay outside this limit.
 
-Each pool keeps decoded images, glyphs, fonts, and parsed styles up to **128 MiB on native targets** or **32 MiB in WebAssembly**. When it fills up, the renderer evicts entries that have not been reused. Registered fonts and fonts used by an in-flight render stay outside this limit.
+In WebAssembly, leave room for the document and the pixels you're drawing. A 2400 × 1260 image needs about 12 MiB for the RGBA pixels alone. `maxBytes` limits the cache. It doesn't limit the memory a render can use or shrink WebAssembly memory after a large render.
 
-In WebAssembly, leave memory headroom for the output pixels. A 2400 × 1260 image takes about 12 MiB for RGBA pixels alone. `maxBytes` caps the cache pool, not peak render memory, and does not shrink WebAssembly linear memory after a large render.
+`render`, `renderSvg`, `renderAnimation`, `measure`, and `ImageResponse` share one renderer per process. A `Renderer`, `PdfRenderer`, or `Painter` you create has its own pool.
 
 ## Set a renderer's cache size
 
@@ -32,7 +32,7 @@ const renderer = new Renderer({
 | `glyphs`       | `"auto"`                                         | `"none"` keeps no glyph outlines or masks.           |
 | `fonts`        | `"auto"`                                         | `"none"` [releases fonts](#release-fonts) after use. |
 
-Pass the renderer to `ImageResponse` via the `renderer` option. `PdfRenderer` and `Painter` take the same `cache` option. You cannot change cache settings after construction.
+Pass the renderer to `ImageResponse` with the `renderer` option. `PdfRenderer` and `Painter` take the same `cache` option. You can't change it after creation.
 
 `cacheMaxBytes`, `fontCacheMaxBytes`, and `setGlyphCacheMaxBytes()` are deprecated. Use `cache`.
 
@@ -45,24 +45,23 @@ const stats = cacheStats(); // [!code highlight]
 console.log(stats?.memory.current, stats?.images.misses);
 ```
 
-`cacheStats()` inspects the shared renderer and returns `undefined` before the first render. On your own renderer, call `renderer.cacheStats()`.
+`cacheStats` reads the shared renderer, and returns `undefined` before the first render. On your own renderer, call `renderer.cacheStats()`.
 
 | Field                       | Meaning                                                |
 | :-------------------------- | :----------------------------------------------------- |
-| `memory.current`            | Estimated bytes currently in the pool.                 |
-| `memory.high`               | Peak bytes the pool has held.                          |
+| `memory.current`            | Bytes in the pool now.                                 |
+| `memory.high`               | The most it has held.                                  |
 | `images`, `glyphs`, `fonts` | Each has `current`, `hits`, `misses`, and `evictions`. |
 
-One-off images are capped at an eighth of `maxBytes` so they do not evict reused logos or backgrounds. Images under 64 KiB skip that cap, and any image drawn a second time can use the full pool.
+Images drawn only once share an eighth of `maxBytes`. The newest one stays even when it is larger, and images under 64 KiB do not count. An image that returns can use the whole cache.
 
-Numbers are estimates, not process RSS. Many misses and evictions mean a larger `maxBytes` may help, unless every render draws a brand-new image.
+Sizes are estimates, not process memory. Many misses and evictions mean a larger `maxBytes` may help, unless every render draws a new image.
 
 ## Skip caching an image
 
-Set `cache: "none"` for one-off images so their decoded pixels do not stay in memory. Here, the avatar skips the cache while the logo stays cached.
+Set `cache: "none"` to draw one-off images without keeping their decoded pixels. Here, the avatar skips the cache and the logo stays. Put `avatar.png` and `logo.png` next to the script.
 
 ```tsx twoslash
-import { readFile } from "node:fs/promises";
 import { render } from "takumi-js";
 
 const image = await render(
@@ -74,33 +73,34 @@ const image = await render(
     images: {
       cache: "none", // [!code highlight]
       sources: [
-        { src: "avatar", data: () => readFile("avatar.png") },
-        { src: "logo", data: () => readFile("logo.png"), cache: "auto" },
+        { src: "avatar", data: () => Bun.file("avatar.png").bytes() },
+        { src: "logo", data: () => Bun.file("logo.png").bytes(), cache: "auto" },
       ],
     },
   },
 );
+await Bun.write("out.png", image);
 ```
 
-`cache` on an individual source overrides `images.cache`. A `data:` URI in `<img>` or `url()` is always cached.
+The `cache` on a source wins over the one on `images`. A `data:` URI in `<img>` or `url()` is always cached.
 
 ## Downloaded bytes
 
-Downloaded images and fonts also go into a shared 32 MiB process store. It is separate from `maxBytes` and keeps downloaded bytes even when decoded caching is `"none"`.
+Downloaded images and fonts also go into a 32 MiB store that all renderers in the process share. It ignores `maxBytes` and keeps files marked `cache: "none"`.
 
-With a custom `images.fetch`, images, emoji, and `@font-face` files skip the shared store so your own caching stays in control. Stored bytes are only reused when the current render's `allowUrl` accepts the URL.
+With your own `images.fetch`, images, emoji, and `@font-face` files skip the store. Fonts listed by URL go to a separate store for that function. A stored file is reused only if the render's `allowUrl` accepts its URL.
 
 `images.fetchCache` is deprecated. It still replaces the store for images and `@font-face` files.
 
 ## Release fonts
 
-By default, a renderer keeps fonts in the pool for reuse after a render ends. Set `cache: { fonts: "none" }` to release them as soon as the last render using them finishes.
+Once a render releases a font, the renderer can keep it in the pool for reuse. Set `cache: { fonts: "none" }` to release it as soon as the last render finishes.
 
-`cacheStats()` includes registered fonts and fonts in use, so `memory.current` can exceed `maxBytes`. To remove registered fonts manually, see [Releasing fonts](/docs/font-loading#releasing-fonts).
+`cacheStats()` includes registered fonts and fonts in use, so the total can exceed `maxBytes`. To remove registered fonts, see [Releasing fonts](/docs/font-loading#releasing-fonts).
 
 ## Google Fonts downloads
 
-`googleFonts()` stores CSS and font files in the [download store](#downloaded-bytes). Pass a `cache` `Map` if you want to manage CSS response caching yourself.
+`googleFonts` keeps CSS and font files in the [download store](#downloaded-bytes). Its `cache` option takes your own `Map` for the CSS responses.
 
 ## In Rust
 

@@ -23,10 +23,10 @@ declare module "react" {
 
 export type NodeAttributes = Record<string, string>;
 
-/** A CSS declaration block, with custom properties allowed. See `CSS.md` in this package or run `takumi css` for every supported CSS property. */
+/** A CSS declaration block, with custom properties allowed. Every supported property: https://takumi.kane.tw/docs/reference/css-properties */
 export type Declarations = CSSProperties;
 
-/** A CSS style rule written as an object. See `CSS.md` or `takumi css` for supported selectors and CSS properties. */
+/** A CSS style rule written as an object. Supported selectors and properties: https://takumi.kane.tw/docs/reference/css-properties */
 export type StyleRule = {
   selector: string;
   style?: Declarations;
@@ -57,7 +57,7 @@ export type LayerRule = {
   rules?: CssInput[];
 };
 
-/** One entry of the `css` render option: stylesheet text, or a rule object. See `CSS.md` or `takumi css` for supported CSS rules, selectors, units, and properties. */
+/** One entry of the `css` render option: stylesheet text, or a rule object. Supported rules, selectors, units, and properties: https://takumi.kane.tw/docs/reference/css-properties */
 export type CssInput = string | StyleRule | AnimationRule | MediaRule | SupportsRule | LayerRule;
 
 /** A JSX element from any React-shaped runtime, Preact included. */
@@ -72,7 +72,7 @@ export type ReactElementLike = {
   $$typeof?: symbol | string;
 };
 
-/** Shared element fields. For supported CSS properties in `style` and `preset`, see `CSS.md` or run `takumi css`. */
+/** Shared element fields. Supported CSS properties: https://takumi.kane.tw/docs/reference/css-properties */
 export type NodeMetadata = {
   tagName?: string;
   className?: string;

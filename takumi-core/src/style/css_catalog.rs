@@ -4,11 +4,14 @@ use std::collections::BTreeSet;
 
 use serde::Serialize;
 
-use crate::style::{
-  CssExpectedMessage,
-  declaration::{LonghandId, PropertyId, ShorthandId, is_inert_property},
-  rules::selector::FormState,
-  values::{Unit, math_expression::MATH_FUNCTIONS},
+use crate::{
+  diagnostics::Warnings,
+  style::{
+    CssExpectedMessage, StyleDeclarationBlock,
+    declaration::{LonghandId, PropertyId, ShorthandId, is_inert_property},
+    rules::selector::FormState,
+    values::{Unit, math_expression::MATH_FUNCTIONS},
+  },
 };
 
 /// The `takumi-core` engine version embedded in this catalog.
@@ -620,7 +623,15 @@ pub fn catalog() -> CssCatalog {
           && target_ids
             .iter()
             .all(|longhand| LonghandId::INHERITED[longhand.index()]);
-        let initial = (target_ids.len() == 1).then(|| target_ids[0].initial_css_value());
+        // `box-align` writes `align-items`, whose default is no value of `box-align`.
+        let initial = (target_ids.len() == 1)
+          .then(|| target_ids[0].initial_css_value())
+          .filter(|value| {
+            let text = format!("{}: {value}", shorthand.css_name());
+            let (block, _) =
+              Warnings::collect(|warnings| StyleDeclarationBlock::parse_attribute(&text, warnings));
+            !block.declarations.is_empty()
+          });
         (
           PropertyKind::Shorthand,
           inherited,
@@ -823,7 +834,10 @@ pub fn lookup(cat: &CssCatalog, raw_query: &str) -> CssQueryResult {
     };
   }
   if let Some(stripped) = strip_vendor_prefix(&normalized)
-    && let Some(prop) = cat.properties.iter().find(|p| p.name == stripped)
+    && let Some(prop) = cat
+      .properties
+      .iter()
+      .find(|p| p.name == stripped || p.aliases.contains(&stripped))
   {
     return CssQueryResult::Property {
       query: trimmed.to_owned(),
@@ -833,7 +847,7 @@ pub fn lookup(cat: &CssCatalog, raw_query: &str) -> CssQueryResult {
     };
   }
 
-  let fn_needle = normalized.trim_end_matches("()");
+  let fn_needle = trimmed.trim_end_matches("()");
   let fn_with_parens = format!("{fn_needle}()");
   if trimmed.ends_with("()") {
     let matched_groups: Vec<FunctionGroup> = cat
@@ -1265,11 +1279,16 @@ fn build_selectors() -> Vec<SelectorEntry> {
       note: "Full selector lists and relative selectors in :has().",
     },
     SelectorEntry {
-      name: ":nth-child(An+B of S), :nth-last-child(), :nth-of-type(), :nth-last-of-type()"
-        .to_owned(),
+      name: ":nth-child(An+B of S), :nth-last-child(), :nth-of-type(), :nth-last-of-type()".to_owned(),
       category: "pseudo-classes",
       supported: true,
-      note: "Includes `of <selector>` filtering, plus :first-child, :last-child, :only-child, :first-of-type, :last-of-type, :only-of-type, :empty, :root.",
+      note: "`:nth-child()` and `:nth-last-child()` take `of <selector>`.",
+    },
+    SelectorEntry {
+      name: ":first-child, :last-child, :only-child, :first-of-type, :last-of-type, :only-of-type, :empty, :root".to_owned(),
+      category: "pseudo-classes",
+      supported: true,
+      note: "Match by position in the tree.",
     },
     SelectorEntry {
       name: ":lang(), :dir(), :scope".to_owned(),
@@ -1606,12 +1625,9 @@ mod tests {
   use selectors::parser::{Component, ParseRelative, SelectorList};
 
   use super::*;
-  use crate::{
-    diagnostics::Warnings,
-    style::{
-      StyleDeclarationBlock, StyleSheet,
-      rules::selector::{PseudoClass, PseudoElement, TakumiSelectorParser},
-    },
+  use crate::style::{
+    StyleSheet,
+    rules::selector::{PseudoClass, PseudoElement, TakumiSelectorParser},
   };
 
   #[test]
@@ -1921,6 +1937,47 @@ mod tests {
       checked >= 40,
       "expected at least 40 property examples, checked {checked}"
     );
+  }
+
+  #[test]
+  fn initial_values_are_accepted_by_parser() {
+    let rejected: Vec<String> = catalog()
+      .properties
+      .iter()
+      .filter_map(|prop| Some(format!("{}: {}", prop.name, prop.initial.as_ref()?)))
+      .filter(|text| {
+        let (block, emitted) =
+          Warnings::collect(|warnings| StyleDeclarationBlock::parse_attribute(text, warnings));
+        block.declarations.is_empty() || !emitted.is_empty()
+      })
+      .collect();
+    assert!(rejected.is_empty(), "{rejected:#?}");
+  }
+
+  #[test]
+  fn lookup_takes_every_spelling_the_engine_takes() {
+    let cat = catalog();
+    for (query, name) in [
+      ("-webkit-word-wrap", "overflow-wrap"),
+      ("WebkitBoxShadow", "box-shadow"),
+    ] {
+      assert!(matches!(
+        lookup(&cat, query),
+        CssQueryResult::Property { property, .. } if property.name == name
+      ));
+    }
+    for query in ["translateX()", "translatex()", "rotateZ()"] {
+      assert!(matches!(
+        lookup(&cat, query),
+        CssQueryResult::Functions { functions, .. } if !functions.is_empty()
+      ));
+    }
+    for query in [":first-child", ":root", ":nth-child"] {
+      assert!(matches!(
+        lookup(&cat, query),
+        CssQueryResult::Selectors { .. }
+      ));
+    }
   }
 
   #[test]

@@ -104,7 +104,8 @@ function loadCatalog(binPath?: string): CssCatalog {
   if (result.exitCode !== 0) {
     throw new Error(`Failed to run ${cmd.join(" ")}: ${result.stderr.toString()}`);
   }
-  return JSON.parse(result.stdout.toString()) as CssCatalog;
+  const catalog: CssCatalog = JSON.parse(result.stdout.toString());
+  return catalog;
 }
 
 function formatMarkdown(relPath: string, content: string): string {
