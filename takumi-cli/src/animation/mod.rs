@@ -1,10 +1,13 @@
-//! Animation rendering for built-in formats (GIF, APNG, WebP).
+//! Animation rendering for built-in formats (GIF, APNG, WebP) and `ffmpeg`-backed video
+//! (MP4, WebM, MOV).
 
+pub(crate) mod ffmpeg;
 pub(crate) mod timeline;
 
 use std::{
   error::Error,
   io::{self, BufWriter, IsTerminal, Write},
+  time::{Duration, Instant},
 };
 
 use takumi::{
@@ -16,13 +19,16 @@ use takumi::{
 };
 
 use crate::{
-  animation::timeline::{AnimationJob, TimelineWindow, inspect_timeline},
+  animation::{
+    ffmpeg::{VideoFormat, encode_video},
+    timeline::{AnimationJob, TimelineWindow, inspect_timeline},
+  },
   input::{OutputArgs, StagedOutput, UsageError},
   logger::{Logger, print},
   product::{Loaded, report_written},
 };
 
-/// Default frame rate for animated images.
+/// Default frame rate for animated images and video.
 pub(crate) const DEFAULT_FPS: u32 = 30;
 
 /// Animation options shared across animated formats.
@@ -102,6 +108,62 @@ fn webp_options(quality: Option<u8>) -> AnimatedWebpOptions {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum AnimationOutput {
   Builtin(BuiltinAnimationFormat),
+  Video(VideoFormat),
+}
+
+/// Throttled single-line progress reporter on stderr when attached to a terminal.
+pub(crate) struct Progress {
+  interactive: bool,
+  started: Instant,
+  last_print: Option<Instant>,
+  printed: bool,
+}
+
+impl Progress {
+  pub(crate) fn new() -> Self {
+    let interactive = !Logger::is_quiet() && io::stderr().is_terminal();
+    Self {
+      interactive,
+      started: Instant::now(),
+      last_print: None,
+      printed: false,
+    }
+  }
+
+  pub(crate) fn update(&mut self, completed: u32, total: u32) {
+    if !self.interactive {
+      return;
+    }
+    let now = Instant::now();
+    let should_print = match self.last_print {
+      None => now.duration_since(self.started) >= Duration::from_millis(250),
+      Some(last) => completed == total || now.duration_since(last) >= Duration::from_millis(120),
+    };
+    if !should_print {
+      return;
+    }
+    self.last_print = Some(now);
+    self.printed = true;
+    let elapsed = now.duration_since(self.started).as_secs_f64();
+    let rate = if elapsed > 0.0 {
+      f64::from(completed) / elapsed
+    } else {
+      0.0
+    };
+    let _ = write!(
+      io::stderr(),
+      "\rrendering {completed}/{total} frames ({rate:.1} fps)..."
+    );
+    let _ = io::stderr().flush();
+  }
+
+  pub(crate) fn clear(&mut self) {
+    if self.printed {
+      let _ = write!(io::stderr(), "\r\x1b[2K");
+      let _ = io::stderr().flush();
+      self.printed = false;
+    }
+  }
 }
 
 /// Formats animation dimensions, duration, and frame rate for [`report_written`].
@@ -117,7 +179,8 @@ pub(crate) fn format_animation_detail(size: Option<(u32, u32)>, window: Timeline
   }
 }
 
-/// Renders an animated image (`gif`, `apng`, `webp`).
+/// Renders an animated image (`gif`, `apng`, `webp`) or `ffmpeg`-backed video (`mp4`, `webm`,
+/// `mov`).
 pub(crate) fn render_animation_output(
   loaded: Loaded,
   viewport: Viewport,
@@ -126,19 +189,22 @@ pub(crate) fn render_animation_output(
   output: &OutputArgs,
   deny_warnings: bool,
 ) -> Result<(), Box<dyn Error>> {
+  let mut progress = Progress::new();
   let fps = options.resolved_fps();
-  let AnimationOutput::Builtin(builtin_kind) = format;
-  let builtin = builtin_kind.into_animation_format(options.quality);
-  let max_fps = builtin.max_fps();
-  if fps > max_fps {
-    return Err(
-      UsageError(format!(
-        "`--fps {fps}` is too high for `.{}` (max {max_fps} fps; decoders clamp delays under {}ms).",
-        builtin_kind.name(),
-        builtin_kind.min_delay_ms()
-      ))
-      .into(),
-    );
+
+  if let AnimationOutput::Builtin(builtin_kind) = format {
+    let builtin = builtin_kind.into_animation_format(options.quality);
+    let max_fps = builtin.max_fps();
+    if fps > max_fps {
+      return Err(
+        UsageError(format!(
+          "`--fps {fps}` is too high for `.{}` (max {max_fps} fps; decoders clamp delays under {}ms).",
+          builtin_kind.name(),
+          builtin_kind.min_delay_ms()
+        ))
+        .into(),
+      );
+    }
   }
 
   let summary = inspect_timeline(&loaded.document, viewport, &loaded.fonts, &loaded.images);
@@ -156,16 +222,25 @@ pub(crate) fn render_animation_output(
     fonts: &loaded.fonts,
     images: &loaded.images,
     window,
+    summary,
   };
 
-  let written = encode_builtin_streaming(&job, builtin, output, deny_warnings)?;
+  let (size, written_bytes) = match format {
+    AnimationOutput::Builtin(builtin_kind) => {
+      let builtin = builtin_kind.into_animation_format(options.quality);
+      let written = encode_builtin_streaming(&job, builtin, output, deny_warnings)?;
+      (written.size, Some(written.bytes))
+    }
+    AnimationOutput::Video(video) => {
+      let result = encode_video(&job, video, output, deny_warnings, &mut progress)?;
+      (Some((result.width, result.height)), result.bytes)
+    }
+  };
+
+  progress.clear();
   if let Some(path) = output.file_path() {
-    let detail = format_animation_detail(written.size, window);
-    report_written(
-      &path.display().to_string(),
-      Some(&detail),
-      Some(written.bytes),
-    );
+    let detail = format_animation_detail(size, window);
+    report_written(&path.display().to_string(), Some(&detail), written_bytes);
   }
   Ok(())
 }

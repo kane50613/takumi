@@ -1,5 +1,5 @@
-//! `takumi`: renders HTML and CSS to images, animations, and PDFs. See `DESIGN.md` for the
-//! conventions every command follows, and [`sandbox`] for what a document may read.
+//! `takumi`: renders HTML and CSS to images, animations, video, and PDFs. See `DESIGN.md` for
+//! the conventions every command follows, and [`sandbox`] for what a document may read.
 
 mod animation;
 mod completions;
@@ -44,18 +44,18 @@ use crate::{
 };
 
 const HELP_TEXT: &str = "\
-takumi draws HTML and CSS as a picture, an animation, or a PDF. No browser needed.
+takumi draws HTML and CSS as a picture, a video, or a PDF. No browser needed.
 
   takumi card.html -o card.png              1200 px wide, as tall as the content
   takumi card.html -o card.webp --width 1200 --height 630 --dpr 2
-  takumi promo.html -o loop.gif             CSS @keyframes animation
+  takumi promo.html -o promo.mp4            CSS @keyframes video (needs ffmpeg)
   takumi report.html -o report.pdf          A4 pages, text stays selectable
   takumi report.html -o report.pdf --page \"A4 landscape\" --margin 2cm
   takumi https://example.com -o site.png    Draws the HTML the server sends
   echo \"<h1>Hi</h1>\" | takumi - -o hi.png
 
 The name after -o decides the format (or --format): png jpg webp svg pdf
-animated: gif apng, webp with --fps
+animated: gif apng, webp with --fps, video: mp4 webm mov
 
 Pictures
   --width <px>          Width of the page [1200]
@@ -65,7 +65,7 @@ Pictures
   --color-scheme dark   As on a screen in dark mode
   --quality <0-100>     Smaller files. JPEG 75, WebP lossless without it
   --at <time>           Render a still frame at a CSS time, such as 1.5s
-Animation
+Animation and video
   --fps <n>             Frames per second [30]
   --duration <time>     Length of the clip, such as 3s or 500ms [auto]
   --from, --to <time>   Slice the animation timeline [0s..auto]
@@ -291,7 +291,7 @@ impl RenderArgs {
       (Some(format), _) => Ok(format),
       (None, Some(extension)) => Format::parse(extension).map_err(|_| {
         usage(format!(
-          "`.{extension}` is not a format takumi writes. Use png, jpg, webp, svg, gif, apng, or pdf, or pass `--format`."
+          "`.{extension}` is not a format takumi writes. Use png, jpg, webp, svg, gif, apng, mp4, webm, mov, or pdf, or pass `--format`."
         ))
       }),
       (None, None) if !self.output.renders() => {
@@ -305,7 +305,7 @@ impl RenderArgs {
         Err(usage("writing to standard output needs `--format`.".into()))
       }
       (None, None) if self.output.has_output() => Err(usage(
-        "the output has no extension. Add png, jpg, webp, svg, gif, apng, or pdf, or pass `--format`."
+        "the output has no extension. Add png, jpg, webp, svg, gif, apng, mp4, webm, mov, or pdf, or pass `--format`."
           .into(),
       )),
       (None, None) => Err(usage("the command needs `-o` to write its output.".into())),
@@ -326,7 +326,7 @@ fn check_flags_for(matches: &ArgMatches, format: Format) -> Result<(), Box<dyn E
         format!("`{flag}` belongs to image output, not PDF. Write to an image file such as `.png`.")
       }
       (Format::Pdf | Format::Image(_), FlagScope::Animation) => format!(
-        "`{flag}` belongs to animated or video output. Write to `.gif`, `.apng`, or `.webp` with `--fps`."
+        "`{flag}` belongs to animated or video output. Write to `.gif`, `.apng`, `.mp4`, `.webm`, `.mov`, or `.webp` with `--fps`."
       ),
       (Format::Image(ImageFormat::Svg), FlagScope::Raster | FlagScope::StillRaster) => format!(
         "`{flag}` applies to raster images, not SVG. Drop `{flag}`, or write png, jpg, or webp."
@@ -342,7 +342,7 @@ fn check_flags_for(matches: &ArgMatches, format: Format) -> Result<(), Box<dyn E
         FlagScope::Quality,
       ) => continue,
       (Format::Animated(_), FlagScope::Quality) => {
-        format!("`{flag}` applies to JPEG and WebP, not this animated format.")
+        format!("`{flag}` applies to JPEG and WebP, not this animated or video format.")
       }
       (Format::Image(_) | Format::Animated(_), FlagScope::Pdf) => {
         format!("`{flag}` belongs to PDF output, not image. Write to a `.pdf` file.")

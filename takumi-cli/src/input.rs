@@ -529,6 +529,13 @@ impl StagedOutput {
       .ok_or_else(|| "staged output file handle was already taken".into())
   }
 
+  /// Closes the open file handle and returns the staged path so an external tool (such as
+  /// `ffmpeg`) can write into it while [`StagedOutput`] still owns cleanup.
+  pub(crate) fn release_for_external_writer(&mut self) -> &Path {
+    self.file = None;
+    &self.temp_path
+  }
+
   /// Publishes the staged bytes to the destination and cleans up the temporary file.
   pub(crate) fn commit(mut self) -> Result<(), Box<dyn Error>> {
     self.file = None;
