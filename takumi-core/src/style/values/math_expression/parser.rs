@@ -196,7 +196,9 @@ impl ExpressionParser<'_> {
     let start = input.position();
     let term = match input.next_including_whitespace()? {
       Token::ParenthesisBlock => Term::Node(self.parse_nested(input, state)?),
-      Token::Function(name) if name.eq_ignore_ascii_case("calc") => {
+      Token::Function(name)
+        if name.eq_ignore_ascii_case("calc") || name.eq_ignore_ascii_case("-webkit-calc") =>
+      {
         Term::Node(self.parse_nested(input, state)?)
       }
       Token::Function(name) if let Some(function) = MathFunction::from_name(name) => {
@@ -364,7 +366,7 @@ pub(crate) struct MathFunction(Option<Operator>);
 
 impl MathFunction {
   pub(crate) fn from_name(name: &str) -> Option<Self> {
-    if name.eq_ignore_ascii_case("calc") {
+    if name.eq_ignore_ascii_case("calc") || name.eq_ignore_ascii_case("-webkit-calc") {
       return Some(Self(None));
     }
 

@@ -376,8 +376,11 @@ impl GradientKeywordDirection {
 impl<'i> FromCss<'i> for GradientKeywordDirection {
   fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     input.expect_ident_matching("to")?;
-    let vertical = input.try_parse(VerticalKeyword::from_css).ok();
+    let mut vertical = input.try_parse(VerticalKeyword::from_css).ok();
     let horizontal = input.try_parse(HorizontalKeyword::from_css).ok();
+    if vertical.is_none() && horizontal.is_some() {
+      vertical = input.try_parse(VerticalKeyword::from_css).ok();
+    }
 
     if vertical.is_none() && horizontal.is_none() {
       return Err(input.new_error_for_next_token());

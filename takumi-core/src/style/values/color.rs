@@ -650,8 +650,6 @@ impl ColorInput {
   }
 }
 
-// Blink's `Highlight`, `HighlightText`, `SelectedItem` and `SelectedItemText` follow the platform's
-// selection colours, which this engine has none of, so they are not parsed.
 impl_css_enum! {
   [ident keyword]
   /// A system colour keyword, one Blink's `StyleColor::IsSystemColorIncludingDeprecated` accepts.
@@ -690,6 +688,10 @@ impl_css_enum! {
     FieldText => "fieldtext",
     /// `GrayText`.
     GrayText => "graytext",
+    /// `Highlight`.
+    Highlight => "highlight",
+    /// `HighlightText`.
+    HighlightText => "highlighttext",
     /// `InactiveBorder`, deprecated for `ButtonBorder`.
     InactiveBorder => "inactiveborder",
     /// `InactiveCaption`, deprecated for `Canvas`.
@@ -712,6 +714,10 @@ impl_css_enum! {
     MenuText => "menutext",
     /// `Scrollbar`, deprecated for `Canvas`.
     Scrollbar => "scrollbar",
+    /// `SelectedItem`.
+    SelectedItem => "selecteditem",
+    /// `SelectedItemText`.
+    SelectedItemText => "selecteditemtext",
     /// `ThreeDDarkShadow`, deprecated for `ButtonBorder`.
     ThreeDDarkShadow => "threeddarkshadow",
     /// `ThreeDFace`, deprecated for `ButtonFace`.
@@ -775,6 +781,8 @@ impl SystemColor {
       | SystemColor::FieldText => by_scheme(0x000000, 0xffffff),
       SystemColor::Field => by_scheme(0xffffff, 0x3b3b3b),
       SystemColor::GrayText | SystemColor::InactiveCaptionText => Color::from_rgb(0x808080),
+      SystemColor::Highlight | SystemColor::SelectedItem => by_scheme(0x1967d2, 0x8ab4f8),
+      SystemColor::HighlightText | SystemColor::SelectedItemText => by_scheme(0xffffff, 0x000000),
       SystemColor::LinkText => by_scheme(0x0000ee, 0x9e9eff),
       SystemColor::Mark => Color::from_rgb(0xffff00),
       SystemColor::MarkText => Color::from_rgb(0x000000),
@@ -1228,7 +1236,22 @@ mod tests {
       Some(Color([137, 137, 137, 255]))
     );
     assert_eq!(Color::from_css_str("Canvas"), Ok(Color::white()));
-    assert!(ColorInput::from_css_str("Highlight").is_err());
+    assert_eq!(
+      used("Highlight", ColorScheme::Light, RED),
+      Some(Color::from_rgb(0x1967d2))
+    );
+    assert_eq!(
+      used("HighlightText", ColorScheme::Light, RED),
+      Some(Color::from_rgb(0xffffff))
+    );
+    assert_eq!(
+      used("SelectedItem", ColorScheme::Dark, RED),
+      Some(Color::from_rgb(0x8ab4f8))
+    );
+    assert_eq!(
+      used("SelectedItemText", ColorScheme::Dark, RED),
+      Some(Color::from_rgb(0x000000))
+    );
   }
 
   /// The expected values are Chrome's specified values.

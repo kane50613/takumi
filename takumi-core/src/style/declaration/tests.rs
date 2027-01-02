@@ -2681,3 +2681,107 @@ fn shares_value_type_matches_define_style_table() {
     }
   }
 }
+
+#[test]
+fn css_values_minimal_repros_parse_without_warnings() {
+  use crate::style::{
+    AlignItems, ColorInput, Direction, JustifyContent, LinearGradient, Position, Size,
+    StyleDeclaration, StyleSheet, SystemColor,
+  };
+
+  let css = r#"
+    @charset "UTF-8";
+    .a {
+      align-self: auto;
+      justify-self: auto;
+      place-self: auto first baseline;
+      align-items: first baseline;
+      justify-content: left;
+      height: -webkit-max-content;
+      width: -moz-fit-content;
+      min-width: -webkit-calc(10px + 20px);
+      position: -webkit-sticky;
+      background-image: linear-gradient(to right bottom, red, blue);
+      background-color: Highlight;
+      color: HighlightText;
+    }
+    .b {
+      justify-content: right;
+    }
+  "#;
+  let sheet = StyleSheet::parse_loosy(css);
+
+  assert!(
+    sheet.ignored_declarations().is_empty(),
+    "{:?}",
+    sheet.ignored_declarations()
+  );
+  assert_eq!(sheet.rules().len(), 2);
+
+  let a = &sheet.rules()[0].normal_declarations;
+  assert!(
+    a.iter()
+      .any(|d| d == &StyleDeclaration::align_self(AlignItems::Normal))
+  );
+  assert!(
+    a.iter()
+      .any(|d| d == &StyleDeclaration::justify_self(AlignItems::Normal))
+  );
+  assert!(
+    a.iter()
+      .any(|d| d == &StyleDeclaration::align_items(AlignItems::Baseline))
+  );
+  assert!(
+    a.iter()
+      .any(|d| d == &StyleDeclaration::justify_content(JustifyContent::Left))
+  );
+  assert!(
+    a.iter()
+      .any(|d| d == &StyleDeclaration::height(Size::MaxContent))
+  );
+  assert!(
+    a.iter()
+      .any(|d| d == &StyleDeclaration::width(Size::FitContent))
+  );
+  assert!(
+    a.iter()
+      .any(|d| d == &StyleDeclaration::position(Position::Sticky))
+  );
+  assert!(a.iter().any(|d| d == &StyleDeclaration::background_color(ColorInput::System(SystemColor::Highlight))));
+  assert!(
+    a.iter()
+      .any(|d| d == &StyleDeclaration::color(ColorInput::System(SystemColor::HighlightText)))
+  );
+
+  // Invalid cases stay rejected.
+  let bad = StyleSheet::parse_loosy(
+    ".x { align-items: auto; align-items: last baseline; align-content: left; place-content: right; }",
+  );
+  assert_eq!(bad.ignored_declarations().len(), 4);
+
+  // `to right bottom` equals `to bottom right`.
+  let lr = LinearGradient::from_css_str("linear-gradient(to right bottom, red, blue)").unwrap();
+  let rl = LinearGradient::from_css_str("linear-gradient(to bottom right, red, blue)").unwrap();
+  assert_eq!(lr, rl);
+  // Physical `left`/`right` resolves by direction on horizontal axes and falls back to `start` on vertical.
+  assert_eq!(
+    JustifyContent::Left.resolve_physical(true, Direction::Ltr),
+    JustifyContent::Start
+  );
+  assert_eq!(
+    JustifyContent::Right.resolve_physical(true, Direction::Ltr),
+    JustifyContent::End
+  );
+  assert_eq!(
+    JustifyContent::Left.resolve_physical(true, Direction::Rtl),
+    JustifyContent::End
+  );
+  assert_eq!(
+    JustifyContent::Right.resolve_physical(true, Direction::Rtl),
+    JustifyContent::Start
+  );
+  assert_eq!(
+    JustifyContent::Right.resolve_physical(false, Direction::Ltr),
+    JustifyContent::Start
+  );
+}

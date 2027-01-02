@@ -673,6 +673,45 @@ impl ToCss for Affine {
 
 impl_computed_fields!(to_css Transforms);
 
+fn parse_zero_z<'i>(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, ()> {
+  let is_zero = if input.mode == ParseMode::SvgAttribute {
+    input.expect_number()? == 0.0
+  } else {
+    Length::parse_fixed(input)?.is_zero()
+  };
+
+  if !is_zero {
+    return Err(CssParseError::unexpected_token());
+  }
+
+  Ok(())
+}
+
+fn parse_2d_matrix3d<'i>(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Affine> {
+  let mut m = [0.0; 16];
+
+  for (index, entry) in m.iter_mut().enumerate() {
+    if index > 0 {
+      input.mode.skip_separator(input)?;
+    }
+
+    *entry = input.expect_number()?;
+  }
+
+  if m[15] != 1.0 || [2, 3, 6, 7, 8, 9, 11, 14].into_iter().any(|i| m[i] != 0.0) {
+    return Err(CssParseError::unexpected_token());
+  }
+
+  Ok(Affine {
+    a: m[0],
+    b: m[1],
+    c: m[4],
+    d: m[5],
+    x: m[12],
+    y: m[13],
+  })
+}
+
 fn has_second_arg(input: &mut ValueParser<'_, '_>) -> bool {
   let has_comma = input.try_parse(Parser::expect_comma).is_ok();
   if input.mode == ParseMode::SvgAttribute {
@@ -713,6 +752,18 @@ impl Transform {
         Length::zero(),
         input.mode.length(input)?,
       )),
+      "translatez" => |input| {
+        parse_zero_z(input)?;
+        Ok(Self::Translate(Length::zero(), Length::zero()))
+      },
+      "translate3d" => |input| {
+        let x = input.mode.length(input)?;
+        input.mode.skip_separator(input)?;
+        let y = input.mode.length(input)?;
+        input.mode.skip_separator(input)?;
+        parse_zero_z(input)?;
+        Ok(Self::Translate(x, y))
+      },
       "scale" => |input| {
         let PercentageNumber(x) = PercentageNumber::from_css(input)?;
         let y = if has_second_arg(input) {
@@ -730,6 +781,14 @@ impl Transform {
         DEFAULT_SCALE,
         PercentageNumber::from_css(input)?.0,
       )),
+      "scale3d" => |input| {
+        let x = PercentageNumber::from_css(input)?.0;
+        input.mode.skip_separator(input)?;
+        let y = PercentageNumber::from_css(input)?.0;
+        input.mode.skip_separator(input)?;
+        let _z = PercentageNumber::from_css(input)?.0;
+        Ok(Self::Scale(x, y))
+      },
       "skew" => |input| {
         let x = input.mode.angle(input)?;
         let has_comma = input.try_parse(Parser::expect_comma).is_ok();
@@ -767,7 +826,9 @@ impl Transform {
 
         Ok(Self::Rotate(angle))
       },
+      "rotatez" => |input| Ok(Self::Rotate(input.mode.angle(input)?)),
       "matrix" => |input| Affine::parse(input).map(Self::Matrix),
+      "matrix3d" => |input| parse_2d_matrix3d(input).map(Self::Matrix),
       _ => return Err(unexpected_token!(&Token::Function(function))),
     };
 
@@ -776,6 +837,28 @@ impl Transform {
 }
 
 /// The `translate` property: `none`, or an x with an optional y, which is zero when left out.
+pub(crate) fn parse_scale_property<'i>(
+  input: &mut ValueParser<'_, 'i>,
+) -> ParseResult<'i, Option<SpacePair<PercentageNumber>>> {
+  if input
+    .try_parse(|input| input.expect_ident_matching("none"))
+    .is_ok()
+  {
+    return Ok(None);
+  }
+
+  let x = PercentageNumber::from_css_in(input)?;
+  let y = match input.try_value(PercentageNumber::from_css_in) {
+    Ok(y) => {
+      let _ = input.try_value(PercentageNumber::from_css_in);
+      y
+    }
+    Err(_) => x,
+  };
+
+  Ok(Some(SpacePair::from_pair(x, y)))
+}
+
 pub(crate) fn parse_translate_property<'i>(
   input: &mut ValueParser<'_, 'i>,
 ) -> ParseResult<'i, Option<SpacePair<Length>>> {
@@ -1096,5 +1179,63 @@ mod tests {
 
       (x - processed_x).abs() < 1.0 && (y - processed_y).abs() < 1.0
     }));
+  }
+
+  #[test]
+  fn accepts_2d_equivalent_3d_transforms_and_rejects_real_3d() {
+    assert_eq!(
+      Transform::from_css_str("translate3d(10px, -50%, 0)"),
+      Ok(Transform::Translate(
+        Length::Px(10.0),
+        Length::Percentage(-50.0)
+      ))
+    );
+    assert_eq!(
+      Transform::from_css_str("translate3d(0, 0, 0px)"),
+      Ok(Transform::Translate(Length::zero(), Length::zero()))
+    );
+    assert_eq!(
+      Transform::from_css_str("translateZ(0)"),
+      Ok(Transform::Translate(Length::zero(), Length::zero()))
+    );
+    assert_eq!(
+      Transform::from_css_str("scale3d(2, 0.5, 1)"),
+      Ok(Transform::Scale(2.0, 0.5))
+    );
+    assert_eq!(
+      Transform::from_css_str("scale3d(1.5, 1.5, 1.5)"),
+      Ok(Transform::Scale(1.5, 1.5))
+    );
+    assert_eq!(
+      Transform::from_css_str("rotateZ(45deg)"),
+      Ok(Transform::Rotate(Angle::new(45.0)))
+    );
+    assert_eq!(
+      Transform::from_css_str("matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 12, -34, 0, 1)"),
+      Ok(Transform::Matrix(Affine {
+        a: 1.0,
+        b: 0.0,
+        c: 0.0,
+        d: 1.0,
+        x: 12.0,
+        y: -34.0,
+      }))
+    );
+
+    // Non-zero Z, percentages in Z, perspective, and out-of-plane 3D stay rejected.
+    for invalid in [
+      "translate3d(0, 0, 1px)",
+      "translate3d(0, 0, 0%)",
+      "translateZ(10px)",
+      "translateZ(0%)",
+      "perspective(500px)",
+      "rotateX(30deg)",
+      "rotateY(30deg)",
+      "matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, -0.002, 0, 0, 0, 1)",
+      "matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 5, 1)",
+      "matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 2)",
+    ] {
+      assert!(Transform::from_css_str(invalid).is_err(), "{invalid}");
+    }
   }
 }

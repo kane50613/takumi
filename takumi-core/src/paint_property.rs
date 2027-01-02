@@ -16,7 +16,7 @@ use crate::{
   layout::tree::BoxId,
   painter::{BoxPainter, FillShape, UNBOUNDED},
   scene::SceneBounds,
-  style::{Affine, BasicShape, FillRule, Filter},
+  style::{Affine, BasicShape, Clip, FillRule, Filter, Length},
 };
 
 /// A clip in [`PropertyTrees`].
@@ -141,17 +141,47 @@ impl NodeProperties {
     transform: Affine,
     overflow_clip: Option<(FillShape, Point<f32>)>,
   ) -> Self {
+    let css_clip = if context.style.base_data.position.is_out_of_flow()
+      && let Clip::Rect(sides) = &context.style.misc1_data.clip
+    {
+      let zoom = context.zoom();
+      let [top, right, bottom, left] = [
+        (-UNBOUNDED, &sides[0]),
+        (layout.size.width + UNBOUNDED, &sides[1]),
+        (layout.size.height + UNBOUNDED, &sides[2]),
+        (-UNBOUNDED, &sides[3]),
+      ]
+      .map(|(fallback, side)| {
+        if *side == Length::Auto {
+          fallback
+        } else {
+          side.used_px(zoom, 0.0)
+        }
+      });
+
+      Some(trees.add_clip(ClipNode {
+        parent: state.clip,
+        transform: transform * Affine::translation(left, top),
+        kind: ClipKind::Shape(Arc::new(FillShape::Rect(Size {
+          width: (right - left).max(0.0),
+          height: (bottom - top).max(0.0),
+        }))),
+        owner: subtree.clone(),
+      }))
+    } else {
+      state.clip
+    };
     let output_clip = trees
       .clip_path(context, layout)
       .map(|shape| {
         trees.add_clip(ClipNode {
-          parent: state.clip,
+          parent: css_clip,
           transform,
           kind: ClipKind::ClipPath(shape),
           owner: subtree.clone(),
         })
       })
-      .or(state.clip);
+      .or(css_clip);
     let effect = if context.style.needs_effect_group() {
       Some(trees.add_effect(EffectNode {
         kind: EffectKind::Group,
@@ -673,5 +703,69 @@ mod tests {
     assert_eq!(output.parent, ancestor);
     assert_eq!(input.parent, filter.output_clip);
     assert!(matches!(input.kind, ClipKind::PixelMovingFilter(_)));
+  }
+
+  #[test]
+  fn clip_rect_applies_only_to_out_of_flow_boxes() {
+    let css = r#"
+      * { display: block; width: 40px; height: 40px; }
+      #in-flow { clip: rect(0, 0, 0, 0); }
+      #abs-hidden { position: absolute; clip: rect(0 0 0 0); }
+      #abs-partial { position: fixed; top: 0; left: 0; clip: rect(4px, auto, 20px, 2px); }
+    "#;
+    let fonts = Fonts::default();
+    let context = BoxStyle::root(
+      RenderResources::builder()
+        .fonts(fonts.snapshot())
+        .stylesheet(Arc::new(StyleSheet::parse(css).expect("stylesheet parses")))
+        .build(),
+      SizingContext::builder()
+        .viewport(Viewport::new((200, 200)))
+        .build(),
+    );
+    let scene = Scene::lay_out(
+      Boxes::from_node(
+        &context,
+        div(
+          "root",
+          [
+            div("in-flow", []),
+            div("abs-hidden", []),
+            div("abs-partial", []),
+          ],
+        ),
+      ),
+      Viewport::new((200, 200)),
+      false,
+    )
+    .expect("scene builds");
+
+    assert_eq!(properties(&scene, &[0]).border_box.clip, None);
+    let hidden_clip = properties(&scene, &[1]).border_box.clip.expect("clipped");
+    assert_eq!(properties(&scene, &[1]).contents.clip, Some(hidden_clip));
+    match &scene.properties.clip(hidden_clip).kind {
+      super::ClipKind::Shape(shape) => match shape.as_ref() {
+        crate::painter::FillShape::Rect(size) => {
+          assert_eq!(size.width, 0.0);
+          assert_eq!(size.height, 0.0);
+        }
+        other => panic!("{other:?}"),
+      },
+      other => panic!("{other:?}"),
+    }
+
+    let partial_clip = properties(&scene, &[2]).border_box.clip.expect("clipped");
+    assert_eq!(scene.properties.clip(partial_clip).transform.x, 2.0);
+    assert_eq!(scene.properties.clip(partial_clip).transform.y, 4.0);
+    match &scene.properties.clip(partial_clip).kind {
+      super::ClipKind::Shape(shape) => match shape.as_ref() {
+        crate::painter::FillShape::Rect(size) => {
+          assert!(size.width > 1000.0);
+          assert_eq!(size.height, 16.0);
+        }
+        other => panic!("{other:?}"),
+      },
+      other => panic!("{other:?}"),
+    }
   }
 }

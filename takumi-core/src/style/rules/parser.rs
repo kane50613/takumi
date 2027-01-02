@@ -450,6 +450,8 @@ pub(super) enum AtRulePrelude {
   Scope(Scope),
   /// `@container`, its query.
   Container(ContainerQuery),
+  /// `@charset "<encoding>";`, ignored without warning since input is already UTF-8.
+  Charset,
   /// The owner [`STYLE_OWNER_RULE`] names, none for `none`.
   StyleOwner(Option<u32>),
   /// An at-rule takumi does not implement, such as `@counter-style`, dropped
@@ -790,6 +792,13 @@ pub(super) fn parse_at_rule_prelude<'i>(
       }
       Ok(AtRulePrelude::Theme)
     },
+    "charset" => {
+      let Token::QuotedString(_) = input.next()? else {
+        return Err(ParseError::unexpected_token());
+      };
+      input.expect_exhausted()?;
+      Ok(AtRulePrelude::Charset)
+    },
     "property" => {
       let property_name = input.expect_ident_or_string()?.to_string();
       if !property_name.starts_with("--") {
@@ -904,6 +913,7 @@ impl<'i> AtRuleParser<'i> for NestingContext<'_> {
         declared_layers: self.declared_layers(&layer_names).map_err(|_| ())?,
         ..StyleSheetFragment::default()
       }),
+      AtRulePrelude::Charset => Ok(StyleSheetFragment::default()),
       AtRulePrelude::StyleOwner(owner) if self.top_level => {
         self.style_owner = owner;
         Ok(StyleSheetFragment::default())
