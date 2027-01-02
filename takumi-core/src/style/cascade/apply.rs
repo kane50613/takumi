@@ -33,7 +33,7 @@ impl StyleDeclaration {
 
 /// Declares each custom property its winning declaration among `declarations` in cascade order,
 /// a revert keyword rolling back to the weaker one it names, or the value `rolled_back` gives it,
-/// and returns their names.
+/// and returns the names that still need `var()` substitution or the check of their syntax.
 pub(in crate::style) fn declare_custom_properties(
   style: &mut ComputedStyle,
   parent: &ComputedStyle,

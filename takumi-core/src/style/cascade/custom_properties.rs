@@ -36,7 +36,7 @@ pub(super) fn parse_wide_keyword(value: &str) -> Option<CssWideKeyword> {
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct RegistrationSet {
   rules: HashMap<String, PropertyRule>,
-  sizing_dependent_initials: Vec<String>,
+  sizing_dependent_initials: HashSet<String>,
   any_inherited_non_universal: bool,
 }
 
@@ -45,23 +45,25 @@ impl RegistrationSet {
     self.rules.is_empty()
   }
 
-  pub(crate) fn from_rules(rules: HashMap<String, PropertyRule>) -> Self {
-    let mut sizing_dependent_initials = Vec::new();
+  pub(crate) fn from_rules(mut rules: HashMap<String, PropertyRule>) -> Self {
+    let mut sizing_dependent_initials = HashSet::new();
     let mut any_inherited_non_universal = false;
 
-    for rule in rules.values() {
+    for rule in rules.values_mut() {
       if rule.syntax == PropertySyntax::Universal {
         continue;
       }
       if rule.inherits {
         any_inherited_non_universal = true;
       }
-      if rule
-        .initial_value
-        .as_deref()
-        .is_some_and(|initial| rule.syntax.value_depends_on_sizing(initial))
-      {
-        sizing_dependent_initials.push(rule.name.clone());
+      let Some(initial) = rule.initial_value.as_deref() else {
+        continue;
+      };
+
+      if rule.syntax.value_depends_on_sizing(initial) {
+        sizing_dependent_initials.insert(rule.name.clone());
+      } else if let Some(computed) = rule.syntax.compute(initial, None) {
+        rule.initial_value = Some(computed);
       }
     }
 
@@ -180,6 +182,10 @@ fn store_in(
     other => Some(other),
   };
   let unchanged = match (trie.get(name), &target) {
+    // Equal shared tokens are found by their pointer, without writing out the text.
+    (Some(Some(cur)), Some(NextValue::Owned(next))) => {
+      !cur.has_var() && !next.has_var() && cur == next
+    }
     (Some(Some(cur)), Some(next)) => !cur.has_var() && !next.has_var() && cur.text() == next.text(),
     (None, Some(next)) => !next.has_var() && initial.is_some_and(|init| init == next.text()),
     (Some(None), None) => true,
@@ -410,8 +416,7 @@ impl CustomProperties {
           if !self
             .registrations
             .sizing_dependent_initials
-            .iter()
-            .any(|name| name == &rule.name)
+            .contains(&rule.name)
           {
             continue;
           }
@@ -520,8 +525,9 @@ impl CustomProperties {
 
 #[cfg(test)]
 mod fast_path_tests {
-  use std::sync::Arc;
+  use std::{collections::HashMap, sync::Arc};
 
+  use super::RegistrationSet;
   use crate::{
     context::{BoxStyle, RenderResources},
     layout::{node::Node, tree::Boxes},
@@ -529,6 +535,17 @@ mod fast_path_tests {
     style::{SizingContext, StyleSheet},
     viewport::{ColorScheme, Viewport},
   };
+
+  #[test]
+  fn a_registered_initial_value_is_computed_once() {
+    let css = r#"@property --n { syntax: "<integer>"; inherits: true; initial-value: 1; }"#;
+    let sheet = StyleSheet::parse(css).expect("parses");
+    let mut rule = sheet.property_rules[0].clone();
+    rule.initial_value = Some("calc(2.6)".to_owned());
+    let set = RegistrationSet::from_rules(HashMap::from([(rule.name.clone(), rule)]));
+
+    assert_eq!(set.rules["--n"].initial_value.as_deref(), Some("3"));
+  }
 
   #[test]
   fn store_skips_unchanged_writes_and_keeps_sizing_dependent_initials() {
