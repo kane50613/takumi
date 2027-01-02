@@ -1,6 +1,8 @@
-//! `takumi`: renders HTML and CSS to images and PDFs. See `DESIGN.md` for the conventions every
-//! command follows, and [`sandbox`] for what a document may read.
+//! `takumi`: renders HTML and CSS to images, animations, video, contact sheets, and PDFs.
+//! See `DESIGN.md` for the conventions every command follows, and [`sandbox`] for what a
+//! document may read.
 
+mod animation;
 mod completions;
 mod document;
 mod image;
@@ -26,8 +28,12 @@ use clap::{
 use takumi::prelude::RENDER_STACK_SIZE;
 
 use crate::{
+  animation::{
+    AnimationOptions, AnimationOutput, BuiltinAnimationFormat, parse_sheet_count,
+    timeline::{parse_positive_time, parse_time},
+  },
   completions::CompletionsArgs,
-  image::{Format, ViewportArgs, render_image},
+  image::{Format, ImageFormat, ViewportArgs, render_animation, render_image, render_sheet},
   input::{InputArgs, InputOptions, OutputArgs, UsageError, is_http_url},
   logger::{LogLevel, Logger},
   paint::PaintArgs,
@@ -39,16 +45,19 @@ use crate::{
 };
 
 const HELP_TEXT: &str = "\
-takumi draws HTML and CSS as a picture or a PDF. No browser needed.
+takumi draws HTML and CSS as a picture, a video, or a PDF. No browser needed.
 
   takumi card.html -o card.png              1200 px wide, as tall as the content
   takumi card.html -o card.webp --width 1200 --height 630 --dpr 2
+  takumi promo.html -o promo.mp4            CSS @keyframes video (needs ffmpeg)
+  takumi promo.html -o sheet.png --sheet    9 frames in one labeled grid
   takumi report.html -o report.pdf          A4 pages, text stays selectable
   takumi report.html -o report.pdf --page \"A4 landscape\" --margin 2cm
   takumi https://example.com -o site.png    Draws the HTML the server sends
   echo \"<h1>Hi</h1>\" | takumi - -o hi.png
 
 The name after -o decides the format (or --format): png jpg webp svg pdf
+animated: gif apng, webp with --fps, video: mp4 webm mov
 
 Pictures
   --width <px>          Width of the page [1200]
@@ -57,6 +66,12 @@ Pictures
   --selector <css>      Only the first element that matches, such as .card
   --color-scheme dark   As on a screen in dark mode
   --quality <0-100>     Smaller files. JPEG 75, WebP lossless without it
+  --at <time>           Render a still frame at a CSS time, such as 1.5s
+Animation and video
+  --fps <n>             Frames per second [30]
+  --duration <time>     Length of the clip, such as 3s or 500ms [auto]
+  --from, --to <time>   Slice the animation timeline [0s..auto]
+  --sheet [n]           Grid of n frames with timestamps [9] (png, jpg, webp)
 PDF
   --page <size>         A4, letter, \"A4 landscape\", \"100mm 150mm\" [A4]
   --margin <css>        Such as 2cm or \"1cm 2cm\" [1cm]
@@ -72,9 +87,9 @@ Fonts and files
   --deny-warnings       Fails when a font, a picture or a style is missing
 
 What a page may use: flex, grid, tables, gradients, filters, @media, @page,
-break-inside, CSS variables. Backgrounds stay transparent where none is set.
-Tailwind: write tw=\"p-4 bg-red-500\" in place of class. Not: JavaScript
-(URLs draw the HTML the server sends).
+@keyframes, break-inside, CSS variables. Backgrounds stay transparent where
+none is set. Tailwind: write tw=\"p-4 bg-red-500\" in place of class.
+Not: JavaScript (URLs draw the HTML the server sends).
 
   takumi paint card.html    What is drawn and where, as text: finds cut text
 
@@ -102,18 +117,29 @@ const MISTAKES: &[(&str, &str)] = &[
 
 #[derive(Clone, Copy)]
 enum FlagScope {
-  Image,
+  Screen,
   Raster,
+  StillRaster,
+  Quality,
+  Still,
+  Animation,
+  Sheet,
   Pdf,
 }
 
 const FLAG_SCOPES: &[(&str, &str, FlagScope)] = &[
-  ("width", "--width", FlagScope::Image),
-  ("height", "--height", FlagScope::Image),
+  ("width", "--width", FlagScope::Screen),
+  ("height", "--height", FlagScope::Screen),
   ("dpr", "--dpr", FlagScope::Raster),
-  ("color_scheme", "--color-scheme", FlagScope::Image),
-  ("quality", "--quality", FlagScope::Image),
-  ("selector", "--selector", FlagScope::Raster),
+  ("color_scheme", "--color-scheme", FlagScope::Screen),
+  ("quality", "--quality", FlagScope::Quality),
+  ("selector", "--selector", FlagScope::StillRaster),
+  ("at", "--at", FlagScope::Still),
+  ("fps", "--fps", FlagScope::Animation),
+  ("duration", "--duration", FlagScope::Animation),
+  ("from", "--from", FlagScope::Animation),
+  ("to", "--to", FlagScope::Animation),
+  ("sheet", "--sheet", FlagScope::Sheet),
   ("page", "--page", FlagScope::Pdf),
   ("margin", "--margin", FlagScope::Pdf),
   ("pages", "--pages", FlagScope::Pdf),
@@ -178,11 +204,46 @@ struct RenderArgs {
   #[arg(long, value_name = "SELECTOR", value_parser = ElementSelector::parse)]
   selector: Option<ElementSelector>,
 
+  #[arg(long, value_name = "TIME", value_parser = parse_time)]
+  at: Option<u64>,
+
+  #[arg(long, value_parser = clap::value_parser!(u32).range(1..=240))]
+  fps: Option<u32>,
+
+  #[arg(long, value_name = "TIME", value_parser = parse_positive_time)]
+  duration: Option<u64>,
+
+  #[arg(long, value_name = "TIME", value_parser = parse_time)]
+  from: Option<u64>,
+
+  #[arg(long, value_name = "TIME", value_parser = parse_time)]
+  to: Option<u64>,
+
+  #[arg(
+    long,
+    value_name = "COUNT",
+    num_args = 0..=1,
+    default_missing_value = "9",
+    require_equals = false,
+    value_parser = parse_sheet_count
+  )]
+  sheet: Option<u32>,
+
   #[command(flatten)]
   pdf: PdfFlags,
 }
 
 impl RenderArgs {
+  fn animation_options(&self) -> AnimationOptions {
+    AnimationOptions {
+      fps: self.fps,
+      duration_ms: self.duration,
+      from_ms: self.from,
+      to_ms: self.to,
+      quality: self.quality,
+    }
+  }
+
   fn run(mut self, matches: &ArgMatches, deny_warnings: bool) -> Result<(), Box<dyn Error>> {
     let Some(input_path) = self.input.take() else {
       eprintln!("{HELP_TEXT}");
@@ -196,22 +257,58 @@ impl RenderArgs {
       ))));
     }
 
-    let format = self.choose_format(matches)?;
-    check_flags_for(matches, format)?;
+    let animation = self.animation_options();
+    let parsed_format = self.choose_format(matches)?;
+    if self.at.is_some() && animation.has_timeline_flags() {
+      return Err(Box::new(UsageError(
+        "`--at` cannot be combined with `--fps`, `--duration`, `--from`, or `--to`.".into(),
+      )));
+    }
+
+    let is_sheet = self.sheet.is_some();
+    let format = match parsed_format {
+      Format::Image(ImageFormat::Webp) if !is_sheet && animation.has_timeline_flags() => {
+        Format::Animated(AnimationOutput::Builtin(BuiltinAnimationFormat::Webp))
+      }
+      other => other,
+    };
+    check_flags_for(matches, format, is_sheet)?;
 
     let files = Files {
       input: InputArgs::new(input_path, self.options),
       output: self.output,
     };
 
+    if let Some(count) = self.sheet {
+      let Format::Image(image_format) = format else {
+        unreachable!("validated by check_flags_for")
+      };
+      return render_sheet(
+        files,
+        &self.viewport,
+        animation,
+        count,
+        image_format,
+        deny_warnings,
+      );
+    }
+
     match format {
-      Format::Pdf => self.pdf.run(files, deny_warnings),
+      Format::Pdf => self.pdf.run(files, self.at, deny_warnings),
       Format::Image(image_format) => render_image(
         files,
         &self.viewport,
         self.quality,
         self.selector,
+        self.at,
         image_format,
+        deny_warnings,
+      ),
+      Format::Animated(animated_format) => render_animation(
+        files,
+        &self.viewport,
+        animation,
+        animated_format,
         deny_warnings,
       ),
     }
@@ -224,7 +321,7 @@ impl RenderArgs {
       (Some(format), _) => Ok(format),
       (None, Some(extension)) => Format::parse(extension).map_err(|_| {
         usage(format!(
-          "`.{extension}` is not a format takumi writes. Use png, jpg, webp, svg, or pdf, or pass `--format`."
+          "`.{extension}` is not a format takumi writes. Use png, jpg, webp, svg, gif, apng, mp4, webm, mov, or pdf, or pass `--format`."
         ))
       }),
       (None, None) if !self.output.renders() => {
@@ -238,26 +335,63 @@ impl RenderArgs {
         Err(usage("writing to standard output needs `--format`.".into()))
       }
       (None, None) if self.output.has_output() => Err(usage(
-        "the output has no extension. Add png, jpg, webp, svg, or pdf, or pass `--format`.".into(),
+        "the output has no extension. Add png, jpg, webp, svg, gif, apng, mp4, webm, mov, or pdf, or pass `--format`."
+          .into(),
       )),
       (None, None) => Err(usage("the command needs `-o` to write its output.".into())),
     }
   }
 }
 
-fn check_flags_for(matches: &ArgMatches, format: Format) -> Result<(), Box<dyn Error>> {
+fn check_flags_for(
+  matches: &ArgMatches,
+  format: Format,
+  is_sheet: bool,
+) -> Result<(), Box<dyn Error>> {
   for &(id, flag, scope) in FLAG_SCOPES {
     if matches.value_source(id) != Some(ValueSource::CommandLine) {
       continue;
     }
     let message = match (format, scope) {
-      (Format::Pdf, FlagScope::Image | FlagScope::Raster) => {
+      (
+        Format::Pdf,
+        FlagScope::Screen
+        | FlagScope::Raster
+        | FlagScope::StillRaster
+        | FlagScope::Quality
+        | FlagScope::Sheet,
+      ) => {
         format!("`{flag}` belongs to image output, not PDF. Write to an image file such as `.png`.")
       }
-      (Format::Image(image::ImageFormat::Svg), FlagScope::Raster) => format!(
+      (Format::Pdf | Format::Image(_), FlagScope::Animation) if !is_sheet => format!(
+        "`{flag}` belongs to animated or video output. Write to `.gif`, `.apng`, `.mp4`, `.webm`, `.mov`, or `.webp` with `--fps`, or pass `--sheet`."
+      ),
+      (Format::Image(ImageFormat::Svg) | Format::Animated(_), FlagScope::Sheet) => {
+        format!("`{flag}` writes a contact sheet image. Use a `.png`, `.jpg`, or `.webp` output.")
+      }
+      (Format::Image(ImageFormat::Svg), FlagScope::Raster | FlagScope::StillRaster) => format!(
         "`{flag}` applies to raster images, not SVG. Drop `{flag}`, or write png, jpg, or webp."
       ),
-      (Format::Image(_), FlagScope::Pdf) => {
+      (_, FlagScope::StillRaster) if is_sheet => {
+        format!("`{flag}` cannot be combined with `--sheet`.")
+      }
+      (_, FlagScope::Still) if is_sheet => {
+        format!("`{flag}` cannot be combined with `--sheet`.")
+      }
+      (Format::Animated(_), FlagScope::StillRaster) => format!(
+        "`{flag}` applies to still raster images, not animations. Drop `{flag}`, or write a still png, jpg, or webp."
+      ),
+      (Format::Animated(_), FlagScope::Still) => format!(
+        "`{flag}` writes one still frame, not an animation. Write to `.png`, `.jpg`, `.webp`, `.svg`, or `.pdf`."
+      ),
+      (
+        Format::Animated(AnimationOutput::Builtin(BuiltinAnimationFormat::Webp)),
+        FlagScope::Quality,
+      ) => continue,
+      (Format::Animated(_), FlagScope::Quality) => {
+        format!("`{flag}` applies to JPEG and WebP, not this animated or video format.")
+      }
+      (Format::Image(_) | Format::Animated(_), FlagScope::Pdf) => {
         format!("`{flag}` belongs to PDF output, not image. Write to a `.pdf` file.")
       }
       _ => continue,

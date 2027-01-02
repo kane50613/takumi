@@ -8,6 +8,7 @@ Rendering needs no subcommand. The output's extension, or `--format`, chooses th
 
 ```sh
 takumi <input> -o card.png
+takumi <input> -o promo.mp4
 takumi <input> -o invoice.pdf
 takumi paint <input>
 ```
@@ -40,7 +41,13 @@ A flag that the chosen format does not know is an error that names the format it
 
 New behavior arrives as a new flag or subcommand. Changing what an existing flag does needs a deprecation warning for at least one release first, and that warning names the replacement.
 
+## Animation and video
+
+- Built-in animated formats (`.gif`, `.apng`) always animate. `.webp` stays a still image unless the user asks for movement with `--fps`, `--duration`, `--from`, or `--to`, so an animated page never turns into a clip by surprise.
+- Video containers (`.mp4`, `.webm`, `.mov`) pipe raw frames into `ffmpeg` on `PATH` using a sibling `.partial.<ext>` file renamed on success, and pass the output as `file:<path>` so colons or leading dashes are never misread. Writing video to stdout is an error; stream APNG with `-o - --format apng` instead.
+- Without `--duration`, `takumi` inspects CSS `@keyframes` and uses the longest finite animation end, or one full cycle of an infinite animation. Still images and PDFs default to the end of finite animations (with infinite animations aligned to the start of their cycle), and `--at` overrides that moment.
+- `--sheet [n]` renders a labeled contact sheet into a still raster image (`.png`, `.jpg`, `.webp`) using the same timeline flags.
+
 ## Planned
 
-- Animated WebP, PNG, and GIF, with `--duration` and `--fps`.
 - `--json` on `--list-resources`, once a consumer needs more than the tab-separated fields.

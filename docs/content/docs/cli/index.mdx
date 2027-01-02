@@ -1,6 +1,6 @@
 ---
 title: Command line
-description: Turn an HTML file into an image or a PDF with the takumi CLI.
+description: Turn an HTML file into an image, an animation, a video, or a PDF with the takumi CLI.
 index: true
 ---
 
@@ -28,6 +28,16 @@ This renders a file like this one. To keep `takumi` around, [install it](/docs/c
 </style>
 <div class="card">Hello from takumi</div>
 ```
+
+## Render an animation or video [#render-an-animation]
+
+```sh
+takumi promo.html -o promo.mp4
+takumi promo.html -o loop.gif
+takumi promo.html -o sheet.png --sheet
+```
+
+CSS `@keyframes` export directly to `.gif`, `.apng`, and animated `.webp` (with `--fps`), or to `.mp4`, `.webm`, and `.mov` through `ffmpeg` on `PATH`.
 
 ## Render a PDF [#render-your-first-pdf]
 

@@ -14,6 +14,7 @@ use takumi_pdf::{
 };
 
 use crate::{
+  animation::timeline::settled_time_ms,
   document::Document,
   input::UsageError,
   product::{Files, Loaded, Media, Rendered},
@@ -138,7 +139,12 @@ impl From<UncoveredTextArg> for UncoveredText {
 struct PageRanges(Vec<PageRange>);
 
 impl PdfFlags {
-  pub(crate) fn run(mut self, files: Files, deny_warnings: bool) -> Result<(), Box<dyn Error>> {
+  pub(crate) fn run(
+    mut self,
+    files: Files,
+    at_ms: Option<u64>,
+    deny_warnings: bool,
+  ) -> Result<(), Box<dyn Error>> {
     let declarations: Vec<String> = [("size", &self.page), ("margin", &self.margin)]
       .into_iter()
       .filter_map(|(property, value)| {
@@ -165,7 +171,7 @@ impl PdfFlags {
       deny_warnings,
       false,
       false,
-      |loaded, _| self.render(loaded, standard, tagged),
+      |loaded, _| self.render(loaded, at_ms, standard, tagged),
     )
   }
 
@@ -496,6 +502,7 @@ impl PdfFlags {
       fonts,
       images,
     }: Loaded,
+    at_ms: Option<u64>,
     standard: PdfStandard,
     tagged: Tagging,
   ) -> Result<Rendered, Box<dyn Error>> {
@@ -506,6 +513,10 @@ impl PdfFlags {
       .map(AttachmentArg::read)
       .collect::<Result<Vec<_>, _>>()?;
     let [header, footer] = bands.map(|band| band.map(|document| document.node));
+    let time_ms = match at_ms {
+      Some(ms) => ms,
+      None => settled_time_ms(&document, Viewport::default(), &fonts, &images),
+    };
     let mut options = PdfOptions::builder()
       .document(document.render_options(Viewport::default(), &fonts, images))
       .page(PageOptions::A4)
@@ -515,6 +526,7 @@ impl PdfFlags {
     options.background_color = self.background;
     options.metadata = metadata;
     options.document.lang = document.lang;
+    options.document.time_ms = time_ms;
     options.standard = standard;
     options.tagged = tagged;
     options.attachments = attachments;
