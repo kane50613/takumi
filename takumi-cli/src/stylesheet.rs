@@ -110,8 +110,8 @@ impl<'s> StyleSheetLoader<'s> {
       return Ok(Some(String::new()));
     }
 
-    let bytes = match self.sandbox.read(url) {
-      Ok(bytes) => bytes,
+    let loaded = match self.sandbox.read_with_charset(url) {
+      Ok(loaded) => loaded,
       Err(error) if self.strict && error.fails_render() => return Err(error),
       Err(error) => {
         self.skip(error);
@@ -119,12 +119,16 @@ impl<'s> StyleSheetLoader<'s> {
       }
     };
 
-    self.report.loaded.push(url.clone());
-    let encoding = stylesheet_encoding::<EncodingRs>(&bytes, None, Some(environment));
-    let (text, _, _) = encoding.decode(&bytes);
+    self.report.loaded.push(loaded.final_url.clone());
+    let encoding = stylesheet_encoding::<EncodingRs>(
+      &loaded.bytes,
+      loaded.charset.as_deref().map(str::as_bytes),
+      Some(environment),
+    );
+    let (text, _, _) = encoding.decode(&loaded.bytes);
 
     importing.push(self.report.loaded.len() - 1);
-    let css = self.rewrite_nested(&text, url, encoding, importing);
+    let css = self.rewrite_nested(&text, &loaded.final_url, encoding, importing);
     importing.pop();
 
     css.map(Some)

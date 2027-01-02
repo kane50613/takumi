@@ -57,3 +57,10 @@ Each line has a kind, status, and URL, separated by tabs. A `missing` or `blocke
 | `invalid` | Not a valid URL. Shown as written, with no reason.         |
 
 A blocked stylesheet hides the files it links. The listing doesn't check the total limits for images and fonts.
+
+
+## Network URLs
+
+An `http://` or `https://` input draws the HTML the server sends, without running scripts, and loads its own stylesheets, images, and fonts. A page from the network never reads local files, and a public URL may not fetch loopback, private, or link-local addresses, including through redirects. Link-local and metadata addresses (`169.254.0.0/16`, `fe80::/10`, `fd00:ec2::254`) are never allowed. When the input URL is itself local, its own host is allowed. If you pass on URLs from your users, check the address before calling `takumi`, since a command-line input may be a local address such as `http://127.0.0.1:8080/admin`.
+
+Local HTML files and standard input keep the network closed by default. Pass `--allow-net` to let them fetch public `http://` and `https://` resources. Each request times out after 20 seconds, each resource is limited to 32 MiB, total fetched bytes are limited to 256 MiB across at most 1024 resources, at most 5 redirects are followed, and at most 16 requests run at once.

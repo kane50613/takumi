@@ -157,34 +157,76 @@ impl Document {
     sandbox: &mut Sandbox,
     warnings: &mut Vec<String>,
   ) -> Result<(), Box<dyn Error>> {
-    let needed = self.resolve_fonts(media, fonts, |fonts, written| {
-      let Some(bytes) = self.read(written, sandbox, warnings)? else {
-        return Ok(false);
-      };
-      if let Err(error) = fonts.load_font_file(written, FontSource::from(bytes)) {
-        warnings.push(format!("{written} could not be decoded: {error}"));
-        return Ok(false);
+    let needed = self.resolve_fonts_batch(media, fonts, |fonts, batch| {
+      let resolved: Vec<(String, Option<Url>)> = batch
+        .into_iter()
+        .map(|written| {
+          let url = self.base.join(&written).ok();
+          (written, url)
+        })
+        .collect();
+      let urls: Vec<Url> = resolved.iter().filter_map(|(_, u)| u.clone()).collect();
+      let fetched = sandbox.read_many(&urls);
+      let mut fetched_iter = fetched.into_iter();
+      let mut failed = Vec::new();
+
+      for (written, url) in resolved {
+        let Some(_) = url else {
+          failed.push(written);
+          continue;
+        };
+        let result = fetched_iter.next().expect("matching fetched entry");
+        let Some(bytes) = unwrap_or_warn(result, warnings)? else {
+          failed.push(written);
+          continue;
+        };
+        if let Err(error) = fonts.load_font_file(written.as_str(), FontSource::from(bytes)) {
+          warnings.push(format!("{written} could not be decoded: {error}"));
+          failed.push(written);
+          continue;
+        }
+        log::debug!(target: "takumi::font", "loaded {written}");
       }
-      log::debug!(target: "takumi::font", "loaded {written}");
-      Ok(true)
+
+      Ok(failed)
     })?;
+
+    let mut to_add: Vec<(String, Url)> = Vec::new();
+    let mut to_fetch: Vec<Url> = Vec::new();
+    let mut queued: HashMap<Url, usize> = HashMap::new();
 
     for written in needed {
       let Ok(url) = self.base.join(&written) else {
         continue;
       };
+      if !images.has_decoded(&url) && !queued.contains_key(&url) {
+        queued.insert(url.clone(), to_fetch.len());
+        to_fetch.push(url.clone());
+      }
+      to_add.push((written, url));
+    }
 
-      images.add(written, url, sandbox, warnings)?;
+    let fetched = sandbox.read_many(&to_fetch);
+    let mut fetched_by_url: HashMap<Url, Option<Vec<u8>>> = HashMap::with_capacity(to_fetch.len());
+
+    for (url, result) in to_fetch.into_iter().zip(fetched) {
+      let bytes = unwrap_or_warn(result, warnings)?;
+      fetched_by_url.insert(url, bytes);
+    }
+
+    for (written, url) in to_add {
+      let bytes = fetched_by_url.get(&url).and_then(|entry| entry.as_deref());
+      images.add_fetched(written, url, bytes, warnings);
     }
 
     Ok(())
   }
 
-  fn resolve_fonts(
+  fn resolve_fonts_batch(
     &self,
     media: &Media,
     fonts: &mut Fonts,
-    mut load: impl FnMut(&mut Fonts, &str) -> Result<bool, Box<dyn Error>>,
+    mut load_batch: impl FnMut(&mut Fonts, Vec<String>) -> Result<Vec<String>, Box<dyn Error>>,
   ) -> Result<BTreeSet<String>, Box<dyn Error>> {
     let lookup = FontLoad::default();
     loop {
@@ -193,15 +235,11 @@ impl Document {
       if needs.font_files.is_empty() {
         return Ok(needs.images);
       }
-      let mut pending = needs.font_files;
+      let mut pending: Vec<String> = needs.font_files.into_iter().collect();
       let mut failed = Vec::new();
       while !pending.is_empty() {
         let first = failed.len();
-        for written in pending {
-          if !load(fonts, &written)? {
-            failed.push(written);
-          }
-        }
+        failed.extend(load_batch(fonts, pending)?);
         pending = lookup.next(fonts, &failed[first..]).collect();
       }
       *fonts = fonts.with_failed_font_files(&failed);
@@ -224,9 +262,11 @@ impl Document {
       listing.push(self.listing_line("image", written, sandbox));
     }
 
-    self.resolve_fonts(media, &mut fonts, |_, written| {
-      listing.push(self.listing_line("font", written, sandbox));
-      Ok(false)
+    self.resolve_fonts_batch(media, &mut fonts, |_, batch| {
+      for written in &batch {
+        listing.push(self.listing_line("font", written, sandbox));
+      }
+      Ok(batch)
     })?;
     Ok(())
   }
@@ -240,20 +280,6 @@ impl Document {
       },
       Err(_) => format!("{kind}\tinvalid\t{written}"),
     }
-  }
-
-  /// The bytes of the resource written as `written`, none when a browser would skip it.
-  fn read(
-    &self,
-    written: &str,
-    sandbox: &mut Sandbox,
-    warnings: &mut Vec<String>,
-  ) -> Result<Option<Vec<u8>>, ResourceError> {
-    let Ok(url) = self.base.join(written) else {
-      return Ok(None);
-    };
-
-    read_or_skip(&url, sandbox, warnings)
   }
 }
 
@@ -281,14 +307,13 @@ fn resolve_image_sources(node: &mut Node, base: &Url) {
   }
 }
 
-/// The bytes at `url`, none when a browser would skip it. Only a read that
-/// [fails the render](ResourceError::fails_render) is an error.
-fn read_or_skip(
-  url: &Url,
-  sandbox: &mut Sandbox,
+/// Unwraps a resource read, pushing a warning for skippable errors and propagating errors that
+/// [fail the render](ResourceError::fails_render).
+fn unwrap_or_warn(
+  result: Result<Vec<u8>, ResourceError>,
   warnings: &mut Vec<String>,
 ) -> Result<Option<Vec<u8>>, ResourceError> {
-  match sandbox.read(url) {
+  match result {
     Ok(bytes) => Ok(Some(bytes)),
     Err(error) if error.fails_render() => Err(error),
     Err(error) => {
@@ -306,32 +331,36 @@ pub(crate) struct ImageCache {
 }
 
 impl ImageCache {
-  /// Adds the image a document writes as `written` and resolves to `url`.
-  fn add(
+  fn has_decoded(&self, url: &Url) -> bool {
+    self.decoded.contains_key(url)
+  }
+
+  /// Adds an already-fetched image that a document writes as `written` and resolves to `url`.
+  fn add_fetched(
     &mut self,
     written: String,
     url: Url,
-    sandbox: &mut Sandbox,
+    bytes: Option<&[u8]>,
     warnings: &mut Vec<String>,
-  ) -> Result<(), ResourceError> {
+  ) {
     if let Some(kept) = self.keys.get(written.as_str()) {
       if **kept != url {
         warnings.push(format!("`{written}` names {kept} in one document and {url} in another, so both draw {kept}. Give the files different names."));
       }
-      return Ok(());
+      return;
     }
     let url = match self.decoded.get_key_value(&url) {
       Some((url, _)) => Arc::clone(url),
       None => {
-        let Some(bytes) = read_or_skip(&url, sandbox, warnings)? else {
-          return Ok(());
+        let Some(bytes) = bytes else {
+          return;
         };
         // Kept encoded, so a bitmap decodes at the size it is drawn.
-        let image = match Cache::shared().decode_image(&bytes, ImageCacheMode::Auto) {
+        let image = match Cache::shared().decode_image(bytes, ImageCacheMode::Auto) {
           Ok(image) => image,
           Err(error) => {
             warnings.push(format!("{url} could not be decoded: {error}"));
-            return Ok(());
+            return;
           }
         };
         let url = Arc::new(url);
@@ -342,7 +371,6 @@ impl ImageCache {
     };
     log::debug!(target: "takumi::image", "loaded {url}");
     self.keys.insert(Arc::from(written), url);
-    Ok(())
   }
 
   /// The images, keyed as the documents write them.

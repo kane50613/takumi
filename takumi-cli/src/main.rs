@@ -6,6 +6,7 @@ mod document;
 mod image;
 mod input;
 mod logger;
+mod net;
 mod paint;
 mod pdf;
 mod product;
@@ -15,7 +16,7 @@ mod shell;
 mod stylesheet;
 mod upgrade;
 
-use std::{env, error::Error, ffi::OsString, path::PathBuf, process::ExitCode, thread};
+use std::{env, error::Error, ffi::OsString, process::ExitCode, thread};
 
 use clap::{
   ArgMatches, CommandFactory, FromArgMatches, Parser, Subcommand,
@@ -27,7 +28,7 @@ use takumi::prelude::RENDER_STACK_SIZE;
 use crate::{
   completions::CompletionsArgs,
   image::{Format, ViewportArgs, render_image},
-  input::{InputArgs, InputOptions, OutputArgs, UsageError},
+  input::{InputArgs, InputOptions, OutputArgs, UsageError, is_http_url},
   logger::{LogLevel, Logger},
   paint::PaintArgs,
   pdf::PdfFlags,
@@ -45,6 +46,7 @@ takumi draws HTML and CSS as a picture or a PDF. No browser needed.
   takumi card.html -o card.webp --width 1200 --height 630 --dpr 2
   takumi report.html -o report.pdf          A4 pages, text stays selectable
   takumi report.html -o report.pdf --page \"A4 landscape\" --margin 2cm
+  takumi https://example.com -o site.png    Draws the HTML the server sends
   echo \"<h1>Hi</h1>\" | takumi - -o hi.png
 
 The name after -o decides the format (or --format): png jpg webp svg pdf
@@ -66,11 +68,13 @@ Fonts and files
   --font <file>         Adds a font. Installed fonts are NOT read, the built-in
                         one covers Latin only. @font-face works too
   --allow-read <dir>    Lets the page read files outside its own folder
+  --allow-net           Lets a local file fetch public http/https resources
   --deny-warnings       Fails when a font, a picture or a style is missing
 
 What a page may use: flex, grid, tables, gradients, filters, @media, @page,
 break-inside, CSS variables. Backgrounds stay transparent where none is set.
-Tailwind: write tw=\"p-4 bg-red-500\" in place of class. Not: JavaScript.
+Tailwind: write tw=\"p-4 bg-red-500\" in place of class. Not: JavaScript
+(URLs draw the HTML the server sends).
 
   takumi paint card.html    What is drawn and where, as text: finds cut text
   Docs: https://takumi.kane.tw/docs/cli";
@@ -140,7 +144,7 @@ enum Command {
 
 #[derive(clap::Args)]
 struct RenderArgs {
-  input: Option<PathBuf>,
+  input: Option<OsString>,
 
   #[command(flatten)]
   options: InputOptions,
@@ -380,6 +384,7 @@ fn explain_mistake(error: clap::Error) -> ParseOutcome {
 
 fn is_input_token(token: &str) -> bool {
   token == "-"
+    || is_http_url(token)
     || token.contains('.')
     || token.contains('/')
     || (cfg!(windows) && token.contains('\\'))

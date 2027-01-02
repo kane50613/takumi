@@ -3,12 +3,14 @@
 use std::{
   env,
   error::Error,
+  ffi::{OsStr, OsString},
   fs,
   io::{self, IsTerminal, Read, Write},
   path::{Path, PathBuf},
 };
 
 use clap::ValueHint;
+use encoding_rs::{Encoding, UTF_8};
 use takumi::prelude::{FontResource, Fonts};
 use url::Url;
 
@@ -30,13 +32,17 @@ pub(crate) struct InputOptions {
   /// Another directory the document may read files from. Repeat it for more.
   #[arg(long = "allow-read", value_name = "DIR", value_hint = ValueHint::DirPath)]
   pub(crate) allow_read: Vec<PathBuf>,
+
+  /// Allows a local HTML file or standard input to fetch public `http://` and `https://` resources.
+  #[arg(long)]
+  pub(crate) allow_net: bool,
 }
 
 /// The input document, the fonts the command line names, and the directories it may read.
 #[derive(clap::Args)]
 pub(crate) struct InputArgs {
-  /// The HTML file to render, or `-` to read it from standard input.
-  input: PathBuf,
+  /// The HTML file, `http://` or `https://` URL, or `-` to read HTML from standard input.
+  input: OsString,
 
   #[command(flatten)]
   options: InputOptions,
@@ -51,17 +57,35 @@ pub(crate) struct Input {
 }
 
 impl InputArgs {
-  pub(crate) fn new(input: PathBuf, options: InputOptions) -> Self {
+  pub(crate) fn new(input: OsString, options: InputOptions) -> Self {
     Self { input, options }
   }
 
   /// Whether the input is `-`, standard input.
   pub(crate) fn is_stdin(&self) -> bool {
-    self.input == Path::new("-")
+    self.input.as_os_str() == OsStr::new("-")
   }
 
   /// Reads the input and sets up the sandbox its document reads through.
   pub(crate) fn read(&self) -> Result<Input, Box<dyn Error>> {
+    if let Some(raw) = self.input.to_str().filter(|s| is_http_url(s)) {
+      let url = Url::parse(raw).map_err(|error| format!("{raw}: {error}"))?;
+      let mut sandbox = Sandbox::new_remote(&url);
+      let loaded = sandbox.read_with_charset(&url)?;
+      let html = decode_http_html(
+        loaded.bytes,
+        loaded.charset.as_deref(),
+        loaded.final_url.as_str(),
+      )?;
+
+      return Ok(Input {
+        html,
+        location: loaded.final_url,
+        sandbox,
+        svg_width: None,
+      });
+    }
+
     let (html, location, default_root, is_svg) = if self.is_stdin() {
       let mut stdin = io::stdin();
 
@@ -79,13 +103,13 @@ impl InputArgs {
         false,
       )
     } else {
-      let (html, location) = read_html_file(&self.input)?;
+      let path = Path::new(&self.input);
+      let (html, location) = read_html_file(path)?;
       let directory = location
         .to_file_path()
         .ok()
         .and_then(|path| path.parent().map(Path::to_path_buf));
-      let is_svg = self
-        .input
+      let is_svg = path
         .extension()
         .and_then(|ext| ext.to_str())
         .is_some_and(|ext| ext.eq_ignore_ascii_case("svg"));
@@ -99,7 +123,10 @@ impl InputArgs {
       html
     };
     let roots = self.options.root.clone().or(default_root).into_iter();
-    let sandbox = Sandbox::new(roots.chain(self.options.allow_read.iter().cloned()))?;
+    let sandbox = Sandbox::new_local(
+      roots.chain(self.options.allow_read.iter().cloned()),
+      self.options.allow_net,
+    )?;
 
     Ok(Input {
       html,
@@ -126,6 +153,40 @@ impl InputArgs {
 
     Ok(fonts)
   }
+}
+
+pub(crate) fn is_http_url(value: &str) -> bool {
+  value
+    .get(..7)
+    .is_some_and(|prefix| prefix.eq_ignore_ascii_case("http://"))
+    || value
+      .get(..8)
+      .is_some_and(|prefix| prefix.eq_ignore_ascii_case("https://"))
+}
+
+fn decode_http_html(
+  bytes: Vec<u8>,
+  charset: Option<&str>,
+  name: &str,
+) -> Result<String, Box<dyn Error>> {
+  if let Some((encoding, bom_len)) = Encoding::for_bom(&bytes) {
+    let (text, _) = encoding.decode_without_bom_handling(&bytes[bom_len..]);
+    return Ok(text.into_owned());
+  }
+
+  if let Some(label) = charset
+    && let Some(encoding) = Encoding::for_label(label.as_bytes())
+  {
+    let (text, _, _) = encoding.decode(&bytes);
+    return Ok(text.into_owned());
+  }
+
+  if bytes.contains(&0) {
+    return Err(format!("{name} holds binary data, not HTML text.").into());
+  }
+
+  let (text, _, _) = UTF_8.decode(&bytes);
+  Ok(text.into_owned())
 }
 
 fn svg_intrinsic_width(svg: &str) -> Option<u32> {
