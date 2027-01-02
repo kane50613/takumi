@@ -11,12 +11,14 @@ mod origin;
 mod stamp;
 mod variables;
 
-pub(crate) use animation::{ElementAnimations, KeyframesRules, find_keyframes};
-pub use animation::{KeyframeRule, KeyframesRule};
+pub use animation::{AnimationSpan, KeyframeRule, KeyframesRule};
+pub(crate) use animation::{
+  ElementAnimations, KeyframesRules, find_keyframes, resolved_animation_spans,
+};
 pub(crate) use apply::*;
 pub use custom_properties::CustomProperties;
 pub(crate) use custom_properties::CustomPropertyValue;
-pub(crate) use custom_properties::Registrations;
+pub(crate) use custom_properties::{RegistrationSet, Registrations};
 pub(crate) use matched_style_cache::{MatchedStyle, MatchedStyleCache, MatchedStyleKey};
 pub(crate) use origin::*;
 pub use stamp::Stamped;

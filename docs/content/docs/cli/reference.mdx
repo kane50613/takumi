@@ -5,12 +5,12 @@ description: Every takumi command, flag, exit code, and limit.
 
 ## Commands
 
-| Command                      | What it does                                 |
-| ---------------------------- | -------------------------------------------- |
-| `takumi <input> -o <output>` | Renders PNG, JPEG, WebP, SVG, or PDF.        |
-| `takumi paint <input>`       | Writes what a render draws, as text or JSON. |
-| `takumi upgrade`             | Reinstalls a `cargo install` copy.           |
-| `takumi completions <shell>` | Writes a shell completion script.            |
+| Command                      | What it does                                                     |
+| ---------------------------- | ---------------------------------------------------------------- |
+| `takumi <input> -o <output>` | Renders PNG, JPEG, WebP, SVG, GIF, APNG, MP4, WebM, MOV, or PDF. |
+| `takumi paint <input>`       | Writes what a render draws, as text or JSON.                     |
+| `takumi upgrade`             | Reinstalls a `cargo install` copy.                               |
+| `takumi completions <shell>` | Writes a shell completion script.                                |
 
 Command names can't be shortened.
 
@@ -43,17 +43,30 @@ needs none.
 
 ## Image flags
 
-| Flag                      | Default                      | Effect                                         |
-| ------------------------- | ---------------------------- | ---------------------------------------------- |
-| `--width <px>`            | `1200`                       | Width in CSS pixels.                           |
-| `--height <px>`           | Content height               | Height in CSS pixels.                          |
-| `--dpr <ratio>`           | `1`                          | Device pixel ratio, above 0. Not for SVG.      |
-| `--color-scheme <scheme>` | `light`                      | `light` or `dark`.                             |
-| `--selector <selector>`   |                              | Crops to the first matching element. Not SVG.  |
-| `--format <format>`       | Output's extension           | `png`, `jpeg`, `jpg`, `webp`, `svg`, or `pdf`. |
-| `--quality <0-100>`       | JPEG `75`, lossless for WebP | Makes WebP lossy. PNG and SVG ignore it.       |
+| Flag                      | Default                      | Effect                                                                              |
+| ------------------------- | ---------------------------- | ----------------------------------------------------------------------------------- |
+| `--width <px>`            | `1200`                       | Width in CSS pixels.                                                                |
+| `--height <px>`           | Content height               | Height in CSS pixels.                                                               |
+| `--dpr <ratio>`           | `1`                          | Device pixel ratio, above 0. Not for SVG.                                           |
+| `--color-scheme <scheme>` | `light`                      | `light` or `dark`.                                                                  |
+| `--selector <selector>`   |                              | Crops to the first matching element. Not SVG.                                       |
+| `--format <format>`       | Output's extension           | `png`, `jpeg`, `jpg`, `webp`, `svg`, `gif`, `apng`, `mp4`, `webm`, `mov`, or `pdf`. |
+| `--quality <0-100>`       | JPEG `75`, lossless for WebP | Makes WebP lossy. PNG and SVG ignore it.                                            |
+| `--at <time>`             | End of finite animations     | CSS time (`500ms`, `1.5s`) for a still image or PDF.                                |
 
 PNG, JPEG, and WebP images hold at most 64 megapixels. `--format` is required with `-o -`.
+
+## Animation and video flags
+
+| Flag                | Default | Effect                                                                    |
+| ------------------- | ------- | ------------------------------------------------------------------------- |
+| `--fps <n>`         | `30`    | Frames per second (1–240; capped at 50 for GIF and 90 for APNG and WebP). |
+| `--duration <time>` | Auto    | Positive CSS duration (`3s`, `500ms`). Cannot be combined with `--to`.    |
+| `--from <time>`     | `0s`    | Timeline start offset.                                                    |
+| `--to <time>`       | Auto    | Timeline end offset.                                                      |
+| `--sheet [count]`   | `9`     | Labeled contact sheet of `2`–`64` frames written to PNG, JPEG, or WebP.   |
+
+`.gif` and `.apng` always animate. `.webp` stays still unless `--fps`, `--duration`, `--from`, or `--to` is passed. `.mp4`, `.webm`, and `.mov` require `ffmpeg` on `PATH` and cannot be written to stdout.
 
 ## PDF flags
 

@@ -707,8 +707,6 @@ css/css-break/zero-height-page-break-001-print.html
 !css/css-color/lch-010.html
 !css/css-color/oklch-009.html
 !css/css-color/oklch-010.html
-!css/css-color/system-color-hightlights-vs-getSelection-001.html
-!css/css-color/system-color-hightlights-vs-getSelection-002.html
 !css/css-color/t425-hsla-basic-a.xht
 !css/css-color/tagged-images-001.html
 !css/css-color/tagged-images-003.html

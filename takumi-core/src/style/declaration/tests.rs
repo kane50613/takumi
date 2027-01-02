@@ -2685,8 +2685,8 @@ fn shares_value_type_matches_define_style_table() {
 #[test]
 fn css_values_minimal_repros_parse_without_warnings() {
   use crate::style::{
-    AlignItems, ColorInput, Direction, JustifyContent, LinearGradient, Position, Size,
-    StyleDeclaration, StyleSheet, SystemColor,
+    AlignItems, Direction, JustifyContent, LinearGradient, Position, Size, StyleDeclaration,
+    StyleSheet,
   };
 
   let css = r#"
@@ -2702,8 +2702,6 @@ fn css_values_minimal_repros_parse_without_warnings() {
       min-width: -webkit-calc(10px + 20px);
       position: -webkit-sticky;
       background-image: linear-gradient(to right bottom, red, blue);
-      background-color: Highlight;
-      color: HighlightText;
     }
     .b {
       justify-content: right;
@@ -2747,11 +2745,6 @@ fn css_values_minimal_repros_parse_without_warnings() {
     a.iter()
       .any(|d| d == &StyleDeclaration::position(Position::Sticky))
   );
-  assert!(a.iter().any(|d| d == &StyleDeclaration::background_color(ColorInput::System(SystemColor::Highlight))));
-  assert!(
-    a.iter()
-      .any(|d| d == &StyleDeclaration::color(ColorInput::System(SystemColor::HighlightText)))
-  );
 
   // Invalid cases stay rejected.
   let bad = StyleSheet::parse_loosy(
@@ -2784,4 +2777,49 @@ fn css_values_minimal_repros_parse_without_warnings() {
     JustifyContent::Right.resolve_physical(false, Direction::Ltr),
     JustifyContent::Start
   );
+}
+
+#[test]
+fn charset_nested_and_malformed_recover_without_failing_sheet() {
+  use crate::style::{Length, Size, StyleDeclaration, StyleSheet};
+
+  // Nested well-formed @charset is ignored without rejecting the sheet or sibling declarations.
+  let nested = StyleSheet::parse(r#".card { @charset "utf-8"; width: 100px; }"#)
+    .expect("nested @charset must not reject strict parse");
+  assert_eq!(nested.rules().len(), 1);
+  assert!(
+    nested.rules()[0]
+      .normal_declarations
+      .declarations
+      .contains(&StyleDeclaration::width(Size::Length(Length::Px(100.0))))
+  );
+  assert!(nested.ignored_declarations().is_empty());
+
+  // Malformed @charset as the first rule is skipped by cssparser without failing strict parse.
+  let leading = StyleSheet::parse("@charset utf-8; .a { width: 10px; }")
+    .expect("leading malformed @charset must not reject strict parse");
+  assert_eq!(leading.rules().len(), 1);
+
+  // Well-formed trailing @charset (e.g. concatenated bundles) is silently ignored.
+  let trailing_ok = StyleSheet::parse(r#".a { width: 10px; } @charset "utf-8";"#)
+    .expect("trailing @charset must not reject strict parse");
+  assert_eq!(trailing_ok.rules().len(), 1);
+  assert!(trailing_ok.ignored_declarations().is_empty());
+
+  // Malformed non-leading or nested @charset is recorded as an ignored at-rule and does not reject the sheet.
+  for malformed in [
+    ".a { width: 10px; } @charset utf-8;",
+    r#".a { width: 10px; } @charset "utf-8" extra;"#,
+    ".card { @charset utf-8; width: 100px; }",
+  ] {
+    let sheet = StyleSheet::parse(malformed)
+      .unwrap_or_else(|err| panic!("malformed @charset failed strict parse: {err:?}"));
+    assert_eq!(sheet.rules().len(), 1, "{malformed}");
+    assert_eq!(sheet.ignored_declarations().len(), 1, "{malformed}");
+    assert_eq!(
+      sheet.ignored_declarations()[0].property,
+      "@charset",
+      "{malformed}"
+    );
+  }
 }

@@ -1,10 +1,10 @@
-//! Image rendering: PNG, JPEG, WebP, or SVG of the document.
+//! Image, animated image, video, and contact sheet rendering.
 
 use std::error::Error;
 
 use clap::ValueEnum;
 use takumi::{
-  prelude::{ColorScheme, Error as RenderError, OutputFormat, Quality, Viewport},
+  prelude::{Bitmap, ColorScheme, Error as RenderError, OutputFormat, Quality, Viewport},
   unstable::{
     raster::{render, uncovered_characters},
     svg::render as render_svg,
@@ -14,6 +14,10 @@ use takumi::{
 use takumi_core::{paint_tree::paint_tree, resources::image::MAX_RASTER_PIXELS};
 
 use crate::{
+  animation::{
+    AnimationOptions, AnimationOutput, BuiltinAnimationFormat, ffmpeg::VideoFormat,
+    render_animation_output, render_sheet_bitmap, timeline::settled_time_ms,
+  },
   input::svg_attr,
   product::{Files, Loaded, Media, Rendered},
   selector::ElementSelector,
@@ -22,6 +26,7 @@ use crate::{
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Format {
   Image(ImageFormat),
+  Animated(AnimationOutput),
   Pdf,
 }
 
@@ -34,9 +39,18 @@ impl Format {
       "jpeg" | "jpg" => Ok(Self::Image(ImageFormat::Jpeg)),
       "webp" => Ok(Self::Image(ImageFormat::Webp)),
       "svg" => Ok(Self::Image(ImageFormat::Svg)),
+      "gif" => Ok(Self::Animated(AnimationOutput::Builtin(
+        BuiltinAnimationFormat::Gif,
+      ))),
+      "apng" => Ok(Self::Animated(AnimationOutput::Builtin(
+        BuiltinAnimationFormat::Apng,
+      ))),
+      "mp4" => Ok(Self::Animated(AnimationOutput::Video(VideoFormat::Mp4))),
+      "webm" => Ok(Self::Animated(AnimationOutput::Video(VideoFormat::Webm))),
+      "mov" => Ok(Self::Animated(AnimationOutput::Video(VideoFormat::Mov))),
       "pdf" => Ok(Self::Pdf),
       _ => Err(format!(
-        "`{value}` is not a format takumi writes. Use png, jpg, webp, svg, or pdf."
+        "`{value}` is not a format takumi writes. Use png, jpg, webp, svg, gif, apng, mp4, webm, mov, or pdf."
       )),
     }
   }
@@ -114,6 +128,7 @@ pub(crate) fn render_image(
   viewport_args: &ViewportArgs,
   quality: Option<u8>,
   selector: Option<ElementSelector>,
+  at_ms: Option<u64>,
   format: ImageFormat,
   deny_warnings: bool,
 ) -> Result<(), Box<dyn Error>> {
@@ -129,9 +144,82 @@ pub(crate) fn render_image(
       let Media::Screen(viewport) = media else {
         unreachable!()
       };
-      draw_image(loaded, *viewport, quality, selector.as_ref(), format)
+      draw_image(loaded, *viewport, quality, selector.as_ref(), at_ms, format)
     },
   )
+}
+
+pub(crate) fn render_animation(
+  files: Files,
+  viewport_args: &ViewportArgs,
+  options: AnimationOptions,
+  format: AnimationOutput,
+  deny_warnings: bool,
+) -> Result<(), Box<dyn Error>> {
+  files.run_streaming(
+    |input| {
+      let width = viewport_args.width.or(input.svg_width).unwrap_or(1200);
+      Media::Screen(viewport_args.viewport_with_width(width))
+    },
+    deny_warnings,
+    |loaded, media, output| {
+      let Media::Screen(viewport) = media else {
+        unreachable!()
+      };
+      render_animation_output(loaded, *viewport, format, options, output, deny_warnings)
+    },
+  )
+}
+
+pub(crate) fn render_sheet(
+  files: Files,
+  viewport_args: &ViewportArgs,
+  options: AnimationOptions,
+  count: u32,
+  format: ImageFormat,
+  deny_warnings: bool,
+) -> Result<(), Box<dyn Error>> {
+  files.run(
+    |input| {
+      let width = viewport_args.width.or(input.svg_width).unwrap_or(1200);
+      Media::Screen(viewport_args.viewport_with_width(width))
+    },
+    deny_warnings,
+    false,
+    false,
+    |loaded, media| {
+      let Media::Screen(viewport) = media else {
+        unreachable!()
+      };
+      let bitmap = render_sheet_bitmap(loaded, *viewport, options, count)?;
+      let detail = Some(format!(
+        "{}x{}, {count} frames",
+        bitmap.width(),
+        bitmap.height()
+      ));
+      let bytes = encode_raster_bitmap(&bitmap, format, options.quality)?;
+      Ok(Rendered { bytes, detail })
+    },
+  )
+}
+
+fn encode_raster_bitmap(
+  bitmap: &Bitmap,
+  format: ImageFormat,
+  quality: Option<u8>,
+) -> Result<Vec<u8>, Box<dyn Error>> {
+  let output_format = match (format, quality.map(Quality::new)) {
+    (ImageFormat::Png, _) => OutputFormat::Png,
+    (ImageFormat::Jpeg, quality) => OutputFormat::Jpeg {
+      quality: quality.unwrap_or_default(),
+    },
+    (ImageFormat::Webp, Some(quality)) => OutputFormat::WebP { quality },
+    (ImageFormat::Webp, None) => OutputFormat::WebPLossless,
+    (ImageFormat::Svg, _) => unreachable!("SVG is handled before raster encoding"),
+  };
+  let mut bytes = Vec::new();
+  write_image(bitmap, &mut bytes, output_format)?;
+  Ok(bytes)
 }
 
 fn draw_image(
@@ -144,14 +232,18 @@ fn draw_image(
   viewport: Viewport,
   quality: Option<u8>,
   selector: Option<&ElementSelector>,
+  at_ms: Option<u64>,
   format: ImageFormat,
 ) -> Result<Rendered, Box<dyn Error>> {
   let fonts = &fonts;
-  let uncovered = crate::logger::report(
-    document.render_options(viewport, fonts, images.clone()),
-    uncovered_characters,
-  )
-  .unwrap_or_default();
+  let time_ms = match at_ms {
+    Some(ms) => ms,
+    None => settled_time_ms(&document, viewport, fonts, &images),
+  };
+  let mut uncovered_options = document.render_options(viewport, fonts, images.clone());
+  uncovered_options.time_ms = time_ms;
+  let uncovered =
+    crate::logger::report(uncovered_options, uncovered_characters).unwrap_or_default();
 
   if !uncovered.is_empty() {
     let named = uncovered
@@ -164,59 +256,50 @@ fn draw_image(
       "no font draws {named}, so each shows as an empty box. Pass a font that does with `--font`, or check the `font-family` of that text."
     );
   }
-  let format = match (format, quality.map(Quality::new)) {
-    (ImageFormat::Svg, _) => {
-      let svg =
-        crate::logger::report(document.render_options(viewport, fonts, images), render_svg)?;
-      let detail = svg_dimensions(&svg);
+  if format == ImageFormat::Svg {
+    let mut options = document.render_options(viewport, fonts, images);
+    options.time_ms = time_ms;
+    let svg = crate::logger::report(options, render_svg)?;
+    let detail = svg_dimensions(&svg);
 
-      return Ok(Rendered {
-        bytes: svg.into_bytes(),
-        detail,
-      });
-    }
-    (ImageFormat::Png, _) => OutputFormat::Png,
-    (ImageFormat::Jpeg, quality) => OutputFormat::Jpeg {
-      quality: quality.unwrap_or_default(),
-    },
-    (ImageFormat::Webp, Some(quality)) => OutputFormat::WebP { quality },
-    (ImageFormat::Webp, None) => OutputFormat::WebPLossless,
-  };
+    return Ok(Rendered {
+      bytes: svg.into_bytes(),
+      detail,
+    });
+  }
   let region = selector
     .map(|selector| -> Result<_, Box<dyn Error>> {
-      let tree = crate::logger::report(
-        document.render_options(viewport, fonts, images.clone()),
-        paint_tree,
-      )?;
+      let mut options = document.render_options(viewport, fonts, images.clone());
+      options.time_ms = time_ms;
+      let tree = crate::logger::report(options, paint_tree)?;
 
       Ok((selector, tree.document))
     })
     .transpose()?;
-  let bitmap = crate::logger::report(document.render_options(viewport, fonts, images), render)
-    .map_err(|error| -> Box<dyn Error> {
-      match error {
-        RenderError::InvalidViewport if viewport.size.height.is_none() => {
-          let device_width = viewport.size.width.unwrap_or(1).max(1);
-          let dpr = viewport.device_pixel_ratio;
-          let width = (device_width as f32 / dpr).round();
-          let max_height = ((MAX_RASTER_PIXELS / u64::from(device_width)) as f32 / dpr).floor();
+  let mut render_options = document.render_options(viewport, fonts, images);
+  render_options.time_ms = time_ms;
+  let bitmap = crate::logger::report(render_options, render).map_err(|error| -> Box<dyn Error> {
+    match error {
+      RenderError::InvalidViewport if viewport.size.height.is_none() => {
+        let device_width = viewport.size.width.unwrap_or(1).max(1);
+        let dpr = viewport.device_pixel_ratio;
+        let width = (device_width as f32 / dpr).round();
+        let max_height = ((MAX_RASTER_PIXELS / u64::from(device_width)) as f32 / dpr).floor();
 
-          format!(
-            "the image would be 0px tall or over 64 megapixels at the content's height, which at {width}px wide and `--dpr {dpr}` allows at most {max_height}px. Pass `--height`."
-          )
-          .into()
-        }
-        error => error.into(),
+        format!(
+          "the image would be 0px tall or over 64 megapixels at the content's height, which at {width}px wide and `--dpr {dpr}` allows at most {max_height}px. Pass `--height`."
+        )
+        .into()
       }
-    })?;
+      error => error.into(),
+    }
+  })?;
   let bitmap = match region {
     Some((selector, tree)) => selector.crop(&tree, &bitmap)?,
     None => bitmap,
   };
   let detail = Some(format!("{}x{}", bitmap.width(), bitmap.height()));
-  let mut bytes = Vec::new();
-
-  write_image(&bitmap, &mut bytes, format)?;
+  let bytes = encode_raster_bitmap(&bitmap, format, quality)?;
 
   Ok(Rendered { bytes, detail })
 }

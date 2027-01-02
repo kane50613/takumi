@@ -1,12 +1,16 @@
 //! The flags every product shares: the input and what it may read, and where the output goes.
 
+#[cfg(unix)]
+use std::os::unix::fs::OpenOptionsExt;
 use std::{
   env,
   error::Error,
   ffi::{OsStr, OsString},
-  fs,
+  fs::{self, File, OpenOptions},
   io::{self, IsTerminal, Read, Write},
   path::{Path, PathBuf},
+  process,
+  sync::atomic::{AtomicU64, Ordering},
 };
 
 use clap::ValueHint;
@@ -17,7 +21,7 @@ use url::Url;
 use crate::sandbox::{Sandbox, absolute_path, directory_url};
 
 /// The font text falls back to when the document loads none of its own.
-const DEFAULT_FONT: &[u8] = include_bytes!("../assets/Geist[wght].woff2");
+pub(crate) const DEFAULT_FONT: &[u8] = include_bytes!("../assets/Geist[wght].woff2");
 
 #[derive(clap::Args)]
 pub(crate) struct InputOptions {
@@ -434,6 +438,139 @@ fn utf8_html(bytes: Vec<u8>, name: &str) -> Result<String, Box<dyn Error>> {
   })
 }
 
+static TEMP_OUTPUT_SEQ: AtomicU64 = AtomicU64::new(0);
+
+fn format_output_parent_error(output: &Path, error: io::Error) -> String {
+  match output
+    .parent()
+    .filter(|parent| !parent.as_os_str().is_empty() && !parent.is_dir())
+  {
+    Some(parent) if parent.exists() => {
+      format!(
+        "{}: {} is not a directory.",
+        output.display(),
+        parent.display()
+      )
+    }
+    Some(parent) => format!(
+      "{}: the directory {} does not exist. Create it before writing there.",
+      output.display(),
+      parent.display()
+    ),
+    None => format!("{}: {error}", output.display()),
+  }
+}
+
+/// Stages writes in a `create_new` temp file (beside new outputs for atomic rename, or `0600` in
+/// `env::temp_dir()` for existing paths so links, permissions, ownership, and FIFOs stay intact).
+pub(crate) struct StagedOutput {
+  target: PathBuf,
+  temp_path: PathBuf,
+  file: Option<File>,
+  in_place: bool,
+  committed: bool,
+}
+
+impl StagedOutput {
+  /// Creates a uniquely named temporary file for `output` using `create_new`.
+  pub(crate) fn create(output: &Path) -> Result<Self, Box<dyn Error>> {
+    let in_place = fs::symlink_metadata(output).is_ok();
+    let dir = if in_place {
+      env::temp_dir()
+    } else {
+      output
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."))
+        .to_path_buf()
+    };
+    let pid = process::id();
+
+    for _ in 0..64 {
+      let seq = TEMP_OUTPUT_SEQ.fetch_add(1, Ordering::Relaxed);
+      let temp_path = dir.join(format!(".takumi-tmp-{pid}-{seq}"));
+      let mut options = OpenOptions::new();
+      options.write(true).create_new(true);
+      #[cfg(unix)]
+      if in_place {
+        options.mode(0o600);
+      }
+
+      match options.open(&temp_path) {
+        Ok(file) => {
+          return Ok(Self {
+            target: output.to_path_buf(),
+            temp_path,
+            file: Some(file),
+            in_place,
+            committed: false,
+          });
+        }
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+        Err(error) if in_place => return Err(format!("{}: {error}", temp_path.display()).into()),
+        Err(error) => return Err(format_output_parent_error(output, error).into()),
+      }
+    }
+
+    Err(
+      format!(
+        "{}: could not allocate a unique temporary file.",
+        output.display()
+      )
+      .into(),
+    )
+  }
+
+  /// Takes the open file handle for writing directly from Rust.
+  pub(crate) fn take_file(&mut self) -> Result<File, Box<dyn Error>> {
+    self
+      .file
+      .take()
+      .ok_or_else(|| "staged output file handle was already taken".into())
+  }
+
+  /// Closes the open file handle and returns the staged path so an external tool (such as
+  /// `ffmpeg`) can write into it while [`StagedOutput`] still owns cleanup.
+  pub(crate) fn release_for_external_writer(&mut self) -> &Path {
+    self.file = None;
+    &self.temp_path
+  }
+
+  /// Publishes the staged bytes to the destination and cleans up the temporary file.
+  pub(crate) fn commit(mut self) -> Result<(), Box<dyn Error>> {
+    self.file = None;
+    if self.in_place {
+      let mut src = File::open(&self.temp_path)
+        .map_err(|error| format!("{}: {error}", self.temp_path.display()))?;
+      let mut dst = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(&self.target)
+        .map_err(|error| format!("{}: {error}", self.target.display()))?;
+      io::copy(&mut src, &mut dst)
+        .and_then(|_| dst.flush())
+        .map_err(|error| format!("{}: {error}", self.target.display()))?;
+      drop(src);
+      let _ = fs::remove_file(&self.temp_path);
+    } else {
+      fs::rename(&self.temp_path, &self.target)
+        .map_err(|error| format!("{}: {error}", self.target.display()))?;
+    }
+    self.committed = true;
+    Ok(())
+  }
+}
+
+impl Drop for StagedOutput {
+  fn drop(&mut self) {
+    if !self.committed {
+      self.file = None;
+      let _ = fs::remove_file(&self.temp_path);
+    }
+  }
+}
+
 /// Where the rendered file goes, or a list of what it would load instead.
 #[derive(clap::Args)]
 pub(crate) struct OutputArgs {
@@ -495,27 +632,14 @@ impl OutputArgs {
     log::info!(target: "takumi::output", "writing {}", output.display());
 
     if output != Path::new("-") {
-      return fs::write(output, bytes).map_err(|error| {
-        match output
-          .parent()
-          .filter(|parent| !parent.as_os_str().is_empty() && !parent.is_dir())
-        {
-          Some(parent) if parent.exists() => {
-            format!(
-              "{}: {} is not a directory.",
-              output.display(),
-              parent.display()
-            )
-          }
-          Some(parent) => format!(
-            "{}: the directory {} does not exist. Create it before writing there.",
-            output.display(),
-            parent.display()
-          ),
-          None => format!("{}: {error}", output.display()),
-        }
-        .into()
-      });
+      let mut staged = StagedOutput::create(output)?;
+      let mut file = staged.take_file()?;
+      file
+        .write_all(bytes)
+        .and_then(|()| file.flush())
+        .map_err(|error| format!("{}: {error}", output.display()))?;
+      drop(file);
+      return staged.commit();
     }
 
     let mut stdout = io::stdout().lock();
@@ -531,7 +655,9 @@ impl OutputArgs {
 
 #[cfg(test)]
 mod tests {
-  use super::prepare_svg_document;
+  use std::{fs, io::Write};
+
+  use super::{StagedOutput, prepare_svg_document};
 
   #[test]
   fn a_quoted_bracket_does_not_end_the_svg_tag() {
@@ -543,5 +669,249 @@ mod tests {
       html.contains(r#"aria-label="a > b" fill="red" viewBox="0 0 120 80"></svg>"#),
       "{html}"
     );
+  }
+
+  #[test]
+  fn staged_output_is_unique_cleans_up_on_drop_and_preserves_siblings() {
+    let dir = std::env::temp_dir().join(format!("takumi-staged-test-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+
+    let target = dir.join("promo.mp4");
+    let sibling = dir.join("promo.partial.mp4");
+    fs::write(&target, b"original").unwrap();
+    fs::write(&sibling, b"user-sibling").unwrap();
+
+    let first = StagedOutput::create(&target).unwrap();
+    let mut second = StagedOutput::create(&target).unwrap();
+    let first_tmp = first.temp_path.clone();
+    let second_tmp = second.temp_path.clone();
+
+    assert_ne!(first_tmp, second_tmp);
+    assert_ne!(first_tmp, sibling);
+    assert_ne!(second_tmp, sibling);
+    assert!(first_tmp.exists());
+
+    drop(first);
+    assert!(!first_tmp.exists());
+    assert_eq!(fs::read(&target).unwrap(), b"original");
+    assert_eq!(fs::read(&sibling).unwrap(), b"user-sibling");
+
+    let mut file = second.take_file().unwrap();
+    file.write_all(b"replacement").unwrap();
+    drop(file);
+    second.commit().unwrap();
+
+    assert!(!second_tmp.exists());
+    assert_eq!(fs::read(&target).unwrap(), b"replacement");
+    assert_eq!(fs::read(&sibling).unwrap(), b"user-sibling");
+
+    let _ = fs::remove_dir_all(&dir);
+  }
+
+  #[test]
+  fn staged_output_handles_long_destination_basename() {
+    let dir = std::env::temp_dir().join(format!("takumi-staged-long-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+
+    let long_name = format!("{}.png", "a".repeat(236));
+    let target = dir.join(&long_name);
+    let mut staged = StagedOutput::create(&target).unwrap();
+    let temp_name = staged.temp_path.file_name().unwrap().to_str().unwrap();
+    assert!(temp_name.len() < 40, "temp name too long: {temp_name}");
+    assert!(!temp_name.contains(&long_name));
+
+    let mut file = staged.take_file().unwrap();
+    file.write_all(b"long-ok").unwrap();
+    drop(file);
+    staged.commit().unwrap();
+
+    assert_eq!(fs::read(&target).unwrap(), b"long-ok");
+    let _ = fs::remove_dir_all(&dir);
+  }
+
+  #[cfg(unix)]
+  #[test]
+  fn staged_output_preserves_symlinks_to_existing_and_missing_files() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+
+    let dir = std::env::temp_dir().join(format!("takumi-staged-link-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("b")).unwrap();
+
+    // 1. Symlink to an existing file: link stays a symlink, target keeps inode and mode.
+    let existing_target = dir.join("b").join("existing.pdf");
+    fs::write(&existing_target, b"old-existing").unwrap();
+    fs::set_permissions(&existing_target, fs::Permissions::from_mode(0o640)).unwrap();
+    let old_ino = fs::metadata(&existing_target).unwrap().ino();
+    let link_existing = dir.join("existing-link.pdf");
+    symlink(std::path::Path::new("b/existing.pdf"), &link_existing).unwrap();
+
+    let mut staged = StagedOutput::create(&link_existing).unwrap();
+    let temp_path = staged.temp_path.clone();
+    let mut file = staged.take_file().unwrap();
+    file.write_all(b"new-existing").unwrap();
+    drop(file);
+    staged.commit().unwrap();
+    assert!(!temp_path.exists());
+    assert!(
+      fs::symlink_metadata(&link_existing)
+        .unwrap()
+        .file_type()
+        .is_symlink()
+    );
+    assert_eq!(fs::read(&existing_target).unwrap(), b"new-existing");
+    let target_meta = fs::metadata(&existing_target).unwrap();
+    assert_eq!(target_meta.ino(), old_ino);
+    assert_eq!(target_meta.permissions().mode() & 0o777, 0o640);
+
+    // 2. Symlink to a missing (dangling) file: link stays a symlink and target is created.
+    let dangling = dir.join("missing-link.pdf");
+    let dangling_target = dir.join("b").join("actual.pdf");
+    symlink(std::path::Path::new("b/actual.pdf"), &dangling).unwrap();
+    let mut staged = StagedOutput::create(&dangling).unwrap();
+    let temp_path = staged.temp_path.clone();
+    let mut file = staged.take_file().unwrap();
+    file.write_all(b"dangling-data").unwrap();
+    drop(file);
+    staged.commit().unwrap();
+    assert!(!temp_path.exists());
+    assert!(
+      fs::symlink_metadata(&dangling)
+        .unwrap()
+        .file_type()
+        .is_symlink()
+    );
+    assert_eq!(fs::read(&dangling_target).unwrap(), b"dangling-data");
+
+    // 3. Existing writable file inside a read-only parent directory succeeds because staging
+    // happens in temp_dir() rather than beside the target.
+    let ro_dir = dir.join("readonly");
+    fs::create_dir_all(&ro_dir).unwrap();
+    let ro_file = ro_dir.join("out.png");
+    fs::write(&ro_file, b"old-ro").unwrap();
+    fs::set_permissions(&ro_dir, fs::Permissions::from_mode(0o555)).unwrap();
+    let mut staged = StagedOutput::create(&ro_file).unwrap();
+    let mut file = staged.take_file().unwrap();
+    file.write_all(b"new-ro").unwrap();
+    drop(file);
+    staged.commit().unwrap();
+    assert_eq!(fs::read(&ro_file).unwrap(), b"new-ro");
+    fs::set_permissions(&ro_dir, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let _ = fs::remove_dir_all(&dir);
+  }
+
+  #[cfg(unix)]
+  #[test]
+  fn staged_output_writes_into_fifo_without_replacing_it() {
+    use std::{io::Read, os::unix::fs::FileTypeExt, process::Command, thread};
+
+    let dir = std::env::temp_dir().join(format!("takumi-staged-fifo-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+
+    let fifo = dir.join("out.fifo");
+    let status = Command::new("mkfifo").arg(&fifo).status().unwrap();
+    assert!(status.success(), "mkfifo failed");
+
+    let mut staged = StagedOutput::create(&fifo).unwrap();
+    let temp_path = staged.temp_path.clone();
+    let mut file = staged.take_file().unwrap();
+    file.write_all(b"fifo-payload").unwrap();
+    drop(file);
+
+    let fifo_for_reader = fifo.clone();
+    let reader = thread::spawn(move || {
+      let mut bytes = Vec::new();
+      fs::File::open(&fifo_for_reader)
+        .unwrap()
+        .read_to_end(&mut bytes)
+        .unwrap();
+      bytes
+    });
+
+    staged.commit().unwrap();
+    assert_eq!(reader.join().unwrap(), b"fifo-payload");
+    assert!(!temp_path.exists());
+    assert!(fs::symlink_metadata(&fifo).unwrap().file_type().is_fifo());
+
+    let _ = fs::remove_dir_all(&dir);
+  }
+
+  #[cfg(unix)]
+  #[test]
+  fn staged_output_preserves_existing_file_mode_on_failure_and_commit_and_uses_umask_for_new() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+    let dir = std::env::temp_dir().join(format!("takumi-staged-mode-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+
+    // Existing 0640 file: staged temp is 0600 in temp_dir; failed render (drop) leaves mode and
+    // content intact; commit keeps mode and inode.
+    let secret = dir.join("secret.pdf");
+    fs::write(&secret, b"old-secret").unwrap();
+    fs::set_permissions(&secret, fs::Permissions::from_mode(0o640)).unwrap();
+    let old_ino = fs::metadata(&secret).unwrap().ino();
+
+    let mut failed = StagedOutput::create(&secret).unwrap();
+    let failed_tmp = failed.temp_path.clone();
+    let temp_mode = fs::metadata(&failed_tmp).unwrap().permissions().mode() & 0o777;
+    assert_eq!(temp_mode, 0o600);
+    let mut file = failed.take_file().unwrap();
+    file.write_all(b"partial-secret").unwrap();
+    drop(file);
+    drop(failed);
+    assert!(!failed_tmp.exists());
+    assert_eq!(fs::read(&secret).unwrap(), b"old-secret");
+    assert_eq!(
+      fs::metadata(&secret).unwrap().permissions().mode() & 0o777,
+      0o640
+    );
+
+    let mut staged = StagedOutput::create(&secret).unwrap();
+    let committed_tmp = staged.temp_path.clone();
+    let mut file = staged.take_file().unwrap();
+    file.write_all(b"new-secret").unwrap();
+    drop(file);
+    staged.commit().unwrap();
+    assert!(!committed_tmp.exists());
+    assert_eq!(fs::read(&secret).unwrap(), b"new-secret");
+    let final_meta = fs::metadata(&secret).unwrap();
+    assert_eq!(final_meta.ino(), old_ino);
+    assert_eq!(final_meta.permissions().mode() & 0o777, 0o640);
+
+    // Existing group-writable 0660 file keeps 0660 even under a stricter umask like 0022.
+    let shared = dir.join("shared.pdf");
+    fs::write(&shared, b"old-shared").unwrap();
+    fs::set_permissions(&shared, fs::Permissions::from_mode(0o660)).unwrap();
+    let mut staged = StagedOutput::create(&shared).unwrap();
+    let mut file = staged.take_file().unwrap();
+    file.write_all(b"new-shared").unwrap();
+    drop(file);
+    staged.commit().unwrap();
+    assert_eq!(
+      fs::metadata(&shared).unwrap().permissions().mode() & 0o777,
+      0o660
+    );
+
+    // Brand-new file stages beside target and matches the process umask default.
+    let baseline = dir.join("baseline.pdf");
+    fs::File::create(&baseline).unwrap();
+    let expected_default_mode = fs::metadata(&baseline).unwrap().permissions().mode() & 0o777;
+
+    let fresh = dir.join("fresh.pdf");
+    let mut staged = StagedOutput::create(&fresh).unwrap();
+    assert_eq!(staged.temp_path.parent(), Some(dir.as_path()));
+    let mut file = staged.take_file().unwrap();
+    file.write_all(b"fresh-data").unwrap();
+    drop(file);
+    staged.commit().unwrap();
+    let fresh_mode = fs::metadata(&fresh).unwrap().permissions().mode() & 0o777;
+    assert_eq!(fresh_mode, expected_default_mode);
+
+    let _ = fs::remove_dir_all(&dir);
   }
 }

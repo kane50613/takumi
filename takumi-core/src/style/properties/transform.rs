@@ -674,13 +674,7 @@ impl ToCss for Affine {
 impl_computed_fields!(to_css Transforms);
 
 fn parse_zero_z<'i>(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, ()> {
-  let is_zero = if input.mode == ParseMode::SvgAttribute {
-    input.expect_number()? == 0.0
-  } else {
-    Length::parse_fixed(input)?.is_zero()
-  };
-
-  if !is_zero {
+  if !Length::parse_fixed(input)?.is_zero() {
     return Err(CssParseError::unexpected_token());
   }
 
@@ -692,7 +686,7 @@ fn parse_2d_matrix3d<'i>(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Aff
 
   for (index, entry) in m.iter_mut().enumerate() {
     if index > 0 {
-      input.mode.skip_separator(input)?;
+      input.expect_comma()?;
     }
 
     *entry = input.expect_number()?;
@@ -752,17 +746,27 @@ impl Transform {
         Length::zero(),
         input.mode.length(input)?,
       )),
-      "translatez" => |input| {
-        parse_zero_z(input)?;
-        Ok(Self::Translate(Length::zero(), Length::zero()))
+      "translatez" => {
+        if parser.mode != ParseMode::Css {
+          return Err(unexpected_token!(&Token::Function(function)));
+        }
+        |input| {
+          parse_zero_z(input)?;
+          Ok(Self::Translate(Length::zero(), Length::zero()))
+        }
       },
-      "translate3d" => |input| {
-        let x = input.mode.length(input)?;
-        input.mode.skip_separator(input)?;
-        let y = input.mode.length(input)?;
-        input.mode.skip_separator(input)?;
-        parse_zero_z(input)?;
-        Ok(Self::Translate(x, y))
+      "translate3d" => {
+        if parser.mode != ParseMode::Css {
+          return Err(unexpected_token!(&Token::Function(function)));
+        }
+        |input| {
+          let x = input.mode.length(input)?;
+          input.expect_comma()?;
+          let y = input.mode.length(input)?;
+          input.expect_comma()?;
+          parse_zero_z(input)?;
+          Ok(Self::Translate(x, y))
+        }
       },
       "scale" => |input| {
         let PercentageNumber(x) = PercentageNumber::from_css(input)?;
@@ -781,13 +785,18 @@ impl Transform {
         DEFAULT_SCALE,
         PercentageNumber::from_css(input)?.0,
       )),
-      "scale3d" => |input| {
-        let x = PercentageNumber::from_css(input)?.0;
-        input.mode.skip_separator(input)?;
-        let y = PercentageNumber::from_css(input)?.0;
-        input.mode.skip_separator(input)?;
-        let _z = PercentageNumber::from_css(input)?.0;
-        Ok(Self::Scale(x, y))
+      "scale3d" => {
+        if parser.mode != ParseMode::Css {
+          return Err(unexpected_token!(&Token::Function(function)));
+        }
+        |input| {
+          let x = PercentageNumber::from_css(input)?.0;
+          input.expect_comma()?;
+          let y = PercentageNumber::from_css(input)?.0;
+          input.expect_comma()?;
+          let _z = PercentageNumber::from_css(input)?.0;
+          Ok(Self::Scale(x, y))
+        }
       },
       "skew" => |input| {
         let x = input.mode.angle(input)?;
@@ -826,9 +835,19 @@ impl Transform {
 
         Ok(Self::Rotate(angle))
       },
-      "rotatez" => |input| Ok(Self::Rotate(input.mode.angle(input)?)),
+      "rotatez" => {
+        if parser.mode != ParseMode::Css {
+          return Err(unexpected_token!(&Token::Function(function)));
+        }
+        |input| Ok(Self::Rotate(input.mode.angle(input)?))
+      },
       "matrix" => |input| Affine::parse(input).map(Self::Matrix),
-      "matrix3d" => |input| parse_2d_matrix3d(input).map(Self::Matrix),
+      "matrix3d" => {
+        if parser.mode != ParseMode::Css {
+          return Err(unexpected_token!(&Token::Function(function)));
+        }
+        |input| parse_2d_matrix3d(input).map(Self::Matrix)
+      },
       _ => return Err(unexpected_token!(&Token::Function(function))),
     };
 
@@ -836,7 +855,7 @@ impl Transform {
   }
 }
 
-/// The `translate` property: `none`, or an x with an optional y, which is zero when left out.
+/// The `scale` property: `none`, or an x with an optional y (which equals x when left out) and z.
 pub(crate) fn parse_scale_property<'i>(
   input: &mut ValueParser<'_, 'i>,
 ) -> ParseResult<'i, Option<SpacePair<PercentageNumber>>> {
@@ -859,6 +878,7 @@ pub(crate) fn parse_scale_property<'i>(
   Ok(Some(SpacePair::from_pair(x, y)))
 }
 
+/// The `translate` property: `none`, or an x with an optional y, which is zero when left out.
 pub(crate) fn parse_translate_property<'i>(
   input: &mut ValueParser<'_, 'i>,
 ) -> ParseResult<'i, Option<SpacePair<Length>>> {
@@ -1237,5 +1257,22 @@ mod tests {
     ] {
       assert!(Transform::from_css_str(invalid).is_err(), "{invalid}");
     }
+  }
+
+  #[test]
+  fn svg_transform_attribute_rejects_3d_function_names() {
+    for attr in [
+      "translate3d(40,0,0)",
+      "translateZ(0)",
+      "scale3d(2,0.5,1)",
+      "rotateZ(45)",
+      "matrix3d(1,0,0,0,0,1,0,0,0,0,1,0,10,20,0,1)",
+    ] {
+      assert!(
+        Transforms::from_svg_attribute(attr).is_none(),
+        "SVG attribute should reject {attr}"
+      );
+    }
+    assert!(Transforms::from_svg_attribute("translate(40, 0)").is_some());
   }
 }

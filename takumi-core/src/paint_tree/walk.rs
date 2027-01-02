@@ -92,6 +92,7 @@ pub(super) struct Walker<'s> {
   owners: Vec<Option<&'s NodePaint>>,
   paints: FxHashMap<usize, &'s NodePaint>,
   boxes: FxHashMap<usize, Option<usize>>,
+  css_clips: FxHashMap<ClipId, usize>,
   open: Vec<Option<usize>>,
   error: Option<Error>,
 }
@@ -112,6 +113,7 @@ impl<'s> Walker<'s> {
         .map(|chunk| (chunk.node.subtree.start, chunk.node))
         .collect(),
       boxes: FxHashMap::default(),
+      css_clips: FxHashMap::default(),
       open: Vec::new(),
       error: None,
     };
@@ -708,20 +710,57 @@ impl<'s> Walker<'s> {
 }
 
 impl PropertySink for Walker<'_> {
-  fn push_clip(&mut self, _id: ClipId, clip: &ClipNode) {
-    if matches!(
-      clip.kind,
-      ClipKind::PixelMovingFilter(_) | ClipKind::ClipPath(_)
-    ) {
-      return;
-    }
-    let owner = self.paints.get(&clip.owner.start).copied();
+  fn push_clip(&mut self, id: ClipId, clip: &ClipNode) {
+    match &clip.kind {
+      ClipKind::PixelMovingFilter(_) | ClipKind::ClipPath(_) => {}
+      ClipKind::Shape(_) => {
+        let owner = self.paints.get(&clip.owner.start).copied();
 
-    self.open(owner, |node| PaintStep::BeginClip { node });
+        self.open(owner, |node| PaintStep::BeginClip { node });
+      }
+      ClipKind::CssClip(shape) => {
+        let node = match self.css_clips.get(&id).copied() {
+          Some(node) => node,
+          None => {
+            let parent = self
+              .paints
+              .get(&clip.owner.start)
+              .copied()
+              .and_then(|owner| {
+                self.node(owner).unwrap_or_else(|error| {
+                  self.error.get_or_insert(error);
+                  None
+                })
+              });
+            let size = match **shape {
+              FillShape::Rect(size) => size,
+              _ => Size::ZERO,
+            };
+            let node = self.add(
+              Source::Anonymous(parent),
+              size,
+              clip.transform,
+              NodeKind::Box {
+                content_box: PaintRect::sized(Point::ZERO, Size::ZERO),
+                outline: Vec::new(),
+                effects: None,
+                overflow_clip: Some(Shape::of(shape, Affine::IDENTITY)),
+              },
+              Vec::new(),
+            );
+            self.css_clips.insert(id, node);
+            node
+          }
+        };
+
+        self.steps.push(PaintStep::BeginClip { node });
+        self.open.push(Some(node));
+      }
+    }
   }
 
   fn pop_clip(&mut self, clip: &ClipNode) {
-    if matches!(clip.kind, ClipKind::Shape(_)) {
+    if matches!(clip.kind, ClipKind::Shape(_) | ClipKind::CssClip(_)) {
       self.close(|node| PaintStep::EndClip { node });
     }
   }

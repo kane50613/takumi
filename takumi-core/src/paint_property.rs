@@ -58,7 +58,7 @@ impl ClipNode {
         FillShape::Rect(size) => size.height < 1.5 * UNBOUNDED,
         _ => true,
       },
-      ClipKind::ClipPath(_) | ClipKind::PixelMovingFilter(_) => false,
+      ClipKind::ClipPath(_) | ClipKind::CssClip(_) | ClipKind::PixelMovingFilter(_) => false,
     }
   }
 }
@@ -70,6 +70,8 @@ pub enum ClipKind {
   Shape(Arc<FillShape>),
   /// Clips the element and its descendants to its clip-path.
   ClipPath(Arc<FillShape>),
+  /// Clips the element and its descendants to its CSS 2.1 `clip: rect(...)`.
+  CssClip(Arc<FillShape>),
   /// Marks a pixel-moving filter boundary without applying a geometric clip.
   PixelMovingFilter(EffectId),
 }
@@ -78,7 +80,7 @@ impl ClipKind {
   /// The region it keeps, none for a filter boundary.
   pub fn shape(&self) -> Option<&FillShape> {
     match self {
-      Self::Shape(shape) | Self::ClipPath(shape) => Some(shape),
+      Self::Shape(shape) | Self::ClipPath(shape) | Self::CssClip(shape) => Some(shape),
       Self::PixelMovingFilter(_) => None,
     }
   }
@@ -162,7 +164,7 @@ impl NodeProperties {
       Some(trees.add_clip(ClipNode {
         parent: state.clip,
         transform: transform * Affine::translation(left, top),
-        kind: ClipKind::ClipPath(Arc::new(FillShape::Rect(Size {
+        kind: ClipKind::CssClip(Arc::new(FillShape::Rect(Size {
           width: (right - left).max(0.0),
           height: (bottom - top).max(0.0),
         }))),
@@ -429,7 +431,12 @@ impl PropertyTrees {
     let paths: Vec<ClipId> = self
       .clip_chain(current)
       .take_while(|&id| Some(id) != common)
-      .filter(|&id| matches!(self.clip(id).kind, ClipKind::ClipPath(_)))
+      .filter(|&id| {
+        matches!(
+          self.clip(id).kind,
+          ClipKind::ClipPath(_) | ClipKind::CssClip(_)
+        )
+      })
       .collect();
     let mut clip = container;
 
@@ -745,7 +752,7 @@ mod tests {
     let hidden_clip = properties(&scene, &[1]).border_box.clip.expect("clipped");
     assert_eq!(properties(&scene, &[1]).contents.clip, Some(hidden_clip));
     match &scene.properties.clip(hidden_clip).kind {
-      super::ClipKind::ClipPath(shape) => match shape.as_ref() {
+      super::ClipKind::CssClip(shape) => match shape.as_ref() {
         crate::painter::FillShape::Rect(size) => {
           assert_eq!(size.width, 0.0);
           assert_eq!(size.height, 0.0);
@@ -759,7 +766,7 @@ mod tests {
     assert_eq!(scene.properties.clip(partial_clip).transform.x, 2.0);
     assert_eq!(scene.properties.clip(partial_clip).transform.y, 4.0);
     match &scene.properties.clip(partial_clip).kind {
-      super::ClipKind::ClipPath(shape) => match shape.as_ref() {
+      super::ClipKind::CssClip(shape) => match shape.as_ref() {
         crate::painter::FillShape::Rect(size) => {
           assert_eq!(size.width, 38.0);
           assert_eq!(size.height, 16.0);

@@ -5,13 +5,12 @@ use smallvec::{SmallVec, smallvec};
 
 use crate::style::{
   BaselineSource, CascadeOrigin, CascadeSource, ComputedStyle, CssWideKeyword, CustomProperties,
-  DeferredDeclaration, Direction, FromCssStr, LangAttribute, LonghandId, ParsedDeclarations,
-  PropertyMask, StyleDeclaration, StyleDeclarationBlock, TextAlign,
-  cascade::computed_style::INITIAL_STYLE, contains_var_references,
-  resolve_declared_custom_properties,
+  DeferredDeclaration, Direction, LangAttribute, LonghandId, ParsedDeclarations, PropertyMask,
+  StyleDeclaration, StyleDeclarationBlock, TextAlign, cascade::computed_style::INITIAL_STYLE,
+  contains_var_references, resolve_declared_custom_properties,
 };
 
-use super::origin::revert_target;
+use super::{custom_properties::parse_wide_keyword, origin::revert_target};
 
 impl StyleDeclaration {
   fn wide_keyword(&self) -> Option<CssWideKeyword> {
@@ -34,7 +33,7 @@ impl StyleDeclaration {
 
 /// Declares each custom property its winning declaration among `declarations` in cascade order,
 /// a revert keyword rolling back to the weaker one it names, or the value `rolled_back` gives it,
-/// and returns their names.
+/// and returns the names that still need `var()` substitution or the check of their syntax.
 pub(in crate::style) fn declare_custom_properties(
   style: &mut ComputedStyle,
   parent: &ComputedStyle,
@@ -42,22 +41,28 @@ pub(in crate::style) fn declare_custom_properties(
   rolled_back: &[(String, String)],
 ) -> Vec<String> {
   let mut declared: Vec<String> = Vec::new();
-  let mut seen: Xxh3HashSet<&str> = Xxh3HashSet::default();
+  let mut seen: Xxh3HashSet<&str> =
+    Xxh3HashSet::with_capacity_and_hasher(declarations.len(), Default::default());
 
-  for (index, &(name, ..)) in declarations.iter().enumerate().rev() {
+  for (index, &(name, raw_value, _)) in declarations.iter().enumerate().rev() {
     if !seen.insert(name) {
       continue;
     }
-    declared.push(name.to_owned());
 
-    let value = match rolled_back.iter().find(|(rolled, _)| rolled == name) {
-      Some((_, value)) => value.clone(),
-      None => rollback_value(declarations, index, None),
+    let rolled: Cow<'_, str> = match rolled_back.iter().find(|(rolled, _)| rolled == name) {
+      Some((_, value)) => Cow::Borrowed(value.as_str()),
+      None if parse_wide_keyword(raw_value).is_some_and(CssWideKeyword::reverts) => {
+        Cow::Owned(rollback_value(declarations, index, None))
+      }
+      None => Cow::Borrowed(raw_value),
     };
 
-    style
+    if style
       .custom_properties
-      .declare(name, value, Some(&parent.custom_properties));
+      .declare_cascaded(name, &rolled, Some(&parent.custom_properties))
+    {
+      declared.push(name.to_owned());
+    }
   }
   declared.reverse();
   declared
@@ -81,7 +86,7 @@ pub(in crate::style) fn rollback_value(
   revert_target(
     ((value, keyword), source),
     earlier,
-    |(value, substituted)| substituted.or_else(|| CssWideKeyword::from_css_str(value).ok()),
+    |(value, substituted)| substituted.or_else(|| parse_wide_keyword(value)),
   )
   .map_or_else(|| "unset".to_owned(), |((value, _), _)| value.to_owned())
 }
@@ -285,6 +290,9 @@ impl<'a> MatchResult<'a> {
     }
 
     let declared = declare_custom_properties(style, parent, &custom_properties, &[]);
+    if declared.is_empty() {
+      return SmallVec::new();
+    }
     // The `var()` values of `font-size` and `line-height`, which a registered custom property
     // reads through its font-relative units, a revert keyword's taken from what it rolls back to.
     let fonts = [LonghandId::FontSize, LonghandId::LineHeight].map(|longhand| {

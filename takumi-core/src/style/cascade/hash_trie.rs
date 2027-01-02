@@ -43,6 +43,12 @@ fn slot(hash: u64, depth: u32) -> usize {
   ((hash >> (depth * BITS)) as usize) & (WIDTH - 1)
 }
 
+impl<K, V> HashTrie<K, V> {
+  pub(crate) fn is_empty(&self) -> bool {
+    self.len == 0
+  }
+}
+
 impl<K: Clone + Eq + Hash, V: Clone> HashTrie<K, V> {
   pub(crate) fn get<Q>(&self, key: &Q) -> Option<&V>
   where
