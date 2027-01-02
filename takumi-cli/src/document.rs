@@ -39,8 +39,6 @@ pub(crate) struct BuiltTree<T> {
   pub(crate) tree: T,
   pub(crate) warnings: Warnings,
   pub(crate) cache: Cache,
-  #[cfg(test)]
-  pub(crate) style_trees: usize,
 }
 
 /// A parsed document, its CSS loaded, and the URL its relative references resolve against.
@@ -261,16 +259,10 @@ impl Document {
   ) -> Result<BuiltTree<T>, Box<dyn Error>> {
     let lookup = FontLoad::default();
     let mut tried_images = HashSet::new();
-    #[cfg(test)]
-    let mut style_trees = 0usize;
 
     loop {
       let watched = lookup.watch(fonts);
       let (tree, needs, tree_warnings, cache) = build(&watched, images.snapshot());
-      #[cfg(test)]
-      {
-        style_trees += 1;
-      }
       let new_images: Vec<String> = needs
         .images
         .into_iter()
@@ -284,8 +276,6 @@ impl Document {
           tree,
           warnings: tree_warnings,
           cache,
-          #[cfg(test)]
-          style_trees,
         });
       }
 
@@ -317,8 +307,6 @@ impl Document {
           tree,
           warnings: tree_warnings,
           cache,
-          #[cfg(test)]
-          style_trees,
         });
       }
     }

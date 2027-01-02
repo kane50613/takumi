@@ -77,7 +77,7 @@ Give elements a `data-start` and `data-duration` to turn one HTML file into a fi
 
 - Outside its time, an element takes no space in the layout. Scenes that overlap need the same place, such as `position: absolute; inset: 0`.
 - Times and animations inside a timed element count from its start, and end with it at the latest.
-- Elements with neither attribute, such as `.train`, stay for the whole film.
+- Elements with neither attribute, such as `.train`, stay as long as their parent does, here the whole film.
 - The WebAssembly build doesn't support these attributes yet.
 
 ## An animated image with `renderAnimation()`
