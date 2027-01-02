@@ -370,13 +370,13 @@ impl BoxBackgroundPaintContext {
       obscures_background(width.bottom, color.bottom, line.bottom),
     ];
     if style.box_data.box_decoration_break == BoxDecorationBreak::Slice {
-      y.positioning_offset = LayoutUnit::from_float_round(fragment.block_offset);
+      y.positioning_offset = LayoutUnit::from_float_round(fragment.block_offset());
     }
-    if fragment.has_multiple_fragments {
+    if fragment.has_multiple_fragments() {
       // Blink's `OffsetInStitchedFragments`: the fragment's inline size by the stitched block size.
       context.position_in(Size {
         width: fragment.layout.size.width,
-        height: fragment.stitched.size.height,
+        height: fragment.stitched().size.height,
       });
     } else {
       context.follows_border = style.inherited_data.border_collapse != BorderCollapse::Collapse;
@@ -389,19 +389,21 @@ impl BoxBackgroundPaintContext {
   /// element's box, as Blink's `BoxBackgroundPaintContext(const LayoutView&, …)` sets it up.
   /// <https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/core/paint/box_background_paint_context.cc>
   pub(crate) fn canvas(canvas: ComputedLayout, root: StitchedFragment) -> Self {
+    let stitched = root.stitched();
     let mut context = Self::mask(
       ComputedLayout {
-        border: root.stitched.border,
-        padding: root.stitched.padding,
+        border: stitched.border,
+        padding: stitched.padding,
         ..canvas
       },
       canvas.location,
     );
     let offset = canvas.location - root.layout.location;
 
-    context.position_in(root.stitched.size);
+    context.position_in(stitched.size);
     context.axes[0].positioning_offset = LayoutUnit::from_float_round(offset.x);
-    context.axes[1].positioning_offset = LayoutUnit::from_float_round(offset.y + root.block_offset);
+    context.axes[1].positioning_offset =
+      LayoutUnit::from_float_round(offset.y + root.block_offset());
     context
   }
 
@@ -984,6 +986,7 @@ mod tests {
 
   /// The block-axis tile origins of `fill_layer` on the last fragment, 100px tall, of a box 300px
   /// tall broken across pages, whose decorations break as `decoration_break` says.
+  #[cfg(feature = "fragmentation")]
   fn origins_in_last_fragment(
     fill_layer: &FillLayer,
     decoration_break: BoxDecorationBreak,
@@ -1026,6 +1029,7 @@ mod tests {
   /// A sliced fragment positions its layer in the box's fragments stitched together, so it shows
   /// the part of the layer below the fragments before it, as Blink's `OffsetInStitchedFragments`
   /// places it.
+  #[cfg(feature = "fragmentation")]
   #[test]
   fn a_sliced_fragment_continues_the_stitched_layer() {
     let fill_layer = layer("auto", "left top", "no-repeat", IntrinsicSizing::default());
@@ -1037,6 +1041,7 @@ mod tests {
   }
 
   /// A cloned fragment sizes its layer to the stitched box too, but starts it at its own top.
+  #[cfg(feature = "fragmentation")]
   #[test]
   fn a_cloned_fragment_restarts_the_stitched_layer() {
     let fill_layer = layer("auto", "left top", "no-repeat", IntrinsicSizing::default());
