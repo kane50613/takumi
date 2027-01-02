@@ -632,85 +632,65 @@ mod imp {
       }
       let mut resolved = 0usize;
 
-      while let Some(u) = queue.pop() {
-        resolved += 1;
-        let i = (u / 2) as usize;
-        if u & 1 == 0 {
-          let e = self.entries[i];
-          let origin = if e.parent != NONE {
-            self.entries[e.parent as usize].start
-          } else {
-            0
-          };
-          let start = if e.dep != NONE {
-            let base = self.entries[e.dep as usize].end;
-            if base != OPEN {
-              (if e.neg {
-                base.saturating_sub(e.off)
-              } else {
-                add_ms(base, e.off)
-              })
-              .max(origin)
-            } else {
-              self.warn(WARN_ATTR);
-              origin
-            }
-          } else {
-            add_ms(origin, e.off)
-          };
-          self.entries[i].start = start;
-        } else {
-          self.finish_end(i);
-        }
-
-        let mut edge = head[u as usize];
-        while edge != NONE {
-          let to = edges[edge as usize];
-          let next = edges[edge as usize + 1];
-          indeg[to as usize] -= 1;
-          if indeg[to as usize] == 0 {
-            queue.push(to);
-          }
-          edge = next;
-        }
-      }
-
-      if resolved < nodes {
-        self.warn(WARN_CYCLE);
-        for i in 0..n {
-          if indeg[2 * i] > 0 {
-            let p = self.entries[i].parent;
-            let origin = if p != NONE {
-              self.entries[p as usize].start
+      loop {
+        while let Some(u) = queue.pop() {
+          resolved += 1;
+          let i = (u / 2) as usize;
+          if u & 1 == 0 {
+            let e = self.entries[i];
+            let origin = if e.parent != NONE {
+              self.entries[e.parent as usize].start
             } else {
               0
             };
-            self.entries[i].start = if self.entries[i].dep == NONE {
-              add_ms(origin, self.entries[i].off)
+            let start = if e.dep != NONE {
+              let base = self.entries[e.dep as usize].end;
+              if base != OPEN {
+                (if e.neg {
+                  base.saturating_sub(e.off)
+                } else {
+                  add_ms(base, e.off)
+                })
+                .max(origin)
+              } else {
+                self.warn(WARN_ATTR);
+                origin
+              }
             } else {
-              origin
+              add_ms(origin, e.off)
             };
-          }
-        }
-        for i in 0..n {
-          if self.entries[i].explicit_dur != OPEN && indeg[2 * i + 1] > 0 {
+            self.entries[i].start = start;
+          } else {
             self.finish_end(i);
           }
-        }
-        for i in (0..n).rev() {
-          if self.entries[i].explicit_dur == OPEN
-            && self.entries[i].has_own_end
-            && indeg[2 * i + 1] > 0
-          {
-            self.finish_end(i);
+
+          let mut edge = head[u as usize];
+          while edge != NONE {
+            let to = edges[edge as usize];
+            let next = edges[edge as usize + 1];
+            if (u & 1 == 1) && (to & 1 == 0) && self.entries[(to / 2) as usize].dep == NONE {
+              edge = next;
+              continue;
+            }
+            indeg[to as usize] -= 1;
+            if indeg[to as usize] == 0 {
+              queue.push(to);
+            }
+            edge = next;
           }
         }
-        for i in 0..n {
-          if !self.entries[i].has_own_end && indeg[2 * i + 1] > 0 {
-            self.finish_end(i);
-          }
+
+        if resolved == nodes {
+          break;
+        }
+
+        self.warn(WARN_CYCLE);
+        self.cut_cycle_deps(&head, &edges, &mut indeg, &mut queue);
+        if queue.is_empty() {
+          break;
         }
       }
+      debug_assert_eq!(resolved, nodes);
 
       let mut out = Vec::with_capacity(n);
       for e in &self.entries {
@@ -727,6 +707,92 @@ mod imp {
         entries: out,
         base_idx: 0,
         probing: false,
+      }
+    }
+
+    #[inline(never)]
+    fn cut_cycle_deps(
+      &mut self,
+      head: &[u32],
+      edges: &[u32],
+      indeg: &mut [u32],
+      queue: &mut Vec<u32>,
+    ) {
+      let nodes = indeg.len();
+      let mut index = vec![NONE; nodes];
+      let mut low = vec![0_u32; nodes];
+      let mut on_stack = vec![false; nodes];
+      let mut scc = vec![NONE; nodes];
+      let mut tarjan = Vec::new();
+      let mut stack: Vec<(u32, u32)> = Vec::new();
+      let mut next_index = 0_u32;
+      let mut next_scc = 0_u32;
+
+      for start in 0..nodes {
+        if indeg[start] == 0 || index[start] != NONE {
+          continue;
+        }
+        let start_u = start as u32;
+        index[start] = next_index;
+        low[start] = next_index;
+        next_index += 1;
+        tarjan.push(start_u);
+        on_stack[start] = true;
+        stack.push((start_u, head[start]));
+
+        while let Some(&mut (v, ref mut edge)) = stack.last_mut() {
+          let e = *edge;
+          if e != NONE {
+            let w = edges[e as usize];
+            *edge = edges[e as usize + 1];
+            if indeg[w as usize] == 0
+              || ((v & 1 == 1) && (w & 1 == 0) && self.entries[(w / 2) as usize].dep == NONE)
+            {
+              continue;
+            }
+            if index[w as usize] == NONE {
+              index[w as usize] = next_index;
+              low[w as usize] = next_index;
+              next_index += 1;
+              tarjan.push(w);
+              on_stack[w as usize] = true;
+              stack.push((w, head[w as usize]));
+            } else if on_stack[w as usize] {
+              low[v as usize] = low[v as usize].min(index[w as usize]);
+            }
+          } else {
+            stack.pop();
+            if let Some(&(parent, _)) = stack.last() {
+              low[parent as usize] = low[parent as usize].min(low[v as usize]);
+            }
+            if low[v as usize] == index[v as usize] {
+              let id = next_scc;
+              next_scc += 1;
+              while let Some(w) = tarjan.pop() {
+                on_stack[w as usize] = false;
+                scc[w as usize] = id;
+                if w == v {
+                  break;
+                }
+              }
+            }
+          }
+        }
+      }
+
+      for (i, entry) in self.entries.iter_mut().enumerate() {
+        let s_node = 2 * i;
+        if indeg[s_node] > 0 && entry.dep != NONE {
+          let d_node = 2 * entry.dep as usize + 1;
+          if scc[d_node] != NONE && scc[d_node] == scc[s_node] {
+            entry.dep = NONE;
+            entry.off = 0;
+            indeg[s_node] -= 1;
+            if indeg[s_node] == 0 {
+              queue.push(s_node as u32);
+            }
+          }
+        }
       }
     }
 
@@ -1421,6 +1487,70 @@ mod imp {
           .any(|w| w.to_string().contains("cyclic `data-start`")),
         "{warns:?}"
       );
+
+      // Followers outside a parent whose children cycle still resolve after the parent ends,
+      // both with an explicit `data-start="P"` reference and as a sequential sibling.
+      for follower_start in [Some("P"), None] {
+        let child_cycle = Node::container([
+          timed(
+            Some("P"),
+            Some("0"),
+            None,
+            [
+              timed(Some("a"), Some("0"), None, []),
+              timed(Some("b"), Some("a"), Some("1"), []),
+            ],
+          ),
+          timed(None, follower_start, Some("1"), []),
+        ]);
+        let (w, warns) = resolve(child_cycle);
+        assert_eq!(
+          w,
+          vec![
+            (0, Some(1000)),
+            (0, Some(1000)),
+            (0, Some(1000)),
+            (1000, Some(2000)),
+          ],
+          "follower_start={follower_start:?}"
+        );
+        assert!(
+          warns
+            .iter()
+            .any(|w| w.to_string().contains("cyclic `data-start`")),
+          "{warns:?}"
+        );
+
+        let mutual_child_cycle = Node::container([
+          timed(
+            Some("P"),
+            Some("0"),
+            None,
+            [
+              timed(Some("a"), Some("b"), Some("1"), []),
+              timed(Some("b"), Some("a"), Some("1"), []),
+            ],
+          ),
+          timed(None, follower_start, Some("1"), []),
+        ]);
+        let (w, warns) = resolve(mutual_child_cycle);
+        assert_eq!(
+          w,
+          vec![
+            (0, Some(1000)),
+            (0, Some(1000)),
+            (0, Some(1000)),
+            (1000, Some(2000)),
+          ],
+          "mutual follower_start={follower_start:?}"
+        );
+        assert!(
+          warns
+            .iter()
+            .any(|w| w.to_string().contains("cyclic `data-start`")),
+          "{warns:?}"
+        );
+      }
     }
   }
 }
