@@ -340,8 +340,7 @@ pbe	s --padding --spacing *	padding-block-end:{}
 pbs	s --padding --spacing *	padding-block-start:{}
 pe	s --padding --spacing *	padding-inline-end:{}
 perspective	--perspective * =none	perspective:{}
-perspective-origin	* =bottom =bottom-left:0_100% =bottom-right:100%_100% =center =left:0 =right:100% =top =top-left:0_0 =top-right:100%_0	perspective-origin:{}
-perspective-origin	--perspective-origin	perspective-origin:{};perspective:{}	1
+perspective-origin	--perspective-origin * =bottom =bottom-left:0_100% =bottom-right:100%_100% =center =left:0 =right:100% =top =top-left:0_0 =top-right:100%_0	perspective-origin:{}
 pl	s --padding --spacing *	padding-left:{}
 place-content	=center =start =end =center-safe:safe_center =end-safe:safe_end =between:space-between =around:space-around =evenly:space-evenly =baseline =stretch	place-content:{}
 place-items	=center =start =end =center-safe:safe_center =end-safe:safe_end =baseline =stretch	place-items:{}

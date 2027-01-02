@@ -879,7 +879,7 @@ impl<'s> ScenePainter<'s, '_> {
       #[cfg(feature = "native-motion")]
       Output::Projective(output) => {
         self.space = output.outer();
-        canvas.finish_projective(layer, *output, render.style.misc_data.mix_blend_mode);
+        canvas.finish_projective(layer, *output, render.style.misc_data.mix_blend_mode)?;
       }
     }
     Ok(())

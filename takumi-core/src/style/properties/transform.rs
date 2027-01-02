@@ -116,6 +116,26 @@ impl ComputedValue for Transform {
       (Transform::Skew(from_x, from_y), Transform::Skew(to_x, to_y)) => {
         Transform::Skew(at.between(from_x, to_x), at.between(from_y, to_y))
       }
+      #[cfg(feature = "native-motion")]
+      (Transform::Matrix(from_affine), Transform::Matrix(to_affine)) => {
+        match crate::style::blend_mat4(
+          crate::style::Mat4::from_affine(*from_affine),
+          crate::style::Mat4::from_affine(*to_affine),
+          f64::from(at.progress),
+        ) {
+          Some(m) => {
+            if let Some(affine) = m.to_projective().to_affine() {
+              Transform::Matrix(affine)
+            } else {
+              Transform::Transform3d(Box::new(crate::style::Transform3d::Matrix3d(
+                m.to_f32_array(),
+              )))
+            }
+          }
+          None => discrete(from, to, at.progress),
+        }
+      }
+      #[cfg(not(feature = "native-motion"))]
       (Transform::Matrix(from_affine), Transform::Matrix(to_affine)) => Transform::Matrix(Affine {
         a: lerp(from_affine.a, to_affine.a, at.progress),
         b: lerp(from_affine.b, to_affine.b, at.progress),
@@ -680,7 +700,14 @@ impl ComputedValue for Transforms {
   const IS_DISCRETE: bool = false;
 
   fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
-    Self(at.between(&from.0, &to.0))
+    #[cfg(feature = "native-motion")]
+    {
+      Self(crate::style::interpolate_transforms(&from.0, &to.0, at))
+    }
+    #[cfg(not(feature = "native-motion"))]
+    {
+      Self(at.between(&from.0, &to.0))
+    }
   }
 }
 
@@ -1380,6 +1407,22 @@ mod tests {
         Transform::from_css_str("scaleZ(0.5)"),
         Ok(Transform::Scale3d(1.0, 1.0, 0.5))
       );
+      assert_eq!(
+        Transform::from_css_str("matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 12, -34, 0, 1)"),
+        Ok(Transform::Transform3d(Box::new(
+          crate::style::Transform3d::Matrix3d([
+            1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 12.0, -34.0, 0.0, 1.0
+          ])
+        )))
+      );
+      assert_eq!(
+        Transform::from_css_str("matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 12, -34, 0, 1)"),
+        Ok(Transform::Transform3d(Box::new(
+          crate::style::Transform3d::Matrix3d([
+            1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 12.0, -34.0, 0.0, 1.0
+          ])
+        )))
+      );
     }
     #[cfg(not(feature = "native-motion"))]
     {
@@ -1395,18 +1438,29 @@ mod tests {
         Transform::from_css_str("scale3d(1, 1, 0)"),
         Ok(Transform::Scale(0.0, 0.0))
       );
+      assert_eq!(
+        Transform::from_css_str("matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 12, -34, 0, 1)"),
+        Ok(Transform::Matrix(Affine {
+          a: 0.0,
+          b: 0.0,
+          c: 0.0,
+          d: 0.0,
+          x: 0.0,
+          y: 0.0,
+        }))
+      );
+      assert_eq!(
+        Transform::from_css_str("matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 12, -34, 0, 1)"),
+        Ok(Transform::Matrix(Affine {
+          a: 1.0,
+          b: 0.0,
+          c: 0.0,
+          d: 1.0,
+          x: 12.0,
+          y: -34.0,
+        }))
+      );
     }
-    assert_eq!(
-      Transform::from_css_str("matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 12, -34, 0, 1)"),
-      Ok(Transform::Matrix(Affine {
-        a: 0.0,
-        b: 0.0,
-        c: 0.0,
-        d: 0.0,
-        x: 0.0,
-        y: 0.0,
-      }))
-    );
     let parse_scale = |css: &str| {
       let mut parser = cssparser::Parser::new(css);
       let mut value_parser = ParseMode::Css.parser(&mut parser);
@@ -1429,17 +1483,6 @@ mod tests {
     assert_eq!(
       Transform::from_css_str("rotateZ(45deg)"),
       Ok(Transform::Rotate(Angle::new(45.0)))
-    );
-    assert_eq!(
-      Transform::from_css_str("matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 12, -34, 0, 1)"),
-      Ok(Transform::Matrix(Affine {
-        a: 1.0,
-        b: 0.0,
-        c: 0.0,
-        d: 1.0,
-        x: 12.0,
-        y: -34.0,
-      }))
     );
 
     // Percentages in Z are always rejected.
@@ -1480,5 +1523,23 @@ mod tests {
       );
     }
     assert!(Transforms::from_svg_attribute("translate(40, 0)").is_some());
+  }
+
+  #[cfg(not(feature = "native-motion"))]
+  #[test]
+  fn non_native_motion_rejects_3d_properties_and_functions() {
+    use crate::style::StyleDeclarationBlock;
+
+    for css in [
+      "perspective: 500px",
+      "perspective-origin: 50% 40%",
+      "backface-visibility: hidden",
+      "transform-style: preserve-3d",
+      "transform: rotateY(35deg)",
+      "transform: translateZ(10px)",
+    ] {
+      let block = StyleDeclarationBlock::parse_loosy(css);
+      assert!(block.is_empty(), "expected `{css}` to be rejected");
+    }
   }
 }

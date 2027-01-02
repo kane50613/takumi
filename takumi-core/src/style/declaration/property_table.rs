@@ -345,7 +345,7 @@ define_style! {
       text_overflow: TextOverflow where anonymous = true,
       translate: Option<SpacePair<Length>> where parse = parse_translate_property,
       #[cfg(feature = "native-motion")]
-      backface_visibility: BackfaceVisibility where note = "Works in CLI, Node, and Rust raster output; not supported in WebAssembly, SVG, or PDF." where example = "backface-visibility: hidden",
+      backface_visibility: BackfaceVisibility where note = "Applies backface culling in builds with native-motion (raster, SVG, and PDF); rejected in builds without it such as WebAssembly." where example = "backface-visibility: hidden",
       #[cfg(feature = "native-motion")]
       transform_style: TransformStyle where note = "flat is supported in CLI, Node, and Rust raster output; preserve-3d warns once and flattens. Not supported in WebAssembly, SVG, or PDF." where example = "transform-style: flat",
       #[cfg(feature = "native-motion")]

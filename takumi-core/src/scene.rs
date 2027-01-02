@@ -380,54 +380,40 @@ fn build_layers<'a>(
     warn_preserve_3d(&current.context);
 
     let placed = visit.base.paint_offset + layout.location;
-    #[cfg(feature = "native-motion")]
-    let mut projective_layer = None;
-    let (current_transform, next_paint_offset) = {
-      #[cfg(feature = "native-motion")]
-      let is_3d = layer.is_none() && has_3d_transform(&current.context.style);
-      #[cfg(not(feature = "native-motion"))]
-      let is_3d = false;
-      if is_3d {
-        #[cfg(feature = "native-motion")]
-        {
-          let Some((current_t, next_off, proj)) =
-            resolve_3d_transform(current, layout, layout_results, visit.base.transform)
-          else {
-            continue;
-          };
-          projective_layer = proj;
-          (current_t, next_off)
-        }
-        #[cfg(not(feature = "native-motion"))]
-        {
-          (visit.base.transform, placed)
-        }
-      } else {
-        // A transform or containment applies to no box that is not atomic.
-        let local_transform = if layer.is_some() {
-          Affine::IDENTITY
-        } else {
-          current
-            .context
-            .local_transform(layout.size.width, layout.size.height)
-        };
-        let mut current_transform = visit.base.transform;
-        current_transform *= Affine::translation(layout.location.x, layout.location.y);
-        current_transform *= local_transform;
-        let offset = if layer.is_some() {
-          placed
-        } else {
-          current
-            .context
-            .style
-            .paint_offset_after_translation(placed, local_transform)
-        };
-        (current_transform, offset)
-      }
+    // A transform or containment applies to no box that is not atomic.
+    let local_transform = if layer.is_some() {
+      Affine::IDENTITY
+    } else {
+      current
+        .context
+        .local_transform(layout.size.width, layout.size.height)
     };
+    let mut current_transform = visit.base.transform;
+    current_transform *= Affine::translation(layout.location.x, layout.location.y);
+    current_transform *= local_transform;
+    let paint_offset = if layer.is_some() {
+      placed
+    } else {
+      current
+        .context
+        .style
+        .paint_offset_after_translation(placed, local_transform)
+    };
+    #[cfg(feature = "native-motion")]
+    let (current_transform, paint_offset, projective_layer) =
+      if layer.is_none() && has_3d_transform(&current.context.style) {
+        let Some(resolved) =
+          resolve_3d_transform(current, layout, layout_results, visit.base.transform)
+        else {
+          continue;
+        };
+        resolved
+      } else {
+        (current_transform, paint_offset, None)
+      };
     let child_base = ChildBase {
       transform: current_transform,
-      paint_offset: next_paint_offset,
+      paint_offset,
       #[cfg(feature = "fragmentation")]
       page_top: visit.base.page_top,
       #[cfg(feature = "fragmentation")]

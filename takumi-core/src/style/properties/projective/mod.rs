@@ -148,8 +148,8 @@ impl Default for RotateAxis {
 
 impl RotateAxis {
   #[inline]
-  pub(crate) fn is_z(self) -> bool {
-    self.0[0] == 0.0 && self.0[1] == 0.0 && self.0[2] != 0.0
+  pub(crate) fn is_positive_z(self) -> bool {
+    self.0[0] == 0.0 && self.0[1] == 0.0 && self.0[2] > 0.0
   }
 }
 
@@ -168,29 +168,8 @@ impl ToCss for RotateAxis {
 }
 
 impl ComputedValue for RotateAxis {
-  const IS_DISCRETE: bool = false;
-
-  fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
-    if from == to {
-      return *from;
-    }
-    let a = from.0;
-    let b = to.0;
-    let la = (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt();
-    let lb = (b[0] * b[0] + b[1] * b[1] + b[2] * b[2]).sqrt();
-    if la <= 1e-6 || lb <= 1e-6 {
-      return discrete(from, to, at.progress);
-    }
-    let out = [
-      lerp(a[0] / la, b[0] / lb, at.progress),
-      lerp(a[1] / la, b[1] / lb, at.progress),
-      lerp(a[2] / la, b[2] / lb, at.progress),
-    ];
-    if out[0] * out[0] + out[1] * out[1] + out[2] * out[2] <= 1e-12 {
-      return discrete(from, to, at.progress);
-    }
-    Self(out)
-  }
+  // Owned jointly with `LonghandId::Rotate` in `ComputedStyle::interpolate_property`.
+  const IS_DISCRETE: bool = true;
 }
 
 /// Internal Z scale factor for the `scale` CSS property.
@@ -309,15 +288,24 @@ pub enum Transform3d {
   Perspective(Option<Length>),
   /// Applies a raw 4×4 column-major matrix (`matrix3d(...)`).
   Matrix3d([f32; 16]),
+  /// Deferred matrix-decomposition interpolation for mismatched lists containing `%` lengths.
+  #[doc(hidden)]
+  Interpolated(Box<[Transform]>, Box<[Transform]>, f32),
 }
 
-fn same_axis(a: (f32, f32, f32), b: (f32, f32, f32)) -> bool {
-  let la = (a.0 * a.0 + a.1 * a.1 + a.2 * a.2).sqrt();
-  let lb = (b.0 * b.0 + b.1 * b.1 + b.2 * b.2).sqrt();
-  if la <= 1e-6 || lb <= 1e-6 {
-    return false;
-  }
-  ((a.0 * b.0 + a.1 * b.1 + a.2 * b.2) / (la * lb) - 1.0).abs() < 1e-4
+fn rotate3d_from_interp(
+  from: ([f64; 3], f64),
+  to: ([f64; 3], f64),
+  progress: f32,
+) -> Transform3d {
+  let (axis, angle) =
+    interpolate_rotation(Some(from), Some(to), f64::from(progress)).unwrap_or(([0.0, 0.0, 1.0], 0.0));
+  Transform3d::Rotate3d(
+    axis[0] as f32,
+    axis[1] as f32,
+    axis[2] as f32,
+    Angle::new(angle as f32),
+  )
 }
 
 impl Transform3d {
@@ -329,6 +317,10 @@ impl Transform3d {
         }
       }
       Self::Perspective(Some(d)) => d.make_computed(sizing),
+      Self::Interpolated(from, to, _) => {
+        from.make_computed(sizing);
+        to.make_computed(sizing);
+      }
       Self::Rotate3d(..) | Self::Perspective(None) | Self::Matrix3d(_) => {}
     }
   }
@@ -340,6 +332,7 @@ impl Transform3d {
           xyz[0].list_bytes(held) + xyz[1].list_bytes(held) + xyz[2].list_bytes(held)
         }
         Self::Perspective(Some(d)) => d.list_bytes(held),
+        Self::Interpolated(from, to, _) => from.list_bytes(held) + to.list_bytes(held),
         Self::Rotate3d(..) | Self::Perspective(None) | Self::Matrix3d(_) => 0,
       }
   }
@@ -349,7 +342,7 @@ impl Transform3d {
       Self::Translate3d(_) => Self::Translate3d([Length::zero(), Length::zero(), Length::zero()]),
       Self::Rotate3d(x, y, z, _) => Self::Rotate3d(x, y, z, Angle::zero()),
       Self::Perspective(_) => Self::Perspective(None),
-      Self::Matrix3d(_) => Self::Matrix3d(Mat4::IDENTITY.0),
+      Self::Matrix3d(_) | Self::Interpolated(..) => Self::Matrix3d(Mat4::IDENTITY_F32),
     }))
   }
 
@@ -360,20 +353,19 @@ impl Transform3d {
         at.between(&f[1], &t[1]),
         at.between(&f[2], &t[2]),
       ]),
-      (Self::Rotate3d(fx, fy, fz, fa), Self::Rotate3d(tx, ty, tz, ta))
-        if same_axis((*fx, *fy, *fz), (*tx, *ty, *tz)) =>
-      {
-        Self::Rotate3d(*fx, *fy, *fz, at.between(fa, ta))
-      }
+      (Self::Rotate3d(fx, fy, fz, fa), Self::Rotate3d(tx, ty, tz, ta)) => rotate3d_from_interp(
+        ([f64::from(*fx), f64::from(*fy), f64::from(*fz)], f64::from(**fa)),
+        ([f64::from(*tx), f64::from(*ty), f64::from(*tz)], f64::from(**ta)),
+        at.progress,
+      ),
       (Self::Perspective(f), Self::Perspective(t)) => {
         Self::Perspective(interpolate_perspective(f.as_ref(), t.as_ref(), at.progress))
       }
       (Self::Matrix3d(f), Self::Matrix3d(t)) => {
-        let mut out = [0.0; 16];
-        for i in 0..16 {
-          out[i] = lerp(f[i], t[i], at.progress);
+        match blend_mat4(Mat4(f.map(f64::from)), Mat4(t.map(f64::from)), f64::from(at.progress)) {
+          Some(m) => Self::Matrix3d(m.to_f32_array()),
+          None => discrete(from, to, at.progress),
         }
-        Self::Matrix3d(out)
       }
       _ => discrete(from, to, at.progress),
     }))
@@ -411,33 +403,38 @@ impl Transform3d {
     let Self::Rotate3d(x, y, z, angle) = *self else {
       return None;
     };
-    if !same_axis((x, y, z), (0.0, 0.0, 1.0)) {
-      return None;
-    }
-    let (fa, ta) = if self_is_from {
-      (angle, other)
+    let self_rot = ([f64::from(x), f64::from(y), f64::from(z)], f64::from(*angle));
+    let other_rot = ([0.0, 0.0, 1.0], f64::from(*other));
+    let (from_rot, to_rot) = if self_is_from {
+      (self_rot, other_rot)
     } else {
-      (other, angle)
+      (other_rot, self_rot)
     };
-    Some(Transform::Transform3d(Box::new(Self::Rotate3d(
-      0.0,
-      0.0,
-      1.0,
-      at.between(&fa, &ta),
+    Some(Transform::Transform3d(Box::new(rotate3d_from_interp(
+      from_rot,
+      to_rot,
+      at.progress,
     ))))
   }
 
   pub(crate) fn to_mat4(&self, zoom: f32, width: f32, height: f32) -> Mat4 {
     match self {
       Self::Translate3d(xyz) => Mat4::translation(
-        xyz[0].used_px(zoom, width),
-        xyz[1].used_px(zoom, height),
-        xyz[2].used_px(zoom, 0.0),
+        f64::from(xyz[0].used_px(zoom, width)),
+        f64::from(xyz[1].used_px(zoom, height)),
+        f64::from(xyz[2].used_px(zoom, 0.0)),
       ),
-      Self::Rotate3d(x, y, z, angle) => Mat4::rotation_3d(*x, *y, *z, *angle),
-      Self::Perspective(Some(d)) => Mat4::perspective(d.used_px(zoom, 0.0)),
+      Self::Rotate3d(x, y, z, angle) => {
+        Mat4::rotation_3d(f64::from(*x), f64::from(*y), f64::from(*z), f64::from(**angle))
+      }
+      Self::Perspective(Some(d)) => Mat4::perspective(f64::from(d.used_px(zoom, 0.0))),
       Self::Perspective(None) => Mat4::IDENTITY,
-      Self::Matrix3d(m) => Mat4(*m),
+      Self::Matrix3d(m) => Mat4(m.map(f64::from)).zoom(f64::from(zoom)),
+      Self::Interpolated(from, to, progress) => {
+        let fm = compose_transforms(from, zoom, width, height);
+        let tm = compose_transforms(to, zoom, width, height);
+        blend_mat4(fm, tm, f64::from(*progress)).unwrap_or(if *progress < 0.5 { fm } else { tm })
+      }
     }
   }
 
@@ -463,18 +460,155 @@ impl Transform3d {
         dest.write_char(')')
       }
       Self::Perspective(None) => dest.write_str("perspective(none)"),
-      Self::Matrix3d(m) => {
-        dest.write_str("matrix3d(")?;
-        for (i, v) in m.iter().enumerate() {
-          if i > 0 {
-            dest.write_str(", ")?;
-          }
-          write!(dest, "{v}")?;
-        }
-        dest.write_char(')')
-      }
+      Self::Matrix3d(m) => write_matrix3d(dest, m),
+      Self::Interpolated(..) => write_matrix3d(dest, &self.to_mat4(1.0, 0.0, 0.0).to_f32_array()),
     }
   }
+}
+
+fn write_matrix3d<W: fmt::Write>(dest: &mut W, m: &[f32; 16]) -> fmt::Result {
+  dest.write_str("matrix3d(")?;
+  for (i, v) in m.iter().enumerate() {
+    if i > 0 {
+      dest.write_str(", ")?;
+    }
+    write!(dest, "{v}")?;
+  }
+  dest.write_char(')')
+}
+
+fn is_matrix_transform(t: &Transform) -> bool {
+  match t {
+    Transform::Matrix(_) => true,
+    Transform::Transform3d(op) => {
+      matches!(**op, Transform3d::Matrix3d(_) | Transform3d::Interpolated(..))
+    }
+    _ => false,
+  }
+}
+
+fn transforms_compatible(a: &Transform, b: &Transform) -> bool {
+  match (a, b) {
+    (Transform::Translate(..), Transform::Translate(..))
+    | (Transform::Scale(..), Transform::Scale(..))
+    | (Transform::Scale(..), Transform::Scale3d(..))
+    | (Transform::Scale3d(..), Transform::Scale(..))
+    | (Transform::Scale3d(..), Transform::Scale3d(..))
+    | (Transform::Rotate(_), Transform::Rotate(_))
+    | (Transform::Skew(..), Transform::Skew(..)) => true,
+    (Transform::Translate(..), Transform::Transform3d(op))
+    | (Transform::Transform3d(op), Transform::Translate(..)) => {
+      matches!(**op, Transform3d::Translate3d(_))
+    }
+    (Transform::Rotate(_), Transform::Transform3d(op))
+    | (Transform::Transform3d(op), Transform::Rotate(_)) => {
+      matches!(**op, Transform3d::Rotate3d(..))
+    }
+    (Transform::Transform3d(fa), Transform::Transform3d(tb)) => matches!(
+      (&**fa, &**tb),
+      (Transform3d::Translate3d(_), Transform3d::Translate3d(_))
+        | (Transform3d::Rotate3d(..), Transform3d::Rotate3d(..))
+        | (Transform3d::Perspective(_), Transform3d::Perspective(_))
+    ),
+    _ => false,
+  }
+}
+
+fn transform_has_percentage(t: &Transform) -> bool {
+  match t {
+    Transform::Translate(x, y) => x.has_percentage() || y.has_percentage(),
+    Transform::Transform3d(op) => match &**op {
+      Transform3d::Translate3d([x, y, _]) => x.has_percentage() || y.has_percentage(),
+      Transform3d::Interpolated(..) => true,
+      Transform3d::Rotate3d(..) | Transform3d::Perspective(_) | Transform3d::Matrix3d(_) => false,
+    },
+    Transform::Scale(..)
+    | Transform::Scale3d(..)
+    | Transform::Rotate(_)
+    | Transform::Skew(..)
+    | Transform::Matrix(_) => false,
+  }
+}
+
+fn compose_transforms(list: &[Transform], zoom: f32, width: f32, height: f32) -> Mat4 {
+  let mut m = Mat4::IDENTITY;
+  for t in list {
+    m.post_mul(transform_to_mat4(t, zoom, width, height));
+  }
+  m
+}
+
+/// Interpolates two CSS `transform` lists per CSS Transforms 2 §14: matching prefix pairwise,
+/// then either neutral padding (when one side is empty without raw matrices) or CSS Transforms 2
+/// §16 matrix decomposition for mismatched tails and `matrix`/`matrix3d`.
+pub(crate) fn interpolate_transforms(
+  from: &[Transform],
+  to: &[Transform],
+  at: &InterpolationContext<'_>,
+) -> Box<[Transform]> {
+  let matched = from
+    .iter()
+    .zip(to.iter())
+    .take_while(|(a, b)| transforms_compatible(a, b))
+    .count();
+
+  let rem_from = &from[matched..];
+  let rem_to = &to[matched..];
+
+  let mut out = Vec::with_capacity(matched + rem_from.len().max(rem_to.len()).max(1));
+  for i in 0..matched {
+    out.push(Transform::between(&from[i], &to[i], at));
+  }
+
+  if rem_from.is_empty() && rem_to.is_empty() {
+    return out.into_boxed_slice();
+  }
+
+  if rem_from.is_empty() && !rem_to.iter().any(is_matrix_transform) {
+    for item in rem_to {
+      if let Some(neutral) = Transform::neutral_value_like(item) {
+        out.push(Transform::between(&neutral, item, at));
+      } else {
+        out.push(item.clone());
+      }
+    }
+    return out.into_boxed_slice();
+  }
+
+  if rem_to.is_empty() && !rem_from.iter().any(is_matrix_transform) {
+    for item in rem_from {
+      if let Some(neutral) = Transform::neutral_value_like(item) {
+        out.push(Transform::between(item, &neutral, at));
+      } else {
+        out.push(item.clone());
+      }
+    }
+    return out.into_boxed_slice();
+  }
+
+  if rem_from.iter().any(transform_has_percentage) || rem_to.iter().any(transform_has_percentage) {
+    out.push(Transform::Transform3d(Box::new(Transform3d::Interpolated(
+      rem_from.into(),
+      rem_to.into(),
+      at.progress,
+    ))));
+    return out.into_boxed_slice();
+  }
+
+  let fm = compose_transforms(rem_from, 1.0, 0.0, 0.0);
+  let tm = compose_transforms(rem_to, 1.0, 0.0, 0.0);
+  match blend_mat4(fm, tm, f64::from(at.progress)) {
+    Some(m) => {
+      out.push(Transform::Transform3d(Box::new(Transform3d::Matrix3d(
+        m.to_f32_array(),
+      ))));
+    }
+    None => {
+      let chosen = if at.progress < 0.5 { rem_from } else { rem_to };
+      out.extend(chosen.iter().cloned());
+    }
+  }
+  out.into_boxed_slice()
 }
 
 /// Parses 3D transform functions (`translateZ`, `translate3d`, `rotateX`, `rotateY`, `rotate3d`,
@@ -564,23 +698,7 @@ pub(crate) fn parse_3d_transform_function<'i>(
         }
         *slot = input.expect_number()?;
       }
-      let is_2d = m[15] == 1.0 && [2, 3, 6, 7, 8, 9, 11, 14].into_iter().all(|i| m[i] == 0.0);
-      if is_2d {
-        if m[10] == 0.0 {
-          Ok(Transform::Matrix(Affine::ZERO))
-        } else {
-          Ok(Transform::Matrix(Affine {
-            a: m[0],
-            b: m[1],
-            c: m[4],
-            d: m[5],
-            x: m[12],
-            y: m[13],
-          }))
-        }
-      } else {
-        Ok(Transform::Transform3d(Box::new(Transform3d::Matrix3d(m))))
-      }
+      Ok(Transform::Transform3d(Box::new(Transform3d::Matrix3d(m))))
     }),
     _ => Err(unexpected_token!(
       Transform,
@@ -660,25 +778,28 @@ pub(crate) fn has_3d_transform(style: &ComputedStyle) -> bool {
         || matches!(op, Transform::Scale3d(_, _, z) if *z != 1.0)
     })
   }) || (style.misc4_data.translate.is_some() && !style.misc4_data.translate_z.is_zero_fixed())
-    || (style.misc3_data.rotate.is_some() && !style.misc4_data.rotate_axis.is_z())
+    || (style.misc3_data.rotate.is_some() && !style.misc4_data.rotate_axis.is_positive_z())
     || (style.misc3_data.scale.is_some() && style.misc4_data.scale_z.0 != 1.0)
 }
 
 fn transform_to_mat4(transform: &Transform, zoom: f32, width: f32, height: f32) -> Mat4 {
   match transform {
-    Transform::Translate(x, y) => {
-      Mat4::translation(x.used_px(zoom, width), y.used_px(zoom, height), 0.0)
-    }
-    Transform::Scale(x, y) => Mat4::scale(*x, *y, 1.0),
-    Transform::Scale3d(x, y, z) => Mat4::scale(*x, *y, *z),
-    Transform::Rotate(angle) => Mat4::from_affine(Affine::rotation(*angle)),
+    Transform::Translate(x, y) => Mat4::translation(
+      f64::from(x.used_px(zoom, width)),
+      f64::from(y.used_px(zoom, height)),
+      0.0,
+    ),
+    Transform::Scale(x, y) => Mat4::scale(f64::from(*x), f64::from(*y), 1.0),
+    Transform::Scale3d(x, y, z) => Mat4::scale(f64::from(*x), f64::from(*y), f64::from(*z)),
+    Transform::Rotate(angle) => Mat4::rotation_3d(0.0, 0.0, 1.0, f64::from(**angle)),
     Transform::Skew(x, y) => Mat4::from_affine(Affine::skew(*x, *y)),
-    Transform::Matrix(affine) => Mat4::from_affine(*affine),
+    Transform::Matrix(affine) => Mat4::from_affine(*affine).zoom(f64::from(zoom)),
     Transform::Transform3d(op) => op.to_mat4(zoom, width, height),
   }
 }
 
-/// Evaluates an element's full 4×4 transform, applying parent perspective and backface culling.
+/// Evaluates an element's full 4×4 transform in `f64`, applying parent perspective and backface
+/// culling, then decides once at the end with exact zeros whether the result is 2D affine.
 #[cold]
 #[inline(never)]
 pub(crate) fn resolve_3d_transform(
@@ -697,28 +818,30 @@ pub(crate) fn resolve_3d_transform(
     .transform_origin
     .to_point(zoom, width, height);
   let oz = style.misc4_data.transform_origin_z.used_px(zoom, 0.0);
-  let mut local = Mat4::translation(ox, oy, oz);
+  let (ox64, oy64, oz64) = (f64::from(ox), f64::from(oy), f64::from(oz));
+  let mut local = Mat4::translation(ox64, oy64, oz64);
 
   if let Some(translate) = &style.misc4_data.translate {
     local.post_mul(Mat4::translation(
-      translate.x.used_px(zoom, width),
-      translate.y.used_px(zoom, height),
-      style.misc4_data.translate_z.used_px(zoom, 0.0),
+      f64::from(translate.x.used_px(zoom, width)),
+      f64::from(translate.y.used_px(zoom, height)),
+      f64::from(style.misc4_data.translate_z.used_px(zoom, 0.0)),
     ));
   }
   if let Some(rotate) = style.misc3_data.rotate {
     let axis = style.misc4_data.rotate_axis;
-    if axis.is_z() {
-      local.post_mul(Mat4::from_affine(Affine::rotation(rotate)));
-    } else {
-      local.post_mul(Mat4::rotation_3d(axis.0[0], axis.0[1], axis.0[2], rotate));
-    }
+    local.post_mul(Mat4::rotation_3d(
+      f64::from(axis.0[0]),
+      f64::from(axis.0[1]),
+      f64::from(axis.0[2]),
+      f64::from(*rotate),
+    ));
   }
   if let Some(scale) = style.misc3_data.scale {
     local.post_mul(Mat4::scale(
-      scale.x.0,
-      scale.y.0,
-      style.misc4_data.scale_z.0,
+      f64::from(scale.x.0),
+      f64::from(scale.y.0),
+      f64::from(style.misc4_data.scale_z.0),
     ));
   }
   if let Some(motion) = context.offset_path_affine(ox, oy, width, height) {
@@ -729,39 +852,36 @@ pub(crate) fn resolve_3d_transform(
       local.post_mul(transform_to_mat4(transform, zoom, width, height));
     }
   }
-  local.post_mul(Mat4::translation(-ox, -oy, -oz));
+  local.post_mul(Mat4::translation(-ox64, -oy64, -oz64));
 
-  let mut m = Mat4::translation(layout.location.x, layout.location.y, 0.0);
+  let mut m = Mat4::translation(f64::from(layout.location.x), f64::from(layout.location.y), 0.0);
   m.post_mul(local);
   if let Some(parent_p) = parent_perspective {
-    let mut p = Mat4::translation(parent_p.origin.x, parent_p.origin.y, 0.0);
-    p.post_mul(Mat4::perspective(parent_p.distance));
-    p.post_mul(Mat4::translation(
-      -parent_p.origin.x,
-      -parent_p.origin.y,
-      0.0,
-    ));
+    let (px, py) = (f64::from(parent_p.origin.x), f64::from(parent_p.origin.y));
+    let mut p = Mat4::translation(px, py, 0.0);
+    p.post_mul(Mat4::perspective(f64::from(parent_p.distance)));
+    p.post_mul(Mat4::translation(-px, -py, 0.0));
     p.post_mul(m);
     m = p;
   }
   let mut m_world = Mat4::from_affine(base_transform);
   m_world.post_mul(m);
   let det4 = m_world.determinant();
-  if !det4.is_finite() || det4.abs() <= 1e-12 {
+  if !det4.is_normal() {
     return None;
   }
   let proj = m_world.to_projective();
-  if style.misc4_data.backface_visibility == BackfaceVisibility::Hidden {
-    let det3 = proj.determinant();
-    if !det3.is_finite() || det3 * det4 < 0.0 {
-      return None;
-    }
+  let det3 = proj.determinant();
+  if style.misc4_data.backface_visibility == BackfaceVisibility::Hidden
+    && (!det3.is_normal() || det3 * det4 < 0.0)
+  {
+    return None;
   }
   if !proj.has_perspective() {
-    let affine = proj.to_affine()?;
-    if !affine.is_invertible() {
+    if !det3.is_normal() {
       return None;
     }
+    let affine = proj.to_affine()?;
     let next_offset = if affine.is_translation() {
       Point::new(affine.x, affine.y)
     } else {

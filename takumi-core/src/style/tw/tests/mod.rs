@@ -1583,3 +1583,48 @@ fn a_border_style_resets_the_width_below_every_author_rule() {
     assert_eq!(node.root().border_px().top, width, "{css}");
   }
 }
+
+#[test]
+fn theme_variables_override_builtin_keywords() {
+  let rounded = Style::from(
+    TailwindValues::from_str("rounded-full")
+      .unwrap()
+      .into_declaration_block(Viewport::new((100, 100)), &Default::default()),
+  )
+  .inherit(&root_with(&[("--radius-full", "8px")]));
+  assert_eq!(rounded.surround_data.border_top_left_radius.x, Length::Px(8.0));
+
+  #[cfg(feature = "native-motion")]
+  {
+    use crate::style::Perspective;
+
+    let persp = Style::from(
+      TailwindValues::from_str("perspective-none")
+        .unwrap()
+        .into_declaration_block(Viewport::new((100, 100)), &Default::default()),
+    );
+    assert_eq!(
+      persp.clone().inherit(&ComputedStyle::default()).misc4_data.perspective,
+      Perspective::None
+    );
+    assert_eq!(
+      persp
+        .inherit(&root_with(&[("--perspective-none", "600px")]))
+        .misc4_data
+        .perspective,
+      Perspective::Length(Length::Px(600.0))
+    );
+
+    let origin = Style::from(
+      TailwindValues::from_str("perspective-origin-top")
+        .unwrap()
+        .into_declaration_block(Viewport::new((100, 100)), &Default::default()),
+    );
+    let themed_origin = origin.inherit(&root_with(&[("--perspective-origin-top", "25% 75%")]));
+    assert_eq!(
+      themed_origin.misc4_data.perspective_origin.to_point(1.0, 100.0, 100.0),
+      (25.0, 75.0)
+    );
+    assert_eq!(themed_origin.misc4_data.perspective, Perspective::None);
+  }
+}

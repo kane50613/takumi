@@ -215,11 +215,19 @@ impl Utility {
 
     if let Value::Named(name) = value
       && let Some(utility) = rows().find_map(|row| {
-        let css = row.keyword(name, negative)?;
+        let raw = row.keyword_unsigned(name, negative)?;
+        let mut variables: SmallVec<[String; 2]> = SmallVec::new();
+
+        for kind in row.kinds().chain(None) {
+          if let Some(Reading::Themed(variable)) = value.named(kind) {
+            variables.push(variable);
+          }
+        }
+        let css = signed(reads(&variables, &raw), negative);
         let mut utility = Self::from_row(row);
 
         utility
-          .write_value(row, &css, &[], modifier)
+          .write_value(row, &css, &variables, modifier)
           .then_some(utility)
       })
     {
@@ -538,20 +546,23 @@ impl Utility {
       let declarations = self.parse_property(property, &css);
 
       for declaration in declarations {
-        self.declarations.push(declaration, false);
+        self.declarations.push_raw(declaration, false);
       }
       return;
     }
 
-    let default =
-      with_theme(&css, &variables, 0).map(|css| self.parse_property(property, &css).into_vec());
+    let default = with_theme(&css, &variables, themed, 0)
+      .map(|css| self.parse_property(property, &css).into_vec());
     let deferred = DeferredDeclaration {
       property,
       specified_value: css.into_owned(),
     };
 
     if default.is_none() {
-      variables = themed.iter().map(|name| name.as_str().into()).collect();
+      variables.clear();
+    }
+    for name in themed {
+      variables.push(name.as_str().into());
     }
 
     let declaration = if variables.is_empty() {
@@ -564,7 +575,7 @@ impl Utility {
       }))
     };
 
-    self.declarations.push(declaration, false);
+    self.declarations.push_raw(declaration, false);
   }
 }
 
@@ -597,8 +608,8 @@ impl UtilityRow {
       .filter(|kind| *kind != "-")
   }
 
-  /// The CSS its keyword `name` stands for, a length alone when `negative`.
-  fn keyword(self, name: &str, negative: bool) -> Option<String> {
+  /// The unsigned CSS its keyword `name` stands for, a length alone when `negative`.
+  fn keyword_unsigned(self, name: &str, negative: bool) -> Option<String> {
     // Some utilities have dozens, so this compares them in place.
     let after = self.values.bytes().enumerate().find_map(|(at, byte)| {
       let end = at + 1 + name.len();
@@ -614,7 +625,7 @@ impl UtilityRow {
     };
 
     (!negative || css.starts_with(|first: char| first.is_ascii_digit()))
-      .then(|| signed(css.replace('_', " "), negative))
+      .then(|| css.replace('_', " "))
   }
 
   /// The property of CSS itself that holds the value, if one does.
@@ -656,7 +667,7 @@ impl UtilityRow {
       && self.bracketed(value).is_some_and(|css| {
         let css = with_defaults(&css, &mut variables, 0);
 
-        with_theme(&css, &variables, 0).is_some_and(|css| {
+        with_theme(&css, &variables, &[], 0).is_some_and(|css| {
           PropertyId::from_kebab_case(holder)
             .parse_text(&css, ParseMode::Css)
             .is_ok()
@@ -849,7 +860,7 @@ fn find_function(css: &str) -> Option<(usize, &'static str)> {
 
 /// What [`with_defaults`] wrote with the fallback in place of each `var()`, or `None` when one reads
 /// none of `variables`, those of the theme.
-fn with_theme(css: &str, variables: &[Box<str>], depth: usize) -> Option<String> {
+fn with_theme(css: &str, variables: &[Box<str>], themed: &[String], depth: usize) -> Option<String> {
   if !css.contains("var(") {
     return Some(css.to_owned());
   }
@@ -865,11 +876,13 @@ fn with_theme(css: &str, variables: &[Box<str>], depth: usize) -> Option<String>
     let end = find_top_level(inside, ')')?;
     let (name, default) = inside[..end].split_once(',')?;
 
-    if !variables.iter().any(|variable| **variable == *name) {
+    if !variables.iter().any(|variable| **variable == *name)
+      && !themed.iter().any(|variable| variable == name)
+    {
       return None;
     }
     out.push_str(before);
-    out.push_str(&with_theme(default, variables, depth + 1)?);
+    out.push_str(&with_theme(default, variables, themed, depth + 1)?);
     rest = &inside[end + 1..];
   }
   Some(out + rest)

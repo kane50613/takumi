@@ -519,7 +519,7 @@ const UNSUPPORTED_PROPERTIES: &[UnsupportedHint] = &[
   UnsupportedHint {
     name: "backface-visibility",
     nearest: "transform (2D + 2D-equivalent 3D)",
-    note: "Backface culling for 3D rotations works in CLI, Node, and Rust raster output, and not in WebAssembly, SVG, or PDF.",
+    note: "Applies backface culling in builds with native-motion (raster, SVG, and PDF); rejected in builds without it such as WebAssembly.",
   },
   #[cfg(not(feature = "animation"))]
   UnsupportedHint {

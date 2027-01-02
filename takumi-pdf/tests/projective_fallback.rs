@@ -44,7 +44,7 @@ fn projective_transform_warns_once_and_renders_valid_pdf() {
 
 #[cfg(not(feature = "native-motion"))]
 #[test]
-fn projective_transform_rejected_at_parse_without_native_motion() {
+fn projective_html_renders_valid_pdf_without_native_motion() {
   let html = r#"
     <div style="width:240px;height:140px;background:#ffffff;perspective:500px">
       <div style="width:60px;height:60px;background:#2563eb;transform:rotateY(35deg)"></div>
@@ -58,10 +58,8 @@ fn projective_transform_rejected_at_parse_without_native_motion() {
     .node(parsed.node)
     .fonts(&fonts)
     .build();
-  options.warnings = warnings.clone();
+  options.warnings = warnings;
 
   let pdf = render(options.into()).expect("render pdf");
   assert!(pdf.starts_with(b"%PDF-"), "expected PDF header");
-  let list: Vec<String> = warnings.take().into_iter().map(|w| w.to_string()).collect();
-  assert!(!list.is_empty(), "expected parse warnings for 3D CSS");
 }

@@ -56,9 +56,42 @@ function declarations(nodes: AstNode[]): [string, string][] {
   });
 }
 
-function css(name: string, compiler = design): string | undefined {
+function ruleProperties(nodes: AstNode[]): string[] {
+  return nodes.flatMap((node) => {
+    if (node.kind === "declaration" && node.value !== undefined) {
+      return [node.property];
+    }
+    if (node.kind === "rule" || (node.kind === "at-rule" && node.name === "@supports")) {
+      return ruleProperties(node.nodes);
+    }
+    return [];
+  });
+}
+
+function css(name: string, compiler = design, onlyRoot?: string): string | undefined {
   // rule.rs adds the breakpoints of `container`, which are in effect at render time.
   const [nodes] = compiler.candidatesToAst([name]);
+  const allowed = onlyRoot
+    ? (() => {
+        const candidates = Array.from(compiler.parseCandidate(name)).filter(
+          (candidate) => compiler.compileAstNodes(candidate).length > 0,
+        );
+        if (candidates.length <= 1) {
+          return undefined;
+        }
+        return new Set(
+          candidates
+            .filter((candidate) => candidate.kind === "functional" && candidate.root === onlyRoot)
+            .flatMap((candidate) =>
+              compiler
+                .compileAstNodes(candidate)
+                .flatMap((rule) =>
+                  rule.node.kind === "rule" ? ruleProperties(rule.node.nodes) : [],
+                ),
+            ),
+        );
+      })()
+    : undefined;
   let body: string | undefined;
   for (const node of nodes ?? []) {
     if (node.kind === "at-rule" && node.name === "@property") {
@@ -66,7 +99,9 @@ function css(name: string, compiler = design): string | undefined {
       variables.set(node.params, initial ?? variables.get(node.params) ?? "");
     }
     if (node.kind === "rule" && !node.selector.endsWith("::placeholder")) {
-      const values = declarations(node.nodes);
+      const values = declarations(node.nodes).filter(
+        ([property]) => !allowed || allowed.has(property),
+      );
       const selector = node.selector.includes("> :not(:last-child)") ? "> " : "";
       body = selector + values.map(([key, value]) => `${key}:${value}`).join(";");
     }
@@ -111,7 +146,7 @@ function templates(root: string) {
 
   function add(kind: string, suffix: string, value: string, fallback?: string) {
     const name = `${root}-${suffix}`;
-    const body = css(referenceFor(name), samples);
+    const body = css(referenceFor(name), samples, root);
     if (!body?.includes(value) || body === fallback) {
       return;
     }

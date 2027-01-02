@@ -730,6 +730,34 @@ macro_rules! define_style {
               self.base_data_mut().display =
                 from.base_data.display.interpolate(to.base_data.display, at.progress);
             }
+            #[cfg(feature = "native-motion")]
+            LonghandId::Rotate => {
+              let from_rot = from.misc3_data.rotate.map(|a| {
+                (
+                  from.misc4_data.rotate_axis.0.map(f64::from),
+                  f64::from(*a),
+                )
+              });
+              let to_rot = to.misc3_data.rotate.map(|a| {
+                (
+                  to.misc4_data.rotate_axis.0.map(f64::from),
+                  f64::from(*a),
+                )
+              });
+              match crate::style::interpolate_rotation(from_rot, to_rot, f64::from(at.progress)) {
+                Some((axis, angle)) => {
+                  self.misc3_data_mut().rotate = Some(crate::style::Angle::new(angle as f32));
+                  self.misc4_data_mut().rotate_axis =
+                    crate::style::RotateAxis([axis[0] as f32, axis[1] as f32, axis[2] as f32]);
+                }
+                None => {
+                  self.misc3_data_mut().rotate = None;
+                  self.misc4_data_mut().rotate_axis = crate::style::RotateAxis::default();
+                }
+              }
+            }
+            #[cfg(feature = "native-motion")]
+            LonghandId::RotateAxis => {}
             _ if LonghandId::DISCRETE.contains(&property) => {
               let source = if at.progress >= 0.5 { to } else { from };
               self.copy_value(property, source.value(property));

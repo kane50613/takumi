@@ -188,10 +188,46 @@ impl StyleDeclarationBlock {
     }
   }
 
-  /// Appends a declaration and records whether it was important.
-  pub fn push(&mut self, declaration: StyleDeclaration, important: bool) {
+  /// Appends a declaration without synthesizing companion 3D resets (for parsers and internal
+  /// block transforms that already preserve paired declarations).
+  pub(crate) fn push_raw(&mut self, declaration: StyleDeclaration, important: bool) {
     self.important.push(self.declarations.len(), important);
     self.declarations.push(declaration);
+  }
+
+  /// Appends a declaration and records whether it was important.
+  pub fn push(&mut self, declaration: StyleDeclaration, important: bool) {
+    #[cfg(feature = "native-motion")]
+    let companion = match &declaration {
+      StyleDeclaration::TransformOrigin(_) => {
+        Some(StyleDeclaration::TransformOriginZ(crate::style::Length::zero()))
+      }
+      StyleDeclaration::Translate(_) => {
+        Some(StyleDeclaration::TranslateZ(crate::style::Length::zero()))
+      }
+      StyleDeclaration::Rotate(_) => Some(StyleDeclaration::RotateAxis(
+        crate::style::RotateAxis::default(),
+      )),
+      StyleDeclaration::Scale(_) => Some(StyleDeclaration::ScaleZ(crate::style::ScaleZ::default())),
+      StyleDeclaration::CssWideKeyword(LonghandId::TransformOrigin, keyword) => Some(
+        StyleDeclaration::CssWideKeyword(LonghandId::TransformOriginZ, *keyword),
+      ),
+      StyleDeclaration::CssWideKeyword(LonghandId::Translate, keyword) => Some(
+        StyleDeclaration::CssWideKeyword(LonghandId::TranslateZ, *keyword),
+      ),
+      StyleDeclaration::CssWideKeyword(LonghandId::Rotate, keyword) => Some(
+        StyleDeclaration::CssWideKeyword(LonghandId::RotateAxis, *keyword),
+      ),
+      StyleDeclaration::CssWideKeyword(LonghandId::Scale, keyword) => Some(
+        StyleDeclaration::CssWideKeyword(LonghandId::ScaleZ, *keyword),
+      ),
+      _ => None,
+    };
+    self.push_raw(declaration, important);
+    #[cfg(feature = "native-motion")]
+    if let Some(companion) = companion {
+      self.push_raw(companion, important);
+    }
   }
 
   /// Appends what the `key: value` entry of a style object declares, or records it as ignored,
@@ -306,7 +342,7 @@ impl StyleDeclarationBlock {
 
   fn append_parsed_declarations(&mut self, declarations: ParsedDeclarations, important: bool) {
     for declaration in declarations {
-      self.push(declaration, important);
+      self.push_raw(declaration, important);
     }
   }
 
@@ -368,7 +404,7 @@ impl StyleDeclarationBlock {
         target.push_element_state(name);
       }
 
-      target.push(declaration, is_important);
+      target.push_raw(declaration, is_important);
     }
 
     (normal, important)

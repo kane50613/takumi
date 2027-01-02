@@ -12,6 +12,7 @@ use takumi_core::{
 
 use crate::{
   canvas::{Canvas, CanvasSubcanvas, CanvasViewport, MaskView, blit::RowBlend},
+  pixel_budget::{PixelBudget, area},
   pixmap::{Pixmap, PixmapMut, PixmapRef},
 };
 
@@ -39,13 +40,17 @@ fn sample_backdrop_for_projective(
   h_to_canvas: Projective,
   scale: Point<f32>,
   placement: Placement,
-) -> Option<(Placement, Pixmap)> {
+) -> Result<Option<(Placement, Pixmap)>> {
   let src = canvas.pixmap();
   let (sw, sh) = (src.width() as f32, src.height() as f32);
   if sw <= 0.0 || sh <= 0.0 {
-    return None;
+    return Ok(None);
   }
-  let mut dst = Pixmap::new(Size::new(placement.width, placement.height))?;
+  let size = Size::new(placement.width, placement.height);
+  canvas.budget.spend(area(size))?;
+  let Some(mut dst) = Pixmap::new(size) else {
+    return Ok(None);
+  };
   let flat_to_local = Affine::scale(1.0 / scale.x, 1.0 / scale.y)
     * Affine::translation(placement.left as f32, placement.top as f32);
   let h_flat = h_to_canvas.post_mul_affine(flat_to_local);
@@ -74,7 +79,12 @@ fn sample_backdrop_for_projective(
       }
     }
   }
-  Some((placement, dst))
+  Ok(Some((placement, dst)))
+}
+
+fn checked_i32(value: f64) -> Option<i32> {
+  (value.is_finite() && value >= f64::from(i32::MIN) && value <= f64::from(i32::MAX))
+    .then_some(value as i32)
 }
 
 /// Opens a flat offscreen subcanvas for a projective effect layer.
@@ -96,15 +106,19 @@ pub(crate) fn open_projective_effect<T>(
   let Some(scale) = choose_flat_scale(h_to_canvas, content) else {
     return Ok(hidden);
   };
-  let left = (content.left as f32 * scale.x).floor() as i32;
-  let top = (content.top as f32 * scale.y).floor() as i32;
-  let right = (content.right as f32 * scale.x).ceil() as i32;
-  let bottom = (content.bottom as f32 * scale.y).ceil() as i32;
+  let (Some(left), Some(top), Some(right), Some(bottom)) = (
+    checked_i32((f64::from(content.left) * f64::from(scale.x)).floor()),
+    checked_i32((f64::from(content.top) * f64::from(scale.y)).floor()),
+    checked_i32((f64::from(content.right) * f64::from(scale.x)).ceil()),
+    checked_i32((f64::from(content.bottom) * f64::from(scale.y)).ceil()),
+  ) else {
+    return Ok(hidden);
+  };
   let Some(placement) = Placement::from_bounds(left, top, right, bottom) else {
     return Ok(hidden);
   };
   let backdrop_src = if needs_backdrop {
-    sample_backdrop_for_projective(canvas, h_to_canvas, scale, placement)
+    sample_backdrop_for_projective(canvas, h_to_canvas, scale, placement)?
   } else {
     None
   };
@@ -134,11 +148,12 @@ pub(crate) fn finish_projective(
   clip: Option<MaskView<'_>>,
   src: PixmapRef<'_>,
   mode: BlendMode,
-) {
+  budget: &PixelBudget,
+) -> Result<()> {
   let flat_to_local = Affine::scale(1.0 / output.scale.x, 1.0 / output.scale.y)
     * Affine::translation(output.origin.x as f32, output.origin.y as f32);
   let h_flat = output.h_to_canvas.post_mul_affine(flat_to_local);
-  warp_projective(dst, dst_origin, clip, src, h_flat, mode);
+  warp_projective(dst, dst_origin, clip, src, h_flat, mode, budget)
 }
 
 const MAX_PROJECTIVE_PIXELS: f32 = 4_194_304.0;
@@ -158,8 +173,8 @@ fn len2(x: f32, y: f32) -> f32 {
 }
 
 fn choose_flat_scale(h: Projective, bounds: SceneBounds) -> Option<Point<f32>> {
-  let local_w = (bounds.right - bounds.left) as f32;
-  let local_h = (bounds.bottom - bounds.top) as f32;
+  let local_w = (i64::from(bounds.right) - i64::from(bounds.left)) as f32;
+  let local_h = (i64::from(bounds.bottom) - i64::from(bounds.top)) as f32;
   if local_w <= 0.0 || local_h <= 0.0 {
     return None;
   }
@@ -197,7 +212,11 @@ fn choose_flat_scale(h: Projective, bounds: SceneBounds) -> Option<Point<f32>> {
   (sx > 0.0 && sy > 0.0 && sx.is_finite() && sy.is_finite()).then_some(Point::new(sx, sy))
 }
 
-fn build_mipmaps(src: PixmapRef<'_>, max_levels: usize) -> Vec<Pixmap> {
+fn build_mipmaps(
+  src: PixmapRef<'_>,
+  max_levels: usize,
+  budget: &PixelBudget,
+) -> Result<Vec<Pixmap>> {
   let mut levels = Vec::new();
   for _ in 0..max_levels {
     let prev = levels.last().map_or(src, Pixmap::as_ref);
@@ -206,7 +225,9 @@ fn build_mipmaps(src: PixmapRef<'_>, max_levels: usize) -> Vec<Pixmap> {
       break;
     }
     let (nw, nh) = ((pw >> 1).max(1), (ph >> 1).max(1));
-    let Some(mut next) = Pixmap::new(Size::new(nw as u32, nh as u32)) else {
+    let size = Size::new(nw as u32, nh as u32);
+    budget.spend(area(size))?;
+    let Some(mut next) = Pixmap::new(size) else {
       break;
     };
     let prev_px = prev.pixels();
@@ -226,7 +247,7 @@ fn build_mipmaps(src: PixmapRef<'_>, max_levels: usize) -> Vec<Pixmap> {
     }
     levels.push(next);
   }
-  levels
+  Ok(levels)
 }
 
 fn sample_bilinear_clamped(src: PixmapRef<'_>, u: f32, v: f32) -> [f32; 4] {
@@ -287,11 +308,12 @@ fn warp_projective(
   src: PixmapRef<'_>,
   h_flat: Projective,
   mode: BlendMode,
-) {
+  budget: &PixelBudget,
+) -> Result<()> {
   let (src_w, src_h) = (src.width() as f32, src.height() as f32);
   let (dst_w, dst_h) = (dst.width() as i32, dst.height() as i32);
   if src_w <= 0.0 || src_h <= 0.0 || dst_w <= 0 || dst_h <= 0 {
-    return;
+    return Ok(());
   }
 
   let h_dst = h_flat.pre_mul_affine(Affine::translation(
@@ -300,7 +322,7 @@ fn warp_projective(
   ));
   let (verts, count) = h_dst.clip_rect_near_plane(0.0, 0.0, src_w, src_h);
   if count == 0 {
-    return;
+    return Ok(());
   }
 
   let (mut min_x, mut min_y) = (f32::INFINITY, f32::INFINITY);
@@ -321,20 +343,22 @@ fn warp_projective(
   let x1 = ((max_x + 1.0).ceil() as i32).clamp(0, dst_w);
   let y1 = ((max_y + 1.0).ceil() as i32).clamp(0, dst_h);
   if x0 >= x1 || y0 >= y1 {
-    return;
+    return Ok(());
   }
 
   let Some(inv) = h_dst.invert() else {
-    return;
+    return Ok(());
   };
   let m = inv.0;
+
+  budget.spend(area(Size::new((x1 - x0) as u32, (y1 - y0) as u32)))?;
 
   let max_levels = if min_scale.is_finite() && min_scale > 0.0 && min_scale < 1.0 {
     (-fast_log2(min_scale)).ceil().clamp(0.0, 10.0) as usize
   } else {
     0
   };
-  let mips = build_mipmaps(src, max_levels);
+  let mips = build_mipmaps(src, max_levels, budget)?;
 
   let span_w = (x1 - x0) as usize;
   let mut row_buf = vec![[0u8; 4]; span_w];
@@ -428,5 +452,67 @@ fn warp_projective(
       None => mode.blend_row(dst_row, out_row),
       Some(alphas) => mode.blend_row_masked(dst_row, out_row, alphas),
     }
+  }
+  Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+  use takumi_core::{Cache, style::Mat4};
+
+  use super::*;
+
+  #[test]
+  fn choose_flat_scale_handles_wide_i32_bounds_without_overflow() {
+    let bounds = SceneBounds {
+      left: -1_100_000_000,
+      top: -1_100_000_000,
+      right: 1_100_000_000,
+      bottom: 1_100_000_000,
+    };
+    let h = Mat4::IDENTITY.to_projective();
+    let scale = choose_flat_scale(h, bounds).expect("wide bounds should yield positive scale");
+    assert!(scale.x > 0.0 && scale.y > 0.0);
+  }
+
+  #[test]
+  fn projective_warp_mipmaps_and_backdrop_charge_pixel_budget() {
+    // 2x2 source projected across a 200x200 destination (40,000 pixels) must fail a 1,000px budget.
+    let h = Mat4([
+      1.0, 0.0, 0.0, 1e-6, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0005,
+    ])
+    .to_projective();
+    let src = Pixmap::new(Size::new(2, 2)).unwrap();
+    let mut dst = Pixmap::new(Size::new(200, 200)).unwrap();
+    let tight = PixelBudget::new(1_000);
+    assert!(
+      warp_projective(
+        &mut dst.as_mut(),
+        Point::new(0, 0),
+        None,
+        src.as_ref(),
+        h,
+        BlendMode::Normal,
+        &tight,
+      )
+      .is_err(),
+      "warp must fail before drawing when destination exceeds budget"
+    );
+
+    // Mipmap pyramid of a 64x64 source needs 32x32=1024 px at level 1 and must fail a 500px budget.
+    let big_src = Pixmap::new(Size::new(64, 64)).unwrap();
+    assert!(
+      build_mipmaps(big_src.as_ref(), 4, &PixelBudget::new(500)).is_err(),
+      "mipmap build must charge budget before allocating levels"
+    );
+
+    // Backdrop sampling of a 40x40 placement (1600 px) must fail a 500px budget.
+    let mut canvas = Canvas::try_new(Size::new(100, 100), Cache::default()).unwrap();
+    canvas.budget = PixelBudget::new(500);
+    let placement = Placement::from_bounds(0, 0, 40, 40).unwrap();
+    assert!(
+      sample_backdrop_for_projective(&canvas, Mat4::IDENTITY.to_projective(), Point::new(1.0, 1.0), placement).is_err(),
+      "backdrop sampling must charge budget before allocating"
+    );
   }
 }

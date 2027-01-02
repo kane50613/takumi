@@ -256,3 +256,299 @@ fn starting_style_interpolates_3d_transform_like_keyframes() {
   assert_ne!(t_mid.as_raw(), t_end.as_raw());
   assert_eq!(t_mid.as_raw(), kf_mid.as_raw());
 }
+
+#[test]
+fn typed_rust_setters_reset_3d_companion_fields() {
+  use takumi_core::style::{
+    Angle, Length, PercentageNumber, PositionValue, RotateAxis, ScaleZ, SpacePair, Style,
+    StyleDeclaration,
+  };
+
+  let css = r#"
+    .target {
+      scale: 1 1 2;
+      translate: 0 0 80px;
+      rotate: y 60deg;
+      transform-origin: 0 0 -100px;
+    }
+    .imp {
+      scale: 1 1 2 !important;
+      translate: 0 0 80px !important;
+      rotate: y 60deg !important;
+      transform-origin: 0 0 -100px !important;
+    }
+  "#;
+  let inline = Style::default()
+    .scale(Some(SpacePair::from_pair(
+      PercentageNumber(2.0),
+      PercentageNumber(2.0),
+    )))
+    .translate(Some(SpacePair::from_pair(Length::Px(10.0), Length::Px(0.0))))
+    .rotate(Some(Angle::new(30.0)))
+    .transform_origin(PositionValue::center());
+  let inline_imp = Style::default()
+    .with_important(StyleDeclaration::Scale(Some(SpacePair::from_pair(
+      PercentageNumber(2.0),
+      PercentageNumber(2.0),
+    ))))
+    .with_important(StyleDeclaration::Translate(Some(SpacePair::from_pair(
+      Length::Px(10.0),
+      Length::Px(0.0),
+    ))))
+    .with_important(StyleDeclaration::Rotate(Some(Angle::new(30.0))))
+    .with_important(StyleDeclaration::TransformOrigin(PositionValue::center()));
+
+  let root = Node::container([
+    Node::container([]).with_class_name("target").with_style(inline),
+    Node::container([])
+      .with_class_name("imp")
+      .with_style(inline_imp),
+  ]);
+  let options = RenderOptions::builder()
+    .viewport(Viewport::new((100, 100)))
+    .node(root)
+    .fonts(&CONTEXT)
+    .stylesheet(StyleSheet::parse_loosy(css).into())
+    .build();
+  let tree = options.into_render_tree();
+  let children: Vec<_> = tree.root().children().collect();
+  for (i, child) in children.iter().enumerate() {
+    let s = &child.get().context.style;
+    assert_eq!(s.misc4_data.scale_z, ScaleZ(1.0), "child {i} scale_z");
+    assert_eq!(
+      s.misc4_data.translate_z,
+      Length::zero(),
+      "child {i} translate_z"
+    );
+    assert_eq!(
+      s.misc4_data.rotate_axis,
+      RotateAxis([0.0, 0.0, 1.0]),
+      "child {i} rotate_axis"
+    );
+    assert_eq!(
+      s.misc4_data.transform_origin_z,
+      Length::zero(),
+      "child {i} transform_origin_z"
+    );
+  }
+}
+
+#[test]
+fn rotate3d_huge_axis_does_not_overflow() {
+  let huge = r#"
+    <div style="width:160px;height:160px;background:#ffffff;display:flex;align-items:center;justify-content:center">
+      <div style="width:80px;height:80px;background:#1d4ed8;transform:perspective(400px) rotate3d(1e20, 0, 0, 60deg)"></div>
+    </div>
+  "#;
+  let normal = r#"
+    <div style="width:160px;height:160px;background:#ffffff;display:flex;align-items:center;justify-content:center">
+      <div style="width:80px;height:80px;background:#1d4ed8;transform:perspective(400px) rotateX(60deg)"></div>
+    </div>
+  "#;
+  let (bmp_huge, _) = render_html_at(huge, "", 160, 160, 0, 1.0);
+  let (bmp_normal, _) = render_html_at(normal, "", 160, 160, 0, 1.0);
+  assert_eq!(bmp_huge.as_raw(), bmp_normal.as_raw());
+}
+
+#[test]
+fn small_homogeneous_matrix3d_keeps_perspective() {
+  let html = r#"
+    <div style="position:relative;width:1010px;height:40px;background:#ffffff">
+      <div style="position:absolute;left:0;top:0;width:1000px;height:40px;background:#1d4ed8;transform-origin:0 0;transform:matrix3d(0.001, 0, 0, 1e-8, 0, 0.001, 0, 0, 0, 0, 0.001, 0, 0, 0, 0, 0.001)"></div>
+    </div>
+  "#;
+  let (bmp, _) = render_html_at(html, "", 1010, 40, 0, 1.0);
+  // Right edge maps to 1000 / (1 + 0.01) = 990.099px, not 1000px.
+  assert_eq!(pixel(&bmp, 985, 20), [29, 78, 216, 255]);
+  assert_eq!(pixel(&bmp, 995, 20), [255, 255, 255, 255]);
+}
+
+#[test]
+fn rotate_negative_z_and_zero_axis_do_not_shortcut_to_positive_z() {
+  let neg_z = r#"
+    <div style="position:relative;width:120px;height:120px;background:#ffffff">
+      <div style="position:absolute;left:30px;top:30px;width:60px;height:20px;background:#dc2626;rotate:0 0 -1 45deg"></div>
+    </div>
+  "#;
+  let expected_neg = r#"
+    <div style="position:relative;width:120px;height:120px;background:#ffffff">
+      <div style="position:absolute;left:30px;top:30px;width:60px;height:20px;background:#dc2626;rotate:-45deg"></div>
+    </div>
+  "#;
+  let zero_axis = r#"
+    <div style="position:relative;width:120px;height:120px;background:#ffffff">
+      <div style="position:absolute;left:30px;top:30px;width:60px;height:20px;background:#dc2626;rotate:0 0 0 45deg"></div>
+    </div>
+  "#;
+  let identity = r#"
+    <div style="position:relative;width:120px;height:120px;background:#ffffff">
+      <div style="position:absolute;left:30px;top:30px;width:60px;height:20px;background:#dc2626"></div>
+    </div>
+  "#;
+  let (bmp_neg, _) = render_html_at(neg_z, "", 120, 120, 0, 1.0);
+  let (bmp_exp, _) = render_html_at(expected_neg, "", 120, 120, 0, 1.0);
+  assert_eq!(bmp_neg.as_raw(), bmp_exp.as_raw());
+
+  let (bmp_zero, _) = render_html_at(zero_axis, "", 120, 120, 0, 1.0);
+  let (bmp_id, _) = render_html_at(identity, "", 120, 120, 0, 1.0);
+  assert_eq!(bmp_zero.as_raw(), bmp_id.as_raw());
+}
+
+#[test]
+fn rotate_none_to_y_90deg_interpolates_on_y_axis() {
+  let html = r#"
+    <div style="width:160px;height:160px;background:#ffffff;perspective:400px;display:flex;align-items:center;justify-content:center">
+      <div class="card"></div>
+    </div>
+  "#;
+  let kf_css = r#"
+    @keyframes spin { from { rotate: none; } to { rotate: y 90deg; } }
+    .card { width: 80px; height: 80px; background: #1d4ed8; animation: spin 1000ms linear both; }
+  "#;
+  let tr_css = r#"
+    .card { width: 80px; height: 80px; background: #1d4ed8; rotate: y 90deg; transition: rotate 1000ms linear; }
+    @starting-style { .card { rotate: none; } }
+  "#;
+  let static_mid = r#"
+    .card { width: 80px; height: 80px; background: #1d4ed8; rotate: y 45deg; }
+  "#;
+  let (kf, _) = render_html_at(html, kf_css, 160, 160, 500, 1.0);
+  let (tr, _) = render_html_at(html, tr_css, 160, 160, 500, 1.0);
+  let (expected, _) = render_html_at(html, static_mid, 160, 160, 0, 1.0);
+  assert_eq!(kf.as_raw(), expected.as_raw());
+  assert_eq!(tr.as_raw(), expected.as_raw());
+}
+
+#[test]
+fn matrix3d_interpolates_via_decomposition_not_component_lerp() {
+  let html = r#"
+    <div style="width:200px;height:120px;background:#ffffff;display:flex;align-items:center;justify-content:center">
+      <div class="card"></div>
+    </div>
+  "#;
+  let from_m = "matrix3d(0.5, 0, 0.8660254, 0, 0, 1, 0, 0, -0.8660254, 0, 0.5, 0, 0, 0, 0, 1)";
+  let to_m = "matrix3d(0.5, 0, -0.8660254, 0, 0, 1, 0, 0, 0.8660254, 0, 0.5, 0, 0, 0, 0, 1)";
+  let kf_css = format!(
+    "@keyframes m {{ from {{ transform: {from_m}; }} to {{ transform: {to_m}; }} }}
+     .card {{ width: 100px; height: 60px; background: #1d4ed8; animation: m 1000ms linear both; }}"
+  );
+  let tr_css = format!(
+    ".card {{ width: 100px; height: 60px; background: #1d4ed8; transform: {to_m}; transition: transform 1000ms linear; }}
+     @starting-style {{ .card {{ transform: {from_m}; }} }}"
+  );
+  let (kf, _) = render_html_at(html, &kf_css, 200, 120, 500, 1.0);
+  let (tr, _) = render_html_at(html, &tr_css, 200, 120, 500, 1.0);
+  // At t=0.5, rotateY(-60deg) -> rotateY(+60deg) passes through identity (full 100px width: x=55..145).
+  assert_eq!(pixel(&kf, 55, 60), [29, 78, 216, 255]);
+  assert_eq!(pixel(&kf, 145, 60), [29, 78, 216, 255]);
+  assert_eq!(kf.as_raw(), tr.as_raw());
+}
+
+#[test]
+fn different_axis_rotations_and_mismatched_lists_interpolate_smoothly() {
+  let html = r#"
+    <div style="width:200px;height:160px;background:#ffffff;perspective:400px;display:flex;align-items:center;justify-content:center">
+      <div class="card"></div>
+    </div>
+  "#;
+  let slerp_kf = r#"
+    @keyframes r { from { transform: rotateX(60deg); } to { transform: rotateY(60deg); } }
+    .card { width: 80px; height: 80px; background: #1d4ed8; animation: r 1000ms linear both; }
+  "#;
+  let slerp_tr = r#"
+    .card { width: 80px; height: 80px; background: #1d4ed8; transform: rotateY(60deg); transition: transform 1000ms linear; }
+    @starting-style { .card { transform: rotateX(60deg); } }
+  "#;
+  let (r0, _) = render_html_at(html, slerp_kf, 200, 160, 0, 1.0);
+  let (r25, _) = render_html_at(html, slerp_kf, 200, 160, 250, 1.0);
+  let (r50, _) = render_html_at(html, slerp_kf, 200, 160, 500, 1.0);
+  let (r100, _) = render_html_at(html, slerp_kf, 200, 160, 1000, 1.0);
+  let (tr50, _) = render_html_at(html, slerp_tr, 200, 160, 500, 1.0);
+  assert_ne!(r25.as_raw(), r0.as_raw());
+  assert_ne!(r25.as_raw(), r100.as_raw());
+  assert_ne!(r50.as_raw(), r0.as_raw());
+  assert_ne!(r50.as_raw(), r100.as_raw());
+  assert_eq!(r50.as_raw(), tr50.as_raw());
+
+  let mismatch_kf = r#"
+    @keyframes m {
+      from { transform: translateX(40px) rotateY(45deg); }
+      to   { transform: rotateY(45deg) translateX(40px); }
+    }
+    .card { width: 60px; height: 60px; background: #dc2626; animation: m 1000ms linear both; }
+  "#;
+  let (m0, _) = render_html_at(html, mismatch_kf, 200, 160, 0, 1.0);
+  let (m25, _) = render_html_at(html, mismatch_kf, 200, 160, 250, 1.0);
+  let (m100, _) = render_html_at(html, mismatch_kf, 200, 160, 1000, 1.0);
+  assert_ne!(m25.as_raw(), m0.as_raw());
+  assert_ne!(m25.as_raw(), m100.as_raw());
+
+  let pct_kf = r#"
+    @keyframes p {
+      from { transform: translateX(50%) rotateY(45deg); }
+      to   { transform: rotateY(45deg) translateX(50%); }
+    }
+    .card { width: 60px; height: 60px; background: #16a34a; animation: p 1000ms linear both; }
+  "#;
+  let (p0, _) = render_html_at(html, pct_kf, 200, 160, 0, 1.0);
+  let (p25, _) = render_html_at(html, pct_kf, 200, 160, 250, 1.0);
+  let (p100, _) = render_html_at(html, pct_kf, 200, 160, 1000, 1.0);
+  assert_ne!(p25.as_raw(), p0.as_raw());
+  assert_ne!(p25.as_raw(), p100.as_raw());
+}
+
+#[test]
+fn matrix3d_translation_and_perspective_scale_with_dpr() {
+  let html = r#"
+    <div style="position:relative;width:200px;height:100px;background:#ffffff">
+      <div style="position:absolute;left:20px;top:20px;width:40px;height:40px;background:#1d4ed8;transform-origin:0 0;transform:matrix3d(1, 0, 0, -0.002, 0, 1, 0, 0, 0, 0, 1, 0, 40, 0, 0, 1)"></div>
+    </div>
+  "#;
+  let (bmp1, _) = render_html_at(html, "", 200, 100, 0, 1.0);
+  let (bmp2, _) = render_html_at(html, "", 400, 200, 0, 2.0);
+  // Box starts at CSS x = 20 + 40 = 60 (device x = 120 at DPR 2).
+  // At CSS x = 50 (device x = 100), it must be background white; at CSS x = 80 (device x = 160), blue.
+  assert_eq!(pixel(&bmp1, 50, 40), [255, 255, 255, 255]);
+  assert_eq!(pixel(&bmp1, 80, 40), [29, 78, 216, 255]);
+  assert_eq!(pixel(&bmp2, 100, 80), [255, 255, 255, 255]);
+  assert_eq!(pixel(&bmp2, 160, 80), [29, 78, 216, 255]);
+}
+
+#[test]
+fn matrix3d_z_scale_is_not_collapsed_to_2d() {
+  let with_m3d = r#"
+    <div style="width:200px;height:160px;background:#ffffff;display:flex;align-items:center;justify-content:center">
+      <div style="width:60px;height:60px;background:#1d4ed8;transform:perspective(300px) rotateY(45deg) matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 2, 0, 0, 0, 0, 1) translateZ(40px)"></div>
+    </div>
+  "#;
+  let with_scalez = r#"
+    <div style="width:200px;height:160px;background:#ffffff;display:flex;align-items:center;justify-content:center">
+      <div style="width:60px;height:60px;background:#1d4ed8;transform:perspective(300px) rotateY(45deg) scaleZ(2) translateZ(40px)"></div>
+    </div>
+  "#;
+  let (bmp_m3d, _) = render_html_at(with_m3d, "", 200, 160, 0, 1.0);
+  let (bmp_sz, _) = render_html_at(with_scalez, "", 200, 160, 0, 1.0);
+  assert_eq!(bmp_m3d.as_raw(), bmp_sz.as_raw());
+}
+
+#[test]
+fn small_determinant_matrix3d_still_renders() {
+  let html = r#"
+    <div style="width:120px;height:120px;background:#ffffff;display:flex;align-items:center;justify-content:center">
+      <div style="width:60px;height:60px;background:#dc2626;transform:matrix3d(0.0005, 0, 0, 0, 0, 0.0005, 0, 0, 0, 0, 0.0005, 0, 0, 0, 0, 0.0005)"></div>
+    </div>
+  "#;
+  let (bmp, _) = render_html_at(html, "", 120, 120, 0, 1.0);
+  assert_eq!(pixel(&bmp, 60, 60), [220, 38, 38, 255]);
+}
+
+#[test]
+fn projective_huge_shadow_bounds_do_not_overflow() {
+  let html = r#"
+    <div style="width:120px;height:120px;background:#ffffff;display:flex;align-items:center;justify-content:center">
+      <div style="width:40px;height:40px;background:#1d4ed8;box-shadow:0 0 0 1100000000px #dc2626;transform:perspective(400px) rotateY(30deg)"></div>
+    </div>
+  "#;
+  let (bmp, _) = render_html_at(html, "", 120, 120, 0, 1.0);
+  assert_eq!((bmp.width(), bmp.height()), (120, 120));
+}

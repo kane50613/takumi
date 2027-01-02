@@ -397,7 +397,7 @@ impl Canvas {
     subcanvas: CanvasSubcanvas,
     output: crate::projective::ProjectiveOutput,
     mode: BlendMode,
-  ) {
+  ) -> takumi_core::error::Result<()> {
     let pixmap = self.take_subcanvas(subcanvas);
     let clip = self.constraint_mask_stack.last().map(|entry| MaskView {
       mask: &entry.mask,
@@ -411,7 +411,8 @@ impl Canvas {
       clip,
       pixmap.as_ref(),
       mode,
-    );
+      &self.budget,
+    )
   }
 
   /// Ends `subcanvas` without compositing it, returning what was painted into it.
