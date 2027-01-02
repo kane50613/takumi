@@ -10,8 +10,16 @@ packages:
   "@takumi-rs/cli": patch
 ---
 
-# Make unsupported CSS and generic font warnings accurate
+# Warn about CSS that is not supported without blaming its spelling
 
-- Real CSS properties that Takumi does not support yet keep the standard unsupported-property message without suggesting a spelling mistake. Unrecognized property names keep the spelling hint.
-- No-op resets on unsupported CSS properties (such as `border-image: none`, `will-change: auto`, `zoom: 1`, `background-attachment: scroll`, and `text-rendering: optimizeLegibility`) and non-visual properties like `scrollbar-color` no longer emit warnings.
-- Generic font families (`serif`, `sans-serif`, `system-ui`, `monospace`, `ui-monospace`) no longer suggest checking `font-family` spelling. Requesting `monospace` or `ui-monospace` without a loaded monospaced font prints one clear message.
+A real property that Takumi does not draw yet no longer comes with advice about its spelling.
+
+```css
+.title {
+  writing-mode: vertical-rl;
+}
+/* Before: ignored the property `writing-mode` …, since takumi does not support it. Check its spelling. */
+/* After:  ignored the property `writing-mode` …, since takumi does not support it. */
+```
+
+Values that change nothing stay silent, such as `border-image: none`, `zoom: 1`, `background-attachment: scroll`, and `text-rendering: optimizeLegibility`. So does `scrollbar-color`. A missing generic font such as `sans-serif` is not blamed on the name, and a missing monospaced font has a message of its own.

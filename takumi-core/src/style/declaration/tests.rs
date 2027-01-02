@@ -2556,6 +2556,18 @@ fn style_object_unknown_property_warns_once_and_skips_inert_or_prefixed() {
   assert!(known_sheet.ends_with("since takumi does not support it."));
   assert!(!known_sheet.contains("Check its spelling."));
 
+  for value in ["0px", "initial"] {
+    assert!(
+      unsupported_property(
+        "background-position-x",
+        value,
+        cssparser::SourceLocation { line: 0, column: 1 },
+      )
+      .is_some_and(|warning| !warning.to_string().contains("spelling")),
+      "{value}"
+    );
+  }
+
   let known_obj = parse(r#"{"writingMode":"vertical-rl"}"#);
   assert_eq!(
     known_obj
@@ -2578,7 +2590,7 @@ fn style_object_unknown_property_warns_once_and_skips_inert_or_prefixed() {
     ("zoom", "1"),
     ("background-attachment", "scroll"),
     ("background-attachment", "local"),
-    ("background-position-x", "0px"),
+    ("background-attachment", "scroll /* not fixed */ !important"),
     ("text-rendering", "optimizeLegibility"),
     ("text-rendering", "geometricPrecision"),
     ("text-rendering", "auto"),

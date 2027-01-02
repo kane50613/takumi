@@ -2,6 +2,8 @@
 
 use std::cmp::Ordering;
 
+use cssparser::{Parser, parse_important};
+
 #[cfg(feature = "css-catalog")]
 use crate::style::css_catalog::UnsupportedHint;
 
@@ -22,6 +24,10 @@ pub(super) struct KnownProperty {
   pub(super) name: &'static str,
   pub(super) silent_values: &'static [&'static str],
 }
+
+/// Longhands of a shorthand takumi does support. Every value counts, since a reset undoes what the
+/// shorthand set.
+const UNSUPPORTED_LONGHANDS: &[&str] = &["background-position-x", "background-position-y"];
 
 /// Keyword values that reset any known unsupported property to a no-op in a static render.
 const SHARED_SILENT_VALUES: &[&str] = &[
@@ -167,8 +173,6 @@ define_unsupported_properties! {
       "background",
       "Not supported as a longhand (scroll and local are ignored silently; fixed warns because it anchors to the viewport). In background shorthand, scroll/fixed/local all paint as scroll."
     ),
-    "background-position-x" = ["0", "0px", "0%"],
-    "background-position-y" = ["0", "0px", "0%"],
     "border-image",
     "border-image-outset",
     "border-image-repeat",
@@ -328,7 +332,11 @@ pub(crate) fn classify_unsupported_property(name: &str) -> UnsupportedKind {
   {
     return UnsupportedKind::Inert;
   }
-  if lookup_known_property(name).is_some() {
+  if lookup_known_property(name).is_some()
+    || UNSUPPORTED_LONGHANDS
+      .iter()
+      .any(|entry| entry.eq_ignore_ascii_case(name))
+  {
     return UnsupportedKind::Known;
   }
   UnsupportedKind::Unknown
@@ -343,22 +351,20 @@ pub(in crate::style) fn is_inert_property(name: &str) -> bool {
 
 /// Whether `raw_value` is a silent no-op value for the known unsupported property `known`.
 pub(super) fn is_silent_value(known: &KnownProperty, raw_value: &str) -> bool {
-  let value = raw_value.trim();
-  let value = value
-    .len()
-    .checked_sub("important".len())
-    .filter(|&split| {
-      value
-        .get(split..)
-        .is_some_and(|tail| tail.eq_ignore_ascii_case("important"))
-    })
-    .and_then(|split| value.get(..split)?.trim_end().strip_suffix('!'))
-    .map_or(value, str::trim_end);
+  let mut input = Parser::new(raw_value);
+  input.skip_whitespace();
+  let start = input.position();
+  if input.next().is_err() {
+    return false;
+  }
+  let value = input.slice_from(start);
+  let _ = input.try_parse(parse_important);
 
-  SHARED_SILENT_VALUES
-    .iter()
-    .chain(known.silent_values.iter())
-    .any(|silent| silent.eq_ignore_ascii_case(value))
+  input.is_exhausted()
+    && SHARED_SILENT_VALUES
+      .iter()
+      .chain(known.silent_values.iter())
+      .any(|silent| silent.eq_ignore_ascii_case(value))
 }
 
 #[cfg(test)]
