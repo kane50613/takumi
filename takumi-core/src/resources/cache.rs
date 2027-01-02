@@ -24,12 +24,13 @@ use quick_cache::{
 };
 use typed_builder::TypedBuilder;
 
+#[cfg(feature = "png")]
+use crate::resources::deflate::{PngDeflate, Search};
 use crate::{
   content_key::{ContentHasher, ContentKey},
   diagnostics::{WarningKind, Warnings},
   layout::intercept::{InterceptCache, InterceptKey, Spans},
   resources::{
-    deflate::{Deflate, Search},
     glyph_cache::{self, CachedGlyph, GlyphCache, GlyphKey, GlyphKind},
     held_fonts::{HeldFonts, IdleFont},
     image::{ImageCacheMode, ImageError, ImageLimits, ImageResult, ImageSource},
@@ -169,6 +170,7 @@ impl Cache {
     self.0.pool.kept(Kind::Images) && self.0.pool.max_bytes() != 0
   }
 
+  #[cfg(feature = "png")]
   pub(crate) fn png_segment_pool(&self) -> &Pool {
     &self.0.pool
   }
@@ -598,12 +600,18 @@ const SMALLEST_KEPT: usize = 64 << 10;
 #[derive(Default)]
 struct Reserve {
   bytes: Mutex<(VecDeque<Vec<u8>>, usize)>,
-  deflates: Mutex<(Vec<(Deflate, usize)>, usize)>,
+  #[cfg(feature = "png")]
+  deflates: Mutex<(Vec<(PngDeflate, usize)>, usize)>,
 }
 
 impl Reserve {
   fn bytes(&self) -> u64 {
-    (self.bytes.lock().map_or(0, |b| b.1) + self.deflates.lock().map_or(0, |d| d.1)) as u64
+    let bytes = self.bytes.lock().map_or(0, |b| b.1);
+    #[cfg(feature = "png")]
+    let deflates = self.deflates.lock().map_or(0, |d| d.1);
+    #[cfg(not(feature = "png"))]
+    let deflates = 0;
+    (bytes + deflates) as u64
   }
 
   fn take_bytes(&self, len: usize) -> Option<Vec<u8>> {
@@ -632,7 +640,8 @@ impl Reserve {
     }
   }
 
-  fn take_deflate(&self, search: Search) -> Option<Deflate> {
+  #[cfg(feature = "png")]
+  fn take_deflate(&self, search: Search) -> Option<PngDeflate> {
     let mut d = self.deflates.lock().ok()?;
     let (mut deflate, cost) = d.0.pop()?;
     d.1 -= cost;
@@ -640,7 +649,8 @@ impl Reserve {
     Some(deflate)
   }
 
-  fn put_deflate(&self, deflate: Deflate) {
+  #[cfg(feature = "png")]
+  fn put_deflate(&self, deflate: PngDeflate) {
     if let Some(cost) = deflate.reusable_bytes()
       && let Ok(mut d) = self.deflates.lock()
       && d.0.len() < 6
@@ -707,13 +717,15 @@ impl Pool {
     }
   }
 
-  pub(crate) fn take_deflate(&self, search: Search) -> Option<Deflate> {
+  #[cfg(feature = "png")]
+  pub(crate) fn take_deflate(&self, search: Search) -> Option<PngDeflate> {
     REUSES
       .then(|| self.reserve.as_ref()?.take_deflate(search))
       .flatten()
   }
 
-  pub(crate) fn put_deflate(&self, deflate: Deflate) {
+  #[cfg(feature = "png")]
+  pub(crate) fn put_deflate(&self, deflate: PngDeflate) {
     if REUSES && let Some(r) = &self.reserve {
       r.put_deflate(deflate);
       self.kept_one();
@@ -907,6 +919,7 @@ impl Pool {
   }
 
   /// Keeps the sample marker so a repeat can check the full content key.
+  #[cfg(feature = "png")]
   #[inline(never)]
   pub(crate) fn saw_sample(&self, key: ContentKey) -> bool {
     if self.store.get(&PoolKey::Seen(key)).is_some() {
@@ -917,6 +930,7 @@ impl Pool {
   }
 
   /// Remembers a first sight and consumes its marker on the second.
+  #[cfg(feature = "png")]
   #[inline(never)]
   pub(crate) fn seen(&self, key: ContentKey) -> bool {
     if self.store.remove(&PoolKey::Seen(key)).is_some() {
