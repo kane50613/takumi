@@ -7,6 +7,7 @@ use std::{mem::take, rc::Rc, vec::IntoIter};
 #[cfg(feature = "fragmentation")]
 use crate::layout::counters::PageObject;
 use crate::layout::widget::{adjust_control, adjust_menu_list_inner, render_widgets, shown_child};
+use crate::timeline::{SavedWindow, ScheduleCursor, TimedSchedule};
 use crate::{
   context::{BoxStyle, ResolvedStyle},
   diagnostics::WarningKind,
@@ -407,12 +408,28 @@ impl Boxes {
       parent_context.style.inherited_language(),
       parent_context.resources.warnings(),
     );
+    let schedule = if matched_styles.has_timed.any() {
+      TimedSchedule::build(parent_context, &node, |probe_schedule| {
+        let mut probe_builder = BoxBuilder::with_schedule(probe_schedule);
+        let probe_root = probe_builder.push_tree(
+          parent_context,
+          node.clone(),
+          &matched_styles,
+          containers,
+          blockifies_children,
+          &mut ListItemCounts::default(),
+        );
+        probe_builder.finish(probe_root)
+      })
+    } else {
+      TimedSchedule::default()
+    };
     let mut list_item_counts = ListItemCounts::default();
 
     // An `ol` with `reversed` and no `start` numbers its items down from their count, which a first
     // build finds before the second numbers them.
     if counts_list_items(&node) {
-      BoxBuilder::default().push_tree(
+      BoxBuilder::with_schedule(schedule.clone()).push_tree(
         parent_context,
         node.clone(),
         &matched_styles,
@@ -422,7 +439,7 @@ impl Boxes {
       );
     }
 
-    let mut builder = BoxBuilder::default();
+    let mut builder = BoxBuilder::with_schedule(schedule);
     let tree = builder.push_tree(
       parent_context,
       node,
@@ -594,15 +611,29 @@ impl BoxBuilder {
     root_blockifies_children: bool,
     list_item_counts: &mut ListItemCounts,
   ) -> DraftId {
+    let has_schedule = self.timed_windows.has_entries();
+    let mut schedule_cursor = ScheduleCursor::default();
+    let saved_root = if has_schedule {
+      let Some(root_window) = self
+        .timed_windows
+        .check(&mut schedule_cursor, parent_context, 0)
+      else {
+        return self.push_empty(parent_context);
+      };
+      parent_context.timed_window.replace(root_window)
+    } else {
+      SavedWindow::none()
+    };
     let mut walk = TreeWalk {
       styles: MatchedStyleCache::default(),
       matched_declarations,
       containers,
       source_cursor: 0,
+      schedule_cursor,
       counters: CountersAttachmentContext::default(),
       list_item_counts,
     };
-    let mut stack = vec![PendingBox::build(
+    let root_pending = PendingBox::build(
       self,
       parent_context,
       root,
@@ -610,7 +641,11 @@ impl BoxBuilder {
       &mut ListItemOrdinals::default(),
       false,
       true,
-    )];
+    );
+    if has_schedule {
+      saved_root.restore(&parent_context.timed_window);
+    }
+    let mut stack = vec![root_pending];
 
     if let Some(root) = stack.first_mut() {
       root.make_root_element();
@@ -634,13 +669,28 @@ impl BoxBuilder {
           continue;
         }
 
+        let base_parent = current
+          .container_context
+          .as_ref()
+          .unwrap_or(&current.context);
+        let saved_child = if has_schedule {
+          let Some(child_window) =
+            self
+              .timed_windows
+              .check(&mut walk.schedule_cursor, base_parent, walk.source_cursor)
+          else {
+            walk.source_cursor += child.subtree_len();
+            continue;
+          };
+          base_parent.timed_window.replace(child_window)
+        } else {
+          SavedWindow::none()
+        };
+
         let display = current.context.style.base_data.display;
         let mut child_pending = PendingBox::build(
           self,
-          current
-            .container_context
-            .as_ref()
-            .unwrap_or(&current.context),
+          base_parent,
           child,
           &mut walk,
           &mut current.list_ordinals,
@@ -652,6 +702,9 @@ impl BoxBuilder {
               display.should_blockify_children()
             },
         );
+        if has_schedule {
+          saved_child.restore(&base_parent.timed_window);
+        }
 
         if root_blockifies_children && at_root {
           child_pending.make_root_element();
@@ -916,6 +969,7 @@ struct TreeWalk<'a, 'm> {
   matched_declarations: &'a MatchedDeclarations<'m>,
   containers: Option<&'a QueryContainers>,
   source_cursor: usize,
+  schedule_cursor: ScheduleCursor,
   counters: CountersAttachmentContext,
   list_item_counts: &'a mut ListItemCounts,
 }

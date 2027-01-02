@@ -316,7 +316,7 @@ impl<'de> Visitor<'de> for NodeSeed<'_, '_> {
         NodeField::ClassName => metadata.class_name = map.next_value()?,
         NodeField::Id => metadata.id = map.next_value()?,
         NodeField::Attributes => {
-          metadata.attributes = map.next_value_seed(Optional(&mut self.tree.names))?;
+          metadata.set_attributes_opt(map.next_value_seed(Optional(&mut self.tree.names))?);
         }
         NodeField::Preset => {
           metadata.preset = map.next_value_seed(PresetSeed(self.tree))?;

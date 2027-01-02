@@ -17,6 +17,7 @@ use crate::{
   layout_unit::BoxStrut,
   sort_key::sort_by_key,
   style::{Display, Position, TextBoxTrim},
+  timeline::TimedSchedule,
 };
 
 /// A box in a [`BoxBuilder`].
@@ -35,13 +36,21 @@ struct Draft {
 pub struct BoxBuilder {
   drafts: Vec<Draft>,
   pub(super) generated_text: Budget,
+  pub(super) timed_windows: TimedSchedule,
 }
 
 impl Default for BoxBuilder {
   fn default() -> Self {
+    Self::with_schedule(TimedSchedule::default())
+  }
+}
+
+impl BoxBuilder {
+  pub(super) fn with_schedule(timed_windows: TimedSchedule) -> Self {
     Self {
       drafts: Vec::new(),
       generated_text: Budget::new(GENERATED_TEXT_BYTES),
+      timed_windows,
     }
   }
 }
@@ -90,6 +99,7 @@ impl BoxBuilder {
 
   /// Takes the finished `boxes` back in, and returns their root.
   pub fn reopen(&mut self, boxes: Boxes) -> DraftId {
+    self.timed_windows.extend(boxes.timed_windows);
     let base = self.drafts.len() as u32;
     let draft = |id: BoxId| DraftId(base + usize::from(id) as u32);
     let canvas_background = boxes.canvas_background;
@@ -190,11 +200,18 @@ impl BoxBuilder {
     let mut others: Vec<Boxes> = apart
       .into_iter()
       .rev()
-      .map(|(start, has_background)| list(self.drafts.split_off(start), has_background))
+      .map(|(start, has_background)| {
+        list(
+          self.drafts.split_off(start),
+          has_background,
+          TimedSchedule::default(),
+        )
+      })
       .collect();
 
     others.reverse();
-    (list(self.drafts, has_background), others)
+    let root_boxes = list(self.drafts, has_background, self.timed_windows);
+    (root_boxes, others)
   }
 
   /// Gives `root` and what it holds the next places in document order, with the background of the
@@ -292,7 +309,7 @@ impl Places {
 
 /// The list of `drafts`, which are in document order. The last is the background of the canvas
 /// when it `has_background`.
-fn list(drafts: Vec<Draft>, has_background: bool) -> Boxes {
+fn list(drafts: Vec<Draft>, has_background: bool, timed_windows: TimedSchedule) -> Boxes {
   let mut own_styles = Vec::with_capacity(drafts.len());
   let mut boxes = Boxes {
     query_exhausted: false,
@@ -307,6 +324,7 @@ fn list(drafts: Vec<Draft>, has_background: bool) -> Boxes {
     layout_children: Vec::new(),
     layout_styles: Vec::new(),
     canvas_background: None,
+    timed_windows,
   };
   let background = has_background.then(|| boxes.boxes.pop()).flatten();
 
