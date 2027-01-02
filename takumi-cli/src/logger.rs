@@ -157,7 +157,14 @@ impl Log for Logger {
     };
 
     if record.level() <= Level::Warn {
-      let warning = record.args().to_string();
+      let mut warning = record.args().to_string();
+      if let Some(rest) = warning.strip_prefix("ignored the property `")
+        && let Some((property, _)) = rest.split_once('`')
+      {
+        let hint = crate::css::unsupported_warning_hint(property);
+        warning.push(' ');
+        warning.push_str(&hint);
+      }
 
       if self.is_new(&warning) {
         WARNINGS.fetch_add(1, Ordering::Relaxed);

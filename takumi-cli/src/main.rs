@@ -4,6 +4,7 @@
 
 mod animation;
 mod completions;
+mod css;
 mod document;
 mod image;
 mod input;
@@ -33,6 +34,7 @@ use crate::{
     timeline::{parse_positive_time, parse_time},
   },
   completions::CompletionsArgs,
+  css::CssArgs,
   image::{Format, ImageFormat, ViewportArgs, render_animation, render_image, render_sheet},
   input::{InputArgs, InputOptions, OutputArgs, UsageError, is_http_url},
   logger::{LogLevel, Logger},
@@ -93,6 +95,7 @@ none is set. Tailwind: write tw=\"p-4 bg-red-500\" in place of class.
 Not: JavaScript (URLs draw the HTML the server sends).
 
   takumi paint card.html    What is drawn and where, as text: finds cut text
+  takumi css [name]         List supported CSS, or look up one property
 
 More flags: --root --list-resources --log --quiet, and for PDF --title --author
 --creation-date --outline --background --attach --no-tagged --uncovered-text
@@ -179,6 +182,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+  Css(CssArgs),
   Paint(PaintArgs),
   Upgrade(UpgradeArgs),
   Completions(CompletionsArgs),
@@ -255,7 +259,7 @@ impl RenderArgs {
     let input_text = input_path.to_string_lossy();
     if !is_input_token(&input_text) {
       return Err(Box::new(UsageError(format!(
-        "unknown command `{input_text}`. Commands: paint, upgrade, completions. To render a file named `{input_text}`, pass `./{input_text}`."
+        "unknown command `{input_text}`. Commands: css, paint, upgrade, completions. To render a file named `{input_text}`, pass `./{input_text}`."
       ))));
     }
 
@@ -505,6 +509,7 @@ fn run() -> ExitCode {
   }
 
   let result = match cli.command {
+    Some(Command::Css(args)) => args.run(),
     Some(Command::Paint(args)) => args.run(cli.deny_warnings),
     Some(Command::Upgrade(args)) => args.run(),
     Some(Command::Completions(args)) => args.run(Cli::command()),
