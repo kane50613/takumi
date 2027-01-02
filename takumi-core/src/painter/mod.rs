@@ -236,9 +236,9 @@ impl OverflowClip {
     paint_offset: Point<f32>,
   ) -> Result<Option<(FillShape, Point<f32>)>> {
     let fragment = results.stitched_fragment(node, index)?;
-    let offset = Point::new(0.0, fragment.block_offset);
+    let offset = Point::new(0.0, fragment.block_offset());
     let origin = paint_offset - offset;
-    let Some(clip) = Self::of(context, fragment.stitched, origin) else {
+    let Some(clip) = Self::of(context, fragment.stitched(), origin) else {
       return Ok(None);
     };
     #[cfg(feature = "fragmentation")]

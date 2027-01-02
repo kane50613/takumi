@@ -5,6 +5,10 @@ mod bounds;
 #[cfg(feature = "fragmentation")]
 mod pages;
 mod stacking_context;
+#[cfg(feature = "fragmentation")]
+mod window;
+#[cfg(not(feature = "fragmentation"))]
+#[path = "scene/window_stub.rs"]
 mod window;
 
 #[cfg(feature = "fragmentation")]
@@ -14,11 +18,9 @@ use rustc_hash::{FxHashMap, FxHashSet};
 #[cfg(feature = "fragmentation")]
 use smallvec::SmallVec;
 
-#[cfg(feature = "fragmentation")]
-use crate::painter::LineItem;
 use crate::{
   error::Result,
-  geometry::{ComputedLayout, Point, Size, transformed_rect_extents},
+  geometry::{ComputedLayout, Point, Size},
   layout::{
     inline::{FragmentItems, OutlineOrder},
     tree::{BoxId, BoxRef, Boxes, ContainingBlocks, LayoutBox, LayoutResults, StitchedFragment},
@@ -34,6 +36,8 @@ use crate::{
   style::{Affine, Display},
   viewport::Viewport,
 };
+#[cfg(feature = "fragmentation")]
+use crate::{geometry::transformed_rect_extents, painter::LineItem};
 pub use bounds::SceneBounds;
 pub(crate) use bounds::text_ink_reach;
 #[cfg(feature = "fragmentation")]
@@ -48,7 +52,9 @@ pub use pages::{PageWindows, PagedScene, SceneRef};
 use stacking_context::PaintBucket;
 pub(crate) use stacking_context::{BoxPart, PaintPhase};
 pub use stacking_context::{PaintItem, PaintItemKind, StackingContextNode};
-pub use window::{ChunkWindows, LineFrame, PageWindow};
+#[cfg(feature = "fragmentation")]
+pub use window::LineFrame;
+pub use window::{ChunkWindows, PageWindow};
 
 /// A node's resolved paint inputs.
 #[derive(Clone)]
@@ -67,8 +73,10 @@ pub struct NodePaint {
   /// Blink's paint offset of the border box: where it sits in the space paint snaps to pixels in.
   pub paint_offset: Point<f32>,
   /// Where the page the fragment was laid out on starts, `0.0` without pages.
+  #[cfg(feature = "fragmentation")]
   pub page_top: f32,
   /// This fragment of a positioned subtree fits within its sheet’s bleed.
+  #[cfg(feature = "fragmentation")]
   pub in_bleed: bool,
   /// Containing-block size; `None` on an axis is indefinite.
   pub container_size: Size<Option<f32>>,
@@ -204,8 +212,11 @@ impl NodePaint {
 struct ChildBase {
   transform: Affine,
   paint_offset: Point<f32>,
+  #[cfg(feature = "fragmentation")]
   page_top: f32,
+  #[cfg(feature = "fragmentation")]
   bleed_end: Option<f32>,
+  #[cfg(feature = "fragmentation")]
   in_bleed: bool,
 }
 
@@ -258,6 +269,7 @@ struct BuildTrace {
 /// One of the root's fragments a scene paints, at its offset in the scene.
 #[derive(Clone, Copy)]
 struct RootFragment {
+  #[cfg(feature = "fragmentation")]
   bleed_end: Option<f32>,
   fragment_index: usize,
   paint_offset: Point<f32>,
@@ -287,6 +299,7 @@ fn build_layers<'a>(
     .rev()
     .map(
       |&RootFragment {
+         #[cfg(feature = "fragmentation")]
          bleed_end,
          fragment_index,
          paint_offset,
@@ -298,8 +311,11 @@ fn build_layers<'a>(
         base: ChildBase {
           transform: Affine::translation(paint_offset.x, paint_offset.y),
           paint_offset,
+          #[cfg(feature = "fragmentation")]
           page_top: paint_offset.y,
+          #[cfg(feature = "fragmentation")]
           bleed_end,
+          #[cfg(feature = "fragmentation")]
           in_bleed: false,
         },
         container_size,
@@ -380,8 +396,11 @@ fn build_layers<'a>(
           .style
           .paint_offset_after_translation(placed, local_transform)
       },
+      #[cfg(feature = "fragmentation")]
       page_top: visit.base.page_top,
+      #[cfg(feature = "fragmentation")]
       bleed_end: visit.base.bleed_end,
+      #[cfg(feature = "fragmentation")]
       in_bleed: visit.base.bleed_end.is_some_and(|end| {
         (visit.base.in_bleed || current.is_out_of_flow())
           && transformed_rect_extents(Point::ZERO, layout.size, current_transform)
@@ -434,7 +453,9 @@ fn build_layers<'a>(
       fragment_index: visit.fragment_index,
       transform: current_transform,
       paint_offset: child_base.paint_offset,
+      #[cfg(feature = "fragmentation")]
       page_top: child_base.page_top,
+      #[cfg(feature = "fragmentation")]
       in_bleed: child_base.in_bleed,
       container_size: visit.container_size,
       paint_bounds: match layer {
@@ -850,6 +871,7 @@ impl Scene {
       &results,
       paint_bounds,
       &[RootFragment {
+        #[cfg(feature = "fragmentation")]
         bleed_end: None,
         fragment_index: 0,
         paint_offset: Point::ZERO,
@@ -919,7 +941,10 @@ impl SceneView<'_> {
     let mut characters = Vec::new();
     let mut seen = FxHashSet::default();
     let chunks = PaintChunk::in_paint_order(self.contexts);
+    #[cfg(feature = "fragmentation")]
     let owners = PaintChunk::effect_owners(&chunks, self.properties);
+    #[cfg(not(feature = "fragmentation"))]
+    let owners: [Option<&NodePaint>; 0] = [];
     let visible = window.visible_chunks(&chunks, &owners, self);
 
     for (index, chunk) in chunks.iter().enumerate() {

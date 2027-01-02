@@ -90,9 +90,19 @@ impl PageWindow {
     bounds.is_some_and(|b| self.excludes(b.top as f32, b.bottom as f32))
   }
 
+  /// Content-space page-area clip applied to foreign chunks when bleed is active.
+  pub fn area(&self) -> Option<Rect<f32>> {
+    self.area
+  }
+
   /// Whether a chunk laid out at `page_top` originates on another page.
   pub fn is_foreign(&self, page_top: f32) -> bool {
     self.page_top.is_some_and(|top| top != page_top)
+  }
+
+  /// Whether `paint` originates on another page.
+  pub fn is_foreign_node(&self, paint: &NodePaint) -> bool {
+    self.is_foreign(paint.page_top)
   }
 
   /// Whether `paint` is a foreign bleed fragment that this page omits.

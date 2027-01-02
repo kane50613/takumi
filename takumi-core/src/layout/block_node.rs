@@ -712,6 +712,7 @@ impl<'r> LayoutTree<'r> {
           .break_token
           .as_deref()
           .map(FragmentBreak::from),
+        #[cfg(feature = "fragmentation")]
         is_repeated: repeated && !self.running.is_empty(),
       },
     );
@@ -742,6 +743,7 @@ impl<'r> LayoutTree<'r> {
             container_fragment_index: fragment_index,
             #[cfg(feature = "fragmentation")]
             break_token: None,
+            #[cfg(feature = "fragmentation")]
             is_repeated: repeated,
           },
         );
@@ -849,16 +851,15 @@ impl<'r> LayoutTree<'r> {
   /// Records that `container` laid out the out-of-flow `node` as its containing block.
   pub(crate) fn add_hoisted_child(&mut self, container: BoxId, node: BoxId, fragment: usize) {
     #[cfg(feature = "fragmentation")]
-    let container_index = self.output(node).fragments[fragment].container_fragment_index;
-    #[cfg(not(feature = "fragmentation"))]
-    let container_index = 0;
-
-    self
-      .results
-      .hoisted_children
-      .entry((container, container_index))
-      .or_default()
-      .push(node);
+    {
+      let container_index = self.output(node).fragments[fragment].container_fragment_index;
+      self
+        .results
+        .hoisted_children
+        .entry((container, container_index))
+        .or_default()
+        .push(node);
+    }
     if fragment != 0 {
       return;
     }
