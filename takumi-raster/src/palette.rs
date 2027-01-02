@@ -20,9 +20,82 @@ pub(crate) struct Palette {
   colors: Vec<[u8; 4]>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[inline(always)]
+fn is_opaque_gray_u32(pixel: u32) -> bool {
+  (pixel & 0xFF00_0000) == 0xFF00_0000 && ((pixel ^ (pixel >> 8)) & 0x0000_FFFF) == 0
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[cold]
+#[inline(never)]
+fn push_gray_color(lut: &mut [u16; 256], colors: &mut Vec<[u8; 4]>, pixel: [u8; 4]) -> u16 {
+  let idx = colors.len() as u16;
+  lut[usize::from(pixel[0])] = idx;
+  colors.push(pixel);
+  idx
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[inline(never)]
+#[optimize(speed)]
+fn fill_gray_indices(
+  pixels: &[[u8; 4]],
+  indices: &mut [u8],
+  colors: &mut Vec<[u8; 4]>,
+  mut last_key: u32,
+  mut last_index: u8,
+) -> Option<usize> {
+  let mut lut = [u16::MAX; 256];
+  for (i, &c) in colors.iter().enumerate() {
+    lut[usize::from(c[0])] = i as u16;
+  }
+  let (dst_chunks, dst_rest) = indices.as_chunks_mut::<8>();
+  let (src_chunks, src_rest) = pixels.as_chunks::<8>();
+  for (ci, (dst, chunk)) in dst_chunks.iter_mut().zip(src_chunks).enumerate() {
+    let mut all_same = 0_u32;
+    for &p in chunk {
+      all_same |= u32::from_le_bytes(p) ^ last_key;
+    }
+    if all_same == 0 {
+      *dst = [last_index; 8];
+      continue;
+    }
+    let mut non_gray = 0_u32;
+    for &p in chunk {
+      let k = u32::from_le_bytes(p);
+      non_gray |= ((k ^ (k >> 8)) & 0x0000_FFFF) | (!k & 0xFF00_0000);
+    }
+    if non_gray != 0 {
+      return Some(ci * 8);
+    }
+    for (out, &pixel) in dst.iter_mut().zip(chunk) {
+      let mut idx = lut[usize::from(pixel[0])];
+      if idx == u16::MAX {
+        idx = push_gray_color(&mut lut, colors, pixel);
+      }
+      *out = idx as u8;
+    }
+    last_key = u32::from_le_bytes(chunk[7]);
+    last_index = dst[7];
+  }
+  for (ti, (out, &pixel)) in dst_rest.iter_mut().zip(src_rest).enumerate() {
+    if !is_opaque_gray_u32(u32::from_le_bytes(pixel)) {
+      return Some(dst_chunks.len() * 8 + ti);
+    }
+    let mut idx = lut[usize::from(pixel[0])];
+    if idx == u16::MAX {
+      idx = push_gray_color(&mut lut, colors, pixel);
+    }
+    *out = idx as u8;
+  }
+  None
+}
+
 impl Palette {
   /// The palette of `rgba`, or `None` when it holds more than 256 colors.
-  #[cfg_attr(target_arch = "wasm32", inline(never), optimize(speed))]
+  #[inline(never)]
+  #[optimize(speed)]
   pub(crate) fn of(rgba: &Bitmap) -> Option<Self> {
     let mut table = ColorTable::default();
     let mut colors = Vec::with_capacity(MAX_COLORS);
@@ -30,30 +103,72 @@ impl Palette {
       return None;
     }
 
+    let pixels = rgba.pixels();
+    let Some(&first) = pixels.first() else {
+      return Some(Self {
+        indices: Vec::new(),
+        colors,
+      });
+    };
+
+    let first_key = u32::from_le_bytes(first);
+    let mut sample_last = first_key;
+    let first_index = table.index(first, &mut colors)?;
+    #[cfg(not(target_arch = "wasm32"))]
+    let mut all_gray = is_opaque_gray_u32(first_key);
     for row in rgba.rows().step_by(SAMPLE_STRIDE) {
-      for pixel in row.as_chunks::<4>().0 {
-        table.index(*pixel, &mut colors)?;
+      for &pixel in row.as_chunks::<4>().0.iter().step_by(4) {
+        let key = u32::from_le_bytes(pixel);
+        if key != sample_last {
+          sample_last = key;
+          #[cfg(not(target_arch = "wasm32"))]
+          {
+            all_gray &= is_opaque_gray_u32(key);
+          }
+          table.index(pixel, &mut colors)?;
+        }
       }
     }
 
-    let len = rgba.as_raw().len() / 4;
+    let len = pixels.len();
     let mut indices = rgba
       .cache
       .as_ref()
       .and_then(|c| c.take_bytes(len))
       .unwrap_or_else(|| Vec::with_capacity(len));
-    let mut rest = rgba.pixels();
+    indices.resize(len, 0);
+    let mut last_key = first_key;
+    let mut last_index = first_index;
 
-    // Flat art is mostly runs of one color, which fill their indices at once.
-    while let Some(&pixel) = rest.first() {
-      let run = rest
-        .iter()
-        .position(|other| *other != pixel)
-        .unwrap_or(rest.len());
+    #[cfg(not(target_arch = "wasm32"))]
+    let resume_at = if all_gray {
+      let sample_colors = colors.len();
+      let Some(at) = fill_gray_indices(pixels, &mut indices, &mut colors, last_key, last_index)
+      else {
+        return Some(Self { indices, colors });
+      };
+      let existing = colors.len();
+      let mut sync_colors = Vec::with_capacity(MAX_COLORS);
+      sync_colors.extend_from_slice(&colors[..sample_colors]);
+      for &c in &colors[sample_colors..existing] {
+        table.index(c, &mut sync_colors)?;
+      }
+      at
+    } else {
+      0
+    };
+    #[cfg(target_arch = "wasm32")]
+    let resume_at = 0;
 
-      indices.resize(indices.len() + run, table.index(pixel, &mut colors)?);
-      rest = &rest[run..];
+    for (out, &pixel) in indices[resume_at..].iter_mut().zip(&pixels[resume_at..]) {
+      let key = u32::from_le_bytes(pixel);
+      if key != last_key {
+        last_key = key;
+        last_index = table.index(pixel, &mut colors)?;
+      }
+      *out = last_index;
     }
+
     Some(Self { indices, colors })
   }
 
@@ -388,6 +503,8 @@ impl ColorTable {
   }
 
   /// The index of `color`, appended to `colors` if new, or `None` once that would pass 256.
+  #[cfg_attr(target_arch = "wasm32", inline(never))]
+  #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
   fn index(&mut self, color: [u8; 4], colors: &mut Vec<[u8; 4]>) -> Option<u8> {
     let key = u32::from_ne_bytes(color);
     let mut slot = self.slot(key);
@@ -402,7 +519,7 @@ impl ColorTable {
       if (*entry >> 32) as u32 == key {
         return Some((*entry as u32 - 1) as u8);
       }
-      slot = (slot + 1) % SLOTS;
+      slot = (slot + 1) & (SLOTS - 1);
     }
   }
 }

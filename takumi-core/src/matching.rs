@@ -33,6 +33,7 @@ use crate::{
     },
     tw::{TailwindCache, TwSelector},
   },
+  timeline::TimedFlag,
   viewport::Viewport,
 };
 
@@ -259,6 +260,7 @@ impl MatchedLists {
 pub(crate) struct MatchedDeclarations<'a> {
   nodes: Vec<NodeMatches>,
   table: RuleTable<'a>,
+  pub(crate) has_timed: TimedFlag,
 }
 
 impl MatchedDeclarations<'_> {
@@ -693,6 +695,8 @@ pub(crate) fn match_stylesheets_in_containers<'a>(
 
   // Every distinct media query list gates some rule, so none matching means no
   // stylesheet rule applies. Without utilities either, skip the matching walk.
+  let has_timed = arena.has_timed;
+
   if placements
     .iter()
     .all(|placement| !placement.matching_media.contains(&true))
@@ -701,6 +705,7 @@ pub(crate) fn match_stylesheets_in_containers<'a>(
     return MatchedDeclarations {
       nodes: per_node,
       table,
+      has_timed,
     };
   }
 
@@ -898,6 +903,7 @@ pub(crate) fn match_stylesheets_in_containers<'a>(
   MatchedDeclarations {
     nodes: per_node,
     table,
+    has_timed,
   }
 }
 

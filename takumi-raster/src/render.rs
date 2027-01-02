@@ -71,7 +71,7 @@ pub fn uncovered_characters(options: RenderOptions<'_>) -> Result<Vec<char>> {
 
 /// What a node needs before it renders: the images it looks up by URL and the pending fonts its text loads.
 pub fn needs(options: RenderOptions<'_>) -> RenderNeeds {
-  options.into_render_tree().needs()
+  options.into_unculled_render_tree().needs()
 }
 
 /// Renders a node to an image.

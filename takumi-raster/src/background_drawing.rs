@@ -12,7 +12,7 @@ use takumi_core::{
   Cache,
   geometry::{Placement, Point, Rect, Size},
   layout::background_image_geometry::{BackgroundLayer, ImageTiling},
-  painter::BoxBackground,
+  painter::{BackgroundClipArea, BoxBackground},
   path::Path,
 };
 
@@ -64,6 +64,9 @@ impl TileLayer {
   pub(crate) fn blits(&self, transform: Affine) -> bool {
     if self.dest.is_some() || !transform.only_translation() {
       return false;
+    }
+    if self.xs.is_empty() || self.ys.is_empty() {
+      return true;
     }
     if transform.a == 1.0 && transform.b == 0.0 && transform.c == 0.0 && transform.d == 1.0 {
       return self
@@ -489,6 +492,17 @@ pub(crate) fn tile_layers<'a>(
   context: &'a BoxStyle,
   transform: Affine,
 ) -> impl Iterator<Item = Result<TileLayer>> + 'a {
+  tile_layers_with(layers, paint, visible, context, transform, true)
+}
+
+fn tile_layers_with<'a>(
+  layers: &'a [BackgroundLayer<'a>],
+  paint: Rect<f32>,
+  visible: Rect<f32>,
+  context: &'a BoxStyle,
+  transform: Affine,
+  allow_super_tile: bool,
+) -> impl Iterator<Item = Result<TileLayer>> + 'a {
   // Bilinear taps at the edge of `visible` read one pixel past it.
   let sampled = Rect {
     left: visible.left - 1.0,
@@ -497,9 +511,9 @@ pub(crate) fn tile_layers<'a>(
     bottom: visible.bottom + 1.0,
   };
 
-  layers
-    .iter()
-    .filter_map(move |layer| tile_layer(layer, paint, sampled, context, transform).transpose())
+  layers.iter().filter_map(move |layer| {
+    tile_layer(layer, paint, sampled, context, transform, allow_super_tile).transpose()
+  })
 }
 
 fn copy_pixmap(src: &Pixmap, dst: &mut Pixmap, dst_x: u32, dst_y: u32) {
@@ -516,116 +530,6 @@ fn copy_pixmap(src: &Pixmap, dst: &mut Pixmap, dst_x: u32, dst_y: u32) {
   }
 }
 
-#[cfg(feature = "svg")]
-fn resolve_svg(
-  image: &BackgroundImage,
-  context: &BoxStyle,
-) -> Option<Arc<crate::resources::image::SvgSource>> {
-  let BackgroundImage::Url(url) = image else {
-    return None;
-  };
-  match resolve_image(url, &context.resources).ok()? {
-    ImageSource::Svg(svg) => Some(svg),
-    _ => None,
-  }
-}
-
-/// Whether `pixels` shows at most the corners of four tiles. A long, flat tile can be larger than
-/// the area and still repeat many times in it, where one raster of the tile serves every repeat.
-#[cfg(feature = "svg")]
-fn is_cut_by_area(tiling: &ImageTiling, pixels: Placement) -> bool {
-  let left = tiling.dest.left + pixels.left as f32;
-  let top = tiling.dest.top + pixels.top as f32;
-  let (xs, ys) = tiling.origins_within(Rect {
-    left,
-    top,
-    right: left + pixels.width as f32,
-    bottom: top + pixels.height as f32,
-  });
-
-  xs.len() <= 2 && ys.len() <= 2
-}
-
-/// Rasterizes only the visible part of a large SVG tile across its copies covering `pixels`.
-#[cfg(feature = "svg")]
-#[cfg_attr(target_arch = "wasm32", optimize(size), inline(never))]
-fn rasterize_visible_svg(
-  svg: &crate::resources::image::SvgSource,
-  tiling: &ImageTiling,
-  pixels: Placement,
-  context: &BoxStyle,
-) -> Result<Option<Pixmap>> {
-  let Some(size) = Pixmap::checked_size(pixels.width, pixels.height) else {
-    return Ok(None);
-  };
-  let ox = tiling.dest.left + pixels.left as f32;
-  let oy = tiling.dest.top + pixels.top as f32;
-  let visible = Rect {
-    left: ox,
-    top: oy,
-    right: ox + pixels.width as f32,
-    bottom: oy + pixels.height as f32,
-  };
-  let (xs, ys) = tiling.origins_within(visible);
-  if xs.is_empty() || ys.is_empty() {
-    return Ok(None);
-  }
-  let sx = tiling.image_size.width / tiling.tile.width;
-  let sy = tiling.image_size.height / tiling.tile.height;
-  let mut composed: Option<Pixmap> = None;
-
-  for &y in &ys {
-    let out_t = (y - oy - 0.5).ceil().max(0.0) as i32;
-    let out_b = (y + tiling.tile.height - oy - 0.5)
-      .ceil()
-      .min(pixels.height as f32) as i32;
-    if out_b <= out_t {
-      continue;
-    }
-    let ch = (out_b - out_t) as u32;
-    for &x in &xs {
-      let out_l = (x - ox - 0.5).ceil().max(0.0) as i32;
-      let out_r = (x + tiling.tile.width - ox - 0.5)
-        .ceil()
-        .min(pixels.width as f32) as i32;
-      if out_r <= out_l {
-        continue;
-      }
-      let cw = (out_r - out_l) as u32;
-      let buffer = svg.rasterize_cached(
-        SvgRaster::cropped(
-          tiling.image_size,
-          Point::new((ox + out_l as f32 - x) * sx, (oy + out_t as f32 - y) * sy),
-          Size::new(cw as f32 * sx, ch as f32 * sy),
-          cw,
-          ch,
-        ),
-        context.style.misc_inherited_data.image_rendering,
-        context,
-        &SvgPixmapRasterizer,
-      )?;
-      let Ok(piece) = Pixmap::try_from(buffer.as_ref()) else {
-        continue;
-      };
-      if out_l == 0 && out_t == 0 && cw == pixels.width && ch == pixels.height {
-        return Ok(Some(piece));
-      }
-      let target = match &mut composed {
-        Some(target) => target,
-        None => {
-          let Some(pixmap) = Pixmap::new(size) else {
-            return Ok(None);
-          };
-          composed.insert(pixmap)
-        }
-      };
-      copy_pixmap(&piece, target, out_l as u32, out_t as u32);
-    }
-  }
-
-  Ok(composed)
-}
-
 #[cfg_attr(target_arch = "wasm32", optimize(size), inline(never))]
 fn tile_layer(
   layer: &BackgroundLayer<'_>,
@@ -633,6 +537,7 @@ fn tile_layer(
   sampled: Rect<f32>,
   context: &BoxStyle,
   transform: Affine,
+  allow_super_tile: bool,
 ) -> Result<Option<TileLayer>> {
   let tiling = layer.tiling;
   let Some(pixels) = visible_pixels(tiling.dest, sampled) else {
@@ -663,25 +568,6 @@ fn tile_layer(
   let tile_h = tiling.tile.height as u32;
   let tile_area = u64::from(tile_w) * u64::from(tile_h);
   let visible_area = u64::from(pixels.width) * u64::from(pixels.height);
-
-  #[cfg(feature = "svg")]
-  if tile_area > visible_area
-    && is_cut_by_area(&tiling, pixels)
-    && let Some(svg) = resolve_svg(layer.image, context)
-  {
-    return Ok(
-      rasterize_visible_svg(&svg, &tiling, pixels, context)?.map(|pixmap| {
-        TileLayer::whole(
-          BackgroundTile::Pixmap(pixmap),
-          Point {
-            x: tiling.dest.left + pixels.left as f32,
-            y: tiling.dest.top + pixels.top as f32,
-          },
-          layer.blend_mode,
-        )
-      }),
-    );
-  }
 
   let lone = tiling.lone_origin();
   // A tile drawn once shades on the device's pixels, and a repeated one on its own, as Skia's
@@ -715,31 +601,51 @@ fn tile_layer(
 
   let spacing_w = tiling.spacing.width as u32;
   let spacing_h = tiling.spacing.height as u32;
-  if xs.len().saturating_mul(ys.len()) > 256
+  if allow_super_tile
+    && xs.len().saturating_mul(ys.len()) > 256
+    && tiling.tile.width.fract() == 0.0
+    && tiling.tile.height.fract() == 0.0
+    && tiling.spacing.width.fract() == 0.0
+    && tiling.spacing.height.fract() == 0.0
     && ((spacing_w == 0 && spacing_h == 0) || layer.blend_mode == BlendMode::Normal)
   {
     let step_w = tile_w.saturating_add(spacing_w);
     let step_h = tile_h.saturating_add(spacing_h);
-    if step_w > 0 && step_h > 0 && (step_w < 64 || step_h < 64) {
-      let rx = (64 / step_w).max(1).min(xs.len() as u32) as usize;
-      let ry = (64 / step_h).max(1).min(ys.len() as u32) as usize;
+    let max_super_pixels = visible_area.min(64 * 64);
+    if step_w > 0 && step_h > 0 && tile_area <= max_super_pixels {
+      let mut rx = (64 / step_w).max(1).min(xs.len() as u32);
+      let mut ry = (64 / step_h).max(1).min(ys.len() as u32);
+      let super_w = |rx: u32| (rx - 1).checked_mul(step_w)?.checked_add(tile_w);
+      let super_h = |ry: u32| (ry - 1).checked_mul(step_h)?.checked_add(tile_h);
+      while rx > 1
+        && super_w(rx)
+          .zip(super_h(ry))
+          .is_none_or(|(w, h)| u64::from(w) * u64::from(h) > max_super_pixels)
+      {
+        rx -= 1;
+      }
+      while ry > 1
+        && super_w(rx)
+          .zip(super_h(ry))
+          .is_none_or(|(w, h)| u64::from(w) * u64::from(h) > max_super_pixels)
+      {
+        ry -= 1;
+      }
       if (rx > 1 || ry > 1)
+        && let Some((sw, sh)) = super_w(rx).zip(super_h(ry))
+        && u64::from(sw) * u64::from(sh) <= max_super_pixels
+        && checked_area(sw, sh, 4).is_some()
         && let Some(src) = tile.rasterize()
-        && let Some(mut super_tile) = Pixmap::new(Size::new(rx as u32 * step_w, ry as u32 * step_h))
+        && let Some(mut super_tile) = Pixmap::new(Size::new(sw, sh))
       {
         for iy in 0..ry {
           for ix in 0..rx {
-            copy_pixmap(
-              &src,
-              &mut super_tile,
-              ix as u32 * step_w,
-              iy as u32 * step_h,
-            );
+            copy_pixmap(&src, &mut super_tile, ix * step_w, iy * step_h);
           }
         }
         tile = BackgroundTile::Pixmap(super_tile);
-        xs = xs.into_iter().step_by(rx).collect();
-        ys = ys.into_iter().step_by(ry).collect();
+        xs = xs.into_iter().step_by(rx as usize).collect();
+        ys = ys.into_iter().step_by(ry as usize).collect();
       }
     }
   }
@@ -801,15 +707,6 @@ fn rasterize_pattern<const ROWS: bool>(
   let visible_area = u64::from(width) * u64::from(height);
   let tile_w = tiling.tile.width.ceil() as u32;
   let tile_h = tiling.tile.height.ceil() as u32;
-  let tile_area = u64::from(tile_w) * u64::from(tile_h);
-
-  #[cfg(feature = "svg")]
-  if tile_area > visible_area
-    && is_cut_by_area(tiling, pixels)
-    && let Some(svg) = resolve_svg(image, context)
-  {
-    return rasterize_visible_svg(&svg, tiling, pixels, context);
-  }
 
   let content = match GradientTile::new(image, tiling.tile, Point::default(), context) {
     Some(gradient) => {
@@ -974,12 +871,19 @@ pub(crate) fn background_layers<'a>(
       BlendMode::Normal,
     ))
   });
-  color.into_iter().chain(tile_layers(
+  let per_tile_border = matches!(
+    background.clip,
+    BackgroundClipArea::Inner(clip)
+      if !clip.border.is_zero()
+        && background.layers.iter().any(|layer| layer.blend_mode != BlendMode::Normal)
+  );
+  color.into_iter().chain(tile_layers_with(
     &background.layers,
     background.border_box(),
     visible,
     context,
     transform,
+    !per_tile_border,
   ))
 }
 

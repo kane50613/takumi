@@ -70,7 +70,7 @@ workspace = true
 optional = true
 
 [features]
-default = ["woff2", "woff", "svg-raster", "image-decoding"]
+default = ["woff2", "woff", "svg-raster", "image-decoding", "timeline"]
 image-decoding = ["png", "jpeg", "webp", "gif"]
 png = ["dep:fdeflate"]
 jpeg = []
@@ -101,6 +101,8 @@ font-face = []
 fragmentation = []
 # Structured CSS capability catalog derived from the property table, for the CLI and docs.
 css-catalog = []
+# Timed subtrees (`data-start` and `data-duration`) for multi-scene films and animations.
+timeline = []
 
 [build-dependencies.serde_json]
 workspace = true

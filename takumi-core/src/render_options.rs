@@ -10,6 +10,7 @@ use crate::{
   layout::{inline::GraphemeImages, node::Node, tree::Boxes},
   resources::image::ImageSource,
   style::{ComputedStyle, FontFamily, Lang, SizingContext, StyleSheet},
+  timeline::TimedCull,
   viewport::Viewport,
 };
 
@@ -154,5 +155,13 @@ impl<'g> RenderOptions<'g> {
   #[doc(hidden)]
   pub fn into_render_tree(self) -> Boxes {
     Boxes::from_node(&self.root_style(self.viewport), self.node)
+  }
+
+  /// The styled tree without timed-subtree culling, so resource discovery and timeline inspection
+  /// see every scene.
+  #[doc(hidden)]
+  #[inline(always)]
+  pub fn into_unculled_render_tree(self) -> Boxes {
+    TimedCull::into_unculled_render_tree(self)
   }
 }

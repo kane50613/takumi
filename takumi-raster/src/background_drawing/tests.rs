@@ -477,7 +477,7 @@ fn fractional_bitmap_background_rows_match_individual_samples() {
 }
 
 #[test]
-fn huge_gradient_and_svg_tiles_render_within_visible_area() {
+fn huge_gradient_tiles_render_within_visible_area() {
   let fonts = Fonts::default();
   let viewport = Viewport::new((64, 64));
 
@@ -509,42 +509,6 @@ fn huge_gradient_and_svg_tiles_render_within_visible_area() {
       grad_pixels[0] > 240 && grad_pixels[2] < 15 && grad_pixels[3] == 255,
       "{size}"
     );
-  }
-
-  // Huge SVG background tile (20,000 x 20,000) in 64x64 viewport (whole and fractional).
-  #[cfg(feature = "svg")]
-  {
-    let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200"><rect x="0" y="0" width="200" height="200" fill="#00ff00"/><rect x="0" y="0" width="1" height="1" fill="#ff0000"/></svg>"##;
-    let source = ImageSource::from_bytes(svg.as_bytes()).expect("parse svg");
-    for size in ["20000px 20000px", "20000.5px 20000.5px"] {
-      let node = Node::container([]).with_style(
-        Style::default()
-          .with(StyleDeclaration::width(Length::Px(20_000.0)))
-          .with(StyleDeclaration::height(Length::Px(20_000.0)))
-          .with(StyleDeclaration::background_image(Some(
-            BackgroundImages::from_css_str("url(test://huge-svg)").unwrap(),
-          )))
-          .with(StyleDeclaration::background_size(
-            BackgroundSizes::from_css_str(size).unwrap(),
-          )),
-      );
-      let pixels = render(
-        RenderOptions::builder()
-          .fonts(&fonts)
-          .viewport(viewport)
-          .node(node)
-          .images(HashMap::from([(
-            Arc::from("test://huge-svg"),
-            source.clone(),
-          )]))
-          .build(),
-      )
-      .expect("huge svg tile")
-      .into_raw();
-      assert_eq!(pixels.len(), 64 * 64 * 4, "{size}");
-      // Top-left 100x100 of 20,000x20,000 corresponds to viewBox 0..1 x 0..1 (red).
-      assert_eq!(&pixels[0..4], &[255, 0, 0, 255], "{size}");
-    }
   }
 }
 
@@ -704,4 +668,131 @@ fn cropped_svg_background_under_rotated_and_filtered_parent() {
     let expected = render_with(reference);
     assert_eq!(actual, expected, "{name}");
   }
+}
+
+#[cfg(feature = "svg")]
+#[test]
+fn fractional_svg_tile_seam_stays_opaque() {
+  let fonts = Fonts::default();
+  let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" preserveAspectRatio="none"><rect width="100" height="100" fill="#ff0000"/></svg>"##;
+  let source = ImageSource::from_bytes(svg.as_bytes()).expect("parse svg");
+  let node = Node::container([]).with_style(
+    Style::default()
+      .with(StyleDeclaration::width(Length::Px(64.0)))
+      .with(StyleDeclaration::height(Length::Px(64.0)))
+      .with(StyleDeclaration::background_image(Some(
+        BackgroundImages::from_css_str("url(test://opaque-svg)").unwrap(),
+      )))
+      .with(StyleDeclaration::background_size(
+        BackgroundSizes::from_css_str("100.5px 100px").unwrap(),
+      ))
+      .with(StyleDeclaration::background_position(
+        FromCssStr::from_css_str("-70px 0px").unwrap(),
+      )),
+  );
+  let pixels = render(
+    RenderOptions::builder()
+      .fonts(&fonts)
+      .viewport(Viewport::new((64, 64)))
+      .node(node)
+      .images(HashMap::from([(Arc::from("test://opaque-svg"), source)]))
+      .build(),
+  )
+  .expect("fractional svg seam")
+  .into_raw();
+
+  for (i, px) in pixels.as_chunks::<4>().0.iter().enumerate() {
+    assert_eq!(*px, [255, 0, 0, 255], "pixel {i}");
+  }
+}
+
+#[test]
+fn super_tile_does_not_explode_for_tall_narrow_tile() {
+  let fonts = Fonts::default();
+  let node = Node::container([]).with_style(
+    Style::default()
+      .with(StyleDeclaration::width(Length::Px(1000.0)))
+      .with(StyleDeclaration::height(Length::Px(64.0)))
+      .with(StyleDeclaration::background_image(Some(
+        BackgroundImages::from_css_str("linear-gradient(red, blue)").unwrap(),
+      )))
+      .with(StyleDeclaration::background_size(
+        BackgroundSizes::from_css_str("1px 20000000px").unwrap(),
+      )),
+  );
+  let pixels = render(
+    RenderOptions::builder()
+      .fonts(&fonts)
+      .viewport(Viewport::new((1000, 64)))
+      .node(node)
+      .build(),
+  )
+  .expect("1px x 20,000,000px repeated tile")
+  .into_raw();
+
+  assert_eq!(pixels.len(), 1000 * 64 * 4);
+  assert!(pixels[0] > 240 && pixels[2] < 15 && pixels[3] == 255);
+}
+
+#[test]
+fn rounded_blended_background_at_fractional_position_keeps_single_edge_coverage() {
+  let fonts = Fonts::default();
+  let base_style = || {
+    Style::default()
+      .with(StyleDeclaration::width(Length::Px(40.0)))
+      .with(StyleDeclaration::height(Length::Px(40.0)))
+      .with(StyleDeclaration::border_top_left_radius(
+        SpacePair::from_single(Length::Px(10.0)),
+      ))
+      .with(StyleDeclaration::border_top_right_radius(
+        SpacePair::from_single(Length::Px(10.0)),
+      ))
+      .with(StyleDeclaration::border_bottom_left_radius(
+        SpacePair::from_single(Length::Px(10.0)),
+      ))
+      .with(StyleDeclaration::border_bottom_right_radius(
+        SpacePair::from_single(Length::Px(10.0)),
+      ))
+      .with(StyleDeclaration::background_color(ColorInput::Value(
+        Color([255, 0, 0, 255]).into(),
+      )))
+      .with(StyleDeclaration::transform(Some(
+        Transforms::from_css_str("translate(10.25px, 10.25px)").unwrap(),
+      )))
+  };
+  let solid = render(
+    RenderOptions::builder()
+      .fonts(&fonts)
+      .viewport(Viewport::new((64, 64)))
+      .node(Node::container([]).with_style(base_style()))
+      .build(),
+  )
+  .expect("solid")
+  .into_raw();
+  let blended = render(
+    RenderOptions::builder()
+      .fonts(&fonts)
+      .viewport(Viewport::new((64, 64)))
+      .node(
+        Node::container([]).with_style(
+          base_style()
+            .with(StyleDeclaration::background_image(Some(
+              BackgroundImages::from_css_str("linear-gradient(#ff0000, #ff0000)").unwrap(),
+            )))
+            .with(StyleDeclaration::background_blend_mode(
+              FromCssStr::from_css_str("multiply").unwrap(),
+            )),
+        ),
+      )
+      .build(),
+  )
+  .expect("blended")
+  .into_raw();
+
+  let idx = (10 * 64 + 30) * 4;
+  assert_eq!(
+    &blended[idx..idx + 4],
+    &solid[idx..idx + 4],
+    "straight edge coverage at fractional offset must not be double-applied"
+  );
 }

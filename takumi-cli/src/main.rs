@@ -90,7 +90,7 @@ Fonts and files
   --deny-warnings       Fails when a font, a picture or a style is missing
 
 What a page may use: flex, grid, tables, gradients, filters, @media, @page,
-@keyframes, break-inside, CSS variables. Backgrounds stay transparent where
+@keyframes, data-start/data-duration, break-inside, CSS variables. Backgrounds stay transparent where
 none is set. Tailwind: write tw=\"p-4 bg-red-500\" in place of class.
 Not: JavaScript (URLs draw the HTML the server sends).
 

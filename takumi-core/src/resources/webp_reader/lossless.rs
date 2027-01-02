@@ -45,7 +45,7 @@ pub(super) fn read_bare(data: &[u8], size: (usize, usize)) -> Result<Vec<Pixel>,
 }
 
 /// Reads the green channel of a headerless lossless image, as an `ALPH` chunk holds it, using one
-/// byte per pixel for standard alpha streams whose other channels are fixed.
+/// byte per pixel when the stream has no color cache and no transform other than a palette.
 pub(super) fn read_alpha(data: &[u8], size: (usize, usize)) -> Result<Vec<u8>, DecodeFailure> {
   Decoder::new(data).read_alpha(size)
 }
@@ -240,7 +240,7 @@ struct Decoder<'a> {
 }
 
 /// Decoded storage: four bytes per pixel for a full image, or one byte per pixel for an alpha
-/// plane whose other channels are fixed.
+/// plane without color cache or color/predictor transforms.
 enum Plane {
   Rgba(Vec<Pixel>),
   Alpha(Vec<u8>),
@@ -297,28 +297,15 @@ impl Plane {
         }
       }
       Self::Alpha(alpha) => {
-        if distance >= length {
+        if distance == 1 {
+          let previous = alpha[at - 1];
+          alpha[at..at + length].fill(previous);
+        } else if distance >= length {
           alpha.copy_within(at - distance..at - distance + length, at);
         } else {
           for index in at..at + length {
             alpha[index] = alpha[index - distance];
           }
-        }
-      }
-    }
-  }
-
-  fn update_cache(&self, range: Range<usize>, fixed_rba: [u8; 3], cache: &mut Cache) {
-    match self {
-      Self::Rgba(pixels) => {
-        for &pixel in &pixels[range] {
-          cache.insert(pixel);
-        }
-      }
-      Self::Alpha(alpha) => {
-        let [red, blue, opacity] = fixed_rba;
-        for &green in &alpha[range] {
-          cache.insert([red, green, blue, opacity]);
         }
       }
     }
@@ -405,10 +392,11 @@ impl<'a> Decoder<'a> {
   ) {
     for transform in transforms.iter().rev() {
       match transform {
-        Transform::Predict(block, modes) => match plane {
-          Plane::Rgba(pixels) => predict(pixels, packed_width, *block, modes),
-          Plane::Alpha(alpha) => predict_alpha(alpha, packed_width, *block, modes),
-        },
+        Transform::Predict(block, modes) => {
+          if let Plane::Rgba(pixels) = plane {
+            predict(pixels, packed_width, *block, modes);
+          }
+        }
         Transform::Color(block, factors) => {
           if let Plane::Rgba(pixels) = plane {
             move_colors(pixels, packed_width, *block, factors);
@@ -443,7 +431,10 @@ impl<'a> Decoder<'a> {
   fn read_alpha(&mut self, (width, height): (usize, usize)) -> Result<Vec<u8>, DecodeFailure> {
     let (transforms, packed_width) = self.read_transforms((width, height))?;
     let header = self.read_image_header((packed_width, height), true)?;
-    let alpha_only = fixed_channels(&header).is_some();
+    let alpha_only = header.cache_bits == 0
+      && transforms
+        .iter()
+        .all(|transform| matches!(transform, Transform::Palette(..)));
     let mut plane = self.decode_plane((packed_width, height), header, alpha_only)?;
     Self::apply_transforms(&mut plane, &transforms, packed_width, (width, height));
     Ok(match plane {
@@ -661,8 +652,12 @@ impl<'a> Decoder<'a> {
       }
 
       // An unused cache slot reads as transparent black, which hashes to slot zero.
-      if !cache.colors.is_empty() {
-        plane.update_cache(start..at, [fixed_red, fixed_blue, fixed_alpha], cache);
+      if !cache.colors.is_empty()
+        && let Plane::Rgba(pixels) = plane
+      {
+        for &pixel in &pixels[start..at] {
+          cache.insert(pixel);
+        }
       }
 
       if bits.has_overrun() {
@@ -834,7 +829,12 @@ fn predict(pixels: &mut [Pixel], width: usize, block: u32, modes: &[Pixel]) {
 
 #[cfg(target_arch = "wasm32")]
 fn predict_run(pixels: &mut [Pixel], run: Range<usize>, width: usize, mode: u8) {
-  if mode == 0 {
+  predict_run_scalar(pixels, run, width, mode);
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+fn predict_run_scalar(pixels: &mut [Pixel], run: Range<usize>, width: usize, mode: u8) {
+  if mode == 0 || mode > 13 {
     for pixel in &mut pixels[run] {
       pixel[3] = pixel[3].wrapping_add(255);
     }
@@ -1003,48 +1003,11 @@ fn move_colors(pixels: &mut [Pixel], width: usize, block: u32, factors: &[Pixel]
   }
 }
 
-/// The fixed `[red, blue, alpha]` values shared by every used group, or `None` if any varies.
-fn fixed_channels(header: &ImageHeader) -> Option<[u8; 3]> {
-  let mut fixed = None;
-  let mut check = |[_, red, blue, alpha, _]: &Group| {
-    if red.mask != 0 || blue.mask != 0 || alpha.mask != 0 {
-      return false;
-    }
-    let values = [
-      header.pool[red.table] as u8,
-      header.pool[blue.table] as u8,
-      header.pool[alpha.table] as u8,
-    ];
-    match fixed {
-      None => {
-        fixed = Some(values);
-        true
-      }
-      Some(prev) => prev == values,
-    }
-  };
-
-  if header.group_of_block.is_empty() {
-    if let Some(group) = header.groups.first()
-      && !check(group)
-    {
-      return None;
-    }
-  } else if !header
-    .group_of_block
-    .iter()
-    .all(|&index| check(&header.groups[usize::from(index)]))
-  {
-    return None;
-  }
-  fixed
-}
-
-/// Predicts a single channel for WebP lossless predictor modes `1..=13`.
+/// Predicts a single channel for WebP lossless predictor modes `2..=10`, `12`, and `13`.
+#[cfg(any(target_arch = "wasm32", test))]
 fn predict_channel(left: u8, above: u8, corner: u8, right: u8, mode: u8) -> u8 {
   let avg = |a: u8, b: u8| ((u16::from(a) + u16::from(b)) >> 1) as u8;
   match mode {
-    1 => left,
     2 => above,
     3 => right,
     4 => corner,
@@ -1064,51 +1027,12 @@ fn predict_channel(left: u8, above: u8, corner: u8, right: u8, mode: u8) -> u8 {
         avg(around[usize::from(c)], around[usize::from(d)]),
       )
     }
-    11 => {
-      let corner = i32::from(corner);
-      if (i32::from(above) - corner).abs() < (i32::from(left) - corner).abs() {
-        left
-      } else {
-        above
-      }
-    }
     12 => (i16::from(left) + i16::from(above) - i16::from(corner)).clamp(0, 255) as u8,
     13 => {
       let mean = i32::from(avg(left, above));
       (mean + (mean - i32::from(corner)) / 2).clamp(0, 255) as u8
     }
     _ => 0,
-  }
-}
-
-/// Adds each block's predicted value to a single-channel alpha plane.
-fn predict_alpha(alpha: &mut [u8], width: usize, block: u32, modes: &[Pixel]) {
-  let across = blocks(width, block);
-
-  for index in 1..width {
-    alpha[index] = alpha[index].wrapping_add(alpha[index - 1]);
-  }
-  for start in (width..alpha.len()).step_by(width) {
-    let row = &modes[((start / width) >> block) * across..][..across];
-    alpha[start] = alpha[start].wrapping_add(alpha[start - width]);
-    for (column, mode) in row.iter().enumerate() {
-      let from = (column << block).max(1);
-      let to = ((column + 1) << block).min(width);
-      let mode = mode[1] & 0x0f;
-      if mode == 0 {
-        continue;
-      }
-      for index in start + from..start + to {
-        let predicted = predict_channel(
-          alpha[index - 1],
-          alpha[index - width],
-          alpha[index - width - 1],
-          alpha[index - width + 1],
-          mode,
-        );
-        alpha[index] = alpha[index].wrapping_add(predicted);
-      }
-    }
   }
 }
 
@@ -1144,7 +1068,7 @@ fn unpack(
 
 #[cfg(test)]
 mod tests {
-  use super::{predict, read_bare};
+  use super::{Pixel, predict, predict_run, predict_run_scalar, read_alpha, read_bare};
 
   #[test]
   fn an_empty_cache_entry_replaces_the_color_in_slot_zero() {
@@ -1177,5 +1101,213 @@ mod tests {
     let left = decode(1);
     assert_eq!(left[3], [12, 34, 56, 255]);
     assert_eq!(decode(17), left);
+  }
+
+  struct BitWriter {
+    bytes: Vec<u8>,
+    acc: u64,
+    bits: u32,
+  }
+
+  impl BitWriter {
+    fn new() -> Self {
+      Self {
+        bytes: Vec::new(),
+        acc: 0,
+        bits: 0,
+      }
+    }
+
+    fn write(&mut self, value: u64, count: u32) {
+      self.acc |= (value & ((1u64 << count) - 1)) << self.bits;
+      self.bits += count;
+      while self.bits >= 8 {
+        self.bytes.push(self.acc as u8);
+        self.acc >>= 8;
+        self.bits -= 8;
+      }
+    }
+
+    fn write_simple_code(&mut self, symbols: &[u16]) {
+      self.write(1, 1); // simple code
+      match symbols {
+        [a] => {
+          self.write(0, 1); // 1 symbol
+          if *a < 2 {
+            self.write(0, 1);
+            self.write(u64::from(*a), 1);
+          } else {
+            self.write(1, 1);
+            self.write(u64::from(*a), 8);
+          }
+        }
+        [a, b] => {
+          self.write(1, 1); // 2 symbols
+          if *a < 2 {
+            self.write(0, 1);
+            self.write(u64::from(*a), 1);
+          } else {
+            self.write(1, 1);
+            self.write(u64::from(*a), 8);
+          }
+          self.write(u64::from(*b), 8);
+        }
+        _ => unreachable!(),
+      }
+    }
+
+    fn finish(mut self) -> Vec<u8> {
+      if self.bits > 0 {
+        self.bytes.push(self.acc as u8);
+      }
+      self.bytes
+    }
+  }
+
+  fn write_single_group_header(
+    w: &mut BitWriter,
+    cache_bits: u32,
+    green_syms: &[u16],
+    rba: [u16; 3],
+  ) {
+    if cache_bits > 0 {
+      w.write(1, 1);
+      w.write(u64::from(cache_bits), 4);
+    } else {
+      w.write(0, 1);
+    }
+    w.write(0, 1); // no meta-Huffman
+    w.write_simple_code(green_syms);
+    w.write_simple_code(&[rba[0]]);
+    w.write_simple_code(&[rba[1]]);
+    w.write_simple_code(&[rba[2]]);
+    w.write_simple_code(&[0]); // distances
+  }
+
+  #[test]
+  fn read_alpha_matches_full_decode_with_color_cache() {
+    // 3x1 lossless stream with color cache (cache_bits = 1) and varying red channel (0 vs 128).
+    // Pixel 0 writes [128, 17, 0, 255] into the cache, pixel 1 reads cache slot 0, and pixel 2
+    // writes [0, 17, 0, 255]. Discarding red/blue/alpha would hash pixel 0 into the wrong slot.
+    let mut w = BitWriter::new();
+    w.write(0, 1); // no transforms
+    w.write(1, 1); // has cache
+    w.write(1, 4); // cache_bits = 1 (symbols 280 and 281)
+    w.write(0, 1); // no meta-Huffman
+
+    // Normal Huffman code for green (alphabet 282): give literal 17 and cache slot 0 (280) len 1.
+    w.write(0, 1); // normal code for green
+    w.write(0, 4); // 4 code-length symbols: 17, 18, 0, 1
+    w.write(0, 3); // len(17) = 0
+    w.write(2, 3); // len(18) = 2 (code 0b11)
+    w.write(2, 3); // len(0) = 2 (code 0b01)
+    w.write(1, 3); // len(1) = 1 (code 0b0)
+    w.write(0, 1); // no max_symbol limit
+    // 17 zeros, len 1 (sym 17), 138 zeros, 124 zeros, len 1 (sym 280), 1 zero (sym 281) = 282.
+    w.write(0b11, 2);
+    w.write(17 - 11, 7);
+    w.write(0, 1);
+    w.write(0b11, 2);
+    w.write(138 - 11, 7);
+    w.write(0b11, 2);
+    w.write(124 - 11, 7);
+    w.write(0, 1);
+    w.write(0b01, 2);
+
+    w.write_simple_code(&[0, 128]); // red: 0 or 128
+    w.write_simple_code(&[0]); // blue: 0
+    w.write_simple_code(&[255]); // alpha: 255
+    w.write_simple_code(&[0]); // distances
+
+    // Pixel 0: green=17 (0), red=128 (1); Pixel 1: cache slot 0 (1); Pixel 2: green=17 (0), red=0 (0).
+    w.write(0, 1);
+    w.write(1, 1);
+    w.write(1, 1);
+    w.write(0, 1);
+    w.write(0, 1);
+    let data = w.finish();
+
+    let expected: Vec<u8> = read_bare(&data, (3, 1))
+      .unwrap()
+      .into_iter()
+      .map(|pixel| pixel[1])
+      .collect();
+    let actual = read_alpha(&data, (3, 1)).unwrap();
+    assert_eq!(actual, expected);
+  }
+
+  #[test]
+  fn read_alpha_matches_full_decode_with_palette_and_predictor_11() {
+    // Inverse order applies Palette first, then Predictor mode 11 (Select) on unpacked RGBA pixels.
+    // Palette colors: 0=[0,10,0,255], 1=[0,30,0,255], 2=[200,40,0,255].
+    // With corner=1, above=0, left=2: green-only picks above (g=10), full RGBA picks left (g=40).
+    let mut w = BitWriter::new();
+
+    // Transform 1: Predictor (block_bits = 2, mode = 11)
+    w.write(1, 1);
+    w.write(0, 2);
+    w.write(0, 3);
+    w.write(0, 1);
+    w.write_simple_code(&[11]);
+    w.write_simple_code(&[0]);
+    w.write_simple_code(&[0]);
+    w.write_simple_code(&[255]);
+    w.write_simple_code(&[0]);
+
+    // Transform 2: Palette with 3 colors (packing = 2 -> 4 pixels per packed pixel)
+    w.write(1, 1);
+    w.write(3, 2);
+    w.write(2, 8);
+    w.write(0, 1); // no cache
+    w.write_simple_code(&[10, 20]); // green deltas
+    w.write_simple_code(&[0, 200]); // red deltas
+    w.write_simple_code(&[0]); // blue deltas
+    w.write_simple_code(&[255, 0]); // alpha deltas
+    w.write_simple_code(&[0]); // distances
+    // Color 0: g=10, r=0, a=255; Color 1: g+=20, r+=0, a+=0; Color 2: g+=10, r+=200, a+=0.
+    w.write(0, 1);
+    w.write(0, 1);
+    w.write(0, 1);
+    w.write(1, 1);
+    w.write(0, 1);
+    w.write(1, 1);
+    w.write(0, 1);
+    w.write(1, 1);
+    w.write(1, 1);
+
+    w.write(0, 1); // no more transforms
+    // 2x2 unpacked -> 1x2 packed: row 0 = (color 1, color 0) -> 1; row 1 = (color 2, color 0) -> 2.
+    write_single_group_header(&mut w, 0, &[1, 2], [0, 0, 255]);
+    w.write(0, 1);
+    w.write(1, 1);
+    let data = w.finish();
+
+    let expected: Vec<u8> = read_bare(&data, (2, 2))
+      .unwrap()
+      .into_iter()
+      .map(|pixel| pixel[1])
+      .collect();
+    let actual = read_alpha(&data, (2, 2)).unwrap();
+    assert_eq!(actual, expected);
+  }
+
+  #[test]
+  fn wasm_predict_run_matches_native_for_all_16_modes() {
+    let width = 4;
+    let initial: Vec<Pixel> = (0..12)
+      .map(|i| {
+        let v = (i * 37 + 13) as u8;
+        [v, v.wrapping_mul(3), v.wrapping_add(91), v ^ 0x5a]
+      })
+      .collect();
+
+    for mode in 0u8..16 {
+      let mut native = initial.clone();
+      let mut wasm = initial.clone();
+      // Row 1 columns 1..4 (includes last column where `index - width + 1` wraps to row 1 col 0)
+      predict_run(&mut native, width + 1..2 * width, width, mode);
+      predict_run_scalar(&mut wasm, width + 1..2 * width, width, mode);
+      assert_eq!(wasm, native, "mode={mode}");
+    }
   }
 }

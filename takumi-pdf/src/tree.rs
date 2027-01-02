@@ -37,17 +37,17 @@ pub struct PrintPrep {
   pub(crate) prebuilt: Option<(Viewport, u64, Boxes)>,
   #[cfg(feature = "page-scenes")]
   pub(crate) settle: Option<fn(&[&Boxes]) -> u64>,
+  #[cfg(feature = "page-scenes")]
+  pub(crate) unculled: bool,
 }
 
 impl PrintPrep {
   #[inline]
   fn take_boxes(&mut self, _viewport: Viewport, _time_ms: u64) -> Option<Boxes> {
     #[cfg(feature = "page-scenes")]
-    if self
-      .prebuilt
-      .as_ref()
-      .is_some_and(|&(vp, t, _)| vp == _viewport && t == _time_ms)
-    {
+    if self.prebuilt.as_ref().is_some_and(|(vp, t, boxes)| {
+      *vp == _viewport && *t == _time_ms && (self.unculled || !boxes.has_timed_elements())
+    }) {
       return self.prebuilt.take().map(|(_, _, boxes)| boxes);
     } else {
       self.prebuilt = None;
@@ -64,6 +64,24 @@ impl PrintPrep {
     #[cfg(not(feature = "page-scenes"))]
     None
   }
+
+  #[inline]
+  fn is_unculled(&self) -> bool {
+    #[cfg(feature = "page-scenes")]
+    {
+      self.unculled
+    }
+    #[cfg(not(feature = "page-scenes"))]
+    false
+  }
+
+  #[inline]
+  fn set_unculled(&mut self, _unculled: bool) {
+    #[cfg(feature = "page-scenes")]
+    {
+      self.unculled = _unculled;
+    }
+  }
 }
 
 /// What every tree of a document lays out with: the main content or a header/footer band.
@@ -74,11 +92,15 @@ pub(crate) struct TreeInputs<'g> {
 
 impl TreeInputs<'_> {
   pub(crate) fn context(&self, viewport: Viewport) -> BoxStyle {
-    self.document.root_style(viewport)
+    let mut style = self.document.root_style(viewport);
+    if self.prep.is_unculled() {
+      style.disable_timed_culling();
+    }
+    style
   }
 
   /// Builds with `build`, asks the optional animation-settling hook once across the styled trees
-  /// it produced, and rebuilds once if the settled timestamp differs.
+  /// it produced, and rebuilds once if the settled timestamp differs or timed subtrees need culling.
   pub(crate) fn with_settled<T>(
     &mut self,
     node: Node,
@@ -89,11 +111,14 @@ impl TreeInputs<'_> {
       return build(self, node);
     };
     let retry = node.clone();
+    self.prep.set_unculled(true);
     let built = build(self, node)?;
+    self.prep.set_unculled(false);
     let mut trees = Vec::new();
     collect_trees(&built, &mut trees);
+    let any_timed = trees.iter().any(|boxes| boxes.has_timed_elements());
     let target = settle(&trees);
-    if target == self.document.time_ms {
+    if target == self.document.time_ms && !any_timed {
       return Ok(built);
     }
     self.document.time_ms = target;

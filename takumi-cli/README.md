@@ -1,6 +1,6 @@
 # takumi-cli
 
-`takumi` renders HTML with CSS, SVG, or a URL to PNG, JPEG, WebP, SVG, PDF, or per-page images without a browser.
+`takumi` renders HTML with CSS, SVG, or a URL to PNG, JPEG, WebP, SVG, animations, video, PDF, or per-page images without a browser.
 
 ```sh
 npm i -g @takumi-rs/cli   # from npm, without Rust
@@ -9,6 +9,7 @@ cargo install --locked takumi-cli   # or build it, then `takumi upgrade` later f
 takumi completions zsh > ~/.zfunc/_takumi   # zsh Tab completion. See the install guide for bash, fish, and PowerShell
 
 takumi card.html -o card.png --width 1200 --height 630
+takumi film.html -o film.mp4   # CSS @keyframes and data-start/data-duration scenes
 takumi invoice.html -o invoice.pdf --page "letter landscape" --footer footer.html
 takumi report.html -o page-%d.png --dpr 2
 takumi https://example.com -o example.png --css ".banner{display:none!important}"
