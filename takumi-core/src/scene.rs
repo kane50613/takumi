@@ -23,7 +23,8 @@ use crate::{
     tree::{BoxId, BoxRef, Boxes, ContainingBlocks, LayoutBox, LayoutResults, StitchedFragment},
   },
   paint_property::{
-    ClipId, ContainerContents, LineClampFloatClip, NodeProperties, PropertyState, PropertyTrees,
+    BoxGeometry, ClipId, ContainerContents, LineClampFloatClip, NodeProperties, PropertyState,
+    PropertyTrees,
   },
   painter::{BoxPainter, OverflowClip},
   sort_key::{sort_by, sort_by_key},
@@ -413,8 +414,11 @@ fn build_layers<'a>(
       state,
       &current.subtree(),
       &current.context,
-      layout,
-      current_transform,
+      BoxGeometry {
+        layout,
+        transform: current_transform,
+        paint_offset: child_base.paint_offset,
+      },
       overflow_clip,
     );
 

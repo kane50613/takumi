@@ -695,6 +695,16 @@ fn parse_2d_matrix3d<'i>(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Aff
   if m[15] != 1.0 || [2, 3, 6, 7, 8, 9, 11, 14].into_iter().any(|i| m[i] != 0.0) {
     return Err(CssParseError::unexpected_token());
   }
+  if m[10] == 0.0 {
+    return Ok(Affine {
+      a: 0.0,
+      b: 0.0,
+      c: 0.0,
+      d: 0.0,
+      x: 0.0,
+      y: 0.0,
+    });
+  }
 
   Ok(Affine {
     a: m[0],
@@ -794,7 +804,10 @@ impl Transform {
           input.expect_comma()?;
           let y = PercentageNumber::from_css(input)?.0;
           input.expect_comma()?;
-          let _z = PercentageNumber::from_css(input)?.0;
+          let z = PercentageNumber::from_css(input)?.0;
+          if z == 0.0 {
+            return Ok(Self::Scale(0.0, 0.0));
+          }
           Ok(Self::Scale(x, y))
         }
       },
@@ -867,13 +880,23 @@ pub(crate) fn parse_scale_property<'i>(
   }
 
   let x = PercentageNumber::from_css_in(input)?;
+  let mut z_zero = false;
   let y = match input.try_value(PercentageNumber::from_css_in) {
     Ok(y) => {
-      let _ = input.try_value(PercentageNumber::from_css_in);
+      if let Ok(z) = input.try_value(PercentageNumber::from_css_in) {
+        z_zero = z.0 == 0.0;
+      }
       y
     }
     Err(_) => x,
   };
+
+  if z_zero {
+    return Ok(Some(SpacePair::from_pair(
+      PercentageNumber(0.0),
+      PercentageNumber(0.0),
+    )));
+  }
 
   Ok(Some(SpacePair::from_pair(x, y)))
 }
@@ -1227,6 +1250,40 @@ mod tests {
       Ok(Transform::Scale(1.5, 1.5))
     );
     assert_eq!(
+      Transform::from_css_str("scale3d(1, 1, 0)"),
+      Ok(Transform::Scale(0.0, 0.0))
+    );
+    assert_eq!(
+      Transform::from_css_str("matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 12, -34, 0, 1)"),
+      Ok(Transform::Matrix(Affine {
+        a: 0.0,
+        b: 0.0,
+        c: 0.0,
+        d: 0.0,
+        x: 0.0,
+        y: 0.0,
+      }))
+    );
+    let parse_scale = |css: &str| {
+      let mut parser = cssparser::Parser::new(css);
+      let mut value_parser = ParseMode::Css.parser(&mut parser);
+      parse_scale_property(&mut value_parser).ok()
+    };
+    assert_eq!(
+      parse_scale("2 3 1"),
+      Some(Some(SpacePair::from_pair(
+        PercentageNumber(2.0),
+        PercentageNumber(3.0)
+      )))
+    );
+    assert_eq!(
+      parse_scale("2 3 0"),
+      Some(Some(SpacePair::from_pair(
+        PercentageNumber(0.0),
+        PercentageNumber(0.0)
+      )))
+    );
+    assert_eq!(
       Transform::from_css_str("rotateZ(45deg)"),
       Ok(Transform::Rotate(Angle::new(45.0)))
     );
@@ -1259,6 +1316,7 @@ mod tests {
     }
   }
 
+  #[cfg(feature = "svg")]
   #[test]
   fn svg_transform_attribute_rejects_3d_function_names() {
     for attr in [

@@ -208,30 +208,7 @@ impl Bitmap {
   }
 
   pub(crate) fn is_opaque(&self) -> bool {
-    // Checking four u64 pairs (eight pixels) per step stays fast even under -Oz.
-    const ALPHA_PAIR: u64 = 0xFF00_0000_FF00_0000;
-    let (pairs, tail) = self.as_raw().as_chunks::<8>();
-    let (groups, rest) = pairs.as_chunks::<4>();
-
-    for &[a, b, c, d] in groups {
-      let all = u64::from_le_bytes(a)
-        & u64::from_le_bytes(b)
-        & u64::from_le_bytes(c)
-        & u64::from_le_bytes(d);
-
-      if all & ALPHA_PAIR != ALPHA_PAIR {
-        return false;
-      }
-    }
-
-    rest
-      .iter()
-      .all(|&pair| u64::from_le_bytes(pair) & ALPHA_PAIR == ALPHA_PAIR)
-      && tail
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .all(|&pixel| pixel[3] == 0xFF)
+    is_opaque_bytes(self.as_raw())
   }
 
   pub(crate) fn pixels_mut(&mut self) -> &mut [[u8; 4]] {
@@ -431,6 +408,31 @@ impl Sink<'_> {
   pub(crate) fn write_to<W: Write, R>(dest: &mut W, f: impl FnOnce(&mut Sink<'_>) -> R) -> R {
     f(&mut Sink(&mut |bytes| dest.write_all(bytes)))
   }
+}
+
+pub(crate) fn is_opaque_bytes(bytes: &[u8]) -> bool {
+  // Checking four u64 pairs (eight pixels) per step stays fast even under -Oz.
+  const ALPHA_PAIR: u64 = 0xFF00_0000_FF00_0000;
+  let (pairs, tail) = bytes.as_chunks::<8>();
+  let (groups, rest) = pairs.as_chunks::<4>();
+
+  for &[a, b, c, d] in groups {
+    let all =
+      u64::from_le_bytes(a) & u64::from_le_bytes(b) & u64::from_le_bytes(c) & u64::from_le_bytes(d);
+
+    if all & ALPHA_PAIR != ALPHA_PAIR {
+      return false;
+    }
+  }
+
+  rest
+    .iter()
+    .all(|&pair| u64::from_le_bytes(pair) & ALPHA_PAIR == ALPHA_PAIR)
+    && tail
+      .as_chunks::<4>()
+      .0
+      .iter()
+      .all(|&pixel| pixel[3] == 0xFF)
 }
 
 /// Writes a single rendered image to `destination` using `format`.

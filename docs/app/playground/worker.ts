@@ -24,6 +24,11 @@ type PdfOptions = NonNullable<PlaygroundOptions["pdf"]>;
 /** The box an image or animation lays out in, which the browser preview pane mirrors. */
 type ImageSize = { width: number; height: number };
 
+/** A side of the page, in pixels or as the CSS length it was given as. */
+function sideLabel(side: number | string): string {
+  return typeof side === "number" ? String(Math.round(side)) : side;
+}
+
 function pdfLabel(pdf: PdfOptions): string {
   if (pdf.viewport) {
     const { width, height } = pdf.viewport;
@@ -33,7 +38,7 @@ function pdfLabel(pdf: PdfOptions): string {
 
   const name =
     typeof pdf.size === "object"
-      ? `${Math.round(pdf.size.width)} × ${Math.round(pdf.size.height)}`
+      ? `${sideLabel(pdf.size.width)} × ${sideLabel(pdf.size.height)}`
       : (pdf.size ?? "a4").toUpperCase();
 
   return pdf.landscape ? `${name} landscape` : name;

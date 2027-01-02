@@ -14,7 +14,7 @@ use crate::{
   context::{BoxStyle, ResolvedStyle},
   geometry::{ComputedLayout, Point, Size},
   layout::tree::BoxId,
-  painter::{BoxPainter, FillShape, UNBOUNDED},
+  painter::{BoxPainter, FillShape, SnappedBox, UNBOUNDED},
   scene::SceneBounds,
   style::{Affine, BasicShape, Clip, FillRule, Filter, Length},
 };
@@ -132,6 +132,14 @@ pub struct NodeProperties {
   pub contents: PropertyState,
 }
 
+/// A box's layout, transform, and paint offset in paint-offset space.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct BoxGeometry {
+  pub(crate) layout: ComputedLayout,
+  pub(crate) transform: Affine,
+  pub(crate) paint_offset: Point<f32>,
+}
+
 impl NodeProperties {
   /// Adds the box's clip and effect stages in Blink's self and children order.
   pub(crate) fn build(
@@ -139,10 +147,14 @@ impl NodeProperties {
     state: PropertyState,
     subtree: &std::ops::Range<usize>,
     context: &BoxStyle,
-    layout: ComputedLayout,
-    transform: Affine,
+    geometry: BoxGeometry,
     overflow_clip: Option<(FillShape, Point<f32>)>,
   ) -> Self {
+    let BoxGeometry {
+      layout,
+      transform,
+      paint_offset,
+    } = geometry;
     let css_clip = if context.style.base_data.position.is_out_of_flow()
       && let Clip::Rect(sides) = &context.style.misc1_data.clip
     {
@@ -160,14 +172,20 @@ impl NodeProperties {
           side.used_px(zoom, 0.0)
         }
       });
+      let snapped = SnappedBox::new(paint_offset, layout.size);
+      let (offset, size) = snapped.snap(
+        Point { x: left, y: top },
+        Size {
+          width: (right - left).max(0.0),
+          height: (bottom - top).max(0.0),
+        },
+      );
+      let origin = offset + snapped.offset();
 
       Some(trees.add_clip(ClipNode {
         parent: state.clip,
-        transform: transform * Affine::translation(left, top),
-        kind: ClipKind::CssClip(Arc::new(FillShape::Rect(Size {
-          width: (right - left).max(0.0),
-          height: (bottom - top).max(0.0),
-        }))),
+        transform: transform * Affine::translation(origin.x, origin.y),
+        kind: ClipKind::CssClip(Arc::new(FillShape::Rect(size))),
         owner: subtree.clone(),
       }))
     } else {
@@ -779,5 +797,43 @@ mod tests {
       properties(&scene, &[2, 0]).border_box.clip,
       Some(partial_clip)
     );
+  }
+
+  #[test]
+  fn clip_rect_snaps_fractional_edges_to_pixels() {
+    let css = r#"
+      * { display: block; width: 20px; height: 20px; }
+      #snapped { position: absolute; top: 0; left: 0; clip: rect(0, 10.25px, 10px, 0); }
+    "#;
+    let fonts = Fonts::default();
+    let context = BoxStyle::root(
+      RenderResources::builder()
+        .fonts(fonts.snapshot())
+        .stylesheet(Arc::new(StyleSheet::parse(css).expect("stylesheet parses")))
+        .build(),
+      SizingContext::builder()
+        .viewport(Viewport::new((40, 40)))
+        .build(),
+    );
+    let scene = Scene::lay_out(
+      Boxes::from_node(&context, div("root", [div("snapped", [])])),
+      Viewport::new((40, 40)),
+      false,
+    )
+    .expect("scene builds");
+
+    let clip = properties(&scene, &[0]).border_box.clip.expect("clipped");
+    assert_eq!(scene.properties.clip(clip).transform.x, 0.0);
+    assert_eq!(scene.properties.clip(clip).transform.y, 0.0);
+    match &scene.properties.clip(clip).kind {
+      super::ClipKind::CssClip(shape) => match shape.as_ref() {
+        crate::painter::FillShape::Rect(size) => {
+          assert_eq!(size.width, 10.0);
+          assert_eq!(size.height, 10.0);
+        }
+        other => panic!("{other:?}"),
+      },
+      other => panic!("{other:?}"),
+    }
   }
 }
