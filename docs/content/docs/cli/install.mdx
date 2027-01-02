@@ -91,6 +91,24 @@ takumi completions powershell > ~/takumi.ps1
 
 Open a new shell afterwards. Run the command again after an upgrade.
 
+## For coding agents [#for-coding-agents]
+
+Copy this into your project's `AGENTS.md` or `CLAUDE.md` so agents render HTML, SVGs, and PDFs directly with `takumi`:
+
+```markdown
+## Rendering HTML, SVG, and PDF
+
+Use `takumi` (or `bunx @takumi-rs/cli`) to render HTML, CSS, SVG, or URLs without a browser:
+
+- Single image: `takumi card.html -o card.png --width 1200 --height 630 --dpr 2`
+- PDF: `takumi report.html -o report.pdf --page A4 --margin 16mm --outline`
+- One image per page: `takumi report.html -o page-%d.png --dpr 2`
+- Extra fonts or folder: `--font ./fonts/` (system fonts are never read)
+- Extra CSS without editing HTML: `--css 'selector{...}'` or `--css overrides.css` (use `!important` to beat higher-specificity rules)
+- Inspect layout boxes and dropped CSS: `takumi paint card.html --width 1200 --height 630`
+- Tailwind utilities use `tw="..."` instead of `class`. JavaScript is not executed.
+```
+
 ## Uninstall
 
 ```npm

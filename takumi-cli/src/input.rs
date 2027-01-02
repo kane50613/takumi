@@ -536,6 +536,18 @@ impl StagedOutput {
     &self.temp_path
   }
 
+  /// Creates a staged file for `output`, writes `bytes`, and returns it uncommitted.
+  pub(crate) fn stage_bytes(output: &Path, bytes: &[u8]) -> Result<Self, Box<dyn Error>> {
+    log::info!(target: "takumi::output", "writing {}", output.display());
+    let mut staged = Self::create(output)?;
+    let mut file = staged.take_file()?;
+    file
+      .write_all(bytes)
+      .and_then(|()| file.flush())
+      .map_err(|error| format!("{}: {error}", output.display()))?;
+    Ok(staged)
+  }
+
   /// Publishes the staged bytes to the destination and cleans up the temporary file.
   pub(crate) fn commit(mut self) -> Result<(), Box<dyn Error>> {
     self.file = None;
@@ -617,6 +629,18 @@ impl OutputArgs {
     output.extension()?.to_str().map(str::to_ascii_lowercase)
   }
 
+  /// Parses a `%d` (or zero-padded `%0Nd`) page-number pattern from `-o`, if present.
+  pub(crate) fn page_pattern(&self) -> Result<Option<PagePattern>, UsageError> {
+    let Some(path) = self
+      .output
+      .as_deref()
+      .filter(|path| *path != Path::new("-"))
+    else {
+      return Ok(None);
+    };
+    PagePattern::parse(path)
+  }
+
   pub(crate) fn write(
     &self,
     bytes: &[u8],
@@ -629,18 +653,11 @@ impl OutputArgs {
       None => return Err(UsageError("the command needs `-o` to write its output.".into()).into()),
     };
 
-    log::info!(target: "takumi::output", "writing {}", output.display());
-
     if output != Path::new("-") {
-      let mut staged = StagedOutput::create(output)?;
-      let mut file = staged.take_file()?;
-      file
-        .write_all(bytes)
-        .and_then(|()| file.flush())
-        .map_err(|error| format!("{}: {error}", output.display()))?;
-      drop(file);
-      return staged.commit();
+      return StagedOutput::stage_bytes(output, bytes)?.commit();
     }
+
+    log::info!(target: "takumi::output", "writing {}", output.display());
 
     let mut stdout = io::stdout().lock();
 
@@ -651,6 +668,87 @@ impl OutputArgs {
     stdout.write_all(bytes)?;
     Ok(())
   }
+}
+
+/// A validated `-o` pattern with one `%d` or `%0Nd` page-number placeholder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PagePattern {
+  dir: PathBuf,
+  prefix: String,
+  width: usize,
+  suffix: String,
+}
+
+impl PagePattern {
+  pub(crate) fn parse(path: &Path) -> Result<Option<Self>, UsageError> {
+    let Some(file_name) = path.file_name().and_then(OsStr::to_str) else {
+      return Ok(None);
+    };
+    let mut rest = file_name;
+    let mut current = String::new();
+    let mut slot: Option<(String, usize)> = None;
+
+    while let Some((before, after)) = rest.split_once('%') {
+      current.push_str(before);
+      let Some((token, tail)) = parse_percent(after) else {
+        return Err(UsageError(format!(
+          "output pattern `{file_name}` has an invalid placeholder. Use `%d` or zero-padded `%03d` (1 to 16 digits) for the page number."
+        )));
+      };
+      match token {
+        None => current.push('%'),
+        Some(width) => {
+          if slot.is_some() {
+            return Err(UsageError(format!(
+              "output pattern `{file_name}` must contain only one `%d` placeholder."
+            )));
+          }
+          slot = Some((std::mem::take(&mut current), width));
+        }
+      }
+      rest = tail;
+    }
+
+    let Some((prefix, width)) = slot else {
+      return Ok(None);
+    };
+    current.push_str(rest);
+    Ok(Some(Self {
+      dir: path.parent().map(Path::to_path_buf).unwrap_or_default(),
+      prefix,
+      width,
+      suffix: current,
+    }))
+  }
+
+  pub(crate) fn format_path(&self, page_number: usize) -> PathBuf {
+    let number = if self.width > 0 {
+      format!("{page_number:0width$}", width = self.width)
+    } else {
+      page_number.to_string()
+    };
+    let name = format!("{}{number}{}", self.prefix, self.suffix);
+    if self.dir.as_os_str().is_empty() {
+      PathBuf::from(name)
+    } else {
+      self.dir.join(name)
+    }
+  }
+}
+
+/// Parses what follows `%`: `%%` (`None`), `%d` (`Some(0)`), or `%0Nd` (`Some(N)` for `1..=16`).
+fn parse_percent(after: &str) -> Option<(Option<usize>, &str)> {
+  if let Some(tail) = after.strip_prefix('%') {
+    return Some((None, tail));
+  }
+  if let Some(tail) = after.strip_prefix('d') {
+    return Some((Some(0), tail));
+  }
+  let digits = after.strip_prefix('0')?;
+  let end = digits.bytes().position(|b| !b.is_ascii_digit())?;
+  let tail = digits[end..].strip_prefix('d')?;
+  let width = digits[..end].parse::<usize>().ok()?;
+  (1..=16).contains(&width).then_some((Some(width), tail))
 }
 
 #[cfg(test)]

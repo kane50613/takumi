@@ -9,7 +9,7 @@
 
 </div>
 
-`takumi-pdf` renders invoices, reports, tickets, and certificates from JSX, HTML strings, or node trees into vector PDF with selectable text and embedded subset fonts. It runs on worker threads in Node.js and Bun, and with WebAssembly in Cloudflare Workers, Deno, and browsers. For images, use [`takumi-js`](https://www.npmjs.com/package/takumi-js).
+`takumi-pdf` renders invoices, reports, tickets, and certificates from JSX, HTML strings, or node trees into vector PDF with selectable text and embedded subset fonts. It runs on worker threads in Node.js and Bun, and with WebAssembly in Cloudflare Workers, Deno, and browsers. Use [`@takumi-rs/cli`](https://www.npmjs.com/package/@takumi-rs/cli) to render HTML files or URLs from the command line, and [`takumi-js`](https://www.npmjs.com/package/takumi-js) for images in JavaScript.
 
 ## Install
 

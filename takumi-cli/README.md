@@ -1,6 +1,6 @@
 # takumi-cli
 
-`takumi` renders an HTML file to an image or a PDF.
+`takumi` renders HTML, CSS, SVG, or a URL to PNG, JPEG, WebP, SVG, PDF, or per-page images without a browser.
 
 ```sh
 npm i -g @takumi-rs/cli   # from npm, without Rust
@@ -10,8 +10,9 @@ takumi completions zsh > ~/.zfunc/_takumi   # zsh Tab completion. See the instal
 
 takumi card.html -o card.png --width 1200 --height 630
 takumi invoice.html -o invoice.pdf --page "letter landscape" --footer footer.html
-takumi https://example.com -o example.png
-takumi paint card.html -o -   # what the render draws, as text
+takumi report.html -o page-%d.png --dpr 2
+takumi https://example.com -o example.png --css ".banner{display:none!important}"
+takumi paint card.html   # what the render draws, as text
 ```
 
 The [command line guide](https://takumi.kane.tw/docs/cli) covers installation, every product, and scripting. Run `takumi --help` for each flag, and see [DESIGN.md](DESIGN.md) for the conventions the commands follow.
@@ -30,4 +31,4 @@ A document reads files only from the directories it is granted, and it never rea
 
 `--list-resources` prints the stylesheets, images, and fonts a document would load and whether each is allowed, without rendering. It needs no `-o`, and a stylesheet that would not load is listed as `blocked`, or `missing` when the file is not there, while the listing goes on. It checks each image and font on its own, so a document past the total limits can list as allowed and still stop when it renders. Stylesheets load to be listed, so they count toward the totals.
 
-The input and the files named with `--font`, `--header`, and `--footer` are trusted, since you name them on the command line. What they reference goes through the same checks. When the document loads no font, text falls back to Geist.
+The input and the files named with `--font`, `--css`, `--header`, and `--footer` are trusted, since you name them on the command line. What they reference goes through the same checks, so `@import` sheets, fonts, and images beside a `--css` file need `--allow-read <dir>`. When the document loads no font, text falls back to Geist.

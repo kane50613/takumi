@@ -1,7 +1,7 @@
 {
   "name": "@takumi-rs/cli",
   "version": "0.4.11",
-  "description": "Renders HTML and CSS to images, SVG, and PDF from the command line.",
+  "description": "Renders HTML, CSS, SVG, and URLs to PNG, JPEG, WebP, SVG, and PDF from the command line without a browser.",
   "keywords": [
     "cli",
     "css",

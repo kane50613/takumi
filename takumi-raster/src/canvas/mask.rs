@@ -316,6 +316,26 @@ impl PlacedMask {
     })
   }
 
+  /// Axis-aligned clip rectangle in device coordinates, over the pixels it covers alone.
+  #[cfg(feature = "pages")]
+  pub(crate) fn of_rect(rect: Rect<f32>, viewport: CanvasViewport) -> Option<Self> {
+    Pixmap::checked_size(viewport.size.width, viewport.size.height)?;
+
+    let coverage = viewport
+      .clamp_bounds(SceneBounds::enclosing(
+        rect.left,
+        rect.top,
+        rect.right,
+        rect.bottom,
+      ))
+      .and_then(|placement| coverage::Shape::Rect(rect).mask(placement));
+
+    match coverage.and_then(Self::of_coverage) {
+      Some(mask) => Some(mask),
+      None => Some(Self::covering(viewport, Mask::new(Size::new(1, 1))?)),
+    }
+  }
+
   /// The region `clip` keeps with its shape placed under `transform`, over the pixels it covers
   /// alone, or `None` for an empty viewport.
   pub(crate) fn of_clip(

@@ -15,15 +15,12 @@ use takumi_core::{
 
 use crate::{
   counters::{has_page_counters, substitute_page_counters},
-  document::DocumentState,
-  emitter::Emitter,
   interactive::{Interactive, LinkTarget},
   options::{BAND_EDGE_PADDING, PageBand, PdfError},
-  page::{PageBands, PageFrame},
+  page::{LayerSink, PageBands, PageFrame},
   page_kinds::PerPage,
   tree::{PreparedTree, TreeInputs, page_root},
   window::{ContentWindow, Window},
-  writer::surface::Surface,
 };
 
 /// Where a repeatable draws on the page.
@@ -296,20 +293,18 @@ impl RepeatablePage<'_> {
     self.repeatable.links.iter().chain(&self.fresh_links)
   }
 
-  /// Emits the tree clipped to its bounds on the page, as an artifact when the
-  /// document is tagged.
-  pub(crate) fn emit(
+  /// Emits the tree clipped to its bounds on the page into `layers`.
+  pub(crate) fn emit<L: LayerSink>(
     &self,
     frame: &PageFrame,
-    state: &mut DocumentState,
-    surface: &mut Surface,
-  ) -> Result<(), PdfError> {
+    layers: &mut L,
+  ) -> Result<(), L::Error> {
     if self.hidden {
       return Ok(());
     }
     let (x, y, width, height) = self.repeatable.bounds.rect(frame, self.repeatable.height());
 
-    ContentWindow {
+    let window = ContentWindow {
       clip: if matches!(self.repeatable.bounds, RepeatBounds::Content { .. })
         && frame.base_box.bleed > 0.0
       {
@@ -319,8 +314,9 @@ impl RepeatablePage<'_> {
       },
       translate: Point { x, y },
       window: Window::default(),
-      artifact: state.tags.is_some(),
-    }
-    .emit(Emitter::new(self.tree().view(), state, false), surface)
+      artifact: false,
+    };
+
+    layers.emit_layer(self.tree().view(), window, false)
   }
 }

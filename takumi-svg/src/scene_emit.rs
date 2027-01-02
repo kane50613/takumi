@@ -14,7 +14,7 @@ use takumi_core::{
   painter::{
     BoxFrame, BoxPainter, OwnContent, TableDecorations, TextClip, paint_collapsed_borders,
   },
-  scene::{NodePaint, Scene},
+  scene::{NodePaint, SceneView},
   style::{Affine, Filter},
 };
 
@@ -25,14 +25,14 @@ use crate::{
 
 /// A scene, emitted in paint order.
 pub(crate) struct SceneEmitter<'a> {
-  pub(crate) scene: &'a Scene,
+  pub(crate) scene: SceneView<'a>,
 }
 
 impl<'a> SceneEmitter<'a> {
   pub(crate) fn emit(&self, doc: &mut SvgDocument) -> io::Result<()> {
-    let chunks = PaintChunk::in_paint_order(&self.scene.contexts);
-    let owners = PaintChunk::effect_owners(&chunks, &self.scene.properties);
-    let mut conversion = ConversionContext::new(&self.scene.properties);
+    let chunks = PaintChunk::in_paint_order(self.scene.contexts);
+    let owners = PaintChunk::effect_owners(&chunks, self.scene.properties);
+    let mut conversion = ConversionContext::new(self.scene.properties);
     let mut writer = ChunkWriter {
       emitter: self,
       owners,
@@ -52,8 +52,8 @@ impl<'a> SceneEmitter<'a> {
   /// The box `paint` names, placed relative to `current`, with the transform its group needs
   /// beyond a translation.
   fn place(&self, paint: &NodePaint, current: Affine) -> Option<(PlacedBox<'a>, Affine)> {
-    let node = paint.resolve(&self.scene.boxes);
-    let layout = paint.layout(&self.scene.results).ok()?;
+    let node = paint.resolve(self.scene.boxes);
+    let layout = paint.layout(self.scene.results).ok()?;
     let relative = current.invert().unwrap_or(Affine::IDENTITY) * paint.transform;
     let (origin, group_transform) = if relative.only_translation() {
       (
@@ -174,7 +174,7 @@ impl ChunkWriter<'_, '_, '_> {
     let doc = &mut *self.doc;
     let depth = doc.depth();
 
-    if group_transform.is_identity() && chunk.is_empty_table_decoration(&scene.boxes) {
+    if group_transform.is_identity() && chunk.is_empty_table_decoration(scene.boxes) {
       return Ok(());
     }
     doc.open_transformed(group_transform);
@@ -185,33 +185,27 @@ impl ChunkWriter<'_, '_, '_> {
         }
       }
       ChunkPart::Decorations => {
-        let text_clip = TextClip::of(
-          &scene.boxes,
-          &scene.results,
-          chunk.node,
-          &placed.node.context,
-        )
-        .map_err(io::Error::other)?;
-        let table = TableDecorations::of(&scene.boxes, &scene.results, chunk.node)
+        let text_clip = TextClip::of(scene.boxes, scene.results, chunk.node, &placed.node.context)
           .map_err(io::Error::other)?;
+        let table =
+          TableDecorations::of(scene.boxes, scene.results, chunk.node).map_err(io::Error::other)?;
 
         placed.emit_decorations(text_clip.as_ref(), table, doc)?;
       }
       ChunkPart::CollapsedBorders => paint_collapsed_borders(
         placed.node,
-        &scene.results,
+        scene.results,
         chunk.node,
         placed.frame.translation(),
         None,
         &mut DocumentDevice::new(doc),
       )
       .map_err(io::Error::other)?,
-      ChunkPart::Content => placed.emit_own_content(
-        OwnContent::of_paint(scene.view(), placed.node, chunk.node),
-        doc,
-      )?,
+      ChunkPart::Content => {
+        placed.emit_own_content(OwnContent::of_paint(scene, placed.node, chunk.node), doc)?
+      }
       ChunkPart::InlineOutlines(range) => placed.emit_inline_outlines(
-        OwnContent::of_paint(scene.view(), placed.node, chunk.node),
+        OwnContent::of_paint(scene, placed.node, chunk.node),
         range,
         doc,
       ),

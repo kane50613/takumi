@@ -53,8 +53,23 @@ impl<'s> ScenePaint<'s> {
     self.paint_in_bands(canvas, BAND_PIXELS)
   }
 
+  /// Paints the chunks reaching `canvas`'s viewport under `space`.
+  #[cfg(feature = "pages")]
+  pub(crate) fn paint_in_space(&self, canvas: &mut Canvas, space: Affine) -> Result<()> {
+    self.paint_in_bands_in_space(canvas, BAND_PIXELS, space)
+  }
+
   /// [`Self::paint`], a blurred layer past `band_pixels` painted in bands of that many.
   fn paint_in_bands(&self, canvas: &mut Canvas, band_pixels: u32) -> Result<()> {
+    self.paint_in_bands_in_space(canvas, band_pixels, Affine::IDENTITY)
+  }
+
+  fn paint_in_bands_in_space(
+    &self,
+    canvas: &mut Canvas,
+    band_pixels: u32,
+    space: Affine,
+  ) -> Result<()> {
     let mut conversion = ConversionContext::new(self.scene.properties);
     let mut painter = ScenePainter {
       scene: self.scene,
@@ -64,7 +79,7 @@ impl<'s> ScenePaint<'s> {
       owners: &self.owners,
       at: 0,
       effects: Vec::new(),
-      space: Affine::IDENTITY,
+      space,
       bands: &mut Bands::new(band_pixels),
       error: None,
     };

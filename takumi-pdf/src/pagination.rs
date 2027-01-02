@@ -41,17 +41,17 @@ pub(crate) fn reads_layout(node: &Node) -> bool {
 /// Lays `boxes` out a page at a time and calls `visit` with the stream and each page once `settle`
 /// says it is settled. `markers` is [`PageWindows::with_markers`]'s. Returns the pages the layout
 /// came to.
-pub(crate) fn walk_pages(
+pub(crate) fn walk_pages<E: From<PdfError>>(
   boxes: &Boxes,
   sizer: PageSizer,
   settle: Settle<'_>,
   markers: bool,
-  mut visit: impl FnMut(&mut PageStream<'_>, usize) -> Result<(), PdfError>,
-) -> Result<PageSizes, PdfError> {
+  mut visit: impl FnMut(&mut PageStream<'_>, usize) -> Result<(), E>,
+) -> Result<PageSizes, E> {
   let mut stream = PageStream::new(boxes, sizer, MAX_PAGES).with_markers(markers);
 
   loop {
-    let Settled { pages, laid } = stream.advance(settle)?;
+    let Settled { pages, laid } = stream.advance(settle).map_err(PdfError::from)?;
 
     for index in pages {
       visit(&mut stream, index)?;
@@ -194,7 +194,7 @@ impl CountingPass {
     let content = Prepared::new(node, inputs, frames)?;
     let extents = collect == Collect::Extents;
     let mut summary = (collect != Collect::Nothing).then(|| PageSummary::new(extents));
-    let sizes = walk_pages(
+    let sizes = walk_pages::<PdfError>(
       &content.boxes,
       frames.page_sizer(),
       settle,

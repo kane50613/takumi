@@ -3,6 +3,15 @@ use rayon::prelude::*;
 #[cfg(feature = "rayon")]
 use std::{collections::VecDeque, sync::LazyLock};
 
+#[cfg(feature = "pages")]
+use takumi_core::{
+  Cache,
+  geometry::{Point, Rect, Size},
+  layout::page_sizes::PageSizer,
+  page_stream::{PageStream, SETTLED_PAGES, Settle, Settled},
+  scene::SceneView,
+  style::{Affine, Color},
+};
 pub use takumi_core::{
   DitheringAlgorithm, RenderOptions,
   layout::{
@@ -15,16 +24,13 @@ use takumi_core::{
   diagnostics::{Warning, Warnings},
   scene::Scene,
 };
-#[cfg(feature = "pages")]
-use takumi_core::{
-  layout::page_sizes::PageSizer,
-  page_stream::{PageStream, SETTLED_PAGES, Settle, Settled},
-};
 use typed_builder::TypedBuilder;
 
 #[cfg(feature = "pages")]
 use crate::stacking_context::ScenePaint;
 
+#[cfg(feature = "pages")]
+use crate::canvas::PlacedMask;
 use crate::{
   AnimationFrame, Bitmap, Canvas, Error, Result,
   canvas::{FrameBackground, frame_background},
@@ -582,6 +588,67 @@ pub fn render_animation<'g>(
     renderer.frame(&timeline, span)
   })
   .collect()
+}
+
+/// Composes multiple laid-out page layers (background, `@page` boxes, headers, footers, content)
+/// onto a single page bitmap at device pixel ratio `dpr`.
+#[cfg(feature = "pages")]
+pub struct PageCanvas {
+  canvas: Canvas,
+  dpr: f32,
+}
+
+#[cfg(feature = "pages")]
+impl PageCanvas {
+  /// Allocates a page canvas sized `size * dpr` and fills `background` when set.
+  pub fn try_new(
+    size: Size<f32>,
+    dpr: f32,
+    background: Option<Color>,
+    cache: Cache,
+  ) -> Result<Self> {
+    let pixel = |length: f32| {
+      (f64::from(length) * f64::from(dpr))
+        .round()
+        .clamp(1.0, f64::from(u32::MAX)) as u32
+    };
+    let mut canvas = Canvas::try_new(Size::new(pixel(size.width), pixel(size.height)), cache)
+      .ok_or(Error::InvalidViewport)?;
+    if let Some(color) = background {
+      canvas.fill_color(color);
+    }
+    Ok(Self { canvas, dpr })
+  }
+
+  /// Paints `scene` clipped to `clip` `(x, y, width, height)` and translated by `translate`, both
+  /// in page CSS px.
+  pub fn paint_layer(
+    &mut self,
+    scene: SceneView<'_>,
+    clip: (f32, f32, f32, f32),
+    translate: Point<f32>,
+  ) -> Result<()> {
+    if clip.2 <= 0.0 || clip.3 <= 0.0 {
+      return Ok(());
+    }
+    let rect = Rect {
+      left: clip.0 * self.dpr,
+      top: clip.1 * self.dpr,
+      right: (clip.0 + clip.2) * self.dpr,
+      bottom: (clip.1 + clip.3) * self.dpr,
+    };
+    let mask = PlacedMask::of_rect(rect, self.canvas.viewport()).ok_or(Error::InvalidViewport)?;
+    self.canvas.push_mask(mask);
+    let space = Affine::scale(self.dpr, self.dpr) * Affine::translation(translate.x, translate.y);
+    let result = ScenePaint::new(scene).paint_in_space(&mut self.canvas, space);
+    self.canvas.pop_mask();
+    result
+  }
+
+  /// Finishes the page and returns its rendered bitmap.
+  pub fn into_bitmap(self) -> Result<Bitmap> {
+    self.canvas.into_inner()
+  }
 }
 
 #[cfg(test)]

@@ -46,7 +46,10 @@ pub fn render(options: RenderOptions<'_>) -> Result<String> {
   let scene = Scene::lay_out(boxes, viewport, true)?;
   let mut doc = SvgDocument::new(scene.size.width, scene.size.height);
 
-  SceneEmitter { scene: &scene }.emit(&mut doc)?;
+  SceneEmitter {
+    scene: scene.view(),
+  }
+  .emit(&mut doc)?;
 
   Ok(doc.finish())
 }
@@ -624,6 +627,57 @@ pub(crate) fn emit_background(
   Ok(())
 }
 
+/// Composes multiple laid-out page layers into one vector SVG page.
+#[cfg(feature = "pages")]
+pub struct PageSvg {
+  doc: SvgDocument,
+}
+
+#[cfg(feature = "pages")]
+impl PageSvg {
+  /// Begins a page SVG of `size` CSS px with optional sheet `background`.
+  pub fn new(size: Size<f32>, background: Option<Color>) -> Self {
+    let mut doc = SvgDocument::new(size.width, size.height);
+    if let Some(color) = background
+      && color.0[3] > 0
+    {
+      doc.rect(Frame::new(0.0, 0.0, size.width, size.height), Rgba(color.0));
+    }
+    Self { doc }
+  }
+
+  /// Emits `scene` clipped to `clip` `(x, y, width, height)` and translated by `translate`.
+  pub fn paint_layer(
+    &mut self,
+    scene: takumi_core::scene::SceneView<'_>,
+    clip: (f32, f32, f32, f32),
+    translate: Point<f32>,
+  ) -> Result<()> {
+    if clip.2 <= 0.0 || clip.3 <= 0.0 {
+      return Ok(());
+    }
+    let depth = self.doc.depth();
+    let clip_frame = Frame::new(clip.0, clip.1, clip.2, clip.3);
+    let clip_id = self
+      .doc
+      .clip_path(&clip_frame.path_data(), FillRule::NonZero, false);
+    self.doc.open_clipped(&clip_id);
+    if translate.x != 0.0 || translate.y != 0.0 {
+      self
+        .doc
+        .open_transformed(Affine::translation(translate.x, translate.y));
+    }
+    SceneEmitter { scene }.emit(&mut self.doc)?;
+    self.doc.close_to(depth);
+    Ok(())
+  }
+
+  /// Finishes and returns the vector SVG string.
+  pub fn finish(self) -> String {
+    self.doc.finish()
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use takumi_core::{
@@ -844,5 +898,34 @@ mod tests {
 
       assert_eq!(svg.matches(&format!("id=\"{id}\"")).count(), 1, "{id}");
     }
+  }
+
+  #[test]
+  fn render_emits_text_once() {
+    let mut fonts = Fonts::default();
+    let font = std::fs::read(
+      std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../assets/fonts/archivo/Archivo-VariableFont_wdth,wght.ttf"),
+    )
+    .expect("read test font");
+    fonts
+      .register(takumi_core::resources::font::FontResource::new(font))
+      .expect("load test font");
+
+    let node =
+      takumi_core::html::from_html("<p>Hello once</p>", Default::default()).expect("parses");
+    let svg = render(
+      RenderOptions::builder()
+        .node(node)
+        .viewport(Viewport::new((200, 100)))
+        .fonts(&fonts)
+        .build(),
+    )
+    .expect("renders");
+
+    assert_tags_close(&svg);
+    assert_eq!(svg.matches("<g ").count(), 1, "{svg}");
+    assert_eq!(svg.matches("<use ").count(), 9, "{svg}");
+    assert_eq!(svg.matches("href=\"#g0\"").count(), 1, "{svg}");
   }
 }
