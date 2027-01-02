@@ -7,6 +7,8 @@
 
 use std::{io, slice};
 
+#[cfg(feature = "native-motion")]
+use takumi_core::diagnostics::WarningKind;
 use takumi_core::{
   geometry::Point,
   paint_chunk::{ChunkPart, ConversionContext, PaintChunk, PropertySink},
@@ -46,7 +48,15 @@ impl<'a> SceneEmitter<'a> {
     let mut writer = ChunkWriter {
       emitter: self,
       owners,
-      layers: vec![Layer::new(doc, doc.depth(), doc.out.len())],
+      layers: vec![Layer::new(
+        doc,
+        doc.depth(),
+        doc.out.len(),
+        #[cfg(feature = "native-motion")]
+        Affine::IDENTITY,
+      )],
+      #[cfg(feature = "native-motion")]
+      space: Affine::IDENTITY,
       doc,
     };
 
@@ -80,10 +90,19 @@ impl<'a> SceneEmitter<'a> {
 
   /// The box `paint` names, placed relative to `current`, with the transform its group needs
   /// beyond a translation.
-  fn place(&self, paint: &NodePaint, current: Affine) -> Option<(PlacedBox<'a>, Affine)> {
+  fn place(
+    &self,
+    paint: &NodePaint,
+    current: Affine,
+    #[cfg(feature = "native-motion")] space: Affine,
+  ) -> Option<(PlacedBox<'a>, Affine)> {
     let node = paint.resolve(self.scene.boxes);
     let layout = paint.layout(self.scene.results).ok()?;
-    let relative = current.invert().unwrap_or(Affine::IDENTITY) * self.base * paint.transform;
+    #[cfg(feature = "native-motion")]
+    let world = space * paint.transform;
+    #[cfg(not(feature = "native-motion"))]
+    let world = paint.transform;
+    let relative = current.invert().unwrap_or(Affine::IDENTITY) * self.base * world;
     let (origin, group_transform) = if relative.only_translation() {
       (
         Point {
@@ -123,6 +142,8 @@ struct Layer {
   painted: bool,
   /// Whether a backdrop stands in it, which later backdrops leave out.
   holds_backdrop: bool,
+  #[cfg(feature = "native-motion")]
+  saved_space: Affine,
 }
 
 /// A group drawn again by its id.
@@ -134,7 +155,12 @@ struct Drawing {
 
 impl Layer {
   /// The layer of the groups opened since the document was `depth` deep and ended at `start`.
-  fn new(doc: &SvgDocument, depth: usize, start: usize) -> Self {
+  fn new(
+    doc: &SvgDocument,
+    depth: usize,
+    start: usize,
+    #[cfg(feature = "native-motion")] saved_space: Affine,
+  ) -> Self {
     Self {
       depth,
       start,
@@ -143,6 +169,8 @@ impl Layer {
       drawings: Vec::new(),
       painted: false,
       holds_backdrop: false,
+      #[cfg(feature = "native-motion")]
+      saved_space,
     }
   }
 
@@ -190,13 +218,19 @@ struct ChunkWriter<'e, 'a, 'd> {
   doc: &'d mut SvgDocument,
   /// The page and each clip and effect open on it, innermost last.
   layers: Vec<Layer>,
+  #[cfg(feature = "native-motion")]
+  space: Affine,
 }
 
 impl ChunkWriter<'_, '_, '_> {
   /// Writes one chunk under the groups already open.
   fn emit(&mut self, chunk: &PaintChunk<'_>, window: PageWindow) -> io::Result<()> {
-    let Some((placed, group_transform)) = self.emitter.place(chunk.node, self.doc.transform())
-    else {
+    let Some((placed, group_transform)) = self.emitter.place(
+      chunk.node,
+      self.doc.transform(),
+      #[cfg(feature = "native-motion")]
+      self.space,
+    ) else {
       return Ok(());
     };
     let scene = self.emitter.scene;
@@ -362,6 +396,10 @@ impl ChunkWriter<'_, '_, '_> {
     let Some(layer) = self.layers.pop() else {
       return;
     };
+    #[cfg(feature = "native-motion")]
+    {
+      self.space = layer.saved_space;
+    }
     let drawing = (holds_backdrop && layer.painted).then(|| {
       self
         .doc
@@ -389,7 +427,13 @@ impl ChunkWriter<'_, '_, '_> {
     let reference = self.doc.clip_path(&path, FillRule::NonZero, false);
 
     self.doc.open_clipped(&reference);
-    self.layers.push(Layer::new(self.doc, depth, start));
+    self.layers.push(Layer::new(
+      self.doc,
+      depth,
+      start,
+      #[cfg(feature = "native-motion")]
+      self.space,
+    ));
   }
 }
 
@@ -398,15 +442,24 @@ impl PropertySink for ChunkWriter<'_, '_, '_> {
     let Some(shape) = clip.kind.shape() else {
       return;
     };
-    let relative = self.doc.transform().invert().unwrap_or(Affine::IDENTITY)
-      * self.emitter.base
-      * clip.transform;
+    #[cfg(feature = "native-motion")]
+    let world_clip = self.space * clip.transform;
+    #[cfg(not(feature = "native-motion"))]
+    let world_clip = clip.transform;
+    let relative =
+      self.doc.transform().invert().unwrap_or(Affine::IDENTITY) * self.emitter.base * world_clip;
 
     let (depth, start) = (self.doc.depth(), self.doc.out.len());
     let reference = self.doc.clip_shape(shape, relative);
 
     self.doc.open_clipped(&reference);
-    self.layers.push(Layer::new(self.doc, depth, start));
+    self.layers.push(Layer::new(
+      self.doc,
+      depth,
+      start,
+      #[cfg(feature = "native-motion")]
+      self.space,
+    ));
   }
 
   fn pop_clip(&mut self, clip: &ClipNode) {
@@ -416,8 +469,49 @@ impl PropertySink for ChunkWriter<'_, '_, '_> {
   }
 
   fn begin_effect(&mut self, id: EffectId, effect: &EffectNode) {
-    let placed =
-      self.owners[id.index()].and_then(|owner| self.emitter.place(owner, self.doc.transform()));
+    #[cfg(feature = "native-motion")]
+    let saved_space = self.space;
+    #[cfg(feature = "native-motion")]
+    if let EffectKind::Projective(pid) = effect.kind {
+      let (depth, start) = (self.doc.depth(), self.doc.out.len());
+      if let Some(owner) = self.owners[id.index()] {
+        let node = owner.resolve(self.emitter.scene.boxes);
+        node
+          .context
+          .resources
+          .warnings()
+          .push_once("svg-perspective", || WarningKind::UnsupportedValue {
+            message:
+              "SVG does not support 3D perspective transforms; using a 2D affine approximation."
+                .to_owned(),
+          });
+      }
+      let affine = self
+        .emitter
+        .scene
+        .properties
+        .projective(pid)
+        .best_affine()
+        .unwrap_or(Affine::IDENTITY);
+      let world = self.space * affine;
+      let relative =
+        self.doc.transform().invert().unwrap_or(Affine::IDENTITY) * self.emitter.base * world;
+      self.doc.open_transformed(relative);
+      self.space = world;
+      self
+        .layers
+        .push(Layer::new(self.doc, depth, start, saved_space));
+      return;
+    }
+
+    let placed = self.owners[id.index()].and_then(|owner| {
+      self.emitter.place(
+        owner,
+        self.doc.transform(),
+        #[cfg(feature = "native-motion")]
+        self.space,
+      )
+    });
 
     if let Some((placed, group_transform)) = &placed
       && effect.kind == EffectKind::Group
@@ -430,7 +524,13 @@ impl PropertySink for ChunkWriter<'_, '_, '_> {
     if let Some((placed, group_transform)) = &placed {
       open_effect_stage(placed, *group_transform, effect.kind, self.doc);
     }
-    self.layers.push(Layer::new(self.doc, depth, start));
+    self.layers.push(Layer::new(
+      self.doc,
+      depth,
+      start,
+      #[cfg(feature = "native-motion")]
+      saved_space,
+    ));
   }
 
   fn end_effect(&mut self) {

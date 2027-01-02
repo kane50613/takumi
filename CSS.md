@@ -1,4 +1,4 @@
-# Takumi CSS (350 properties)
+# Takumi CSS (354 properties)
 
 Generated from the table that parses your CSS. Use kebab-case or camelCase; run `takumi css <name>` for details.
 
@@ -235,6 +235,7 @@ mask-size
 ## Effects
 
 backdrop-filter: same as filter
+backface-visibility
 box-shadow
 clip
 clip-path: shapes/path() HTML; url() SVG
@@ -249,10 +250,13 @@ offset-distance
 offset-path
 offset-position
 offset-rotate
+perspective
+perspective-origin
 rotate
 scale
-transform: none translate() translateX() translateY() translate3d() translateZ() scale() scaleX() scaleY() scale3d() skew() skewX() skewY() rotate() rotateZ() matrix() matrix3d() (3D: z=0/scale3d/rotateZ/2D matrix3d; no rotateX/Y/3d/perspective)
+transform: none translate() translateX() translateY() translate3d() translateZ() scale() scaleX() scaleY() scale3d() scaleZ() skew() skewX() skewY() rotate() rotateX() rotateY() rotateZ() rotate3d() perspective() matrix() matrix3d() (3D perspective in CLI/Node/Rust raster; 2D-equivalent only in WASM, affine fallback in SVG/PDF)
 transform-origin
+transform-style
 translate
 
 ## Animation

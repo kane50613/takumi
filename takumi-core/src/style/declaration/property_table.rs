@@ -208,7 +208,7 @@ define_style! {
     /// Blink's `svg` field group, where it keeps `opacity` and `transform` for SVG to read.
     svg_data: StyleSvgData {
       opacity: PercentageNumber,
-      transform: Option<Transforms> where note = "2D transforms plus 2D-equivalent translate3d(x, y, 0), translateZ(0), scale3d(), rotateZ(), and 2D matrix3d(); out-of-plane 3D (rotateX/Y/3d, perspective, non-zero Z) is rejected." where example = "transform: translateY(-4px) rotate(-2deg)",
+      transform: Option<Transforms> where note = "2D transforms work in every build. 3D perspective transforms (rotateX/Y/3d, perspective(), non-zero Z, 3D matrix3d) work in CLI, Node, and Rust raster output; WebAssembly accepts 2D-equivalent forms only, and SVG/PDF use a 2D affine approximation." where example = "transform: translateY(-4px) rotate(-2deg)",
       transform_origin: PositionValue
         where parse = PositionValue::parse_origin
         = PositionValue::center(),
@@ -344,6 +344,22 @@ define_style! {
     misc4_data: StyleMisc4Data {
       text_overflow: TextOverflow where anonymous = true,
       translate: Option<SpacePair<Length>> where parse = parse_translate_property,
+      #[cfg(feature = "native-motion")]
+      backface_visibility: BackfaceVisibility where note = "Works in CLI, Node, and Rust raster output; not supported in WebAssembly, SVG, or PDF." where example = "backface-visibility: hidden",
+      #[cfg(feature = "native-motion")]
+      transform_style: TransformStyle where note = "flat is supported in CLI, Node, and Rust raster output; preserve-3d warns once and flattens. Not supported in WebAssembly, SVG, or PDF." where example = "transform-style: flat",
+      #[cfg(feature = "native-motion")]
+      perspective: Perspective where note = "Works in CLI, Node, and Rust raster output; not supported in WebAssembly, SVG, or PDF." where example = "perspective: 600px",
+      #[cfg(feature = "native-motion")]
+      perspective_origin: PositionValue where note = "Works in CLI, Node, and Rust raster output; not supported in WebAssembly, SVG, or PDF." where example = "perspective-origin: 50% 40%" = PositionValue::center(),
+      #[cfg(feature = "native-motion")]
+      transform_origin_z: Length where builder = manual where internal = true,
+      #[cfg(feature = "native-motion")]
+      translate_z: Length where builder = manual where internal = true,
+      #[cfg(feature = "native-motion")]
+      rotate_axis: RotateAxis where builder = manual where internal = true,
+      #[cfg(feature = "native-motion")]
+      scale_z: ScaleZ where builder = manual where internal = true,
     }
     /// Blink's `inherited` field group, plus the inherited fields Blink keeps on `ComputedStyleBase` itself.
     inherited_data: StyleInheritedData [inherited] {

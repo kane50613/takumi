@@ -18,6 +18,7 @@ font-face = ["takumi-core/font-face"]
 rayon = ["dep:rayon", "takumi-core/rayon"]
 # Exposes laid-out page scenes (including @page boxes, headers, footers, and repeated boxes) to non-PDF backends.
 page-scenes = []
+native-motion = ["takumi-core/native-motion"]
 
 [dependencies]
 typed-builder.workspace = true

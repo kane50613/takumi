@@ -281,6 +281,18 @@ impl Length {
   pub(crate) fn is_zero(&self) -> bool {
     self.literal().is_some_and(|(value, _)| value == 0.0)
   }
+
+  /// Whether this length is a zero literal or a constant calculation that evaluates to zero.
+  #[cfg(feature = "native-motion")]
+  pub(crate) fn is_zero_fixed(&self) -> bool {
+    match self {
+      Self::Math(expr) => expr.compute_canonical(None) == Some(0.0),
+      Self::Calculated(value) => value
+        .pixels_and_percent()
+        .is_some_and(|p| p.pixels == 0.0 && p.percent == 0.0),
+      _ => self.is_zero(),
+    }
+  }
 }
 
 impl ToCss for Length {

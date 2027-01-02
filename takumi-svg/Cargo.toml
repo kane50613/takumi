@@ -10,6 +10,7 @@ rust-version = "1.101"
 
 [features]
 pages = ["takumi-core/fragmentation"]
+native-motion = ["takumi-core/native-motion"]
 
 [dependencies]
 rustc-hash.workspace = true

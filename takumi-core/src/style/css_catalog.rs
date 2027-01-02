@@ -27,11 +27,21 @@ const TRANSFORM_FUNCTIONS: &[&str] = &[
   "scaleX()",
   "scaleY()",
   "scale3d()",
+  #[cfg(feature = "native-motion")]
+  "scaleZ()",
   "skew()",
   "skewX()",
   "skewY()",
   "rotate()",
+  #[cfg(feature = "native-motion")]
+  "rotateX()",
+  #[cfg(feature = "native-motion")]
+  "rotateY()",
   "rotateZ()",
+  #[cfg(feature = "native-motion")]
+  "rotate3d()",
+  #[cfg(feature = "native-motion")]
+  "perspective()",
   "matrix()",
   "matrix3d()",
 ];
@@ -493,20 +503,23 @@ const UNSUPPORTED_PROPERTIES: &[UnsupportedHint] = &[
     nearest: "border-left / border-right on grid items",
     note: "CSS multi-column layout is not supported.",
   },
+  #[cfg(not(feature = "native-motion"))]
   UnsupportedHint {
     name: "perspective",
     nearest: "transform (2D + 2D-equivalent 3D)",
-    note: "Perspective and out-of-plane 3D transforms are not supported. 2D-equivalent translate3d(x, y, 0), translateZ(0), scale3d(), rotateZ(), and 2D-equivalent matrix3d() work.",
+    note: "Perspective and out-of-plane 3D transforms work in CLI, Node, and Rust raster output, and not in WebAssembly, SVG, or PDF. 2D-equivalent translate3d(x, y, 0), translateZ(0), scale3d(), rotateZ(), and 2D-equivalent matrix3d() work everywhere.",
   },
+  #[cfg(not(feature = "native-motion"))]
   UnsupportedHint {
     name: "transform-style",
     nearest: "transform (2D + 2D-equivalent 3D)",
-    note: "3D rendering contexts are not supported. 2D-equivalent translate3d(x, y, 0), translateZ(0), scale3d(), rotateZ(), and 2D-equivalent matrix3d() work.",
+    note: "3D transforms work in CLI, Node, and Rust raster output (preserve-3d flattens with a warning), and not in WebAssembly, SVG, or PDF.",
   },
+  #[cfg(not(feature = "native-motion"))]
   UnsupportedHint {
     name: "backface-visibility",
     nearest: "transform (2D + 2D-equivalent 3D)",
-    note: "Out-of-plane 3D rotations are not supported. 2D-equivalent translate3d(x, y, 0), translateZ(0), scale3d(), rotateZ(), and 2D-equivalent matrix3d() work.",
+    note: "Backface culling for 3D rotations works in CLI, Node, and Rust raster output, and not in WebAssembly, SVG, or PDF.",
   },
   #[cfg(not(feature = "animation"))]
   UnsupportedHint {
@@ -571,25 +584,29 @@ const UNSUPPORTED_FUNCTIONS: &[UnsupportedHint] = &[
     nearest: "var(--custom-property, fallback)",
     note: "CSS environment variables (env()) are not supported. Use custom properties instead.",
   },
+  #[cfg(not(feature = "native-motion"))]
   UnsupportedHint {
     name: "rotate3d()",
     nearest: "rotate(angle) or rotateZ(angle)",
-    note: "Out-of-plane 3D rotation is not supported. Use rotate() or rotateZ() for 2D rotation.",
+    note: "3D rotation works in CLI, Node, and Rust raster output, and not in WebAssembly, SVG, or PDF. Use rotate() or rotateZ() for 2D rotation.",
   },
+  #[cfg(not(feature = "native-motion"))]
   UnsupportedHint {
     name: "rotatex()",
     nearest: "rotate(angle) or skewY(angle)",
-    note: "Out-of-plane 3D rotation is not supported. Only 2D transforms and 2D-equivalent 3D forms (translate3d with z=0, translateZ(0), scale3d, rotateZ, 2D matrix3d) work.",
+    note: "3D rotation works in CLI, Node, and Rust raster output, and not in WebAssembly, SVG, or PDF. WebAssembly accepts 2D and 2D-equivalent 3D forms only.",
   },
+  #[cfg(not(feature = "native-motion"))]
   UnsupportedHint {
     name: "rotatey()",
     nearest: "rotate(angle) or skewX(angle)",
-    note: "Out-of-plane 3D rotation is not supported. Only 2D transforms and 2D-equivalent 3D forms (translate3d with z=0, translateZ(0), scale3d, rotateZ, 2D matrix3d) work.",
+    note: "3D rotation works in CLI, Node, and Rust raster output, and not in WebAssembly, SVG, or PDF. WebAssembly accepts 2D and 2D-equivalent 3D forms only.",
   },
+  #[cfg(not(feature = "native-motion"))]
   UnsupportedHint {
     name: "perspective()",
     nearest: "2D transform functions",
-    note: "Perspective and out-of-plane 3D transforms are not supported. 2D-equivalent translate3d(x, y, 0), translateZ(0), scale3d(), rotateZ(), and 2D-equivalent matrix3d() work.",
+    note: "3D perspective works in CLI, Node, and Rust raster output, and not in WebAssembly, SVG, or PDF. WebAssembly accepts 2D and 2D-equivalent 3D forms only.",
   },
   UnsupportedHint {
     name: "anchor()",
@@ -608,6 +625,9 @@ pub fn catalog() -> CssCatalog {
   let mut properties = Vec::with_capacity(PropertyId::NAMED.len());
 
   for &id in PropertyId::NAMED {
+    if id.is_internal() {
+      continue;
+    }
     let name = match id {
       PropertyId::Longhand(longhand) => longhand.css_name(),
       PropertyId::Shorthand(shorthand) => shorthand.css_name(),
@@ -1223,6 +1243,10 @@ fn classify_group(id: PropertyId, name: &str) -> CssGroupId {
       | "isolation"
       | "transform"
       | "transform-origin"
+      | "transform-style"
+      | "perspective"
+      | "perspective-origin"
+      | "backface-visibility"
       | "rotate"
       | "scale"
       | "translate"
@@ -1464,7 +1488,10 @@ fn build_functions() -> Vec<FunctionGroup> {
         .copied()
         .map(str::to_owned)
         .collect(),
-      note: "All 2D functions plus 2D-equivalent 3D forms: translate3d(x, y, 0), translateZ(0), scale3d(x, y, z), rotateZ(angle), and 2D-equivalent matrix3d(). Non-zero Z translation, perspective(), and rotateX/Y/3d() are rejected.",
+      #[cfg(feature = "native-motion")]
+      note: "All 2D functions plus 3D perspective forms (translate3d, translateZ, scale3d, scaleZ, rotateX, rotateY, rotateZ, rotate3d, perspective, matrix3d) in CLI, Node, and Rust raster output. Not supported in WebAssembly (2D-equivalent forms only), SVG, or PDF (2D affine fallback with a warning).",
+      #[cfg(not(feature = "native-motion"))]
+      note: "All 2D functions plus 2D-equivalent 3D forms: translate3d(x, y, 0), translateZ(0), scale3d(x, y, z), rotateZ(angle), and 2D-equivalent matrix3d(). Real 3D perspective transforms work in CLI, Node, and Rust raster output, and not in WebAssembly, SVG, or PDF.",
     },
     FunctionGroup {
       category: "Filters",
@@ -1650,7 +1677,13 @@ mod tests {
   #[test]
   fn catalog_covers_every_named_property_and_unit() {
     let cat = catalog();
-    assert_eq!(cat.properties.len(), PropertyId::NAMED.len());
+    assert_eq!(
+      cat.properties.len(),
+      PropertyId::NAMED
+        .iter()
+        .filter(|id| !id.is_internal())
+        .count()
+    );
 
     for prop in &cat.properties {
       assert!(!prop.values.is_empty(), "empty values for {}", prop.name);
@@ -1901,8 +1934,18 @@ mod tests {
       "contain: size",
       "contain: inline-size",
       "contain: strict",
-      "transform: translate3d(10px, 20px, 5px)",
       "transform: translate3d(10px, 20px, 10%)",
+    ] {
+      let (block, _) =
+        Warnings::collect(|warnings| StyleDeclarationBlock::parse_attribute(decl, warnings));
+      assert!(
+        block.declarations.is_empty(),
+        "documented partial limit `{decl}` is now accepted; update catalog notes and this test"
+      );
+    }
+    #[cfg(not(feature = "native-motion"))]
+    for decl in [
+      "transform: translate3d(10px, 20px, 5px)",
       "transform: translateZ(5px)",
       "transform: matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 5, 1)",
       "transform: matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0.01, 0, 0, 0, 1)",
@@ -1912,6 +1955,29 @@ mod tests {
       assert!(
         block.declarations.is_empty(),
         "documented partial limit `{decl}` is now accepted; update catalog notes and this test"
+      );
+    }
+    #[cfg(feature = "native-motion")]
+    for decl in [
+      "transform: translate3d(10px, 20px, 5px)",
+      "transform: translateZ(5px)",
+      "transform: scaleZ(0.5)",
+      "transform: rotateX(45deg)",
+      "transform: rotateY(45deg)",
+      "transform: rotate3d(1, 0, 0, 45deg)",
+      "transform: perspective(500px)",
+      "transform: matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, -0.002, 0, 0, 5, 1)",
+      "perspective: 500px",
+      "perspective-origin: 50% 40%",
+      "backface-visibility: hidden",
+      "transform-style: flat",
+      "transform-origin: 10px 20px -10px",
+    ] {
+      let (block, emitted) =
+        Warnings::collect(|warnings| StyleDeclarationBlock::parse_attribute(decl, warnings));
+      assert!(
+        !block.declarations.is_empty() && emitted.is_empty(),
+        "expected native-motion 3D declaration `{decl}` to parse cleanly, got warnings {emitted:?}"
       );
     }
 

@@ -105,6 +105,8 @@ css-catalog = []
 timeline = []
 # CSS entry transitions (`@starting-style`, `transition*`) and `clip-path: inset()` interpolation.
 animation = []
+# Native-only 3D perspective transforms, omitted from WebAssembly bundles to keep them small.
+native-motion = []
 
 [build-dependencies.serde_json]
 workspace = true

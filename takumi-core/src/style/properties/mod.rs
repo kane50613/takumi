@@ -60,6 +60,8 @@ mod order;
 mod overflow;
 mod overflow_wrap;
 mod position;
+#[cfg(feature = "native-motion")]
+mod projective;
 mod shadow;
 mod size;
 mod svg;
@@ -150,6 +152,8 @@ pub use order::*;
 pub use overflow::*;
 pub use overflow_wrap::*;
 pub use position::*;
+#[cfg(feature = "native-motion")]
+pub use projective::*;
 pub use shadow::*;
 pub use size::*;
 pub use svg::*;

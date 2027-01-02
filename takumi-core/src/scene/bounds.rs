@@ -105,13 +105,14 @@ pub(super) fn set_effect_bounds(
 
   for &id in ids.iter().rev() {
     let (union, unknown) = bounds[id.index()];
-    let grown = if properties.effect(id).kind == EffectKind::Filter {
-      match owners[id.index()] {
+    let grown = match properties.effect(id).kind {
+      EffectKind::Filter => match owners[id.index()] {
         Some(owner) => filter_bounds(union, &owner.resolve(boxes).get().context, owner.transform),
         None => union,
-      }
-    } else {
-      union
+      },
+      #[cfg(feature = "native-motion")]
+      EffectKind::Projective(pid) => union.map(|b| properties.projective(pid).map_bounds(b)),
+      EffectKind::Group => union,
     };
 
     if let Some(parent) = properties.effect(id).parent {

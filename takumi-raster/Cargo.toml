@@ -32,6 +32,7 @@ webp = ["takumi-core/webp"]
 rayon = ["dep:rayon", "takumi-core/rayon"]
 pages = ["takumi-core/fragmentation"]
 timeline = ["takumi-core/timeline"]
+native-motion = ["takumi-core/native-motion"]
 
 [dev-dependencies]
 png.workspace = true

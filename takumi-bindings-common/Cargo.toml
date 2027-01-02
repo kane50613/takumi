@@ -63,6 +63,8 @@ raster = ["dep:takumi-raster"]
 pdf = ["dep:takumi-pdf"]
 # Work on more than one thread, which a wasm binding has not.
 rayon = ["takumi-pdf?/rayon"]
+# Native-only motion and 3D perspective transforms.
+native-motion = ["takumi-core/native-motion", "takumi-raster?/native-motion", "takumi-pdf?/native-motion"]
 
 [dev-dependencies.serde_json]
 workspace = true

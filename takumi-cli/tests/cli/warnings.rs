@@ -297,3 +297,39 @@ fn stdin_sibling_image_warns_and_names_root_dot() {
   assert!(dir.join("out.png").exists());
   assert!(stderr.contains("`--root .`"), "{stderr}");
 }
+
+#[test]
+fn projective_3d_warns_once_in_native_pdf_and_svg() {
+  let page = r#"<div style="width:200px;height:120px;background:#fff;perspective:500px;display:flex;gap:12px">
+    <div style="width:60px;height:60px;background:#2563eb;transform:rotateY(35deg)"></div>
+    <div style="width:60px;height:60px;background:#dc2626;transform:rotateX(35deg)"></div>
+  </div>"#;
+  let dir = TempDir::new("projective-vector-warnings");
+  fs::write(dir.join("page.html"), page).unwrap();
+
+  let pdf_out = dir.takumi(&["page.html", "-o", "out.pdf"]);
+  let pdf_err = String::from_utf8(pdf_out.stderr).unwrap();
+  assert!(pdf_out.status.success(), "{pdf_err}");
+  let pdf_bytes = fs::read(dir.join("out.pdf")).unwrap();
+  assert!(pdf_bytes.starts_with(b"%PDF-"));
+  let pdf_warnings = warning_lines(&pdf_err);
+  assert_eq!(pdf_warnings.len(), 1, "{pdf_warnings:?}");
+  assert!(pdf_warnings[0].contains("PDF"), "{pdf_warnings:?}");
+
+  let svg_out = dir.takumi(&[
+    "page.html",
+    "-o",
+    "out.svg",
+    "--width",
+    "200",
+    "--height",
+    "120",
+  ]);
+  let svg_err = String::from_utf8(svg_out.stderr).unwrap();
+  assert!(svg_out.status.success(), "{svg_err}");
+  let svg_text = fs::read_to_string(dir.join("out.svg")).unwrap();
+  assert!(svg_text.contains("matrix("));
+  let svg_warnings = warning_lines(&svg_err);
+  assert_eq!(svg_warnings.len(), 1, "{svg_warnings:?}");
+  assert!(svg_warnings[0].contains("SVG"), "{svg_warnings:?}");
+}

@@ -40,6 +40,7 @@ default = [
   "rayon",
   "font-face",
   "timeline",
+  "native-motion",
 ]
 raster-backend = ["dep:takumi-raster"]
 # Expose the backend crates wholesale under `takumi::unstable`. Everything behind
@@ -62,6 +63,8 @@ from-html = ["takumi-core/html"]
 font-face = ["takumi-core/font-face"]
 # Timed subtrees (`data-start` and `data-duration`) for multi-scene films and animations.
 timeline = ["takumi-core/timeline", "takumi-raster?/timeline"]
+# Native-only 3D perspective transforms.
+native-motion = ["takumi-core/native-motion", "takumi-raster?/native-motion", "takumi-svg?/native-motion"]
 
 [dev-dependencies]
 criterion.workspace = true
