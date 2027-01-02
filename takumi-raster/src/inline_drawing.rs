@@ -10,6 +10,7 @@ use crate::{
   painter::{BoxPainter, OwnContent},
   style::Affine,
 };
+use takumi_core::scene::PageWindow;
 
 impl Canvas {
   pub(crate) fn translated<T>(&mut self, at: Point<f32>, draw: impl FnOnce(&mut Self) -> T) -> T {
@@ -32,6 +33,8 @@ impl Canvas {
     node: BoxRef<'_>,
     content: OwnContent<'_>,
     layout: Layout,
+    transform: Affine,
+    window: PageWindow,
   ) -> Result<()> {
     let style = &node.context;
     if let OwnContent::Image(image) = content {
@@ -43,7 +46,13 @@ impl Canvas {
       return Ok(());
     };
     let line = line?;
-    CanvasDevice::paint(self, style, |device| line.paint(Point::ZERO, device))
+    let (block_transform, block_frame) = line.block_placement(transform);
+    let keep = window
+      .expanded_y(line.ink_reach())
+      .line_filter(block_transform, block_frame.layout.size.width);
+    CanvasDevice::paint(self, style, |device| {
+      line.paint_filtered(Point::ZERO, keep, device)
+    })
   }
 
   pub(crate) fn draw_inline_outlines(
@@ -51,13 +60,17 @@ impl Canvas {
     style: &BoxStyle,
     content: OwnContent<'_>,
     range: OutlineRange,
+    transform: Affine,
+    width: f32,
+    window: PageWindow,
   ) -> Result<()> {
     let font = content.font_style(style);
     let Some(outlines) = content.inline_outlines(&font, range) else {
       return Ok(());
     };
+    let keep = window.line_filter(outlines.block_transform(transform), width);
     CanvasDevice::paint(self, style, |device| {
-      outlines.paint(Point::ZERO, |_| true, device)
+      outlines.paint(Point::ZERO, keep, device)
     })
   }
 }

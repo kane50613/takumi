@@ -314,6 +314,7 @@ impl RepeatablePage<'_> {
       },
       translate: Point { x, y },
       window: Window::default(),
+      background_bleed: 0.0,
       artifact: false,
     };
 

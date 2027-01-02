@@ -866,7 +866,7 @@ impl PageSceneSink for PageImageSink {
   }
 
   fn draw_layer(&mut self, layer: PageLayer<'_>) -> Result<(), Self::Error> {
-    for ch in layer.scene.uncovered_characters() {
+    for ch in layer.scene.uncovered_characters_in(layer.window) {
       self.uncovered.insert(ch);
     }
     let Some((_, active)) = self.current.as_mut() else {
@@ -874,22 +874,10 @@ impl PageSceneSink for PageImageSink {
     };
     match active {
       ActivePage::Raster(canvas) => {
-        canvas.paint_layer(
-          layer.scene,
-          layer.clip,
-          layer.translate,
-          layer.page_top,
-          layer.foreign_clip,
-        )?;
+        canvas.paint_layer(layer.scene, layer.clip, layer.translate, layer.window)?;
       }
       ActivePage::Svg(svg, _) => {
-        svg.paint_layer(
-          layer.scene,
-          layer.clip,
-          layer.translate,
-          layer.page_top,
-          layer.foreign_clip,
-        )?;
+        svg.paint_layer(layer.scene, layer.clip, layer.translate, layer.window)?;
       }
     }
     Ok(())

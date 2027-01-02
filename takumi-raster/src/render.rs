@@ -621,34 +621,28 @@ impl PageCanvas {
   }
 
   /// Paints `scene` clipped to `clip` `(x, y, width, height)` and translated by `translate`, both
-  /// in page CSS px.
+  /// in page CSS px, filtered by `window`.
   pub fn paint_layer(
     &mut self,
     scene: SceneView<'_>,
     clip: (f32, f32, f32, f32),
     translate: Point<f32>,
-    page_top: Option<f32>,
-    foreign_clip: Option<(f32, f32, f32, f32)>,
+    window: takumi_core::scene::PageWindow,
   ) -> Result<()> {
     if clip.2 <= 0.0 || clip.3 <= 0.0 {
       return Ok(());
     }
-    let to_device = |(x, y, w, h): (f32, f32, f32, f32)| Rect {
-      left: x * self.dpr,
-      top: y * self.dpr,
-      right: (x + w) * self.dpr,
-      bottom: (y + h) * self.dpr,
+    let clip_rect = Rect {
+      left: clip.0 * self.dpr,
+      top: clip.1 * self.dpr,
+      right: (clip.0 + clip.2) * self.dpr,
+      bottom: (clip.1 + clip.3) * self.dpr,
     };
     let mask =
-      PlacedMask::of_rect(to_device(clip), self.canvas.viewport()).ok_or(Error::InvalidViewport)?;
+      PlacedMask::of_rect(clip_rect, self.canvas.viewport()).ok_or(Error::InvalidViewport)?;
     self.canvas.push_mask(mask);
     let space = Affine::scale(self.dpr, self.dpr) * Affine::translation(translate.x, translate.y);
-    let result = ScenePaint::new(scene).paint_in_space(
-      &mut self.canvas,
-      space,
-      page_top,
-      foreign_clip.map(to_device),
-    );
+    let result = ScenePaint::new(scene).paint_in_space(&mut self.canvas, space, window);
     self.canvas.pop_mask();
     result
   }

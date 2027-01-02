@@ -520,6 +520,7 @@ impl SinglePage {
         ),
         translate: Point::ZERO,
         window: Window::default(),
+        background_bleed: 0.0,
         artifact: false,
       },
     );

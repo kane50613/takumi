@@ -1,7 +1,6 @@
 //! What a node paints inside its box, besides its children.
 
 use super::{BoxFrame, GlyphDevice, InlineLines, InlineOutlines, LineItem};
-#[cfg(feature = "paint-tree")]
 use crate::style::Affine;
 use crate::{
   context::BoxStyle,
@@ -37,14 +36,21 @@ impl PaintedInline<'_> {
     BoxFrame::new(self.layout, origin + self.origin)
   }
 
-  #[cfg(feature = "paint-tree")]
   /// The transform placing the block's border box, given the painting box's `transform`, and the
   /// frame of the block at that origin.
-  pub(crate) fn block_placement(&self, transform: Affine) -> (Affine, BoxFrame) {
+  pub fn block_placement(&self, transform: Affine) -> (Affine, BoxFrame) {
     (
       transform * Affine::translation(self.origin.x, self.origin.y),
       BoxFrame::new(self.layout, Point::ZERO),
     )
+  }
+
+  /// How far text shadows or strokes on this block or its spans can reach past glyph ink, in px.
+  pub fn ink_reach(&self) -> f32 {
+    self
+      .items
+      .span_ink_reach
+      .max(crate::scene::text_ink_reach(&self.node.context))
   }
 
   #[cfg(feature = "paint-tree")]

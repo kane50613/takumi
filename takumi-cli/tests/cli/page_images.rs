@@ -553,9 +553,257 @@ fn bleed_clips_continuation_of_monolithic_box_on_next_page() {
     String::from_utf8_lossy(&svg.stderr)
   );
   let s2 = fs::read_to_string(dir.join("bleed-2.svg")).unwrap();
-  // Page 2 SVG must define and apply the page-area foreign clip (x=40, y=40, 160x80).
+  // Page 2 SVG must define the page-area foreign clip (x=40, y=40, 160x80) AND wrap the red
+  // continuation inside a `<g clip-path="url(#...)">` referencing that clip.
+  let clip_id = extract_clip_id_for_path(&s2, "M40 40H200V120H40Z")
+    .or_else(|| extract_clip_id_for_path(&s2, "M40 40L200 40L200 120L40 120Z"))
+    .unwrap_or_else(|| panic!("expected page-area foreign clipPath in page 2 SVG: {s2}"));
+  let clipped_group = extract_clipped_group(&s2, &clip_id)
+    .unwrap_or_else(|| panic!("clipPath `{clip_id}` is defined but never applied: {s2}"));
   assert!(
-    s2.contains("M40 40H200V120H40Z") || s2.contains("M40 40L200 40L200 120L40 120Z"),
-    "expected page-area foreign clip path in page 2 SVG: {s2}"
+    clipped_group.contains("<image") || clipped_group.contains("#dc2626"),
+    "expected red continuation inside foreign clip group `{clip_id}`, got: {clipped_group}"
   );
+  let outside = s2.replacen(clipped_group, "", 1);
+  assert!(
+    !outside.contains("<image") && !outside.contains("#dc2626"),
+    "expected no unclipped red continuation outside `{clip_id}`: {outside}"
+  );
+}
+
+fn extract_clip_id_for_path(svg: &str, path_data: &str) -> Option<String> {
+  let mut rest = svg;
+  while let Some(start) = rest.find("<clipPath ") {
+    let from = &rest[start..];
+    let end = from.find("</clipPath>")?;
+    let block = &from[..end];
+    if block.contains(path_data) {
+      let id_start = block.find("id=\"")? + 4;
+      let id_rest = &block[id_start..];
+      let id_end = id_rest.find('"')?;
+      return Some(id_rest[..id_end].to_owned());
+    }
+    rest = &from[end + "</clipPath>".len()..];
+  }
+  None
+}
+
+fn extract_clipped_group<'a>(svg: &'a str, clip_id: &str) -> Option<&'a str> {
+  let needle = format!("clip-path=\"url(#{clip_id})\"");
+  let attr_pos = svg.find(&needle)?;
+  let open_start = svg[..attr_pos].rfind("<g")?;
+  let mut cursor = open_start;
+  let mut depth = 0usize;
+  while cursor < svg.len() {
+    let slice = &svg[cursor..];
+    let next_open = slice.find("<g").filter(|&i| {
+      matches!(
+        slice.as_bytes().get(i + 2),
+        Some(b' ' | b'>' | b'\t' | b'\n')
+      )
+    });
+    let next_close = slice.find("</g>");
+    match (next_open, next_close) {
+      (Some(o), Some(c)) if o < c => {
+        depth += 1;
+        cursor += o + 2;
+      }
+      (_, Some(c)) => {
+        depth = depth.saturating_sub(1);
+        cursor += c + "</g>".len();
+        if depth == 0 {
+          return Some(&svg[open_start..cursor]);
+        }
+      }
+      _ => break,
+    }
+  }
+  None
+}
+
+#[test]
+fn off_page_missing_glyph_does_not_fail_selected_page_export() {
+  let dir = TempDir::new("page-images-offpage-glyph");
+  fs::write(
+    dir.join("overflow-glyph.html"),
+    r#"<style>
+      @page { size: 200px 100px; margin: 0 }
+      body { margin: 0 }
+    </style>
+    <span style="display:inline-block;vertical-align:top;width:100px;height:200px;background:red">漢</span>"#,
+  )
+  .unwrap();
+
+  for ext in ["png", "svg"] {
+    let page2 = dir.takumi(&[
+      "overflow-glyph.html",
+      "-o",
+      &format!("p2-%d.{ext}"),
+      "--pages",
+      "2",
+      "--deny-warnings",
+    ]);
+    assert!(
+      page2.status.success(),
+      "{ext} page 2 failed unexpectedly: {}",
+      String::from_utf8_lossy(&page2.stderr)
+    );
+    assert!(dir.join(format!("p2-2.{ext}")).exists());
+
+    let page1 = dir.takumi(&[
+      "overflow-glyph.html",
+      "-o",
+      &format!("p1-%d.{ext}"),
+      "--pages",
+      "1",
+      "--deny-warnings",
+    ]);
+    assert!(
+      !page1.status.success(),
+      "{ext} page 1 should fail under --deny-warnings for missing U+6F22"
+    );
+    let stderr = String::from_utf8_lossy(&page1.stderr);
+    assert!(
+      stderr.contains("U+6F22"),
+      "{ext} page 1 stderr should name U+6F22, got: {stderr}"
+    );
+  }
+}
+
+#[test]
+fn svg_culls_off_page_lines_of_overflowing_block_and_keeps_cross_page_filters() {
+  let dir = TempDir::new("page-images-cull-and-filters");
+  // Tall overflowing inline-block spanning 20 pages; page 10 SVG should be tiny, not 20x.
+  let lines: String = (1..=320)
+    .map(|i| format!("Line {i:03} abcdef"))
+    .collect::<Vec<_>>()
+    .join("<br>");
+  fs::write(
+    dir.join("tall.html"),
+    format!(
+      r#"<style>
+        @page {{ size: 300px 200px; margin: 20px; }}
+        body {{ margin: 0; font-size: 12px; line-height: 16px; }}
+      </style>
+      <div style="display:inline-block;width:260px">{lines}</div>"#
+    ),
+  )
+  .unwrap();
+
+  let svg = dir.takumi(&["tall.html", "-o", "tall-%02d.svg", "--pages", "1,10"]);
+  assert!(
+    svg.status.success(),
+    "{}",
+    String::from_utf8_lossy(&svg.stderr)
+  );
+  let p1_len = fs::metadata(dir.join("tall-01.svg")).unwrap().len();
+  let p10_len = fs::metadata(dir.join("tall-10.svg")).unwrap().len();
+  // Each culled page holds ~10 lines (~20-40 KB), never all 320 lines (~400+ KB).
+  assert!(
+    p1_len < 120_000 && p10_len < 120_000,
+    "expected culled SVG pages to stay small, got page1={p1_len} bytes, page10={p10_len} bytes"
+  );
+
+  // Cross-page pixel-moving filter (`drop-shadow` pushing red ink from page 1 onto page 2)
+  // must stay visible on page 2 for both PNG and SVG.
+  fs::write(
+    dir.join("filter.html"),
+    r#"<style>
+      @page { size: 200px 100px; margin: 0; }
+      body { margin: 0; }
+      .wrap { display: inline-block; width: 200px; height: 200px; }
+      .filtered { filter: drop-shadow(0 60px 0 #dc2626); }
+      .src { width: 100px; height: 50px; background: #2563eb; }
+    </style>
+    <div class="wrap"><div class="filtered"><div class="src"></div></div></div>"#,
+  )
+  .unwrap();
+
+  let fpng = dir.takumi(&["filter.html", "-o", "f-%d.png"]);
+  assert!(
+    fpng.status.success(),
+    "{}",
+    String::from_utf8_lossy(&fpng.stderr)
+  );
+  let fp2 = fs::read(dir.join("f-2.png")).unwrap();
+  // The drop-shadow of the y=0..50 box lands at y=60..110, so y=105 (page 2 y=5) is red.
+  assert_eq!(png_pixel(&fp2, 50, 5), [0xdc, 0x26, 0x26, 0xff]);
+
+  let fsvg = dir.takumi(&["filter.html", "-o", "f-%d.svg"]);
+  assert!(
+    fsvg.status.success(),
+    "{}",
+    String::from_utf8_lossy(&fsvg.stderr)
+  );
+  let fs2 = fs::read_to_string(dir.join("f-2.svg")).unwrap();
+  assert!(
+    fs2.contains("feDropShadow") || fs2.contains("#dc2626"),
+    "expected cross-page drop-shadow filter on page 2 SVG: {fs2}"
+  );
+
+  // Backdrop-filter spanning the page boundary must preserve its backdrop source above the break
+  // in SVG, while culling both on a later page where the backdrop is off-page.
+  fs::write(
+    dir.join("backdrop.html"),
+    r#"<style>
+      @page { size: 200px 100px; margin: 0; }
+      body { margin: 0; }
+      .wrap { position: relative; display: inline-block; width: 200px; height: 260px; }
+      .bg { position: absolute; top: 85px; left: 0; width: 200px; height: 15px; background: #dc2626; }
+      .glass { position: absolute; top: 80px; left: 0; width: 200px; height: 60px; backdrop-filter: blur(12px); }
+    </style>
+    <div class="wrap"><div class="bg"></div><div class="glass"></div></div>"#,
+  )
+  .unwrap();
+
+  let bsvg = dir.takumi(&["backdrop.html", "-o", "b-%d.svg"]);
+  assert!(
+    bsvg.status.success(),
+    "{}",
+    String::from_utf8_lossy(&bsvg.stderr)
+  );
+  let bs2 = fs::read_to_string(dir.join("b-2.svg")).unwrap();
+  let bs3 = fs::read_to_string(dir.join("b-3.svg")).unwrap();
+  assert!(
+    bs2.contains("#dc2626"),
+    "expected red backdrop source preserved on page 2 SVG: {bs2}"
+  );
+  assert!(
+    !bs3.contains("#dc2626"),
+    "expected off-page backdrop source culled on page 3 SVG: {bs3}"
+  );
+}
+
+#[cfg(unix)]
+#[test]
+fn non_utf8_output_pattern_writes_numbered_pages() {
+  use std::ffi::OsStr;
+  use std::os::unix::ffi::OsStrExt;
+  use std::process::Command;
+
+  let dir = TempDir::new("page-images-non-utf8");
+  fs::write(
+    dir.join("two.html"),
+    r#"<style>@page { size: 120px 80px; margin: 0; } body { margin: 0; }</style>
+       <div style="height:80px;background:#dc2626"></div>
+       <div style="height:80px;background:#16a34a"></div>"#,
+  )
+  .unwrap();
+
+  let out_arg = OsStr::from_bytes(b"page-\xff-%d.png");
+  let output = Command::new(env!("CARGO_BIN_EXE_takumi"))
+    .current_dir(dir.join("."))
+    .arg("two.html")
+    .arg("-o")
+    .arg(out_arg)
+    .output()
+    .unwrap();
+  assert!(
+    output.status.success(),
+    "{}",
+    String::from_utf8_lossy(&output.stderr)
+  );
+  assert!(dir.join(OsStr::from_bytes(b"page-\xff-1.png")).exists());
+  assert!(dir.join(OsStr::from_bytes(b"page-\xff-2.png")).exists());
+  assert!(!dir.join(out_arg).exists());
 }

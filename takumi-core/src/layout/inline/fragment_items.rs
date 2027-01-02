@@ -373,6 +373,42 @@ impl FragmentItems {
     })
   }
 
+  /// Like [`Self::uncovered_characters`], restricted to runs whose [`LineItem`] passes `keep`.
+  pub(crate) fn uncovered_characters_filtered<'a>(
+    &'a self,
+    layout: ComputedLayout,
+    keep: impl Fn(crate::painter::LineItem) -> bool + 'a,
+  ) -> impl Iterator<Item = char> + 'a {
+    let offset = layout.content_box_offset().y;
+
+    self
+      .text_items
+      .iter()
+      .filter(move |item| {
+        if item.font_size == 0.0 || item.glyphs().len() == 0 {
+          return false;
+        }
+        let baseline = offset + item.baseline;
+        let (line_top, line_bottom) = item.line_box;
+
+        keep(crate::painter::LineItem {
+          baseline,
+          top: baseline - item.face.metrics.ascent,
+          bottom: baseline + item.face.metrics.descent,
+          line: (offset + line_top, offset + line_bottom),
+        })
+      })
+      .flat_map(|item| {
+        let text = item.text_in(self);
+
+        item
+          .glyphs()
+          .zip(item.clusters())
+          .filter(|(glyph, _)| glyph.id == 0)
+          .flat_map(move |(_, cluster)| text.get(cluster).unwrap_or_default().chars())
+      })
+  }
+
   /// Each line box's top and bottom, below the content box's top.
   pub fn line_boxes(&self) -> &[(f32, f32)] {
     &self.line_boxes

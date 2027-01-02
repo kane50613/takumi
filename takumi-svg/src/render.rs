@@ -21,7 +21,7 @@ use takumi_core::{
     ShadowShape, StripBackground, StrokeStyle, TableDecorations, TextClip, UNBOUNDED, page_area,
   },
   path_data::{edges_path_data, path_data},
-  scene::Scene,
+  scene::{PageWindow, Scene},
   shadow::SizedShadow,
   style::{Affine, BackgroundImage, BlendMode, Color, FillRule, Isolation, PaintPhase, ToCss},
 };
@@ -49,8 +49,7 @@ pub fn render(options: RenderOptions<'_>) -> Result<String> {
   SceneEmitter {
     scene: scene.view(),
     base: Affine::IDENTITY,
-    page_top: None,
-    foreign_clip: None,
+    window: PageWindow::default(),
   }
   .emit(&mut doc)?;
 
@@ -212,12 +211,18 @@ impl<'n> PlacedBox<'n> {
     &self,
     content: OwnContent<'_>,
     range: OutlineRange,
+    transform: Affine,
+    window: PageWindow,
     doc: &mut SvgDocument,
   ) {
     let font_style = content.font_style(&self.node.context);
 
     if let Some(outlines) = content.inline_outlines(&font_style, range) {
-      outlines.paint(self.frame.origin, |_| true, &mut DocumentDevice::new(doc));
+      let keep = window.line_filter(
+        outlines.block_transform(transform),
+        self.frame.layout.size.width,
+      );
+      outlines.paint(self.frame.origin, keep, &mut DocumentDevice::new(doc));
     }
   }
 
@@ -226,12 +231,19 @@ impl<'n> PlacedBox<'n> {
   pub(crate) fn emit_own_content(
     &self,
     content: OwnContent<'_>,
+    transform: Affine,
+    window: PageWindow,
     doc: &mut SvgDocument,
   ) -> io::Result<()> {
     match content {
-      OwnContent::Inline(..) | OwnContent::InlineLayer(..) => {
-        emit_inline_content(content, &self.node.context, self.frame, doc)
-      }
+      OwnContent::Inline(..) | OwnContent::InlineLayer(..) => emit_inline_content(
+        content,
+        &self.node.context,
+        self.frame,
+        transform,
+        window,
+        doc,
+      ),
       OwnContent::Image(image) => {
         emit_image(
           image,
@@ -649,14 +661,14 @@ impl PageSvg {
     Self { doc }
   }
 
-  /// Emits `scene` clipped to `clip` `(x, y, width, height)` and translated by `translate`.
+  /// Emits `scene` clipped to `clip` `(x, y, width, height)` and translated by `translate`,
+  /// filtered by `window`.
   pub fn paint_layer(
     &mut self,
     scene: takumi_core::scene::SceneView<'_>,
     clip: (f32, f32, f32, f32),
     translate: Point<f32>,
-    page_top: Option<f32>,
-    foreign_clip: Option<(f32, f32, f32, f32)>,
+    window: PageWindow,
   ) -> Result<()> {
     if clip.2 <= 0.0 || clip.3 <= 0.0 {
       return Ok(());
@@ -670,8 +682,7 @@ impl PageSvg {
     SceneEmitter {
       scene,
       base: Affine::translation(translate.x, translate.y),
-      page_top,
-      foreign_clip,
+      window,
     }
     .emit(&mut self.doc)?;
     self.doc.close_to(depth);

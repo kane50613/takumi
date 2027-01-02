@@ -14,7 +14,7 @@ use takumi_core::{
   painter::{
     BoxFrame, BoxPainter, OwnContent, TableDecorations, TextClip, paint_collapsed_borders,
   },
-  scene::{NodePaint, SceneView},
+  scene::{NodePaint, PageWindow, SceneView},
   style::{Affine, FillRule, Filter},
 };
 
@@ -28,16 +28,18 @@ pub(crate) struct SceneEmitter<'a> {
   pub(crate) scene: SceneView<'a>,
   /// Transform from scene space to page space (`Affine::IDENTITY` for standalone renders).
   pub(crate) base: Affine,
-  /// Content-space top of the current page slice; chunks with a different `page_top` are foreign.
-  pub(crate) page_top: Option<f32>,
-  /// Page-space clip `(x, y, width, height)` applied to foreign chunks when bleed is active.
-  pub(crate) foreign_clip: Option<(f32, f32, f32, f32)>,
+  /// Page window filtering which chunks, lines, and foreign bleed this emit shows.
+  pub(crate) window: PageWindow,
 }
 
 impl<'a> SceneEmitter<'a> {
   pub(crate) fn emit(&self, doc: &mut SvgDocument) -> io::Result<()> {
     let chunks = PaintChunk::in_paint_order(self.scene.contexts);
     let owners = PaintChunk::effect_owners(&chunks, self.scene.properties);
+    let visible = self.window.visible_chunks(&chunks, &owners, self.scene);
+    let foreign_clip = self
+      .window
+      .foreign_clip_in(Point::new(self.base.x, self.base.y));
     let mut conversion = ConversionContext::new(self.scene.properties);
     let mut writer = ChunkWriter {
       emitter: self,
@@ -47,12 +49,12 @@ impl<'a> SceneEmitter<'a> {
     };
 
     let mut clipped = false;
-    for chunk in &chunks {
-      let foreign = self.page_top.is_some_and(|top| top != chunk.node.page_top);
-      if foreign && chunk.node.in_bleed {
+    for (index, chunk) in chunks.iter().enumerate() {
+      let Some(chunk_window) = visible.window_for(index) else {
         continue;
-      }
-      if let Some(rect) = self.foreign_clip
+      };
+      let foreign = self.window.is_foreign(chunk.node.page_top);
+      if let Some(rect) = foreign_clip
         && foreign != clipped
       {
         conversion.switch_to(Default::default(), &mut writer);
@@ -64,7 +66,7 @@ impl<'a> SceneEmitter<'a> {
         clipped = foreign;
       }
       conversion.switch_to(chunk.state(), &mut writer);
-      writer.emit(chunk)?;
+      writer.emit(chunk, chunk_window)?;
     }
 
     conversion.finish(&mut writer);
@@ -190,7 +192,7 @@ struct ChunkWriter<'e, 'a, 'd> {
 
 impl ChunkWriter<'_, '_, '_> {
   /// Writes one chunk under the groups already open.
-  fn emit(&mut self, chunk: &PaintChunk<'_>) -> io::Result<()> {
+  fn emit(&mut self, chunk: &PaintChunk<'_>, window: PageWindow) -> io::Result<()> {
     let Some((placed, group_transform)) = self.emitter.place(chunk.node, self.doc.transform())
     else {
       return Ok(());
@@ -222,16 +224,21 @@ impl ChunkWriter<'_, '_, '_> {
         scene.results,
         chunk.node,
         placed.frame.translation(),
-        None,
+        window.local_y_range(chunk.node.transform),
         &mut DocumentDevice::new(doc),
       )
       .map_err(io::Error::other)?,
-      ChunkPart::Content => {
-        placed.emit_own_content(OwnContent::of_paint(scene, placed.node, chunk.node), doc)?
-      }
+      ChunkPart::Content => placed.emit_own_content(
+        OwnContent::of_paint(scene, placed.node, chunk.node),
+        chunk.node.transform,
+        window,
+        doc,
+      )?,
       ChunkPart::InlineOutlines(range) => placed.emit_inline_outlines(
         OwnContent::of_paint(scene, placed.node, chunk.node),
         range,
+        chunk.node.transform,
+        window,
         doc,
       ),
       ChunkPart::Outline => placed.emit_outline(doc),

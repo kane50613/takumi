@@ -5,6 +5,7 @@ mod bounds;
 #[cfg(feature = "fragmentation")]
 mod pages;
 mod stacking_context;
+mod window;
 
 #[cfg(feature = "fragmentation")]
 use std::cmp::Reverse;
@@ -44,6 +45,7 @@ pub use pages::{PageWindows, PagedScene, SceneRef};
 use stacking_context::PaintBucket;
 pub(crate) use stacking_context::{BoxPart, PaintPhase};
 pub use stacking_context::{PaintItem, PaintItemKind, StackingContextNode};
+pub use window::{ChunkWindows, LineFrame, PageWindow};
 
 /// A node's resolved paint inputs.
 #[derive(Clone)]
@@ -902,20 +904,53 @@ pub struct SceneView<'a> {
 impl SceneView<'_> {
   /// The characters of the scene's text that no font it can use draws, each once, in paint order.
   pub fn uncovered_characters(self) -> Vec<char> {
+    self.uncovered_characters_in(PageWindow::default())
+  }
+
+  /// Like [`Self::uncovered_characters`], restricted to text visible through `window`.
+  pub fn uncovered_characters_in(self, window: PageWindow) -> Vec<char> {
     let mut characters = Vec::new();
     let mut seen = FxHashSet::default();
 
     self.for_each_paint(|paint| {
       // An inline layer paints a part of the block's lines, which the block's paint reads.
+      if paint.inline_layer.is_some()
+        || window.excludes_bounds(paint.paint_bounds)
+        || window.skips_bleed(paint)
+      {
+        return;
+      }
       let Some(items) = self
         .results
         .fragment_items(paint.node_id, paint.fragment_index)
-        .filter(|_| paint.inline_layer.is_none())
       else {
         return;
       };
+      let mut paint_window = window;
+      if window.is_foreign(paint.page_top)
+        && let Some(area) = window.area
+      {
+        paint_window.narrow(area.top, area.bottom);
+      }
+      paint_window.narrow_by_clips(self.properties, paint.properties.contents.clip);
+      if paint_window.excludes_bounds(paint.paint_bounds) {
+        return;
+      }
 
-      for character in items.uncovered_characters() {
+      if paint_window.y.is_none() && paint_window.lines.is_none() && paint_window.clip.is_none() {
+        for character in items.uncovered_characters() {
+          if seen.insert(character) {
+            characters.push(character);
+          }
+        }
+        return;
+      }
+
+      let Ok(layout) = paint.layout(self.results) else {
+        return;
+      };
+      let keep = paint_window.line_filter(paint.transform, layout.size.width);
+      for character in items.uncovered_characters_filtered(layout, keep) {
         if seen.insert(character) {
           characters.push(character);
         }
