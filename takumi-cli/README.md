@@ -24,7 +24,7 @@ A document reads files only from the directories it is granted, and it never rea
 - `--root <DIR>` replaces that directory, and `--allow-read <DIR>` adds another. Repeat `--allow-read` for more.
 - Each granted directory is opened once, and every read resolves inside it, so neither `..`, a symlink, nor a file swapped for a symlink mid-read can step outside, and nothing outside a granted directory is opened or probed.
 - `data:` URLs load wherever the document is, within the same size limits. Local files keep `http` and `https` closed unless `--allow-net` is passed, remote URLs never read local files, and `file:` URLs naming another machine are refused. takumi skips them with a warning, as a browser skips a resource that fails to load.
-- A read outside the granted directories stops the render with exit code 3, and the error names the `--allow-read` flag that would allow it.
+- A read outside the granted directories warns and is skipped, naming `--allow-read` or `--root .`. Pass `--deny-warnings` to fail instead.
 - One resource may hold at most 32 MiB, all of them together 256 MiB, and a render may load at most 1024 of them.
 - A symlink inside a granted directory must be relative and stay inside it. An absolute one is refused even when it points back inside. A granted directory may itself be reached through a symlink, which takumi resolves when it opens the directory.
 
