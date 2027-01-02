@@ -49,6 +49,7 @@ pub(crate) enum Failure {
   InvalidData,
   Io(io::Error),
   OverBudget,
+  TooManyResources,
   ImportTooDeep,
 }
 
@@ -138,9 +139,13 @@ impl fmt::Display for ResourceError {
       Failure::Io(error) => write!(f, "{url} could not be read: {error}"),
       Failure::OverBudget => write!(
         f,
-        "{url} goes past the limit of {} MiB per resource, {} MiB in total, or {MAX_RESOURCES} resources.",
+        "{url} goes past the limit of {} MiB per resource or {} MiB in total.",
         MAX_RESOURCE_BYTES >> 20,
         MAX_TOTAL_BYTES >> 20
+      ),
+      Failure::TooManyResources => write!(
+        f,
+        "{url} was skipped because the render reached the limit of {MAX_RESOURCES} resources."
       ),
 
       Failure::ImportTooDeep => write!(
@@ -320,6 +325,7 @@ impl Sandbox {
       });
     }
 
+    self.budget.start()?;
     let bytes = match self.resource(url)? {
       Resource::Data(bytes) => bytes,
       Resource::File(root, relative, _) => {
@@ -333,7 +339,6 @@ impl Sandbox {
       Resource::Network => unreachable!("handled above"),
     };
 
-    self.budget.start()?;
     self.budget.add(bytes.len() as u64)?;
     Ok(LoadedResource {
       bytes,
@@ -915,6 +920,21 @@ mod tests {
     let url = Url::parse("data:text/css;base64,YXt9").unwrap();
 
     assert_eq!(sandbox.read(&url).unwrap(), b"a{}");
+  }
+
+  #[test]
+  fn resources_past_the_limit_skip_with_a_warning() {
+    let sandbox = Sandbox::new([]).unwrap();
+    let url = Url::parse("data:text/css;base64,YXt9").unwrap();
+
+    for _ in 0..MAX_RESOURCES {
+      assert_eq!(sandbox.read(&url).unwrap(), b"a{}");
+    }
+
+    let error = sandbox.read(&url).unwrap_err();
+    assert!(matches!(error.reason, Failure::TooManyResources));
+    assert!(!error.fails_render());
+    assert!(error.to_string().contains("skipped"));
   }
 
   #[test]
