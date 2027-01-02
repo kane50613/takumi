@@ -1216,6 +1216,7 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           MAX_DELTA_BYTES: 20480
+          MAX_DELTA_GZIP_BYTES: 1024
           PUBLISHED_PACKAGE: "@takumi-rs/wasm"
         run: ../.github/scripts/report-binary-size.sh "takumi wasm" pkg/takumi_wasm_bg.wasm wasm-package
 
@@ -1298,6 +1299,7 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           MAX_DELTA_BYTES: 20480
+          MAX_DELTA_GZIP_BYTES: 1024
           PUBLISHED_PACKAGE: "takumi-pdf"
         run: ../.github/scripts/report-binary-size.sh "takumi-pdf wasm" pkg/takumi_pdf_wasm_bg.wasm pdf-package
 
