@@ -3,6 +3,7 @@
 
 mod lossless;
 pub(crate) mod lossy;
+#[cfg(any(feature = "webp", test))]
 mod scale;
 
 #[cfg(feature = "webp")]
@@ -285,7 +286,12 @@ impl<'a> WebpReader<'a> {
       return Err(Malformed);
     }
 
-    let pixels = read_picture(frame.picture, (frame.width, frame.height), None)?;
+    let pixels = read_picture(
+      frame.picture,
+      (frame.width, frame.height),
+      #[cfg(any(feature = "webp", test))]
+      None,
+    )?;
     let covers = (frame.width, frame.height) == (self.width, self.height);
 
     // Over nothing, blending would only round the colors.
@@ -362,7 +368,7 @@ fn number([a, b, c]: [u8; 3]) -> usize {
 fn read_picture(
   chunks: &[u8],
   size: (usize, usize),
-  target: Option<(usize, usize)>,
+  #[cfg(any(feature = "webp", test))] target: Option<(usize, usize)>,
 ) -> Result<Vec<Pixel>, DecodeFailure> {
   let mut alpha = None;
 
@@ -371,29 +377,44 @@ fn read_picture(
       b"ALPH" => alpha = Some(data),
       b"VP8L" => {
         let pixels = lossless::read(data, size)?;
-        return Ok(if let Some(target) = target {
-          scale::rgba(&pixels, size.0, target)
-        } else {
-          pixels
-        });
+        #[cfg(any(feature = "webp", test))]
+        if let Some(target) = target {
+          return Ok(scale::rgba(&pixels, size.0, target));
+        }
+        return Ok(pixels);
       }
       b"VP8 " => {
-        let mut pixels = lossy::read(data, size, target)?;
+        let mut pixels = lossy::read(
+          data,
+          size,
+          #[cfg(any(feature = "webp", test))]
+          target,
+        )?;
 
         if let Some(alpha) = alpha {
+          #[cfg(any(feature = "webp", test))]
           if let Some(target) = target {
-            let mut mask = vec![[0; 4]; size.0 * size.1];
-            read_alpha(alpha, size, &mut mask)?;
-            let samples: Vec<_> = mask.iter().map(|pixel| pixel[3]).collect();
-            for (pixel, a) in pixels
-              .iter_mut()
-              .zip(scale::plane(&samples, size.0, target))
-            {
-              pixel[3] = a;
-            }
-          } else {
-            read_alpha(alpha, size, &mut pixels)?;
+            let mut scaler = scale::Scaler::new(size, target);
+            let mut rows = pixels.chunks_exact_mut(target.0);
+            read_alpha(alpha, size, &mut |row| {
+              scaler.push_row(row, &mut |scaled| {
+                if let Some(dst) = rows.next() {
+                  for (pixel, &a) in dst.iter_mut().zip(scaled) {
+                    pixel[3] = a;
+                  }
+                }
+              });
+            })?;
+            return Ok(pixels);
           }
+          let mut rows = pixels.chunks_exact_mut(size.0);
+          read_alpha(alpha, size, &mut |row| {
+            if let Some(dst) = rows.next() {
+              for (pixel, &a) in dst.iter_mut().zip(row) {
+                pixel[3] = a;
+              }
+            }
+          })?;
         }
         return Ok(pixels);
       }
@@ -403,74 +424,64 @@ fn read_picture(
   Err(Truncated)
 }
 
-/// Fills in the alpha that an `ALPH` chunk holds.
+/// Decodes and unfilters an `ALPH` chunk, passing each decoded alpha row to `on_row`.
 #[cfg_attr(target_arch = "wasm32", optimize(size), inline(never))]
 fn read_alpha(
   data: &[u8],
   (width, height): (usize, usize),
-  pixels: &mut [Pixel],
+  on_row: &mut dyn FnMut(&[u8]),
 ) -> Result<(), DecodeFailure> {
   let (&header, data) = data.split_first().ok_or(Truncated)?;
-
-  match header & 3 {
-    0 => {
-      let data = data.get(..width * height).ok_or(Truncated)?;
-
-      for (pixel, &alpha) in pixels.iter_mut().zip(data) {
-        pixel[3] = alpha;
-      }
-    }
+  let owned;
+  let plane = match header & 3 {
+    0 => data.get(..width * height).ok_or(Truncated)?,
     1 => {
-      for (pixel, levels) in pixels
-        .iter_mut()
-        .zip(lossless::read_bare(data, (width, height))?)
-      {
-        pixel[3] = levels[1];
-      }
+      owned = lossless::read_alpha(data, (width, height))?;
+      &owned
     }
     _ => return Err(Malformed),
-  }
+  };
 
   let filter = (header >> 2) & 3;
-
-  if filter > 0 {
-    add_predicted_alpha(pixels, width, filter);
-  }
-  Ok(())
-}
-
-/// Adds to the alpha of each pixel what `filter` predicts from the one to the left, the one above,
-/// or the gradient of both.
-#[optimize(speed)]
-fn add_predicted_alpha(pixels: &mut [Pixel], width: usize, filter: u8) {
-  let (first, rows) = pixels.split_at_mut(width);
-  let mut left = 0;
-
-  for pixel in &mut *first {
-    left = pixel[3].wrapping_add(left);
-    pixel[3] = left;
+  if filter == 0 {
+    for row in plane.chunks_exact(width) {
+      on_row(row);
+    }
+    return Ok(());
   }
 
-  let mut above = &*first;
+  let mut prev = vec![0u8; width];
+  let mut cur = vec![0u8; width];
+  let mut rows = plane.chunks_exact(width);
 
-  for row in rows.chunks_exact_mut(width) {
-    let mut corner = above[0][3];
+  if let Some(first) = rows.next() {
+    let mut left = 0u8;
+    for (dst, &src) in cur.iter_mut().zip(first) {
+      left = src.wrapping_add(left);
+      *dst = left;
+    }
+    on_row(&cur);
+    std::mem::swap(&mut prev, &mut cur);
+  }
+
+  for src_row in rows {
+    let mut corner = prev[0];
     let mut left = corner;
-
-    for (pixel, above) in row.iter_mut().zip(above) {
-      let above = above[3];
+    for ((dst, &src), &above) in cur.iter_mut().zip(src_row).zip(&prev) {
       let predicted = match filter {
         1 => left,
         2 => above,
         _ => (i16::from(left) + i16::from(above) - i16::from(corner)).clamp(0, 255) as u8,
       };
-
-      left = pixel[3].wrapping_add(predicted);
-      pixel[3] = left;
+      left = src.wrapping_add(predicted);
+      *dst = left;
       corner = above;
     }
-    above = row;
+    on_row(&cur);
+    std::mem::swap(&mut prev, &mut cur);
   }
+
+  Ok(())
 }
 
 /// A pixel over the one below, neither multiplied by its alpha, as
@@ -853,5 +864,28 @@ mod tests {
 
     bytes[24..30].fill(0xFF);
     assert_eq!(read(&bytes), Err(DecodeFailure::TooLarge));
+  }
+
+  #[test]
+  fn scaled_lossy_alpha_matches_full_decode_and_plane_scale() {
+    for file in [
+      fixture!("alpha-raw-q20.webp"),
+      fixture!("alpha-raw-q100.webp"),
+      fixture!("alpha-compressed-q20.webp"),
+      fixture!("alpha-compressed-q100.webp"),
+      fixture!("alpha-filtered-q20.webp"),
+    ] {
+      let reader = WebpReader::new(file).unwrap();
+      let full = read(file).unwrap();
+      let full_alpha: Vec<u8> = full.as_chunks::<4>().0.iter().map(|p| p[3]).collect();
+      let (w, h) = (reader.width, reader.height);
+
+      for target in [(1, 1), (13, 9), (22, 19), (w, h), (w + 7, h + 5)] {
+        let scaled = reader.scaled(target).unwrap();
+        let actual_alpha: Vec<u8> = scaled.as_chunks::<4>().0.iter().map(|p| p[3]).collect();
+        let expected_alpha = super::scale::plane(&full_alpha, w, target);
+        assert_eq!(actual_alpha, expected_alpha, "target={target:?}");
+      }
+    }
   }
 }
