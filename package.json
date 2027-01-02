@@ -42,9 +42,9 @@
     "dompurify": "3.5.2",
     "rolldown-plugin-dts": "0.31.3",
     "takumi-js": "workspace:*",
-    "tar": "8.1.12",
-    "vite": "8.4.5",
-    "waku": "1.0.0-rc.7",
+    "tar": "8.2.1",
+    "vite": "8.4.6",
+    "waku": "1.0.0-rc.8",
     "ws": "8.23.4"
   },
   "catalog": {
@@ -59,7 +59,7 @@
     "react-dom": "^19.3.1",
     "shiki": "^4.6.1",
     "tailwindcss": "^4.3.5",
-    "tsdown": "0.23.11",
+    "tsdown": "0.23.13",
     "typescript": "^7.1.2",
     "vite": "^8.4.4"
   },
