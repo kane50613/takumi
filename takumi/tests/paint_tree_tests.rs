@@ -1080,3 +1080,87 @@ fn a_moved_span_keeps_its_dither_on_the_pixel_grid() {
     );
   }
 }
+
+#[test]
+fn css_clip_rect_exports_in_paint_tree_and_clips_fixed_descendants() {
+  let active_clips_for = |document: &PaintDocument, target_id: usize| -> Vec<usize> {
+    let mut stack = Vec::new();
+    for step in &document.steps {
+      match step {
+        PaintStep::BeginClip { node } => stack.push(*node),
+        PaintStep::EndClip { node } => {
+          let popped = stack.pop();
+          assert_eq!(popped, Some(*node));
+        }
+        PaintStep::Draw { node, .. } if *node == target_id => return stack,
+        _ => {}
+      }
+    }
+    panic!("no draw step for node {target_id}");
+  };
+
+  // Zero-sized rect(0, 0, 0, 0) clips the box's own drawables to an empty rectangle.
+  let document = build_with(
+    Node::container([Node::container([]).with_id("hidden")]),
+    "#hidden { position: absolute; width: 40px; height: 40px; background: red; clip: rect(0, 0, 0, 0); }",
+  );
+  let hidden = find(&document, "hidden");
+  let clips = active_clips_for(&document, hidden.id);
+  assert!(
+    clips.iter().any(|&clip_id| {
+      matches!(
+        &document.nodes[clip_id].kind,
+        NodeKind::Box {
+          overflow_clip: Some(Shape::Rect { rect }),
+          ..
+        } if rect.x == 0.0 && rect.y == 0.0 && rect.width == 0.0 && rect.height == 0.0
+      )
+    }),
+    "expected empty rect clip wrapping #hidden drawables, got clips={clips:?}"
+  );
+
+  // A position: fixed descendant escapes overflow: hidden but stays inside the CSS clip rect.
+  let document = build_with(
+    Node::container([Node::container([Node::container([]).with_id("fixed")]).with_id("parent")]),
+    "
+      #parent {
+        position: absolute;
+        left: 10px;
+        top: 20px;
+        width: 100px;
+        height: 80px;
+        overflow: hidden;
+        clip: rect(4px, 60px, 50px, 2px);
+      }
+      #fixed {
+        position: fixed;
+        left: 0;
+        top: 0;
+        width: 100px;
+        height: 100px;
+        background: blue;
+      }
+    ",
+  );
+  let parent = find(&document, "parent");
+  let fixed = find(&document, "fixed");
+  let fixed_clips = active_clips_for(&document, fixed.id);
+  assert!(
+    !fixed_clips.contains(&parent.id),
+    "fixed child should escape parent overflow clip"
+  );
+  assert!(
+    fixed_clips.iter().any(|&clip_id| {
+      let node = &document.nodes[clip_id];
+      node.transform == [1.0, 0.0, 0.0, 1.0, 12.0, 24.0]
+        && matches!(
+          &node.kind,
+          NodeKind::Box {
+            overflow_clip: Some(Shape::Rect { rect }),
+            ..
+          } if rect.x == 0.0 && rect.y == 0.0 && rect.width == 58.0 && rect.height == 46.0
+        )
+    }),
+    "fixed child should inherit translated 58x46 CSS clip rect, got {fixed_clips:?}"
+  );
+}

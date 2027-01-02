@@ -274,6 +274,7 @@ define_style! {
       animation_timing_function: AnimationTimingFunctions,
       backdrop_filter: Filters,
       box_shadow: Option<BoxShadows>,
+      clip: Clip,
       clip_path: Option<BasicShape>,
       column_gap: Gap where alias = "grid_column_gap",
       content: ContentValue,
