@@ -2,6 +2,8 @@
 
 use std::{fs, process::Command};
 
+use takumi_core::resources::image::ImageSource;
+
 use crate::common::TempDir;
 
 fn png_dimensions(bytes: &[u8]) -> (u32, u32) {
@@ -9,6 +11,14 @@ fn png_dimensions(bytes: &[u8]) -> (u32, u32) {
   let width = u32::from_be_bytes(bytes[16..20].try_into().unwrap());
   let height = u32::from_be_bytes(bytes[20..24].try_into().unwrap());
   (width, height)
+}
+
+fn png_pixel(bytes: &[u8], x: u32, y: u32) -> [u8; 4] {
+  let Ok(ImageSource::Bitmap(picture)) = ImageSource::from_bytes(bytes) else {
+    panic!("expected PNG bitmap");
+  };
+  let offset = ((y * picture.width() + x) * 4) as usize;
+  picture.data()[offset..offset + 4].try_into().unwrap()
 }
 
 #[test]
@@ -176,8 +186,14 @@ fn rejects_invalid_patterns_and_incompatible_flags() {
       &["report.html", "-o", "page-%d-%d.png"],
       "only one `%d` placeholder",
     ),
-    (&["report.html", "-o", "page-%s.png"], "invalid placeholder"),
-    (&["report.html", "-o", "page-%.png"], "invalid placeholder"),
+    (
+      &["report.html", "-o", "page-%s-%d.png"],
+      "invalid placeholder",
+    ),
+    (
+      &["report.html", "-o", "page-%-%d.png"],
+      "invalid placeholder",
+    ),
     (&["report.html", "-o", "page-%d.pdf"], "not PDF"),
     (
       &["report.html", "-o", "page-%d.svg", "--dpr", "2"],
@@ -416,10 +432,130 @@ fn missing_parent_dir_and_escaped_percent_patterns() {
   );
   assert!(dir.join("100%-p01.png").exists());
 
-  for bad in ["p-%00d.png", "p-%017d.png", "p-%0d.png"] {
+  // Without a valid `%d` / `%0Nd`, percent signs stay literal in single-file output names.
+  for literal in ["100%.png", "100%%.png", "page-%x.png"] {
+    let out = dir.takumi(&["doc.html", "-o", literal]);
+    assert!(
+      out.status.success(),
+      "{literal}: {}",
+      String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(dir.join(literal).exists(), "{literal} was not written");
+  }
+
+  for bad in ["p-%00d-%d.png", "p-%017d-%d.png", "p-%0d-%d.png"] {
     let out = dir.takumi(&["doc.html", "-o", bad]);
     let err = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(2), "{bad}: {err}");
     assert!(err.contains("invalid placeholder"), "{bad}: {err}");
   }
+}
+
+#[test]
+fn positions_second_page_content_and_footer_in_svg_and_png() {
+  let dir = TempDir::new("page-images-positions");
+  fs::write(
+    dir.join("footer.html"),
+    r#"<div style="height:20px;background:#2563eb"></div>"#,
+  )
+  .unwrap();
+  fs::write(
+    dir.join("doc.html"),
+    r#"<style>
+      @page { size: 240px 200px; margin: 40px 30px; }
+      body { margin: 0; }
+    </style>
+    <div style="width:100px;height:120px;background:#dc2626"></div>
+    <div style="break-before:page;width:80px;height:50px;margin-top:20px;margin-left:15px;background:#16a34a"></div>"#,
+  )
+  .unwrap();
+
+  let png = dir.takumi(&["doc.html", "-o", "pos-%d.png", "--footer", "footer.html"]);
+  assert!(
+    png.status.success(),
+    "{}",
+    String::from_utf8_lossy(&png.stderr)
+  );
+  let p2 = fs::read(dir.join("pos-2.png")).unwrap();
+  assert_eq!(png_dimensions(&p2), (240, 200));
+  // Page 2 green box sits at x=30+15=45..125, y=40+20=60..110.
+  assert_eq!(png_pixel(&p2, 60, 75), [0x16, 0xa3, 0x4a, 0xff]);
+  assert_eq!(png_pixel(&p2, 60, 20), [0xff, 0xff, 0xff, 0xff]);
+  assert_eq!(png_pixel(&p2, 15, 75), [0xff, 0xff, 0xff, 0xff]);
+  assert_eq!(png_pixel(&p2, 60, 50), [0xff, 0xff, 0xff, 0xff]);
+  assert_eq!(png_pixel(&p2, 60, 120), [0xff, 0xff, 0xff, 0xff]);
+  // Footer sits in the bottom margin inset by BAND_EDGE_PADDING (20px): y=160..180.
+  assert_eq!(png_pixel(&p2, 120, 170), [0x25, 0x63, 0xeb, 0xff]);
+
+  let svg = dir.takumi(&["doc.html", "-o", "pos-%d.svg", "--footer", "footer.html"]);
+  assert!(
+    svg.status.success(),
+    "{}",
+    String::from_utf8_lossy(&svg.stderr)
+  );
+  let s2 = fs::read_to_string(dir.join("pos-2.svg")).unwrap();
+  assert!(
+    !s2.contains(r#"transform="translate("#),
+    "SVG page layer should not wrap scenes in a translated group: {s2}"
+  );
+  // Green box must land at page coordinates (45, 60), 80x50.
+  let green_rect = s2.contains(r##"<rect x="45" y="60" width="80" height="50" fill="#16a34a""##)
+    || (s2.contains(r#"d="M45 60"#) && s2.contains(r##"fill="#16a34a""##));
+  assert!(
+    green_rect,
+    "second-page green box is not positioned at (45, 60) in SVG: {s2}"
+  );
+  // Blue footer must sit in the bottom margin at y=160, not at y=0.
+  let blue_footer = s2.contains(r##"<rect x="0" y="160" width="240" height="20" fill="#2563eb""##)
+    || (s2.contains(r#"d="M0 160"#) && s2.contains(r##"fill="#2563eb""##));
+  assert!(
+    blue_footer,
+    "footer is not positioned at y=160 in SVG: {s2}"
+  );
+}
+
+#[test]
+fn bleed_clips_continuation_of_monolithic_box_on_next_page() {
+  let dir = TempDir::new("page-images-bleed-clip");
+  let solid_red_svg = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='120'%3E%3Crect width='160' height='120' fill='%23dc2626'/%3E%3C/svg%3E";
+  fs::write(
+    dir.join("bleed.html"),
+    format!(
+      r#"<style>
+        @page {{ size: 240px 160px; margin: 40px; bleed: 12px; }}
+        body {{ margin: 0; }}
+      </style>
+      <div style="margin-top:-10px;height:10px;background:#2563eb"></div>
+      <img src="{solid_red_svg}" style="display:block;width:160px;height:120px">"#
+    ),
+  )
+  .unwrap();
+
+  let png = dir.takumi(&["bleed.html", "-o", "bleed-%d.png"]);
+  assert!(
+    png.status.success(),
+    "{}",
+    String::from_utf8_lossy(&png.stderr)
+  );
+  let p1 = fs::read(dir.join("bleed-1.png")).unwrap();
+  let p2 = fs::read(dir.join("bleed-2.png")).unwrap();
+  // Originating page 1 keeps its top bleed (y=30..40 is blue).
+  assert_eq!(png_pixel(&p1, 120, 34), [0x25, 0x63, 0xeb, 0xff]);
+  // Page 2 content area (y=40..80) shows the overflowing red image continuation.
+  assert_eq!(png_pixel(&p2, 120, 55), [0xdc, 0x26, 0x26, 0xff]);
+  // Page 2 top margin (y=28..40) must NOT receive the foreign continuation even with bleed: 12px.
+  assert_eq!(png_pixel(&p2, 120, 34), [0xff, 0xff, 0xff, 0xff]);
+
+  let svg = dir.takumi(&["bleed.html", "-o", "bleed-%d.svg"]);
+  assert!(
+    svg.status.success(),
+    "{}",
+    String::from_utf8_lossy(&svg.stderr)
+  );
+  let s2 = fs::read_to_string(dir.join("bleed-2.svg")).unwrap();
+  // Page 2 SVG must define and apply the page-area foreign clip (x=40, y=40, 160x80).
+  assert!(
+    s2.contains("M40 40H200V120H40Z") || s2.contains("M40 40L200 40L200 120L40 120Z"),
+    "expected page-area foreign clip path in page 2 SVG: {s2}"
+  );
 }

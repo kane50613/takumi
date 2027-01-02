@@ -6,7 +6,7 @@ use std::{
 };
 
 use takumi_core::{
-  geometry::{ComputedLayout as Layout, Placement, Point, Size},
+  geometry::{ComputedLayout as Layout, Placement, Point, Rect, Size},
   paint_chunk::{ChunkPart, ConversionContext, PaintChunk, PropertySink},
   paint_property::{ClipId, ClipKind, ClipNode, EffectId, EffectKind, EffectNode},
   painter::{BoxPainter, OwnContent, TableDecorations, TextClip, paint_collapsed_borders},
@@ -55,13 +55,19 @@ impl<'s> ScenePaint<'s> {
 
   /// Paints the chunks reaching `canvas`'s viewport under `space`.
   #[cfg(feature = "pages")]
-  pub(crate) fn paint_in_space(&self, canvas: &mut Canvas, space: Affine) -> Result<()> {
-    self.paint_in_bands_in_space(canvas, BAND_PIXELS, space)
+  pub(crate) fn paint_in_space(
+    &self,
+    canvas: &mut Canvas,
+    space: Affine,
+    page_top: Option<f32>,
+    foreign_clip: Option<Rect<f32>>,
+  ) -> Result<()> {
+    self.paint_in_bands_in_space(canvas, BAND_PIXELS, space, page_top, foreign_clip)
   }
 
   /// [`Self::paint`], a blurred layer past `band_pixels` painted in bands of that many.
   fn paint_in_bands(&self, canvas: &mut Canvas, band_pixels: u32) -> Result<()> {
-    self.paint_in_bands_in_space(canvas, band_pixels, Affine::IDENTITY)
+    self.paint_in_bands_in_space(canvas, band_pixels, Affine::IDENTITY, None, None)
   }
 
   fn paint_in_bands_in_space(
@@ -69,6 +75,8 @@ impl<'s> ScenePaint<'s> {
     canvas: &mut Canvas,
     band_pixels: u32,
     space: Affine,
+    page_top: Option<f32>,
+    foreign_clip: Option<Rect<f32>>,
   ) -> Result<()> {
     let mut conversion = ConversionContext::new(self.scene.properties);
     let mut painter = ScenePainter {
@@ -80,12 +88,39 @@ impl<'s> ScenePaint<'s> {
       at: 0,
       effects: Vec::new(),
       space,
+      page_top,
       bands: &mut Bands::new(band_pixels),
       error: None,
     };
 
-    painter.paint_chunks(0..self.chunks.len(), &mut conversion);
+    let mut clipped = false;
+    for (at, chunk) in self.chunks.iter().enumerate() {
+      let foreign = page_top.is_some_and(|top| top != chunk.node.page_top);
+      if foreign && chunk.node.in_bleed {
+        continue;
+      }
+      if let Some(rect) = foreign_clip
+        && foreign != clipped
+      {
+        conversion.switch_to(Default::default(), &mut painter);
+        if foreign {
+          if let Some(mask) = PlacedMask::of_rect(rect, painter.canvas.viewport()) {
+            painter.canvas.push_mask(mask);
+            clipped = true;
+          }
+        } else {
+          painter.canvas.pop_mask();
+          clipped = false;
+        }
+      }
+      painter.at = at;
+      conversion.switch_to(chunk.state(), &mut painter);
+      painter.paint(chunk);
+    }
     conversion.finish(&mut painter);
+    if clipped {
+      painter.canvas.pop_mask();
+    }
     painter.error.map_or(Ok(()), Err)
   }
 }
@@ -134,6 +169,7 @@ struct ScenePainter<'s, 'c> {
   effects: Vec<OpenEffect<'s>>,
   /// Device space to the space the open layers draw in.
   space: Affine,
+  page_top: Option<f32>,
   bands: &'c mut Bands,
   error: Option<Error>,
 }
@@ -194,9 +230,13 @@ impl<'s> ScenePainter<'s, '_> {
     let chunks = self.chunks;
 
     for at in range {
+      let chunk = &chunks[at];
+      if self.page_top.is_some_and(|top| top != chunk.node.page_top) && chunk.node.in_bleed {
+        continue;
+      }
       self.at = at;
-      conversion.switch_to(chunks[at].state(), self);
-      self.paint(&chunks[at]);
+      conversion.switch_to(chunk.state(), self);
+      self.paint(chunk);
     }
   }
 
@@ -421,6 +461,7 @@ impl<'s> ScenePainter<'s, '_> {
       at: chunks.start,
       effects: Vec::new(),
       space,
+      page_top: self.page_top,
       bands: &mut *self.bands,
       error: None,
     };

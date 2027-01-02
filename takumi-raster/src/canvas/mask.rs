@@ -317,7 +317,6 @@ impl PlacedMask {
   }
 
   /// Axis-aligned clip rectangle in device coordinates, over the pixels it covers alone.
-  #[cfg(feature = "pages")]
   pub(crate) fn of_rect(rect: Rect<f32>, viewport: CanvasViewport) -> Option<Self> {
     Pixmap::checked_size(viewport.size.width, viewport.size.height)?;
 

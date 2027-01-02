@@ -874,10 +874,22 @@ impl PageSceneSink for PageImageSink {
     };
     match active {
       ActivePage::Raster(canvas) => {
-        canvas.paint_layer(layer.scene, layer.clip, layer.translate)?;
+        canvas.paint_layer(
+          layer.scene,
+          layer.clip,
+          layer.translate,
+          layer.page_top,
+          layer.foreign_clip,
+        )?;
       }
       ActivePage::Svg(svg, _) => {
-        svg.paint_layer(layer.scene, layer.clip, layer.translate)?;
+        svg.paint_layer(
+          layer.scene,
+          layer.clip,
+          layer.translate,
+          layer.page_top,
+          layer.foreign_clip,
+        )?;
       }
     }
     Ok(())

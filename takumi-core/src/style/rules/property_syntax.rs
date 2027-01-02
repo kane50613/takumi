@@ -164,6 +164,29 @@ impl PropertySyntax {
     Some(component.serialize(&items))
   }
 
+  /// Whether `value` still depends on [`SizingContext`] when computed.
+  pub(crate) fn value_depends_on_sizing(&self, value: &str) -> bool {
+    let Self::Components(components) = self else {
+      return false;
+    };
+
+    components
+      .iter()
+      .find_map(|component| {
+        let items = component.parse_value(value, None)?;
+        let ComponentName::Type(data_type) = component.name else {
+          return Some(false);
+        };
+        Some(items.iter().any(|item| match (data_type, item) {
+          (DataType::Image | DataType::Url | DataType::CustomIdent | DataType::String, _) => false,
+          (DataType::Color, Item::Color(color)) => !matches!(color, ColorInput::Value(_)),
+          (_, Item::Specified(_) | Item::Transforms(_)) => true,
+          _ => false,
+        }))
+      })
+      .unwrap_or(false)
+  }
+
   /// Whether `value` computes without the element: no `var()`, and no length in a unit relative to
   /// its font or a query container, as Blink's `CSSValue::IsComputationallyIndependent` tells
   /// literal by literal, so such units count even where a `calc()` cancels them. An image counts
@@ -524,26 +547,31 @@ fn is_length(length: &Length, percentage: bool) -> bool {
 /// `length` in CSS px, with any percentage kept beside it, or `None` without a `sizing` it
 /// resolves against.
 fn length_item(length: &Length, percentage: bool, sizing: Option<&SizingContext>) -> Option<Item> {
-  let sizing = sizing?;
-
-  // Blink's `ConvertToLength` against unzoomed sizes.
-  let mut computed = length.clone();
-
-  computed.make_computed(sizing);
+  let mut owned;
+  let computed = match sizing {
+    Some(sizing) => {
+      // Blink's `ConvertToLength` against unzoomed sizes.
+      owned = length.clone();
+      owned.make_computed(sizing);
+      &owned
+    }
+    None => length,
+  };
 
   match computed {
-    Length::Px(px) if percentage => Some(Item::LengthPercentage(PixelsAndPercent::pixels(px))),
-    Length::Px(px) => Some(Item::Length(px)),
+    Length::Px(px) if percentage => Some(Item::LengthPercentage(PixelsAndPercent::pixels(*px))),
+    Length::Px(px) => Some(Item::Length(*px)),
     Length::Percentage(percent) if percentage => Some(Item::LengthPercentage(PixelsAndPercent {
       pixels: 0.0,
-      percent,
+      percent: *percent,
       has_explicit_pixels: false,
       has_explicit_percent: true,
     })),
-    Length::Calculated(ref value) if percentage => Some(match value.pixels_and_percent() {
-      Some(value) => Item::LengthPercentage(value),
-      None => Item::Specified(computed.to_css_string()),
-    }),
+    Length::Calculated(value) if percentage => match value.pixels_and_percent() {
+      Some(value) => Some(Item::LengthPercentage(value)),
+      None if sizing.is_some() => Some(Item::Specified(computed.to_css_string())),
+      None => None,
+    },
     _ => None,
   }
 }

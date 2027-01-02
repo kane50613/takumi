@@ -48,6 +48,9 @@ pub fn render(options: RenderOptions<'_>) -> Result<String> {
 
   SceneEmitter {
     scene: scene.view(),
+    base: Affine::IDENTITY,
+    page_top: None,
+    foreign_clip: None,
   }
   .emit(&mut doc)?;
 
@@ -652,6 +655,8 @@ impl PageSvg {
     scene: takumi_core::scene::SceneView<'_>,
     clip: (f32, f32, f32, f32),
     translate: Point<f32>,
+    page_top: Option<f32>,
+    foreign_clip: Option<(f32, f32, f32, f32)>,
   ) -> Result<()> {
     if clip.2 <= 0.0 || clip.3 <= 0.0 {
       return Ok(());
@@ -662,12 +667,13 @@ impl PageSvg {
       .doc
       .clip_path(&clip_frame.path_data(), FillRule::NonZero, false);
     self.doc.open_clipped(&clip_id);
-    if translate.x != 0.0 || translate.y != 0.0 {
-      self
-        .doc
-        .open_transformed(Affine::translation(translate.x, translate.y));
+    SceneEmitter {
+      scene,
+      base: Affine::translation(translate.x, translate.y),
+      page_top,
+      foreign_clip,
     }
-    SceneEmitter { scene }.emit(&mut self.doc)?;
+    .emit(&mut self.doc)?;
     self.doc.close_to(depth);
     Ok(())
   }

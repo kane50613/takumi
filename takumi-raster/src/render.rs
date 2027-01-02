@@ -627,20 +627,28 @@ impl PageCanvas {
     scene: SceneView<'_>,
     clip: (f32, f32, f32, f32),
     translate: Point<f32>,
+    page_top: Option<f32>,
+    foreign_clip: Option<(f32, f32, f32, f32)>,
   ) -> Result<()> {
     if clip.2 <= 0.0 || clip.3 <= 0.0 {
       return Ok(());
     }
-    let rect = Rect {
-      left: clip.0 * self.dpr,
-      top: clip.1 * self.dpr,
-      right: (clip.0 + clip.2) * self.dpr,
-      bottom: (clip.1 + clip.3) * self.dpr,
+    let to_device = |(x, y, w, h): (f32, f32, f32, f32)| Rect {
+      left: x * self.dpr,
+      top: y * self.dpr,
+      right: (x + w) * self.dpr,
+      bottom: (y + h) * self.dpr,
     };
-    let mask = PlacedMask::of_rect(rect, self.canvas.viewport()).ok_or(Error::InvalidViewport)?;
+    let mask =
+      PlacedMask::of_rect(to_device(clip), self.canvas.viewport()).ok_or(Error::InvalidViewport)?;
     self.canvas.push_mask(mask);
     let space = Affine::scale(self.dpr, self.dpr) * Affine::translation(translate.x, translate.y);
-    let result = ScenePaint::new(scene).paint_in_space(&mut self.canvas, space);
+    let result = ScenePaint::new(scene).paint_in_space(
+      &mut self.canvas,
+      space,
+      page_top,
+      foreign_clip.map(to_device),
+    );
     self.canvas.pop_mask();
     result
   }

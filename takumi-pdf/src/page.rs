@@ -1011,6 +1011,12 @@ pub struct PageLayer<'a> {
   pub clip: (f32, f32, f32, f32),
   /// Translation offset in CSS pixels.
   pub translate: Point<f32>,
+  /// Content-space top of the page slice when this layer paints paginated document content.
+  /// Chunks whose `page_top` differs originate on another page.
+  pub page_top: Option<f32>,
+  /// Page-space clip `(x, y, width, height)` in CSS pixels applied to chunks originating on
+  /// another page when bleed is active.
+  pub foreign_clip: Option<(f32, f32, f32, f32)>,
 }
 
 /// Error returned by [`render_page_scenes`].
@@ -1072,12 +1078,22 @@ impl<S: PageSceneSink> LayerSink for SceneLayerSink<'_, S> {
     window: ContentWindow,
     _is_content: bool,
   ) -> Result<(), Self::Error> {
+    let foreign_clip = window.window.area.map(|area| {
+      (
+        area.left + window.translate.x,
+        area.top + window.translate.y,
+        area.width(),
+        area.height(),
+      )
+    });
     self
       .sink
       .draw_layer(PageLayer {
         scene,
         clip: window.clip,
         translate: window.translate,
+        page_top: window.window.page_top,
+        foreign_clip,
       })
       .map_err(PageScenesError::Sink)
   }

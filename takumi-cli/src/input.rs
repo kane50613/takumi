@@ -687,31 +687,45 @@ impl PagePattern {
     let mut rest = file_name;
     let mut current = String::new();
     let mut slot: Option<(String, usize)> = None;
+    let mut invalid = false;
+    let mut duplicate = false;
 
     while let Some((before, after)) = rest.split_once('%') {
       current.push_str(before);
-      let Some((token, tail)) = parse_percent(after) else {
-        return Err(UsageError(format!(
-          "output pattern `{file_name}` has an invalid placeholder. Use `%d` or zero-padded `%03d` (1 to 16 digits) for the page number."
-        )));
-      };
-      match token {
-        None => current.push('%'),
-        Some(width) => {
+      match parse_percent(after) {
+        Some((None, tail)) => {
+          current.push('%');
+          rest = tail;
+        }
+        Some((Some(width), tail)) => {
           if slot.is_some() {
-            return Err(UsageError(format!(
-              "output pattern `{file_name}` must contain only one `%d` placeholder."
-            )));
+            duplicate = true;
+          } else {
+            slot = Some((std::mem::take(&mut current), width));
           }
-          slot = Some((std::mem::take(&mut current), width));
+          rest = tail;
+        }
+        None => {
+          invalid = true;
+          rest = after;
         }
       }
-      rest = tail;
     }
 
+    // Without a valid `%d` / `%0Nd`, every `%` belongs to an ordinary filename.
     let Some((prefix, width)) = slot else {
       return Ok(None);
     };
+    if duplicate {
+      return Err(UsageError(format!(
+        "output pattern `{file_name}` must contain only one `%d` placeholder."
+      )));
+    }
+    if invalid {
+      return Err(UsageError(format!(
+        "output pattern `{file_name}` has an invalid placeholder. Use `%d` or zero-padded `%03d` (1 to 16 digits) for the page number."
+      )));
+    }
     current.push_str(rest);
     Ok(Some(Self {
       dir: path.parent().map(Path::to_path_buf).unwrap_or_default(),

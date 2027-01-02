@@ -1,6 +1,6 @@
 # @takumi-rs/cli
 
-`takumi` renders HTML, CSS, SVG, or a URL to PNG, JPEG, WebP, SVG, PDF, or per-page images without a headless browser.
+`takumi` renders HTML with CSS, SVG, or a URL to PNG, JPEG, WebP, SVG, PDF, or per-page images without a headless browser.
 
 ```sh
 npx @takumi-rs/cli card.html -o card.png --width 1200 --height 630

@@ -1,6 +1,6 @@
 # takumi-cli
 
-`takumi` renders HTML, CSS, SVG, or a URL to PNG, JPEG, WebP, SVG, PDF, or per-page images without a browser.
+`takumi` renders HTML with CSS, SVG, or a URL to PNG, JPEG, WebP, SVG, PDF, or per-page images without a browser.
 
 ```sh
 npm i -g @takumi-rs/cli   # from npm, without Rust

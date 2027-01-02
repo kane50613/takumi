@@ -15,17 +15,23 @@ use takumi_core::{
     BoxFrame, BoxPainter, OwnContent, TableDecorations, TextClip, paint_collapsed_borders,
   },
   scene::{NodePaint, SceneView},
-  style::{Affine, Filter},
+  style::{Affine, FillRule, Filter},
 };
 
 use crate::{
-  SvgDocument,
+  Frame, SvgDocument,
   render::{DocumentDevice, PlacedBox, emit_background, open_effect_stage},
 };
 
 /// A scene, emitted in paint order.
 pub(crate) struct SceneEmitter<'a> {
   pub(crate) scene: SceneView<'a>,
+  /// Transform from scene space to page space (`Affine::IDENTITY` for standalone renders).
+  pub(crate) base: Affine,
+  /// Content-space top of the current page slice; chunks with a different `page_top` are foreign.
+  pub(crate) page_top: Option<f32>,
+  /// Page-space clip `(x, y, width, height)` applied to foreign chunks when bleed is active.
+  pub(crate) foreign_clip: Option<(f32, f32, f32, f32)>,
 }
 
 impl<'a> SceneEmitter<'a> {
@@ -40,12 +46,31 @@ impl<'a> SceneEmitter<'a> {
       doc,
     };
 
+    let mut clipped = false;
     for chunk in &chunks {
+      let foreign = self.page_top.is_some_and(|top| top != chunk.node.page_top);
+      if foreign && chunk.node.in_bleed {
+        continue;
+      }
+      if let Some(rect) = self.foreign_clip
+        && foreign != clipped
+      {
+        conversion.switch_to(Default::default(), &mut writer);
+        if foreign {
+          writer.push_rect_clip(rect);
+        } else {
+          writer.close();
+        }
+        clipped = foreign;
+      }
       conversion.switch_to(chunk.state(), &mut writer);
       writer.emit(chunk)?;
     }
 
     conversion.finish(&mut writer);
+    if clipped {
+      writer.close();
+    }
     Ok(())
   }
 
@@ -54,7 +79,7 @@ impl<'a> SceneEmitter<'a> {
   fn place(&self, paint: &NodePaint, current: Affine) -> Option<(PlacedBox<'a>, Affine)> {
     let node = paint.resolve(self.scene.boxes);
     let layout = paint.layout(self.scene.results).ok()?;
-    let relative = current.invert().unwrap_or(Affine::IDENTITY) * paint.transform;
+    let relative = current.invert().unwrap_or(Affine::IDENTITY) * self.base * paint.transform;
     let (origin, group_transform) = if relative.only_translation() {
       (
         Point {
@@ -348,6 +373,15 @@ impl ChunkWriter<'_, '_, '_> {
       outer.unnamed = self.doc.out.len();
     }
   }
+
+  fn push_rect_clip(&mut self, (x, y, width, height): (f32, f32, f32, f32)) {
+    let (depth, start) = (self.doc.depth(), self.doc.out.len());
+    let path = Frame::new(x, y, width, height).path_data();
+    let reference = self.doc.clip_path(&path, FillRule::NonZero, false);
+
+    self.doc.open_clipped(&reference);
+    self.layers.push(Layer::new(self.doc, depth, start));
+  }
 }
 
 impl PropertySink for ChunkWriter<'_, '_, '_> {
@@ -355,7 +389,9 @@ impl PropertySink for ChunkWriter<'_, '_, '_> {
     let Some(shape) = clip.kind.shape() else {
       return;
     };
-    let relative = self.doc.transform().invert().unwrap_or(Affine::IDENTITY) * clip.transform;
+    let relative = self.doc.transform().invert().unwrap_or(Affine::IDENTITY)
+      * self.emitter.base
+      * clip.transform;
 
     let (depth, start) = (self.doc.depth(), self.doc.out.len());
     let reference = self.doc.clip_shape(shape, relative);
