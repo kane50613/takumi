@@ -295,7 +295,7 @@ impl Bits {
 
   /// Writes a short code directly or run-length encodes the symbol lengths.
   #[cfg_attr(target_arch = "wasm32", optimize(size), inline(never))]
-  pub(super) fn write_code(&mut self, counts: &[u32]) -> Code {
+  pub(super) fn write_code(&mut self, counts: &[u32], skip_even: bool) -> Code {
     let code = Code::new(counts, MAX_CODE_LENGTH);
     let mut symbols = counts
       .iter()
@@ -326,6 +326,11 @@ impl Bits {
 
       lengths[first] = 1;
       self.write_lengths(&lengths[..counts.len()]);
+      return code;
+    }
+
+    if skip_even {
+      self.write_lengths(&code.lengths[..counts.len()]);
       return code;
     }
 

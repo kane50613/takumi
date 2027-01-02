@@ -8,7 +8,7 @@ use super::{
 };
 use crate::resources::vp8l::NEAREST;
 
-const MAX_DISTANCE: usize = (1 << 20) - 120;
+pub(super) const MAX_DISTANCE: usize = (1 << 20) - 120;
 
 /// The earlier strings starting with the same pixels, newest first.
 pub(super) struct Matches {
@@ -346,6 +346,103 @@ impl Matches {
     self.find_in(pixels, at, pixels.len(), width, &[])
   }
 
+  #[inline(always)]
+  pub(super) fn clear_state(&mut self) {
+    self.lookahead = None;
+    self.continuation = 0;
+  }
+
+  #[cfg_attr(not(target_arch = "wasm32"), optimize(speed))]
+  pub(super) fn find_fast(
+    &mut self,
+    pixels: &[Pixel],
+    at: usize,
+    end: usize,
+    width: usize,
+  ) -> Option<(usize, usize)> {
+    if at + Self::PREFIX > end {
+      return None;
+    }
+    let limit = (end - at).min(MAX_RUN);
+    let p = pixels[at];
+    let mut best = Self::PREFIX - 1;
+    let mut distance = 0_usize;
+
+    // Neighbors first (1-2 bit distance codes).
+    for offset in [
+      width,
+      1,
+      self.continuation,
+      width + 1,
+      width.saturating_sub(1),
+    ] {
+      if offset == 0 || offset > at || best >= limit {
+        continue;
+      }
+      if p == pixels[at - offset] && pixels[at + best] == pixels[at + best - offset] {
+        let len = common_limit(&pixels[..end], at, offset, limit);
+        if len > best {
+          best = len;
+          distance = offset;
+        }
+      }
+    }
+
+    let key = self.key(pixels, at)?;
+    let mut need = if distance != 0 { best + 2 } else { 4 };
+    if need < limit {
+      let mut next = self.newest[key] as usize;
+      let base = self.base;
+      let mask = self.earlier_mask;
+      for _ in 0..Self::DEPTH {
+        let Some(previous) = next.checked_sub(1) else {
+          break;
+        };
+        if mask == usize::MAX {
+          next = self.earlier[previous - base] as usize;
+        } else {
+          if previous >= at {
+            break;
+          }
+          if at - previous >= Self::MAX_EARLIER {
+            next = 0;
+          } else {
+            next = self.earlier[previous & mask] as usize;
+            if next > previous {
+              next = 0;
+            }
+          }
+        }
+        let offset = at - previous;
+        if offset == 0 || offset > MAX_DISTANCE {
+          continue;
+        }
+        if p == pixels[previous] && pixels[at + need] == pixels[previous + need] {
+          let len = common_limit(&pixels[..end], at, offset, limit);
+          if len > need && copy_cost(len, offset, width) < len * LITERAL_BITS {
+            best = len;
+            distance = offset;
+            need = best;
+            if need >= limit {
+              break;
+            }
+          }
+        }
+      }
+    }
+
+    self.continuation = 0;
+    self.insert(key, at);
+    if distance == 0 {
+      return None;
+    }
+    if best == MAX_RUN {
+      self.continuation = distance;
+    }
+    self.insert_within(pixels, at, best);
+    Some((best, distance))
+  }
+
   #[optimize(speed)]
   pub(super) fn find_in(
     &mut self,
@@ -409,7 +506,7 @@ pub(super) fn common(pixels: &[Pixel], at: usize, offset: usize) -> usize {
   common_limit(pixels, at, offset, (pixels.len() - at).min(MAX_RUN))
 }
 
-#[inline(always)]
+#[cfg_attr(not(target_arch = "wasm32"), inline(always))]
 pub(super) fn common_limit(pixels: &[Pixel], at: usize, offset: usize, limit: usize) -> usize {
   if offset == 0 || offset > at || offset > MAX_DISTANCE {
     return 0;
@@ -429,14 +526,12 @@ pub(super) fn common_limit(pixels: &[Pixel], at: usize, offset: usize, limit: us
     }
   }
 
-  let done = here.0.len() * 4;
+  let mut done = here.0.len() * 4;
 
+  while done < limit && pixels[at + done] == pixels[at + done - offset] {
+    done += 1;
+  }
   done
-    + pixels[at + done..at + limit]
-      .iter()
-      .zip(&pixels[at + done - offset..])
-      .take_while(|(a, b)| a == b)
-      .count()
 }
 
 /// Extra bits plus the bits for a length and a distance from their alphabets.
