@@ -863,4 +863,397 @@ mod tests {
       s.svg_data.opacity.0
     );
   }
+
+  #[test]
+  fn line_height_interpolates_unitless_and_length_in_transitions_and_keyframes() {
+    use crate::style::{Length, LineHeight};
+
+    // Unitless transition: 1 -> 3 over 400ms linear.
+    let unitless_tr = r#"
+      .target {
+        font-size: 20px;
+        line-height: 3;
+        transition: line-height 400ms linear;
+        @starting-style { line-height: 1; }
+      }
+    "#;
+    assert_eq!(
+      resolve_at(unitless_tr, 0).0.inherited_data.line_height,
+      LineHeight::Unitless(1.0)
+    );
+    assert_eq!(
+      resolve_at(unitless_tr, 200).0.inherited_data.line_height,
+      LineHeight::Unitless(2.0)
+    );
+    assert_eq!(
+      resolve_at(unitless_tr, 400).0.inherited_data.line_height,
+      LineHeight::Unitless(3.0)
+    );
+
+    // Length transition: 20px -> 40px over 400ms linear.
+    let length_tr = r#"
+      .target {
+        font-size: 20px;
+        line-height: 40px;
+        transition: line-height 400ms linear;
+        @starting-style { line-height: 20px; }
+      }
+    "#;
+    assert_eq!(
+      resolve_at(length_tr, 100).0.inherited_data.line_height,
+      LineHeight::Length(Length::Px(25.0))
+    );
+    assert_eq!(
+      resolve_at(length_tr, 200).0.inherited_data.line_height,
+      LineHeight::Length(Length::Px(30.0))
+    );
+
+    // Keyframes interpolation for line-height (unitless & length).
+    let kf = r#"
+      @keyframes lh { from { line-height: 20px; } to { line-height: 40px; } }
+      .target { font-size: 20px; animation: lh 400ms linear both; }
+    "#;
+    assert_eq!(
+      resolve_at(kf, 100).0.inherited_data.line_height,
+      LineHeight::Length(Length::Px(25.0))
+    );
+
+    // Incompatible pairs (normal -> length, length -> unitless) are discrete without allow-discrete.
+    let mixed = r#"
+      .target {
+        font-size: 20px;
+        line-height: 40px;
+        transition: line-height 400ms linear;
+        @starting-style { line-height: normal; }
+      }
+    "#;
+    assert_eq!(
+      resolve_at(mixed, 100).0.inherited_data.line_height,
+      LineHeight::Length(Length::Px(40.0))
+    );
+
+    let cross = r#"
+      .target {
+        font-size: 20px;
+        line-height: 2;
+        transition: line-height 400ms linear;
+        @starting-style { line-height: 20px; }
+      }
+    "#;
+    assert_eq!(
+      resolve_at(cross, 100).0.inherited_data.line_height,
+      LineHeight::Unitless(2.0)
+    );
+  }
+
+  #[test]
+  fn visibility_interpolates_open_interval_and_overshoot_without_allow_discrete() {
+    use crate::style::Visibility;
+
+    // hidden -> visible without allow-discrete: hidden at p <= 0, visible for 0 < p < 1 and end.
+    let enter = r#"
+      .target {
+        visibility: visible;
+        transition: visibility 400ms linear;
+        @starting-style { visibility: hidden; }
+      }
+    "#;
+    assert_eq!(
+      resolve_at(enter, 0).0.inherited_data.visibility,
+      Visibility::Hidden
+    );
+    assert_eq!(
+      resolve_at(enter, 1).0.inherited_data.visibility,
+      Visibility::Visible
+    );
+    assert_eq!(
+      resolve_at(enter, 200).0.inherited_data.visibility,
+      Visibility::Visible
+    );
+    assert_eq!(
+      resolve_at(enter, 400).0.inherited_data.visibility,
+      Visibility::Visible
+    );
+
+    // visible -> hidden without allow-discrete: visible across [0, duration), hidden at end.
+    let exit = r#"
+      .target {
+        visibility: hidden;
+        transition: visibility 400ms linear;
+        @starting-style { visibility: visible; }
+      }
+    "#;
+    assert_eq!(
+      resolve_at(exit, 0).0.inherited_data.visibility,
+      Visibility::Visible
+    );
+    assert_eq!(
+      resolve_at(exit, 399).0.inherited_data.visibility,
+      Visibility::Visible
+    );
+    assert_eq!(
+      resolve_at(exit, 400).0.inherited_data.visibility,
+      Visibility::Hidden
+    );
+
+    // Overshoot below 0 on hidden -> visible stays hidden; overshoot above 1 on visible -> hidden becomes hidden.
+    let neg_overshoot = r#"
+      .target {
+        visibility: visible;
+        transition: visibility 500ms cubic-bezier(0.6, -1.5, 0.7, 0.05);
+        @starting-style { visibility: hidden; }
+      }
+    "#;
+    assert_eq!(
+      resolve_at(neg_overshoot, 100).0.inherited_data.visibility,
+      Visibility::Hidden
+    );
+    assert_eq!(
+      resolve_at(neg_overshoot, 400).0.inherited_data.visibility,
+      Visibility::Visible
+    );
+
+    let pos_overshoot = r#"
+      .target {
+        visibility: hidden;
+        transition: visibility 500ms cubic-bezier(0.3, 0.95, 0.4, 2.5);
+        @starting-style { visibility: visible; }
+      }
+    "#;
+    assert_eq!(
+      resolve_at(pos_overshoot, 50).0.inherited_data.visibility,
+      Visibility::Visible
+    );
+    assert_eq!(
+      resolve_at(pos_overshoot, 250).0.inherited_data.visibility,
+      Visibility::Hidden
+    );
+
+    // Keyframes also use visibility interpolation.
+    let kf = r#"
+      @keyframes v { from { visibility: hidden; } to { visibility: visible; } }
+      .target { animation: v 400ms linear both; }
+    "#;
+    assert_eq!(
+      resolve_at(kf, 0).0.inherited_data.visibility,
+      Visibility::Hidden
+    );
+    assert_eq!(
+      resolve_at(kf, 50).0.inherited_data.visibility,
+      Visibility::Visible
+    );
+
+    // hidden <-> collapse has neither end visible: discrete, requires allow-discrete.
+    let hc_normal = r#"
+      .target {
+        visibility: collapse;
+        transition: visibility 400ms linear;
+        @starting-style { visibility: hidden; }
+      }
+    "#;
+    assert_eq!(
+      resolve_at(hc_normal, 100).0.inherited_data.visibility,
+      Visibility::Collapse
+    );
+
+    let hc_allow = r#"
+      .target {
+        visibility: collapse;
+        transition: visibility 400ms linear allow-discrete;
+        @starting-style { visibility: hidden; }
+      }
+    "#;
+    assert_eq!(
+      resolve_at(hc_allow, 100).0.inherited_data.visibility,
+      Visibility::Hidden
+    );
+    assert_eq!(
+      resolve_at(hc_allow, 200).0.inherited_data.visibility,
+      Visibility::Collapse
+    );
+  }
+
+  #[test]
+  fn transition_endpoints_stay_fixed_when_keyframes_animate_font_size_or_line_height() {
+    use crate::style::{Length, Size};
+
+    // Base font-size is 16px (default root), kf moves font-size 16px -> 40px with -300ms delay (28px at t=0).
+    // Transition endpoints are fixed from base style: 1em=16px -> 3em=48px over 500ms.
+    let css = r#"
+      @keyframes kf_font { from { font-size: 16px; } to { font-size: 40px; } }
+      .target {
+        width: 3em;
+        animation: kf_font 600ms linear -300ms both;
+        transition: width 500ms linear;
+        @starting-style { width: 1em; }
+      }
+    "#;
+    assert_eq!(
+      resolve_at(css, 0).0.box_data.width,
+      Size::Length(Length::Px(16.0))
+    );
+    assert_eq!(
+      resolve_at(css, 250).0.box_data.width,
+      Size::Length(Length::Px(32.0))
+    );
+    // Once transition ends at t=500, width reflects live animated font-size (40px * 3 = 120px).
+    assert_eq!(
+      resolve_at(css, 500).0.box_data.width,
+      Size::Length(Length::Px(120.0))
+    );
+
+    // Same for line-height keyframes with lh-sized height transition.
+    let lh_css = r#"
+      @keyframes kf_lh { from { line-height: 10px; } to { line-height: 50px; } }
+      .target {
+        line-height: 20px;
+        height: 3lh;
+        animation: kf_lh 600ms linear both;
+        transition: height 500ms linear;
+        @starting-style { height: 1lh; }
+      }
+    "#;
+    assert_eq!(
+      resolve_at(lh_css, 0).0.box_data.height,
+      Size::Length(Length::Px(20.0))
+    );
+    assert_eq!(
+      resolve_at(lh_css, 250).0.box_data.height,
+      Size::Length(Length::Px(40.0))
+    );
+
+    // Unchanged em width with transition: all must NOT start a spurious transition when kf moves font-size.
+    let no_spurious = r#"
+      @keyframes kf_font { from { font-size: 16px; } to { font-size: 40px; } }
+      .target {
+        width: 3em;
+        opacity: 1;
+        animation: kf_font 600ms linear both;
+        transition: all 500ms linear;
+        @starting-style { opacity: 0; }
+      }
+    "#;
+    // At t=300, kf_font is 28px, so width must follow 3em * 28 = 84px (not frozen at 48px).
+    assert_eq!(
+      resolve_at(no_spurious, 300).0.box_data.width,
+      Size::Length(Length::Px(84.0))
+    );
+  }
+
+  #[test]
+  fn discrete_brothers_interpolate_smoothly_and_keep_incompatible_pairs_discrete() {
+    use crate::style::{
+      BackgroundRepeatStyle, FontStyle, Length, Order, Tag, VerticalAlign, ZIndex,
+    };
+
+    // vertical-align length vs keyword
+    let va_len = r#"
+      .target { vertical-align: 20px; transition: vertical-align 400ms linear; @starting-style { vertical-align: 0px; } }
+    "#;
+    assert_eq!(
+      resolve_at(va_len, 200).0.base_data.vertical_align,
+      VerticalAlign::Length(Length::Px(10.0))
+    );
+    let va_kw = r#"
+      .target { vertical-align: 20px; transition: vertical-align 400ms linear; @starting-style { vertical-align: baseline; } }
+    "#;
+    assert_eq!(
+      resolve_at(va_kw, 100).0.base_data.vertical_align,
+      VerticalAlign::Length(Length::Px(20.0))
+    );
+
+    // z-index integer vs auto
+    let zi = r#"
+      .target { z-index: 10; transition: z-index 400ms linear; @starting-style { z-index: 0; } }
+    "#;
+    assert_eq!(resolve_at(zi, 200).0.box_data.z_index, ZIndex::Integer(5));
+    let zi_auto = r#"
+      .target { z-index: 10; transition: z-index 400ms linear; @starting-style { z-index: auto; } }
+    "#;
+    assert_eq!(
+      resolve_at(zi_auto, 100).0.box_data.z_index,
+      ZIndex::Integer(10)
+    );
+
+    // order
+    let ord = r#"
+      .target { order: 10; transition: order 400ms linear; @starting-style { order: 0; } }
+    "#;
+    assert_eq!(resolve_at(ord, 200).0.misc3_data.order, Order(5));
+
+    // flex-line-count
+    let flc = r#"
+      .target { flex-line-count: 6; transition: flex-line-count 400ms linear; @starting-style { flex-line-count: 2; } }
+    "#;
+    assert_eq!(
+      resolve_at(flc, 200).0.misc2_data.flex_line_count,
+      crate::style::FromCssStr::from_css_str("4").unwrap()
+    );
+
+    // font-style: normal <-> oblique 40deg smooth, italic <-> oblique discrete
+    let fs_no = r#"
+      .target { font-style: oblique 40deg; transition: font-style 400ms linear; @starting-style { font-style: normal; } }
+    "#;
+    assert_eq!(
+      resolve_at(fs_no, 200).0.inherited_data.font_style,
+      FontStyle::oblique(20.0)
+    );
+    let fs_io = r#"
+      .target { font-style: oblique 40deg; transition: font-style 400ms linear; @starting-style { font-style: italic; } }
+    "#;
+    assert_eq!(
+      resolve_at(fs_io, 100).0.inherited_data.font_style,
+      FontStyle::oblique(40.0)
+    );
+
+    // font-variation-settings: matching tags smooth, mismatched discrete
+    let fvs = r#"
+      .target { font-variation-settings: "wght" 800; transition: font-variation-settings 400ms linear; @starting-style { font-variation-settings: "wght" 200; } }
+    "#;
+    let fvs_mid = resolve_at(fvs, 200)
+      .0
+      .inherited_data
+      .font_variation_settings
+      .clone();
+    assert_eq!(fvs_mid.len(), 1);
+    assert_eq!(fvs_mid[0].tag, Tag::new(b"wght"));
+    assert!((fvs_mid[0].value - 500.0).abs() < 1e-3);
+
+    // offset-path inset() smooth
+    let op = r#"
+      .target { offset-path: inset(0px); transition: offset-path 400ms linear; @starting-style { offset-path: inset(20px); } }
+    "#;
+    assert_eq!(
+      resolve_at(op, 200)
+        .0
+        .misc3_data
+        .offset_path
+        .as_ref()
+        .map(crate::style::ToCss::to_css_string),
+      Some("inset(10px 10px 10px 10px)".to_string())
+    );
+
+    // background-repeat stays discrete without allow-discrete
+    let bgr = r#"
+      .target { background-repeat: no-repeat; transition: background-repeat 400ms linear; @starting-style { background-repeat: repeat; } }
+    "#;
+    let bgr_s = resolve_at(bgr, 100)
+      .0
+      .background_data
+      .background_repeat
+      .clone();
+    assert_eq!(bgr_s[0].0, BackgroundRepeatStyle::NoRepeat);
+  }
+
+  #[test]
+  fn transition_rejects_reserved_default_ident() {
+    use crate::style::{FromCssStr, TransitionProperties, Transitions};
+
+    assert!(TransitionProperties::from_css_str("default").is_err());
+    assert!(TransitionProperties::from_css_str("Default").is_err());
+    assert!(TransitionProperties::from_css_str("opacity, default").is_err());
+    assert!(Transitions::from_css_str("default 300ms").is_err());
+    assert!(Transitions::from_css_str("300ms Default").is_err());
+    assert!(Transitions::from_css_str("opacity 300ms, default 200ms").is_err());
+  }
 }

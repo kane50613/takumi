@@ -6,9 +6,9 @@ use cssparser::{Token, match_ignore_ascii_case, serialize_identifier};
 
 use crate::style::{
   AnimationDurations, AnimationTime, AnimationTimingFunction, AnimationTimingFunctions,
-  ComputedValue, CssWideKeyword, FromCss, FromCssStr, Holds, LonghandId, NonNegative, ParseResult,
-  PropertyId, PropertyMask, ShorthandId, ToCss, ValueParser, impl_comma_list_from_css,
-  impl_css_enum, next_is_comma, unexpected_token,
+  ComputedValue, FromCss, Holds, LonghandId, NonNegative, ParseResult, PropertyId, PropertyMask,
+  ShorthandId, ToCss, ValueParser, impl_comma_list_from_css, impl_css_enum,
+  is_reserved_custom_ident, next_is_comma, unexpected_token,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,7 +63,7 @@ impl TransitionProperty {
   }
 
   fn from_ident(ident: &str) -> Option<Self> {
-    if CssWideKeyword::from_css_str(ident).is_ok() {
+    if is_reserved_custom_ident(ident) {
       return None;
     }
     Some(Self(match_ignore_ascii_case! { ident,

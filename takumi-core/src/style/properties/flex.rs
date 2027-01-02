@@ -5,8 +5,9 @@ use cssparser::{
 };
 
 use crate::style::{
-  ComputedValue, FromCss, Length, NonNegative, ParseResult, Size, ToCss, ValueError, ValueParser,
-  impl_computed_fields, impl_css_enum, merge_token_lists, merged_token_len, unexpected_token,
+  ComputedValue, FromCss, InterpolationContext, Length, NonNegative, ParseResult, Size, ToCss,
+  ValueError, ValueParser, impl_computed_fields, impl_css_enum, lerp, merge_token_lists,
+  merged_token_len, unexpected_token,
 };
 
 crate::style::impl_css_enum! {
@@ -155,7 +156,17 @@ impl FlexLineCount {
   }
 }
 
-impl ComputedValue for FlexLineCount {}
+impl ComputedValue for FlexLineCount {
+  const IS_DISCRETE: bool = false;
+
+  fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
+    Self(
+      lerp(f32::from(from.0), f32::from(to.0), at.progress)
+        .round()
+        .clamp(1.0, f32::from(u16::MAX)) as u16,
+    )
+  }
+}
 
 impl<'i> FromCss<'i> for FlexLineCount {
   const VALID_TOKENS: &'static [&'static str] = &["<number>"];

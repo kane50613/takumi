@@ -127,18 +127,38 @@ impl BoxStyle {
         mask
       })
       .unwrap_or_default();
-    let pending =
-      crate::style::collect_starting_transitions(&before, style, &active_keyframes, sizing);
-    if pending.is_empty() {
-      return Default::default();
-    }
-
-    let after = style.clone();
     let hp0 = LonghandId::HIGH_PRIORITY[0];
     let hp1 = LonghandId::HIGH_PRIORITY[1];
     let is_high_priority = |longhand: LonghandId| {
       hp0.contains(&longhand) || hp1.contains(&longhand) || longhand == LonghandId::LineHeight
     };
+    let keyframes_touch_sizing = active_keyframes.intersects(&hp0)
+      || active_keyframes.intersects(&hp1)
+      || active_keyframes.contains(&LonghandId::LineHeight);
+
+    let (after, after_sizing) = if keyframes_touch_sizing {
+      let (mut after_base, after_set) =
+        ctx
+          .declarations
+          .cascade(ctx.inherited_parent, ctx.is_document_root, None);
+      let base_sizing = self.child_sizing(&after_base, self.cascade_sizing(), ctx.is_document_root);
+      Self::resolve_line_height(&mut after_base, &base_sizing);
+      after_base.make_computed(&base_sizing, &after_set);
+      (after_base, Some(base_sizing))
+    } else {
+      (style.clone(), None)
+    };
+    let pending = crate::style::collect_starting_transitions(
+      &before,
+      &after,
+      &active_keyframes,
+      after_sizing.as_ref().unwrap_or(sizing),
+    );
+    if pending.is_empty() {
+      return Default::default();
+    }
+
+    let live_backup = keyframes_touch_sizing.then(|| style.clone());
 
     self.timed_window.sample_time(&self.resources, |time_ms| {
       let now = time_ms as f32;
@@ -211,14 +231,18 @@ impl BoxStyle {
           *sizing = new_sizing;
         }
       } else {
-        let after_color = self.child_current_color(&after, sizing);
+        let hp_sizing = after_sizing.as_ref().unwrap_or(sizing);
+        let after_color = self.child_current_color(&after, hp_sizing);
+        let restore_hp = live_backup.as_ref().unwrap_or(&after);
         for entry in pending.iter().filter(|e| is_high_priority(e.longhand)) {
-          applier.apply(style, &after, entry, sizing, after_color);
+          applier.apply(style, restore_hp, entry, hp_sizing, after_color);
         }
       }
 
       let restore_normal = if applied_hp {
         style.clone()
+      } else if let Some(live) = live_backup {
+        live
       } else {
         after.clone()
       };

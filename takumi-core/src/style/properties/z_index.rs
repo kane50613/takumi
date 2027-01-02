@@ -15,7 +15,6 @@ impl_css_enum! {
     /// Uses an explicit stacking level.
     Integer(i32) => &["<integer>"], parse_integer_value,
   }
-  discrete
 }
 
 impl ZIndex {

@@ -8,7 +8,7 @@ use crate::{
   diagnostics::Warnings,
   style::{
     CssExpectedMessage, StyleDeclarationBlock,
-    declaration::{LonghandId, PropertyId, ShorthandId, is_inert_property},
+    declaration::{LonghandId, PropertyId, ShorthandId, UNSUPPORTED_HINTS, is_inert_property},
     rules::selector::FormState,
     values::{Unit, math_expression::MATH_FUNCTIONS},
   },
@@ -442,129 +442,6 @@ const AT_RULES: &[AtRuleEntry] = &[
   },
 ];
 
-const UNSUPPORTED_PROPERTIES: &[UnsupportedHint] = &[
-  UnsupportedHint {
-    name: "backdrop-blur",
-    nearest: "backdrop-filter: blur(12px)",
-    note: "backdrop-blur is a Tailwind utility, not a CSS property. Use backdrop-filter: blur(...) in CSS, or tw=\"backdrop-blur-md\".",
-  },
-  UnsupportedHint {
-    name: "text-stroke",
-    nearest: "-webkit-text-stroke: 2px #000",
-    note: "Unprefixed text-stroke is not supported. Use -webkit-text-stroke (with optional paint-order: stroke).",
-  },
-  UnsupportedHint {
-    name: "text-stroke-width",
-    nearest: "-webkit-text-stroke-width: 2px",
-    note: "Use the prefixed -webkit-text-stroke-width property.",
-  },
-  UnsupportedHint {
-    name: "text-stroke-color",
-    nearest: "-webkit-text-stroke-color: #000",
-    note: "Use the prefixed -webkit-text-stroke-color property.",
-  },
-  UnsupportedHint {
-    name: "writing-mode",
-    nearest: "direction: ltr | rtl",
-    note: "Takumi only lays out horizontal-tb text; vertical writing modes are not supported.",
-  },
-  UnsupportedHint {
-    name: "text-orientation",
-    nearest: "transform: rotate(90deg)",
-    note: "Vertical writing modes are not supported.",
-  },
-  UnsupportedHint {
-    name: "columns",
-    nearest: "display: grid; grid-template-columns: repeat(2, 1fr)",
-    note: "CSS multi-column layout is not supported. Use CSS Grid or Flexbox.",
-  },
-  UnsupportedHint {
-    name: "column-count",
-    nearest: "display: grid; grid-template-columns: repeat(N, 1fr)",
-    note: "CSS multi-column layout is not supported. Use CSS Grid or Flexbox.",
-  },
-  UnsupportedHint {
-    name: "column-width",
-    nearest: "grid-template-columns: repeat(auto-fill, minmax(200px, 1fr))",
-    note: "CSS multi-column layout is not supported. Use CSS Grid.",
-  },
-  UnsupportedHint {
-    name: "column-rule",
-    nearest: "border-left / border-right on grid items",
-    note: "CSS multi-column layout is not supported.",
-  },
-  UnsupportedHint {
-    name: "perspective",
-    nearest: "transform (2D + 2D-equivalent 3D)",
-    note: "Perspective and out-of-plane 3D transforms are not supported. 2D-equivalent translate3d(x, y, 0), translateZ(0), scale3d(), rotateZ(), and 2D-equivalent matrix3d() work.",
-  },
-  UnsupportedHint {
-    name: "transform-style",
-    nearest: "transform (2D + 2D-equivalent 3D)",
-    note: "3D rendering contexts are not supported. 2D-equivalent translate3d(x, y, 0), translateZ(0), scale3d(), rotateZ(), and 2D-equivalent matrix3d() work.",
-  },
-  UnsupportedHint {
-    name: "backface-visibility",
-    nearest: "transform (2D + 2D-equivalent 3D)",
-    note: "Out-of-plane 3D rotations are not supported. 2D-equivalent translate3d(x, y, 0), translateZ(0), scale3d(), rotateZ(), and 2D-equivalent matrix3d() work.",
-  },
-  #[cfg(not(feature = "animation"))]
-  UnsupportedHint {
-    name: "transition",
-    nearest: "@keyframes + animation",
-    note: "Ignored silently (no warning). Use @keyframes and animation for animated images or video.",
-  },
-  #[cfg(not(feature = "animation"))]
-  UnsupportedHint {
-    name: "transition-property",
-    nearest: "@keyframes + animation",
-    note: "Ignored silently (no warning). Use @keyframes and animation for animated output.",
-  },
-  #[cfg(not(feature = "animation"))]
-  UnsupportedHint {
-    name: "transition-duration",
-    nearest: "animation-duration",
-    note: "Ignored silently (no warning). Use @keyframes and animation for animated output.",
-  },
-  #[cfg(not(feature = "animation"))]
-  UnsupportedHint {
-    name: "transition-timing-function",
-    nearest: "animation-timing-function",
-    note: "Ignored silently (no warning). Use @keyframes and animation for animated output.",
-  },
-  #[cfg(not(feature = "animation"))]
-  UnsupportedHint {
-    name: "transition-delay",
-    nearest: "animation-delay",
-    note: "Ignored silently (no warning). Use @keyframes and animation for animated output.",
-  },
-  UnsupportedHint {
-    name: "shape-outside",
-    nearest: "float + clip-path",
-    note: "Float exclusions follow rectangular boxes; shape-outside is not supported.",
-  },
-  UnsupportedHint {
-    name: "box-reflect",
-    nearest: "transform: scaleY(-1) + mask-image",
-    note: "Duplicate the element with scaleY(-1) and a gradient mask instead.",
-  },
-  UnsupportedHint {
-    name: "background-attachment",
-    nearest: "background",
-    note: "Not supported as a longhand. In background shorthand, scroll/fixed/local all paint as scroll.",
-  },
-  UnsupportedHint {
-    name: "anchor-name",
-    nearest: "position: absolute",
-    note: "CSS anchor positioning is not supported.",
-  },
-  UnsupportedHint {
-    name: "position-anchor",
-    nearest: "position: absolute",
-    note: "CSS anchor positioning is not supported.",
-  },
-];
-
 const UNSUPPORTED_FUNCTIONS: &[UnsupportedHint] = &[
   UnsupportedHint {
     name: "env()",
@@ -726,7 +603,7 @@ pub fn catalog() -> CssCatalog {
 /// Suggests a concise hint for an unsupported CSS property (used by CLI warnings).
 pub fn suggest_for_unsupported(name: &str) -> Option<String> {
   let normalized = normalize_query(name);
-  if let Some(hint) = UNSUPPORTED_PROPERTIES
+  if let Some(hint) = UNSUPPORTED_HINTS
     .iter()
     .find(|item| item.name == normalized)
   {
@@ -908,7 +785,7 @@ pub fn lookup(cat: &CssCatalog, raw_query: &str) -> CssQueryResult {
     };
   }
 
-  if let Some(hint) = UNSUPPORTED_PROPERTIES.iter().find(|h| h.name == normalized) {
+  if let Some(hint) = UNSUPPORTED_HINTS.iter().find(|h| h.name == normalized) {
     return CssQueryResult::Unsupported {
       query: trimmed.to_owned(),
       inert: is_inert_property(&normalized),
@@ -1805,10 +1682,10 @@ mod tests {
       })
       .collect();
 
-    for entry in UNSUPPORTED_PROPERTIES {
+    for entry in UNSUPPORTED_HINTS {
       assert!(
         !known.contains(entry.name),
-        "UNSUPPORTED_PROPERTIES entry `{}` is now in PropertyId::NAMED; remove or update the catalog",
+        "UNSUPPORTED_HINTS entry `{}` is now in PropertyId::NAMED; remove or update the catalog",
         entry.name
       );
 
@@ -1826,18 +1703,13 @@ mod tests {
         "perspective" => "500px",
         "transform-style" => "preserve-3d",
         "backface-visibility" => "hidden",
-        "transition" => "opacity 200ms ease",
-        "transition-property" => "opacity",
-        "transition-duration" => "200ms",
-        "transition-timing-function" => "ease-in-out",
-        "transition-delay" => "50ms",
         "shape-outside" => "circle(50%)",
         "box-reflect" => "below 4px",
         "background-attachment" => "fixed",
         "anchor-name" => "--trigger",
         "position-anchor" => "--trigger",
         other => {
-          panic!("add a realistic CSS sample value for UNSUPPORTED_PROPERTIES entry `{other}`")
+          panic!("add a realistic CSS sample value for UNSUPPORTED_HINTS entry `{other}`")
         }
       };
 
@@ -1847,7 +1719,7 @@ mod tests {
 
       assert!(
         block.declarations.is_empty(),
-        "UNSUPPORTED_PROPERTIES entry `{}` was accepted by the parser for `{decl}`",
+        "UNSUPPORTED_HINTS entry `{}` was accepted by the parser for `{decl}`",
         entry.name
       );
       if is_inert_property(entry.name) {

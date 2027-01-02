@@ -38,7 +38,6 @@ impl_css_enum! {
     /// A baseline shift in `<length-percentage>` form.
     Length(Length) => &["<length>"],
   }
-  discrete
 }
 
 /// `vertical-align` with its length resolved, as the line box aligns a box by it.

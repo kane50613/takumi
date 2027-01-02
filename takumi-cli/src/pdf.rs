@@ -983,18 +983,33 @@ mod tests {
 
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let base = Url::from_file_path(root.join("index.html")).unwrap();
-    let sandbox = Sandbox::new([root.to_path_buf()]).unwrap();
+    let sandbox = Sandbox::new_local([root.to_path_buf()], false).unwrap();
     let mut loader = StyleSheetLoader::new(&sandbox);
     let html = r#"<!doctype html><html><body style="margin:0"><h1>Report</h1><p>Printed once.</p></body></html>"#;
     let (document, _) = Document::load(html, base, None, [None, None], &[], &mut loader).unwrap();
     let mut fonts = Fonts::default();
     let mut images = ImageCache::default();
     let mut warnings = Vec::new();
+    let mut style_trees = 0usize;
 
     let print = document
-      .load_print_resources(&mut fonts, &mut images, &sandbox, &mut warnings)
+      .load_tree_resources(
+        &mut fonts,
+        &mut images,
+        &sandbox,
+        &mut warnings,
+        |watched, image_snapshot| {
+          style_trees += 1;
+          let mut options = document.render_options(Viewport::default(), watched, image_snapshot);
+          options.lang = document.lang;
+          let tree_warnings = options.warnings.clone();
+          let cache = options.cache.clone();
+          let (prep, needs) = PrintPrep::discover(options, PageOptions::A4);
+          (prep, needs, tree_warnings, cache)
+        },
+      )
       .unwrap();
-    assert_eq!(print.style_trees, 1);
+    assert_eq!(style_trees, 1);
     let images = images.into_images();
 
     let fixed_date = PdfDate::parse("2026-08-06T00:00:00Z").unwrap();

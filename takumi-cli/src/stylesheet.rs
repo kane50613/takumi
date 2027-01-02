@@ -482,7 +482,7 @@ mod tests {
     )
     .unwrap();
 
-    let sandbox = Sandbox::new([root.clone()]).unwrap();
+    let sandbox = Sandbox::new_local([root.clone()], false).unwrap();
     let base = directory_url(&root).unwrap();
     let css = StyleSheetLoader::new(&sandbox)
       .load(&base.join("css/a.css").unwrap())
@@ -516,7 +516,7 @@ mod tests {
     fs::write(root.join("css/c.css"), "@import 'main.css'; c{}").unwrap();
     fs::write(root.join("css/late.css"), "late{}").unwrap();
 
-    let sandbox = Sandbox::new([root.clone()]).unwrap();
+    let sandbox = Sandbox::new_local([root.clone()], false).unwrap();
     let base = directory_url(&root).unwrap();
     let css = StyleSheetLoader::new(&sandbox)
       .load(&base.join("css/main.css").unwrap())
@@ -542,7 +542,7 @@ mod tests {
     bytes.extend(b"{}");
     fs::write(root.join("css/latin.css"), bytes).unwrap();
 
-    let sandbox = Sandbox::new([root.clone()]).unwrap();
+    let sandbox = Sandbox::new_local([root.clone()], false).unwrap();
     let base = directory_url(&root).unwrap();
     let css = StyleSheetLoader::new(&sandbox)
       .load(&base.join("css/latin.css").unwrap())
@@ -566,7 +566,7 @@ mod tests {
     )
     .unwrap();
 
-    let sandbox = Sandbox::new([root.clone()]).unwrap();
+    let sandbox = Sandbox::new_local([root.clone()], false).unwrap();
     let base = directory_url(&root).unwrap();
     let css = StyleSheetLoader::new(&sandbox)
       .load(&base.join("css/parent.css").unwrap())
@@ -578,7 +578,7 @@ mod tests {
 
   #[test]
   fn a_tailwind_entry_point_is_left_for_takumi_without_a_grant() {
-    let sandbox = Sandbox::new([]).unwrap();
+    let sandbox = Sandbox::new_local([], false).unwrap();
     let base = Url::parse("file:///nowhere/").unwrap();
     let css = StyleSheetLoader::new(&sandbox)
       .rewrite(
@@ -597,7 +597,7 @@ mod tests {
 
     fs::write(root.join("css/b.css"), "b{}").unwrap();
 
-    let sandbox = Sandbox::new([root.clone()]).unwrap();
+    let sandbox = Sandbox::new_local([root.clone()], false).unwrap();
     let base = directory_url(&root).unwrap().join("css/").unwrap();
     let css = StyleSheetLoader::new(&sandbox)
       .rewrite(
@@ -615,7 +615,7 @@ mod tests {
   #[test]
   fn an_import_with_a_block_ends_at_the_block() {
     let root = temp_dir("import-block");
-    let sandbox = Sandbox::new([root.clone()]).unwrap();
+    let sandbox = Sandbox::new_local([root.clone()], false).unwrap();
     let base = directory_url(&root).unwrap().join("css/").unwrap();
     let css = StyleSheetLoader::new(&sandbox)
       .rewrite(
@@ -633,7 +633,7 @@ mod tests {
 
     fs::write(root.join("css/a.css"), "@import \"a.css#again\"; a{}").unwrap();
 
-    let sandbox = Sandbox::new([root.clone()]).unwrap();
+    let sandbox = Sandbox::new_local([root.clone()], false).unwrap();
     let base = directory_url(&root).unwrap();
     let css = StyleSheetLoader::new(&sandbox)
       .load(&base.join("css/a.css").unwrap())
@@ -655,7 +655,7 @@ mod tests {
       .unwrap();
     }
 
-    let sandbox = Sandbox::new([root.clone()]).unwrap();
+    let sandbox = Sandbox::new_local([root.clone()], false).unwrap();
     let base = directory_url(&root).unwrap();
     let mut loader = StyleSheetLoader::new(&sandbox);
 
@@ -673,7 +673,7 @@ mod tests {
   #[test]
   fn an_import_outside_the_roots_warns_and_is_skipped() {
     let root = temp_dir("denied");
-    let sandbox = Sandbox::new([root.join("css")]).unwrap();
+    let sandbox = Sandbox::new_local([root.join("css")], false).unwrap();
     let base = directory_url(&root.join("css")).unwrap();
 
     fs::write(root.join("secret.css"), "s{}").unwrap();

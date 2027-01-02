@@ -662,7 +662,7 @@ pub(crate) trait ComputedValue: Sized + Clone {
   }
 
   fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
-    discrete(from, to, at.progress)
+    at.discrete(from, to)
   }
 
   /// The value `progress` of the way from `from` to `to`.
@@ -847,7 +847,13 @@ macro_rules! impl_computed_fields {
 
 pub(crate) use impl_computed_fields;
 
-impl ComputedValue for i32 {}
+impl ComputedValue for i32 {
+  const IS_DISCRETE: bool = false;
+
+  fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
+    crate::style::lerp(*from as f32, *to as f32, at.progress).round() as Self
+  }
+}
 
 macro_rules! impl_list_computed {
   ($($list:ty),+) => {$(

@@ -3,8 +3,8 @@ use std::{fmt, sync::Arc};
 use cssparser::{Parser, Token};
 
 use crate::style::{
-  ComputedValue, FromCss, Holds, ParseResult, ToCss, ValueParser, parse_comma_separated,
-  unexpected_token,
+  ComputedValue, FromCss, Holds, InterpolationContext, ParseResult, ToCss, ValueParser, lerp,
+  parse_comma_separated, unexpected_token,
 };
 
 /// A 4-byte OpenType tag (for example `wght`, `liga`).
@@ -74,19 +74,55 @@ impl FontFeature {
   }
 }
 
-impl<T> ComputedValue for Arc<[FontSetting<T>]> {
+impl<T: SettingValue> ComputedValue for Arc<[FontSetting<T>]> {
+  const IS_DISCRETE: bool = T::IS_DISCRETE;
+
   fn list_bytes(&self, held: &mut Holds) -> usize {
     held.owned(self, |_, _| 0)
   }
+
+  fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
+    T::interpolate_settings(from, to, at)
+  }
 }
 
-trait SettingValue: Sized {
+pub(crate) trait SettingValue: Sized + Copy {
+  const IS_DISCRETE: bool = true;
+
   fn parse<'i>(input: &mut Parser<'i>) -> ParseResult<'i, Self>;
+
+  fn interpolate_settings(
+    from: &Arc<[FontSetting<Self>]>,
+    to: &Arc<[FontSetting<Self>]>,
+    at: &InterpolationContext<'_>,
+  ) -> Arc<[FontSetting<Self>]> {
+    at.discrete(from, to)
+  }
 }
 
 impl SettingValue for f32 {
+  const IS_DISCRETE: bool = false;
+
   fn parse<'i>(input: &mut Parser<'i>) -> ParseResult<'i, Self> {
     Ok(input.expect_number()?)
+  }
+
+  fn interpolate_settings(
+    from: &Arc<[FontSetting<Self>]>,
+    to: &Arc<[FontSetting<Self>]>,
+    at: &InterpolationContext<'_>,
+  ) -> Arc<[FontSetting<Self>]> {
+    if from.len() != to.len() || !to.iter().all(|b| from.iter().any(|a| a.tag == b.tag)) {
+      return at.discrete(from, to);
+    }
+    let mut out = Vec::with_capacity(from.len());
+    for a in from.iter() {
+      let Some(b) = to.iter().find(|b| b.tag == a.tag) else {
+        return at.discrete(from, to);
+      };
+      out.push(FontSetting::new(a.tag, lerp(a.value, b.value, at.progress)));
+    }
+    out.into()
   }
 }
 

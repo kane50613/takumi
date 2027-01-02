@@ -1,7 +1,8 @@
 #!/bin/sh
 # Appends the raw, gzip, and brotli sizes of a wasm module or native binary to the job summary, with the change from
 # the same artifact of the PR base branch's latest build.
-# Fails when the raw size grows by more than MAX_DELTA_BYTES, unless the PR has the size-justified label,
+# Fails when the raw size grows by more than MAX_DELTA_BYTES, or the gzipped size by more than MAX_DELTA_GZIP_BYTES,
+# unless the PR has the size-justified label,
 # and when it grows a gzipped file past the one in the latest npm release of PUBLISHED_PACKAGE.
 # Fails as well when the raw size passes CEILING_BYTES.
 # BROTLI_QUALITY lowers the effort for a file that takes a minute at 11.
@@ -75,6 +76,8 @@ fi
 problem=""
 if [ -n "$base_raw" ] && [ -n "${MAX_DELTA_BYTES:-}" ] && [ $((raw - base_raw)) -gt "$MAX_DELTA_BYTES" ]; then
   problem="$label grew by $((raw - base_raw)) bytes, over the $MAX_DELTA_BYTES limit."
+elif [ -n "$base_gz" ] && [ -n "${MAX_DELTA_GZIP_BYTES:-}" ] && [ $((gz - base_gz)) -gt "$MAX_DELTA_GZIP_BYTES" ]; then
+  problem="$label grew by $((gz - base_gz)) gzipped bytes, over the $MAX_DELTA_GZIP_BYTES limit."
 elif [ -n "$published_gz" ] && [ "$gz" -gt "$published_gz" ]; then
   problem="$label is $((gz - published_gz)) gzipped bytes larger than the latest release."
 fi

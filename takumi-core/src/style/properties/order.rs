@@ -1,12 +1,10 @@
-use crate::style::{
-  ComputedValue, FromCss, ParseResult, ValueParser, impl_computed_fields, parse_integer_value,
-};
+use crate::style::{FromCss, ParseResult, ValueParser, impl_computed_fields, parse_integer_value};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 /// Represents the CSS `order` value used for flex/grid item ordering.
 pub struct Order(pub i32);
 
-impl ComputedValue for Order {}
+impl_computed_fields!(newtype Order);
 impl<'i> FromCss<'i> for Order {
   fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     Ok(Self(parse_integer_value(input)?))
