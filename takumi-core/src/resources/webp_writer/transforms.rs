@@ -247,8 +247,8 @@ pub(super) fn difference(pixel: Pixel, other: Pixel) -> Pixel {
 }
 
 /// Whether residuals of red and blue are smaller as differences from green, by a sample.
-#[cfg_attr(target_arch = "wasm32", inline(never))]
-#[optimize(speed)]
+#[cfg_attr(target_arch = "wasm32", optimize(size), inline(never))]
+#[cfg_attr(not(target_arch = "wasm32"), optimize(speed))]
 pub(super) fn green_explains(residuals: &[Pixel]) -> (bool, u16) {
   const SAMPLE: usize = 1 << 16;
   let (mut plain, mut less_green) = (0_u32, 0_u32);
@@ -285,6 +285,7 @@ pub(super) fn less_green([red, green, blue, alpha]: Pixel) -> Pixel {
 }
 
 /// About the bits of a residual byte near 0 (`ceil(log2(|r as i8| + 1))`).
+#[cfg(not(target_arch = "wasm32"))]
 const LEVEL_BITS: [u8; 256] = {
   let mut table = [0_u8; 256];
   let mut i = 1_usize;
@@ -300,7 +301,14 @@ const LEVEL_BITS: [u8; 256] = {
 /// About the bits of a level that is most often near 0.
 #[inline(always)]
 pub(super) fn size_of_level(level: u8) -> u32 {
-  u32::from(LEVEL_BITS[usize::from(level)])
+  #[cfg(target_arch = "wasm32")]
+  {
+    32 - u32::from((level as i8).unsigned_abs()).leading_zeros()
+  }
+  #[cfg(not(target_arch = "wasm32"))]
+  {
+    u32::from(LEVEL_BITS[usize::from(level)])
+  }
 }
 
 /// The share of one channel that a factor finds in another.
@@ -724,16 +732,16 @@ pub(super) fn block_modes(pixels: &[Pixel], width: usize, fast: bool) -> Vec<Pix
                 let ti = t[i];
                 let ri = r[i];
                 let ci = c[i];
-                s1 += u32::from(LEVEL_BITS[usize::from(hi.wrapping_sub(li))]);
-                s2 += u32::from(LEVEL_BITS[usize::from(hi.wrapping_sub(ti))]);
-                s3 += u32::from(LEVEL_BITS[usize::from(hi.wrapping_sub(ri))]);
-                s4 += u32::from(LEVEL_BITS[usize::from(hi.wrapping_sub(ci))]);
+                s1 += size_of_level(hi.wrapping_sub(li));
+                s2 += size_of_level(hi.wrapping_sub(ti));
+                s3 += size_of_level(hi.wrapping_sub(ri));
+                s4 += size_of_level(hi.wrapping_sub(ci));
                 let avg = average(li, ti);
-                s7 += u32::from(LEVEL_BITS[usize::from(hi.wrapping_sub(avg))]);
-                s12 += u32::from(LEVEL_BITS[usize::from(hi.wrapping_sub(gradient(li, ti, ci)))]);
+                s7 += size_of_level(hi.wrapping_sub(avg));
+                s12 += size_of_level(hi.wrapping_sub(gradient(li, ti, ci)));
                 let mid = i16::from(avg);
                 let half = (mid + (mid - i16::from(ci)) / 2).clamp(0, 255) as u8;
-                s13 += u32::from(LEVEL_BITS[usize::from(hi.wrapping_sub(half))]);
+                s13 += size_of_level(hi.wrapping_sub(half));
                 delta += i32::from(ti.abs_diff(ci)) - i32::from(li.abs_diff(ci));
               }
 
@@ -791,7 +799,7 @@ pub(super) fn block_modes(pixels: &[Pixel], width: usize, fast: bool) -> Vec<Pix
                 let ti = t[i];
                 let ri = r[i];
                 let ci = c[i];
-                let b = |pred: u8| u32::from(LEVEL_BITS[usize::from(hi.wrapping_sub(pred))]);
+                let b = |pred: u8| size_of_level(hi.wrapping_sub(pred));
                 s1 += b(li);
                 s2 += b(ti);
                 s3 += b(ri);

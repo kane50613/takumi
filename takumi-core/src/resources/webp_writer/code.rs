@@ -1,6 +1,6 @@
 //! Bits, and the prefix codes of the symbols among them.
 
-use std::{cmp::Ordering, collections::BinaryHeap};
+use std::cmp::Ordering;
 
 use super::{
   Pixel,
@@ -22,7 +22,7 @@ pub(super) struct Code {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct Node {
   pub(super) count: u32,
-  pub(super) index: usize,
+  pub(super) index: u16,
 }
 
 impl Ord for Node {
@@ -41,39 +41,75 @@ impl PartialOrd for Node {
   }
 }
 
+#[cfg_attr(target_arch = "wasm32", optimize(size))]
+fn sift_down(nodes: &mut [Node], mut i: usize) {
+  let len = nodes.len();
+  loop {
+    let left = 2 * i + 1;
+    if left >= len {
+      break;
+    }
+    let right = left + 1;
+    let best = if right < len && nodes[right] > nodes[left] {
+      right
+    } else {
+      left
+    };
+    if nodes[i] >= nodes[best] {
+      break;
+    }
+    nodes.swap(i, best);
+    i = best;
+  }
+}
+
 impl Code {
   /// A code for symbols that come as often as `counts` says, none longer than `limit`. A symbol
   /// alone takes no bits.
+  #[cfg_attr(target_arch = "wasm32", optimize(size), inline(never))]
   pub(super) fn new(counts: &[u32], limit: usize) -> Self {
     let mut code = Self {
       lengths: [0; SYMBOLS],
       codes: [0; SYMBOLS],
     };
-    let mut nodes: BinaryHeap<Node> = counts
-      .iter()
-      .enumerate()
-      .filter(|&(_, &count)| count > 0)
-      .map(|(index, &count)| Node { count, index })
-      .collect();
-    let mut branches = Vec::new();
-
-    while nodes.len() > 1 {
-      if let (Some(first), Some(mut second)) = (nodes.pop(), nodes.peek_mut()) {
-        branches.push([first.index, second.index]);
-        *second = Node {
-          count: first.count + second.count,
-          index: counts.len() + branches.len() - 1,
+    let mut nodes = [Node { count: 0, index: 0 }; SYMBOLS];
+    let mut n_nodes = 0_usize;
+    for (index, &count) in counts.iter().enumerate() {
+      if count > 0 {
+        nodes[n_nodes] = Node {
+          count,
+          index: index as u16,
         };
+        n_nodes += 1;
       }
+    }
+    for i in (0..n_nodes / 2).rev() {
+      sift_down(&mut nodes[..n_nodes], i);
+    }
+
+    let mut branches = [[0_u16; 2]; SYMBOLS];
+    let mut n_branches = 0_usize;
+    while n_nodes > 1 {
+      let first = nodes[0];
+      n_nodes -= 1;
+      nodes[0] = nodes[n_nodes];
+      sift_down(&mut nodes[..n_nodes], 0);
+      let second = nodes[0];
+      branches[n_branches] = [first.index, second.index];
+      nodes[0] = Node {
+        count: first.count + second.count,
+        index: (counts.len() + n_branches) as u16,
+      };
+      n_branches += 1;
+      sift_down(&mut nodes[..n_nodes], 0);
     }
 
     // A branch comes after those it holds, so its depth is known before theirs.
-    let mut depths = vec![0_u8; branches.len()];
-
-    for (index, branch) in branches.iter().enumerate().rev() {
+    let mut depths = [0_u8; SYMBOLS];
+    for index in (0..n_branches).rev() {
       let depth = depths[index] + 1;
-
-      for &node in branch {
+      for node in branches[index] {
+        let node = usize::from(node);
         match node.checked_sub(counts.len()) {
           Some(branch) => depths[branch] = depth,
           None => code.lengths[node] = depth,
@@ -81,16 +117,14 @@ impl Code {
       }
     }
 
-    if code
-      .lengths
+    if code.lengths[..counts.len()]
       .iter()
       .any(|&length| usize::from(length) > limit)
     {
-      code.shorten(&branches, counts.len(), limit);
+      code.shorten(&branches[..n_branches], counts.len(), limit);
     }
 
     let mut with_length = [0_u16; MAX_CODE_LENGTH + 1];
-
     for &length in &code.lengths[..counts.len()] {
       with_length[usize::from(length)] += 1;
     }
@@ -98,16 +132,14 @@ impl Code {
 
     // The next code of each length, which come in the order of their symbols.
     let mut next = [0_u16; MAX_CODE_LENGTH + 1];
-
     for length in 1..next.len() {
       next[length] = (next[length - 1] + with_length[length - 1]) << 1;
     }
     for (&length, symbol) in code.lengths[..counts.len()].iter().zip(&mut code.codes) {
       if length > 0 {
-        let next = &mut next[usize::from(length)];
-
-        *symbol = next.reverse_bits() >> (16 - length);
-        *next = next.wrapping_add(1);
+        let slot = &mut next[usize::from(length)];
+        *symbol = slot.reverse_bits() >> (16 - length);
+        *slot = slot.wrapping_add(1);
       }
     }
 
@@ -116,7 +148,7 @@ impl Code {
 
   /// Limits the lengths, longest for the rarest symbols.
   #[cfg_attr(target_arch = "wasm32", optimize(size), inline(never))]
-  pub(super) fn shorten(&mut self, branches: &[[usize; 2]], symbols: usize, limit: usize) {
+  pub(super) fn shorten(&mut self, branches: &[[u16; 2]], symbols: usize, limit: usize) {
     let mut with_length = [0_u32; MAX_CODE_LENGTH + 1];
 
     for &length in &self.lengths[..symbols] {
@@ -143,6 +175,7 @@ impl Code {
 
     // Each pair records the two least frequent nodes removed from the heap.
     for &symbol in branches.as_flattened() {
+      let symbol = usize::from(symbol);
       if symbol >= symbols {
         continue;
       }
@@ -157,58 +190,62 @@ impl Code {
 }
 
 /// Counts with small steps between them made level, so that the lengths of their codes run on.
-pub(super) fn evened(counts: &[u32]) -> Vec<u32> {
+#[cfg_attr(target_arch = "wasm32", optimize(size), inline(never))]
+pub(super) fn evened(counts: &[u32], out: &mut [u32; SYMBOLS]) {
   /// Runs this long are cheap as they are.
   const ZEROS: usize = 5;
   const EQUALS: usize = 7;
   /// The greatest step from the average that is made level.
   const STEP: u32 = 4;
 
-  let mut counts = counts.to_vec();
-  let mut kept = vec![false; counts.len()];
+  let len = counts.len();
+  out[..len].copy_from_slice(counts);
+  let mut kept = [false; SYMBOLS];
   let mut start = 0;
 
-  for run in counts.chunk_by(|a, b| a == b) {
-    let end = start + run.len();
-
-    kept[start..end].fill(run.len() >= if run[0] == 0 { ZEROS } else { EQUALS });
+  while start < len {
+    let mut end = start + 1;
+    while end < len && out[end] == out[start] {
+      end += 1;
+    }
+    if end - start >= if out[start] == 0 { ZEROS } else { EQUALS } {
+      kept[start..end].fill(true);
+    }
     start = end;
   }
 
   let mut start = 0;
-
-  while start < counts.len() {
+  while start < len {
     if kept[start] {
       start += 1;
       continue;
     }
 
-    let ahead = &counts[start..counts.len().min(start + 4)];
-    let mut average = (ahead.iter().sum::<u32>() + 2) / 4;
+    let mut ahead_sum = 0_u32;
+    for &v in &out[start..len.min(start + 4)] {
+      ahead_sum += v;
+    }
+    let mut average = (ahead_sum + 2) / 4;
     let mut end = start;
-    let mut sum = 0;
+    let mut sum = 0_u32;
 
-    while end < counts.len() && !kept[end] && counts[end].abs_diff(average) < STEP {
-      sum += counts[end];
+    while end < len && !kept[end] && out[end].abs_diff(average) < STEP {
+      sum += out[end];
       end += 1;
 
       if end - start >= 4 {
         let length = (end - start) as u32;
-
         average = (sum + length / 2) / length;
       }
     }
 
     let length = end - start;
-
     if length >= 4 || (length == 3 && sum == 0) {
       // Round up so an occupied run stays occupied.
-      counts[start..end].fill(sum.div_ceil(length as u32));
+      out[start..end].fill(sum.div_ceil(length as u32));
     }
     start = end.max(start + 1);
   }
-
-  counts
 }
 
 /// Bits written after the bytes of `output`, lowest first.
@@ -230,7 +267,8 @@ impl Bits {
   }
 
   /// Writes the low `count` bits of `bits`, whose others are 0, at most 32.
-  #[inline]
+  #[cfg_attr(not(target_arch = "wasm32"), inline)]
+  #[cfg_attr(target_arch = "wasm32", optimize(size), inline(never))]
   pub(super) fn write(&mut self, bits: u32, count: u32) {
     self.pending |= u64::from(bits) << self.count;
 
@@ -270,6 +308,7 @@ impl Bits {
   }
 
   /// Writes a code of one symbol below 256.
+  #[cfg_attr(target_arch = "wasm32", optimize(size))]
   pub(super) fn write_lone_symbol(&mut self, symbol: usize) {
     self.write(1, 2);
 
@@ -286,6 +325,7 @@ impl Bits {
   }
 
   /// Writes one symbol of an already declared code.
+  #[cfg_attr(target_arch = "wasm32", optimize(size))]
   pub(super) fn symbol(&mut self, code: &Code, symbol: usize) {
     self.write(
       u32::from(code.codes[symbol]),
@@ -297,62 +337,66 @@ impl Bits {
   #[cfg_attr(target_arch = "wasm32", optimize(size), inline(never))]
   pub(super) fn write_code(&mut self, counts: &[u32], skip_even: bool) -> Code {
     let code = Code::new(counts, MAX_CODE_LENGTH);
-    let mut symbols = counts
-      .iter()
-      .enumerate()
-      .filter(|&(_, &length)| length > 0)
-      .map(|(index, _)| index);
-    let first = symbols.next().unwrap_or(0);
-    let second = symbols.next();
+    let (mut n_used, mut first, mut second) = (0_usize, 0_usize, 0_usize);
+    for (index, &count) in counts.iter().enumerate() {
+      if count > 0 {
+        if n_used == 0 {
+          first = index;
+        } else if n_used == 1 {
+          second = index;
+        }
+        n_used += 1;
+        if n_used == 3 {
+          break;
+        }
+      }
+    }
 
-    if first < 256 && second.is_none() {
+    if n_used <= 1 && first < 256 {
       self.write_lone_symbol(first);
       return code;
     }
-
-    if let Some(other) = second
-      && other < 256
-      && symbols.next().is_none()
-    {
+    if n_used == 2 && second < 256 {
       self.write(3, 2);
       self.write((first > 1) as u32, 1);
       self.write(first as u32, if first > 1 { 8 } else { 1 });
-      self.write(other as u32, 8);
+      self.write(second as u32, 8);
       return code;
     }
-
-    if second.is_none() {
+    if n_used <= 1 {
       let mut lengths = code.lengths;
-
       lengths[first] = 1;
       self.write_lengths(&lengths[..counts.len()]);
       return code;
     }
-
     if skip_even {
       self.write_lengths(&code.lengths[..counts.len()]);
       return code;
     }
 
-    let even = Code::new(&evened(counts), MAX_CODE_LENGTH);
-    let [plain, even] = [code, even].map(|code| {
+    #[cfg_attr(target_arch = "wasm32", optimize(size))]
+    fn measure(counts: &[u32], candidate: &Code) -> (usize, Bits) {
       let mut header = Bits::new(Vec::new());
+      header.write_lengths(&candidate.lengths[..counts.len()]);
+      let mut size = header.len();
+      for (&count, &length) in counts.iter().zip(&candidate.lengths) {
+        size += count as usize * usize::from(length);
+      }
+      (size, header)
+    }
 
-      header.write_lengths(&code.lengths[..counts.len()]);
-
-      let size = counts
-        .iter()
-        .zip(&code.lengths)
-        .map(|(&count, &length)| count as usize * usize::from(length))
-        .sum::<usize>()
-        + header.len();
-
-      (size, header, code)
-    });
-    let (_, header, code) = if even.0 < plain.0 { even } else { plain };
-
-    self.append(&header);
-    code
+    let (plain_size, plain_header) = measure(counts, &code);
+    let mut leveled = [0_u32; SYMBOLS];
+    evened(counts, &mut leveled);
+    let even = Code::new(&leveled[..counts.len()], MAX_CODE_LENGTH);
+    let (even_size, even_header) = measure(counts, &even);
+    if even_size < plain_size {
+      self.append(&even_header);
+      even
+    } else {
+      self.append(&plain_header);
+      code
+    }
   }
 
   /// How many bits there are.
@@ -360,13 +404,9 @@ impl Bits {
     self.output.len() * 8 + self.count as usize
   }
 
+  #[cfg_attr(target_arch = "wasm32", optimize(size))]
   pub(super) fn append(&mut self, other: &Self) {
-    let (words, rest) = other.output.as_chunks::<4>();
-
-    for &word in words {
-      self.write(u32::from_le_bytes(word), 32);
-    }
-    for &byte in rest {
+    for &byte in &other.output {
       self.write(u32::from(byte), 8);
     }
     self.write(other.pending as u32, other.count.min(32));
@@ -376,11 +416,17 @@ impl Bits {
   /// Writes the lengths of a code's symbols, itself coded, with runs as one symbol.
   #[cfg_attr(target_arch = "wasm32", optimize(size), inline(never))]
   pub(super) fn write_lengths(&mut self, lengths: &[u8]) {
-    let mut sequence = Vec::new();
+    let mut sequence: Vec<(u8, u8, u8)> = Vec::new();
+    let mut i = 0;
 
-    for run in lengths.chunk_by(|a, b| a == b) {
-      let length = usize::from(run[0]);
-      let mut left = run.len();
+    while i < lengths.len() {
+      let length = lengths[i];
+      let mut end = i + 1;
+      while end < lengths.len() && lengths[end] == length {
+        end += 1;
+      }
+      let mut left = end - i;
+      i = end;
 
       if length != 0 {
         sequence.push((length, 0, 0));
@@ -394,54 +440,57 @@ impl Bits {
           _ => (length, 0, 1, 1),
         };
         let taken = left.min(most);
-
-        sequence.push((symbol, bits, taken - first));
+        sequence.push((symbol, bits, (taken - first) as u8));
         left -= taken;
       }
     }
 
     // A count of the lengths costs about as much as two runs of zeros at the end.
-    let is_zero = |&(symbol, ..): &(usize, u32, usize)| matches!(symbol, 0 | 17 | 18);
-    let kept = sequence.len() - sequence.iter().rev().take_while(|run| is_zero(run)).count();
-    let limit = (kept >= 2 && sequence[kept..].iter().map(|run| run.1 + 2).sum::<u32>() > 11)
-      .then(|| sequence.truncate(kept));
-    let mut frequencies = [0; 19];
+    let mut kept = sequence.len();
+    let mut tail_bits = 0_u32;
+    while kept > 0 && matches!(sequence[kept - 1].0, 0 | 17 | 18) {
+      kept -= 1;
+      tail_bits += u32::from(sequence[kept].1) + 2;
+    }
+    let limited = kept >= 2 && tail_bits > 11;
+    if limited {
+      sequence.truncate(kept);
+    }
 
+    let mut frequencies = [0_u32; 19];
     for &(symbol, ..) in &sequence {
-      frequencies[symbol] += 1;
+      frequencies[usize::from(symbol)] += 1;
     }
 
     let length_code = Code::new(&frequencies, MAX_LENGTH_CODE_LENGTH);
-    let size = LENGTH_ORDER
-      .iter()
-      .rposition(|&length| frequencies[length as usize] > 0)
-      .unwrap_or_default()
-      .max(3)
-      + 1;
+    let mut size = 4;
+    for (pos, &symbol) in LENGTH_ORDER.iter().enumerate() {
+      if frequencies[usize::from(symbol)] > 0 && pos + 1 > size {
+        size = pos + 1;
+      }
+    }
     self.write(0, 1);
     self.write(size as u32 - 4, 4);
 
     for &symbol in &LENGTH_ORDER[..size] {
-      let index = symbol as usize;
+      let index = usize::from(symbol);
       self.write(
-        length_code.lengths[index].max((frequencies[index] > 0) as u8) as u32,
+        u32::from(length_code.lengths[index].max(u8::from(frequencies[index] > 0))),
         3,
       );
     }
 
-    self.write(u32::from(limit.is_some()), 1);
-
-    if limit.is_some() {
+    self.write(u32::from(limited), 1);
+    if limited {
       let count = kept as u32 - 2;
       let pairs = count.max(1).ilog2() / 2;
-
       self.write(pairs, 3);
       self.write(count, 2 + 2 * pairs);
     }
 
     for (symbol, bits, value) in sequence {
-      self.symbol(&length_code, symbol);
-      self.write(value as u32, bits);
+      self.symbol(&length_code, usize::from(symbol));
+      self.write(u32::from(value), u32::from(bits));
     }
   }
 }
