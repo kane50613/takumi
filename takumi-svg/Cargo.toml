@@ -9,7 +9,7 @@ readme = "README.md"
 rust-version = "1.101"
 
 [features]
-pages = []
+pages = ["takumi-core/fragmentation"]
 
 [dependencies]
 rustc-hash.workspace = true
