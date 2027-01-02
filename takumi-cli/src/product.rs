@@ -227,7 +227,6 @@ impl Files {
     let Some((loaded, media)) = self.load_for(make_media, deny_warnings)? else {
       return Ok(());
     };
-
     let rendered = render(loaded, &media)?;
     log::info!(target: "takumi::render", "rendered {} bytes", rendered.bytes.len());
     Logger::deny_warnings(deny_warnings)?;
@@ -245,7 +244,7 @@ impl Files {
   }
 
   /// Loads resources like [`Files::run`] and hands the output target directly to a streaming
-  /// encoder (animated images or `ffmpeg` video).
+  /// encoder (animated images, `ffmpeg` video, or paged images).
   pub(crate) fn run_streaming(
     &self,
     make_media: impl FnOnce(&Input) -> Media,
