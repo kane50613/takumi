@@ -31,6 +31,8 @@ import { binding, type PdfBinding } from "./binding";
 import {
   measureOptionHints,
   measureOptionNames,
+  metadataOptionHints,
+  metadataOptionNames,
   pdfOptionHints,
   prepareOptionNames,
   renderOptionNames,
@@ -495,6 +497,14 @@ export class PdfRenderer extends WasmRenderer<RegisteredFamily, PdfBinding> {
     options: WithPromisedFonts<RenderOptions> = {},
   ): Promise<Uint8Array<ArrayBuffer>> {
     warnUnknownOptions("render", options, renderOptionNames, pdfOptionHints);
+    if (options.metadata && typeof options.metadata === "object") {
+      warnUnknownOptions(
+        "metadata",
+        { ...options.metadata, onWarning: options.onWarning },
+        metadataOptionNames,
+        metadataOptionHints,
+      );
+    }
 
     const { onLayout, ...rest } = options;
     const prepared = node instanceof Prepared ? node : await this.read(node, rest, readSource);

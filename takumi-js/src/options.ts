@@ -25,3 +25,12 @@ export const imageResponseOptionNames: OptionNames<ImageResponseOptions> =
     status: true,
     statusText: true,
   });
+
+export const renderOptionHints: Record<string, string> = {
+  time: "Use `timeMs` for the animation timestamp in milliseconds.",
+  emojiType: "Use `emoji` to choose the emoji set.",
+};
+
+export const animationOptionHints: Record<string, string> = {
+  emojiType: "Use `emoji` to choose the emoji set.",
+};
