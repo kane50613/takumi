@@ -97,9 +97,10 @@ impl NetPolicy {
   /// allowed while other non-public addresses remain blocked. Link-local and cloud metadata
   /// addresses are never allowed, even as the input URL.
   pub(crate) fn for_input_url(url: &Url) -> Self {
-    let Some(host) = normalized_host(url) else {
+    let Some(name) = url.host_str() else {
       return Self::PublicOnly;
     };
+    let host = normalize_host(name);
 
     if let Ok(ip) = host.parse::<IpAddr>() {
       return if is_public_ip(ip) || is_always_blocked_ip(ip) {
@@ -110,7 +111,8 @@ impl NetPolicy {
     }
 
     let port = url.port_or_known_default().unwrap_or(80);
-    let addresses = (host.as_str(), port)
+    // Resolved as written, since the final dot of a name keeps search domains out.
+    let addresses = (name, port)
       .to_socket_addrs()
       .map(|addresses| addresses.map(|address| address.ip()).collect::<Vec<_>>())
       .unwrap_or_default();
