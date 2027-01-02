@@ -5,18 +5,17 @@ use std::error::Error;
 use clap::ValueEnum;
 use takumi::{
   prelude::{Bitmap, ColorScheme, Error as RenderError, OutputFormat, Quality, Viewport},
-  unstable::{
-    raster::{render, uncovered_characters},
-    svg::render as render_svg,
-  },
+  unstable::{raster::render_scene, svg::PageSvg},
   write_image,
 };
-use takumi_core::{paint_tree::paint_tree, resources::image::MAX_RASTER_PIXELS};
+use takumi_core::{
+  layout::omissions, paint_tree::paint_scene, resources::image::MAX_RASTER_PIXELS, scene::Scene,
+};
 
 use crate::{
   animation::{
     AnimationOptions, AnimationOutput, BuiltinAnimationFormat, ffmpeg::VideoFormat,
-    render_animation_output, render_sheet_bitmap, timeline::settled_time_ms,
+    render_animation_output, render_sheet_bitmap, timeline::inspect_boxes,
   },
   input::svg_attr,
   product::{Files, Loaded, Media, Rendered},
@@ -245,11 +244,34 @@ fn encode_raster_bitmap(
   Ok(bytes)
 }
 
+#[cfg(test)]
+thread_local! {
+  static LAYOUTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn map_raster_error(error: RenderError, viewport: Viewport) -> Box<dyn Error> {
+  match error {
+    RenderError::InvalidViewport if viewport.size.height.is_none() => {
+      let device_width = viewport.size.width.unwrap_or(1).max(1);
+      let dpr = viewport.device_pixel_ratio;
+      let width = (device_width as f32 / dpr).round();
+      let max_height = ((MAX_RASTER_PIXELS / u64::from(device_width)) as f32 / dpr).floor();
+
+      format!(
+        "the image would be 0px tall or over 64 megapixels at the content's height, which at {width}px wide and `--dpr {dpr}` allows at most {max_height}px. Pass `--height`."
+      )
+      .into()
+    }
+    error => error.into(),
+  }
+}
+
 fn draw_image(
   Loaded {
     document,
     fonts,
     images,
+    screen,
     ..
   }: Loaded,
   viewport: Viewport,
@@ -258,21 +280,57 @@ fn draw_image(
   at_ms: Option<u64>,
   format: ImageFormat,
 ) -> Result<Rendered, Box<dyn Error>> {
-  let fonts = &fonts;
-  let time_ms = match at_ms {
-    Some(ms) => ms,
-    None => settled_time_ms(&document, viewport, fonts, &images),
+  let (boxes, warnings) = match (screen, at_ms) {
+    (Some(screen), Some(0)) => (screen.tree, screen.warnings),
+    (Some(_), Some(time_ms)) | (None, Some(time_ms)) => {
+      let mut options = document.render_options(viewport, &fonts, images);
+      options.time_ms = time_ms;
+      let warnings = options.warnings.clone();
+      (options.into_render_tree(), warnings)
+    }
+    (Some(screen), None) => {
+      let time_ms = inspect_boxes(&screen.tree).settled_time_ms();
+      if time_ms == 0 {
+        (screen.tree, screen.warnings)
+      } else {
+        let mut options = document.render_options(viewport, &fonts, images);
+        options.time_ms = time_ms;
+        let warnings = options.warnings.clone();
+        (options.into_render_tree(), warnings)
+      }
+    }
+    (None, None) => {
+      let options = document.render_options(viewport, &fonts, images.clone());
+      let warnings = options.warnings.clone();
+      let boxes = options.into_render_tree();
+      let time_ms = inspect_boxes(&boxes).settled_time_ms();
+      if time_ms == 0 {
+        (boxes, warnings)
+      } else {
+        let mut options = document.render_options(viewport, &fonts, images);
+        options.time_ms = time_ms;
+        let warnings = options.warnings.clone();
+        (options.into_render_tree(), warnings)
+      }
+    }
   };
-  let mut uncovered_options = document.render_options(viewport, fonts, images.clone());
-  uncovered_options.time_ms = time_ms;
-  let uncovered =
-    crate::logger::report(uncovered_options, uncovered_characters).unwrap_or_default();
+  omissions::report(&boxes);
+  #[cfg(test)]
+  LAYOUTS.with(|count| count.set(count.get() + 1));
+  let scene = Scene::lay_out(boxes, viewport, true);
+  crate::logger::print(&warnings);
+  let scene = match format {
+    ImageFormat::Svg => scene?,
+    _ => scene.map_err(|error| map_raster_error(error, viewport))?,
+  };
 
-  warn_uncovered_characters(uncovered);
+  warn_uncovered_characters(scene.view().uncovered_characters());
   if format == ImageFormat::Svg {
-    let mut options = document.render_options(viewport, fonts, images);
-    options.time_ms = time_ms;
-    let svg = crate::logger::report(options, render_svg)?;
+    let mut svg = PageSvg::new(scene.size, None);
+    let emitted = svg.paint_scene(scene.view());
+    crate::logger::print(&warnings);
+    emitted?;
+    let svg = svg.finish();
     let detail = svg_dimensions(&svg);
 
     return Ok(Rendered {
@@ -282,31 +340,14 @@ fn draw_image(
   }
   let region = selector
     .map(|selector| -> Result<_, Box<dyn Error>> {
-      let mut options = document.render_options(viewport, fonts, images.clone());
-      options.time_ms = time_ms;
-      let tree = crate::logger::report(options, paint_tree)?;
-
-      Ok((selector, tree.document))
+      let tree = paint_scene(&scene);
+      crate::logger::print(&warnings);
+      Ok((selector, tree?.document))
     })
     .transpose()?;
-  let mut render_options = document.render_options(viewport, fonts, images);
-  render_options.time_ms = time_ms;
-  let bitmap = crate::logger::report(render_options, render).map_err(|error| -> Box<dyn Error> {
-    match error {
-      RenderError::InvalidViewport if viewport.size.height.is_none() => {
-        let device_width = viewport.size.width.unwrap_or(1).max(1);
-        let dpr = viewport.device_pixel_ratio;
-        let width = (device_width as f32 / dpr).round();
-        let max_height = ((MAX_RASTER_PIXELS / u64::from(device_width)) as f32 / dpr).floor();
-
-        format!(
-          "the image would be 0px tall or over 64 megapixels at the content's height, which at {width}px wide and `--dpr {dpr}` allows at most {max_height}px. Pass `--height`."
-        )
-        .into()
-      }
-      error => error.into(),
-    }
-  })?;
+  let bitmap = render_scene(&scene);
+  crate::logger::print(&warnings);
+  let bitmap = bitmap.map_err(|error| map_raster_error(error, viewport))?;
   let bitmap = match region {
     Some((selector, tree)) => selector.crop(&tree, &bitmap)?,
     None => bitmap,
@@ -345,5 +386,116 @@ mod tests {
       (Some(1800), Some(945))
     );
     assert_eq!(viewport.device_pixel_ratio, 1.5);
+  }
+
+  #[test]
+  fn screen_render_uses_one_style_tree_without_missing_assets_and_one_layout() {
+    use std::path::Path;
+
+    use takumi::prelude::Fonts;
+    use url::Url;
+
+    use crate::{
+      document::{Document, ImageCache},
+      product::Loaded,
+      sandbox::Sandbox,
+      stylesheet::StyleSheetLoader,
+    };
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let base = Url::from_file_path(root.join("index.html")).unwrap();
+    let sandbox = Sandbox::new([root.to_path_buf()]).unwrap();
+    let mut loader = StyleSheetLoader::new(&sandbox);
+    let html = r#"<!doctype html><html><body style="margin:0"><div id="card" style="width:120px;height:60px;background:#2563eb">Hello</div></body></html>"#;
+    let (document, bands) =
+      Document::load(html, base, None, [None, None], &[], &mut loader).unwrap();
+    let viewport = Viewport::new((320, Some(160)));
+    let mut fonts = Fonts::default();
+    let mut images = ImageCache::default();
+    let mut warnings = Vec::new();
+
+    let screen = document
+      .load_screen_resources(viewport, &mut fonts, &mut images, &sandbox, &mut warnings)
+      .unwrap();
+    assert_eq!(screen.style_trees, 1);
+
+    LAYOUTS.with(|c| c.set(0));
+    let selector = ElementSelector::parse("#card").unwrap();
+    let rendered = draw_image(
+      Loaded {
+        document,
+        bands,
+        fonts,
+        images: images.into_images(),
+        screen: Some(screen),
+      },
+      viewport,
+      None,
+      Some(&selector),
+      None,
+      ImageFormat::Png,
+    )
+    .unwrap();
+    assert!(rendered.bytes.starts_with(b"\x89PNG"));
+    assert_eq!(LAYOUTS.with(std::cell::Cell::get), 1);
+  }
+
+  #[test]
+  fn screen_render_uses_two_style_trees_when_font_and_image_load_and_one_layout() {
+    use std::path::Path;
+
+    use takumi::prelude::Fonts;
+    use url::Url;
+
+    use crate::{
+      document::{Document, ImageCache},
+      product::Loaded,
+      sandbox::Sandbox,
+      stylesheet::StyleSheetLoader,
+    };
+
+    let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let base = Url::from_file_path(repo_root.join("index.html")).unwrap();
+    let sandbox = Sandbox::new([repo_root.to_path_buf()]).unwrap();
+    let mut loader = StyleSheetLoader::new(&sandbox);
+    let html = r#"<!doctype html><html><head><style>
+      @font-face { font-family: TestGeist; src: url("assets/fonts/geist/Geist[wght].woff2"); }
+      body { margin: 0; font-family: TestGeist, sans-serif; }
+    </style></head><body><p>Loaded</p><img src="assets/images/takumi.svg" width="32" height="32"></body></html>"#;
+    let (document, bands) =
+      Document::load(html, base, None, [None, None], &[], &mut loader).unwrap();
+    let viewport = Viewport::new((320, Some(160)));
+    let mut fonts = Fonts::default();
+    let mut images = ImageCache::default();
+    let mut warnings = Vec::new();
+
+    let screen = document
+      .load_screen_resources(viewport, &mut fonts, &mut images, &sandbox, &mut warnings)
+      .unwrap();
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(screen.style_trees, 2);
+
+    LAYOUTS.with(|c| c.set(0));
+    let rendered = draw_image(
+      Loaded {
+        document,
+        bands,
+        fonts,
+        images: images.into_images(),
+        screen: Some(screen),
+      },
+      viewport,
+      None,
+      None,
+      None,
+      ImageFormat::Svg,
+    )
+    .unwrap();
+    assert!(
+      std::str::from_utf8(&rendered.bytes)
+        .unwrap()
+        .starts_with("<svg")
+    );
+    assert_eq!(LAYOUTS.with(std::cell::Cell::get), 1);
   }
 }
