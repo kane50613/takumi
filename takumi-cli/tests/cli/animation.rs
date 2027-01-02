@@ -839,3 +839,422 @@ fn unresolved_animation_name_is_rejected_and_delayed_zero_duration_forwards_sett
   assert_ne!(b1000, b1001, "1000ms is still Active while 1001ms is After");
   assert_eq!(bdef, b1001, "default still must land in After (opacity: 1)");
 }
+
+const TRANSPARENT_SLIDE_HTML: &str = r#"<!doctype html>
+<html>
+<head>
+<style>
+  * { margin: 0; padding: 0; }
+  html, body { width: 160px; height: 90px; background: transparent; }
+  .pill {
+    width: 60px; height: 32px; margin-top: 24px;
+    border-radius: 8px; background: #22d3ee;
+    animation: slide 500ms linear forwards;
+  }
+  @keyframes slide {
+    from { transform: translateX(0px); }
+    to { transform: translateX(80px); }
+  }
+</style>
+</head>
+<body><div class="pill"></div></body>
+</html>"#;
+
+const LATE_ALPHA_HTML: &str = r#"<!doctype html>
+<html>
+<head>
+<style>
+  * { margin: 0; padding: 0; }
+  html, body { width: 160px; height: 90px; background: transparent; }
+  .cover {
+    width: 160px; height: 90px; background: #0f172a;
+    animation: vanish 500ms linear forwards;
+  }
+  @keyframes vanish {
+    0% { opacity: 1; }
+    40% { opacity: 1; }
+    100% { opacity: 0; }
+  }
+</style>
+</head>
+<body><div class="cover"></div></body>
+</html>"#;
+
+fn find_tool(name: &str) -> Option<std::path::PathBuf> {
+  let exe = if cfg!(windows) {
+    format!("{name}.exe")
+  } else {
+    name.to_owned()
+  };
+  std::env::var_os("PATH").and_then(|paths| {
+    std::env::split_paths(&paths)
+      .map(|dir| dir.join(&exe))
+      .find(|candidate| candidate.is_file())
+  })
+}
+
+#[test]
+fn missing_ffmpeg_reports_clear_install_hint_and_rejects_stdout_video() {
+  let dir = TempDir::new("anim-no-ffmpeg");
+  fs::write(dir.join("slide.html"), SLIDE_HTML).unwrap();
+
+  let output = std::process::Command::new(env!("CARGO_BIN_EXE_takumi"))
+    .current_dir(dir.join("."))
+    .env("PATH", "")
+    .args([
+      "slide.html",
+      "-o",
+      "out.mp4",
+      "--width",
+      "160",
+      "--height",
+      "90",
+    ])
+    .output()
+    .expect("runs takumi");
+  let stderr = String::from_utf8_lossy(&output.stderr);
+  assert_eq!(output.status.code(), Some(1), "{stderr}");
+  assert!(stderr.contains("ffmpeg"), "{stderr}");
+  assert!(stderr.contains("brew install ffmpeg"), "{stderr}");
+  assert!(stderr.contains("-o - --format apng"), "{stderr}");
+
+  let stdout_mp4 = dir.takumi(&[
+    "slide.html",
+    "-o",
+    "-",
+    "--format",
+    "mp4",
+    "--width",
+    "160",
+    "--height",
+    "90",
+  ]);
+  let stdout_err = String::from_utf8_lossy(&stdout_mp4.stderr);
+  assert_eq!(stdout_mp4.status.code(), Some(2), "{stdout_err}");
+  assert!(
+    stdout_err.contains("cannot be written to standard output"),
+    "{stdout_err}"
+  );
+
+  let bad_quality = dir.takumi(&["slide.html", "-o", "out.mp4", "--quality", "80"]);
+  assert_eq!(bad_quality.status.code(), Some(2));
+}
+
+#[cfg(unix)]
+#[test]
+fn failing_ffmpeg_leaves_existing_output_intact_and_removes_partial() {
+  use std::os::unix::fs::PermissionsExt;
+
+  let dir = TempDir::new("anim-fake-ffmpeg-fail");
+  fs::write(dir.join("slide.html"), SLIDE_HTML).unwrap();
+  let promo = dir.join("promo.mp4");
+  fs::write(&promo, b"GOOD_EXISTING_VIDEO").unwrap();
+  fs::set_permissions(&promo, fs::Permissions::from_mode(0o640)).unwrap();
+  fs::write(dir.join("promo.partial.mp4"), b"USER_PARTIAL_SIBLING").unwrap();
+
+  let bin_dir = dir.join("fake-bin");
+  fs::create_dir(&bin_dir).unwrap();
+  let fake_ffmpeg = bin_dir.join("ffmpeg");
+  fs::write(
+    &fake_ffmpeg,
+    "#!/bin/sh\nfor last; do :; done\npath=${last#file:}\nprintf 'CORRUPT_PARTIAL' > \"$path\"\necho 'simulated encoder crash' >&2\nexit 1\n",
+  )
+  .unwrap();
+  let mut perms = fs::metadata(&fake_ffmpeg).unwrap().permissions();
+  perms.set_mode(0o755);
+  fs::set_permissions(&fake_ffmpeg, perms).unwrap();
+
+  let output = std::process::Command::new(env!("CARGO_BIN_EXE_takumi"))
+    .current_dir(dir.join("."))
+    .env("PATH", &bin_dir)
+    .args([
+      "slide.html",
+      "-o",
+      "promo.mp4",
+      "--width",
+      "160",
+      "--height",
+      "90",
+      "--fps",
+      "10",
+      "--duration",
+      "300ms",
+    ])
+    .output()
+    .expect("runs takumi");
+
+  let stderr = String::from_utf8_lossy(&output.stderr);
+  assert_eq!(output.status.code(), Some(1), "{stderr}");
+  assert!(stderr.contains("simulated encoder crash"), "{stderr}");
+  assert_eq!(fs::read(&promo).unwrap(), b"GOOD_EXISTING_VIDEO");
+  assert_eq!(
+    fs::metadata(&promo).unwrap().permissions().mode() & 0o777,
+    0o640
+  );
+  assert_eq!(
+    fs::read(dir.join("promo.partial.mp4")).unwrap(),
+    b"USER_PARTIAL_SIBLING",
+    "existing sibling `.partial` file must not be overwritten or deleted"
+  );
+  for entry in fs::read_dir(dir.join(".")).unwrap() {
+    let name = entry.unwrap().file_name().to_string_lossy().into_owned();
+    assert!(!name.contains(".takumi-tmp-"), "leftover temp file: {name}");
+  }
+}
+
+#[test]
+fn ffmpeg_encodes_mp4_webm_mov_with_bt709_alpha_late_alpha_warning_and_special_names() {
+  let Some(ffmpeg) = find_tool("ffmpeg") else {
+    return;
+  };
+  let ffprobe = find_tool("ffprobe");
+
+  let dir = TempDir::new("anim-ffmpeg");
+  fs::write(dir.join("slide.html"), SLIDE_HTML).unwrap();
+  fs::write(dir.join("alpha.html"), TRANSPARENT_SLIDE_HTML).unwrap();
+  fs::write(dir.join("late-alpha.html"), LATE_ALPHA_HTML).unwrap();
+
+  // 1. Opaque MP4 with odd dimensions -> padded to 162x92 with warning + BT.709 tags + summary.
+  let mp4 = dir.takumi(&[
+    "slide.html",
+    "-o",
+    "odd.mp4",
+    "--width",
+    "161",
+    "--height",
+    "91",
+    "--fps",
+    "10",
+    "--duration",
+    "500ms",
+  ]);
+  let mp4_err = String::from_utf8_lossy(&mp4.stderr);
+  assert!(mp4.status.success(), "{mp4_err}");
+  assert!(mp4_err.contains("padded 161x91 to 162x92"), "{mp4_err}");
+  assert!(
+    mp4_err.contains("wrote odd.mp4 (161x91, 0.5 s at 10 fps, "),
+    "{mp4_err}"
+  );
+  assert!(fs::metadata(dir.join("odd.mp4")).unwrap().len() > 0);
+  assert!(!dir.join("odd.partial.mp4").exists());
+
+  // 2. Output names with a colon (`a:b.mp4`) and leading dash (`-dash.mp4`) via `file:`.
+  for args in [
+    &[
+      "slide.html",
+      "-o",
+      "a:b.mp4",
+      "--width",
+      "160",
+      "--height",
+      "90",
+      "--fps",
+      "10",
+      "--duration",
+      "200ms",
+    ][..],
+    &[
+      "slide.html",
+      "--output=-dash.mp4",
+      "--width",
+      "160",
+      "--height",
+      "90",
+      "--fps",
+      "10",
+      "--duration",
+      "200ms",
+    ][..],
+  ] {
+    let out = dir.takumi(args);
+    assert!(
+      out.status.success(),
+      "{args:?}: {}",
+      String::from_utf8_lossy(&out.stderr)
+    );
+  }
+  assert!(fs::metadata(dir.join("a:b.mp4")).unwrap().len() > 0);
+  assert!(fs::metadata(dir.join("-dash.mp4")).unwrap().len() > 0);
+
+  // 3. Opaque frame 0 turning transparent later warns ONCE naming .webm/.mov.
+  let late = dir.takumi(&[
+    "late-alpha.html",
+    "-o",
+    "late.webm",
+    "--width",
+    "160",
+    "--height",
+    "90",
+    "--fps",
+    "10",
+    "--duration",
+    "500ms",
+  ]);
+  let late_err = String::from_utf8_lossy(&late.stderr);
+  assert!(late.status.success(), "{late_err}");
+  assert_eq!(
+    late_err
+      .matches("transparency appeared after the first frame")
+      .count(),
+    1,
+    "{late_err}"
+  );
+  assert!(
+    late_err.contains(".webm") && late_err.contains(".mov"),
+    "{late_err}"
+  );
+
+  // 4. Transparent WebM -> yuva420p (VP9).
+  let webm = dir.takumi(&[
+    "alpha.html",
+    "-o",
+    "alpha.webm",
+    "--width",
+    "160",
+    "--height",
+    "90",
+    "--fps",
+    "10",
+  ]);
+  assert!(
+    webm.status.success(),
+    "{}",
+    String::from_utf8_lossy(&webm.stderr)
+  );
+
+  // 5. Transparent MOV -> ProRes 4444 (yuva444p10le).
+  let mov = dir.takumi(&[
+    "alpha.html",
+    "-o",
+    "alpha.mov",
+    "--width",
+    "160",
+    "--height",
+    "90",
+    "--fps",
+    "10",
+  ]);
+  assert!(
+    mov.status.success(),
+    "{}",
+    String::from_utf8_lossy(&mov.stderr)
+  );
+
+  // 6. `-o - --format apng | ffmpeg -i - -pix_fmt yuv420p piped.mp4`.
+  let apng_out = dir.takumi(&[
+    "slide.html",
+    "-o",
+    "-",
+    "--format",
+    "apng",
+    "--width",
+    "160",
+    "--height",
+    "90",
+    "--fps",
+    "10",
+    "--duration",
+    "500ms",
+  ]);
+  assert!(
+    apng_out.status.success(),
+    "{}",
+    String::from_utf8_lossy(&apng_out.stderr)
+  );
+  let mut ff = std::process::Command::new(&ffmpeg)
+    .current_dir(dir.join("."))
+    .args([
+      "-y",
+      "-loglevel",
+      "error",
+      "-i",
+      "-",
+      "-pix_fmt",
+      "yuv420p",
+      "piped.mp4",
+    ])
+    .stdin(std::process::Stdio::piped())
+    .stderr(std::process::Stdio::piped())
+    .spawn()
+    .expect("spawns ffmpeg");
+  use std::io::Write;
+  ff.stdin
+    .take()
+    .unwrap()
+    .write_all(&apng_out.stdout)
+    .unwrap();
+  let ff_out = ff.wait_with_output().unwrap();
+  assert!(
+    ff_out.status.success(),
+    "piped apng -> ffmpeg failed: {}",
+    String::from_utf8_lossy(&ff_out.stderr)
+  );
+  assert!(fs::metadata(dir.join("piped.mp4")).unwrap().len() > 0);
+
+  if let Some(ffprobe) = ffprobe {
+    let probe = |file: &str, decoder: Option<&str>| {
+      let mut cmd = std::process::Command::new(&ffprobe);
+      cmd.current_dir(dir.join(".")).args(["-v", "error"]);
+      if let Some(codec) = decoder {
+        cmd.args(["-c:v", codec]);
+      }
+      let out = cmd
+        .args([
+          "-select_streams",
+          "v:0",
+          "-show_entries",
+          "stream=codec_name,pix_fmt,width,height,color_space,color_primaries,color_transfer,color_range:stream_tags=alpha_mode",
+          "-of",
+          "default=noprint_wrappers=1",
+          file,
+        ])
+        .output()
+        .expect("runs ffprobe");
+      assert!(out.status.success());
+      String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+
+    let mp4_info = probe("odd.mp4", None);
+    assert!(mp4_info.contains("codec_name=h264"), "{mp4_info}");
+    assert!(mp4_info.contains("pix_fmt=yuv420p"), "{mp4_info}");
+    assert!(mp4_info.contains("width=162"), "{mp4_info}");
+    assert!(mp4_info.contains("height=92"), "{mp4_info}");
+    assert!(mp4_info.contains("color_space=bt709"), "{mp4_info}");
+    assert!(mp4_info.contains("color_primaries=bt709"), "{mp4_info}");
+    assert!(mp4_info.contains("color_transfer=bt709"), "{mp4_info}");
+
+    let webm_info = probe("alpha.webm", Some("libvpx-vp9"));
+    assert!(webm_info.contains("codec_name=vp9"), "{webm_info}");
+    assert!(webm_info.contains("pix_fmt=yuva420p"), "{webm_info}");
+    assert!(webm_info.contains("TAG:alpha_mode=1"), "{webm_info}");
+
+    let mov_info = probe("alpha.mov", None);
+    assert!(mov_info.contains("codec_name=prores"), "{mov_info}");
+    assert!(mov_info.contains("pix_fmt=yuva444p"), "{mov_info}");
+
+    // Explicit `--format mp4` with an extensionless output path must pass `-f mp4`.
+    let no_ext = dir.takumi(&[
+      "slide.html",
+      "-o",
+      "clip",
+      "--format",
+      "mp4",
+      "--width",
+      "160",
+      "--height",
+      "90",
+      "--fps",
+      "10",
+      "--duration",
+      "300ms",
+    ]);
+    assert!(
+      no_ext.status.success(),
+      "{}",
+      String::from_utf8_lossy(&no_ext.stderr)
+    );
+    let clip_info = probe("clip", None);
+    assert!(clip_info.contains("codec_name=h264"), "{clip_info}");
+    assert!(clip_info.contains("pix_fmt=yuv420p"), "{clip_info}");
+  }
+}

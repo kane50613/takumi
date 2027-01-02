@@ -1,11 +1,27 @@
 //! CSS animation timeline inspection, time parsing, and parallel deduplicating frame streaming.
 
-use std::error::Error;
+use std::{
+  collections::VecDeque,
+  error::Error,
+  num::NonZeroUsize,
+  sync::{
+    Arc, Condvar, Mutex,
+    atomic::{AtomicBool, Ordering},
+    mpsc,
+  },
+  thread,
+};
 
-use takumi::prelude::{AnimationTime, Fonts, FromCssStr, Viewport};
+use takumi::{
+  prelude::{
+    AnimationTime, Bitmap, Fonts, FromCssStr, ImageSource, ImageSourceInput, Node, NodeKind,
+    RENDER_STACK_SIZE, Viewport,
+  },
+  unstable::raster::render,
+};
 use takumi_core::{budget::MAX_FRAMES, style::AnimationSpan};
 
-use crate::{document::Document, input::UsageError, product::Images};
+use crate::{document::Document, input::UsageError, logger, product::Images};
 
 /// Summary of running CSS animations discovered on a document's styled box tree.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -16,6 +32,9 @@ pub(crate) struct TimelineSummary {
   pub(crate) max_infinite_period_ms: Option<u64>,
   /// Full cycle periods (in milliseconds) of zero-delay infinite running animations.
   pub(crate) infinite_cycles_ms: Vec<u64>,
+  /// Conservative `[start_ms, end_ms)` intervals where a running CSS animation can change state.
+  /// Infinite animations use `u64::MAX` as `end_ms`.
+  pub(crate) active_intervals: Vec<(u64, u64)>,
 }
 
 /// Largest millisecond timestamp represented exactly in `f32` (`2^24` ms ≈ 4.6 hours).
@@ -76,6 +95,18 @@ impl TimelineSummary {
       _ => finite_end,
     }
   }
+
+  /// True when every running CSS animation evaluates to the exact same state at `prev_ms` and
+  /// `next_ms` (`prev_ms <= next_ms`).
+  pub(crate) fn is_same_frame(&self, prev_ms: u64, next_ms: u64) -> bool {
+    if next_ms < prev_ms {
+      return false;
+    }
+    self
+      .active_intervals
+      .iter()
+      .all(|&(start_ms, end_ms)| next_ms < start_ms || prev_ms >= end_ms)
+  }
 }
 
 /// A resolved `[start_ms, start_ms + duration_ms]` window sampled at `fps`.
@@ -84,6 +115,7 @@ pub(crate) struct TimelineWindow {
   pub(crate) start_ms: u64,
   pub(crate) duration_ms: u64,
   pub(crate) fps: u32,
+  pub(crate) frame_count: u32,
 }
 
 impl TimelineWindow {
@@ -161,7 +193,15 @@ impl TimelineWindow {
       start_ms: from_ms,
       duration_ms: length_ms,
       fps: clamped_fps,
+      frame_count: count as u32,
     })
+  }
+
+  /// Timeline timestamp in milliseconds for frame `index`.
+  pub(crate) fn frame_time_ms(self, index: u32) -> u64 {
+    self
+      .start_ms
+      .saturating_add(u64::from(index) * 1000 / u64::from(self.fps))
   }
 }
 
@@ -235,12 +275,13 @@ pub(crate) fn inspect_timeline(
     for span in box_ref.context.animation_spans() {
       match span {
         AnimationSpan::Static => {}
-        AnimationSpan::Finite { end_ms, .. } => {
+        AnimationSpan::Finite { start_ms, end_ms } => {
           summary.max_finite_end_ms = Some(
             summary
               .max_finite_end_ms
               .map_or(end_ms, |cur| cur.max(end_ms)),
           );
+          summary.active_intervals.push((start_ms, end_ms));
         }
         AnimationSpan::Infinite {
           start_ms,
@@ -256,12 +297,54 @@ pub(crate) fn inspect_timeline(
               .max_infinite_period_ms
               .map_or(period, |cur| cur.max(period)),
           );
+          summary.active_intervals.push((start_ms, u64::MAX));
         }
       }
     }
   }
 
   summary
+}
+
+/// Whether the document holds animated bitmap images or SVGs whose appearance can change with
+/// `time_ms` during paint independently of HTML CSS animations.
+pub(crate) fn has_dynamic_media(node: &Node, images: &Images) -> bool {
+  if images
+    .values()
+    .any(|source| matches!(source, ImageSource::Animated(_) | ImageSource::Svg(_)))
+  {
+    return true;
+  }
+
+  node_has_dynamic_media(node)
+}
+
+fn node_has_dynamic_media(node: &Node) -> bool {
+  match &node.kind {
+    NodeKind::Container { children } => children.iter().any(node_has_dynamic_media),
+    NodeKind::Image(image) => match &image.src {
+      ImageSourceInput::Loaded(ImageSource::Animated(_) | ImageSource::Svg(_)) => true,
+      ImageSourceInput::Url(url) => url.starts_with("data:"),
+      _ => false,
+    },
+    _ => false,
+  }
+}
+
+/// Number of worker threads to use for frame rendering, respecting `RAYON_NUM_THREADS` and CPU
+/// affinity (`available_parallelism`).
+pub(crate) fn worker_count(frame_count: usize) -> usize {
+  let configured = std::env::var("RAYON_NUM_THREADS")
+    .ok()
+    .and_then(|value| value.parse::<usize>().ok())
+    .filter(|&count| count > 0);
+  let threads = configured.unwrap_or_else(|| {
+    thread::available_parallelism()
+      .map(NonZeroUsize::get)
+      .unwrap_or(1)
+  });
+
+  threads.clamp(1, frame_count.max(1))
 }
 
 /// Returns the default settled timestamp for still images and PDFs.
@@ -281,8 +364,368 @@ pub(crate) struct AnimationJob<'a> {
   pub(crate) fonts: &'a Fonts,
   pub(crate) images: &'a Images,
   pub(crate) window: TimelineWindow,
+  pub(crate) summary: TimelineSummary,
 }
 
+/// Statistics returned after streaming an animation's frames.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct StreamStats {
+  pub(crate) drawn_frames: u32,
+}
+
+type FrameOutcome<T> = Result<Arc<T>, String>;
+type FrameSlot<T> = Arc<(Mutex<Option<FrameOutcome<T>>>, Condvar)>;
+
+struct RenderTask<T> {
+  time_ms: u64,
+  slot: FrameSlot<T>,
+}
+
+enum OrderedFrame<T> {
+  Rendered { index: u32, slot: FrameSlot<T> },
+  Reuse { index: u32 },
+}
+
+struct WorkQueue<T> {
+  jobs: Mutex<(VecDeque<RenderTask<T>>, bool)>,
+  ready: Condvar,
+}
+
+impl<T> WorkQueue<T> {
+  fn new() -> Self {
+    Self {
+      jobs: Mutex::new((VecDeque::new(), false)),
+      ready: Condvar::new(),
+    }
+  }
+
+  fn push(&self, task: RenderTask<T>) {
+    let rejected = {
+      let Ok(mut guard) = self.jobs.lock() else {
+        finish_slot(&task.slot, Err("render worker state poisoned".to_owned()));
+        return;
+      };
+      if guard.1 {
+        Some(task)
+      } else {
+        guard.0.push_back(task);
+        self.ready.notify_one();
+        None
+      }
+    };
+    if let Some(task) = rejected {
+      finish_slot(&task.slot, Err("render cancelled".to_owned()));
+    }
+  }
+
+  /// Marks the queue as having no more tasks to push; workers drain what is already queued.
+  fn finish(&self) {
+    if let Ok(mut guard) = self.jobs.lock() {
+      guard.1 = true;
+      self.ready.notify_all();
+    }
+  }
+
+  /// Closes the queue immediately and fails any unpopped tasks so no waiting slot can hang.
+  fn cancel(&self) {
+    let remaining = {
+      let Ok(mut guard) = self.jobs.lock() else {
+        return;
+      };
+      guard.1 = true;
+      self.ready.notify_all();
+      std::mem::take(&mut guard.0)
+    };
+    for task in remaining {
+      finish_slot(&task.slot, Err("render cancelled".to_owned()));
+    }
+  }
+
+  fn pop(&self, cancelled: &AtomicBool) -> Option<RenderTask<T>> {
+    let mut guard = self.jobs.lock().ok()?;
+    loop {
+      if cancelled.load(Ordering::Relaxed) {
+        return None;
+      }
+      if let Some(task) = guard.0.pop_front() {
+        return Some(task);
+      }
+      if guard.1 {
+        return None;
+      }
+      guard = self.ready.wait(guard).ok()?;
+    }
+  }
+}
+
+fn finish_slot<T>(slot: &FrameSlot<T>, outcome: FrameOutcome<T>) {
+  if let Ok(mut guard) = slot.0.lock() {
+    *guard = Some(outcome);
+    slot.1.notify_one();
+  }
+}
+
+struct SlotGuard<T> {
+  slot: Option<FrameSlot<T>>,
+}
+
+impl<T> SlotGuard<T> {
+  fn new(slot: FrameSlot<T>) -> Self {
+    Self { slot: Some(slot) }
+  }
+
+  fn finish(mut self, outcome: FrameOutcome<T>) {
+    if let Some(slot) = self.slot.take() {
+      finish_slot(&slot, outcome);
+    }
+  }
+}
+
+impl<T> Drop for SlotGuard<T> {
+  fn drop(&mut self) {
+    if let Some(slot) = self.slot.take() {
+      finish_slot(&slot, Err("render worker stopped unexpectedly".to_owned()));
+    }
+  }
+}
+
+struct QueueCloseGuard<'a, T> {
+  queue: &'a WorkQueue<T>,
+  cancelled: &'a AtomicBool,
+}
+
+impl<T> Drop for QueueCloseGuard<'_, T> {
+  fn drop(&mut self) {
+    self.cancelled.store(true, Ordering::Relaxed);
+    self.queue.cancel();
+  }
+}
+
+fn wait_slot<T>(slot: &FrameSlot<T>) -> FrameOutcome<T> {
+  let mut guard = slot
+    .0
+    .lock()
+    .map_err(|_| "render worker state poisoned".to_owned())?;
+  while guard.is_none() {
+    guard = slot
+      .1
+      .wait(guard)
+      .map_err(|_| "render worker state poisoned".to_owned())?;
+  }
+  guard
+    .take()
+    .unwrap_or_else(|| Err("render worker exited without a frame".to_owned()))
+}
+
+impl AnimationJob<'_> {
+  /// Renders one frame at `time_ms` and reports any render warnings.
+  pub(crate) fn render_frame(&self, time_ms: u64) -> Result<Bitmap, Box<dyn Error>> {
+    let mut options = self
+      .document
+      .render_options(self.viewport, self.fonts, self.images.clone());
+    options.time_ms = time_ms;
+    Ok(logger::report(options, render)?)
+  }
+
+  /// Streams `window.frame_count` frames in strict timeline order into `on_frame`, starting from
+  /// `first_frame` (frame 0, if already rendered). `convert` runs on each worker right after
+  /// rendering, and quiet intervals reuse the previous converted frame without re-rendering.
+  pub(crate) fn stream_frames<T: Send + Sync + 'static>(
+    &self,
+    first_frame: Option<Arc<T>>,
+    convert: impl Fn(Bitmap) -> Result<T, String> + Sync,
+    mut on_frame: impl FnMut(u32, Arc<T>) -> Result<(), Box<dyn Error>>,
+  ) -> Result<StreamStats, Box<dyn Error>> {
+    let total = self.window.frame_count;
+    if total == 0 {
+      return Ok(StreamStats::default());
+    }
+
+    let can_dedup = !has_dynamic_media(&self.document.node, self.images);
+    let workers = worker_count(total as usize);
+
+    if workers == 1 {
+      return self.stream_frames_serial(can_dedup, first_frame, convert, on_frame);
+    }
+
+    let (begin_index, mut last_frame) = if let Some(frame0) = first_frame {
+      on_frame(0, Arc::clone(&frame0))?;
+      if total == 1 {
+        return Ok(StreamStats { drawn_frames: 1 });
+      }
+      (1_u32, Some(frame0))
+    } else {
+      (0_u32, None)
+    };
+
+    let mut drawn_frames: u32 = u32::from(begin_index > 0);
+    let queue = WorkQueue::<T>::new();
+    let cancelled = AtomicBool::new(false);
+
+    let consumer_result: Result<(), Box<dyn Error>> = thread::scope(|scope| {
+      let _close_queue = QueueCloseGuard {
+        queue: &queue,
+        cancelled: &cancelled,
+      };
+      let (tx, rx) = mpsc::sync_channel::<OrderedFrame<T>>(workers * 2);
+      let mut handles = Vec::with_capacity(workers + 1);
+      let convert_ref = &convert;
+
+      for _ in 0..workers {
+        let queue = &queue;
+        let cancelled = &cancelled;
+        let handle = thread::Builder::new()
+          .stack_size(RENDER_STACK_SIZE)
+          .spawn_scoped(scope, move || {
+            while let Some(task) = queue.pop(cancelled) {
+              let slot = SlotGuard::new(task.slot);
+              let outcome = if cancelled.load(Ordering::Relaxed) {
+                Err("render cancelled".to_owned())
+              } else {
+                self
+                  .render_frame(task.time_ms)
+                  .map_err(|error| error.to_string())
+                  .and_then(convert_ref)
+                  .map(Arc::new)
+              };
+              let failed = outcome.is_err();
+              slot.finish(outcome);
+              if failed {
+                cancelled.store(true, Ordering::Relaxed);
+                queue.cancel();
+                return;
+              }
+            }
+          })
+          .map_err(|error| -> Box<dyn Error> {
+            format!("could not start a render worker: {error}").into()
+          })?;
+        handles.push(handle);
+      }
+
+      let queue_ref = &queue;
+      let cancelled_ref = &cancelled;
+      let planner = thread::Builder::new()
+        .stack_size(RENDER_STACK_SIZE)
+        .spawn_scoped(scope, move || {
+          let mut last_drawn_ms: Option<u64> =
+            (begin_index > 0).then(|| self.window.frame_time_ms(0));
+
+          for index in begin_index..total {
+            if cancelled_ref.load(Ordering::Relaxed) {
+              break;
+            }
+            let time_ms = self.window.frame_time_ms(index);
+
+            let reuse = can_dedup
+              && last_drawn_ms.is_some_and(|prev_ms| self.summary.is_same_frame(prev_ms, time_ms));
+
+            let message = if reuse {
+              OrderedFrame::Reuse { index }
+            } else {
+              last_drawn_ms = Some(time_ms);
+              let slot: FrameSlot<T> = Arc::new((Mutex::new(None), Condvar::new()));
+              queue_ref.push(RenderTask {
+                time_ms,
+                slot: Arc::clone(&slot),
+              });
+              OrderedFrame::Rendered { index, slot }
+            };
+
+            if tx.send(message).is_err() {
+              cancelled_ref.store(true, Ordering::Relaxed);
+              queue_ref.cancel();
+              break;
+            }
+          }
+          queue_ref.finish();
+        })
+        .map_err(|error| -> Box<dyn Error> {
+          format!("could not start the frame planner: {error}").into()
+        })?;
+      handles.push(planner);
+
+      let mut outcome: Result<(), Box<dyn Error>> = Ok(());
+      for frame in &rx {
+        let step = match frame {
+          OrderedFrame::Rendered { index, slot } => match wait_slot(&slot) {
+            Ok(converted) => {
+              drawn_frames += 1;
+              last_frame = Some(Arc::clone(&converted));
+              on_frame(index, converted)
+            }
+            Err(error) => Err(error.into()),
+          },
+          OrderedFrame::Reuse { index } => match last_frame.as_ref() {
+            Some(converted) => on_frame(index, Arc::clone(converted)),
+            None => Err("frame reuse requested before frame 0 was rendered".into()),
+          },
+        };
+
+        if let Err(error) = step {
+          cancelled.store(true, Ordering::Relaxed);
+          queue.cancel();
+          outcome = Err(error);
+          break;
+        }
+      }
+
+      drop(rx);
+      queue.finish();
+      for handle in handles {
+        let _ = handle.join();
+      }
+      outcome
+    });
+
+    consumer_result?;
+
+    Ok(StreamStats { drawn_frames })
+  }
+
+  fn stream_frames_serial<T>(
+    &self,
+    can_dedup: bool,
+    first_frame: Option<Arc<T>>,
+    convert: impl Fn(Bitmap) -> Result<T, String>,
+    mut on_frame: impl FnMut(u32, Arc<T>) -> Result<(), Box<dyn Error>>,
+  ) -> Result<StreamStats, Box<dyn Error>> {
+    let mut last_frame: Option<Arc<T>> = None;
+    let mut last_drawn_ms: Option<u64> = None;
+    let mut drawn_frames: u32 = 0;
+
+    for index in 0..self.window.frame_count {
+      let time_ms = self.window.frame_time_ms(index);
+
+      if index == 0
+        && let Some(frame0) = first_frame.as_ref()
+      {
+        drawn_frames += 1;
+        last_drawn_ms = Some(time_ms);
+        last_frame = Some(Arc::clone(frame0));
+        on_frame(index, Arc::clone(frame0))?;
+        continue;
+      }
+
+      if can_dedup
+        && last_drawn_ms.is_some_and(|prev_ms| self.summary.is_same_frame(prev_ms, time_ms))
+        && let Some(converted) = last_frame.as_ref()
+      {
+        on_frame(index, Arc::clone(converted))?;
+        continue;
+      }
+
+      let bitmap = self.render_frame(time_ms)?;
+      let converted = Arc::new(convert(bitmap)?);
+      drawn_frames += 1;
+      last_drawn_ms = Some(time_ms);
+      last_frame = Some(Arc::clone(&converted));
+      on_frame(index, converted)?;
+    }
+
+    Ok(StreamStats { drawn_frames })
+  }
+}
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -316,6 +759,7 @@ mod tests {
       max_finite_end_ms: Some(2600),
       max_infinite_period_ms: Some(1000),
       infinite_cycles_ms: vec![1000],
+      active_intervals: vec![(0, 2600), (0, u64::MAX)],
     };
     assert_eq!(both.auto_duration_ms(), Some(2600));
     assert_eq!(both.settled_time_ms(), 3000);
@@ -324,6 +768,7 @@ mod tests {
       max_finite_end_ms: None,
       max_infinite_period_ms: Some(2000),
       infinite_cycles_ms: vec![2000],
+      active_intervals: vec![(0, u64::MAX)],
     };
     assert_eq!(infinite_only.auto_duration_ms(), Some(2000));
     assert_eq!(infinite_only.settled_time_ms(), 0);
@@ -332,11 +777,145 @@ mod tests {
       max_finite_end_ms: Some(800),
       max_infinite_period_ms: None,
       infinite_cycles_ms: vec![],
+      active_intervals: vec![(200, 800)],
     };
     assert_eq!(finite_only.settled_time_ms(), 800);
 
     let none = TimelineSummary::default();
     assert_eq!(none.auto_duration_ms(), None);
     assert_eq!(none.settled_time_ms(), 0);
+  }
+
+  #[test]
+  fn active_intervals_dedup_pre_delay_and_post_end_only() {
+    let summary = TimelineSummary {
+      max_finite_end_ms: Some(1000),
+      max_infinite_period_ms: None,
+      infinite_cycles_ms: vec![],
+      active_intervals: vec![(200, 1000)],
+    };
+    assert!(summary.is_same_frame(0, 100));
+    assert!(summary.is_same_frame(100, 199));
+    assert!(!summary.is_same_frame(150, 200));
+    assert!(!summary.is_same_frame(200, 250));
+    assert!(!summary.is_same_frame(966, 1000));
+    assert!(summary.is_same_frame(1000, 1033));
+    assert!(summary.is_same_frame(1000, 5000));
+  }
+
+  #[test]
+  fn window_frame_times_start_at_from_offset() {
+    let window =
+      TimelineWindow::resolve(500, None, Some(1000), 30, &TimelineSummary::default()).unwrap();
+    assert_eq!(window.start_ms, 500);
+    assert_eq!(window.frame_count, 30);
+    assert_eq!(window.frame_time_ms(0), 500);
+    assert_eq!(window.frame_time_ms(15), 1000);
+  }
+
+  fn test_animation_document() -> crate::document::Document {
+    use takumi::{
+      parse_html,
+      prelude::{FromHtmlOptions, StyleSheet},
+    };
+    let html = r#"<!doctype html><style>
+      @keyframes move { from { opacity: 0.1; } to { opacity: 1; } }
+      div { width: 16px; height: 16px; background: red; animation: move 1s linear both; }
+    </style><div></div>"#;
+    let parsed = parse_html(html, FromHtmlOptions::builder().document(true).build()).unwrap();
+    crate::document::Document {
+      node: parsed.node,
+      stylesheet: Arc::new(StyleSheet::parse_owned_list_loosy(parsed.css)),
+      base: url::Url::parse("file:///test.html").unwrap(),
+      title: None,
+      lang: None,
+      meta: Vec::new(),
+      has_scripts: false,
+    }
+  }
+
+  fn run_with_timeout(
+    work: impl FnOnce() -> Result<(), String> + Send + 'static,
+  ) -> Result<(), String> {
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+      let _ = tx.send(work());
+    });
+    rx.recv_timeout(std::time::Duration::from_secs(5))
+      .expect("stream_frames hung past 5s timeout")
+  }
+
+  #[test]
+  fn stream_frames_returns_promptly_when_consumer_fails_a_later_frame() {
+    let err = run_with_timeout(|| {
+      let document = test_animation_document();
+      let fonts = Fonts::default();
+      let images = Images::new();
+      let viewport = Viewport::new((16, 16));
+      let summary = inspect_timeline(&document, viewport, &fonts, &images);
+      let window = TimelineWindow::resolve(0, None, Some(1000), 16, &summary).unwrap();
+      let job = AnimationJob {
+        document: &document,
+        viewport,
+        fonts: &fonts,
+        images: &images,
+        window,
+        summary,
+      };
+      job
+        .stream_frames(None, Ok, |index, _| {
+          if index == 4 {
+            return Err("consumer rejected frame 4".into());
+          }
+          Ok(())
+        })
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+    })
+    .unwrap_err();
+    assert!(err.contains("consumer rejected frame 4"), "{err}");
+  }
+
+  #[test]
+  fn stream_frames_returns_promptly_when_worker_fails_a_later_frame() {
+    let err = run_with_timeout(|| {
+      let document = test_animation_document();
+      let fonts = Fonts::default();
+      let images = Images::new();
+      let viewport = Viewport::new((16, 16));
+      let summary = inspect_timeline(&document, viewport, &fonts, &images);
+      let window = TimelineWindow::resolve(0, None, Some(1000), 16, &summary).unwrap();
+      let job = AnimationJob {
+        document: &document,
+        viewport,
+        fonts: &fonts,
+        images: &images,
+        window,
+        summary,
+      };
+      let calls = std::sync::atomic::AtomicUsize::new(0);
+      job
+        .stream_frames(
+          None,
+          |bitmap| {
+            let n = calls.fetch_add(1, Ordering::Relaxed);
+            if n == 0 {
+              thread::sleep(std::time::Duration::from_millis(40));
+            }
+            if n == 2 {
+              return Err("worker failed on later frame".to_owned());
+            }
+            Ok(bitmap)
+          },
+          |_, _| Ok(()),
+        )
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+    })
+    .unwrap_err();
+    assert!(
+      err.contains("worker failed on later frame") || err.contains("render cancelled"),
+      "{err}"
+    );
   }
 }

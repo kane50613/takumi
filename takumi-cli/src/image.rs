@@ -1,4 +1,4 @@
-//! Image and animated image rendering: PNG, JPEG, WebP, SVG, GIF, and APNG.
+//! Image, animated image, and video rendering: PNG, JPEG, WebP, SVG, GIF, APNG, MP4, WebM, MOV.
 
 use std::error::Error;
 
@@ -15,8 +15,8 @@ use takumi_core::{paint_tree::paint_tree, resources::image::MAX_RASTER_PIXELS};
 
 use crate::{
   animation::{
-    AnimationOptions, AnimationOutput, BuiltinAnimationFormat, render_animation_output,
-    timeline::settled_time_ms,
+    AnimationOptions, AnimationOutput, BuiltinAnimationFormat, ffmpeg::VideoFormat,
+    render_animation_output, timeline::settled_time_ms,
   },
   input::svg_attr,
   product::{Files, Loaded, Media, Rendered},
@@ -45,9 +45,12 @@ impl Format {
       "apng" => Ok(Self::Animated(AnimationOutput::Builtin(
         BuiltinAnimationFormat::Apng,
       ))),
+      "mp4" => Ok(Self::Animated(AnimationOutput::Video(VideoFormat::Mp4))),
+      "webm" => Ok(Self::Animated(AnimationOutput::Video(VideoFormat::Webm))),
+      "mov" => Ok(Self::Animated(AnimationOutput::Video(VideoFormat::Mov))),
       "pdf" => Ok(Self::Pdf),
       _ => Err(format!(
-        "`{value}` is not a format takumi writes. Use png, jpg, webp, svg, gif, apng, or pdf."
+        "`{value}` is not a format takumi writes. Use png, jpg, webp, svg, gif, apng, mp4, webm, mov, or pdf."
       )),
     }
   }
