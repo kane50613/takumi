@@ -20,7 +20,7 @@ pub(crate) struct Interpolation {
 
 impl Interpolation {
   /// SVG's: unpremultiplied sRGB.
-  #[cfg(any(feature = "svg", test))]
+  #[cfg(feature = "svg")]
   pub(crate) const UNPREMULTIPLIED_SRGB: Self = Self {
     color_space: ColorSpace::Srgb,
     hue_direction: HueDirection::Shorter,

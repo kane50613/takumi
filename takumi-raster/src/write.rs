@@ -152,41 +152,6 @@ impl Bitmap {
     })
   }
 
-  /// A transparent black bitmap.
-  #[cfg(test)]
-  pub(crate) fn new(width: u32, height: u32) -> Self {
-    Self::from_pixel(width, height, [0; 4])
-  }
-
-  /// A bitmap filled with `pixel`.
-  #[cfg(test)]
-  pub(crate) fn from_pixel(width: u32, height: u32, pixel: [u8; 4]) -> Self {
-    let len = rgba_len(width, height).expect("the bitmap fits in memory");
-
-    Self {
-      width,
-      height,
-      cache: None,
-      data: Arc::new(pixel.repeat(len / 4)),
-    }
-  }
-
-  /// A bitmap whose pixel at `(x, y)` is `pixel(x, y)`.
-  #[cfg(test)]
-  pub(crate) fn from_fn(width: u32, height: u32, pixel: impl Fn(u32, u32) -> [u8; 4]) -> Self {
-    let data = (0..height)
-      .flat_map(|y| (0..width).map(move |x| (x, y)))
-      .flat_map(|(x, y)| pixel(x, y))
-      .collect();
-
-    Self {
-      width,
-      height,
-      cache: None,
-      data: Arc::new(data),
-    }
-  }
-
   pub(crate) fn dimensions(&self) -> (u32, u32) {
     (self.width, self.height)
   }
@@ -213,32 +178,6 @@ impl Bitmap {
 
   pub(crate) fn pixels_mut(&mut self) -> &mut [[u8; 4]] {
     Arc::make_mut(&mut self.data).as_chunks_mut::<4>().0
-  }
-
-  /// The pixels with their coordinates, row-major.
-  #[cfg(test)]
-  pub(crate) fn enumerate_pixels(&self) -> impl Iterator<Item = (u32, u32, &[u8; 4])> {
-    let width = self.width.max(1);
-
-    self
-      .pixels()
-      .iter()
-      .enumerate()
-      .map(move |(index, pixel)| (index as u32 % width, index as u32 / width, pixel))
-  }
-
-  #[cfg(test)]
-  pub(crate) fn get_pixel(&self, x: u32, y: u32) -> &[u8; 4] {
-    let index = self.index(x, y);
-
-    &self.data.as_chunks().0[index]
-  }
-
-  #[cfg(test)]
-  pub(crate) fn put_pixel(&mut self, x: u32, y: u32, pixel: [u8; 4]) {
-    let index = self.index(x, y);
-
-    self.pixels_mut()[index] = pixel;
   }
 
   /// The `width` by `height` region whose top-left pixel is `(x, y)`, or none when it is empty or

@@ -1241,7 +1241,11 @@ pub(crate) mod tests {
     }
   }
 
-  const SVG: Interpolation = Interpolation::UNPREMULTIPLIED_SRGB;
+  const SVG: Interpolation = Interpolation {
+    color_space: takumi_core::style::ColorSpace::Srgb,
+    hue_direction: takumi_core::style::HueDirection::Shorter,
+    premultiplied: false,
+  };
 
   pub(crate) fn stop(position: f32, color: [f32; 4]) -> GradientStop {
     GradientStop { position, color }

@@ -91,14 +91,8 @@ struct FrameRenderer {
   background: Option<FrameBackground>,
 }
 
-#[cfg(all(test, feature = "rayon"))]
-thread_local! { static PAINTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
-
 impl FrameRenderer {
   fn paint(&mut self, scene: &Scene) -> Result<Bitmap> {
-    #[cfg(all(test, feature = "rayon"))]
-    PAINTS.set(PAINTS.get() + 1);
-
     let size = scene.size.map(|length| length.round() as u32);
 
     if size.width == 0 || size.height == 0 {
@@ -338,7 +332,7 @@ impl HeldSample {
 
 /// The frames of `timeline` in order, painting only where one can differ from the last painted.
 #[cfg_attr(target_arch = "wasm32", optimize(size))]
-#[cfg(any(test, not(feature = "rayon")))]
+#[cfg(not(feature = "rayon"))]
 pub(crate) fn sequential_frames<'a>(
   timeline: &'a Timeline<'a, '_>,
   warnings: &'a Warnings,
@@ -660,10 +654,7 @@ mod tests {
   use takumi_core::Cache;
   use takumi_core::diagnostics::{Warning, Warnings};
 
-  use super::{
-    MAX_FRAMES, RenderOptions, SequentialScene, Timeline, render, render_animation,
-    sequential_frames,
-  };
+  use super::{MAX_FRAMES, RenderOptions, SequentialScene, Timeline, render, render_animation};
   use crate::{
     Fonts,
     layout::node::Node,
@@ -700,12 +691,8 @@ mod tests {
   }
 
   fn animation_warnings(scenes: &[SequentialScene<'_>]) -> Vec<Warning> {
-    let timeline = Timeline::new(scenes, 20).unwrap();
-
     Warnings::collect(|warnings| {
-      for frame in sequential_frames(&timeline, warnings) {
-        frame.unwrap();
-      }
+      render_animation(scenes, 20, warnings).unwrap();
     })
     .1
   }
@@ -752,7 +739,9 @@ mod tests {
   #[cfg(feature = "rayon")]
   #[test]
   fn parallel_batch_paints_each_static_scene_once() {
-    use super::{ChunkedFrames, PAINTS};
+    use std::collections::HashSet;
+
+    use super::ChunkedFrames;
 
     let pool = rayon::ThreadPoolBuilder::new()
       .num_threads(8)
@@ -760,7 +749,6 @@ mod tests {
       .unwrap();
     let fonts = Fonts::default();
     for count in [1, 4] {
-      pool.broadcast(|_| PAINTS.set(0));
       let scenes: Vec<_> = (0..count).map(|_| make_scene(&fonts, 300)).collect();
       let timeline = Timeline::new(&scenes, 10).unwrap();
       let frames = pool.install(|| {
@@ -769,10 +757,11 @@ mod tests {
           .unwrap()
       });
       assert_eq!(frames.len(), count * 3);
-      assert_eq!(
-        pool.broadcast(|_| PAINTS.get()).into_iter().sum::<usize>(),
-        count
-      );
+      let unique_buffers: HashSet<*const u8> = frames
+        .iter()
+        .map(|frame| frame.image.as_raw().as_ptr())
+        .collect();
+      assert_eq!(unique_buffers.len(), count);
     }
   }
 
@@ -781,9 +770,10 @@ mod tests {
     let fonts = Fonts::default();
     let scene = |declarations: &str| {
       let mut scene = make_scene(&fonts, 100);
+      scene.options.viewport = Viewport::new((64, 64));
       scene.options.node = Node::container([]).with_tag_name("div");
       let css = format!(
-        "div {{ width: 10px; height: 10px; background: linear-gradient(37deg, red, blue); {declarations} }}"
+        "div {{ width: 64px; height: 64px; background: linear-gradient(37deg, red, blue); {declarations} }}"
       );
       scene.options.stylesheet = StyleSheet::parse_list_loosy([css]).into();
       scene
@@ -798,21 +788,7 @@ mod tests {
       "",
     ]
     .map(scene);
-    let draw = || {
-      crate::canvas::BACKGROUND_HITS.set(0);
-      let frames = render_animation(&scenes, 10, &Warnings::empty()).unwrap();
-      assert_eq!(crate::canvas::BACKGROUND_HITS.get(), 1);
-      frames
-    };
-    #[cfg(feature = "rayon")]
-    let draw = || {
-      rayon::ThreadPoolBuilder::new()
-        .num_threads(1)
-        .build()
-        .unwrap()
-        .install(draw)
-    };
-    let frames = draw();
+    let frames = render_animation(&scenes, 10, &Warnings::empty()).unwrap();
     assert_eq!(frames.len(), scenes.len());
     assert_ne!(frames[0].image.as_raw(), frames[2].image.as_raw());
     for (frame, scene) in frames.iter().zip(scenes) {

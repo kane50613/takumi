@@ -67,6 +67,8 @@ mod source_over;
 mod stacking_context;
 #[cfg(feature = "svg")]
 mod svg;
+#[cfg(test)]
+mod testing;
 /// Text drawing functions
 mod text_drawing;
 mod transfer_fn;

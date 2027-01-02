@@ -12,7 +12,7 @@ pub(crate) fn area(size: Size<u32>) -> u64 {
 }
 
 /// The pixels a picture has left to draw, none once it asked for more.
-pub(crate) struct PixelBudget(Budget);
+pub(crate) struct PixelBudget(pub(crate) Budget);
 
 impl Default for PixelBudget {
   fn default() -> Self {

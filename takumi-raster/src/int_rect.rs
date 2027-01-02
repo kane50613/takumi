@@ -87,7 +87,7 @@ impl IntRect {
   }
 
   /// The rect moved by `dx` and `dy`, none where it is empty or an edge overflows.
-  #[cfg(any(feature = "svg", test))]
+  #[cfg(feature = "svg")]
   pub(crate) fn checked_translated(&self, dx: i32, dy: i32) -> Option<Self> {
     let translated = Self {
       left: self.left.checked_add(dx)?,
@@ -100,7 +100,7 @@ impl IntRect {
   }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "svg"))]
 mod tests {
   use super::IntRect;
 

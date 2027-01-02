@@ -179,8 +179,6 @@ pub(crate) fn frame_background() -> FrameBackground {
         .image
         .pixels_mut()
         .copy_from_slice(pixels.as_ref().pixels());
-      #[cfg(test)]
-      BACKGROUND_HITS.set(BACKGROUND_HITS.get() + 1);
       return true;
     }
     drop(saved.take());
@@ -189,9 +187,6 @@ pub(crate) fn frame_background() -> FrameBackground {
     true
   })
 }
-
-#[cfg(test)]
-thread_local! {pub(crate) static BACKGROUND_HITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };}
 
 /// A canvas that can be used to draw images onto.
 pub(crate) struct Canvas {
@@ -206,12 +201,6 @@ pub(crate) struct Canvas {
   pub(crate) shadow_size: Size<u32>,
   /// What its layers, masks and filters may still draw.
   pub(crate) budget: PixelBudget,
-  /// The pixels of the layers it has taken.
-  #[cfg(test)]
-  pub(crate) layer_pixels: u64,
-  /// The pixels of the largest of them.
-  #[cfg(test)]
-  pub(crate) largest_layer: u64,
 }
 
 pub(crate) struct CanvasSubcanvas {
@@ -251,10 +240,6 @@ impl Canvas {
       cache,
       shadow_size: Size::new(0, 0),
       budget: PixelBudget::default(),
-      #[cfg(test)]
-      layer_pixels: 0,
-      #[cfg(test)]
-      largest_layer: 0,
     })
   }
 
@@ -282,22 +267,6 @@ impl Canvas {
       [mul_div_255(r, a), mul_div_255(g, a), mul_div_255(b, a), a]
     };
     self.image.pixels_mut().fill(pixel);
-  }
-
-  /// Test-only infallible constructor, falling back to 1x1 when `size` cannot be
-  /// allocated. Production code uses [`Canvas::try_new`] and surfaces the error.
-  #[cfg(test)]
-  pub(crate) fn new(size: Size<u32>) -> Self {
-    Self::try_new(size, Cache::default()).unwrap_or_else(|| {
-      Self::try_new(
-        Size {
-          width: 1,
-          height: 1,
-        },
-        Cache::default(),
-      )
-      .expect("1x1 pixmap always allocates")
-    })
   }
 
   fn acquire_offscreen(size: Size<u32>) -> Result<Pixmap> {
@@ -336,12 +305,6 @@ impl Canvas {
     let pixels = area(size);
     self.budget.spend(pixels)?;
     let image = Self::acquire_offscreen(size)?;
-
-    #[cfg(test)]
-    {
-      self.layer_pixels += pixels;
-      self.largest_layer = self.largest_layer.max(pixels);
-    }
 
     Ok(self.push_subcanvas(bounds, image, clips))
   }
@@ -723,12 +686,6 @@ fn demultiply_rgba_in_place(data: &mut [u8]) {
   }
 }
 
-/// Bytes from a fixed hash of `index`, so every test run sees the same noise.
-#[cfg(test)]
-fn noise(index: usize, salt: u32) -> u8 {
-  ((index as u32 ^ salt).wrapping_mul(2_654_435_761) >> 13) as u8
-}
-
 /// Mask bytes tested at once for a uniformly empty or full run.
 pub(crate) const MASK_RUN: usize = 8;
 
@@ -764,9 +721,9 @@ mod tests {
 
     canvas.budget = PixelBudget::new(16);
     let layer = canvas.begin_effect_subcanvas(placement).unwrap();
+    assert_eq!(canvas.budget.0.remaining(), Ok(0));
     assert!(canvas.begin_subcanvas(placement).is_err());
     canvas.take_subcanvas(layer);
-    assert_eq!(canvas.layer_pixels, 16);
     assert_eq!(canvas.viewport().placement(), placement);
   }
 

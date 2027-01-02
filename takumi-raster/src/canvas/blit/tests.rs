@@ -6,9 +6,8 @@ use takumi_core::geometry::Size;
 
 use super::*;
 use crate::{
-  BorderProperties, Canvas, PaintSource, PlacedMask, Result, canvas::noise,
-  resources::image_buffer::ImageBuffer, source_over::composite_premultiplied_over,
-  style::ImageScalingAlgorithm,
+  BorderProperties, Canvas, PaintSource, PlacedMask, Result, resources::image_buffer::ImageBuffer,
+  source_over::composite_premultiplied_over, style::ImageScalingAlgorithm, testing::noise,
 };
 
 #[test]
