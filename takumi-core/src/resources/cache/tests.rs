@@ -1,7 +1,8 @@
 use std::{hash::Hasher, sync::Arc};
 
 use super::*;
-use crate::resources::deflate::{Deflate, Search};
+#[cfg(feature = "png")]
+use crate::resources::deflate::{PngDeflate, Search};
 #[cfg(feature = "svg-raster")]
 use crate::{
   Fonts,
@@ -765,6 +766,7 @@ fn images_drawn_once_leave_room() {
   assert_eq!(decoded.get(), 40 + 1 + 40 + 40);
 }
 
+#[cfg(feature = "png")]
 #[test]
 fn buffer_reserve_bounds_kept_bytes_and_reports_in_stats() {
   let mut pool = Pool::new(CacheOptions::default());
@@ -776,7 +778,7 @@ fn buffer_reserve_bounds_kept_bytes_and_reports_in_stats() {
   };
   let r = pool.reserve.get_or_insert_with(Reserve::default);
   r.put_bytes(Vec::with_capacity(4 << 20));
-  r.put_deflate(Deflate::new(s));
+  r.put_deflate(PngDeflate::new(s));
   pool.kept_one();
   let kept = pool.stats().memory.current;
   assert!((4 << 20..=RESERVE_BYTES).contains(&kept) && pool.stats().memory.high == kept);
@@ -785,7 +787,7 @@ fn buffer_reserve_bounds_kept_bytes_and_reports_in_stats() {
   assert_eq!(pool.stats().memory.current, 0);
   for _ in 0..8 {
     r.put_bytes(Vec::with_capacity(3 << 20));
-    r.put_deflate(Deflate::new(s));
+    r.put_deflate(PngDeflate::new(s));
   }
   assert!(pool.reserve_bytes() <= RESERVE_BYTES);
   let small = CacheOptions {
